@@ -634,26 +634,29 @@ mod machine;
 mod media;
 mod sound_video;
 mod tools;
+mod demozoo;
 
 type AreaRun = fn(&Command, &mut dyn CommandTarget) -> CommandResult;
 type AreaState = fn(&str, &StateCx) -> Option<CommandState>;
 
-const AREA_RUNS: [AreaRun; 6] = [
+const AREA_RUNS: [AreaRun; 7] = [
     media::run,
     debug::run,
     machine::run,
     devices::run,
     sound_video::run,
     tools::run,
+    demozoo::run,
 ];
 
-const AREA_STATES: [AreaState; 6] = [
+const AREA_STATES: [AreaState; 7] = [
     media::state,
     debug::state,
     machine::state,
     devices::state,
     sound_video::state,
     tools::state,
+    demozoo::state,
 ];
 
 /// Whether `id` has a behaviour (every command of the registry must).
@@ -664,6 +667,26 @@ pub(super) fn is_known(id: &str) -> bool {
         return false;
     };
     !matches!(execute(command, &mut probe), Err(CommandError::Unknown(_)))
+}
+
+/// Every input command that always asks a file to read is in [`file_picker`].
+#[cfg(test)]
+#[test]
+fn file_pickers_are_listed() {
+    for spec in super::all().iter().filter(|spec| spec.kind == super::Kind::Input) {
+        let mut probe = Probe::default();
+        let Ok(command) = Command::new(spec.id) else { continue };
+        if let Ok(Outcome::NeedsArg(ArgPrompt { kind: ArgKind::OpenFile(extensions), .. })) =
+            execute(command, &mut probe)
+        {
+            assert_eq!(
+                super::file_picker(spec.id),
+                Some(extensions),
+                "{} asks a file: list it in file_picker",
+                spec.id
+            );
+        }
+    }
 }
 
 /// A target for [`is_known`]: a machine, no host.

@@ -330,8 +330,13 @@ pub enum View {
     Preferences,
     Shortcuts,
     About,
+    Licences,
     Joystick,
     Keyboard,
+    Demozoo,
+    Pouet,
+    CpcPower,
+    CpcRulez,
 }
 
 /// What a [`View`] is: everything the menus, the interface and the hosts need to know of it.
@@ -382,7 +387,7 @@ impl ViewInfo {
 
 impl View {
     /// Every view, in the order of the Window menu.
-    pub const ALL: [View; 27] = [
+    pub const ALL: [View; 32] = [
         View::Z80,
         View::Stack,
         View::Crtc,
@@ -408,8 +413,13 @@ impl View {
         View::Preferences,
         View::Shortcuts,
         View::About,
+        View::Licences,
         View::Joystick,
         View::Keyboard,
+        View::Demozoo,
+        View::Pouet,
+        View::CpcPower,
+        View::CpcRulez,
     ];
 
     pub const fn info(self) -> ViewInfo {
@@ -440,8 +450,23 @@ impl View {
             View::Preferences => I::debugger("preferences-open", "Preferences").not_debugger(),
             View::Shortcuts => I::debugger("help-shortcuts", "Keyboard shortcuts").not_debugger(),
             View::About => I::debugger("help-about", "About bemu").not_debugger(),
+            View::Licences => I::debugger("help-licences", "Third-party licences")
+                .not_debugger()
+                .resizable(640.0, 560.0),
             View::Joystick => I::debugger("joystick-simulated-window", "Joystick"),
             View::Keyboard => I::debugger("keyboard-view", "Keyboard").resizable(820.0, 300.0),
+            View::Demozoo => I::debugger("demozoo-open", "Demozoo")
+                .copies()
+                .resizable(1000.0, 700.0),
+            View::Pouet => I::debugger("pouet-open", "Pouet")
+                .copies()
+                .resizable(1000.0, 700.0),
+            View::CpcPower => I::debugger("cpc-power-open", "CPC-Power")
+                .copies()
+                .resizable(1000.0, 700.0),
+            View::CpcRulez => I::debugger("cpc-rulez-open", "CPC-Rulez")
+                .copies()
+                .resizable(1000.0, 700.0),
         }
     }
 

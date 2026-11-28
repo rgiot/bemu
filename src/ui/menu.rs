@@ -218,6 +218,11 @@ fn item(
         _ => ui.add_enabled(state.enabled, button),
     };
     let clicked = response.clicked();
+    if spec.kind == Kind::Input && state.enabled && response.hovered() {
+        if let Some(extensions) = commands::file_picker(spec.id) {
+            super::hover_file(ui.ctx(), spec.id, extensions, response.rect);
+        }
+    }
     response
         .on_hover_text(hover(spec))
         .on_disabled_hover_text(why_not);
@@ -246,7 +251,7 @@ mod tests {
             ..Default::default()
         };
         let mut tops = Vec::new();
-        let _ = ctx.run_ui(raw, |root| {
+        ctx.run_ui(raw, |root| {
             egui::Panel::top("bar").show(root, |ui| {
                 egui::MenuBar::new().ui(ui, |ui| {
                     for name in ["File", "Machine"] {
@@ -255,7 +260,9 @@ mod tests {
                     switch_on_hover(ui.ctx(), &tops);
                 });
             });
-        });
+        })
+        .textures_delta
+        .clear();
         tops
     }
 

@@ -196,7 +196,17 @@ const CASES: &[Case] = &[
 /// pixels it reaches today (ignored for a screen of text, which is then only reported). Keep it
 /// honest: a missing entry means "identical text, or at least [`MIN_MATCH`] of the pixels".
 /// (Filled in from a first run, see the commit that added this file.)
-const KNOWN_DIFFERENCES: &[(&str, &str, f64)] = &[];
+const KNOWN_DIFFERENCES: &[(&str, &str, f64)] = &[
+    // the real 6128+ runs the DMA 3 us later than CLAUDESTRAD's emulation (the green rectangle is
+    // 3 us to the right, the yellow one off the screen): bemu follows the photo
+    ("PLUSDMA2", "6128plus", 0.90),
+    // the six bands of HSYNCW (R3 = 6, 5, 4, 6, 5, 4) shift the picture as the real CTM 644's photo
+    // does (about 0.5 us a band step on bemu, 0.3 to 0.7 on the photo, whose camera adds a tilt); the
+    // stripes of CLAUDESTRAD's own picture sit elsewhere
+    ("HSYNCW", "crtc0", 0.86),
+    ("HSYNCW", "crtc1", 0.86),
+    ("HSYNCW", "crtc2", 0.86),
+];
 
 fn machine(machine: Machine, playcity: bool) -> MotherboardBuilder {
     let mut builder = MotherboardBuilder::default();
@@ -222,7 +232,7 @@ fn machine(machine: Machine, playcity: bool) -> MotherboardBuilder {
 
 /// The CSL script of a case: boot, `RUN"program`, one space per extra wait, a screenshot.
 fn script(case: &Case) -> String {
-    let mut s = String::from("csl_version 1.1\nreset\nwait 6000000\n");
+    let mut s = String::from("csl_version 1.4\nreset\nwait 6000000\n");
     s += &format!("disk_insert '{FIXTURES}/disks/{}'\n", case.disk);
     s += "key_delay 70000 70000 400000\n";
     s += &format!("key_output 'RUN\"{}\"\\(RET)'\n", case.program);
@@ -273,7 +283,7 @@ fn run(case: &Case, which: Machine, target: Option<&str>, m4: bool) -> RgbImage 
     // (an M4 stays plugged only if the machine is not rebuilt: no `reset` then)
     let reset = if m4 { "" } else { "reset\n" };
     let start = format!(
-        "csl_version 1.1\n{reset}wait 6000000\ndisk_insert '{FIXTURES}/disks/{}'\n\
+        "csl_version 1.4\n{reset}wait 6000000\ndisk_insert '{FIXTURES}/disks/{}'\n\
          key_delay 70000 70000 400000\nkey_output 'RUN\"{}\"\\(RET)'\nwait 4000000000\n",
         case.disk, case.program
     );
@@ -308,7 +318,8 @@ fn run(case: &Case, which: Machine, target: Option<&str>, m4: bool) -> RgbImage 
         {
             break;
         }
-        let asks = last_line(&seen).contains("touche");
+        // (PPIRACE says not to touch the keyboard: a key pressed there is a false reading of its own)
+        let asks = last_line(&seen).contains("touche") && !last_line(&seen).contains("ne touchez pas");
         if asks && seen != target && !as_far && stable >= 1_500_000 && presses < 40 {
             presses += 1;
             runner
@@ -516,7 +527,11 @@ fn check_truth(case: &Case, failures: &mut Vec<String>) {
         .unwrap()
         .filter_map(|e| e.ok())
         .map(|e| e.file_name().into_string().unwrap())
-        .filter(|f| f.starts_with(&format!("{}_crtc", case.name)) && f.ends_with(".txt"))
+        .filter(|f| {
+            (f.starts_with(&format!("{}_crtc", case.name))
+                || f.starts_with(&format!("{}_6128plus", case.name)))
+                && f.ends_with(".txt")
+        })
         .collect();
     files.sort();
     for file in files {
@@ -525,7 +540,7 @@ fn check_truth(case: &Case, failures: &mut Vec<String>) {
             .trim_end_matches(".txt")
             .to_owned();
         let m4 = label.ends_with("_m4");
-        let crtc: u8 = label[4..5].parse().unwrap();
+        let plus = label == "6128plus";
         // The M4's ROM answers `RUN"` from its SD card, so the disc in drive A is never read
         // (`|A` did not bring it back): the photos with an M4 cannot be replayed yet.
         if m4 {
@@ -535,9 +550,13 @@ fn check_truth(case: &Case, failures: &mut Vec<String>) {
             );
             continue;
         }
-        let which = Machine::Crtc(crtc);
+        let which = if plus {
+            Machine::Plus
+        } else {
+            Machine::Crtc(label[4..5].parse().unwrap())
+        };
         // the screen CLAUDESTRAD shows is where the run stops
-        let reference = image::open(format!("{FIXTURES}/refs/{}_crtc{crtc}.png", case.name))
+        let reference = image::open(format!("{FIXTURES}/refs/{}_{}.png", case.name, which.label()))
             .unwrap()
             .to_rgb8();
         let target = read_text(&reference).text();
@@ -557,9 +576,15 @@ fn check_truth(case: &Case, failures: &mut Vec<String>) {
                 None => t.trim_end_matches(',').parse::<f64>().ok(),
             }
         };
+        // a line that ends with `...` is a prefix: what follows on the screen (CLAUDESTRAD's own columns
+        // beside the measure, say) is not the real machine's
         let close = |want: &str, line: &str| -> bool {
-            let (a, b): (Vec<&str>, Vec<&str>) =
+            let (mut a, mut b): (Vec<&str>, Vec<&str>) =
                 (want.split(' ').collect(), line.split(' ').collect());
+            if a.last() == Some(&"...") {
+                a.pop();
+                b.truncate(a.len());
+            }
             a.len() == b.len()
                 && a.iter().zip(&b).all(|(x, y)| match (number(x), number(y)) {
                     (Some(x), Some(y)) => (x - y).abs() <= (x.abs() * 0.015).max(1.0),

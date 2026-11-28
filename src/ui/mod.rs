@@ -16,6 +16,7 @@ mod code_views;
 mod csl_log;
 mod files;
 mod heat;
+mod licences;
 mod menu;
 mod paging;
 mod paint;
@@ -27,7 +28,7 @@ mod screen;
 mod views;
 mod watch;
 mod widgets;
-mod window;
+pub mod window;
 pub mod workspace;
 
 pub use paint::Painter;
@@ -51,6 +52,18 @@ pub struct FileRequest {
     pub save: bool,
     pub extensions: &'static [&'static str],
     pub default_name: &'static str,
+}
+
+const HOVERED_FILE: &str = "hovered-file";
+
+/// The menu item under the pointer opens a file chooser: [`Gui::hovered_file`].
+fn hover_file(
+    ctx: &egui::Context,
+    id: &'static str,
+    extensions: &'static [&'static str],
+    rect: egui::Rect,
+) {
+    ctx.data_mut(|data| data.insert_temp(egui::Id::unique(HOVERED_FILE), (id, extensions, rect)));
 }
 
 /// A message shown for a while at the bottom of the picture.
@@ -126,6 +139,7 @@ impl Default for Gui {
 
 impl Gui {
     pub fn new() -> Self {
+        licences::preload();
         let ctx = new_context();
         Self {
             ctx,
@@ -433,6 +447,12 @@ impl Gui {
             || self.ctx.any_popup_open()
     }
 
+    /// The menu item under the pointer that opens a file chooser, if any: its command, the
+    /// extensions of the file, and where it is (in points). A page puts its file input there.
+    pub fn hovered_file(&self) -> Option<(&'static str, &'static [&'static str], egui::Rect)> {
+        self.ctx.data(|data| data.get_temp(egui::Id::unique(HOVERED_FILE)))
+    }
+
     /// Whether the pointer is over the interface.
     pub fn wants_pointer(&self) -> bool {
         self.ctx.egui_wants_pointer_input()
@@ -497,6 +517,9 @@ impl Gui {
     ) -> egui::FullOutput {
         let ctx = self.ctx.clone();
         apply_zoom(&ctx, target);
+        ctx.data_mut(|data| {
+            data.remove::<(&'static str, &'static [&'static str], egui::Rect)>(egui::Id::unique(HOVERED_FILE))
+        });
         let output = ctx.run_ui(raw, |ui| self.ui(ui, target, bus));
         self.follow_links();
         output
@@ -798,7 +821,7 @@ mod tests {
             focused: true,
             ..Default::default()
         };
-        gui.run(raw, target, bus);
+        gui.run(raw, target, bus).textures_delta.clear();
     }
 
     #[test]
@@ -810,7 +833,7 @@ mod tests {
         );
         let mut bus = CommandBus::default();
         let mut gui = Gui::new();
-        for view in [View::Disassembly, View::About, View::Z80] {
+        for view in [View::Disassembly, View::About, View::Licences, View::Z80] {
             frame(&mut gui, &target, &mut bus, 0.0);
             gui.handle(&HostRequest::Open(view));
             for n in 1..5 {

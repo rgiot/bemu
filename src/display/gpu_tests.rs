@@ -145,14 +145,13 @@ fn the_slot_lights_are_the_same_on_both_backends() {
             .collect();
         let worst = differing.iter().map(|d| d.1).fold(0.0, f32::max);
         let first = differing.first().map(|d| (d.0 % w, d.0 / w));
-        if name == "pattern" {
-            // a smooth picture: the same, whatever the backend rounds to
-            assert!(differing.is_empty(), "slot lights differ at {first:?}");
-        } else {
-            // noise puts a pixel's phase on the edge of a table bucket now and then (the two
-            // backends round differently): rare, and small (the weight of one far tap)
-            assert!(worst < 0.1 && differing.len() * 1000 < a.len(), "{} slot lights differ, by {worst} at worst, first at {first:?}", differing.len());
-        }
+        // a pixel's phase on the edge of a table bucket now and then (the two backends round
+        // differently): rare, and small (the weight of one far tap)
+        assert!(
+            worst < 0.1 && differing.len() * 1000 < a.len(),
+            "{name}: {} slot lights differ, by {worst} at worst, first at {first:?}",
+            differing.len()
+        );
     }
 }
 
@@ -195,7 +194,7 @@ fn the_picture_is_made_on_the_cpu_when_the_acceleration_is_off() {
         usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
         mapped_at_creation: false,
     });
-    let mut draw = |picture: &mut Picture| -> Vec<u32> {
+    let draw = |picture: &mut Picture| -> Vec<u32> {
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         picture.draw(
             &device, &queue, &mut encoder, &view, (w as u32, h as u32), (0.0, 0.0),

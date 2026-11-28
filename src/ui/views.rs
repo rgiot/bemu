@@ -572,11 +572,14 @@ pub(super) fn shortcuts(ui: &mut egui::Ui, _: &mut Cx) {
     });
 }
 
-pub(super) fn about(ui: &mut egui::Ui, _: &mut Cx) {
+pub(super) fn about(ui: &mut egui::Ui, cx: &mut Cx) {
     ui.heading(format!("bemu {}", env!("CARGO_PKG_VERSION")));
     ui.label("An Amstrad CPC, CPC+ and GX4000 emulator.");
     ui.label(env!("CARGO_PKG_AUTHORS"));
-    ui.label("Licence: MIT or Apache-2.0");
+    ui.label(super::licences::BUILD_LICENCE);
+    if ui.button("Third-party licences…").clicked() {
+        cx.bus.push_id("help-licences");
+    }
 }
 
 /// The symbols, filtered by name.
@@ -1411,13 +1414,15 @@ mod joystick_tests {
             ..Default::default()
         };
         let mut stick = JoystickState::default();
-        let _ = ctx.run_ui(input, |root| {
+        ctx.run_ui(input, |root| {
             egui::CentralPanel::default()
                 .frame(egui::Frame::NONE)
                 .show(root, |ui| {
                     stick = joystick_controls(ui, egui::Id::unique("test-stick"))
                 });
-        });
+        })
+        .textures_delta
+        .clear();
         stick
     }
 
@@ -1445,7 +1450,7 @@ mod joystick_tests {
             ..Default::default()
         };
         let mut sticks = Joysticks::default();
-        let output = ctx.run_ui(input, |root| {
+        let mut output = ctx.run_ui(input, |root| {
             egui::CentralPanel::default().show(root, |ui| {
                 egui::ScrollArea::both()
                     .auto_shrink([true, true])
@@ -1459,6 +1464,7 @@ mod joystick_tests {
                     });
             });
         });
+        output.textures_delta.clear();
         let centers = output
             .shapes
             .iter()

@@ -2,6 +2,7 @@
 #![recursion_limit = "256"]
 
 pub mod asic;
+pub mod autorun;
 pub mod chip;
 
 #[cfg(feature = "booster")]
@@ -43,6 +44,7 @@ pub mod sound_export;
 pub mod state;
 pub mod symbols;
 pub mod tape;
+pub mod typist;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod webp;
 #[cfg(feature = "willy")]
@@ -53,6 +55,18 @@ pub mod memory;
 pub mod paging;
 
 pub mod monitor;
+
+#[cfg(all(feature = "databases", feature = "gui"))]
+pub mod demozoo_view;
+
+#[cfg(all(feature = "databases", feature = "gui"))]
+pub mod pouet_view;
+
+#[cfg(all(feature = "databases", feature = "gui"))]
+pub mod cpc_power_view;
+
+#[cfg(all(feature = "databases", feature = "gui"))]
+pub mod cpc_rulez_view;
 
 pub mod motherboard;
 
