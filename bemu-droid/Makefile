@@ -1,4 +1,4 @@
-.PHONY: setup debug profile
+.PHONY: setup build debug profile
 
 ADB ?= $(firstword $(wildcard $(ANDROID_HOME)/platform-tools/adb $(ANDROID_SDK_ROOT)/platform-tools/adb $(HOME)/Library/Android/sdk/platform-tools/adb $(HOME)/Android/Sdk/platform-tools/adb /opt/homebrew/bin/adb /usr/local/bin/adb) adb)
 GRADLEW ?= ./gradlew
@@ -23,10 +23,13 @@ setup:
 	cargo install cargo-ndk
 	echo "sdk.dir=$(SDK_ROOT)" > local.properties
 
-debug:
+# Compile everything needed to build the debug APK yourself (no device required).
+build:
+	BEMU_ABIS="$(BEMU_ABIS)" "$(GRADLEW)" --no-daemon assembleDebug -PbemuDebugApplicationIdSuffix=.debug
+
+debug: build
 	@command -v "$(ADB)" >/dev/null || { echo "adb not found. Install platform-tools (https://developer.android.com/tools/releases/platform-tools, or brew install --cask android-platform-tools), then run: make debug ADB=/path/to/platform-tools/adb" >&2; exit 1; }
 	@"$(ADB)" get-state >/dev/null || { echo "Connect and authorize one Android device (or set ANDROID_SERIAL)" >&2; exit 1; }
-	BEMU_ABIS="$(BEMU_ABIS)" "$(GRADLEW)" --no-daemon assembleDebug -PbemuDebugApplicationIdSuffix=.debug
 	@"$(ADB)" install -r "$(DEBUG_APK)"
 	@output=$$("$(ADB)" shell am start -W -n "$(DEBUG_PACKAGE)/org.bemu.droid.MainActivity") || { echo "$$output"; exit 1; }; \
 		printf '%s\n' "$$output"; \

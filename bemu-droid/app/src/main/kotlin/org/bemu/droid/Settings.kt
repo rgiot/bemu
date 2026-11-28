@@ -18,14 +18,16 @@ data class Settings(
     val languageChoice: String = AUTO,
     val ctm: Boolean = true,
     val m4: Boolean = false,
-    val m4Wifi: Boolean = true,
+    val m4Wifi: Boolean = false,
     val rulezcharge: Boolean = false,
-    val unidos: Boolean = true,
+    val unidos: Boolean = false,
     val playcity: Boolean = false,
     val autorun: Boolean = true,
     val audio: Boolean = true,
     /** A short vibration when a key, the stick or a fire button is touched. */
     val vibrate: Boolean = true,
+    /** The screen's orientation: "landscape", "portrait" or "auto" (follows the device). */
+    val orientation: String = "landscape",
 ) {
     /** Hardware and ROM changes require rebuilding the CPC. */
     fun requiresRestart(other: Settings, locale: Locale = phoneLocale()): Boolean =
@@ -64,6 +66,7 @@ data class Settings(
         .put("autorun", autorun)
         .put("audio", audio)
         .put("vibrate", vibrate)
+        .put("orientation", orientation)
         .toString()
 
     fun save(context: Context) {
@@ -99,14 +102,16 @@ data class Settings(
                 // the first version saved "language" (English unless chosen): the phone's from now on
                 languageChoice = o.optString("languageChoice", AUTO),
                 ctm = if (o.has("ctm")) o.optBoolean("ctm") else o.optString("display", "ctm") != "raw",
-                m4 = o.optBoolean("m4", d.m4),
-                m4Wifi = o.optBoolean("m4Wifi", d.m4Wifi),
-                rulezcharge = o.optBoolean("rulezcharge", d.rulezcharge),
-                unidos = o.optBoolean("unidos", d.unidos),
-                playcity = o.optBoolean("playcity", d.playcity),
+                // extensions are off by default: the user must opt in; do not migrate old values
+                m4 = d.m4,
+                m4Wifi = d.m4Wifi,
+                rulezcharge = d.rulezcharge,
+                unidos = d.unidos,
+                playcity = d.playcity,
                 autorun = o.optBoolean("autorun", d.autorun),
                 audio = o.optBoolean("audio", d.audio),
                 vibrate = o.optBoolean("vibrate", d.vibrate),
+                orientation = o.optString("orientation", d.orientation),
             )
         } catch (e: Exception) {
             null

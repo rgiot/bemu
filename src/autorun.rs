@@ -216,3 +216,136 @@ mod tests {
         assert!(tape_command(false).starts_with("RUN\""));
     }
 }
+
+/// Result of analyzing an AMSDOS or binary file header.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AmsdosFileAnalysis {
+    /// BASIC program with AMSDOS header: load at `load_address`, then type `RUN`.
+    Basic { load_address: u16, data: Vec<u8> },
+    /// Binary program with AMSDOS header: load at `load_address`, set PC to `entry_point`.
+    Binary { load_address: u16, entry_point: u16, data: Vec<u8> },
+    /// No AMSDOS header: treat as ASCII text to type.
+    Ascii { text: String },
+}
+
+/// Analyze a file's AMSDOS header (128 bytes, checksum of bytes 0-66 at 67-68).
+/// Returns how the file should be loaded and run.
+///
+/// - BASIC header: load data at address, then type `RUN`
+/// - Binary header: load data at address, set PC to entry point
+/// - No valid header: treat as ASCII text
+pub fn analyze_amsdos_file(_name: &str, bytes: &[u8]) -> AmsdosFileAnalysis {
+    // Check if we have at least 128 bytes for a valid AMSDOS header
+    if bytes.len() < 128 {
+        // Not enough data for AMSDOS header - treat as ASCII
+        let text = String::from_utf8_lossy(bytes).to_string();
+        return AmsdosFileAnalysis::Ascii { text };
+    }
+
+    // Verify checksum: sum of bytes 0-66 equals bytes 67-68 (little-endian)
+    let sum: u16 = bytes[..67].iter().map(|&b| b as u16).sum();
+    let checksum = u16::from_le_bytes([bytes[67], bytes[68]]);
+
+    if sum != checksum {
+        // Invalid checksum - treat as ASCII
+        let text = String::from_utf8_lossy(bytes).to_string();
+        return AmsdosFileAnalysis::Ascii { text };
+    }
+
+    // Valid AMSDOS header detected
+    let load_address = u16::from_le_bytes([bytes[21], bytes[22]]);
+    let entry_point = u16::from_le_bytes([bytes[26], bytes[27]]);
+    let data_length = u16::from_le_bytes([bytes[24], bytes[25]]) as usize;
+    let data_end = (128 + data_length).min(bytes.len());
+    let data = bytes[128..data_end].to_vec();
+
+    // Determine if it's BASIC or Binary based on the entry point
+    // In AMSDOS, BASIC files typically have entry point equal to load address (or 0)
+    // Binary files have a different entry point
+    if entry_point == load_address || entry_point == 0 {
+        // BASIC file: load and RUN
+        AmsdosFileAnalysis::Basic { load_address, data }
+    } else {
+        // Binary file: load and jump to entry point
+        AmsdosFileAnalysis::Binary { load_address, entry_point, data }
+    }
+}
+
+#[cfg(test)]
+mod amsdos_tests {
+    use super::*;
+
+    #[test]
+    fn valid_basic_header() {
+        // Create a fake BASIC AMSDOS header
+        let mut header = vec![0u8; 128];
+        header[21..23].copy_from_slice(&0x170u16.to_le_bytes()); // load address
+        header[24..26].copy_from_slice(&4u16.to_le_bytes()); // length = 4 bytes
+        header[26..28].copy_from_slice(&0x170u16.to_le_bytes()); // entry = load (BASIC)
+        let sum: u16 = header[..67].iter().map(|&b| b as u16).sum();
+        header[67..69].copy_from_slice(&sum.to_le_bytes());
+        header.extend_from_slice(&[0x01, 0x02, 0x03, 0x04]); // data
+
+        let result = analyze_amsdos_file("test.bin", &header);
+        match result {
+            AmsdosFileAnalysis::Basic { load_address, data } => {
+                assert_eq!(load_address, 0x170);
+                assert_eq!(data, vec![1, 2, 3, 4]);
+            }
+            _ => panic!("expected Basic, got {:?}", result),
+        }
+    }
+
+    #[test]
+    fn valid_binary_header() {
+        // Create a fake binary AMSDOS header
+        let mut header = vec![0u8; 128];
+        header[21..23].copy_from_slice(&0x4000u16.to_le_bytes()); // load address
+        header[24..26].copy_from_slice(&4u16.to_le_bytes()); // length = 4 bytes
+        header[26..28].copy_from_slice(&0x4004u16.to_le_bytes()); // entry != load (binary)
+        let sum: u16 = header[..67].iter().map(|&b| b as u16).sum();
+        header[67..69].copy_from_slice(&sum.to_le_bytes());
+        header.extend_from_slice(&[0x01, 0x02, 0x03, 0x04]); // data
+
+        let result = analyze_amsdos_file("test.bin", &header);
+        match result {
+            AmsdosFileAnalysis::Binary { load_address, entry_point, data } => {
+                assert_eq!(load_address, 0x4000);
+                assert_eq!(entry_point, 0x4004);
+                assert_eq!(data, vec![1, 2, 3, 4]);
+            }
+            _ => panic!("expected Binary, got {:?}", result),
+        }
+    }
+
+    #[test]
+    fn no_header_ascii() {
+        let bytes = b"HELLO WORLD";
+        let result = analyze_amsdos_file("test.txt", bytes);
+        match result {
+            AmsdosFileAnalysis::Ascii { text } => {
+                assert_eq!(text, "HELLO WORLD");
+            }
+            _ => panic!("expected Ascii, got {:?}", result),
+        }
+    }
+
+    #[test]
+    fn invalid_checksum_ascii() {
+        let mut header = vec![0u8; 128];
+        header[21..23].copy_from_slice(&0x170u16.to_le_bytes());
+        header[24..26].copy_from_slice(&4u16.to_le_bytes());
+        header[26..28].copy_from_slice(&0x170u16.to_le_bytes());
+        header[67..69].copy_from_slice(&0xDEADu16.to_le_bytes()); // wrong checksum
+        header.extend_from_slice(&[0x01, 0x02, 0x03, 0x04]);
+
+        let result = analyze_amsdos_file("test.bin", &header);
+        match result {
+            AmsdosFileAnalysis::Ascii { text } => {
+                // Should contain the raw bytes as text
+                assert!(!text.is_empty());
+            }
+            _ => panic!("expected Ascii, got {:?}", result),
+        }
+    }
+}

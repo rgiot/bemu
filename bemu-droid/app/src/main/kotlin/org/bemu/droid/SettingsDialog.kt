@@ -62,7 +62,21 @@ fun SettingsDialog(initial: Settings, onApply: (Settings) -> Unit, onLicences: (
                 Toggle("UniDOS", s.unidos) { s = s.copy(unidos = it) }
                 Toggle("PlayCity", s.playcity) { s = s.copy(playcity = it) }
                 Toggle("Vibrate on touch", s.vibrate) { s = s.copy(vibrate = it) }
-                Text("Language: ROMs and keyboard (French: 6128 only)", fontSize = 14.sp, modifier = Modifier.padding(top = 8.dp))
+                Text("Screen orientation", fontSize = 14.sp, modifier = Modifier.padding(top = 8.dp))
+                androidx.compose.foundation.layout.FlowRow {
+                    listOf(
+                        "landscape" to "Landscape",
+                        "portrait" to "Portrait",
+                        "auto" to "Auto (follows the device)",
+                    ).forEach { (choice, label) ->
+                        FilterChip(
+                            selected = s.orientation == choice,
+                            onClick = { s = s.copy(orientation = choice) },
+                            label = { Text(label) },
+                            modifier = Modifier.padding(end = 4.dp),
+                        )
+                    }
+                }
                 androidx.compose.foundation.layout.FlowRow {
                     val phone = Settings.languageFor(Settings.phoneLocale())
                     listOf(

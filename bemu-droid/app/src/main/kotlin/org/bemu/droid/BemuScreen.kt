@@ -24,6 +24,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.foundation.clickable
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -44,14 +45,19 @@ interface Controls {
     val handle: Long
     fun open()
     fun reset()
+    fun rotate()
     fun settings()
-    fun rulezCharge()
+    fun demozoo()
+    /** Whether a cartridge (CPR) is inserted: the joystick is then shown by default. */
+    var cartridgeLoaded: Boolean
 }
 
 /**
  * The emulator's screen, laid out for the phone's orientation: in portrait the picture on top and
  * the joystick below it; in landscape the picture in the middle, the stick on its left and the fire
  * buttons on its right. The CPC keyboard, when asked for, is drawn over the picture, translucent.
+ * The joystick is hidden by default: the user asks for it with the toolbar, as for the keyboard; a
+ * cartridge (CPR) brings it back because a game is likely.
  */
 @Composable
 fun BemuScreen(controls: Controls) {
@@ -62,24 +68,27 @@ fun BemuScreen(controls: Controls) {
         keyboard = false
         Native.releaseKeys(controls.handle)
     }
+    var joystickVisible by remember { mutableStateOf(false) }
+    // a cartridge (a game) shows the joystick; the user can still hide it again
+    LaunchedEffect(controls.cartridgeLoaded) {
+        if (controls.cartridgeLoaded) joystickVisible = true
+    }
     val joystick = remember { JoystickState { bits -> Native.joystick(controls.handle, bits) } }
     val onKey = { number: Int, down: Boolean -> Native.key(controls.handle, number, down) }
 
-    val picture = @Composable { modifier: Modifier ->
-        Box(modifier) {
-            EmulatorSurface(controls.handle, Modifier.fillMaxSize())
-            if (keyboard) {
-                CpcKeyboardOverlay(onKey = onKey, modifier = Modifier.fillMaxSize())
-            }
-        }
-    }
     val toolbar = @Composable { modifier: Modifier, vertical: Boolean ->
         Toolbar(
             keyboard = keyboard,
+            joystick = joystickVisible,
             onKeyboard = {
                 keyboard = !keyboard
                 if (!keyboard) Native.releaseKeys(controls.handle)
             },
+            onJoystick = {
+                joystickVisible = !joystickVisible
+                if (!joystickVisible) Native.releaseKeys(controls.handle)
+            },
+            onRotate = controls::rotate,
             controls = controls,
             vertical = vertical,
             modifier = modifier,
@@ -94,7 +103,8 @@ fun BemuScreen(controls: Controls) {
     ) {
         if (landscape) {
             BoxWithConstraints(Modifier.fillMaxSize()) {
-                // the picture as large as the height allows (4:3), the controls on its sides
+                // the picture takes full screen height and all remaining width (uniform scale inside);
+                // side columns hold the toolbar+stick (left) and fire buttons (right)
                 val side = ((maxWidth - maxHeight * 4f / 3f) / 2).coerceAtLeast(120.dp)
                 Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
                     Column(
@@ -103,40 +113,64 @@ fun BemuScreen(controls: Controls) {
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         toolbar(Modifier, false)
-                        Stick(
-                            onDirections = joystick::directions,
-                            modifier = Modifier.widthIn(max = min(side - 16.dp, 220.dp)).fillMaxWidth(),
-                        )
+                        if (joystickVisible) {
+                            Stick(
+                                onDirections = joystick::directions,
+                                modifier = Modifier.widthIn(max = min(side - 16.dp, 220.dp)).fillMaxWidth(),
+                            )
+                        }
                     }
-                    picture(Modifier.weight(1f).fillMaxHeight())
+                    if (keyboard) {
+                        Box(Modifier.weight(1f).fillMaxHeight()) {
+                            EmulatorSurface(controls.handle, Modifier.fillMaxSize())
+                            CpcKeyboardOverlay(onKey = onKey, modifier = Modifier.fillMaxSize())
+                        }
+                    } else {
+                        EmulatorSurface(controls.handle, Modifier.weight(1f).fillMaxHeight())
+                    }
                     Column(
                         Modifier.width(side).fillMaxHeight().padding(8.dp),
                         verticalArrangement = Arrangement.Bottom,
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
-                        FireButtons(joystick, min(side - 16.dp, 200.dp))
+                        if (joystickVisible) {
+                            FireButtons(joystick, min(side - 16.dp, 200.dp))
+                        }
                     }
                 }
             }
         } else {
             Column(Modifier.fillMaxSize()) {
                 toolbar(Modifier.fillMaxWidth().padding(4.dp), false)
-                picture(Modifier.fillMaxWidth().aspectRatio(4f / 3f))
-                // the joystick at the bottom
-                Row(
-                    Modifier.fillMaxWidth().weight(1f).padding(16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    BoxWithConstraints(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.CenterStart) {
-                        Stick(
-                            onDirections = joystick::directions,
-                            modifier = Modifier.width(min(min(maxWidth, maxHeight), 240.dp)),
-                        )
+                // the picture takes full width and all remaining height when nothing is below it;
+                // otherwise a 4:3 picture with the keyboard or joystick+fire buttons under it
+                if (keyboard || joystickVisible) {
+                    Box(Modifier.fillMaxWidth().aspectRatio(4f / 3f)) {
+                        EmulatorSurface(controls.handle, Modifier.fillMaxSize())
                     }
-                    Spacer(Modifier.width(16.dp))
-                    BoxWithConstraints(Modifier.weight(0.8f).fillMaxHeight(), contentAlignment = Alignment.Center) {
-                        FireButtons(joystick, min(min(maxWidth, maxHeight * 1.4f), 200.dp))
+                } else {
+                    EmulatorSurface(controls.handle, Modifier.weight(1f).fillMaxWidth())
+                }
+                // the keyboard under the screen, in the room portrait leaves below the 4:3 picture;
+                // else the joystick and fire buttons
+                if (keyboard) {
+                    CpcKeyboard(onKey = onKey, modifier = Modifier.fillMaxWidth().weight(1f).padding(4.dp))
+                } else if (joystickVisible) {
+                    Row(
+                        Modifier.fillMaxWidth().weight(1f).padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        BoxWithConstraints(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.CenterStart) {
+                            Stick(
+                                onDirections = joystick::directions,
+                                modifier = Modifier.width(min(min(maxWidth, maxHeight), 240.dp)),
+                            )
+                        }
+                        Spacer(Modifier.width(16.dp))
+                        BoxWithConstraints(Modifier.weight(0.8f).fillMaxHeight(), contentAlignment = Alignment.Center) {
+                            FireButtons(joystick, min(min(maxWidth, maxHeight * 1.4f), 200.dp))
+                        }
                     }
                 }
             }
@@ -165,7 +199,10 @@ private fun FireButtons(joystick: JoystickState, size: Dp) {
 @Composable
 private fun Toolbar(
     keyboard: Boolean,
+    joystick: Boolean,
     onKeyboard: () -> Unit,
+    onJoystick: () -> Unit,
+    onRotate: () -> Unit,
     controls: Controls,
     vertical: Boolean,
     modifier: Modifier,
@@ -173,8 +210,10 @@ private fun Toolbar(
     val buttons = @Composable {
         ToolButton("Open", onClick = controls::open)
         ToolButton("Keyboard", selected = keyboard, onClick = onKeyboard)
-        ToolButton("|RZ", onClick = controls::rulezCharge)
+        ToolButton("Joystick", selected = joystick, onClick = onJoystick)
+        ToolButton("Rotate", onClick = onRotate)
         ToolButton("Reset", onClick = controls::reset)
+        ToolButton("Demozoo", onClick = controls::demozoo)
         ToolButton("⚙", onClick = controls::settings)
     }
     if (vertical) {

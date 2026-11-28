@@ -22,6 +22,8 @@ cpclib-csl = {path = "../rust.cpcdemotools/cpclib-csl"}
 cpclib-cpr = {path = "../rust.cpcdemotools/cpclib-cpr"}
 serde = {version = "1", features = ["derive"]}
 serde_json = "1"
+# the databases catalogue of Amstrad CPC / Amstrad Plus productions (native and Android)
+databases = { path = "crates/databases", optional = true }
 # the debug API's types (requests, replies, their JSON schemas): what the server parses and
 # documents; in cpclib, for cpclib-dap (a client) to share them
 bemu-api = { package = "cpclib-bemu-api", path = "../rust.cpcdemotools/cpclib-bemu-api" }
@@ -170,6 +172,8 @@ booster = []
 unidos = []
 # the Orgams ROMs, embedded (inner://orgams...)
 orgams = []
+# the Demozoo.org catalogue of Amstrad CPC / Amstrad Plus productions (needs ureq for HTTPS)
+databases = ["dep:databases", "dep:ureq"]
 # Sound output in the `amsrust --window` binary (on Linux cpal needs the ALSA
 # headers: libasound2-dev / alsa-lib-devel). On by default; a build without
 # an audio system library uses `--no-default-features`.

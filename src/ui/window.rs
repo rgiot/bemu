@@ -118,6 +118,7 @@ impl ViewWindow for super::screen::ScreenState {
 }
 
 /// Window `copy` of `view`, as it opens.
+#[allow(unreachable_patterns)]
 pub fn new_window(view: View, copy: u8) -> Box<dyn ViewWindow> {
     let plain = |draw: fn(&mut egui::Ui, &mut Cx)| -> Box<dyn ViewWindow> { Box::new(Plain(draw)) };
     match view {
@@ -148,6 +149,14 @@ pub fn new_window(view: View, copy: u8) -> Box<dyn ViewWindow> {
         View::Breakpoints => Box::<views::Breakpoints>::default(),
         View::Joystick => Box::<views::Joystick>::default(),
         View::Keyboard => Box::<views::Keyboard>::default(),
+        #[cfg(all(feature = "databases", feature = "gui"))]
+        View::Demozoo => Box::<crate::demozoo_view::DemozooView>::default(),
+        #[cfg(all(feature = "databases", feature = "gui"))]
+        View::Pouet => Box::<crate::pouet_view::PouetView>::default(),
+        #[cfg(all(feature = "databases", feature = "gui"))]
+        View::CpcPower => Box::<crate::cpc_power_view::CpcPowerView>::default(),
+        #[cfg(all(feature = "databases", feature = "gui"))]
+        View::CpcRulez => Box::<crate::cpc_rulez_view::CpcRulezView>::default(),
         View::Memory => Box::new(Memory {
             id: format!("memory-{copy}"),
             window: MemoryWindow::default(),
@@ -156,6 +165,8 @@ pub fn new_window(view: View, copy: u8) -> Box<dyn ViewWindow> {
             id: format!("disassembly-{copy}"),
             window: DisassemblyWindow::default(),
         }),
+        // demozoo not compiled in: an empty window (View::Demozoo still exists in the enum)
+        _ => plain(|_, _| {}),
     }
 }
 
@@ -286,10 +297,11 @@ impl Windows {
             window = window.default_size(egui::vec2(width, height));
         }
         window.show(ctx, |ui| {
+            let max = info.resizable.unwrap_or([760.0, 560.0]);
             egui::ScrollArea::both()
                 .auto_shrink([true, true])
-                .max_height(560.0)
-                .max_width(760.0)
+                .max_width(max[0])
+                .max_height(max[1])
                 .show(ui, |ui| self.contents(key, ui, target, bus));
         });
     }

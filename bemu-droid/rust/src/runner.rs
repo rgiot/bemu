@@ -253,8 +253,11 @@ impl Runner {
     /// One frame run, drawn, its sound queued; then the wait the sound (or the clock) asks.
     fn frame(&mut self) {
         let start = Instant::now();
-        // a phone too slow draws one frame in two (the machine and its sound run them all)
-        let attempted_draw = !(self.governor.skipping() && (self.frames + 1) % 2 == 1);
+        // with the CRT (or any filtered display) on, draw one frame in two so the GPU headroom
+        // keeps the emulation and the sound at full speed; a phone too slow skips additionally
+        let crt_skip = self.machine.config.display != "raw" && self.frames % 2 == 1;
+        let governor_skip = self.governor.skipping() && (self.frames + 1) % 2 == 1;
+        let attempted_draw = !(crt_skip || governor_skip);
         let picture = if attempted_draw {
             self.machine.run_frame(&self.input)
         } else {

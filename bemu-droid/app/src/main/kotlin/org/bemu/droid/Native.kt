@@ -69,4 +69,13 @@ object Native {
 
     /** A periodically updated graphics and timing snapshot. */
     external fun diagnostics(handle: Long): String
+
+    /** Demozoo: the CPC / Amstrad Plus productions (JSON). */
+    external fun demozooCatalog(): String
+    /** Demozoo: productions whose name contains [q] (substring, case-insensitive), and/or of [kind] (empty: all), as JSON. */
+    external fun demozooSearch(q: String, kind: String): String
+    /** Demozoo: a production's details (screenshot, downloads), as JSON. */
+    external fun demozooDetails(id: Long): String
+    /** Demozoo: the bytes of a URL (a screenshot or a downloadable file). */
+    external fun demozooFetchBytes(url: String): ByteArray
 }
