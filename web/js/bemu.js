@@ -686,13 +686,12 @@ export class Bemu {
     #showFileTarget(target) {
         if (typeof document === 'undefined') return;
         if (!target) {
-            this.#fileInput?.remove();
-            this.#fileInput = null;
+            this.#dropFileInput();
             return;
         }
         let input = this.#fileInput;
         if (!input || input.dataset.id !== target.id) {
-            this.#fileInput?.remove();
+            this.#dropFileInput();
             input = document.createElement('input');
             input.type = 'file';
             input.dataset.id = target.id;
@@ -706,21 +705,48 @@ export class Bemu {
             };
             input.addEventListener('pointermove', forward('move'));
             input.addEventListener('pointerup', forward('up'));
-            input.addEventListener('pointerdown', (event) => {
-                // the menus run the command and then ask the page for the file: it is this one
+            // the menus run the command and then ask the page for the file: it is this one's
+            const choose = () => {
                 this.#chosen?.remove();
-                this.#chosen = { id: target.id, time: Date.now(), remove: () => input.remove() };
+                this.#chosen = { id: target.id, time: Date.now(), activated: false, remove: () => input.remove() };
                 this.#fileInput = null;
+            };
+            input.addEventListener('pointerdown', (event) => {
+                choose();
                 forward('down')(event);
             });
+            // the keys go to the menus as they did before the input had the focus; Enter is the
+            // browser's too, which opens the chooser (the others, Space too, would)
+            const modifiers = (event) => [event.ctrlKey, event.shiftKey, event.altKey, event.metaKey];
+            input.addEventListener('keydown', (event) => {
+                if (event.key === 'Enter') choose();
+                else event.preventDefault();
+                this.#send('keyEvent', event.code, event.key, true, ...modifiers(event));
+            });
+            input.addEventListener('keyup', (event) => {
+                if (event.key !== 'Enter') event.preventDefault();
+                this.#send('keyEvent', event.code, event.key, false, ...modifiers(event));
+            });
             // while the chooser is open the input no longer covers the item
-            input.addEventListener('click', () => { input.style.pointerEvents = 'none'; });
+            input.addEventListener('click', () => {
+                input.style.pointerEvents = 'none';
+                if (this.#chosen?.id === target.id) this.#chosen.activated = true;
+                // a chooser closed without a choice (no `cancel` event on some browsers): the page's
+                // window has the focus back
+                window.addEventListener('focus', () => setTimeout(() => {
+                    if (!input.isConnected || input.files?.length) return;
+                    input.remove();
+                    canvas.focus();
+                    if (this.#chosen?.id === target.id) this.#chosen = null;
+                }, 500), { once: true });
+            });
             input.addEventListener('pointerleave', (event) => {
                 if (event.relatedTarget !== canvas) forward('leave')(event);
             });
             input.addEventListener('change', async () => {
                 const file = input.files?.[0];
                 input.remove();
+                canvas.focus();
                 if (this.#chosen?.id === target.id) this.#chosen = null;
                 if (!file) return;
                 const bytes = new Uint8Array(await file.arrayBuffer());
@@ -729,6 +755,7 @@ export class Bemu {
             });
             input.addEventListener('cancel', () => {
                 input.remove();
+                canvas.focus();
                 if (this.#chosen?.id === target.id) this.#chosen = null;
             });
             document.body.append(input);
@@ -739,6 +766,18 @@ export class Bemu {
         input.style.top = `${box.top + target.y}px`;
         input.style.width = `${target.width}px`;
         input.style.height = `${target.height}px`;
+        // the palette's row chosen by the keyboard: the keys are the input's now, Enter opens the chooser
+        if (target.keyboard && document.activeElement !== input) input.focus({ preventScroll: true });
+    }
+
+    /** The file input over a menu item is not wanted any more: the keys go back to the canvas. */
+    #dropFileInput() {
+        const input = this.#fileInput;
+        this.#fileInput = null;
+        if (!input) return;
+        const focused = document.activeElement === input;
+        input.remove();
+        if (focused) this.#canvas.focus();
     }
 
     /** What the menus ask the page: a file to pick, one to save, the volume, fullscreen. */
@@ -750,7 +789,18 @@ export class Bemu {
             case 'pickFile': {
                 if (typeof document === 'undefined') return;
                 // the user clicked the file input over the menu item: it has the dialog
-                if (this.#chosen?.id === request.id && Date.now() - this.#chosen.time < 10_000) break;
+                if (this.#chosen?.id === request.id && Date.now() - this.#chosen.time < 10_000) {
+                    // unless the browser did not open the chooser after all (a key it did not take)
+                    const chosen = this.#chosen;
+                    setTimeout(() => {
+                        if (chosen.activated || this.#chosen !== chosen) return;
+                        chosen.remove();
+                        this.#chosen = null;
+                        this.#canvas.focus();
+                        this.#uiRequest(request);
+                    }, 1000);
+                    break;
+                }
                 const input = document.createElement('input');
                 input.type = 'file';
                 input.style.display = 'none';

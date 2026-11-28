@@ -75,6 +75,9 @@ pub struct FileTarget {
     pub y: f32,
     pub width: f32,
     pub height: f32,
+    /// Chosen by the keyboard (the palette's selected row), not under the pointer: the input
+    /// takes the focus, a key opens a chooser only on it.
+    pub keyboard: bool,
 }
 
 mod serde_bytes_as_array {
@@ -400,7 +403,10 @@ impl WebUi {
             });
         }
         let zoom = self.gui.context().zoom_factor();
-        let file_target = self.gui.hovered_file().map(|(id, extensions, rect)| FileTarget {
+        let hovered = self.gui.hovered_file().map(|target| (target, false));
+        let selected = self.gui.selected_file().map(|target| (target, true));
+        let file_target = hovered.or(selected).map(|((id, extensions, rect), keyboard)| FileTarget {
+            keyboard,
             id: id.to_owned(),
             accept: extensions.iter().map(|ext| format!(".{ext}")).collect::<Vec<_>>().join(","),
             x: rect.min.x * zoom,

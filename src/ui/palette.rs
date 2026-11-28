@@ -376,14 +376,15 @@ impl Palette {
                             );
                             // a row that opens a file chooser: where a page lays its file input
                             if let Entry::Command(spec) = entry {
-                                if spec.kind == Kind::Input && state.enabled && response.hovered() {
+                                if spec.kind == Kind::Input && state.enabled {
                                     if let Some(extensions) = crate::commands::file_picker(spec.id) {
-                                        super::hover_file(
-                                            ui.ctx(),
-                                            spec.id,
-                                            extensions,
-                                            response.rect.intersect(ui.clip_rect()),
-                                        );
+                                        let rect = response.rect.intersect(ui.clip_rect());
+                                        if response.hovered() {
+                                            super::hover_file(ui.ctx(), spec.id, extensions, rect);
+                                        }
+                                        if index == self.selected {
+                                            super::select_file(ui.ctx(), spec.id, extensions, rect);
+                                        }
                                     }
                                 }
                             }

@@ -55,6 +55,9 @@ pub struct FileRequest {
 }
 
 const HOVERED_FILE: &str = "hovered-file";
+const SELECTED_FILE: &str = "selected-file";
+
+type FileTarget = (&'static str, &'static [&'static str], egui::Rect);
 
 /// The menu item under the pointer opens a file chooser: [`Gui::hovered_file`].
 fn hover_file(
@@ -64,6 +67,16 @@ fn hover_file(
     rect: egui::Rect,
 ) {
     ctx.data_mut(|data| data.insert_temp(egui::Id::unique(HOVERED_FILE), (id, extensions, rect)));
+}
+
+/// The palette's row chosen by the keyboard opens a file chooser: [`Gui::selected_file`].
+fn select_file(
+    ctx: &egui::Context,
+    id: &'static str,
+    extensions: &'static [&'static str],
+    rect: egui::Rect,
+) {
+    ctx.data_mut(|data| data.insert_temp(egui::Id::unique(SELECTED_FILE), (id, extensions, rect)));
 }
 
 /// A message shown for a while at the bottom of the picture.
@@ -449,8 +462,14 @@ impl Gui {
 
     /// The menu item under the pointer that opens a file chooser, if any: its command, the
     /// extensions of the file, and where it is (in points). A page puts its file input there.
-    pub fn hovered_file(&self) -> Option<(&'static str, &'static [&'static str], egui::Rect)> {
+    pub fn hovered_file(&self) -> Option<FileTarget> {
         self.ctx.data(|data| data.get_temp(egui::Id::unique(HOVERED_FILE)))
+    }
+
+    /// The palette's row the keyboard chose, when it opens a file chooser: Enter runs it, and a
+    /// page has the focus on its file input then (a key opens a chooser only on the input).
+    pub fn selected_file(&self) -> Option<FileTarget> {
+        self.ctx.data(|data| data.get_temp(egui::Id::unique(SELECTED_FILE)))
     }
 
     /// Whether the pointer is over the interface.
@@ -518,7 +537,8 @@ impl Gui {
         let ctx = self.ctx.clone();
         apply_zoom(&ctx, target);
         ctx.data_mut(|data| {
-            data.remove::<(&'static str, &'static [&'static str], egui::Rect)>(egui::Id::unique(HOVERED_FILE))
+            data.remove::<FileTarget>(egui::Id::unique(HOVERED_FILE));
+            data.remove::<FileTarget>(egui::Id::unique(SELECTED_FILE));
         });
         let output = ctx.run_ui(raw, |ui| self.ui(ui, target, bus));
         self.follow_links();
