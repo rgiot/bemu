@@ -374,6 +374,19 @@ impl Palette {
                                 entry.id(),
                                 entry.aim(),
                             );
+                            // a row that opens a file chooser: where a page lays its file input
+                            if let Entry::Command(spec) = entry {
+                                if spec.kind == Kind::Input && state.enabled && response.hovered() {
+                                    if let Some(extensions) = crate::commands::file_picker(spec.id) {
+                                        super::hover_file(
+                                            ui.ctx(),
+                                            spec.id,
+                                            extensions,
+                                            response.rect.intersect(ui.clip_rect()),
+                                        );
+                                    }
+                                }
+                            }
                             if response.clicked()
                                 || (keys.enter && index == self.selected && state.enabled)
                             {

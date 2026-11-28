@@ -1414,13 +1414,15 @@ mod joystick_tests {
             ..Default::default()
         };
         let mut stick = JoystickState::default();
-        let _ = ctx.run_ui(input, |root| {
+        ctx.run_ui(input, |root| {
             egui::CentralPanel::default()
                 .frame(egui::Frame::NONE)
                 .show(root, |ui| {
                     stick = joystick_controls(ui, egui::Id::unique("test-stick"))
                 });
-        });
+        })
+        .textures_delta
+        .clear();
         stick
     }
 
@@ -1448,7 +1450,7 @@ mod joystick_tests {
             ..Default::default()
         };
         let mut sticks = Joysticks::default();
-        let output = ctx.run_ui(input, |root| {
+        let mut output = ctx.run_ui(input, |root| {
             egui::CentralPanel::default().show(root, |ui| {
                 egui::ScrollArea::both()
                     .auto_shrink([true, true])
@@ -1462,6 +1464,7 @@ mod joystick_tests {
                     });
             });
         });
+        output.textures_delta.clear();
         let centers = output
             .shapes
             .iter()

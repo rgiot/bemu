@@ -821,7 +821,7 @@ mod tests {
             focused: true,
             ..Default::default()
         };
-        gui.run(raw, target, bus);
+        gui.run(raw, target, bus).textures_delta.clear();
     }
 
     #[test]

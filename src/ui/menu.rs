@@ -251,7 +251,7 @@ mod tests {
             ..Default::default()
         };
         let mut tops = Vec::new();
-        let _ = ctx.run_ui(raw, |root| {
+        ctx.run_ui(raw, |root| {
             egui::Panel::top("bar").show(root, |ui| {
                 egui::MenuBar::new().ui(ui, |ui| {
                     for name in ["File", "Machine"] {
@@ -260,7 +260,9 @@ mod tests {
                     switch_on_hover(ui.ctx(), &tops);
                 });
             });
-        });
+        })
+        .textures_delta
+        .clear();
         tops
     }
 

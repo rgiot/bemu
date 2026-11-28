@@ -212,9 +212,11 @@ mod tests {
             ..Default::default()
         };
         let mut chosen = None;
-        let _ = ctx.run_ui(raw, |root| {
+        ctx.run_ui(raw, |root| {
             egui::CentralPanel::default().show(root, |ui| chosen = browser.show(ui));
-        });
+        })
+        .textures_delta
+        .clear();
         chosen
     }
 
