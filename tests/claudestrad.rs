@@ -232,7 +232,7 @@ fn machine(machine: Machine, playcity: bool) -> MotherboardBuilder {
 
 /// The CSL script of a case: boot, `RUN"program`, one space per extra wait, a screenshot.
 fn script(case: &Case) -> String {
-    let mut s = String::from("csl_version 1.1\nreset\nwait 6000000\n");
+    let mut s = String::from("csl_version 1.4\nreset\nwait 6000000\n");
     s += &format!("disk_insert '{FIXTURES}/disks/{}'\n", case.disk);
     s += "key_delay 70000 70000 400000\n";
     s += &format!("key_output 'RUN\"{}\"\\(RET)'\n", case.program);
@@ -283,7 +283,7 @@ fn run(case: &Case, which: Machine, target: Option<&str>, m4: bool) -> RgbImage 
     // (an M4 stays plugged only if the machine is not rebuilt: no `reset` then)
     let reset = if m4 { "" } else { "reset\n" };
     let start = format!(
-        "csl_version 1.1\n{reset}wait 6000000\ndisk_insert '{FIXTURES}/disks/{}'\n\
+        "csl_version 1.4\n{reset}wait 6000000\ndisk_insert '{FIXTURES}/disks/{}'\n\
          key_delay 70000 70000 400000\nkey_output 'RUN\"{}\"\\(RET)'\nwait 4000000000\n",
         case.disk, case.program
     );

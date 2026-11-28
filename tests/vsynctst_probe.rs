@@ -26,7 +26,7 @@ fn the_picture_rises_one_text_row_when_the_hsync_is_missing_at_the_vsync() {
     let mut runner = CslRunner::new(out.to_str().unwrap());
     let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/claudestrad/disks");
     let mut script = String::from(
-        "csl_version 1.0\ncrtc_select 1\nreset\nwait 6000000\ndisk_insert 'VSYNCTST.DSK'\n\
+        "csl_version 1.4\ncrtc_select 1\nreset\nwait 6000000\ndisk_insert 'VSYNCTST.DSK'\n\
          key_delay 70000 70000 400000\nkey_output 'RUN\"VSYNCTST\\(RET)'\nwait 12000000\n",
     );
     for k in 0..8 {
