@@ -1,0 +1,310 @@
+{
+ "intro": [
+  "One block per test program: photos of the real machines, bemu's screens for CRTC 0, 1 and 2, and the lines that differ. Click an image for full size.",
+  "The values under \"Read from the photo\" were transcribed by hand from the photos (tests/fixtures/claudestrad/truth). Check a surprising one against its photo before deciding.",
+  "Borders come from a reading of each photo against bemu's text or picture (OCR of the camera photos fails on moire and glare), for the machine named in the photo. Photos taken with an M4 board are compared with bemu without one: the board's ROM answers the disc command, and its effect on the interrupt is not seen in the photos transcribed so far."
+ ],
+ "notes": {
+  "INKBORD": "Needs a CTM colour monitor emulation (the real border circuits); not comparable yet.",
+  "PCSON": "Audio test: the screen only names the sound playing, which a photo cannot compare.",
+  "CADRAGE": "Framing test. The photos of the GT65, CM14 and CTM 644 monitors crop the grid, so the framing cannot be compared by eye.",
+  "HALTTEST": "Red and green rectangles share their left edge on the real machines (colour photos), as in bemu. Their absolute position depends on the monitor.",
+  "HSYNCPOS": "Monitor effect, not CRTC: the picture follows the HSYNC through the monitor model (tests/hsyncpos_probe.rs)."
+ },
+ "verdicts": {
+  "AYLECT|crtc1": [
+   "ok",
+   "Same lines as the real screen."
+  ],
+  "AYSEQ|crtc1": [
+   "ok",
+   "Same 14 values on both series."
+  ],
+  "FDCRES|crtc1": [
+   "ok",
+   "Fixed: FORMAT returns C, 1<<N, SC, N as the real chip does (14 04 09 02, 14 02 04 01, ...)."
+  ],
+  "HALTPOS|crtc1": [
+   "ok",
+   "All 16 rows read the same, including the 3279 column and the K=15 row."
+  ],
+  "HALTPOS|crtc2": [
+   "ok",
+   "Fixed (CRTC 2 interrupt skew): K=0 and K=15 rows match the real CRTC 2."
+  ],
+  "INTLAT|crtc1": [
+   "ok",
+   "Fixed (IM 2 answers 1 us later): 11 of the 12 loop counts equal the real ones (INC HL 20455, LD A,R 15342, EXX 30678 ...). The NOP loop is 0.2 percent off: its count depends on where the interrupt lands in the loop."
+  ],
+  "INTLAT|crtc2": [
+   "ok",
+   "Same 12 counts (NOP 30678 with an M4, bemu 30659); photo with an M4."
+  ],
+  "HALTTEST|crtc0": [
+   "ok",
+   "Re-checked on the colour photos: the red and green rectangles share their left edge (within 0.2 us), as in bemu. Their absolute position depends on the monitor (the GT65 shows them further left), so only the relative offset counts."
+  ],
+  "HALTTEST|crtc2": [
+   "ok",
+   "Re-checked on the colour photos: the red and green rectangles share their left edge (within 0.2 us), as in bemu. Their absolute position depends on the monitor (the GT65 shows them further left), so only the relative offset counts."
+  ],
+  "HALTTST2|crtc1": [
+   "unclear",
+   "The photo is strongly skewed. Both show five bars stepping right, but the real 4th bar moves back left and bemu's never does."
+  ],
+  "HSYNCPOS|crtc1": [
+   "ok",
+   "Monitor line lock re-fitted on CLAUDESTRAD, which matches this photo: bemu follows the HSYNC with 0.9 ticks rms from its profile (tests/hsyncpos_probe.rs), smooth waves, no wobble."
+  ],
+  "HSYNCW|crtc1": [
+   "ok",
+   "Band shifts agree: 0, +0.5, +1.0 us in bemu against 0, +0.3, +0.75 us on the photo (camera tilt), repeated for the second series."
+  ],
+  "INKBORD|crtc1": [
+   "unclear",
+   "Needs a CTM monitor emulation: the real picture shows the colour monitor's own border circuits. Not comparable yet."
+  ],
+  "INKMODE|crtc1": [
+   "ok",
+   "Same layout: 8 stripes in X (jagged edges) and 8 in Y (straight)."
+  ],
+  "INKPOINT|crtc1": [
+   "ok",
+   "Five staircase lines from row 1 to row 8 on both."
+  ],
+  "INTPOS|crtc1": [
+   "ok",
+   "Same three rows (3284 3285 3286 3283 ...)."
+  ],
+  "INTPOS2|crtc1": [
+   "ok",
+   "Same three rows (3276 3273 3274 3275 ...)."
+  ],
+  "INTPOS2|crtc2": [
+   "ok",
+   "Fixed (CRTC 2 interrupt skew): first column reads 3272 like the real CRTC 2."
+  ],
+  "INTPOS3|crtc1": [
+   "ok",
+   "Fixed (an INT is now sampled on the last T-state of a write): all five rows match the real screen."
+  ],
+  "INTREP|crtc2": [
+   "ok",
+   "Fixed (CRTC 2 interrupt comes 4 ticks earlier, and writes are sampled): all rows match the real CRTC 2."
+  ],
+  "VSINT|crtc1": [
+   "ok",
+   "Fixed (IM 2 answers 1 us later): 3169, 3166, 3170, 3165 and the interrupt at 3297, as the real screen."
+  ],
+  "PALA14|crtc1": [
+   "ok",
+   "Fixed: a CRTC 1 drives the data bus in an OUT to A14=0, A9=A8=1, so &3FC4 selects 0 of 16 as on the real machine."
+  ],
+  "READYTST|crtc1": [
+   "ok",
+   "Fixed: a 3\" drive is READY 27 to 28 frames after its motor starts (real 27 28 28), READ ID works 30 frames after (real 31), first ST0 48."
+  ],
+  "SPINDWN2|crtc1": [
+   "ok",
+   "Fixed: READY after 13 frames on every short cut (real 11 to 19, mean 13)."
+  ],
+  "ROTATION|crtc1": [
+   "ok",
+   "Fixed: a 3\" disc turns in 204.7 ms: 200 turns = 2050 frames, as the real drive."
+  ],
+  "CRTCTEST|crtc0": [
+   "ok",
+   "VSYNC 13 x 10 us and TIME 1 match. &BE00 min differs (real about 120, bemu 127): a floating bus read, random on the real machine."
+  ],
+  "INKTEST|crtc1": [
+   "ok",
+   "Three bars (red, green, yellow), red one shorter on the left, same stagger."
+  ],
+  "KUKU|crtc0": [
+   "ok",
+   "Fixed: the real CRTC 0 draws a solid line with R6=0; only a CRTC 2 alternates video and border."
+  ],
+  "KUKU|crtc2": [
+   "ok",
+   "Dashed line near the top on both."
+  ],
+  "NMICUR|?": [
+   "ok",
+   "Sixteen readings of 027F on both.",
+   "crtc1"
+  ],
+  "PPIRACE|crtc2": [
+   "ok",
+   "Fixed (the harness pressed Space): 316 false reads against the real 307 to 313, values 00."
+  ],
+  "SPINDOWN|crtc1": [
+   "ok",
+   "Fixed: READY after 13 frames following a short cut, 23 following a longer one (real: 10 to 16, then 22 to 24). The real values vary with the disc's phase; bemu gives the mean."
+  ],
+  "SEEKJIT|crtc1": [
+   "ok",
+   "Fixed: 16 seeks of 2 tracks read about 184 loops (&00B8-&00B9), as the real drive."
+  ],
+  "SEEKJIT2|crtc1": [
+   "ok",
+   "Fixed: D0B stays set after a seek until SENSE INTERRUPT STATUS, so every row reads 'aucun changement en 0,7 s (D0B reste a 1)', 1894 loops a frame, ST0 20, as the real screen."
+  ],
+  "SEEKJIT3|crtc1": [
+   "ok",
+   "Fixed: SENSE INTERRUPT answers after 71 us: 1204 loops at 166 us, real 1213 at 164.9 us."
+  ],
+  "SEEKJIT4|crtc1": [
+   "ok",
+   "Fixed: 87, 185, 357, 701, 1389, 2765 loops for 1, 2, 4, 8, 16, 32 tracks; real 87, 184, 356, 700, 1388, 2764."
+  ],
+  "PLUSDMA|6128plus": [
+   "ok",
+   "Fixed: DMA executions 3 us later: 042 043 044 and 040 as on the real 6128+."
+  ],
+  "PLUSDMA2|6128plus": [
+   "ok",
+   "Fixed: the green bar sits 3 us right of the red one and the yellow one falls off the screen, as on the photo."
+  ],
+  "PLUSIM2|6128plus": [
+   "ok",
+   "Counts equal within one loop (0343/0342 ...), a phase effect; truth lines with tolerance."
+  ],
+  "R0ZTEST|crtc1": [
+   "ok",
+   "Same measurements on every row (42 1557 42, 640 1557 640, ..., 1464 / 1463 / 1438 / 1434)."
+  ],
+  "PCSON|?": [
+   "unclear",
+   "Audio test (PlayCity YMZ clock): the screen only says which sound is playing, the photos show a different raster test. Not comparable by sight.",
+   "crtc1"
+  ],
+  "CRTCTEST|crtc2": [
+   "ok",
+   "Same measurements: VSYNC 103 x 10 us, TIME 84, &BE00 255 / 255."
+  ],
+  "PALA14|crtc2": [
+   "ok",
+   "16 / 16 on the three lines, both."
+  ],
+  "PALA14B|crtc1": [
+   "ok",
+   "Fixed: row 2 reads C0 C0 C0 C0 and the last row C4, as on the real photo (low 6 data lines ANDed with R15)."
+  ],
+  "PALA14B|crtc2": [
+   "ok",
+   "All rows C4 except Z=&C5 / R15=&C6, which reads C5, on both."
+  ],
+  "INTREP|crtc1": [
+   "ok",
+   "Fixed: LD (HL),A row now alternates 64 63 as on the real photos."
+  ],
+  "PPIRACE|crtc1": [
+   "ok",
+   "Fixed (the harness pressed Space): about 41336 reads, 3000 interrupts, about 305 false reads, values 00 as on the real machine."
+  ],
+  "CADRAGE|?": [
+   "unclear",
+   "The photo (GT65 monitor) crops the grid on the left and bottom, so the framing cannot be compared by eye.",
+   "crtc1"
+  ],
+  "R0ZTEST|crtc0": [
+   "ok",
+   "Fixed: C4=32 C9=7 reads 1536 and C4=38 C9=7 reads 1280 as on the real CRTC 0; the OUTI / OUT(C),A rows differ by at most one step (1 us)."
+  ],
+  "VSYNCTST|crtc1": [
+   "ok",
+   "In the red-border state the picture rises one text row (8 lines), as on the real photo."
+  ],
+  "HSYNCPOS|crtc0": [
+   "unclear",
+   "Same smooth waves on the photo (CTM 644, with an M4) and in bemu, the amplitude and the bend of the lines alike; not measured line by line."
+  ],
+  "HSYNCPOS|crtc2": [
+   "unclear",
+   "Compared by eye only: waves of the same kind and amplitude (photo with an M4)."
+  ],
+  "INKMODE|crtc0": [
+   "ok",
+   "Same layout: the X zone has stepped edges, the Y zone straight ones (photo with an M4)."
+  ],
+  "INKMODE|crtc2": [
+   "ok",
+   "Same layout: the X zone has stepped edges, the Y zone straight ones (photo with an M4)."
+  ],
+  "INKPOINT|crtc0": [
+   "ok",
+   "Five staircase lines from row 1 to row 8 on both (photo with an M4)."
+  ],
+  "INKPOINT|crtc2": [
+   "ok",
+   "Five staircase lines from row 1 to row 8 on both (photo with an M4)."
+  ],
+  "HALTTST2|crtc0": [
+   "ok",
+   "Five bars, offsets 0, 0, +1, +2, 0 us on the GT65 and CTM 644 photos (measured in bar widths) and in bemu."
+  ],
+  "INTLAT|crtc0": [
+   "ok",
+   "Same 12 counts (NOP 30678 against bemu 30718, a phase effect); photo with an M4."
+  ],
+  "VSINT|crtc0": [
+   "ok",
+   "3169 / 3166 / 3170 / 3165 and the interrupt at 3297, as the real screen (photo with an M4)."
+  ],
+  "VSINT|crtc2": [
+   "unclear",
+   "The photo is a video: the title rolls, no table is read. bemu shows the title and no table either, steady; the roll is not reproduced."
+  ],
+  "HALTPOS|crtc0": [
+   "ok",
+   "Rows K=0 and K=15 read the same (3276 3277 3278 3279 ... and 3272 3273 3270 3271 ...); photo with an M4."
+  ],
+  "INTPOS|crtc0": [
+   "ok",
+   "Same three rows (3284 3285 3286 3283 ...); photo with an M4."
+  ],
+  "INTPOS|crtc2": [
+   "ok",
+   "Same rows, the CRTC 2 reading 3282 where the CRTC 1 reads 3286 (photo with an M4)."
+  ],
+  "INTPOS2|crtc0": [
+   "ok",
+   "Same three rows (3276 3273 3274 3275 ...); photo with an M4."
+  ],
+  "PPIRACE|crtc0": [
+   "ok",
+   "About 41335 reads, 3000 interrupts, about 304 false reads on both; the real false values read 5A, the M4 board answering the keyboard port, which bemu does not model."
+  ],
+  "CRTCTEST|crtc1": [
+   "ok",
+   "The photo is of an older version of the program (an extra PPI line): R14 21/21, R12 48 -> 0, R4 0, &BE00 min 0 max 32 as in bemu; R31 reads 255 on the photo and 127 in bemu, both valid for a type 1."
+  ],
+  "R0ZTEST|crtc2": [
+   "ok",
+   "Same measurements on every row (42, 640, 21, 618, 1429, 2496, 1424, 357); the OUTI row 63 reads 1438 on the photo and 1463 in bemu (1 us)."
+  ],
+  "Z80TYPE|crtc1": [
+   "ok",
+   "SCF and CCF read &28 255 times of 255 (Zilog), OUT (C),0 NMOS, LD A,I NMOS, as in bemu (photo with an M4)."
+  ],
+  "Z80TYPE|crtc2": [
+   "ok",
+   "SCF and CCF read &28 255 times of 255 (Zilog), OUT (C),0 NMOS, LD A,I NMOS, as in bemu (photo with an M4)."
+  ],
+  "PALA14|crtc0": [
+   "ok",
+   "16 / 16 on the three lines on both (photo with an M4)."
+  ],
+  "PALA14B|crtc0": [
+   "ok",
+   "All rows C4 except Z=&C5 / R15=&C6, which reads C5, on both (photo with an M4)."
+  ],
+  "HALTTEST|crtc1": [
+   "none",
+   "The photo is of a CPC+ and the case has no CPC+ picture from CLAUDESTRAD, so bemu was not run on a Plus: the bars share their left edge on the photo, as on bemu CRTC 1."
+  ]
+ },
+ "skip": [
+  "Z80TEST"
+ ]
+}

@@ -19,6 +19,9 @@
 //! * bemu's picture is written to `target/claudestrad/<case>_<machine>.png`, to put next to the
 //!   reference and the photos.
 //!
+//! `python3 tools/claudestrad_report.py` builds a page from bemu's pictures (`target/claudestrad/`), the
+//! photos, the transcribed lines and the verdicts in `report/verdicts.json`.
+//!
 //! Slow (minutes of emulated time over ~140 runs): they are ignored by default, run them with
 //! `cargo test --release --test claudestrad -- --ignored --nocapture`. Run one case with its name
 //! as a filter, e.g. `... --ignored intpos`.
