@@ -5,7 +5,7 @@ use serde_json::{json, Value};
 
 use super::{
     state, Arg, ArgKind, Command, CommandError, CommandTarget, ConfigGroup, Outcome, CONFIG_GROUPS,
-    CONFIG_TOGGLES, CONFIG_VALUES,
+    CONFIG_TOGGLES, CONFIG_TOGGLES_ON, CONFIG_VALUES,
 };
 
 /// The configuration of `target`, as JSON.
@@ -71,9 +71,12 @@ pub fn load(target: &mut dyn CommandTarget, text: &str) -> Result<Vec<String>, C
             Err(error) => notes.push(format!("{}: {error}", value.key)),
         }
     }
-    // the switches: left out, off; flipped when they are not as the file says
+    // the switches: left out, as they are by default; flipped when they are not as the file says
     for toggle in CONFIG_TOGGLES {
-        let wanted = config.get(toggle.key).and_then(Value::as_bool).unwrap_or(false);
+        let wanted = config
+            .get(toggle.key)
+            .and_then(Value::as_bool)
+            .unwrap_or(CONFIG_TOGGLES_ON.contains(&toggle.id));
         let now = state(toggle.id, target);
         if !now.enabled || now.checked == wanted {
             continue;
@@ -194,5 +197,21 @@ mod tests {
         let saved: Value = serde_json::from_str(&save(&mut target)).unwrap();
         assert_eq!(saved["frameSkip"], true);
         assert!(state("video-frame-skip-toggle", &target).enabled);
+    }
+
+    /// File > Autorun is on by default, in a configuration that leaves it out too.
+    #[test]
+    fn autorun_is_saved_and_on_without_its_key() {
+        let mut target = target();
+        assert!(target.1.autorun);
+        let saved: Value = serde_json::from_str(&save(&mut target)).unwrap();
+        assert_eq!(saved["autorun"], true);
+        Command::new("autorun-toggle").unwrap().execute(&mut target).unwrap();
+        let saved: Value = serde_json::from_str(&save(&mut target)).unwrap();
+        assert_eq!(saved["autorun"], false);
+        load(&mut target, "{}").unwrap();
+        assert!(target.1.autorun, "left out: on");
+        load(&mut target, r#"{"autorun": false}"#).unwrap();
+        assert!(!target.1.autorun);
     }
 }

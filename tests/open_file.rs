@@ -1,0 +1,206 @@
+//! `file-open`: what a person or a catalogue gives goes where it belongs: a disc in drive A (and
+//! started), a cartridge (the machine becomes a CPC+), an AMSDOS file, a snapshot, an archive's
+//! best file, with the others one menu away; a web page is no file.
+
+use std::io::Write;
+
+use amsrust::amsdos_file::HEADER_SIZE;
+use amsrust::commands::{Arg, Command, CommandError, CommandTarget, HostRequest, HostSettings};
+use amsrust::debug_server::DebugServer;
+use amsrust::fdc::FdcDrive;
+use amsrust::motherboard::{Motherboard, MotherboardBuilder};
+use amsrust::typist::T_STATES_PER_SECOND;
+
+/// LD A,&42 : LD (&9000),A : DI : JR $ — a mark in RAM, the CPU then held.
+const MARKER: [u8; 8] = [0x3e, 0x42, 0x32, 0x00, 0x90, 0xf3, 0x18, 0xfe];
+
+fn disc() -> Vec<u8> {
+    use cpclib_disc::amsdos::{AmsdosAddBehavior, AmsdosFile, AmsdosFileName, AmsdosManagerMut};
+    let mut disc = cpclib_disc::builder::single_head_data_dsk();
+    let name = AmsdosFileName::try_from("GAME.BIN").unwrap();
+    let game = AmsdosFile::binary_file_from_buffer(&name, 0x4000, 0x4000, &MARKER).unwrap();
+    AmsdosManagerMut::new_from_disc(&mut disc, cpclib_disc::edsk::Head::A)
+        .add_file(&game, None, false, false, AmsdosAddBehavior::FailIfPresent)
+        .unwrap();
+    let mut bytes = Vec::new();
+    disc.to_buffer(&mut bytes);
+    bytes
+}
+
+/// An AMSDOS binary at &4000 with its header.
+fn amsdos() -> Vec<u8> {
+    let mut header = vec![0u8; HEADER_SIZE];
+    header[1..9].copy_from_slice(b"GAME    ");
+    header[18] = 2;
+    header[21..23].copy_from_slice(&0x4000u16.to_le_bytes());
+    header[24..26].copy_from_slice(&(MARKER.len() as u16).to_le_bytes());
+    header[26..28].copy_from_slice(&0x4000u16.to_le_bytes());
+    let sum: u16 = header[..67].iter().map(|&b| u16::from(b)).sum();
+    header[67..69].copy_from_slice(&sum.to_le_bytes());
+    header.extend(MARKER);
+    header
+}
+
+fn cartridge() -> Vec<u8> {
+    amsrust::roms::PLUS_SYSTEM_UK.to_vec()
+}
+
+fn zip(files: &[(&str, Vec<u8>)]) -> Vec<u8> {
+    let mut writer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    for (name, data) in files {
+        writer.start_file(*name, zip::write::SimpleFileOptions::default()).unwrap();
+        writer.write_all(data).unwrap();
+    }
+    writer.finish().unwrap().into_inner()
+}
+
+/// A host that plays (autorun) with a debugger and settings.
+struct Host {
+    motherboard: Motherboard,
+    debugger: DebugServer,
+    settings: HostSettings,
+}
+
+impl Host {
+    fn new(model: &str) -> Self {
+        let mut builder = MotherboardBuilder::default();
+        builder.set_model(model.parse().unwrap());
+        let mut motherboard = builder.build();
+        while motherboard.t_state_counter().value() < 4 * T_STATES_PER_SECOND {
+            motherboard.execute_next_opcode_no_video();
+        }
+        Self { motherboard, debugger: DebugServer::offline(), settings: HostSettings::default() }
+    }
+
+    fn open(&mut self, name: &str, data: Vec<u8>) -> Result<(), CommandError> {
+        Command::with_arg("file-open", Arg::Bytes { name: name.into(), data })?
+            .execute(self)
+            .map(drop)
+    }
+
+    fn run(&mut self, seconds: f64) {
+        let end = self.motherboard.t_state_counter().value() + (seconds * T_STATES_PER_SECOND as f64) as usize;
+        while self.motherboard.t_state_counter().value() < end {
+            self.motherboard.execute_next_opcode_no_video();
+            self.debugger.after_instruction(&mut self.motherboard);
+        }
+    }
+
+    fn marked(&self) -> bool {
+        self.motherboard.read_bank_byte(2, 0x1000) == Some(0x42)
+    }
+}
+
+impl CommandTarget for Host {
+    fn motherboard(&self) -> &Motherboard {
+        &self.motherboard
+    }
+    fn motherboard_mut(&mut self) -> &mut Motherboard {
+        &mut self.motherboard
+    }
+    fn debugger(&self) -> Option<&DebugServer> {
+        Some(&self.debugger)
+    }
+    fn debugger_mut(&mut self) -> Option<&mut DebugServer> {
+        Some(&mut self.debugger)
+    }
+    fn debugger_and_motherboard(&mut self) -> Option<(&mut DebugServer, &mut Motherboard)> {
+        Some((&mut self.debugger, &mut self.motherboard))
+    }
+    fn settings(&self) -> Option<&HostSettings> {
+        Some(&self.settings)
+    }
+    fn settings_mut(&mut self) -> Option<&mut HostSettings> {
+        Some(&mut self.settings)
+    }
+    fn request(&mut self, _: HostRequest) -> Result<(), CommandError> {
+        Ok(())
+    }
+    fn can(&self, _: &HostRequest) -> bool {
+        true
+    }
+    fn autorun(&mut self, text: &str) {
+        self.debugger.autorun(&mut self.motherboard, text);
+    }
+}
+
+#[test]
+fn a_disc_goes_in_drive_a_and_starts() {
+    let mut host = Host::new("6128");
+    host.open("game.dsk", disc()).unwrap();
+    assert!(host.motherboard.fdc().has_disk(FdcDrive::A));
+    host.run(8.0);
+    assert!(host.marked());
+}
+
+#[test]
+fn an_amsdos_file_is_run_or_only_loaded_by_the_autorun_setting() {
+    let mut host = Host::new("6128");
+    host.open("GAME", amsdos()).unwrap();
+    host.run(1.0);
+    assert!(host.marked(), "run");
+    let mut host = Host::new("6128");
+    Command::new("autorun-toggle").unwrap().execute(&mut host).unwrap();
+    host.open("GAME", amsdos()).unwrap();
+    host.run(1.0);
+    assert!(!host.marked(), "autorun off: only loaded");
+    assert_eq!(host.motherboard.read_byte(0x4000), MARKER[0]);
+}
+
+#[test]
+fn a_cartridge_makes_the_machine_a_cpc_plus() {
+    let mut host = Host::new("464");
+    assert!(!host.motherboard.model().is_plus());
+    host.open("game.cpr", cartridge()).unwrap();
+    assert!(host.motherboard.model().is_plus());
+    assert!(host.motherboard.cartridge().is_some());
+}
+
+#[test]
+fn a_snapshot_restores_the_machine() {
+    let mut host = Host::new("6128");
+    host.motherboard.write_byte(0x9000, 0x77);
+    let sna = amsrust::snapshot::save_sna_bytes(&host.motherboard).unwrap();
+    host.motherboard.write_byte(0x9000, 0);
+    host.open("state.sna", sna).unwrap();
+    assert_eq!(host.motherboard.read_byte(0x9000), 0x77);
+}
+
+#[test]
+fn an_archive_opens_its_best_file_and_keeps_the_others_one_menu_away() {
+    let mut host = Host::new("6128");
+    let archive = zip(&[
+        ("readme.txt", b"hello".to_vec()),
+        ("cart/game.cpr", cartridge()),
+        ("discs/game.dsk", disc()),
+    ]);
+    host.open("demo.zip", archive).unwrap();
+    // the disc came first, not the cartridge
+    assert!(host.motherboard.fdc().has_disk(FdcDrive::A));
+    assert!(!host.motherboard.model().is_plus());
+    let hold = host.settings.media.archive.clone().expect("the archive is kept");
+    let paths: Vec<&str> = hold.entries.iter().map(|e| e.path.as_str()).collect();
+    assert_eq!(paths, ["discs/game.dsk", "cart/game.cpr"]);
+    assert_eq!(hold.current, 0);
+    // the cartridge, from the menu
+    Command::with_arg("open-archive-entry", Arg::Text("cart/game.cpr".into()))
+        .unwrap()
+        .execute(&mut host)
+        .unwrap();
+    assert!(host.motherboard.model().is_plus());
+    assert_eq!(host.settings.media.archive.as_ref().unwrap().current, 1);
+    // another file than an archive's forgets it
+    host.open("game.dsk", disc()).unwrap();
+    assert!(host.settings.media.archive.is_none());
+}
+
+#[test]
+fn a_web_page_and_an_unknown_file_are_refused() {
+    let mut host = Host::new("6128");
+    let error = host.open("index.php", b"<!DOCTYPE html><html><body>captcha".to_vec()).unwrap_err();
+    assert!(error.to_string().contains("web page"), "{error}");
+    let error = host.open("notes.txt", b"hello".to_vec()).unwrap_err();
+    assert!(error.to_string().contains("not a disc"), "{error}");
+    let error = host.open("empty.zip", zip(&[("a.txt", b"x".to_vec())])).unwrap_err();
+    assert!(error.to_string().contains("nothing to open"), "{error}");
+}

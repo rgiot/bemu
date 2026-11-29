@@ -1,0 +1,123 @@
+//! File > Autorun: a disc inserted by the `drive-a-select-disc` command starts by itself on a
+//! host that plays (a window, a page), is the user's choice (`autorun-toggle`), and never on a
+//! host that has its own timing (a CSL script, the debug server, a test).
+
+use amsrust::commands::{Arg, Command, CommandError, CommandTarget, HostRequest, HostSettings};
+use amsrust::debug_server::DebugServer;
+use amsrust::motherboard::Motherboard;
+use amsrust::typist::T_STATES_PER_SECOND;
+
+/// LD A,&42 : LD (&9000),A : DI : JR $ — a mark in RAM, the CPU then held.
+const MARKER: [u8; 8] = [0x3e, 0x42, 0x32, 0x00, 0x90, 0xf3, 0x18, 0xfe];
+
+fn disc() -> Vec<u8> {
+    use cpclib_disc::amsdos::{AmsdosAddBehavior, AmsdosFile, AmsdosFileName, AmsdosManagerMut};
+    let mut disc = cpclib_disc::builder::single_head_data_dsk();
+    let name = AmsdosFileName::try_from("GAME.BIN").unwrap();
+    let game = AmsdosFile::binary_file_from_buffer(&name, 0x4000, 0x4000, &MARKER).unwrap();
+    AmsdosManagerMut::new_from_disc(&mut disc, cpclib_disc::edsk::Head::A)
+        .add_file(&game, None, false, false, AmsdosAddBehavior::FailIfPresent)
+        .unwrap();
+    let mut bytes = Vec::new();
+    disc.to_buffer(&mut bytes);
+    bytes
+}
+
+/// A host with a debugger and settings; `playing`: it autoruns, as the window does.
+struct Host {
+    motherboard: Motherboard,
+    debugger: DebugServer,
+    settings: HostSettings,
+    playing: bool,
+}
+
+impl Host {
+    fn new(playing: bool) -> Self {
+        let mut motherboard = Motherboard::default();
+        while motherboard.t_state_counter().value() < 4 * T_STATES_PER_SECOND {
+            motherboard.execute_next_opcode_no_video();
+        }
+        Self { motherboard, debugger: DebugServer::offline(), settings: HostSettings::default(), playing }
+    }
+
+    fn insert(&mut self) {
+        Command::with_arg("drive-a-select-disc", Arg::Bytes { name: "game.dsk".into(), data: disc() })
+            .unwrap()
+            .execute(self)
+            .unwrap();
+    }
+
+    fn run(&mut self, seconds: f64) {
+        let end = self.motherboard.t_state_counter().value() + (seconds * T_STATES_PER_SECOND as f64) as usize;
+        while self.motherboard.t_state_counter().value() < end {
+            self.motherboard.execute_next_opcode_no_video();
+            self.debugger.after_instruction(&mut self.motherboard);
+        }
+    }
+
+    fn marked(&self) -> bool {
+        self.motherboard.read_bank_byte(2, 0x1000) == Some(0x42)
+    }
+}
+
+impl CommandTarget for Host {
+    fn motherboard(&self) -> &Motherboard {
+        &self.motherboard
+    }
+    fn motherboard_mut(&mut self) -> &mut Motherboard {
+        &mut self.motherboard
+    }
+    fn debugger(&self) -> Option<&DebugServer> {
+        Some(&self.debugger)
+    }
+    fn debugger_mut(&mut self) -> Option<&mut DebugServer> {
+        Some(&mut self.debugger)
+    }
+    fn debugger_and_motherboard(&mut self) -> Option<(&mut DebugServer, &mut Motherboard)> {
+        Some((&mut self.debugger, &mut self.motherboard))
+    }
+    fn settings(&self) -> Option<&HostSettings> {
+        Some(&self.settings)
+    }
+    fn settings_mut(&mut self) -> Option<&mut HostSettings> {
+        Some(&mut self.settings)
+    }
+    fn request(&mut self, _: HostRequest) -> Result<(), CommandError> {
+        Ok(())
+    }
+    fn can(&self, _: &HostRequest) -> bool {
+        true
+    }
+    fn autorun(&mut self, text: &str) {
+        if self.playing {
+            self.debugger.autorun(&mut self.motherboard, text);
+        }
+    }
+}
+
+#[test]
+fn a_disc_inserted_starts_by_itself() {
+    let mut host = Host::new(true);
+    assert!(host.settings.autorun, "on by default");
+    host.insert();
+    host.run(8.0);
+    assert!(host.marked(), "GAME.BIN ran");
+}
+
+#[test]
+fn autorun_is_the_users_choice() {
+    let mut host = Host::new(true);
+    Command::new("autorun-toggle").unwrap().execute(&mut host).unwrap();
+    assert!(!host.settings.autorun);
+    host.insert();
+    host.run(6.0);
+    assert!(!host.marked(), "nothing typed with autorun off");
+}
+
+#[test]
+fn a_host_with_its_own_timing_does_not_autorun() {
+    let mut host = Host::new(false);
+    host.insert();
+    host.run(6.0);
+    assert!(!host.marked());
+}

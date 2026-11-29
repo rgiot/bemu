@@ -50,6 +50,8 @@ pub struct MediaPaths {
     /// The disc images of the archive each drive's disc came from (their paths in it), when it
     /// came from one: the other versions or sides one may insert instead.
     pub archive_discs: [Vec<String>; 2],
+    /// The archive `file-open` opened last, with what it holds (File > Archive entry).
+    pub archive: Option<crate::open_media::ArchiveHold>,
     /// The snapshot last loaded or saved.
     pub snapshot: Option<PathBuf>,
     /// The tape's file.
@@ -174,6 +176,9 @@ pub struct HostSettings {
     /// A page too slow for real time makes the picture of some frames only (Video > Skip frames
     /// when too slow): off, every picture is made (a video recording wants that).
     pub frame_skip: bool,
+    /// A disc or a tape inserted starts by itself: the machine restarts and `RUN"` is typed once
+    /// BASIC waits for a key (File > Autorun).
+    pub autorun: bool,
     /// The CRTC / Gate Array writes drawn on the picture.
     pub overlay: bool,
     pub keyboard: KeyboardMapping,
@@ -281,6 +286,7 @@ impl Default for HostSettings {
             native_zoom: false,
             fullscreen: false,
             frame_skip: false,
+            autorun: true,
             overlay: false,
             keyboard: KeyboardMapping::default(),
             host_layout: None,

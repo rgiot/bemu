@@ -376,6 +376,8 @@ pub struct DebugServer {
     fps_window: (Instant, u64),
     typing: VecDeque<Vec<CpcKey>>,
     typed_pressed: Option<Vec<CpcKey>>,
+    /// What starts a disc or a tape by itself (see [`Self::autorun`]): typed once BASIC is ready.
+    autostart: Option<crate::typist::Typist>,
     typing_next_at: usize,
     /// Stops reported (breakpoint hits), for the emulation loop to show.
     last_stop: Option<u16>,
@@ -559,6 +561,7 @@ impl DebugServer {
             fps_window: (Instant::now(), 0),
             typing: VecDeque::new(),
             typed_pressed: None,
+            autostart: None,
             typing_next_at: 0,
             last_stop: None,
             quit: false,
@@ -789,6 +792,12 @@ impl DebugServer {
         self.fetched = Some((pc, instruction_bytes(motherboard, pc)));
         self.report_pause();
         self.type_due_keys(motherboard);
+        if let Some(typist) = &mut self.autostart {
+            typist.update(motherboard);
+            if typist.is_done() {
+                self.autostart = None;
+            }
+        }
     }
 
     /// An advanced breakpoint hit, if its condition holds: counted, and
@@ -1177,7 +1186,17 @@ impl DebugServer {
 
     /// Whether typed keys are still to come.
     pub fn is_typing(&self) -> bool {
-        !self.typing.is_empty() || self.typed_pressed.is_some()
+        !self.typing.is_empty()
+            || self.typed_pressed.is_some()
+            || self.autostart.as_ref().is_some_and(|typist| typist.started())
+    }
+
+    /// Restart the machine and type `text` once BASIC waits for a key (File > Autorun: a disc or a
+    /// tape just inserted starts by itself). The windows and the pages call it; a CSL script and
+    /// the API do not (their timing is their own).
+    pub fn autorun(&mut self, motherboard: &mut Motherboard, text: &str) {
+        motherboard.restart();
+        self.autostart = Some(crate::autorun::typist(text, motherboard));
     }
 
     /// The counters' names and NOPs, and whether each runs.

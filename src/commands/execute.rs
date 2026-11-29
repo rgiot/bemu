@@ -223,6 +223,10 @@ fn insert_disc(
     arg: &Arg,
 ) -> CommandResult {
     let (image, name) = load_disc(arg)?;
+    // File > Autorun: what to type once the machine has restarted with this disc in drive A
+    let typed = (index == 0 && target.settings().is_some_and(|s| s.autorun))
+        .then(|| crate::autorun::disc_command(&image))
+        .flatten();
     let has_files = target.has_file_system() && !matches!(arg, Arg::Bytes { .. });
     let write_back = target.settings().is_some_and(|s| s.save_discs);
     let mb = target.motherboard_mut();
@@ -232,6 +236,9 @@ fn insert_disc(
     }
     if let Some(settings) = target.settings_mut() {
         settings.media.disc_inserted(index, Some(name.clone()));
+    }
+    if let Some(typed) = &typed {
+        target.autorun(typed);
     }
     said(format!(
         "drive {}: {name}",
@@ -635,11 +642,12 @@ mod media;
 mod sound_video;
 mod tools;
 mod demozoo;
+mod open;
 
 type AreaRun = fn(&Command, &mut dyn CommandTarget) -> CommandResult;
 type AreaState = fn(&str, &StateCx) -> Option<CommandState>;
 
-const AREA_RUNS: [AreaRun; 7] = [
+const AREA_RUNS: [AreaRun; 8] = [
     media::run,
     debug::run,
     machine::run,
@@ -647,9 +655,10 @@ const AREA_RUNS: [AreaRun; 7] = [
     sound_video::run,
     tools::run,
     demozoo::run,
+    open::run,
 ];
 
-const AREA_STATES: [AreaState; 7] = [
+const AREA_STATES: [AreaState; 8] = [
     media::state,
     debug::state,
     machine::state,
@@ -657,6 +666,7 @@ const AREA_STATES: [AreaState; 7] = [
     sound_video::state,
     tools::state,
     demozoo::state,
+    open::state,
 ];
 
 /// Whether `id` has a behaviour (every command of the registry must).

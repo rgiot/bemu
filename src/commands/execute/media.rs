@@ -39,8 +39,13 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             let (name, bytes) = arg.bytes()?;
             let tape = crate::tape::Tape::from_cdt(&bytes).map_err(failed)?;
             target.motherboard_mut().insert_tape(Some(tape));
+            let autorun = target.settings().is_some_and(|s| s.autorun);
             if let Some(settings) = target.settings_mut() {
                 settings.media.tape = Some(name.clone());
+            }
+            if autorun {
+                let typed = crate::autorun::tape_command(target.motherboard().has_disc_interface());
+                target.autorun(&typed);
             }
             said(format!("tape: {name}"))
         }
@@ -98,18 +103,8 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
                 "Insert a cartridge",
                 ArgKind::OpenFile(&["cpr", "zip"])
             );
-            let cartridge = match &arg {
-                Arg::Bytes { name, data } => crate::asic::Cartridge::from_bytes(data, name, None),
-                other => {
-                    let (name, data) = other.bytes()?;
-                    crate::asic::Cartridge::from_bytes(&data, &name, None)
-                }
-            }
-            .map_err(failed)?;
-            let mb = target.motherboard_mut();
-            mb.insert_cartridge(Some(cartridge));
-            mb.restart();
-            done()
+            let (name, data) = arg.bytes()?;
+            insert_cartridge(target, &name, &data, false)
         }
         "cartridge-remove" => {
             let mb = target.motherboard_mut();
@@ -117,6 +112,13 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             mb.restart();
             done()
         }
+        "autorun-toggle" => {
+            let settings = settings(target)?;
+            settings.autorun = !settings.autorun;
+            done()
+        }
+        "load-file" => amsdos_file(command, target, false),
+        "run-file" => amsdos_file(command, target, true),
         "snapshot-load" => {
             let arg = arg!(
                 command,
@@ -304,6 +306,58 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
     }
 }
 
+/// Put the cartridge `data` (a CPR, or a zip holding one) in the machine, which restarts. A
+/// machine that is not a CPC+ is one first (`switch_model`), else it is refused.
+pub(super) fn insert_cartridge(
+    target: &mut dyn CommandTarget,
+    name: &str,
+    data: &[u8],
+    switch_model: bool,
+) -> CommandResult {
+    let cartridge = crate::asic::Cartridge::from_bytes(data, name, None).map_err(failed)?;
+    let mb = target.motherboard_mut();
+    if !mb.model().is_plus() {
+        if !switch_model {
+            return Err(CommandError::Unavailable("a cartridge goes in a CPC+".into()));
+        }
+        mb.change_model(CpcModel::Cpc6128Plus);
+    }
+    mb.insert_cartridge(Some(cartridge));
+    mb.restart();
+    said(format!("cartridge: {name}"))
+}
+
+/// `load-file` and `run-file`: an AMSDOS file in memory as `LOAD` and `RUN"` put it there.
+fn amsdos_file(command: &Command, target: &mut dyn CommandTarget, run: bool) -> CommandResult {
+    let title = if run { "Run an Amsdos file" } else { "Load an Amsdos file" };
+    let arg = arg!(command, title, ArgKind::OpenFile(&[]));
+    let (name, bytes) = arg.bytes()?;
+    let program = crate::amsdos_file::parse(&bytes).map_err(|e| failed(format!("{name}: {e}")))?;
+    start_program(target, program, run)?;
+    said(format!("{name}: {}", if run { "run" } else { "loaded" }))
+}
+
+/// Put `program` in memory, and start it when `run`: both once the firmware waits for a key (the
+/// BASIC area and the firmware's state are set up by then).
+pub(super) fn start_program(
+    target: &mut dyn CommandTarget,
+    program: crate::amsdos_file::Program,
+    run: bool,
+) -> Result<(), CommandError> {
+    program.check(target.motherboard()).map_err(CommandError::Invalid)?;
+    let text = if run { program.typed_to_start().unwrap_or_default() } else { "" };
+    target.when_ready(
+        text,
+        Some(Box::new(move |mb| {
+            if let Err(error) = program.load(mb) {
+                eprintln!("load-file: {error}");
+            } else if run {
+                program.start(mb);
+            }
+        })),
+    )
+}
+
 /// How `id` shows, if it is one of this area's.
 #[allow(unused_variables)]
 pub(super) fn state(id: &str, cx: &StateCx) -> Option<CommandState> {
@@ -339,6 +393,11 @@ pub(super) fn state(id: &str, cx: &StateCx) -> Option<CommandState> {
         },
         "tape-stop" => CommandState::enabled(mb.tape_deck().is_some_and(|deck| deck.playing())),
         "cartridge-insert" | "cartridge-remove" => CommandState::enabled(mb.model().is_plus()),
+        "autorun-toggle" => CommandState {
+            enabled: has_settings,
+            checked: settings.is_some_and(|s| s.autorun),
+        },
+        "load-file" | "run-file" => CommandState::enabled(true),
         "snapshot-load" => CommandState::enabled(true),
         "snapshot-save" => CommandState::enabled(true),
         "snapshot-update" => {

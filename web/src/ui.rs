@@ -169,6 +169,9 @@ impl CommandTarget for Target<'_> {
     fn debugger_and_motherboard(&mut self) -> Option<(&mut DebugServer, &mut Motherboard)> {
         Some((self.debugger, self.motherboard))
     }
+    fn autorun(&mut self, text: &str) {
+        self.debugger.autorun(self.motherboard, text);
+    }
     fn settings(&self) -> Option<&HostSettings> {
         Some(self.settings)
     }

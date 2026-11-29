@@ -25,6 +25,7 @@ pub fn typist(text: &str, motherboard: &crate::motherboard::Motherboard) -> crat
         boot_seconds(motherboard) + AUTORUN_MARGIN_SECONDS,
         motherboard.keyboard_layout(),
     )
+    .starting_at(motherboard.t_state_counter().value())
 }
 
 /// When to start typing on `motherboard` once reset, when the firmware cannot be watched (a fixed
@@ -95,10 +96,37 @@ pub fn media_kind(name: &str, bytes: &[u8]) -> Option<MediaKind> {
     }
 }
 
-/// The program to `RUN` when nobody names one: an obvious menu / loader name, then the biggest
-/// `.BIN`, then the biggest `.BAS`, then a lone file without extension, then whatever real file
-/// sorts first. Only entries [`AmsdosEntry::is_plausible_filename`] accepts (real files, not
-/// CATART), and of user 0 (the one `RUN"` reads).
+/// How much a catalogue entry looks like the program to `RUN`: CPCEC's ranking (a small first
+/// extent, a visible file, the name `DISC` or `DISK` or a `-` first, no extension, then `BAS`
+/// and `BIN`), with this emulator's names of loaders (`RUN`, `MENU`, `LOADER`, `START`, `INTRO`).
+fn score(entry: &AmsdosEntry) -> i32 {
+    let mut score = 33 - i32::from(entry.records) / 4;
+    if !entry.hidden {
+        score += 48;
+    }
+    let name = entry.name.to_ascii_uppercase();
+    if name == "DISC" || name == "DISK" {
+        score += 128;
+    } else if name.starts_with('-') {
+        score += 40;
+    } else if name == "RUN" {
+        score += 100;
+    } else if ["MENU", "LOADER", "START", "INTRO"].iter().any(|word| name.contains(word)) {
+        score += 20;
+    }
+    match entry.extension.to_ascii_uppercase().as_str() {
+        "" => score += 32,
+        "BAS" => score += 30,
+        "BIN" => score += 28,
+        _ => {}
+    }
+    score
+}
+
+/// The program to `RUN` when nobody names one: the entry [`score`] likes best (the first of the
+/// equals). Only entries [`AmsdosEntry::is_plausible_filename`] accepts (real files, not CATART),
+/// of user 0 (the one `RUN"` reads), and with something in them (CPCEC: 1 to 128 records in the
+/// first extent); a lone file is the program, and with nothing better the first by name.
 pub fn pick_program(catalog: &[AmsdosEntry]) -> Option<&AmsdosEntry> {
     let real: Vec<&AmsdosEntry> = catalog
         .iter()
@@ -107,33 +135,13 @@ pub fn pick_program(catalog: &[AmsdosEntry]) -> Option<&AmsdosEntry> {
     if let [only] = real.as_slice() {
         return Some(only);
     }
-    let by_name = |wanted: &str| {
-        real.iter()
-            .find(|e| e.name.eq_ignore_ascii_case(wanted))
-            .copied()
-    };
-    let contains = |needle: &str| {
-        real.iter()
-            .filter(|e| e.name.to_ascii_uppercase().contains(needle))
-            .max_by_key(|e| e.records)
-            .copied()
-    };
-    let biggest_with_extension = |extension: &str| {
-        real.iter()
-            .filter(|e| e.extension.eq_ignore_ascii_case(extension))
-            .max_by_key(|e| e.records)
-            .copied()
-    };
-    by_name("DISC")
-        .or_else(|| by_name("RUN"))
-        .or_else(|| contains("MENU"))
-        .or_else(|| contains("LOADER"))
-        .or_else(|| contains("START"))
-        .or_else(|| contains("INTRO"))
-        .or_else(|| biggest_with_extension("BAS"))
-        .or_else(|| biggest_with_extension("BIN"))
-        .or_else(|| biggest_with_extension(""))
-        .or_else(|| real.iter().min_by_key(|e| e.filename()).copied())
+    let mut best: Option<&AmsdosEntry> = None;
+    for entry in real.iter().copied().filter(|e| (1..=128).contains(&e.records)) {
+        if best.is_none_or(|best| score(entry) > score(best)) {
+            best = Some(entry);
+        }
+    }
+    best.or_else(|| real.iter().min_by_key(|e| e.filename()).copied())
 }
 
 /// Whether the disc is in the system (CP/M) format: its sectors numbered from &41.
@@ -193,6 +201,37 @@ mod tests {
         assert_eq!(pick_program(&catalog).unwrap().filename(), "GAME.BAS");
     }
 
+    fn full(name: &str, extension: &str, records: u8, hidden: bool) -> AmsdosEntry {
+        AmsdosEntry { hidden, ..entry(name, extension, records) }
+    }
+
+    #[test]
+    fn cpcecs_ranking() {
+        // the name DISC (or DISK) first, whatever the rest
+        let catalog = [full("MENU", "BAS", 1, false), full("DISK", "", 120, false)];
+        assert_eq!(pick_program(&catalog).unwrap().filename(), "DISK");
+        // a dash first: the scene's shortcut, ahead of a big binary
+        let catalog = [full("DEMO", "BIN", 100, false), full("-GO", "", 100, false)];
+        assert_eq!(pick_program(&catalog).unwrap().filename(), "-GO");
+        // a visible file beats a hidden one
+        let catalog = [full("HIDDEN", "BAS", 1, true), full("SHOWN", "BAS", 1, false)];
+        assert_eq!(pick_program(&catalog).unwrap().filename(), "SHOWN.BAS");
+        // no extension, then BAS, then BIN, then the rest
+        let catalog = [
+            full("AAA", "DAT", 20, false),
+            full("BBB", "BIN", 20, false),
+            full("CCC", "BAS", 20, false),
+            full("DDD", "", 20, false),
+        ];
+        assert_eq!(pick_program(&catalog).unwrap().filename(), "DDD");
+        // the equals: the first
+        let catalog = [full("ONE", "BAS", 8, false), full("TWO", "BAS", 8, false)];
+        assert_eq!(pick_program(&catalog).unwrap().filename(), "ONE.BAS");
+        // an empty file (no record) is not a program while another is
+        let catalog = [full("EMPTY", "BAS", 0, false), full("FULL", "DAT", 5, false)];
+        assert_eq!(pick_program(&catalog).unwrap().filename(), "FULL.DAT");
+    }
+
     #[test]
     fn catart_entries_are_not_programs() {
         let catalog = [entry("\x1f\x01\x02", "\x0f", 0), entry("DEMO", "", 80)];
@@ -214,138 +253,5 @@ mod tests {
     fn a_tape_is_redirected_on_a_disc_machine() {
         assert!(tape_command(true).starts_with("|TAPE"));
         assert!(tape_command(false).starts_with("RUN\""));
-    }
-}
-
-/// Result of analyzing an AMSDOS or binary file header.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum AmsdosFileAnalysis {
-    /// BASIC program with AMSDOS header: load at `load_address`, then type `RUN`.
-    Basic { load_address: u16, data: Vec<u8> },
-    /// Binary program with AMSDOS header: load at `load_address`, set PC to `entry_point`.
-    Binary { load_address: u16, entry_point: u16, data: Vec<u8> },
-    /// No AMSDOS header: treat as ASCII text to type.
-    Ascii { text: String },
-}
-
-/// Analyze a file's AMSDOS header (128 bytes, checksum of bytes 0-66 at 67-68).
-/// Returns how the file should be loaded and run.
-///
-/// - BASIC header: load data at address, then type `RUN`
-/// - Binary header: load data at address, set PC to entry point
-/// - No valid header: treat as ASCII text
-pub fn analyze_amsdos_file(_name: &str, bytes: &[u8]) -> AmsdosFileAnalysis {
-    // Check if we have at least 128 bytes for a valid AMSDOS header
-    if bytes.len() < 128 {
-        // Not enough data for AMSDOS header - treat as ASCII
-        let text = String::from_utf8_lossy(bytes).to_string();
-        return AmsdosFileAnalysis::Ascii { text };
-    }
-
-    // Verify checksum: sum of bytes 0-66 equals bytes 67-68 (little-endian)
-    let sum: u16 = bytes[..67].iter().map(|&b| b as u16).sum();
-    let checksum = u16::from_le_bytes([bytes[67], bytes[68]]);
-
-    if sum != checksum {
-        // Invalid checksum - treat as ASCII
-        let text = String::from_utf8_lossy(bytes).to_string();
-        return AmsdosFileAnalysis::Ascii { text };
-    }
-
-    // Valid AMSDOS header detected
-    let load_address = u16::from_le_bytes([bytes[21], bytes[22]]);
-    let entry_point = u16::from_le_bytes([bytes[26], bytes[27]]);
-    let data_length = u16::from_le_bytes([bytes[24], bytes[25]]) as usize;
-    let data_end = (128 + data_length).min(bytes.len());
-    let data = bytes[128..data_end].to_vec();
-
-    // Determine if it's BASIC or Binary based on the entry point
-    // In AMSDOS, BASIC files typically have entry point equal to load address (or 0)
-    // Binary files have a different entry point
-    if entry_point == load_address || entry_point == 0 {
-        // BASIC file: load and RUN
-        AmsdosFileAnalysis::Basic { load_address, data }
-    } else {
-        // Binary file: load and jump to entry point
-        AmsdosFileAnalysis::Binary { load_address, entry_point, data }
-    }
-}
-
-#[cfg(test)]
-mod amsdos_tests {
-    use super::*;
-
-    #[test]
-    fn valid_basic_header() {
-        // Create a fake BASIC AMSDOS header
-        let mut header = vec![0u8; 128];
-        header[21..23].copy_from_slice(&0x170u16.to_le_bytes()); // load address
-        header[24..26].copy_from_slice(&4u16.to_le_bytes()); // length = 4 bytes
-        header[26..28].copy_from_slice(&0x170u16.to_le_bytes()); // entry = load (BASIC)
-        let sum: u16 = header[..67].iter().map(|&b| b as u16).sum();
-        header[67..69].copy_from_slice(&sum.to_le_bytes());
-        header.extend_from_slice(&[0x01, 0x02, 0x03, 0x04]); // data
-
-        let result = analyze_amsdos_file("test.bin", &header);
-        match result {
-            AmsdosFileAnalysis::Basic { load_address, data } => {
-                assert_eq!(load_address, 0x170);
-                assert_eq!(data, vec![1, 2, 3, 4]);
-            }
-            _ => panic!("expected Basic, got {:?}", result),
-        }
-    }
-
-    #[test]
-    fn valid_binary_header() {
-        // Create a fake binary AMSDOS header
-        let mut header = vec![0u8; 128];
-        header[21..23].copy_from_slice(&0x4000u16.to_le_bytes()); // load address
-        header[24..26].copy_from_slice(&4u16.to_le_bytes()); // length = 4 bytes
-        header[26..28].copy_from_slice(&0x4004u16.to_le_bytes()); // entry != load (binary)
-        let sum: u16 = header[..67].iter().map(|&b| b as u16).sum();
-        header[67..69].copy_from_slice(&sum.to_le_bytes());
-        header.extend_from_slice(&[0x01, 0x02, 0x03, 0x04]); // data
-
-        let result = analyze_amsdos_file("test.bin", &header);
-        match result {
-            AmsdosFileAnalysis::Binary { load_address, entry_point, data } => {
-                assert_eq!(load_address, 0x4000);
-                assert_eq!(entry_point, 0x4004);
-                assert_eq!(data, vec![1, 2, 3, 4]);
-            }
-            _ => panic!("expected Binary, got {:?}", result),
-        }
-    }
-
-    #[test]
-    fn no_header_ascii() {
-        let bytes = b"HELLO WORLD";
-        let result = analyze_amsdos_file("test.txt", bytes);
-        match result {
-            AmsdosFileAnalysis::Ascii { text } => {
-                assert_eq!(text, "HELLO WORLD");
-            }
-            _ => panic!("expected Ascii, got {:?}", result),
-        }
-    }
-
-    #[test]
-    fn invalid_checksum_ascii() {
-        let mut header = vec![0u8; 128];
-        header[21..23].copy_from_slice(&0x170u16.to_le_bytes());
-        header[24..26].copy_from_slice(&4u16.to_le_bytes());
-        header[26..28].copy_from_slice(&0x170u16.to_le_bytes());
-        header[67..69].copy_from_slice(&0xDEADu16.to_le_bytes()); // wrong checksum
-        header.extend_from_slice(&[0x01, 0x02, 0x03, 0x04]);
-
-        let result = analyze_amsdos_file("test.bin", &header);
-        match result {
-            AmsdosFileAnalysis::Ascii { text } => {
-                // Should contain the raw bytes as text
-                assert!(!text.is_empty());
-            }
-            _ => panic!("expected Ascii, got {:?}", result),
-        }
     }
 }

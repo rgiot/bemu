@@ -6,7 +6,6 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use crate::commands::{Arg, Command};
-use crate::autorun::{analyze_amsdos_file, AmsdosFileAnalysis};
 use databases::{CpcPowerProduction, Demozoo, Production, ProductionDetails};
 
 /// Extensions to ignore as downloads (videos, images, docs).
@@ -118,49 +117,14 @@ impl crate::ui::window::ViewWindow for DemozooView {
                     self.state.lock().unwrap().play = Play::Idle;
                     self.state.lock().unwrap().status = "archive in drive A — autorunning…".to_owned();
                 } else {
-                    // No disc images inside: look for a BASIC file and run it.
-let has_bas = bytes.starts_with(b"PK\x03\x04") && {
-                    zip::ZipArchive::new(std::io::Cursor::new(&bytes))
-                        .map(|a| a.file_names().any(|n| n.to_ascii_lowercase().ends_with(".bas")))
-                        .unwrap_or(false)
-                };
-                    let analysis = if has_bas {
-                        Some(analyze_amsdos_file(&filename, &bytes))
-                    } else {
-                        None
-                    };
+                    // no disc image inside: the shared open-file dispatcher takes over in step 3
                     self.state.lock().unwrap().play = Play::Idle;
-                    self.state.lock().unwrap().status = match analysis {
-                        Some(AmsdosFileAnalysis::Basic { load_address, data }) => {
-                            format!("BASIC at {:04X} in archive ({} bytes data)", load_address, data.len())
-                        }
-                        Some(AmsdosFileAnalysis::Binary { load_address, .. }) => {
-                            format!("binary at {:04X} in archive (unsupported)", load_address)
-                        }
-                        Some(AmsdosFileAnalysis::Ascii { .. }) => {
-                            format!("downloaded archive with BASIC text: {}", filename)
-                        }
-                        None => format!("downloaded archive (no disc or BASIC): {}", filename),
-                    };
+                    self.state.lock().unwrap().status =
+                        format!("downloaded archive (no disc): {}", filename);
                 }
             } else if is_basic(&filename) {
-                // Plain .bas file: analyse AMSDOS header, show status.
-                let bytes = std::fs::read(&path).unwrap_or_default();
-                let analysis = analyze_amsdos_file(&filename, &bytes);
-                match analysis {
-                    AmsdosFileAnalysis::Ascii { .. } => {
-                        self.state.lock().unwrap().play = Play::Idle;
-                        self.state.lock().unwrap().status = format!("downloaded BASIC (text): {}", filename);
-                    }
-                    AmsdosFileAnalysis::Basic { load_address, data } => {
-                        self.state.lock().unwrap().play = Play::Idle;
-                        self.state.lock().unwrap().status = format!("BASIC header at {:04X} loaded ({} bytes data)", load_address, data.len());
-                    }
-                    AmsdosFileAnalysis::Binary { load_address, .. } => {
-                        self.state.lock().unwrap().play = Play::Idle;
-                        self.state.lock().unwrap().status = format!("binary at {:04X} (unsupported from demozoo)", load_address);
-                    }
-                }
+                self.state.lock().unwrap().play = Play::Idle;
+                self.state.lock().unwrap().status = format!("downloaded: {}", filename);
             } else {
                 // Unknown file type: just show as downloaded
                 self.state.lock().unwrap().play = Play::Idle;

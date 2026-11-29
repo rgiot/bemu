@@ -2,6 +2,8 @@
 #![recursion_limit = "256"]
 
 pub mod asic;
+pub mod amsdos_file;
+pub mod open_media;
 pub mod autorun;
 pub mod chip;
 
