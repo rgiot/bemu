@@ -361,7 +361,10 @@ impl CatalogueView {
             }
         });
         ui.separator();
-        let row_height = ui.text_style_height(&egui::TextStyle::Body) * 2.4;
+        // a fixed height: a text too long for its row scrolls (the hovered and the selected row)
+        // or ends with an ellipsis, it does not make the row taller
+        let row_height =
+            ui.text_style_height(&egui::TextStyle::Body) + ui.text_style_height(&egui::TextStyle::Small) + 8.0;
         let mut clicked = None;
         egui::ScrollArea::vertical().id_salt("catalogue-list").auto_shrink([false, false]).show_rows(
             ui,
@@ -371,25 +374,7 @@ impl CatalogueView {
                 for index in rows {
                     let entry = &entries[index];
                     let selected = self.selected.as_deref() == Some(entry.id.as_str());
-                    let mut line = egui::text::LayoutJob::default();
-                    let body = egui::TextStyle::Body.resolve(ui.style());
-                    let small = egui::TextStyle::Small.resolve(ui.style());
-                    line.append(&entry.title, 0.0, egui::TextFormat::simple(body, ui.visuals().strong_text_color()));
-                    let detail = [entry.authors.as_str(), entry.kind.as_str(), entry.date.as_str()]
-                        .iter()
-                        .filter(|text| !text.is_empty())
-                        .copied()
-                        .collect::<Vec<_>>()
-                        .join(" · ");
-                    line.append(
-                        &format!("\n{detail}"),
-                        0.0,
-                        egui::TextFormat::simple(small, ui.visuals().weak_text_color()),
-                    );
-                    if ui
-                        .add(egui::Button::selectable(selected, line).min_size(egui::vec2(ui.available_width(), 0.0)))
-                        .clicked()
-                    {
+                    if list_row(ui, row_height, selected, entry).clicked() {
                         clicked = Some(entry.clone());
                     }
                 }
@@ -590,6 +575,91 @@ impl CatalogueView {
     }
 }
 
+/// How far a text that overflows its row by `overflow` points is pushed left at `time` seconds:
+/// it waits at the start, scrolls to its end, waits, and comes back.
+fn marquee_offset(time: f64, overflow: f32) -> f32 {
+    const SPEED: f64 = 45.0; // points per second
+    const PAUSE: f64 = 1.0;
+    let overflow = f64::from(overflow.max(0.0));
+    if overflow == 0.0 {
+        return 0.0;
+    }
+    let travel = overflow / SPEED;
+    let cycle = 2.0 * (travel + PAUSE);
+    let phase = time.rem_euclid(cycle);
+    let offset = if phase < PAUSE {
+        0.0
+    } else if phase < PAUSE + travel {
+        (phase - PAUSE) / travel * overflow
+    } else if phase < 2.0 * PAUSE + travel {
+        overflow
+    } else {
+        (1.0 - (phase - 2.0 * PAUSE - travel) / travel) * overflow
+    };
+    offset as f32
+}
+
+/// One line of the list: the title and under it the authors, the kind and the date, on a fixed
+/// height.
+fn list_row(ui: &mut egui::Ui, height: f32, selected: bool, entry: &Entry) -> egui::Response {
+    let (rect, response) =
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), height), egui::Sense::click());
+    if !ui.is_rect_visible(rect) {
+        return response;
+    }
+    let visuals = ui.visuals();
+    if selected {
+        ui.painter().rect_filled(rect, 3.0, visuals.selection.bg_fill);
+    } else if response.hovered() {
+        ui.painter().rect_filled(rect, 3.0, visuals.widgets.hovered.weak_bg_fill);
+    }
+    let detail = [entry.authors.as_str(), entry.kind.as_str(), entry.date.as_str()]
+        .iter()
+        .filter(|text| !text.is_empty())
+        .copied()
+        .collect::<Vec<_>>()
+        .join(" · ");
+    let area = rect.shrink2(egui::vec2(4.0, 3.0));
+    let painter = ui.painter().with_clip_rect(area);
+    let moving = selected || response.hovered();
+    let time = ui.input(|i| i.time);
+    let lines = [
+        (&entry.title, egui::TextStyle::Body, visuals.strong_text_color()),
+        (&detail, egui::TextStyle::Small, visuals.weak_text_color()),
+    ];
+    let mut top = area.top();
+    let mut animating = false;
+    for (text, style, color) in lines {
+        let font = style.resolve(ui.style());
+        let galley = if moving {
+            // the whole text, pushed left while it scrolls
+            painter.layout_no_wrap(text.clone(), font, color)
+        } else {
+            // cut at the end of the row with an ellipsis
+            let mut job = egui::text::LayoutJob::simple_singleline(text.clone(), font, color);
+            job.wrap.max_width = area.width();
+            job.wrap.max_rows = 1;
+            job.wrap.break_anywhere = true;
+            job.wrap.overflow_character = Some('…');
+            painter.layout_job(job)
+        };
+        let overflow = galley.size().x - area.width();
+        let offset = if moving && overflow > 0.0 {
+            animating = true;
+            marquee_offset(time, overflow)
+        } else {
+            0.0
+        };
+        let height = galley.size().y;
+        painter.galley(egui::pos2(area.left() - offset, top), galley, color);
+        top += height;
+    }
+    if animating {
+        ui.ctx().request_repaint();
+    }
+    response
+}
+
 /// A texture from the bytes of a picture (what the `image` crate reads).
 fn texture_of(ctx: &egui::Context, name: &str, bytes: &[u8]) -> Option<egui::TextureHandle> {
     let rgba = image::load_from_memory(bytes).ok()?.to_rgba8();
@@ -707,6 +777,55 @@ mod tests {
         while !done() {
             assert!(start.elapsed() < Duration::from_secs(5), "{what}: too long");
             std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[test]
+    fn a_row_keeps_its_height_whatever_its_title() {
+        let ctx = egui::Context::default();
+        let long = "A very long title that cannot fit in a list one third of a window wide ".repeat(6);
+        let entries = [
+            Entry { id: "1".into(), title: "Short".into(), ..Default::default() },
+            Entry { id: "2".into(), title: long.clone(), authors: long.clone(), kind: "demo".into(), date: "2024".into() },
+        ];
+        let mut heights = Vec::new();
+        // the second frame, with the pointer on the long row: it scrolls, still the same height
+        for pointer in [None, Some(egui::pos2(60.0, 60.0))] {
+            let mut input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(300.0, 300.0))),
+                ..Default::default()
+            };
+            if let Some(pos) = pointer {
+                input.events.push(egui::Event::PointerMoved(pos));
+            }
+            ctx.run_ui(input, |root| {
+                egui::CentralPanel::default().show(root, |ui| {
+                    for entry in &entries {
+                        heights.push(list_row(ui, 36.0, false, entry).rect.height());
+                    }
+                });
+            })
+            .textures_delta
+            .clear();
+        }
+        assert!(heights.iter().all(|h| *h == 36.0), "{heights:?}");
+    }
+
+    #[test]
+    fn a_long_text_scrolls_to_its_end_and_back() {
+        // short enough: still
+        assert_eq!(marquee_offset(5.0, 0.0), 0.0);
+        let overflow = 90.0; // 2 s of travel at 45 points a second
+        assert_eq!(marquee_offset(0.0, overflow), 0.0, "waits at the start");
+        assert_eq!(marquee_offset(0.99, overflow), 0.0);
+        assert!((marquee_offset(2.0, overflow) - 45.0).abs() < 0.01, "half way");
+        assert_eq!(marquee_offset(3.5, overflow), overflow, "waits at the end");
+        assert!((marquee_offset(5.0, overflow) - 45.0).abs() < 0.01, "and comes back");
+        // the same each cycle (6 s)
+        assert_eq!(marquee_offset(6.0, overflow), marquee_offset(0.0, overflow));
+        for t in 0..60 {
+            let offset = marquee_offset(f64::from(t) * 0.37, overflow);
+            assert!((0.0..=overflow).contains(&offset));
         }
     }
 
