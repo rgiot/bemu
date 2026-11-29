@@ -3,7 +3,10 @@
 
     cargo build --release --example ocr_dump
     cargo test --release --test claudestrad -- --include-ignored     # bemu's screens: target/claudestrad/
-    python3 tools/claudestrad_report.py [OUT_DIR]                    # default: target/claudestrad_report
+    python3 tools/claudestrad_report.py [OUT_DIR] [--fragment]       # default: target/claudestrad_report
+
+With --fragment the page is only the title, the style and <main> (no <html>, <head> or <body>), the
+form a page host that adds its own skeleton wants (the artifact page of the project is published so).
 
 Needs Python 3 with Pillow, and ffmpeg (to read the AVIF photos). Writes OUT_DIR/index.html (one
 block per program: the photos, bemu's screens, CLAUDESTRAD's, the transcribed lines against what bemu
@@ -27,7 +30,9 @@ FIX = ROOT + '/tests/fixtures/claudestrad'
 PH, REF, TR = FIX + '/photos', FIX + '/refs', FIX + '/truth'
 OUR = ROOT + '/target/claudestrad'
 OCR = ROOT + '/target/release/examples/ocr_dump'
-OUT = sys.argv[1] if len(sys.argv) > 1 else ROOT + '/target/claudestrad_report'
+ARGS = [a for a in sys.argv[1:] if not a.startswith('--')]
+FRAGMENT = '--fragment' in sys.argv
+OUT = ARGS[0] if ARGS else ROOT + '/target/claudestrad_report'
 JS = json.load(open(FIX + '/report/verdicts.json'))
 V, NOTES, INTRO = JS['verdicts'], JS['notes'], JS['intro']
 COL = {'ok': (31, 157, 85), 'bad': (217, 45, 32), 'none': (138, 143, 152)}
@@ -227,6 +232,10 @@ def page(data):
     nav = ''.join(f'<a href="#{d["case"]}">{d["case"]}</a>' for d in data)
     intro = ''.join(f'<p>{e(p)}</p>' for p in INTRO)
     legend = '<div class="legend"><span class="tag ok">Green border: the real screen and bemu agree</span><span class="tag bad">Red border: they differ</span><span class="tag none">Grey border: not compared (no real photo, other moment, or not comparable)</span></div>'
+    if FRAGMENT:
+        return (f'<title>Bemu against real CPCs</title>\n<style>{CSS}</style>\n'
+                f'<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono&amp;family=IBM+Plex+Sans:wght@400;600&amp;display=swap">\n'
+                f'<main><header><h1>Bemu against real CPCs</h1>{intro}{legend}</header><nav>{nav}</nav>{"".join(blocks)}</main>')
     return (f'<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
             f'<title>Bemu against real CPCs</title><style>{CSS}</style>'
             f'<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono&amp;family=IBM+Plex+Sans:wght@400;600&amp;display=swap"></head><body>'
