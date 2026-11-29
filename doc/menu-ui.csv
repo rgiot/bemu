@@ -1,4 +1,7 @@
 Menu,Sub-Menu,Sub-Sub-Menu,Sub-Sub-Sub-Menu,Command,Command when active (stop),Aim,Note,Type,Shortcut,Config
+File,Open file,,,file-open,,"Open anything: a disc (drive A), a cartridge (the machine becomes a CPC+), a snapshot, a tape, an AMSDOS file, or an archive holding one of them","With File > Autorun a disc or an AMSDOS file starts by itself; an archive opens its best file, the others are in File > Archive entry",inp,,
+File,Archive entry,,,open-archive-entry,,Submenu of the files of the archive opened last that can be opened,Dynamic list; enabled when the archive holds several,sub,,
+File,,,,,,,,sep,,
 File,Drive A,Insert disc image,,drive-a-select-disc,,Select a disc to insert in drive A (open a file browser if no file is provided),"DSK, HFE, zip, or archive.zip#name.dsk. Opens the browser unless a path is given",inp,,
 File,Drive A,New blank disc,,drive-a-new-disc,,Create a new disc in drive A (open a file browser if no file is provided),"Ask for the file to create and the format (DSK / HFE; data 178K, system, 40/80 tracks)",inp,,
 File,Drive A,,,,,,,sep,,

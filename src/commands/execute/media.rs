@@ -103,18 +103,8 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
                 "Insert a cartridge",
                 ArgKind::OpenFile(&["cpr", "zip"])
             );
-            let cartridge = match &arg {
-                Arg::Bytes { name, data } => crate::asic::Cartridge::from_bytes(data, name, None),
-                other => {
-                    let (name, data) = other.bytes()?;
-                    crate::asic::Cartridge::from_bytes(&data, &name, None)
-                }
-            }
-            .map_err(failed)?;
-            let mb = target.motherboard_mut();
-            mb.insert_cartridge(Some(cartridge));
-            mb.restart();
-            done()
+            let (name, data) = arg.bytes()?;
+            insert_cartridge(target, &name, &data, false)
         }
         "cartridge-remove" => {
             let mb = target.motherboard_mut();
@@ -314,6 +304,27 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
         }
         _ => Err(elsewhere()),
     }
+}
+
+/// Put the cartridge `data` (a CPR, or a zip holding one) in the machine, which restarts. A
+/// machine that is not a CPC+ is one first (`switch_model`), else it is refused.
+pub(super) fn insert_cartridge(
+    target: &mut dyn CommandTarget,
+    name: &str,
+    data: &[u8],
+    switch_model: bool,
+) -> CommandResult {
+    let cartridge = crate::asic::Cartridge::from_bytes(data, name, None).map_err(failed)?;
+    let mb = target.motherboard_mut();
+    if !mb.model().is_plus() {
+        if !switch_model {
+            return Err(CommandError::Unavailable("a cartridge goes in a CPC+".into()));
+        }
+        mb.change_model(CpcModel::Cpc6128Plus);
+    }
+    mb.insert_cartridge(Some(cartridge));
+    mb.restart();
+    said(format!("cartridge: {name}"))
 }
 
 /// `load-file` and `run-file`: an AMSDOS file in memory as `LOAD` and `RUN"` put it there.

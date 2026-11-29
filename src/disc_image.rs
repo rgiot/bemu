@@ -649,6 +649,27 @@ fn unpack_all(bytes: &[u8]) -> Result<Vec<(String, Vec<u8>)>, String> {
     Ok(files)
 }
 
+/// Every file of an archive (zip, 7z or tar.gz) with its path, in the archive's order.
+pub fn archive_files(bytes: &[u8]) -> Result<Vec<(String, Vec<u8>)>, String> {
+    use std::io::Read;
+    if !bytes.starts_with(b"PK\x03\x04") {
+        return unpack_all(bytes);
+    }
+    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).map_err(|e| e.to_string())?;
+    let mut files = Vec::new();
+    for index in 0..archive.len() {
+        let mut file = archive.by_index(index).map_err(|e| e.to_string())?;
+        if file.is_dir() {
+            continue;
+        }
+        let name = file.name().to_owned();
+        let mut data = Vec::new();
+        file.read_to_end(&mut data).map_err(|e| e.to_string())?;
+        files.push((name, data));
+    }
+    Ok(files)
+}
+
 /// The name and content of the archive entry `wanted`, or of its first file with one of
 /// `extensions` (`what` they are, for the error). The archive is a zip, a 7z or a tar.gz.
 pub(crate) fn zip_entry_with(

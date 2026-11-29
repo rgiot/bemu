@@ -158,11 +158,30 @@ fn item(
         // the recent discs of a drive, or the disc images of the archive its disc came from:
         // (what the entry shows, its argument, whether it is the disc in the drive)
         let drive = usize::from(spec.id.starts_with("drive-b"));
-        let of_archive = spec.id.ends_with("insert-from-archive");
+        let opened_archive = spec.id == "open-archive-entry";
+        let of_archive = spec.id.ends_with("insert-from-archive") || opened_archive;
         let entries: Vec<(String, String, bool)> = target
             .settings()
             .map(|s| {
-                if of_archive {
+                if opened_archive {
+                    // the files of the archive `file-open` opened last, and the one open now
+                    let held = s.media.archive.as_ref();
+                    held.map(|archive| {
+                        archive
+                            .entries
+                            .iter()
+                            .enumerate()
+                            .map(|(index, e)| {
+                                (
+                                    format!("{} ({})", e.path, e.kind.name()),
+                                    e.path.clone(),
+                                    index == archive.current,
+                                )
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default()
+                } else if of_archive {
                     let current = s.media.archive_disc(drive);
                     s.media.archive_discs[drive]
                         .iter()

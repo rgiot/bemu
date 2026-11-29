@@ -50,6 +50,8 @@ pub struct MediaPaths {
     /// The disc images of the archive each drive's disc came from (their paths in it), when it
     /// came from one: the other versions or sides one may insert instead.
     pub archive_discs: [Vec<String>; 2],
+    /// The archive `file-open` opened last, with what it holds (File > Archive entry).
+    pub archive: Option<crate::open_media::ArchiveHold>,
     /// The snapshot last loaded or saved.
     pub snapshot: Option<PathBuf>,
     /// The tape's file.

@@ -642,11 +642,12 @@ mod media;
 mod sound_video;
 mod tools;
 mod demozoo;
+mod open;
 
 type AreaRun = fn(&Command, &mut dyn CommandTarget) -> CommandResult;
 type AreaState = fn(&str, &StateCx) -> Option<CommandState>;
 
-const AREA_RUNS: [AreaRun; 7] = [
+const AREA_RUNS: [AreaRun; 8] = [
     media::run,
     debug::run,
     machine::run,
@@ -654,9 +655,10 @@ const AREA_RUNS: [AreaRun; 7] = [
     sound_video::run,
     tools::run,
     demozoo::run,
+    open::run,
 ];
 
-const AREA_STATES: [AreaState; 7] = [
+const AREA_STATES: [AreaState; 8] = [
     media::state,
     debug::state,
     machine::state,
@@ -664,6 +666,7 @@ const AREA_STATES: [AreaState; 7] = [
     sound_video::state,
     tools::state,
     demozoo::state,
+    open::state,
 ];
 
 /// Whether `id` has a behaviour (every command of the registry must).

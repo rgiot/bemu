@@ -131,7 +131,7 @@ pub fn file_picker(id: &str) -> Option<&'static [&'static str]> {
         "albireo-select-path" => &["img", "ima", "bin", "fat"],
         "snapshot-load" => &["sna"],
         // any file: the header tells whether it is one
-        "load-file" | "run-file" => &[],
+        "load-file" | "run-file" | "file-open" => &[],
         "config-load" => &["json"],
         "csl-load" => &["csl"],
         "symbols-load" => &["sym", "lst", "txt", "asm"],
