@@ -17,6 +17,10 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
         }
         "debug-reset" | "machine-reset-soft" | "machine-reset-hard" => {
             let hard = id == "machine-reset-hard";
+            // what was being typed (a queue, a held key, an autorun waiting) is not for the new run
+            if let Some((debugger, mb)) = target.debugger_and_motherboard() {
+                debugger.cancel_typing(mb);
+            }
             if hard {
                 target.power_cycle();
             } else {

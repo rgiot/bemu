@@ -238,15 +238,20 @@ fn insert_disc_with(
     // File > Autorun: what to type once the machine has restarted with this disc in drive A
     // (not for another side or version of the disc in the drive, nor a machine without a disc
     // interface: `RUN"` there is the tape's)
-    let typed = (index == 0
+    let autorun_wanted = index == 0
         && autorun
         && target.settings().is_some_and(|s| s.autorun)
-        && target.motherboard().has_disc_interface())
-    .then(|| crate::autorun::disc_command(&image))
-    .flatten();
+        && target.motherboard().has_disc_interface();
+    let typed = autorun_wanted.then(|| crate::autorun::disc_command(&image)).flatten();
+    // a disc with two sides that starts by itself needs a drive that reads both: a 3" drive reads
+    // the one that is up (a 3.5" drive has two heads); a 3.5" drive or a Gotek is left as it is
+    let two_sided = image.nb_heads() > 1;
     let has_files = target.has_file_system() && !matches!(arg, Arg::Bytes { .. });
     let write_back = target.settings().is_some_and(|s| s.save_discs);
     let mb = target.motherboard_mut();
+    if autorun_wanted && two_sided && mb.fdc().drive_kind(drive) == DriveKind::ThreeInch {
+        mb.fdc_mut().set_drive_kind(drive, DriveKind::ThreeAndHalfInch);
+    }
     mb.insert_disc(drive, Some(image));
     if write_back && has_files {
         mb.set_disc_file(drive, Some(name.clone()));

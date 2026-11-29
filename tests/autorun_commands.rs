@@ -158,3 +158,55 @@ fn a_disc_inserted_without_autorun_does_not_start() {
     host.run_like_the_window(6.0);
     assert!(!host.marked(), "nothing started");
 }
+
+#[test]
+fn a_two_sided_disc_started_by_autorun_gets_a_3_5_inch_drive() {
+    use amsrust::disc_image::DiscImage;
+    use amsrust::fdc::{DriveKind, FdcDrive};
+    let insert = |host: &mut Host, heads: u8| {
+        Command::with_arg(
+            "drive-a-select-disc",
+            Arg::Bytes { name: "x.dsk".into(), data: DiscImage::new(40, heads).to_bytes() },
+        )
+        .unwrap()
+        .execute(host)
+        .unwrap();
+    };
+    // one side: the 3" drive stays
+    let mut host = Host::new(true);
+    assert_eq!(host.motherboard.fdc().drive_kind(FdcDrive::A), DriveKind::ThreeInch);
+    insert(&mut host, 1);
+    assert_eq!(host.motherboard.fdc().drive_kind(FdcDrive::A), DriveKind::ThreeInch);
+    // two sides, autorun on: 3.5"
+    insert(&mut host, 2);
+    assert_eq!(host.motherboard.fdc().drive_kind(FdcDrive::A), DriveKind::ThreeAndHalfInch);
+    // autorun off: the user's drive is not touched
+    let mut host = Host::new(true);
+    Command::new("autorun-toggle").unwrap().execute(&mut host).unwrap();
+    insert(&mut host, 2);
+    assert_eq!(host.motherboard.fdc().drive_kind(FdcDrive::A), DriveKind::ThreeInch);
+    // a Gotek stays a Gotek
+    let mut host = Host::new(true);
+    host.motherboard.fdc_mut().set_drive_kind(FdcDrive::A, DriveKind::Gotek);
+    insert(&mut host, 2);
+    assert_eq!(host.motherboard.fdc().drive_kind(FdcDrive::A), DriveKind::Gotek);
+}
+
+#[test]
+fn a_reset_cancels_an_autorun_that_waits_and_keys_that_are_typed() {
+    // the autorun waits for BASIC: the reset button comes first
+    let mut host = Host::new(true);
+    host.insert();
+    assert!(host.debugger.is_active());
+    Command::new("machine-reset-soft").unwrap().execute(&mut host).unwrap();
+    assert!(!host.debugger.is_active(), "nothing waits for the new run");
+    host.run_like_the_window(8.0);
+    assert!(!host.marked(), "RUN\" was not typed into the machine that was reset");
+    // typing in progress: the queue and the held key are dropped
+    let mut host = Host::new(true);
+    Command::with_arg("autotype-text", Arg::Text("PRINT 1234567890".into())).unwrap().execute(&mut host).unwrap();
+    host.run_like_the_window(0.3);
+    assert!(host.debugger.is_typing());
+    Command::new("machine-reset-hard").unwrap().execute(&mut host).unwrap();
+    assert!(!host.debugger.is_typing());
+}
