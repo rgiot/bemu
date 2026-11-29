@@ -738,6 +738,64 @@ fn fixtures_are_all_wired() {
     }
 }
 
+/// The boxes of an ISO base media file between `from` and `to`: (type, start of the content, end).
+fn boxes(data: &[u8], from: usize, to: usize) -> Vec<(String, usize, usize)> {
+    let mut out = Vec::new();
+    let mut at = from;
+    while at + 8 <= to {
+        let size = u32::from_be_bytes(data[at..at + 4].try_into().unwrap()) as usize;
+        let kind = String::from_utf8_lossy(&data[at + 4..at + 8]).into_owned();
+        let (header, size) = match size {
+            0 => (8, to - at),
+            1 => (16, u64::from_be_bytes(data[at + 8..at + 16].try_into().unwrap()) as usize),
+            n => (8, n),
+        };
+        assert!(size >= header && at + size <= to, "a broken box {kind} at {at}");
+        out.push((kind, at + header, at + size));
+        at += size;
+    }
+    out
+}
+
+/// Every AVIF photo holds one still picture: the `avif` brand (not an `avis` sequence, no `moov`), one
+/// `av01` item and no grid or other item. The pictures read from a photo (the report's, the person's
+/// eye) are then the whole of what the file holds. A video is a `.MOV` or a montage of its frames in
+/// one picture (`*_video*_images.avif`).
+#[test]
+fn every_photo_is_one_picture() {
+    let mut checked = 0;
+    for dir in std::fs::read_dir(format!("{FIXTURES}/photos")).unwrap() {
+        for file in std::fs::read_dir(dir.unwrap().path()).unwrap() {
+            let path = file.unwrap().path();
+            if path.extension().is_none_or(|e| e != "avif") {
+                continue;
+            }
+            let data = std::fs::read(&path).unwrap();
+            let top = boxes(&data, 0, data.len());
+            let name = path.display();
+            let ftyp = top.iter().find(|b| b.0 == "ftyp").expect("a ftyp box");
+            assert_eq!(&data[ftyp.1..ftyp.1 + 4], b"avif", "{name}: not a still picture");
+            assert!(!top.iter().any(|b| b.0 == "moov"), "{name}: an image sequence");
+            let meta = top.iter().find(|b| b.0 == "meta").expect("a meta box");
+            // meta is a full box: 4 bytes of version and flags
+            let items: Vec<String> = boxes(&data, meta.1 + 4, meta.2)
+                .iter()
+                .filter(|b| b.0 == "iinf")
+                .flat_map(|iinf| {
+                    // iinf: version, flags, then the entry count (2 bytes, 4 from version 1)
+                    let count = if data[iinf.1] == 0 { 2 } else { 4 };
+                    boxes(&data, iinf.1 + 4 + count, iinf.2)
+                })
+                .filter(|b| b.0 == "infe")
+                .map(|infe| String::from_utf8_lossy(&data[infe.1 + 8..infe.1 + 12]).into_owned())
+                .collect();
+            assert_eq!(items, ["av01"], "{name}: more than one picture in the file");
+            checked += 1;
+        }
+    }
+    assert!(checked > 200, "only {checked} photos found");
+}
+
 /// The text of the references is readable (the OCR's check on real screens, fast).
 #[test]
 fn references_read_as_text() {
