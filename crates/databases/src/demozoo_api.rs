@@ -64,6 +64,19 @@ impl DemozooApi {
         if let Some(list) = self.lists.lock().ok().and_then(|l| l.get(kind).cloned()) {
             return Ok(list);
         }
+        // the whole list takes about fourteen requests a second apart: kept a day on disk
+        let cache_key = format!("demozoo-list:{kind}");
+        let day = std::time::Duration::from_secs(24 * 3600);
+        if let Some(entries) = crate::cache::get(&cache_key, Some(day))
+            .and_then(|hit| serde_json::from_slice::<Vec<Entry>>(&hit.bytes).ok())
+            .filter(|entries| !entries.is_empty())
+        {
+            let list = Arc::new(entries);
+            if let Ok(mut lists) = self.lists.lock() {
+                lists.insert(kind.to_owned(), list.clone());
+            }
+            return Ok(list);
+        }
         let key = self.key()?;
         let mut url = format!("{API}/productions/?{PLATFORMS}{}", type_filter(kind));
         let mut entries = Vec::new();
@@ -91,6 +104,9 @@ impl DemozooApi {
             return Err("Demozoo: more pages than the limit; the list is not complete".to_owned());
         }
         sort_newest_first(&mut entries);
+        if let Ok(json) = serde_json::to_vec(&entries) {
+            crate::cache::put(&cache_key, "", "application/json", &json);
+        }
         let list = Arc::new(entries);
         if let Ok(mut lists) = self.lists.lock() {
             lists.insert(kind.to_owned(), list.clone());
@@ -187,7 +203,7 @@ impl Catalogue for DemozooApi {
     }
 
     fn image(&self, url: &str) -> Result<Vec<u8>, String> {
-        self.client.get(url).map(|response| response.body)
+        crate::cache::image(&self.client, url)
     }
 }
 
@@ -395,6 +411,14 @@ pub(crate) fn parse_sheet(body: &str) -> Result<Sheet, String> {
         platforms,
         description: description_of(&p),
         screenshot,
+        // the other screenshots, in the API's order
+        more_screenshots: p
+            .screenshots
+            .iter()
+            .filter_map(|s| [&s.standard_url, &s.original_url, &s.thumbnail_url].into_iter().find(|u| !u.is_empty()).cloned())
+            .skip(1)
+            .collect(),
+        page_url: Some(format!("https://demozoo.org/productions/{}/", p.id)),
         links: links_of(&p),
     })
 }

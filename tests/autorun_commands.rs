@@ -145,3 +145,16 @@ fn the_window_loop_calls_the_debugger_while_an_autorun_waits() {
     assert!(host.marked(), "GAME.BIN ran");
     assert!(!host.debugger.is_active(), "and the debugger is idle again");
 }
+
+#[test]
+fn a_disc_inserted_without_autorun_does_not_start() {
+    let mut host = Host::new(true);
+    assert!(host.settings.autorun);
+    Command::with_arg("drive-a-insert-no-autorun", Arg::Bytes { name: "game.dsk".into(), data: disc() })
+        .unwrap()
+        .execute(&mut host)
+        .unwrap();
+    assert!(host.motherboard.fdc().has_disk(amsrust::fdc::FdcDrive::A), "the disc is in");
+    host.run_like_the_window(6.0);
+    assert!(!host.marked(), "nothing started");
+}

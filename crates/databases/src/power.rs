@@ -75,6 +75,7 @@ impl Catalogue for CpcPower {
         let response = self.client.get(&url)?;
         let base = url::Url::parse(&response.url).map_err(|e| e.to_string())?;
         let mut sheet = parse_sheet(&response.text(), &base);
+        sheet.page_url = Some(url.clone());
         if sheet.title.is_empty() {
             return Err(format!("CPC Power: no sheet for the production {id}"));
         }
@@ -97,7 +98,13 @@ impl Catalogue for CpcPower {
     }
 
     fn resolve(&self, link: &Link) -> Result<Resolved, String> {
-        download(&self.client, &link.url)
+        // a file downloaded before is not asked again (nor its captcha)
+        if let Some(hit) = crate::follow::cached_file(&link.url) {
+            return Ok(hit);
+        }
+        let resolved = download(&self.client, &link.url, &link.url)?;
+        crate::follow::remember(&link.url, &resolved);
+        Ok(resolved)
     }
 
     fn answer(&self, captcha: &Captcha, answer: &str) -> Result<Resolved, String> {
@@ -109,11 +116,16 @@ impl Catalogue for CpcPower {
         // the state comes from the window: it only sends to the site
         check_address(&state.form)?;
         let response = self.client.post_form(&state.form, &fields, &headers)?;
-        handle(&self.client, &response)
+        let resolved = handle(&self.client, &response, &state.link, 0)?;
+        // the file a captcha was answered for is kept under the link that asked for it
+        if !state.link.is_empty() {
+            crate::follow::remember(&state.link, &resolved);
+        }
+        Ok(resolved)
     }
 
     fn image(&self, url: &str) -> Result<Vec<u8>, String> {
-        self.client.get(url).map(|response| response.body)
+        crate::cache::image(&self.client, url)
     }
 }
 
@@ -134,7 +146,7 @@ pub fn page(client: &Client, url: &str) -> Result<Option<Resolved>, String> {
     }
     let path = parsed.path().to_ascii_lowercase();
     if path.ends_with("/extrazipdownloadpart.php") || path.ends_with("/extrazipdownload.php") {
-        return download(client, url).map(Some);
+        return download(client, url, url).map(Some);
     }
     if path.ends_with("/index.php") || path == "/" || path.is_empty() {
         let get = |key: &str| parsed.query_pairs().find(|(k, _)| k == key).map(|(_, v)| v.into_owned());
@@ -145,7 +157,7 @@ pub fn page(client: &Client, url: &str) -> Result<Option<Resolved>, String> {
             let dumps = client.get(&dumps_url(&id))?;
             let base = url::Url::parse(&dumps.url).map_err(|e| e.to_string())?;
             return match parse_dumps(&dumps.text(), &base).into_iter().next() {
-                Some(link) => download(client, &link.url).map(Some),
+                Some(link) => download(client, &link.url, &link.url).map(Some),
                 None => Ok(Some(Resolved::Page { url: url.to_owned() })),
             };
         }
@@ -166,7 +178,7 @@ fn dumps_url(id: &str) -> String {
 }
 
 /// Starts the download of `url` (a window of the site): the file, or the captcha.
-fn download(client: &Client, url: &str) -> Result<Resolved, String> {
+fn download(client: &Client, url: &str, link: &str) -> Result<Resolved, String> {
     let referer = url::Url::parse(url)
         .ok()
         .and_then(|u| u.query_pairs().find(|(k, _)| k == "fiche").map(|(_, v)| v.into_owned()))
@@ -174,18 +186,18 @@ fn download(client: &Client, url: &str) -> Result<Resolved, String> {
         .map(|id| dumps_url(&id));
     let headers: Vec<(&str, &str)> = referer.iter().map(|r| ("Referer", r.as_str())).collect();
     let response = client.get_with(url, &headers, None)?;
-    handle(client, &response)
+    handle(client, &response, link, 0)
 }
 
 /// What the site answers to a download or to an answer.
-fn handle(client: &Client, response: &Response) -> Result<Resolved, String> {
+fn handle(client: &Client, response: &Response, link: &str, depth: u8) -> Result<Resolved, String> {
     if !response.is_web_page() {
         return Ok(crate::follow::file_of(response));
     }
     let html = response.text();
     let base = url::Url::parse(&response.url).map_err(|e| e.to_string())?;
     if let Some(form) = parse_captcha(&html, &base) {
-        return fetch_captcha(client, form, &response.url);
+        return fetch_captcha(client, form, &response.url, link);
     }
     // a page that leads to the file
     if let Some(link) = crate::follow::file_link(response) {
@@ -194,10 +206,26 @@ fn handle(client: &Client, response: &Response) -> Result<Resolved, String> {
             return Ok(crate::follow::file_of(&next));
         }
     }
+    // a browser is sent on to the download after a while (the page that answers a captcha)
+    if depth < 3 {
+        if let Some((delay, target)) = crate::follow::delayed_redirect(&html, &base) {
+            std::thread::sleep(delay);
+            let next = client.get_with(target.as_str(), &[("Referer", response.url.as_str())], None)?;
+            return handle(client, &next, link, depth + 1);
+        }
+    }
     if html.trim().is_empty() {
         return Err("CPC Power: the site answered nothing (a download needs the page of the production first)".into());
     }
-    Err("CPC Power: the site answered a page that is neither a file nor a captcha".into())
+    // what nothing here could read is kept to be looked at
+    let note = crate::cache::save_note("last-power-answer.html", &response.body);
+    Err(match note {
+        Some(path) => format!(
+            "CPC Power: the site answered a page that is neither a file nor a captcha; it is saved in {} (please send it)",
+            path.display()
+        ),
+        None => "CPC Power: the site answered a page that is neither a file nor a captcha".into(),
+    })
 }
 
 /// The captcha form of a page: where it goes, with what.
@@ -216,9 +244,12 @@ struct CaptchaState {
     field: String,
     hidden: Vec<(String, String)>,
     referer: String,
+    /// The link whose download asked the captcha: what the file is cached under.
+    #[serde(default)]
+    link: String,
 }
 
-fn fetch_captcha(client: &Client, form: CaptchaForm, page_url: &str) -> Result<Resolved, String> {
+fn fetch_captcha(client: &Client, form: CaptchaForm, page_url: &str, link: &str) -> Result<Resolved, String> {
     let mut images = Vec::new();
     for image in &form.images {
         images.push(client.get_with(image.as_str(), &[("Referer", page_url)], None)?.body);
@@ -228,6 +259,7 @@ fn fetch_captcha(client: &Client, form: CaptchaForm, page_url: &str) -> Result<R
         field: form.field,
         hidden: form.hidden,
         referer: page_url.to_owned(),
+        link: link.to_owned(),
     };
     let state = serde_json::to_string(&state).map_err(|e| e.to_string())?;
     Ok(Resolved::Captcha(Captcha { image: stack_pngs(&images), state }))
@@ -728,6 +760,7 @@ mod tests {
             field: "visualkey".into(),
             hidden: vec![("a".into(), "b".into())],
             referer: "https://www.cpc-power.com/y".into(),
+            link: "https://www.cpc-power.com/z".into(),
         };
         let text = serde_json::to_string(&state).unwrap();
         assert!(!text.to_ascii_lowercase().contains("phpsessid"));

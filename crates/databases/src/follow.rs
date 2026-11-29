@@ -12,9 +12,32 @@ pub const FILE_EXTENSIONS: &[&str] = &[
 /// How many pages are crossed before giving up.
 const MAX_PAGES: u8 = 3;
 
-/// The file `url` gives, whatever stands in front of it.
+/// The key of the file a link gives in the cache.
+fn file_key(url: &str) -> String {
+    format!("file:{}", rewrite(url))
+}
+
+/// The file `url` gave before, if the cache has it.
+pub fn cached_file(url: &str) -> Option<Resolved> {
+    let hit = crate::cache::get(&file_key(url), None)?;
+    Some(Resolved::File { name: hit.name, bytes: hit.bytes })
+}
+
+/// Keep a file `url` gave, so that the next time costs nothing (anything else is not kept).
+pub fn remember(url: &str, resolved: &Resolved) {
+    if let Resolved::File { name, bytes } = resolved {
+        crate::cache::put(&file_key(url), name, "", bytes);
+    }
+}
+
+/// The file `url` gives, whatever stands in front of it (from the cache when it was fetched before).
 pub fn follow(client: &Client, url: &str) -> Result<Resolved, String> {
-    follow_depth(client, url, 0)
+    if let Some(hit) = cached_file(url) {
+        return Ok(hit);
+    }
+    let resolved = follow_depth(client, url, 0)?;
+    remember(url, &resolved);
+    Ok(resolved)
 }
 
 fn follow_depth(client: &Client, url: &str, depth: u8) -> Result<Resolved, String> {
@@ -81,6 +104,88 @@ pub fn file_link(response: &Response) -> Option<String> {
         .map(|link| link.to_string())
 }
 
+/// A page that sends the browser on to the download after a while: `<meta http-equiv="refresh">`,
+/// a script that sets `location` (maybe in a `setTimeout`), a frame or a link of a download page.
+/// The wait (at most 15 s) and the address, made absolute.
+pub fn delayed_redirect(html: &str, base: &url::Url) -> Option<(std::time::Duration, url::Url)> {
+    use std::time::Duration;
+    let doc = scraper::Html::parse_document(html);
+    let join = |text: &str| base.join(text.trim()).ok().filter(|u| matches!(u.scheme(), "http" | "https"));
+    let capped = |seconds: f64| Duration::from_secs_f64(seconds.clamp(0.0, 15.0));
+    // <meta http-equiv="refresh" content="5; url=...">
+    if let Ok(selector) = scraper::Selector::parse("meta[http-equiv]") {
+        for meta in doc.select(&selector) {
+            if !meta.value().attr("http-equiv").is_some_and(|v| v.eq_ignore_ascii_case("refresh")) {
+                continue;
+            }
+            let content = meta.value().attr("content").unwrap_or_default();
+            let (delay, rest) = content.split_once([';', ',']).unwrap_or((content, ""));
+            let rest = rest.trim();
+            let target = rest
+                .get(..4)
+                .filter(|head| head.eq_ignore_ascii_case("url="))
+                .map(|_| rest[4..].trim().trim_matches(['\'', '"']));
+            if let Some(url) = target.and_then(join) {
+                return Some((capped(delay.trim().parse().unwrap_or(0.0)), url));
+            }
+        }
+    }
+    // a script: location.href = "..."; window.location = '...'; location.replace("...")
+    if let Ok(selector) = scraper::Selector::parse("script") {
+        for script in doc.select(&selector) {
+            let code: String = script.text().collect();
+            if let Some(found) = script_redirect(&code).and_then(|(ms, target)| join(&target).map(|u| (ms, u))) {
+                return Some((capped(found.0 / 1000.0), found.1));
+            }
+        }
+    }
+    // a frame, or a link, of a download page
+    for (tag, attr) in [("iframe[src]", "src"), ("a[href]", "href")] {
+        let selector = scraper::Selector::parse(tag).ok()?;
+        for element in doc.select(&selector) {
+            let target = element.value().attr(attr).unwrap_or_default();
+            if target.to_ascii_lowercase().contains("download") {
+                if let Some(url) = join(target) {
+                    return Some((Duration::ZERO, url));
+                }
+            }
+        }
+    }
+    None
+}
+
+/// The address a script sends the page to, and after how many milliseconds (a `setTimeout`'s).
+fn script_redirect(code: &str) -> Option<(f64, String)> {
+    const SETTERS: [&str; 7] = [
+        "location.href", "location.replace(", "location.assign(", "window.location", "document.location",
+        "window.open(", "location=",
+    ];
+    let at = SETTERS.iter().filter_map(|setter| code.find(setter)).min()?;
+    // the first quoted string after it
+    let rest = &code[at..];
+    let open = rest.find(['\'', '"'])?;
+    let quote = rest[open..].chars().next()?;
+    let tail = &rest[open + 1..];
+    let target = tail[..tail.find(quote)?].to_owned();
+    // `setTimeout(function(){ ... }, 3000)` or `setTimeout("...", 3000)`
+    let delay = code
+        .find("setTimeout")
+        .and_then(|from| {
+            let text = &code[from..];
+            let bytes = text.as_bytes();
+            (0..bytes.len()).find_map(|i| {
+                if bytes[i] != b',' {
+                    return None;
+                }
+                let digits: String = text[i + 1..].trim_start().chars().take_while(char::is_ascii_digit).collect();
+                let after = text[i + 1..].trim_start()[digits.len()..].trim_start();
+                (!digits.is_empty() && after.starts_with(')')).then(|| digits.parse::<f64>().ok()).flatten()
+            })
+        })
+        .unwrap_or(0.0);
+    Some((delay, target))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -93,6 +198,34 @@ mod tests {
             file_name: None,
             body: html.as_bytes().to_vec(),
         }
+    }
+
+    #[test]
+    fn a_page_that_redirects_later_is_told_where_and_when() {
+        let base = url::Url::parse("https://www.example.org/dir/page.php?x=1").unwrap();
+        let (delay, target) = delayed_redirect(
+            r#"<meta http-equiv="Refresh" content="4; URL='get.php?id=7'">"#,
+            &base,
+        )
+        .unwrap();
+        assert_eq!((delay.as_secs(), target.as_str()), (4, "https://www.example.org/dir/get.php?id=7"));
+        let (delay, target) = delayed_redirect(
+            "<script>setTimeout(function(){ window.location.href = '/dl/file.zip'; }, 3000);</script>",
+            &base,
+        )
+        .unwrap();
+        assert_eq!((delay.as_secs(), target.path()), (3, "/dl/file.zip"));
+        // at once, in a script; a wait is capped
+        let (delay, _) = delayed_redirect(r#"<script>location.replace("a.zip")</script>"#, &base).unwrap();
+        assert_eq!(delay.as_secs(), 0);
+        let (delay, _) = delayed_redirect(r#"<meta http-equiv=refresh content="99;url=/a.zip">"#, &base).unwrap();
+        assert_eq!(delay.as_secs(), 15);
+        // a frame of a download page, a page with nothing to follow
+        let (_, target) = delayed_redirect(r#"<iframe src="extraZipDownload.php?x=2"></iframe>"#, &base).unwrap();
+        assert_eq!(target.path(), "/dir/extraZipDownload.php");
+        assert!(delayed_redirect("<p>nothing</p><script>var a = 1;</script>", &base).is_none());
+        // not to a file: or javascript:
+        assert!(delayed_redirect(r#"<script>location.href="javascript:void(0)"</script>"#, &base).is_none());
     }
 
     #[test]

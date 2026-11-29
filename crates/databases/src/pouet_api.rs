@@ -159,7 +159,7 @@ impl Catalogue for PouetApi {
     }
 
     fn image(&self, url: &str) -> Result<Vec<u8>, String> {
-        self.client.get(url).map(|response| response.body)
+        crate::cache::image(&self.client, url)
     }
 }
 
@@ -301,6 +301,8 @@ pub fn parse_sheet(body: &str) -> Result<Sheet, String> {
         platforms: platform_names(prod),
         description: description.join("\n"),
         screenshot,
+        more_screenshots: Vec::new(),
+        page_url: Some(format!("{SITE}/prod.php?which={id}")),
         links: links_of(prod, &id),
     })
 }

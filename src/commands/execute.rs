@@ -272,6 +272,11 @@ fn disc_command(command: &Command, target: &mut dyn CommandTarget) -> Option<Com
     let (drive, index, action) = drive_of(command.id)?;
     let letter = if index == 0 { 'A' } else { 'B' };
     Some((|| match action {
+        // the disc goes in, whatever File > Autorun says (the second disc of a game, a check)
+        "insert-no-autorun" => {
+            let arg = arg!(command, "Insert a disc image (nothing starts)", ArgKind::OpenFile(DISC_FILES));
+            insert_disc_with(target, drive, index, &arg, false)
+        }
         "select-disc" | "insert-recent" => {
             let arg = arg!(
                 command,
@@ -421,7 +426,7 @@ fn disc_state(id: &str, target: &dyn CommandTarget) -> Option<CommandState> {
     let has_disc = fdc.has_disk(drive);
     let files = target.has_file_system();
     Some(match action {
-        "select-disc" => CommandState::enabled(true),
+        "select-disc" | "insert-no-autorun" => CommandState::enabled(true),
         "new-disc" => CommandState::enabled(true),
         // the files of a host (a page keeps no file it was given)
         "insert-recent" => CommandState::enabled(

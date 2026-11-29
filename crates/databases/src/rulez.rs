@@ -345,7 +345,7 @@ impl Catalogue for CpcRulez {
     }
 
     fn image(&self, url: &str) -> Result<Vec<u8>, String> {
-        get(&self.client, url).map(|response| response.body)
+        crate::cache::image(&self.client, url)
     }
 }
 

@@ -125,7 +125,7 @@ pub fn file_picker(id: &str) -> Option<&'static [&'static str]> {
     const DISCS: &[&str] = &["dsk", "hfe", "zip", "7z", "gz"];
     const ROMS: &[&str] = &["rom", "bin"];
     Some(match id {
-        "drive-a-select-disc" | "drive-b-select-disc" | "tools-disc-catalog" => DISCS,
+        "drive-a-select-disc" | "drive-a-insert-no-autorun" | "drive-b-select-disc" | "tools-disc-catalog" => DISCS,
         "tools-disc-convert" => &["dsk", "hfe"],
         "tape-insert" => &["cdt", "tzx"],
         "albireo-select-path" => &["img", "ima", "bin", "fat"],
