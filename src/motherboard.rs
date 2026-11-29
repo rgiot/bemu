@@ -909,6 +909,9 @@ impl Motherboard {
     /// 0, as at power on (RAM is kept). [`Self::reset`] alone leaves the
     /// CPU's /WAIT low: it never runs again.
     pub fn restart(&mut self) {
+        // what was waiting for the old run's firmware is not for this one
+        self.pc_trigger = None;
+        self.pc_watch = None;
         self.stabilize_run();
     }
 

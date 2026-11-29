@@ -73,6 +73,7 @@ pub fn file_link(response: &Response) -> Option<String> {
     html.select(&anchors)
         .filter_map(|a| a.value().attr("href"))
         .filter_map(|href| base.join(href).ok())
+        .filter(|link| matches!(link.scheme(), "http" | "https"))
         .find(|link| {
             let path = link.path().to_ascii_lowercase();
             FILE_EXTENSIONS.iter().any(|ext| path.ends_with(&format!(".{ext}")))

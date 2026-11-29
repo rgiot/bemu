@@ -55,6 +55,18 @@ impl Host {
         }
     }
 
+    /// Runs as the window does: the debugger sees an instruction only when it says it is active
+    /// (`frame.rs`).
+    fn run_like_the_window(&mut self, seconds: f64) {
+        let end = self.motherboard.t_state_counter().value() + (seconds * T_STATES_PER_SECOND as f64) as usize;
+        while self.motherboard.t_state_counter().value() < end {
+            self.motherboard.execute_next_opcode_no_video();
+            if self.debugger.is_active() {
+                self.debugger.after_instruction(&mut self.motherboard);
+            }
+        }
+    }
+
     fn marked(&self) -> bool {
         self.motherboard.read_bank_byte(2, 0x1000) == Some(0x42)
     }
@@ -120,4 +132,16 @@ fn a_host_with_its_own_timing_does_not_autorun() {
     host.insert();
     host.run(6.0);
     assert!(!host.marked());
+}
+
+#[test]
+fn the_window_loop_calls_the_debugger_while_an_autorun_waits() {
+    // no server, no breakpoint, no typing: only the autorun makes the debugger active
+    let mut host = Host::new(true);
+    assert!(!host.debugger.is_active());
+    host.insert();
+    assert!(host.debugger.is_active(), "an autorun waiting for BASIC needs the debugger's ticks");
+    host.run_like_the_window(8.0);
+    assert!(host.marked(), "GAME.BIN ran");
+    assert!(!host.debugger.is_active(), "and the debugger is idle again");
 }

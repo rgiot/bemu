@@ -117,6 +117,29 @@ impl CommandTarget for Core<'_> {
             self.debugger.autorun(self.motherboard, text);
         }
     }
+    fn when_ready(
+        &mut self,
+        text: &str,
+        inject: Option<amsrust::motherboard::PcTrigger>,
+    ) -> Result<(), CommandError> {
+        match self.csl {
+            // a script's machine is its own: the default (at its next wait for a key)
+            Some(_) => {
+                if let Some(inject) = inject {
+                    let mb = self.motherboard_mut();
+                    match amsrust::typist::km_wait_char(mb) {
+                        Some(address) => mb.on_pc(address, inject),
+                        None => inject(mb),
+                    }
+                }
+                if text.is_empty() { Ok(()) } else { self.type_text(text) }
+            }
+            None => {
+                self.debugger.when_ready(self.motherboard, text, inject);
+                Ok(())
+            }
+        }
+    }
     fn settings(&self) -> Option<&HostSettings> {
         Some(&self.settings)
     }

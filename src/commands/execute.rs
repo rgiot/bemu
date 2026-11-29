@@ -222,11 +222,28 @@ fn insert_disc(
     index: usize,
     arg: &Arg,
 ) -> CommandResult {
+    insert_disc_with(target, drive, index, arg, true)
+}
+
+/// [`insert_disc`], `autorun` telling whether the disc may start by itself (a side or version
+/// of the game running is not meant to restart it).
+fn insert_disc_with(
+    target: &mut dyn CommandTarget,
+    drive: FdcDrive,
+    index: usize,
+    arg: &Arg,
+    autorun: bool,
+) -> CommandResult {
     let (image, name) = load_disc(arg)?;
     // File > Autorun: what to type once the machine has restarted with this disc in drive A
-    let typed = (index == 0 && target.settings().is_some_and(|s| s.autorun))
-        .then(|| crate::autorun::disc_command(&image))
-        .flatten();
+    // (not for another side or version of the disc in the drive, nor a machine without a disc
+    // interface: `RUN"` there is the tape's)
+    let typed = (index == 0
+        && autorun
+        && target.settings().is_some_and(|s| s.autorun)
+        && target.motherboard().has_disc_interface())
+    .then(|| crate::autorun::disc_command(&image))
+    .flatten();
     let has_files = target.has_file_system() && !matches!(arg, Arg::Bytes { .. });
     let write_back = target.settings().is_some_and(|s| s.save_discs);
     let mb = target.motherboard_mut();
@@ -238,6 +255,11 @@ fn insert_disc(
         settings.media.disc_inserted(index, Some(name.clone()));
     }
     if let Some(typed) = &typed {
+        // a cartridge would boot instead of the disc
+        let mb = target.motherboard_mut();
+        if mb.cartridge().is_some() {
+            mb.insert_cartridge(None);
+        }
         target.autorun(typed);
     }
     said(format!(
@@ -271,7 +293,8 @@ fn disc_command(command: &Command, target: &mut dyn CommandTarget) -> Option<Com
                 })?;
             let (path, _) = crate::disc_image::split_disc_spec(&archive);
             let spec = format!("{path}#{entry}");
-            insert_disc(target, drive, index, &Arg::Text(spec))
+            // another side or version of the game: not a restart of the machine
+            insert_disc_with(target, drive, index, &Arg::Text(spec), false)
         }
         "new-disc" => {
             let arg = arg!(
@@ -695,6 +718,13 @@ fn file_pickers_are_listed() {
                 "{} asks a file: list it in file_picker",
                 spec.id
             );
+        }
+    }
+    // and what is listed is an input command of the registry (a stale id would lay a file input
+    // over an item that does not open one)
+    for spec in super::all() {
+        if super::file_picker(spec.id).is_some() {
+            assert_eq!(spec.kind, super::Kind::Input, "{} is in file_picker", spec.id);
         }
     }
 }

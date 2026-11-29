@@ -100,7 +100,7 @@ impl PouetApi {
                 "{SITE}/prodlist.php?platform%5B%5D={}&platform%5B%5D={}&page={}",
                 encode(PLATFORMS[0]),
                 encode(PLATFORMS[1]),
-                page + 1
+                page.saturating_add(1)
             );
             if !kind.is_empty() {
                 url.push_str(&format!("&type%5B%5D={}", encode(kind)));
@@ -127,7 +127,9 @@ impl PouetApi {
         };
         let start = page.saturating_mul(PAGE_SIZE);
         let entries: Vec<Entry> = all.iter().skip(start).take(PAGE_SIZE).cloned().collect();
-        Ok(Page { entries, number: page, more: start + PAGE_SIZE < all.len(), total: Some(all.len()) })
+        // no total: Pouet's search stops at 100 productions of all platforms, so the CPC ones
+        // found are not all the CPC ones there are
+        Ok(Page { entries, number: page, more: start.saturating_add(PAGE_SIZE) < all.len(), total: None })
     }
 }
 
@@ -542,7 +544,7 @@ mod tests {
         let first = api.search_with(&fetch, &query, 0).unwrap();
         assert_eq!(first.entries.len(), 20);
         assert!(first.more);
-        assert_eq!(first.total, Some(45));
+        assert_eq!(first.total, None, "the search is cut at 100: no total to claim");
         assert_eq!(first.entries[0].title, "P002");
         let second = api.search_with(&fetch, &query, 1).unwrap();
         assert_eq!(second.entries[0].title, "P042");

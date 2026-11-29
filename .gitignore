@@ -20,3 +20,6 @@ m4sd
 *.mp4
 *.log
 /cubecl-crt/target
+
+# the databases crate builds on its own
+/crates/*/target/

@@ -147,8 +147,10 @@ fn the_slot_lights_are_the_same_on_both_backends() {
         let first = differing.first().map(|d| (d.0 % w, d.0 / w));
         // a pixel's phase on the edge of a table bucket now and then (the two backends round
         // differently): rare, and small (the weight of one far tap)
+        // a smooth picture is nearly the same on both; the noise puts more phases on an edge
+        let (largest, share) = if name == "pattern" { (0.06, 5000) } else { (0.1, 1000) };
         assert!(
-            worst < 0.1 && differing.len() * 1000 < a.len(),
+            worst < largest && differing.len() * share < a.len(),
             "{name}: {} slot lights differ, by {worst} at worst, first at {first:?}",
             differing.len()
         );

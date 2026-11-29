@@ -48,8 +48,15 @@ impl DemozooApi {
     }
 
     fn get_json(&self, url: &str, key: &Secret) -> Result<String, String> {
-        let response = self.client.get_with(url, &[("Accept", "application/json")], Some(key))?;
-        Ok(response.text())
+        match self.client.get_with(url, &[("Accept", "application/json")], Some(key)) {
+            Ok(response) => Ok(response.text()),
+            // a key the site refuses is a key to ask for again
+            Err(error) if error.ends_with("HTTP 401") || error.ends_with("HTTP 403") => {
+                secrets::forget("demozoo");
+                Err(format!("needs-key: Demozoo refused the API key ({error})"))
+            }
+            Err(error) => Err(error),
+        }
     }
 
     /// Every production of the type `kind` (a value of the type field), newest first.
@@ -60,14 +67,28 @@ impl DemozooApi {
         let key = self.key()?;
         let mut url = format!("{API}/productions/?{PLATFORMS}{}", type_filter(kind));
         let mut entries = Vec::new();
+        let mut complete = false;
         for _ in 0..MAX_API_PAGES {
             let (mut found, next, _) = parse_results(&self.get_json(&url, &key)?)?;
             entries.append(&mut found);
             match next {
-                // only follow what stays on the API
-                Some(next) if next.starts_with("https://demozoo.org/api/") => url = next,
-                _ => break,
+                None => {
+                    complete = true;
+                    break;
+                }
+                // only follow what stays on the API (a proxy may say http for https)
+                Some(next) => {
+                    let next = next.replacen("http://demozoo.org/", "https://demozoo.org/", 1);
+                    if !next.starts_with("https://demozoo.org/api/") {
+                        return Err(format!("Demozoo: the list goes on at {next}, which is not its API"));
+                    }
+                    url = next;
+                }
             }
+        }
+        // a list cut short is not kept as the whole one
+        if !complete {
+            return Err("Demozoo: more pages than the limit; the list is not complete".to_owned());
         }
         sort_newest_first(&mut entries);
         let list = Arc::new(entries);
@@ -414,13 +435,15 @@ fn link_rank(url: &str) -> u8 {
     let Ok(parsed) = url::Url::parse(url) else { return 5 };
     let host = parsed.host_str().unwrap_or_default().to_ascii_lowercase();
     let path = parsed.path().to_ascii_lowercase();
+    // `domain` itself or one of its subdomains
+    let on = |domain: &str| host == domain || host.ends_with(&format!(".{domain}"));
     if FILE_EXTENSIONS.iter().any(|ext| path.ends_with(&format!(".{ext}"))) {
-        if host.ends_with("files.scene.org") || host.ends_with("demozoo.org") { 1 } else { 0 }
-    } else if host.ends_with("scene.org") {
+        if on("scene.org") || on("demozoo.org") { 1 } else { 0 }
+    } else if on("scene.org") {
         2
-    } else if host.ends_with("archive.org") {
+    } else if on("archive.org") {
         3
-    } else if host.contains("cpc-power.com") || host.contains("cpcrulez.fr") {
+    } else if on("cpc-power.com") || on("cpcrulez.fr") {
         4
     } else {
         5

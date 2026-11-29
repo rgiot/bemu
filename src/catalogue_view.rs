@@ -95,7 +95,7 @@ pub struct CatalogueView {
     /// The texture of the screenshot shown, and the address it is of.
     texture: Option<(String, egui::TextureHandle)>,
     /// The texture of the captcha, and its bytes' length.
-    captcha_texture: Option<(usize, egui::TextureHandle)>,
+    captcha_texture: Option<(u64, egui::TextureHandle)>,
     captcha_answer: String,
     key_input: String,
     key_error: String,
@@ -144,18 +144,27 @@ impl CatalogueView {
         self.shared.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// Ask the catalogue for page `page` of `query`.
+    /// Ask the catalogue for page `page` of what the form says.
     fn search(&mut self, ctx: &egui::Context, page: usize) {
+        self.search_of(ctx, self.query.clone(), page);
+    }
+
+    /// Another page of the search already made (the form may have been edited since).
+    fn search_page(&mut self, ctx: &egui::Context, page: usize) {
+        let query = self.searched.clone().unwrap_or_else(|| self.query.clone());
+        self.search_of(ctx, query, page);
+    }
+
+    fn search_of(&mut self, ctx: &egui::Context, query: Query, page: usize) {
         self.page = page;
-        self.searched = Some(self.query.clone());
+        self.searched = Some(query.clone());
         let id = {
             let mut shared = self.lock();
             shared.search_id += 1;
             shared.search = Job::Loading;
             shared.search_id
         };
-        let (catalogue, shared, query, ctx) =
-            (self.catalogue.clone(), self.shared.clone(), self.query.clone(), ctx.clone());
+        let (catalogue, shared, ctx) = (self.catalogue.clone(), self.shared.clone(), ctx.clone());
         std::thread::spawn(move || {
             let result = catalogue.search(&query, page);
             let mut shared = shared.lock().unwrap_or_else(|e| e.into_inner());
@@ -177,29 +186,40 @@ impl CatalogueView {
             shared.sheet_id += 1;
             shared.sheet = Job::Loading;
             shared.screenshot = None;
+            // a download or a captcha of the production left is not this one's
+            shared.run_id += 1;
             shared.run = Run::Idle;
             shared.sheet_id
         };
         self.texture = None;
+        self.captcha_texture = None;
+        self.captcha_answer.clear();
         let (catalogue, shared, entry_id, ctx) =
             (self.catalogue.clone(), self.shared.clone(), entry.id.clone(), ctx.clone());
         std::thread::spawn(move || {
             let result = catalogue.sheet(&entry_id);
-            let screenshot = match &result {
-                Ok(sheet) => sheet.screenshot.as_ref().map(|url| (url.clone(), catalogue.image(url))),
-                Err(_) => None,
-            };
-            let mut shared = shared.lock().unwrap_or_else(|e| e.into_inner());
-            if shared.sheet_id == id {
+            let screenshot = result.as_ref().ok().and_then(|sheet| sheet.screenshot.clone());
+            {
+                // the sheet shows at once, its picture when it comes
+                let mut shared = shared.lock().unwrap_or_else(|e| e.into_inner());
+                if shared.sheet_id != id {
+                    return;
+                }
                 shared.sheet = match result {
                     Ok(sheet) => Job::Done((entry_id, sheet)),
                     Err(error) => Job::Failed(error),
                 };
-                if let Some((url, Ok(bytes))) = screenshot {
-                    shared.screenshot = Some((url, bytes));
-                }
             }
             ctx.request_repaint();
+            if let Some(url) = screenshot {
+                if let Ok(bytes) = catalogue.image(&url) {
+                    let mut shared = shared.lock().unwrap_or_else(|e| e.into_inner());
+                    if shared.sheet_id == id {
+                        shared.screenshot = Some((url, bytes));
+                    }
+                }
+                ctx.request_repaint();
+            }
         });
     }
 
@@ -327,14 +347,14 @@ impl CatalogueView {
         }
         ui.horizontal(|ui| {
             if ui.add_enabled(number > 0 && !loading, egui::Button::new("◀")).clicked() {
-                self.search(ctx, number - 1);
+                self.search_page(ctx, number - 1);
             }
             ui.label(match total {
                 Some(total) => format!("page {} · {total} productions", number + 1),
                 None => format!("page {}", number + 1),
             });
             if ui.add_enabled(more && !loading, egui::Button::new("▶")).clicked() {
-                self.search(ctx, number + 1);
+                self.search_page(ctx, number + 1);
             }
             if loading {
                 ui.spinner();
@@ -530,11 +550,18 @@ impl CatalogueView {
         if let Some(captcha) = captcha {
             ui.separator();
             ui.label("The site wants a captcha answered before the download:");
+            // by what the picture holds: a new captcha of the same size is another picture
+            let hash = {
+                use std::hash::{Hash, Hasher};
+                let mut hasher = std::collections::hash_map::DefaultHasher::new();
+                captcha.image.hash(&mut hasher);
+                hasher.finish()
+            };
             let texture = match &self.captcha_texture {
-                Some((len, texture)) if *len == captcha.image.len() => Some(texture.clone()),
+                Some((shown, texture)) if *shown == hash => Some(texture.clone()),
                 _ => {
-                    let texture = texture_of(ctx, "catalogue-captcha", &captcha.image);
-                    self.captcha_texture = texture.clone().map(|t| (captcha.image.len(), t));
+                    let texture = texture_of(ctx, &format!("catalogue-captcha-{hash}"), &captcha.image);
+                    self.captcha_texture = texture.clone().map(|t| (hash, t));
                     texture
                 }
             };
@@ -595,8 +622,9 @@ impl ViewWindow for CatalogueView {
         // a file downloaded goes where it belongs, on this thread (the bus is not the threads')
         let opened = self.lock().opened.take();
         if let Some((name, data)) = opened {
-            if let Ok(command) = Command::with_arg("file-open", Arg::Bytes { name, data }) {
-                cx.bus.push(command);
+            match Command::with_arg("file-open", Arg::Bytes { name, data }) {
+                Ok(command) => cx.bus.push(command),
+                Err(error) => self.lock().run = Run::Failed(error.to_string()),
             }
         }
         // the secret the catalogue needs and has not: its form first
@@ -700,6 +728,19 @@ mod tests {
         view.query.text = "boom".into();
         view.search(&ctx, 0);
         wait("the failure", || matches!(view.lock().search, Job::Failed(_)));
+    }
+
+    #[test]
+    fn the_next_page_is_of_the_search_made_not_of_the_form_edited() {
+        let ctx = egui::Context::default();
+        let mut view = CatalogueView::new(Arc::new(Fake));
+        view.query.text = "batman".into();
+        view.search(&ctx, 0);
+        wait("the first page", || matches!(view.lock().search, Job::Done(_)));
+        // edited, not searched: a search of this text would fail
+        view.query.text = "boom".into();
+        view.search_page(&ctx, 1);
+        wait("the second page", || matches!(&view.lock().search, Job::Done(p) if p.number == 1));
     }
 
     #[test]

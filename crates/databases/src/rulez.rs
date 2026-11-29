@@ -39,11 +39,16 @@ pub struct CpcRulez {
     records: Mutex<HashMap<String, DskRecord>>,
     /// The last search and what it found, to page it without asking again.
     last: Mutex<Option<(String, Vec<DskRecord>)>>,
+    /// The names the M4 search found, by id: the details page has none.
+    m4_titles: Mutex<HashMap<String, String>>,
 }
 
 impl CpcRulez {
     pub fn new(client: Arc<Client>) -> Self {
-        Self { client, records: Mutex::new(HashMap::new()), last: Mutex::new(None) }
+        Self { client, records: Mutex::new(HashMap::new()),
+            last: Mutex::new(None),
+            m4_titles: Mutex::new(HashMap::new()),
+        }
     }
 }
 
@@ -134,6 +139,14 @@ pub fn id_of_download(url: &str) -> Option<String> {
     (!id.is_empty()).then(|| id.to_owned())
 }
 
+/// Text as UTF-8, else as Latin-1 (the site is French).
+fn decode(bytes: &[u8]) -> String {
+    match std::str::from_utf8(bytes) {
+        Ok(text) => text.to_owned(),
+        Err(_) => latin1(bytes),
+    }
+}
+
 fn latin1(bytes: &[u8]) -> String {
     encoding_rs::WINDOWS_1252.decode(bytes).0.into_owned()
 }
@@ -146,9 +159,9 @@ fn clean(bytes: &[u8]) -> String {
 /// The text of an answer is the browser check of the site.
 pub fn is_challenge(body: &[u8]) -> bool {
     let head = String::from_utf8_lossy(&body[..body.len().min(64 * 1024)]);
-    head.contains("__CF$cv$params")
-        || head.contains("/cdn-cgi/challenge-platform")
-        || (head.contains("<title>Just a moment") && head.contains("cloudflare"))
+    // the page of the check itself: not the snippet Cloudflare adds to ordinary pages (the
+    // loop of redirections and the refusals of the check are `explain`'s)
+    head.contains("<title>Just a moment") || head.contains("/cdn-cgi/challenge-platform/h/")
 }
 
 fn challenge(what: &str) -> String {
@@ -232,7 +245,7 @@ impl CpcRulez {
         let found = match cached {
             Some(found) => found,
             None => {
-                let asked = fetch(&api_url(&text)).map(|body| parse_api(&String::from_utf8_lossy(&body)));
+                let asked = fetch(&api_url(&text)).map(|body| parse_api(&decode(&body)));
                 match asked {
                     Ok(found) if !found.is_empty() => {
                         let mut records = self.records.lock().unwrap_or_else(|e| e.into_inner());
@@ -242,10 +255,12 @@ impl CpcRulez {
                         *self.last.lock().unwrap_or_else(|e| e.into_inner()) = Some((text, found.clone()));
                         found
                     }
+                    // the API answered: there is nothing
+                    Ok(_) => return Ok(Page { number: page, ..Page::default() }),
                     // the browser check is not crossed by another page
                     Err(error) if error.starts_with("challenge:") => return Err(error),
-                    // nothing from the API: the pages of the ROM
-                    _ => return self.search_m4(fetch, &text, page),
+                    // no answer from the API: the pages of the ROM, and the API's error if they fail too
+                    Err(error) => return self.search_m4(fetch, &text, page).map_err(|_| error),
                 }
             }
         };
@@ -270,9 +285,12 @@ impl CpcRulez {
             return Ok(Page { number: page, ..Page::default() });
         }
         let mut entries = parse_search(&fetch(&search_url(text))?);
+        let mut titles = self.m4_titles.lock().unwrap_or_else(|e| e.into_inner());
         for entry in &mut entries {
+            titles.insert(entry.id.clone(), entry.title.clone());
             entry.id = format!("{M4}{}", entry.id);
         }
+        drop(titles);
         let total = Some(entries.len());
         Ok(Page { entries, number: 0, more: false, total })
     }
@@ -281,8 +299,9 @@ impl CpcRulez {
     fn sheet_with(&self, fetch: Fetch, id: &str) -> Result<Sheet, String> {
         if let Some(id) = id.strip_prefix(M4) {
             let (date, notes) = parse_details(&fetch(&details_url(id))?);
+            let title = self.m4_titles.lock().unwrap_or_else(|e| e.into_inner()).get(id).cloned();
             return Ok(Sheet {
-                title: id.to_owned(),
+                title: title.unwrap_or_else(|| id.to_owned()),
                 date,
                 description: notes,
                 platforms: vec!["Amstrad CPC".to_owned()],

@@ -58,7 +58,7 @@ pub fn is_web_page(bytes: &[u8]) -> bool {
     let head = &bytes[..bytes.len().min(512)];
     let text = String::from_utf8_lossy(head).to_ascii_lowercase();
     let text = text.trim_start_matches(['\u{feff}', ' ', '\t', '\r', '\n']);
-    text.starts_with("<!doctype html") || text.starts_with("<html") || text.contains("<html")
+    text.starts_with("<!doctype html") || text.starts_with("<html")
 }
 
 /// What the file `name` holding `bytes` is: by its signature first, else by its extension; an
@@ -104,7 +104,7 @@ pub struct ArchiveEntry {
 
 /// The archive an `open` came from, kept so that another of its files can be opened from a menu
 /// (a page has no file to read it from again).
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct ArchiveHold {
     /// The archive's own name.
     pub name: String,
@@ -113,6 +113,18 @@ pub struct ArchiveHold {
     pub entries: Vec<ArchiveEntry>,
     /// The entry opened now.
     pub current: usize,
+}
+
+impl std::fmt::Debug for ArchiveHold {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // not the bytes of the archive
+        f.debug_struct("ArchiveHold")
+            .field("name", &self.name)
+            .field("size", &self.bytes.len())
+            .field("entries", &self.entries.len())
+            .field("current", &self.current)
+            .finish()
+    }
 }
 
 /// A path of an archive's own making (macOS resource forks), not a file of the program.
@@ -136,7 +148,15 @@ pub fn archive_entries(bytes: &[u8]) -> Vec<ArchiveEntry> {
         .filter(|(path, _)| !is_junk(path))
         .filter_map(|(path, data)| {
             let name = path.rsplit(['/', '\\']).next().unwrap_or(&path);
-            classify(name, &data).ok().map(|kind| ArchiveEntry { path, kind })
+            let kind = classify(name, &data).ok()?;
+            // an AMSDOS file the emulator cannot put in memory (a screen, a text, a protected
+            // program) is not one to open
+            if kind == Kind::Amsdos
+                && crate::amsdos_file::parse(&data).map_or(true, |p| p.kind == crate::amsdos_file::Kind::Basic && p.protected)
+            {
+                return None;
+            }
+            Some(ArchiveEntry { path, kind })
         })
         .collect();
     // stable: the archive's order among the equals
