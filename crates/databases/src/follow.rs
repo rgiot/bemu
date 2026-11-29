@@ -128,6 +128,12 @@ pub fn delayed_redirect(html: &str, base: &url::Url) -> Option<(std::time::Durat
             if let Some(url) = target.and_then(join) {
                 return Some((capped(delay.trim().parse().unwrap_or(0.0)), url));
             }
+            // `content="5"`: no address, the page is loaded again (and answers the file this time)
+            if rest.is_empty() {
+                if let Ok(seconds) = delay.trim().parse::<f64>() {
+                    return Some((capped(seconds), base.clone()));
+                }
+            }
         }
     }
     // a script: location.href = "..."; window.location = '...'; location.replace("...")
@@ -308,6 +314,14 @@ mod tests {
         let (delay, target) = loose_target(html, &base).unwrap();
         assert_eq!((delay.as_secs(), target.as_str()), (4, "https://www.example.org/files/get.php?id=7&file=game.dsk"));
         assert!(loose_target("<p>nothing <a href='/index.php'>home</a></p>", &base).is_none());
+    }
+
+    #[test]
+    fn a_refresh_without_address_loads_the_page_again() {
+        let base = url::Url::parse("https://www.cpc-power.com/telechargement.php").unwrap();
+        let html = r#"<html><head><title>DOWNLOAD</title><meta http-equiv="refresh" content="5"></head><body>DOWNLOAD start in 5 seconds</body></html>"#;
+        let (delay, target) = delayed_redirect(html, &base).unwrap();
+        assert_eq!((delay.as_secs(), target), (5, base));
     }
 
     #[test]
