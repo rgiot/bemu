@@ -5,8 +5,9 @@
 //! code of the download. The download is `/RulezCharge/index.php?s=<code>` (the form of the
 //! first version of this client: not confirmed since).
 //!
-//! The pages the RulezCharge ROM uses on the M4 are also kept (the requests were read from the ROM and
-//! from `tests/rulezcharge.rs` of the emulator), for a link of those pages:
+//! When `DSKapi.php` does not answer (an error, or nothing at all) the search goes to the pages the
+//! RulezCharge ROM uses on the M4: the emulator runs the ROM against a stand-in server
+//! (`tests/rulezcharge.rs`) and asserts the requests it makes, which are these:
 //!
 //! * search: `GET /m4/?w=aa&s=<text>` answers `*NN*` then records of 234 bytes (the first is blank):
 //!   the id, a space, the name in 64 characters, the description (`category > details`), padded
@@ -210,12 +211,15 @@ pub fn parse_details(body: &[u8]) -> (String, String) {
     (date, notes)
 }
 
-impl Catalogue for CpcRulez {
-    fn name(&self) -> &'static str {
-        "CPCRulez"
-    }
+/// What fetches an address: the client, or a test's.
+type Fetch<'a> = &'a dyn Fn(&str) -> Result<Vec<u8>, String>;
 
-    fn search(&self, query: &Query, page: usize) -> Result<Page, String> {
+/// The id of an entry of the M4 pages (the others are `DSKapi.php` codes).
+const M4: &str = "m4:";
+
+impl CpcRulez {
+    /// A page of the productions `query` finds: `DSKapi.php`, else the M4 pages of RulezCharge.
+    fn search_with(&self, fetch: Fetch, query: &Query, page: usize) -> Result<Page, String> {
         let text = query.text.trim().to_owned();
         // the API answers a search whole: asked once, paged here
         let cached = self
@@ -228,14 +232,21 @@ impl Catalogue for CpcRulez {
         let found = match cached {
             Some(found) => found,
             None => {
-                let response = get(&self.client, &api_url(&text))?;
-                let found = parse_api(&response.text());
-                let mut records = self.records.lock().unwrap_or_else(|e| e.into_inner());
-                for record in &found {
-                    records.insert(record.code.clone(), record.clone());
+                let asked = fetch(&api_url(&text)).map(|body| parse_api(&String::from_utf8_lossy(&body)));
+                match asked {
+                    Ok(found) if !found.is_empty() => {
+                        let mut records = self.records.lock().unwrap_or_else(|e| e.into_inner());
+                        for record in &found {
+                            records.insert(record.code.clone(), record.clone());
+                        }
+                        *self.last.lock().unwrap_or_else(|e| e.into_inner()) = Some((text, found.clone()));
+                        found
+                    }
+                    // the browser check is not crossed by another page
+                    Err(error) if error.starts_with("challenge:") => return Err(error),
+                    // nothing from the API: the pages of the ROM
+                    _ => return self.search_m4(fetch, &text, page),
                 }
-                *self.last.lock().unwrap_or_else(|e| e.into_inner()) = Some((text, found.clone()));
-                found
             }
         };
         let entries = found
@@ -253,7 +264,32 @@ impl Catalogue for CpcRulez {
         Ok(Page { entries, number: page, more: found.len() > (page + 1) * PAGE, total: Some(found.len()) })
     }
 
-    fn sheet(&self, id: &str) -> Result<Sheet, String> {
+    /// The search of the M4 pages: one page, the ids marked as theirs.
+    fn search_m4(&self, fetch: Fetch, text: &str, page: usize) -> Result<Page, String> {
+        if page > 0 {
+            return Ok(Page { number: page, ..Page::default() });
+        }
+        let mut entries = parse_search(&fetch(&search_url(text))?);
+        for entry in &mut entries {
+            entry.id = format!("{M4}{}", entry.id);
+        }
+        let total = Some(entries.len());
+        Ok(Page { entries, number: 0, more: false, total })
+    }
+
+    /// The sheet of an entry: made of the record of `DSKapi.php`, or the details page of the M4.
+    fn sheet_with(&self, fetch: Fetch, id: &str) -> Result<Sheet, String> {
+        if let Some(id) = id.strip_prefix(M4) {
+            let (date, notes) = parse_details(&fetch(&details_url(id))?);
+            return Ok(Sheet {
+                title: id.to_owned(),
+                date,
+                description: notes,
+                platforms: vec!["Amstrad CPC".to_owned()],
+                links: vec![Link { label: "CPCRulez".to_owned(), url: download_url(id) }],
+                ..Sheet::default()
+            });
+        }
         let record = self
             .records
             .lock()
@@ -269,6 +305,20 @@ impl Catalogue for CpcRulez {
             links: vec![Link { label: record.file.clone(), url: api_download_url(&record.code) }],
             ..Sheet::default()
         })
+    }
+}
+
+impl Catalogue for CpcRulez {
+    fn name(&self) -> &'static str {
+        "CPCRulez"
+    }
+
+    fn search(&self, query: &Query, page: usize) -> Result<Page, String> {
+        self.search_with(&|url| get(&self.client, url).map(|response| response.body), query, page)
+    }
+
+    fn sheet(&self, id: &str) -> Result<Sheet, String> {
+        self.sheet_with(&|url| get(&self.client, url).map(|response| response.body), id)
     }
 
     fn resolve(&self, link: &Link) -> Result<Resolved, String> {
@@ -342,6 +392,42 @@ mod tests {
         assert!(parse_api("<html>nothing</html>\nno\tsignature\there").is_empty());
         assert_eq!(api_url(" fred x "), "https://cpcrulez.fr/DSKapi.php?s=fred+x");
         assert_eq!(api_download_url("ab12cd"), "https://cpcrulez.fr/RulezCharge/index.php?s=ab12cd");
+    }
+
+    #[test]
+    fn the_roms_pages_take_over_when_the_api_does_not_answer() {
+        let rulez = CpcRulez::new(Client::new());
+        let query = Query { text: "test".into(), ..Query::default() };
+        // the API fails (not the browser check): the M4 pages' search answers
+        let fetch = |url: &str| -> Result<Vec<u8>, String> {
+            if url.contains("DSKapi.php") {
+                Err("HTTP 500".into())
+            } else {
+                assert!(url.contains("/m4/?w=aa&s=test"), "{url}");
+                Ok(SEARCH.to_vec())
+            }
+        };
+        let page = rulez.search_with(&fetch, &query, 0).unwrap();
+        assert!(!page.entries.is_empty());
+        assert!(page.entries.iter().all(|e| e.id.starts_with("m4:")));
+        let sheet = rulez
+            .sheet_with(&|url| { assert!(url.contains("/m4/?i="), "{url}"); Ok(DETAILS_BIN.to_vec()) }, &page.entries[0].id)
+            .unwrap();
+        assert!(sheet.links[0].url.contains("/m4/?d=001"), "{}", sheet.links[0].url);
+        // the browser check is not worked around
+        let blocked = |_: &str| -> Result<Vec<u8>, String> { Err(challenge("x")) };
+        assert!(rulez.search_with(&blocked, &Query { text: "other".into(), ..Query::default() }, 0)
+            .unwrap_err()
+            .starts_with("challenge:"));
+        // the API answering is used, with its own ids and download address
+        let api = |url: &str| -> Result<Vec<u8>, String> {
+            assert!(url.contains("DSKapi.php?s=fred"), "{url}");
+            Ok(b"*01*\tRulezCharge\t2024-05-01 12:00:00\tfred.zip\t3\tFred\tab12\n".to_vec())
+        };
+        let page = rulez.search_with(&api, &Query { text: "fred".into(), ..Query::default() }, 0).unwrap();
+        assert_eq!(page.entries[0].id, "ab12");
+        let sheet = rulez.sheet_with(&|_| unreachable!(), "ab12").unwrap();
+        assert!(sheet.links[0].url.contains("RulezCharge/index.php?s=ab12"));
     }
 
     #[test]

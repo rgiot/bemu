@@ -99,6 +99,8 @@ pub struct CatalogueView {
     captcha_answer: String,
     key_input: String,
     key_error: String,
+    /// File > Autorun, as of the last frame: without it the file is only put in, not started.
+    autorun: bool,
 }
 
 impl CatalogueView {
@@ -134,6 +136,7 @@ impl CatalogueView {
             captcha_answer: String::new(),
             key_input: String::new(),
             key_error: String::new(),
+            autorun: true,
         }
     }
 
@@ -469,9 +472,20 @@ impl CatalogueView {
         };
         ui.horizontal(|ui| {
             let first = sheet.links.first();
+            let (label, hover) = if self.autorun {
+                (
+                    "▶ Run",
+                    "Download the file and run it: a disc in drive A that starts by itself, a cartridge, an AMSDOS file...",
+                )
+            } else {
+                (
+                    "Insert",
+                    "Download the file and put it in: a disc in drive A, a cartridge, an AMSDOS file in memory. Nothing starts: File > Autorun is off.",
+                )
+            };
             if ui
-                .add_enabled(first.is_some() && !busy, egui::Button::new("▶ Run").min_size(egui::vec2(90.0, 28.0)))
-                .on_hover_text("Download the file and open it: a disc in drive A, a cartridge, an AMSDOS file...")
+                .add_enabled(first.is_some() && !busy, egui::Button::new(label).min_size(egui::vec2(90.0, 28.0)))
+                .on_hover_text(hover)
                 .clicked()
             {
                 if let Some(link) = first {
@@ -577,6 +591,7 @@ fn finish(shared: &Mutex<Shared>, id: u64, result: Result<Resolved, String>) {
 impl ViewWindow for CatalogueView {
     fn ui(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {
         let ctx = ui.ctx().clone();
+        self.autorun = cx.target.settings().is_none_or(|settings| settings.autorun);
         // a file downloaded goes where it belongs, on this thread (the bus is not the threads')
         let opened = self.lock().opened.take();
         if let Some((name, data)) = opened {
