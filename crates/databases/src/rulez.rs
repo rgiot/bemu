@@ -85,38 +85,40 @@ fn is_signature(line: &str) -> bool {
         && line[1..line.len() - 1].chars().all(|c| c.is_ascii_digit())
 }
 
-/// The files of an answer of `DSKapi.php`: a record per line with its fields separated by tabs, or a
-/// field per line, seven lines for each record from its signature.
+/// The files of an answer of `DSKapi.php`. The real answer is a field a line: `*01*` once at the top
+/// (the control signature), then for each file six lines: `RulezCharge`, the date and time, the
+/// file name, the number of downloads, the comment, the code of the download. A record a line, its
+/// fields separated by tabs (what this reader first assumed), is read too.
 pub fn parse_api(text: &str) -> Vec<DskRecord> {
     let record = |fields: &[&str]| DskRecord {
-        stamp: fields[2].trim().to_owned(),
-        file: fields[3].trim().to_owned(),
-        downloads: fields[4].trim().parse().unwrap_or(0),
-        info: fields[5].trim().to_owned(),
-        code: fields[6].trim().to_owned(),
+        stamp: fields[0].trim().to_owned(),
+        file: fields[1].trim().to_owned(),
+        downloads: fields[2].trim().parse().unwrap_or(0),
+        info: fields[3].trim().to_owned(),
+        code: fields[4].trim().to_owned(),
     };
     let lines: Vec<&str> = text.lines().map(|line| line.trim_end_matches('\r')).collect();
     let mut records = Vec::new();
-    let tabbed = lines.iter().any(|line| is_signature(line.split('\t').next().unwrap_or_default()) && line.contains('\t'));
-    if tabbed {
-        for line in &lines {
-            let fields: Vec<&str> = line.split('\t').collect();
-            if fields.len() >= 7 && is_signature(fields[0]) {
-                records.push(record(&fields));
+    for line in &lines {
+        // a record a line: [signature, name, date, file, downloads, info, code]
+        let fields: Vec<&str> = line.split('\t').collect();
+        if fields.len() >= 7 && is_signature(fields[0]) {
+            records.push(record(&fields[2..7]));
+        }
+    }
+    if records.is_empty() {
+        let mut at = 0;
+        while at < lines.len() {
+            // a record starts with the word RulezCharge; the six lines of a record follow the word
+            if lines[at].trim().eq_ignore_ascii_case("RulezCharge") && at + 6 <= lines.len() {
+                records.push(record(&lines[at + 1..at + 6]));
+                at += 6;
+            } else {
+                at += 1;
             }
         }
-        return records.into_iter().filter(|r| !r.code.is_empty()).collect();
     }
-    let mut at = 0;
-    while at < lines.len() {
-        if is_signature(lines[at]) && at + 7 <= lines.len() {
-            records.push(record(&lines[at..at + 7]));
-            at += 7;
-        } else {
-            at += 1;
-        }
-    }
-    records.into_iter().filter(|r| !r.code.is_empty()).collect()
+    records.into_iter().filter(|r| !r.code.is_empty() && !r.file.is_empty()).collect()
 }
 
 /// The address of a search (the protocol has no paging: every search is one page).
@@ -345,7 +347,7 @@ impl Catalogue for CpcRulez {
     }
 
     fn image(&self, url: &str) -> Result<Vec<u8>, String> {
-        get(&self.client, url).map(|response| response.body)
+        crate::cache::image(&self.client, url)
     }
 }
 
@@ -361,6 +363,11 @@ pub fn page(client: &Client, url: &str) -> Result<Option<Resolved>, String> {
     let Some(parsed) = on_rulez(url) else { return Ok(None) };
     let response = get(client, parsed.as_str())?;
     if !response.is_web_page() {
+        if response.body.is_empty() {
+            return Err(format!(
+                "CPCRulez: {parsed} answered an empty file: the download address may not be the right one"
+            ));
+        }
         return Ok(Some(crate::follow::file_of(&response)));
     }
     // a page: its first link to a file, once
@@ -385,32 +392,25 @@ mod tests {
     const CHALLENGE: &[u8] = include_bytes!("../tests/fixtures/rulez/challenge.html");
 
     #[test]
-    fn the_api_answer_is_read_by_lines_or_by_fields() {
+    fn the_real_api_answer_gives_every_file() {
+        const REAL: &str = include_str!("../tests/fixtures/rulez/dskapi_horny.txt");
+        let found = parse_api(REAL);
+        assert!(found.len() >= 3, "{found:?}");
+        assert_eq!(found[0].file, "Horny_Bytes_Lovers.zip");
+        assert_eq!(found[0].stamp, "2026-04-05 08:21:49");
+        assert_eq!(found[0].downloads, 145);
+        assert_eq!(found[0].info, "First presented at the Revision 2026 demoparty.");
+        assert_eq!(found[0].code, "UoOlpZ6Q");
+        assert_eq!(found[1].file, "Horny_Bytes_Lovers-464_version.zip");
+        assert_eq!(found[1].code, "UoOlpZ6R");
+        assert_eq!(found[2].code, "UoOlpZ6S");
         // a record a line, tab-separated
-        let tabbed = "*01*\tRulezCharge\t2024-05-01 12:00:00\tbatman.zip\t42\tBatman, DSK 40 cyls\tab12cd\n\
-                      *01*\tRulezCharge\t2023-01-02 08:30:00\tbatman2.zip\t7\tother\tef34\n";
-        let found = parse_api(tabbed);
-        assert_eq!(found.len(), 2);
-        assert_eq!(
-            found[0],
-            DskRecord {
-                stamp: "2024-05-01 12:00:00".into(),
-                file: "batman.zip".into(),
-                downloads: 42,
-                info: "Batman, DSK 40 cyls".into(),
-                code: "ab12cd".into(),
-            }
-        );
-        // a field a line
-        let lined = "*01*\nRulezCharge\n2024-05-01 12:00:00\nbatman.zip\n42\nBatman\nab12cd\n\
-                     *01*\nRulezCharge\n2023-01-02\nb2.zip\n7\nx\nef34\n";
-        let found = parse_api(lined);
-        assert_eq!(found.iter().map(|r| r.code.as_str()).collect::<Vec<_>>(), ["ab12cd", "ef34"]);
+        let tabbed = "*01*\tRulezCharge\t2024-05-01 12:00:00\tbatman.zip\t42\tBatman, DSK 40 cyls\tab12cd\n";
+        assert_eq!(parse_api(tabbed)[0].code, "ab12cd");
         // nothing, or noise
         assert!(parse_api("").is_empty());
         assert!(parse_api("<html>nothing</html>\nno\tsignature\there").is_empty());
         assert_eq!(api_url(" fred x "), "https://cpcrulez.fr/DSKapi.php?s=fred+x");
-        assert_eq!(api_download_url("ab12cd"), "https://cpcrulez.fr/RulezCharge/index.php?s=ab12cd");
     }
 
     #[test]

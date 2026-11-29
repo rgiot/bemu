@@ -338,7 +338,10 @@ impl Network {
             },
             C_HTTPGET => {
                 let message = if self.enabled {
-                    match http_get(&self.rewrite(&string(params))) {
+                    let asked = string(params);
+                    let url = self.rewrite(&asked);
+                    show_request("HTTPGET", &asked, &url);
+                    match http_get(&url) {
                         Ok((name, body)) => {
                             let path = directory.join(&name);
                             match std::fs::write(&path, &body) {
@@ -362,7 +365,9 @@ impl Network {
                     None => (url, 0),
                 };
                 self.downloaded = if self.enabled {
-                    http_get(&self.rewrite(&url))
+                    let rewritten = self.rewrite(&url);
+                    show_request("HTTPGETMEM", &url, &rewritten);
+                    http_get(&rewritten)
                         .map(|(_, body)| body.into_iter().skip(offset).take(size).collect())
                         .unwrap_or_default()
                 } else {
@@ -611,6 +616,26 @@ fn parse_number(text: &str) -> Option<usize> {
 /// An HTTP GET (`host[:port]/path`, `http://` optional): the file's name and its body. Plain
 /// HTTP as the board; a redirection to HTTPS is followed too (the board's ESP can't), 4 at most.
 pub fn http_get(url: &str) -> Result<(String, Vec<u8>), String> {
+    let result = http_get_traced(url);
+    match &result {
+        Ok((name, body)) => eprintln!("M4 wifi: answered {name} ({} bytes)", body.len()),
+        Err(error) => eprintln!("M4 wifi: failed: {error}"),
+    }
+    result
+}
+
+/// Say on the terminal what the CPC asked (the board's command, the address as the program wrote
+/// it, and as it is fetched when the host maps it elsewhere): the way to learn which addresses a
+/// ROM such as RulezCharge uses.
+fn show_request(command: &str, asked: &str, url: &str) {
+    if asked.trim() == url {
+        eprintln!("M4 wifi: {command} {url}");
+    } else {
+        eprintln!("M4 wifi: {command} {asked}   (fetched as {url})");
+    }
+}
+
+fn http_get_traced(url: &str) -> Result<(String, Vec<u8>), String> {
     let url = url.trim();
     // the board's URLs have no scheme: plain HTTP (a site redirecting to HTTPS is followed)
     let mut url = if url.contains("://") {
@@ -618,7 +643,10 @@ pub fn http_get(url: &str) -> Result<(String, Vec<u8>), String> {
     } else {
         format!("http://{url}")
     };
-    for _ in 0..5 {
+    for hop in 0..5 {
+        if hop > 0 {
+            eprintln!("M4 wifi: redirected to {url}");
+        }
         let response = agent_for(&url).get(&url).call().map_err(|e| match e {
             ureq::Error::Status(code, _) => format!("{url}: HTTP {code}"),
             ureq::Error::Transport(transport) => format!("{url}: {transport}"),

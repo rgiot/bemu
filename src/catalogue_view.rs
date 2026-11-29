@@ -57,6 +57,19 @@ impl<T> Job<T> {
     }
 }
 
+/// What to do with a file once it is downloaded.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Action {
+    /// Open it (a disc in drive A that starts by itself with File > Autorun).
+    Run,
+    /// A disc in drive A, nothing started.
+    InsertA,
+    /// A disc in drive B.
+    InsertB,
+    /// A copy in the Downloads folder.
+    Save,
+}
+
 /// What the Run button is doing.
 enum Run {
     Idle,
@@ -65,6 +78,8 @@ enum Run {
     Captcha(Captcha),
     /// A page, not a file: its address.
     Page(String),
+    /// A copy was saved there.
+    Saved(String),
     Failed(String),
 }
 
@@ -76,11 +91,14 @@ struct Shared {
     run_id: u64,
     search: Job<Page>,
     sheet: Job<(String, Sheet)>,
-    /// The screenshot's address and bytes.
-    screenshot: Option<(String, Vec<u8>)>,
+    /// The pictures of the sheet that came (address, bytes), the first first.
+    screens: Vec<(String, Vec<u8>)>,
+    /// What the download running is for, and what the captcha waiting was asked for.
+    action: Action,
+    captcha_action: Action,
     run: Run,
-    /// A file downloaded, to hand to `file-open` on the main thread.
-    opened: Option<(String, Vec<u8>)>,
+    /// A file downloaded, to act on on the main thread.
+    opened: Option<(Action, String, Vec<u8>)>,
 }
 
 /// A window on a catalogue.
@@ -93,8 +111,8 @@ pub struct CatalogueView {
     searched: Option<Query>,
     page: usize,
     selected: Option<String>,
-    /// The texture of the screenshot shown, and the address it is of.
-    texture: Option<(String, egui::TextureHandle)>,
+    /// The textures of the sheet's pictures, by address.
+    textures: std::collections::HashMap<String, egui::TextureHandle>,
     /// The texture of the captcha, and its bytes' length.
     captcha_texture: Option<(u64, egui::TextureHandle)>,
     captcha_answer: String,
@@ -151,7 +169,9 @@ impl CatalogueView {
                 run_id: 0,
                 search: Job::Idle,
                 sheet: Job::Idle,
-                screenshot: None,
+                screens: Vec::new(),
+                action: Action::Run,
+                captcha_action: Action::Run,
                 run: Run::Idle,
                 opened: None,
             })),
@@ -159,7 +179,7 @@ impl CatalogueView {
             searched: None,
             page: 0,
             selected: None,
-            texture: None,
+            textures: std::collections::HashMap::new(),
             captcha_texture: None,
             captcha_answer: String::new(),
             key_input: String::new(),
@@ -215,20 +235,24 @@ impl CatalogueView {
             let mut shared = self.lock();
             shared.sheet_id += 1;
             shared.sheet = Job::Loading;
-            shared.screenshot = None;
+            shared.screens.clear();
             // a download or a captcha of the production left is not this one's
             shared.run_id += 1;
             shared.run = Run::Idle;
             shared.sheet_id
         };
-        self.texture = None;
+        self.textures.clear();
         self.captcha_texture = None;
         self.captcha_answer.clear();
         let (catalogue, shared, entry_id, ctx) =
             (self.catalogue.clone(), self.shared.clone(), entry.id.clone(), ctx.clone());
         std::thread::spawn(move || {
             let result = catalogue.sheet(&entry_id);
-            let screenshot = result.as_ref().ok().and_then(|sheet| sheet.screenshot.clone());
+            let urls: Vec<String> = result
+                .as_ref()
+                .ok()
+                .map(|sheet| sheet.screenshot.iter().chain(sheet.more_screenshots.iter()).cloned().collect())
+                .unwrap_or_default();
             {
                 // the sheet shows at once, its picture when it comes
                 let mut shared = shared.lock().unwrap_or_else(|e| e.into_inner());
@@ -241,12 +265,13 @@ impl CatalogueView {
                 };
             }
             ctx.request_repaint();
-            if let Some(url) = screenshot {
+            for url in urls {
                 if let Ok(bytes) = catalogue.image(&url) {
                     let mut shared = shared.lock().unwrap_or_else(|e| e.into_inner());
-                    if shared.sheet_id == id {
-                        shared.screenshot = Some((url, bytes));
+                    if shared.sheet_id != id {
+                        return;
                     }
+                    shared.screens.push((url, bytes));
                 }
                 ctx.request_repaint();
             }
@@ -254,9 +279,10 @@ impl CatalogueView {
     }
 
     /// Download what `link` gives and open it.
-    fn run(&mut self, ctx: &egui::Context, link: Link) {
+    fn run(&mut self, ctx: &egui::Context, link: Link, action: Action) {
         let id = {
             let mut shared = self.lock();
+            shared.action = action;
             shared.run_id += 1;
             shared.run = Run::Downloading(link.label.clone());
             shared.run_id
@@ -273,6 +299,7 @@ impl CatalogueView {
     fn answer(&mut self, ctx: &egui::Context, captcha: Captcha) {
         let id = {
             let mut shared = self.lock();
+            shared.action = shared.captcha_action;
             shared.run_id += 1;
             shared.run = Run::Downloading("the answer".to_owned());
             shared.run_id
@@ -284,6 +311,28 @@ impl CatalogueView {
             finish(&shared, id, result);
             ctx.request_repaint();
         });
+    }
+
+    /// What a downloaded file is for: handed to the commands, or saved.
+    fn act_on(&mut self, cx: &mut Cx, action: Action, name: String, data: Vec<u8>) {
+        let command = match action {
+            Action::Run => Some("file-open"),
+            // the disc goes in, whatever File > Autorun says
+            Action::InsertA => Some("drive-a-insert-no-autorun"),
+            Action::InsertB => Some("drive-b-select-disc"),
+            Action::Save => None,
+        };
+        let outcome = match command {
+            Some(id) => Command::with_arg(id, Arg::Bytes { name, data })
+                .map(|command| cx.bus.push(command))
+                .map_err(|error| error.to_string()),
+            None => save_in_downloads(&name, &data).map(|path| {
+                self.lock().run = Run::Saved(path.display().to_string());
+            }),
+        };
+        if let Err(error) = outcome {
+            self.lock().run = Run::Failed(error);
+        }
     }
 
     /// The form: the text, the catalogue's other fields, Search.
@@ -423,7 +472,7 @@ impl CatalogueView {
 
     /// The sheet of the production selected: title, screenshot, links, Run.
     fn sheet(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
-        let (sheet, error, loading, screenshot) = {
+        let (sheet, error, loading, screens) = {
             let shared = self.lock();
             let sheet = match &shared.sheet {
                 Job::Done((_, sheet)) => Some(sheet.clone()),
@@ -433,7 +482,7 @@ impl CatalogueView {
                 Job::Failed(error) => Some(error.clone()),
                 _ => None,
             };
-            (sheet, error, shared.sheet.is_loading(), shared.screenshot.clone())
+            (sheet, error, shared.sheet.is_loading(), shared.screens.clone())
         };
         if loading {
             ui.spinner();
@@ -459,7 +508,10 @@ impl CatalogueView {
                 .collect::<Vec<_>>()
                 .join(" · ");
             ui.weak(details);
-            if let Some(texture) = self.screenshot_texture(ctx, screenshot) {
+            if let Some(url) = &sheet.page_url {
+                ui.hyperlink_to("Open the page in the browser", url);
+            }
+            if let Some(texture) = self.screenshot_texture(ctx, &screens) {
                 // the picture's size, enlarged by a whole factor while it fits the pane (a CPC
                 // picture is under 400 points wide), shrunk to the pane when it does not
                 let size = texture.size_vec2();
@@ -477,27 +529,31 @@ impl CatalogueView {
         self.sheet_content = area.content_size;
     }
 
-    /// The texture of the screenshot, made when the bytes arrive.
-    fn screenshot_texture(
-        &mut self,
-        ctx: &egui::Context,
-        screenshot: Option<(String, Vec<u8>)>,
-    ) -> Option<egui::TextureHandle> {
-        let (url, bytes) = screenshot?;
-        if let Some((shown, texture)) = &self.texture {
-            if *shown == url {
-                return Some(texture.clone());
-            }
+    /// The texture of the picture shown now: with several pictures they follow each other, three
+    /// seconds each.
+    fn screenshot_texture(&mut self, ctx: &egui::Context, screens: &[(String, Vec<u8>)]) -> Option<egui::TextureHandle> {
+        if screens.is_empty() {
+            return None;
         }
-        let texture = texture_of(ctx, &format!("catalogue-screenshot-{url}"), &bytes)?;
-        self.texture = Some((url, texture.clone()));
+        let at = if screens.len() > 1 {
+            ctx.request_repaint_after(std::time::Duration::from_millis(500));
+            (ctx.input(|i| i.time) / 3.0) as usize % screens.len()
+        } else {
+            0
+        };
+        let (url, bytes) = &screens[at];
+        if let Some(texture) = self.textures.get(url) {
+            return Some(texture.clone());
+        }
+        let texture = texture_of(ctx, &format!("catalogue-screenshot-{url}"), bytes)?;
+        self.textures.insert(url.clone(), texture.clone());
         Some(texture)
     }
 
     /// The Run button, the other links, and what the download is doing.
     fn run_ui(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, sheet: &Sheet) {
         enum Next {
-            Link(Link),
+            Link(Link, Action),
             Answer(Captcha),
         }
         let mut next = None;
@@ -507,48 +563,46 @@ impl CatalogueView {
             let status = match &shared.run {
                 Run::Downloading(what) => Some(format!("downloading {what}…")),
                 Run::Page(url) => Some(format!("a web page, not a file: {url}")),
+                Run::Saved(path) => Some(format!("saved: {path}")),
                 Run::Failed(error) => Some(error.clone()),
                 _ => None,
             };
             (busy, status)
         };
-        ui.horizontal(|ui| {
-            let first = sheet.links.first();
-            let (label, hover) = if self.autorun {
-                (
-                    "Run",
-                    "Download the file and run it: a disc in drive A that starts by itself, a cartridge, an AMSDOS file...",
-                )
-            } else {
-                (
-                    "Insert",
-                    "Download the file and put it in: a disc in drive A, a cartridge, an AMSDOS file in memory. Nothing starts: File > Autorun is off.",
-                )
-            };
-            if ui
-                .add_enabled(first.is_some() && !busy, egui::Button::new(label).min_size(egui::vec2(90.0, 28.0)))
-                .on_hover_text(hover)
-                .clicked()
-            {
-                if let Some(link) = first {
-                    next = Some(Next::Link(link.clone()));
-                }
-            }
-            if busy {
-                ui.spinner();
-            }
-        });
+        if busy {
+            ui.spinner();
+        }
         if sheet.links.is_empty() {
             ui.weak("No download known for this production.");
         }
-        if sheet.links.len() > 1 {
-            ui.add_space(2.0);
-            ui.weak("Other downloads:");
-            for link in &sheet.links[1..] {
-                if ui.add_enabled(!busy, egui::Button::new(&link.label).small()).on_hover_text(&link.url).clicked() {
-                    next = Some(Next::Link(link.clone()));
+        let (run_label, run_hover) = if self.autorun {
+            ("Run", "Download the file and run it: a disc in drive A that starts by itself, a cartridge, an AMSDOS file...")
+        } else {
+            ("Insert", "Download the file and put it in: a disc in drive A, a cartridge, an AMSDOS file in memory. Nothing starts: File > Autorun is off.")
+        };
+        // a row a file: its name, then what to do with it
+        for (index, link) in sheet.links.iter().enumerate() {
+            ui.horizontal(|ui| {
+                let primary = egui::Button::new(run_label).min_size(egui::vec2(if index == 0 { 90.0 } else { 60.0 }, 0.0));
+                if ui.add_enabled(!busy, primary).on_hover_text(run_hover).clicked() {
+                    next = Some(Next::Link(link.clone(), Action::Run));
                 }
-            }
+                if self.autorun
+                    && ui.add_enabled(!busy, egui::Button::new("Insert A")).on_hover_text("Put it in drive A, nothing starts").clicked()
+                {
+                    next = Some(Next::Link(link.clone(), Action::InsertA));
+                }
+                if ui.add_enabled(!busy, egui::Button::new("Insert B")).on_hover_text("Put it in drive B").clicked() {
+                    next = Some(Next::Link(link.clone(), Action::InsertB));
+                }
+                if ui.add_enabled(!busy, egui::Button::new("Save")).on_hover_text("Copy the file to your Downloads folder").clicked() {
+                    next = Some(Next::Link(link.clone(), Action::Save));
+                }
+                crate::ui::marquee::Marquee::new(link.label.clone())
+                    .max_width(ui.available_width())
+                    .show(ui)
+                    .on_hover_text(&link.url);
+            });
         }
         if let Some(status) = status {
             let failed = matches!(self.lock().run, Run::Failed(_));
@@ -605,7 +659,7 @@ impl CatalogueView {
             }
         }
         match next {
-            Some(Next::Link(link)) => self.run(ctx, link),
+            Some(Next::Link(link, action)) => self.run(ctx, link, action),
             Some(Next::Answer(captcha)) => self.answer(ctx, captcha),
             None => {}
         }
@@ -649,6 +703,26 @@ fn list_row(ui: &mut egui::Ui, height: f32, selected: bool, entry: &Entry) -> eg
     response
 }
 
+/// Save `data` as `name` in the user's Downloads folder (a name that does not exist yet).
+fn save_in_downloads(name: &str, data: &[u8]) -> Result<std::path::PathBuf, String> {
+    let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"));
+    let dir = std::path::PathBuf::from(home.ok_or("no home folder to save in")?).join("Downloads");
+    std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let name = databases::net::safe_file_name(name);
+    let (stem, extension) = match name.rsplit_once('.') {
+        Some((stem, extension)) => (stem.to_owned(), format!(".{extension}")),
+        None => (name.clone(), String::new()),
+    };
+    let mut path = dir.join(&name);
+    let mut copy = 1;
+    while path.exists() {
+        copy += 1;
+        path = dir.join(format!("{stem} ({copy}){extension}"));
+    }
+    std::fs::write(&path, data).map_err(|e| format!("{}: {e}", path.display()))?;
+    Ok(path)
+}
+
 /// A texture from the bytes of a picture (what the `image` crate reads).
 fn texture_of(ctx: &egui::Context, name: &str, bytes: &[u8]) -> Option<egui::TextureHandle> {
     let rgba = image::load_from_memory(bytes).ok()?.to_rgba8();
@@ -665,10 +739,14 @@ fn finish(shared: &Mutex<Shared>, id: u64, result: Result<Resolved, String>) {
     }
     shared.run = match result {
         Ok(Resolved::File { name, bytes }) => {
-            shared.opened = Some((name, bytes));
+            let action = shared.action;
+            shared.opened = Some((action, name, bytes));
             Run::Idle
         }
-        Ok(Resolved::Captcha(captcha)) => Run::Captcha(captcha),
+        Ok(Resolved::Captcha(captcha)) => {
+            shared.captcha_action = shared.action;
+            Run::Captcha(captcha)
+        }
         Ok(Resolved::Page { url }) => Run::Page(url),
         Err(error) => Run::Failed(error),
     };
@@ -680,11 +758,8 @@ impl ViewWindow for CatalogueView {
         self.autorun = cx.target.settings().is_none_or(|settings| settings.autorun);
         // a file downloaded goes where it belongs, on this thread (the bus is not the threads')
         let opened = self.lock().opened.take();
-        if let Some((name, data)) = opened {
-            match Command::with_arg("file-open", Arg::Bytes { name, data }) {
-                Ok(command) => cx.bus.push(command),
-                Err(error) => self.lock().run = Run::Failed(error.to_string()),
-            }
+        if let Some((action, name, data)) = opened {
+            self.act_on(cx, action, name, data);
         }
         // the secret the catalogue needs and has not: its form first
         let needs_key = self.catalogue.secret().is_some_and(|need| databases::secrets::get(need.name).is_none());
@@ -891,11 +966,12 @@ mod tests {
     fn run_hands_the_file_over_and_a_page_is_told() {
         let ctx = egui::Context::default();
         let mut view = CatalogueView::new(Arc::new(Fake));
-        view.run(&ctx, Link { label: "disc".into(), url: "https://example.org/a.dsk".into() });
+        view.run(&ctx, Link { label: "disc".into(), url: "https://example.org/a.dsk".into() }, Action::InsertB);
         wait("the file", || view.lock().opened.is_some());
-        let (name, bytes) = view.lock().opened.take().unwrap();
+        let (action, name, bytes) = view.lock().opened.take().unwrap();
+        assert_eq!(action, Action::InsertB);
         assert_eq!((name.as_str(), bytes.as_slice()), ("game.dsk", &b"MV - CPC"[..]));
-        view.run(&ctx, Link { label: "page".into(), url: "https://example.org/page".into() });
+        view.run(&ctx, Link { label: "page".into(), url: "https://example.org/page".into() }, Action::Run);
         wait("the page", || matches!(view.lock().run, Run::Page(_)));
     }
 }

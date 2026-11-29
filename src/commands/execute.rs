@@ -238,15 +238,20 @@ fn insert_disc_with(
     // File > Autorun: what to type once the machine has restarted with this disc in drive A
     // (not for another side or version of the disc in the drive, nor a machine without a disc
     // interface: `RUN"` there is the tape's)
-    let typed = (index == 0
+    let autorun_wanted = index == 0
         && autorun
         && target.settings().is_some_and(|s| s.autorun)
-        && target.motherboard().has_disc_interface())
-    .then(|| crate::autorun::disc_command(&image))
-    .flatten();
+        && target.motherboard().has_disc_interface();
+    let typed = autorun_wanted.then(|| crate::autorun::disc_command(&image)).flatten();
+    // a disc with two sides that starts by itself needs a drive that reads both: a 3" drive reads
+    // the one that is up (a 3.5" drive has two heads); a 3.5" drive or a Gotek is left as it is
+    let two_sided = image.nb_heads() > 1;
     let has_files = target.has_file_system() && !matches!(arg, Arg::Bytes { .. });
     let write_back = target.settings().is_some_and(|s| s.save_discs);
     let mb = target.motherboard_mut();
+    if autorun_wanted && two_sided && mb.fdc().drive_kind(drive) == DriveKind::ThreeInch {
+        mb.fdc_mut().set_drive_kind(drive, DriveKind::ThreeAndHalfInch);
+    }
     mb.insert_disc(drive, Some(image));
     if write_back && has_files {
         mb.set_disc_file(drive, Some(name.clone()));
@@ -272,6 +277,11 @@ fn disc_command(command: &Command, target: &mut dyn CommandTarget) -> Option<Com
     let (drive, index, action) = drive_of(command.id)?;
     let letter = if index == 0 { 'A' } else { 'B' };
     Some((|| match action {
+        // the disc goes in, whatever File > Autorun says (the second disc of a game, a check)
+        "insert-no-autorun" => {
+            let arg = arg!(command, "Insert a disc image (nothing starts)", ArgKind::OpenFile(DISC_FILES));
+            insert_disc_with(target, drive, index, &arg, false)
+        }
         "select-disc" | "insert-recent" => {
             let arg = arg!(
                 command,
@@ -421,7 +431,7 @@ fn disc_state(id: &str, target: &dyn CommandTarget) -> Option<CommandState> {
     let has_disc = fdc.has_disk(drive);
     let files = target.has_file_system();
     Some(match action {
-        "select-disc" => CommandState::enabled(true),
+        "select-disc" | "insert-no-autorun" => CommandState::enabled(true),
         "new-disc" => CommandState::enabled(true),
         // the files of a host (a page keeps no file it was given)
         "insert-recent" => CommandState::enabled(
@@ -586,15 +596,41 @@ fn rom_set(id: &str, mb: &Mb) -> Vec<(u8, &'static str)> {
     }
 }
 
+/// Every ROM a set may have put in a slot, whatever the expansions are now (the variants of
+/// UniDOS follow the expansion that was plugged when the set was fitted): what removing the set
+/// takes out.
+fn rom_set_everything(id: &str) -> Vec<(u8, &'static str)> {
+    let mut all = match id {
+        "rom-set-unidos" => vec![
+            (7, "inner://unidos"),
+            (14, "inner://unitools"),
+            (15, "inner://amsdos"),
+            (1, "inner://unidos-nova"),
+            (1, "inner://unidos-m4"),
+            (27, "inner://unidos-albireo"),
+        ],
+        // the others have no variants
+        _ => Vec::new(),
+    };
+    if all.is_empty() {
+        all = rom_set(id, &Mb::default());
+    }
+    all
+}
+
+/// Whether the slot `slot` holds the ROM `name`.
+fn slot_holds(mb: &Mb, slot: u8, name: &str) -> bool {
+    match (mb.upper_rom(slot), crate::roms::load_rom(name)) {
+        (Some(fitted), Ok(rom)) => fitted == &rom[..rom.len().min(0x4000)],
+        _ => false,
+    }
+}
+
+/// Whether the set is in: its first ROM is in its slot (UniDOS in 7, Orgams in 10, RulezCharge in
+/// 5), whichever variants of the others are there.
 fn rom_set_fitted(id: &str, mb: &Mb) -> bool {
     let set = rom_set(id, mb);
-    !set.is_empty()
-        && set.iter().all(
-            |(slot, name)| match (mb.upper_rom(*slot), crate::roms::load_rom(name)) {
-                (Some(fitted), Ok(rom)) => fitted == &rom[..rom.len().min(0x4000)],
-                _ => false,
-            },
-        )
+    set.first().is_some_and(|(slot, name)| slot_holds(mb, *slot, name))
 }
 
 fn total_ram_kb(mb: &Mb) -> usize {

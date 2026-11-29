@@ -32,7 +32,7 @@ impl Query {
 }
 
 /// A line of the list of productions.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Entry {
     /// What the catalogue calls it by (the id of its sheet).
     pub id: String,
@@ -75,6 +75,10 @@ pub struct Sheet {
     pub description: String,
     /// The URL of a screenshot.
     pub screenshot: Option<String>,
+    /// The other pictures the site has (a slideshow follows `screenshot`).
+    pub more_screenshots: Vec<String>,
+    /// The production's own page on the site, to open in a browser.
+    pub page_url: Option<String>,
     /// Where the files are: the Run button follows the first, the others are offered.
     pub links: Vec<Link>,
 }

@@ -1087,6 +1087,24 @@ impl DebugServer {
         self.history.iter()
     }
 
+    /// Forget what was being typed (the keys queued, the keys held down, an autorun waiting for BASIC):
+    /// a reset starts a machine that was not told to type any of it.
+    pub fn cancel_typing(&mut self, motherboard: &mut Motherboard) {
+        self.typing.clear();
+        if let Some(keys) = self.typed_pressed.take() {
+            for key in keys {
+                motherboard.keyboard_mut().set_pressed(key, false);
+            }
+        }
+        if let Some(typist) = self.autostart.take() {
+            // the keys it held, and the address it watched
+            for &key in typist.held() {
+                motherboard.keyboard_mut().set_pressed(key, false);
+            }
+        }
+        motherboard.watch_pc(None);
+    }
+
     /// Tell the debugger's clients the machine was reset.
     pub fn reset_done(&mut self, hard: bool) {
         self.events.publish("reset", &ResetEvent { hard });

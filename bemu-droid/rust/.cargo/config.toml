@@ -1,7 +1,7 @@
 # Targets explicitly my Samsung Galaxy S23
 [target.aarch64-linux-android]
 rustflags = [
-   # "-C", "target-cpu=armv9-a",
+   # "-C", "target-cpu=cortex-x3",  # crashed on the S23 (probably SVE2 enabled by the CPU model)
     "-C", "target-feature=+neon,+crc,+crypto,+dotprod,+fp16,+lse,+ras,+rcpc,+rdm",
     "-C", "llvm-args=-enable-dfa-jump-thread",
 ]

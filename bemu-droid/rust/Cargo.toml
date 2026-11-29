@@ -10,6 +10,7 @@ description = "The bemu Amstrad CPC emulator on Android: the native library of t
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
+libc = "0.2"
 # The whole machine, the CTM's CRT on the GPU, the M4 (its WiFi: RulezCharge), UniDOS...
 amsrust = { path = "../..", default-features = false, features = [
     "m4", "m4-wifi", "unidos", "albireo", "nova", "playcity", "digiblaster", "willy",
@@ -43,11 +44,10 @@ opt-level = 3
 lto = "fat"
 codegen-units = 1
 panic = "abort"
-# CI saves the matching symbols before stripping the library packaged in the APK.
-#debug = 1
-#strip = false
+# CI saves the matching symbols before stripping the library packaged in the APK: build-android.sh
+# strips that copy itself, so cargo's own output keeps its symbol table (the symbols artifact).
 debug = 0
-strip = true
+strip = false
 overflow-checks = false
 
 [profile.dev]

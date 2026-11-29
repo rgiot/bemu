@@ -661,6 +661,7 @@ dependencies = [
  "databases",
  "image 0.23.14",
  "jni 0.21.1",
+ "libc",
  "log",
  "ndk",
  "ndk-context",

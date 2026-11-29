@@ -3,6 +3,7 @@ File,Open file,,,file-open,,"Open anything: a disc (drive A), a cartridge (the m
 File,Archive entry,,,open-archive-entry,,Submenu of the files of the archive opened last that can be opened,Dynamic list; enabled when the archive holds several,sub,,
 File,,,,,,,,sep,,
 File,Drive A,Insert disc image,,drive-a-select-disc,,Select a disc to insert in drive A (open a file browser if no file is provided),"DSK, HFE, zip, or archive.zip#name.dsk. Opens the browser unless a path is given",inp,,
+File,Drive A,Insert disc image (no autorun),,drive-a-insert-no-autorun,,"Put a disc image in drive A and start nothing (the second disc of a game, a disc to look at)","Whatever File > Autorun says",inp,,
 File,Drive A,New blank disc,,drive-a-new-disc,,Create a new disc in drive A (open a file browser if no file is provided),"Ask for the file to create and the format (DSK / HFE; data 178K, system, 40/80 tracks)",inp,,
 File,Drive A,,,,,,,sep,,
 File,Drive A,Flip disc,,drive-a-flip-disc,,"Flip disc for 3""5 multiside emulation","Only for a 3"" drive (one head): turns the disc over. With a 3.5"" drive both sides are selected by the FDC",act,F5,
