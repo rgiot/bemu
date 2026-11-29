@@ -3559,7 +3559,9 @@ checksum = "df3b46402a9d5adb4c86a0cf463f42e19994e3ee891101b1841f30a545cb49a9"
 
 [[package]]
 name = "hxcfe"
-version = "0.3.4"
+version = "0.3.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1115ff6939ff7085f0cd1ef5c398c8e2d0d7bba4f7879ef0ffc64c105356d9c1"
 dependencies = [
  "enumn",
  "hxcfe-sys",
@@ -3569,7 +3571,9 @@ dependencies = [
 
 [[package]]
 name = "hxcfe-sys"
-version = "0.3.4"
+version = "0.3.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f54ca9ac7194990ae9dbd9c3cfd82490737993be072cad61fe3b9837f21e938e"
 dependencies = [
  "bindgen 0.72.1",
  "cc",

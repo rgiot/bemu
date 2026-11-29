@@ -96,10 +96,6 @@ Android target and cargo-ndk listed above. Device CPU profiling uses the same pr
 - `cd rust && cargo test --no-default-features` tests the machine on the host. This covers the settings, media,
   autorun and touch input, without the GPU's CRT, whose host build downloads LLVM.
 
-`build-android.sh` works around one problem. hxcfe-sys and hxcfe 0.3.4 (the HFE images) cast strings to `*mut i8`
-where C's `char` is `u8` on ARM, so they do not build for arm64. The script builds with copies of both crates
-that have the cast fixed, until fixed releases are out.
-
 The CI (`.github/workflows/build.yml`) builds the app and tests it:
 - The `android` job runs the Kotlin unit tests and the host tests. It uploads the `bemu-android` artifact:
   - `bemu-droid.apk` (universal);

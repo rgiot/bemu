@@ -66,7 +66,7 @@ cpclib-asm = {path = "../rust.cpcdemotools/cpclib-asm", default-features = false
 cpclib-tokens = {path = "../rust.cpcdemotools/cpclib-tokens"}
 clap = { version = "4.5", features = ["derive", "wrap_help"] }
 # HFE disc images, read and written by the HxC floppy library (a C library: desktop only)
-hxcfe = "0.3.4"
+hxcfe = "0.3.5"
 rustyline = "8.2.0" # Make not mandaotry
 cpal = { version = "0.18.2", optional = true }
 ctrlc = { version = "3.5.2", features = ["termination"] }

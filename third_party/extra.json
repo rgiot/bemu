@@ -94,7 +94,7 @@
    ],
    "text_files": [
     {
-     "crate": "hxcfe-sys-0.3.4",
+     "crate": "hxcfe-sys-0.3.5",
      "path": "vendor/HxCFloppyEmulator/libhxcfe/COPYING"
     }
    ],
@@ -112,7 +112,7 @@
    ],
    "text_files": [
     {
-     "crate": "hxcfe-sys-0.3.4",
+     "crate": "hxcfe-sys-0.3.5",
      "path": "vendor/HxCFloppyEmulator/libhxcfe/sources/thirdpartylibs/zlib/LICENSE"
     }
    ]
@@ -128,7 +128,7 @@
    ],
    "text_files": [
     {
-     "crate": "hxcfe-sys-0.3.4",
+     "crate": "hxcfe-sys-0.3.5",
      "path": "vendor/HxCFloppyEmulator/libhxcfe/sources/thirdpartylibs/expat/COPYING"
     }
    ]
@@ -144,7 +144,7 @@
    ],
    "text_files": [
     {
-     "crate": "hxcfe-sys-0.3.4",
+     "crate": "hxcfe-sys-0.3.5",
      "path": "vendor/HxCFloppyEmulator/libhxcfe/sources/thirdpartylibs/lz4/lib/LICENSE"
     }
    ]
@@ -160,7 +160,7 @@
    ],
    "text_files": [
     {
-     "crate": "hxcfe-sys-0.3.4",
+     "crate": "hxcfe-sys-0.3.5",
      "path": "vendor/HxCFloppyEmulator/libhxcfe/sources/thirdpartylibs/libspng/LICENSE"
     }
    ]
@@ -176,7 +176,7 @@
    ],
    "text_files": [
     {
-     "crate": "hxcfe-sys-0.3.4",
+     "crate": "hxcfe-sys-0.3.5",
      "path": "vendor/HxCFloppyEmulator/libhxcfe/sources/thirdpartylibs/FATIOlib/COPYRIGHT.txt"
     }
    ]
@@ -192,7 +192,7 @@
    ],
    "text_files": [
     {
-     "crate": "hxcfe-sys-0.3.4",
+     "crate": "hxcfe-sys-0.3.5",
      "path": "vendor/HxCFloppyEmulator/libhxcfe/sources/thirdpartylibs/adflib/COPYING.txt"
     }
    ]
@@ -208,7 +208,7 @@
    ],
    "text_files": [
     {
-     "crate": "hxcfe-sys-0.3.4",
+     "crate": "hxcfe-sys-0.3.5",
      "path": "vendor/HxCFloppyEmulator/libhxcfe/sources/thirdpartylibs/libsap/licence.txt"
     }
    ]
