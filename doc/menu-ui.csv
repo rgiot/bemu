@@ -49,6 +49,8 @@ File,Cartridge,Remove cartridge,,cartridge-remove,,"Go back to the system cartri
 File,Dandanator,Select romset,,dandanator-select-romset,,Choose the 512K romset of a CPC Dandanator Mini (boots in place of the firmware),Plugs the Dandanator; the machine restarts,inp,,
 File,Dandanator,Eject romset,,dandanator-eject,,Unplug the Dandanator,Enable only when plugged,act,,
 File,,,,,,,,sep,,
+File,Autorun,,,autorun-toggle,,"A disc or a tape inserted starts by itself: the machine restarts, then RUN"" of the disc's program (or |TAPE and RUN"") is typed when BASIC is ready","Checkable; on by default; a CSL script's disk_insert never autoruns",tog,,autorun*
+File,,,,,,,,sep,,
 File,Amsdos file,Load Amsdos file,,load-file,,"Put an AMSDOS file (its 128-byte header says BASIC or binary, its address and its execution address) in memory, as LOAD does",Does not start it; a BASIC program replaces the one in memory,inp,,
 File,Amsdos file,Run Amsdos file,,run-file,,Put an AMSDOS file in memory and start it as RUN does: RUN for BASIC; a binary at its execution address,Starts when the firmware waits for a key (BASIC's prompt),inp,,
 File,,,,,,,,sep,,

@@ -396,6 +396,13 @@ pub trait CommandTarget {
         Ok(())
     }
 
+    /// A disc or a tape went in and the settings want it to start by itself: restart the machine
+    /// and type `text` once BASIC is ready (File > Autorun). Only a host a person plays with does
+    /// it: the default does nothing (a CSL script, the debug server, a test host keep their timing).
+    fn autorun(&mut self, text: &str) {
+        let _ = text;
+    }
+
     /// Once the firmware waits for a key (BASIC's prompt, booted), `inject` runs on the machine
     /// at that instant (a program put in memory, started), then `text` is typed (CSL's
     /// `key_output`). By default at the firmware's next wait for a key, else at once; a window

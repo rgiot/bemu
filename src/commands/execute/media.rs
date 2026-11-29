@@ -39,8 +39,13 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             let (name, bytes) = arg.bytes()?;
             let tape = crate::tape::Tape::from_cdt(&bytes).map_err(failed)?;
             target.motherboard_mut().insert_tape(Some(tape));
+            let autorun = target.settings().is_some_and(|s| s.autorun);
             if let Some(settings) = target.settings_mut() {
                 settings.media.tape = Some(name.clone());
+            }
+            if autorun {
+                let typed = crate::autorun::tape_command(target.motherboard().has_disc_interface());
+                target.autorun(&typed);
             }
             said(format!("tape: {name}"))
         }
@@ -115,6 +120,11 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             let mb = target.motherboard_mut();
             mb.insert_cartridge(None);
             mb.restart();
+            done()
+        }
+        "autorun-toggle" => {
+            let settings = settings(target)?;
+            settings.autorun = !settings.autorun;
             done()
         }
         "load-file" => amsdos_file(command, target, false),
@@ -372,6 +382,10 @@ pub(super) fn state(id: &str, cx: &StateCx) -> Option<CommandState> {
         },
         "tape-stop" => CommandState::enabled(mb.tape_deck().is_some_and(|deck| deck.playing())),
         "cartridge-insert" | "cartridge-remove" => CommandState::enabled(mb.model().is_plus()),
+        "autorun-toggle" => CommandState {
+            enabled: has_settings,
+            checked: settings.is_some_and(|s| s.autorun),
+        },
         "load-file" | "run-file" => CommandState::enabled(true),
         "snapshot-load" => CommandState::enabled(true),
         "snapshot-save" => CommandState::enabled(true),

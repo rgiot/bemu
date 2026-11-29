@@ -223,6 +223,10 @@ fn insert_disc(
     arg: &Arg,
 ) -> CommandResult {
     let (image, name) = load_disc(arg)?;
+    // File > Autorun: what to type once the machine has restarted with this disc in drive A
+    let typed = (index == 0 && target.settings().is_some_and(|s| s.autorun))
+        .then(|| crate::autorun::disc_command(&image))
+        .flatten();
     let has_files = target.has_file_system() && !matches!(arg, Arg::Bytes { .. });
     let write_back = target.settings().is_some_and(|s| s.save_discs);
     let mb = target.motherboard_mut();
@@ -232,6 +236,9 @@ fn insert_disc(
     }
     if let Some(settings) = target.settings_mut() {
         settings.media.disc_inserted(index, Some(name.clone()));
+    }
+    if let Some(typed) = &typed {
+        target.autorun(typed);
     }
     said(format!(
         "drive {}: {name}",

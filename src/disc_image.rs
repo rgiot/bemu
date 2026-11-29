@@ -445,7 +445,18 @@ impl DiscImage {
     /// continues onto more entries) are merged into their first one, since
     /// that's what "the file exists" means to a catalog listing.
     pub fn amsdos_catalog(&self) -> Vec<AmsdosEntry> {
-        let Some(track) = self.track(0, 0) else {
+        // where the directory is, by the sector numbers of the first track (CPCEC's probes): a
+        // data disc has it on track 0 (sectors &C1), a system disc after its two reserved
+        // tracks (&41), an IBM disc after one (&01)
+        let first = self
+            .track(0, 0)
+            .and_then(|track| track.sectors.iter().map(|s| s.r).min());
+        let directory_track = match first {
+            Some(0x41) => 2,
+            Some(0x01) => 1,
+            _ => 0,
+        };
+        let Some(track) = self.track(directory_track, 0).or_else(|| self.track(0, 0)) else {
             return Vec::new();
         };
         let mut sectors: Vec<&Sector> = track.sectors.iter().collect();

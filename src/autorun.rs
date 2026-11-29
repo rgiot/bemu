@@ -96,10 +96,37 @@ pub fn media_kind(name: &str, bytes: &[u8]) -> Option<MediaKind> {
     }
 }
 
-/// The program to `RUN` when nobody names one: an obvious menu / loader name, then the biggest
-/// `.BIN`, then the biggest `.BAS`, then a lone file without extension, then whatever real file
-/// sorts first. Only entries [`AmsdosEntry::is_plausible_filename`] accepts (real files, not
-/// CATART), and of user 0 (the one `RUN"` reads).
+/// How much a catalogue entry looks like the program to `RUN`: CPCEC's ranking (a small first
+/// extent, a visible file, the name `DISC` or `DISK` or a `-` first, no extension, then `BAS`
+/// and `BIN`), with this emulator's names of loaders (`RUN`, `MENU`, `LOADER`, `START`, `INTRO`).
+fn score(entry: &AmsdosEntry) -> i32 {
+    let mut score = 33 - i32::from(entry.records) / 4;
+    if !entry.hidden {
+        score += 48;
+    }
+    let name = entry.name.to_ascii_uppercase();
+    if name == "DISC" || name == "DISK" {
+        score += 128;
+    } else if name.starts_with('-') {
+        score += 40;
+    } else if name == "RUN" {
+        score += 100;
+    } else if ["MENU", "LOADER", "START", "INTRO"].iter().any(|word| name.contains(word)) {
+        score += 20;
+    }
+    match entry.extension.to_ascii_uppercase().as_str() {
+        "" => score += 32,
+        "BAS" => score += 30,
+        "BIN" => score += 28,
+        _ => {}
+    }
+    score
+}
+
+/// The program to `RUN` when nobody names one: the entry [`score`] likes best (the first of the
+/// equals). Only entries [`AmsdosEntry::is_plausible_filename`] accepts (real files, not CATART),
+/// of user 0 (the one `RUN"` reads), and with something in them (CPCEC: 1 to 128 records in the
+/// first extent); a lone file is the program, and with nothing better the first by name.
 pub fn pick_program(catalog: &[AmsdosEntry]) -> Option<&AmsdosEntry> {
     let real: Vec<&AmsdosEntry> = catalog
         .iter()
@@ -108,33 +135,13 @@ pub fn pick_program(catalog: &[AmsdosEntry]) -> Option<&AmsdosEntry> {
     if let [only] = real.as_slice() {
         return Some(only);
     }
-    let by_name = |wanted: &str| {
-        real.iter()
-            .find(|e| e.name.eq_ignore_ascii_case(wanted))
-            .copied()
-    };
-    let contains = |needle: &str| {
-        real.iter()
-            .filter(|e| e.name.to_ascii_uppercase().contains(needle))
-            .max_by_key(|e| e.records)
-            .copied()
-    };
-    let biggest_with_extension = |extension: &str| {
-        real.iter()
-            .filter(|e| e.extension.eq_ignore_ascii_case(extension))
-            .max_by_key(|e| e.records)
-            .copied()
-    };
-    by_name("DISC")
-        .or_else(|| by_name("RUN"))
-        .or_else(|| contains("MENU"))
-        .or_else(|| contains("LOADER"))
-        .or_else(|| contains("START"))
-        .or_else(|| contains("INTRO"))
-        .or_else(|| biggest_with_extension("BAS"))
-        .or_else(|| biggest_with_extension("BIN"))
-        .or_else(|| biggest_with_extension(""))
-        .or_else(|| real.iter().min_by_key(|e| e.filename()).copied())
+    let mut best: Option<&AmsdosEntry> = None;
+    for entry in real.iter().copied().filter(|e| (1..=128).contains(&e.records)) {
+        if best.is_none_or(|best| score(entry) > score(best)) {
+            best = Some(entry);
+        }
+    }
+    best.or_else(|| real.iter().min_by_key(|e| e.filename()).copied())
 }
 
 /// Whether the disc is in the system (CP/M) format: its sectors numbered from &41.
@@ -192,6 +199,37 @@ mod tests {
         assert_eq!(pick_program(&catalog).unwrap().filename(), "LOADER.BAS");
         let catalog = [entry("GAME", "BIN", 100), entry("GAME", "BAS", 2)];
         assert_eq!(pick_program(&catalog).unwrap().filename(), "GAME.BAS");
+    }
+
+    fn full(name: &str, extension: &str, records: u8, hidden: bool) -> AmsdosEntry {
+        AmsdosEntry { hidden, ..entry(name, extension, records) }
+    }
+
+    #[test]
+    fn cpcecs_ranking() {
+        // the name DISC (or DISK) first, whatever the rest
+        let catalog = [full("MENU", "BAS", 1, false), full("DISK", "", 120, false)];
+        assert_eq!(pick_program(&catalog).unwrap().filename(), "DISK");
+        // a dash first: the scene's shortcut, ahead of a big binary
+        let catalog = [full("DEMO", "BIN", 100, false), full("-GO", "", 100, false)];
+        assert_eq!(pick_program(&catalog).unwrap().filename(), "-GO");
+        // a visible file beats a hidden one
+        let catalog = [full("HIDDEN", "BAS", 1, true), full("SHOWN", "BAS", 1, false)];
+        assert_eq!(pick_program(&catalog).unwrap().filename(), "SHOWN.BAS");
+        // no extension, then BAS, then BIN, then the rest
+        let catalog = [
+            full("AAA", "DAT", 20, false),
+            full("BBB", "BIN", 20, false),
+            full("CCC", "BAS", 20, false),
+            full("DDD", "", 20, false),
+        ];
+        assert_eq!(pick_program(&catalog).unwrap().filename(), "DDD");
+        // the equals: the first
+        let catalog = [full("ONE", "BAS", 8, false), full("TWO", "BAS", 8, false)];
+        assert_eq!(pick_program(&catalog).unwrap().filename(), "ONE.BAS");
+        // an empty file (no record) is not a program while another is
+        let catalog = [full("EMPTY", "BAS", 0, false), full("FULL", "DAT", 5, false)];
+        assert_eq!(pick_program(&catalog).unwrap().filename(), "FULL.DAT");
     }
 
     #[test]

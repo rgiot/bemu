@@ -111,6 +111,12 @@ impl CommandTarget for Core<'_> {
         };
         Some((&mut self.debugger, motherboard))
     }
+    fn autorun(&mut self, text: &str) {
+        // a script plays on a machine of its own, with its own timing
+        if self.csl.is_none() {
+            self.debugger.autorun(self.motherboard, text);
+        }
+    }
     fn settings(&self) -> Option<&HostSettings> {
         Some(&self.settings)
     }

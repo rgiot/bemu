@@ -98,6 +98,8 @@ fn main() {
     let mut config_values: Vec<(String, String)> = Vec::new();
     // the configuration's switches (a toggle's `key`)
     let mut config_toggles: Vec<(String, String)> = Vec::new();
+    // the switches that are on in a configuration that leaves them out (`key*`)
+    let mut toggles_on: Vec<String> = Vec::new();
     for row in rows.iter().skip(1) {
         let cell = |i: usize| row.get(i).map(|s| s.trim()).unwrap_or("");
         if cell(8) == "sep" {
@@ -126,7 +128,14 @@ fn main() {
         if !config.is_empty() && kind == "Kind::Input" {
             config_values.push((config.to_owned(), id.to_owned()));
         } else if !config.is_empty() && kind == "Kind::Toggle" {
-            config_toggles.push((config.to_owned(), id.to_owned()));
+            let key = match config.strip_suffix('*') {
+                Some(key) => {
+                    toggles_on.push(id.to_owned());
+                    key
+                }
+                None => config,
+            };
+            config_toggles.push((key.to_owned(), id.to_owned()));
         } else if !config.is_empty() {
             assert_eq!(kind, "Kind::Radio", "doc/menu-ui.csv: {id}: only a radio item, an input or a toggle has a Config");
             let (order, key) = config
@@ -210,6 +219,14 @@ fn main() {
     );
     for (key, id) in &config_toggles {
         let _ = writeln!(out, "    ConfigValue {{ key: {key:?}, id: {id:?} }},");
+    }
+    out.push_str("];\n");
+    out.push_str(
+        "/// The toggles that are on in a configuration without their key.\n\
+         pub static CONFIG_TOGGLES_ON: &[&str] = &[\n",
+    );
+    for id in &toggles_on {
+        let _ = writeln!(out, "    {id:?},");
     }
     out.push_str("];\n");
     let dest = std::path::Path::new(&std::env::var("OUT_DIR").unwrap()).join("commands_table.rs");
