@@ -6,10 +6,6 @@
 #
 # Needs cargo-ndk (cargo install cargo-ndk), the Rust targets of the ABIs (rustup target add
 # aarch64-linux-android x86_64-linux-android) and the NDK (ANDROID_NDK_HOME, or ANDROID_HOME's ndk/).
-#
-# hxcfe-sys 0.3.4 (HFE images) casts strings to *mut i8 where its bindings take c_char, which is
-# u8 on ARM: the crates (hxcfe too) do not build there. Until a fixed release, the build uses copies
-# with the casts fixed (target/patched), patched in with `--config patch.crates-io...`.
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -38,34 +34,12 @@ fi
 
 cd "$here"
 target_dir="${CARGO_TARGET_DIR:-$here/target}"
-cargo fetch --quiet
-
-# hxcfe-sys and hxcfe, their c_char casts fixed
-version=0.3.4
-patches=()
-for crate in hxcfe-sys hxcfe; do
-    patched="$target_dir/patched/$crate"
-    if [ ! -f "$patched/.fixed-$version" ]; then
-        source=$(find "${CARGO_HOME:-$HOME/.cargo}/registry/src" -maxdepth 2 -type d -name "$crate-$version" | head -n 1)
-        [ -n "$source" ] || { echo "$crate $version not found in cargo's registry" >&2; exit 1; }
-        rm -rf "$patched"
-        mkdir -p "$(dirname "$patched")"
-        cp -r "$source" "$patched"
-        # hxcfe-sys writes the casts in the code its build script generates; hxcfe in its sources
-        for file in "$patched/build.rs" $(find "$patched/src" -name '*.rs'); do
-            [ -f "$file" ] && perl -pi -e 's/\*mut i8\b/*mut ::std::os::raw::c_char/g' "$file"
-        done
-        touch "$patched/.fixed-$version"
-    fi
-    patches+=(--config "patch.crates-io.$crate.path=\"$patched\"")
-done
-
 flags=()
 [ "$profile" = release ] && flags+=(--release)
 targets=()
 for abi in "${abis[@]}"; do targets+=(-t "$abi"); done
 
-cargo ndk "${targets[@]}" -P 26 -o "$here/../app/src/main/jniLibs" build "${flags[@]}" "${patches[@]}"
+cargo ndk "${targets[@]}" -P 26 -o "$here/../app/src/main/jniLibs" build "${flags[@]}"
 
 # Only the app's library (cargo-ndk copies the cdylibs of dependencies too), and the C++ runtime
 # that the C++ code of dependencies links to.
