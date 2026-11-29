@@ -200,7 +200,7 @@ fn item(
                 for (shown, arg, current) in entries {
                     // a long path scrolls under the pointer instead of widening the menu
                     let shown = if of_archive {
-                        format!("{} {shown}", if current { "●" } else { "○" })
+                        format!("{} {shown}", if current { "[x]" } else { "[ ]" })
                     } else {
                         shown
                     };

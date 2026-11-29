@@ -102,9 +102,36 @@ pub struct CatalogueView {
     key_error: String,
     /// File > Autorun, as of the last frame: without it the file is only put in, not started.
     autorun: bool,
+    /// How many rows of the list the last frame drew, and the size of the sheet's content (the
+    /// layout tests read them).
+    rows_shown: usize,
+    sheet_content: egui::Vec2,
 }
 
 impl CatalogueView {
+    /// The list on the left, the sheet on the right. Each pane has a column layout of its own:
+    /// `allocate_ui` alone would keep the row layout of the parent, and everything in the panes
+    /// (the pager, the rows, the sheet's lines) would flow side by side.
+    fn panes(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        let width = ui.available_width();
+        // the window is resizable: the panes take what is left, and never less than a usable size
+        let height = ui.available_height().max(320.0);
+        let list_width = (width * 0.42).max(260.0);
+        let sheet_width = (width - list_width - 24.0).max(260.0);
+        let column = egui::Layout::top_down(egui::Align::LEFT);
+        ui.horizontal_top(|ui| {
+            ui.allocate_ui_with_layout(egui::vec2(list_width, height), column, |ui| {
+                ui.set_min_size(egui::vec2(list_width, height));
+                self.list(ui, ctx);
+            });
+            ui.separator();
+            ui.allocate_ui_with_layout(egui::vec2(sheet_width, height), column, |ui| {
+                ui.set_min_size(egui::vec2(sheet_width, height));
+                self.sheet(ui, ctx);
+            });
+        });
+    }
+
     pub fn new(catalogue: Arc<dyn Catalogue>) -> Self {
         let fields = catalogue.fields();
         let mut query = Query::default();
@@ -138,6 +165,8 @@ impl CatalogueView {
             key_input: String::new(),
             key_error: String::new(),
             autorun: true,
+            rows_shown: 0,
+            sheet_content: egui::Vec2::ZERO,
         }
     }
 
@@ -347,14 +376,14 @@ impl CatalogueView {
             ui.colored_label(ui.visuals().error_fg_color, error);
         }
         ui.horizontal(|ui| {
-            if ui.add_enabled(number > 0 && !loading, egui::Button::new("◀")).clicked() {
+            if ui.add_enabled(number > 0 && !loading, egui::Button::new("Previous")).clicked() {
                 self.search_page(ctx, number - 1);
             }
             ui.label(match total {
                 Some(total) => format!("page {} · {total} productions", number + 1),
                 None => format!("page {}", number + 1),
             });
-            if ui.add_enabled(more && !loading, egui::Button::new("▶")).clicked() {
+            if ui.add_enabled(more && !loading, egui::Button::new("Next")).clicked() {
                 self.search_page(ctx, number + 1);
             }
             if loading {
@@ -367,11 +396,13 @@ impl CatalogueView {
         let row_height =
             ui.text_style_height(&egui::TextStyle::Body) + ui.text_style_height(&egui::TextStyle::Small) + 8.0;
         let mut clicked = None;
+        let drawn = std::cell::Cell::new(0);
         egui::ScrollArea::vertical().id_salt("catalogue-list").auto_shrink([false, false]).show_rows(
             ui,
             row_height,
             entries.len(),
             |ui, rows| {
+                drawn.set(rows.end - rows.start);
                 for index in rows {
                     let entry = &entries[index];
                     let selected = self.selected.as_deref() == Some(entry.id.as_str());
@@ -381,6 +412,7 @@ impl CatalogueView {
                 }
             },
         );
+        self.rows_shown = drawn.get();
         if let Some(entry) = clicked {
             self.select(ctx, &entry);
         }
@@ -415,7 +447,7 @@ impl CatalogueView {
             }
             return;
         };
-        egui::ScrollArea::vertical().id_salt("catalogue-sheet").auto_shrink([false, false]).show(ui, |ui| {
+        let area = egui::ScrollArea::vertical().id_salt("catalogue-sheet").auto_shrink([false, false]).show(ui, |ui| {
             ui.heading(&sheet.title);
             if !sheet.authors.is_empty() {
                 ui.label(sheet.authors.join(", "));
@@ -428,9 +460,12 @@ impl CatalogueView {
                 .join(" · ");
             ui.weak(details);
             if let Some(texture) = self.screenshot_texture(ctx, screenshot) {
-                let width = ui.available_width().min(420.0);
+                // the picture's size, enlarged by a whole factor while it fits the pane (a CPC
+                // picture is under 400 points wide), shrunk to the pane when it does not
                 let size = texture.size_vec2();
-                ui.add(egui::Image::new(&texture).fit_to_exact_size(egui::vec2(width, width * size.y / size.x)));
+                let room = ui.available_width();
+                let scale = if room >= size.x { (room / size.x).floor().min(4.0) } else { room / size.x };
+                ui.add(egui::Image::new(&texture).fit_to_exact_size(size * scale));
             }
             if !sheet.description.is_empty() {
                 ui.add_space(4.0);
@@ -439,6 +474,7 @@ impl CatalogueView {
             ui.separator();
             self.run_ui(ui, ctx, &sheet);
         });
+        self.sheet_content = area.content_size;
     }
 
     /// The texture of the screenshot, made when the bytes arrive.
@@ -480,7 +516,7 @@ impl CatalogueView {
             let first = sheet.links.first();
             let (label, hover) = if self.autorun {
                 (
-                    "▶ Run",
+                    "Run",
                     "Download the file and run it: a disc in drive A that starts by itself, a cartridge, an AMSDOS file...",
                 )
             } else {
@@ -664,14 +700,7 @@ impl ViewWindow for CatalogueView {
             self.search(&ctx, 0);
         }
         ui.separator();
-        // the list on the left, the sheet on the right
-        let width = ui.available_width();
-        let height = ui.available_height();
-        ui.horizontal_top(|ui| {
-            ui.allocate_ui(egui::vec2(width * 0.42, height), |ui| self.list(ui, &ctx));
-            ui.separator();
-            ui.allocate_ui(egui::vec2((width * 0.58 - 16.0).max(200.0), height), |ui| self.sheet(ui, &ctx));
-        });
+        self.panes(ui, &ctx);
     }
 }
 
@@ -731,6 +760,50 @@ mod tests {
             assert!(start.elapsed() < Duration::from_secs(5), "{what}: too long");
             std::thread::sleep(Duration::from_millis(5));
         }
+    }
+
+    #[test]
+    fn the_window_lays_the_list_and_the_sheet_out_in_columns() {
+        let ctx = egui::Context::default();
+        let mut view = CatalogueView::new(Arc::new(Fake));
+        let entries: Vec<Entry> = (0..30)
+            .map(|i| Entry { id: i.to_string(), title: format!("Production {i}"), ..Default::default() })
+            .collect();
+        {
+            let mut shared = view.lock();
+            shared.search = Job::Done(Page { entries, number: 0, more: true, total: Some(90) });
+            shared.sheet = Job::Done((
+                "1".into(),
+                Sheet {
+                    title: "A production with a title".into(),
+                    authors: vec!["First".into(), "Second".into()],
+                    description: "A long description. ".repeat(30),
+                    links: vec![
+                        Link { label: "disc a".into(), url: "https://example.org/a.dsk".into() },
+                        Link { label: "disc b".into(), url: "https://example.org/b.dsk".into() },
+                    ],
+                    ..Default::default()
+                },
+            ));
+        }
+        view.selected = Some("1".into());
+        // the window of the desktop: 1000 x 700
+        for _ in 0..3 {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000.0, 700.0))),
+                ..Default::default()
+            };
+            ctx.run_ui(input, |root| {
+                egui::CentralPanel::default().show(root, |ui| view.panes(ui, &ctx));
+            })
+            .textures_delta
+            .clear();
+        }
+        assert!(view.rows_shown >= 8, "the list shows its rows, not one: {}", view.rows_shown);
+        // one column: the sheet is as wide as its pane and as tall as its lines stacked, not a
+        // row of widgets side by side
+        assert!(view.sheet_content.y > 150.0, "{:?}", view.sheet_content);
+        assert!(view.sheet_content.x <= 600.0, "{:?}", view.sheet_content);
     }
 
     #[test]
