@@ -281,13 +281,19 @@ fn keyboard_host_layout_state(_: &str, rest: &str, cx: &StateCx) -> CommandState
 fn rom_set_run(id: &str, _: &str, target: &mut dyn CommandTarget) -> CommandResult {
     let mb = target.motherboard_mut();
     let fitted = rom_set_fitted(id, mb);
-    for (slot, name) in rom_set(id, mb) {
-        let rom = if fitted {
-            None
-        } else {
-            Some(crate::roms::load_rom(name).map_err(failed)?)
-        };
-        mb.set_upper_rom(slot, rom.as_deref()).map_err(failed)?;
+    if fitted {
+        // every ROM of the set that is in a slot goes, whatever the expansions are now: the set
+        // was fitted for the ones that were plugged then
+        for (slot, name) in rom_set_everything(id) {
+            if slot_holds(mb, slot, name) {
+                mb.set_upper_rom(slot, None).map_err(failed)?;
+            }
+        }
+    } else {
+        for (slot, name) in rom_set(id, mb) {
+            let rom = crate::roms::load_rom(name).map_err(failed)?;
+            mb.set_upper_rom(slot, Some(&rom)).map_err(failed)?;
+        }
     }
     // slot 7 was UniDOS: AMSDOS again (when the machine has a disc interface)
     if id == "rom-set-unidos" && fitted {

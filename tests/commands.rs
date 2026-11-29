@@ -561,3 +561,31 @@ fn a_watch_stops_the_machine_when_its_value_changes() {
     // the breakpoint is found by its name (the window's checkbox)
     assert_eq!(host.debugger.advanced_named("watch &9000 #0"), Some(0));
 }
+
+/// UniDOS comes out whole, whatever expansion is plugged now: its variant for an expansion (slot
+/// 1) was fitted with the set, or put there since.
+#[test]
+fn the_unidos_set_is_removed_whole_even_with_a_variant_in_slot_1() {
+    let mut host = Host::new();
+    let unidos = amsrust::roms::load_rom("inner://unidos").unwrap();
+    let variant = amsrust::roms::load_rom("inner://unidos-nova").unwrap();
+    host.run("rom-set-unidos").unwrap();
+    assert_eq!(host.motherboard.upper_rom(7).map(|r| r[..0x4000].to_vec()), Some(unidos[..0x4000].to_vec()));
+    assert!(state("rom-set-unidos", &host).checked);
+    // the variant of an expansion that was plugged when the set was fitted
+    host.motherboard.set_upper_rom(1, Some(&variant)).unwrap();
+    assert!(state("rom-set-unidos", &host).checked, "still fitted");
+    host.run("rom-set-unidos").unwrap();
+    for slot in [1u8, 7, 14, 15] {
+        assert!(
+            host.motherboard.upper_rom(slot).is_none()
+                || host.motherboard.upper_rom(slot).is_some_and(|r| !r.starts_with(&unidos[..16]) && slot != 1),
+            "slot {slot} still holds a ROM of the set"
+        );
+    }
+    assert!(host.motherboard.upper_rom(1).is_none(), "the variant is gone");
+    assert!(!state("rom-set-unidos", &host).checked, "no longer fitted");
+    // and it can be fitted again
+    host.run("rom-set-unidos").unwrap();
+    assert!(state("rom-set-unidos", &host).checked);
+}
