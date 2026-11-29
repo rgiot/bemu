@@ -379,11 +379,14 @@ impl Palette {
                                 if spec.kind == Kind::Input && state.enabled {
                                     if let Some(extensions) = crate::commands::file_picker(spec.id) {
                                         let rect = response.rect.intersect(ui.clip_rect());
-                                        if response.hovered() {
-                                            super::hover_file(ui.ctx(), spec.id, extensions, rect);
-                                        }
-                                        if index == self.selected {
-                                            super::select_file(ui.ctx(), spec.id, extensions, rect);
+                                        // (a row scrolled out of view has nothing to lay an input on)
+                                        if rect.width() > 0.0 && rect.height() > 0.0 {
+                                            if response.hovered() {
+                                                super::hover_file(ui.ctx(), spec.id, extensions, rect);
+                                            }
+                                            if index == self.selected {
+                                                super::select_file(ui.ctx(), spec.id, extensions, rect);
+                                            }
                                         }
                                     }
                                 }

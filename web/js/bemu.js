@@ -224,6 +224,10 @@ export class Bemu {
     /** The file input over the menu item under the pointer, and the one the user is choosing a file with. */
     #fileInput = null;
     #chosen = null;
+    /** Where the emulator last said the file input goes (CSS pixels of the canvas). */
+    #fileTarget = null;
+    /** The Safari fallback: its button, its key listener and its input, until used or replaced. */
+    #fallback = null;
     #running = false;
     #frameLoop = 0;
     #audio = null;
@@ -286,6 +290,9 @@ export class Bemu {
             this.#startAudio();
         });
         if (typeof window !== 'undefined') {
+            // the input over a menu item is fixed to the page: it follows the canvas
+            this.#listen(window, 'scroll', () => this.#placeFileInput());
+            this.#listen(window, 'resize', () => this.#placeFileInput());
             const resize = () => {
                 const next = this.#deviceSize ?? Bemu.#measure(canvas);
                 // the menus' scale (device pixels per CSS pixel) also on the first measure and when
@@ -612,6 +619,7 @@ export class Bemu {
         this.#handlers = [];
         this.#fileInput?.remove();
         this.#chosen?.remove();
+        this.#fallback?.close();
         this.#resizeObserver?.disconnect();
         this.#pixelRatioQuery?.removeEventListener('change', this.#pixelRatioChanged);
         this.#audio?.context.close();
@@ -712,20 +720,39 @@ export class Bemu {
                 this.#fileInput = null;
             };
             input.addEventListener('pointerdown', (event) => {
-                choose();
+                // as the canvas does: the first gesture starts the sound, the focus is the emulator's
+                this.#startAudio();
+                // only the primary button opens a chooser (a right click makes a menu of the browser's)
+                if (event.button === 0) choose();
                 forward('down')(event);
+            });
+            input.addEventListener('wheel', (event) => this.#send('uiWheel', event.deltaX, event.deltaY));
+            // a press released elsewhere has no click: the input parked for it goes
+            input.addEventListener('pointerup', () => {
+                const chosen = this.#chosen;
+                setTimeout(() => {
+                    if (this.#destroyed || this.#chosen !== chosen || !chosen || chosen.activated) return;
+                    chosen.remove();
+                    this.#chosen = null;
+                }, 1500);
             });
             // the keys go to the menus as they did before the input had the focus; Enter is the
             // browser's too, which opens the chooser (the others, Space too, would)
             const modifiers = (event) => [event.ctrlKey, event.shiftKey, event.altKey, event.metaKey];
             input.addEventListener('keydown', (event) => {
-                if (event.key === 'Enter') choose();
-                else event.preventDefault();
-                this.#send('keyEvent', event.code, event.key, true, ...modifiers(event));
+                if (event.key === 'Enter') {
+                    // the browser opens the chooser from this key: not prevented, nor repeated
+                    if (!event.repeat) choose();
+                    this.#send('keyEvent', event.code, event.key, true, ...modifiers(event));
+                } else {
+                    // as the canvas does (the turbo and fullscreen keys, the palette's chord, the
+                    // keys of the CPC kept from the page); Space is a CPC key: it opens nothing
+                    this.#keyDown(event);
+                }
             });
             input.addEventListener('keyup', (event) => {
-                if (event.key !== 'Enter') event.preventDefault();
                 this.#send('keyEvent', event.code, event.key, false, ...modifiers(event));
+                if (event.key !== 'Enter' && this.#isCpcKey(event)) event.preventDefault();
             });
             // while the chooser is open the input no longer covers the item
             input.addEventListener('click', () => {
@@ -761,17 +788,27 @@ export class Bemu {
             document.body.append(input);
             this.#fileInput = input;
         }
-        const box = this.#canvas.getBoundingClientRect();
-        input.style.left = `${box.left + target.x}px`;
-        input.style.top = `${box.top + target.y}px`;
-        input.style.width = `${target.width}px`;
-        input.style.height = `${target.height}px`;
+        this.#fileTarget = target;
+        this.#placeFileInput();
         // the palette's row chosen by the keyboard: the keys are the input's now, Enter opens the chooser
         if (target.keyboard && document.activeElement !== input) input.focus({ preventScroll: true });
     }
 
+    /** The input over the item, where the canvas is now. */
+    #placeFileInput() {
+        const input = this.#fileInput;
+        const target = this.#fileTarget;
+        if (!input || !target) return;
+        const box = this.#canvas.getBoundingClientRect();
+        input.style.left = `${box.left + target.x}px`;
+        input.style.top = `${box.top + target.y}px`;
+        input.style.width = `${Math.max(target.width, 1)}px`;
+        input.style.height = `${Math.max(target.height, 1)}px`;
+    }
+
     /** The file input over a menu item is not wanted any more: the keys go back to the canvas. */
     #dropFileInput() {
+        this.#fileTarget = null;
         const input = this.#fileInput;
         this.#fileInput = null;
         if (!input) return;
@@ -793,7 +830,7 @@ export class Bemu {
                     // unless the browser did not open the chooser after all (a key it did not take)
                     const chosen = this.#chosen;
                     setTimeout(() => {
-                        if (chosen.activated || this.#chosen !== chosen) return;
+                        if (this.#destroyed || chosen.activated || this.#chosen !== chosen) return;
                         chosen.remove();
                         this.#chosen = null;
                         this.#canvas.focus();
@@ -801,6 +838,7 @@ export class Bemu {
                     }, 1000);
                     break;
                 }
+                this.#fallback?.close();
                 const input = document.createElement('input');
                 input.type = 'file';
                 input.style.display = 'none';
@@ -834,13 +872,16 @@ export class Bemu {
                     button.remove();
                     document.removeEventListener('keydown', onKey, true);
                     done();
+                    if (this.#fallback?.close === close) this.#fallback = null;
                 };
                 const onKey = (event) => { if (event.key === 'Escape') close(); };
                 button.addEventListener('click', () => {
                     input.click();
                     button.remove();
                     document.removeEventListener('keydown', onKey, true);
+                    if (this.#fallback?.close === close) this.#fallback = null;
                 });
+                this.#fallback = { close };
                 document.addEventListener('keydown', onKey, true);
                 document.body.append(button);
                 button.focus();

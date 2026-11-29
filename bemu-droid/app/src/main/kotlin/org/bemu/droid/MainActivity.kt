@@ -69,7 +69,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 
-/** Small styled text button reused by the Demozoo screen and the Open dialog. */
+/** Small styled text button reused by the catalogue screen and the Open dialog. */
 @Composable
 fun ToolButton2(label: String, onClick: () -> Unit) {
     TextButton(onClick = onClick) {
@@ -77,305 +77,7 @@ fun ToolButton2(label: String, onClick: () -> Unit) {
     }
 }
 
-data class DemozooAuthor(val name: String, val kind: String)
-data class DemozooProd(
-    val id: Long,
-    val title: String,
-    val type: String,
-    val platforms: List<String>,
-    val authors: List<DemozooAuthor>,
-    val date: String?,
-    val thumbnail: String?,
-    val url: String,
-)
-data class DemozooScreenshot(val standardUrl: String?, val originalUrl: String?)
-data class DemozooDownload(val name: String, val url: String)
-data class DemozooDetail(
-    val production: DemozooProd,
-    val screenshot: DemozooScreenshot?,
-    val downloads: List<DemozooDownload>,
-)
-
 /**
- * The Demozoo.org catalogue of Amstrad CPC / Amstrad Plus productions.
- *
- * The native side fetches the catalogue once and keeps it in a local cache; this screen only asks
- * for what it shows (the list, then a production's details and, on Play, its file).
- */
-@Composable
-private fun DemozooScreen(handle: Long, onClose: () -> Unit) {
-    val scope = rememberCoroutineScope()
-    var prods by remember { mutableStateOf<List<DemozooProd>>(emptyList()) }
-    var kinds by remember { mutableStateOf<List<String>>(emptyList()) }
-    var search by remember { mutableStateOf("") }
-    var kind by remember { mutableStateOf("") }
-    var selected by remember { mutableStateOf<DemozooProd?>(null) }
-    var detail by remember { mutableStateOf<DemozooDetail?>(null) }
-    var status by remember { mutableStateOf("") }
-    var error by remember { mutableStateOf("") }
-    var loading by remember { mutableStateOf(true) }
-
-    fun readAuthors(arr: JSONArray?): List<DemozooAuthor> {
-        if (arr == null) return emptyList()
-        return (0 until arr.length()).mapNotNull { i ->
-            val o = arr.getJSONObject(i)
-            DemozooAuthor(o.getString("name"), o.getString("kind"))
-        }
-    }
-
-    fun readStrings(arr: JSONArray?): List<String> {
-        if (arr == null) return emptyList()
-        return (0 until arr.length()).map { arr.getString(it) }
-    }
-
-    fun readProd(o: JSONObject): DemozooProd? {
-        return try {
-            DemozooProd(
-                id = o.getLong("id"),
-                title = o.getString("title"),
-                type = o.getString("type"),
-                platforms = readStrings(o.optJSONArray("platforms")),
-                authors = readAuthors(o.optJSONArray("authors")),
-                date = o.optString("date", null).takeIf { it.isNotEmpty() },
-                thumbnail = o.optString("thumbnail", null).takeIf { it.isNotEmpty() },
-                url = o.getString("url"),
-            )
-        } catch (e: Exception) {
-            null
-        }
-    }
-
-    suspend fun loadCatalogue(): List<DemozooProd> {
-        val json = Native.demozooCatalog()
-        return try {
-            val arr = JSONArray(json)
-            (0 until arr.length()).mapNotNull { i -> readProd(arr.getJSONObject(i)) }
-        } catch (e: Exception) {
-            error = e.message ?: "catalogue unavailable"
-            emptyList()
-        }
-    }
-
-    suspend fun loadDetail(id: Long): DemozooDetail? {
-        val json = Native.demozooDetails(id)
-        return try {
-            val obj = JSONObject(json)
-            if (obj.has("error")) {
-                error = obj.getString("error")
-                null
-            } else {
-                val prodObj = obj.getJSONObject("production")
-                val prod = readProd(prodObj)!!
-                val screenshot = if (obj.has("screenshot") && !obj.isNull("screenshot")) {
-                    val s = obj.getJSONObject("screenshot")
-                    DemozooScreenshot(
-                        standardUrl = s.optString("standard_url", null).takeIf { it.isNotEmpty() },
-                        originalUrl = s.optString("original_url", null).takeIf { it.isNotEmpty() },
-                    )
-                } else null
-                val downloads = if (obj.has("downloads") && !obj.isNull("downloads")) {
-                    val arr = obj.getJSONArray("downloads")
-                    (0 until arr.length()).map { i ->
-                        val o = arr.getJSONObject(i)
-                        DemozooDownload(o.getString("name"), o.getString("url"))
-                    }
-                } else emptyList()
-                DemozooDetail(prod, screenshot, downloads)
-            }
-        } catch (e: Exception) {
-            error = e.message ?: "details unavailable"
-            null
-        }
-    }
-
-    var expanded by remember { mutableStateOf(false) }
-    val context = LocalContext.current
-    DropdownMenu(
-        expanded = expanded,
-        onDismissRequest = { expanded = false },
-    ) {
-        DropdownMenuItem(text = { Text("All") }, onClick = { kind = ""; expanded = false })
-        for (k in kinds) {
-            DropdownMenuItem(text = { Text(k) }, onClick = { kind = k; expanded = false })
-        }
-    }
-
-    LaunchedEffect(Unit) {
-        scope.launch {
-            val list = withContext(Dispatchers.Default) { loadCatalogue() }
-            prods = list
-            kinds = list.map { it.type }.distinct().sorted()
-            loading = false
-        }
-    }
-
-    val filtered = prods.filter { p ->
-        val q = search.lowercase()
-        p.title.lowercase().contains(q) &&
-            (kind.isEmpty() || p.type.equals(kind, ignoreCase = true))
-    }
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(8.dp)
-            .background(Color(0xFF15151C)),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                text = "Demozoo — Amstrad CPC / Amstrad Plus",
-                style = MaterialTheme.typography.titleMedium,
-                color = Color(0xFFFFFFFF),
-                modifier = Modifier.weight(1f),
-            )
-            ToolButton2("Close") { onClose() }
-        }
-        Row(modifier = Modifier.fillMaxWidth()) {
-            androidx.compose.material3.TextField(
-                value = search,
-                onValueChange = { search = it },
-                label = { Text("Search by name", color = Color(0xFFCCCCCC)) },
-                singleLine = true,
-                modifier = Modifier.weight(1f),
-            )
-            ToolButton2("Kind: $kind") { expanded = true }
-            ToolButton2("Clear") { search = ""; kind = "" }
-        }
-        if (error.isNotEmpty()) {
-            Text(text = error, color = androidx.compose.ui.graphics.Color.Red)
-        }
-        if (status.isNotEmpty()) {
-            Text(text = status, style = MaterialTheme.typography.bodySmall, color = Color(0xFFCCCCCC))
-        }
-        if (loading) {
-            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                CircularProgressIndicator(modifier = Modifier.padding(end = 8.dp))
-                Text(text = "Loading catalogue…", color = Color(0xFFCCCCCC))
-            }
-        }
-        Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
-            // left column: the production list
-            LazyColumn(
-                modifier = Modifier.weight(1f),
-                contentPadding = androidx.compose.foundation.layout.PaddingValues(top = 4.dp),
-            ) {
-                items(filtered) { p ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { selected = p; detail = null; scope.launch { loadDetail(p.id) } },
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(text = p.title, style = MaterialTheme.typography.bodyMedium, color = Color(0xFFFFFFFF))
-                            Text(
-                                text = listOf(p.type, p.date.orEmpty()).filter { it.isNotEmpty() }.joinToString(" · "),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = androidx.compose.ui.graphics.Color(0xFF888888),
-                            )
-                        }
-                    }
-                }
-            }
-            // right column: the summary sheet
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    
-                    .verticalScroll(rememberScrollState())
-                    .padding(start = 8.dp),
-            ) {
-                if (selected == null) {
-                    Text(text = "Select a production.", color = Color(0xFFCCCCCC))
-                } else {
-                    val p = selected!!
-                    Text(text = p.title, style = MaterialTheme.typography.titleLarge, color = Color(0xFFFFFFFF))
-                    Text(
-                        text = listOf(p.type, p.platforms.joinToString(", "), p.date.orEmpty())
-                            .filter { it.isNotEmpty() }
-                            .joinToString(" · "),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = androidx.compose.ui.graphics.Color(0xFF888888),
-                    )
-                    if (p.authors.isNotEmpty()) {
-                        Text(
-                            text = "by ${p.authors.map { it.name }.joinToString(" · ")}",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = Color(0xFFCCCCCC),
-                        )
-                    }
-                    if (detail == null && p.url.isNotEmpty()) {
-                        ToolButton2("Details") { scope.launch { loadDetail(p.id) } }
-                    }
-                    detail?.let { d ->
-                        d.screenshot?.standardUrl?.let { url ->
-                            Text(text = "Screenshot", style = MaterialTheme.typography.bodySmall, color = Color(0xFFCCCCCC))
-                            DemozooScreenshotImage(url)
-                        }
-                        if (d.downloads.isNotEmpty()) {
-                            Text(text = "Downloads", style = MaterialTheme.typography.bodySmall, color = Color(0xFFCCCCCC))
-                            d.downloads.forEach { dl ->
-                                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                    Text(
-                                        text = dl.name,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = Color(0xFFFFFFFF),
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                    ToolButton2("Play") {
-                                        scope.launch {
-                                            status = "downloading ${dl.name}…"
-                                            val bytes = withContext(Dispatchers.Default) {
-                                                Native.demozooFetchBytes(dl.url)
-                                            }
-                                            val name = dl.name.ifEmpty {
-                                                dl.url.substringAfterLast('/').ifEmpty { "demo" }
-                                            }
-                                            val answer = Native.load(handle, name, bytes)
-                                            status = if (answer.startsWith("ok:")) "inserted: ${answer.removePrefix("ok:")}" else "error: $answer"
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        if (d.downloads.isEmpty()) {
-                            Text(text = "no downloadable file", style = MaterialTheme.typography.bodySmall, color = Color(0xFF888888))
-                        }
-                    }
-                    ToolButton2("Close") { selected = null; detail = null }
-                }
-            }
-        }
-    }
-}
-
-/**
- * Shows a remote screenshot: fetches the bytes and decodes them into an Image.
- */
-@Composable
-private fun DemozooScreenshotImage(url: String) {
-    val scope = rememberCoroutineScope()
-    var bitmap by remember(url) { mutableStateOf<android.graphics.Bitmap?>(null) }
-    LaunchedEffect(url) {
-        scope.launch {
-            val bytes = withContext(Dispatchers.Default) { Native.demozooFetchBytes(url) }
-            bitmap = android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-        }
-    }
-    val bmp = bitmap
-    if (bmp != null) {
-        androidx.compose.foundation.Image(
-            bitmap = bmp.asImageBitmap(),
-            contentDescription = "Screenshot",
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(vertical = 4.dp),
-        )
-    } else {
-        Text(text = "loading screenshot…", color = Color(0xFF888888))
-    }
-}/**
  * The app's one activity: the emulator (in Rust, see [Native]) on the screen, the media given to it
  * from the file picker or from other apps ("Open with", "Share"), started by themselves.
  */
@@ -386,7 +88,7 @@ class MainActivity : ComponentActivity(), Controls {
     private var showSettings by mutableStateOf(false)
     private var showLicences by mutableStateOf(false)
     private var showDiagnostics by mutableStateOf(false)
-    private var showDemozoo by mutableStateOf(false)
+    private var showCatalogue by mutableStateOf(false)
     /** The phone was found too slow for the CTM: the app says so (once). */
     private var crtDropped by mutableStateOf(false)
     /** Whether a cartridge (CPR) is inserted: BemuScreen shows the joystick then. */
@@ -507,8 +209,12 @@ class MainActivity : ComponentActivity(), Controls {
                         dismissButton = { TextButton(onClick = { slowPhone(keepCrt = true) }) { Text("Keep the CTM") } },
                     )
                 }
-                if (showDemozoo) {
-                    DemozooScreen(handle) { showDemozoo = false }
+                if (showCatalogue) {
+                    CatalogueScreen(
+                        autorun = settings.autorun,
+                        onFile = ::loadDownloaded,
+                        onClose = { showCatalogue = false },
+                    )
                 }
             }
         }
@@ -740,8 +446,19 @@ class MainActivity : ComponentActivity(), Controls {
         showSettings = true
     }
 
-    override fun demozoo() {
-        showDemozoo = true
+    override fun catalogues() {
+        showCatalogue = true
+    }
+
+    /**
+     * A file a catalogue gave, given to the emulator (called off the main thread): the same answer as
+     * [Native.load] ("ok:" and what autorun types, or "error:" and why).
+     */
+    private fun loadDownloaded(name: String, bytes: ByteArray): String {
+        val answer = Native.load(handle, name, bytes)
+        Log.i("bemu", "load $name: $answer")
+        if (answer.startsWith("ok:") && name.lowercase().endsWith(".cpr")) cartridgeLoaded = true
+        return answer
     }
 
     // a hardware keyboard and a gamepad

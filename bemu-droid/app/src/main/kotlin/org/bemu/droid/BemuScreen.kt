@@ -47,7 +47,7 @@ interface Controls {
     fun reset()
     fun rotate()
     fun settings()
-    fun demozoo()
+    fun catalogues()
     /** Whether a cartridge (CPR) is inserted: the joystick is then shown by default. */
     var cartridgeLoaded: Boolean
 }
@@ -213,7 +213,7 @@ private fun Toolbar(
         ToolButton("Joystick", selected = joystick, onClick = onJoystick)
         ToolButton("Rotate", onClick = onRotate)
         ToolButton("Reset", onClick = controls::reset)
-        ToolButton("Demozoo", onClick = controls::demozoo)
+        ToolButton("Catalogues", onClick = controls::catalogues)
         ToolButton("⚙", onClick = controls::settings)
     }
     if (vertical) {

@@ -79,9 +79,18 @@ impl Catalogue for CpcPower {
             return Err(format!("CPC Power: no sheet for the production {id}"));
         }
         // the files are on another tab; a failure there is not a failure of the sheet
-        if let Ok(dumps) = self.client.get(&dumps_url(id)) {
-            if let Ok(base) = url::Url::parse(&dumps.url) {
-                sheet.links = parse_dumps(&dumps.text(), &base);
+        match self.client.get(&dumps_url(id)) {
+            Ok(dumps) => {
+                if let Ok(base) = url::Url::parse(&dumps.url) {
+                    sheet.links = parse_dumps(&dumps.text(), &base);
+                }
+            }
+            // told, not hidden behind "no download known"
+            Err(error) => {
+                if !sheet.description.is_empty() {
+                    sheet.description.push_str("\n\n");
+                }
+                sheet.description.push_str(&format!("(the downloads could not be read: {error})"));
             }
         }
         Ok(sheet)
@@ -230,12 +239,18 @@ fn parse_captcha(html: &str, base: &url::Url) -> Option<CaptchaForm> {
     let forms = Selector::parse("form").ok()?;
     let texts = Selector::parse("input").ok()?;
     let imgs = Selector::parse("img[src]").ok()?;
-    let form = doc.select(&forms).find(|f| {
+    let has_field = |f: &scraper::ElementRef| {
         f.select(&texts).any(|i| {
             let kind = i.value().attr("type").unwrap_or("text");
             kind.eq_ignore_ascii_case("text") && i.value().attr("name").is_some()
         })
-    })?;
+    };
+    let is_captcha = |src: &str| src.to_ascii_lowercase().contains("captcha");
+    // the form that holds the pictures (a search form may come first); else the first with a field
+    let form = doc
+        .select(&forms)
+        .find(|f| has_field(f) && f.select(&imgs).any(|i| i.value().attr("src").is_some_and(is_captcha)))
+        .or_else(|| doc.select(&forms).find(has_field))?;
     let field = form
         .select(&texts)
         .filter(|i| i.value().attr("type").unwrap_or("text").eq_ignore_ascii_case("text"))
@@ -248,11 +263,14 @@ fn parse_captcha(html: &str, base: &url::Url) -> Option<CaptchaForm> {
         .collect();
     let action = base.join(form.value().attr("action").unwrap_or("")).ok()?;
     // the pictures of the captcha (a page of the site with a search form is not one)
-    let images: Vec<url::Url> = doc
-        .select(&imgs)
-        .filter_map(|i| base.join(i.value().attr("src")?).ok())
-        .filter(|u| u.path().to_ascii_lowercase().contains("captcha"))
-        .collect();
+    let pictures = |scope: &mut dyn Iterator<Item = scraper::ElementRef>| -> Vec<url::Url> {
+        scope
+            .filter_map(|i| base.join(i.value().attr("src")?).ok())
+            .filter(|u| u.path().to_ascii_lowercase().contains("captcha"))
+            .collect()
+    };
+    // the pictures may be outside the form's tags: the whole page's
+    let images = pictures(&mut doc.select(&imgs));
     if images.is_empty() {
         return None;
     }
@@ -270,31 +288,39 @@ fn stack_pngs(images: &[Vec<u8>]) -> Vec<u8> {
 }
 
 fn stack_pngs_checked(images: &[Vec<u8>]) -> Option<Vec<u8>> {
-    let mut width = 0;
-    let mut height = 0;
-    let mut format = None;
-    let mut pixels = Vec::new();
+    // each picture as RGBA, 8 bits (the two may not be of the same kind or width)
+    let mut decoded: Vec<(u32, u32, Vec<u8>)> = Vec::new();
     for bytes in images {
         let mut decoder = png::Decoder::new(Cursor::new(bytes.as_slice()));
-        decoder.set_transformations(png::Transformations::EXPAND);
+        decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
         let mut reader = decoder.read_info().ok()?;
         let mut buffer = vec![0; reader.output_buffer_size()];
         let info = reader.next_frame(&mut buffer).ok()?;
-        let this = (info.color_type, info.bit_depth);
-        if format.is_some_and(|f| f != this) || (width != 0 && width != info.width) {
-            return None;
-        }
-        format = Some(this);
-        width = info.width;
-        height += info.height;
-        pixels.extend_from_slice(buffer.get(..info.buffer_size())?);
+        let data = buffer.get(..info.buffer_size())?;
+        let rgba: Vec<u8> = match info.color_type {
+            png::ColorType::Rgba => data.to_vec(),
+            png::ColorType::Rgb => data.chunks_exact(3).flat_map(|p| [p[0], p[1], p[2], 255]).collect(),
+            png::ColorType::GrayscaleAlpha => data.chunks_exact(2).flat_map(|p| [p[0], p[0], p[0], p[1]]).collect(),
+            png::ColorType::Grayscale => data.iter().flat_map(|&g| [g, g, g, 255]).collect(),
+            png::ColorType::Indexed => return None,
+        };
+        decoded.push((info.width, info.height, rgba));
     }
-    let (color, depth) = format?;
+    let width = decoded.iter().map(|(w, _, _)| *w).max()?;
+    let height: u32 = decoded.iter().map(|(_, h, _)| *h).sum();
+    // white where a narrower picture does not reach
+    let mut pixels = Vec::with_capacity(width as usize * height as usize * 4);
+    for (w, _, rgba) in &decoded {
+        for row in rgba.chunks_exact(*w as usize * 4) {
+            pixels.extend_from_slice(row);
+            pixels.extend(std::iter::repeat(255u8).take((width - w) as usize * 4));
+        }
+    }
     let mut out = Vec::new();
     {
         let mut encoder = png::Encoder::new(&mut out, width, height);
-        encoder.set_color(color);
-        encoder.set_depth(depth);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_depth(png::BitDepth::Eight);
         let mut writer = encoder.write_header().ok()?;
         writer.write_image_data(&pixels).ok()?;
     }
@@ -385,8 +411,11 @@ fn parse_list(html: &str, base: &url::Url) -> ParsedList {
     }
     list.total = doc.select(&selector("div.centrer em")).find_map(|em| {
         let text = text_of(em);
-        let (number, rest) = text.split_once(' ')?;
-        rest.starts_with("fiche").then(|| number.parse().ok()).flatten()
+        // "20 212 fiches": the digits before the word, whatever separates the thousands
+        let (number, rest) = text.split_once("fiche")?;
+        rest.chars().all(|c| c.is_alphabetic() || c.is_whitespace() || c == '.')
+            .then(|| number.chars().filter(char::is_ascii_digit).collect::<String>().parse().ok())
+            .flatten()
     });
     list.last = doc
         .select(&selector(".BarreNav a[href]"))

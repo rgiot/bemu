@@ -14,111 +14,147 @@ use jni::JNIEnv;
 use ndk::native_window::NativeWindow;
 
 use crate::config::Config;
-use databases::{Demozoo, DownloadLink, Production};
+use crate::catalogues::Catalogues;
 use crate::machine::Input;
 use crate::runner::{self, Command};
 
-/// The shared Demozoo catalogue, initialised from the app's state folder.
-static DEMOZOO: Mutex<Option<Arc<Mutex<Demozoo>>>> = Mutex::new(None);
+/// The online catalogues, one client and one instance of each, created when first used.
+static CATALOGUES: std::sync::LazyLock<Catalogues> = std::sync::LazyLock::new(Catalogues::default);
 
-fn demozoo_global() -> Arc<Mutex<Demozoo>> {
-    DEMOZOO.lock().unwrap()
-        .clone()
-        .unwrap_or_else(|| Arc::new(Mutex::new(Demozoo::default())))
+fn jbytes(env: &mut JNIEnv, bytes: &[u8]) -> jobject {
+    env.byte_array_from_slice(bytes).map(JByteArray::into_raw).unwrap_or(std::ptr::null_mut())
 }
 
-/// `demozooCatalog(): String` — the CPC / Amstrad Plus productions, as JSON.
+/// `catalogueFields(catalogue): String` — the form of a catalogue (`demozoo`, `pouet`, `power`,
+/// `rulez`) as JSON: `{"name", "fields": [{"key","label","kind":"text"|"choice","choices":
+/// [{"value","label"}]}], "secret": null | {"name","what","help_url","set"}}`.
 #[no_mangle]
-pub extern "system" fn Java_org_bemu_droid_Native_demozooCatalog(
+pub extern "system" fn Java_org_bemu_droid_Native_catalogueFields(
     mut env: JNIEnv,
     _this: JObject,
+    catalogue: JString,
 ) -> jni::sys::jstring {
-    let demozoo = demozoo_global();
-    let mut guard = demozoo.lock().unwrap();
-    let catalogue = guard.catalogue(false);
-    let json = match catalogue {
-        Ok(productions) => serde_json::to_string(productions).unwrap_or_default(),
-        Err(error) => format!("{{\"error\":\"{error}\"}}"),
-    };
+    let catalogue = string(&mut env, &catalogue);
+    jstring(&mut env, &CATALOGUES.fields(&catalogue))
+}
+
+/// `catalogueSearch(catalogue, queryJson, page): String` — page `page` (from 0) of the
+/// productions found, as JSON `{"entries":[{"id","title","authors","kind","date"}], "number",
+/// "more", "total"}`, or `{"error":...}`. The query: `{"text": "...", "fields": {"key": "value"}}`.
+/// Blocks (the network).
+#[no_mangle]
+pub extern "system" fn Java_org_bemu_droid_Native_catalogueSearch(
+    mut env: JNIEnv,
+    _this: JObject,
+    catalogue: JString,
+    query: JString,
+    page: jint,
+) -> jni::sys::jstring {
+    let catalogue = string(&mut env, &catalogue);
+    let query = string(&mut env, &query);
+    let json = CATALOGUES.search(&catalogue, &query, page.max(0) as usize);
     jstring(&mut env, &json)
 }
 
-/// `demozooSearch(q, kind): String` — the productions matching `q` and/or `kind`, as JSON.
+/// `catalogueSheet(catalogue, id): String` — the sheet of a production as JSON `{"title",
+/// "authors":[], "date", "kind", "platforms":[], "description", "screenshot": null | url,
+/// "links":[{"label","url"}]}`, or `{"error":...}`. Blocks.
 #[no_mangle]
-pub extern "system" fn Java_org_bemu_droid_Native_demozooSearch(
+pub extern "system" fn Java_org_bemu_droid_Native_catalogueSheet(
     mut env: JNIEnv,
     _this: JObject,
-    q: JString,
-    kind: JString,
+    catalogue: JString,
+    id: JString,
 ) -> jni::sys::jstring {
-    let q = string(&mut env, &q);
-    let kind = string(&mut env, &kind);
-    let demozoo = demozoo_global();
-    let mut guard = demozoo.lock().unwrap();
-    let _ = guard.catalogue(false);
-    let kind = if kind.is_empty() { None } else { Some(kind.as_str()) };
-    let found: Vec<Production> = guard.search(&q, kind).into_iter().cloned().collect();
-    let json = serde_json::to_string(&found).unwrap_or_default();
-    jstring(&mut env, &json)
+    let catalogue = string(&mut env, &catalogue);
+    let id = string(&mut env, &id);
+    jstring(&mut env, &CATALOGUES.sheet(&catalogue, &id))
 }
 
-/// `demozooDetails(id): String` — a production's details (screenshot, downloads), as JSON.
+/// `catalogueResolve(catalogue, label, url): String` — what the link gives, as JSON:
+/// `{"type":"file","name","token"}`, `{"type":"captcha","state","token"}` (the token is the
+/// captcha's image), `{"type":"page","url"}` or `{"error":...}`. The bytes are fetched once with
+/// `catalogueTake(token)`. Blocks.
 #[no_mangle]
-pub extern "system" fn Java_org_bemu_droid_Native_demozooDetails(
+pub extern "system" fn Java_org_bemu_droid_Native_catalogueResolve(
     mut env: JNIEnv,
     _this: JObject,
-    id: jlong,
+    catalogue: JString,
+    label: JString,
+    url: JString,
 ) -> jni::sys::jstring {
-    let demozoo = demozoo_global();
-    let mut guard = demozoo.lock().unwrap();
-    let details = guard.details(id as u64);
-    let json = match details {
-        Ok(details) => serde_json::to_string(&details).unwrap_or_default(),
-        Err(error) => format!("{{\"error\":\"{error}\"}}"),
-    };
-    jstring(&mut env, &json)
+    let catalogue = string(&mut env, &catalogue);
+    let label = string(&mut env, &label);
+    let url = string(&mut env, &url);
+    jstring(&mut env, &CATALOGUES.resolve(&catalogue, &label, &url))
 }
 
-/// `demozooFetchBytes(url): byte[]` — the bytes of a URL (a screenshot or a downloadable file).
+/// `catalogueAnswer(catalogue, state, answer): String` — the user's answer to a captcha; the
+/// same result as `catalogueResolve` (another captcha when it was wrong). Blocks.
 #[no_mangle]
-pub extern "system" fn Java_org_bemu_droid_Native_demozooFetchBytes(
+pub extern "system" fn Java_org_bemu_droid_Native_catalogueAnswer(
     mut env: JNIEnv,
     _this: JObject,
+    catalogue: JString,
+    state: JString,
+    answer: JString,
+) -> jni::sys::jstring {
+    let catalogue = string(&mut env, &catalogue);
+    let state = string(&mut env, &state);
+    let answer = string(&mut env, &answer);
+    jstring(&mut env, &CATALOGUES.answer(&catalogue, &state, &answer))
+}
+
+/// `catalogueTake(token): byte[]` — the file or the captcha image kept under `token` (once; null
+/// when it is gone).
+#[no_mangle]
+pub extern "system" fn Java_org_bemu_droid_Native_catalogueTake(
+    mut env: JNIEnv,
+    _this: JObject,
+    token: jlong,
+) -> jobject {
+    match CATALOGUES.take(token as u64) {
+        Some(bytes) => jbytes(&mut env, &bytes),
+        None => std::ptr::null_mut(),
+    }
+}
+
+/// `catalogueImage(catalogue, url): byte[]` — a picture (a screenshot); null when it cannot be
+/// fetched. Blocks.
+#[no_mangle]
+pub extern "system" fn Java_org_bemu_droid_Native_catalogueImage(
+    mut env: JNIEnv,
+    _this: JObject,
+    catalogue: JString,
     url: JString,
 ) -> jobject {
+    let catalogue = string(&mut env, &catalogue);
     let url = string(&mut env, &url);
-    let bytes = demozoo_global()
-        .lock()
-        .unwrap()
-        .fetch_bytes(&url)
-        .unwrap_or_default();
-    env.byte_array_from_slice(&bytes)
-        .map(JByteArray::into_raw)
-        .unwrap_or(std::ptr::null_mut())
+    match CATALOGUES.image(&catalogue, &url) {
+        Ok(bytes) if !bytes.is_empty() => jbytes(&mut env, &bytes),
+        Ok(_) => std::ptr::null_mut(),
+        Err(e) => {
+            log::warn!("{url}: {e}");
+            std::ptr::null_mut()
+        }
+    }
 }
 
-/// `demozooDownload(url, name): byte[]` — a downloadable file, cached on disk, as bytes.
+/// `catalogueSetSecret(name, value): String?` — keeps a secret (the Demozoo API key, `demozoo`):
+/// null, or why it could not be.
 #[no_mangle]
-pub extern "system" fn Java_org_bemu_droid_Native_demozooDownload(
+pub extern "system" fn Java_org_bemu_droid_Native_catalogueSetSecret(
     mut env: JNIEnv,
     _this: JObject,
-    url: JString,
     name: JString,
-) -> jobject {
-    let url = string(&mut env, &url);
+    value: JString,
+) -> jni::sys::jstring {
     let name = string(&mut env, &name);
-    let link = DownloadLink { name, url };
-    let path = match demozoo_global().lock().unwrap().download(&link) {
-        Ok(path) => path,
-        Err(_) => return std::ptr::null_mut(),
-    };
-    let bytes = match std::fs::read(&path) {
-        Ok(bytes) => bytes,
-        Err(_) => return std::ptr::null_mut(),
-    };
-    env.byte_array_from_slice(&bytes)
-        .map(JByteArray::into_raw)
-        .unwrap_or(std::ptr::null_mut())
+    let value = string(&mut env, &value);
+    match CATALOGUES.set_secret(&name, &value) {
+        Ok(()) => std::ptr::null_mut(),
+        Err(e) => jstring(&mut env, &e),
+    }
 }
 
 
@@ -206,16 +242,11 @@ pub extern "system" fn Java_org_bemu_droid_Native_create(
     let settings = string(&mut env, &settings);
     let sd = string(&mut env, &sd);
     let state = string(&mut env, &state);
-    // Demozoo's cache must live outside the emulator state folder: `state` is deleted on every
-    // fresh launch (MainActivity.kt), so its cache would be wiped and refetched from the network.
-    // Put it right next to it, in filesDir/demozoo.
-    let demozoo_dir = PathBuf::from(&state)
-        .parent()
-        .map(|p| p.join("demozoo"))
-        .unwrap_or_else(|| PathBuf::from(&state).join("demozoo"));
-    let _ = DEMOZOO.lock().unwrap().insert(Arc::new(Mutex::new(
-        Demozoo::open(&demozoo_dir),
-    )));
+    // the secrets (the Demozoo API key) live in the app's files folder, next to the state folder
+    // (which is deleted on every fresh launch)
+    if let Some(files) = PathBuf::from(&state).parent() {
+        std::env::set_var("BEMU_CONFIG_DIR", files);
+    }
     let config = match Config::from_json(&settings) {
         Ok(config) => config,
         Err(e) => {

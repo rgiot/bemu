@@ -658,13 +658,16 @@ pub fn archive_files(bytes: &[u8]) -> Result<Vec<(String, Vec<u8>)>, String> {
     let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).map_err(|e| e.to_string())?;
     let mut files = Vec::new();
     for index in 0..archive.len() {
-        let mut file = archive.by_index(index).map_err(|e| e.to_string())?;
+        // an entry that cannot be read (encrypted, an unknown method) is left out, not the archive
+        let Ok(mut file) = archive.by_index(index) else { continue };
         if file.is_dir() {
             continue;
         }
         let name = file.name().to_owned();
         let mut data = Vec::new();
-        file.read_to_end(&mut data).map_err(|e| e.to_string())?;
+        if file.read_to_end(&mut data).is_err() {
+            continue;
+        }
         files.push((name, data));
     }
     Ok(files)

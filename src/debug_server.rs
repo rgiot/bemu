@@ -1128,6 +1128,8 @@ impl DebugServer {
             || self.step_out_sp.is_some()
             || self.step_frame
             || self.is_typing()
+            // the autorun waits for the firmware, and only `after_instruction` sees it come
+            || self.autostart.is_some()
             || self.pending_basic.is_some()
             || self.basic_target.is_some()
             || !self.counters.is_empty()
@@ -1197,6 +1199,23 @@ impl DebugServer {
     pub fn autorun(&mut self, motherboard: &mut Motherboard, text: &str) {
         motherboard.restart();
         self.autostart = Some(crate::autorun::typist(text, motherboard));
+    }
+
+    /// Restart the machine, then once BASIC waits for a key run `inject` on it (a program put in
+    /// memory, started) and type `text`: what `load-file` and `run-file` do on a machine that plays
+    /// (a program in memory is a program of the BASIC that has just started).
+    pub fn when_ready(
+        &mut self,
+        motherboard: &mut Motherboard,
+        text: &str,
+        inject: Option<crate::motherboard::PcTrigger>,
+    ) {
+        motherboard.restart();
+        let mut typist = crate::autorun::typist(text, motherboard);
+        if let Some(inject) = inject {
+            typist = typist.with_inject(inject);
+        }
+        self.autostart = Some(typist);
     }
 
     /// The counters' names and NOPs, and whether each runs.

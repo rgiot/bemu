@@ -40,9 +40,12 @@ fn variable(name: &str) -> String {
 
 /// The folder of the secrets: `$BEMU_CONFIG_DIR/secrets`, else the platform's configuration
 /// folder of bemu.
-pub fn directory() -> PathBuf {
-    if let Some(dir) = std::env::var_os("BEMU_CONFIG_DIR") {
-        return PathBuf::from(dir).join("secrets");
+///
+/// `None` without a place to put them (no home folder): a secret is then never written to a folder
+/// relative to wherever the program runs (it could be a work tree).
+pub fn directory() -> Option<PathBuf> {
+    if let Some(dir) = std::env::var_os("BEMU_CONFIG_DIR").filter(|dir| !dir.is_empty()) {
+        return Some(PathBuf::from(dir).join("secrets"));
     }
     let home = || std::env::var_os("HOME").map(PathBuf::from);
     let dir = if cfg!(target_os = "windows") {
@@ -55,7 +58,7 @@ pub fn directory() -> PathBuf {
             .or_else(|| home().map(|h| h.join(".config")))
             .map(|d| d.join("bemu"))
     };
-    dir.map_or_else(PathBuf::new, |d| d.join("secrets"))
+    dir.map(|d| d.join("secrets"))
 }
 
 /// The secret `name`, if the environment or the user's folder has it.
@@ -65,13 +68,23 @@ pub fn get(name: &str) -> Option<Secret> {
             return Some(Secret::new(value));
         }
     }
-    let value = std::fs::read_to_string(directory().join(name)).ok()?;
+    let value = std::fs::read_to_string(directory()?.join(name)).ok()?;
     (!value.trim().is_empty()).then(|| Secret::new(value))
 }
 
 /// Keep the secret `name` for the next runs: a file of the user's folder, for the user only.
 pub fn set(name: &str, value: &Secret) -> Result<(), String> {
-    let dir = directory();
+    let dir = directory().ok_or("no folder of the user to keep a secret in")?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(&dir)
+            .map_err(|e| format!("{}: {e}", dir.display()))?;
+    }
+    #[cfg(not(unix))]
     std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let path = dir.join(name);
     #[cfg(unix)]
@@ -85,6 +98,12 @@ pub fn set(name: &str, value: &Secret) -> Result<(), String> {
             .mode(0o600)
             .open(&path)
             .map_err(|e| format!("{}: {e}", path.display()))?;
+        // a file that was there keeps its mode otherwise
+        {
+            use std::os::unix::fs::PermissionsExt;
+            file.set_permissions(std::fs::Permissions::from_mode(0o600))
+                .map_err(|e| format!("{}: {e}", path.display()))?;
+        }
         file.write_all(value.expose().as_bytes())
             .map_err(|e| format!("{}: {e}", path.display()))
     }
@@ -96,7 +115,9 @@ pub fn set(name: &str, value: &Secret) -> Result<(), String> {
 
 /// Forget the secret `name` (its file; the environment is not ours).
 pub fn forget(name: &str) {
-    let _ = std::fs::remove_file(directory().join(name));
+    if let Some(dir) = directory() {
+        let _ = std::fs::remove_file(dir.join(name));
+    }
 }
 
 #[cfg(test)]

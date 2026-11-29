@@ -172,6 +172,14 @@ impl CommandTarget for Target<'_> {
     fn autorun(&mut self, text: &str) {
         self.debugger.autorun(self.motherboard, text);
     }
+    fn when_ready(
+        &mut self,
+        text: &str,
+        inject: Option<amsrust::motherboard::PcTrigger>,
+    ) -> Result<(), CommandError> {
+        self.debugger.when_ready(self.motherboard, text, inject);
+        Ok(())
+    }
     fn settings(&self) -> Option<&HostSettings> {
         Some(self.settings)
     }
@@ -406,8 +414,13 @@ impl WebUi {
             });
         }
         let zoom = self.gui.context().zoom_factor();
-        let hovered = self.gui.hovered_file().map(|target| (target, false));
-        let selected = self.gui.selected_file().map(|target| (target, true));
+        let selected = self.gui.selected_file();
+        // the pointer over the row the keyboard chose is both: the input has the focus too
+        let hovered = self
+            .gui
+            .hovered_file()
+            .map(|target| (target, selected.is_some_and(|selected| selected.0 == target.0)));
+        let selected = selected.map(|target| (target, true));
         let file_target = hovered.or(selected).map(|((id, extensions, rect), keyboard)| FileTarget {
             keyboard,
             id: id.to_owned(),

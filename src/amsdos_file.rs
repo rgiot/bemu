@@ -90,11 +90,10 @@ pub fn parse(bytes: &[u8]) -> Result<Program, Error> {
         _ => return Err(Error::Type(kind_byte)),
     };
     let word = |at: usize| usize::from(u16::from_le_bytes([bytes[at], bytes[at + 1]]));
-    // the length is on 16 bits at 24, and on 24 bits at 64 (the same, for the files that fit)
-    let length = match word(24) {
-        0 => word(64) | usize::from(bytes[66]) << 16,
-        length => length,
-    };
+    // the length is on 16 bits at 24, and on 24 bits at 64: the longer one for a file of 64 KB
+    // or more (whose 16 bits are only the low ones)
+    let long = word(64) | usize::from(bytes[66]) << 16;
+    let length = if long != 0 { long } else { word(24) };
     let available = bytes.len() - HEADER_SIZE;
     if length > available {
         return Err(Error::Truncated { wanted: length, available });
@@ -125,6 +124,10 @@ impl Program {
 
     /// Whether the program can be loaded on `motherboard` (a BASIC program must fit its area).
     pub fn check(&self, motherboard: &Motherboard) -> Result<(), String> {
+        // LOAD decrypts a protected BASIC program (and keeps it unlistable): not done here
+        if self.kind == Kind::Basic && self.protected {
+            return Err("a protected BASIC program is not supported".to_owned());
+        }
         match self.kind {
             Kind::Basic => crate::basic_program::room_for(motherboard, self.data.len()),
             Kind::Binary => Ok(()),

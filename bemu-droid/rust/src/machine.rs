@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::Mutex;
 
+use amsrust::amsdos_file;
 use amsrust::autorun::{self, MediaKind};
 use amsrust::display::{DisplayMode, Warp};
 use amsrust::fdc::FdcDrive;
@@ -13,6 +14,7 @@ use amsrust::frame::FRAME_T_STATES;
 use amsrust::joystick::JoystickState;
 use amsrust::keyboard::{key_at, NB_LINES};
 use amsrust::monitor::Monitor;
+use amsrust::open_media::{self, Kind, Unknown};
 use amsrust::motherboard::{CpcModel, Motherboard};
 use amsrust::psg::AudioConfig;
 use amsrust::typist::Typist;
@@ -107,6 +109,11 @@ fn kind_of(name: &str) -> Option<MediaKind> {
     })
 }
 
+/// Whether `bytes` are an archive (zip, 7z, gzip), which `archive_entries` found nothing in.
+fn is_archive(bytes: &[u8]) -> bool {
+    bytes.starts_with(b"PK\x03\x04") || bytes.starts_with(b"7z\xbc\xaf\x27\x1c") || bytes.starts_with(&[0x1f, 0x8b])
+}
+
 pub struct Machine {
     pub config: Config,
     sd: PathBuf,
@@ -165,18 +172,42 @@ impl Machine {
         self.power_on().map(drop)
     }
 
-    /// The medium `name` (its bytes): a disc in drive A (DSK, HFE, or in an archive), a tape, a
-    /// cartridge, or a snapshot. The machine restarts with it and, with autorun, starts it. What
-    /// is typed for it comes back.
+    /// What the app is given: a disc in drive A (DSK, HFE), a tape, a cartridge (the machine
+    /// becomes a CPC+), a snapshot, an AMSDOS file (put in memory when the firmware waits for a
+    /// key, and run with autorun), or an archive (zip, 7z, tar.gz) holding one of them: its best
+    /// entry, in any folder. The machine restarts with it and, with autorun, starts it. What is
+    /// typed for it comes back.
     pub fn load(&mut self, name: &str, bytes: Vec<u8>) -> Result<Option<String>, String> {
-        let kind = autorun::media_kind(name, &bytes)
-            .ok_or_else(|| format!("{name}: not a disc, tape, cartridge or snapshot"))?;
-        if kind == MediaKind::Snapshot {
-            amsrust::snapshot::load_sna_bytes(&mut self.motherboard, &bytes)
-                .map_err(|e| format!("{name}: {e}"))?;
-            self.typist = None;
-            return Ok(None);
-        }
+        let (name, bytes) = match open_media::archive_entries(&bytes).first() {
+            Some(entry) => {
+                let data = open_media::archive_file(&bytes, &entry.path).map_err(|e| format!("{name}: {e}"))?;
+                let inner = entry.path.rsplit(['/', '\\']).next().unwrap_or(&entry.path).to_owned();
+                (inner, data)
+            }
+            None if is_archive(&bytes) => {
+                return Err(format!("{name}: nothing to open in this archive"));
+            }
+            None => (name.to_owned(), bytes),
+        };
+        let name = name.as_str();
+        let kind = open_media::classify(name, &bytes).map_err(|why| match why {
+            Unknown::Page => format!("{name} is a web page, not a file"),
+            Unknown::Unrecognised => {
+                format!("{name}: not a disc, a cartridge, a snapshot, a tape or an AMSDOS file")
+            }
+        })?;
+        let kind = match kind {
+            Kind::Disc => MediaKind::Disc,
+            Kind::Cartridge => MediaKind::Cartridge,
+            Kind::Tape => MediaKind::Tape,
+            Kind::Snapshot => {
+                amsrust::snapshot::load_sna_bytes(&mut self.motherboard, &bytes)
+                    .map_err(|e| format!("{name}: {e}"))?;
+                self.typist = None;
+                return Ok(None);
+            }
+            Kind::Amsdos => return self.start_program(name, &bytes),
+        };
         let old = self.medium.replace(Medium {
             kind,
             name: name.to_owned(),
@@ -190,6 +221,26 @@ impl Machine {
                 Err(e)
             }
         }
+    }
+
+    /// An AMSDOS file: the machine restarts (its medium, if any, stays in), and once the firmware
+    /// waits for a key the program is put in memory and, with autorun, started (BASIC: `RUN` typed;
+    /// a binary: `MC START PROGRAM`).
+    fn start_program(&mut self, name: &str, bytes: &[u8]) -> Result<Option<String>, String> {
+        let program = amsdos_file::parse(bytes).map_err(|e| format!("{name}: {e}"))?;
+        self.power_on_with(false)?;
+        program.check(&self.motherboard).map_err(|e| format!("{name}: {e}"))?;
+        let run = self.config.autorun;
+        let text = if run { program.typed_to_start().unwrap_or_default() } else { "" };
+        let typist = autorun::typist(text, &self.motherboard).with_inject(Box::new(move |motherboard| {
+            if let Err(error) = program.load(motherboard) {
+                log::warn!("load-file: {error}");
+            } else if run {
+                program.start(motherboard);
+            }
+        }));
+        self.typist = Some(typist);
+        Ok(Some(text.to_owned()).filter(|text| !text.is_empty()))
     }
 
     /// The machine built again, the medium inserted and its autorun typed; what is typed.
@@ -513,5 +564,90 @@ mod tests {
         assert!(machine.load("notes.txt", b"hello".to_vec()).is_err());
         assert!(machine.load("broken.dsk", b"MV - CPC garbage".to_vec()).is_err());
         assert!(!machine.motherboard.model().is_plus(), "the machine as it was");
+    }
+
+    fn zip(files: &[(&str, &[u8])]) -> Vec<u8> {
+        use std::io::Write;
+        let mut writer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        for (name, data) in files {
+            writer.start_file(*name, zip::write::SimpleFileOptions::default()).unwrap();
+            writer.write_all(data).unwrap();
+        }
+        writer.finish().unwrap().into_inner()
+    }
+
+    /// An AMSDOS file: a binary (`kind_byte` 2) or BASIC (0), header and checksum included.
+    fn amsdos(kind_byte: u8, load: u16, exec: u16, data: &[u8]) -> Vec<u8> {
+        let mut header = vec![0u8; 128];
+        header[1..9].copy_from_slice(b"TEST    ");
+        header[9..12].copy_from_slice(b"BIN");
+        header[18] = kind_byte;
+        header[21..23].copy_from_slice(&load.to_le_bytes());
+        header[24..26].copy_from_slice(&(data.len() as u16).to_le_bytes());
+        header[26..28].copy_from_slice(&exec.to_le_bytes());
+        header[64..66].copy_from_slice(&(data.len() as u16).to_le_bytes());
+        let sum: u16 = header[..67].iter().map(|&b| u16::from(b)).sum();
+        header[67..69].copy_from_slice(&sum.to_le_bytes());
+        header.extend_from_slice(data);
+        header
+    }
+
+    fn run_seconds(machine: &mut Machine, seconds: usize) {
+        let input = Input::default();
+        while machine.motherboard.t_state_counter().value() < seconds * 4_000_000 {
+            machine.run_frame(&input);
+        }
+    }
+
+    #[test]
+    fn a_zip_opens_its_disc_in_any_folder() {
+        let mut machine = Machine::new(Config::default(), sd()).unwrap();
+        let archive = zip(&[("readme.txt", b"hi"), ("games/deep/game.dsk", &game_disc())]);
+        let typed = machine.load("pack.zip", archive).unwrap();
+        assert_eq!(typed.as_deref(), Some("RUN\"GAME.BIN\\(RET)"));
+        assert!(machine.motherboard.fdc().image(FdcDrive::A).is_some());
+        run_seconds(&mut machine, 10);
+        assert_eq!(machine.motherboard.read_bank_byte(2, 0x1000), Some(0x42), "GAME.BIN ran");
+        assert!(machine.load("empty.zip", zip(&[("readme.txt", b"hi")])).is_err());
+    }
+
+    #[test]
+    fn a_web_page_is_refused() {
+        let mut machine = Machine::new(Config::default(), sd()).unwrap();
+        let error = machine.load("game.dsk", b"<!DOCTYPE html><html></html>".to_vec()).unwrap_err();
+        assert!(error.contains("web page"), "{error}");
+    }
+
+    #[test]
+    fn an_amsdos_binary_is_started_at_its_prompt() {
+        let code = [0x3e, 0x42, 0x32, 0x00, 0x90, 0xf3, 0x18, 0xfe];
+        let file = amsdos(2, 0x4000, 0x4000, &code);
+        let mut machine = Machine::new(Config::default(), sd()).unwrap();
+        assert_eq!(machine.load("game.bin", file.clone()).unwrap(), None);
+        run_seconds(&mut machine, 10);
+        assert_eq!(machine.motherboard.read_bank_byte(2, 0x1000), Some(0x42), "the binary ran");
+        // without autorun it is only put in memory
+        let config = Config { autorun: false, ..Config::default() };
+        let mut machine = Machine::new(config, sd()).unwrap();
+        machine.load("game.bin", file.clone()).unwrap();
+        run_seconds(&mut machine, 10);
+        assert_ne!(machine.motherboard.read_bank_byte(2, 0x1000), Some(0x42));
+        assert_eq!(machine.motherboard.read_bank_byte(1, 0), Some(0x3e));
+        // inside an archive too
+        let mut machine = Machine::new(Config::default(), sd()).unwrap();
+        machine.load("pack.zip", zip(&[("a/GAME.BIN", &file)])).unwrap();
+        run_seconds(&mut machine, 10);
+        assert_eq!(machine.motherboard.read_bank_byte(2, 0x1000), Some(0x42));
+    }
+
+    #[test]
+    fn an_amsdos_basic_program_is_run() {
+        // no program: "RUN" is typed whatever it holds; a bad header is refused
+        let mut machine = Machine::new(Config::default(), sd()).unwrap();
+        let mut bad = amsdos(0, 0x170, 0, &[0, 0, 0]);
+        bad[10] ^= 1;
+        assert!(machine.load("bad.bas", bad).is_err());
+        let typed = machine.load("p.bas", amsdos(0, 0x170, 0, &[0, 0, 0])).unwrap();
+        assert_eq!(typed.as_deref(), Some("RUN\\(RET)"));
     }
 }

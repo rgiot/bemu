@@ -73,7 +73,9 @@ pub struct Client {
 impl Client {
     pub fn new() -> Arc<Self> {
         let agent = ureq::AgentBuilder::new()
-            .timeout(Duration::from_secs(30))
+            .timeout_connect(Duration::from_secs(15))
+            .timeout_read(Duration::from_secs(30))
+            .timeout_write(Duration::from_secs(30))
             .user_agent(concat!("bemu/", env!("CARGO_PKG_VERSION"), " (+https://github.com/rgiot/bemu)"))
             .redirects(0)
             .try_proxy_from_env(true)
@@ -86,13 +88,11 @@ impl Client {
         let wait = {
             let mut last = self.last.lock().unwrap_or_else(|e| e.into_inner());
             let now = Instant::now();
-            let wait = last
-                .get(host)
-                .map(|at| interval(host).saturating_sub(now.duration_since(*at)))
-                .unwrap_or_default();
-            // the next request counts from when this one will start
-            last.insert(host.to_owned(), now + wait);
-            wait
+            // when this request may start: an interval after the previous one's start (which may
+            // itself be in the future, if others are waiting)
+            let start = last.get(host).map_or(now, |at| (*at + interval(host)).max(now));
+            last.insert(host.to_owned(), start);
+            start.saturating_duration_since(now)
         };
         if !wait.is_zero() {
             std::thread::sleep(wait);
@@ -114,7 +114,7 @@ impl Client {
         secret: Option<&Secret>,
     ) -> Result<Response, String> {
         let first = url::Url::parse(url).map_err(|e| format!("{url}: {e}"))?;
-        let home = first.host_str().unwrap_or_default().to_owned();
+        let home = (first.scheme().to_owned(), first.host_str().unwrap_or_default().to_owned(), first.port_or_known_default());
         let mut current = first;
         for _ in 0..=MAX_REDIRECTIONS {
             if !matches!(current.scheme(), "http" | "https") {
@@ -123,7 +123,9 @@ impl Client {
             let host = current.host_str().unwrap_or_default().to_owned();
             self.throttle(&host);
             let mut request = self.agent.get(current.as_str());
-            if host == home {
+            // the headers and the key stay with the origin (scheme, host, port) they were given for
+            let origin = (current.scheme().to_owned(), host.clone(), current.port_or_known_default());
+            if origin == home {
                 for (name, value) in headers {
                     request = request.set(name, value);
                 }
@@ -136,7 +138,8 @@ impl Client {
                 Err(ureq::Error::Status(status, _)) => {
                     return Err(format!("{}: HTTP {status}", redacted(&current)))
                 }
-                Err(e) => return Err(format!("{}: {e}", redacted(&current))),
+                // the kind of the error, not its text (which holds the whole address)
+                Err(e) => return Err(format!("{}: {}", redacted(&current), e.kind())),
             };
             if (300..400).contains(&response.status()) {
                 let location = response
@@ -192,7 +195,7 @@ impl Client {
             Err(ureq::Error::Status(status, _)) => {
                 return Err(format!("{}: HTTP {status}", redacted(&target)))
             }
-            Err(e) => return Err(format!("{}: {e}", redacted(&target))),
+            Err(e) => return Err(format!("{}: {}", redacted(&target), e.kind())),
         };
         let status = response.status();
         if (300..400).contains(&status) {
@@ -202,7 +205,8 @@ impl Client {
             let next = target
                 .join(location)
                 .map_err(|e| format!("{}: bad redirection: {e}", redacted(&target)))?;
-            return self.get_with(next.as_str(), headers, None);
+            let same_host = next.host_str() == target.host_str();
+            return self.get_with(next.as_str(), if same_host { headers } else { &[] }, None);
         }
         let content_type = response
             .content_type()
@@ -268,7 +272,9 @@ pub fn percent_decode(text: &str) -> String {
     let mut i = 0;
     while i < bytes.len() {
         if bytes[i] == b'%' && i + 2 < bytes.len() {
-            let hex = std::str::from_utf8(&bytes[i + 1..i + 3]).ok();
+            let hex = std::str::from_utf8(&bytes[i + 1..i + 3])
+                .ok()
+                .filter(|hex| hex.bytes().all(|b| b.is_ascii_hexdigit()));
             if let Some(byte) = hex.and_then(|hex| u8::from_str_radix(hex, 16).ok()) {
                 out.push(byte);
                 i += 3;
