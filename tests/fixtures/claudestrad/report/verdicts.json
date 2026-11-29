@@ -9,7 +9,9 @@
   "PCSON": "Audio test: the screen only names the sound playing, which a photo cannot compare.",
   "CADRAGE": "Framing test. The photos of the GT65, CM14 and CTM 644 monitors crop the grid, so the framing cannot be compared by eye.",
   "HALTTEST": "Red and green rectangles share their left edge on the real machines (colour photos), as in bemu. Their absolute position depends on the monitor.",
-  "HSYNCPOS": "Monitor effect, not CRTC: the picture follows the HSYNC through the monitor model (tests/hsyncpos_probe.rs)."
+  "HSYNCPOS": "Monitor effect, not CRTC: the picture follows the HSYNC through the monitor model (tests/hsyncpos_probe.rs).",
+  "HALTTST2": "A video of the real machine (HALTTST2/crtc1_sans_m4_halttst2_video_1946.MOV, its bars in the PNG next to it) shows the bars stay put, so one frame stands for it.",
+  "VSINT": "The CRTC 2 photo is a video (frames in one picture) of the measure still running: the program prints its table at the end only."
  },
  "verdicts": {
   "AYLECT|crtc1": [
@@ -49,8 +51,8 @@
    "Re-checked on the colour photos: the red and green rectangles share their left edge (within 0.2 us), as in bemu. Their absolute position depends on the monitor (the GT65 shows them further left), so only the relative offset counts."
   ],
   "HALTTST2|crtc1": [
-   "unclear",
-   "The photo is strongly skewed. Both show five bars stepping right, but the real 4th bar moves back left and bemu's never does."
+   "ok",
+   "The five bars of the 7 frames of the real video (halttst2_video_1946) keep their places from frame to frame (colours change, positions within 0.3 us): left edges 0, -0.3, +0.5, +1.4, -0.6 us against bemu 0, 0, +1, +2, 0 (the camera bends the picture by up to 0.6 us). A still frame is enough; the earlier doubt about a bar moving back was the photo's skew."
   ],
   "HSYNCPOS|crtc1": [
    "ok",
@@ -253,7 +255,7 @@
   ],
   "VSINT|crtc2": [
    "unclear",
-   "The photo is a video: the title rolls, no table is read. bemu shows the title and no table either, steady; the roll is not reproduced."
+   "The real photo is a video of the measure still running: the title rolls and no table appears. In bemu the program on a CRTC 2 stops for good at the fourth setting (R2=50 R3=&8E: HALT at &867D, no interrupt comes), so no table either, with the title shifted but not rolling. The real program may stop there too; not verified."
   ],
   "HALTPOS|crtc0": [
    "ok",
