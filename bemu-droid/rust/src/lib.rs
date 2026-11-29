@@ -15,6 +15,8 @@ mod audio;
 #[cfg(target_os = "android")]
 mod gfx;
 #[cfg(target_os = "android")]
+mod hint;
+#[cfg(target_os = "android")]
 mod jni_api;
 #[cfg(target_os = "android")]
 mod runner;

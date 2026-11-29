@@ -106,6 +106,9 @@ struct Runner {
     next_frame: Instant,
     performance: Performance,
     last_frame_end: Option<Instant>,
+    /// The system told how long a frame takes, to get a fast core at a high clock.
+    #[cfg(target_os = "android")]
+    hint: Option<crate::hint::HintSession>,
 }
 
 impl Runner {
@@ -125,7 +128,11 @@ impl Runner {
             next_frame: Instant::now(),
             performance: Performance::default(),
             last_frame_end: None,
+            #[cfg(target_os = "android")]
+            hint: crate::hint::HintSession::new(FRAME),
         };
+        #[cfg(target_os = "android")]
+        log::info!("performance hint: {}", if runner.hint.is_some() { "on" } else { "unavailable" });
         runner.update_audio();
         runner
     }
@@ -295,6 +302,10 @@ impl Runner {
         // The CRT's capability, read from the flag set at attach time: not a lock on the GPU, which
         // the render thread may hold during its draw.
         let crt = !mode.is_raw() && self.input.crt.load(std::sync::atomic::Ordering::Relaxed);
+        #[cfg(target_os = "android")]
+        if let Some(hint) = &self.hint {
+            hint.report(start.elapsed());
+        }
         let changed = match self.governor.frame(start.elapsed(), crt) {
             Decision::Keep => false,
             Decision::DropCrt => {

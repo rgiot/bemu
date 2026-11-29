@@ -122,6 +122,13 @@ class MainActivity : ComponentActivity(), Controls {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        // a steady clock the phone can hold for a long session, rather than a peak that throttles
+        // (a phone without the mode ignores it)
+        try {
+            window.setSustainedPerformanceMode(true)
+        } catch (e: Exception) {
+            Log.w("bemu", "sustained performance mode: ${e.message}")
+        }
         fullScreen()
         settings = Settings.load(this)
         // the orientation, remembered: a locked screen otherwise resets it to portrait on the next
