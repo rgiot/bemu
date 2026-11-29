@@ -5,7 +5,7 @@
   "Borders come from a reading of each photo against bemu's text or picture (OCR of the camera photos fails on moire and glare), for the machine named in the photo. Photos taken with an M4 board are compared with bemu without one: the board's ROM answers the disc command, and its effect on the interrupt is not seen in the photos transcribed so far."
  ],
  "notes": {
-  "INKBORD": "Needs a CTM colour monitor emulation (the real border circuits); not comparable yet.",
+  "INKBORD": "Is the border delayed like the pixels of modes 0 and 1? A test of the Gate Array's pipeline, not of the monitor: compared on the edges of the paper between the bands of modes 2, 1, 0.",
   "PCSON": "Audio test: the screen only names the sound playing, which a photo cannot compare.",
   "CADRAGE": "Framing test. The photos of the GT65, CM14 and CTM 644 monitors crop the grid, so the framing cannot be compared by eye.",
   "HALTTEST": "Red and green rectangles share their left edge on the real machines (colour photos), as in bemu. Their absolute position depends on the monitor.",
@@ -63,8 +63,8 @@
    "Band shifts agree: 0, +0.5, +1.0 us in bemu against 0, +0.3, +0.75 us on the photo (camera tilt), repeated for the second series."
   ],
   "INKBORD|crtc1": [
-   "unclear",
-   "Needs a CTM monitor emulation: the real picture shows the colour monitor's own border circuits. Not comparable yet."
+   "ok",
+   "The border is the Gate Array's, the monitor only sees colours: both edges of the black paper are straight on the photos (a close-up of the left and of the right edge, CTM 644), as in bemu, where the edge moves by at most one tick (1/16 us) between the mode bands. What the photos add is the monitor's: a thin blue fringe on the right edge and an orange one on the left (the guns do not land together) and a pale diagonal band across the border (the camera against the 50 Hz scan). The photos resolve about a quarter of a microsecond, so a one-tick delay of the border against the paper is not settled by them."
   ],
   "INKMODE|crtc1": [
    "ok",
@@ -304,6 +304,14 @@
   "HALTTEST|crtc1": [
    "none",
    "The photo is of a CPC+ and the case has no CPC+ picture from CLAUDESTRAD, so bemu was not run on a Plus: the bars share their left edge on the photo, as on bemu CRTC 1."
+  ],
+  "INKBORD|crtc0": [
+   "ok",
+   "The border is the Gate Array's, the monitor only sees colours: both edges of the black paper are straight on the photos (a close-up of the left and of the right edge, CTM 644), as in bemu, where the edge moves by at most one tick (1/16 us) between the mode bands. What the photos add is the monitor's: a thin blue fringe on the right edge and an orange one on the left (the guns do not land together) and a pale diagonal band across the border (the camera against the 50 Hz scan). The photos resolve about a quarter of a microsecond, so a one-tick delay of the border against the paper is not settled by them."
+  ],
+  "INKBORD|crtc2": [
+   "ok",
+   "The border is the Gate Array's, the monitor only sees colours: both edges of the black paper are straight on the photos (a close-up of the left and of the right edge, CTM 644), as in bemu, where the edge moves by at most one tick (1/16 us) between the mode bands. What the photos add is the monitor's: a thin blue fringe on the right edge and an orange one on the left (the guns do not land together) and a pale diagonal band across the border (the camera against the 50 Hz scan). The photos resolve about a quarter of a microsecond, so a one-tick delay of the border against the paper is not settled by them."
   ]
  },
  "skip": [
