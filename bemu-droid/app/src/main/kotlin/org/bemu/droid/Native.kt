@@ -70,12 +70,44 @@ object Native {
     /** A periodically updated graphics and timing snapshot. */
     external fun diagnostics(handle: Long): String
 
-    /** Demozoo: the CPC / Amstrad Plus productions (JSON). */
-    external fun demozooCatalog(): String
-    /** Demozoo: productions whose name contains [q] (substring, case-insensitive), and/or of [kind] (empty: all), as JSON. */
-    external fun demozooSearch(q: String, kind: String): String
-    /** Demozoo: a production's details (screenshot, downloads), as JSON. */
-    external fun demozooDetails(id: Long): String
-    /** Demozoo: the bytes of a URL (a screenshot or a downloadable file). */
-    external fun demozooFetchBytes(url: String): ByteArray
+    // The online catalogues: "demozoo", "pouet", "power" (CPC Power), "rulez" (CPCRulez). Every call
+    // below blocks (the network): call them off the main thread. Results are JSON, or
+    // {"error": "..."} (an error starting with "needs-key:" asks for the Demozoo API key).
+
+    /**
+     * The search form of a catalogue: {"name", "fields": [{"key", "label", "kind": "text"|"choice",
+     * "choices": [{"value", "label"}]}], "secret": null | {"name", "what", "help_url", "set"}}.
+     */
+    external fun catalogueFields(catalogue: String): String
+
+    /**
+     * Page [page] (from 0) of what [query] ({"text": "...", "fields": {"key": "value"}}) finds:
+     * {"entries": [{"id", "title", "authors", "kind", "date"}], "number", "more", "total"}.
+     */
+    external fun catalogueSearch(catalogue: String, query: String, page: Int): String
+
+    /**
+     * The sheet of the production [id]: {"title", "authors": [], "date", "kind", "platforms": [],
+     * "description", "screenshot": null | url, "links": [{"label", "url"}]}.
+     */
+    external fun catalogueSheet(catalogue: String, id: String): String
+
+    /**
+     * What a link gives: {"type": "file", "name", "token"}, {"type": "captcha", "state", "token"}
+     * (the token is the captcha's image) or {"type": "page", "url"}. The bytes of a token are
+     * fetched once with [catalogueTake].
+     */
+    external fun catalogueResolve(catalogue: String, label: String, url: String): String
+
+    /** The user's answer to a captcha ([state] from [catalogueResolve]); the same result (maybe another captcha). */
+    external fun catalogueAnswer(catalogue: String, state: String, answer: String): String
+
+    /** The file or the captcha image kept under [token] (once); null when it is gone. */
+    external fun catalogueTake(token: Long): ByteArray?
+
+    /** A picture (a screenshot); null when it cannot be fetched. */
+    external fun catalogueImage(catalogue: String, url: String): ByteArray?
+
+    /** Keeps a secret (the Demozoo API key is "demozoo"): null, or why it could not. */
+    external fun catalogueSetSecret(name: String, value: String): String?
 }
