@@ -96,7 +96,7 @@ def collect():
     cases = sorted(names - set(JS.get('skip', [])))
     out = []
     for c in cases:
-        files = [f for f in sorted(os.listdir(PH + '/' + c)) if f.endswith('.avif')] if os.path.isdir(PH + '/' + c) else []
+        files = [f for f in sorted(os.listdir(PH + '/' + c)) if f.lower().endswith(('.avif', '.png'))] if os.path.isdir(PH + '/' + c) else []
         pick, seen = [], set()
         for f in files:  # one photo per machine first, then up to three
             k = machine_of(f)
@@ -106,10 +106,11 @@ def collect():
         pick += [f for f in files if f not in pick][:max(0, 3 - len(pick))]
         photos = []
         for f in pick[:3]:
-            dst = f'{OUT}/img/{c}_{f[:-5]}.jpg'
+            stem = os.path.splitext(f)[0]
+            dst = f'{OUT}/img/{c}_{stem}.jpg'
             if not os.path.exists(dst):
                 subprocess.run(['ffmpeg', '-loglevel', 'error', '-y', '-i', f'{PH}/{c}/{f}', '-vf', 'scale=900:-1', '-q:v', '4', dst], check=True)
-            photos.append((machine_of(f), f'img/{os.path.basename(dst)}', f[:-5]))
+            photos.append((machine_of(f), f'img/{os.path.basename(dst)}', stem))
 
         def strip(dirp, tag, bordered):
             tiles = [(m, f'{dirp}/{c}_{m}.png') for m in MACHINES if os.path.exists(f'{dirp}/{c}_{m}.png')]
