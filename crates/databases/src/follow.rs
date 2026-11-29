@@ -154,6 +154,58 @@ pub fn delayed_redirect(html: &str, base: &url::Url) -> Option<(std::time::Durat
     None
 }
 
+/// A last resort for a page that waits and then starts the download in a way `delayed_redirect`
+/// does not read: any address quoted (or in an attribute) in the page whose path ends with a file
+/// extension, or that speaks of a download (`download`, `telecharg`, `dl`), the wait being the
+/// page's `setTimeout` (else 5 s, the usual one). The address of the page itself, an image, a
+/// style or a script is not one.
+pub fn loose_target(html: &str, base: &url::Url) -> Option<(std::time::Duration, url::Url)> {
+    use std::time::Duration;
+    let delay = html
+        .find("setTimeout")
+        .and_then(|from| {
+            let text = &html[from..];
+            // `, 5000)` closes the call
+            text.match_indices(',').find_map(|(i, _)| {
+                let rest = text[i + 1..].trim_start();
+                let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
+                (!digits.is_empty() && rest[digits.len()..].trim_start().starts_with(')'))
+                    .then(|| digits.parse::<f64>().ok())
+                    .flatten()
+            })
+        })
+        .map(|ms| Duration::from_secs_f64((ms / 1000.0).clamp(0.0, 15.0)))
+        .unwrap_or(Duration::from_secs(5));
+    let candidates = html.split(['\'', '"', '<', '>', ' ', '(', ')', '\n', '\t']).map(|t| t.trim().trim_end_matches(';')).filter(|t| !t.is_empty());
+    for text in candidates {
+        // an address, not a word (a function's name)
+        if !text.contains(['/', '.', '?']) {
+            continue;
+        }
+        let Ok(url) = base.join(&text.replace("&amp;", "&")) else { continue };
+        if !matches!(url.scheme(), "http" | "https") || url == *base {
+            continue;
+        }
+        let path = url.path().to_ascii_lowercase();
+        let page_asset = ["css", "js", "png", "jpg", "jpeg", "gif", "ico", "svg", "woff", "woff2"];
+        if page_asset.iter().any(|ext| path.ends_with(&format!(".{ext}"))) {
+            continue;
+        }
+        let whole = url.as_str().to_ascii_lowercase();
+        // the extension in the path, or ending a value of the query (`?file=game.dsk`)
+        let file = FILE_EXTENSIONS.iter().any(|ext| {
+            let dotted = format!(".{ext}");
+            path.ends_with(&dotted)
+                || url.query_pairs().any(|(_, value)| value.to_ascii_lowercase().ends_with(&dotted))
+        });
+        let talks = ["download", "telecharg", "/dl", "dl.php", "dl="].iter().any(|word| whole.contains(word));
+        if file || talks {
+            return Some((delay, url));
+        }
+    }
+    None
+}
+
 /// The address a script sends the page to, and after how many milliseconds (a `setTimeout`'s).
 fn script_redirect(code: &str) -> Option<(f64, String)> {
     const SETTERS: [&str; 7] = [
@@ -245,6 +297,17 @@ mod tests {
         );
         assert_eq!(file_link(&response).as_deref(), Some("https://example.org/prods/1/dl/game.ZIP?x=1"));
         assert_eq!(file_link(&page("https://e.org/", "<a href=/a>a</a>")), None);
+    }
+
+    #[test]
+    fn a_page_that_starts_the_download_in_its_own_way_is_found() {
+        let base = url::Url::parse("https://www.example.org/dir/wait.php").unwrap();
+        let html = r#"<html><link href="s.css"><body>Wait <script>
+            setTimeout(function(){ startDownload('/files/get.php?id=7&file=game.dsk'); }, 4000);
+            </script><img src="logo.png"></body></html>"#;
+        let (delay, target) = loose_target(html, &base).unwrap();
+        assert_eq!((delay.as_secs(), target.as_str()), (4, "https://www.example.org/files/get.php?id=7&file=game.dsk"));
+        assert!(loose_target("<p>nothing <a href='/index.php'>home</a></p>", &base).is_none());
     }
 
     #[test]

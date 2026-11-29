@@ -513,11 +513,20 @@ fun CatalogueScreen(autorun: Boolean, onFile: (String, ByteArray) -> String, onC
     captcha?.let { pending ->
         AlertDialog(
             onDismissRequest = { captcha = null },
+            // the whole width of the screen: the default dialog is too narrow to read the picture
+            properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false),
+            modifier = Modifier.fillMaxWidth(0.96f),
             title = { Text("Type what the picture says") },
             text = {
                 Column {
                     captchaImage?.let {
-                        Image(bitmap = it.asImageBitmap(), contentDescription = "Captcha", modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp))
+                        Image(
+                            bitmap = it.asImageBitmap(),
+                            contentDescription = "Captcha",
+                            contentScale = androidx.compose.ui.layout.ContentScale.FillWidth,
+                            filterQuality = androidx.compose.ui.graphics.FilterQuality.High,
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                        )
                     }
                     TextField(value = captchaAnswer, onValueChange = { captchaAnswer = it }, singleLine = true)
                 }

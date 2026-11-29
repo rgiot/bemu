@@ -214,17 +214,30 @@ fn handle(client: &Client, response: &Response, link: &str, depth: u8) -> Result
             return handle(client, &next, link, depth + 1);
         }
     }
+    // the page waits and starts the download in a way not read above: the first address in it that
+    // looks like the file
+    if depth < 3 {
+        if let Some((delay, target)) = crate::follow::loose_target(&html, &base) {
+            std::thread::sleep(delay);
+            let next = client.get_with(target.as_str(), &[("Referer", response.url.as_str())], None)?;
+            if next.url != response.url {
+                return handle(client, &next, link, depth + 1);
+            }
+        }
+    }
     if html.trim().is_empty() {
         return Err("CPC Power: the site answered nothing (a download needs the page of the production first)".into());
     }
     // what nothing here could read is kept to be looked at
     let note = crate::cache::save_note("last-power-answer.html", &response.body);
+    // a phone cannot show the file: the start of what the page says goes in the message
+    let excerpt: String = html.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(600).collect();
     Err(match note {
         Some(path) => format!(
-            "CPC Power: the site answered a page that is neither a file nor a captcha; it is saved in {} (please send it)",
+            "CPC Power: the site answered a page that is neither a file nor a captcha; it is saved in {} (please send it). It starts with: {excerpt}",
             path.display()
         ),
-        None => "CPC Power: the site answered a page that is neither a file nor a captcha".into(),
+        None => format!("CPC Power: the site answered a page that is neither a file nor a captcha. It starts with: {excerpt}"),
     })
 }
 
