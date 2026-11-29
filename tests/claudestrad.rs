@@ -14,8 +14,12 @@
 //!   framing and zoom of each emulator's picture do not matter), and must be identical;
 //! * any other screen is compared as pixels, over the best of a few small shifts. A match below
 //!   [`MIN_MATCH`] fails;
-//! * [`KNOWN_DIFFERENCES`] lists what bemu is known to draw otherwise (with the share of pixels
-//!   it reaches, for a pixel comparison): those are reported, not failed;
+//! * [`KNOWN_DIFFERENCES`] lists what bemu is known to draw otherwise, with the share of pixels it
+//!   reaches (a floor under which the case fails): a difference in the text or the colours is then
+//!   reported, not failed;
+//! * a machine with a truth file (`truth/<case>_<machine>.txt`, what the photos of the real machine
+//!   show, see `check_truth`) is held to it instead: its lines must be on bemu's screen, and the
+//!   difference with CLAUDESTRAD's own emulation is only reported;
 //! * bemu's picture is written to `target/claudestrad/<case>_<machine>.png`, to put next to the
 //!   reference and the photos.
 //!
@@ -196,9 +200,9 @@ const CASES: &[Case] = &[
 ];
 
 /// Cases (and machines) where bemu is known to differ from CLAUDESTRAD, with the share of agreeing
-/// pixels it reaches today (ignored for a screen of text, which is then only reported). Keep it
-/// honest: a missing entry means "identical text, or at least [`MIN_MATCH`] of the pixels".
-/// (Filled in from a first run, see the commit that added this file.)
+/// pixels it reaches today, which is the floor of the case (a difference in the text or the colours
+/// is only reported). Keep it honest: a missing entry (and no truth file) means "identical text, same
+/// colours, and at least [`MIN_MATCH`] of the pixels".
 const KNOWN_DIFFERENCES: &[(&str, &str, f64)] = &[
     // the real 6128+ runs the DMA 3 us later than CLAUDESTRAD's emulation (the green rectangle is
     // 3 us to the right, the yellow one off the screen): bemu follows the photo
@@ -494,7 +498,10 @@ fn check(case: &Case, which: Machine, failures: &mut Vec<String>) {
     }
     // a machine the real photos were transcribed for (`truth/`, checked by `check_truth`, which
     // fails when bemu differs from them) is not held to CLAUDESTRAD's own emulation
-    let backed = std::path::Path::new(&format!("{FIXTURES}/truth/{}_{label}.txt", case.name)).exists();
+    let truth_file = |suffix: &str| {
+        std::path::Path::new(&format!("{FIXTURES}/truth/{}_{label}{suffix}.txt", case.name)).exists()
+    };
+    let backed = truth_file("") || truth_file("_m4");
     let listed = backed
         || KNOWN_DIFFERENCES
             .iter()
@@ -626,40 +633,36 @@ fn check_truth(case: &Case, failures: &mut Vec<String>) {
         let squash = |t: &str| t.split_whitespace().collect::<Vec<_>>().join(" ");
         let got: Vec<String> = read_text(&ours).text().lines().map(squash).collect();
         let truth = std::fs::read_to_string(format!("{dir}/{file}")).unwrap();
-        // a line that starts with `~` is a measurement that varies a little on a real machine (a
+        // A line that starts with `~` is a measurement that varies a little on a real machine (a
         // count of loops, a number of frames): its numbers (decimal, or hex after `&`) may differ by
-        // 1.5% and 1 count, the rest must be identical
+        // 1.5% and 1 count, the rest must be identical. A line that ends with `...` is a prefix: what
+        // follows on the screen (CLAUDESTRAD's own columns beside the measure, say) is not the real
+        // machine's. The two go together.
         let number = |t: &str| -> Option<f64> {
             match t.strip_prefix('&') {
                 Some(hex) => i64::from_str_radix(hex, 16).ok().map(|v| v as f64),
                 None => t.trim_end_matches(',').parse::<f64>().ok(),
             }
         };
-        // a line that ends with `...` is a prefix: what follows on the screen (CLAUDESTRAD's own columns
-        // beside the measure, say) is not the real machine's
-        let close = |want: &str, line: &str| -> bool {
-            let (mut a, mut b): (Vec<&str>, Vec<&str>) =
-                (want.split(' ').collect(), line.split(' ').collect());
+        let matches = |truth_line: &str, screen_line: &str| -> bool {
+            let tolerant = truth_line.starts_with('~');
+            let want = squash(truth_line.trim_start_matches('~'));
+            let mut a: Vec<&str> = want.split(' ').collect();
+            let mut b: Vec<&str> = screen_line.split(' ').collect();
             if a.last() == Some(&"...") {
                 a.pop();
                 b.truncate(a.len());
             }
             a.len() == b.len()
-                && a.iter().zip(&b).all(|(x, y)| match (number(x), number(y)) {
-                    (Some(x), Some(y)) => (x - y).abs() <= (x.abs() * 0.015).max(1.0),
+                && a.iter().zip(&b).all(|(x, y)| match (tolerant, number(x), number(y)) {
+                    (true, Some(x), Some(y)) => (x - y).abs() <= (x.abs() * 0.015).max(1.0),
                     _ => x == y,
                 })
         };
         let missing: Vec<String> = truth
             .lines()
             .filter(|l| !l.trim().is_empty())
-            .filter(|l| match l.strip_prefix('~') {
-                Some(approx) => {
-                    let want = squash(approx);
-                    !got.iter().any(|g| close(&want, g))
-                }
-                None => !got.contains(&squash(l)),
-            })
+            .filter(|l| !got.iter().any(|g| matches(l, g)))
             .map(|l| squash(l.trim_start_matches('~')))
             .collect();
         println!(
@@ -731,6 +734,27 @@ fn fixtures_are_all_wired() {
         }
     }
     assert!(orphans.is_empty(), "references without a case: {orphans:?}");
+    // every truth file is for a case and a machine, or `check_truth` would never read it
+    let mut stray = Vec::new();
+    for entry in std::fs::read_dir(format!("{FIXTURES}/truth")).unwrap() {
+        let file = entry.unwrap().file_name().into_string().unwrap();
+        let Some(stem) = file.strip_suffix(".txt") else {
+            continue;
+        };
+        let known = CASES.iter().any(|c| {
+            stem.strip_prefix(c.name)
+                .and_then(|rest| rest.strip_prefix('_'))
+                .is_some_and(|label| {
+                    ["crtc0", "crtc1", "crtc2", "6128plus"]
+                        .iter()
+                        .any(|machine| label == *machine || label.starts_with(&format!("{machine}_")))
+                })
+        });
+        if !known {
+            stray.push(file);
+        }
+    }
+    assert!(stray.is_empty(), "truth files without a case and a machine: {stray:?}");
     // the script of every case is valid CSL
     for case in CASES {
         cpclib_csl::parse_csl_with_rich_errors(&script(case), None)
