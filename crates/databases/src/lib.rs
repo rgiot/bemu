@@ -6,6 +6,14 @@
 //! demand and cached too, so a running session almost never talks to the server.
 
 pub mod cache;
+pub mod catalogue;
+pub mod demozoo_api;
+pub mod follow;
+pub mod net;
+pub mod pouet_api;
+pub mod power;
+pub mod rulez;
+pub mod secrets;
 pub mod cpc_power;
 pub mod cpc_rulez;
 pub mod fetch;

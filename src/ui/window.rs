@@ -149,14 +149,14 @@ pub fn new_window(view: View, copy: u8) -> Box<dyn ViewWindow> {
         View::Breakpoints => Box::<views::Breakpoints>::default(),
         View::Joystick => Box::<views::Joystick>::default(),
         View::Keyboard => Box::<views::Keyboard>::default(),
-        #[cfg(all(feature = "databases", feature = "gui"))]
-        View::Demozoo => Box::<crate::demozoo_view::DemozooView>::default(),
-        #[cfg(all(feature = "databases", feature = "gui"))]
-        View::Pouet => Box::<crate::pouet_view::PouetView>::default(),
-        #[cfg(all(feature = "databases", feature = "gui"))]
-        View::CpcPower => Box::<crate::cpc_power_view::CpcPowerView>::default(),
-        #[cfg(all(feature = "databases", feature = "gui"))]
-        View::CpcRulez => Box::<crate::cpc_rulez_view::CpcRulezView>::default(),
+        #[cfg(all(feature = "databases", feature = "gui", not(target_arch = "wasm32")))]
+        View::Demozoo => crate::catalogue_view::demozoo(),
+        #[cfg(all(feature = "databases", feature = "gui", not(target_arch = "wasm32")))]
+        View::Pouet => crate::catalogue_view::pouet(),
+        #[cfg(all(feature = "databases", feature = "gui", not(target_arch = "wasm32")))]
+        View::CpcPower => crate::catalogue_view::cpc_power(),
+        #[cfg(all(feature = "databases", feature = "gui", not(target_arch = "wasm32")))]
+        View::CpcRulez => crate::catalogue_view::cpc_rulez(),
         View::Memory => Box::new(Memory {
             id: format!("memory-{copy}"),
             window: MemoryWindow::default(),
