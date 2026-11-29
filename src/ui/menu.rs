@@ -198,11 +198,17 @@ fn item(
         let response = ui.add_enabled_ui(state.enabled, |ui| {
             ui.menu_button((indent(ui), label), |ui| {
                 for (shown, arg, current) in entries {
-                    let clicked = if of_archive {
-                        ui.radio(current, shown).clicked()
+                    // a long path scrolls under the pointer instead of widening the menu
+                    let shown = if of_archive {
+                        format!("{} {shown}", if current { "●" } else { "○" })
                     } else {
-                        ui.button(shown).clicked()
+                        shown
                     };
+                    let clicked = crate::ui::marquee::Marquee::new(shown)
+                        .button()
+                        .max_width(380.0)
+                        .show(ui)
+                        .clicked();
                     if clicked {
                         if let Ok(command) = Command::with_arg(spec.id, Arg::Text(arg)) {
                             bus.push(command);

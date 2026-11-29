@@ -14,6 +14,7 @@ use databases::catalogue::{
 use databases::net::Client;
 
 use crate::commands::{Arg, Command};
+use crate::ui::marquee;
 use crate::ui::window::{Cx, ViewWindow};
 
 /// The HTTP client of every window (its pauses between requests are shared).
@@ -575,30 +576,6 @@ impl CatalogueView {
     }
 }
 
-/// How far a text that overflows its row by `overflow` points is pushed left at `time` seconds:
-/// it waits at the start, scrolls to its end, waits, and comes back.
-fn marquee_offset(time: f64, overflow: f32) -> f32 {
-    const SPEED: f64 = 45.0; // points per second
-    const PAUSE: f64 = 1.0;
-    let overflow = f64::from(overflow.max(0.0));
-    if overflow == 0.0 {
-        return 0.0;
-    }
-    let travel = overflow / SPEED;
-    let cycle = 2.0 * (travel + PAUSE);
-    let phase = time.rem_euclid(cycle);
-    let offset = if phase < PAUSE {
-        0.0
-    } else if phase < PAUSE + travel {
-        (phase - PAUSE) / travel * overflow
-    } else if phase < 2.0 * PAUSE + travel {
-        overflow
-    } else {
-        (1.0 - (phase - 2.0 * PAUSE - travel) / travel) * overflow
-    };
-    offset as f32
-}
-
 /// One line of the list: the title and under it the authors, the kind and the date, on a fixed
 /// height.
 fn list_row(ui: &mut egui::Ui, height: f32, selected: bool, entry: &Entry) -> egui::Response {
@@ -620,41 +597,17 @@ fn list_row(ui: &mut egui::Ui, height: f32, selected: bool, entry: &Entry) -> eg
         .collect::<Vec<_>>()
         .join(" · ");
     let area = rect.shrink2(egui::vec2(4.0, 3.0));
-    let painter = ui.painter().with_clip_rect(area);
+    let painter = ui.painter().clone();
     let moving = selected || response.hovered();
     let time = ui.input(|i| i.time);
-    let lines = [
-        (&entry.title, egui::TextStyle::Body, visuals.strong_text_color()),
-        (&detail, egui::TextStyle::Small, visuals.weak_text_color()),
-    ];
-    let mut top = area.top();
-    let mut animating = false;
-    for (text, style, color) in lines {
-        let font = style.resolve(ui.style());
-        let galley = if moving {
-            // the whole text, pushed left while it scrolls
-            painter.layout_no_wrap(text.clone(), font, color)
-        } else {
-            // cut at the end of the row with an ellipsis
-            let mut job = egui::text::LayoutJob::simple_singleline(text.clone(), font, color);
-            job.wrap.max_width = area.width();
-            job.wrap.max_rows = 1;
-            job.wrap.break_anywhere = true;
-            job.wrap.overflow_character = Some('…');
-            painter.layout_job(job)
-        };
-        let overflow = galley.size().x - area.width();
-        let offset = if moving && overflow > 0.0 {
-            animating = true;
-            marquee_offset(time, overflow)
-        } else {
-            0.0
-        };
-        let height = galley.size().y;
-        painter.galley(egui::pos2(area.left() - offset, top), galley, color);
-        top += height;
-    }
-    if animating {
+    let body = egui::TextStyle::Body.resolve(ui.style());
+    let small = egui::TextStyle::Small.resolve(ui.style());
+    let (strong, weak) = (ui.visuals().strong_text_color(), ui.visuals().weak_text_color());
+    // each line scrolls (or ends with an ellipsis) in the width of the row
+    let (height, first) = marquee::paint_line(&painter, area, &entry.title, body, strong, moving, time);
+    let below = egui::Rect::from_min_max(egui::pos2(area.left(), area.top() + height), area.max);
+    let (_, second) = marquee::paint_line(&painter, below, &detail, small, weak, moving, time);
+    if first || second {
         ui.ctx().request_repaint();
     }
     response
@@ -809,24 +762,6 @@ mod tests {
             .clear();
         }
         assert!(heights.iter().all(|h| *h == 36.0), "{heights:?}");
-    }
-
-    #[test]
-    fn a_long_text_scrolls_to_its_end_and_back() {
-        // short enough: still
-        assert_eq!(marquee_offset(5.0, 0.0), 0.0);
-        let overflow = 90.0; // 2 s of travel at 45 points a second
-        assert_eq!(marquee_offset(0.0, overflow), 0.0, "waits at the start");
-        assert_eq!(marquee_offset(0.99, overflow), 0.0);
-        assert!((marquee_offset(2.0, overflow) - 45.0).abs() < 0.01, "half way");
-        assert_eq!(marquee_offset(3.5, overflow), overflow, "waits at the end");
-        assert!((marquee_offset(5.0, overflow) - 45.0).abs() < 0.01, "and comes back");
-        // the same each cycle (6 s)
-        assert_eq!(marquee_offset(6.0, overflow), marquee_offset(0.0, overflow));
-        for t in 0..60 {
-            let offset = marquee_offset(f64::from(t) * 0.37, overflow);
-            assert!((0.0..=overflow).contains(&offset));
-        }
     }
 
     #[test]
