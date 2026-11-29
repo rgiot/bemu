@@ -539,6 +539,10 @@ fn check_truth(case: &Case, failures: &mut Vec<String>) {
             .trim_start_matches(&format!("{}_", case.name))
             .trim_end_matches(".txt")
             .to_owned();
+        // (a `_profile` file is read by tests/hsyncpos_probe.rs, not a screen of text)
+        if label.contains("profile") {
+            continue;
+        }
         let m4 = label.ends_with("_m4");
         let plus = label == "6128plus";
         // The M4's ROM answers `RUN"` from its SD card, so the disc in drive A is never read
@@ -675,7 +679,7 @@ fn fixtures_are_all_wired() {
     // the script of every case is valid CSL
     for case in CASES {
         cpclib_csl::parse_csl_with_rich_errors(&script(case), None)
-            .unwrap_or_else(|_| panic!("{}: invalid CSL", case.name));
+            .unwrap_or_else(|e| panic!("{}: invalid CSL: {e:?}", case.name));
     }
 }
 
