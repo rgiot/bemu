@@ -20,6 +20,9 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Arrangement
@@ -109,10 +112,7 @@ class MainActivity : ComponentActivity(), Controls {
     private var orientation = "landscape"
 
     private val picker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        uri?.let { fileUri ->
-            addRecentFile(fileUri)
-            load(fileUri)
-        }
+        uri?.let(::load)
     }
 
     /** The M4's SD card: a folder of the app's on the shared storage, what RulezCharge downloads. */
@@ -143,6 +143,7 @@ class MainActivity : ComponentActivity(), Controls {
             MaterialTheme(colorScheme = darkColorScheme()) {
                 CompositionLocalProvider(LocalVibrate provides settings.vibrate, LocalKeyLegends provides legends) {
                     BemuScreen(this)
+                    SpeedOverlay(handle)
                 }
                 if (showOpenDialog) {
                     OpenDialog()
@@ -276,14 +277,18 @@ class MainActivity : ComponentActivity(), Controls {
 
     /** The file at [uri] read and given to the emulator, off the UI thread. */
     private fun load(uri: Uri) {
-        val isCartridge = uri.lastPathSegment?.lowercase()?.endsWith(".cpr") == true
-        if (isCartridge) cartridgeLoaded = true
-        runOnUiThread { addRecentFile(uri) }
         thread(name = "bemu-load") {
             val name = displayName(uri)
+            // (a content URI's last segment is an opaque "msf:1234", not the name)
+            if (name.lowercase().endsWith(".cpr")) runOnUiThread { cartridgeLoaded = true }
             val answer = try {
                 val bytes = contentResolver.openInputStream(uri)?.use(::readAtMost)
-                if (bytes == null) "error:$name: unreadable or too big" else Native.load(handle, name, bytes)
+                if (bytes == null) {
+                    "error:$name: unreadable or too big"
+                } else {
+                    rememberRecent(name, bytes)
+                    Native.load(handle, name, bytes)
+                }
             } catch (e: Exception) {
                 "error:$name: ${e.message}"
             }
@@ -330,28 +335,33 @@ class MainActivity : ComponentActivity(), Controls {
             l.endsWith(".cdt") || l.endsWith(".tzx") || l.endsWith(".hfe")
     }
 
-    /** The last files the user opened, most recent first, from the preferences. */
-    private fun loadRecentFiles(): List<Uri> {
-        val json = getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE).getString(RECENT_KEY, null) ?: return emptyList()
-        return try {
-            val arr = org.json.JSONArray(json)
-            (0 until arr.length()).mapNotNull { i -> arr.optString(i, null)?.let { Uri.parse(it) } }
-        } catch (e: Exception) {
-            emptyList()
-        }
-    }
+    /**
+     * The folder of the recent files: a copy of each file opened. A document picked, or shared by
+     * another app, is a URI that Android lets the app read for a while only (and whose name is an
+     * opaque "msf:1234"): the copy is what can be loaded again.
+     */
+    private val recentFolder: File
+        get() = File(filesDir, "recent").apply { mkdirs() }
 
-    /** Remembers [uri] as recently opened (most recent first, capped). */
-    private fun addRecentFile(uri: Uri) {
-        val existing = loadRecentFiles().filter { it != uri }
-        val updated = (listOf(uri) + existing).take(MAX_RECENT)
+    /** The last files the user opened (copies), most recent first. */
+    private fun loadRecentFiles(): List<File> =
+        recentFolder.listFiles()?.filter { it.isFile }?.sortedByDescending { it.lastModified() }?.take(MAX_RECENT)
+            ?: emptyList()
+
+    /** Keeps a copy of [bytes] as the file [name] most recently opened; the oldest copies go. */
+    private fun rememberRecent(name: String, bytes: ByteArray) {
         try {
-            val arr = org.json.JSONArray()
-            updated.forEach { arr.put(it.toString()) }
-            getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE).edit()
-                .putString(RECENT_KEY, arr.toString())
-                .apply()
-        } catch (e: Exception) {}
+            // a name from another app: never a path
+            val safe = name.substringAfterLast('/').substringAfterLast('\\').ifBlank { "file" }
+            val copy = File(recentFolder, safe)
+            if (!copy.isFile || copy.length() != bytes.size.toLong() || !copy.readBytes().contentEquals(bytes)) {
+                copy.writeBytes(bytes)
+            }
+            copy.setLastModified(System.currentTimeMillis())
+            recentFolder.listFiles()?.sortedByDescending { it.lastModified() }?.drop(MAX_RECENT)?.forEach { it.delete() }
+        } catch (e: Exception) {
+            Log.w("bemu", "recent file not kept: ${e.message}")
+        }
     }
 
     /** The answer to the slow phone's notice: the raw picture saved in the settings, or the CTM kept. */
@@ -385,8 +395,7 @@ class MainActivity : ComponentActivity(), Controls {
     /** Shows the Open dialog: recent files first, then a browser for compatible files. */
     @Composable
     private fun OpenDialog() {
-        val recentFiles by remember { mutableStateOf(loadRecentFiles()) }
-        val recent = recentFiles.take(MAX_RECENT)
+        val recent = remember { loadRecentFiles() }
         AlertDialog(
             onDismissRequest = { showOpenDialog = false },
             title = { Text("Open") },
@@ -396,11 +405,10 @@ class MainActivity : ComponentActivity(), Controls {
                     if (recent.isNotEmpty()) {
                         Text("Recent", fontSize = 14.sp, modifier = Modifier.padding(top = 4.dp, bottom = 4.dp))
                         FlowRow {
-                            recent.forEach { uri ->
-                                val name = uri.lastPathSegment ?: uri.toString()
-                                ToolButton2(name) {
+                            recent.forEach { file ->
+                                ToolButton2(file.name) {
                                     showOpenDialog = false
-                                    load(uri)
+                                    load(Uri.fromFile(file))
                                 }
                             }
                         }
@@ -550,5 +558,28 @@ class MainActivity : ComponentActivity(), Controls {
             }
             put(KeyEvent.KEYCODE_NUMPAD_DOT, 7)
         }
+    }
+}
+
+/** A small live reading of the emulation speed (frames/s, % of a real CPC, ms of CPU per frame). */
+@Composable
+fun SpeedOverlay(handle: Long) {
+    var text by remember { mutableStateOf("") }
+    LaunchedEffect(handle) {
+        while (true) {
+            val lines = Native.diagnostics(handle).lines()
+            val speed = lines.firstOrNull { it.startsWith("Emulation:") }?.removePrefix("Emulation: ")
+            val cpu = lines.firstOrNull { it.startsWith("CPU emulation:") }?.removePrefix("CPU emulation: ")
+            text = if (speed == null) "" else "$speed\n$cpu"
+            delay(1000)
+        }
+    }
+    if (text.isNotEmpty()) {
+        Text(
+            text,
+            color = Color.Yellow,
+            fontSize = 10.sp,
+            modifier = Modifier.windowInsetsPadding(WindowInsets.statusBars).background(Color(0x88000000)).padding(2.dp),
+        )
     }
 }

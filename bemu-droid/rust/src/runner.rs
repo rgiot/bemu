@@ -49,6 +49,7 @@ pub fn spawn(config: Config, sd: PathBuf, state: PathBuf, input: Arc<Input>) -> 
         // the FDC and cubecl like a big stack
         .stack_size(16 << 20)
         .spawn(move || {
+            raise_priority();
             // the machine as the app left it, if Android ended the app meanwhile
             let restored = Machine::restore(config.clone(), sd.clone(), &state);
             if restored.is_some() {
@@ -67,6 +68,22 @@ pub fn spawn(config: Config, sd: PathBuf, state: PathBuf, input: Arc<Input>) -> 
         .map_err(|e| e.to_string())?;
     outcome.recv().map_err(|e| e.to_string())??;
     Ok(sender)
+}
+
+/// The emulation must run in real time: ask the scheduler for the priority of a game thread
+/// (best effort; refused, the thread keeps the default).
+fn raise_priority() {
+    #[cfg(target_os = "android")]
+    // SAFETY: setpriority on the calling thread (tid 0), no memory involved
+    unsafe {
+        for nice in [-19, -16, -10, -8] {
+            if libc::setpriority(libc::PRIO_PROCESS, 0, nice) == 0 {
+                log::info!("emulation thread priority: nice {nice}");
+                return;
+            }
+        }
+        log::info!("emulation thread priority: unchanged");
+    }
 }
 
 struct Runner {
@@ -253,11 +270,10 @@ impl Runner {
     /// One frame run, drawn, its sound queued; then the wait the sound (or the clock) asks.
     fn frame(&mut self) {
         let start = Instant::now();
-        // with the CRT (or any filtered display) on, draw one frame in two so the GPU headroom
-        // keeps the emulation and the sound at full speed; a phone too slow skips additionally
-        let crt_skip = self.machine.config.display != "raw" && self.frames % 2 == 1;
-        let governor_skip = self.governor.skipping() && (self.frames + 1) % 2 == 1;
-        let attempted_draw = !(crt_skip || governor_skip);
+        // a phone too slow draws one frame in two. One rule for every display: the former CRT skip
+        // (odd frames) and the governor's (even frames) together hid every frame, the picture frozen.
+        let skip = self.governor.skipping() && self.frames % 2 == 1;
+        let attempted_draw = !skip;
         let picture = if attempted_draw {
             self.machine.run_frame(&self.input)
         } else {

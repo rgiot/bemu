@@ -6,7 +6,7 @@
 //! The GPU (its device, CubeCL and the CRT's kernels, the picture) is made once, with the first
 //! surface; the surface itself comes and goes with the app (in the background it is destroyed).
 
-use amsrust::display::{DisplayMode, Picture, Warp};
+use amsrust::display::{DisplayMode, Picture, PictureSize, Warp};
 use image::RgbImage;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
@@ -159,6 +159,10 @@ impl Gfx {
         };
         let view = surface_texture.texture.create_view(&wgpu::TextureViewDescriptor::default());
         let mut encoder = gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        // the raw picture (768x544) is far smaller than the CRT's, which the whole-factor rule fits
+        // to the screen: the raw one is enlarged by any factor to fill the room as the CRT does
+        // (the CRT keeps its whole factor: a free one would make it render at a finer resolution)
+        gpu.picture.size = if mode.is_raw() { PictureSize::Maximal } else { PictureSize::Whole };
         gpu.picture.draw(
             &gpu.device,
             &gpu.queue,

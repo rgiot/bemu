@@ -10,6 +10,7 @@ description = "The bemu Amstrad CPC emulator on Android: the native library of t
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
+libc = "0.2"
 # The whole machine, the CTM's CRT on the GPU, the M4 (its WiFi: RulezCharge), UniDOS...
 amsrust = { path = "../..", default-features = false, features = [
     "m4", "m4-wifi", "unidos", "albireo", "nova", "playcity", "digiblaster", "willy",
