@@ -1,0 +1,401 @@
+//! CPCRulez (cpcrulez.fr) as a [`Catalogue`], through `DSKapi.php`, the text its authors give for
+//! the RulezCharge database of disc images: `GET /DSKapi.php?s=<text>` answers, for each file found,
+//! seven fields: 1 a control signature (`*01*`), 2 the text `RulezCharge`, 3 the date and time of the
+//! file, 4 the file name (`name.zip`), 5 the number of downloads, 6 the comment (file info), 7 the
+//! code of the download. The download is `/RulezCharge/index.php?s=<code>` (the form of the
+//! first version of this client: not confirmed since).
+//!
+//! The pages the RulezCharge ROM uses on the M4 are also kept (the requests were read from the ROM and
+//! from `tests/rulezcharge.rs` of the emulator), for a link of those pages:
+//!
+//! * search: `GET /m4/?w=aa&s=<text>` answers `*NN*` then records of 234 bytes (the first is blank):
+//!   the id, a space, the name in 64 characters, the description (`category > details`), padded
+//!   with backquotes or spaces. A blank record ends the list;
+//! * details: `GET /m4/?i=<id>` answers 182 bytes: a code (9 characters), the date (10), the notes;
+//! * download: `GET /m4/?d=001<id>`, the file name is in `Content-Disposition`.
+//!
+//! The site asks a browser check (Cloudflare) of the clients it does not know: it is told as an
+//! error that starts with `challenge:`, nothing is done to cross it.
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+
+use crate::catalogue::{Catalogue, Entry, Link, Page, Query, Resolved, Sheet};
+use crate::net::{encode, Client, Response};
+
+const HOME: &str = "https://cpcrulez.fr";
+const RECORD: usize = 234;
+const NAME: usize = 64;
+const DETAILS: usize = 182;
+
+/// How many productions a window page shows (`DSKapi.php` answers a search whole).
+const PAGE: usize = 20;
+
+pub struct CpcRulez {
+    client: Arc<Client>,
+    /// What the last searches found, by download code: the sheet is made of it (the API has no
+    /// page of a file).
+    records: Mutex<HashMap<String, DskRecord>>,
+    /// The last search and what it found, to page it without asking again.
+    last: Mutex<Option<(String, Vec<DskRecord>)>>,
+}
+
+impl CpcRulez {
+    pub fn new(client: Arc<Client>) -> Self {
+        Self { client, records: Mutex::new(HashMap::new()), last: Mutex::new(None) }
+    }
+}
+
+/// A file of `DSKapi.php`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DskRecord {
+    /// The date and time of the file.
+    pub stamp: String,
+    /// `name.zip`.
+    pub file: String,
+    pub downloads: u64,
+    /// The comment (file info).
+    pub info: String,
+    /// What the download address is made of.
+    pub code: String,
+}
+
+/// The address of a search of `DSKapi.php`.
+pub fn api_url(text: &str) -> String {
+    format!("{HOME}/DSKapi.php?s={}", encode(text.trim()))
+}
+
+/// The address of the download of `code`.
+pub fn api_download_url(code: &str) -> String {
+    format!("{HOME}/RulezCharge/index.php?s={}", encode(code.trim()))
+}
+
+/// Whether `line` is the control signature that opens a record (`*01*`).
+fn is_signature(line: &str) -> bool {
+    let line = line.trim();
+    line.len() >= 3
+        && line.starts_with('*')
+        && line.ends_with('*')
+        && line[1..line.len() - 1].chars().all(|c| c.is_ascii_digit())
+}
+
+/// The files of an answer of `DSKapi.php`: a record per line with its fields separated by tabs, or a
+/// field per line, seven lines for each record from its signature.
+pub fn parse_api(text: &str) -> Vec<DskRecord> {
+    let record = |fields: &[&str]| DskRecord {
+        stamp: fields[2].trim().to_owned(),
+        file: fields[3].trim().to_owned(),
+        downloads: fields[4].trim().parse().unwrap_or(0),
+        info: fields[5].trim().to_owned(),
+        code: fields[6].trim().to_owned(),
+    };
+    let lines: Vec<&str> = text.lines().map(|line| line.trim_end_matches('\r')).collect();
+    let mut records = Vec::new();
+    let tabbed = lines.iter().any(|line| is_signature(line.split('\t').next().unwrap_or_default()) && line.contains('\t'));
+    if tabbed {
+        for line in &lines {
+            let fields: Vec<&str> = line.split('\t').collect();
+            if fields.len() >= 7 && is_signature(fields[0]) {
+                records.push(record(&fields));
+            }
+        }
+        return records.into_iter().filter(|r| !r.code.is_empty()).collect();
+    }
+    let mut at = 0;
+    while at < lines.len() {
+        if is_signature(lines[at]) && at + 7 <= lines.len() {
+            records.push(record(&lines[at..at + 7]));
+            at += 7;
+        } else {
+            at += 1;
+        }
+    }
+    records.into_iter().filter(|r| !r.code.is_empty()).collect()
+}
+
+/// The address of a search (the protocol has no paging: every search is one page).
+pub fn search_url(text: &str) -> String {
+    format!("{HOME}/m4/?w=aa&s={}", encode(text.trim()))
+}
+
+pub fn details_url(id: &str) -> String {
+    format!("{HOME}/m4/?i={}", encode(id))
+}
+
+pub fn download_url(id: &str) -> String {
+    format!("{HOME}/m4/?d=001{}", encode(id))
+}
+
+/// The id of the entry a download address (`?d=001<id>`) is for.
+pub fn id_of_download(url: &str) -> Option<String> {
+    let rest = url.split("?d=").nth(1)?.split('&').next()?;
+    let id = rest.strip_prefix("001").unwrap_or(rest);
+    (!id.is_empty()).then(|| id.to_owned())
+}
+
+fn latin1(bytes: &[u8]) -> String {
+    encoding_rs::WINDOWS_1252.decode(bytes).0.into_owned()
+}
+
+fn clean(bytes: &[u8]) -> String {
+    let text = latin1(bytes);
+    text.trim_matches(|c: char| c == '`' || c == '\0' || c.is_whitespace()).to_owned()
+}
+
+/// The text of an answer is the browser check of the site.
+pub fn is_challenge(body: &[u8]) -> bool {
+    let head = String::from_utf8_lossy(&body[..body.len().min(64 * 1024)]);
+    head.contains("__CF$cv$params")
+        || head.contains("/cdn-cgi/challenge-platform")
+        || (head.contains("<title>Just a moment") && head.contains("cloudflare"))
+}
+
+fn challenge(what: &str) -> String {
+    format!(
+        "challenge: cpcrulez.fr asks a browser check (Cloudflare) that the emulator cannot answer ({what}); \
+         open the site in a browser to get the file"
+    )
+}
+
+/// An error of the client that is the site's browser check (a loop of redirections with a cookie,
+/// or a refusal).
+fn explain(error: String) -> String {
+    if error.contains("too many redirections") || error.contains("HTTP 403") || error.contains("HTTP 503") {
+        challenge(&error)
+    } else {
+        error
+    }
+}
+
+fn get(client: &Client, url: &str) -> Result<Response, String> {
+    let response = client.get(url).map_err(explain)?;
+    if is_challenge(&response.body) {
+        return Err(challenge(url));
+    }
+    Ok(response)
+}
+
+/// The entries of a search answer. Short or odd buffers give what is there.
+pub fn parse_search(body: &[u8]) -> Vec<Entry> {
+    if body.len() < 4 || body[0] != b'*' {
+        return Vec::new();
+    }
+    let mut entries = Vec::new();
+    for record in body[4..].chunks(RECORD).skip(1) {
+        let Some(space) = record.iter().position(|&b| b == b' ') else { break };
+        let id = clean(&record[..space]);
+        if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric()) {
+            break;
+        }
+        let rest = &record[space + 1..];
+        let (name, description) = rest.split_at(rest.len().min(NAME));
+        let description = clean(description);
+        let kind = description.split('>').next().unwrap_or_default().trim().to_owned();
+        entries.push(Entry {
+            id,
+            title: clean(name),
+            authors: String::new(),
+            kind,
+            date: String::new(),
+        });
+    }
+    entries
+}
+
+/// `(date, notes)` of a details answer.
+pub fn parse_details(body: &[u8]) -> (String, String) {
+    let body = &body[..body.len().min(DETAILS)];
+    let date = body.get(9..19).map(clean).unwrap_or_default();
+    let notes = body.get(19..).map(clean).unwrap_or_default();
+    (date, notes)
+}
+
+impl Catalogue for CpcRulez {
+    fn name(&self) -> &'static str {
+        "CPCRulez"
+    }
+
+    fn search(&self, query: &Query, page: usize) -> Result<Page, String> {
+        let text = query.text.trim().to_owned();
+        // the API answers a search whole: asked once, paged here
+        let cached = self
+            .last
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .filter(|(asked, _)| *asked == text)
+            .map(|(_, found)| found.clone());
+        let found = match cached {
+            Some(found) => found,
+            None => {
+                let response = get(&self.client, &api_url(&text))?;
+                let found = parse_api(&response.text());
+                let mut records = self.records.lock().unwrap_or_else(|e| e.into_inner());
+                for record in &found {
+                    records.insert(record.code.clone(), record.clone());
+                }
+                *self.last.lock().unwrap_or_else(|e| e.into_inner()) = Some((text, found.clone()));
+                found
+            }
+        };
+        let entries = found
+            .iter()
+            .skip(page * PAGE)
+            .take(PAGE)
+            .map(|record| Entry {
+                id: record.code.clone(),
+                title: record.file.trim_end_matches(".zip").trim_end_matches(".ZIP").to_owned(),
+                authors: String::new(),
+                kind: record.info.clone(),
+                date: record.stamp.clone(),
+            })
+            .collect();
+        Ok(Page { entries, number: page, more: found.len() > (page + 1) * PAGE, total: Some(found.len()) })
+    }
+
+    fn sheet(&self, id: &str) -> Result<Sheet, String> {
+        let record = self
+            .records
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(id)
+            .cloned()
+            .ok_or_else(|| "this file is not in the last searches: search again".to_owned())?;
+        Ok(Sheet {
+            title: record.file.trim_end_matches(".zip").trim_end_matches(".ZIP").to_owned(),
+            date: record.stamp.clone(),
+            description: format!("{}\n\n{} downloads", record.info, record.downloads).trim().to_owned(),
+            platforms: vec!["Amstrad CPC".to_owned()],
+            links: vec![Link { label: record.file.clone(), url: api_download_url(&record.code) }],
+            ..Sheet::default()
+        })
+    }
+
+    fn resolve(&self, link: &Link) -> Result<Resolved, String> {
+        crate::follow::follow(&self.client, &link.url)
+    }
+
+    fn image(&self, url: &str) -> Result<Vec<u8>, String> {
+        get(&self.client, url).map(|response| response.body)
+    }
+}
+
+fn on_rulez(url: &str) -> Option<url::Url> {
+    let url = url::Url::parse(url).ok()?;
+    let host = url.host_str()?.to_ascii_lowercase();
+    (host == "cpcrulez.fr" || host.ends_with(".cpcrulez.fr")).then_some(url)
+}
+
+/// A page of cpcrulez.fr that stands in front of a file (the catalogue's own), followed as the
+/// catalogue does: `None` for any other address.
+pub fn page(client: &Client, url: &str) -> Result<Option<Resolved>, String> {
+    let Some(parsed) = on_rulez(url) else { return Ok(None) };
+    let response = get(client, parsed.as_str())?;
+    if !response.is_web_page() {
+        return Ok(Some(crate::follow::file_of(&response)));
+    }
+    // a page: its first link to a file, once
+    if let Some(link) = crate::follow::file_link(&response) {
+        if on_rulez(&link).is_some() || link != response.url {
+            let next = get(client, &link)?;
+            if !next.is_web_page() {
+                return Ok(Some(crate::follow::file_of(&next)));
+            }
+        }
+    }
+    Ok(Some(Resolved::Page { url: response.url }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SEARCH: &[u8] = include_bytes!("../tests/fixtures/rulez/search_reply.bin");
+    const EMPTY: &[u8] = include_bytes!("../tests/fixtures/rulez/search_empty.bin");
+    const DETAILS_BIN: &[u8] = include_bytes!("../tests/fixtures/rulez/details.bin");
+    const CHALLENGE: &[u8] = include_bytes!("../tests/fixtures/rulez/challenge.html");
+
+    #[test]
+    fn the_api_answer_is_read_by_lines_or_by_fields() {
+        // a record a line, tab-separated
+        let tabbed = "*01*\tRulezCharge\t2024-05-01 12:00:00\tbatman.zip\t42\tBatman, DSK 40 cyls\tab12cd\n\
+                      *01*\tRulezCharge\t2023-01-02 08:30:00\tbatman2.zip\t7\tother\tef34\n";
+        let found = parse_api(tabbed);
+        assert_eq!(found.len(), 2);
+        assert_eq!(
+            found[0],
+            DskRecord {
+                stamp: "2024-05-01 12:00:00".into(),
+                file: "batman.zip".into(),
+                downloads: 42,
+                info: "Batman, DSK 40 cyls".into(),
+                code: "ab12cd".into(),
+            }
+        );
+        // a field a line
+        let lined = "*01*\nRulezCharge\n2024-05-01 12:00:00\nbatman.zip\n42\nBatman\nab12cd\n\
+                     *01*\nRulezCharge\n2023-01-02\nb2.zip\n7\nx\nef34\n";
+        let found = parse_api(lined);
+        assert_eq!(found.iter().map(|r| r.code.as_str()).collect::<Vec<_>>(), ["ab12cd", "ef34"]);
+        // nothing, or noise
+        assert!(parse_api("").is_empty());
+        assert!(parse_api("<html>nothing</html>\nno\tsignature\there").is_empty());
+        assert_eq!(api_url(" fred x "), "https://cpcrulez.fr/DSKapi.php?s=fred+x");
+        assert_eq!(api_download_url("ab12cd"), "https://cpcrulez.fr/RulezCharge/index.php?s=ab12cd");
+    }
+
+    #[test]
+    fn urls_are_the_roms() {
+        assert_eq!(search_url("test"), "https://cpcrulez.fr/m4/?w=aa&s=test");
+        assert_eq!(search_url(" a b&c "), "https://cpcrulez.fr/m4/?w=aa&s=a+b%26c");
+        assert_eq!(details_url("42424"), "https://cpcrulez.fr/m4/?i=42424");
+        assert_eq!(download_url("42424"), "https://cpcrulez.fr/m4/?d=00142424");
+        assert_eq!(id_of_download("https://cpcrulez.fr/m4/?d=00142424").as_deref(), Some("42424"));
+    }
+
+    #[test]
+    fn search_reply_is_parsed() {
+        let entries = parse_search(SEARCH);
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0].id, "42424");
+        assert_eq!(entries[0].title, "Test_Game_(2026)__BEMU");
+        assert_eq!(entries[0].kind, "Gaming related stuff");
+        assert_eq!(entries[1].title, "Café_Demo");
+        assert!(parse_search(EMPTY).is_empty());
+    }
+
+    #[test]
+    fn odd_buffers_do_not_panic() {
+        for len in 0..SEARCH.len().min(600) {
+            let _ = parse_search(&SEARCH[..len]);
+        }
+        assert!(parse_search(b"").is_empty());
+        assert!(parse_search(b"<html>").is_empty());
+        for len in 0..DETAILS_BIN.len() {
+            let _ = parse_details(&DETAILS_BIN[..len]);
+        }
+    }
+
+    #[test]
+    fn details_are_parsed() {
+        let (date, notes) = parse_details(DETAILS_BIN);
+        assert_eq!(date, "2026-10-26");
+        assert_eq!(notes, "Made for bemu's test/ Extended DSK/40 Cyls");
+    }
+
+    #[test]
+    fn the_browser_check_is_told() {
+        assert!(is_challenge(CHALLENGE));
+        assert!(!is_challenge(SEARCH));
+        assert!(explain("x: too many redirections".into()).starts_with("challenge:"));
+        assert_eq!(explain("x: HTTP 404".into()), "x: HTTP 404");
+    }
+
+    #[test]
+    fn other_hosts_are_not_ours() {
+        let client = Client::new();
+        assert_eq!(page(&client, "https://example.org/f/1").unwrap(), None);
+        assert!(on_rulez("https://cpcrulez.fr/f/109k7").is_some());
+        assert!(on_rulez("https://evilcpcrulez.fr/").is_none());
+    }
+}

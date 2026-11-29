@@ -1,6 +1,5 @@
 //! The Demozoo / Pouet / CPC-Power / CPC-Rulez catalogues: `Tools` menu entries for each
-//! datasource (see [`crate::demozoo_view`], [`crate::pouet_view`], [`crate::cpc_power_view`],
-//! [`crate::cpc_rulez_view`]).
+//! datasource (one window for the four: see the `catalogue_view` module).
 
 use super::*;
 
@@ -19,11 +18,12 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
 /// How `id` shows, if it is one of this area's.
 #[allow(unused_variables)]
 pub(super) fn state(id: &str, _cx: &StateCx) -> Option<CommandState> {
+    // the windows are there when the catalogues are compiled in (not on the web)
+    let compiled = cfg!(all(feature = "databases", feature = "gui", not(target_arch = "wasm32")));
     match id {
-        "demozoo-open" => Some(CommandState::enabled(true)),
-        "pouet-open" => Some(CommandState::enabled(true)),
-        "cpc-power-open" => Some(CommandState::enabled(true)),
-        "cpc-rulez-open" => Some(CommandState::enabled(true)),
+        "demozoo-open" | "pouet-open" | "cpc-power-open" | "cpc-rulez-open" => {
+            Some(CommandState::enabled(compiled))
+        }
         _ => None,
     }
 }

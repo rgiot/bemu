@@ -1,0 +1,718 @@
+//! The windows of the online catalogues (Demozoo, Pouet, CPC Power, CPCRulez): one window for the
+//! four, a search form on top, the paged list of productions on the left, the sheet of the one
+//! selected on the right (title, authors, screenshot, links) and a Run button that downloads the
+//! file and hands it to `file-open`, which puts it where it belongs.
+//!
+//! The network is the catalogue's ([`databases::catalogue::Catalogue`]): every call runs on a thread
+//! of its own and the window only keeps the last answer it asked for.
+
+use std::sync::{Arc, Mutex, OnceLock};
+
+use databases::catalogue::{
+    Captcha, Catalogue, Entry, Field, FieldKind, Link, Page, Query, Resolved, Sheet,
+};
+use databases::net::Client;
+
+use crate::commands::{Arg, Command};
+use crate::ui::window::{Cx, ViewWindow};
+
+/// The HTTP client of every window (its pauses between requests are shared).
+fn client() -> Arc<Client> {
+    static CLIENT: OnceLock<Arc<Client>> = OnceLock::new();
+    CLIENT.get_or_init(Client::new).clone()
+}
+
+/// The window of Demozoo.
+pub fn demozoo() -> Box<dyn ViewWindow> {
+    Box::new(CatalogueView::new(Arc::new(databases::demozoo_api::DemozooApi::new(client()))))
+}
+
+/// The window of Pouet.
+pub fn pouet() -> Box<dyn ViewWindow> {
+    Box::new(CatalogueView::new(Arc::new(databases::pouet_api::PouetApi::new(client()))))
+}
+
+/// The window of CPC Power.
+pub fn cpc_power() -> Box<dyn ViewWindow> {
+    Box::new(CatalogueView::new(Arc::new(databases::power::CpcPower::new(client()))))
+}
+
+/// The window of CPCRulez.
+pub fn cpc_rulez() -> Box<dyn ViewWindow> {
+    Box::new(CatalogueView::new(Arc::new(databases::rulez::CpcRulez::new(client()))))
+}
+
+/// What a request to the catalogue has become.
+enum Job<T> {
+    Idle,
+    Loading,
+    Done(T),
+    Failed(String),
+}
+
+impl<T> Job<T> {
+    fn is_loading(&self) -> bool {
+        matches!(self, Job::Loading)
+    }
+}
+
+/// What the Run button is doing.
+enum Run {
+    Idle,
+    Downloading(String),
+    /// The site wants a captcha answered.
+    Captcha(Captcha),
+    /// A page, not a file: its address.
+    Page(String),
+    Failed(String),
+}
+
+/// What the threads write, and the window reads: behind one lock, held for a moment only.
+struct Shared {
+    /// Which search and which sheet the window waits for: an older answer is dropped.
+    search_id: u64,
+    sheet_id: u64,
+    run_id: u64,
+    search: Job<Page>,
+    sheet: Job<(String, Sheet)>,
+    /// The screenshot's address and bytes.
+    screenshot: Option<(String, Vec<u8>)>,
+    run: Run,
+    /// A file downloaded, to hand to `file-open` on the main thread.
+    opened: Option<(String, Vec<u8>)>,
+}
+
+/// A window on a catalogue.
+pub struct CatalogueView {
+    catalogue: Arc<dyn Catalogue>,
+    fields: Vec<Field>,
+    shared: Arc<Mutex<Shared>>,
+    /// The form, being edited, and the search it was last started with.
+    query: Query,
+    searched: Option<Query>,
+    page: usize,
+    selected: Option<String>,
+    /// The texture of the screenshot shown, and the address it is of.
+    texture: Option<(String, egui::TextureHandle)>,
+    /// The texture of the captcha, and its bytes' length.
+    captcha_texture: Option<(usize, egui::TextureHandle)>,
+    captcha_answer: String,
+    key_input: String,
+    key_error: String,
+}
+
+impl CatalogueView {
+    pub fn new(catalogue: Arc<dyn Catalogue>) -> Self {
+        let fields = catalogue.fields();
+        let mut query = Query::default();
+        for field in &fields {
+            if let FieldKind::Choice(values) = &field.kind {
+                if let Some((value, _)) = values.first() {
+                    query.fields.insert(field.key.to_owned(), (*value).to_owned());
+                }
+            }
+        }
+        Self {
+            catalogue,
+            fields,
+            shared: Arc::new(Mutex::new(Shared {
+                search_id: 0,
+                sheet_id: 0,
+                run_id: 0,
+                search: Job::Idle,
+                sheet: Job::Idle,
+                screenshot: None,
+                run: Run::Idle,
+                opened: None,
+            })),
+            query,
+            searched: None,
+            page: 0,
+            selected: None,
+            texture: None,
+            captcha_texture: None,
+            captcha_answer: String::new(),
+            key_input: String::new(),
+            key_error: String::new(),
+        }
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, Shared> {
+        self.shared.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Ask the catalogue for page `page` of `query`.
+    fn search(&mut self, ctx: &egui::Context, page: usize) {
+        self.page = page;
+        self.searched = Some(self.query.clone());
+        let id = {
+            let mut shared = self.lock();
+            shared.search_id += 1;
+            shared.search = Job::Loading;
+            shared.search_id
+        };
+        let (catalogue, shared, query, ctx) =
+            (self.catalogue.clone(), self.shared.clone(), self.query.clone(), ctx.clone());
+        std::thread::spawn(move || {
+            let result = catalogue.search(&query, page);
+            let mut shared = shared.lock().unwrap_or_else(|e| e.into_inner());
+            if shared.search_id == id {
+                shared.search = match result {
+                    Ok(found) => Job::Done(found),
+                    Err(error) => Job::Failed(error),
+                };
+            }
+            ctx.request_repaint();
+        });
+    }
+
+    /// Show the sheet of `entry`.
+    fn select(&mut self, ctx: &egui::Context, entry: &Entry) {
+        self.selected = Some(entry.id.clone());
+        let id = {
+            let mut shared = self.lock();
+            shared.sheet_id += 1;
+            shared.sheet = Job::Loading;
+            shared.screenshot = None;
+            shared.run = Run::Idle;
+            shared.sheet_id
+        };
+        self.texture = None;
+        let (catalogue, shared, entry_id, ctx) =
+            (self.catalogue.clone(), self.shared.clone(), entry.id.clone(), ctx.clone());
+        std::thread::spawn(move || {
+            let result = catalogue.sheet(&entry_id);
+            let screenshot = match &result {
+                Ok(sheet) => sheet.screenshot.as_ref().map(|url| (url.clone(), catalogue.image(url))),
+                Err(_) => None,
+            };
+            let mut shared = shared.lock().unwrap_or_else(|e| e.into_inner());
+            if shared.sheet_id == id {
+                shared.sheet = match result {
+                    Ok(sheet) => Job::Done((entry_id, sheet)),
+                    Err(error) => Job::Failed(error),
+                };
+                if let Some((url, Ok(bytes))) = screenshot {
+                    shared.screenshot = Some((url, bytes));
+                }
+            }
+            ctx.request_repaint();
+        });
+    }
+
+    /// Download what `link` gives and open it.
+    fn run(&mut self, ctx: &egui::Context, link: Link) {
+        let id = {
+            let mut shared = self.lock();
+            shared.run_id += 1;
+            shared.run = Run::Downloading(link.label.clone());
+            shared.run_id
+        };
+        let (catalogue, shared, ctx) = (self.catalogue.clone(), self.shared.clone(), ctx.clone());
+        std::thread::spawn(move || {
+            let result = catalogue.resolve(&link);
+            finish(&shared, id, result);
+            ctx.request_repaint();
+        });
+    }
+
+    /// Send the user's answer to the captcha.
+    fn answer(&mut self, ctx: &egui::Context, captcha: Captcha) {
+        let id = {
+            let mut shared = self.lock();
+            shared.run_id += 1;
+            shared.run = Run::Downloading("the answer".to_owned());
+            shared.run_id
+        };
+        let answer = std::mem::take(&mut self.captcha_answer);
+        let (catalogue, shared, ctx) = (self.catalogue.clone(), self.shared.clone(), ctx.clone());
+        std::thread::spawn(move || {
+            let result = catalogue.answer(&captcha, &answer);
+            finish(&shared, id, result);
+            ctx.request_repaint();
+        });
+    }
+
+    /// The form: the text, the catalogue's other fields, Search.
+    fn form(&mut self, ui: &mut egui::Ui) -> bool {
+        let mut go = false;
+        ui.horizontal_wrapped(|ui| {
+            let text = ui.add(
+                egui::TextEdit::singleline(&mut self.query.text)
+                    .hint_text("title, group…")
+                    .desired_width(220.0),
+            );
+            if text.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                go = true;
+            }
+            for field in &self.fields {
+                if let FieldKind::Choice(values) = &field.kind {
+                    let current = self.query.fields.get(field.key).cloned().unwrap_or_default();
+                    let shown = values
+                        .iter()
+                        .find(|(value, _)| *value == current)
+                        .map_or("", |(_, label)| *label);
+                    egui::ComboBox::from_label(field.label)
+                        .selected_text(shown)
+                        .show_ui(ui, |ui| {
+                            for (value, label) in values {
+                                let mut chosen = current.clone();
+                                if ui.selectable_value(&mut chosen, (*value).to_owned(), *label).changed() {
+                                    self.query.fields.insert(field.key.to_owned(), chosen);
+                                    go = true;
+                                }
+                            }
+                        });
+                } else {
+                    let value = self.query.fields.entry(field.key.to_owned()).or_default();
+                    ui.label(field.label);
+                    let edit = ui.add(egui::TextEdit::singleline(value).desired_width(120.0));
+                    if edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                        go = true;
+                    }
+                }
+            }
+            if ui.button("Search").clicked() {
+                go = true;
+            }
+        });
+        go
+    }
+
+    /// The form of the secret (an API key) the catalogue needs and does not have yet.
+    fn key_form(&mut self, ui: &mut egui::Ui) {
+        let Some(need) = self.catalogue.secret() else { return };
+        ui.heading(format!("{} needs {}", self.catalogue.name(), need.what));
+        ui.horizontal_wrapped(|ui| {
+            ui.label("Create one on");
+            ui.hyperlink(need.help_url);
+            ui.label("and paste it here; it is kept in your configuration folder, for you only.");
+        });
+        ui.horizontal(|ui| {
+            ui.add(egui::TextEdit::singleline(&mut self.key_input).password(true).desired_width(320.0));
+            if ui.button("Save").clicked() && !self.key_input.trim().is_empty() {
+                let secret = databases::secrets::Secret::new(std::mem::take(&mut self.key_input));
+                match databases::secrets::set(need.name, &secret) {
+                    Ok(()) => {
+                        self.key_error.clear();
+                        self.searched = None;
+                    }
+                    Err(error) => self.key_error = error,
+                }
+            }
+        });
+        if !self.key_error.is_empty() {
+            ui.colored_label(ui.visuals().error_fg_color, &self.key_error);
+        }
+    }
+
+    /// The list of productions, with its pages.
+    fn list(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        let (entries, number, more, total, failed, loading) = {
+            let shared = self.lock();
+            match &shared.search {
+                Job::Done(page) => {
+                    (page.entries.clone(), page.number, page.more, page.total, None, false)
+                }
+                Job::Failed(error) => (Vec::new(), self.page, false, None, Some(error.clone()), false),
+                Job::Loading => (Vec::new(), self.page, false, None, None, true),
+                Job::Idle => (Vec::new(), self.page, false, None, None, false),
+            }
+        };
+        if let Some(error) = &failed {
+            ui.colored_label(ui.visuals().error_fg_color, error);
+        }
+        ui.horizontal(|ui| {
+            if ui.add_enabled(number > 0 && !loading, egui::Button::new("◀")).clicked() {
+                self.search(ctx, number - 1);
+            }
+            ui.label(match total {
+                Some(total) => format!("page {} · {total} productions", number + 1),
+                None => format!("page {}", number + 1),
+            });
+            if ui.add_enabled(more && !loading, egui::Button::new("▶")).clicked() {
+                self.search(ctx, number + 1);
+            }
+            if loading {
+                ui.spinner();
+            }
+        });
+        ui.separator();
+        let row_height = ui.text_style_height(&egui::TextStyle::Body) * 2.4;
+        let mut clicked = None;
+        egui::ScrollArea::vertical().id_salt("catalogue-list").auto_shrink([false, false]).show_rows(
+            ui,
+            row_height,
+            entries.len(),
+            |ui, rows| {
+                for index in rows {
+                    let entry = &entries[index];
+                    let selected = self.selected.as_deref() == Some(entry.id.as_str());
+                    let mut line = egui::text::LayoutJob::default();
+                    let body = egui::TextStyle::Body.resolve(ui.style());
+                    let small = egui::TextStyle::Small.resolve(ui.style());
+                    line.append(&entry.title, 0.0, egui::TextFormat::simple(body, ui.visuals().strong_text_color()));
+                    let detail = [entry.authors.as_str(), entry.kind.as_str(), entry.date.as_str()]
+                        .iter()
+                        .filter(|text| !text.is_empty())
+                        .copied()
+                        .collect::<Vec<_>>()
+                        .join(" · ");
+                    line.append(
+                        &format!("\n{detail}"),
+                        0.0,
+                        egui::TextFormat::simple(small, ui.visuals().weak_text_color()),
+                    );
+                    if ui
+                        .add(egui::Button::selectable(selected, line).min_size(egui::vec2(ui.available_width(), 0.0)))
+                        .clicked()
+                    {
+                        clicked = Some(entry.clone());
+                    }
+                }
+            },
+        );
+        if let Some(entry) = clicked {
+            self.select(ctx, &entry);
+        }
+        if entries.is_empty() && !loading && failed.is_none() && self.searched.is_some() {
+            ui.weak("Nothing found.");
+        }
+    }
+
+    /// The sheet of the production selected: title, screenshot, links, Run.
+    fn sheet(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        let (sheet, error, loading, screenshot) = {
+            let shared = self.lock();
+            let sheet = match &shared.sheet {
+                Job::Done((_, sheet)) => Some(sheet.clone()),
+                _ => None,
+            };
+            let error = match &shared.sheet {
+                Job::Failed(error) => Some(error.clone()),
+                _ => None,
+            };
+            (sheet, error, shared.sheet.is_loading(), shared.screenshot.clone())
+        };
+        if loading {
+            ui.spinner();
+        }
+        if let Some(error) = error {
+            ui.colored_label(ui.visuals().error_fg_color, error);
+        }
+        let Some(sheet) = sheet else {
+            if !loading && self.selected.is_none() {
+                ui.weak("Select a production.");
+            }
+            return;
+        };
+        egui::ScrollArea::vertical().id_salt("catalogue-sheet").auto_shrink([false, false]).show(ui, |ui| {
+            ui.heading(&sheet.title);
+            if !sheet.authors.is_empty() {
+                ui.label(sheet.authors.join(", "));
+            }
+            let details = [sheet.kind.as_str(), sheet.date.as_str(), &sheet.platforms.join(", ")]
+                .iter()
+                .filter(|text| !text.is_empty())
+                .copied()
+                .collect::<Vec<_>>()
+                .join(" · ");
+            ui.weak(details);
+            if let Some(texture) = self.screenshot_texture(ctx, screenshot) {
+                let width = ui.available_width().min(420.0);
+                let size = texture.size_vec2();
+                ui.add(egui::Image::new(&texture).fit_to_exact_size(egui::vec2(width, width * size.y / size.x)));
+            }
+            if !sheet.description.is_empty() {
+                ui.add_space(4.0);
+                ui.label(&sheet.description);
+            }
+            ui.separator();
+            self.run_ui(ui, ctx, &sheet);
+        });
+    }
+
+    /// The texture of the screenshot, made when the bytes arrive.
+    fn screenshot_texture(
+        &mut self,
+        ctx: &egui::Context,
+        screenshot: Option<(String, Vec<u8>)>,
+    ) -> Option<egui::TextureHandle> {
+        let (url, bytes) = screenshot?;
+        if let Some((shown, texture)) = &self.texture {
+            if *shown == url {
+                return Some(texture.clone());
+            }
+        }
+        let texture = texture_of(ctx, &format!("catalogue-screenshot-{url}"), &bytes)?;
+        self.texture = Some((url, texture.clone()));
+        Some(texture)
+    }
+
+    /// The Run button, the other links, and what the download is doing.
+    fn run_ui(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, sheet: &Sheet) {
+        enum Next {
+            Link(Link),
+            Answer(Captcha),
+        }
+        let mut next = None;
+        let (busy, status) = {
+            let shared = self.lock();
+            let busy = matches!(shared.run, Run::Downloading(_));
+            let status = match &shared.run {
+                Run::Downloading(what) => Some(format!("downloading {what}…")),
+                Run::Page(url) => Some(format!("a web page, not a file: {url}")),
+                Run::Failed(error) => Some(error.clone()),
+                _ => None,
+            };
+            (busy, status)
+        };
+        ui.horizontal(|ui| {
+            let first = sheet.links.first();
+            if ui
+                .add_enabled(first.is_some() && !busy, egui::Button::new("▶ Run").min_size(egui::vec2(90.0, 28.0)))
+                .on_hover_text("Download the file and open it: a disc in drive A, a cartridge, an AMSDOS file...")
+                .clicked()
+            {
+                if let Some(link) = first {
+                    next = Some(Next::Link(link.clone()));
+                }
+            }
+            if busy {
+                ui.spinner();
+            }
+        });
+        if sheet.links.is_empty() {
+            ui.weak("No download known for this production.");
+        }
+        if sheet.links.len() > 1 {
+            ui.add_space(2.0);
+            ui.weak("Other downloads:");
+            for link in &sheet.links[1..] {
+                if ui.add_enabled(!busy, egui::Button::new(&link.label).small()).on_hover_text(&link.url).clicked() {
+                    next = Some(Next::Link(link.clone()));
+                }
+            }
+        }
+        if let Some(status) = status {
+            let failed = matches!(self.lock().run, Run::Failed(_));
+            if failed {
+                ui.colored_label(ui.visuals().error_fg_color, status);
+            } else {
+                ui.label(status);
+            }
+        }
+        let page = match &self.lock().run {
+            Run::Page(url) => Some(url.clone()),
+            _ => None,
+        };
+        if let Some(url) = page {
+            ui.hyperlink_to("Open the page in the browser", url);
+        }
+        let captcha = match &self.lock().run {
+            Run::Captcha(captcha) => Some(captcha.clone()),
+            _ => None,
+        };
+        if let Some(captcha) = captcha {
+            ui.separator();
+            ui.label("The site wants a captcha answered before the download:");
+            let texture = match &self.captcha_texture {
+                Some((len, texture)) if *len == captcha.image.len() => Some(texture.clone()),
+                _ => {
+                    let texture = texture_of(ctx, "catalogue-captcha", &captcha.image);
+                    self.captcha_texture = texture.clone().map(|t| (captcha.image.len(), t));
+                    texture
+                }
+            };
+            if let Some(texture) = texture {
+                ui.add(egui::Image::new(&texture).fit_to_exact_size(texture.size_vec2()));
+            }
+            let mut submit = false;
+            ui.horizontal(|ui| {
+                let answer = ui.add(egui::TextEdit::singleline(&mut self.captcha_answer).desired_width(160.0));
+                if answer.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                    submit = true;
+                }
+                if ui.button("Send").clicked() {
+                    submit = true;
+                }
+            });
+            if submit && !self.captcha_answer.trim().is_empty() {
+                next = Some(Next::Answer(captcha));
+            }
+        }
+        match next {
+            Some(Next::Link(link)) => self.run(ctx, link),
+            Some(Next::Answer(captcha)) => self.answer(ctx, captcha),
+            None => {}
+        }
+    }
+}
+
+/// A texture from the bytes of a picture (what the `image` crate reads).
+fn texture_of(ctx: &egui::Context, name: &str, bytes: &[u8]) -> Option<egui::TextureHandle> {
+    let rgba = image::load_from_memory(bytes).ok()?.to_rgba8();
+    let size = [rgba.width() as usize, rgba.height() as usize];
+    let picture = egui::ColorImage::from_rgba_unmultiplied(size, rgba.as_raw());
+    Some(ctx.load_texture(name, picture, egui::TextureOptions::LINEAR))
+}
+
+/// What the download of a link gave, noted if it is still the one asked for.
+fn finish(shared: &Mutex<Shared>, id: u64, result: Result<Resolved, String>) {
+    let mut shared = shared.lock().unwrap_or_else(|e| e.into_inner());
+    if shared.run_id != id {
+        return;
+    }
+    shared.run = match result {
+        Ok(Resolved::File { name, bytes }) => {
+            shared.opened = Some((name, bytes));
+            Run::Idle
+        }
+        Ok(Resolved::Captcha(captcha)) => Run::Captcha(captcha),
+        Ok(Resolved::Page { url }) => Run::Page(url),
+        Err(error) => Run::Failed(error),
+    };
+}
+
+impl ViewWindow for CatalogueView {
+    fn ui(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {
+        let ctx = ui.ctx().clone();
+        // a file downloaded goes where it belongs, on this thread (the bus is not the threads')
+        let opened = self.lock().opened.take();
+        if let Some((name, data)) = opened {
+            if let Ok(command) = Command::with_arg("file-open", Arg::Bytes { name, data }) {
+                cx.bus.push(command);
+            }
+        }
+        // the secret the catalogue needs and has not: its form first
+        let needs_key = self.catalogue.secret().is_some_and(|need| databases::secrets::get(need.name).is_none());
+        let key_refused = matches!(&self.lock().search, Job::Failed(error) if error.starts_with("needs-key:"));
+        if needs_key || key_refused {
+            self.key_form(ui);
+            return;
+        }
+        if self.searched.is_none() {
+            self.search(&ctx, 0);
+        }
+        if self.form(ui) {
+            self.search(&ctx, 0);
+        }
+        ui.separator();
+        // the list on the left, the sheet on the right
+        let width = ui.available_width();
+        let height = ui.available_height();
+        ui.horizontal_top(|ui| {
+            ui.allocate_ui(egui::vec2(width * 0.42, height), |ui| self.list(ui, &ctx));
+            ui.separator();
+            ui.allocate_ui(egui::vec2((width * 0.58 - 16.0).max(200.0), height), |ui| self.sheet(ui, &ctx));
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::{Duration, Instant};
+
+    use super::*;
+
+    /// A catalogue of three productions, two per page; the sheet of "slow" answers late.
+    struct Fake;
+
+    impl Catalogue for Fake {
+        fn name(&self) -> &'static str {
+            "Fake"
+        }
+        fn search(&self, query: &Query, page: usize) -> Result<Page, String> {
+            if query.text == "boom" {
+                return Err("the network is down".into());
+            }
+            let all = ["one", "two", "slow"];
+            let entries: Vec<Entry> = all
+                .iter()
+                .skip(page * 2)
+                .take(2)
+                .map(|id| Entry { id: (*id).into(), title: id.to_uppercase(), ..Default::default() })
+                .collect();
+            Ok(Page { entries, number: page, more: page == 0, total: Some(3) })
+        }
+        fn sheet(&self, id: &str) -> Result<Sheet, String> {
+            if id == "slow" {
+                std::thread::sleep(Duration::from_millis(300));
+            }
+            Ok(Sheet {
+                title: id.to_uppercase(),
+                links: vec![
+                    Link { label: "disc".into(), url: format!("https://example.org/{id}.dsk") },
+                    Link { label: "page".into(), url: "https://example.org/page".into() },
+                ],
+                ..Default::default()
+            })
+        }
+        fn resolve(&self, link: &Link) -> Result<Resolved, String> {
+            if link.url.ends_with("/page") {
+                return Ok(Resolved::Page { url: link.url.clone() });
+            }
+            Ok(Resolved::File { name: "game.dsk".into(), bytes: b"MV - CPC".to_vec() })
+        }
+        fn image(&self, _: &str) -> Result<Vec<u8>, String> {
+            Err("no picture".into())
+        }
+    }
+
+    fn wait(what: &str, mut done: impl FnMut() -> bool) {
+        let start = Instant::now();
+        while !done() {
+            assert!(start.elapsed() < Duration::from_secs(5), "{what}: too long");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[test]
+    fn a_search_pages_and_a_failure_is_shown() {
+        let ctx = egui::Context::default();
+        let mut view = CatalogueView::new(Arc::new(Fake));
+        view.search(&ctx, 0);
+        wait("the first page", || matches!(view.lock().search, Job::Done(_)));
+        {
+            let shared = view.lock();
+            match &shared.search {
+                Job::Done(page) => assert_eq!((page.entries.len(), page.more), (2, true)),
+                _ => unreachable!(),
+            }
+        }
+        view.search(&ctx, 1);
+        wait("the second page", || matches!(&view.lock().search, Job::Done(p) if p.number == 1));
+        view.query.text = "boom".into();
+        view.search(&ctx, 0);
+        wait("the failure", || matches!(view.lock().search, Job::Failed(_)));
+    }
+
+    #[test]
+    fn the_sheet_asked_last_is_the_one_shown() {
+        let ctx = egui::Context::default();
+        let mut view = CatalogueView::new(Arc::new(Fake));
+        let entry = |id: &str| Entry { id: id.into(), ..Default::default() };
+        // the slow one first, then a quick one: the slow answer must not replace the quick one
+        view.select(&ctx, &entry("slow"));
+        view.select(&ctx, &entry("two"));
+        wait("the sheet", || matches!(view.lock().sheet, Job::Done(_)));
+        std::thread::sleep(Duration::from_millis(500));
+        let shared = view.lock();
+        match &shared.sheet {
+            Job::Done((id, sheet)) => assert_eq!((id.as_str(), sheet.title.as_str()), ("two", "TWO")),
+            _ => unreachable!(),
+        }
+    }
+
+    #[test]
+    fn run_hands_the_file_over_and_a_page_is_told() {
+        let ctx = egui::Context::default();
+        let mut view = CatalogueView::new(Arc::new(Fake));
+        view.run(&ctx, Link { label: "disc".into(), url: "https://example.org/a.dsk".into() });
+        wait("the file", || view.lock().opened.is_some());
+        let (name, bytes) = view.lock().opened.take().unwrap();
+        assert_eq!((name.as_str(), bytes.as_slice()), ("game.dsk", &b"MV - CPC"[..]));
+        view.run(&ctx, Link { label: "page".into(), url: "https://example.org/page".into() });
+        wait("the page", || matches!(view.lock().run, Run::Page(_)));
+    }
+}

@@ -58,17 +58,9 @@ pub mod paging;
 
 pub mod monitor;
 
-#[cfg(all(feature = "databases", feature = "gui"))]
-pub mod demozoo_view;
-
-#[cfg(all(feature = "databases", feature = "gui"))]
-pub mod pouet_view;
-
-#[cfg(all(feature = "databases", feature = "gui"))]
-pub mod cpc_power_view;
-
-#[cfg(all(feature = "databases", feature = "gui"))]
-pub mod cpc_rulez_view;
+/// The windows of the online catalogues (Demozoo, Pouet, CPC Power, CPCRulez).
+#[cfg(all(feature = "databases", feature = "gui", not(target_arch = "wasm32")))]
+pub mod catalogue_view;
 
 pub mod motherboard;
 
