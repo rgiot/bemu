@@ -137,7 +137,12 @@ pub struct Motherboard {
     nops_counter: Counter,
     /// An address watched (see [`Motherboard::watch_pc`]), and whether an instruction there ran.
     pc_watch: Option<(u16, bool)>,
+    /// What to do when the PC reaches an address (see [`Motherboard::on_pc`]).
+    pc_trigger: Option<(u16, PcTrigger)>,
 }
+
+/// What runs at an instruction boundary chosen by its address: [`Motherboard::on_pc`].
+pub type PcTrigger = Box<dyn FnOnce(&mut Motherboard) + Send>;
 
 impl fmt::Debug for Motherboard {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -209,6 +214,7 @@ impl Default for Motherboard {
             t_state_counter: Default::default(),
             nops_counter: Default::default(),
             pc_watch: None,
+            pc_trigger: None,
         };
         motherboard.stabilize_run();
         motherboard
@@ -1379,6 +1385,11 @@ impl Motherboard {
         if let Some((address, hit)) = &mut self.pc_watch {
             *hit |= self.cpu.pc() == *address;
         }
+        if self.pc_trigger.as_ref().is_some_and(|(address, _)| *address == self.cpu.pc()) {
+            if let Some((_, action)) = self.pc_trigger.take() {
+                action(self);
+            }
+        }
     }
 
     /// Watch `address`: [`Self::pc_watch_hit`] tells whether an instruction there was reached since
@@ -1386,6 +1397,25 @@ impl Motherboard {
     /// for the firmware to read the keyboard (see [`crate::typist::Typist::when_waiting_for_a_key`]).
     pub fn watch_pc(&mut self, address: Option<u16>) {
         self.pc_watch = address.map(|address| (address, false));
+    }
+
+    /// Run `action` at the instruction boundary where the PC reaches `address`, once: the code
+    /// of the firmware that waits for a key is in the mainline there, not in an interrupt, so
+    /// a program can be started or a program put in memory. Replaces the previous trigger.
+    pub fn on_pc(&mut self, address: u16, action: PcTrigger) {
+        self.pc_trigger = Some((address, action));
+    }
+
+    /// Whether a trigger of [`Self::on_pc`] still waits.
+    pub fn has_pc_trigger(&self) -> bool {
+        self.pc_trigger.is_some()
+    }
+
+    /// Run the trigger of [`Self::on_pc`] now (it did not fire: its address was never reached).
+    pub fn fire_pc_trigger(&mut self) {
+        if let Some((_, action)) = self.pc_trigger.take() {
+            action(self);
+        }
     }
 
     /// Whether the watched address was reached (see [`Self::watch_pc`]).

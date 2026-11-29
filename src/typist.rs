@@ -24,6 +24,11 @@ pub struct Typist {
     waiting_for_a_key: Option<usize>,
     /// The address the machine watches for it.
     watched: Option<u16>,
+    /// What to do when the firmware first waits for a key (see [`Self::with_inject`]), until the
+    /// machine has it.
+    inject: Option<crate::motherboard::PcTrigger>,
+    /// The T-state the waiting starts at (a machine already running): its delays count from it.
+    base: usize,
 }
 
 /// The firmware's jumpblock entry of KM WAIT CHAR: `RST 1` (&CF) and the address of the routine in
@@ -38,7 +43,7 @@ const KEY_SETTLE_T_STATES: usize = T_STATES_PER_SECOND / 10;
 const JUMPBLOCK_READY: usize = T_STATES_PER_SECOND / 4;
 
 /// The lower ROM's KM WAIT CHAR, as the jumpblock says, once it is set up.
-fn km_wait_char(motherboard: &Motherboard) -> Option<u16> {
+pub fn km_wait_char(motherboard: &Motherboard) -> Option<u16> {
     let entry = |offset| motherboard.read_byte(KM_WAIT_CHAR_ENTRY + offset);
     // RST 1 (LOW JUMP): an address of the lower ROM (its top bits: the ROM selection)
     (entry(0) == 0xcf).then(|| (u16::from(entry(1)) | u16::from(entry(2)) << 8) & 0x3fff)
@@ -101,6 +106,8 @@ impl Typist {
             pressed: None,
             waiting_for_a_key: None,
             watched: None,
+            inject: None,
+            base: 0,
         }
     }
 
@@ -131,6 +138,25 @@ impl Typist {
         typist
     }
 
+    /// Run `inject` on the machine at the instant the firmware first waits for a key (BASIC's
+    /// prompt, booted), as the typing starts: a program put in memory, started... From the
+    /// mainline of the firmware, not an interrupt. Without that moment (`max_seconds`
+    /// reached) it runs when the typing starts anyway.
+    pub fn with_inject(mut self, inject: crate::motherboard::PcTrigger) -> Self {
+        self.inject = Some(inject);
+        self
+    }
+
+    /// The waiting of [`Self::when_waiting_for_a_key`] starts at `t_states` (the machine's counter
+    /// now, when it is not at its start): its delays count from there.
+    pub fn starting_at(mut self, t_states: usize) -> Self {
+        self.base = t_states;
+        if let Some(latest) = &mut self.waiting_for_a_key {
+            *latest += t_states;
+        }
+        self
+    }
+
     /// Whether the typing has begun (it does not wait for the firmware any more).
     pub fn started(&self) -> bool {
         self.waiting_for_a_key.is_none()
@@ -141,20 +167,29 @@ impl Typist {
         let Some(latest) = self.waiting_for_a_key else {
             return false;
         };
-        let waiting = now >= JUMPBLOCK_READY && motherboard.pc_watch_hit();
+        let since = now.saturating_sub(self.base);
+        let waiting = since >= JUMPBLOCK_READY && motherboard.pc_watch_hit();
         if waiting || now >= latest {
             motherboard.watch_pc(None);
+            // the moment did not come: the machine does it now
+            motherboard.fire_pc_trigger();
+            if let Some(inject) = self.inject.take() {
+                inject(motherboard);
+            }
             self.waiting_for_a_key = None;
             // a key pressed in the first scans after it is lost (between 20 and 50 ms): 100 ms
             self.next_at = now + if waiting { KEY_SETTLE_T_STATES } else { 0 };
             return false;
         }
         // the jumpblock set up (or changed: another firmware), its routine watched
-        if now >= JUMPBLOCK_READY {
+        if since >= JUMPBLOCK_READY {
             if let Some(address) = km_wait_char(motherboard) {
                 if !motherboard.pc_watch_hit() && self.watched != Some(address) {
                     motherboard.watch_pc(Some(address));
                     self.watched = Some(address);
+                    if let Some(inject) = self.inject.take() {
+                        motherboard.on_pc(address, inject);
+                    }
                 }
             }
         }

@@ -297,21 +297,32 @@ fn statements(addr: u16, length: usize, tokens: &[BasicToken]) -> Vec<ListedStat
     statements
 }
 
+/// Whether a program of `len` bytes fits in the BASIC area.
+pub fn room_for(motherboard: &Motherboard, len: usize) -> Result<(), String> {
+    let start = BasicState::read(motherboard).prog_start;
+    if start as usize + len > HIGHEST_PROGRAM_END as usize {
+        return Err(format!(
+            "program too large: {len} bytes, {} available",
+            HIGHEST_PROGRAM_END.saturating_sub(start)
+        ));
+    }
+    Ok(())
+}
+
 /// Replace the program in RAM by `source` (lines of Locomotive BASIC, as
 /// typed), as `LOAD` would: no variables, no `AUTO`, no `ON ERROR`, not
 /// protected. Returns the program's size.
 pub fn load(motherboard: &mut Motherboard, source: &str) -> Result<usize, String> {
     let program = BasicProgram::parse(source).map_err(|e| format!("{e:?}"))?;
-    let bytes = program.as_bytes();
+    load_tokenised(motherboard, &program.as_bytes())
+}
+
+/// Replace the program in RAM by `bytes`, a tokenised program (the data of an AMSDOS BASIC file,
+/// as `LOAD` reads it): see [`load`]. Returns the program's size.
+pub fn load_tokenised(motherboard: &mut Motherboard, bytes: &[u8]) -> Result<usize, String> {
+    room_for(motherboard, bytes.len())?;
     let start = BasicState::read(motherboard).prog_start;
     let end = start as usize + bytes.len();
-    if end > HIGHEST_PROGRAM_END as usize {
-        return Err(format!(
-            "program too large: {} bytes, {} available",
-            bytes.len(),
-            HIGHEST_PROGRAM_END - start
-        ));
-    }
     for (i, &byte) in bytes.iter().enumerate() {
         motherboard.write_base_ram(start + i as u16, byte);
     }

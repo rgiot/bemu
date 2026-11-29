@@ -130,6 +130,8 @@ pub fn file_picker(id: &str) -> Option<&'static [&'static str]> {
         "tape-insert" => &["cdt", "tzx"],
         "albireo-select-path" => &["img", "ima", "bin", "fat"],
         "snapshot-load" => &["sna"],
+        // any file: the header tells whether it is one
+        "load-file" | "run-file" => &[],
         "config-load" => &["json"],
         "csl-load" => &["csl"],
         "symbols-load" => &["sym", "lst", "txt", "asm"],
@@ -392,6 +394,29 @@ pub trait CommandTarget {
         }
         debugger.type_keys(keys);
         Ok(())
+    }
+
+    /// Once the firmware waits for a key (BASIC's prompt, booted), `inject` runs on the machine
+    /// at that instant (a program put in memory, started), then `text` is typed (CSL's
+    /// `key_output`). By default at the firmware's next wait for a key, else at once; a window
+    /// waits for the prompt of a machine just reset.
+    fn when_ready(
+        &mut self,
+        text: &str,
+        inject: Option<crate::motherboard::PcTrigger>,
+    ) -> Result<(), CommandError> {
+        if let Some(inject) = inject {
+            let motherboard = self.motherboard_mut();
+            match crate::typist::km_wait_char(motherboard) {
+                Some(address) => motherboard.on_pc(address, inject),
+                None => inject(motherboard),
+            }
+        }
+        if text.is_empty() {
+            Ok(())
+        } else {
+            self.type_text(text)
+        }
     }
 
     /// Switch the machine off and on (Machine > Power cycle, CSL's `reset`): RAM cleared. A

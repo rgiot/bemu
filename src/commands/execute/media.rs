@@ -117,6 +117,8 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             mb.restart();
             done()
         }
+        "load-file" => amsdos_file(command, target, false),
+        "run-file" => amsdos_file(command, target, true),
         "snapshot-load" => {
             let arg = arg!(
                 command,
@@ -304,6 +306,37 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
     }
 }
 
+/// `load-file` and `run-file`: an AMSDOS file in memory as `LOAD` and `RUN"` put it there.
+fn amsdos_file(command: &Command, target: &mut dyn CommandTarget, run: bool) -> CommandResult {
+    let title = if run { "Run an Amsdos file" } else { "Load an Amsdos file" };
+    let arg = arg!(command, title, ArgKind::OpenFile(&[]));
+    let (name, bytes) = arg.bytes()?;
+    let program = crate::amsdos_file::parse(&bytes).map_err(|e| failed(format!("{name}: {e}")))?;
+    start_program(target, program, run)?;
+    said(format!("{name}: {}", if run { "run" } else { "loaded" }))
+}
+
+/// Put `program` in memory, and start it when `run`: both once the firmware waits for a key (the
+/// BASIC area and the firmware's state are set up by then).
+pub(super) fn start_program(
+    target: &mut dyn CommandTarget,
+    program: crate::amsdos_file::Program,
+    run: bool,
+) -> Result<(), CommandError> {
+    program.check(target.motherboard()).map_err(CommandError::Invalid)?;
+    let text = if run { program.typed_to_start().unwrap_or_default() } else { "" };
+    target.when_ready(
+        text,
+        Some(Box::new(move |mb| {
+            if let Err(error) = program.load(mb) {
+                eprintln!("load-file: {error}");
+            } else if run {
+                program.start(mb);
+            }
+        })),
+    )
+}
+
 /// How `id` shows, if it is one of this area's.
 #[allow(unused_variables)]
 pub(super) fn state(id: &str, cx: &StateCx) -> Option<CommandState> {
@@ -339,6 +372,7 @@ pub(super) fn state(id: &str, cx: &StateCx) -> Option<CommandState> {
         },
         "tape-stop" => CommandState::enabled(mb.tape_deck().is_some_and(|deck| deck.playing())),
         "cartridge-insert" | "cartridge-remove" => CommandState::enabled(mb.model().is_plus()),
+        "load-file" | "run-file" => CommandState::enabled(true),
         "snapshot-load" => CommandState::enabled(true),
         "snapshot-save" => CommandState::enabled(true),
         "snapshot-update" => {
