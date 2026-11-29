@@ -102,12 +102,12 @@ data class Settings(
                 // the first version saved "language" (English unless chosen): the phone's from now on
                 languageChoice = o.optString("languageChoice", AUTO),
                 ctm = if (o.has("ctm")) o.optBoolean("ctm") else o.optString("display", "ctm") != "raw",
-                // extensions are off by default: the user must opt in; do not migrate old values
-                m4 = d.m4,
-                m4Wifi = d.m4Wifi,
-                rulezcharge = d.rulezcharge,
-                unidos = d.unidos,
-                playcity = d.playcity,
+                // extensions are off by default: the user opts in, and what was chosen is kept
+                m4 = o.optBoolean("m4", d.m4),
+                m4Wifi = o.optBoolean("m4Wifi", d.m4Wifi),
+                rulezcharge = o.optBoolean("rulezcharge", d.rulezcharge),
+                unidos = o.optBoolean("unidos", d.unidos),
+                playcity = o.optBoolean("playcity", d.playcity),
                 autorun = o.optBoolean("autorun", d.autorun),
                 audio = o.optBoolean("audio", d.audio),
                 vibrate = o.optBoolean("vibrate", d.vibrate),

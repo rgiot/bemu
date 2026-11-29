@@ -44,7 +44,8 @@ class SettingsTest {
 
     @Test
     fun onlyHardwareAndRomChangesRequireRestart() {
-        val settings = Settings()
+        // the extensions are off by default: a change is turning them off from on
+        val settings = Settings(m4 = true, m4Wifi = true, rulezcharge = true, unidos = true)
         val live = listOf(
             settings.copy(ctm = false), settings.copy(audio = false),
             settings.copy(autorun = false), settings.copy(vibrate = false),
@@ -62,7 +63,10 @@ class SettingsTest {
 
     @Test
     fun theSettingsAreSavedAndReadBack() {
-        val s = Settings(model = "464", languageChoice = "fr", ctm = false, playcity = true, vibrate = false)
+        val s = Settings(
+            model = "464", languageChoice = "fr", ctm = false, m4 = true, m4Wifi = true, rulezcharge = true,
+            unidos = true, playcity = true, vibrate = false,
+        )
         assertEquals(s, Settings.fromPrefsJson(s.toPrefsJson()))
         // the settings of the first version ("language" saved as English by default, "display"):
         // the language follows the phone from now on
