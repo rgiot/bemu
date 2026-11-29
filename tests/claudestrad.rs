@@ -599,17 +599,13 @@ fn check_truth(case: &Case, failures: &mut Vec<String>) {
         if label.contains("profile") {
             continue;
         }
-        let m4 = label.ends_with("_m4");
         let plus = label == "6128plus";
         // The M4's ROM answers `RUN"` from its SD card, so the disc in drive A is never read
         // (`|A` did not bring it back): the photos with an M4 cannot be replayed yet.
-        if m4 {
-            println!(
-                "{:9} {label:9} real machine: skipped (M4 runs are not supported yet)",
-                case.name
-            );
-            continue;
-        }
+        // A photo with the M4 board is compared with bemu without one: the board's ROM answers `RUN"`
+        // from its SD card, so it cannot be plugged in a run, and its effect on the interrupt (one
+        // tick, says LISEZMOI) is not seen in the photos transcribed so far (INTPOS: the CRTC 0 with
+        // the M4 reads as the CRTC 1 without).
         let which = if plus {
             Machine::Plus
         } else {
@@ -620,7 +616,7 @@ fn check_truth(case: &Case, failures: &mut Vec<String>) {
             .unwrap()
             .to_rgb8();
         let target = read_text(&reference).text();
-        let ours = run(case, which, Some(&target), m4);
+        let ours = run(case, which, Some(&target), false);
         let out = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/claudestrad");
         let _ = std::fs::create_dir_all(&out);
         let _ = ours.save(out.join(format!("{}_{label}.png", case.name)));
