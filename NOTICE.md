@@ -22,9 +22,6 @@ Their corresponding source is:
   from;
 - the crates at the versions of `Cargo.lock`, `web/Cargo.lock` and `bemu-droid/rust/Cargo.lock`.
 
-`bemu-droid/rust/build-android.sh` patches two casts of `hxcfe` and `hxcfe-sys` for ARM. The
-change is in the script.
-
 The web package does not contain HxC: it is MIT / Apache-2.0 plus the third-party components it
 lists.
 

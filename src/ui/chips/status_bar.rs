@@ -24,11 +24,13 @@ pub fn status_bar(ui: &mut egui::Ui, target: &dyn crate::commands::CommandTarget
                 .and_then(|s| s.media.tape.as_deref())
                 .map(short_name)
                 .unwrap_or("tape");
-            ui.label(format!(
+            crate::ui::marquee::Marquee::new(format!(
                 "{name} {:.0}/{:.0} s",
                 deck.position_seconds(),
                 deck.tape().duration_seconds()
-            ));
+            ))
+            .max_width(240.0)
+            .show(ui);
             crate::ui::widgets::rule(ui);
         }
         if let Some(recorder) = mb.tape_recorder() {
@@ -96,12 +98,17 @@ pub fn status_bar(ui: &mut egui::Ui, target: &dyn crate::commands::CommandTarget
         if !cards.is_empty() {
             machine.push_str(&format!(" · {}", cards.join(", ")));
         }
-        ui.label(machine).on_hover_text(format!(
-            "{} (CRTC type {}), {}K of RAM",
-            crtc.chip_name(),
-            crtc.crtc_type() as u8,
-            ram
-        ));
+        // what is left of the bar goes to the machine and the drives: half each at most
+        let room = ui.available_width() * 0.5;
+        crate::ui::marquee::Marquee::new(machine)
+            .max_width(room)
+            .show(ui)
+            .on_hover_text(format!(
+                "{} (CRTC type {}), {}K of RAM",
+                crtc.chip_name(),
+                crtc.crtc_type() as u8,
+                ram
+            ));
         // on the right, from the right edge: the drives, then how it runs
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             drive_leds(ui, target);
@@ -221,11 +228,14 @@ fn drive_leds(ui: &mut egui::Ui, target: &dyn crate::commands::CommandTarget) {
             (false, _) => "empty".to_owned(),
         };
         let label = format!("{}: {text}", ["A", "B"][unit]);
-        let response = ui.label(if fdc.is_modified(drive) {
-            egui::RichText::new(format!("{label} *")).strong()
+        // a long name scrolls under the pointer instead of pushing the bar's other items off
+        let response = if fdc.is_modified(drive) {
+            crate::ui::marquee::Marquee::new(format!("{label} *")).strong()
         } else {
-            egui::RichText::new(label)
-        });
+            crate::ui::marquee::Marquee::new(label)
+        }
+        .max_width(260.0)
+        .show(ui);
         response.on_hover_text(format!(
             "drive {}: {}, track {}{}",
             ["A", "B"][unit],

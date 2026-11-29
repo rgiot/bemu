@@ -14,6 +14,7 @@ use databases::catalogue::{
 use databases::net::Client;
 
 use crate::commands::{Arg, Command};
+use crate::ui::marquee;
 use crate::ui::window::{Cx, ViewWindow};
 
 /// The HTTP client of every window (its pauses between requests are shared).
@@ -361,7 +362,10 @@ impl CatalogueView {
             }
         });
         ui.separator();
-        let row_height = ui.text_style_height(&egui::TextStyle::Body) * 2.4;
+        // a fixed height: a text too long for its row scrolls (the hovered and the selected row)
+        // or ends with an ellipsis, it does not make the row taller
+        let row_height =
+            ui.text_style_height(&egui::TextStyle::Body) + ui.text_style_height(&egui::TextStyle::Small) + 8.0;
         let mut clicked = None;
         egui::ScrollArea::vertical().id_salt("catalogue-list").auto_shrink([false, false]).show_rows(
             ui,
@@ -371,25 +375,7 @@ impl CatalogueView {
                 for index in rows {
                     let entry = &entries[index];
                     let selected = self.selected.as_deref() == Some(entry.id.as_str());
-                    let mut line = egui::text::LayoutJob::default();
-                    let body = egui::TextStyle::Body.resolve(ui.style());
-                    let small = egui::TextStyle::Small.resolve(ui.style());
-                    line.append(&entry.title, 0.0, egui::TextFormat::simple(body, ui.visuals().strong_text_color()));
-                    let detail = [entry.authors.as_str(), entry.kind.as_str(), entry.date.as_str()]
-                        .iter()
-                        .filter(|text| !text.is_empty())
-                        .copied()
-                        .collect::<Vec<_>>()
-                        .join(" · ");
-                    line.append(
-                        &format!("\n{detail}"),
-                        0.0,
-                        egui::TextFormat::simple(small, ui.visuals().weak_text_color()),
-                    );
-                    if ui
-                        .add(egui::Button::selectable(selected, line).min_size(egui::vec2(ui.available_width(), 0.0)))
-                        .clicked()
-                    {
+                    if list_row(ui, row_height, selected, entry).clicked() {
                         clicked = Some(entry.clone());
                     }
                 }
@@ -590,6 +576,43 @@ impl CatalogueView {
     }
 }
 
+/// One line of the list: the title and under it the authors, the kind and the date, on a fixed
+/// height.
+fn list_row(ui: &mut egui::Ui, height: f32, selected: bool, entry: &Entry) -> egui::Response {
+    let (rect, response) =
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), height), egui::Sense::click());
+    if !ui.is_rect_visible(rect) {
+        return response;
+    }
+    let visuals = ui.visuals();
+    if selected {
+        ui.painter().rect_filled(rect, 3.0, visuals.selection.bg_fill);
+    } else if response.hovered() {
+        ui.painter().rect_filled(rect, 3.0, visuals.widgets.hovered.weak_bg_fill);
+    }
+    let detail = [entry.authors.as_str(), entry.kind.as_str(), entry.date.as_str()]
+        .iter()
+        .filter(|text| !text.is_empty())
+        .copied()
+        .collect::<Vec<_>>()
+        .join(" · ");
+    let area = rect.shrink2(egui::vec2(4.0, 3.0));
+    let painter = ui.painter().clone();
+    let moving = selected || response.hovered();
+    let time = ui.input(|i| i.time);
+    let body = egui::TextStyle::Body.resolve(ui.style());
+    let small = egui::TextStyle::Small.resolve(ui.style());
+    let (strong, weak) = (ui.visuals().strong_text_color(), ui.visuals().weak_text_color());
+    // each line scrolls (or ends with an ellipsis) in the width of the row
+    let (height, first) = marquee::paint_line(&painter, area, &entry.title, body, strong, moving, time);
+    let below = egui::Rect::from_min_max(egui::pos2(area.left(), area.top() + height), area.max);
+    let (_, second) = marquee::paint_line(&painter, below, &detail, small, weak, moving, time);
+    if first || second {
+        ui.ctx().request_repaint();
+    }
+    response
+}
+
 /// A texture from the bytes of a picture (what the `image` crate reads).
 fn texture_of(ctx: &egui::Context, name: &str, bytes: &[u8]) -> Option<egui::TextureHandle> {
     let rgba = image::load_from_memory(bytes).ok()?.to_rgba8();
@@ -708,6 +731,37 @@ mod tests {
             assert!(start.elapsed() < Duration::from_secs(5), "{what}: too long");
             std::thread::sleep(Duration::from_millis(5));
         }
+    }
+
+    #[test]
+    fn a_row_keeps_its_height_whatever_its_title() {
+        let ctx = egui::Context::default();
+        let long = "A very long title that cannot fit in a list one third of a window wide ".repeat(6);
+        let entries = [
+            Entry { id: "1".into(), title: "Short".into(), ..Default::default() },
+            Entry { id: "2".into(), title: long.clone(), authors: long.clone(), kind: "demo".into(), date: "2024".into() },
+        ];
+        let mut heights = Vec::new();
+        // the second frame, with the pointer on the long row: it scrolls, still the same height
+        for pointer in [None, Some(egui::pos2(60.0, 60.0))] {
+            let mut input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(300.0, 300.0))),
+                ..Default::default()
+            };
+            if let Some(pos) = pointer {
+                input.events.push(egui::Event::PointerMoved(pos));
+            }
+            ctx.run_ui(input, |root| {
+                egui::CentralPanel::default().show(root, |ui| {
+                    for entry in &entries {
+                        heights.push(list_row(ui, 36.0, false, entry).rect.height());
+                    }
+                });
+            })
+            .textures_delta
+            .clear();
+        }
+        assert!(heights.iter().all(|h| *h == 36.0), "{heights:?}");
     }
 
     #[test]

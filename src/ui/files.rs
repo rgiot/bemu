@@ -136,7 +136,12 @@ impl FileBrowser {
                     } else {
                         name.clone()
                     };
-                    let response = ui.selectable_label(!is_dir && *name == self.name, label);
+                    // a long name scrolls instead of wrapping onto more lines
+                    let response = crate::ui::marquee::Marquee::new(label)
+                        .button()
+                        .selected(!is_dir && *name == self.name)
+                        .max_width(ui.available_width())
+                        .show(ui);
                     if response.clicked() {
                         if *is_dir {
                             enter = Some(self.folder.join(name));
