@@ -228,7 +228,7 @@ def page(data):
     legend = '<div class="legend"><span class="tag ok">Green border: the real screen and bemu agree</span><span class="tag bad">Red border: they differ</span><span class="tag none">Grey border: not compared (no real photo, other moment, or not comparable)</span></div>'
     return (f'<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
             f'<title>Bemu against real CPCs</title><style>{CSS}</style>'
-            f'<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono&family=IBM+Plex+Sans:wght@400;600&display=swap"></head><body>'
+            f'<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono&amp;family=IBM+Plex+Sans:wght@400;600&amp;display=swap"></head><body>'
             f'<main><header><h1>Bemu against real CPCs</h1>{intro}{legend}</header><nav>{nav}</nav>{"".join(blocks)}</main></body></html>')
 
 
