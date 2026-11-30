@@ -134,6 +134,17 @@ fn a_disc_goes_in_drive_a_and_starts() {
 }
 
 #[test]
+fn a_disc_starts_on_a_cpc_plus_too() {
+    // its firmware takes longer to read keys: the start of the typed line was lost
+    for model in ["6128plus"] {
+        let mut host = Host::new(model);
+        host.open("game.dsk", disc()).unwrap();
+        host.run(10.0);
+        assert!(host.marked(), "{model}");
+    }
+}
+
+#[test]
 fn a_program_starts_on_a_machine_as_at_power_on_not_over_the_last_ones_ram() {
     // Red Pill reads RAM it never wrote: what a program left must not be there for the next one
     let mut host = Host::new("6128");

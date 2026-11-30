@@ -919,6 +919,11 @@ impl Motherboard {
         roms.upper_rom = Flag::Enable;
         roms.rom_number = 0;
         self.force_rom_config(roms);
+        // twice: where the Gate Array's sequencer stands when the Z80 leaves reset depends on what
+        // the machine was doing (a reset of a machine that had run a while left it 2 ticks away
+        // from a fresh machine's, which a demo as Logon System's Red Pill notices); a reset of a
+        // machine just reset is always the same
+        self.stabilize_run();
         self.stabilize_run();
     }
 

@@ -39,6 +39,10 @@ const KM_WAIT_CHAR_ENTRY: u16 = 0xbb06;
 /// first scans of the keyboard is lost (measured: at 20 ms after, not at 50 ms).
 const KEY_SETTLE_T_STATES: usize = T_STATES_PER_SECOND / 10;
 
+/// The same on a CPC+: its firmware reaches that routine at about 0.87 s but takes until about
+/// 1.4 s to take keys (measured: a line typed at 1.2 s is lost, at 1.4 s it is read).
+const KEY_SETTLE_PLUS_T_STATES: usize = T_STATES_PER_SECOND * 6 / 10;
+
 /// Before this, the jumpblock may not be set up yet: its bytes mean nothing.
 const JUMPBLOCK_READY: usize = T_STATES_PER_SECOND / 4;
 
@@ -178,7 +182,8 @@ impl Typist {
             }
             self.waiting_for_a_key = None;
             // a key pressed in the first scans after it is lost (between 20 and 50 ms): 100 ms
-            self.next_at = now + if waiting { KEY_SETTLE_T_STATES } else { 0 };
+            let settle = if motherboard.model().is_plus() { KEY_SETTLE_PLUS_T_STATES } else { KEY_SETTLE_T_STATES };
+            self.next_at = now + if waiting { settle } else { 0 };
             return false;
         }
         // the jumpblock set up (or changed: another firmware), its routine watched
