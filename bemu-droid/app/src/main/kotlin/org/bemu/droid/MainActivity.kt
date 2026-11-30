@@ -22,6 +22,9 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -586,7 +589,12 @@ fun SpeedOverlay(handle: Long) {
             text,
             color = Color.Yellow,
             fontSize = 10.sp,
-            modifier = Modifier.windowInsetsPadding(WindowInsets.statusBars).background(Color(0x88000000)).padding(2.dp),
+            modifier = Modifier
+                // clear of the notch and the rounded corners
+                .windowInsetsPadding(WindowInsets.displayCutout.union(WindowInsets.statusBars).union(WindowInsets.systemBars))
+                .padding(start = 12.dp, top = 4.dp)
+                .background(Color(0x88000000))
+                .padding(2.dp),
         )
     }
 }
