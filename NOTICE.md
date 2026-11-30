@@ -4,13 +4,13 @@
 
 bemu's source code is licensed under either of the [MIT licence](LICENSE-MIT) or the
 [Apache License, Version 2.0](LICENSE-APACHE), at your option. That covers this repository's code:
-the emulator, the web package, the Android app (bemu-droid) and their tools. cpclib
+the emulator, the web package, the Android app (bemu-droid), the libretro core (bemu-libretro) and their tools. cpclib
 ([cpcsdk/rust.cpclib](https://github.com/cpcsdk/rust.cpclib)), from the same author, is under the
 MIT licence.
 
 ## bemu's binaries: GNU GPL, version 3
 
-The desktop executables and the Android app link the **HxC floppy library** (`hxcfe`, `hxcfe-sys`:
+The desktop executables, the Android app and the libretro core link the **HxC floppy library** (`hxcfe`, `hxcfe-sys`:
 HFE images), which is GPL-3.0-only, with parts under the GPL-2.0-or-later (ADFlib, the FAT File IO
 Library, libsap). As combined works, **these binaries are distributed under the
 [GNU GPL, version 3](LICENSE-GPL-3.0)**. bemu's own code keeps its MIT / Apache-2.0 licence, which
@@ -20,7 +20,7 @@ Their corresponding source is:
 - this repository, at the release's tag;
 - [cpcsdk/rust.cpclib](https://github.com/cpcsdk/rust.cpclib) at the commit the release was built
   from;
-- the crates at the versions of `Cargo.lock`, `web/Cargo.lock` and `bemu-droid/rust/Cargo.lock`.
+- the crates at the versions of `Cargo.lock`, `web/Cargo.lock`, `bemu-droid/rust/Cargo.lock` and `bemu-libretro/Cargo.lock`.
 
 The web package does not contain HxC: it is MIT / Apache-2.0 plus the third-party components it
 lists.

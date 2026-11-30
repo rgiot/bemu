@@ -6,7 +6,7 @@ use amsrust::machine::{Config, Input, Machine, JOY_DOWN, JOY_FIRE1, JOY_FIRE2, J
 use amsrust::psg::AudioConfig;
 use libretro_sys::*;
 use std::cell::RefCell;
-use std::ffi::{c_char, c_uint, c_void};
+use std::ffi::{c_char, c_uint, c_void, CStr};
 
 const RATE: u32 = 44_100;
 const WIDTH: u32 = 768;
@@ -25,6 +25,30 @@ struct Core {
     size: (u32, u32),
 }
 
+/// The core options: (key, description and values) of ENVIRONMENT_SET_VARIABLES.
+const OPTIONS: [(&CStr, &CStr); 4] = [
+    (c"bemu_model", c"Model; 6128|464|664|6128plus|464plus|gx4000"),
+    (c"bemu_crtc", c"CRTC; auto|0|1|2|3|4"),
+    (c"bemu_language", c"Language (ROMs and keyboard); en|fr"),
+    (c"bemu_autorun", c"Autorun the disc or tape; enabled|disabled"),
+];
+
+/// The settings the frontend holds, over the defaults.
+fn settings(env: Option<EnvironmentFn>) -> Config {
+    let get = |key: &CStr| {
+        let mut var = Variable { key: key.as_ptr(), value: std::ptr::null() };
+        let found = env.is_some_and(|env| unsafe { env(ENVIRONMENT_GET_VARIABLE, &mut var as *mut _ as *mut c_void) });
+        (found && !var.value.is_null()).then(|| unsafe { CStr::from_ptr(var.value) }.to_string_lossy().into_owned())
+    };
+    let mut config = Config::default();
+    config.display = "raw".into(); // the frontend's shaders draw the monitor
+    config.model = get(OPTIONS[0].0).unwrap_or(config.model);
+    config.crtc = get(OPTIONS[1].0).and_then(|crtc| crtc.parse().ok());
+    config.language = get(OPTIONS[2].0).unwrap_or(config.language);
+    config.autorun = get(OPTIONS[3].0).is_none_or(|v| v == "enabled");
+    config
+}
+
 // libretro calls a core from one thread
 thread_local!(static CORE: RefCell<Core> = RefCell::new(Core::default()));
 fn core<T>(f: impl FnOnce(&mut Core) -> T) -> T {
@@ -40,7 +64,12 @@ fn core<T>(f: impl FnOnce(&mut Core) -> T) -> T {
 #[no_mangle] pub extern "C" fn retro_set_audio_sample_batch(f: AudioSampleBatchFn) { core(|c| c.audio = Some(f)) }
 #[no_mangle] pub extern "C" fn retro_set_input_poll(f: InputPollFn) { core(|c| c.poll = Some(f)) }
 #[no_mangle] pub extern "C" fn retro_set_input_state(f: InputStateFn) { core(|c| c.input = Some(f)) }
-#[no_mangle] pub extern "C" fn retro_set_environment(f: EnvironmentFn) { core(|c| c.env = Some(f)) }
+#[no_mangle] pub extern "C" fn retro_set_environment(f: EnvironmentFn) {
+    let mut variables: Vec<Variable> = OPTIONS.iter().map(|(key, text)| Variable { key: key.as_ptr(), value: text.as_ptr() }).collect();
+    variables.push(Variable { key: std::ptr::null(), value: std::ptr::null() });
+    unsafe { f(ENVIRONMENT_SET_VARIABLES, variables.as_mut_ptr() as *mut c_void) };
+    core(|c| c.env = Some(f))
+}
 
 #[no_mangle]
 pub unsafe extern "C" fn retro_get_system_info(info: *mut SystemInfo) {
@@ -64,7 +93,10 @@ pub unsafe extern "C" fn retro_get_system_av_info(info: *mut SystemAvInfo) {
 /// A key of the frontend's keyboard: its character (symbolic) or, for the others, its RETROK code.
 unsafe extern "C" fn key_event(down: bool, code: c_uint, character: u32, _: u16) {
     let keys = match (char::from_u32(character).filter(|c| !c.is_control()), code) {
-        (Some(c), _) => KeyboardLayout::Uk.keys_of_char(c).unwrap_or_default(),
+        (Some(c), _) => core(|core| core.machine.as_ref().map(|m| m.motherboard.keyboard_layout()))
+            .unwrap_or(KeyboardLayout::Uk)
+            .keys_of_char(c)
+            .unwrap_or_default(),
         (_, 8 | 127) => vec![CpcKey::Del],
         (_, 9) => vec![CpcKey::Tab],
         (_, 13) => vec![CpcKey::Return],
@@ -93,7 +125,7 @@ pub unsafe extern "C" fn retro_load_game(game: *const GameInfo) -> bool {
             env(ENVIRONMENT_SET_PIXEL_FORMAT, &mut format as *mut _ as *mut c_void);
             env(ENVIRONMENT_SET_KEYBOARD_CALLBACK, &mut keyboard as *mut _ as *mut c_void);
         }
-        let Ok(mut machine) = Machine::new(Config::default(), std::env::temp_dir()) else { return false };
+        let Ok(mut machine) = Machine::new(settings(c.env), std::env::temp_dir()) else { return false };
         machine.set_audio(Some(AudioConfig { sample_rate: RATE, stereo: true, dc_filter: true }));
         let loaded = machine.load(&name, bytes).is_ok();
         c.machine = Some(machine);
@@ -112,10 +144,17 @@ pub unsafe extern "C" fn retro_load_game(game: *const GameInfo) -> bool {
 
 #[no_mangle]
 pub extern "C" fn retro_run() {
-    core(|c| {
-        let (Some(poll), Some(input), Some(video), Some(audio)) = (c.poll, c.input, c.video, c.audio) else { return };
-        let Some(machine) = c.machine.as_mut() else { return };
+    // the frontend's key events (key_event) come while it polls: not inside the borrow of the core
+    if let Some(poll) = core(|c| c.poll) {
         unsafe { poll() };
+    }
+    core(|c| {
+        let (Some(input), Some(video), Some(audio)) = (c.input, c.video, c.audio) else { return };
+        let Some(machine) = c.machine.as_mut() else { return };
+        let mut changed = false;
+        if c.env.is_some_and(|env| unsafe { env(ENVIRONMENT_GET_VARIABLE_UPDATE, &mut changed as *mut _ as *mut c_void) }) && changed {
+            let _ = machine.configure(settings(c.env)); // a new machine when the hardware changes
+        }
         let held = |id| unsafe { input(0, DEVICE_JOYPAD, 0, id) != 0 };
         c.keys.joystick(
             [(DEVICE_ID_JOYPAD_UP, JOY_UP), (DEVICE_ID_JOYPAD_DOWN, JOY_DOWN), (DEVICE_ID_JOYPAD_LEFT, JOY_LEFT),
@@ -158,7 +197,7 @@ mod tests {
 
     thread_local!(static SEEN: Cell<(u32, u32, usize, usize)> = Cell::new((0, 0, 0, 0)));
 
-    unsafe extern "C" fn env(_: c_uint, _: *mut c_void) -> bool { true }
+    unsafe extern "C" fn env(_: c_uint, _: *mut c_void) -> bool { false }
     unsafe extern "C" fn video(_: *const c_void, w: c_uint, h: c_uint, _: usize) { SEEN.with(|s| s.set((w, h, s.get().2, s.get().3))) }
     unsafe extern "C" fn audio(_: *const i16, frames: usize) -> usize { SEEN.with(|s| s.set((s.get().0, s.get().1, frames, s.get().3 + 1))); frames }
     unsafe extern "C" fn poll() {}
