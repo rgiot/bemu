@@ -207,6 +207,7 @@ impl Machine {
                 return Ok(None);
             }
             Kind::Amsdos => return self.start_program(name, &bytes),
+            Kind::Script => return Err(format!("{name}: CSL scripts are played by the desktop emulator")),
         };
         let old = self.medium.replace(Medium {
             kind,

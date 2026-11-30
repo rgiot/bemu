@@ -62,6 +62,18 @@
                 <data android:pathPattern=".*\\..*\\.sna" />
                 <data android:pathPattern=".*\\..*\\..*\\.sna" />
                 <data android:pathPattern=".*\\..*\\..*\\..*\\.sna" />
+                <data android:pathPattern=".*\\.zip" />
+                <data android:pathPattern=".*\\..*\\.zip" />
+                <data android:pathPattern=".*\\..*\\..*\\.zip" />
+                <data android:pathPattern=".*\\..*\\..*\\..*\\.zip" />
+                <data android:pathPattern=".*\\.7z" />
+                <data android:pathPattern=".*\\..*\\.7z" />
+                <data android:pathPattern=".*\\..*\\..*\\.7z" />
+                <data android:pathPattern=".*\\..*\\..*\\..*\\.7z" />
+                <data android:pathPattern=".*\\.rar" />
+                <data android:pathPattern=".*\\..*\\.rar" />
+                <data android:pathPattern=".*\\..*\\..*\\.rar" />
+                <data android:pathPattern=".*\\..*\\..*\\..*\\.rar" />
                 <data android:pathPattern=".*\\.tzx" />
                 <data android:pathPattern=".*\\..*\\.tzx" />
                 <data android:pathPattern=".*\\..*\\..*\\.tzx" />
@@ -104,6 +116,9 @@
                 <data android:mimeType="application/zip" />
                 <data android:mimeType="application/x-zip-compressed" />
                 <data android:mimeType="application/x-7z-compressed" />
+                <data android:mimeType="application/vnd.rar" />
+                <data android:mimeType="application/x-rar-compressed" />
+                <data android:mimeType="application/x-rar" />
             </intent-filter>
 
             <!-- shared from another app -->
