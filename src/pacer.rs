@@ -23,8 +23,11 @@ const BUSY_MAX_MS: f64 = 100.0;
 const REALTIME_BUDGET_MS: f64 = FRAME_MS;
 /// Frame skip 'auto': behind, the sound has less than this share of its target queued. A machine
 /// too slow for real time then stops making the picture of some frames, so the program keeps its
-/// 50 Hz: at most [`MAX_HIDDEN_FRAMES`] in a row, a picture at least every third frame.
+/// 50 Hz. Graduated: just behind, one frame in a row at most (a picture every other frame); far
+/// behind (less than [`FAR_BEHIND_SHARE`] queued), [`MAX_HIDDEN_FRAMES`] in a row, a picture at
+/// least every third frame.
 const BEHIND_SHARE: f64 = 0.5;
+const FAR_BEHIND_SHARE: f64 = 0.2;
 const MAX_HIDDEN_FRAMES: u32 = 2;
 
 /// What the pacer runs on: the page's clock, the machine and the sound.
@@ -129,7 +132,7 @@ impl Pacer {
             speed: 1.0,
             counters: Counters::default(),
             hidden_run: 0,
-            frame_skip: false,
+            frame_skip: true,
             outgoing: Vec::new(),
         }
     }
@@ -146,7 +149,7 @@ impl Pacer {
         self.refreshes_per_frame
     }
 
-    /// Whether a machine behind may skip the picture of some frames ('auto'; off by default).
+    /// Whether a machine behind may skip the picture of some frames ('auto'; on by default).
     pub fn set_frame_skip(&mut self, on: bool) {
         self.frame_skip = on;
     }
@@ -278,13 +281,28 @@ impl Pacer {
     /// (frame skip 'auto' only): the sound has less than half its target queued (without sound:
     /// more than a frame owed). A frame is shown at least every `MAX_HIDDEN_FRAMES + 1`.
     fn hide_when_behind<E: Env>(&mut self, env: &mut E) -> bool {
-        let behind = self.frame_skip
-            && self.speed == 1.0
-            && match &self.audio {
-                Some(audio) => self.audio_buffered(env.now()) < audio.target * BEHIND_SHARE,
-                None => self.owed >= 2.0 * FRAME_MS,
-            };
-        if behind && self.hidden_run < MAX_HIDDEN_FRAMES {
+        // how far behind: 0 = not, 1 = a little, 2 = a lot
+        let level = if !self.frame_skip || self.speed != 1.0 {
+            0
+        } else {
+            match &self.audio {
+                Some(audio) => {
+                    let queued = self.audio_buffered(env.now());
+                    if queued < audio.target * FAR_BEHIND_SHARE {
+                        2
+                    } else if queued < audio.target * BEHIND_SHARE {
+                        1
+                    } else {
+                        0
+                    }
+                }
+                None if self.owed >= 3.0 * FRAME_MS => 2,
+                None if self.owed >= 2.0 * FRAME_MS => 1,
+                None => 0,
+            }
+        };
+        let allowed = if level == 2 { MAX_HIDDEN_FRAMES } else { 1 };
+        if level > 0 && self.hidden_run < allowed {
             self.hidden_run += 1;
             return true;
         }
@@ -617,8 +635,9 @@ mod test {
     }
 
     #[test]
-    fn every_picture_is_made_by_default_however_far_behind_the_sound() {
+    fn every_picture_is_made_when_frame_skip_is_off_however_far_behind_the_sound() {
         let (mut p, mut env) = (Pacer::new(), Fake::new(0.0));
+        p.set_frame_skip(false);
         env.audio = 960 * 2;
         p.attach_audio(&mut env, 48_000.0);
         p.start();
@@ -627,6 +646,22 @@ mod test {
             silent_report(&mut p, &mut env, 0.0, 0.0, true);
         }
         assert_eq!(env.unseen, 0);
+    }
+
+    #[test]
+    fn a_little_behind_the_sound_a_picture_is_made_every_other_frame_at_most() {
+        let (mut p, mut env) = (Pacer::new(), Fake::new(0.0));
+        env.audio = 960 * 2;
+        p.attach_audio(&mut env, 48_000.0);
+        // 35 ms queued of a 60 ms target: behind (< 50%), not far behind (> 20%)
+        p.audio.as_mut().unwrap().fill = 48_000.0 * 0.035;
+        for _ in 0..10 {
+            p.audio.as_mut().unwrap().arrived_at = env.now;
+            p.audio.as_mut().unwrap().fill = 48_000.0 * 0.035;
+            p.audio.as_mut().unwrap().playing = false;
+            p.hide_when_behind(&mut env);
+            assert!(p.hidden_run <= 1, "one hidden frame in a row when just behind");
+        }
     }
 
     #[test]

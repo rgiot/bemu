@@ -202,7 +202,7 @@ export class Bemu {
                     ? await WorkerTransport.create({ canvas, config, webgpu: attempt.webgpu, wasmUrl: options.wasmUrl })
                     : await Bemu.#localTransport(canvas, config, attempt.webgpu, options.wasmUrl);
                 const emu = new Bemu(canvas, transport, options, size);
-                if (frameSkip) await emu.setFrameSkip(frameSkip);
+                await emu.setFrameSkip(frameSkip ?? 'auto');
                 if (options.autoStart) emu.start();
                 return emu;
             } catch (error) {

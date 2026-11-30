@@ -88,7 +88,7 @@ slower.
   | `brightness` | `-100` to `100`: the picture brighter or darker (a bounded gamma curve; darker also lowers the full levels). `0` leaves it as it is | `0` |
   | `hHold`, `vHold` | `-100` to `100`: the monitor's hold knobs. `0` is steady; H-hold slides the picture sideways and tears it near the ends, V-hold rolls it below about -60 and above about 60 | `0` |
   | `menu` | `false` hides the menu bar, the command palette (Ctrl+Shift+P) and the debugger's windows drawn over the picture (WebGPU / WebGL only) | `true` |
-  | `frameSkip` | `'off'`: every frame's picture is made, however slow the machine (what a video recording wants: nothing is skipped); `'auto'`: a machine too slow for real time makes no picture for some frames, see "A machine too slow". Not part of the machine: `configure()` keeps the current value when it is not given | `'off'` |
+  | `frameSkip` | `'off'`: every frame's picture is made, however slow the machine (what a video recording wants: nothing is skipped); `'auto'`: a machine too slow for real time makes no picture for some frames, see "A machine too slow". Not part of the machine: `configure()` keeps the current value when it is not given | `'auto'` |
   | `keyboard` | `'symbolic'`: a key types the character it types on your keyboard (whatever its language and the CPC's), for typing; `'positional'`: a key presses the CPC key at its place (`KeyboardEvent.code`), for games | `'symbolic'` |
 
 - **`options`**:
@@ -201,15 +201,16 @@ have the focus, to the CPC otherwise.
 
 ### A machine too slow
 
-By default (`frameSkip: 'off'`) every frame's picture is made, however slow the machine: a video
-recorded from the canvas is perfect, if the emulation is slower than real time. With
-`frameSkip: 'auto'`, at normal speed, when the machine cannot keep real time (the sound has less
-than half of its target queued; without sound, more than a frame is owed), the engine stops making
-the picture of some frames: a frame without picture costs about a third less, and the program runs
-the same (same state, same sound). At most two frames in a row, so a picture comes at least every
-third frame (17 a second). The game keeps its 50 Hz where it would slow down, in exchange for a less
+By default (`frameSkip: 'auto'`), at normal speed, when the machine cannot keep real time (the
+sound has less than half of its target queued; without sound, more than two frames are owed), the
+engine stops making the picture of some frames: a frame without picture costs about a quarter less,
+and the program runs the same (same state, same sound). Graduated: just behind, a picture at least
+every other frame (25 a second); far behind (under a fifth of the target queued), at most two frames
+in a row, a picture at least every third frame (17 a second). With `frameSkip: 'off'` every frame's
+picture is made, however slow the machine: a video recorded from the canvas is perfect, if the
+emulation is slower than real time. The game keeps its 50 Hz where it would slow down, in exchange for a less
 fluid picture. `stats.performance.hidden` counts them; the demo shows it (its "Frame skip" menu, or
-`?frameskip=auto`). The native window has it too (Video > Skip frames when too slow, `frameSkip` in the saved configuration), behind the sound device's clock; a video, WAV or YM recording, a screenshot series, the debugger, a CSL script and the I/O overlay always see every frame. On a native build (CPC+ game, 12 emulated seconds per measure): every frame
+`?frameskip=off`). The native window has it too (Video > Skip frames when too slow, `frameSkip` in the saved configuration), behind the sound device's clock; a video, WAV or YM recording, a screenshot series, the debugger, a CSL script and the I/O overlay always see every frame. On a native build (CPC+ game, 12 emulated seconds per measure): every frame
 shown 1.21 times real time, one frame in two 1.48, one in three 1.60
 (`cargo run --release --example bench_frameskip -- game.cpr 12 2`).
 
