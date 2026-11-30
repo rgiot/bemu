@@ -59,6 +59,8 @@ struct Host {
     motherboard: Motherboard,
     debugger: DebugServer,
     settings: HostSettings,
+    /// The folder of the script a `RunCsl` request played.
+    csl_folder: Option<Option<std::path::PathBuf>>,
 }
 
 impl Host {
@@ -69,7 +71,7 @@ impl Host {
         while motherboard.t_state_counter().value() < 4 * T_STATES_PER_SECOND {
             motherboard.execute_next_opcode_no_video();
         }
-        Self { motherboard, debugger: DebugServer::offline(), settings: HostSettings::default() }
+        Self { motherboard, debugger: DebugServer::offline(), settings: HostSettings::default(), csl_folder: None }
     }
 
     fn open(&mut self, name: &str, data: Vec<u8>) -> Result<(), CommandError> {
@@ -113,7 +115,10 @@ impl CommandTarget for Host {
     fn settings_mut(&mut self) -> Option<&mut HostSettings> {
         Some(&mut self.settings)
     }
-    fn request(&mut self, _: HostRequest) -> Result<(), CommandError> {
+    fn request(&mut self, request: HostRequest) -> Result<(), CommandError> {
+        if let HostRequest::RunCsl { folder, .. } = request {
+            self.csl_folder = Some(folder);
+        }
         Ok(())
     }
     fn can(&self, _: &HostRequest) -> bool {
@@ -131,6 +136,21 @@ fn a_disc_goes_in_drive_a_and_starts() {
     assert!(host.motherboard.fdc().has_disk(FdcDrive::A));
     host.run(8.0);
     assert!(host.marked());
+}
+
+#[test]
+fn a_csl_script_opened_from_a_file_searches_its_own_folder() {
+    let folder = std::env::temp_dir().join("bemu-open-csl-test");
+    std::fs::create_dir_all(&folder).unwrap();
+    let script = folder.join("demo.csl");
+    std::fs::write(&script, "csl_version 1.1\n").unwrap();
+    let mut host = Host::new("6128");
+    Command::with_arg("file-open", Arg::Path(script)).unwrap().execute(&mut host).unwrap();
+    assert_eq!(host.csl_folder, Some(Some(folder)));
+    // given as bytes (the web), there is no folder
+    host.csl_folder = None;
+    host.open("demo.csl", b"csl_version 1.1\n".to_vec()).unwrap();
+    assert_eq!(host.csl_folder, Some(None));
 }
 
 #[test]

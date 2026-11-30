@@ -13,6 +13,12 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
     match command.id {
         "file-open" => {
             let arg = arg!(command, "Open a file", ArgKind::OpenFile(&[]));
+            // a script keeps its path: its files (discs, snapshots) are searched in its folder
+            if let Arg::Path(path) = &arg {
+                if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("csl")) {
+                    return execute(Command::with_arg("csl-load", arg.clone())?, target);
+                }
+            }
             let (name, bytes) = arg.bytes()?;
             open_file(target, &name, bytes)
         }
