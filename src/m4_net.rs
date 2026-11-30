@@ -643,14 +643,41 @@ fn http_get_traced(url: &str) -> Result<(String, Vec<u8>), String> {
     } else {
         format!("http://{url}")
     };
-    for hop in 0..5 {
+    // the cookies the sites set along the way (cpcrulez.fr hands one out in a redirect and
+    // wants it back): name=value by host, for this request only
+    let mut cookies: Vec<(String, String, String)> = Vec::new();
+    for hop in 0..8 {
         if hop > 0 {
             eprintln!("M4 wifi: redirected to {url}");
         }
-        let response = agent_for(&url).get(&url).call().map_err(|e| match e {
+        let host = url
+            .split("://")
+            .nth(1)
+            .unwrap_or(&url)
+            .split(['/', '?'])
+            .next()
+            .unwrap_or_default()
+            .to_owned();
+        let mut request = agent_for(&url).get(&url);
+        let jar: Vec<String> = cookies
+            .iter()
+            .filter(|(h, _, _)| *h == host)
+            .map(|(_, name, value)| format!("{name}={value}"))
+            .collect();
+        if !jar.is_empty() {
+            request = request.set("Cookie", &jar.join("; "));
+        }
+        let response = request.call().map_err(|e| match e {
             ureq::Error::Status(code, _) => format!("{url}: HTTP {code}"),
             ureq::Error::Transport(transport) => format!("{url}: {transport}"),
         })?;
+        for set in response.all("set-cookie") {
+            if let Some((name, value)) = set.split(';').next().and_then(|c| c.split_once('=')) {
+                let (name, value) = (name.trim().to_owned(), value.trim().to_owned());
+                cookies.retain(|(h, n, _)| !(*h == host && *n == name));
+                cookies.push((host.clone(), name, value));
+            }
+        }
         if (300..400).contains(&response.status()) {
             let location = response
                 .header("location")
