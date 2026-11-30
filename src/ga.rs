@@ -1533,7 +1533,7 @@ impl GateArray {
                 self.byte_pens[tick] = (raw, dispen_border, extended);
             }
             if tick <= DISPEN_LATCH_TICKS {
-                self.byte_shown[tick] = if mode == Some(VideoMode::Mode2) {
+                self.byte_shown[tick] = if mode == Some(VideoMode::Mode2) && self.plus.is_none() {
                     Some(tick)
                 } else {
                     tick.checked_sub(1)
@@ -1571,7 +1571,10 @@ impl GateArray {
                     }
                     None => true,
                 };
-            let pixel = if mode == Some(VideoMode::Mode2) {
+            // (the discrete Gate Array shows the pixels of mode 2 one pixel earlier than the other
+            // modes: the ASIC does not: (re)Wired's lines in mode 2 have its bar where the others do)
+            let early = mode == Some(VideoMode::Mode2) && self.plus.is_none();
+            let pixel = if early {
                 starts = new_pixel;
                 computed
             } else {
@@ -1580,7 +1583,7 @@ impl GateArray {
             };
             self.shown_previous = computed;
             self.start_previous = new_pixel;
-            self.rgb_delayed = mode != Some(VideoMode::Mode2);
+            self.rgb_delayed = !early;
             // the black zone of an R3l=2 window comes BLANK_DELAY_TICKS later (see the constant); the
             // HSYNC-GA's own blanking does not
             self.blank_ring.push(self.blank_window);
