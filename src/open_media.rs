@@ -18,6 +18,8 @@ pub enum Kind {
     Tape,
     /// An AMSDOS file, header included: put in memory.
     Amsdos,
+    /// A CSL script: played.
+    Script,
 }
 
 impl Kind {
@@ -29,6 +31,7 @@ impl Kind {
             Kind::Snapshot => "snapshot",
             Kind::Tape => "tape",
             Kind::Amsdos => "Amsdos file",
+            Kind::Script => "CSL script",
         }
     }
 
@@ -40,6 +43,7 @@ impl Kind {
             Kind::Snapshot => 2,
             Kind::Tape => 3,
             Kind::Amsdos => 4,
+            Kind::Script => 5,
         }
     }
 }
@@ -86,6 +90,7 @@ pub fn classify(name: &str, bytes: &[u8]) -> Result<Kind, Unknown> {
         "cdt" | "tzx" => return Ok(Kind::Tape),
         "cpr" => return Ok(Kind::Cartridge),
         "sna" => return Ok(Kind::Snapshot),
+        "csl" => return Ok(Kind::Script),
         _ => {}
     }
     if crate::amsdos_file::has_header(bytes) {
@@ -149,6 +154,10 @@ pub fn archive_entries(bytes: &[u8]) -> Vec<ArchiveEntry> {
         .filter_map(|(path, data)| {
             let name = path.rsplit(['/', '\\']).next().unwrap_or(&path);
             let kind = classify(name, &data).ok()?;
+            // a script of an archive has not its files beside it
+            if kind == Kind::Script {
+                return None;
+            }
             // an AMSDOS file the emulator cannot put in memory (a screen, a text, a protected
             // program) is not one to open
             if kind == Kind::Amsdos
@@ -208,6 +217,7 @@ mod tests {
         assert_eq!(classify("x", b"MV - SNA..."), Ok(Kind::Snapshot));
         assert_eq!(classify("x.CDT", b"..."), Ok(Kind::Tape));
         assert_eq!(classify("x", b"ZXTape!\x1a"), Ok(Kind::Tape));
+        assert_eq!(classify("demo.CSL", b"csl_version 1.1"), Ok(Kind::Script));
         assert_eq!(classify("x.txt", b"hello"), Err(Unknown::Unrecognised));
     }
 

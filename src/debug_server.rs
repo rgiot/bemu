@@ -1211,15 +1211,17 @@ impl DebugServer {
             || self.autostart.as_ref().is_some_and(|typist| typist.started())
     }
 
-    /// Restart the machine and type `text` once BASIC waits for a key (File > Autorun: a disc or a
+    /// Power the machine off and on and type `text` once BASIC waits for a key (File > Autorun: a disc or a
     /// tape just inserted starts by itself). The windows and the pages call it; a CSL script and
     /// the API do not (their timing is their own).
     pub fn autorun(&mut self, motherboard: &mut Motherboard, text: &str) {
-        motherboard.restart();
+        // a power cycle, not a reset: a program that reads the RAM it never wrote (Logon System's
+        // Red Pill) needs the machine as it is at power on, not the previous program's leftovers
+        motherboard.power_cycle();
         self.autostart = Some(crate::autorun::typist(text, motherboard));
     }
 
-    /// Restart the machine, then once BASIC waits for a key run `inject` on it (a program put in
+    /// Power the machine off and on, then once BASIC waits for a key run `inject` on it (a program put in
     /// memory, started) and type `text`: what `load-file` and `run-file` do on a machine that plays
     /// (a program in memory is a program of the BASIC that has just started).
     pub fn when_ready(
@@ -1228,7 +1230,7 @@ impl DebugServer {
         text: &str,
         inject: Option<crate::motherboard::PcTrigger>,
     ) {
-        motherboard.restart();
+        motherboard.power_cycle();
         let mut typist = crate::autorun::typist(text, motherboard);
         if let Some(inject) = inject {
             typist = typist.with_inject(inject);

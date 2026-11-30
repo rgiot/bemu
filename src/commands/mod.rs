@@ -143,6 +143,13 @@ pub fn file_picker(id: &str) -> Option<&'static [&'static str]> {
     })
 }
 
+/// Whether the command `id` does not exist in this build, so that no menu, nor the palette, shows it
+/// (the online catalogues are not on the web, nor without the `databases` feature).
+pub fn absent(id: &str) -> bool {
+    matches!(id, "demozoo-open" | "pouet-open" | "cpc-power-open" | "cpc-rulez-open")
+        && !cfg!(all(feature = "databases", feature = "gui", not(target_arch = "wasm32")))
+}
+
 /// Every command, in menu order.
 pub fn all() -> &'static [CommandSpec] {
     COMMANDS

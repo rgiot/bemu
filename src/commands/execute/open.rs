@@ -93,7 +93,7 @@ fn open_one(target: &mut dyn CommandTarget, name: &str, bytes: Vec<u8>) -> Comma
     let kind = open_media::classify(name, &bytes).map_err(|why| match why {
         Unknown::Page => failed(format!("{name} is a web page, not a file")),
         Unknown::Unrecognised => failed(format!(
-            "{name}: not a disc, a cartridge, a snapshot, a tape or an AMSDOS file"
+            "{name}: not a disc, a cartridge, a snapshot, a tape, an AMSDOS file or a CSL script"
         )),
     })?;
     let with = |id: &'static str, data: Vec<u8>| {
@@ -109,6 +109,7 @@ fn open_one(target: &mut dyn CommandTarget, name: &str, bytes: Vec<u8>) -> Comma
         Kind::Cartridge => media::insert_cartridge(target, name, &bytes, true),
         Kind::Snapshot => execute(with("snapshot-load", bytes)?, target),
         Kind::Tape => execute(with("tape-insert", bytes)?, target),
+        Kind::Script => execute(with("csl-load", bytes)?, target),
         Kind::Amsdos => {
             let program = crate::amsdos_file::parse(&bytes).map_err(|e| failed(format!("{name}: {e}")))?;
             let run = target.settings().is_none_or(|s| s.autorun);

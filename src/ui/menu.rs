@@ -90,7 +90,7 @@ fn level(
         }
     };
     for spec in commands::all() {
-        if spec.path.len() <= depth || spec.path[..depth] != *prefix {
+        if spec.path.len() <= depth || spec.path[..depth] != *prefix || commands::absent(spec.id) {
             continue;
         }
         if commands::SEPARATORS.contains(&(spec.id, depth)) {

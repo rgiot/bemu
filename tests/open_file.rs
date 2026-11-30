@@ -134,6 +134,16 @@ fn a_disc_goes_in_drive_a_and_starts() {
 }
 
 #[test]
+fn a_program_starts_on_a_machine_as_at_power_on_not_over_the_last_ones_ram() {
+    // Red Pill reads RAM it never wrote: what a program left must not be there for the next one
+    let mut host = Host::new("6128");
+    host.motherboard.write_base_ram(0x9000, 0x42);
+    assert!(host.marked());
+    host.open("game.dsk", disc()).unwrap();
+    assert!(!host.marked(), "the RAM was cleared");
+}
+
+#[test]
 fn an_amsdos_file_is_run_or_only_loaded_by_the_autorun_setting() {
     let mut host = Host::new("6128");
     host.open("GAME", amsdos()).unwrap();

@@ -179,7 +179,7 @@ pub fn choices() -> &'static [Choice] {
 pub fn entries() -> Vec<Entry> {
     let mut entries = Vec::new();
     let mut seen: Vec<*const Choice> = Vec::new();
-    for spec in COMMANDS {
+    for spec in COMMANDS.iter().filter(|spec| !super::absent(spec.id)) {
         if spec.kind != Kind::Radio {
             entries.push(Entry::Command(spec));
             continue;
