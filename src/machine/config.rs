@@ -91,7 +91,7 @@ impl Config {
 
     /// The machine, `model` replacing the configured one (a cartridge needs a CPC+), with its
     /// expansions and ROMs; `sd`: the M4's SD card folder.
-    pub fn build(&self, model: Option<CpcModel>, sd: &std::path::Path) -> Result<Motherboard, String> {
+    pub fn build(&self, model: Option<CpcModel>, #[allow(unused_variables)] sd: &std::path::Path) -> Result<Motherboard, String> {
         let model = match model {
             Some(model) => model,
             None => self.model()?,
