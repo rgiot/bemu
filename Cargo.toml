@@ -45,6 +45,8 @@ cubecl-runtime = { version = "=0.11.4", optional = true }
 zip = { version = "2", default-features = false, features = ["deflate"] }
 # 7z and tar.gz archives too
 sevenz-rust2 = { version = "0.24", default-features = false }
+# RAR archives (pure Rust, read only)
+rar-reader = "0.1"
 tar = { version = "0.4", default-features = false }
 flate2 = "1"
 # the menus, the command palette and the debugger's windows (`gui`), in the window and the page

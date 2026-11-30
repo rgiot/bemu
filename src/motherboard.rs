@@ -912,6 +912,13 @@ impl Motherboard {
         // what was waiting for the old run's firmware is not for this one
         self.pc_trigger = None;
         self.pc_watch = None;
+        // both ROMs paged in and BASIC selected, as a reset line leaves the machine: the firmware
+        // starts at &0000 from the lower ROM, whatever the program that ran had paged out
+        let mut roms = self.memory_config().0;
+        roms.lower_rom = Flag::Enable;
+        roms.upper_rom = Flag::Enable;
+        roms.rom_number = 0;
+        self.force_rom_config(roms);
         self.stabilize_run();
     }
 

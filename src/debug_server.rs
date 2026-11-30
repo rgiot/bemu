@@ -2511,7 +2511,7 @@ impl DebugServer {
             || bytes.starts_with(b"HXCPICFE")
             || bytes.starts_with(b"HXCHFEV3")
             || (crate::disc_image::is_archive(bytes)
-                && [".zip", ".7z", ".gz", ".tgz"].iter().any(|ext| {
+                && [".zip", ".7z", ".rar", ".gz", ".tgz"].iter().any(|ext| {
                     crate::disc_image::split_disc_spec(name)
                         .0
                         .to_ascii_lowercase()

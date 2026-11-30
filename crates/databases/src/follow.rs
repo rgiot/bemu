@@ -6,7 +6,7 @@ use crate::net::{safe_file_name, Client, Response};
 
 /// The extensions of what the emulator opens (and of the archives that hold it).
 pub const FILE_EXTENSIONS: &[&str] = &[
-    "zip", "7z", "gz", "tgz", "dsk", "hfe", "cpr", "sna", "cdt", "tzx", "bin", "bas",
+    "zip", "7z", "rar", "gz", "tgz", "dsk", "hfe", "cpr", "sna", "cdt", "tzx", "bin", "bas",
 ];
 
 /// How many pages are crossed before giving up.

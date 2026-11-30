@@ -84,7 +84,7 @@ pub fn media_kind(name: &str, bytes: &[u8]) -> Option<MediaKind> {
         "cpr" => Some(MediaKind::Cartridge),
         "sna" => Some(MediaKind::Snapshot),
         // an archive: its disc, else its cartridge
-        "zip" | "7z" | "gz" | "tgz" => {
+        "zip" | "7z" | "rar" | "gz" | "tgz" => {
             let discs = crate::disc_image::archive_disc_entries(bytes);
             if discs.is_empty() && crate::asic::Cartridge::from_bytes(bytes, name, None).is_ok() {
                 Some(MediaKind::Cartridge)

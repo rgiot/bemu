@@ -19,7 +19,7 @@ use crate::ppi::Brand;
 /// The RAM sizes of Machine > Memory expansion.
 pub const MACHINE_RAM_SIZES: [usize; 9] = [64, 128, 192, 256, 320, 384, 448, 512, 576];
 
-const DISC_FILES: &[&str] = &["dsk", "hfe", "zip", "7z", "gz"];
+const DISC_FILES: &[&str] = &["dsk", "hfe", "zip", "7z", "rar", "gz"];
 const SNAPSHOT_FILES: &[&str] = &["sna"];
 const TAPE_FILES: &[&str] = &["cdt", "tzx"];
 const TEXT_FILES: &[&str] = &["txt", "bas", "asc"];

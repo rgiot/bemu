@@ -342,7 +342,7 @@ impl CslFiles for MemFiles {
         }
         // as on disc: the only disc image (or archive) given stands in for one the script names wrongly
         let mut discs = self.files.iter().filter(|(file, _)| {
-            [".dsk", ".hfe", ".zip", ".7z", ".gz", ".tgz"]
+            [".dsk", ".hfe", ".zip", ".7z", ".rar", ".gz", ".tgz"]
                 .iter()
                 .any(|ext| file.ends_with(ext))
         });

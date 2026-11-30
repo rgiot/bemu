@@ -2,7 +2,7 @@
 //! the RulezCharge database of disc images: `GET /DSKapi.php?s=<text>` answers, for each file found,
 //! seven fields: 1 a control signature (`*01*`), 2 the text `RulezCharge`, 3 the date and time of the
 //! file, 4 the file name (`name.zip`), 5 the number of downloads, 6 the comment (file info), 7 the
-//! code of the download. The download is `/RulezCharge/index.php?s=<code>` (the form of the
+//! code of the download. The download is `/RulezCharge/index.php?download=<code>` (the form of the
 //! first version of this client: not confirmed since).
 //!
 //! When `DSKapi.php` does not answer (an error, or nothing at all) the search goes to the pages the
@@ -73,7 +73,7 @@ pub fn api_url(text: &str) -> String {
 
 /// The address of the download of `code`.
 pub fn api_download_url(code: &str) -> String {
-    format!("{HOME}/RulezCharge/index.php?s={}", encode(code.trim()))
+    format!("{HOME}/RulezCharge/index.php?download={}", encode(code.trim()))
 }
 
 /// Whether `line` is the control signature that opens a record (`*01*`).
@@ -446,7 +446,7 @@ mod tests {
         let page = rulez.search_with(&api, &Query { text: "fred".into(), ..Query::default() }, 0).unwrap();
         assert_eq!(page.entries[0].id, "ab12");
         let sheet = rulez.sheet_with(&|_| unreachable!(), "ab12").unwrap();
-        assert!(sheet.links[0].url.contains("RulezCharge/index.php?s=ab12"));
+        assert!(sheet.links[0].url.contains("RulezCharge/index.php?download=ab12"));
     }
 
     #[test]

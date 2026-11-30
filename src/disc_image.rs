@@ -598,12 +598,16 @@ fn zip_entry(bytes: &[u8], wanted: Option<&str>) -> Result<(String, Vec<u8>), St
     zip_entry_with(bytes, wanted, &DISC_EXTENSIONS, "disc image (.dsk, .hfe)")
 }
 
-/// Whether `bytes` is a zip, a 7z or a gzip (tar.gz) archive.
+/// Whether `bytes` is a zip, a 7z, a RAR or a gzip (tar.gz) archive.
 pub(crate) fn is_archive(bytes: &[u8]) -> bool {
     bytes.starts_with(b"PK\x03\x04")
         || bytes.starts_with(SEVENZ_MAGIC)
+        || bytes.starts_with(RAR_MAGIC)
         || bytes.starts_with(&[0x1f, 0x8b])
 }
+
+/// "Rar!", then the end of the signature of a RAR 4 (`1A 07 00`) or a RAR 5 (`1A 07 01 00`).
+const RAR_MAGIC: &[u8] = b"Rar!\x1a\x07";
 
 const SEVENZ_MAGIC: &[u8] = &[b'7', b'z', 0xBC, 0xAF, 0x27, 0x1C];
 
@@ -627,6 +631,21 @@ fn unpack_all(bytes: &[u8]) -> Result<Vec<(String, Vec<u8>)>, String> {
                 Ok(true)
             })
             .map_err(|e| format!("7z: {e}"))?;
+    } else if bytes.starts_with(RAR_MAGIC) {
+        let mut archive = rar_reader::Archive::new(std::io::Cursor::new(bytes))
+            .map_err(|e| format!("rar: {e}"))?;
+        for index in 0..archive.entries().len() {
+            let entry = &archive.entries()[index];
+            if !entry.is_file() {
+                continue;
+            }
+            // a path that would climb out of its folder is not a file of the program
+            let Ok(path) = entry.sanitized_path() else { continue };
+            // an entry that cannot be read (encrypted, a solid continuation) is left out, not the archive
+            if let Ok(content) = archive.extract_to_vec(index) {
+                files.push((path, content));
+            }
+        }
     } else {
         let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(bytes));
         for entry in archive.entries().map_err(|e| format!("tar.gz: {e}"))? {
@@ -808,7 +827,7 @@ pub fn archive_disc_entries_of_file(_spec: &str) -> Vec<String> {
 }
 
 /// The extensions of the archives a disc may come from.
-const ARCHIVE_EXTENSIONS: [&str; 4] = ["zip", "7z", "gz", "tgz"];
+const ARCHIVE_EXTENSIONS: [&str; 5] = ["zip", "7z", "rar", "gz", "tgz"];
 
 /// Split a disc argument into the file and, for a zip archive, the entry after a `#`
 /// (`games.zip#side b.dsk`). A `#` in a name that is not an archive's stays in the path.
@@ -833,9 +852,9 @@ pub fn save_disc_file(spec: &str, image: &DiscImage) -> Result<(), String> {
         Some(hfe) => hfe?,
         None => image.to_bytes(),
     };
-    if has_extension(path, &["7z", "gz", "tgz"]) {
+    if has_extension(path, &["7z", "rar", "gz", "tgz"]) {
         return Err(format!(
-            "{path}: a 7z or tar.gz archive cannot be written back"
+            "{path}: a 7z, RAR or tar.gz archive cannot be written back"
         ));
     }
     if !has_extension(path, &["zip"]) {

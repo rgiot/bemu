@@ -122,7 +122,7 @@ impl CommandSpec {
 /// chooser only from the user's own click). The commands that ask one only in some states
 /// (toggles, a cartridge on a CPC without one) are not here.
 pub fn file_picker(id: &str) -> Option<&'static [&'static str]> {
-    const DISCS: &[&str] = &["dsk", "hfe", "zip", "7z", "gz"];
+    const DISCS: &[&str] = &["dsk", "hfe", "zip", "7z", "rar", "gz"];
     const ROMS: &[&str] = &["rom", "bin"];
     Some(match id {
         "drive-a-select-disc" | "drive-a-insert-no-autorun" | "drive-b-select-disc" | "tools-disc-catalog" => DISCS,

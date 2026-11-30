@@ -133,6 +133,40 @@ impl PouetApi {
     }
 }
 
+impl PouetApi {
+    /// A link to the production's Demozoo page is replaced by the files Demozoo's API gives for it
+    /// (the page itself is no use to the user). Without a Demozoo key, or when it fails, the link
+    /// stays as it was.
+    fn with_demozoo_files(&self, sheet: &mut Sheet) {
+        let Some(at) = sheet.links.iter().position(|link| demozoo_production(&link.url).is_some()) else {
+            return;
+        };
+        let Some(number) = demozoo_production(&sheet.links[at].url) else { return };
+        let demozoo = crate::demozoo_api::DemozooApi::new(self.client.clone());
+        let Ok(found) = demozoo.sheet(&number) else { return };
+        let files: Vec<Link> = found
+            .links
+            .into_iter()
+            .filter(|link| rank(&link.url) <= 1)
+            .filter(|link| !sheet.links.iter().any(|known| known.url == link.url))
+            .map(|link| Link { label: format!("Demozoo: {}", link.label), url: link.url })
+            .collect();
+        if files.is_empty() {
+            return;
+        }
+        sheet.links.remove(at);
+        sheet.links.extend(files);
+        sheet.links.sort_by_key(|link| rank(&link.url));
+    }
+}
+
+/// The number of a Demozoo production's page address.
+fn demozoo_production(url: &str) -> Option<String> {
+    let rest = url.strip_prefix("https://demozoo.org/productions/")?;
+    let number = rest.trim_end_matches('/');
+    (!number.is_empty() && number.bytes().all(|b| b.is_ascii_digit())).then(|| number.to_owned())
+}
+
 impl Catalogue for PouetApi {
     fn name(&self) -> &'static str {
         "Pouet"
@@ -151,7 +185,9 @@ impl Catalogue for PouetApi {
         if id.is_empty() || !id.bytes().all(|b| b.is_ascii_digit()) {
             return Err(format!("not a Pouet id: {id:?}"));
         }
-        parse_sheet(&self.fetch(&format!("{API}/prod/?id={id}"))?)
+        let mut sheet = parse_sheet(&self.fetch(&format!("{API}/prod/?id={id}"))?)?;
+        self.with_demozoo_files(&mut sheet);
+        Ok(sheet)
     }
 
     fn resolve(&self, link: &Link) -> Result<Resolved, String> {

@@ -111,7 +111,7 @@ fn kind_of(name: &str) -> Option<MediaKind> {
 
 /// Whether `bytes` are an archive (zip, 7z, gzip), which `archive_entries` found nothing in.
 fn is_archive(bytes: &[u8]) -> bool {
-    bytes.starts_with(b"PK\x03\x04") || bytes.starts_with(b"7z\xbc\xaf\x27\x1c") || bytes.starts_with(&[0x1f, 0x8b])
+    bytes.starts_with(b"PK\x03\x04") || bytes.starts_with(b"7z\xbc\xaf\x27\x1c") || bytes.starts_with(b"Rar!\x1a\x07") || bytes.starts_with(&[0x1f, 0x8b])
 }
 
 pub struct Machine {
