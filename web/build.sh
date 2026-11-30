@@ -19,7 +19,7 @@ node tests/check-externref-table.mjs pkg/bemu_web_bg.wasm
 "$wasm_opt" --version
 # Optimize for execution speed, not just download size.
 "$wasm_opt" -O3 --enable-bulk-memory --enable-nontrapping-float-to-int --enable-sign-ext \
-    --enable-mutable-globals pkg/bemu_web_bg.wasm -o pkg/bemu_web_bg.wasm
+    --enable-mutable-globals --enable-simd pkg/bemu_web_bg.wasm -o pkg/bemu_web_bg.wasm
 # ... and it must survive wasm-opt (a broken module dies at startup).
 node tests/check-externref-table.mjs pkg/bemu_web_bg.wasm
 cp js/bemu.js js/engine.js js/worker.js js/audio-worklet.js pkg/
