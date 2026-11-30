@@ -58,6 +58,10 @@ pub mod paging;
 
 pub mod monitor;
 
+/// The machine a front end drives (Android, libretro): settings, media, input, one frame at a time.
+#[cfg(not(target_arch = "wasm32"))]
+pub mod machine;
+
 /// The windows of the online catalogues (Demozoo, Pouet, CPC Power, CPCRulez).
 #[cfg(all(feature = "databases", feature = "gui", not(target_arch = "wasm32")))]
 pub mod catalogue_view;

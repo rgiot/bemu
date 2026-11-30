@@ -1,26 +1,26 @@
-//! The machine of the app, without the phone: built from the settings, given media (started by
-//! themselves), the touch keyboard and joystick applied, run a frame at a time. Plain Rust, tested
-//! on the host; `runner.rs` drives it on Android.
+//! A machine as a front end drives it (the Android app, a libretro core): built from the settings,
+//! given media (started by themselves), a keyboard and a joystick applied, run a frame at a time.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::Mutex;
 
-use amsrust::amsdos_file;
-use amsrust::autorun::{self, MediaKind};
-use amsrust::display::{DisplayMode, Warp};
-use amsrust::fdc::FdcDrive;
-use amsrust::frame::FRAME_T_STATES;
-use amsrust::joystick::JoystickState;
-use amsrust::keyboard::{key_at, NB_LINES};
-use amsrust::monitor::Monitor;
-use amsrust::open_media::{self, Kind, Unknown};
-use amsrust::motherboard::{CpcModel, Motherboard};
-use amsrust::psg::AudioConfig;
-use amsrust::typist::Typist;
+use crate::amsdos_file;
+use crate::autorun::{self, MediaKind};
+use crate::display::{DisplayMode, Warp};
+use crate::fdc::FdcDrive;
+use crate::frame::FRAME_T_STATES;
+use crate::joystick::JoystickState;
+use crate::keyboard::{key_at, NB_LINES};
+use crate::monitor::Monitor;
+use crate::open_media::{self, Kind, Unknown};
+use crate::motherboard::{CpcModel, Motherboard};
+use crate::psg::AudioConfig;
+use crate::typist::Typist;
 use image::RgbImage;
 
-use crate::config::Config;
+mod config;
+pub use config::Config;
 
 /// The joystick's bits (see [`Input::joystick`]).
 pub const JOY_UP: u8 = 1;
@@ -201,7 +201,7 @@ impl Machine {
             Kind::Cartridge => MediaKind::Cartridge,
             Kind::Tape => MediaKind::Tape,
             Kind::Snapshot => {
-                amsrust::snapshot::load_sna_bytes(&mut self.motherboard, &bytes)
+                crate::snapshot::load_sna_bytes(&mut self.motherboard, &bytes)
                     .map_err(|e| format!("{name}: {e}"))?;
                 self.typist = None;
                 return Ok(None);
@@ -235,7 +235,7 @@ impl Machine {
         let text = if run { program.typed_to_start().unwrap_or_default() } else { "" };
         let typist = autorun::typist(text, &self.motherboard).with_inject(Box::new(move |motherboard| {
             if let Err(error) = program.load(motherboard) {
-                log::warn!("load-file: {error}");
+                eprintln!("load-file: {error}");
             } else if run {
                 program.start(motherboard);
             }
@@ -264,17 +264,17 @@ impl Machine {
             let name = medium.name.as_str();
             match medium.kind {
                 MediaKind::Disc => {
-                    let disc = amsrust::disc_image::load_disc_bytes(&medium.bytes, name, None)?;
+                    let disc = crate::disc_image::load_disc_bytes(&medium.bytes, name, None)?;
                     typed = autorun::disc_command(&disc);
                     motherboard.fdc_mut().insert_image(FdcDrive::A, Some(disc));
                 }
                 MediaKind::Tape => {
-                    let tape = amsrust::tape::Tape::from_cdt(&medium.bytes).map_err(|e| format!("{name}: {e}"))?;
+                    let tape = crate::tape::Tape::from_cdt(&medium.bytes).map_err(|e| format!("{name}: {e}"))?;
                     motherboard.insert_tape(Some(tape));
                     typed = Some(autorun::tape_command(motherboard.has_disc_interface()));
                 }
                 MediaKind::Cartridge => {
-                    let cartridge = amsrust::asic::Cartridge::from_bytes(&medium.bytes, name, None)?;
+                    let cartridge = crate::asic::Cartridge::from_bytes(&medium.bytes, name, None)?;
                     motherboard.insert_cartridge(Some(cartridge));
                     motherboard.restart();
                 }
@@ -305,7 +305,7 @@ impl Machine {
                 }
             }
         }
-        let sna = amsrust::snapshot::save_sna_bytes(&self.motherboard)?;
+        let sna = crate::snapshot::save_sna_bytes(&self.motherboard)?;
         let state = SavedState {
             config: self.config.clone(),
             medium: self.medium.as_ref().map(|m| (m.name.clone(), kind_name(m.kind).to_owned())),
@@ -342,7 +342,7 @@ impl Machine {
             });
         }
         machine.power_on_with(false).ok()?;
-        amsrust::snapshot::load_sna_bytes(&mut machine.motherboard, &sna).ok()?;
+        crate::snapshot::load_sna_bytes(&mut machine.motherboard, &sna).ok()?;
         Some(machine)
     }
 
@@ -356,7 +356,7 @@ impl Machine {
     /// Text typed on the keyboard, as `--type` does (CSL escapes: `\(RET)`...).
     pub fn type_text(&mut self, text: &str) {
         let now = self.motherboard.t_state_counter().value() as f64
-            / amsrust::typist::T_STATES_PER_SECOND as f64;
+            / crate::typist::T_STATES_PER_SECOND as f64;
         self.typist = Some(Typist::new(text, now, self.motherboard.keyboard_layout()));
     }
 
@@ -400,7 +400,7 @@ impl Machine {
     /// One frame of the machine, `input` held: its picture (none when the CRTC made none).
     pub fn run_frame(&mut self, input: &Input) -> Option<RgbImage> {
         self.apply(input);
-        amsrust::frame::run_frame(&mut self.motherboard, &mut self.monitor, None, None, 2 * FRAME_T_STATES)
+        crate::frame::run_frame(&mut self.motherboard, &mut self.monitor, None, None, 2 * FRAME_T_STATES)
     }
 
     /// One frame nobody sees: no pixels are generated (the sync, the sound and the interrupts go on).
@@ -426,7 +426,7 @@ mod tests {
     use super::*;
 
     fn sd() -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("bemu-droid-machine-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("bemu-machine-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         dir
     }
@@ -472,15 +472,15 @@ mod tests {
         input.joystick(JOY_UP | JOY_FIRE1);
         machine.apply(&input);
         let matrix = machine.motherboard.keyboard_mut();
-        assert!(matrix.is_pressed(amsrust::keyboard::CpcKey::A));
-        assert!(matrix.is_pressed(amsrust::keyboard::CpcKey::Joy0Up));
-        assert!(matrix.is_pressed(amsrust::keyboard::CpcKey::Joy0Fire1));
+        assert!(matrix.is_pressed(crate::keyboard::CpcKey::A));
+        assert!(matrix.is_pressed(crate::keyboard::CpcKey::Joy0Up));
+        assert!(matrix.is_pressed(crate::keyboard::CpcKey::Joy0Fire1));
         input.key(8 * 8 + 5, false);
         input.joystick(0);
         machine.apply(&input);
         let matrix = machine.motherboard.keyboard_mut();
-        assert!(!matrix.is_pressed(amsrust::keyboard::CpcKey::A));
-        assert!(!matrix.is_pressed(amsrust::keyboard::CpcKey::Joy0Up));
+        assert!(!matrix.is_pressed(crate::keyboard::CpcKey::A));
+        assert!(!matrix.is_pressed(crate::keyboard::CpcKey::Joy0Up));
     }
 
     #[test]
@@ -526,7 +526,7 @@ mod tests {
         machine.motherboard.write_bank_byte(1, 0x123, 0x99);
         let changed = Config { m4: false, ..machine.config.clone() };
         machine.configure(changed).unwrap();
-        assert!(!machine.motherboard.has_expansion::<amsrust::m4::M4Board>());
+        assert!(!machine.motherboard.has_expansion::<crate::m4::M4Board>());
         assert_ne!(machine.motherboard.read_bank_byte(1, 0x123), Some(0x99));
     }
 

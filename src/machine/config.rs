@@ -1,12 +1,10 @@
-//! The app's settings (JSON from Kotlin, camelCase), and the machine they make.
-//!
-//! The defaults are the app's: a 6128 seen on a CTM644 (its CRT drawn by the GPU), the M4 board
-//! with its WiFi and RulezCharge (|RZ: games and demos from cpcrulez.fr, downloaded on the SD
-//! card), UniDOS on top of AMSDOS, and the media started by themselves (autorun).
+//! A front end's settings (JSON, camelCase), and the machine they make: a 6128 seen on a CTM644 by
+//! default, optionally with the M4 board (its WiFi, RulezCharge), UniDOS on top of AMSDOS, the
+//! PlayCity, and the media started by themselves (autorun).
 
-use amsrust::display::DisplayMode;
-use amsrust::motherboard::{CpcModel, Motherboard, MotherboardBuilder};
-use amsrust::roms::load_rom;
+use crate::display::DisplayMode;
+use crate::motherboard::{CpcModel, Motherboard, MotherboardBuilder};
+use crate::roms::load_rom;
 use serde::{Deserialize, Serialize};
 
 #[derive(Deserialize, Serialize, Clone, Debug, PartialEq)]
@@ -103,13 +101,13 @@ impl Config {
         builder.set_model(model);
         if let Some(crtc) = self.crtc {
             builder.set_crtc(
-                amsrust::crtc::CrtcType::try_from(crtc).map_err(|_| format!("crtc must be 0-4, not {crtc}"))?,
+                crate::crtc::CrtcType::try_from(crtc).map_err(|_| format!("crtc must be 0-4, not {crtc}"))?,
             );
         }
         match self.language.as_str() {
             "en" | "" => {}
             "fr" if model == CpcModel::Cpc6128 => {
-                builder.set_keyboard_layout(amsrust::keyboard::KeyboardLayout::French);
+                builder.set_keyboard_layout(crate::keyboard::KeyboardLayout::French);
             }
             "fr" => {}
             other => return Err(format!("language must be en or fr, not {other:?}")),
@@ -120,17 +118,22 @@ impl Config {
         let mut motherboard = builder.build();
         // the drives of the 6128 and the CPC+
         let disc = motherboard.has_disc_interface();
+        #[cfg(feature = "m4")]
         if self.m4 {
             std::fs::create_dir_all(sd).map_err(|e| format!("{}: {e}", sd.display()))?;
             let slot = if self.unidos && disc {
-                amsrust::m4::M4_ROM_SLOT_WITH_UNIDOS
+                crate::m4::M4_ROM_SLOT_WITH_UNIDOS
             } else {
-                amsrust::m4::M4_ROM_SLOT
+                crate::m4::M4_ROM_SLOT
             };
-            let board = amsrust::m4::M4Board::with_bundled_rom(sd)?
+            let board = crate::m4::M4Board::with_bundled_rom(sd)?
                 .in_slot(slot)
                 .with_wifi(self.m4_wifi);
             motherboard.plug_expansion(Box::new(board));
+        }
+        #[cfg(not(feature = "m4"))]
+        if self.m4 {
+            return Err("this build has no M4 board".into());
         }
         for (slot, rom) in self.roms(disc) {
             motherboard.set_upper_rom(slot, Some(&load_rom(rom)?))?;
@@ -161,23 +164,23 @@ mod tests {
     use super::*;
 
     fn sd() -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!("bemu-droid-sd-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("bemu-config-sd-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         dir
     }
 
     #[test]
-    fn the_defaults_make_the_droid_machine() {
+    fn the_defaults_make_the_default_machine() {
         let config = Config::from_json("").unwrap();
         assert_eq!(config, Config::default());
         assert!(!config.m4 && !config.rulezcharge, "the lighter machine by default");
         let config = Config { m4: true, m4_wifi: true, rulezcharge: true, unidos: true, ..config };
         assert!(!config.display().unwrap().is_raw(), "the CTM by default");
         let mb = config.build(None, &sd()).unwrap();
-        assert!(mb.has_expansion::<amsrust::m4::M4Board>());
+        assert!(mb.has_expansion::<crate::m4::M4Board>());
         assert!(mb.upper_rom(5).is_some(), "RulezCharge");
         assert!(mb.upper_rom(1).is_some(), "UniDOS's M4 node");
-        assert_eq!(amsrust::autorun::boot_seconds(&mb), amsrust::autorun::AUTORUN_EXPANDED_AT_SECONDS);
+        assert_eq!(crate::autorun::boot_seconds(&mb), crate::autorun::AUTORUN_EXPANDED_AT_SECONDS);
     }
 
     #[test]
@@ -212,8 +215,8 @@ mod tests {
         let config = Config::from_json(r#"{"display": "raw", "m4": false, "unidos": false}"#).unwrap();
         assert!(config.display().unwrap().is_raw());
         let mb = config.build(None, &sd()).unwrap();
-        assert!(!mb.has_expansion::<amsrust::m4::M4Board>());
-        assert_eq!(amsrust::autorun::boot_seconds(&mb), amsrust::autorun::AUTORUN_AT_SECONDS);
+        assert!(!mb.has_expansion::<crate::m4::M4Board>());
+        assert_eq!(crate::autorun::boot_seconds(&mb), crate::autorun::AUTORUN_AT_SECONDS);
         assert!(Config::from_json(r#"{"colour": true}"#).is_err());
         assert!(Config::from_json(r#"{"display": "tv"}"#).unwrap().display().is_err());
         let plus = config.build(Some(CpcModel::Cpc6128Plus), &sd()).unwrap();

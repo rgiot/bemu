@@ -13,9 +13,9 @@ use jni::sys::{jboolean, jint, jlong, jobject, JNI_FALSE, JNI_TRUE};
 use jni::JNIEnv;
 use ndk::native_window::NativeWindow;
 
-use crate::config::Config;
+use crate::Config;
 use crate::catalogues::Catalogues;
-use crate::machine::Input;
+use crate::Input;
 use crate::runner::{self, Command};
 
 /// The online catalogues, one client and one instance of each, created when first used.
