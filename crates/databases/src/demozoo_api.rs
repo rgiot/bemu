@@ -202,6 +202,12 @@ impl Catalogue for DemozooApi {
         crate::follow::follow(&self.client, &link.url)
     }
 
+    /// The captcha is CPC Power's (a link of this catalogue led to its download page); the answer
+    /// goes with the cookies of the session that got the captcha: this client's.
+    fn answer(&self, captcha: &crate::catalogue::Captcha, answer: &str) -> Result<Resolved, String> {
+        crate::power::CpcPower::new(self.client.clone()).answer(captcha, answer)
+    }
+
     fn image(&self, url: &str) -> Result<Vec<u8>, String> {
         crate::cache::image(&self.client, url)
     }

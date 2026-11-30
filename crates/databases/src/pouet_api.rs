@@ -194,6 +194,12 @@ impl Catalogue for PouetApi {
         crate::follow::follow(&self.client, &link.url)
     }
 
+    /// The captcha is CPC Power's (a link of this catalogue led to its download page); the answer
+    /// goes with the cookies of the session that got the captcha: this client's.
+    fn answer(&self, captcha: &crate::catalogue::Captcha, answer: &str) -> Result<Resolved, String> {
+        crate::power::CpcPower::new(self.client.clone()).answer(captcha, answer)
+    }
+
     fn image(&self, url: &str) -> Result<Vec<u8>, String> {
         crate::cache::image(&self.client, url)
     }
@@ -363,6 +369,20 @@ fn rank(url: &str) -> u8 {
     2
 }
 
+/// Whether a download link of type `label` is no file to open: a video (YouTube and the like), a
+/// minisite, a source code.
+fn not_a_file(label: &str, url: &str) -> bool {
+    let label = label.to_ascii_lowercase();
+    if ["youtube", "video", "vimeo", "minisite", "source"].iter().any(|word| label.contains(word)) {
+        return true;
+    }
+    let host = url::Url::parse(url.trim())
+        .ok()
+        .and_then(|u| u.host_str().map(str::to_ascii_lowercase))
+        .unwrap_or_default();
+    host.contains("youtube.") || host == "youtu.be" || host.contains("vimeo.")
+}
+
 fn links_of(prod: &Value, id: &str) -> Vec<Link> {
     let mut links: Vec<Link> = Vec::new();
     let mut push = |label: String, url: String| {
@@ -371,9 +391,15 @@ fn links_of(prod: &Value, id: &str) -> Vec<Link> {
             links.push(Link { label, url });
         }
     };
-    push("Download".to_owned(), field(prod, "download"));
+    if !not_a_file("", &field(prod, "download")) {
+        push("Download".to_owned(), field(prod, "download"));
+    }
     for item in prod.get("downloadLinks").map(items).unwrap_or_default() {
         let label = field(item, "type");
+        // nothing to run: a video, the production's minisite, its source code
+        if not_a_file(&label, &field(item, "link")) {
+            continue;
+        }
         push(if label.is_empty() { "Link".to_owned() } else { label }, field(item, "link"));
     }
     let numbered = |key: &str| Some(field(prod, key)).filter(|v| !v.is_empty() && v != "0");
@@ -508,7 +534,7 @@ mod tests {
         assert!(sheet.links[0].url.starts_with("https://files.scene.org/view/"));
         assert_eq!(sheet.links.iter().filter(|l| l.url == sheet.links[0].url).count(), 1);
         assert_eq!(sheet.links.last().unwrap().label, "Pouet");
-        assert!(sheet.links.iter().any(|l| l.label == "youtube"));
+        assert!(sheet.links.iter().all(|l| l.label != "youtube"), "videos are not offered");
         assert!(sheet.links.iter().any(|l| l.url == "https://demozoo.org/productions/292331/"));
     }
 
@@ -620,5 +646,23 @@ mod tests {
         if let Some(url) = &sheet.screenshot {
             assert!(!api.image(url).unwrap().is_empty());
         }
+    }
+
+    #[test]
+    fn videos_minisites_and_sources_are_not_files() {
+        assert!(not_a_file("youtube", "https://youtu.be/x"));
+        assert!(not_a_file("", "https://www.youtube.com/watch?v=x"));
+        assert!(not_a_file("Minisite", "https://example.org/"));
+        assert!(not_a_file("source code", "https://example.org/src.zip"));
+        assert!(!not_a_file("demo", "https://files.scene.org/view/x.zip"));
+    }
+
+    #[test]
+    fn a_power_captcha_is_answered_through_pouet_too() {
+        let api = PouetApi::new(Client::new());
+        let error = api
+            .answer(&crate::catalogue::Captcha { image: Vec::new(), state: "{}".into() }, "x")
+            .unwrap_err();
+        assert!(!error.contains("no captcha"), "{error}");
     }
 }
