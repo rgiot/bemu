@@ -5,10 +5,11 @@
 //! touch controls, and calls the functions of [`jni_api`] through its `Native` object.
 
 pub mod catalogues;
-pub mod config;
 pub mod governor;
-pub mod machine;
 pub mod performance;
+
+// the machine and its settings are the core's, shared with the other front ends
+pub use amsrust::machine::{self, Config, Input, JOY_DOWN, JOY_FIRE1, JOY_FIRE2, JOY_LEFT, JOY_RIGHT, JOY_UP, Machine};
 
 #[cfg(target_os = "android")]
 mod audio;

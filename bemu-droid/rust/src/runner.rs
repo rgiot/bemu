@@ -11,10 +11,10 @@ use amsrust::audio_mix::Pacing;
 use ndk::native_window::NativeWindow;
 
 use crate::audio::AudioOut;
-use crate::config::Config;
+use crate::Config;
 use crate::gfx::Renderer;
 use crate::governor::{Decision, Governor};
-use crate::machine::{Input, Machine};
+use crate::{Input, Machine};
 use crate::performance::Performance;
 
 /// A frame of the CPC: 50.08 Hz.

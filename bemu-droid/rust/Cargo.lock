@@ -208,6 +208,7 @@ dependencies = [
  "minifb",
  "nuked-opl3",
  "num",
+ "rar-reader",
  "rustyline",
  "rustysynth",
  "schemars",
@@ -6207,6 +6208,12 @@ checksum = "5da7e78a036ce858e8d55b7e7dc8ba3a88b78350fd2155d3591bbd966b58589e"
 dependencies = [
  "rustversion",
 ]
+
+[[package]]
+name = "rar-reader"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6c7fe14c4af845152fdef04b4b16be2745c7539d946972cd6c72f7fae58982f7"
 
 [[package]]
 name = "rav1e"
