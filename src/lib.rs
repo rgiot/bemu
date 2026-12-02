@@ -5,11 +5,11 @@ pub mod asic;
 pub mod amsdos_file;
 pub mod open_media;
 pub mod autorun;
-pub mod chip;
+pub use bemu_base::chip;
 
 #[cfg(feature = "booster")]
 pub mod booster;
-pub(crate) mod calendar;
+pub(crate) use bemu_base::calendar;
 #[cfg(feature = "albireo")]
 pub mod ch376;
 pub mod crtc;
@@ -34,17 +34,17 @@ pub mod nova;
 pub mod overlay;
 pub mod pal;
 pub mod ppi;
-pub mod audio_mix;
+pub use bemu_base::audio_mix;
 pub mod pacer;
 pub mod psg;
-pub mod roms;
+pub use bemu_base::roms;
 pub mod shakerland;
 pub mod snapshot;
 #[cfg(any(feature = "playcity", feature = "digiblaster"))]
 pub mod sound_cards;
 pub mod sound_export;
 pub mod state;
-pub mod symbols;
+pub use bemu_base::symbols;
 pub mod tape;
 pub mod typist;
 #[cfg(not(target_arch = "wasm32"))]
@@ -68,7 +68,7 @@ pub mod catalogue_view;
 
 pub mod motherboard;
 
-pub mod counter;
+pub use bemu_base::counter;
 pub mod debug;
 // an HTTP server on a socket, with threads: not in a web page
 pub mod basic_program;
@@ -82,5 +82,5 @@ pub mod joystick;
 #[cfg(feature = "gui")]
 pub mod ui;
 
-mod bits;
-mod history;
+pub(crate) use bemu_base::bits;
+pub(crate) use bemu_base::history;

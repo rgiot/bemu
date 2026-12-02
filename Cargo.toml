@@ -7,6 +7,13 @@ license = "MIT OR Apache-2.0"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
+# The emulator is split in crates (crates/): this package is the program and a facade that
+# re-exports them under their old paths (`amsrust::motherboard`...), for the frontends below.
+[workspace]
+members = ["crates/bemu-*", "crates/cubecl-crt"]
+# the frontends (their own lockfiles and targets) and the standalone helpers
+exclude = ["web", "bemu-droid", "bemu-libretro", "crates/databases", "crates/cpclib-ocr"]
+
 [dependencies]
 fatfs = { version = "0.3.6", default-features = false, features = ["std", "alloc"], optional = true }
 # Willy's sound cards: the OPL3 (OPL3LPT) and the General MIDI synth (S2P, from a SoundFont)
@@ -40,6 +47,7 @@ bytemuck = { version = "1", optional = true, features = ["derive"] }
 # The CRT model, written once (crates/cubecl-crt/): its parameters always, its CubeCL kernels with crt-gpu (they
 # run on wgpu 30, natively and in a page, or on CubeCL's CPU backend)
 cubecl-crt = { path = "crates/cubecl-crt" }
+bemu-base = { path = "crates/bemu-base" }
 
 # disc images inside zip, 7z and tar.gz archives (--dsk file.zip, file.zip#name.dsk)
 zip = { version = "2", default-features = false, features = ["deflate"] }
@@ -151,9 +159,9 @@ playcity = []
 # the Digiblaster (a DAC on the printer port)
 digiblaster = []
 # the M4 board (its SD card a host folder; its ROM embedded)
-m4 = []
+m4 = ["bemu-base/m4"]
 # the M4's WiFi: sockets, DNS, HTTP on the host's network (not in a web page)
-m4-wifi = ["m4", "dep:ureq"]
+m4-wifi = ["m4", "dep:ureq", "bemu-base/m4-wifi"]
 # the CPC Dandanator Mini (a 512K flash cartridge, commanded through trapped opcodes)
 dandanator = []
 # Willy (PulkoMandy's adapter for Serdaco's OPL3LPT and S2P)
@@ -165,9 +173,9 @@ nova = []
 # the CPC Booster+ and the MiniBooster (a UART, PWM sound, an ADC, EEPROM... on the expansion port)
 booster = []
 # the UniDOS ROMs and its nodes, embedded (inner://unidos...)
-unidos = []
+unidos = ["bemu-base/unidos"]
 # the Orgams ROMs, embedded (inner://orgams...)
-orgams = []
+orgams = ["bemu-base/orgams"]
 # the Demozoo.org catalogue of Amstrad CPC / Amstrad Plus productions (needs ureq for HTTPS)
 databases = ["dep:databases", "dep:ureq"]
 # Sound output in the `amsrust --window` binary (on Linux cpal needs the ALSA

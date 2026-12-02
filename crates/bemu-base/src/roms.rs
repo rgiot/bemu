@@ -4,52 +4,52 @@
 /// A 16K ROM.
 pub type RomImage = [u8; 0x4000];
 
-pub static OS464: &RomImage = include_bytes!("../roms/os464.rom");
-pub static OS664: &RomImage = include_bytes!("../roms/os664.rom");
-pub static OS6128: &RomImage = include_bytes!("../roms/os6128.rom");
-pub static OS6128_AZERTY: &RomImage = include_bytes!("../roms/os6128_azerty.rom");
-pub static BASIC464: &RomImage = include_bytes!("../roms/basic464.rom");
-pub static BASIC664: &RomImage = include_bytes!("../roms/basic664.rom");
-pub static BASIC6128: &RomImage = include_bytes!("../roms/basic6128.rom");
-pub static BASIC6128_AZERTY: &RomImage = include_bytes!("../roms/basic6128_azerty.rom");
-pub static AMSDOS: &RomImage = include_bytes!("../roms/amsdos.rom");
+pub static OS464: &RomImage = include_bytes!("../../../roms/os464.rom");
+pub static OS664: &RomImage = include_bytes!("../../../roms/os664.rom");
+pub static OS6128: &RomImage = include_bytes!("../../../roms/os6128.rom");
+pub static OS6128_AZERTY: &RomImage = include_bytes!("../../../roms/os6128_azerty.rom");
+pub static BASIC464: &RomImage = include_bytes!("../../../roms/basic464.rom");
+pub static BASIC664: &RomImage = include_bytes!("../../../roms/basic664.rom");
+pub static BASIC6128: &RomImage = include_bytes!("../../../roms/basic6128.rom");
+pub static BASIC6128_AZERTY: &RomImage = include_bytes!("../../../roms/basic6128_azerty.rom");
+pub static AMSDOS: &RomImage = include_bytes!("../../../roms/amsdos.rom");
 /// The system cartridge of the 6128+ and 464+ (firmware, BASIC, AMSDOS), with the English firmware,
 /// and with the French one (AZERTY). Its f1/f2 menu (Amstrad BASIC / Burnin' Rubber) is skipped:
 /// the routine at &CDD7 of its page 3 starts BASIC directly (`ld hl,0 : jp &BD16`, what f1 does).
 /// `plus_system_*.cpr` are the original cartridges, with the menu.
-pub static PLUS_SYSTEM_UK: &[u8] = include_bytes!("../roms/plus_basic_uk.cpr");
-pub static PLUS_SYSTEM_FR: &[u8] = include_bytes!("../roms/plus_basic_fr.cpr");
+pub static PLUS_SYSTEM_UK: &[u8] = include_bytes!("../../../roms/plus_basic_uk.cpr");
+pub static PLUS_SYSTEM_FR: &[u8] = include_bytes!("../../../roms/plus_basic_fr.cpr");
 /// The EPROM of the Amstrad DMP2000 printer (the Spanish one, from CPCWiki): its characters.
-pub static DMP2000: &RomImage = include_bytes!("../roms/dmp2000.rom");
+pub static DMP2000: &RomImage = include_bytes!("../../../roms/dmp2000.rom");
 /// The M4 board's ROM (Duke's M4ROM v2.0.8).
 #[cfg(feature = "m4")]
-pub static M4: &RomImage = include_bytes!("../roms/m4rom.rom");
+pub static M4: &RomImage = include_bytes!("../../../roms/m4rom.rom");
 /// RulezCharge 0.9b2 for the M4 (CPCrulez): browses the SD card and downloads software from
 /// cpcrulez.fr, through the M4's WiFi. Started with |RZ.
 #[cfg(feature = "m4-wifi")]
-pub static RULEZCHARGE: &RomImage = include_bytes!("../roms/rulezcharge.rom");
+pub static RULEZCHARGE: &RomImage = include_bytes!("../../../roms/rulezcharge.rom");
 /// UniDOS 1.51 (Futurs') and its DOS nodes.
 #[cfg(feature = "unidos")]
-pub static UNIDOS: &RomImage = include_bytes!("../roms/unidos.rom");
+pub static UNIDOS: &RomImage = include_bytes!("../../../roms/unidos.rom");
 #[cfg(feature = "unidos")]
-pub static UNIDOS_NOVA: &RomImage = include_bytes!("../roms/unidos-nova.rom");
+pub static UNIDOS_NOVA: &RomImage = include_bytes!("../../../roms/unidos-nova.rom");
 #[cfg(feature = "unidos")]
-pub static UNIDOS_ALBIREO: &RomImage = include_bytes!("../roms/unidos-albireo.rom");
+pub static UNIDOS_ALBIREO: &RomImage = include_bytes!("../../../roms/unidos-albireo.rom");
 #[cfg(feature = "unidos")]
-pub static UNIDOS_M4: &RomImage = include_bytes!("../roms/unidos-m4.rom");
+pub static UNIDOS_M4: &RomImage = include_bytes!("../../../roms/unidos-m4.rom");
 #[cfg(feature = "unidos")]
-pub static UNITOOLS: &RomImage = include_bytes!("../roms/unitools.rom");
+pub static UNITOOLS: &RomImage = include_bytes!("../../../roms/unitools.rom");
 /// Orgams (BDC/Madram & co), the assembler and its tools, beta J (2025-12-28).
 #[cfg(feature = "orgams")]
-pub static ORGAMS: &RomImage = include_bytes!("../roms/orgams.rom");
+pub static ORGAMS: &RomImage = include_bytes!("../../../roms/orgams.rom");
 #[cfg(feature = "orgams")]
-pub static ORGEXT: &RomImage = include_bytes!("../roms/orgext.rom");
+pub static ORGEXT: &RomImage = include_bytes!("../../../roms/orgext.rom");
 #[cfg(feature = "orgams")]
-pub static MONOGAMS: &RomImage = include_bytes!("../roms/monogams.rom");
+pub static MONOGAMS: &RomImage = include_bytes!("../../../roms/monogams.rom");
 #[cfg(feature = "orgams")]
-pub static BRICBRAC: &RomImage = include_bytes!("../roms/bricbrac.rom");
+pub static BRICBRAC: &RomImage = include_bytes!("../../../roms/bricbrac.rom");
 #[cfg(feature = "orgams")]
-pub static ORGASS: &RomImage = include_bytes!("../roms/orgass.rom");
+pub static ORGASS: &RomImage = include_bytes!("../../../roms/orgass.rom");
 
 /// An embedded ROM: its name, its bytes, what it is.
 pub type Embedded = (&'static str, &'static RomImage, &'static str);

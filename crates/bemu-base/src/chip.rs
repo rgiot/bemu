@@ -3,15 +3,15 @@ use std::fmt;
 /// Previous and current state to be able to compute the front and decrease
 
 #[derive(Default, Copy, Clone, PartialEq)]
-pub struct PinsBuffer(pub(crate) u64, pub(crate) u64);
+pub struct PinsBuffer(pub u64, pub u64);
 
 impl PinsBuffer {
     /// The current state of the pins, one bit per pin.
-    pub(crate) fn current(&self) -> u64 {
+    pub fn current(&self) -> u64 {
         self.1
     }
 
-    pub(crate) fn current_mut(&mut self) -> &mut u64 {
+    pub fn current_mut(&mut self) -> &mut u64 {
         &mut self.1
     }
 }
