@@ -14,16 +14,16 @@ the `E.E.E` runs before the solid block come from the restore write, the block i
 | | `OUT (C),C`: solid `E` block | `OUTI`: solid `E` block |
 |---|---|---|
 | AMSpiriT Lite 1.16 | columns 13..19 | columns 5..17 |
-| amsrust 2026-11-09 | columns 14..17 | columns 6..16 |
+| bemu 2026-11-09 | columns 14..17 | columns 6..16 |
 
-So on amsrust the last write that still enlarges the line is 2 us earlier than on AMSpiriT for
+So on bemu the last write that still enlarges the line is 2 us earlier than on AMSpiriT for
 `OUT (C),C` (17 against 19) and 1 us earlier for `OUTI` (16 against 17); the first useful write is 1 us
-later in both (the restore write decides that one). `probe_r0_effect` (examples) shows where amsrust
+later in both (the restore write decides that one). `probe_r0_effect` (examples) shows where bemu
 takes the register inside the instruction: `OUT (C),C` 2 us 9 ticks after its start (the 3rd us),
 `OUTI` 4 us 5 ticks (the 5th). A first sweep that started too late to show the beginning of the `OUTI`
 window gave a wrong impression that `OUT (C),r` agreed. ACCC 13.6.1 (CRTC 0, 2): an R0 taking effect
 on C0=R0 is still in time, one character later too late. The line states of Overflow's and Madness'
 R0 writes (see validation/demos) are not explained by this: they write with `OUT (C),r` and AMSpiriT
-ends there the lines amsrust enlarges (Overflow), or enlarges those a threshold had to protect (Madness).
+ends there the lines bemu enlarges (Overflow), or enlarges those a threshold had to protect (Madness).
 
 To photograph on a real CPC: the solid blocks of the two rows, against the table.

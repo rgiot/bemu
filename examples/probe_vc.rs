@@ -1,5 +1,5 @@
 //! `probe_vc <script.csl> [lines]`: after the script, prints C4/C9 and the VSYNC pin at every line end
-use amsrust::csl_runner::CslRunner;
+use bemu::csl_runner::CslRunner;
 
 fn main() {
     let mut a = std::env::args().skip(1);

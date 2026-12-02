@@ -1,5 +1,5 @@
 //! The live window (the default, `--console` turns it off), its menus and command palette (with the `gui` feature, on the
-//! winit frontend), driven by the commands of `amsrust::commands`.
+//! winit frontend), driven by the commands of `bemu::commands`.
 //!
 //! [`Core`] is what the commands act on (their receiver): the machine, the debugger (always
 //! there, its HTTP server started by `--debug-server` or Debug > Debug server), the settings
@@ -10,20 +10,20 @@
 use std::collections::HashSet;
 use std::path::PathBuf;
 
-use amsrust::commands::{
+use bemu::commands::{
     self, Chord, CommandBus, CommandError, CommandTarget, HostRequest, HostSettings, Recording,
     Speed,
 };
-use amsrust::csl_runner::{CslReport, CslRunner};
-use amsrust::debug_server::{Beam, DebugServer};
-use amsrust::display::DisplayMode;
-use amsrust::frame::ScriptStep;
-use amsrust::input::{HostInput, HostKey, HostKeyboard, KeyboardMapping};
+use bemu::csl_runner::{CslReport, CslRunner};
+use bemu::debug_server::{Beam, DebugServer};
+use bemu::display::DisplayMode;
+use bemu::frame::ScriptStep;
+use bemu::input::{HostInput, HostKey, HostKeyboard, KeyboardMapping};
 #[cfg(feature = "gui")]
-use amsrust::joystick::JoystickSource;
-use amsrust::monitor::Monitor as CrtMonitor;
-use amsrust::motherboard::{Motherboard, MotherboardBuilder};
-use amsrust::overlay::Overlay;
+use bemu::joystick::JoystickSource;
+use bemu::monitor::Monitor as CrtMonitor;
+use bemu::motherboard::{Motherboard, MotherboardBuilder};
+use bemu::overlay::Overlay;
 
 use crate::cli::{Args, FrontendKind};
 #[cfg(feature = "gpu-window")]
@@ -81,7 +81,7 @@ struct Core<'m> {
     /// machine when it ends.
     csl: Option<CslRunner>,
     /// What the script playing, or the last one, played.
-    csl_log: Option<amsrust::csl_runner::CslLog>,
+    csl_log: Option<bemu::csl_runner::CslLog>,
 }
 
 impl CommandTarget for Core<'_> {
@@ -120,14 +120,14 @@ impl CommandTarget for Core<'_> {
     fn when_ready(
         &mut self,
         text: &str,
-        inject: Option<amsrust::motherboard::PcTrigger>,
+        inject: Option<bemu::motherboard::PcTrigger>,
     ) -> Result<(), CommandError> {
         match self.csl {
             // a script's machine is its own: the default (at its next wait for a key)
             Some(_) => {
                 if let Some(inject) = inject {
                     let mb = self.motherboard_mut();
-                    match amsrust::typist::km_wait_char(mb) {
+                    match bemu::typist::km_wait_char(mb) {
                         Some(address) => mb.on_pc(address, inject),
                         None => inject(mb),
                     }
@@ -175,7 +175,7 @@ impl CommandTarget for Core<'_> {
     fn csl_running(&self) -> bool {
         self.csl.is_some()
     }
-    fn csl_log(&self) -> Option<amsrust::csl_runner::CslLog> {
+    fn csl_log(&self) -> Option<bemu::csl_runner::CslLog> {
         self.csl_log.clone()
     }
     fn is_recording(&self, recording: Recording) -> bool {
@@ -221,7 +221,7 @@ struct Window {
     window: Box<dyn Frontend>,
     direct: bool,
     gpu: bool,
-    filter: Box<dyn amsrust::display::DisplayFilter>,
+    filter: Box<dyn bemu::display::DisplayFilter>,
     buffer: Vec<u32>,
     audio: Option<AudioOut>,
     recorder: Option<(crate::recorder::Recorder, PathBuf)>,
@@ -242,7 +242,7 @@ struct Window {
     paced_fps: usize,
     quit: bool,
     #[cfg(feature = "gui")]
-    gui: Option<amsrust::ui::Gui>,
+    gui: Option<bemu::ui::Gui>,
 }
 
 const FUNCTION_KEYS: [(HostKey, &str); 7] = [
@@ -395,7 +395,7 @@ impl Window {
         let folder = folder.unwrap_or_else(|| PathBuf::from("."));
         let mut runner = CslRunner::new(&folder);
         runner.set_machine(core.builder);
-        amsrust::frame::start_script(&mut runner, core.motherboard);
+        bemu::frame::start_script(&mut runner, core.motherboard);
         runner
             .motherboard_mut()
             .watch_io_writes(self.overlay.is_some());
@@ -417,7 +417,7 @@ impl Window {
 
     /// The machine of a script that ends goes on as the window's.
     fn adopt(&mut self, mut runner: CslRunner, core: &mut Core) {
-        *core.motherboard = amsrust::frame::end_script(&mut runner);
+        *core.motherboard = bemu::frame::end_script(&mut runner);
         self.monitor = if self.exact_monitor {
             let mut monitor = CrtMonitor::default();
             monitor.keep_full_frames();
@@ -431,7 +431,7 @@ impl Window {
     /// The script to its next frame (a frame's time at most): the frame, if one completed.
     fn csl_frame(&mut self, core: &mut Core) -> Option<image::RgbImage> {
         let runner = core.csl.as_mut()?;
-        match amsrust::frame::play_frame(runner) {
+        match bemu::frame::play_frame(runner) {
             ScriptStep::Frame => runner.last_frame().cloned(),
             ScriptStep::Running => None,
             ScriptStep::Done(result) => {
@@ -600,7 +600,7 @@ impl Window {
         }
         if (wanted.free_zoom, wanted.native_zoom) != (applied.free_zoom, applied.native_zoom) {
             self.window
-                .set_picture_size(amsrust::display::PictureSize::of(wanted.free_zoom, wanted.native_zoom));
+                .set_picture_size(bemu::display::PictureSize::of(wanted.free_zoom, wanted.native_zoom));
         }
         // the files of the media in use, inserted from the command line or the menus
         let media = &wanted.media;
@@ -656,7 +656,7 @@ impl Window {
         #[cfg(feature = "audio")]
         if !settings.muted {
             if let Some(audio) = &self.audio {
-                return amsrust::audio_mix::Pacing::DESKTOP.is_behind(audio.buffered());
+                return bemu::audio_mix::Pacing::DESKTOP.is_behind(audio.buffered());
             }
         }
         let _ = settings;
@@ -669,7 +669,7 @@ impl Window {
             return;
         }
         let channels = if self.audio_stereo() { 2 } else { 1 };
-        let mix = amsrust::audio_mix::Mix {
+        let mix = bemu::audio_mix::Mix {
             stereo: settings.stereo,
             volume: settings.volume,
         };
@@ -798,10 +798,10 @@ pub fn run_window(
     let mode: DisplayMode = args.display();
     let (width, height) = mode.output_size();
     #[cfg(feature = "gui")]
-    let gui = (args.frontend == FrontendKind::Winit).then(amsrust::ui::Gui::new);
+    let gui = (args.frontend == FrontendKind::Winit).then(bemu::ui::Gui::new);
     let mut window: Box<dyn Frontend> = match args.frontend {
         FrontendKind::Minifb => Box::new(
-            MinifbFrontend::open("amsrust", width, height, args.host_keyboard_layout)
+            MinifbFrontend::open("bemu", width, height, args.host_keyboard_layout)
                 .unwrap_or_else(|e| panic!("{e}")),
         ),
         #[cfg(feature = "gpu-window")]
@@ -883,7 +883,7 @@ pub fn run_window(
     if let Some(gui) = &mut window.gui {
         gui.set_native_views(window.window.has_view_windows());
         // the windows of the last session, where they were
-        if let Some(saved) = amsrust::ui::workspace::load() {
+        if let Some(saved) = bemu::ui::workspace::load() {
             gui.restore(&saved);
         }
     }
@@ -1054,7 +1054,7 @@ pub fn run_window(
         let frame = if core.csl.is_some() {
             window.csl_frame(&mut core)
         } else {
-            let frame = amsrust::frame::run_frame(
+            let frame = bemu::frame::run_frame(
                 core.motherboard,
                 &mut window.monitor,
                 Some(&mut core.debugger),
@@ -1134,7 +1134,7 @@ pub fn run_window(
     // the windows as they are, for the next session
     #[cfg(feature = "gui")]
     if let Some(gui) = &window.gui {
-        if let Err(e) = amsrust::ui::workspace::save(&gui.workspace()) {
+        if let Err(e) = bemu::ui::workspace::save(&gui.workspace()) {
             eprintln!("cannot keep the windows for the next session: {e}");
         }
     }
@@ -1142,7 +1142,7 @@ pub fn run_window(
     // one is saved by main)
     if let Some(path) = &core.settings.save_snapshot_on_exit {
         if args.save_sna.as_ref().map(PathBuf::from).as_ref() != Some(path) {
-            match amsrust::snapshot::save_sna(core.motherboard, &path.display().to_string()) {
+            match bemu::snapshot::save_sna(core.motherboard, &path.display().to_string()) {
                 Ok(()) => eprintln!("snapshot saved: {}", path.display()),
                 Err(e) => eprintln!("cannot save the snapshot: {e}"),
             }

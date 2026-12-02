@@ -1,5 +1,5 @@
 //! After a CSL script: ticks between VSYNC starts and between R0<-0 writes.
-use amsrust::csl_runner::CslRunner;
+use bemu::csl_runner::CslRunner;
 
 fn main() {
     let mut a = std::env::args().skip(1);

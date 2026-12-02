@@ -4,7 +4,7 @@
 //!
 //! `cargo run --release --example debug_hbl_fdc_log -- <HBL.DSK path>`
 
-use amsrust::csl_runner::CslRunner;
+use bemu::csl_runner::CslRunner;
 
 fn main() {
     let dsk = std::env::args()

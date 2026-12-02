@@ -4,7 +4,7 @@
 //! Screenshots requested by SSM codes are written as
 //! `AMSRUST_<crtc>_<code>.png` in the given directory.
 
-use amsrust::csl_runner::CslRunner;
+use bemu::csl_runner::CslRunner;
 
 fn main() {
     let mut args = std::env::args().skip(1);
@@ -17,7 +17,7 @@ fn main() {
 
     let mut runner = CslRunner::new(output);
     let (mut display, mut curvature, mut black_level) =
-        (amsrust::display::DisplayMode::Raw, 0.0f32, 0u8);
+        (bemu::display::DisplayMode::Raw, 0.0f32, 0u8);
     while let Some(option) = args.next() {
         let unit = match option.as_str() {
             "--display" | "--curvature" | "--black-level" => {

@@ -1,4 +1,4 @@
-use amsrust::{
+use bemu::{
     chip::{Activable, Chip, ReadDataChip},
     crtc::CrtcPin,
     debug::Monitor,
@@ -9,7 +9,7 @@ use amsrust::{
 
 /// A CPC whose RAM holds only NOPs, the ROMs off: the RAM powers up as #00/#FF blocks, whose
 /// RST &38s would loop at &0038 (&FF) and finish over a PC the test sets.
-fn nop_machine() -> amsrust::motherboard::Motherboard {
+fn nop_machine() -> bemu::motherboard::Motherboard {
     let mut motherboard = MotherboardBuilder::default()
         .disable_lower_rom()
         .disable_upper_rom()
@@ -189,7 +189,7 @@ fn test_z80_vsync_activated() {
     );
 
     motherboard.execute_next_opcode();
-    assert!(motherboard.cpu().flag(amsrust::z80::Z80Flags::C));
+    assert!(motherboard.cpu().flag(bemu::z80::Z80Flags::C));
 
     // Wait end of vsync
     while check_vsync_from_ppi(motherboard.ppi_mut()) {

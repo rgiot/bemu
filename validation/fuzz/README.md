@@ -2,7 +2,7 @@
 
 Differential fuzzing and timing probes (see the memory notes of the project for the story).
 
-* `gen_crtc_fuzz.py`, `compare_lines.py`, `shrink.py`: random CRTC register programs run in amsrust and in
+* `gen_crtc_fuzz.py`, `compare_lines.py`, `shrink.py`: random CRTC register programs run in bemu and in
   CPCSyntaxError (`$CPCSE`), compared line by line (C4, C9, VSYNC, length). `FUZZ_LOG=1`, `FUZZ_EVENTS=[...]`,
   `FUZZ_NO_R0=1`, `FUZZ_IVM=1`, `FUZZ_TINY_R0=1`. CPCSyntaxError is NOT ground truth.
 * `gen_r0_probe.py`, `gen_r7_probe.py`: Z80 programs leaving a result at #8000 (`examples/probe_sna_ram`,
@@ -10,15 +10,15 @@ Differential fuzzing and timing probes (see the memory notes of the project for 
 * `gen_pull_probe.py`, `gen_pull2_probe.py`, `gen_mode_probe.py`, `gen_hsync_probe.py`, `gen_ink_probe.py`:
   striped screens with extra HSYNC pulses (per line) to see how the monitor reacts. Picture compared with
   AMSpiriT screenshots (`/api/screenshot`). `examples/probe_hsync_lines` prints the pulses, mode changes and
-  (RGB=1) colours of each line in amsrust; pick a `phase` for which the pulses are where wanted.
+  (RGB=1) colours of each line in bemu; pick a `phase` for which the pulses are where wanted.
 
 Findings against AMSpiriT (single extra pulse, 200 lines of stripes):
 * a pulse BEFORE the line sync does not pull the picture (removed from the monitor model);
 * a pulse the locked line oscillator does not listen to does not blank the beam either (monitor model);
 * with a main sync as narrow as the extra pulse, a restart happens 3 + w/2 us after the pulse start for
-  w = 3..5 us (6 us for w >= 6), and 6.5 / 7.5 us for w = 1 / 2; amsrust restarts at the end of its C-HSYNC
+  w = 3..5 us (6 us for w >= 6), and 6.5 / 7.5 us for w = 1 / 2; bemu restarts at the end of its C-HSYNC
   window. NOT applied: it makes Shaker AY_F worse (cut pulses), so the rule must depend on how the pulse ends.
-* HBL panel (solved): a narrow (R3l=2) extra HSYNC pulse is 1 us EARLIER than amsrust had it: the black box behind
+* HBL panel (solved): a narrow (R3l=2) extra HSYNC pulse is 1 us EARLIER than bemu had it: the black box behind
   the "B" started 15 px late. `gen_mode_probe.py` (mode 1 written before a 2 us pulse) showed the mode edge 16 px
   earlier in AMSpiriT; Shaker AR also improves (4.2 % -> 2.6 %). The Crtc starts such a pulse one character
   early (R3l=2) - unless R3 is raised on the character R2 names (HBL's main sync is begun with R3=2 and widened
@@ -34,7 +34,7 @@ Second HSYNC far ahead of the line sync (`gen_pull3_probe.py`, `pull_measure.py`
   CRTC 1, line sync at C0=50; phase 24. Compare each emulator with its own baseline (`X=-`).
 * AMSpiriT Lite 1.16: a pulse 14 to 28 characters ahead pulls the picture right by 3, 6, 10, 13 px (1, 2,
   3, 4 us wide), half of it 30 ahead, nothing from 33; the beam covers 3/8 of the way each line (1/16 px
-  steps, floored), from the line after, both when the pulses come and when they go. amsrust had nothing
+  steps, floored), from the line after, both when the pulses come and when they go. bemu had nothing
   there: `MONITOR_AHEAD_PULL` in src/monitor.rs.
 * Pulses that already run during the frame flyback (right after the VSYNC, as gen_pull_probe.py does) do not
   move the picture in AMSpiriT; when they stop, it dips by as much for 7 lines and jumps back. Not modelled,
@@ -50,16 +50,16 @@ Gaps in the far second sync, and the line sync's width (`gen_pull3_probe.py` wit
   a 2 us pulse 29 characters ahead); after 8 lines without it the picture is back to 0. `AheadPull` in
   src/monitor.rs reproduces every row of 22 probe pictures but a few rows of the tails (1 pixel).
 * A line sync 1 us narrower (R3 5 instead of 6) for L lines, no other pulse: AMSpiriT moves the picture one
-  line later than amsrust, 1, 2, 5, 6, 7, 8 pixels (amsrust: 3, 5, 6, 7, 8), and for L <= 8 straight back
-  when the width comes back (amsrust: 3/8 a line); for L = 1, +4 for one line.
+  line later than bemu, 1, 2, 5, 6, 7, 8 pixels (bemu: 3, 5, 6, 7, 8), and for L <= 8 straight back
+  when the width comes back (bemu: 3/8 a line); for L = 1, +4 for one line.
 * `gen_pull4_probe.py` widths `first:count:w` and waves `first:count:w1/w2/...` (scratch harness: each
   probe, base and per-row left-edge shift in both emulators). AMSpiriT Lite 1.16's response to the width is
   not one filter: R3 5 for 40 lines ramps 1, 2, 5, 6, 7, 8; R3 4 ramps 1, 2, 4, 7, 9, 11, 14, 16; R3 3 jumps
   to 24 at once; alternate 6/5 lines give a steady 4 (the mean, no ripple); a wave 6..2..6 is followed
   nearly line by line; 2 narrow lines give 1 pixel on one row, 1 narrow line 4. A width change moves the
   middle of the pulse like a position change does, which AMSpiriT follows with the 3/8 PLL (R2 waves
-  above): amsrust keeps the same PLL for both (the R3 waves it shows stay smooth), and does NOT copy
-  these dynamics. Two amsrust bugs found on the way, fixed:
+  above): bemu keeps the same PLL for both (the R3 waves it shows stay smooth), and does NOT copy
+  these dynamics. Two bemu bugs found on the way, fixed:
   - the middle reference stopped at a 2 us C-HSYNC: R3 3 (1 us) settled at 32 ticks, not 24 (the
     1/2 us per R3 rule, which AMSpiriT follows). Shaker D3 D1-D11 (a 1 us line sync) were 1/2 us off
     as a whole for it, and MONITOR_PULL_MIN (a 1 us second sync pulled as much as a 2 us one) made up
@@ -103,7 +103,7 @@ is the Compendium's section on R2 written during the HSYNC for CRTC 3/4 and a re
 Lines with several extra pulses (Shaker AT/F on CRTC 0, `probe_hsync`: R2 rewritten during the HSYNC makes three 4 us
 pulses a line, at 11 and 35 usec after the previous line sync and the line sync): AMSpiriT pulls the picture right by
 about 10 px over the whole band (ramp in 3, 9, 10 px over three lines), and after the pulses stop it relaxes back over
-~8 lines (11, 7, 4, 3, 2, 1, 1: the 3/8 PLL): the slanted stripes of the real photo. amsrust ignored any line with
+~8 lines (11, 7, 4, 3, 2, 1, 1: the 3/8 PLL): the slanted stripes of the real photo. bemu ignored any line with
 more than one extra pulse. Now the last pulse before the line sync decides, as that pulse alone: 13 px
 (`MONITOR_AHEAD_PULL` at 24 usec; AMSpiriT 10: the pulse before it may weigh a little), ramps within 1-3 px. Shaker: AT/F
 5.7 -> 2.7 %, D4/A and D4/B 11.8 -> 6.4 %, no other screen moves. D4 (R0=7: eight pulses per 1024 ticks): the band's

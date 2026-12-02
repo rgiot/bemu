@@ -2,9 +2,9 @@
 //! the two small ones vendored for this purpose, from
 //! <http://benediction.cpcscene.net/releases.html>.
 
-use amsrust::csl_runner::CslRunner;
-use amsrust::disc_image::load_dsk;
-use amsrust::ga::VideoMode;
+use bemu::csl_runner::CslRunner;
+use bemu::disc_image::load_dsk;
+use bemu::ga::VideoMode;
 
 const BND4_PACKAGE: &str = "validation/Benediction/bnd4_package.dsk";
 const HBL: &str = "validation/Benediction/HBL.DSK";

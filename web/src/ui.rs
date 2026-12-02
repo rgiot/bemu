@@ -1,15 +1,15 @@
-//! The menus, the command palette and the debugger's windows of the page (`amsrust::ui`), drawn
+//! The menus, the command palette and the debugger's windows of the page (`bemu::ui`), drawn
 //! over the picture on WebGPU / WebGL: the page forwards the pointer and the keys
 //! ([`WebUi::pointer`], [`WebUi::key`]), the commands run on the machine between two frames,
 //! and what only the page can do (pick a file, download one, the speed, the volume,
 //! fullscreen) goes back to it as requests (`Emulator::take_ui_requests`).
 
-use amsrust::commands::{
+use bemu::commands::{
     Command, CommandBus, CommandError, CommandTarget, HostRequest, HostSettings, Recording, Speed,
 };
-use amsrust::debug_server::DebugServer;
-use amsrust::motherboard::Motherboard;
-use amsrust::ui::{FileRequest, Gui};
+use bemu::debug_server::DebugServer;
+use bemu::motherboard::Motherboard;
+use bemu::ui::{FileRequest, Gui};
 use serde::Serialize;
 
 /// What the page is asked to do.
@@ -148,7 +148,7 @@ pub struct Target<'a> {
     pub requests: &'a mut Vec<HostRequest>,
     pub csl_running: bool,
     /// What the script playing, or the last one, played.
-    pub csl_log: Option<amsrust::csl_runner::CslLog>,
+    pub csl_log: Option<bemu::csl_runner::CslLog>,
     /// What is being recorded (WAV, YM).
     pub recording: (bool, bool),
 }
@@ -175,7 +175,7 @@ impl CommandTarget for Target<'_> {
     fn when_ready(
         &mut self,
         text: &str,
-        inject: Option<amsrust::motherboard::PcTrigger>,
+        inject: Option<bemu::motherboard::PcTrigger>,
     ) -> Result<(), CommandError> {
         self.debugger.when_ready(self.motherboard, text, inject);
         Ok(())
@@ -220,7 +220,7 @@ impl CommandTarget for Target<'_> {
     fn csl_running(&self) -> bool {
         self.csl_running
     }
-    fn csl_log(&self) -> Option<amsrust::csl_runner::CslLog> {
+    fn csl_log(&self) -> Option<bemu::csl_runner::CslLog> {
         self.csl_log.clone()
     }
 }
@@ -230,7 +230,7 @@ impl WebUi {
         Self {
             gui: Gui::new(),
             bus: CommandBus::default(),
-            debugger: amsrust::commands::debugger(),
+            debugger: bemu::commands::debugger(),
             applied: PageSettings::of(&settings),
             chords: Vec::new(),
             settings,
@@ -299,7 +299,7 @@ impl WebUi {
         if pressed && (ctrl || alt || meta) {
             if let Some(id) = shortcut(key, ctrl || meta, shift, alt) {
                 if id == "palette-open" {
-                    self.gui.handle(&HostRequest::Open(amsrust::commands::View::Palette));
+                    self.gui.handle(&HostRequest::Open(bemu::commands::View::Palette));
                 } else {
                     self.bus.push_id(id);
                 }
@@ -338,7 +338,7 @@ impl WebUi {
         size: (u32, u32),
         motherboard: &mut Motherboard,
         csl_running: bool,
-        csl_log: Option<amsrust::csl_runner::CslLog>,
+        csl_log: Option<bemu::csl_runner::CslLog>,
     ) -> egui::FullOutput {
         self.now = (js_sys::Date::now() - self.start) / 1000.0;
         let mut target = Target {
@@ -351,15 +351,15 @@ impl WebUi {
             recording: (self.wav.is_some(), self.ym),
         };
         for (shift, key) in std::mem::take(&mut self.chords) {
-            let chord = amsrust::commands::Chord {
+            let chord = bemu::commands::Chord {
                 ctrl: false,
                 shift,
                 alt: false,
                 key,
             };
-            let found = amsrust::commands::shortcut_command(chord, &target).or_else(|| {
-                amsrust::commands::shortcut_command(
-                    amsrust::commands::Chord {
+            let found = bemu::commands::shortcut_command(chord, &target).or_else(|| {
+                bemu::commands::shortcut_command(
+                    bemu::commands::Chord {
                         shift: false,
                         ..chord
                     },
@@ -481,14 +481,14 @@ impl WebUi {
                 self.ym = false;
                 let frames = motherboard.psg_mut().take_logged_frames();
                 motherboard.psg_mut().log_frames(false);
-                vec![("bemu.ym".into(), amsrust::sound_export::ym6(&frames, 50, "bemu"))]
+                vec![("bemu.ym".into(), bemu::sound_export::ym6(&frames, 50, "bemu"))]
             }
             HostRequest::SavePrintout => {
                 let prefix = self.settings.devices.dmp2000_prefix.clone().unwrap_or_else(|| "printout".into());
                 motherboard
                     .printer_port()
                     .and_then(|port| port.device())
-                    .and_then(|device| device.as_any().downcast_ref::<amsrust::dmp2000::Dmp2000>())
+                    .and_then(|device| device.as_any().downcast_ref::<bemu::dmp2000::Dmp2000>())
                     .map(|printer| printer.files(&prefix))
                     .unwrap_or_default()
             }
@@ -558,7 +558,7 @@ impl WebUi {
 
     /// A file the page picked for the command `id`.
     pub fn answer_file(&mut self, id: &str, name: String, data: Vec<u8>) {
-        if let Ok(command) = Command::with_arg(id, amsrust::commands::Arg::Bytes { name, data }) {
+        if let Ok(command) = Command::with_arg(id, bemu::commands::Arg::Bytes { name, data }) {
             self.bus.push(command);
         }
     }
@@ -570,11 +570,11 @@ impl WebUi {
 
 /// The command whose chord this is (Ctrl+Shift+P: the palette): the CPC does not get the key.
 fn shortcut(key: &str, ctrl: bool, shift: bool, alt: bool) -> Option<&'static str> {
-    amsrust::commands::all()
+    bemu::commands::all()
         .iter()
         .find(|spec| {
             spec.shortcut
-                .and_then(amsrust::commands::Chord::parse)
+                .and_then(bemu::commands::Chord::parse)
                 .is_some_and(|chord| {
                     chord.ctrl == ctrl
                         && chord.shift == shift
@@ -587,7 +587,7 @@ fn shortcut(key: &str, ctrl: bool, shift: bool, alt: bool) -> Option<&'static st
 
 /// `samples` (interleaved, -1 to 1) as a 16-bit PCM WAV file: the library's writer.
 fn wav(samples: &[f32], rate: u32, channels: u16) -> Vec<u8> {
-    amsrust::sound_export::wav_bytes(samples, rate, channels)
+    bemu::sound_export::wav_bytes(samples, rate, channels)
 }
 
 #[cfg(test)]

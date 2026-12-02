@@ -2,9 +2,9 @@
 //! (doc/fdc.upd765ab.pdf): command/result byte layout, status register
 //! bits, and the RQM/DIO handshake for a Read Data command end to end.
 
-use amsrust::fdc::{Fdc, FdcDrive};
-use amsrust::motherboard::MotherboardBuilder;
-use amsrust::z80::{HasValue, Reg16};
+use bemu::fdc::{Fdc, FdcDrive};
+use bemu::motherboard::MotherboardBuilder;
+use bemu::z80::{HasValue, Reg16};
 use cpclib_disc::builder::single_head_data_dsk;
 use cpclib_disc::disc::Disc;
 use cpclib_disc::edsk::Head;

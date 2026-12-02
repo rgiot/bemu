@@ -1,9 +1,9 @@
 //! After a CSL script, from the next CRTC VSYNC start, one line per microsecond (C0 change):
 //! the time since the VSYNC, C0/C4/C9, MA, DE, HSYNC, VSYNC and R0/R1/R2/R4/R9/R5/R6/R7 when they change.
 //! `probe_us_trace <script.csl> <microseconds>` (PROBE_EVERY_US=1: every microsecond, for R0=0 lines)
-use amsrust::chip::Chip;
-use amsrust::crtc::CrtcPin;
-use amsrust::csl_runner::CslRunner;
+use bemu::chip::Chip;
+use bemu::crtc::CrtcPin;
+use bemu::csl_runner::CslRunner;
 
 fn main() {
     let mut a = std::env::args().skip(1);

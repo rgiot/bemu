@@ -5,17 +5,17 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use amsrust::display::PictureSize;
-use amsrust::csl_runner::{CslReport, CslRunner, MemFiles, ScreenshotSink};
-use amsrust::frame::{ScriptStep, FRAME_T_STATES};
-use amsrust::disc_image::{load_disc_bytes, DiscImage};
-use amsrust::display::{CrtProfile, DisplayMode};
-use amsrust::fdc::{DriveKind, FdcDrive};
-use amsrust::input::{HostInput, HostKey, HostKeyboard};
-use amsrust::monitor::Monitor;
-use amsrust::pacer::{Env, Pacer};
-use amsrust::motherboard::Motherboard;
-use amsrust::psg::AudioConfig;
+use bemu::display::PictureSize;
+use bemu::csl_runner::{CslReport, CslRunner, MemFiles, ScreenshotSink};
+use bemu::frame::{ScriptStep, FRAME_T_STATES};
+use bemu::disc_image::{load_disc_bytes, DiscImage};
+use bemu::display::{CrtProfile, DisplayMode};
+use bemu::fdc::{DriveKind, FdcDrive};
+use bemu::input::{HostInput, HostKey, HostKeyboard};
+use bemu::monitor::Monitor;
+use bemu::pacer::{Env, Pacer};
+use bemu::motherboard::Motherboard;
+use bemu::psg::AudioConfig;
 use image::RgbImage;
 use js_sys::{Array, Function, Object, Reflect, Uint8Array};
 use wasm_bindgen::prelude::*;
@@ -33,7 +33,7 @@ type Callback = Rc<RefCell<Option<Function>>>;
 /// The configured machine, its drives 3.5" ones: they read both sides of any disc image.
 /// The card `T` of `old`'s expansion port, if there is one, onto `new`'s.
 #[cfg(any(feature = "dandanator", feature = "nova", feature = "albireo", feature = "m4"))]
-fn carry_card<T: amsrust::expansion_port::ExpansionDevice>(old: &mut Motherboard, new: &mut Motherboard) {
+fn carry_card<T: bemu::expansion_port::ExpansionDevice>(old: &mut Motherboard, new: &mut Motherboard) {
     if let Some(card) = old.unplug_expansion::<T>() {
         new.plug_expansion(card);
     }
@@ -62,15 +62,15 @@ pub struct Emulator {
     discs: [Option<DiscImage>; 2],
     /// The M4's SD card, in memory: the page's files, whether the board is plugged or not.
     #[cfg(feature = "m4")]
-    m4_card: amsrust::m4::MemoryCard,
+    m4_card: bemu::m4::MemoryCard,
     /// The CPC+ cartridge the page inserted, for a new machine (kept while the model is a CPC+).
-    cartridge: Option<amsrust::asic::Cartridge>,
+    cartridge: Option<bemu::asic::Cartridge>,
     /// The upper ROMs the page inserted (slot, image), for a new machine.
     roms: Vec<(u8, Vec<u8>)>,
     /// A CSL script playing, with its own machine.
     csl: Option<CslRunner>,
     /// What the script playing, or the last one, played (the CSL log window).
-    csl_log: Option<amsrust::csl_runner::CslLog>,
+    csl_log: Option<bemu::csl_runner::CslLog>,
     /// Files a CSL script names.
     files: MemFiles,
     on_screenshot: Callback,
@@ -95,9 +95,9 @@ pub struct Emulator {
     ui: Option<WebUi>,
     /// The debugger without the menus (none with them: theirs is the one): what [`Self::api`]
     /// asks, a debugger in the page's host (cpclib-dap) driving it.
-    debugger: Option<amsrust::debug_server::DebugServer>,
+    debugger: Option<bemu::debug_server::DebugServer>,
     /// The CRTC / Gate Array writes drawn on the picture (Debug > Overlay).
-    overlay: Option<amsrust::overlay::Overlay>,
+    overlay: Option<bemu::overlay::Overlay>,
 }
 
 #[wasm_bindgen]
@@ -116,7 +116,7 @@ impl Emulator {
         let mut gfx = Gfx::new(canvas, webgpu).await.map_err(|e| JsError::new(&e))?;
         gfx.prewarm(display, curvature);
         let ui = (config.menu != Some(false) && gfx.backend() == "webgpu").then(|| {
-            WebUi::new(amsrust::commands::HostSettings {
+            WebUi::new(bemu::commands::HostSettings {
                 display,
                 curvature,
                 black_level: config.black_level(),
@@ -137,7 +137,7 @@ impl Emulator {
             frame: None,
             discs: [None, None],
             #[cfg(feature = "m4")]
-            m4_card: amsrust::m4::MemoryCard::new(),
+            m4_card: bemu::m4::MemoryCard::new(),
             cartridge: None,
             roms: Vec::new(),
             csl: None,
@@ -154,7 +154,7 @@ impl Emulator {
             frames: 0,
             pacer: Pacer::new(),
             clock: None,
-            debugger: ui.is_none().then(amsrust::commands::debugger),
+            debugger: ui.is_none().then(bemu::commands::debugger),
             ui,
             overlay: None,
         })
@@ -274,7 +274,7 @@ impl Emulator {
     /// A CDT (or TZX) tape in the cassette deck, rewound, PLAY down: it plays when the CPC starts
     /// the motor. Returns what was skipped of it.
     pub fn insert_tape(&mut self, bytes: &[u8]) -> Result<Vec<String>, JsError> {
-        let tape = amsrust::tape::Tape::from_cdt(bytes).map_err(|e| JsError::new(&e))?;
+        let tape = bemu::tape::Tape::from_cdt(bytes).map_err(|e| JsError::new(&e))?;
         let notes = tape.notes.clone();
         self.machine().insert_tape(Some(tape));
         Ok(notes)
@@ -310,7 +310,7 @@ impl Emulator {
             return Err(JsError::new("a cartridge goes in a CPC+ (model 464plus, 6128plus or gx4000)"));
         }
         // checked before anything changes: a bad file leaves the machine as it was
-        let cartridge = amsrust::asic::Cartridge::from_bytes(bytes, "cartridge", entry.as_deref())
+        let cartridge = bemu::asic::Cartridge::from_bytes(bytes, "cartridge", entry.as_deref())
             .map_err(|e| JsError::new(&e))?;
         self.cartridge = Some(cartridge.clone());
         let machine = self.machine();
@@ -348,7 +348,7 @@ impl Emulator {
     pub fn insert_dandanator(&mut self, romset: &[u8]) -> Result<(), JsError> {
         #[cfg(feature = "dandanator")]
         {
-            use amsrust::dandanator::Dandanator;
+            use bemu::dandanator::Dandanator;
             let machine = self.machine();
             machine.unplug_expansion::<Dandanator>();
             machine.plug_expansion(Box::new(Dandanator::new(romset)));
@@ -367,7 +367,7 @@ impl Emulator {
         #[cfg(feature = "dandanator")]
         {
             let machine = self.machine();
-            machine.unplug_expansion::<amsrust::dandanator::Dandanator>();
+            machine.unplug_expansion::<bemu::dandanator::Dandanator>();
             machine.restart();
         }
     }
@@ -377,7 +377,7 @@ impl Emulator {
         #[cfg(feature = "dandanator")]
         {
             let machine = self.csl.as_ref().map_or(&self.motherboard, CslRunner::motherboard);
-            machine.expansion_port()?.device::<amsrust::dandanator::Dandanator>().map(|card| card.flash().to_vec())
+            machine.expansion_port()?.device::<bemu::dandanator::Dandanator>().map(|card| card.flash().to_vec())
         }
         #[cfg(not(feature = "dandanator"))]
         None
@@ -387,7 +387,7 @@ impl Emulator {
     pub fn plug_nova(&mut self) -> Result<(), JsError> {
         #[cfg(feature = "nova")]
         {
-            use amsrust::nova::Nova;
+            use bemu::nova::Nova;
             let card = Nova::new(None).map_err(|e| JsError::new(&e))?;
             let machine = self.machine();
             machine.unplug_expansion::<Nova>();
@@ -401,7 +401,7 @@ impl Emulator {
     /// The Nova unplugged.
     pub fn unplug_nova(&mut self) {
         #[cfg(feature = "nova")]
-        self.machine().unplug_expansion::<amsrust::nova::Nova>();
+        self.machine().unplug_expansion::<bemu::nova::Nova>();
     }
 
     /// An Albireo (a CH376 board) on the expansion port, its USB key the FAT image `image`: what the CPC
@@ -409,7 +409,7 @@ impl Emulator {
     pub fn insert_albireo(&mut self, image: Vec<u8>) -> Result<(), JsError> {
         #[cfg(feature = "albireo")]
         {
-            use amsrust::ch376::Albireo;
+            use bemu::ch376::Albireo;
             let machine = self.machine();
             machine.unplug_expansion::<Albireo>();
             machine.plug_expansion(Box::new(Albireo::with_image(image)));
@@ -425,7 +425,7 @@ impl Emulator {
     /// The Albireo unplugged.
     pub fn remove_albireo(&mut self) {
         #[cfg(feature = "albireo")]
-        self.machine().unplug_expansion::<amsrust::ch376::Albireo>();
+        self.machine().unplug_expansion::<bemu::ch376::Albireo>();
     }
 
     /// An M4 board (Duke's SD/WiFi board; its ROM v2.0.8 in upper ROM slot 6) on the expansion port, its SD
@@ -436,7 +436,7 @@ impl Emulator {
     pub fn plug_m4(&mut self) -> Result<(), JsError> {
         #[cfg(feature = "m4")]
         {
-            use amsrust::m4::M4Board;
+            use bemu::m4::M4Board;
             let card = M4Board::with_bundled_rom_in_memory(self.m4_card.clone()).map_err(|e| JsError::new(&e))?;
             let machine = self.machine();
             machine.unplug_expansion::<M4Board>();
@@ -453,7 +453,7 @@ impl Emulator {
         #[cfg(feature = "m4")]
         {
             let machine = self.machine();
-            machine.unplug_expansion::<amsrust::m4::M4Board>();
+            machine.unplug_expansion::<bemu::m4::M4Board>();
             machine.restart();
         }
     }
@@ -539,7 +539,7 @@ impl Emulator {
     /// `prefix_001.png`... (the sheets with ink). None without a printer.
     pub fn printout(&self, prefix: &str) -> Option<Array> {
         let machine = self.csl.as_ref().map_or(&self.motherboard, CslRunner::motherboard);
-        let printer = machine.printer_port()?.device_as::<amsrust::dmp2000::Dmp2000>()?;
+        let printer = machine.printer_port()?.device_as::<bemu::dmp2000::Dmp2000>()?;
         Some(
             printer
                 .files(prefix)
@@ -556,7 +556,7 @@ impl Emulator {
 
     /// Load an SNA snapshot in the machine.
     pub fn load_snapshot(&mut self, bytes: &[u8]) -> Result<(), JsError> {
-        amsrust::snapshot::load_sna_bytes(self.machine(), bytes)
+        bemu::snapshot::load_sna_bytes(self.machine(), bytes)
             .map(|_| ())
             .map_err(|e| JsError::new(&e))
     }
@@ -587,7 +587,7 @@ impl Emulator {
             "screenshots"
         );
         runner.set_machine(self.config.machine().map_err(|e| JsError::new(&e))?);
-        amsrust::frame::start_script(&mut runner, &mut self.motherboard);
+        bemu::frame::start_script(&mut runner, &mut self.motherboard);
         runner.start_text(text, ".").map_err(|e| JsError::new(&e))?;
         self.csl_log = Some(runner.log());
         self.csl = Some(runner);
@@ -657,9 +657,9 @@ impl Emulator {
     pub fn ui_speed(&mut self, speed: f64) {
         if let Some(ui) = &mut self.ui {
             ui.page_speed(if speed.is_finite() {
-                amsrust::commands::Speed::Factor(speed as f32)
+                bemu::commands::Speed::Factor(speed as f32)
             } else {
-                amsrust::commands::Speed::Max
+                bemu::commands::Speed::Max
             });
         }
     }
@@ -755,7 +755,7 @@ impl Emulator {
         if self.ui.as_ref().is_some_and(WebUi::paused) || self.debugger.as_ref().is_some_and(|d| d.paused()) {
             return Ok(());
         }
-        let step = self.csl.as_mut().map(amsrust::frame::play_frame);
+        let step = self.csl.as_mut().map(bemu::frame::play_frame);
         match step {
             Some(step) => self.csl_frame(step)?,
             None => self.free_frame()
@@ -790,10 +790,10 @@ impl Emulator {
     /// `{ status, contentType, body, headers }`, the body a `Uint8Array`, the headers
     /// `[name, value]` pairs. The debugger of the menus when they are shown, else the page's own.
     pub fn api(&mut self, method: &str, path: &str, query: &str, body: Vec<u8>) -> JsValue {
-        let request = amsrust::debug_server::ApiRequest {
+        let request = bemu::debug_server::ApiRequest {
             method: method.to_ascii_uppercase(),
             path: path.to_owned(),
-            query: amsrust::debug_server::query_pairs(query),
+            query: bemu::debug_server::query_pairs(query),
             body,
         };
         let debugger = api_debugger(&mut self.ui, &mut self.debugger);
@@ -822,7 +822,7 @@ impl Emulator {
         self.frames as f64
     }
 
-    // ------------------------------------------------------------ the pacer (see amsrust::pacer)
+    // ------------------------------------------------------------ the pacer (see bemu::pacer)
 
     /// The page's clock in milliseconds (`performance.now()`, or a fake one), for the pacer.
     pub fn set_clock(&mut self, clock: Function) {
@@ -952,7 +952,7 @@ impl Emulator {
     /// The machine's state as a version 3 SNA file (the script's machine while one plays).
     pub fn save_snapshot(&self) -> Result<Vec<u8>, JsError> {
         let machine = self.csl.as_ref().map_or(&self.motherboard, CslRunner::motherboard);
-        amsrust::snapshot::save_sna_bytes(machine).map_err(|e| JsError::new(&e))
+        bemu::snapshot::save_sna_bytes(machine).map_err(|e| JsError::new(&e))
     }
 
     /// Show the last frame again.
@@ -982,7 +982,7 @@ impl Emulator {
                     self.monitor = self.config.monitor();
                 }
                 if settings.overlay != self.overlay.is_some() {
-                    self.overlay = settings.overlay.then(amsrust::overlay::Overlay::default);
+                    self.overlay = settings.overlay.then(bemu::overlay::Overlay::default);
                     self.motherboard.watch_io_writes(settings.overlay);
                 }
                 Some((ui, output))
@@ -1036,7 +1036,7 @@ impl Emulator {
         let mut samples = self.machine().take_audio_samples();
         // Audio > Mono: both channels the mix of the two
         if self.ui.as_ref().is_some_and(|ui| !ui.settings.stereo) {
-            amsrust::audio_mix::fold_to_mono(&mut samples, 2);
+            bemu::audio_mix::fold_to_mono(&mut samples, 2);
         }
         // Audio > Record WAV: what the page plays
         if let Some((recorded, ..)) = self.ui.as_mut().and_then(|ui| ui.wav.as_mut()) {
@@ -1068,13 +1068,13 @@ impl Emulator {
         // the cards on the expansion port stay plugged, with what they hold (the Nova's NVRAM, the
         // Albireo's key, the Dandanator's flash)
         #[cfg(feature = "dandanator")]
-        carry_card::<amsrust::dandanator::Dandanator>(&mut self.motherboard, &mut motherboard);
+        carry_card::<bemu::dandanator::Dandanator>(&mut self.motherboard, &mut motherboard);
         #[cfg(feature = "nova")]
-        carry_card::<amsrust::nova::Nova>(&mut self.motherboard, &mut motherboard);
+        carry_card::<bemu::nova::Nova>(&mut self.motherboard, &mut motherboard);
         #[cfg(feature = "albireo")]
-        carry_card::<amsrust::ch376::Albireo>(&mut self.motherboard, &mut motherboard);
+        carry_card::<bemu::ch376::Albireo>(&mut self.motherboard, &mut motherboard);
         #[cfg(feature = "m4")]
-        carry_card::<amsrust::m4::M4Board>(&mut self.motherboard, &mut motherboard);
+        carry_card::<bemu::m4::M4Board>(&mut self.motherboard, &mut motherboard);
         // the cartridge and the upper ROMs stay in (a CPC has no cartridge port: the cartridge waits)
         if motherboard.model().is_plus() {
             if let Some(cartridge) = &self.cartridge {
@@ -1093,7 +1093,7 @@ impl Emulator {
 
     /// The machine of a script that ends goes on as the page's.
     fn adopt(&mut self, runner: &mut CslRunner) {
-        self.motherboard = amsrust::frame::end_script(runner);
+        self.motherboard = bemu::frame::end_script(runner);
         self.monitor = self.config.monitor();
     }
 
@@ -1129,11 +1129,11 @@ impl Emulator {
         Ok(())
     }
 
-    /// The page's machine, with the host keyboard, to its next frame (`amsrust::frame::run_frame`:
+    /// The page's machine, with the host keyboard, to its next frame (`bemu::frame::run_frame`:
     /// the debugger and the overlay as the window has them).
     fn free_frame(&mut self) {
         self.apply_keyboard();
-        let frame = amsrust::frame::run_frame(
+        let frame = bemu::frame::run_frame(
             &mut self.motherboard,
             &mut self.monitor,
             self.ui.as_mut().map(|ui| &mut ui.debugger).or(self.debugger.as_mut()),
@@ -1160,7 +1160,7 @@ impl Emulator {
             down: self.held.values().copied().collect(),
             typed: std::mem::take(&mut self.typed),
             placed: self.placed.values().copied().collect(),
-            joysticks: amsrust::joystick::Joysticks::default(),
+            joysticks: bemu::joystick::Joysticks::default(),
         };
         self.apply_gamepads(&mut input);
         // the debugger types (Auto-type, the palette): the host keyboard would release its key
@@ -1289,8 +1289,8 @@ impl ScreenshotSink for JsScreenshots {
 /// The debugger [`Emulator::api`] asks: the menus' when they are shown, else the page's own.
 fn api_debugger<'a>(
     ui: &'a mut Option<WebUi>,
-    own: &'a mut Option<amsrust::debug_server::DebugServer>,
-) -> &'a mut amsrust::debug_server::DebugServer {
+    own: &'a mut Option<bemu::debug_server::DebugServer>,
+) -> &'a mut bemu::debug_server::DebugServer {
     match (ui, own) {
         (Some(ui), _) => &mut ui.debugger,
         (None, Some(debugger)) => debugger,
@@ -1328,7 +1328,7 @@ impl Env for Emulator {
 }
 
 /// The 'stats' event of `engine.js`: `{ fps, speed, performance: {..}, audio }`.
-fn stats_object(report: &amsrust::pacer::StatsReport) -> JsValue {
+fn stats_object(report: &bemu::pacer::StatsReport) -> JsValue {
     let set = |object: &Object, key: &str, value: f64| {
         let _ = Reflect::set(object, &key.into(), &JsValue::from_f64(value));
     };

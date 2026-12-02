@@ -5,10 +5,10 @@
 //! the left edge of the picture on each line, read off the photo
 //! (tests/fixtures/claudestrad/truth/HSYNCPOS_crtc1_claudestrad_profile.txt, in ticks).
 
-use amsrust::crtc::CrtcType;
-use amsrust::monitor::Monitor;
-use amsrust::motherboard::MotherboardBuilder;
-use amsrust::z80::{HasValue, Reg16};
+use bemu::crtc::CrtcType;
+use bemu::monitor::Monitor;
+use bemu::motherboard::MotherboardBuilder;
+use bemu::z80::{HasValue, Reg16};
 
 /// The left edge of the picture (first bright pixel) on each line, in ticks from the first lines'.
 fn profile() -> Vec<Option<f64>> {

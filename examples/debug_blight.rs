@@ -8,8 +8,8 @@
 //!
 //! `cargo run --release --example debug_blight -- <BLIGHT.DSK path>`
 
-use amsrust::csl_runner::CslRunner;
-use amsrust::z80::{HasValue, Reg16};
+use bemu::csl_runner::CslRunner;
+use bemu::z80::{HasValue, Reg16};
 
 fn main() {
     let mut args = std::env::args().skip(1);
@@ -111,7 +111,7 @@ fn main() {
     }
 }
 
-fn print_state(mb: &amsrust::motherboard::Motherboard) {
+fn print_state(mb: &bemu::motherboard::Motherboard) {
     eprintln!(
         "AF={:04X} BC={:04X} DE={:04X} HL={:04X} IX={:04X} IY={:04X} SP={:04X} PC={:04X}",
         mb.cpu().reg16(Reg16::Af).value(),

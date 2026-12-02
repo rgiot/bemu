@@ -1,8 +1,8 @@
 //! The app's touch keyboard (app/src/main/kotlin/org/bemu/droid/CpcKeyboard.kt) sends the
 //! firmware's key numbers: each character key's number must be the key that types its label on
-//! the UK firmware, so the Kotlin table and amsrust's matrix cannot drift apart.
+//! the UK firmware, so the Kotlin table and bemu's matrix cannot drift apart.
 
-use amsrust::keyboard::KeyboardLayout;
+use bemu::keyboard::KeyboardLayout;
 
 #[test]
 fn the_touch_keys_are_where_the_firmware_types_their_labels() {

@@ -1,7 +1,7 @@
 //! [`Frontend`] on winit and wgpu: the window is drawn by the GPU.
 //!
 //! The monitor's frame is uploaded as a texture; for a CRT display the pass
-//! of `amsrust::display::CrtPass` (the one of the GPU filter: the CubeCL kernels of the
+//! of `bemu::display::CrtPass` (the one of the GPU filter: the CubeCL kernels of the
 //! `cubecl-crt` crate, which run on this device) draws the tube's picture in a texture of its own size, and a
 //! blit scales it, letterboxed, to the window with a linear filter. Nothing is
 //! read back: the CPU never sees the filtered picture (a recording asks for a
@@ -24,14 +24,14 @@
 //!
 //! Keyboard: the keys held are the *logical* ones (what the layout says the
 //! key is), as the minifb frontend reports them, with the characters typed:
-//! see `amsrust::input` for how the two are combined.
+//! see `bemu::input` for how the two are combined.
 
 use super::Frontend;
-use amsrust::display::{
+use bemu::display::{
     wait_for, DisplayMode, GpuContext, Picture,
 };
-use amsrust::input::{HostInput, HostKey};
-use amsrust::joystick::Joysticks;
+use bemu::input::{HostInput, HostKey};
+use bemu::joystick::Joysticks;
 use gilrs::{EventType, GamepadId, Gilrs};
 use image::RgbImage;
 use std::collections::HashMap;
@@ -55,7 +55,7 @@ const INITIAL_WIDTH: f64 = 1152.0;
 struct UiLayer {
     ctx: egui::Context,
     state: Option<egui_winit::State>,
-    painter: Option<amsrust::ui::Painter>,
+    painter: Option<bemu::ui::Painter>,
     output: Option<egui::FullOutput>,
     /// The last frame's shapes, drawn again on the extra refreshes of a 100-200 Hz fullscreen.
     shapes: Vec<egui::epaint::ClippedShape>,
@@ -74,7 +74,7 @@ struct ViewWindow {
     config: wgpu::SurfaceConfiguration,
     state: egui_winit::State,
     ctx: egui::Context,
-    painter: Option<amsrust::ui::Painter>,
+    painter: Option<bemu::ui::Painter>,
     /// Texture updates from frames whose surface was unavailable.
     pending_textures: PendingTextures,
     fitting: Fitting,
@@ -82,7 +82,7 @@ struct ViewWindow {
     /// the system's.
     scale_changed: Option<std::time::Instant>,
     /// Where it is, as its last move or resize left it (for the workspace).
-    geometry: Option<amsrust::ui::workspace::Geometry>,
+    geometry: Option<bemu::ui::workspace::Geometry>,
 }
 
 #[derive(Default)]
@@ -172,7 +172,7 @@ impl ViewWindow {
     fn open(
         event_loop: &ActiveEventLoop,
         gfx: &Gfx,
-        view: &amsrust::ui::NativeView,
+        view: &bemu::ui::NativeView,
     ) -> Result<Self, String> {
         let (title, ctx) = (view.title.as_str(), view.ctx.clone());
         // a window sized by the user starts at its size; the others are fitted to their content;
@@ -316,7 +316,7 @@ impl ViewWindow {
                 .to_logical::<f32>(self.window.scale_factor());
             [size.width, size.height]
         });
-        self.geometry = Some(amsrust::ui::workspace::Geometry {
+        self.geometry = Some(bemu::ui::workspace::Geometry {
             position: [position.x, position.y],
             size,
         });
@@ -378,7 +378,7 @@ impl ViewWindow {
         let format = self.config.format;
         let painter = self
             .painter
-            .get_or_insert_with(|| amsrust::ui::Painter::new(&gfx.device, format));
+            .get_or_insert_with(|| bemu::ui::Painter::new(&gfx.device, format));
         let mut textures = self.pending_textures.take();
         painter.paint_shapes(
             &gfx.device,
@@ -533,7 +533,7 @@ impl Gfx {
             };
             let painter = ui
                 .painter
-                .get_or_insert_with(|| amsrust::ui::Painter::new(&self.device, self.config.format));
+                .get_or_insert_with(|| bemu::ui::Painter::new(&self.device, self.config.format));
             painter.paint_shapes(
                 &self.device,
                 &self.queue,
@@ -567,9 +567,9 @@ fn is_ui_shortcut(event: &KeyEvent, modifiers: ModifiersState) -> bool {
     let Key::Character(text) = event.key_without_modifiers() else {
         return false;
     };
-    amsrust::commands::all().iter().any(|spec| {
+    bemu::commands::all().iter().any(|spec| {
         spec.shortcut
-            .and_then(amsrust::commands::Chord::parse)
+            .and_then(bemu::commands::Chord::parse)
             .is_some_and(|chord| {
                 chord.ctrl == ctrl
                     && chord.alt == alt
@@ -675,7 +675,7 @@ fn placed_key(key: PhysicalKey) -> Option<HostKey> {
     })
 }
 
-/// The logical key as the CPC keyboard table (`amsrust::input`) knows it.
+/// The logical key as the CPC keyboard table (`bemu::input`) knows it.
 fn host_key(event: &KeyEvent) -> Option<HostKey> {
     use HostKey as H;
     let numpad = event.location == KeyLocation::Numpad;
@@ -801,7 +801,7 @@ struct App {
     /// See `Picture::set_afterglow`: given to the picture once the window is made.
     afterglow: f32,
     /// See `Picture::size`.
-    picture_size: amsrust::display::PictureSize,
+    picture_size: bemu::display::PictureSize,
     /// The CRT is made by the GPU (Video > GPU acceleration).
     hardware: bool,
     window: Option<Arc<Window>>,
@@ -839,7 +839,7 @@ struct App {
     wanted_fullscreen: Option<bool>,
     /// The debugger's windows open, by view, and the ones to have (opened in the event loop).
     views: HashMap<u8, ViewWindow>,
-    wanted_views: Vec<amsrust::ui::NativeView>,
+    wanted_views: Vec<bemu::ui::NativeView>,
     /// The views whose window the user closed.
     closed_views: Vec<u8>,
 }
@@ -1096,7 +1096,7 @@ impl ApplicationHandler for App {
             return;
         }
         let attributes = Window::default_attributes()
-            .with_title("amsrust")
+            .with_title("bemu")
             .with_inner_size(LogicalSize::new(self.size.0, self.size.1));
         match event_loop.create_window(attributes) {
             Ok(window) => {
@@ -1242,7 +1242,7 @@ impl WinitGpuFrontend {
                 size,
                 curvature,
                 afterglow: 1.0,
-                picture_size: amsrust::display::PictureSize::default(),
+                picture_size: bemu::display::PictureSize::default(),
                 hardware: true,
                 window: None,
                 gfx: None,
@@ -1570,7 +1570,7 @@ impl Frontend for WinitGpuFrontend {
         true
     }
 
-    fn sync_view_windows(&mut self, views: &[amsrust::ui::NativeView]) -> Vec<u8> {
+    fn sync_view_windows(&mut self, views: &[bemu::ui::NativeView]) -> Vec<u8> {
         let closed = std::mem::take(&mut self.app.closed_views);
         self.app.wanted_views = views
             .iter()
@@ -1580,7 +1580,7 @@ impl Frontend for WinitGpuFrontend {
         closed
     }
 
-    fn view_geometry(&self, key: u8) -> Option<amsrust::ui::workspace::Geometry> {
+    fn view_geometry(&self, key: u8) -> Option<bemu::ui::workspace::Geometry> {
         self.app.views.get(&key)?.geometry
     }
 
@@ -1605,7 +1605,7 @@ impl Frontend for WinitGpuFrontend {
         }
     }
 
-    fn set_picture_size(&mut self, size: amsrust::display::PictureSize) {
+    fn set_picture_size(&mut self, size: bemu::display::PictureSize) {
         self.app.picture_size = size;
         if let Some(gfx) = &mut self.app.gfx {
             gfx.picture.size = size;
@@ -1705,14 +1705,14 @@ mod test {
     #[test]
     fn skipped_view_texture_updates_can_be_painted() {
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
-        let Ok(adapter) = amsrust::display::wait_for(
+        let Ok(adapter) = bemu::display::wait_for(
             instance.request_adapter(&wgpu::RequestAdapterOptions::default()),
         ) else {
             eprintln!("skipped: no GPU adapter");
             return;
         };
         let (device, queue) =
-            amsrust::display::wait_for(adapter.request_device(&wgpu::DeviceDescriptor::default()))
+            bemu::display::wait_for(adapter.request_device(&wgpu::DeviceDescriptor::default()))
                 .unwrap();
         let id = egui::TextureId::Managed(0);
         let mut pending = PendingTextures::default();
@@ -1741,7 +1741,7 @@ mod test {
         let ctx = egui::Context::default();
         let mut initial_output = ctx.run_ui(egui::RawInput::default(), |_| {});
         initial_output.textures_delta.clear();
-        let mut painter = amsrust::ui::Painter::new(&device, format);
+        let mut painter = bemu::ui::Painter::new(&device, format);
         let mut textures = pending.take();
         painter.paint_shapes(
             &device,

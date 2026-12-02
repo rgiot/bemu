@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Align the CRTC register writes of amsrust and of CPCSyntaxError.
+"""Align the CRTC register writes of bemu and of CPCSyntaxError.
 
   trace_compare.py ours.log cpcse.log [start_index]
 

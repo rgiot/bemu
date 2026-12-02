@@ -1,15 +1,15 @@
-//! `amsrust`: boots a machine with the given CRTC/disc(s)/snapshot, for
+//! `bemu`: boots a machine with the given CRTC/disc(s)/snapshot, for
 //! manually testing the emulator against real-world software.
 //!
 //! ```text
-//! amsrust [--crtc 0-4] [--dsk path] [--dsk-b path] [--sna path]
+//! bemu [--crtc 0-4] [--dsk path] [--dsk-b path] [--sna path]
 //!         [--screenshot dir [--seconds N] [--every N|Nf] [--from S]] [--console] [--mute]
 //!         [--record file [--seconds N]] [--type text [--type-at N]] [--display raw]
 //!         [--debug-server [--debug-port N] [--debug-paused]]
 //! ```
 //!
 //! With `--console` (and no `--screenshot`/`--record`/`--debug-server`), drops into the existing
-//! interactive monitor (`amsrust::debug::Monitor`) once everything is loaded: `h` at its
+//! interactive monitor (`bemu::debug::Monitor`) once everything is loaded: `h` at its
 //! `>>` prompt lists its commands (`run`/`next`/`step`/`continue`,
 //! breakpoints, `info z`/`info crtc`/`info ga`, `disassemble`...) - a real
 //! debugger, for stepping through what a piece of software actually does.
@@ -43,30 +43,30 @@
 //! interactive monitor.
 //!
 //! Breakpoints stored in the snapshot by an assembler or another emulator
-//! (REMU, ACE "BRKC", WinAPE "WABP" and "BRKS" chunks, see `amsrust::snapshot`) are
+//! (REMU, ACE "BRKC", WinAPE "WABP" and "BRKS" chunks, see `bemu::snapshot`) are
 //! set in the interactive monitor.
 //!
 //! `--debug-server` starts the HTTP debug server compatible with the
 //! AMSpiriT-Lite web API on `127.0.0.1:6128` (`--debug-port` to change it),
-//! see `amsrust::debug_server`: in the window it is driven by it, with
+//! see `bemu::debug_server`: in the window it is driven by it, with
 //! `--console` the machine runs headless in real time (Ctrl+C to quit).
 //!
 //! `--sna` restores CPU registers, the base 64K of RAM, the CRTC's
 //! registers, the gate array's ink/mode/ROM-paging state and the PSG's
-//! registers (see `amsrust::snapshot`); apply it after `--dsk` if the
+//! registers (see `bemu::snapshot`); apply it after `--dsk` if the
 //! software expects a particular disc already in the drive.
 
-use amsrust::debug::{Monitor, MonitorContext};
-use amsrust::debug_server::DebugServer;
-use amsrust::disc_image::load_disc_file;
-use amsrust::display::DisplayFilter;
-use amsrust::fdc::FdcDrive;
-use amsrust::monitor::Monitor as CrtMonitor;
-use amsrust::motherboard::{Motherboard, MotherboardBuilder};
-use amsrust::overlay::Overlay;
-use amsrust::psg::AudioConfig;
+use bemu::debug::{Monitor, MonitorContext};
+use bemu::debug_server::DebugServer;
+use bemu::disc_image::load_disc_file;
+use bemu::display::DisplayFilter;
+use bemu::fdc::FdcDrive;
+use bemu::monitor::Monitor as CrtMonitor;
+use bemu::motherboard::{Motherboard, MotherboardBuilder};
+use bemu::overlay::Overlay;
+use bemu::psg::AudioConfig;
 use frontend::Frontend;
-use amsrust::typist::Typist;
+use bemu::typist::Typist;
 
 mod cli;
 mod frontend;
@@ -84,7 +84,7 @@ fn viewing_monitor(black_level: u8, holds: (i8, i8)) -> CrtMonitor {
         .with_holds(holds.0, holds.1)
 }
 
-fn insert_disc(path: &str, drive: FdcDrive, motherboard: &mut amsrust::motherboard::Motherboard) {
+fn insert_disc(path: &str, drive: FdcDrive, motherboard: &mut bemu::motherboard::Motherboard) {
     let image = load_disc_file(path).unwrap_or_else(|e| panic!("{e}"));
     motherboard.fdc_mut().insert_image(drive, Some(image));
 }
@@ -106,8 +106,8 @@ fn without_feature(flag: &str, feature: &str) {
 
 /// `--csl`: the script's run, its screenshots rendered as `--display` says.
 fn run_csl(args: &Args, script: &str) {
-    use amsrust::csl_runner::{CslRunner, FsFiles};
-    use amsrust::webp::{Animation, PictureFiles, Pictures};
+    use bemu::csl_runner::{CslRunner, FsFiles};
+    use bemu::webp::{Animation, PictureFiles, Pictures};
 
     let mut files = FsFiles::default();
     for archive in &args.csl_archives {
@@ -217,7 +217,7 @@ fn main() {
         without_feature("--digiblaster", "digiblaster");
     }
     if let Some(path) = &args.dmp2000_rom {
-        let eprom = amsrust::roms::load_rom(path).unwrap_or_else(|e| panic!("--dmp2000-rom {e}"));
+        let eprom = bemu::roms::load_rom(path).unwrap_or_else(|e| panic!("--dmp2000-rom {e}"));
         builder.set_dmp2000_font(Box::leak(eprom.into_boxed_slice()));
     }
     if let Some(prefix) = &args.dmp2000 {
@@ -228,7 +228,7 @@ fn main() {
             .set_dmp2000(args.dmp2000_charset.unwrap_or(0), args.dmp2000_realtime);
     }
     if args.french {
-        builder.set_keyboard_layout(amsrust::keyboard::KeyboardLayout::French);
+        builder.set_keyboard_layout(bemu::keyboard::KeyboardLayout::French);
     }
     let mut motherboard = builder.build();
     #[cfg(not(feature = "m4"))]
@@ -239,13 +239,13 @@ fn main() {
     if let Some(sd) = &args.m4 {
         let board = match &args.m4_rom {
             Some(path) => {
-                let rom = amsrust::roms::load_rom(path).unwrap_or_else(|e| panic!("--m4-rom {e}"));
-                amsrust::m4::M4Board::new(&rom, sd)
+                let rom = bemu::roms::load_rom(path).unwrap_or_else(|e| panic!("--m4-rom {e}"));
+                bemu::m4::M4Board::new(&rom, sd)
             }
-            None => amsrust::m4::M4Board::with_bundled_rom(sd),
+            None => bemu::m4::M4Board::with_bundled_rom(sd),
         };
         let board =
-            board.map(|board| board.in_slot(args.m4_slot.unwrap_or(amsrust::m4::M4_ROM_SLOT)));
+            board.map(|board| board.in_slot(args.m4_slot.unwrap_or(bemu::m4::M4_ROM_SLOT)));
         #[cfg(feature = "m4-wifi")]
         let board = board.map(|board| board.with_wifi(!args.m4_no_wifi));
         motherboard.plug_expansion(Box::new(board.unwrap_or_else(|e| panic!("--m4: {e}"))));
@@ -260,7 +260,7 @@ fn main() {
         if args.m4.is_some() {
             panic!("--albireo and --m4: both decode &FExx, plug one");
         }
-        let board = amsrust::ch376::Albireo::open(std::path::Path::new(image))
+        let board = bemu::ch376::Albireo::open(std::path::Path::new(image))
             .unwrap_or_else(|e| panic!("--albireo: {e}"));
         motherboard.plug_expansion(Box::new(board));
         eprintln!("{image}: the Albireo's USB key");
@@ -272,7 +272,7 @@ fn main() {
     #[cfg(feature = "nova")]
     if let Some(file) = &args.nova {
         let nova =
-            amsrust::nova::Nova::new(Some(file.into())).unwrap_or_else(|e| panic!("--nova: {e}"));
+            bemu::nova::Nova::new(Some(file.into())).unwrap_or_else(|e| panic!("--nova: {e}"));
         motherboard.plug_expansion(Box::new(nova));
         eprintln!("{file}: the Nova's NVRAM");
     }
@@ -283,20 +283,20 @@ fn main() {
     #[cfg(feature = "booster")]
     if let Some(board) = args.booster() {
         let model = if board == "miniboster" {
-            amsrust::booster::Model::MiniBooster
+            bemu::booster::Model::MiniBooster
         } else {
-            amsrust::booster::Model::BoosterPlus
+            bemu::booster::Model::BoosterPlus
         };
-        let mut booster = amsrust::booster::Booster::new(model);
+        let mut booster = bemu::booster::Booster::new(model);
         if let Some(uart) = &args.booster_uart {
             booster = booster.with_link(match uart.split_once(':') {
-                None if uart == "loopback" => Box::<amsrust::booster::Loopback>::default(),
+                None if uart == "loopback" => Box::<bemu::booster::Loopback>::default(),
                 Some(("listen", address)) => Box::new(
-                    amsrust::booster::TcpLink::listen(address)
+                    bemu::booster::TcpLink::listen(address)
                         .unwrap_or_else(|e| panic!("--booster-uart {uart}: {e}")),
                 ),
                 Some(("connect", address)) => Box::new(
-                    amsrust::booster::TcpLink::connect(address)
+                    bemu::booster::TcpLink::connect(address)
                         .unwrap_or_else(|e| panic!("--booster-uart {uart}: {e}")),
                 ),
                 _ => panic!(
@@ -316,7 +316,7 @@ fn main() {
         }
         if let Some(file) = &args.booster_adc {
             booster = booster.with_adc(
-                amsrust::booster::AdcSource::open(std::path::Path::new(file))
+                bemu::booster::AdcSource::open(std::path::Path::new(file))
                     .unwrap_or_else(|e| panic!("--booster-adc: {e}")),
             );
         }
@@ -329,7 +329,7 @@ fn main() {
     }
     #[cfg(feature = "dandanator")]
     if let Some(romset) = &args.dandanator {
-        let card = amsrust::dandanator::Dandanator::open(romset, args.dandanator_writable)
+        let card = bemu::dandanator::Dandanator::open(romset, args.dandanator_writable)
             .unwrap_or_else(|e| panic!("--dandanator {e}"));
         motherboard.plug_expansion(Box::new(card));
         eprintln!(
@@ -347,7 +347,7 @@ fn main() {
     }
     #[cfg(feature = "willy")]
     {
-        use amsrust::willy::{parse_base, Opl3Lpt, S2p, S2P_BASE};
+        use bemu::willy::{parse_base, Opl3Lpt, S2p, S2P_BASE};
         if let Some(base) = args.willy_opl3() {
             let base = parse_base(&base).unwrap_or_else(|e| panic!("--willy-opl3-at {e}"));
             motherboard.plug_expansion(Box::new(Opl3Lpt::new(base)));
@@ -367,13 +367,13 @@ fn main() {
     }
     if let Some(spec) = &args.cart {
         let cartridge =
-            amsrust::asic::Cartridge::load_file(spec).unwrap_or_else(|e| panic!("--cart {e}"));
+            bemu::asic::Cartridge::load_file(spec).unwrap_or_else(|e| panic!("--cart {e}"));
         eprintln!("{spec}: a cartridge of {}K", cartridge.page_count() * 16);
         motherboard.insert_cartridge(Some(cartridge));
         motherboard.restart();
     }
     for (slot, path) in &args.roms {
-        let data = amsrust::roms::load_rom(path).unwrap_or_else(|e| panic!("--rom {e}"));
+        let data = bemu::roms::load_rom(path).unwrap_or_else(|e| panic!("--rom {e}"));
         motherboard
             .set_upper_rom(*slot, Some(&data))
             .unwrap_or_else(|e| panic!("{path}: {e}"));
@@ -404,30 +404,30 @@ fn main() {
     }
     if let Some(path) = &args.cdt {
         let bytes = std::fs::read(path).unwrap_or_else(|e| panic!("{path}: {e}"));
-        let tape = amsrust::tape::Tape::from_cdt(&bytes).unwrap_or_else(|e| panic!("{path}: {e}"));
+        let tape = bemu::tape::Tape::from_cdt(&bytes).unwrap_or_else(|e| panic!("{path}: {e}"));
         for note in &tape.notes {
             eprintln!("{path}: {note}");
         }
         eprintln!("{path}: {:.0} s of tape", tape.duration_seconds());
         motherboard.insert_tape(Some(tape));
     }
-    let mut breakpoints = amsrust::snapshot::SnapshotBreakpoints::default();
+    let mut breakpoints = bemu::snapshot::SnapshotBreakpoints::default();
     if let Some(path) = &args.sna {
-        amsrust::snapshot::load_sna(&mut motherboard, path).unwrap_or_else(|e| panic!("{e}"));
+        bemu::snapshot::load_sna(&mut motherboard, path).unwrap_or_else(|e| panic!("{e}"));
         if motherboard.model() != args.model {
             eprintln!(
                 "{path}: a CPC {} snapshot, run as such",
                 motherboard.model().name()
             );
         }
-        breakpoints = amsrust::snapshot::load_breakpoints(path).unwrap_or_else(|e| panic!("{e}"));
+        breakpoints = bemu::snapshot::load_breakpoints(path).unwrap_or_else(|e| panic!("{e}"));
         for what in &breakpoints.ignored {
             eprintln!("snapshot breakpoint not supported: {what}");
         }
     }
     for path in &args.symbols {
         let text = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{path}: {e}"));
-        let (symbols, ignored) = amsrust::symbols::SymbolTable::parse_file(&text);
+        let (symbols, ignored) = bemu::symbols::SymbolTable::parse_file(&text);
         for line in ignored.iter().take(5) {
             eprintln!("{path}: not a symbol: {line}");
         }
@@ -474,7 +474,7 @@ fn main() {
         // longer: what is typed before is lost)
         None if autorunning => typed
             .as_deref()
-            .map(|text| amsrust::autorun::typist(text, &motherboard)),
+            .map(|text| bemu::autorun::typist(text, &motherboard)),
         None => typed
             .as_deref()
             .map(|text| Typist::new(text, args.type_at, motherboard.keyboard_layout())),
@@ -507,7 +507,7 @@ fn main() {
             let debugger = match server {
                 Some(server) => Ok(server),
                 None => {
-                    let mut debugger = amsrust::commands::debugger();
+                    let mut debugger = bemu::commands::debugger();
                     prime_debugger(&mut debugger, &breakpoints, &mut motherboard);
                     Err(debugger)
                 }
@@ -535,7 +535,7 @@ fn main() {
             (args.hhold, args.vhold),
         ),
         None => {
-            let mut handle = |_motherboard: &mut amsrust::motherboard::Motherboard| false;
+            let mut handle = |_motherboard: &mut bemu::motherboard::Motherboard| false;
             let mut ctx = MonitorContext::new(Box::new(&mut handle));
             ctx.add_symbols(&breakpoints.symbols);
             for breakpoint in &breakpoints.exec {
@@ -543,7 +543,7 @@ fn main() {
                     "breakpoint at {:#06x} (from the snapshot's {} chunk)",
                     breakpoint.address, breakpoint.chunk
                 );
-                ctx.add_breakpoint(amsrust::debug::BreakPoint::Address(breakpoint.address));
+                ctx.add_breakpoint(bemu::debug::BreakPoint::Address(breakpoint.address));
             }
             if !breakpoints.advanced.is_empty() {
                 eprintln!(
@@ -560,7 +560,7 @@ fn main() {
         finish_printer_export(&motherboard, prefix);
     }
     if let Some(path) = &args.save_sna {
-        match amsrust::snapshot::save_sna(&motherboard, path) {
+        match bemu::snapshot::save_sna(&motherboard, path) {
             Ok(()) => {
                 let full =
                     std::fs::canonicalize(path).map_or(path.clone(), |p| p.display().to_string());
@@ -571,12 +571,12 @@ fn main() {
     }
 }
 
-/// `--record-ym` / `--record-wav`: the sound exported, see `amsrust::sound_export`.
+/// `--record-ym` / `--record-wav`: the sound exported, see `bemu::sound_export`.
 struct SoundExport {
     ym: Option<String>,
     wav_path: Option<String>,
     /// Opened with the first samples, at the rate they come at.
-    wav: Option<amsrust::sound_export::WavWriter<std::io::BufWriter<std::fs::File>>>,
+    wav: Option<bemu::sound_export::WavWriter<std::io::BufWriter<std::fs::File>>>,
 }
 
 thread_local! {
@@ -649,7 +649,7 @@ fn export_samples(motherboard: &Motherboard, samples: &[f32]) {
                 return;
             };
             let opened = std::fs::File::create(path).and_then(|file| {
-                amsrust::sound_export::WavWriter::new(
+                bemu::sound_export::WavWriter::new(
                     std::io::BufWriter::new(file),
                     config.sample_rate,
                     config.nb_channels() as u16,
@@ -687,7 +687,7 @@ fn finish_printer_export(motherboard: &Motherboard, prefix: &str) {
     let printer = motherboard
         .printer_port()
         .and_then(|port| port.device())
-        .and_then(|device| device.as_any().downcast_ref::<amsrust::dmp2000::Dmp2000>());
+        .and_then(|device| device.as_any().downcast_ref::<bemu::dmp2000::Dmp2000>());
     let Some(printer) = printer else { return };
     if printer.raw().is_empty() {
         eprintln!("the DMP2000 received nothing");
@@ -732,7 +732,7 @@ fn finish_ym(motherboard: &mut Motherboard) {
     let song = std::path::Path::new(&path)
         .file_stem()
         .map_or_else(String::new, |s| s.to_string_lossy().into_owned());
-    match std::fs::write(&path, amsrust::sound_export::ym6(&frames, 50, &song)) {
+    match std::fs::write(&path, bemu::sound_export::ym6(&frames, 50, &song)) {
         Ok(()) => eprintln!("{path}: {} frames of AY registers", frames.len()),
         Err(e) => eprintln!("{path}: {e}"),
     }
@@ -743,7 +743,7 @@ fn finish_ym(motherboard: &mut Motherboard) {
         chip.log_frames(false);
         match std::fs::write(
             &side_path,
-            amsrust::sound_export::ym6(&frames, 50, &format!("{song} {side}")),
+            bemu::sound_export::ym6(&frames, 50, &format!("{song} {side}")),
         ) {
             Ok(()) => eprintln!("{}: the {side} AY of a card", side_path.display()),
             Err(e) => eprintln!("{}: {e}", side_path.display()),
@@ -754,21 +754,21 @@ fn finish_ym(motherboard: &mut Motherboard) {
 /// T-states per second at the CPC's 4MHz clock.
 const T_STATES_PER_SECOND: usize = 4_000_000;
 
-/// `--autorun`: what to type for the disc in drive A, else the tape (see `amsrust::autorun`).
+/// `--autorun`: what to type for the disc in drive A, else the tape (see `bemu::autorun`).
 fn autorun_text(args: &Args, motherboard: &Motherboard) -> Option<String> {
     let disc = args
         .dsk_a
         .as_ref()
         .and_then(|_| motherboard.fdc().image(FdcDrive::A));
     if let Some(disc) = disc {
-        let text = amsrust::autorun::disc_command(disc);
+        let text = bemu::autorun::disc_command(disc);
         if text.is_none() {
             eprintln!("--autorun: nothing to run on the disc in drive A");
         }
         return text;
     }
     if args.cdt.is_some() {
-        return Some(amsrust::autorun::tape_command(
+        return Some(bemu::autorun::tape_command(
             motherboard.has_disc_interface(),
         ));
     }
@@ -860,7 +860,7 @@ impl Reloader {
                 watch::Kind::Cdt => {
                     let tape = std::fs::read(path)
                         .map_err(|e| e.to_string())
-                        .and_then(|bytes| amsrust::tape::Tape::from_cdt(&bytes));
+                        .and_then(|bytes| bemu::tape::Tape::from_cdt(&bytes));
                     match tape {
                         Ok(tape) => {
                             motherboard.insert_tape(Some(tape));
@@ -877,7 +877,7 @@ impl Reloader {
             return;
         }
         match &self.sna {
-            Some(path) => match amsrust::snapshot::load_sna(motherboard, path) {
+            Some(path) => match bemu::snapshot::load_sna(motherboard, path) {
                 Ok(()) => eprintln!("{path}: loaded again"),
                 Err(e) => eprintln!("{e}"),
             },
@@ -903,13 +903,13 @@ fn type_due_keys(typist: &mut Option<Typist>, motherboard: &mut Motherboard) {
 
 #[allow(clippy::too_many_arguments)] // the command line's options for a headless run
 fn run_headless(
-    motherboard: &mut amsrust::motherboard::Motherboard,
+    motherboard: &mut bemu::motherboard::Motherboard,
     dir: &str,
     seconds: u64,
     every: cli::Every,
     from: f64,
     typist: &mut Option<Typist>,
-    mode: amsrust::display::DisplayMode,
+    mode: bemu::display::DisplayMode,
     filter: &mut dyn DisplayFilter,
     black_level: u8,
     holds: (i8, i8),
@@ -960,7 +960,7 @@ fn run_headless(
                     }
                 });
                 if let Some(overlay) = &mut overlay {
-                    amsrust::frame::note_io_writes(overlay, motherboard, &monitor);
+                    bemu::frame::note_io_writes(overlay, motherboard, &monitor);
                 }
                 if let Some(mut frame) = frame {
                     if let Some(overlay) = &mut overlay {
@@ -1014,7 +1014,7 @@ fn run_headless(
                 }
             });
             if let Some(overlay) = &mut overlay {
-                amsrust::frame::note_io_writes(overlay, motherboard, &monitor);
+                bemu::frame::note_io_writes(overlay, motherboard, &monitor);
             }
         }
         motherboard.watch_io_writes(false);
@@ -1114,7 +1114,7 @@ fn run_recording(
 /// The symbols (`--sym`, a snapshot's chunks) and the snapshot's breakpoints, in a debugger.
 fn prime_debugger(
     debugger: &mut DebugServer,
-    breakpoints: &amsrust::snapshot::SnapshotBreakpoints,
+    breakpoints: &bemu::snapshot::SnapshotBreakpoints,
     motherboard: &mut Motherboard,
 ) {
     debugger.add_symbols(&breakpoints.symbols);
@@ -1128,7 +1128,7 @@ fn prime_debugger(
 
 fn start_debug_server(
     args: &Args,
-    breakpoints: &amsrust::snapshot::SnapshotBreakpoints,
+    breakpoints: &bemu::snapshot::SnapshotBreakpoints,
     motherboard: &mut Motherboard,
 ) -> Option<DebugServer> {
     if !args.debug_server() {
@@ -1139,11 +1139,11 @@ fn start_debug_server(
         // serving, so a debugger that connects at once (and loads a BASIC
         // program, reads BASIC's state) finds BASIC up rather than a boot in
         // progress. Run flat out, about half a second.
-        while motherboard.t_state_counter().value() < amsrust::debug_server::BASIC_BOOT_T_STATES {
+        while motherboard.t_state_counter().value() < bemu::debug_server::BASIC_BOOT_T_STATES {
             motherboard.execute_next_opcode_no_video();
         }
     }
-    let mut server = amsrust::commands::debugger();
+    let mut server = bemu::commands::debugger();
     match server.listen(args.debug_port()).map(|()| server) {
         Ok(mut server) => {
             eprintln!(
@@ -1190,7 +1190,7 @@ fn run_debug_server(
         }
         type_due_keys(typist, motherboard);
         poll_sound_export(motherboard);
-        let frame = amsrust::frame::run_frame(
+        let frame = bemu::frame::run_frame(
             motherboard,
             &mut monitor,
             Some(server),
@@ -1214,7 +1214,7 @@ fn run_debug_server(
 }
 
 /// T-states of a CPC frame (312 lines of 64 µs at 4 MHz).
-use amsrust::frame::FRAME_T_STATES;
+use bemu::frame::FRAME_T_STATES;
 /// At full speed, a frame is shown this often (50 a second).
 const FRAME_SHOWN_EVERY: std::time::Duration = std::time::Duration::from_millis(20);
 
@@ -1264,7 +1264,7 @@ fn play_frame_audio(audio: Option<&AudioOut>, samples: &[f32], window: &dyn Fron
     #[cfg(feature = "audio")]
     if let Some(audio) = audio {
         audio.push(samples);
-        while amsrust::audio_mix::Pacing::DESKTOP.should_wait(audio.buffered()) && window.is_open() {
+        while bemu::audio_mix::Pacing::DESKTOP.should_wait(audio.buffered()) && window.is_open() {
             std::thread::sleep(std::time::Duration::from_millis(2));
         }
     }

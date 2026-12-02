@@ -3,7 +3,7 @@
 
 use std::time::{Duration, Instant, SystemTime};
 
-use amsrust::fdc::FdcDrive;
+use bemu::fdc::FdcDrive;
 
 /// How often the files are looked at.
 const POLL: Duration = Duration::from_millis(250);
@@ -31,7 +31,7 @@ struct Watched {
 
 fn stamp(path: &str) -> Stamp {
     // a disc in an archive (`games.zip#side b.dsk`): the archive changes
-    let path = amsrust::disc_image::split_disc_spec(path).0;
+    let path = bemu::disc_image::split_disc_spec(path).0;
     let metadata = std::fs::metadata(path).ok()?;
     Some((metadata.modified().ok()?, metadata.len()))
 }

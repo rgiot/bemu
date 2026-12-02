@@ -1,12 +1,12 @@
 //! The sound, played through AAudio (cpal): the PSG's samples, stereo at the device's rate,
 //! queued for the device's callback. The queue also paces the emulation, as on the desktop
-//! (`amsrust::audio_mix::Pacing`): the machine waits while enough sound is ahead.
+//! (`bemu::audio_mix::Pacing`): the machine waits while enough sound is ahead.
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use amsrust::psg::AudioConfig;
+use bemu::psg::AudioConfig;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{FromSample, SampleFormat, SizedSample};
 

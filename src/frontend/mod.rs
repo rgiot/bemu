@@ -1,8 +1,8 @@
-//! The window backends of the `amsrust` binary.
+//! The window backends of the `bemu` binary.
 //!
 //! A [`Frontend`] shows pictures and reports host input; it knows nothing of
 //! the CPC. Its input is translated to the backend-independent
-//! [`amsrust::input::HostInput`], so changing the windowing library only
+//! [`bemu::input::HostInput`], so changing the windowing library only
 //! means writing another implementation of this trait.
 
 mod minifb_frontend;
@@ -13,8 +13,8 @@ pub use minifb_frontend::MinifbFrontend;
 #[cfg(feature = "gpu-window")]
 pub use winit_gpu::WinitGpuFrontend;
 
-use amsrust::display::DisplayMode;
-use amsrust::input::HostInput;
+use bemu::display::DisplayMode;
+use bemu::input::HostInput;
 use image::RgbImage;
 
 pub trait Frontend {
@@ -72,14 +72,14 @@ pub trait Frontend {
     /// Open a window of the system for each of `views` (closing the others); returns the
     /// views whose window the user closed.
     #[cfg(feature = "gui")]
-    fn sync_view_windows(&mut self, views: &[amsrust::ui::NativeView]) -> Vec<u8> {
+    fn sync_view_windows(&mut self, views: &[bemu::ui::NativeView]) -> Vec<u8> {
         let _ = views;
         Vec::new()
     }
 
     /// Where the window of view `key` is (for the workspace).
     #[cfg(feature = "gui")]
-    fn view_geometry(&self, key: u8) -> Option<amsrust::ui::workspace::Geometry> {
+    fn view_geometry(&self, key: u8) -> Option<bemu::ui::workspace::Geometry> {
         let _ = key;
         None
     }
@@ -136,8 +136,8 @@ pub trait Frontend {
         let _ = afterglow;
     }
 
-    /// How large the picture is shown in the window (see [`amsrust::display::PictureSize`]).
-    fn set_picture_size(&mut self, size: amsrust::display::PictureSize) {
+    /// How large the picture is shown in the window (see [`bemu::display::PictureSize`]).
+    fn set_picture_size(&mut self, size: bemu::display::PictureSize) {
         let _ = size;
     }
 

@@ -1,11 +1,11 @@
 //! Drawing in the page's canvas: WebGPU or WebGL when available, Canvas 2D otherwise.
 //!
 //! On WebGPU the monitor's frame is uploaded as a texture and, for a CRT display, the shader
-//! pass of `amsrust::display::CrtPass` draws the tube's picture in a texture of its own size; a
+//! pass of `bemu::display::CrtPass` draws the tube's picture in a texture of its own size; a
 //! blit scales the picture, letterboxed, to the canvas (as the desktop's `--frontend winit`
 //! window does). Canvas 2D shows the raw picture only.
 
-use amsrust::display::{DisplayMode, Picture, PictureSize, RAW_HEIGHT, RAW_WIDTH};
+use bemu::display::{DisplayMode, Picture, PictureSize, RAW_HEIGHT, RAW_WIDTH};
 use image::RgbImage;
 use wasm_bindgen::{Clamped, JsCast};
 use web_sys::{CanvasRenderingContext2d, HtmlCanvasElement, ImageData, OffscreenCanvas, OffscreenCanvasRenderingContext2d};
@@ -19,7 +19,7 @@ pub struct Gpu {
     config: wgpu::SurfaceConfiguration,
     /// The monitor's picture: the very code of the desktop window.
     picture: Picture,
-    painter: Option<amsrust::ui::Painter>
+    painter: Option<bemu::ui::Painter>
 }
 
 /// The page's canvas, or the one a page handed to a worker.
@@ -164,7 +164,7 @@ impl Gfx {
         frame: &RgbImage,
         mode: DisplayMode,
         curvature: f32,
-        ui: Option<(&amsrust::ui::Gui, egui::FullOutput)>
+        ui: Option<(&bemu::ui::Gui, egui::FullOutput)>
     ) -> Result<Option<egui::FullOutput>, String> {
         match self {
             Self::Gpu(gpu) => {
@@ -279,7 +279,7 @@ impl Gpu {
         surface.configure(&device, &config);
 
         let cube = if webgpu {
-            match amsrust::display::GpuContext::new(&instance, &adapter, &device, &queue) {
+            match bemu::display::GpuContext::new(&instance, &adapter, &device, &queue) {
                 Ok(cube) => Some(cube),
                 Err(e) => {
                     web_sys::console::warn_1(&format!("no CRT picture: {e}").into());
@@ -308,8 +308,8 @@ impl Gpu {
     fn draw(
         &mut self,
         mode: DisplayMode,
-        warp: amsrust::display::Warp,
-        ui: Option<(&amsrust::ui::Gui, egui::FullOutput)>
+        warp: bemu::display::Warp,
+        ui: Option<(&bemu::ui::Gui, egui::FullOutput)>
     ) -> Result<Option<egui::FullOutput>, String> {
         let surface_texture = match self.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(texture)
@@ -344,7 +344,7 @@ impl Gpu {
         if let Some((gui, output)) = ui {
             let painter = self
                 .painter
-                .get_or_insert_with(|| amsrust::ui::Painter::new(&self.device, self.config.format));
+                .get_or_insert_with(|| bemu::ui::Painter::new(&self.device, self.config.format));
             painter.paint(&self.device, &self.queue, &mut encoder, &view, [self.config.width, self.config.height], gui.context(), output);
         }
         self.queue.submit([encoder.finish()]);

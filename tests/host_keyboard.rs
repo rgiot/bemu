@@ -1,10 +1,10 @@
 //! The host keyboard through the firmware: what BASIC shows for keys as a person presses them,
 //! Shift down before the key (src/input.rs's HostKeyboard, a frame at a time).
 
-use amsrust::input::{HostInput, HostKey, HostKeyboard, KeyboardMapping};
-use amsrust::joystick::JoystickState;
-use amsrust::keyboard::KeyboardLayout;
-use amsrust::motherboard::{Motherboard, MotherboardBuilder};
+use bemu::input::{HostInput, HostKey, HostKeyboard, KeyboardMapping};
+use bemu::joystick::JoystickState;
+use bemu::keyboard::KeyboardLayout;
+use bemu::motherboard::{Motherboard, MotherboardBuilder};
 
 /// One frame of the window: the keys held, the characters typed.
 type Frame = (Vec<HostKey>, Vec<char>);

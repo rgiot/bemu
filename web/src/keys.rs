@@ -1,7 +1,7 @@
-//! A browser `KeyboardEvent` (`code`, `key`) as the CPC keyboard table (`amsrust::input`) knows it:
+//! A browser `KeyboardEvent` (`code`, `key`) as the CPC keyboard table (`bemu::input`) knows it:
 //! the *logical* key, as the desktop windows report it, with the characters typed.
 
-use amsrust::input::HostKey;
+use bemu::input::HostKey;
 
 /// The key held for `code` (the physical key) and `key` (what the layout makes of it).
 pub fn host_key(code: &str, key: &str) -> Option<HostKey> {

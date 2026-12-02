@@ -203,7 +203,7 @@ mod tests {
             assert!(listed.iter().any(|c| c.name == "hxcfe-sys" && c.license == "GPL-3.0-only"));
         }
         // bemu's and cpclib's own are not third-party
-        assert!(!listed.iter().any(|c| c.name.starts_with("cpclib") || c.name == "amsrust"));
+        assert!(!listed.iter().any(|c| c.name.starts_with("cpclib") || c.name == "bemu"));
         for component in &inventory.components {
             assert!(!component.texts.is_empty(), "{} has no licence text", component.name);
             for text in &component.texts {

@@ -1,7 +1,7 @@
-use amsrust::debug::Monitor;
-use amsrust::ga::{Ink, VideoMode};
-use amsrust::motherboard::{Motherboard, MotherboardBuilder};
-use amsrust::z80::{HasValue, Reg16, Reg8, Z80Flags};
+use bemu::debug::Monitor;
+use bemu::ga::{Ink, VideoMode};
+use bemu::motherboard::{Motherboard, MotherboardBuilder};
+use bemu::z80::{HasValue, Reg16, Reg8, Z80Flags};
 
 /// Build a standard machine and fill it with the code  and execute it until arriving to jr $
 /// Attention, do not put the code in area where ROMs are activated ...

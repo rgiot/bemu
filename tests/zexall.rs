@@ -1,7 +1,7 @@
-use amsrust::debug::*;
-use amsrust::memory::*;
-use amsrust::motherboard::{Motherboard, MotherboardBuilder};
-use amsrust::z80::{HasValue, Reg16, Reg8};
+use bemu::debug::*;
+use bemu::memory::*;
+use bemu::motherboard::{Motherboard, MotherboardBuilder};
+use bemu::z80::{HasValue, Reg16, Reg8};
 use std::cell::RefCell;
 use std::io::Write;
 use std::time::Instant;

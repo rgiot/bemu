@@ -1,6 +1,6 @@
 //! Between two PCs, record (opcode key -> durations in microseconds) of every
 //! instruction executed. `probe_opcode_timing <script.csl> <from_pc> <to_pc> [to_hits]`
-use amsrust::csl_runner::CslRunner;
+use bemu::csl_runner::CslRunner;
 use std::collections::BTreeMap;
 
 fn main() {

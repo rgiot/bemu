@@ -1,7 +1,7 @@
 //! File > Tape > Record: what the firmware's `SAVE` writes on the cassette port, recorded as a
 //! CDT, loads back with `LOAD` on another machine.
 
-use amsrust::csl_runner::CslRunner;
+use bemu::csl_runner::CslRunner;
 
 /// BASIC 1.0's PRINT token, in the program the 464 keeps from &0170.
 const PRINT_TOKEN: u8 = 0xbf;

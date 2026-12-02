@@ -14,16 +14,16 @@ Results (CRTC 0, delays 0..63):
 | | `OUT (C),C` | `OUTI` | `OUT (n),A` |
 |---|---|---|---|
 | AMSpiriT Lite 1.16 | `EEEEEEE.E.E.E` .. `EEE.EEEEEEE.E.E` (39..) | `EEEEEEEEE` .. `EEEEEEEEEEEEEE` (35..48) | `......EEE` .. `EEE` (47..49) |
-| amsrust 2026-11-09 | `.EEEEEEE.E.E` .. `E.EEE.EEEEEEE.E` (39..) | `EEEEEEE` .. `EEEEEEEEEEEEEE` (35..48) | one `E` at 47 |
+| bemu 2026-11-09 | `.EEEEEEE.E.E` .. `E.EEE.EEEEEEE.E` (39..) | `EEEEEEE` .. `EEEEEEEEEEEEEE` (35..48) | one `E` at 47 |
 
 (AMSpiriT, full rows: `EEEEEEE.E.E.E...........................EEE.EEEEEEE.E.E.........`,
 `EEEEEEEEE..........................EEEEEEEEEEEEEE...............`,
-`......EEE.......................................EEE.............`; amsrust:
+`......EEE.......................................EEE.............`; bemu:
 `.EEEEEEE.E.E...........................E.EEE.EEEEEEE.E..........`,
 `EEEEEEE............................EEEEEEEEEEEEEE...............`,
 `...............................................E................`.)
 
-amsrust and AMSpiriT agree on the OUTI window 35..48; they differ on the first window of OUTI (AMSpiriT
+bemu and AMSpiriT agree on the OUTI window 35..48; they differ on the first window of OUTI (AMSpiriT
 2 us longer) and on the fine structure of `OUT (C),C`, and `OUT (n),A` enlarges the line over 3 delays
-on AMSpiriT, almost never on amsrust. The windows repeat about every 41-44 us, not exactly 42: the structure
+on AMSpiriT, almost never on bemu. The windows repeat about every 41-44 us, not exactly 42: the structure
 is not understood yet.

@@ -1,6 +1,6 @@
 //! Loads a .sna and plays a CSL script on top of it (keys, waits, screenshots).
 //! `probe_sna_script <file.sna> <script.csl> <out_dir> [crtc]`
-use amsrust::csl_runner::CslRunner;
+use bemu::csl_runner::CslRunner;
 
 fn main() {
     let mut a = std::env::args().skip(1);
@@ -17,7 +17,7 @@ fn main() {
             ".",
         )
         .unwrap();
-    amsrust::snapshot::load_sna(runner.motherboard_mut(), &sna).expect("load sna");
+    bemu::snapshot::load_sna(runner.motherboard_mut(), &sna).expect("load sna");
     let text = std::fs::read_to_string(&script).unwrap();
     let base = std::path::Path::new(&script)
         .parent()

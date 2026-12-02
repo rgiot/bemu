@@ -6,8 +6,8 @@
 //! a CRC error in an ID ends the command before any data, a CRC error in the
 //! data arrives after all of it, an unformatted track gives MA|ND, ...
 
-use amsrust::disc_image::load_dsk;
-use amsrust::fdc::{Fdc, FdcDrive};
+use bemu::disc_image::load_dsk;
+use bemu::fdc::{Fdc, FdcDrive};
 
 const RQM: u8 = 1 << 7;
 const EXM: u8 = 1 << 5;

@@ -5,7 +5,7 @@
 //! or `-- --csl <script.csl> <align_pc_hex> <ticks>` to trace any CSL-booted program
 //! (aligns on the first execution of that PC).
 
-use amsrust::csl_runner::CslRunner;
+use bemu::csl_runner::CslRunner;
 
 fn main() {
     let mut a = std::env::args().skip(1);
@@ -48,7 +48,7 @@ fn main() {
         guard += 1;
         assert!(guard < 5_000_000, "never reached the alignment PC");
     }
-    let snap = |mb: &amsrust::motherboard::Motherboard| {
+    let snap = |mb: &bemu::motherboard::Motherboard| {
         (
             mb.crtc().hsync(),
             mb.ga().hsync_ends(),

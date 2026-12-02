@@ -6,7 +6,7 @@ fn main() {
         eprintln!("usage: disc_cat <disc>");
         std::process::exit(2);
     });
-    let image = amsrust::disc_image::load_disc_file(&spec).unwrap_or_else(|e| {
+    let image = bemu::disc_image::load_disc_file(&spec).unwrap_or_else(|e| {
         eprintln!("{e}");
         std::process::exit(1);
     });

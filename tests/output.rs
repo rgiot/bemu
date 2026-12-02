@@ -1,4 +1,4 @@
-use amsrust::{
+use bemu::{
     debug::Monitor,
     motherboard::MotherboardBuilder,
     z80::{HasValue, Reg16},

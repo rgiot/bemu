@@ -8,8 +8,8 @@
 //! expose (the flags leaking it, like BIT n,(HL), are kept out of
 //! the comparison through `ignored_flag_bits`).
 
-use amsrust::motherboard::{Motherboard, MotherboardBuilder};
-use amsrust::z80::{HasValue, Reg16, Reg8};
+use bemu::motherboard::{Motherboard, MotherboardBuilder};
+use bemu::z80::{HasValue, Reg16, Reg8};
 use std::collections::BTreeMap;
 
 const VECTORS: &str = include_str!("z80_reference/vectors.txt");

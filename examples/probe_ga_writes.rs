@@ -3,8 +3,8 @@
 //! what it writes (pen select, ink, mode/ROM, RAM), the CRTC position (C4/C9, C0) and the
 //! microsecond (and T-state) of the instruction's start. To find out how a palette effect
 //! is made.
-use amsrust::csl_runner::CslRunner;
-use amsrust::z80::{HasValue, Reg16, Reg8};
+use bemu::csl_runner::CslRunner;
+use bemu::z80::{HasValue, Reg16, Reg8};
 
 fn main() {
     let mut args = std::env::args().skip(1);

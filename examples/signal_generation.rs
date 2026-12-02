@@ -1,4 +1,4 @@
-use amsrust::{
+use bemu::{
     chip::{Chip, ReadAddressChip, ReadDataChip},
     crtc::CrtcPin,
     debug::Monitor,

@@ -6,11 +6,11 @@
 //! repository ships, which is how the difference shows on a real machine:
 //! RHINO (Longshot) and the MadRam/Amslive test (`tests/madram_crtc_test.asm`).
 
-use amsrust::chip::ReadDataChip;
-use amsrust::crtc::{Crtc, CrtcType, DisplaySkew, ReadContext, Registers, NB_REGISTERS};
-use amsrust::disc_image::load_dsk;
-use amsrust::motherboard::{Motherboard, MotherboardBuilder};
-use amsrust::z80::{HasValue, Reg16, Reg8};
+use bemu::chip::ReadDataChip;
+use bemu::crtc::{Crtc, CrtcType, DisplaySkew, ReadContext, Registers, NB_REGISTERS};
+use bemu::disc_image::load_dsk;
+use bemu::motherboard::{Motherboard, MotherboardBuilder};
+use bemu::z80::{HasValue, Reg16, Reg8};
 use CrtcType::*;
 
 // ------------------------------------------------------------ registers

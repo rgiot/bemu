@@ -3,9 +3,9 @@
 //! when the I/O cycle happens (it used to return whatever the CPU had left on
 //! the data bus, e.g. the &78 of the `IN A,(C)` opcode itself).
 
-use amsrust::crtc::CrtcType;
-use amsrust::motherboard::{Motherboard, MotherboardBuilder};
-use amsrust::z80::{HasValue, Reg16};
+use bemu::crtc::CrtcType;
+use bemu::motherboard::{Motherboard, MotherboardBuilder};
+use bemu::z80::{HasValue, Reg16};
 
 /// Select R12, write `value` to it, then read it back through &BFxx.
 fn write_then_read_r12(crtc: CrtcType, value: u8) -> Motherboard {

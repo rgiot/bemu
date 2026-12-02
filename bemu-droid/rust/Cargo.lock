@@ -177,56 +177,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "amsrust"
-version = "0.1.1"
-dependencies = [
- "aide",
- "array-init",
- "axum",
- "bytemuck",
- "clap",
- "cpclib",
- "cpclib-asm",
- "cpclib-bemu-api",
- "cpclib-cpr",
- "cpclib-csl",
- "cpclib-disc",
- "cpclib-macros",
- "cpclib-tokens",
- "ctrlc",
- "cubecl-crt",
- "delegate 0.5.2",
- "fatfs",
- "flate2",
- "futures-util",
- "getrandom 0.2.17",
- "getrandom 0.3.4",
- "hxcfe",
- "image 0.23.14",
- "lazy_static",
- "minifb",
- "nuked-opl3",
- "num",
- "rar-reader",
- "rustyline",
- "rustysynth",
- "schemars",
- "serde",
- "serde_json",
- "serde_path_to_error",
- "sevenz-rust2",
- "smallvec",
- "tar",
- "tokio",
- "ureq 2.12.1",
- "web-time",
- "webp-animation",
- "wgpu",
- "ym2149",
- "zip",
-]
-
-[[package]]
 name = "android_log-sys"
 version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -651,11 +601,207 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3a8241f3ebb85c056b509d4327ad0358fbbba6ffb340bf388f26350aeda225b1"
 
 [[package]]
+name = "bemu"
+version = "0.1.1"
+dependencies = [
+ "aide",
+ "array-init",
+ "axum",
+ "bemu-base",
+ "bemu-basic",
+ "bemu-chips",
+ "bemu-commands",
+ "bemu-core",
+ "bemu-debug",
+ "bemu-debug-server",
+ "bemu-display",
+ "bemu-ext-albireo",
+ "bemu-ext-dandanator",
+ "bemu-ext-digiblaster",
+ "bemu-ext-dmp2000",
+ "bemu-ext-m4",
+ "bemu-ext-nova",
+ "bemu-ext-playcity",
+ "bemu-ext-willy",
+ "bemu-media",
+ "bemu-snapshot",
+ "bytemuck",
+ "clap",
+ "cpclib",
+ "cpclib-asm",
+ "cpclib-bemu-api",
+ "cpclib-cpr",
+ "cpclib-csl",
+ "cpclib-disc",
+ "cpclib-macros",
+ "cpclib-tokens",
+ "ctrlc",
+ "cubecl-crt",
+ "delegate 0.5.2",
+ "flate2",
+ "futures-util",
+ "getrandom 0.2.17",
+ "getrandom 0.3.4",
+ "hxcfe",
+ "image 0.23.14",
+ "lazy_static",
+ "minifb",
+ "num",
+ "rar-reader",
+ "schemars",
+ "serde",
+ "serde_json",
+ "serde_path_to_error",
+ "sevenz-rust2",
+ "smallvec",
+ "tar",
+ "tokio",
+ "web-time",
+ "webp-animation",
+ "wgpu",
+ "ym2149",
+ "zip",
+]
+
+[[package]]
+name = "bemu-base"
+version = "0.1.0"
+dependencies = [
+ "num",
+]
+
+[[package]]
+name = "bemu-basic"
+version = "0.1.0"
+dependencies = [
+ "bemu-base",
+ "bemu-chips",
+ "bemu-core",
+ "bemu-ext-m4",
+ "bemu-media",
+ "cpclib",
+ "cpclib-csl",
+]
+
+[[package]]
+name = "bemu-chips"
+version = "0.1.0"
+dependencies = [
+ "array-init",
+ "bemu-base",
+ "bemu-media",
+ "cpclib",
+ "cpclib-asm",
+ "cpclib-cpr",
+ "cpclib-disc",
+ "cpclib-tokens",
+ "delegate 0.5.2",
+ "lazy_static",
+ "num",
+ "smallvec",
+ "ym2149",
+]
+
+[[package]]
+name = "bemu-commands"
+version = "0.1.0"
+dependencies = [
+ "bemu-base",
+ "bemu-basic",
+ "bemu-chips",
+ "bemu-core",
+ "bemu-debug-server",
+ "bemu-display",
+ "bemu-ext-albireo",
+ "bemu-ext-dandanator",
+ "bemu-ext-dmp2000",
+ "bemu-ext-m4",
+ "bemu-ext-nova",
+ "bemu-ext-willy",
+ "bemu-media",
+ "bemu-snapshot",
+ "cpclib",
+ "cpclib-csl",
+ "cpclib-disc",
+ "image 0.23.14",
+ "serde",
+ "serde_json",
+ "webp-animation",
+]
+
+[[package]]
+name = "bemu-core"
+version = "0.1.0"
+dependencies = [
+ "bemu-base",
+ "bemu-chips",
+ "bemu-ext-digiblaster",
+ "bemu-ext-dmp2000",
+ "bemu-ext-playcity",
+ "bemu-ext-willy",
+ "bemu-media",
+ "cpclib-bemu-api",
+ "delegate 0.5.2",
+ "image 0.23.14",
+ "serde_json",
+ "smallvec",
+]
+
+[[package]]
+name = "bemu-debug"
+version = "0.1.0"
+dependencies = [
+ "bemu-base",
+ "bemu-chips",
+ "bemu-core",
+ "cpclib-asm",
+ "cpclib-bemu-api",
+ "rustyline",
+ "serde",
+]
+
+[[package]]
+name = "bemu-debug-server"
+version = "0.1.0"
+dependencies = [
+ "aide",
+ "axum",
+ "bemu-base",
+ "bemu-basic",
+ "bemu-chips",
+ "bemu-core",
+ "bemu-debug",
+ "bemu-media",
+ "bemu-snapshot",
+ "cpclib",
+ "cpclib-bemu-api",
+ "futures-util",
+ "image 0.23.14",
+ "schemars",
+ "serde",
+ "serde_json",
+ "serde_path_to_error",
+ "tokio",
+ "web-time",
+]
+
+[[package]]
+name = "bemu-display"
+version = "0.1.0"
+dependencies = [
+ "bemu-core",
+ "bytemuck",
+ "cubecl-crt",
+ "image 0.23.14",
+ "wgpu",
+]
+
+[[package]]
 name = "bemu-droid"
 version = "0.1.0"
 dependencies = [
- "amsrust",
  "android_logger",
+ "bemu",
  "cpal",
  "cpclib-disc",
  "databases",
@@ -670,6 +816,102 @@ dependencies = [
  "serde_json",
  "wgpu",
  "zip",
+]
+
+[[package]]
+name = "bemu-ext-albireo"
+version = "0.1.0"
+dependencies = [
+ "bemu-base",
+ "bemu-chips",
+ "fatfs",
+]
+
+[[package]]
+name = "bemu-ext-dandanator"
+version = "0.1.0"
+dependencies = [
+ "bemu-base",
+ "bemu-chips",
+]
+
+[[package]]
+name = "bemu-ext-digiblaster"
+version = "0.1.0"
+dependencies = [
+ "bemu-base",
+ "bemu-chips",
+]
+
+[[package]]
+name = "bemu-ext-dmp2000"
+version = "0.1.0"
+dependencies = [
+ "bemu-base",
+ "bemu-chips",
+ "image 0.23.14",
+]
+
+[[package]]
+name = "bemu-ext-m4"
+version = "0.1.0"
+dependencies = [
+ "bemu-base",
+ "bemu-chips",
+ "cpclib",
+ "cpclib-disc",
+ "ureq 2.12.1",
+ "web-time",
+]
+
+[[package]]
+name = "bemu-ext-nova"
+version = "0.1.0"
+dependencies = [
+ "bemu-base",
+ "bemu-chips",
+ "web-time",
+]
+
+[[package]]
+name = "bemu-ext-playcity"
+version = "0.1.0"
+dependencies = [
+ "bemu-base",
+ "bemu-chips",
+]
+
+[[package]]
+name = "bemu-ext-willy"
+version = "0.1.0"
+dependencies = [
+ "bemu-chips",
+ "nuked-opl3",
+ "rustysynth",
+]
+
+[[package]]
+name = "bemu-media"
+version = "0.1.0"
+dependencies = [
+ "cpclib-disc",
+ "flate2",
+ "hxcfe",
+ "rar-reader",
+ "sevenz-rust2",
+ "tar",
+ "zip",
+]
+
+[[package]]
+name = "bemu-snapshot"
+version = "0.1.0"
+dependencies = [
+ "bemu-base",
+ "bemu-chips",
+ "bemu-core",
+ "bemu-debug",
+ "cpclib",
 ]
 
 [[package]]

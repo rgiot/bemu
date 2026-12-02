@@ -2,8 +2,8 @@
 //! (ports &BCxx select, &BDxx data) of the next frames: the register, the value, the CRTC position
 //! (C4/C9/C0) and the microsecond of the instruction's start. To find out what a test program does
 //! to the CRTC (Shaker's tests, a demo's raster trick).
-use amsrust::csl_runner::CslRunner;
-use amsrust::z80::{HasValue, Reg16, Reg8};
+use bemu::csl_runner::CslRunner;
+use bemu::z80::{HasValue, Reg16, Reg8};
 
 fn main() {
     let mut args = std::env::args().skip(1);

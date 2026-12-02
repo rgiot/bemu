@@ -1,8 +1,8 @@
 //! After a CSL script, run until the PC hits an address `n` times, printing
 //! the registers each time. `probe_bp <script.csl> <pc_hex> <hits> [max_instr]`
-use amsrust::csl_runner::CslRunner;
-use amsrust::z80::HasValue;
-use amsrust::z80::Reg8;
+use bemu::csl_runner::CslRunner;
+use bemu::z80::HasValue;
+use bemu::z80::Reg8;
 
 fn main() {
     let mut a = std::env::args().skip(1);
@@ -37,9 +37,9 @@ fn main() {
                 let cpu = mb.cpu();
                 println!(
                     "  cpu SP={:04X} IX={:04X} IY={:04X} F={:02X} I={:02X} R={:02X} IFF1={}",
-                    cpu.reg16(amsrust::z80::Reg16::Sp).value(),
-                    cpu.reg16(amsrust::z80::Reg16::Ix).value(),
-                    cpu.reg16(amsrust::z80::Reg16::Iy).value(),
+                    cpu.reg16(bemu::z80::Reg16::Sp).value(),
+                    cpu.reg16(bemu::z80::Reg16::Ix).value(),
+                    cpu.reg16(bemu::z80::Reg16::Iy).value(),
                     cpu.reg8(Reg8::F).value(),
                     cpu.reg8(Reg8::I).value(),
                     cpu.reg8(Reg8::R).value(),

@@ -6,7 +6,7 @@ const bindingsUrl = new URL('./bemu_web.js', import.meta.url);
 bindingsUrl.search = new URL(import.meta.url).search;
 const { default: init, Emulator } = await import(bindingsUrl);
 
-/** The CPC's frame: 312 lines of 64 µs (the pacer in Rust, `amsrust::pacer`, has the same figure
+/** The CPC's frame: 312 lines of 64 µs (the pacer in Rust, `bemu::pacer`, has the same figure
  * from the library's `FRAME_T_STATES`: this is for the page's own use). */
 export const FRAME_MS = 312 * 64 / 1000;
 

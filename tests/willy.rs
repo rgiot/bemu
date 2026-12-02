@@ -3,9 +3,9 @@
 //! S2P's detection (status &80, &3F answered by &FE) and a note through a small SoundFont made
 //! here (one looped sine), so no big file is needed.
 
-use amsrust::expansion_port::ExpansionDevice;
-use amsrust::motherboard::{Motherboard, MotherboardBuilder};
-use amsrust::willy::{Opl3Lpt, S2p, OPL3_BASE, S2P_BASE};
+use bemu::expansion_port::ExpansionDevice;
+use bemu::motherboard::{Motherboard, MotherboardBuilder};
+use bemu::willy::{Opl3Lpt, S2p, OPL3_BASE, S2P_BASE};
 
 /// A machine running `code` from &4000, interrupts off.
 fn machine(code: &[u8]) -> Motherboard {

@@ -1,7 +1,7 @@
 //! After a CSL script, save the monitor's whole raster (sync and borders included) of the next
 //! `<n>` frames: `probe_full_frames <script.csl> <n> <out prefix>`
-use amsrust::csl_runner::CslRunner;
-use amsrust::monitor::Monitor;
+use bemu::csl_runner::CslRunner;
+use bemu::monitor::Monitor;
 
 fn main() {
     let mut a = std::env::args().skip(1);

@@ -2,7 +2,7 @@
 //! active video mode and every edge of the CRTC HSYNC and of the GA's HSYNC, with the time since
 //! the VSYNC (us.tick), the 64 us line it falls in and C0.
 //! `probe_mode_events <script.csl> [<from_line> <to_line>]`
-use amsrust::csl_runner::CslRunner;
+use bemu::csl_runner::CslRunner;
 
 fn main() {
     let mut a = std::env::args().skip(1);

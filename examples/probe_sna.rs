@@ -1,8 +1,8 @@
-//! Runs a .sna in amsrust for a while and saves one screenshot of the result.
+//! Runs a .sna in bemu for a while and saves one screenshot of the result.
 //!
 //! `cargo run --release --example probe_sna -- <file.sna> <out_dir> [crtc] [wait_seconds]`
 
-use amsrust::csl_runner::CslRunner;
+use bemu::csl_runner::CslRunner;
 
 fn main() {
     let mut a = std::env::args().skip(1);
@@ -22,7 +22,7 @@ fn main() {
             ".",
         )
         .unwrap();
-    amsrust::snapshot::load_sna(runner.motherboard_mut(), &sna).expect("load sna");
+    bemu::snapshot::load_sna(runner.motherboard_mut(), &sna).expect("load sna");
     runner.set_verbose(true);
     let report = runner
         .run_text(

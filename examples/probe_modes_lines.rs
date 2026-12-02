@@ -2,7 +2,7 @@
 //! R2/R3, HSYNC width and every GA video mode change inside the line
 //! (active and next), to see a demo's per-line mode switching.
 //! `probe_modes_lines <script.csl> [lines]`
-use amsrust::csl_runner::CslRunner;
+use bemu::csl_runner::CslRunner;
 
 fn main() {
     let mut a = std::env::args().skip(1);

@@ -21,9 +21,9 @@
 //!
 //! `cargo run --release --example debug_hbl_boot2 -- <HBL.DSK path>`
 
-use amsrust::csl_runner::CslRunner;
-use amsrust::z80::HasValue;
-use amsrust::z80::Reg16;
+use bemu::csl_runner::CslRunner;
+use bemu::z80::HasValue;
+use bemu::z80::Reg16;
 
 const WATCH_START: u16 = 0xB635;
 const WATCH_END: u16 = 0xB63E;

@@ -6,7 +6,7 @@
 //!
 //! Screenshots are named the way <https://shaker.logonsystem.eu/tests> names
 //! its own, `<test id>_CRTC<n>_<subtest>.png`, via the bundled
-//! [`amsrust::shakerland::Manifest`], so they sit side by side with a copy
+//! [`bemu::shakerland::Manifest`], so they sit side by side with a copy
 //! of that site's images for a direct visual comparison (module E has no
 //! published test IDs yet, so those fall back to `E_CRTC<n>_<code>.png`).
 //!
@@ -27,7 +27,7 @@
 //! `<output_dir>/progress.log` is appended to as the suite goes, so its tail
 //! shows where an unattended run currently is.
 
-use amsrust::csl_runner::CslRunner;
+use bemu::csl_runner::CslRunner;
 use std::fmt::Write as _;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
@@ -146,7 +146,7 @@ fn panic_message(panic: &(dyn std::any::Any + Send)) -> String {
 fn write_summary(
     module_dir: &Path,
     module: char,
-    report: &amsrust::csl_runner::CslReport,
+    report: &bemu::csl_runner::CslReport,
     wall: std::time::Duration,
 ) {
     let mut json = String::new();

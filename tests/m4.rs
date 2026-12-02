@@ -2,9 +2,9 @@
 //! The M4 board on the expansion port, driven by Z80 code: its ROM in slot 6 through ROMDIS,
 //! a command through &FE00/&FC00, the response read from its ROM.
 
-use amsrust::m4::M4Board;
-use amsrust::motherboard::MotherboardBuilder;
-use amsrust::z80::{HasValue, Reg16};
+use bemu::m4::M4Board;
+use bemu::motherboard::MotherboardBuilder;
+use bemu::z80::{HasValue, Reg16};
 
 #[test]
 fn the_cpu_reads_the_m4_rom_and_its_responses() {

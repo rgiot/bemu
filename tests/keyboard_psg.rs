@@ -4,9 +4,9 @@
 //! keyboard row through PSG register 14 (see src/psg.rs and
 //! src/keyboard.rs).
 
-use amsrust::keyboard::CpcKey;
-use amsrust::motherboard::MotherboardBuilder;
-use amsrust::z80::{HasValue, Reg16};
+use bemu::keyboard::CpcKey;
+use bemu::motherboard::MotherboardBuilder;
+use bemu::z80::{HasValue, Reg16};
 
 const PORT_A: u8 = 0xf4;
 const PORT_C: u8 = 0xf6;
@@ -40,7 +40,7 @@ fn emit_read_row(prog: &mut Vec<u8>, row: u8, dest: u16) {
     emit_out(prog, PORT_C, 0x00); // back to inactive
 }
 
-fn run(prog: &[u8]) -> amsrust::motherboard::Motherboard {
+fn run(prog: &[u8]) -> bemu::motherboard::Motherboard {
     let mut motherboard = MotherboardBuilder::default()
         .disable_lower_rom()
         .disable_upper_rom()

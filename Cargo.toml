@@ -1,5 +1,5 @@
 [package]
-name = "amsrust"
+name = "bemu"
 version = "0.1.1"
 authors = ["Romain Giot <giot.romain@gmail.com>"]
 edition = "2021"
@@ -8,7 +8,7 @@ license = "MIT OR Apache-2.0"
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
 # The emulator is split in crates (crates/): this package is the program and a facade that
-# re-exports them under their old paths (`amsrust::motherboard`...), for the frontends below.
+# re-exports them under their old paths (`bemu::motherboard`...), for the frontends below.
 [workspace]
 members = ["crates/bemu-*", "crates/cubecl-crt"]
 # the frontends (their own lockfiles and targets) and the standalone helpers
@@ -192,7 +192,7 @@ unidos = ["bemu-base/unidos", "bemu-commands/unidos"]
 orgams = ["bemu-base/orgams", "bemu-commands/orgams"]
 # the Demozoo.org catalogue of Amstrad CPC / Amstrad Plus productions (needs ureq for HTTPS)
 databases = ["dep:databases", "dep:ureq", "bemu-commands/databases"]
-# Sound output in the `amsrust --window` binary (on Linux cpal needs the ALSA
+# Sound output in the `bemu --window` binary (on Linux cpal needs the ALSA
 # headers: libasound2-dev / alsa-lib-devel). On by default; a build without
 # an audio system library uses `--no-default-features`.
 audio = ["dep:cpal"]

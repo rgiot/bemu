@@ -1,13 +1,13 @@
 //! The commands of the menus and the palette on a running machine: the machine changes and
 //! keeps its state (CRTC counters, RAM, CPU), the menu states follow.
 
-use amsrust::commands::{
+use bemu::commands::{
     self, state, Arg, Command, CommandBus, CommandError, CommandTarget, HostRequest, HostSettings,
     Outcome, Speed,
 };
-use amsrust::crtc::CrtcType;
-use amsrust::debug_server::DebugServer;
-use amsrust::motherboard::{CpcModel, Motherboard};
+use bemu::crtc::CrtcType;
+use bemu::debug_server::DebugServer;
+use bemu::motherboard::{CpcModel, Motherboard};
 
 /// A host with settings and a debugger, that records what it is asked.
 struct Host {
@@ -337,7 +337,7 @@ fn a_configuration_runs_only_its_own_commands() {
 
 #[test]
 fn a_drive_becomes_a_gotek() {
-    use amsrust::fdc::{DriveKind, FdcDrive};
+    use bemu::fdc::{DriveKind, FdcDrive};
     let mut host = Host::new();
     host.run("drive-a-gotek").unwrap();
     assert!(state("drive-a-gotek", &host).checked);
@@ -510,7 +510,7 @@ fn a_reset_starts_basic_again_even_paused_after_a_program() {
 
 #[test]
 fn a_shadow_register_is_set() {
-    use amsrust::z80::{HasValue, Reg16};
+    use bemu::z80::{HasValue, Reg16};
     let mut host = Host::new();
     host.run_with("z80-set-register", Arg::Text("BC'=&1234".into()))
         .unwrap();
@@ -567,8 +567,8 @@ fn a_watch_stops_the_machine_when_its_value_changes() {
 #[test]
 fn the_unidos_set_is_removed_whole_even_with_a_variant_in_slot_1() {
     let mut host = Host::new();
-    let unidos = amsrust::roms::load_rom("inner://unidos").unwrap();
-    let variant = amsrust::roms::load_rom("inner://unidos-nova").unwrap();
+    let unidos = bemu::roms::load_rom("inner://unidos").unwrap();
+    let variant = bemu::roms::load_rom("inner://unidos-nova").unwrap();
     host.run("rom-set-unidos").unwrap();
     assert_eq!(host.motherboard.upper_rom(7).map(|r| r[..0x4000].to_vec()), Some(unidos[..0x4000].to_vec()));
     assert!(state("rom-set-unidos", &host).checked);

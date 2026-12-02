@@ -1,4 +1,4 @@
-//! Video capture for the `amsrust` binary's `--record` option (part of the
+//! Video capture for the `bemu` binary's `--record` option (part of the
 //! binary, not of the library).
 //!
 //! Every frame the monitor completes is piped as raw RGB to an external
@@ -19,7 +19,7 @@ use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 
-use amsrust::psg::AudioConfig;
+use bemu::psg::AudioConfig;
 
 /// The CPC frame rate, as a fraction ffmpeg understands.
 const FRAME_RATE: &str = "15625/312";

@@ -1,12 +1,12 @@
 //! Regression tests against a real, independent hardware diagnostics tool
-//! (see `validation/AmstradDiag/NOTICE.md`), rather than amsrust's own
+//! (see `validation/AmstradDiag/NOTICE.md`), rather than bemu's own
 //! assumptions about what's correct - this is what actually caught the
 //! `src/memory.rs` RAM-paging panic these tests guard against (a stock
 //! 128K machine crashed the instant the tool's own boot-time memory-sizing
 //! routine selected one of the RAM pages it doesn't have fitted).
 //!
 //! Golden screenshots live under `tests/fixtures/amstrad_diagnostics/` -
-//! amsrust's output for this disc is fully deterministic (fixed ROMs, fixed
+//! bemu's output for this disc is fully deterministic (fixed ROMs, fixed
 //! disc image, fixed typed input, no wall-clock/RNG involved), so a
 //! byte-for-byte pixel match is a meaningful, low-maintenance check: if it
 //! ever legitimately needs to change (a real rendering fix), regenerate the
@@ -21,7 +21,7 @@
 //! discarded - plug an expansion in a separate `run_text` call *after* the
 //! one that resets, never before.
 
-use amsrust::csl_runner::CslRunner;
+use bemu::csl_runner::CslRunner;
 use image::RgbImage;
 use std::path::Path;
 
@@ -150,7 +150,7 @@ fn assert_region_matches_golden(
 /// checks the auto-run Lower RAM test actually reports PASSED, and that the
 /// tool correctly identifies a real 6128/128K/FDC - i.e. that our PPI
 /// (vendor strap) and FDC presence reporting are consistent with each other
-/// from an independent tool's point of view, not just amsrust's own.
+/// from an independent tool's point of view, not just bemu's own.
 #[test]
 #[ignore = "slow: boots the real firmware and a real diagnostics tool from disc"]
 fn boots_and_lower_ram_passes() {
@@ -346,7 +346,7 @@ fn keyboard_test_registers_every_typeable_key() {
 }
 
 /// The tool's own System Info panel prints the CRTC type it detects
-/// (independently of whatever `crtc_select` told amsrust to emulate) - an
+/// (independently of whatever `crtc_select` told bemu to emulate) - an
 /// outside cross-check of `src/crtc/mod.rs`'s type-detection behaviour,
 /// complementing the dedicated `tests/crtc_detection.rs`/`crtc_variants.rs`
 /// suites rather than replacing them. Checked against CRTC 1 specifically

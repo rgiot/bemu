@@ -10,7 +10,7 @@
 //!
 //! Slow (plays 40 s of emulated time): `cargo test --release --test sonic_amspirit -- --ignored`.
 
-use amsrust::csl_runner::CslRunner;
+use bemu::csl_runner::CslRunner;
 use image::RgbImage;
 
 /// The palette jitter above: never more than 48 pixels in the shots kept.

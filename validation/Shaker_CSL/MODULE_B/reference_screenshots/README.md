@@ -1,7 +1,7 @@
 # Module B "BR" reference screenshots (SHAKER KILLER / R52 interrupt tests)
 
 Captured 2026-10-05 from **AMSpiriT Lite 1.13.4** (the reference emulator,
-not amsrust) running the real `shaker27.dsk`, to get ground-truth data for
+not bemu) running the real `shaker27.dsk`, to get ground-truth data for
 the open ACCC §27.3.2 "R52 bit 5" interrupt-spacing question - see
 `project_crtc_timing_core_rewrite` memory. These are the `BR` module's
 SSM-triggered screenshots (manifest: `INTERRUPT DELAY FROM R2 (SHAKER
@@ -40,7 +40,7 @@ Amspirit-Lite-SDL-ImGui-*.AppImage validation/Shaker_CSL/shaker27.dsk \
 ```
 
 `--turbo` (no 50Hz pacing) is what makes this tractable at all: a prior
-*amsrust* attempt at the full module (not turbo, not AMSpiriT) spent 5.8
+*bemu* attempt at the full module (not turbo, not AMSpiriT) spent 5.8
 real hours just reaching the end of B1 alone. AMSpiriT in turbo mode
 reaches BR (through the whole B1 sequence first) in well under a minute.
 SSM-triggered screenshots land in AMSpiriT's current working directory
@@ -49,7 +49,7 @@ as `AMSPIRIT_<crtc>_<hex code>.png`/`.sna`.
 ## What's still needed to close the R52 question
 
 `examples/debug_r52_bit5.rs` (repo root) reproduces the exact R2=46/R3=8
-CRTC0 setup in amsrust and logs every R52 reset, split by which of the
+CRTC0 setup in bemu and logs every R52 reset, split by which of the
 two reset paths fired (the unconditional "R52==52" path vs. the VSYNC-
 boundary bit-5-dependent path currently gated the *opposite* way from
 the ACCC's literal wording - see the code comment at `GateArray::

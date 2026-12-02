@@ -10,7 +10,7 @@
 ;   - the state is reassessed at the wrap with R4=0: C4 overflows up to 127
 ;     before coming back to R7, about 3 times longer (about 6000 passes).
 ; It does it 4 times, then once on an untouched frame (CONTROL, about 2000).
-; amsrust 2026-11 (reassessing): TEST 6082 x4, CONTROL 1996; not reassessing: TEST 1525.
+; bemu 2026-11 (reassessing): TEST 6082 x4, CONTROL 1996; not reassessing: TEST 1525.
 ; Build: basm r0wrap.asm (writes R0WRAP.BIN on r0wrap.dsk)
 ; Run:   RUN"R0WRAP"
 

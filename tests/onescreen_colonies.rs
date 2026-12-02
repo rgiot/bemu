@@ -15,7 +15,7 @@ use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use amsrust::csl_runner::{CslRunner, FsFiles, ScreenshotSink};
+use bemu::csl_runner::{CslRunner, FsFiles, ScreenshotSink};
 use image::RgbImage;
 
 const FRAMES: usize = 800;

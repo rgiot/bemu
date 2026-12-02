@@ -3,9 +3,9 @@
 //! the window does):
 //! `cargo run --release --example bench_speed -- [seconds] [audio] [video]`
 
-use amsrust::monitor::Monitor;
-use amsrust::motherboard::MotherboardBuilder;
-use amsrust::psg::AudioConfig;
+use bemu::monitor::Monitor;
+use bemu::motherboard::MotherboardBuilder;
+use bemu::psg::AudioConfig;
 use std::time::Instant;
 
 fn main() {

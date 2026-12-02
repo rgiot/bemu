@@ -1,7 +1,7 @@
 //! After a CSL script, run to a PC, then print every CRTC register change by
 //! instruction: `<n> PC=xxxx sel=<selected> [(reg, old, new)]`.
 //! `probe_regtrace <script.csl> <pc_hex> <instructions>`
-use amsrust::csl_runner::CslRunner;
+use bemu::csl_runner::CslRunner;
 
 fn main() {
     let mut a = std::env::args().skip(1);
@@ -19,7 +19,7 @@ fn main() {
         guard += 1;
         assert!(guard < 80_000_000);
     }
-    let regs = |mb: &amsrust::motherboard::Motherboard| {
+    let regs = |mb: &bemu::motherboard::Motherboard| {
         let c = mb.crtc();
         [
             c.r0(),

@@ -5,7 +5,7 @@
 //!
 //! Slow (plays 37 s of emulated time): `cargo test --release --test rhino_raster -- --ignored`.
 
-use amsrust::csl_runner::CslRunner;
+use bemu::csl_runner::CslRunner;
 use image::RgbImage;
 
 /// Pixels of `ours` (a picture of 272 lines, each drawn twice) that differ from `reference` (544 or

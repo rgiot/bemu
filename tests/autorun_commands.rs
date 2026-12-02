@@ -2,10 +2,10 @@
 //! host that plays (a window, a page), is the user's choice (`autorun-toggle`), and never on a
 //! host that has its own timing (a CSL script, the debug server, a test).
 
-use amsrust::commands::{Arg, Command, CommandError, CommandTarget, HostRequest, HostSettings};
-use amsrust::debug_server::DebugServer;
-use amsrust::motherboard::Motherboard;
-use amsrust::typist::T_STATES_PER_SECOND;
+use bemu::commands::{Arg, Command, CommandError, CommandTarget, HostRequest, HostSettings};
+use bemu::debug_server::DebugServer;
+use bemu::motherboard::Motherboard;
+use bemu::typist::T_STATES_PER_SECOND;
 
 /// LD A,&42 : LD (&9000),A : DI : JR $ — a mark in RAM, the CPU then held.
 const MARKER: [u8; 8] = [0x3e, 0x42, 0x32, 0x00, 0x90, 0xf3, 0x18, 0xfe];
@@ -154,15 +154,15 @@ fn a_disc_inserted_without_autorun_does_not_start() {
         .unwrap()
         .execute(&mut host)
         .unwrap();
-    assert!(host.motherboard.fdc().has_disk(amsrust::fdc::FdcDrive::A), "the disc is in");
+    assert!(host.motherboard.fdc().has_disk(bemu::fdc::FdcDrive::A), "the disc is in");
     host.run_like_the_window(6.0);
     assert!(!host.marked(), "nothing started");
 }
 
 #[test]
 fn a_two_sided_disc_started_by_autorun_gets_a_3_5_inch_drive() {
-    use amsrust::disc_image::DiscImage;
-    use amsrust::fdc::{DriveKind, FdcDrive};
+    use bemu::disc_image::DiscImage;
+    use bemu::fdc::{DriveKind, FdcDrive};
     let insert = |host: &mut Host, heads: u8| {
         Command::with_arg(
             "drive-a-select-disc",

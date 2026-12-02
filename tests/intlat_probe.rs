@@ -6,8 +6,8 @@
 //! NOP 30656, INC HL 20455, LD A,R 15342, LD (HL),A 20452, LD BC,&F600 15339, OUT (C),C 12271,
 //! IN A,(C) 12271, EXX 30678, LDI 10228, EX (SP),HL 8767, PUSH BC/POP BC 13635, LD A,(nn) 12271.
 
-use amsrust::motherboard::MotherboardBuilder;
-use amsrust::z80::{HasValue, Reg16};
+use bemu::motherboard::MotherboardBuilder;
+use bemu::z80::{HasValue, Reg16};
 
 const NAMES: [&str; 12] = [
     "NOP",

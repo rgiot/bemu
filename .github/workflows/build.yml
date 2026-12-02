@@ -18,13 +18,13 @@ jobs:
         include:
           - name: linux-x86_64
             runner: ubuntu-24.04
-            executable: amsrust
+            executable: bemu
           - name: macos-arm64
             runner: macos-15
-            executable: amsrust
+            executable: bemu
           - name: windows-x86_64
             runner: windows-2022
-            executable: amsrust.exe
+            executable: bemu.exe
     defaults:
       run:
         working-directory: bemu

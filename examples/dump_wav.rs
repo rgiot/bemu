@@ -14,12 +14,12 @@
 //!                        right) instead of the internal speaker's mono
 //! ```
 
-use amsrust::csl_runner::{keys_of_char, CslRunner};
-use amsrust::disc_image::load_dsk;
-use amsrust::fdc::FdcDrive;
-use amsrust::keyboard::CpcKey;
-use amsrust::motherboard::{Motherboard, MotherboardBuilder};
-use amsrust::psg::AudioConfig;
+use bemu::csl_runner::{keys_of_char, CslRunner};
+use bemu::disc_image::load_dsk;
+use bemu::fdc::FdcDrive;
+use bemu::keyboard::CpcKey;
+use bemu::motherboard::{Motherboard, MotherboardBuilder};
+use bemu::psg::AudioConfig;
 use std::io::Write;
 
 /// T-states per second at the CPC's 4MHz clock.
@@ -124,7 +124,7 @@ fn record_machine(args: &Args, config: AudioConfig) -> Vec<i16> {
         motherboard.fdc_mut().insert_image(FdcDrive::A, Some(image));
     }
     if let Some(path) = &args.sna {
-        amsrust::snapshot::load_sna(&mut motherboard, path).unwrap_or_else(|e| panic!("{e}"));
+        bemu::snapshot::load_sna(&mut motherboard, path).unwrap_or_else(|e| panic!("{e}"));
     }
     motherboard.set_audio_output(Some(config));
 

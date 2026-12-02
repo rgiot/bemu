@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Block distance between amsrust and CPCSyntaxError screenshots of a demo.
+"""Block distance between bemu and CPCSyntaxError screenshots of a demo.
 
   demo_compare.py <ours_dir> <cpcse_dir>
 

@@ -6,8 +6,8 @@
 //!
 //! `cargo run --release --example debug_hbl_space -- <HBL.DSK path>`
 
-use amsrust::csl_runner::CslRunner;
-use amsrust::keyboard::CpcKey;
+use bemu::csl_runner::CslRunner;
+use bemu::keyboard::CpcKey;
 
 fn main() {
     let mut args = std::env::args().skip(1);
