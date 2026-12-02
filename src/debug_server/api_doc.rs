@@ -436,43 +436,9 @@ mod test {
         mb
     }
 
-    /// Each example is accepted, run in order on one machine (the counter
-    /// created before it is deleted, the program loaded before it runs).
-    #[test]
-    fn the_examples_are_accepted() {
-        let mut server = DebugServer::with_requests(std::sync::mpsc::channel().1).with_command_runner(crate::commands::run_for_debugger);
-        let mut mb = booted();
-        server.handle(
-            &request("POST", "/api/basic", "", "10 PRINT 1\n20 GOTO 10\n"),
-            &mut mb,
-        );
-        let mut order: Vec<&Example> = EXAMPLES.iter().collect();
-        // Create before delete.
-        order.sort_by_key(|e| e.method == "DELETE");
-        for example in order {
-            let response = server.handle(
-                &request(example.method, example.path, example.query, example.body),
-                &mut mb,
-            );
-            let accepted = response.status == 200
-                // The beam is known only when a monitor drives the emulation.
-                || example.path == "/api/beam" && response.status == 400
-                || example.path == "/api/screenshot" && response.status == 503;
-            assert!(
-                accepted,
-                "{} {}?{}: {} {}",
-                example.method,
-                example.path,
-                example.query,
-                response.status,
-                String::from_utf8_lossy(&response.body)
-            );
-        }
-    }
-
     #[test]
     fn doc_formats() {
-        let mut server = DebugServer::with_requests(std::sync::mpsc::channel().1).with_command_runner(crate::commands::run_for_debugger);
+        let mut server = DebugServer::with_requests(std::sync::mpsc::channel().1);
         let mut mb = booted();
         let mut get = |query: &str| server.handle(&request("GET", "/api/doc", query, ""), &mut mb);
         let index: Value = serde_json::from_slice(&get("").body).unwrap();

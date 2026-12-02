@@ -1,0 +1,708 @@
+//! The debug server's API requests that run a command of the menus (exec, step, run to, config,
+//! drive, quit): with the commands behind the server, which are above it. They were
+//! `debug_server.rs`'s tests.
+
+use std::sync::mpsc;
+
+use serde_json::{json, Value};
+
+use crate::debug_server::*;
+use crate::motherboard::{Motherboard, MotherboardBuilder};
+use crate::z80::{HasValue, Reg16, Reg8};
+
+fn machine() -> Motherboard {
+    MotherboardBuilder::default()
+        .disable_lower_rom()
+        .disable_upper_rom()
+        .build()
+}
+
+fn call(
+    server: &mut DebugServer,
+    motherboard: &mut Motherboard,
+    method: &str,
+    path: &str,
+    body: &str,
+) -> (u16, Value) {
+    let (path, query) = path.split_once('?').unwrap_or((path, ""));
+    let query = query
+        .split('&')
+        .filter(|p| !p.is_empty())
+        .map(|p| {
+            let (k, v) = p.split_once('=').unwrap();
+            (k.to_owned(), v.to_owned())
+        })
+        .collect();
+    let request = ApiRequest {
+        method: method.to_owned(),
+        path: path.to_owned(),
+        query,
+        body: body.as_bytes().to_vec(),
+    };
+    let response = server.handle(&request, motherboard);
+    (
+        response.status,
+        serde_json::from_slice(&response.body).unwrap(),
+    )
+}
+
+fn server() -> DebugServer {
+    DebugServer::with_requests(mpsc::channel().1).with_command_runner(crate::commands::run_for_debugger)
+}
+
+/// Run up to `n` instructions, reporting each to the server, stopping
+/// when it pauses - as the emulation loop does.
+fn run(server: &mut DebugServer, mb: &mut Motherboard, n: usize) {
+    for _ in 0..n {
+        mb.execute_next_opcode_no_video();
+        server.after_instruction(mb);
+        if server.paused() {
+            break;
+        }
+    }
+}
+
+/// `PC` at 0x4000, paused.
+fn paused_at_4000(server: &mut DebugServer, mb: &mut Motherboard) {
+    call(server, mb, "POST", "/api/exec", r#"{"addr":16384}"#);
+    call(server, mb, "POST", "/api/config", r#"{"paused":true}"#);
+    server.poll(mb);
+}
+
+#[test]
+fn memmap_and_ga_follow_the_mmr_and_the_inks() {
+    let (mut server, mut mb) = (server(), machine());
+    // LD BC,0x7FC4: OUT (C),C (page 0 bank 0 at 0x4000);
+    // LD C,0: OUT (C),C (pen 0); LD C,0x54: OUT (C),C (hardware 20).
+    mb.write_buffer(
+        0x4000,
+        &[
+            0x01, 0xc4, 0x7f, 0xed, 0x49, 0x0e, 0x00, 0xed, 0x49, 0x0e, 0x54, 0xed, 0x49,
+        ],
+    );
+    call(
+        &mut server,
+        &mut mb,
+        "POST",
+        "/api/exec",
+        r#"{"addr":16384}"#,
+    );
+    // The code runs from 0x4000 in bank 1: copy it into the bank about
+    // to be mapped there.
+    for i in 0..13 {
+        let byte = mb.read_bank_byte(1, i).unwrap();
+        mb.write_bank_byte(4, i, byte);
+    }
+    run(&mut server, &mut mb, 6);
+    let (status, memmap) = call(&mut server, &mut mb, "GET", "/api/memmap", "");
+    assert_eq!(status, 200);
+    assert_eq!(memmap["ram_mode"], 4);
+    assert_eq!(memmap["regions"][1]["ram_bank"], 4);
+    assert_eq!(memmap["regions"][1]["ext"], true);
+    assert_eq!(memmap["regions"][1]["rom"], false);
+    assert_eq!(memmap["regions"][3]["ram_bank"], 3);
+    let (_, ga) = call(&mut server, &mut mb, "GET", "/api/ga", "");
+    assert_eq!(ga["ink_idx"][0], 20, "{ga}");
+    assert_eq!(ga["ink_firmware"][0], 0);
+    assert_eq!(ga["pen"], 0);
+    for path in ["/api/crtc", "/api/psg", "/api/fdc"] {
+        assert_eq!(call(&mut server, &mut mb, "GET", path, "").0, 200, "{path}");
+    }
+    let (_, state) = call(&mut server, &mut mb, "GET", "/api/state", "");
+    assert_eq!(state["fdc"]["msr"], 128);
+}
+
+#[test]
+fn counters_count_nops_while_running() {
+    let (mut server, mut mb) = (server(), machine());
+    // NOP; NOP; LD A,1 (2 NOPs); JR -5 (3 NOPs).
+    mb.write_buffer(0x4000, &[0x00, 0x00, 0x3e, 0x01, 0x18, 0xfa]);
+    call(
+        &mut server,
+        &mut mb,
+        "POST",
+        "/api/exec",
+        r#"{"addr":16384}"#,
+    );
+    server.after_instruction(&mut mb);
+    let (status, _) = call(
+        &mut server,
+        &mut mb,
+        "POST",
+        "/api/counters",
+        r#"{"name":"loop"}"#,
+    );
+    assert_eq!(status, 200);
+    call(
+        &mut server,
+        &mut mb,
+        "POST",
+        "/api/counters",
+        r#"{"name":"idle","running":false}"#,
+    );
+    assert_eq!(
+        call(
+            &mut server,
+            &mut mb,
+            "POST",
+            "/api/counters",
+            r#"{"name":"loop"}"#
+        )
+        .0,
+        400,
+        "exists"
+    );
+    run(&mut server, &mut mb, 4);
+    let (_, list) = call(&mut server, &mut mb, "GET", "/api/counters", "");
+    assert_eq!(
+        list["counters"][0],
+        json!({ "name": "idle", "nops": 0, "running": false })
+    );
+    assert_eq!(list["counters"][1]["nops"], 7, "{list}");
+    call(
+        &mut server,
+        &mut mb,
+        "POST",
+        "/api/counters",
+        r#"{"name":"loop","action":"stop"}"#,
+    );
+    run(&mut server, &mut mb, 4);
+    let (_, list) = call(&mut server, &mut mb, "GET", "/api/counters", "");
+    assert_eq!(list["counters"][1]["nops"], 7);
+    call(
+        &mut server,
+        &mut mb,
+        "POST",
+        "/api/counters",
+        r#"{"name":"loop","action":"reset"}"#,
+    );
+    call(
+        &mut server,
+        &mut mb,
+        "POST",
+        "/api/counters",
+        r#"{"name":"loop","action":"start"}"#,
+    );
+    run(&mut server, &mut mb, 2);
+    let (_, list) = call(&mut server, &mut mb, "GET", "/api/counters", "");
+    assert_eq!(list["counters"][1]["nops"], 2, "{list}");
+    // In the stop events.
+    let events = server.subscribe_events(None);
+    call(&mut server, &mut mb, "POST", "/api/z80_bp", "0x4000");
+    run(&mut server, &mut mb, 4);
+    let stop = events.drain()
+        .into_iter()
+        .find(|e| e.starts_with("event: z80_bp"))
+        .unwrap();
+    assert!(stop.contains(r#""counters":{"idle":0,"loop":"#), "{stop}");
+    assert_eq!(
+        call(
+            &mut server,
+            &mut mb,
+            "DELETE",
+            "/api/counters?name=idle",
+            ""
+        )
+        .0,
+        200
+    );
+    assert_eq!(
+        call(
+            &mut server,
+            &mut mb,
+            "DELETE",
+            "/api/counters?name=idle",
+            ""
+        )
+        .0,
+        400
+    );
+    assert_eq!(
+        call(
+            &mut server,
+            &mut mb,
+            "POST",
+            "/api/counters",
+            r#"{"name":"loop","action":"x"}"#
+        )
+        .0,
+        400
+    );
+    let (_, list) = call(&mut server, &mut mb, "DELETE", "/api/counters", "");
+    assert_eq!(list["counters"], json!([]));
+}
+
+#[test]
+fn breakpoints_drive_the_counters_and_count_their_hits() {
+    let (mut server, mut mb) = (server(), machine());
+    // LD B,10; loop: NOP; NOP; DJNZ loop; JR $
+    mb.write_buffer(0x4000, &[0x06, 0x0a, 0x00, 0x00, 0x10, 0xfc, 0x18, 0xfe]);
+    call(
+        &mut server,
+        &mut mb,
+        "POST",
+        "/api/exec",
+        r#"{"addr":16384}"#,
+    );
+    let add = |server: &mut DebugServer, mb: &mut Motherboard, body: &str| {
+        call(server, mb, "POST", "/api/breakpoints", body)
+    };
+    assert_eq!(
+        add(
+            &mut server,
+            &mut mb,
+            r#"{"addr":"0x4002","run":"count","reset":"loop","start":"loop","after":0}"#
+        )
+        .0,
+        200
+    );
+    // Only reset at the first pass: from the second on, keep counting.
+    call(&mut server, &mut mb, "DELETE", "/api/breakpoints", "");
+    add(
+        &mut server,
+        &mut mb,
+        r#"{"addr":"0x4000","run":"count","reset":"loop"}"#,
+    );
+    add(
+        &mut server,
+        &mut mb,
+        r#"{"addr":"0x4002","run":"count","start":"loop"}"#,
+    );
+    add(
+        &mut server,
+        &mut mb,
+        r#"{"addr":"0x4006","stop":"loop","name":"done"}"#,
+    );
+    let events = server.subscribe_events(None);
+    run(&mut server, &mut mb, 100);
+    assert!(server.paused());
+    assert_eq!(mb.pc(), 0x4006);
+    let (_, counters) = call(&mut server, &mut mb, "GET", "/api/counters", "");
+    assert_eq!(
+        counters["counters"][0],
+        json!({ "name": "loop", "nops": 9 * 6 + 5, "running": false }),
+        "{counters}"
+    );
+    let (_, list) = call(&mut server, &mut mb, "GET", "/api/breakpoints", "");
+    assert_eq!(list["advanced"][1]["hits"], 10);
+    assert_eq!(
+        list["advanced"][1]["counters"],
+        json!([{ "action": "start", "name": "loop" }])
+    );
+    let all = events.drain();
+    assert!(
+        !all.iter().any(|e| e.starts_with("event: watch")),
+        "count mode is silent"
+    );
+    let stop = all.iter().find(|e| e.starts_with("event: z80_bp")).unwrap();
+    assert!(
+        stop.contains(r#""counters":{"loop":59}"#) && stop.contains(r#""hits":1"#),
+        "{stop}"
+    );
+
+    // A pass count: stop at the 5th hit inside the loop.
+    call(&mut server, &mut mb, "DELETE", "/api/breakpoints", "");
+    call(
+        &mut server,
+        &mut mb,
+        "POST",
+        "/api/exec",
+        r#"{"addr":16384}"#,
+    );
+    add(&mut server, &mut mb, r#"{"addr":"0x4003","after":4}"#);
+    call(
+        &mut server,
+        &mut mb,
+        "POST",
+        "/api/config",
+        r#"{"paused":false}"#,
+    );
+    run(&mut server, &mut mb, 100);
+    assert_eq!(
+        (mb.pc(), mb.cpu().reg8(crate::z80::Reg8::B).value()),
+        (0x4003, 6)
+    );
+    assert_eq!(
+        call(&mut server, &mut mb, "GET", "/api/breakpoints", "").1["advanced"][0]["hits"],
+        5
+    );
+
+    assert_eq!(
+        add(&mut server, &mut mb, r#"{"addr":1,"run":"count"}"#).0,
+        400,
+        "count without counters"
+    );
+    assert_eq!(add(&mut server, &mut mb, r#"{"addr":1,"start":5}"#).0, 400);
+}
+
+#[test]
+fn soft_resets_keep_the_ram_hard_ones_clear_it() {
+    let (mut server, mut mb) = (server(), MotherboardBuilder::default().build());
+    mb.write_bank_byte(1, 0x10, 0x42);
+    mb.write_bank_byte(5, 0x10, 0x43);
+    call(
+        &mut server,
+        &mut mb,
+        "POST",
+        "/api/config",
+        r#"{"do_soft_reset":true}"#,
+    );
+    assert_eq!(
+        (
+            mb.pc(),
+            mb.read_bank_byte(1, 0x10),
+            mb.read_bank_byte(5, 0x10)
+        ),
+        (0, Some(0x42), Some(0x43))
+    );
+    call(
+        &mut server,
+        &mut mb,
+        "POST",
+        "/api/config",
+        r#"{"do_hard_reset":true}"#,
+    );
+    assert_eq!(
+        (mb.read_bank_byte(1, 0x10), mb.read_bank_byte(5, 0x10)),
+        (Some(0), Some(0))
+    );
+    mb.execute_next_opcode_no_video();
+    assert_ne!(mb.pc(), 0, "runs after a hard reset");
+}
+
+#[test]
+fn step_runs_one_instruction_then_pauses() {
+    let (mut server, mut mb) = (server(), machine());
+    mb.write_buffer(0x4000, &[0x3e, 0x42, 0x00]); // LD A,0x42; NOP
+    call(
+        &mut server,
+        &mut mb,
+        "POST",
+        "/api/exec",
+        r#"{"addr":16384}"#,
+    );
+    call(
+        &mut server,
+        &mut mb,
+        "POST",
+        "/api/config",
+        r#"{"paused":true}"#,
+    );
+    server.poll(&mut mb);
+    let (_, step) = call(&mut server, &mut mb, "POST", "/api/step", "");
+    assert!(!server.paused());
+    mb.execute_next_opcode_no_video();
+    server.after_instruction(&mut mb);
+    assert!(server.paused());
+    let (_, ping) = call(&mut server, &mut mb, "GET", "/api/ping", "");
+    assert_eq!(ping["emu"]["applied_cmd_seq"], step["cmd_seq"]);
+    assert_eq!(mb.cpu().reg8(Reg8::A).get(), 0x42);
+    assert_eq!(mb.pc(), 0x4002);
+}
+
+#[test]
+fn breakpoints_pause_on_the_address() {
+    let (mut server, mut mb) = (server(), machine());
+    mb.write_buffer(0x4000, &[0x00, 0x00, 0x00, 0x18, 0xfb]); // NOP x3; JR 0x4000
+    call(
+        &mut server,
+        &mut mb,
+        "POST",
+        "/api/exec",
+        r#"{"addr":16384}"#,
+    );
+    assert_eq!(
+        call(&mut server, &mut mb, "POST", "/api/z80_bp", "0x4002, 16387").0,
+        200
+    );
+    for _ in 0..2 {
+        mb.execute_next_opcode_no_video();
+        server.after_instruction(&mut mb);
+    }
+    assert!(server.paused());
+    assert_eq!(server.take_stop(), Some(0x4002));
+    let bank_count = mb.physical_bank_count();
+    let missing = format!("B{bank_count:02X}:0000");
+    assert_eq!(
+        call(&mut server, &mut mb, "POST", "/api/z80_bp", &missing).0,
+        400
+    );
+    assert_eq!(call(&mut server, &mut mb, "POST", "/api/z80_bp", "").0, 200);
+    assert!(server.has_no_exec_breakpoint());
+}
+
+#[test]
+fn a_step_is_told_with_its_reason_and_command() {
+    let (mut server, mut mb) = (server(), machine());
+    mb.write_buffer(0x4000, &[0x00, 0x00]); // NOP; NOP
+    paused_at_4000(&mut server, &mut mb);
+    let events = server.subscribe_events(None);
+    let (_, step) = call(&mut server, &mut mb, "POST", "/api/step", "");
+    run(&mut server, &mut mb, 1);
+    let stops: Vec<String> = events.drain()
+        .into_iter()
+        .filter(|e| e.starts_with("event: z80_bp"))
+        .collect();
+    assert_eq!(stops.len(), 1, "{stops:?}");
+    assert!(stops[0].contains(r#""reason":"step""#), "{}", stops[0]);
+    assert!(
+        stops[0].contains(&format!(r#""cmd_seq":{}"#, step["cmd_seq"])),
+        "{} {step}",
+        stops[0]
+    );
+}
+
+#[test]
+fn step_over_runs_a_call_whole_and_step_out_leaves_the_routine() {
+    let (mut server, mut mb) = (server(), machine());
+    // 0x4000: CALL 0x4010; NOP. 0x4010: NOP; NOP; RET
+    mb.write_buffer(0x4000, &[0xcd, 0x10, 0x40, 0x00]);
+    mb.write_buffer(0x4010, &[0x00, 0x00, 0xc9]);
+    mb.cpu_mut().reg16_mut(Reg16::Sp).set(0xbf00);
+    paused_at_4000(&mut server, &mut mb);
+
+    let (status, _) = call(&mut server, &mut mb, "POST", "/api/step?mode=over", "");
+    assert_eq!(status, 200);
+    run(&mut server, &mut mb, 100);
+    assert!(server.paused());
+    assert_eq!(mb.pc(), 0x4003, "after the CALL");
+
+    // Into the routine, then out of it.
+    call(&mut server, &mut mb, "POST", "/api/exec", r#"{"addr":16384}"#);
+    server.poll(&mut mb);
+    call(&mut server, &mut mb, "POST", "/api/step", "");
+    run(&mut server, &mut mb, 1);
+    assert_eq!(mb.pc(), 0x4010);
+    call(&mut server, &mut mb, "POST", "/api/step?mode=out", "");
+    run(&mut server, &mut mb, 100);
+    assert!(server.paused());
+    assert_eq!(mb.pc(), 0x4003, "back after the CALL");
+
+    let (status, refused) = call(&mut server, &mut mb, "POST", "/api/step?mode=sideways", "");
+    assert_eq!(status, 400, "{refused}");
+}
+
+#[test]
+fn run_to_stops_once_at_the_address() {
+    let (mut server, mut mb) = (server(), machine());
+    mb.write_buffer(0x4000, &[0x00, 0x00, 0x00, 0x18, 0xfb]); // NOP x3; JR 0x4000
+    paused_at_4000(&mut server, &mut mb);
+    let events = server.subscribe_events(None);
+    let (status, _) = call(&mut server, &mut mb, "POST", "/api/run_to", r#"{"addr":"0x4002"}"#);
+    assert_eq!(status, 200);
+    run(&mut server, &mut mb, 100);
+    assert!(server.paused());
+    assert_eq!(mb.pc(), 0x4002);
+    assert!(events.drain()
+        .iter()
+        .any(|e| e.starts_with("event: z80_bp") && e.contains(r#""reason":"run_to""#)));
+    // Once: resumed, it does not stop there again.
+    call(&mut server, &mut mb, "POST", "/api/config", r#"{"paused":false}"#);
+    server.poll(&mut mb);
+    run(&mut server, &mut mb, 20);
+    assert!(!server.paused());
+
+    let (status, _) = call(&mut server, &mut mb, "POST", "/api/run_to", r#"{"nothing":1}"#);
+    assert_eq!(status, 400);
+}
+
+#[test]
+fn a_physical_breakpoint_fires_only_on_its_bank() {
+    let (mut server, mut mb) = (server(), machine());
+    mb.write_buffer(0x4000, &[0x00, 0x00, 0x00, 0x18, 0xfb]); // NOPs; JR 0x4000
+    call(
+        &mut server,
+        &mut mb,
+        "POST",
+        "/api/exec",
+        r#"{"addr":16384}"#,
+    );
+    // 0x4002 is B01:0002 here: a breakpoint on B04:0002 must not fire.
+    call(&mut server, &mut mb, "POST", "/api/z80_bp", "B04:0002");
+    run(&mut server, &mut mb, 10);
+    assert!(!server.paused());
+    call(&mut server, &mut mb, "POST", "/api/z80_bp", "B01:0002");
+    run(&mut server, &mut mb, 10);
+    assert!(server.paused());
+    assert_eq!(mb.pc(), 0x4002);
+}
+
+#[test]
+fn memory_write_breakpoints_stop_or_watch() {
+    let (mut server, mut mb) = (server(), machine());
+    let events = server.subscribe_events(None);
+    // LD A,0x81; LD (0xC005),A; NOP; JR -6
+    mb.write_buffer(0x4000, &[0x3e, 0x81, 0x32, 0x05, 0xc0, 0x00, 0x18, 0xf8]);
+    call(
+        &mut server,
+        &mut mb,
+        "POST",
+        "/api/exec",
+        r#"{"addr":16384}"#,
+    );
+    let (status, added) = call(
+        &mut server,
+        &mut mb,
+        "POST",
+        "/api/breakpoints",
+        r#"{"kind":"mem","access":"w","run":"watch","addr":"0xC000","size":16,"name":"screen"}"#,
+    );
+    assert_eq!((status, added["index"].clone()), (200, json!(0)));
+    run(&mut server, &mut mb, 2);
+    assert!(!server.paused(), "watch only reports");
+    let watch: Vec<_> = events.drain()
+        .into_iter()
+        .filter(|e| e.starts_with("event: watch"))
+        .collect();
+    assert_eq!(watch.len(), 1);
+    assert!(
+        watch[0].contains(r#""addr":"0xC005""#) && watch[0].contains(r#""name":"screen""#),
+        "{}",
+        watch[0]
+    );
+
+    // Now stop, written as rasm/basm store it in REMU.
+    call(&mut server, &mut mb, "DELETE", "/api/breakpoints", "");
+    let (status, _) = call(
+        &mut server,
+        &mut mb,
+        "POST",
+        "/api/breakpoints",
+        r#"{"remu":"MEM,W,STOP,addr=49157,value=129,valmask=255"}"#,
+    );
+    assert_eq!(status, 200);
+    run(&mut server, &mut mb, 4);
+    assert!(server.paused());
+    assert_eq!(mb.pc(), 0x4005, "stops after the writing instruction");
+    let stops = events.drain();
+    assert!(
+        stops
+            .iter()
+            .any(|e| e.starts_with("event: z80_bp") && e.contains(r#""kind":"mem""#)),
+        "{stops:?}"
+    );
+    assert!(
+        stops
+            .iter()
+            .any(|e| e.starts_with("event: pause") && e.contains("true")),
+        "{stops:?}"
+    );
+    let (_, list) = call(&mut server, &mut mb, "GET", "/api/breakpoints", "");
+    assert_eq!(list["advanced"][0]["addr"], 0xc005);
+    assert_eq!(
+        call(
+            &mut server,
+            &mut mb,
+            "POST",
+            "/api/breakpoints",
+            r#"{"addr":1,"condition":"A=="}"#
+        )
+        .0,
+        400
+    );
+}
+
+#[test]
+fn conditions_select_the_hits() {
+    let (mut server, mut mb) = (server(), machine());
+    // INC A; LD (0xC000),A; JR -5 - writes 1, 2, 3...
+    mb.write_buffer(0x4000, &[0x3c, 0x32, 0x00, 0xc0, 0x18, 0xfa]);
+    call(
+        &mut server,
+        &mut mb,
+        "POST",
+        "/api/exec",
+        r#"{"addr":16384}"#,
+    );
+    let (status, _) = call(
+        &mut server,
+        &mut mb,
+        "POST",
+        "/api/breakpoints",
+        r#"{"kind":"mem","access":"w","addr":"0xC000","condition":"value == 3 && A = 3 && peek(0xC000) = 3"}"#,
+    );
+    assert_eq!(status, 200);
+    run(&mut server, &mut mb, 100);
+    assert!(server.paused());
+    assert_eq!(mb.read_byte(0xc000), 3);
+    let (_, list) = call(&mut server, &mut mb, "GET", "/api/breakpoints", "");
+    assert_eq!(
+        list["advanced"][0]["condition"],
+        "value == 3 && A = 3 && peek(0xC000) = 3"
+    );
+}
+
+#[test]
+fn reset_and_resume_events() {
+    let (mut server, mut mb) = (server(), machine());
+    let events = server.subscribe_events(Some(vec!["reset".to_owned()]));
+    call(
+        &mut server,
+        &mut mb,
+        "POST",
+        "/api/config",
+        r#"{"do_hard_reset":true,"paused":true}"#,
+    );
+    server.poll(&mut mb);
+    // Filtered on "reset": the pause event is not delivered.
+    assert_eq!(
+        events.drain(),
+        vec!["event: reset\ndata: {\"hard\":true}\n\n".to_owned()]
+    );
+}
+
+#[test]
+fn history_keeps_the_bytes_as_fetched() {
+    let (mut server, mut mb) = (server(), machine());
+    // LD A,7; XOR A; LD (0x4001),A - the last one zeroes the operand of the first.
+    mb.write_buffer(0x4000, &[0x3e, 0x07, 0xaf, 0x32, 0x01, 0x40, 0x00]);
+    call(
+        &mut server,
+        &mut mb,
+        "POST",
+        "/api/exec",
+        r#"{"addr":16384}"#,
+    );
+    server.after_instruction(&mut mb); // what a loop does once before running
+    run(&mut server, &mut mb, 3);
+    let (_, history) = call(&mut server, &mut mb, "GET", "/api/history", "");
+    let history = history.as_array().unwrap();
+    assert_eq!(history.len(), 3);
+    assert_eq!(
+        (history[0]["pc"].clone(), history[0]["hex"].clone()),
+        (json!(0x4000), json!("3E07AF32"))
+    );
+    assert_eq!(history[0]["current_hex"], "3E00AF32");
+    assert_eq!(history[2]["pc"], 0x4003);
+    assert_eq!(
+        call(&mut server, &mut mb, "GET", "/api/history?n=1", "")
+            .1
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    call(
+        &mut server,
+        &mut mb,
+        "POST",
+        "/api/config",
+        r#"{"history_size":1}"#,
+    );
+    assert_eq!(
+        call(&mut server, &mut mb, "GET", "/api/history", "")
+            .1
+            .as_array()
+            .unwrap()
+            .len(),
+        0
+    );
+}
+
+#[test]
+fn quit_is_reported_to_the_loop() {
+    let (mut server, mut mb) = (server(), machine());
+    assert!(!server.quit_requested());
+    assert_eq!(call(&mut server, &mut mb, "POST", "/api/quit", "").0, 200);
+    assert!(server.quit_requested());
+}
