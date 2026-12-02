@@ -1,4 +1,4 @@
-use crate::motherboard::Motherboard;
+use bemu_core::motherboard::Motherboard;
 
 #[derive(Debug, PartialEq)]
 pub enum BreakPoint {

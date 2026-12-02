@@ -7,7 +7,7 @@
 //! within `address..address + size` (also through `mask`), its direction is
 //! one `access` covers and - when `value_mask` is not 0 - its value, through
 //! `value_mask`, equals `value`. Memory breakpoints watch data accesses
-//! (see [`crate::motherboard::BusAccess`]); execution ones the instruction
+//! (see [`bemu_core::motherboard::BusAccess`]); execution ones the instruction
 //! fetched at PC.
 //!
 //! A breakpoint may carry a [`Condition`] (an expression on the registers,
@@ -16,7 +16,7 @@
 //! ([`AdvancedBreakpoint::after`]; 0 or 1: from the first), as cpclib's
 //! breakpoint manager and an editor's hit count N mean it.
 
-use crate::motherboard::{BusAccess, BusAccessKind};
+use bemu_core::motherboard::{BusAccess, BusAccessKind};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BreakpointKind {

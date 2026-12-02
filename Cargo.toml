@@ -48,6 +48,7 @@ bemu-media = { path = "crates/bemu-media" }
 bemu-chips = { path = "crates/bemu-chips" }
 bemu-core = { path = "crates/bemu-core" }
 bemu-basic = { path = "crates/bemu-basic" }
+bemu-debug = { path = "crates/bemu-debug" }
 # the extensions, each a crate (and a feature) of its own
 bemu-ext-dmp2000 = { path = "crates/bemu-ext-dmp2000" }
 bemu-ext-playcity = { path = "crates/bemu-ext-playcity", optional = true }
@@ -87,7 +88,6 @@ cpclib-tokens = {path = "../rust.cpcdemotools/cpclib-tokens"}
 clap = { version = "4.5", features = ["derive", "wrap_help"] }
 # HFE disc images, read and written by the HxC floppy library (a C library: desktop only)
 hxcfe = "0.3.5"
-rustyline = "8.2.0" # Make not mandaotry
 cpal = { version = "0.18.2", optional = true }
 ctrlc = { version = "3.5.2", features = ["termination"] }
 # the debug server: HTTP (axum, on a tokio runtime of its own thread) and its OpenAPI

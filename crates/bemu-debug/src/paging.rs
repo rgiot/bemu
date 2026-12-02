@@ -1,9 +1,9 @@
 //! A paging of the CPU's 64K, after ACE's: the CPU's own, or another chosen (a RAM configuration
 //! and page, the lower ROM, an upper ROM; on a CPC+ the cartridge page of the lower ROM and where
 //! it is, the ASIC's register page), and what it reads and writes. The Memory and Disassembly
-//! windows look through one (`crate::ui`'s form), the debug API too (`/api/ram?paging=`).
+//! windows look through one (the interface's form), the debug API too (`/api/ram?paging=`).
 
-use crate::motherboard::Motherboard;
+use bemu_core::motherboard::Motherboard;
 
 /// The RAM configurations (the value's bits 0-2): the bank of each 16K block, 0-3 the main
 /// 64K's (MB0-MB3), 4-7 the blocks of the expansion's 64K page chosen (bits 3-5:
@@ -124,12 +124,12 @@ impl Paging {
             }
             let lower_page = mb.ga().plus().map_or(0, |plus| plus.rmr2() & 7);
             return match mb.physical_address(block * 0x4000) {
-                crate::memory::PhysicalAddress::LowerRom { .. } if cartridge => {
+                bemu_chips::memory::PhysicalAddress::LowerRom { .. } if cartridge => {
                     Source::Cartridge(lower_page)
                 }
-                crate::memory::PhysicalAddress::LowerRom { .. } => Source::LowerRom,
-                crate::memory::PhysicalAddress::UpperRom { rom, .. } => upper(rom),
-                crate::memory::PhysicalAddress::Ram { bank, .. } => Source::Ram(bank),
+                bemu_chips::memory::PhysicalAddress::LowerRom { .. } => Source::LowerRom,
+                bemu_chips::memory::PhysicalAddress::UpperRom { rom, .. } => upper(rom),
+                bemu_chips::memory::PhysicalAddress::Ram { bank, .. } => Source::Ram(bank),
             };
         }
         if cartridge && block == 1 && self.registers {
@@ -155,7 +155,7 @@ impl Paging {
     pub fn write_bank(&self, mb: &Motherboard, block: u16) -> u16 {
         if self.follow {
             match mb.physical_address_for_write(block * 0x4000) {
-                crate::memory::PhysicalAddress::Ram { bank, .. } => bank,
+                bemu_chips::memory::PhysicalAddress::Ram { bank, .. } => bank,
                 _ => 0,
             }
         } else {
@@ -322,7 +322,7 @@ pub fn read_space(mb: &Motherboard, space: bemu_api::Space, offset: u32) -> Opti
 #[cfg(test)]
 mod test {
     use super::*;
-    use crate::z80::HasValue;
+    use bemu_chips::z80::HasValue;
 
     /// The map the window draws: (read, write bank) per block.
     fn map(paging: &Paging, mb: &Motherboard) -> Vec<(Source, u16)> {
@@ -330,7 +330,7 @@ mod test {
             .map(|block| {
                 let write = if paging.follow {
                     match mb.physical_address_for_write(block * 0x4000) {
-                        crate::memory::PhysicalAddress::Ram { bank, .. } => bank,
+                        bemu_chips::memory::PhysicalAddress::Ram { bank, .. } => bank,
                         _ => unreachable!(),
                     }
                 } else {
@@ -355,7 +355,7 @@ mod test {
         mb.tick_until_next_instruction();
         mb.set_pc(0x8000);
         // an interrupt may come before the DI: the firmware takes it and comes back
-        let pc = |mb: &Motherboard| mb.cpu().reg16(crate::z80::Reg16::Pc).value();
+        let pc = |mb: &Motherboard| mb.cpu().reg16(bemu_chips::z80::Reg16::Pc).value();
         for _ in 0..100_000 {
             if pc(mb) == 0x8006 {
                 return;
@@ -367,7 +367,7 @@ mod test {
 
     #[test]
     fn every_ram_configuration_maps_as_the_emulator_pages() {
-        let mut mb = crate::motherboard::Motherboard::default();
+        let mut mb = bemu_core::motherboard::Motherboard::default();
         mb.set_total_ram_kb(Some(576)).unwrap();
         // to BASIC's prompt: the firmware's interrupt handler is in place
         while mb.t_state_counter().value() < 4_000_000 {
@@ -451,7 +451,7 @@ mod test {
 
     #[test]
     fn a_write_view_shows_the_ram_under_the_rom() {
-        let mut mb = crate::motherboard::Motherboard::default();
+        let mut mb = bemu_core::motherboard::Motherboard::default();
         mb.write_bank_byte(0, 0, 0x42);
         let mut paging = Paging::default();
         assert_eq!(paging.read(&mb, 0), mb.read_lower_rom_byte(0));
@@ -461,8 +461,8 @@ mod test {
 
     #[test]
     fn a_cpc_plus_pages_its_cartridge_and_registers() {
-        let mut mb = crate::motherboard::MotherboardBuilder::default()
-            .set_model(crate::motherboard::CpcModel::Cpc6128Plus)
+        let mut mb = bemu_core::motherboard::MotherboardBuilder::default()
+            .set_model(bemu_core::motherboard::CpcModel::Cpc6128Plus)
             .build();
         // the lower ROM is the cartridge's page 0 after the reset
         let follow = Paging::default();
@@ -495,7 +495,7 @@ mod test {
 
     #[test]
     fn a_paging_of_its_own_reads_the_bank_it_names() {
-        let mut mb = crate::motherboard::Motherboard::default();
+        let mut mb = bemu_core::motherboard::Motherboard::default();
         // the extra bank 4 (C4 puts it at &4000) and the base bank 1
         mb.write_bank_byte(4, 0x10, 0xaa);
         mb.write_bank_byte(1, 0x10, 0x55);

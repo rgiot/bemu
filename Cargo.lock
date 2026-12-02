@@ -211,6 +211,7 @@ dependencies = [
  "bemu-basic",
  "bemu-chips",
  "bemu-core",
+ "bemu-debug",
  "bemu-ext-albireo",
  "bemu-ext-booster",
  "bemu-ext-dandanator",
@@ -253,7 +254,6 @@ dependencies = [
  "minifb",
  "num",
  "rar-reader",
- "rustyline",
  "schemars",
  "serde",
  "serde_json",
@@ -786,6 +786,19 @@ dependencies = [
  "image 0.23.14",
  "serde_json",
  "smallvec",
+]
+
+[[package]]
+name = "bemu-debug"
+version = "0.1.0"
+dependencies = [
+ "bemu-base",
+ "bemu-chips",
+ "bemu-core",
+ "cpclib-asm",
+ "cpclib-bemu-api",
+ "rustyline",
+ "serde",
 ]
 
 [[package]]

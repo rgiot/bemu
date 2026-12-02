@@ -1,0 +1,23 @@
+# The debugger's own pieces: the breakpoints (execution, memory, IO, conditions), the memory as a
+# debugger looks through it (paging), the disassembler and the terminal monitor.
+[package]
+name = "bemu-debug"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[dependencies]
+bemu-base = { path = "../bemu-base" }
+bemu-chips = { path = "../bemu-chips" }
+bemu-core = { path = "../bemu-core" }
+bemu-api = { package = "cpclib-bemu-api", path = "../../../rust.cpcdemotools/cpclib-bemu-api" }
+serde = { version = "1", features = ["derive"] }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+cpclib-asm = { path = "../../../rust.cpcdemotools/cpclib-asm", default-features = false, features = ["colored_errors", "hfe"] }
+# the terminal monitor's line editor
+rustyline = "8.2.0"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+cpclib-asm = { path = "../../../rust.cpcdemotools/cpclib-asm", default-features = false }

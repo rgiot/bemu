@@ -52,7 +52,7 @@ pub use bemu_ext_willy::willy;
 pub use bemu_chips::z80;
 
 pub use bemu_chips::memory;
-pub mod paging;
+pub use bemu_debug::paging;
 
 pub use bemu_core::monitor;
 
@@ -67,10 +67,10 @@ pub mod catalogue_view;
 pub use bemu_core::motherboard;
 
 pub use bemu_base::counter;
-pub mod debug;
+pub use bemu_debug::debug;
 // an HTTP server on a socket, with threads: not in a web page
 pub use bemu_basic::basic_program;
-pub mod breakpoints;
+pub use bemu_debug::breakpoints;
 pub mod commands;
 pub mod debug_server;
 pub mod display;

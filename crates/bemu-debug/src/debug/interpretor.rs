@@ -1,5 +1,5 @@
 use crate::debug::breakpoint::BreakPoint;
-use crate::symbols::SymbolTable;
+use bemu_base::symbols::SymbolTable;
 
 #[derive(Debug)]
 pub enum Command {

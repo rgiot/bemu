@@ -1,11 +1,11 @@
 
-use crate::chip::{Chip, ReadAddressChip, ReadDataChip};
-use crate::crtc::{Crtc, CrtcPin};
-use crate::ga::*;
-use crate::motherboard::Motherboard;
-use crate::z80::Z80Flags;
-use crate::z80::Z80Pin;
-use crate::z80::{HasValue, Reg16, Z80};
+use bemu_base::chip::{Chip, ReadAddressChip, ReadDataChip};
+use bemu_chips::crtc::{Crtc, CrtcPin};
+use bemu_chips::ga::*;
+use bemu_core::motherboard::Motherboard;
+use bemu_chips::z80::Z80Flags;
+use bemu_chips::z80::Z80Pin;
+use bemu_chips::z80::{HasValue, Reg16, Z80};
 
 pub use self::breakpoint::BreakPoint;
 
@@ -299,7 +299,7 @@ pub struct MonitorContext<'f> {
     pre_exec: Option<PreExec<'f>>,
 
     /// Names of addresses, for the commands and the disassembly.
-    symbols: crate::symbols::SymbolTable,
+    symbols: bemu_base::symbols::SymbolTable,
 }
 
 impl<'f> MonitorContext<'f> {
@@ -313,7 +313,7 @@ impl<'f> MonitorContext<'f> {
     }
 
     /// Names for addresses (a snapshot's labels, symbol files), added to those known.
-    pub fn add_symbols(&mut self, symbols: &crate::symbols::SymbolTable) {
+    pub fn add_symbols(&mut self, symbols: &bemu_base::symbols::SymbolTable) {
         self.symbols.extend(symbols);
     }
 
@@ -515,12 +515,12 @@ mod test {
 
     #[test]
     fn the_disassembly_shows_the_labels() {
-        let mut motherboard = crate::motherboard::MotherboardBuilder::default()
+        let mut motherboard = bemu_core::motherboard::MotherboardBuilder::default()
             .disable_lower_rom()
             .build();
         // start: call sub : jr start ; sub: ret
         motherboard.write_buffer(0x4000, &[0xcd, 0x05, 0x40, 0x18, 0xfb, 0xc9]);
-        let mut symbols = crate::symbols::SymbolTable::default();
+        let mut symbols = bemu_base::symbols::SymbolTable::default();
         symbols.insert("start", 0x4000);
         symbols.insert("sub", 0x4005);
         let mut ctx = MonitorContext::default();
