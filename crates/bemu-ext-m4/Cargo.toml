@@ -1,0 +1,25 @@
+# The M4 board: its SD card a host folder, its ROM embedded, its WiFi on the host's network.
+[package]
+name = "bemu-ext-m4"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[dependencies]
+bemu-base = { path = "../bemu-base", features = ["m4"] }
+bemu-chips = { path = "../bemu-chips" }
+cpclib-disc = { path = "../../../rust.cpcdemotools/cpclib-disc", default-features = false }
+# the WiFi: plain HTTP as the board, and HTTPS when a site redirects to it
+ureq = { version = "2.12", default-features = false, features = ["tls", "native-certs", "proxy-from-env"], optional = true }
+
+# the snapshots' memory dumps (|SNA)
+cpclib = { path = "../../../rust.cpcdemotools/cpclib", default-features = false }
+
+# a page's clock: std's panics in a browser
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+web-time = "1"
+
+[features]
+# the WiFi (|HTTPGET, sockets, DNS) on the host's network
+wifi = ["dep:ureq", "bemu-base/m4-wifi"]

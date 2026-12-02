@@ -14,8 +14,8 @@
 use std::any::Any;
 use std::path::PathBuf;
 
-use crate::chip::Chip;
-use crate::expansion_port::{ExpansionDevice, ExpansionPin, ExpansionPort};
+use bemu_base::chip::Chip;
+use bemu_chips::expansion_port::{ExpansionDevice, ExpansionPin, ExpansionPort};
 
 const PAGE: usize = 0x2000;
 const SIZE: usize = 4 * PAGE;
@@ -133,7 +133,7 @@ impl Nova {
     fn now(&self) -> [u8; 7] {
         let seconds = host_seconds() + self.clock.offset_seconds;
         let (days, time) = (seconds.div_euclid(86_400), seconds.rem_euclid(86_400));
-        let (year, month, day) = crate::calendar::civil_from_days(days);
+        let (year, month, day) = bemu_base::calendar::civil_from_days(days);
         // 1970-01-01 was a Thursday
         let weekday = (days + 3).rem_euclid(7) + 1;
         [

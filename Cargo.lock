@@ -209,6 +209,15 @@ dependencies = [
  "axum",
  "bemu-base",
  "bemu-chips",
+ "bemu-ext-albireo",
+ "bemu-ext-booster",
+ "bemu-ext-dandanator",
+ "bemu-ext-digiblaster",
+ "bemu-ext-dmp2000",
+ "bemu-ext-m4",
+ "bemu-ext-nova",
+ "bemu-ext-playcity",
+ "bemu-ext-willy",
  "bemu-media",
  "bytemuck",
  "clap",
@@ -230,7 +239,6 @@ dependencies = [
  "egui",
  "egui-wgpu",
  "egui-winit",
- "fatfs",
  "flate2",
  "futures-util",
  "getrandom 0.2.17",
@@ -241,11 +249,9 @@ dependencies = [
  "itertools 0.10.0",
  "lazy_static",
  "minifb",
- "nuked-opl3",
  "num",
  "rar-reader",
  "rustyline",
- "rustysynth",
  "schemars",
  "serde",
  "serde_json",
@@ -745,6 +751,85 @@ dependencies = [
  "lazy_static",
  "num",
  "ym2149",
+]
+
+[[package]]
+name = "bemu-ext-albireo"
+version = "0.1.0"
+dependencies = [
+ "bemu-base",
+ "bemu-chips",
+ "fatfs",
+]
+
+[[package]]
+name = "bemu-ext-booster"
+version = "0.1.0"
+dependencies = [
+ "bemu-chips",
+]
+
+[[package]]
+name = "bemu-ext-dandanator"
+version = "0.1.0"
+dependencies = [
+ "bemu-base",
+ "bemu-chips",
+]
+
+[[package]]
+name = "bemu-ext-digiblaster"
+version = "0.1.0"
+dependencies = [
+ "bemu-base",
+ "bemu-chips",
+]
+
+[[package]]
+name = "bemu-ext-dmp2000"
+version = "0.1.0"
+dependencies = [
+ "bemu-base",
+ "bemu-chips",
+ "image 0.23.14",
+]
+
+[[package]]
+name = "bemu-ext-m4"
+version = "0.1.0"
+dependencies = [
+ "bemu-base",
+ "bemu-chips",
+ "cpclib",
+ "cpclib-disc",
+ "ureq 2.12.1",
+ "web-time",
+]
+
+[[package]]
+name = "bemu-ext-nova"
+version = "0.1.0"
+dependencies = [
+ "bemu-base",
+ "bemu-chips",
+ "web-time",
+]
+
+[[package]]
+name = "bemu-ext-playcity"
+version = "0.1.0"
+dependencies = [
+ "bemu-base",
+ "bemu-chips",
+]
+
+[[package]]
+name = "bemu-ext-willy"
+version = "0.1.0"
+dependencies = [
+ "bemu-chips",
+ "nuked-opl3",
+ "rustysynth",
 ]
 
 [[package]]

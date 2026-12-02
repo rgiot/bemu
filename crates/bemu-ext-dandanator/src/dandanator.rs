@@ -21,8 +21,8 @@
 use std::any::Any;
 use std::path::PathBuf;
 
-use crate::chip::Chip;
-use crate::expansion_port::{ExpansionDevice, ExpansionPin, ExpansionPort};
+use bemu_base::chip::Chip;
+use bemu_chips::expansion_port::{ExpansionDevice, ExpansionPin, ExpansionPort};
 
 pub const SIZE: usize = 512 * 1024;
 const SLOT: usize = 0x4000;

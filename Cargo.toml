@@ -15,11 +15,7 @@ members = ["crates/bemu-*", "crates/cubecl-crt"]
 exclude = ["web", "bemu-droid", "bemu-libretro", "crates/databases", "crates/cpclib-ocr"]
 
 [dependencies]
-fatfs = { version = "0.3.6", default-features = false, features = ["std", "alloc"], optional = true }
-# Willy's sound cards: the OPL3 (OPL3LPT) and the General MIDI synth (S2P, from a SoundFont)
-nuked-opl3 = { version = "0.1", optional = true }
-rustysynth = { version = "1.3", optional = true }
-# the M4's HTTP (|HTTPGET, |HTTPMEM): plain HTTP as the board, and HTTPS when a site redirects to it
+# the catalogue of Demozoo.org (`databases`), over HTTPS
 ureq = { version = "2.12", default-features = false, features = ["tls", "native-certs", "proxy-from-env"], optional = true }
 num = "0.4.0"
 cpclib-macros = {path = "../rust.cpcdemotools/cpclib-macros"}
@@ -50,6 +46,16 @@ cubecl-crt = { path = "crates/cubecl-crt" }
 bemu-base = { path = "crates/bemu-base" }
 bemu-media = { path = "crates/bemu-media" }
 bemu-chips = { path = "crates/bemu-chips" }
+# the extensions, each a crate (and a feature) of its own
+bemu-ext-dmp2000 = { path = "crates/bemu-ext-dmp2000" }
+bemu-ext-playcity = { path = "crates/bemu-ext-playcity", optional = true }
+bemu-ext-digiblaster = { path = "crates/bemu-ext-digiblaster", optional = true }
+bemu-ext-m4 = { path = "crates/bemu-ext-m4", optional = true }
+bemu-ext-albireo = { path = "crates/bemu-ext-albireo", optional = true }
+bemu-ext-nova = { path = "crates/bemu-ext-nova", optional = true }
+bemu-ext-booster = { path = "crates/bemu-ext-booster", optional = true }
+bemu-ext-dandanator = { path = "crates/bemu-ext-dandanator", optional = true }
+bemu-ext-willy = { path = "crates/bemu-ext-willy", optional = true }
 
 # disc images inside zip, 7z and tar.gz archives (--dsk file.zip, file.zip#name.dsk)
 zip = { version = "2", default-features = false, features = ["deflate"] }
@@ -157,23 +163,23 @@ itertools = "0.10.0"
 default = ["audio", "playcity", "digiblaster", "m4", "m4-wifi", "albireo", "nova", "booster", "willy", "dandanator", "unidos", "orgams", "gpu-window"]
 # The extensions, each of which can be left out of a build:
 # the PlayCity (two more AYs and a CTC, on the expansion port)
-playcity = []
+playcity = ["dep:bemu-ext-playcity"]
 # the Digiblaster (a DAC on the printer port)
-digiblaster = []
+digiblaster = ["dep:bemu-ext-digiblaster"]
 # the M4 board (its SD card a host folder; its ROM embedded)
-m4 = ["bemu-base/m4"]
+m4 = ["dep:bemu-ext-m4"]
 # the M4's WiFi: sockets, DNS, HTTP on the host's network (not in a web page)
-m4-wifi = ["m4", "dep:ureq", "bemu-base/m4-wifi"]
+m4-wifi = ["m4", "bemu-ext-m4/wifi"]
 # the CPC Dandanator Mini (a 512K flash cartridge, commanded through trapped opcodes)
-dandanator = []
+dandanator = ["dep:bemu-ext-dandanator"]
 # Willy (PulkoMandy's adapter for Serdaco's OPL3LPT and S2P)
-willy = ["dep:nuked-opl3", "dep:rustysynth"]
+willy = ["dep:bemu-ext-willy"]
 # the Albireo (a CH376; its USB key a host folder or a FAT image)
-albireo = ["dep:fatfs"]
+albireo = ["dep:bemu-ext-albireo"]
 # the Nova (NVRAM and a clock)
-nova = []
+nova = ["dep:bemu-ext-nova"]
 # the CPC Booster+ and the MiniBooster (a UART, PWM sound, an ADC, EEPROM... on the expansion port)
-booster = []
+booster = ["dep:bemu-ext-booster"]
 # the UniDOS ROMs and its nodes, embedded (inner://unidos...)
 unidos = ["bemu-base/unidos"]
 # the Orgams ROMs, embedded (inner://orgams...)

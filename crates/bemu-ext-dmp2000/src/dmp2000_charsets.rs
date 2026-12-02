@@ -194,7 +194,7 @@ mod test {
             .map(|code| {
                 let mut glyph = [0u8; 8];
                 glyph.copy_from_slice(
-                    &crate::roms::OS6128[0x3800 + code * 8..0x3800 + code * 8 + 8],
+                    &bemu_base::roms::OS6128[0x3800 + code * 8..0x3800 + code * 8 + 8],
                 );
                 glyph
             })

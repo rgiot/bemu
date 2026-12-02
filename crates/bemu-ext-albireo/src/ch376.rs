@@ -16,7 +16,7 @@ use std::collections::VecDeque;
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
-use crate::expansion_port::{ExpansionDevice, ExpansionPort};
+use bemu_chips::expansion_port::{ExpansionDevice, ExpansionPort};
 
 /// What a USB key is: the image, read and written.
 pub trait Storage: Read + Write + Seek + Send {}
@@ -1068,7 +1068,7 @@ fn fat_date_time(time: std::time::SystemTime) -> (u16, u16) {
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
     let (days, of_day) = (seconds / 86_400, seconds % 86_400);
-    let (year, month, day) = crate::calendar::civil_from_days(days as i64);
+    let (year, month, day) = bemu_base::calendar::civil_from_days(days as i64);
     let date = ((year.clamp(1980, 2107) - 1980) as u16) << 9 | (month as u16) << 5 | day as u16;
     let time = ((of_day / 3600) as u16) << 11
         | ((of_day / 60 % 60) as u16) << 5

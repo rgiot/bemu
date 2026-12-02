@@ -8,17 +8,15 @@ pub mod autorun;
 pub use bemu_base::chip;
 
 #[cfg(feature = "booster")]
-pub mod booster;
-pub(crate) use bemu_base::calendar;
+pub use bemu_ext_booster::booster;
 #[cfg(feature = "albireo")]
-pub mod ch376;
+pub use bemu_ext_albireo::ch376;
 pub use bemu_chips::crtc;
 pub mod csl_runner;
 #[cfg(feature = "dandanator")]
-pub mod dandanator;
+pub use bemu_ext_dandanator::dandanator;
 pub use bemu_media::disc_image;
-pub mod dmp2000;
-mod dmp2000_charsets;
+pub use bemu_ext_dmp2000::dmp2000;
 pub use bemu_chips::expansion;
 pub use bemu_chips::expansion_port;
 pub use bemu_chips::fdc;
@@ -26,11 +24,11 @@ pub use bemu_chips::ga;
 pub use bemu_media::hfe;
 pub use bemu_chips::keyboard;
 #[cfg(feature = "m4")]
-pub mod m4;
+pub use bemu_ext_m4::m4;
 #[cfg(all(feature = "m4-wifi", not(target_arch = "wasm32")))]
-pub mod m4_net;
+pub use bemu_ext_m4::m4_net;
 #[cfg(feature = "nova")]
-pub mod nova;
+pub use bemu_ext_nova::nova;
 pub mod overlay;
 pub use bemu_chips::pal;
 pub use bemu_chips::ppi;
@@ -50,7 +48,7 @@ pub mod typist;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod webp;
 #[cfg(feature = "willy")]
-pub mod willy;
+pub use bemu_ext_willy::willy;
 pub use bemu_chips::z80;
 
 pub use bemu_chips::memory;

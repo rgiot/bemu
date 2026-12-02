@@ -33,7 +33,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 
-use crate::expansion_port::{ExpansionDevice, ExpansionPort};
+use bemu_chips::expansion_port::{ExpansionDevice, ExpansionPort};
 
 /// The AVR's crystal.
 pub const CLOCK_HZ: u64 = 11_059_200;
@@ -1161,7 +1161,7 @@ mod test {
 
     #[test]
     fn the_registers_answer_on_the_ports_of_the_expansion_port() {
-        use crate::expansion_port::CpcSide;
+        use bemu_chips::expansion_port::CpcSide;
 
         // an IN of &FF01 as the motherboard's cycle shows it: IORQ and RD low on its first tick
         let mut port = ExpansionPort::default();

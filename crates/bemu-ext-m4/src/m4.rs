@@ -24,8 +24,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use cpclib_disc::amsdos::{AmsdosCatalog, AmsdosManagerNonMut};
 use cpclib_disc::edsk::{ExtendedDsk, Head};
 
-use crate::chip::Chip;
-use crate::expansion_port::{ExpansionDevice, ExpansionPin, ExpansionPort};
+use bemu_base::chip::Chip;
+use bemu_chips::expansion_port::{ExpansionDevice, ExpansionPin, ExpansionPort};
 
 /// The upper ROM slot of the M4's ROM, unless told another (with UniDOS, above 16: 127).
 pub const M4_ROM_SLOT: u8 = 6;
@@ -555,18 +555,18 @@ pub struct M4Board {
     listing: Option<std::vec::IntoIter<DirEntry>>,
     pattern: String,
     /// The WiFi: the host's network.
-    #[cfg(all(feature = "m4-wifi", not(target_arch = "wasm32")))]
+    #[cfg(all(feature = "wifi", not(target_arch = "wasm32")))]
     net: crate::m4_net::Network,
     /// Ticks since the sockets were last polled.
-    #[cfg(all(feature = "m4-wifi", not(target_arch = "wasm32")))]
+    #[cfg(all(feature = "wifi", not(target_arch = "wasm32")))]
     ticks: u32,
 }
 
 /// Where the socket table is in the ROM (&FE00).
-#[cfg(all(feature = "m4-wifi", not(target_arch = "wasm32")))]
+#[cfg(all(feature = "wifi", not(target_arch = "wasm32")))]
 const SOCK_INFO: usize = 0x3e00;
 /// How often the sockets are polled: every millisecond (16 MHz ticks).
-#[cfg(all(feature = "m4-wifi", not(target_arch = "wasm32")))]
+#[cfg(all(feature = "wifi", not(target_arch = "wasm32")))]
 const POLL_TICKS: u32 = 16_000;
 
 impl M4Board {
@@ -587,7 +587,7 @@ impl M4Board {
         };
         let mut image = Box::new([0xffu8; 0x4000]);
         image[..rom.len()].copy_from_slice(rom);
-        #[cfg(all(feature = "m4-wifi", not(target_arch = "wasm32")))]
+        #[cfg(all(feature = "wifi", not(target_arch = "wasm32")))]
         let net = {
             let mut net = crate::m4_net::Network::new(true);
             // the settings file is the host card's
@@ -608,29 +608,29 @@ impl M4Board {
             unnamed: BTreeMap::new(),
             listing: None,
             pattern: String::new(),
-            #[cfg(all(feature = "m4-wifi", not(target_arch = "wasm32")))]
+            #[cfg(all(feature = "wifi", not(target_arch = "wasm32")))]
             net,
-            #[cfg(all(feature = "m4-wifi", not(target_arch = "wasm32")))]
+            #[cfg(all(feature = "wifi", not(target_arch = "wasm32")))]
             ticks: 0,
         })
     }
 
     /// The WiFi on (the host's network used, the default) or off; `|WIFI` switches it too.
-    #[cfg(all(feature = "m4-wifi", not(target_arch = "wasm32")))]
+    #[cfg(all(feature = "wifi", not(target_arch = "wasm32")))]
     pub fn with_wifi(mut self, on: bool) -> Self {
         self.net.enabled = on;
         self
     }
 
     /// `name` answered with `target` (DNS and HTTP): a local server in place of a site.
-    #[cfg(all(feature = "m4-wifi", not(target_arch = "wasm32")))]
+    #[cfg(all(feature = "wifi", not(target_arch = "wasm32")))]
     pub fn with_host(mut self, name: &str, target: &str) -> Self {
         self.net.map_host(name, target);
         self
     }
 
     /// The sockets moved on, and their table in the ROM.
-    #[cfg(all(feature = "m4-wifi", not(target_arch = "wasm32")))]
+    #[cfg(all(feature = "wifi", not(target_arch = "wasm32")))]
     fn poll_network(&mut self) {
         self.net.poll();
         let table = self.net.sock_info();
@@ -644,12 +644,12 @@ impl M4Board {
 
     /// The board with the M4 ROM v2.0.8, `sd` its SD card.
     pub fn with_bundled_rom(sd: impl Into<PathBuf>) -> Result<Self, String> {
-        Self::new(crate::roms::M4, sd)
+        Self::new(bemu_base::roms::M4, sd)
     }
 
     /// [`Self::with_memory_card`] with the M4 ROM v2.0.8.
     pub fn with_bundled_rom_in_memory(card: MemoryCard) -> Result<Self, String> {
-        Self::with_memory_card(crate::roms::M4, card)
+        Self::with_memory_card(bemu_base::roms::M4, card)
     }
 
     /// Its ROM in slot `slot` instead.
@@ -679,7 +679,7 @@ impl M4Board {
         if std::env::var_os("BEMU_M4_TRACE").is_some() {
             eprintln!("M4 {command:04X} {:02X?}", &params[..params.len().min(32)]);
         }
-        #[cfg(all(feature = "m4-wifi", not(target_arch = "wasm32")))]
+        #[cfg(all(feature = "wifi", not(target_arch = "wasm32")))]
         {
             let directory = self.host_path(".").unwrap_or_else(|_| self.root.clone());
             let root = self.root.clone();
@@ -794,9 +794,9 @@ impl M4Board {
 
     /// The time zone of the board's settings (`tz`, hours).
     fn time_zone(&self) -> i64 {
-        #[cfg(all(feature = "m4-wifi", not(target_arch = "wasm32")))]
+        #[cfg(all(feature = "wifi", not(target_arch = "wasm32")))]
         return self.net.time_zone();
-        #[cfg(not(all(feature = "m4-wifi", not(target_arch = "wasm32"))))]
+        #[cfg(not(all(feature = "wifi", not(target_arch = "wasm32"))))]
         0
     }
 
@@ -1237,7 +1237,7 @@ impl ExpansionDevice for M4Board {
                 _ => {}
             }
         }
-        #[cfg(all(feature = "m4-wifi", not(target_arch = "wasm32")))]
+        #[cfg(all(feature = "wifi", not(target_arch = "wasm32")))]
         {
             self.ticks += 1;
             if self.ticks >= POLL_TICKS {
@@ -1263,7 +1263,7 @@ impl ExpansionDevice for M4Board {
             self.close(fd);
         }
         self.listing = None;
-        #[cfg(all(feature = "m4-wifi", not(target_arch = "wasm32")))]
+        #[cfg(all(feature = "wifi", not(target_arch = "wasm32")))]
         {
             self.net.reset();
             self.poll_network();
@@ -1552,7 +1552,7 @@ fn now(time_zone: i64) -> String {
         .map_or(0, |d| d.as_secs() as i64)
         + time_zone * 3600;
     let (days, time) = (seconds.div_euclid(86_400), seconds.rem_euclid(86_400));
-    let (year, month, day) = crate::calendar::civil_from_days(days);
+    let (year, month, day) = bemu_base::calendar::civil_from_days(days);
     format!(
         "{:02}:{:02}:{:02} {year}-{month:02}-{day:02}",
         time / 3600,
