@@ -49,7 +49,7 @@ impl Cartridge {
     pub fn from_bytes(bytes: &[u8], name: &str, entry: Option<&str>) -> Result<Self, String> {
         if bytes.starts_with(b"PK\x03\x04") {
             let (entry_name, data) =
-                crate::disc_image::zip_entry_with(bytes, entry, &["cpr"], "cartridge (.cpr)")
+                bemu_media::disc_image::zip_entry_with(bytes, entry, &["cpr"], "cartridge (.cpr)")
                     .map_err(|e| format!("{name}: {e}"))?;
             return Self::from_cpr(&data).map_err(|e| format!("{name}#{entry_name}: {e}"));
         }
@@ -59,7 +59,7 @@ impl Cartridge {
     /// A cartridge file: `game.cpr`, `games.zip` (its first cartridge) or `games.zip#game.cpr`.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn load_file(spec: &str) -> Result<Self, String> {
-        let (path, entry) = crate::disc_image::split_disc_spec(spec);
+        let (path, entry) = bemu_media::disc_image::split_disc_spec(spec);
         let bytes = std::fs::read(path).map_err(|e| format!("{path}: {e}"))?;
         Self::from_bytes(&bytes, path, entry)
     }
@@ -68,9 +68,9 @@ impl Cartridge {
     /// French (AZERTY firmware) or English.
     pub fn system(french: bool) -> Self {
         let image: &[u8] = if french {
-            crate::roms::PLUS_SYSTEM_FR
+            bemu_base::roms::PLUS_SYSTEM_FR
         } else {
-            crate::roms::PLUS_SYSTEM_UK
+            bemu_base::roms::PLUS_SYSTEM_UK
         };
         Self::from_cpr(image).expect("the embedded system cartridge")
     }
@@ -587,7 +587,7 @@ impl Asic {
         psg: &mut crate::psg::Psg,
         read_ram: impl Fn(u16) -> u8,
     ) {
-        use crate::chip::Chip;
+        use bemu_base::chip::Chip;
         use crate::crtc::CrtcPin;
 
         let counters = crtc.counters();
@@ -775,22 +775,22 @@ fn palette_entry((red, green, blue): (u8, u8, u8)) -> u16 {
 #[derive(Debug, Clone)]
 pub struct AsicVideo {
     /// RMR2 can be written (the lock is open).
-    pub(crate) unlocked: bool,
+    pub unlocked: bool,
     /// RMR2: bits 4-3 where the lower ROM is (and the register page), bits 2-0 its page.
-    pub(crate) rmr2: u8,
-    pub(crate) palette: [u16; 32],
+    pub rmr2: u8,
+    pub palette: [u16; 32],
     sprite_data: [[u8; 256]; 16],
     /// The position registers as written (X, Y: low then high byte).
     sprite_position: [[u8; 4]; 16],
     sprite_magnification: [u8; 16],
     /// SSCR (its vertical scroll goes to the CRTC).
-    pub(crate) sscr: u8,
+    pub sscr: u8,
     /// PRI is not 0: the R52 interrupts are off.
-    pub(crate) pri_active: bool,
+    pub pri_active: bool,
     /// What an `IN` from the Gate Array's or the CRTC's ports reads, and writes to them as an
     /// `OUT` would: &79 on a 6128+, &78 on a 464+ ("Extra CPC Plus Hardware Information": Into
     /// the Eagle's Nest's border).
-    pub(crate) bus_value: u8,
+    pub bus_value: u8,
     /// The sprite pens of the line being drawn (0: none), by X (10 bits), and that line.
     line_pens: Box<[u8; 1024]>,
     line: Option<u16>,
@@ -1322,7 +1322,7 @@ mod test {
     /// Where the raster interrupt is asked for PRI 1 (C4, C9, C0), with HSYNC at `r2` for 14
     /// characters on a 64 character line.
     fn raster_interrupt_position(r2: u8) -> (u8, u8, u8) {
-        use crate::chip::Chip;
+        use bemu_base::chip::Chip;
         use crate::crtc::{Crtc, CrtcType};
         use crate::ga::{GateArray, GateArrayPin};
         let mut crtc = Crtc::from(CrtcType::Crtc3);

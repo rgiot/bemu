@@ -335,6 +335,98 @@ impl KeyboardMatrix {
     }
 }
 
+/// The keys to hold down together to produce a character on a UK keyboard.
+///
+/// Public so `main.rs`'s window mode can reuse it for
+/// typed-character input, not just CSL scripts - see `update_keyboard`'s
+/// doc comment there for why that's needed (host keyboard layouts other
+/// than US/UK QWERTY can't be represented as a fixed physical-key table).
+pub fn keys_of_char(c: char) -> Option<Vec<CpcKey>> {
+    use CpcKey::*;
+    let letter = |c: char| -> Option<CpcKey> {
+        Some(match c.to_ascii_lowercase() {
+            'a' => A,
+            'b' => B,
+            'c' => C,
+            'd' => D,
+            'e' => E,
+            'f' => F,
+            'g' => G,
+            'h' => H,
+            'i' => I,
+            'j' => J,
+            'k' => K,
+            'l' => L,
+            'm' => M,
+            'n' => N,
+            'o' => O,
+            'p' => P,
+            'q' => Q,
+            'r' => R,
+            's' => S,
+            't' => T,
+            'u' => U,
+            'v' => V,
+            'w' => W,
+            'x' => X,
+            'y' => Y,
+            'z' => Z,
+            _ => return None,
+        })
+    };
+    let digit = |d: u32| -> CpcKey {
+        [
+            Digit0, Digit1, Digit2, Digit3, Digit4, Digit5, Digit6, Digit7, Digit8, Digit9,
+        ][d as usize]
+    };
+
+    if c.is_ascii_lowercase() {
+        return letter(c).map(|k| vec![k]);
+    }
+    if c.is_ascii_uppercase() {
+        return letter(c).map(|k| vec![Shift, k]);
+    }
+    if let Some(d) = c.to_digit(10) {
+        return Some(vec![digit(d)]);
+    }
+    Some(match c {
+        ' ' => vec![Space],
+        '!' => vec![Shift, Digit1],
+        '"' => vec![Shift, Digit2],
+        '#' => vec![Shift, Digit3],
+        '$' => vec![Shift, Digit4],
+        '%' => vec![Shift, Digit5],
+        '&' => vec![Shift, Digit6],
+        '\'' => vec![Shift, Digit7],
+        '(' => vec![Shift, Digit8],
+        ')' => vec![Shift, Digit9],
+        '_' => vec![Shift, Digit0],
+        '-' => vec![Minus],
+        '=' => vec![Shift, Minus],
+        '^' => vec![Caret],
+        '@' => vec![At],
+        '|' => vec![Shift, At],
+        '[' => vec![OpenBracket],
+        '{' => vec![Shift, OpenBracket],
+        ']' => vec![CloseBracket],
+        '}' => vec![Shift, CloseBracket],
+        ';' => vec![Semicolon],
+        '+' => vec![Shift, Semicolon],
+        ':' => vec![Colon],
+        '*' => vec![Shift, Colon],
+        '/' => vec![Slash],
+        '?' => vec![Shift, Slash],
+        '.' => vec![Dot],
+        '>' => vec![Shift, Dot],
+        ',' => vec![Comma],
+        '<' => vec![Shift, Comma],
+        '\\' => vec![Backslash],
+        '`' => vec![Shift, Backslash],
+        '\n' => vec![Return],
+        _ => return None,
+    })
+}
+
 #[cfg(test)]
 mod test {
     use super::*;
@@ -575,8 +667,8 @@ impl KeyboardLayout {
     /// The firmware's tables: normal, then Shift.
     fn tables(self) -> &'static [u8] {
         let rom: &'static [u8] = match self {
-            Self::Uk => crate::roms::OS6128,
-            Self::French => crate::roms::OS6128_AZERTY,
+            Self::Uk => bemu_base::roms::OS6128,
+            Self::French => bemu_base::roms::OS6128_AZERTY,
         };
         &rom[KEY_TABLES..KEY_TABLES + 160]
     }
@@ -601,7 +693,7 @@ impl KeyboardLayout {
     /// The keys to hold down together to type `c` (Shift and a key, or a key alone).
     pub fn keys_of_char(self, c: char) -> Option<Vec<CpcKey>> {
         if self == Self::Uk {
-            return crate::csl_runner::keys_of_char(c);
+            return keys_of_char(c);
         }
         let code = self.code_of(c)?;
         let (normal, shifted) = self.tables().split_at(80);
@@ -715,24 +807,6 @@ mod layout_test {
         assert_eq!(fr.key_labelled(M), Colon);
         assert_eq!(fr.key_labelled(Digit1), Digit1);
         assert_eq!(KeyboardLayout::Uk.keys_of_char('a'), Some(vec![A]));
-    }
-
-    /// The French ROMs come with the layout, on a 6128 only.
-    #[test]
-    fn the_french_roms_are_fitted_on_a_6128() {
-        use crate::motherboard::{CpcModel, MotherboardBuilder};
-        let mut builder = MotherboardBuilder::default();
-        builder.set_keyboard_layout(KeyboardLayout::French);
-        let mut machine = builder.build();
-        assert_eq!(machine.keyboard_layout(), KeyboardLayout::French);
-        // the ROMs' own key table, as the machine reads it
-        let rom = |machine: &crate::motherboard::Motherboard| machine.read_byte(0x1eef + 67);
-        assert_eq!(rom(&machine), b'a', "the French OS: the UK Q key types a");
-        assert!(machine.set_keyboard_layout(KeyboardLayout::Uk).is_ok());
-        assert_eq!(rom(&machine), b'q');
-        machine.set_model(CpcModel::Cpc464);
-        assert!(machine.set_keyboard_layout(KeyboardLayout::French).is_err());
-        assert_eq!(machine.keyboard_layout(), KeyboardLayout::Uk);
     }
 
     /// The lines kept up to date are the ones the keyclash rules give, whatever keys were pressed

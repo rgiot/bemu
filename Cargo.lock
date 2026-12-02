@@ -208,6 +208,7 @@ dependencies = [
  "array-init",
  "axum",
  "bemu-base",
+ "bemu-chips",
  "bemu-media",
  "bytemuck",
  "clap",
@@ -726,6 +727,24 @@ name = "bemu-base"
 version = "0.1.0"
 dependencies = [
  "num",
+]
+
+[[package]]
+name = "bemu-chips"
+version = "0.1.0"
+dependencies = [
+ "array-init",
+ "bemu-base",
+ "bemu-media",
+ "cpclib",
+ "cpclib-asm",
+ "cpclib-cpr",
+ "cpclib-disc",
+ "cpclib-tokens",
+ "delegate 0.5.1",
+ "lazy_static",
+ "num",
+ "ym2149",
 ]
 
 [[package]]

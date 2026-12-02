@@ -1,4 +1,4 @@
-use crate::chip::*;
+use bemu_base::chip::*;
 
 /// A Bank contains 16kb
 #[derive(Clone)]
@@ -347,39 +347,39 @@ impl Readable for Rom {
 
 impl Rom {
     fn basic_6128_azerty() -> Self {
-        Self(Bank(*crate::roms::BASIC6128_AZERTY))
+        Self(Bank(*bemu_base::roms::BASIC6128_AZERTY))
     }
 
     fn basic_6128() -> Self {
-        Self(Bank(*crate::roms::BASIC6128))
+        Self(Bank(*bemu_base::roms::BASIC6128))
     }
 
     fn amsdos() -> Self {
-        Self(Bank(*crate::roms::AMSDOS))
+        Self(Bank(*bemu_base::roms::AMSDOS))
     }
 
     fn os6128_azerty() -> Self {
-        Self(Bank(*crate::roms::OS6128_AZERTY))
+        Self(Bank(*bemu_base::roms::OS6128_AZERTY))
     }
 
     fn os6128() -> Self {
-        Self(Bank(*crate::roms::OS6128))
+        Self(Bank(*bemu_base::roms::OS6128))
     }
 
     fn os464() -> Self {
-        Self(Bank(*crate::roms::OS464))
+        Self(Bank(*bemu_base::roms::OS464))
     }
 
     fn basic464() -> Self {
-        Self(Bank(*crate::roms::BASIC464))
+        Self(Bank(*bemu_base::roms::BASIC464))
     }
 
     fn os664() -> Self {
-        Self(Bank(*crate::roms::OS664))
+        Self(Bank(*bemu_base::roms::OS664))
     }
 
     fn basic664() -> Self {
-        Self(Bank(*crate::roms::BASIC664))
+        Self(Bank(*bemu_base::roms::BASIC664))
     }
 }
 
@@ -548,11 +548,11 @@ impl Memory {
     /// ([`Self::set_amsdos`]).
     pub fn set_firmware(
         &mut self,
-        model: crate::motherboard::CpcModel,
+        model: bemu_base::model::CpcModel,
         layout: crate::keyboard::KeyboardLayout,
     ) {
         use crate::keyboard::KeyboardLayout;
-        use crate::motherboard::CpcModel;
+        use bemu_base::model::CpcModel;
         let (os, basic) = match (model, layout) {
             (CpcModel::Cpc464, _) => (Rom::os464(), Rom::basic464()),
             (CpcModel::Cpc664, _) => (Rom::os664(), Rom::basic664()),

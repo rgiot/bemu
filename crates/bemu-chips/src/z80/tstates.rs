@@ -202,7 +202,7 @@ fn cycles(prefix: OpcodePrefix, op: u8, taken: bool, repeat: bool) -> Vec<Cycle>
 /// T-states left idle at the end of the last microsecond of the instruction:
 /// 0 to 3. `taken` is for conditional branches, `repeat` for the block
 /// instructions that go round again.
-pub(crate) fn idle_tail(prefix: OpcodePrefix, op: u8, taken: bool, repeat: bool) -> u8 {
+pub fn idle_tail(prefix: OpcodePrefix, op: u8, taken: bool, repeat: bool) -> u8 {
     // (INI/IND as OUTI/OUTD here, as this was calibrated with)
     let op = if matches!(prefix, OpcodePrefix::Ed) && matches!(op, 0xa2 | 0xaa | 0xb2 | 0xba) {
         op | 1
@@ -221,7 +221,7 @@ pub(crate) fn idle_tail(prefix: OpcodePrefix, op: u8, taken: bool, repeat: bool)
 }
 
 /// Whether the instruction ends with a memory write (a store, a push, a call, a read-modify-write).
-pub(crate) fn ends_with_write(prefix: OpcodePrefix, op: u8, taken: bool) -> bool {
+pub fn ends_with_write(prefix: OpcodePrefix, op: u8, taken: bool) -> bool {
     match prefix {
         OpcodePrefix::None => match op {
             0x02 | 0x12 | 0x22 | 0x32 | 0x34 | 0x35 | 0x36 | 0x70..=0x75 | 0x77 => true,

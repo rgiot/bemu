@@ -4,8 +4,8 @@
 
 use super::model::Registers;
 use super::CrtcPin;
-use crate::bits::*;
-use crate::chip::PinsBuffer;
+use bemu_base::bits::*;
+use bemu_base::chip::PinsBuffer;
 
 /// A register write in the CRTC's log: (C0, C4, C9, register, value).
 pub type RegisterWrite = (u8, u8, u8, u8, u8);

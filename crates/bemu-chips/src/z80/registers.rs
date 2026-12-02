@@ -52,7 +52,7 @@ pub trait HasValue {
 #[derive(Copy, Clone, PartialEq)]
 pub struct Register8 {
     /// The 8 bit value of the register
-    pub(crate) val: u8,
+    pub val: u8,
 }
 
 impl fmt::Debug for Register8 {
@@ -132,8 +132,8 @@ impl Register8 {
 /// Represents a 16 bits register by decomposing it in 2 8 bits registers
 #[derive(Copy, Clone, Default, PartialEq)]
 pub struct Register16 {
-    pub(crate) low: Register8,
-    pub(crate) high: Register8,
+    pub low: Register8,
+    pub high: Register8,
 }
 
 impl fmt::Debug for Register16 {

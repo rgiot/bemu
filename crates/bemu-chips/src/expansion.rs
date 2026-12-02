@@ -33,7 +33,7 @@
 //! [`Pal`]: crate::pal::Pal
 //! [`Memory`]: crate::memory::Memory
 
-use crate::chip::*;
+use bemu_base::chip::*;
 use crate::memory::{Expansion as MemoryExpansion, Page};
 
 /// The decode-side interface a RAM-bank-extending expansion card exposes:

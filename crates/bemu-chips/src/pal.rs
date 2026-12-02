@@ -1,4 +1,4 @@
-use crate::chip::*;
+use bemu_base::chip::*;
 use crate::memory::*;
 use delegate::delegate;
 

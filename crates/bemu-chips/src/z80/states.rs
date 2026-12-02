@@ -414,19 +414,19 @@ impl OpcodeDecoder for Token {
 // Generate the various lookup tables needed to control the opcodes execution
 // rust is currently unable to do that in a static way
 lazy_static! {
-    pub(crate) static ref OPCODE_PREFIX: [OpcodeInformation; 256] =
+    pub static ref OPCODE_PREFIX: [OpcodeInformation; 256] =
         array_init::array_init(|i| OpcodePrefix::None.build_opcode_information(i as u8));
-    pub(crate) static ref OPCODE_PREFIX_CB: [OpcodeInformation; 256] =
+    pub static ref OPCODE_PREFIX_CB: [OpcodeInformation; 256] =
         array_init::array_init(|i| OpcodePrefix::Cb.build_opcode_information(i as u8));
-    pub(crate) static ref OPCODE_PREFIX_DD: [OpcodeInformation; 256] =
+    pub static ref OPCODE_PREFIX_DD: [OpcodeInformation; 256] =
         array_init::array_init(|i| OpcodePrefix::Dd.build_opcode_information(i as u8));
-    pub(crate) static ref OPCODE_PREFIX_ED: [OpcodeInformation; 256] =
+    pub static ref OPCODE_PREFIX_ED: [OpcodeInformation; 256] =
         array_init::array_init(|i| OpcodePrefix::Ed.build_opcode_information(i as u8));
-    pub(crate) static ref OPCODE_PREFIX_FD: [OpcodeInformation; 256] =
+    pub static ref OPCODE_PREFIX_FD: [OpcodeInformation; 256] =
         array_init::array_init(|i| OpcodePrefix::Fd.build_opcode_information(i as u8));
-    pub(crate) static ref OPCODE_PREFIX_DDCB: [OpcodeInformation; 256] =
+    pub static ref OPCODE_PREFIX_DDCB: [OpcodeInformation; 256] =
         array_init::array_init(|i| OpcodePrefix::DdCb.build_opcode_information(i as u8));
-    pub(crate) static ref OPCODE_PREFIX_FDCB: [OpcodeInformation; 256] =
+    pub static ref OPCODE_PREFIX_FDCB: [OpcodeInformation; 256] =
         array_init::array_init(|i| OpcodePrefix::FdCb.build_opcode_information(i as u8));
 }
 
@@ -462,34 +462,34 @@ pub enum OpcodePrefix {
 #[derive(Debug, PartialEq)]
 pub struct OpcodeInformation {
     /// Prefix for the current opcode
-    pub(crate) prefix: OpcodePrefix,
+    pub prefix: OpcodePrefix,
     /// Number of bytes of the opcode that need to be fetched
-    pub(crate) nb_additional_opcode_bytes: u8,
+    pub nb_additional_opcode_bytes: u8,
     /// Location of the reading address
-    pub(crate) read_address: AddressSource,
+    pub read_address: AddressSource,
     /// Location of the write address (memory or output)
-    pub(crate) write_address: AddressSource,
+    pub write_address: AddressSource,
     /// Write data
-    pub(crate) write_data: DataSource,
+    pub write_data: DataSource,
     ///Read data
-    pub(crate) read_data: DataDestination,
+    pub read_data: DataDestination,
     /// Number of bytes to read from the address
-    pub(crate) nb_bytes_to_read: u8,
+    pub nb_bytes_to_read: u8,
     /// Number of bytes the instruction request to write (in memory or chip)
-    pub(crate) nb_bytes_to_write: u8,
+    pub nb_bytes_to_write: u8,
     /// Read in memory ? (otherwise chips) / No meaning when no read
-    pub(crate) read_from_pins: bool,
+    pub read_from_pins: bool,
     /// Write in memory ? (otherwise chip) / No meaning when no write
-    pub(crate) write_to_pins: bool,
+    pub write_to_pins: bool,
     /// Flag test for conditional execution of instruction
-    pub(crate) flag_test: Option<cpclib_asm::preamble::FlagTest>,
+    pub flag_test: Option<cpclib_asm::preamble::FlagTest>,
     //   /// Token just in case it is usefull (to be removed if not)
-    pub(crate) token: Token,
+    pub token: Token,
 }
 
 /// Where the CPU searches the address information to be put on the address line
 #[derive(Debug, PartialEq, Copy, Clone)]
-pub(crate) enum AddressSource {
+pub enum AddressSource {
     /// No address handled by the opcode
     None,
     /// The address has been read by the CPU and is stored in extra bytes
@@ -672,7 +672,7 @@ impl OpcodePrefix {
 
 /// Where the CPU searches the information to link with the data bus
 #[derive(Debug, PartialEq, Copy, Clone)]
-pub(crate) enum DataSource {
+pub enum DataSource {
     /// No data handled by the opcode
     None,
     /// The data value has been read by the CPU and is stored in extra bytes
@@ -691,7 +691,7 @@ pub(crate) enum DataSource {
     IndexRegister8(Reg8),
 }
 
-pub(crate) type DataDestination = DataSource;
+pub type DataDestination = DataSource;
 
 impl From<&DataAccess> for DataSource {
     fn from(d: &DataAccess) -> DataSource {
@@ -815,7 +815,7 @@ impl MCycle {
         matches!(self, Self::InterruptM1(_))
     }
 
-    pub(crate) fn inc_state(&mut self) {
+    pub fn inc_state(&mut self) {
         *self = match self {
             MCycle::FetchOpcode(TState::T4, _nb, _prefix) => panic!("Ambigous"),
             MCycle::FetchOpcode(t, nb, prefix) => MCycle::FetchOpcode(t.inc_state(), *nb, *prefix),

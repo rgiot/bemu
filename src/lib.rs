@@ -1,7 +1,7 @@
 // wgpu's `Send` chain, checked by cubecl's `get_resource` (src/display/gpu.rs), is deeper than 128
 #![recursion_limit = "256"]
 
-pub mod asic;
+pub use bemu_chips::asic;
 pub mod amsdos_file;
 pub mod open_media;
 pub mod autorun;
@@ -12,19 +12,19 @@ pub mod booster;
 pub(crate) use bemu_base::calendar;
 #[cfg(feature = "albireo")]
 pub mod ch376;
-pub mod crtc;
+pub use bemu_chips::crtc;
 pub mod csl_runner;
 #[cfg(feature = "dandanator")]
 pub mod dandanator;
 pub use bemu_media::disc_image;
 pub mod dmp2000;
 mod dmp2000_charsets;
-pub mod expansion;
-pub mod expansion_port;
-pub mod fdc;
-pub mod ga;
+pub use bemu_chips::expansion;
+pub use bemu_chips::expansion_port;
+pub use bemu_chips::fdc;
+pub use bemu_chips::ga;
 pub use bemu_media::hfe;
-pub mod keyboard;
+pub use bemu_chips::keyboard;
 #[cfg(feature = "m4")]
 pub mod m4;
 #[cfg(all(feature = "m4-wifi", not(target_arch = "wasm32")))]
@@ -32,11 +32,11 @@ pub mod m4_net;
 #[cfg(feature = "nova")]
 pub mod nova;
 pub mod overlay;
-pub mod pal;
-pub mod ppi;
+pub use bemu_chips::pal;
+pub use bemu_chips::ppi;
 pub use bemu_base::audio_mix;
 pub mod pacer;
-pub mod psg;
+pub use bemu_chips::psg;
 pub use bemu_base::roms;
 pub mod shakerland;
 pub mod snapshot;
@@ -51,9 +51,9 @@ pub mod typist;
 pub mod webp;
 #[cfg(feature = "willy")]
 pub mod willy;
-pub mod z80;
+pub use bemu_chips::z80;
 
-pub mod memory;
+pub use bemu_chips::memory;
 pub mod paging;
 
 pub mod monitor;
@@ -82,8 +82,6 @@ pub mod joystick;
 #[cfg(feature = "gui")]
 pub mod ui;
 
-pub(crate) use bemu_base::bits;
-pub(crate) use bemu_base::history;
 
 #[cfg(test)]
 mod integration_tests;

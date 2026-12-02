@@ -1,8 +1,8 @@
 use std::ops::BitAndAssign;
 
-use crate::bits::*;
-use crate::chip::*;
-use crate::history::History;
+use bemu_base::bits::*;
+use bemu_base::chip::*;
+use bemu_base::history::History;
 use crate::memory::Flag;
 use array_init::*;
 use delegate::delegate;
@@ -1010,7 +1010,7 @@ impl GateArrayType {
 /// The effect of an INKR command appears almost immediatly always with the same timings, but the change is not in sync with the character display of the CRTC so the new color appears somehow in the middle of a character (the CRTC display unit).
 #[derive(Debug)]
 pub struct GateArray {
-    pub(crate) clock: u8,
+    pub clock: u8,
     pins: PinsBuffer,
     /// Which of the two classic Gate Array chip families is fitted - see
     /// [`GateArrayType`]'s own doc comment for what this does (and

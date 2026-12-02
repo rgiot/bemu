@@ -49,6 +49,7 @@ bytemuck = { version = "1", optional = true, features = ["derive"] }
 cubecl-crt = { path = "crates/cubecl-crt" }
 bemu-base = { path = "crates/bemu-base" }
 bemu-media = { path = "crates/bemu-media" }
+bemu-chips = { path = "crates/bemu-chips" }
 
 # disc images inside zip, 7z and tar.gz archives (--dsk file.zip, file.zip#name.dsk)
 zip = { version = "2", default-features = false, features = ["deflate"] }

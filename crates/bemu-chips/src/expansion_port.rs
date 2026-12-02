@@ -31,7 +31,7 @@
 
 use std::any::Any;
 
-use crate::chip::{Chip, PinsBuffer};
+use bemu_base::chip::{Chip, PinsBuffer};
 use crate::psg::Psg;
 
 #[allow(non_camel_case_types)]

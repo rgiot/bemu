@@ -1,4 +1,4 @@
-use crate::chip::*;
+use bemu_base::chip::*;
 
 #[allow(non_camel_case_types)]
 #[derive(Copy, Clone, Debug, PartialEq)]

@@ -1,4 +1,4 @@
-use crate::chip::*;
+use bemu_base::chip::*;
 
 use crate::z80::arithmetic::rla;
 use crate::z80::arithmetic::rlc;
@@ -262,42 +262,42 @@ pub struct Z80 {
     /// Encoding of the 40 Z80Pin
     pins: PinsBuffer,
     /// State of the Z80 state-machine
-    pub(crate) next_state: MCycle,
+    pub next_state: MCycle,
 
-    pub(crate) pc: Register16,
-    pub(crate) sp: Register16,
+    pub pc: Register16,
+    pub sp: Register16,
 
-    pub(crate) af: Register16,
-    pub(crate) af2: Register16,
+    pub af: Register16,
+    pub af2: Register16,
 
-    pub(crate) hl: Register16,
-    pub(crate) bc: Register16,
-    pub(crate) de: Register16,
+    pub hl: Register16,
+    pub bc: Register16,
+    pub de: Register16,
 
-    pub(crate) hl2: Register16,
-    pub(crate) bc2: Register16,
-    pub(crate) de2: Register16,
+    pub hl2: Register16,
+    pub bc2: Register16,
+    pub de2: Register16,
 
-    pub(crate) ix: Register16,
-    pub(crate) iy: Register16,
-    pub(crate) wz: Register16,
+    pub ix: Register16,
+    pub iy: Register16,
+    pub wz: Register16,
 
-    pub(crate) i: Register8,
-    pub(crate) r: Register8,
+    pub i: Register8,
+    pub r: Register8,
 
     /// Instruction Register / contains the opcode of interest
-    pub(crate) ir: Register8,
+    pub ir: Register8,
 
-    pub(crate) iff1: bool,
-    pub(crate) iff2: bool,
-    pub(crate) im: InterruptMode,
+    pub iff1: bool,
+    pub iff2: bool,
+    pub im: InterruptMode,
 
     /// Refresh adr
     /// XXX Not handled at all by the emulator
-    pub(crate) refresh_addr: u16,
+    pub refresh_addr: u16,
 
     /// Information for the current opcode - Setup after fetching the very first byte
-    pub(crate) opcode_information: Option<&'static OpcodeInformation>,
+    pub opcode_information: Option<&'static OpcodeInformation>,
 
     /// Some instruction using ix and read & write need to have a correction of timing
     /// Note that it is un unrealistic workaround as the lost timing appears BEFORE the read
@@ -2151,8 +2151,8 @@ impl Z80 {
 
 /// Everything that is related to interruptions
 impl Z80 {
-    #[cfg(test)]
-    pub(crate) fn force_interruption_received(&mut self, val: bool) {
+    #[doc(hidden)]
+    pub fn force_interruption_received(&mut self, val: bool) {
         self.interruption_received = val;
     }
 

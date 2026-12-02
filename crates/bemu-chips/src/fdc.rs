@@ -25,7 +25,7 @@
 
 use std::collections::HashMap;
 
-use crate::disc_image::{flag, size_from_code, DiscImage, Sector, Track};
+use bemu_media::disc_image::{flag, size_from_code, DiscImage, Sector, Track};
 use cpclib_disc::AnyDisc;
 
 /// Main status register bits (datasheet Table 2).
