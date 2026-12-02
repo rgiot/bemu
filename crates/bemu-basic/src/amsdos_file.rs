@@ -5,7 +5,7 @@
 //! data, its length and where a binary starts. A file without a valid header is not an AMSDOS
 //! file (a text listing is for `basic-load`).
 
-use crate::motherboard::Motherboard;
+use bemu_core::motherboard::Motherboard;
 
 /// The header's size: the data starts after it.
 pub const HEADER_SIZE: usize = 128;

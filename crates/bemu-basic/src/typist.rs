@@ -4,9 +4,9 @@
 
 use std::collections::VecDeque;
 
-use crate::keyboard::{CpcKey, KeyboardLayout};
+use bemu_chips::keyboard::{CpcKey, KeyboardLayout};
 use cpclib_csl::{KeyElement, SpecialKey};
-use crate::motherboard::Motherboard;
+use bemu_core::motherboard::Motherboard;
 
 /// The CPC's clock: T-states (µs) per second.
 pub const T_STATES_PER_SECOND: usize = 4_000_000;
@@ -27,7 +27,7 @@ pub struct Typist {
     watched: Option<u16>,
     /// What to do when the firmware first waits for a key (see [`Self::with_inject`]), until the
     /// machine has it.
-    inject: Option<crate::motherboard::PcTrigger>,
+    inject: Option<bemu_core::motherboard::PcTrigger>,
     /// The T-state the waiting starts at (a machine already running): its delays count from it.
     base: usize,
 }
@@ -66,7 +66,7 @@ pub enum Step {
 /// `text`'s keys, with its `\(WAIT n)` pauses (n seconds: a program's prompt to wait for).
 pub fn steps_of_text(
     text: &str,
-    layout: crate::keyboard::KeyboardLayout,
+    layout: bemu_chips::keyboard::KeyboardLayout,
 ) -> Result<Vec<Step>, String> {
     const WAIT: &str = "\\(WAIT ";
     let mut steps = Vec::new();
@@ -97,7 +97,7 @@ pub fn steps_of_text(
 }
 
 impl Typist {
-    pub fn new(text: &str, at_seconds: f64, layout: crate::keyboard::KeyboardLayout) -> Self {
+    pub fn new(text: &str, at_seconds: f64, layout: bemu_chips::keyboard::KeyboardLayout) -> Self {
         let keys = steps_of_text(text, layout)
             .unwrap_or_else(|e| {
                 eprintln!("--type: {e}");
@@ -121,7 +121,7 @@ impl Typist {
         text: &str,
         basic: String,
         at_seconds: f64,
-        layout: crate::keyboard::KeyboardLayout,
+        layout: bemu_chips::keyboard::KeyboardLayout,
     ) -> Self {
         let mut typist = Self::new(&format!("RUN\n{text}"), at_seconds, layout);
         typist.basic = Some(basic);
@@ -136,7 +136,7 @@ impl Typist {
     pub fn when_waiting_for_a_key(
         text: &str,
         max_seconds: f64,
-        layout: crate::keyboard::KeyboardLayout,
+        layout: bemu_chips::keyboard::KeyboardLayout,
     ) -> Self {
         let mut typist = Self::new(text, 0.0, layout);
         typist.waiting_for_a_key = Some((max_seconds * T_STATES_PER_SECOND as f64) as usize);
@@ -147,7 +147,7 @@ impl Typist {
     /// prompt, booted), as the typing starts: a program put in memory, started... From the
     /// mainline of the firmware, not an interrupt. Without that moment (`max_seconds`
     /// reached) it runs when the typing starts anyway.
-    pub fn with_inject(mut self, inject: crate::motherboard::PcTrigger) -> Self {
+    pub fn with_inject(mut self, inject: bemu_core::motherboard::PcTrigger) -> Self {
         self.inject = Some(inject);
         self
     }
@@ -394,7 +394,7 @@ pub fn keys_of(element: &KeyElement, layout: KeyboardLayout) -> Option<Vec<CpcKe
 
 #[cfg(test)]
 mod tests {
-    use crate::keyboard::KeyboardLayout;
+    use bemu_chips::keyboard::KeyboardLayout;
 
     use super::{steps_of_text, Step, T_STATES_PER_SECOND};
 

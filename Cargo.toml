@@ -47,6 +47,7 @@ bemu-base = { path = "crates/bemu-base" }
 bemu-media = { path = "crates/bemu-media" }
 bemu-chips = { path = "crates/bemu-chips" }
 bemu-core = { path = "crates/bemu-core" }
+bemu-basic = { path = "crates/bemu-basic" }
 # the extensions, each a crate (and a feature) of its own
 bemu-ext-dmp2000 = { path = "crates/bemu-ext-dmp2000" }
 bemu-ext-playcity = { path = "crates/bemu-ext-playcity", optional = true }
@@ -168,7 +169,7 @@ playcity = ["dep:bemu-ext-playcity", "bemu-core/playcity"]
 # the Digiblaster (a DAC on the printer port)
 digiblaster = ["dep:bemu-ext-digiblaster", "bemu-core/digiblaster"]
 # the M4 board (its SD card a host folder; its ROM embedded)
-m4 = ["dep:bemu-ext-m4"]
+m4 = ["dep:bemu-ext-m4", "bemu-basic/m4"]
 # the M4's WiFi: sockets, DNS, HTTP on the host's network (not in a web page)
 m4-wifi = ["m4", "bemu-ext-m4/wifi"]
 # the CPC Dandanator Mini (a 512K flash cartridge, commanded through trapped opcodes)

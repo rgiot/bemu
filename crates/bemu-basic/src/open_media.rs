@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use crate::disc_image::{archive_files, is_archive};
+use bemu_media::disc_image::{archive_files, is_archive};
 
 /// What a file is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -177,7 +177,7 @@ pub fn archive_entries(bytes: &[u8]) -> Vec<ArchiveEntry> {
 
 /// The content of the file `path` of the archive `bytes`.
 pub fn archive_file(bytes: &[u8], path: &str) -> Result<Vec<u8>, String> {
-    crate::disc_image::zip_entry_with(bytes, Some(path), &[], "file").map(|(_, data)| data)
+    bemu_media::disc_image::zip_entry_with(bytes, Some(path), &[], "file").map(|(_, data)| data)
 }
 
 #[cfg(test)]

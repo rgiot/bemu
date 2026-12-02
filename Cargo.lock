@@ -208,6 +208,7 @@ dependencies = [
  "array-init",
  "axum",
  "bemu-base",
+ "bemu-basic",
  "bemu-chips",
  "bemu-core",
  "bemu-ext-albireo",
@@ -734,6 +735,20 @@ name = "bemu-base"
 version = "0.1.0"
 dependencies = [
  "num",
+]
+
+[[package]]
+name = "bemu-basic"
+version = "0.1.0"
+dependencies = [
+ "bemu-base",
+ "bemu-chips",
+ "bemu-core",
+ "bemu-ext-m4",
+ "bemu-media",
+ "cpclib",
+ "cpclib-csl",
+ "zip",
 ]
 
 [[package]]

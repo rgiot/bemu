@@ -12,7 +12,7 @@
 use cpclib::basic::tokens::{BasicToken, BasicTokenNoPrefix};
 use cpclib::basic::BasicProgram;
 
-use crate::motherboard::{CpcModel, Motherboard};
+use bemu_core::motherboard::{CpcModel, Motherboard};
 
 /// Where a BASIC ROM keeps what a debugger needs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

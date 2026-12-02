@@ -2,9 +2,9 @@
 #![recursion_limit = "256"]
 
 pub use bemu_chips::asic;
-pub mod amsdos_file;
-pub mod open_media;
-pub mod autorun;
+pub use bemu_basic::amsdos_file;
+pub use bemu_basic::open_media;
+pub use bemu_basic::autorun;
 pub use bemu_base::chip;
 
 #[cfg(feature = "booster")]
@@ -44,7 +44,7 @@ pub mod sound_export;
 pub use bemu_core::state;
 pub use bemu_base::symbols;
 pub use bemu_media::tape;
-pub mod typist;
+pub use bemu_basic::typist;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod webp;
 #[cfg(feature = "willy")]
@@ -69,7 +69,7 @@ pub use bemu_core::motherboard;
 pub use bemu_base::counter;
 pub mod debug;
 // an HTTP server on a socket, with threads: not in a web page
-pub mod basic_program;
+pub use bemu_basic::basic_program;
 pub mod breakpoints;
 pub mod commands;
 pub mod debug_server;

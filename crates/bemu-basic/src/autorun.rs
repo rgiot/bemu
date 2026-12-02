@@ -4,7 +4,7 @@
 //! The text is meant for a [`crate::typist::Typist`] (CSL `key_output` escapes: `\(RET)`,
 //! `\(WAIT n)`). The desktop's `--autorun` and the Android frontend use it.
 
-use crate::disc_image::{AmsdosEntry, DiscImage};
+use bemu_media::disc_image::{AmsdosEntry, DiscImage};
 
 /// When the typing starts, in seconds after a reset, on a stock machine: BASIC is ready.
 pub const AUTORUN_AT_SECONDS: f64 = 3.0;
@@ -19,7 +19,7 @@ pub const AUTORUN_MARGIN_SECONDS: f64 = 2.0;
 
 /// The typist of an autorun's `text` on `motherboard`, just reset: it types as soon as the firmware
 /// waits for a key (BASIC's prompt), [`boot_seconds`] + [`AUTORUN_MARGIN_SECONDS`] at the latest.
-pub fn typist(text: &str, motherboard: &crate::motherboard::Motherboard) -> crate::typist::Typist {
+pub fn typist(text: &str, motherboard: &bemu_core::motherboard::Motherboard) -> crate::typist::Typist {
     crate::typist::Typist::when_waiting_for_a_key(
         text,
         boot_seconds(motherboard) + AUTORUN_MARGIN_SECONDS,
@@ -32,14 +32,14 @@ pub fn typist(text: &str, motherboard: &crate::motherboard::Motherboard) -> crat
 /// time: see [`typist`], which waits for the firmware instead): [`AUTORUN_EXPANDED_AT_SECONDS`] when it
 /// has UniDOS (an upper ROM other than AMSDOS in slot 7) or the M4, else
 /// [`AUTORUN_AT_SECONDS`].
-pub fn boot_seconds(motherboard: &crate::motherboard::Motherboard) -> f64 {
+pub fn boot_seconds(motherboard: &bemu_core::motherboard::Motherboard) -> f64 {
     #[allow(unused_mut)]
     let mut expanded = motherboard
         .upper_rom(7)
-        .is_some_and(|rom| !crate::roms::AMSDOS.starts_with(&rom[..rom.len().min(0x4000)]));
+        .is_some_and(|rom| !bemu_base::roms::AMSDOS.starts_with(&rom[..rom.len().min(0x4000)]));
     #[cfg(feature = "m4")]
     {
-        expanded |= motherboard.has_expansion::<crate::m4::M4Board>();
+        expanded |= motherboard.has_expansion::<bemu_ext_m4::m4::M4Board>();
     }
     if expanded {
         AUTORUN_EXPANDED_AT_SECONDS
@@ -85,8 +85,8 @@ pub fn media_kind(name: &str, bytes: &[u8]) -> Option<MediaKind> {
         "sna" => Some(MediaKind::Snapshot),
         // an archive: its disc, else its cartridge
         "zip" | "7z" | "rar" | "gz" | "tgz" => {
-            let discs = crate::disc_image::archive_disc_entries(bytes);
-            if discs.is_empty() && crate::asic::Cartridge::from_bytes(bytes, name, None).is_ok() {
+            let discs = bemu_media::disc_image::archive_disc_entries(bytes);
+            if discs.is_empty() && bemu_chips::asic::Cartridge::from_bytes(bytes, name, None).is_ok() {
                 Some(MediaKind::Cartridge)
             } else {
                 Some(MediaKind::Disc)
