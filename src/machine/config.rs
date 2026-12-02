@@ -112,6 +112,7 @@ impl Config {
             "fr" => {}
             other => return Err(format!("language must be en or fr, not {other:?}")),
         }
+        #[cfg(feature = "playcity")]
         if self.playcity {
             builder.plug_playcity();
         }

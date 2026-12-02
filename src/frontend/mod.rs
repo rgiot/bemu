@@ -28,6 +28,11 @@ pub trait Frontend {
     /// The host keyboard state since the previous poll.
     fn poll_input(&mut self) -> HostInput;
 
+    /// The files dropped on the window since the last call (opened as File > Open file does).
+    fn take_dropped(&mut self) -> Vec<std::path::PathBuf> {
+        Vec::new()
+    }
+
     /// Whether [`HostInput::placed`] gives the physical keys (else the positional mapping
     /// takes the keys the host's layout names: positions only on a QWERTY host).
     fn knows_key_places(&self) -> bool {

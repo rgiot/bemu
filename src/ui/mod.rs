@@ -17,6 +17,8 @@ mod csl_log;
 mod files;
 mod heat;
 mod licences;
+#[cfg(feature = "native-dialogs")]
+mod native_dialog;
 pub mod marquee;
 mod menu;
 mod paging;
@@ -594,6 +596,17 @@ impl Gui {
                     }
                     (ArgKind::Folder, false) => {
                         self.notify(format!("{}: no folders here", question.title), true)
+                    }
+                    // the system's own dialog, where the host has files
+                    #[cfg(feature = "native-dialogs")]
+                    (ArgKind::OpenFile(_) | ArgKind::SaveFile(..) | ArgKind::Folder, true) => {
+                        if let Some(path) = native_dialog::ask(&question) {
+                            if let Ok(command) =
+                                commands::Command::with_arg(question.id, Arg::Path(path))
+                            {
+                                bus.push(command);
+                            }
+                        }
                     }
                     _ => self.prompt = Some(prompt::Prompt::new(question)),
                 }
