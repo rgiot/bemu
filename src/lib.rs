@@ -62,7 +62,7 @@ pub use bemu_commands::machine;
 
 /// The windows of the online catalogues (Demozoo, Pouet, CPC Power, CPCRulez).
 #[cfg(all(feature = "databases", feature = "gui", not(target_arch = "wasm32")))]
-pub mod catalogue_view;
+pub use bemu_ui::catalogue_view;
 
 pub use bemu_core::motherboard;
 
@@ -78,7 +78,7 @@ pub use bemu_commands::frame;
 pub use bemu_core::input;
 pub use bemu_core::joystick;
 #[cfg(feature = "gui")]
-pub mod ui;
+pub use bemu_ui::ui;
 
 
 #[cfg(test)]

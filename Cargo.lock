@@ -685,6 +685,7 @@ dependencies = [
  "bemu-ext-willy",
  "bemu-media",
  "bemu-snapshot",
+ "bemu-ui",
  "bytemuck",
  "clap",
  "cpal",
@@ -971,6 +972,36 @@ dependencies = [
  "bemu-core",
  "bemu-debug",
  "cpclib",
+]
+
+[[package]]
+name = "bemu-ui"
+version = "0.1.0"
+dependencies = [
+ "bemu-base",
+ "bemu-chips",
+ "bemu-commands",
+ "bemu-core",
+ "bemu-debug",
+ "bemu-debug-server",
+ "bemu-ext-albireo",
+ "bemu-ext-booster",
+ "bemu-ext-dandanator",
+ "bemu-ext-dmp2000",
+ "bemu-ext-m4",
+ "bemu-ext-nova",
+ "bemu-ext-willy",
+ "bemu-media",
+ "cpclib",
+ "cpclib-dap",
+ "databases",
+ "egui",
+ "egui-wgpu",
+ "flate2",
+ "image 0.23.14",
+ "serde",
+ "serde_json",
+ "wgpu",
 ]
 
 [[package]]
