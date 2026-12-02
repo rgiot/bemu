@@ -599,7 +599,7 @@ fn zip_entry(bytes: &[u8], wanted: Option<&str>) -> Result<(String, Vec<u8>), St
 }
 
 /// Whether `bytes` is a zip, a 7z, a RAR or a gzip (tar.gz) archive.
-pub(crate) fn is_archive(bytes: &[u8]) -> bool {
+pub fn is_archive(bytes: &[u8]) -> bool {
     bytes.starts_with(b"PK\x03\x04")
         || bytes.starts_with(SEVENZ_MAGIC)
         || bytes.starts_with(RAR_MAGIC)
@@ -694,7 +694,7 @@ pub fn archive_files(bytes: &[u8]) -> Result<Vec<(String, Vec<u8>)>, String> {
 
 /// The name and content of the archive entry `wanted`, or of its first file with one of
 /// `extensions` (`what` they are, for the error). The archive is a zip, a 7z or a tar.gz.
-pub(crate) fn zip_entry_with(
+pub fn zip_entry_with(
     bytes: &[u8],
     wanted: Option<&str>,
     extensions: &[&str],
@@ -750,7 +750,7 @@ pub(crate) fn zip_entry_with(
 
 /// The content of the entry of the archive `bytes` (zip, 7z or tar.gz) whose file name is `name`'s
 /// (the directories and the case ignored), if there is one.
-pub(crate) fn zip_entry_by_file_name(bytes: &[u8], name: &str) -> Option<Vec<u8>> {
+pub fn zip_entry_by_file_name(bytes: &[u8], name: &str) -> Option<Vec<u8>> {
     use std::io::Read;
     if !is_archive(bytes) {
         return None;

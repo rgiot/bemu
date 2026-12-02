@@ -1,0 +1,4 @@
+//! The tests of the crates' parts that need the whole machine (the motherboard, the CSL
+//! runner): they live here, above all of them.
+
+mod tape;

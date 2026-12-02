@@ -16,14 +16,14 @@ pub mod crtc;
 pub mod csl_runner;
 #[cfg(feature = "dandanator")]
 pub mod dandanator;
-pub mod disc_image;
+pub use bemu_media::disc_image;
 pub mod dmp2000;
 mod dmp2000_charsets;
 pub mod expansion;
 pub mod expansion_port;
 pub mod fdc;
 pub mod ga;
-pub mod hfe;
+pub use bemu_media::hfe;
 pub mod keyboard;
 #[cfg(feature = "m4")]
 pub mod m4;
@@ -45,7 +45,7 @@ pub mod sound_cards;
 pub mod sound_export;
 pub mod state;
 pub use bemu_base::symbols;
-pub mod tape;
+pub use bemu_media::tape;
 pub mod typist;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod webp;
@@ -84,3 +84,6 @@ pub mod ui;
 
 pub(crate) use bemu_base::bits;
 pub(crate) use bemu_base::history;
+
+#[cfg(test)]
+mod integration_tests;

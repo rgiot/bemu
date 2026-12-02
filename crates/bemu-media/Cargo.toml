@@ -1,0 +1,19 @@
+# The media of a CPC, as files: disc images (DSK, EDSK, HFE, in archives), tapes (CDT, TZX).
+[package]
+name = "bemu-media"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[dependencies]
+cpclib-disc = { path = "../../../rust.cpcdemotools/cpclib-disc", default-features = false }
+zip = { version = "2", default-features = false, features = ["deflate"] }
+sevenz-rust2 = { version = "0.24", default-features = false }
+tar = { version = "0.4", default-features = false }
+flate2 = "1"
+rar-reader = "0.1"
+
+# HFE disc images, read and written by the HxC floppy library (a C library: desktop only)
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+hxcfe = "0.3.5"

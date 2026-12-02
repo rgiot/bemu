@@ -208,6 +208,7 @@ dependencies = [
  "array-init",
  "axum",
  "bemu-base",
+ "bemu-media",
  "bytemuck",
  "clap",
  "cpal",
@@ -725,6 +726,19 @@ name = "bemu-base"
 version = "0.1.0"
 dependencies = [
  "num",
+]
+
+[[package]]
+name = "bemu-media"
+version = "0.1.0"
+dependencies = [
+ "cpclib-disc",
+ "flate2",
+ "hxcfe",
+ "rar-reader",
+ "sevenz-rust2",
+ "tar",
+ "zip",
 ]
 
 [[package]]

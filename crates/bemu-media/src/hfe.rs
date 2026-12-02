@@ -283,7 +283,7 @@ impl Bitstream {
 
 /// The tests that use the library themselves hold this while they do.
 #[cfg(all(test, not(target_arch = "wasm32")))]
-pub(crate) use library::lock as library_lock;
+pub use library::lock as library_lock;
 
 #[cfg(not(target_arch = "wasm32"))]
 mod library {
