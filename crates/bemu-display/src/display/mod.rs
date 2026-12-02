@@ -1,6 +1,6 @@
 //! Post-processing of the monitor's frames for display and recording.
 //!
-//! The [`crate::monitor::Monitor`] produces an "ideal" picture, one pixel per
+//! The [`bemu_core::monitor::Monitor`] produces an "ideal" picture, one pixel per
 //! 16MHz tick; a [`DisplayFilter`] turns it into what is shown (and recorded).
 //! [`RawFilter`] is that ideal picture, with its scanlines doubled; other
 //! filters approximate a real CRT. Filters only ever see completed frames, so

@@ -1,0 +1,29 @@
+# The monitor's frames made into what is shown and recorded: the raw picture or a CRT's (the
+# cubecl-crt model), drawn on the GPU (wgpu) or read back, resized without moiré, and the timing
+# overlay.
+[package]
+name = "bemu-display"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[dependencies]
+bemu-core = { path = "../bemu-core" }
+cubecl-crt = { path = "../cubecl-crt" }
+image = "0.23.14"
+bytemuck = { version = "1", optional = true, features = ["derive"] }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+wgpu = { version = "30", optional = true, default-features = false, features = ["wgsl", "vulkan"] }
+
+# wgpu needs a native backend per OS; "vulkan" alone leaves macOS with none.
+[target.'cfg(target_os = "macos")'.dependencies]
+wgpu = { version = "30", optional = true, default-features = false, features = ["wgsl", "metal"] }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wgpu = { version = "30", optional = true, default-features = false, features = ["wgsl", "webgpu"] }
+
+[features]
+# the CRT's kernels and the passes that show the picture on the GPU
+crt-gpu = ["dep:wgpu", "dep:bytemuck", "cubecl-crt/kernels"]

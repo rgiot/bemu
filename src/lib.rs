@@ -29,7 +29,7 @@ pub use bemu_ext_m4::m4;
 pub use bemu_ext_m4::m4_net;
 #[cfg(feature = "nova")]
 pub use bemu_ext_nova::nova;
-pub mod overlay;
+pub use bemu_display::overlay;
 pub use bemu_chips::pal;
 pub use bemu_chips::ppi;
 pub use bemu_base::audio_mix;
@@ -73,7 +73,7 @@ pub use bemu_basic::basic_program;
 pub use bemu_debug::breakpoints;
 pub mod commands;
 pub mod debug_server;
-pub mod display;
+pub use bemu_display::display;
 pub mod frame;
 pub use bemu_core::input;
 pub use bemu_core::joystick;

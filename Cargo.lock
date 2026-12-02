@@ -212,6 +212,7 @@ dependencies = [
  "bemu-chips",
  "bemu-core",
  "bemu-debug",
+ "bemu-display",
  "bemu-ext-albireo",
  "bemu-ext-booster",
  "bemu-ext-dandanator",
@@ -800,6 +801,17 @@ dependencies = [
  "cpclib-bemu-api",
  "rustyline",
  "serde",
+]
+
+[[package]]
+name = "bemu-display"
+version = "0.1.0"
+dependencies = [
+ "bemu-core",
+ "bytemuck",
+ "cubecl-crt",
+ "image 0.23.14",
+ "wgpu",
 ]
 
 [[package]]
