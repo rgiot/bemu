@@ -1,12 +1,13 @@
-//! Spike and benchmark: the CRT model of bemu as the CubeCL kernels of the application itself
-//! (`src/display/kernel.rs`, included as it is), compared with the CPU renderer.
-mod display;
-use amsrust::display::crt::{SRC_HEIGHT, SRC_WIDTH};
-use amsrust::display::{CrtProfile, Warp};
+//! Checks and benchmark of the kernels: the GPU adapter against CubeCL's CPU backend, launch by
+//! launch timings, and the path of a frame without readback (the application's own wgpu device
+//! shared with CubeCL, the kernels' buffer drawn by a render pass).
+//! `cargo run --release --features kernels --example checks` (needs a Vulkan/Metal/WebGPU adapter;
+//! `mesa-vulkan-drivers` gives the software one, lavapipe).
+use cubecl_crt::{CrtProfile, Warp, SRC_HEIGHT, SRC_WIDTH};
 use cubecl::prelude::*;
 use cubecl::wgpu::wgpu;
 use cubecl_runtime::runtime::Runtime;
-use display::kernel::Pipeline;
+use cubecl_crt::kernel::Pipeline;
 use image::{Rgb, RgbImage};
 
 fn test_picture() -> RgbImage {
@@ -91,7 +92,7 @@ fn quad_pass_check() {
     let src = test_picture();
     let frame = client.create_from_slice(src.as_raw());
     let pipeline = Pipeline::new(&client, &params, warp);
-    pipeline.run(&client, &frame, src.as_raw().len() / 4, src.width(), src.height());
+    pipeline.run(&client, &frame, src.as_raw().len() / 4, src.width(), src.height(), [0.0; 3]);
     let bytes = client.read_one(pipeline.out().clone()).unwrap();
     let px = u32::from_bytes(&bytes);
     let sum = px.iter().fold(0u64, |a, &v| a + v as u64);
@@ -168,7 +169,7 @@ fn quad_pass_check() {
 
 /// The picture of the kernels on CubeCL's CPU backend (LLVM JIT): the reference the GPU's is
 /// compared with, and its timing.
-fn cpu_reference(params: &amsrust::display::CrtParams, warp: Warp, src: &RgbImage) -> (Vec<u32>, f64, f64) {
+fn cpu_reference(params: &cubecl_crt::CrtParams, warp: Warp, src: &RgbImage) -> (Vec<u32>, f64, f64) {
     type C = cubecl::cpu::CpuRuntime;
     let client = <C as Runtime>::client(&Default::default());
     let frame = client.create_from_slice(src.as_raw());
@@ -176,13 +177,13 @@ fn cpu_reference(params: &amsrust::display::CrtParams, warp: Warp, src: &RgbImag
     pipeline.cube_dim = 32;
     let words = src.as_raw().len() / 4;
     let t = std::time::Instant::now();
-    pipeline.run(&client, &frame, words, src.width(), src.height());
+    pipeline.run(&client, &frame, words, src.width(), src.height(), [0.0; 3]);
     let mut bytes = client.read_one(pipeline.out().clone()).unwrap().to_vec();
     let first = t.elapsed().as_secs_f64() * 1e3;
     let mut best = f64::MAX;
     for _ in 0..4 {
         let t = std::time::Instant::now();
-        pipeline.run(&client, &frame, words, src.width(), src.height());
+        pipeline.run(&client, &frame, words, src.width(), src.height(), [0.0; 3]);
         bytes = client.read_one(pipeline.out().clone()).unwrap().to_vec();
         best = best.min(t.elapsed().as_secs_f64() * 1e3);
     }
@@ -190,7 +191,7 @@ fn cpu_reference(params: &amsrust::display::CrtParams, warp: Warp, src: &RgbImag
 }
 
 /// Where the time goes: each launch of a frame waited for, averaged over a few frames.
-fn launch_profile(client: &cubecl::client::Client, params: &amsrust::display::CrtParams, warp: Warp, src: &RgbImage, cube_dim: u32) -> Vec<(&'static str, f64)> {
+fn launch_profile(client: &cubecl::client::Client, params: &cubecl_crt::CrtParams, warp: Warp, src: &RgbImage, cube_dim: u32) -> Vec<(&'static str, f64)> {
     let frame = client.create_from_slice(src.as_raw());
     let mut pipeline = Pipeline::new(client, params, warp);
     pipeline.cube_dim = cube_dim;
@@ -200,7 +201,7 @@ fn launch_profile(client: &cubecl::client::Client, params: &amsrust::display::Cr
     for frame_number in 0..frames + 1 {
         let mut last = std::time::Instant::now();
         let mut step = 0;
-        pipeline.run_with(client, &frame, words, src.width(), src.height(), |name| {
+        pipeline.run_with(client, &frame, words, src.width(), src.height(), [0.0; 3], |name| {
             let _ = pollster::block_on(client.sync());
             let now = std::time::Instant::now();
             let ms = (now - last).as_secs_f64() * 1e3;
@@ -256,7 +257,7 @@ fn main() {
         let mut best = f64::MAX;
         for _ in 0..4 {
             let t = std::time::Instant::now();
-            pipeline.run(&client, &frame, words, src.width(), src.height());
+            pipeline.run(&client, &frame, words, src.width(), src.height(), [0.0; 3]);
             got_bytes = client.read_one(pipeline.out().clone()).unwrap().to_vec();
             best = best.min(t.elapsed().as_secs_f64() * 1e3);
         }

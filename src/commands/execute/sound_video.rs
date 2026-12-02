@@ -111,6 +111,25 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             settings(target)?.curvature = curvature.clamp(0.0, 4.0);
             done()
         }
+        "video-afterglow-set" => {
+            let default = target.settings().map_or(1.0, |s| f64::from(s.afterglow));
+            let arg = arg!(
+                command,
+                "Afterglow (0: none, to 4)",
+                ArgKind::Decimal {
+                    min: 0.0,
+                    max: 4.0,
+                    default
+                }
+            );
+            let afterglow: f32 = arg
+                .text()
+                .trim()
+                .parse()
+                .map_err(|_| CommandError::Invalid("a number from 0 to 4".into()))?;
+            settings(target)?.afterglow = afterglow.clamp(0.0, 4.0);
+            done()
+        }
         "video-brightness-set" => {
             let default = target.settings().map_or(0, |s| s.brightness) as i64;
             let arg = arg!(
@@ -222,7 +241,11 @@ pub(super) fn state(id: &str, cx: &StateCx) -> Option<CommandState> {
         }
         "screenshot-save" => host_can(target, HostRequest::Screenshot(None)),
         "screenshot-copy" => host_can(target, HostRequest::CopyScreenshot),
-        "video-curvature-set" | "video-brightness-set" | "video-hhold-set" | "video-vhold-set" => {
+        "video-curvature-set"
+        | "video-afterglow-set"
+        | "video-brightness-set"
+        | "video-hhold-set"
+        | "video-vhold-set" => {
             needs_settings
         }
         // a page has no CPU renderer (wasm): unchecked, it shows the raw picture

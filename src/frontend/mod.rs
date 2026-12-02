@@ -131,6 +131,11 @@ pub trait Frontend {
         let _ = curvature;
     }
 
+    /// The CRT phosphors' persistence, times the tube's (0: none), for a frontend that draws them.
+    fn set_afterglow(&mut self, afterglow: f32) {
+        let _ = afterglow;
+    }
+
     /// How large the picture is shown in the window (see [`amsrust::display::PictureSize`]).
     fn set_picture_size(&mut self, size: amsrust::display::PictureSize) {
         let _ = size;

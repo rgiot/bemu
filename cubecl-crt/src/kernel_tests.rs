@@ -1,9 +1,8 @@
 //! The behaviour of the CRT model, tested through its kernels run on CubeCL's CPU backend (no GPU
 //! needed): the mask, the beam, the glass, the glow, the veil, the vignette, the mono tubes.
 
-use super::crt::{CrtParams, CrtProfile, Warp, SRC_HEIGHT, SRC_WIDTH};
-use super::kernel_crt::{Backend, KernelCrt};
-use super::DisplayFilter;
+use crate::params::{CrtParams, CrtProfile, Warp, SRC_HEIGHT, SRC_WIDTH};
+use crate::filter::{Backend, KernelCrt};
 use image::{Rgb, RgbImage};
 
 
@@ -482,7 +481,7 @@ fn the_halo_is_adjustable_and_leaves_the_dark_floor_alone() {
 
 // ---- the edges and the guards of the kernels ----
 
-use super::kernel::{cube_count, frame_bytes, luts, M_OFF};
+use crate::kernel::{cube_count, frame_bytes, luts, M_OFF};
 use cubecl::prelude::*;
 
 /// A kernel that writes its own index: the linear `ABSOLUTE_POS` must stay linear when a launch
@@ -579,7 +578,7 @@ fn the_corner_pixel_lights_its_neighbourhood_without_reading_beyond_the_frame() 
 
 #[test]
 fn the_cube_size_does_not_change_the_picture() {
-    use super::kernel::Pipeline;
+    use crate::kernel::Pipeline;
     use cubecl_runtime::runtime::Runtime;
     let client = <cubecl::cpu::CpuRuntime as Runtime>::client(&Default::default());
     let params = CrtProfile::Ctm644.params();
@@ -589,7 +588,7 @@ fn the_cube_size_does_not_change_the_picture() {
         let frame = client.create_from_slice(&bytes);
         let mut pipeline = Pipeline::new(&client, &params, Warp::FLAT);
         pipeline.cube_dim = dim;
-        pipeline.run(&client, &frame, bytes.len() / 4, sw, sh);
+        pipeline.run(&client, &frame, bytes.len() / 4, sw, sh, [0.0; 3]);
         client.read_one(pipeline.out().clone()).unwrap().to_vec()
     };
     assert_eq!(picture(32), picture(256));
@@ -610,4 +609,118 @@ fn a_mono_tube_veils_in_its_phosphors_colour() {
     // the green phosphor [0.12, 1.0, 0.16]: green well above blue above red, the white balance not applied
     assert!(g > b && b > r && r > 0.0, "{r} {g} {b}");
     assert!(dst.iter().all(|&q| q == p), "the veil is the same everywhere");
+}
+
+// ---- the phosphors' persistence ----
+
+/// The light of each channel of a picture (the square of its levels, summed): what the
+/// persistence scales, the picture being `sqrt(light)`.
+fn light(dst: &[u32]) -> [f64; 3] {
+    let mut sum = [0.0f64; 3];
+    for p in dst {
+        for (c, shift) in [16, 8, 0].into_iter().enumerate() {
+            let v = (p >> shift & 255) as f64;
+            sum[c] += v * v;
+        }
+    }
+    sum
+}
+
+/// A tube with nothing but the beam and the mask (a black is 0), nothing clipped (a gain of 1) and
+/// no spill (the slots' size does not depend on the light: the picture's light is linear in the
+/// beam's), with its persistence.
+fn fading(afterglow: f32) -> KernelCrt {
+    let params = CrtParams { gain: 1.0, spill: 0.0, ..bare(CrtProfile::Ctm644) };
+    KernelCrt::new(params, Warp::FLAT, Backend::Cpu).unwrap().with_afterglow(afterglow)
+}
+
+#[test]
+fn a_still_picture_is_not_changed_by_the_persistence() {
+    let grey = field([100, 140, 180]);
+    let mut none = fading(0.0);
+    let mut some = fading(1.0);
+    let (want, ..) = render_with(&mut none, &grey);
+    render_with(&mut some, &grey);
+    let (got, ..) = render_with(&mut some, &grey);
+    assert_eq!(got, want);
+}
+
+#[test]
+fn a_picture_that_goes_dark_fades_out_frame_after_frame() {
+    let grey = field([160, 180, 200]);
+    let black = field([0, 0, 0]);
+    let mut filter = fading(1.0);
+    let (lit, ..) = render_with(&mut filter, &grey);
+    let (once, ..) = render_with(&mut filter, &black);
+    let (twice, ..) = render_with(&mut filter, &black);
+    let k = bare(CrtProfile::Ctm644).decay(1.0, 1);
+    let (lit, once, twice) = (light(&lit), light(&once), light(&twice));
+    for c in 0..3 {
+        let first = once[c] / lit[c];
+        let second = twice[c] / lit[c];
+        let k = f64::from(k[c]);
+        assert!(k > 0.01 && k < 0.5, "a visible but short afterglow: {k}");
+        // the levels are rounded to bytes: a few % of a faint light
+        assert!((first / k - 1.0).abs() < 0.05, "channel {c}: {first} after a frame, {k} expected");
+        assert!((second / (k * k) - 1.0).abs() < 0.15, "channel {c}: {second} after two, {} expected", k * k);
+    }
+    // red lasts longest, blue shortest
+    assert!(once[0] / lit[0] > once[1] / lit[1] && once[1] / lit[1] > once[2] / lit[2]);
+}
+
+#[test]
+fn no_afterglow_no_trail() {
+    let mut filter = fading(0.0);
+    render_with(&mut filter, &field([255, 255, 255]));
+    let (dst, ..) = render_with(&mut filter, &field([0, 0, 0]));
+    assert!(dst.iter().all(|&p| p == 0));
+}
+
+#[test]
+fn the_same_frame_drawn_again_does_not_fade() {
+    use crate::kernel::Pipeline;
+    use cubecl_runtime::runtime::Runtime;
+    let client = <cubecl::cpu::CpuRuntime as Runtime>::client(&Default::default());
+    let params = bare(CrtProfile::Ctm644);
+    let mut pipeline = Pipeline::new(&client, &params, Warp::FLAT);
+    pipeline.cube_dim = 32;
+    let run = |src: &RgbImage, frames: u32| {
+        let (bytes, sw, sh) = frame_bytes(src);
+        let frame = client.create_from_slice(&bytes);
+        pipeline.run(&client, &frame, bytes.len() / 4, sw, sh, params.decay(1.0, frames));
+        client.read_one(pipeline.out().clone()).unwrap().to_vec()
+    };
+    let black = field([0, 0, 0]);
+    run(&field([255, 200, 100]), 1);
+    let faded = run(&black, 1);
+    // drawn again on more refreshes of the host: the same picture
+    assert_eq!(run(&black, 0), faded);
+    assert_eq!(run(&black, 0), faded);
+    // two frames at once fade as much as one after the other
+    let skipped = run(&black, 2);
+    let mut again = Pipeline::new(&client, &params, Warp::FLAT);
+    again.cube_dim = 32;
+    let lit_field = field([255, 200, 100]);
+    let (lit_bytes, sw, sh) = frame_bytes(&lit_field);
+    let lit = client.create_from_slice(&lit_bytes);
+    again.run(&client, &lit, lit_bytes.len() / 4, sw, sh, params.decay(1.0, 1));
+    let (black_bytes, ..) = frame_bytes(&black);
+    let dark = client.create_from_slice(&black_bytes);
+    again.run(&client, &dark, black_bytes.len() / 4, sw, sh, params.decay(1.0, 3));
+    let at_once = client.read_one(again.out().clone()).unwrap().to_vec();
+    assert_eq!(skipped, at_once);
+}
+
+#[test]
+fn the_decay_counts_the_monitors_frames() {
+    let params = CrtProfile::Ctm644.params();
+    assert_eq!(params.decay(1.0, 0), [1.0; 3]);
+    assert_eq!(params.decay(0.0, 1), [0.0; 3]);
+    let one = params.decay(1.0, 1);
+    let two = params.decay(1.0, 2);
+    for c in 0..3 {
+        assert!((two[c] - one[c] * one[c]).abs() < 1e-6);
+    }
+    // a longer afterglow keeps more
+    assert!(params.decay(2.0, 1)[1] > one[1]);
 }

@@ -8,7 +8,7 @@
 //! pixels), the glow cells (four floats a cell; worked out on the GPU too, by [`Pipeline`], as one
 //! pipeline: see [`Pipeline`]), the parameters of [`pack`], and the
 //! picture (`0xRRGGBB` words, row after row).
-use super::crt::{
+use crate::params::{
     gauss_taps, CrtParams, Warp, GLOW_CH, GLOW_CLOSE, GLOW_CW, GLOW_H, GLOW_W, GLOW_WIDE, SRC_HEIGHT,
     SRC_WIDTH,
 };
@@ -312,8 +312,14 @@ pub fn crt(lights: &[f32], glow: &[f32], pr: &[f32], cols: &[f32], rows: &[f32],
 /// The cells of the glow's two grids, in one buffer (`FINE` fine cells, then `COARSE` coarse ones,
 /// four floats each): the mean light of the 4 x 4 source pixels of a fine cell, and of the 16 x 16
 /// of a coarse one (the frame's pixels beyond its size are black).
+///
+/// The same launch makes the padded linear frame `lin`, through the phosphors' persistence: each
+/// channel keeps `max(new light, decay * light it kept)` (`dr`, `dg`, `db`: see
+/// [`CrtParams::decay`]; 0 for none, 1 to keep the light as it is when the same frame is drawn
+/// again). `lin` lives as long as the [`Pipeline`]: it is the phosphors' state. The glow is made of
+/// the frame alone: the glow of a fading trail is too faint to matter.
 #[cube(launch_unchecked)]
-pub fn glow_cells(frame: &[u32], grid: &mut [f32], lin: &mut [f32], sw: u32, sh: u32) {
+pub fn glow_cells(frame: &[u32], grid: &mut [f32], lin: &mut [f32], sw: u32, sh: u32, dr: f32, dg: f32, db: f32) {
     let i = ABSOLUTE_POS;
     if i >= 13920 && i < 231200 {
         // the same launch also makes the padded linear frame (nothing here reads the other half)
@@ -333,6 +339,10 @@ pub fn glow_cells(frame: &[u32], grid: &mut [f32], lin: &mut [f32], sw: u32, sh:
             b = lb * lb;
         }
         let at = (k * 4u32) as usize;
+        // the light of the phosphor where the beam has gone: falling since the last frame
+        r = f32::max(r, dr * lin[at]);
+        g = f32::max(g, dg * lin[at + 1]);
+        b = f32::max(b, db * lin[at + 2]);
         lin[at] = r;
         lin[at + 1] = g;
         lin[at + 2] = b;
@@ -564,7 +574,7 @@ impl Pipeline {
     }
 
     /// The light of every slot (the `slots` kernel's output), for the tests.
-    #[cfg(test)]
+    #[doc(hidden)]
     pub fn lights(&self) -> &cubecl::server::Handle {
         &self.lights
     }
@@ -580,9 +590,18 @@ impl Pipeline {
     }
 
     /// Work out the glow of `frame` (`sw` x `sh` pixels of RGB bytes, `sw` <= 768, `sh` <= 272) and
-    /// the picture, in the buffers of `self`.
-    pub fn run(&self, client: &cubecl::client::Client, frame: &cubecl::server::Handle, frame_words: usize, sw: u32, sh: u32) {
-        self.run_with(client, frame, frame_words, sw, sh, |_| {});
+    /// the picture, in the buffers of `self`. `decay`: what is left of the light the phosphors kept
+    /// from the frames before ([`CrtParams::decay`]; `[0.0; 3]`: none).
+    pub fn run(
+        &self,
+        client: &cubecl::client::Client,
+        frame: &cubecl::server::Handle,
+        frame_words: usize,
+        sw: u32,
+        sh: u32,
+        decay: [f32; 3],
+    ) {
+        self.run_with(client, frame, frame_words, sw, sh, decay, |_| {});
     }
 
     /// [`Self::run`], calling `after(name)` after each launch (a benchmark waits for the launch
@@ -594,6 +613,7 @@ impl Pipeline {
         frame_words: usize,
         sw: u32,
         sh: u32,
+        decay: [f32; 3],
         mut after: impl FnMut(&'static str),
     ) {
         let arg = |h: &cubecl::server::Handle, len: usize| unsafe { BufferArg::from_raw_parts(h.clone(), len) };
@@ -607,6 +627,7 @@ impl Pipeline {
             glow_cells::launch_unchecked(
                 client, cells_count, dim,
                 arg(frame, frame_words), arg(&self.grid, both * 4), arg(&self.lin, LIN_W * LIN_H * 4), sw, sh,
+                decay[0], decay[1], decay[2],
             );
             after("glow_cells");
             glow_blur::launch_unchecked(

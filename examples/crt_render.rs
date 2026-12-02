@@ -37,7 +37,7 @@ fn main() {
             .find_map(|a| a.strip_prefix(key).and_then(|v| v.parse::<f32>().ok()))
     };
     if let Some(curvature) = curve("curve=") {
-        filter = mode.filter_on(rest.iter().any(|a| a == "gpu"), curvature);
+        filter = mode.filter_on(rest.iter().any(|a| a == "gpu"), curvature, 0.0);
     }
     // glow-halo=F: the share kept of the glow's close part (the halo around the bright)
     if let (Some(halo), DisplayMode::Crt(profile)) = (curve("glow-halo="), mode) {

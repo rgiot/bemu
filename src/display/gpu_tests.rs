@@ -3,9 +3,9 @@
 //! readback. Skipped where there is no adapter.
 
 use super::crt::{CrtProfile, Warp, SRC_HEIGHT, SRC_WIDTH};
-use super::gpu::{wait_for, CrtPass, GpuContext, GpuFrame};
-use super::kernel_crt::{Backend, KernelCrt};
-use super::DisplayFilter;
+use super::gpu::wait_for;
+use super::{CrtPass, GpuContext, GpuFrame};
+use super::{Backend, KernelCrt};
 use image::{Rgb, RgbImage};
 
 fn pattern() -> RgbImage {
@@ -75,7 +75,9 @@ fn the_application_path_draws_the_kernels_picture() {
     };
     let params = CrtProfile::Ctm644.params();
     let warp = Warp::of(CrtProfile::Ctm644, 1.0);
-    let pass = CrtPass::new(&ctx, &device, &params, warp).unwrap();
+    let mut pass = CrtPass::new(&ctx, &device, &params, warp).unwrap();
+    // with the phosphors' persistence: what they keep is the same on both backends
+    pass.set_afterglow(1.0);
     let mut frame = GpuFrame::new(&ctx).unwrap();
     let (w, h) = params.output_size();
     let target = CrtPass::create_target(&device, &params, wgpu::TextureUsages::COPY_SRC);
@@ -87,12 +89,14 @@ fn the_application_path_draws_the_kernels_picture() {
         usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
         mapped_at_creation: false,
     });
-    let mut cpu = KernelCrt::new(params.clone(), warp, Backend::Cpu).unwrap();
-    // two frames in a row: the second must replace the first (the buffers are shared)
-    for src in [pattern(), noise()] {
+    let mut cpu = KernelCrt::new(params.clone(), warp, Backend::Cpu).unwrap().with_afterglow(1.0);
+    // frames in a row: each must replace the one before (the buffers are shared), the last, black,
+    // shows only what the phosphors kept of the noise
+    let black = RgbImage::new(SRC_WIDTH as u32, SRC_HEIGHT as u32);
+    for src in [pattern(), noise(), black] {
         frame.upload(&queue, &src);
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-        pass.encode(&mut encoder, &view, &frame);
+        pass.encode(&mut encoder, &view, &frame, 1);
         encoder.copy_texture_to_buffer(
             target.as_image_copy(),
             wgpu::TexelCopyBufferInfo {
@@ -178,6 +182,8 @@ fn the_picture_is_made_on_the_cpu_when_the_acceleration_is_off() {
     let format = wgpu::TextureFormat::Rgba8Unorm;
     let mut picture = Picture::new(&device, format, Some(ctx));
     picture.adapter = "test adapter".into();
+    // the frames without the phosphors' persistence (see `the_picture_fades_by_the_monitors_frames`)
+    picture.set_afterglow(0.0);
     let target = device.create_texture(&wgpu::TextureDescriptor {
         label: None,
         size: wgpu::Extent3d { width: w as u32, height: h as u32, depth_or_array_layers: 1 },
@@ -254,4 +260,95 @@ fn the_picture_is_made_on_the_cpu_when_the_acceleration_is_off() {
     cpu.render(&noise(), &mut want_noise);
     let (worst, off) = compare(&want_noise, &back);
     assert!(worst <= 6 && off < w * h * 3 / 1000, "back on the GPU: worst {worst}, {off} off");
+}
+
+/// The window's picture fades by the monitor's frames, not by its own redraws: a frame drawn again
+/// (the interface's sake, a refresh of the host faster than the monitor) is the same picture, the
+/// next frame (black) shows what the phosphors kept of the one before, as `KernelCrt` makes it.
+#[test]
+fn the_picture_fades_by_the_monitors_frames() {
+    use super::picture::Picture;
+    use super::DisplayMode;
+    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+    let Ok(adapter) = wait_for(instance.request_adapter(&wgpu::RequestAdapterOptions::default())) else {
+        eprintln!("skipped: no GPU adapter");
+        return;
+    };
+    let (device, queue) = wait_for(adapter.request_device(&wgpu::DeviceDescriptor::default())).unwrap();
+    let Ok(ctx) = GpuContext::new(&instance, &adapter, &device, &queue) else {
+        eprintln!("skipped: no compute shaders");
+        return;
+    };
+    let profile = CrtProfile::Ctm644;
+    let (w, h) = profile.params().output_size();
+    let format = wgpu::TextureFormat::Rgba8Unorm;
+    let mut picture = Picture::new(&device, format, Some(ctx));
+    let target = device.create_texture(&wgpu::TextureDescriptor {
+        label: None,
+        size: wgpu::Extent3d { width: w as u32, height: h as u32, depth_or_array_layers: 1 },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    });
+    let view = target.create_view(&wgpu::TextureViewDescriptor::default());
+    let padded = (w * 4).div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT as usize) * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT as usize;
+    let staging = device.create_buffer(&wgpu::BufferDescriptor {
+        label: None,
+        size: (padded * h) as u64,
+        usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    let draw = |picture: &mut Picture| -> Vec<u32> {
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        picture.draw(
+            &device, &queue, &mut encoder, &view, (w as u32, h as u32), (0.0, 0.0),
+            DisplayMode::Crt(profile), Warp::FLAT, false,
+        );
+        encoder.copy_texture_to_buffer(
+            target.as_image_copy(),
+            wgpu::TexelCopyBufferInfo {
+                buffer: &staging,
+                layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(padded as u32), rows_per_image: None },
+            },
+            wgpu::Extent3d { width: w as u32, height: h as u32, depth_or_array_layers: 1 },
+        );
+        queue.submit([encoder.finish()]);
+        staging.slice(..).map_async(wgpu::MapMode::Read, |r| r.unwrap());
+        device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+        let shown = {
+            let data = staging.slice(..).get_mapped_range().unwrap();
+            (0..h)
+                .flat_map(|y| (0..w).map(move |x| (y, x)))
+                .map(|(y, x)| {
+                    let p = &data[y * padded + x * 4..][..4];
+                    (p[0] as u32) << 16 | (p[1] as u32) << 8 | p[2] as u32
+                })
+                .collect::<Vec<u32>>()
+        };
+        staging.unmap();
+        shown
+    };
+    let black = RgbImage::new(SRC_WIDTH as u32, SRC_HEIGHT as u32);
+    let mut cpu = KernelCrt::new(profile.params(), Warp::FLAT, Backend::Cpu).unwrap().with_afterglow(1.0);
+    let mut want = vec![0; w * h];
+    cpu.render(&pattern(), &mut want);
+    cpu.render(&black, &mut want);
+
+    picture.upload(&queue, &pattern());
+    draw(&mut picture);
+    picture.upload(&queue, &black);
+    let faded = draw(&mut picture);
+    let (worst, off) = compare(&want, &faded);
+    assert!(worst <= 6 && off < w * h * 3 / 1000, "the trail: worst {worst}, {off} off");
+    assert!(faded.iter().any(|&p| p != 0), "something is left of the pattern");
+    // more refreshes of the host, no new frame: the same picture
+    assert_eq!(draw(&mut picture), faded);
+    assert_eq!(draw(&mut picture), faded);
+    // off: a black frame is black
+    picture.set_afterglow(0.0);
+    picture.upload(&queue, &black);
+    assert!(draw(&mut picture).iter().all(|&p| p == 0));
 }

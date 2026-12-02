@@ -207,7 +207,21 @@ pub struct CrtParams {
     /// What the tube's white is: the light of each gun times this (a cold white: TuxAPE's
     /// 0.95, 0.99, 1.05). Ignored by the monochrome tubes.
     pub white: [f32; 3],
+    /// The phosphors' persistence: the time constant `tau` (ms) of the exponential fall of the
+    /// light of each gun's phosphor (red, green, blue; the same three for a monochrome tube) once
+    /// the beam has gone. See [`Self::decay`].
+    ///
+    /// The P22 phosphors of a colour tube fall to a tenth of their light within a millisecond or
+    /// two, nothing a frame later: the afterglow that is seen (a moving sprite leaving a trail,
+    /// a flashing raster) is the eye's own persistence as much as the tube's. These are the
+    /// perceptual values that give it on a sample-and-hold screen, eyeballed: red longest, then
+    /// green, blue shortest, as the phosphors themselves.
+    pub persistence: [f32; 3],
 }
+
+/// The time between two of the monitor's frames, in ms: the persistence falls by this much a frame,
+/// whatever the host's refresh rate.
+pub const FRAME_MS: f32 = 20.0;
 
 /// The veil's default share of a white's light: none, a black picture is black (the dark areas
 /// of the photographs, 3.5 % of the white, are the glow's wide part: see [`GLOW_WIDE`]). `veil`
@@ -281,6 +295,7 @@ impl CrtParams {
             blue_width: 1.0,
             beam_thin: 1.0,
             white: [1.0; 3],
+            persistence: [7.0, 6.0, 5.0],
         };
         match profile {
             // what TuxAPE measured on photographs of a CTM: a blue gun a fifth of a pixel off and
@@ -290,6 +305,7 @@ impl CrtParams {
                 blue_width: 1.5,
                 beam_thin: 0.73,
                 white: [0.95, 0.99, 1.05],
+                persistence: [8.0, 7.0, 6.0],
                 ..base
             },
             CrtProfile::Trinitron => Self {
@@ -305,11 +321,14 @@ impl CrtParams {
                 gain: 1.0,
                 // a P31 green phosphor: green, a little blue and less red
                 phosphor: Some([0.12, 1.0, 0.16]),
+                // the green monitors are remembered for their trails
+                persistence: [10.0; 3],
                 ..base
             },
             CrtProfile::Mm12 => Self {
                 gain: 1.0,
                 phosphor: Some([0.78, 0.80, 0.84]),
+                persistence: [8.0; 3],
                 ..base
             },
             CrtProfile::AtariColor => Self {
@@ -321,6 +340,31 @@ impl CrtParams {
                 ..base
             },
         }
+    }
+
+    /// What is left of the light of each phosphor (red, green, blue) after `frames` of the monitor's
+    /// frames: `exp(-frames * FRAME_MS / (tau * afterglow))`, where `afterglow` scales the
+    /// [`Self::persistence`] of the tube (0: none, 1: the tube's). The kernels keep the light of
+    /// each source pixel as `max(new light, decay * light kept)`, in linear light: a still picture
+    /// is not changed, a pixel that goes dark fades out over the next frames.
+    ///
+    /// `frames` counts the monitor's frames, not the host's refreshes: 0 (the same frame drawn
+    /// again) keeps the light as it is (1), so a frame shown on several refreshes does not fade
+    /// twice.
+    pub fn decay(&self, afterglow: f32, frames: u32) -> [f32; 3] {
+        if frames == 0 {
+            return [1.0; 3];
+        }
+        if !(afterglow > 0.0) {
+            return [0.0; 3];
+        }
+        self.persistence.map(|tau| {
+            if tau > 0.0 {
+                (-(frames as f32) * FRAME_MS / (tau * afterglow)).exp()
+            } else {
+                0.0
+            }
+        })
     }
 
     /// The same tube drawn `level` times larger in both directions (`level` >= 1): a picture to

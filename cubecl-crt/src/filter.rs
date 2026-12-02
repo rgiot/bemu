@@ -1,13 +1,11 @@
-//! The CRT filter that reads the picture back (a [`DisplayFilter`]): recordings, screenshots, the
-//! examples. It runs the CubeCL kernels of `kernel.rs` on a client of its own, on the GPU (wgpu) or
-//! on CubeCL's CPU backend (LLVM, where a build of it exists: Linux x86_64 / aarch64, macOS aarch64,
+//! The CRT filter that reads the picture back: recordings, screenshots, the examples. It runs the
+//! CubeCL kernels of `kernel.rs` on a client of its own, on the GPU (wgpu) or on CubeCL's CPU
+//! backend (LLVM, where a build of it exists: Linux x86_64 / aarch64, macOS aarch64,
 //! Windows x86_64). The window and the web page draw the kernels' picture directly instead
 //! (`CrtPass`).
 
-use super::crt::CrtParams;
-use super::crt::Warp;
-use super::kernel::{frame_bytes, Pipeline};
-use super::DisplayFilter;
+use crate::kernel::{frame_bytes, Pipeline};
+use crate::params::{CrtParams, Warp};
 use cubecl_runtime::runtime::Runtime;
 use image::RgbImage;
 use std::sync::OnceLock;
@@ -54,6 +52,8 @@ pub struct KernelCrt {
     backend: Backend,
     client: Client,
     pipeline: Pipeline,
+    /// The tube's persistence scaled by this ([`CrtParams::decay`]); 0: none.
+    afterglow: f32,
 }
 
 impl KernelCrt {
@@ -72,16 +72,30 @@ impl KernelCrt {
             backend,
             client,
             pipeline,
+            afterglow: 0.0,
         })
+    }
+
+    /// The phosphors' persistence, `afterglow` times the tube's (0, the default: none). Each
+    /// [`Self::render`] is the monitor's next frame.
+    pub fn with_afterglow(mut self, afterglow: f32) -> Self {
+        self.set_afterglow(afterglow);
+        self
+    }
+
+    /// See [`Self::with_afterglow`].
+    pub fn set_afterglow(&mut self, afterglow: f32) {
+        self.afterglow = afterglow.max(0.0);
     }
 
     /// The light of every slot of the picture of `src` (floats, row after row): what the first
     /// kernel makes, for the tests that compare the backends.
-    #[cfg(test)]
+    #[doc(hidden)]
     pub fn slot_lights(&mut self, src: &RgbImage) -> Vec<f32> {
         let (bytes, sw, sh) = frame_bytes(src);
         let frame = self.client.create_from_slice(&bytes);
-        self.pipeline.run(&self.client, &frame, bytes.len() / 4, sw, sh);
+        let decay = self.params.decay(self.afterglow, 1);
+        self.pipeline.run(&self.client, &frame, bytes.len() / 4, sw, sh, decay);
         let raw = self.client.read_one(self.pipeline.lights().clone()).expect("the lights");
         raw.chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect()
     }
@@ -91,17 +105,26 @@ impl KernelCrt {
     }
 }
 
-impl DisplayFilter for KernelCrt {
-    fn output_size(&self) -> (usize, usize) {
+impl KernelCrt {
+    /// `(width, height)` of the pictures: [`CrtParams::output_size`].
+    pub fn output_size(&self) -> (usize, usize) {
         self.params.output_size()
     }
 
-    fn render(&mut self, src: &RgbImage, dst: &mut [u32]) {
+    /// The picture of the monitor's next frame `src` into `dst` (`0xRRGGBB`, `width * height`).
+    pub fn render(&mut self, src: &RgbImage, dst: &mut [u32]) {
+        self.render_frames(src, dst, 1);
+    }
+
+    /// [`Self::render`] of a frame coming `frames` of the monitor's frames after the last one
+    /// rendered (0: the same frame again, the phosphors' light kept as it is).
+    pub fn render_frames(&mut self, src: &RgbImage, dst: &mut [u32], frames: u32) {
         let (w, h) = self.params.output_size();
         assert_eq!(dst.len(), w * h);
         let (bytes, sw, sh) = frame_bytes(src);
         let frame = self.client.create_from_slice(&bytes);
-        self.pipeline.run(&self.client, &frame, bytes.len() / 4, sw, sh);
+        let decay = self.params.decay(self.afterglow, frames);
+        self.pipeline.run(&self.client, &frame, bytes.len() / 4, sw, sh, decay);
         let picture = self
             .client
             .read_one(self.pipeline.out().clone())

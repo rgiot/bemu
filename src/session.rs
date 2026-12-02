@@ -314,7 +314,7 @@ impl Window {
                     return self.notify("no picture yet".into(), true);
                 };
                 let path = path.unwrap_or_else(|| PathBuf::from("bemu.png"));
-                let picture = core.settings.display.filter_on(core.settings.crt_gpu, 0.0).render_to_image(frame);
+                let picture = core.settings.display.filter_on(core.settings.crt_gpu, 0.0, 0.0).render_to_image(frame);
                 match picture.save(&path) {
                     Ok(()) => self.notify(format!("{}: screenshot saved", path.display()), false),
                     Err(e) => self.notify(format!("{}: {e}", path.display()), true),
@@ -323,7 +323,7 @@ impl Window {
             #[cfg(feature = "gui")]
             HostRequest::CopyScreenshot => {
                 if let (Some(gui), Some(frame)) = (&self.gui, &self.last_frame) {
-                    let picture = core.settings.display.filter_on(core.settings.crt_gpu, 0.0).render_to_image(frame);
+                    let picture = core.settings.display.filter_on(core.settings.crt_gpu, 0.0, 0.0).render_to_image(frame);
                     let size = [picture.width() as usize, picture.height() as usize];
                     gui.context()
                         .copy_image(egui::ColorImage::from_rgb(size, picture.as_raw()));
@@ -478,7 +478,7 @@ impl Window {
                 self.filter = core
                     .settings
                     .display
-                    .filter_on(core.settings.crt_gpu, core.settings.curvature);
+                    .filter_on(core.settings.crt_gpu, core.settings.curvature, core.settings.afterglow);
                 let (width, height) = self.filter.output_size();
                 self.buffer = vec![0; width * height];
                 match crate::recorder::Recorder::start(
@@ -555,6 +555,11 @@ impl Window {
                 self.notify("not while recording a video".into(), true);
             }
         }
+        if wanted.afterglow != applied.afterglow {
+            // the size of the picture does not change: the filter (a video's too) keeps going
+            self.filter.set_afterglow(wanted.afterglow);
+            self.window.set_afterglow(wanted.afterglow);
+        }
         if wanted.speed != applied.speed || wanted.muted != applied.muted {
             self.window.set_target_fps(self.target_fps(&wanted));
             self.window
@@ -626,10 +631,11 @@ impl Window {
     /// CRT itself).
     fn refilter(&mut self, settings: &HostSettings) {
         self.gpu = settings.crt_gpu && !self.direct;
-        self.filter = settings.display.filter_on(self.gpu, settings.curvature);
+        self.filter = settings.display.filter_on(self.gpu, settings.curvature, settings.afterglow);
         let (width, height) = self.filter.output_size();
         self.buffer = vec![0; width * height];
         self.window.set_curvature(settings.curvature);
+        self.window.set_afterglow(settings.afterglow);
         self.window.set_hardware(settings.crt_gpu);
     }
 
@@ -745,6 +751,7 @@ fn settings_of(args: &Args, sound: bool) -> HostSettings {
         },
         display: args.display(),
         curvature: args.curvature(),
+        afterglow: args.afterglow(),
         black_level: args.black_level,
         hhold: args.hhold,
         vhold: args.vhold,
@@ -811,6 +818,7 @@ pub fn run_window(
     };
     let direct = window.direct();
     window.set_hardware(args.gpu);
+    window.set_afterglow(args.afterglow());
     let gpu = args.gpu && !direct;
     let audio = open_audio(sound, motherboard);
     let has_server = server.is_ok();
@@ -838,7 +846,7 @@ pub fn run_window(
     if has_server {
         monitor.keep_full_frames();
     }
-    let filter = mode.filter_on(gpu, args.curvature());
+    let filter = mode.filter_on(gpu, args.curvature(), args.afterglow());
     let (fw, fh) = filter.output_size();
     let mut window = Window {
         window,
@@ -1086,7 +1094,7 @@ pub fn run_window(
             if series.seen.is_multiple_of(series.every) {
                 let path = series.folder.join(format!("bemu_{:04}.png", series.shot));
                 series.shot += 1;
-                let picture = core.settings.display.filter_on(core.settings.crt_gpu, 0.0).render_to_image(&frame);
+                let picture = core.settings.display.filter_on(core.settings.crt_gpu, 0.0, 0.0).render_to_image(&frame);
                 if let Err(e) = picture.save(&path) {
                     eprintln!("{}: {e}", path.display());
                 }

@@ -7,18 +7,13 @@
 //! the screenshots of the test suites (which use the monitor's frames
 //! directly) are not affected.
 
-// The CRT is written once, as a CubeCL kernel (`kernel.rs`): it runs on the GPU (Vulkan, Metal,
-// DX12 and a page's WebGPU, drawn by `CrtPass`) and, for the filters that read the picture back
-// (`KernelCrt`: recordings, screenshots), on CubeCL's CPU backend when there is no GPU.
-pub mod crt;
+// The CRT is written once, in the `cubecl-crt` crate: its parameters, and its CubeCL kernels that
+// run on the GPU (Vulkan, Metal, DX12 and a page's WebGPU, drawn by `CrtPass`) and, for the filters
+// that read the picture back (`KernelCrt`: recordings, screenshots), on CubeCL's CPU backend when
+// there is no GPU. The phosphors' persistence (the afterglow) is part of it.
+pub use cubecl_crt::params as crt;
 #[cfg(feature = "crt-gpu")]
 mod gpu;
-#[cfg(feature = "crt-gpu")]
-mod kernel;
-#[cfg(all(feature = "crt-gpu", not(target_arch = "wasm32")))]
-mod kernel_crt;
-#[cfg(all(test, feature = "crt-gpu", crt_cpu))]
-mod kernel_tests;
 #[cfg(all(test, feature = "crt-gpu", crt_cpu))]
 mod gpu_tests;
 #[cfg(feature = "crt-gpu")]
@@ -29,9 +24,11 @@ pub use crt::{CrtParams, CrtProfile, Warp};
 #[cfg(all(feature = "crt-gpu", not(target_arch = "wasm32")))]
 pub use gpu::wait_for;
 #[cfg(all(feature = "crt-gpu", not(target_arch = "wasm32")))]
-pub use kernel_crt::{Backend, KernelCrt};
+pub use cubecl_crt::{Backend, KernelCrt};
 #[cfg(feature = "crt-gpu")]
-pub use gpu::{Blit, CrtPass, FrameTexture, GpuContext, GpuFrame, Resampler};
+pub use cubecl_crt::{CrtPass, GpuContext, GpuFrame};
+#[cfg(feature = "crt-gpu")]
+pub use gpu::{Blit, FrameTexture, Resampler};
 #[cfg(feature = "crt-gpu")]
 pub use picture::{picture_scale, Picture};
 
@@ -110,16 +107,17 @@ impl DisplayMode {
     /// The filter implementing this mode, on the CPU (CubeCL's CPU backend: no adapter needed).
     #[cfg(not(target_arch = "wasm32"))]
     pub fn filter(self) -> Box<dyn DisplayFilter> {
-        self.filter_on(false, 0.0)
+        self.filter_on(false, 0.0, 0.0)
     }
 
     /// The filter implementing this mode: the CRT kernels on the GPU if `gpu` and possible (an
     /// adapter is available), else on the CPU backend (the other way round if `gpu` is false: the
     /// CPU's picture does not depend on the machine). A CRT is seen through its glass, curved
-    /// `curvature` times its profile's bulge (0: flat), see [`Warp`]. The raw picture where no CRT
-    /// can be rendered (built without `crt-gpu`, no adapter and no software rendering).
+    /// `curvature` times its profile's bulge (0: flat), see [`Warp`], its phosphors' persistence
+    /// `afterglow` times the tube's (0: none, see [`crt::CrtParams::decay`]). The raw picture where
+    /// no CRT can be rendered (built without `crt-gpu`, no adapter and no software rendering).
     #[cfg(not(target_arch = "wasm32"))]
-    pub fn filter_on(self, gpu: bool, curvature: f32) -> Box<dyn DisplayFilter> {
+    pub fn filter_on(self, gpu: bool, curvature: f32, afterglow: f32) -> Box<dyn DisplayFilter> {
         let warp = self.warp(curvature);
         if let Self::Crt(profile) = self {
             #[cfg(feature = "crt-gpu")]
@@ -132,7 +130,7 @@ impl DisplayMode {
                 let mut errors = Vec::new();
                 for backend in order {
                     match KernelCrt::new(profile.params(), warp, backend) {
-                        Ok(filter) => return Box::new(filter),
+                        Ok(filter) => return Box::new(filter.with_afterglow(afterglow)),
                         Err(e) => errors.push(e),
                     }
                 }
@@ -140,7 +138,7 @@ impl DisplayMode {
             }
             #[cfg(not(feature = "crt-gpu"))]
             {
-                let _ = (profile, warp, gpu);
+                let _ = (profile, warp, gpu, afterglow);
                 eprintln!("built without the crt-gpu feature: the raw picture is shown");
             }
             return Box::new(RawFilter);
@@ -183,6 +181,20 @@ pub trait DisplayFilter {
     /// `src`. A `src` smaller than expected is letterboxed in black.
     fn render(&mut self, src: &RgbImage, dst: &mut [u32]);
 
+    /// [`Self::render`] of the monitor's frame `src` coming `frames` frames after the last one
+    /// rendered (0: the same frame again): what a CRT's phosphors keep of the frames before
+    /// depends on it. A filter without persistence just renders `src`.
+    fn render_frames(&mut self, src: &RgbImage, dst: &mut [u32], frames: u32) {
+        let _ = frames;
+        self.render(src, dst);
+    }
+
+    /// The phosphors' persistence, `afterglow` times the tube's (0: none). Nothing for a filter
+    /// without phosphors.
+    fn set_afterglow(&mut self, afterglow: f32) {
+        let _ = afterglow;
+    }
+
     /// A freshly allocated, filtered `src`.
     fn render_to_image(&mut self, src: &RgbImage) -> RgbImage {
         let (width, height) = self.output_size();
@@ -193,6 +205,25 @@ pub trait DisplayFilter {
             pixel.0 = [(packed >> 16) as u8, (packed >> 8) as u8, *packed as u8];
         }
         image
+    }
+}
+
+#[cfg(all(feature = "crt-gpu", not(target_arch = "wasm32")))]
+impl DisplayFilter for KernelCrt {
+    fn output_size(&self) -> (usize, usize) {
+        KernelCrt::output_size(self)
+    }
+
+    fn render(&mut self, src: &RgbImage, dst: &mut [u32]) {
+        KernelCrt::render(self, src, dst);
+    }
+
+    fn render_frames(&mut self, src: &RgbImage, dst: &mut [u32], frames: u32) {
+        KernelCrt::render_frames(self, src, dst, frames);
+    }
+
+    fn set_afterglow(&mut self, afterglow: f32) {
+        KernelCrt::set_afterglow(self, afterglow);
     }
 }
 

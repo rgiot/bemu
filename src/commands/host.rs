@@ -153,6 +153,8 @@ pub struct HostSettings {
     pub display: DisplayMode,
     /// The CRT glass' curvature, 0 (flat) to 4.
     pub curvature: f32,
+    /// The CRT phosphors' persistence, times the tube's: 0 (none) to 4.
+    pub afterglow: f32,
     /// The grey of a black ink, 0-255 (the monitor's brightness knob).
     pub black_level: u8,
     /// The picture brighter (up to 100) or darker (down to -100), 0 as it is: a gamma curve
@@ -275,6 +277,7 @@ impl Default for HostSettings {
             speed: Speed::default(),
             display: DisplayMode::Crt(crate::display::CrtProfile::Ctm644),
             curvature: 1.0,
+            afterglow: 1.0,
             black_level: 8,
             brightness: 0,
             hhold: 0,

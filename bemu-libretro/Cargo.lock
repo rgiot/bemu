@@ -111,6 +111,7 @@ dependencies = [
  "cpclib-macros",
  "cpclib-tokens",
  "ctrlc",
+ "cubecl-crt",
  "delegate 0.5.2",
  "flate2",
  "futures-util",
@@ -1101,6 +1102,13 @@ dependencies = [
  "dispatch2",
  "nix 0.32.0",
  "windows-sys",
+]
+
+[[package]]
+name = "cubecl-crt"
+version = "0.1.0"
+dependencies = [
+ "image 0.23.14",
 ]
 
 [[package]]

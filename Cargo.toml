@@ -37,9 +37,9 @@ image = "0.23.14"
 smallvec = "1.6.1"
 ym2149 = "0.9.1"
 bytemuck = { version = "1", optional = true, features = ["derive"] }
-# The CRT model on the GPU, written once (src/display/kernel.rs): it runs on wgpu 30, natively and in a page
-cubecl = { version = "=0.11.4", optional = true, default-features = false, features = ["std", "wgpu"] }
-cubecl-runtime = { version = "=0.11.4", optional = true }
+# The CRT model, written once (cubecl-crt/): its parameters always, its CubeCL kernels with crt-gpu (they
+# run on wgpu 30, natively and in a page, or on CubeCL's CPU backend)
+cubecl-crt = { path = "cubecl-crt" }
 
 # disc images inside zip, 7z and tar.gz archives (--dsk file.zip, file.zip#name.dsk)
 zip = { version = "2", default-features = false, features = ["deflate"] }
@@ -143,12 +143,6 @@ cpclib-ocr = { path = "crates/cpclib-ocr" }
 # examples/signal_generation.rs
 itertools = "0.10.0"
 
-# CubeCL's CPU backend (the CRT of the recordings and screenshots without a GPU) links a prebuilt LLVM
-# that tracel publishes for these targets only; keep this in step with `cubecl_cpu_backend` of build.rs.
-# Its build script downloads the bundle (about 45-60 MB, 330 MB installed).
-[target.'cfg(any(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")), all(target_os = "macos", target_arch = "aarch64"), all(target_os = "windows", target_arch = "x86_64")))'.dependencies]
-cubecl = { version = "=0.11.4", optional = true, default-features = false, features = ["std", "wgpu", "cpu"] }
-
 [features]
 default = ["audio", "playcity", "digiblaster", "m4", "m4-wifi", "albireo", "nova", "booster", "willy", "dandanator", "unidos", "orgams", "gpu-window"]
 # The extensions, each of which can be left out of a build:
@@ -181,7 +175,7 @@ databases = ["dep:databases", "dep:ureq"]
 # an audio system library uses `--no-default-features`.
 audio = ["dep:cpal"]
 # The CRT display filter on the GPU (wgpu), besides the CPU one.
-crt-gpu = ["dep:wgpu", "dep:bytemuck", "dep:cubecl", "dep:cubecl-runtime"]
+crt-gpu = ["dep:wgpu", "dep:bytemuck", "cubecl-crt/kernels"]
 # A winit + wgpu window that shows the (CRT) picture without reading it back.
 gpu-window = ["crt-gpu", "dep:winit", "gui", "dep:egui-winit", "dep:gilrs"]
 # The menu bar, the command palette and the debugger's windows (egui), drawn by the GPU.

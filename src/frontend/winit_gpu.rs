@@ -1,8 +1,8 @@
 //! [`Frontend`] on winit and wgpu: the window is drawn by the GPU.
 //!
 //! The monitor's frame is uploaded as a texture; for a CRT display the pass
-//! of `amsrust::display::CrtPass` (the one of the GPU filter: the CubeCL kernel of
-//! `display/kernel.rs`, which runs on this device) draws the tube's picture in a texture of its own size, and a
+//! of `amsrust::display::CrtPass` (the one of the GPU filter: the CubeCL kernels of the
+//! `cubecl-crt` crate, which run on this device) draws the tube's picture in a texture of its own size, and a
 //! blit scales it, letterboxed, to the window with a linear filter. Nothing is
 //! read back: the CPU never sees the filtered picture (a recording asks for a
 //! CPU filter next to it).
@@ -798,6 +798,8 @@ struct App {
     size: (f64, f64),
     /// See `Gfx::curvature`.
     curvature: f32,
+    /// See `Picture::set_afterglow`: given to the picture once the window is made.
+    afterglow: f32,
     /// See `Picture::size`.
     picture_size: amsrust::display::PictureSize,
     /// The CRT is made by the GPU (Video > GPU acceleration).
@@ -1100,7 +1102,8 @@ impl ApplicationHandler for App {
             Ok(window) => {
                 let window = Arc::new(window);
                 match Gfx::new(window.clone(), self.curvature) {
-                    Ok(gfx) => {
+                    Ok(mut gfx) => {
+                        gfx.picture.set_afterglow(self.afterglow);
                         if let Some(ui) = &mut self.ui {
                             ui.state = Some(egui_winit::State::new(
                                 ui.ctx.clone(),
@@ -1238,6 +1241,7 @@ impl WinitGpuFrontend {
             app: App {
                 size,
                 curvature,
+                afterglow: 1.0,
                 picture_size: amsrust::display::PictureSize::default(),
                 hardware: true,
                 window: None,
@@ -1623,6 +1627,13 @@ impl Frontend for WinitGpuFrontend {
                 // the CRT pass is made again with its new glass, at the next frame
                 gfx.curvature = curvature;
             }
+        }
+    }
+
+    fn set_afterglow(&mut self, afterglow: f32) {
+        self.app.afterglow = afterglow;
+        if let Some(gfx) = &mut self.app.gfx {
+            gfx.picture.set_afterglow(afterglow);
         }
     }
 

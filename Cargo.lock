@@ -221,8 +221,7 @@ dependencies = [
  "cpclib-ocr",
  "cpclib-tokens",
  "ctrlc",
- "cubecl",
- "cubecl-runtime",
+ "cubecl-crt",
  "databases",
  "delegate 0.5.1",
  "egui",
@@ -2033,6 +2032,16 @@ dependencies = [
  "spin",
  "sysinfo",
  "winapi",
+]
+
+[[package]]
+name = "cubecl-crt"
+version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "cubecl",
+ "cubecl-runtime",
+ "image 0.23.14",
 ]
 
 [[package]]

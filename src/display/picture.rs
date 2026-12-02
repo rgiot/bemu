@@ -9,7 +9,8 @@
 use image::RgbImage;
 
 use super::crt::{CrtParams, Warp, SRC_HEIGHT, SRC_WIDTH};
-use super::gpu::{Blit, CrtPass, FrameTexture, GpuContext, GpuFrame, Resampler};
+use super::gpu::{Blit, FrameTexture, Resampler};
+use super::{CrtPass, GpuContext, GpuFrame};
 use super::{DisplayFilter, DisplayMode, PictureSize, RAW_HEIGHT, RAW_WIDTH};
 
 /// The most a CRT's picture is drawn larger than its profile's (a texture of 4320 x 3264).
@@ -51,6 +52,8 @@ struct SoftState {
     size: (usize, usize),
     /// The picture is to be made again (a frame arrived, or the state is new).
     dirty: bool,
+    /// The monitor's frames that arrived since the picture was made (the phosphors fade by them).
+    frames: u32,
 }
 
 /// The picture's textures and passes, for the frames of one surface.
@@ -67,6 +70,12 @@ pub struct Picture {
     /// A frame arrived (or a pass is new) since the CRT's picture was made: the picture is made
     /// again only then, so a redraw for the interface's sake costs the CRT nothing.
     crt_dirty: bool,
+    /// The monitor's frames uploaded since the CRT's picture was made: how much its phosphors'
+    /// light has faded. 0 when the same frame is drawn again (a new pass, another glass), so a
+    /// frame shown on several refreshes of the host does not fade twice.
+    crt_frames: u32,
+    /// The phosphors' persistence, this times the tube's (0: none). See [`Self::set_afterglow`].
+    afterglow: f32,
     /// The last draw showed the CRT (the raw frame's texture is then left alone).
     crt_shown: bool,
     /// The raw texture is behind the last frame (it was not uploaded while the CRT was shown).
@@ -115,6 +124,8 @@ impl Picture {
             crt: None,
             gpu_frame,
             crt_dirty: false,
+            crt_frames: 0,
+            afterglow: 1.0,
             crt_shown: false,
             raw_stale: false,
             last_rgb: None,
@@ -128,6 +139,22 @@ impl Picture {
             soft_frame: None,
             software_unavailable: false,
             renderer: String::new(),
+        }
+    }
+
+    /// The phosphors' persistence: `afterglow` times the tube's (0: none, 1, the default: the
+    /// tube's). A pixel that goes dark fades out over the next frames of the monitor.
+    pub fn set_afterglow(&mut self, afterglow: f32) {
+        let afterglow = afterglow.max(0.0);
+        if afterglow == self.afterglow {
+            return;
+        }
+        self.afterglow = afterglow;
+        if let Some(crt) = &mut self.crt {
+            crt.pass.set_afterglow(afterglow);
+        }
+        if let Some(soft) = &mut self.software {
+            soft.filter.set_afterglow(afterglow);
         }
     }
 
@@ -151,7 +178,10 @@ impl Picture {
         }
         let params = profile.params();
         let filter = match cpu_filter(&params, warp) {
-            Ok(filter) => filter,
+            Ok(mut filter) => {
+                filter.set_afterglow(self.afterglow);
+                filter
+            }
             Err(e) => {
                 eprintln!("no CRT on the CPU ({e}): the GPU draws it");
                 self.software_unavailable = true;
@@ -181,6 +211,7 @@ impl Picture {
             bind_group,
             size: (w, h),
             dirty: true,
+            frames: 1,
         });
         true
     }
@@ -207,12 +238,14 @@ impl Picture {
             }
             if let Some(soft) = &mut self.software {
                 soft.dirty = true;
+                soft.frames = soft.frames.saturating_add(1);
             }
         }
         if let Some(gpu_frame) = &mut self.gpu_frame {
             if self.hardware || self.software_unavailable || self.software.is_none() {
                 gpu_frame.upload(queue, frame);
                 self.crt_dirty = true;
+                self.crt_frames = self.crt_frames.saturating_add(1);
             }
         }
     }
@@ -227,7 +260,7 @@ impl Picture {
         self.use_mode(device, queue, mode, 1, warp);
         if let (Some(crt), Some(frame)) = (self.crt.as_ref(), self.gpu_frame.as_ref()) {
             let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-            crt.pass.encode(&mut encoder, &crt.target.create_view(&wgpu::TextureViewDescriptor::default()), frame);
+            crt.pass.encode(&mut encoder, &crt.target.create_view(&wgpu::TextureViewDescriptor::default()), frame, 0);
             queue.submit([encoder.finish()]);
             // the first real frame makes the picture again
             self.crt_dirty = true;
@@ -268,7 +301,10 @@ impl Picture {
             return false;
         };
         let pass = match CrtPass::new(cube, device, &params, warp) {
-            Ok(pass) => pass,
+            Ok(mut pass) => {
+                pass.set_afterglow(self.afterglow);
+                pass
+            }
             Err(e) => {
                 eprintln!("no CRT picture: {e}");
                 self.cube = None;
@@ -317,6 +353,7 @@ impl Picture {
             if let (Some(frame), Some(gpu_frame)) = (self.soft_frame.take(), self.gpu_frame.as_mut()) {
                 gpu_frame.upload(queue, &frame);
                 self.crt_dirty = true;
+                self.crt_frames = self.crt_frames.saturating_add(1);
             }
         }
         let soft = self.use_software(device, mode, warp);
@@ -329,7 +366,8 @@ impl Picture {
         if soft {
             if let (Some(state), Some(frame)) = (self.software.as_mut(), self.soft_frame.as_ref().or(self.last_rgb.as_ref())) {
                 if state.dirty {
-                    state.filter.render(frame, &mut state.buffer);
+                    state.filter.render_frames(frame, &mut state.buffer, state.frames);
+                    state.frames = 0;
                     for (rgba, word) in state.rgba.chunks_exact_mut(4).zip(&state.buffer) {
                         rgba[0] = (word >> 16) as u8;
                         rgba[1] = (word >> 8) as u8;
@@ -359,8 +397,10 @@ impl Picture {
                     encoder,
                     &crt.target.create_view(&wgpu::TextureViewDescriptor::default()),
                     frame,
+                    self.crt_frames,
                 );
                 self.crt_dirty = false;
+                self.crt_frames = 0;
             }
         }
         let crt_shown = gpu_crt || soft;

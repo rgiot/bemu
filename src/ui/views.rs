@@ -789,6 +789,20 @@ pub(super) fn preferences(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &m
                 );
             }
             ui.end_row();
+            ui.label("Afterglow");
+            let mut afterglow = settings.afterglow;
+            if ui
+                .add(egui::Slider::new(&mut afterglow, 0.0..=4.0))
+                .on_hover_text("How long the phosphors glow once the beam has gone: 0 none, 1 the tube's")
+                .changed()
+            {
+                push(
+                    bus,
+                    "video-afterglow-set",
+                    Some(Arg::Text(afterglow.to_string())),
+                );
+            }
+            ui.end_row();
             ui.label("Brightness");
             let mut level = settings.brightness;
             if ui.add(egui::Slider::new(&mut level, -100..=100)).changed() {

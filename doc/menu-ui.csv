@@ -297,6 +297,7 @@ Video,Monitor,Rendering,Trinitron,video-rendering-trinitron,,Sony Trinitron-like
 Video,Monitor,Rendering,Atari,video-rendering-atari,,Atari monitor tube,"Radio; draft listed 4 of the 5 profiles, 'Atari' was missing",rad,,10:rendering
 Video,Monitor,Rendering,Next,video-rendering-next,,Cycle through the renderings,Not while recording a video,act,F9,
 Video,Monitor,Curvature…,,video-curvature-set,,How curved the CRT glass is: 0 (flat) to 4,Slider / asks the value,inp,,curvature
+Video,Monitor,Afterglow…,,video-afterglow-set,,"How long the CRT phosphors glow once the beam has gone, times the tube's own persistence: 0 (none) to 4",Slider / asks the value,inp,,afterglow
 Video,Monitor,Brightness…,,video-brightness-set,,"Everything brighter or darker, -100 to 100 (0: as is): blacks stay black, the range is kept moderate",Slider / asks the value,inp,,brightness
 Video,Monitor,H-hold…,,video-hhold-set,,"Monitor H-hold knob, -100 to 100 (0: steady): the picture slides sideways, and tears near the ends",Slider / asks the value,inp,,hHold
 Video,Monitor,V-hold…,,video-vhold-set,,"Monitor V-hold knob, -100 to 100 (0: steady): the picture rolls below about -60 and above about 60",Slider / asks the value,inp,,vHold

@@ -194,8 +194,7 @@ dependencies = [
  "cpclib-macros",
  "cpclib-tokens",
  "ctrlc",
- "cubecl",
- "cubecl-runtime",
+ "cubecl-crt",
  "delegate 0.5.2",
  "fatfs",
  "flate2",
@@ -1892,6 +1891,16 @@ dependencies = [
  "spin",
  "sysinfo",
  "winapi",
+]
+
+[[package]]
+name = "cubecl-crt"
+version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "cubecl",
+ "cubecl-runtime",
+ "image 0.23.14",
 ]
 
 [[package]]

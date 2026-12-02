@@ -14,10 +14,11 @@ pub enum Answer {
 
 /// The settings that are tried by ear or by eye: their window applies each change at once, and
 /// its Reset goes back to the value it opened with.
-const LIVE: [&str; 5] = [
+const LIVE: [&str; 6] = [
     "video-hhold-set",
     "video-vhold-set",
     "video-curvature-set",
+    "video-afterglow-set",
     "video-brightness-set",
     "audio-volume-set",
 ];

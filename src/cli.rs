@@ -287,6 +287,12 @@ pub struct Args {
     #[arg(long, value_parser = parse_curvature, help_heading = DISPLAY)]
     curvature: Option<f32>,
 
+    /// How long a CRT's phosphors glow once the beam has gone (a moving sprite leaves a fading
+    /// trail), times its tube's own persistence: 0 (none) to 4. 1 by default in the window, none
+    /// in the headless runs.
+    #[arg(long, value_parser = parse_afterglow, help_heading = DISPLAY)]
+    afterglow: Option<f32>,
+
     /// What a black ink is drawn at: on a real tube a dark grey, blanking and sync being blacker
     /// (0). Not with the debug server, whose pictures stay exact.
     #[arg(long, alias = "brightness", value_name = "0-255", default_value_t = DEFAULT_BLACK_LEVEL, help_heading = DISPLAY)]
@@ -502,6 +508,13 @@ impl Args {
         )
     }
 
+    /// The phosphors' persistence: `--afterglow`, else 1 in the window, none otherwise.
+    pub fn afterglow(&self) -> f32 {
+        self.afterglow.unwrap_or(
+            if self.window() && self.screenshot_dir.is_none() { 1.0 } else { 0.0 },
+        )
+    }
+
     /// Whether the live window runs: the default, unless --console.
     pub fn window(&self) -> bool {
         !self.console
@@ -622,6 +635,14 @@ fn parse_curvature(value: &str) -> Result<f32, String> {
         .ok()
         .filter(|c: &f32| (0.0..=4.0).contains(c))
         .ok_or_else(|| "a number from 0 (flat) to 4".to_owned())
+}
+
+fn parse_afterglow(value: &str) -> Result<f32, String> {
+    value
+        .parse()
+        .ok()
+        .filter(|c: &f32| (0.0..=4.0).contains(c))
+        .ok_or_else(|| "a number from 0 (none) to 4".to_owned())
 }
 
 /// `--type`'s text, `\n` a newline.
