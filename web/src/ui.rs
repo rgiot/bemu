@@ -230,7 +230,7 @@ impl WebUi {
         Self {
             gui: Gui::new(),
             bus: CommandBus::default(),
-            debugger: DebugServer::offline(),
+            debugger: amsrust::commands::debugger(),
             applied: PageSettings::of(&settings),
             chords: Vec::new(),
             settings,

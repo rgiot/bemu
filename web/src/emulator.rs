@@ -154,7 +154,7 @@ impl Emulator {
             frames: 0,
             pacer: Pacer::new(),
             clock: None,
-            debugger: ui.is_none().then(amsrust::debug_server::DebugServer::offline),
+            debugger: ui.is_none().then(amsrust::commands::debugger),
             ui,
             overlay: None,
         })

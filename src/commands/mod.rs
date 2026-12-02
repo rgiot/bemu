@@ -616,6 +616,62 @@ pub fn shortcut_command(chord: Chord, target: &dyn CommandTarget) -> Option<&'st
         .map(|spec| spec.id)
 }
 
+/// The commands for the debugger's API ([`crate::debug_server::CommandRunner`]): the command `id`
+/// run on the debugger and the machine, without a window. Given to every debugger made
+/// (`DebugServer::with_command_runner`).
+pub fn run_for_debugger(
+    server: &mut DebugServer,
+    motherboard: &mut Motherboard,
+    id: &str,
+    arg: Option<crate::debug_server::CommandArg>,
+) -> Result<(), String> {
+    use crate::debug_server::CommandArg;
+    let command = match arg {
+        Some(CommandArg::Number(n)) => Command::with_arg(id, Arg::Number(n)),
+        Some(CommandArg::Text(text)) => Command::with_arg(id, Arg::Text(text)),
+        None => Command::new(id),
+    }
+    .map_err(|e| e.to_string())?;
+    let mut target = ServerTarget {
+        server,
+        motherboard,
+    };
+    match command.execute(&mut target) {
+        Ok(Outcome::Done(_)) => Ok(()),
+        Ok(Outcome::NeedsArg(prompt)) => Err(format!("{}: missing", prompt.title)),
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+/// A debugger with the commands of the menus for its API: what every frontend makes.
+pub fn debugger() -> DebugServer {
+    DebugServer::offline().with_command_runner(run_for_debugger)
+}
+
+/// The commands' receiver for the API: the machine and the debugger, no window.
+struct ServerTarget<'a> {
+    server: &'a mut DebugServer,
+    motherboard: &'a mut Motherboard,
+}
+
+impl CommandTarget for ServerTarget<'_> {
+    fn motherboard(&self) -> &Motherboard {
+        self.motherboard
+    }
+    fn motherboard_mut(&mut self) -> &mut Motherboard {
+        self.motherboard
+    }
+    fn debugger(&self) -> Option<&DebugServer> {
+        Some(self.server)
+    }
+    fn debugger_mut(&mut self) -> Option<&mut DebugServer> {
+        Some(self.server)
+    }
+    fn debugger_and_motherboard(&mut self) -> Option<(&mut DebugServer, &mut Motherboard)> {
+        Some((self.server, self.motherboard))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

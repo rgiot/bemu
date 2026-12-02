@@ -59,7 +59,6 @@ use crate::breakpoints::{
     AdvancedBreakpoint, BreakpointAccess, BreakpointKind, Condition, ConditionContext,
     CounterAction, RunMode,
 };
-use crate::commands::{Arg, Command, CommandTarget, Outcome};
 use crate::keyboard::CpcKey;
 use crate::memory::PhysicalAddress;
 use crate::monitor::Monitor;
@@ -68,6 +67,19 @@ use crate::z80::{HasValue, InterruptMode, Reg16, Reg8};
 
 /// AMSpiriT's port, the CPC 6128's name.
 pub const DEFAULT_PORT: u16 = 6128;
+
+/// The argument of a command of the menus the API runs: a number or a text.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CommandArg {
+    Number(i64),
+    Text(String),
+}
+
+/// What runs a command of the menus for the API, by its id, on the debugger and the machine: the
+/// API and the menus do the same thing the same way. The commands are above the debugger (they
+/// drive it), so they are given to it: see [`DebugServer::with_command_runner`].
+pub type CommandRunner =
+    fn(&mut DebugServer, &mut Motherboard, &str, Option<CommandArg>) -> Result<(), String>;
 
 /// T-states in one emulated microsecond (AMSpiriT's "ticks" are NOPs).
 const T_STATES_PER_NOP: usize = 4;
@@ -352,6 +364,9 @@ struct NopCounter {
 /// The server: owned by the emulation thread.
 pub struct DebugServer {
     requests: Receiver<(ApiRequest, Sender<ApiResponse>)>,
+    /// The commands of the menus, for the API's requests that run one (stepping, run to, the
+    /// drives...); none: those requests fail.
+    commands: Option<CommandRunner>,
     paused: bool,
     /// Last `cmd_seq` given, and the last one applied.
     cmd_seq: u64,
@@ -501,14 +516,6 @@ impl EventHub {
 }
 
 impl DebugServer {
-    /// Listen on `127.0.0.1:port` (loopback only).
-    #[cfg(not(target_arch = "wasm32"))]
-    pub fn start(port: u16) -> Result<Self, String> {
-        let mut debug_server = Self::offline();
-        debug_server.listen(port)?;
-        Ok(debug_server)
-    }
-
     /// The debugger without a server: breakpoints, stepping, counters and history for the
     /// window's menus (see [`crate::commands`]); [`Self::listen`] serves it later.
     pub fn offline() -> Self {
@@ -545,6 +552,7 @@ impl DebugServer {
     pub fn with_requests(requests: Receiver<(ApiRequest, Sender<ApiResponse>)>) -> Self {
         Self {
             requests,
+            commands: None,
             paused: false,
             cmd_seq: 0,
             applied_cmd_seq: 0,
@@ -589,6 +597,12 @@ impl DebugServer {
             #[cfg(not(target_arch = "wasm32"))]
             listener: None,
         }
+    }
+
+    /// The commands of the menus the API's requests run (see [`CommandRunner`]).
+    pub fn with_command_runner(mut self, runner: CommandRunner) -> Self {
+        self.commands = Some(runner);
+        self
     }
 
     /// The events published since the previous call, as `/api/events` streams them (`event:
@@ -2029,7 +2043,7 @@ impl DebugServer {
         let set: SetPc = body_as(request)?;
         let addr = ranged("addr", set.addr, 0, 0xffff)?
             .ok_or_else(|| ApiError::field("addr", "missing field \"addr\": the new PC"))?;
-        self.run_command("debug-set-pc", Some(Arg::Number(addr)), motherboard)?;
+        self.run_command("debug-set-pc", Some(CommandArg::Number(addr)), motherboard)?;
         self.ram_seq += 1;
         Ok(reply(&MemoryAck {
             ok: true,
@@ -2051,7 +2065,7 @@ impl DebugServer {
         // The same commands as the menus.
         if let Some(size) = history_size {
             // Resizing empties the history, as in AMSpiriT.
-            self.run_command("history-set-size", Some(Arg::Number(size)), motherboard)?;
+            self.run_command("history-set-size", Some(CommandArg::Number(size)), motherboard)?;
         }
         if soft || hard {
             // Soft: the reset button (RAM kept). Hard: power off and on.
@@ -2119,7 +2133,7 @@ impl DebugServer {
     fn run_to_request(&mut self, request: &ApiRequest, motherboard: &mut Motherboard) -> ApiResult {
         let run_to: RunTo = body_as(request)?;
         if let Some(AddressOrSymbol(text)) = run_to.addr {
-            self.run_command("debug-run-to-address", Some(Arg::Text(text)), motherboard)?;
+            self.run_command("debug-run-to-address", Some(CommandArg::Text(text)), motherboard)?;
             return Ok(reply(&CommandAck::new(self.cmd_seq)));
         }
         let line = ranged("line", run_to.line, 0, 0xffff)?;
@@ -2781,54 +2795,18 @@ impl DebugServer {
         Ok(reply(&fdc_state(motherboard)))
     }
 
-    /// Run the command `id` of the menus (see [`crate::commands`]): the API and the menus do
+    /// Run the command `id` of the menus (see [`CommandRunner`]): the API and the menus do
     /// the same thing the same way.
     fn run_command(
         &mut self,
         id: &str,
-        arg: Option<Arg>,
+        arg: Option<CommandArg>,
         motherboard: &mut Motherboard,
     ) -> Result<(), ApiError> {
-        let command = match arg {
-            Some(arg) => Command::with_arg(id, arg),
-            None => Command::new(id),
-        }
-        .map_err(|e| ApiError::new(e.to_string()))?;
-        let mut target = ServerTarget {
-            server: self,
-            motherboard,
+        let Some(runner) = self.commands else {
+            return Err(ApiError::new(format!("{id}: the commands of the menus are not available")));
         };
-        match command.execute(&mut target) {
-            Ok(Outcome::Done(_)) => Ok(()),
-            Ok(Outcome::NeedsArg(prompt)) => {
-                Err(ApiError::new(format!("{}: missing", prompt.title)))
-            }
-            Err(error) => Err(ApiError::new(error.to_string())),
-        }
-    }
-}
-
-/// The commands' receiver for the API: the machine and the debugger, no window.
-struct ServerTarget<'a> {
-    server: &'a mut DebugServer,
-    motherboard: &'a mut Motherboard,
-}
-
-impl CommandTarget for ServerTarget<'_> {
-    fn motherboard(&self) -> &Motherboard {
-        self.motherboard
-    }
-    fn motherboard_mut(&mut self) -> &mut Motherboard {
-        self.motherboard
-    }
-    fn debugger(&self) -> Option<&DebugServer> {
-        Some(self.server)
-    }
-    fn debugger_mut(&mut self) -> Option<&mut DebugServer> {
-        Some(self.server)
-    }
-    fn debugger_and_motherboard(&mut self) -> Option<(&mut DebugServer, &mut Motherboard)> {
-        Some((self.server, self.motherboard))
+        runner(self, motherboard, id, arg).map_err(ApiError::new)
     }
 }
 
@@ -3562,7 +3540,7 @@ mod test {
     }
 
     fn server() -> DebugServer {
-        DebugServer::with_requests(mpsc::channel().1)
+        DebugServer::with_requests(mpsc::channel().1).with_command_runner(crate::commands::run_for_debugger)
     }
 
     #[test]
@@ -5442,7 +5420,7 @@ mod test {
     #[test]
     fn requests_reach_the_machine_through_poll() {
         let (sender, receiver) = mpsc::channel();
-        let mut server = DebugServer::with_requests(receiver);
+        let mut server = DebugServer::with_requests(receiver).with_command_runner(crate::commands::run_for_debugger);
         let mut mb = machine();
         let (reply_sender, reply) = mpsc::channel();
         let request = ApiRequest {

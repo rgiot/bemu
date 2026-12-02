@@ -507,7 +507,7 @@ fn main() {
             let debugger = match server {
                 Some(server) => Ok(server),
                 None => {
-                    let mut debugger = DebugServer::offline();
+                    let mut debugger = amsrust::commands::debugger();
                     prime_debugger(&mut debugger, &breakpoints, &mut motherboard);
                     Err(debugger)
                 }
@@ -1143,7 +1143,8 @@ fn start_debug_server(
             motherboard.execute_next_opcode_no_video();
         }
     }
-    match DebugServer::start(args.debug_port()) {
+    let mut server = amsrust::commands::debugger();
+    match server.listen(args.debug_port()).map(|()| server) {
         Ok(mut server) => {
             eprintln!(
                 "debug server: http://127.0.0.1:{}/api/doc",

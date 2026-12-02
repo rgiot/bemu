@@ -849,7 +849,7 @@ mod tests {
     fn a_window_opened_stays_open() {
         let target = Target(
             Motherboard::default(),
-            DebugServer::offline(),
+            crate::commands::debugger(),
             HostSettings::default(),
         );
         let mut bus = CommandBus::default();
@@ -871,7 +871,7 @@ mod tests {
     fn a_pause_opens_the_disassembly_on_the_pc() {
         let mut target = Target(
             Motherboard::default(),
-            DebugServer::offline(),
+            crate::commands::debugger(),
             HostSettings::default(),
         );
         let mut bus = CommandBus::default();
@@ -893,7 +893,7 @@ mod tests {
     fn a_workspace_brings_the_windows_back() {
         let target = Target(
             Motherboard::default(),
-            DebugServer::offline(),
+            crate::commands::debugger(),
             HostSettings::default(),
         );
         let mut bus = CommandBus::default();
@@ -938,7 +938,7 @@ mod tests {
         use code_views::Link;
         let target = Target(
             Motherboard::default(),
-            DebugServer::offline(),
+            crate::commands::debugger(),
             HostSettings::default(),
         );
         let mut bus = CommandBus::default();
@@ -1001,7 +1001,7 @@ mod tests {
             for _ in 0..200_000 {
                 motherboard.execute_next_opcode_no_video();
             }
-            let target = Target(motherboard, DebugServer::offline(), HostSettings::default());
+            let target = Target(motherboard, crate::commands::debugger(), HostSettings::default());
             let mut bus = CommandBus::default();
             let mut gui = Gui::new();
             for view in View::ALL {
