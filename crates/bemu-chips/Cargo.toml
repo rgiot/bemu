@@ -16,6 +16,7 @@ lazy_static = "1.4.0"
 array-init = "2.0.0"
 delegate = "0.5.1"
 ym2149 = "0.9.1"
+smallvec = "1.6.1"
 # the CPC+ cartridges
 cpclib-cpr = { path = "../../../rust.cpcdemotools/cpclib-cpr" }
 cpclib-disc = { path = "../../../rust.cpcdemotools/cpclib-disc", default-features = false }

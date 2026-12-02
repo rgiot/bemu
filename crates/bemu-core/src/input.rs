@@ -8,7 +8,7 @@
 //! is testable without any window.
 
 use crate::joystick::Joysticks;
-use crate::keyboard::{CpcKey, KeyboardLayout};
+use bemu_chips::keyboard::{CpcKey, KeyboardLayout};
 use crate::motherboard::Motherboard;
 use std::collections::VecDeque;
 
@@ -768,7 +768,7 @@ pub fn any_host_key_pressed(
         .any(|(host, _)| is_down(*host))
 }
 
-/// Host key -> CPC key, per [`crate::keyboard`]'s own contract. A first pass
+/// Host key -> CPC key, per [`bemu_chips::keyboard`]'s own contract. A first pass
 /// covering the obvious keys; a real CPC keyboard's punctuation doesn't line
 /// up 1:1 with a modern one, so a few of these (`Colon`, `At`, `Caret`) are
 /// best-effort placements rather than a faithful physical-layout match.
@@ -954,7 +954,7 @@ pub const POSITIONAL_MAP: &[(HostKey, CpcKey)] = {
 #[cfg(test)]
 mod test {
     use super::*;
-    use crate::csl_runner::keys_of_char;
+    use bemu_chips::keyboard::keys_of_char;
 
     /// Holding only ONE of two host keys mapped to the same `CpcKey` must
     /// still register as pressed, not get cancelled by the other, unheld,
@@ -1075,7 +1075,7 @@ mod test {
     /// key maps any more (`,` is the UK M's place).
     #[test]
     fn french_typed_keys_are_released() {
-        use crate::keyboard::KeyboardLayout;
+        use bemu_chips::keyboard::KeyboardLayout;
         let mut builder = crate::motherboard::MotherboardBuilder::default();
         builder.set_keyboard_layout(KeyboardLayout::French);
         let mut machine = builder.build();

@@ -1,6 +1,8 @@
 pub mod alu;
 mod arithmetic;
 pub mod decoder;
+mod disassembled;
+pub use disassembled::DisassembledInstruction;
 mod registers;
 mod registers_identifiers;
 mod states;

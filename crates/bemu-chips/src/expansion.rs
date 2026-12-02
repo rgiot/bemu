@@ -29,7 +29,7 @@
 //!   *doesn't* cover - persistent storage, a "hacker menu" second computer
 //!   on the bus, etc. - and why).
 //!
-//! [`Motherboard`]: crate::motherboard::Motherboard
+//! [`Motherboard`]: bemu_core::motherboard::Motherboard
 //! [`Pal`]: crate::pal::Pal
 //! [`Memory`]: crate::memory::Memory
 

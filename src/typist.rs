@@ -4,7 +4,8 @@
 
 use std::collections::VecDeque;
 
-use crate::keyboard::CpcKey;
+use crate::keyboard::{CpcKey, KeyboardLayout};
+use cpclib_csl::{KeyElement, SpecialKey};
 use crate::motherboard::Motherboard;
 
 /// The CPC's clock: T-states (µs) per second.
@@ -76,7 +77,7 @@ pub fn steps_of_text(
             None => (rest, None),
         };
         steps.extend(
-            crate::csl_runner::keys_of_text(keys, layout)?
+            keys_of_text(keys, layout)?
                 .into_iter()
                 .map(Step::Keys),
         );
@@ -217,7 +218,7 @@ impl Typist {
                         .lines()
                         .map(|line| format!("{line}\n"))
                         .collect::<String>();
-                    match crate::csl_runner::keys_of_text(&typed, layout) {
+                    match keys_of_text(&typed, layout) {
                         Ok(keys) => {
                             for key in keys.into_iter().rev() {
                                 self.keys.push_front(Step::Keys(key));
@@ -274,6 +275,122 @@ impl Typist {
         self.pressed.as_deref().unwrap_or(&[])
     }
 }
+
+// ---- the keys of a text in CSL's `key_output` syntax (`\\(RET)`...) ----
+fn keys_of_special(key: SpecialKey, layout: KeyboardLayout) -> Option<Vec<CpcKey>> {
+    use CpcKey::*;
+    Some(match key {
+        SpecialKey::Esc => vec![Esc],
+        SpecialKey::Tab => vec![Tab],
+        SpecialKey::CapsLock => vec![CapsLock],
+        SpecialKey::Shift => vec![Shift],
+        SpecialKey::Ctrl => vec![Control],
+        SpecialKey::Copy => vec![Copy],
+        SpecialKey::Clr => vec![Clr],
+        SpecialKey::Del => vec![Del],
+        SpecialKey::Return => vec![Return],
+        SpecialKey::Enter => vec![KeypadEnter],
+        SpecialKey::ArrowLeft => vec![CursorLeft],
+        SpecialKey::ArrowRight => vec![CursorRight],
+        SpecialKey::ArrowUp => vec![CursorUp],
+        SpecialKey::ArrowDown => vec![CursorDown],
+        SpecialKey::F0 => vec![Keypad0],
+        SpecialKey::F1 => vec![Keypad1],
+        SpecialKey::F2 => vec![Keypad2],
+        SpecialKey::F3 => vec![Keypad3],
+        SpecialKey::F4 => vec![Keypad4],
+        SpecialKey::F5 => vec![Keypad5],
+        SpecialKey::F6 => vec![Keypad6],
+        SpecialKey::F7 => vec![Keypad7],
+        SpecialKey::F8 => vec![Keypad8],
+        SpecialKey::F9 => vec![Keypad9],
+        SpecialKey::LeftBrace => return layout.keys_of_char('{'),
+        SpecialKey::RightBrace => return layout.keys_of_char('}'),
+        SpecialKey::Backslash => return layout.keys_of_char('\\'),
+        SpecialKey::Quote => return layout.keys_of_char('\''),
+        SpecialKey::NoDelayNextKey => return None,
+    })
+}
+
+/// The keys of a text in CSL's `key_output` syntax (`\\(RET)`, `\\(ESC)`, `\\(CPY)`…, a newline
+/// is RETURN), one entry per key stroke, as a `key_output` types them. `--type` uses it.
+pub fn keys_of_text(text: &str, layout: KeyboardLayout) -> Result<Vec<Vec<CpcKey>>, String> {
+    // `{\(CTR)h}`: the keys of a group are pressed together, as in a CSL script (the escapes
+    // `\({)` and `\(})` are the characters themselves)
+    let bracket = |text: &str, wanted: char| {
+        text.char_indices()
+            .find(|&(at, c)| c == wanted && !text[..at].ends_with("\\("))
+            .map(|(at, _)| at)
+    };
+    let mut strokes = Vec::new();
+    let mut rest = text;
+    // only a group with a special key in it (`{\(CTR)h}`) is one: `{h}` stays the three characters
+    // it always was
+    let group = |text: &str| {
+        let open = bracket(text, '{')?;
+        let close = open + 1 + bracket(&text[open + 1..], '}')?;
+        text[open..close].contains("\\(").then_some((open, close))
+    };
+    while let Some((open, close)) = group(rest) {
+        let after = &rest[open + 1..];
+        let close = close - open - 1;
+        strokes.extend(keys_of_plain_text(&rest[..open], layout)?);
+        let mut group: Vec<CpcKey> = Vec::new();
+        for key in keys_of_plain_text(&after[..close], layout)?
+            .into_iter()
+            .flatten()
+        {
+            if !group.contains(&key) {
+                group.push(key);
+            }
+        }
+        strokes.push(group);
+        rest = &after[close + 1..];
+    }
+    strokes.extend(keys_of_plain_text(rest, layout)?);
+    Ok(strokes)
+}
+
+fn keys_of_plain_text(text: &str, layout: KeyboardLayout) -> Result<Vec<Vec<CpcKey>>, String> {
+    if text.is_empty() {
+        return Ok(Vec::new());
+    }
+    let output = cpclib_csl::KeyOutput::try_from(text)?;
+    Ok(output
+        .elements()
+        .iter()
+        .filter(|element| !matches!(element, KeyElement::Special(SpecialKey::NoDelayNextKey)))
+        .filter_map(|element| {
+            let keys = keys_of(element, layout);
+            if keys.is_none() {
+                eprintln!("cannot type {element}, skipped");
+            }
+            keys
+        })
+        .collect())
+}
+
+/// The keys of one element of a `key_output` (a group `{..}` is pressed together).
+/// The keys of one element of a CSL `key_output` (a character, a special key, keys pressed
+/// together).
+pub fn keys_of(element: &KeyElement, layout: KeyboardLayout) -> Option<Vec<CpcKey>> {
+    match element {
+        KeyElement::Character(c) => layout.keys_of_char(*c),
+        KeyElement::Special(key) => keys_of_special(*key, layout),
+        KeyElement::Simultaneous(elements) => {
+            let mut keys = Vec::new();
+            for element in elements {
+                for key in keys_of(element, layout)? {
+                    if !keys.contains(&key) {
+                        keys.push(key);
+                    }
+                }
+            }
+            Some(keys)
+        }
+    }
+}
+
 
 #[cfg(test)]
 mod tests {

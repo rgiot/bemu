@@ -1,21 +1,21 @@
 use smallvec::*;
 
-use crate::chip::*;
-use crate::counter::*;
-use crate::crtc::*;
-use crate::debug::DisassembledInstruction;
-use crate::expansion::{LargeRamExpansion, LargeRamExpansionPin, RamBankExpansion};
-use crate::expansion_port::{
+use bemu_base::chip::*;
+use bemu_base::counter::*;
+use bemu_chips::crtc::*;
+use bemu_chips::z80::DisassembledInstruction;
+use bemu_chips::expansion::{LargeRamExpansion, LargeRamExpansionPin, RamBankExpansion};
+use bemu_chips::expansion_port::{
     CpcSide, ExpansionDevice, ExpansionPin, ExpansionPort, PrinterDevice, PrinterPort,
 };
-use crate::fdc::{Fdc, FdcDrive};
-use crate::ga::*;
-use crate::keyboard::KeyboardMatrix;
-use crate::memory::*;
-use crate::pal::*;
-use crate::ppi::*;
-use crate::psg::{AudioConfig, BusControl, Psg, REG_IO_PORT_A};
-use crate::z80::*;
+use bemu_chips::fdc::{Fdc, FdcDrive};
+use bemu_chips::ga::*;
+use bemu_chips::keyboard::KeyboardMatrix;
+use bemu_chips::memory::*;
+use bemu_chips::pal::*;
+use bemu_chips::ppi::*;
+use bemu_chips::psg::{AudioConfig, BusControl, Psg, REG_IO_PORT_A};
+use bemu_chips::z80::*;
 
 use std::fmt;
 
@@ -61,16 +61,16 @@ pub struct Motherboard {
     rom_selector: UpperRomSelector,
     memory: Memory,
     /// The CPC+'s ASIC (its lock, register page, interrupts, DMA): `None` on a CPC.
-    asic: Option<Box<crate::asic::Asic>>,
+    asic: Option<Box<bemu_chips::asic::Asic>>,
     /// A card plugged into the expansion port extending RAM banking beyond
     /// the base machine's own 512K limit, if any (see `src/expansion.rs`).
     /// `None` is a stock machine - the common case, and the default.
     large_ram_expansion: Option<LargeRamExpansion>,
     fdc: Fdc,
     /// The cassette deck, with a tape in it.
-    tape: Option<Box<crate::tape::TapeDeck>>,
+    tape: Option<Box<bemu_media::tape::TapeDeck>>,
     /// The cassette recorder, recording what the CPC writes on its cassette port.
-    tape_recorder: Option<Box<crate::tape::TapeRecorder>>,
+    tape_recorder: Option<Box<bemu_media::tape::TapeRecorder>>,
     /// What port B's bit 7 (the cassette input) reads with no tape playing: 0 on the CPCs with a
     /// cassette port, 1 on the CPC+ (CRTC 3), which has none (Shaker A4 prints port B as #DE/#DF on
     /// a real 6128+).
@@ -129,7 +129,7 @@ pub struct Motherboard {
     /// DDI-1 on a 464.
     disc_interface: bool,
     /// The ROMs' language, so what the keys type.
-    keyboard_layout: crate::keyboard::KeyboardLayout,
+    keyboard_layout: bemu_chips::keyboard::KeyboardLayout,
 
     // Counter of t-states (to be removed later)
     t_state_counter: Counter,
@@ -251,13 +251,13 @@ pub struct MotherboardBuilder {
     /// The type of CRTC in the motherboard
     crtc_type: Option<CrtcType>,
     /// Which of the two classic Gate Array chip families is fitted - see
-    /// [`crate::ga::GateArrayType`]'s own doc comment.
-    ga_type: Option<crate::ga::GateArrayType>,
+    /// [`bemu_chips::ga::GateArrayType`]'s own doc comment.
+    ga_type: Option<bemu_chips::ga::GateArrayType>,
     /// The manufacturer identity the firmware reads back via PPI port B
     /// (bits 1-3) to pick which name ("Amstrad", "Schneider", ...) to print
     /// in the boot banner.
     brand: Option<Brand>,
-    keyboard_layout: Option<crate::keyboard::KeyboardLayout>,
+    keyboard_layout: Option<bemu_chips::keyboard::KeyboardLayout>,
     #[cfg(feature = "playcity")]
     playcity: bool,
     #[cfg(feature = "digiblaster")]
@@ -290,10 +290,10 @@ impl MotherboardBuilder {
     }
 
     /// Which of the two classic Gate Array chip families is fitted - see
-    /// [`crate::ga::GateArrayType`]'s own doc comment. Defaults to the
+    /// [`bemu_chips::ga::GateArrayType`]'s own doc comment. Defaults to the
     /// 40010 (unset), matching what this emulator always modelled before
     /// this option existed.
-    pub fn set_gate_array_type(&mut self, ga_type: crate::ga::GateArrayType) -> &mut Self {
+    pub fn set_gate_array_type(&mut self, ga_type: bemu_chips::ga::GateArrayType) -> &mut Self {
         self.ga_type = Some(ga_type);
         self
     }
@@ -312,7 +312,7 @@ impl MotherboardBuilder {
     }
 
     /// The French ROMs (AZERTY keyboard), on a 6128 only, or the English ones.
-    pub fn set_keyboard_layout(&mut self, layout: crate::keyboard::KeyboardLayout) -> &mut Self {
+    pub fn set_keyboard_layout(&mut self, layout: bemu_chips::keyboard::KeyboardLayout) -> &mut Self {
         self.keyboard_layout = Some(layout);
         self
     }
@@ -391,7 +391,7 @@ impl MotherboardBuilder {
         self
     }
 
-    /// Plugs a [`crate::expansion::LargeRamExpansion`] (the standard
+    /// Plugs a [`bemu_chips::expansion::LargeRamExpansion`] (the standard
     /// Yarek/RAM7/CPC4MB-style >512K protocol) into the expansion port,
     /// with `bank_count` 64kb banks fitted (up to 64 = 4MB). See
     /// [`Motherboard::plug_large_ram_expansion`].
@@ -420,7 +420,7 @@ impl MotherboardBuilder {
     }
 
     /// The Gate Array chosen (the default one if unset).
-    pub fn gate_array_type(&self) -> crate::ga::GateArrayType {
+    pub fn gate_array_type(&self) -> bemu_chips::ga::GateArrayType {
         self.ga_type.unwrap_or_default()
     }
 
@@ -453,19 +453,19 @@ impl MotherboardBuilder {
         }
         #[cfg(feature = "willy")]
         if let Some(base) = self.willy_opl3 {
-            motherboard.plug_expansion(Box::new(crate::willy::Opl3Lpt::new(base)));
+            motherboard.plug_expansion(Box::new(bemu_ext_willy::willy::Opl3Lpt::new(base)));
         }
         #[cfg(feature = "digiblaster")]
         if self.digiblaster {
             motherboard.plug_printer(Box::new(crate::sound_cards::Digiblaster::default()));
         }
         if self.dmp2000 {
-            let mut printer = crate::dmp2000::Dmp2000::with_os_rom(crate::roms::OS6128);
+            let mut printer = bemu_ext_dmp2000::dmp2000::Dmp2000::with_os_rom(bemu_base::roms::OS6128);
             if let Some(prefix) = self.dmp2000_export {
                 printer.export_to(prefix);
             }
             // its own characters: the EPROM it has, or the one it is given
-            if let Err(e) = printer.load_font_rom(self.dmp2000_font.unwrap_or(crate::roms::DMP2000))
+            if let Err(e) = printer.load_font_rom(self.dmp2000_font.unwrap_or(bemu_base::roms::DMP2000))
             {
                 eprintln!("DMP2000's EPROM: {e}");
             }
@@ -598,7 +598,7 @@ impl Motherboard {
             return;
         };
         #[cfg(not(target_arch = "wasm32"))]
-        match crate::disc_image::save_disc_file(&file, image) {
+        match bemu_media::disc_image::save_disc_file(&file, image) {
             Ok(()) => {
                 self.fdc.mark_saved(drive);
                 eprintln!("{file}: saved");
@@ -616,15 +616,15 @@ impl Motherboard {
     }
 
     /// Put `image` in `drive` (None ejects), the disc there saved first if it was written to.
-    pub fn insert_disc(&mut self, drive: FdcDrive, image: Option<crate::disc_image::DiscImage>) {
+    pub fn insert_disc(&mut self, drive: FdcDrive, image: Option<bemu_media::disc_image::DiscImage>) {
         self.save_disc(drive);
         self.fdc.insert_image(drive, image);
     }
 
     /// Put `tape` in the cassette deck (rewound, PLAY down: it plays when the CPC starts the
     /// motor); `None` ejects it.
-    pub fn insert_tape(&mut self, tape: Option<crate::tape::Tape>) {
-        self.tape = tape.map(|tape| Box::new(crate::tape::TapeDeck::new(tape)));
+    pub fn insert_tape(&mut self, tape: Option<bemu_media::tape::Tape>) {
+        self.tape = tape.map(|tape| Box::new(bemu_media::tape::TapeDeck::new(tape)));
         if self.tape.is_none() {
             self.ppi.set_pin(PpiPin::B7, self.cassette_idle);
         }
@@ -693,7 +693,7 @@ impl Motherboard {
 
     /// The sound chips of the cards, named (`right`, `left` for a PlayCity), for the sound
     /// export.
-    pub fn expansion_sound_chips(&mut self) -> Vec<(&'static str, &mut crate::psg::Psg)> {
+    pub fn expansion_sound_chips(&mut self) -> Vec<(&'static str, &mut bemu_chips::psg::Psg)> {
         self.expansion_port
             .as_deref_mut()
             .map(|port| {
@@ -766,15 +766,15 @@ impl Motherboard {
         self.tape_recorder.take().map(|recorder| recorder.to_cdt())
     }
 
-    pub fn tape_recorder(&self) -> Option<&crate::tape::TapeRecorder> {
+    pub fn tape_recorder(&self) -> Option<&bemu_media::tape::TapeRecorder> {
         self.tape_recorder.as_deref()
     }
 
-    pub fn tape_deck(&self) -> Option<&crate::tape::TapeDeck> {
+    pub fn tape_deck(&self) -> Option<&bemu_media::tape::TapeDeck> {
         self.tape.as_deref()
     }
 
-    pub fn tape_deck_mut(&mut self) -> Option<&mut crate::tape::TapeDeck> {
+    pub fn tape_deck_mut(&mut self) -> Option<&mut bemu_media::tape::TapeDeck> {
         self.tape.as_deref_mut()
     }
 
@@ -1324,7 +1324,7 @@ impl Motherboard {
 
     /// Watch `address`: [`Self::pc_watch_hit`] tells whether an instruction there was reached since
     /// (`None`: no watch). One comparison per instruction while a watch is set: the typist waits so
-    /// for the firmware to read the keyboard (see [`crate::typist::Typist::when_waiting_for_a_key`]).
+    /// for the firmware to read the keyboard (see `Typist::when_waiting_for_a_key` in bemu-basic).
     pub fn watch_pc(&mut self, address: Option<u16>) {
         self.pc_watch = address.map(|address| (address, false));
     }
@@ -1870,17 +1870,17 @@ impl Motherboard {
             // DD CB d op: `ir` is the displacement, the opcode follows.
             let opcode = read();
             instruction_bytes.push(opcode);
-            crate::z80::decoder::with_operands(current_prefix, opcode, [ir, 0])
+            bemu_chips::z80::decoder::with_operands(current_prefix, opcode, [ir, 0])
         } else {
             let mut operands = [0u8; 2];
             for operand in operands
                 .iter_mut()
-                .take(crate::z80::decoder::nb_operand_bytes(current_prefix, ir) as usize)
+                .take(bemu_chips::z80::decoder::nb_operand_bytes(current_prefix, ir) as usize)
             {
                 *operand = read();
                 instruction_bytes.push(*operand);
             }
-            crate::z80::decoder::with_operands(current_prefix, ir, operands)
+            bemu_chips::z80::decoder::with_operands(current_prefix, ir, operands)
         };
 
         DisassembledInstruction {
@@ -1982,8 +1982,8 @@ impl Motherboard {
         self.ga
             .set_c_vsync_needs_crtc_vsync(matches!(crtc_type, CrtcType::Crtc3 | CrtcType::Crtc4));
         self.ga.set_sync_black_lag_ticks(match crtc_type {
-            CrtcType::Crtc3 | CrtcType::Crtc4 => crate::ga::ASIC_SYNC_BLACK_LAG_TICKS,
-            _ => crate::ga::SYNC_BLACK_LAG_TICKS,
+            CrtcType::Crtc3 | CrtcType::Crtc4 => bemu_chips::ga::ASIC_SYNC_BLACK_LAG_TICKS,
+            _ => bemu_chips::ga::SYNC_BLACK_LAG_TICKS,
         });
     }
 
@@ -2110,23 +2110,23 @@ impl Motherboard {
 
     /// Put `cartridge` in the slot of a CPC+ (`None`: its system cartridge). Restart it
     /// afterwards, as the cartridge is changed with the power off.
-    pub fn insert_cartridge(&mut self, cartridge: Option<crate::asic::Cartridge>) {
+    pub fn insert_cartridge(&mut self, cartridge: Option<bemu_chips::asic::Cartridge>) {
         self.memory.insert_cartridge(cartridge);
     }
 
     /// The cartridge in the slot of a CPC+ (`None`: its system cartridge, or a CPC).
-    pub fn cartridge(&self) -> Option<&crate::asic::Cartridge> {
+    pub fn cartridge(&self) -> Option<&bemu_chips::asic::Cartridge> {
         self.memory.inserted_cartridge()
     }
 
     /// The cartridge of a CPC+, the system one included (`None`: a CPC).
-    pub fn any_cartridge(&self) -> Option<&crate::asic::Cartridge> {
+    pub fn any_cartridge(&self) -> Option<&bemu_chips::asic::Cartridge> {
         self.memory.cartridge()
     }
 
     /// One byte of cartridge page `page` (a CPC+), whatever is paged.
     pub fn read_cartridge_byte(&self, page: u8, offset: u16) -> Option<u8> {
-        use crate::memory::Readable;
+        use bemu_chips::memory::Readable;
         Some(self.memory.cartridge()?.page(page).read(offset & 0x3fff))
     }
 
@@ -2148,7 +2148,7 @@ impl Motherboard {
     }
 
     /// The CPC+'s ASIC.
-    pub fn asic(&self) -> Option<&crate::asic::Asic> {
+    pub fn asic(&self) -> Option<&bemu_chips::asic::Asic> {
         self.asic.as_deref()
     }
 
@@ -2202,9 +2202,9 @@ impl Motherboard {
     /// Fit the French ROMs (AZERTY) or the English ones: the French ones exist for the 6128 only.
     pub fn set_keyboard_layout(
         &mut self,
-        layout: crate::keyboard::KeyboardLayout,
+        layout: bemu_chips::keyboard::KeyboardLayout,
     ) -> Result<(), String> {
-        if layout == crate::keyboard::KeyboardLayout::French
+        if layout == bemu_chips::keyboard::KeyboardLayout::French
             && !matches!(self.model, CpcModel::Cpc6128 | CpcModel::Cpc6128Plus)
         {
             return Err(format!(
@@ -2218,7 +2218,7 @@ impl Motherboard {
     }
 
     /// What the keys type, as the ROMs fitted say.
-    pub fn keyboard_layout(&self) -> crate::keyboard::KeyboardLayout {
+    pub fn keyboard_layout(&self) -> bemu_chips::keyboard::KeyboardLayout {
         self.keyboard_layout
     }
 
@@ -2423,11 +2423,11 @@ impl Motherboard {
     /// current CPU mapping, ROMs ignored.
     pub fn read_physical_ram(
         &self,
-        page: crate::memory::PageNumber,
-        bank: crate::memory::BankNumber,
+        page: bemu_chips::memory::PageNumber,
+        bank: bemu_chips::memory::BankNumber,
         offset: u16,
     ) -> u8 {
-        use crate::memory::{BankConfig, MemoryConfig, RamConfig};
+        use bemu_chips::memory::{BankConfig, MemoryConfig, RamConfig};
         let config = MemoryConfig(
             MemoryConfig::default().0,
             RamConfig([BankConfig(page, bank); 4]),
@@ -3011,7 +3011,7 @@ mod model_test {
             0x8000,
             &[0x01, 0xc4, 0x7f, 0xed, 0x49, 0x3e, 0x42, 0x32, 0x00, 0x40],
         );
-        mb.cpu_mut().reg16_mut(crate::z80::Reg16::Pc).set(0x8000);
+        mb.cpu_mut().reg16_mut(bemu_chips::z80::Reg16::Pc).set(0x8000);
         for _ in 0..4 {
             mb.execute_next_opcode_no_video();
         }
@@ -3049,7 +3049,7 @@ mod model_test {
             0x8000,
             &[0x01, 0xc4, 0x01, 0xed, 0x49, 0x3e, 0x42, 0x32, 0x00, 0x40],
         );
-        mb.cpu_mut().reg16_mut(crate::z80::Reg16::Pc).set(0x8000);
+        mb.cpu_mut().reg16_mut(bemu_chips::z80::Reg16::Pc).set(0x8000);
         for _ in 0..4 {
             mb.execute_next_opcode_no_video();
         }
@@ -3066,7 +3066,7 @@ mod model_test {
         let lower_rom: Vec<u8> = (0..0x4000).map(|address| mb.read_byte(address)).collect();
         assert_ne!(
             &lower_rom[..],
-            &crate::roms::OS6128[..],
+            &bemu_base::roms::OS6128[..],
             "the lower ROM is the cartridge's (Plus) firmware"
         );
 

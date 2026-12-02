@@ -12,7 +12,7 @@
 //!    oscillator free-runs too;
 //!  - the beam is blanked while it flies back, and the tube shows a limited
 //!    number of pixels per line and lines per frame.
-use crate::ga::{RgbLevels, Sync};
+use bemu_chips::ga::{RgbLevels, Sync};
 use image::*;
 
 /// Ticks (1/16 usec) of a line the line oscillator runs when no HSYNC
@@ -24,9 +24,9 @@ const RASTER_LINE_LENGTH: usize = 64 * 16;
 /// oscillator restarted: the C-VSYNC begins at the end of the 2nd HSYNC of the VSYNC).
 /// Three pixels earlier than that: where AMSpiriT puts the 640 pixels of a
 /// standard screen (x=64..703 of its 768 wide picture). The Gate Array's output comes out
-/// [`crate::ga::PALETTE_LOOKUP_LAG_TICKS`] after its pixels are resolved, so the picture starts that
+/// [`bemu_chips::ga::PALETTE_LOOKUP_LAG_TICKS`] after its pixels are resolved, so the picture starts that
 /// much later.
-const MONITOR_FIRST_PIXEL: usize = 8 * 16 - 2 + crate::ga::PALETTE_LOOKUP_LAG_TICKS;
+const MONITOR_FIRST_PIXEL: usize = 8 * 16 - 2 + bemu_chips::ga::PALETTE_LOOKUP_LAG_TICKS;
 const MONITOR_ACTIVE_PIXELS: usize = 48 * 16;
 const MONITOR_HEIGHT: usize = 272;
 const MONITOR_FIRST_LINE: usize = 31;

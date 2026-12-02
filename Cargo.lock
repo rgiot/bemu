@@ -209,6 +209,7 @@ dependencies = [
  "axum",
  "bemu-base",
  "bemu-chips",
+ "bemu-core",
  "bemu-ext-albireo",
  "bemu-ext-booster",
  "bemu-ext-dandanator",
@@ -750,7 +751,26 @@ dependencies = [
  "delegate 0.5.1",
  "lazy_static",
  "num",
+ "smallvec",
  "ym2149",
+]
+
+[[package]]
+name = "bemu-core"
+version = "0.1.0"
+dependencies = [
+ "bemu-base",
+ "bemu-chips",
+ "bemu-ext-digiblaster",
+ "bemu-ext-dmp2000",
+ "bemu-ext-playcity",
+ "bemu-ext-willy",
+ "bemu-media",
+ "cpclib-bemu-api",
+ "delegate 0.5.1",
+ "image 0.23.14",
+ "serde_json",
+ "smallvec",
 ]
 
 [[package]]

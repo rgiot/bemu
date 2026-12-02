@@ -10,7 +10,7 @@
 //! expressed as an axis pair (-1..=1 each). The virtual stick can press two
 //! directions together for diagonal movement.
 
-use crate::keyboard::CpcKey;
+use bemu_chips::keyboard::CpcKey;
 use crate::motherboard::Motherboard;
 
 /// One joystick's state: a direction and three fire buttons.

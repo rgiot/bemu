@@ -39,9 +39,9 @@ pub use bemu_base::roms;
 pub mod shakerland;
 pub mod snapshot;
 #[cfg(any(feature = "playcity", feature = "digiblaster"))]
-pub mod sound_cards;
+pub use bemu_core::sound_cards;
 pub mod sound_export;
-pub mod state;
+pub use bemu_core::state;
 pub use bemu_base::symbols;
 pub use bemu_media::tape;
 pub mod typist;
@@ -54,7 +54,7 @@ pub use bemu_chips::z80;
 pub use bemu_chips::memory;
 pub mod paging;
 
-pub mod monitor;
+pub use bemu_core::monitor;
 
 /// The machine a front end drives (Android, libretro): settings, media, input, one frame at a time.
 #[cfg(not(target_arch = "wasm32"))]
@@ -64,7 +64,7 @@ pub mod machine;
 #[cfg(all(feature = "databases", feature = "gui", not(target_arch = "wasm32")))]
 pub mod catalogue_view;
 
-pub mod motherboard;
+pub use bemu_core::motherboard;
 
 pub use bemu_base::counter;
 pub mod debug;
@@ -75,8 +75,8 @@ pub mod commands;
 pub mod debug_server;
 pub mod display;
 pub mod frame;
-pub mod input;
-pub mod joystick;
+pub use bemu_core::input;
+pub use bemu_core::joystick;
 #[cfg(feature = "gui")]
 pub mod ui;
 

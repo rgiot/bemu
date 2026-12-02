@@ -8,7 +8,7 @@ pub use bemu_api::{
 };
 
 use crate::motherboard::Motherboard;
-use crate::z80::{HasValue, InterruptMode, Reg16, Reg8};
+use bemu_chips::z80::{HasValue, InterruptMode, Reg16, Reg8};
 
 // ------------------------------------------------------------------- Z80
 
@@ -149,7 +149,7 @@ pub fn psg(mb: &Motherboard) -> Psg {
 
 /// The format a track's sector IDs name: AMSDOS's Data (&C1-&C9), System (&41-&49) or IBM
 /// (&01-&08), else its sectors and their IDs ("10 sectors &C1-&CA").
-pub fn format_name(track: &crate::disc_image::Track) -> String {
+pub fn format_name(track: &bemu_media::disc_image::Track) -> String {
     let ids: Vec<u8> = track.sectors.iter().map(|s| s.r).collect();
     let all = |range: std::ops::RangeInclusive<u8>| {
         ids.len() == range.clone().count() && ids.iter().all(|r| range.contains(r))
@@ -169,7 +169,7 @@ pub fn format_name(track: &crate::disc_image::Track) -> String {
 
 /// A track in a word: unformatted, the standard 9 sectors of 512 bytes, or another layout (a
 /// protection, a more packed format), weak sectors (several copies of their data) above all.
-pub fn track_kind(track: Option<&crate::disc_image::Track>) -> TrackKind {
+pub fn track_kind(track: Option<&bemu_media::disc_image::Track>) -> TrackKind {
     match track {
         None => TrackKind::Unformatted,
         Some(track) if track.sectors.iter().any(|s| s.copies() > 1) => TrackKind::WeakSectors,
@@ -183,7 +183,7 @@ pub fn track_kind(track: Option<&crate::disc_image::Track>) -> TrackKind {
 
 /// The disc of drive `unit` as the head sees it (`None`: no disc).
 pub fn disc(mb: &Motherboard, unit: usize) -> Option<Disc> {
-    use crate::fdc::FdcDrive as Drive;
+    use bemu_chips::fdc::FdcDrive as Drive;
     let drive = if unit == 0 { Drive::A } else { Drive::B };
     let fdc = mb.fdc();
     let disc = fdc.image(drive)?;
@@ -258,7 +258,7 @@ pub fn disc(mb: &Motherboard, unit: usize) -> Option<Disc> {
 
 /// `GET /api/fdc`: the status registers, the phase, the drives and their discs.
 pub fn fdc(mb: &Motherboard) -> Fdc {
-    use crate::fdc::FdcDrive as Drive;
+    use bemu_chips::fdc::FdcDrive as Drive;
     let fdc = mb.fdc();
     let [st0, st1, st2] = fdc.status_registers();
     Fdc {
@@ -336,7 +336,7 @@ mod tests {
 
     #[test]
     fn a_track_is_named_by_its_sectors() {
-        use crate::disc_image::{Sector, Track};
+        use bemu_media::disc_image::{Sector, Track};
         let track = |ids: &[u8], n: u8| Track {
             sectors: ids.iter().map(|&r| Sector::new(0, 0, r, n, 0xe5)).collect(),
             track: 0,
