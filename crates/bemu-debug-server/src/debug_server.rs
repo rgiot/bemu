@@ -26,13 +26,13 @@
 //! `Bnn:hhhh` physical locations), `keytype`, `events` (Server-Sent Events), `history`,
 //! `screenshot`, `media`, `snapshot`, the chips (`memmap`, `crtc`, `ga`, `psg`, `fdc`, `drive`),
 //! BASIC (`basic`, `basic_state`, `basic_listing`, `basic_export`, `basic_bp`, `basic_step`,
-//! `basic_runto`, see [`crate::basic_program`]), the beam (`beam`, `raster_bp`, in AMSpiriT's
+//! `basic_runto`, see [`bemu_basic::basic_program`]), the beam (`beam`, `raster_bp`, in AMSpiriT's
 //! video buffer coordinates or in NOPs: 64 a line, 19968 a frame) and `doc`.
 //!
 //! Extensions to the AMSpiriT API - listed in `/api/doc` with `"extension":true`, and in
 //! `/api/ping`'s `features` - add what debuggers of rasm/basm/ACE programs need:
 //! `/api/breakpoints` for advanced breakpoints (memory/IO watchpoints, ranges and masks, stop or
-//! watch, conditions, see [`crate::breakpoints`]), the `watch` event for watch hits,
+//! watch, conditions, see [`bemu_debug::breakpoints`]), the `watch` event for watch hits,
 //! `reason`/`kind`/`name`/`access`/`beam`/`counters`/`cmd_seq` in `z80_bp` events, `/api/counters`
 //! (named counters of the NOPs run), `/api/run_to`, the step modes, the symbols. Replies identify
 //! this emulator with `"frontend":"bemu"`.
@@ -54,16 +54,16 @@ use bemu_api::*;
 use bemu_api as api;
 use serde_json::{json, Value};
 
-use crate::basic_program::{self, BasicState};
-use crate::breakpoints::{
+use bemu_basic::basic_program::{self, BasicState};
+use bemu_debug::breakpoints::{
     AdvancedBreakpoint, BreakpointAccess, BreakpointKind, Condition, ConditionContext,
     CounterAction, RunMode,
 };
-use crate::keyboard::CpcKey;
-use crate::memory::PhysicalAddress;
-use crate::monitor::Monitor;
-use crate::motherboard::{BusAccess, BusAccessKind, Motherboard};
-use crate::z80::{HasValue, InterruptMode, Reg16, Reg8};
+use bemu_chips::keyboard::CpcKey;
+use bemu_chips::memory::PhysicalAddress;
+use bemu_core::monitor::Monitor;
+use bemu_core::motherboard::{BusAccess, BusAccessKind, Motherboard};
+use bemu_chips::z80::{HasValue, InterruptMode, Reg16, Reg8};
 
 /// AMSpiriT's port, the CPC 6128's name.
 pub const DEFAULT_PORT: u16 = 6128;
@@ -392,7 +392,7 @@ pub struct DebugServer {
     typing: VecDeque<Vec<CpcKey>>,
     typed_pressed: Option<Vec<CpcKey>>,
     /// What starts a disc or a tape by itself (see [`Self::autorun`]): typed once BASIC is ready.
-    autostart: Option<crate::typist::Typist>,
+    autostart: Option<bemu_basic::typist::Typist>,
     typing_next_at: usize,
     /// Stops reported (breakpoint hits), for the emulation loop to show.
     last_stop: Option<u16>,
@@ -419,7 +419,7 @@ pub struct DebugServer {
     basic_target: Option<BasicTarget>,
     pending_basic: Option<PendingBasic>,
     /// Names of addresses, for the breakpoints and the history.
-    symbols: crate::symbols::SymbolTable,
+    symbols: bemu_base::symbols::SymbolTable,
     /// Run until the CPU reaches this address (step over, run to), then pause.
     run_to: Option<u16>,
     /// The beam kept is from before the debugger was idle (see `forget_beam`).
@@ -1163,7 +1163,7 @@ impl DebugServer {
     }
 
     /// The names known for addresses.
-    pub fn symbols(&self) -> &crate::symbols::SymbolTable {
+    pub fn symbols(&self) -> &bemu_base::symbols::SymbolTable {
         &self.symbols
     }
 
@@ -1220,7 +1220,7 @@ impl DebugServer {
     pub fn type_text(
         &mut self,
         text: &str,
-        layout: crate::keyboard::KeyboardLayout,
+        layout: bemu_chips::keyboard::KeyboardLayout,
     ) -> Result<(), String> {
         let mut keys = Vec::new();
         for c in text.chars() {
@@ -1263,7 +1263,7 @@ impl DebugServer {
         // a power cycle, not a reset: a program that reads the RAM it never wrote (Logon System's
         // Red Pill) needs the machine as it is at power on, not the previous program's leftovers
         motherboard.power_cycle();
-        self.autostart = Some(crate::autorun::typist(text, motherboard));
+        self.autostart = Some(bemu_basic::autorun::typist(text, motherboard));
     }
 
     /// Power the machine off and on, then once BASIC waits for a key run `inject` on it (a program put in
@@ -1273,10 +1273,10 @@ impl DebugServer {
         &mut self,
         motherboard: &mut Motherboard,
         text: &str,
-        inject: Option<crate::motherboard::PcTrigger>,
+        inject: Option<bemu_core::motherboard::PcTrigger>,
     ) {
         motherboard.power_cycle();
-        let mut typist = crate::autorun::typist(text, motherboard);
+        let mut typist = bemu_basic::autorun::typist(text, motherboard);
         if let Some(inject) = inject {
             typist = typist.with_inject(inject);
         }
@@ -1419,7 +1419,7 @@ impl DebugServer {
             ("GET", "/api/history") => self.history_list(request, motherboard),
             ("GET", "/api/screenshot") => self.screenshot(request, monitor),
             ("POST", "/api/media") => self.media(request, motherboard),
-            ("GET", "/api/snapshot") => crate::snapshot::save_sna_bytes(motherboard)
+            ("GET", "/api/snapshot") => bemu_snapshot::snapshot::save_sna_bytes(motherboard)
                 .map_err(ApiError::new)
                 .map(|body| ApiResponse {
                     status: 200,
@@ -1435,7 +1435,7 @@ impl DebugServer {
             ("GET", "/api/ga") => Ok(reply(&ga_state(motherboard))),
             ("GET", "/api/psg") => Ok(reply(&psg_state(motherboard))),
             ("GET", "/api/fdc") => Ok(reply(&fdc_state(motherboard))),
-            ("GET", "/api/asic") => Ok(reply(&crate::state::asic(motherboard))),
+            ("GET", "/api/asic") => Ok(reply(&bemu_core::state::asic(motherboard))),
             ("POST", "/api/drive") => self.drive_command(request, motherboard),
             ("GET", "/api/beam") => self.beam_position(request),
             ("GET", "/api/raster_bp") => Ok(reply(&RasterBreakpoints {
@@ -2020,7 +2020,7 @@ impl DebugServer {
         // where each byte goes: a RAM bank and an offset in it
         let places: Vec<(u16, u16)> = match at {
             Location::Cpu(address) => {
-                let through = crate::paging::Paging::from_api(&write.paging.unwrap_or_default(), motherboard);
+                let through = bemu_debug::paging::Paging::from_api(&write.paging.unwrap_or_default(), motherboard);
                 (0..data.len())
                     .map(|i| through.write_location(motherboard, address.wrapping_add(i as u16)))
                     .collect()
@@ -2324,7 +2324,7 @@ impl DebugServer {
     }
 
     /// Names for addresses (a snapshot's labels, symbol files), added to those known.
-    pub fn add_symbols(&mut self, symbols: &crate::symbols::SymbolTable) {
+    pub fn add_symbols(&mut self, symbols: &bemu_base::symbols::SymbolTable) {
         self.symbols.extend(symbols);
     }
 
@@ -2508,8 +2508,8 @@ impl DebugServer {
         let query: MediaQuery = query_as(request)?;
         let name = query.name.as_deref().unwrap_or("");
         let drive = match ranged("drive", query.drive, 0, 1)? {
-            None | Some(0) => crate::fdc::FdcDrive::A,
-            _ => crate::fdc::FdcDrive::B,
+            None | Some(0) => bemu_chips::fdc::FdcDrive::A,
+            _ => bemu_chips::fdc::FdcDrive::B,
         };
         let lower_name = name.to_ascii_lowercase();
         let mut loaded = MediaLoaded {
@@ -2518,7 +2518,7 @@ impl DebugServer {
         };
         if bytes.starts_with(b"MV - SNA") {
             let breakpoints =
-                crate::snapshot::load_sna_bytes(motherboard, bytes).map_err(ApiError::new)?;
+                bemu_snapshot::snapshot::load_sna_bytes(motherboard, bytes).map_err(ApiError::new)?;
             for brk in &breakpoints.exec {
                 self.add_exec_breakpoint(brk.address, motherboard);
             }
@@ -2533,11 +2533,11 @@ impl DebugServer {
                 loaded.warnings = Some(breakpoints.ignored.iter().map(ToString::to_string).collect());
             }
         } else if bytes.get(8..12) == Some(b"AMS!".as_slice())
-            || crate::disc_image::split_disc_spec(name)
+            || bemu_media::disc_image::split_disc_spec(name)
                 .0
                 .to_ascii_lowercase()
                 .ends_with(".cpr")
-            || crate::disc_image::split_disc_spec(name)
+            || bemu_media::disc_image::split_disc_spec(name)
                 .1
                 .is_some_and(|entry| entry.to_ascii_lowercase().ends_with(".cpr"))
         {
@@ -2547,8 +2547,8 @@ impl DebugServer {
             if !motherboard.model().is_plus() {
                 return Err(ApiError::new("a cartridge goes in a CPC+"));
             }
-            let (file, entry) = crate::disc_image::split_disc_spec(name);
-            let cartridge = crate::asic::Cartridge::from_bytes(bytes, file, entry)
+            let (file, entry) = bemu_media::disc_image::split_disc_spec(name);
+            let cartridge = bemu_chips::asic::Cartridge::from_bytes(bytes, file, entry)
                 .map_err(ApiError::new)?;
             motherboard.insert_cartridge(Some(cartridge));
             motherboard.restart();
@@ -2557,22 +2557,22 @@ impl DebugServer {
             || bytes.starts_with(b"EXTENDED CPC DSK")
             || bytes.starts_with(b"HXCPICFE")
             || bytes.starts_with(b"HXCHFEV3")
-            || (crate::disc_image::is_archive(bytes)
+            || (bemu_media::disc_image::is_archive(bytes)
                 && [".zip", ".7z", ".rar", ".gz", ".tgz"].iter().any(|ext| {
-                    crate::disc_image::split_disc_spec(name)
+                    bemu_media::disc_image::split_disc_spec(name)
                         .0
                         .to_ascii_lowercase()
                         .ends_with(ext)
                 }))
         {
             // a DSK, an HFE, or a zip archive holding one (`name` may be `games.zip#side b.dsk`)
-            let (file, entry) = crate::disc_image::split_disc_spec(name);
+            let (file, entry) = bemu_media::disc_image::split_disc_spec(name);
             let image =
-                crate::disc_image::load_disc_bytes(bytes, file, entry).map_err(ApiError::new)?;
+                bemu_media::disc_image::load_disc_bytes(bytes, file, entry).map_err(ApiError::new)?;
             motherboard.insert_disc(drive, Some(image));
             loaded.media = "dsk".to_owned();
         } else if bytes.starts_with(b"ZXTape!") {
-            let tape = crate::tape::Tape::from_cdt(bytes).map_err(ApiError::new)?;
+            let tape = bemu_media::tape::Tape::from_cdt(bytes).map_err(ApiError::new)?;
             if !tape.notes.is_empty() {
                 loaded.warnings = Some(tape.notes.iter().map(ToString::to_string).collect());
             }
@@ -2600,7 +2600,7 @@ impl DebugServer {
     fn keytype(
         &mut self,
         request: &ApiRequest,
-        layout: crate::keyboard::KeyboardLayout,
+        layout: bemu_chips::keyboard::KeyboardLayout,
     ) -> ApiResult {
         let typed: KeyType = body_as(request)?;
         let text = typed.text.ok_or_else(|| {
@@ -2728,7 +2728,7 @@ fn composite(
 }
 
 /// `0xRRGGBB` of a GA colour.
-fn rgb(levels: crate::ga::RgbLevels) -> u32 {
+fn rgb(levels: bemu_chips::ga::RgbLevels) -> u32 {
     let to_u8 = |v: f32| (v * 255.0 / 100.0).round().clamp(0.0, 255.0) as u32;
     to_u8(levels.r()) << 16 | to_u8(levels.g()) << 8 | to_u8(levels.b())
 }
@@ -2738,7 +2738,7 @@ fn ga(motherboard: &Motherboard) -> Value {
 }
 
 fn ga_state(motherboard: &Motherboard) -> GateArray {
-    use crate::ga::VideoMode;
+    use bemu_chips::ga::VideoMode;
     let ga = motherboard.ga();
     let palette = ga.palette();
     let mmr = motherboard.mmr();
@@ -2771,7 +2771,7 @@ fn psg(motherboard: &Motherboard) -> Value {
 }
 
 fn psg_state(motherboard: &Motherboard) -> Psg {
-    crate::state::psg(motherboard)
+    bemu_core::state::psg(motherboard)
 }
 
 fn fdc(motherboard: &Motherboard) -> Value {
@@ -2779,12 +2779,12 @@ fn fdc(motherboard: &Motherboard) -> Value {
 }
 
 fn fdc_state(motherboard: &Motherboard) -> Fdc {
-    crate::state::fdc(motherboard)
+    bemu_core::state::fdc(motherboard)
 }
 
 /// `GET /api/asic`: a CPC+'s ASIC (`null` on a CPC).
 fn asic(motherboard: &Motherboard) -> Value {
-    to_json(&crate::state::asic(motherboard))
+    to_json(&bemu_core::state::asic(motherboard))
 }
 
 /// `POST /api/drive?drive=0|1[&kind=3|3.5][&flip=1]`: make a drive a 3" or a 3.5" one, turn the
@@ -2796,7 +2796,7 @@ impl DebugServer {
         request: &ApiRequest,
         motherboard: &mut Motherboard,
     ) -> Result<ApiResponse, ApiError> {
-        use crate::fdc::DriveKind;
+        use bemu_chips::fdc::DriveKind;
         let command: DriveCommand = query_as(request)?;
         let drive = match ranged("drive", command.drive, 0, 1)? {
             None | Some(0) => "drive-a",
@@ -2844,21 +2844,21 @@ impl DebugServer {
 /// `GET /api/memmap`: each 16K region of the CPU's view, with the ROM
 /// read there if any and the absolute RAM bank (written there in any case).
 fn memmap(motherboard: &Motherboard) -> Value {
-    let paging = crate::paging::Paging::from_api(&bemu_api::Paging::default(), motherboard);
+    let paging = bemu_debug::paging::Paging::from_api(&bemu_api::Paging::default(), motherboard);
     to_json(&memmap_state(motherboard, &paging))
 }
 
 /// `GET /api/memmap[?paging=]`.
 fn memmap_request(request: &ApiRequest, motherboard: &Motherboard) -> ApiResult {
     let query: MemMapQuery = query_as(request)?;
-    let paging = crate::paging::Paging::from_api(&query.paging.unwrap_or_default(), motherboard);
+    let paging = bemu_debug::paging::Paging::from_api(&query.paging.unwrap_or_default(), motherboard);
     Ok(reply(&memmap_state(motherboard, &paging)))
 }
 
 /// The map of `paging`: what each region reads (the ROM, or which RAM bank), the bank written,
 /// and the registers' values that make it.
-fn memmap_state(motherboard: &Motherboard, paging: &crate::paging::Paging) -> MemMap {
-    use crate::paging::Source;
+fn memmap_state(motherboard: &Motherboard, paging: &bemu_debug::paging::Paging) -> MemMap {
+    use bemu_debug::paging::Source;
     let regions = (0..4u16)
         .map(|region| {
             let base = region * 0x4000;
@@ -2914,7 +2914,7 @@ fn z80(motherboard: &Motherboard) -> Value {
 }
 
 fn z80_registers(motherboard: &Motherboard) -> Z80Registers {
-    crate::state::z80(motherboard)
+    bemu_core::state::z80(motherboard)
 }
 
 /// A binary to load: where, what, and where to start.
@@ -3317,7 +3317,7 @@ fn read_ram(request: &ApiRequest, motherboard: &Motherboard) -> ApiResult {
         let (addr, hex, paging) = match at {
             Location::Cpu(address) => {
                 let paging = query.paging.unwrap_or_default();
-                let through = crate::paging::Paging::from_api(&paging, motherboard);
+                let through = bemu_debug::paging::Paging::from_api(&paging, motherboard);
                 let hex = (0..len)
                     .map(|i| format!("{:02x}", through.read(motherboard, address.wrapping_add(i as u16))))
                     .collect();
@@ -3329,7 +3329,7 @@ fn read_ram(request: &ApiRequest, motherboard: &Motherboard) -> ApiResult {
                 }
                 let mut hex = String::with_capacity(2 * len as usize);
                 for i in 0..len as u32 {
-                    let byte = crate::paging::read_space(motherboard, space, offset + i).ok_or_else(|| {
+                    let byte = bemu_debug::paging::read_space(motherboard, space, offset + i).ok_or_else(|| {
                         ApiError::field("at", format!("no {} here (or it ends before {} bytes)", space.name(), len))
                     })?;
                     hex.push_str(&format!("{byte:02x}"));
@@ -3353,7 +3353,7 @@ fn read_ram(request: &ApiRequest, motherboard: &Motherboard) -> ApiResult {
     if paging.is_some() && view == RamView::Raw {
         return Err(ApiError::field("paging", "a paging is for the CPU's addresses: view=cpu, or at"));
     }
-    let through = crate::paging::Paging::from_api(&paging.unwrap_or_default(), motherboard);
+    let through = bemu_debug::paging::Paging::from_api(&paging.unwrap_or_default(), motherboard);
     // Past the last bank, the read wraps to the first one.
     let total = motherboard.physical_bank_count() as i64 * 0x4000;
     let byte_at = |i: i64| -> u8 {
@@ -3532,7 +3532,7 @@ fn parse_hex(text: &str) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod test {
     use super::*;
-    use crate::motherboard::MotherboardBuilder;
+    use bemu_core::motherboard::MotherboardBuilder;
 
     fn machine() -> Motherboard {
         MotherboardBuilder::default()
@@ -3705,7 +3705,7 @@ mod test {
 
     #[test]
     fn a_raster_breakpoint_stops_the_running_machine_on_its_line() {
-        use crate::monitor::Monitor;
+        use bemu_core::monitor::Monitor;
         let (mut server, mut mb) = (server(), MotherboardBuilder::default().build());
         let mut monitor = Monitor::default();
         let events = server.events.subscribe(None).unwrap();
@@ -3762,10 +3762,10 @@ mod test {
 
     /// A 6128 booted to BASIC's prompt.
     fn booted() -> Motherboard {
-        booted_model(crate::motherboard::CpcModel::Cpc6128)
+        booted_model(bemu_core::motherboard::CpcModel::Cpc6128)
     }
 
-    fn booted_model(model: crate::motherboard::CpcModel) -> Motherboard {
+    fn booted_model(model: bemu_core::motherboard::CpcModel) -> Motherboard {
         let mut builder = MotherboardBuilder::default();
         builder.set_model(model);
         let mut mb = builder.build();
@@ -3823,7 +3823,7 @@ mod test {
     #[test]
     fn ace_condition_variables_read_a_cpc_plus_rmr2() {
         let mut mb = MotherboardBuilder::default()
-            .set_model(crate::motherboard::CpcModel::Cpc6128Plus)
+            .set_model(bemu_core::motherboard::CpcModel::Cpc6128Plus)
             .build();
         let holds = |mb: &Motherboard, source: &str| {
             Condition::parse(source).unwrap().holds(&MachineContext {
@@ -3847,7 +3847,7 @@ mod test {
     #[test]
     fn basic_programs_load_list_and_stop_on_lines_and_statements() {
         // (a CPC+ starts in its cartridge's menu, not in BASIC)
-        for model in crate::motherboard::CpcModel::ALL
+        for model in bemu_core::motherboard::CpcModel::ALL
             .into_iter()
             .filter(|model| !model.is_plus())
         {
@@ -3855,7 +3855,7 @@ mod test {
         }
     }
 
-    fn basic_program_on(model: crate::motherboard::CpcModel) {
+    fn basic_program_on(model: bemu_core::motherboard::CpcModel) {
         let (mut server, mut mb) = (server(), booted_model(model));
         assert_eq!(
             call(&mut server, &mut mb, "GET", "/api/ping", "").1["emu"]["cpc_model"],
@@ -4062,7 +4062,7 @@ mod test {
 
     #[test]
     fn basic_flags_are_where_each_rom_keeps_them() {
-        use crate::motherboard::CpcModel;
+        use bemu_core::motherboard::CpcModel;
         for model in [CpcModel::Cpc464, CpcModel::Cpc6128] {
             let rom = basic_program::BasicRom::of(model);
             let (mut server, mut mb) = (server(), booted_model(model));
@@ -4291,11 +4291,11 @@ mod test {
     #[test]
     fn media_cartridge_goes_in_a_cpc_plus() {
         let mut server = server();
-        let cpr = crate::roms::PLUS_SYSTEM_UK;
+        let cpr = bemu_base::roms::PLUS_SYSTEM_UK;
         let mut cpc = machine();
         assert_eq!(upload(&mut server, &mut cpc, "", cpr).0, 400, "a CPC takes no cartridge");
         let mut plus = MotherboardBuilder::default()
-            .set_model(crate::motherboard::CpcModel::Cpc6128Plus)
+            .set_model(bemu_core::motherboard::CpcModel::Cpc6128Plus)
             .build();
         let (status, reply) = upload(&mut server, &mut plus, "", cpr);
         assert_eq!((status, reply["media"].clone()), (200, json!("cpr")));
@@ -4308,7 +4308,7 @@ mod test {
     fn a_cpc_plus_cartridge_page_and_its_registers_are_read() {
         let mut server = server();
         let mut mb = MotherboardBuilder::default()
-            .set_model(crate::motherboard::CpcModel::Cpc6128Plus)
+            .set_model(bemu_core::motherboard::CpcModel::Cpc6128Plus)
             .build();
         let page1 = mb.read_cartridge_byte(1, 0x20).unwrap();
         assert_eq!(ram_hex(&mut server, &mut mb, "at=CART01:0020&len=1").1["hex"], format!("{page1:02x}"));
@@ -4445,7 +4445,7 @@ mod test {
 
     #[test]
     fn screenshots_whole_live_and_composite() {
-        use crate::monitor::{FULL_FRAME_HEIGHT, FULL_FRAME_WIDTH};
+        use bemu_core::monitor::{FULL_FRAME_HEIGHT, FULL_FRAME_WIDTH};
         let (mut server, mut mb) = (server(), MotherboardBuilder::default().build());
         let mut monitor = Monitor::default();
         let shot = |server: &mut DebugServer,
@@ -4654,7 +4654,7 @@ mod test {
 
         assert_eq!(upload(&mut server, &mut mb, "name=raw.bin", &[0]).0, 400);
         assert_eq!(upload(&mut server, &mut mb, "name=x.cdt", &[0]).0, 400);
-        let cdt = crate::tape::cdt_of_binary("x", 0x4000, 0x4000, &[0xc9], 2000);
+        let cdt = bemu_media::tape::cdt_of_binary("x", 0x4000, 0x4000, &[0xc9], 2000);
         assert_eq!(
             upload(&mut server, &mut mb, "name=x.cdt", &cdt).1["media"],
             json!("cdt")
@@ -4762,10 +4762,10 @@ mod test {
     #[test]
     fn media_disc_image_goes_to_the_drive() {
         let (mut server, mut mb) = (server(), machine());
-        let dsk = std::fs::read("tests/fixtures/disctest_data_errors.dsk").unwrap();
+        let dsk = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/fixtures/disctest_data_errors.dsk")).unwrap();
         let (status, reply) = upload(&mut server, &mut mb, "name=a.dsk&drive=1", &dsk);
         assert_eq!((status, reply["media"].clone()), (200, json!("dsk")));
-        assert!(mb.fdc().image(crate::fdc::FdcDrive::B).is_some());
+        assert!(mb.fdc().image(bemu_chips::fdc::FdcDrive::B).is_some());
         assert_eq!(upload(&mut server, &mut mb, "drive=2", &dsk).0, 400);
     }
 

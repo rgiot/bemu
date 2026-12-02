@@ -212,6 +212,7 @@ dependencies = [
  "bemu-chips",
  "bemu-core",
  "bemu-debug",
+ "bemu-debug-server",
  "bemu-display",
  "bemu-ext-albireo",
  "bemu-ext-booster",
@@ -801,6 +802,31 @@ dependencies = [
  "cpclib-bemu-api",
  "rustyline",
  "serde",
+]
+
+[[package]]
+name = "bemu-debug-server"
+version = "0.1.0"
+dependencies = [
+ "aide",
+ "axum",
+ "bemu-base",
+ "bemu-basic",
+ "bemu-chips",
+ "bemu-core",
+ "bemu-debug",
+ "bemu-media",
+ "bemu-snapshot",
+ "cpclib",
+ "cpclib-bemu-api",
+ "futures-util",
+ "image 0.23.14",
+ "schemars",
+ "serde",
+ "serde_json",
+ "serde_path_to_error",
+ "tokio",
+ "web-time",
 ]
 
 [[package]]

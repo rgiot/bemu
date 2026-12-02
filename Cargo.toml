@@ -51,6 +51,7 @@ bemu-basic = { path = "crates/bemu-basic" }
 bemu-debug = { path = "crates/bemu-debug" }
 bemu-snapshot = { path = "crates/bemu-snapshot" }
 bemu-display = { path = "crates/bemu-display" }
+bemu-debug-server = { path = "crates/bemu-debug-server" }
 # the extensions, each a crate (and a feature) of its own
 bemu-ext-dmp2000 = { path = "crates/bemu-ext-dmp2000" }
 bemu-ext-playcity = { path = "crates/bemu-ext-playcity", optional = true }

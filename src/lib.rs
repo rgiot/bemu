@@ -72,7 +72,7 @@ pub use bemu_debug::debug;
 pub use bemu_basic::basic_program;
 pub use bemu_debug::breakpoints;
 pub mod commands;
-pub mod debug_server;
+pub use bemu_debug_server::debug_server;
 pub use bemu_display::display;
 pub mod frame;
 pub use bemu_core::input;

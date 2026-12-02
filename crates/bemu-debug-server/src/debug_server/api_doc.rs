@@ -376,7 +376,7 @@ pub(super) fn html() -> String {
 mod test {
     use super::*;
     use crate::debug_server::{ApiRequest, DebugServer};
-    use crate::motherboard::{Motherboard, MotherboardBuilder};
+    use bemu_core::motherboard::{Motherboard, MotherboardBuilder};
 
     /// Every route and method has its operation generated from its types, and every one
     /// generated is served.
