@@ -37,7 +37,7 @@ pub mod pacer;
 pub use bemu_chips::psg;
 pub use bemu_base::roms;
 pub mod shakerland;
-pub mod snapshot;
+pub use bemu_snapshot::snapshot;
 #[cfg(any(feature = "playcity", feature = "digiblaster"))]
 pub use bemu_core::sound_cards;
 pub mod sound_export;

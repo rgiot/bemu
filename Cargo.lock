@@ -222,6 +222,7 @@ dependencies = [
  "bemu-ext-playcity",
  "bemu-ext-willy",
  "bemu-media",
+ "bemu-snapshot",
  "bytemuck",
  "clap",
  "cpal",
@@ -891,6 +892,17 @@ dependencies = [
  "sevenz-rust2",
  "tar",
  "zip",
+]
+
+[[package]]
+name = "bemu-snapshot"
+version = "0.1.0"
+dependencies = [
+ "bemu-base",
+ "bemu-chips",
+ "bemu-core",
+ "bemu-debug",
+ "cpclib",
 ]
 
 [[package]]

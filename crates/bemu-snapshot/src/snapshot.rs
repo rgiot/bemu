@@ -2,7 +2,7 @@
 //! into a running [`Motherboard`]: CPU registers, the base 64K of RAM, the
 //! CRTC's registers, the gate array's ink/mode/ROM-paging state and the
 //! PSG's registers - replayed through each chip's own real register-write
-//! path (see [`crate::ga::GateArray::write_register`]) rather than by
+//! path (see [`bemu_chips::ga::GateArray::write_register`]) rather than by
 //! reconstructing the resulting state by hand, wherever that path exists.
 //!
 //! The CRTC takes its registers as stored (not written: a write has side
@@ -19,9 +19,9 @@
 
 use cpclib::sna::{Snapshot, SnapshotFlag, SnapshotVersion};
 
-use crate::breakpoints::AdvancedBreakpoint;
-use crate::crtc::CrtcCounters;
-use crate::motherboard::{CpcModel, Motherboard};
+use bemu_debug::breakpoints::AdvancedBreakpoint;
+use bemu_chips::crtc::CrtcCounters;
+use bemu_core::motherboard::{CpcModel, Motherboard};
 
 /// Load `path` into `motherboard`. Registers, RAM and the CRTC/GA/PSG are
 /// all overwritten; anything not covered by the snapshot format is left as
@@ -73,7 +73,7 @@ pub fn save_sna(motherboard: &Motherboard, path: &str) -> Result<(), String> {
 }
 
 fn snapshot_of(motherboard: &Motherboard) -> Result<Snapshot, String> {
-    use crate::z80::{HasValue, InterruptMode, Reg16, Reg8};
+    use bemu_chips::z80::{HasValue, InterruptMode, Reg16, Reg8};
     use SnapshotFlag::*;
 
     let mut snapshot = Snapshot::default();
@@ -224,7 +224,7 @@ fn load_registers(
     word: &impl Fn(SnapshotFlag) -> u16,
     byte: &impl Fn(SnapshotFlag) -> u8,
 ) {
-    use crate::z80::{HasValue, InterruptMode, Reg16};
+    use bemu_chips::z80::{HasValue, InterruptMode, Reg16};
     use SnapshotFlag::*;
 
     let cpu = motherboard.cpu_mut();
@@ -344,7 +344,7 @@ fn load_crtc(
 }
 
 fn load_gate_array(motherboard: &mut Motherboard, byte: &impl Fn(SnapshotFlag) -> u8) {
-    use crate::memory::RomConfig;
+    use bemu_chips::memory::RomConfig;
     use SnapshotFlag::*;
 
     let ga = motherboard.ga_mut();
@@ -401,12 +401,12 @@ pub struct SnapshotBreakpoints {
     /// Execution breakpoints on an address (banks and ROM numbers ignored).
     pub exec: Vec<SnapshotBreakpoint>,
     /// REMU `acebreak` entries: memory/IO/execution breakpoints with
-    /// masks, sizes, values, stop or watch (see [`crate::breakpoints`]).
+    /// masks, sizes, values, stop or watch (see [`bemu_debug::breakpoints`]).
     pub advanced: Vec<AdvancedBreakpoint>,
     /// What was found but is not supported, described.
     pub ignored: Vec<String>,
     /// The labels of the `SYMB` chunk and of the REMU chunk's `label`/`alias` entries.
-    pub symbols: crate::symbols::SymbolTable,
+    pub symbols: bemu_base::symbols::SymbolTable,
 }
 
 impl SnapshotBreakpoints {
@@ -628,7 +628,7 @@ mod breakpoint_test {
         assert_eq!(breakpoints.advanced.len(), 1);
         assert_eq!(
             breakpoints.advanced[0].run,
-            crate::breakpoints::RunMode::Watch
+            bemu_debug::breakpoints::RunMode::Watch
         );
         assert!(breakpoints.ignored.is_empty(), "{:?}", breakpoints.ignored);
     }
@@ -646,7 +646,7 @@ mod breakpoint_test {
         snapshot.save(&path, version).unwrap();
         let bytes = std::fs::read(&path).unwrap();
         let _ = std::fs::remove_file(&path);
-        let mut motherboard = crate::motherboard::MotherboardBuilder::default().build();
+        let mut motherboard = bemu_core::motherboard::MotherboardBuilder::default().build();
         load_sna_bytes(&mut motherboard, &bytes).unwrap();
         motherboard
     }
@@ -713,7 +713,7 @@ mod breakpoint_test {
         snapshot.save(&path, version).unwrap();
         let bytes = std::fs::read(&path).unwrap();
         let _ = std::fs::remove_file(&path);
-        let mut motherboard = crate::motherboard::MotherboardBuilder::default().build();
+        let mut motherboard = bemu_core::motherboard::MotherboardBuilder::default().build();
         load_sna_bytes(&mut motherboard, &bytes).unwrap();
         (motherboard, Snapshot::from_buffer(bytes).unwrap())
     }
@@ -754,7 +754,7 @@ mod breakpoint_test {
         assert_eq!(motherboard.mmr(), 0xc4);
         assert_eq!(
             motherboard.physical_address(0x4000),
-            crate::memory::PhysicalAddress::Ram { bank: 4, offset: 0 }
+            bemu_chips::memory::PhysicalAddress::Ram { bank: 4, offset: 0 }
         );
     }
 
@@ -773,7 +773,7 @@ mod breakpoint_test {
         breakpoints_of_chunk("REMU", chunk.data(), &mut breakpoints);
         assert_eq!(breakpoints.ignored, Vec::<String>::new());
         let advanced = &breakpoints.advanced[0];
-        assert_eq!(advanced.kind, crate::breakpoints::BreakpointKind::Memory);
+        assert_eq!(advanced.kind, bemu_debug::breakpoints::BreakpointKind::Memory);
         assert_eq!((advanced.address, advanced.size), (0xc000, 0x4000));
     }
 
@@ -870,7 +870,7 @@ mod breakpoint_test {
     fn breakpoints_of_a_basm_snapshot() {
         let path = concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/tests/fixtures/basm_breakpoints.sna"
+            "/../../tests/fixtures/basm_breakpoints.sna"
         );
         let breakpoints = load_breakpoints(path).unwrap();
         assert!(breakpoints.ignored.is_empty(), "{:?}", breakpoints.ignored);
@@ -890,7 +890,7 @@ mod breakpoint_test {
                 )
             })
             .collect();
-        use crate::breakpoints::{BreakpointKind, RunMode};
+        use bemu_debug::breakpoints::{BreakpointKind, RunMode};
         assert_eq!(
             advanced,
             vec![
@@ -928,9 +928,9 @@ mod breakpoint_test {
     /// the same way.
     #[test]
     fn a_saved_snapshot_loads_back() {
-        use crate::z80::{HasValue, Reg16};
+        use bemu_chips::z80::{HasValue, Reg16};
         let booted = || {
-            let mut builder = crate::motherboard::MotherboardBuilder::default();
+            let mut builder = bemu_core::motherboard::MotherboardBuilder::default();
             builder.enable_interruptions();
             builder.build()
         };
