@@ -995,6 +995,11 @@ fn write_track(track: &Track, out: &mut Vec<u8>) {
 mod test {
     use super::*;
 
+    /// A file of the repository (the tests run in the crate's folder).
+    fn repo_path(path: &str) -> String {
+        format!("{}/../../{path}", env!("CARGO_MANIFEST_DIR"))
+    }
+
     fn zip_of(files: &[(&str, &[u8])]) -> Vec<u8> {
         use std::io::Write;
         let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
@@ -1030,13 +1035,13 @@ mod test {
         ]);
         assert_eq!(archive_disc_entries(&zip), ["b.DSK", "a.hfe"]);
         assert!(archive_disc_entries(b"MV - CPC").is_empty());
-        assert!(archive_disc_entries_of_file("validation/RHINO.DSK").is_empty());
+        assert!(archive_disc_entries_of_file(&repo_path("validation/RHINO.DSK")).is_empty());
     }
 
     #[test]
     fn a_zip_gives_its_first_disc_image_or_the_one_named() {
-        let rhino = std::fs::read("validation/RHINO.DSK").unwrap();
-        let other = std::fs::read("validation/demos/skoh/skoh.dsk").unwrap();
+        let rhino = std::fs::read(repo_path("validation/RHINO.DSK")).unwrap();
+        let other = std::fs::read(repo_path("validation/demos/skoh/skoh.dsk")).unwrap();
         let zip = zip_of(&[
             ("readme.txt", b"hello"),
             ("dir/Rhino.dsk", &rhino),
@@ -1081,7 +1086,7 @@ mod test {
     #[test]
     fn a_saved_disc_reads_back_with_what_was_written() {
         let dir = scratch("save");
-        let rhino = std::fs::read("validation/RHINO.DSK").unwrap();
+        let rhino = std::fs::read(repo_path("validation/RHINO.DSK")).unwrap();
         // a DSK
         let dsk = dir.join("rhino.dsk").display().to_string();
         std::fs::write(&dsk, &rhino).unwrap();
@@ -1148,7 +1153,7 @@ mod test {
 
     #[test]
     fn a_tar_gz_gives_its_disc_image() {
-        let rhino = std::fs::read("validation/RHINO.DSK").unwrap();
+        let rhino = std::fs::read(repo_path("validation/RHINO.DSK")).unwrap();
         let mut builder = tar::Builder::new(Vec::new());
         for (name, data) in [("readme.txt", &b"hello"[..]), ("dir/Rhino.dsk", &rhino[..])] {
             let mut header = tar::Header::new_gnu();
@@ -1184,7 +1189,7 @@ mod test {
 
     #[test]
     fn an_hfe_image_gives_the_sectors_of_the_disc_it_was_made_from() {
-        let rhino = std::fs::read("validation/RHINO.DSK").unwrap();
+        let rhino = std::fs::read(repo_path("validation/RHINO.DSK")).unwrap();
         let hfe = {
             let _library = crate::hfe::library_lock();
             let img = hxcfe::Hxcfe::get()
@@ -1203,7 +1208,7 @@ mod test {
 
     #[test]
     fn amsdos_catalog_reads_rhino_dsk() {
-        let bytes = std::fs::read("validation/RHINO.DSK").unwrap();
+        let bytes = std::fs::read(repo_path("validation/RHINO.DSK")).unwrap();
         let image = load_dsk(&bytes).unwrap();
         let catalog = image.amsdos_catalog();
         assert!(!catalog.is_empty(), "RHINO.DSK must have at least one file");

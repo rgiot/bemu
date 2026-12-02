@@ -17,3 +17,4 @@ rar-reader = "0.1"
 # HFE disc images, read and written by the HxC floppy library (a C library: desktop only)
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 hxcfe = "0.3.5"
+cpclib-disc = { path = "../../../rust.cpcdemotools/cpclib-disc", default-features = false, features = ["hfe"] }
