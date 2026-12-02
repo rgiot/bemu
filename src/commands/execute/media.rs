@@ -110,6 +110,9 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             let mb = target.motherboard_mut();
             mb.insert_cartridge(None);
             mb.restart();
+            if let Some(settings) = target.settings_mut() {
+                settings.media.cartridge = None;
+            }
             done()
         }
         "autorun-toggle" => {
@@ -324,6 +327,9 @@ pub(super) fn insert_cartridge(
     }
     mb.insert_cartridge(Some(cartridge));
     mb.restart();
+    if let Some(settings) = target.settings_mut() {
+        settings.media.cartridge = Some(name.to_owned());
+    }
     said(format!("cartridge: {name}"))
 }
 

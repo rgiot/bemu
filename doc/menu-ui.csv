@@ -54,6 +54,10 @@ File,Dandanator,Select romset,,dandanator-select-romset,,Choose the 512K romset 
 File,Dandanator,Eject romset,,dandanator-eject,,Unplug the Dandanator,Enable only when plugged,act,,
 File,,,,,,,,sep,,
 File,Autorun,,,autorun-toggle,,"A disc or a tape inserted starts by itself: the machine restarts, then RUN"" of the disc's program (or |TAPE and RUN"") is typed when BASIC is ready","Checkable; on by default; a CSL script's disk_insert never autoruns",tog,,autorun*
+File,Start with the last session,Nothing,,restore-off,,Start with the machine the defaults make,"Radio; applies when the emulator starts with no argument",rad,,15:restore
+File,Start with the last session,Media,,restore-media,,"Start with the last configuration and the discs, tape and cartridge put back (nothing starts)","Radio; default; applies when the emulator starts with no argument: the machine, the display and the media of the last session, kept when it ended",rad,,15:restore*
+File,Start with the last session,Media and autorun,,restore-autorun,,"As Media, and the disc (or tape) is started by itself as File > Open file does","Radio; applies when the emulator starts with no argument",rad,,15:restore
+File,Start with the last session,Whole machine,,restore-state,,"As Media, and the machine as it was (memory, CPU): the program goes on where it stopped","Radio; applies when the emulator starts with no argument; a snapshot is kept when the emulator ends",rad,,15:restore
 File,,,,,,,,sep,,
 File,Amsdos file,Load Amsdos file,,load-file,,"Put an AMSDOS file (its 128-byte header says BASIC or binary, its address and its execution address) in memory, as LOAD does",Does not start it; a BASIC program replaces the one in memory,inp,,
 File,Amsdos file,Run Amsdos file,,run-file,,Put an AMSDOS file in memory and start it as RUN does: RUN for BASIC; a binary at its execution address,Starts when the firmware waits for a key (BASIC's prompt),inp,,

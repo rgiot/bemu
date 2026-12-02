@@ -39,6 +39,7 @@ pub mod pacer;
 pub mod psg;
 pub mod roms;
 pub mod shakerland;
+pub mod session_store;
 pub mod snapshot;
 #[cfg(any(feature = "playcity", feature = "digiblaster"))]
 pub mod sound_cards;

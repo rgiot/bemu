@@ -107,7 +107,7 @@ The window (the default, with the winit frontend) has a menu bar with every comm
 emulator, from `doc/menu-ui.csv` (the menu specification, compiled into the binary by
 `build.rs`): media, debugger, machine, sound, video, tools. Ctrl+Shift+P opens the command
 palette: type a few letters of a command (`crtc 1`, `flip b`, `snapshot`), Enter runs it. A
-command that needs something asks it (an address, a value, a file in a small file browser).
+command that needs something asks it (an address, a value, a file in the system's own file dialog: a build without the `native-dialogs` feature has a small file browser instead). Files dropped on the window open as File > Open file does.
 `--no-menu` hides the menu bar (Tools > Show menu bar, or the palette, shows it again).
 
 The debugger's windows come back at the next session as they were left: open, where they were
@@ -116,6 +116,14 @@ paging, a Disassembly window's bookmarks, its Registers section folded or not). 
 `workspace.json` of the configuration folder: `$BEMU_CONFIG_DIR`, else `~/.config/bemu`
 (`$XDG_CONFIG_HOME/bemu`), `~/Library/Application Support/bemu` on macOS, `%APPDATA%\bemu` on
 Windows. Delete the file to start from no window.
+
+Started with no argument, the emulator brings back the last session (File > Start with the last
+session; the choice is part of the saved configuration): the machine and display configuration
+and the media (disc A and B, tape, cartridge) put back, nothing started ("Media", the default); the
+disc or the tape started as File > Open file does ("Media and autorun"); or the machine as it was,
+a snapshot kept when the emulator ends ("Whole machine"); or nothing ("Nothing"). The session is
+kept in `session.json` (and `session.sna`) of the same configuration folder; with any argument on
+the command line, the command line alone decides.
 
 Each debugger window is as large as its content until it is resized by hand. If one opens at a
 wrong size, run with `BEMU_FIT_DEBUG=1`: each window prints what its content measured, the size
