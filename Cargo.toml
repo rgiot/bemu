@@ -37,9 +37,9 @@ image = "0.23.14"
 smallvec = "1.6.1"
 ym2149 = "0.9.1"
 bytemuck = { version = "1", optional = true, features = ["derive"] }
-# The CRT model, written once (cubecl-crt/): its parameters always, its CubeCL kernels with crt-gpu (they
+# The CRT model, written once (crates/cubecl-crt/): its parameters always, its CubeCL kernels with crt-gpu (they
 # run on wgpu 30, natively and in a page, or on CubeCL's CPU backend)
-cubecl-crt = { path = "cubecl-crt" }
+cubecl-crt = { path = "crates/cubecl-crt" }
 
 # disc images inside zip, 7z and tar.gz archives (--dsk file.zip, file.zip#name.dsk)
 zip = { version = "2", default-features = false, features = ["deflate"] }

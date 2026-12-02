@@ -50,8 +50,8 @@ fn shortcut(cell: &str) -> Option<String> {
 }
 
 /// CubeCL's CPU backend links a prebuilt LLVM that exists for these targets only (and not for a
-/// web page): the same condition as the target table of `cubecl-crt/Cargo.toml` that asks for it
-/// (and `cubecl-crt/build.rs`): the CPU tests of the CRT are built where it is.
+/// web page): the same condition as the target table of `crates/cubecl-crt/Cargo.toml` that asks for it
+/// (and `crates/cubecl-crt/build.rs`): the CPU tests of the CRT are built where it is.
 fn cubecl_cpu_backend() -> bool {
     let os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
     let arch = std::env::var("CARGO_CFG_TARGET_ARCH").unwrap_or_default();
