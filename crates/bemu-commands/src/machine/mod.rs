@@ -5,18 +5,18 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::Mutex;
 
-use crate::amsdos_file;
-use crate::autorun::{self, MediaKind};
-use crate::display::{DisplayMode, Warp};
-use crate::fdc::FdcDrive;
+use bemu_basic::amsdos_file;
+use bemu_basic::autorun::{self, MediaKind};
+use bemu_display::display::{DisplayMode, Warp};
+use bemu_chips::fdc::FdcDrive;
 use crate::frame::FRAME_T_STATES;
-use crate::joystick::JoystickState;
-use crate::keyboard::{key_at, NB_LINES};
-use crate::monitor::Monitor;
-use crate::open_media::{self, Kind, Unknown};
-use crate::motherboard::{CpcModel, Motherboard};
-use crate::psg::AudioConfig;
-use crate::typist::Typist;
+use bemu_core::joystick::JoystickState;
+use bemu_chips::keyboard::{key_at, NB_LINES};
+use bemu_core::monitor::Monitor;
+use bemu_basic::open_media::{self, Kind, Unknown};
+use bemu_core::motherboard::{CpcModel, Motherboard};
+use bemu_chips::psg::AudioConfig;
+use bemu_basic::typist::Typist;
 use image::RgbImage;
 
 mod config;
@@ -201,7 +201,7 @@ impl Machine {
             Kind::Cartridge => MediaKind::Cartridge,
             Kind::Tape => MediaKind::Tape,
             Kind::Snapshot => {
-                crate::snapshot::load_sna_bytes(&mut self.motherboard, &bytes)
+                bemu_snapshot::snapshot::load_sna_bytes(&mut self.motherboard, &bytes)
                     .map_err(|e| format!("{name}: {e}"))?;
                 self.typist = None;
                 return Ok(None);
@@ -264,17 +264,17 @@ impl Machine {
             let name = medium.name.as_str();
             match medium.kind {
                 MediaKind::Disc => {
-                    let disc = crate::disc_image::load_disc_bytes(&medium.bytes, name, None)?;
+                    let disc = bemu_media::disc_image::load_disc_bytes(&medium.bytes, name, None)?;
                     typed = autorun::disc_command(&disc);
                     motherboard.fdc_mut().insert_image(FdcDrive::A, Some(disc));
                 }
                 MediaKind::Tape => {
-                    let tape = crate::tape::Tape::from_cdt(&medium.bytes).map_err(|e| format!("{name}: {e}"))?;
+                    let tape = bemu_media::tape::Tape::from_cdt(&medium.bytes).map_err(|e| format!("{name}: {e}"))?;
                     motherboard.insert_tape(Some(tape));
                     typed = Some(autorun::tape_command(motherboard.has_disc_interface()));
                 }
                 MediaKind::Cartridge => {
-                    let cartridge = crate::asic::Cartridge::from_bytes(&medium.bytes, name, None)?;
+                    let cartridge = bemu_chips::asic::Cartridge::from_bytes(&medium.bytes, name, None)?;
                     motherboard.insert_cartridge(Some(cartridge));
                     motherboard.restart();
                 }
@@ -305,7 +305,7 @@ impl Machine {
                 }
             }
         }
-        let sna = crate::snapshot::save_sna_bytes(&self.motherboard)?;
+        let sna = bemu_snapshot::snapshot::save_sna_bytes(&self.motherboard)?;
         let state = SavedState {
             config: self.config.clone(),
             medium: self.medium.as_ref().map(|m| (m.name.clone(), kind_name(m.kind).to_owned())),
@@ -342,7 +342,7 @@ impl Machine {
             });
         }
         machine.power_on_with(false).ok()?;
-        crate::snapshot::load_sna_bytes(&mut machine.motherboard, &sna).ok()?;
+        bemu_snapshot::snapshot::load_sna_bytes(&mut machine.motherboard, &sna).ok()?;
         Some(machine)
     }
 
@@ -356,7 +356,7 @@ impl Machine {
     /// Text typed on the keyboard, as `--type` does (CSL escapes: `\(RET)`...).
     pub fn type_text(&mut self, text: &str) {
         let now = self.motherboard.t_state_counter().value() as f64
-            / crate::typist::T_STATES_PER_SECOND as f64;
+            / bemu_basic::typist::T_STATES_PER_SECOND as f64;
         self.typist = Some(Typist::new(text, now, self.motherboard.keyboard_layout()));
     }
 
@@ -472,15 +472,15 @@ mod tests {
         input.joystick(JOY_UP | JOY_FIRE1);
         machine.apply(&input);
         let matrix = machine.motherboard.keyboard_mut();
-        assert!(matrix.is_pressed(crate::keyboard::CpcKey::A));
-        assert!(matrix.is_pressed(crate::keyboard::CpcKey::Joy0Up));
-        assert!(matrix.is_pressed(crate::keyboard::CpcKey::Joy0Fire1));
+        assert!(matrix.is_pressed(bemu_chips::keyboard::CpcKey::A));
+        assert!(matrix.is_pressed(bemu_chips::keyboard::CpcKey::Joy0Up));
+        assert!(matrix.is_pressed(bemu_chips::keyboard::CpcKey::Joy0Fire1));
         input.key(8 * 8 + 5, false);
         input.joystick(0);
         machine.apply(&input);
         let matrix = machine.motherboard.keyboard_mut();
-        assert!(!matrix.is_pressed(crate::keyboard::CpcKey::A));
-        assert!(!matrix.is_pressed(crate::keyboard::CpcKey::Joy0Up));
+        assert!(!matrix.is_pressed(bemu_chips::keyboard::CpcKey::A));
+        assert!(!matrix.is_pressed(bemu_chips::keyboard::CpcKey::Joy0Up));
     }
 
     #[test]
@@ -526,7 +526,7 @@ mod tests {
         machine.motherboard.write_bank_byte(1, 0x123, 0x99);
         let changed = Config { m4: false, ..machine.config.clone() };
         machine.configure(changed).unwrap();
-        assert!(!machine.motherboard.has_expansion::<crate::m4::M4Board>());
+        assert!(!machine.motherboard.has_expansion::<bemu_ext_m4::m4::M4Board>());
         assert_ne!(machine.motherboard.read_bank_byte(1, 0x123), Some(0x99));
     }
 

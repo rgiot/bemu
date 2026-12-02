@@ -4,12 +4,12 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use crate::display::DisplayMode;
-use crate::input::{HostLayout, KeyboardMapping};
-use crate::joystick::JoystickSource;
+use bemu_display::display::DisplayMode;
+use bemu_core::input::{HostLayout, KeyboardMapping};
+use bemu_core::joystick::JoystickSource;
 
 /// The debug server's port (AMSpiriT's).
-pub const DEFAULT_DEBUG_PORT: u16 = crate::debug_server::DEFAULT_PORT;
+pub const DEFAULT_DEBUG_PORT: u16 = bemu_debug_server::debug_server::DEFAULT_PORT;
 
 /// The emulation speed.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -51,7 +51,7 @@ pub struct MediaPaths {
     /// came from one: the other versions or sides one may insert instead.
     pub archive_discs: [Vec<String>; 2],
     /// The archive `file-open` opened last, with what it holds (File > Archive entry).
-    pub archive: Option<crate::open_media::ArchiveHold>,
+    pub archive: Option<bemu_basic::open_media::ArchiveHold>,
     /// The snapshot last loaded or saved.
     pub snapshot: Option<PathBuf>,
     /// The tape's file.
@@ -74,7 +74,7 @@ impl MediaPaths {
         }
         self.archive_discs[drive] = path
             .as_deref()
-            .map(crate::disc_image::archive_disc_entries_of_file)
+            .map(bemu_media::disc_image::archive_disc_entries_of_file)
             .unwrap_or_default();
         self.discs[drive] = path;
     }
@@ -89,7 +89,7 @@ impl MediaPaths {
     pub fn archive_disc(&self, drive: usize) -> Option<&str> {
         let spec = self.discs[drive].as_deref()?;
         let entries = &self.archive_discs[drive];
-        match crate::disc_image::split_disc_spec(spec).1 {
+        match bemu_media::disc_image::split_disc_spec(spec).1 {
             Some(entry) => entries
                 .iter()
                 .find(|e| e.as_str() == entry)
@@ -275,7 +275,7 @@ impl Default for HostSettings {
         Self {
             paused: false,
             speed: Speed::default(),
-            display: DisplayMode::Crt(crate::display::CrtProfile::Ctm644),
+            display: DisplayMode::Crt(bemu_display::display::CrtProfile::Ctm644),
             curvature: 1.0,
             afterglow: 1.0,
             black_level: 8,
@@ -485,7 +485,7 @@ impl View {
     }
 
     /// The view fits the machine: a CPC+ has the ASIC, a CPC the Gate Array.
-    pub fn fits(self, model: crate::motherboard::CpcModel) -> bool {
+    pub fn fits(self, model: bemu_core::motherboard::CpcModel) -> bool {
         match self {
             View::GateArray => !model.is_plus(),
             View::Asic => model.is_plus(),

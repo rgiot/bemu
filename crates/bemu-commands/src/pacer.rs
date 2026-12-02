@@ -4,7 +4,7 @@
 //! the clock and the sound sit behind [`Env`]), so `cargo test` plays it with a fake clock and its
 //! constants are the library's (`FRAME_T_STATES`, `audio_mix::Pacing`).
 
-use crate::audio_mix::Pacing;
+use bemu_base::audio_mix::Pacing;
 use crate::frame::FRAME_T_STATES;
 
 /// The CPC's frame in milliseconds: 312 lines of 64 µs (a Z80 does 4000 T-states a millisecond).

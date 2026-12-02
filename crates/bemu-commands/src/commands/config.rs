@@ -111,7 +111,7 @@ fn current_value(target: &mut dyn CommandTarget, id: &str) -> Option<Value> {
 mod tests {
     use super::*;
     use crate::commands::HostSettings;
-    use crate::motherboard::Motherboard;
+    use bemu_core::motherboard::Motherboard;
 
     struct Target(Motherboard, HostSettings);
 

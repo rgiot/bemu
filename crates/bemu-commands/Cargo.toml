@@ -1,0 +1,59 @@
+# What drives the machine: the commands of the menus and of the debug API (and the host's settings
+# they change), the CSL scripts, the frame loop and its pacing, the machine a frontend drives, the
+# screenshots and the sound exported.
+[package]
+name = "bemu-commands"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[dependencies]
+bemu-base = { path = "../bemu-base" }
+bemu-media = { path = "../bemu-media" }
+bemu-chips = { path = "../bemu-chips" }
+bemu-core = { path = "../bemu-core" }
+bemu-basic = { path = "../bemu-basic" }
+bemu-snapshot = { path = "../bemu-snapshot" }
+bemu-debug-server = { path = "../bemu-debug-server" }
+bemu-display = { path = "../bemu-display" }
+bemu-ext-dmp2000 = { path = "../bemu-ext-dmp2000" }
+bemu-ext-m4 = { path = "../bemu-ext-m4", optional = true }
+bemu-ext-albireo = { path = "../bemu-ext-albireo", optional = true }
+bemu-ext-nova = { path = "../bemu-ext-nova", optional = true }
+bemu-ext-booster = { path = "../bemu-ext-booster", optional = true }
+bemu-ext-dandanator = { path = "../bemu-ext-dandanator", optional = true }
+bemu-ext-willy = { path = "../bemu-ext-willy", optional = true }
+cpclib = { path = "../../../rust.cpcdemotools/cpclib", default-features = false }
+cpclib-csl = { path = "../../../rust.cpcdemotools/cpclib-csl" }
+cpclib-disc = { path = "../../../rust.cpcdemotools/cpclib-disc", default-features = false }
+image = "0.23.14"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+# lossless WebP, still or animated (the CSL screenshots), through libwebp
+webp-animation = "0.10"
+
+[dev-dependencies]
+zip = { version = "2", default-features = false, features = ["deflate"] }
+
+[features]
+# the extensions the commands plug, configure and show
+playcity = ["bemu-core/playcity"]
+digiblaster = ["bemu-core/digiblaster"]
+willy = ["dep:bemu-ext-willy", "bemu-core/willy"]
+m4 = ["dep:bemu-ext-m4", "bemu-basic/m4"]
+m4-wifi = ["m4", "bemu-ext-m4/wifi"]
+albireo = ["dep:bemu-ext-albireo"]
+nova = ["dep:bemu-ext-nova"]
+booster = ["dep:bemu-ext-booster"]
+dandanator = ["dep:bemu-ext-dandanator"]
+# the ROMs embedded
+unidos = ["bemu-base/unidos"]
+orgams = ["bemu-base/orgams"]
+# what the program is built with, which some commands depend on: the CRT on the GPU, the
+# interface, the online catalogues
+crt-gpu = ["bemu-display/crt-gpu"]
+gui = []
+databases = []

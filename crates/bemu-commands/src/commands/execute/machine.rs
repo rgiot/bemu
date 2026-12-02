@@ -60,7 +60,7 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             // embedded ROM
             let rom = match &arg {
                 Arg::Bytes { data, .. } => data.clone(),
-                _ => crate::roms::load_rom(file.trim()).map_err(failed)?,
+                _ => bemu_base::roms::load_rom(file.trim()).map_err(failed)?,
             };
             target
                 .motherboard_mut()
@@ -90,7 +90,7 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             target,
             HostRequest::ShowText {
                 title: "Embedded ROMs".into(),
-                text: crate::roms::listing(),
+                text: bemu_base::roms::listing(),
             },
         ),
         "keyboard-mapping-symbolic" | "keyboard-mapping-positional" | "keyboard-mapping-toggle" => {
@@ -162,7 +162,7 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
                 Some("1") => 6,
                 _ => return Err(CommandError::Invalid("the joystick: 0 or 1".into())),
             };
-            let mut state = crate::joystick::JoystickState::default();
+            let mut state = bemu_core::joystick::JoystickState::default();
             for word in words {
                 match word.to_ascii_lowercase().as_str() {
                     "up" => state.y = -1,

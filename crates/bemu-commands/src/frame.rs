@@ -6,10 +6,10 @@
 use image::RgbImage;
 
 use crate::csl_runner::{CslReport, CslRunner, Progress};
-use crate::debug_server::{Beam, DebugServer};
-use crate::monitor::Monitor;
-use crate::motherboard::Motherboard;
-use crate::overlay::Overlay;
+use bemu_debug_server::debug_server::{Beam, DebugServer};
+use bemu_core::monitor::Monitor;
+use bemu_core::motherboard::Motherboard;
+use bemu_display::overlay::Overlay;
 
 /// The T-states of a PAL frame (312 lines of 64 µs).
 pub const FRAME_T_STATES: usize = 312 * 64 * 4;
@@ -108,9 +108,9 @@ pub fn play_frame(runner: &mut CslRunner) -> ScriptStep {
 pub fn start_script(runner: &mut CslRunner, machine: &mut Motherboard) {
     for unit in 0..2 {
         let drive = if unit == 0 {
-            crate::fdc::FdcDrive::A
+            bemu_chips::fdc::FdcDrive::A
         } else {
-            crate::fdc::FdcDrive::B
+            bemu_chips::fdc::FdcDrive::B
         };
         runner.set_drive_kind(unit, machine.fdc().drive_kind(drive));
     }

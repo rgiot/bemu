@@ -2,9 +2,9 @@
 //! default, optionally with the M4 board (its WiFi, RulezCharge), UniDOS on top of AMSDOS, the
 //! PlayCity, and the media started by themselves (autorun).
 
-use crate::display::DisplayMode;
-use crate::motherboard::{CpcModel, Motherboard, MotherboardBuilder};
-use crate::roms::load_rom;
+use bemu_display::display::DisplayMode;
+use bemu_core::motherboard::{CpcModel, Motherboard, MotherboardBuilder};
+use bemu_base::roms::load_rom;
 use serde::{Deserialize, Serialize};
 
 #[derive(Deserialize, Serialize, Clone, Debug, PartialEq)]
@@ -101,13 +101,13 @@ impl Config {
         builder.set_model(model);
         if let Some(crtc) = self.crtc {
             builder.set_crtc(
-                crate::crtc::CrtcType::try_from(crtc).map_err(|_| format!("crtc must be 0-4, not {crtc}"))?,
+                bemu_chips::crtc::CrtcType::try_from(crtc).map_err(|_| format!("crtc must be 0-4, not {crtc}"))?,
             );
         }
         match self.language.as_str() {
             "en" | "" => {}
             "fr" if model == CpcModel::Cpc6128 => {
-                builder.set_keyboard_layout(crate::keyboard::KeyboardLayout::French);
+                builder.set_keyboard_layout(bemu_chips::keyboard::KeyboardLayout::French);
             }
             "fr" => {}
             other => return Err(format!("language must be en or fr, not {other:?}")),
@@ -122,11 +122,11 @@ impl Config {
         if self.m4 {
             std::fs::create_dir_all(sd).map_err(|e| format!("{}: {e}", sd.display()))?;
             let slot = if self.unidos && disc {
-                crate::m4::M4_ROM_SLOT_WITH_UNIDOS
+                bemu_ext_m4::m4::M4_ROM_SLOT_WITH_UNIDOS
             } else {
-                crate::m4::M4_ROM_SLOT
+                bemu_ext_m4::m4::M4_ROM_SLOT
             };
-            let board = crate::m4::M4Board::with_bundled_rom(sd)?
+            let board = bemu_ext_m4::m4::M4Board::with_bundled_rom(sd)?
                 .in_slot(slot)
                 .with_wifi(self.m4_wifi);
             motherboard.plug_expansion(Box::new(board));
@@ -177,10 +177,10 @@ mod tests {
         let config = Config { m4: true, m4_wifi: true, rulezcharge: true, unidos: true, ..config };
         assert!(!config.display().unwrap().is_raw(), "the CTM by default");
         let mb = config.build(None, &sd()).unwrap();
-        assert!(mb.has_expansion::<crate::m4::M4Board>());
+        assert!(mb.has_expansion::<bemu_ext_m4::m4::M4Board>());
         assert!(mb.upper_rom(5).is_some(), "RulezCharge");
         assert!(mb.upper_rom(1).is_some(), "UniDOS's M4 node");
-        assert_eq!(crate::autorun::boot_seconds(&mb), crate::autorun::AUTORUN_EXPANDED_AT_SECONDS);
+        assert_eq!(bemu_basic::autorun::boot_seconds(&mb), bemu_basic::autorun::AUTORUN_EXPANDED_AT_SECONDS);
     }
 
     #[test]
@@ -215,8 +215,8 @@ mod tests {
         let config = Config::from_json(r#"{"display": "raw", "m4": false, "unidos": false}"#).unwrap();
         assert!(config.display().unwrap().is_raw());
         let mb = config.build(None, &sd()).unwrap();
-        assert!(!mb.has_expansion::<crate::m4::M4Board>());
-        assert_eq!(crate::autorun::boot_seconds(&mb), crate::autorun::AUTORUN_AT_SECONDS);
+        assert!(!mb.has_expansion::<bemu_ext_m4::m4::M4Board>());
+        assert_eq!(bemu_basic::autorun::boot_seconds(&mb), bemu_basic::autorun::AUTORUN_AT_SECONDS);
         assert!(Config::from_json(r#"{"colour": true}"#).is_err());
         assert!(Config::from_json(r#"{"display": "tv"}"#).unwrap().display().is_err());
         let plus = config.build(Some(CpcModel::Cpc6128Plus), &sd()).unwrap();

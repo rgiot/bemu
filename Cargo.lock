@@ -210,6 +210,7 @@ dependencies = [
  "bemu-base",
  "bemu-basic",
  "bemu-chips",
+ "bemu-commands",
  "bemu-core",
  "bemu-debug",
  "bemu-debug-server",
@@ -771,6 +772,35 @@ dependencies = [
  "num",
  "smallvec",
  "ym2149",
+]
+
+[[package]]
+name = "bemu-commands"
+version = "0.1.0"
+dependencies = [
+ "bemu-base",
+ "bemu-basic",
+ "bemu-chips",
+ "bemu-core",
+ "bemu-debug-server",
+ "bemu-display",
+ "bemu-ext-albireo",
+ "bemu-ext-booster",
+ "bemu-ext-dandanator",
+ "bemu-ext-dmp2000",
+ "bemu-ext-m4",
+ "bemu-ext-nova",
+ "bemu-ext-willy",
+ "bemu-media",
+ "bemu-snapshot",
+ "cpclib",
+ "cpclib-csl",
+ "cpclib-disc",
+ "image 0.23.14",
+ "serde",
+ "serde_json",
+ "webp-animation",
+ "zip",
 ]
 
 [[package]]

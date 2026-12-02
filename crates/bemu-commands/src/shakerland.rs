@@ -46,7 +46,7 @@ impl Manifest {
     /// The manifest bundled with the repository (`validation/Shaker_CSL/shakerland_manifest.json`).
     pub fn bundled() -> Self {
         Self::parse(include_str!(
-            "../validation/Shaker_CSL/shakerland_manifest.json"
+            "../../../validation/Shaker_CSL/shakerland_manifest.json"
         ))
         .expect("bundled shakerland_manifest.json must parse")
     }

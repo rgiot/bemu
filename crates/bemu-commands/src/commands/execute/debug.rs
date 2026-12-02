@@ -243,7 +243,7 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             );
             let (name, bytes) = arg.bytes()?;
             let (symbols, errors) =
-                crate::symbols::SymbolTable::parse_file(&String::from_utf8_lossy(&bytes));
+                bemu_base::symbols::SymbolTable::parse_file(&String::from_utf8_lossy(&bytes));
             let count = symbols.len();
             debugger(target)?.0.add_symbols(&symbols);
             said(format!(
@@ -312,7 +312,7 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             target
                 .motherboard_mut()
                 .ga_mut()
-                .set_ink(crate::ga::Pen::from(pen), crate::ga::Ink::from(ink));
+                .set_ink(bemu_chips::ga::Pen::from(pen), bemu_chips::ga::Ink::from(ink));
             done()
         }
         "ga-set-mode" => {
@@ -334,7 +334,7 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             target
                 .motherboard_mut()
                 .ga_mut()
-                .set_video_mode(crate::ga::VideoMode::from(mode));
+                .set_video_mode(bemu_chips::ga::VideoMode::from(mode));
             done()
         }
         "z80-set-register" => {
@@ -421,7 +421,7 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
                 "Export the BASIC listing",
                 ArgKind::SaveFile(TEXT_FILES, "listing.bas")
             );
-            let listing = crate::basic_program::program(target.motherboard())
+            let listing = bemu_basic::basic_program::program(target.motherboard())
                 .map(|program| program.to_string())
                 .map_err(CommandError::Unavailable)?;
             save(target, &arg, "listing.bas", listing.into_bytes())
@@ -567,7 +567,7 @@ pub(super) fn state(id: &str, cx: &StateCx) -> Option<CommandState> {
             enabled: debugger.is_some(),
             checked: debugger.is_some_and(|d| d.records_history()),
         },
-        "basic-export" => CommandState::enabled(crate::basic_program::program(mb).is_ok()),
+        "basic-export" => CommandState::enabled(bemu_basic::basic_program::program(mb).is_ok()),
         "debug-server-toggle" => CommandState {
             enabled: target.can(&HostRequest::DebugServer(true)),
             checked: debugger.and_then(|d| d.listening_port()).is_some(),

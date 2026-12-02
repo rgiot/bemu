@@ -6,15 +6,15 @@ use super::{
     Arg, ArgKind, ArgPrompt, Command, CommandError, CommandResult, CommandState, CommandTarget,
     HostRequest, Outcome, Recording, Speed, View,
 };
-use crate::crtc::CrtcType;
-use crate::display::{crt::CrtProfile, DisplayMode};
-use crate::fdc::{DriveKind, FdcDrive};
-use crate::ga::GateArrayType;
-use crate::input::{HostLayout, KeyboardMapping};
-use crate::joystick::JoystickSource;
-use crate::keyboard::KeyboardLayout;
-use crate::motherboard::{CpcModel, Motherboard};
-use crate::ppi::Brand;
+use bemu_chips::crtc::CrtcType;
+use bemu_display::display::{crt::CrtProfile, DisplayMode};
+use bemu_chips::fdc::{DriveKind, FdcDrive};
+use bemu_chips::ga::GateArrayType;
+use bemu_core::input::{HostLayout, KeyboardMapping};
+use bemu_core::joystick::JoystickSource;
+use bemu_chips::keyboard::KeyboardLayout;
+use bemu_core::motherboard::{CpcModel, Motherboard};
+use bemu_chips::ppi::Brand;
 
 /// The RAM sizes of Machine > Memory expansion.
 pub const MACHINE_RAM_SIZES: [usize; 9] = [64, 128, 192, 256, 320, 384, 448, 512, 576];
@@ -81,15 +81,15 @@ type Mb = Motherboard;
 
 /// A disc image file of the host (none in a web page: the page gives bytes).
 #[cfg(not(target_arch = "wasm32"))]
-use crate::disc_image::{load_disc_file, save_disc_file};
+use bemu_media::disc_image::{load_disc_file, save_disc_file};
 
 #[cfg(target_arch = "wasm32")]
-fn load_disc_file(spec: &str) -> Result<crate::disc_image::DiscImage, String> {
+fn load_disc_file(spec: &str) -> Result<bemu_media::disc_image::DiscImage, String> {
     Err(format!("{spec}: no files here"))
 }
 
 #[cfg(target_arch = "wasm32")]
-fn save_disc_file(spec: &str, _: &crate::disc_image::DiscImage) -> Result<(), String> {
+fn save_disc_file(spec: &str, _: &bemu_media::disc_image::DiscImage) -> Result<(), String> {
     Err(format!("{spec}: no files here"))
 }
 
@@ -155,7 +155,7 @@ fn set_paused(target: &mut dyn CommandTarget, paused: bool) -> CommandResult {
 /// The debugger and the machine, or why not.
 fn debugger(
     target: &mut dyn CommandTarget,
-) -> Result<(&mut crate::debug_server::DebugServer, &mut Mb), CommandError> {
+) -> Result<(&mut bemu_debug_server::debug_server::DebugServer, &mut Mb), CommandError> {
     target
         .debugger_and_motherboard()
         .ok_or(CommandError::Unsupported)
@@ -199,11 +199,11 @@ fn save(
     }
 }
 
-fn load_disc(arg: &Arg) -> Result<(crate::disc_image::DiscImage, String), CommandError> {
+fn load_disc(arg: &Arg) -> Result<(bemu_media::disc_image::DiscImage, String), CommandError> {
     match arg {
         Arg::Bytes { name, data } => {
-            let (file, entry) = crate::disc_image::split_disc_spec(name);
-            crate::disc_image::load_disc_bytes(data, file, entry)
+            let (file, entry) = bemu_media::disc_image::split_disc_spec(name);
+            bemu_media::disc_image::load_disc_bytes(data, file, entry)
                 .map(|image| (image, name.clone()))
                 .map_err(failed)
         }
@@ -242,7 +242,7 @@ fn insert_disc_with(
         && autorun
         && target.settings().is_some_and(|s| s.autorun)
         && target.motherboard().has_disc_interface();
-    let typed = autorun_wanted.then(|| crate::autorun::disc_command(&image)).flatten();
+    let typed = autorun_wanted.then(|| bemu_basic::autorun::disc_command(&image)).flatten();
     // a disc with two sides that starts by itself needs a drive that reads both: a 3" drive reads
     // the one that is up (a 3.5" drive has two heads); a 3.5" drive or a Gotek is left as it is
     let two_sided = image.nb_heads() > 1;
@@ -301,7 +301,7 @@ fn disc_command(command: &Command, target: &mut dyn CommandTarget) -> Option<Com
                         "drive {letter}: the disc does not come from an archive"
                     ))
                 })?;
-            let (path, _) = crate::disc_image::split_disc_spec(&archive);
+            let (path, _) = bemu_media::disc_image::split_disc_spec(&archive);
             let spec = format!("{path}#{entry}");
             // another side or version of the game: not a restart of the machine
             insert_disc_with(target, drive, index, &Arg::Text(spec), false)
@@ -314,7 +314,7 @@ fn disc_command(command: &Command, target: &mut dyn CommandTarget) -> Option<Com
             );
             let mut bytes = Vec::new();
             cpclib_disc::builder::single_head_data_dsk().to_buffer(&mut bytes);
-            let image = crate::disc_image::load_dsk(&bytes).map_err(failed)?;
+            let image = bemu_media::disc_image::load_dsk(&bytes).map_err(failed)?;
             let file =
                 (target.has_file_system() && !matches!(arg, Arg::Bytes { .. })).then(|| arg.text());
             if let Some(file) = &file {
@@ -470,7 +470,7 @@ fn disc_state(id: &str, target: &dyn CommandTarget) -> Option<CommandState> {
 
 /// Plug again the card of type `T` with what `plug` makes (the card is unplugged first).
 #[allow(dead_code)] // used by the cards built in
-fn replug<T: crate::expansion_port::ExpansionDevice>(
+fn replug<T: bemu_chips::expansion_port::ExpansionDevice>(
     mb: &mut Mb,
     card: Result<T, String>,
 ) -> Result<(), CommandError> {
@@ -485,14 +485,14 @@ fn devices(target: &mut dyn CommandTarget) -> Result<super::DeviceFiles, Command
 }
 
 #[cfg(feature = "m4")]
-fn m4_board(files: &super::DeviceFiles) -> Result<crate::m4::M4Board, String> {
+fn m4_board(files: &super::DeviceFiles) -> Result<bemu_ext_m4::m4::M4Board, String> {
     let sd = files
         .m4_sd
         .clone()
         .ok_or_else(|| "no SD card folder chosen".to_owned())?;
     let board = match &files.m4_rom {
-        Some(rom) => crate::m4::M4Board::new(&crate::roms::load_rom(rom)?, sd),
-        None => crate::m4::M4Board::with_bundled_rom(sd),
+        Some(rom) => bemu_ext_m4::m4::M4Board::new(&bemu_base::roms::load_rom(rom)?, sd),
+        None => bemu_ext_m4::m4::M4Board::with_bundled_rom(sd),
     }?
     .in_slot(files.m4_slot);
     #[cfg(all(feature = "m4-wifi", not(target_arch = "wasm32")))]
@@ -503,19 +503,19 @@ fn m4_board(files: &super::DeviceFiles) -> Result<crate::m4::M4Board, String> {
 #[cfg(feature = "booster")]
 fn booster(
     files: &super::DeviceFiles,
-    model: crate::booster::Model,
-) -> Result<crate::booster::Booster, String> {
-    let mut booster = crate::booster::Booster::new(model);
+    model: bemu_ext_booster::booster::Model,
+) -> Result<bemu_ext_booster::booster::Booster, String> {
+    let mut booster = bemu_ext_booster::booster::Booster::new(model);
     if let Some(uart) = &files.booster_uart {
         booster = booster.with_link(match uart.split_once(':') {
-            None if uart == "loopback" => Box::<crate::booster::Loopback>::default(),
+            None if uart == "loopback" => Box::<bemu_ext_booster::booster::Loopback>::default(),
             #[cfg(not(target_arch = "wasm32"))]
             Some(("listen", address)) => {
-                Box::new(crate::booster::TcpLink::listen(address).map_err(|e| e.to_string())?)
+                Box::new(bemu_ext_booster::booster::TcpLink::listen(address).map_err(|e| e.to_string())?)
             }
             #[cfg(not(target_arch = "wasm32"))]
             Some(("connect", address)) => {
-                Box::new(crate::booster::TcpLink::connect(address).map_err(|e| e.to_string())?)
+                Box::new(bemu_ext_booster::booster::TcpLink::connect(address).map_err(|e| e.to_string())?)
             }
             _ => {
                 return Err(format!(
@@ -531,32 +531,32 @@ fn booster(
         booster = booster.with_flash_file(file.clone())?;
     }
     if let Some(file) = &files.booster_adc {
-        booster = booster.with_adc(crate::booster::AdcSource::open(file)?);
+        booster = booster.with_adc(bemu_ext_booster::booster::AdcSource::open(file)?);
     }
     Ok(booster)
 }
 
-fn dmp2000(files: &super::DeviceFiles) -> crate::dmp2000::Dmp2000 {
-    let mut printer = crate::dmp2000::Dmp2000::with_os_rom(crate::roms::OS6128);
+fn dmp2000(files: &super::DeviceFiles) -> bemu_ext_dmp2000::dmp2000::Dmp2000 {
+    let mut printer = bemu_ext_dmp2000::dmp2000::Dmp2000::with_os_rom(bemu_base::roms::OS6128);
     if let Some(prefix) = &files.dmp2000_prefix {
         printer.export_to(prefix);
     }
-    let rom = files.dmp2000_rom.as_deref().unwrap_or(crate::roms::DMP2000);
+    let rom = files.dmp2000_rom.as_deref().unwrap_or(bemu_base::roms::DMP2000);
     if let Err(e) = printer.load_font_rom(rom) {
         eprintln!("DMP2000's EPROM: {e}");
     }
     printer
 }
 
-fn dmp2000_mut(mb: &mut Mb) -> Result<&mut crate::dmp2000::Dmp2000, CommandError> {
+fn dmp2000_mut(mb: &mut Mb) -> Result<&mut bemu_ext_dmp2000::dmp2000::Dmp2000, CommandError> {
     mb.printer_port_mut()
-        .and_then(|port| port.device_as_mut::<crate::dmp2000::Dmp2000>())
+        .and_then(|port| port.device_as_mut::<bemu_ext_dmp2000::dmp2000::Dmp2000>())
         .ok_or_else(|| CommandError::Unavailable("no DMP2000 is plugged".into()))
 }
 
 fn has_dmp2000(mb: &Mb) -> bool {
     mb.printer_port()
-        .is_some_and(|port| port.device_as::<crate::dmp2000::Dmp2000>().is_some())
+        .is_some_and(|port| port.device_as::<bemu_ext_dmp2000::dmp2000::Dmp2000>().is_some())
 }
 
 /// The ROMs of a set, in their slots.
@@ -577,15 +577,15 @@ fn rom_set(id: &str, mb: &Mb) -> Vec<(u8, &'static str)> {
                 (15, "inner://amsdos"),
             ];
             #[cfg(feature = "nova")]
-            if mb.has_expansion::<crate::nova::Nova>() {
+            if mb.has_expansion::<bemu_ext_nova::nova::Nova>() {
                 set.push((1, "inner://unidos-nova"));
             }
             #[cfg(feature = "albireo")]
-            if mb.has_expansion::<crate::ch376::Albireo>() {
+            if mb.has_expansion::<bemu_ext_albireo::ch376::Albireo>() {
                 set.push((27, "inner://unidos-albireo"));
             }
             #[cfg(feature = "m4")]
-            if mb.has_expansion::<crate::m4::M4Board>() {
+            if mb.has_expansion::<bemu_ext_m4::m4::M4Board>() {
                 set.push((1, "inner://unidos-m4"));
             }
             let _ = mb;
@@ -620,7 +620,7 @@ fn rom_set_everything(id: &str) -> Vec<(u8, &'static str)> {
 
 /// Whether the slot `slot` holds the ROM `name`.
 fn slot_holds(mb: &Mb, slot: u8, name: &str) -> bool {
-    match (mb.upper_rom(slot), crate::roms::load_rom(name)) {
+    match (mb.upper_rom(slot), bemu_base::roms::load_rom(name)) {
         (Some(fitted), Ok(rom)) => fitted == &rom[..rom.len().min(0x4000)],
         _ => false,
     }
@@ -653,7 +653,7 @@ pub(super) struct StateCx<'a> {
     mb: &'a Mb,
     settings: Option<&'a super::HostSettings>,
     has_settings: bool,
-    debugger: Option<&'a crate::debug_server::DebugServer>,
+    debugger: Option<&'a bemu_debug_server::debug_server::DebugServer>,
     paused: bool,
     /// The host has files (not a page).
     files: bool,
@@ -896,7 +896,7 @@ mod archive_test {
         use std::io::Write;
         let dir = std::env::temp_dir().join(format!("amsrust_archive_{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let rhino = std::fs::read("validation/RHINO.DSK").unwrap();
+        let rhino = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../../validation/RHINO.DSK")).unwrap();
         let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
         for name in [
             "readme.txt",

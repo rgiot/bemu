@@ -528,7 +528,7 @@ impl EventHub {
 
 impl DebugServer {
     /// The debugger without a server: breakpoints, stepping, counters and history for the
-    /// window's menus (see [`crate::commands`]); [`Self::listen`] serves it later.
+    /// window's menus (see [`bemu_commands::commands`]); [`Self::listen`] serves it later.
     pub fn offline() -> Self {
         Self::with_requests(mpsc::channel().1)
     }

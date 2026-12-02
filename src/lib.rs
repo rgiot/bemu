@@ -12,7 +12,7 @@ pub use bemu_ext_booster::booster;
 #[cfg(feature = "albireo")]
 pub use bemu_ext_albireo::ch376;
 pub use bemu_chips::crtc;
-pub mod csl_runner;
+pub use bemu_commands::csl_runner;
 #[cfg(feature = "dandanator")]
 pub use bemu_ext_dandanator::dandanator;
 pub use bemu_media::disc_image;
@@ -33,20 +33,20 @@ pub use bemu_display::overlay;
 pub use bemu_chips::pal;
 pub use bemu_chips::ppi;
 pub use bemu_base::audio_mix;
-pub mod pacer;
+pub use bemu_commands::pacer;
 pub use bemu_chips::psg;
 pub use bemu_base::roms;
-pub mod shakerland;
+pub use bemu_commands::shakerland;
 pub use bemu_snapshot::snapshot;
 #[cfg(any(feature = "playcity", feature = "digiblaster"))]
 pub use bemu_core::sound_cards;
-pub mod sound_export;
+pub use bemu_commands::sound_export;
 pub use bemu_core::state;
 pub use bemu_base::symbols;
 pub use bemu_media::tape;
 pub use bemu_basic::typist;
 #[cfg(not(target_arch = "wasm32"))]
-pub mod webp;
+pub use bemu_commands::webp;
 #[cfg(feature = "willy")]
 pub use bemu_ext_willy::willy;
 pub use bemu_chips::z80;
@@ -58,7 +58,7 @@ pub use bemu_core::monitor;
 
 /// The machine a front end drives (Android, libretro): settings, media, input, one frame at a time.
 #[cfg(not(target_arch = "wasm32"))]
-pub mod machine;
+pub use bemu_commands::machine;
 
 /// The windows of the online catalogues (Demozoo, Pouet, CPC Power, CPCRulez).
 #[cfg(all(feature = "databases", feature = "gui", not(target_arch = "wasm32")))]
@@ -71,10 +71,10 @@ pub use bemu_debug::debug;
 // an HTTP server on a socket, with threads: not in a web page
 pub use bemu_basic::basic_program;
 pub use bemu_debug::breakpoints;
-pub mod commands;
+pub use bemu_commands::commands;
 pub use bemu_debug_server::debug_server;
 pub use bemu_display::display;
-pub mod frame;
+pub use bemu_commands::frame;
 pub use bemu_core::input;
 pub use bemu_core::joystick;
 #[cfg(feature = "gui")]

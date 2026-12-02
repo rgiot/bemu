@@ -22,14 +22,14 @@ use cpclib_csl::{
 use crate::commands::{
     Arg, Command, CommandError, CommandTarget, HostRequest, HostSettings, Outcome, TypingDelays,
 };
-use crate::crtc::CrtcType;
-use crate::disc_image::split_disc_spec;
-use crate::fdc::FdcDrive;
-use crate::keyboard::CpcKey;
+use bemu_chips::crtc::CrtcType;
+use bemu_media::disc_image::split_disc_spec;
+use bemu_chips::fdc::FdcDrive;
+use bemu_chips::keyboard::CpcKey;
 #[cfg(test)]
-use crate::keyboard::KeyboardLayout;
-use crate::monitor::Monitor;
-use crate::motherboard::{Motherboard, MotherboardBuilder};
+use bemu_chips::keyboard::KeyboardLayout;
+use bemu_core::monitor::Monitor;
+use bemu_core::motherboard::{Motherboard, MotherboardBuilder};
 use crate::shakerland::Manifest;
 
 /// Z80 T-states per CSL time unit (4MHz clock, microsecond unit).
@@ -94,7 +94,7 @@ pub fn log_picture(frame: &image::RgbImage) -> image::RgbImage {
     if (shown, shown_height) == (width, height) {
         frame.clone()
     } else {
-        crate::display::resize::resize(frame, shown, shown_height)
+        bemu_display::display::resize::resize(frame, shown, shown_height)
     }
 }
 
@@ -246,7 +246,7 @@ impl CslFiles for FsFiles {
             if let Some(bytes) = self.archives.iter().find_map(|(file, bytes)| {
                 (*file == file_key(name))
                     .then(|| bytes.clone())
-                    .or_else(|| crate::disc_image::zip_entry_by_file_name(bytes, name))
+                    .or_else(|| bemu_media::disc_image::zip_entry_by_file_name(bytes, name))
             }) {
                 return Ok(bytes);
             }
@@ -338,7 +338,7 @@ impl CslFiles for MemFiles {
         if let Some(bytes) = self
             .files
             .values()
-            .find_map(|bytes| crate::disc_image::zip_entry_by_file_name(bytes, name))
+            .find_map(|bytes| bemu_media::disc_image::zip_entry_by_file_name(bytes, name))
         {
             return Ok(bytes);
         }
@@ -448,11 +448,11 @@ pub struct CslRunner {
     /// Chosen by `crtc_select`, applied at the next `reset`.
     crtc: CrtcType,
     /// Chosen by `gate_array`, applied at the next `reset`.
-    gate_array: crate::ga::GateArrayType,
+    gate_array: bemu_chips::ga::GateArrayType,
     /// Chosen by `memory_exp`, applied at the next `reset`.
     memory_exp: cpclib_csl::MemoryExpansion,
     /// Chosen by `cpc_model` and `rom_config C` (a CPC+ cartridge), applied at the next `reset`.
-    model: Option<crate::motherboard::CpcModel>,
+    model: Option<bemu_core::motherboard::CpcModel>,
     /// The CPC+ cartridge `rom_config C` names (its file and bytes), inserted at the next `reset`.
     cartridge: Option<(String, Vec<u8>)>,
     /// The upper ROMs `rom_config` names (slot, file), fitted at the next `reset`.
@@ -462,7 +462,7 @@ pub struct CslRunner {
     /// The settings of the commands the script runs (typing delays, snapshot version).
     settings: HostSettings,
     /// The kind of each drive (3" by default), kept across resets.
-    drive_kinds: [crate::fdc::DriveKind; 2],
+    drive_kinds: [bemu_chips::fdc::DriveKind; 2],
     files: Box<dyn CslFiles>,
     screenshots: Box<dyn ScreenshotSink>,
     /// The instructions left to play, and the one playing.
@@ -489,7 +489,7 @@ pub struct CslRunner {
     /// monitor displayed when it was requested (what AMSpiriT saves).
     monitor: Monitor,
     /// How screenshots are rendered (`None`: the monitor's frame as is).
-    display: Option<Box<dyn crate::display::DisplayFilter>>,
+    display: Option<Box<dyn bemu_display::display::DisplayFilter>>,
     last_frame: Option<image::RgbImage>,
     /// The monitor completed a frame since [`Self::advance`] last said so.
     new_frame: bool,
@@ -530,12 +530,12 @@ impl CslRunner {
             motherboard: Self::machine(
                 base,
                 crtc,
-                crate::ga::GateArrayType::default(),
+                bemu_chips::ga::GateArrayType::default(),
                 cpclib_csl::MemoryExpansion::Kb128,
                 None,
             ),
             base,
-            gate_array: crate::ga::GateArrayType::default(),
+            gate_array: bemu_chips::ga::GateArrayType::default(),
             memory_exp: cpclib_csl::MemoryExpansion::Kb128,
             model: None,
             cartridge: None,
@@ -600,9 +600,9 @@ impl CslRunner {
         }
     }
 
-    /// Render the screenshots through `filter` (a CRT of [`crate::display::DisplayMode::filter_on`]...)
+    /// Render the screenshots through `filter` (a CRT of [`bemu_display::display::DisplayMode::filter_on`]...)
     /// instead of saving the monitor's frame as is.
-    pub fn set_display_filter(&mut self, filter: Option<Box<dyn crate::display::DisplayFilter>>) {
+    pub fn set_display_filter(&mut self, filter: Option<Box<dyn bemu_display::display::DisplayFilter>>) {
         self.display = filter;
     }
 
@@ -617,7 +617,7 @@ impl CslRunner {
     }
 
     /// Make drive `unit` (0 = A, 1 = B) a 3" or a 3.5" one, now and after each `reset`.
-    pub fn set_drive_kind(&mut self, unit: usize, kind: crate::fdc::DriveKind) {
+    pub fn set_drive_kind(&mut self, unit: usize, kind: bemu_chips::fdc::DriveKind) {
         self.drive_kinds[unit] = kind;
         self.motherboard.fdc_mut().set_drive_kind(drive(unit), kind);
     }
@@ -650,9 +650,9 @@ impl CslRunner {
     fn machine(
         base: MotherboardBuilder,
         crtc: CrtcType,
-        gate_array: crate::ga::GateArrayType,
+        gate_array: bemu_chips::ga::GateArrayType,
         memory: cpclib_csl::MemoryExpansion,
-        model: Option<crate::motherboard::CpcModel>,
+        model: Option<bemu_core::motherboard::CpcModel>,
     ) -> Motherboard {
         use cpclib_csl::MemoryExpansion::*;
         let mut builder = base;
@@ -919,14 +919,14 @@ impl CslRunner {
             CrtcSelect(model) => self.crtc = crtc_type(*model),
             GateArray(model) => {
                 self.gate_array = match model {
-                    cpclib_csl::GateArrayModel::Model40010 => crate::ga::GateArrayType::Ga40010,
+                    cpclib_csl::GateArrayModel::Model40010 => bemu_chips::ga::GateArrayType::Ga40010,
                     cpclib_csl::GateArrayModel::Model40007
-                    | cpclib_csl::GateArrayModel::Model40008 => crate::ga::GateArrayType::Ga40007_8,
+                    | cpclib_csl::GateArrayModel::Model40008 => bemu_chips::ga::GateArrayType::Ga40007_8,
                 }
             }
             MemoryExp(expansion) => self.memory_exp = *expansion,
             CpcModel(model) => {
-                use crate::motherboard::CpcModel as Model;
+                use bemu_core::motherboard::CpcModel as Model;
                 self.model = Some(match model {
                     cpclib_csl::CpcModel::Cpc464 => Model::Cpc464,
                     cpclib_csl::CpcModel::Cpc664 => Model::Cpc664,
@@ -952,7 +952,7 @@ impl CslRunner {
                             .cartridge(&dir, config.filename.as_str())
                             .map_err(|e| format!("rom_config {}: {e}", config.filename))?;
                         // checked now, as the script names it
-                        crate::asic::Cartridge::from_bytes(
+                        bemu_chips::asic::Cartridge::from_bytes(
                             &bytes,
                             &path.display().to_string(),
                             None,
@@ -1241,7 +1241,7 @@ impl CslRunner {
         }
         ids.push(
             match self.gate_array {
-                crate::ga::GateArrayType::Ga40010 => "machine-ga-40010",
+                bemu_chips::ga::GateArrayType::Ga40010 => "machine-ga-40010",
                 _ => "machine-ga-40007",
             }
             .to_owned(),
@@ -1470,7 +1470,7 @@ impl CslRunner {
     // --------------------------------------------------------- screenshots
 
     /// Save the last whole frame the monitor displayed (the next one when there is none yet).
-    /// Zoomed by `scale` when given (resized without moiré, [`crate::display::resize`]), the file
+    /// Zoomed by `scale` when given (resized without moiré, [`bemu_display::display::resize`]), the file
     /// named with its width (`<name>-<width>`) unless the script named it.
     fn screenshot(
         &mut self,
@@ -1517,7 +1517,7 @@ impl CslRunner {
         let frame = match scale {
             Some(scale) => {
                 let (width, height) = scale.apply(frame.width(), frame.height());
-                crate::display::resize::resize(&frame, width, height)
+                bemu_display::display::resize::resize(&frame, width, height)
             }
             None => frame,
         };
@@ -1657,8 +1657,8 @@ fn csl_text(elements: &[KeyElement]) -> String {
 }
 
 /// The id of `model` in the Machine > Platform commands.
-fn platform_id(model: crate::motherboard::CpcModel) -> &'static str {
-    use crate::motherboard::CpcModel::*;
+fn platform_id(model: bemu_core::motherboard::CpcModel) -> &'static str {
+    use bemu_core::motherboard::CpcModel::*;
     match model {
         Cpc464 => "cpc464",
         Cpc664 => "cpc664",
@@ -1766,10 +1766,10 @@ fn find_case_insensitive(path: &Path) -> Option<PathBuf> {
         .map(|entry| entry.path())
 }
 
-pub use crate::keyboard::keys_of_char;
+pub use bemu_chips::keyboard::keys_of_char;
 
 
-pub use crate::typist::{keys_of, keys_of_text};
+pub use bemu_basic::typist::{keys_of, keys_of_text};
 
 #[cfg(test)]
 mod test {
@@ -2025,10 +2025,10 @@ mod test {
     #[test]
     fn a_cartridge_is_given_as_bytes() {
         let mut files = MemFiles::default();
-        files.insert("Game.CPR", crate::roms::PLUS_SYSTEM_UK.to_vec());
+        files.insert("Game.CPR", bemu_base::roms::PLUS_SYSTEM_UK.to_vec());
         assert_eq!(
             files.cartridge(Path::new("x"), "Z:/roms/game.cpr").map(|bytes| bytes.len()),
-            Ok(crate::roms::PLUS_SYSTEM_UK.len())
+            Ok(bemu_base::roms::PLUS_SYSTEM_UK.len())
         );
         assert!(files.cartridge(Path::new("x"), "other.cpr").is_err());
 

@@ -37,14 +37,14 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
         "tape-insert" => {
             let arg = arg!(command, "Insert a tape", ArgKind::OpenFile(TAPE_FILES));
             let (name, bytes) = arg.bytes()?;
-            let tape = crate::tape::Tape::from_cdt(&bytes).map_err(failed)?;
+            let tape = bemu_media::tape::Tape::from_cdt(&bytes).map_err(failed)?;
             target.motherboard_mut().insert_tape(Some(tape));
             let autorun = target.settings().is_some_and(|s| s.autorun);
             if let Some(settings) = target.settings_mut() {
                 settings.media.tape = Some(name.clone());
             }
             if autorun {
-                let typed = crate::autorun::tape_command(target.motherboard().has_disc_interface());
+                let typed = bemu_basic::autorun::tape_command(target.motherboard().has_disc_interface());
                 target.autorun(&typed);
             }
             said(format!("tape: {name}"))
@@ -126,7 +126,7 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
                 ArgKind::OpenFile(SNAPSHOT_FILES)
             );
             let (name, bytes) = arg.bytes()?;
-            let breakpoints = crate::snapshot::load_sna_bytes(target.motherboard_mut(), &bytes)
+            let breakpoints = bemu_snapshot::snapshot::load_sna_bytes(target.motherboard_mut(), &bytes)
                 .map_err(failed)?;
             if let Some((debugger, mb)) = target.debugger_and_motherboard() {
                 debugger.add_symbols(&breakpoints.symbols);
@@ -144,7 +144,7 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
         }
         "snapshot-save" | "snapshot-update" | "snapshot-quick-save" => {
             let version = target.settings().map_or(3, |s| s.snapshot_version);
-            let bytes = crate::snapshot::save_sna_bytes_version(target.motherboard(), version)
+            let bytes = bemu_snapshot::snapshot::save_sna_bytes_version(target.motherboard(), version)
                 .map_err(failed)?;
             let arg = match id {
                 "snapshot-save" => arg!(
@@ -314,7 +314,7 @@ pub(super) fn insert_cartridge(
     data: &[u8],
     switch_model: bool,
 ) -> CommandResult {
-    let cartridge = crate::asic::Cartridge::from_bytes(data, name, None).map_err(failed)?;
+    let cartridge = bemu_chips::asic::Cartridge::from_bytes(data, name, None).map_err(failed)?;
     let mb = target.motherboard_mut();
     if !mb.model().is_plus() {
         if !switch_model {
@@ -332,7 +332,7 @@ fn amsdos_file(command: &Command, target: &mut dyn CommandTarget, run: bool) -> 
     let title = if run { "Run an Amsdos file" } else { "Load an Amsdos file" };
     let arg = arg!(command, title, ArgKind::OpenFile(&[]));
     let (name, bytes) = arg.bytes()?;
-    let program = crate::amsdos_file::parse(&bytes).map_err(|e| failed(format!("{name}: {e}")))?;
+    let program = bemu_basic::amsdos_file::parse(&bytes).map_err(|e| failed(format!("{name}: {e}")))?;
     start_program(target, program, run)?;
     said(format!("{name}: {}", if run { "run" } else { "loaded" }))
 }
@@ -341,7 +341,7 @@ fn amsdos_file(command: &Command, target: &mut dyn CommandTarget, run: bool) -> 
 /// BASIC area and the firmware's state are set up by then).
 pub(super) fn start_program(
     target: &mut dyn CommandTarget,
-    program: crate::amsdos_file::Program,
+    program: bemu_basic::amsdos_file::Program,
     run: bool,
 ) -> Result<(), CommandError> {
     program.check(target.motherboard()).map_err(CommandError::Invalid)?;

@@ -242,7 +242,7 @@ fn printer_charset_state(_: &str, rest: &str, cx: &StateCx) -> CommandState {
     let StateCx { mb, .. } = *cx;
     let printer = mb
         .printer_port()
-        .and_then(|p| p.device_as::<crate::dmp2000::Dmp2000>());
+        .and_then(|p| p.device_as::<bemu_ext_dmp2000::dmp2000::Dmp2000>());
     match printer {
         Some(printer) => CommandState::checked(
             PRINTER_CHARSETS.get(usize::from(printer.international_set())) == Some(&rest),
@@ -291,7 +291,7 @@ fn rom_set_run(id: &str, _: &str, target: &mut dyn CommandTarget) -> CommandResu
         }
     } else {
         for (slot, name) in rom_set(id, mb) {
-            let rom = crate::roms::load_rom(name).map_err(failed)?;
+            let rom = bemu_base::roms::load_rom(name).map_err(failed)?;
             mb.set_upper_rom(slot, Some(&rom)).map_err(failed)?;
         }
     }
@@ -316,11 +316,11 @@ fn rom_set_state(id: &str, _: &str, cx: &StateCx) -> CommandState {
     let mut available = id != "rom-set-rulezcharge";
     #[cfg(feature = "m4")]
     {
-        available |= mb.has_expansion::<crate::m4::M4Board>();
+        available |= mb.has_expansion::<bemu_ext_m4::m4::M4Board>();
     }
     let embedded = rom_set(id, mb)
         .iter()
-        .all(|(_, name)| crate::roms::load_rom(name).is_ok());
+        .all(|(_, name)| bemu_base::roms::load_rom(name).is_ok());
     return CommandState {
         enabled: available && embedded,
         checked: rom_set_fitted(id, mb),

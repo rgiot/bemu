@@ -33,8 +33,8 @@ pub use host::{
 use std::collections::VecDeque;
 use std::path::PathBuf;
 
-use crate::debug_server::DebugServer;
-use crate::motherboard::Motherboard;
+use bemu_debug_server::debug_server::DebugServer;
+use bemu_core::motherboard::Motherboard;
 
 /// How a command shows in a menu.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -417,11 +417,11 @@ pub trait CommandTarget {
     fn when_ready(
         &mut self,
         text: &str,
-        inject: Option<crate::motherboard::PcTrigger>,
+        inject: Option<bemu_core::motherboard::PcTrigger>,
     ) -> Result<(), CommandError> {
         if let Some(inject) = inject {
             let motherboard = self.motherboard_mut();
-            match crate::typist::km_wait_char(motherboard) {
+            match bemu_basic::typist::km_wait_char(motherboard) {
                 Some(address) => motherboard.on_pc(address, inject),
                 None => inject(motherboard),
             }
@@ -616,16 +616,16 @@ pub fn shortcut_command(chord: Chord, target: &dyn CommandTarget) -> Option<&'st
         .map(|spec| spec.id)
 }
 
-/// The commands for the debugger's API ([`crate::debug_server::CommandRunner`]): the command `id`
+/// The commands for the debugger's API ([`bemu_debug_server::debug_server::CommandRunner`]): the command `id`
 /// run on the debugger and the machine, without a window. Given to every debugger made
 /// (`DebugServer::with_command_runner`).
 pub fn run_for_debugger(
     server: &mut DebugServer,
     motherboard: &mut Motherboard,
     id: &str,
-    arg: Option<crate::debug_server::CommandArg>,
+    arg: Option<bemu_debug_server::debug_server::CommandArg>,
 ) -> Result<(), String> {
-    use crate::debug_server::CommandArg;
+    use bemu_debug_server::debug_server::CommandArg;
     let command = match arg {
         Some(CommandArg::Number(n)) => Command::with_arg(id, Arg::Number(n)),
         Some(CommandArg::Text(text)) => Command::with_arg(id, Arg::Text(text)),
@@ -678,7 +678,7 @@ mod tests {
 
     #[test]
     fn the_registry_is_the_specification() {
-        let csv = include_str!("../../doc/menu-ui.csv");
+        let csv = include_str!("../../../../doc/menu-ui.csv");
         // every command of the specification is registered, once
         let rows = csv
             .lines()

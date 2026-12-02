@@ -6,7 +6,7 @@
 use std::sync::Arc;
 
 use super::*;
-use crate::open_media::{self, ArchiveEntry, ArchiveHold, Kind, Unknown};
+use bemu_basic::open_media::{self, ArchiveEntry, ArchiveHold, Kind, Unknown};
 
 /// Run `command` if it is one of this area's ([`elsewhere`] otherwise).
 pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandResult {
@@ -44,8 +44,8 @@ pub(super) fn state(id: &str, cx: &StateCx) -> Option<CommandState> {
 }
 
 /// Open the file `name` (its `bytes`): see the module.
-pub(crate) fn open_file(target: &mut dyn CommandTarget, name: &str, bytes: Vec<u8>) -> CommandResult {
-    if crate::disc_image::is_archive(&bytes) {
+pub fn open_file(target: &mut dyn CommandTarget, name: &str, bytes: Vec<u8>) -> CommandResult {
+    if bemu_media::disc_image::is_archive(&bytes) {
         let entries = open_media::archive_entries(&bytes);
         if entries.is_empty() {
             return Err(failed(format!("{name}: nothing to open in the archive")));
@@ -117,7 +117,7 @@ fn open_one(target: &mut dyn CommandTarget, name: &str, bytes: Vec<u8>) -> Comma
         Kind::Tape => execute(with("tape-insert", bytes)?, target),
         Kind::Script => execute(with("csl-load", bytes)?, target),
         Kind::Amsdos => {
-            let program = crate::amsdos_file::parse(&bytes).map_err(|e| failed(format!("{name}: {e}")))?;
+            let program = bemu_basic::amsdos_file::parse(&bytes).map_err(|e| failed(format!("{name}: {e}")))?;
             let run = target.settings().is_none_or(|s| s.autorun);
             media::start_program(target, program, run)?;
             said(format!("{name}: {}", if run { "run" } else { "loaded" }))
