@@ -1,6 +1,5 @@
-# BASIC and AMSDOS: the BASIC program in memory (listed, loaded, tokenised), the AMSDOS files, the
-# media opened by their content, the keys typed into the CPC (the typist) and the commands that
-# start a disc or a tape by themselves (autorun).
+# BASIC: the BASIC program in memory (listed, loaded, tokenised), the keys typed into the CPC (the
+# typist) and the commands that start a disc or a tape by themselves (autorun).
 [package]
 name = "bemu-basic"
 version = "0.1.0"
@@ -19,8 +18,6 @@ cpclib-csl = { path = "../../../rust.cpcdemotools/cpclib-csl" }
 # the BASIC tokens
 cpclib = { path = "../../../rust.cpcdemotools/cpclib", default-features = false }
 
-[dev-dependencies]
-zip = { version = "2", default-features = false, features = ["deflate"] }
 
 [features]
 # an M4 board's disc: autorun from its SD card

@@ -28,6 +28,7 @@ bemu-media = { path = "crates/bemu-media" }
 bemu-chips = { path = "crates/bemu-chips" }
 bemu-core = { path = "crates/bemu-core" }
 bemu-basic = { path = "crates/bemu-basic" }
+bemu-firmware = { path = "crates/bemu-firmware" }
 bemu-debug = { path = "crates/bemu-debug" }
 bemu-snapshot = { path = "crates/bemu-snapshot" }
 bemu-display = { path = "crates/bemu-display" }

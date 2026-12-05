@@ -14,6 +14,7 @@ bemu-media = { path = "../bemu-media" }
 bemu-chips = { path = "../bemu-chips" }
 bemu-core = { path = "../bemu-core" }
 bemu-basic = { path = "../bemu-basic" }
+bemu-firmware = { path = "../bemu-firmware" }
 bemu-snapshot = { path = "../bemu-snapshot" }
 bemu-debug-server = { path = "../bemu-debug-server" }
 bemu-display = { path = "../bemu-display" }

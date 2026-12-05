@@ -51,7 +51,7 @@ pub struct MediaPaths {
     /// came from one: the other versions or sides one may insert instead.
     pub archive_discs: [Vec<String>; 2],
     /// The archive `file-open` opened last, with what it holds (File > Archive entry).
-    pub archive: Option<bemu_basic::open_media::ArchiveHold>,
+    pub archive: Option<bemu_firmware::open_media::ArchiveHold>,
     /// The snapshot last loaded or saved.
     pub snapshot: Option<PathBuf>,
     /// The tape's file.

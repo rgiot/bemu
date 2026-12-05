@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::Mutex;
 
-use bemu_basic::amsdos_file;
+use bemu_firmware::amsdos_file;
 use bemu_basic::autorun::{self, MediaKind};
 use bemu_display::display::{DisplayMode, Warp};
 use bemu_chips::fdc::FdcDrive;
@@ -13,7 +13,7 @@ use crate::frame::FRAME_T_STATES;
 use bemu_core::joystick::JoystickState;
 use bemu_chips::keyboard::{key_at, NB_LINES};
 use bemu_core::monitor::Monitor;
-use bemu_basic::open_media::{self, Kind, Unknown};
+use bemu_firmware::open_media::{self, Kind, Unknown};
 use bemu_core::motherboard::{CpcModel, Motherboard};
 use bemu_chips::psg::AudioConfig;
 use bemu_basic::typist::Typist;

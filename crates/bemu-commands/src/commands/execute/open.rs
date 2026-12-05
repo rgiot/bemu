@@ -6,7 +6,7 @@
 use std::sync::Arc;
 
 use super::*;
-use bemu_basic::open_media::{self, ArchiveEntry, ArchiveHold, Kind, Unknown};
+use bemu_firmware::open_media::{self, ArchiveEntry, ArchiveHold, Kind, Unknown};
 
 /// Run `command` if it is one of this area's ([`elsewhere`] otherwise).
 pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandResult {
@@ -117,7 +117,7 @@ fn open_one(target: &mut dyn CommandTarget, name: &str, bytes: Vec<u8>) -> Comma
         Kind::Tape => execute(with("tape-insert", bytes)?, target),
         Kind::Script => execute(with("csl-load", bytes)?, target),
         Kind::Amsdos => {
-            let program = bemu_basic::amsdos_file::parse(&bytes).map_err(|e| failed(format!("{name}: {e}")))?;
+            let program = bemu_firmware::amsdos_file::parse(&bytes).map_err(|e| failed(format!("{name}: {e}")))?;
             let run = target.settings().is_none_or(|s| s.autorun);
             media::start_program(target, program, run)?;
             said(format!("{name}: {}", if run { "run" } else { "loaded" }))

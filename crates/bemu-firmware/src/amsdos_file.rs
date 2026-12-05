@@ -112,7 +112,7 @@ impl Program {
     /// the one in memory; a binary goes at its load address (wrapping at &FFFF), under the ROMs.
     pub fn load(&self, motherboard: &mut Motherboard) -> Result<(), String> {
         match self.kind {
-            Kind::Basic => crate::basic_program::load_tokenised(motherboard, &self.data).map(|_| ()),
+            Kind::Basic => bemu_basic::basic_program::load_tokenised(motherboard, &self.data).map(|_| ()),
             Kind::Binary => {
                 for (offset, &byte) in self.data.iter().enumerate() {
                     motherboard.write_base_ram(self.load_address.wrapping_add(offset as u16), byte);
@@ -129,7 +129,7 @@ impl Program {
             return Err("a protected BASIC program is not supported".to_owned());
         }
         match self.kind {
-            Kind::Basic => crate::basic_program::room_for(motherboard, self.data.len()),
+            Kind::Basic => bemu_basic::basic_program::room_for(motherboard, self.data.len()),
             Kind::Binary => Ok(()),
         }
     }

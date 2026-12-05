@@ -678,6 +678,7 @@ dependencies = [
  "bemu-ext-m4",
  "bemu-ext-nova",
  "bemu-ext-willy",
+ "bemu-firmware",
  "bemu-media",
  "bemu-snapshot",
  "bemu-ui",
@@ -725,7 +726,6 @@ dependencies = [
  "bemu-media",
  "cpclib",
  "cpclib-csl",
- "zip",
 ]
 
 [[package]]
@@ -764,6 +764,7 @@ dependencies = [
  "bemu-ext-m4",
  "bemu-ext-nova",
  "bemu-ext-willy",
+ "bemu-firmware",
  "bemu-media",
  "bemu-snapshot",
  "cpclib",
@@ -920,6 +921,16 @@ dependencies = [
  "bemu-chips",
  "nuked-opl3",
  "rustysynth",
+]
+
+[[package]]
+name = "bemu-firmware"
+version = "0.1.0"
+dependencies = [
+ "bemu-basic",
+ "bemu-core",
+ "bemu-media",
+ "zip",
 ]
 
 [[package]]

@@ -332,7 +332,7 @@ fn amsdos_file(command: &Command, target: &mut dyn CommandTarget, run: bool) -> 
     let title = if run { "Run an Amsdos file" } else { "Load an Amsdos file" };
     let arg = arg!(command, title, ArgKind::OpenFile(&[]));
     let (name, bytes) = arg.bytes()?;
-    let program = bemu_basic::amsdos_file::parse(&bytes).map_err(|e| failed(format!("{name}: {e}")))?;
+    let program = bemu_firmware::amsdos_file::parse(&bytes).map_err(|e| failed(format!("{name}: {e}")))?;
     start_program(target, program, run)?;
     said(format!("{name}: {}", if run { "run" } else { "loaded" }))
 }
@@ -341,7 +341,7 @@ fn amsdos_file(command: &Command, target: &mut dyn CommandTarget, run: bool) -> 
 /// BASIC area and the firmware's state are set up by then).
 pub(super) fn start_program(
     target: &mut dyn CommandTarget,
-    program: bemu_basic::amsdos_file::Program,
+    program: bemu_firmware::amsdos_file::Program,
     run: bool,
 ) -> Result<(), CommandError> {
     program.check(target.motherboard()).map_err(CommandError::Invalid)?;

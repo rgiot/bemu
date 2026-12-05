@@ -2,8 +2,8 @@
 #![recursion_limit = "256"]
 
 pub use bemu_chips::asic;
-pub use bemu_basic::amsdos_file;
-pub use bemu_basic::open_media;
+pub use bemu_firmware::amsdos_file;
+pub use bemu_firmware::open_media;
 pub use bemu_basic::autorun;
 pub use bemu_base::chip;
 
