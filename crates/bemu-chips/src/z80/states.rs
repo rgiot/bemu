@@ -464,9 +464,9 @@ pub struct OpcodeInformation {
     /// Prefix for the current opcode
     pub prefix: OpcodePrefix,
     /// Number of bytes of the opcode that need to be fetched
-    pub nb_additional_opcode_bytes: u8,
+    pub(crate) nb_additional_opcode_bytes: u8,
     /// Location of the reading address
-    pub read_address: AddressSource,
+    pub(crate) read_address: AddressSource,
     /// Location of the write address (memory or output)
     pub write_address: AddressSource,
     /// Write data
@@ -474,15 +474,15 @@ pub struct OpcodeInformation {
     ///Read data
     pub read_data: DataDestination,
     /// Number of bytes to read from the address
-    pub nb_bytes_to_read: u8,
+    pub(crate) nb_bytes_to_read: u8,
     /// Number of bytes the instruction request to write (in memory or chip)
-    pub nb_bytes_to_write: u8,
+    pub(crate) nb_bytes_to_write: u8,
     /// Read in memory ? (otherwise chips) / No meaning when no read
-    pub read_from_pins: bool,
+    pub(crate) read_from_pins: bool,
     /// Write in memory ? (otherwise chip) / No meaning when no write
-    pub write_to_pins: bool,
+    pub(crate) write_to_pins: bool,
     /// Flag test for conditional execution of instruction
-    pub flag_test: Option<cpclib_asm::preamble::FlagTest>,
+    pub(crate) flag_test: Option<cpclib_asm::preamble::FlagTest>,
     //   /// Token just in case it is usefull (to be removed if not)
     pub token: Token,
 }
@@ -527,22 +527,22 @@ impl TState {
 }
 
 impl OpcodeInformation {
-    pub fn write_on_stack(&self) -> bool {
+    pub(crate) fn write_on_stack(&self) -> bool {
         self.write_address == AddressSource::Stack(StackDelta::MinusTwo)
     }
 
     /// Fetch is finished for opcode of 1 byte with no memory/port access
-    pub fn fetch_finished(&self) -> bool {
+    pub(crate) fn fetch_finished(&self) -> bool {
         self.nb_additional_opcode_bytes == 0
     }
 
     /// Check if CPU as to read from bus
-    pub fn expect_read(&self) -> bool {
+    pub(crate) fn expect_read(&self) -> bool {
         self.nb_bytes_to_read != 0
     }
 
     /// Check if CPU as to write in bus
-    pub fn expect_write(&self) -> bool {
+    pub(crate) fn expect_write(&self) -> bool {
         self.nb_bytes_to_write != 0
     }
 
@@ -555,7 +555,7 @@ impl OpcodeInformation {
     /// (HL), on the I/O bus for one side and the memory bus for the
     /// other) - even though both still round-trip the byte through the
     /// pins rather than computing anything from it.
-    pub fn compute_between_read_write(&self) -> bool {
+    pub(crate) fn compute_between_read_write(&self) -> bool {
         self.read_data == DataSource::Pins
             && self.write_data == DataSource::Pins
             && !matches!(
@@ -591,20 +591,13 @@ impl From<u8> for OpcodePrefix {
 }
 
 impl OpcodePrefix {
-    pub fn prefix_len(&self) -> usize {
-        match self {
-            Self::None => 0,
-            Self::Cb | Self::Dd | Self::Ed | Self::Fd => 1,
-            Self::DdCb | Self::FdCb => 2,
-        }
-    }
 
     /// Return true for 4 bytes opcode where penultimate byte is the index
-    pub fn is_for_indexed_opcode(&self) -> bool {
+    pub(crate) fn is_for_indexed_opcode(&self) -> bool {
         matches!(self, OpcodePrefix::DdCb | OpcodePrefix::FdCb)
     }
     /// Get the opcode information from the LUT
-    pub fn opcode_information(&self, opcode: u8) -> &'static OpcodeInformation {
+    pub(crate) fn opcode_information(&self, opcode: u8) -> &'static OpcodeInformation {
         let table: &[OpcodeInformation; 256] = match self {
             Self::None => &OPCODE_PREFIX,
             Self::Cb => &OPCODE_PREFIX_CB,
@@ -691,7 +684,7 @@ pub enum DataSource {
     IndexRegister8(Reg8),
 }
 
-pub type DataDestination = DataSource;
+pub(crate) type DataDestination = DataSource;
 
 impl From<&DataAccess> for DataSource {
     fn from(d: &DataAccess) -> DataSource {
@@ -780,21 +773,14 @@ impl std::fmt::Display for MCycle {
 }
 
 impl MCycle {
-    pub fn new_fake(duration: u8) -> Self {
+    pub(crate) fn new_fake(duration: u8) -> Self {
         MCycle::Fake(TState::T1, duration)
     }
 
-    pub fn new_interruption() -> Self {
+    pub(crate) fn new_interruption() -> Self {
         MCycle::InterruptM1(TState::T1)
     }
 
-    pub fn new_write() -> Self {
-        MCycle::Write(TState::T1, 0)
-    }
-
-    pub fn new_read() -> Self {
-        MCycle::Read(TState::T1, 0)
-    }
 }
 
 impl MCycle {
@@ -803,19 +789,19 @@ impl MCycle {
         *self == MCycle::default()
     }
 
-    pub fn is_input(&self) -> bool {
+    pub(crate) fn is_input(&self) -> bool {
         matches!(self, Self::Input(_, _))
     }
 
-    pub fn is_output(&self) -> bool {
+    pub(crate) fn is_output(&self) -> bool {
         matches!(self, Self::Output(_, _))
     }
 
-    pub fn is_interruption(&self) -> bool {
+    pub(crate) fn is_interruption(&self) -> bool {
         matches!(self, Self::InterruptM1(_))
     }
 
-    pub fn inc_state(&mut self) {
+    pub(crate) fn inc_state(&mut self) {
         *self = match self {
             MCycle::FetchOpcode(TState::T4, _nb, _prefix) => panic!("Ambigous"),
             MCycle::FetchOpcode(t, nb, prefix) => MCycle::FetchOpcode(t.inc_state(), *nb, *prefix),
@@ -855,7 +841,7 @@ impl MCycle {
         }
     }
 
-    pub fn read_pin_type(&self) -> Option<Z80Pin> {
+    pub(crate) fn read_pin_type(&self) -> Option<Z80Pin> {
         match self {
             Self::Input(_, _) | Self::InterruptM1(_) => Some(Z80Pin::Neg_IORQ),
             Self::Read(_, _) | Self::FetchOpcode(_, _, _) => Some(Z80Pin::Neg_MREQ),
@@ -863,7 +849,7 @@ impl MCycle {
         }
     }
 
-    pub fn write_pin_type(&self) -> Option<Z80Pin> {
+    pub(crate) fn write_pin_type(&self) -> Option<Z80Pin> {
         match self {
             Self::Output(_, _) => Some(Z80Pin::Neg_IORQ),
             Self::Write(_, _) => Some(Z80Pin::Neg_MREQ),

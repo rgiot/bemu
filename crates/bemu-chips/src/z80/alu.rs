@@ -10,7 +10,7 @@ pub const Z: u8 = 0x40;
 pub const Y: u8 = 0x20;
 pub const H: u8 = 0x10;
 pub const X: u8 = 0x08;
-pub const PV: u8 = 0x04;
+pub(crate) const PV: u8 = 0x04;
 pub const N: u8 = 0x02;
 pub const C: u8 = 0x01;
 
@@ -30,15 +30,9 @@ const fn parity(value: u8) -> u8 {
     }
 }
 
-/// Flags of the logical operation `result` (AND sets H, OR/XOR clear it).
-#[inline]
-pub const fn logic_flags(result: u8, half_carry: bool) -> u8 {
-    szxy(result) | parity(result) | if half_carry { H } else { 0 }
-}
-
 /// `a + b + carry`: ADD and ADC.
 #[inline]
-pub const fn add8(a: u8, b: u8, carry: bool) -> (u8, u8) {
+pub(crate) const fn add8(a: u8, b: u8, carry: bool) -> (u8, u8) {
     let sum = a as u16 + b as u16 + carry as u16;
     let result = sum as u8;
     let mut flags = szxy(result);
@@ -57,7 +51,7 @@ pub const fn add8(a: u8, b: u8, carry: bool) -> (u8, u8) {
 
 /// `a - b - carry`: SUB, SBC, and CP (whose caller takes X/Y from `b`).
 #[inline]
-pub const fn sub8(a: u8, b: u8, carry: bool) -> (u8, u8) {
+pub(crate) const fn sub8(a: u8, b: u8, carry: bool) -> (u8, u8) {
     let difference = (a as u16).wrapping_sub(b as u16).wrapping_sub(carry as u16);
     let result = difference as u8;
     let mut flags = szxy(result) | N;
@@ -76,14 +70,14 @@ pub const fn sub8(a: u8, b: u8, carry: bool) -> (u8, u8) {
 
 /// CP: SUB whose result is dropped and whose X/Y come from the operand.
 #[inline]
-pub const fn cp8(a: u8, b: u8) -> u8 {
+pub(crate) const fn cp8(a: u8, b: u8) -> u8 {
     let (_, flags) = sub8(a, b, false);
     (flags & !(X | Y)) | (b & (X | Y))
 }
 
 /// INC r / INC (HL): carry is untouched, P/V is the overflow.
 #[inline]
-pub const fn inc8(value: u8, flags: u8) -> (u8, u8) {
+pub(crate) const fn inc8(value: u8, flags: u8) -> (u8, u8) {
     let result = value.wrapping_add(1);
     let mut new = szxy(result) | (flags & C);
     if value & 0x0f == 0x0f {
@@ -97,7 +91,7 @@ pub const fn inc8(value: u8, flags: u8) -> (u8, u8) {
 
 /// DEC r / DEC (HL).
 #[inline]
-pub const fn dec8(value: u8, flags: u8) -> (u8, u8) {
+pub(crate) const fn dec8(value: u8, flags: u8) -> (u8, u8) {
     let result = value.wrapping_sub(1);
     let mut new = szxy(result) | N | (flags & C);
     if value & 0x0f == 0 {
@@ -112,7 +106,7 @@ pub const fn dec8(value: u8, flags: u8) -> (u8, u8) {
 /// ADD HL,rr (and ADD IX,rr): S, Z and P/V are untouched, H is the carry
 /// out of bit 11, X/Y come from the high byte of the result.
 #[inline]
-pub const fn add16(left: u16, right: u16, flags: u8) -> (u16, u8) {
+pub(crate) const fn add16(left: u16, right: u16, flags: u8) -> (u16, u8) {
     let sum = left as u32 + right as u32;
     let result = sum as u16;
     let mut new = flags & (S | Z | PV);
@@ -128,7 +122,7 @@ pub const fn add16(left: u16, right: u16, flags: u8) -> (u16, u8) {
 
 /// ADC HL,rr.
 #[inline]
-pub const fn adc16(left: u16, right: u16, carry: bool) -> (u16, u8) {
+pub(crate) const fn adc16(left: u16, right: u16, carry: bool) -> (u16, u8) {
     let sum = left as u32 + right as u32 + carry as u32;
     let result = sum as u16;
     let mut flags = ((result >> 8) as u8) & (S | Y | X);
@@ -149,7 +143,7 @@ pub const fn adc16(left: u16, right: u16, carry: bool) -> (u16, u8) {
 
 /// SBC HL,rr.
 #[inline]
-pub const fn sbc16(left: u16, right: u16, carry: bool) -> (u16, u8) {
+pub(crate) const fn sbc16(left: u16, right: u16, carry: bool) -> (u16, u8) {
     let difference = (left as u32)
         .wrapping_sub(right as u32)
         .wrapping_sub(carry as u32);

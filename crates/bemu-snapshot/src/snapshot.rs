@@ -254,7 +254,7 @@ fn load_registers(
 /// [`Motherboard::set_model`]); the disc interface, an add-on on a 464, is
 /// kept as it was; a CPC+ type gives that CPC+ (its ASIC's state is the snapshot's "CPC+" chunk).
 /// The unknown type leaves the machine as it is.
-pub fn model_of_snapshot(snapshot: &Snapshot) -> Option<CpcModel> {
+pub(crate) fn model_of_snapshot(snapshot: &Snapshot) -> Option<CpcModel> {
     if snapshot.version_header() < 2 {
         return None;
     }

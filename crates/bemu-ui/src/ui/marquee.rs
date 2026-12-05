@@ -31,7 +31,7 @@ pub fn offset(time: f64, overflow: f32) -> f32 {
 /// Draw `text` on one line at the top of `area` (clipped to it): the whole text, scrolling, when
 /// `moving` and it does not fit; else cut at the end with an ellipsis. Returns the line's height,
 /// and whether it scrolls (the caller then asks for a repaint).
-pub fn paint_line(
+pub(crate) fn paint_line(
     painter: &egui::Painter,
     area: egui::Rect,
     text: &str,
@@ -61,7 +61,7 @@ pub fn paint_line(
 
 /// A one-line text with a width to keep.
 #[derive(Clone)]
-pub struct Marquee {
+pub(crate) struct Marquee {
     text: String,
     style: egui::TextStyle,
     strong: bool,
@@ -86,20 +86,9 @@ impl Marquee {
         }
     }
 
-    /// The small text style.
-    pub fn small(mut self) -> Self {
-        self.style = egui::TextStyle::Small;
-        self
-    }
-
     /// The colour of strong text.
     pub fn strong(mut self) -> Self {
         self.strong = true;
-        self
-    }
-
-    pub fn color(mut self, color: egui::Color32) -> Self {
-        self.color = Some(color);
         self
     }
 
@@ -118,12 +107,6 @@ impl Marquee {
     /// Drawn as the chosen one of a list (with [`Self::button`]).
     pub fn selected(mut self, selected: bool) -> Self {
         self.selected = selected;
-        self
-    }
-
-    /// Scrolling even without the pointer on it.
-    pub fn always(mut self) -> Self {
-        self.always = true;
         self
     }
 

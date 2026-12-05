@@ -82,7 +82,7 @@ pub struct ReadContext<'a> {
 
 /// Bits of a pointer register (R12-R17) that read back: the high registers
 /// are 6 bits wide (ACCC §21.2), the low ones 8.
-pub const fn pointer_mask(register: u8) -> u8 {
+pub(crate) const fn pointer_mask(register: u8) -> u8 {
     match register {
         12 | 14 | 16 => 0x3f,
         _ => 0xff,
@@ -111,7 +111,7 @@ pub enum DisplaySkew {
 #[derive(Clone, Copy, Debug)]
 pub struct PreviousRegisters {
     pub r0: u8,
-    pub r3l: u8,
+    pub(crate) r3l: u8,
     pub r5: u8,
     pub r8: u8,
 }

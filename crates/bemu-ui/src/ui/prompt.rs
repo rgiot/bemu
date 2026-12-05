@@ -23,7 +23,7 @@ const LIVE: [&str; 6] = [
     "audio-volume-set",
 ];
 
-pub struct Prompt {
+pub(crate) struct Prompt {
     question: ArgPrompt,
     text: String,
     number: i64,

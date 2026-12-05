@@ -275,11 +275,6 @@ impl ExpansionPort {
         ((self.pins.1 & DATA_MASK) >> DATA_SHIFT) as u8
     }
 
-    /// The previous tick's D7-D0.
-    pub fn previous_data(&self) -> u8 {
-        ((self.pins.0 & DATA_MASK) >> DATA_SHIFT) as u8
-    }
-
     /// A card puts `value` on the data bus (several at once: the bus fights, the zeroes win).
     pub fn drive_data(&mut self, value: u8) {
         let value = if self.data_driven {

@@ -43,7 +43,7 @@ pub struct Workspace {
 
 /// The folder of bemu's settings: `$BEMU_CONFIG_DIR`, else the system's (`$XDG_CONFIG_HOME/bemu`
 /// or `~/.config/bemu`, `~/Library/Application Support/bemu`, `%APPDATA%\bemu`).
-pub fn config_dir() -> Option<PathBuf> {
+pub(crate) fn config_dir() -> Option<PathBuf> {
     if let Some(dir) = std::env::var_os("BEMU_CONFIG_DIR") {
         return Some(PathBuf::from(dir));
     }

@@ -638,7 +638,7 @@ impl M4Board {
     }
 
     /// The board with its ROM, its SD card the files of `card` (a web page's).
-    pub fn with_memory_card(rom: &[u8], card: MemoryCard) -> Result<Self, String> {
+    pub(crate) fn with_memory_card(rom: &[u8], card: MemoryCard) -> Result<Self, String> {
         Self::build(rom, PathBuf::from("/"), SdCard::Memory(card))
     }
 

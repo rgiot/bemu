@@ -521,7 +521,8 @@ impl Monitor {
     }
 
     /// Whether a whole frame is waiting to be taken.
-    pub fn is_frame_complete(&self) -> bool {
+    #[cfg(test)]
+    pub(crate) fn is_frame_complete(&self) -> bool {
         self.frame.is_some()
     }
 

@@ -362,7 +362,7 @@ impl Resampler {
     /// The first pass: `source` (`src` texels) resized along x to `dst`'s width; [`Self::draw`]
     /// then draws it `dst` large.
     #[allow(clippy::too_many_arguments)]
-    pub fn prepare(
+    pub(crate) fn prepare(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,

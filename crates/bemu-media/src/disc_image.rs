@@ -64,7 +64,8 @@ pub const fn size_from_code(n: u8) -> usize {
 }
 
 /// Smallest N whose announced size holds `len` bytes.
-pub fn size_code_from_len(len: usize) -> u8 {
+#[cfg(test)]
+pub(crate) fn size_code_from_len(len: usize) -> u8 {
     let mut n = 0u8;
     while n < 7 && size_from_code(n) < len {
         n += 1;
@@ -170,7 +171,7 @@ impl DiscImage {
 
     /// A disc whose medium is the bitstream of an HFE image: the FDC reads the sectors the
     /// library found on it (`found[track][side]`), where they lie.
-    pub fn from_bitstream(
+    pub(crate) fn from_bitstream(
         bitstream: crate::hfe::Bitstream,
         found: &[[Vec<crate::hfe::FoundSector>; 2]],
     ) -> Self {
@@ -323,7 +324,7 @@ impl DiscImage {
 
     /// The disc as an HFE image (version 3, written by the HxC library), when it was loaded from
     /// one, with what the FDC wrote.
-    pub fn save_hfe(&mut self) -> Option<Result<Vec<u8>, String>> {
+    pub(crate) fn save_hfe(&mut self) -> Option<Result<Vec<u8>, String>> {
         self.bitstream.as_mut().map(crate::hfe::Bitstream::save)
     }
 

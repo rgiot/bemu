@@ -47,7 +47,7 @@ const HEAT_REGISTERS: [bemu_chips::z80::Reg16; 12] = {
 };
 
 /// The registers changed lately (see [`crate::ui::heat`]).
-pub type RegisterHeat = crate::ui::heat::Heat;
+pub(crate) type RegisterHeat = crate::ui::heat::Heat;
 
 pub fn registers(
     ui: &mut egui::Ui,

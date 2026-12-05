@@ -234,14 +234,8 @@ impl Crtc {
     pub fn r14(&self) -> u8 {
         self.regs[14]
     }
-    pub fn r15(&self) -> u8 {
-        self.regs[15]
-    }
     pub fn r16(&self) -> u8 {
         self.regs[16]
-    }
-    pub fn r17(&self) -> u8 {
-        self.regs[17]
     }
     pub fn ar(&self) -> u8 {
         self.ar
@@ -260,13 +254,13 @@ impl Crtc {
 
 impl Crtc {
     /// Execute the CRTC register selection
-    pub fn select_crtc_register(&mut self) {
+    pub(crate) fn select_crtc_register(&mut self) {
         let reg = self.get_data_from_pins();
         self.core.ar = reg & 0b11111;
     }
 
     /// Execute the CRTC register write (the ASICs take it later, see `asic.rs`).
-    pub fn write_crtc_register(&mut self) {
+    pub(crate) fn write_crtc_register(&mut self) {
         let val = self.get_data_from_pins();
         let r = self.core.ar;
         if self.is_register_writable(r) {
@@ -286,7 +280,7 @@ impl Crtc {
     }
 
     /// Execute the CRTC register read (read of &BF00).
-    pub fn read_crtc_register(&mut self) {
+    pub(crate) fn read_crtc_register(&mut self) {
         let data = self.chip.read_register(&Self::read_context(&mut self.core));
         if matches!(self.core.ar & 0x1f, 16 | 17) {
             self.core.light_pen_read = true;
@@ -327,7 +321,7 @@ impl Crtc {
 
     /// Whether register `r` can be written on this CRTC (R0-R15; R16/R17
     /// are the read-only light pen).
-    pub fn is_register_writable(&self, r: u8) -> bool {
+    pub(crate) fn is_register_writable(&self, r: u8) -> bool {
         r <= 15
     }
 
@@ -575,11 +569,6 @@ impl Crtc {
     /// `Some(blank)` while R3l=2: the Gate Array's blanking follows this window instead of the HSYNC pin
     pub fn hsync_blank_window(&self) -> Option<bool> {
         self.chip.hsync_blank_window(&self.core)
-    }
-
-    /// R3l=2 on a CRTC 0: its HSYNC is too short for the monitor (see the Gate Array's mode latch)
-    pub fn hsync_is_two_wide(&self) -> bool {
-        self.chip.hsync_is_two_wide(&self.core)
     }
 
     /// HSync width in chars; `None` when no HSYNC is produced.

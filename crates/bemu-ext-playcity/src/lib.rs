@@ -84,7 +84,7 @@ struct BusWatch {
 
 /// A Z80 CTC (Z84C30): four counter/timer channels.
 #[derive(Clone, Debug, Default)]
-pub struct Ctc {
+pub(crate) struct Ctc {
     channels: [CtcChannel; 4],
     vector: u8,
     zc_to: [bool; 4],
@@ -131,19 +131,19 @@ impl Ctc {
 
     /// Whether channel `channel` counts (a time constant was given, and a triggered timer got
     /// its trigger).
-    pub fn is_running(&self, channel: usize) -> bool {
+    pub(crate) fn is_running(&self, channel: usize) -> bool {
         self.channels[channel].running
     }
 
     /// ZC/TO of channel `channel`: high for half a clock when the channel's count reaches 0
     /// (channel 3's is internal: the chip has no pin for it).
-    pub fn zc_to(&self, channel: usize) -> bool {
+    pub(crate) fn zc_to(&self, channel: usize) -> bool {
         self.zc_to[channel]
     }
 
     /// An edge of the system clock: the ZC/TO pulses end; on a rising one the timers'
     /// prescalers count.
-    pub fn clock_edge(&mut self, rising: bool) {
+    pub(crate) fn clock_edge(&mut self, rising: bool) {
         self.zc_to = [false; 4];
         if !rising {
             return;
@@ -209,7 +209,7 @@ impl Ctc {
     }
 
     /// A RETI: the channel in service is done.
-    pub fn return_from_interrupt(&mut self) {
+    pub(crate) fn return_from_interrupt(&mut self) {
         if let Some(ch) = self.channels.iter_mut().find(|ch| ch.in_service) {
             ch.in_service = false;
         }
@@ -249,7 +249,7 @@ impl Ctc {
 /// The PlayCity card.
 #[derive(Default)]
 pub struct PlayCity {
-    pub ctc: Ctc,
+    pub(crate) ctc: Ctc,
     /// Right then left.
     ays: [Psg; 2],
     /// The flip-flop halving the AYs' clock.
@@ -303,9 +303,6 @@ impl PlayCity {
         [mono(&self.ays[0]), mono(&self.ays[1])]
     }
 
-    pub fn ays_mut(&mut self) -> &mut [Psg; 2] {
-        &mut self.ays
-    }
 }
 
 impl ExpansionDevice for PlayCity {

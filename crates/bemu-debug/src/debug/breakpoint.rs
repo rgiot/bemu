@@ -16,7 +16,7 @@ impl std::fmt::Display for BreakPoint {
 
 impl BreakPoint {
     /// Check if the breakpoint is fired
-    pub fn is_fired(&self, motherboard: &Motherboard) -> bool {
+    pub(crate) fn is_fired(&self, motherboard: &Motherboard) -> bool {
         match self {
             BreakPoint::Address(addr) => *addr == motherboard.pc(),
         }

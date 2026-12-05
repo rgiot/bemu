@@ -47,7 +47,7 @@ struct Picture {
 
 /// The pictures of the disc, one a side.
 #[derive(Default)]
-pub struct RowsView {
+pub(crate) struct RowsView {
     pictures: [Option<Picture>; 2],
 }
 

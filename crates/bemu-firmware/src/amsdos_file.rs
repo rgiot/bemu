@@ -27,9 +27,9 @@ pub struct Program {
     /// being listed): the bit 0 of the type.
     pub protected: bool,
     /// Where the data goes (the header's; BASIC goes to the BASIC area whatever it says).
-    pub load_address: u16,
+    pub(crate) load_address: u16,
     /// Where a binary starts.
-    pub execution_address: u16,
+    pub(crate) execution_address: u16,
     /// The data, as long as the header says.
     pub data: Vec<u8>,
 }
@@ -153,10 +153,10 @@ impl Program {
 }
 
 /// The firmware's `MC START PROGRAM` jumpblock entry.
-pub const MC_START_PROGRAM: u16 = 0xbd16;
+pub(crate) const MC_START_PROGRAM: u16 = 0xbd16;
 
 /// What C holds for `MC START PROGRAM` when BASIC runs a binary: &FF, both ROMs off.
-pub const START_ROM_SELECT: u8 = 0xff;
+pub(crate) const START_ROM_SELECT: u8 = 0xff;
 
 #[cfg(test)]
 mod tests {

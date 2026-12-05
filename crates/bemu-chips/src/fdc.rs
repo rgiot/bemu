@@ -38,9 +38,9 @@ mod msr {
 
 /// ST0 (datasheet Table 3).
 mod st0 {
-    pub const IC_ABNORMAL: u8 = 0x40;
-    pub const IC_INVALID: u8 = 0x80;
-    pub const IC_READY_CHANGED: u8 = 0xc0;
+    pub(crate) const IC_ABNORMAL: u8 = 0x40;
+    pub(crate) const IC_INVALID: u8 = 0x80;
+    pub(crate) const IC_READY_CHANGED: u8 = 0xc0;
     pub const SE: u8 = 1 << 5; // Seek End
     pub const NR: u8 = 1 << 3; // Not Ready
     pub const HD: u8 = 1 << 2; // Head address
@@ -148,7 +148,7 @@ const COLD_DRIVE_US: u64 = 3_000_000;
 
 impl DriveKind {
     /// The last cylinder the head can reach.
-    pub fn max_track(self) -> u8 {
+    pub(crate) fn max_track(self) -> u8 {
         match self {
             DriveKind::ThreeInch => 42,
             DriveKind::ThreeAndHalfInch => 82,
@@ -162,7 +162,7 @@ impl DriveKind {
     }
 
     /// The disc can be taken out and put back the other side up (a 3" drive has one head).
-    pub fn can_flip(self) -> bool {
+    pub(crate) fn can_flip(self) -> bool {
         self == DriveKind::ThreeInch
     }
 
@@ -178,7 +178,7 @@ impl DriveKind {
     /// One turn of the disc, in microseconds. The user's real 6128 turns its 3" disc in 204.7 ms,
     /// not 200: 200 turns took 2050 frames of 19.968 ms (ROTATION). The data rate is the chip's, so
     /// the track just has a longer gap.
-    pub fn turn_us(self) -> u64 {
+    pub(crate) fn turn_us(self) -> u64 {
         match self {
             DriveKind::ThreeInch => TRACK_BYTES * BYTE_US * 10_233 / 10_000,
             DriveKind::ThreeAndHalfInch | DriveKind::Gotek => TRACK_BYTES * BYTE_US,
@@ -191,7 +191,7 @@ impl DriveKind {
     /// frames when the motor was off for less than 0.14 s, about 22.5 when it was off for 0.24 to 3 s
     /// (the spindle still turns), 28 from a stop (6 s or more, and from power on); in between, a
     /// straight line. The other kinds are ready at once.
-    pub fn spin_up_us(self, off_s: Option<f64>) -> u64 {
+    pub(crate) fn spin_up_us(self, off_s: Option<f64>) -> u64 {
         if self != DriveKind::ThreeInch {
             return 0;
         }
@@ -209,7 +209,7 @@ impl DriveKind {
 
     /// How long after its READY line the drive reads IDs and sectors: the first READ ID that works
     /// comes 31 frames after the motor on the real 6128, 3.5 frames after READY (READYTST).
-    pub fn read_ready_delay_us(self) -> u64 {
+    pub(crate) fn read_ready_delay_us(self) -> u64 {
         match self {
             DriveKind::ThreeInch => 70_000,
             DriveKind::ThreeAndHalfInch | DriveKind::Gotek => 0,

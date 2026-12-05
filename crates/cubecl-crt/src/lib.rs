@@ -10,6 +10,8 @@
 //!
 //! The phosphors' persistence (afterglow) is part of the model: see [`CrtParams::decay`].
 
+// the geometry the kernels make their tables of: unused without them
+#[cfg_attr(not(feature = "kernels"), allow(dead_code))]
 pub mod params;
 
 #[cfg(feature = "kernels")]

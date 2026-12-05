@@ -81,12 +81,12 @@ pub struct CslLogEntry {
 }
 
 /// The pictures of the log are kept this wide at most (hundreds of them in a Shaker run).
-pub const LOG_PICTURE_WIDTH: u32 = 400;
+pub(crate) const LOG_PICTURE_WIDTH: u32 = 400;
 
 /// The log's copy of a screenshot, as the screen shows it: a monitor's frame has each line
 /// once (768 x 272), the screen twice as tall (a CRT filter's picture is already so), at most
 /// [`LOG_PICTURE_WIDTH`] wide.
-pub fn log_picture(frame: &image::RgbImage) -> image::RgbImage {
+pub(crate) fn log_picture(frame: &image::RgbImage) -> image::RgbImage {
     let (width, height) = frame.dimensions();
     let lines = if width > 2 * height { 2 } else { 1 };
     let shown = width.min(LOG_PICTURE_WIDTH).max(1);

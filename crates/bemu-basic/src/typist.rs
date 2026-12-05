@@ -64,7 +64,7 @@ pub enum Step {
 }
 
 /// `text`'s keys, with its `\(WAIT n)` pauses (n seconds: a program's prompt to wait for).
-pub fn steps_of_text(
+pub(crate) fn steps_of_text(
     text: &str,
     layout: bemu_chips::keyboard::KeyboardLayout,
 ) -> Result<Vec<Step>, String> {
@@ -154,7 +154,7 @@ impl Typist {
 
     /// The waiting of [`Self::when_waiting_for_a_key`] starts at `t_states` (the machine's counter
     /// now, when it is not at its start): its delays count from there.
-    pub fn starting_at(mut self, t_states: usize) -> Self {
+    pub(crate) fn starting_at(mut self, t_states: usize) -> Self {
         self.base = t_states;
         if let Some(latest) = &mut self.waiting_for_a_key {
             *latest += t_states;

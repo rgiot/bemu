@@ -35,7 +35,7 @@ pub fn branch(address: u16, bytes: &[u8], f: u8) -> Option<(Option<u16>, Option<
 
 /// `text` (cpclib-dap's: `CALL 0xbb5a`, `LD HL, (0xbe00)`) with the addresses it names written
 /// as their labels: the branch's target, and the 16-bit operand of the bytes.
-pub fn with_labels(
+pub(crate) fn with_labels(
     text: &str,
     address: u16,
     bytes: &[u8],
@@ -81,13 +81,13 @@ pub struct Arc {
     pub from: usize,
     pub to: Option<usize>,
     pub up: bool,
-    pub lane: usize,
+    pub(crate) lane: usize,
     pub call: bool,
 }
 
 /// The arcs of the jumps and calls among `rows` (their address and bytes): the shortest in the
 /// lanes nearest the instructions, none sharing a lane where they overlap; at most `lanes`.
-pub fn arcs(rows: &[(u16, &[u8])], lanes: usize) -> Vec<Arc> {
+pub(crate) fn arcs(rows: &[(u16, &[u8])], lanes: usize) -> Vec<Arc> {
     let first = rows.first().map_or(0, |r| r.0);
     let mut found: Vec<(usize, Option<usize>, bool, bool)> = rows
         .iter()
@@ -137,7 +137,7 @@ pub fn arcs(rows: &[(u16, &[u8])], lanes: usize) -> Vec<Arc> {
 
 /// Draw `arcs` in the gutter `gutter` (its right side touches the instructions), the rows' middles
 /// at `rows_y`; the one leaving the PC's row brighter.
-pub fn paint_arcs(
+pub(crate) fn paint_arcs(
     painter: &egui::Painter,
     gutter: egui::Rect,
     rows_y: &[f32],

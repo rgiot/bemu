@@ -1,8 +1,5 @@
-pub fn res_bit(byte: &mut u8, bit: u8) {
-    *byte &= !(1 << bit);
-}
 
-pub fn set_bit(byte: &mut u8, bit: u8) {
+pub(crate) fn set_bit(byte: &mut u8, bit: u8) {
     *byte |= 1 << bit;
 }
 

@@ -26,7 +26,7 @@ impl std::fmt::Debug for Cartridge {
 
 impl Cartridge {
     /// A cartridge image (`.cpr`: a RIFF "AMS!" file of `cbNN` chunks).
-    pub fn from_cpr(bytes: &[u8]) -> Result<Self, String> {
+    pub(crate) fn from_cpr(bytes: &[u8]) -> Result<Self, String> {
         let cpr = cpclib_cpr::Cpr::from_buffer(bytes.to_vec())?;
         let count = cpr
             .banks()
@@ -105,7 +105,7 @@ enum LockSequence {
 const ADC_IDLE: [u8; 8] = [0x3f, 0x3f, 0x3f, 0x3f, 0x3f, 0x00, 0x3f, 0x00];
 
 /// The size of a snapshot's "CPC+" chunk (Kevin Thacker's snapshot format, version 3).
-pub const SNAPSHOT_CHUNK_LEN: usize = 0x8f8;
+pub(crate) const SNAPSHOT_CHUNK_LEN: usize = 0x8f8;
 
 /// Microseconds from the moment the line is PRI's while HSYNC is on to the programmable raster
 /// interrupt, whatever the HSYNC's width. ACE-DL and AMSpiriT agree (a HALT on PRI 1 with R2=46
@@ -296,11 +296,6 @@ impl Asic {
     /// analogue port, &3F or 0 with nothing plugged).
     pub fn set_analogue_input(&mut self, channel: usize, value: u8) {
         self.adc[channel & 7] = value & 0x3f;
-    }
-
-    /// A raster interrupt line is programmed: the Gate Array's own interrupts are off.
-    pub fn programmable_raster(&self) -> bool {
-        self.pri != 0
     }
 
     /// A DMA channel requests an interrupt.
@@ -786,7 +781,7 @@ pub struct AsicVideo {
     /// SSCR (its vertical scroll goes to the CRTC).
     pub sscr: u8,
     /// PRI is not 0: the R52 interrupts are off.
-    pub pri_active: bool,
+    pub(crate) pri_active: bool,
     /// What an `IN` from the Gate Array's or the CRTC's ports reads, and writes to them as an
     /// `OUT` would: &79 on a 6128+, &78 on a 464+ ("Extra CPC Plus Hardware Information": Into
     /// the Eagle's Nest's border).
@@ -997,7 +992,7 @@ impl AsicVideo {
     /// the Gate Array shows it (the character fetched is a character ahead of the one shown: by
     /// C0 the mask fell on border and Eerie Forest showed its 2 bytes of garbage on the left,
     /// which AMSpiriT masks).
-    pub fn extended_border(&mut self, display: bool) -> bool {
+    pub(crate) fn extended_border(&mut self, display: bool) -> bool {
         if !display {
             self.displayed = 0;
             return false;
@@ -1007,7 +1002,7 @@ impl AsicVideo {
     }
 
     /// The sprite pen (1-15, 0 for none) at pixel `pixel` of the byte being displayed.
-    pub fn sprite_pen(&mut self, pixel: usize) -> u8 {
+    pub(crate) fn sprite_pen(&mut self, pixel: usize) -> u8 {
         if self.line != Some(self.byte_y) {
             self.draw_line(self.byte_y);
         }

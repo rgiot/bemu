@@ -91,11 +91,8 @@ impl Register8 {
 }
 
 impl Register8 {
-    pub fn res_bit(&mut self, bit: u8) {
-        res_bit(&mut self.val, bit)
-    }
 
-    pub fn set_bit(&mut self, bit: u8) {
+    pub(crate) fn set_bit(&mut self, bit: u8) {
         set_bit(&mut self.val, bit)
     }
 
@@ -172,11 +169,11 @@ impl Register16 {
         &self.high
     }
 
-    pub fn low_mut(&mut self) -> &mut Register8 {
+    pub(crate) fn low_mut(&mut self) -> &mut Register8 {
         &mut self.low
     }
 
-    pub fn high_mut(&mut self) -> &mut Register8 {
+    pub(crate) fn high_mut(&mut self) -> &mut Register8 {
         &mut self.high
     }
 }

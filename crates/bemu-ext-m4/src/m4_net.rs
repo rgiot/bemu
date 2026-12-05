@@ -22,23 +22,23 @@ use std::path::Path;
 use std::sync::mpsc::{channel, Receiver, TryRecvError};
 use std::time::Duration;
 
-pub const C_HTTPGET: u16 = 0x4320;
-pub const C_SETNETWORK: u16 = 0x4321;
-pub const C_NETSTAT: u16 = 0x4323;
-pub const C_HTTPGETMEM: u16 = 0x4328;
-pub const C_COPYBUF: u16 = 0x4329;
-pub const C_NETSOCKET: u16 = 0x4331;
-pub const C_NETCONNECT: u16 = 0x4332;
-pub const C_NETCLOSE: u16 = 0x4333;
-pub const C_NETSEND: u16 = 0x4334;
-pub const C_NETRECV: u16 = 0x4335;
-pub const C_NETHOSTIP: u16 = 0x4336;
-pub const C_NETRSSI: u16 = 0x4337;
-pub const C_NETBIND: u16 = 0x4338;
-pub const C_NETLISTEN: u16 = 0x4339;
-pub const C_NETACCEPT: u16 = 0x433a;
-pub const C_GETNETWORK: u16 = 0x433b;
-pub const C_WIFIPOW: u16 = 0x433c;
+pub(crate) const C_HTTPGET: u16 = 0x4320;
+pub(crate) const C_SETNETWORK: u16 = 0x4321;
+pub(crate) const C_NETSTAT: u16 = 0x4323;
+pub(crate) const C_HTTPGETMEM: u16 = 0x4328;
+pub(crate) const C_COPYBUF: u16 = 0x4329;
+pub(crate) const C_NETSOCKET: u16 = 0x4331;
+pub(crate) const C_NETCONNECT: u16 = 0x4332;
+pub(crate) const C_NETCLOSE: u16 = 0x4333;
+pub(crate) const C_NETSEND: u16 = 0x4334;
+pub(crate) const C_NETRECV: u16 = 0x4335;
+pub(crate) const C_NETHOSTIP: u16 = 0x4336;
+pub(crate) const C_NETRSSI: u16 = 0x4337;
+pub(crate) const C_NETBIND: u16 = 0x4338;
+pub(crate) const C_NETLISTEN: u16 = 0x4339;
+pub(crate) const C_NETACCEPT: u16 = 0x433a;
+pub(crate) const C_GETNETWORK: u16 = 0x433b;
+pub(crate) const C_WIFIPOW: u16 = 0x433c;
 
 const STATUS_DONE: u8 = 0;
 const STATUS_CONNECTING: u8 = 1;
@@ -102,13 +102,13 @@ impl Network {
     }
 
     /// Answer `name` (DNS, HTTP) with `target`: an IP, with a port for HTTP (`127.0.0.1:8080`).
-    pub fn map_host(&mut self, name: &str, target: &str) {
+    pub(crate) fn map_host(&mut self, name: &str, target: &str) {
         self.hosts
             .push((name.to_ascii_lowercase(), target.to_owned()));
     }
 
     /// The board's settings from `m4/config.txt` on the SD card.
-    pub fn load_settings(&mut self, sd: &Path) {
+    pub(crate) fn load_settings(&mut self, sd: &Path) {
         if let Ok(text) = std::fs::read_to_string(sd.join("m4").join("config.txt")) {
             self.settings = parse_settings(&text.replace('\n', ","));
         }
@@ -148,7 +148,7 @@ impl Network {
     }
 
     /// The time zone set (`tz`, hours).
-    pub fn time_zone(&self) -> i64 {
+    pub(crate) fn time_zone(&self) -> i64 {
         self.setting("tz")
             .and_then(|tz| tz.trim().trim_start_matches('+').parse().ok())
             .unwrap_or(0)
@@ -493,7 +493,7 @@ impl Network {
     }
 
     /// The socket table (`sock_info`, 80 bytes), as the ROM keeps it at &FE00.
-    pub fn sock_info(&self) -> [u8; 80] {
+    pub(crate) fn sock_info(&self) -> [u8; 80] {
         let mut table = [0u8; 80];
         table[0] = self.dns_status;
         table[1] = 2;
@@ -615,7 +615,7 @@ fn parse_number(text: &str) -> Option<usize> {
 
 /// An HTTP GET (`host[:port]/path`, `http://` optional): the file's name and its body. Plain
 /// HTTP as the board; a redirection to HTTPS is followed too (the board's ESP can't), 4 at most.
-pub fn http_get(url: &str) -> Result<(String, Vec<u8>), String> {
+pub(crate) fn http_get(url: &str) -> Result<(String, Vec<u8>), String> {
     let result = http_get_traced(url);
     match &result {
         Ok((name, body)) => eprintln!("M4 wifi: answered {name} ({} bytes)", body.len()),

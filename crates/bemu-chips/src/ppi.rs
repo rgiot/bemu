@@ -113,7 +113,7 @@ const PPI_PIN_DATA_C_BUS: [PpiPin; 8] = [
 const PORT_C_FLOATING: u8 = 0x2f;
 
 #[derive(PartialEq, Clone, Copy, Default)]
-pub enum PpiMode {
+pub(crate) enum PpiMode {
     #[default]
     Mode0,
     Mode1,
@@ -121,7 +121,7 @@ pub enum PpiMode {
 }
 
 #[derive(PartialEq, Default)]
-pub enum PpiDirection {
+pub(crate) enum PpiDirection {
     Input,
     #[default]
     Output,
@@ -145,9 +145,11 @@ pub enum Brand {
 #[derive(Copy, Clone)]
 #[repr(u8)]
 #[derive(Default)]
-pub enum ScreenRefresh {
+pub(crate) enum ScreenRefresh {
     #[default]
     FiftyHz = 1,
+    // the jumper of the 60 Hz machines: no model of bemu is one yet
+    #[allow(dead_code)]
     SixtyHz = 0,
 }
 
@@ -211,7 +213,7 @@ impl Default for Ppi {
 }
 
 impl Ppi {
-    pub fn is_port_a_addressed(&self) -> bool {
+    pub(crate) fn is_port_a_addressed(&self) -> bool {
         !self.get_pin(PpiPin::InA1) && !self.get_pin(PpiPin::InA0)
     }
 
@@ -219,11 +221,11 @@ impl Ppi {
         !self.get_pin(PpiPin::InA1) && self.get_pin(PpiPin::InA0)
     }
 
-    pub fn is_port_c_addressed(&self) -> bool {
+    pub(crate) fn is_port_c_addressed(&self) -> bool {
         self.get_pin(PpiPin::InA1) && !self.get_pin(PpiPin::InA0)
     }
 
-    pub fn is_control_addressed(&self) -> bool {
+    pub(crate) fn is_control_addressed(&self) -> bool {
         self.get_pin(PpiPin::InA1) && self.get_pin(PpiPin::InA0)
     }
 

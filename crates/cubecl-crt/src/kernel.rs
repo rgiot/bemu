@@ -17,58 +17,58 @@ use image::RgbImage;
 use std::borrow::Cow;
 
 // parameter slots
-pub const OUT_W: usize = 0;
-pub const OUT_H: usize = 1;
-pub const SLOT_PX: usize = 2;
+pub(crate) const OUT_W: usize = 0;
+pub(crate) const OUT_H: usize = 1;
+pub(crate) const SLOT_PX: usize = 2;
 pub const ROWS: usize = 3;
-pub const PITCH: usize = 4;
-pub const FILL_X: usize = 5;
-pub const FILL_Y: usize = 6;
-pub const CORNER: usize = 7;
-pub const STAGGER: usize = 8;
-pub const SIGMA_H: usize = 9;
-pub const SIGMA_V: usize = 10;
-pub const SPILL: usize = 11;
-pub const HALATION: usize = 12;
-pub const SCALE: usize = 13;
-pub const X_RATIO: usize = 14;
-pub const MONO: usize = 15;
-pub const TINT: usize = 16; // 3 values
-pub const VEIL: usize = 19;
-pub const VIGNETTE: usize = 20;
-pub const GLOW: usize = 21;
-pub const WARP_KX: usize = 22;
-pub const WARP_KY: usize = 23;
-pub const WARP_CORNER: usize = 24;
-pub const EDGED: usize = 25;
-pub const BLUE_SHIFT: usize = 26;
+pub(crate) const PITCH: usize = 4;
+pub(crate) const FILL_X: usize = 5;
+pub(crate) const FILL_Y: usize = 6;
+pub(crate) const CORNER: usize = 7;
+pub(crate) const STAGGER: usize = 8;
+pub(crate) const SIGMA_H: usize = 9;
+pub(crate) const SIGMA_V: usize = 10;
+pub(crate) const SPILL: usize = 11;
+pub(crate) const HALATION: usize = 12;
+pub(crate) const SCALE: usize = 13;
+pub(crate) const X_RATIO: usize = 14;
+pub(crate) const MONO: usize = 15;
+pub(crate) const TINT: usize = 16; // 3 values
+pub(crate) const VEIL: usize = 19;
+pub(crate) const VIGNETTE: usize = 20;
+pub(crate) const GLOW: usize = 21;
+pub(crate) const WARP_KX: usize = 22;
+pub(crate) const WARP_KY: usize = 23;
+pub(crate) const WARP_CORNER: usize = 24;
+pub(crate) const EDGED: usize = 25;
+pub(crate) const BLUE_SHIFT: usize = 26;
 pub const WHITE: usize = 27; // 3 values
 
 // the tables of `luts` (see `Pipeline::new`): the Gaussian weights of 1024 phases, and the slot mask
-pub const PHASES: usize = 1024;
+pub(crate) const PHASES: usize = 1024;
 /// The scanline's weights are tabulated for this many levels of light.
-pub const V_LEVELS: usize = 16;
+pub(crate) const V_LEVELS: usize = 16;
 /// The horizontal weights of the red and green guns, then of the blue (wider), the scanline's
 /// weights by level, then the slot mask.
-pub const HB_OFF: usize = PHASES * 4;
-pub const V_OFF: usize = 2 * PHASES * 4;
-pub const M_OFF: usize = V_OFF + V_LEVELS * PHASES;
+pub(crate) const HB_OFF: usize = PHASES * 4;
+pub(crate) const V_OFF: usize = 2 * PHASES * 4;
+pub(crate) const M_OFF: usize = V_OFF + V_LEVELS * PHASES;
 /// The parameters' count.
-pub const PARAMS: usize = 30;
+pub(crate) const PARAMS: usize = 30;
 /// What `crt` looks up per output column (floats): the phosphor of the slot and of its two
 /// neighbours, their halation weights (0 beyond the picture), the glow's cells and weight, the
 /// column's place on the picture (`dx` and `dx^2`); and per output row: the glow's cells and
 /// weight, `dy` and `dy^2`. Built once (`axis_tables`): no division, no `floor`, no clamp per pixel.
-pub const COL: usize = 12;
+pub(crate) const COL: usize = 12;
 /// The source lines `hfilter` covers: from the one above the picture to two below it.
-pub const HF_LINES: usize = SRC_HEIGHT + 4;
-pub const ROW: usize = 8;
+pub(crate) const HF_LINES: usize = SRC_HEIGHT + 4;
+pub(crate) const ROW: usize = 8;
 /// The frame as linear light, padded with zeros: `PAD` pixels around the monitor's 768 x 272, so
 /// that a beam's taps beyond the picture read black without any test (a read outside is clamped
 /// into the border).
-pub const PAD: usize = 4;
-pub const LIN_W: usize = SRC_WIDTH + 2 * PAD;
-pub const LIN_H: usize = SRC_HEIGHT + 2 * PAD;
+pub(crate) const PAD: usize = 4;
+pub(crate) const LIN_W: usize = SRC_WIDTH + 2 * PAD;
+pub(crate) const LIN_H: usize = SRC_HEIGHT + 2 * PAD;
 
 #[cube]
 fn gauss(d: f32, sigma: f32) -> f32 {
@@ -190,7 +190,7 @@ fn slot_light(lin: &[f32], luts: &[f32], pr: &[f32], x: usize, y: usize) -> f32 
 /// above the picture), for the flat glass: where the beam reads depends on the slot's column alone,
 /// so the filter is done once per slot and line, not per pixel.
 #[cube(launch_unchecked)]
-pub fn hfilter(lin: &[f32], luts: &[f32], pr: &[f32], hf: &mut [f32]) {
+pub(crate) fn hfilter(lin: &[f32], luts: &[f32], pr: &[f32], hf: &mut [f32]) {
     let s = ABSOLUTE_POS_X as usize;
     let r = ABSOLUTE_POS_Y as usize;
     let sw = pr[SLOT_PX] as usize;
@@ -319,7 +319,7 @@ pub fn crt(lights: &[f32], glow: &[f32], pr: &[f32], cols: &[f32], rows: &[f32],
 /// again). `lin` lives as long as the [`Pipeline`]: it is the phosphors' state. The glow is made of
 /// the frame alone: the glow of a fading trail is too faint to matter.
 #[cube(launch_unchecked)]
-pub fn glow_cells(frame: &[u32], grid: &mut [f32], lin: &mut [f32], sw: u32, sh: u32, dr: f32, dg: f32, db: f32) {
+pub(crate) fn glow_cells(frame: &[u32], grid: &mut [f32], lin: &mut [f32], sw: u32, sh: u32, dr: f32, dg: f32, db: f32) {
     let i = ABSOLUTE_POS;
     if i >= 13920 && i < 231200 {
         // the same launch also makes the padded linear frame (nothing here reads the other half)
@@ -388,7 +388,7 @@ pub fn glow_cells(frame: &[u32], grid: &mut [f32], lin: &mut [f32], sw: u32, sh:
 /// grid (192 x 68) with the close taps, the coarse one (48 x 18) with the wide ones, along the rows
 /// (`horizontal` 1) or the columns. The taps are `taps[..]` (close first, then wide, from `offset`).
 #[cube(launch_unchecked)]
-pub fn glow_blur(
+pub(crate) fn glow_blur(
     src: &[f32],
     taps: &[f32],
     dst: &mut [f32],
@@ -453,7 +453,7 @@ fn bilinear(wide: &[f32], x0: u32, x1: u32, y0: u32, y1: u32, fx: f32, fy: f32, 
 
 /// The glow cells the `crt` kernel reads: the close blur plus the (bilinear) wide one, weighted.
 #[cube(launch_unchecked)]
-pub fn glow_merge(blurred: &[f32], glow: &mut [f32], kc: f32, kw: f32) {
+pub(crate) fn glow_merge(blurred: &[f32], glow: &mut [f32], kc: f32, kw: f32) {
     let i = ABSOLUTE_POS;
     if i < 13056 {
         let x = (i % 192) as u32;
@@ -518,14 +518,14 @@ const MAX_CUBES: u32 = 65535;
 
 /// The cubes for a `w` x `h` picture, `dim` x 1 threads each: a row of cubes per row of pixels
 /// (the kernels read their pixel from `ABSOLUTE_POS_X` / `_Y`, no division).
-pub fn grid_count(w: usize, h: usize, dim: u32) -> CubeCount {
+pub(crate) fn grid_count(w: usize, h: usize, dim: u32) -> CubeCount {
     CubeCount::Static((w as u32).div_ceil(dim), h as u32, 1)
 }
 
 /// The cubes to run `n` threads in cubes of `dim`: in one dimension, or spread over two when there
 /// would be more than the GPU's limit (a picture drawn at 4x or more); the kernels' `i < len`
 /// guards and the linear `ABSOLUTE_POS` make the split invisible.
-pub fn cube_count(n: usize, dim: u32) -> CubeCount {
+pub(crate) fn cube_count(n: usize, dim: u32) -> CubeCount {
     let cubes = (n as u32).div_ceil(dim);
     if cubes <= MAX_CUBES {
         CubeCount::Static(cubes.max(1), 1, 1)
@@ -569,7 +569,7 @@ impl Pipeline {
     }
 
     /// The parameters' buffer (`pack`: the glass is in it).
-    pub fn params_handle(&self) -> &cubecl::server::Handle {
+    pub(crate) fn params_handle(&self) -> &cubecl::server::Handle {
         &self.params
     }
 
@@ -582,11 +582,6 @@ impl Pipeline {
     /// The picture's buffer.
     pub fn out(&self) -> &cubecl::server::Handle {
         &self.out
-    }
-
-    /// The glow cells of the last [`Self::run`] (four floats a cell).
-    pub fn glow(&self) -> &cubecl::server::Handle {
-        &self.glow
     }
 
     /// Work out the glow of `frame` (`sw` x `sh` pixels of RGB bytes, `sw` <= 768, `sh` <= 272) and
@@ -686,7 +681,7 @@ impl Pipeline {
 /// `PHASES` x 4 weights of the horizontal taps (normalised) for the fractional position of the beam
 /// in the source, `PHASES` x 2 weights of the two scanlines, and the distance to the slot of one
 /// period of the mask (`6 * slot` pixels across, one pitch down).
-pub fn luts(p: &CrtParams) -> Vec<f32> {
+pub(crate) fn luts(p: &CrtParams) -> Vec<f32> {
     let mut v = Vec::with_capacity(M_OFF + 6 * p.slot_px() * p.pitch_rows());
     let gauss = |d: f32, sigma: f32| (-d * d / (2.0 * sigma * sigma)).exp();
     // the horizontal taps: the red and green guns, then the blue (a wider spot)
@@ -717,7 +712,7 @@ pub fn luts(p: &CrtParams) -> Vec<f32> {
 }
 
 /// The per-column and per-row tables of the `crt` kernel (see [`COL`]).
-pub fn axis_tables(p: &CrtParams) -> (Vec<f32>, Vec<f32>) {
+pub(crate) fn axis_tables(p: &CrtParams) -> (Vec<f32>, Vec<f32>) {
     let (w, h) = p.output_size();
     let sw = p.slot_px();
     let channel = |x: usize| if p.phosphor.is_some() { 1.0 } else { ((x / sw) % 3) as f32 };

@@ -5,7 +5,7 @@ use bemu_commands::commands::{self, state, Arg, Command, CommandBus, CommandSpec
 
 /// The menu bar.
 /// What the Window menu asks.
-pub enum WindowAction {
+pub(crate) enum WindowAction {
     Focus(u8),
     CloseAll,
 }

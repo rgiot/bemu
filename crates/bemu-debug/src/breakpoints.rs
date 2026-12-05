@@ -393,7 +393,7 @@ pub trait ConditionContext {
 }
 
 /// The variables a condition can name.
-pub const VARIABLES: &[&str] = &[
+pub(crate) const VARIABLES: &[&str] = &[
     "A",
     "F",
     "B",

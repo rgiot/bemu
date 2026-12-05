@@ -32,9 +32,9 @@ struct RawSubTest {
 
 /// One entry: `module` ('A'-'E') and the 16-bit SSM code both identify it.
 pub struct TestId {
-    pub test_id: String,
-    pub sub_test: String,
-    pub subfolder: Option<String>,
+    pub(crate) test_id: String,
+    pub(crate) sub_test: String,
+    pub(crate) subfolder: Option<String>,
 }
 
 /// Maps `(module, SSM code)` to the test/sub-test the site knows it as.

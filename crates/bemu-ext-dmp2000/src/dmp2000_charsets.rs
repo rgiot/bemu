@@ -5,7 +5,7 @@
 //! 8x8 font (a letter and its accent, or a few small bitmaps).
 
 /// The codes the countries change.
-pub const NATIONAL_CODES: [u8; 12] = [
+pub(crate) const NATIONAL_CODES: [u8; 12] = [
     0x23, 0x24, 0x40, 0x5b, 0x5c, 0x5d, 0x5e, 0x60, 0x7b, 0x7c, 0x7d, 0x7e,
 ];
 
@@ -24,7 +24,7 @@ const SETS: [&str; 9] = [
 ];
 
 /// The character a country puts at `code`.
-pub fn national_char(set: u8, code: u8) -> Option<char> {
+pub(crate) fn national_char(set: u8, code: u8) -> Option<char> {
     let index = NATIONAL_CODES
         .iter()
         .position(|&national| national == code)?;
@@ -53,7 +53,7 @@ fn lower(glyph: [u8; 8]) -> [u8; 8] {
 
 /// Where the printer's EPROM keeps a national character (codes 0-31: the font of its near
 /// letter quality has the ASCII ones where ASCII has them).
-pub fn eprom_code(character: char) -> Option<u8> {
+pub(crate) fn eprom_code(character: char) -> Option<u8> {
     const CODES: &str = "àèùòì°£¡¿Ññ¤₧Ååç§ßÆæØø¨ÄÖÜäöüÉé¥";
     CODES
         .chars()
@@ -62,7 +62,7 @@ pub fn eprom_code(character: char) -> Option<u8> {
 }
 
 /// The printer's `^`: the CPC's font has an arrow at that code.
-pub fn caret() -> [u8; 8] {
+pub(crate) fn caret() -> [u8; 8] {
     art([
         "..##....", ".#..#...", "#....#..", "........", "........", "........", "........",
         "........",

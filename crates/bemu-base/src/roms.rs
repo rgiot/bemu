@@ -2,7 +2,7 @@
 //! `inner://NAME` stands for one of them wherever a ROM file is asked for.
 
 /// A 16K ROM.
-pub type RomImage = [u8; 0x4000];
+pub(crate) type RomImage = [u8; 0x4000];
 
 pub static OS464: &RomImage = include_bytes!("../../../roms/os464.rom");
 pub static OS664: &RomImage = include_bytes!("../../../roms/os664.rom");
@@ -27,35 +27,35 @@ pub static M4: &RomImage = include_bytes!("../../../roms/m4rom.rom");
 /// RulezCharge 0.9b2 for the M4 (CPCrulez): browses the SD card and downloads software from
 /// cpcrulez.fr, through the M4's WiFi. Started with |RZ.
 #[cfg(feature = "m4-wifi")]
-pub static RULEZCHARGE: &RomImage = include_bytes!("../../../roms/rulezcharge.rom");
+pub(crate) static RULEZCHARGE: &RomImage = include_bytes!("../../../roms/rulezcharge.rom");
 /// UniDOS 1.51 (Futurs') and its DOS nodes.
 #[cfg(feature = "unidos")]
-pub static UNIDOS: &RomImage = include_bytes!("../../../roms/unidos.rom");
+pub(crate) static UNIDOS: &RomImage = include_bytes!("../../../roms/unidos.rom");
 #[cfg(feature = "unidos")]
-pub static UNIDOS_NOVA: &RomImage = include_bytes!("../../../roms/unidos-nova.rom");
+pub(crate) static UNIDOS_NOVA: &RomImage = include_bytes!("../../../roms/unidos-nova.rom");
 #[cfg(feature = "unidos")]
-pub static UNIDOS_ALBIREO: &RomImage = include_bytes!("../../../roms/unidos-albireo.rom");
+pub(crate) static UNIDOS_ALBIREO: &RomImage = include_bytes!("../../../roms/unidos-albireo.rom");
 #[cfg(feature = "unidos")]
-pub static UNIDOS_M4: &RomImage = include_bytes!("../../../roms/unidos-m4.rom");
+pub(crate) static UNIDOS_M4: &RomImage = include_bytes!("../../../roms/unidos-m4.rom");
 #[cfg(feature = "unidos")]
-pub static UNITOOLS: &RomImage = include_bytes!("../../../roms/unitools.rom");
+pub(crate) static UNITOOLS: &RomImage = include_bytes!("../../../roms/unitools.rom");
 /// Orgams (BDC/Madram & co), the assembler and its tools, beta J (2025-12-28).
 #[cfg(feature = "orgams")]
 pub static ORGAMS: &RomImage = include_bytes!("../../../roms/orgams.rom");
 #[cfg(feature = "orgams")]
-pub static ORGEXT: &RomImage = include_bytes!("../../../roms/orgext.rom");
+pub(crate) static ORGEXT: &RomImage = include_bytes!("../../../roms/orgext.rom");
 #[cfg(feature = "orgams")]
-pub static MONOGAMS: &RomImage = include_bytes!("../../../roms/monogams.rom");
+pub(crate) static MONOGAMS: &RomImage = include_bytes!("../../../roms/monogams.rom");
 #[cfg(feature = "orgams")]
-pub static BRICBRAC: &RomImage = include_bytes!("../../../roms/bricbrac.rom");
+pub(crate) static BRICBRAC: &RomImage = include_bytes!("../../../roms/bricbrac.rom");
 #[cfg(feature = "orgams")]
-pub static ORGASS: &RomImage = include_bytes!("../../../roms/orgass.rom");
+pub(crate) static ORGASS: &RomImage = include_bytes!("../../../roms/orgass.rom");
 
 /// An embedded ROM: its name, its bytes, what it is.
 pub type Embedded = (&'static str, &'static RomImage, &'static str);
 
 /// The embedded ROMs (those of the extensions built in).
-pub fn embedded_roms() -> Vec<Embedded> {
+pub(crate) fn embedded_roms() -> Vec<Embedded> {
     #[allow(unused_mut)]
     let mut roms: Vec<Embedded> = vec![
         ("os464", OS464, "CPC 464 firmware (lower ROM)"),

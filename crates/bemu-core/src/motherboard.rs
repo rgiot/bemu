@@ -631,7 +631,7 @@ impl Motherboard {
     }
 
     /// The cassette deck of `other` comes here, as it is (a reset machine keeps its deck).
-    pub fn take_tape_deck_from(&mut self, other: &mut Motherboard) {
+    pub(crate) fn take_tape_deck_from(&mut self, other: &mut Motherboard) {
         self.tape = other.tape.take();
     }
 
@@ -1083,7 +1083,7 @@ impl Motherboard {
     }
 
     // Manage the operations where CPU requests a write
-    pub fn handle_write_access(&mut self) {
+    pub(crate) fn handle_write_access(&mut self) {
         if self.ga_request_read() {
             unimplemented!();
         } else if self.cpu_request_byte_write() {
@@ -1177,7 +1177,7 @@ impl Motherboard {
     }
 
     /// Manage the operations where CPU requests a read
-    pub fn handle_read_access(&mut self) {
+    pub(crate) fn handle_read_access(&mut self) {
         if self.ga_request_read() {
             unimplemented!();
         } else if self.cpu_request_byte_read() {
@@ -1336,11 +1336,6 @@ impl Motherboard {
         self.pc_trigger = Some((address, action));
     }
 
-    /// Whether a trigger of [`Self::on_pc`] still waits.
-    pub fn has_pc_trigger(&self) -> bool {
-        self.pc_trigger.is_some()
-    }
-
     /// Run the trigger of [`Self::on_pc`] now (it did not fire: its address was never reached).
     pub fn fire_pc_trigger(&mut self) {
         if let Some((_, action)) = self.pc_trigger.take() {
@@ -1365,18 +1360,6 @@ impl Motherboard {
     #[inline]
     pub fn execute_next_opcode_no_video(&mut self) {
         self.execute_next_opcode_internal(|_| {});
-    }
-
-    pub fn execute_ticks(&mut self, ticks: usize) -> Vec<(RgbLevels, Sync)> {
-        let mut video = Vec::new();
-
-        loop {
-            video.append(&mut self.execute_next_opcode());
-            if video.len() >= ticks {
-                break;
-            }
-        }
-        video
     }
 
     /// Drive the PSG's bus protocol from PPI port A/C, exactly the way real
@@ -2294,16 +2277,6 @@ impl Motherboard {
         self.large_ram_expansion
             .as_ref()
             .map(Expansion::ram_bank_count)
-    }
-
-    /// The currently plugged-in `LargeRamExpansion`'s last-latched high
-    /// bits (see `RamBankExpansion::ram_bank_high_bits`), if any - lets
-    /// external code (tests, diagnostics) observe whether anything has
-    /// actually driven a port other than the standard &7Fxx.
-    pub fn large_ram_expansion_high_bits(&self) -> Option<u8> {
-        self.large_ram_expansion
-            .as_ref()
-            .map(|e| e.ram_bank_high_bits())
     }
 
     /// Whatever's plugged into the expansion port, as the trait `Memory`

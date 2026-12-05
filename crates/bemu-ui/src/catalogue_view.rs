@@ -34,12 +34,12 @@ pub fn pouet() -> Box<dyn ViewWindow> {
 }
 
 /// The window of CPC Power.
-pub fn cpc_power() -> Box<dyn ViewWindow> {
+pub(crate) fn cpc_power() -> Box<dyn ViewWindow> {
     Box::new(CatalogueView::new(Arc::new(databases::power::CpcPower::new(client()))))
 }
 
 /// The window of CPCRulez.
-pub fn cpc_rulez() -> Box<dyn ViewWindow> {
+pub(crate) fn cpc_rulez() -> Box<dyn ViewWindow> {
     Box::new(CatalogueView::new(Arc::new(databases::rulez::CpcRulez::new(client()))))
 }
 
@@ -102,7 +102,7 @@ struct Shared {
 }
 
 /// A window on a catalogue.
-pub struct CatalogueView {
+pub(crate) struct CatalogueView {
     catalogue: Arc<dyn Catalogue>,
     fields: Vec<Field>,
     shared: Arc<Mutex<Shared>>,

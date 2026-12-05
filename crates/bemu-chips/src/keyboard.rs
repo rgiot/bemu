@@ -549,7 +549,7 @@ mod test {
 }
 
 /// Every key of the matrix, in no particular order.
-pub const ALL_KEYS: &[CpcKey] = {
+pub(crate) const ALL_KEYS: &[CpcKey] = {
     use CpcKey::*;
     &[
         A,

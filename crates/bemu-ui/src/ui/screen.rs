@@ -7,7 +7,7 @@ use bemu_core::motherboard::Motherboard;
 
 /// The window's fields (empty: the CRTC's / Gate Array's).
 #[derive(Default)]
-pub struct ScreenState {
+pub(crate) struct ScreenState {
     address: String,
     width: String,
     row_height: String,
@@ -26,7 +26,7 @@ pub struct ScreenState {
 
 /// Where the byte `column` of picture line `line` is: the CRTC's addressing (each character row
 /// `width` bytes on, each of its lines &800 further, within the 16K page of `start`).
-pub fn byte_address(start: u16, width: u16, row_height: u16, line: u16, column: u16) -> u16 {
+pub(crate) fn byte_address(start: u16, width: u16, row_height: u16, line: u16, column: u16) -> u16 {
     let base = start & 0xc000;
     let row = line / row_height.max(1);
     let raster = line % row_height.max(1) % 8;

@@ -176,18 +176,6 @@ impl Z80Flags {
         }
     }
 
-    /// activate the flag
-    #[inline]
-    pub fn set_on(&self, byte: &mut u8) {
-        self.set(true, byte);
-    }
-
-    /// deactivate the flag
-    #[inline]
-    pub fn set_off(&self, byte: &mut u8) {
-        self.set(false, byte);
-    }
-
     /// Check if the flag is set
     #[inline]
     pub fn is_on(&self, byte: u8) -> bool {
@@ -203,7 +191,7 @@ impl Z80Flags {
 
     #[inline]
     /// Update using the standard rule for the given flags
-    pub fn auto_update_from(&self, byte: &mut u8, res: u8) {
+    pub(crate) fn auto_update_from(&self, byte: &mut u8, res: u8) {
         match self {
             Self::S => self.set(res & 1 << 7 != 0, byte),
             Self::X => self.set(res & 1 << 3 != 0, byte),
@@ -216,28 +204,11 @@ impl Z80Flags {
     }
 
     #[inline]
-    /// Update using the standard rule for the given flags
-    pub fn auto_update16_from(&self, byte: &mut u8, res: u16) {
-        match self {
-            Self::S => self.set(res & 1 << 15 != 0, byte),
-            Self::X => self.set(res & 1 << (8 + 3) != 0, byte), // XXX probably wrong
-            Self::Y => self.set(res & 1 << (8 + 5) != 0, byte), // XXX probably wrong
-            Self::Z => self.set(res == 0, byte),
-            Self::P => self.set(res.count_ones().is_multiple_of(2), byte),
-
-            _ => unreachable!(),
-        }
-    }
-
-    #[inline]
     /// Update using the standard rule of each provided flag
-    pub fn auto_update(flags: &[Self], byte: &mut u8, res: u8) {
+    pub(crate) fn auto_update(flags: &[Self], byte: &mut u8, res: u8) {
         flags.iter().for_each(|f| f.auto_update_from(byte, res));
     }
 
-    pub fn auto_update16(flags: &[Self], byte: &mut u8, res: u16) {
-        flags.iter().for_each(|f| f.auto_update16_from(byte, res));
-    }
 }
 
 #[derive(Debug, PartialEq, Clone, Copy, Default)]
@@ -274,13 +245,13 @@ pub struct Z80 {
     pub bc: Register16,
     pub de: Register16,
 
-    pub hl2: Register16,
-    pub bc2: Register16,
-    pub de2: Register16,
+    pub(crate) hl2: Register16,
+    pub(crate) bc2: Register16,
+    pub(crate) de2: Register16,
 
     pub ix: Register16,
     pub iy: Register16,
-    pub wz: Register16,
+    pub(crate) wz: Register16,
 
     pub i: Register8,
     pub r: Register8,
@@ -294,10 +265,10 @@ pub struct Z80 {
 
     /// Refresh adr
     /// XXX Not handled at all by the emulator
-    pub refresh_addr: u16,
+    pub(crate) refresh_addr: u16,
 
     /// Information for the current opcode - Setup after fetching the very first byte
-    pub opcode_information: Option<&'static OpcodeInformation>,
+    pub(crate) opcode_information: Option<&'static OpcodeInformation>,
 
     /// Some instruction using ix and read & write need to have a correction of timing
     /// Note that it is un unrealistic workaround as the lost timing appears BEFORE the read
@@ -1864,7 +1835,7 @@ impl Z80 {
     /// - Inside a register / straightworard to obtain
     /// - In memory / the cpu has read it and stored it in XXX
     /// - In chip / the cpu has read it and stored it in XXX
-    pub fn get_available_8bits_value(&self, data: &DataAccess) -> u8 {
+    pub(crate) fn get_available_8bits_value(&self, data: &DataAccess) -> u8 {
         match data {
             DataAccess::Register8(reg) => {
                 let reg: Reg8 = reg.into();
@@ -1893,7 +1864,7 @@ impl Z80 {
 
     /// "Store" the currently compted value. When it is somewhere in memory, it is stored in the data pins
     /// This function is mainly usefull for the
-    pub fn store_computed_8bits_value(&mut self, data: &DataAccess, val: u8) {
+    pub(crate) fn store_computed_8bits_value(&mut self, data: &DataAccess, val: u8) {
         match data {
             DataAccess::Register8(reg) => {
                 let reg: Reg8 = reg.into();
@@ -1916,7 +1887,7 @@ impl Z80 {
     }
 
     /// Retreive the 16 bits that corresponds to the data choice
-    pub fn get_available_16bits_value(&self, data: &DataAccess) -> u16 {
+    pub(crate) fn get_available_16bits_value(&self, data: &DataAccess) -> u16 {
         match data {
             DataAccess::Register16(reg) => {
                 let reg: Reg16 = reg.into();
@@ -2018,7 +1989,7 @@ impl Z80 {
 impl Z80 {
     /// Manage the specific treatment after the read_instruction
     /// TODO check if it does not belong to another Cycle (I'm pretty sure of that) !!!
-    pub fn post_read_action(&mut self) {
+    pub(crate) fn post_read_action(&mut self) {
         let opcode_info = self.opcode_information.as_ref().unwrap();
 
         match opcode_info.token.mnemonic() {
@@ -2453,40 +2424,10 @@ impl Z80 {
         self.reg16_mut(Reg16::Iy).set(value)
     }
 
-    pub fn set_a(&mut self, value: u8) {
+    pub(crate) fn set_a(&mut self, value: u8) {
         self.reg16_mut(Reg16::Af).high_mut().set(value)
     }
-    pub fn set_b(&mut self, value: u8) {
-        self.reg16_mut(Reg16::Bc).high_mut().set(value)
-    }
-    pub fn set_d(&mut self, value: u8) {
-        self.reg16_mut(Reg16::De).high_mut().set(value)
-    }
-    pub fn set_h(&mut self, value: u8) {
-        self.reg16_mut(Reg16::Hl).high_mut().set(value)
-    }
-    pub fn set_ixh(&mut self, value: u8) {
-        self.reg16_mut(Reg16::Ix).high_mut().set(value)
-    }
-    pub fn set_iyh(&mut self, value: u8) {
-        self.reg16_mut(Reg16::Iy).high_mut().set(value)
-    }
 
-    pub fn set_c(&mut self, value: u8) {
-        self.reg16_mut(Reg16::Bc).low_mut().set(value)
-    }
-    pub fn set_e(&mut self, value: u8) {
-        self.reg16_mut(Reg16::De).low_mut().set(value)
-    }
-    pub fn set_l(&mut self, value: u8) {
-        self.reg16_mut(Reg16::Hl).low_mut().set(value)
-    }
-    pub fn set_ixl(&mut self, value: u8) {
-        self.reg16_mut(Reg16::Ix).low_mut().set(value)
-    }
-    pub fn set_iyl(&mut self, value: u8) {
-        self.reg16_mut(Reg16::Iy).low_mut().set(value)
-    }
 }
 
 impl AddressChip for Z80 {

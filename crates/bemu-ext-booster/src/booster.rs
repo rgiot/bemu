@@ -36,7 +36,7 @@ use std::sync::{Arc, Mutex};
 use bemu_chips::expansion_port::{ExpansionDevice, ExpansionPort};
 
 /// The AVR's crystal.
-pub const CLOCK_HZ: u64 = 11_059_200;
+pub(crate) const CLOCK_HZ: u64 = 11_059_200;
 /// The emulated machine's clock: one tick of the expansion port.
 const TICK_HZ: u64 = 16_000_000;
 /// The registers: &FF00-&FF27.
@@ -116,7 +116,7 @@ impl SerialLink for Loopback {
 
 /// Nothing connected: what is sent is lost, nothing comes.
 #[derive(Default)]
-pub struct Unplugged;
+pub(crate) struct Unplugged;
 
 impl SerialLink for Unplugged {
     fn send(&mut self, _byte: u8) {}
@@ -497,23 +497,21 @@ impl Booster {
 
     /// The outside world drives the TTL pins `mask` to `level` (bits 0-4 of both); the other
     /// pins are left alone.
-    pub fn drive_pins(&mut self, mask: u8, level: u8) {
+    #[cfg(test)]
+    pub(crate) fn drive_pins(&mut self, mask: u8, level: u8) {
         self.pins.driven = (self.pins.driven & !mask) | (mask & 0x1f);
         self.pins.level = (self.pins.level & !mask) | (level & mask & 0x1f);
     }
 
     /// Release the TTL pins `mask`.
-    pub fn release_pins(&mut self, mask: u8) {
+    #[cfg(test)]
+    pub(crate) fn release_pins(&mut self, mask: u8) {
         self.pins.driven &= !mask;
     }
 
-    /// What the board drives on its TTL pins: (the pins that are outputs, their level).
-    pub fn pins_output(&self) -> (u8, u8) {
-        (self.port_direction, self.port_latch & self.port_direction)
-    }
-
     /// The PWM values of the 2 channels.
-    pub fn pwm(&self) -> [u8; 2] {
+    #[cfg(test)]
+    pub(crate) fn pwm(&self) -> [u8; 2] {
         self.pwm
     }
 
@@ -529,7 +527,7 @@ impl Booster {
 
     /// The RESET of the microcontroller (an OUT to &FF00 or &FF01, the pins of the CPC do not
     /// reset it).
-    pub fn reset_board(&mut self) {
+    pub(crate) fn reset_board(&mut self) {
         let (model, link, adc) = (
             self.model,
             std::mem::replace(&mut self.link, Box::new(Unplugged)),
@@ -803,7 +801,7 @@ impl Drop for Booster {
 /// The key the 10 lines of the CPC's keyboard scan show (a line is &FF when no key of it is down,
 /// else the bit of the key is 0), as the BIOS finds it: lines in order, the first key of a line from
 /// bit 7 down, with 128 added when SHIFT (line 2, bit 5) is down. 0 when no key is down.
-pub fn find_key(lines: &[u8]) -> u8 {
+pub(crate) fn find_key(lines: &[u8]) -> u8 {
     // [line][bit 0-7]: the code of the key (0: none, 255: shift)
     const KEYS: [[u8; 8]; 10] = [
         [61, 60, 62, 57, 54, 51, 66, 58],

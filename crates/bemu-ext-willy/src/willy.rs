@@ -18,7 +18,7 @@ use rustysynth::{SoundFont, Synthesizer, SynthesizerSettings};
 use bemu_chips::expansion_port::{ExpansionDevice, ExpansionPort};
 
 /// The bases a jumper can set.
-pub const BASES: [u16; 7] = [0xfebc, 0xfeac, 0xfea4, 0xfe9c, 0xfe94, 0xfe8c, 0xfe84];
+pub(crate) const BASES: [u16; 7] = [0xfebc, 0xfeac, 0xfea4, 0xfe9c, 0xfe94, 0xfe8c, 0xfe84];
 pub const OPL3_BASE: u16 = 0xfebc;
 pub const S2P_BASE: u16 = 0xfeac;
 
@@ -380,7 +380,7 @@ mod test {
 
     /// The tone of the OPL3 tutorial (shipbrook.net's "Programming the AdLib/Sound Blaster FM
     /// Music Chips"): channel 1, a 440 Hz sine-ish note.
-    pub const TONE: [(u8, u8); 9] = [
+    pub(crate) const TONE: [(u8, u8); 9] = [
         (0x20, 0x01),
         (0x40, 0x10),
         (0x60, 0xf0),

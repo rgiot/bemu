@@ -62,7 +62,7 @@ pub struct DisassemblyWindow {
 
 impl MemoryWindow {
     /// Show `address` (a text: a number or a symbol), not the registers.
-    pub fn go_to(&mut self, address: String) {
+    pub(crate) fn go_to(&mut self, address: String) {
         self.address = address;
         self.follow = false;
     }
@@ -70,7 +70,7 @@ impl MemoryWindow {
 
 impl DisassemblyWindow {
     /// Disassemble from `address` (a text: a number or a symbol).
-    pub fn go_to(&mut self, address: String) {
+    pub(crate) fn go_to(&mut self, address: String) {
         self.address = address;
         self.before = 0;
     }
@@ -127,7 +127,7 @@ const LONGEST: u16 = 4;
 /// Where to decode from to show `count` instructions before `anchor`, `anchor` itself starting
 /// an instruction: the farthest start (more bytes to fall into step) whose instructions lead
 /// exactly to it. `read` gives a byte. `None` when no start leads there (data, not code).
-pub fn start_before(anchor: u16, count: usize, read: impl Fn(u16) -> u8) -> Option<u16> {
+pub(crate) fn start_before(anchor: u16, count: usize, read: impl Fn(u16) -> u8) -> Option<u16> {
     if count == 0 {
         return Some(anchor);
     }

@@ -254,9 +254,9 @@ pub struct Beam {
 
 /// Ticks of the monitor in one NOP (1us), NOPs in a line and lines in a
 /// standard frame: 64 NOPs a line, 19968 a frame.
-pub const BEAM_TICKS_PER_NOP: usize = 16;
-pub const NOPS_PER_LINE: usize = 64;
-pub const LINES_PER_FRAME: usize = 312;
+pub(crate) const BEAM_TICKS_PER_NOP: usize = 16;
+pub(crate) const NOPS_PER_LINE: usize = 64;
+pub(crate) const LINES_PER_FRAME: usize = 312;
 const BEAM_TICKS_PER_LINE: usize = BEAM_TICKS_PER_NOP * NOPS_PER_LINE;
 
 impl Beam {
@@ -467,7 +467,7 @@ struct SseQueue {
 /// The Server-Sent Events clients, shared by the HTTP thread (which adds
 /// them) and the emulation thread (which publishes).
 #[derive(Clone, Default)]
-pub struct EventHub {
+pub(crate) struct EventHub {
     clients: Arc<Mutex<Vec<SseClient>>>,
 }
 

@@ -161,7 +161,7 @@ const RASTER: &[Preset] = &[
 ];
 
 /// The manager's form.
-pub struct Manager {
+pub(crate) struct Manager {
     tab: Tab,
     address: String,
     mask: String,

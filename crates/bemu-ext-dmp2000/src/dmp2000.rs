@@ -24,7 +24,7 @@ use crate::dmp2000_charsets;
 use bemu_chips::expansion_port::{PrinterDevice, PrinterPin, PrinterPort};
 
 /// Pixels per inch of the images, both ways.
-pub const DPI: i32 = 240;
+pub(crate) const DPI: i32 = 240;
 /// Paper width: tractor strip, 8.5 inch, tractor strip.
 const PAPER_WIDTH_PX: i32 = DPI * 19 / 2;
 /// The strips with the holes are 0.5 inch wide.
@@ -110,7 +110,7 @@ impl Page {
         }
     }
 
-    pub fn has_ink(&self) -> bool {
+    pub(crate) fn has_ink(&self) -> bool {
         self.inked
     }
 
@@ -189,14 +189,6 @@ impl Page {
         png
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
-    pub fn save_png(&self, path: &std::path::Path) -> std::io::Result<()> {
-        let image = image::RgbImage::from_raw(self.width(), self.height(), self.to_rgb())
-            .expect("an image as big as its pixels");
-        image
-            .save(path)
-            .map_err(|e| std::io::Error::other(e.to_string()))
-    }
 }
 
 /// What the parser waits for.
@@ -566,7 +558,7 @@ impl Dmp2000 {
     // ---- the protocol ----
 
     /// The printer's BUSY line.
-    pub fn is_busy(&self) -> bool {
+    pub(crate) fn is_busy(&self) -> bool {
         self.busy_us > 0
     }
 

@@ -244,12 +244,6 @@ impl CrtPass {
         })
     }
 
-    /// The glow cells the kernels worked out last (four floats a cell), read back: for the tests.
-    pub fn glow_cells(&self) -> Vec<f32> {
-        let bytes = self.ctx.client.read_one(self.pipeline_cube.glow().clone()).expect("the glow");
-        bytes.chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect()
-    }
-
     /// Seen through another glass: only the parameters' buffer changes (nothing is rebuilt).
     pub fn set_warp(&self, queue: &wgpu::Queue, params: &CrtParams, warp: Warp) {
         let (buffer, offset) = self.ctx.buffer(self.pipeline_cube.params_handle());

@@ -10,7 +10,7 @@ enum Mode {
     Folder,
 }
 
-pub struct FileBrowser {
+pub(crate) struct FileBrowser {
     mode: Mode,
     extensions: &'static [&'static str],
     folder: PathBuf,

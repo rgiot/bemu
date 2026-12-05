@@ -47,7 +47,7 @@ pub trait Operands {
 }
 
 /// Placeholder operands, as in the assembly tables: "nn" and "nnnn".
-pub struct Template;
+pub(crate) struct Template;
 
 impl Operands for Template {
     fn byte(&self, _index: usize) -> Expr {
@@ -128,7 +128,7 @@ pub fn decode(prefix: OpcodePrefix, opcode: u8, operands: &impl Operands) -> Tok
 }
 
 /// The instruction with placeholder operands (for the lookup tables).
-pub fn template(prefix: OpcodePrefix, opcode: u8) -> Token {
+pub(crate) fn template(prefix: OpcodePrefix, opcode: u8) -> Token {
     decode(prefix, opcode, &Template)
 }
 

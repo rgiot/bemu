@@ -15,7 +15,7 @@ pub const AUTORUN_EXPANDED_AT_SECONDS: f64 = 5.0;
 
 /// How long after a reset the autorun waits at most for the firmware to wait for a key (beyond
 /// [`boot_seconds`]): a machine that never reaches BASIC's prompt still gets the text typed.
-pub const AUTORUN_MARGIN_SECONDS: f64 = 2.0;
+pub(crate) const AUTORUN_MARGIN_SECONDS: f64 = 2.0;
 
 /// The typist of an autorun's `text` on `motherboard`, just reset: it types as soon as the firmware
 /// waits for a key (BASIC's prompt), [`boot_seconds`] + [`AUTORUN_MARGIN_SECONDS`] at the latest.

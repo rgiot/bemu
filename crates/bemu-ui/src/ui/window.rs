@@ -18,9 +18,9 @@ use bemu_chips::keyboard::CpcKey;
 pub struct VirtualInput {
     pub joysticks: Joysticks,
     /// CPC matrix keys held by the virtual keyboard.
-    pub keys_held: Vec<CpcKey>,
+    pub(crate) keys_held: Vec<CpcKey>,
     /// Ctrl is a mouse modifier while Ctrl-clicking a virtual Shift key, not CPC input.
-    pub ctrl_click: bool,
+    pub(crate) ctrl_click: bool,
 }
 
 /// What a window's content works with.
@@ -119,7 +119,7 @@ impl ViewWindow for super::screen::ScreenState {
 
 /// Window `copy` of `view`, as it opens.
 #[allow(unreachable_patterns)]
-pub fn new_window(view: View, copy: u8) -> Box<dyn ViewWindow> {
+pub(crate) fn new_window(view: View, copy: u8) -> Box<dyn ViewWindow> {
     let plain = |draw: fn(&mut egui::Ui, &mut Cx)| -> Box<dyn ViewWindow> { Box::new(Plain(draw)) };
     match view {
         View::Z80 => Box::<views::Z80>::default(),
@@ -174,7 +174,7 @@ pub fn new_window(view: View, copy: u8) -> Box<dyn ViewWindow> {
 const VIEW_BITS: u8 = 5;
 
 /// The windows of one view at most (the key's 3 high bits).
-pub const COPIES: u8 = 8;
+pub(crate) const COPIES: u8 = 8;
 
 /// A window: its view, and which of its windows (0: the first; a view whose
 /// [`ViewInfo::copies`](bemu_commands::commands::ViewInfo::copies) opens several, [`COPIES`] at most).
@@ -192,7 +192,7 @@ impl ViewKey {
     pub fn view(self) -> View {
         View::ALL[usize::from(self.0 & ((1 << VIEW_BITS) - 1))]
     }
-    pub fn copy_number(self) -> u8 {
+    pub(crate) fn copy_number(self) -> u8 {
         self.0 >> VIEW_BITS
     }
     /// Its title: the view's, numbered from the second ("Memory 2").

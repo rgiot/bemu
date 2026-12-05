@@ -33,7 +33,7 @@ pub enum Command {
 }
 
 #[derive(Debug)]
-pub enum InfoKind {
+pub(crate) enum InfoKind {
     BreakPoint,
     Z80,
     Crtc,
@@ -41,7 +41,7 @@ pub enum InfoKind {
     Stack,
 }
 
-pub struct WrongInput {}
+pub(crate) struct WrongInput {}
 /// An address: a symbol, hexadecimal digits, or a symbol plus or minus a number.
 fn parse_address(s: &str, symbols: &SymbolTable) -> Result<u16, WrongInput> {
     symbols
@@ -68,7 +68,7 @@ fn get_breakpoint(word: &str, symbols: &SymbolTable) -> Result<BreakPoint, Wrong
 }
 
 /// Simple command parser. To be improved later. The addresses can be named by `symbols`.
-pub fn parse_command(line: &str, symbols: &SymbolTable) -> Result<Command, WrongInput> {
+pub(crate) fn parse_command(line: &str, symbols: &SymbolTable) -> Result<Command, WrongInput> {
     let mut words = line
         .split_whitespace()
         .map(str::to_owned)

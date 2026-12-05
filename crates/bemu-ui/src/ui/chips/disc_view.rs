@@ -350,7 +350,7 @@ pub enum Tab {
 
 /// A drive's disc drawing: its picture and how far it has turned.
 #[derive(Default)]
-pub struct DiscView {
+pub(crate) struct DiscView {
     pub tab: Tab,
     /// The sectors tab's pictures.
     pub rows: super::sector_rows::RowsView,

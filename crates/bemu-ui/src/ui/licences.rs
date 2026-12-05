@@ -23,10 +23,10 @@ const BUILD: &str = "web";
 
 /// This build's licence, in a line (the About window's).
 #[cfg(not(target_arch = "wasm32"))]
-pub const BUILD_LICENCE: &str =
+pub(crate) const BUILD_LICENCE: &str =
     "Source: MIT or Apache-2.0. This program: GNU GPL 3.0 (it links the HxC floppy library).";
 #[cfg(target_arch = "wasm32")]
-pub const BUILD_LICENCE: &str = "Licence: MIT or Apache-2.0.";
+pub(crate) const BUILD_LICENCE: &str = "Licence: MIT or Apache-2.0.";
 
 /// The GPL's text, the licence of the desktop executables.
 #[cfg(not(target_arch = "wasm32"))]
@@ -37,7 +37,7 @@ const GPL: Option<&str> = None;
 const SOURCE: &str = "https://github.com/rgiot/bemu";
 
 #[derive(Deserialize)]
-pub struct Inventory {
+pub(crate) struct Inventory {
     pub components: Vec<Component>,
     /// The licence texts, by the keys the components give.
     pub texts: BTreeMap<String, String>,
@@ -50,7 +50,7 @@ pub struct Component {
     pub name: String,
     #[serde(default)]
     pub version: String,
-    pub license: String,
+    pub(crate) license: String,
     #[serde(default)]
     pub owner: Option<String>,
     #[serde(default)]
@@ -71,7 +71,7 @@ pub struct Text {
 static INVENTORY: OnceLock<Inventory> = OnceLock::new();
 
 /// The inventory, decompressed and read (once).
-pub fn inventory() -> &'static Inventory {
+pub(crate) fn inventory() -> &'static Inventory {
     INVENTORY.get_or_init(|| {
         let mut json = Vec::new();
         std::io::Read::read_to_end(&mut flate2::read::GzDecoder::new(INVENTORY_GZ), &mut json)
@@ -82,7 +82,7 @@ pub fn inventory() -> &'static Inventory {
 
 /// The inventory decompressed now, the program starting: on a thread of its own on the desktop
 /// (the window opens meanwhile); in a page, where there are no threads, when it is first shown.
-pub fn preload() {
+pub(crate) fn preload() {
     #[cfg(not(target_arch = "wasm32"))]
     {
         static STARTED: std::sync::Once = std::sync::Once::new();
@@ -95,7 +95,7 @@ pub fn preload() {
 }
 
 /// The components of this build.
-pub fn of_this_build() -> impl Iterator<Item = &'static Component> {
+pub(crate) fn of_this_build() -> impl Iterator<Item = &'static Component> {
     inventory()
         .components
         .iter()

@@ -31,13 +31,6 @@ impl Speed {
         self == Speed::Max
     }
 
-    /// Frames a second to aim at (`None`: as many as possible).
-    pub fn frames_per_second(self) -> Option<f32> {
-        match self {
-            Speed::Factor(factor) => Some(50.0 * factor),
-            Speed::Max => None,
-        }
-    }
 }
 
 /// The files the media came from: what Save, Update and the recent lists use.
@@ -57,11 +50,11 @@ pub struct MediaPaths {
     /// The tape's file.
     pub tape: Option<String>,
     /// Quick snapshots taken (`bemu_NNNN.sna`).
-    pub quick_snapshots: usize,
+    pub(crate) quick_snapshots: usize,
 }
 
 /// How many recent discs are kept.
-pub const RECENT_DISCS: usize = 10;
+pub(crate) const RECENT_DISCS: usize = 10;
 
 impl MediaPaths {
     /// Note `path` as drive `drive`'s disc, at the top of its recent list.
@@ -80,7 +73,7 @@ impl MediaPaths {
     }
 
     /// Drive `drive`'s disc removed.
-    pub fn disc_removed(&mut self, drive: usize) {
+    pub(crate) fn disc_removed(&mut self, drive: usize) {
         self.discs[drive] = None;
         self.archive_discs[drive].clear();
     }
@@ -106,7 +99,7 @@ impl MediaPaths {
 pub struct TypingDelays {
     pub press_us: u64,
     pub after_key_us: u64,
-    pub after_text_us: u64,
+    pub(crate) after_text_us: u64,
 }
 
 impl Default for TypingDelays {
@@ -233,9 +226,9 @@ pub struct DeviceFiles {
     pub dmp2000_prefix: Option<String>,
     pub dmp2000_rom: Option<Arc<[u8]>>,
     /// Willy's jumpers and the S2P's SoundFont.
-    pub opl3_base: u16,
-    pub s2p_base: u16,
-    pub s2p_soundfont: Option<(String, Arc<[u8]>)>,
+    pub(crate) opl3_base: u16,
+    pub(crate) s2p_base: u16,
+    pub(crate) s2p_soundfont: Option<(String, Arc<[u8]>)>,
     /// The Booster's UART link and files.
     pub booster_uart: Option<String>,
     pub booster_eeprom: Option<PathBuf>,

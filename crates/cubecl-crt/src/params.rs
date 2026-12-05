@@ -25,7 +25,7 @@ use std::str::FromStr;
 pub const SRC_WIDTH: usize = 768;
 pub const SRC_HEIGHT: usize = 272;
 /// Triads across the source width: 480, as ACE-DL's 1.875 output ratio.
-pub const TRIADS_ACROSS: usize = 480;
+pub(crate) const TRIADS_ACROSS: usize = 480;
 
 /// Exponent of the phosphors' response to the gun's level, the one of the
 /// stored pictures: sRGB's is about 2.2, this is the cheap approximation.
@@ -226,35 +226,35 @@ pub const FRAME_MS: f32 = 20.0;
 /// The veil's default share of a white's light: none, a black picture is black (the dark areas
 /// of the photographs, 3.5 % of the white, are the glow's wide part: see [`GLOW_WIDE`]). `veil`
 /// stays a parameter for a constant floor.
-pub const VEIL: f32 = 0.0;
+pub(crate) const VEIL: f32 = 0.0;
 
 /// The glow's grid: a cell is 4 pixels of the source.
-pub const GLOW_W: usize = SRC_WIDTH / 4;
-pub const GLOW_H: usize = SRC_HEIGHT / 4;
+pub(crate) const GLOW_W: usize = SRC_WIDTH / 4;
+pub(crate) const GLOW_H: usize = SRC_HEIGHT / 4;
 /// The coarse grid of the wide blur: four fine cells to a coarse one (and a last row).
-pub const GLOW_CW: usize = GLOW_W / 4;
-pub const GLOW_CH: usize = GLOW_H / 4 + 1;
+pub(crate) const GLOW_CW: usize = GLOW_W / 4;
+pub(crate) const GLOW_CH: usize = GLOW_H / 4 + 1;
 
 /// The glow of what is bright on what is around it, as TuxAPE's view of a CTM has it (what it
 /// measured on photographs: right beside a large bright area the dark is lit to a few hundredths
 /// of it, still to a hundredth a third of the screen away): the picture blurred a little and a
 /// great deal, each added with its weight. Sigmas in pixels of the source (3 and 80 mode 1
 /// pixels of the 384 of the frame: the wide one is what the photographs ask for, see [`GLOW`]).
-pub const GLOW_CLOSE: (f32, f32) = (6.0, 0.12);
-pub const GLOW_WIDE: (f32, f32) = (160.0, 0.085);
+pub(crate) const GLOW_CLOSE: (f32, f32) = (6.0, 0.12);
+pub(crate) const GLOW_WIDE: (f32, f32) = (160.0, 0.085);
 /// How strong it is, for 1 as TuxAPE's weights. Checked on 89 photographs of real CTMs: with
 /// these weights and a wide blur of 80 mode 1 pixels the dark areas of the photographs come out
 /// at 3.46 % of the white's light, where they measure 3.50 %; fitting the two weights freely
 /// gives 0.085 for the wide one, TuxAPE's own value (the data cannot tell the close one, whose
 /// light is under a pixel of the edge of the bright).
-pub const GLOW: f32 = 1.0;
+pub(crate) const GLOW: f32 = 1.0;
 /// The share of the close part of the glow kept: 0.3 of TuxAPE's (a real CTM's halo, as the owner
 /// of one sees it, is much weaker than that).
-pub const GLOW_HALO: f32 = 0.3;
+pub(crate) const GLOW_HALO: f32 = 0.3;
 
 /// The taps of a Gaussian of `sigma` cells, from -4 sigma to 4 sigma, their sum 1: what the CPU
 /// blur and the GPU's (`kernel.rs`) share.
-pub fn gauss_taps(sigma: f32) -> Vec<f32> {
+pub(crate) fn gauss_taps(sigma: f32) -> Vec<f32> {
     let sigma = sigma.max(1e-3);
     let radius = (sigma * 4.0).ceil() as isize;
     let mut kernel: Vec<f32> = (-radius..=radius)
@@ -266,14 +266,14 @@ pub fn gauss_taps(sigma: f32) -> Vec<f32> {
 }
 
 /// What the real CTMs' photographs show of the edges, see [`CrtParams::vignette`].
-pub const VIGNETTE: f32 = 0.55;
+pub(crate) const VIGNETTE: f32 = 0.55;
 
 /// The luminance of a pixel's light: the green screen of the CPC shows the colours as the
 /// luminance they would have on a black and white television.
 pub const LUMA: [f32; 3] = [0.299, 0.587, 0.114];
 
 impl CrtParams {
-    pub fn from_profile(profile: CrtProfile) -> Self {
+    pub(crate) fn from_profile(profile: CrtProfile) -> Self {
         let base = Self {
             triad_px: 3,
             rows_per_line: 4,
@@ -380,7 +380,7 @@ impl CrtParams {
 
     /// The light, added to every slot whatever its gun, that makes a black the [`Self::veil`] of a
     /// white field's mean light.
-    pub fn veil_light(&self) -> f32 {
+    pub(crate) fn veil_light(&self) -> f32 {
         if self.veil <= 0.0 {
             return 0.0;
         }
@@ -388,13 +388,13 @@ impl CrtParams {
     }
 
     /// The light of the glow where the picture is white (see `kernel.rs`).
-    pub fn glow_light(&self) -> f32 {
+    pub(crate) fn glow_light(&self) -> f32 {
         self.glow * self.white_light()
     }
 
     /// Whether the parameters can be rendered: finite, widths and fills above zero, a triad of whole
     /// slots (the kernels index tables by them: a NaN or a zero would read out of bounds).
-    pub fn validate(&self) -> Result<(), String> {
+    pub(crate) fn validate(&self) -> Result<(), String> {
         let positive = [
             ("beam_sigma_h", self.beam_sigma_h),
             ("beam_sigma_v", self.beam_sigma_v),
@@ -428,7 +428,7 @@ impl CrtParams {
     /// The mean light of a white field, worked out as the renderers do: each slot's light, the
     /// halation of its neighbours, the clipping of what is too bright, averaged over a period of
     /// the pattern and over the three guns (the one phosphor of a mono tube).
-    pub fn white_light(&self) -> f32 {
+    pub(crate) fn white_light(&self) -> f32 {
         let scale = self.gain * self.white_norm();
         let (slot, pitch) = (self.slot_px() as isize, self.pitch_rows());
         let period = self.rows_per_line * pitch;
@@ -463,12 +463,12 @@ impl CrtParams {
     }
 
     /// Width of a slot, in output pixels.
-    pub fn slot_px(&self) -> usize {
+    pub(crate) fn slot_px(&self) -> usize {
         (self.triad_px / 3).max(1)
     }
 
     /// Vertical period of the slots, in output rows.
-    pub fn pitch_rows(&self) -> usize {
+    pub(crate) fn pitch_rows(&self) -> usize {
         ((self.rows_per_line as f32 * self.slot_pitch_lines).round() as usize).max(1)
     }
 
@@ -480,7 +480,7 @@ impl CrtParams {
     }
 
     /// Output pixels per monitor pixel.
-    pub fn x_ratio(&self) -> f32 {
+    pub(crate) fn x_ratio(&self) -> f32 {
         (TRIADS_ACROSS * self.triad_px) as f32 / SRC_WIDTH as f32
     }
 
@@ -497,7 +497,7 @@ impl CrtParams {
     /// Factor making the mean light of a full-white field equal to what the
     /// monitor sends: the mask and the dark gaps between scanlines hide a
     /// part of it. Computed over one period of the pattern.
-    pub fn white_norm(&self) -> f32 {
+    pub(crate) fn white_norm(&self) -> f32 {
         let pitch = self.pitch_rows();
         let period = self.rows_per_line * pitch;
         let gauss = |d: f32| (-d * d / (2.0 * self.beam_sigma_v * self.beam_sigma_v)).exp();
@@ -516,7 +516,7 @@ impl CrtParams {
     /// Signed distance, in px, from the centre of output pixel (`x`, `y`) to
     /// the edge of its slot: negative inside, 0 on the edge. Periodic in `y`
     /// with [`Self::pitch_rows`], and in `x` with two triads.
-    pub fn slot_distance(&self, x: usize, y: usize) -> f32 {
+    pub(crate) fn slot_distance(&self, x: usize, y: usize) -> f32 {
         let slot_w = self.slot_px() as f32;
         let pitch = self.pitch_rows() as f32;
         let slot = x / self.slot_px();
@@ -540,7 +540,7 @@ impl CrtParams {
 
 /// Signed distance to a rounded rectangle of half-sizes (`hx`, `hy`),
 /// corners rounded by `r`, centred on the origin.
-pub fn rounded_box_distance(px: f32, py: f32, hx: f32, hy: f32, r: f32) -> f32 {
+pub(crate) fn rounded_box_distance(px: f32, py: f32, hx: f32, hy: f32, r: f32) -> f32 {
     let qx = px.abs() - (hx - r);
     let qy = py.abs() - (hy - r);
     let outside = (qx.max(0.0) * qx.max(0.0) + qy.max(0.0) * qy.max(0.0)).sqrt();

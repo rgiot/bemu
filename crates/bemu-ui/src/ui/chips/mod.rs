@@ -7,7 +7,7 @@ use bemu_chips::ga::RgbLevels;
 use bemu_core::motherboard::Motherboard;
 
 /// A colour of the CPC's levels (0-100 each).
-pub fn rgb_color(levels: RgbLevels) -> egui::Color32 {
+pub(crate) fn rgb_color(levels: RgbLevels) -> egui::Color32 {
     color(levels)
 }
 
@@ -92,11 +92,11 @@ mod z80;
 pub use asic::*;
 pub use code::*;
 pub use crtc::*;
-pub use disc_view::DiscView;
-pub use fdc::*;
+pub(crate) use disc_view::DiscView;
+pub(crate) use fdc::*;
 pub use ga::*;
-pub use memory_map::*;
+pub(crate) use memory_map::*;
 pub use ppi::*;
-pub use status_bar::*;
+pub(crate) use status_bar::*;
 pub use tape::*;
 pub use z80::*;

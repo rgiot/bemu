@@ -37,7 +37,7 @@ pub struct Watch {
 
 /// What a watch's text means.
 #[derive(Debug, PartialEq)]
-pub enum Subject {
+pub(crate) enum Subject {
     /// The byte or word at this address.
     Address(u16),
     Expression(Condition),

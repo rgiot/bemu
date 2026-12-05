@@ -67,7 +67,7 @@ pub fn crtc(ui: &mut egui::Ui, mb: &Motherboard) {
 /// selected register outlined, and the registers of a known-bad setting (cpclib-dap's
 /// `validate_crtc`) bordered red (the picture is lost) or yellow (not what is likely meant),
 /// the reasons below.
-pub fn crtc_registers(ui: &mut egui::Ui, mb: &Motherboard) {
+pub(crate) fn crtc_registers(ui: &mut egui::Ui, mb: &Motherboard) {
     use cpclib_dap::inspect::CrtcSeverity;
     let crtc = mb.crtc();
     let registers = crtc.registers();
@@ -149,7 +149,7 @@ pub fn crtc_registers(ui: &mut egui::Ui, mb: &Motherboard) {
 
 /// The memory around each register that points somewhere (cpclib's VS Code `-mv all,follow`):
 /// two rows of 16 bytes, the byte pointed at outlined, the symbol of the address named.
-pub fn follow_registers(
+pub(crate) fn follow_registers(
     ui: &mut egui::Ui,
     mb: &Motherboard,
     describe: impl Fn(u16) -> Option<String>,
@@ -200,7 +200,7 @@ pub fn follow_registers(
 /// The beam in the frame as the CRTC counts it: the frame's lines and microseconds, the
 /// displayed area (R1 × R6 characters), the HSYNC column and the VSYNC band, the beam's
 /// crosshair (the paused picture's magenta), and where it is in numbers.
-pub fn beam_map(ui: &mut egui::Ui, mb: &Motherboard) {
+pub(crate) fn beam_map(ui: &mut egui::Ui, mb: &Motherboard) {
     const X: f32 = 4.0; // pixels per µs
     const Y: f32 = 1.0; // pixels per line
     let crtc = mb.crtc();

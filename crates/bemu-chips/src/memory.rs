@@ -9,7 +9,7 @@ pub struct Bank([u8; 0x4000]);
 pub struct Page([Bank; 4]);
 
 #[derive(Clone)]
-pub struct Rom(Bank);
+pub(crate) struct Rom(Bank);
 
 pub trait Readable {
     fn read(&self, addr: u16) -> u8;
@@ -526,7 +526,7 @@ impl MemoryConfig {
     }
 
     /// Get the relative address in the corresponding bnak
-    pub fn relative_address_at(addr: u16) -> u16 {
+    pub(crate) fn relative_address_at(addr: u16) -> u16 {
         addr % 0x4000
     }
 }
@@ -537,7 +537,7 @@ impl Page {
         &self.0[id.index()]
     }
 
-    pub fn bank_mut(&mut self, id: BankNumber) -> &mut Bank {
+    pub(crate) fn bank_mut(&mut self, id: BankNumber) -> &mut Bank {
         &mut self.0[id.index()]
     }
 }

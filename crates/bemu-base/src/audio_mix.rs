@@ -19,7 +19,7 @@ pub fn fold_to_mono(samples: &mut [f32], channels: usize) {
 }
 
 /// Every sample times `gain` (1: untouched).
-pub fn apply_gain(samples: &mut [f32], gain: f32) {
+pub(crate) fn apply_gain(samples: &mut [f32], gain: f32) {
     if gain != 1.0 {
         for sample in samples {
             *sample *= gain;
@@ -88,10 +88,6 @@ impl Pacing {
         buffered > self.target
     }
 
-    /// Whether the sound about to be queued must be dropped (it would put the latency over `max`).
-    pub fn should_drop(&self, buffered: Duration) -> bool {
-        buffered > self.max
-    }
 }
 
 #[cfg(test)]
@@ -135,8 +131,6 @@ mod test {
         assert!(!p.is_behind(Duration::from_millis(30)));
         assert!(p.should_wait(Duration::from_millis(61)));
         assert!(!p.should_wait(Duration::from_millis(60)));
-        assert!(p.should_drop(Duration::from_millis(251)));
-        assert!(!p.should_drop(Duration::from_millis(250)));
         assert!(Pacing::WEB.max > Pacing::DESKTOP.max);
     }
 }

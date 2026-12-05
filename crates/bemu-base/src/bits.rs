@@ -21,7 +21,7 @@ where
         self.0.clone()
     }
 
-    pub fn nb_bits() -> usize {
+    pub(crate) fn nb_bits() -> usize {
         C
     }
 }

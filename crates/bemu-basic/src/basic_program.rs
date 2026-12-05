@@ -20,16 +20,16 @@ pub struct BasicRom {
     /// 10 (1.0) or 11 (1.1).
     pub version: u8,
     /// The byte before the statement being run (`0` in direct mode).
-    pub current_statement: u16,
+    pub(crate) current_statement: u16,
     /// The line-number field of the line being run (`0` in direct mode).
-    pub current_line_number_field: u16,
+    pub(crate) current_line_number_field: u16,
     /// The byte before the program.
-    pub end_of_reserved_area: u16,
+    pub(crate) end_of_reserved_area: u16,
     /// End of the program, start of the variables.
-    pub program_end: u16,
-    pub variables_start: u16,
-    pub arrays_start: u16,
-    pub arrays_end: u16,
+    pub(crate) program_end: u16,
+    pub(crate) variables_start: u16,
+    pub(crate) arrays_start: u16,
+    pub(crate) arrays_end: u16,
     /// 27 chain heads of the scalar variables (A-Z and `DEF FN`).
     pub variable_chain_heads: u16,
     /// What a load clears: the `AUTO` flag, `ERR` (the last error's
@@ -38,12 +38,12 @@ pub struct BasicRom {
     /// The ROM's per-statement point: just after it stored the statement's
     /// address in `current_statement` (`LD (nnnn),HL`, the 3 bytes
     /// before): reached once per statement run, both pointers fresh.
-    pub statement_hook: u16,
+    pub(crate) statement_hook: u16,
 }
 
 impl BasicRom {
     /// BASIC 1.1 of the 6128.
-    pub const BASIC_6128: BasicRom = BasicRom {
+    pub(crate) const BASIC_6128: BasicRom = BasicRom {
         version: 11,
         current_statement: 0xAE1B,
         current_line_number_field: 0xAE1D,
@@ -57,12 +57,12 @@ impl BasicRom {
         statement_hook: 0xDE63,
     };
     /// BASIC 1.1 of the 664: the same workspace, the code 5 bytes further.
-    pub const BASIC_664: BasicRom = BasicRom {
+    pub(crate) const BASIC_664: BasicRom = BasicRom {
         statement_hook: 0xDE68,
         ..Self::BASIC_6128
     };
     /// BASIC 1.0 of the 464.
-    pub const BASIC_464: BasicRom = BasicRom {
+    pub(crate) const BASIC_464: BasicRom = BasicRom {
         version: 10,
         current_statement: 0xAE34,
         current_line_number_field: 0xAE36,
@@ -96,8 +96,6 @@ impl BasicRom {
 }
 
 const VARIABLE_CHAIN_HEADS_SIZE: u16 = 27 * 2;
-/// Where a program is loaded.
-pub const PROGRAM_START: u16 = 0x0170;
 /// HIMEM with AMSDOS: a program must end below.
 const HIGHEST_PROGRAM_END: u16 = 0xA67B;
 

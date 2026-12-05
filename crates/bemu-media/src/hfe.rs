@@ -14,7 +14,7 @@ use std::fmt;
 
 /// The bit cells of one side of a track, LSB first in each byte.
 #[derive(Clone, PartialEq, Eq)]
-pub struct BitTrack {
+pub(crate) struct BitTrack {
     pub cells: Vec<u8>,
     /// Cells that read as random each time (weak bits), same layout as `cells`.
     pub weak: Vec<u8>,
@@ -101,7 +101,7 @@ impl BitTrack {
 
     /// Encode the data field of a sector again: its address mark (`deleted`: &F8, else &FB),
     /// `data` and their CRC. `mark_at` is the first cell of the mark byte (after the A1 syncs).
-    pub fn write_data_field(&mut self, mark_at: usize, deleted: bool, data: &[u8]) {
+    pub(crate) fn write_data_field(&mut self, mark_at: usize, deleted: bool, data: &[u8]) {
         let mut field = vec![if deleted { 0xf8 } else { 0xfb }];
         field.extend_from_slice(data);
         let crc = crc16(&[[0xa1, 0xa1, 0xa1].as_slice(), &field].concat());
@@ -183,7 +183,7 @@ impl BitTrack {
 }
 
 /// CRC-CCITT as the uPD765 computes it (polynomial &1021, preset &FFFF), from the first A1 sync.
-pub fn crc16(bytes: &[u8]) -> u16 {
+pub(crate) fn crc16(bytes: &[u8]) -> u16 {
     bytes.iter().fold(0xffff, |mut crc: u16, &byte| {
         crc ^= u16::from(byte) << 8;
         for _ in 0..8 {
@@ -199,16 +199,16 @@ pub fn crc16(bytes: &[u8]) -> u16 {
 
 /// A sector the library found on a track.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct FoundSector {
+pub(crate) struct FoundSector {
     pub id: [u8; 4],
-    pub id_crc_ok: bool,
+    pub(crate) id_crc_ok: bool,
     /// First cell of the ID's C byte, and of the first data byte (None without a data field).
-    pub id_at: usize,
-    pub data_at: Option<usize>,
+    pub(crate) id_at: usize,
+    pub(crate) data_at: Option<usize>,
     pub deleted: bool,
     /// The data, as many copies as weak cells make different (1 otherwise).
     pub copies: Vec<Vec<u8>>,
-    pub data_crc_ok: bool,
+    pub(crate) data_crc_ok: bool,
 }
 
 /// A sector write waiting to go to the image through the library (see [`Bitstream::save`]).
@@ -223,12 +223,12 @@ struct PendingWrite {
 /// The medium of a disc loaded from an HFE image: its cells, and what changed since it was loaded
 /// (the source file is what the library loads again to save).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Bitstream {
+pub(crate) struct Bitstream {
     source: Vec<u8>,
     pub tracks: Vec<[BitTrack; 2]>,
     pub sides: u8,
     /// Bits per second of the data (250 000 on a CPC: a cell lasts 2 us).
-    pub bitrate: u32,
+    pub(crate) bitrate: u32,
     /// Tracks whose cells the emulator wrote itself (formatted, deleted marks): they replace the
     /// source's when saving.
     rebuilt: Vec<(usize, usize)>,
@@ -237,11 +237,11 @@ pub struct Bitstream {
 
 impl Bitstream {
     /// Microseconds a cell lasts.
-    pub fn cell_us(&self) -> f64 {
+    pub(crate) fn cell_us(&self) -> f64 {
         500_000.0 / f64::from(self.bitrate.max(1))
     }
 
-    pub fn is_hfe(bytes: &[u8]) -> bool {
+    pub(crate) fn is_hfe(bytes: &[u8]) -> bool {
         bytes.starts_with(b"HXCPICFE") || bytes.starts_with(b"HXCHFEV3")
     }
 

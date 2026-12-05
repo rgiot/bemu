@@ -51,12 +51,12 @@ impl Monitor {
         Monitor::monitor_next_instruction(motherboard)
     }
 
-    pub fn monitor_crtc(crtc: &Crtc) {
+    pub(crate) fn monitor_crtc(crtc: &Crtc) {
         Monitor::monitor_crtc_counters(crtc);
         Monitor::monitor_crtc_registers(crtc)
     }
 
-    pub fn monitor_crtc_registers(crtc: &Crtc) {
+    pub(crate) fn monitor_crtc_registers(crtc: &Crtc) {
         println!(
             "AR:{} R0:{} R1:{} R2:{} R3:{} R4:{} R5:{} R6:{} R7:{} R8:{} R9:{} R10:{} R11:{} R12:{} R13:{}",
             crtc.ar(),
@@ -93,7 +93,7 @@ impl Monitor {
         );
     }
 
-    pub fn monitor_crtc_pins(crtc: &Crtc) {
+    pub(crate) fn monitor_crtc_pins(crtc: &Crtc) {
         println!(
             "CCLK:{} EN:{} A8/RS:{} A9/RW:{} A14/CS:{}, data: {}",
             crtc.get_pin(CrtcPin::CCLK),
@@ -105,7 +105,7 @@ impl Monitor {
         );
     }
 
-    pub fn monitor_stack(motherboard: &Motherboard, before: u16, after: u16) {
+    pub(crate) fn monitor_stack(motherboard: &Motherboard, before: u16, after: u16) {
         let sp_orig = motherboard.cpu().reg16(Reg16::Sp).value();
         let sp = sp_orig.wrapping_sub(after * 2);
         let size = after + before;
@@ -126,7 +126,7 @@ impl Monitor {
         println!();
     }
 
-    pub fn monitor_z80(cpu: &Z80) {
+    pub(crate) fn monitor_z80(cpu: &Z80) {
         use Reg16::*;
         for reg in [Af, Hl, De, Bc, Ix, Iy, Af2, Hl2, De2, Bc2, Pc, Sp, Wz].into_iter() {
             print!("{:#?}=0x{:04X} ", reg, cpu.reg16(reg).value())
@@ -134,7 +134,7 @@ impl Monitor {
         println!();
     }
 
-    pub fn monitor_z80_pins(cpu: &Z80) {
+    pub(crate) fn monitor_z80_pins(cpu: &Z80) {
         println!(
             "MREQ:{} IOREQ:{} WR:{} RD:{} M1:{} RFSH:{} ADR:0x{:x} DATA:{}",
             cpu.get_pin(Z80Pin::Neg_MREQ),
@@ -148,7 +148,7 @@ impl Monitor {
         );
     }
 
-    pub fn monitor_z80_flags(cpu: &Z80) {
+    pub(crate) fn monitor_z80_flags(cpu: &Z80) {
         if cpu.flag(Z80Flags::S) {
             print!("S");
         } else {
@@ -199,7 +199,7 @@ impl Monitor {
         println!();
     }
 
-    pub fn monitor_ga(ga: &GateArray) {
+    pub(crate) fn monitor_ga(ga: &GateArray) {
         println!(
             "Pen: {:#?} Mode:{} R52: {} UR: {:?}  LR: {:?} Palette {:?}",
             ga.pen().value(),
@@ -210,7 +210,7 @@ impl Monitor {
             ga.palette()
         );
     }
-    pub fn monitor_ga_pins(cpu: &GateArray) {
+    pub(crate) fn monitor_ga_pins(cpu: &GateArray) {
         println!(
             "A15:{} A14:{} IORQ:{}",
             cpu.get_pin(GateArrayPin::A15),
@@ -219,7 +219,7 @@ impl Monitor {
         );
     }
 
-    pub fn monitor_next_instruction(motherboard: &Motherboard) {
+    pub(crate) fn monitor_next_instruction(motherboard: &Motherboard) {
         println!("{}", motherboard.disassemble_next_instruction());
     }
 
@@ -319,7 +319,7 @@ impl<'f> MonitorContext<'f> {
 
     /// An instruction as the disassembly shows it: under its label, with the symbol its
     /// address operand or jump target names.
-    pub fn format_instruction(&self, instruction: &DisassembledInstruction) -> String {
+    pub(crate) fn format_instruction(&self, instruction: &DisassembledInstruction) -> String {
         let mut text = String::new();
         if let Some(label) = self.symbols.name_at(instruction.address) {
             text.push_str(&format!("{label}:\n"));
@@ -343,15 +343,14 @@ impl<'f> MonitorContext<'f> {
         }
     }
 
-    pub fn print_instruction(&self, instruction: &DisassembledInstruction) {
+    pub(crate) fn print_instruction(&self, instruction: &DisassembledInstruction) {
         println!("{}", self.format_instruction(instruction));
     }
 }
-pub enum MonitorError {}
 
 impl<'f> MonitorContext<'f> {
     /// Execute the command. Return true if it is expected to leave
-    pub fn execute_command(&mut self, motherboard: &mut Motherboard, command: Command) -> bool {
+    pub(crate) fn execute_command(&mut self, motherboard: &mut Motherboard, command: Command) -> bool {
         match command {
             Command::Run(addr) => self.execute_run(motherboard, addr),
             Command::Continue => self.execute_continue(motherboard),
@@ -391,13 +390,13 @@ impl<'f> MonitorContext<'f> {
     }
 
     /// Make run the emulator until the next breakpoint. Start from the provided address
-    pub fn execute_run(&mut self, motherboard: &mut Motherboard, addr: u16) -> bool {
+    pub(crate) fn execute_run(&mut self, motherboard: &mut Motherboard, addr: u16) -> bool {
         motherboard.cpu_mut().set_pc(addr);
         self.execute_continue(motherboard)
     }
 
     /// Make run the emulator until the next breakpoint.
-    pub fn execute_continue(&mut self, motherboard: &mut Motherboard) -> bool {
+    pub(crate) fn execute_continue(&mut self, motherboard: &mut Motherboard) -> bool {
         loop {
             let res = self.execute_next(motherboard);
             if res {
@@ -444,11 +443,11 @@ impl<'f> MonitorContext<'f> {
     }
 
     /// Check if one breakpoint is fired
-    pub fn has_some_breakpoint_fired(&self, motherboard: &mut Motherboard) -> Option<&BreakPoint> {
+    pub(crate) fn has_some_breakpoint_fired(&self, motherboard: &mut Motherboard) -> Option<&BreakPoint> {
         self.breakpoints.iter().find(|b| b.is_fired(motherboard))
     }
 
-    pub fn execute_info(&self, motherboard: &Motherboard, info: &InfoKind) {
+    pub(crate) fn execute_info(&self, motherboard: &Motherboard, info: &InfoKind) {
         match info {
             InfoKind::BreakPoint => {
                 self.breakpoints
@@ -471,7 +470,7 @@ impl<'f> MonitorContext<'f> {
         }
     }
 
-    pub fn execute_displays(&self, motherboard: &Motherboard) {
+    pub(crate) fn execute_displays(&self, motherboard: &Motherboard) {
         self.displays
             .iter()
             .for_each(|d| self.execute_info(motherboard, d));
@@ -481,11 +480,11 @@ impl<'f> MonitorContext<'f> {
         self.breakpoints.push(b);
     }
 
-    pub fn clear_breakpoint(&mut self, b: BreakPoint) {
+    pub(crate) fn clear_breakpoint(&mut self, b: BreakPoint) {
         self.breakpoints.retain(|kept| *kept != b);
     }
 
-    pub fn execute_disassemble(&self, motherboard: &Motherboard, addr: Option<u16>) {
+    pub(crate) fn execute_disassemble(&self, motherboard: &Motherboard, addr: Option<u16>) {
         let addr = addr.unwrap_or(motherboard.cpu().pc());
         let code = motherboard.disassemble_instructions_from(addr, 10);
         for inst in code {
@@ -493,7 +492,7 @@ impl<'f> MonitorContext<'f> {
         }
     }
 
-    pub fn execute_help() {
+    pub(crate) fn execute_help() {
         println!(
             "
         n | next: Execute next instruction

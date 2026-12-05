@@ -8,10 +8,10 @@ use std::hash::Hash;
 use bemu_core::motherboard::Motherboard;
 
 /// The moves of the machine over which a change fades out.
-pub const MOVES: u64 = 4;
+pub(crate) const MOVES: u64 = 4;
 
 /// The seconds over which a change fades out (what a running machine changes, seen).
-pub const LIT_S: f64 = 1.0;
+pub(crate) const LIT_S: f64 = 1.0;
 
 /// The colour of a change, its strength `heat` (1: just changed).
 pub fn fill(heat: f32) -> egui::Color32 {
@@ -20,7 +20,7 @@ pub fn fill(heat: f32) -> egui::Color32 {
 
 /// Values watched, and when each last changed.
 #[derive(Clone, Default)]
-pub struct Heat {
+pub(crate) struct Heat {
     /// What the values are (an address, a paging): another key, other values.
     key: u64,
     last: Vec<u32>,
@@ -65,7 +65,7 @@ impl Heat {
     }
 
     /// Value `index`: 1.0 just changed, less for an older change, 0.0 none lately.
-    pub fn heat(&self, index: usize) -> f32 {
+    pub(crate) fn heat(&self, index: usize) -> f32 {
         self.parts(index)
             .map_or(0.0, |(by_moves, by_time)| by_moves.max(by_time).max(0.0))
     }
@@ -83,7 +83,7 @@ impl Heat {
 /// paging, the firmware switching its ROM in and out many times a frame) each compared with
 /// what the same key showed before, not with the others.
 #[derive(Clone, Default)]
-pub struct Heats {
+pub(crate) struct Heats {
     /// The most recently used last.
     heats: Vec<(u64, Heat)>,
 }

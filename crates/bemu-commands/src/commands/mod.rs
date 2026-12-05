@@ -73,7 +73,7 @@ pub struct CommandSpec {
 
 /// A radio group of the saved configuration (the `Config` column of `doc/menu-ui.csv`).
 #[derive(Debug)]
-pub struct ConfigGroup {
+pub(crate) struct ConfigGroup {
     /// Its key in the JSON.
     pub key: &'static str,
     /// The commands of its items.
@@ -85,7 +85,7 @@ pub struct ConfigGroup {
 /// A value of the saved configuration: a number an input command sets, or a switch a toggle
 /// command flips.
 #[derive(Debug)]
-pub struct ConfigValue {
+pub(crate) struct ConfigValue {
     /// Its key in the JSON.
     pub key: &'static str,
     /// The input command that sets it.
@@ -110,11 +110,6 @@ impl CommandSpec {
         self.menus()
     }
 
-    /// The item shows in a menu: radio items of a submenu, others as they come.
-    pub fn in_menu(&self) -> bool {
-        // the palette opens from its shortcut, and from its own menu item
-        true
-    }
 }
 
 /// The extensions of the file an input command asks when it is chosen in a menu, for the commands
@@ -300,7 +295,7 @@ pub enum Outcome {
     NeedsArg(ArgPrompt),
 }
 
-pub type CommandResult = Result<Outcome, CommandError>;
+pub(crate) type CommandResult = Result<Outcome, CommandError>;
 
 /// How a command shows in the menus now.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -312,7 +307,7 @@ pub struct CommandState {
 }
 
 impl CommandState {
-    pub const DISABLED: Self = Self {
+    pub(crate) const DISABLED: Self = Self {
         enabled: false,
         checked: false,
     };
@@ -555,11 +550,6 @@ impl CommandBus {
         }
     }
 
-    /// The prompt cancelled.
-    pub fn cancel_prompt(&mut self) {
-        self.prompt = None;
-    }
-
     /// The commands run lately, the last first.
     pub fn recent(&self) -> impl Iterator<Item = &'static str> + '_ {
         self.recent.iter().copied()
@@ -570,9 +560,6 @@ impl CommandBus {
         self.reports.drain(..)
     }
 
-    pub fn is_idle(&self) -> bool {
-        self.queue.is_empty()
-    }
 }
 
 /// A key chord of a shortcut: modifiers and a key name (`F1`-`F12`, `A`-`Z`).

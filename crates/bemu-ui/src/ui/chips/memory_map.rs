@@ -4,7 +4,7 @@ use super::*;
 
 /// The memory map: the CPU's paging (the paging form's map), every 16K block of RAM and where
 /// it is paged now, the ROMs in their slots (named from their header).
-pub fn memory_map(ui: &mut egui::Ui, mb: &Motherboard) {
+pub(crate) fn memory_map(ui: &mut egui::Ui, mb: &Motherboard) {
     use bemu_chips::memory::PhysicalAddress;
     crate::ui::paging::map(ui, mb, &crate::ui::paging::Paging::default());
     if let Some(banks) = mb.large_ram_expansion_bank_count() {
@@ -165,7 +165,7 @@ pub fn memory_map(ui: &mut egui::Ui, mb: &Motherboard) {
 
 /// A ROM's name: the first name of its command table (its header: type, mark, version,
 /// revision, then the table's address; each name ends with bit 7 set on its last letter).
-pub fn rom_name(rom: &[u8]) -> Option<String> {
+pub(crate) fn rom_name(rom: &[u8]) -> Option<String> {
     let table = usize::from(u16::from_le_bytes([*rom.get(4)?, *rom.get(5)?]));
     let offset = table.checked_sub(0xc000)?;
     let mut name = String::new();

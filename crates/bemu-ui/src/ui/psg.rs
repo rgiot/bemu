@@ -30,7 +30,7 @@ struct Memory {
 
 /// The envelope's level (0-15) along 3 periods of `shape` (R13), 32 steps a period, as the AY
 /// makes it: shapes 0-7 go once then stay at 0; 8-15 repeat, hold or alternate.
-pub fn envelope_levels(shape: u8) -> Vec<u8> {
+pub(crate) fn envelope_levels(shape: u8) -> Vec<u8> {
     let attack = shape & 4 != 0;
     let (cont, alternate, hold) = if shape & 8 == 0 {
         (false, false, true)

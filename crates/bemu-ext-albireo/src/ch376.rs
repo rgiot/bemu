@@ -58,15 +58,15 @@ const CMD_DISK_RD_GO: u8 = 0x55;
 const CMD_DISK_WRITE: u8 = 0x56;
 const CMD_DISK_WR_GO: u8 = 0x57;
 
-pub const USB_INT_SUCCESS: u8 = 0x14;
-pub const USB_INT_CONNECT: u8 = 0x15;
-pub const USB_INT_DISK_READ: u8 = 0x1d;
-pub const USB_INT_DISK_WRITE: u8 = 0x1e;
-pub const USB_INT_DISK_ERR: u8 = 0x1f;
-pub const ERR_OPEN_DIR: u8 = 0x41;
-pub const ERR_MISS_FILE: u8 = 0x42;
-pub const ERR_FOUND_NAME: u8 = 0x43;
-pub const ERR_DISK_FULL: u8 = 0xb1;
+pub(crate) const USB_INT_SUCCESS: u8 = 0x14;
+pub(crate) const USB_INT_CONNECT: u8 = 0x15;
+pub(crate) const USB_INT_DISK_READ: u8 = 0x1d;
+pub(crate) const USB_INT_DISK_WRITE: u8 = 0x1e;
+pub(crate) const USB_INT_DISK_ERR: u8 = 0x1f;
+pub(crate) const ERR_OPEN_DIR: u8 = 0x41;
+pub(crate) const ERR_MISS_FILE: u8 = 0x42;
+pub(crate) const ERR_FOUND_NAME: u8 = 0x43;
+pub(crate) const ERR_DISK_FULL: u8 = 0xb1;
 const CMD_RET_SUCCESS: u8 = 0x51;
 
 /// The chip's own version (GET_IC_VER).
@@ -196,7 +196,7 @@ impl Ch376 {
     }
 
     /// A command written.
-    pub fn write_command(&mut self, command: u8) {
+    pub(crate) fn write_command(&mut self, command: u8) {
         self.command = command;
         self.input.clear();
         self.output.clear();
@@ -768,7 +768,7 @@ pub trait Volume: Send {
 
 /// A FAT image file: the file system through `fatfs`, mounted afresh for each operation (so
 /// coherent with the raw sectors).
-pub struct FatImage {
+pub(crate) struct FatImage {
     storage: Box<dyn Storage>,
     /// Where the FAT volume starts in the image.
     offset: u64,
@@ -905,7 +905,7 @@ impl Volume for FatImage {
 
 /// A folder of the host as the key's FAT volume: its files and folders under 8.3 names (upper
 /// case, the name and extension cut to 8 and 3 characters), dot files left out. No raw sectors.
-pub struct HostFolder {
+pub(crate) struct HostFolder {
     root: PathBuf,
 }
 

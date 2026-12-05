@@ -10,7 +10,7 @@ fn short_name(name: &str) -> &str {
 
 /// The status bar of the main window: the machine's configuration, the drives with their LED,
 /// the tape, and whether it runs.
-pub fn status_bar(ui: &mut egui::Ui, target: &dyn bemu_commands::commands::CommandTarget) {
+pub(crate) fn status_bar(ui: &mut egui::Ui, target: &dyn bemu_commands::commands::CommandTarget) {
     let mb = target.motherboard();
     let settings = target.settings();
     const GREEN: egui::Color32 = egui::Color32::from_rgb(60, 220, 90);

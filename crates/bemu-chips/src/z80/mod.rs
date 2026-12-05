@@ -1,4 +1,4 @@
-pub mod alu;
+pub(crate) mod alu;
 mod arithmetic;
 pub mod decoder;
 mod disassembled;
@@ -7,7 +7,7 @@ mod registers;
 mod registers_identifiers;
 mod states;
 mod tstates;
-pub use tstates::{cpc_bus_timing, BusTiming, FREE_T_STATE};
+pub use tstates::{cpc_bus_timing, BusTiming};
 #[allow(clippy::module_inception)] // the Z80 itself, in its module with its tables
 mod z80;
 

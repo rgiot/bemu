@@ -78,7 +78,7 @@ impl Config {
     }
 
     /// Settings that determine the motherboard, its ROMs and expansions.
-    pub fn requires_restart(&self, other: &Self) -> bool {
+    pub(crate) fn requires_restart(&self, other: &Self) -> bool {
         self.model != other.model
             || self.crtc != other.crtc
             || self.language != other.language

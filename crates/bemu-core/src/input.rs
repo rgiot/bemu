@@ -174,7 +174,7 @@ pub struct HostInput {
 
 /// Queue of characters typed on the host keyboard.
 #[derive(Default)]
-pub struct TypedChars(VecDeque<char>);
+pub(crate) struct TypedChars(VecDeque<char>);
 
 impl TypedChars {
     pub fn push(&mut self, c: char) {
@@ -204,7 +204,7 @@ impl TypedChars {
 /// own keyboard scan to notice, short enough to not stall held-key gameplay
 /// using the same keys once the physical polling takes back over.
 #[derive(Default)]
-pub struct TypedCombo {
+pub(crate) struct TypedCombo {
     keys: Vec<CpcKey>,
     frames_left: u8,
     /// A character started at the last advance.
@@ -214,22 +214,23 @@ pub struct TypedCombo {
 impl TypedCombo {
     /// How many frames (at the CPC's own ~50Hz redraw rate) to hold a
     /// typed character's key combo down for.
-    pub const HOLD_FRAMES: u8 = 4;
+    pub(crate) const HOLD_FRAMES: u8 = 4;
     /// Frames with nothing pressed between two typed characters: without them the next
     /// character's keys come in the scan that releases the last one's, and the firmware takes
     /// them together (`2+2` pasted gave `2+"`: the Shift of `+` on the last `2`; `ll` one `l`).
-    pub const RELEASE_FRAMES: u8 = 2;
+    pub(crate) const RELEASE_FRAMES: u8 = 2;
 
     /// The combo to force on this frame: continues holding whatever's
     /// already in progress, else starts holding the next queued
     /// character's combo (skipping any character `keys_of_char` doesn't
     /// know how to type), else nothing.
+    #[cfg(test)]
     pub fn advance(&mut self, typed: &mut TypedChars) -> &[CpcKey] {
         self.advance_on(typed, KeyboardLayout::Uk)
     }
 
     /// [`Self::advance`] for a machine whose keys type `layout`.
-    pub fn advance_on(&mut self, typed: &mut TypedChars, layout: KeyboardLayout) -> &[CpcKey] {
+    pub(crate) fn advance_on(&mut self, typed: &mut TypedChars, layout: KeyboardLayout) -> &[CpcKey] {
         if self.frames_left == 0 {
             self.keys.clear();
             while let Some(c) = typed.pop() {
@@ -253,12 +254,12 @@ impl TypedCombo {
     }
 
     /// Whether a character started at the last advance (once: the next call says false).
-    pub fn take_started(&mut self) -> bool {
+    pub(crate) fn take_started(&mut self) -> bool {
         std::mem::take(&mut self.started)
     }
 
     /// Hold the character a frame more (its keys come a frame later).
-    pub fn hold_one_more(&mut self) {
+    pub(crate) fn hold_one_more(&mut self) {
         self.frames_left += 1;
     }
 }
@@ -303,7 +304,7 @@ enum Pressing {
 
 impl HostKeyboard {
     /// How many polls a printable key not learned yet waits for its character.
-    pub const WAIT_POLLS: u8 = 2;
+    pub(crate) const WAIT_POLLS: u8 = 2;
 
     pub fn new(mapping: KeyboardMapping) -> Self {
         Self {
@@ -607,7 +608,7 @@ pub struct HostPlaces {
 
 impl HostPlaces {
     /// Two frames down and one up: what the firmware needs to see a key once.
-    pub const CHARACTER_POLLS: u8 = 3;
+    pub(crate) const CHARACTER_POLLS: u8 = 3;
 
     pub fn new(layout: HostLayout) -> Self {
         Self {
@@ -758,7 +759,8 @@ fn is_uk_punctuation(key: CpcKey) -> bool {
 
 /// Whether `target` should be considered pressed: any host key `map`s to it
 /// that `is_down` reports held.
-pub fn any_host_key_pressed(
+#[cfg(test)]
+pub(crate) fn any_host_key_pressed(
     map: &[(HostKey, CpcKey)],
     target: CpcKey,
     is_down: impl Fn(HostKey) -> bool,
@@ -772,7 +774,7 @@ pub fn any_host_key_pressed(
 /// covering the obvious keys; a real CPC keyboard's punctuation doesn't line
 /// up 1:1 with a modern one, so a few of these (`Colon`, `At`, `Caret`) are
 /// best-effort placements rather than a faithful physical-layout match.
-pub const HOST_KEY_MAP: &[(HostKey, CpcKey)] = {
+pub(crate) const HOST_KEY_MAP: &[(HostKey, CpcKey)] = {
     use CpcKey::*;
     use HostKey as Hk;
     &[
@@ -862,7 +864,7 @@ pub const HOST_KEY_MAP: &[(HostKey, CpcKey)] = {
 /// and the keys around them are where a 6128's are; the CPC's punctuation follows its own
 /// rows (`- ^`, `@ [`, `: ; ]`, `, . / \`), so a host key presses the CPC key it sits on, not
 /// the one with its label.
-pub const POSITIONAL_MAP: &[(HostKey, CpcKey)] = {
+pub(crate) const POSITIONAL_MAP: &[(HostKey, CpcKey)] = {
     use CpcKey::*;
     use HostKey as Hk;
     &[

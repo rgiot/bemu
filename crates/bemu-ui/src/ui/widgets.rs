@@ -2,14 +2,14 @@
 //! go-to buttons.
 
 /// The colour of firmware ink `firmware` (0-26).
-pub fn ink_color(firmware: u8) -> egui::Color32 {
+pub(crate) fn ink_color(firmware: u8) -> egui::Color32 {
     let levels = bemu_chips::ga::RgbLevels::from(bemu_chips::ga::Ink::from(firmware.min(26)));
     let byte = |level: f32| (level * 255.0 / 100.0).round().clamp(0.0, 255.0) as u8;
     egui::Color32::from_rgb(byte(levels.r()), byte(levels.g()), byte(levels.b()))
 }
 
 /// A coloured cell to click, outlined when `outlined` (or hovered).
-pub fn swatch(ui: &mut egui::Ui, color: egui::Color32, outlined: bool) -> egui::Response {
+pub(crate) fn swatch(ui: &mut egui::Ui, color: egui::Color32, outlined: bool) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(egui::vec2(20.0, 16.0), egui::Sense::click());
     ui.painter().rect_filled(rect, 2.0, color);
     let stroke = if outlined || response.hovered() {
@@ -23,7 +23,7 @@ pub fn swatch(ui: &mut egui::Ui, color: egui::Color32, outlined: bool) -> egui::
 }
 
 /// What the ink picker gave.
-pub enum Picked {
+pub(crate) enum Picked {
     Ink(u8),
     /// Back to what it was (the Gate Array's).
     Reset,
@@ -32,7 +32,7 @@ pub enum Picked {
 /// A swatch of ink `ink` that opens, on a click, the 27 inks on two lines (under it, over the
 /// rest of the window) and "Its own" when `resettable`. `id` keeps the open picker apart from the
 /// others of the window.
-pub fn ink_picker(
+pub(crate) fn ink_picker(
     ui: &mut egui::Ui,
     id: egui::Id,
     ink: u8,
@@ -44,7 +44,7 @@ pub fn ink_picker(
 }
 
 /// [`ink_picker`] for a swatch of any colour (a CPC+'s 12-bit one): the 27 inks to pick from.
-pub fn colour_picker(
+pub(crate) fn colour_picker(
     ui: &mut egui::Ui,
     id: egui::Id,
     colour: egui::Color32,
@@ -97,7 +97,7 @@ pub fn colour_picker(
 
 /// The addresses ACE's memory and disassembly windows go to: the registers that point (and
 /// the shadow ones), the screen's start (the CRTC's R12/R13) and the address it outputs now.
-pub fn goto_buttons(ui: &mut egui::Ui, mb: &bemu_core::motherboard::Motherboard) -> Option<u16> {
+pub(crate) fn goto_buttons(ui: &mut egui::Ui, mb: &bemu_core::motherboard::Motherboard) -> Option<u16> {
     use bemu_chips::z80::{HasValue, Reg16};
     let cpu = mb.cpu();
     let crtc = mb.crtc();

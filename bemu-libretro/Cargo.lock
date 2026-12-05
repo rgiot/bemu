@@ -357,6 +357,7 @@ dependencies = [
  "bemu-debug-server",
  "bemu-display",
  "bemu-ext-dmp2000",
+ "bemu-firmware",
  "bemu-media",
  "bemu-snapshot",
  "bemu-ui",
@@ -426,6 +427,7 @@ dependencies = [
  "bemu-debug-server",
  "bemu-display",
  "bemu-ext-dmp2000",
+ "bemu-firmware",
  "bemu-media",
  "bemu-snapshot",
  "cpclib",
@@ -524,6 +526,15 @@ version = "0.1.0"
 dependencies = [
  "bemu-base",
  "bemu-chips",
+]
+
+[[package]]
+name = "bemu-firmware"
+version = "0.1.0"
+dependencies = [
+ "bemu-basic",
+ "bemu-core",
+ "bemu-media",
 ]
 
 [[package]]

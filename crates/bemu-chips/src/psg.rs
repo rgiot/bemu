@@ -95,14 +95,14 @@ pub const NB_REGISTERS: usize = 16;
 /// I/O port A - what the keyboard matrix is read back through.
 pub const REG_IO_PORT_A: u8 = 14;
 /// Mixer/IO-enable register: bit 6 = port A direction (1 = input).
-pub const REG_MIXER: u8 = 7;
+pub(crate) const REG_MIXER: u8 = 7;
 /// Registers 0-13 drive the sound generators; 14 and 15 are the I/O ports.
 const NB_SOUND_REGISTERS: u8 = 14;
 
 /// Frequency of the PSG's CLOCK pin on the CPC (the gate array's 1MHz).
-pub const PSG_CLOCK_HZ: u32 = 1_000_000;
+pub(crate) const PSG_CLOCK_HZ: u32 = 1_000_000;
 /// The generators advance once every 8 input clocks.
-pub const CLOCKS_PER_STEP: u8 = 8;
+pub(crate) const CLOCKS_PER_STEP: u8 = 8;
 const STEP_RATE_HZ: u32 = PSG_CLOCK_HZ / CLOCKS_PER_STEP as u32;
 
 /// What [`Psg::take_samples`] produces.
@@ -160,7 +160,7 @@ impl AudioConfig {
 }
 
 /// Cut-off frequency of the optional DC-blocking high-pass filter.
-pub const DC_FILTER_CUTOFF_HZ: f64 = 10.0;
+pub(crate) const DC_FILTER_CUTOFF_HZ: f64 = 10.0;
 
 /// First-order DC blocker: y[n] = x[n] - x[n-1] + r * y[n-1].
 #[derive(Debug, Clone, Default)]
@@ -573,7 +573,7 @@ impl Psg {
     }
 
     /// The 12-bit tone period of `channel` (0 = A).
-    pub fn tone_period(&self, channel: usize) -> u16 {
+    pub(crate) fn tone_period(&self, channel: usize) -> u16 {
         let fine = self.registers[channel * 2] as u16;
         let coarse = (self.registers[channel * 2 + 1] & 0x0f) as u16;
         (coarse << 8) | fine

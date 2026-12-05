@@ -395,7 +395,7 @@ impl INKR {
 /// 9.3.4.3.3, CRTC 0/1/2: "display resumes from the 4th Pixel-M2 of the 5th
 /// VRAM byte"; the mode itself changes one pixel after the display is
 /// restored).
-pub const HSYNC_GA_DELAY_TICKS: usize = 2;
+pub(crate) const HSYNC_GA_DELAY_TICKS: usize = 2;
 
 /// Ticks (16 per microsecond) between the Gate Array knowing the pen of a pixel and the colour
 /// being output: the video byte is read from RAM about a microsecond before it is displayed, and the
@@ -439,7 +439,7 @@ enum Shown {
 /// the black boxes (x=259..354 and ..515 on the 768 wide picture) come 2 pixels later than we drew
 /// them, the picture's own edges being where they were. The ordinary HSYNC's black zone does not
 /// move (Shaker A's AT/AY tests: 1.690 as is, 1.775 delayed too).
-pub const BLANK_DELAY_TICKS: usize = 2;
+pub(crate) const BLANK_DELAY_TICKS: usize = 2;
 
 /// Ticks between the Gate Array hearing the CRTC's HSYNC (or starting the VSYNC's black) and the
 /// black on its output. The sync black is applied on the way out, it does not travel with the pens
@@ -465,7 +465,7 @@ pub const ASIC_SYNC_BLACK_LAG_TICKS: usize = PALETTE_LOOKUP_LAG_TICKS;
 /// that differ between the chips (x=516/500/484 in MODE 2 -> 0, 468/388 in MODE 1 -> 0, 4 pixels
 /// wide, 6 to 36 lines, colours 10 and 8) are the ones AMSpiriT shows; the 40010's picture does
 /// not change.
-pub const MODE_SWITCH_DELAY_TICKS: u8 = 1;
+pub(crate) const MODE_SWITCH_DELAY_TICKS: u8 = 1;
 
 /// Shortest HSYNC (in GA ticks, 16 per microsecond) that updates the video
 /// mode: ACCC 9.3.1, "a HSYNC of at least 2 usec is required for the graphic
@@ -473,7 +473,7 @@ pub const MODE_SWITCH_DELAY_TICKS: u8 = 1;
 /// characters: an R2.JIT HSYNC of R3=2 starts part-way through a character
 /// and is a little shorter than 2 usec on the pin, yet updates the mode
 /// (Shaker AR), while R3=1 is exactly one character long.
-pub const MODE_UPDATE_MIN_HSYNC_TICKS: u64 = 17;
+pub(crate) const MODE_UPDATE_MIN_HSYNC_TICKS: u64 = 17;
 
 /// The latch at the end of a short HSYNC (R3 below the 6 usec cap) misses the
 /// mode writes of the last this many ticks: the Gate Array's own period is
@@ -484,34 +484,34 @@ pub const MODE_UPDATE_MIN_HSYNC_TICKS: u64 = 17;
 /// Camenbert 4's plasma (RMR written 7 ticks before the latch of an R3=2
 /// HSYNC, mode 0/1 every line) is a rainbow on AMSpiriT only if that write
 /// is seen: 6, not 8 (Shaker A/B/C/D and the HBL screens do not change).
-pub const MODE_WRITE_DELAY_TICKS: usize = 6;
+pub(crate) const MODE_WRITE_DELAY_TICKS: usize = 6;
 
 /// The Gate Array takes the video mode when its HSYNC-GA period ends, which is
 /// R3 usec after the HSYNC opens but "capped at 6 usec" (ACCC 9.3.1; the
 /// chronogram of 9.3.2, R2=46/R3=14, has the last `OUT` landing on C0=51 win,
 /// 6 usec after C0=46). Shaker AE agrees (see `latch_mode`).
-pub const MODE_LATCH_CAP_TICKS: u64 = 6 * 16;
+pub(crate) const MODE_LATCH_CAP_TICKS: u64 = 6 * 16;
 
 /// With R3l=2 (a CRTC 0) the mode is taken 1 usec after the HSYNC opens, a character before the end of the pulse
 /// (AMSpiriT probe: the switch of HBL's R3=2 pulses comes 1 usec earlier than the end of the HSYNC). The HSYNC
 /// itself, the interrupt counter and the monitor keep the CRTC's timing.
-pub const MODE_LATCH_TWO_WIDE_TICKS: u64 = 16;
+pub(crate) const MODE_LATCH_TWO_WIDE_TICKS: u64 = 16;
 
 /// At that R3l=2 latch, mode writes of the last this many ticks are not seen yet (one tick less than
 /// [`MODE_WRITE_DELAY_TICKS`] at the HSYNC-GA end). Scroll Factory's title picture writes mode 0 from C0=13 on,
 /// inside an R3=2 HSYNC at R2=13, 6 ticks before that latch: AMSpiriT draws the right part in mode 0
 /// (pixel-identical with 5), with 6 it stayed in mode 1. HBL, OSC4, Camenbert 4, Dream End and Shaker A/C do not change.
-pub const MODE_WRITE_DELAY_TWO_WIDE_TICKS: usize = 5;
+pub(crate) const MODE_WRITE_DELAY_TWO_WIDE_TICKS: usize = 5;
 
 /// The acknowledge of an interrupt is heard this much later when the
 /// interrupted instruction ends with at most one idle T-state.
-pub const ACK_LATE_TICKS: u32 = 16;
+pub(crate) const ACK_LATE_TICKS: u32 = 16;
 
 /// Ticks from the start of the acknowledge cycle (its /M1) to the /IORQ the Gate Array decodes it
 /// by: the Z80 asserts it a T-state later, after its automatic wait states (Zilog Z80 CPU User
 /// Manual, Interrupt Request/Acknowledge Cycle). With the CPU's microseconds on the character
 /// clock edge (see [`RESET_CLOCK`]), Shaker BR A's #C4/#CC table is the real CPC's again.
-pub const ACK_IORQ_TICKS: u32 = 4;
+pub(crate) const ACK_IORQ_TICKS: u32 = 4;
 
 /// The INT line rises 9 ticks after the CRTC's HSYNC ends (the GA already hears of that end
 /// `HSYNC_GA_DELAY_TICKS` late): just before the next microsecond boundary of the CPU, which
@@ -520,7 +520,7 @@ pub const ACK_IORQ_TICKS: u32 = 4;
 /// character clock edge, see [`RESET_CLOCK`]), so this decides which one: 2 ticks later
 /// and it waited a microsecond more. Measured on Rhino-Raster (EI+HALT, pen writes timed to the
 /// microsecond) with [`GA_WRITE_LATCH_CLOCK`].
-pub const INTERRUPT_AFTER_HSYNC_TICKS: u32 = 9 - HSYNC_GA_DELAY_TICKS as u32;
+pub(crate) const INTERRUPT_AFTER_HSYNC_TICKS: u32 = 9 - HSYNC_GA_DELAY_TICKS as u32;
 
 /// The tick of the Gate Array's 16-tick cycle (`clock`) on which it latches a register write:
 /// the 40010 takes it on its own sequencer phase (its write strobe comes from S0 and S7, once per
@@ -528,7 +528,7 @@ pub const INTERRUPT_AFTER_HSYNC_TICKS: u32 = 9 - HSYNC_GA_DELAY_TICKS as u32;
 /// an `OUTI` (I/O from the start of their microsecond) and an `OUT (C),r` (from its 2nd T-state)
 /// are then taken at the same point. Rhino-Raster's pen splits (written with both) are
 /// pixel-identical to AMSpiriT Lite's on this tick, and drift away on both sides.
-pub const GA_WRITE_LATCH_CLOCK: u8 = 10;
+pub(crate) const GA_WRITE_LATCH_CLOCK: u8 = 10;
 
 /// The phase of CCLK (the CRTC's character clock) in the Gate Array's 16-tick cycle, against the
 /// CPU clock: the CRTC counts on the CPU's microsecond boundary, as in the 40010's sequencer (CCLK
@@ -536,13 +536,13 @@ pub const GA_WRITE_LATCH_CLOCK: u8 = 10;
 /// character of its I/O microsecond (ACCC 4.4.4): Shaker BI's R3 writes during an HSYNC end it
 /// where AMSpiriT and the real CPC do. It was 1 (the CRTC counting 4 ticks after the boundary, its
 /// writes landing 12 ticks late in the character).
-pub const CCLK_PHASE: u8 = 9;
+pub(crate) const CCLK_PHASE: u8 = 9;
 
 /// Where the Gate Array's 16-tick sequencer (`clock`) stands when the Z80 leaves reset: the CPU's
 /// microseconds (its /WAIT cycle) then start on the CRTC character clock edge. ACCC 13.6: an
 /// `OUTI` reaches the CRTC at the start of the character of its I/O microsecond, an `OUT (C),r` on
 /// its 2nd T-state (4 ticks in), and Shaker's VSYNC-synchronised writes land there (BI on CRTC 0).
-pub const RESET_CLOCK: u8 = 12;
+pub(crate) const RESET_CLOCK: u8 = 12;
 
 impl RMR {
     fn interrupt_counter(&self) -> bool {
@@ -594,7 +594,7 @@ impl RMR {
 }
 
 #[derive(Copy, Clone, PartialEq, Debug)]
-pub enum PixelOrder {
+pub(crate) enum PixelOrder {
     Pixel1,
     Pixel2,
     Pixel3,
@@ -643,7 +643,7 @@ impl PixelOrder {
 
 /// This is this strcuture that has the responsibility to produce the colors
 #[derive(Debug, Default)]
-pub enum PixelAutomata {
+pub(crate) enum PixelAutomata {
     /// The pixel to produce next, of the byte, in its mode (the pens: the palette is applied later).
     AvailablePixel(PixelOrder, u8, VideoMode),
     #[default]
@@ -683,7 +683,7 @@ impl PixelAutomata {
     }
 
     /// The pen of the next pixel (the automaton advances); the ink it stands for is the palette's business
-    pub fn generate_pen(&mut self, border: bool) -> Pen {
+    pub(crate) fn generate_pen(&mut self, border: bool) -> Pen {
         let pen = if border {
             Pen::Border
         } else {
@@ -700,7 +700,7 @@ impl PixelAutomata {
         pen
     }
 
-    pub fn get_mode0_pen(&mut self) -> Pen {
+    pub(crate) fn get_mode0_pen(&mut self) -> Pen {
         match (self.step(), self.byte()) {
             (Some(step), Some(byte)) => {
                 let pens = BYTE_TO_MODE0_PENS[byte as usize];
@@ -718,7 +718,7 @@ impl PixelAutomata {
             _ => unreachable!(),
         }
     }
-    pub fn get_mode1_pen(&mut self) -> Pen {
+    pub(crate) fn get_mode1_pen(&mut self) -> Pen {
         match (self.step(), self.byte()) {
             (Some(step), Some(byte)) => {
                 let pens = BYTE_TO_MODE1_PENS[byte as usize];
@@ -733,7 +733,7 @@ impl PixelAutomata {
         }
     }
 
-    pub fn get_mode2_pen(&mut self) -> Pen {
+    pub(crate) fn get_mode2_pen(&mut self) -> Pen {
         match (self.step(), self.byte()) {
             (Some(step), Some(byte)) => {
                 let pens = BYTE_TO_MODE2_PENS[byte as usize];
@@ -751,7 +751,7 @@ impl PixelAutomata {
             _ => unreachable!(),
         }
     }
-    pub fn get_mode3_pen(&mut self) -> Pen {
+    pub(crate) fn get_mode3_pen(&mut self) -> Pen {
         let mode0_pen = self.get_mode0_pen();
         (mode0_pen.value() & 0b11).into()
     }
@@ -804,7 +804,7 @@ impl PixelAutomata {
     /// `project_gate_array_versions` memory (cross-check against Shaker
     /// Module B's own "R3 JIT" test and/or AMSpiriT before attempting it
     /// again, rather than the PDF diagrams alone).
-    pub fn reconstruct_for_mode_switch(&self, new_mode: VideoMode, ga_type: GateArrayType) -> Self {
+    pub(crate) fn reconstruct_for_mode_switch(&self, new_mode: VideoMode, ga_type: GateArrayType) -> Self {
         if self.mode() == Some(new_mode) {
             // No real transition (the diagonal entries in every one of the
             // ACCC's own tables): nothing was ever missed, so this must
@@ -886,7 +886,7 @@ pub struct Sync {
 /// Handle the vsync information to generate interrupt
 /// two lines after vsync
 #[derive(Debug, Default)]
-pub enum VSyncCounter {
+pub(crate) enum VSyncCounter {
     #[default]
     NoVsync,
     VSync(usize),
@@ -895,7 +895,7 @@ pub enum VSyncCounter {
 /// Handle the hsync information to generate hsync signal
 /// two nops  after hsync
 #[derive(Debug, Default)]
-pub enum HSyncCounter {
+pub(crate) enum HSyncCounter {
     #[default]
     NoHsync,
     HSync(usize),
@@ -915,9 +915,9 @@ impl HSyncCounter {
 }
 /// Handle the interruption generation
 #[derive(Debug)]
-pub enum InterruptionSignal {
+pub(crate) enum InterruptionSignal {
     NoSignal,
-    Signal(usize),
+    Signal,
 }
 
 /// The two "classic" (pre-Plus) Gate Array chip families found in real
@@ -989,7 +989,7 @@ impl GateArrayType {
     /// `PALETTE_LOOKUP_LAG_TICKS - delay` ticks ago. The 40007/8 are one tick ahead of the 40010
     /// (ACCC 9.1, "in advance of 1/16 MHz when it processes the bits of the byte fetched from
     /// VRAM"), so their writes reach one more pixel back.
-    pub fn palette_write_delay_ticks(&self) -> usize {
+    pub(crate) fn palette_write_delay_ticks(&self) -> usize {
         match self {
             GateArrayType::Ga40010 => 2,
             GateArrayType::Ga40007_8 => 1,
@@ -1272,7 +1272,7 @@ impl GateArray {
         self.divide_clock();
     }
 
-    pub fn divide_clock(&mut self) {
+    pub(crate) fn divide_clock(&mut self) {
         self.set_pin(GateArrayPin::NCPU, (self.clock % 4) >= 2); // this delay is needed to let time to CRTC to get cpu infos from pins
         self.set_pin(GateArrayPin::CCLK, !(((self.clock + CCLK_PHASE) % 16) >= 8));
     }
@@ -1756,7 +1756,7 @@ impl GateArray {
 
     /// The CPC+'s programmable raster interrupt: the INT line as R52's, whose bit 5 it resets
     /// ("Extra CPC Plus Hardware Information": the next R52 interrupt is at least 32 lines away).
-    pub fn raise_raster_interrupt(&mut self) {
+    pub(crate) fn raise_raster_interrupt(&mut self) {
         self.r52.bitand_assign(0b011111);
         self.request_interrupt();
         self.raster_interrupt = true;
@@ -1777,7 +1777,7 @@ impl GateArray {
     fn request_interrupt(&mut self) {
         self.raster_interrupt = false;
         //      dbg!("GA request interrupt");
-        self.interrupt_signal_counter = InterruptionSignal::Signal(0);
+        self.interrupt_signal_counter = InterruptionSignal::Signal;
         self.set_pin(GateArrayPin::INTERRUPT, false); //activate when low
     }
 
@@ -1804,7 +1804,7 @@ impl GateArray {
             pub fn force_upper_rom_pagging(&mut self, flag: Flag);
             pub fn force_lower_rom_pagging(&mut self, flag: Flag);
 
-            pub fn interrupt_counter(&self) -> bool;
+            pub(crate) fn interrupt_counter(&self) -> bool;
         }
 
         to self.inkr {

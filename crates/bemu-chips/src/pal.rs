@@ -71,9 +71,9 @@ impl MMR {
 }
 
 #[derive(Debug, PartialEq)]
-pub struct MemoryMapping(u8);
+pub(crate) struct MemoryMapping(u8);
 #[derive(Debug, PartialEq)]
-pub struct PageMapping(u8);
+pub(crate) struct PageMapping(u8);
 
 impl From<PageMapping> for PageNumber {
     fn from(val: PageMapping) -> Self {
@@ -88,15 +88,15 @@ impl From<MemoryMapping> for BankNumber {
 }
 
 impl MMR {
-    pub fn memory_mapping(&self) -> MemoryMapping {
+    pub(crate) fn memory_mapping(&self) -> MemoryMapping {
         MemoryMapping(self.0 & 0b11)
     }
 
-    pub fn use_supplementary_pages(&self) -> bool {
+    pub(crate) fn use_supplementary_pages(&self) -> bool {
         (self.0 & 1 << 2) != 0
     }
 
-    pub fn page_mapping(&self) -> PageMapping {
+    pub(crate) fn page_mapping(&self) -> PageMapping {
         PageMapping((self.0 & 0b111000) >> 3)
     }
 
@@ -214,9 +214,6 @@ impl Pal {
     delegate! {
         // Delegate all methods EXCEPT video mode as it is bufferized
         to self.mmr {
-            pub fn memory_mapping(&self) -> MemoryMapping;
-            pub fn use_supplementary_pages(&self) -> bool;
-            pub fn page_mapping(&self) -> PageMapping;
             pub fn get_ram_configuration(&self) -> RamConfig;
         }
     }

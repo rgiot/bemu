@@ -17,7 +17,7 @@ mod csl_log;
 mod files;
 mod heat;
 mod licences;
-pub mod marquee;
+pub(crate) mod marquee;
 mod menu;
 mod paging;
 mod paint;

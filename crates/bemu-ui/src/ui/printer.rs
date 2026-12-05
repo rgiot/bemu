@@ -28,7 +28,7 @@ enum Tab {
 }
 
 /// The window's state: the tab, and what was drawn of the printout.
-pub struct PrinterWindow {
+pub(crate) struct PrinterWindow {
     tab: Tab,
     /// The sheets as wide as the window (else at half their printed size: 120 dpi).
     fit_width: bool,

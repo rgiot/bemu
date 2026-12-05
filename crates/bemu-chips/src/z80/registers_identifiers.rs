@@ -84,11 +84,8 @@ impl From<cpclib_asm::preamble::IndexRegister8> for Reg8 {
 }
 
 impl Reg8 {
-    pub fn is_low(&self) -> bool {
-        !self.is_high()
-    }
 
-    pub fn is_high(&self) -> bool {
+    pub(crate) fn is_high(&self) -> bool {
         use Reg8::*;
         matches!(self, A | A2 | H | H2 | D | D2 | B | B2 | W | Ixh | Iyh)
     }

@@ -11,7 +11,7 @@ use image::RgbImage;
 /// thumbnails (3 times smaller and more, the mask far below a pixel), up to 0.6 for a small
 /// reduction (a window a little smaller than the picture), where the mask falls just above two
 /// output pixels, at the edge of what a screen shows, and 0.37 leaves it beating against them.
-pub fn blur_sigma(reduction: f32) -> f32 {
+pub(crate) fn blur_sigma(reduction: f32) -> f32 {
     if reduction <= 1.0 {
         return 0.0;
     }
@@ -37,7 +37,8 @@ pub fn resize(picture: &RgbImage, width: u32, height: u32) -> RgbImage {
 }
 
 /// The height of `picture` at `width`, its proportions kept.
-pub fn height_at(picture: &RgbImage, width: u32) -> u32 {
+#[cfg(test)]
+pub(crate) fn height_at(picture: &RgbImage, width: u32) -> u32 {
     ((picture.height() as f64 * width as f64 / picture.width().max(1) as f64).round() as u32).max(1)
 }
 

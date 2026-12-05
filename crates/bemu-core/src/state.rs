@@ -57,7 +57,7 @@ pub fn z80(mb: &Motherboard) -> Z80Registers {
 }
 
 /// The flags of `f` by name: `SZYHXPNC` (bits 7-0), a dash for a clear one.
-pub fn flag_names(f: u8) -> String {
+pub(crate) fn flag_names(f: u8) -> String {
     "SZYHXPNC"
         .chars()
         .enumerate()
@@ -149,7 +149,7 @@ pub fn psg(mb: &Motherboard) -> Psg {
 
 /// The format a track's sector IDs name: AMSDOS's Data (&C1-&C9), System (&41-&49) or IBM
 /// (&01-&08), else its sectors and their IDs ("10 sectors &C1-&CA").
-pub fn format_name(track: &bemu_media::disc_image::Track) -> String {
+pub(crate) fn format_name(track: &bemu_media::disc_image::Track) -> String {
     let ids: Vec<u8> = track.sectors.iter().map(|s| s.r).collect();
     let all = |range: std::ops::RangeInclusive<u8>| {
         ids.len() == range.clone().count() && ids.iter().all(|r| range.contains(r))
@@ -169,7 +169,7 @@ pub fn format_name(track: &bemu_media::disc_image::Track) -> String {
 
 /// A track in a word: unformatted, the standard 9 sectors of 512 bytes, or another layout (a
 /// protection, a more packed format), weak sectors (several copies of their data) above all.
-pub fn track_kind(track: Option<&bemu_media::disc_image::Track>) -> TrackKind {
+pub(crate) fn track_kind(track: Option<&bemu_media::disc_image::Track>) -> TrackKind {
     match track {
         None => TrackKind::Unformatted,
         Some(track) if track.sectors.iter().any(|s| s.copies() > 1) => TrackKind::WeakSectors,
