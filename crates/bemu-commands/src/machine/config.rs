@@ -112,8 +112,13 @@ impl Config {
             "fr" => {}
             other => return Err(format!("language must be en or fr, not {other:?}")),
         }
+        #[cfg(feature = "playcity")]
         if self.playcity {
             builder.plug_playcity();
+        }
+        #[cfg(not(feature = "playcity"))]
+        if self.playcity {
+            return Err("this build has no PlayCity".into());
         }
         let mut motherboard = builder.build();
         // the drives of the 6128 and the CPC+
@@ -126,9 +131,10 @@ impl Config {
             } else {
                 bemu_ext_m4::m4::M4_ROM_SLOT
             };
-            let board = bemu_ext_m4::m4::M4Board::with_bundled_rom(sd)?
-                .in_slot(slot)
-                .with_wifi(self.m4_wifi);
+            let board = bemu_ext_m4::m4::M4Board::with_bundled_rom(sd)?.in_slot(slot);
+            // without its WiFi in the build, the board has none to switch
+            #[cfg(feature = "m4-wifi")]
+            let board = board.with_wifi(self.m4_wifi);
             motherboard.plug_expansion(Box::new(board));
         }
         #[cfg(not(feature = "m4"))]
