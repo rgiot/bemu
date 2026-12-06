@@ -51,6 +51,11 @@ pub(super) fn state(id: &str, cx: &StateCx) -> Option<CommandState> {
 
 /// Open the file `name` (its `bytes`): see the module.
 pub fn open_file(target: &mut dyn CommandTarget, name: &str, bytes: Vec<u8>) -> CommandResult {
+    // before the archives: an Arkos Tracker song is a zip
+    #[cfg(all(feature = "music", not(target_arch = "wasm32")))]
+    if crate::music::is_song(name) {
+        return open_song(target, name, bytes);
+    }
     if bemu_media::disc_image::is_archive(&bytes) {
         let entries = open_media::archive_entries(&bytes);
         if entries.is_empty() {
@@ -134,10 +139,6 @@ fn open_song(_target: &mut dyn CommandTarget, name: &str, _bytes: Vec<u8>) -> Co
 
 /// A file that is not an archive, opened by what it is.
 fn open_one(target: &mut dyn CommandTarget, name: &str, bytes: Vec<u8>) -> CommandResult {
-    #[cfg(all(feature = "music", not(target_arch = "wasm32")))]
-    if crate::music::is_song(name) {
-        return open_song(target, name, bytes);
-    }
     let kind = open_media::classify(name, &bytes).map_err(|why| match why {
         Unknown::Page => failed(format!("{name} is a web page, not a file")),
         Unknown::Unrecognised => failed(format!(
@@ -201,6 +202,21 @@ mod test {
         }
         assert_eq!(host.0.read_byte(0x4000), 0x42);
         assert_eq!(host.0.pc(), 0x505);
+    }
+
+    /// File > Open file gives a song to the songs, even one that looks like an archive (an
+    /// Arkos Tracker song is a zip).
+    #[cfg(all(feature = "music", not(target_arch = "wasm32")))]
+    #[test]
+    fn open_file_plays_a_zipped_song() {
+        let mut host = Host(Default::default());
+        let Err(CommandError::Failed(why)) =
+            open_file(&mut host, "tune.ym", b"PK\x03\x04 no song".to_vec())
+        else {
+            panic!("opened");
+        };
+        assert!(why.starts_with("tune.ym: "), "{why}");
+        assert!(!why.contains("archive"), "{why}");
     }
 
     /// Without the `music` feature, a song is not taken for something else.
