@@ -396,6 +396,14 @@ impl Gui {
                 }
                 true
             }
+            HostRequest::OpenAt(view, what) => {
+                let key = ViewKey::of(*view);
+                if !self.views.insert(key) {
+                    self.focus.push(key);
+                }
+                self.windows.get(key).go_to(what.clone());
+                true
+            }
             HostRequest::ShowText { title, text } => {
                 self.texts.push((title.clone(), text.clone()));
                 true
@@ -406,7 +414,10 @@ impl Gui {
 
     /// Whether the interface answers `request` (for [`CommandTarget::can`]).
     pub fn can(request: &HostRequest) -> bool {
-        matches!(request, HostRequest::Open(_) | HostRequest::ShowText { .. })
+        matches!(
+            request,
+            HostRequest::Open(_) | HostRequest::OpenAt(..) | HostRequest::ShowText { .. }
+        )
     }
 
     /// The simulated joystick window's current state (stick + fire buttons).
@@ -927,6 +938,13 @@ mod tests {
             frame(&mut gui, &target, &mut bus, f64::from(n) * 0.02);
         }
         assert!(gui.views.contains(&ViewKey::of(View::BasicVariables)));
+        // File > Drive B > Disc editor…: the disc editor, on drive B
+        assert!(Gui::can(&HostRequest::OpenAt(View::Disc, String::new())));
+        gui.handle(&HostRequest::OpenAt(View::Disc, "b".into()));
+        frame(&mut gui, &target, &mut bus, 0.2);
+        let key = ViewKey::of(View::Disc);
+        assert!(gui.views.contains(&key));
+        assert_eq!(gui.windows.state::<disc::DiscWindow>(key).map(|w| w.drive), Some(1));
         assert_eq!(ViewKey::of(View::CpcRulez).view(), View::CpcRulez, "the last view");
         assert_eq!(ViewKey::copy(View::CpcRulez, 7).copy_number(), 7);
     }

@@ -164,6 +164,7 @@ impl CommandTarget for Core<'_> {
             HostRequest::StartRecording(..) => true,
             HostRequest::Open(_)
             | HostRequest::OpenAnother(_)
+            | HostRequest::OpenAt(..)
             | HostRequest::ShowText { .. }
             | HostRequest::OpenUrl(_)
             | HostRequest::CopyScreenshot

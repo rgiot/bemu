@@ -295,6 +295,10 @@ fn disc_command(command: &Command, target: &mut dyn CommandTarget) -> Option<Com
             );
             insert_disc(target, drive, index, &arg)
         }
+        "disc-editor" => host(
+            target,
+            HostRequest::OpenAt(View::Disc, letter.to_ascii_lowercase().to_string()),
+        ),
         "import-file" => {
             let arg = arg!(command, "Put a file on the disc", ArgKind::OpenFile(&[]));
             disc_editor::import(target, drive, letter, &arg)
@@ -458,6 +462,9 @@ fn disc_state(id: &str, target: &dyn CommandTarget) -> Option<CommandState> {
         ),
         "flip-disc" => CommandState::enabled(has_disc && !fdc.drive_kind(drive).is_double_sided()),
         "remove-disc" | "save-disc-as" | "import-file" => CommandState::enabled(has_disc),
+        "disc-editor" => CommandState::enabled(
+            has_disc && target.can(&HostRequest::OpenAt(View::Disc, String::new())),
+        ),
         "save-disc" => CommandState::enabled(
             has_disc
                 && fdc.is_modified(drive)

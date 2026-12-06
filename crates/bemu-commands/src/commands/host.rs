@@ -542,6 +542,8 @@ pub enum HostRequest {
     Open(View),
     /// Open another window of a view that can have several (Memory, Disassembly).
     OpenAnother(View),
+    /// Open a window (or bring it to the front) on something to show: an address, a drive.
+    OpenAt(View, String),
     /// Show a text (the embedded ROMs, a disc's catalogue).
     ShowText {
         title: String,

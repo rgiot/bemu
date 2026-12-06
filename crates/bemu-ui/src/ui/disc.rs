@@ -79,7 +79,7 @@ impl Cached {
 
 #[derive(Default)]
 pub(crate) struct DiscWindow {
-    drive: usize,
+    pub(super) drive: usize,
     tab: Tab,
     show_system: bool,
     /// A header is added to the files imported without one, and taken off the files exported.
@@ -163,6 +163,23 @@ impl ViewWindow for DiscWindow {
         match self.tab {
             Tab::Files => self.files(ui, target, bus, disc),
             Tab::Sectors => self.sectors(ui, bus, disc),
+        }
+    }
+
+    /// Show the disc of a drive (`a` or `b`: File > Drive A/B > Disc editor…).
+    fn go_to(&mut self, what: String) {
+        let drive = match what.trim() {
+            "a" | "A" => 0,
+            "b" | "B" => 1,
+            _ => return,
+        };
+        if drive != self.drive {
+            self.drive = drive;
+            self.selected.clear();
+            self.renaming = None;
+            self.properties = None;
+            self.details = None;
+            self.browser = None;
         }
     }
 
