@@ -190,6 +190,7 @@ const ROUTES: &[Route] = &[
     Route { path: "/api/z80_bp", methods: &["POST", "DELETE"], summary: "replace the PC breakpoints (?add=1: add them): CPU addresses, symbols (label, label+n) or Bnn:hhhh, comma-separated; DELETE removes those listed", extension: false },
     Route { path: "/api/symbols", methods: &["GET"], summary: "the symbols (snapshot SYMB/REMU labels, --sym files), by address", extension: true },
     Route { path: "/api/keytype", methods: &["POST"], summary: "type text on the CPC keyboard (\\r = RETURN)", extension: false },
+    Route { path: "/api/autorun", methods: &["POST"], summary: "start the disc or tape inserted, as --autorun", extension: true },
     Route { path: "/api/events", methods: &["GET"], summary: "Server-Sent Events: frame, z80_bp, basic_bp, basic_error, pause, reset, watch (?topics=)", extension: false },
     Route { path: "/api/breakpoints", methods: &["GET", "POST", "DELETE"], summary: "advanced breakpoints: list, add (JSON or REMU acebreak text), remove (?index=)", extension: true },
     Route { path: "/api/quit", methods: &["POST"], summary: "leave the emulator", extension: false },
@@ -1425,6 +1426,7 @@ impl DebugServer {
             // through `handle` directly.
             ("GET", "/api/events") => Err(ApiError::new("events are streamed by the HTTP server")),
             ("POST", "/api/keytype") => self.keytype(request, motherboard.keyboard_layout()),
+            ("POST", "/api/autorun") => self.autorun_request(motherboard),
             ("GET", "/api/doc") => doc(request),
             ("POST", "/api/quit") => self
                 .run_command("exit", None, motherboard)
@@ -2608,6 +2610,30 @@ impl DebugServer {
         }
         loaded.cmd_seq = self.command();
         Ok(reply(&loaded))
+    }
+
+    /// `POST /api/autorun`: what `--autorun` does, for a machine already up -
+    /// the disc in drive A (its menu or loader, else its biggest file), else the
+    /// tape, started as a user would once the machine is powered off and on.
+    fn autorun_request(&mut self, motherboard: &mut Motherboard) -> ApiResult {
+        let text = match motherboard.fdc().image(bemu_chips::fdc::FdcDrive::A) {
+            Some(disc) => bemu_basic::autorun::disc_command(disc)
+                .ok_or_else(|| ApiError::new("nothing to run on the disc in drive A"))?,
+            None if motherboard.tape_deck().is_some() => {
+                bemu_basic::autorun::tape_command(motherboard.has_disc_interface())
+            }
+            None => {
+                return Err(ApiError::new(
+                    "nothing to run: no disc in drive A, nor a tape in the deck",
+                ))
+            }
+        };
+        self.autorun(motherboard, &text);
+        Ok(reply(&AutorunStarted {
+            ok: true,
+            cmd_seq: self.command(),
+            typed: text,
+        }))
     }
 
     fn keytype(
@@ -4454,6 +4480,36 @@ mod test {
         );
         let beyond = format!("/api/ram?bank={}", mb.physical_bank_count());
         assert_eq!(call(&mut server, &mut mb, "GET", &beyond, "").0, 400);
+    }
+
+    /// `POST /api/autorun`: the disc in drive A started as `--autorun` does,
+    /// refused when there is nothing to run.
+    #[test]
+    fn autorun_starts_the_disc_inserted() {
+        use cpclib_disc::amsdos::{
+            AmsdosAddBehavior, AmsdosFile, AmsdosFileName, AmsdosManagerMut,
+        };
+        let (mut server, mut mb) = (server(), machine());
+        let (status, refused) = call(&mut server, &mut mb, "POST", "/api/autorun", "");
+        assert_eq!(status, 400, "{refused}");
+
+        let mut disc = cpclib_disc::builder::single_head_data_dsk();
+        let name = AmsdosFileName::try_from("GAME.BIN").unwrap();
+        let file =
+            AmsdosFile::binary_file_from_buffer(&name, 0x4000, 0x4000, &[0x18, 0xfe]).unwrap();
+        AmsdosManagerMut::new_from_disc(&mut disc, cpclib_disc::edsk::Head::A)
+            .add_file(&file, None, false, false, AmsdosAddBehavior::FailIfPresent)
+            .unwrap();
+        let mut bytes = Vec::new();
+        disc.to_buffer(&mut bytes);
+        mb.insert_disc(
+            bemu_chips::fdc::FdcDrive::A,
+            Some(bemu_media::disc_image::DiscImage::from_bytes(&bytes).unwrap()),
+        );
+        let (status, started) = call(&mut server, &mut mb, "POST", "/api/autorun", "");
+        assert_eq!(status, 200, "{started}");
+        assert_eq!(started["typed"], "RUN\"GAME.BIN\\(RET)");
+        assert!(server.autostart.is_some(), "typed once BASIC waits for a key");
     }
 
     #[test]

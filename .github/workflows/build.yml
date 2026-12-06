@@ -100,10 +100,11 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y pkg-config libclang-dev
+      # without --locked: bemu-libretro's lock file follows cpclib's master, which moves on its own
       - name: Test
-        run: cargo test --release --locked
+        run: cargo test --release
       - name: Build
-        run: cargo build --release --locked
+        run: cargo build --release
       - name: Prepare distribution
         shell: bash
         run: |
@@ -334,6 +335,65 @@ jobs:
           name: bemu-android-smoke
           path: bemu/smoke/
           if-no-files-found: warn
+
+  # cpclib's debug adapter (VS Code's bemu sessions) driving this build: its window, and the web
+  # build in a headless Chrome, as cpclib's own CI does with bemu's latest release. A change here
+  # that breaks the debugger is seen before it is released.
+  cpclib-debugger:
+    name: cpclib debug adapter end-to-end
+    needs: [desktop, web]
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: rust.cpcdemotools
+    env:
+      CARGO_TERM_COLOR: always
+      CARGO_BUILD_JOBS: 2
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: cpcsdk/rust.cpclib
+          path: rust.cpcdemotools
+          submodules: recursive
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: bemu-linux-x86_64
+          path: bemu-desktop
+      - uses: actions/download-artifact@v4
+        with:
+          name: bemu-web
+          path: bemu-web
+      - name: Install dependencies
+        # what cpclib-dap builds against, and what bemu runs against
+        run: >
+          sudo apt-get update && sudo apt-get install -y
+          libwayland-dev libegl1-mesa-dev libgbm-dev libdrm-dev libxkbcommon-dev
+          libxkbcommon-x11-dev libdbus-1-dev libpipewire-0.3-dev libssl-dev
+          libxdo-dev libasound2-dev libxrandr-dev libxcursor-dev libxinerama-dev
+          libfontconfig-dev wayland-protocols pkg-config libudev-dev
+      - uses: dtolnay/rust-toolchain@nightly
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust.cpcdemotools
+      - name: This bemu
+        run: |
+          tar xzf ../bemu-desktop/bemu-linux-x86_64.tar.gz -C ../bemu-desktop
+          chmod +x ../bemu-desktop/bemu
+          if ldd ../bemu-desktop/bemu | grep "not found"; then exit 1; fi
+          test -f ../bemu-web/pkg/bemu.js
+          browser="$(command -v google-chrome || command -v chromium || command -v chromium-browser)"
+          test -n "$browser"
+          echo "CPCLIB_BEMU=$GITHUB_WORKSPACE/bemu-desktop/bemu" >> "$GITHUB_ENV"
+          echo "CPCLIB_BEMU_WEB=$GITHUB_WORKSPACE/bemu-web/pkg" >> "$GITHUB_ENV"
+          echo "CPCLIB_TEST_BROWSER=$browser" >> "$GITHUB_ENV"
+      - name: The debug adapter against this bemu
+        # each test says "skipped:" when what it needs is missing: a failure here
+        run: |
+          cargo test -p cpclib-dap --test bemu_end_to_end -- --nocapture 2>&1 | tee "$RUNNER_TEMP/bemu-tests.log"
+          status=${PIPESTATUS[0]}
+          if grep "skipped:" "$RUNNER_TEMP/bemu-tests.log"; then exit 1; fi
+          exit "$status"
 
   # Make the distributions available on the GitHub release page:
   # - a push on master refreshes the "latest" development pre-release

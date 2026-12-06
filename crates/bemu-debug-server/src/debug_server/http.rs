@@ -183,6 +183,11 @@ fn typed_routes() -> ApiRouter<Shared> {
             "remove an advanced breakpoint, or all", "Remove one advanced breakpoint (the others are renumbered), or all of them.";
         post_with "/api/keytype" (NoInput, DocJson<KeyType>) -> axum::Json<CommandAck>:
             "type text on the CPC keyboard", "Type text on the CPC keyboard, a key at a time (\\r or \\n is RETURN).";
+        post_with "/api/autorun" (NoInput, NoInput) -> axum::Json<AutorunStarted>:
+            "start the disc or tape inserted",
+            "What --autorun does, for a machine already up: powered off and on, then the disc in drive A's program \
+             (its menu or loader, else its biggest file), else the tape's, typed once BASIC waits for a key. \
+             400 when there is nothing to run.";
         post_with "/api/quit" (NoInput, NoInput) -> axum::Json<CommandAck>:
             "leave the emulator", "Leave the emulator.";
         get_with "/api/history" (DocQuery<HistoryQuery>, NoInput) -> axum::Json<Vec<HistoryEntry>>:

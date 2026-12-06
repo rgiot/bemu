@@ -12,6 +12,8 @@ bemu-base = { path = "../bemu-base" }
 bemu-chips = { path = "../bemu-chips" }
 bemu-core = { path = "../bemu-core" }
 bemu-api = { package = "cpclib-bemu-api", path = "../../../rust.cpcdemotools/cpclib-bemu-api" }
+# the REMU breakpoint description, read as cpclib writes it
+cpclib-chunks = { path = "../../../rust.cpcdemotools/cpclib-chunks" }
 serde = { version = "1", features = ["derive"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
