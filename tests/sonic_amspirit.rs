@@ -38,7 +38,7 @@ fn differing_pixels(amspirit: &RgbImage, ours: &RgbImage) -> usize {
 fn the_ring_route_matches_amspirit() {
     let base = std::path::Path::new("validation/games/sonic");
     let script = std::fs::read_to_string(base.join("rings.csl")).expect("rings.csl");
-    let dir = std::env::temp_dir().join("amsrust_sonic_rings");
+    let dir = std::env::temp_dir().join("bemu_sonic_rings");
     let mut runner = CslRunner::new(&dir);
     runner.run_text(&script, base).expect("the CSL runs");
 

@@ -92,7 +92,7 @@ fn play(demo: &str) -> Vec<(String, usize)> {
             references,
             best: best.clone(),
         }),
-        std::env::temp_dir().join(format!("amsrust_{demo}")),
+        std::env::temp_dir().join(format!("bemu_{demo}")),
     );
     runner.run_text(&text, &dir).expect("the CSL runs");
     let best = best.borrow();

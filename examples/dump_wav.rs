@@ -106,7 +106,7 @@ fn main() {
 }
 
 fn record_csl(script: &str, config: AudioConfig) -> Vec<i16> {
-    let screenshots = std::env::temp_dir().join("amsrust_dump_wav");
+    let screenshots = std::env::temp_dir().join("bemu_dump_wav");
     let mut runner = CslRunner::new(screenshots);
     runner.motherboard_mut().set_audio_output(Some(config));
     if let Err(error) = runner.run_file(script) {

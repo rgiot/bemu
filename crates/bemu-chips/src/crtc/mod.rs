@@ -331,7 +331,7 @@ impl Crtc {
         {
             use std::sync::OnceLock;
             static TRACE: OnceLock<bool> = OnceLock::new();
-            if *TRACE.get_or_init(|| std::env::var("AMSRUST_TRACE_REG").is_ok()) {
+            if *TRACE.get_or_init(|| std::env::var("BEMU_TRACE_REG").is_ok()) {
                 eprintln!(
                     "W R{r}<-{v} C0={} C4={} C9={} ph={} hs={} hsc={}",
                     self.hcc,

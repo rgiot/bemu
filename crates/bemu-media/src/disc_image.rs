@@ -1068,7 +1068,7 @@ mod test {
 
     /// A scratch directory for one test.
     fn scratch(name: &str) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!("amsrust_test_{name}_{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("bemu_test_{name}_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
@@ -1111,7 +1111,7 @@ mod test {
         let made = {
             let _library = crate::hfe::library_lock();
             let img = hxcfe::Hxcfe::get()
-                .load_from_buffer(&rhino, "amsrust_test_save.dsk")
+                .load_from_buffer(&rhino, "bemu_test_save.dsk")
                 .unwrap();
             img.save_to_buffer(hxcfe::ImageFormat::HxcHfe).unwrap()
         };
@@ -1194,7 +1194,7 @@ mod test {
         let hfe = {
             let _library = crate::hfe::library_lock();
             let img = hxcfe::Hxcfe::get()
-                .load_from_buffer(&rhino, "amsrust_test_rhino.dsk")
+                .load_from_buffer(&rhino, "bemu_test_rhino.dsk")
                 .unwrap();
             img.save_to_buffer(hxcfe::ImageFormat::HxcHfe).unwrap()
         };

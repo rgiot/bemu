@@ -36,7 +36,7 @@ fn the_catalog_reader_tells_catart_from_the_real_files_on_both_discs() {
 #[test]
 #[ignore = "slow: boots the real firmware from the bundled disc"]
 fn bnd4_package_boots_into_its_menu() {
-    let dir = std::env::temp_dir().join(format!("amsrust_play_demo_bnd4_{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("bemu_play_demo_bnd4_{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
 
     let mut runner = CslRunner::new(&dir);

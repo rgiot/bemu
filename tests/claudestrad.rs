@@ -307,7 +307,7 @@ fn script(case: &Case) -> String {
 /// changes), or after the case's cap. Without one (a graphics screen), it plays the fixed waits.
 fn run(case: &Case, which: Machine, target: Option<&str>, m4: bool) -> RgbImage {
     let dir = std::env::temp_dir().join(format!(
-        "amsrust_claudestrad_{}_{}",
+        "bemu_claudestrad_{}_{}",
         case.name,
         which.label()
     ));

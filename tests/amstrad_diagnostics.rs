@@ -35,7 +35,7 @@ const FIXTURES: &str = "tests/fixtures/amstrad_diagnostics";
 /// after boot.
 fn run_diag(crtc: u8, extra_keys: &[(&str, u64)]) -> Vec<RgbImage> {
     let dir = std::env::temp_dir().join(format!(
-        "amsrust_amstrad_diag_{}_{crtc}_{}",
+        "bemu_amstrad_diag_{}_{crtc}_{}",
         std::process::id(),
         extra_keys.len()
     ));
@@ -194,7 +194,7 @@ fn upper_ram_test_passes() {
 #[test]
 #[ignore = "slow: boots the real firmware and a real diagnostics tool from disc"]
 fn upper_ram_test_detects_a_4mb_expansion() {
-    let dir = std::env::temp_dir().join(format!("amsrust_amstrad_diag_4mb_{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("bemu_amstrad_diag_4mb_{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let mut runner = CslRunner::new(&dir);
 
@@ -276,7 +276,7 @@ fn keyboard_test_registers_every_typeable_key() {
     ];
 
     let dir = std::env::temp_dir().join(format!(
-        "amsrust_amstrad_diag_allkeys_{}",
+        "bemu_amstrad_diag_allkeys_{}",
         std::process::id()
     ));
     std::fs::create_dir_all(&dir).unwrap();

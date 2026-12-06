@@ -1526,9 +1526,9 @@ impl CslRunner {
             (Some(name), _) => name.trim_end_matches(".png").to_owned(),
             (None, Some(code)) => match (self.module, self.manifest) {
                 (Some(module), Some(manifest)) => manifest.file_stem(module, self.crtc as u8, code),
-                _ => format!("AMSRUST_{}_{code:04X}", self.crtc as u8),
+                _ => format!("BEMU_{}_{code:04X}", self.crtc as u8),
             },
-            (None, None) => format!("AMSRUST_{}", self.crtc as u8),
+            (None, None) => format!("BEMU_{}", self.crtc as u8),
         };
         // a zoomed picture the script did not name: its width tells it from the full one
         let stem = match (scale, name) {
@@ -1848,7 +1848,7 @@ mod test {
     #[test]
     fn snapshot_load_restores_the_machine() {
         use cpclib::sna::{Snapshot, SnapshotFlag, SnapshotVersion};
-        let dir = std::env::temp_dir().join(format!("amsrust_csl_sna_{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("bemu_csl_sna_{}", std::process::id()));
         std::fs::create_dir_all(dir.join("snaps")).unwrap();
         let mut snapshot = Snapshot::default();
         snapshot.set_value(SnapshotFlag::Z80_PC, 0x4000).unwrap();
@@ -1910,11 +1910,11 @@ mod test {
         assert_eq!(shots.len(), 4);
         let (name, full) = &shots[0];
         let (w, h) = full.dimensions();
-        assert_eq!(name, "AMSRUST_0.png");
+        assert_eq!(name, "BEMU_0.png");
         assert_eq!(shots[1].1.dimensions(), (w / 4, h / 4));
-        assert_eq!(shots[1].0, format!("AMSRUST_0-{}.png", w / 4));
+        assert_eq!(shots[1].0, format!("BEMU_0-{}.png", w / 4));
         assert_eq!(shots[2].1.width(), 200);
-        assert_eq!(shots[2].0, "AMSRUST_0-200.png");
+        assert_eq!(shots[2].0, "BEMU_0-200.png");
         assert_eq!(shots[3].0, "small.png");
         assert_eq!(shots[3].1.width(), w / 2);
     }
@@ -1938,7 +1938,7 @@ mod test {
         assert!(texts[2].starts_with("screenshot"), "{texts:?}");
         assert!(entries[0].picture.is_none());
         let (path, picture) = entries[2].picture.as_ref().expect("its picture");
-        assert_eq!(path, &Path::new("out").join("AMSRUST_0.png"));
+        assert_eq!(path, &Path::new("out").join("BEMU_0.png"));
         assert!(picture.width() <= LOG_PICTURE_WIDTH);
         // the screen's shape: the frame's lines shown twice (768 x 272 is 4:3 as 768 x 544)
         let ratio = picture.width() as f32 / picture.height() as f32;

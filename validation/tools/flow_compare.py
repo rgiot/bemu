@@ -31,7 +31,7 @@ def run(cmd, env, cwd=None):
             rows.append((int(t), int(pc, 16)))
     return rows
 o = run([os.path.join(REPO, 'target/release/examples/run_csl'), csl, '/tmp/flow_out'],
-        {'AMSRUST_TRACE_PC': str(t0), 'AMSRUST_TRACE_PC_TO': str(t1), 'AMSRUST_TRACE_PC_MIN': str(mj)})
+        {'BEMU_TRACE_PC': str(t0), 'BEMU_TRACE_PC_TO': str(t1), 'BEMU_TRACE_PC_MIN': str(mj)})
 c = run([CPCSE, '--csl', csl, '--out', '/tmp/flow_cpcse', '--crtc', '0', '--emu-name', 'CPCSE'],
         {'CPCSE_TRACE_PC': str(t0), 'CPCSE_TRACE_PC_TO': str(t1), 'CPCSE_TRACE_PC_MIN': str(mj), 'CPCSE_TRACE_PC_BUDGET': '50000000'},
         cwd=os.path.dirname(CPCSE))

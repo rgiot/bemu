@@ -613,7 +613,7 @@ mod breakpoint_test {
         snapshot.add_chunk(ace);
 
         let path =
-            std::env::temp_dir().join(format!("amsrust_breakpoints_{}.sna", std::process::id()));
+            std::env::temp_dir().join(format!("bemu_breakpoints_{}.sna", std::process::id()));
         let path = path.to_str().unwrap().to_owned();
         snapshot.save(&path, SnapshotVersion::V3).unwrap();
         let breakpoints = load_breakpoints(&path).unwrap();
@@ -639,7 +639,7 @@ mod breakpoint_test {
             snapshot.set_value(*flag, *value).unwrap();
         }
         let path = std::env::temp_dir().join(format!(
-            "amsrust_crtc_{}_{version:?}.sna",
+            "bemu_crtc_{}_{version:?}.sna",
             std::process::id()
         ));
         let path = path.to_str().unwrap().to_owned();
@@ -706,7 +706,7 @@ mod breakpoint_test {
             .unwrap();
         snapshot.set_value(SnapshotFlag::GA_RAMCFG, mmr).unwrap();
         let path = std::env::temp_dir().join(format!(
-            "amsrust_model_{}_{cpc_type}_{mmr}.sna",
+            "bemu_model_{}_{cpc_type}_{mmr}.sna",
             std::process::id()
         ));
         let path = path.to_str().unwrap().to_owned();

@@ -304,7 +304,7 @@ mod library {
         use std::sync::atomic::{AtomicUsize, Ordering};
         static COUNT: AtomicUsize = AtomicUsize::new(0);
         let name = format!(
-            "amsrust_{}_{}.hfe",
+            "bemu_{}_{}.hfe",
             std::process::id(),
             COUNT.fetch_add(1, Ordering::Relaxed)
         );

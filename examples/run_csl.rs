@@ -2,7 +2,7 @@
 //! (`--drive-a 3.5`, `--drive-b 3.5`: a double-sided 3.5" drive instead of a 3" one)
 //!
 //! Screenshots requested by SSM codes are written as
-//! `AMSRUST_<crtc>_<code>.png` in the given directory.
+//! `BEMU_<crtc>_<code>.png` in the given directory.
 
 use bemu::csl_runner::CslRunner;
 

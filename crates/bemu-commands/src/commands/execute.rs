@@ -894,7 +894,7 @@ mod archive_test {
     #[test]
     fn another_disc_of_the_archive_goes_in() {
         use std::io::Write;
-        let dir = std::env::temp_dir().join(format!("amsrust_archive_{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("bemu_archive_{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let rhino = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../../validation/RHINO.DSK")).unwrap();
         let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));

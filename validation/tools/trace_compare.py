@@ -3,7 +3,7 @@
 
   trace_compare.py ours.log cpcse.log [start_index]
 
-ours.log: stderr of a run with AMSRUST_TRACE_REG=1 (lines `W R<r><-<v> C0= C4= C9=`;
+ours.log: stderr of a run with BEMU_TRACE_REG=1 (lines `W R<r><-<v> C0= C4= C9=`;
 the bus holds a write for several ticks, so repeats are collapsed).
 cpcse.log: stderr of cpcse with CPCSE_TRACE_REG="0,1,4,5,6,9,12,13" (the same
 registers are kept on our side). Boot differs between the emulators, so the

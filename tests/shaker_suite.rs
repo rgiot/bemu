@@ -14,7 +14,7 @@ const SHAKER_CSL: &str = "validation/Shaker_CSL";
 
 fn scratch_dir(name: &str) -> std::path::PathBuf {
     let dir = std::env::temp_dir().join(format!(
-        "amsrust_shaker_suite_{name}_{}",
+        "bemu_shaker_suite_{name}_{}",
         std::process::id()
     ));
     std::fs::create_dir_all(&dir).unwrap();

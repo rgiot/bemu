@@ -12,7 +12,7 @@ use common::screen_lines;
 use std::path::PathBuf;
 
 fn scratch_dir(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("amsrust_csl_{name}_{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("bemu_csl_{name}_{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     dir
 }

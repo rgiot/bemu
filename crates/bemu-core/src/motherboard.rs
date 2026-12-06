@@ -90,7 +90,7 @@ pub struct Motherboard {
     // these track whether the current bus request was already serviced so
     // it's only acted on once, on its first tick.
     fdc_write_active: bool,
-    /// Microseconds since the start and the PC jump trace (AMSRUST_TRACE_PC=<from us>)
+    /// Microseconds since the start and the PC jump trace (BEMU_TRACE_PC=<from us>)
     us: u64,
     trace_pc_from: Option<u64>,
     trace_pc_to: u64,
@@ -168,10 +168,10 @@ impl Default for Motherboard {
             asic: None,
             large_ram_expansion: None,
             fdc: {
-                // the drive turns and steps like a real one, unless AMSRUST_FAST_DISC is set
+                // the drive turns and steps like a real one, unless BEMU_FAST_DISC is set
                 let mut fdc = Fdc::default();
-                fdc.set_realistic_timing(std::env::var("AMSRUST_FAST_DISC").is_err());
-                if std::env::var("AMSRUST_FDC_LOG").is_ok() {
+                fdc.set_realistic_timing(std::env::var("BEMU_FAST_DISC").is_err());
+                if std::env::var("BEMU_FDC_LOG").is_ok() {
                     fdc.start_command_log();
                 }
                 fdc
@@ -183,14 +183,14 @@ impl Default for Motherboard {
             printer_port: None,
             fdc_write_active: false,
             us: 0,
-            trace_pc_from: std::env::var("AMSRUST_TRACE_PC")
+            trace_pc_from: std::env::var("BEMU_TRACE_PC")
                 .ok()
                 .and_then(|v| v.parse().ok()),
-            trace_pc_to: std::env::var("AMSRUST_TRACE_PC_TO")
+            trace_pc_to: std::env::var("BEMU_TRACE_PC_TO")
                 .ok()
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(u64::MAX),
-            trace_pc_min: std::env::var("AMSRUST_TRACE_PC_MIN")
+            trace_pc_min: std::env::var("BEMU_TRACE_PC_MIN")
                 .ok()
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(4),
