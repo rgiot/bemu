@@ -1,6 +1,6 @@
 //! The pacing of the emulation loop of the web page: which frames to run at each refresh of the
 //! display and each report of the sound, which pictures to make, how much sound to keep queued. It
-//! was the heart of `web/js/engine.js`; here it is plain Rust with no browser in it (the machine,
+//! was the heart of `bemu-web/js/engine.js`; here it is plain Rust with no browser in it (the machine,
 //! the clock and the sound sit behind [`Env`]), so `cargo test` plays it with a fake clock and its
 //! constants are the library's (`FRAME_T_STATES`, `audio_mix::Pacing`).
 

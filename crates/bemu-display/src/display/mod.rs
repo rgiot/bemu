@@ -7,11 +7,11 @@
 //! the screenshots of the test suites (which use the monitor's frames
 //! directly) are not affected.
 
-// The CRT is written once, in the `cubecl-crt` crate: its parameters, and its CubeCL kernels that
+// The CRT is written once, in the `bemu-crt` crate: its parameters, and its CubeCL kernels that
 // run on the GPU (Vulkan, Metal, DX12 and a page's WebGPU, drawn by `CrtPass`) and, for the filters
 // that read the picture back (`KernelCrt`: recordings, screenshots), on CubeCL's CPU backend when
 // there is no GPU. The phosphors' persistence (the afterglow) is part of it.
-pub use cubecl_crt::params as crt;
+pub use bemu_crt::params as crt;
 #[cfg(feature = "crt-gpu")]
 mod gpu;
 #[cfg(all(test, feature = "crt-gpu", crt_cpu))]
@@ -24,9 +24,9 @@ pub use crt::{CrtParams, CrtProfile, Warp};
 #[cfg(all(feature = "crt-gpu", not(target_arch = "wasm32")))]
 pub use gpu::wait_for;
 #[cfg(all(feature = "crt-gpu", not(target_arch = "wasm32")))]
-pub use cubecl_crt::{Backend, KernelCrt};
+pub use bemu_crt::{Backend, KernelCrt};
 #[cfg(feature = "crt-gpu")]
-pub use cubecl_crt::{CrtPass, GpuContext, GpuFrame};
+pub use bemu_crt::{CrtPass, GpuContext, GpuFrame};
 #[cfg(feature = "crt-gpu")]
 pub use gpu::{Blit, FrameTexture, Resampler};
 #[cfg(feature = "crt-gpu")]

@@ -16,6 +16,9 @@ use crate::memory::Bank;
 #[derive(Clone)]
 pub struct Cartridge {
     pages: Vec<Box<Bank>>,
+    /// The CPR's chunks other than its pages, `(code, data)`: the debug information an assembler
+    /// wrote (REMU, BRKC...), as in a snapshot.
+    chunks: Vec<(String, Vec<u8>)>,
 }
 
 impl std::fmt::Debug for Cartridge {
@@ -42,7 +45,12 @@ impl Cartridge {
         for bank in cpr.banks() {
             *pages[usize::from(bank.number())] = Bank::from_bytes(bank.data());
         }
-        Ok(Self { pages })
+        let chunks = cpr
+            .extra()
+            .iter()
+            .map(|chunk| (chunk.code().as_str().to_owned(), chunk.data().to_vec()))
+            .collect();
+        Ok(Self { pages, chunks })
     }
 
     /// A cartridge image, or the first one (or `entry`) of a zip archive.
@@ -76,6 +84,12 @@ impl Cartridge {
     }
 
     /// Page `number` as the cartridge's address lines see it.
+    /// The CPR's chunks other than its pages, `(code, data)`: REMU, BRKC... (see
+    /// `bemu_snapshot::snapshot::breakpoints_of_cartridge`).
+    pub fn chunks(&self) -> &[(String, Vec<u8>)] {
+        &self.chunks
+    }
+
     pub fn page(&self, number: u8) -> &Bank {
         &self.pages[usize::from(number) % self.pages.len()]
     }

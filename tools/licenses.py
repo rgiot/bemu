@@ -7,7 +7,7 @@
 The Help > Third-party licences window (src/ui/licences.rs) and the Android app's Licences screen
 read that file. It lists, for each build (desktop, web, android):
 
-- the Rust crates linked into it: the normal dependencies of the desktop crate, of web/ and of
+- the Rust crates linked into it: the normal dependencies of the desktop crate, of bemu-web/ and of
   bemu-droid/rust, as Cargo resolves them for each build's targets. Build and dev dependencies and
   proc-macros run at build time only and are left out, and so are the packages of this repository
   and of cpclib (../rust.cpcdemotools), which are bemu's author's;
@@ -36,7 +36,7 @@ SPDX = ROOT / "third_party" / "spdx"
 # the builds: (name, the crate's folder, its targets)
 BUILDS = [
     ("desktop", ROOT, ["x86_64-unknown-linux-gnu", "aarch64-apple-darwin", "x86_64-pc-windows-msvc"]),
-    ("web", ROOT / "web", ["wasm32-unknown-unknown"]),
+    ("web", ROOT / "bemu-web", ["wasm32-unknown-unknown"]),
     ("android", ROOT / "bemu-droid" / "rust", ["aarch64-linux-android", "x86_64-linux-android"]),
 ]
 

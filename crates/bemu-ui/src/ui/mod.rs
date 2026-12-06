@@ -7,7 +7,7 @@
 //! marks, the greyed items and the debugger's windows.
 //!
 //! The same code runs in the window (`frontend/winit_gpu.rs`, egui-winit for the input) and in
-//! the web page (`web/`, its input forwarded from the page): [`Gui::run`] takes egui's input and
+//! the web page (`bemu-web/`, its input forwarded from the page): [`Gui::run`] takes egui's input and
 //! gives what to draw, [`Painter`] draws it with wgpu after the picture.
 
 mod breakpoints;

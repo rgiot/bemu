@@ -1,5 +1,5 @@
 # The monitor's frames made into what is shown and recorded: the raw picture or a CRT's (the
-# cubecl-crt model), drawn on the GPU (wgpu) or read back, resized without moiré, and the timing
+# bemu-crt model), drawn on the GPU (wgpu) or read back, resized without moiré, and the timing
 # overlay.
 [package]
 name = "bemu-display"
@@ -10,7 +10,7 @@ publish = false
 
 [dependencies]
 bemu-core = { path = "../bemu-core" }
-cubecl-crt = { path = "../cubecl-crt" }
+bemu-crt = { path = "../bemu-crt" }
 image = "0.23.14"
 bytemuck = { version = "1", optional = true, features = ["derive"] }
 
@@ -26,4 +26,4 @@ wgpu = { version = "30", optional = true, default-features = false, features = [
 
 [features]
 # the CRT's kernels and the passes that show the picture on the GPU
-crt-gpu = ["dep:wgpu", "dep:bytemuck", "cubecl-crt/kernels"]
+crt-gpu = ["dep:wgpu", "dep:bytemuck", "bemu-crt/kernels"]

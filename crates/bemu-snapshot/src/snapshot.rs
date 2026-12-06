@@ -417,6 +417,18 @@ impl SnapshotBreakpoints {
     pub fn len(&self) -> usize {
         self.exec.len() + self.advanced.len()
     }
+
+    /// Add `other`'s (a cartridge's and a snapshot's, both given).
+    pub fn extend(&mut self, other: SnapshotBreakpoints) {
+        for breakpoint in other.exec {
+            if !self.exec.iter().any(|b| b.address == breakpoint.address) {
+                self.exec.push(breakpoint);
+            }
+        }
+        self.advanced.extend(other.advanced);
+        self.ignored.extend(other.ignored);
+        self.symbols.extend(&other.symbols);
+    }
 }
 
 /// The breakpoints of the snapshot at `path`.
@@ -426,9 +438,30 @@ pub fn load_breakpoints(path: &str) -> Result<SnapshotBreakpoints, String> {
 }
 
 fn breakpoints_of_snapshot(snapshot: &Snapshot) -> SnapshotBreakpoints {
+    breakpoints_of_chunks(
+        snapshot
+            .chunks()
+            .iter()
+            .map(|chunk| (chunk.code().as_str(), chunk.data())),
+    )
+}
+
+/// The breakpoints and symbols of a cartridge: its CPR's chunks other than its pages (REMU,
+/// BRKC...), as a snapshot's.
+pub fn breakpoints_of_cartridge(cartridge: &bemu_chips::asic::Cartridge) -> SnapshotBreakpoints {
+    breakpoints_of_chunks(
+        cartridge
+            .chunks()
+            .iter()
+            .map(|(code, data)| (code.as_str(), data.as_slice())),
+    )
+}
+
+/// The breakpoints and symbols of chunks `(code, data)`.
+fn breakpoints_of_chunks<'a>(chunks: impl IntoIterator<Item = (&'a str, &'a [u8])>) -> SnapshotBreakpoints {
     let mut breakpoints = SnapshotBreakpoints::default();
-    for chunk in snapshot.chunks() {
-        breakpoints_of_chunk(chunk.code().as_str(), chunk.data(), &mut breakpoints);
+    for (code, data) in chunks {
+        breakpoints_of_chunk(code, data, &mut breakpoints);
     }
     // Assemblers write the same breakpoint to several chunks (REMU, BRKS
     // and BRKC for basm and rasm): one each.
@@ -469,8 +502,8 @@ fn parse_number(text: &str) -> Option<u16> {
 }
 
 /// REMU: text entries separated by ';' - "brk <address> <bank>",
-/// "rombrk <address> <rom>", "acebreak <description>", "label ...",
-/// "alias ...".
+/// "rombrk <address> <rom>", "acebreak <description>", "label ...", "romlabel ...",
+/// "comz ...", "romcomz ...", "alias ...", and tags to come, skipped.
 fn remu_breakpoints(
     data: &[u8],
     breakpoints: &mut Vec<SnapshotBreakpoint>,
@@ -488,12 +521,17 @@ fn remu_breakpoints(
         }
         let mut words = entry.split_whitespace();
         match (words.next(), words.next().and_then(parse_number)) {
+            // `brk ADDRESS BANK`, `rombrk ADDRESS ROM` (0-255 an upper ROM, 256 the lower one): the
+            // bank or ROM is not checked, the address stops whatever is mapped there
             (Some("brk" | "rombrk"), Some(address)) => breakpoints.push(SnapshotBreakpoint {
                 address,
                 chunk: "REMU",
             }),
-            (Some("label" | "alias") | None, _) => {}
-            _ => ignored.push(format!("REMU: {entry}")),
+            (Some("brk" | "rombrk"), None) => ignored.push(format!("REMU: {entry}: no address")),
+            // the labels and aliases are the symbols' (bemu_base::symbols), the comments
+            // (`comz`, `romcomz`) are not shown; any other tag is skipped, as the format asks
+            // ("si un tag n'est pas reconnu, on passe au suivant")
+            _ => {}
         }
     }
 }
@@ -777,6 +815,52 @@ mod breakpoint_test {
         assert_eq!((advanced.address, advanced.size), (0xc000, 0x4000));
     }
 
+    /// A cartridge's REMU chunk gives its labels and breakpoints, as a snapshot's: here a CPR of
+    /// one page and a REMU chunk with a breakpoint, an advanced one and rasm's `romlabel`.
+    #[test]
+    fn a_cartridge_has_its_labels_and_breakpoints() {
+        fn chunk(code: &[u8], data: &[u8]) -> Vec<u8> {
+            let mut bytes = code.to_vec();
+            bytes.extend_from_slice(&(data.len() as u32).to_le_bytes());
+            // unpadded, as rasm and cpclib write them
+            bytes.extend_from_slice(data);
+            bytes
+        }
+        let mut body = b"AMS!".to_vec();
+        body.extend(chunk(b"cb00", &[0u8; 0x4000]));
+        body.extend(chunk(
+            b"REMU",
+            b"romlabel MAINLOOP 87 0;brk 128 0;acebreak MEM,W,STOP,addr=49152,name=\"screen\";alias SCREEN 49152;",
+        ));
+        let mut bytes = b"RIFF".to_vec();
+        bytes.extend_from_slice(&(body.len() as u32).to_le_bytes());
+        bytes.extend(body);
+        let cartridge = bemu_chips::asic::Cartridge::from_bytes(&bytes, "test.cpr", None).unwrap();
+        let breakpoints = breakpoints_of_cartridge(&cartridge);
+        assert!(breakpoints.ignored.is_empty(), "{:?}", breakpoints.ignored);
+        assert_eq!(breakpoints.exec.iter().map(|b| b.address).collect::<Vec<_>>(), vec![128]);
+        assert_eq!(breakpoints.advanced.len(), 1);
+        assert_eq!(breakpoints.advanced[0].address, 0xc000);
+        assert_eq!(breakpoints.symbols.address_of("MAINLOOP"), Some(87));
+        assert_eq!(breakpoints.symbols.address_of("SCREEN"), Some(0xc000));
+    }
+
+    /// IK.cpr (cpclib's test cartridge, assembled by rasm): its 140 labels and 2 aliases.
+    #[test]
+    fn the_labels_of_ik_cpr() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../rust.cpcdemotools/cpclib-cprcli/tests/IK.cpr");
+        let bytes = std::fs::read(path).unwrap_or_else(|e| panic!("{path}: {e}"));
+        let cartridge = bemu_chips::asic::Cartridge::from_bytes(&bytes, "IK.cpr", None).unwrap();
+        let breakpoints = breakpoints_of_cartridge(&cartridge);
+        assert!(breakpoints.ignored.is_empty(), "{:?}", breakpoints.ignored);
+        assert!(breakpoints.is_empty(), "no breakpoint in it");
+        assert_eq!(breakpoints.symbols.address_of("CARTRIDGE_START"), Some(59));
+        assert_eq!(breakpoints.symbols.address_of("MAINLOOP"), Some(87));
+        assert_eq!(breakpoints.symbols.address_of("END"), Some(56742));
+        assert_eq!(breakpoints.symbols.address_of("CONTACT_ADDR1"), Some(4924));
+        assert!(breakpoints.symbols.len() >= 140, "{}", breakpoints.symbols.len());
+    }
+
     #[test]
     fn remu_entries_written_by_cpclib() {
         let mut chunk = RemuChunk::empty();
@@ -784,9 +868,15 @@ mod breakpoint_test {
         chunk.add_entry(&RemuEntry::new_label("start".to_owned(), 0x4000, 0));
         chunk.add_entry(&RemuEntry::new_rom_breakpoint(0xc006, 7));
         assert_eq!(parse("REMU", chunk.data()), (vec![0x4000, 0xc006], 0));
+        // rasm's tags (the format's), and a tag unknown: skipped, as the format asks; a known
+        // tag without its address is reported
         assert_eq!(
-            parse("REMU", b"brk #8000 0;brk &10 0;watch 1;"),
-            (vec![0x8000, 0x10], 1)
+            parse(
+                "REMU",
+                b"brk #8000 0;rombrk 0 256;comz 16384 0 a comment: here;romcomz 0 256 boot;\
+                  alias LEN 12 idx;watch 1;brk;"
+            ),
+            (vec![0x8000, 0], 1)
         );
     }
 

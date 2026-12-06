@@ -129,11 +129,12 @@ impl SymbolTable {
         }
     }
 
-    /// REMU: `label NAME ADDRESS BANK;` and `alias NAME VALUE;` entries.
+    /// REMU: `label NAME ADDRESS BANK;`, `romlabel NAME ADDRESS ROM;` (rasm's, in a ROM or a
+    /// cartridge page: its address where that page is seen) and `alias NAME VALUE;` entries.
     fn add_remu_labels(&mut self, data: &[u8]) {
         for entry in String::from_utf8_lossy(data).split(';') {
             let mut words = entry.split_whitespace();
-            if let (Some("label" | "alias"), Some(name), Some(value)) =
+            if let (Some("label" | "romlabel" | "alias"), Some(name), Some(value)) =
                 (words.next(), words.next(), words.next())
             {
                 if let Some(address) = parse_number(value) {
@@ -269,7 +270,7 @@ mod test {
         let mut table = SymbolTable::default();
         table.add_snapshot_chunk(
             "REMU",
-            b"brk 4000 0;label main 16384 0;alias SCREEN 0xc000;",
+            b"brk 4000 0;label main 16384 0;alias SCREEN 0xc000;romlabel MAINLOOP 87 0;",
         );
         // an ACE record: length, name, map type/bank/page, 2 bytes, symbol type, address (big endian)
         let mut symb = vec![4];
@@ -279,6 +280,7 @@ mod test {
         assert_eq!(table.address_of("main"), Some(0x4000));
         assert_eq!(table.address_of("SCREEN"), Some(0xc000));
         assert_eq!(table.address_of("loop"), Some(0x4010));
-        assert_eq!(table.len(), 3);
+        assert_eq!(table.address_of("MAINLOOP"), Some(87));
+        assert_eq!(table.len(), 4);
     }
 }

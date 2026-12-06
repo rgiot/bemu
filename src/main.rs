@@ -365,10 +365,23 @@ fn main() {
             eprintln!("Willy with an S2P at &{base:04X} ({soundfont})");
         }
     }
+    // the cartridge's REMU, BRKC... chunks: its labels and breakpoints, as a snapshot's
+    let mut cartridge_breakpoints = bemu::snapshot::SnapshotBreakpoints::default();
     if let Some(spec) = &args.cart {
         let cartridge =
             bemu::asic::Cartridge::load_file(spec).unwrap_or_else(|e| panic!("--cart {e}"));
         eprintln!("{spec}: a cartridge of {}K", cartridge.page_count() * 16);
+        cartridge_breakpoints = bemu::snapshot::breakpoints_of_cartridge(&cartridge);
+        for what in &cartridge_breakpoints.ignored {
+            eprintln!("{spec}: breakpoint not supported: {what}");
+        }
+        if !cartridge_breakpoints.symbols.is_empty() || !cartridge_breakpoints.is_empty() {
+            eprintln!(
+                "{spec}: {} symbol(s), {} breakpoint(s)",
+                cartridge_breakpoints.symbols.len(),
+                cartridge_breakpoints.len()
+            );
+        }
         motherboard.insert_cartridge(Some(cartridge));
         motherboard.restart();
     }
@@ -411,7 +424,7 @@ fn main() {
         eprintln!("{path}: {:.0} s of tape", tape.duration_seconds());
         motherboard.insert_tape(Some(tape));
     }
-    let mut breakpoints = bemu::snapshot::SnapshotBreakpoints::default();
+    let mut breakpoints = cartridge_breakpoints;
     if let Some(path) = &args.sna {
         bemu::snapshot::load_sna(&mut motherboard, path).unwrap_or_else(|e| panic!("{e}"));
         if motherboard.model() != args.model {
@@ -420,10 +433,11 @@ fn main() {
                 motherboard.model().name()
             );
         }
-        breakpoints = bemu::snapshot::load_breakpoints(path).unwrap_or_else(|e| panic!("{e}"));
-        for what in &breakpoints.ignored {
+        let of_snapshot = bemu::snapshot::load_breakpoints(path).unwrap_or_else(|e| panic!("{e}"));
+        for what in &of_snapshot.ignored {
             eprintln!("snapshot breakpoint not supported: {what}");
         }
+        breakpoints.extend(of_snapshot);
     }
     for path in &args.symbols {
         let text = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{path}: {e}"));

@@ -13,8 +13,8 @@ to the repository's Actions retention policy.
 
 The builds use the current default branch of `cpcsdk/rust.cpclib` as the sibling
 `rust.cpcdemotools` checkout. See [NOTICE.md](NOTICE.md) for the bundled ROMs and library licences.
-The web demo must be served over HTTP, as described in [web/README.md](web/README.md). The Android
-app, bemu-droid, is described in [bemu-droid/README.md](bemu-droid/README.md). `bemu-libretro` is a libretro core (RetroArch...): `cd bemu-libretro && cargo build --release`, then `retroarch -L target/release/libbemu_libretro.dylib game.dsk`; its options are the model, the CRTC, the language and the autorun.
+The web demo must be served over HTTP, as described in [bemu-web/README.md](bemu-web/README.md). The Android
+app, bemu-droid, is described in [bemu-droid/README.md](bemu-droid/README.md). `bemu-libretro` is a libretro core (RetroArch...): `cd crates/bemu-libretro && cargo build --release`, then `retroarch -L target/release/libbemu_libretro.dylib game.dsk`; its options are the model, the CRTC, the language and the autorun.
 
 ## Running the emulator
 
@@ -265,7 +265,7 @@ A CRT's phosphors keep glowing a little once the beam has gone: a moving sprite 
 trail. `--afterglow` scales the tube's persistence, from 0 (none) to 4; 1, the tube's own, is the
 default in the window, and the headless runs have none (`--afterglow 1` to record it). It is also
 Video > Monitor > Afterglow. The fall is counted in the monitor's frames, not the host's refreshes,
-so it looks the same at any refresh rate and in a recording (see `crates/cubecl-crt/README.md`).
+so it looks the same at any refresh rate and in a recording (see `crates/bemu-crt/README.md`).
 
 ```sh
 # a longer afterglow than the CTM's own, in the window

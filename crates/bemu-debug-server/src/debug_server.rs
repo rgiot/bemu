@@ -2565,9 +2565,23 @@ impl DebugServer {
             let (file, entry) = bemu_media::disc_image::split_disc_spec(name);
             let cartridge = bemu_chips::asic::Cartridge::from_bytes(bytes, file, entry)
                 .map_err(ApiError::new)?;
+            // its labels and breakpoints (REMU, BRKC... chunks), as a snapshot's
+            let breakpoints = bemu_snapshot::snapshot::breakpoints_of_cartridge(&cartridge);
             motherboard.insert_cartridge(Some(cartridge));
             motherboard.restart();
+            for brk in &breakpoints.exec {
+                self.add_exec_breakpoint(brk.address, motherboard);
+            }
+            for brk in &breakpoints.advanced {
+                self.add_advanced_breakpoint(brk.clone(), motherboard);
+            }
+            self.add_symbols(&breakpoints.symbols);
             loaded.media = "cpr".to_owned();
+            loaded.breakpoints = Some(breakpoints.len() as u64);
+            loaded.symbols = Some(breakpoints.symbols.len() as u64);
+            if !breakpoints.ignored.is_empty() {
+                loaded.warnings = Some(breakpoints.ignored.iter().map(ToString::to_string).collect());
+            }
         } else if bytes.starts_with(b"MV - CPC")
             || bytes.starts_with(b"EXTENDED CPC DSK")
             || bytes.starts_with(b"HXCPICFE")

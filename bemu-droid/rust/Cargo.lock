@@ -735,6 +735,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "bemu-crt"
+version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "cubecl",
+ "cubecl-runtime",
+ "image 0.23.14",
+]
+
+[[package]]
 name = "bemu-debug"
 version = "0.1.0"
 dependencies = [
@@ -778,8 +788,8 @@ name = "bemu-display"
 version = "0.1.0"
 dependencies = [
  "bemu-core",
+ "bemu-crt",
  "bytemuck",
- "cubecl-crt",
  "image 0.23.14",
  "wgpu",
 ]
@@ -791,8 +801,8 @@ dependencies = [
  "android_logger",
  "bemu",
  "cpal",
+ "cpclib-amstrad-database",
  "cpclib-disc",
- "databases",
  "image 0.23.14",
  "jni 0.21.1",
  "libc",
@@ -1652,6 +1662,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "cpclib-amstrad-database"
+version = "0.11.0"
+dependencies = [
+ "encoding_rs",
+ "png 0.17.16",
+ "scraper",
+ "serde",
+ "serde_json",
+ "ureq 2.12.1",
+ "url",
+]
+
+[[package]]
 name = "cpclib-asm"
 version = "0.11.0"
 dependencies = [
@@ -2202,16 +2225,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "cubecl-crt"
-version = "0.1.0"
-dependencies = [
- "bytemuck",
- "cubecl",
- "cubecl-runtime",
- "image 0.23.14",
-]
-
-[[package]]
 name = "cubecl-cuda"
 version = "0.11.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2750,19 +2763,6 @@ name = "dasp_sample"
 version = "0.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0c87e182de0887fd5361989c677c4e8f5000cd9491d6d563161a8f3a5519fc7f"
-
-[[package]]
-name = "databases"
-version = "0.1.0"
-dependencies = [
- "encoding_rs",
- "png 0.17.16",
- "scraper",
- "serde",
- "serde_json",
- "ureq 2.12.1",
- "url",
-]
 
 [[package]]
 name = "deflate"

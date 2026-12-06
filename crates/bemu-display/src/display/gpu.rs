@@ -1,6 +1,6 @@
 //! The passes that show the monitor's picture on the GPU (`--features crt-gpu`): the frame as a
 //! texture, the last pass through the glass ([`Blit`]), the resizing without moiré
-//! ([`Resampler`]). The CRT's own pass, [`CrtPass`](cubecl_crt::CrtPass), is the `cubecl-crt`
+//! ([`Resampler`]). The CRT's own pass, [`CrtPass`](bemu_crt::CrtPass), is the `bemu-crt`
 //! crate's.
 
 use super::crt::{Warp, SRC_HEIGHT, SRC_WIDTH};

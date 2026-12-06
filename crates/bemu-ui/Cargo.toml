@@ -29,7 +29,7 @@ egui-wgpu = { version = "0.37", default-features = false }
 cpclib-dap = { path = "../../../rust.cpcdemotools/cpclib-dap", default-features = false }
 cpclib = { path = "../../../rust.cpcdemotools/cpclib", default-features = false }
 # the Demozoo.org catalogue (the `databases` feature)
-databases = { path = "../databases", optional = true }
+cpclib-amstrad-database = { path = "../../../rust.cpcdemotools/cpclib-amstrad-database", optional = true }
 image = "0.23.14"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -63,4 +63,4 @@ willy = ["dep:bemu-ext-willy", "bemu-core/willy"]
 # open / save / folder questions asked by the system's file dialogs (rfd), not the egui browser
 native-dialogs = ["dep:rfd"]
 # the windows of the online catalogues
-databases = ["dep:databases", "bemu-commands/databases"]
+databases = ["dep:cpclib-amstrad-database", "bemu-commands/databases"]
