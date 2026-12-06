@@ -378,7 +378,7 @@ pub trait CommandTarget {
     fn csl_running(&self) -> bool {
         false
     }
-    /// What the CSL script playing, or the last one, played (Debug > View > CSL log).
+    /// What the CSL script playing, or the last one, played (File > Show the CSL log).
     fn csl_log(&self) -> Option<crate::csl_runner::CslLog> {
         None
     }

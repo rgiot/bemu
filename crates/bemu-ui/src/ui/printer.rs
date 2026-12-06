@@ -1,4 +1,4 @@
-//! Debug > View > Printer: what the DMP2000 printed, in two tabs: the text (ASCII: the graphics and
+//! Debug > Chips > Printer: what the DMP2000 printed, in two tabs: the text (ASCII: the graphics and
 //! the styles are lost; drawn with the CPC's own font, or in the interface's monospace one to select
 //! it) and the paper (the sheets as they look, in a scroll area as they are long).
 

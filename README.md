@@ -141,14 +141,16 @@ previous one, more or less RAM keeps what is in the RAM left, cards are plugged 
 with the power on, a CPC+ gives back its CRTC when it becomes a CPC again.
 
 The function keys, the menus, the palette and the debug server's routes all run the same
-commands (`src/commands`). Debug > View opens the debugger's windows (registers, CRTC, Gate
-Array, PSG, FDC, memory, disassembly, history, breakpoints, symbols); breakpoints, stepping (in,
-over, out, a frame) and counters work without the debug server, which Debug > Debug server
-starts on demand. A command that cannot run now (no disc to flip, no script to stop) is greyed
-out, its tooltip says why.
+commands (`crates/bemu-commands`). Debug > Code and memory and Debug > Chips open the debugger's
+windows (registers, disassembly, memory, CRTC, Gate Array, PSG, FDC...); Debug > Breakpoints,
+History, Symbols and Change do what their names say; breakpoints, stepping (in, over, out, a
+frame) and counters work without the debug server, which Debug > Debug server starts on demand.
+The BASIC menu loads and exports a listing, steps a statement, runs to a line or stops at one. A
+command that cannot run now (no disc to flip, no script to stop) is greyed out, its tooltip says
+why.
 
-The Watch window (Debug > View > Watch) shows what is typed in it, live: an address (`&BE00`), a
-symbol, or an expression of the breakpoint language (`HL`, `peek(&BE00)+1`, `deek(SP)`), a byte
+The Watch window (Debug > Code and memory > Watch) shows what is typed in it, live: an address
+(`&BE00`), a symbol, or an expression of the breakpoint language (`HL`, `peek(&BE00)+1`, `deek(SP)`), a byte
 or a word, lit when it changed lately. "Stop" on an address stops the machine when its value
 changes: a write breakpoint whose condition is `VALUE <> OLDVALUE` (`OLDVALUE`, the byte a write
 replaced, is bemu's addition to ACE's language). The watches come back at the next session.

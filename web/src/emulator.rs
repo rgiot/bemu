@@ -96,7 +96,7 @@ pub struct Emulator {
     /// The debugger without the menus (none with them: theirs is the one): what [`Self::api`]
     /// asks, a debugger in the page's host (cpclib-dap) driving it.
     debugger: Option<bemu::debug_server::DebugServer>,
-    /// The CRTC / Gate Array writes drawn on the picture (Debug > Overlay).
+    /// The CRTC / Gate Array writes drawn on the picture (Video > Overlay).
     overlay: Option<bemu::overlay::Overlay>,
 }
 

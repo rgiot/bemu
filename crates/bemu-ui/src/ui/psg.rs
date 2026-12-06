@@ -1,4 +1,4 @@
-//! Debug > View > PSG: the AY-3-8912 as a musician reads it - the 16 registers (lit when they
+//! Debug > Chips > PSG: the AY-3-8912 as a musician reads it - the 16 registers (lit when they
 //! change), per channel its period, note (and how far from it), mixer and volume, the notes on a
 //! keyboard, the envelope's shape drawn, and the channels' levels of the last frames.
 
