@@ -118,7 +118,7 @@ cpclib-ocr = { path = "../rust.cpcdemotools/cpclib-ocr" }
 itertools = "0.10.0"
 
 [features]
-default = ["native-dialogs", "audio", "databases", "ext-playcity", "ext-digiblaster", "ext-m4", "ext-m4-wifi", "ext-albireo", "ext-nova", "ext-booster", "ext-willy", "ext-dandanator", "os-unidos", "app-orgams", "gpu-window"]
+default = ["native-dialogs", "audio", "databases", "ext-playcity", "ext-digiblaster", "ext-m4", "ext-m4-wifi", "ext-albireo", "ext-nova", "ext-booster", "ext-willy", "ext-dandanator", "os-unidos", "app-orgams", "music", "gpu-window"]
 # The extensions, each of which can be left out of a build:
 # the PlayCity (two more AYs and a CTC, on the expansion port)
 ext-playcity = ["bemu-core/ext-playcity", "bemu-commands/ext-playcity", "bemu-ui?/ext-playcity"]
@@ -143,6 +143,9 @@ os-unidos = ["bemu-base/os-unidos", "bemu-commands/os-unidos"]
 # SymbOS 4.0: its ROMs and its CPC Plus cartridge embedded (inner://symbos-a...), its applications
 # downloaded for a mass storage when they are asked for
 os-symbos = ["bemu-base/os-symbos", "bemu-commands/os-symbos"]
+# songs (Arkos Tracker, CHIPNSFX, YM) played: made into a player program by cpclib-bndbuild, whose
+# tools are downloaded the first time (not in a web page)
+music = ["bemu-commands/music"]
 # the Orgams ROMs, embedded (inner://orgams...)
 app-orgams = ["bemu-base/app-orgams", "bemu-commands/app-orgams"]
 # the Demozoo.org catalogue of Amstrad CPC / Amstrad Plus productions (needs ureq for HTTPS)

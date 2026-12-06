@@ -39,6 +39,10 @@ zip = { version = "2", default-features = false, features = ["deflate"], optiona
 ureq = { version = "2.12", default-features = false, features = ["tls", "native-certs", "proxy-from-env"], optional = true }
 # lossless WebP, still or animated (the CSL screenshots), through libwebp
 webp-animation = "0.10"
+# songs (Arkos Tracker, CHIPNSFX, YM) made into a player program, as cpclib-vscode plays them
+# (music)
+cpclib-bndbuild = { path = "../../../rust.cpcdemotools/cpclib-bndbuild", default-features = false, features = ["fap"], optional = true }
+camino = { version = "1", optional = true }
 
 [dev-dependencies]
 zip = { version = "2", default-features = false, features = ["deflate"] }
@@ -58,6 +62,9 @@ ext-dandanator = ["dep:bemu-ext-dandanator"]
 os-unidos = ["bemu-base/os-unidos"]
 os-symbos = ["bemu-base/os-symbos", "dep:zip", "dep:ureq"]
 app-orgams = ["bemu-base/app-orgams"]
+# the songs a player program is made of (cpclib-bndbuild: Arkos Tracker 3, CHIPNSFX, the YM
+# players, downloaded the first time they are needed); not in a web page
+music = ["dep:cpclib-bndbuild", "dep:camino"]
 # what the program is built with, which some commands depend on: the CRT on the GPU, the
 # interface, the online catalogues
 crt-gpu = ["bemu-display/crt-gpu"]
