@@ -20,6 +20,9 @@ pub enum Kind {
     Amsdos,
     /// A CSL script: played.
     Script,
+    /// A song (by the extensions the caller plays, see [`archive_entries`]): made into a program
+    /// that plays it.
+    Song,
 }
 
 impl Kind {
@@ -32,6 +35,7 @@ impl Kind {
             Kind::Tape => "tape",
             Kind::Amsdos => "Amsdos file",
             Kind::Script => "CSL script",
+            Kind::Song => "song",
         }
     }
 
@@ -44,6 +48,7 @@ impl Kind {
             Kind::Tape => 3,
             Kind::Amsdos => 4,
             Kind::Script => 5,
+            Kind::Song => 6,
         }
     }
 }
@@ -140,8 +145,9 @@ fn is_junk(path: &str) -> bool {
 
 /// The files of the archive `bytes` (zip, 7z or tar.gz) that can be opened, the best first: the
 /// discs (in the archive's order, the shallowest folder first), then the cartridges, snapshots,
-/// tapes and AMSDOS files. Empty when it is not an archive or holds nothing to open.
-pub fn archive_entries(bytes: &[u8]) -> Vec<ArchiveEntry> {
+/// tapes and AMSDOS files, then the songs: the files whose extension is one of `songs` (none
+/// where songs are not played). Empty when it is not an archive or holds nothing to open.
+pub fn archive_entries(bytes: &[u8], songs: &[&str]) -> Vec<ArchiveEntry> {
     if !is_archive(bytes) {
         return Vec::new();
     }
@@ -153,6 +159,12 @@ pub fn archive_entries(bytes: &[u8]) -> Vec<ArchiveEntry> {
         .filter(|(path, _)| !is_junk(path))
         .filter_map(|(path, data)| {
             let name = path.rsplit(['/', '\\']).next().unwrap_or(&path);
+            let song = name
+                .rsplit_once('.')
+                .is_some_and(|(_, ext)| songs.iter().any(|s| s.eq_ignore_ascii_case(ext)));
+            if song {
+                return Some(ArchiveEntry { path, kind: Kind::Song });
+            }
             let kind = classify(name, &data).ok()?;
             // a script of an archive has not its files beside it
             if kind == Kind::Script {
@@ -249,20 +261,34 @@ mod tests {
             ("__MACOSX/._side a.dsk", &dsk()),
             ("also.dsk", &dsk()),
         ]);
-        let entries = archive_entries(&bytes);
+        let entries = archive_entries(&bytes, &[]);
         let paths: Vec<&str> = entries.iter().map(|e| e.path.as_str()).collect();
         assert_eq!(paths, ["side a.dsk", "also.dsk", "tapes/deep/side b.dsk", "game.cpr"]);
         assert_eq!(entries[3].kind, Kind::Cartridge);
         assert_eq!(archive_file(&bytes, "game.cpr").unwrap(), cpr());
     }
 
+    /// The songs, when they are played: after what starts a program, by their extensions.
+    #[test]
+    fn an_archive_of_songs_gives_the_songs_that_are_played() {
+        let bytes = zip(&[("tunes/one.AKS", b"PK"), ("two.ym", b"x"), ("game.cpr", &cpr())]);
+        let entries = archive_entries(&bytes, &["aks", "ym"]);
+        let found: Vec<(&str, Kind)> = entries.iter().map(|e| (e.path.as_str(), e.kind)).collect();
+        assert_eq!(
+            found,
+            [("game.cpr", Kind::Cartridge), ("two.ym", Kind::Song), ("tunes/one.AKS", Kind::Song)]
+        );
+        // where songs are not played, they are not offered
+        assert_eq!(archive_entries(&bytes, &[]).len(), 1);
+    }
+
     #[test]
     fn an_archive_of_a_cartridge_only_gives_the_cartridge() {
-        let entries = archive_entries(&zip(&[("a/b/game.cpr", &cpr()), ("notes.nfo", b"x")]));
+        let entries = archive_entries(&zip(&[("a/b/game.cpr", &cpr()), ("notes.nfo", b"x")]), &[]);
         assert_eq!(
             entries,
             [ArchiveEntry { path: "a/b/game.cpr".into(), kind: Kind::Cartridge }]
         );
-        assert!(archive_entries(b"not an archive").is_empty());
+        assert!(archive_entries(b"not an archive", &[]).is_empty());
     }
 }

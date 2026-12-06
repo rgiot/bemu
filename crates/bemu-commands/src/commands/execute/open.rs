@@ -57,7 +57,7 @@ pub fn open_file(target: &mut dyn CommandTarget, name: &str, bytes: Vec<u8>) -> 
         return open_song(target, name, bytes);
     }
     if bemu_media::disc_image::is_archive(&bytes) {
-        let entries = open_media::archive_entries(&bytes);
+        let entries = open_media::archive_entries(&bytes, SONGS);
         if entries.is_empty() {
             return Err(failed(format!("{name}: nothing to open in the archive")));
         }
@@ -102,6 +102,9 @@ fn open_entry(target: &mut dyn CommandTarget, index: usize) -> CommandResult {
         hold.current = index;
     }
     let name = entry.path.rsplit(['/', '\\']).next().unwrap_or(&entry.path).to_owned();
+    if entry.kind == Kind::Song {
+        return open_song(target, &name, data);
+    }
     open_one(target, &name, data)
 }
 
@@ -121,6 +124,7 @@ fn open_song(target: &mut dyn CommandTarget, name: &str, bytes: Vec<u8>) -> Comm
 
 /// A song's program put in memory at `address` once the firmware is ready, and started there
 /// (it kills the firmware): whatever File > Autorun says, opening a song is playing it.
+#[cfg(any(test, all(feature = "music", not(target_arch = "wasm32"))))]
 fn play(
     target: &mut dyn CommandTarget,
     address: u16,
@@ -159,6 +163,8 @@ fn open_one(target: &mut dyn CommandTarget, name: &str, bytes: Vec<u8>) -> Comma
         Kind::Snapshot => execute(with("snapshot-load", bytes)?, target),
         Kind::Tape => execute(with("tape-insert", bytes)?, target),
         Kind::Script => execute(with("csl-load", bytes)?, target),
+        // by its extension, before (see `open_file`)
+        Kind::Song => open_song(target, name, bytes),
         Kind::Amsdos => {
             let program = bemu_firmware::amsdos_file::parse(&bytes).map_err(|e| failed(format!("{name}: {e}")))?;
             let run = target.settings().is_none_or(|s| s.autorun);

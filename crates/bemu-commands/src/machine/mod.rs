@@ -178,7 +178,7 @@ impl Machine {
     /// entry, in any folder. The machine restarts with it and, with autorun, starts it. What is
     /// typed for it comes back.
     pub fn load(&mut self, name: &str, bytes: Vec<u8>) -> Result<Option<String>, String> {
-        let (name, bytes) = match open_media::archive_entries(&bytes).first() {
+        let (name, bytes) = match open_media::archive_entries(&bytes, &[]).first() {
             Some(entry) => {
                 let data = open_media::archive_file(&bytes, &entry.path).map_err(|e| format!("{name}: {e}"))?;
                 let inner = entry.path.rsplit(['/', '\\']).next().unwrap_or(&entry.path).to_owned();
@@ -208,6 +208,7 @@ impl Machine {
             }
             Kind::Amsdos => return self.start_program(name, &bytes),
             Kind::Script => return Err(format!("{name}: CSL scripts are played by the desktop emulator")),
+            Kind::Song => return Err(format!("{name}: songs are played by the desktop emulator")),
         };
         let old = self.medium.replace(Medium {
             kind,
