@@ -66,7 +66,7 @@ const PRINTER_CHARSETS: [&str; 9] = [
     "usa", "france", "germany", "uk", "denmark", "sweden", "italy", "spain", "japan",
 ];
 
-#[cfg_attr(not(feature = "willy"), allow(dead_code))]
+#[cfg_attr(not(feature = "ext-willy"), allow(dead_code))]
 const WILLY_BASES: &[(&str, &str)] = &[
     ("&FEBC", "&FEBC"),
     ("&FEAC", "&FEAC"),
@@ -484,7 +484,7 @@ fn devices(target: &mut dyn CommandTarget) -> Result<super::DeviceFiles, Command
     Ok(settings(target)?.devices.clone())
 }
 
-#[cfg(feature = "m4")]
+#[cfg(feature = "ext-m4")]
 fn m4_board(files: &super::DeviceFiles) -> Result<bemu_ext_m4::m4::M4Board, String> {
     let sd = files
         .m4_sd
@@ -495,12 +495,12 @@ fn m4_board(files: &super::DeviceFiles) -> Result<bemu_ext_m4::m4::M4Board, Stri
         None => bemu_ext_m4::m4::M4Board::with_bundled_rom(sd),
     }?
     .in_slot(files.m4_slot);
-    #[cfg(all(feature = "m4-wifi", not(target_arch = "wasm32")))]
+    #[cfg(all(feature = "ext-m4-wifi", not(target_arch = "wasm32")))]
     let board = board.with_wifi(files.m4_wifi);
     Ok(board)
 }
 
-#[cfg(feature = "booster")]
+#[cfg(feature = "ext-booster")]
 fn booster(
     files: &super::DeviceFiles,
     model: bemu_ext_booster::booster::Model,
@@ -576,15 +576,15 @@ fn rom_set(id: &str, mb: &Mb) -> Vec<(u8, &'static str)> {
                 (14, "inner://unitools"),
                 (15, "inner://amsdos"),
             ];
-            #[cfg(feature = "nova")]
+            #[cfg(feature = "ext-nova")]
             if mb.has_expansion::<bemu_ext_nova::nova::Nova>() {
                 set.push((1, "inner://unidos-nova"));
             }
-            #[cfg(feature = "albireo")]
+            #[cfg(feature = "ext-albireo")]
             if mb.has_expansion::<bemu_ext_albireo::ch376::Albireo>() {
                 set.push((27, "inner://unidos-albireo"));
             }
-            #[cfg(feature = "m4")]
+            #[cfg(feature = "ext-m4")]
             if mb.has_expansion::<bemu_ext_m4::m4::M4Board>() {
                 set.push((1, "inner://unidos-m4"));
             }

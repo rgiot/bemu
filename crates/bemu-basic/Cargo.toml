@@ -21,4 +21,4 @@ cpclib = { path = "../../../rust.cpcdemotools/cpclib", default-features = false 
 
 [features]
 # an M4 board's disc: autorun from its SD card
-m4 = ["dep:bemu-ext-m4"]
+ext-m4 = ["dep:bemu-ext-m4"]

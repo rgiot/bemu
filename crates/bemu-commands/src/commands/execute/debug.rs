@@ -15,7 +15,7 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             let paused = paused(target);
             set_paused(target, !paused)
         }
-        "debug-reset" | "machine-reset-soft" | "machine-reset-hard" => {
+        "machine-reset-soft" | "machine-reset-hard" => {
             let hard = id == "machine-reset-hard";
             // what was being typed (a queue, a held key, an autorun waiting) is not for the new run
             if let Some((debugger, mb)) = target.debugger_and_motherboard() {
@@ -535,7 +535,7 @@ pub(super) fn state(id: &str, cx: &StateCx) -> Option<CommandState> {
             enabled: debugger.is_some() || cx.has_settings,
             checked: paused,
         },
-        "debug-reset" | "machine-reset-soft" | "machine-reset-hard" => CommandState::enabled(true),
+        "machine-reset-soft" | "machine-reset-hard" => CommandState::enabled(true),
         "debug-step-in"
         | "debug-step-over"
         | "debug-step-out"

@@ -1,4 +1,4 @@
-//! The debugger's windows (Debug > View): they show what the debug server's API shows (the
+//! The debugger's windows (Debug > Code and memory, Debug > Chips): they show what the debug server's API shows (the
 //! same data, see [`DebugServer::inspect`](bemu_debug_server::debug_server::DebugServer::inspect)), and
 //! change things through the commands.
 
@@ -512,14 +512,14 @@ pub(super) fn history(ui: &mut egui::Ui, cx: &mut Cx) {
     if ui
         .checkbox(&mut recording, "Record")
         .on_hover_text(
-            "Keep the instructions run even with no breakpoint (Debug > Record the history)",
+            "Keep the instructions run even with no breakpoint (Debug > History > Record the history)",
         )
         .changed()
     {
         push(bus, "history-record-toggle", None);
     }
     ui.label(format!(
-        "The last {} instructions, the newest at the bottom: {total} NOPs (Debug > Set history size)",
+        "The last {} instructions, the newest at the bottom: {total} NOPs (Debug > History > Set history size)",
         history.len()
     ));
     // at least 20 rows tall when there are more: the window sizes to it

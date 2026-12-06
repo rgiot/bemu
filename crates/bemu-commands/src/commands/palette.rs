@@ -332,7 +332,7 @@ mod tests {
     #[test]
     fn names_ids_and_values_are_found_by_their_letters() {
         assert_eq!(ids("crtc", &[])[0], "machine-crtc");
-        assert_eq!(ids("view: crtc", &[])[0], "view-crtc");
+        assert_eq!(ids("chips: crtc", &[])[0], "view-crtc");
         assert_eq!(ids("crtc 1", &[])[0], "machine-crtc");
         assert_eq!(ids("flip b", &[])[0], "drive-b-flip-disc");
         assert_eq!(ids("snapshot-load", &[])[0], "snapshot-load");
@@ -345,7 +345,7 @@ mod tests {
                 .map(|e| e.label().to_owned())
                 .unwrap()
         };
-        assert_eq!(name("view-crtc"), "View: CRTC");
+        assert_eq!(name("view-crtc"), "Chips: CRTC");
         assert_eq!(name("drive-b-select-disc"), "Drive B: Insert disc image");
         assert_eq!(name("help-about"), "About");
         let crtc = choices().iter().find(|c| c.id == "machine-crtc").unwrap();

@@ -1,4 +1,4 @@
-#![cfg(feature = "dandanator")]
+#![cfg(feature = "ext-dandanator")]
 //! The Dandanator on the expansion port, driven by the Z80 as a romset drives it: its slot 0
 //! boots in place of the firmware, switches zone 0 to slot 3 with Dandare's trigger
 //! (`FD FD` + `LD (IY+d),B`, from RAM), slot 3 then asks for zone 0's flash off at the next RET.

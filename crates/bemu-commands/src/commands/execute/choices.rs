@@ -346,7 +346,7 @@ fn rom_set_state(id: &str, _: &str, cx: &StateCx) -> CommandState {
     let StateCx { mb, .. } = *cx;
     #[allow(unused_mut)]
     let mut available = id != "rom-set-rulezcharge";
-    #[cfg(feature = "m4")]
+    #[cfg(feature = "ext-m4")]
     {
         available |= mb.has_expansion::<bemu_ext_m4::m4::M4Board>();
     }

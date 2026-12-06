@@ -6,5 +6,5 @@ pub mod monitor;
 pub mod joystick;
 pub mod state;
 pub mod input;
-#[cfg(any(feature = "playcity", feature = "digiblaster"))]
+#[cfg(any(feature = "ext-playcity", feature = "ext-digiblaster"))]
 pub mod sound_cards;

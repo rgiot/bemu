@@ -32,7 +32,7 @@ type Callback = Rc<RefCell<Option<Function>>>;
 
 /// The configured machine, its drives 3.5" ones: they read both sides of any disc image.
 /// The card `T` of `old`'s expansion port, if there is one, onto `new`'s.
-#[cfg(any(feature = "dandanator", feature = "nova", feature = "albireo", feature = "m4"))]
+#[cfg(any(feature = "ext-dandanator", feature = "ext-nova", feature = "ext-albireo", feature = "ext-m4"))]
 fn carry_card<T: bemu::expansion_port::ExpansionDevice>(old: &mut Motherboard, new: &mut Motherboard) {
     if let Some(card) = old.unplug_expansion::<T>() {
         new.plug_expansion(card);
@@ -61,7 +61,7 @@ pub struct Emulator {
     /// The discs the page inserted, for a new machine.
     discs: [Option<DiscImage>; 2],
     /// The M4's SD card, in memory: the page's files, whether the board is plugged or not.
-    #[cfg(feature = "m4")]
+    #[cfg(feature = "ext-m4")]
     m4_card: bemu::m4::MemoryCard,
     /// The CPC+ cartridge the page inserted, for a new machine (kept while the model is a CPC+).
     cartridge: Option<bemu::asic::Cartridge>,
@@ -96,7 +96,7 @@ pub struct Emulator {
     /// The debugger without the menus (none with them: theirs is the one): what [`Self::api`]
     /// asks, a debugger in the page's host (cpclib-dap) driving it.
     debugger: Option<bemu::debug_server::DebugServer>,
-    /// The CRTC / Gate Array writes drawn on the picture (Debug > Overlay).
+    /// The CRTC / Gate Array writes drawn on the picture (Video > Overlay).
     overlay: Option<bemu::overlay::Overlay>,
 }
 
@@ -136,7 +136,7 @@ impl Emulator {
             motherboard,
             frame: None,
             discs: [None, None],
-            #[cfg(feature = "m4")]
+            #[cfg(feature = "ext-m4")]
             m4_card: bemu::m4::MemoryCard::new(),
             cartridge: None,
             roms: Vec::new(),
@@ -346,7 +346,7 @@ impl Emulator {
     /// A Dandanator Mini (a 512 KB romset, uploaded: what the CPC programs stays in memory, see
     /// `dandanator_flash`) on the expansion port, in place of the CPC's ROMs: the machine restarts to boot it.
     pub fn insert_dandanator(&mut self, romset: &[u8]) -> Result<(), JsError> {
-        #[cfg(feature = "dandanator")]
+        #[cfg(feature = "ext-dandanator")]
         {
             use bemu::dandanator::Dandanator;
             let machine = self.machine();
@@ -355,7 +355,7 @@ impl Emulator {
             machine.restart();
             Ok(())
         }
-        #[cfg(not(feature = "dandanator"))]
+        #[cfg(not(feature = "ext-dandanator"))]
         {
             let _ = romset;
             Err(JsError::new("this build has no Dandanator"))
@@ -364,7 +364,7 @@ impl Emulator {
 
     /// The Dandanator unplugged; the machine restarts.
     pub fn remove_dandanator(&mut self) {
-        #[cfg(feature = "dandanator")]
+        #[cfg(feature = "ext-dandanator")]
         {
             let machine = self.machine();
             machine.unplug_expansion::<bemu::dandanator::Dandanator>();
@@ -374,18 +374,18 @@ impl Emulator {
 
     /// The Dandanator's flash (512 KB), with what the CPC programmed in it; none without one.
     pub fn dandanator_flash(&self) -> Option<Vec<u8>> {
-        #[cfg(feature = "dandanator")]
+        #[cfg(feature = "ext-dandanator")]
         {
             let machine = self.csl.as_ref().map_or(&self.motherboard, CslRunner::motherboard);
             machine.expansion_port()?.device::<bemu::dandanator::Dandanator>().map(|card| card.flash().to_vec())
         }
-        #[cfg(not(feature = "dandanator"))]
+        #[cfg(not(feature = "ext-dandanator"))]
         None
     }
 
     /// A Nova (an ethernet card with 128 KB of NVRAM, kept in memory) on the expansion port.
     pub fn plug_nova(&mut self) -> Result<(), JsError> {
-        #[cfg(feature = "nova")]
+        #[cfg(feature = "ext-nova")]
         {
             use bemu::nova::Nova;
             let card = Nova::new(None).map_err(|e| JsError::new(&e))?;
@@ -394,20 +394,20 @@ impl Emulator {
             machine.plug_expansion(Box::new(card));
             Ok(())
         }
-        #[cfg(not(feature = "nova"))]
+        #[cfg(not(feature = "ext-nova"))]
         Err(JsError::new("this build has no Nova"))
     }
 
     /// The Nova unplugged.
     pub fn unplug_nova(&mut self) {
-        #[cfg(feature = "nova")]
+        #[cfg(feature = "ext-nova")]
         self.machine().unplug_expansion::<bemu::nova::Nova>();
     }
 
     /// An Albireo (a CH376 board) on the expansion port, its USB key the FAT image `image`: what the CPC
     /// writes stays in memory.
     pub fn insert_albireo(&mut self, image: Vec<u8>) -> Result<(), JsError> {
-        #[cfg(feature = "albireo")]
+        #[cfg(feature = "ext-albireo")]
         {
             use bemu::ch376::Albireo;
             let machine = self.machine();
@@ -415,7 +415,7 @@ impl Emulator {
             machine.plug_expansion(Box::new(Albireo::with_image(image)));
             Ok(())
         }
-        #[cfg(not(feature = "albireo"))]
+        #[cfg(not(feature = "ext-albireo"))]
         {
             let _ = image;
             Err(JsError::new("this build has no Albireo"))
@@ -424,7 +424,7 @@ impl Emulator {
 
     /// The Albireo unplugged.
     pub fn remove_albireo(&mut self) {
-        #[cfg(feature = "albireo")]
+        #[cfg(feature = "ext-albireo")]
         self.machine().unplug_expansion::<bemu::ch376::Albireo>();
     }
 
@@ -434,7 +434,7 @@ impl Emulator {
     /// restarts, so that the firmware finds the ROM. The WiFi, HTTP and the board's web page are not
     /// emulated.
     pub fn plug_m4(&mut self) -> Result<(), JsError> {
-        #[cfg(feature = "m4")]
+        #[cfg(feature = "ext-m4")]
         {
             use bemu::m4::M4Board;
             let card = M4Board::with_bundled_rom_in_memory(self.m4_card.clone()).map_err(|e| JsError::new(&e))?;
@@ -444,13 +444,13 @@ impl Emulator {
             machine.restart();
             Ok(())
         }
-        #[cfg(not(feature = "m4"))]
+        #[cfg(not(feature = "ext-m4"))]
         Err(JsError::new("this build has no M4"))
     }
 
     /// The M4 unplugged; the machine restarts. Its files stay for the next `plug_m4`.
     pub fn unplug_m4(&mut self) {
-        #[cfg(feature = "m4")]
+        #[cfg(feature = "ext-m4")]
         {
             let machine = self.machine();
             machine.unplug_expansion::<bemu::m4::M4Board>();
@@ -460,9 +460,9 @@ impl Emulator {
 
     /// `path` ("games/demo.bin") of the M4's card written with `bytes`, its folders made.
     pub fn m4_put_file(&mut self, path: &str, bytes: Vec<u8>) -> Result<(), JsError> {
-        #[cfg(feature = "m4")]
+        #[cfg(feature = "ext-m4")]
         return self.m4_card.write_file(path, bytes).map_err(|e| JsError::new(&e));
-        #[cfg(not(feature = "m4"))]
+        #[cfg(not(feature = "ext-m4"))]
         {
             let _ = (path, bytes);
             Err(JsError::new("this build has no M4"))
@@ -471,9 +471,9 @@ impl Emulator {
 
     /// The file `path` of the M4's card; none if there is none.
     pub fn m4_get_file(&self, path: &str) -> Option<Vec<u8>> {
-        #[cfg(feature = "m4")]
+        #[cfg(feature = "ext-m4")]
         return self.m4_card.read_file(path);
-        #[cfg(not(feature = "m4"))]
+        #[cfg(not(feature = "ext-m4"))]
         {
             let _ = path;
             None
@@ -482,7 +482,7 @@ impl Emulator {
 
     /// The folder `path` of the M4's card: `[{ name, folder, size }]`, folders first; none if it is not a folder.
     pub fn m4_list(&self, path: &str) -> Option<Array> {
-        #[cfg(feature = "m4")]
+        #[cfg(feature = "ext-m4")]
         return self.m4_card.list(path).map(|entries| {
             entries
                 .into_iter()
@@ -495,7 +495,7 @@ impl Emulator {
                 })
                 .collect()
         });
-        #[cfg(not(feature = "m4"))]
+        #[cfg(not(feature = "ext-m4"))]
         {
             let _ = path;
             None
@@ -504,9 +504,9 @@ impl Emulator {
 
     /// A file, or a folder and what is in it, taken from the M4's card; false if there was none.
     pub fn m4_remove(&mut self, path: &str) -> bool {
-        #[cfg(feature = "m4")]
+        #[cfg(feature = "ext-m4")]
         return self.m4_card.remove(path);
-        #[cfg(not(feature = "m4"))]
+        #[cfg(not(feature = "ext-m4"))]
         {
             let _ = path;
             false
@@ -515,9 +515,9 @@ impl Emulator {
 
     /// A folder (and the ones above it) made on the M4's card.
     pub fn m4_make_dir(&mut self, path: &str) -> Result<(), JsError> {
-        #[cfg(feature = "m4")]
+        #[cfg(feature = "ext-m4")]
         return self.m4_card.make_dir(path).map_err(|e| JsError::new(&e));
-        #[cfg(not(feature = "m4"))]
+        #[cfg(not(feature = "ext-m4"))]
         {
             let _ = path;
             Err(JsError::new("this build has no M4"))
@@ -1067,13 +1067,13 @@ impl Emulator {
         }
         // the cards on the expansion port stay plugged, with what they hold (the Nova's NVRAM, the
         // Albireo's key, the Dandanator's flash)
-        #[cfg(feature = "dandanator")]
+        #[cfg(feature = "ext-dandanator")]
         carry_card::<bemu::dandanator::Dandanator>(&mut self.motherboard, &mut motherboard);
-        #[cfg(feature = "nova")]
+        #[cfg(feature = "ext-nova")]
         carry_card::<bemu::nova::Nova>(&mut self.motherboard, &mut motherboard);
-        #[cfg(feature = "albireo")]
+        #[cfg(feature = "ext-albireo")]
         carry_card::<bemu::ch376::Albireo>(&mut self.motherboard, &mut motherboard);
-        #[cfg(feature = "m4")]
+        #[cfg(feature = "ext-m4")]
         carry_card::<bemu::m4::M4Board>(&mut self.motherboard, &mut motherboard);
         // the cartridge and the upper ROMs stay in (a CPC has no cartridge port: the cartridge waits)
         if motherboard.model().is_plus() {

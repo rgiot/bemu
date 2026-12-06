@@ -52,14 +52,14 @@ flate2 = "1"
 
 [features]
 # the extensions the status bar shows
-playcity = ["bemu-core/playcity"]
-digiblaster = ["bemu-core/digiblaster"]
-m4 = ["dep:bemu-ext-m4"]
-albireo = ["dep:bemu-ext-albireo"]
-nova = ["dep:bemu-ext-nova"]
-booster = ["dep:bemu-ext-booster"]
-dandanator = ["dep:bemu-ext-dandanator"]
-willy = ["dep:bemu-ext-willy", "bemu-core/willy"]
+ext-playcity = ["bemu-core/ext-playcity"]
+ext-digiblaster = ["bemu-core/ext-digiblaster"]
+ext-m4 = ["dep:bemu-ext-m4"]
+ext-albireo = ["dep:bemu-ext-albireo"]
+ext-nova = ["dep:bemu-ext-nova"]
+ext-booster = ["dep:bemu-ext-booster"]
+ext-dandanator = ["dep:bemu-ext-dandanator"]
+ext-willy = ["dep:bemu-ext-willy", "bemu-core/ext-willy"]
 # open / save / folder questions asked by the system's file dialogs (rfd), not the egui browser
 native-dialogs = ["dep:rfd"]
 # the windows of the online catalogues

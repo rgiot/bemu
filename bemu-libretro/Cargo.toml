@@ -10,7 +10,7 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 # the machine: settings, media, input, one frame at a time (bemu::machine); no window, no GPU
-bemu = { path = "..", default-features = false, features = ["unidos", "playcity", "digiblaster"] }
+bemu = { path = "..", default-features = false, features = ["os-unidos", "ext-playcity", "ext-digiblaster"] }
 libretro-sys = "0.1"
 libc = "0.2"
 
