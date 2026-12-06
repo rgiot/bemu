@@ -1,0 +1,15 @@
+# The Nova: NVRAM and a clock, on the expansion port.
+[package]
+name = "bemu-ext-nova"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[dependencies]
+bemu-base = { path = "../bemu-base" }
+bemu-chips = { path = "../bemu-chips" }
+
+# a page's clock: std's panics in a browser
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+web-time = "1"

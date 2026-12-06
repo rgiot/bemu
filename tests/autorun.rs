@@ -1,14 +1,14 @@
-//! Autorun (`amsrust::autorun`): what is typed to start a disc, picked from its catalogue, and a
+//! Autorun (`bemu::autorun`): what is typed to start a disc, picked from its catalogue, and a
 //! disc that starts by itself on the machine of the Android frontend (UniDOS, the M4 and
 //! RulezCharge plugged).
 
-use amsrust::autorun::{
+use bemu::autorun::{
     boot_seconds, disc_command, media_kind, MediaKind, AUTORUN_AT_SECONDS, AUTORUN_EXPANDED_AT_SECONDS,
 };
-use amsrust::disc_image::load_dsk;
-use amsrust::fdc::FdcDrive;
-use amsrust::motherboard::{Motherboard, MotherboardBuilder};
-use amsrust::typist::{Typist, T_STATES_PER_SECOND};
+use bemu::disc_image::load_dsk;
+use bemu::fdc::FdcDrive;
+use bemu::motherboard::{Motherboard, MotherboardBuilder};
+use bemu::typist::{Typist, T_STATES_PER_SECOND};
 
 
 /// A data disc holding `files` (name, load and run address, bytes) as AMSDOS binaries.
@@ -59,11 +59,11 @@ fn the_benediction_discs_run_their_menus() {
 /// The machine bemu-droid builds: a 6128, the M4 (SD card in memory), UniDOS and RulezCharge.
 #[cfg(all(feature = "m4", feature = "unidos"))]
 fn droid_machine() -> Motherboard {
-    use amsrust::roms::load_rom;
+    use bemu::roms::load_rom;
     let mut motherboard = MotherboardBuilder::default().build();
-    let m4 = amsrust::m4::M4Board::with_bundled_rom_in_memory(amsrust::m4::MemoryCard::new())
+    let m4 = bemu::m4::M4Board::with_bundled_rom_in_memory(bemu::m4::MemoryCard::new())
         .unwrap()
-        .in_slot(amsrust::m4::M4_ROM_SLOT_WITH_UNIDOS);
+        .in_slot(bemu::m4::M4_ROM_SLOT_WITH_UNIDOS);
     motherboard.plug_expansion(Box::new(m4));
     let mut slots = vec![
         (1, "inner://unidos-m4"),
@@ -114,7 +114,7 @@ fn a_disc_starts_by_itself_on_unidos_and_the_m4() {
     let mut motherboard = droid_machine();
     motherboard.fdc_mut().insert_image(FdcDrive::A, Some(disc));
     assert_eq!(boot_seconds(&motherboard), AUTORUN_EXPANDED_AT_SECONDS);
-    let mut typist = amsrust::autorun::typist(&text, &motherboard);
+    let mut typist = bemu::autorun::typist(&text, &motherboard);
     let started = run_until_started(&mut motherboard, &mut typist);
     // UniDOS and the M4 boot until 3.7 s: keys typed before were lost
     assert!((3.0..AUTORUN_EXPANDED_AT_SECONDS).contains(&started), "typing started at {started:.2} s");
@@ -135,7 +135,7 @@ fn a_disc_starts_by_itself_on_a_stock_6128() {
     let mut motherboard = MotherboardBuilder::default().build();
     motherboard.fdc_mut().insert_image(FdcDrive::A, Some(disc.clone()));
     assert_eq!(boot_seconds(&motherboard), AUTORUN_AT_SECONDS);
-    let mut typist = amsrust::autorun::typist(&disc_command(&disc).unwrap(), &motherboard);
+    let mut typist = bemu::autorun::typist(&disc_command(&disc).unwrap(), &motherboard);
     let started = run_until_started(&mut motherboard, &mut typist);
     // BASIC's prompt waits for a key at 0.8 s: not the 3 s a fixed delay takes
     assert!((0.5..1.5).contains(&started), "typing started at {started:.2} s");
@@ -148,7 +148,7 @@ fn the_typing_waits_for_basic_on_a_464_too() {
     let mut builder = MotherboardBuilder::default();
     builder.set_model("464".parse().unwrap());
     let mut motherboard = builder.build();
-    let mut typist = amsrust::autorun::typist("PRINT 1\\(RET)", &motherboard);
+    let mut typist = bemu::autorun::typist("PRINT 1\\(RET)", &motherboard);
     let started = run_until_started(&mut motherboard, &mut typist);
     assert!((0.5..1.5).contains(&started), "typing started at {started:.2} s");
     run(&mut motherboard, &mut typist, 2.0);

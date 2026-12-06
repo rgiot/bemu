@@ -1,0 +1,12 @@
+# Willy, PulkoMandy's adapter for Serdaco's OPL3LPT (an OPL3) and S2P (a General MIDI synth).
+[package]
+name = "bemu-ext-willy"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[dependencies]
+bemu-chips = { path = "../bemu-chips" }
+nuked-opl3 = "0.1"
+rustysynth = "1.3"

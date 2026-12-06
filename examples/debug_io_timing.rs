@@ -4,9 +4,9 @@
 //!
 //! `cargo run --release --example debug_io_timing`
 
-use amsrust::chip::{Activable, Chip};
-use amsrust::motherboard::MotherboardBuilder;
-use amsrust::z80::{Reg16, Z80Pin};
+use bemu::chip::{Activable, Chip};
+use bemu::motherboard::MotherboardBuilder;
+use bemu::z80::{Reg16, Z80Pin};
 
 fn main() {
     let programs: &[(&str, &[u8])] = &[
@@ -25,10 +25,10 @@ fn main() {
             .build();
         mb.write_buffer(0x4000, bytes);
         mb.write_buffer(0x4004, &[0, 0, 0, 0, 0, 0, 0, 0]);
-        mb.cpu_mut().reg16_mut(amsrust::z80::Reg16::Pc).set(0x4000);
+        mb.cpu_mut().reg16_mut(bemu::z80::Reg16::Pc).set(0x4000);
         mb.cpu_mut().reg16_mut(Reg16::Bc).set(0xbc00 | 0x00f5);
         mb.cpu_mut().reg16_mut(Reg16::Hl).set(0x5000);
-        use amsrust::z80::HasValue;
+        use bemu::z80::HasValue;
         // align on an instruction boundary then count ticks until PC moves
         let mut t = 0u32;
         let mut events = Vec::new();

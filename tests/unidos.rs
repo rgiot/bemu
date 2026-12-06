@@ -2,10 +2,10 @@
 //! UniDOS and its nodes, from the ROMs embedded in the executable, on a Nova and an Albireo
 //! (its key a folder): booted, UniDOS keeps its context in the Nova's NVRAM.
 
-use amsrust::ch376::Albireo;
-use amsrust::motherboard::MotherboardBuilder;
-use amsrust::nova::Nova;
-use amsrust::roms::load_rom;
+use bemu::ch376::Albireo;
+use bemu::motherboard::MotherboardBuilder;
+use bemu::nova::Nova;
+use bemu::roms::load_rom;
 
 #[test]
 fn unidos_boots_on_its_nodes() {

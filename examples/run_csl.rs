@@ -2,9 +2,9 @@
 //! (`--drive-a 3.5`, `--drive-b 3.5`: a double-sided 3.5" drive instead of a 3" one)
 //!
 //! Screenshots requested by SSM codes are written as
-//! `AMSRUST_<crtc>_<code>.png` in the given directory.
+//! `BEMU_<crtc>_<code>.png` in the given directory.
 
-use amsrust::csl_runner::CslRunner;
+use bemu::csl_runner::CslRunner;
 
 fn main() {
     let mut args = std::env::args().skip(1);
@@ -17,7 +17,7 @@ fn main() {
 
     let mut runner = CslRunner::new(output);
     let (mut display, mut curvature, mut black_level) =
-        (amsrust::display::DisplayMode::Raw, 0.0f32, 0u8);
+        (bemu::display::DisplayMode::Raw, 0.0f32, 0u8);
     while let Some(option) = args.next() {
         let unit = match option.as_str() {
             "--display" | "--curvature" | "--black-level" => {
@@ -58,7 +58,7 @@ fn main() {
             });
         runner.set_drive_kind(unit, kind);
     }
-    runner.set_display_filter((!display.is_raw()).then(|| display.filter_on(true, curvature)));
+    runner.set_display_filter((!display.is_raw()).then(|| display.filter_on(true, curvature, 0.0)));
     runner.set_black_level(black_level);
     runner.set_verbose(true);
     match runner.run_file(&script) {

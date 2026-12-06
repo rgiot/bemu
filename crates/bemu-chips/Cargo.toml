@@ -1,0 +1,33 @@
+# The chips of a CPC and of a CPC+: the Z80, the CRTCs, the Gate Array and the ASIC, the PSG,
+# the PPI, the FDC, the memory and its paging (PAL, RAM expansions), the keyboard, the expansion
+# port.
+[package]
+name = "bemu-chips"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[dependencies]
+bemu-base = { path = "../bemu-base" }
+bemu-media = { path = "../bemu-media" }
+num = "0.4.0"
+lazy_static = "1.4.0"
+array-init = "2.0.0"
+delegate = "0.5.1"
+ym2149 = "0.9.1"
+smallvec = "1.6.1"
+# the CPC+ cartridges
+cpclib-cpr = { path = "../../../rust.cpcdemotools/cpclib-cpr" }
+cpclib-disc = { path = "../../../rust.cpcdemotools/cpclib-disc", default-features = false }
+
+# the Z80's instructions as cpclib's tokens (its disassembler)
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+cpclib = { path = "../../../rust.cpcdemotools/cpclib", default-features = false }
+cpclib-tokens = { path = "../../../rust.cpcdemotools/cpclib-tokens" }
+cpclib-asm = { path = "../../../rust.cpcdemotools/cpclib-asm", default-features = false, features = ["colored_errors", "hfe"] }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+cpclib = { path = "../../../rust.cpcdemotools/cpclib", default-features = false }
+cpclib-tokens = { path = "../../../rust.cpcdemotools/cpclib-tokens", default-features = false }
+cpclib-asm = { path = "../../../rust.cpcdemotools/cpclib-asm", default-features = false }

@@ -1,7 +1,7 @@
 //! `probe_hsync <script.csl> [pulses]`: plays the script, then lists the C-HSYNC pulses the Gate Array
 //! sends to the monitor (start tick, width in 1/16 usec, gap since the previous pulse's start), to see
 //! which sync pulses a CRTC type really makes of a test (Shaker's R2/R3 updates during the HSYNC).
-use amsrust::csl_runner::CslRunner;
+use bemu::csl_runner::CslRunner;
 
 fn main() {
     let mut args = std::env::args().skip(1);

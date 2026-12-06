@@ -7,7 +7,7 @@ use std::sync::mpsc::{Receiver, Sender};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use amsrust::audio_mix::Pacing;
+use bemu::audio_mix::Pacing;
 use ndk::native_window::NativeWindow;
 
 use crate::audio::AudioOut;

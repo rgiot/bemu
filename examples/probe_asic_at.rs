@@ -1,7 +1,7 @@
 //! After a CSL script, run until the PC hits an address `n` times, printing the CPC+ ASIC's
 //! registers (PRI, SPLT, SSA, SSCR, IVR, DCSR), the Gate Array's R52 and the CRTC counters each
 //! time: `probe_asic_at <script.csl> <pc_hex> <hits> [max_instr]`.
-use amsrust::csl_runner::CslRunner;
+use bemu::csl_runner::CslRunner;
 
 fn main() {
     let mut a = std::env::args().skip(1);

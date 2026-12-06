@@ -1,10 +1,10 @@
 //! After a CSL script: for one picture line, the GA's view of where the display starts: per tick
 //! around `from..to` (picture pixels), the colour, DISPEN, the HSYNC as the GA sees it and the video
 //! mode in use. `probe_display_start <script.csl> <picture line> <from_x> <to_x>`
-use amsrust::chip::Chip;
-use amsrust::csl_runner::CslRunner;
-use amsrust::ga::GateArrayPin;
-use amsrust::monitor::Monitor;
+use bemu::chip::Chip;
+use bemu::csl_runner::CslRunner;
+use bemu::ga::GateArrayPin;
+use bemu::monitor::Monitor;
 
 fn main() {
     let mut a = std::env::args().skip(1);
@@ -39,7 +39,7 @@ fn main() {
                     .iter()
                     .enumerate()
                     .map(|(i, ink)| {
-                        let c: amsrust::ga::RgbLevels = (*ink).into();
+                        let c: bemu::ga::RgbLevels = (*ink).into();
                         format!(
                             "{i}:({:.0},{:.0},{:.0})",
                             c.r() * 2.55,
@@ -78,7 +78,7 @@ fn main() {
                     mb.ga().rmr(),
                     mb.crtc().hsync() as u8,
                     mb.crtc().hcc,
-                    mb.crtc().get_pin(amsrust::crtc::CrtcPin::DE) as u8
+                    mb.crtc().get_pin(bemu::crtc::CrtcPin::DE) as u8
                 );
             }
         }

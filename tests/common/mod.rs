@@ -3,12 +3,12 @@
 //! what ended up on screen.
 #![allow(dead_code)]
 
-use amsrust::chip::*;
-use amsrust::crtc::*;
-use amsrust::ga::*;
-use amsrust::keyboard::CpcKey;
-use amsrust::monitor::*;
-use amsrust::motherboard::Motherboard;
+use bemu::chip::*;
+use bemu::crtc::*;
+use bemu::ga::*;
+use bemu::keyboard::CpcKey;
+use bemu::monitor::*;
+use bemu::motherboard::Motherboard;
 
 /// A keypress must outlast a few keyboard scans (once per 50Hz frame) and the
 /// firmware's debounce, whatever the phase it lands on, but stay below its

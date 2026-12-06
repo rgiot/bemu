@@ -4,7 +4,7 @@
 //! sprite drawn several times per frame (rings, enemies).
 //! `probe_sprite_mux <script.csl> [frames] [quiet]`: `quiet` prints only the changes made while
 //! the picture is drawn (line < 272) and a line per frame that has some.
-use amsrust::csl_runner::CslRunner;
+use bemu::csl_runner::CslRunner;
 
 fn main() {
     let mut a = std::env::args().skip(1);
@@ -17,7 +17,7 @@ fn main() {
     runner.run_text(&text, &base).expect("csl");
     let mb = runner.motherboard_mut();
     // start on a VSYNC
-    let in_vsync = |mb: &amsrust::motherboard::Motherboard| mb.crtc().vsync();
+    let in_vsync = |mb: &bemu::motherboard::Motherboard| mb.crtc().vsync();
     while in_vsync(mb) {
         mb.execute_next_opcode_no_video();
     }
@@ -39,7 +39,7 @@ fn main() {
     let mut was_vsync = true;
     let mut moves = vec![0usize; 16];
     let mut pixel_writes = vec![0usize; 16];
-    let line = |mb: &amsrust::motherboard::Motherboard| {
+    let line = |mb: &bemu::motherboard::Motherboard| {
         let c = mb.crtc().counters();
         // a CRTC row is 8 lines on this game (R9=7)
         (c.vcc as usize) * 8 + c.vlc as usize

@@ -1,12 +1,12 @@
 //! Smoke tests for the official Shaker test-suite bundle
 //! (`validation/Shaker_CSL/`, from <https://shaker.logonsystem.eu/Shaker_CSL.zip>)
-//! and its [`amsrust::shakerland::Manifest`]. The suite itself takes hours
+//! and its [`bemu::shakerland::Manifest`]. The suite itself takes hours
 //! (see `examples/run_shaker_suite.rs`, meant to be started and left
 //! running); these just check the plumbing before that runs unattended.
 
 mod common;
 
-use amsrust::csl_runner::CslRunner;
+use bemu::csl_runner::CslRunner;
 use common::screen_lines;
 use std::path::Path;
 
@@ -14,7 +14,7 @@ const SHAKER_CSL: &str = "validation/Shaker_CSL";
 
 fn scratch_dir(name: &str) -> std::path::PathBuf {
     let dir = std::env::temp_dir().join(format!(
-        "amsrust_shaker_suite_{name}_{}",
+        "bemu_shaker_suite_{name}_{}",
         std::process::id()
     ));
     std::fs::create_dir_all(&dir).unwrap();
@@ -47,12 +47,12 @@ fn every_module_s_top_level_script_parses_and_chains_to_five_crtc_types() {
 fn the_disc_image_is_present_and_loadable() {
     let bytes = std::fs::read(Path::new(SHAKER_CSL).join("shaker27.dsk"))
         .expect("shaker27.dsk must be bundled");
-    amsrust::disc_image::load_dsk(&bytes).expect("shaker27.dsk must be a valid DSK image");
+    bemu::disc_image::load_dsk(&bytes).expect("shaker27.dsk must be a valid DSK image");
 }
 
 #[test]
 fn the_shakerland_manifest_covers_every_module_the_site_publishes() {
-    let manifest = amsrust::shakerland::Manifest::bundled();
+    let manifest = bemu::shakerland::Manifest::bundled();
     // spot-checked against the site's own /api/tests: A1/A is "UPDATE VRAM VS
     // CRTC/GA" sub-test A, code 0001 - modules A-D are published, E is not yet.
     assert_eq!(manifest.file_stem('A', 0, 0x0001), "A1_CRTC0_A");

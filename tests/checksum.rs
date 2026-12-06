@@ -1,4 +1,4 @@
-use amsrust::{debug::Monitor, motherboard::MotherboardBuilder};
+use bemu::{debug::Monitor, motherboard::MotherboardBuilder};
 use cpclib_macros::assemble;
 
 const CRTC_32: &[u8] = assemble!(

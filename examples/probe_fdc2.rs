@@ -1,6 +1,6 @@
 //! Run a CSL script with FDC command logging on, then print the commands
 //! issued so far. `probe_fdc2 <script.csl> [more_seconds]`
-use amsrust::csl_runner::CslRunner;
+use bemu::csl_runner::CslRunner;
 
 fn main() {
     let mut a = std::env::args().skip(1);

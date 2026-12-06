@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Play a demo from reset in amsrust and in CPCSyntaxError with the same screenshot cadence, then match each
-amsrust picture with the closest CPCSyntaxError one (within +-window shots: disc loading time differs) and
+"""Play a demo from reset in bemu and in CPCSyntaxError with the same screenshot cadence, then match each
+bemu picture with the closest CPCSyntaxError one (within +-window shots: disc loading time differs) and
 list the pictures that have no good match. CPCSyntaxError is not ground truth: look at the listed pairs.
 
   demo_align.py <demo name> [step_s=0.5] [count=120] [window=8] [out_dir]"""

@@ -1,9 +1,9 @@
 //! After a CSL script, one frame line by line: the counters at the start of
 //! the line, R1/R4/R9, how many characters have DE on, and the first address.
 //! `probe_rows <script.csl> [lines]`
-use amsrust::chip::Chip;
-use amsrust::crtc::CrtcPin;
-use amsrust::csl_runner::CslRunner;
+use bemu::chip::Chip;
+use bemu::crtc::CrtcPin;
+use bemu::csl_runner::CslRunner;
 
 fn main() {
     let mut a = std::env::args().skip(1);

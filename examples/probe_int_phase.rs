@@ -1,9 +1,9 @@
 //! After a CSL script, for the next `<ms>` ms: each time the gate array pulls /INT of the Z80 low, print the
 //! tick (1/16 us) of the microsecond it falls in, the PC and the Z80 state, and the delay in ticks until the
 //! interrupt response reaches PC 0x38/0x39: `probe_int_phase <script.csl> <ms>`
-use amsrust::chip::Chip;
-use amsrust::csl_runner::CslRunner;
-use amsrust::z80::Z80Pin;
+use bemu::chip::Chip;
+use bemu::csl_runner::CslRunner;
+use bemu::z80::Z80Pin;
 
 fn main() {
     let mut a = std::env::args().skip(1);

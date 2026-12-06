@@ -1,0 +1,18 @@
+# What every part of the emulator shares: the chips' pins, bit helpers, counters, the CPC models,
+# the ROMs embedded in the executable, the symbols, the audio mixing.
+[package]
+name = "bemu-base"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[dependencies]
+num = "0.4.0"
+
+[features]
+# the embedded ROMs of the extensions
+m4 = []
+m4-wifi = ["m4"]
+unidos = []
+orgams = []

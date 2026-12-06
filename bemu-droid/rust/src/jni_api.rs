@@ -422,8 +422,8 @@ pub extern "system" fn Java_org_bemu_droid_Native_hasCrt(_env: JNIEnv, _this: JO
 #[no_mangle]
 pub extern "system" fn Java_org_bemu_droid_Native_keyLegends(mut env: JNIEnv, _this: JObject, language: JString) -> jni::sys::jstring {
     let layout = match string(&mut env, &language).as_str() {
-        "fr" => amsrust::keyboard::KeyboardLayout::French,
-        _ => amsrust::keyboard::KeyboardLayout::Uk,
+        "fr" => bemu::keyboard::KeyboardLayout::French,
+        _ => bemu::keyboard::KeyboardLayout::Uk,
     };
     let lines: Vec<String> = (0..80)
         .map(|index| layout.legend(index).map_or(String::new(), |(normal, shifted)| format!("{normal}\t{shifted}")))

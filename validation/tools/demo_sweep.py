@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Snapshots of a demo at every screenshot of its CSL script (taken by CPCSyntaxError), then each snapshot
-played in amsrust and in CPCSyntaxError and compared frame by frame (snap_compare.py).
+played in bemu and in CPCSyntaxError and compared frame by frame (snap_compare.py).
 
   demo_sweep.py <demo name> [frames=8] [out_dir]        e.g. demo_sweep.py amazing
 

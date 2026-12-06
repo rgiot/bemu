@@ -1,9 +1,9 @@
 //! After a CSL script: for CRTC line N after a VSYNC start, print per GA tick
 //! the RGB, DISPEN and HSYNC state inside given tick ranges.
 //! `probe_line_pixels <script.csl> <line> <from_tick> <to_tick> [<from2> <to2>]`
-use amsrust::chip::Chip;
-use amsrust::csl_runner::CslRunner;
-use amsrust::ga::GateArrayPin;
+use bemu::chip::Chip;
+use bemu::csl_runner::CslRunner;
+use bemu::ga::GateArrayPin;
 
 fn main() {
     let mut a = std::env::args().skip(1);

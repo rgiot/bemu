@@ -14,7 +14,7 @@ try {
     const { Bemu, WorkerTransport } = await import(pathToFileURL(join(dir, 'bemu.js')));
     const { Engine, LocalTransport } = await import(pathToFileURL(join(dir, 'engine.js')));
 
-    // The pacing lives in the core now (`amsrust::pacer`, tested in Rust): the stub core runs one
+    // The pacing lives in the core now (`bemu::pacer`, tested in Rust): the stub core runs one
     // frame per `pacer_tick`, so that these tests keep to what the page's JavaScript does.
     function pacerCore(core, advance = () => {}) {
         let running = false;

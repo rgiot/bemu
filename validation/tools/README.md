@@ -42,7 +42,7 @@ commit's results are kept in `$SHAKER_WORK/regress/<sha>/` and reused, so the ba
    `side.png` (ours left, reference right).
 3. Trace the CRTC register writes and compare them with the oracle:
 
-       AMSRUST_TRACE_REG=1 ./shaker_one.sh A O 2        # lines "W R4<-38 C0= C4= C9=" in res_AO_2.log
+       BEMU_TRACE_REG=1 ./shaker_one.sh A O 2        # lines "W R4<-38 C0= C4= C9=" in res_AO_2.log
        cd $SHAKER_WORK/cpcse/build
        CPCSE_TRACE_REG="0,1,4,5,6,9,12,13" CPCSE_TRACE_REG_MAX=3000000 \
          ./cpcse --csl $SHAKER_WORK/bundle_AO/MODULE_A/SHAKER-A-0.CSL --out OUT \
@@ -96,7 +96,7 @@ mostly *not* a CRTC/GA bug:
 
 ## Debug switches
 
-- `AMSRUST_TRACE_REG=1`: every CRTC register write with C0/C4/C9 (stderr; each
+- `BEMU_TRACE_REG=1`: every CRTC register write with C0/C4/C9 (stderr; each
   write appears several times, `trace_compare.py` collapses them).
 - Examples worth knowing: `probe_frame_writes`, `probe_rows`, `probe_line_stats`,
   `probe_line_pixels`, `probe_trace`, `dump_ram`, `disasm_bin`, `run_csl`,

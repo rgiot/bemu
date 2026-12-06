@@ -4,8 +4,8 @@
 //! the extra 64K pages of a 512K machine) and wherever the stack sits
 //! (bank boundaries, 0x0000/0xFFFF wrap-around).
 
-use amsrust::motherboard::{Motherboard, MotherboardBuilder};
-use amsrust::z80::{HasValue, Reg16};
+use bemu::motherboard::{Motherboard, MotherboardBuilder};
+use bemu::z80::{HasValue, Reg16};
 
 const CODE: u16 = 0x9000;
 /// Stack positions worth probing: wrap-around, 16K bank boundaries, plain.

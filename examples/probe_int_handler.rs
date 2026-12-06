@@ -1,7 +1,7 @@
 //! After a CSL script: wait for the next interrupt (PC reaching #0038) and
 //! print the next instructions with their duration in T-states (CPC
 //! rounding), PC and bytes. `probe_int_handler <script.csl> [count] [skip_interrupts]`
-use amsrust::csl_runner::CslRunner;
+use bemu::csl_runner::CslRunner;
 
 fn main() {
     let mut a = std::env::args().skip(1);

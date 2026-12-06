@@ -1,7 +1,7 @@
 //! After a CSL script, print every CRTC register write (C0, C4, C9, reg=value)
 //! of the next `<frames>` VSYNC-to-VSYNC frames, collapsing identical frames.
 //! `probe_frame_writes <script.csl> [<frames>]`
-use amsrust::csl_runner::CslRunner;
+use bemu::csl_runner::CslRunner;
 
 fn main() {
     let mut a = std::env::args().skip(1);

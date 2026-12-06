@@ -9,8 +9,8 @@
 //!
 //! `cargo run --release --example debug_blight_screen -- <BLIGHT.DSK path> [steps]`
 
-use amsrust::csl_runner::CslRunner;
-use amsrust::z80::{HasValue, Reg16};
+use bemu::csl_runner::CslRunner;
+use bemu::z80::{HasValue, Reg16};
 
 fn main() {
     let mut args = std::env::args().skip(1);
@@ -83,7 +83,7 @@ fn main() {
     }
 }
 
-fn dump(mb: &amsrust::motherboard::Motherboard, base: u16) {
+fn dump(mb: &bemu::motherboard::Motherboard, base: u16) {
     for row in 0..16u16 {
         let addr = base.wrapping_add(row * 16);
         eprint!("{addr:04X}:");

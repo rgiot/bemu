@@ -5,7 +5,7 @@
 //!
 //! `cargo run --release --example debug_hbl_idle -- <HBL.DSK path>`
 
-use amsrust::csl_runner::CslRunner;
+use bemu::csl_runner::CslRunner;
 
 fn main() {
     let mut args = std::env::args().skip(1);

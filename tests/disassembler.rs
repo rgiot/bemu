@@ -1,8 +1,8 @@
 //! The debugger's disassembler (`Motherboard::disassemble_instruction_at`):
 //! instruction boundaries and tokens for each prefix page, decoded from
-//! the opcode bits (`amsrust::z80::decoder`).
+//! the opcode bits (`bemu::z80::decoder`).
 
-use amsrust::motherboard::MotherboardBuilder;
+use bemu::motherboard::MotherboardBuilder;
 use cpclib_asm::preamble::{
     BinaryOperation, DataAccess, Expr, IndexRegister16, Mnemonic, Register16, Register8, Token,
 };

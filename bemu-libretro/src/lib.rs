@@ -1,9 +1,9 @@
-//! bemu as a libretro core: the machine is `amsrust::machine`, this only speaks the libretro C API.
+//! bemu as a libretro core: the machine is `bemu::machine`, this only speaks the libretro C API.
 
-use amsrust::frame::FRAME_T_STATES;
-use amsrust::keyboard::{CpcKey, KeyboardLayout};
-use amsrust::machine::{Config, Input, Machine, JOY_DOWN, JOY_FIRE1, JOY_FIRE2, JOY_LEFT, JOY_RIGHT, JOY_UP};
-use amsrust::psg::AudioConfig;
+use bemu::frame::FRAME_T_STATES;
+use bemu::keyboard::{CpcKey, KeyboardLayout};
+use bemu::machine::{Config, Input, Machine, JOY_DOWN, JOY_FIRE1, JOY_FIRE2, JOY_LEFT, JOY_RIGHT, JOY_UP};
+use bemu::psg::AudioConfig;
 use libretro_sys::*;
 use std::cell::RefCell;
 use std::ffi::{c_char, c_uint, c_void, CStr};
@@ -174,7 +174,7 @@ pub extern "C" fn retro_run() {
 }
 
 fn state(c: &Core) -> Vec<u8> {
-    c.machine.as_ref().and_then(|m| amsrust::snapshot::save_sna_bytes(&m.motherboard).ok()).unwrap_or_default()
+    c.machine.as_ref().and_then(|m| bemu::snapshot::save_sna_bytes(&m.motherboard).ok()).unwrap_or_default()
 }
 #[no_mangle] pub extern "C" fn retro_serialize_size() -> usize { core(|c| state(c).len()) }
 
@@ -187,7 +187,7 @@ pub unsafe extern "C" fn retro_serialize(data: *mut c_void, size: usize) -> bool
 #[no_mangle]
 pub unsafe extern "C" fn retro_unserialize(data: *const c_void, size: usize) -> bool {
     let sna = std::slice::from_raw_parts(data as *const u8, size);
-    core(|c| c.machine.as_mut().is_some_and(|m| amsrust::snapshot::load_sna_bytes(&mut m.motherboard, sna).is_ok()))
+    core(|c| c.machine.as_mut().is_some_and(|m| bemu::snapshot::load_sna_bytes(&mut m.motherboard, sna).is_ok()))
 }
 
 #[cfg(test)]
@@ -205,7 +205,7 @@ mod tests {
 
     #[test]
     fn a_snapshot_runs_and_comes_back_through_the_save_state() {
-        let sna = amsrust::snapshot::save_sna_bytes(&Machine::new(Config::default(), std::env::temp_dir()).unwrap().motherboard).unwrap();
+        let sna = bemu::snapshot::save_sna_bytes(&Machine::new(Config::default(), std::env::temp_dir()).unwrap().motherboard).unwrap();
         retro_set_environment(env);
         retro_set_video_refresh(video);
         retro_set_audio_sample_batch(audio);

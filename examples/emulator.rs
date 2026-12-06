@@ -1,4 +1,4 @@
-use amsrust::{debug::Monitor, motherboard::MotherboardBuilder};
+use bemu::{debug::Monitor, motherboard::MotherboardBuilder};
 
 fn main() {
     let mut motherboard = MotherboardBuilder::default().build();

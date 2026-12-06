@@ -16,10 +16,10 @@
 //!   CRTCs it can be (bit n: CRTC n); none may rule out the CRTC emulated, together they must
 //!   leave it alone, and TestCRTC must return it.
 
-use amsrust::crtc::CrtcType;
-use amsrust::keyboard::CpcKey;
-use amsrust::motherboard::{CpcModel, Motherboard, MotherboardBuilder};
-use amsrust::z80::{HasValue, Reg16, Reg8};
+use bemu::crtc::CrtcType;
+use bemu::keyboard::CpcKey;
+use bemu::motherboard::{CpcModel, Motherboard, MotherboardBuilder};
+use bemu::z80::{HasValue, Reg16, Reg8};
 
 const CRTCS: [CrtcType; 5] = [
     CrtcType::Crtc0,

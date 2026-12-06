@@ -4,10 +4,10 @@
 //! of them executed back to back form a 16-bit request code that the
 //! emulator surfaces via `Z80::take_ssm_codes`.
 
-use amsrust::motherboard::MotherboardBuilder;
-use amsrust::z80::{HasValue, Reg16};
+use bemu::motherboard::MotherboardBuilder;
+use bemu::z80::{HasValue, Reg16};
 
-fn run(load: u16, exec: u16, code: &[u8]) -> amsrust::motherboard::Motherboard {
+fn run(load: u16, exec: u16, code: &[u8]) -> bemu::motherboard::Motherboard {
     let mut motherboard = MotherboardBuilder::default()
         .disable_lower_rom()
         .disable_upper_rom()

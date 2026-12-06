@@ -6,5 +6,5 @@ v1.3 (https://github.com/llopis/amstrad-diagnostics/releases/download/v1.3/Amstr
 
 It's a hardware self-test tool for real Amstrad CPC machines (lower/upper
 RAM, ROM, keyboard, soak test). Used here as an independent, real-world
-correctness check for amsrust's memory/keyboard emulation - see
+correctness check for bemu's memory/keyboard emulation - see
 `tests/amstrad_diagnostics.rs`.

@@ -1,6 +1,6 @@
 //! After a CSL script, write the 64K the Z80 sees to a file.
 //! `dump_ram <script.csl> <out.bin>`
-use amsrust::csl_runner::CslRunner;
+use bemu::csl_runner::CslRunner;
 
 fn main() {
     let mut a = std::env::args().skip(1);

@@ -10,7 +10,7 @@ bemu-droid/
 │   ├── src/config.rs   the settings and the machine they make
 │   ├── src/machine.rs  media, autorun, touch input, a frame at a time (tested on the host)
 │   ├── src/runner.rs   the emulation thread: the machine, the surface, the sound
-│   ├── src/gfx.rs      wgpu (Vulkan, else GLES) and amsrust::display::Picture
+│   ├── src/gfx.rs      wgpu (Vulkan, else GLES) and bemu::display::Picture
 │   ├── src/audio.rs    AAudio through cpal; the sound paces the emulation
 │   ├── src/jni_api.rs  what org.bemu.droid.Native calls
 │   └── build-android.sh
@@ -27,7 +27,7 @@ bemu-droid/
   - A tape gets `|TAPE` then `RUN"`.
   - A cartridge boots on its own.
 
-  This is `amsrust::autorun`, which the desktop also has (`--autorun`).
+  This is `bemu::autorun`, which the desktop also has (`--autorun`).
 - **The CTM644** (on by default): the colour monitor's picture is drawn by the GPU, using the same CRT model as the desktop
   and the web page. It needs Vulkan with compute shaders. Without them the picture is shown raw. If the phone is too
   slow, turn it off in the settings to get the raw picture, which is the cheapest.

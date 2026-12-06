@@ -1,6 +1,6 @@
 //! After a CSL script, histogram of PCs over N instructions and a hex dump
 //! of a memory range. `probe_pc <script.csl> <instructions> [dump_from_hex dump_len]`
-use amsrust::csl_runner::CslRunner;
+use bemu::csl_runner::CslRunner;
 use std::collections::BTreeMap;
 
 fn main() {

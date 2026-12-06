@@ -1,6 +1,6 @@
 //! Run a CSL script, then print where the machine is: PC samples, CRTC
 //! registers, GA modes, interrupt state. `probe_state <script.csl> [samples]`
-use amsrust::csl_runner::CslRunner;
+use bemu::csl_runner::CslRunner;
 
 fn main() {
     let mut a = std::env::args().skip(1);

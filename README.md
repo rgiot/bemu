@@ -1,4 +1,4 @@
-# amsrust
+# bemu
 
 Amstrad CPC emulator written in Rust.
 
@@ -217,7 +217,7 @@ crate, clocked at the CPC's 1MHz (the gate array's CCLK). The library has no
 audio-device dependency: enable an output and collect samples yourself.
 
 ```rust
-use amsrust::psg::AudioConfig;
+use bemu::psg::AudioConfig;
 motherboard.set_audio_output(Some(AudioConfig::stereo(48_000))); // or ::mono
 // ... run the machine ...
 let samples: Vec<f32> = motherboard.take_audio_samples(); // interleaved L/R
@@ -261,6 +261,19 @@ cargo run --release -- --console --dsk demo.dsk --record demo.mp4 --seconds 30
 cargo run --release -- --dsk game.dsk --record game.mkv
 ```
 
+A CRT's phosphors keep glowing a little once the beam has gone: a moving sprite leaves a fading
+trail. `--afterglow` scales the tube's persistence, from 0 (none) to 4; 1, the tube's own, is the
+default in the window, and the headless runs have none (`--afterglow 1` to record it). It is also
+Video > Monitor > Afterglow. The fall is counted in the monitor's frames, not the host's refreshes,
+so it looks the same at any refresh rate and in a recording (see `crates/cubecl-crt/README.md`).
+
+```sh
+# a longer afterglow than the CTM's own, in the window
+cargo run --release -- --display ctm --afterglow 2 --dsk game.dsk
+# recorded headless, with the tube's afterglow
+cargo run --release -- --console --dsk demo.dsk --display ctm --afterglow 1 --record demo.mp4 --seconds 30
+```
+
 Ctrl+C stops a recording early; the file is still finished properly.
 
 ## Screenshots of a CSL script
@@ -274,7 +287,7 @@ rolls away from it):
 
 ```sh
 # one lossless WebP, DIR/demo.webp (a still for one screenshot, else an animation: --frame-ms each)
-amsrust --csl demo.csl --csl-archive downloads/ --screenshot DIR \
+bemu --csl demo.csl --csl-archive downloads/ --screenshot DIR \
         --screenshot-format webp --display ctm --curvature 1
 ```
 
@@ -307,7 +320,7 @@ in [ACE's language](https://roudoudou.com/ACE-DL/breakpoints.html), as basm,
 rasm and ACE write them - `A = &12 AND NOT FlagZ`, `LineCount > 100 AND
 CrtcR12 = &30`, with the registers, flags, CRTC counters and registers, the
 beam and the memory mapping - or with C's operators (`A == #12 &&
-peek(HL) <> 0`, `value & %1000`); see `amsrust::breakpoints::Condition`). A snapshot's
+peek(HL) <> 0`, `value & %1000`); see `bemu::breakpoints::Condition`). A snapshot's
 breakpoints (REMU, ACE `BRKC`, WinAPE `WABP` and rasm/basm `BRKS` chunks) are
 set when it is loaded, `--sna` or `POST /api/media`. Also: `history`, `screenshot` (PNG: the visible
 area, or with `crop=0` the whole 1024x350 frame, sync and borders included;

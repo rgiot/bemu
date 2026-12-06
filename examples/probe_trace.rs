@@ -1,8 +1,8 @@
 //! After a CSL script, run until the PC reaches an address, then print the
 //! next N executed instructions as `PC: bytes`.
 //! `probe_trace <script.csl> <pc_hex> <n> [skip]`
-use amsrust::csl_runner::CslRunner;
-use amsrust::z80::{HasValue, Reg16, Reg8};
+use bemu::csl_runner::CslRunner;
+use bemu::z80::{HasValue, Reg16, Reg8};
 
 fn main() {
     let mut a = std::env::args().skip(1);

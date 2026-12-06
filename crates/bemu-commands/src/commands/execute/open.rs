@@ -1,0 +1,126 @@
+//! `file-open`: whatever a person or a catalogue gives, put where it belongs (File > Open file,
+//! the Run button of the catalogue windows): a disc in drive A (and started by itself, see
+//! File > Autorun), a cartridge in a CPC+, an AMSDOS file in memory, a snapshot, a tape. An
+//! archive opens the best of what it holds, and its other files stay in File > Archive entry.
+
+use std::sync::Arc;
+
+use super::*;
+use bemu_firmware::open_media::{self, ArchiveEntry, ArchiveHold, Kind, Unknown};
+
+/// Run `command` if it is one of this area's ([`elsewhere`] otherwise).
+pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandResult {
+    match command.id {
+        "file-open" => {
+            let arg = arg!(command, "Open a file", ArgKind::OpenFile(&[]));
+            // a script keeps its path: its files (discs, snapshots) are searched in its folder
+            if let Arg::Path(path) = &arg {
+                if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("csl")) {
+                    return execute(Command::with_arg("csl-load", arg.clone())?, target);
+                }
+            }
+            let (name, bytes) = arg.bytes()?;
+            open_file(target, &name, bytes)
+        }
+        "open-archive-entry" => {
+            let path = arg!(command, "File of the archive", ArgKind::Text).text();
+            open_archive_entry(target, &path)
+        }
+        _ => Err(elsewhere()),
+    }
+}
+
+/// How `id` shows, if it is one of this area's.
+pub(super) fn state(id: &str, cx: &StateCx) -> Option<CommandState> {
+    Some(match id {
+        "file-open" => CommandState::enabled(true),
+        "open-archive-entry" => CommandState::enabled(
+            cx.settings
+                .and_then(|s| s.media.archive.as_ref())
+                .is_some_and(|archive| archive.entries.len() > 1),
+        ),
+        _ => return None,
+    })
+}
+
+/// Open the file `name` (its `bytes`): see the module.
+pub fn open_file(target: &mut dyn CommandTarget, name: &str, bytes: Vec<u8>) -> CommandResult {
+    if bemu_media::disc_image::is_archive(&bytes) {
+        let entries = open_media::archive_entries(&bytes);
+        if entries.is_empty() {
+            return Err(failed(format!("{name}: nothing to open in the archive")));
+        }
+        let hold = ArchiveHold {
+            name: name.to_owned(),
+            bytes: Arc::new(bytes),
+            entries,
+            current: 0,
+        };
+        if let Some(settings) = target.settings_mut() {
+            settings.media.archive = Some(hold);
+        }
+        return open_entry(target, 0);
+    }
+    if let Some(settings) = target.settings_mut() {
+        settings.media.archive = None;
+    }
+    open_one(target, name, bytes)
+}
+
+/// Another file of the archive opened last (File > Archive entry).
+fn open_archive_entry(target: &mut dyn CommandTarget, path: &str) -> CommandResult {
+    let index = target
+        .settings()
+        .and_then(|s| s.media.archive.as_ref())
+        .and_then(|archive| archive.entries.iter().position(|e| e.path == path))
+        .ok_or_else(|| failed(format!("{path}: not in the archive opened last")))?;
+    open_entry(target, index)
+}
+
+/// The file `index` of the archive held, opened.
+fn open_entry(target: &mut dyn CommandTarget, index: usize) -> CommandResult {
+    let (archive, entry): (Arc<Vec<u8>>, ArchiveEntry) = {
+        let hold = target
+            .settings()
+            .and_then(|s| s.media.archive.as_ref())
+            .ok_or_else(|| failed("no archive opened"))?;
+        (hold.bytes.clone(), hold.entries[index].clone())
+    };
+    let data = open_media::archive_file(&archive, &entry.path).map_err(failed)?;
+    if let Some(hold) = target.settings_mut().and_then(|s| s.media.archive.as_mut()) {
+        hold.current = index;
+    }
+    let name = entry.path.rsplit(['/', '\\']).next().unwrap_or(&entry.path).to_owned();
+    open_one(target, &name, data)
+}
+
+/// A file that is not an archive, opened by what it is.
+fn open_one(target: &mut dyn CommandTarget, name: &str, bytes: Vec<u8>) -> CommandResult {
+    let kind = open_media::classify(name, &bytes).map_err(|why| match why {
+        Unknown::Page => failed(format!("{name} is a web page, not a file")),
+        Unknown::Unrecognised => failed(format!(
+            "{name}: not a disc, a cartridge, a snapshot, a tape, an AMSDOS file or a CSL script"
+        )),
+    })?;
+    let with = |id: &'static str, data: Vec<u8>| {
+        Command::with_arg(id, Arg::Bytes { name: name.to_owned(), data })
+    };
+    match kind {
+        Kind::Disc => insert_disc(
+            target,
+            FdcDrive::A,
+            0,
+            &Arg::Bytes { name: name.to_owned(), data: bytes },
+        ),
+        Kind::Cartridge => media::insert_cartridge(target, name, &bytes, true),
+        Kind::Snapshot => execute(with("snapshot-load", bytes)?, target),
+        Kind::Tape => execute(with("tape-insert", bytes)?, target),
+        Kind::Script => execute(with("csl-load", bytes)?, target),
+        Kind::Amsdos => {
+            let program = bemu_firmware::amsdos_file::parse(&bytes).map_err(|e| failed(format!("{name}: {e}")))?;
+            let run = target.settings().is_none_or(|s| s.autorun);
+            media::start_program(target, program, run)?;
+            said(format!("{name}: {}", if run { "run" } else { "loaded" }))
+        }
+    }
+}

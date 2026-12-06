@@ -1,6 +1,6 @@
 //! `probe_fdc_log <script.csl> [max]`: plays a script and prints the FDC commands (and results) the
 //! program sent, with the microsecond they ended at, to compare with CPCSE_TRACE_FDC.
-use amsrust::csl_runner::CslRunner;
+use bemu::csl_runner::CslRunner;
 
 fn main() {
     let mut a = std::env::args().skip(1);

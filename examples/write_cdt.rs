@@ -17,7 +17,7 @@ fn main() {
     let data = std::fs::read(input).expect("input");
     std::fs::write(
         out,
-        amsrust::tape::cdt_of_binary(name, hex(load), hex(entry), &data, baud),
+        bemu::tape::cdt_of_binary(name, hex(load), hex(entry), &data, baud),
     )
     .expect("output");
 }

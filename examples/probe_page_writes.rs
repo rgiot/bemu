@@ -1,8 +1,8 @@
 //! After a CSL script, record the CPU's writes to an address range for a number of frames,
 //! with the beam position: `probe_page_writes <script.csl> <from_hex> <to_hex> [microseconds]`
 //! (the CPC+ palette is 6400 643F).
-use amsrust::csl_runner::CslRunner;
-use amsrust::motherboard::BusAccessKind;
+use bemu::csl_runner::CslRunner;
+use bemu::motherboard::BusAccessKind;
 
 fn main() {
     let mut a = std::env::args().skip(1);

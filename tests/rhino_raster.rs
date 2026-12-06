@@ -5,7 +5,7 @@
 //!
 //! Slow (plays 37 s of emulated time): `cargo test --release --test rhino_raster -- --ignored`.
 
-use amsrust::csl_runner::CslRunner;
+use bemu::csl_runner::CslRunner;
 use image::RgbImage;
 
 /// Pixels of `ours` (a picture of 272 lines, each drawn twice) that differ from `reference` (544 or
@@ -42,7 +42,7 @@ fn rhino(gate_array: &str) -> RgbImage {
             &format!("gate_array {gate_array}\ncrtc_select 0"),
         )
         .replace("'../../rhino_mdr.dsk'", "'validation/rhino_mdr.dsk'");
-    let dir = std::env::temp_dir().join(format!("amsrust_rhino_{gate_array}"));
+    let dir = std::env::temp_dir().join(format!("bemu_rhino_{gate_array}"));
     let mut runner = CslRunner::new(&dir);
     runner
         .run_text(&script, std::env::current_dir().unwrap())

@@ -2,8 +2,8 @@
 //! after the opcode (the Dsc4 demo uses it to select and write CRTC
 //! registers).
 
-use amsrust::motherboard::Motherboard;
-use amsrust::z80::{HasValue, Reg16};
+use bemu::motherboard::Motherboard;
+use bemu::z80::{HasValue, Reg16};
 
 fn run(motherboard: &mut Motherboard, load: u16, code: &[u8]) {
     motherboard.write_buffer(load, code);
@@ -68,8 +68,8 @@ fn out_n_a_is_an_io_write_not_a_memory_write() {
 
 #[test]
 fn out_c_0_puts_bc_on_the_address_bus_and_0_on_the_data_bus() {
-    use amsrust::chip::{Chip, ReadAddressChip, ReadDataChip};
-    use amsrust::z80::Z80Pin;
+    use bemu::chip::{Chip, ReadAddressChip, ReadDataChip};
+    use bemu::z80::Z80Pin;
     let mut mb = Motherboard::default();
     mb.write_buffer(0x4000, &[0x01, 0x09, 0xbc, 0xed, 0x71, 0x18, 0xfe]);
     mb.cpu_mut().reg16_mut(Reg16::Pc).set(0x4000);

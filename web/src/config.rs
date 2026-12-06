@@ -1,10 +1,10 @@
 //! The machine and display an embedding page asks for, as a JavaScript object.
 
-use amsrust::crtc::CrtcType;
-use amsrust::display::DisplayMode;
-use amsrust::ga::GateArrayType;
-use amsrust::motherboard::{CpcModel, MotherboardBuilder};
-use amsrust::ppi::Brand;
+use bemu::crtc::CrtcType;
+use bemu::display::DisplayMode;
+use bemu::ga::GateArrayType;
+use bemu::motherboard::{CpcModel, MotherboardBuilder};
+use bemu::ppi::Brand;
 use serde::Deserialize;
 
 /// `{ model, crtc, gateArray, ramKb, discInterface, playcity, digiblaster, dmp2000, dmp2000Charset, willyOpl3, language, brand, display, curvature, blackLevel }`, each optional:
@@ -136,11 +136,11 @@ impl Config {
             None | Some(WillyOpl3::Plugged(false)) => {},
             #[cfg(feature = "willy")]
             Some(WillyOpl3::Plugged(true)) => {
-                builder.plug_willy_opl3(amsrust::willy::OPL3_BASE);
+                builder.plug_willy_opl3(bemu::willy::OPL3_BASE);
             },
             #[cfg(feature = "willy")]
             Some(WillyOpl3::At(base)) => {
-                builder.plug_willy_opl3(amsrust::willy::parse_base(base).map_err(|e| format!("willyOpl3: {e}"))?);
+                builder.plug_willy_opl3(bemu::willy::parse_base(base).map_err(|e| format!("willyOpl3: {e}"))?);
             },
             #[cfg(not(feature = "willy"))]
             Some(_) => return Err("willyOpl3: this build has no Willy".into())
@@ -148,7 +148,7 @@ impl Config {
         match self.language.as_deref() {
             None | Some("en") => {},
             Some("fr") if self.model.as_deref().is_none_or(|model| model == "6128") => {
-                builder.set_keyboard_layout(amsrust::keyboard::KeyboardLayout::French);
+                builder.set_keyboard_layout(bemu::keyboard::KeyboardLayout::French);
             },
             Some("fr") => return Err("language fr: there are French ROMs for the 6128 only".to_owned()),
             Some(other) => return Err(format!("language must be en or fr, not {other:?}"))
@@ -168,7 +168,7 @@ impl Config {
         }
     }
 
-    pub fn keyboard(&self) -> Result<amsrust::input::KeyboardMapping, String> {
+    pub fn keyboard(&self) -> Result<bemu::input::KeyboardMapping, String> {
         self.keyboard.as_deref().unwrap_or("symbolic").parse()
     }
 
@@ -177,8 +177,8 @@ impl Config {
     }
 
     /// A monitor with the black level and the hold knobs the config says.
-    pub fn monitor(&self) -> amsrust::monitor::Monitor {
-        amsrust::monitor::Monitor::default()
+    pub fn monitor(&self) -> bemu::monitor::Monitor {
+        bemu::monitor::Monitor::default()
             .with_black_level(self.black_level())
             .with_brightness(self.brightness.unwrap_or(0))
             .with_holds(self.h_hold.unwrap_or(0), self.v_hold.unwrap_or(0))
@@ -228,7 +228,7 @@ mod test {
         assert!(config(r#"{"display": "tv"}"#).unwrap().display().is_err());
         assert!(config(r#"{"colour": true}"#).is_err(), "unknown fields are refused");
         let french = config(r#"{"language": "fr"}"#).unwrap().machine().unwrap().build();
-        assert_eq!(french.keyboard_layout(), amsrust::keyboard::KeyboardLayout::French);
+        assert_eq!(french.keyboard_layout(), bemu::keyboard::KeyboardLayout::French);
         assert!(config(r#"{"language": "fr", "model": "464"}"#).unwrap().machine().is_err());
         assert!(config(r#"{"language": "de"}"#).unwrap().machine().is_err());
     }
@@ -238,7 +238,7 @@ mod test {
     fn willy_with_an_opl3_is_plugged_at_its_base() {
         let plugged = |json: &str| {
             let mb = config(json).unwrap().machine().unwrap().build();
-            mb.expansion_port().and_then(|port| port.device::<amsrust::willy::Opl3Lpt>()).map(|card| card.base())
+            mb.expansion_port().and_then(|port| port.device::<bemu::willy::Opl3Lpt>()).map(|card| card.base())
         };
         assert_eq!(plugged(r#"{"willyOpl3": true}"#), Some(0xfebc));
         assert_eq!(plugged(r#"{"willyOpl3": "&FEAC"}"#), Some(0xfeac));

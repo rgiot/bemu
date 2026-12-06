@@ -1,7 +1,7 @@
 //! After a CSL script: `<len>` bytes of memory from `<addr>` as hex, to read what a test program left
 //! there (RAM above #4000: below it the lower ROM answers).
 //! `probe_mem <script.csl> <addr_hex> <len>`
-use amsrust::csl_runner::CslRunner;
+use bemu::csl_runner::CslRunner;
 
 fn main() {
     let mut a = std::env::args().skip(1);

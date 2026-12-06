@@ -1,18 +1,18 @@
-//! The CSL runner (`amsrust::csl_runner`) plays the scripts of the Shaker
+//! The CSL runner (`bemu::csl_runner`) plays the scripts of the Shaker
 //! test-suite; these tests check its own behaviour on small synthetic
 //! scripts. `tests/shaker_suite.rs` and `tests/play_demo.rs` are the
 //! end-to-end checks against the real, vendored Shaker/Benediction discs.
 
 mod common;
 
-use amsrust::crtc::CrtcType;
-use amsrust::csl_runner::CslRunner;
-use amsrust::z80::{HasValue, Reg16};
+use bemu::crtc::CrtcType;
+use bemu::csl_runner::CslRunner;
+use bemu::z80::{HasValue, Reg16};
 use common::screen_lines;
 use std::path::PathBuf;
 
 fn scratch_dir(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("amsrust_csl_{name}_{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("bemu_csl_{name}_{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     dir
 }

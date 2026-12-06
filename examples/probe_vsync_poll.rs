@@ -2,7 +2,7 @@
 //! the first instruction at `<pc>` after it (the code following a VSYNC poll), and their distance:
 //! the phase a program's VSYNC synchronisation gives it against the CRTC.
 //! `probe_vsync_poll <script.csl> <pc_hex> [<frames>]`
-use amsrust::csl_runner::CslRunner;
+use bemu::csl_runner::CslRunner;
 
 fn main() {
     let mut a = std::env::args().skip(1);

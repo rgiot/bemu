@@ -3,10 +3,10 @@
 //! `cargo run --release --example bench_frameskip -- game.cpr [seconds] [hidden] [out.png]`
 //! Prints the wall time and saves the last picture shown (to see a picture torn by the skipping).
 
-use amsrust::asic::Cartridge;
-use amsrust::frame::{run_frame, FRAME_T_STATES};
-use amsrust::monitor::Monitor;
-use amsrust::motherboard::{CpcModel, MotherboardBuilder};
+use bemu::asic::Cartridge;
+use bemu::frame::{run_frame, FRAME_T_STATES};
+use bemu::monitor::Monitor;
+use bemu::motherboard::{CpcModel, MotherboardBuilder};
 use std::time::Instant;
 
 fn main() {
@@ -20,7 +20,7 @@ fn main() {
     builder.enable_interruptions();
     builder.set_model(CpcModel::Cpc6128Plus);
     let mut motherboard = builder.build();
-    motherboard.set_audio_output(Some(amsrust::psg::AudioConfig::stereo(48_000)));
+    motherboard.set_audio_output(Some(bemu::psg::AudioConfig::stereo(48_000)));
     let bytes = std::fs::read(&file).expect("the cartridge");
     motherboard.insert_cartridge(Some(Cartridge::from_bytes(&bytes, &file, None).expect("a cartridge")));
     motherboard.restart();

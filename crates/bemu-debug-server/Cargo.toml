@@ -1,0 +1,42 @@
+# The debugger and its API: breakpoints, stepping, counters, history, the events, the requests of
+# the debug API (served over HTTP on the desktop), the commands of the menus run for them.
+[package]
+name = "bemu-debug-server"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[dependencies]
+bemu-base = { path = "../bemu-base" }
+bemu-media = { path = "../bemu-media" }
+bemu-chips = { path = "../bemu-chips" }
+bemu-core = { path = "../bemu-core" }
+bemu-basic = { path = "../bemu-basic" }
+bemu-debug = { path = "../bemu-debug" }
+bemu-snapshot = { path = "../bemu-snapshot" }
+# the debug API's documents (shared with cpclib-dap, a client)
+bemu-api = { package = "cpclib-bemu-api", path = "../../../rust.cpcdemotools/cpclib-bemu-api" }
+cpclib = { path = "../../../rust.cpcdemotools/cpclib", default-features = false }
+image = "0.23.14"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# where in a request's body an error is
+serde_path_to_error = "0.1"
+
+# the HTTP server: axum on a tokio runtime of its own thread, its OpenAPI description generated
+# from the handlers' types (aide)
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "query", "json"] }
+aide = { version = "0.15.1", features = ["axum", "axum-json", "axum-query", "scalar"] }
+schemars = "0.9"
+tokio = { version = "1", features = ["rt", "net", "sync", "macros"] }
+futures-util = { version = "0.3", default-features = false }
+
+# std::time::Instant panics in a browser
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+web-time = "1"
+
+[dev-dependencies]
+# a disc built for the autorun test
+cpclib-disc = { path = "../../../rust.cpcdemotools/cpclib-disc", default-features = false }

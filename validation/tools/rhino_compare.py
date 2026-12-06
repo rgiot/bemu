@@ -3,10 +3,10 @@
 
   rhino_compare.py shot.png [reference.png]
 
-`shot` is the 768x272 picture of `amsrust` (validation/demos/rhino/rhino.csl
+`shot` is the 768x272 picture of `bemu` (validation/demos/rhino/rhino.csl
 with examples/run_csl); the reference defaults to the AMSpiriT Lite 1.13.4
 capture next to the script (768x542: two lines per scanline). The picture
-starts one line earlier on amsrust, so the comparison tries a vertical shift of
+starts one line earlier on bemu, so the comparison tries a vertical shift of
 -2..2 lines and keeps the best. About 770 pixels (0.4%) differ since the HALT
 fix, 3900 before it: the demo's pen switches are timed to the microsecond, a
 microsecond is 16 mode 2 pixels.

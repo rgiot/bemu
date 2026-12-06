@@ -3,9 +3,9 @@
 //! C bits 7/6), and the sound must come out at the pitch the datasheet
 //! gives for the CPC's 1MHz PSG clock (the gate array's CCLK).
 
-use amsrust::motherboard::{Motherboard, MotherboardBuilder};
-use amsrust::psg::AudioConfig;
-use amsrust::z80::{HasValue, Reg16};
+use bemu::motherboard::{Motherboard, MotherboardBuilder};
+use bemu::psg::AudioConfig;
+use bemu::z80::{HasValue, Reg16};
 
 const PORT_A: u8 = 0xf4;
 const PORT_C: u8 = 0xf6;

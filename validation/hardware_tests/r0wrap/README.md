@@ -7,7 +7,7 @@ while C0 is 0 or 1 (ACCC 10.3.1.2). When R0 is lowered under C0 in the middle of
 line, C0 runs on to 255 and wraps to 0 *without* ending the line, then counts up
 to R0. Is the state evaluated again when C0 passes 0 and 1 after that wrap?
 
-amsrust says yes. AMSpiriT draws Overflow Preview part 3 as if it were not.
+bemu says yes. AMSpiriT draws Overflow Preview part 3 as if it were not.
 Only a real CPC can settle it.
 
 ## What the program does
@@ -31,7 +31,7 @@ Then it prints a `CONTROL` count for an untouched frame.
 | `TEST` about 6000 | the state IS evaluated again (R4=0 then): C4 overflows to 127 first |
 | `CONTROL` about 2000 | the timing loop works on this machine |
 
-amsrust today prints `TEST 06082` four times and `CONTROL 01996`.
+bemu today prints `TEST 06082` four times and `CONTROL 01996`.
 
 ## Steps on the real CPC
 

@@ -3,7 +3,7 @@
 //! window, and how many of those changes follow a run of 1-2 ticks only (a
 //! sign of a 1 or 2-tick pixel mode).
 //! `probe_line_stats <script.csl> <from_tick> <to_tick> [<lines>]`
-use amsrust::csl_runner::CslRunner;
+use bemu::csl_runner::CslRunner;
 
 fn main() {
     let mut a = std::env::args().skip(1);

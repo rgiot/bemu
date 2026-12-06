@@ -1,6 +1,6 @@
 //! After a CSL script, log changes of R4/R7/R9 with the CRTC vertical
 //! counters, plus every VSYNC edge. `probe_vregs <script.csl> <ticks> [max_lines]`
-use amsrust::csl_runner::CslRunner;
+use bemu::csl_runner::CslRunner;
 
 fn main() {
     let mut a = std::env::args().skip(1);

@@ -1,7 +1,7 @@
 //! After a CSL script: around each /INT fall, print every tick: phase in the us, Z80 CLK/WAIT/INT pins and state.
-use amsrust::chip::Chip;
-use amsrust::csl_runner::CslRunner;
-use amsrust::z80::Z80Pin;
+use bemu::chip::Chip;
+use bemu::csl_runner::CslRunner;
+use bemu::z80::Z80Pin;
 
 fn main() {
     let mut a = std::env::args().skip(1);
@@ -11,7 +11,7 @@ fn main() {
     runner
         .run_text("csl_version 1.0\ncrtc_select 1\nreset\nwait 1000000\n", ".")
         .unwrap();
-    amsrust::snapshot::load_sna(runner.motherboard_mut(), &path).expect("load sna");
+    bemu::snapshot::load_sna(runner.motherboard_mut(), &path).expect("load sna");
     runner
         .run_text("csl_version 1.0\nwait 300000\n", ".")
         .unwrap();

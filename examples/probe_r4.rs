@@ -1,6 +1,6 @@
 //! After a CSL script, run until CRTC register <reg> takes `value`, then print the last
 //! PCs executed. `probe_r4 <script.csl> <value> [max_instr] [reg]`
-use amsrust::csl_runner::CslRunner;
+use bemu::csl_runner::CslRunner;
 use std::collections::VecDeque;
 
 fn main() {
@@ -9,7 +9,7 @@ fn main() {
     let value: u8 = a.next().and_then(|s| s.parse().ok()).unwrap_or(1);
     let max: u64 = a.next().and_then(|s| s.parse().ok()).unwrap_or(100_000_000);
     let reg: u8 = a.next().and_then(|s| s.parse().ok()).unwrap_or(4);
-    let get = |c: &amsrust::crtc::Crtc| match reg {
+    let get = |c: &bemu::crtc::Crtc| match reg {
         0 => c.r0(),
         1 => c.r1(),
         2 => c.r2(),

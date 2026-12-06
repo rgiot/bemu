@@ -18,13 +18,13 @@ jobs:
         include:
           - name: linux-x86_64
             runner: ubuntu-24.04
-            executable: amsrust
+            executable: bemu
           - name: macos-arm64
             runner: macos-15
-            executable: amsrust
+            executable: bemu
           - name: windows-x86_64
             runner: windows-2022
-            executable: amsrust.exe
+            executable: bemu.exe
     defaults:
       run:
         working-directory: bemu
@@ -379,12 +379,12 @@ jobs:
       - name: This bemu
         run: |
           tar xzf ../bemu-desktop/bemu-linux-x86_64.tar.gz -C ../bemu-desktop
-          chmod +x ../bemu-desktop/amsrust
-          if ldd ../bemu-desktop/amsrust | grep "not found"; then exit 1; fi
+          chmod +x ../bemu-desktop/bemu
+          if ldd ../bemu-desktop/bemu | grep "not found"; then exit 1; fi
           test -f ../bemu-web/pkg/bemu.js
           browser="$(command -v google-chrome || command -v chromium || command -v chromium-browser)"
           test -n "$browser"
-          echo "CPCLIB_BEMU=$GITHUB_WORKSPACE/bemu-desktop/amsrust" >> "$GITHUB_ENV"
+          echo "CPCLIB_BEMU=$GITHUB_WORKSPACE/bemu-desktop/bemu" >> "$GITHUB_ENV"
           echo "CPCLIB_BEMU_WEB=$GITHUB_WORKSPACE/bemu-web/pkg" >> "$GITHUB_ENV"
           echo "CPCLIB_TEST_BROWSER=$browser" >> "$GITHUB_ENV"
       - name: The debug adapter against this bemu

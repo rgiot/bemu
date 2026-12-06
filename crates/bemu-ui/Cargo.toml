@@ -1,0 +1,66 @@
+# The interface (egui): the menu bar, the command palette, the debugger's windows, the views of the
+# chips, the settings, the online catalogues; drawn by the GPU over the picture.
+[package]
+name = "bemu-ui"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[dependencies]
+bemu-base = { path = "../bemu-base" }
+bemu-media = { path = "../bemu-media" }
+bemu-chips = { path = "../bemu-chips" }
+bemu-core = { path = "../bemu-core" }
+bemu-debug = { path = "../bemu-debug" }
+bemu-debug-server = { path = "../bemu-debug-server" }
+bemu-commands = { path = "../bemu-commands" }
+bemu-ext-dmp2000 = { path = "../bemu-ext-dmp2000" }
+bemu-ext-m4 = { path = "../bemu-ext-m4", optional = true }
+bemu-ext-albireo = { path = "../bemu-ext-albireo", optional = true }
+bemu-ext-nova = { path = "../bemu-ext-nova", optional = true }
+bemu-ext-booster = { path = "../bemu-ext-booster", optional = true }
+bemu-ext-dandanator = { path = "../bemu-ext-dandanator", optional = true }
+bemu-ext-willy = { path = "../bemu-ext-willy", optional = true }
+egui = { version = "0.37", features = ["default_fonts"] }
+egui-wgpu = { version = "0.37", default-features = false }
+# the debugger's views: disassembly with NOP costs, the call stack, the CRTC's checks (without its
+# debug adapter: the views only)
+cpclib-dap = { path = "../../../rust.cpcdemotools/cpclib-dap", default-features = false }
+cpclib = { path = "../../../rust.cpcdemotools/cpclib", default-features = false }
+# the Demozoo.org catalogue (the `databases` feature)
+databases = { path = "../databases", optional = true }
+image = "0.23.14"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# Help > Third-party licences: the inventory, gzipped by build.rs
+flate2 = "1"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+# the system's own file dialogs (the egui file browser stays without it)
+rfd = { version = "0.18", optional = true }
+wgpu = { version = "30", default-features = false, features = ["wgsl", "vulkan"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+wgpu = { version = "30", default-features = false, features = ["wgsl", "metal"] }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wgpu = { version = "30", default-features = false, features = ["wgsl", "webgpu"] }
+
+[build-dependencies]
+flate2 = "1"
+
+[features]
+# the extensions the status bar shows
+playcity = ["bemu-core/playcity"]
+digiblaster = ["bemu-core/digiblaster"]
+m4 = ["dep:bemu-ext-m4"]
+albireo = ["dep:bemu-ext-albireo"]
+nova = ["dep:bemu-ext-nova"]
+booster = ["dep:bemu-ext-booster"]
+dandanator = ["dep:bemu-ext-dandanator"]
+willy = ["dep:bemu-ext-willy", "bemu-core/willy"]
+# open / save / folder questions asked by the system's file dialogs (rfd), not the egui browser
+native-dialogs = ["dep:rfd"]
+# the windows of the online catalogues
+databases = ["dep:databases", "bemu-commands/databases"]

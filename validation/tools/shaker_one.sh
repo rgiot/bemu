@@ -3,7 +3,7 @@
 #   shaker_one.sh MODULE KEY TAG      one menu entry, e.g.  shaker_one.sh A O 1
 #   shaker_one.sh MODULE - TAG        the whole module (45 min for B)
 # Results: $SHAKER_WORK/res_<MODULE><KEY>_<TAG>/ ; trace the CRTC writes with
-#   AMSRUST_TRACE_REG=1 shaker_one.sh A O 2      (they land in res_..._2.log)
+#   BEMU_TRACE_REG=1 shaker_one.sh A O 2      (they land in res_..._2.log)
 set -e
 HERE="$(cd "$(dirname "$0")" && pwd)"
 REPO="$(cd "$HERE/../.." && pwd)"

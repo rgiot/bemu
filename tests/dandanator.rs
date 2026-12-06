@@ -3,8 +3,8 @@
 //! boots in place of the firmware, switches zone 0 to slot 3 with Dandare's trigger
 //! (`FD FD` + `LD (IY+d),B`, from RAM), slot 3 then asks for zone 0's flash off at the next RET.
 
-use amsrust::dandanator::{Dandanator, SIZE};
-use amsrust::motherboard::{Motherboard, MotherboardBuilder};
+use bemu::dandanator::{Dandanator, SIZE};
+use bemu::motherboard::{Motherboard, MotherboardBuilder};
 
 /// Slot 0: marks &8000, copies its stub to &4000 and runs it; the stub switches zone 0 to slot 3
 /// and jumps to &0000.

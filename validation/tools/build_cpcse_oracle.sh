@@ -1,6 +1,6 @@
 #!/bin/bash
 # Build CPCSyntaxError (https://github.com/WacKEDmaN/CPCSyntaxError) as a
-# headless oracle: STUDY ONLY, never copy its code into amsrust.
+# headless oracle: STUDY ONLY, never copy its code into bemu.
 # It needs SDL2 headers; if the system has none, build the release tarball into
 # a private prefix. Everything lands in $SHAKER_WORK/cpcse.
 set -e

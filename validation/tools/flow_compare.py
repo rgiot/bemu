@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Control flow of a demo, amsrust against CPCSyntaxError, from reset with the same CSL script.
+"""Control flow of a demo, bemu against CPCSyntaxError, from reset with the same CSL script.
 
   flow_compare.py <demo name> [from_us=0] [to_us] [min_jump=256]
 
@@ -31,7 +31,7 @@ def run(cmd, env, cwd=None):
             rows.append((int(t), int(pc, 16)))
     return rows
 o = run([os.path.join(REPO, 'target/release/examples/run_csl'), csl, '/tmp/flow_out'],
-        {'AMSRUST_TRACE_PC': str(t0), 'AMSRUST_TRACE_PC_TO': str(t1), 'AMSRUST_TRACE_PC_MIN': str(mj)})
+        {'BEMU_TRACE_PC': str(t0), 'BEMU_TRACE_PC_TO': str(t1), 'BEMU_TRACE_PC_MIN': str(mj)})
 c = run([CPCSE, '--csl', csl, '--out', '/tmp/flow_cpcse', '--crtc', '0', '--emu-name', 'CPCSE'],
         {'CPCSE_TRACE_PC': str(t0), 'CPCSE_TRACE_PC_TO': str(t1), 'CPCSE_TRACE_PC_MIN': str(mj), 'CPCSE_TRACE_PC_BUDGET': '50000000'},
         cwd=os.path.dirname(CPCSE))
@@ -47,8 +47,8 @@ print(f'{len(o)} / {len(c)} jumps, {len(O)} / {len(C)} page changes')
 prev = None
 for i, ((to, po, pco), (tc, pc_, pcc)) in enumerate(zip(O, C)):
     if abs(pco - pcc) > 8:
-        print(f'first divergence at page change {i}: amsrust {to} us -> {pco:04X}   CPCSE {tc} us -> {pcc:04X}')
-        print(' amsrust:', [(t, f'{p:04X}') for t, _, p in O[max(0, i - 4):i + 6]])
+        print(f'first divergence at page change {i}: bemu {to} us -> {pco:04X}   CPCSE {tc} us -> {pcc:04X}')
+        print(' bemu:', [(t, f'{p:04X}') for t, _, p in O[max(0, i - 4):i + 6]])
         print(' CPCSE  :', [(t, f'{p:04X}') for t, _, p in C[max(0, i - 4):i + 6]])
         break
     d = tc - to

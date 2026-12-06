@@ -3,8 +3,8 @@
 //! ROM number with its command byte, and no real ROM select - AMSDOS in
 //! slot 7 included - ever took effect.
 
-use amsrust::motherboard::{Motherboard, MotherboardBuilder};
-use amsrust::z80::{HasValue, Reg16};
+use bemu::motherboard::{Motherboard, MotherboardBuilder};
+use bemu::z80::{HasValue, Reg16};
 
 /// LD BC,port; LD A,value; OUT (C),A
 fn emit_out(prog: &mut Vec<u8>, port: u16, value: u8) {

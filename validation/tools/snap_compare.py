@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run the same .sna in amsrust and in CPCSyntaxError and compare the pictures frame by frame.
+"""Run the same .sna in bemu and in CPCSyntaxError and compare the pictures frame by frame.
 
   snap_compare.py <file.sna> [frames=40] [step_us=20000] [out_dir]
 

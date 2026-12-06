@@ -237,7 +237,7 @@ identifies the diagnostic protocol, not the precise build of every asset.
   `memory_exp` apply at its `reset`.
 - **Keyboard:** while the script plays, the keyboard is the script's. Afterwards the machine stays
   as the script left it.
-- **Screenshots** are named as the desktop's `amsrust` names them (`AMSRUST_<crtc>_<code>.png`
+- **Screenshots** are named as the desktop's `bemu` names them (`BEMU_<crtc>_<code>.png`
   for SSM codes).
 
 ```js

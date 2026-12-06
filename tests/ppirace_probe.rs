@@ -6,8 +6,8 @@
 //! The real 6128 (photos): about 41340 reads of the main program, 3000 interrupts, about 300
 //! false reads (the space key seen, bit 7 of the byte read clear), their values 00.
 
-use amsrust::motherboard::MotherboardBuilder;
-use amsrust::z80::{HasValue, Reg16};
+use bemu::motherboard::MotherboardBuilder;
+use bemu::z80::{HasValue, Reg16};
 
 struct Result {
     reads: u32,

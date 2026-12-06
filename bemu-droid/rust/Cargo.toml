@@ -12,7 +12,7 @@ crate-type = ["cdylib", "rlib"]
 [dependencies]
 libc = "0.2"
 # The whole machine, the CTM's CRT on the GPU, the M4 (its WiFi: RulezCharge), UniDOS...
-amsrust = { path = "../..", default-features = false, features = [
+bemu = { path = "../..", default-features = false, features = [
     "m4", "m4-wifi", "unidos", "albireo", "nova", "playcity", "digiblaster", "willy",
     "dandanator",
 ] }
@@ -29,7 +29,7 @@ raw-window-handle = "0.6"
 default = ["crt"]
 # The CRT (the CTM644...) drawn by the GPU; the host tests go without (on the host CubeCL wants its
 # CPU backend, which downloads LLVM).
-crt = ["amsrust/crt-gpu"]
+crt = ["bemu/crt-gpu"]
 
 [target.'cfg(target_os = "android")'.dependencies]
 jni = "0.21"

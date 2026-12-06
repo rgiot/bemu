@@ -2,9 +2,9 @@
 //! The PlayCity and the Digiblaster driven by Z80 code, as a program does, heard through the
 //! emulator's sound output.
 
-use amsrust::motherboard::{Motherboard, MotherboardBuilder};
-use amsrust::psg::AudioConfig;
-use amsrust::z80::{HasValue, Reg16};
+use bemu::motherboard::{Motherboard, MotherboardBuilder};
+use bemu::psg::AudioConfig;
+use bemu::z80::{HasValue, Reg16};
 
 const RATE: u32 = 48_000;
 

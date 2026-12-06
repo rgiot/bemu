@@ -1,11 +1,11 @@
-//! Filters a screenshot (a 768x272 PNG saved by `amsrust --screenshot` in
+//! Filters a screenshot (a 768x272 PNG saved by `bemu --screenshot` in
 //! raw mode) through a CRT model, for tuning it without running a machine.
 //!
 //! ```text
 //! cargo run --release --example crt_render -- in.png out.png ctm [triad_px] [bench] [curve=F] [gpu] [neutral] [glow-halo=F]
 //! ```
 
-use amsrust::display::{Backend, CrtParams, DisplayFilter, DisplayMode, KernelCrt, RawFilter, Warp};
+use bemu::display::{Backend, CrtParams, DisplayFilter, DisplayMode, KernelCrt, RawFilter, Warp};
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -37,7 +37,7 @@ fn main() {
             .find_map(|a| a.strip_prefix(key).and_then(|v| v.parse::<f32>().ok()))
     };
     if let Some(curvature) = curve("curve=") {
-        filter = mode.filter_on(rest.iter().any(|a| a == "gpu"), curvature);
+        filter = mode.filter_on(rest.iter().any(|a| a == "gpu"), curvature, 0.0);
     }
     // glow-halo=F: the share kept of the glow's close part (the halo around the bright)
     if let (Some(halo), DisplayMode::Crt(profile)) = (curve("glow-halo="), mode) {

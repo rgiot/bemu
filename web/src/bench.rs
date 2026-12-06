@@ -2,8 +2,8 @@
 //! with the monitor building the frames, as the page does, and returns the frames made.
 //! `bench_cartridge(cpr, "6128plus", seconds)` does the same with a CPC+ cartridge.
 
-use amsrust::monitor::Monitor;
-use amsrust::motherboard::{CpcModel, MotherboardBuilder};
+use bemu::monitor::Monitor;
+use bemu::motherboard::{CpcModel, MotherboardBuilder};
 use wasm_bindgen::prelude::*;
 
 #[wasm_bindgen]
@@ -12,7 +12,7 @@ pub fn bench(sna: &[u8], model: &str, seconds: usize) -> Result<usize, JsError> 
     builder.enable_interruptions();
     builder.set_model(model.parse::<CpcModel>().map_err(|e| JsError::new(&e))?);
     let mut motherboard = builder.build();
-    amsrust::snapshot::load_sna_bytes(&mut motherboard, sna).map_err(|e| JsError::new(&e))?;
+    bemu::snapshot::load_sna_bytes(&mut motherboard, sna).map_err(|e| JsError::new(&e))?;
     let mut monitor = Monitor::default();
     let mut frames = 0;
     let end = seconds * 4_000_000;
@@ -37,8 +37,8 @@ pub fn bench_cartridge(cpr: &[u8], model: &str, seconds: usize) -> Result<usize,
     builder.enable_interruptions();
     builder.set_model(model.parse::<CpcModel>().map_err(|e| JsError::new(&e))?);
     let mut motherboard = builder.build();
-    motherboard.set_audio_output(Some(amsrust::psg::AudioConfig::stereo(48_000)));
-    let cartridge = amsrust::asic::Cartridge::from_bytes(cpr, "cartridge", None).map_err(|e| JsError::new(&e))?;
+    motherboard.set_audio_output(Some(bemu::psg::AudioConfig::stereo(48_000)));
+    let cartridge = bemu::asic::Cartridge::from_bytes(cpr, "cartridge", None).map_err(|e| JsError::new(&e))?;
     motherboard.insert_cartridge(Some(cartridge));
     motherboard.restart();
     let mut monitor = Monitor::default();

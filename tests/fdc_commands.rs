@@ -5,8 +5,8 @@
 //! Sense Drive Status. Expected values come from the NEC datasheet
 //! (`doc/fdc.upd765ab.pdf`).
 
-use amsrust::disc_image::{flag, DiscImage, Sector, Track};
-use amsrust::fdc::{DriveKind, Fdc, FdcDrive};
+use bemu::disc_image::{flag, DiscImage, Sector, Track};
+use bemu::fdc::{DriveKind, Fdc, FdcDrive};
 
 const RQM: u8 = 1 << 7;
 const DIO: u8 = 1 << 6;

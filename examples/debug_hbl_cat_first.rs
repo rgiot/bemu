@@ -12,8 +12,8 @@
 //!
 //! `cargo run --release --example debug_hbl_cat_first -- <HBL.DSK path>`
 
-use amsrust::csl_runner::CslRunner;
-use amsrust::z80::{HasValue, Reg16};
+use bemu::csl_runner::CslRunner;
+use bemu::z80::{HasValue, Reg16};
 
 fn main() {
     let mut args = std::env::args().skip(1);
