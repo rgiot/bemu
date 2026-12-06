@@ -10,6 +10,7 @@
 //! the web page (`bemu-web/`, its input forwarded from the page): [`Gui::run`] takes egui's input and
 //! gives what to draw, [`Painter`] draws it with wgpu after the picture.
 
+mod basic;
 mod breakpoints;
 mod chips;
 mod code_views;
@@ -44,6 +45,7 @@ use bemu_commands::commands::{
 use bemu_core::joystick::Joysticks;
 use bemu_chips::keyboard::CpcKey;
 use window::{ViewKey, Windows, COPIES};
+pub use window::ViewId;
 
 /// A file the host is asked to pick (a web page opens its file chooser): the command `id` then
 /// runs with it.
@@ -126,7 +128,7 @@ pub struct Gui {
 /// A debugger's window of the system: its key, title and context (see [`Gui::native_views`]).
 #[derive(Clone)]
 pub struct NativeView {
-    pub key: u8,
+    pub key: ViewId,
     pub title: String,
     /// Sized by the user from this size (points), else to its content.
     pub resizable: Option<[f32; 2]>,
@@ -180,7 +182,7 @@ impl Gui {
     }
 
     /// Where the window of the system of view `key` is now (the host says, each frame).
-    pub fn note_geometry(&mut self, key: u8, geometry: workspace::Geometry) {
+    pub fn note_geometry(&mut self, key: ViewId, geometry: workspace::Geometry) {
         self.geometries.insert(ViewKey(key), geometry);
     }
 
@@ -303,11 +305,11 @@ impl Gui {
     }
 
     /// The windows of the system to bring to the front (the Window menu, a view opened again).
-    pub fn take_focus_requests(&mut self) -> Vec<u8> {
+    pub fn take_focus_requests(&mut self) -> Vec<ViewId> {
         if !self.native_views {
             return Vec::new();
         }
-        let keys: Vec<u8> = self
+        let keys: Vec<ViewId> = self
             .focus
             .iter()
             .filter(|key| key.view().info().debugger)
@@ -318,7 +320,7 @@ impl Gui {
     }
 
     /// The window of the system of view `key` was closed.
-    pub fn close_view(&mut self, key: u8) {
+    pub fn close_view(&mut self, key: ViewId) {
         self.windows.closed(ViewKey(key));
         self.views.remove(&ViewKey(key));
         self.view_contexts.remove(&ViewKey(key));
@@ -328,7 +330,7 @@ impl Gui {
     /// its content wants, in points (the window takes it).
     pub fn run_view(
         &mut self,
-        key: u8,
+        key: ViewId,
         raw: egui::RawInput,
         target: &dyn CommandTarget,
         bus: &mut CommandBus,
@@ -555,10 +557,18 @@ impl Gui {
         // looks at, the first Disassembly window back on the PC, in front
         let paused = target.debugger().is_some_and(|d| d.paused());
         if paused && !self.was_paused {
-            self.windows
-                .get(ViewKey::of(View::Disassembly))
-                .go_to(String::new());
-            self.open_copy(View::Disassembly, 0);
+            // a BASIC stop (a BASIC breakpoint, step, pause): the BASIC program, not the ROM's code
+            let basic = target
+                .debugger()
+                .is_some_and(|d| d.basic_stopped(target.motherboard()));
+            if basic {
+                self.open_copy(View::Basic, 0);
+            } else {
+                self.windows
+                    .get(ViewKey::of(View::Disassembly))
+                    .go_to(String::new());
+                self.open_copy(View::Disassembly, 0);
+            }
         }
         self.was_paused = paused;
         // a command run from the palette asks its argument there (a file: in the browser)
@@ -616,7 +626,7 @@ impl Gui {
         let visible =
             target.settings().is_none_or(|s| s.menu_visible) && self.bars_shown(ctx, target);
         self.menu_height = if visible {
-            let windows: Vec<(u8, String)> =
+            let windows: Vec<(ViewId, String)> =
                 self.views.iter().map(|key| (key.0, key.title())).collect();
             let panel = egui::Panel::top("menu")
                 .show(ui, |ui| menu::bar(ui, target, bus, &windows));
@@ -876,6 +886,45 @@ mod tests {
             assert_eq!(gui.views.len(), 1, "{view:?}");
             gui.views.clear();
         }
+    }
+
+    /// A BASIC stop shows the BASIC program, not the ROM's code; the BASIC and BASIC variables
+    /// windows draw it (more views than 32: the keys hold them).
+    #[test]
+    fn a_basic_stop_opens_the_basic_window() {
+        let mut mb = Motherboard::default();
+        while mb.t_state_counter().value() < bemu_debug_server::debug_server::BASIC_BOOT_T_STATES {
+            mb.execute_next_opcode_no_video();
+        }
+        let mut target = Target(mb, bemu_commands::commands::debugger(), HostSettings::default());
+        let mut bus = CommandBus::default();
+        let mut gui = Gui::new();
+        frame(&mut gui, &target, &mut bus, 0.0);
+        let (server, mb) = (&mut target.1, &mut target.0);
+        server
+            .api("POST", "/api/basic_bp", &[], "20", mb)
+            .unwrap();
+        server
+            .api("POST", "/api/basic", &[("run", "1")], "10 a%=1:DIM m(3)\n20 PRINT a%\n30 GOTO 30\n", mb)
+            .unwrap();
+        for _ in 0..20_000_000 {
+            mb.execute_next_opcode_no_video();
+            server.after_instruction(mb);
+            if server.paused() {
+                break;
+            }
+        }
+        assert!(target.1.basic_stopped(&target.0));
+        frame(&mut gui, &target, &mut bus, 0.02);
+        assert!(gui.views.contains(&ViewKey::of(View::Basic)));
+        assert!(!gui.views.contains(&ViewKey::of(View::Disassembly)));
+        gui.handle(&HostRequest::Open(View::BasicVariables));
+        for n in 2..5 {
+            frame(&mut gui, &target, &mut bus, f64::from(n) * 0.02);
+        }
+        assert!(gui.views.contains(&ViewKey::of(View::BasicVariables)));
+        assert_eq!(ViewKey::of(View::CpcRulez).view(), View::CpcRulez, "the last view");
+        assert_eq!(ViewKey::copy(View::CpcRulez, 7).copy_number(), 7);
     }
 
     /// A pause shows the code where the machine stopped: the first Disassembly window, back on

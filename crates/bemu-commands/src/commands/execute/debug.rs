@@ -165,16 +165,8 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             done()
         }
         "breakpoint-add-basic" => {
-            let arg = arg!(
-                command,
-                "Stop at the BASIC line",
-                ArgKind::Number {
-                    min: 0,
-                    max: 65535,
-                    default: 10
-                }
-            );
-            let line = arg.number()?;
+            let arg = arg!(command, "Stop at the BASIC line", ArgKind::BasicLine);
+            let line = basic_line(target, &arg)?;
             let (debugger, mb) = debugger(target)?;
             let lines = debugger
                 .api("GET", "/api/basic_bp", &[], "", mb)
@@ -426,24 +418,72 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
                 .map_err(CommandError::Unavailable)?;
             save(target, &arg, "listing.bas", listing.into_bytes())
         }
-        "basic-step" => {
+        "basic-step" | "basic-step-line" | "basic-step-over" | "basic-step-out" => {
+            let mode = match id {
+                "basic-step-line" => "line",
+                "basic-step-over" => "over",
+                "basic-step-out" => "out",
+                _ => "statement",
+            };
             let (debugger, mb) = debugger(target)?;
             debugger
-                .api("POST", "/api/basic_step", &[], "", mb)
+                .api("POST", "/api/basic_step", &[("mode", mode)], "", mb)
                 .map_err(failed)?;
             done()
         }
-        "basic-run-to" => {
+        "basic-pause" => {
+            let (debugger, mb) = debugger(target)?;
+            debugger
+                .api("POST", "/api/basic_pause", &[], "", mb)
+                .map_err(failed)?;
+            done()
+        }
+        "breakpoint-toggle-basic" => {
             let arg = arg!(
                 command,
-                "Run to the BASIC line",
-                ArgKind::Number {
-                    min: 0,
-                    max: 65535,
-                    default: 10
-                }
+                "BASIC breakpoint: a line, or a statement (&HHHH)",
+                ArgKind::Text
             );
-            let line = arg.number()?.to_string();
+            let entry = arg.text();
+            let entry = entry.trim();
+            let (debugger, mb) = debugger(target)?;
+            let statement = entry
+                .strip_prefix('&')
+                .map(|hex| u16::from_str_radix(hex, 16))
+                .transpose()
+                .map_err(|_| CommandError::Invalid(format!("{entry}: not a statement's address")))?;
+            let line = if statement.is_some() {
+                None
+            } else {
+                Some(entry.parse::<u16>().map_err(|_| {
+                    CommandError::Invalid(format!("{entry}: a line number, or &HHHH"))
+                })?)
+            };
+            let mut lines = debugger.basic_line_breakpoints().clone();
+            let mut statements = debugger.basic_statement_breakpoints().clone();
+            if let Some(line) = line {
+                if !lines.remove(&line) {
+                    lines.insert(line);
+                }
+            }
+            if let Some(statement) = statement {
+                if !statements.remove(&statement) {
+                    statements.insert(statement);
+                }
+            }
+            let body: Vec<String> = lines
+                .iter()
+                .map(|l| l.to_string())
+                .chain(statements.iter().map(|s| format!("&{s:04X}")))
+                .collect();
+            debugger
+                .api("POST", "/api/basic_bp", &[], &body.join(","), mb)
+                .map_err(CommandError::Invalid)?;
+            done()
+        }
+        "basic-run-to" => {
+            let arg = arg!(command, "Run to the BASIC line", ArgKind::BasicLine);
+            let line = basic_line(target, &arg)?.to_string();
             let (debugger, mb) = debugger(target)?;
             debugger
                 .api("POST", "/api/basic_runto", &[("line", &line)], "", mb)
@@ -550,12 +590,21 @@ pub(super) fn state(id: &str, cx: &StateCx) -> Option<CommandState> {
         | "counter-new"
         | "symbols-load"
         | "history-set-size"
-        | "basic-step"
-        | "basic-run-to"
+        | "breakpoint-toggle-basic"
         | "basic-load"
         | "autotype-text"
         | "autotype-file" => needs_debugger,
         "debug-step-frame" => CommandState::enabled(debugger.is_some() && paused),
+        // in a program (not at the prompt), paused / running
+        "basic-step" | "basic-step-line" | "basic-step-over" | "basic-run-to" => {
+            CommandState::enabled(debugger.is_some() && (paused || !in_basic_program(mb)))
+        }
+        "basic-step-out" => CommandState::enabled(
+            debugger.is_some() && paused && bemu_basic::basic_info::gosub_depth(mb) > 0,
+        ),
+        "basic-pause" => CommandState::enabled(
+            debugger.is_some_and(|d| !d.basic_running_to()) && !paused && in_basic_program(mb),
+        ),
         "debug-set-pc" | "memory-poke" | "z80-set-register" | "ga-set-ink" | "ga-set-mode" => {
             CommandState::enabled(true)
         }
@@ -582,4 +631,22 @@ pub(super) fn state(id: &str, cx: &StateCx) -> Option<CommandState> {
         "overlay-toggle" => toggle(settings.is_some_and(|s| s.overlay)),
         _ => return None,
     })
+}
+
+/// Whether the CPC runs a BASIC program (not waiting at the prompt).
+fn in_basic_program(mb: &bemu_core::motherboard::Motherboard) -> bool {
+    bemu_basic::basic_program::state(mb).line.is_some()
+}
+
+/// The BASIC line `arg` names: one of the program's.
+fn basic_line(target: &dyn CommandTarget, arg: &Arg) -> Result<u16, CommandError> {
+    let line = u16::try_from(arg.number()?)
+        .map_err(|_| CommandError::Invalid("a BASIC line is from 0 to 65535".into()))?;
+    let lines = bemu_basic::basic_program::listing(target.motherboard())
+        .map_err(CommandError::Unavailable)?;
+    if lines.iter().any(|l| l.number == line) {
+        Ok(line)
+    } else {
+        Err(CommandError::Invalid(format!("the program has no line {line}")))
+    }
 }

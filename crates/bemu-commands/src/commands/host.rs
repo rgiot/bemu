@@ -342,6 +342,8 @@ pub enum View {
     MemoryMap,
     Memory,
     Disassembly,
+    Basic,
+    BasicVariables,
     History,
     Symbols,
     Beam,
@@ -415,7 +417,7 @@ impl ViewInfo {
 
 impl View {
     /// Every view, in the order of the Window menu.
-    pub const ALL: [View; 32] = [
+    pub const ALL: [View; 34] = [
         View::Z80,
         View::Stack,
         View::Crtc,
@@ -425,6 +427,8 @@ impl View {
         View::MemoryMap,
         View::Memory,
         View::Disassembly,
+        View::Basic,
+        View::BasicVariables,
         View::History,
         View::Symbols,
         View::Beam,
@@ -462,6 +466,10 @@ impl View {
             View::MemoryMap => I::debugger("view-memmap", "Memory map"),
             View::Memory => I::debugger("view-memory", "Memory").copies(),
             View::Disassembly => I::debugger("view-disassembly", "Disassembly").copies(),
+            View::Basic => I::debugger("view-basic", "BASIC").resizable(620.0, 560.0),
+            View::BasicVariables => {
+                I::debugger("view-basic-variables", "BASIC variables").resizable(440.0, 480.0)
+            }
             View::History => I::debugger("view-history", "Instruction history"),
             View::Symbols => I::debugger("view-symbols", "Symbols"),
             View::Beam => I::debugger("view-beam", "Beam"),

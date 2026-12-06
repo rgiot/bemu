@@ -512,6 +512,43 @@ impl Palette {
                     }
                     return true;
                 }
+                if let ArgKind::BasicLine = prompt.kind {
+                    self.field(ui, "a line of the program: type its number");
+                    let choices = super::basic::line_choices(target.motherboard(), &self.query);
+                    self.select(keys, choices.len());
+                    ui.separator();
+                    if choices.is_empty() {
+                        ui.weak("No line of the program starts so");
+                    }
+                    let mut taken = None;
+                    for (index, (number, text)) in choices.iter().enumerate().take(12) {
+                        let label = egui::RichText::new(format!("{number:>5}  {text}")).monospace();
+                        if ui
+                            .add(egui::Button::selectable(index == self.selected, label))
+                            .clicked()
+                        {
+                            taken = Some(*number);
+                        }
+                    }
+                    if keys.enter {
+                        let exact = self
+                            .query
+                            .trim()
+                            .parse::<u16>()
+                            .ok()
+                            .filter(|n| choices.iter().any(|(c, _)| c == n));
+                        taken = exact.or_else(|| choices.get(self.selected).map(|(n, _)| *n));
+                    }
+                    if let Some(line) = taken {
+                        if let Ok(command) =
+                            Command::with_arg(prompt.id, Arg::Number(i64::from(line)))
+                        {
+                            bus.push(command);
+                        }
+                        return false;
+                    }
+                    return true;
+                }
                 let hint = match prompt.kind {
                     ArgKind::Address => "&BE00, #38, 1000, or a symbol".to_owned(),
                     ArgKind::Number { min, max, .. } => format!("a number from {min} to {max}"),

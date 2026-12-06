@@ -158,3 +158,74 @@ pub fn rule(ui: &mut egui::Ui) {
     ui.painter()
         .hline(clip.left()..=clip.right(), rect.center().y, stroke);
 }
+
+/// The icon of a run control, drawn (the fonts have no play / pause glyphs).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Icon {
+    Run,
+    Pause,
+    /// A step: a bar and a triangle.
+    Step,
+}
+
+/// Paint `icon` in `rect` with `color`.
+pub(crate) fn paint_icon(painter: &egui::Painter, rect: egui::Rect, icon: Icon, color: egui::Color32) {
+    let c = rect.center();
+    let h = rect.height().min(rect.width()) * 0.5;
+    match icon {
+        Icon::Run => {
+            let points = vec![
+                c + egui::vec2(-0.45 * h, -0.6 * h),
+                c + egui::vec2(0.6 * h, 0.0),
+                c + egui::vec2(-0.45 * h, 0.6 * h),
+            ];
+            painter.add(egui::Shape::convex_polygon(points, color, egui::Stroke::NONE));
+        }
+        Icon::Pause => {
+            for x in [-0.35 * h, 0.35 * h] {
+                painter.rect_filled(
+                    egui::Rect::from_center_size(c + egui::vec2(x, 0.0), egui::vec2(0.3 * h, 1.2 * h)),
+                    1.0,
+                    color,
+                );
+            }
+        }
+        Icon::Step => {
+            let points = vec![
+                c + egui::vec2(-0.6 * h, -0.55 * h),
+                c + egui::vec2(0.3 * h, 0.0),
+                c + egui::vec2(-0.6 * h, 0.55 * h),
+            ];
+            painter.add(egui::Shape::convex_polygon(points, color, egui::Stroke::NONE));
+            painter.rect_filled(
+                egui::Rect::from_center_size(c + egui::vec2(0.5 * h, 0.0), egui::vec2(0.22 * h, 1.1 * h)),
+                0.0,
+                color,
+            );
+        }
+    }
+}
+
+/// A button with a drawn icon before its label.
+pub(crate) fn icon_button(
+    ui: &mut egui::Ui,
+    icon: Icon,
+    label: &str,
+    enabled: bool,
+) -> egui::Response {
+    // room for the icon: spaces before the label
+    let response = ui.add_enabled(enabled, egui::Button::new(format!("     {label}")));
+    let size = ui.text_style_height(&egui::TextStyle::Button);
+    let left = response.rect.left() + ui.spacing().button_padding.x;
+    let rect = egui::Rect::from_min_size(
+        egui::pos2(left, response.rect.center().y - size / 2.0),
+        egui::vec2(size, size),
+    );
+    let color = if enabled {
+        ui.visuals().widgets.style(&response).text_color()
+    } else {
+        ui.visuals().weak_text_color()
+    };
+    paint_icon(ui.painter(), rect, icon, color);
+    response
+}

@@ -725,6 +725,7 @@ dependencies = [
  "bemu-ext-m4",
  "bemu-media",
  "cpclib",
+ "cpclib-bemu-api",
  "cpclib-csl",
 ]
 
@@ -976,6 +977,7 @@ name = "bemu-ui"
 version = "0.1.0"
 dependencies = [
  "bemu-base",
+ "bemu-basic",
  "bemu-chips",
  "bemu-commands",
  "bemu-core",
@@ -991,6 +993,7 @@ dependencies = [
  "bemu-media",
  "cpclib",
  "cpclib-amstrad-database",
+ "cpclib-bemu-api",
  "cpclib-dap",
  "egui",
  "egui-wgpu",

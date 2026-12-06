@@ -54,7 +54,7 @@ use bemu_api::*;
 use bemu_api as api;
 use serde_json::{json, Value};
 
-use bemu_basic::basic_program::{self, BasicState};
+use bemu_basic::basic_program;
 use bemu_debug::breakpoints::{
     AdvancedBreakpoint, BreakpointAccess, BreakpointKind, Condition, ConditionContext,
     CounterAction, RunMode,
@@ -212,8 +212,11 @@ const ROUTES: &[Route] = &[
     Route { path: "/api/basic_state", methods: &["GET"], summary: "BASIC program and variable areas, line and statement being run", extension: false },
     Route { path: "/api/basic_export", methods: &["GET"], summary: "the BASIC program in RAM as text", extension: false },
     Route { path: "/api/basic_listing", methods: &["GET"], summary: "the BASIC program as lines of statements, with their addresses", extension: false },
-    Route { path: "/api/basic_step", methods: &["POST"], summary: "run to the next BASIC statement (?mode=line: line)", extension: false },
-    Route { path: "/api/basic_bp", methods: &["GET", "POST"], summary: "BASIC line breakpoints: comma-separated line numbers, empty clears", extension: false },
+    Route { path: "/api/basic_step", methods: &["POST"], summary: "run to the next BASIC statement (?mode=line: line, over: over a GOSUB, out: out of the GOSUB)", extension: false },
+    Route { path: "/api/basic_pause", methods: &["POST"], summary: "stop the BASIC program at its next statement", extension: true },
+    Route { path: "/api/basic_program", methods: &["GET"], summary: "the BASIC program's summary: lines (hidden ones), size, line run, the interpreter's areas and its GOSUB/FOR/WHILE stack", extension: true },
+    Route { path: "/api/basic_vars", methods: &["GET"], summary: "the BASIC variables, DEF FNs and arrays, decoded (?limit= elements of an array)", extension: true },
+    Route { path: "/api/basic_bp", methods: &["GET", "POST"], summary: "BASIC breakpoints: comma-separated line numbers and statement addresses (&HHHH), empty clears", extension: false },
     Route { path: "/api/basic_runto", methods: &["POST"], summary: "run to a BASIC line (?line=) or statement (?addr=), once", extension: false },
     Route { path: "/api/doc", methods: &["GET"], summary: "this documentation: ?endpoint= one in detail, ?format=openapi|html", extension: false }
 ];
@@ -230,6 +233,12 @@ enum BasicTarget {
     Line(u16),
     /// A statement, by its address in `/api/basic_listing`.
     Address(u16),
+    /// The next statement run (a pause of the BASIC program).
+    Pause,
+    /// The next statement in this many `GOSUB`s or fewer (step over).
+    Over(usize),
+    /// The next statement in fewer `GOSUB`s than this (step out).
+    Out(usize),
 }
 
 /// A program to load once the firmware booted after a reset.
@@ -416,6 +425,10 @@ pub struct DebugServer {
     /// T-state counter after the previous instruction, for the counters.
     counted_t_states: usize,
     basic_breakpoints: std::collections::BTreeSet<u16>,
+    /// BASIC statement breakpoints, by the statements' addresses (`/api/basic_listing`'s).
+    basic_statement_breakpoints: std::collections::BTreeSet<u16>,
+    /// Where the CPU was when a BASIC stop paused the emulation.
+    basic_stop_pc: Option<u16>,
     /// A BASIC step (until the next statement or line) or run-to.
     basic_target: Option<BasicTarget>,
     pending_basic: Option<PendingBasic>,
@@ -596,6 +609,8 @@ impl DebugServer {
             counters: Default::default(),
             counted_t_states: 0,
             basic_breakpoints: Default::default(),
+            basic_statement_breakpoints: Default::default(),
+            basic_stop_pc: None,
             basic_target: None,
             pending_basic: None,
             symbols: Default::default(),
@@ -782,7 +797,9 @@ impl DebugServer {
                 self.hit(index, None, motherboard);
             }
         }
-        if (!self.basic_breakpoints.is_empty() || self.basic_target.is_some())
+        if (!self.basic_breakpoints.is_empty()
+            || !self.basic_statement_breakpoints.is_empty()
+            || self.basic_target.is_some())
             && basic_program::at_statement(motherboard)
         {
             self.basic_statement(motherboard);
@@ -958,7 +975,7 @@ impl DebugServer {
     /// At the start of a BASIC statement: stop on a line breakpoint, at the
     /// end of a step, at a run-to target.
     fn basic_statement(&mut self, motherboard: &Motherboard) {
-        let state = BasicState::read(motherboard);
+        let state = basic_program::state(motherboard);
         let Some(line) = state.line else {
             return; // direct mode
         };
@@ -973,7 +990,20 @@ impl DebugServer {
             Some(BasicTarget::Address(target)) if target == state.stmt_addr => {
                 Some(BasicStopReason::RunTo)
             }
-            _ if state.first_statement && self.basic_breakpoints.contains(&line) => {
+            Some(BasicTarget::Pause) => Some(BasicStopReason::Pause),
+            Some(BasicTarget::Over(depth))
+                if bemu_basic::basic_info::gosub_depth(motherboard) <= depth =>
+            {
+                Some(BasicStopReason::Step)
+            }
+            Some(BasicTarget::Out(depth))
+                if bemu_basic::basic_info::gosub_depth(motherboard) < depth =>
+            {
+                Some(BasicStopReason::Step)
+            }
+            _ if (state.first_statement && self.basic_breakpoints.contains(&line))
+                || self.basic_statement_breakpoints.contains(&state.stmt_addr) =>
+            {
                 Some(BasicStopReason::Breakpoint)
             }
             _ => None,
@@ -983,6 +1013,7 @@ impl DebugServer {
             self.paused = true;
             self.cancel_run_targets();
             self.last_stop = Some(motherboard.pc());
+            self.basic_stop_pc = Some(motherboard.pc());
             let event = BasicStopEvent {
                 line,
                 addr: hex16(state.stmt_addr),
@@ -1187,6 +1218,7 @@ impl DebugServer {
         self.advanced.clear();
         self.raster_breakpoints.clear();
         self.basic_breakpoints.clear();
+        self.basic_statement_breakpoints.clear();
         motherboard.watch_bus(false);
         self.command();
     }
@@ -1228,6 +1260,28 @@ impl DebugServer {
             || !self.advanced.is_empty()
             || !self.raster_breakpoints.is_empty()
             || !self.basic_breakpoints.is_empty()
+            || !self.basic_statement_breakpoints.is_empty()
+    }
+
+    /// The BASIC line breakpoints.
+    pub fn basic_line_breakpoints(&self) -> &std::collections::BTreeSet<u16> {
+        &self.basic_breakpoints
+    }
+
+    /// The BASIC statement breakpoints, by the statements' addresses.
+    pub fn basic_statement_breakpoints(&self) -> &std::collections::BTreeSet<u16> {
+        &self.basic_statement_breakpoints
+    }
+
+    /// Whether the emulation is paused by a BASIC stop (a BASIC breakpoint, step, run-to or
+    /// pause), the CPU still where it stopped: what to show is the BASIC program.
+    pub fn basic_stopped(&self, motherboard: &Motherboard) -> bool {
+        self.paused && self.basic_stop_pc == Some(motherboard.pc())
+    }
+
+    /// Whether a BASIC step, run-to or pause is under way.
+    pub fn basic_running_to(&self) -> bool {
+        self.basic_target.is_some()
     }
 
     /// Type `text` on the CPC's keyboard, a key every 2 frames (`POST /api/keytype`).
@@ -1474,9 +1528,10 @@ impl DebugServer {
             }),
             ("GET", "/api/basic_listing") => basic_listing(motherboard),
             ("POST", "/api/basic_step") => self.basic_step(request, motherboard),
-            ("GET", "/api/basic_bp") => Ok(reply(&BasicBreakpoints {
-                lines: self.basic_breakpoints.iter().copied().collect(),
-            })),
+            ("GET", "/api/basic_bp") => Ok(reply(&self.basic_breakpoints_reply())),
+            ("POST", "/api/basic_pause") => Ok(self.run_basic_to(BasicTarget::Pause)),
+            ("GET", "/api/basic_program") => basic_program_info(motherboard),
+            ("GET", "/api/basic_vars") => basic_vars(request, motherboard),
             ("POST", "/api/basic_bp") => self.set_basic_breakpoints(request),
             ("POST", "/api/basic_runto") => self.basic_run_to(request),
             ("DELETE", "/api/counters") => self.delete_counters(request),
@@ -1644,31 +1699,62 @@ impl DebugServer {
 
     fn set_basic_breakpoints(&mut self, request: &ApiRequest) -> ApiResult {
         let mut lines = std::collections::BTreeSet::new();
+        let mut statements = std::collections::BTreeSet::new();
         for entry in request
             .text()
             .split(',')
             .map(str::trim)
             .filter(|e| !e.is_empty())
         {
-            let line = entry.parse::<u16>().map_err(|_| {
-                ApiError::new(format!("{entry}: expected a BASIC line number (0-65535)"))
-            })?;
-            lines.insert(line);
+            // a statement: its address, &HHHH, 0xHHHH or @decimal
+            let hex = entry
+                .strip_prefix('&')
+                .or_else(|| entry.strip_prefix("0x"))
+                .or_else(|| entry.strip_prefix("0X"));
+            if let Some(hex) = hex {
+                statements.insert(u16::from_str_radix(hex, 16).map_err(|_| {
+                    ApiError::new(format!("{entry}: expected a statement's address (&HHHH)"))
+                })?);
+            } else if let Some(decimal) = entry.strip_prefix('@') {
+                statements.insert(decimal.parse::<u16>().map_err(|_| {
+                    ApiError::new(format!("{entry}: expected a statement's address (@n)"))
+                })?);
+            } else {
+                lines.insert(entry.parse::<u16>().map_err(|_| {
+                    ApiError::new(format!("{entry}: expected a BASIC line number (0-65535)"))
+                })?);
+            }
         }
         self.basic_breakpoints = lines;
+        self.basic_statement_breakpoints = statements;
         Ok(reply(&BasicBreakpointsSet {
             ok: true,
             lines: self.basic_breakpoints.iter().copied().collect(),
+            statements: self.basic_statement_breakpoints.iter().copied().collect(),
             cmd_seq: self.command(),
         }))
+    }
+
+    /// `GET /api/basic_bp`'s body.
+    fn basic_breakpoints_reply(&self) -> BasicBreakpoints {
+        BasicBreakpoints {
+            lines: self.basic_breakpoints.iter().copied().collect(),
+            statements: self.basic_statement_breakpoints.iter().copied().collect(),
+        }
     }
 
     /// `POST /api/basic_step`.
     fn basic_step(&mut self, request: &ApiRequest, motherboard: &Motherboard) -> ApiResult {
         let query: BasicStep = query_as(request)?;
         let target = match query.mode.unwrap_or(BasicStepMode::Statement) {
-            BasicStepMode::Line => BasicTarget::LineAfter(BasicState::read(motherboard).line),
+            BasicStepMode::Line => BasicTarget::LineAfter(basic_program::state(motherboard).line),
             BasicStepMode::Statement => BasicTarget::Statement,
+            BasicStepMode::Over => {
+                BasicTarget::Over(bemu_basic::basic_info::gosub_depth(motherboard))
+            }
+            BasicStepMode::Out => {
+                BasicTarget::Out(bemu_basic::basic_info::gosub_depth(motherboard))
+            }
         };
         Ok(self.run_basic_to(target))
     }
@@ -2714,7 +2800,7 @@ fn basic_state(motherboard: &Motherboard) -> Value {
 }
 
 fn basic_state_typed(motherboard: &Motherboard) -> api::BasicState {
-    let state = BasicState::read(motherboard);
+    let state = basic_program::state(motherboard);
     let rom = basic_program::BasicRom::of(motherboard.model());
     api::BasicState {
         basic_ver: rom.version,
@@ -2730,6 +2816,19 @@ fn basic_state_typed(motherboard: &Motherboard) -> api::BasicState {
     }
 }
 
+/// `GET /api/basic_program`.
+fn basic_program_info(motherboard: &Motherboard) -> ApiResult {
+    let lines = basic_program::listing(motherboard).unwrap_or_default();
+    Ok(reply(&bemu_basic::basic_info::program_info(motherboard, &lines)))
+}
+
+/// `GET /api/basic_vars`.
+fn basic_vars(request: &ApiRequest, motherboard: &Motherboard) -> ApiResult {
+    let query: BasicVarsQuery = query_as(request)?;
+    let limit = ranged("limit", query.limit, 0, 1 << 16)?.unwrap_or(1000) as usize;
+    Ok(reply(&bemu_basic::basic_vars::all(motherboard, limit)))
+}
+
 fn basic_listing(motherboard: &Motherboard) -> ApiResult {
     let lines = basic_program::listing(motherboard)
         .map_err(|e| ApiError::new(format!("cannot decode the program: {e}")))?;
@@ -2739,6 +2838,10 @@ fn basic_listing(motherboard: &Motherboard) -> ApiResult {
             .map(|line| BasicLine {
                 addr: line.addr,
                 num: line.number,
+                hidden: line.hidden.map(|h| match h {
+                    basic_program::Hidden::Length => BasicHiddenBy::Length,
+                    basic_program::Hidden::LineZero => BasicHiddenBy::LineZero,
+                }),
                 stmts: line
                     .statements
                     .iter()
@@ -4090,6 +4193,13 @@ mod test {
             "40 A=1:PRINT A",
             "50 DATA 1,2,300",
             "60 X=RND*100",
+            "70 DEF FNf(x)=x*2",
+            "80 y=FNf(3)",
+            "90 DIM m(2,3):m(1,2)=7",
+            "100 a%=12:b!=1:c$=a$",
+            "110 LET a%=1",
+            "120 DIM k%(4):k%(4)=-2",
+            "130 DEFINT i:i=4",
         ] {
             let (mut server, mut mb) = (self::server(), booted());
             call(
@@ -4111,6 +4221,208 @@ mod test {
                 .collect();
             assert_eq!(ours, typed, "{line}");
         }
+    }
+
+    /// Load `source`, RUN it, run until the BASIC breakpoint on `line` stops it.
+    fn run_basic_to_line(
+        model: bemu_core::motherboard::CpcModel,
+        source: &str,
+        line: u16,
+    ) -> (DebugServer, Motherboard) {
+        let (mut server, mut mb) = (server(), booted_model(model));
+        call(&mut server, &mut mb, "POST", "/api/basic_bp", &line.to_string());
+        let (status, body) = call(&mut server, &mut mb, "POST", "/api/basic?run=1", source);
+        assert_eq!(status, 200, "{body}");
+        run(&mut server, &mut mb, 20_000_000);
+        let ws = basic_program::BasicRom::of(model).workspace;
+        assert!(
+            server.paused(),
+            "{}: not stopped at {line}; ERR {} in line {}",
+            model.name(),
+            mb.read_video_ram_byte(ws.err),
+            u16::from_le_bytes([mb.read_video_ram_byte(ws.error_line), mb.read_video_ram_byte(ws.error_line + 1)])
+        );
+        assert_eq!(basic_program::state(&mb).line, Some(line), "{}", model.name());
+        assert!(server.basic_stopped(&mb));
+        (server, mb)
+    }
+
+    const MODELS: [bemu_core::motherboard::CpcModel; 2] = [
+        bemu_core::motherboard::CpcModel::Cpc464,
+        bemu_core::motherboard::CpcModel::Cpc6128,
+    ];
+
+    /// The variables, DEF FNs and arrays, decoded on both BASICs (1.0 and 1.1 keep them at
+    /// different addresses), the first index of an array changing fastest.
+    #[test]
+    fn basic_variables_and_arrays_are_decoded_on_both_basics() {
+        let source = "10 DEFINT i\n20 a%=12:b=1.5:c$=\"HELLO\":x2=-3:i=4\n\
+                      30 DIM m(2,3):m(1,2)=7:m(2,0)=9:DIM n$(1):n$(1)=\"Z\":DIM k%(4):k%(4)=-2\n\
+                      40 DEF FNf(x)=x*2\n50 END\n";
+        for model in MODELS {
+            let (mut server, mut mb) = run_basic_to_line(model, source, 50);
+            let vars = bemu_basic::basic_vars::all(&mb, 1000);
+            assert_eq!(vars.basic_ver, if model == MODELS[0] { 10 } else { 11 });
+            let value = |name: &str| {
+                vars.variables
+                    .iter()
+                    .find(|v| v.name == name)
+                    .unwrap_or_else(|| panic!("{}: no {name} in {:?}", model.name(), vars.variables))
+                    .value
+                    .clone()
+            };
+            assert_eq!(value("a%"), Some(BasicValue::Integer(12)));
+            assert_eq!(value("b!"), Some(BasicValue::Real(1.5)));
+            assert_eq!(value("c$"), Some(BasicValue::String("HELLO".into())));
+            assert_eq!(value("x2!"), Some(BasicValue::Real(-3.0)));
+            assert_eq!(value("i%"), Some(BasicValue::Integer(4)), "DEFINT i");
+            assert!(vars.variables.iter().any(|v| v.name == "FNf!" && v.kind == BasicVarKind::DefFn));
+            assert_eq!(&vars.defaults[8..9], "%");
+            let array = |name: &str| {
+                vars.arrays
+                    .iter()
+                    .find(|a| a.name == name)
+                    .unwrap_or_else(|| panic!("{}: no {name} in {:?}", model.name(), vars.arrays))
+                    .clone()
+            };
+            let m = array("m!");
+            assert_eq!(m.dims, vec![2, 3]);
+            assert_eq!(m.values.len(), 12);
+            // m(1,2): 1 + 3 * 2; m(2,0): 2
+            assert_eq!(m.values[7], BasicValue::Real(7.0), "{:?}", m.values);
+            assert_eq!(m.values[2], BasicValue::Real(9.0), "{:?}", m.values);
+            assert_eq!(bemu_basic::basic_vars::indices(&m.dims, 7), vec![1, 2]);
+            let n = array("n$");
+            assert_eq!(n.values, vec![BasicValue::String("".into()), BasicValue::String("Z".into())]);
+            let k = array("k%");
+            assert_eq!((k.dims.clone(), k.values[4].clone()), (vec![4], BasicValue::Integer(-2)));
+            let (status, body) = call(&mut server, &mut mb, "GET", "/api/basic_vars?limit=3", "");
+            assert_eq!(status, 200);
+            assert_eq!(body["arrays"][0]["values"].as_array().unwrap().len(), 3, "{body}");
+        }
+    }
+
+    /// The GOSUB / FOR / WHILE stack, innermost first, and the program's summary.
+    #[test]
+    fn basic_execution_stack_and_summary() {
+        let source = "10 FOR i=1 TO 3:GOSUB 100:NEXT\n20 END\n\
+                      100 WHILE i<10:GOSUB 200:i=i+10:WEND:RETURN\n200 RETURN\n";
+        for model in MODELS {
+            let (mut server, mut mb) = run_basic_to_line(model, source, 200);
+            let stack = bemu_basic::basic_info::execution_stack(&mb);
+            let kinds: Vec<_> = stack.iter().map(|e| (e.kind, e.line)).collect();
+            assert_eq!(
+                kinds,
+                vec![
+                    (BasicStackKind::Gosub, Some(100)),
+                    (BasicStackKind::While, Some(100)),
+                    (BasicStackKind::Gosub, Some(10)),
+                    (BasicStackKind::For, Some(10)),
+                ],
+                "{}",
+                model.name()
+            );
+            assert_eq!(bemu_basic::basic_info::gosub_depth(&mb), 2);
+            let (_, info) = call(&mut server, &mut mb, "GET", "/api/basic_program", "");
+            assert_eq!((info["lines"].clone(), info["hidden_lines"].clone()), (json!(4), json!(0)));
+            assert_eq!(info["line"], 200);
+            assert_eq!(info["stack"].as_array().unwrap().len(), 4);
+            let names: Vec<&str> = info["areas"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|a| a["name"].as_str().unwrap())
+                .collect();
+            for name in ["Program", "Arrays", "HIMEM", "Execution stack (used)", "Input buffer"] {
+                assert!(names.contains(&name), "{names:?}");
+            }
+        }
+    }
+
+    /// A line an enlarged length hides from LIST still runs, and is listed (hidden).
+    #[test]
+    fn basic_hidden_lines_are_listed_and_run() {
+        let mut program =
+            cpclib::basic::BasicProgram::parse("10 a=1\n20 a=a+5\n30 b=2\n40 END\n").unwrap();
+        program.hide_lines(&[20]).unwrap();
+        let bytes = program.as_bytes();
+        for model in MODELS {
+            let (mut server, mut mb) = (server(), booted_model(model));
+            basic_program::load_tokenised(&mut mb, &bytes).unwrap();
+            let lines = basic_program::listing(&mb).unwrap();
+            let shown: Vec<_> = lines.iter().map(|l| (l.number, l.hidden)).collect();
+            assert_eq!(
+                shown,
+                vec![
+                    (10, None),
+                    (20, Some(basic_program::Hidden::Length)),
+                    (30, None),
+                    (40, None)
+                ]
+            );
+            assert_eq!(lines[1].statements[0].text, "a=a+5");
+            let (_, listing) = call(&mut server, &mut mb, "GET", "/api/basic_listing", "");
+            assert_eq!(listing["lines"][1]["hidden"], "length");
+            assert!(listing["lines"][0].get("hidden").is_none());
+            // it runs: the breakpoint on the hidden line stops there, a is 6 at the end
+            call(&mut server, &mut mb, "POST", "/api/basic_bp", "20,40");
+            call(&mut server, &mut mb, "POST", "/api/keytype", r#"{"text":"RUN\r"}"#);
+            run(&mut server, &mut mb, 20_000_000);
+            assert_eq!(basic_program::state(&mb).line, Some(20), "{}", model.name());
+            server.set_paused(false);
+            run(&mut server, &mut mb, 20_000_000);
+            assert_eq!(basic_program::state(&mb).line, Some(40));
+            let a = bemu_basic::basic_vars::variables(&mb);
+            assert_eq!(a[0].value, Some(BasicValue::Real(6.0)), "{a:?}");
+        }
+    }
+
+    /// Step over runs a GOSUB as a whole, step out leaves it; a statement breakpoint stops
+    /// in the middle of a line; a pause stops at the next statement.
+    #[test]
+    fn basic_step_over_out_statement_breakpoints_and_pause() {
+        let source = "10 GOSUB 100:a=1\n20 GOTO 20\n100 b=2\n110 c=3:RETURN\n";
+        let (mut server, mut mb) = run_basic_to_line(MODELS[1], source, 10);
+        let lines = basic_program::listing(&mb).unwrap();
+        let second = lines[0].statements[1].addr;
+        let step = |server: &mut DebugServer, mb: &mut Motherboard, mode: &str| {
+            call(server, mb, "POST", &format!("/api/basic_step?mode={mode}"), "");
+            run(server, mb, 5_000_000);
+            assert!(server.paused());
+            basic_program::state(mb)
+        };
+        call(&mut server, &mut mb, "POST", "/api/basic_bp", "");
+        let state = step(&mut server, &mut mb, "over");
+        assert_eq!((state.line, state.stmt_addr), (Some(10), second), "over the GOSUB");
+        // into the GOSUB, then out of it
+        call(&mut server, &mut mb, "POST", "/api/basic_runto?line=10", "");
+        call(&mut server, &mut mb, "POST", "/api/keytype", r#"{"text":"\u0003"}"#);
+        let (mut server, mut mb) = run_basic_to_line(MODELS[1], source, 10);
+        call(&mut server, &mut mb, "POST", "/api/basic_bp", "");
+        assert_eq!(step(&mut server, &mut mb, "statement").line, Some(100));
+        assert_eq!(step(&mut server, &mut mb, "line").line, Some(110));
+        let state = step(&mut server, &mut mb, "out");
+        assert_eq!((state.line, state.stmt_addr), (Some(10), second), "out of the GOSUB");
+        // a statement breakpoint: the RETURN of line 110
+        let ret = lines[3].statements[1].addr;
+        let (_, set) = call(&mut server, &mut mb, "POST", "/api/basic_bp", &format!("&{ret:04X}"));
+        assert_eq!(set["statements"], json!([ret]));
+        let (mut server2, mut mb2) = run_basic_to_line(MODELS[1], source, 10);
+        call(&mut server2, &mut mb2, "POST", "/api/basic_bp", &format!("&{ret:04X}"));
+        server2.set_paused(false);
+        run(&mut server2, &mut mb2, 5_000_000);
+        assert_eq!(basic_program::state(&mb2).stmt_addr, ret);
+        // a pause while it loops on line 20
+        call(&mut server2, &mut mb2, "POST", "/api/basic_bp", "");
+        server2.set_paused(false);
+        run(&mut server2, &mut mb2, 200_000);
+        assert!(!server2.paused());
+        let events = server2.subscribe_events(None);
+        call(&mut server2, &mut mb2, "POST", "/api/basic_pause", "");
+        run(&mut server2, &mut mb2, 1_000_000);
+        assert!(server2.basic_stopped(&mb2));
+        assert_eq!(basic_program::state(&mb2).line, Some(20));
+        let _ = events;
     }
 
     #[test]
