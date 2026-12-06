@@ -420,6 +420,7 @@ pub(super) fn symbos_install(target: &dyn CommandTarget) -> Vec<String> {
 }
 
 /// A message, and what [`symbos_install`] did after a mass storage was plugged.
+#[cfg(any(feature = "ext-m4", feature = "ext-albireo"))]
 pub(super) fn said_after_plugging(target: &dyn CommandTarget, message: String) -> CommandResult {
     #[cfg(feature = "os-symbos")]
     if symbos_fitted(target.motherboard()) {

@@ -108,6 +108,17 @@ pub fn parse(bytes: &[u8]) -> Result<Program, Error> {
 }
 
 impl Program {
+    /// A binary without its file: `data` goes at `load_address`, starts at `execution_address`.
+    pub fn binary(load_address: u16, execution_address: u16, data: Vec<u8>) -> Self {
+        Self {
+            kind: Kind::Binary,
+            protected: false,
+            load_address,
+            execution_address,
+            data,
+        }
+    }
+
     /// Put the program in memory as `LOAD"x"` does, without starting it. A BASIC program replaces
     /// the one in memory; a binary goes at its load address (wrapping at &FFFF), under the ROMs.
     pub fn load(&self, motherboard: &mut Motherboard) -> Result<(), String> {

@@ -15,3 +15,5 @@ pub mod shakerland;
 pub mod session_store;
 #[cfg(feature = "os-symbos")]
 pub mod symbos;
+#[cfg(all(feature = "music", not(target_arch = "wasm32")))]
+pub mod music;

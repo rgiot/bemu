@@ -589,3 +589,34 @@ fn the_unidos_set_is_removed_whole_even_with_a_variant_in_slot_1() {
     host.run("rom-set-unidos").unwrap();
     assert!(state("rom-set-unidos", &host).checked);
 }
+
+/// File > Open music file: the song made into a program by cpclib-bndbuild (its tools downloaded
+/// the first time: hence ignored, `cargo test -- --ignored` runs it), put in memory and started:
+/// the AY plays, its registers change frame after frame.
+#[cfg(feature = "music")]
+#[test]
+#[ignore = "downloads Arkos Tracker 3, CHIPNSFX and the YM players"]
+fn songs_are_played() {
+    let songs = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../rust.cpcdemotools/cpclib-bndbuild/tests");
+    let mut failures = Vec::new();
+    for song in ["ay_players/ym/Targhan - Hocus Pocus.ym", "at3/Targhan - Crtc - End part.aks", "chipnsfx/COLISEUM.CHP"] {
+        let mut host = Host::new();
+        let outcome = match host.run_with("music-open", Arg::Path(songs.join(song))) {
+            Ok(outcome) => outcome,
+            Err(e) => {
+                failures.push(format!("{song}: {e:?}"));
+                continue;
+            }
+        };
+        eprintln!("{song}: {outcome:?}");
+        let mut seen = std::collections::HashSet::new();
+        for _ in 0..100 {
+            host.frames(1);
+            seen.insert((0..14).map(|r| host.motherboard.psg().register(r)).collect::<Vec<_>>());
+        }
+        if seen.len() <= 20 {
+            failures.push(format!("{song}: the AY's registers took {} values", seen.len()));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}

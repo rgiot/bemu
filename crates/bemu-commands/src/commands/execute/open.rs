@@ -2,6 +2,8 @@
 //! the Run button of the catalogue windows): a disc in drive A (and started by itself, see
 //! File > Autorun), a cartridge in a CPC+, an AMSDOS file in memory, a snapshot, a tape. An
 //! archive opens the best of what it holds, and its other files stay in File > Archive entry.
+//! A song (with the `music` feature) is made into a program that plays it, as `music-open`
+//! (File > Open music file) does.
 
 use std::sync::Arc;
 
@@ -22,6 +24,10 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             let (name, bytes) = arg.bytes()?;
             open_file(target, &name, bytes)
         }
+        "music-open" => {
+            let (name, bytes) = arg!(command, "Open a song", ArgKind::OpenFile(SONGS)).bytes()?;
+            open_song(target, &name, bytes)
+        }
         "open-archive-entry" => {
             let path = arg!(command, "File of the archive", ArgKind::Text).text();
             open_archive_entry(target, &path)
@@ -33,7 +39,7 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
 /// How `id` shows, if it is one of this area's.
 pub(super) fn state(id: &str, cx: &StateCx) -> Option<CommandState> {
     Some(match id {
-        "file-open" => CommandState::enabled(true),
+        "file-open" | "music-open" => CommandState::enabled(true),
         "open-archive-entry" => CommandState::enabled(
             cx.settings
                 .and_then(|s| s.media.archive.as_ref())
@@ -94,8 +100,44 @@ fn open_entry(target: &mut dyn CommandTarget, index: usize) -> CommandResult {
     open_one(target, &name, data)
 }
 
+/// The songs' extensions (none without the `music` feature).
+#[cfg(all(feature = "music", not(target_arch = "wasm32")))]
+pub(crate) const SONGS: &[&str] = crate::music::EXTENSIONS;
+#[cfg(not(all(feature = "music", not(target_arch = "wasm32"))))]
+pub(crate) const SONGS: &[&str] = &[];
+
+/// The song `name` made into a program (see [`crate::music`]), put in memory and started.
+#[cfg(all(feature = "music", not(target_arch = "wasm32")))]
+fn open_song(target: &mut dyn CommandTarget, name: &str, bytes: Vec<u8>) -> CommandResult {
+    let player = crate::music::build(name, &bytes).map_err(failed)?;
+    play(target, player.address, player.program)?;
+    said(format!("{name}: played by {}", player.player))
+}
+
+/// A song's program put in memory at `address` once the firmware is ready, and started there
+/// (it kills the firmware): whatever File > Autorun says, opening a song is playing it.
+fn play(
+    target: &mut dyn CommandTarget,
+    address: u16,
+    program: Vec<u8>,
+) -> Result<(), CommandError> {
+    let program = bemu_firmware::amsdos_file::Program::binary(address, address, program);
+    media::start_program(target, program, true)
+}
+
+#[cfg(not(all(feature = "music", not(target_arch = "wasm32"))))]
+fn open_song(_target: &mut dyn CommandTarget, name: &str, _bytes: Vec<u8>) -> CommandResult {
+    Err(failed(format!(
+        "{name}: this bemu is built without the songs (feature music)"
+    )))
+}
+
 /// A file that is not an archive, opened by what it is.
 fn open_one(target: &mut dyn CommandTarget, name: &str, bytes: Vec<u8>) -> CommandResult {
+    #[cfg(all(feature = "music", not(target_arch = "wasm32")))]
+    if crate::music::is_song(name) {
+        return open_song(target, name, bytes);
+    }
     let kind = open_media::classify(name, &bytes).map_err(|why| match why {
         Unknown::Page => failed(format!("{name} is a web page, not a file")),
         Unknown::Unrecognised => failed(format!(
@@ -122,5 +164,53 @@ fn open_one(target: &mut dyn CommandTarget, name: &str, bytes: Vec<u8>) -> Comma
             media::start_program(target, program, run)?;
             said(format!("{name}: {}", if run { "run" } else { "loaded" }))
         }
+    }
+}
+
+#[cfg(test)]
+mod test {
+    use super::*;
+
+    struct Host(bemu_core::motherboard::Motherboard);
+
+    impl CommandTarget for Host {
+        fn motherboard(&self) -> &bemu_core::motherboard::Motherboard {
+            &self.0
+        }
+        fn motherboard_mut(&mut self) -> &mut bemu_core::motherboard::Motherboard {
+            &mut self.0
+        }
+    }
+
+    /// A song's program goes where it says and starts there, from BASIC's prompt.
+    #[test]
+    fn a_song_program_is_put_in_memory_and_started() {
+        let mut host = Host(Default::default());
+        while host.0.t_state_counter().value() < 4_000_000 {
+            host.0.execute_next_opcode_no_video();
+        }
+        // LD A,&42 / LD (&4000),A / JR $
+        play(
+            &mut host,
+            0x500,
+            vec![0x3e, 0x42, 0x32, 0x00, 0x40, 0x18, 0xfe],
+        )
+        .unwrap();
+        for _ in 0..200_000 {
+            host.0.execute_next_opcode_no_video();
+        }
+        assert_eq!(host.0.read_byte(0x4000), 0x42);
+        assert_eq!(host.0.pc(), 0x505);
+    }
+
+    /// Without the `music` feature, a song is not taken for something else.
+    #[cfg(not(all(feature = "music", not(target_arch = "wasm32"))))]
+    #[test]
+    fn without_the_songs_a_song_says_so() {
+        let mut host = Host(Default::default());
+        let Err(CommandError::Failed(why)) = open_song(&mut host, "tune.aks", vec![1]) else {
+            panic!("opened");
+        };
+        assert!(why.contains("feature music"), "{why}");
     }
 }

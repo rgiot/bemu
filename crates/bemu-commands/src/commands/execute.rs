@@ -726,7 +726,7 @@ mod media;
 mod sound_video;
 mod tools;
 mod demozoo;
-mod open;
+pub(crate) mod open;
 
 type AreaRun = fn(&Command, &mut dyn CommandTarget) -> CommandResult;
 type AreaState = fn(&str, &StateCx) -> Option<CommandState>;
