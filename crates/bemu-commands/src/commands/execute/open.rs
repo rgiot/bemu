@@ -118,8 +118,9 @@ pub(crate) const SONGS: &[&str] = &[];
 #[cfg(all(feature = "music", not(target_arch = "wasm32")))]
 fn open_song(target: &mut dyn CommandTarget, name: &str, bytes: Vec<u8>) -> CommandResult {
     let player = crate::music::build(name, &bytes).map_err(failed)?;
+    let told = player.said(name);
     play(target, player.address, player.program)?;
-    said(format!("{name}: played by {}", player.player))
+    said(told)
 }
 
 /// A song's program put in memory at `address` once the firmware is ready, and started there
