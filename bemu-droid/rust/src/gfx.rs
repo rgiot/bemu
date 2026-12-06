@@ -1,12 +1,12 @@
 //! Drawing in the app's `SurfaceView`: wgpu on Vulkan (GLES when it has none), the monitor's
-//! picture drawn by `amsrust::display::Picture`, the very code of the desktop window and the web
+//! picture drawn by `bemu::display::Picture`, the very code of the desktop window and the web
 //! page. The CRT (the CTM644's mask and glow) needs compute shaders: without them (GLES) the
 //! picture is raw.
 //!
 //! The GPU (its device, CubeCL and the CRT's kernels, the picture) is made once, with the first
 //! surface; the surface itself comes and goes with the app (in the background it is destroyed).
 
-use amsrust::display::{DisplayMode, Picture, PictureSize, Warp};
+use bemu::display::{DisplayMode, Picture, PictureSize, Warp};
 use image::RgbImage;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
@@ -188,7 +188,7 @@ impl Gpu {
             ..wgpu::InstanceDescriptor::new_without_display_handle()
         });
         let surface = surface_of(&instance, window)?;
-        let adapter = amsrust::display::wait_for(instance.request_adapter(&wgpu::RequestAdapterOptions {
+        let adapter = bemu::display::wait_for(instance.request_adapter(&wgpu::RequestAdapterOptions {
             power_preference: wgpu::PowerPreference::HighPerformance,
             compatible_surface: Some(&surface),
             ..Default::default()
@@ -209,7 +209,7 @@ impl Gpu {
             );
         }
         let request = |limits: wgpu::Limits| {
-            amsrust::display::wait_for(adapter.request_device(&wgpu::DeviceDescriptor {
+            bemu::display::wait_for(adapter.request_device(&wgpu::DeviceDescriptor {
                 required_limits: limits,
                 ..Default::default()
             }))
@@ -227,7 +227,7 @@ impl Gpu {
         let target = Target::new(surface, &device, &capabilities, format, size);
 
         let cube = if compute {
-            match amsrust::display::GpuContext::new(&instance, &adapter, &device, &queue) {
+            match bemu::display::GpuContext::new(&instance, &adapter, &device, &queue) {
                 Ok(cube) => Some(cube),
                 Err(e) => {
                     log::warn!("no CRT picture: {e}");

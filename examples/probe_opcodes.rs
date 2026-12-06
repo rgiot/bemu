@@ -5,7 +5,7 @@ fn main() {
         .skip(1)
         .map(|b| u8::from_str_radix(&b, 16).expect("hex bytes"))
         .collect();
-    let mut mb = amsrust::motherboard::MotherboardBuilder::default();
+    let mut mb = bemu::motherboard::MotherboardBuilder::default();
     let mut mb = mb.disable_lower_rom().disable_upper_rom().build();
     for (offset, byte) in bytes.iter().enumerate() {
         mb.write_byte(0x4000 + offset as u16, *byte);

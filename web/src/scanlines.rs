@@ -1,6 +1,6 @@
 //! RGB to RGBA conversion for the Canvas 2D fallback.
 
-use amsrust::display::RAW_WIDTH;
+use bemu::display::RAW_WIDTH;
 use image::RgbImage;
 
 pub(crate) fn double_scanlines(frame: &RgbImage, rgba: &mut [u8]) {
@@ -27,7 +27,7 @@ pub(crate) fn double_scanlines(frame: &RgbImage, rgba: &mut [u8]) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use amsrust::display::RAW_HEIGHT;
+    use bemu::display::RAW_HEIGHT;
 
     #[test]
     fn doubles_and_pads_scanlines_without_leaking_previous_frame() {

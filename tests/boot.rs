@@ -1,4 +1,4 @@
-use amsrust::{debug::Monitor, motherboard::MotherboardBuilder};
+use bemu::{debug::Monitor, motherboard::MotherboardBuilder};
 
 #[test]
 fn test_boot() {

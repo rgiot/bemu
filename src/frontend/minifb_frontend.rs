@@ -1,8 +1,8 @@
 //! [`Frontend`](super::Frontend) on minifb.
 
 use super::Frontend;
-use amsrust::input::{HostInput, HostKey, HostLayout, HostPlaces};
-use amsrust::joystick::Joysticks;
+use bemu::input::{HostInput, HostKey, HostLayout, HostPlaces};
+use bemu::joystick::Joysticks;
 use minifb::{InputCallback, Key, Window, WindowOptions};
 use std::cell::RefCell;
 use std::rc::Rc;

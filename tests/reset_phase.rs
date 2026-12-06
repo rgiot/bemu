@@ -1,7 +1,7 @@
 //! A reset leaves the machine as a fresh one, whatever it was doing before: the Gate Array's
 //! sequencer starts at the same tick (Red Pill, a demo, drew no palette after a reset).
 
-use amsrust::motherboard::{Motherboard, MotherboardBuilder};
+use bemu::motherboard::{Motherboard, MotherboardBuilder};
 
 fn clock(mb: &Motherboard) -> String {
     format!("{:#?}", mb.ga())

@@ -9,9 +9,9 @@ use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;
 use std::sync::{Arc, Mutex};
 
-use amsrust::csl_runner::CslRunner;
-use amsrust::m4::M4Board;
-use amsrust::roms::load_rom;
+use bemu::csl_runner::CslRunner;
+use bemu::m4::M4Board;
+use bemu::roms::load_rom;
 
 const ID: &str = "42424";
 const FILE: &str = "Test_Game_(2026)__BEMU.dsk";

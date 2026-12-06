@@ -1,7 +1,7 @@
 //! After a CSL script and a run to a PC, print every CRTC register write
 //! (C0, C4, C9, reg=value) line by line for N lines.
 //! `probe_writes <script.csl> <pc_hex> <lines>`
-use amsrust::csl_runner::CslRunner;
+use bemu::csl_runner::CslRunner;
 
 fn main() {
     let mut a = std::env::args().skip(1);

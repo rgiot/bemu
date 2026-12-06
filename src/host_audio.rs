@@ -1,12 +1,12 @@
-//! Sound output for the `amsrust` binary's window mode (part of the
+//! Sound output for the `bemu` binary's window mode (part of the
 //! binary, not of the library: the library only produces samples, see
-//! `amsrust::psg::AudioConfig`).
+//! `bemu::psg::AudioConfig`).
 //!
 //! The emulator pushes the PSG samples of each video frame into a
 //! [`FrameQueue`]; the audio device's callback pulls them from its own
 //! thread. With the `audio` cargo feature, [`AudioOut`] opens the default
 //! output device through cpal. Its clock then paces the emulation: the
-//! window loop waits while more than [`amsrust::audio_mix::Pacing::DESKTOP`]'s target of sound is
+//! window loop waits while more than [`bemu::audio_mix::Pacing::DESKTOP`]'s target of sound is
 //! queued, instead of relying on minifb's 50Hz frame limiter, so the
 //! emulated machine runs exactly at the speed the device plays it.
 //!
@@ -20,7 +20,7 @@ use std::collections::VecDeque;
 use std::time::Duration;
 
 /// Beyond this, the oldest samples are dropped so the latency can't grow.
-pub const MAX_LATENCY: Duration = amsrust::audio_mix::Pacing::DESKTOP.max;
+pub const MAX_LATENCY: Duration = bemu::audio_mix::Pacing::DESKTOP.max;
 
 /// Interleaved samples (`channels` per frame) between the emulator and the
 /// audio device.
@@ -97,7 +97,7 @@ pub use device::AudioOut;
 #[cfg(feature = "audio")]
 mod device {
     use super::{FrameQueue, MAX_LATENCY};
-    use amsrust::psg::AudioConfig;
+    use bemu::psg::AudioConfig;
     use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
     use cpal::{FromSample, SampleFormat, SizedSample};
     use std::sync::{Arc, Mutex};

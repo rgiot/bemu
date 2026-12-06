@@ -1,8 +1,8 @@
 //! After a CSL script, the times (us) of the CRTC's VSYNC starts, the Gate Array's C-VSYNC starts and
 //! the monitor's frame starts for the next `<frames>` frames.
 //! `probe_vsync_times <script.csl> [<frames>]`
-use amsrust::csl_runner::CslRunner;
-use amsrust::monitor::Monitor;
+use bemu::csl_runner::CslRunner;
+use bemu::monitor::Monitor;
 
 fn main() {
     let mut a = std::env::args().skip(1);

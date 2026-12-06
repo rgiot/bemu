@@ -1,87 +1,86 @@
 // wgpu's `Send` chain, checked by cubecl's `get_resource` (src/display/gpu.rs), is deeper than 128
 #![recursion_limit = "256"]
 
-pub mod asic;
-pub mod amsdos_file;
-pub mod open_media;
-pub mod autorun;
-pub mod chip;
+pub use bemu_chips::asic;
+pub use bemu_firmware::amsdos_file;
+pub use bemu_firmware::open_media;
+pub use bemu_basic::autorun;
+pub use bemu_base::chip;
 
 #[cfg(feature = "booster")]
-pub mod booster;
-pub(crate) mod calendar;
+pub use bemu_ext_booster::booster;
 #[cfg(feature = "albireo")]
-pub mod ch376;
-pub mod crtc;
-pub mod csl_runner;
+pub use bemu_ext_albireo::ch376;
+pub use bemu_chips::crtc;
+pub use bemu_commands::csl_runner;
 #[cfg(feature = "dandanator")]
-pub mod dandanator;
-pub mod disc_image;
-pub mod dmp2000;
-mod dmp2000_charsets;
-pub mod expansion;
-pub mod expansion_port;
-pub mod fdc;
-pub mod ga;
-pub mod hfe;
-pub mod keyboard;
+pub use bemu_ext_dandanator::dandanator;
+pub use bemu_media::disc_image;
+pub use bemu_ext_dmp2000::dmp2000;
+pub use bemu_chips::expansion;
+pub use bemu_chips::expansion_port;
+pub use bemu_chips::fdc;
+pub use bemu_chips::ga;
+pub use bemu_media::hfe;
+pub use bemu_chips::keyboard;
 #[cfg(feature = "m4")]
-pub mod m4;
+pub use bemu_ext_m4::m4;
 #[cfg(all(feature = "m4-wifi", not(target_arch = "wasm32")))]
-pub mod m4_net;
+pub use bemu_ext_m4::m4_net;
 #[cfg(feature = "nova")]
-pub mod nova;
-pub mod overlay;
-pub mod pal;
-pub mod ppi;
-pub mod audio_mix;
-pub mod pacer;
-pub mod psg;
-pub mod roms;
-pub mod shakerland;
-pub mod session_store;
-pub mod snapshot;
+pub use bemu_ext_nova::nova;
+pub use bemu_display::overlay;
+pub use bemu_chips::pal;
+pub use bemu_chips::ppi;
+pub use bemu_base::audio_mix;
+pub use bemu_commands::pacer;
+pub use bemu_chips::psg;
+pub use bemu_base::roms;
+pub use bemu_commands::shakerland;
+pub use bemu_commands::session_store;
+pub use bemu_snapshot::snapshot;
 #[cfg(any(feature = "playcity", feature = "digiblaster"))]
-pub mod sound_cards;
-pub mod sound_export;
-pub mod state;
-pub mod symbols;
-pub mod tape;
-pub mod typist;
+pub use bemu_core::sound_cards;
+pub use bemu_commands::sound_export;
+pub use bemu_core::state;
+pub use bemu_base::symbols;
+pub use bemu_media::tape;
+pub use bemu_basic::typist;
 #[cfg(not(target_arch = "wasm32"))]
-pub mod webp;
+pub use bemu_commands::webp;
 #[cfg(feature = "willy")]
-pub mod willy;
-pub mod z80;
+pub use bemu_ext_willy::willy;
+pub use bemu_chips::z80;
 
-pub mod memory;
-pub mod paging;
+pub use bemu_chips::memory;
+pub use bemu_debug::paging;
 
-pub mod monitor;
+pub use bemu_core::monitor;
 
 /// The machine a front end drives (Android, libretro): settings, media, input, one frame at a time.
 #[cfg(not(target_arch = "wasm32"))]
-pub mod machine;
+pub use bemu_commands::machine;
 
 /// The windows of the online catalogues (Demozoo, Pouet, CPC Power, CPCRulez).
 #[cfg(all(feature = "databases", feature = "gui", not(target_arch = "wasm32")))]
-pub mod catalogue_view;
+pub use bemu_ui::catalogue_view;
 
-pub mod motherboard;
+pub use bemu_core::motherboard;
 
-pub mod counter;
-pub mod debug;
+pub use bemu_base::counter;
+pub use bemu_debug::debug;
 // an HTTP server on a socket, with threads: not in a web page
-pub mod basic_program;
-pub mod breakpoints;
-pub mod commands;
-pub mod debug_server;
-pub mod display;
-pub mod frame;
-pub mod input;
-pub mod joystick;
+pub use bemu_basic::basic_program;
+pub use bemu_debug::breakpoints;
+pub use bemu_commands::commands;
+pub use bemu_debug_server::debug_server;
+pub use bemu_display::display;
+pub use bemu_commands::frame;
+pub use bemu_core::input;
+pub use bemu_core::joystick;
 #[cfg(feature = "gui")]
-pub mod ui;
+pub use bemu_ui::ui;
 
-mod bits;
-mod history;
+
+#[cfg(test)]
+mod integration_tests;

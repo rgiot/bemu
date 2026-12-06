@@ -5,7 +5,7 @@
 //! Slow (a minute of emulated time): `WCW_OUT=/some/dir cargo test --release --test wcw_probe --
 //! --ignored --nocapture`; the frames are `<dir>/wcw_NN.png`.
 
-use amsrust::csl_runner::CslRunner;
+use bemu::csl_runner::CslRunner;
 
 #[test]
 #[ignore = "slow: plays the demo"]

@@ -9,7 +9,7 @@
 //! ```
 //!
 //! With no `--run`, the program to `RUN"..."` is picked from the disc's own
-//! AMSDOS catalog (see [`amsrust::disc_image::DiscImage::amsdos_catalog`]):
+//! AMSDOS catalog (see [`bemu::disc_image::DiscImage::amsdos_catalog`]):
 //! many demo discs replace their catalog with "CATART" (entries whose
 //! name/extension bytes are cursor and colour control codes rather than
 //! text, so `CAT` itself draws a picture) - [`AmsdosEntry::is_plausible_filename`]
@@ -33,8 +33,8 @@
 //! its own instructions like that, `--args` supplies them verbatim, typed
 //! right after the closing quote: `--run HBL --args " 'CRTC=0"`.
 
-use amsrust::csl_runner::CslRunner;
-use amsrust::disc_image::{load_dsk, AmsdosEntry};
+use bemu::csl_runner::CslRunner;
+use bemu::disc_image::{load_dsk, AmsdosEntry};
 use std::path::PathBuf;
 
 fn main() {
@@ -113,7 +113,7 @@ fn main() {
                 })
                 .unwrap_or_else(|| panic!("{name:?} is not on {}", disc_path.display()))
         })
-        .or_else(|| amsrust::autorun::pick_program(&catalog))
+        .or_else(|| bemu::autorun::pick_program(&catalog))
         .unwrap_or_else(|| {
             panic!(
                 "no plausible file to run on {} (see the catalog above, try --run)",

@@ -1,4 +1,4 @@
-use amsrust::{dmp2000::Dmp2000, motherboard::MotherboardBuilder};
+use bemu::{dmp2000::Dmp2000, motherboard::MotherboardBuilder};
 
 /// A Z80 program prints through the printer port the way the firmware does: waits for BUSY to
 /// fall (PPI port B, bit 6), puts the byte on the latch (&EFxx), then pulses /STROBE (bit 7).

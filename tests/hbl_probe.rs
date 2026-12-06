@@ -1,4 +1,4 @@
-use amsrust::csl_runner::CslRunner;
+use bemu::csl_runner::CslRunner;
 #[test]
 #[ignore = "slow"]
 fn hbl_loads_on_a_3_inch() {

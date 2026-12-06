@@ -25,7 +25,7 @@ import urllib.request
 
 from _work import REPO, WORK
 
-BEMU = str(REPO / "target" / "release" / "amsrust")
+BEMU = str(REPO / "target" / "release" / "bemu")
 AMS = str(WORK / "amspirit" / "squashfs-root" / "AppRun")
 CPCSE = str(WORK / "cpcse" / "build" / "cpcse")
 PROG, TABLE, RESULT = 0x4000, 0x4800, 0x9000

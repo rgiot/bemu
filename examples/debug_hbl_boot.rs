@@ -9,8 +9,8 @@
 //!
 //! `cargo run --release --example debug_hbl_boot -- <HBL.DSK path>`
 
-use amsrust::csl_runner::CslRunner;
-use amsrust::z80::{HasValue, Reg16};
+use bemu::csl_runner::CslRunner;
+use bemu::z80::{HasValue, Reg16};
 use std::collections::VecDeque;
 
 fn main() {

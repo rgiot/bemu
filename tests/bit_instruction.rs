@@ -8,8 +8,8 @@
 //! register (for a memory operand they come from an internal register, so
 //! only the documented flags are checked there).
 
-use amsrust::motherboard::{Motherboard, MotherboardBuilder};
-use amsrust::z80::{HasValue, Reg16};
+use bemu::motherboard::{Motherboard, MotherboardBuilder};
+use bemu::z80::{HasValue, Reg16};
 
 const S: u8 = 0x80;
 const Z: u8 = 0x40;

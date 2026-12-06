@@ -1,0 +1,16 @@
+# What the CPC's firmware and AMSDOS make of files: the AMSDOS files (their header, BASIC or
+# binary, where they load and run) and the media a host file is opened as, by its content.
+[package]
+name = "bemu-firmware"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[dependencies]
+bemu-media = { path = "../bemu-media" }
+bemu-core = { path = "../bemu-core" }
+bemu-basic = { path = "../bemu-basic" }
+
+[dev-dependencies]
+zip = { version = "2", default-features = false, features = ["deflate"] }

@@ -9,7 +9,7 @@ OUT(C),C  ..................E.EE.EEEEEEEEEEEEEE.E.E.E..................EE.
 OUTI      ...............E..EEEEEEEEEEEEEEEEE......................E..EEEE
 OUT(n),A  ....................E.E.EEEEEEEEEEEEEEE.E...E..................E
 ```
-amsrust:
+bemu:
 ```
 OUT(C),C  ..................EE.EEEEEEEEEEEEEEE.E.E.E..................EE.E
 OUTI      ...............E..EEEEEEEEEEEEEEEEE......................E..EEEE

@@ -3,7 +3,7 @@
 //! row (8 lines) higher than with the border blue. The user's real photos of both states (a CTM 644)
 //! show the first text row gone above the picture in the red state.
 
-use amsrust::csl_runner::CslRunner;
+use bemu::csl_runner::CslRunner;
 use image::RgbImage;
 
 /// (border is red, first row with white text) of a screenshot.

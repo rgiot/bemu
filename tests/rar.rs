@@ -1,7 +1,7 @@
 //! RAR archives (a stored RAR 5 from libarchive's tests, BSD licence) are read like zips.
 
-use amsrust::disc_image::archive_files;
-use amsrust::open_media::archive_entries;
+use bemu::disc_image::archive_files;
+use bemu::open_media::archive_entries;
 
 #[test]
 fn a_rar_archive_gives_its_files() {

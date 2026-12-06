@@ -15,7 +15,7 @@ use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use amsrust::csl_runner::{CslRunner, FsFiles, ScreenshotSink};
+use bemu::csl_runner::{CslRunner, FsFiles, ScreenshotSink};
 use image::RgbImage;
 
 const FRAMES: usize = 800;
@@ -92,7 +92,7 @@ fn play(demo: &str) -> Vec<(String, usize)> {
             references,
             best: best.clone(),
         }),
-        std::env::temp_dir().join(format!("amsrust_{demo}")),
+        std::env::temp_dir().join(format!("bemu_{demo}")),
     );
     runner.run_text(&text, &dir).expect("the CSL runs");
     let best = best.borrow();

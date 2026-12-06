@@ -1,0 +1,29 @@
+# The machine: the motherboard that wires the chips and the extensions together, the monitor that
+# shows its picture, its state, and the host's input (keyboard, joysticks).
+[package]
+name = "bemu-core"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[dependencies]
+bemu-base = { path = "../bemu-base" }
+bemu-media = { path = "../bemu-media" }
+bemu-chips = { path = "../bemu-chips" }
+bemu-ext-dmp2000 = { path = "../bemu-ext-dmp2000" }
+bemu-ext-playcity = { path = "../bemu-ext-playcity", optional = true }
+bemu-ext-digiblaster = { path = "../bemu-ext-digiblaster", optional = true }
+bemu-ext-willy = { path = "../bemu-ext-willy", optional = true }
+# the types of the debug API (the machine's state as it describes it)
+bemu-api = { package = "cpclib-bemu-api", path = "../../../rust.cpcdemotools/cpclib-bemu-api" }
+image = "0.23.14"
+serde_json = "1"
+smallvec = "1.6.1"
+delegate = "0.5.1"
+
+[features]
+# the extensions the motherboard wires itself (the others plug into its ports)
+playcity = ["dep:bemu-ext-playcity"]
+digiblaster = ["dep:bemu-ext-digiblaster"]
+willy = ["dep:bemu-ext-willy"]

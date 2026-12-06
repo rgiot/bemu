@@ -2,8 +2,8 @@
 //! picture: every change of the GA palette (tick in the line, pen, ink) and the runs of pixel colours
 //! of the visible part. `probe_rhino_line <script.csl> <picture line> [<from_x> <to_x>]`
 //! (picture line as in the 768x272 screenshots; x in screenshot pixels).
-use amsrust::csl_runner::CslRunner;
-use amsrust::monitor::Monitor;
+use bemu::csl_runner::CslRunner;
+use bemu::monitor::Monitor;
 
 fn main() {
     let mut a = std::env::args().skip(1);

@@ -1,9 +1,9 @@
 #![cfg(feature = "albireo")]
 //! The Albireo's CH376 driven by Z80 code through &FE80/&FE81.
 
-use amsrust::ch376::Albireo;
-use amsrust::motherboard::MotherboardBuilder;
-use amsrust::z80::{HasValue, Reg16};
+use bemu::ch376::Albireo;
+use bemu::motherboard::MotherboardBuilder;
+use bemu::z80::{HasValue, Reg16};
 
 #[test]
 fn the_cpu_talks_to_the_ch376() {

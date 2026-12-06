@@ -3,8 +3,8 @@
 //! bit`): the ROM is the authoritative statement of which key is wired to
 //! which matrix position.
 
-use amsrust::keyboard::CpcKey::{self, *};
-use amsrust::motherboard::MotherboardBuilder;
+use bemu::keyboard::CpcKey::{self, *};
+use bemu::motherboard::MotherboardBuilder;
 
 const TRANSLATION_TABLE: u16 = 0x1eef;
 

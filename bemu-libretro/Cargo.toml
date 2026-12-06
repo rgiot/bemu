@@ -9,8 +9,8 @@ description = "The bemu Amstrad CPC emulator as a libretro core"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-# the machine: settings, media, input, one frame at a time (amsrust::machine); no window, no GPU
-amsrust = { path = "..", default-features = false, features = ["unidos", "playcity", "digiblaster"] }
+# the machine: settings, media, input, one frame at a time (bemu::machine); no window, no GPU
+bemu = { path = "..", default-features = false, features = ["unidos", "playcity", "digiblaster"] }
 libretro-sys = "0.1"
 libc = "0.2"
 

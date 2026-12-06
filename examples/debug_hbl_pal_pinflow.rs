@@ -15,9 +15,9 @@
 //!
 //! `cargo run --release --example debug_hbl_pal_pinflow -- <HBL.DSK path>`
 
-use amsrust::chip::{Chip, ReadDataChip};
-use amsrust::csl_runner::CslRunner;
-use amsrust::z80::{HasValue, Reg16, Z80Pin};
+use bemu::chip::{Chip, ReadDataChip};
+use bemu::csl_runner::CslRunner;
+use bemu::z80::{HasValue, Reg16, Z80Pin};
 
 fn main() {
     let mut args = std::env::args().skip(1);

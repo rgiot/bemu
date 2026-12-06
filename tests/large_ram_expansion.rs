@@ -7,7 +7,7 @@
 //!
 //! Protocol reference: <https://www.cpcwiki.eu/index.php/Standard_Memory_Expansions#Extended_1M-4M_Expansions_.28RAM7.2FYarek-style.29>
 
-use amsrust::motherboard::MotherboardBuilder;
+use bemu::motherboard::MotherboardBuilder;
 
 /// Runs `LD BC,{port} : LD A,{data} : OUT (C),A` at 0x8000, padded with
 /// `NOP`s (`OUT (C),A` outputs register A - not C - to the port BC names,
@@ -17,7 +17,7 @@ use amsrust::motherboard::MotherboardBuilder;
 /// exact count a raw `set_pc` needs for an `ED`-prefixed instruction to
 /// fully retire, so there's no halted-CPU state and no risk of running off
 /// into whatever memory follows either.
-fn select_ram_config(mb: &mut amsrust::motherboard::Motherboard, port: u16, data: u8) {
+fn select_ram_config(mb: &mut bemu::motherboard::Motherboard, port: u16, data: u8) {
     let [lo, hi] = port.to_le_bytes();
     mb.write_buffer(
         0x8000,

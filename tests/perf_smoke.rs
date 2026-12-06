@@ -12,7 +12,7 @@
 //! (ignored since it's a benchmark, not a correctness check - nothing here
 //! asserts on timing, only prints it, so it's never flaky in CI).
 
-use amsrust::motherboard::MotherboardBuilder;
+use bemu::motherboard::MotherboardBuilder;
 use std::time::Instant;
 
 #[test]

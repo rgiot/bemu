@@ -2,7 +2,7 @@
 //! (its first two opcode bytes), the microseconds (with the tick) from its start to the change and
 //! C0 then: where in an instruction a register write takes effect.
 //! `probe_r0_effect <script.csl> <changes>`
-use amsrust::csl_runner::CslRunner;
+use bemu::csl_runner::CslRunner;
 
 fn main() {
     let mut a = std::env::args().skip(1);

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run a fuzz snapshot in amsrust and CPCSyntaxError and diff the CRTC lines.
+"""Run a fuzz snapshot in bemu and CPCSyntaxError and diff the CRTC lines.
 
   compare_lines.py <file.sna> [microseconds]
 

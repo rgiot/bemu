@@ -5,8 +5,8 @@
 //! The real CRTC 0's counts (two photos, a GT65 and a CTM 644): 1451, then R0=0 with C4=32 C9=3:
 //! 1557 and 1557, C4=32 C9=7: 1536 and 1536, C4=38 C9=7: 1280 and 1280, C4=0 C9=0: 1274 and 1274.
 
-use amsrust::csl_runner::CslRunner;
-use amsrust::z80::{HasValue, Reg16};
+use bemu::csl_runner::CslRunner;
+use bemu::z80::{HasValue, Reg16};
 
 fn values(crtc: u8) -> Vec<u16> {
     let bin = include_bytes!("fixtures/claudestrad/r0ztest/R0ZTEST.BIN");

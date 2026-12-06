@@ -4,12 +4,12 @@
 
 use std::io::Write;
 
-use amsrust::amsdos_file::HEADER_SIZE;
-use amsrust::commands::{Arg, Command, CommandError, CommandTarget, HostRequest, HostSettings};
-use amsrust::debug_server::DebugServer;
-use amsrust::fdc::FdcDrive;
-use amsrust::motherboard::{Motherboard, MotherboardBuilder};
-use amsrust::typist::T_STATES_PER_SECOND;
+use bemu::amsdos_file::HEADER_SIZE;
+use bemu::commands::{Arg, Command, CommandError, CommandTarget, HostRequest, HostSettings};
+use bemu::debug_server::DebugServer;
+use bemu::fdc::FdcDrive;
+use bemu::motherboard::{Motherboard, MotherboardBuilder};
+use bemu::typist::T_STATES_PER_SECOND;
 
 /// LD A,&42 : LD (&9000),A : DI : JR $ — a mark in RAM, the CPU then held.
 const MARKER: [u8; 8] = [0x3e, 0x42, 0x32, 0x00, 0x90, 0xf3, 0x18, 0xfe];
@@ -42,7 +42,7 @@ fn amsdos() -> Vec<u8> {
 }
 
 fn cartridge() -> Vec<u8> {
-    amsrust::roms::PLUS_SYSTEM_UK.to_vec()
+    bemu::roms::PLUS_SYSTEM_UK.to_vec()
 }
 
 fn zip(files: &[(&str, Vec<u8>)]) -> Vec<u8> {
@@ -201,7 +201,7 @@ fn a_cartridge_makes_the_machine_a_cpc_plus() {
 fn a_snapshot_restores_the_machine() {
     let mut host = Host::new("6128");
     host.motherboard.write_byte(0x9000, 0x77);
-    let sna = amsrust::snapshot::save_sna_bytes(&host.motherboard).unwrap();
+    let sna = bemu::snapshot::save_sna_bytes(&host.motherboard).unwrap();
     host.motherboard.write_byte(0x9000, 0);
     host.open("state.sna", sna).unwrap();
     assert_eq!(host.motherboard.read_byte(0x9000), 0x77);

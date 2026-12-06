@@ -5,8 +5,8 @@
 //! `cargo run --release --example debug_hbl_modes -- <HBL.DSK> <wait_seconds> <instructions>`
 //! or with a CSL script instead of a disc: `... -- --csl <script.csl> 0 <instructions>`
 
-use amsrust::chip::Chip;
-use amsrust::csl_runner::CslRunner;
+use bemu::chip::Chip;
+use bemu::csl_runner::CslRunner;
 
 fn main() {
     let mut a = std::env::args().skip(1);
@@ -33,7 +33,7 @@ fn main() {
         runner.run_text(&script, ".").expect("boot");
     }
     let mb = runner.motherboard_mut();
-    let regs = |mb: &amsrust::motherboard::Motherboard| {
+    let regs = |mb: &bemu::motherboard::Motherboard| {
         let c = mb.crtc();
         [
             c.r0(),
@@ -48,7 +48,7 @@ fn main() {
         ]
     };
     if csl.is_some() {
-        use amsrust::z80::{HasValue, Reg16};
+        use bemu::z80::{HasValue, Reg16};
         let sp = mb.cpu().reg16(Reg16::Sp).value();
         println!(
             "REGS DE={:04X} HL={:04X} BC={:04X} SP={:04X} stack={:02X?}",
@@ -100,7 +100,7 @@ fn main() {
             seq.push((pc, mb.nops_counter().value() as u64));
         }
         if csl.is_some() {
-            use amsrust::z80::{HasValue, Reg16};
+            use bemu::z80::{HasValue, Reg16};
             if pc == 0xA4A6 || pc == 0xA4B3 {
                 call_t = Some((
                     mb.nops_counter().value() as u64,
@@ -119,7 +119,7 @@ fn main() {
                 crtc_fall_w = mb.nops_counter().value() as u64 - vs_rise;
             }
             vs_prev = vs;
-            let pv = mb.ppi().get_pin(amsrust::ppi::PpiPin::B0);
+            let pv = mb.ppi().get_pin(bemu::ppi::PpiPin::B0);
             if pv && !ppi_prev {
                 ppi_rise = mb.nops_counter().value() as u64;
             }

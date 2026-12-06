@@ -1,7 +1,7 @@
 //! After a CSL script: per line, the vertical counters at the line start and
 //! the writes of R4/R7/R9 (with the C0 they land on).
 //! `probe_lines2 <script.csl> <skip_lines> <lines>`
-use amsrust::csl_runner::CslRunner;
+use bemu::csl_runner::CslRunner;
 
 fn main() {
     let mut a = std::env::args().skip(1);

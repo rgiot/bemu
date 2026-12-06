@@ -1,5 +1,5 @@
 [package]
-name = "amsrust"
+name = "bemu"
 version = "0.1.1"
 authors = ["Romain Giot <giot.romain@gmail.com>"]
 edition = "2021"
@@ -7,83 +7,62 @@ license = "MIT OR Apache-2.0"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
+# The emulator is split in crates (crates/): this package is the program and a facade that
+# re-exports them under their old paths (`bemu::motherboard`...), for the frontends below.
+[workspace]
+members = ["crates/bemu-*", "crates/cubecl-crt"]
+# the frontends (their own lockfiles and targets) and the standalone helpers
+exclude = ["web", "bemu-droid", "bemu-libretro", "crates/databases", "crates/cpclib-ocr"]
+
 [dependencies]
-fatfs = { version = "0.3.6", default-features = false, features = ["std", "alloc"], optional = true }
-# Willy's sound cards: the OPL3 (OPL3LPT) and the General MIDI synth (S2P, from a SoundFont)
-nuked-opl3 = { version = "0.1", optional = true }
-rustysynth = { version = "1.3", optional = true }
-# the M4's HTTP (|HTTPGET, |HTTPMEM): plain HTTP as the board, and HTTPS when a site redirects to it
+# the catalogue of Demozoo.org (`databases`), over HTTPS: these features of the ureq it uses
 ureq = { version = "2.12", default-features = false, features = ["tls", "native-certs", "proxy-from-env"], optional = true }
 num = "0.4.0"
 cpclib-macros = {path = "../rust.cpcdemotools/cpclib-macros"}
 cpclib-disc = {path = "../rust.cpcdemotools/cpclib-disc", default-features = false}
 cpclib-csl = {path = "../rust.cpcdemotools/cpclib-csl"}
-# CPC+ cartridges (.cpr)
-cpclib-cpr = {path = "../rust.cpcdemotools/cpclib-cpr"}
-serde = {version = "1", features = ["derive"]}
 serde_json = "1"
-# the databases catalogue of Amstrad CPC / Amstrad Plus productions (native and Android)
-databases = { path = "crates/databases", optional = true }
-# the debug API's types (requests, replies, their JSON schemas): what the server parses and
-# documents; in cpclib, for cpclib-dap (a client) to share them
-bemu-api = { package = "cpclib-bemu-api", path = "../rust.cpcdemotools/cpclib-bemu-api" }
-# which field a request's JSON got wrong, for its error
-serde_path_to_error = "0.1"
-lazy_static = "1.4.0"
-array-init = "2.0.0"
-delegate = "0.5.1"
-#pixels = "0.3.0"
 image = "0.23.14"
-smallvec = "1.6.1"
-ym2149 = "0.9.1"
-bytemuck = { version = "1", optional = true, features = ["derive"] }
-# The CRT model on the GPU, written once (src/display/kernel.rs): it runs on wgpu 30, natively and in a page
-cubecl = { version = "=0.11.4", optional = true, default-features = false, features = ["std", "wgpu"] }
-cubecl-runtime = { version = "=0.11.4", optional = true }
+bemu-base = { path = "crates/bemu-base" }
+bemu-media = { path = "crates/bemu-media" }
+bemu-chips = { path = "crates/bemu-chips" }
+bemu-core = { path = "crates/bemu-core" }
+bemu-basic = { path = "crates/bemu-basic" }
+bemu-firmware = { path = "crates/bemu-firmware" }
+bemu-debug = { path = "crates/bemu-debug" }
+bemu-snapshot = { path = "crates/bemu-snapshot" }
+bemu-display = { path = "crates/bemu-display" }
+bemu-debug-server = { path = "crates/bemu-debug-server" }
+bemu-commands = { path = "crates/bemu-commands" }
+bemu-ui = { path = "crates/bemu-ui", optional = true }
+# the extensions, each a crate (and a feature) of its own
+bemu-ext-dmp2000 = { path = "crates/bemu-ext-dmp2000" }
+bemu-ext-m4 = { path = "crates/bemu-ext-m4", optional = true }
+bemu-ext-albireo = { path = "crates/bemu-ext-albireo", optional = true }
+bemu-ext-nova = { path = "crates/bemu-ext-nova", optional = true }
+bemu-ext-booster = { path = "crates/bemu-ext-booster", optional = true }
+bemu-ext-dandanator = { path = "crates/bemu-ext-dandanator", optional = true }
+bemu-ext-willy = { path = "crates/bemu-ext-willy", optional = true }
 
-# disc images inside zip, 7z and tar.gz archives (--dsk file.zip, file.zip#name.dsk)
+# the tests build zip archives
 zip = { version = "2", default-features = false, features = ["deflate"] }
-# 7z and tar.gz archives too
-sevenz-rust2 = { version = "0.24", default-features = false }
-# RAR archives (pure Rust, read only)
-rar-reader = "0.1"
-tar = { version = "0.4", default-features = false }
-flate2 = "1"
 # the menus, the command palette and the debugger's windows (`gui`), in the window and the page
 egui = { version = "0.37", optional = true, features = ["default_fonts"] }
-egui-wgpu = { version = "0.37", optional = true, default-features = false }
-# the debugger's views: disassembly with NOP costs, the call stack, the CRTC's checks (without
-# its debug adapter: the views only)
-cpclib-dap = { path = "../rust.cpcdemotools/cpclib-dap", optional = true, default-features = false }
 
 # The desktop: terminal monitor, debug server, windows, sound, and cpclib with its defaults.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-# lossless WebP, still or animated (the CSL screenshots), through libwebp: the encoder of the
-# image crate 0.23 has none, and the pure Rust ones compress about 3 times worse
-webp-animation = "0.10"
 # without their default features: those link cpclib-crunchers' compressors, which bemu does not use
 # and some of which have licences it cannot take (Exomizer's is non-commercial; see NOTICE.md)
 cpclib = {path = "../rust.cpcdemotools/cpclib", default-features = false}
 cpclib-asm = {path = "../rust.cpcdemotools/cpclib-asm", default-features = false, features = ["colored_errors", "hfe"]}
-cpclib-tokens = {path = "../rust.cpcdemotools/cpclib-tokens"}
 clap = { version = "4.5", features = ["derive", "wrap_help"] }
 # HFE disc images, read and written by the HxC floppy library (a C library: desktop only)
 hxcfe = "0.3.5"
-rustyline = "8.2.0" # Make not mandaotry
 cpal = { version = "0.18.2", optional = true }
 ctrlc = { version = "3.5.2", features = ["termination"] }
-# the debug server: HTTP (axum, on a tokio runtime of its own thread) and its OpenAPI
-# description, generated from the handlers' types (aide)
-axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "query", "json"] }
-aide = { version = "0.15.1", features = ["axum", "axum-json", "axum-query", "scalar"] }
-schemars = "0.9"
-tokio = { version = "1", features = ["rt", "net", "sync", "macros"] }
-futures-util = { version = "0.3", default-features = false }
-# the system's own file dialogs (the egui file browser stays without it)
-rfd = { version = "0.18", optional = true }
 # Host-connected joypads, polled with gilrs on the winit frontend (`--frontend winit`).
 gilrs = { version = "0.11", optional = true }
-# GPU CRT filter (`--features crt-gpu`), see src/display/gpu.rs
+# the window's GPU (`--features crt-gpu`), see src/frontend/winit_gpu.rs
 wgpu = { version = "30", optional = true, default-features = false, features = ["wgsl", "vulkan"] }
 # `--frontend winit`: a window drawn by the GPU, see src/frontend/winit_gpu.rs
 winit = { version = "0.30", optional = true }
@@ -101,11 +80,8 @@ wgpu = { version = "30", optional = true, default-features = false, features = [
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 cpclib = {path = "../rust.cpcdemotools/cpclib", default-features = false}
 cpclib-asm = {path = "../rust.cpcdemotools/cpclib-asm", default-features = false}
-cpclib-tokens = {path = "../rust.cpcdemotools/cpclib-tokens", default-features = false}
 wgpu = { version = "30", optional = true, default-features = false, features = ["wgsl", "webgpu"] }
 getrandom = { version = "0.2", features = ["js"] }
-# std::time::Instant panics in a browser: the debugger's frame rate uses this one there
-web-time = "1"
 # getrandom 0.3 also needs `getrandom_backend="wasm_js"`, see .cargo/config.toml
 getrandom-03 = { package = "getrandom", version = "0.3", features = ["wasm_js"] }
 
@@ -135,58 +111,48 @@ debug = false
 lto = "fat"
 codegen-units = 1
 
-[build-dependencies]
-# build.rs gzips third_party/licenses.json (Help > Third-party licences)
-flate2 = "1"
-
 [dev-dependencies]
 # reads the text of a CPC screen (tests/claudestrad.rs); standalone, meant for cpclib
 cpclib-ocr = { path = "crates/cpclib-ocr" }
 # examples/signal_generation.rs
 itertools = "0.10.0"
 
-# CubeCL's CPU backend (the CRT of the recordings and screenshots without a GPU) links a prebuilt LLVM
-# that tracel publishes for these targets only; keep this in step with `cubecl_cpu_backend` of build.rs.
-# Its build script downloads the bundle (about 45-60 MB, 330 MB installed).
-[target.'cfg(any(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")), all(target_os = "macos", target_arch = "aarch64"), all(target_os = "windows", target_arch = "x86_64")))'.dependencies]
-cubecl = { version = "=0.11.4", optional = true, default-features = false, features = ["std", "wgpu", "cpu"] }
-
 [features]
 default = ["native-dialogs", "audio", "playcity", "digiblaster", "m4", "m4-wifi", "albireo", "nova", "booster", "willy", "dandanator", "unidos", "orgams", "gpu-window"]
 # The extensions, each of which can be left out of a build:
 # the PlayCity (two more AYs and a CTC, on the expansion port)
-playcity = []
+playcity = ["bemu-core/playcity", "bemu-commands/playcity", "bemu-ui?/playcity"]
 # the Digiblaster (a DAC on the printer port)
-digiblaster = []
+digiblaster = ["bemu-core/digiblaster", "bemu-commands/digiblaster", "bemu-ui?/digiblaster"]
 # the M4 board (its SD card a host folder; its ROM embedded)
-m4 = []
+m4 = ["dep:bemu-ext-m4", "bemu-basic/m4", "bemu-commands/m4", "bemu-ui?/m4"]
 # the M4's WiFi: sockets, DNS, HTTP on the host's network (not in a web page)
-m4-wifi = ["m4", "dep:ureq"]
+m4-wifi = ["m4", "bemu-ext-m4/wifi", "bemu-commands/m4-wifi"]
 # the CPC Dandanator Mini (a 512K flash cartridge, commanded through trapped opcodes)
-dandanator = []
+dandanator = ["dep:bemu-ext-dandanator", "bemu-commands/dandanator", "bemu-ui?/dandanator"]
 # Willy (PulkoMandy's adapter for Serdaco's OPL3LPT and S2P)
-willy = ["dep:nuked-opl3", "dep:rustysynth"]
+willy = ["dep:bemu-ext-willy", "bemu-core/willy", "bemu-commands/willy", "bemu-ui?/willy"]
 # the Albireo (a CH376; its USB key a host folder or a FAT image)
-albireo = ["dep:fatfs"]
+albireo = ["dep:bemu-ext-albireo", "bemu-commands/albireo", "bemu-ui?/albireo"]
 # the Nova (NVRAM and a clock)
-nova = []
+nova = ["dep:bemu-ext-nova", "bemu-commands/nova", "bemu-ui?/nova"]
 # the CPC Booster+ and the MiniBooster (a UART, PWM sound, an ADC, EEPROM... on the expansion port)
-booster = []
+booster = ["dep:bemu-ext-booster", "bemu-commands/booster", "bemu-ui?/booster"]
 # the UniDOS ROMs and its nodes, embedded (inner://unidos...)
-unidos = []
+unidos = ["bemu-base/unidos", "bemu-commands/unidos"]
 # the Orgams ROMs, embedded (inner://orgams...)
-orgams = []
+orgams = ["bemu-base/orgams", "bemu-commands/orgams"]
 # the Demozoo.org catalogue of Amstrad CPC / Amstrad Plus productions (needs ureq for HTTPS)
-databases = ["dep:databases", "dep:ureq"]
-# Sound output in the `amsrust --window` binary (on Linux cpal needs the ALSA
+databases = ["dep:ureq", "bemu-commands/databases", "bemu-ui?/databases"]
+# Sound output in the `bemu --window` binary (on Linux cpal needs the ALSA
 # headers: libasound2-dev / alsa-lib-devel). On by default; a build without
 # an audio system library uses `--no-default-features`.
 audio = ["dep:cpal"]
 # The CRT display filter on the GPU (wgpu), besides the CPU one.
-crt-gpu = ["dep:wgpu", "dep:bytemuck", "dep:cubecl", "dep:cubecl-runtime"]
+crt-gpu = ["dep:wgpu", "bemu-display/crt-gpu", "bemu-commands/crt-gpu"]
 # A winit + wgpu window that shows the (CRT) picture without reading it back.
 gpu-window = ["crt-gpu", "dep:winit", "gui", "dep:egui-winit", "dep:gilrs"]
 # Open / save / folder questions asked by the system's file dialogs (rfd), not the egui browser.
-native-dialogs = ["dep:rfd"]
+native-dialogs = ["bemu-ui?/native-dialogs"]
 # The menu bar, the command palette and the debugger's windows (egui), drawn by the GPU.
-gui = ["crt-gpu", "dep:egui", "dep:egui-wgpu", "dep:cpclib-dap"]
+gui = ["crt-gpu", "dep:egui", "bemu-commands/gui", "dep:bemu-ui"]

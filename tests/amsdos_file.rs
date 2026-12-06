@@ -1,15 +1,15 @@
 //! `load-file` and `run-file`: an AMSDOS file put in memory as `LOAD` and `RUN"` do from a disc,
 //! on the three firmwares, and the start of a binary checked against a real `RUN"` of a disc.
 
-use amsrust::amsdos_file::HEADER_SIZE;
-use amsrust::commands::{
+use bemu::amsdos_file::HEADER_SIZE;
+use bemu::commands::{
     Arg, Command, CommandError, CommandTarget, HostRequest, HostSettings, Outcome,
 };
-use amsrust::debug_server::DebugServer;
-use amsrust::disc_image::load_dsk;
-use amsrust::fdc::FdcDrive;
-use amsrust::motherboard::{Motherboard, MotherboardBuilder};
-use amsrust::typist::T_STATES_PER_SECOND;
+use bemu::debug_server::DebugServer;
+use bemu::disc_image::load_dsk;
+use bemu::fdc::FdcDrive;
+use bemu::motherboard::{Motherboard, MotherboardBuilder};
+use bemu::typist::T_STATES_PER_SECOND;
 
 /// LD A,&42 : LD (&9000),A : DI : JR $ — a mark in RAM, the CPU then held.
 const MARKER: [u8; 8] = [0x3e, 0x42, 0x32, 0x00, 0x90, 0xf3, 0x18, 0xfe];
@@ -187,7 +187,7 @@ fn run_file_starts_a_binary_as_a_typed_run_does() {
     disc.to_buffer(&mut bytes);
     let mut real = MotherboardBuilder::default().build();
     real.fdc_mut().insert_image(FdcDrive::A, Some(load_dsk(&bytes).unwrap()));
-    let mut typist = amsrust::autorun::typist("RUN\"GAME.BIN\\(RET)", &real);
+    let mut typist = bemu::autorun::typist("RUN\"GAME.BIN\\(RET)", &real);
     let mut seconds = 0.0;
     while real.read_bank_byte(2, 0x1000) != Some(0x42) {
         assert!(seconds < 8.0, "the disc's program never ran");

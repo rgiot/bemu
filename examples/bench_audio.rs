@@ -1,5 +1,5 @@
 //! Cost of the PSG with and without audio output: `bench_audio [emulated seconds]`
-use amsrust::psg::{AudioConfig, Psg};
+use bemu::psg::{AudioConfig, Psg};
 use std::time::Instant;
 
 fn run(audio: bool, seconds: u64) -> f64 {

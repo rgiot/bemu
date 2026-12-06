@@ -9,8 +9,8 @@
 //!
 //! `cargo run --release --example debug_dd_prefix`
 
-use amsrust::motherboard::MotherboardBuilder;
-use amsrust::z80::{HasValue, Reg16, Reg8};
+use bemu::motherboard::MotherboardBuilder;
+use bemu::z80::{HasValue, Reg16, Reg8};
 
 fn main() {
     // Case 1: DD 41 = "LD B,C" (undocumented, DD prefix ignored since

@@ -14,8 +14,8 @@ The results also stay in memory at &A600 (4 words) for debuggers.
 
 | (1/300 s) | BIG 36K | CAT | FAR 1K | SMALL 8K |
 |---|---|---|---|---|
-| amsrust (2026-11-01) | 1215 | 729 | 201 | 5212 |
-| amsrust, 3.5" drive (`--drive-a 3.5`) | 1215 | 729 | 201 | 5212 |
+| bemu (2026-11-01) | 1215 | 729 | 201 | 5212 |
+| bemu, 3.5" drive (`--drive-a 3.5`) | 1215 | 729 | 201 | 5212 |
 | ACE-DL (2026-11, default 3" drive) | 1215 | 727 | 203 | 5219 |
 | ACE-DL, Matsushita EME-150 3" (`DRIVEA=0`) | 1209 | 728 | 202 | 5221 |
 | ACE-DL, Generic Alps 3"5 (`DRIVEA=1`) | 1222 | 722 | 201 | 5212 |

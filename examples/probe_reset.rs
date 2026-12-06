@@ -1,8 +1,8 @@
 //! After a CSL script, run instructions until PC reaches `<stop_pc>` (default 0:
 //! a reset) and print the last `<ring>` instructions before it with the
 //! registers. `probe_reset <script.csl> [stop_pc_hex] [max_instructions] [ring]`
-use amsrust::csl_runner::CslRunner;
-use amsrust::z80::{HasValue, Reg16};
+use bemu::csl_runner::CslRunner;
+use bemu::z80::{HasValue, Reg16};
 use std::collections::VecDeque;
 
 fn main() {

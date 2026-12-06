@@ -1,7 +1,7 @@
 //! The duration (in microseconds) of every opcode matches ACCC chapter 26's
 //! table ("duration of instructions on the CPC").
 
-use amsrust::{
+use bemu::{
     motherboard::MotherboardBuilder,
     z80::{cpc_bus_timing, HasValue, Reg16},
 };

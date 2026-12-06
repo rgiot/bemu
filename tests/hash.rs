@@ -1,4 +1,4 @@
-use amsrust::{debug::Monitor, motherboard::MotherboardBuilder};
+use bemu::{debug::Monitor, motherboard::MotherboardBuilder};
 use cpclib_macros::assemble;
 
 // https://64nops.wordpress.com/2020/12/10/hash-algorithms/

@@ -30,10 +30,10 @@
 //! `cargo test --release --test claudestrad -- --ignored --nocapture`. Run one case with its name
 //! as a filter, e.g. `... --ignored intpos`.
 
-use amsrust::crtc::CrtcType;
-use amsrust::csl_runner::{CslRunner, Progress};
-use amsrust::keyboard::CpcKey;
-use amsrust::motherboard::{CpcModel, MotherboardBuilder};
+use bemu::crtc::CrtcType;
+use bemu::csl_runner::{CslRunner, Progress};
+use bemu::keyboard::CpcKey;
+use bemu::motherboard::{CpcModel, MotherboardBuilder};
 use image::RgbImage;
 use std::path::PathBuf;
 
@@ -307,7 +307,7 @@ fn script(case: &Case) -> String {
 /// changes), or after the case's cap. Without one (a graphics screen), it plays the fixed waits.
 fn run(case: &Case, which: Machine, target: Option<&str>, m4: bool) -> RgbImage {
     let dir = std::env::temp_dir().join(format!(
-        "amsrust_claudestrad_{}_{}",
+        "bemu_claudestrad_{}_{}",
         case.name,
         which.label()
     ));
@@ -332,7 +332,7 @@ fn run(case: &Case, which: Machine, target: Option<&str>, m4: bool) -> RgbImage 
         let sd = std::env::temp_dir().join(format!("bemu-claudestrad-m4-{}", std::process::id()));
         std::fs::create_dir_all(&sd).unwrap();
         runner.motherboard_mut().plug_expansion(Box::new(
-            amsrust::m4::M4Board::with_bundled_rom(&sd).unwrap(),
+            bemu::m4::M4Board::with_bundled_rom(&sd).unwrap(),
         ));
     }
     // (an M4 stays plugged only if the machine is not rebuilt: no `reset` then)

@@ -1,9 +1,9 @@
 //! After a CSL script, from the next VSYNC start print per CRTC character
 //! (C0 change) the C4/C9/C0, MA address and DE for lines `<from>..<to>`.
 //! `probe_ma <script.csl> <from_line> <to_line>`
-use amsrust::chip::Chip;
-use amsrust::crtc::CrtcPin;
-use amsrust::csl_runner::CslRunner;
+use bemu::chip::Chip;
+use bemu::crtc::CrtcPin;
+use bemu::csl_runner::CslRunner;
 
 fn main() {
     let mut a = std::env::args().skip(1);

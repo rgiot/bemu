@@ -1,8 +1,8 @@
-use amsrust::chip::*;
+use bemu::chip::*;
 /// This test aims at checking the behavior of GA/monitor for a standard screen
-use amsrust::crtc::*;
-use amsrust::ga::*;
-use amsrust::monitor::*;
+use bemu::crtc::*;
+use bemu::ga::*;
+use bemu::monitor::*;
 
 fn beginning_steps(ga: &mut GateArray, crtc: &mut Crtc) {
     ga.save_pins_state();

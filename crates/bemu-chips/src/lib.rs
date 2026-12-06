@@ -1,0 +1,16 @@
+//! The chips of a CPC and of a CPC+, each on its own: the Z80, the CRTCs (types 0 to 4), the
+//! Gate Array and the ASIC, the PSG, the PPI, the FDC, the memory and its paging (the PAL, the RAM
+//! expansions), the keyboard matrix, the expansion port's bus.
+
+pub mod z80;
+pub mod crtc;
+pub mod ga;
+pub mod asic;
+pub mod psg;
+pub mod ppi;
+pub mod fdc;
+pub mod memory;
+pub mod keyboard;
+pub mod expansion_port;
+pub mod pal;
+pub mod expansion;

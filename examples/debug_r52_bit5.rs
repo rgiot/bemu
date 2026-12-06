@@ -1,10 +1,10 @@
-//! Checks amsrust's R52-bit5 interrupt-request polarity (ACCC §27.3.2,
+//! Checks bemu's R52-bit5 interrupt-request polarity (ACCC §27.3.2,
 //! see `project_crtc_timing_core_rewrite` memory) against a real reference:
 //! AMSpiriT's own Shaker "R52 BIT 5 RESET (R2=46/R3=8/CLOSE END HSYNC)"
 //! self-test (`BR` module, SSM code 0x01F1) confirms real hardware
 //! requests an interrupt right at the R52=0x1F->0x20 transition (every
 //! measured value in that test matches its own "Exp:" expectation - no
-//! `#FF=NO INT` anywhere). amsrust's current code does the opposite
+//! `#FF=NO INT` anywhere). bemu's current code does the opposite
 //! (fires only when bit 5 is *clear*), so it should visibly miss that
 //! transition here if that's still true.
 //!
@@ -16,8 +16,8 @@
 //!
 //! `cargo run --release --example debug_r52_bit5`
 
-use amsrust::motherboard::MotherboardBuilder;
-use amsrust::z80::{HasValue, Reg16};
+use bemu::motherboard::MotherboardBuilder;
+use bemu::z80::{HasValue, Reg16};
 
 fn main() {
     let program: [u8; 20] = [

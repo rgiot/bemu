@@ -5,8 +5,8 @@
 //! corrupts, truncates or mis-addresses real-world data, as opposed to the
 //! synthetic discs of `tests/fdc_commands.rs`.
 
-use amsrust::disc_image::{load_dsk, DiscImage, Sector};
-use amsrust::fdc::{Fdc, FdcDrive};
+use bemu::disc_image::{load_dsk, DiscImage, Sector};
+use bemu::fdc::{Fdc, FdcDrive};
 
 const RQM: u8 = 1 << 7;
 

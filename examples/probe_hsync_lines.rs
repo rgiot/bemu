@@ -1,9 +1,9 @@
 //! `probe_hsync_lines <script.csl|file.sna> <frames_to_print>`: plays the script, then prints for the
 //! next frames, per CRTC line, the CRTC HSYNC pulses (C0 start..end, in microseconds from the line
 //! start) as `C4/C9 R2 R3 [start-end ...]`, only for lines with more than one pulse or odd ones.
-use amsrust::chip::Chip;
-use amsrust::crtc::CrtcPin;
-use amsrust::csl_runner::CslRunner;
+use bemu::chip::Chip;
+use bemu::crtc::CrtcPin;
+use bemu::csl_runner::CslRunner;
 
 fn main() {
     let mut a = std::env::args().skip(1);
@@ -14,7 +14,7 @@ fn main() {
         runner
             .run_text("csl_version 1.0\ncrtc_select 0\nreset\nwait 1000000\n", ".")
             .unwrap();
-        amsrust::snapshot::load_sna(runner.motherboard_mut(), &script).expect("load sna");
+        bemu::snapshot::load_sna(runner.motherboard_mut(), &script).expect("load sna");
         runner
             .run_text("csl_version 1.0\nwait 100000\n", ".")
             .unwrap();

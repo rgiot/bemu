@@ -1,7 +1,7 @@
 //! Per-line CRTC/GA sync statistics after a CSL script: for each CRTC line
 //! (HSYNC start to HSYNC start): period, HSYNC width, GA HSYNC width.
 //! `probe_lines <script.csl> <lines>`
-use amsrust::csl_runner::CslRunner;
+use bemu::csl_runner::CslRunner;
 
 fn main() {
     let mut a = std::env::args().skip(1);

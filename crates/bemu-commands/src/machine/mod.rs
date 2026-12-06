@@ -1,0 +1,654 @@
+//! A machine as a front end drives it (the Android app, a libretro core): built from the settings,
+//! given media (started by themselves), a keyboard and a joystick applied, run a frame at a time.
+
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::Mutex;
+
+use bemu_firmware::amsdos_file;
+use bemu_basic::autorun::{self, MediaKind};
+use bemu_display::display::{DisplayMode, Warp};
+use bemu_chips::fdc::FdcDrive;
+use crate::frame::FRAME_T_STATES;
+use bemu_core::joystick::JoystickState;
+use bemu_chips::keyboard::{key_at, NB_LINES};
+use bemu_core::monitor::Monitor;
+use bemu_firmware::open_media::{self, Kind, Unknown};
+use bemu_core::motherboard::{CpcModel, Motherboard};
+use bemu_chips::psg::AudioConfig;
+use bemu_basic::typist::Typist;
+use image::RgbImage;
+
+mod config;
+pub use config::Config;
+
+/// The joystick's bits (see [`Input::joystick`]).
+pub const JOY_UP: u8 = 1;
+pub const JOY_DOWN: u8 = 2;
+pub const JOY_LEFT: u8 = 4;
+pub const JOY_RIGHT: u8 = 8;
+pub const JOY_FIRE1: u8 = 16;
+pub const JOY_FIRE2: u8 = 32;
+
+/// What the touch screen holds, written by the UI thread, read once a frame.
+#[derive(Default)]
+pub struct Input {
+    /// The keys held, a bit per key of each matrix line (1: held), by the firmware's key number
+    /// (line * 8 + bit).
+    keys: [AtomicU8; NB_LINES],
+    /// The joystick: [`JOY_UP`] | [`JOY_FIRE1`]...
+    joystick: AtomicU8,
+    /// The CRT can be drawn (the GPU has compute shaders).
+    pub crt: AtomicBool,
+    /// The phone was too slow for the CRT: the picture is raw now (the app says so once).
+    pub crt_dropped: AtomicBool,
+    /// Latest diagnostic snapshot, refreshed by the emulation thread.
+    pub diagnostics: Mutex<String>,
+}
+
+impl Input {
+    /// The key of number `index` (line * 8 + bit) held or released.
+    pub fn key(&self, index: u8, down: bool) {
+        let (line, bit) = (usize::from(index / 8), index % 8);
+        if let Some(line) = self.keys.get(line) {
+            if down {
+                line.fetch_or(1 << bit, Ordering::Relaxed);
+            } else {
+                line.fetch_and(!(1 << bit), Ordering::Relaxed);
+            }
+        }
+    }
+
+    pub fn release_keys(&self) {
+        for line in &self.keys {
+            line.store(0, Ordering::Relaxed);
+        }
+    }
+
+    pub fn joystick(&self, bits: u8) {
+        self.joystick.store(bits, Ordering::Relaxed);
+    }
+}
+
+/// A medium given, kept for the next power on.
+#[derive(Clone)]
+struct Medium {
+    kind: MediaKind,
+    name: String,
+    bytes: Vec<u8>,
+}
+
+/// The files of a saved machine (see [`Machine::save_state`]).
+const STATE_FILE: &str = "state.json";
+const SNAPSHOT_FILE: &str = "state.sna";
+const MEDIUM_FILE: &str = "medium.bin";
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct SavedState {
+    config: Config,
+    /// The medium's name and kind (its bytes: [`MEDIUM_FILE`]).
+    medium: Option<(String, String)>,
+}
+
+fn kind_name(kind: MediaKind) -> &'static str {
+    match kind {
+        MediaKind::Disc => "disc",
+        MediaKind::Tape => "tape",
+        MediaKind::Cartridge => "cartridge",
+        MediaKind::Snapshot => "snapshot",
+    }
+}
+
+fn kind_of(name: &str) -> Option<MediaKind> {
+    Some(match name {
+        "disc" => MediaKind::Disc,
+        "tape" => MediaKind::Tape,
+        "cartridge" => MediaKind::Cartridge,
+        "snapshot" => MediaKind::Snapshot,
+        _ => return None,
+    })
+}
+
+/// Whether `bytes` are an archive (zip, 7z, gzip), which `archive_entries` found nothing in.
+fn is_archive(bytes: &[u8]) -> bool {
+    bytes.starts_with(b"PK\x03\x04") || bytes.starts_with(b"7z\xbc\xaf\x27\x1c") || bytes.starts_with(b"Rar!\x1a\x07") || bytes.starts_with(&[0x1f, 0x8b])
+}
+
+pub struct Machine {
+    pub config: Config,
+    sd: PathBuf,
+    pub motherboard: Motherboard,
+    monitor: Monitor,
+    typist: Option<Typist>,
+    medium: Option<Medium>,
+    audio: Option<AudioConfig>,
+}
+
+impl Machine {
+    /// A machine as `config` says, the M4's SD card in `sd`, switched on.
+    pub fn new(config: Config, sd: PathBuf) -> Result<Self, String> {
+        let motherboard = config.build(None, &sd)?;
+        Ok(Self {
+            config,
+            sd,
+            motherboard,
+            monitor: Monitor::default(),
+            typist: None,
+            medium: None,
+            audio: None,
+        })
+    }
+
+    /// The sound wanted (none: silent).
+    pub fn set_audio(&mut self, audio: Option<AudioConfig>) {
+        if self.audio != audio {
+            self.audio = audio;
+            self.motherboard.set_audio_output(audio);
+        }
+    }
+
+    pub fn display(&self) -> (DisplayMode, Warp) {
+        let mode = self.config.display().unwrap_or(DisplayMode::Raw);
+        (mode, mode.warp(self.config.curvature()))
+    }
+
+    /// Apply live settings without disturbing the machine; hardware changes restart it.
+    pub fn configure(&mut self, config: Config) -> Result<(), String> {
+        config.display()?;
+        if !self.config.requires_restart(&config) {
+            self.config = config;
+            return Ok(());
+        }
+        let old = std::mem::replace(&mut self.config, config);
+        if let Err(e) = self.power_on() {
+            self.config = old;
+            return Err(e);
+        }
+        Ok(())
+    }
+
+    /// Switched off and on, the medium in it started again.
+    pub fn reset(&mut self) -> Result<(), String> {
+        self.power_on().map(drop)
+    }
+
+    /// What the app is given: a disc in drive A (DSK, HFE), a tape, a cartridge (the machine
+    /// becomes a CPC+), a snapshot, an AMSDOS file (put in memory when the firmware waits for a
+    /// key, and run with autorun), or an archive (zip, 7z, tar.gz) holding one of them: its best
+    /// entry, in any folder. The machine restarts with it and, with autorun, starts it. What is
+    /// typed for it comes back.
+    pub fn load(&mut self, name: &str, bytes: Vec<u8>) -> Result<Option<String>, String> {
+        let (name, bytes) = match open_media::archive_entries(&bytes).first() {
+            Some(entry) => {
+                let data = open_media::archive_file(&bytes, &entry.path).map_err(|e| format!("{name}: {e}"))?;
+                let inner = entry.path.rsplit(['/', '\\']).next().unwrap_or(&entry.path).to_owned();
+                (inner, data)
+            }
+            None if is_archive(&bytes) => {
+                return Err(format!("{name}: nothing to open in this archive"));
+            }
+            None => (name.to_owned(), bytes),
+        };
+        let name = name.as_str();
+        let kind = open_media::classify(name, &bytes).map_err(|why| match why {
+            Unknown::Page => format!("{name} is a web page, not a file"),
+            Unknown::Unrecognised => {
+                format!("{name}: not a disc, a cartridge, a snapshot, a tape or an AMSDOS file")
+            }
+        })?;
+        let kind = match kind {
+            Kind::Disc => MediaKind::Disc,
+            Kind::Cartridge => MediaKind::Cartridge,
+            Kind::Tape => MediaKind::Tape,
+            Kind::Snapshot => {
+                bemu_snapshot::snapshot::load_sna_bytes(&mut self.motherboard, &bytes)
+                    .map_err(|e| format!("{name}: {e}"))?;
+                self.typist = None;
+                return Ok(None);
+            }
+            Kind::Amsdos => return self.start_program(name, &bytes),
+            Kind::Script => return Err(format!("{name}: CSL scripts are played by the desktop emulator")),
+        };
+        let old = self.medium.replace(Medium {
+            kind,
+            name: name.to_owned(),
+            bytes,
+        });
+        match self.power_on() {
+            Ok(typed) => Ok(typed),
+            Err(e) => {
+                self.medium = old;
+                let _ = self.power_on();
+                Err(e)
+            }
+        }
+    }
+
+    /// An AMSDOS file: the machine restarts (its medium, if any, stays in), and once the firmware
+    /// waits for a key the program is put in memory and, with autorun, started (BASIC: `RUN` typed;
+    /// a binary: `MC START PROGRAM`).
+    fn start_program(&mut self, name: &str, bytes: &[u8]) -> Result<Option<String>, String> {
+        let program = amsdos_file::parse(bytes).map_err(|e| format!("{name}: {e}"))?;
+        self.power_on_with(false)?;
+        program.check(&self.motherboard).map_err(|e| format!("{name}: {e}"))?;
+        let run = self.config.autorun;
+        let text = if run { program.typed_to_start().unwrap_or_default() } else { "" };
+        let typist = autorun::typist(text, &self.motherboard).with_inject(Box::new(move |motherboard| {
+            if let Err(error) = program.load(motherboard) {
+                eprintln!("load-file: {error}");
+            } else if run {
+                program.start(motherboard);
+            }
+        }));
+        self.typist = Some(typist);
+        Ok(Some(text.to_owned()).filter(|text| !text.is_empty()))
+    }
+
+    /// The machine built again, the medium inserted and its autorun typed; what is typed.
+    fn power_on(&mut self) -> Result<Option<String>, String> {
+        self.power_on_with(true)
+    }
+
+    /// [`Self::power_on`], the autorun typed only if `autorun` (not for a machine restored).
+    fn power_on_with(&mut self, autorun: bool) -> Result<Option<String>, String> {
+        let medium = self.medium.clone();
+        let cartridge = medium.as_ref().filter(|m| m.kind == MediaKind::Cartridge);
+        // a cartridge needs a CPC+
+        let model = match (cartridge, self.config.model()?) {
+            (Some(_), model) if !model.is_plus() => Some(CpcModel::Cpc6128Plus),
+            _ => None,
+        };
+        let mut motherboard = self.config.build(model, &self.sd)?;
+        let mut typed = None;
+        if let Some(medium) = &medium {
+            let name = medium.name.as_str();
+            match medium.kind {
+                MediaKind::Disc => {
+                    let disc = bemu_media::disc_image::load_disc_bytes(&medium.bytes, name, None)?;
+                    typed = autorun::disc_command(&disc);
+                    motherboard.fdc_mut().insert_image(FdcDrive::A, Some(disc));
+                }
+                MediaKind::Tape => {
+                    let tape = bemu_media::tape::Tape::from_cdt(&medium.bytes).map_err(|e| format!("{name}: {e}"))?;
+                    motherboard.insert_tape(Some(tape));
+                    typed = Some(autorun::tape_command(motherboard.has_disc_interface()));
+                }
+                MediaKind::Cartridge => {
+                    let cartridge = bemu_chips::asic::Cartridge::from_bytes(&medium.bytes, name, None)?;
+                    motherboard.insert_cartridge(Some(cartridge));
+                    motherboard.restart();
+                }
+                MediaKind::Snapshot => {}
+            }
+        }
+        motherboard.set_audio_output(self.audio);
+        let typed = typed.filter(|_| self.config.autorun && autorun);
+        // typed as soon as the firmware waits for a key (BASIC's prompt)
+        self.typist = typed.as_deref().map(|text| autorun::typist(text, &motherboard));
+        self.motherboard = motherboard;
+        self.monitor = Monitor::default();
+        Ok(typed)
+    }
+
+    /// The machine saved in `dir` (the app going to the background, which Android may then end):
+    /// the settings, the medium (the disc as the CPC wrote it, if it did) and a snapshot.
+    pub fn save_state(&mut self, dir: &Path) -> Result<(), String> {
+        std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        // the disc as the CPC wrote it: what the medium is from now on
+        if let Some(medium) = self.medium.as_mut().filter(|m| m.kind == MediaKind::Disc) {
+            if self.motherboard.fdc().is_modified(FdcDrive::A) {
+                if let Some(disc) = self.motherboard.fdc().image(FdcDrive::A) {
+                    medium.bytes = disc.to_bytes();
+                    if !medium.name.to_ascii_lowercase().ends_with(".dsk") {
+                        medium.name.push_str(".dsk");
+                    }
+                }
+            }
+        }
+        let sna = bemu_snapshot::snapshot::save_sna_bytes(&self.motherboard)?;
+        let state = SavedState {
+            config: self.config.clone(),
+            medium: self.medium.as_ref().map(|m| (m.name.clone(), kind_name(m.kind).to_owned())),
+        };
+        let write = |name: &str, bytes: &[u8]| {
+            // written aside, then renamed: a state half written is never read
+            let path = dir.join(name);
+            let partial = dir.join(format!("{name}.partial"));
+            std::fs::write(&partial, bytes)
+                .and_then(|()| std::fs::rename(&partial, &path))
+                .map_err(|e| format!("{}: {e}", path.display()))
+        };
+        if let Some(medium) = &self.medium {
+            write(MEDIUM_FILE, &medium.bytes)?;
+        }
+        write(SNAPSHOT_FILE, &sna)?;
+        write(STATE_FILE, serde_json::to_string(&state).map_err(|e| e.to_string())?.as_bytes())
+    }
+
+    /// The machine saved in `dir` by [`Self::save_state`], if it was saved with `config` (other
+    /// settings: a new machine instead), restored as it was, without its autorun.
+    pub fn restore(config: Config, sd: PathBuf, dir: &Path) -> Option<Self> {
+        let state: SavedState = serde_json::from_slice(&std::fs::read(dir.join(STATE_FILE)).ok()?).ok()?;
+        if state.config != config {
+            return None;
+        }
+        let sna = std::fs::read(dir.join(SNAPSHOT_FILE)).ok()?;
+        let mut machine = Self::new(config, sd).ok()?;
+        if let Some((name, kind)) = state.medium {
+            machine.medium = Some(Medium {
+                kind: kind_of(&kind)?,
+                name,
+                bytes: std::fs::read(dir.join(MEDIUM_FILE)).ok()?,
+            });
+        }
+        machine.power_on_with(false).ok()?;
+        bemu_snapshot::snapshot::load_sna_bytes(&mut machine.motherboard, &sna).ok()?;
+        Some(machine)
+    }
+
+    /// Forget the machine saved in `dir` (it could not be restored, or it is outdated).
+    pub fn forget_state(dir: &Path) {
+        for name in [STATE_FILE, SNAPSHOT_FILE, MEDIUM_FILE] {
+            let _ = std::fs::remove_file(dir.join(name));
+        }
+    }
+
+    /// Text typed on the keyboard, as `--type` does (CSL escapes: `\(RET)`...).
+    pub fn type_text(&mut self, text: &str) {
+        let now = self.motherboard.t_state_counter().value() as f64
+            / bemu_basic::typist::T_STATES_PER_SECOND as f64;
+        self.typist = Some(Typist::new(text, now, self.motherboard.keyboard_layout()));
+    }
+
+    /// Whether something is being typed for the user (the autorun).
+    pub fn typing(&self) -> bool {
+        self.typist.as_ref().is_some_and(|typist| !typist.is_done())
+    }
+
+    /// The keys and the joystick of `input` on the matrix, then what the typist holds.
+    fn apply(&mut self, input: &Input) {
+        let matrix = self.motherboard.keyboard_mut();
+        matrix.release_all();
+        for (line, held) in input.keys.iter().enumerate() {
+            let held = held.load(Ordering::Relaxed);
+            for bit in 0..8 {
+                if held & (1 << bit) != 0 {
+                    if let Some(key) = key_at(line * 8 + bit) {
+                        matrix.set_pressed(key, true);
+                    }
+                }
+            }
+        }
+        let joy = input.joystick.load(Ordering::Relaxed);
+        if joy != 0 {
+            let axis = |minus: u8, plus: u8| i8::from(joy & plus != 0) - i8::from(joy & minus != 0);
+            JoystickState {
+                x: axis(JOY_LEFT, JOY_RIGHT),
+                y: axis(JOY_UP, JOY_DOWN),
+                fire: [joy & JOY_FIRE1 != 0, joy & JOY_FIRE2 != 0, false],
+            }
+            .apply_to_matrix(&mut self.motherboard, 9);
+        }
+        if let Some(typist) = &mut self.typist {
+            typist.update(&mut self.motherboard);
+            if typist.is_done() {
+                self.typist = None;
+            }
+        }
+    }
+
+    /// One frame of the machine, `input` held: its picture (none when the CRTC made none).
+    pub fn run_frame(&mut self, input: &Input) -> Option<RgbImage> {
+        self.apply(input);
+        crate::frame::run_frame(&mut self.motherboard, &mut self.monitor, None, None, 2 * FRAME_T_STATES)
+    }
+
+    /// One frame nobody sees: no pixels are generated (the sync, the sound and the interrupts go on).
+    pub fn run_frame_hidden(&mut self, input: &Input) {
+        self.apply(input);
+        self.motherboard.set_video(false);
+        let end = self.motherboard.t_state_counter().value() + FRAME_T_STATES;
+        while self.motherboard.t_state_counter().value() < end {
+            self.motherboard.execute_next_opcode_no_video();
+        }
+        self.motherboard.take_io_writes().for_each(drop);
+        self.motherboard.set_video(true);
+    }
+
+    /// The sound of the frames run since the last call (stereo, interleaved).
+    pub fn take_audio(&mut self) -> Vec<f32> {
+        self.motherboard.take_audio_samples()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sd() -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("bemu-machine-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// A data disc with GAME.BIN: LD A,&42 : LD (&9000),A : DI : JR $.
+    fn game_disc() -> Vec<u8> {
+        use cpclib_disc::amsdos::{AmsdosAddBehavior, AmsdosFile, AmsdosFileName, AmsdosManagerMut};
+        let mut disc = cpclib_disc::builder::single_head_data_dsk();
+        let name = AmsdosFileName::try_from("GAME.BIN").unwrap();
+        let code = [0x3e, 0x42, 0x32, 0x00, 0x90, 0xf3, 0x18, 0xfe];
+        let file = AmsdosFile::binary_file_from_buffer(&name, 0x4000, 0x4000, &code).unwrap();
+        AmsdosManagerMut::new_from_disc(&mut disc, cpclib_disc::edsk::Head::A)
+            .add_file(&file, None, false, false, AmsdosAddBehavior::FailIfPresent)
+            .unwrap();
+        let mut bytes = Vec::new();
+        disc.to_buffer(&mut bytes);
+        bytes
+    }
+
+    #[test]
+    fn a_disc_given_starts_by_itself() {
+        let mut machine = Machine::new(Config::default(), sd()).unwrap();
+        let typed = machine.load("game.dsk", game_disc()).unwrap();
+        assert_eq!(typed.as_deref(), Some("RUN\"GAME.BIN\\(RET)"));
+        let input = Input::default();
+        let mut frames = 0;
+        while machine.motherboard.t_state_counter().value() < 10 * 4_000_000 {
+            if machine.run_frame(&input).is_some() {
+                frames += 1;
+            }
+        }
+        assert!(frames > 400, "{frames} frames");
+        assert!(!machine.typing());
+        assert_eq!(machine.motherboard.read_bank_byte(2, 0x1000), Some(0x42), "GAME.BIN ran");
+    }
+
+    #[test]
+    fn the_touch_keys_and_joystick_reach_the_matrix() {
+        let mut machine = Machine::new(Config::default(), sd()).unwrap();
+        let input = Input::default();
+        // A: line 8, bit 5
+        input.key(8 * 8 + 5, true);
+        input.joystick(JOY_UP | JOY_FIRE1);
+        machine.apply(&input);
+        let matrix = machine.motherboard.keyboard_mut();
+        assert!(matrix.is_pressed(bemu_chips::keyboard::CpcKey::A));
+        assert!(matrix.is_pressed(bemu_chips::keyboard::CpcKey::Joy0Up));
+        assert!(matrix.is_pressed(bemu_chips::keyboard::CpcKey::Joy0Fire1));
+        input.key(8 * 8 + 5, false);
+        input.joystick(0);
+        machine.apply(&input);
+        let matrix = machine.motherboard.keyboard_mut();
+        assert!(!matrix.is_pressed(bemu_chips::keyboard::CpcKey::A));
+        assert!(!matrix.is_pressed(bemu_chips::keyboard::CpcKey::Joy0Up));
+    }
+
+    #[test]
+    fn live_settings_preserve_machine_and_failed_changes_do_not_reset_it() {
+        let mut machine = Machine::new(Config::default(), sd()).unwrap();
+        machine.load("game.dsk", game_disc()).unwrap();
+        machine.run_frame(&Input::default());
+        machine.motherboard.write_bank_byte(1, 0x123, 0x99);
+        let ticks = machine.motherboard.t_state_counter().value();
+        let pc = machine.motherboard.pc();
+        assert!(machine.typing());
+        let live = Config {
+            display: "raw".to_owned(),
+            curvature: 0.0,
+            autorun: false,
+            audio: false,
+            ..machine.config.clone()
+        };
+        machine.configure(live.clone()).unwrap();
+        assert_eq!(machine.config, live);
+        assert!(machine.display().0.is_raw());
+        assert_eq!(machine.motherboard.t_state_counter().value(), ticks);
+        assert_eq!(machine.motherboard.pc(), pc);
+        assert_eq!(machine.motherboard.read_bank_byte(1, 0x123), Some(0x99));
+        assert!(machine.typing());
+        assert!(machine.motherboard.fdc().image(FdcDrive::A).is_some());
+
+        let invalid_display = Config { display: "invalid".to_owned(), ..live.clone() };
+        assert!(machine.configure(invalid_display).is_err());
+        let invalid_hardware = Config { model: "invalid".to_owned(), ..live.clone() };
+        assert!(machine.configure(invalid_hardware).is_err());
+        assert_eq!(machine.config, live);
+        assert_eq!(machine.motherboard.t_state_counter().value(), ticks);
+        assert_eq!(machine.motherboard.pc(), pc);
+        assert_eq!(machine.motherboard.read_bank_byte(1, 0x123), Some(0x99));
+        assert!(machine.typing());
+    }
+
+    #[test]
+    fn hardware_settings_restart_the_machine() {
+        let mut machine = Machine::new(Config { m4: true, rulezcharge: true, ..Config::default() }, sd()).unwrap();
+        machine.run_frame(&Input::default());
+        machine.motherboard.write_bank_byte(1, 0x123, 0x99);
+        let changed = Config { m4: false, ..machine.config.clone() };
+        machine.configure(changed).unwrap();
+        assert!(!machine.motherboard.has_expansion::<bemu_ext_m4::m4::M4Board>());
+        assert_ne!(machine.motherboard.read_bank_byte(1, 0x123), Some(0x99));
+    }
+
+    #[test]
+    fn a_machine_saved_comes_back_as_it_was() {
+        let dir = sd().join("state");
+        Machine::forget_state(&dir);
+        let mut machine = Machine::new(Config::default(), sd()).unwrap();
+        machine.load("game.dsk", game_disc()).unwrap();
+        let input = Input::default();
+        while machine.motherboard.t_state_counter().value() < 7 * 4_000_000 {
+            machine.run_frame(&input);
+        }
+        assert_eq!(machine.motherboard.read_bank_byte(2, 0x1000), Some(0x42), "GAME.BIN ran");
+        // the RAM and the CPU as they are, and a sector "written"
+        machine.motherboard.write_bank_byte(1, 0x0123, 0x99);
+        let pc = machine.motherboard.pc();
+        machine.save_state(&dir).unwrap();
+
+        let restored = Machine::restore(Config::default(), sd(), &dir).expect("restored");
+        assert_eq!(restored.motherboard.read_bank_byte(2, 0x1000), Some(0x42));
+        assert_eq!(restored.motherboard.read_bank_byte(1, 0x0123), Some(0x99));
+        assert_eq!(restored.motherboard.pc(), pc);
+        assert!(restored.motherboard.fdc().image(FdcDrive::A).is_some(), "the disc is back in");
+        assert!(restored.typist.is_none(), "no autorun for a machine restored");
+        // other settings: not this machine
+        let other = Config { model: "464".to_owned(), ..Config::default() };
+        assert!(Machine::restore(other, sd(), &dir).is_none());
+        Machine::forget_state(&dir);
+        assert!(Machine::restore(Config::default(), sd(), &dir).is_none());
+    }
+
+    #[test]
+    fn a_cartridge_switches_to_a_cpc_plus_and_bad_files_are_refused() {
+        let mut machine = Machine::new(Config::default(), sd()).unwrap();
+        assert!(machine.load("notes.txt", b"hello".to_vec()).is_err());
+        assert!(machine.load("broken.dsk", b"MV - CPC garbage".to_vec()).is_err());
+        assert!(!machine.motherboard.model().is_plus(), "the machine as it was");
+    }
+
+    fn zip(files: &[(&str, &[u8])]) -> Vec<u8> {
+        use std::io::Write;
+        let mut writer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        for (name, data) in files {
+            writer.start_file(*name, zip::write::SimpleFileOptions::default()).unwrap();
+            writer.write_all(data).unwrap();
+        }
+        writer.finish().unwrap().into_inner()
+    }
+
+    /// An AMSDOS file: a binary (`kind_byte` 2) or BASIC (0), header and checksum included.
+    fn amsdos(kind_byte: u8, load: u16, exec: u16, data: &[u8]) -> Vec<u8> {
+        let mut header = vec![0u8; 128];
+        header[1..9].copy_from_slice(b"TEST    ");
+        header[9..12].copy_from_slice(b"BIN");
+        header[18] = kind_byte;
+        header[21..23].copy_from_slice(&load.to_le_bytes());
+        header[24..26].copy_from_slice(&(data.len() as u16).to_le_bytes());
+        header[26..28].copy_from_slice(&exec.to_le_bytes());
+        header[64..66].copy_from_slice(&(data.len() as u16).to_le_bytes());
+        let sum: u16 = header[..67].iter().map(|&b| u16::from(b)).sum();
+        header[67..69].copy_from_slice(&sum.to_le_bytes());
+        header.extend_from_slice(data);
+        header
+    }
+
+    fn run_seconds(machine: &mut Machine, seconds: usize) {
+        let input = Input::default();
+        while machine.motherboard.t_state_counter().value() < seconds * 4_000_000 {
+            machine.run_frame(&input);
+        }
+    }
+
+    #[test]
+    fn a_zip_opens_its_disc_in_any_folder() {
+        let mut machine = Machine::new(Config::default(), sd()).unwrap();
+        let archive = zip(&[("readme.txt", b"hi"), ("games/deep/game.dsk", &game_disc())]);
+        let typed = machine.load("pack.zip", archive).unwrap();
+        assert_eq!(typed.as_deref(), Some("RUN\"GAME.BIN\\(RET)"));
+        assert!(machine.motherboard.fdc().image(FdcDrive::A).is_some());
+        run_seconds(&mut machine, 10);
+        assert_eq!(machine.motherboard.read_bank_byte(2, 0x1000), Some(0x42), "GAME.BIN ran");
+        assert!(machine.load("empty.zip", zip(&[("readme.txt", b"hi")])).is_err());
+    }
+
+    #[test]
+    fn a_web_page_is_refused() {
+        let mut machine = Machine::new(Config::default(), sd()).unwrap();
+        let error = machine.load("game.dsk", b"<!DOCTYPE html><html></html>".to_vec()).unwrap_err();
+        assert!(error.contains("web page"), "{error}");
+    }
+
+    #[test]
+    fn an_amsdos_binary_is_started_at_its_prompt() {
+        let code = [0x3e, 0x42, 0x32, 0x00, 0x90, 0xf3, 0x18, 0xfe];
+        let file = amsdos(2, 0x4000, 0x4000, &code);
+        let mut machine = Machine::new(Config::default(), sd()).unwrap();
+        assert_eq!(machine.load("game.bin", file.clone()).unwrap(), None);
+        run_seconds(&mut machine, 10);
+        assert_eq!(machine.motherboard.read_bank_byte(2, 0x1000), Some(0x42), "the binary ran");
+        // without autorun it is only put in memory
+        let config = Config { autorun: false, ..Config::default() };
+        let mut machine = Machine::new(config, sd()).unwrap();
+        machine.load("game.bin", file.clone()).unwrap();
+        run_seconds(&mut machine, 10);
+        assert_ne!(machine.motherboard.read_bank_byte(2, 0x1000), Some(0x42));
+        assert_eq!(machine.motherboard.read_bank_byte(1, 0), Some(0x3e));
+        // inside an archive too
+        let mut machine = Machine::new(Config::default(), sd()).unwrap();
+        machine.load("pack.zip", zip(&[("a/GAME.BIN", &file)])).unwrap();
+        run_seconds(&mut machine, 10);
+        assert_eq!(machine.motherboard.read_bank_byte(2, 0x1000), Some(0x42));
+    }
+
+    #[test]
+    fn an_amsdos_basic_program_is_run() {
+        // no program: "RUN" is typed whatever it holds; a bad header is refused
+        let mut machine = Machine::new(Config::default(), sd()).unwrap();
+        let mut bad = amsdos(0, 0x170, 0, &[0, 0, 0]);
+        bad[10] ^= 1;
+        assert!(machine.load("bad.bas", bad).is_err());
+        let typed = machine.load("p.bas", amsdos(0, 0x170, 0, &[0, 0, 0])).unwrap();
+        assert_eq!(typed.as_deref(), Some("RUN\\(RET)"));
+    }
+}

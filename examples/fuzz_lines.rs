@@ -1,7 +1,7 @@
 //! Per CRTC line summary of a snapshot's run, to diff against CPCSyntaxError
 //! (validation/fuzz). `fuzz_lines <file.sna> [microseconds] [crtc]` prints, from
 //! the first VSYNC start, one line per CRTC line: `C4 C9 V len`.
-use amsrust::csl_runner::CslRunner;
+use bemu::csl_runner::CslRunner;
 
 fn main() {
     let mut a = std::env::args().skip(1);
@@ -15,7 +15,7 @@ fn main() {
             ".",
         )
         .unwrap();
-    amsrust::snapshot::load_sna(runner.motherboard_mut(), &sna).expect("load sna");
+    bemu::snapshot::load_sna(runner.motherboard_mut(), &sna).expect("load sna");
     let mb = runner.motherboard_mut();
     mb.crtc_mut().start_write_log();
     let mut last_ends = mb.crtc().line_ends;

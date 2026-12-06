@@ -6,7 +6,7 @@
 The program waits for the start of a VSYNC (PPI port B bit 0), then performs
 `events` CRTC register writes, each after a random wait, from a catalogue of
 values that matter to demos (R0/R1/R2/R3/R4/R5/R6/R7/R8/R9/R12/R13). It then
-spins. Run it in amsrust (examples/fuzz_lines) and in CPCSyntaxError
+spins. Run it in bemu (examples/fuzz_lines) and in CPCSyntaxError
 (CPCSE_TRACE_LINE) and compare the per-line (C4, C9, VSYNC, length) sequences
 (compare_lines.py).
 """

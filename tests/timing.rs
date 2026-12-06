@@ -1,7 +1,7 @@
-use amsrust::ga::{RgbLevels, Sync, VideoMode};
-use amsrust::motherboard::Motherboard;
-use amsrust::z80::{HasValue, Reg16, Reg8};
-use amsrust::{debug::Monitor, motherboard::MotherboardBuilder, z80::Z80Flags};
+use bemu::ga::{RgbLevels, Sync, VideoMode};
+use bemu::motherboard::Motherboard;
+use bemu::z80::{HasValue, Reg16, Reg8};
+use bemu::{debug::Monitor, motherboard::MotherboardBuilder, z80::Z80Flags};
 use cpclib_asm::preamble::ListingElement;
 use cpclib_asm::preamble::Mnemonic;
 use itertools::Itertools;
@@ -127,7 +127,7 @@ fn timing_conditional_ret_not_met() {
     let mut motherboard = MotherboardBuilder::default().build();
     motherboard
         .cpu_mut()
-        .set_flag_off(amsrust::z80::Z80Flags::C);
+        .set_flag_off(bemu::z80::Z80Flags::C);
     let output = execute_instruction_in(&mut motherboard, 0x4000, code);
 
     dbg!(
@@ -148,7 +148,7 @@ fn timing_conditional_ret_met() {
     ));
 
     let mut motherboard = MotherboardBuilder::default().build();
-    motherboard.cpu_mut().set_flag_on(amsrust::z80::Z80Flags::C);
+    motherboard.cpu_mut().set_flag_on(bemu::z80::Z80Flags::C);
     let output = execute_instruction_in(&mut motherboard, 0x4000, code);
 
     dbg!(

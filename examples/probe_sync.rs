@@ -1,6 +1,6 @@
 //! After a CSL script, count sync edges over some ticks and list the CRTC
 //! register sets seen. `probe_sync <script.csl> <ticks>`
-use amsrust::csl_runner::CslRunner;
+use bemu::csl_runner::CslRunner;
 use std::collections::BTreeMap;
 
 fn main() {

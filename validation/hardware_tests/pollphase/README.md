@@ -14,9 +14,9 @@ Results (CRTC 0, x of the band of `OUT (C),C`; the other two bands are 112 and 1
 | | exit phases seen |
 |---|---|
 | AMSpiriT Lite 1.16 | 585, 617, 649, 681 |
-| amsrust 2026-11-09 | 584, 616, 648, 680 |
+| bemu 2026-11-09 | 584, 616, 648, 680 |
 | CPCSyntaxError 0.14.2 | 567, 599, 631, 663 |
 
-The three bands of one frame are 112 and 176 pixels apart on all of them. amsrust agrees with
+The three bands of one frame are 112 and 176 pixels apart on all of them. bemu agrees with
 AMSpiriT to the pixel (VSYNC poll, `OUT (C),C`, `OUT (n),A`, `OUTI`); CPCSyntaxError puts everything 1 us
 earlier.

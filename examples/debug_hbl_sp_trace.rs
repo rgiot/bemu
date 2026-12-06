@@ -3,8 +3,8 @@
 //!
 //! `cargo run --release --example debug_hbl_sp_trace -- <HBL.DSK> [crash_step]`
 
-use amsrust::csl_runner::CslRunner;
-use amsrust::z80::{HasValue, Reg16};
+use bemu::csl_runner::CslRunner;
+use bemu::z80::{HasValue, Reg16};
 use std::collections::VecDeque;
 
 fn main() {
@@ -39,7 +39,7 @@ fn main() {
                 "{step} PC={pc:04X} {bytes:02x?} SP={sp0:04X}->{sp:04X} lowrom={:?} upper={:?} ram={:?}",
                 mb.memory_config().0.lower_rom,
                 mb.memory_config().0.upper_rom,
-                mb.memory_config().1 .0.map(|b| match b.0 { amsrust::memory::PageNumber::Base => 'B', _ => 'X' })
+                mb.memory_config().1 .0.map(|b| match b.0 { bemu::memory::PageNumber::Base => 'B', _ => 'X' })
             ));
         }
         if step < crash + 10 {
@@ -47,7 +47,7 @@ fn main() {
             if now != watch_prev {
                 watch_log.push(format!(
                     "step {step}: [B1EE] {watch_prev:04X}->{now:04X} by instr at PC={pc:04X} {bytes:02x?} ram={:?}",
-                    mb.memory_config().1 .0.map(|b| match b.0 { amsrust::memory::PageNumber::Base => 'B', _ => 'X' })
+                    mb.memory_config().1 .0.map(|b| match b.0 { bemu::memory::PageNumber::Base => 'B', _ => 'X' })
                 ));
                 watch_prev = now;
             }

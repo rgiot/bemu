@@ -1,7 +1,7 @@
 //! After a CSL script: the PCs executed (once each, in order) in the `<count>` instructions before
 //! the `<n>`th time the PC reaches `<pc>`, with the time in us.tick since the script's end.
 //! `probe_pc_before <script.csl> <pc_hex> <n> <count>`
-use amsrust::csl_runner::CslRunner;
+use bemu::csl_runner::CslRunner;
 
 fn main() {
     let mut a = std::env::args().skip(1);

@@ -12,10 +12,10 @@
 //! fails; any other failure fails it, and a listed one that passes is reported (to be removed
 //! from its list).
 
-use amsrust::crtc::CrtcType;
-use amsrust::keyboard::CpcKey;
-use amsrust::motherboard::{CpcModel, Motherboard, MotherboardBuilder};
-use amsrust::z80::{HasValue, Reg16, Reg8, Z80Flags};
+use bemu::crtc::CrtcType;
+use bemu::keyboard::CpcKey;
+use bemu::motherboard::{CpcModel, Motherboard, MotherboardBuilder};
+use bemu::z80::{HasValue, Reg16, Reg8, Z80Flags};
 
 const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/acid");
 

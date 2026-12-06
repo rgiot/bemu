@@ -2,7 +2,7 @@
 //! instruction start (PC) and every I/O write (port, value), dated in us.tick since the VSYNC, with
 //! C0 and the CRTC's HSYNC: which code runs where on a raster line.
 //! `probe_line_code <script.csl> <from_line> <to_line>`
-use amsrust::csl_runner::CslRunner;
+use bemu::csl_runner::CslRunner;
 
 fn main() {
     let mut a = std::env::args().skip(1);

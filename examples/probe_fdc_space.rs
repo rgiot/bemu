@@ -1,7 +1,7 @@
 //! Runs a CSL script (booting a demo up to a point), then logs every FDC
 //! command issued during the next `<ms>` of emulated time after typing space.
 //! `probe_fdc_space <script.csl> [ms]`
-use amsrust::csl_runner::CslRunner;
+use bemu::csl_runner::CslRunner;
 
 fn main() {
     let mut a = std::env::args().skip(1);

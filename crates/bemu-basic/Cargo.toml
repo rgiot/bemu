@@ -1,0 +1,24 @@
+# BASIC: the BASIC program in memory (listed, loaded, tokenised), the keys typed into the CPC (the
+# typist) and the commands that start a disc or a tape by themselves (autorun).
+[package]
+name = "bemu-basic"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[dependencies]
+bemu-base = { path = "../bemu-base" }
+bemu-media = { path = "../bemu-media" }
+bemu-chips = { path = "../bemu-chips" }
+bemu-core = { path = "../bemu-core" }
+bemu-ext-m4 = { path = "../bemu-ext-m4", optional = true }
+# the CSL key_output syntax of the typed text
+cpclib-csl = { path = "../../../rust.cpcdemotools/cpclib-csl" }
+# the BASIC tokens
+cpclib = { path = "../../../rust.cpcdemotools/cpclib", default-features = false }
+
+
+[features]
+# an M4 board's disc: autorun from its SD card
+m4 = ["dep:bemu-ext-m4"]

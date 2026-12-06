@@ -8,7 +8,7 @@ later): its window ends where X stops being in time. Mode S sweeps the restore (
 well before). X = `OUT (C),C`, `OUTI`, `OUT (n),A`. Six rows of 64 results (delay 0..63 us), 130 bytes each in
 RAM, the control's passes first: #4900 R OUT (C),C, #4A00 R OUTI, #4B00 R OUT (n),A, #4C00 S OUT (C),C,
 #4D00 S OUTI, #4E00 S OUT (n),A (E when a word is >= the control word + 10; AMSpiriT:
-`GET /api/ram?addr=18688&len=130`; amsrust: `examples/probe_mem script addr_hex 130`).
+`GET /api/ram?addr=18688&len=130`; bemu: `examples/probe_mem script addr_hex 130`).
 
 AMSpiriT Lite 1.16:
 
@@ -19,7 +19,7 @@ AMSpiriT Lite 1.16:
     S OUTI       ...E..EEEEEEEEEEEEEEEEE.........................................
     S OUT(n),A   .........E.E.E.E.E.E.E.E.E.E.E......E...E...E...E...E...........
 
-amsrust at the time of writing (`b94296b` era rules):
+bemu at the time of writing (`b94296b` era rules):
 
     R OUT(C),C   .....E.EE.EEEEEEEEEEEEEEE.E.E..................E.EE.EEEEEEEEEEEE
     R OUTI       .....E..EEEEEEEEEEEEEEE........................E..EEEEEEEEEEEEEE
@@ -35,7 +35,7 @@ solid blocks), and the S OUTI row; but its R windows end 2 us before AMSpiriT's 
 = AMSpiriT's shifted by 2). It does not yet satisfy Shaker B6 A and Overflow's 20352 us frame.
 
 With the committed rules of this version (an R0 raised by 16 or more on C0=R0 by an OUT is taken, a smaller one
-or a lowering still ends the line there; Overflow's raises are +3 and +11) amsrust gives, against the AMSpiriT
+or a lowering still ends the line there; Overflow's raises are +3 and +11) bemu gives, against the AMSpiriT
 rows above (whole rows shift by one sample between AMS runs, boot phase):
 
     R OUT(C),C   .....E.EE.EEEEEEEEEEEEEEE.E.E..................E.EE.EEEEEEEEEEEE

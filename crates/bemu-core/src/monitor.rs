@@ -1,0 +1,1396 @@
+//! A CRT monitor, fed one 16MHz tick at a time with what the gate array
+//! outputs (RGB levels and C-SYNC), and drawing what its beam would show.
+//!
+//! Like a real monitor it knows nothing about the CRTC: it only reacts to
+//! the synchronisation pulses it receives.
+//!  - a pulse has to last a little to be a synchronisation (ACCC 9.3.1: the
+//!    2-3 pixel C-HSYNC of R3l=2 or an R3.JIT cut is "much too short to be
+//!    detected by the monitor");
+//!  - the end of an HSYNC pulse brings the beam back to the left of the next
+//!    line; with no pulse, the line oscillator free-runs at its own period;
+//!  - a VSYNC pulse brings the beam back to the top; without it the frame
+//!    oscillator free-runs too;
+//!  - the beam is blanked while it flies back, and the tube shows a limited
+//!    number of pixels per line and lines per frame.
+use bemu_chips::ga::{RgbLevels, Sync};
+use image::*;
+
+/// Ticks (1/16 usec) of a line the line oscillator runs when no HSYNC
+/// comes: 64 usec.
+const RASTER_LINE_LENGTH: usize = 64 * 16;
+/// What a CTM 644 shows (ACCC 23.2, 23.3, 24): 48 usec of a line, starting
+/// 8 usec (the 15th character after C0=R2, with a 4 usec C-HSYNC) after the
+/// end of the C-HSYNC; 272 lines, from the 34th after the start of the VSYNC (the 32nd after the frame
+/// oscillator restarted: the C-VSYNC begins at the end of the 2nd HSYNC of the VSYNC).
+/// Three pixels earlier than that: where AMSpiriT puts the 640 pixels of a
+/// standard screen (x=64..703 of its 768 wide picture). The Gate Array's output comes out
+/// [`bemu_chips::ga::PALETTE_LOOKUP_LAG_TICKS`] after its pixels are resolved, so the picture starts that
+/// much later.
+const MONITOR_FIRST_PIXEL: usize = 8 * 16 - 2 + bemu_chips::ga::PALETTE_LOOKUP_LAG_TICKS;
+const MONITOR_ACTIVE_PIXELS: usize = 48 * 16;
+const MONITOR_HEIGHT: usize = 272;
+const MONITOR_FIRST_LINE: usize = 31;
+/// The row a line is drawn on is the time since the frame oscillator restarted, in lines, plus this
+/// (ticks): Shaker B0 (vertical sub-pixel scroll) and DT on AMSpiriT put the rows within 1536..2048.
+const MONITOR_ROW_PHASE_TICKS: u64 = 1792;
+/// Lines the frame oscillator runs when no VSYNC comes (a little more than
+/// a 50Hz frame, so a VSYNC always arrives first when there is one).
+const MONITOR_FREE_RUN_LINES: usize = 350;
+
+/// Once locked, the line oscillator (AFC) only follows an HSYNC that ends
+/// in the last quarter of its period: a pulse half a line away (a second,
+/// cut-short HSYNC of the R3.JIT tests) is ignored.
+const MONITOR_HSYNC_WINDOW_MARGIN: usize = 48;
+/// Lines without an accepted HSYNC after which the line oscillator unlocks.
+const MONITOR_HSYNC_LOST_LINES: usize = 4;
+
+/// Shortest C-HSYNC pulse (in ticks of 1/16 usec) the monitor reacts to: more than 1.5 usec. A CTM 644
+/// ignores a 1 usec C-HSYNC (R3=3 on a CRTC 1): its picture holds where it was, where AMSpiriT Lite moves
+/// it 24 ticks right (HSYNCPOS: CLAUDESTRAD, which agrees with the real CTM 644's photo, holds it).
+const MONITOR_MIN_HSYNC_TICKS: usize = 24;
+/// Lines after the beam started a frame from which the frame oscillator accepts a VSYNC
+/// (Shaker DT: pulses 156 lines apart are not followed, 312 are).
+const MONITOR_VSYNC_WINDOW_START_LINES: usize = 200;
+/// The hold knobs of the monitor: -100 to 100, 0 the set position (what the tests and the pictures
+/// of the validation suite use). H-hold changes the free-running period of the line oscillator by up
+/// to this many ticks (1/16 usec) either way: the sync pulses pull it by 12 ticks a line at most, so
+/// near the ends of the scale the picture loses its lock and tears.
+const MONITOR_HHOLD_TICKS: i64 = 16;
+/// V-hold: the free-running period of the frame oscillator changes by up to this many lines
+/// (350 at 0). Below 312 the oscillator restarts before the VSYNC comes and the picture rolls.
+const MONITOR_VHOLD_LINES: i64 = 60;
+/// V-hold: and the line from which it listens to a VSYNC moves by this many lines (200 at 0).
+const MONITOR_VHOLD_WINDOW_LINES: i64 = 180;
+/// Shortest sync pulse the frame oscillator reacts to: it integrates the signal, and a CTM needs more
+/// than 11-12 usec (ACCC 16.2.4; Shaker DT J: an 8 usec C-VSYNC makes the picture roll). The
+/// integrator discharges while the sync is inactive, as fast as it charges: the line sync pulses cut
+/// into a C-VSYNC do not reset it. With R0=15 they come every 16 usec (S&KOH's rasters: 12 usec of
+/// sync, 4 without, all through the C-VSYNC), and AMSpiriT Lite locks the picture on it.
+const MONITOR_MIN_VSYNC_TICKS: usize = 12 * 16;
+
+/// Pulses (in ticks) too short or too long to be taken for a line sync.
+/// The phase detector of the line oscillator (see `follow_sync`)
+const MONITOR_PLL_MAX_PULL: i64 = 12;
+/// Line-lock error (ticks) up to which the oscillator follows a fifth of it.
+const MONITOR_PLL_KNEE: i64 = 9;
+const MONITOR_PLL_CAPTURE_EARLY: i64 = 48;
+const MONITOR_PLL_CAPTURE_LATE: i64 = 36;
+
+const MONITOR_HPULSE_MIN: usize = 4;
+const MONITOR_HPULSE_MAX: usize = 128;
+/// A second sync inside a line pulls the picture (the monitor's AFC
+/// discriminator), measured on Shaker D3/AT/AY against AmSpiriT: the pull is
+/// the pulse width less 9 ticks times 5/12 when it comes after the line sync
+/// (the picture moves left) and 4/7 of that when it comes before (to the
+/// right); it is flat over most of the half line and falls to nothing at 31
+/// characters after (20 before); a pulse within 6 characters belongs to the
+/// same sync complex. The beam follows it by 1 to 3 ticks a line.
+const MONITOR_PULL_DEAD_WIDTH: i32 = 9;
+const MONITOR_PULL_DEADZONE: i64 = 6 * 16;
+const MONITOR_PULL_FLAT_LATE: i64 = 422;
+const MONITOR_PULL_END_LATE: i64 = 496;
+/// A second sync up to this far ahead of the line sync still pulls (see `discriminate`).
+const MONITOR_PULL_END_EARLY: i64 = 12 * 16;
+/// Further ahead, from 12 to 28 characters before the line sync (two HSYNC positions a line, the
+/// screen splitting of Onescreen Colonies #1), a second sync pulls the picture right by
+/// [`MONITOR_AHEAD_PULL`] (1/16 ticks, interpolated on the pulse's width in ticks), tapered by
+/// [`MONITOR_AHEAD_TAPER`] (thousandths) from 28 to 33 characters ahead; the beam covers 3/8 of the
+/// way left each line, both ways, from the line after (AMSpiriT Lite 1.16,
+/// validation/fuzz/gen_pull3_probe.py: 3, 6, 10, 13 px for 1 to 4 usec pulses).
+const MONITOR_AHEAD_PULL: [(i64, i64); 5] = [(0, 0), (16, 43), (32, 98), (48, 159), (64, 209)];
+const MONITOR_AHEAD_TAPER: [(i64, i64); 6] = [
+    (12 * 16, 1000),
+    (28 * 16, 1000),
+    (29 * 16, 745),
+    (30 * 16, 540),
+    (32 * 16, 145),
+    (33 * 16, 0),
+];
+
+/// How AMSpiriT Lite 1.16 moves the picture with a second sync far ahead of the line sync
+/// ([`MONITOR_AHEAD_PULL`]), line after line, measured with validation/fuzz/gen_pull3_probe.py
+/// (every row of 22 probe pictures: runs of pulses, gaps of 1 to 4 lines, two gaps, 3 positions,
+/// 1 and 4 usec pulses):
+/// * with the pulse, the picture covers 3/8 of the way to the pull each line (1/16 tick steps,
+///   floored), shown a line later; without, 3/8 of the way back;
+/// * a single line without the pulse changes nothing; a longer gap takes the picture back up the
+///   way it went down from its last line on, then 3/8 of the first step down above where it was,
+///   and the pull keeps that much more (Onescreen Colonies #1: 4, 5, 6 pixels after two gaps);
+/// * after 8 lines without the pulse, the picture is back where it would be without it.
+#[derive(Clone, Debug, Default)]
+struct AheadPull {
+    /// Where the picture is, in 1/16 ticks.
+    state: i32,
+    /// The pull of the previous line's pulse (`None`: there was none).
+    previous: Option<i32>,
+    /// What the gaps added to the pull.
+    boost: i32,
+    /// Lines without the pulse in a row.
+    missing: u32,
+    /// The state before the gap, its first step down, the states it went down through.
+    before: i32,
+    first_drop: i32,
+    path: Vec<i32>,
+    /// The states it goes back up through after a gap.
+    queue: std::collections::VecDeque<i32>,
+}
+
+impl AheadPull {
+    const SNAP_LINES: u32 = 8;
+
+    /// A line sync: `pull` is that of the pulse ahead of it (1/16 ticks, `None`: no pulse). The
+    /// state shown is the previous line's, which is decided knowing whether this one has the pulse.
+    /// Returns the shift (ticks) of the line drawn next.
+    fn line(&mut self, pull: Option<i32>) -> i32 {
+        let previous = std::mem::replace(&mut self.previous, pull);
+        let next_present = pull.is_some();
+        if let Some(state) = self.queue.pop_front() {
+            self.state = state;
+        } else if let Some(pull) = previous {
+            self.missing = 0;
+            self.state += ((pull + self.boost - self.state) * 3).div_euclid(8);
+        } else {
+            self.missing += 1;
+            if self.missing == 1 {
+                self.before = self.state;
+                self.path.clear();
+            }
+            if self.missing >= Self::SNAP_LINES {
+                self.state = 0;
+                self.boost = 0;
+            } else if next_present && self.missing >= 2 {
+                // the gap's last line: back up the way down, then above where it was
+                let bonus = (self.first_drop * 3).div_euclid(8);
+                self.boost += bonus;
+                self.queue = self.path.iter().rev().skip(1).copied().collect();
+                self.queue.push_back(self.before + bonus);
+                self.state = self.queue.pop_front().unwrap_or(self.state);
+            } else if !next_present {
+                let drop = -((self.boost - self.state) * 3).div_euclid(8);
+                if self.missing == 1 {
+                    self.first_drop = drop;
+                }
+                self.state -= drop;
+                self.path.push(self.state);
+            }
+            // (a single line without the pulse changes nothing)
+        }
+        (self.state + 8).div_euclid(16)
+    }
+}
+
+/// `table` (x ascending) at `x`, linearly interpolated, 0 outside.
+fn interpolate(table: &[(i64, i64)], x: i64) -> i64 {
+    table
+        .windows(2)
+        .find(|pair| (pair[0].0..=pair[1].0).contains(&x))
+        .map_or(0, |pair| {
+            let ((x0, y0), (x1, y1)) = (pair[0], pair[1]);
+            y0 + (y1 - y0) * (x - x0) / (x1 - x0)
+        })
+}
+
+const HSYNC_DEBUG_COLOR: Rgb<u8> = Rgb([0, 128, 255]);
+const VSYNC_DEBUG_COLOR: Rgb<u8> = Rgb([0, 64, 255]);
+
+const HSYNC_COLOR: Rgb<u8> = Rgb([0, 0, 0]);
+const VSYNC_COLOR: Rgb<u8> = Rgb([0, 0, 0]);
+
+pub struct Monitor {
+    /// What has been drawn since the last vertical synchronisation.
+    texture: RgbImage,
+    /// The last whole frame, until taken.
+    frame: Option<RgbImage>,
+    /// The whole frames, sync and borders included, when asked for (see
+    /// [`Monitor::keep_full_frames`]).
+    full: Option<FullFrames>,
+    /// Beam position: ticks since the last line start; lines since the last
+    /// frame start.
+    x: usize,
+    line: usize,
+    /// Ticks the HSYNC/VSYNC input has been high.
+    hsync_run: usize,
+    /// The HSYNC pulse running began where the line oscillator listens: it blanks the beam
+    hsync_listened: bool,
+    /// The frame oscillator's sync separator: an integrator charged while the sync is active and
+    /// discharged as fast while it is not (see `MONITOR_MIN_VSYNC_TICKS`).
+    vsync_level: usize,
+    /// The VSYNC pulse has already restarted the frame.
+    vsync_seen: bool,
+    /// The line oscillator follows the HSYNC pulses; counts the lines it ran
+    /// free since.
+    locked: bool,
+    free_lines: usize,
+    /// A VSYNC has been seen at least once: only then a frame is whole.
+    synchronised: bool,
+    /// The line oscillator went round (free) since the last accepted sync
+    ran_free: bool,
+    /// Lines left in which a small phase error is still followed (a correction is going on)
+    pll_active: u32,
+    pll_rem: i64,
+    /// ticks the pulse's end is ahead of the middle-referenced position (see `follow_sync`)
+    sync_adj: i64,
+    /// Ticks the beam still waits before the next line starts (a sync that came early)
+    hold: usize,
+    /// Ticks since the beginning of time, to date the sync pulses.
+    now: u64,
+    /// The other sync pulses (start, width) seen since the last line sync.
+    pulses: Vec<(u64, i32)>,
+    /// Start of the last line sync.
+    last_sync_start: Option<u64>,
+    /// How far (ticks, + = right) the second-sync discriminator holds the picture.
+    shift: i32,
+    /// What the discriminator decided at the last sync: the beam follows it
+    /// from the next line (the pulses it looks at come after the flyback).
+    next_shift: i32,
+    /// The pull of a second sync far ahead of the line sync (see [`AheadPull`]).
+    ahead: AheadPull,
+    /// The knobs on the back of the monitor (`with_holds`): -100 to 100, 0 the set position.
+    hhold: i8,
+    vhold: i8,
+    /// Free-running period of the line oscillator (ticks) and of the frame oscillator (lines), and
+    /// the line from which the frame oscillator listens to a VSYNC: what the knobs make of them.
+    line_length: usize,
+    frame_lines: usize,
+    vsync_window_lines: usize,
+    vsync_color: Rgb<u8>,
+    /// When the frame oscillator last restarted (`now` ticks).
+    frame_t0: u64,
+    hsync_color: Rgb<u8>,
+    /// Level (0-255) the beam draws a black ink at: see [`Monitor::with_black_level`].
+    black_level: u8,
+    /// Brightness curve of the 256 levels, see [`Monitor::with_brightness`] (`None`: as is).
+    brightness: Option<Box<[u8; 256]>>,
+    /// The last levels converted (their bits) and their pixel: the levels change far less
+    /// often than every tick.
+    last_levels: Option<([u32; 3], Rgb<u8>)>,
+    /// A frame given back ([`Monitor::recycle`]), drawn next instead of a new one.
+    spare: Option<RgbImage>,
+}
+
+impl Default for Monitor {
+    fn default() -> Self {
+        Monitor::with_colors(VSYNC_COLOR, HSYNC_COLOR)
+    }
+}
+
+impl Monitor {
+    fn with_colors(vsync_color: Rgb<u8>, hsync_color: Rgb<u8>) -> Self {
+        Monitor {
+            texture: RgbImage::new(MONITOR_ACTIVE_PIXELS as u32, MONITOR_HEIGHT as u32),
+            frame: None,
+            full: None,
+            x: 0,
+            line: 0,
+            hsync_run: 0,
+            hsync_listened: true,
+            vsync_level: 0,
+            vsync_seen: false,
+            locked: false,
+            free_lines: 0,
+            synchronised: false,
+            ran_free: false,
+            pll_active: 0,
+            pll_rem: 0,
+            sync_adj: 0,
+            hold: 0,
+            now: 0,
+            pulses: Vec::new(),
+            last_sync_start: None,
+            shift: 0,
+            next_shift: 0,
+            ahead: AheadPull::default(),
+            hhold: 0,
+            vhold: 0,
+            line_length: RASTER_LINE_LENGTH,
+            frame_lines: MONITOR_FREE_RUN_LINES,
+            vsync_window_lines: MONITOR_VSYNC_WINDOW_START_LINES,
+            vsync_color,
+            frame_t0: 0,
+            hsync_color,
+            black_level: 0,
+            brightness: None,
+            last_levels: None,
+            spare: None,
+        }
+    }
+
+    /// The H-hold and V-hold knobs of the monitor, -100 to 100 (0: the position the monitor is set
+    /// at, where every CPC picture is steady). H-hold detunes the line oscillator: the picture
+    /// shifts sideways as the sync pulls the oscillator, and tears when it cannot (near the ends of
+    /// the scale); V-hold detunes the frame oscillator: below about -60 it restarts the picture before
+    /// the VSYNC comes and the picture rolls.
+    pub fn with_holds(mut self, hhold: i8, vhold: i8) -> Self {
+        self.hhold = hhold.clamp(-100, 100);
+        self.vhold = vhold.clamp(-100, 100);
+        self.line_length = (RASTER_LINE_LENGTH as i64
+            + i64::from(self.hhold) * MONITOR_HHOLD_TICKS / 100)
+            as usize;
+        self.frame_lines = (MONITOR_FREE_RUN_LINES as i64
+            + i64::from(self.vhold) * MONITOR_VHOLD_LINES / 100)
+            as usize;
+        // the frame oscillator listens to a VSYNC late in its period: the later, the higher the knob is
+        // (a frame is 312 lines: from about +60 the VSYNC comes too early to be heard and the picture rolls)
+        self.vsync_window_lines = (MONITOR_VSYNC_WINDOW_START_LINES as i64
+            + i64::from(self.vhold.max(0)) * MONITOR_VHOLD_WINDOW_LINES / 100)
+            .clamp(20, 600) as usize;
+        self
+    }
+
+    /// The H-hold and V-hold knobs.
+    pub fn holds(&self) -> (i8, i8) {
+        (self.hhold, self.vhold)
+    }
+
+    /// A monitor whose black ink is drawn at `level` (0-255, the other
+    /// levels scaled between it and white) instead of 0. On a real tube the
+    /// black of an ink is a dark grey, while the beam is cut during the
+    /// horizontal and vertical blanking and the sync pulses: blacker than
+    /// black. Raising the black level keeps them apart in the picture (what
+    /// is not drawn, blanking and sync stay 0). The default is 0, which the
+    /// tests and the debug API's pictures rely on.
+    pub fn with_black_level(mut self, level: u8) -> Self {
+        self.black_level = level;
+        self.last_levels = None;
+        self
+    }
+
+    /// A monitor whose picture is brighter (up to 100) or darker (down to -100) than it is, 0
+    /// leaving it as is. Brighter: a gamma curve of the levels (down to 1/1.6), so the greys rise
+    /// while black and a full level stay where they are (nothing is brighter than full). Darker:
+    /// the same curve the other way, and the whole range scaled down to 60 % at -100, a full
+    /// yellow included. Neither end goes too far. What is not drawn (blanking, sync) stays 0.
+    pub fn with_brightness(mut self, brightness: i8) -> Self {
+        self.brightness = (brightness != 0).then(|| {
+            let knob = f32::from(brightness.clamp(-100, 100)) / 100.0;
+            let gamma = 1.6f32.powf(-knob);
+            let gain = 1.0 - 0.4 * (-knob).max(0.0);
+            let mut curve = Box::new([0u8; 256]);
+            for (level, out) in curve.iter_mut().enumerate() {
+                *out = (255.0 * gain * (level as f32 / 255.0).powf(gamma)).round() as u8;
+            }
+            curve
+        });
+        self.last_levels = None;
+        self
+    }
+
+    /// Give back a frame of [`Self::take_frame`] that is no longer needed: a later frame is drawn
+    /// in it rather than in a newly allocated one.
+    pub fn recycle(&mut self, frame: RgbImage) {
+        if frame.dimensions() == (MONITOR_ACTIVE_PIXELS as u32, MONITOR_HEIGHT as u32) {
+            self.spare = Some(frame);
+        }
+    }
+
+    /// The pixel of `rgb`, the last one's again when the levels did not change.
+    fn pixel(&mut self, rgb: RgbLevels) -> Rgb<u8> {
+        let bits = [rgb.r().to_bits(), rgb.g().to_bits(), rgb.b().to_bits()];
+        match self.last_levels {
+            Some((last, pixel)) if last == bits => pixel,
+            _ => {
+                let mut pixel = pixel_of(rgb, self.black_level);
+                if let Some(curve) = &self.brightness {
+                    for channel in &mut pixel.0 {
+                        *channel = curve[usize::from(*channel)];
+                    }
+                }
+                self.last_levels = Some((bits, pixel));
+                pixel
+            }
+        }
+    }
+
+    /// Generate a debug monitor that colours vbl and vsync
+    pub fn debug() -> Self {
+        Monitor::with_colors(VSYNC_DEBUG_COLOR, HSYNC_DEBUG_COLOR)
+    }
+
+    /// Where the beam is: (tick in the line, 16 per usec - so 1024 per 64
+    /// usec line; line since the frame started). The picture's pixel
+    /// (`x`, `y`) is beam (`x + crop_x`, `y + crop_y`), see
+    /// [`Self::crop_origin`].
+    pub fn beam(&self) -> (usize, usize) {
+        (self.x, self.line)
+    }
+
+    /// Where the picture starts in beam coordinates (the first pixel of the
+    /// visible area: the image's (0, 0)).
+    pub fn crop_origin(&self) -> (isize, usize) {
+        (
+            MONITOR_FIRST_PIXEL as isize - self.shift as isize,
+            MONITOR_FIRST_LINE,
+        )
+    }
+
+    /// Keep the whole frames as well: every tick of every line, sync and
+    /// borders included, [`FULL_FRAME_WIDTH`] by [`FULL_FRAME_HEIGHT`] in the
+    /// beam's own coordinates ([`Self::beam`]) - AMSpiriT's physical video
+    /// buffer. For debuggers; costs a second picture drawn.
+    pub fn keep_full_frames(&mut self) {
+        if self.full.is_none() {
+            self.full = Some(FullFrames {
+                drawing: RgbImage::new(FULL_FRAME_WIDTH, FULL_FRAME_HEIGHT),
+                done: None,
+            });
+        }
+    }
+
+    /// The last whole frame drawn, if kept.
+    pub fn full_frame(&self) -> Option<&RgbImage> {
+        self.full.as_ref().and_then(|full| full.done.as_ref())
+    }
+
+    /// The whole frame being drawn, if kept: black where the beam has not
+    /// been yet.
+    pub fn full_frame_in_progress(&self) -> Option<&RgbImage> {
+        self.full.as_ref().map(|full| &full.drawing)
+    }
+
+    /// The visible picture being drawn: black where the beam has not been
+    /// yet.
+    pub fn image_in_progress(&self) -> &RgbImage {
+        &self.texture
+    }
+
+    /// What a paused machine shows (the debugger stopped it): from the top left to the beam,
+    /// the frame being drawn; after it, `previous` (the last whole frame); and the beam's place:
+    /// a vertical line at its column, a horizontal one at its line and a small square where they
+    /// cross, in magenta (no CPC ink is that bright), as cpclib's VS Code frame view draws it. A
+    /// beam outside the picture (in the borders and syncs the monitor does not show) has its
+    /// line dashed on the edge it is beyond.
+    pub fn paused_picture(&self, previous: Option<&RgbImage>) -> RgbImage {
+        let (x, line) = self.beam();
+        let (crop_x, crop_y) = self.crop_origin();
+        let column = x as isize - crop_x;
+        let row = line as isize - crop_y as isize;
+        let drawing = &self.texture;
+        let mut out = match previous.filter(|p| p.dimensions() == drawing.dimensions()) {
+            Some(previous) => {
+                let mut out = previous.clone();
+                let width = drawing.width() as usize * 3;
+                // the whole rows above the beam, then its row up to it
+                let above = row.clamp(0, drawing.height() as isize) as usize;
+                out.as_mut()[..above * width].copy_from_slice(&drawing.as_raw()[..above * width]);
+                if (0..drawing.height() as isize).contains(&row) {
+                    let start = above * width;
+                    let end = start + column.clamp(0, drawing.width() as isize) as usize * 3;
+                    out.as_mut()[start..end].copy_from_slice(&drawing.as_raw()[start..end]);
+                }
+                out
+            }
+            None => drawing.clone(),
+        };
+        let (width, height) = out.dimensions();
+        const MAGENTA: [u8; 3] = [255, 0, 255];
+        // 80 % magenta over the picture
+        let mark = |pixel: &mut image::Rgb<u8>| {
+            for (channel, magenta) in pixel.0.iter_mut().zip(MAGENTA) {
+                *channel = ((u16::from(*channel) + 4 * u16::from(magenta)) / 5) as u8;
+            }
+        };
+        // off the picture: the line on the edge it is beyond, dashed
+        let shown_column = column.clamp(0, width as isize - 2);
+        let shown_row = row.clamp(0, height as isize - 1);
+        let column_dashed = shown_column != column;
+        let row_dashed = shown_row != row;
+        let dash = |i: u32| i % 8 < 4;
+        // the column 2 pixels wide: a pixel is a 16th of a microsecond
+        let on_column = |x: isize| (shown_column..=shown_column + 1).contains(&x);
+        for x in [shown_column, shown_column + 1] {
+            for y in 0..height {
+                if !column_dashed || dash(y) {
+                    mark(out.get_pixel_mut(x as u32, y));
+                }
+            }
+        }
+        for x in 0..width {
+            if !on_column(x as isize) && (!row_dashed || dash(x)) {
+                mark(out.get_pixel_mut(x, shown_row as u32));
+            }
+        }
+        // the square on the beam, solid
+        for y in shown_row - 2..=shown_row + 2 {
+            for x in shown_column - 2..=shown_column + 3 {
+                if (0..width as isize).contains(&x) && (0..height as isize).contains(&y) {
+                    *out.get_pixel_mut(x as u32, y as u32) = image::Rgb(MAGENTA);
+                }
+            }
+        }
+        out
+    }
+
+    /// Whether a whole frame is waiting to be taken.
+    #[cfg(test)]
+    pub(crate) fn is_frame_complete(&self) -> bool {
+        self.frame.is_some()
+    }
+
+    /// The picture being drawn (or, once a frame is complete, the one just
+    /// drawn until the beam starts the next).
+    pub fn image(&self) -> &RgbImage {
+        self.frame.as_ref().unwrap_or(&self.texture)
+    }
+
+    /// The last whole frame seen, if any (consumed).
+    pub fn take_frame(&mut self) -> Option<RgbImage> {
+        self.frame.take()
+    }
+
+    /// Handle the information sent from the CPC by the GA, one 16MHz tick.
+    pub fn receive(&mut self, rgb: RgbLevels, sync: Sync) {
+        self.receive_impl::<true>(rgb, sync);
+    }
+
+    #[inline(always)]
+    fn receive_impl<const FAST: bool>(&mut self, rgb: RgbLevels, Sync { vsync, hsync }: Sync) {
+        // The Gate Array sends one composite signal, C-SYNC = C-HSYNC XNOR C-VSYNC (ACCC 16.2.2): the
+        // sync is active when exactly one of them is. The monitor separates it itself: the line
+        // oscillator follows the ends of its pulses, the frame oscillator a pulse long enough. When a
+        // C-VSYNC begins right where a C-HSYNC ends (R3l <= 6), the two make one pulse.
+        let sync = hsync != vsync;
+        // The common interval between pulses changes no sync or oscillator state.
+        if FAST
+            && !sync
+            && self.hsync_run == 0
+            && self.vsync_level == 0
+            && self.x < self.line_length
+            && self.hold == 0
+        {
+            self.vsync_seen = false;
+            self.now += 1;
+            self.paint(rgb, vsync, false);
+            return;
+        }
+        let hsync_pulse = self.hsync_run;
+        if sync {
+            if self.hsync_run == 0 {
+                self.hsync_listened =
+                    !self.locked || self.x >= self.line_length - MONITOR_HSYNC_WINDOW_MARGIN;
+            }
+            self.hsync_run += 1;
+        } else {
+            self.hsync_run = 0;
+        }
+        if sync {
+            self.vsync_level += 1;
+        } else {
+            self.vsync_level = self.vsync_level.saturating_sub(1);
+            if self.vsync_level == 0 {
+                self.vsync_seen = false;
+            }
+        }
+        let hsync = sync;
+
+        // vertical synchronisation: the beam flies back to the top
+        let mut frame_start = false;
+        if self.vsync_level > MONITOR_MIN_VSYNC_TICKS && !self.vsync_seen {
+            self.vsync_seen = true;
+            // like the line oscillator, the frame oscillator only listens to a VSYNC that comes late
+            // enough in its period: AMSpiriT shows the first of the two VSYNCs of Shaker DT (156
+            // lines apart) as a black band in the middle of a picture that goes on
+            frame_start = !self.synchronised || self.line >= self.vsync_window_lines;
+        }
+
+        // horizontal synchronisation: end of a pulse long enough, or the
+        // oscillator running out
+        let x_before = self.x;
+        let was_locked = self.locked;
+        let was_locked_now = was_locked;
+        let pulse_end = hsync_pulse > MONITOR_MIN_HSYNC_TICKS
+            && !hsync
+            && (!self.locked || self.x >= self.line_length - MONITOR_HSYNC_WINDOW_MARGIN);
+        let free_run = self.x >= self.line_length;
+        // a sync that comes after the oscillator went round only corrects its phase
+        let late_pulse = hsync_pulse > MONITOR_MIN_HSYNC_TICKS
+            && !hsync
+            && !pulse_end
+            && was_locked_now
+            && self.ran_free
+            && (self.x as i64) < MONITOR_PLL_CAPTURE_LATE;
+        let line_end = pulse_end || free_run;
+        // the sync pulses, dated, for the second-sync discriminator
+        if hsync_pulse > 0
+            && !hsync
+            && !vsync
+            && (MONITOR_HPULSE_MIN..=MONITOR_HPULSE_MAX).contains(&hsync_pulse)
+        {
+            let start = self.now - hsync_pulse as u64;
+            if pulse_end {
+                self.discriminate(start);
+                self.last_sync_start = Some(start);
+                self.pulses.clear();
+            } else if self.pulses.len() < 8 {
+                self.pulses.push((start, hsync_pulse as i32));
+            }
+        }
+        self.now += 1;
+        if pulse_end {
+            self.locked = true;
+            self.free_lines = 0;
+        } else if free_run {
+            self.free_lines += 1;
+            if self.free_lines >= MONITOR_HSYNC_LOST_LINES {
+                self.locked = false;
+            }
+        }
+        if frame_start {
+            self.start_frame();
+        }
+        if late_pulse {
+            if x_before > 2 {
+                self.free_lines = 0;
+            }
+            if x_before > 2 || self.pll_active > 0 {
+                self.follow_sync(x_before, was_locked);
+            } else {
+                self.ran_free = false;
+            }
+        }
+        if line_end {
+            self.x = 0;
+            if pulse_end {
+                // the line oscillator is referenced to the middle of the sync pulse (ACCC 14.4: the
+                // picture moves half a microsecond when R3l drops by one; Shaker D3 on AMSpiriT), down to
+                // the shortest pulse it takes (R3=3 on CRTC 1: a 1 usec C-HSYNC, 24 ticks right, as
+                // AMSpiriT; validation/fuzz/gen_pull4_probe.py)
+                self.sync_adj = (hsync_pulse as i64 - 64).clamp(-64, 32) / 2;
+                self.follow_sync(x_before, was_locked);
+            } else {
+                self.ran_free = true;
+            }
+            // the frame deflection is a ramp in time: a line is drawn where the beam is when it starts,
+            // however many line flybacks the sync pulses of the VSYNC made
+            self.line = ((self.now - self.frame_t0 + MONITOR_ROW_PHASE_TICKS)
+                / RASTER_LINE_LENGTH as u64) as usize;
+            if self.line >= self.frame_lines {
+                // no VSYNC: the frame oscillator rolls the picture
+                self.end_frame();
+                self.synchronised = true;
+            }
+        }
+
+        if self.hold > 0 {
+            self.hold -= 1;
+            return;
+        }
+        self.paint(rgb, vsync, hsync);
+    }
+
+    #[inline(always)]
+    fn paint(&mut self, rgb: RgbLevels, vsync: bool, hsync: bool) {
+        let y = self.line.wrapping_sub(MONITOR_FIRST_LINE);
+        let px = (self.x as isize - MONITOR_FIRST_PIXEL as isize + self.shift as isize) as usize;
+        let visible = px < MONITOR_ACTIVE_PIXELS && y < MONITOR_HEIGHT;
+        let in_full = self.full.is_some()
+            && self.x < FULL_FRAME_WIDTH as usize
+            && self.line < FULL_FRAME_HEIGHT as usize;
+        if visible || in_full {
+            let pixel = if vsync {
+                self.vsync_color
+            } else if hsync && self.hsync_listened {
+                self.hsync_color
+            } else {
+                self.pixel(rgb)
+            };
+            if visible {
+                // `visible`: inside the texture
+                let at = (y * MONITOR_ACTIVE_PIXELS + px) * 3;
+                let texture: &mut [u8] = &mut self.texture;
+                texture[at..at + 3].copy_from_slice(&pixel.0);
+            }
+            if let (true, Some(full)) = (in_full, &mut self.full) {
+                full.drawing
+                    .put_pixel(self.x as u32, self.line as u32, pixel);
+            }
+        }
+        self.x += 1;
+    }
+
+    /// The line oscillator's phase detector: a sync that comes `error` ticks away from where the
+    /// oscillator expected it (negative: early) pulls the start of the line by a fifth of it, at most
+    /// 12 ticks a line, so a moving HSYNC (the waving screens of What a Cool Weekend) shows a smooth
+    /// curve; measured against AMSpiriT with validation/fuzz/gen_wave_probe.py. Far outside
+    /// that range, or when the oscillator was not locked, the beam simply restarts.
+    fn follow_sync(&mut self, x_before: usize, was_locked: bool) {
+        let adj = std::mem::take(&mut self.sync_adj);
+        // after a line the oscillator ran free (a line without a sync: R3=2 on CRTC 1), the sync
+        // either comes just after it went round (late), or at the end of the next line as usual
+        let error = if self.ran_free && x_before < self.line_length / 2 {
+            x_before as i64
+        } else {
+            x_before as i64 - self.line_length as i64
+        };
+        let error = error - adj;
+        self.ran_free = false;
+        if !was_locked || !(-MONITOR_PLL_CAPTURE_EARLY..=MONITOR_PLL_CAPTURE_LATE).contains(&error)
+        {
+            return;
+        }
+        if error.abs() > 2 {
+            self.pll_active = 12;
+        } else if self.pll_active > 0 {
+            self.pll_active -= 1;
+        }
+        // a fifth of the error each line, the remainder of the division carried to the next line: the
+        // picture follows a step as a smooth exponential and gets there (CLAUDESTRAD, which agrees with
+        // the real CTM 644's photo: 3, 4, 5, 6, 6, 7, 7, 7, 7, 8 for a step of 8; tests/hsyncpos_probe.rs)
+        // Small errors are followed with a fifth of the error. Beyond MONITOR_PLL_KNEE ticks (the
+        // demos that wave the picture line by line, e.g. What a Cool Weekend) half of the excess is
+        // followed too, else the line lock lags beyond the capture window and the picture jumps.
+        let big = (error.abs() - MONITOR_PLL_KNEE).max(0);
+        let small = error.abs().min(MONITOR_PLL_KNEE);
+        let scaled = (small * 2 + big * 5) * error.signum() + self.pll_rem; // in 1/10 of a tick
+        self.pll_rem = scaled % 10;
+        let pull = (scaled / 10).clamp(-MONITOR_PLL_MAX_PULL, MONITOR_PLL_MAX_PULL);
+        let start = error - pull + adj; // ticks since the new line start, at this sync
+        if start >= 0 {
+            self.x = start as usize;
+        } else {
+            self.hold = (-start) as usize;
+        }
+    }
+
+    /// A line sync starting at `start` has been accepted: look at the other
+    /// pulse that came since the previous one (the discriminator answers to
+    /// exactly one) and let the beam follow it.
+    fn discriminate(&mut self, start: u64) {
+        let mut target = 0i32;
+        let mut ahead_target = None;
+        // with several other pulses in the line (Shaker AT/F: R2 rewritten during the HSYNC makes three
+        // pulses a line) AMSpiriT, and the real CPC's photo, go by the last one before the line sync:
+        // the picture is pulled right by about 10 pixels, as by that pulse alone
+        let last = self.pulses.last().copied();
+        if let (Some(previous), Some((other, width))) = (self.last_sync_start, last.as_ref()) {
+            // late for the previous sync
+            let after = (*other - previous) as i64;
+            // (a 1 usec pulse pulls 3: Shaker D3 D1-D4, once the line sync of 1 usec is placed right)
+            let late_pull = ((*width - MONITOR_PULL_DEAD_WIDTH).max(0) * 5 + 6) / 12;
+            let taper = |pull: i32, distance: i64, flat: i64, end: i64| -> i32 {
+                if distance <= flat {
+                    pull
+                } else if distance >= end {
+                    0
+                } else {
+                    ((pull as i64 * (end - distance) + (end - flat) / 2) / (end - flat)) as i32
+                }
+            };
+            if after > MONITOR_PULL_DEADZONE && after < MONITOR_PULL_END_LATE {
+                target = -taper(
+                    late_pull,
+                    after,
+                    MONITOR_PULL_FLAT_LATE,
+                    MONITOR_PULL_END_LATE,
+                );
+            }
+            // a second sync BEFORE the line sync pulls the picture right only when it is close: by
+            // (width - 3) / 5 ticks starting 6 to 12 usec ahead (Shaker D3 B/C/D 8-11, R2=#23/#24 before
+            // the line sync at #2E: 9 and 6 pixels for 3 and 2 usec; a 1 usec one is left alone). From 12 to 33 characters ahead
+            // the pull is `MONITOR_AHEAD_PULL` (gen_pull_probe.py saw none there: its pulses also ran
+            // during the frame flyback, after which AMSpiriT does not move the picture)
+            let before = start as i64 - *other as i64;
+            if target == 0
+                && before > MONITOR_PULL_DEADZONE
+                && before <= MONITOR_PULL_END_EARLY
+                && *width >= 24
+            {
+                target = (*width - 3).max(0) / 5;
+            }
+            // further ahead (two HSYNC positions a line): a pull of its own, see `MONITOR_AHEAD_PULL` and `AheadPull`
+            if target == 0 && before > MONITOR_PULL_END_EARLY {
+                let full = interpolate(&MONITOR_AHEAD_PULL, i64::from((*width).clamp(0, 64)));
+                let pull = full * interpolate(&MONITOR_AHEAD_TAPER, before) / 1000;
+                ahead_target = (pull > 0).then_some(pull as i32);
+            }
+        }
+        self.shift = self.next_shift + self.ahead.line(ahead_target);
+        if target == 0 {
+            // no second sync: the lock takes the picture back at once
+            self.next_shift = 0;
+        } else {
+            let error = target - self.next_shift;
+            let step = if error.abs() > 5 { 3 } else { 1 };
+            self.next_shift += error.signum() * step.min(error.abs());
+        }
+    }
+
+    fn start_frame(&mut self) {
+        if self.synchronised {
+            self.end_frame();
+        } else {
+            self.texture = RgbImage::new(MONITOR_ACTIVE_PIXELS as u32, MONITOR_HEIGHT as u32);
+            self.line = 0;
+        }
+        self.frame_t0 = self.now;
+        self.synchronised = true;
+    }
+
+    fn end_frame(&mut self) {
+        let next = match self.spare.take() {
+            Some(mut spare) => {
+                spare.fill(0);
+                spare
+            }
+            None => RgbImage::new(MONITOR_ACTIVE_PIXELS as u32, MONITOR_HEIGHT as u32),
+        };
+        self.frame = Some(std::mem::replace(&mut self.texture, next));
+        if let Some(full) = &mut self.full {
+            // The two buffers swap: the one drawn becomes the last frame,
+            // the older one is blanked and drawn next.
+            let done = full
+                .done
+                .get_or_insert_with(|| RgbImage::new(FULL_FRAME_WIDTH, FULL_FRAME_HEIGHT));
+            std::mem::swap(&mut full.drawing, done);
+            full.drawing.fill(0);
+        }
+        self.frame_t0 = self.now;
+        self.line = 0;
+    }
+}
+
+/// The whole frame: a 64 usec line of 16MHz ticks, and the lines the frame
+/// oscillator runs when no VSYNC comes.
+pub const FULL_FRAME_WIDTH: u32 = RASTER_LINE_LENGTH as u32;
+pub const FULL_FRAME_HEIGHT: u32 = MONITOR_FREE_RUN_LINES as u32;
+
+/// The whole frames: the one being drawn and the last one.
+#[derive(Debug, Clone)]
+struct FullFrames {
+    drawing: RgbImage,
+    done: Option<RgbImage>,
+}
+
+/// RGB intensities (percent) to 8-bit pixels, 0% being drawn at `black`.
+fn pixel_of(rgb: RgbLevels, black: u8) -> Rgb<u8> {
+    let range = 255.0 - black as f32;
+    let to_u8 = |v: f32| -> u8 { (black as f32 + v * range / 100.0).min(255f32) as u8 };
+    Rgb([to_u8(rgb.r()), to_u8(rgb.g()), to_u8(rgb.b())])
+}
+
+#[cfg(test)]
+mod test {
+    use super::*;
+
+    #[test]
+    fn brightness_moves_the_grey_but_not_black_nor_white() {
+        let grey = RgbLevels::from((50.0, 50.0, 50.0));
+        let at = |brightness: i8| {
+            Monitor::default()
+                .with_brightness(brightness)
+                .pixel(grey)
+                .0[0]
+        };
+        assert!(at(100) > at(0) && at(0) > at(-100), "{} {} {}", at(100), at(0), at(-100));
+        // a moderate range: never washed out, never crushed
+        assert!(at(100) < 200 && at(-100) > 40);
+        for brightness in [-100, 100] {
+            let mut monitor = Monitor::default().with_brightness(brightness);
+            assert_eq!(monitor.pixel(RgbLevels::from((0.0, 0.0, 0.0))).0, [0, 0, 0]);
+        }
+        // nothing is brighter than full, but a full level (BASIC's yellow) darkens, within reason
+        let full = RgbLevels::from((100.0, 100.0, 0.0));
+        let yellow = |brightness: i8| Monitor::default().with_brightness(brightness).pixel(full).0;
+        assert_eq!(yellow(100), [255, 255, 0]);
+        assert_eq!(yellow(0), [255, 255, 0]);
+        assert!(yellow(-50)[0] < 255 && yellow(-100)[0] < yellow(-50)[0]);
+        assert!(yellow(-100)[0] >= 150);
+    }
+
+    #[test]
+    fn idle_fast_path_matches_full_monitor_for_varied_syncs() {
+        let mut fast = Monitor::default().with_black_level(8);
+        let mut reference = Monitor::default().with_black_level(8);
+        fast.keep_full_frames();
+        reference.keep_full_frames();
+        for t in 0..(RASTER_LINE_LENGTH * 750) {
+            let line = t / RASTER_LINE_LENGTH;
+            let x = t % RASTER_LINE_LENGTH;
+            let vsync = line % 312 < 16 || (line % 83 == 0 && (300..317).contains(&x));
+            let hsync = (736..800).contains(&x) || (line % 7 == 0 && (170..184).contains(&x));
+            let rgb = (
+                ((t % 101) as f32),
+                ((t / 13 % 101) as f32),
+                ((t / 71 % 101) as f32),
+            )
+                .into();
+            let sync = Sync { vsync, hsync };
+            fast.receive(rgb, sync);
+            reference.receive_impl::<false>(rgb, sync);
+            if x == RASTER_LINE_LENGTH - 1 {
+                macro_rules! same {
+                    ($($field:ident),+ $(,)?) => { $(assert_eq!(fast.$field, reference.$field, "{} at tick {t}", stringify!($field));)+ };
+                }
+                same!(
+                    x,
+                    line,
+                    hsync_run,
+                    hsync_listened,
+                    vsync_level,
+                    vsync_seen,
+                    locked,
+                    free_lines,
+                    synchronised,
+                    ran_free,
+                    pll_active,
+                    sync_adj,
+                    hold,
+                    now,
+                    pulses,
+                    last_sync_start,
+                    shift,
+                    next_shift,
+                    frame_t0,
+                    last_levels
+                );
+                assert_eq!(fast.texture, reference.texture, "texture at tick {t}");
+                assert_eq!(fast.frame, reference.frame, "frame at tick {t}");
+                let a = fast.full.as_ref().unwrap();
+                let b = reference.full.as_ref().unwrap();
+                assert_eq!(a.drawing, b.drawing, "full texture at tick {t}");
+                assert_eq!(a.done, b.done, "full frame at tick {t}");
+            }
+        }
+    }
+
+    /// A black ink is above the blanking and the sync pulses, which stay 0.
+    #[test]
+    fn a_black_level_lifts_ink_black_only() {
+        assert_eq!(pixel_of((0., 0., 0.).into(), 8), Rgb([8, 8, 8]));
+        assert_eq!(pixel_of((100., 100., 100.).into(), 8), Rgb([255, 255, 255]));
+        let mut mon = Monitor::default().with_black_level(8);
+        // lines of black ink, with an HSYNC pulse in each
+        for _ in 0..(MONITOR_FIRST_LINE + 3) {
+            feed(&mut mon, 736, (0., 0., 0.), false, false);
+            feed(&mut mon, 64, (0., 0., 0.), false, true);
+            feed(&mut mon, 224, (0., 0., 0.), false, false);
+        }
+        let picture = mon.image_in_progress();
+        let inks = picture.pixels().filter(|p| p.0 == [8, 8, 8]).count();
+        let blanked = picture.pixels().filter(|p| p.0 == [0, 0, 0]).count();
+        assert!(inks > 0, "no black ink drawn");
+        assert!(blanked > 0, "the unvisited part of the frame stays at 0");
+    }
+
+    fn feed(mon: &mut Monitor, ticks: usize, rgb: (f32, f32, f32), vsync: bool, hsync: bool) {
+        for _ in 0..ticks {
+            mon.receive(rgb.into(), Sync { vsync, hsync });
+        }
+    }
+
+    /// A CRTC-like frame: `lines` lines of 1024 ticks, HSYNC from tick 736
+    /// for `hsync_ticks`, VSYNC on the first 16 lines.
+    fn frame(mon: &mut Monitor, lines: usize, hsync_ticks: usize) {
+        for l in 0..lines {
+            let vsync = l < 16;
+            for t in 0..RASTER_LINE_LENGTH {
+                let hsync = t >= 736 && t < 736 + hsync_ticks;
+                let rgb = if hsync || vsync {
+                    (0., 0., 0.)
+                } else {
+                    (100., 0., 0.)
+                };
+                mon.receive(rgb.into(), Sync { vsync, hsync });
+            }
+        }
+    }
+
+    #[test]
+    fn test_color() {
+        assert_eq!(pixel_of((0., 0., 0.).into(), 0), Rgb([0, 0, 0]));
+        assert_eq!(pixel_of((100., 100., 100.).into(), 0), Rgb([255, 255, 255]));
+    }
+
+    #[test]
+    fn a_frame_is_complete_at_the_next_vsync_only() {
+        let mut mon = Monitor::default();
+        frame(&mut mon, 312, 64);
+        assert!(!mon.is_frame_complete());
+        frame(&mut mon, 312, 64);
+        assert!(mon.is_frame_complete());
+        let image = mon.take_frame().unwrap();
+        assert_eq!(
+            image.dimensions(),
+            (MONITOR_ACTIVE_PIXELS as u32, MONITOR_HEIGHT as u32)
+        );
+        // picture is red, with the first lines after the retrace
+        assert_eq!(*image.get_pixel(10, 10), Rgb([255, 0, 0]));
+    }
+
+    #[test]
+    fn lines_start_after_the_end_of_each_hsync() {
+        let mut mon = Monitor::default();
+        frame(&mut mon, 312, 64);
+        frame(&mut mon, 312, 64);
+        let image = mon.take_frame().unwrap();
+        // the line restarts at the end of the HSYNC (tick 800 of the CRTC
+        // line): the HSYNC itself falls beyond the 832 shown pixels
+        assert_eq!(*image.get_pixel(0, 100), Rgb([255, 0, 0]));
+        assert_eq!(
+            *image.get_pixel(MONITOR_ACTIVE_PIXELS as u32 - 1, 100),
+            Rgb([255, 0, 0])
+        );
+    }
+
+    #[test]
+    fn a_too_short_hsync_does_not_synchronise() {
+        let mut short = Monitor::default();
+        frame(&mut short, 312, 8);
+        frame(&mut short, 312, 8);
+        // lines free-run on the same period: same line count as the CRTC's
+        let image = short.take_frame().unwrap();
+        assert_eq!(*image.get_pixel(0, 100), Rgb([255, 0, 0]));
+    }
+
+    #[test]
+    fn without_vsync_the_frame_oscillator_rolls_the_picture() {
+        let mut mon = Monitor::default();
+        for _ in 0..(MONITOR_FREE_RUN_LINES + 1) * RASTER_LINE_LENGTH {
+            mon.receive(
+                (100., 0., 0.).into(),
+                Sync {
+                    vsync: false,
+                    hsync: false,
+                },
+            );
+        }
+        assert!(mon.is_frame_complete());
+    }
+
+    #[test]
+    fn a_vsync_too_short_is_ignored() {
+        let mut mon = Monitor::default();
+        frame(&mut mon, 312, 64);
+        feed(&mut mon, MONITOR_MIN_VSYNC_TICKS, (0., 0., 0.), true, false);
+        assert!(!mon.is_frame_complete());
+    }
+
+    /// The far pull line by line, as AMSpiriT Lite 1.16 shows gen_pull3_probe.py's pulses 29
+    /// characters ahead, 2 us wide (pull 73/16 ticks): a ramp to 4, a single line without the
+    /// pulse changes nothing, a gap of two takes it down a step then one pixel above (5), a gap
+    /// of four down three steps, back up two, then 5; 8 lines without the pulse end it.
+    #[test]
+    fn the_far_pull_follows_amspirit_through_gaps() {
+        let shown = |pattern: &[bool]| {
+            let mut pull = AheadPull::default();
+            pattern
+                .iter()
+                .map(|&present| pull.line(present.then_some(73)))
+                .collect::<Vec<_>>()
+        };
+        let run = |before: usize, gap: usize, after: usize| {
+            let mut pattern = vec![true; before];
+            pattern.extend(vec![false; gap]);
+            pattern.extend(vec![true; after]);
+            shown(&pattern)
+        };
+        assert_eq!(shown(&[true; 8]), [0, 2, 3, 3, 4, 4, 4, 4]);
+        assert_eq!(run(20, 1, 6)[20..], [4; 7]);
+        assert_eq!(run(20, 2, 6)[20..], [4, 3, 5, 5, 5, 5, 5, 5]);
+        assert_eq!(run(20, 4, 6)[20..], [4, 3, 2, 1, 2, 3, 5, 5, 5, 5]);
+        let mut pattern = vec![true; 20];
+        pattern.extend(vec![false; 12]);
+        assert_eq!(shown(&pattern)[20..], [4, 3, 2, 1, 1, 0, 0, 0, 0, 0, 0, 0]);
+    }
+
+    /// A second sync 29 characters after the line sync (Shaker AY): the beam
+    /// follows it a few ticks a line to the left and the picture goes back
+    /// at once when it goes away.
+    #[test]
+    fn a_second_sync_pulls_the_picture() {
+        let mut mon = Monitor::default();
+        for l in 0..40 {
+            for t in 0..RASTER_LINE_LENGTH {
+                let main = (736..800).contains(&t);
+                let other = l >= 10 && (176..240).contains(&t);
+                let hsync = main || other;
+                mon.receive(
+                    (100., 0., 0.).into(),
+                    Sync {
+                        vsync: false,
+                        hsync,
+                    },
+                );
+            }
+            if l == 30 {
+                assert_eq!(mon.shift, -10, "the plateau of the pull");
+            }
+        }
+        for _ in 0..3 {
+            for t in 0..RASTER_LINE_LENGTH {
+                let hsync = (736..800).contains(&t);
+                mon.receive(
+                    (100., 0., 0.).into(),
+                    Sync {
+                        vsync: false,
+                        hsync,
+                    },
+                );
+            }
+        }
+        assert_eq!(mon.shift, 0);
+    }
+
+    /// How far right (ticks) each line is drawn, against a line sync of 64 ticks, when the line
+    /// syncs start at tick 736 and last `widths` ticks (0: no sync on that line).
+    fn shifts_by_width(widths: &[usize]) -> Vec<i64> {
+        let mut mon = Monitor::default();
+        let mut out = Vec::new();
+        for &width in std::iter::repeat_n(&64, 40).chain(widths) {
+            for t in 0..RASTER_LINE_LENGTH {
+                let hsync = (736..736 + width).contains(&t);
+                mon.receive(
+                    (100., 0., 0.).into(),
+                    Sync {
+                        vsync: false,
+                        hsync,
+                    },
+                );
+            }
+            out.push(mon.x as i64);
+        }
+        // against the lines of a 64 ticks sync before
+        let base = out[39];
+        out.split_off(40).into_iter().map(|x| x - base).collect()
+    }
+
+    /// The line oscillator is referenced to the middle of the sync: 8 ticks a microsecond of R3,
+    /// down to a 2 usec C-HSYNC; a 1 usec one is not taken for a sync (see MONITOR_MIN_HSYNC_TICKS).
+    #[test]
+    fn a_narrower_sync_moves_the_picture_half_as_much() {
+        for (width, expected) in [(48, 8), (32, 16), (16, 0)] {
+            let shifts = shifts_by_width(&[width; 30]);
+            assert_eq!(shifts[29], expected, "C-HSYNC of {width} ticks: {shifts:?}");
+            assert!(shifts.windows(2).all(|w| w[0] <= w[1]), "{shifts:?}");
+        }
+    }
+
+    /// A line without a sync (R3=2 on CRTC 1) in an R3 wave: the oscillator runs free for a line,
+    /// the next sync (at the end of the next line) pulls it as usual, the beam does not restart.
+    #[test]
+    fn a_line_without_a_sync_does_not_restart_the_line() {
+        let wave: Vec<usize> = [64, 48, 32, 16, 0, 16, 32, 48].repeat(8);
+        let shifts = shifts_by_width(&wave);
+        assert!(shifts.iter().all(|&s| (0..=24).contains(&s)), "{shifts:?}");
+        assert!(
+            shifts.windows(2).all(|w| (w[0] - w[1]).abs() <= 12),
+            "{shifts:?}"
+        );
+    }
+
+    /// A CRTC-like frame of 312 lines with a white bar at ticks 300..316 of every line and a white
+    /// band on lines 150..154 (the monitor's picture shows where the oscillators put them).
+    fn marked_frame(mon: &mut Monitor) {
+        for l in 0..312 {
+            let vsync = l < 16;
+            for t in 0..RASTER_LINE_LENGTH {
+                let hsync = (736..800).contains(&t);
+                let white = (300..316).contains(&t) || (150..154).contains(&l);
+                let rgb = if hsync || vsync {
+                    (0., 0., 0.)
+                } else if white {
+                    (100., 100., 100.)
+                } else {
+                    (0., 0., 100.)
+                };
+                mon.receive(rgb.into(), Sync { vsync, hsync });
+            }
+        }
+    }
+
+    /// Where the bar and the band are in the monitor's last picture: `(x, y)`.
+    fn marks(mon: &Monitor) -> (i32, i32) {
+        let image = mon.image();
+        let x = (0..MONITOR_ACTIVE_PIXELS as u32)
+            .find(|&x| image.get_pixel(x, 60).0[0] > 100)
+            .map_or(-1, |x| x as i32);
+        let y = (0..MONITOR_HEIGHT as u32)
+            .find(|&y| image.get_pixel(5, y).0[0] > 100)
+            .map_or(-1, |y| y as i32);
+        (x, y)
+    }
+
+    /// The x of the white bar on rows `rows` of the monitor's last picture.
+    fn bar_x(mon: &Monitor, rows: &[u32]) -> Vec<i32> {
+        let image = mon.image();
+        rows.iter()
+            .map(|&y| {
+                (0..MONITOR_ACTIVE_PIXELS as u32)
+                    .find(|&x| image.get_pixel(x, y).0[0] > 100)
+                    .map_or(-1, |x| x as i32)
+            })
+            .collect()
+    }
+
+    /// The monitor's last picture after `frames` frames with the knobs at (`h`, `v`): `(x, y)` marks.
+    fn marks_after(h: i8, v: i8, frames: usize) -> Vec<(i32, i32)> {
+        let mut mon = Monitor::default().with_holds(h, v);
+        (0..frames)
+            .map(|_| {
+                marked_frame(&mut mon);
+                marks(&mon)
+            })
+            .collect()
+    }
+
+    /// The knobs at 0 are the position the monitor is set at: nothing changes.
+    #[test]
+    fn the_holds_at_zero_change_nothing() {
+        let mut plain = Monitor::default();
+        let mut set = Monitor::default().with_holds(0, 0);
+        for _ in 0..3 {
+            marked_frame(&mut plain);
+            marked_frame(&mut set);
+        }
+        assert_eq!(plain.image(), set.image());
+        assert_eq!(set.holds(), (0, 0));
+    }
+
+    /// H-hold detunes the line oscillator: the sync pulls it, so the picture slides sideways, smoothly
+    /// and the same on every line, while the knob is within the pull's reach, and tears beyond.
+    #[test]
+    fn h_hold_slides_the_picture_then_tears_it() {
+        let x = |h: i8| marks_after(h, 0, 3)[2].0;
+        let slide: Vec<i32> = [-60, -40, -20, 0, 20, 40, 60]
+            .iter()
+            .map(|&h| x(h))
+            .collect();
+        assert!(
+            slide.windows(2).all(|w| w[0] > w[1]),
+            "slides with the knob: {slide:?}"
+        );
+        assert!(
+            (x(0) - x(60)).abs() < 40 && (x(-60) - x(0)).abs() < 40,
+            "{slide:?}"
+        );
+        for h in [100, -100] {
+            let mut mon = Monitor::default().with_holds(h, 0);
+            for _ in 0..3 {
+                marked_frame(&mut mon);
+            }
+            let rows = bar_x(&mon, &[30, 60, 90, 180, 210]);
+            assert!(
+                rows.windows(2).any(|w| w[0] != w[1]),
+                "tears at {h}: {rows:?}"
+            );
+        }
+        let mut mon = Monitor::default().with_holds(60, 0);
+        for _ in 0..3 {
+            marked_frame(&mut mon);
+        }
+        let rows = bar_x(&mon, &[30, 60, 90, 180, 210]);
+        assert!(
+            rows.windows(2).all(|w| w[0] == w[1]),
+            "steady at 60: {rows:?}"
+        );
+    }
+
+    /// V-hold detunes the frame oscillator: steady in a wide range around 0, a picture that rolls
+    /// when the oscillator restarts before the VSYNC comes (low) or the VSYNC comes before it listens
+    /// (high).
+    #[test]
+    fn v_hold_rolls_the_picture_at_both_ends() {
+        let steady = |v: i8| {
+            let y: Vec<i32> = marks_after(0, v, 6).iter().map(|m| m.1).collect();
+            y.windows(2).all(|w| w[0] == w[1])
+        };
+        for v in [-50, -20, 0, 20, 50] {
+            assert!(steady(v), "steady at {v}");
+        }
+        for v in [-100, -80, 80, 100] {
+            assert!(!steady(v), "rolls at {v}");
+        }
+    }
+
+    /// Shaker AT/F (R2 rewritten during the HSYNC): two extra pulses a line besides the line sync. AMSpiriT
+    /// and the real CPC pull the picture right by the last of them, as that pulse alone (24 usec ahead:
+    /// 13 pixels, ramping in and out over a few lines); the monitor used to ignore lines with more than one.
+    #[test]
+    fn several_extra_pulses_pull_the_picture_by_the_last_one() {
+        let mut mon = Monitor::default();
+        let mut shift = 0;
+        for l in 0..60 {
+            for t in 0..RASTER_LINE_LENGTH {
+                let main = (736..800).contains(&t);
+                // a pulse 11 usec after the previous line sync, and one 24 usec before this one
+                let other =
+                    l >= 10 && l < 40 && ((176..240).contains(&t) || (352..416).contains(&t));
+                mon.receive(
+                    (100., 0., 0.).into(),
+                    Sync {
+                        vsync: false,
+                        hsync: main || other,
+                    },
+                );
+            }
+            if l == 35 {
+                shift = mon.shift;
+            }
+        }
+        assert!(
+            (12..=14).contains(&shift),
+            "the plateau of the pull: {shift}"
+        );
+        assert_eq!(mon.shift, 0, "and the picture is back after the pulses");
+    }
+
+    /// A pulse the locked line oscillator does not listen to does not blank the beam
+    /// (AMSpiriT, validation/fuzz/gen_pull2_probe.py: a narrow extra pulse before a wide sync).
+    #[test]
+    fn an_ignored_pulse_does_not_blank_the_beam() {
+        let mut mon = Monitor::default();
+        for l in 0..120 {
+            for t in 0..RASTER_LINE_LENGTH {
+                let main = (736..800).contains(&t);
+                let other = l >= 30 && (400..464).contains(&t);
+                let hsync = main || other;
+                mon.receive(
+                    (100., 0., 0.).into(),
+                    Sync {
+                        vsync: false,
+                        hsync,
+                    },
+                );
+            }
+        }
+        // the oscillator is locked: the pulse is not listened to, nothing goes black in the lines drawn
+        let blacks = (0..MONITOR_ACTIVE_PIXELS as u32)
+            .filter(|&x| mon.texture.get_pixel(x, 40).0 == [0, 0, 0])
+            .count();
+        assert_eq!(blacks, 0);
+    }
+}
+
+#[cfg(test)]
+mod paused_picture_test {
+    use super::*;
+
+    #[test]
+    fn the_paused_picture_is_the_new_frame_before_the_beam_the_old_one_after() {
+        let mut monitor = Monitor::default();
+        let (w, h) = monitor.texture.dimensions();
+        for pixel in monitor.texture.pixels_mut() {
+            *pixel = image::Rgb([200, 0, 0]);
+        }
+        let previous = RgbImage::from_pixel(w, h, image::Rgb([0, 0, 200]));
+        let (crop_x, crop_y) = monitor.crop_origin();
+        monitor.x = (crop_x + 100) as usize;
+        monitor.line = crop_y + 50;
+        let picture = monitor.paused_picture(Some(&previous));
+        // before the beam: the new frame (above it, and on its line to its left)
+        assert_eq!(picture.get_pixel(10, 10).0, [200, 0, 0]);
+        assert_eq!(picture.get_pixel(150, 49).0, [200, 0, 0]);
+        // after it: the old frame (below, and on its line to its right)
+        assert_eq!(picture.get_pixel(150, 60).0, [0, 0, 200]);
+        assert_eq!(picture.get_pixel(10, 51).0, [0, 0, 200]);
+        // the lines: 80 % magenta over the picture; the square on the beam
+        assert_eq!(picture.get_pixel(50, 50).0, [244, 0, 204]);
+        assert_eq!(picture.get_pixel(150, 50).0, [204, 0, 244]);
+        assert_eq!(picture.get_pixel(100, 120).0, [204, 0, 244]);
+        assert_eq!(picture.get_pixel(100, 50).0, [255, 0, 255]);
+        // below the picture (in the bottom border): its line dashed on the last row
+        monitor.line = crop_y + h as usize + 20;
+        let picture = monitor.paused_picture(Some(&previous));
+        assert_eq!(picture.get_pixel(10, h - 1).0, [244, 0, 204]);
+        assert_eq!(picture.get_pixel(5, h - 1).0, [200, 0, 0]);
+    }
+}

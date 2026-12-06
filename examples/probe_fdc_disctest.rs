@@ -5,8 +5,8 @@
 //!
 //! `cargo run --release --example probe_fdc_disctest`
 
-use amsrust::disc_image::load_dsk;
-use amsrust::fdc::{Fdc, FdcDrive};
+use bemu::disc_image::load_dsk;
+use bemu::fdc::{Fdc, FdcDrive};
 
 const RQM: u8 = 1 << 7;
 

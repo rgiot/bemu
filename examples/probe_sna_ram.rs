@@ -1,5 +1,5 @@
 //! Runs a .sna for a while and prints a RAM range as hex: `probe_sna_ram <file.sna> <microseconds> <addr hex> <len> [crtc]`
-use amsrust::csl_runner::CslRunner;
+use bemu::csl_runner::CslRunner;
 
 fn main() {
     let mut a = std::env::args().skip(1);
@@ -16,7 +16,7 @@ fn main() {
             ".",
         )
         .unwrap();
-    amsrust::snapshot::load_sna(runner.motherboard_mut(), &sna).expect("load sna");
+    bemu::snapshot::load_sna(runner.motherboard_mut(), &sna).expect("load sna");
     runner
         .run_text(&format!("csl_version 1.0\nwait {us}\n"), ".")
         .unwrap();

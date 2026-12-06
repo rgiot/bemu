@@ -8,16 +8,16 @@
 
 mod common;
 
-use amsrust::fdc::FdcDrive;
-use amsrust::keyboard::CpcKey::*;
-use amsrust::motherboard::MotherboardBuilder;
+use bemu::fdc::FdcDrive;
+use bemu::keyboard::CpcKey::*;
+use bemu::motherboard::MotherboardBuilder;
 use common::*;
 
 #[test]
 #[ignore = "slow: boots the real firmware"]
 fn run_rhino_loads_and_prints_the_crtc_type() {
     let bytes = std::fs::read("validation/RHINO.DSK").expect("validation/RHINO.DSK");
-    let disc = amsrust::disc_image::load_dsk(&bytes).expect("a valid standard DSK");
+    let disc = bemu::disc_image::load_dsk(&bytes).expect("a valid standard DSK");
 
     let mut motherboard = MotherboardBuilder::default().enable_interruptions().build();
     motherboard.fdc_mut().insert_image(FdcDrive::A, Some(disc));

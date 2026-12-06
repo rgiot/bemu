@@ -9,9 +9,9 @@
 
 mod common;
 
-use amsrust::fdc::FdcDrive;
-use amsrust::keyboard::CpcKey;
-use amsrust::motherboard::{Motherboard, MotherboardBuilder};
+use bemu::fdc::FdcDrive;
+use bemu::keyboard::CpcKey;
+use bemu::motherboard::{Motherboard, MotherboardBuilder};
 use common::*;
 use cpclib_disc::edsk::ExtendedDsk;
 use cpclib_disc::AnyDisc;

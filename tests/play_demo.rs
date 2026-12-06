@@ -2,9 +2,9 @@
 //! the two small ones vendored for this purpose, from
 //! <http://benediction.cpcscene.net/releases.html>.
 
-use amsrust::csl_runner::CslRunner;
-use amsrust::disc_image::load_dsk;
-use amsrust::ga::VideoMode;
+use bemu::csl_runner::CslRunner;
+use bemu::disc_image::load_dsk;
+use bemu::ga::VideoMode;
 
 const BND4_PACKAGE: &str = "validation/Benediction/bnd4_package.dsk";
 const HBL: &str = "validation/Benediction/HBL.DSK";
@@ -36,7 +36,7 @@ fn the_catalog_reader_tells_catart_from_the_real_files_on_both_discs() {
 #[test]
 #[ignore = "slow: boots the real firmware from the bundled disc"]
 fn bnd4_package_boots_into_its_menu() {
-    let dir = std::env::temp_dir().join(format!("amsrust_play_demo_bnd4_{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("bemu_play_demo_bnd4_{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
 
     let mut runner = CslRunner::new(&dir);

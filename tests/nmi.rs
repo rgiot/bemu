@@ -1,9 +1,9 @@
 //! Non-maskable interrupts (an expansion's /NMI, e.g. the PlayCity's CTC) and the IM 2 vector
 //! an interrupting device puts on the bus.
 
-use amsrust::expansion_port::{ExpansionDevice, ExpansionPin, ExpansionPort};
-use amsrust::motherboard::{Motherboard, MotherboardBuilder};
-use amsrust::z80::{HasValue, Reg16};
+use bemu::expansion_port::{ExpansionDevice, ExpansionPin, ExpansionPort};
+use bemu::motherboard::{Motherboard, MotherboardBuilder};
+use bemu::z80::{HasValue, Reg16};
 
 fn machine(program: &[u8], at: u16) -> Motherboard {
     let mut motherboard = MotherboardBuilder::default()

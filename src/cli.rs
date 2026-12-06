@@ -1,9 +1,9 @@
-//! Command line of the `amsrust` binary, independent of the window backend.
+//! Command line of the `bemu` binary, independent of the window backend.
 
-use amsrust::crtc::CrtcType;
-use amsrust::display::DisplayMode;
-use amsrust::input::{HostLayout, KeyboardMapping};
-use amsrust::motherboard::CpcModel;
+use bemu::crtc::CrtcType;
+use bemu::display::DisplayMode;
+use bemu::input::{HostLayout, KeyboardMapping};
+use bemu::motherboard::CpcModel;
 use clap::{Parser, ValueEnum};
 
 /// The window backend, `--frontend`.
@@ -36,7 +36,7 @@ const EXPANSIONS: &str = "Expansions";
 
 /// An Amstrad CPC emulator.
 #[derive(Parser)]
-#[command(name = "amsrust", version, after_long_help = AFTER_HELP)]
+#[command(name = "bemu", version, after_long_help = AFTER_HELP)]
 pub struct Args {
     /// The model, its ROMs: the 464 and 664 have 64K, the 6128 128K; the 664 and 6128 a disc
     /// interface. The CPC+ (464plus, 6128plus, gx4000) has its ASIC (CRTC 3) and a cartridge.
@@ -65,7 +65,7 @@ pub struct Args {
 
     /// The Gate Array (the 40007/8 are one pixel ahead: palette writes).
     #[arg(long = "ga", value_name = "40007|40008|40010", value_parser = parse_gate_array, help_heading = MACHINE)]
-    pub gate_array: Option<amsrust::ga::GateArrayType>,
+    pub gate_array: Option<bemu::ga::GateArrayType>,
 
     /// A 16K upper ROM in a slot (0-255; repeatable). FILE is a file or inner://NAME, one
     /// embedded in the executable (--list-roms).
@@ -112,11 +112,11 @@ pub struct Args {
     /// Drive A: 3 (a 3" drive, one head: the side read is the side put up, F5 turns the disc
     /// over) or 3.5 (a double-sided 3.5" drive: the FDC selects the side, 80 tracks).
     #[arg(long, value_name = "3|3.5", default_value = "3", help_heading = MEDIA)]
-    pub drive_a: amsrust::fdc::DriveKind,
+    pub drive_a: bemu::fdc::DriveKind,
 
     /// Drive B: 3 or 3.5 (see --drive-a).
     #[arg(long, value_name = "3|3.5", default_value = "3", help_heading = MEDIA)]
-    pub drive_b: amsrust::fdc::DriveKind,
+    pub drive_b: bemu::fdc::DriveKind,
 
     /// A tape (CDT/TZX) in the cassette deck, PLAY down: it plays when the CPC starts the motor
     /// (RUN" on a 464, |TAPE first on a 664/6128).
@@ -286,6 +286,12 @@ pub struct Args {
     /// the window, flat in the headless runs.
     #[arg(long, value_parser = parse_curvature, help_heading = DISPLAY)]
     curvature: Option<f32>,
+
+    /// How long a CRT's phosphors glow once the beam has gone (a moving sprite leaves a fading
+    /// trail), times its tube's own persistence: 0 (none) to 4. 1 by default in the window, none
+    /// in the headless runs.
+    #[arg(long, value_parser = parse_afterglow, help_heading = DISPLAY)]
+    afterglow: Option<f32>,
 
     /// What a black ink is drawn at: on a real tube a dark grey, blanking and sync being blacker
     /// (0). Not with the debug server, whose pictures stay exact.
@@ -489,7 +495,7 @@ impl Args {
     /// where there is none (a screenshot, a console run).
     pub fn display(&self) -> DisplayMode {
         self.display.unwrap_or(if self.window() && self.screenshot_dir.is_none() {
-            DisplayMode::Crt(amsrust::display::CrtProfile::Ctm644)
+            DisplayMode::Crt(bemu::display::CrtProfile::Ctm644)
         } else {
             DisplayMode::Raw
         })
@@ -498,6 +504,13 @@ impl Args {
     /// The glass's curvature: `--curvature`, else 1 for a CRT in the window, flat otherwise.
     pub fn curvature(&self) -> f32 {
         self.curvature.unwrap_or(
+            if self.window() && self.screenshot_dir.is_none() { 1.0 } else { 0.0 },
+        )
+    }
+
+    /// The phosphors' persistence: `--afterglow`, else 1 in the window, none otherwise.
+    pub fn afterglow(&self) -> f32 {
+        self.afterglow.unwrap_or(
             if self.window() && self.screenshot_dir.is_none() { 1.0 } else { 0.0 },
         )
     }
@@ -530,14 +543,14 @@ impl Args {
 
     pub fn debug_port(&self) -> u16 {
         self.debug_port
-            .unwrap_or(amsrust::debug_server::DEFAULT_PORT)
+            .unwrap_or(bemu::debug_server::DEFAULT_PORT)
     }
 }
 
 pub fn parse_args() -> Args {
     let mut args = Args::parse();
     if args.list_roms {
-        print!("{}", amsrust::roms::listing());
+        print!("{}", bemu::roms::listing());
         std::process::exit(0);
     }
     if args.orgams {
@@ -577,10 +590,10 @@ fn parse_crtc(value: &str) -> Result<CrtcType, String> {
         .and_then(CrtcType::try_from)
 }
 
-fn parse_gate_array(value: &str) -> Result<amsrust::ga::GateArrayType, String> {
+fn parse_gate_array(value: &str) -> Result<bemu::ga::GateArrayType, String> {
     match value {
-        "40010" => Ok(amsrust::ga::GateArrayType::Ga40010),
-        "40007" | "40008" => Ok(amsrust::ga::GateArrayType::Ga40007_8),
+        "40010" => Ok(bemu::ga::GateArrayType::Ga40010),
+        "40007" | "40008" => Ok(bemu::ga::GateArrayType::Ga40007_8),
         _ => Err("40007, 40008 or 40010".to_owned()),
     }
 }
@@ -624,6 +637,14 @@ fn parse_curvature(value: &str) -> Result<f32, String> {
         .ok_or_else(|| "a number from 0 (flat) to 4".to_owned())
 }
 
+fn parse_afterglow(value: &str) -> Result<f32, String> {
+    value
+        .parse()
+        .ok()
+        .filter(|c: &f32| (0.0..=4.0).contains(c))
+        .ok_or_else(|| "a number from 0 (none) to 4".to_owned())
+}
+
 /// `--type`'s text, `\n` a newline.
 fn parse_typed(value: &str) -> Result<String, String> {
     Ok(value.replace("\\n", "\n"))
@@ -643,7 +664,7 @@ mod tests {
     #[test]
     fn options_parse_as_before() {
         let args = Args::try_parse_from([
-            "amsrust",
+            "bemu",
             "--every",
             "3f",
             "--rom",
@@ -663,7 +684,7 @@ mod tests {
         assert_eq!(args.debug_port(), 7000);
         assert_eq!(args.text.as_deref(), Some("run\"a\n"));
         assert_eq!(args.willy_opl3().as_deref(), Some("&FEBC"));
-        assert!(Args::try_parse_from(["amsrust", "--ddi", "--no-disc"]).is_err());
-        assert!(Args::try_parse_from(["amsrust", "--ram", "100"]).is_err());
+        assert!(Args::try_parse_from(["bemu", "--ddi", "--no-disc"]).is_err());
+        assert!(Args::try_parse_from(["bemu", "--ram", "100"]).is_err());
     }
 }

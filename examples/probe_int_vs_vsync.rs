@@ -1,6 +1,6 @@
 //! After a CSL script, print for the next `<ms>` milliseconds the time (µs) of each CRTC VSYNC start
 //! and each interrupt acceptance (PC reaching 0x0038/0x0039): `probe_int_vs_vsync <script.csl> <ms>`
-use amsrust::csl_runner::CslRunner;
+use bemu::csl_runner::CslRunner;
 
 fn main() {
     let mut a = std::env::args().skip(1);

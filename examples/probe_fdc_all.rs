@@ -1,6 +1,6 @@
 //! Logs every FDC command issued during a CSL script.
 //! `probe_fdc_all <script.csl>` (prints the commands and a count)
-use amsrust::csl_runner::CslRunner;
+use bemu::csl_runner::CslRunner;
 
 fn main() {
     let path = std::env::args().nth(1).expect("script");

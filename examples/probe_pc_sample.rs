@@ -1,6 +1,6 @@
 //! `probe_pc_sample <script.csl> [ticks]`: plays a script, then lists the PCs the Z80 goes through
 //! (with counts) and dumps the memory around the most visited one.
-use amsrust::csl_runner::CslRunner;
+use bemu::csl_runner::CslRunner;
 use std::collections::BTreeMap;
 
 fn main() {

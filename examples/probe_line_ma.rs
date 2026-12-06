@@ -2,7 +2,7 @@
 //! microseconds after it, the time, C4/C9 and the MA of the line's first character, to compare
 //! with CPCSyntaxError's `CPCSE_TRACE_LINE` (`us=`, `ma=`).
 //! `probe_line_ma <script.csl> <from_us> <to_us>`
-use amsrust::csl_runner::CslRunner;
+use bemu::csl_runner::CslRunner;
 
 fn main() {
     let mut a = std::env::args().skip(1);

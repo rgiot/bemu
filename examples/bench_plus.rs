@@ -8,11 +8,11 @@
 //! hash of every picture and every sound sample made: it must not change when the emulator is made
 //! faster (the same run, the same hash).
 
-use amsrust::asic::Cartridge;
-use amsrust::keyboard::CpcKey;
-use amsrust::monitor::Monitor;
-use amsrust::motherboard::{CpcModel, MotherboardBuilder};
-use amsrust::psg::AudioConfig;
+use bemu::asic::Cartridge;
+use bemu::keyboard::CpcKey;
+use bemu::monitor::Monitor;
+use bemu::motherboard::{CpcModel, MotherboardBuilder};
+use bemu::psg::AudioConfig;
 use std::time::Instant;
 
 fn main() {
@@ -67,7 +67,7 @@ fn main() {
             let mut fields = item.split(':');
             let (second, name) = (fields.next()?, fields.next()?);
             let held = fields.next().and_then(|tenths| tenths.parse().ok()).unwrap_or(1);
-            let key = (0..200).filter_map(amsrust::keyboard::key_at).find(|key| format!("{key:?}") == name)?;
+            let key = (0..200).filter_map(bemu::keyboard::key_at).find(|key| format!("{key:?}") == name)?;
             Some((second.parse().ok()?, key, held))
         })
         .collect();

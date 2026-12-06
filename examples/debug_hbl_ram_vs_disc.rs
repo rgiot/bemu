@@ -4,14 +4,14 @@
 //!
 //! `cargo run --release --example debug_hbl_ram_vs_disc -- <HBL.DSK>`
 
-use amsrust::csl_runner::CslRunner;
-use amsrust::disc_image::load_dsk;
-use amsrust::memory::{BankNumber, PageNumber};
+use bemu::csl_runner::CslRunner;
+use bemu::disc_image::load_dsk;
+use bemu::memory::{BankNumber, PageNumber};
 
 /// Reads an AMSDOS file's bytes (header included) straight off a data-format
 /// image: directory in the first blocks, 1K blocks of 2 sectors, 9 sectors
 /// (R=0xC1..0xC9) per track starting at track 0.
-fn extract(image: &amsrust::disc_image::DiscImage, wanted: &str) -> Vec<u8> {
+fn extract(image: &bemu::disc_image::DiscImage, wanted: &str) -> Vec<u8> {
     let sector = |block: usize, half: usize| -> Vec<u8> {
         let n = block * 2 + half;
         let (track, idx) = (n / 9, n % 9);

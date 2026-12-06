@@ -2,8 +2,8 @@
 //! last whole frame the monitor displayed at each of the next `<hits>` times the PC reaches `<pc>`
 //! (code that runs once per frame), saved as `<prefix>_NN.png`.
 //! `probe_frame_at_pc <script.csl> <pc_hex> <hits> <prefix>`
-use amsrust::csl_runner::CslRunner;
-use amsrust::monitor::Monitor;
+use bemu::csl_runner::CslRunner;
+use bemu::monitor::Monitor;
 
 fn main() {
     let mut a = std::env::args().skip(1);

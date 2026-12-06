@@ -9,7 +9,7 @@ pub mod governor;
 pub mod performance;
 
 // the machine and its settings are the core's, shared with the other front ends
-pub use amsrust::machine::{self, Config, Input, JOY_DOWN, JOY_FIRE1, JOY_FIRE2, JOY_LEFT, JOY_RIGHT, JOY_UP, Machine};
+pub use bemu::machine::{self, Config, Input, JOY_DOWN, JOY_FIRE1, JOY_FIRE2, JOY_LEFT, JOY_RIGHT, JOY_UP, Machine};
 
 #[cfg(target_os = "android")]
 mod audio;

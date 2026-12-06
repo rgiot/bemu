@@ -3,8 +3,8 @@
 //! which for an indexed instruction is the displacement). AMSDOS initialises
 //! its state with `LD (IY+8),&FF`, so files looked permanently "already open".
 
-use amsrust::motherboard::{Motherboard, MotherboardBuilder};
-use amsrust::z80::{HasValue, Reg16};
+use bemu::motherboard::{Motherboard, MotherboardBuilder};
+use bemu::z80::{HasValue, Reg16};
 
 fn run(program: &[u8], instructions: usize) -> Motherboard {
     let mut motherboard = MotherboardBuilder::default()
