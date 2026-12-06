@@ -39,6 +39,19 @@ pub(crate) static UNIDOS_ALBIREO: &RomImage = include_bytes!("../../../roms/unid
 pub(crate) static UNIDOS_M4: &RomImage = include_bytes!("../../../roms/unidos-m4.rom");
 #[cfg(feature = "os-unidos")]
 pub(crate) static UNITOOLS: &RomImage = include_bytes!("../../../roms/unitools.rom");
+/// SymbOS 4.0 (Prodatron / SymbiosiS): its ROM A (a background ROM, in a slot 1-15: `|SYM` boots
+/// it) and its extension ROMs B, C and D, which A finds by their names wherever they are.
+#[cfg(feature = "os-symbos")]
+pub(crate) static SYMBOS_A: &RomImage = include_bytes!("../../../roms/symbos-a.rom");
+#[cfg(feature = "os-symbos")]
+pub(crate) static SYMBOS_B: &RomImage = include_bytes!("../../../roms/symbos-b.rom");
+#[cfg(feature = "os-symbos")]
+pub(crate) static SYMBOS_C: &RomImage = include_bytes!("../../../roms/symbos-c.rom");
+#[cfg(feature = "os-symbos")]
+pub(crate) static SYMBOS_D: &RomImage = include_bytes!("../../../roms/symbos-d.rom");
+/// SymbOS 4.0's cartridge for the CPC Plus.
+#[cfg(feature = "os-symbos")]
+pub static SYMBOS_PLUS: &[u8] = include_bytes!("../../../roms/symbos-plus.cpr");
 /// Orgams (BDC/Madram & co), the assembler and its tools, beta J (2025-12-28).
 #[cfg(feature = "app-orgams")]
 pub static ORGAMS: &RomImage = include_bytes!("../../../roms/orgams.rom");
@@ -96,6 +109,13 @@ pub(crate) fn embedded_roms() -> Vec<Embedded> {
         ),
         ("unidos-m4", UNIDOS_M4, "UniDOS node for the M4"),
         ("unitools", UNITOOLS, "UniDOS node UniTools"),
+    ]);
+    #[cfg(feature = "os-symbos")]
+    roms.extend([
+        ("symbos-a", SYMBOS_A, "SymbOS 4.0, its ROM A (a background ROM: slot 1-15, |SYM)"),
+        ("symbos-b", SYMBOS_B, "SymbOS 4.0, its ROM B"),
+        ("symbos-c", SYMBOS_C, "SymbOS 4.0, its ROM C"),
+        ("symbos-d", SYMBOS_D, "SymbOS 4.0, its ROM D"),
     ]);
     #[cfg(feature = "app-orgams")]
     roms.extend([

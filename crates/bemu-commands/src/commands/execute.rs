@@ -592,6 +592,8 @@ fn rom_set(id: &str, mb: &Mb) -> Vec<(u8, &'static str)> {
             set
         }
         "rom-set-rulezcharge" => vec![(5, "inner://rulezcharge")],
+        #[cfg(feature = "os-symbos")]
+        "rom-set-symbos" => crate::symbos::ROMS.to_vec(),
         _ => Vec::new(),
     }
 }
@@ -616,6 +618,24 @@ fn rom_set_everything(id: &str) -> Vec<(u8, &'static str)> {
         all = rom_set(id, &Mb::default());
     }
     all
+}
+
+/// SymbOS's cartridge for the CPC Plus, and whether it is the one in the slot (its first page).
+#[cfg(feature = "os-symbos")]
+pub(super) fn symbos_cartridge() -> bemu_chips::asic::Cartridge {
+    bemu_chips::asic::Cartridge::from_bytes(bemu_base::roms::SYMBOS_PLUS, SYMBOS_CARTRIDGE, None)
+        .expect("the embedded SymbOS cartridge")
+}
+
+#[cfg(feature = "os-symbos")]
+pub(super) const SYMBOS_CARTRIDGE: &str = "symbos-plus.cpr";
+
+#[cfg(feature = "os-symbos")]
+pub(super) fn symbos_cartridge_in(mb: &Mb) -> bool {
+    use bemu_chips::memory::Readable;
+    let symbos = symbos_cartridge();
+    mb.cartridge()
+        .is_some_and(|cartridge| (0..0x4000).all(|a| cartridge.page(0).read(a) == symbos.page(0).read(a)))
 }
 
 /// Whether the slot `slot` holds the ROM `name`.

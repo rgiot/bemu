@@ -31,8 +31,12 @@ cpclib-disc = { path = "../../../rust.cpcdemotools/cpclib-disc", default-feature
 image = "0.23.14"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# the archives of SymbOS's installation (os-symbos)
+zip = { version = "2", default-features = false, features = ["deflate"], optional = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+# SymbOS's installation on a mass storage, downloaded from symbos.de (os-symbos)
+ureq = { version = "2.12", default-features = false, features = ["tls", "native-certs", "proxy-from-env"], optional = true }
 # lossless WebP, still or animated (the CSL screenshots), through libwebp
 webp-animation = "0.10"
 
@@ -52,6 +56,7 @@ ext-booster = ["dep:bemu-ext-booster"]
 ext-dandanator = ["dep:bemu-ext-dandanator"]
 # the ROMs embedded
 os-unidos = ["bemu-base/os-unidos"]
+os-symbos = ["bemu-base/os-symbos", "dep:zip", "dep:ureq"]
 app-orgams = ["bemu-base/app-orgams"]
 # what the program is built with, which some commands depend on: the CRT on the GPU, the
 # interface, the online catalogues

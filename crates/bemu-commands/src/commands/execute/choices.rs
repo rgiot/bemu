@@ -311,6 +311,10 @@ fn keyboard_host_layout_state(_: &str, rest: &str, cx: &StateCx) -> CommandState
 
 // rom-set-*
 fn rom_set_run(id: &str, _: &str, target: &mut dyn CommandTarget) -> CommandResult {
+    #[cfg(feature = "os-symbos")]
+    if id == "rom-set-symbos" {
+        return symbos_run(target);
+    }
     let mb = target.motherboard_mut();
     let fitted = rom_set_fitted(id, mb);
     if fitted {
@@ -342,8 +346,91 @@ fn rom_set_run(id: &str, _: &str, target: &mut dyn CommandTarget) -> CommandResu
     });
 }
 
+/// SymbOS: its cartridge on a CPC Plus, else its ROMs; fitted, it is installed on the mass storage
+/// plugged (the M4's SD card, the Albireo's USB key when it is a folder), its files downloaded
+/// the first time.
+#[cfg(feature = "os-symbos")]
+fn symbos_run(target: &mut dyn CommandTarget) -> CommandResult {
+    let mb = target.motherboard_mut();
+    if mb.model().is_plus() {
+        if symbos_cartridge_in(mb) {
+            mb.insert_cartridge(None);
+            mb.restart();
+            if let Some(settings) = target.settings_mut() {
+                settings.media.cartridge = None;
+            }
+            return said("SymbOS's cartridge removed");
+        }
+        return media::insert_cartridge(
+            target,
+            SYMBOS_CARTRIDGE,
+            bemu_base::roms::SYMBOS_PLUS,
+            false,
+        );
+    }
+    let id = "rom-set-symbos";
+    if rom_set_fitted(id, mb) {
+        for (slot, name) in rom_set(id, mb) {
+            if slot_holds(mb, slot, name) {
+                mb.set_upper_rom(slot, None).map_err(failed)?;
+            }
+        }
+        return said("SymbOS removed");
+    }
+    for (slot, name) in rom_set(id, mb) {
+        let rom = bemu_base::roms::load_rom(name).map_err(failed)?;
+        mb.set_upper_rom(slot, Some(&rom)).map_err(failed)?;
+    }
+    let mut notes = vec!["SymbOS fitted: reset, then |SYM".to_owned()];
+    for root in symbos_mass_storages(target) {
+        if crate::symbos::installed(&root) {
+            continue;
+        }
+        let note = match crate::symbos::cache_dir()
+            .ok_or_else(|| "no folder for bemu's downloads".to_owned())
+            .and_then(|cache| crate::symbos::install(&root, &cache))
+        {
+            Ok(files) => format!("installed on {} ({files} files)", root.display()),
+            Err(e) => format!("not installed on {}: {e}", root.display()),
+        };
+        notes.push(note);
+    }
+    said(notes.join("; "))
+}
+
+/// The folders of the mass storages plugged that SymbOS can be installed on.
+#[cfg(feature = "os-symbos")]
+fn symbos_mass_storages(target: &dyn CommandTarget) -> Vec<std::path::PathBuf> {
+    #[allow(unused_mut)]
+    let mut roots = Vec::new();
+    let (Some(settings), mb) = (target.settings(), target.motherboard()) else {
+        return roots;
+    };
+    let _ = (mb, settings);
+    #[cfg(feature = "ext-m4")]
+    if mb.has_expansion::<bemu_ext_m4::m4::M4Board>() {
+        roots.extend(settings.devices.m4_sd.clone());
+    }
+    #[cfg(feature = "ext-albireo")]
+    if mb.has_expansion::<bemu_ext_albireo::ch376::Albireo>() {
+        roots.extend(settings.devices.albireo.clone().filter(|path| path.is_dir()));
+    }
+    roots
+}
+
 fn rom_set_state(id: &str, _: &str, cx: &StateCx) -> CommandState {
     let StateCx { mb, .. } = *cx;
+    #[cfg(feature = "os-symbos")]
+    if id == "rom-set-symbos" {
+        return CommandState {
+            enabled: true,
+            checked: if mb.model().is_plus() {
+                symbos_cartridge_in(mb)
+            } else {
+                rom_set_fitted(id, mb)
+            },
+        };
+    }
     #[allow(unused_mut)]
     let mut available = id != "rom-set-rulezcharge";
     #[cfg(feature = "ext-m4")]
