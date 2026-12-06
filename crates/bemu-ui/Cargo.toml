@@ -37,6 +37,8 @@ serde_json = "1"
 flate2 = "1"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+# the system's own file dialogs (the egui file browser stays without it)
+rfd = { version = "0.18", optional = true }
 wgpu = { version = "30", default-features = false, features = ["wgsl", "vulkan"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
@@ -58,5 +60,7 @@ nova = ["dep:bemu-ext-nova"]
 booster = ["dep:bemu-ext-booster"]
 dandanator = ["dep:bemu-ext-dandanator"]
 willy = ["dep:bemu-ext-willy", "bemu-core/willy"]
+# open / save / folder questions asked by the system's file dialogs (rfd), not the egui browser
+native-dialogs = ["dep:rfd"]
 # the windows of the online catalogues
 databases = ["dep:databases", "bemu-commands/databases"]

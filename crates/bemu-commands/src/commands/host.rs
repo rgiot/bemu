@@ -33,6 +33,21 @@ impl Speed {
 
 }
 
+/// What the emulator brings back of the last session when it starts with no argument (File >
+/// Start with the last session).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum RestoreMode {
+    /// Nothing: a machine as the defaults make it.
+    Off,
+    /// The configuration and the media put back, nothing started.
+    #[default]
+    Media,
+    /// The configuration and the media, the disc or the tape started as File > Open file does.
+    Autorun,
+    /// The configuration, the media and the machine as it was (a snapshot): the program goes on.
+    State,
+}
+
 /// The files the media came from: what Save, Update and the recent lists use.
 #[derive(Clone, Debug, Default)]
 pub struct MediaPaths {
@@ -49,6 +64,8 @@ pub struct MediaPaths {
     pub snapshot: Option<PathBuf>,
     /// The tape's file.
     pub tape: Option<String>,
+    /// The cartridge's file (a CPC+).
+    pub cartridge: Option<String>,
     /// Quick snapshots taken (`bemu_NNNN.sna`).
     pub(crate) quick_snapshots: usize,
 }
@@ -174,6 +191,8 @@ pub struct HostSettings {
     /// A disc or a tape inserted starts by itself: the machine restarts and `RUN"` is typed once
     /// BASIC waits for a key (File > Autorun).
     pub autorun: bool,
+    /// What the next start with no argument brings back of this session.
+    pub restore: RestoreMode,
     /// The CRTC / Gate Array writes drawn on the picture.
     pub overlay: bool,
     pub keyboard: KeyboardMapping,
@@ -289,6 +308,7 @@ impl Default for HostSettings {
             fullscreen: false,
             frame_skip: false,
             autorun: true,
+            restore: RestoreMode::default(),
             overlay: false,
             keyboard: KeyboardMapping::default(),
             host_layout: None,

@@ -878,6 +878,14 @@ pub fn run_window(
         gui,
     };
     core.motherboard.watch_io_writes(args.overlay);
+    // no argument: the last session (File > Start with the last session)
+    if std::env::args_os().len() == 1 {
+        if let Some(dir) = bemu::session_store::config_dir() {
+            for note in bemu::session_store::restore(&mut core, &dir) {
+                eprintln!("last session: {note}");
+            }
+        }
+    }
     // the debugger's windows are windows of the system where the frontend opens several
     #[cfg(feature = "gui")]
     if let Some(gui) = &mut window.gui {
@@ -942,6 +950,12 @@ pub fn run_window(
             }
         }
         window.shortcuts(&input, &core, &mut bus);
+        // files dropped on the window: File > Open file
+        for path in window.window.take_dropped() {
+            if let Ok(command) = commands::Command::with_arg("file-open", commands::Arg::Path(path)) {
+                bus.push(command);
+            }
+        }
         bus.run(&mut core);
         for request in std::mem::take(&mut core.requests) {
             window.request(request, &mut core, &mut bus);
@@ -1136,6 +1150,12 @@ pub fn run_window(
     if let Some(gui) = &window.gui {
         if let Err(e) = bemu::ui::workspace::save(&gui.workspace()) {
             eprintln!("cannot keep the windows for the next session: {e}");
+        }
+    }
+    // the machine, the display and the media, for the next start with no argument
+    if let Some(dir) = bemu::session_store::config_dir() {
+        if let Err(e) = bemu::session_store::save(&mut core, &dir) {
+            eprintln!("cannot keep the session for the next start: {e}");
         }
     }
     // File > Snapshot > Save when the emulator exits, chosen in the menus (the command line's

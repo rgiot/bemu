@@ -19,14 +19,14 @@
 //! over the registers and counters of the previous one, the RAM keeps its content when it grows,
 //! the cards are plugged and unplugged with the power on.
 
-mod config;
+pub mod config;
 mod execute;
 mod host;
 pub mod palette;
 
 pub use execute::{state, MACHINE_RAM_SIZES};
 pub use host::{
-    DeviceFiles, HostRequest, HostSettings, MediaPaths, Recording, Speed, TypingDelays, View,
+    DeviceFiles, HostRequest, HostSettings, MediaPaths, Recording, RestoreMode, Speed, TypingDelays, View,
     DEFAULT_DEBUG_PORT,
 };
 

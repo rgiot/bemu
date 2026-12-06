@@ -41,24 +41,7 @@ pub struct Workspace {
     pub windows: Vec<SavedWindow>,
 }
 
-/// The folder of bemu's settings: `$BEMU_CONFIG_DIR`, else the system's (`$XDG_CONFIG_HOME/bemu`
-/// or `~/.config/bemu`, `~/Library/Application Support/bemu`, `%APPDATA%\bemu`).
-pub(crate) fn config_dir() -> Option<PathBuf> {
-    if let Some(dir) = std::env::var_os("BEMU_CONFIG_DIR") {
-        return Some(PathBuf::from(dir));
-    }
-    let home = || std::env::var_os("HOME").map(PathBuf::from);
-    if cfg!(target_os = "windows") {
-        std::env::var_os("APPDATA").map(|dir| PathBuf::from(dir).join("bemu"))
-    } else if cfg!(target_os = "macos") {
-        home().map(|home| home.join("Library/Application Support/bemu"))
-    } else {
-        std::env::var_os("XDG_CONFIG_HOME")
-            .map(PathBuf::from)
-            .or_else(|| home().map(|home| home.join(".config")))
-            .map(|dir| dir.join("bemu"))
-    }
-}
+pub(crate) use bemu_commands::session_store::config_dir;
 
 fn path() -> Option<PathBuf> {
     config_dir().map(|dir| dir.join("workspace.json"))

@@ -64,6 +64,11 @@ pub(super) static FAMILIES: &[Family] = &[
         state: keyboard_host_layout_state,
     },
     Family {
+        prefix: "restore-",
+        run: restore_run,
+        state: restore_state,
+    },
+    Family {
         prefix: "rom-set-",
         run: rom_set_run,
         state: rom_set_state,
@@ -158,6 +163,33 @@ fn machine_ram_state(_: &str, rest: &str, cx: &StateCx) -> CommandState {
             kb => kb.parse() == Ok(total) && total != own,
         },
     };
+}
+
+// restore-*
+const RESTORES: &[(&str, crate::commands::RestoreMode)] = &[
+    ("off", crate::commands::RestoreMode::Off),
+    ("media", crate::commands::RestoreMode::Media),
+    ("autorun", crate::commands::RestoreMode::Autorun),
+    ("state", crate::commands::RestoreMode::State),
+];
+
+fn restore_run(id: &str, rest: &str, target: &mut dyn CommandTarget) -> CommandResult {
+    let (_, mode) = RESTORES
+        .iter()
+        .find(|(name, _)| *name == rest)
+        .ok_or_else(|| CommandError::Unknown(id.into()))?;
+    settings(target)?.restore = *mode;
+    done()
+}
+
+fn restore_state(_: &str, rest: &str, cx: &StateCx) -> CommandState {
+    // the last session is kept in files: not in a page
+    match cx.settings {
+        Some(s) if cx.target.has_file_system() => CommandState::checked(
+            RESTORES.iter().any(|(n, mode)| *n == rest && *mode == s.restore),
+        ),
+        _ => CommandState::DISABLED,
+    }
 }
 
 // speed-*

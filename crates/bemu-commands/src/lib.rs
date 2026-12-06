@@ -12,3 +12,4 @@ pub mod machine;
 pub mod webp;
 pub mod sound_export;
 pub mod shakerland;
+pub mod session_store;

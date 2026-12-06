@@ -37,6 +37,7 @@ pub use bemu_commands::pacer;
 pub use bemu_chips::psg;
 pub use bemu_base::roms;
 pub use bemu_commands::shakerland;
+pub use bemu_commands::session_store;
 pub use bemu_snapshot::snapshot;
 #[cfg(any(feature = "playcity", feature = "digiblaster"))]
 pub use bemu_core::sound_cards;

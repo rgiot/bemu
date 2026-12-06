@@ -22,8 +22,22 @@ pub(crate) struct FileBrowser {
     focus_file_field: bool,
 }
 
-/// The folder last browsed, where the next browser opens.
+/// The folder last browsed, where the next browser (or the system's file dialog) opens.
 static LAST_FOLDER: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
+
+/// The folder last browsed, if any.
+#[cfg(feature = "native-dialogs")]
+pub(super) fn last_folder() -> Option<PathBuf> {
+    LAST_FOLDER.lock().ok().and_then(|last| last.clone())
+}
+
+/// Note the folder of `file` as the one last browsed.
+#[cfg(feature = "native-dialogs")]
+pub(super) fn remember_folder_of(file: &Path) {
+    if let (Ok(mut last), Some(folder)) = (LAST_FOLDER.lock(), file.parent()) {
+        *last = Some(folder.to_path_buf());
+    }
+}
 
 impl FileBrowser {
     fn new(mode: Mode, extensions: &'static [&'static str], name: &str) -> Self {

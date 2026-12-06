@@ -812,6 +812,8 @@ struct App {
     /// The physical keys held, by their place (the positional mapping's).
     placed: HashMap<PhysicalKey, HostKey>,
     typed: Vec<char>,
+    /// The files dropped on the window, not yet taken.
+    dropped: Vec<std::path::PathBuf>,
     /// The keys pressed since the last poll, held or not by then (a press and its release
     /// between two frames still counts).
     pressed: Vec<HostKey>,
@@ -1192,6 +1194,7 @@ impl ApplicationHandler for App {
                     }
                 }
             }
+            WindowEvent::DroppedFile(path) => self.dropped.push(path),
             WindowEvent::Focused(false) => {
                 self.held.clear();
                 self.placed.clear();
@@ -1249,6 +1252,7 @@ impl WinitGpuFrontend {
                 held: HashMap::new(),
                 placed: HashMap::new(),
                 typed: Vec::new(),
+                dropped: Vec::new(),
                 pressed: Vec::new(),
                 joysticks: Joysticks::default(),
                 gilrs: Gilrs::new().ok(),
@@ -1350,6 +1354,10 @@ impl Frontend for WinitGpuFrontend {
 
     fn knows_key_places(&self) -> bool {
         true
+    }
+
+    fn take_dropped(&mut self) -> Vec<std::path::PathBuf> {
+        std::mem::take(&mut self.app.dropped)
     }
 
     fn poll_input(&mut self) -> HostInput {
