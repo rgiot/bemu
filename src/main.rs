@@ -205,15 +205,15 @@ fn main() {
         builder.set_disc_interface(fitted);
     }
     if args.playcity {
-        #[cfg(feature = "playcity")]
+        #[cfg(feature = "ext-playcity")]
         builder.plug_playcity();
-        #[cfg(not(feature = "playcity"))]
+        #[cfg(not(feature = "ext-playcity"))]
         without_feature("--playcity", "playcity");
     }
     if args.digiblaster {
-        #[cfg(feature = "digiblaster")]
+        #[cfg(feature = "ext-digiblaster")]
         builder.plug_digiblaster();
-        #[cfg(not(feature = "digiblaster"))]
+        #[cfg(not(feature = "ext-digiblaster"))]
         without_feature("--digiblaster", "digiblaster");
     }
     if let Some(path) = &args.dmp2000_rom {
@@ -231,11 +231,11 @@ fn main() {
         builder.set_keyboard_layout(bemu::keyboard::KeyboardLayout::French);
     }
     let mut motherboard = builder.build();
-    #[cfg(not(feature = "m4"))]
+    #[cfg(not(feature = "ext-m4"))]
     if args.m4.is_some() {
         without_feature("--m4", "m4");
     }
-    #[cfg(feature = "m4")]
+    #[cfg(feature = "ext-m4")]
     if let Some(sd) = &args.m4 {
         let board = match &args.m4_rom {
             Some(path) => {
@@ -246,16 +246,16 @@ fn main() {
         };
         let board =
             board.map(|board| board.in_slot(args.m4_slot.unwrap_or(bemu::m4::M4_ROM_SLOT)));
-        #[cfg(feature = "m4-wifi")]
+        #[cfg(feature = "ext-m4-wifi")]
         let board = board.map(|board| board.with_wifi(!args.m4_no_wifi));
         motherboard.plug_expansion(Box::new(board.unwrap_or_else(|e| panic!("--m4: {e}"))));
         eprintln!("{sd}: the M4 board's SD card");
     }
-    #[cfg(not(feature = "albireo"))]
+    #[cfg(not(feature = "ext-albireo"))]
     if args.albireo.is_some() {
         without_feature("--albireo", "albireo");
     }
-    #[cfg(feature = "albireo")]
+    #[cfg(feature = "ext-albireo")]
     if let Some(image) = &args.albireo {
         if args.m4.is_some() {
             panic!("--albireo and --m4: both decode &FExx, plug one");
@@ -265,22 +265,22 @@ fn main() {
         motherboard.plug_expansion(Box::new(board));
         eprintln!("{image}: the Albireo's USB key");
     }
-    #[cfg(not(feature = "nova"))]
+    #[cfg(not(feature = "ext-nova"))]
     if args.nova.is_some() {
         without_feature("--nova", "nova");
     }
-    #[cfg(feature = "nova")]
+    #[cfg(feature = "ext-nova")]
     if let Some(file) = &args.nova {
         let nova =
             bemu::nova::Nova::new(Some(file.into())).unwrap_or_else(|e| panic!("--nova: {e}"));
         motherboard.plug_expansion(Box::new(nova));
         eprintln!("{file}: the Nova's NVRAM");
     }
-    #[cfg(not(feature = "booster"))]
+    #[cfg(not(feature = "ext-booster"))]
     if args.booster().is_some() {
         without_feature("--booster", "booster");
     }
-    #[cfg(feature = "booster")]
+    #[cfg(feature = "ext-booster")]
     if let Some(board) = args.booster() {
         let model = if board == "miniboster" {
             bemu::booster::Model::MiniBooster
@@ -323,11 +323,11 @@ fn main() {
         motherboard.plug_expansion(Box::new(booster));
         eprintln!("the CPC Booster ({model:?}) is plugged");
     }
-    #[cfg(not(feature = "dandanator"))]
+    #[cfg(not(feature = "ext-dandanator"))]
     if args.dandanator.is_some() {
         without_feature("--dandanator", "dandanator");
     }
-    #[cfg(feature = "dandanator")]
+    #[cfg(feature = "ext-dandanator")]
     if let Some(romset) = &args.dandanator {
         let card = bemu::dandanator::Dandanator::open(romset, args.dandanator_writable)
             .unwrap_or_else(|e| panic!("--dandanator {e}"));
@@ -341,11 +341,11 @@ fn main() {
             }
         );
     }
-    #[cfg(not(feature = "willy"))]
+    #[cfg(not(feature = "ext-willy"))]
     if args.willy_opl3().is_some() || args.willy_s2p.is_some() {
         without_feature("--willy-opl3/--willy-s2p", "willy");
     }
-    #[cfg(feature = "willy")]
+    #[cfg(feature = "ext-willy")]
     {
         use bemu::willy::{parse_base, Opl3Lpt, S2p, S2P_BASE};
         if let Some(base) = args.willy_opl3() {

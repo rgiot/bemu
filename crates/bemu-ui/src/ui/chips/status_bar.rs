@@ -52,31 +52,31 @@ pub(crate) fn status_bar(ui: &mut egui::Ui, target: &dyn bemu_commands::commands
             crtc.crtc_type() as u8
         );
         let mut cards: Vec<&str> = Vec::new();
-        #[cfg(feature = "playcity")]
+        #[cfg(feature = "ext-playcity")]
         if mb.has_expansion::<bemu_core::sound_cards::PlayCity>() {
             cards.push("PlayCity");
         }
-        #[cfg(feature = "m4")]
+        #[cfg(feature = "ext-m4")]
         if mb.has_expansion::<bemu_ext_m4::m4::M4Board>() {
             cards.push("M4");
         }
-        #[cfg(feature = "albireo")]
+        #[cfg(feature = "ext-albireo")]
         if mb.has_expansion::<bemu_ext_albireo::ch376::Albireo>() {
             cards.push("Albireo");
         }
-        #[cfg(feature = "nova")]
+        #[cfg(feature = "ext-nova")]
         if mb.has_expansion::<bemu_ext_nova::nova::Nova>() {
             cards.push("Nova");
         }
-        #[cfg(feature = "dandanator")]
+        #[cfg(feature = "ext-dandanator")]
         if mb.has_expansion::<bemu_ext_dandanator::dandanator::Dandanator>() {
             cards.push("Dandanator");
         }
-        #[cfg(feature = "booster")]
+        #[cfg(feature = "ext-booster")]
         if mb.has_expansion::<bemu_ext_booster::booster::Booster>() {
             cards.push("Booster");
         }
-        #[cfg(feature = "willy")]
+        #[cfg(feature = "ext-willy")]
         if mb.has_expansion::<bemu_ext_willy::willy::Opl3Lpt>() {
             cards.push("Willy");
         }
@@ -87,7 +87,7 @@ pub(crate) fn status_bar(ui: &mut egui::Ui, target: &dyn bemu_commands::commands
         {
             cards.push("DMP2000");
         }
-        #[cfg(feature = "digiblaster")]
+        #[cfg(feature = "ext-digiblaster")]
         if mb
             .printer_port()
             .and_then(|port| port.device_as::<bemu_core::sound_cards::Digiblaster>())

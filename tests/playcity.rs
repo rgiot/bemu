@@ -1,4 +1,4 @@
-#![cfg(all(feature = "playcity", feature = "digiblaster"))]
+#![cfg(all(feature = "ext-playcity", feature = "ext-digiblaster"))]
 //! The PlayCity and the Digiblaster driven by Z80 code, as a program does, heard through the
 //! emulator's sound output.
 

@@ -7,7 +7,7 @@ license = "MIT OR Apache-2.0"
 publish = false
 
 [dependencies]
-bemu-base = { path = "../bemu-base", features = ["m4"] }
+bemu-base = { path = "../bemu-base", features = ["ext-m4"] }
 bemu-chips = { path = "../bemu-chips" }
 cpclib-disc = { path = "../../../rust.cpcdemotools/cpclib-disc", default-features = false }
 # the WiFi: plain HTTP as the board, and HTTPS when a site redirects to it
@@ -22,4 +22,4 @@ web-time = "1"
 
 [features]
 # the WiFi (|HTTPGET, sockets, DNS) on the host's network
-wifi = ["dep:ureq", "bemu-base/m4-wifi"]
+wifi = ["dep:ureq", "bemu-base/ext-m4-wifi"]

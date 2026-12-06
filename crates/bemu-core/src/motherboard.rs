@@ -258,9 +258,9 @@ pub struct MotherboardBuilder {
     /// in the boot banner.
     brand: Option<Brand>,
     keyboard_layout: Option<bemu_chips::keyboard::KeyboardLayout>,
-    #[cfg(feature = "playcity")]
+    #[cfg(feature = "ext-playcity")]
     playcity: bool,
-    #[cfg(feature = "digiblaster")]
+    #[cfg(feature = "ext-digiblaster")]
     digiblaster: bool,
     /// A DMP2000 printer on the printer port.
     dmp2000: bool,
@@ -271,7 +271,7 @@ pub struct MotherboardBuilder {
     dmp2000_font: Option<&'static [u8]>,
     dmp2000_realtime: bool,
     /// Willy with an OPL3LPT, at this base.
-    #[cfg(feature = "willy")]
+    #[cfg(feature = "ext-willy")]
     willy_opl3: Option<u16>,
     /// If interruption are allowed
     enable_interruptions: bool, // false by default
@@ -318,14 +318,14 @@ impl MotherboardBuilder {
     }
 
     /// Plug a PlayCity (two more AYs and a CTC).
-    #[cfg(feature = "playcity")]
+    #[cfg(feature = "ext-playcity")]
     pub fn plug_playcity(&mut self) -> &mut Self {
         self.playcity = true;
         self
     }
 
     /// Plug Willy with an OPL3LPT (an OPL3) at `base` (&FEBC usually).
-    #[cfg(feature = "willy")]
+    #[cfg(feature = "ext-willy")]
     pub fn plug_willy_opl3(&mut self, base: u16) -> &mut Self {
         self.willy_opl3 = Some(base);
         self
@@ -357,7 +357,7 @@ impl MotherboardBuilder {
     }
 
     /// Plug a Digiblaster (an 8-bit DAC on the printer port).
-    #[cfg(feature = "digiblaster")]
+    #[cfg(feature = "ext-digiblaster")]
     pub fn plug_digiblaster(&mut self) -> &mut Self {
         self.digiblaster = true;
         self
@@ -447,15 +447,15 @@ impl MotherboardBuilder {
                 eprintln!("{e}");
             }
         }
-        #[cfg(feature = "playcity")]
+        #[cfg(feature = "ext-playcity")]
         if self.playcity {
             motherboard.plug_expansion(Box::new(crate::sound_cards::PlayCity::default()));
         }
-        #[cfg(feature = "willy")]
+        #[cfg(feature = "ext-willy")]
         if let Some(base) = self.willy_opl3 {
             motherboard.plug_expansion(Box::new(bemu_ext_willy::willy::Opl3Lpt::new(base)));
         }
-        #[cfg(feature = "digiblaster")]
+        #[cfg(feature = "ext-digiblaster")]
         if self.digiblaster {
             motherboard.plug_printer(Box::new(crate::sound_cards::Digiblaster::default()));
         }

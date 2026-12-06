@@ -1,4 +1,4 @@
-//! Debug > View > Screen memory: the video RAM as the CRTC and the Gate Array show it, from the
+//! Debug > Code and memory > Screen memory: the video RAM as the CRTC and the Gate Array show it, from the
 //! CRTC's start address, width and character height and the Gate Array's mode and inks - or from
 //! the address, width, height and mode given (a sprite sheet, a screen not shown yet). The picture
 //! is cpclib-dap's (`screen_view_matrix`, what its VS Code screen view draws).

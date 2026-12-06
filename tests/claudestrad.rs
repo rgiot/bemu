@@ -279,7 +279,7 @@ fn machine(machine: Machine, playcity: bool) -> MotherboardBuilder {
         }
     }
     if playcity {
-        #[cfg(all(feature = "playcity", feature = "digiblaster"))]
+        #[cfg(all(feature = "ext-playcity", feature = "ext-digiblaster"))]
         builder.plug_playcity();
     }
     builder
@@ -327,7 +327,7 @@ fn run(case: &Case, which: Machine, target: Option<&str>, m4: bool) -> RgbImage 
 
     // boot, load the disc, type the command, then wait for good: the loop below decides what
     // happens next (the keys, the end)
-    #[cfg(feature = "m4")]
+    #[cfg(feature = "ext-m4")]
     if m4 {
         let sd = std::env::temp_dir().join(format!("bemu-claudestrad-m4-{}", std::process::id()));
         std::fs::create_dir_all(&sd).unwrap();
