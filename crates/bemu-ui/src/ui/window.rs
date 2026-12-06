@@ -161,6 +161,8 @@ pub(crate) fn new_window(view: View, copy: u8) -> Box<dyn ViewWindow> {
             id: format!("memory-{copy}"),
             window: MemoryWindow::default(),
         }),
+        View::Basic => Box::<super::basic::BasicWindow>::default(),
+        View::BasicVariables => Box::<super::basic::BasicVariablesWindow>::default(),
         View::Disassembly => Box::new(Disassembly {
             id: format!("disassembly-{copy}"),
             window: DisassemblyWindow::default(),
@@ -170,30 +172,33 @@ pub(crate) fn new_window(view: View, copy: u8) -> Box<dyn ViewWindow> {
     }
 }
 
-/// The [`View`] in its key's low 5 bits: its place in [`View::ALL`].
-const VIEW_BITS: u8 = 5;
+/// The [`View`] in its key's low 6 bits: its place in [`View::ALL`] (64 views at most).
+const VIEW_BITS: u16 = 6;
 
-/// The windows of one view at most (the key's 3 high bits).
+/// The windows of one view at most.
 pub(crate) const COPIES: u8 = 8;
+
+/// A window's key as the hosts know it (a window of the system each).
+pub type ViewId = u16;
 
 /// A window: its view, and which of its windows (0: the first; a view whose
 /// [`ViewInfo::copies`](bemu_commands::commands::ViewInfo::copies) opens several, [`COPIES`] at most).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub struct ViewKey(pub u8);
+pub struct ViewKey(pub ViewId);
 
 impl ViewKey {
     pub fn of(view: View) -> Self {
         Self::copy(view, 0)
     }
     pub fn copy(view: View, copy: u8) -> Self {
-        let index = View::ALL.iter().position(|v| *v == view).unwrap_or(0) as u8;
-        Self(index | (copy.min(COPIES - 1) << VIEW_BITS))
+        let index = View::ALL.iter().position(|v| *v == view).unwrap_or(0) as ViewId;
+        Self(index | (ViewId::from(copy.min(COPIES - 1)) << VIEW_BITS))
     }
     pub fn view(self) -> View {
         View::ALL[usize::from(self.0 & ((1 << VIEW_BITS) - 1))]
     }
     pub(crate) fn copy_number(self) -> u8 {
-        self.0 >> VIEW_BITS
+        (self.0 >> VIEW_BITS) as u8
     }
     /// Its title: the view's, numbered from the second ("Memory 2").
     pub fn title(self) -> String {

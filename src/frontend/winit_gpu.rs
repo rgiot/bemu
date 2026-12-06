@@ -840,10 +840,10 @@ struct App {
     /// Fullscreen asked by a command (F11 is the window's): done on the next events.
     wanted_fullscreen: Option<bool>,
     /// The debugger's windows open, by view, and the ones to have (opened in the event loop).
-    views: HashMap<u8, ViewWindow>,
+    views: HashMap<bemu::ui::ViewId, ViewWindow>,
     wanted_views: Vec<bemu::ui::NativeView>,
     /// The views whose window the user closed.
-    closed_views: Vec<u8>,
+    closed_views: Vec<bemu::ui::ViewId>,
 }
 
 /// How many refreshes at `millihertz` show a CPC frame, if it is a multiple of 50 Hz (within
@@ -1578,7 +1578,7 @@ impl Frontend for WinitGpuFrontend {
         true
     }
 
-    fn sync_view_windows(&mut self, views: &[bemu::ui::NativeView]) -> Vec<u8> {
+    fn sync_view_windows(&mut self, views: &[bemu::ui::NativeView]) -> Vec<bemu::ui::ViewId> {
         let closed = std::mem::take(&mut self.app.closed_views);
         self.app.wanted_views = views
             .iter()
@@ -1588,11 +1588,11 @@ impl Frontend for WinitGpuFrontend {
         closed
     }
 
-    fn view_geometry(&self, key: u8) -> Option<bemu::ui::workspace::Geometry> {
+    fn view_geometry(&self, key: bemu::ui::ViewId) -> Option<bemu::ui::workspace::Geometry> {
         self.app.views.get(&key)?.geometry
     }
 
-    fn focus_view_window(&mut self, key: u8) {
+    fn focus_view_window(&mut self, key: bemu::ui::ViewId) {
         if let Some(view) = self.app.views.get(&key) {
             view.window.set_minimized(false);
             view.window.set_visible(true);
@@ -1600,12 +1600,12 @@ impl Frontend for WinitGpuFrontend {
         }
     }
 
-    fn view_input(&mut self, key: u8) -> Option<egui::RawInput> {
+    fn view_input(&mut self, key: bemu::ui::ViewId) -> Option<egui::RawInput> {
         let view = self.app.views.get_mut(&key)?;
         Some(view.state.take_egui_input(&view.window))
     }
 
-    fn set_view_output(&mut self, key: u8, output: egui::FullOutput, wanted: egui::Vec2) {
+    fn set_view_output(&mut self, key: bemu::ui::ViewId, output: egui::FullOutput, wanted: egui::Vec2) {
         if let (Some(view), Some(gfx)) = (self.app.views.get_mut(&key), self.app.gfx.as_ref()) {
             let zoom = view.ctx.zoom_factor();
             view.fit(wanted, zoom);

@@ -244,6 +244,9 @@ pub enum ArgKind {
     Decimal { min: f64, max: f64, default: f64 },
     /// One of a list of values (`(value, label)`).
     Choice(&'static [(&'static str, &'static str)]),
+    /// A line of the BASIC program in memory: its number, one of the program's (completed
+    /// from them as it is typed).
+    BasicLine,
 }
 
 /// The question asked for an argument.

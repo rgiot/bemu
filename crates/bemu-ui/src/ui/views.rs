@@ -103,7 +103,7 @@ pub(super) fn number(text: &str) -> Option<u16> {
 
 /// The breakpoint column of the disassembly: a red dot, or a ring to click (drawn: the fonts
 /// have no such glyphs).
-pub(super) fn breakpoint_dot(ui: &mut egui::Ui, marked: bool) -> egui::Response {
+pub(crate) fn breakpoint_dot(ui: &mut egui::Ui, marked: bool) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(egui::vec2(14.0, 14.0), egui::Sense::click());
     let center = rect.center();
     let painter = ui.painter();
@@ -294,17 +294,22 @@ fn inspect(target: &dyn CommandTarget, what: &str) -> Value {
 
 /// The run controls at the top of the debugger's windows.
 pub(super) fn controls(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut CommandBus) {
+    use super::widgets::Icon;
     ui.horizontal(|ui| {
-        for (id, label) in [
-            ("debug-run", "▶ Run"),
-            ("debug-pause", "⏸ Pause"),
-            ("debug-step-in", "Step in"),
-            ("debug-step-over", "Step over"),
-            ("debug-step-out", "Step out"),
-            ("debug-step-frame", "Frame"),
+        for (id, icon, label) in [
+            ("debug-run", Some(Icon::Run), "Run"),
+            ("debug-pause", Some(Icon::Pause), "Pause"),
+            ("debug-step-in", Some(Icon::Step), "Step in"),
+            ("debug-step-over", None, "Step over"),
+            ("debug-step-out", None, "Step out"),
+            ("debug-step-frame", None, "Frame"),
         ] {
             let enabled = commands::state(id, target).enabled;
-            if ui.add_enabled(enabled, egui::Button::new(label)).clicked() {
+            let clicked = match icon {
+                Some(icon) => super::widgets::icon_button(ui, icon, label, enabled).clicked(),
+                None => ui.add_enabled(enabled, egui::Button::new(label)).clicked(),
+            };
+            if clicked {
                 push(bus, id, None);
             }
         }
