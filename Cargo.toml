@@ -118,7 +118,7 @@ cpclib-ocr = { path = "../rust.cpcdemotools/cpclib-ocr" }
 itertools = "0.10.0"
 
 [features]
-default = ["native-dialogs", "audio", "ext-playcity", "ext-digiblaster", "ext-m4", "ext-m4-wifi", "ext-albireo", "ext-nova", "ext-booster", "ext-willy", "ext-dandanator", "os-unidos", "app-orgams", "gpu-window"]
+default = ["native-dialogs", "audio", "databases", "ext-playcity", "ext-digiblaster", "ext-m4", "ext-m4-wifi", "ext-albireo", "ext-nova", "ext-booster", "ext-willy", "ext-dandanator", "os-unidos", "app-orgams", "gpu-window"]
 # The extensions, each of which can be left out of a build:
 # the PlayCity (two more AYs and a CTC, on the expansion port)
 ext-playcity = ["bemu-core/ext-playcity", "bemu-commands/ext-playcity", "bemu-ui?/ext-playcity"]
