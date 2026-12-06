@@ -25,18 +25,18 @@ console_error_panic_hook = "0.1"
 [features]
 # a headless speed measure for node, see src/bench.rs
 bench = []
-default = ["playcity", "digiblaster", "willy", "nova", "dandanator", "albireo", "m4"]
+default = ["ext-playcity", "ext-digiblaster", "ext-willy", "ext-nova", "ext-dandanator", "ext-albireo", "ext-m4"]
 # the sound expansions a page can ask for (config playcity / digiblaster / willyOpl3)
-playcity = ["bemu/playcity"]
-digiblaster = ["bemu/digiblaster"]
-willy = ["bemu/willy"]
+ext-playcity = ["bemu/ext-playcity"]
+ext-digiblaster = ["bemu/ext-digiblaster"]
+ext-willy = ["bemu/ext-willy"]
 # the Nova (its NVRAM in memory) and the Dandanator (its romset uploaded, not written back)
-nova = ["bemu/nova"]
-dandanator = ["bemu/dandanator"]
+ext-nova = ["bemu/ext-nova"]
+ext-dandanator = ["bemu/ext-dandanator"]
 # the M4 board, its SD card files in memory (put in and taken out by the page; no WiFi)
-m4 = ["bemu/m4"]
+ext-m4 = ["bemu/ext-m4"]
 # the Albireo, its USB key a FAT image uploaded (kept in memory)
-albireo = ["bemu/albireo"]
+ext-albireo = ["bemu/ext-albireo"]
 
 [dev-dependencies]
 serde_json = "1"

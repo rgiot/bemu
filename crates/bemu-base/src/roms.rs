@@ -22,11 +22,11 @@ pub static PLUS_SYSTEM_FR: &[u8] = include_bytes!("../../../roms/plus_basic_fr.c
 /// The EPROM of the Amstrad DMP2000 printer (the Spanish one, from CPCWiki): its characters.
 pub static DMP2000: &RomImage = include_bytes!("../../../roms/dmp2000.rom");
 /// The M4 board's ROM (Duke's M4ROM v2.0.8).
-#[cfg(feature = "m4")]
+#[cfg(feature = "ext-m4")]
 pub static M4: &RomImage = include_bytes!("../../../roms/m4rom.rom");
 /// RulezCharge 0.9b2 for the M4 (CPCrulez): browses the SD card and downloads software from
 /// cpcrulez.fr, through the M4's WiFi. Started with |RZ.
-#[cfg(feature = "m4-wifi")]
+#[cfg(feature = "ext-m4-wifi")]
 pub(crate) static RULEZCHARGE: &RomImage = include_bytes!("../../../roms/rulezcharge.rom");
 /// UniDOS 1.51 (Futurs') and its DOS nodes.
 #[cfg(feature = "unidos")]
@@ -77,9 +77,9 @@ pub(crate) fn embedded_roms() -> Vec<Embedded> {
             "the DMP2000 printer's EPROM (its characters)",
         ),
     ];
-    #[cfg(feature = "m4")]
+    #[cfg(feature = "ext-m4")]
     roms.push(("m4", M4, "the M4 board's ROM v2.0.8"));
-    #[cfg(feature = "m4-wifi")]
+    #[cfg(feature = "ext-m4-wifi")]
     roms.push((
         "rulezcharge",
         RULEZCHARGE,

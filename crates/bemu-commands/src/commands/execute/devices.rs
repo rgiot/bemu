@@ -8,7 +8,7 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
     let id = command.id;
     match id {
         "albireo-select-path" | "expansion-albireo-toggle" => {
-            #[cfg(feature = "albireo")]
+            #[cfg(feature = "ext-albireo")]
             {
                 use bemu_ext_albireo::ch376::Albireo;
                 if id == "expansion-albireo-toggle"
@@ -17,7 +17,7 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
                     target.motherboard_mut().unplug_expansion::<Albireo>();
                     return said("the Albireo is unplugged");
                 }
-                #[cfg(feature = "m4")]
+                #[cfg(feature = "ext-m4")]
                 if target.motherboard().has_expansion::<bemu_ext_m4::m4::M4Board>() {
                     return Err(CommandError::Unavailable(
                         "the M4 decodes &FExx too: unplug it first".into(),
@@ -44,11 +44,11 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
                 settings(target)?.devices.albireo = Some(path.clone());
                 said(format!("{}: the Albireo's USB key", path.display()))
             }
-            #[cfg(not(feature = "albireo"))]
+            #[cfg(not(feature = "ext-albireo"))]
             Err(CommandError::Unsupported)
         }
         "albireo-eject" => {
-            #[cfg(feature = "albireo")]
+            #[cfg(feature = "ext-albireo")]
             {
                 let albireo = target
                     .motherboard_mut()
@@ -58,7 +58,7 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
                 albireo.ch376.plug(None);
                 done()
             }
-            #[cfg(not(feature = "albireo"))]
+            #[cfg(not(feature = "ext-albireo"))]
             Err(CommandError::Unsupported)
         }
         "m4-select-folder"
@@ -67,7 +67,7 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
         | "m4-set-slot"
         | "m4-wifi-toggle"
         | "m4-eject" => {
-            #[cfg(feature = "m4")]
+            #[cfg(feature = "ext-m4")]
             {
                 use bemu_ext_m4::m4::M4Board;
                 let plugged = target.motherboard().has_expansion::<M4Board>();
@@ -100,7 +100,7 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
                     }
                     _ => files.m4_wifi = !files.m4_wifi,
                 }
-                #[cfg(feature = "albireo")]
+                #[cfg(feature = "ext-albireo")]
                 if target
                     .motherboard()
                     .has_expansion::<bemu_ext_albireo::ch376::Albireo>()
@@ -117,14 +117,14 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
                 settings(target)?.devices = files;
                 done()
             }
-            #[cfg(not(feature = "m4"))]
+            #[cfg(not(feature = "ext-m4"))]
             Err(CommandError::Unsupported)
         }
         "dandanator-select-romset"
         | "dandanator-eject"
         | "expansion-dandanator-toggle"
         | "dandanator-writable-toggle" => {
-            #[cfg(feature = "dandanator")]
+            #[cfg(feature = "ext-dandanator")]
             {
                 use bemu_ext_dandanator::dandanator::Dandanator;
                 let plugged = target.motherboard().has_expansion::<Dandanator>();
@@ -160,11 +160,11 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
                 settings(target)?.devices = files;
                 said(format!("the Dandanator: {name}"))
             }
-            #[cfg(not(feature = "dandanator"))]
+            #[cfg(not(feature = "ext-dandanator"))]
             Err(CommandError::Unsupported)
         }
         "expansion-nova-toggle" | "nova-select-file" => {
-            #[cfg(feature = "nova")]
+            #[cfg(feature = "ext-nova")]
             {
                 use bemu_ext_nova::nova::Nova;
                 if id == "expansion-nova-toggle" && target.motherboard().has_expansion::<Nova>() {
@@ -187,7 +187,7 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
                 }
                 said("the Nova is plugged")
             }
-            #[cfg(not(feature = "nova"))]
+            #[cfg(not(feature = "ext-nova"))]
             Err(CommandError::Unsupported)
         }
         "expansion-dmp2000-toggle" => {
@@ -240,7 +240,7 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
         }
         "printer-save-printout" => host(target, HostRequest::SavePrintout),
         "expansion-digiblaster-toggle" => {
-            #[cfg(feature = "digiblaster")]
+            #[cfg(feature = "ext-digiblaster")]
             {
                 use bemu_core::sound_cards::Digiblaster;
                 let plugged = target
@@ -255,11 +255,11 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
                 }
                 done()
             }
-            #[cfg(not(feature = "digiblaster"))]
+            #[cfg(not(feature = "ext-digiblaster"))]
             Err(CommandError::Unsupported)
         }
         "expansion-playcity-toggle" => {
-            #[cfg(feature = "playcity")]
+            #[cfg(feature = "ext-playcity")]
             {
                 use bemu_core::sound_cards::PlayCity;
                 let mb = target.motherboard_mut();
@@ -270,7 +270,7 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
                 }
                 done()
             }
-            #[cfg(not(feature = "playcity"))]
+            #[cfg(not(feature = "ext-playcity"))]
             Err(CommandError::Unsupported)
         }
         "willy-opl3-toggle"
@@ -278,7 +278,7 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
         | "willy-s2p-toggle"
         | "willy-s2p-select-soundfont"
         | "willy-s2p-set-address" => {
-            #[cfg(feature = "willy")]
+            #[cfg(feature = "ext-willy")]
             {
                 use bemu_ext_willy::willy::{parse_base, Opl3Lpt, S2p};
                 let mut files = target
@@ -332,7 +332,7 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
                 }
                 done()
             }
-            #[cfg(not(feature = "willy"))]
+            #[cfg(not(feature = "ext-willy"))]
             Err(CommandError::Unsupported)
         }
         "booster-none"
@@ -342,7 +342,7 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
         | "booster-select-eeprom"
         | "booster-select-flash"
         | "booster-select-adc" => {
-            #[cfg(feature = "booster")]
+            #[cfg(feature = "ext-booster")]
             {
                 use bemu_ext_booster::booster::{Booster, Model};
                 if id == "booster-none" {
@@ -393,7 +393,7 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
                 settings(target)?.devices = files;
                 done()
             }
-            #[cfg(not(feature = "booster"))]
+            #[cfg(not(feature = "ext-booster"))]
             Err(CommandError::Unsupported)
         }
         _ => Err(elsewhere()),
@@ -416,55 +416,55 @@ pub(super) fn state(id: &str, cx: &StateCx) -> Option<CommandState> {
     let needs_settings = CommandState::enabled(has_settings);
     let expansion = |plugged: bool| CommandState::checked(plugged);
     Some(match id {
-        #[cfg(feature = "albireo")]
+        #[cfg(feature = "ext-albireo")]
         "albireo-select-path" => CommandState::enabled(has_settings),
-        #[cfg(feature = "albireo")]
+        #[cfg(feature = "ext-albireo")]
         "expansion-albireo-toggle" => CommandState {
             enabled: has_settings,
             checked: mb.has_expansion::<bemu_ext_albireo::ch376::Albireo>(),
         },
-        #[cfg(feature = "albireo")]
+        #[cfg(feature = "ext-albireo")]
         "albireo-eject" => CommandState::enabled(mb.has_expansion::<bemu_ext_albireo::ch376::Albireo>()),
-        #[cfg(feature = "m4")]
+        #[cfg(feature = "ext-m4")]
         "m4-select-folder" => CommandState::enabled(files && has_settings),
-        #[cfg(feature = "m4")]
+        #[cfg(feature = "ext-m4")]
         "m4-eject" => CommandState::enabled(mb.has_expansion::<bemu_ext_m4::m4::M4Board>()),
-        #[cfg(feature = "m4")]
+        #[cfg(feature = "ext-m4")]
         "expansion-m4-toggle" => CommandState {
             enabled: files && has_settings,
             checked: mb.has_expansion::<bemu_ext_m4::m4::M4Board>(),
         },
-        #[cfg(feature = "m4")]
+        #[cfg(feature = "ext-m4")]
         "m4-select-rom" | "m4-set-slot" => CommandState::enabled(files && has_settings),
-        #[cfg(feature = "m4")]
+        #[cfg(feature = "ext-m4")]
         "m4-wifi-toggle" => CommandState {
-            enabled: files && has_settings && cfg!(feature = "m4-wifi"),
+            enabled: files && has_settings && cfg!(feature = "ext-m4-wifi"),
             checked: settings.is_some_and(|s| s.devices.m4_wifi),
         },
-        #[cfg(feature = "dandanator")]
+        #[cfg(feature = "ext-dandanator")]
         "dandanator-select-romset" => needs_settings,
-        #[cfg(feature = "dandanator")]
+        #[cfg(feature = "ext-dandanator")]
         "dandanator-eject" => {
             CommandState::enabled(mb.has_expansion::<bemu_ext_dandanator::dandanator::Dandanator>())
         }
-        #[cfg(feature = "dandanator")]
+        #[cfg(feature = "ext-dandanator")]
         "expansion-dandanator-toggle" => CommandState {
             enabled: has_settings,
             checked: mb.has_expansion::<bemu_ext_dandanator::dandanator::Dandanator>(),
         },
-        #[cfg(feature = "dandanator")]
+        #[cfg(feature = "ext-dandanator")]
         "dandanator-writable-toggle" => CommandState {
             enabled: has_settings
                 && files
                 && settings.is_some_and(|s| s.devices.dandanator.is_some()),
             checked: settings.is_some_and(|s| s.devices.dandanator_writable),
         },
-        #[cfg(feature = "nova")]
+        #[cfg(feature = "ext-nova")]
         "expansion-nova-toggle" => CommandState {
             enabled: true,
             checked: mb.has_expansion::<bemu_ext_nova::nova::Nova>(),
         },
-        #[cfg(feature = "nova")]
+        #[cfg(feature = "ext-nova")]
         "nova-select-file" => CommandState::enabled(files),
         "expansion-dmp2000-toggle" => CommandState::checked(has_dmp2000(mb)),
         "printer-realtime-toggle" => match mb
@@ -478,24 +478,24 @@ pub(super) fn state(id: &str, cx: &StateCx) -> Option<CommandState> {
         "printer-save-printout" => {
             CommandState::enabled(has_dmp2000(mb) && target.can(&HostRequest::SavePrintout))
         }
-        #[cfg(feature = "digiblaster")]
+        #[cfg(feature = "ext-digiblaster")]
         "expansion-digiblaster-toggle" => CommandState::checked(
             mb.printer_port()
                 .is_some_and(|p| p.device_as::<bemu_core::sound_cards::Digiblaster>().is_some()),
         ),
-        #[cfg(feature = "playcity")]
+        #[cfg(feature = "ext-playcity")]
         "expansion-playcity-toggle" => {
             CommandState::checked(mb.has_expansion::<bemu_core::sound_cards::PlayCity>())
         }
-        #[cfg(feature = "willy")]
+        #[cfg(feature = "ext-willy")]
         "willy-opl3-toggle" => expansion(mb.has_expansion::<bemu_ext_willy::willy::Opl3Lpt>()),
-        #[cfg(feature = "willy")]
+        #[cfg(feature = "ext-willy")]
         "willy-s2p-toggle" => expansion(mb.has_expansion::<bemu_ext_willy::willy::S2p>()),
-        #[cfg(feature = "willy")]
+        #[cfg(feature = "ext-willy")]
         "willy-opl3-set-address" | "willy-s2p-select-soundfont" | "willy-s2p-set-address" => {
             needs_settings
         }
-        #[cfg(feature = "booster")]
+        #[cfg(feature = "ext-booster")]
         "booster-none" | "booster-plus" | "booster-mini" => {
             use bemu_ext_booster::booster::{Booster, Model};
             let model = mb
@@ -511,7 +511,7 @@ pub(super) fn state(id: &str, cx: &StateCx) -> Option<CommandState> {
                 },
             }
         }
-        #[cfg(feature = "booster")]
+        #[cfg(feature = "ext-booster")]
         "booster-set-uart"
         | "booster-select-eeprom"
         | "booster-select-flash"

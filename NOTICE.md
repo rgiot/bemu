@@ -66,9 +66,9 @@ a Cargo feature (`unidos`, `orgams`, `m4`, `m4-wifi`), so a build can also leave
   - xDMS (public domain);
   - Dave Dunfield's Teledisk decoder (his terms);
   - Parallax Software's LZW packer (non-commercial).
-- **nuked-opl3** (Willy's OPL3: the `willy` feature): [GNU LGPL 2.1 or later](https://www.gnu.org/licenses/old-licenses/lgpl-2.1.html),
+- **nuked-opl3** (Willy's OPL3: the `ext-willy` feature): [GNU LGPL 2.1 or later](https://www.gnu.org/licenses/old-licenses/lgpl-2.1.html),
   linked statically. The source offer above lets its users relink it against a modified nuked-opl3.
-  A build without the `willy` feature leaves it out.
+  A build without the `ext-willy` feature leaves it out.
 - **buildid** (MPL-2.0), used unmodified.
 - **egui's default fonts** (OFL-1.1, Ubuntu Font Licence) are in the desktop and web builds.
 - **webpki-roots** (CDLA-Permissive-2.0) and the Unicode-3.0 crates (ICU4X) are used too.

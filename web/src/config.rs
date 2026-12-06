@@ -108,15 +108,15 @@ impl Config {
             builder.set_brand(brand_of(brand)?);
         }
         if self.playcity == Some(true) {
-            #[cfg(feature = "playcity")]
+            #[cfg(feature = "ext-playcity")]
             builder.plug_playcity();
-            #[cfg(not(feature = "playcity"))]
+            #[cfg(not(feature = "ext-playcity"))]
             return Err("playcity: this build has no PlayCity".into());
         }
         if self.digiblaster == Some(true) {
-            #[cfg(feature = "digiblaster")]
+            #[cfg(feature = "ext-digiblaster")]
             builder.plug_digiblaster();
-            #[cfg(not(feature = "digiblaster"))]
+            #[cfg(not(feature = "ext-digiblaster"))]
             return Err("digiblaster: this build has no Digiblaster".into());
         }
         if self.dmp2000 == Some(true) {
@@ -134,15 +134,15 @@ impl Config {
         }
         match &self.willy_opl3 {
             None | Some(WillyOpl3::Plugged(false)) => {},
-            #[cfg(feature = "willy")]
+            #[cfg(feature = "ext-willy")]
             Some(WillyOpl3::Plugged(true)) => {
                 builder.plug_willy_opl3(bemu::willy::OPL3_BASE);
             },
-            #[cfg(feature = "willy")]
+            #[cfg(feature = "ext-willy")]
             Some(WillyOpl3::At(base)) => {
                 builder.plug_willy_opl3(bemu::willy::parse_base(base).map_err(|e| format!("willyOpl3: {e}"))?);
             },
-            #[cfg(not(feature = "willy"))]
+            #[cfg(not(feature = "ext-willy"))]
             Some(_) => return Err("willyOpl3: this build has no Willy".into())
         }
         match self.language.as_deref() {
@@ -233,7 +233,7 @@ mod test {
         assert!(config(r#"{"language": "de"}"#).unwrap().machine().is_err());
     }
 
-    #[cfg(feature = "willy")]
+    #[cfg(feature = "ext-willy")]
     #[test]
     fn willy_with_an_opl3_is_plugged_at_its_base() {
         let plugged = |json: &str| {

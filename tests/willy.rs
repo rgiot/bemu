@@ -1,4 +1,4 @@
-#![cfg(feature = "willy")]
+#![cfg(feature = "ext-willy")]
 //! Willy on the expansion port, driven by Z80 programs as the CPC would: the OPL3LPT's tone, the
 //! S2P's detection (status &80, &3F answered by &FE) and a note through a small SoundFont made
 //! here (one looped sine), so no big file is needed.

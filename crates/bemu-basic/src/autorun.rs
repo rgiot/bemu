@@ -37,7 +37,7 @@ pub fn boot_seconds(motherboard: &bemu_core::motherboard::Motherboard) -> f64 {
     let mut expanded = motherboard
         .upper_rom(7)
         .is_some_and(|rom| !bemu_base::roms::AMSDOS.starts_with(&rom[..rom.len().min(0x4000)]));
-    #[cfg(feature = "m4")]
+    #[cfg(feature = "ext-m4")]
     {
         expanded |= motherboard.has_expansion::<bemu_ext_m4::m4::M4Board>();
     }

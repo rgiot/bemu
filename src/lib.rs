@@ -7,13 +7,13 @@ pub use bemu_firmware::open_media;
 pub use bemu_basic::autorun;
 pub use bemu_base::chip;
 
-#[cfg(feature = "booster")]
+#[cfg(feature = "ext-booster")]
 pub use bemu_ext_booster::booster;
-#[cfg(feature = "albireo")]
+#[cfg(feature = "ext-albireo")]
 pub use bemu_ext_albireo::ch376;
 pub use bemu_chips::crtc;
 pub use bemu_commands::csl_runner;
-#[cfg(feature = "dandanator")]
+#[cfg(feature = "ext-dandanator")]
 pub use bemu_ext_dandanator::dandanator;
 pub use bemu_media::disc_image;
 pub use bemu_ext_dmp2000::dmp2000;
@@ -23,11 +23,11 @@ pub use bemu_chips::fdc;
 pub use bemu_chips::ga;
 pub use bemu_media::hfe;
 pub use bemu_chips::keyboard;
-#[cfg(feature = "m4")]
+#[cfg(feature = "ext-m4")]
 pub use bemu_ext_m4::m4;
-#[cfg(all(feature = "m4-wifi", not(target_arch = "wasm32")))]
+#[cfg(all(feature = "ext-m4-wifi", not(target_arch = "wasm32")))]
 pub use bemu_ext_m4::m4_net;
-#[cfg(feature = "nova")]
+#[cfg(feature = "ext-nova")]
 pub use bemu_ext_nova::nova;
 pub use bemu_display::overlay;
 pub use bemu_chips::pal;
@@ -39,7 +39,7 @@ pub use bemu_base::roms;
 pub use bemu_commands::shakerland;
 pub use bemu_commands::session_store;
 pub use bemu_snapshot::snapshot;
-#[cfg(any(feature = "playcity", feature = "digiblaster"))]
+#[cfg(any(feature = "ext-playcity", feature = "ext-digiblaster"))]
 pub use bemu_core::sound_cards;
 pub use bemu_commands::sound_export;
 pub use bemu_core::state;
@@ -48,7 +48,7 @@ pub use bemu_media::tape;
 pub use bemu_basic::typist;
 #[cfg(not(target_arch = "wasm32"))]
 pub use bemu_commands::webp;
-#[cfg(feature = "willy")]
+#[cfg(feature = "ext-willy")]
 pub use bemu_ext_willy::willy;
 pub use bemu_chips::z80;
 

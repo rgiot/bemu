@@ -1,4 +1,4 @@
-#![cfg(feature = "m4-wifi")]
+#![cfg(feature = "ext-m4-wifi")]
 //! RulezCharge (inner://rulezcharge) on the M4, against a local stand-in for cpcrulez.fr: |RZ,
 //! ESC past its start screen, ESC for Download/search, a search, RETURN on the first result.
 //! It sends the search (HTTPGETMEM + COPYBUF), asks for the entry's details, then downloads the

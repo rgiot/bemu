@@ -245,11 +245,11 @@ pub struct DeviceFiles {
     pub dmp2000_prefix: Option<String>,
     pub dmp2000_rom: Option<Arc<[u8]>>,
     /// Willy's jumpers and the S2P's SoundFont.
-    #[cfg(feature = "willy")]
+    #[cfg(feature = "ext-willy")]
     pub(crate) opl3_base: u16,
-    #[cfg(feature = "willy")]
+    #[cfg(feature = "ext-willy")]
     pub(crate) s2p_base: u16,
-    #[cfg(feature = "willy")]
+    #[cfg(feature = "ext-willy")]
     pub(crate) s2p_soundfont: Option<(String, Arc<[u8]>)>,
     /// The Booster's UART link and files.
     pub booster_uart: Option<String>,
@@ -272,11 +272,11 @@ impl Default for DeviceFiles {
             nova: None,
             dmp2000_prefix: None,
             dmp2000_rom: None,
-            #[cfg(feature = "willy")]
+            #[cfg(feature = "ext-willy")]
             opl3_base: 0xfebc,
-            #[cfg(feature = "willy")]
+            #[cfg(feature = "ext-willy")]
             s2p_base: 0xfeac,
-            #[cfg(feature = "willy")]
+            #[cfg(feature = "ext-willy")]
             s2p_soundfont: None,
             booster_uart: None,
             booster_eeprom: None,

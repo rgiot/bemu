@@ -1,4 +1,4 @@
-#![cfg(feature = "albireo")]
+#![cfg(feature = "ext-albireo")]
 //! The Albireo's CH376 driven by Z80 code through &FE80/&FE81.
 
 use bemu::ch376::Albireo;
