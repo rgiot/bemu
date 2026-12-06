@@ -51,9 +51,10 @@ everything. Each is distributed unmodified and stays its authors' property, unde
 | `orgams`, `orgext`, `monogams`, `bricbrac`, `orgass` | The Orgams assembler and its ROMs | The Orgams authors |
 | `dmp2000` | The EPROM of the Amstrad DMP2000 printer (its characters; the Spanish version, dumped by the CPC community and published on CPCWiki's DMP2000 page) | Amstrad |
 | `rulezcharge` | RulezCharge 0.9b2 for the M4 | CPCrulez (<https://cpcrulez.fr>); its licence is unknown. |
+| `symbos-a`, `symbos-b`, `symbos-c`, `symbos-d`, `symbos-plus.cpr` | SymbOS 4.0 for the CPC (its four ROMs, `symbos-d` padded to 16K with zeros) and its CPC Plus cartridge, from `SymbOS-CPC40-ROM.zip` of <http://www.symbos.de/download/20250131-V40/symbos-cpc40.zip>. Its applications for a mass storage are not here: bemu downloads them from the same site when they are asked for. | Prodatron / SymbiosiS (<http://www.symbos.org>) |
 
 Anyone who owns one of these and does not want it here can ask for its removal. Each sits behind
-a Cargo feature (`os-unidos`, `app-orgams`, `ext-m4`, `ext-m4-wifi`), so a build can also leave it out.
+a Cargo feature (`os-unidos`, `os-symbos`, `app-orgams`, `ext-m4`, `ext-m4-wifi`), so a build can also leave it out.
 
 ### Libraries under copyleft or special licences
 

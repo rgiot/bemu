@@ -15,4 +15,5 @@ num = "0.4.0"
 ext-m4 = []
 ext-m4-wifi = ["ext-m4"]
 os-unidos = []
+os-symbos = []
 app-orgams = []
