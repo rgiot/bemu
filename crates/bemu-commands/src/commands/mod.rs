@@ -127,6 +127,7 @@ pub fn file_picker(id: &str) -> Option<&'static [&'static str]> {
         "snapshot-load" => &["sna"],
         // any file: the header tells whether it is one
         "load-file" | "run-file" | "file-open" | "drive-a-import-file" | "drive-b-import-file" => &[],
+        "music-open" => execute::open::SONGS,
         "config-load" => &["json"],
         "csl-load" => &["csl"],
         "symbols-load" => &["sym", "lst", "txt", "asm"],
