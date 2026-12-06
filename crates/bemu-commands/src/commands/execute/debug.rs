@@ -597,13 +597,18 @@ pub(super) fn state(id: &str, cx: &StateCx) -> Option<CommandState> {
         "debug-step-frame" => CommandState::enabled(debugger.is_some() && paused),
         // in a program (not at the prompt), paused / running
         "basic-step" | "basic-step-line" | "basic-step-over" | "basic-run-to" => {
-            CommandState::enabled(debugger.is_some() && (paused || !in_basic_program(mb)))
+            CommandState::enabled(
+                debugger.is_some()
+                    && (paused || bemu_basic::basic_program::state(mb).line.is_none()),
+            )
         }
         "basic-step-out" => CommandState::enabled(
             debugger.is_some() && paused && bemu_basic::basic_info::gosub_depth(mb) > 0,
         ),
         "basic-pause" => CommandState::enabled(
-            debugger.is_some_and(|d| !d.basic_running_to()) && !paused && in_basic_program(mb),
+            debugger.is_some_and(|d| !d.basic_running_to())
+                && !paused
+                && bemu_basic::basic_program::running(mb),
         ),
         "debug-set-pc" | "memory-poke" | "z80-set-register" | "ga-set-ink" | "ga-set-mode" => {
             CommandState::enabled(true)
@@ -631,11 +636,6 @@ pub(super) fn state(id: &str, cx: &StateCx) -> Option<CommandState> {
         "overlay-toggle" => toggle(settings.is_some_and(|s| s.overlay)),
         _ => return None,
     })
-}
-
-/// Whether the CPC runs a BASIC program (not waiting at the prompt).
-fn in_basic_program(mb: &bemu_core::motherboard::Motherboard) -> bool {
-    bemu_basic::basic_program::state(mb).line.is_some()
 }
 
 /// The BASIC line `arg` names: one of the program's.

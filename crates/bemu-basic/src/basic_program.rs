@@ -120,6 +120,26 @@ pub fn state(motherboard: &Motherboard) -> BasicState {
     ProgramState::read(&Ram(motherboard), BasicRom::of_machine(motherboard).basic)
 }
 
+/// Whether a BASIC program runs: BASIC's current line is one of the program's, and the firmware
+/// is still there, its RST 7 (`&38`, the interrupts' entry) the one the lower ROM copied in RAM.
+/// A machine-code program that took the machine over (a game started by a BASIC loader) leaves
+/// BASIC's workspace as it was, the loader's line included: the firmware is what it replaces.
+pub fn running(motherboard: &Motherboard) -> bool {
+    let state = state(motherboard);
+    let line = deek(
+        motherboard,
+        BasicRom::of_machine(motherboard).workspace.current_line,
+    );
+    state.line.is_some()
+        && (state.prog_start..state.txttop).contains(&line)
+        && firmware_up(motherboard)
+}
+
+/// Whether the RAM's RST 7 at `&38` is the firmware's (see [`running`]).
+fn firmware_up(motherboard: &Motherboard) -> bool {
+    (0x38..0x3b).all(|a| peek(motherboard, a) == motherboard.read_lower_rom_byte(a))
+}
+
 /// Whether the CPU is at the BASIC ROM's per-statement point (see
 /// [`BasicRom::statement_hook`]), checked against the code before it.
 pub fn at_statement(motherboard: &Motherboard) -> bool {

@@ -427,6 +427,34 @@ fn a_typed_backslash_n_is_return() {
     assert_eq!(host.motherboard.read_byte(0x9000), 42);
 }
 
+/// BASIC > Pause: only while a BASIC program runs, not at the prompt, nor once machine code
+/// took the machine over (its own interrupt handler at &38).
+#[test]
+fn basic_pause_only_while_a_basic_program_runs() {
+    let pause = |host: &Host| state("basic-pause", host).enabled;
+    // (the CPC+ starts on its cartridge's menu, not BASIC)
+    for platform in ["cpc464", "cpc664", "cpc6128"] {
+        let mut host = Host::new();
+        host.run(&format!("machine-platform-{platform}")).unwrap();
+        run_t_states(&mut host, 4_000_000);
+        assert!(!pause(&host), "{platform}: at the prompt");
+        host.run_with("autotype-text", Arg::Text(r"10 GOTO 10\nRUN\n".into()))
+            .unwrap();
+        for _ in 0..40_000_000 {
+            if !host.debugger.is_typing() {
+                break;
+            }
+            host.motherboard.execute_next_opcode_no_video();
+            host.debugger.after_instruction(&mut host.motherboard);
+        }
+        host.frames(10);
+        assert!(pause(&host), "{platform}: the program runs");
+        // a game's handler in place of the firmware's (EI / RET)
+        host.motherboard.write_buffer(0x38, &[0xfb, 0xc9, 0x00]);
+        assert!(!pause(&host), "{platform}: machine code took over");
+    }
+}
+
 #[test]
 fn a_pen_gets_an_ink_and_the_screen_a_mode() {
     let mut host = Host::new();
