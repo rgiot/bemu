@@ -560,6 +560,8 @@ fn memory_write_breakpoints_stop_or_watch() {
         "{}",
         watch[0]
     );
+    // made by `ld (&C005),a` at &4002
+    assert!(watch[0].contains(r#""by":"0x4002""#), "{}", watch[0]);
 
     // Now stop, written as rasm/basm store it in REMU.
     call(&mut server, &mut mb, "DELETE", "/api/breakpoints", "");
@@ -579,6 +581,13 @@ fn memory_write_breakpoints_stop_or_watch() {
         stops
             .iter()
             .any(|e| e.starts_with("event: z80_bp") && e.contains(r#""kind":"mem""#)),
+        "{stops:?}"
+    );
+    // which instruction it was, PC being already past it
+    assert!(
+        stops
+            .iter()
+            .any(|e| e.starts_with("event: z80_bp") && e.contains(r#""by":"0x4002""#)),
         "{stops:?}"
     );
     assert!(

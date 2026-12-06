@@ -751,6 +751,8 @@ impl DebugServer {
         self.mark_applied();
         let stepped = std::mem::take(&mut self.stepping);
         self.count_nops(motherboard);
+        // The instruction just executed: what made the accesses below.
+        let executed_pc = self.fetched.as_ref().map(|(pc, _)| *pc);
         if let Some(executed) = self.fetched.take() {
             if self.history.len() >= self.history_size {
                 self.history.pop_front();
@@ -761,7 +763,7 @@ impl DebugServer {
         for access in motherboard.take_bus_accesses() {
             for index in 0..self.advanced.len() {
                 if self.advanced[index].hit_by_access(&access) {
-                    self.hit(index, Some(access), motherboard);
+                    self.hit(index, Some((access, executed_pc)), motherboard);
                 }
             }
         }
@@ -848,7 +850,17 @@ impl DebugServer {
     /// An advanced breakpoint hit, if its condition holds: counted, and
     /// past its pass count, acting on its counters then stopping, reporting
     /// (watch) or nothing more (count).
-    fn hit(&mut self, index: usize, access: Option<BusAccess>, motherboard: &Motherboard) {
+    /// `access`: the access, and the instruction that made it when known.
+    fn hit(
+        &mut self,
+        index: usize,
+        access: Option<(BusAccess, Option<u16>)>,
+        motherboard: &Motherboard,
+    ) {
+        let (access, by) = match access {
+            Some((access, by)) => (Some(access), by),
+            None => (None, None),
+        };
         let brk = &mut self.advanced[index];
         if let Some(condition) = &brk.condition {
             if !condition.holds(&MachineContext {
@@ -875,6 +887,7 @@ impl DebugServer {
             .to_owned(),
             addr: hex16(access.address),
             value: access.value,
+            by: by.map(hex16),
         });
         match brk.run {
             RunMode::Stop => self.stop(
