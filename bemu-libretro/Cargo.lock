@@ -1147,7 +1147,6 @@ version = "0.11.0"
 dependencies = [
  "cpclib-chunks",
  "cpclib-common",
- "cpclib-sna",
  "fs-err",
 ]
 
