@@ -143,7 +143,7 @@ with the power on, a CPC+ gives back its CRTC when it becomes a CPC again.
 The function keys, the menus, the palette and the debug server's routes all run the same
 commands (`crates/bemu-commands`). Debug > Code and memory and Debug > Chips open the debugger's
 windows (registers, disassembly, memory, CRTC, Gate Array, PSG, FDC...); Debug > Breakpoints,
-History, Symbols and Change do what their names say; breakpoints, stepping (in, over, out, a
+History and Change do what their names say (File > Load symbols reads a symbol file); breakpoints, stepping (in, over, out, a
 frame) and counters work without the debug server, which Debug > Debug server starts on demand.
 The BASIC menu loads and exports a listing, steps a statement, runs to a line or stops at one. A
 command that cannot run now (no disc to flip, no script to stop) is greyed out, its tooltip says

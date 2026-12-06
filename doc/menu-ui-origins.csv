@@ -54,7 +54,6 @@ exit,F4; /api/quit; monitor q,draft,all
 debug-run,F8; monitor c; /api/config paused=false,draft,
 debug-pause,F8; /api/config paused=true,draft,
 debug-pause-toggle,F8,added,
-debug-reset,/api/config do_soft_reset,draft,
 debug-step-in,/api/step; monitor s,draft,all debuggers
 debug-step-out,yes,draft,all debuggers
 debug-step-over,monitor n,fixed,all debuggers

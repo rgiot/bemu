@@ -14,5 +14,5 @@ num = "0.4.0"
 # the embedded ROMs of the extensions
 ext-m4 = []
 ext-m4-wifi = ["ext-m4"]
-unidos = []
-orgams = []
+os-unidos = []
+app-orgams = []

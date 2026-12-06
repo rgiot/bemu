@@ -57,7 +57,7 @@ fn the_benediction_discs_run_their_menus() {
 }
 
 /// The machine bemu-droid builds: a 6128, the M4 (SD card in memory), UniDOS and RulezCharge.
-#[cfg(all(feature = "ext-m4", feature = "unidos"))]
+#[cfg(all(feature = "ext-m4", feature = "os-unidos"))]
 fn droid_machine() -> Motherboard {
     use bemu::roms::load_rom;
     let mut motherboard = MotherboardBuilder::default().build();
@@ -104,7 +104,7 @@ fn run(motherboard: &mut Motherboard, typist: &mut Typist, seconds: f64) {
 }
 
 #[test]
-#[cfg(all(feature = "ext-m4", feature = "unidos"))]
+#[cfg(all(feature = "ext-m4", feature = "os-unidos"))]
 fn a_disc_starts_by_itself_on_unidos_and_the_m4() {
     let bytes = disc_with(&[("DATA.DAT", 0x4000, &[0u8; 3000]), ("GAME.BIN", 0x4000, &MARKER)]);
     let disc = load_dsk(&bytes).unwrap();

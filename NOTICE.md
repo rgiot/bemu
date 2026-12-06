@@ -53,7 +53,7 @@ everything. Each is distributed unmodified and stays its authors' property, unde
 | `rulezcharge` | RulezCharge 0.9b2 for the M4 | CPCrulez (<https://cpcrulez.fr>); its licence is unknown. |
 
 Anyone who owns one of these and does not want it here can ask for its removal. Each sits behind
-a Cargo feature (`unidos`, `orgams`, `m4`, `m4-wifi`), so a build can also leave it out.
+a Cargo feature (`os-unidos`, `app-orgams`, `ext-m4`, `ext-m4-wifi`), so a build can also leave it out.
 
 ### Libraries under copyleft or special licences
 

@@ -13,7 +13,7 @@ crate-type = ["cdylib", "rlib"]
 libc = "0.2"
 # The whole machine, the CTM's CRT on the GPU, the M4 (its WiFi: RulezCharge), UniDOS...
 bemu = { path = "../..", default-features = false, features = [
-    "ext-m4", "ext-m4-wifi", "unidos", "ext-albireo", "ext-nova", "ext-playcity", "ext-digiblaster", "ext-willy",
+    "ext-m4", "ext-m4-wifi", "os-unidos", "ext-albireo", "ext-nova", "ext-playcity", "ext-digiblaster", "ext-willy",
     "ext-dandanator",
 ] }
 # the databases catalogues of Amstrad CPC / Amstrad Plus productions

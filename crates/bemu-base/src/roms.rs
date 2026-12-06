@@ -29,26 +29,26 @@ pub static M4: &RomImage = include_bytes!("../../../roms/m4rom.rom");
 #[cfg(feature = "ext-m4-wifi")]
 pub(crate) static RULEZCHARGE: &RomImage = include_bytes!("../../../roms/rulezcharge.rom");
 /// UniDOS 1.51 (Futurs') and its DOS nodes.
-#[cfg(feature = "unidos")]
+#[cfg(feature = "os-unidos")]
 pub(crate) static UNIDOS: &RomImage = include_bytes!("../../../roms/unidos.rom");
-#[cfg(feature = "unidos")]
+#[cfg(feature = "os-unidos")]
 pub(crate) static UNIDOS_NOVA: &RomImage = include_bytes!("../../../roms/unidos-nova.rom");
-#[cfg(feature = "unidos")]
+#[cfg(feature = "os-unidos")]
 pub(crate) static UNIDOS_ALBIREO: &RomImage = include_bytes!("../../../roms/unidos-albireo.rom");
-#[cfg(feature = "unidos")]
+#[cfg(feature = "os-unidos")]
 pub(crate) static UNIDOS_M4: &RomImage = include_bytes!("../../../roms/unidos-m4.rom");
-#[cfg(feature = "unidos")]
+#[cfg(feature = "os-unidos")]
 pub(crate) static UNITOOLS: &RomImage = include_bytes!("../../../roms/unitools.rom");
 /// Orgams (BDC/Madram & co), the assembler and its tools, beta J (2025-12-28).
-#[cfg(feature = "orgams")]
+#[cfg(feature = "app-orgams")]
 pub static ORGAMS: &RomImage = include_bytes!("../../../roms/orgams.rom");
-#[cfg(feature = "orgams")]
+#[cfg(feature = "app-orgams")]
 pub(crate) static ORGEXT: &RomImage = include_bytes!("../../../roms/orgext.rom");
-#[cfg(feature = "orgams")]
+#[cfg(feature = "app-orgams")]
 pub(crate) static MONOGAMS: &RomImage = include_bytes!("../../../roms/monogams.rom");
-#[cfg(feature = "orgams")]
+#[cfg(feature = "app-orgams")]
 pub(crate) static BRICBRAC: &RomImage = include_bytes!("../../../roms/bricbrac.rom");
-#[cfg(feature = "orgams")]
+#[cfg(feature = "app-orgams")]
 pub(crate) static ORGASS: &RomImage = include_bytes!("../../../roms/orgass.rom");
 
 /// An embedded ROM: its name, its bytes, what it is.
@@ -85,7 +85,7 @@ pub(crate) fn embedded_roms() -> Vec<Embedded> {
         RULEZCHARGE,
         "RulezCharge 0.9b2, downloads from cpcrulez.fr (|RZ)",
     ));
-    #[cfg(feature = "unidos")]
+    #[cfg(feature = "os-unidos")]
     roms.extend([
         ("unidos", UNIDOS, "UniDOS 1.51"),
         ("unidos-nova", UNIDOS_NOVA, "UniDOS node for the Nova"),
@@ -97,7 +97,7 @@ pub(crate) fn embedded_roms() -> Vec<Embedded> {
         ("unidos-m4", UNIDOS_M4, "UniDOS node for the M4"),
         ("unitools", UNITOOLS, "UniDOS node UniTools"),
     ]);
-    #[cfg(feature = "orgams")]
+    #[cfg(feature = "app-orgams")]
     roms.extend([
         (
             "orgams",
@@ -148,7 +148,7 @@ pub fn load_rom(spec: &str) -> Result<Vec<u8>, String> {
     }
 }
 
-#[cfg(all(test, feature = "unidos"))]
+#[cfg(all(test, feature = "os-unidos"))]
 mod test {
     use super::*;
 

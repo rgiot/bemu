@@ -51,8 +51,8 @@ ext-nova = ["dep:bemu-ext-nova"]
 ext-booster = ["dep:bemu-ext-booster"]
 ext-dandanator = ["dep:bemu-ext-dandanator"]
 # the ROMs embedded
-unidos = ["bemu-base/unidos"]
-orgams = ["bemu-base/orgams"]
+os-unidos = ["bemu-base/os-unidos"]
+app-orgams = ["bemu-base/app-orgams"]
 # what the program is built with, which some commands depend on: the CRT on the GPU, the
 # interface, the online catalogues
 crt-gpu = ["bemu-display/crt-gpu"]
