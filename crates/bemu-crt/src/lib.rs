@@ -10,6 +10,9 @@
 //!
 //! The phosphors' persistence (afterglow) is part of the model: see [`CrtParams::decay`].
 
+// wgpu's types are deep: proving them `Send` (cubecl's `get_resource`) goes past the default 128
+#![recursion_limit = "256"]
+
 // the geometry the kernels make their tables of: unused without them
 #[cfg_attr(not(feature = "kernels"), allow(dead_code))]
 pub mod params;
