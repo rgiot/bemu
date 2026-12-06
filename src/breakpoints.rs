@@ -138,86 +138,37 @@ impl AdvancedBreakpoint {
     /// `key=value` ones may come in any order; missing ones take their
     /// defaults (EXEC, RW, STOP, mask 0xFFFF, size 1).
     pub fn parse_remu(text: &str) -> Result<Self, String> {
-        let mut brk = Self::exec(0);
-        for field in split_fields(text) {
-            let field = field.trim();
-            if field.is_empty() {
-                continue;
-            }
-            let Some((key, value)) = field.split_once('=') else {
-                match field.to_ascii_uppercase().as_str() {
-                    "EXEC" | "EXECUTE" => brk.kind = BreakpointKind::Exec,
-                    "MEM" | "MEMORY" => brk.kind = BreakpointKind::Memory,
-                    "IO" => brk.kind = BreakpointKind::Io,
-                    "R" | "READ" => brk.access = BreakpointAccess::Read,
-                    "W" | "WRITE" => brk.access = BreakpointAccess::Write,
-                    "RW" | "READWRITE" => brk.access = BreakpointAccess::ReadWrite,
-                    "STOP" | "STOPPER" => brk.run = RunMode::Stop,
-                    "WATCH" | "WATCHER" => brk.run = RunMode::Watch,
-                    other => return Err(format!("unknown breakpoint field {other:?}")),
-                }
-                continue;
-            };
-            let value = value.trim();
-            let number = |max: u32| -> Result<u32, String> {
-                parse_number(value)
-                    .filter(|v| *v <= max)
-                    .ok_or_else(|| format!("{key}={value}: expected a number up to {max}"))
-            };
-            match key.trim().to_ascii_lowercase().as_str() {
-                "addr" | "address" => brk.address = number(0xffff)? as u16,
-                "mask" => brk.mask = number(0xffff)? as u16,
-                "size" => brk.size = number(0x10000)?.clamp(1, 0xffff) as u16,
-                "value" => brk.value = number(0xff)? as u8,
-                "valmask" | "value_mask" => brk.value_mask = number(0xff)? as u8,
-                "name" => {
-                    let name = unquoted(value);
-                    brk.name = (!name.is_empty() && name != "imported").then(|| name.to_owned());
-                }
-                "condition" if !unquoted(value).is_empty() => {
-                    brk.condition = Some(Condition::parse(unquoted(value))?);
-                }
-                // raised from its N-th match on
-                "step" if !value.is_empty() => brk.after = u64::from(number(u32::MAX)?.saturating_sub(1)),
-                "condition" | "step" => {}
-                other => return Err(format!("unknown breakpoint field {other:?}")),
-            }
-        }
+        use cpclib_chunks::{
+            AdvancedRemuBreakPoint, RemuBreakPointAccessMode, RemuBreakPointRunMode,
+            RemuBreakPointType,
+        };
+        // cpclib's reading, the one basm's writing goes with
+        let remu: AdvancedRemuBreakPoint = text.parse()?;
+        let mut brk = Self::exec(remu.addr);
+        brk.kind = match remu.brk_type {
+            RemuBreakPointType::Exec => BreakpointKind::Exec,
+            RemuBreakPointType::Mem => BreakpointKind::Memory,
+            RemuBreakPointType::IO => BreakpointKind::Io,
+        };
+        brk.access = match remu.access_mode {
+            RemuBreakPointAccessMode::Read => BreakpointAccess::Read,
+            RemuBreakPointAccessMode::Write => BreakpointAccess::Write,
+            RemuBreakPointAccessMode::ReadWrite => BreakpointAccess::ReadWrite,
+        };
+        brk.run = match remu.run_mode {
+            RemuBreakPointRunMode::Stop => RunMode::Stop,
+            RemuBreakPointRunMode::Watch => RunMode::Watch,
+        };
+        brk.mask = remu.mask;
+        brk.size = remu.size;
+        brk.value = remu.value;
+        brk.value_mask = remu.val_mask;
+        brk.name = remu.name.map(|name| name.as_ref().to_owned());
+        brk.condition = remu.condition.map(|condition| Condition::parse(condition.as_ref())).transpose()?;
+        // raised from its N-th match on
+        brk.after = remu.step.map_or(0, |step| u64::from(step.saturating_sub(1)));
         Ok(brk)
     }
-}
-
-/// Split on commas outside quotes (names and conditions can hold commas):
-/// basm writes `name="..."`, rasm the directive's own `NAME='...'`.
-fn split_fields(text: &str) -> Vec<String> {
-    let mut fields = vec![String::new()];
-    let mut quote: Option<char> = None;
-    for c in text.chars() {
-        match (quote, c) {
-            (None, '"' | '\'') => {
-                quote = Some(c);
-                fields.last_mut().unwrap().push(c);
-            }
-            (Some(open), _) if c == open => {
-                quote = None;
-                fields.last_mut().unwrap().push(c);
-            }
-            (None, ',') => fields.push(String::new()),
-            _ => fields.last_mut().unwrap().push(c),
-        }
-    }
-    fields
-}
-
-/// A name or a condition without the quotes around it, `"` or `'`.
-fn unquoted(value: &str) -> &str {
-    let value = value.trim();
-    for quote in ['"', '\''] {
-        if let Some(inner) = value.strip_prefix(quote).and_then(|v| v.strip_suffix(quote)) {
-            return inner;
-        }
-    }
-    value
 }
 
 /// Decimal, or hexadecimal with 0x, #, & or $.

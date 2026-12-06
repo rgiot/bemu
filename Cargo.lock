@@ -213,6 +213,7 @@ dependencies = [
  "cpclib",
  "cpclib-asm",
  "cpclib-bemu-api",
+ "cpclib-chunks",
  "cpclib-cpr",
  "cpclib-csl",
  "cpclib-dap",
