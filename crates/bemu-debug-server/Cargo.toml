@@ -36,3 +36,7 @@ futures-util = { version = "0.3", default-features = false }
 # std::time::Instant panics in a browser
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 web-time = "1"
+
+[dev-dependencies]
+# a disc built for the autorun test
+cpclib-disc = { path = "../../../rust.cpcdemotools/cpclib-disc", default-features = false }
