@@ -107,6 +107,13 @@ impl Marquee {
         self
     }
 
+    /// Scrolling all the time, not only under the pointer (a text to be read without moving
+    /// the mouse).
+    pub fn always(mut self, always: bool) -> Self {
+        self.always = always;
+        self
+    }
+
     /// In the monospace font.
     pub fn monospace(mut self) -> Self {
         self.style = egui::TextStyle::Monospace;

@@ -2995,6 +2995,7 @@
    "owner": "Sergio Benitez <sb@sergio.bz>, Alex Crichton <alex@alexcrichton.com>",
    "url": "https://github.com/SergioBenitez/cookie-rs",
    "builds": [
+    "desktop",
     "android"
    ],
    "texts": [
@@ -3016,6 +3017,7 @@
    "owner": "Patrick Fernie <patrick.fernie@gmail.com>",
    "url": "https://github.com/pfernie/cookie_store",
    "builds": [
+    "desktop",
     "android"
    ],
    "texts": [
@@ -3125,6 +3127,7 @@
    "owner": "Thom Chiovoloni <chiovolonit@gmail.com>",
    "url": "https://github.com/thomcc/core_detect",
    "builds": [
+    "desktop",
     "android"
    ],
    "texts": [
@@ -3515,6 +3518,7 @@
    "owner": "Simon Sapin <simon.sapin@exyr.org>",
    "url": "https://github.com/servo/rust-cssparser",
    "builds": [
+    "desktop",
     "android"
    ],
    "texts": [
@@ -4389,6 +4393,7 @@
    "owner": "David Tolnay <dtolnay@gmail.com>",
    "url": "https://github.com/dtolnay/dtoa",
    "builds": [
+    "desktop",
     "android"
    ],
    "texts": [
@@ -4410,6 +4415,7 @@
    "owner": "Xidorn Quan <me@upsuper.org>",
    "url": "https://github.com/upsuper/dtoa-short",
    "builds": [
+    "desktop",
     "android"
    ],
    "texts": [
@@ -4472,6 +4478,7 @@
    "owner": "June McEnroe <june@causal.agency>, Carlo Federico Vescovo <vescovocarlofederico@gmail.com>",
    "url": "https://github.com/rust-scraper/ego-tree",
    "builds": [
+    "desktop",
     "android"
    ],
    "texts": [
@@ -4665,6 +4672,7 @@
    "owner": "Henri Sivonen <hsivonen@hsivonen.fi>",
    "url": "https://github.com/hsivonen/encoding_rs",
    "builds": [
+    "desktop",
     "android"
    ],
    "texts": [
@@ -5746,6 +5754,7 @@
    "owner": "Keegan McAllister <kmcallister@mozilla.com>",
    "url": "https://github.com/servo/futf",
    "builds": [
+    "desktop",
     "android"
    ],
    "texts": [
@@ -5886,6 +5895,7 @@
    "owner": "cbreeden <github@u.breeden.cc>",
    "url": "https://github.com/cbreeden/fxhash",
    "builds": [
+    "desktop",
     "android"
    ],
    "texts": [
@@ -5985,6 +5995,7 @@
    "owner": "The Rust Project Developers",
    "url": "https://github.com/rust-lang/getopts",
    "builds": [
+    "desktop",
     "android"
    ],
    "texts": [
@@ -6633,6 +6644,7 @@
    "owner": "The html5ever Project Developers",
    "url": "https://github.com/servo/html5ever",
    "builds": [
+    "desktop",
     "android"
    ],
    "texts": [
@@ -8457,6 +8469,7 @@
    "owner": "Jonathan Reem <jonathan.reem@gmail.com>",
    "url": "https://github.com/reem/rust-mac.git",
    "builds": [
+    "desktop",
     "android"
    ],
    "texts": [
@@ -8503,6 +8516,7 @@
    "owner": "The html5ever Project Developers",
    "url": "https://github.com/servo/html5ever",
    "builds": [
+    "desktop",
     "android"
    ],
    "texts": [
@@ -8543,6 +8557,7 @@
    "owner": null,
    "url": "https://github.com/SimonSapin/rust-std-candidates",
    "builds": [
+    "desktop",
     "android"
    ],
    "texts": [
@@ -9240,6 +9255,7 @@
    "owner": "bluss",
    "url": "https://github.com/bluss/arrayvec",
    "builds": [
+    "desktop",
     "android"
    ],
    "texts": [
@@ -10596,6 +10612,7 @@
    "owner": "Steven Fackler <sfackler@gmail.com>",
    "url": "https://github.com/sfackler/rust-phf",
    "builds": [
+    "desktop",
     "android"
    ],
    "texts": [
@@ -10632,6 +10649,7 @@
    "owner": "Steven Fackler <sfackler@gmail.com>",
    "url": "https://github.com/sfackler/rust-phf",
    "builds": [
+    "desktop",
     "android"
    ],
    "texts": [
@@ -10649,6 +10667,7 @@
    "owner": "Steven Fackler <sfackler@gmail.com>",
    "url": "https://github.com/sfackler/rust-phf",
    "builds": [
+    "desktop",
     "android"
    ],
    "texts": [
@@ -10666,6 +10685,7 @@
    "owner": "Steven Fackler <sfackler@gmail.com>",
    "url": "https://github.com/rust-phf/rust-phf",
    "builds": [
+    "desktop",
     "android"
    ],
    "texts": [
@@ -10702,6 +10722,7 @@
    "owner": "Steven Fackler <sfackler@gmail.com>",
    "url": "https://github.com/sfackler/rust-phf",
    "builds": [
+    "desktop",
     "android"
    ],
    "texts": [
@@ -10829,6 +10850,7 @@
    "owner": "The image-rs Developers",
    "url": "https://github.com/image-rs/image-png",
    "builds": [
+    "desktop",
     "android"
    ],
    "texts": [
@@ -11069,6 +11091,7 @@
    "owner": "Emilio Cobos Álvarez <emilio@crisal.io>",
    "url": "https://github.com/emilio/precomputed-hash",
    "builds": [
+    "desktop",
     "android"
    ],
    "texts": [
@@ -12861,6 +12884,7 @@
    "owner": "June McEnroe <june@causal.agency>",
    "url": "https://github.com/causal-agent/scraper",
    "builds": [
+    "desktop",
     "android"
    ],
    "texts": [
@@ -12937,6 +12961,7 @@
    "owner": "The Servo Project Developers",
    "url": "https://github.com/servo/servo",
    "builds": [
+    "desktop",
     "android"
    ],
    "texts": [
@@ -13196,6 +13221,7 @@
    "owner": "The Servo Project Developers",
    "url": "https://github.com/servo/servo",
    "builds": [
+    "desktop",
     "android"
    ],
    "texts": [
@@ -13414,6 +13440,7 @@
    "owner": "Frank Denis <github@pureftpd.org>",
    "url": "https://github.com/jedisct1/rust-siphash",
    "builds": [
+    "desktop",
     "android"
    ],
    "texts": [
@@ -13890,6 +13917,7 @@
    "owner": "The Servo Project Developers",
    "url": "https://github.com/servo/string-cache",
    "builds": [
+    "desktop",
     "android"
    ],
    "texts": [
@@ -14157,6 +14185,7 @@
    "owner": "Keegan McAllister <mcallister.keegan@gmail.com>, Simon Sapin <simon.sapin@exyr.org>, Chris Morgan <me@chrismorgan.info>",
    "url": "https://github.com/servo/tendril",
    "builds": [
+    "desktop",
     "android"
    ],
    "texts": [
@@ -15455,6 +15484,7 @@
    "owner": "Simon Sapin <simon.sapin@exyr.org>",
    "url": "https://github.com/SimonSapin/rust-utf8",
    "builds": [
+    "desktop",
     "android"
    ],
    "texts": [

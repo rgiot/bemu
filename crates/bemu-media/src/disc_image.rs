@@ -328,6 +328,24 @@ impl DiscImage {
         self.bitstream.as_mut().map(crate::hfe::Bitstream::save)
     }
 
+    /// The disc as an image file: an HFE image (version 3) when `hfe` (its bitstream with what
+    /// the FDC wrote, or its sectors encoded by the library when it came from a DSK), else an
+    /// extended DSK (its sectors, whatever it was loaded from).
+    pub fn encoded(&self, hfe: bool) -> Result<Vec<u8>, String> {
+        if !hfe {
+            return Ok(self.to_bytes());
+        }
+        match self.clone().save_hfe() {
+            Some(bytes) => bytes,
+            None => crate::hfe::Bitstream::from_dsk(&self.to_bytes()),
+        }
+    }
+
+    /// Whether it was loaded from an HFE image (it is saved as one).
+    pub fn is_hfe(&self) -> bool {
+        self.bitstream.is_some()
+    }
+
     pub fn nb_tracks(&self) -> u8 {
         self.nb_tracks
     }
@@ -587,7 +605,10 @@ pub fn load_disc_bytes(bytes: &[u8], name: &str, entry: Option<&str>) -> Result<
     if let Some(entry) = entry {
         return Err(format!("{name} is not an archive, it has no {entry}"));
     }
-    if crate::hfe::Bitstream::is_hfe(bytes) || has_extension(name, &["hfe"]) {
+    // by the content: a DSK named .hfe (as some assemblers write them) is a DSK
+    let dsk = bytes.len() >= 8
+        && (bytes[..8].eq_ignore_ascii_case(b"MV - CPC") || bytes[..8].eq_ignore_ascii_case(b"EXTENDED"));
+    if crate::hfe::Bitstream::is_hfe(bytes) || (!dsk && has_extension(name, &["hfe"])) {
         let (bitstream, found) = crate::hfe::Bitstream::load(bytes)?;
         return Ok(DiscImage::from_bitstream(bitstream, &found));
     }
@@ -849,10 +870,16 @@ pub fn split_disc_spec(spec: &str) -> (&str, Option<&str>) {
 #[cfg(not(target_arch = "wasm32"))]
 pub fn save_disc_file(spec: &str, image: &DiscImage) -> Result<(), String> {
     let (path, entry) = split_disc_spec(spec);
-    let content = match image.clone().save_hfe() {
-        Some(hfe) => hfe?,
-        None => image.to_bytes(),
+    // the format the file's name says (.hfe, .dsk), else the one it was loaded from
+    let named = entry.unwrap_or(path);
+    let hfe = if has_extension(named, &["hfe"]) {
+        true
+    } else if has_extension(named, &["dsk"]) {
+        false
+    } else {
+        image.is_hfe()
     };
+    let content = image.encoded(hfe)?;
     if has_extension(path, &["7z", "rar", "gz", "tgz"]) {
         return Err(format!(
             "{path}: a 7z, RAR or tar.gz archive cannot be written back"
@@ -1205,6 +1232,37 @@ mod test {
         // and from a zip
         let zipped = load_disc_bytes(&zip_of(&[("rhino.hfe", &hfe)]), "rhino.zip", None).unwrap();
         same_sectors(&zipped, &load_dsk(&rhino).unwrap());
+    }
+
+    /// A DSK named .hfe (rasm and some tools write them) is read as the DSK it is; converting
+    /// writes the other format for real, both ways, the sectors kept.
+    #[test]
+    fn a_disc_is_read_by_its_content_and_converted_for_real() {
+        let rhino = std::fs::read(repo_path("validation/RHINO.DSK")).unwrap();
+        let dsk = load_disc_bytes(&rhino, "rhino.hfe", None).unwrap();
+        assert!(!dsk.is_hfe());
+        same_sectors(&dsk, &load_dsk(&rhino).unwrap());
+
+        let hfe = dsk.encoded(true).unwrap();
+        assert!(hfe.starts_with(b"HXCHFEV3"), "an HFE image, not a DSK named .hfe");
+        let from_hfe = load_disc_bytes(&hfe, "rhino.hfe", None).unwrap();
+        assert!(from_hfe.is_hfe());
+        same_sectors(&from_hfe, &dsk);
+
+        let back = from_hfe.encoded(false).unwrap();
+        assert!(back.starts_with(b"EXTENDED"));
+        same_sectors(&load_disc_bytes(&back, "rhino.dsk", None).unwrap(), &dsk);
+
+        // a file written by its extension
+        let dir = std::env::temp_dir().join(format!("bemu_convert_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("rhino.hfe");
+        save_disc_file(path.to_str().unwrap(), &dsk).unwrap();
+        assert!(std::fs::read(&path).unwrap().starts_with(b"HXCHFEV3"));
+        let path = dir.join("rhino.dsk");
+        save_disc_file(path.to_str().unwrap(), &from_hfe).unwrap();
+        assert!(std::fs::read(&path).unwrap().starts_with(b"EXTENDED"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

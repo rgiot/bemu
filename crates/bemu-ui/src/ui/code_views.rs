@@ -334,13 +334,19 @@ const MIN_ROWS: usize = 8;
 const MAX_ROWS: usize = 200;
 /// A row of the list, in points.
 const ROW: f32 = 18.0;
-/// The columns of the list: the arcs and breakpoints, the address, the labels, the bytes.
+/// The columns of the list: the arcs, the breakpoint, the address, the labels, the bytes, the
+/// instruction (the room left, this at least), its cost, the button to where it goes; then the
+/// scroll bar. Between two columns, `GAP`.
 const GUTTER: f32 = 44.0;
-const ADDRESS: f32 = 44.0;
-const LABEL: f32 = 130.0;
-const BYTES: f32 = 92.0;
-const TEXT: f32 = 230.0;
-const COST: f32 = 64.0;
+const DOT: f32 = 16.0;
+const ADDRESS: f32 = 36.0;
+const LABEL: f32 = 140.0;
+const BYTES: f32 = 84.0;
+const TEXT: f32 = 220.0;
+const COST: f32 = 56.0;
+const BRANCH: f32 = 70.0;
+const BAR: f32 = 10.0;
+const GAP: f32 = 6.0;
 /// How far after a label an operand is still written `label+N` (a byte of an instruction it
 /// patches, an entry of a table).
 const OPERAND_NEAR: u16 = 3;
@@ -566,13 +572,29 @@ pub fn disassembly(
         egui::Color32::from_rgb(255, 236, 150)
     };
     let pc_bar = egui::Color32::from_rgb(240, 180, 0);
-    let width = GUTTER + ADDRESS + LABEL + BYTES + TEXT + COST + 70.0;
+    // the list takes the window's width: the instruction column what is left
+    let fixed = GUTTER + DOT + ADDRESS + LABEL + BYTES + COST + BRANCH + 7.0 * GAP;
+    let width = (ui.available_width() - BAR - GAP).max(fixed + TEXT);
+    let text_width = width - fixed;
     let (list, list_response) = ui.allocate_exact_size(
-        egui::vec2(width + 12.0, ROW * rows as f32),
+        egui::vec2(width + GAP + BAR, ROW * rows as f32),
         egui::Sense::hover(),
     );
     let mut rows_y = Vec::with_capacity(instructions.len());
     let gutter = egui::Rect::from_min_size(list.min, egui::vec2(GUTTER, list.height()));
+    // the columns' left edges, from the list's
+    let columns: Vec<(f32, f32)> = {
+        let widths = [GUTTER, DOT, ADDRESS, LABEL, BYTES, text_width, COST, BRANCH];
+        let mut x = 0.0;
+        widths
+            .iter()
+            .map(|&w| {
+                let at = (x, w);
+                x += w + GAP;
+                at
+            })
+            .collect()
+    };
     let mut list_ui = ui.new_child(
         egui::UiBuilder::new()
             .max_rect(egui::Rect::from_min_size(list.min, egui::vec2(width, list.height())))
@@ -599,19 +621,23 @@ pub fn disassembly(
         } else if index % 2 == 1 {
             ui_list.painter().rect_filled(row, 0.0, visuals.faint_bg_color);
         }
-        let mut row_ui = ui_list.new_child(
-            egui::UiBuilder::new()
-                .max_rect(row)
-                .layout(egui::Layout::left_to_right(egui::Align::Center)),
-        );
-        let ui = &mut row_ui;
+        // a column of the row, as a Ui of its own
+        let cell = |ui: &mut egui::Ui, column: usize| {
+            let (x, w) = columns[column];
+            ui.new_child(
+                egui::UiBuilder::new()
+                    .max_rect(egui::Rect::from_min_size(
+                        row.min + egui::vec2(x, 0.0),
+                        egui::vec2(w, ROW),
+                    ))
+                    .layout(egui::Layout::left_to_right(egui::Align::Center)),
+            )
+        };
         let strong = |text: egui::RichText| if here { text.strong() } else { text };
-        // the gutter: the arcs (painted after), the breakpoint
-        ui.add_space(GUTTER - 16.0);
         let marked = target
             .debugger()
             .is_some_and(|d| d.has_exec_breakpoint(at, mb));
-        if breakpoint_dot(ui, marked)
+        if breakpoint_dot(&mut cell(ui_list, 1), marked)
             .on_hover_text(if marked {
                 "Remove the breakpoint"
             } else {
@@ -621,7 +647,6 @@ pub fn disassembly(
         {
             push(bus, "breakpoint-toggle", Some(Arg::Number(i64::from(at))));
         }
-        ui.add_space(2.0);
         let mut menu = |ui: &mut egui::Ui, new_address: &mut Option<u16>, links: &mut Vec<Link>| {
             if ui.button("Run to here").clicked() {
                 push(bus, "debug-run-to-address", Some(Arg::Number(i64::from(at))));
@@ -666,15 +691,15 @@ pub fn disassembly(
                 ui.close();
             }
         };
-        let address = ui
-            .add_sized(
-                [ADDRESS, ROW],
+        let address = cell(ui_list, 2)
+            .add(
                 egui::Label::new(strong(egui::RichText::new(format!("{at:04X}")).monospace()))
                     .sense(egui::Sense::click()),
             )
             .on_hover_text("Right click: run to here, set the PC, breakpoint, memory");
         address.context_menu(|ui| menu(ui, &mut new_address, links));
-        // the labels: a column of its own width, a long one scrolls under the pointer
+        // the labels: a column of its own width, a long one scrolling under the pointer (and
+        // always on the PC's row)
         let labels = row_labels(at, instruction.bytes.len(), name_at);
         let label_color = if here {
             visuals.strong_text_color()
@@ -689,7 +714,8 @@ pub fn disassembly(
         .monospace()
         .color(label_color)
         .width(LABEL)
-        .show(ui);
+        .always(here)
+        .show(&mut cell(ui_list, 3));
         if !labels.is_empty() {
             label
                 .on_hover_text(format!(
@@ -702,8 +728,7 @@ pub fn disassembly(
             .iter()
             .map(|b| format!("{b:02X}"))
             .collect();
-        ui.add_sized(
-            [BYTES, ROW],
+        cell(ui_list, 4).add(
             egui::Label::new(
                 egui::RichText::new(hex.join(" "))
                     .monospace()
@@ -725,10 +750,9 @@ pub fn disassembly(
             } else {
                 visuals.text_color()
             })
-            .width(TEXT)
-            .show(ui);
-        ui.add_sized(
-            [COST, ROW],
+            .width(text_width)
+            .show(&mut cell(ui_list, 5));
+        cell(ui_list, 6).add(
             egui::Label::new(
                 egui::RichText::new(match instruction.cost {
                     Some(nops) => format!("{nops} NOP{}", if nops == 1 { "" } else { "s" }),
@@ -739,7 +763,7 @@ pub fn disassembly(
         );
         // ACE's "» &1F25": the disassembly from where it goes
         if let Some(destination) = branch.and_then(|(target, _)| target) {
-            if ui
+            if cell(ui_list, 7)
                 .small_button(format!("» &{destination:04X}"))
                 .on_hover_text("Disassemble from there")
                 .clicked()
@@ -766,10 +790,7 @@ pub fn disassembly(
         }
     }
     // the bar: the 64K, the rows shown on it; a click or a drag goes there
-    let bar = egui::Rect::from_min_max(
-        egui::pos2(list.right() - 10.0, list.top()),
-        list.max,
-    );
+    let bar = egui::Rect::from_min_max(egui::pos2(list.right() - BAR, list.top()), list.max);
     let bar_response = ui.interact(
         bar,
         ui.make_persistent_id((id, "bar")),

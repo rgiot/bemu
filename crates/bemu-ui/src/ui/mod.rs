@@ -818,6 +818,9 @@ fn apply_zoom(ctx: &egui::Context, target: &dyn CommandTarget) {
 }
 
 #[cfg(test)]
+mod render_dump;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use bemu_commands::commands::{CommandBus, CommandTarget, HostSettings};

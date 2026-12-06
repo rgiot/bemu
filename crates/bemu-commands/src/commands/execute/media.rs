@@ -299,8 +299,10 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
                 host(
                     target,
                     HostRequest::SaveFile {
+                        data: image
+                            .encoded(output.to_ascii_lowercase().ends_with(".hfe"))
+                            .map_err(failed)?,
                         name: output,
-                        data: image.to_bytes(),
                     },
                 )
             }
