@@ -1348,6 +1348,7 @@ name = "cpclib-cpr"
 version = "0.11.0"
 dependencies = [
  "cpclib-common",
+ "cpclib-sna",
  "fs-err",
 ]
 
