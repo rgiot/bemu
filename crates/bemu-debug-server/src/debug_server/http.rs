@@ -249,10 +249,18 @@ fn typed_routes() -> ApiRouter<Shared> {
             "the BASIC program as statements", "The BASIC program as lines of statements with their addresses.";
         post_with "/api/basic_step" (DocQuery<BasicStep>, NoInput) -> axum::Json<CommandAck>:
             "run to the next BASIC statement or line", "Run to the next statement (or line), then stop (a basic_bp event, reason step).";
+        post_with "/api/basic_pause" (NoInput, NoInput) -> axum::Json<CommandAck>:
+            "stop the BASIC program", "Stop the BASIC program at its next statement (a basic_bp event, reason pause).";
+        get_with "/api/basic_program" (NoInput, NoInput) -> axum::Json<BasicProgramInfo>:
+            "the BASIC program's summary",
+            "Its lines (hidden ones counted), size, the line run, the interpreter's areas and pointers, its GOSUB/FOR/WHILE stack.";
+        get_with "/api/basic_vars" (DocQuery<BasicVarsQuery>, NoInput) -> axum::Json<BasicVariables>:
+            "the BASIC variables and arrays", "The variables, DEF FNs and arrays, decoded for the machine's BASIC (1.0 or 1.1).";
         get_with "/api/basic_bp" (NoInput, NoInput) -> axum::Json<BasicBreakpoints>:
-            "the BASIC line breakpoints", "The BASIC line breakpoints.";
+            "the BASIC breakpoints", "The BASIC line and statement breakpoints.";
         post_with "/api/basic_bp" (NoInput, TextBody) -> axum::Json<BasicBreakpointsSet>:
-            "replace the BASIC line breakpoints", "The body: comma-separated line numbers; empty clears.";
+            "replace the BASIC breakpoints",
+            "The body: comma-separated line numbers and statement addresses (&HHHH, as /api/basic_listing gives them); empty clears.";
         post_with "/api/basic_runto" (DocQuery<BasicRunTo>, NoInput) -> axum::Json<CommandAck>:
             "run to a BASIC line or statement, once", "Run to a line or a statement, once, then stop (a basic_bp event, reason runto).";
         get_with "/api/doc" (DocQuery<api::DocQuery>, NoInput) -> axum::Json<Value>:

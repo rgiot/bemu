@@ -6,7 +6,7 @@ use bemu_commands::commands::{self, state, Arg, Command, CommandBus, CommandSpec
 /// The menu bar.
 /// What the Window menu asks.
 pub(crate) enum WindowAction {
-    Focus(u8),
+    Focus(super::window::ViewId),
     CloseAll,
 }
 
@@ -16,7 +16,7 @@ pub fn bar(
     ui: &mut egui::Ui,
     target: &dyn CommandTarget,
     bus: &mut CommandBus,
-    windows: &[(u8, String)],
+    windows: &[(super::window::ViewId, String)],
 ) -> Option<WindowAction> {
     let mut action = None;
     egui::MenuBar::new().ui(ui, |ui| {

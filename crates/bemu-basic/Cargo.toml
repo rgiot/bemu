@@ -12,6 +12,8 @@ bemu-base = { path = "../bemu-base" }
 bemu-media = { path = "../bemu-media" }
 bemu-chips = { path = "../bemu-chips" }
 bemu-core = { path = "../bemu-core" }
+# the BASIC debugger's types (shared with the debug API)
+bemu-api = { package = "cpclib-bemu-api", path = "../../../rust.cpcdemotools/cpclib-bemu-api" }
 bemu-ext-m4 = { path = "../bemu-ext-m4", optional = true }
 # the CSL key_output syntax of the typed text
 cpclib-csl = { path = "../../../rust.cpcdemotools/cpclib-csl" }

@@ -67,6 +67,8 @@ pub(crate) struct Marquee {
     strong: bool,
     color: Option<egui::Color32>,
     max_width: Option<f32>,
+    /// Exactly this wide, however short the text (a column).
+    width: Option<f32>,
     button: bool,
     selected: bool,
     always: bool,
@@ -80,6 +82,7 @@ impl Marquee {
             strong: false,
             color: None,
             max_width: None,
+            width: None,
             button: false,
             selected: false,
             always: false,
@@ -95,6 +98,24 @@ impl Marquee {
     /// The widest it gets, in points (also bounded by the room there is).
     pub fn max_width(mut self, width: f32) -> Self {
         self.max_width = Some(width);
+        self
+    }
+
+    /// Exactly `width` points wide, however short the text: a column of a table.
+    pub fn width(mut self, width: f32) -> Self {
+        self.width = Some(width);
+        self
+    }
+
+    /// In the monospace font.
+    pub fn monospace(mut self) -> Self {
+        self.style = egui::TextStyle::Monospace;
+        self
+    }
+
+    /// In `color`.
+    pub fn color(mut self, color: egui::Color32) -> Self {
+        self.color = Some(color);
         self
     }
 
@@ -122,7 +143,10 @@ impl Marquee {
         let natural = ui.painter().layout_no_wrap(self.text.clone(), font.clone(), color).size();
         let pad = if self.button { egui::vec2(6.0, 2.0) } else { egui::Vec2::ZERO };
         let room = ui.available_width().max(40.0);
-        let width = (natural.x + 2.0 * pad.x).min(self.max_width.unwrap_or(room).min(room));
+        let width = match self.width {
+            Some(width) => width,
+            None => (natural.x + 2.0 * pad.x).min(self.max_width.unwrap_or(room).min(room)),
+        };
         let sense = if self.button { egui::Sense::click() } else { egui::Sense::hover() };
         let (rect, response) = ui.allocate_exact_size(egui::vec2(width, natural.y + 2.0 * pad.y), sense);
         if ui.is_rect_visible(rect) {

@@ -32,6 +32,8 @@ pub(crate) struct Prompt {
     initial: (i64, f64),
     browser: Option<FileBrowser>,
     focused: bool,
+    /// The BASIC line chosen in the list.
+    selected: usize,
 }
 
 impl Prompt {
@@ -58,6 +60,7 @@ impl Prompt {
             initial: (number, decimal),
             browser,
             focused: false,
+            selected: 0,
         }
     }
 
@@ -81,6 +84,20 @@ impl Prompt {
                     return;
                 }
                 match &self.question.kind {
+                    ArgKind::BasicLine => {
+                        let mut focus = !self.focused;
+                        self.focused = true;
+                        let taken = super::basic::line_picker(
+                            ui,
+                            target.motherboard(),
+                            &mut self.text,
+                            &mut self.selected,
+                            &mut focus,
+                        );
+                        if let Some(line) = taken {
+                            answer = Answer::Given(id, Arg::Number(i64::from(line)));
+                        }
+                    }
                     ArgKind::Choice(choices) => {
                         for (value, label) in *choices {
                             if ui.button(*label).clicked() {
