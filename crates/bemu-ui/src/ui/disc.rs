@@ -1,0 +1,1151 @@
+//! The disc editor (Tools > Disc tools > Disc editor): the disc of a drive, as WinAPE's Disc
+//! Editor shows it. Its File system tab lists the AMSDOS files (cpclib-disc's reading, see
+//! [`bemu_media::amsdos`]) to import, export, copy to the other drive, rename, delete and change
+//! the attributes or header of. Its Sector editor tab shows a sector's bytes to change, and its
+//! ID, flags and copies. Every change goes through the `disc-edit` and `drive-x-import-file`
+//! commands.
+
+use std::collections::BTreeSet;
+use std::hash::{Hash, Hasher};
+
+use bemu_chips::fdc::FdcDrive;
+use bemu_commands::commands::{Arg, CommandBus, CommandTarget};
+use bemu_media::amsdos::{self, Catalogue, FileInfo};
+use bemu_media::disc_image::{DiscImage, SectorEdit};
+use serde_json::{json, Value};
+
+use super::files::FileBrowser;
+use super::views::push;
+use super::window::{Cx, ViewWindow};
+
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+enum Tab {
+    #[default]
+    Files,
+    Sectors,
+}
+
+/// What the file browser shown in the window is for.
+enum Browse {
+    Import,
+    Export(Vec<String>),
+}
+
+/// The properties of a file being changed.
+struct Properties {
+    key: String,
+    name: String,
+    user: u8,
+    read_only: bool,
+    system: bool,
+    /// Type, load and execution addresses (hexadecimal), when the file has a header.
+    header: Option<(u8, String, String)>,
+}
+
+/// The ID and flags of a sector being changed.
+struct Details {
+    side: u8,
+    track: u8,
+    index: usize,
+    id: [String; 4],
+    edit: SectorEdit,
+}
+
+/// The catalogue read, kept while the disc does not change.
+#[derive(Default)]
+struct Cached {
+    hash: Option<u64>,
+    catalogue: Option<Result<Catalogue, String>>,
+}
+
+impl Cached {
+    fn of(&mut self, disc: &DiscImage) -> &Result<Catalogue, String> {
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        for track in 0..disc.nb_tracks() {
+            if let Some(t) = disc.track(0, track) {
+                for sector in &t.sectors {
+                    (sector.r, &sector.data).hash(&mut hasher);
+                }
+            }
+        }
+        let hash = hasher.finish();
+        if self.hash != Some(hash) || self.catalogue.is_none() {
+            self.hash = Some(hash);
+            self.catalogue = Some(amsdos::catalogue(disc));
+        }
+        self.catalogue.as_ref().expect("read above")
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct DiscWindow {
+    drive: usize,
+    tab: Tab,
+    show_system: bool,
+    /// A header is added to the files imported without one, and taken off the files exported.
+    headers: bool,
+    selected: BTreeSet<String>,
+    /// The file the next Shift+click selects from.
+    anchor: Option<String>,
+    /// When the selection was last made by a click (a slower second click renames).
+    selected_at: f64,
+    renaming: Option<(String, String)>,
+    properties: Option<Properties>,
+    browser: Option<(Browse, FileBrowser)>,
+    cached: Cached,
+    // the sector editor
+    side: u8,
+    track: u8,
+    sector: usize,
+    copy: usize,
+    cursor: usize,
+    /// The high nibble typed of the byte under the cursor.
+    nibble: Option<u8>,
+    details: Option<Details>,
+    /// The host has files (else what is exported is downloaded, and imported by the page).
+    files_here: bool,
+}
+
+const ROW: f32 = 18.0;
+const NAME: f32 = 120.0;
+const SIZE: f32 = 48.0;
+const KIND: f32 = 150.0;
+const ADDRESS: f32 = 52.0;
+const ATTR: f32 = 36.0;
+const BYTES_PER_ROW: usize = 16;
+
+fn drive_of(index: usize) -> FdcDrive {
+    if index == 0 {
+        FdcDrive::A
+    } else {
+        FdcDrive::B
+    }
+}
+
+fn letter(index: usize) -> &'static str {
+    ["a", "b"][index & 1]
+}
+
+fn edit(bus: &mut CommandBus, change: Value) {
+    push(bus, "disc-edit", Some(Arg::Text(change.to_string())));
+}
+
+fn hex(text: &str) -> Option<u16> {
+    let t = text.trim().trim_start_matches(['&', '#', '$']);
+    let t = t.strip_prefix("0x").unwrap_or(t);
+    u16::from_str_radix(t, 16).ok()
+}
+
+impl ViewWindow for DiscWindow {
+    fn ui(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {
+        let (target, bus, _) = cx.parts();
+        ui.horizontal(|ui| {
+            for index in 0..2 {
+                ui.selectable_value(&mut self.drive, index, format!("Drive {}", ["A", "B"][index]));
+            }
+            ui.separator();
+            ui.selectable_value(&mut self.tab, Tab::Files, "File system");
+            ui.selectable_value(&mut self.tab, Tab::Sectors, "Sector editor");
+        });
+        let drive = drive_of(self.drive);
+        let Some(disc) = target.motherboard().fdc().image(drive) else {
+            ui.separator();
+            ui.weak(format!("No disc in drive {}", ["A", "B"][self.drive]));
+            return;
+        };
+        if let Some(file) = target
+            .settings()
+            .and_then(|s| s.media.discs[self.drive].clone())
+        {
+            ui.weak(file);
+        }
+        ui.separator();
+        match self.tab {
+            Tab::Files => self.files(ui, target, bus, disc),
+            Tab::Sectors => self.sectors(ui, bus, disc),
+        }
+    }
+
+    fn save(&self) -> Value {
+        json!({ "drive": self.drive, "sectors": self.tab == Tab::Sectors,
+                "system": self.show_system, "headers": self.headers })
+    }
+
+    fn load(&mut self, saved: &Value) {
+        self.drive = saved["drive"].as_u64().unwrap_or(0).min(1) as usize;
+        if saved["sectors"].as_bool() == Some(true) {
+            self.tab = Tab::Sectors;
+        }
+        self.show_system = saved["system"].as_bool().unwrap_or(false);
+        self.headers = saved["headers"].as_bool().unwrap_or(false);
+    }
+}
+
+/// `DATA (SS 40)`: the format, the sides and the tracks.
+fn geometry(format: &str, disc: &DiscImage) -> String {
+    format!(
+        "{format} ({} {})",
+        if disc.is_double_sided() { "DS" } else { "SS" },
+        disc.nb_tracks()
+    )
+}
+
+impl DiscWindow {
+    fn files(&mut self, ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut CommandBus, disc: &DiscImage) {
+        let catalogue = match self.cached.of(disc) {
+            Ok(catalogue) => catalogue.clone(),
+            Err(error) => {
+                ui.label(format!("Not an AMSDOS disc: {error}"));
+                ui.weak("Its sectors are in the Sector editor");
+                return;
+            }
+        };
+        let shown: Vec<&FileInfo> = catalogue
+            .files
+            .iter()
+            .filter(|f| self.show_system || !f.system)
+            .collect();
+        self.selected
+            .retain(|key| catalogue.files.iter().any(|f| f.key() == *key));
+        let selection: Vec<String> = shown
+            .iter()
+            .map(|f| f.key())
+            .filter(|key| self.selected.contains(key))
+            .collect();
+        let other = 1 - self.drive;
+        let other_has_disc = target.motherboard().fdc().has_disk(drive_of(other));
+        let files_here = target.has_file_system();
+        self.files_here = files_here;
+
+        ui.horizontal_wrapped(|ui| {
+            ui.checkbox(&mut self.show_system, "Show system files");
+            ui.checkbox(&mut self.headers, "Add/Remove AMSDOS headers")
+                .on_hover_text("A binary header is added to the files imported without one; the header is taken off the files exported");
+        });
+        ui.horizontal_wrapped(|ui| {
+            if ui.button("Import…").on_hover_text("Write a file of the host on the disc").clicked() {
+                if files_here {
+                    self.browser = Some((Browse::Import, FileBrowser::open(&[])));
+                } else {
+                    push(bus, &format!("drive-{}-import-file", letter(self.drive)), None);
+                }
+            }
+            let some = !selection.is_empty();
+            if ui.add_enabled(some, egui::Button::new("Export…")).on_hover_text("Write the files selected on the host").clicked() {
+                if files_here {
+                    self.browser = Some((Browse::Export(selection.clone()), FileBrowser::folder()));
+                } else {
+                    self.export(bus, &selection, None);
+                }
+            }
+            if ui
+                .add_enabled(some && other_has_disc, egui::Button::new(format!("Copy to {}", ["A", "B"][other])))
+                .on_hover_text("Copy the files selected to the disc of the other drive")
+                .clicked()
+            {
+                edit(bus, json!({ "op": "copy", "drive": letter(self.drive), "files": selection, "to": letter(other) }));
+            }
+            if ui.add_enabled(selection.len() == 1, egui::Button::new("Rename")).clicked() {
+                self.start_renaming(&selection[0]);
+            }
+            if ui.add_enabled(some, egui::Button::new("Delete")).clicked() {
+                self.delete(bus, &selection);
+            }
+            if ui.add_enabled(selection.len() == 1, egui::Button::new("Properties")).clicked() {
+                if let Some(file) = catalogue.files.iter().find(|f| f.key() == selection[0]) {
+                    self.properties = Some(Properties::of(file));
+                }
+            }
+        });
+
+        if let Some((browse, browser)) = &mut self.browser {
+            ui.separator();
+            ui.label(match browse {
+                Browse::Import => "The file to put on the disc:",
+                Browse::Export(_) => "The folder to write the files in:",
+            });
+            let chosen = browser.show(ui);
+            let cancelled = ui.button("Cancel").clicked();
+            if let Some(path) = chosen {
+                match browse {
+                    Browse::Import => push(
+                        bus,
+                        &format!("drive-{}-import-file", letter(self.drive)),
+                        Some(Arg::Text(json!({ "path": path, "header": self.headers }).to_string())),
+                    ),
+                    Browse::Export(files) => {
+                        let files = files.clone();
+                        self.export(bus, &files, Some(path.display().to_string()));
+                    }
+                }
+                self.browser = None;
+            } else if cancelled {
+                self.browser = None;
+            }
+            return;
+        }
+
+        if let Some(properties) = &mut self.properties {
+            if let Some(change) = properties.show(ui) {
+                if let Some(changes) = change {
+                    for change in changes {
+                        edit(bus, json!(change).as_object().map_or(Value::Null, |c| {
+                            let mut c = c.clone();
+                            c.insert("drive".into(), json!(letter(self.drive)));
+                            Value::Object(c)
+                        }));
+                    }
+                }
+                self.properties = None;
+            }
+            ui.separator();
+        }
+
+        self.list(ui, bus, &shown, other_has_disc.then_some(other));
+
+        ui.separator();
+        ui.horizontal(|ui| {
+            ui.label(format!(
+                "{} selected of {} ({}K free)",
+                selection.len(),
+                shown.len(),
+                catalogue.free_kilobytes
+            ));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.label(geometry(catalogue.format, disc));
+            });
+        });
+    }
+
+    fn start_renaming(&mut self, key: &str) {
+        let name = key.split_once(':').map_or(key, |(_, n)| n).to_owned();
+        self.renaming = Some((key.to_owned(), name));
+    }
+
+    fn delete(&mut self, bus: &mut CommandBus, files: &[String]) {
+        edit(bus, json!({ "op": "delete", "drive": letter(self.drive), "files": files }));
+        self.selected.clear();
+    }
+
+    fn export(&self, bus: &mut CommandBus, files: &[String], folder: Option<String>) {
+        edit(bus, json!({ "op": "export", "drive": letter(self.drive), "files": files,
+                          "folder": folder, "header": !self.headers }));
+    }
+
+    /// The table of the files.
+    fn list(
+        &mut self,
+        ui: &mut egui::Ui,
+        bus: &mut CommandBus,
+        shown: &[&FileInfo],
+        other: Option<usize>,
+    ) {
+        let columns = [
+            ("Name", NAME),
+            ("Size", SIZE),
+            ("Type", KIND),
+            ("Load", ADDRESS),
+            ("Exec", ADDRESS),
+            ("Attr", ATTR),
+        ];
+        let x_of = |i: usize| -> f32 { columns[..i].iter().map(|c| c.1 + 8.0).sum() };
+        let width: f32 = x_of(columns.len());
+        // the header
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(width, ROW), egui::Sense::hover());
+        for (i, (title, _)) in columns.iter().enumerate() {
+            ui.painter().text(
+                rect.left_center() + egui::vec2(x_of(i) + 2.0, 0.0),
+                egui::Align2::LEFT_CENTER,
+                *title,
+                egui::FontId::proportional(13.0),
+                ui.visuals().strong_text_color(),
+            );
+        }
+        let list_id = ui.make_persistent_id("disc-files");
+        let height = (ui.available_height() - 30.0).max(ROW * 4.0);
+        egui::ScrollArea::vertical()
+            .id_salt("disc-files")
+            .max_height(height)
+            .auto_shrink([false, true])
+            .show(ui, |ui| {
+                let (area, _) = ui.allocate_exact_size(
+                    egui::vec2(width.max(ui.available_width()), (shown.len().max(1) as f32) * ROW),
+                    egui::Sense::hover(),
+                );
+                let background = ui.interact(area, list_id, egui::Sense::click());
+                if background.clicked() {
+                    background.request_focus();
+                    self.selected.clear();
+                }
+                if shown.is_empty() {
+                    ui.painter().text(
+                        area.left_center(),
+                        egui::Align2::LEFT_CENTER,
+                        "No files",
+                        egui::FontId::proportional(13.0),
+                        ui.visuals().weak_text_color(),
+                    );
+                }
+                let now = ui.input(|i| i.time);
+                let focused = background.has_focus();
+                if focused {
+                    ui.memory_mut(|m| {
+                        m.set_focus_lock_filter(
+                            list_id,
+                            egui::EventFilter {
+                                vertical_arrows: true,
+                                ..Default::default()
+                            },
+                        )
+                    });
+                }
+                let mut renamed = None;
+                for (row, file) in shown.iter().enumerate() {
+                    let key = file.key();
+                    let rect = egui::Rect::from_min_size(
+                        area.min + egui::vec2(0.0, row as f32 * ROW),
+                        egui::vec2(area.width(), ROW),
+                    );
+                    let response = ui.interact(rect, list_id.with(&key), egui::Sense::click());
+                    let selected = self.selected.contains(&key);
+                    if selected {
+                        ui.painter().rect_filled(rect, 2.0, ui.visuals().selection.bg_fill);
+                    } else if response.hovered() {
+                        ui.painter().rect_filled(rect, 2.0, ui.visuals().widgets.hovered.weak_bg_fill);
+                    }
+                    let color = if selected {
+                        ui.visuals().selection.stroke.color
+                    } else if file.system {
+                        ui.visuals().weak_text_color()
+                    } else {
+                        ui.visuals().text_color()
+                    };
+                    let header = file.header.as_ref();
+                    let cells = [
+                        if file.user == 0 { file.name.clone() } else { format!("{}:{}", file.user, file.name) },
+                        format!("{}K", file.kilobytes),
+                        header.map_or("ASCII (no header)".to_owned(), |h| h.type_name.clone()),
+                        header.map_or(String::new(), |h| format!("&{:04X}", h.load)),
+                        header.map_or(String::new(), |h| format!("&{:04X}", h.exec)),
+                        format!("{}{}", if file.read_only { "R" } else { "" }, if file.system { "S" } else { "" }),
+                    ];
+                    let editing = self.renaming.as_ref().is_some_and(|(k, _)| *k == key);
+                    for (i, cell) in cells.iter().enumerate() {
+                        if i == 0 && editing {
+                            continue;
+                        }
+                        let font = if i == 0 || i >= 3 {
+                            egui::FontId::monospace(12.0)
+                        } else {
+                            egui::FontId::proportional(13.0)
+                        };
+                        let cell_rect = egui::Rect::from_min_size(
+                            rect.min + egui::vec2(x_of(i) + 2.0, 0.0),
+                            egui::vec2(columns[i].1, ROW),
+                        );
+                        ui.painter().with_clip_rect(cell_rect).text(
+                            cell_rect.left_center(),
+                            egui::Align2::LEFT_CENTER,
+                            cell,
+                            font,
+                            color,
+                        );
+                    }
+                    if editing {
+                        let name_rect = egui::Rect::from_min_size(
+                            rect.min + egui::vec2(0.0, 0.0),
+                            egui::vec2(NAME + 8.0, ROW),
+                        );
+                        if let Some((_, name)) = &mut self.renaming {
+                            let field = ui.put(
+                                name_rect,
+                                egui::TextEdit::singleline(name)
+                                    .font(egui::TextStyle::Monospace)
+                                    .char_limit(14),
+                            );
+                            if !field.has_focus() && !field.lost_focus() {
+                                field.request_focus();
+                            }
+                            let (enter, escape) = ui.input(|i| {
+                                (i.key_pressed(egui::Key::Enter), i.key_pressed(egui::Key::Escape))
+                            });
+                            if escape {
+                                renamed = Some(None);
+                            } else if enter || field.lost_focus() {
+                                renamed = Some(Some((key.clone(), name.trim().to_owned())));
+                            }
+                        }
+                    }
+                    let tip = format!(
+                        "{} bytes on the disc{}{}",
+                        file.bytes,
+                        header.map_or(String::new(), |h| format!(", {} after the header", h.length)),
+                        file.first.map_or(String::new(), |(t, s)| format!("\nStarts on track {t}, sector &{s:02X}")),
+                    );
+                    let response = response.on_hover_text(tip);
+                    if response.double_clicked() {
+                        self.properties = Some(Properties::of(file));
+                    } else if response.clicked() {
+                        background.request_focus();
+                        let modifiers = ui.input(|i| i.modifiers);
+                        if modifiers.command {
+                            if !self.selected.remove(&key) {
+                                self.selected.insert(key.clone());
+                            }
+                            self.anchor = Some(key.clone());
+                        } else if modifiers.shift {
+                            let from = self
+                                .anchor
+                                .as_ref()
+                                .and_then(|a| shown.iter().position(|f| f.key() == *a))
+                                .unwrap_or(row);
+                            self.selected = shown[from.min(row)..=from.max(row)]
+                                .iter()
+                                .map(|f| f.key())
+                                .collect();
+                        } else if selected && self.selected.len() == 1 && now - self.selected_at > 0.6 {
+                            // a click on the file already selected renames it (WinAPE)
+                            self.start_renaming(&key);
+                        } else {
+                            self.selected = BTreeSet::from([key.clone()]);
+                            self.anchor = Some(key.clone());
+                            self.selected_at = now;
+                        }
+                    }
+                    response.context_menu(|ui| {
+                        if !self.selected.contains(&key) {
+                            self.selected = BTreeSet::from([key.clone()]);
+                        }
+                        let selection: Vec<String> = shown
+                            .iter()
+                            .map(|f| f.key())
+                            .filter(|k| self.selected.contains(k))
+                            .collect();
+                        if ui.button("Rename").clicked() {
+                            self.start_renaming(&key);
+                            ui.close();
+                        }
+                        if ui.button("Delete").clicked() {
+                            self.delete(bus, &selection);
+                            ui.close();
+                        }
+                        if let Some(other) = other {
+                            if ui.button(format!("Copy to drive {}", ["A", "B"][other])).clicked() {
+                                edit(bus, json!({ "op": "copy", "drive": letter(self.drive), "files": selection, "to": letter(other) }));
+                                ui.close();
+                            }
+                        }
+                        if ui.button("Export…").clicked() {
+                            if self.files_here {
+                                self.browser = Some((Browse::Export(selection.clone()), FileBrowser::folder()));
+                            } else {
+                                self.export(bus, &selection, None);
+                            }
+                            ui.close();
+                        }
+                        if let Some((track, sector)) = file.first {
+                            if ui.button("Show in the sector editor").clicked() {
+                                self.show_sector(track, sector);
+                                ui.close();
+                            }
+                        }
+                        ui.separator();
+                        if ui.button("Properties").clicked() {
+                            self.properties = Some(Properties::of(file));
+                            ui.close();
+                        }
+                    });
+                }
+                match renamed {
+                    Some(Some((key, to))) => {
+                        let current = key.split_once(':').map_or(key.as_str(), |(_, n)| n);
+                        if !to.is_empty() && !to.eq_ignore_ascii_case(current) {
+                            edit(bus, json!({ "op": "rename", "drive": letter(self.drive), "file": key, "to": to }));
+                            let user = key.split_once(':').map_or("0", |(u, _)| u);
+                            self.selected = BTreeSet::from([format!("{user}:{}", to.to_ascii_uppercase())]);
+                        }
+                        self.renaming = None;
+                    }
+                    Some(None) => self.renaming = None,
+                    None => {}
+                }
+                // the keys of the list
+                if focused && self.renaming.is_none() {
+                    let (delete, all, f2, up, down) = ui.input(|i| {
+                        (
+                            i.key_pressed(egui::Key::Delete),
+                            i.modifiers.command && i.key_pressed(egui::Key::A),
+                            i.key_pressed(egui::Key::F2),
+                            i.key_pressed(egui::Key::ArrowUp),
+                            i.key_pressed(egui::Key::ArrowDown),
+                        )
+                    });
+                    let selection: Vec<String> = shown
+                        .iter()
+                        .map(|f| f.key())
+                        .filter(|k| self.selected.contains(k))
+                        .collect();
+                    if delete && !selection.is_empty() {
+                        self.delete(bus, &selection);
+                    }
+                    if all {
+                        self.selected = shown.iter().map(|f| f.key()).collect();
+                    }
+                    if f2 && selection.len() == 1 {
+                        self.start_renaming(&selection[0]);
+                    }
+                    if (up || down) && !shown.is_empty() {
+                        let at = self
+                            .anchor
+                            .as_ref()
+                            .and_then(|a| shown.iter().position(|f| f.key() == *a));
+                        let next = match (at, up) {
+                            (None, _) => 0,
+                            (Some(at), true) => at.saturating_sub(1),
+                            (Some(at), false) => (at + 1).min(shown.len() - 1),
+                        };
+                        let key = shown[next].key();
+                        self.selected = BTreeSet::from([key.clone()]);
+                        self.anchor = Some(key);
+                        self.selected_at = now;
+                    }
+                }
+            });
+    }
+
+    /// The sector editor on track `track`, sector number `r` (side 0).
+    fn show_sector(&mut self, track: u8, r: u8) {
+        self.tab = Tab::Sectors;
+        self.side = 0;
+        self.track = track;
+        self.sector = usize::from(r);
+        // the index is found by its number when the tab draws (see `sectors`)
+        self.copy = usize::MAX;
+        self.cursor = 0;
+    }
+
+    fn sectors(&mut self, ui: &mut egui::Ui, bus: &mut CommandBus, disc: &DiscImage) {
+        if !disc.is_double_sided() {
+            self.side = 0;
+        }
+        self.track = self.track.min(disc.nb_tracks().saturating_sub(1));
+        // a sector asked by its number (Show in the sector editor)
+        if self.copy == usize::MAX {
+            self.copy = 0;
+            if let Some(index) = disc
+                .track(self.side, self.track)
+                .and_then(|t| t.sectors.iter().position(|s| usize::from(s.r) == self.sector))
+            {
+                self.sector = index;
+            } else {
+                self.sector = 0;
+            }
+        }
+        let bitstream = disc.is_bitstream();
+        let track = disc.track(self.side, self.track);
+        let count = track.map_or(0, |t| t.sectors.len());
+        self.sector = self.sector.min(count.saturating_sub(1));
+        let sector = track.and_then(|t| t.sectors.get(self.sector));
+        let copies = sector.map_or(1, |s| s.copies());
+        self.copy = self.copy.min(copies - 1);
+
+        let mut moved = false;
+        ui.horizontal_wrapped(|ui| {
+            if disc.is_double_sided() {
+                ui.label("Side:");
+                moved |= ui.selectable_value(&mut self.side, 0, "A").changed();
+                moved |= ui.selectable_value(&mut self.side, 1, "B").changed();
+            }
+            ui.label("Track:");
+            moved |= ui
+                .add(egui::DragValue::new(&mut self.track).range(0..=disc.nb_tracks().saturating_sub(1)))
+                .changed();
+            ui.label("Sector:");
+            let current = sector.map_or("—".to_owned(), |s| format!("{:02X}", s.r));
+            egui::ComboBox::from_id_salt("disc-sector")
+                .selected_text(current)
+                .width(56.0)
+                .show_ui(ui, |ui| {
+                    if let Some(t) = track {
+                        for (index, s) in t.sectors.iter().enumerate() {
+                            moved |= ui
+                                .selectable_value(&mut self.sector, index, format!("{:02X}", s.r))
+                                .changed();
+                        }
+                    }
+                });
+            if let Some(s) = sector {
+                ui.label("Copy:");
+                let mut shown = self.copy + 1;
+                if ui.add(egui::DragValue::new(&mut shown).range(1..=copies)).changed() {
+                    self.copy = shown - 1;
+                }
+                let place = json!({ "drive": letter(self.drive), "side": self.side, "track": self.track, "sector": self.sector });
+                let with = |op: &str| {
+                    let mut change = place.clone();
+                    change["op"] = json!(op);
+                    change
+                };
+                if ui.add_enabled(!bitstream, egui::Button::new("+").small())
+                    .on_hover_text("Add a copy of the sector (a weak sector: the FDC reads its copies in turn)")
+                    .clicked()
+                {
+                    edit(bus, with("add-copy"));
+                }
+                if ui.add_enabled(!bitstream && copies > 1, egui::Button::new("−").small())
+                    .on_hover_text("Remove the last copy of the sector")
+                    .clicked()
+                {
+                    edit(bus, with("remove-copy"));
+                }
+                let id = format!("({:02X} {:02X} {:02X} {:02X})", s.c, s.h, s.r, s.n);
+                let link = ui.link(id).on_hover_text(if bitstream {
+                    "The sector's ID (C H R N); an HFE disc's IDs are in its bitstream, edit them on a DSK"
+                } else {
+                    "The sector's ID (C H R N): double-click to change it, its flags and size"
+                });
+                if link.double_clicked() || (link.clicked() && self.details.is_none()) {
+                    self.details = Some(Details {
+                        side: self.side,
+                        track: self.track,
+                        index: self.sector,
+                        id: [s.c, s.h, s.r, s.n].map(|b| format!("{b:02X}")),
+                        edit: SectorEdit::of(s),
+                    });
+                }
+                if copies > 1 {
+                    ui.label(format!("(x{copies})"));
+                }
+            }
+            if let Some(t) = track {
+                ui.label(format!("{} sectors, Gap3: {:02X}", t.sectors.len(), t.gap3));
+            } else {
+                ui.weak("unformatted");
+            }
+        });
+        if moved {
+            self.copy = 0;
+            self.cursor = 0;
+            self.nibble = None;
+            self.details = None;
+        }
+
+        if let Some(details) = &mut self.details {
+            let timing = disc
+                .track_timing(details.side, details.track)
+                .and_then(|t| t.data_start.get(details.index).copied());
+            match details.show(ui, bitstream, timing) {
+                Some(true) => {
+                    let id: Vec<u8> = details
+                        .id
+                        .iter()
+                        .map(|t| u8::from_str_radix(t.trim(), 16).unwrap_or(0))
+                        .collect();
+                    let e = &details.edit;
+                    edit(bus, json!({
+                        "op": "sector", "drive": letter(self.drive), "side": details.side,
+                        "track": details.track, "sector": details.index,
+                        "c": id[0], "h": id[1], "r": id[2], "n": id[3],
+                        "deleted": e.deleted, "id_error": e.id_error, "data_error": e.data_error,
+                        "stored": e.stored,
+                    }));
+                    self.details = None;
+                }
+                Some(false) => self.details = None,
+                None => {}
+            }
+            ui.separator();
+        }
+
+        let (Some(t), Some(s)) = (track, sector) else {
+            ui.weak("No sector on this track");
+            return;
+        };
+        if s.is_deleted() || s.st1 & bemu_media::disc_image::flag::ST1_DATA_ERROR != 0 {
+            let flags = SectorEdit::of(s);
+            ui.horizontal(|ui| {
+                if flags.deleted {
+                    ui.colored_label(egui::Color32::from_rgb(230, 160, 40), "Deleted data");
+                }
+                if flags.id_error {
+                    ui.colored_label(egui::Color32::from_rgb(230, 80, 60), "Data error in ID");
+                }
+                if flags.data_error {
+                    ui.colored_label(egui::Color32::from_rgb(230, 80, 60), "Data error in data");
+                }
+            });
+        }
+        let data = s.read_copy(self.copy, t.filler);
+        self.dump(ui, bus, &data);
+
+        ui.separator();
+        ui.horizontal(|ui| {
+            ui.label(format!(
+                "Offset &{:04X} · {} bytes stored{}",
+                self.cursor,
+                s.data.len(),
+                if bitstream { " · HFE: written to its bitstream" } else { "" }
+            ));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let format = self.cached.of(disc).as_ref().map_or("Unknown format", |c| c.format);
+                ui.label(geometry(format, disc));
+            });
+        });
+        // Ctrl + arrows move between the sectors (left, right) and the tracks (up, down)
+        let (left, right, up, down) = ui.input(|i| {
+            let ctrl = i.modifiers.command;
+            (
+                ctrl && i.key_pressed(egui::Key::ArrowLeft),
+                ctrl && i.key_pressed(egui::Key::ArrowRight),
+                ctrl && i.key_pressed(egui::Key::ArrowUp),
+                ctrl && i.key_pressed(egui::Key::ArrowDown),
+            )
+        });
+        if ui.memory(|m| m.has_focus(ui.make_persistent_id("disc-dump"))) {
+            let last_track = disc.nb_tracks().saturating_sub(1);
+            if left {
+                if self.sector > 0 {
+                    self.sector -= 1;
+                } else if self.track > 0 {
+                    self.track -= 1;
+                    self.sector = usize::MAX;
+                }
+            }
+            if right {
+                if self.sector + 1 < count {
+                    self.sector += 1;
+                } else if self.track < last_track {
+                    self.track += 1;
+                    self.sector = 0;
+                }
+            }
+            if up && self.track > 0 {
+                self.track -= 1;
+            }
+            if down && self.track < last_track {
+                self.track += 1;
+            }
+            if left || right || up || down {
+                self.copy = 0;
+                self.nibble = None;
+                self.details = None;
+            }
+        }
+    }
+
+    /// The bytes of the sector, in hexadecimal and as text: a click puts the cursor on a byte,
+    /// hexadecimal digits change it, the arrows move the cursor.
+    fn dump(&mut self, ui: &mut egui::Ui, bus: &mut CommandBus, data: &[u8]) {
+        let font = egui::FontId::monospace(12.0);
+        let char_width = ui
+            .painter()
+            .layout_no_wrap("0".into(), font.clone(), egui::Color32::WHITE)
+            .size()
+            .x;
+        let hex_x = 6.0 * char_width;
+        let byte_x = |i: usize| hex_x + (i * 3 + usize::from(i >= 8)) as f32 * char_width;
+        let text_x = byte_x(BYTES_PER_ROW) + 2.0 * char_width;
+        let width = text_x + BYTES_PER_ROW as f32 * char_width + 8.0;
+        let rows = data.len().div_ceil(BYTES_PER_ROW);
+        let id = ui.make_persistent_id("disc-dump");
+        self.cursor = self.cursor.min(data.len().saturating_sub(1));
+        let height = (ui.available_height() - 30.0).max(ROW * 4.0);
+        egui::ScrollArea::vertical()
+            .id_salt("disc-dump-scroll")
+            .max_height(height)
+            .auto_shrink([false, true])
+            .show(ui, |ui| {
+                let (rect, _) = ui.allocate_exact_size(
+                    egui::vec2(width.max(ui.available_width()), rows as f32 * ROW),
+                    egui::Sense::hover(),
+                );
+                let response = ui.interact(rect, id, egui::Sense::click());
+                let focused = response.has_focus();
+                if focused {
+                    ui.memory_mut(|m| {
+                        m.set_focus_lock_filter(
+                            id,
+                            egui::EventFilter {
+                                horizontal_arrows: true,
+                                vertical_arrows: true,
+                                ..Default::default()
+                            },
+                        )
+                    });
+                }
+                if response.clicked() {
+                    response.request_focus();
+                    if let Some(pos) = response.interact_pointer_pos() {
+                        let row = ((pos.y - rect.top()) / ROW) as usize;
+                        let x = pos.x - rect.left();
+                        let column = if x >= text_x {
+                            ((x - text_x) / char_width) as usize
+                        } else {
+                            (0..BYTES_PER_ROW)
+                                .rev()
+                                .find(|&i| x >= byte_x(i) - char_width * 0.5)
+                                .unwrap_or(0)
+                        };
+                        self.cursor = (row * BYTES_PER_ROW + column.min(BYTES_PER_ROW - 1))
+                            .min(data.len().saturating_sub(1));
+                        self.nibble = None;
+                    }
+                }
+                let visible = ui.clip_rect();
+                let painter = ui.painter();
+                let text_color = ui.visuals().text_color();
+                let weak = ui.visuals().weak_text_color();
+                for row in 0..rows {
+                    let top = rect.top() + row as f32 * ROW;
+                    if top + ROW < visible.top() || top > visible.bottom() {
+                        continue;
+                    }
+                    let y = top + ROW / 2.0;
+                    painter.text(
+                        egui::pos2(rect.left(), y),
+                        egui::Align2::LEFT_CENTER,
+                        format!("{:04X}", row * BYTES_PER_ROW),
+                        font.clone(),
+                        weak,
+                    );
+                    for i in 0..BYTES_PER_ROW {
+                        let at = row * BYTES_PER_ROW + i;
+                        let Some(&byte) = data.get(at) else { break };
+                        let x = rect.left() + byte_x(i);
+                        let chr = rect.left() + text_x + i as f32 * char_width;
+                        if at == self.cursor {
+                            let fill = if focused {
+                                ui.visuals().selection.bg_fill
+                            } else {
+                                ui.visuals().widgets.inactive.bg_fill
+                            };
+                            painter.rect_filled(
+                                egui::Rect::from_min_size(egui::pos2(x - 1.0, top + 1.0), egui::vec2(char_width * 2.0 + 2.0, ROW - 2.0)),
+                                2.0,
+                                fill,
+                            );
+                            painter.rect_filled(
+                                egui::Rect::from_min_size(egui::pos2(chr, top + 1.0), egui::vec2(char_width, ROW - 2.0)),
+                                1.0,
+                                fill,
+                            );
+                        }
+                        let shown = match (at == self.cursor, self.nibble) {
+                            (true, Some(high)) => format!("{high:X}_"),
+                            _ => format!("{byte:02X}"),
+                        };
+                        painter.text(egui::pos2(x, y), egui::Align2::LEFT_CENTER, shown, font.clone(), text_color);
+                        let c = if (0x20..0x7f).contains(&byte) { byte as char } else { '.' };
+                        painter.text(
+                            egui::pos2(chr, y),
+                            egui::Align2::LEFT_CENTER,
+                            c.to_string(),
+                            font.clone(),
+                            if c == '.' && byte != b'.' { weak } else { text_color },
+                        );
+                    }
+                }
+                if !focused || data.is_empty() {
+                    return;
+                }
+                // the keys: hexadecimal digits change the byte, the arrows move
+                let (events, modifiers) = ui.input(|i| (i.events.clone(), i.modifiers));
+                let mut cursor = self.cursor as isize;
+                for event in events {
+                    match event {
+                        egui::Event::Text(text) => {
+                            for digit in text.chars().filter_map(|c| c.to_digit(16)) {
+                                let digit = digit as u8;
+                                match self.nibble.take() {
+                                    None => self.nibble = Some(digit),
+                                    Some(high) => {
+                                        edit(bus, json!({
+                                            "op": "write", "drive": letter(self.drive), "side": self.side,
+                                            "track": self.track, "sector": self.sector, "copy": self.copy,
+                                            "offset": self.cursor, "bytes": [high << 4 | digit],
+                                        }));
+                                        cursor = (self.cursor + 1) as isize;
+                                    }
+                                }
+                            }
+                        }
+                        egui::Event::Key { key, pressed: true, .. } if !modifiers.command => {
+                            let step = match key {
+                                egui::Key::ArrowLeft => -1,
+                                egui::Key::ArrowRight => 1,
+                                egui::Key::ArrowUp => -(BYTES_PER_ROW as isize),
+                                egui::Key::ArrowDown => BYTES_PER_ROW as isize,
+                                egui::Key::Home => -cursor,
+                                egui::Key::End => data.len() as isize,
+                                egui::Key::Escape => {
+                                    self.nibble = None;
+                                    0
+                                }
+                                _ => 0,
+                            };
+                            if step != 0 {
+                                self.nibble = None;
+                                cursor += step;
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                self.cursor = cursor.clamp(0, data.len() as isize - 1) as usize;
+                // the cursor kept in view
+                let row_top = rect.top() + (self.cursor / BYTES_PER_ROW) as f32 * ROW;
+                let row = egui::Rect::from_min_size(egui::pos2(rect.left(), row_top), egui::vec2(10.0, ROW));
+                if !visible.contains_rect(row) {
+                    ui.scroll_to_rect(row, None);
+                }
+            });
+    }
+}
+
+impl Properties {
+    fn of(file: &FileInfo) -> Self {
+        Self {
+            key: file.key(),
+            name: file.name.clone(),
+            user: file.user,
+            read_only: file.read_only,
+            system: file.system,
+            header: file
+                .header
+                .as_ref()
+                .map(|h| (h.file_type, format!("{:04X}", h.load), format!("{:04X}", h.exec))),
+        }
+    }
+
+    /// The properties to change; `Some` once closed (with the changes when OK).
+    fn show(&mut self, ui: &mut egui::Ui) -> Option<Option<Vec<Value>>> {
+        let mut answer = None;
+        egui::Frame::group(ui.style()).show(ui, |ui| {
+            ui.strong(format!("Properties of {}", self.key));
+            egui::Grid::new("disc-properties").num_columns(2).show(ui, |ui| {
+                ui.label("Name:");
+                ui.add(egui::TextEdit::singleline(&mut self.name).font(egui::TextStyle::Monospace).char_limit(12));
+                ui.end_row();
+                ui.label("User:");
+                ui.add(egui::DragValue::new(&mut self.user).range(0..=15));
+                ui.end_row();
+                ui.label("Attributes:");
+                ui.horizontal(|ui| {
+                    ui.checkbox(&mut self.read_only, "Read-only");
+                    ui.checkbox(&mut self.system, "System (hidden)");
+                });
+                ui.end_row();
+                if let Some((file_type, load, exec)) = &mut self.header {
+                    ui.label("Type:");
+                    egui::ComboBox::from_id_salt("disc-file-type")
+                        .selected_text(type_name(*file_type))
+                        .show_ui(ui, |ui| {
+                            for value in [0u8, 1, 2, 3, 4, 5, 6] {
+                                ui.selectable_value(file_type, value, type_name(value));
+                            }
+                        });
+                    ui.end_row();
+                    ui.label("Load address: &");
+                    ui.add(egui::TextEdit::singleline(load).desired_width(48.0).char_limit(4));
+                    ui.end_row();
+                    ui.label("Execution address: &");
+                    ui.add(egui::TextEdit::singleline(exec).desired_width(48.0).char_limit(4));
+                    ui.end_row();
+                } else {
+                    ui.label("Header:");
+                    ui.weak("none (an ASCII file)");
+                    ui.end_row();
+                }
+            });
+            ui.horizontal(|ui| {
+                if ui.button("OK").clicked() {
+                    answer = Some(Some(self.changes()));
+                }
+                if ui.button("Cancel").clicked() {
+                    answer = Some(None);
+                }
+            });
+        });
+        answer
+    }
+
+    /// The changes, the header and attributes first (on the file as it is named), the name last.
+    fn changes(&self) -> Vec<Value> {
+        let mut changes = Vec::new();
+        if let Some((file_type, load, exec)) = &self.header {
+            if let (Some(load), Some(exec)) = (hex(load), hex(exec)) {
+                changes.push(json!({ "op": "header", "file": self.key, "type": file_type, "load": load, "exec": exec }));
+            }
+        }
+        changes.push(json!({ "op": "attributes", "file": self.key, "read_only": self.read_only, "system": self.system }));
+        let to = format!("{}:{}", self.user, self.name.trim().to_ascii_uppercase());
+        if to != self.key {
+            changes.push(json!({ "op": "rename", "file": self.key, "to": to }));
+        }
+        changes
+    }
+}
+
+fn type_name(value: u8) -> String {
+    let kind = ["BASIC", "Binary", "Screen image", "ASCII"].get(usize::from((value >> 1) & 7)).copied().unwrap_or("Unknown");
+    if value & 1 != 0 {
+        format!("Protected {kind}")
+    } else {
+        kind.to_owned()
+    }
+}
+
+impl Details {
+    /// The ID, flags and size to change; `Some(true)` for OK, `Some(false)` for Cancel.
+    fn show(&mut self, ui: &mut egui::Ui, bitstream: bool, position: Option<u64>) -> Option<bool> {
+        let mut answer = None;
+        egui::Frame::group(ui.style()).show(ui, |ui| {
+            ui.strong("Sector details");
+            ui.add_enabled_ui(!bitstream, |ui| {
+                egui::Grid::new("disc-sector-details").num_columns(2).show(ui, |ui| {
+                    ui.label("Track / head:");
+                    ui.label(format!("{} / {}", self.track, self.side));
+                    ui.end_row();
+                    ui.label("Sector ID (C H R N):");
+                    ui.horizontal(|ui| {
+                        for field in &mut self.id {
+                            ui.add(egui::TextEdit::singleline(field).desired_width(22.0).char_limit(2).font(egui::TextStyle::Monospace));
+                        }
+                    });
+                    ui.end_row();
+                    ui.label("Flags:");
+                    ui.vertical(|ui| {
+                        ui.checkbox(&mut self.edit.deleted, "Deleted data");
+                        if ui.checkbox(&mut self.edit.id_error, "Data error in ID").changed() && self.edit.id_error {
+                            self.edit.data_error = false;
+                        }
+                        if ui.checkbox(&mut self.edit.data_error, "Data error in data").changed() && self.edit.data_error {
+                            self.edit.id_error = false;
+                        }
+                    });
+                    ui.end_row();
+                    ui.label("Bytes stored:");
+                    ui.add(egui::DragValue::new(&mut self.edit.stored).range(0..=0x8000).hexadecimal(4, false, true));
+                    ui.end_row();
+                    if let Some(position) = position {
+                        ui.label("Position:");
+                        ui.label(format!("{position} µs after the index hole"));
+                        ui.end_row();
+                    }
+                });
+            });
+            if bitstream {
+                ui.weak("An HFE disc: its IDs and flags are cells of its bitstream (convert it to a DSK to change them)");
+            }
+            ui.horizontal(|ui| {
+                if ui.add_enabled(!bitstream, egui::Button::new("OK")).clicked() {
+                    answer = Some(true);
+                }
+                if ui.button("Cancel").clicked() {
+                    answer = Some(false);
+                }
+            });
+        });
+        answer
+    }
+}

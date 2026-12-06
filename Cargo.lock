@@ -952,6 +952,7 @@ dependencies = [
 name = "bemu-media"
 version = "0.1.0"
 dependencies = [
+ "cpclib-common",
  "cpclib-disc",
  "flate2",
  "hxcfe",

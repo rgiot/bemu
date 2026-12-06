@@ -344,6 +344,7 @@ pub enum View {
     Disassembly,
     Basic,
     BasicVariables,
+    Disc,
     History,
     Symbols,
     Beam,
@@ -417,7 +418,7 @@ impl ViewInfo {
 
 impl View {
     /// Every view, in the order of the Window menu.
-    pub const ALL: [View; 34] = [
+    pub const ALL: [View; 35] = [
         View::Z80,
         View::Stack,
         View::Crtc,
@@ -429,6 +430,7 @@ impl View {
         View::Disassembly,
         View::Basic,
         View::BasicVariables,
+        View::Disc,
         View::History,
         View::Symbols,
         View::Beam,
@@ -470,6 +472,7 @@ impl View {
             View::BasicVariables => {
                 I::debugger("view-basic-variables", "BASIC variables").resizable(440.0, 480.0)
             }
+            View::Disc => I::debugger("view-disc", "Disc editor").resizable(600.0, 460.0),
             View::History => I::debugger("view-history", "Instruction history"),
             View::Symbols => I::debugger("view-symbols", "Symbols"),
             View::Beam => I::debugger("view-beam", "Beam"),

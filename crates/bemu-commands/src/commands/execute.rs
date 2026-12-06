@@ -295,6 +295,10 @@ fn disc_command(command: &Command, target: &mut dyn CommandTarget) -> Option<Com
             );
             insert_disc(target, drive, index, &arg)
         }
+        "import-file" => {
+            let arg = arg!(command, "Put a file on the disc", ArgKind::OpenFile(&[]));
+            disc_editor::import(target, drive, letter, &arg)
+        }
         "insert-from-archive" => {
             let entry = arg!(command, "Disc of the archive", ArgKind::Text).text();
             let archive = target
@@ -453,7 +457,7 @@ fn disc_state(id: &str, target: &dyn CommandTarget) -> Option<CommandState> {
                     .is_some_and(|s| s.media.archive_discs[index].len() > 1),
         ),
         "flip-disc" => CommandState::enabled(has_disc && !fdc.drive_kind(drive).is_double_sided()),
-        "remove-disc" | "save-disc-as" => CommandState::enabled(has_disc),
+        "remove-disc" | "save-disc-as" | "import-file" => CommandState::enabled(has_disc),
         "save-disc" => CommandState::enabled(
             has_disc
                 && fdc.is_modified(drive)
@@ -721,6 +725,7 @@ fn is_elsewhere(error: &CommandError) -> bool {
 mod choices;
 mod debug;
 mod devices;
+mod disc_editor;
 mod machine;
 mod media;
 mod sound_video;
@@ -731,8 +736,9 @@ mod open;
 type AreaRun = fn(&Command, &mut dyn CommandTarget) -> CommandResult;
 type AreaState = fn(&str, &StateCx) -> Option<CommandState>;
 
-const AREA_RUNS: [AreaRun; 8] = [
+const AREA_RUNS: [AreaRun; 9] = [
     media::run,
+    disc_editor::run,
     debug::run,
     machine::run,
     devices::run,
@@ -742,8 +748,9 @@ const AREA_RUNS: [AreaRun; 8] = [
     open::run,
 ];
 
-const AREA_STATES: [AreaState; 8] = [
+const AREA_STATES: [AreaState; 9] = [
     media::state,
+    disc_editor::state,
     debug::state,
     machine::state,
     devices::state,

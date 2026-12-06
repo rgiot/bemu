@@ -148,4 +148,38 @@ fn render_dump() {
     mb.write_byte(start + 1, hidden[1]);
     let target = Target(mb, debugger, settings);
     dump(&dir, "basic", &mut gui, View::Basic, &target, size);
+
+    // a disc with files in drive A: the File system tab, then the Sector editor tab
+    let Target(mut mb, debugger, mut settings) = target;
+    let mut disc = bemu_media::disc_image::DiscImage::new(40, 1);
+    for track in 0..40 {
+        let sectors = [0xc1, 0xc6, 0xc2, 0xc7, 0xc3, 0xc8, 0xc4, 0xc9, 0xc5]
+            .iter()
+            .map(|&r| bemu_media::disc_image::Sector::new(track, 0, r, 2, 0xe5))
+            .collect();
+        let t = bemu_media::disc_image::Track { track, head: 0, gap3: 0x4e, filler: 0xe5, sectors };
+        disc.set_track(0, track, t).unwrap();
+    }
+    use bemu_media::amsdos;
+    amsdos::add_file(&mut disc, "ALINKA.BAS", b"10 PRINT", false).unwrap();
+    amsdos::add_file(&mut disc, "ALINKA-1.BIN", &[0x3e; 8000], true).unwrap();
+    amsdos::set_header(&mut disc, "ALINKA-1.BIN", 2, 0x4000, 0x4000).unwrap();
+    amsdos::add_file(&mut disc, "SCREEN.SCR", &[0; 16384], true).unwrap();
+    amsdos::set_header(&mut disc, "SCREEN.SCR", 5, 0xc000, 0).unwrap();
+    amsdos::add_file(&mut disc, "VERIFIER", b"x", true).unwrap();
+    amsdos::set_attributes(&mut disc, "VERIFIER", true, false).unwrap();
+    amsdos::add_file(&mut disc, "HIDDEN.SYS", b"x", true).unwrap();
+    amsdos::set_attributes(&mut disc, "HIDDEN.SYS", false, true).unwrap();
+    mb.fdc_mut().insert_image(bemu_chips::fdc::FdcDrive::A, Some(disc));
+    settings.media.discs[0] = Some("alinka (f) (1991).dsk".into());
+    let target = Target(mb, debugger, settings);
+    dump(&dir, "disc", &mut gui, View::Disc, &target, size);
+    // in an interface of its own (its font atlas complete in its first frames)
+    let mut gui = Gui::new();
+    gui.set_native_views(true);
+    gui.handle(&HostRequest::Open(View::Disc));
+    gui.windows
+        .get(ViewKey::of(View::Disc))
+        .load(&serde_json::json!({ "sectors": true }));
+    dump(&dir, "sectors", &mut gui, View::Disc, &target, size);
 }
