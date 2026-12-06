@@ -45,11 +45,18 @@ pub struct DisassemblyWindow {
     bookmarks: Vec<u16>,
     /// The numbers, not the labels.
     no_labels: bool,
-    /// Instructions shown before the start, and from it.
-    #[serde(skip)]
-    before: usize,
-    #[serde(skip)]
+    /// The instructions shown (the list's height, in rows).
     rows: usize,
+    /// The first row, once the list was scrolled (the wheel, the scroll bar): `None`, placed
+    /// around the start (the PC a third of the way down, when following it).
+    #[serde(skip)]
+    top: Option<u16>,
+    /// The PC the list was placed for: following it, a new PC places it again.
+    #[serde(skip)]
+    placed_for: Option<u16>,
+    /// The wheel's movement not yet a whole row.
+    #[serde(skip)]
+    wheel: f32,
     /// The registers changed lately (its Registers section).
     #[serde(skip)]
     heat: super::chips::RegisterHeat,
@@ -58,6 +65,10 @@ pub struct DisassemblyWindow {
     /// Its fold to apply at the next drawing (as a workspace restored it).
     #[serde(skip)]
     restore_registers: Option<bool>,
+    /// Its Memory configuration section is unfolded.
+    paging_open: bool,
+    #[serde(skip)]
+    restore_paging: Option<bool>,
 }
 
 impl MemoryWindow {
@@ -72,7 +83,7 @@ impl DisassemblyWindow {
     /// Disassemble from `address` (a text: a number or a symbol).
     pub(crate) fn go_to(&mut self, address: String) {
         self.address = address;
-        self.before = 0;
+        self.top = None;
     }
 }
 
@@ -101,6 +112,8 @@ impl DisassemblyWindow {
         if let Ok(saved) = Self::deserialize(saved) {
             *self = saved;
             self.restore_registers = Some(self.registers_open);
+            self.restore_paging = Some(self.paging_open);
+            self.rows = self.rows.clamp(MIN_ROWS, MAX_ROWS);
         }
     }
 }
@@ -112,11 +125,15 @@ impl Default for DisassemblyWindow {
             address: String::new(),
             bookmarks: Vec::new(),
             no_labels: false,
-            before: 0,
-            rows: 32,
+            rows: 24,
+            top: None,
+            placed_for: None,
+            wheel: 0.0,
             heat: Default::default(),
             registers_open: true,
             restore_registers: None,
+            paging_open: true,
+            restore_paging: None,
         }
     }
 }
@@ -312,9 +329,67 @@ pub fn memory(
     });
 }
 
-/// A Disassembly window: the controls, ACE's form (the paging, where to start, the remembered
-/// addresses), the instructions with their labels, arcs, costs and breakpoints; more before
-/// (the start keeps its instructions) or after on demand.
+/// The list's heights, in rows.
+const MIN_ROWS: usize = 8;
+const MAX_ROWS: usize = 200;
+/// A row of the list, in points.
+const ROW: f32 = 18.0;
+/// The columns of the list: the arcs and breakpoints, the address, the labels, the bytes.
+const GUTTER: f32 = 44.0;
+const ADDRESS: f32 = 44.0;
+const LABEL: f32 = 130.0;
+const BYTES: f32 = 92.0;
+const TEXT: f32 = 230.0;
+const COST: f32 = 64.0;
+/// How far after a label an operand is still written `label+N` (a byte of an instruction it
+/// patches, an entry of a table).
+const OPERAND_NEAR: u16 = 3;
+
+/// The instruction before `address`, falling into step with it (`None`: data before it).
+fn previous(address: u16, read: impl Fn(u16) -> u8) -> Option<u16> {
+    start_before(address, 1, read)
+}
+
+/// `address` moved by `rows` instructions (back: each falling into step with the next one; a
+/// byte at a time over data).
+fn moved(address: u16, rows: i32, read: impl Fn(u16) -> u8 + Copy) -> u16 {
+    if rows < 0 {
+        (0..rows.unsigned_abs()).fold(address, |at, _| {
+            previous(at, read).unwrap_or(at.wrapping_sub(1))
+        })
+    } else if rows > 0 {
+        let count = rows as usize;
+        let bytes: Vec<u8> = (0..(count as u16 + 1) * LONGEST)
+            .map(|i| read(address.wrapping_add(i)))
+            .collect();
+        cpclib_dap::disassemble::decode(address, &bytes, count + 1)
+            .get(count)
+            .map_or(address.wrapping_add(rows as u16), |i| i.address)
+    } else {
+        address
+    }
+}
+
+/// The names of a row: the label of its address, and those of the bytes inside it, as
+/// `label-N` (the instruction is N bytes before the label: a `label+*` or `label+N` of basm,
+/// the byte a self-modifying code patches).
+pub(crate) fn row_labels(at: u16, length: usize, name_at: impl Fn(u16) -> Option<String>) -> String {
+    let mut names = Vec::new();
+    if let Some(name) = name_at(at) {
+        names.push(name);
+    }
+    for inside in 1..length as u16 {
+        if let Some(name) = name_at(at.wrapping_add(inside)) {
+            names.push(format!("{name}-{inside}"));
+        }
+    }
+    names.join(", ")
+}
+
+/// A Disassembly window: the controls, the registers, the paging (both foldable), where to
+/// start and the remembered addresses, then the instructions: a list of its own height,
+/// scrolled by the wheel or its bar, the PC kept on its row (a third of the way down) while it
+/// follows it, and lit.
 pub fn disassembly(
     ui: &mut egui::Ui,
     target: &dyn CommandTarget,
@@ -334,16 +409,29 @@ pub fn disassembly(
             super::chips::registers(ui, mb, bus, &mut window.heat);
         });
     window.registers_open = registers.openness > 0.5;
-    super::paging::show(ui, id, mb, &mut window.paging);
+    // the paging looked through: folded away as well
+    let paging = egui::CollapsingHeader::new("Memory configuration")
+        .id_salt((id, "paging"))
+        .default_open(true)
+        .open(window.restore_paging.take())
+        .show(ui, |ui| {
+            super::paging::show(ui, id, mb, &mut window.paging);
+        });
+    window.paging_open = paging.openness > 0.5;
     super::widgets::rule(ui);
     let pc = mb.pc();
     ui.horizontal(|ui| {
         ui.label("From");
-        ui.add(
-            egui::TextEdit::singleline(&mut window.address)
-                .hint_text("PC")
-                .desired_width(90.0),
-        );
+        if ui
+            .add(
+                egui::TextEdit::singleline(&mut window.address)
+                    .hint_text("PC")
+                    .desired_width(90.0),
+            )
+            .changed()
+        {
+            window.top = None;
+        }
         ui.label("Set to");
         for (name, value) in [
             ("PC", pc),
@@ -356,17 +444,16 @@ pub fn disassembly(
                 .on_hover_text(format!("&{value:04X}"))
                 .clicked()
             {
-                window.address = format!("&{value:04X}");
-                window.before = 0;
+                window.go_to(format!("&{value:04X}"));
             }
         }
         let mut follow = window.address.is_empty();
         if ui.checkbox(&mut follow, "Follow PC").changed() {
-            window.address = if follow {
+            window.go_to(if follow {
                 String::new()
             } else {
                 format!("&{pc:04X}")
-            };
+            });
         }
         ui.checkbox(&mut window.no_labels, "Numbers, no labels");
     });
@@ -374,6 +461,7 @@ pub fn disassembly(
         .debugger()
         .map(|d| d.symbols())
         .filter(|_| !window.no_labels);
+    let following = window.address.trim().is_empty();
     let anchor = match window.address.trim() {
         "" => pc,
         text => number(text)
@@ -384,17 +472,20 @@ pub fn disassembly(
     ui.horizontal(|ui| {
         ui.label("Remembered");
         let mut forget = None;
+        let mut go = None;
         for (index, address) in window.bookmarks.iter().enumerate() {
             let response = ui
                 .small_button(format!("&{address:04X}"))
                 .on_hover_text("Go there (right click: forget it)");
             if response.clicked() {
-                window.address = format!("&{address:04X}");
-                window.before = 0;
+                go = Some(*address);
             }
             if response.secondary_clicked() {
                 forget = Some(index);
             }
+        }
+        if let Some(address) = go {
+            window.go_to(format!("&{address:04X}"));
         }
         if let Some(index) = forget {
             window.bookmarks.remove(index);
@@ -422,190 +513,299 @@ pub fn disassembly(
             });
         }
     });
-    // more before (decoded so that the start keeps its instructions), or after
     let paging = window.paging.clone();
     let read = |address: u16| paging.read(mb, address);
     ui.horizontal(|ui| {
-        if ui
-            .small_button("Earlier")
-            .on_hover_text("8 instructions more before the start")
-            .clicked()
-        {
-            window.before += 8;
-        }
-        if ui
-            .small_button("Later")
-            .on_hover_text("16 instructions more after")
-            .clicked()
-        {
-            window.rows += 16;
-        }
-        if (window.before > 0 || window.rows > 32)
+        ui.label("Rows");
+        ui.add(egui::DragValue::new(&mut window.rows).range(MIN_ROWS..=MAX_ROWS))
+            .on_hover_text("The height of the list (the wheel scrolls it)");
+        if window.top.is_some()
             && ui
-                .small_button("Reset")
-                .on_hover_text("From the start, 32 instructions")
+                .small_button(if following { "Back to the PC" } else { "Back to the start" })
+                .on_hover_text("The list as it was before it was scrolled")
                 .clicked()
         {
-            window.before = 0;
-            window.rows = 32;
+            window.top = None;
         }
     });
-    let mut start = anchor;
-    let mut shown_before = 0;
-    if window.before > 0 {
-        // as many as fall into step before the start (none in data)
-        for count in (1..=window.before).rev() {
-            if let Some(found) = start_before(anchor, count, read) {
-                start = found;
-                shown_before = count;
-                break;
-            }
-        }
+    window.rows = window.rows.clamp(MIN_ROWS, MAX_ROWS);
+    // following the PC: each new PC places the list again, the PC on the same row (the
+    // instruction executed leaves at the top, a new one comes at the bottom)
+    if following && window.placed_for != Some(pc) {
+        window.top = None;
     }
-    let total = shown_before + window.rows;
-    let length = (total as u16 + 4) * LONGEST;
-    let bytes: Vec<u8> = (0..length).map(|i| read(start.wrapping_add(i))).collect();
-    let instructions = cpclib_dap::disassemble::decode(start, &bytes, total);
-    // the jumps and calls, drawn in a gutter left of the instructions
-    const GUTTER: f32 = 44.0;
-    let rows: Vec<(u16, &[u8])> = instructions
+    window.placed_for = Some(pc);
+    let rows = window.rows;
+    let lead = if following { rows / 3 } else { 0 };
+    let placed = || moved(anchor, -(lead as i32), read);
+    let top = window.top.unwrap_or_else(placed);
+    let length = (rows as u16 + 4) * LONGEST;
+    let bytes: Vec<u8> = (0..length).map(|i| read(top.wrapping_add(i))).collect();
+    let instructions = cpclib_dap::disassemble::decode(top, &bytes, rows);
+    let pc_row = instructions.iter().position(|i| i.address == pc);
+    let arc_rows: Vec<(u16, &[u8])> = instructions
         .iter()
         .map(|i| (i.address, i.bytes.as_slice()))
         .collect();
-    let arcs = super::chips::arcs(&rows, 6);
-    let mut rows_y = Vec::with_capacity(instructions.len());
-    let mut gutter = egui::Rect::NOTHING;
+    let arcs = super::chips::arcs(&arc_rows, 6);
     let name_at = |address: u16| symbols.and_then(|s| s.name_at(address)).map(str::to_owned);
+    // an operand: the label at it, or just before it (`label+1`: the byte an instruction patches)
+    let operand_name = |address: u16| {
+        name_at(address).or_else(|| {
+            (1..=OPERAND_NEAR).find_map(|back| {
+                name_at(address.wrapping_sub(back)).map(|name| format!("{name}+{back}"))
+            })
+        })
+    };
     let f = bemu_chips::z80::HasValue::value(mb.cpu().reg8(bemu_chips::z80::Reg8::F));
-    egui::Grid::new((id, "instructions"))
-        .striped(true)
-        .show(ui, |ui| {
-            for instruction in &instructions {
-                let at = instruction.address;
-                let (cell, _) =
-                    ui.allocate_exact_size(egui::vec2(GUTTER, 14.0), egui::Sense::hover());
-                rows_y.push(cell.center().y);
-                gutter = gutter.union(cell);
-                let marked = target
-                    .debugger()
-                    .is_some_and(|d| d.has_exec_breakpoint(at, mb));
-                if breakpoint_dot(ui, marked)
-                    .on_hover_text(if marked {
-                        "Remove the breakpoint"
-                    } else {
-                        "Breakpoint here"
-                    })
-                    .clicked()
-                {
-                    push(bus, "breakpoint-toggle", Some(Arg::Number(i64::from(at))));
-                }
-                // the PC, and the start (where the earlier rows end)
-                let here = if at == pc {
-                    "▶"
-                } else if at == anchor && shown_before > 0 {
-                    "·"
+    let visuals = ui.visuals().clone();
+    // the PC's row: plain to see (a background, a bar at the left, strong text)
+    let pc_fill = if visuals.dark_mode {
+        egui::Color32::from_rgb(92, 76, 20)
+    } else {
+        egui::Color32::from_rgb(255, 236, 150)
+    };
+    let pc_bar = egui::Color32::from_rgb(240, 180, 0);
+    let width = GUTTER + ADDRESS + LABEL + BYTES + TEXT + COST + 70.0;
+    let (list, list_response) = ui.allocate_exact_size(
+        egui::vec2(width + 12.0, ROW * rows as f32),
+        egui::Sense::hover(),
+    );
+    let mut rows_y = Vec::with_capacity(instructions.len());
+    let gutter = egui::Rect::from_min_size(list.min, egui::vec2(GUTTER, list.height()));
+    let mut list_ui = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(egui::Rect::from_min_size(list.min, egui::vec2(width, list.height())))
+            .layout(egui::Layout::top_down(egui::Align::Min)),
+    );
+    list_ui.set_clip_rect(list.intersect(ui.clip_rect()));
+    let ui_list = &mut list_ui;
+    let mut new_address = None;
+    for (index, instruction) in instructions.iter().enumerate() {
+        let at = instruction.address;
+        let here = Some(index) == pc_row;
+        let row = egui::Rect::from_min_size(
+            list.min + egui::vec2(0.0, ROW * index as f32),
+            egui::vec2(width, ROW),
+        );
+        rows_y.push(row.center().y);
+        if here {
+            ui_list.painter().rect_filled(row, 2.0, pc_fill);
+            ui_list.painter().rect_filled(
+                egui::Rect::from_min_size(row.min, egui::vec2(3.0, ROW)),
+                0.0,
+                pc_bar,
+            );
+        } else if index % 2 == 1 {
+            ui_list.painter().rect_filled(row, 0.0, visuals.faint_bg_color);
+        }
+        let mut row_ui = ui_list.new_child(
+            egui::UiBuilder::new()
+                .max_rect(row)
+                .layout(egui::Layout::left_to_right(egui::Align::Center)),
+        );
+        let ui = &mut row_ui;
+        let strong = |text: egui::RichText| if here { text.strong() } else { text };
+        // the gutter: the arcs (painted after), the breakpoint
+        ui.add_space(GUTTER - 16.0);
+        let marked = target
+            .debugger()
+            .is_some_and(|d| d.has_exec_breakpoint(at, mb));
+        if breakpoint_dot(ui, marked)
+            .on_hover_text(if marked {
+                "Remove the breakpoint"
+            } else {
+                "Breakpoint here"
+            })
+            .clicked()
+        {
+            push(bus, "breakpoint-toggle", Some(Arg::Number(i64::from(at))));
+        }
+        ui.add_space(2.0);
+        let mut menu = |ui: &mut egui::Ui, new_address: &mut Option<u16>, links: &mut Vec<Link>| {
+            if ui.button("Run to here").clicked() {
+                push(bus, "debug-run-to-address", Some(Arg::Number(i64::from(at))));
+                ui.close();
+            }
+            if ui.button("Set the PC here").clicked() {
+                push(bus, "debug-set-pc", Some(Arg::Number(i64::from(at))));
+                ui.close();
+            }
+            if ui
+                .button(if marked {
+                    "Remove the breakpoint"
                 } else {
-                    " "
-                };
-                let label = match symbols.and_then(|s| s.name_at(at)) {
-                    Some(name) => format!("{here}{at:04X} {name}:"),
-                    None => format!("{here}{at:04X}"),
-                };
-                ui.add(
-                    egui::Label::new(egui::RichText::new(label).monospace())
-                        .sense(egui::Sense::click()),
-                )
-                .on_hover_text("Right click: run to here, set the PC, breakpoint, memory")
-                .context_menu(|ui| {
-                    if ui.button("Run to here").clicked() {
-                        push(
-                            bus,
-                            "debug-run-to-address",
-                            Some(Arg::Number(i64::from(at))),
-                        );
-                        ui.close();
-                    }
-                    if ui.button("Set the PC here").clicked() {
-                        push(bus, "debug-set-pc", Some(Arg::Number(i64::from(at))));
-                        ui.close();
-                    }
-                    if ui
-                        .button(if marked {
-                            "Remove the breakpoint"
-                        } else {
-                            "Add a breakpoint"
-                        })
-                        .clicked()
-                    {
-                        push(bus, "breakpoint-toggle", Some(Arg::Number(i64::from(at))));
-                        ui.close();
-                    }
-                    if ui.button("Disassemble from here").clicked() {
-                        window.address = format!("&{at:04X}");
-                        window.before = 0;
-                        ui.close();
-                    }
-                    if ui
-                        .button("Disassemble from here, in another window")
-                        .clicked()
-                    {
-                        links.push(Link {
-                            view: View::Disassembly,
-                            address: at,
-                            new: true,
-                        });
-                        ui.close();
-                    }
-                    if ui.button("Show in the memory window").clicked() {
-                        links.push(Link {
-                            view: View::Memory,
-                            address: at,
-                            new: false,
-                        });
-                        ui.close();
-                    }
+                    "Add a breakpoint"
+                })
+                .clicked()
+            {
+                push(bus, "breakpoint-toggle", Some(Arg::Number(i64::from(at))));
+                ui.close();
+            }
+            if ui.button("Disassemble from here").clicked() {
+                *new_address = Some(at);
+                ui.close();
+            }
+            if ui
+                .button("Disassemble from here, in another window")
+                .clicked()
+            {
+                links.push(Link {
+                    view: View::Disassembly,
+                    address: at,
+                    new: true,
                 });
-                let hex: Vec<String> = instruction
-                    .bytes
-                    .iter()
-                    .map(|b| format!("{b:02X}"))
-                    .collect();
-                ui.weak(egui::RichText::new(hex.join(" ")).monospace());
-                let mut text =
-                    super::chips::with_labels(&instruction.text, at, &instruction.bytes, name_at);
-                let branch = super::chips::branch(at, &instruction.bytes, f);
-                if let Some((_, taken)) = branch {
-                    if let (true, Some(taken)) = (at == pc, taken) {
-                        text.push_str(if taken { "  (taken)" } else { "  (not taken)" });
-                    }
-                }
-                ui.monospace(text);
-                ui.weak(match instruction.cost {
+                ui.close();
+            }
+            if ui.button("Show in the memory window").clicked() {
+                links.push(Link {
+                    view: View::Memory,
+                    address: at,
+                    new: false,
+                });
+                ui.close();
+            }
+        };
+        let address = ui
+            .add_sized(
+                [ADDRESS, ROW],
+                egui::Label::new(strong(egui::RichText::new(format!("{at:04X}")).monospace()))
+                    .sense(egui::Sense::click()),
+            )
+            .on_hover_text("Right click: run to here, set the PC, breakpoint, memory");
+        address.context_menu(|ui| menu(ui, &mut new_address, links));
+        // the labels: a column of its own width, a long one scrolls under the pointer
+        let labels = row_labels(at, instruction.bytes.len(), name_at);
+        let label_color = if here {
+            visuals.strong_text_color()
+        } else {
+            egui::Color32::from_rgb(90, 160, 230)
+        };
+        let label = super::marquee::Marquee::new(if labels.is_empty() {
+            String::new()
+        } else {
+            format!("{labels}:")
+        })
+        .monospace()
+        .color(label_color)
+        .width(LABEL)
+        .show(ui);
+        if !labels.is_empty() {
+            label
+                .on_hover_text(format!(
+                    "{labels}\n(label-N: a label N bytes inside the instruction)"
+                ))
+                .context_menu(|ui| menu(ui, &mut new_address, links));
+        }
+        let hex: Vec<String> = instruction
+            .bytes
+            .iter()
+            .map(|b| format!("{b:02X}"))
+            .collect();
+        ui.add_sized(
+            [BYTES, ROW],
+            egui::Label::new(
+                egui::RichText::new(hex.join(" "))
+                    .monospace()
+                    .color(visuals.weak_text_color()),
+            ),
+        );
+        let mut text =
+            super::chips::with_labels(&instruction.text, at, &instruction.bytes, operand_name);
+        let branch = super::chips::branch(at, &instruction.bytes, f);
+        if let Some((_, Some(taken))) = branch {
+            if here {
+                text.push_str(if taken { "  (taken)" } else { "  (not taken)" });
+            }
+        }
+        super::marquee::Marquee::new(text)
+            .monospace()
+            .color(if here {
+                visuals.strong_text_color()
+            } else {
+                visuals.text_color()
+            })
+            .width(TEXT)
+            .show(ui);
+        ui.add_sized(
+            [COST, ROW],
+            egui::Label::new(
+                egui::RichText::new(match instruction.cost {
                     Some(nops) => format!("{nops} NOP{}", if nops == 1 { "" } else { "s" }),
                     None => String::new(),
-                });
-                // ACE's "» &1F25": the disassembly from where it goes
-                match branch.and_then(|(target, _)| target) {
-                    Some(destination) => {
-                        if ui
-                            .small_button(format!("» &{destination:04X}"))
-                            .on_hover_text("Disassemble from there")
-                            .clicked()
-                        {
-                            window.address = format!("&{destination:04X}");
-                            window.before = 0;
-                        }
-                    }
-                    None => {
-                        ui.label("");
-                    }
-                }
-                ui.end_row();
+                })
+                .color(visuals.weak_text_color()),
+            ),
+        );
+        // ACE's "» &1F25": the disassembly from where it goes
+        if let Some(destination) = branch.and_then(|(target, _)| target) {
+            if ui
+                .small_button(format!("» &{destination:04X}"))
+                .on_hover_text("Disassemble from there")
+                .clicked()
+            {
+                new_address = Some(destination);
             }
-        });
+        }
+    }
     if !rows_y.is_empty() {
-        let pc_row = instructions.iter().position(|i| i.address == pc);
         super::chips::paint_arcs(ui.painter(), gutter, &rows_y, &arcs, pc_row);
+    }
+    if let Some(address) = new_address {
+        window.go_to(format!("&{address:04X}"));
+    }
+    // the wheel over the list scrolls it, not the window
+    let mut scroll_rows = 0;
+    if list_response.contains_pointer() {
+        let delta = ui.input(|i| i.smooth_scroll_delta.y);
+        if delta != 0.0 {
+            ui.input_mut(|i| i.smooth_scroll_delta.y = 0.0);
+            window.wheel += delta;
+            scroll_rows = -(window.wheel / ROW).trunc() as i32;
+            window.wheel %= ROW;
+        }
+    }
+    // the bar: the 64K, the rows shown on it; a click or a drag goes there
+    let bar = egui::Rect::from_min_max(
+        egui::pos2(list.right() - 10.0, list.top()),
+        list.max,
+    );
+    let bar_response = ui.interact(
+        bar,
+        ui.make_persistent_id((id, "bar")),
+        egui::Sense::click_and_drag(),
+    );
+    let painter = ui.painter();
+    painter.rect_filled(bar, 3.0, visuals.extreme_bg_color);
+    let span = instructions
+        .last()
+        .map_or(1, |i| i.address.wrapping_sub(top) as usize + i.bytes.len())
+        .max(1);
+    let y = |address: f32| bar.top() + bar.height() * address / 65536.0;
+    let thumb = egui::Rect::from_x_y_ranges(
+        bar.x_range(),
+        y(f32::from(top))..=(y(f32::from(top) + span as f32)).max(y(f32::from(top)) + 6.0),
+    );
+    let thumb_color = if bar_response.hovered() || bar_response.dragged() {
+        visuals.widgets.hovered.fg_stroke.color
+    } else {
+        visuals.widgets.inactive.bg_fill
+    };
+    painter.rect_filled(thumb, 3.0, thumb_color);
+    painter.hline(bar.x_range(), y(f32::from(pc)), egui::Stroke::new(2.0, pc_bar));
+    let mut new_top = None;
+    if let Some(pointer) = bar_response.interact_pointer_pos() {
+        if bar_response.clicked() || bar_response.dragged() {
+            let at = ((pointer.y - bar.top()) / bar.height()).clamp(0.0, 1.0) * 65535.0;
+            new_top = Some(at as u16);
+        }
+    }
+    bar_response.on_hover_text("The memory: the rows shown, the PC (a line); click or drag");
+    if scroll_rows != 0 {
+        new_top = Some(moved(top, scroll_rows, read));
+    }
+    if let Some(top) = new_top {
+        window.top = Some(top);
     }
     let first = instructions.first().map_or(anchor, |i| i.address);
     ui.horizontal(|ui| {
@@ -627,6 +827,41 @@ pub fn disassembly(
 #[cfg(test)]
 mod test {
     use super::*;
+
+    /// Following the PC, the list starts a fixed number of instructions before it: one
+    /// instruction executed, the list moves by one (the first row leaves, one comes at the end).
+    #[test]
+    fn the_list_moves_by_one_instruction_with_the_pc() {
+        // LD A,1 (2 bytes), NOPs, LD HL,&1234 (3 bytes), NOPs
+        let mut memory = vec![0u8; 0x100];
+        memory[0x10..0x12].copy_from_slice(&[0x3e, 0x01]);
+        memory[0x14..0x17].copy_from_slice(&[0x21, 0x34, 0x12]);
+        let read = |address: u16| memory[usize::from(address) & 0xff];
+        // the PC on &17, 4 rows before it: &14 (LD HL), &13, &12, &10 (LD A)
+        assert_eq!(moved(0x17, -4, read), 0x10);
+        // the PC one instruction further (&18): the first row is now the next one, &12
+        assert_eq!(moved(0x18, -4, read), 0x12);
+        assert_eq!(moved(0x10, 1, read), 0x12);
+        assert_eq!(moved(0x12, 3, read), 0x17);
+        assert_eq!(moved(0x12, 0, read), 0x12);
+    }
+
+    /// A label inside an instruction (basm's `label+*`, `label+1`) is shown on its row as
+    /// `label-N`, N bytes after the instruction's start.
+    #[test]
+    fn a_label_inside_an_instruction_is_written_with_its_distance() {
+        let name_at = |address: u16| match address {
+            0x4000 => Some("loop".to_owned()),
+            0x4001 => Some("value".to_owned()),
+            0x4003 => Some("next".to_owned()),
+            _ => None,
+        };
+        // LD A,n at &4000: its byte n is `value`
+        assert_eq!(row_labels(0x4000, 2, name_at), "loop, value-1");
+        // LD HL,nn at &4001: `value` is the instruction itself; `next` is its high byte
+        assert_eq!(row_labels(0x4001, 3, name_at), "value, next-2");
+        assert_eq!(row_labels(0x4010, 1, name_at), "");
+    }
 
     #[test]
     fn the_rows_before_a_start_fall_into_step_with_it() {
