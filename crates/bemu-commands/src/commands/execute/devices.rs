@@ -42,7 +42,10 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
                 let path = arg.path()?;
                 replug(target.motherboard_mut(), Albireo::open(&path))?;
                 settings(target)?.devices.albireo = Some(path.clone());
-                said(format!("{}: the Albireo's USB key", path.display()))
+                choices::said_after_plugging(
+                    target,
+                    format!("{}: the Albireo's USB key", path.display()),
+                )
             }
             #[cfg(not(feature = "ext-albireo"))]
             Err(CommandError::Unsupported)
@@ -114,7 +117,12 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
                 {
                     replug(target.motherboard_mut(), m4_board(&files))?;
                 }
+                let plugged_now = files.m4_sd.is_some()
+                    && (id == "m4-select-folder" || id == "expansion-m4-toggle");
                 settings(target)?.devices = files;
+                if plugged_now {
+                    return choices::said_after_plugging(target, "the M4 is plugged".to_owned());
+                }
                 done()
             }
             #[cfg(not(feature = "ext-m4"))]

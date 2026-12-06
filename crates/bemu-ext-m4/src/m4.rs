@@ -58,6 +58,8 @@ const C_MAKEDIR: u16 = 0x4310;
 const C_FSIZE: u16 = 0x4311;
 const C_READ2: u16 = 0x4312;
 const C_GETPATH: u16 = 0x4313;
+const C_SDREAD: u16 = 0x4314;
+const C_SDWRITE: u16 = 0x4315;
 const C_FSTAT: u16 = 0x4316;
 const C_SNAFLAT: u16 = 0x4317;
 const C_WRITE2: u16 = 0x431b;
@@ -69,6 +71,27 @@ const C_COPYFILE: u16 = 0x432a;
 const C_ROMCP: u16 = 0x43fc;
 const C_ROMWRITE: u16 = 0x43fd;
 const C_CONFIG: u16 = 0x43fe;
+/// The commands that change no file (the others may: the card's sectors are made again after
+/// them).
+const LEAVES_FILES: [u16; 17] = [
+    C_SDREAD,
+    C_READ,
+    C_READ2,
+    C_SEEK,
+    C_READDIR,
+    C_EOF,
+    C_CD,
+    C_FREE,
+    C_FTELL,
+    C_FSIZE,
+    C_GETPATH,
+    C_FSTAT,
+    C_TIME,
+    C_VERSION,
+    C_NETSTAT,
+    C_DIRSETARGS,
+    C_CONFIG,
+];
 
 /// FatFs's open modes and results, which the ROM uses.
 const FA_WRITE: u8 = 0x02;
@@ -151,8 +174,16 @@ impl MemoryCard {
                 len: locked(data).len() as u64,
                 read_only: false,
             }),
-            Some(Node::Dir) => Some(Meta { is_dir: true, len: 0, read_only: false }),
-            None if key.is_empty() => Some(Meta { is_dir: true, len: 0, read_only: false }),
+            Some(Node::Dir) => Some(Meta {
+                is_dir: true,
+                len: 0,
+                read_only: false,
+            }),
+            None if key.is_empty() => Some(Meta {
+                is_dir: true,
+                len: 0,
+                read_only: false,
+            }),
             None => None,
         }
     }
@@ -188,7 +219,12 @@ impl MemoryCard {
                 if mode.truncate && writable {
                     locked(data).clear();
                 }
-                Ok(MemFile { data: data.clone(), position: 0, writable, append: mode.append })
+                Ok(MemFile {
+                    data: data.clone(),
+                    position: 0,
+                    writable,
+                    append: mode.append,
+                })
             }
             Some(Node::Dir) => Err(io::Error::from(io::ErrorKind::PermissionDenied)),
             None => {
@@ -201,7 +237,12 @@ impl MemoryCard {
                 }
                 let data = Arc::new(Mutex::new(Vec::new()));
                 nodes.insert(key.to_vec(), Node::File(data.clone()));
-                Ok(MemFile { data, position: 0, writable, append: mode.append })
+                Ok(MemFile {
+                    data,
+                    position: 0,
+                    writable,
+                    append: mode.append,
+                })
             }
         }
     }
@@ -242,7 +283,11 @@ impl MemoryCard {
         if to.is_empty() || !Self::is_dir_at(&nodes, &to[..to.len() - 1]) || to.starts_with(from) {
             return Err(not_found());
         }
-        let moved: Vec<Vec<String>> = nodes.keys().filter(|key| key.starts_with(from)).cloned().collect();
+        let moved: Vec<Vec<String>> = nodes
+            .keys()
+            .filter(|key| key.starts_with(from))
+            .cloned()
+            .collect();
         for key in moved {
             if let Some(node) = nodes.remove(&key) {
                 let mut renamed = to.to_vec();
@@ -342,7 +387,9 @@ struct MemFile {
 impl Read for MemFile {
     fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
         let data = locked(&self.data);
-        let start = usize::try_from(self.position).unwrap_or(usize::MAX).min(data.len());
+        let start = usize::try_from(self.position)
+            .unwrap_or(usize::MAX)
+            .min(data.len());
         let count = buffer.len().min(data.len() - start);
         buffer[..count].copy_from_slice(&data[start..start + count]);
         self.position += count as u64;
@@ -479,7 +526,12 @@ impl SdCard {
                 let data = card.read(&parts_of(from))?;
                 let mut file = card.open(
                     &parts_of(to),
-                    OpenMode { write: true, create: true, truncate: true, ..OpenMode::default() },
+                    OpenMode {
+                        write: true,
+                        create: true,
+                        truncate: true,
+                        ..OpenMode::default()
+                    },
                 )?;
                 file.write_all(&data)
             }
@@ -554,6 +606,10 @@ pub struct M4Board {
     /// The directory being listed, and the pattern it is filtered with.
     listing: Option<std::vec::IntoIter<DirEntry>>,
     pattern: String,
+    /// The card as its sectors (`C_SDREAD`): made up from its files when first read, again once
+    /// the files may have changed; the file last read from it.
+    disc: Option<crate::fat::Image>,
+    disc_file: Option<(PathBuf, Vec<u8>)>,
     /// The WiFi: the host's network.
     #[cfg(all(feature = "wifi", not(target_arch = "wasm32")))]
     net: crate::m4_net::Network,
@@ -608,6 +664,8 @@ impl M4Board {
             unnamed: BTreeMap::new(),
             listing: None,
             pattern: String::new(),
+            disc: None,
+            disc_file: None,
             #[cfg(all(feature = "wifi", not(target_arch = "wasm32")))]
             net,
             #[cfg(all(feature = "wifi", not(target_arch = "wasm32")))]
@@ -679,6 +737,11 @@ impl M4Board {
         if std::env::var_os("BEMU_M4_TRACE").is_some() {
             eprintln!("M4 {command:04X} {:02X?}", &params[..params.len().min(32)]);
         }
+        if !LEAVES_FILES.contains(&command) {
+            // the files may change: the card's sectors are made again when next read
+            self.disc = None;
+            self.disc_file = None;
+        }
         #[cfg(all(feature = "wifi", not(target_arch = "wasm32")))]
         {
             let directory = self.host_path(".").unwrap_or_else(|_| self.root.clone());
@@ -691,6 +754,12 @@ impl M4Board {
             }
         }
         let payload = match command {
+            C_SDREAD => self.sd_read(params),
+            C_SDWRITE => {
+                let mut payload = vec![0xff];
+                payload.extend(nul_terminated("The M4's card is read only, as sectors."));
+                payload
+            }
             C_OPEN => self.open(params),
             C_READ => self.read(params),
             C_READ2 => self.read2(params),
@@ -798,6 +867,74 @@ impl M4Board {
         return self.net.time_zone();
         #[cfg(not(all(feature = "wifi", not(target_arch = "wasm32"))))]
         0
+    }
+
+    /// Sectors of the card (a 32-bit sector number, a count): 0, the sectors.
+    fn sd_read(&mut self, params: &[u8]) -> Vec<u8> {
+        let lba = u64::from(u32::from_le_bytes([
+            byte(params, 0),
+            byte(params, 1),
+            byte(params, 2),
+            byte(params, 3),
+        ]));
+        // what the response holds: 4 sectors
+        let count = u64::from(byte(params, 4)).clamp(1, 4);
+        if self.disc.is_none() {
+            let root = self.root.clone();
+            self.disc = Some(crate::fat::Image::new(self.tree(&root, 0)));
+        }
+        let (card, cache) = (&self.card, &mut self.disc_file);
+        let mut read = |path: &Path, offset: u64, out: &mut [u8]| {
+            if cache.as_ref().is_none_or(|(cached, _)| cached != path) {
+                *cache = Some((path.to_path_buf(), card.read(path).unwrap_or_default()));
+            }
+            let data = cache.as_ref().map_or(&[][..], |(_, data)| data);
+            let start = usize::try_from(offset)
+                .unwrap_or(usize::MAX)
+                .min(data.len());
+            let end = (start + out.len()).min(data.len());
+            out[..end - start].copy_from_slice(&data[start..end]);
+        };
+        let mut payload = vec![0];
+        if let Some(disc) = &self.disc {
+            for sector in lba..lba + count {
+                payload.extend(disc.sector(sector, &mut read));
+            }
+        }
+        payload
+    }
+
+    /// The files and directories of `dir`, by name.
+    fn tree(&self, dir: &Path, depth: usize) -> Vec<crate::fat::Node> {
+        let mut names = self.card.names(dir);
+        names.sort();
+        names
+            .into_iter()
+            .filter_map(|name| {
+                let path = dir.join(&name);
+                let name = name.to_string_lossy().into_owned();
+                // hidden, as in the listings
+                if name.starts_with('.') {
+                    return None;
+                }
+                let meta = self.card.meta(&path)?;
+                Some(if meta.is_dir {
+                    // a link to a parent is not followed for ever
+                    let children = if depth < 16 {
+                        self.tree(&path, depth + 1)
+                    } else {
+                        Vec::new()
+                    };
+                    crate::fat::Node::Dir { name, children }
+                } else {
+                    crate::fat::Node::File {
+                        name,
+                        len: meta.len.min(u64::from(u32::MAX)),
+                        path,
+                    }
+                })
+            })
+            .collect()
     }
 
     fn respond(&mut self, low: u8, high: u8, payload: &[u8]) {
@@ -940,14 +1077,20 @@ impl M4Board {
                 }
             }
         }
-        if path.parent().is_some_and(|parent| !self.card.is_dir(parent)) {
+        if path
+            .parent()
+            .is_some_and(|parent| !self.card.is_dir(parent))
+        {
             return vec![fd, FR_NO_PATH];
         }
         if self.card.is_dir(&path) {
             // FatFs opens files only
             return vec![fd, FR_NO_FILE];
         }
-        let mut options = OpenMode { write: writing, ..OpenMode::default() };
+        let mut options = OpenMode {
+            write: writing,
+            ..OpenMode::default()
+        };
         match mode & 0x3c {
             FA_CREATE_ALWAYS => {
                 options.create = true;
@@ -1595,6 +1738,55 @@ mod test {
         (M4Board::new(&[0u8; 0x4000], &sd).unwrap(), sd)
     }
 
+    /// Sector `lba` of the card, through `C_SDREAD`.
+    fn sector(board: &mut M4Board, lba: u32) -> Vec<u8> {
+        let mut params = lba.to_le_bytes().to_vec();
+        params.push(1);
+        let mut packet = vec![7];
+        packet.extend_from_slice(&C_SDREAD.to_le_bytes());
+        packet.extend_from_slice(&params);
+        board.execute(&packet);
+        let rom = board.rom();
+        assert_eq!(rom[RESPONSE + 3], 0, "read");
+        rom[RESPONSE + 4..RESPONSE + 4 + 512].to_vec()
+    }
+
+    /// SymbOS's M4 driver reads the card's sectors: the folder is a FAT32 disc, its files'
+    /// data in the clusters its directory gives, made again once a command changed the files.
+    #[test]
+    fn the_card_is_a_fat_disc_for_who_reads_its_sectors() {
+        let (mut board, sd) = board("sdread");
+        let data: Vec<u8> = (0..1500u32).map(|i| i as u8).collect();
+        std::fs::write(sd.join("DATA.BIN"), &data).unwrap();
+        let le32 = |s: &[u8], at: usize| u32::from_le_bytes(s[at..at + 4].try_into().unwrap());
+        let mbr = sector(&mut board, 0);
+        assert_eq!(&mbr[510..], &[0x55, 0xaa]);
+        let start = le32(&mbr, 0x1c6);
+        let boot = sector(&mut board, start);
+        let spc = u32::from(boot[13]);
+        let data_start =
+            start + u32::from(u16::from_le_bytes([boot[14], boot[15]])) + 2 * le32(&boot, 36);
+        let root = sector(&mut board, data_start);
+        assert_eq!(&root[32..43], b"DATA    BIN");
+        let first = u32::from(u16::from_le_bytes([root[58], root[59]]));
+        let mut read = Vec::new();
+        for i in 0..3 {
+            read.extend(sector(&mut board, data_start + (first - 2) * spc + i));
+        }
+        assert_eq!(&read[..1500], &data[..]);
+        // a folder made: in the root directory now
+        assert_eq!(run(&mut board, C_MAKEDIR, &nul_terminated("NEW")), [0]);
+        let root = sector(&mut board, data_start);
+        assert_eq!(&root[64..75], b"NEW        ");
+        // written as sectors: refused
+        let mut write = vec![9];
+        write.extend_from_slice(&C_SDWRITE.to_le_bytes());
+        write.extend_from_slice(&[0, 0, 0, 0, 1]);
+        board.execute(&write);
+        assert_eq!(board.rom()[RESPONSE + 3], 0xff);
+        let _ = std::fs::remove_dir_all(sd);
+    }
+
     fn named(name: &str, mode: u8) -> Vec<u8> {
         let mut params = vec![mode];
         params.extend(nul_terminated(name));
@@ -1910,7 +2102,11 @@ mod test {
 
         // the CPC writes, the page reads
         assert_eq!(
-            run(&mut board, C_OPEN, &named("hello.txt", FA_WRITE | FA_CREATE_ALWAYS)),
+            run(
+                &mut board,
+                C_OPEN,
+                &named("hello.txt", FA_WRITE | FA_CREATE_ALWAYS)
+            ),
             vec![2, 0]
         );
         assert_eq!(run(&mut board, C_WRITE, &[2, b'H', b'i', b'!']), vec![0]);
@@ -1920,7 +2116,10 @@ mod test {
 
         // the page writes, the CPC reads, the name in another case
         card.write_file("games/DEMO.BIN", vec![7; 2000]).unwrap();
-        assert_eq!(run(&mut board, C_OPEN, &named("HELLO.TXT", 0x01)), vec![1, 0]);
+        assert_eq!(
+            run(&mut board, C_OPEN, &named("HELLO.TXT", 0x01)),
+            vec![1, 0]
+        );
         assert_eq!(run(&mut board, C_FSIZE, &[1])[..2], [3, 0]);
         assert_eq!(run(&mut board, C_READ, &[1, 2, 0]), vec![0, b'H', b'i']);
         assert_eq!(run(&mut board, C_CLOSE, &[1]), vec![0]);
@@ -1937,7 +2136,10 @@ mod test {
         );
 
         // listed (folders first), entered, made, renamed, copied, erased
-        assert_eq!(run(&mut board, C_MAKEDIR, &nul_terminated("saves")), vec![0]);
+        assert_eq!(
+            run(&mut board, C_MAKEDIR, &nul_terminated("saves")),
+            vec![0]
+        );
         run(&mut board, C_DIRSETARGS, &[0]);
         assert_eq!(&run(&mut board, C_READDIR, &[])[..6], b">GAMES");
         assert_eq!(&run(&mut board, C_READDIR, &[])[..6], b">SAVES");
@@ -1945,19 +2147,40 @@ mod test {
         assert!(run(&mut board, C_READDIR, &[]).is_empty());
         assert_eq!(run(&mut board, C_CD, &nul_terminated("GAMES")), vec![0]);
         assert_eq!(board.path(), "/games");
-        assert_eq!(run(&mut board, C_CD, &nul_terminated("nowhere")), vec![0xff]);
         assert_eq!(
-            run(&mut board, C_RENAME, &[nul_terminated("demo.bin"), nul_terminated("other.bin")].concat()),
+            run(&mut board, C_CD, &nul_terminated("nowhere")),
+            vec![0xff]
+        );
+        assert_eq!(
+            run(
+                &mut board,
+                C_RENAME,
+                &[nul_terminated("demo.bin"), nul_terminated("other.bin")].concat()
+            ),
             vec![0]
         );
         assert_eq!(
-            run(&mut board, C_COPYFILE, &[nul_terminated("other.bin"), nul_terminated("../saves/copy.bin")].concat()),
+            run(
+                &mut board,
+                C_COPYFILE,
+                &[
+                    nul_terminated("other.bin"),
+                    nul_terminated("../saves/copy.bin")
+                ]
+                .concat()
+            ),
             vec![0]
         );
         assert_eq!(card.read_file("saves/copy.bin").unwrap(), vec![7; 2000]);
-        assert_eq!(run(&mut board, C_ERASEFILE, &nul_terminated("other.bin")), vec![0]);
+        assert_eq!(
+            run(&mut board, C_ERASEFILE, &nul_terminated("other.bin")),
+            vec![0]
+        );
         assert_eq!(card.read_file("games/other.bin"), None);
-        assert_eq!(run(&mut board, C_ERASEFILE, &nul_terminated("other.bin")).first(), Some(&0xff));
+        assert_eq!(
+            run(&mut board, C_ERASEFILE, &nul_terminated("other.bin")).first(),
+            Some(&0xff)
+        );
         assert_eq!(run(&mut board, C_CD, &nul_terminated("../../..")), vec![0]);
         assert_eq!(board.path(), "/", "not above the card");
     }
@@ -1967,21 +2190,37 @@ mod test {
     fn a_memory_card_names_and_appends() {
         let card = MemoryCard::new();
         let mut board = M4Board::with_memory_card(&[0u8; 0x4000], card.clone()).unwrap();
-        run(&mut board, C_OPEN, &named("prog", FA_WRITE | FA_CREATE_ALWAYS));
+        run(
+            &mut board,
+            C_OPEN,
+            &named("prog", FA_WRITE | FA_CREATE_ALWAYS),
+        );
         run(&mut board, C_WRITE, &[2, 1, 2, 3]);
         run(&mut board, C_CLOSE, &[2]);
         assert_eq!(card.read_file("prog.bas").unwrap(), vec![1, 2, 3]);
         assert_eq!(card.read_file("prog"), None);
 
-        run(&mut board, C_OPEN, &named("log.txt", FA_WRITE | FA_CREATE_ALWAYS));
+        run(
+            &mut board,
+            C_OPEN,
+            &named("log.txt", FA_WRITE | FA_CREATE_ALWAYS),
+        );
         run(&mut board, C_WRITE, &[2, b'a']);
         run(&mut board, C_CLOSE, &[2]);
-        run(&mut board, C_OPEN, &named("log.txt", FA_WRITE | FA_OPEN_APPEND));
+        run(
+            &mut board,
+            C_OPEN,
+            &named("log.txt", FA_WRITE | FA_OPEN_APPEND),
+        );
         run(&mut board, C_WRITE, &[2, b'b']);
         run(&mut board, C_CLOSE, &[2]);
         assert_eq!(card.read_file("log.txt").unwrap(), b"ab");
         assert_eq!(
-            run(&mut board, C_OPEN, &named("log.txt", FA_WRITE | FA_CREATE_NEW)),
+            run(
+                &mut board,
+                C_OPEN,
+                &named("log.txt", FA_WRITE | FA_CREATE_NEW)
+            ),
             vec![2, FR_EXIST]
         );
     }
@@ -2002,7 +2241,10 @@ mod test {
             vec![("b".to_owned(), true, 0), ("d.txt".to_owned(), false, 2)]
         );
         assert_eq!(card.list("a/d.txt"), None, "not a folder");
-        assert!(card.write_file("a/d.txt/e", vec![]).is_err(), "under a file");
+        assert!(
+            card.write_file("a/d.txt/e", vec![]).is_err(),
+            "under a file"
+        );
         assert!(card.remove("a/b"));
         assert_eq!(card.read_file("a/b/c.txt"), None);
         assert!(!card.remove("a/b"));

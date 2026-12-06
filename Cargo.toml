@@ -140,6 +140,9 @@ ext-nova = ["dep:bemu-ext-nova", "bemu-commands/ext-nova", "bemu-ui?/ext-nova"]
 ext-booster = ["dep:bemu-ext-booster", "bemu-commands/ext-booster", "bemu-ui?/ext-booster"]
 # the UniDOS ROMs and its nodes, embedded (inner://unidos...)
 os-unidos = ["bemu-base/os-unidos", "bemu-commands/os-unidos"]
+# SymbOS 4.0: its ROMs and its CPC Plus cartridge embedded (inner://symbos-a...), its applications
+# downloaded for a mass storage when they are asked for
+os-symbos = ["bemu-base/os-symbos", "bemu-commands/os-symbos"]
 # the Orgams ROMs, embedded (inner://orgams...)
 app-orgams = ["bemu-base/app-orgams", "bemu-commands/app-orgams"]
 # the Demozoo.org catalogue of Amstrad CPC / Amstrad Plus productions (needs ureq for HTTPS)

@@ -774,6 +774,7 @@ dependencies = [
  "image 0.23.14",
  "serde",
  "serde_json",
+ "ureq 2.12.1",
  "webp-animation",
  "zip",
 ]

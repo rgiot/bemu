@@ -1,4 +1,4 @@
-Menu,Sub-Menu,Sub-Sub-Menu,Sub-Sub-Sub-Menu,Command,Command when active (stop),Aim,Note,Type,Shortcut,Config
+Menu,Sub-Menu,Sub-Sub-Menu,Sub-Sub-Sub-Menu,Command,Command when active (stop),Aim,Note,Type,Shortcut,Config,Feature
 File,Open file,,,file-open,,"Open anything: a disc (drive A), a cartridge (the machine becomes a CPC+), a snapshot, a tape, an AMSDOS file, or an archive holding one of them","With File > Autorun a disc or an AMSDOS file starts by itself; an archive opens its best file, the others are in File > Archive entry",inp,,
 File,Archive entry,,,open-archive-entry,,Submenu of the files of the archive opened last that can be opened,Dynamic list; enabled when the archive holds several,sub,,
 File,,,,,,,,sep,,
@@ -129,7 +129,8 @@ Machine,ROMs,Load upper ROM in slot…,,rom-load,,Put a 16K ROM file (or an embe
 Machine,ROMs,Remove ROM from slot…,,rom-remove,,Empty an upper ROM slot,Asks the slot,inp,,
 Machine,ROMs,,,,,,,sep,,
 Machine,ROMs,Orgams set (+576K RAM),,rom-set-orgams,,Plug the five Orgams ROMs (slots 10-14) and 576K of RAM,Checkable,tog,,
-Machine,ROMs,UniDOS set,,rom-set-unidos,,"Plug UniDOS as its manual advises (slots 1, 7, 14, 15, 27)",Checkable; adds the Nova / Albireo / M4 variants as they are plugged,tog,,
+Machine,ROMs,UniDOS set,,rom-set-unidos,,"Plug UniDOS as its manual advises (slots 1, 7, 14, 15, 27)",Checkable; adds the Nova / Albireo / M4 variants as they are plugged,tog,,,os-unidos
+Machine,ROMs,SymbOS,,rom-set-symbos,,"Plug SymbOS 4.0 (its ROMs in slots 2, 3, 4 and 8; its cartridge on a CPC Plus) and install it on the M4's SD card or the Albireo's USB key","Checkable; |SYM boots it; its applications are downloaded from symbos.de the first time a mass storage asks for them",tog,,,os-symbos
 Machine,ROMs,RulezCharge,,rom-set-rulezcharge,,"Plug the RulezCharge ROM (slot 5), downloads from cpcrulez.fr",Needs the M4,tog,,
 Machine,ROMs,,,,,,,sep,,
 Machine,ROMs,List embedded ROMs,,rom-list,,Show the ROMs embedded in the executable,,act,,

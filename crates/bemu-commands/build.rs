@@ -80,6 +80,15 @@ fn main() {
         if id.is_empty() {
             continue;
         }
+        // column `Feature`: a command of a feature this build leaves out is not in it at all (its
+        // separator goes to the next item)
+        let feature = cell(11);
+        if !feature.is_empty() {
+            let var = format!("CARGO_FEATURE_{}", feature.to_uppercase().replace('-', "_"));
+            if std::env::var_os(var).is_none() {
+                continue;
+            }
+        }
         if let Some(depth) = pending_separator.take() {
             separators.push((id.to_owned(), depth));
         }
