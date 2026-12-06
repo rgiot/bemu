@@ -420,6 +420,22 @@ mod library {
             Ok((bitstream, found))
         }
 
+        /// A DSK or extended DSK image written as an HFE image (version 3) by the library.
+        pub fn from_dsk(dsk: &[u8]) -> Result<Vec<u8>, String> {
+            let _library = lock();
+            use std::sync::atomic::{AtomicUsize, Ordering};
+            static COUNT: AtomicUsize = AtomicUsize::new(0);
+            let name = format!(
+                "bemu_{}_{}.dsk",
+                std::process::id(),
+                COUNT.fetch_add(1, Ordering::Relaxed)
+            );
+            let img = Hxcfe::get()
+                .load_from_buffer(dsk, &name)
+                .map_err(|e| format!("DSK to HFE: {e}"))?;
+            img.save_to_buffer(hxcfe::ImageFormat::HxcHfev3)
+        }
+
         /// The sectors the library finds on a track as it is now (after a format).
         pub fn sectors(&self, track: usize, side: usize) -> Result<Vec<FoundSector>, String> {
             let _library = lock();
@@ -478,6 +494,10 @@ impl Bitstream {
     }
 
     pub fn sectors(&self, _track: usize, _side: usize) -> Result<Vec<FoundSector>, String> {
+        Err("HFE images need the desktop version".to_owned())
+    }
+
+    pub fn from_dsk(_dsk: &[u8]) -> Result<Vec<u8>, String> {
         Err("HFE images need the desktop version".to_owned())
     }
 
