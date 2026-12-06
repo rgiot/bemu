@@ -163,6 +163,7 @@ pub(crate) fn new_window(view: View, copy: u8) -> Box<dyn ViewWindow> {
         }),
         View::Basic => Box::<super::basic::BasicWindow>::default(),
         View::BasicVariables => Box::<super::basic::BasicVariablesWindow>::default(),
+        View::Disc => Box::<super::disc::DiscWindow>::default(),
         View::Disassembly => Box::new(Disassembly {
             id: format!("disassembly-{copy}"),
             window: DisassemblyWindow::default(),

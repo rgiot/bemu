@@ -851,6 +851,21 @@ impl Fdc {
         self.drives[drive.index()].disc.as_ref()
     }
 
+    /// Change the disc of a drive with `edit` (a disc editor's change): it is modified when the
+    /// change is made. `None` when the drive is empty.
+    pub fn edit_image<T>(
+        &mut self,
+        drive: FdcDrive,
+        edit: impl FnOnce(&mut DiscImage) -> Result<T, String>,
+    ) -> Option<Result<T, String>> {
+        let slot = &mut self.drives[drive.index()];
+        let result = edit(slot.disc.as_mut()?);
+        if result.is_ok() {
+            slot.modified = true;
+        }
+        Some(result)
+    }
+
     // ---- Register access (called directly from Motherboard's I/O dispatch) ----
 
     pub fn read_status(&self) -> u8 {

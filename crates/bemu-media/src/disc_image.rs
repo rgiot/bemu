@@ -128,6 +128,41 @@ impl Sector {
     }
 }
 
+/// What an editor changes of a sector: its ID, its flags, the bytes stored.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SectorEdit {
+    pub c: u8,
+    pub h: u8,
+    pub r: u8,
+    pub n: u8,
+    /// A deleted data address mark.
+    pub deleted: bool,
+    /// A CRC error in the ID field (ST1 data error alone).
+    pub id_error: bool,
+    /// A CRC error in the data field (ST1 data error and ST2 data error in data).
+    pub data_error: bool,
+    /// The bytes stored (every copy).
+    pub stored: usize,
+}
+
+impl SectorEdit {
+    /// The sector as it is.
+    pub fn of(sector: &Sector) -> Self {
+        let error = sector.st1 & flag::ST1_DATA_ERROR != 0;
+        let in_data = sector.st2 & flag::ST2_DATA_ERROR_IN_DATA != 0;
+        Self {
+            c: sector.c,
+            h: sector.h,
+            r: sector.r,
+            n: sector.n,
+            deleted: sector.is_deleted(),
+            id_error: error && !in_data,
+            data_error: error && in_data,
+            stored: sector.data.len(),
+        }
+    }
+}
+
 /// A formatted track.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Track {
@@ -256,6 +291,106 @@ impl DiscImage {
         });
         self.timings[slot] = Some(timing);
         self.marks[slot] = marks;
+    }
+
+    /// Write `bytes` at `offset` in copy `copy` of sector `index` of a track (an editor's change).
+    /// On a bitstream, copy 0 only: the medium holds one.
+    pub fn write_sector_bytes(
+        &mut self,
+        head: u8,
+        track: u8,
+        index: usize,
+        copy: usize,
+        offset: usize,
+        bytes: &[u8],
+    ) -> Result<(), String> {
+        if self.is_bitstream() && copy != 0 {
+            return Err("a bitstream (HFE) disc holds one copy of a sector".to_owned());
+        }
+        let t = self
+            .track_mut(head, track)
+            .ok_or_else(|| format!("track {track} side {head}: not formatted"))?;
+        let sector = t
+            .sectors
+            .get_mut(index)
+            .ok_or_else(|| format!("track {track}: no sector {index}"))?;
+        let start = (copy % sector.copies()) * sector.nominal_len() + offset;
+        let end = start + bytes.len();
+        if end > sector.data.len() {
+            return Err(format!(
+                "&{:02X}: {} bytes stored, {end} written",
+                sector.r,
+                sector.data.len()
+            ));
+        }
+        sector.data[start..end].copy_from_slice(bytes);
+        self.sector_written(head, track, index);
+        Ok(())
+    }
+
+    /// Change the ID, the flags or the bytes stored of sector `index` of a track (an editor's
+    /// change, a DSK only: the IDs of a bitstream are cells of its medium).
+    pub fn edit_sector(&mut self, head: u8, track: u8, index: usize, edit: &SectorEdit) -> Result<(), String> {
+        if self.is_bitstream() {
+            return Err("the IDs of a bitstream (HFE) disc are edited on a DSK".to_owned());
+        }
+        let t = self
+            .track_mut(head, track)
+            .ok_or_else(|| format!("track {track} side {head}: not formatted"))?;
+        let filler = t.filler;
+        let sector = t
+            .sectors
+            .get_mut(index)
+            .ok_or_else(|| format!("track {track}: no sector {index}"))?;
+        if edit.stored > 0x8000 {
+            return Err(format!("{} bytes: too many for a sector", edit.stored));
+        }
+        sector.c = edit.c;
+        sector.h = edit.h;
+        sector.r = edit.r;
+        sector.n = edit.n;
+        sector.data.resize(edit.stored, filler);
+        let error = flag::ST1_DATA_ERROR;
+        let in_data = flag::ST2_DATA_ERROR_IN_DATA;
+        sector.st1 &= !error;
+        sector.st2 &= !(in_data | flag::ST2_CONTROL_MARK);
+        if edit.data_error {
+            sector.st1 |= error;
+            sector.st2 |= in_data;
+        } else if edit.id_error {
+            sector.st1 |= error;
+        }
+        if edit.deleted {
+            sector.st2 |= flag::ST2_CONTROL_MARK;
+        }
+        Ok(())
+    }
+
+    /// Add a copy of sector `index` (a weak sector: the FDC reads them in turn), the same as its
+    /// last one; or remove its last copy (`add` false). A DSK only.
+    pub fn sector_copies(&mut self, head: u8, track: u8, index: usize, add: bool) -> Result<usize, String> {
+        if self.is_bitstream() {
+            return Err("the copies of a sector are kept in a DSK, not in a bitstream (HFE)".to_owned());
+        }
+        let t = self
+            .track_mut(head, track)
+            .ok_or_else(|| format!("track {track} side {head}: not formatted"))?;
+        let filler = t.filler;
+        let sector = t
+            .sectors
+            .get_mut(index)
+            .ok_or_else(|| format!("track {track}: no sector {index}"))?;
+        let (len, copies) = (sector.nominal_len(), sector.copies());
+        if add {
+            let last = sector.read_copy(copies - 1, filler);
+            sector.data.truncate(copies * len);
+            sector.data.extend(last);
+        } else if copies > 1 {
+            sector.data.truncate((copies - 1) * len);
+        } else {
+            return Err("a sector keeps one copy".to_owned());
+        }
+        Ok(sector.copies())
     }
 
     /// The disc was loaded from a bitstream (HFE).

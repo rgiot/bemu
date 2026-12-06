@@ -15,6 +15,7 @@ mod breakpoints;
 mod chips;
 mod code_views;
 mod csl_log;
+mod disc;
 mod files;
 mod heat;
 mod licences;
