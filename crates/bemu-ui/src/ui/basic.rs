@@ -156,8 +156,8 @@ fn basic_controls(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut Comma
         for (id, icon, label, help) in [
             ("basic-step", Some(Icon::Step), "Statement", "Run to the next statement"),
             ("basic-step-line", None, "Line", "Run to the next line"),
-            ("basic-step-over", None, "Over", "Run to the next statement, a GOSUB as a whole"),
-            ("basic-step-out", None, "Out", "Run until the GOSUB returns"),
+            ("basic-step-over", Some(Icon::StepOver), "Over", "Run to the next statement, a GOSUB as a whole"),
+            ("basic-step-out", Some(Icon::StepOut), "Out", "Run until the GOSUB returns"),
         ] {
             let clicked = match icon {
                 Some(icon) => icon_button(ui, icon, label, enabled(id)),
@@ -191,7 +191,13 @@ pub(super) struct BasicWindow {
     /// Go to a line.
     find: String,
     find_line: Option<u16>,
+    /// The bytes of each line not shown.
+    no_bytes: bool,
 }
+
+/// The bytes of a line shown on a row of the listing, and the width of their column.
+const BYTES_PER_ROW: usize = 8;
+const BYTES_WIDTH: f32 = 186.0;
 
 impl ViewWindow for BasicWindow {
     fn ui(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {
@@ -253,6 +259,14 @@ impl ViewWindow for BasicWindow {
         ui.horizontal(|ui| {
             ui.toggle_value(&mut self.details, "Interpreter")
                 .on_hover_text("Its buffers and pointers, its GOSUB / FOR / WHILE stack");
+            let mut bytes = !self.no_bytes;
+            if ui
+                .toggle_value(&mut bytes, "Bytes")
+                .on_hover_text("The bytes each line is encoded in (its length, number, tokens and 0)")
+                .changed()
+            {
+                self.no_bytes = !bytes;
+            }
             ui.separator();
             ui.label("Go to line");
             let field = ui.add(egui::TextEdit::singleline(&mut self.find).desired_width(60.0));
@@ -290,8 +304,9 @@ impl ViewWindow for BasicWindow {
                 if lines.is_empty() {
                     ui.weak("No program in memory");
                 }
+                let show_bytes = !self.no_bytes;
                 for line in &lines {
-                    let row = ui.horizontal(|ui| {
+                    let row = ui.horizontal_top(|ui| {
                         let marked = line_bps.contains(&line.number);
                         if super::views::breakpoint_dot(ui, marked)
                             .on_hover_text("Breakpoint on the line (its first statement)")
@@ -299,10 +314,11 @@ impl ViewWindow for BasicWindow {
                         {
                             push(bus, "breakpoint-toggle-basic", Some(Arg::Text(line.number.to_string())));
                         }
-                        let number = egui::RichText::new(format!("{:>5}", line.number)).monospace();
+                        // a hidden line: in italics, its number as its content
+                        let number = egui::RichText::new(format!("{:>5}", line.number)).monospace().strong();
                         let number = match line.hidden {
-                            Some(_) => number.color(ui.visuals().warn_fg_color),
-                            None => number.strong(),
+                            Some(_) => number.italics(),
+                            None => number,
                         };
                         let response = ui.label(number);
                         if let Some(hidden) = line.hidden {
@@ -312,6 +328,40 @@ impl ViewWindow for BasicWindow {
                                 }
                                 Hidden::LineZero => "Hidden from LIST: line 0 (LIST starts at 1)",
                             });
+                        }
+                        // its bytes, in a column of their own width, on as many rows as they need
+                        if show_bytes {
+                            let bytes: Vec<String> = (0..line.length)
+                                .map(|i| format!("{:02X}", mb.read_video_ram_byte(line.addr.wrapping_add(i))))
+                                .collect();
+                            let text = bytes
+                                .chunks(BYTES_PER_ROW)
+                                .map(|row| row.join(" "))
+                                .collect::<Vec<_>>()
+                                .join("\n");
+                            ui.allocate_ui_with_layout(
+                                egui::vec2(BYTES_WIDTH, 0.0),
+                                egui::Layout::top_down(egui::Align::Min),
+                                |ui| {
+                                    ui.set_width(BYTES_WIDTH);
+                                    let mut text = egui::RichText::new(text)
+                                        .monospace()
+                                        .color(ui.visuals().weak_text_color());
+                                    if line.hidden.is_some() {
+                                        text = text.italics();
+                                    }
+                                    ui.add(egui::Label::new(text).wrap_mode(egui::TextWrapMode::Extend))
+                                        .on_hover_text(format!(
+                                            "&{:04X}: {} bytes (length field {})",
+                                            line.addr,
+                                            line.length,
+                                            u16::from_le_bytes([
+                                                mb.read_video_ram_byte(line.addr),
+                                                mb.read_video_ram_byte(line.addr.wrapping_add(1)),
+                                            ])
+                                        ));
+                                },
+                            );
                         }
                         ui.spacing_mut().item_spacing.x = 0.0;
                         let mut current_rect = None;

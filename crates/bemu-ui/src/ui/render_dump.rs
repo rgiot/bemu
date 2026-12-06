@@ -1,0 +1,151 @@
+//! For looking at the debugger's windows without a GPU: a window of the system laid out by
+//! egui, its meshes and textures written to a directory (`BEMU_UI_DUMP`), drawn by a script.
+//! `BEMU_UI_DUMP=/tmp/ui cargo test -p bemu-ui --lib render_dump -- --ignored`, then
+//! `python3 tools/render_ui_dump.py /tmp/ui/disassembly out.png` (`BEMU_UI_SIZE=900x760`).
+
+use super::*;
+use bemu_commands::commands::{CommandBus, CommandTarget, HostSettings};
+use bemu_core::motherboard::Motherboard;
+use bemu_debug_server::debug_server::DebugServer;
+use std::io::Write;
+
+struct Target(Motherboard, DebugServer, HostSettings);
+
+impl CommandTarget for Target {
+    fn motherboard(&self) -> &Motherboard {
+        &self.0
+    }
+    fn motherboard_mut(&mut self) -> &mut Motherboard {
+        &mut self.0
+    }
+    fn debugger(&self) -> Option<&DebugServer> {
+        Some(&self.1)
+    }
+    fn settings(&self) -> Option<&HostSettings> {
+        Some(&self.2)
+    }
+}
+
+fn dump(dir: &std::path::Path, name: &str, gui: &mut Gui, view: View, target: &Target, size: [f32; 2]) {
+    let mut bus = CommandBus::default();
+    gui.set_native_views(true);
+    gui.handle(&HostRequest::Open(view));
+    let key = ViewKey::of(view);
+    let mut textures: BTreeMap<u64, (usize, usize, Vec<u8>)> = BTreeMap::new();
+    let mut last = None;
+    for frame in 0..4 {
+        let _ = gui.native_views();
+        let raw = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(size[0], size[1]))),
+            time: Some(0.3 * f64::from(frame)),
+            focused: true,
+            ..Default::default()
+        };
+        let (mut output, _) = gui.run_view(key.0, raw, target, &mut bus).expect("open");
+        for (id, deltas) in &output.textures_delta.set {
+            let egui::TextureId::Managed(id) = id else { continue };
+            for delta in deltas.iter() {
+            let egui::ImageData::Color(image) = &delta.image;
+            let [w, h] = image.size;
+            let entry = textures.entry(*id).or_insert_with(|| (w, h, vec![0; w * h * 4]));
+            let [x0, y0] = delta.pos.unwrap_or([0, 0]);
+            if delta.pos.is_none() {
+                *entry = (w, h, vec![0; w * h * 4]);
+            }
+            for y in 0..h {
+                for x in 0..w {
+                    let c = image.pixels[y * w + x];
+                    let at = ((y0 + y) * entry.0 + x0 + x) * 4;
+                    entry.2[at..at + 4].copy_from_slice(&c.to_array());
+                }
+            }
+            }
+        }
+        output.textures_delta.clear();
+        last = Some(output);
+    }
+    let output = last.unwrap();
+    let ctx = gui.view_contexts.get(&key).unwrap().clone();
+    let primitives = ctx.tessellate(output.shapes, output.pixels_per_point);
+    let mut meshes = Vec::new();
+    for primitive in primitives {
+        let egui::epaint::Primitive::Mesh(mesh) = primitive.primitive else { continue };
+        let egui::TextureId::Managed(texture) = mesh.texture_id else { continue };
+        let r = primitive.clip_rect;
+        meshes.push(serde_json::json!({
+            "clip": [r.min.x, r.min.y, r.max.x, r.max.y],
+            "texture": texture,
+            "indices": mesh.indices,
+            "vertices": mesh.vertices.iter().map(|v| [v.pos.x, v.pos.y, v.uv.x, v.uv.y,
+                f32::from(v.color.r()), f32::from(v.color.g()), f32::from(v.color.b()), f32::from(v.color.a())]).collect::<Vec<_>>(),
+        }));
+    }
+    let out = dir.join(name);
+    std::fs::create_dir_all(&out).unwrap();
+    for (id, (w, h, rgba)) in &textures {
+        let mut file = std::fs::File::create(out.join(format!("tex{id}_{w}x{h}.rgba"))).unwrap();
+        file.write_all(rgba).unwrap();
+    }
+    std::fs::write(
+        out.join("meshes.json"),
+        serde_json::json!({"size": size, "meshes": meshes}).to_string(),
+    )
+    .unwrap();
+}
+
+#[test]
+#[ignore]
+fn render_dump() {
+    let Ok(dir) = std::env::var("BEMU_UI_DUMP") else { return };
+    let dir = std::path::PathBuf::from(dir);
+    let mut mb = Motherboard::default();
+    while mb.t_state_counter().value() < bemu_debug_server::debug_server::BASIC_BOOT_T_STATES {
+        mb.execute_next_opcode_no_video();
+    }
+    // a program with labels: a long one, one inside an instruction (label+*)
+    let code: &[u8] = &[
+        0x3e, 0x05, // ld a,5          (start; value = &4001)
+        0x21, 0x00, 0xc0, // ld hl,&c000
+        0x77, // ld (hl),a
+        0x32, 0x01, 0x40, // ld (value),a
+        0x10, 0xf5, // djnz start
+        0xcd, 0x00, 0x41, // call a_routine_with_a_very_long_name
+        0xc9, // ret
+    ];
+    for (i, b) in code.iter().enumerate() {
+        mb.write_byte(0x4000 + i as u16, *b);
+    }
+    let mut symbols = bemu_base::symbols::SymbolTable::default();
+    symbols.insert("start", 0x4000);
+    symbols.insert("value", 0x4001);
+    symbols.insert("a_routine_with_a_very_long_name", 0x4100);
+    symbols.insert("main_loop_of_the_demo_part_two", 0x4005);
+    let mut debugger = bemu_commands::commands::debugger();
+    debugger.add_symbols(&symbols);
+    mb.set_pc(0x4005);
+    debugger.set_paused(true);
+    let target = Target(mb, debugger, HostSettings::default());
+    let size = std::env::var("BEMU_UI_SIZE")
+        .ok()
+        .and_then(|s| s.split_once('x').map(|(w, h)| [w.parse().unwrap(), h.parse().unwrap()]))
+        .unwrap_or([900.0, 760.0]);
+    let mut gui = Gui::new();
+    dump(&dir, "disassembly", &mut gui, View::Disassembly, &target, size);
+
+    // a BASIC program, its line 20 hidden by line 10's length
+    let Target(mut mb, mut debugger, settings) = target;
+    debugger.set_paused(false);
+    let listing = "10 a=1:b$=\"hello\"\n20 PRINT \"hidden\":c=3\n30 FOR i=1 TO 10:PRINT i;b$;a:NEXT i:GOSUB 100\n100 RETURN\n";
+    debugger
+        .api("POST", "/api/basic", &[], listing, &mut mb)
+        .unwrap();
+    let start = 0x170u16;
+    let len10 = u16::from_le_bytes([mb.read_video_ram_byte(start), mb.read_video_ram_byte(start + 1)]);
+    let at20 = start + len10;
+    let len20 = u16::from_le_bytes([mb.read_video_ram_byte(at20), mb.read_video_ram_byte(at20 + 1)]);
+    let hidden = (len10 + len20).to_le_bytes();
+    mb.write_byte(start, hidden[0]);
+    mb.write_byte(start + 1, hidden[1]);
+    let target = Target(mb, debugger, settings);
+    dump(&dir, "basic", &mut gui, View::Basic, &target, size);
+}

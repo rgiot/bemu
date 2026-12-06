@@ -159,73 +159,145 @@ pub fn rule(ui: &mut egui::Ui) {
         .hline(clip.left()..=clip.right(), rect.center().y, stroke);
 }
 
-/// The icon of a run control, drawn (the fonts have no play / pause glyphs).
+/// The icons the debugger's buttons draw (the fonts have no such glyphs).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Icon {
     Run,
     Pause,
-    /// A step: a bar and a triangle.
+    /// Into: an arrow down to a bar.
     Step,
+    /// Over: an arc over a dot.
+    StepOver,
+    /// Out: an arrow up from a bar.
+    StepOut,
+    /// A frame: a screen.
+    Frame,
 }
 
-/// Paint `icon` in `rect` with `color`.
+/// Draw `icon` in `rect` (a square), in `color`.
 pub(crate) fn paint_icon(painter: &egui::Painter, rect: egui::Rect, icon: Icon, color: egui::Color32) {
     let c = rect.center();
     let h = rect.height().min(rect.width()) * 0.5;
+    let stroke = egui::Stroke::new((h * 0.22).max(1.2), color);
+    let p = |x: f32, y: f32| c + egui::vec2(x * h, y * h);
+    let arrow = |painter: &egui::Painter, tip: egui::Pos2, down: bool| {
+        let d = if down { -1.0 } else { 1.0 };
+        painter.add(egui::Shape::convex_polygon(
+            vec![
+                tip,
+                tip + egui::vec2(-0.42 * h, 0.42 * h * d),
+                tip + egui::vec2(0.42 * h, 0.42 * h * d),
+            ],
+            color,
+            egui::Stroke::NONE,
+        ));
+    };
     match icon {
         Icon::Run => {
-            let points = vec![
-                c + egui::vec2(-0.45 * h, -0.6 * h),
-                c + egui::vec2(0.6 * h, 0.0),
-                c + egui::vec2(-0.45 * h, 0.6 * h),
-            ];
-            painter.add(egui::Shape::convex_polygon(points, color, egui::Stroke::NONE));
+            painter.add(egui::Shape::convex_polygon(
+                vec![p(-0.5, -0.75), p(0.75, 0.0), p(-0.5, 0.75)],
+                color,
+                egui::Stroke::NONE,
+            ));
         }
         Icon::Pause => {
-            for x in [-0.35 * h, 0.35 * h] {
+            for x in [-0.38, 0.38] {
                 painter.rect_filled(
-                    egui::Rect::from_center_size(c + egui::vec2(x, 0.0), egui::vec2(0.3 * h, 1.2 * h)),
+                    egui::Rect::from_center_size(p(x, 0.0), egui::vec2(0.36 * h, 1.5 * h)),
                     1.0,
                     color,
                 );
             }
         }
         Icon::Step => {
-            let points = vec![
-                c + egui::vec2(-0.6 * h, -0.55 * h),
-                c + egui::vec2(0.3 * h, 0.0),
-                c + egui::vec2(-0.6 * h, 0.55 * h),
-            ];
-            painter.add(egui::Shape::convex_polygon(points, color, egui::Stroke::NONE));
-            painter.rect_filled(
-                egui::Rect::from_center_size(c + egui::vec2(0.5 * h, 0.0), egui::vec2(0.22 * h, 1.1 * h)),
-                0.0,
-                color,
+            painter.line_segment([p(0.0, -0.85), p(0.0, 0.2)], stroke);
+            arrow(painter, p(0.0, 0.55), true);
+            painter.line_segment([p(-0.7, 0.85), p(0.7, 0.85)], stroke);
+        }
+        Icon::StepOut => {
+            painter.line_segment([p(0.0, 0.5), p(0.0, -0.3)], stroke);
+            arrow(painter, p(0.0, -0.85), false);
+            painter.line_segment([p(-0.7, 0.85), p(0.7, 0.85)], stroke);
+        }
+        Icon::StepOver => {
+            let points: Vec<egui::Pos2> = (0..=12)
+                .map(|i| {
+                    let a = std::f32::consts::PI * (1.0 + i as f32 / 12.0);
+                    p(0.6 * a.cos(), 0.15 + 0.6 * a.sin())
+                })
+                .collect();
+            painter.add(egui::Shape::line(points, stroke));
+            arrow(painter, p(0.6, 0.45), true);
+            painter.circle_filled(p(0.0, 0.75), 0.18 * h, color);
+        }
+        Icon::Frame => {
+            painter.rect_stroke(
+                egui::Rect::from_center_size(p(0.0, -0.1), egui::vec2(1.6 * h, 1.2 * h)),
+                1.0,
+                stroke,
+                egui::StrokeKind::Middle,
             );
+            painter.line_segment([p(-0.4, 0.85), p(0.4, 0.85)], stroke);
         }
     }
 }
 
-/// A button with a drawn icon before its label.
+/// A button with a drawn icon before its label: the icon has its own room (whatever the font).
 pub(crate) fn icon_button(
     ui: &mut egui::Ui,
     icon: Icon,
     label: &str,
     enabled: bool,
 ) -> egui::Response {
-    // room for the icon: spaces before the label
-    let response = ui.add_enabled(enabled, egui::Button::new(format!("     {label}")));
-    let size = ui.text_style_height(&egui::TextStyle::Button);
-    let left = response.rect.left() + ui.spacing().button_padding.x;
-    let rect = egui::Rect::from_min_size(
-        egui::pos2(left, response.rect.center().y - size / 2.0),
-        egui::vec2(size, size),
+    let padding = ui.spacing().button_padding;
+    let font = egui::TextStyle::Button.resolve(ui.style());
+    let galley = ui
+        .painter()
+        .layout_no_wrap(label.to_owned(), font.clone(), egui::Color32::PLACEHOLDER);
+    let side = ui.text_style_height(&egui::TextStyle::Button);
+    let gap = 5.0;
+    let size = egui::vec2(
+        padding.x * 2.0 + side + gap + galley.size().x,
+        (padding.y * 2.0 + galley.size().y.max(side)).max(ui.spacing().interact_size.y),
     );
-    let color = if enabled {
-        ui.visuals().widgets.style(&response).text_color()
+    let sense = if enabled {
+        egui::Sense::click()
     } else {
-        ui.visuals().weak_text_color()
+        egui::Sense::hover()
     };
-    paint_icon(ui.painter(), rect, icon, color);
+    let (rect, response) = ui.allocate_exact_size(size, sense);
+    if ui.is_rect_visible(rect) {
+        let visuals = if enabled {
+            *ui.style().interact(&response)
+        } else {
+            ui.visuals().widgets.noninteractive
+        };
+        ui.painter().rect(
+            rect.expand(visuals.expansion),
+            visuals.corner_radius,
+            if enabled { visuals.weak_bg_fill } else { ui.visuals().widgets.inactive.weak_bg_fill },
+            visuals.bg_stroke,
+            egui::StrokeKind::Inside,
+        );
+        let color = if enabled {
+            visuals.text_color()
+        } else {
+            ui.visuals().weak_text_color()
+        };
+        let icon_rect = egui::Rect::from_min_size(
+            egui::pos2(rect.left() + padding.x, rect.center().y - side / 2.0),
+            egui::vec2(side, side),
+        )
+        .shrink(side * 0.12);
+        paint_icon(ui.painter(), icon_rect, icon, color);
+        ui.painter().galley(
+            egui::pos2(
+                rect.left() + padding.x + side + gap,
+                rect.center().y - galley.size().y / 2.0,
+            ),
+            galley,
+            color,
+        );
+    }
     response
 }

@@ -300,9 +300,9 @@ pub(super) fn controls(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut 
             ("debug-run", Some(Icon::Run), "Run"),
             ("debug-pause", Some(Icon::Pause), "Pause"),
             ("debug-step-in", Some(Icon::Step), "Step in"),
-            ("debug-step-over", None, "Step over"),
-            ("debug-step-out", None, "Step out"),
-            ("debug-step-frame", None, "Frame"),
+            ("debug-step-over", Some(Icon::StepOver), "Step over"),
+            ("debug-step-out", Some(Icon::StepOut), "Step out"),
+            ("debug-step-frame", Some(Icon::Frame), "Frame"),
         ] {
             let enabled = commands::state(id, target).enabled;
             let clicked = match icon {
