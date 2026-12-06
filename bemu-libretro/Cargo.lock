@@ -1050,6 +1050,7 @@ dependencies = [
  "cfg-if",
  "codespan-reporting",
  "cpclib-basic",
+ "cpclib-chunks",
  "cpclib-common",
  "cpclib-cpr",
  "cpclib-crunchers",
@@ -1109,6 +1110,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "cpclib-chunks"
+version = "0.11.0"
+dependencies = [
+ "cpclib-common",
+ "delegate 0.13.5",
+ "nutype",
+ "strum",
+]
+
+[[package]]
 name = "cpclib-common"
 version = "0.11.0"
 dependencies = [
@@ -1134,6 +1145,7 @@ dependencies = [
 name = "cpclib-cpr"
 version = "0.11.0"
 dependencies = [
+ "cpclib-chunks",
  "cpclib-common",
  "cpclib-sna",
  "fs-err",
@@ -1247,6 +1259,7 @@ version = "0.11.0"
 dependencies = [
  "built",
  "cfg-if",
+ "cpclib-chunks",
  "cpclib-common",
  "delegate 0.13.5",
  "fs-err",
