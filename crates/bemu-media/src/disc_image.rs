@@ -869,8 +869,15 @@ pub fn split_disc_spec(spec: &str) -> (&str, Option<&str>) {
 /// kept; the archive is written to a temporary file first, then renamed.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn save_disc_file(spec: &str, image: &DiscImage) -> Result<(), String> {
+    write_disc_file(spec, image, image.is_hfe())
+}
+
+/// [`save_disc_file`] in the format the file's name says (`.hfe`: an HFE image, `.dsk`: an
+/// extended DSK), else the one the disc was loaded in: Save as, and converting. (Writing a disc
+/// back to its own file keeps its format, whatever its name: a DSK named .hfe stays a DSK.)
+#[cfg(not(target_arch = "wasm32"))]
+pub fn save_disc_file_as(spec: &str, image: &DiscImage) -> Result<(), String> {
     let (path, entry) = split_disc_spec(spec);
-    // the format the file's name says (.hfe, .dsk), else the one it was loaded from
     let named = entry.unwrap_or(path);
     let hfe = if has_extension(named, &["hfe"]) {
         true
@@ -879,6 +886,12 @@ pub fn save_disc_file(spec: &str, image: &DiscImage) -> Result<(), String> {
     } else {
         image.is_hfe()
     };
+    write_disc_file(spec, image, hfe)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn write_disc_file(spec: &str, image: &DiscImage, hfe: bool) -> Result<(), String> {
+    let (path, entry) = split_disc_spec(spec);
     let content = image.encoded(hfe)?;
     if has_extension(path, &["7z", "rar", "gz", "tgz"]) {
         return Err(format!(
@@ -1257,11 +1270,18 @@ mod test {
         let dir = std::env::temp_dir().join(format!("bemu_convert_{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("rhino.hfe");
-        save_disc_file(path.to_str().unwrap(), &dsk).unwrap();
+        save_disc_file_as(path.to_str().unwrap(), &dsk).unwrap();
         assert!(std::fs::read(&path).unwrap().starts_with(b"HXCHFEV3"));
         let path = dir.join("rhino.dsk");
-        save_disc_file(path.to_str().unwrap(), &from_hfe).unwrap();
+        save_disc_file_as(path.to_str().unwrap(), &from_hfe).unwrap();
         assert!(std::fs::read(&path).unwrap().starts_with(b"EXTENDED"));
+        // written back to its own file, a disc keeps its format, whatever the file's name
+        let path = dir.join("dsk named.hfe");
+        save_disc_file(path.to_str().unwrap(), &dsk).unwrap();
+        assert!(std::fs::read(&path).unwrap().starts_with(b"EXTENDED"));
+        let path = dir.join("hfe named.dsk");
+        save_disc_file(path.to_str().unwrap(), &from_hfe).unwrap();
+        assert!(std::fs::read(&path).unwrap().starts_with(b"HXCHFEV3"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

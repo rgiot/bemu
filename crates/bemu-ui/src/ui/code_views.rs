@@ -376,6 +376,38 @@ fn moved(address: u16, rows: i32, read: impl Fn(u16) -> u8 + Copy) -> u16 {
     }
 }
 
+/// `count` instructions from `top`, the PC starting one of them: when the PC is inside an
+/// instruction of the list (a jump into the middle of one: code that is read two ways), the
+/// instructions after that one are decoded from the PC instead, the PC's row then lit.
+pub(crate) fn list_rows(
+    top: u16,
+    count: usize,
+    pc: u16,
+    read: impl Fn(u16) -> u8,
+) -> Vec<cpclib_dap::disassemble::Instruction> {
+    let decode = |from: u16, count: usize| {
+        let bytes: Vec<u8> = (0..(count as u16 + 4) * LONGEST)
+            .map(|i| read(from.wrapping_add(i)))
+            .collect();
+        cpclib_dap::disassemble::decode(from, &bytes, count)
+    };
+    let mut rows = decode(top, count);
+    let inside = rows.iter().position(|row| {
+        let into = pc.wrapping_sub(row.address);
+        into > 0 && usize::from(into) < row.bytes.len()
+    });
+    if let Some(index) = inside {
+        rows.truncate(index + 1);
+        // the PC's row at least, in the same height (the first row leaves for it)
+        if rows.len() >= count {
+            rows.remove(0);
+        }
+        let rest = count - rows.len();
+        rows.extend(decode(pc, rest));
+    }
+    rows
+}
+
 /// The names of a row: the label of its address, and those of the bytes inside it, as
 /// `label-N` (the instruction is N bytes before the label: a `label+*` or `label+N` of basm,
 /// the byte a self-modifying code patches).
@@ -545,9 +577,7 @@ pub fn disassembly(
     let lead = if following { rows / 3 } else { 0 };
     let placed = || moved(anchor, -(lead as i32), read);
     let top = window.top.unwrap_or_else(placed);
-    let length = (rows as u16 + 4) * LONGEST;
-    let bytes: Vec<u8> = (0..length).map(|i| read(top.wrapping_add(i))).collect();
-    let instructions = cpclib_dap::disassemble::decode(top, &bytes, rows);
+    let instructions = list_rows(top, rows, pc, read);
     let pc_row = instructions.iter().position(|i| i.address == pc);
     let arc_rows: Vec<(u16, &[u8])> = instructions
         .iter()
@@ -691,12 +721,24 @@ pub fn disassembly(
                 ui.close();
             }
         };
+        // the instruction the PC jumped into the middle of: the code is read two ways
+        let overlapped = {
+            let into = pc.wrapping_sub(at);
+            into > 0 && usize::from(into) < instruction.bytes.len()
+        };
+        let mut address_text = strong(egui::RichText::new(format!("{at:04X}")).monospace());
+        if overlapped {
+            address_text = address_text.italics().color(pc_bar);
+        }
         let address = cell(ui_list, 2)
-            .add(
-                egui::Label::new(strong(egui::RichText::new(format!("{at:04X}")).monospace()))
-                    .sense(egui::Sense::click()),
-            )
-            .on_hover_text("Right click: run to here, set the PC, breakpoint, memory");
+            .add(egui::Label::new(address_text).sense(egui::Sense::click()))
+            .on_hover_text(if overlapped {
+                format!(
+                    "The PC (&{pc:04X}) is inside this instruction: the next rows are decoded from it.\nRight click: run to here, set the PC, breakpoint, memory"
+                )
+            } else {
+                "Right click: run to here, set the PC, breakpoint, memory".to_owned()
+            });
         address.context_menu(|ui| menu(ui, &mut new_address, links));
         // the labels: a column of its own width, a long one scrolling under the pointer (and
         // always on the PC's row)
@@ -805,7 +847,11 @@ pub fn disassembly(
     let y = |address: f32| bar.top() + bar.height() * address / 65536.0;
     let thumb = egui::Rect::from_x_y_ranges(
         bar.x_range(),
-        y(f32::from(top))..=(y(f32::from(top) + span as f32)).max(y(f32::from(top)) + 6.0),
+        // at least 6 points high, within the bar (rows shown up to &FFFF and over)
+        {
+            let start = y(f32::from(top)).min(bar.bottom() - 6.0);
+            start..=y(f32::from(top) + span as f32).clamp(start + 6.0, bar.bottom())
+        },
     );
     let thumb_color = if bar_response.hovered() || bar_response.dragged() {
         visuals.widgets.hovered.fg_stroke.color
@@ -865,6 +911,28 @@ mod test {
         assert_eq!(moved(0x10, 1, read), 0x12);
         assert_eq!(moved(0x12, 3, read), 0x17);
         assert_eq!(moved(0x12, 0, read), 0x12);
+    }
+
+    /// The PC in the middle of an instruction of the list: from it, the instructions are those
+    /// decoded from the PC, whose row is in the list.
+    #[test]
+    fn a_pc_inside_an_instruction_starts_a_row() {
+        // &10: LD HL,&003E (21 3E 00)... the PC jumps to &11: LD A,0 (3E 00)
+        let mut memory = vec![0u8; 0x100];
+        memory[0x10..0x13].copy_from_slice(&[0x21, 0x3e, 0x00]);
+        let read = |address: u16| memory[usize::from(address) & 0xff];
+        let rows = list_rows(0x0e, 6, 0x11, read);
+        let addresses: Vec<u16> = rows.iter().map(|r| r.address).collect();
+        assert_eq!(addresses, vec![0x0e, 0x0f, 0x10, 0x11, 0x13, 0x14]);
+        assert_eq!(rows[3].bytes, vec![0x3e, 0x00]);
+        // the instruction it is in on the last row: the first row leaves for the PC's
+        let rows = list_rows(0x0e, 3, 0x11, read);
+        let addresses: Vec<u16> = rows.iter().map(|r| r.address).collect();
+        assert_eq!(addresses, vec![0x0f, 0x10, 0x11]);
+        // a PC starting a row, or out of the list: the plain decoding
+        let rows = list_rows(0x0e, 4, 0x10, read);
+        assert_eq!(rows.iter().map(|r| r.address).collect::<Vec<_>>(), vec![0x0e, 0x0f, 0x10, 0x13]);
+        assert_eq!(list_rows(0x0e, 4, 0x80, read).len(), 4);
     }
 
     /// A label inside an instruction (basm's `label+*`, `label+1`) is shown on its row as

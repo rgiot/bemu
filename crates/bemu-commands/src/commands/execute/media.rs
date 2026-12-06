@@ -287,21 +287,39 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
                 ArgKind::OpenFile(&["dsk", "hfe"])
             );
             let (image, name) = load_disc(&arg)?;
-            let output = match name.rsplit_once('.') {
-                Some((stem, ext)) if ext.eq_ignore_ascii_case("hfe") => format!("{stem}.dsk"),
-                Some((stem, _)) => format!("{stem}.hfe"),
-                None => format!("{name}.hfe"),
+            // the other format than the one read (by its content: a DSK may be named .hfe)
+            let to_hfe = !image.is_hfe();
+            let extension = if to_hfe { "hfe" } else { "dsk" };
+            // an image in an archive: written beside the archive, after the entry
+            let source = match bemu_media::disc_image::split_disc_spec(&name) {
+                (file, Some(entry)) => {
+                    let entry = entry.rsplit(['/', '\\']).next().unwrap_or(entry);
+                    match std::path::Path::new(file).parent() {
+                        Some(dir) if !dir.as_os_str().is_empty() => {
+                            dir.join(entry).to_string_lossy().into_owned()
+                        }
+                        _ => entry.to_owned(),
+                    }
+                }
+                (file, None) => file.to_owned(),
             };
+            let stem = match source.rsplit_once('.') {
+                Some((stem, suffix)) if !suffix.contains(['/', '\\']) => stem,
+                _ => source.as_str(),
+            };
+            let mut output = format!("{stem}.{extension}");
+            // never over the file read (a DSK named .hfe becomes an HFE beside it)
+            if output.eq_ignore_ascii_case(&source) {
+                output = format!("{stem}.converted.{extension}");
+            }
             if target.has_file_system() {
-                save_disc_file(&output, &image).map_err(failed)?;
+                save_disc_file_as(&output, &image).map_err(failed)?;
                 said(format!("{output} written"))
             } else {
                 host(
                     target,
                     HostRequest::SaveFile {
-                        data: image
-                            .encoded(output.to_ascii_lowercase().ends_with(".hfe"))
-                            .map_err(failed)?,
+                        data: image.encoded(to_hfe).map_err(failed)?,
                         name: output,
                     },
                 )

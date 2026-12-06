@@ -266,6 +266,7 @@ pub(crate) fn icon_button(
         egui::Sense::hover()
     };
     let (rect, response) = ui.allocate_exact_size(size, sense);
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label));
     if ui.is_rect_visible(rect) {
         let visuals = if enabled {
             *ui.style().interact(&response)
