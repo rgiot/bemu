@@ -382,20 +382,53 @@ fn symbos_run(target: &mut dyn CommandTarget) -> CommandResult {
         mb.set_upper_rom(slot, Some(&rom)).map_err(failed)?;
     }
     let mut notes = vec!["SymbOS fitted: reset, then |SYM".to_owned()];
+    notes.extend(symbos_install(target));
+    said(notes.join("; "))
+}
+
+/// Whether SymbOS is in the machine: its ROMs, or its cartridge on a CPC Plus.
+#[cfg(feature = "os-symbos")]
+pub(super) fn symbos_fitted(mb: &Mb) -> bool {
+    if mb.model().is_plus() {
+        symbos_cartridge_in(mb)
+    } else {
+        rom_set_fitted("rom-set-symbos", mb)
+    }
+}
+
+/// SymbOS installed on the mass storages plugged that do not hold it yet (its archives
+/// downloaded the first time): what happened, a note per mass storage. Run when SymbOS is fitted
+/// and when a mass storage is plugged with SymbOS in the machine.
+#[cfg(feature = "os-symbos")]
+pub(super) fn symbos_install(target: &dyn CommandTarget) -> Vec<String> {
+    let mut notes = Vec::new();
     for root in symbos_mass_storages(target) {
         if crate::symbos::installed(&root) {
             continue;
         }
-        let note = match crate::symbos::cache_dir()
-            .ok_or_else(|| "no folder for bemu's downloads".to_owned())
-            .and_then(|cache| crate::symbos::install(&root, &cache))
-        {
-            Ok(files) => format!("installed on {} ({files} files)", root.display()),
-            Err(e) => format!("not installed on {}: {e}", root.display()),
-        };
-        notes.push(note);
+        notes.push(
+            match crate::symbos::cache_dir()
+                .ok_or_else(|| "no folder for bemu's downloads".to_owned())
+                .and_then(|cache| crate::symbos::install(&root, &cache))
+            {
+                Ok(files) => format!("SymbOS installed on {} ({files} files)", root.display()),
+                Err(e) => format!("SymbOS not installed on {}: {e}", root.display()),
+            },
+        );
     }
-    said(notes.join("; "))
+    notes
+}
+
+/// A message, and what [`symbos_install`] did after a mass storage was plugged.
+pub(super) fn said_after_plugging(target: &dyn CommandTarget, message: String) -> CommandResult {
+    #[cfg(feature = "os-symbos")]
+    if symbos_fitted(target.motherboard()) {
+        let mut notes = vec![message];
+        notes.extend(symbos_install(target));
+        return said(notes.join("; "));
+    }
+    let _ = target;
+    said(message)
 }
 
 /// The folders of the mass storages plugged that SymbOS can be installed on.
@@ -424,11 +457,7 @@ fn rom_set_state(id: &str, _: &str, cx: &StateCx) -> CommandState {
     if id == "rom-set-symbos" {
         return CommandState {
             enabled: true,
-            checked: if mb.model().is_plus() {
-                symbos_cartridge_in(mb)
-            } else {
-                rom_set_fitted(id, mb)
-            },
+            checked: symbos_fitted(mb),
         };
     }
     #[allow(unused_mut)]
