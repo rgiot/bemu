@@ -198,6 +198,8 @@ pub(super) struct BasicWindow {
 /// The bytes of a line shown on a row of the listing, and the width of their column.
 const BYTES_PER_ROW: usize = 8;
 const BYTES_WIDTH: f32 = 186.0;
+/// The bytes of a line shown at most (a length read from a damaged program can be anything).
+const BYTES_SHOWN: u16 = 256;
 
 impl ViewWindow for BasicWindow {
     fn ui(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {
@@ -331,14 +333,17 @@ impl ViewWindow for BasicWindow {
                         }
                         // its bytes, in a column of their own width, on as many rows as they need
                         if show_bytes {
-                            let bytes: Vec<String> = (0..line.length)
+                            let bytes: Vec<String> = (0..line.length.min(BYTES_SHOWN))
                                 .map(|i| format!("{:02X}", mb.read_video_ram_byte(line.addr.wrapping_add(i))))
                                 .collect();
-                            let text = bytes
+                            let mut text = bytes
                                 .chunks(BYTES_PER_ROW)
                                 .map(|row| row.join(" "))
                                 .collect::<Vec<_>>()
                                 .join("\n");
+                            if line.length > BYTES_SHOWN {
+                                text.push_str(&format!("\n… {} more", line.length - BYTES_SHOWN));
+                            }
                             ui.allocate_ui_with_layout(
                                 egui::vec2(BYTES_WIDTH, 0.0),
                                 egui::Layout::top_down(egui::Align::Min),

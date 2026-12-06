@@ -81,7 +81,7 @@ type Mb = Motherboard;
 
 /// A disc image file of the host (none in a web page: the page gives bytes).
 #[cfg(not(target_arch = "wasm32"))]
-use bemu_media::disc_image::{load_disc_file, save_disc_file};
+use bemu_media::disc_image::{load_disc_file, save_disc_file, save_disc_file_as};
 
 #[cfg(target_arch = "wasm32")]
 fn load_disc_file(spec: &str) -> Result<bemu_media::disc_image::DiscImage, String> {
@@ -91,6 +91,11 @@ fn load_disc_file(spec: &str) -> Result<bemu_media::disc_image::DiscImage, Strin
 #[cfg(target_arch = "wasm32")]
 fn save_disc_file(spec: &str, _: &bemu_media::disc_image::DiscImage) -> Result<(), String> {
     Err(format!("{spec}: no files here"))
+}
+
+#[cfg(target_arch = "wasm32")]
+fn save_disc_file_as(spec: &str, image: &bemu_media::disc_image::DiscImage) -> Result<(), String> {
+    save_disc_file(spec, image)
 }
 
 fn drive_of(id: &str) -> Option<(FdcDrive, usize, &str)> {
@@ -384,7 +389,7 @@ fn disc_command(command: &Command, target: &mut dyn CommandTarget) -> Option<Com
                 .ok_or_else(|| CommandError::Unavailable(format!("drive {letter}: no disc")))?;
             if target.has_file_system() && !matches!(arg, Arg::Bytes { .. }) {
                 let file = arg.text();
-                save_disc_file(&file, &image).map_err(failed)?;
+                save_disc_file_as(&file, &image).map_err(failed)?;
                 if let Some(settings) = target.settings_mut() {
                     settings.media.disc_inserted(index, Some(file.clone()));
                 }

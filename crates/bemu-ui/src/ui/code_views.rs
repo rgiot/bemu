@@ -805,7 +805,11 @@ pub fn disassembly(
     let y = |address: f32| bar.top() + bar.height() * address / 65536.0;
     let thumb = egui::Rect::from_x_y_ranges(
         bar.x_range(),
-        y(f32::from(top))..=(y(f32::from(top) + span as f32)).max(y(f32::from(top)) + 6.0),
+        // at least 6 points high, within the bar (rows shown up to &FFFF and over)
+        {
+            let start = y(f32::from(top)).min(bar.bottom() - 6.0);
+            start..=y(f32::from(top) + span as f32).clamp(start + 6.0, bar.bottom())
+        },
     );
     let thumb_color = if bar_response.hovered() || bar_response.dragged() {
         visuals.widgets.hovered.fg_stroke.color
