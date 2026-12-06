@@ -138,6 +138,12 @@ pub fn program(motherboard: &Motherboard) -> Result<BasicProgram, String> {
     BasicProgram::decode(&bytes).map_err(|e| format!("{e:?}"))
 }
 
+/// The listing of a tokenised BASIC file (an AMSDOS BASIC file's data, after its header), as
+/// `LIST` prints it.
+pub fn listing_of_file(bytes: &[u8]) -> Result<String, String> {
+    BasicProgram::decode(bytes).map(|program| program.to_string()).map_err(|e| format!("{e:?}"))
+}
+
 /// The program in RAM as lines of statements, with their addresses: the lines the
 /// interpreter runs, hidden ones included (cpclib-basic's
 /// [`program_lines`](cpclib::basic::memory::program_lines)).

@@ -33,3 +33,27 @@ pub(super) fn ask(question: &ArgPrompt) -> Option<PathBuf> {
     remember_folder_of(&chosen);
     Some(chosen)
 }
+
+/// Files of the host to open (none: cancelled).
+pub(super) fn pick_files(title: &str) -> Vec<PathBuf> {
+    let mut dialog = rfd::FileDialog::new().set_title(title);
+    if let Some(folder) = last_folder() {
+        dialog = dialog.set_directory(folder);
+    }
+    let chosen = dialog.pick_files().unwrap_or_default();
+    if let Some(first) = chosen.first() {
+        remember_folder_of(first);
+    }
+    chosen
+}
+
+/// A folder of the host (none: cancelled).
+pub(super) fn pick_folder(title: &str) -> Option<PathBuf> {
+    let mut dialog = rfd::FileDialog::new().set_title(title);
+    if let Some(folder) = last_folder() {
+        dialog = dialog.set_directory(folder);
+    }
+    let chosen = dialog.pick_folder()?;
+    remember_folder_of(&chosen.join("."));
+    Some(chosen)
+}

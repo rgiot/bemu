@@ -15,6 +15,7 @@ mod breakpoints;
 mod chips;
 mod code_views;
 mod csl_log;
+mod catart;
 mod disc;
 mod files;
 mod heat;
@@ -124,6 +125,66 @@ pub struct Gui {
     geometries: BTreeMap<ViewKey, workspace::Geometry>,
     /// The size each window's content last wanted (points): it opens at it next time.
     fitted: BTreeMap<ViewKey, [f32; 2]>,
+    /// The files dropped on the window that a window of the interface took (not opened).
+    claimed_drops: Vec<std::path::PathBuf>,
+    /// Files dragged out of a window of the system, let go where the host is to say (on the
+    /// CPC's picture: loaded): see [`Gui::take_drag_out`].
+    drag_out: Option<DragOut>,
+}
+
+/// Files dragged out of a debugger's window of the system.
+pub struct DragOut {
+    pub view: ViewId,
+    /// Where they were let go, in the window's points (outside it).
+    pub pos: egui::Pos2,
+    /// Their name and bytes (an AMSDOS file, header included).
+    pub files: Vec<(String, Vec<u8>)>,
+}
+
+impl DragOut {
+    /// What loads them in memory.
+    pub fn commands(&self) -> Vec<commands::Command> {
+        load_commands(&self.files)
+    }
+}
+
+fn load_commands(files: &[(String, Vec<u8>)]) -> Vec<commands::Command> {
+    files
+        .iter()
+        .filter_map(|(name, data)| {
+            commands::Command::with_arg("load-file", Arg::Bytes { name: name.clone(), data: data.clone() }).ok()
+        })
+        .collect()
+}
+
+const NATIVE_VIEW: &str = "native-view";
+const CLAIMED_DROPS: &str = "claimed-drops";
+const DRAG_OUT: &str = "drag-out";
+
+type DraggedFiles = (Vec<(String, Vec<u8>)>, Option<egui::Pos2>);
+
+/// Whether `ctx` is a debugger's window of the system's (its own window: what is dropped on it
+/// is its).
+fn in_native_view(ctx: &egui::Context) -> bool {
+    ctx.data(|data| data.get_temp::<bool>(egui::Id::unique(NATIVE_VIEW))).unwrap_or(false)
+}
+
+/// A window took `path`, dropped on it: it is not opened as a medium.
+fn claim_drop(ctx: &egui::Context, path: std::path::PathBuf) {
+    ctx.data_mut(|data| {
+        data.get_temp_mut_or_default::<Vec<std::path::PathBuf>>(egui::Id::unique(CLAIMED_DROPS))
+            .push(path)
+    });
+}
+
+/// Files dragged out of a window, let go at `pos`: loaded in memory when that is on the CPC's
+/// picture.
+fn drag_out(ctx: &egui::Context, files: Vec<(String, Vec<u8>)>, pos: Option<egui::Pos2>) {
+    ctx.data_mut(|data| data.insert_temp::<DraggedFiles>(egui::Id::unique(DRAG_OUT), (files, pos)));
+}
+
+fn take_temp<T: Clone + Default + Send + Sync + 'static>(ctx: &egui::Context, name: &str) -> Option<T> {
+    ctx.data_mut(|data| data.remove_temp::<T>(egui::Id::unique(name)))
 }
 
 /// A debugger's window of the system: its key, title and context (see [`Gui::native_views`]).
@@ -179,6 +240,8 @@ impl Gui {
             focus: Vec::new(),
             geometries: BTreeMap::new(),
             fitted: BTreeMap::new(),
+            claimed_drops: Vec::new(),
+            drag_out: None,
         }
     }
 
@@ -339,6 +402,7 @@ impl Gui {
         let key = ViewKey(key);
         // the interface zoom is the emulator window's: the debugger's windows keep their size
         let ctx = self.view_contexts.get(&key)?.clone();
+        ctx.data_mut(|data| data.insert_temp(egui::Id::unique(NATIVE_VIEW), true));
         let windows = &mut self.windows;
         let mut wanted = egui::Vec2::ZERO;
         let output = ctx.run_ui(raw, |ui| {
@@ -363,10 +427,30 @@ impl Gui {
                     .sum();
         });
         self.follow_links();
+        self.claimed_drops
+            .extend(take_temp::<Vec<std::path::PathBuf>>(&ctx, CLAIMED_DROPS).unwrap_or_default());
+        // let go out of the window: the host knows whether that is on the CPC's picture
+        if let Some((files, Some(pos))) = take_temp::<DraggedFiles>(&ctx, DRAG_OUT) {
+            if !ctx.content_rect().contains(pos) {
+                self.drag_out = Some(DragOut { view: key.0, pos, files });
+            }
+        }
         if wanted.x > 0.0 && wanted.y > 0.0 {
             self.fitted.insert(key, [wanted.x, wanted.y]);
         }
         Some((output, wanted))
+    }
+
+    /// The files dropped on the emulator's window that a window of the interface took (the
+    /// disc editor puts them on its disc): the host does not open them.
+    pub fn take_claimed_drops(&mut self) -> Vec<std::path::PathBuf> {
+        std::mem::take(&mut self.claimed_drops)
+    }
+
+    /// Files dragged out of a debugger's window of the system and let go out of it: the host
+    /// runs their commands when that is on the CPC's picture.
+    pub fn take_drag_out(&mut self) -> Option<DragOut> {
+        self.drag_out.take()
     }
 
     pub fn context(&self) -> &egui::Context {
@@ -559,6 +643,17 @@ impl Gui {
         });
         let output = ctx.run_ui(raw, |ui| self.ui(ui, target, bus));
         self.follow_links();
+        self.claimed_drops
+            .extend(take_temp::<Vec<std::path::PathBuf>>(&ctx, CLAIMED_DROPS).unwrap_or_default());
+        // let go on the picture (no window of the interface under it): loaded
+        if let Some((files, pos)) = take_temp::<DraggedFiles>(&ctx, DRAG_OUT) {
+            let on_picture = pos.is_some_and(|pos| ctx.content_rect().contains(pos) && ctx.layer_id_at(pos).is_none_or(|layer| layer.order == egui::Order::Background));
+            if on_picture {
+                for command in load_commands(&files) {
+                    bus.push(command);
+                }
+            }
+        }
         output
     }
 
@@ -947,6 +1042,38 @@ mod tests {
         assert_eq!(gui.windows.state::<disc::DiscWindow>(key).map(|w| w.drive), Some(1));
         assert_eq!(ViewKey::of(View::CpcRulez).view(), View::CpcRulez, "the last view");
         assert_eq!(ViewKey::copy(View::CpcRulez, 7).copy_number(), 7);
+    }
+
+    /// Files dragged out of the disc editor and let go on the CPC's picture are loaded (File >
+    /// Amsdos file > Load); let go on a window of the interface, nothing. Files of the host a
+    /// window takes are not opened by the host.
+    #[test]
+    fn files_let_go_on_the_picture_are_loaded() {
+        let mut target = Target(
+            Motherboard::default(),
+            bemu_commands::commands::debugger(),
+            HostSettings::default(),
+        );
+        let mut bus = CommandBus::default();
+        let mut gui = Gui::new();
+        frame(&mut gui, &target, &mut bus, 0.0);
+        let file = vec![("HELLO.BIN".to_owned(), vec![0; 130])];
+        drag_out(&gui.ctx, file.clone(), Some(egui::pos2(500.0, 400.0)));
+        frame(&mut gui, &target, &mut bus, 0.02);
+        bus.run(&mut target);
+        let ran: Vec<&str> = bus.take_reports().map(|report| report.id).collect();
+        assert_eq!(ran, ["load-file"]);
+        // out of the window: nothing
+        drag_out(&gui.ctx, file, Some(egui::pos2(5000.0, 400.0)));
+        frame(&mut gui, &target, &mut bus, 0.04);
+        bus.run(&mut target);
+        assert_eq!(bus.take_reports().count(), 0);
+        // the window of a debugger: its own, dropped files taken
+        assert!(!in_native_view(&gui.ctx));
+        claim_drop(&gui.ctx, "/tmp/a.bin".into());
+        frame(&mut gui, &target, &mut bus, 0.06);
+        assert_eq!(gui.take_claimed_drops(), [std::path::PathBuf::from("/tmp/a.bin")]);
+        assert!(gui.take_claimed_drops().is_empty());
     }
 
     /// A pause shows the code where the machine stopped: the first Disassembly window, back on

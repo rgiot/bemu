@@ -190,6 +190,20 @@ pub struct DiscImage {
 }
 
 impl DiscImage {
+    /// A formatted AMSDOS DATA disc: 40 tracks of 9 sectors &C1-&C9 (interleaved), filled with &E5.
+    pub fn formatted_data() -> Self {
+        let mut disc = Self::new(40, 1);
+        for track in 0..40 {
+            let sectors = [0xc1, 0xc6, 0xc2, 0xc7, 0xc3, 0xc8, 0xc4, 0xc9, 0xc5]
+                .iter()
+                .map(|&r| Sector::new(track, 0, r, 2, 0xe5))
+                .collect();
+            let track = Track { track, head: 0, gap3: 0x4e, filler: 0xe5, sectors };
+            disc.set_track(0, track.track, track).expect("a track of the disc");
+        }
+        disc
+    }
+
     /// An unformatted disc.
     pub fn new(nb_tracks: u8, nb_heads: u8) -> Self {
         let nb_heads = nb_heads.clamp(1, 2);

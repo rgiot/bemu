@@ -27,6 +27,12 @@ impl CommandTarget for Target {
 }
 
 fn dump(dir: &std::path::Path, name: &str, gui: &mut Gui, view: View, target: &Target, size: [f32; 2]) {
+    dump_after(dir, name, gui, view, target, size, std::time::Duration::ZERO);
+}
+
+/// As [`dump`], `wait` given to the window's work in the background (a CatArt picture) after
+/// its first frames.
+fn dump_after(dir: &std::path::Path, name: &str, gui: &mut Gui, view: View, target: &Target, size: [f32; 2], wait: std::time::Duration) {
     let mut bus = CommandBus::default();
     gui.set_native_views(true);
     gui.handle(&HostRequest::Open(view));
@@ -34,6 +40,9 @@ fn dump(dir: &std::path::Path, name: &str, gui: &mut Gui, view: View, target: &T
     let mut textures: BTreeMap<u64, (usize, usize, Vec<u8>)> = BTreeMap::new();
     let mut last = None;
     for frame in 0..4 {
+        if frame == 2 {
+            std::thread::sleep(wait);
+        }
         let _ = gui.native_views();
         let raw = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(size[0], size[1]))),
@@ -170,6 +179,10 @@ fn render_dump() {
     amsdos::set_attributes(&mut disc, "VERIFIER", true, false).unwrap();
     amsdos::add_file(&mut disc, "HIDDEN.SYS", b"x", true).unwrap();
     amsdos::set_attributes(&mut disc, "HIDDEN.SYS", false, true).unwrap();
+    // an entry of CatArt: LOCATE 30,12, then pen 3 (&0F 3) and a name, drawn where it says
+    let mut entry = [0u8; 32];
+    entry[1..12].copy_from_slice(&[0x1f, 30, 12, 0x0f, 3, 0xe7, b'C', b'A', b'T', 0xe7, b' ']);
+    disc.write_sector_bytes(0, 0, 0, 0, 32 * 6, &entry).unwrap();
     mb.fdc_mut().insert_image(bemu_chips::fdc::FdcDrive::A, Some(disc));
     settings.media.discs[0] = Some("alinka (f) (1991).dsk".into());
     let target = Target(mb, debugger, settings);
@@ -182,4 +195,11 @@ fn render_dump() {
         .get(ViewKey::of(View::Disc))
         .load(&serde_json::json!({ "sectors": true }));
     dump(&dir, "sectors", &mut gui, View::Disc, &target, size);
+    let mut gui = Gui::new();
+    gui.set_native_views(true);
+    gui.handle(&HostRequest::Open(View::Disc));
+    gui.windows
+        .get(ViewKey::of(View::Disc))
+        .load(&serde_json::json!({ "catart": true, "mode": 1 }));
+    dump_after(&dir, "catart", &mut gui, View::Disc, &target, size, std::time::Duration::from_secs(20));
 }
