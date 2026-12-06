@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Builds the page that sets bemu's screens against the photos of real CPCs, for CLAUDESTRAD's tests.
 
-    cargo build --release --example ocr_dump
+    (cd ../rust.cpcdemotools && cargo build --release -p cpclib-ocr --example ocr_dump)   # cpclib's OCR
     cargo test --release --test claudestrad -- --include-ignored     # bemu's screens: target/claudestrad/
     python3 tools/claudestrad_report.py [OUT_DIR] [--fragment]       # default: target/claudestrad_report
 
@@ -29,7 +29,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FIX = ROOT + '/tests/fixtures/claudestrad'
 PH, REF, TR = FIX + '/photos', FIX + '/refs', FIX + '/truth'
 OUR = ROOT + '/target/claudestrad'
-OCR = ROOT + '/target/release/examples/ocr_dump'
+# cpclib-ocr's example, built in the sibling cpclib checkout
+OCR = os.path.join(os.path.dirname(ROOT), 'rust.cpcdemotools', 'target', 'release', 'examples', 'ocr_dump')
 ARGS = [a for a in sys.argv[1:] if not a.startswith('--')]
 FRAGMENT = '--fragment' in sys.argv
 OUT = ARGS[0] if ARGS else ROOT + '/target/claudestrad_report'
@@ -244,7 +245,7 @@ def page(data):
 
 if __name__ == '__main__':
     if not os.path.exists(OCR):
-        sys.exit('build the OCR first: cargo build --release --example ocr_dump')
+        sys.exit('build the OCR first: cd ../rust.cpcdemotools && cargo build --release -p cpclib-ocr --example ocr_dump')
     if not os.path.isdir(OUR):
         sys.exit('no bemu screens in target/claudestrad: run cargo test --release --test claudestrad -- --include-ignored')
     data = collect()

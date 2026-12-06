@@ -9,11 +9,11 @@
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex, OnceLock};
 
-use databases::catalogue::{
+use cpclib_amstrad_database::catalogue::{
     Captcha, Catalogue, Entry, Field, FieldKind, Link, Page, Query, Resolved, Sheet,
 };
-use databases::net::Client;
-use databases::secrets::{self, Secret};
+use cpclib_amstrad_database::net::Client;
+use cpclib_amstrad_database::secrets::{self, Secret};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -24,10 +24,10 @@ type Make = fn(Arc<Client>) -> Arc<dyn Catalogue>;
 
 /// The catalogues, by the name Kotlin uses.
 const NAMES: [(&str, Make); 4] = [
-    ("demozoo", |c| Arc::new(databases::demozoo_api::DemozooApi::new(c))),
-    ("pouet", |c| Arc::new(databases::pouet_api::PouetApi::new(c))),
-    ("power", |c| Arc::new(databases::power::CpcPower::new(c))),
-    ("rulez", |c| Arc::new(databases::rulez::CpcRulez::new(c))),
+    ("demozoo", |c| Arc::new(cpclib_amstrad_database::demozoo_api::DemozooApi::new(c))),
+    ("pouet", |c| Arc::new(cpclib_amstrad_database::pouet_api::PouetApi::new(c))),
+    ("power", |c| Arc::new(cpclib_amstrad_database::power::CpcPower::new(c))),
+    ("rulez", |c| Arc::new(cpclib_amstrad_database::rulez::CpcRulez::new(c))),
 ];
 
 #[derive(Default)]
@@ -224,7 +224,7 @@ impl Catalogues {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use databases::catalogue::SecretNeed;
+    use cpclib_amstrad_database::catalogue::SecretNeed;
 
     struct Fake;
 

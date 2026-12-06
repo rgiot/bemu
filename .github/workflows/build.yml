@@ -82,7 +82,7 @@ jobs:
             library: bemu_libretro.dll
     defaults:
       run:
-        working-directory: bemu/bemu-libretro
+        working-directory: bemu/crates/bemu-libretro
     steps:
       - uses: actions/checkout@v4
         with:
@@ -109,7 +109,7 @@ jobs:
         shell: bash
         run: |
           mkdir dist
-          cp "target/release/${{ matrix.library }}" bemu_libretro.info ../NOTICE.md ../LICENSE-MIT ../LICENSE-APACHE ../LICENSE-GPL-3.0 ../third_party/licenses.json dist/
+          cp "target/release/${{ matrix.library }}" bemu_libretro.info ../../NOTICE.md ../../LICENSE-MIT ../../LICENSE-APACHE ../../LICENSE-GPL-3.0 ../../third_party/licenses.json dist/
       - name: Archive Unix distribution
         if: runner.os != 'Windows'
         run: tar -czf "bemu-libretro-${{ matrix.name }}.tar.gz" -C dist .
@@ -119,7 +119,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: bemu-libretro-${{ matrix.name }}
-          path: bemu/bemu-libretro/bemu-libretro-${{ matrix.name }}.*
+          path: bemu/crates/bemu-libretro/bemu-libretro-${{ matrix.name }}.*
           if-no-files-found: error
 
   web:
@@ -151,20 +151,20 @@ jobs:
           wasm-opt --version
       - name: Install matching wasm-bindgen
         run: |
-          cargo fetch --manifest-path web/Cargo.toml
-          version=$(python3 -c 'import tomllib; packages = tomllib.load(open("web/Cargo.lock", "rb"))["package"]; versions = [p["version"] for p in packages if p["name"] == "wasm-bindgen"]; assert len(versions) == 1, versions; print(versions[0])')
+          cargo fetch --manifest-path bemu-web/Cargo.toml
+          version=$(python3 -c 'import tomllib; packages = tomllib.load(open("bemu-web/Cargo.lock", "rb"))["package"]; versions = [p["version"] for p in packages if p["name"] == "wasm-bindgen"]; assert len(versions) == 1, versions; print(versions[0])')
           cargo install wasm-bindgen-cli --version "$version" --locked
       - name: Build web package
-        run: web/build.sh
+        run: bemu-web/build.sh
       - name: Smoke-test web package
         run: |
-          node web/tests/check-externref-table.mjs web/pkg/bemu_web_bg.wasm
-          node web/tests/smoke-init.mjs
+          node bemu-web/tests/check-externref-table.mjs bemu-web/pkg/bemu_web_bg.wasm
+          node bemu-web/tests/smoke-init.mjs
       - name: Prepare distribution
         run: |
           mkdir -p dist
-          cp -R web/pkg web/demo dist/
-          cp web/README.md NOTICE.md LICENSE-MIT LICENSE-APACHE third_party/licenses.json dist/
+          cp -R bemu-web/pkg bemu-web/demo dist/
+          cp bemu-web/README.md NOTICE.md LICENSE-MIT LICENSE-APACHE third_party/licenses.json dist/
       - uses: actions/upload-artifact@v4
         with:
           name: bemu-web

@@ -318,6 +318,8 @@ pub(super) fn insert_cartridge(
     switch_model: bool,
 ) -> CommandResult {
     let cartridge = bemu_chips::asic::Cartridge::from_bytes(data, name, None).map_err(failed)?;
+    // its labels and breakpoints (REMU, BRKC... chunks), for the debugger
+    let breakpoints = bemu_snapshot::snapshot::breakpoints_of_cartridge(&cartridge);
     let mb = target.motherboard_mut();
     if !mb.model().is_plus() {
         if !switch_model {
@@ -327,6 +329,15 @@ pub(super) fn insert_cartridge(
     }
     mb.insert_cartridge(Some(cartridge));
     mb.restart();
+    if let Some((debugger, mb)) = target.debugger_and_motherboard() {
+        debugger.add_symbols(&breakpoints.symbols);
+        for breakpoint in &breakpoints.exec {
+            debugger.add_exec_breakpoint(breakpoint.address, mb);
+        }
+        for breakpoint in breakpoints.advanced {
+            debugger.add_advanced_breakpoint(breakpoint, mb);
+        }
+    }
     if let Some(settings) = target.settings_mut() {
         settings.media.cartridge = Some(name.to_owned());
     }

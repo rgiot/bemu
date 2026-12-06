@@ -6,7 +6,7 @@ of Kotlin and Jetpack Compose that shows the surface the emulator draws in, plus
 
 ```
 bemu-droid/
-├── rust/             the native library, libbemu_droid.so (a crate of its own, like web/)
+├── rust/             the native library, libbemu_droid.so (a crate of its own, like bemu-web/)
 │   ├── src/config.rs   the settings and the machine they make
 │   ├── src/machine.rs  media, autorun, touch input, a frame at a time (tested on the host)
 │   ├── src/runner.rs   the emulation thread: the machine, the surface, the sound

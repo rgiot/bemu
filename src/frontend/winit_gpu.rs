@@ -2,7 +2,7 @@
 //!
 //! The monitor's frame is uploaded as a texture; for a CRT display the pass
 //! of `bemu::display::CrtPass` (the one of the GPU filter: the CubeCL kernels of the
-//! `cubecl-crt` crate, which run on this device) draws the tube's picture in a texture of its own size, and a
+//! `bemu-crt` crate, which run on this device) draws the tube's picture in a texture of its own size, and a
 //! blit scales it, letterboxed, to the window with a linear filter. Nothing is
 //! read back: the CPU never sees the filtered picture (a recording asks for a
 //! CPU filter next to it).

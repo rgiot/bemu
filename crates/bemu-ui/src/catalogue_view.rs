@@ -3,15 +3,15 @@
 //! selected on the right (title, authors, screenshot, links) and a Run button that downloads the
 //! file and hands it to `file-open`, which puts it where it belongs.
 //!
-//! The network is the catalogue's ([`databases::catalogue::Catalogue`]): every call runs on a thread
+//! The network is the catalogue's ([`cpclib_amstrad_database::catalogue::Catalogue`]): every call runs on a thread
 //! of its own and the window only keeps the last answer it asked for.
 
 use std::sync::{Arc, Mutex, OnceLock};
 
-use databases::catalogue::{
+use cpclib_amstrad_database::catalogue::{
     Captcha, Catalogue, Entry, Field, FieldKind, Link, Page, Query, Resolved, Sheet,
 };
-use databases::net::Client;
+use cpclib_amstrad_database::net::Client;
 
 use bemu_commands::commands::{Arg, Command};
 use crate::ui::marquee;
@@ -25,22 +25,22 @@ fn client() -> Arc<Client> {
 
 /// The window of Demozoo.
 pub fn demozoo() -> Box<dyn ViewWindow> {
-    Box::new(CatalogueView::new(Arc::new(databases::demozoo_api::DemozooApi::new(client()))))
+    Box::new(CatalogueView::new(Arc::new(cpclib_amstrad_database::demozoo_api::DemozooApi::new(client()))))
 }
 
 /// The window of Pouet.
 pub fn pouet() -> Box<dyn ViewWindow> {
-    Box::new(CatalogueView::new(Arc::new(databases::pouet_api::PouetApi::new(client()))))
+    Box::new(CatalogueView::new(Arc::new(cpclib_amstrad_database::pouet_api::PouetApi::new(client()))))
 }
 
 /// The window of CPC Power.
 pub(crate) fn cpc_power() -> Box<dyn ViewWindow> {
-    Box::new(CatalogueView::new(Arc::new(databases::power::CpcPower::new(client()))))
+    Box::new(CatalogueView::new(Arc::new(cpclib_amstrad_database::power::CpcPower::new(client()))))
 }
 
 /// The window of CPCRulez.
 pub(crate) fn cpc_rulez() -> Box<dyn ViewWindow> {
-    Box::new(CatalogueView::new(Arc::new(databases::rulez::CpcRulez::new(client()))))
+    Box::new(CatalogueView::new(Arc::new(cpclib_amstrad_database::rulez::CpcRulez::new(client()))))
 }
 
 /// What a request to the catalogue has become.
@@ -393,8 +393,8 @@ impl CatalogueView {
         ui.horizontal(|ui| {
             ui.add(egui::TextEdit::singleline(&mut self.key_input).password(true).desired_width(320.0));
             if ui.button("Save").clicked() && !self.key_input.trim().is_empty() {
-                let secret = databases::secrets::Secret::new(std::mem::take(&mut self.key_input));
-                match databases::secrets::set(need.name, &secret) {
+                let secret = cpclib_amstrad_database::secrets::Secret::new(std::mem::take(&mut self.key_input));
+                match cpclib_amstrad_database::secrets::set(need.name, &secret) {
                     Ok(()) => {
                         self.key_error.clear();
                         self.searched = None;
@@ -708,7 +708,7 @@ fn save_in_downloads(name: &str, data: &[u8]) -> Result<std::path::PathBuf, Stri
     let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"));
     let dir = std::path::PathBuf::from(home.ok_or("no home folder to save in")?).join("Downloads");
     std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    let name = databases::net::safe_file_name(name);
+    let name = cpclib_amstrad_database::net::safe_file_name(name);
     let (stem, extension) = match name.rsplit_once('.') {
         Some((stem, extension)) => (stem.to_owned(), format!(".{extension}")),
         None => (name.clone(), String::new()),
@@ -762,7 +762,7 @@ impl ViewWindow for CatalogueView {
             self.act_on(cx, action, name, data);
         }
         // the secret the catalogue needs and has not: its form first
-        let needs_key = self.catalogue.secret().is_some_and(|need| databases::secrets::get(need.name).is_none());
+        let needs_key = self.catalogue.secret().is_some_and(|need| cpclib_amstrad_database::secrets::get(need.name).is_none());
         let key_refused = matches!(&self.lock().search, Job::Failed(error) if error.starts_with("needs-key:"));
         if needs_key || key_refused {
             self.key_form(ui);

@@ -1,6 +1,6 @@
 //! What the hosts do to the sound the machine produced before it reaches a device: the mono fold,
 //! the volume, and how much sound they keep queued ahead of the device. The desktop window
-//! (`session.rs`, `host_audio.rs`) and the web page (`web/src/emulator.rs`) share it, so they treat
+//! (`session.rs`, `host_audio.rs`) and the web page (`bemu-web/src/emulator.rs`) share it, so they treat
 //! the sound the same way (the web page's JavaScript keeps the same figures in `engine.js`,
 //! `bemu.js` and `audio-worklet.js`: change them together).
 

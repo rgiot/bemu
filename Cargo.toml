@@ -10,12 +10,12 @@ license = "MIT OR Apache-2.0"
 # The emulator is split in crates (crates/): this package is the program and a facade that
 # re-exports them under their old paths (`bemu::motherboard`...), for the frontends below.
 [workspace]
-members = ["crates/bemu-*", "crates/cubecl-crt"]
-# the frontends (their own lockfiles and targets) and the standalone helpers
-exclude = ["web", "bemu-droid", "bemu-libretro", "crates/databases", "crates/cpclib-ocr"]
+members = ["crates/bemu-*"]
+# the frontends: their own lockfiles and targets
+exclude = ["bemu-web", "bemu-droid", "crates/bemu-libretro"]
 
 [dependencies]
-# the catalogue of Demozoo.org (`databases`), over HTTPS: these features of the ureq it uses
+# the catalogue of Demozoo.org (cpclib-amstrad-database), over HTTPS: these features of the ureq it uses
 ureq = { version = "2.12", default-features = false, features = ["tls", "native-certs", "proxy-from-env"], optional = true }
 num = "0.4.0"
 cpclib-macros = {path = "../rust.cpcdemotools/cpclib-macros"}
@@ -76,7 +76,7 @@ minifb = "0.28.0"
 [target.'cfg(target_os = "macos")'.dependencies]
 wgpu = { version = "30", optional = true, default-features = false, features = ["wgsl", "metal"] }
 
-# A web page (see web/): no terminal, sockets, threads or native windows; the CRT on WebGPU.
+# A web page (see bemu-web/): no terminal, sockets, threads or native windows; the CRT on WebGPU.
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 cpclib = {path = "../rust.cpcdemotools/cpclib", default-features = false}
 cpclib-asm = {path = "../rust.cpcdemotools/cpclib-asm", default-features = false}
@@ -112,8 +112,8 @@ lto = "fat"
 codegen-units = 1
 
 [dev-dependencies]
-# reads the text of a CPC screen (tests/claudestrad.rs); standalone, meant for cpclib
-cpclib-ocr = { path = "crates/cpclib-ocr" }
+# reads the text of a CPC screen (tests/claudestrad.rs)
+cpclib-ocr = { path = "../rust.cpcdemotools/cpclib-ocr" }
 # examples/signal_generation.rs
 itertools = "0.10.0"
 

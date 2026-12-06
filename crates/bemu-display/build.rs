@@ -1,5 +1,5 @@
 /// CubeCL's CPU backend links a prebuilt LLVM that exists for these targets only (and not for a
-/// web page): the same condition as the target table of `cubecl-crt/Cargo.toml`. The display's GPU
+/// web page): the same condition as the target table of `bemu-crt/Cargo.toml`. The display's GPU
 /// tests compare the GPU's picture with that backend's.
 fn cubecl_cpu_backend() -> bool {
     let os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();

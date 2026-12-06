@@ -19,7 +19,8 @@ m4sd
 *.sna
 *.mp4
 *.log
-/cubecl-crt/target
 
-# the databases crate builds on its own
+# the frontends build on their own: bemu-web, bemu-droid/rust, crates/bemu-libretro
 /crates/*/target/
+/bemu-web/target/
+/bemu-web/pkg/
