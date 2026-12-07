@@ -1978,7 +1978,8 @@ impl Motherboard {
         self.ga
             .set_c_vsync_needs_crtc_vsync(matches!(crtc_type, CrtcType::Crtc3 | CrtcType::Crtc4));
         self.ga.set_sync_black_lag_ticks(match crtc_type {
-            CrtcType::Crtc3 | CrtcType::Crtc4 => bemu_chips::ga::ASIC_SYNC_BLACK_LAG_TICKS,
+            CrtcType::Crtc3 => bemu_chips::ga::CRTC3_SYNC_BLACK_LAG_TICKS,
+            CrtcType::Crtc4 => bemu_chips::ga::CRTC4_SYNC_BLACK_LAG_TICKS,
             _ => bemu_chips::ga::SYNC_BLACK_LAG_TICKS,
         });
     }

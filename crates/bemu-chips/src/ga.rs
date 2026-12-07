@@ -451,11 +451,13 @@ pub(crate) const BLANK_DELAY_TICKS: usize = 2;
 pub const SYNC_BLACK_LAG_TICKS: usize = 7;
 
 /// [`SYNC_BLACK_LAG_TICKS`] on the CRTC 3 and 4 ASICs, whose HSYNC black corresponds to the
-/// character the Gate Array displays (ACCC 14.7.2: from the 17th-19th pixel-M2 of the displayed
-/// character R2-1, a character later than on CRTC 0). AMSpiriT draws it there; so did we when every
-/// sync black went through the pen pipeline. (Deferring the ASIC's HSYNC itself instead moves its
-/// interrupts and its picture by 1 us: Shaker on CRTC 3 gets far worse.)
-pub const ASIC_SYNC_BLACK_LAG_TICKS: usize = PALETTE_LOOKUP_LAG_TICKS;
+/// character the Gate Array displays, later than on CRTC 0. ACCC 14.6.2: it starts on the 17th
+/// pixel-M2 of the displayed character R2-1 on CRTC 3, on the 19th on CRTC 4, and these two values
+/// put its edges where AMSpiriT Lite draws them (Shaker AT and AY). Longer, its tail also blackens
+/// the picture's first two pixels. (Deferring the ASIC's HSYNC itself instead moves its interrupts
+/// and its picture by 1 us: Shaker on CRTC 3 gets far worse.)
+pub const CRTC3_SYNC_BLACK_LAG_TICKS: usize = 17;
+pub const CRTC4_SYNC_BLACK_LAG_TICKS: usize = 19;
 
 /// Ticks between the mode being latched and the pixels switching to it. The reconstruction of the
 /// byte being displayed (ACCC 9.3.4.3) assumes the switch lands on its 5th pixel-M2 (a MODE 1 line
@@ -1067,7 +1069,7 @@ pub struct GateArray {
     /// The last blanking states, newest first (see [`BLANK_DELAY_TICKS`])
     blank_ring: History<Option<bool>, { BLANK_DELAY_TICKS + 1 }>,
     /// The sync black (HSYNC-GA, VSYNC) of the last ticks, newest first (see [`SYNC_BLACK_LAG_TICKS`])
-    sync_black_ring: History<bool, { ASIC_SYNC_BLACK_LAG_TICKS + 1 }>,
+    sync_black_ring: History<bool, { CRTC4_SYNC_BLACK_LAG_TICKS + 1 }>,
     sync_black_lag: usize,
     rgb_delayed: bool,
     /// Ticks since the video byte being displayed was loaded (see [`DISPEN_LATCH_TICKS`])
@@ -1866,7 +1868,7 @@ impl GateArray {
 
     /// Ticks between the sync and its black on the output (see [`SYNC_BLACK_LAG_TICKS`]).
     pub fn set_sync_black_lag_ticks(&mut self, ticks: usize) {
-        self.sync_black_lag = ticks.min(ASIC_SYNC_BLACK_LAG_TICKS);
+        self.sync_black_lag = ticks.min(CRTC4_SYNC_BLACK_LAG_TICKS);
     }
 
     /// CRTCs 3 and 4: the C-VSYNC also needs the CRTC's VSYNC (see `c_vsync_needs_crtc_vsync`).
