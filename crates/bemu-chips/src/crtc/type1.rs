@@ -167,6 +167,7 @@ impl CrtcChip for Crtc1 {
 
     fn count_line(&mut self, core: &mut Core) -> bool {
         if core.in_vertical_adjust {
+            core.count_row_line_in_adjustment();
             return core.count_adjust_line();
         }
         // interlace video mode (ACCC 19.8.2): C9 is incremented by 1 more when R9 is even, the
@@ -259,9 +260,11 @@ impl CrtcChip for Crtc1 {
 
     /// ACCC §17.4.2: while C4=0, VMA *itself* (not VMA') is reloaded from R12/R13 directly, line
     /// by line - the offset can be changed on each of that row's scan lines, not just once (and
-    /// during a rupture for dummies).
+    /// during a rupture for dummies). So it is with C4=1 in an adjustment that follows C4=0 (ACCC
+    /// 11.2.4; Shaker DE E: the first row is seen twice).
     fn reload_vma(&mut self, core: &mut Core) {
-        if core.vcc == 0 || self.rfd_active {
+        let still_first_row = core.in_vertical_adjust && core.vcc == 1;
+        if core.vcc == 0 || still_first_row || self.rfd_active {
             core.crtc_vma = core.base_address();
             return;
         }

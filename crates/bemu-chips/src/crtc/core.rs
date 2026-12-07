@@ -225,6 +225,17 @@ impl Core {
         }
     }
 
+    /// CRTC 1 and 2 count the adjustment with C5 (`vtac`) beside C9, which goes on counting rows:
+    /// C9 back to 0 after R9, C4 and the video pointer move on (ACCC 11.2.3; Shaker AP J).
+    pub(super) fn count_row_line_in_adjustment(&mut self) {
+        let row_end = self.vlc == self.regs[9];
+        self.vlc += 1;
+        if row_end {
+            self.vlc.reset();
+            self.vcc += 1;
+        }
+    }
+
     /// A row has ended (CRTC 1-4): C4 moves on; on the frame's last row the frame ends, or the
     /// adjustment (R5 lines, then the interlace line when `extra`) starts. True on a new frame.
     pub(super) fn end_row(&mut self, last_row: bool, extra: bool, adjust_keeps_c4: bool) -> bool {

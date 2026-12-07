@@ -53,13 +53,17 @@ impl Crtc2 {
         self.last_line_management = !(core.vcc.value() == 0 && core.vlc.value() == 0);
     }
 
-    /// The last line of the frame: C4=R4 and C9=R9, or the last line of the adjustment.
+    /// The last line of the frame: C4=R4 and C9=R9 with no adjustment to follow, or the last
+    /// line of the adjustment.
     fn is_frame_last_line(&self, core: &Core) -> bool {
         if core.in_vertical_adjust {
             core.vtac.saturating_add(1)
                 >= core.regs[5].saturating_add(u8::from(core.interlace_extra_line))
         } else {
-            core.vcc == core.regs[4] && self.c9_is_last(core)
+            core.vcc == core.regs[4]
+                && self.c9_is_last(core)
+                && core.regs[5] == 0
+                && !(core.interlaced() && core.parity_r6)
         }
     }
 }
@@ -195,6 +199,7 @@ impl CrtcChip for Crtc2 {
                 core.end_adjustment();
                 return true;
             }
+            core.count_row_line_in_adjustment();
             return core.count_adjust_line();
         }
         core.ivm_lines = false;

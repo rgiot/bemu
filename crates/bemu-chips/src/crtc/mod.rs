@@ -402,9 +402,14 @@ impl Crtc {
         // R3.JIT, ACCC §14.4.4 / §14.5.4: R3l written (by an OUT(C),r8, on CRTC
         // 0, 1 and 2) with exactly the running C3l, while it was above it,
         // stops the HSYNC at once instead of letting the 4-bit counter wrap.
-        if r == 3 && self.core.hsync() && self.chip.supports_r3_jit() {
+        // On CRTC 1 so does R3l=0, whatever C3l (ACCC §14.4.2; Shaker AY A).
+        if r == 3 && self.core.hsync() {
             let new_r3l = self.core.regs[3] & 0x0f;
-            if new_r3l == self.core.hsc && previous.r3l > self.core.hsc {
+            let jit = self.chip.supports_r3_jit()
+                && new_r3l == self.core.hsc
+                && previous.r3l > self.core.hsc;
+            let cancelled = new_r3l == 0 && self.chip.zero_r3_cancels_running_hsync();
+            if jit || cancelled {
                 self.core.off(CrtcPin::HS);
             }
         }
@@ -583,14 +588,14 @@ impl Crtc {
         chip.new_character(core);
 
         // ACCC §14.4: C3l is a 4-bit counter. Lowering R3l below it during HSYNC (R3.JIT) makes
-        // it overflow and reach R3l on the next lap (R3l=0 included: "0 is treated as a value to
-        // reach"), except on CRTC 1 where R3l=0 cancels the HSYNC.
+        // it count up to 15 and come back round: 0 is only the value that is "never early to
+        // reach". (CRTC 1 cancels the HSYNC when R3l=0 is written, in `write_register`.)
         let hsync_before = core.hsync();
         if core.hsync() {
             core.hsc = (core.hsc + 1) & 0x0f;
             chip.hsync_counted(core);
             let r3l = core.regs[3] & 0x0f;
-            if core.hsc == r3l || (r3l == 0 && chip.zero_r3_cancels_running_hsync()) {
+            if core.hsc == r3l {
                 chip.hsync_ended(core);
                 core.off(CrtcPin::HS);
             }
@@ -1632,6 +1637,105 @@ mod test {
             let expected = if delayed { 0x3000 } else { 0x1000 };
             assert_eq!(crtc.crtc_vma & 0x3fc0, expected, "{kind:?}");
         }
+    }
+
+    /// CRTC 1 stops a running HSYNC as soon as R3l=0 is written; CRTC 0 and 2 count on up
+    /// to the 4-bit counter coming back to 0 (ACCC 14.4.2, Shaker AY A).
+    #[test]
+    fn test_r3_zero_written_during_hsync() {
+        for (crtc_type, still_running) in [
+            (CrtcType::Crtc0, true),
+            (CrtcType::Crtc1, false),
+            (CrtcType::Crtc2, true),
+        ] {
+            let mut crtc = crtc_with(crtc_type, &[(3, 0x8a)]);
+            while !(crtc.get_pin(CrtcPin::HS) && crtc.hsc == 4) {
+                crtc.update_memory_address();
+            }
+            crtc.do_write_register(3, 0x80);
+            assert_eq!(crtc.get_pin(CrtcPin::HS), still_running, "{crtc_type:?}");
+        }
+    }
+
+    /// CRTC 0: R2 rewritten to the next character with R3l=2 still blanks one character
+    /// ahead of the HSYNC (Shaker AR B1).
+    #[test]
+    fn test_crtc0_two_wide_hsync_after_late_r2() {
+        let mut crtc = crtc_with(CrtcType::Crtc0, &[(3, 0x82)]);
+        while !(crtc.hcc == 10 && !crtc.get_pin(CrtcPin::HS)) {
+            crtc.update_memory_address();
+        }
+        crtc.do_write_register(2, 11);
+        assert_eq!(crtc.hsync_blank_window(), Some(true));
+    }
+
+    /// CRTC 0: an HSYNC whose counter goes round past 2 and meets R3l=2 later is not a
+    /// two characters wide one: it stays blanked to its end (Shaker AY C).
+    #[test]
+    fn test_crtc0_wrapped_hsync_ending_on_two() {
+        let mut crtc = crtc_with(CrtcType::Crtc0, &[(3, 0x8a)]);
+        while !(crtc.get_pin(CrtcPin::HS) && crtc.hsc == 4) {
+            crtc.update_memory_address();
+        }
+        crtc.do_write_register(3, 0x82);
+        let mut characters = 0;
+        while crtc.get_pin(CrtcPin::HS) {
+            assert_eq!(crtc.hsync_blank_window(), None, "{characters} characters on");
+            crtc.update_memory_address();
+            characters += 1;
+        }
+        assert_eq!(characters, 14);
+    }
+
+    /// The adjustment's lines (ACCC 11.2.1, with R4=10, R5=16, R9=3): CRTC 1 and 2 go on
+    /// counting rows of R9+1 lines, C4 and the video pointer with them.
+    #[test]
+    fn test_crtc12_rows_go_on_in_the_vertical_adjustment() {
+        for crtc_type in [CrtcType::Crtc1, CrtcType::Crtc2] {
+            let mut crtc = crtc_with(crtc_type, &[(4, 10), (9, 3), (6, 127), (7, 127)]);
+            // a whole frame first, so that VMA' has been through a real last line
+            for row in [5, 6, 5] {
+                while crtc.vcc != row {
+                    crtc.update_memory_address();
+                }
+            }
+            // (written mid-frame: R5 on a frame's last line is CRTC 1's rupture for dummies)
+            crtc.do_write_register(5, 16);
+            while !crtc.in_vertical_adjust {
+                crtc.update_memory_address();
+            }
+            let start = crtc.crtc_vma;
+            assert_eq!(start, crtc.base_address() + 11 * 40, "{crtc_type:?}");
+            for line in 0..16u16 {
+                assert_eq!(
+                    (u16::from(crtc.vcc.value()), u16::from(crtc.vlc.value())),
+                    (11 + line / 4, line % 4),
+                    "{crtc_type:?} line {line}"
+                );
+                assert_eq!(crtc.crtc_vma, start + line / 4 * 40, "{crtc_type:?} line {line}");
+                for _ in 0..=crtc.regs[0] {
+                    crtc.update_memory_address();
+                }
+            }
+            assert!(!crtc.in_vertical_adjust);
+        }
+    }
+
+    /// CRTC 1, an adjustment following C4=0: the video pointer still comes from R12/R13
+    /// while C4=1 (ACCC 11.2.4).
+    #[test]
+    fn test_crtc1_adjustment_after_first_row_reads_r12_again() {
+        let mut crtc = crtc_with(CrtcType::Crtc1, &[(9, 7), (6, 127), (7, 127)]);
+        while crtc.vcc != 5 {
+            crtc.update_memory_address();
+        }
+        crtc.do_write_register(4, 0);
+        crtc.do_write_register(5, 16);
+        while !crtc.in_vertical_adjust {
+            crtc.update_memory_address();
+        }
+        assert_eq!(crtc.vcc.value(), 1);
+        assert_eq!(crtc.crtc_vma, crtc.base_address());
     }
 
     /// CRTC 2: written on C0=R1 of the frame's last line, R12/R13 are still taken (Shaker ACOPY on a
