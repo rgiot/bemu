@@ -28,24 +28,30 @@ def run(modules, crtcs):
     """The working tree plays `modules` on `crtcs`: the results directory.
 
     The page's own directory, which comparisons between versions (shaker_test.py) never empty:
-    only the parts played again are replaced.
+    only the parts played again are replaced, all together at the end, so that the page of the
+    previous run keeps its pictures meanwhile.
     """
     setup()
     built = runner_for(None, False)
-    directory = WORK / "results"
-    directory.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(built / RUNNER, directory / RUNNER)
-    for crtc in crtcs:
-        for module in modules:
-            (directory / f"crtc{crtc}" / f"{module}.done").unlink(missing_ok=True)
+    directory, staging = WORK / "results", WORK / "results.new"
+    shutil.rmtree(staging, ignore_errors=True)
+    staging.mkdir(parents=True)
+    shutil.copy2(built / RUNNER, staging / RUNNER)
     parts = [(module, crtc) for crtc in crtcs for module in modules]
     print(f"playing {len(parts)} module runs", flush=True)
     with concurrent.futures.ThreadPoolExecutor() as pool:
-        futures = {pool.submit(play, directory, *part): part for part in parts}
+        futures = {pool.submit(play, staging, *part): part for part in parts}
         for done, future in enumerate(concurrent.futures.as_completed(futures), 1):
             future.result()
             module, crtc = futures[future]
             print(f"  [{done}/{len(parts)}] module {module} CRTC {crtc} played", flush=True)
+    for module, crtc in parts:
+        source, target = staging / f"crtc{crtc}", directory / f"crtc{crtc}"
+        target.mkdir(parents=True, exist_ok=True)
+        shutil.rmtree(target / module, ignore_errors=True)
+        for name in (module, f"{module}.log", f"{module}.done"):
+            (source / name).replace(target / name)
+    shutil.rmtree(staging)
     return directory
 
 

@@ -109,7 +109,7 @@ shaker-regress: shaker-deps
 clean: shaker-clean claudestrad-clean
 
 shaker-clean:
-	rm -rf $(SHAKER_WORK)/report $(SHAKER_WORK)/results $(SHAKER_WORK)/regress/worktree
+	rm -rf $(SHAKER_WORK)/report $(SHAKER_WORK)/results $(SHAKER_WORK)/results.new $(SHAKER_WORK)/regress/worktree
 
 # ---- CLAUDESTRAD ----
 
