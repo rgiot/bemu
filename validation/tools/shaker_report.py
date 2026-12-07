@@ -2,7 +2,7 @@
 """Compare the Shaker screens of the working tree with the references, on every CRTC type.
 
     ./shaker_report.py                              build, play modules A B C D on CRTC 0-4, write the page
-    ./shaker_report.py --modules A --crtcs 1 2      some of them only
+    ./shaker_report.py --modules A --crtcs 1 2      play some of them again, keep the others
     ./shaker_report.py --results DIR                the page of an earlier run, play nothing
 
 Writes $SHAKER_WORK/report/index.html (--out), a page like shaker.logonsystem.eu/tests with
@@ -15,18 +15,29 @@ import concurrent.futures
 import json
 import pathlib
 import re
+import shutil
 
 from _work import CRTCS, REFS, SITE, TESTS, WORK, screens
 from shaker_compare import scores
-from shaker_test import play, runner_for, setup
+from shaker_test import RUNNER, play, runner_for, setup
 
 HERE = pathlib.Path(__file__).resolve().parent
 
 
 def run(modules, crtcs):
-    """The working tree plays `modules` on `crtcs`: the results directory."""
+    """The working tree plays `modules` on `crtcs`: the results directory.
+
+    The page's own directory, which comparisons between versions (shaker_test.py) never empty:
+    only the parts played again are replaced.
+    """
     setup()
-    directory = runner_for(None, False)
+    built = runner_for(None, False)
+    directory = WORK / "results"
+    directory.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(built / RUNNER, directory / RUNNER)
+    for crtc in crtcs:
+        for module in modules:
+            (directory / f"crtc{crtc}" / f"{module}.done").unlink(missing_ok=True)
     parts = [(module, crtc) for crtc in crtcs for module in modules]
     print(f"playing {len(parts)} module runs", flush=True)
     with concurrent.futures.ThreadPoolExecutor() as pool:

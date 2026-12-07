@@ -15,7 +15,7 @@ export SHAKER_WORK
 TOOLS   := $(abspath $(dir $(lastword $(MAKEFILE_LIST)))tools)
 REPORT  := $(SHAKER_WORK)/report/index.html
 # the last run of the working tree
-RESULTS ?= $(SHAKER_WORK)/regress/worktree
+RESULTS ?= $(SHAKER_WORK)/results
 OPEN    := $(if $(filter Darwin,$(shell uname)),open,xdg-open)
 BASE    ?= master
 
@@ -74,4 +74,4 @@ regress: deps
 	$(TOOLS)/shaker_test.py --base $(BASE) --modules $(MODULES) --crtcs $(CRTCS)
 
 clean:
-	rm -rf $(SHAKER_WORK)/report $(SHAKER_WORK)/regress/worktree
+	rm -rf $(SHAKER_WORK)/report $(SHAKER_WORK)/results $(SHAKER_WORK)/regress/worktree
