@@ -174,11 +174,11 @@ impl Machine {
 
     /// What the app is given: a disc in drive A (DSK, HFE), a tape, a cartridge (the machine
     /// becomes a CPC+), a snapshot, an AMSDOS file (put in memory when the firmware waits for a
-    /// key, and run with autorun), or an archive (zip, 7z, tar.gz) holding one of them: its best
+    /// key, and run with autorun), a YM song (played), or an archive (zip, 7z, tar.gz) holding one of them: its best
     /// entry, in any folder. The machine restarts with it and, with autorun, starts it. What is
     /// typed for it comes back.
     pub fn load(&mut self, name: &str, bytes: Vec<u8>) -> Result<Option<String>, String> {
-        let (name, bytes) = match open_media::archive_entries(&bytes).first() {
+        let (name, bytes) = match open_media::archive_entries(&bytes, &["ym"]).first() {
             Some(entry) => {
                 let data = open_media::archive_file(&bytes, &entry.path).map_err(|e| format!("{name}: {e}"))?;
                 let inner = entry.path.rsplit(['/', '\\']).next().unwrap_or(&entry.path).to_owned();
@@ -190,6 +190,9 @@ impl Machine {
             None => (name.to_owned(), bytes),
         };
         let name = name.as_str();
+        if bemu_firmware::ym::is_ym(name) {
+            return self.play_ym(name, &bytes);
+        }
         let kind = open_media::classify(name, &bytes).map_err(|why| match why {
             Unknown::Page => format!("{name} is a web page, not a file"),
             Unknown::Unrecognised => {
@@ -208,6 +211,7 @@ impl Machine {
             }
             Kind::Amsdos => return self.start_program(name, &bytes),
             Kind::Script => return Err(format!("{name}: CSL scripts are played by the desktop emulator")),
+            Kind::Song => return Err(format!("{name}: only YM songs are played here")),
         };
         let old = self.medium.replace(Medium {
             kind,
@@ -242,6 +246,19 @@ impl Machine {
         }));
         self.typist = Some(typist);
         Ok(Some(text.to_owned()).filter(|text| !text.is_empty()))
+    }
+
+    /// A YM song (see [`bemu_firmware::ym`]): the machine restarts with no medium and plays it.
+    fn play_ym(&mut self, name: &str, bytes: &[u8]) -> Result<Option<String>, String> {
+        let song = bemu_firmware::ym::YmSong::parse(bytes).map_err(|e| format!("{name}: {e}"))?;
+        let old = self.medium.take();
+        if let Err(e) = self.power_on_with(false) {
+            self.medium = old;
+            return Err(e);
+        }
+        let image = song.image(&self.motherboard).map_err(|e| format!("{name}: {e}"))?;
+        image.start(&mut self.motherboard);
+        Ok(None)
     }
 
     /// The machine built again, the medium inserted and its autorun typed; what is typed.
@@ -610,6 +627,33 @@ mod tests {
         run_seconds(&mut machine, 10);
         assert_eq!(machine.motherboard.read_bank_byte(2, 0x1000), Some(0x42), "GAME.BIN ran");
         assert!(machine.load("empty.zip", zip(&[("readme.txt", b"hi")])).is_err());
+    }
+
+    /// A YM3 of 100 frames, register by register: R0 &40 (&20 on the CPC), R8 volume 15.
+    fn ym() -> Vec<u8> {
+        let mut registers = [0u8; 14];
+        registers[0] = 0x40;
+        registers[8] = 15;
+        registers[13] = 0xff;
+        let mut ym = b"YM3!".to_vec();
+        for value in registers {
+            ym.extend([value; 100]);
+        }
+        ym
+    }
+
+    /// A YM song is played by bemu's player, alone or in an archive.
+    #[test]
+    fn a_ym_song_is_played() {
+        for (name, bytes) in [("tune.ym", ym()), ("tunes.zip", zip(&[("music/TUNE.YM", &ym())]))] {
+            let mut machine = Machine::new(Config::default(), sd()).unwrap();
+            assert_eq!(machine.load(name, bytes).unwrap(), None, "{name}");
+            run_seconds(&mut machine, 1);
+            let psg = machine.motherboard.psg();
+            assert_eq!((psg.register(0), psg.register(8)), (0x20, 15), "{name}");
+        }
+        let mut machine = Machine::new(Config::default(), sd()).unwrap();
+        assert!(machine.load("broken.ym", b"YM9!".to_vec()).is_err());
     }
 
     #[test]

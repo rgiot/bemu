@@ -11,6 +11,8 @@ publish = false
 bemu-media = { path = "../bemu-media" }
 bemu-core = { path = "../bemu-core" }
 bemu-basic = { path = "../bemu-basic" }
+# the LHA-packed YM songs
+delharc = "0.6"
 
 [dev-dependencies]
 zip = { version = "2", default-features = false, features = ["deflate"] }

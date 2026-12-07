@@ -834,6 +834,7 @@ dependencies = [
  "bemu-basic",
  "bemu-core",
  "bemu-media",
+ "delharc",
 ]
 
 [[package]]
@@ -2607,6 +2608,17 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.119",
+]
+
+[[package]]
+name = "delharc"
+version = "0.6.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3658b90877f637514897c3dcbd628e0d290bcc7fee551a398b3994ebdc62d51e"
+dependencies = [
+ "bitflags 2.13.2",
+ "chrono",
+ "memchr",
 ]
 
 [[package]]

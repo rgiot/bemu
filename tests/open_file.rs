@@ -235,6 +235,22 @@ fn an_archive_opens_its_best_file_and_keeps_the_others_one_menu_away() {
     assert!(host.settings.media.archive.is_none());
 }
 
+/// The songs of an archive are offered with the rest, and the first one is played (here a
+/// broken one: the songs' own error, not the archive's).
+#[cfg(feature = "music")]
+#[test]
+fn an_archive_of_songs_plays_its_first_song() {
+    let mut host = Host::new("6128");
+    let archive = zip(&[("readme.txt", b"hello".to_vec()), ("tunes/a.ym", b"no YM".to_vec())]);
+    let error = host.open("tunes.zip", archive).unwrap_err().to_string();
+    assert!(error.contains("a.ym: "), "{error}");
+    assert!(!error.contains("nothing to open"), "{error}");
+    let hold = host.settings.media.archive.clone().expect("the archive is kept");
+    let entries: Vec<(&str, &str)> =
+        hold.entries.iter().map(|e| (e.path.as_str(), e.kind.name())).collect();
+    assert_eq!(entries, [("tunes/a.ym", "song")]);
+}
+
 #[test]
 fn a_web_page_and_an_unknown_file_are_refused() {
     let mut host = Host::new("6128");
