@@ -113,8 +113,10 @@ pub(crate) struct DiscWindow {
     catart: CatArt,
     /// The CPC of the CatArt tab booted.
     prepared: bool,
-    /// The files being dragged (see [`Self::drag`]).
+    /// The files being dragged (see [`Self::drag`]), and where the pointer was last seen (egui
+    /// forgets it when it leaves a window of the system).
     dragging: Vec<String>,
+    drag_pos: Option<egui::Pos2>,
     /// The characters of the machine's ROM, the names drawn with.
     font: Option<RomFont>,
 }
@@ -126,8 +128,9 @@ const KIND: f32 = 150.0;
 const ADDRESS: f32 = 52.0;
 const ATTR: f32 = 36.0;
 const BYTES_PER_ROW: usize = 16;
-/// The height of a character of a name (the ROM's 8×8, a mode 2 pixel twice as tall as wide).
-const NAME_GLYPH: f32 = 14.0;
+/// The height of a character of a name: the ROM's 8×8, a mode 2 pixel a point wide and two
+/// high (whole points: no column of the glyph lost).
+const NAME_GLYPH: f32 = 16.0;
 
 fn drive_of(index: usize) -> FdcDrive {
     if index == 0 {
@@ -154,8 +157,12 @@ fn file_text(disc: &DiscImage, file: &FileInfo) -> Option<String> {
             let end = data.iter().position(|&b| b == 0x1a).unwrap_or(data.len());
             Some(String::from_utf8_lossy(&data[..end]).replace('\r', ""))
         }
-        // the type's bits 1-3: 0 is BASIC
-        Some(header) if header.file_type & 0x0e == 0 => bemu_basic::basic_program::listing_of_file(&data).ok(),
+        // the type's bits 1-3: 0 BASIC (bit 0, protected: encrypted on the disc), 3 ASCII
+        Some(header) if header.file_type & 0x0f == 0 => bemu_basic::basic_program::listing_of_file(&data).ok(),
+        Some(header) if header.file_type & 0x0e == 0x06 => {
+            let end = data.iter().position(|&b| b == 0x1a).unwrap_or(data.len());
+            Some(String::from_utf8_lossy(&data[..end]).replace('\r', ""))
+        }
         Some(_) => None,
     }
 }
@@ -451,7 +458,10 @@ impl DiscWindow {
         if self.dragging.is_empty() {
             return;
         }
-        let pos = ui.input(|i| i.pointer.latest_pos());
+        if let Some(pos) = ui.input(|i| i.pointer.latest_pos()) {
+            self.drag_pos = Some(pos);
+        }
+        let pos = self.drag_pos;
         if let Some(pos) = pos {
             let names = self.dragging.join(", ");
             egui::Area::new(egui::Id::unique("disc-drag"))
@@ -467,6 +477,7 @@ impl DiscWindow {
         if ui.input(|i| i.pointer.any_down()) {
             return;
         }
+        self.drag_pos = None;
         let files = std::mem::take(&mut self.dragging)
             .into_iter()
             .filter_map(|key| {
@@ -581,7 +592,11 @@ impl DiscWindow {
                     };
                     let header = file.header.as_ref();
                     let cells = [
-                        if file.user == 0 { file.name.clone() } else { format!("{}:{}", file.user, file.name) },
+                        {
+                            // the ROM font draws every byte, egui's fonts lack the codes below 32
+                            let name = if rom_font.is_some() { &file.printed } else { &file.name };
+                            if file.user == 0 { name.clone() } else { format!("{}:{}", file.user, name) }
+                        },
                         format!("{}K", file.kilobytes),
                         header.map_or("ASCII (no header)".to_owned(), |h| h.type_name.clone()),
                         header.map_or(String::new(), |h| format!("&{:04X}", h.load)),
@@ -1336,6 +1351,11 @@ mod tests {
         let basic = [0x08, 0x00, 0x0a, 0x00, 0xbf, 0x20, 0x0f, 0x00, 0x00, 0x00];
         amsdos::add_file(&mut disc, "0:PROG.BAS", &basic, true).unwrap();
         amsdos::set_header(&mut disc, "0:PROG.BAS", 0, 0x170, 0).unwrap();
+        // protected (encrypted on the disc), and ASCII with a header
+        amsdos::add_file(&mut disc, "0:SECRET.BAS", &basic, true).unwrap();
+        amsdos::set_header(&mut disc, "0:SECRET.BAS", 1, 0x170, 0).unwrap();
+        amsdos::add_file(&mut disc, "0:NOTES.TXT", b"A\r\nB\x1a", true).unwrap();
+        amsdos::set_header(&mut disc, "0:NOTES.TXT", 6, 0, 0).unwrap();
         let catalogue = amsdos::catalogue(&disc).unwrap();
         let text = |name: &str| {
             let file = catalogue.files.iter().find(|f| f.name == name).unwrap();
@@ -1344,5 +1364,7 @@ mod tests {
         assert_eq!(text("README.TXT").as_deref(), Some("HELLO\nWORLD\n"));
         assert_eq!(text("CODE.BIN"), None);
         assert_eq!(text("PROG.BAS").map(|t| t.trim().to_owned()).as_deref(), Some("10 PRINT 1"));
+        assert_eq!(text("SECRET.BAS"), None);
+        assert_eq!(text("NOTES.TXT").as_deref(), Some("A\nB"));
     }
 }

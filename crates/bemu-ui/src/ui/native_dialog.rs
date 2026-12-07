@@ -54,6 +54,7 @@ pub(super) fn pick_folder(title: &str) -> Option<PathBuf> {
         dialog = dialog.set_directory(folder);
     }
     let chosen = dialog.pick_folder()?;
-    remember_folder_of(&chosen.join("."));
+    // the folder itself next time (`remember_folder_of` keeps a file's folder)
+    remember_folder_of(&chosen.join("file"));
     Some(chosen)
 }

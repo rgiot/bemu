@@ -120,6 +120,9 @@ pub struct FileInfo {
     pub user: u8,
     /// `NAME.EXT` (`NAME` without an extension).
     pub name: String,
+    /// The name as CAT prints it: the bytes of the directory, bit 7 cleared (attributes), the
+    /// codes below 32 included (a CatArt), trailing spaces taken off: one character a byte.
+    pub printed: String,
     pub kilobytes: usize,
     pub read_only: bool,
     pub system: bool,
@@ -169,6 +172,17 @@ pub fn catalogue(disc: &DiscImage) -> Result<Catalogue, String> {
     let layout = manager.layout().map_err(error)?;
     let free_kilobytes = manager.free_space().map_err(error)?;
     let catalog = manager.catalog().map_err(error)?.to_amsdos_catalog();
+    // the names' bytes, which the names of cpclib-disc do not all keep
+    let directory = manager.catalog_slice().map_err(error)?;
+    let printed = |index: usize| -> Option<String> {
+        let entry = directory.get(index * 32..index * 32 + 32)?;
+        let part = |bytes: &[u8]| -> String {
+            let text: String = bytes.iter().map(|&b| char::from(b & 0x7f)).collect();
+            text.trim_end_matches(' ').to_owned()
+        };
+        let (name, extension) = (part(&entry[1..9]), part(&entry[9..12]));
+        Some(if extension.is_empty() { name } else { format!("{name}.{extension}") })
+    };
     let files = catalog
         .iter()
         .map(|entry| {
@@ -188,6 +202,11 @@ pub fn catalogue(disc: &DiscImage) -> Result<Catalogue, String> {
             FileInfo {
                 user: name.user(),
                 name: name.ibm_filename(),
+                printed: entry
+                    .entries_idx()
+                    .first()
+                    .and_then(|&index| printed(usize::from(index)))
+                    .unwrap_or_else(|| name.ibm_filename()),
                 kilobytes: entry.size(),
                 read_only: entry.read_only(),
                 system: entry.system(),
@@ -390,3 +409,21 @@ mod tests {
     }
 }
 
+
+#[cfg(test)]
+mod catart_tests {
+    use super::*;
+
+    /// A CatArt entry: its bytes as CAT prints them (bit 7 off), each a character.
+    #[test]
+    fn names_are_printed_as_cat_prints_them() {
+        let mut disc = DiscImage::formatted_data();
+        add_file(&mut disc, "0:HELLO.BAS", b"x", true).unwrap();
+        let mut entry = [0u8; 32];
+        entry[1..12].copy_from_slice(&[0x1f, 30, 12, 0x0f, 3, 0xe7, b'C', b'A', b'T', b' ', b' ']);
+        disc.write_sector_bytes(0, 0, 0, 0, 32, &entry).unwrap();
+        let catalogue = catalogue(&disc).unwrap();
+        let printed: Vec<&str> = catalogue.files.iter().map(|f| f.printed.as_str()).collect();
+        assert_eq!(printed, ["HELLO.BAS", "\u{1f}\u{1e}\u{c}\u{f}\u{3}gCA.T"]);
+    }
+}

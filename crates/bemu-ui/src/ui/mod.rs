@@ -647,7 +647,17 @@ impl Gui {
             .extend(take_temp::<Vec<std::path::PathBuf>>(&ctx, CLAIMED_DROPS).unwrap_or_default());
         // let go on the picture (no window of the interface under it): loaded
         if let Some((files, pos)) = take_temp::<DraggedFiles>(&ctx, DRAG_OUT) {
-            let on_picture = pos.is_some_and(|pos| ctx.content_rect().contains(pos) && ctx.layer_id_at(pos).is_none_or(|layer| layer.order == egui::Order::Background));
+            // the picture: below the menu bar, above the status bar, no window over it (the
+            // bars are panels: of the background too)
+            let screen = ctx.content_rect();
+            let picture = egui::Rect::from_min_max(
+                egui::pos2(screen.min.x, screen.min.y + self.menu_height()),
+                egui::pos2(screen.max.x, screen.max.y - self.status_height()),
+            );
+            let on_picture = pos.is_some_and(|pos| {
+                picture.contains(pos)
+                    && ctx.layer_id_at(pos).is_none_or(|layer| layer.order == egui::Order::Background)
+            });
             if on_picture {
                 for command in load_commands(&files) {
                     bus.push(command);
@@ -1063,6 +1073,11 @@ mod tests {
         bus.run(&mut target);
         let ran: Vec<&str> = bus.take_reports().map(|report| report.id).collect();
         assert_eq!(ran, ["load-file"]);
+        // on the menu bar: nothing
+        drag_out(&gui.ctx, file.clone(), Some(egui::pos2(500.0, 2.0)));
+        frame(&mut gui, &target, &mut bus, 0.03);
+        bus.run(&mut target);
+        assert_eq!(bus.take_reports().count(), 0);
         // out of the window: nothing
         drag_out(&gui.ctx, file, Some(egui::pos2(5000.0, 400.0)));
         frame(&mut gui, &target, &mut bus, 0.04);

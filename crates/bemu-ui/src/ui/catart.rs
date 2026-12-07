@@ -69,19 +69,23 @@ impl CatArt {
                 ui.label(format!("{drawing} {entries} (CatArt)"));
             }
         });
-        let wanted = (hash, self.mode);
-        if self.made_for != Some(wanted) {
-            self.start(disc.clone(), wanted);
-        }
         self.receive(ui.ctx());
+        // one CPC at a time: a disc that changes while it runs (a program writing on it) is
+        // shown again once it is done, the last picture kept meanwhile
+        let wanted = (hash, self.mode);
+        if self.made_for != Some(wanted) && !self.running() {
+            self.start(disc.clone(), wanted);
+            self.receive(ui.ctx());
+        }
         ui.separator();
+        if self.running() {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label("A CPC runs CAT…");
+            });
+        }
         match &self.picture {
-            None => {
-                ui.horizontal(|ui| {
-                    ui.spinner();
-                    ui.label("A CPC runs CAT…");
-                });
-            }
+            None => {}
             Some(Err(error)) => {
                 ui.colored_label(ui.visuals().error_fg_color, error);
             }
@@ -99,9 +103,16 @@ impl CatArt {
         }
     }
 
+    /// Whether a picture is being made.
+    fn running(&self) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        return self.pending.is_some();
+        #[cfg(target_arch = "wasm32")]
+        false
+    }
+
     fn start(&mut self, disc: DiscImage, wanted: (u64, u8)) {
         self.made_for = Some(wanted);
-        self.picture = None;
         #[cfg(not(target_arch = "wasm32"))]
         {
             let (send, receive) = std::sync::mpsc::channel();
@@ -191,8 +202,8 @@ impl RomFont {
     }
 
     /// `text` from `left_center` with the ROM's glyphs (each character its byte, as the CPC
-    /// prints it), a glyph `height` high and half as wide (mode 2's pixels are tall): the right
-    /// edge.
+    /// prints it), a glyph `height` high and half as wide (mode 2's pixels are tall; 16: a pixel
+    /// a point wide, two high): the right edge.
     pub(super) fn paint(&self, painter: &egui::Painter, left_center: egui::Pos2, text: &str, height: f32, color: egui::Color32) -> f32 {
         let size = egui::vec2(height / 2.0, height);
         let mut x = left_center.x;

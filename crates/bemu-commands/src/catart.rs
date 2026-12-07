@@ -13,7 +13,7 @@ use image::RgbImage;
 use crate::frame::FRAME_T_STATES;
 
 /// The frames given to the boot, then to the catalogue (a full one scrolls): 50 per second.
-const MAX_FRAMES: usize = 50 * 30;
+const MAX_FRAMES: usize = 50 * 10;
 
 /// Where the code that shows the catalogue goes (central RAM, below BASIC's HIMEM), its buffer
 /// for the directory (2K) after it.
@@ -25,6 +25,9 @@ const MOTOR_ON_DELAY: u16 = 0xbe44;
 /// Its milliseconds for the head to settle on a track, and for a step from a track to the next.
 const HEAD_SETTLE_MS: u16 = 0xbe49;
 const STEP_MS: u16 = 0xbe4a;
+/// Its errors are not told (`BIOS SET MESSAGE`, &FF): a disc it cannot read makes the catalogue
+/// end at once, not wait for Retry, Ignore or Cancel.
+const NO_MESSAGES: u16 = 0xbe78;
 
 /// `SCR SET MODE` (A: the mode; it clears the screen and resets the windows, as MODE does),
 /// `CAS CATALOG` (DE: a 2K buffer; AMSDOS prints the catalogue as CAT does), then a loop: where
@@ -119,6 +122,7 @@ pub fn catart(disc: DiscImage, mode: u8) -> Result<RgbImage, String> {
     motherboard.write_byte(MOTOR_ON_DELAY + 1, 0);
     motherboard.write_byte(HEAD_SETTLE_MS, 1);
     motherboard.write_byte(STEP_MS, 1);
+    motherboard.write_byte(NO_MESSAGES, 0xff);
     // the code, run from where BASIC waits for a key (the mainline)
     let (code, done) = code(mode);
     for (i, &byte) in code.iter().enumerate() {
@@ -171,6 +175,14 @@ mod tests {
         // something is written: not every pixel is the background
         let first = picture.get_pixel(0, 0);
         assert!(picture.pixels().any(|p| p != first));
+    }
+
+    /// A disc AMSDOS cannot read: the catalogue ends at once (no question waiting for a key).
+    #[test]
+    fn an_unformatted_disc_ends_at_once() {
+        let started = std::time::Instant::now();
+        assert!(catart(DiscImage::new(40, 1), 1).is_ok());
+        assert!(started.elapsed() < std::time::Duration::from_secs(20));
     }
 
     #[test]
