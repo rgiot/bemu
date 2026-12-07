@@ -228,6 +228,9 @@ pub struct Monitor {
     /// Lines left in which a small phase error is still followed (a correction is going on)
     pll_active: u32,
     pll_rem: i64,
+    /// The phase errors of the last line sync and of the one before it (ticks)
+    pll_error: i64,
+    pll_error_before: i64,
     /// ticks the pulse's end is ahead of the middle-referenced position (see `follow_sync`)
     sync_adj: i64,
     /// Ticks the beam still waits before the next line starts (a sync that came early)
@@ -294,6 +297,8 @@ impl Monitor {
             ran_free: false,
             pll_active: 0,
             pll_rem: 0,
+            pll_error: 0,
+            pll_error_before: 0,
             sync_adj: 0,
             hold: 0,
             now: 0,
@@ -610,7 +615,7 @@ impl Monitor {
             && !pulse_end
             && was_locked_now
             && self.ran_free
-            && (self.x as i64) < MONITOR_PLL_CAPTURE_LATE;
+            && (self.x as i64) < self.capture_late();
         let line_end = pulse_end || free_run;
         // the sync pulses, dated, for the second-sync discriminator
         if hsync_pulse > 0
@@ -710,6 +715,16 @@ impl Monitor {
         self.x += 1;
     }
 
+    /// How late a sync may come and still be followed. Right after an early one it is as far as an
+    /// early sync may be: Shaker D7 moves R2 by 2 characters either way from line to line.
+    fn capture_late(&self) -> i64 {
+        if self.pll_error < -MONITOR_PLL_KNEE {
+            MONITOR_PLL_CAPTURE_EARLY
+        } else {
+            MONITOR_PLL_CAPTURE_LATE
+        }
+    }
+
     /// The line oscillator's phase detector: a sync that comes `error` ticks away from where the
     /// oscillator expected it (negative: early) pulls the start of the line by a fifth of it, at most
     /// 12 ticks a line, so a moving HSYNC (the waving screens of What a Cool Weekend) shows a smooth
@@ -726,7 +741,10 @@ impl Monitor {
         };
         let error = error - adj;
         self.ran_free = false;
-        if !was_locked || !(-MONITOR_PLL_CAPTURE_EARLY..=MONITOR_PLL_CAPTURE_LATE).contains(&error)
+        let capture_late = self.capture_late();
+        let previous = std::mem::replace(&mut self.pll_error, error);
+        let before = std::mem::replace(&mut self.pll_error_before, previous);
+        if !was_locked || !(-MONITOR_PLL_CAPTURE_EARLY..=capture_late).contains(&error)
         {
             return;
         }
@@ -741,9 +759,20 @@ impl Monitor {
         // Small errors are followed with a fifth of the error. Beyond MONITOR_PLL_KNEE ticks (the
         // demos that wave the picture line by line, e.g. What a Cool Weekend) half of the excess is
         // followed too, else the line lock lags beyond the capture window and the picture jumps.
-        let big = (error.abs() - MONITOR_PLL_KNEE).max(0);
-        let small = error.abs().min(MONITOR_PLL_KNEE);
-        let scaled = (small * 2 + big * 5) * error.signum() + self.pll_rem; // in 1/10 of a tick
+        // The oscillator's filter is slow: syncs that fall alternately early and late (R2 moved from
+        // line to line, Shaker D7) cancel there, and the beam goes by their mean.
+        // (two changes of side: a single one is a step there and back, followed as any step)
+        let alternates = previous.signum() == -error.signum()
+            && before.signum() == error.signum()
+            && previous.abs().min(error.abs()).min(before.abs()) > MONITOR_PLL_KNEE;
+        let followed = if alternates {
+            (error + previous) / 2
+        } else {
+            error
+        };
+        let big = (followed.abs() - MONITOR_PLL_KNEE).max(0);
+        let small = followed.abs().min(MONITOR_PLL_KNEE);
+        let scaled = (small * 2 + big * 5) * followed.signum() + self.pll_rem; // in 1/10 of a tick
         self.pll_rem = scaled % 10;
         let pull = (scaled / 10).clamp(-MONITOR_PLL_MAX_PULL, MONITOR_PLL_MAX_PULL);
         let start = error - pull + adj; // ticks since the new line start, at this sync
@@ -1186,6 +1215,41 @@ mod test {
         assert!(
             shifts.windows(2).all(|w| (w[0] - w[1]).abs() <= 12),
             "{shifts:?}"
+        );
+    }
+
+    /// Shaker D7: R2 moved 2 characters either way from line to line. The syncs average out in the
+    /// line oscillator: what does not move in the CRTC's line does not move on the screen.
+    #[test]
+    fn syncs_alternately_early_and_late_leave_the_picture_in_place() {
+        let mut mon = Monitor::default();
+        for _ in 0..3 {
+            for l in 0..312 {
+                let vsync = l < 16;
+                let start = match l {
+                    100..=200 if l % 2 == 0 => 736 - 32,
+                    100..=200 => 736 + 32,
+                    _ => 736,
+                };
+                for t in 0..RASTER_LINE_LENGTH {
+                    let hsync = (start..start + 64).contains(&t);
+                    let rgb = if hsync || vsync {
+                        (0., 0., 0.)
+                    } else if (300..316).contains(&t) {
+                        (100., 100., 100.)
+                    } else {
+                        (0., 0., 100.)
+                    };
+                    mon.receive(rgb.into(), Sync { vsync, hsync });
+                }
+            }
+        }
+        let outside = bar_x(&mon, &[40])[0];
+        let rows: Vec<u32> = (90..150).collect();
+        let shifted = bar_x(&mon, &rows);
+        assert!(
+            shifted.iter().all(|&x| (x - outside).abs() <= 6),
+            "{outside}: {shifted:?}"
         );
     }
 
