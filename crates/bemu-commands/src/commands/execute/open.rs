@@ -2,8 +2,9 @@
 //! the Run button of the catalogue windows): a disc in drive A (and started by itself, see
 //! File > Autorun), a cartridge in a CPC+, an AMSDOS file in memory, a snapshot, a tape. An
 //! archive opens the best of what it holds, and its other files stay in File > Archive entry.
-//! A song (with the `music` feature) is made into a program that plays it, as `music-open`
-//! (File > Open music file) does.
+//! A song is made into a program that plays it, as `music-open` (File > Open music file) does:
+//! by cpclib-bndbuild's tools with the `music` feature, else (and when they fail: offline) a YM
+//! by bemu's own player ([`bemu_firmware::ym`]).
 
 use std::sync::Arc;
 
@@ -52,8 +53,7 @@ pub(super) fn state(id: &str, cx: &StateCx) -> Option<CommandState> {
 /// Open the file `name` (its `bytes`): see the module.
 pub fn open_file(target: &mut dyn CommandTarget, name: &str, bytes: Vec<u8>) -> CommandResult {
     // before the archives: an Arkos Tracker song is a zip
-    #[cfg(all(feature = "music", not(target_arch = "wasm32")))]
-    if crate::music::is_song(name) {
+    if is_song(name) {
         return open_song(target, name, bytes);
     }
     if bemu_media::disc_image::is_archive(&bytes) {
@@ -108,19 +108,31 @@ fn open_entry(target: &mut dyn CommandTarget, index: usize) -> CommandResult {
     open_one(target, &name, data)
 }
 
-/// The songs' extensions (none without the `music` feature).
+/// The songs' extensions (YM only without the `music` feature).
 #[cfg(all(feature = "music", not(target_arch = "wasm32")))]
 pub(crate) const SONGS: &[&str] = crate::music::EXTENSIONS;
 #[cfg(not(all(feature = "music", not(target_arch = "wasm32"))))]
-pub(crate) const SONGS: &[&str] = &[];
+pub(crate) const SONGS: &[&str] = &["ym"];
 
-/// The song `name` made into a program (see [`crate::music`]), put in memory and started.
+/// Whether the file `name` is a song, by its extension.
+fn is_song(name: &str) -> bool {
+    name.rsplit_once('.')
+        .is_some_and(|(_, ext)| SONGS.iter().any(|s| s.eq_ignore_ascii_case(ext)))
+}
+
+/// The song `name` made into a program (see [`crate::music`]), put in memory and started; a YM
+/// the tools could not make (offline) played by bemu's player.
 #[cfg(all(feature = "music", not(target_arch = "wasm32")))]
 fn open_song(target: &mut dyn CommandTarget, name: &str, bytes: Vec<u8>) -> CommandResult {
-    let player = crate::music::build(name, &bytes).map_err(failed)?;
-    let told = player.said(name);
-    play(target, player.address, player.program)?;
-    said(told)
+    match crate::music::build(name, &bytes) {
+        Ok(player) => {
+            let told = player.said(name);
+            play(target, player.address, player.program)?;
+            said(told)
+        }
+        Err(_) if bemu_firmware::ym::is_ym(name) => play_ym(target, name, &bytes),
+        Err(e) => Err(failed(e)),
+    }
 }
 
 /// A song's program put in memory at `address` once the firmware is ready, and started there
@@ -136,10 +148,31 @@ fn play(
 }
 
 #[cfg(not(all(feature = "music", not(target_arch = "wasm32"))))]
-fn open_song(_target: &mut dyn CommandTarget, name: &str, _bytes: Vec<u8>) -> CommandResult {
+fn open_song(target: &mut dyn CommandTarget, name: &str, bytes: Vec<u8>) -> CommandResult {
+    if bemu_firmware::ym::is_ym(name) {
+        return play_ym(target, name, &bytes);
+    }
     Err(failed(format!(
-        "{name}: this bemu is built without the songs (feature music)"
+        "{name}: this bemu plays only YM songs (built without the feature music)"
     )))
+}
+
+/// The YM song `name` played by bemu's player ([`bemu_firmware::ym`]), at once: whatever ran is
+/// over.
+fn play_ym(target: &mut dyn CommandTarget, name: &str, bytes: &[u8]) -> CommandResult {
+    let song = bemu_firmware::ym::YmSong::parse(bytes).map_err(|e| failed(format!("{name}: {e}")))?;
+    let image = song
+        .image(target.motherboard())
+        .map_err(|e| failed(format!("{name}: {e}")))?;
+    image.start(target.motherboard_mut());
+    let title = if song.title.is_empty() { name } else { &song.title };
+    let by = if song.author.is_empty() { String::new() } else { format!(" by {}", song.author) };
+    let cut = if image.frames < song.frames.len() {
+        format!(" (its first {} s: the memory is full)", image.frames / 50)
+    } else {
+        String::new()
+    };
+    said(format!("{title}{by}: played by bemu's YM player{cut}"))
 }
 
 /// A file that is not an archive, opened by what it is.
@@ -224,6 +257,36 @@ mod test {
         };
         assert!(why.starts_with("tune.ym: "), "{why}");
         assert!(!why.contains("archive"), "{why}");
+    }
+
+    /// A YM played by bemu's player, wherever it is: an Atari ST's YM3 (2 MHz), its periods
+    /// halved for the CPC.
+    #[test]
+    fn a_ym_is_played_by_bemus_player() {
+        let mut host = Host(Default::default());
+        while host.0.t_state_counter().value() < 4_000_000 {
+            host.0.execute_next_opcode_no_video();
+        }
+        // 100 frames, register by register: R0 &40 (&20 on the CPC), R7, R8 volume 15, R13 not
+        // written, the rest 0
+        let mut registers = [0u8; 14];
+        registers[0] = 0x40;
+        registers[7] = 0x3e;
+        registers[8] = 15;
+        registers[13] = 0xff;
+        let mut ym = b"YM3!".to_vec();
+        for value in registers {
+            ym.extend([value; 100]);
+        }
+        let Outcome::Done(Some(told)) = play_ym(&mut host, "tune.ym", &ym).unwrap() else {
+            panic!("nothing said");
+        };
+        assert!(told.contains("bemu's YM player"), "{told}");
+        for _ in 0..100_000 {
+            host.0.execute_next_opcode_no_video();
+        }
+        assert_eq!(host.0.psg().register(0), 0x20);
+        assert_eq!(host.0.psg().register(8), 15);
     }
 
     /// Without the `music` feature, a song is not taken for something else.

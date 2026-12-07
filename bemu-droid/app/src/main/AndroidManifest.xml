@@ -33,7 +33,7 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
 
-            <!-- discs, tapes, cartridges, snapshots by their name -->
+            <!-- discs, tapes, cartridges, snapshots, YM songs by their name -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
@@ -102,6 +102,14 @@
                 <data android:pathPattern=".*\\..*\\.TZX" />
                 <data android:pathPattern=".*\\..*\\..*\\.TZX" />
                 <data android:pathPattern=".*\\..*\\..*\\..*\\.TZX" />
+                <data android:pathPattern=".*\\.ym" />
+                <data android:pathPattern=".*\\..*\\.ym" />
+                <data android:pathPattern=".*\\..*\\..*\\.ym" />
+                <data android:pathPattern=".*\\..*\\..*\\..*\\.ym" />
+                <data android:pathPattern=".*\\.YM" />
+                <data android:pathPattern=".*\\..*\\.YM" />
+                <data android:pathPattern=".*\\..*\\..*\\.YM" />
+                <data android:pathPattern=".*\\..*\\..*\\..*\\.YM" />
             </intent-filter>
 
             <!-- what a file manager hands without a name it knows: any binary, an archive -->

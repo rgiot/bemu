@@ -3,3 +3,4 @@
 
 pub mod amsdos_file;
 pub mod open_media;
+pub mod ym;
