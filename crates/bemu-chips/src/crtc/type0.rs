@@ -521,7 +521,7 @@ impl CrtcChip for Crtc0 {
     }
 
     fn has_r6_zero_conflict(&self) -> bool {
-        false
+        true
     }
 
     // ---- VSYNC ----

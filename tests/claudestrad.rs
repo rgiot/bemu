@@ -207,6 +207,11 @@ const CASES: &[Case] = &[
 /// is only reported). Keep it honest: a missing entry (and no truth file) means "identical text, same
 /// colours, and at least [`MIN_MATCH`] of the pixels".
 const KNOWN_DIFFERENCES: &[(&str, &str, f64)] = &[
+    // the R6=0 line of a frame: bemu draws it dashed on CRTC 0 and 2, the BORDER byte first, as the
+    // real CPC does in Shaker B7 I and AP. CLAUDESTRAD draws the video byte first on CRTC 2, and a
+    // solid line on CRTC 0, as the one real CRTC 0 of KUKU's photo does
+    ("KUKU", "crtc0", 0.49),
+    ("KUKU", "crtc2", 0.32),
     // the real 6128+ runs the DMA 3 us later than CLAUDESTRAD's emulation (the green rectangle is
     // 3 us to the right, the yellow one off the screen): bemu follows the photo
     ("PLUSDMA2", "6128plus", 0.90),

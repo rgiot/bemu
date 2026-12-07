@@ -535,9 +535,10 @@ impl Crtc {
     }
 
     /// ACCC 18.3.2: on the first line of a frame with R6=0, CRTC 0 and 2
-    /// alternate a byte of video and a byte of BORDER (the second half of
-    /// each character is BORDER) as long as R1 has not been reached.
-    pub fn r6_conflict_second_byte_is_border(&self) -> bool {
+    /// alternate a byte of BORDER and a byte of video as long as R1 has not
+    /// been reached. On the screen the BORDER byte comes first (Shaker B7 I,
+    /// real CPC).
+    pub fn r6_conflict_first_byte_is_border(&self) -> bool {
         self.chip.has_r6_zero_conflict()
             && self.vcc == 0
             && self.vlc == 0
@@ -1836,5 +1837,37 @@ mod test {
             crtc.update_memory_address();
         }
         assert!(!crtc.get_pin(CrtcPin::DE), "R6=0 on C4=C9=0: final border");
+    }
+
+    /// ACCC 18.3.2, Shaker B7 I and AP: on the first line of a frame with R6=0, CRTC 0 and 2
+    /// alternate BORDER and video bytes; CRTC 1, and the following lines, do not.
+    #[test]
+    fn test_r6_zero_conflict_on_the_first_line_of_a_frame() {
+        for (crtc_type, conflicts) in [
+            (CrtcType::Crtc0, true),
+            (CrtcType::Crtc1, false),
+            (CrtcType::Crtc2, true),
+        ] {
+            let mut crtc = crtc_with(crtc_type, &[]);
+            while !(crtc.vcc == crtc.regs[4] && crtc.vlc == crtc.regs[9]) {
+                crtc.update_memory_address();
+            }
+            crtc.do_write_register(6, 0);
+            while !(crtc.vcc == 0 && crtc.vlc == 0 && crtc.hcc == 5) {
+                crtc.update_memory_address();
+            }
+            assert_eq!(
+                crtc.r6_conflict_first_byte_is_border(),
+                conflicts,
+                "{crtc_type:?}, first line"
+            );
+            while !(crtc.vlc == 1 && crtc.hcc == 5) {
+                crtc.update_memory_address();
+            }
+            assert!(
+                !crtc.r6_conflict_first_byte_is_border(),
+                "{crtc_type:?}, second line"
+            );
+        }
     }
 }

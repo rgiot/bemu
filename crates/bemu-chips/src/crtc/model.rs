@@ -310,8 +310,9 @@ pub trait CrtcChip: Debug + Send {
         false
     }
 
-    /// ACCC 18.3.2: on the first line of a frame with R6=0, CRTC 2 alternates a byte of video and a
-    /// byte of BORDER (the user's KUKU photos: a CRTC 2 shows a dashed line, but a CRTC 0 a solid one).
+    /// ACCC 18.3.2: on the first line of a frame with R6=0, CRTC 0 and 2 alternate a byte of BORDER
+    /// and a byte of video (Shaker B7 I and AP on a real CPC). The KUKU photo of one CRTC 0 shows a
+    /// solid line instead; what makes that machine differ is not known.
     fn has_r6_zero_conflict(&self) -> bool {
         false
     }
