@@ -27,6 +27,8 @@ for o, c in zip(ours, cse):
     if a.shape[0] > 300:
         a = a[0::2]
     b = np.array(Image.open(o).convert("RGB")).astype(float)
+    if b.shape[0] > 300:
+        b = b[0::2]
     h, w = min(len(a), len(b)), min(a.shape[1], b.shape[1])
     res.append(round((np.abs(blk(a[:h], h, w) - blk(b[:h], h, w)).sum(2) > 90).mean() * 100))
 print(len(ours), len(cse), res)

@@ -15,7 +15,7 @@ import sys
 import numpy as np
 from PIL import Image
 
-from _work import REFS, TESTS
+from _work import REFS, TESTS, one_per_line
 import json
 
 
@@ -49,7 +49,7 @@ def main():
             continue
         best = None
         for f in cands:
-            o = load(f, False)
+            o = one_per_line(load(f, False))
             h, w = min(len(o), len(c), len(r)), min(o.shape[1], c.shape[1], r.shape[1])
             d = lambda x, y: (np.abs(blk(x[:h], h, w) - blk(y[:h], h, w)).sum(2) > 90).mean() * 100
             t = (d(o, c), d(o, r), d(c, r))

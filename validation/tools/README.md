@@ -11,13 +11,24 @@ import `_work.py` next to them). Needs python3 with numpy and Pillow.
 
 ## One-time setup
 
-    ./setup_shaker_work.py            # bundle (csl_load stripped) + tests.json + CRTC 0 references
+    ./setup_shaker_work.py            # bundles (a CRTC each) + tests.json + references
     ./build_cpcse_oracle.sh           # optional: builds CPCSyntaxError headless (needs cmake, g++)
     pdftotext -layout ../../doc/ACCC1.9-EN.pdf $SHAKER_WORK/accc.txt   # optional, to grep the compendium
 
+## Which tests do not match?
+
+`make` in `validation/` does everything (`make help`). It is:
+
+    ./shaker_report.py                          # build, play A B C D on CRTC 0-4, write the page
+    ./shaker_report.py --modules A --crtcs 1    # one module, one type (~8 min)
+
+`$SHAKER_WORK/report/index.html` is a page like the site's, bemu next to the site's references
+(real CPC photos and emulators, loaded from the site). A screen is flagged when it differs from
+AMSpiriT Lite, or was not captured. A difference is not necessarily a bug (see "Known results").
+
 ## Regression test
 
-    ./shaker_test.py                      # the working tree vs master, modules A B C (~1 h)
+    ./shaker_test.py                      # the working tree vs master, modules A B C D, CRTC 0-4 (hours)
     ./shaker_test.py --base master --head my-branch --modules A C
 
 Builds each version in a temporary git worktree, plays the modules in parallel, compares the
@@ -77,8 +88,8 @@ VSYNC out of ~3 through, CPCSE and bemu none).
 
 ## Metric
 
-4x8-pixel blocks whose summed channel difference is above 90, reference rows
-halved (the site's images are 542 rows: each CPC line doubled). A pixel metric is
+4x8-pixel blocks whose summed channel difference is above 90, rows halved on both
+sides (the site's images and bemu's captures have each CPC line doubled). A pixel metric is
 dominated by the webp dithering. `_N` suffixed captures are second captures of an
 SSM code: the best counts.
 

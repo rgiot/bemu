@@ -17,7 +17,8 @@ for arg in sys.argv[1:]:
     name, path = arg.split(":", 1)
     a = Image.open(path).convert("RGB")
     b = Image.open(REFS / f"{name}.webp").convert("RGB")
-    b = b.resize((b.width, b.height // 2))
+    if a.height < 300:  # an older capture, one row per line
+        a = a.resize((a.width, a.height * 2), Image.NEAREST)
     ims += [a, b]
 W = ims[0].width * 2 + 10
 H = sum(max(ims[i].height, ims[i + 1].height) + 6 for i in range(0, len(ims), 2))
