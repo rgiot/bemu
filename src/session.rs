@@ -951,8 +951,25 @@ pub fn run_window(
             }
         }
         window.shortcuts(&input, &core, &mut bus);
-        // files dropped on the window: File > Open file
+        // files dropped on the window: File > Open file (unless a window of the interface took
+        // them: the disc editor)
+        #[cfg(feature = "gui")]
+        let claimed = window.gui.as_mut().map(|gui| gui.take_claimed_drops()).unwrap_or_default();
+        #[cfg(not(feature = "gui"))]
+        let claimed: Vec<std::path::PathBuf> = Vec::new();
+        // files dragged out of a debugger's window of the system, let go on the CPC: loaded
+        #[cfg(feature = "gui")]
+        if let Some(out) = window.gui.as_mut().and_then(|gui| gui.take_drag_out()) {
+            if window.window.view_point_on_main(out.view, out.pos) {
+                for command in out.commands() {
+                    bus.push(command);
+                }
+            }
+        }
         for path in window.window.take_dropped() {
+            if claimed.contains(&path) {
+                continue;
+            }
             if let Ok(command) = commands::Command::with_arg("file-open", commands::Arg::Path(path)) {
                 bus.push(command);
             }

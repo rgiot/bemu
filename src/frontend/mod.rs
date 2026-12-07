@@ -89,6 +89,15 @@ pub trait Frontend {
         None
     }
 
+    /// Whether `pos` (points, in the window of view `key`, maybe out of it) is on the
+    /// emulator's window: what is dragged out of a debugger's window and let go there is
+    /// loaded. `false` where the system does not say where windows are (Wayland).
+    #[cfg(feature = "gui")]
+    fn view_point_on_main(&self, key: bemu::ui::ViewId, pos: egui::Pos2) -> bool {
+        let _ = (key, pos);
+        false
+    }
+
     /// Bring the window of view `key` to the front (shown again if minimised).
     #[cfg(feature = "gui")]
     fn focus_view_window(&mut self, key: bemu::ui::ViewId) {
