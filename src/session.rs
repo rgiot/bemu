@@ -432,7 +432,11 @@ impl Window {
     /// The script to its next frame (a frame's time at most): the frame, if one completed.
     fn csl_frame(&mut self, core: &mut Core) -> Option<image::RgbImage> {
         let runner = core.csl.as_mut()?;
-        match bemu::frame::play_frame(runner) {
+        let step = bemu::frame::play_frame(runner);
+        for note in runner.take_new_notes() {
+            self.notify(format!("CSL: {note}"), true);
+        }
+        match step {
             ScriptStep::Frame => runner.last_frame().cloned(),
             ScriptStep::Running => None,
             ScriptStep::Done(result) => {

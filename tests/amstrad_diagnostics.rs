@@ -21,6 +21,9 @@
 //! discarded - plug an expansion in a separate `run_text` call *after* the
 //! one that resets, never before.
 
+#[path = "common/shots.rs"]
+mod shots;
+use shots::one_row_per_line;
 use bemu::csl_runner::CslRunner;
 use image::RgbImage;
 use std::path::Path;
@@ -72,9 +75,10 @@ fn run_diag(crtc: u8, extra_keys: &[(&str, u64)]) -> Vec<RgbImage> {
         .screenshots
         .iter()
         .map(|s| {
-            image::open(&s.path)
+            let shot = image::open(&s.path)
                 .unwrap_or_else(|e| panic!("{}: {e}", s.path.display()))
-                .into_rgb8()
+                .into_rgb8();
+            one_row_per_line(&shot)
         })
         .collect()
 }
@@ -321,9 +325,10 @@ fn keyboard_test_registers_every_typeable_key() {
         .screenshots
         .iter()
         .map(|s| {
-            image::open(&s.path)
+            let shot = image::open(&s.path)
                 .unwrap_or_else(|e| panic!("{}: {e}", s.path.display()))
-                .into_rgb8()
+                .into_rgb8();
+            one_row_per_line(&shot)
         })
         .collect();
 

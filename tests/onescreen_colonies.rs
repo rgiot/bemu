@@ -11,6 +11,9 @@
 //!
 //! Slow (plays 4 x 36 s): `cargo test --release --test onescreen_colonies -- --ignored`.
 
+#[path = "common/shots.rs"]
+mod shots;
+use shots::one_row_per_line;
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -47,6 +50,7 @@ struct BestMatch {
 impl ScreenshotSink for BestMatch {
     fn save(&mut self, dir: &Path, file: &str, frame: &RgbImage) -> Result<PathBuf, String> {
         let mut best = self.best.borrow_mut();
+        let frame = &one_row_per_line(frame);
         for (i, (_, reference)) in self.references.iter().enumerate() {
             if best[i] > 0 {
                 best[i] = best[i].min(differing(frame, reference));

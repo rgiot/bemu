@@ -40,6 +40,9 @@ fn csl_load_chains_scripts_and_the_last_crtc_select_wins() {
         report.ignored,
         vec!["tape_play: no tape inserted".to_owned()]
     );
+    // and told while playing, in the log too
+    assert_eq!(runner.take_new_notes(), report.ignored);
+    assert!(runner.log().text().contains("note: tape_play: no tape inserted"));
     // the time is the script's: 1000 + 500 microseconds, to an instruction
     assert!(
         (1500..1520).contains(&report.elapsed_us),
@@ -55,6 +58,8 @@ fn reset_rebuilds_the_machine_with_the_selected_crtc() {
         let script = format!("crtc_select {}\nreset\nwait 100\n", crtc as u8);
         runner.run_text(&script, ".").unwrap();
         assert_eq!(runner.motherboard().crtc().crtc_type(), crtc);
+        // CRTC 3 is a CPC+'s, the others a CPC's (also coming back from the CPC+)
+        assert_eq!(runner.motherboard().model().is_plus(), crtc == CrtcType::Crtc3);
     }
 }
 

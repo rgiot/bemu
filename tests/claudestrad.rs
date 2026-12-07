@@ -30,6 +30,9 @@
 //! `cargo test --release --test claudestrad -- --ignored --nocapture`. Run one case with its name
 //! as a filter, e.g. `... --ignored intpos`.
 
+#[path = "common/shots.rs"]
+mod shots;
+use shots::one_row_per_line;
 use bemu::crtc::CrtcType;
 use bemu::csl_runner::{CslRunner, Progress};
 use bemu::keyboard::CpcKey;
@@ -319,10 +322,11 @@ fn run(case: &Case, which: Machine, target: Option<&str>, m4: bool) -> RgbImage 
         runner
             .run_text(&script(case), std::env::current_dir().unwrap())
             .unwrap_or_else(|e| panic!("{}: the CSL fails: {e}", case.name));
-        return image::open(dir.join("shot_01.png"))
+        let shot = image::open(dir.join("shot_01.png"))
             .or_else(|_| image::open(dir.join("shot.png")))
             .unwrap_or_else(|e| panic!("{}: no screenshot: {e}", case.name))
             .to_rgb8();
+        return one_row_per_line(&shot);
     };
 
     // boot, load the disc, type the command, then wait for good: the loop below decides what
