@@ -243,6 +243,8 @@ pub struct Monitor {
     /// What the discriminator decided at the last sync: the beam follows it
     /// from the next line (the pulses it looks at come after the flyback).
     next_shift: i32,
+    /// The offset left (1/16 ticks) once the second sync is gone, see `discriminate`.
+    releasing: i32,
     /// The pull of a second sync far ahead of the line sync (see [`AheadPull`]).
     ahead: AheadPull,
     /// The knobs on the back of the monitor (`with_holds`): -100 to 100, 0 the set position.
@@ -299,6 +301,7 @@ impl Monitor {
             last_sync_start: None,
             shift: 0,
             next_shift: 0,
+            releasing: 0,
             ahead: AheadPull::default(),
             hhold: 0,
             vhold: 0,
@@ -805,9 +808,15 @@ impl Monitor {
         }
         self.shift = self.next_shift + self.ahead.line(ahead_target);
         if target == 0 {
-            // no second sync: the lock takes the picture back at once
-            self.next_shift = 0;
+            // no second sync: the picture eases back, keeping 5/8 of the offset left each line
+            // (Shaker AT/AY, AMSpiriT Lite and the real CPC's photo: 10 pixels, then 6, 3, 2, 1)
+            if self.releasing == 0 {
+                self.releasing = self.next_shift * 16;
+            }
+            self.releasing = self.releasing * 5 / 8;
+            self.next_shift = self.releasing / 16;
         } else {
+            self.releasing = 0;
             let error = target - self.next_shift;
             let step = if error.abs() > 5 { 3 } else { 1 };
             self.next_shift += error.signum() * step.min(error.abs());
@@ -1115,7 +1124,9 @@ mod test {
                 assert_eq!(mon.shift, -10, "the plateau of the pull");
             }
         }
-        for _ in 0..3 {
+        // without the second sync the picture eases back, as in Shaker AT
+        let mut shifts = Vec::new();
+        for _ in 0..7 {
             for t in 0..RASTER_LINE_LENGTH {
                 let hsync = (736..800).contains(&t);
                 mon.receive(
@@ -1126,8 +1137,9 @@ mod test {
                     },
                 );
             }
+            shifts.push(mon.shift);
         }
-        assert_eq!(mon.shift, 0);
+        assert_eq!(shifts, [-10, -6, -3, -2, -1, 0, 0]);
     }
 
     /// How far right (ticks) each line is drawn, against a line sync of 64 ticks, when the line
