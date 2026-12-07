@@ -1870,4 +1870,54 @@ mod test {
             );
         }
     }
+
+    /// ACCC 16.5.1 (Shaker CO): CRTC 0, IVM with R9=7: the VSYNC of R7=1 starts on the sixth line of
+    /// the frame, on an odd frame (a row of 4 lines, and a line of wait) as on an even one.
+    #[test]
+    fn test_crtc0_ivm_vsync_waits_a_line_on_an_odd_row_of_an_odd_frame() {
+        for odd in [false, true] {
+            let mut crtc = crtc_with(CrtcType::Crtc0, &[(9, 7), (7, 1)]);
+            while !(crtc.vcc == crtc.regs[4] && crtc.vlc == crtc.regs[9] && crtc.hcc == 5) {
+                crtc.update_memory_address();
+            }
+            crtc.core.parity_r6 = odd;
+            while !(crtc.vcc == 0 && crtc.vlc == 0 && crtc.hcc == 1) {
+                crtc.update_memory_address();
+            }
+            crtc.do_write_register(8, 3);
+            let mut lines = 0;
+            while !crtc.core.vsync() {
+                crtc.update_memory_address();
+                if crtc.hcc == 0 {
+                    lines += 1;
+                }
+            }
+            assert_eq!(lines, 5, "odd frame: {odd}");
+        }
+    }
+
+    /// ACCC 19.5.3 (Shaker CO): CRTC 1, IVM with R9 even: each frame's first row has the frame's
+    /// parity, with an even number of rows as with an odd one.
+    #[test]
+    fn test_crtc1_ivm_first_row_has_the_frame_parity() {
+        for r4 in [6, 7] {
+            let mut crtc = crtc_with(CrtcType::Crtc1, &[(9, 8), (4, r4), (7, 127)]);
+            crtc.do_write_register(8, 3);
+            for frame in 0..6 {
+                while crtc.vcc == 0 {
+                    crtc.update_memory_address();
+                }
+                while crtc.vcc != 0 {
+                    crtc.update_memory_address();
+                }
+                if frame > 1 {
+                    assert_eq!(
+                        crtc.vlc.value(),
+                        u8::from(crtc.core.parity_frame),
+                        "R4={r4}, frame {frame}"
+                    );
+                }
+            }
+        }
+    }
 }

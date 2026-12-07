@@ -533,6 +533,16 @@ impl CrtcChip for Crtc0 {
         }
     }
 
+    /// ACCC 16.5.1 and 19.5.2: in IVM with R9 odd, on an odd frame, an odd C4 has one line more
+    /// than the one before it, and its VSYNC waits a line (until C9.VMA=2).
+    fn vsync_may_start_here(&self, core: &Core) -> bool {
+        !(core.ivm_lines
+            && core.regs[9] & 1 != 0
+            && core.parity_frame
+            && core.vcc.value() & 1 != 0
+            && self.c9_vma(core) == 0)
+    }
+
     fn vsync_blocked(&self) -> bool {
         self.r7_match
     }

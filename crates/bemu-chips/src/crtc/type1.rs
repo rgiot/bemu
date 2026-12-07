@@ -215,6 +215,12 @@ impl CrtcChip for Crtc1 {
     fn line_started(&mut self, core: &mut Core, new_frame: bool, _c4_before: u8) {
         if new_frame {
             core.parity_frame = !core.parity_frame;
+            // with R9 even the rows alternate even and odd lines, and a frame's first row has
+            // the frame's parity, however the last one ended (Shaker CO, delayed VSYNC)
+            if core.ivm_lines && core.regs[9] & 1 == 0 {
+                core.parity_c9 = core.parity_frame;
+                core.vlc = u8::from(core.parity_c9).into();
+            }
         }
     }
 
