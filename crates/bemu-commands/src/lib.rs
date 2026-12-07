@@ -4,6 +4,7 @@
 
 pub mod commands;
 pub mod csl_runner;
+pub mod catart;
 pub mod frame;
 pub mod pacer;
 #[cfg(not(target_arch = "wasm32"))]

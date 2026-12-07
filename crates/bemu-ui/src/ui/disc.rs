@@ -1,9 +1,12 @@
 //! The disc editor (Tools > Disc tools > Disc editor): the disc of a drive, as WinAPE's Disc
 //! Editor shows it. Its File system tab lists the AMSDOS files (cpclib-disc's reading, see
 //! [`bemu_media::amsdos`]) to import, export, copy to the other drive, rename, delete and change
-//! the attributes or header of. Its Sector editor tab shows a sector's bytes to change, and its
-//! ID, flags and copies. Every change goes through the `disc-edit` and `drive-x-import-file`
-//! commands.
+//! the attributes or header of, their names in the characters of the machine's ROM (those below
+//! 32 too). Files of the host dropped on it are put on the disc; files dragged out of it and let
+//! go on the CPC's picture are loaded in memory; an ASCII file or a BASIC program can be copied
+//! as text. Its Sector editor tab shows a sector's bytes to change, and its ID, flags and
+//! copies. Its CatArt tab shows what CAT shows (see [`super::catart`]). Every change goes
+//! through the `disc-edit` and `drive-x-import-file` commands.
 
 use std::collections::BTreeSet;
 use std::hash::{Hash, Hasher};
@@ -14,6 +17,7 @@ use bemu_media::amsdos::{self, Catalogue, FileInfo};
 use bemu_media::disc_image::{DiscImage, SectorEdit};
 use serde_json::{json, Value};
 
+use super::catart::{CatArt, RomFont};
 use super::files::FileBrowser;
 use super::views::push;
 use super::window::{Cx, ViewWindow};
@@ -23,9 +27,11 @@ enum Tab {
     #[default]
     Files,
     Sectors,
+    CatArt,
 }
 
-/// What the file browser shown in the window is for.
+/// What the file browser shown in the window is for (where the system has no dialogs).
+#[cfg_attr(feature = "native-dialogs", allow(dead_code))]
 enum Browse {
     Import,
     Export(Vec<String>),
@@ -104,6 +110,15 @@ pub(crate) struct DiscWindow {
     details: Option<Details>,
     /// The host has files (else what is exported is downloaded, and imported by the page).
     files_here: bool,
+    catart: CatArt,
+    /// The CPC of the CatArt tab booted.
+    prepared: bool,
+    /// The files being dragged (see [`Self::drag`]), and where the pointer was last seen (egui
+    /// forgets it when it leaves a window of the system).
+    dragging: Vec<String>,
+    drag_pos: Option<egui::Pos2>,
+    /// The characters of the machine's ROM, the names drawn with.
+    font: Option<RomFont>,
 }
 
 const ROW: f32 = 18.0;
@@ -113,6 +128,9 @@ const KIND: f32 = 150.0;
 const ADDRESS: f32 = 52.0;
 const ATTR: f32 = 36.0;
 const BYTES_PER_ROW: usize = 16;
+/// The height of a character of a name: the ROM's 8×8, a mode 2 pixel a point wide and two
+/// high (whole points: no column of the glyph lost).
+const NAME_GLYPH: f32 = 16.0;
 
 fn drive_of(index: usize) -> FdcDrive {
     if index == 0 {
@@ -130,6 +148,25 @@ fn edit(bus: &mut CommandBus, change: Value) {
     push(bus, "disc-edit", Some(Arg::Text(change.to_string())));
 }
 
+/// The text of `file`: an ASCII file's (to its end, &1A), a BASIC program's listing; none for
+/// a binary file.
+fn file_text(disc: &DiscImage, file: &FileInfo) -> Option<String> {
+    let data = amsdos::read_file(disc, &file.key(), false).ok()?;
+    match &file.header {
+        None => {
+            let end = data.iter().position(|&b| b == 0x1a).unwrap_or(data.len());
+            Some(String::from_utf8_lossy(&data[..end]).replace('\r', ""))
+        }
+        // the type's bits 1-3: 0 BASIC (bit 0, protected: encrypted on the disc), 3 ASCII
+        Some(header) if header.file_type & 0x0f == 0 => bemu_basic::basic_program::listing_of_file(&data).ok(),
+        Some(header) if header.file_type & 0x0e == 0x06 => {
+            let end = data.iter().position(|&b| b == 0x1a).unwrap_or(data.len());
+            Some(String::from_utf8_lossy(&data[..end]).replace('\r', ""))
+        }
+        Some(_) => None,
+    }
+}
+
 fn hex(text: &str) -> Option<u16> {
     let t = text.trim().trim_start_matches(['&', '#', '$']);
     let t = t.strip_prefix("0x").unwrap_or(t);
@@ -139,6 +176,10 @@ fn hex(text: &str) -> Option<u16> {
 impl ViewWindow for DiscWindow {
     fn ui(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {
         let (target, bus, _) = cx.parts();
+        if !self.prepared {
+            self.prepared = true;
+            CatArt::prepare();
+        }
         ui.horizontal(|ui| {
             for index in 0..2 {
                 ui.selectable_value(&mut self.drive, index, format!("Drive {}", ["A", "B"][index]));
@@ -146,6 +187,8 @@ impl ViewWindow for DiscWindow {
             ui.separator();
             ui.selectable_value(&mut self.tab, Tab::Files, "File system");
             ui.selectable_value(&mut self.tab, Tab::Sectors, "Sector editor");
+            ui.selectable_value(&mut self.tab, Tab::CatArt, "CatArt")
+                .on_hover_text("What CAT shows of the disc on a CPC");
         });
         let drive = drive_of(self.drive);
         let Some(disc) = target.motherboard().fdc().image(drive) else {
@@ -163,6 +206,11 @@ impl ViewWindow for DiscWindow {
         match self.tab {
             Tab::Files => self.files(ui, target, bus, disc),
             Tab::Sectors => self.sectors(ui, bus, disc),
+            Tab::CatArt => {
+                self.cached.of(disc);
+                let hash = self.cached.hash.unwrap_or_default();
+                self.catart.show(ui, disc, hash);
+            }
         }
     }
 
@@ -185,6 +233,7 @@ impl ViewWindow for DiscWindow {
 
     fn save(&self) -> Value {
         json!({ "drive": self.drive, "sectors": self.tab == Tab::Sectors,
+                "catart": self.tab == Tab::CatArt, "mode": self.catart.mode,
                 "system": self.show_system, "headers": self.headers })
     }
 
@@ -193,6 +242,10 @@ impl ViewWindow for DiscWindow {
         if saved["sectors"].as_bool() == Some(true) {
             self.tab = Tab::Sectors;
         }
+        if saved["catart"].as_bool() == Some(true) {
+            self.tab = Tab::CatArt;
+        }
+        self.catart.mode = saved["mode"].as_u64().unwrap_or(1).min(2) as u8;
         self.show_system = saved["system"].as_bool().unwrap_or(false);
         self.headers = saved["headers"].as_bool().unwrap_or(false);
     }
@@ -242,18 +295,22 @@ impl DiscWindow {
         ui.horizontal_wrapped(|ui| {
             if ui.button("Import…").on_hover_text("Write a file of the host on the disc").clicked() {
                 if files_here {
-                    self.browser = Some((Browse::Import, FileBrowser::open(&[])));
+                    // the system's dialog where there is one (cancelled: nothing), else bemu's own
+                    #[cfg(feature = "native-dialogs")]
+                    for path in super::native_dialog::pick_files("Put files on the disc") {
+                        self.import(bus, &path);
+                    }
+                    #[cfg(not(feature = "native-dialogs"))]
+                    {
+                        self.browser = Some((Browse::Import, FileBrowser::open(&[])));
+                    }
                 } else {
                     push(bus, &format!("drive-{}-import-file", letter(self.drive)), None);
                 }
             }
             let some = !selection.is_empty();
             if ui.add_enabled(some, egui::Button::new("Export…")).on_hover_text("Write the files selected on the host").clicked() {
-                if files_here {
-                    self.browser = Some((Browse::Export(selection.clone()), FileBrowser::folder()));
-                } else {
-                    self.export(bus, &selection, None);
-                }
+                self.export_asking(bus, &selection);
             }
             if ui
                 .add_enabled(some && other_has_disc, egui::Button::new(format!("Copy to {}", ["A", "B"][other])))
@@ -275,7 +332,31 @@ impl DiscWindow {
             }
         });
 
-        if let Some((browse, browser)) = &mut self.browser {
+        // files of the host dropped on the window: put on the disc (a page has its own drop
+        // zone, which opens what is dropped)
+        let (hovering, dropped) = ui.input(|i| {
+            #[cfg(not(target_arch = "wasm32"))]
+            let dropped: Vec<std::path::PathBuf> =
+                i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).collect();
+            #[cfg(target_arch = "wasm32")]
+            let dropped: Vec<std::path::PathBuf> = Vec::new();
+            (!i.raw.hovered_files.is_empty(), dropped)
+        });
+        let over = super::in_native_view(ui.ctx())
+            || ui
+                .input(|i| i.pointer.latest_pos())
+                .is_some_and(|pos| ui.clip_rect().contains(pos));
+        if hovering && over {
+            ui.colored_label(ui.visuals().hyperlink_color, "Let go to put the files on the disc");
+        }
+        if over {
+            for path in dropped {
+                self.import(bus, &path);
+                super::claim_drop(ui.ctx(), path);
+            }
+        }
+
+        if let Some((browse, mut browser)) = self.browser.take() {
             ui.separator();
             ui.label(match browse {
                 Browse::Import => "The file to put on the disc:",
@@ -285,19 +366,11 @@ impl DiscWindow {
             let cancelled = ui.button("Cancel").clicked();
             if let Some(path) = chosen {
                 match browse {
-                    Browse::Import => push(
-                        bus,
-                        &format!("drive-{}-import-file", letter(self.drive)),
-                        Some(Arg::Text(json!({ "path": path, "header": self.headers }).to_string())),
-                    ),
-                    Browse::Export(files) => {
-                        let files = files.clone();
-                        self.export(bus, &files, Some(path.display().to_string()));
-                    }
+                    Browse::Import => self.import(bus, &path),
+                    Browse::Export(files) => self.export(bus, &files, Some(path.display().to_string())),
                 }
-                self.browser = None;
-            } else if cancelled {
-                self.browser = None;
+            } else if !cancelled {
+                self.browser = Some((browse, browser));
             }
             return;
         }
@@ -318,7 +391,11 @@ impl DiscWindow {
             ui.separator();
         }
 
-        self.list(ui, bus, &shown, other_has_disc.then_some(other));
+        let mut font = self.font.take();
+        RomFont::of(&mut font, ui.ctx(), target.motherboard());
+        self.list(ui, bus, disc, &shown, other_has_disc.then_some(other), font.as_ref());
+        self.font = font;
+        self.drag(ui, disc);
 
         ui.separator();
         ui.horizontal(|ui| {
@@ -332,6 +409,32 @@ impl DiscWindow {
                 ui.label(geometry(catalogue.format, disc));
             });
         });
+    }
+
+    /// Put the file `path` of the host on the disc (a header added as the window says).
+    fn import(&self, bus: &mut CommandBus, path: &std::path::Path) {
+        push(
+            bus,
+            &format!("drive-{}-import-file", letter(self.drive)),
+            Some(Arg::Text(json!({ "path": path, "header": self.headers }).to_string())),
+        );
+    }
+
+    /// Export `files` to a folder the user chooses (the system's dialog where there is one;
+    /// cancelled: nothing), or download them (a page).
+    fn export_asking(&mut self, bus: &mut CommandBus, files: &[String]) {
+        if !self.files_here {
+            self.export(bus, files, None);
+            return;
+        }
+        #[cfg(feature = "native-dialogs")]
+        if let Some(folder) = super::native_dialog::pick_folder("The folder to write the files in") {
+            self.export(bus, files, Some(folder.display().to_string()));
+        }
+        #[cfg(not(feature = "native-dialogs"))]
+        {
+            self.browser = Some((Browse::Export(files.to_vec()), FileBrowser::folder()));
+        }
     }
 
     fn start_renaming(&mut self, key: &str) {
@@ -349,13 +452,52 @@ impl DiscWindow {
                           "folder": folder, "header": !self.headers }));
     }
 
+    /// The files dragged from the list, while the button is held: let go out of the window, on
+    /// the CPC's picture, they are loaded in its memory (as File > Amsdos file > Load does).
+    fn drag(&mut self, ui: &egui::Ui, disc: &DiscImage) {
+        if self.dragging.is_empty() {
+            return;
+        }
+        if let Some(pos) = ui.input(|i| i.pointer.latest_pos()) {
+            self.drag_pos = Some(pos);
+        }
+        let pos = self.drag_pos;
+        if let Some(pos) = pos {
+            let names = self.dragging.join(", ");
+            egui::Area::new(egui::Id::unique("disc-drag"))
+                .order(egui::Order::Tooltip)
+                .fixed_pos(pos + egui::vec2(12.0, 12.0))
+                .interactable(false)
+                .show(ui.ctx(), |ui| {
+                    egui::Frame::popup(ui.style()).show(ui, |ui| {
+                        ui.label(format!("{names}\nLet go on the CPC's screen to load it in memory"));
+                    });
+                });
+        }
+        if ui.input(|i| i.pointer.any_down()) {
+            return;
+        }
+        self.drag_pos = None;
+        let files = std::mem::take(&mut self.dragging)
+            .into_iter()
+            .filter_map(|key| {
+                let data = amsdos::read_file(disc, &key, true).ok()?;
+                let name = key.split_once(':').map_or(key.as_str(), |(_, n)| n).to_owned();
+                Some((name, data))
+            })
+            .collect();
+        super::drag_out(ui.ctx(), files, pos);
+    }
+
     /// The table of the files.
     fn list(
         &mut self,
         ui: &mut egui::Ui,
         bus: &mut CommandBus,
+        disc: &DiscImage,
         shown: &[&FileInfo],
         other: Option<usize>,
+        rom_font: Option<&RomFont>,
     ) {
         let columns = [
             ("Name", NAME),
@@ -423,7 +565,18 @@ impl DiscWindow {
                         area.min + egui::vec2(0.0, row as f32 * ROW),
                         egui::vec2(area.width(), ROW),
                     );
-                    let response = ui.interact(rect, list_id.with(&key), egui::Sense::click());
+                    let response = ui.interact(rect, list_id.with(&key), egui::Sense::click_and_drag());
+                    // dragged out of the window: on the CPC's picture, loaded in memory
+                    if response.drag_started() && self.renaming.is_none() {
+                        if !self.selected.contains(&key) {
+                            self.selected = BTreeSet::from([key.clone()]);
+                        }
+                        self.dragging = shown
+                            .iter()
+                            .map(|f| f.key())
+                            .filter(|k| self.selected.contains(k))
+                            .collect();
+                    }
                     let selected = self.selected.contains(&key);
                     if selected {
                         ui.painter().rect_filled(rect, 2.0, ui.visuals().selection.bg_fill);
@@ -439,7 +592,11 @@ impl DiscWindow {
                     };
                     let header = file.header.as_ref();
                     let cells = [
-                        if file.user == 0 { file.name.clone() } else { format!("{}:{}", file.user, file.name) },
+                        {
+                            // the ROM font draws every byte, egui's fonts lack the codes below 32
+                            let name = if rom_font.is_some() { &file.printed } else { &file.name };
+                            if file.user == 0 { name.clone() } else { format!("{}:{}", file.user, name) }
+                        },
                         format!("{}K", file.kilobytes),
                         header.map_or("ASCII (no header)".to_owned(), |h| h.type_name.clone()),
                         header.map_or(String::new(), |h| format!("&{:04X}", h.load)),
@@ -460,6 +617,11 @@ impl DiscWindow {
                             rect.min + egui::vec2(x_of(i) + 2.0, 0.0),
                             egui::vec2(columns[i].1, ROW),
                         );
+                        // the name as the CPC prints it: its ROM's characters, those below 32 too
+                        if let (0, Some(rom_font)) = (i, rom_font) {
+                            rom_font.paint(&ui.painter().with_clip_rect(cell_rect), cell_rect.left_center(), cell, NAME_GLYPH, color);
+                            continue;
+                        }
                         ui.painter().with_clip_rect(cell_rect).text(
                             cell_rect.left_center(),
                             egui::Align2::LEFT_CENTER,
@@ -553,10 +715,17 @@ impl DiscWindow {
                             }
                         }
                         if ui.button("Export…").clicked() {
-                            if self.files_here {
-                                self.browser = Some((Browse::Export(selection.clone()), FileBrowser::folder()));
-                            } else {
-                                self.export(bus, &selection, None);
+                            self.export_asking(bus, &selection);
+                            ui.close();
+                        }
+                        let text = (selection.len() == 1).then(|| file_text(disc, file)).flatten();
+                        if ui
+                            .add_enabled(text.is_some(), egui::Button::new("Copy as text"))
+                            .on_hover_text("The text of an ASCII file, or the listing of a BASIC program, to paste in an editor")
+                            .clicked()
+                        {
+                            if let Some(text) = text {
+                                ui.ctx().copy_text(text);
                             }
                             ui.close();
                         }
@@ -1164,5 +1333,38 @@ impl Details {
             });
         });
         answer
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Copy as text: an ASCII file's text to its end (&1A), without its CRs; a BASIC program's
+    /// listing; nothing of a binary file.
+    #[test]
+    fn the_text_of_a_file() {
+        let mut disc = DiscImage::formatted_data();
+        amsdos::add_file(&mut disc, "0:README.TXT", b"HELLO\r\nWORLD\r\n\x1agarbage", false).unwrap();
+        amsdos::add_file(&mut disc, "0:CODE.BIN", &[0xc9; 10], true).unwrap();
+        // 10 PRINT 1 tokenised: length, line number, PRINT (&BF), a space, 1 (&0F), end of line, end
+        let basic = [0x08, 0x00, 0x0a, 0x00, 0xbf, 0x20, 0x0f, 0x00, 0x00, 0x00];
+        amsdos::add_file(&mut disc, "0:PROG.BAS", &basic, true).unwrap();
+        amsdos::set_header(&mut disc, "0:PROG.BAS", 0, 0x170, 0).unwrap();
+        // protected (encrypted on the disc), and ASCII with a header
+        amsdos::add_file(&mut disc, "0:SECRET.BAS", &basic, true).unwrap();
+        amsdos::set_header(&mut disc, "0:SECRET.BAS", 1, 0x170, 0).unwrap();
+        amsdos::add_file(&mut disc, "0:NOTES.TXT", b"A\r\nB\x1a", true).unwrap();
+        amsdos::set_header(&mut disc, "0:NOTES.TXT", 6, 0, 0).unwrap();
+        let catalogue = amsdos::catalogue(&disc).unwrap();
+        let text = |name: &str| {
+            let file = catalogue.files.iter().find(|f| f.name == name).unwrap();
+            file_text(&disc, file)
+        };
+        assert_eq!(text("README.TXT").as_deref(), Some("HELLO\nWORLD\n"));
+        assert_eq!(text("CODE.BIN"), None);
+        assert_eq!(text("PROG.BAS").map(|t| t.trim().to_owned()).as_deref(), Some("10 PRINT 1"));
+        assert_eq!(text("SECRET.BAS"), None);
+        assert_eq!(text("NOTES.TXT").as_deref(), Some("A\nB"));
     }
 }

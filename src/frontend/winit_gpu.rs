@@ -1592,6 +1592,23 @@ impl Frontend for WinitGpuFrontend {
         self.app.views.get(&key)?.geometry
     }
 
+    fn view_point_on_main(&self, key: bemu::ui::ViewId, pos: egui::Pos2) -> bool {
+        let (Some(view), Some(main)) = (self.app.views.get(&key), self.app.window.as_ref()) else {
+            return false;
+        };
+        let (Ok(origin), Ok(main_origin)) = (view.window.inner_position(), main.inner_position()) else {
+            return false;
+        };
+        let scale = view.ctx.pixels_per_point();
+        let x = f64::from(origin.x) + f64::from(pos.x * scale);
+        let y = f64::from(origin.y) + f64::from(pos.y * scale);
+        let size = main.inner_size();
+        x >= f64::from(main_origin.x)
+            && y >= f64::from(main_origin.y)
+            && x < f64::from(main_origin.x) + f64::from(size.width)
+            && y < f64::from(main_origin.y) + f64::from(size.height)
+    }
+
     fn focus_view_window(&mut self, key: bemu::ui::ViewId) {
         if let Some(view) = self.app.views.get(&key) {
             view.window.set_minimized(false);
