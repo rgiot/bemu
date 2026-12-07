@@ -59,7 +59,8 @@ pub struct Args {
     #[arg(long, help_heading = MACHINE)]
     no_disc: bool,
 
-    /// The CRTC type.
+    /// The CRTC type. 3 is inside the CPC+'s ASIC: it makes the machine a Plus, and a Plus has
+    /// no other.
     #[arg(long, value_name = "0-4", default_value = "0", value_parser = parse_crtc, help_heading = MACHINE)]
     pub crtc: CrtcType,
 
@@ -555,6 +556,9 @@ pub fn parse_args() -> Args {
     }
     if args.orgams {
         args.fit_orgams();
+    }
+    if args.crtc == CrtcType::Crtc3 {
+        args.model = args.model.for_crtc(3);
     }
     if args.cart.is_some() && !args.model.is_plus() {
         // a cartridge needs a CPC+

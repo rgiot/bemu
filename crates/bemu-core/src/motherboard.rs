@@ -284,6 +284,7 @@ pub struct MotherboardBuilder {
 }
 
 impl MotherboardBuilder {
+    /// CRTC 3 makes the machine a CPC+ (its ASIC holds that CRTC), and a CPC+ has no other.
     pub fn set_crtc(&mut self, crtc_type: CrtcType) -> &mut Self {
         self.crtc_type = Some(crtc_type);
         self
@@ -412,11 +413,20 @@ impl MotherboardBuilder {
 
     /// The model chosen (the default one if unset).
     pub fn model(&self) -> CpcModel {
-        self.model.unwrap_or_default()
+        let model = self.model.unwrap_or_default();
+        match self.crtc_type {
+            Some(CrtcType::Crtc3) => model.for_crtc(3),
+            _ => model,
+        }
     }
 
+    /// The CRTC of the machine: the one chosen, CRTC 3 on a CPC+.
     pub fn crtc(&self) -> CrtcType {
-        self.crtc_type.unwrap_or_default()
+        if self.model().is_plus() {
+            CrtcType::Crtc3
+        } else {
+            self.crtc_type.unwrap_or_default()
+        }
     }
 
     /// The Gate Array chosen (the default one if unset).
@@ -425,18 +435,14 @@ impl MotherboardBuilder {
     }
 
     pub fn build(self) -> Motherboard {
-        // the CPC+'s CRTC is its ASIC's
-        let crtc_type = match self.model {
-            Some(model) if model.is_plus() => CrtcType::Crtc3,
-            _ => self.crtc_type.unwrap_or_default(),
-        };
+        let (model, crtc_type) = (self.model(), self.crtc());
 
         let mut motherboard = Motherboard {
             crtc: crtc_type.into(),
             ..Default::default()
         };
 
-        if let Some(model) = self.model {
+        if self.model.is_some() || model.is_plus() {
             motherboard.set_model(model);
         }
         if let Some(fitted) = self.disc_interface {
@@ -1926,7 +1932,8 @@ impl Motherboard {
     }
 
     /// Become a `model`: its ROMs, and RAM banking only on a 6128 (the
-    /// MMR is then back to the base 64K). Restart it afterwards.
+    /// MMR is then back to the base 64K). A CPC+ brings its CRTC 3; leaving one gives back the
+    /// CRTC the CPC had before (CRTC 0 when there was none). Restart it afterwards.
     pub fn set_model(&mut self, model: CpcModel) {
         self.model = model;
         if !matches!(model, CpcModel::Cpc6128 | CpcModel::Cpc6128Plus) {
@@ -1936,10 +1943,16 @@ impl Motherboard {
         if model.is_plus() != self.asic.is_some() {
             self.ga.set_plus(model.is_plus());
             self.asic = model.is_plus().then(Default::default);
-            if model.is_plus() && self.crtc.crtc_type() != CrtcType::Crtc3 {
-                self.crtc = CrtcType::Crtc3.into();
-                self.fit_crtc_chips(CrtcType::Crtc3);
-            }
+        }
+        let fitted = self.crtc.crtc_type();
+        if model.is_plus() != (fitted == CrtcType::Crtc3) {
+            let crtc_type = if model.is_plus() {
+                self.crtc_before_plus = fitted;
+                CrtcType::Crtc3
+            } else {
+                self.crtc_before_plus
+            };
+            self.replace_crtc(crtc_type);
         }
         if let Some(plus) = self.ga.plus_mut() {
             plus.bus_value = if model == CpcModel::Cpc6128Plus {
@@ -1972,8 +1985,8 @@ impl Motherboard {
 
     /// Fit a CRTC of another type while the machine runs: the registers (masked as the new
     /// chip stores them), the selected register and the counters go over to the new chip, as a
-    /// version 3 snapshot carries them, so the picture goes on where it was. A CPC+ keeps its
-    /// ASIC (CRTC 3).
+    /// version 3 snapshot carries them, so the picture goes on where it was. CRTC 3 is inside the
+    /// CPC+'s ASIC: a CPC+ takes no other, a CPC cannot take it (see [`Self::change_model`]).
     pub fn change_crtc(&mut self, crtc_type: CrtcType) -> Result<(), String> {
         if self.model.is_plus() && crtc_type != CrtcType::Crtc3 {
             return Err(format!(
@@ -1981,8 +1994,20 @@ impl Motherboard {
                 self.model.name()
             ));
         }
+        if !self.model.is_plus() && crtc_type == CrtcType::Crtc3 {
+            return Err(format!(
+                "CRTC 3 is inside the CPC+'s ASIC: the {} cannot have it",
+                self.model.name()
+            ));
+        }
+        self.replace_crtc(crtc_type);
+        Ok(())
+    }
+
+    /// The chip swapped, whatever the model: [`Self::change_crtc`] and [`Self::set_model`].
+    fn replace_crtc(&mut self, crtc_type: CrtcType) {
         if self.crtc.crtc_type() == crtc_type {
-            return Ok(());
+            return;
         }
         let (registers, selected, counters) = (
             self.crtc.registers(),
@@ -1993,12 +2018,10 @@ impl Motherboard {
         crtc.restore(&registers, selected, Some(counters));
         self.crtc = crtc;
         self.fit_crtc_chips(crtc_type);
-        Ok(())
     }
 
     /// Become another model while running, as [`Self::set_model`] then the reset button: the
-    /// RAM, the discs, the tape, the cards on the ports and the extra RAM stay. Back from a
-    /// CPC+, the CRTC is the one the CPC had before (CRTC 0 when there was none).
+    /// RAM, the discs, the tape, the cards on the ports and the extra RAM stay.
     pub fn change_model(&mut self, model: CpcModel) {
         if model == self.model {
             return;
@@ -2006,16 +2029,8 @@ impl Motherboard {
         let old = self.model;
         let own_kb = |model: CpcModel| if model.has_ram_banking() { 128 } else { 64 };
         let total_kb = self.total_ram_kb();
-        if !old.is_plus() {
-            self.crtc_before_plus = self.crtc.crtc_type();
-        }
         let disc_interface = self.disc_interface;
-        let leaves_plus = old.is_plus() && !model.is_plus();
         self.set_model(model);
-        if leaves_plus {
-            let crtc_type = self.crtc_before_plus;
-            let _ = self.change_crtc(crtc_type);
-        }
         // what was chosen beyond the old model's own stays: a RAM expansion (the new model's
         // own RAM otherwise), a DDI-1 added or a disc interface removed
         if total_kb != own_kb(old) {

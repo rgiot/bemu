@@ -90,7 +90,8 @@ fn machine_crtc_state(_: &str, rest: &str, cx: &StateCx) -> CommandState {
     let StateCx { mb, .. } = *cx;
     let n: u8 = rest.parse().unwrap_or(0);
     return CommandState {
-        enabled: !mb.model().is_plus() || n == 3,
+        // CRTC 3 is a CPC+'s, which has no other
+        enabled: mb.model().is_plus() == (n == 3),
         checked: mb.crtc().crtc_type() as u8 == n,
     };
 }

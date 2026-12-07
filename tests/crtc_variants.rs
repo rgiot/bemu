@@ -9,7 +9,7 @@
 use bemu::chip::ReadDataChip;
 use bemu::crtc::{Crtc, CrtcType, DisplaySkew, ReadContext, Registers, NB_REGISTERS};
 use bemu::disc_image::load_dsk;
-use bemu::motherboard::{Motherboard, MotherboardBuilder};
+use bemu::motherboard::{CpcModel, Motherboard, MotherboardBuilder};
 use bemu::z80::{HasValue, Reg16, Reg8};
 use CrtcType::*;
 
@@ -324,6 +324,27 @@ fn a_zero_width_hsync_is_never_started_on_crtc_0_and_1() {
                 !motherboard.crtc().hsync(),
                 "{crtc:?} started an HSYNC with R3l=0"
             );
+        }
+    }
+}
+
+#[test]
+fn crtc_3_and_the_cpc_plus_go_together() {
+    for crtc in CrtcType::ALL {
+        for model in CpcModel::ALL {
+            let mut builder = MotherboardBuilder::default();
+            let mut motherboard = builder.set_model(model).set_crtc(crtc).build();
+            let check = |mb: &Motherboard| {
+                assert_eq!(mb.model().is_plus(), mb.crtc().crtc_type() == Crtc3);
+            };
+            check(&motherboard);
+            // nor by changing the machine afterwards (a snapshot sets the model like this)
+            for next in CpcModel::ALL {
+                motherboard.set_model(next);
+                check(&motherboard);
+                let _ = motherboard.change_crtc(crtc);
+                check(&motherboard);
+            }
         }
     }
 }
