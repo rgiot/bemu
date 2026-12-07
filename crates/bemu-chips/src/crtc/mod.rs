@@ -315,6 +315,7 @@ impl Crtc {
             vma: core.crtc_vma,
             vma_prime: core.crtc_vma_prime,
             fields: core.fields,
+            frames: core.frames,
             light_pen_full: !core.light_pen_read,
         }
     }
@@ -645,6 +646,9 @@ impl Crtc {
             let c4_before = core.vcc.value();
             let adjust_before = core.in_vertical_adjust;
             let new_frame = chip.count_line(core);
+            if new_frame {
+                core.frames = core.frames.wrapping_add(1);
+            }
             // a new row (or frame, C4 back to 0 with R4=0, or adjustment, C4 kept on R4 on
             // CRTC 3/4) may start a VSYNC again
             if new_frame
@@ -1736,6 +1740,44 @@ mod test {
         }
         assert_eq!(crtc.vcc.value(), 1);
         assert_eq!(crtc.crtc_vma, crtc.base_address());
+    }
+
+    /// CRTC 2: a line that was the last one at C0=0 still loads R12/R13 into VMA' when R9 is
+    /// raised before C0=R1 (Shaker B5, leaving a one-line split).
+    #[test]
+    fn test_crtc2_last_line_survives_r9_raised_before_r1() {
+        let mut crtc = crtc_with(CrtcType::Crtc2, &[]);
+        while !(crtc.vcc == crtc.regs[4] && crtc.vlc == crtc.regs[9] && crtc.hcc == 5) {
+            crtc.update_memory_address();
+        }
+        crtc.do_write_register(12, 0x10);
+        crtc.do_write_register(9, 31);
+        while !(crtc.vcc == 0 && crtc.vlc == 0 && crtc.hcc == 0) {
+            crtc.update_memory_address();
+        }
+        assert_eq!(crtc.crtc_vma, crtc.base_address());
+    }
+
+    /// CRTC 3 and 4, status 2 bit 3: it flips every 16 CRTC frames, VSYNC or not (ACCC
+    /// 21.3.4.2, Shaker DU F).
+    #[test]
+    fn test_asic_status_2_timer_counts_frames_without_vsync() {
+        let mut crtc = crtc_with(CrtcType::Crtc4, &[(4, 0), (9, 0), (7, 127)]);
+        let line = |crtc: &mut Crtc| {
+            for _ in 0..=crtc.regs[0] {
+                crtc.update_memory_address();
+            }
+            crtc.core.ar = 11;
+            crtc.chip.read_register(&Crtc::read_context(&mut crtc.core)) & 8
+        };
+        // (C4 starts past R4: let it go round)
+        for _ in 0..256 {
+            line(&mut crtc);
+        }
+        let bits: Vec<u8> = (0..64).map(|_| line(&mut crtc)).collect();
+        let flips: Vec<usize> = (1..64).filter(|&i| bits[i] != bits[i - 1]).collect();
+        assert!(flips.len() >= 3, "{flips:?}");
+        assert!(flips.windows(2).all(|w| w[1] - w[0] == 16), "{flips:?}");
     }
 
     /// CRTC 2: written on C0=R1 of the frame's last line, R12/R13 are still taken (Shaker ACOPY on a

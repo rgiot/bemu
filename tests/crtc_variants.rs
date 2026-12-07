@@ -91,6 +91,7 @@ fn read_register(crtc: CrtcType, selected: u8) -> u8 {
         vma: 0,
         vma_prime: 0,
         fields: 0,
+        frames: 0,
         light_pen_full: true,
     })
 }
@@ -137,6 +138,7 @@ fn pointer_registers_read_back_six_or_eight_bits() {
             vma: 0,
             vma_prime: 0,
             fields: 0,
+            frames: 0,
             light_pen_full: true,
         });
         assert_eq!(value, 0x3f, "{crtc:?} R{selected}");
@@ -206,6 +208,7 @@ fn read_status(crtc: CrtcType, vertical_border: bool, noise: bool) -> u8 {
         vma: 0,
         vma_prime: 0,
         fields: 0,
+        frames: 0,
         light_pen_full: true,
     })
 }
@@ -467,6 +470,7 @@ fn asics_status_registers_report_the_counters_events() {
             vma: 0,
             vma_prime: 0,
             fields: 0,
+            frames: 0,
             light_pen_full: true,
         })
     };

@@ -55,6 +55,8 @@ pub struct Core {
     pub(super) write_taken: bool,
     /// The VSYNCs begun, for the cursor's blinking.
     pub(super) fields: u8,
+    /// CRTC frames begun (C4 back to 0), whatever the VSYNC: the ASIC's status 2 bit 3.
+    pub(super) frames: u8,
     /// R16 or R17 read since the last light pen strobe (none is emulated): what clears the
     /// UM6845R's L status bit.
     pub(super) light_pen_read: bool,
@@ -145,6 +147,7 @@ impl Default for Core {
             vsync_running: false,
             write_taken: false,
             fields: 0,
+            frames: 0,
             light_pen_read: false,
             line_ends: 0,
             r0_ends_line: false,
@@ -295,7 +298,10 @@ impl Core {
                 self.r6_border = true;
             }
         }
-        if self.r6_zero_seen && first_line && self.hcc >= self.regs[1] {
+        // (not when C0=R1 is the line's very last character: Shaker B5, R1=R0=63, R6 put back
+        // to 6 on the same line, the real CRTC 2 goes on displaying)
+        let r1_ends_display = self.hcc >= self.regs[1] && self.regs[1] < self.regs[0];
+        if self.r6_zero_seen && first_line && r1_ends_display {
             self.r6_border = true;
         }
         self.r6_border
