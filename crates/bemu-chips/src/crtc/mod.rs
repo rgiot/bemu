@@ -1634,6 +1634,26 @@ mod test {
         }
     }
 
+    /// CRTC 2: written on C0=R1 of the frame's last line, R12/R13 are still taken (Shaker ACOPY on a
+    /// real CPC); one character later they are not.
+    #[test]
+    fn test_crtc2_r12_written_on_c0_r1_is_in_time() {
+        for (late, expected) in [(0, 0x1000), (1, 0x3000)] {
+            let mut crtc = crtc_with(CrtcType::Crtc2, &[]);
+            while !(crtc.vcc == crtc.regs[4]
+                && crtc.vlc == crtc.regs[9]
+                && crtc.hcc == crtc.regs[1] + late)
+            {
+                crtc.update_memory_address();
+            }
+            crtc.do_write_register(12, 0x10);
+            while !(crtc.vcc == 0 && crtc.vlc == 0 && crtc.hcc == 1) {
+                crtc.update_memory_address();
+            }
+            assert_eq!(crtc.crtc_vma & 0x3fc0, expected, "{late} characters after R1");
+        }
+    }
+
     /// CRTC 1: R6=0 is a live BORDER. Set on the last line, it is not latched by the
     /// next frame's C4=R6=0: R6 back to 25 brings the display back (Shaker A3,
     /// AMSpiriT Lite and CPCSE). Written on the first line of a frame it is final.

@@ -164,6 +164,11 @@ impl CrtcChip for Crtc2 {
             self.lone_extra_line = false;
             core.vtac = 0;
         }
+        // Shaker ACOPY, as on a real CPC: R12/R13 written on C0=R1 of the frame's last line are
+        // still in time for VMA' (taken at the start of that character, see `r1_reached`)
+        if matches!(r, 12 | 13) && core.hcc == core.regs[1] && self.is_frame_last_line(core) {
+            core.crtc_vma_prime = core.base_address();
+        }
         if r == 6 {
             core.latch_r6_written_with_c4();
         }
