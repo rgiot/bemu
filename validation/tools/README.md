@@ -17,7 +17,8 @@ import `_work.py` next to them). Needs python3 with numpy and Pillow.
 
 ## Which tests do not match?
 
-`make` in `validation/` does everything (`make help`). It is:
+`make shaker` (or just `make`) in `validation/` does everything; the other Shaker targets are
+`shaker-*` (`make help`). It is:
 
     ./shaker_report.py                          # build, play A B C D on CRTC 0-4, write the page
     ./shaker_report.py --modules A --crtcs 1    # one module, one type (~8 min)
@@ -35,6 +36,21 @@ Builds each version in a temporary git worktree, plays the modules in parallel, 
 two versions' screens pixel for pixel and scores them against the references, then lists every
 test that changed and exits with 1 if one got worse (`--threshold`, in percentage points). A
 commit's results are kept in `$SHAKER_WORK/regress/<sha>/` and reused, so the base is played once.
+
+## CLAUDESTRAD: against photos of real CPCs
+
+From `validation/`:
+
+    make claudestrad              replay the test discs if the emulator, the tests, the ROMs or the
+                                  discs changed, write target/claudestrad_report/index.html, open it
+    make claudestrad CASE=plus    only the cases whose name contains CASE
+    make claudestrad-run          replay everything
+    make claudestrad-report       the page only (after editing the verdicts or adding photos)
+
+It needs ffmpeg, Pillow and the sibling `rust.cpcdemotools` checkout (its text reader is built the
+first time). A case that differs is listed at the end of the run and does not stop the page; the
+log is `target/claudestrad/run.log`. The page's green and red borders are the hand-written verdicts
+of `tests/fixtures/claudestrad/report/verdicts.json`, not the result of the run.
 
 ## The loop that worked
 
