@@ -25,6 +25,10 @@ jobs:
           - name: windows-x86_64
             runner: windows-2022
             executable: bemu.exe
+          # Windows on ARM (Snapdragon laptops): GitHub's native runner, free for public repositories
+          - name: windows-aarch64
+            runner: windows-11-arm
+            executable: bemu.exe
     defaults:
       run:
         working-directory: bemu
@@ -79,6 +83,9 @@ jobs:
             library: libbemu_libretro.dylib
           - name: windows-x86_64
             runner: windows-2022
+            library: bemu_libretro.dll
+          - name: windows-aarch64
+            runner: windows-11-arm
             library: bemu_libretro.dll
     defaults:
       run:
