@@ -381,3 +381,162 @@ fn commands_are_accepted_again_after_an_invalid_sense_interrupt() {
         "command byte was not accepted"
     );
 }
+
+/// Open Tower Defense's loader (`trackload.asm`) tells a real FDC from an emulator: nine READ
+/// IDs in a row, the MSR logged every 11 us while RQM is low, then the log is searched for
+/// four-byte patterns. A NEC 765 shows `&10.. [&30] &70...&70 [&10] [&50] &D0` for each.
+mod open_tower_defense {
+    use super::*;
+
+    /// The CPU's side, as the Z80 code spends it (1 us = 1 NOP on the CPC).
+    struct Cpu<'a> {
+        fdc: &'a mut Fdc,
+        log: Vec<u8>,
+    }
+
+    impl Cpu<'_> {
+        fn wait(&mut self, us: u64) {
+            self.fdc.advance(us);
+        }
+
+        /// `in a,(c) : jp p,loop` until RQM.
+        fn wait_ready(&mut self) {
+            loop {
+                self.wait(4);
+                let ready = self.fdc.read_status() & RQM != 0;
+                self.wait(3);
+                if ready {
+                    return;
+                }
+            }
+        }
+
+        /// `push_fdc`: the macro of the loader, called.
+        fn push(&mut self, byte: u8) {
+            self.wait(5); // call
+            self.wait_ready();
+            self.wait(4); // ld a,n : inc c
+            self.wait(3);
+            self.fdc.write_data(byte);
+            self.wait(1 + 3); // dec c : ret
+        }
+
+        /// `.wait_ready1 inc hl : in a,(c) : ld (hl),a : jp p,.wait_ready1`
+        fn log_until_ready(&mut self) {
+            loop {
+                self.wait(2 + 3);
+                let msr = self.fdc.read_status();
+                self.wait(1);
+                self.log.push(msr);
+                self.wait(2 + 3);
+                if msr & RQM != 0 {
+                    return;
+                }
+            }
+        }
+
+        fn get_result(&mut self) {
+            self.wait(5 + 4 + 3); // call, push de,hl, ld d,7 : ld hl,n
+            loop {
+                self.wait_ready();
+                let msr = self.fdc.read_status();
+                self.wait(2 + 2);
+                if msr & DIO == 0 {
+                    break;
+                }
+                self.wait(1 + 3);
+                self.fdc.read_data();
+                self.wait(1 + 1 + 2 + 1 + 3);
+            }
+            self.wait(2 + 1 + 4 + 6 + 3); // count, pop, ret
+        }
+    }
+
+    /// The loader's `Analyse_History`: how many times each pattern occurs in the log.
+    fn count(log: &[u8], pattern: [u8; 4]) -> usize {
+        log.windows(4).filter(|w| *w == pattern).count()
+    }
+
+    /// The loader's verdict: `Ok` for a real FDC, else what gave the emulator away.
+    fn verdict(log: &[u8]) -> Result<(), String> {
+        let c = |p| count(log, p);
+        let check = |ok: bool, what: &str| if ok { Ok(()) } else { Err(what.to_owned()) };
+        check(c([0x10; 4]) >= 32, "&10 x4 >= 32")?;
+        check(c([0x70; 4]) >= 0x700, "&70 x4 >= &700")?;
+        let length = log.len() - 1;
+        check((0x3300..0x4300).contains(&length), &format!("log length {length:#x} in [&3300, &4300)"))?;
+        let starts = [[0x10, 0x10, 0x70, 0x70], [0x10, 0x30, 0x70, 0x70]].map(c);
+        check(starts.iter().all(|&n| n < 10) && starts.iter().sum::<usize>() == 9, "nine starts")?;
+        let ends = [
+            [0x70, 0x10, 0x10, 0xd0],
+            [0x70, 0x10, 0x50, 0xd0],
+            [0x70, 0x70, 0x10, 0xd0],
+        ]
+        .map(c);
+        check(ends.iter().all(|&n| n < 10) && ends.iter().sum::<usize>() == 9, "nine ends")?;
+        check(c([0x50; 4]) == 0, "no &50 x4")?;
+        check(c([0x30; 4]) == 0, "no &30 x4")
+    }
+
+    /// The boot sector (`cpm_bootstrap.asm`) reads four sectors of track 0 (the second to the
+    /// fifth) and jumps to the loader, which starts its READ IDs at once: where the disc is then
+    /// is set by that read.
+    fn run_loader(start_us: u64) -> Vec<u8> {
+        let (disk, first, _) = disk_with_known_sector();
+        let mut fdc = Fdc::default();
+        fdc.set_realistic_timing(true);
+        fdc.insert_disk(FdcDrive::A, Some(disk)).unwrap();
+        fdc.set_motor(true);
+        fdc.advance(2_000_000 + start_us);
+        let mut cpu = Cpu { fdc: &mut fdc, log: Vec::new() };
+        let (r, eot) = (first + 1, first + 4);
+        for byte in [0x46, 0, 0, 0, r, 2, eot, 0x4f, 0xff] {
+            cpu.push(byte);
+        }
+        loop {
+            cpu.wait_ready();
+            if cpu.fdc.read_status() & 0x20 == 0 {
+                break;
+            }
+            cpu.fdc.read_data();
+            cpu.wait(5);
+        }
+        assert_eq!(cpu.fdc.read_data() & 0xc0, 0x40, "the boot sector read ends on EOT");
+        cpu.get_result();
+        cpu.wait(40); // the result checks, jp #B800 and the loader's first instructions
+        cpu.log.clear();
+        for _ in 0..9 {
+            cpu.push(0x4a); // READ ID
+            cpu.wait_ready();
+            cpu.push(0x00); // drive 0
+            cpu.log_until_ready();
+            cpu.get_result();
+            cpu.wait(1 + 3); // dec e : jr nz
+        }
+        cpu.log
+    }
+
+    #[test]
+    fn the_loader_takes_the_fdc_for_a_real_one() {
+        // wherever the disc was when the boot sector began its read
+        for start_us in (0..200_000).step_by(3_331) {
+            let log = run_loader(start_us);
+            if let Err(what) = verdict(&log) {
+                panic!("detected as an emulator, booted at {start_us} us: {what}");
+            }
+        }
+    }
+
+    #[test]
+    fn each_read_id_shows_the_phases_of_a_real_chip() {
+        let log = run_loader(0);
+        let first = &log[..=log.iter().position(|&msr| msr & RQM != 0).unwrap()];
+        let phases: Vec<u8> = first.iter().fold(Vec::new(), |mut phases, &msr| {
+            if phases.last() != Some(&msr) {
+                phases.push(msr);
+            }
+            phases
+        });
+        assert_eq!(phases, [0x10, 0x70, 0x10, 0xd0], "{first:02x?}");
+    }
+}
