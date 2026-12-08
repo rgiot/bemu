@@ -659,6 +659,16 @@ impl PixelAutomata {
     }
 
     /// The same byte and mode, at this pixel
+    /// The rest of the byte decoded in `mode`, without a trace of the mode it was read in.
+    fn in_mode(&self, mode: VideoMode) -> Self {
+        match *self {
+            PixelAutomata::AvailablePixel(step, byte, _) => {
+                PixelAutomata::AvailablePixel(step, byte, mode)
+            }
+            PixelAutomata::NeedToReadMemory => PixelAutomata::NeedToReadMemory,
+        }
+    }
+
     fn with_step(self, step: PixelOrder) -> Self {
         match self {
             PixelAutomata::AvailablePixel(_, byte, mode) => {
@@ -1089,6 +1099,8 @@ pub struct GateArray {
     pending_mode: Option<VideoMode>,
     /// Ticks left before the pending mode applies (see [`MODE_SWITCH_DELAY_TICKS`])
     pending_mode_wait: u8,
+    /// The pending mode was taken at the end of the HSYNC-GA period (not during it)
+    pending_at_hsync_end: bool,
     /// The RMR video mode over the last ticks, newest first: a mode write
     /// only reaches the latch `MODE_WRITE_DELAY_TICKS` after it was made.
     mode_history: History<VideoMode, { MODE_WRITE_DELAY_TICKS + 1 }>,
@@ -1183,6 +1195,7 @@ impl Default for GateArray {
             hsync_ga_prev: false,
             pending_mode: None,
             pending_mode_wait: 0,
+            pending_at_hsync_end: false,
             mode_history: History::new(VideoMode::Mode1),
             mode_latched: false,
             interrupt_delay: None,
@@ -1283,11 +1296,21 @@ impl GateArray {
     /// byte being displayed was fetched under the old mode, so what is left of
     /// it is reconstructed (ACCC 9.3.4.3, see
     /// `PixelAutomata::reconstruct_for_mode_switch`).
+    ///
+    /// Not when MODE 2 is left or taken at the end of the HSYNC-GA: the switch is then on the
+    /// output where the black ends (ACCC 9.3.4.1), [`Self::decode_again`] has put it there, and
+    /// the byte being decoded [`PALETTE_LOOKUP_LAG_TICKS`] after it goes on in the new mode
+    /// (Shaker AR: 20 pixels of the old mode stayed after the black of its R3=2 HSYNCs).
     fn apply_video_mode(&mut self, new_mode: VideoMode) {
         if new_mode != self.current_mode {
-            self.pixel_automata = self
-                .pixel_automata
-                .reconstruct_for_mode_switch(new_mode, self.ga_type);
+            self.pixel_automata = if self.pending_at_hsync_end
+                && (self.current_mode == VideoMode::Mode2 || new_mode == VideoMode::Mode2)
+            {
+                self.pixel_automata.in_mode(new_mode)
+            } else {
+                self.pixel_automata
+                    .reconstruct_for_mode_switch(new_mode, self.ga_type)
+            };
             self.decode_again(new_mode);
         }
         self.current_mode = new_mode;
@@ -1300,15 +1323,17 @@ impl GateArray {
     /// it: Camenbert 4's plasma (R3=4, mode 0 written in the HSYNC) showed its first character in
     /// the old mode, AMSpiriT in the new one.
     fn decode_again(&mut self, new_mode: VideoMode) {
-        if self.plus.is_some() || new_mode == VideoMode::Mode2 {
+        if new_mode == VideoMode::Mode2 && !self.pending_at_hsync_end {
             return;
         }
+        // (the discrete Gate Array shows the pixels of mode 2 as it decodes them)
+        let delay = usize::from(new_mode != VideoMode::Mode2 || self.plus.is_some());
         // (the pixels of the modes 0, 1 and 3 come out a tick after they are decoded: the last
         // one is still waiting in `shown_previous`)
         if let (Some((step, byte, old)), Shown::Pen(Pen::Pen(_))) =
             (self.decoded_from.get(0), self.shown_previous)
         {
-            if old != new_mode && old != VideoMode::Mode2 {
+            if old != new_mode {
                 let pen = PixelAutomata::new(byte, new_mode)
                     .with_step(step)
                     .generate_pen(false);
@@ -1316,10 +1341,10 @@ impl GateArray {
             }
         }
         for age in 0..PALETTE_LOOKUP_LAG_TICKS {
-            let Some((step, byte, old)) = self.decoded_from.get(age + 1) else {
+            let Some((step, byte, old)) = self.decoded_from.get(age + delay) else {
                 continue;
             };
-            if old == new_mode || old == VideoMode::Mode2 {
+            if old == new_mode {
                 continue;
             }
             if let Shown::Pen(Pen::Pen(_)) = self.shown_ring.get(age) {
@@ -1344,6 +1369,7 @@ impl GateArray {
     fn latch_mode(&mut self, lag: usize) {
         let new_mode = self.mode_history.get(lag);
         self.mode_latched = true;
+        self.pending_at_hsync_end = false;
         if new_mode != self.current_mode {
             self.pending_mode = Some(new_mode);
             self.pending_mode_wait = MODE_SWITCH_DELAY_TICKS;
@@ -1712,6 +1738,7 @@ impl GateArray {
         // if the 6 usec cap was not reached first (see `latch_mode`)
         if !self.mode_latched && width >= MODE_UPDATE_MIN_HSYNC_TICKS {
             self.latch_mode(MODE_WRITE_DELAY_TICKS);
+            self.pending_at_hsync_end = true;
         }
         self.mode_latched = false;
         self.r52.inc();
