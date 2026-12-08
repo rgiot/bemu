@@ -255,6 +255,11 @@ pub trait CrtcChip: Debug + Send {
 
     /// `Some(blank)` while R3l=2 on CRTC 0: the Gate Array's blanking follows this window
     /// instead of the HSYNC pin.
+    /// Ticks by which the blanking window opened after the character it covers began.
+    fn blank_window_late_ticks(&self) -> u8 {
+        0
+    }
+
     fn hsync_blank_window(&self, _core: &Core) -> Option<bool> {
         None
     }

@@ -58,6 +58,11 @@ pub struct Crtc0 {
     /// Characters during which an R3l=2 just written is "just before the pulse" (see
     /// `hsync_starting`).
     r3_just_two: u8,
+    /// The HSYNC was started by an R2.JIT: it blanks itself, as on the other CRTCs (Shaker AR A:
+    /// an R3l=2 one stayed black for one of its two characters only).
+    late_pulse: bool,
+    /// Ticks into its character at which a write opened the early window
+    window_late_ticks: u8,
     /// C3l went past 2 during the running HSYNC (see `hsync_counted`).
     passed_two: bool,
     /// The HSYNC ended as C0 reached its current value: C0=R2 is not looked at on that character
@@ -307,13 +312,20 @@ impl CrtcChip for Crtc0 {
         if r == 3 && self.hsync_is_two_wide(core) && previous.r3l != 2 {
             self.r3_just_two = 2;
         }
+        // R2.JIT (see `Crtc::do_write_register`): the pulse starts now, with no early window
+        if r == 2 && !core.hsync() && core.hcc == core.regs[2] {
+            self.late_pulse = true;
+        }
         // R2 moved to the next character with R3l already 2: its early window opens now (Shaker
-        // AR B1, as on AMSpiriT and a real CPC)
+        // AR B1, as on AMSpiriT and a real CPC); the black still starts with the character
         if r == 2
             && self.hsync_is_two_wide(core)
             && !core.hsync()
             && (if core.hcc == core.regs[0] { 0 } else { core.hcc.wrapping_add(1) }) == core.regs[2]
         {
+            if self.early_blank_chars == 0 {
+                self.window_late_ticks = core.phase_ticks;
+            }
             self.early_blank_chars = 2;
             self.two_wide_pulse = true;
         }
@@ -351,7 +363,7 @@ impl CrtcChip for Crtc0 {
         // counter has wrapped below 2 again)
         if core.hsc > 2 {
             self.passed_two = true;
-        } else if self.hsync_is_two_wide(core) && !self.passed_two {
+        } else if self.hsync_is_two_wide(core) && !self.passed_two && !self.late_pulse {
             self.two_wide_pulse = true;
         }
     }
@@ -379,10 +391,12 @@ impl CrtcChip for Crtc0 {
             && (if core.hcc == core.regs[0] { 0 } else { core.hcc.wrapping_add(1) }) == core.regs[2]
             && !core.hsync()
         {
+            self.window_late_ticks = 0;
             self.early_blank_chars = 2;
             self.two_wide_pulse = true;
         }
         if !core.hsync() {
+            self.late_pulse = false;
             self.passed_two = false;
             if self.early_blank_chars == 0 {
                 self.two_wide_pulse = false;
@@ -408,6 +422,10 @@ impl CrtcChip for Crtc0 {
         } else {
             (self.two_wide_pulse && core.hsync()).then_some(false)
         }
+    }
+
+    fn blank_window_late_ticks(&self) -> u8 {
+        self.window_late_ticks
     }
 
     fn hsync_is_two_wide(&self, core: &Core) -> bool {

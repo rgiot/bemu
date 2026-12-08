@@ -1064,6 +1064,8 @@ pub struct GateArray {
     /// blanking window of an R3l=2 HSYNC (see `Crtc::hsync_blank_window`), as the GA sees it
     blank_window: Option<bool>,
     blank_pipe: History<Option<bool>, HSYNC_GA_DELAY_TICKS>,
+    /// See `Crtc::blank_window_late_ticks`
+    blank_late_ticks: u8,
     shown_previous: Shown,
     /// `shown_previous` began a pixel (see `pixel_start_ring`)
     start_previous: bool,
@@ -1077,7 +1079,7 @@ pub struct GateArray {
     /// The colour and pen of the last output, which a pixel keeps after its first tick
     held: Option<(Pen, RgbLevels)>,
     /// The last blanking states, newest first (see [`BLANK_DELAY_TICKS`])
-    blank_ring: History<Option<bool>, { BLANK_DELAY_TICKS + 1 }>,
+    blank_ring: History<Option<bool>, { BLANK_DELAY_TICKS + 2 }>,
     /// The sync black (HSYNC-GA, VSYNC) of the last ticks, newest first (see [`SYNC_BLACK_LAG_TICKS`])
     sync_black_ring: History<bool, { CRTC4_SYNC_BLACK_LAG_TICKS + 1 }>,
     sync_black_lag: usize,
@@ -1178,6 +1180,7 @@ impl Default for GateArray {
             video: true,
             blank_window: None,
             blank_pipe: History::new(None),
+            blank_late_ticks: 0,
             shown_previous: Shown::Black,
             start_previous: true,
             pixel_start_ring: History::new(true),
@@ -1616,6 +1619,13 @@ impl GateArray {
             // HSYNC-GA's own blanking does not
             self.blank_ring.push(self.blank_window);
             if self.blank_ring.get(BLANK_DELAY_TICKS) == Some(true) {
+                // a window that opened part-way through its character blacks the pixels of that
+                // character still on their way out (Shaker AR B: the black was 4 pixels late)
+                if self.blank_ring.get(BLANK_DELAY_TICKS + 1) != Some(true) {
+                    for age in 0..usize::from(self.blank_late_ticks) {
+                        self.shown_ring.set(age, Shown::Black);
+                    }
+                }
                 Shown::Black
             } else {
                 pixel
@@ -1918,6 +1928,10 @@ impl GateArray {
     pub fn set_crtc_hsync_two_wide(&mut self, window: Option<bool>) {
         self.crtc_hsync_two_wide = window.is_some();
         self.blank_window = self.blank_pipe.delay(window);
+    }
+
+    pub fn set_blank_window_late_ticks(&mut self, ticks: u8) {
+        self.blank_late_ticks = ticks;
     }
 
     pub fn set_interrupt_skew(&mut self, ticks: i32) {
