@@ -42,6 +42,28 @@ def distance(a, b):
     return best
 
 
+def patch(a, b, offset):
+    """The largest solid area that differs, in 8x4 blocks that touch each other. A strip a few
+    characters wide is a fault that the share of differing blocks over the whole picture hides."""
+    h = min(len(a), len(b))
+    x, y = a[:, max(offset, 0):], b[:, max(-offset, 0):]
+    w = min(x.shape[1], y.shape[1])
+    differ = np.abs(blocks(x[:, :w], h, w) - blocks(y[:, :w], h, w)).sum(2) > 90
+    left = set(zip(*np.nonzero(differ)))
+    largest = 0
+    while left:
+        area, todo = 0, [left.pop()]
+        while todo:
+            i, j = todo.pop()
+            area += 1
+            for near in ((i + 1, j), (i - 1, j), (i, j + 1), (i, j - 1)):
+                if near in left:
+                    left.remove(near)
+                    todo.append(near)
+        largest = max(largest, area)
+    return largest
+
+
 def scores(results, crtc="0", refs=None):
     """The metric of each test of a run: {test: (fraction of blocks that differ, capture name,
     offset in pixels)}, the best capture of each SSM code."""

@@ -26,6 +26,9 @@ import `_work.py` next to them). Needs python3 with numpy and Pillow.
 `$SHAKER_WORK/report/index.html` is a page like the site's, bemu next to the site's references
 (real CPC photos and emulators, loaded from the site). A screen is flagged when it differs from
 AMSpiriT Lite, or was not captured. A difference is not necessarily a bug (see "Known results").
+Red: more than `--threshold` percent of the picture's 8x4 blocks differ. Orange (`~`): fewer, but
+`--patch` of them touch, a strip or a box that the share over the whole picture hides. A green
+screen can still differ by a few pixels.
 
 ## Regression test
 

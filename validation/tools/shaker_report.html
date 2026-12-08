@@ -12,7 +12,7 @@
   #list div { padding: 3px 8px; cursor: pointer; display: flex; justify-content: space-between; gap: 6px; }
   #list div.selected { background: #35507a; }
   .badge { white-space: nowrap; font-size: 12px; }
-  .bad { color: #ff7b6b; } .good { color: #7bd88f; } .none { color: #777; }
+  .bad { color: #ff7b6b; } .local { color: #f2b35e; } .good { color: #7bd88f; } .none { color: #777; }
   main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
   header { padding: 8px; border-bottom: 1px solid #444; display: flex; flex-wrap: wrap; gap: 14px; align-items: center; }
   #view { overflow: auto; flex: 1; padding: 0 12px 40px; }
@@ -58,6 +58,8 @@ let crtc = +(params.get("crtc") || 0), current = params.get("test"), shown = [];
 
 const threshold = () => +$("threshold").value;
 const differs = s => s.score !== null && s.score > threshold();
+// few blocks differ over the picture, but they make a solid patch: not a match
+const local = s => s.score !== null && !differs(s) && s.patch >= DATA.patch;
 const lost = s => s.played && !s.ours;
 const shotsOf = test => test.rows.map(r => r.crtc[crtc]).filter(Boolean);
 const worstOf = test => Math.max(0, ...shotsOf(test).map(s => lost(s) ? 101 : s.score ?? 0));
@@ -66,7 +68,7 @@ function renderCrtcs() {
   $("crtc").innerHTML = [0, 1, 2, 3, 4].map(c => {
     const all = DATA.tests.flatMap(t => t.rows.map(r => r.crtc[c])).filter(Boolean);
     const run = all.some(s => s.played);
-    const note = run ? `${all.filter(differs).length} differ, ${all.filter(lost).length} missing` : "not run";
+    const note = run ? `${all.filter(differs).length} differ, ${all.filter(local).length} locally, ${all.filter(lost).length} missing` : "not run";
     return `<option value="${c}" ${c === crtc ? "selected" : ""}>CRTC ${c} (${note})</option>`;
   }).join("");
 }
@@ -76,14 +78,16 @@ function renderList() {
   shown = DATA.tests.filter(t => shotsOf(t).length)
     .filter(t => !q || (t.id + " " + t.name).toLowerCase().includes(q)
       || t.rows.some(r => r.hex.toLowerCase().includes(q)))
-    .filter(t => !$("only").checked || q || shotsOf(t).some(s => differs(s) || lost(s)));
+    .filter(t => !$("only").checked || q || shotsOf(t).some(s => differs(s) || local(s) || lost(s)));
   if ($("worst").checked) shown.sort((a, b) => worstOf(b) - worstOf(a));
   if (!shown.some(t => t.id === current)) current = shown[0]?.id;
   let module = "";
   $("list").innerHTML = shown.map(t => {
     const shots = shotsOf(t), bad = shots.filter(differs).length, gone = shots.filter(lost).length;
+    const near = shots.filter(local).length;
     const badge = !shots.some(s => s.played) ? '<span class="badge none">not run</span>'
       : bad || gone ? `<span class="badge bad">${bad ? bad + " ≠" : ""} ${gone ? gone + " ∅" : ""}</span>`
+      : near ? `<span class="badge local">${near} ~</span>`
       : '<span class="badge good">✓</span>';
     let head = "";
     if (!$("worst").checked && t.id[0] !== module) { module = t.id[0]; head = `<h4>Module ${module}</h4>`; }
@@ -102,13 +106,13 @@ function renderTest() {
   const archs = ARCHS.filter((a, i) => $("arch" + i).checked);
   const columns = `grid-template-columns: repeat(${archs.length + 1}, ${$("size").value}px)`;
   let rows = test.rows.filter(r => r.crtc[crtc]);
-  if ($("only").checked) rows = rows.filter(r => differs(r.crtc[crtc]) || lost(r.crtc[crtc]));
+  if ($("only").checked) rows = rows.filter(r => differs(r.crtc[crtc]) || local(r.crtc[crtc]) || lost(r.crtc[crtc]));
   $("view").innerHTML = failures + `<h2>${esc(test.id)}: ${esc(test.name)} <small class="none">${esc(test.desc)}</small></h2>`
     + (rows.length ? "" : "<p>No mismatch here on this CRTC.</p>")
     + rows.map(row => {
       const s = row.crtc[crtc];
       const offset = s.offset ? ` <span class="none">(bemu 1 px ${s.offset > 0 ? "right" : "left"} of AMSpiriT)</span>` : "";
-      const score = s.score === null ? "" : `<span class="${differs(s) ? "bad" : "good"}">${s.score} %</span>${offset}`;
+      const score = s.score === null ? "" : `<span class="${differs(s) ? "bad" : local(s) ? "local" : "good"}">${s.score} %${local(s) ? ", local difference" : ""}</span>${offset}`;
       const ours = s.ours
         ? `<img class="ours" src="${s.ours}" data-ref="${s.ref || ""}" draggable="false">`
         : missing(s.played ? "not captured" : "not run");
