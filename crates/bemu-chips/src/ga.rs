@@ -492,7 +492,11 @@ pub(crate) const MODE_WRITE_DELAY_TICKS: usize = 6;
 /// R3 usec after the HSYNC opens but "capped at 6 usec" (ACCC 9.3.1; the
 /// chronogram of 9.3.2, R2=46/R3=14, has the last `OUT` landing on C0=51 win,
 /// 6 usec after C0=46). Shaker AE agrees (see `latch_mode`).
-pub(crate) const MODE_LATCH_CAP_TICKS: u64 = 6 * 16;
+pub const MODE_LATCH_CAP_TICKS: u64 = 6 * 16;
+
+/// The cap of the CRTC 3 and 4 ASICs, a microsecond later: Shaker AE on the real 6128+ and
+/// cost-down 6128 has the write of "marker 08" still taken (first readable marker 09).
+pub const ASIC_MODE_LATCH_CAP_TICKS: u64 = 7 * 16;
 
 /// With R3l=2 (a CRTC 0) the mode is taken 1 usec after the HSYNC opens, a character before the end of the pulse
 /// (AMSpiriT probe: the switch of HBL's R3=2 pulses comes 1 usec earlier than the end of the HSYNC). The HSYNC
@@ -1083,6 +1087,8 @@ pub struct GateArray {
     /// The sync black (HSYNC-GA, VSYNC) of the last ticks, newest first (see [`SYNC_BLACK_LAG_TICKS`])
     sync_black_ring: History<bool, { CRTC4_SYNC_BLACK_LAG_TICKS + 1 }>,
     sync_black_lag: usize,
+    /// See [`MODE_LATCH_CAP_TICKS`], [`ASIC_MODE_LATCH_CAP_TICKS`].
+    mode_latch_cap: u64,
     rgb_delayed: bool,
     /// Ticks since the video byte being displayed was loaded (see [`DISPEN_LATCH_TICKS`])
     byte_tick: usize,
@@ -1192,6 +1198,7 @@ impl Default for GateArray {
             blank_ring: History::new(None),
             sync_black_ring: History::new(false),
             sync_black_lag: SYNC_BLACK_LAG_TICKS,
+            mode_latch_cap: MODE_LATCH_CAP_TICKS,
             byte_tick: 0,
             byte_pens: [(Pen::Border, true, false); DISPEN_LATCH_TICKS],
             byte_shown: [None; DISPEN_LATCH_TICKS + 1],
@@ -1915,6 +1922,11 @@ impl GateArray {
         self.sync_black_lag = ticks.min(CRTC4_SYNC_BLACK_LAG_TICKS);
     }
 
+    /// Ticks into an HSYNC after which the video mode is taken at the latest.
+    pub fn set_mode_latch_cap_ticks(&mut self, ticks: u64) {
+        self.mode_latch_cap = ticks;
+    }
+
     /// CRTCs 3 and 4: the C-VSYNC also needs the CRTC's VSYNC (see `c_vsync_needs_crtc_vsync`).
     pub fn set_c_vsync_needs_crtc_vsync(&mut self, needs: bool) {
         self.c_vsync_needs_crtc_vsync = needs;
@@ -2038,7 +2050,7 @@ impl Chip for GateArray {
         }
         if self.hsync_ga && !self.mode_latched {
             if let HSyncCounter::HSync(n) = self.hsync_counter {
-                if n as u64 + 1 >= MODE_LATCH_CAP_TICKS {
+                if n as u64 + 1 >= self.mode_latch_cap {
                     self.latch_mode(0);
                 } else if self.crtc_hsync_two_wide && n as u64 + 1 >= MODE_LATCH_TWO_WIDE_TICKS {
                     self.latch_mode(MODE_WRITE_DELAY_TWO_WIDE_TICKS);

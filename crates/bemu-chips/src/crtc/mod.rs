@@ -386,10 +386,11 @@ impl Crtc {
         // character (8 mode 2 pixels) before or after the edge the character clock would give.
         // Borderline (Pulpo Corrosivo) builds its letters with R8=#30/#00 every 4 us: lines
         // started one character early and an 8 pixel strip of the wrong palette at each edge.
-        if r == 8 {
+        // ACCC 18.2.3: so is R6 on a CRTC 1, wherever C0 stands (Shaker AP J).
+        if r == 8 || (r == 6 && self.chip.shows_r6_at_once()) {
             let before = self.chip.display_skew(previous.r8);
             let now = self.chip.display_skew(self.core.regs[8]);
-            if before != now {
+            if r == 6 || before != now {
                 let horizontal_border = match now {
                     DisplaySkew::Delayed(chars) => self.core.border_history[usize::from(chars)],
                     DisplaySkew::Blanked => true,
@@ -406,28 +407,29 @@ impl Crtc {
         // On CRTC 1 so does R3l=0, whatever C3l (ACCC §14.4.2; Shaker AY A).
         if r == 3 && self.core.hsync() {
             let new_r3l = self.core.regs[3] & 0x0f;
+            // (a 0 that stands for 16, CRTC 2, is not reached: the pulse that just started
+            // runs its 16 characters, Shaker BI A on the real CPC)
             let jit = self.chip.supports_r3_jit()
                 && new_r3l == self.core.hsc
-                && previous.r3l > self.core.hsc;
+                && previous.r3l > self.core.hsc
+                && !(new_r3l == 0 && self.chip.hsync_width(0).is_some());
             let cancelled = new_r3l == 0 && self.chip.zero_r3_cancels_running_hsync();
             if jit || cancelled {
                 self.core.off(CrtcPin::HS);
             }
         }
         // ACCC §17.5: R1=0 written after C0=0 is too late for this line
-        if r == 1 && self.core.regs[1] == 0 && self.core.hcc > 0 {
+        if r == 1
+            && self.core.regs[1] == 0
+            && (self.core.hcc > 0 || !self.chip.acknowledges_r1_zero_on_c0_zero())
+        {
             self.core.r1_zero_late = true;
         }
         // ACCC §17.4: "the condition C0=R1 is considered immediately on a
         // line", and it can be met several times in one line by reprogramming
         // R1: the video pointer is updated (on the last scan line of the
         // row) and the BORDER starts at once.
-        if r == 1
-            && self.core.hcc == self.core.regs[1]
-            && (self.core.regs[1] != 0
-                || self.core.hcc != 0
-                || self.chip.acknowledges_r1_zero_on_c0_zero())
-        {
+        if r == 1 && self.chip.compares_r1_at_write() && self.core.hcc == self.core.regs[1] {
             self.chip.r1_reached(&mut self.core);
             self.core.border_history[0] = true;
             self.core.r1_latch = true;
@@ -729,7 +731,7 @@ impl Crtc {
 
         // ACCC §19.7.2: in interlace, on an even frame the VSYNC starts in the middle of the line
         // (C0=R0/2)
-        let mid_vsync_wait = core.interlaced() && !core.parity_frame && core.hcc < core.regs[0] / 2;
+        let mid_vsync_wait = chip.mid_vsync(core) && core.hcc < core.regs[0] / 2;
         chip.before_vsync_check(core);
         if core.vcc != core.regs[7] {
             core.vsync_ended_on_r7 = false;
@@ -1246,6 +1248,90 @@ mod test {
             crtc.update_memory_address();
         }
         assert_eq!(more, 11, "C3l goes from 6 round to 1");
+    }
+
+    /// An R1 written equal to C0 raises the BORDER at once, except on the ASICs, where it only
+    /// reaches the comparators with the next character (ACCC 17.4, 17.5.2; Shaker AO H and I).
+    #[test]
+    fn test_r1_written_on_its_own_character() {
+        for kind in [CrtcType::Crtc0, CrtcType::Crtc3, CrtcType::Crtc4] {
+            let at_once = kind == CrtcType::Crtc0;
+            for c0 in [0, 20] {
+                let mut crtc = Crtc::from(kind);
+                crtc.regs[0] = 63;
+                crtc.regs[1] = 64;
+                for _ in 0..64 {
+                    crtc.update_memory_address();
+                }
+                while crtc.hcc != c0 {
+                    crtc.update_memory_address();
+                }
+                crtc.do_write_register(1, c0);
+                assert_eq!(crtc.r1_latch, at_once, "{kind:?}, R1={c0}");
+                crtc.update_memory_address();
+                assert_eq!(crtc.r1_latch, at_once, "{kind:?}, R1={c0}, next character");
+            }
+        }
+    }
+
+    /// CRTC 2, where R3l=0 stands for 16: writing it on the first character of an HSYNC does not
+    /// stop it (ACCC 14.4.1; Shaker BI A).
+    #[test]
+    fn test_crtc2_r3_zero_on_the_first_character() {
+        let mut crtc = Crtc::from(CrtcType::Crtc2);
+        crtc.regs[3] = 14;
+        while !crtc.hsync() {
+            crtc.update_memory_address();
+        }
+        assert_eq!(crtc.hsc, 0);
+        crtc.do_write_register(3, 0);
+        let mut length = 0;
+        while crtc.hsync() {
+            length += 1;
+            assert!(length <= 16, "HSYNC never ended");
+            crtc.update_memory_address();
+        }
+        assert_eq!(length, 16);
+    }
+
+    /// ACCC 19.7.2/19.7.3: MID-VSYNC on even frames, except on the ASICs with R7=0, which go by
+    /// the parity of the frame before (Shaker CO).
+    #[test]
+    fn test_mid_vsync_parity() {
+        for kind in [CrtcType::Crtc0, CrtcType::Crtc3, CrtcType::Crtc4] {
+            let mut crtc = Crtc::from(kind);
+            crtc.regs[8] = 3;
+            for (c4, odd) in [(0u8, false), (0, true), (30, false), (30, true)] {
+                crtc.core.vcc = c4.into();
+                crtc.core.parity_frame = odd;
+                let swapped = c4 == 0 && kind != CrtcType::Crtc0;
+                assert_eq!(
+                    crtc.chip.mid_vsync(&crtc.core),
+                    odd == swapped,
+                    "{kind:?}, C4={c4}, odd={odd}"
+                );
+            }
+        }
+    }
+
+    /// ACCC 18.2.3: CRTC 1 shows an R6=0 BORDER, and its end, where the write lands (Shaker AP J).
+    #[test]
+    fn test_crtc1_r6_zero_at_once() {
+        let mut crtc = Crtc::from(CrtcType::Crtc1);
+        crtc.regs[0] = 63;
+        crtc.regs[1] = 40;
+        crtc.regs[6] = 25;
+        crtc.regs[4] = 38;
+        crtc.regs[9] = 7;
+        // (past the first line, whose R6=0 latches the BORDER for the frame)
+        for _ in 0..64 * 8 * 2 + 10 {
+            crtc.update_memory_address();
+        }
+        assert!(crtc.get_pin(CrtcPin::DE));
+        crtc.do_write_register(6, 0);
+        assert!(!crtc.get_pin(CrtcPin::DE));
+        crtc.do_write_register(6, 25);
+        assert!(crtc.get_pin(CrtcPin::DE));
     }
 
     #[test]

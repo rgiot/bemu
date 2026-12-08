@@ -192,6 +192,10 @@ impl CrtcChip for Asic {
         true
     }
 
+    fn compares_r1_at_write(&self) -> bool {
+        false
+    }
+
     fn due_writes(&mut self) -> Option<Vec<(u8, u8)>> {
         if self.pending.is_empty() {
             return None;
@@ -345,12 +349,24 @@ impl CrtcChip for Asic {
 
     // ---- VSYNC ----
 
+    /// ACCC 19.7.3: with R7=0 the VSYNC is decided before ParityFrame switches, so it goes by the
+    /// parity of the frame that ended (Shaker CO).
+    fn mid_vsync(&self, core: &Core) -> bool {
+        core.interlaced() && (core.parity_frame == (core.vcc.value() == 0))
+    }
+
     /// ACCC §16.4.4: only on a row's first line (C9=0, or ParityC9 in IVM) at C0=0 (C0=R0/2 for
-    /// the MID-VSYNC): an R7 set to C4 later in the row does nothing.
+    /// the MID-VSYNC): an R7 set to C4 later in the row does nothing. ACCC 19.7.1: in IVM with R9
+    /// odd, on an odd frame, the VSYNC of an odd C4 waits for the row's second line.
     fn vsync_may_start_here(&self, core: &Core) -> bool {
-        core.vlc.value() == u8::from(core.ivm_lines && core.parity_c9)
+        let late = core.ivm_lines
+            && core.regs[9] & 1 != 0
+            && core.parity_frame
+            && core.vcc.value() & 1 != 0;
+        let line = u8::from(core.ivm_lines && core.parity_c9) + if late { 2 } else { 0 };
+        core.vlc.value() == line
             && core.hcc
-                == if core.interlaced() && !core.parity_frame {
+                == if self.mid_vsync(core) {
                     core.regs[0] / 2
                 } else {
                     0

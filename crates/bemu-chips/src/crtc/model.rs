@@ -207,6 +207,23 @@ pub trait CrtcChip: Debug + Send {
         true
     }
 
+    /// ACCC 17.4: an R1 written equal to C0 is acted on at once. Not on the ASICs, where a value
+    /// reaches the comparators with the next character (Shaker AO H and I).
+    fn compares_r1_at_write(&self) -> bool {
+        true
+    }
+
+    /// ACCC 19.7.2: the VSYNC of this C4 is a MID-VSYNC (begins at C0=R0/2): on even frames of
+    /// the interlace modes.
+    fn mid_vsync(&self, core: &Core) -> bool {
+        core.interlaced() && !core.parity_frame
+    }
+
+    /// ACCC 18.2.3: an R6 write changes the BORDER at once.
+    fn shows_r6_at_once(&self) -> bool {
+        false
+    }
+
     // ---- HSYNC ----
 
     /// First thing on each character, before the HSYNC is counted.

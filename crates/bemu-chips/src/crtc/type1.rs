@@ -149,6 +149,10 @@ impl CrtcChip for Crtc1 {
 
     // ---- HSYNC ----
 
+    fn shows_r6_at_once(&self) -> bool {
+        true
+    }
+
     fn chains_hsync_without_reset(&self) -> bool {
         true
     }

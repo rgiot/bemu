@@ -1986,6 +1986,10 @@ impl Motherboard {
             CrtcType::Crtc4 => bemu_chips::ga::CRTC4_SYNC_BLACK_LAG_TICKS,
             _ => bemu_chips::ga::SYNC_BLACK_LAG_TICKS,
         });
+        self.ga.set_mode_latch_cap_ticks(match crtc_type {
+            CrtcType::Crtc3 | CrtcType::Crtc4 => bemu_chips::ga::ASIC_MODE_LATCH_CAP_TICKS,
+            _ => bemu_chips::ga::MODE_LATCH_CAP_TICKS,
+        });
     }
 
     /// Fit a CRTC of another type while the machine runs: the registers (masked as the new
