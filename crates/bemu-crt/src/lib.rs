@@ -32,6 +32,21 @@ pub use pass::{CrtPass, GpuContext, GpuFrame};
 #[cfg(feature = "kernels")]
 pub use cubecl::wgpu::wgpu;
 
+/// The graphics APIs to try for a GPU, best first: those of `WGPU_BACKEND` when it is set
+/// (`dx12`, `vulkan`...), else DX12 then Vulkan on Windows, where Intel's Vulkan driver for
+/// older chips (igvk64.dll) crashes, and wgpu's own choice elsewhere.
+#[cfg(feature = "kernels")]
+pub fn gpu_backends() -> Vec<wgpu::Backends> {
+    if let Some(backends) = wgpu::Backends::from_env() {
+        return vec![backends];
+    }
+    if cfg!(windows) {
+        vec![wgpu::Backends::DX12, wgpu::Backends::VULKAN]
+    } else {
+        vec![wgpu::Backends::default()]
+    }
+}
+
 #[cfg(all(test, feature = "kernels", crt_cpu))]
 mod kernel_tests;
 

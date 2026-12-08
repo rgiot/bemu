@@ -73,6 +73,11 @@ egui-winit = { version = "0.37", optional = true, default-features = false, feat
 minifb = "0.28.0"
 
 # wgpu needs a native backend per OS; "vulkan" alone leaves macOS with none.
+# Windows also gets DX12, tried first (see `gpu_backends`): Intel's Vulkan driver for older chips
+# (igvk64.dll) crashes.
+[target.'cfg(windows)'.dependencies]
+wgpu = { version = "30", optional = true, default-features = false, features = ["wgsl", "vulkan", "dx12"] }
+
 [target.'cfg(target_os = "macos")'.dependencies]
 wgpu = { version = "30", optional = true, default-features = false, features = ["wgsl", "metal"] }
 

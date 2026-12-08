@@ -26,7 +26,7 @@ pub use gpu::wait_for;
 #[cfg(all(feature = "crt-gpu", not(target_arch = "wasm32")))]
 pub use bemu_crt::{Backend, KernelCrt};
 #[cfg(feature = "crt-gpu")]
-pub use bemu_crt::{CrtPass, GpuContext, GpuFrame};
+pub use bemu_crt::{gpu_backends, CrtPass, GpuContext, GpuFrame};
 #[cfg(feature = "crt-gpu")]
 pub use gpu::{Blit, FrameTexture, Resampler};
 #[cfg(feature = "crt-gpu")]
