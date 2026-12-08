@@ -85,6 +85,13 @@ const SETTLE_US: u64 = 15_000;
 /// ready: the user's 6128 polls it in 164.9 us a turn (SEEKJIT3), where the program's own delays
 /// and an instant answer make 123.9 us; a 71 us answer gives 165.2 (the value of SEEKJIT3 during a seek).
 const SENSE_INTERRUPT_US: u64 = 71;
+/// READ ID on a real 765 (NEC D765A, Zilog): the MSR reads &10 (CB) for a while once the
+/// command is complete, &70 (CB, EXM, DIO) while it looks for an ID, &10 again for a sample or
+/// two, then &D0 with the result. Open Tower Defense samples the MSR every 11 us during nine
+/// READ IDs and takes a chip that skips these phases for an emulator.
+const READ_ID_SETUP_US: u64 = 200;
+/// From the end of the ID field to RQM of the result (MSR &10 meanwhile).
+const READ_ID_END_US: u64 = 16;
 /// Bytes between the index hole and the first sector's sync (gap 4a, sync, IAM, gap 1).
 const TRACK_HEAD_BYTES: u64 = 146;
 
@@ -528,6 +535,8 @@ pub struct Fdc {
     now_us: u64,
     /// RQM only rises from this instant on.
     rqm_at: u64,
+    /// READ ID looks for an ID (MSR &70) from the first instant until the second.
+    id_search: (u64, u64),
     /// Where the head is on the track, as an instant: the next sector to search starts here.
     t_cursor: u64,
     /// The instant the first data byte of the sector being transferred passes under the head.
@@ -569,6 +578,7 @@ impl Default for Fdc {
             timing: false,
             now_us: 0,
             rqm_at: 0,
+            id_search: (0, 0),
             t_cursor: 0,
             data_t0: 0,
             step_us: 12_000,
@@ -873,6 +883,13 @@ impl Fdc {
             let mut st = self.st | self.seeking;
             if self.now_us < self.rqm_at {
                 st &= !msr::RQM;
+                if self.phase == Phase::Result && self.current_cmd == Cmd::ReadId {
+                    let (from, until) = self.id_search;
+                    st &= !msr::DIO;
+                    if (from..until).contains(&self.now_us) {
+                        st |= msr::EXM | msr::DIO;
+                    }
+                }
             }
             st
         } else {
@@ -1314,6 +1331,7 @@ impl Fdc {
     fn do_read_id(&mut self) {
         let unit = self.unit();
         let head = self.head();
+        self.id_search = (0, 0);
         self.st0 = self.st0_unit_head();
         self.st1 = 0;
         self.st2 = 0;
@@ -1326,17 +1344,23 @@ impl Fdc {
             self.st0 |= st0::IC_ABNORMAL;
             self.st1 |= st1::MA | st1::ND;
         } else {
+            if self.timing {
+                // the search only begins after the setup: the first ID it can see starts then
+                self.t_cursor += READ_ID_SETUP_US;
+            }
             self.sync_cursor(unit, head);
             let cursor = self.drives[unit].cursor;
             if self.timing {
+                let from = self.t_cursor;
                 match self.layout(unit, head) {
                     Some(layout) => {
                         let index = cursor % layout.id_end.len();
-                        self.t_cursor =
-                            occurrence(self.t_cursor, layout.id_end[index], layout.period);
+                        self.t_cursor = occurrence(from, layout.id_end[index], layout.period);
                     }
-                    None => self.t_cursor += 2 * self.turn_us(unit),
+                    None => self.t_cursor = from + 2 * self.turn_us(unit),
                 }
+                self.id_search = (from, self.t_cursor);
+                self.t_cursor += READ_ID_END_US;
             }
             let sectors = self.sectors(unit, head);
             if sectors.is_empty() {
