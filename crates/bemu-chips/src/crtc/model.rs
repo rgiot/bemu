@@ -218,6 +218,13 @@ pub trait CrtcChip: Debug + Send {
         false
     }
 
+    /// ACCC §15.3.4: when C0=R2 falls on the character an HSYNC ends, CRTC 1 drops the signal
+    /// and raises it again too fast to be seen, without zeroing C3l: the new HSYNC lasts until the
+    /// counter comes round to R3l (or R3l is rewritten), and the Gate Array counts it from there.
+    fn chains_hsync_without_reset(&self) -> bool {
+        false
+    }
+
     /// A character of the running HSYNC has been counted (C3l is up to date).
     fn hsync_counted(&mut self, _core: &mut Core) {}
 

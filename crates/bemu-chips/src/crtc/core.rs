@@ -39,6 +39,8 @@ pub struct Core {
     pub vtac: u8,
     /// C3l, the HSYNC character counter.
     pub hsc: u8,
+    /// The HSYNC restarted on this character (ACCC §15.3.4).
+    pub hsync_restarted: bool,
     /// The frame is in its vertical adjustment (R5 lines and/or the interlace line).
     pub(super) in_vertical_adjust: bool,
     /// An extra interlace line follows the R5 lines of this frame.
@@ -140,6 +142,7 @@ impl Default for Core {
             hdc: 0,
             vtac: 0,
             hsc: 0,
+            hsync_restarted: false,
             in_vertical_adjust: false,
             interlace_extra_line: false,
             vsync_skips_first_line_end: false,

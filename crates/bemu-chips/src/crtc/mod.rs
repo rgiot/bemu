@@ -489,6 +489,12 @@ impl Crtc {
         self.core.phase_ticks
     }
 
+    /// The HSYNC ended and started again on this character without its signal being seen low
+    /// (see [`CrtcChip::chains_hsync_without_reset`]): true for the whole character.
+    pub fn hsync_restarted(&self) -> bool {
+        self.core.hsync_restarted
+    }
+
     /// Ticks by which the running HSYNC started late (R2.JIT), else 0.
     pub fn hsync_late_ticks(&self) -> u8 {
         self.core.hsync_late_ticks
@@ -599,6 +605,7 @@ impl Crtc {
         // it count up to 15 and come back round: 0 is only the value that is "never early to
         // reach". (CRTC 1 cancels the HSYNC when R3l=0 is written, in `write_register`.)
         let hsync_before = core.hsync();
+        core.hsync_restarted = false;
         if core.hsync() {
             core.hsc = (core.hsc + 1) & 0x0f;
             chip.hsync_counted(core);
@@ -709,7 +716,12 @@ impl Crtc {
             && chip.hsync_width(core.regs[3]).is_some()
         {
             chip.hsync_starting(core);
-            core.hsc = 0;
+            // ACCC §15.3.4: C0=R2 on the character the HSYNC ends: C3l is not zeroed
+            if hsync_before && chip.chains_hsync_without_reset() {
+                core.hsync_restarted = true;
+            } else {
+                core.hsc = 0;
+            }
             core.on(CrtcPin::HS);
             core.hsync_late_ticks = 0;
             core.hdc = 0;
@@ -1206,6 +1218,34 @@ mod test {
             extra > 5,
             "HSYNC must overflow the 4-bit counter, got {extra}"
         );
+    }
+
+    /// ACCC §15.3.4: with R0=1, R2=0 and R3=6, C0=R2 comes back on the character the HSYNC ends.
+    /// CRTC 1 starts it again without zeroing C3l, so an R3=1 written then does not stop it
+    /// before the counter has come round (Shaker DH).
+    #[test]
+    fn test_crtc1_chained_hsync_keeps_its_counter() {
+        let mut crtc = Crtc::from(CrtcType::Crtc1);
+        crtc.regs[0] = 1;
+        crtc.regs[2] = 0;
+        crtc.regs[3] = 6;
+        while !crtc.hsync() {
+            crtc.update_memory_address();
+        }
+        for _ in 0..6 {
+            assert!(!crtc.hsync_restarted());
+            crtc.update_memory_address();
+        }
+        assert!(crtc.hsync() && crtc.hsync_restarted());
+        assert_eq!(crtc.hsc, 6);
+        crtc.regs[3] = 1;
+        let mut more = 0;
+        while crtc.hsync() && !(more > 0 && crtc.hsync_restarted()) {
+            more += 1;
+            assert!(more <= 16, "HSYNC never ended");
+            crtc.update_memory_address();
+        }
+        assert_eq!(more, 11, "C3l goes from 6 round to 1");
     }
 
     #[test]

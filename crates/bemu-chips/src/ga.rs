@@ -1097,6 +1097,10 @@ pub struct GateArray {
     hsync_pipe: History<bool, HSYNC_GA_DELAY_TICKS>,
     hsync_ga: bool,
     hsync_ga_prev: bool,
+    /// A CRTC HSYNC restarted without being seen low (ACCC 15.3.4), delayed like `hsync_pipe`.
+    restart_pipe: History<bool, HSYNC_GA_DELAY_TICKS>,
+    restart_signal: bool,
+    restart_ga: bool,
     /// Video mode decided at the last HSYNC end, applied one pixel later.
     pending_mode: Option<VideoMode>,
     /// Ticks left before the pending mode applies (see [`MODE_SWITCH_DELAY_TICKS`])
@@ -1195,6 +1199,9 @@ impl Default for GateArray {
             abs_tick: 0,
             hsync_pipe: History::new(false),
             hsync_ga: false,
+            restart_pipe: History::new(false),
+            restart_signal: false,
+            restart_ga: false,
             hsync_ga_prev: false,
             pending_mode: None,
             pending_mode_wait: 0,
@@ -1930,6 +1937,11 @@ impl GateArray {
         self.blank_window = self.blank_pipe.delay(window);
     }
 
+    /// The CRTC's HSYNC has just restarted: the Gate Array counts it from its beginning again.
+    pub fn set_crtc_hsync_restarted(&mut self, restarted: bool) {
+        self.restart_signal = restarted;
+    }
+
     pub fn set_blank_window_late_ticks(&mut self, ticks: u8) {
         self.blank_late_ticks = ticks;
     }
@@ -1992,6 +2004,11 @@ impl Chip for GateArray {
         // the HSYNC as the GA sees it, a few pixels after the CRTC raised it
         self.hsync_ga_prev = self.hsync_ga;
         self.hsync_ga = self.hsync_pipe.delay(self.get_pin(GateArrayPin::HSYNC));
+        let restart = self.restart_pipe.delay(self.restart_signal);
+        let restarted = restart && !std::mem::replace(&mut self.restart_ga, restart);
+        if !restart {
+            self.restart_ga = false;
+        }
 
         if let Some(left) = self.interrupt_delay {
             if left <= 1 {
@@ -2014,6 +2031,8 @@ impl Chip for GateArray {
             self.hsync_counter = HSyncCounter::HSync(0);
         } else if self.hsync_ga_prev && !self.hsync_ga {
             self.manage_hsync_end();
+        } else if restarted && self.hsync_ga {
+            self.hsync_counter = HSyncCounter::HSync(0);
         } else if self.hsync_ga {
             self.hsync_counter.inc();
         }

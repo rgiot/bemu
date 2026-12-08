@@ -149,6 +149,10 @@ impl CrtcChip for Crtc1 {
 
     // ---- HSYNC ----
 
+    fn chains_hsync_without_reset(&self) -> bool {
+        true
+    }
+
     fn zero_r3_cancels_running_hsync(&self) -> bool {
         true
     }

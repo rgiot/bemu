@@ -1048,6 +1048,8 @@ impl Motherboard {
         self.ga
             .set_crtc_hsync_two_wide(self.crtc.hsync_blank_window());
         self.ga
+            .set_crtc_hsync_restarted(self.crtc.hsync_restarted());
+        self.ga
             .set_blank_window_late_ticks(self.crtc.blank_window_late_ticks());
         self.ga.tick();
         if self.ram_banking {

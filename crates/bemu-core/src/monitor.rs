@@ -87,6 +87,9 @@ const MONITOR_HPULSE_MAX: usize = 128;
 /// same sync complex. The beam follows it by 1 to 3 ticks a line.
 const MONITOR_PULL_DEAD_WIDTH: i32 = 9;
 const MONITOR_PULL_DEADZONE: i64 = 6 * 16;
+/// Where a pulse glued behind the line sync starts, from the start of the latter.
+const MONITOR_PULL_GLUED: std::ops::RangeInclusive<i64> =
+    MONITOR_PULL_DEADZONE - 1..=MONITOR_PULL_DEADZONE;
 const MONITOR_PULL_FLAT_LATE: i64 = 422;
 const MONITOR_PULL_END_LATE: i64 = 496;
 /// A second sync up to this far ahead of the line sync still pulls (see `discriminate`).
@@ -793,6 +796,13 @@ impl Monitor {
         // pulses a line) AMSpiriT, and the real CPC's photo, go by the last one before the line sync:
         // the picture is pulled right by about 10 pixels, as by that pulse alone
         let last = self.pulses.last().copied();
+        // a single other pulse glued behind the previous line sync, 2 usec after its end, is the
+        // chained HSYNC of a CRTC 1 (ACCC 15.3.4) and pulls like any late one (Shaker DH B1 on
+        // AMSpiriT and the real CPC's photo). With two such pairs a line (DH B2) they do not.
+        let glued = self.pulses.len() == 1
+            && self.last_sync_start.zip(last).is_some_and(|(previous, (other, _))| {
+                MONITOR_PULL_GLUED.contains(&((other - previous) as i64))
+            });
         if let (Some(previous), Some((other, width))) = (self.last_sync_start, last.as_ref()) {
             // late for the previous sync
             let after = (*other - previous) as i64;
@@ -807,7 +817,7 @@ impl Monitor {
                     ((pull as i64 * (end - distance) + (end - flat) / 2) / (end - flat)) as i32
                 }
             };
-            if after > MONITOR_PULL_DEADZONE && after < MONITOR_PULL_END_LATE {
+            if (after > MONITOR_PULL_DEADZONE || glued) && after < MONITOR_PULL_END_LATE {
                 target = -taper(
                     late_pull,
                     after,
@@ -845,10 +855,12 @@ impl Monitor {
             self.releasing = self.releasing * 5 / 8;
             self.next_shift = self.releasing / 16;
         } else {
-            self.releasing = 0;
-            let error = target - self.next_shift;
-            let step = if error.abs() > 5 { 3 } else { 1 };
-            self.next_shift += error.signum() * step.min(error.abs());
+            // 3/8 of the way left each line (AMSpiriT Lite: 8, 14, 18, 20, 22 for 23)
+            if self.releasing == 0 {
+                self.releasing = self.next_shift * 16;
+            }
+            self.releasing += (target * 16 - self.releasing) * 3 / 8;
+            self.next_shift = (self.releasing + 8 * self.releasing.signum()) / 16;
         }
     }
 
