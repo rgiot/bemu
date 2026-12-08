@@ -726,25 +726,44 @@ impl CslRunner {
     }
 
     /// Published scripts that cannot work as written, corrected before they are played (each
-    /// change is listed in the report's `ignored`). Shaker 2.7's module A scripts press SPACE
-    /// while a test still runs, so the next key is spent leaving its result screen and the screens
-    /// after it are never reached: after the AU key ('U', which has a 9th sub-test in 2.7: 16 s,
-    /// as CPCSyntaxError does; AI was lost) and after '4' (the CRTC 1-4 scripts wait 8 s where
-    /// A4 takes longer: A8 was lost on CRTC 2, A5 and A6 on CRTC 3).
+    /// change is listed in the report's `ignored`).
+    ///
+    /// WE SHOULD NOT MODIFY THE WAITS OF A PUBLISHED SCRIPT: a test that outlasts its wait is
+    /// first a suspected timing bug of bemu, and a longer wait would hide it. Do not add an entry
+    /// here without having shown that another emulator or a real CPC takes as long.
+    ///
+    /// Shaker 2.7's scripts press SPACE while a test still runs, so the next key is spent leaving
+    /// its result screen and the screens after it are never reached.
+    /// - Module A: after the AU key ('U', which has a 9th sub-test in 2.7: 16 s, as
+    ///   CPCSyntaxError does; AI was lost) and after '4' (the CRTC 1-4 scripts wait 8 s where A4
+    ///   takes longer: A8 was lost on CRTC 2, A5 and A6 on CRTC 3). Not checked as said above.
+    /// - Module B on CRTC 1: BF0 searches R4 for 47 s, in bemu as in AMSpiriT Lite 1.18.3, and the
+    ///   script waits 30 s (its comment is "???"): BCAPS was lost.
     fn apply_errata(&mut self, text: String) -> String {
-        const WAITS: [(&str, &str, &str); 2] = [
-            ("'U'", "14000000", "16000000"),
-            ("'4'", "8000000", "10000000"),
+        // (module disc, only for this `crtc_select`, key, published wait, wait played)
+        const WAITS: [(&str, Option<&str>, &str, &str, &str); 3] = [
+            ("SHAKE27A", None, "'U'", "14000000", "16000000"),
+            ("SHAKE27A", None, "'4'", "8000000", "10000000"),
+            ("SHAKE27B", Some("1A"), r"'\(FN0)'", "30000000", "50000000"),
         ];
-        if !text.contains("SHAKE27A") {
+        if !WAITS.iter().any(|(disc, ..)| text.contains(disc)) {
             return text;
         }
         let mut lines: Vec<String> = text.lines().map(str::to_owned).collect();
         let instruction = |line: &str| line.split(';').next().unwrap_or("").trim().to_owned();
+        let wanted: Vec<_> = WAITS
+            .iter()
+            .filter(|(disc, crtc, ..)| {
+                text.contains(disc)
+                    && crtc.map_or(true, |c| {
+                        lines.iter().any(|l| instruction(l) == format!("crtc_select {c}"))
+                    })
+            })
+            .collect();
         for n in 0..lines.len() {
-            let Some(&(key, short, long)) = WAITS
+            let Some(&&(_, _, key, short, long)) = wanted
                 .iter()
-                .find(|(key, _, _)| instruction(&lines[n]) == format!("key_output {key}"))
+                .find(|(_, _, key, ..)| instruction(&lines[n]) == format!("key_output {key}"))
             else {
                 continue;
             };
@@ -2124,6 +2143,20 @@ mod test {
             "the lone archive stands in"
         );
         assert_eq!(notes.len(), 1);
+    }
+
+    /// Shaker 2.7 module B: the wait after BF0 is lengthened on CRTC 1 only.
+    #[test]
+    fn shaker_27_bf0_wait_erratum() {
+        let script = |crtc: &str| {
+            format!("crtc_select {crtc}\nkey_output 'RUN\"SHAKE27B.BIN\"\\(RET)'\nkey_output '\\(FN0)'\nwait 30000000\t; ???\n")
+        };
+        let mut runner = CslRunner::new(std::env::temp_dir());
+        let fixed = runner.apply_errata(script("1A"));
+        assert_eq!(fixed.lines().nth(3), Some("wait 50000000"));
+        let fixed = runner.apply_errata(script("0"));
+        assert_eq!(fixed.lines().nth(3), Some("wait 30000000\t; ???"));
+        assert_eq!(runner.report.ignored.len(), 1);
     }
 
     /// Shaker 2.7 module A: the wait after the AU key is lengthened, nothing else changes.
