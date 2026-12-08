@@ -169,6 +169,12 @@ pub trait CrtcChip: Debug + Send {
         true
     }
 
+    /// R2 written with the running C0 raises the HSYNC at once, part-way through the character
+    /// (ACCC 14.7.1).
+    fn supports_r2_jit(&self) -> bool {
+        true
+    }
+
     /// A write the chip applies later (the ASICs): true when it is queued.
     fn queue_write(&mut self, _r: u8, _v: u8) -> bool {
         false

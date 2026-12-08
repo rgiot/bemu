@@ -443,6 +443,7 @@ impl Crtc {
         // went by at the start of this character; the HSYNC it would have
         // raised starts now, part-way through it.
         if r == 2
+            && self.chip.supports_r2_jit()
             && self.core.hcc == self.core.regs[2]
             && !self.core.hsync()
             && self.hsync_width().is_some()
@@ -1672,6 +1673,29 @@ mod test {
         }
         crtc.do_write_register(2, 11);
         assert_eq!(crtc.hsync_blank_window(), Some(true));
+    }
+
+    /// ASICs: R2 is not delayed like most registers, and an R2 equal to the character that is
+    /// ending is too late (Shaker AR A and B).
+    #[test]
+    fn test_asic_late_r2() {
+        for kind in [CrtcType::Crtc3, CrtcType::Crtc4] {
+            for (r2, expected) in [(10, 0), (11, 2)] {
+                let mut crtc = crtc_with(kind, &[(3, 0x82)]);
+                while !(crtc.hcc == 10 && !crtc.get_pin(CrtcPin::HS)) {
+                    crtc.update_memory_address();
+                }
+                assert!(!crtc.chip.queue_write(2, r2), "R2 is taken at once");
+                crtc.do_write_register(2, r2);
+                assert!(!crtc.get_pin(CrtcPin::HS), "not on the character that ends");
+                let mut characters = 0;
+                for _ in 0..8 {
+                    crtc.update_memory_address();
+                    characters += u32::from(crtc.get_pin(CrtcPin::HS));
+                }
+                assert_eq!(characters, expected, "{kind:?} R2={r2}");
+            }
+        }
     }
 
     /// CRTC 0: an HSYNC whose counter goes round past 2 and meets R3l=2 later is not a
