@@ -50,8 +50,9 @@ jobs:
       - name: Prepare distribution
         shell: bash
         run: |
-          mkdir dist
+          mkdir -p dist/doc
           cp "target/release/${{ matrix.executable }}" README.md NOTICE.md LICENSE-MIT LICENSE-APACHE LICENSE-GPL-3.0 third_party/licenses.json dist/
+          cp doc/MANUAL.md dist/doc/
       - name: Archive Unix distribution
         if: runner.os != 'Windows'
         run: tar -czf "bemu-${{ matrix.name }}.tar.gz" -C dist .

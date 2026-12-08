@@ -1,430 +1,167 @@
+<div align="center">
+
 # bemu
 
-Amstrad CPC emulator written in Rust.
+**The Benediction emulator: an Amstrad CPC and CPC+ emulator in Rust, built for demo makers.**
 
-## Downloads
+[![Build](https://github.com/rgiot/bemu/actions/workflows/build.yml/badge.svg?branch=master)](https://github.com/rgiot/bemu/actions/workflows/build.yml?query=branch%3Amaster)
+![Platforms](https://img.shields.io/badge/platforms-Linux%20%7C%20macOS%20%7C%20Windows%20%7C%20Android%20%7C%20Web%20%7C%20libretro-blue)
+![Licence](https://img.shields.io/badge/source-MIT%20or%20Apache--2.0-green)
 
-The **Build distributions** workflow runs on pushes, pull requests and manual dispatch. Download
-its artifacts from a successful run's **Artifacts** section in GitHub Actions: Linux x86-64,
-macOS ARM64 and Windows x86-64 archives contain the executable; `bemu-web` contains the web
-package and demo; `bemu-android` contains the Android app, bemu-droid (its release and debug
-APKs). Extract the Unix tarballs to preserve executable permissions. Artifacts expire according
-to the repository's Actions retention policy.
+<img src="doc/screenshots/hbl.webp" width="768" alt="The HBL intro by Benediction running in bemu">
 
-The builds use the current default branch of `cpcsdk/rust.cpclib` as the sibling
-`rust.cpcdemotools` checkout. See [NOTICE.md](NOTICE.md) for the bundled ROMs and library licences.
-The web demo must be served over HTTP, as described in [bemu-web/README.md](bemu-web/README.md). The Android
-app, bemu-droid, is described in [bemu-droid/README.md](bemu-droid/README.md). `bemu-libretro` is a libretro core (RetroArch...): `cd crates/bemu-libretro && cargo build --release`, then `retroarch -L target/release/libbemu_libretro.dylib game.dsk`; its options are the model, the CRTC, the language and the autorun.
+*The HBL intro by Benediction*
 
-## Running the emulator
+[Features](#features) · [Screenshots](#screenshots) · [Accuracy](#accuracy) · [Download](#download) · [Quick start](#quick-start) · [Manual](doc/MANUAL.md)
 
-Use the example binary below to test the emulator:
+</div>
 
-```sh
-cargo run --example emulator
-```
+## Features
 
-### Machines
+### The machine
 
-`--model 464|664|6128` (default 6128; the CPC+ below) picks the firmware and BASIC (1.0 on the
-464, 1.1 on the others). The 464 and 664 have 64K: `--ram 128` (up to 576)
-adds a RAM expansion, banked through the same `&7Fxx` register as the 6128's
-second 64K. The 664 and 6128 have a disc interface; `--ddi` adds a DDI-1
-(AMSDOS and the FDC) to a 464, and `--no-disc` removes it. A snapshot
-(version 2 or later) runs on the model it was taken on, with its extra RAM
-as an expansion on a 464/664. In the library:
-`MotherboardBuilder::set_model`, `set_extra_ram_pages`, `set_disc_interface`.
+- **Every model**: CPC 464, 664, 6128, 464+, 6128+ and GX4000.
+- **Every CRTC**, types 0 to 4, and the three Gate Arrays (40007, 40008, 40010).
+- **The CPC+ ASIC**: 4096 colours, sprites, soft scroll, screen split, programmable raster interrupt, DMA sound.
+- **Up to 576K** of RAM. The CRTC, RAM and expansion cards can be changed while the machine runs.
 
-```sh
-cargo run --release -- --model 464 --ram 128 --ddi --dsk game.dsk
-```
+### Media
 
-### CPC+ and GX4000
+- **Discs**: DSK, extended DSK and HFE (including protections and weak bits).
+- **Drives**: 3", 3.5" and Gotek.
+- **Cartridges** (CPR) and **snapshots** (SNA).
+- **Tapes** (CDT/TZX).
+- **AMSDOS files**: load or run a BASIC or binary file directly, or copy it onto a disc.
+- Open any of these straight from an archive. `--autorun` finds the program on the disc and starts it.
 
-`--model 6128plus|464plus|gx4000` is a CPC+: its ASIC (`src/asic.rs`) replaces the CRTC
-(always type 3), the Gate Array, the PAL and the PPI, and a cartridge replaces the ROMs. The
-6128+ has 128K and a disc interface, the 464+ and the GX4000 64K (Arnold V specification).
-The system cartridge (firmware, BASIC, AMSDOS, Burnin' Rubber; French with `--french`) is built
-in; `--cart game.cpr` (or a zip archive, `archive.zip#game.cpr`) puts another one in the slot
-and makes the machine a 6128+ unless `--model` names another CPC+. In a CSL script:
-`cpc_model 4|5|6` and `rom_config C 0 'game.cpr'` (`rom_dir`), at the next `reset`.
+### Expansions
 
-```sh
-cargo run --release -- --cart sonic.cpr
-cargo run --release -- --model 6128plus --dsk demo.dsk   # f1 for BASIC, then RUN"
-```
+- Albireo
+- CPC Booster+
+- Dandanator Mini
+- Digiblaster
+- DMP2000 printer, which prints to PNG pages
+- M4 board, with Wi-Fi
+- Nova
+- PlayCity
+- Willy: OPL3 and General MIDI
 
-What the ASIC adds is emulated: the lock (the sequence on `&BCxx`), RMR2 (`&7Fxx`, `&A0-&BF`:
-the cartridge page of the lower ROM, where it is, the register page at `&4000`), the cartridge
-pages at `&C000` (`&DFxx`, `&80-&9F`), the 32 colours of 4096, the 16 sprites, the soft scroll
-(horizontal, vertical, the wider border), the screen split, the programmable raster interrupt,
-the vectored interrupts (IVR, DCSR) and the 3 sound DMA channels. Not yet: what an `IN` on the
-Gate Array or CRTC ports writes on a CPC+, the snapshot's `CPC+` chunk, the analogue
-joysticks (they read as nothing plugged), the vectored interrupt bug.
+### Operating systems
 
-### Discs and drives
+Built into the executable:
 
-`--dsk` (drive A) and `--dsk-b` take a DSK or extended DSK, an HFE image, or a zip archive:
-`--dsk games.zip` takes its first DSK/HFE file, `--dsk 'games.zip#Disk 1 side B.dsk'` that file of
-the archive. The same names work in a CSL `disk_insert`, with `--watch` (the archive is watched)
-and in the debug server's `/api/media`.
+- SymbOS
+- UniDOS
 
-An HFE image (version 1 or 3) stays what it is, the MFM bits of each track. It is read, decoded and
-written through the HxC floppy library (the `hxcfe` crate, `src/hfe.rs`): the FDC reads the sectors
-the library finds on each track, where they lie on it (CRC errors, deleted or missing marks, weak
-bits of HFE v3 as they are), sector writes go through the library and Format Track writes the whole
-track.
+### Applications
 
-`--save-discs` writes the discs back to their files when the CPC wrote to them: when the drive
-motor stops, when another disc replaces it and at the end. An HFE is saved as HFE v3, a DSK as an
-extended DSK, a disc taken from a zip archive replaces its entry (the other files are kept).
+Built into the executable:
 
-Drives are 3" ones by default, as on a 664/6128 and the DDI-1's FD-1: one head, so the FDC's side
-select is ignored and the side read is the side put up; F5 in the window turns the disc of drive A
-over (Shift+F5: drive B), which reads the other side of a double-sided image. `--drive-a 3.5`
-(`--drive-b 3.5`) makes it a double-sided 3.5" drive: the FDC selects the side, multi-track
-commands go on with side 1, Sense Drive Status reports two sides, and the head reaches track 82
-(42 on a 3" drive). The debug server's `POST /api/drive?drive=0&kind=3.5` and `&flip=1` do the
-same. `validation/demos/batman` has both: the 3" set and the one disc version for a 3.5" drive.
+- Orgams, the assembler
 
-```sh
-cargo run --release -- --drive-a 3.5 --dsk 'batman_forever.zip#Batman Forever (One disk version).dsk'
-```
+### For developers
 
-`--autorun` starts the disc in drive A (or the tape) by itself once the machine has booted, as a
-user would: `RUN"` of its program (its menu or loader, else its biggest file; CATART entries are
-not files), `|CPM` for a CP/M system disc, `|TAPE` then `RUN"` for `--cdt`. It is typed as soon
-as BASIC waits for a key (the firmware reaches KM WAIT CHAR: 0.8 s on a 6128, 3.7 s with UniDOS
-and the M4, whose ROMs boot for longer), before `--type`.
+> **bemu does not edit source code.** Write and build with the tools made for it: [cpclib](https://github.com/cpcsdk/rust.cpclib)'s VS Code extension (cpclib-vscode) and `bndbuild`, or any other cross-development workflow. bemu runs and debugs what they produce.
 
-```sh
-cargo run --release -- --dsk validation/Benediction/bnd4_package.dsk --autorun
-```
+- **Debugger windows**: registers, disassembly with the cost of each instruction in NOPs, memory, watches, call stack, CRTC, Gate Array, PSG and FDC.
+- **A disc viewer** that draws each track and sector as the drive turns.
+- **Breakpoints** on code, memory, I/O and raster position, with conditions in ACE's language, and NOP counters between two points.
+- **A BASIC debugger**: step by statement, stop at a line.
+- **An HTTP debug API** compatible with AMSpiriT Lite, documented by the emulator itself (OpenAPI).
+- **A beam overlay** showing where on screen the CPU wrote to the CRTC and Gate Array.
+- **Edit, assemble, see**: `--watch` reloads your disc or snapshot when the file changes.
+- **Automation**: headless runs, CSL scripts, screenshots, and recording to video, WAV or YM.
 
-## Menus and command palette
+### Comfort
 
-The window (the default, with the winit frontend) has a menu bar with every command of the
-emulator, from `doc/menu-ui.csv` (the menu specification, compiled into the binary by
-`build.rs`): media, debugger, machine, sound, video, tools. Ctrl+Shift+P opens the command
-palette: type a few letters of a command (`crtc 1`, `flip b`, `snapshot`), Enter runs it. A
-command that needs something asks it (an address, a value, a file in the system's own file dialog: a build without the `native-dialogs` feature has a small file browser instead). Files dropped on the window open as File > Open file does.
-`--no-menu` hides the menu bar (Tools > Show menu bar, or the palette, shows it again).
+CRT monitors drawn by the GPU (colour, green, grey, with curvature and afterglow), a menu bar and a command palette (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd>), symbolic or positional keyboard, and your last session restored at start.
 
-The debugger's windows come back at the next session as they were left: open, where they were
-(and as large, when sized by hand), each with its own settings (a Memory window's address and
-paging, a Disassembly window's bookmarks, its Registers section folded or not). They are kept in
-`workspace.json` of the configuration folder: `$BEMU_CONFIG_DIR`, else `~/.config/bemu`
-(`$XDG_CONFIG_HOME/bemu`), `~/Library/Application Support/bemu` on macOS, `%APPDATA%\bemu` on
-Windows. Delete the file to start from no window.
+## Screenshots
 
-Started with no argument, the emulator brings back the last session (File > Start with the last
-session; the choice is part of the saved configuration): the machine and display configuration
-and the media (disc A and B, tape, cartridge) put back, nothing started ("Media", the default); the
-disc or the tape started as File > Open file does ("Media and autorun"); or the machine as it was,
-a snapshot kept when the emulator ends ("Whole machine"); or nothing ("Nothing"). The session is
-kept in `session.json` (and `session.sna`) of the same configuration folder; with any argument on
-the command line, the command line alone decides.
+| | |
+|:---:|:---:|
+| <img src="doc/screenshots/amazing.jpg" width="400"><br>*The Amazing Megademo, Logon System* | <img src="doc/screenshots/dsc4.jpg" width="400"><br>*DSC4, Logon System* |
+| <img src="doc/screenshots/oc4-last.jpg" width="400"><br>*Onescreen Colonies #4, last screen* | <img src="doc/screenshots/batman-dots.jpg" width="400"><br>*Batman Forever, 3960 dots tunnel* |
+| <img src="doc/screenshots/ghostnop.jpg" width="400"><br>*Ghost NOP, Pulpo Corrosivo and Futurs'* | <img src="doc/screenshots/wcw.jpg" width="400"><br>*What a Cool Weekend, Benediction* |
+| <img src="doc/screenshots/stillrising.jpg" width="400"><br>*Still Rising, the rotozoom* | <img src="doc/screenshots/fromscratch.jpg" width="400"><br>*From Scratch, R.V.I. wobbler* |
+| <img src="doc/screenshots/camembert4.jpg" width="400"><br>*Camembert Meeting 4, Mortel* | <img src="doc/screenshots/madness.jpg" width="400"><br>*Madness, Contrast (CRTC 1)* |
+| <img src="doc/screenshots/rhino.jpg" width="400"><br>*Rhino-Raster, Madram* | <img src="doc/screenshots/skoh.jpg" width="400"><br>*S&amp;KOH, main part* |
+| <img src="doc/screenshots/sp97-eliot.jpg" width="400"><br>*System Party 97, Eliot's part (CPC+)* | <img src="doc/screenshots/sp97-rainbird.jpg" width="400"><br>*System Party 97, Rainbird's part* |
+| <img src="doc/screenshots/dtc.jpg" width="400"><br>*DTC, Arkos* | <img src="doc/screenshots/eerie.jpg" width="400"><br>*Eerie Forest, Logon System (CPC+)* |
+| <img src="doc/screenshots/rewired.jpg" width="400"><br>*(re)Wired, Da Boxon Team (CPC+)* | <img src="doc/screenshots/batman-movie.jpg" width="400"><br>*Batman the Movie, Ocean (CPC+)* |
+| <img src="doc/screenshots/sonic.jpg" width="400"><br>*Sonic the Hedgehog (CPC+)* |  |
 
-Each debugger window is as large as its content until it is resized by hand. If one opens at a
-wrong size, run with `BEMU_FIT_DEBUG=1`: each window prints what its content measured, the size
-it asked for, and when it took a size as the user's.
+### Operating systems and applications
 
-Each row of `doc/menu-ui.csv` is a menu item: its menu path, its id (`area-verb`, the name the
-palette, CSL, the configurations and the web API use), its type (`act`, `tog`, `rad`, `inp`,
-`ss` start/stop, `sub`, or `sep` for a line in the menu), its aim and note (the tooltips: the note
-also says why an item is greyed) and its shortcut, one command a key (F8 pauses or resumes, F10
-switches between the maximum speed and real time). Where each command came from (the options
-and API routes it replaced, the emulators that have it) is kept in `doc/menu-ui-origins.csv`.
+| | | |
+|:---:|:---:|:---:|
+| <img src="doc/screenshots/symbos.jpg" width="270"><br>*SymbOS on an M4* | <img src="doc/screenshots/unidos.jpg" width="270"><br>*UniDOS on an Albireo* | <img src="doc/screenshots/orgams.jpg" width="270"><br>*Orgams* |
 
-The machine changes while it runs: another CRTC takes over the registers and counters of the
-previous one, more or less RAM keeps what is in the RAM left, cards are plugged and unplugged
-with the power on, a CPC+ gives back its CRTC when it becomes a CPC again.
+### Monitors and tools
 
-The function keys, the menus, the palette and the debug server's routes all run the same
-commands (`crates/bemu-commands`). Debug > Code and memory and Debug > Chips open the debugger's
-windows (registers, disassembly, memory, CRTC, Gate Array, PSG, FDC...); Debug > Breakpoints,
-History and Change do what their names say (File > Load symbols reads a symbol file); breakpoints, stepping (in, over, out, a
-frame) and counters work without the debug server, which Debug > Debug server starts on demand.
-The BASIC menu loads and exports a listing, steps a statement, runs to a line or stops at one. A
-command that cannot run now (no disc to flip, no script to stop) is greyed out, its tooltip says
-why.
+| | |
+|:---:|:---:|
+| <img src="doc/screenshots/crt-green.jpg" width="400"><br>*GT65 green monitor* | <img src="doc/screenshots/overlay.jpg" width="400"><br>*Beam overlay of the hardware writes* |
 
-The Watch window (Debug > Code and memory > Watch) shows what is typed in it, live: an address
-(`&BE00`), a symbol, or an expression of the breakpoint language (`HL`, `peek(&BE00)+1`, `deek(SP)`), a byte
-or a word, lit when it changed lately. "Stop" on an address stops the machine when its value
-changes: a write breakpoint whose condition is `VALUE <> OLDVALUE` (`OLDVALUE`, the byte a write
-replaced, is bemu's addition to ACE's language). The watches come back at the next session.
+## Accuracy
 
-The FDC window draws each disc as the drive turns it, the way C64 tools draw a 1541 disc: its
-tracks as rings (track 0 outside), each sector an arc where it lies on its track (from an HFE's
-timings, else from MFM's layout), its ID field in cyan then its data coloured by what it is
-(data, deleted, CRC error, weak, no data mark, another track's ID), the head on its track (lit
-while the motor runs), the sectors the last commands read or wrote glowing. A sector hovered
-says its C, H, R, N. The data is shaded by its bytes (darker with more 0 bits, a sector of one
-byte repeated dim and flat: the formatted and the empty show at a glance), a missing part is
-pale, an ID CRC error is told from a data CRC error, and the colours are the colour-blind safe
-ones of Okabe and Ito.
+Bemu targets demo emulation, not gaming pleasure. It is checked against test suites, real machines and other emulators:
 
-The Sectors tab draws the same disc as Michael Steil's block view: a group of rows a track, a row
-a sector (a row a copy of a weak sector, the bytes the copies differ in marked), the ID field
-then the data, byte by byte from left to right. A protection or a read error is a pattern in
-the rows; a byte hovered says its track, sector, offset and value. It shows the bytes the FDC
-decodes, not the raw MFM bits (so a DSK and an HFE look alike): what lives only in the flux, a
-dropout for example, does not show there, and the tab says so.
+- [**Shaker**](https://shaker.logonsystem.eu), the CRTC test suite, on CRTC 0 to 4, compared with its reference pictures.
+- **ACID tests**, by Kevin Thacker (arnoldemu), who ran them on real machines: Gate Array, PPI, PSG, Z80, CRTC status registers and ROM selection ([the binaries and what they test](tests/fixtures/acid/README.md)). Eight of the nine programs are run. Their tests pass except one interrupt timing test (HSYNC width) and two ASIC CRTC tests that also fail on Kevin's real 6128+. The Gate Array I/O decode test gives no result, and the long CRTC program is not run.
+- **CLAUDESTRAD test discs**: 41 small discs, each isolating one behaviour (interrupt position, `HALT`, ink timing, FDC, PSG, CPC+ DMA...). bemu's screens are compared with CLAUDESTRAD's, another emulator, and with photos of real CPCs. Where the two disagree, the real machine wins.
+- **Demos**, pixel for pixel: Onescreen Colonies #0, #2 and #3 have an identical frame for each of the 40 AMSpiriT Lite reference shots ([details](validation/demos/README.md)).
 
-The debugger's windows use cpclib-dap's views (`cpclib-dap` without its debug adapter): the
-disassembly with each instruction's cost in NOPs, the call stack read from the stack, the
-CRTC's register checks.
+It is not perfect: some tests and demos still differ from a real CPC. The [demo notes](validation/demos/README.md) record known differences, and bug reports with a disc image are welcome.
 
-The command palette shows each command's name, its id and what it does; a command with a value
-to choose (the CRTC, the speed, the rendering...) or an argument to give (an address, a number)
-asks it in a second step.
+## Download
 
-The minifb frontend (`--frontend minifb`) has no menu: its function keys run the same commands.
+Development builds, refreshed after each change to the main branch ([all files](https://github.com/rgiot/bemu/releases/tag/latest)):
 
-## CPC Booster+ and MiniBooster
-
-`--booster` plugs a CPC Booster+ (Antitec / Dirty Minds) on the expansion port, `--miniboster` its
-variant (`INP(&FF01)` reads 238 instead of 85: how software tells them apart). The ports are
-&FF00-&FF27, the registers those of the board's BIOS (version 1.2), followed one by one:
-
-| ports | |
+| Platform | Download |
 |---|---|
-| &FF00, &FF01 | IN: 170, 85 (238); OUT: reset the board |
-| &FF02, &FF03, &FF26, &FF27 | PWM channels (the card's stereo sound; &FF26 buffered pairs, &FF27 both); the first channel is on the left |
-| &FF04-&FF0B | UART: baud rate, data, flags (RXC, TXC, UDRE, DOR), frame format, auto-polling send, wait for a byte, time out, mode |
-| &FF1C, &FF1D | the 255 bytes receive buffer |
-| &FF0C-&FF0E | 512 bytes of EEPROM |
-| &FF0F-&FF11 | ADC: frequency, channel, sample |
-| &FF12 | keyboard decoder: 10 lines of the scan in, the key out |
-| &FF13-&FF1B | the 16K of program memory: read by pages or by address, written by pages (the BIOS update) |
-| &FF1E-&FF20 | the 5 bits TTL port |
-| &FF21-&FF24 | 8x8 multiplier |
-| &FF25 | the text of the version |
+| Linux x86-64 | [**bemu-linux-x86_64.tar.gz**](https://github.com/rgiot/bemu/releases/download/latest/bemu-linux-x86_64.tar.gz) |
+| macOS ARM64 | [**bemu-macos-arm64.tar.gz**](https://github.com/rgiot/bemu/releases/download/latest/bemu-macos-arm64.tar.gz) |
+| Windows x86-64 | [**bemu-windows-x86_64.zip**](https://github.com/rgiot/bemu/releases/download/latest/bemu-windows-x86_64.zip) |
+| Android | [bemu-droid.apk](https://github.com/rgiot/bemu/releases/download/latest/bemu-droid.apk) ([about](bemu-droid/README.md)) |
+| Web | [bemu-web.zip](https://github.com/rgiot/bemu/releases/download/latest/bemu-web.zip), a WebAssembly library to embed a CPC in any page ([about](bemu-web/README.md)) |
+| RetroArch | libretro core: [Linux](https://github.com/rgiot/bemu/releases/download/latest/bemu-libretro-linux-x86_64.tar.gz), [macOS](https://github.com/rgiot/bemu/releases/download/latest/bemu-libretro-macos-arm64.tar.gz), [Windows](https://github.com/rgiot/bemu/releases/download/latest/bemu-libretro-windows-x86_64.zip) |
 
-- `--booster-uart loopback` wires TX to RX; `listen:127.0.0.1:2323` or `connect:host:port` make a TCP
-  socket the serial line (a null modem: with `socat` or a terminal on the other side). The frames last
-  what the baud rate says, so the flags behave.
-- `--booster-adc file.wav` (PCM, 8 or 16 bits) or raw unsigned bytes: what the ADC samples, looped.
-- `--booster-eeprom file`, `--booster-flash file`: the EEPROM and the program memory are kept in
-  these files (a dump of the real BIOS can be given: it is read through the ports).
-- Not modelled: the time the board makes the CPC wait (the ADC conversion, the time out of &FF09),
-  the RS485 pin, the connectors of the MiniBooster. The documentation does not say which PWM channel is
-  which: the first is on the left.
+The ROMs are built in: one file is all you need.
 
-## Sound
-
-The PSG (AY-3-8912) is emulated with the [`ym2149`](https://crates.io/crates/ym2149)
-crate, clocked at the CPC's 1MHz (the gate array's CCLK). The library has no
-audio-device dependency: enable an output and collect samples yourself.
-
-```rust
-use bemu::psg::AudioConfig;
-motherboard.set_audio_output(Some(AudioConfig::stereo(48_000))); // or ::mono
-// ... run the machine ...
-let samples: Vec<f32> = motherboard.take_audio_samples(); // interleaved L/R
-```
-
-Record a run to a .wav file:
+## Quick start
 
 ```sh
-# type a BASIC command once booted, record 6 emulated seconds
-cargo run --release --example dump_wav -- --type 'sound 1,284,100,15\n' --seconds 6 out.wav
-# a disc, in stereo at 48kHz
-cargo run --release --example dump_wav -- --dsk game.dsk --type 'run"game\n' --seconds 60 --rate 48000 --stereo out.wav
-# the whole run of a CSL script
-cargo run --release --example dump_wav -- --csl script.csl out.wav
+bemu                                       # a CPC 6128
+bemu --dsk demo.dsk --autorun              # start a disc
+bemu --cart game.cpr                       # a CPC+ cartridge
+bemu --model 464 --ram 128 --ddi           # an expanded 464
+bemu --crtc 1 --dsk demo.dsk --autorun     # choose the CRTC
+bemu --debug-server --sna prog.sna --watch # while you code
 ```
 
-Sound is played live in the window by default (the `audio` feature, on; build with `--no-default-features` where there is no audio library; on
-Linux it needs the ALSA headers, e.g. `libasound2-dev`):
+To build from source, check out [cpclib](https://github.com/cpcsdk/rust.cpclib) next to bemu, under the name `rust.cpcdemotools`:
 
 ```sh
-cargo run --release -- --dsk game.dsk
+git clone https://github.com/rgiot/bemu.git
+git clone --recursive https://github.com/cpcsdk/rust.cpclib.git rust.cpcdemotools
+cd bemu && cargo run --release
 ```
 
-The audio device's clock then paces the emulation; `--mute` silences it.
-When the emulator runs slower than real time, the sound has gaps (the pitch
-stays right); the number of seconds missed is printed when the window closes.
+On Linux, install the development packages of ALSA, udev, X11, xkbcommon and Wayland first.
 
-See `src/psg.rs` for the mixing (CPC stereo wiring), the resampling and the
-known differences with the AY-3-8912.
-
-## Video capture
-
-`--record <file>` records a video with sound through `ffmpeg` (which must be
-installed; the file extension picks the format), at the CPC's exact frame rate
-(~50.08 fps), picture and sound in sync in emulated time:
-
-```sh
-# 30 emulated seconds (--seconds), headless
-cargo run --release -- --console --dsk demo.dsk --record demo.mp4 --seconds 30
-# what the window shows and plays, until it is closed
-cargo run --release -- --dsk game.dsk --record game.mkv
-```
-
-A CRT's phosphors keep glowing a little once the beam has gone: a moving sprite leaves a fading
-trail. `--afterglow` scales the tube's persistence, from 0 (none) to 4; 1, the tube's own, is the
-default in the window, and the headless runs have none (`--afterglow 1` to record it). It is also
-Video > Monitor > Afterglow. The fall is counted in the monitor's frames, not the host's refreshes,
-so it looks the same at any refresh rate and in a recording (see `crates/bemu-crt/README.md`).
-
-```sh
-# a longer afterglow than the CTM's own, in the window
-cargo run --release -- --display ctm --afterglow 2 --dsk game.dsk
-# recorded headless, with the tube's afterglow
-cargo run --release -- --console --dsk demo.dsk --display ctm --afterglow 1 --record demo.mp4 --seconds 30
-```
-
-Ctrl+C stops a recording early; the file is still finished properly.
-
-## Screenshots of a CSL script
-
-`--csl script.csl` plays a CSL script headless: the machine, the discs, the keys typed and the
-waits it says, then the pictures it asks for with `screenshot` (or SSM codes). They are rendered as
-`--display`, `--curvature` and `--black-level` say, so a CRT's look is kept (`--display gt64` or
-`gt65` is the green monitor, `mm12` the grey one; `--brightness` is `--black-level`, and `--hhold` and
-`--vhold`, -100 to 100, are the hold knobs of the monitor: 0 is steady, the picture slides, tears or
-rolls away from it):
-
-```sh
-# one lossless WebP, DIR/demo.webp (a still for one screenshot, else an animation: --frame-ms each)
-bemu --csl demo.csl --csl-archive downloads/ --screenshot DIR \
-        --screenshot-format webp --display ctm --curvature 1
-```
-
-`disk_insert` looks for its disc beside the script, then in the `--csl-archive` files, which are
-disc images, archives (zip, 7z, tar.gz) or folders of them. With `--screenshot-format png` (the
-default) each screenshot is a PNG named by the script (`screenshot_name`).
-
-## Debug server
-
-`--debug-server` serves an HTTP debug API compatible with the
-[AMSpiriT-Lite web API](https://github.com/AMSpiriT-Emulator/amspirit-releases/blob/main/docs/lite/web_api.md)
-on `127.0.0.1:6128` (`--debug-port N` to change it), for debugger front ends
-such as `cpclib-dap`. It runs with the window or headless with `--console` (real time, Ctrl+C to
-quit; `--debug-paused` starts it paused, so a debugger sets its breakpoints
-before anything runs). `GET /api/doc` lists the implemented endpoints;
-extensions to the AMSpiriT API are flagged there, and `ping` answers
-`"frontend":"bemu"`. The API documents itself: `/api/doc?endpoint=ram` gives
-an endpoint's query parameters, body fields, answer and an example,
-`/api/doc?format=openapi` the whole API as OpenAPI 3 (for Swagger UI or client
-generators), and `/api/doc?format=html` a page to read in a browser.
-
-Beyond the first endpoints (`ping`, `state`, `z80`, `ram` on every 16K bank,
-`exec`, `step`, `config`, `keytype`), it streams Server-Sent Events
-(`GET /api/events`: `frame`, `z80_bp`, `pause`, `reset`, `watch`), takes
-breakpoints on physical locations (`z80_bp` with `Bnn:hhhh`; CPU addresses are
-resolved to the RAM bank or ROM mapped at that time) and, as an extension,
-advanced breakpoints as rasm/basm/ACE describe them (`/api/breakpoints`:
-memory/IO, read/write, stop or watch, masks, sizes, values, and conditions
-in [ACE's language](https://roudoudou.com/ACE-DL/breakpoints.html), as basm,
-rasm and ACE write them - `A = &12 AND NOT FlagZ`, `LineCount > 100 AND
-CrtcR12 = &30`, with the registers, flags, CRTC counters and registers, the
-beam and the memory mapping - or with C's operators (`A == #12 &&
-peek(HL) <> 0`, `value & %1000`); see `bemu::breakpoints::Condition`). A snapshot's
-breakpoints (REMU, ACE `BRKC`, WinAPE `WABP` and rasm/basm `BRKS` chunks) are
-set when it is loaded, `--sna` or `POST /api/media`. Also: `history`, `screenshot` (PNG: the visible
-area, or with `crop=0` the whole 1024x350 frame, sync and borders included;
-`live=1` the frame being drawn, `full=0` over the previous one), `media`
-(sna, dsk, bin), `quit`.
-
-The chips are inspected one by one (`memmap`, `crtc`, `ga`, `psg`, `fdc`).
-BASIC programs are debugged natively, BASIC 1.0 (464) and 1.1 (664, 6128): `basic` loads a program (`?reset=1`,
-`?run=1`), `basic_state`, `basic_listing` (lines of statements, with the
-addresses the ROM runs them from) and `basic_export` read it, `basic_bp`
-(line breakpoints), `basic_step` (`?mode=line`) and `basic_runto` (`?line=`,
-`?addr=`) stop it, reported by `basic_bp` events.
-
-The beam is where the monitor draws (`GET /api/beam`): AMSpiriT's video buffer
-coordinates (x 0-1023, 16 per NOP; y 0-349 lines since the VSYNC), and the
-same in NOPs: `nop` 0-63 in the `line`, `frame_nop` 0-19967 (64 NOPs a line,
-19968 a frame). `raster_bp` stops when the beam goes past a position, given
-either way: `?x=&y=`, `?line=&nop=`, `?frame_nop=`, or `?nop=` alone for every
-line (`add=1` keeps the others, `enable=0` clears them). Named NOP counters
-(`/api/counters`, an extension) count the NOPs run while they run: create,
-reset, start, stop, delete; stop events report them and the beam.
-Advanced breakpoints drive them: `"start"`, `"stop"`, `"reset"` name the
-counters a hit acts on, and `"run":"count"` only does that (no stop, no
-event), so the NOPs between two points of a running program are measured
-without stopping it. `"after": N` ignores the first N hits, and each
-breakpoint reports its `hits`.
-
-```sh
-curl -s -X POST http://127.0.0.1:6128/api/breakpoints -d '{"addr":"0x4000","run":"count","reset":"t","start":"t"}'
-curl -s -X POST http://127.0.0.1:6128/api/breakpoints -d '{"addr":"0x4100","run":"count","stop":"t"}'
-curl -s http://127.0.0.1:6128/api/counters      # NOPs from 0x4000 to 0x4100, last time through
-```
-
-```sh
-curl -s -X POST 'http://127.0.0.1:6128/api/raster_bp?line=100&nop=0'  # stop at line 100
-curl -s -X POST http://127.0.0.1:6128/api/counters -d '{"name":"loop"}'
-curl -s -X POST 'http://127.0.0.1:6128/api/basic?run=1' --data-binary @prog.bas
-curl -s -X POST http://127.0.0.1:6128/api/basic_bp -d '20,40'
-```
-
-```sh
-cargo run --release -- --debug-server &
-curl -sN http://127.0.0.1:6128/api/events &                   # follow the events
-curl -s -X POST http://127.0.0.1:6128/api/breakpoints \
-     -d '{"kind":"mem","access":"w","run":"watch","addr":"0xC000","size":16384}' # screen writes
-curl -s -X POST http://127.0.0.1:6128/api/z80_bp -d '0x38'     # break on RST 38
-curl -s http://127.0.0.1:6128/api/z80                          # registers once stopped
-curl -s -X POST http://127.0.0.1:6128/api/step                 # one instruction
-curl -s -X POST http://127.0.0.1:6128/api/config -d '{"paused":false}'
-```
-
-## Keyboard
-
-The host's keys press the CPC's: the letters, digits and punctuation, RETURN (Enter), the
-keypad's ENTER, DEL (Backspace), CLR (Delete), ESC, TAB, CAPS LOCK, SHIFT, CONTROL (Ctrl),
-COPY (Alt) and the cursor keys; the keypad's digits and dot are the CPC's f0-f9 and f.
-`--keyboard` picks how (F12 switches it in the window), as VICE's mappings:
-- **symbolic** (the default): a key types the character it types on your keyboard, whatever
-  its language and the CPC's (`--french`: the French 6128, AZERTY);
-- **positional**: a key presses the CPC key at its place, for games (on Linux, in the default
-  window, give `--host-keyboard-layout azerty` or `qwertz` if yours isn't QWERTY).
-
-On the CPC, the cursor keys alone move only inside the line being typed: at `Ready` they move
-nothing. To edit a line already on the screen, hold SHIFT with the cursor keys to move the copy
-cursor to it, then press COPY (Alt) to copy its characters into the line being typed, as on a
-real CPC. That is also how a character the CPC has no key for is typed: the `~` of an M4's 8.3
-name (`COLUMN~1.DSK`, as `CAT` shows it) is copied from the screen, or written `CHR$(126)`.
-
-## Example scripts
-
-`examples/` holds scripts that set a machine up and run something on it; each
-one's header says more.
-
-| script | what it shows |
-|---|---|
-| `examples/unidos.sh FOLDER [RUN]` | UniDOS on a Nova and an Albireo, the USB key a host folder |
-| `examples/uniload.sh [FOLDER]` | UniLoad, Roudoudou's game launcher, on UniDOS |
-| `examples/willy.sh --pack [FOLDER] [PATH]` | Willy's OPL3: PulkoMandy's vgmplay plays a tune of the OPL3 player pack |
-| `examples/willy.sh [--s2p FILE.sf2] [DSK]` | Willy's OPL3 and S2P, from BASIC |
-| `examples/rulezcharge.sh [SD_FOLDER]` | RulezCharge on the M4, downloading from cpcrulez.fr |
-| `examples/dandanator.sh [ROMSET.rom]` | the CPC Dandanator Mini |
-
-UniLoad and the OPL3 player pack are their authors' archives, not part of bemu: without a
-FOLDER, the scripts download them from roudoudou.com (about 60 MB each, once) into
-`examples/downloads/`. `examples/willy.sh --pack` alone plays Wolfenstein 3D's title tune;
-PATH picks another (`MUS0F/ALONEDRK/01INTRO.VGM`), or `-` leaves the player's prompt to you.
+The [**manual**](doc/MANUAL.md) covers the machines, discs, menus, debugger, debug API, sound, video capture and keyboard.
 
 ## Licence
 
-- **bemu's source code** is licensed under either of the [MIT licence](LICENSE-MIT) or the
-  [Apache License, Version 2.0](LICENSE-APACHE), at your option.
-- **bemu's binaries** (the desktop executables and the Android app) are distributed under the
-  [GNU GPL, version 3](LICENSE-GPL-3.0). They link the HxC floppy library (HFE images), which is
-  GPL-3.0-only. Their source is this repository, with
-  [cpcsdk/rust.cpclib](https://github.com/cpcsdk/rust.cpclib) and the crates of `Cargo.lock`. The
-  web package does not contain HxC.
-- What bemu contains and is not bemu's (the ROMs, the libraries) keeps its own licence. See
-  [NOTICE.md](NOTICE.md); every component and its licence text are in
-  [third_party/licenses.json](third_party/licenses.json), and Help > Third-party licences (Settings >
-  Licences in the Android app) shows them.
-- The ROMs and part of HxC may not be used for profit, so **bemu's binaries must be given away, not
-  sold**.
+- **Source code**: [MIT](LICENSE-MIT) or [Apache 2.0](LICENSE-APACHE), at your option.
+- **Binaries** (desktop and Android): [GPL 3](LICENSE-GPL-3.0), because they link the HxC floppy library. The web package does not contain it.
+- **ROMs and libraries** keep their own licences: see [NOTICE.md](NOTICE.md). Some may not be used for profit, so **bemu's binaries must be given away, not sold**.
 
-Unless you explicitly state otherwise, any contribution you submit for inclusion in bemu is
-dual-licensed as above, without any additional terms or conditions.
+Unless you explicitly state otherwise, any contribution you submit for inclusion in bemu is dual-licensed as above, without any additional terms or conditions.
+
+The demos and games shown belong to their authors.
+
+---
+
+*This README has been fully generated by Claude.*
