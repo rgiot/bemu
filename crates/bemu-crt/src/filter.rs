@@ -24,10 +24,26 @@ type Client = cubecl::client::Client;
 fn gpu_client() -> Result<Client, String> {
     static GPU: OnceLock<Result<Client, String>> = OnceLock::new();
     GPU.get_or_init(|| {
-        let device = cubecl::wgpu::WgpuDevice::default();
-        cubecl::wgpu::try_init_setup::<cubecl::wgpu::AutoGraphicsApi>(&device, Default::default())
-            .map_err(|e| format!("no GPU adapter: {e:?}"))?;
-        Ok(<cubecl::wgpu::WgpuRuntime as Runtime>::client(&device))
+        use cubecl::wgpu::{wgpu::Backends, WgpuBackend, WgpuDevice};
+        let mut error = String::from("no GPU adapter");
+        for backends in crate::gpu_backends() {
+            let api = if backends == Backends::DX12 {
+                WgpuBackend::Dx12
+            } else if backends == Backends::VULKAN {
+                WgpuBackend::Vulkan
+            } else {
+                WgpuBackend::Auto
+            };
+            let device = WgpuDevice::default().on(api);
+            match cubecl::wgpu::try_init_setup::<cubecl::wgpu::AutoGraphicsApi>(
+                &device,
+                Default::default(),
+            ) {
+                Ok(_) => return Ok(<cubecl::wgpu::WgpuRuntime as Runtime>::client(&device)),
+                Err(e) => error = format!("no GPU adapter: {e:?}"),
+            }
+        }
+        Err(error)
     })
     .clone()
 }

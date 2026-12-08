@@ -28,7 +28,7 @@
 
 use super::Frontend;
 use bemu::display::{
-    wait_for, DisplayMode, GpuContext, Picture,
+    gpu_backends, wait_for, DisplayMode, GpuContext, Picture,
 };
 use bemu::input::{HostInput, HostKey};
 use bemu::joystick::Joysticks;
@@ -413,17 +413,37 @@ struct Gfx {
 }
 
 impl Gfx {
+    /// The first graphics API of [`gpu_backends`] (DX12 before Vulkan on Windows) that has an
+    /// adapter able to draw in `window`.
+    fn adapter(
+        window: Arc<Window>,
+    ) -> Result<(wgpu::Instance, wgpu::Surface<'static>, wgpu::Adapter), String> {
+        let mut error = String::from("no GPU adapter");
+        for backends in gpu_backends() {
+            let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle();
+            descriptor.backends = backends;
+            let instance = wgpu::Instance::new(descriptor);
+            let surface = match instance.create_surface(window.clone()) {
+                Ok(surface) => surface,
+                Err(e) => {
+                    error = format!("cannot draw in the window: {e}");
+                    continue;
+                }
+            };
+            match wait_for(instance.request_adapter(&wgpu::RequestAdapterOptions {
+                compatible_surface: Some(&surface),
+                ..Default::default()
+            })) {
+                Ok(adapter) => return Ok((instance, surface, adapter)),
+                Err(e) => error = format!("no GPU adapter ({backends:?}): {e}"),
+            }
+        }
+        Err(error)
+    }
+
     fn new(window: Arc<Window>, curvature: f32) -> Result<Self, String> {
         let size = window.inner_size();
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
-        let surface = instance
-            .create_surface(window)
-            .map_err(|e| format!("cannot draw in the window: {e}"))?;
-        let adapter = wait_for(instance.request_adapter(&wgpu::RequestAdapterOptions {
-            compatible_surface: Some(&surface),
-            ..Default::default()
-        }))
-        .map_err(|e| format!("no GPU adapter: {e}"))?;
+        let (instance, surface, adapter) = Self::adapter(window)?;
         let (device, queue) = wait_for(adapter.request_device(&wgpu::DeviceDescriptor::default()))
             .map_err(|e| format!("cannot use the GPU: {e}"))?;
 
