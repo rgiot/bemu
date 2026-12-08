@@ -308,17 +308,7 @@ mod tests {
 
     /// A formatted DATA disc: 40 tracks of 9 sectors &C1-&C9, filled with &E5.
     fn data_disc() -> DiscImage {
-        use bemu_media::disc_image::{Sector, Track};
-        let mut disc = DiscImage::new(40, 1);
-        for track in 0..40 {
-            let sectors = [0xc1, 0xc6, 0xc2, 0xc7, 0xc3, 0xc8, 0xc4, 0xc9, 0xc5]
-                .iter()
-                .map(|&r| Sector::new(track, 0, r, 2, 0xe5))
-                .collect();
-            disc.set_track(0, track, Track { track, head: 0, gap3: 0x4e, filler: 0xe5, sectors })
-                .unwrap();
-        }
-        disc
+        DiscImage::formatted_data()
     }
 
     fn run_edit(target: &mut dyn CommandTarget, change: serde_json::Value) -> CommandResult {

@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex};
 use camino::Utf8PathBuf;
 use cpclib_bndbuild::event::{BndBuilderEvent, BndBuilderObserver};
 use cpclib_bndbuild::pipeline::music_run::{build_music, MusicOptions};
+use cpclib_bndbuild::pipeline::{song_metadata, SongMetadata};
 
 /// The songs' extensions, lower case (cpclib-bndbuild's): Arkos Tracker's (`aks`, and the formats it
 /// imports: `sks`, `128`, `vt2`, `wyz`), CHIPNSFX's `chp`, YM's `ym`.
@@ -26,6 +27,22 @@ pub struct Player {
     pub address: u16,
     /// The player it plays with (`akg`, `sid`, `fap`...).
     pub player: &'static str,
+    /// What the song says of itself (empty when nothing).
+    pub title: String,
+    /// Its author, else its composer (empty when neither).
+    pub author: String,
+}
+
+impl Player {
+    /// What is said once the song `name` plays: its title (else its file's name), its author
+    /// when it has one, the player.
+    pub fn said(&self, name: &str) -> String {
+        let title = if self.title.is_empty() { name } else { &self.title };
+        match self.author.as_str() {
+            "" => format!("{title}: played by {}", self.player),
+            author => format!("{title} by {author}: played by {}", self.player),
+        }
+    }
 }
 
 /// The song `name` (its `bytes`) made into a program, with the player it needs.
@@ -38,6 +55,7 @@ pub fn build(name: &str, bytes: &[u8]) -> Result<Player, String> {
     let stem = path.file_stem().unwrap_or("SONG").to_owned();
     let observer = Arc::new(Output::default());
     let built = build_music(&path, &stem, &MusicOptions::default(), None, &observer);
+    let meta = song_metadata(&path);
     let _ = std::fs::remove_dir_all(&dir);
     let built = built.map_err(|e| {
         // what the tools said, last: the reason is there
@@ -52,7 +70,18 @@ pub fn build(name: &str, bytes: &[u8]) -> Result<Player, String> {
         program: built.program,
         address: built.load_address,
         player: built.player,
+        title: meta.title.clone(),
+        author: author(meta),
     })
+}
+
+/// The author of a song, else its composer.
+fn author(meta: SongMetadata) -> String {
+    if meta.author.is_empty() {
+        meta.composer
+    } else {
+        meta.author
+    }
 }
 
 /// A folder of its own for the song.
@@ -121,6 +150,25 @@ mod test {
         for name in ["game.dsk", "aks", "x.sna", "y.bin"] {
             assert!(!is_song(name), "{name}");
         }
+    }
+
+    /// A song is told by its title and author, else by its file's name.
+    #[test]
+    fn a_song_is_told_by_its_title_and_author() {
+        let mut player = Player {
+            program: Vec::new(),
+            address: 0x500,
+            player: "akg",
+            title: String::new(),
+            author: String::new(),
+        };
+        assert_eq!(player.said("tune.aks"), "tune.aks: played by akg");
+        player.title = "Coliseum".into();
+        assert_eq!(player.said("tune.aks"), "Coliseum: played by akg");
+        player.author = "CNGSOFT".into();
+        assert_eq!(player.said("tune.aks"), "Coliseum by CNGSOFT: played by akg");
+        let composer = SongMetadata { composer: "Gominolas".into(), ..Default::default() };
+        assert_eq!(author(composer), "Gominolas");
     }
 
     /// A file that is no song: the tools' reason is given.

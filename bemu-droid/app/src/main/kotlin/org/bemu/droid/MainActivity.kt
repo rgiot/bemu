@@ -343,7 +343,7 @@ class MainActivity : ComponentActivity(), Controls {
         val l = name.lowercase()
         return l.endsWith(".dsk") || l.endsWith(".zip") || l.endsWith(".sna") || l.endsWith(".cpr") ||
             l.endsWith(".cdt") || l.endsWith(".tzx") || l.endsWith(".hfe") || l.endsWith(".7z") ||
-            l.endsWith(".rar") || l.endsWith(".gz") || l.endsWith(".tgz")
+            l.endsWith(".rar") || l.endsWith(".gz") || l.endsWith(".tgz") || l.endsWith(".ym")
     }
 
     /**
