@@ -89,7 +89,10 @@ impl Asic {
 /// STATUS 2 (R11, ACCC §21.3.4.2): events of the frame.
 fn status_2(context: &ReadContext) -> u8 {
     let register = |number| context.register(number);
-    let (c0, c4, c9, r0, r9) = (context.c0, context.c4, context.c9, register(0), register(9));
+    let (c0, c4, r0, r9) = (context.c0, context.c4, register(0), register(9));
+    // the adjustment's lines (counted by C9, see `count_line`) are not rows: no row end there
+    // (Shaker DU D on the real 6128+ and cost-down 6128: STATUS 2 bit 0 OK)
+    let c9 = if context.in_vertical_adjust { 0 } else { context.c9 };
     let event = |bit: u8, happens: bool, value: bool| -> u8 {
         if happens == value {
             1 << bit
@@ -247,7 +250,15 @@ impl CrtcChip for Asic {
     /// odd. ACCC 11.1: C4 stays on R4 through the adjustment.
     fn count_line(&mut self, core: &mut Core) -> bool {
         if core.in_vertical_adjust {
-            return core.count_adjust_line();
+            // ACCC 11.2.6: the adjustment counts its lines with C9 itself (from 0, compared with R5),
+            // so the last character goes on growing with them: C9 is on the address bus (Shaker
+            // BRETURN A4-A10 on ACE, AMSpiriT and the real 6128+: the rows of the C9 colours go on
+            // through the adjustment)
+            let end = core.count_adjust_line();
+            if !end {
+                core.vlc = ((core.vlc.value() + 1) & 0x1f).into();
+            }
+            return end;
         }
         let ivm_now = core.regs[8] & 3 == 3;
         core.ivm_lines = ivm_now;
@@ -323,7 +334,8 @@ impl CrtcChip for Asic {
         } else {
             (core.vlc.value() + core.plus_vscroll) & 7 == core.regs[9] & 7
         };
-        if last {
+        // (ACCC 11.2.6: the adjustment's lines all start from the same address, whatever C9 is)
+        if last && !core.in_vertical_adjust {
             core.crtc_vma_prime = core.crtc_vma;
         }
     }

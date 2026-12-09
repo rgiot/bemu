@@ -311,6 +311,7 @@ impl Crtc {
             c0: core.hcc,
             c4: core.vcc.value(),
             c9: core.vlc.value(),
+            in_vertical_adjust: core.in_vertical_adjust,
             vsync_line: core.vsync_running.then_some(core.vsc),
             vma: core.crtc_vma,
             vma_prime: core.crtc_vma_prime,
@@ -1915,6 +1916,37 @@ mod test {
                     "{crtc_type:?} line {line}"
                 );
                 assert_eq!(crtc.crtc_vma, start + line / 4 * 40, "{crtc_type:?} line {line}");
+                for _ in 0..=crtc.regs[0] {
+                    crtc.update_memory_address();
+                }
+            }
+            assert!(!crtc.in_vertical_adjust);
+        }
+    }
+
+    /// The adjustment's lines on CRTC 3 and 4 (ACCC 11.2.1, 11.2.6: R4=10, R5=16, R9=3): C4 stays on
+    /// R4, C9 counts the lines (0 to 15, past R9) and every one starts from the same address.
+    #[test]
+    fn test_crtc34_c9_counts_the_vertical_adjustment() {
+        for crtc_type in [CrtcType::Crtc3, CrtcType::Crtc4] {
+            let mut crtc = crtc_with(crtc_type, &[(4, 10), (9, 3), (6, 127), (7, 127)]);
+            for row in [5, 6, 5] {
+                while crtc.vcc != row {
+                    crtc.update_memory_address();
+                }
+            }
+            crtc.do_write_register(5, 16);
+            while !crtc.in_vertical_adjust {
+                crtc.update_memory_address();
+            }
+            let start = crtc.crtc_vma;
+            for line in 0..16u8 {
+                assert_eq!(
+                    (crtc.vcc.value(), crtc.vlc.value()),
+                    (10, line),
+                    "{crtc_type:?} line {line}"
+                );
+                assert_eq!(crtc.crtc_vma, start, "{crtc_type:?} line {line}");
                 for _ in 0..=crtc.regs[0] {
                     crtc.update_memory_address();
                 }
