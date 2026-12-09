@@ -74,6 +74,8 @@ pub struct ReadContext<'a> {
     pub c9: u8,
     /// In the vertical adjustment (where C9 counts its lines on CRTC 3 and 4).
     pub in_vertical_adjust: bool,
+    /// The adjustment lines already counted (C5 on CRTCs 1-4).
+    pub adjust_lines: u8,
     pub vsync_line: Option<u8>,
     pub vma: u16,
     pub vma_prime: u16,

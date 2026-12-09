@@ -312,6 +312,7 @@ impl Crtc {
             c4: core.vcc.value(),
             c9: core.vlc.value(),
             in_vertical_adjust: core.in_vertical_adjust,
+            adjust_lines: core.vtac,
             vsync_line: core.vsync_running.then_some(core.vsc),
             vma: core.crtc_vma,
             vma_prime: core.crtc_vma_prime,
@@ -2078,6 +2079,31 @@ mod test {
         let flips: Vec<usize> = (1..64).filter(|&i| bits[i] != bits[i - 1]).collect();
         assert!(flips.len() >= 3, "{flips:?}");
         assert!(flips.windows(2).all(|w| w[1] - w[0] == 16), "{flips:?}");
+    }
+
+    /// CRTC 3 and 4, status 2 bit 4 (Shaker DU B2, D, G27 and G31 on the real 6128+): 1 all the
+    /// time with R5=0; with R5>0, 1 only on the last character of the last adjustment line.
+    #[test]
+    fn test_asic_status_2_bit_4_marks_the_end_of_the_adjustment() {
+        for crtc_type in [CrtcType::Crtc3, CrtcType::Crtc4] {
+            let mut crtc = crtc_with(crtc_type, &[(4, 10), (9, 3), (6, 127), (7, 127)]);
+            let bit4 = |crtc: &mut Crtc| {
+                crtc.core.ar = 11;
+                crtc.chip.read_register(&Crtc::read_context(&mut crtc.core)) & 0x10
+            };
+            assert_eq!(bit4(&mut crtc), 0x10, "{crtc_type:?} R5=0");
+            crtc.do_write_register(5, 3);
+            let mut ones = Vec::new();
+            for _ in 0..(64 * 4 * 300) {
+                crtc.update_memory_address();
+                if bit4(&mut crtc) != 0 {
+                    ones.push((crtc.in_vertical_adjust, crtc.vtac, crtc.hcc));
+                }
+            }
+            let r0 = crtc.regs[0];
+            assert!(!ones.is_empty(), "{crtc_type:?}");
+            assert!(ones.iter().all(|&o| o == (true, 2, r0)), "{crtc_type:?} {ones:?}");
+        }
     }
 
     /// CRTC 2: written on C0=R1 of the frame's last line, R12/R13 are still taken (Shaker ACOPY on a
