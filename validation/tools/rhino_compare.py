@@ -3,7 +3,7 @@
 
   rhino_compare.py shot.png [reference.png]
 
-`shot` is the 768x272 picture of `bemu` (validation/demos/rhino/rhino.csl
+`shot` is the 768x544 picture of `bemu` (validation/demos/rhino/rhino.csl
 with examples/run_csl); the reference defaults to the AMSpiriT Lite 1.13.4
 capture next to the script (768x542: two lines per scanline). The picture
 starts one line earlier on bemu, so the comparison tries a vertical shift of
@@ -23,6 +23,8 @@ reference = Path(sys.argv[2]) if len(sys.argv) > 2 else here.parent / "demos" / 
 
 ams = np.asarray(Image.open(reference).convert("RGB").resize((768, 271), Image.NEAREST)).astype(int)
 ours = np.asarray(Image.open(shot).convert("RGB")).astype(int)
+if ours.shape[0] > 300:  # each line twice
+    ours = ours[0::2]
 best = None
 for dy in range(-2, 3):
     rolled = np.roll(ours, dy, 0)

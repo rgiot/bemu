@@ -123,8 +123,8 @@
    "Three bars (red, green, yellow), red one shorter on the left, same stagger."
   ],
   "KUKU|crtc0": [
-   "ok",
-   "Fixed: the real CRTC 0 draws a solid line with R6=0; only a CRTC 2 alternates video and border."
+   "bad",
+   "This real CRTC 0 draws a solid line with R6=0; bemu draws it dashed, as Shaker B7 and AP show on another real CPC."
   ],
   "KUKU|crtc2": [
    "ok",

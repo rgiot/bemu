@@ -16,8 +16,13 @@ import numpy as np
 from PIL import Image
 
 
+def bemu_lines(path):
+    shot = np.array(Image.open(path).convert("RGB"))
+    return shot[::2] if len(shot) > 300 else shot  # each line twice
+
+
 def bemu_levels(path):
-    return np.rint(np.array(Image.open(path).convert("RGB"))[:271, 1:].astype(float) / 17).astype(int)
+    return np.rint(bemu_lines(path)[:271, 1:].astype(float) / 17).astype(int)
 
 
 def amspirit_levels(path):
@@ -48,7 +53,7 @@ def main():
         print(f"{name:20s} {differ.sum():6d} pixels  x {xs.min()}-{xs.max()}  lines {ys.min()}-{ys.max()}")
         if args.mark:
             os.makedirs(args.mark, exist_ok=True)
-            marked = np.array(Image.open(ours).convert("RGB"))
+            marked = bemu_lines(ours).copy()
             marked[:271, 1:][differ] = (255, 0, 0)
             Image.fromarray(marked).save(os.path.join(args.mark, name))
     print(f"{same} of {total} identical")

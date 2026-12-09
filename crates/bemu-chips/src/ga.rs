@@ -451,11 +451,13 @@ pub(crate) const BLANK_DELAY_TICKS: usize = 2;
 pub const SYNC_BLACK_LAG_TICKS: usize = 7;
 
 /// [`SYNC_BLACK_LAG_TICKS`] on the CRTC 3 and 4 ASICs, whose HSYNC black corresponds to the
-/// character the Gate Array displays (ACCC 14.7.2: from the 17th-19th pixel-M2 of the displayed
-/// character R2-1, a character later than on CRTC 0). AMSpiriT draws it there; so did we when every
-/// sync black went through the pen pipeline. (Deferring the ASIC's HSYNC itself instead moves its
-/// interrupts and its picture by 1 us: Shaker on CRTC 3 gets far worse.)
-pub const ASIC_SYNC_BLACK_LAG_TICKS: usize = PALETTE_LOOKUP_LAG_TICKS;
+/// character the Gate Array displays, later than on CRTC 0. ACCC 14.6.2: it starts on the 17th
+/// pixel-M2 of the displayed character R2-1 on CRTC 3, on the 19th on CRTC 4, and these two values
+/// put its edges where AMSpiriT Lite draws them (Shaker AT and AY). Longer, its tail also blackens
+/// the picture's first two pixels. (Deferring the ASIC's HSYNC itself instead moves its interrupts
+/// and its picture by 1 us: Shaker on CRTC 3 gets far worse.)
+pub const CRTC3_SYNC_BLACK_LAG_TICKS: usize = 17;
+pub const CRTC4_SYNC_BLACK_LAG_TICKS: usize = 19;
 
 /// Ticks between the mode being latched and the pixels switching to it. The reconstruction of the
 /// byte being displayed (ACCC 9.3.4.3) assumes the switch lands on its 5th pixel-M2 (a MODE 1 line
@@ -490,7 +492,11 @@ pub(crate) const MODE_WRITE_DELAY_TICKS: usize = 6;
 /// R3 usec after the HSYNC opens but "capped at 6 usec" (ACCC 9.3.1; the
 /// chronogram of 9.3.2, R2=46/R3=14, has the last `OUT` landing on C0=51 win,
 /// 6 usec after C0=46). Shaker AE agrees (see `latch_mode`).
-pub(crate) const MODE_LATCH_CAP_TICKS: u64 = 6 * 16;
+pub const MODE_LATCH_CAP_TICKS: u64 = 6 * 16;
+
+/// The cap of the CRTC 3 and 4 ASICs, a microsecond later: Shaker AE on the real 6128+ and
+/// cost-down 6128 has the write of "marker 08" still taken (first readable marker 09).
+pub const ASIC_MODE_LATCH_CAP_TICKS: u64 = 7 * 16;
 
 /// With R3l=2 (a CRTC 0) the mode is taken 1 usec after the HSYNC opens, a character before the end of the pulse
 /// (AMSpiriT probe: the switch of HBL's R3=2 pulses comes 1 usec earlier than the end of the HSYNC). The HSYNC
@@ -657,6 +663,16 @@ impl PixelAutomata {
     }
 
     /// The same byte and mode, at this pixel
+    /// The rest of the byte decoded in `mode`, without a trace of the mode it was read in.
+    fn in_mode(&self, mode: VideoMode) -> Self {
+        match *self {
+            PixelAutomata::AvailablePixel(step, byte, _) => {
+                PixelAutomata::AvailablePixel(step, byte, mode)
+            }
+            PixelAutomata::NeedToReadMemory => PixelAutomata::NeedToReadMemory,
+        }
+    }
+
     fn with_step(self, step: PixelOrder) -> Self {
         match self {
             PixelAutomata::AvailablePixel(_, byte, mode) => {
@@ -1052,6 +1068,8 @@ pub struct GateArray {
     /// blanking window of an R3l=2 HSYNC (see `Crtc::hsync_blank_window`), as the GA sees it
     blank_window: Option<bool>,
     blank_pipe: History<Option<bool>, HSYNC_GA_DELAY_TICKS>,
+    /// See `Crtc::blank_window_late_ticks`
+    blank_late_ticks: u8,
     shown_previous: Shown,
     /// `shown_previous` began a pixel (see `pixel_start_ring`)
     start_previous: bool,
@@ -1065,10 +1083,12 @@ pub struct GateArray {
     /// The colour and pen of the last output, which a pixel keeps after its first tick
     held: Option<(Pen, RgbLevels)>,
     /// The last blanking states, newest first (see [`BLANK_DELAY_TICKS`])
-    blank_ring: History<Option<bool>, { BLANK_DELAY_TICKS + 1 }>,
+    blank_ring: History<Option<bool>, { BLANK_DELAY_TICKS + 2 }>,
     /// The sync black (HSYNC-GA, VSYNC) of the last ticks, newest first (see [`SYNC_BLACK_LAG_TICKS`])
-    sync_black_ring: History<bool, { ASIC_SYNC_BLACK_LAG_TICKS + 1 }>,
+    sync_black_ring: History<bool, { CRTC4_SYNC_BLACK_LAG_TICKS + 1 }>,
     sync_black_lag: usize,
+    /// See [`MODE_LATCH_CAP_TICKS`], [`ASIC_MODE_LATCH_CAP_TICKS`].
+    mode_latch_cap: u64,
     rgb_delayed: bool,
     /// Ticks since the video byte being displayed was loaded (see [`DISPEN_LATCH_TICKS`])
     byte_tick: usize,
@@ -1083,10 +1103,16 @@ pub struct GateArray {
     hsync_pipe: History<bool, HSYNC_GA_DELAY_TICKS>,
     hsync_ga: bool,
     hsync_ga_prev: bool,
+    /// A CRTC HSYNC restarted without being seen low (ACCC 15.3.4), delayed like `hsync_pipe`.
+    restart_pipe: History<bool, HSYNC_GA_DELAY_TICKS>,
+    restart_signal: bool,
+    restart_ga: bool,
     /// Video mode decided at the last HSYNC end, applied one pixel later.
     pending_mode: Option<VideoMode>,
     /// Ticks left before the pending mode applies (see [`MODE_SWITCH_DELAY_TICKS`])
     pending_mode_wait: u8,
+    /// The pending mode was taken at the end of the HSYNC-GA period (not during it)
+    pending_at_hsync_end: bool,
     /// The RMR video mode over the last ticks, newest first: a mode write
     /// only reaches the latch `MODE_WRITE_DELAY_TICKS` after it was made.
     mode_history: History<VideoMode, { MODE_WRITE_DELAY_TICKS + 1 }>,
@@ -1164,6 +1190,7 @@ impl Default for GateArray {
             video: true,
             blank_window: None,
             blank_pipe: History::new(None),
+            blank_late_ticks: 0,
             shown_previous: Shown::Black,
             start_previous: true,
             pixel_start_ring: History::new(true),
@@ -1171,6 +1198,7 @@ impl Default for GateArray {
             blank_ring: History::new(None),
             sync_black_ring: History::new(false),
             sync_black_lag: SYNC_BLACK_LAG_TICKS,
+            mode_latch_cap: MODE_LATCH_CAP_TICKS,
             byte_tick: 0,
             byte_pens: [(Pen::Border, true, false); DISPEN_LATCH_TICKS],
             byte_shown: [None; DISPEN_LATCH_TICKS + 1],
@@ -1178,9 +1206,13 @@ impl Default for GateArray {
             abs_tick: 0,
             hsync_pipe: History::new(false),
             hsync_ga: false,
+            restart_pipe: History::new(false),
+            restart_signal: false,
+            restart_ga: false,
             hsync_ga_prev: false,
             pending_mode: None,
             pending_mode_wait: 0,
+            pending_at_hsync_end: false,
             mode_history: History::new(VideoMode::Mode1),
             mode_latched: false,
             interrupt_delay: None,
@@ -1281,11 +1313,21 @@ impl GateArray {
     /// byte being displayed was fetched under the old mode, so what is left of
     /// it is reconstructed (ACCC 9.3.4.3, see
     /// `PixelAutomata::reconstruct_for_mode_switch`).
+    ///
+    /// Not when MODE 2 is left or taken at the end of the HSYNC-GA: the switch is then on the
+    /// output where the black ends (ACCC 9.3.4.1), [`Self::decode_again`] has put it there, and
+    /// the byte being decoded [`PALETTE_LOOKUP_LAG_TICKS`] after it goes on in the new mode
+    /// (Shaker AR: 20 pixels of the old mode stayed after the black of its R3=2 HSYNCs).
     fn apply_video_mode(&mut self, new_mode: VideoMode) {
         if new_mode != self.current_mode {
-            self.pixel_automata = self
-                .pixel_automata
-                .reconstruct_for_mode_switch(new_mode, self.ga_type);
+            self.pixel_automata = if self.pending_at_hsync_end
+                && (self.current_mode == VideoMode::Mode2 || new_mode == VideoMode::Mode2)
+            {
+                self.pixel_automata.in_mode(new_mode)
+            } else {
+                self.pixel_automata
+                    .reconstruct_for_mode_switch(new_mode, self.ga_type)
+            };
             self.decode_again(new_mode);
         }
         self.current_mode = new_mode;
@@ -1298,15 +1340,17 @@ impl GateArray {
     /// it: Camenbert 4's plasma (R3=4, mode 0 written in the HSYNC) showed its first character in
     /// the old mode, AMSpiriT in the new one.
     fn decode_again(&mut self, new_mode: VideoMode) {
-        if self.plus.is_some() || new_mode == VideoMode::Mode2 {
+        if new_mode == VideoMode::Mode2 && !self.pending_at_hsync_end {
             return;
         }
+        // (the discrete Gate Array shows the pixels of mode 2 as it decodes them)
+        let delay = usize::from(new_mode != VideoMode::Mode2 || self.plus.is_some());
         // (the pixels of the modes 0, 1 and 3 come out a tick after they are decoded: the last
         // one is still waiting in `shown_previous`)
         if let (Some((step, byte, old)), Shown::Pen(Pen::Pen(_))) =
             (self.decoded_from.get(0), self.shown_previous)
         {
-            if old != new_mode && old != VideoMode::Mode2 {
+            if old != new_mode {
                 let pen = PixelAutomata::new(byte, new_mode)
                     .with_step(step)
                     .generate_pen(false);
@@ -1314,10 +1358,10 @@ impl GateArray {
             }
         }
         for age in 0..PALETTE_LOOKUP_LAG_TICKS {
-            let Some((step, byte, old)) = self.decoded_from.get(age + 1) else {
+            let Some((step, byte, old)) = self.decoded_from.get(age + delay) else {
                 continue;
             };
-            if old == new_mode || old == VideoMode::Mode2 {
+            if old == new_mode {
                 continue;
             }
             if let Shown::Pen(Pen::Pen(_)) = self.shown_ring.get(age) {
@@ -1342,6 +1386,7 @@ impl GateArray {
     fn latch_mode(&mut self, lag: usize) {
         let new_mode = self.mode_history.get(lag);
         self.mode_latched = true;
+        self.pending_at_hsync_end = false;
         if new_mode != self.current_mode {
             self.pending_mode = Some(new_mode);
             self.pending_mode_wait = MODE_SWITCH_DELAY_TICKS;
@@ -1588,6 +1633,13 @@ impl GateArray {
             // HSYNC-GA's own blanking does not
             self.blank_ring.push(self.blank_window);
             if self.blank_ring.get(BLANK_DELAY_TICKS) == Some(true) {
+                // a window that opened part-way through its character blacks the pixels of that
+                // character still on their way out (Shaker AR B: the black was 4 pixels late)
+                if self.blank_ring.get(BLANK_DELAY_TICKS + 1) != Some(true) {
+                    for age in 0..usize::from(self.blank_late_ticks) {
+                        self.shown_ring.set(age, Shown::Black);
+                    }
+                }
                 Shown::Black
             } else {
                 pixel
@@ -1710,6 +1762,7 @@ impl GateArray {
         // if the 6 usec cap was not reached first (see `latch_mode`)
         if !self.mode_latched && width >= MODE_UPDATE_MIN_HSYNC_TICKS {
             self.latch_mode(MODE_WRITE_DELAY_TICKS);
+            self.pending_at_hsync_end = true;
         }
         self.mode_latched = false;
         self.r52.inc();
@@ -1866,7 +1919,12 @@ impl GateArray {
 
     /// Ticks between the sync and its black on the output (see [`SYNC_BLACK_LAG_TICKS`]).
     pub fn set_sync_black_lag_ticks(&mut self, ticks: usize) {
-        self.sync_black_lag = ticks.min(ASIC_SYNC_BLACK_LAG_TICKS);
+        self.sync_black_lag = ticks.min(CRTC4_SYNC_BLACK_LAG_TICKS);
+    }
+
+    /// Ticks into an HSYNC after which the video mode is taken at the latest.
+    pub fn set_mode_latch_cap_ticks(&mut self, ticks: u64) {
+        self.mode_latch_cap = ticks;
     }
 
     /// CRTCs 3 and 4: the C-VSYNC also needs the CRTC's VSYNC (see `c_vsync_needs_crtc_vsync`).
@@ -1889,6 +1947,15 @@ impl GateArray {
     pub fn set_crtc_hsync_two_wide(&mut self, window: Option<bool>) {
         self.crtc_hsync_two_wide = window.is_some();
         self.blank_window = self.blank_pipe.delay(window);
+    }
+
+    /// The CRTC's HSYNC has just restarted: the Gate Array counts it from its beginning again.
+    pub fn set_crtc_hsync_restarted(&mut self, restarted: bool) {
+        self.restart_signal = restarted;
+    }
+
+    pub fn set_blank_window_late_ticks(&mut self, ticks: u8) {
+        self.blank_late_ticks = ticks;
     }
 
     pub fn set_interrupt_skew(&mut self, ticks: i32) {
@@ -1949,6 +2016,11 @@ impl Chip for GateArray {
         // the HSYNC as the GA sees it, a few pixels after the CRTC raised it
         self.hsync_ga_prev = self.hsync_ga;
         self.hsync_ga = self.hsync_pipe.delay(self.get_pin(GateArrayPin::HSYNC));
+        let restart = self.restart_pipe.delay(self.restart_signal);
+        let restarted = restart && !std::mem::replace(&mut self.restart_ga, restart);
+        if !restart {
+            self.restart_ga = false;
+        }
 
         if let Some(left) = self.interrupt_delay {
             if left <= 1 {
@@ -1971,12 +2043,14 @@ impl Chip for GateArray {
             self.hsync_counter = HSyncCounter::HSync(0);
         } else if self.hsync_ga_prev && !self.hsync_ga {
             self.manage_hsync_end();
+        } else if restarted && self.hsync_ga {
+            self.hsync_counter = HSyncCounter::HSync(0);
         } else if self.hsync_ga {
             self.hsync_counter.inc();
         }
         if self.hsync_ga && !self.mode_latched {
             if let HSyncCounter::HSync(n) = self.hsync_counter {
-                if n as u64 + 1 >= MODE_LATCH_CAP_TICKS {
+                if n as u64 + 1 >= self.mode_latch_cap {
                     self.latch_mode(0);
                 } else if self.crtc_hsync_two_wide && n as u64 + 1 >= MODE_LATCH_TWO_WIDE_TICKS {
                     self.latch_mode(MODE_WRITE_DELAY_TWO_WIDE_TICKS);

@@ -10,6 +10,9 @@
 //!
 //! Slow (plays 40 s of emulated time): `cargo test --release --test sonic_amspirit -- --ignored`.
 
+#[path = "common/shots.rs"]
+mod shots;
+use shots::one_row_per_line;
 use bemu::csl_runner::CslRunner;
 use image::RgbImage;
 
@@ -51,7 +54,7 @@ fn the_ring_route_matches_amspirit() {
     let mut worst = Vec::new();
     for reference in references {
         let name = reference.file_name().unwrap();
-        let ours = image::open(dir.join(name)).expect("our shot").to_rgb8();
+        let ours = one_row_per_line(&image::open(dir.join(name)).expect("our shot").to_rgb8());
         let amspirit = image::open(&reference).unwrap().to_rgb8();
         let differ = differing_pixels(&amspirit, &ours);
         println!("{}: {differ} pixels differ", name.to_string_lossy());

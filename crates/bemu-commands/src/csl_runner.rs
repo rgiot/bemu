@@ -508,6 +508,8 @@ pub struct CslRunner {
     report: CslReport,
     /// What the script played (see [`Self::log`]).
     log: CslLog,
+    /// See [`Self::take_new_notes`].
+    new_notes: Vec<String>,
     /// The SSM codes raised while the last `key_output` was typed, for the `wait_ssm` after it.
     ssm_while_typing: Vec<u16>,
 }
@@ -571,6 +573,7 @@ impl CslRunner {
             manifest: None,
             wait_timeout_us: DEFAULT_WAIT_TIMEOUT_US,
             log: CslLog::default(),
+            new_notes: Vec::new(),
             report: CslReport::default(),
             ssm_while_typing: Vec::new(),
         }
@@ -723,28 +726,54 @@ impl CslRunner {
     }
 
     /// Published scripts that cannot work as written, corrected before they are played (each
-    /// change is listed in the report's `ignored`). Shaker 2.7's module A scripts wait 14 s after
-    /// the AU key ('U') before pressing SPACE, a wait written for Shaker 2.6: 2.7 added a 9th AU
-    /// sub-test (about 1.6 s more), so the SPACE lands while AU still runs, the next key ('I') is
-    /// spent leaving AU's result screen and the AI screens are never reached. The wait becomes
-    /// 16 s, as CPCSyntaxError does.
+    /// change is listed in the report's `ignored`).
+    ///
+    /// WE SHOULD NOT MODIFY THE WAITS OF A PUBLISHED SCRIPT: a test that outlasts its wait is
+    /// first a suspected timing bug of bemu, and a longer wait would hide it. Do not add an entry
+    /// here without having shown that another emulator or a real CPC takes as long.
+    ///
+    /// Shaker 2.7's scripts press SPACE while a test still runs, so the next key is spent leaving
+    /// its result screen and the screens after it are never reached.
+    /// - Module A: after the AU key ('U', which has a 9th sub-test in 2.7: 16 s, as
+    ///   CPCSyntaxError does; AI was lost) and after '4' (the CRTC 1-4 scripts wait 8 s where A4
+    ///   takes longer: A8 was lost on CRTC 2, A5 and A6 on CRTC 3). Not checked as said above.
+    /// - Module B on CRTC 1: BF0 searches R4 for 47 s, in bemu as in AMSpiriT Lite 1.18.3, and the
+    ///   script waits 30 s (its comment is "???"): BCAPS was lost.
     fn apply_errata(&mut self, text: String) -> String {
-        if !text.contains("SHAKE27A") {
+        // (module disc, only for this `crtc_select`, key, published wait, wait played)
+        const WAITS: [(&str, Option<&str>, &str, &str, &str); 3] = [
+            ("SHAKE27A", None, "'U'", "14000000", "16000000"),
+            ("SHAKE27A", None, "'4'", "8000000", "10000000"),
+            ("SHAKE27B", Some("1A"), r"'\(FN0)'", "30000000", "50000000"),
+        ];
+        if !WAITS.iter().any(|(disc, ..)| text.contains(disc)) {
             return text;
         }
         let mut lines: Vec<String> = text.lines().map(str::to_owned).collect();
         let instruction = |line: &str| line.split(';').next().unwrap_or("").trim().to_owned();
+        let wanted: Vec<_> = WAITS
+            .iter()
+            .filter(|(disc, crtc, ..)| {
+                text.contains(disc)
+                    && crtc.map_or(true, |c| {
+                        lines.iter().any(|l| instruction(l) == format!("crtc_select {c}"))
+                    })
+            })
+            .collect();
         for n in 0..lines.len() {
-            if instruction(&lines[n]) != "key_output 'U'" {
+            let Some(&&(_, _, key, short, long)) = wanted
+                .iter()
+                .find(|(_, _, key, ..)| instruction(&lines[n]) == format!("key_output {key}"))
+            else {
                 continue;
-            }
+            };
             let Some(w) = (n + 1..lines.len()).find(|&w| !instruction(&lines[w]).is_empty()) else {
                 continue;
             };
-            if instruction(&lines[w]) == "wait 14000000" {
-                lines[w] = "wait 16000000".to_owned();
+            if instruction(&lines[w]) == format!("wait {short}") {
+                lines[w] = format!("wait {long}");
                 self.report.ignored.push(format!(
-                    "erratum: line {}, wait after key 'U' 14000000 -> 16000000 (Shaker 2.7's AU has a 9th sub-test)",
+                    "erratum: line {}, wait after key {key} {short} -> {long} (the test is still running)",
                     w + 1
                 ));
             }
@@ -784,6 +813,11 @@ impl CslRunner {
     /// Play the script for about `t_states` T-states of emulated time, stopping early when the
     /// monitor completes a frame or the script ends.
     /// The instructions played so far, and their pictures: the host keeps it to show it.
+    /// The notes (a disc substituted, an instruction not supported...) since the last call.
+    pub fn take_new_notes(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.new_notes)
+    }
+
     pub fn log(&self) -> CslLog {
         self.log.clone()
     }
@@ -802,7 +836,13 @@ impl CslRunner {
                         ) {
                             self.log.push(self.elapsed_us(), instruction.to_string());
                         }
-                        self.execute(&instruction)?
+                        let noted = self.report.ignored.len();
+                        self.execute(&instruction)?;
+                        // told as they happen, not only in the report at the end
+                        for note in self.report.ignored.iter().skip(noted) {
+                            self.log.push(self.elapsed_us(), format!("note: {note}"));
+                            self.new_notes.push(note.clone());
+                        }
                     }
                     None => {
                         self.report.elapsed_us = self.elapsed_us();
@@ -916,7 +956,12 @@ impl CslRunner {
         match instruction {
             CslVersion(_) | Comment(_) | Empty => {}
             InstructionWithComment(inner, _) => return self.execute(inner),
-            CrtcSelect(model) => self.crtc = crtc_type(*model),
+            // the CRTC comes with its machine: 3 is a CPC+'s ASIC, the others are a CPC's
+            CrtcSelect(model) => {
+                self.crtc = crtc_type(*model);
+                let model = self.model.unwrap_or(self.base.model());
+                self.model = Some(model.for_crtc(self.crtc as u8));
+            }
             GateArray(model) => {
                 self.gate_array = match model {
                     cpclib_csl::GateArrayModel::Model40010 => bemu_chips::ga::GateArrayType::Ga40010,
@@ -935,6 +980,12 @@ impl CslRunner {
                     cpclib_csl::CpcModel::Cpc464Plus => Model::Cpc464Plus,
                     cpclib_csl::CpcModel::GX4000 => Model::Gx4000,
                 });
+                // and the machine with its CRTC (the later of the two instructions wins)
+                if self.model.is_some_and(|model| model.is_plus()) {
+                    self.crtc = CrtcType::Crtc3;
+                } else if self.crtc == CrtcType::Crtc3 {
+                    self.crtc = CrtcType::default();
+                }
             }
             RomDir(dir) => self.rom_dir = Some(resolve(&self.base_dir, dir.as_str())),
             RomConfig(config) => {
@@ -1512,7 +1563,13 @@ impl CslRunner {
         let frame = self.last_frame.clone().unwrap();
         let frame = match &mut self.display {
             Some(filter) => filter.render_to_image(&frame),
-            None => frame,
+            // the monitor's frame has each line once: twice, the screen's shape
+            None => image::imageops::resize(
+                &frame,
+                frame.width(),
+                frame.height() * 2,
+                image::imageops::FilterType::Nearest,
+            ),
         };
         let frame = match scale {
             Some(scale) => {
@@ -1911,6 +1968,8 @@ mod test {
         let (name, full) = &shots[0];
         let (w, h) = full.dimensions();
         assert_eq!(name, "BEMU_0.png");
+        assert_eq!((w, h), (768, 544), "each line of the frame twice");
+        assert_eq!(full.get_pixel(w / 2, 100), full.get_pixel(w / 2, 101));
         assert_eq!(shots[1].1.dimensions(), (w / 4, h / 4));
         assert_eq!(shots[1].0, format!("BEMU_0-{}.png", w / 4));
         assert_eq!(shots[2].1.width(), 200);
@@ -2084,6 +2143,20 @@ mod test {
             "the lone archive stands in"
         );
         assert_eq!(notes.len(), 1);
+    }
+
+    /// Shaker 2.7 module B: the wait after BF0 is lengthened on CRTC 1 only.
+    #[test]
+    fn shaker_27_bf0_wait_erratum() {
+        let script = |crtc: &str| {
+            format!("crtc_select {crtc}\nkey_output 'RUN\"SHAKE27B.BIN\"\\(RET)'\nkey_output '\\(FN0)'\nwait 30000000\t; ???\n")
+        };
+        let mut runner = CslRunner::new(std::env::temp_dir());
+        let fixed = runner.apply_errata(script("1A"));
+        assert_eq!(fixed.lines().nth(3), Some("wait 50000000"));
+        let fixed = runner.apply_errata(script("0"));
+        assert_eq!(fixed.lines().nth(3), Some("wait 30000000\t; ???"));
+        assert_eq!(runner.report.ignored.len(), 1);
     }
 
     /// Shaker 2.7 module A: the wait after the AU key is lengthened, nothing else changes.

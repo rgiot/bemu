@@ -76,6 +76,8 @@ pub struct ReadContext<'a> {
     pub vma: u16,
     pub vma_prime: u16,
     pub fields: u8,
+    /// CRTC frames begun.
+    pub frames: u8,
     /// The light pen registers hold a strobe not read yet (the UM6845R's L status bit).
     pub light_pen_full: bool,
 }
@@ -167,6 +169,12 @@ pub trait CrtcChip: Debug + Send {
         true
     }
 
+    /// R2 written with the running C0 raises the HSYNC at once, part-way through the character
+    /// (ACCC 14.7.1).
+    fn supports_r2_jit(&self) -> bool {
+        true
+    }
+
     /// A write the chip applies later (the ASICs): true when it is queued.
     fn queue_write(&mut self, _r: u8, _v: u8) -> bool {
         false
@@ -199,6 +207,23 @@ pub trait CrtcChip: Debug + Send {
         true
     }
 
+    /// ACCC 17.4: an R1 written equal to C0 is acted on at once. Not on the ASICs, where a value
+    /// reaches the comparators with the next character (Shaker AO H and I).
+    fn compares_r1_at_write(&self) -> bool {
+        true
+    }
+
+    /// ACCC 19.7.2: the VSYNC of this C4 is a MID-VSYNC (begins at C0=R0/2): on even frames of
+    /// the interlace modes.
+    fn mid_vsync(&self, core: &Core) -> bool {
+        core.interlaced() && !core.parity_frame
+    }
+
+    /// ACCC 18.2.3: an R6 write changes the BORDER at once.
+    fn shows_r6_at_once(&self) -> bool {
+        false
+    }
+
     // ---- HSYNC ----
 
     /// First thing on each character, before the HSYNC is counted.
@@ -207,6 +232,18 @@ pub trait CrtcChip: Debug + Send {
     /// ACCC §14.4.2: writing R3l=0 while an HSYNC is running cancels it on CRTC 1; the others
     /// treat 0 as a count to reach (after overflowing).
     fn zero_r3_cancels_running_hsync(&self) -> bool {
+        false
+    }
+
+    /// ACCC §15.3.4/5: when C0=R2 falls on the character an HSYNC ends, C3l is not zeroed: the
+    /// HSYNC goes on until the counter comes round to R3l (or R3l is rewritten). CRTC 1 to 4.
+    fn keeps_c3_when_hsync_chains(&self) -> bool {
+        true
+    }
+
+    /// ACCC §15.3.4: and CRTC 1 drops the signal and raises it again too fast to be seen, so the
+    /// Gate Array counts that second HSYNC from there. The others hold it, in one piece.
+    fn shows_chained_hsync_to_ga(&self) -> bool {
         false
     }
 
@@ -247,6 +284,11 @@ pub trait CrtcChip: Debug + Send {
 
     /// `Some(blank)` while R3l=2 on CRTC 0: the Gate Array's blanking follows this window
     /// instead of the HSYNC pin.
+    /// Ticks by which the blanking window opened after the character it covers began.
+    fn blank_window_late_ticks(&self) -> u8 {
+        0
+    }
+
     fn hsync_blank_window(&self, _core: &Core) -> Option<bool> {
         None
     }
@@ -308,8 +350,9 @@ pub trait CrtcChip: Debug + Send {
         false
     }
 
-    /// ACCC 18.3.2: on the first line of a frame with R6=0, CRTC 2 alternates a byte of video and a
-    /// byte of BORDER (the user's KUKU photos: a CRTC 2 shows a dashed line, but a CRTC 0 a solid one).
+    /// ACCC 18.3.2: on the first line of a frame with R6=0, CRTC 0 and 2 alternate a byte of BORDER
+    /// and a byte of video (Shaker B7 I and AP on a real CPC). The KUKU photo of one CRTC 0 shows a
+    /// solid line instead; what makes that machine differ is not known.
     fn has_r6_zero_conflict(&self) -> bool {
         false
     }

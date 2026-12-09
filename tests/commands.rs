@@ -131,6 +131,9 @@ fn cards_are_plugged_and_unplugged_while_it_runs() {
 #[test]
 fn a_cpc_plus_keeps_the_ram_and_gives_back_its_crtc() {
     let mut host = Host::new();
+    // CRTC 3 is the ASIC's: a CPC cannot be given it
+    assert!(!state("machine-crtc-3", &host).enabled);
+    assert!(host.run("machine-crtc-3").is_err());
     host.run("machine-crtc-2").unwrap();
     host.motherboard.write_byte(0x9000, 0x42);
     host.run("machine-platform-cpc6128plus").unwrap();

@@ -11,19 +11,49 @@ import `_work.py` next to them). Needs python3 with numpy and Pillow.
 
 ## One-time setup
 
-    ./setup_shaker_work.py            # bundle (csl_load stripped) + tests.json + CRTC 0 references
+    ./setup_shaker_work.py            # bundles (a CRTC each) + tests.json + references
     ./build_cpcse_oracle.sh           # optional: builds CPCSyntaxError headless (needs cmake, g++)
     pdftotext -layout ../../doc/ACCC1.9-EN.pdf $SHAKER_WORK/accc.txt   # optional, to grep the compendium
 
+## Which tests do not match?
+
+`make shaker` (or just `make`) in `validation/` does everything; the other Shaker targets are
+`shaker-*` (`make help`). It is:
+
+    ./shaker_report.py                          # build, play A B C D on CRTC 0-4, write the page
+    ./shaker_report.py --modules A --crtcs 1    # one module, one type (~8 min)
+
+`$SHAKER_WORK/report/index.html` is a page like the site's, bemu next to the site's references
+(real CPC photos and emulators, loaded from the site). A screen is flagged when it differs from
+AMSpiriT Lite, or was not captured. A difference is not necessarily a bug (see "Known results").
+Red: more than `--threshold` percent of the picture's 8x4 blocks differ. Orange (`~`): fewer, but
+`--patch` of them touch, a strip or a box that the share over the whole picture hides. A green
+screen can still differ by a few pixels.
+
 ## Regression test
 
-    ./shaker_test.py                      # the working tree vs master, modules A B C (~1 h)
+    ./shaker_test.py                      # the working tree vs master, modules A B C D, CRTC 0-4 (hours)
     ./shaker_test.py --base master --head my-branch --modules A C
 
 Builds each version in a temporary git worktree, plays the modules in parallel, compares the
 two versions' screens pixel for pixel and scores them against the references, then lists every
 test that changed and exits with 1 if one got worse (`--threshold`, in percentage points). A
 commit's results are kept in `$SHAKER_WORK/regress/<sha>/` and reused, so the base is played once.
+
+## CLAUDESTRAD: against photos of real CPCs
+
+From `validation/`:
+
+    make claudestrad              replay the test discs if the emulator, the tests, the ROMs or the
+                                  discs changed, write target/claudestrad_report/index.html, open it
+    make claudestrad CASE=plus    only the cases whose name contains CASE
+    make claudestrad-run          replay everything
+    make claudestrad-report       the page only (after editing the verdicts or adding photos)
+
+It needs ffmpeg, Pillow and the sibling `rust.cpcdemotools` checkout (its text reader is built the
+first time). A case that differs is listed at the end of the run and does not stop the page; the
+log is `target/claudestrad/run.log`. The page's green and red borders are the hand-written verdicts
+of `tests/fixtures/claudestrad/report/verdicts.json`, not the result of the run.
 
 ## The loop that worked
 
@@ -77,8 +107,8 @@ VSYNC out of ~3 through, CPCSE and bemu none).
 
 ## Metric
 
-4x8-pixel blocks whose summed channel difference is above 90, reference rows
-halved (the site's images are 542 rows: each CPC line doubled). A pixel metric is
+4x8-pixel blocks whose summed channel difference is above 90, rows halved on both
+sides (the site's images and bemu's captures have each CPC line doubled). A pixel metric is
 dominated by the webp dithering. `_N` suffixed captures are second captures of an
 SSM code: the best counts.
 

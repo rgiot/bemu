@@ -38,6 +38,7 @@ fn the_picture_rises_one_text_row_when_the_hsync_is_missing_at_the_vsync() {
         .collect();
     let blue = states.iter().find(|s| !s.0).expect("a blue frame").1;
     let red = states.iter().find(|s| s.0).expect("a red frame").1;
-    assert_eq!(blue - red, 8, "{states:?}");
+    // a screenshot has each line twice
+    assert_eq!(blue - red, 2 * 8, "{states:?}");
     assert!(states.iter().all(|s| s.1 == if s.0 { red } else { blue }), "{states:?}");
 }

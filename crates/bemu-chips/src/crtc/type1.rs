@@ -149,6 +149,14 @@ impl CrtcChip for Crtc1 {
 
     // ---- HSYNC ----
 
+    fn shows_r6_at_once(&self) -> bool {
+        true
+    }
+
+    fn shows_chained_hsync_to_ga(&self) -> bool {
+        true
+    }
+
     fn zero_r3_cancels_running_hsync(&self) -> bool {
         true
     }
@@ -167,6 +175,7 @@ impl CrtcChip for Crtc1 {
 
     fn count_line(&mut self, core: &mut Core) -> bool {
         if core.in_vertical_adjust {
+            core.count_row_line_in_adjustment();
             return core.count_adjust_line();
         }
         // interlace video mode (ACCC 19.8.2): C9 is incremented by 1 more when R9 is even, the
@@ -214,6 +223,12 @@ impl CrtcChip for Crtc1 {
     fn line_started(&mut self, core: &mut Core, new_frame: bool, _c4_before: u8) {
         if new_frame {
             core.parity_frame = !core.parity_frame;
+            // with R9 even the rows alternate even and odd lines, and a frame's first row has
+            // the frame's parity, however the last one ended (Shaker CO, delayed VSYNC)
+            if core.ivm_lines && core.regs[9] & 1 == 0 {
+                core.parity_c9 = core.parity_frame;
+                core.vlc = u8::from(core.parity_c9).into();
+            }
         }
     }
 
@@ -259,9 +274,11 @@ impl CrtcChip for Crtc1 {
 
     /// ACCC §17.4.2: while C4=0, VMA *itself* (not VMA') is reloaded from R12/R13 directly, line
     /// by line - the offset can be changed on each of that row's scan lines, not just once (and
-    /// during a rupture for dummies).
+    /// during a rupture for dummies). So it is with C4=1 in an adjustment that follows C4=0 (ACCC
+    /// 11.2.4; Shaker DE E: the first row is seen twice).
     fn reload_vma(&mut self, core: &mut Core) {
-        if core.vcc == 0 || self.rfd_active {
+        let still_first_row = core.in_vertical_adjust && core.vcc == 1;
+        if core.vcc == 0 || still_first_row || self.rfd_active {
             core.crtc_vma = core.base_address();
             return;
         }

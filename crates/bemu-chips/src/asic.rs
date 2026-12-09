@@ -358,10 +358,11 @@ impl Asic {
     /// raster first, then DMA 2 down to 0. A DMA interrupt is cleared by it when IVR's bit 0 is
     /// clear.
     ///
-    /// The vectored interrupt bug: the raster's vector comes out as DMA channel 0's (4) unless
-    /// the Z80 runs in the upper half of an 8K block (`pc` bit 13 set). Quasar CPC 10 (OffseT)
-    /// measured about 70% of the raster interrupts taking the DMA 0 vector on a 6128+, and
-    /// CPCWiki ties it to "particular portions of memory"; the rule itself is not verified.
+    /// The vectored interrupt bug (CPCWiki "Plus Vectored Interrupt Bug", gerald's logic analyser):
+    /// with the interrupted code where A13=0, the ASIC sees two acknowledges and the second one
+    /// gets DMA channel 0's vector (4) instead of the raster's; with A13=1 (`pc` bit 13 set) it
+    /// does not happen. Not modelled, from the same page: it spares one-byte instructions without
+    /// a memory access (HALT included), and with IVR bit 0 clear it can hit DMA interrupts too.
     pub fn acknowledge(&mut self, pc: u16) -> u8 {
         let source = if self.ga_interrupt {
             self.raster_acknowledged = true;

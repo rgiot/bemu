@@ -5,6 +5,9 @@
 //!
 //! Slow (plays 37 s of emulated time): `cargo test --release --test rhino_raster -- --ignored`.
 
+#[path = "common/shots.rs"]
+mod shots;
+use shots::one_row_per_line;
 use bemu::csl_runner::CslRunner;
 use image::RgbImage;
 
@@ -47,9 +50,11 @@ fn rhino(gate_array: &str) -> RgbImage {
     runner
         .run_text(&script, std::env::current_dir().unwrap())
         .expect("the CSL runs");
-    image::open(dir.join("rhino_01.png"))
-        .expect("the screenshot")
-        .to_rgb8()
+    one_row_per_line(
+        &image::open(dir.join("rhino_01.png"))
+            .expect("the screenshot")
+            .to_rgb8(),
+    )
 }
 
 #[test]

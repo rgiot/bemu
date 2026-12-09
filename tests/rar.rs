@@ -10,5 +10,5 @@ fn a_rar_archive_gives_its_files() {
     assert!(!files.is_empty());
     assert!(files.iter().all(|(path, _)| !path.starts_with('/') && !path.contains("..")));
     // nothing to open in it, but it is told as an archive and read without error
-    assert!(archive_entries(&bytes).is_empty());
+    assert!(archive_entries(&bytes, &[]).is_empty());
 }

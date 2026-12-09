@@ -3,7 +3,7 @@
 
   ams_shaker_refs.py [modules] [crtcs]       e.g.  ams_shaker_refs.py AC 1234
 
-The Shaker site only publishes CRTC 0 references (setup_shaker_work.py). This
+For newer AMSpiriT versions than the site's references (setup_shaker_work.py). This
 plays the suite's own `SHAKER-<module>-<crtc>.CSL` scripts in AMSpiriT Lite
 (headless, under xvfb-run, in real time: with --turbo its CSL waits do not
 follow the emulated time and screens are skipped) with SSM on: the program asks for its screenshots

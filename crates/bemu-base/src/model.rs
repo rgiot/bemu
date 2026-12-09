@@ -59,6 +59,19 @@ impl CpcModel {
         )
     }
 
+    /// The model to fit a CRTC of `type_number` in: CRTC 3 is inside a CPC+'s ASIC, the other
+    /// types are in a CPC. Itself if it already holds one, else its counterpart.
+    pub fn for_crtc(self, type_number: u8) -> CpcModel {
+        use CpcModel::*;
+        match (self, type_number == 3) {
+            (Cpc464, true) => Cpc464Plus,
+            (Cpc664 | Cpc6128, true) => Cpc6128Plus,
+            (Cpc464Plus, false) => Cpc464,
+            (Cpc6128Plus | Gx4000, false) => Cpc6128,
+            (model, _) => model,
+        }
+    }
+
     /// A CPC+ (or the GX4000): the ASIC, CRTC 3, and a cartridge.
     pub fn is_plus(&self) -> bool {
         matches!(

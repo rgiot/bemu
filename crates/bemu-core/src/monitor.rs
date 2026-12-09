@@ -48,6 +48,11 @@ const MONITOR_HSYNC_LOST_LINES: usize = 4;
 /// ignores a 1 usec C-HSYNC (R3=3 on a CRTC 1): its picture holds where it was, where AMSpiriT Lite moves
 /// it 24 ticks right (HSYNCPOS: CLAUDESTRAD, which agrees with the real CTM 644's photo, holds it).
 const MONITOR_MIN_HSYNC_TICKS: usize = 24;
+/// But with nothing longer for this many lines the oscillator ends up locking on those short pulses:
+/// Shaker D3 D has 1 usec syncs on every line, and the real CPC's picture stands still, 24 ticks
+/// right. (HSYNCPOS holds through its 16 lines of them.)
+const MONITOR_SHORT_SYNC_AFTER_LINES: usize = 64;
+const MONITOR_SHORT_SYNC_TICKS: usize = 12;
 /// Lines after the beam started a frame from which the frame oscillator accepts a VSYNC
 /// (Shaker DT: pulses 156 lines apart are not followed, 312 are).
 const MONITOR_VSYNC_WINDOW_START_LINES: usize = 200;
@@ -87,10 +92,50 @@ const MONITOR_HPULSE_MAX: usize = 128;
 /// same sync complex. The beam follows it by 1 to 3 ticks a line.
 const MONITOR_PULL_DEAD_WIDTH: i32 = 9;
 const MONITOR_PULL_DEADZONE: i64 = 6 * 16;
-const MONITOR_PULL_FLAT_LATE: i64 = 422;
-const MONITOR_PULL_END_LATE: i64 = 496;
+/// A train of syncs (this many others or more between two line syncs) is not followed as one second
+/// sync: the picture first swings the other way, then creeps there.
+const MONITOR_TRAIN_PULSES: usize = 6;
+/// Where the picture is on the lines of a train, from its second one, for a pull of 12 ticks, at
+/// [`MONITOR_TRAIN_ORIGIN`] ticks into the line; in between it moves all along the line, so each
+/// part of the picture has its own shape. Fitted (least squares, 1.2 pixel RMS) on both edges of the
+/// black blocks of the real CTM 644's photo of Shaker D4 (8 syncs a line), measured on its green
+/// channel: the blue one is not converged with it. The test paints pixels that nearly cancel the
+/// movement on the right edges.
+const MONITOR_TRAIN_RESPONSE: [i32; 12] = [-5, -8, -6, 1, 5, 5, 5, 7, 10, 12, 12, 12];
+const MONITOR_TRAIN_ORIGIN: i32 = 440;
+/// How much of the table the picture goes through along a line, in lines: twice a line's time. Both
+/// edges of the photo's blocks say so: the further right, the sooner the movement comes, by about a
+/// quarter of a line a block (blocks 8 usec apart).
+const MONITOR_TRAIN_PACE: i32 = 2;
+/// Where a pulse glued behind the line sync starts, from the start of the latter.
+const MONITOR_PULL_GLUED: std::ops::RangeInclusive<i64> =
+    MONITOR_PULL_DEADZONE - 1..=MONITOR_PULL_DEADZONE;
+/// How much of its pull (thousandths) a late second sync keeps, by how far after the line sync it
+/// starts. On the real CTM 644's photos, for a 4 usec pulse: 14 ticks of its 23 at 28 usec (Shaker
+/// AR B1) and 29 (AT A-E, AY G-H, with 10 and 6 for 3 and 2 usec on AY E-F; D3 A5 shows 18), 7 at
+/// 30 usec (D3 A6), none from 31.
+const MONITOR_PULL_LATE: [(i64, i64); 6] = [
+    (0, 1000),
+    (24 * 16, 1000),
+    (28 * 16, 610),
+    (29 * 16, 610),
+    (30 * 16, 320),
+    (31 * 16, 0),
+];
+const MONITOR_PULL_END_LATE: i64 = 31 * 16;
 /// A second sync up to this far ahead of the line sync still pulls (see `discriminate`).
 const MONITOR_PULL_END_EARLY: i64 = 12 * 16;
+/// Its pull (ticks), by its width: the real CTM 644's photos of Shaker D3 A-D 8-11 (1 to 4 usec,
+/// 7 to 12 usec ahead). AMSpiriT Lite moves the picture half as much.
+const MONITOR_NEAR_AHEAD_PULL: [(i64, i64); 5] = [(0, 0), (16, 7), (32, 12), (48, 18), (64, 23)];
+/// With a late second sync the picture does not stop where its first step takes it: it creeps on,
+/// line after line (1/256 tick a line, by the pulse's width), for [`MONITOR_CREEP_LINES`] lines at
+/// least: as far as the real CTM 644 was measured (the photos of Shaker D3 A-D 1-4, 0.6 pixel RMS;
+/// its 29 usec ones do not creep). AMSpiriT Lite does not creep.
+const MONITOR_CREEP_RATE: [(i64, i64); 5] = [(0, 0), (16, 74), (32, 77), (48, 95), (64, 120)];
+const MONITOR_CREEP_LINES: i32 = 64;
+/// From this to that far after the line sync, the creeping fades out.
+const MONITOR_CREEP_FADE: [(i64, i64); 3] = [(0, 1000), (20 * 16, 1000), (28 * 16, 0)];
 /// Further ahead, from 12 to 28 characters before the line sync (two HSYNC positions a line, the
 /// screen splitting of Onescreen Colonies #1), a second sync pulls the picture right by
 /// [`MONITOR_AHEAD_PULL`] (1/16 ticks, interpolated on the pulse's width in ticks), tapered by
@@ -228,6 +273,9 @@ pub struct Monitor {
     /// Lines left in which a small phase error is still followed (a correction is going on)
     pll_active: u32,
     pll_rem: i64,
+    /// The phase errors of the last line sync and of the one before it (ticks)
+    pll_error: i64,
+    pll_error_before: i64,
     /// ticks the pulse's end is ahead of the middle-referenced position (see `follow_sync`)
     sync_adj: i64,
     /// Ticks the beam still waits before the next line starts (a sync that came early)
@@ -240,9 +288,20 @@ pub struct Monitor {
     last_sync_start: Option<u64>,
     /// How far (ticks, + = right) the second-sync discriminator holds the picture.
     shift: i32,
+    /// Line syncs in a row preceded by a train of syncs, and its pull (see
+    /// [`MONITOR_TRAIN_RESPONSE`]).
+    train_lines: usize,
+    train_pull: i32,
+    /// How far the picture has crept with a late second sync, 1/256 tick (see
+    /// [`MONITOR_CREEP_RATE`]).
+    creep: i32,
+    /// When the last sync of more than [`MONITOR_MIN_HSYNC_TICKS`] ended.
+    long_sync_at: u64,
     /// What the discriminator decided at the last sync: the beam follows it
     /// from the next line (the pulses it looks at come after the flyback).
     next_shift: i32,
+    /// The offset left (1/16 ticks) once the second sync is gone, see `discriminate`.
+    releasing: i32,
     /// The pull of a second sync far ahead of the line sync (see [`AheadPull`]).
     ahead: AheadPull,
     /// The knobs on the back of the monitor (`with_holds`): -100 to 100, 0 the set position.
@@ -292,13 +351,20 @@ impl Monitor {
             ran_free: false,
             pll_active: 0,
             pll_rem: 0,
+            pll_error: 0,
+            pll_error_before: 0,
             sync_adj: 0,
             hold: 0,
             now: 0,
             pulses: Vec::new(),
             last_sync_start: None,
             shift: 0,
+            train_lines: 0,
+            train_pull: 0,
+            creep: 0,
+            long_sync_at: 0,
             next_shift: 0,
+            releasing: 0,
             ahead: AheadPull::default(),
             hhold: 0,
             vhold: 0,
@@ -597,17 +663,27 @@ impl Monitor {
         let x_before = self.x;
         let was_locked = self.locked;
         let was_locked_now = was_locked;
-        let pulse_end = hsync_pulse > MONITOR_MIN_HSYNC_TICKS
+        if hsync_pulse > MONITOR_MIN_HSYNC_TICKS && !hsync {
+            self.long_sync_at = self.now;
+        }
+        let min_pulse = if self.now - self.long_sync_at
+            > (MONITOR_SHORT_SYNC_AFTER_LINES * RASTER_LINE_LENGTH) as u64
+        {
+            MONITOR_SHORT_SYNC_TICKS
+        } else {
+            MONITOR_MIN_HSYNC_TICKS
+        };
+        let pulse_end = hsync_pulse > min_pulse
             && !hsync
             && (!self.locked || self.x >= self.line_length - MONITOR_HSYNC_WINDOW_MARGIN);
         let free_run = self.x >= self.line_length;
         // a sync that comes after the oscillator went round only corrects its phase
-        let late_pulse = hsync_pulse > MONITOR_MIN_HSYNC_TICKS
+        let late_pulse = hsync_pulse > min_pulse
             && !hsync
             && !pulse_end
             && was_locked_now
             && self.ran_free
-            && (self.x as i64) < MONITOR_PLL_CAPTURE_LATE;
+            && (self.x as i64) < self.capture_late();
         let line_end = pulse_end || free_run;
         // the sync pulses, dated, for the second-sync discriminator
         if hsync_pulse > 0
@@ -679,6 +755,13 @@ impl Monitor {
 
     #[inline(always)]
     fn paint(&mut self, rgb: RgbLevels, vsync: bool, hsync: bool) {
+        // (a step to the right during the line jumps over pixels of the texture: they are painted too)
+        let mut skipped = 0;
+        if self.train_lines > 0 && self.x.is_multiple_of(16) {
+            let shift = self.train_shift(self.x);
+            skipped = (shift - self.shift).max(0) as usize;
+            self.shift = shift;
+        }
         let y = self.line.wrapping_sub(MONITOR_FIRST_LINE);
         let px = (self.x as isize - MONITOR_FIRST_PIXEL as isize + self.shift as isize) as usize;
         let visible = px < MONITOR_ACTIVE_PIXELS && y < MONITOR_HEIGHT;
@@ -698,6 +781,9 @@ impl Monitor {
                 let at = (y * MONITOR_ACTIVE_PIXELS + px) * 3;
                 let texture: &mut [u8] = &mut self.texture;
                 texture[at..at + 3].copy_from_slice(&pixel.0);
+                for gap in 1..=skipped.min(px) {
+                    texture[at - gap * 3..at - gap * 3 + 3].copy_from_slice(&pixel.0);
+                }
             }
             if let (true, Some(full)) = (in_full, &mut self.full) {
                 full.drawing
@@ -705,6 +791,16 @@ impl Monitor {
             }
         }
         self.x += 1;
+    }
+
+    /// How late a sync may come and still be followed. Right after an early one it is as far as an
+    /// early sync may be: Shaker D7 moves R2 by 2 characters either way from line to line.
+    fn capture_late(&self) -> i64 {
+        if self.pll_error < -MONITOR_PLL_KNEE {
+            MONITOR_PLL_CAPTURE_EARLY
+        } else {
+            MONITOR_PLL_CAPTURE_LATE
+        }
     }
 
     /// The line oscillator's phase detector: a sync that comes `error` ticks away from where the
@@ -723,7 +819,10 @@ impl Monitor {
         };
         let error = error - adj;
         self.ran_free = false;
-        if !was_locked || !(-MONITOR_PLL_CAPTURE_EARLY..=MONITOR_PLL_CAPTURE_LATE).contains(&error)
+        let capture_late = self.capture_late();
+        let previous = std::mem::replace(&mut self.pll_error, error);
+        let before = std::mem::replace(&mut self.pll_error_before, previous);
+        if !was_locked || !(-MONITOR_PLL_CAPTURE_EARLY..=capture_late).contains(&error)
         {
             return;
         }
@@ -738,9 +837,20 @@ impl Monitor {
         // Small errors are followed with a fifth of the error. Beyond MONITOR_PLL_KNEE ticks (the
         // demos that wave the picture line by line, e.g. What a Cool Weekend) half of the excess is
         // followed too, else the line lock lags beyond the capture window and the picture jumps.
-        let big = (error.abs() - MONITOR_PLL_KNEE).max(0);
-        let small = error.abs().min(MONITOR_PLL_KNEE);
-        let scaled = (small * 2 + big * 5) * error.signum() + self.pll_rem; // in 1/10 of a tick
+        // The oscillator's filter is slow: syncs that fall alternately early and late (R2 moved from
+        // line to line, Shaker D7) cancel there, and the beam goes by their mean.
+        // (two changes of side: a single one is a step there and back, followed as any step)
+        let alternates = previous.signum() == -error.signum()
+            && before.signum() == error.signum()
+            && previous.abs().min(error.abs()).min(before.abs()) > MONITOR_PLL_KNEE;
+        let followed = if alternates {
+            (error + previous) / 2
+        } else {
+            error
+        };
+        let big = (followed.abs() - MONITOR_PLL_KNEE).max(0);
+        let small = followed.abs().min(MONITOR_PLL_KNEE);
+        let scaled = (small * 2 + big * 5) * followed.signum() + self.pll_rem; // in 1/10 of a tick
         self.pll_rem = scaled % 10;
         let pull = (scaled / 10).clamp(-MONITOR_PLL_MAX_PULL, MONITOR_PLL_MAX_PULL);
         let start = error - pull + adj; // ticks since the new line start, at this sync
@@ -757,44 +867,42 @@ impl Monitor {
     fn discriminate(&mut self, start: u64) {
         let mut target = 0i32;
         let mut ahead_target = None;
+        // (the creeping's rate and limit, 1/256 tick)
+        let mut creeping = None;
         // with several other pulses in the line (Shaker AT/F: R2 rewritten during the HSYNC makes three
         // pulses a line) AMSpiriT, and the real CPC's photo, go by the last one before the line sync:
         // the picture is pulled right by about 10 pixels, as by that pulse alone
         let last = self.pulses.last().copied();
+        // a single other pulse glued behind the previous line sync, 2 usec after its end, is the
+        // chained HSYNC of a CRTC 1 (ACCC 15.3.4) and pulls like any late one (Shaker DH B1 on
+        // AMSpiriT and the real CPC's photo). With two such pairs a line (DH B2) they do not.
+        let glued = self.pulses.len() == 1
+            && self.last_sync_start.zip(last).is_some_and(|(previous, (other, _))| {
+                MONITOR_PULL_GLUED.contains(&((other - previous) as i64))
+            });
         if let (Some(previous), Some((other, width))) = (self.last_sync_start, last.as_ref()) {
             // late for the previous sync
             let after = (*other - previous) as i64;
             // (a 1 usec pulse pulls 3: Shaker D3 D1-D4, once the line sync of 1 usec is placed right)
             let late_pull = ((*width - MONITOR_PULL_DEAD_WIDTH).max(0) * 5 + 6) / 12;
-            let taper = |pull: i32, distance: i64, flat: i64, end: i64| -> i32 {
-                if distance <= flat {
-                    pull
-                } else if distance >= end {
-                    0
-                } else {
-                    ((pull as i64 * (end - distance) + (end - flat) / 2) / (end - flat)) as i32
+            if (after > MONITOR_PULL_DEADZONE || glued) && after < MONITOR_PULL_END_LATE {
+                target = -((i64::from(late_pull) * interpolate(&MONITOR_PULL_LATE, after) + 500)
+                    / 1000) as i32;
+                let rate = interpolate(&MONITOR_CREEP_RATE, i64::from((*width).clamp(0, 64)))
+                    * interpolate(&MONITOR_CREEP_FADE, after)
+                    / 1000;
+                if !glued && rate > 0 {
+                    creeping = Some(-(rate as i32));
                 }
-            };
-            if after > MONITOR_PULL_DEADZONE && after < MONITOR_PULL_END_LATE {
-                target = -taper(
-                    late_pull,
-                    after,
-                    MONITOR_PULL_FLAT_LATE,
-                    MONITOR_PULL_END_LATE,
-                );
             }
-            // a second sync BEFORE the line sync pulls the picture right only when it is close: by
-            // (width - 3) / 5 ticks starting 6 to 12 usec ahead (Shaker D3 B/C/D 8-11, R2=#23/#24 before
-            // the line sync at #2E: 9 and 6 pixels for 3 and 2 usec; a 1 usec one is left alone). From 12 to 33 characters ahead
+            // a second sync BEFORE the line sync pulls the picture right: by `MONITOR_NEAR_AHEAD_PULL`
+            // when it starts 6 to 12 usec ahead. From 12 to 33 characters ahead
             // the pull is `MONITOR_AHEAD_PULL` (gen_pull_probe.py saw none there: its pulses also ran
             // during the frame flyback, after which AMSpiriT does not move the picture)
             let before = start as i64 - *other as i64;
-            if target == 0
-                && before > MONITOR_PULL_DEADZONE
-                && before <= MONITOR_PULL_END_EARLY
-                && *width >= 24
-            {
-                target = (*width - 3).max(0) / 5;
+            if target == 0 && before > MONITOR_PULL_DEADZONE && before <= MONITOR_PULL_END_EARLY {
+                let width = i64::from((*width).clamp(0, 64));
+                target = interpolate(&MONITOR_NEAR_AHEAD_PULL, width) as i32;
             }
             // further ahead (two HSYNC positions a line): a pull of its own, see `MONITOR_AHEAD_PULL` and `AheadPull`
             if target == 0 && before > MONITOR_PULL_END_EARLY {
@@ -803,15 +911,57 @@ impl Monitor {
                 ahead_target = (pull > 0).then_some(pull as i32);
             }
         }
-        self.shift = self.next_shift + self.ahead.line(ahead_target);
-        if target == 0 {
-            // no second sync: the lock takes the picture back at once
-            self.next_shift = 0;
+        let train = self.pulses.len() >= MONITOR_TRAIN_PULSES && target != 0;
+        // the creeping shows from the next line on, as the pull does
+        let crept = (self.creep + 128).div_euclid(256);
+        self.creep = match creeping {
+            Some(rate) if !train => (self.creep + rate).max(rate * MONITOR_CREEP_LINES),
+            _ => self.creep * 3 / 4,
+        };
+        self.shift = self.next_shift + self.ahead.line(ahead_target) + crept;
+        self.train_lines = if train { self.train_lines + 1 } else { 0 };
+        if train {
+            // (12 for the 4 usec pulses of Shaker D4, the only train measured)
+            let width = last.map_or(0, |(_, width)| width.clamp(0, 64));
+            self.train_pull = (width * 12 + 32) / 64 * target.signum();
+            self.shift = self.train_shift(0);
+            self.next_shift = MONITOR_TRAIN_RESPONSE
+                [(self.train_lines - 1).min(MONITOR_TRAIN_RESPONSE.len() - 1)]
+                * self.train_pull
+                / 12;
+            self.releasing = 0;
+        } else if target == 0 {
+            // no second sync: the picture eases back, keeping 5/8 of the offset left each line
+            // (Shaker AT/AY, AMSpiriT Lite and the real CPC's photo: 10 pixels, then 6, 3, 2, 1)
+            if self.releasing == 0 {
+                self.releasing = self.next_shift * 16;
+            }
+            self.releasing = self.releasing * 5 / 8;
+            self.next_shift = self.releasing / 16;
         } else {
-            let error = target - self.next_shift;
-            let step = if error.abs() > 5 { 3 } else { 1 };
-            self.next_shift += error.signum() * step.min(error.abs());
+            // 3/8 of the way left each line (AMSpiriT Lite: 8, 14, 18, 20, 22 for 23)
+            if self.releasing == 0 {
+                self.releasing = self.next_shift * 16;
+            }
+            self.releasing += (target * 16 - self.releasing) * 3 / 8;
+            self.next_shift = (self.releasing + 8 * self.releasing.signum()) / 16;
         }
+    }
+
+    /// Where a line of a train of syncs has the picture, `x` ticks after it began.
+    fn train_shift(&self, x: usize) -> i32 {
+        let last = MONITOR_TRAIN_RESPONSE.len() - 1;
+        let line = RASTER_LINE_LENGTH as i32;
+        let along = MONITOR_TRAIN_PACE * (x as i32 - MONITOR_TRAIN_ORIGIN);
+        let at = (self.train_lines as i32 - 1) * line + along;
+        // (the line before the first of the table is where the picture was: 0)
+        let value = |i: i32| match usize::try_from(i) {
+            Ok(i) => MONITOR_TRAIN_RESPONSE[i.min(last)],
+            Err(_) => 0,
+        };
+        let (index, part) = (at.div_euclid(line), at.rem_euclid(line));
+        let fine = value(index) * (line - part) + value(index + 1) * part;
+        (fine * self.train_pull / 12 + line / 2).div_euclid(line)
     }
 
     fn start_frame(&mut self) {
@@ -1092,6 +1242,31 @@ mod test {
         assert_eq!(shown(&pattern)[20..], [4, 3, 2, 1, 1, 0, 0, 0, 0, 0, 0, 0]);
     }
 
+    /// A second sync 7 characters after the line sync (Shaker D3 A1): a step of 23, then the
+    /// picture creeps on (30 more in 64 lines, where it stops) and comes back when the sync goes.
+    #[test]
+    fn a_late_second_sync_creeps() {
+        let mut mon = Monitor::default();
+        let mut shifts = Vec::new();
+        for l in 0..110 {
+            for t in 0..RASTER_LINE_LENGTH {
+                let main = (736..800).contains(&t);
+                let other = (10..90).contains(&l) && (848..912).contains(&t);
+                mon.receive(
+                    (100., 0., 0.).into(),
+                    Sync {
+                        vsync: false,
+                        hsync: main || other,
+                    },
+                );
+            }
+            shifts.push(mon.shift);
+        }
+        assert!((-29..=-25).contains(&shifts[20]), "{shifts:?}");
+        assert!((-55..=-52).contains(&shifts[88]), "{shifts:?}");
+        assert_eq!(shifts[108], 0, "{shifts:?}");
+    }
+
     /// A second sync 29 characters after the line sync (Shaker AY): the beam
     /// follows it a few ticks a line to the left and the picture goes back
     /// at once when it goes away.
@@ -1112,10 +1287,13 @@ mod test {
                 );
             }
             if l == 30 {
-                assert_eq!(mon.shift, -10, "the plateau of the pull");
+                // real CTM 644: 14 on the photos of Shaker AT and AY (AMSpiriT Lite: 10)
+                assert_eq!(mon.shift, -14, "the plateau of the pull");
             }
         }
-        for _ in 0..3 {
+        // without the second sync the picture eases back, as in Shaker AT
+        let mut shifts = Vec::new();
+        for _ in 0..7 {
             for t in 0..RASTER_LINE_LENGTH {
                 let hsync = (736..800).contains(&t);
                 mon.receive(
@@ -1126,8 +1304,36 @@ mod test {
                     },
                 );
             }
+            shifts.push(mon.shift);
         }
-        assert_eq!(mon.shift, 0);
+        assert_eq!(shifts, [-14, -8, -5, -3, -2, -1, 0]);
+    }
+
+    /// Eight syncs a line (Shaker D4): the picture swings left before it settles to the right.
+    #[test]
+    fn a_train_of_syncs_swings_before_it_settles() {
+        let mut mon = Monitor::default();
+        let mut shifts = Vec::new();
+        for l in 0..40 {
+            for t in 0..RASTER_LINE_LENGTH {
+                let hsync = if l < 10 {
+                    (736..800).contains(&t)
+                } else {
+                    (t + 1024 - 736) % 128 < 64
+                };
+                mon.receive(
+                    (100., 0., 0.).into(),
+                    Sync {
+                        vsync: false,
+                        hsync,
+                    },
+                );
+            }
+            shifts.push(mon.shift);
+        }
+        assert_eq!(shifts[9], 0);
+        assert!(shifts[10..16].iter().any(|s| *s <= -5), "{shifts:?}");
+        assert_eq!(shifts[39], 12);
     }
 
     /// How far right (ticks) each line is drawn, against a line sync of 64 ticks, when the line
@@ -1153,6 +1359,34 @@ mod test {
         out.split_off(40).into_iter().map(|x| x - base).collect()
     }
 
+    #[test]
+    fn a_picture_moving_during_the_line_leaves_no_pixel_unpainted() {
+        let mut monitor = Monitor::default();
+        monitor.train_lines = 3;
+        monitor.train_pull = 12;
+        monitor.shift = monitor.train_shift(0);
+        monitor.line = MONITOR_FIRST_LINE;
+        monitor.texture.fill(0);
+        let black = RgbLevels::from((0.0, 0.0, 0.0));
+        monitor.vsync_color = Rgb([255, 255, 255]);
+        for _ in 0..RASTER_LINE_LENGTH {
+            monitor.paint(black, true, false);
+        }
+        let texture: &[u8] = &monitor.texture;
+        let row = &texture[..MONITOR_ACTIVE_PIXELS * 3];
+        assert!(monitor.shift > monitor.train_shift(0), "the picture moved right");
+        assert!(row.chunks(3).all(|p| p == [255, 255, 255]));
+    }
+
+    #[test]
+    fn short_syncs_are_followed_once_nothing_longer_comes() {
+        let mut widths = vec![64; 10];
+        widths.extend([16; 200]);
+        let shifts = shifts_by_width(&widths);
+        assert_eq!(shifts[40], 0, "{shifts:?}");
+        assert_eq!(shifts[209], 24, "{shifts:?}");
+    }
+
     /// The line oscillator is referenced to the middle of the sync: 8 ticks a microsecond of R3,
     /// down to a 2 usec C-HSYNC; a 1 usec one is not taken for a sync (see MONITOR_MIN_HSYNC_TICKS).
     #[test]
@@ -1174,6 +1408,41 @@ mod test {
         assert!(
             shifts.windows(2).all(|w| (w[0] - w[1]).abs() <= 12),
             "{shifts:?}"
+        );
+    }
+
+    /// Shaker D7: R2 moved 2 characters either way from line to line. The syncs average out in the
+    /// line oscillator: what does not move in the CRTC's line does not move on the screen.
+    #[test]
+    fn syncs_alternately_early_and_late_leave_the_picture_in_place() {
+        let mut mon = Monitor::default();
+        for _ in 0..3 {
+            for l in 0..312 {
+                let vsync = l < 16;
+                let start = match l {
+                    100..=200 if l % 2 == 0 => 736 - 32,
+                    100..=200 => 736 + 32,
+                    _ => 736,
+                };
+                for t in 0..RASTER_LINE_LENGTH {
+                    let hsync = (start..start + 64).contains(&t);
+                    let rgb = if hsync || vsync {
+                        (0., 0., 0.)
+                    } else if (300..316).contains(&t) {
+                        (100., 100., 100.)
+                    } else {
+                        (0., 0., 100.)
+                    };
+                    mon.receive(rgb.into(), Sync { vsync, hsync });
+                }
+            }
+        }
+        let outside = bar_x(&mon, &[40])[0];
+        let rows: Vec<u32> = (90..150).collect();
+        let shifted = bar_x(&mon, &rows);
+        assert!(
+            shifted.iter().all(|&x| (x - outside).abs() <= 6),
+            "{outside}: {shifted:?}"
         );
     }
 

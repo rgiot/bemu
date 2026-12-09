@@ -9,7 +9,7 @@
 use bemu::chip::ReadDataChip;
 use bemu::crtc::{Crtc, CrtcType, DisplaySkew, ReadContext, Registers, NB_REGISTERS};
 use bemu::disc_image::load_dsk;
-use bemu::motherboard::{Motherboard, MotherboardBuilder};
+use bemu::motherboard::{CpcModel, Motherboard, MotherboardBuilder};
 use bemu::z80::{HasValue, Reg16, Reg8};
 use CrtcType::*;
 
@@ -91,6 +91,7 @@ fn read_register(crtc: CrtcType, selected: u8) -> u8 {
         vma: 0,
         vma_prime: 0,
         fields: 0,
+        frames: 0,
         light_pen_full: true,
     })
 }
@@ -137,6 +138,7 @@ fn pointer_registers_read_back_six_or_eight_bits() {
             vma: 0,
             vma_prime: 0,
             fields: 0,
+            frames: 0,
             light_pen_full: true,
         });
         assert_eq!(value, 0x3f, "{crtc:?} R{selected}");
@@ -206,6 +208,7 @@ fn read_status(crtc: CrtcType, vertical_border: bool, noise: bool) -> u8 {
         vma: 0,
         vma_prime: 0,
         fields: 0,
+        frames: 0,
         light_pen_full: true,
     })
 }
@@ -329,6 +332,27 @@ fn a_zero_width_hsync_is_never_started_on_crtc_0_and_1() {
 }
 
 #[test]
+fn crtc_3_and_the_cpc_plus_go_together() {
+    for crtc in CrtcType::ALL {
+        for model in CpcModel::ALL {
+            let mut builder = MotherboardBuilder::default();
+            let mut motherboard = builder.set_model(model).set_crtc(crtc).build();
+            let check = |mb: &Motherboard| {
+                assert_eq!(mb.model().is_plus(), mb.crtc().crtc_type() == Crtc3);
+            };
+            check(&motherboard);
+            // nor by changing the machine afterwards (a snapshot sets the model like this)
+            for next in CpcModel::ALL {
+                motherboard.set_model(next);
+                check(&motherboard);
+                let _ = motherboard.change_crtc(crtc);
+                check(&motherboard);
+            }
+        }
+    }
+}
+
+#[test]
 fn the_type_can_be_read_back_and_converted_from_a_number() {
     for (number, crtc) in CrtcType::ALL.into_iter().enumerate() {
         assert_eq!(Crtc::from(crtc).crtc_type(), crtc);
@@ -446,6 +470,7 @@ fn asics_status_registers_report_the_counters_events() {
             vma: 0,
             vma_prime: 0,
             fields: 0,
+            frames: 0,
             light_pen_full: true,
         })
     };

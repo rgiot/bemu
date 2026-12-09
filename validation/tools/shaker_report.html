@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>bemu Shaker results</title>
+<style>
+  body { margin: 0; font: 14px sans-serif; background: #1d1f23; color: #ddd; display: flex; height: 100vh; }
+  aside { width: 300px; display: flex; flex-direction: column; border-right: 1px solid #444; }
+  aside input { margin: 8px; padding: 6px; }
+  #list { overflow: auto; flex: 1; }
+  #list h4 { margin: 8px; color: #999; }
+  #list div { padding: 3px 8px; cursor: pointer; display: flex; justify-content: space-between; gap: 6px; }
+  #list div.selected { background: #35507a; }
+  .badge { white-space: nowrap; font-size: 12px; }
+  .bad { color: #ff7b6b; } .local { color: #f2b35e; } .good { color: #7bd88f; } .none { color: #777; }
+  main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+  header { padding: 8px; border-bottom: 1px solid #444; display: flex; flex-wrap: wrap; gap: 14px; align-items: center; }
+  #view { overflow: auto; flex: 1; padding: 0 12px 40px; }
+  .row { display: grid; gap: 8px; align-items: start; justify-content: start; }
+  figure { margin: 0; }
+  figure img { width: 100%; aspect-ratio: 768 / 544; object-fit: contain; background: #000; display: block; }
+  /* an older capture has one row per line: the same shape as the others */
+  img.ours { object-fit: fill; cursor: pointer; }
+  figcaption { text-align: center; color: #999; font-size: 12px; padding: 2px; }
+  .absent { aspect-ratio: 768 / 544; display: flex; align-items: center; justify-content: center; border: 1px dashed #555; color: #888; }
+  #failures { color: #ff7b6b; white-space: pre-wrap; }
+  a { color: inherit; }
+</style>
+</head>
+<body>
+<aside>
+  <input id="search" type="search" placeholder="Search a test or an SSM code">
+  <div id="list"></div>
+</aside>
+<main>
+  <header>
+    <select id="crtc"></select>
+    <span id="archs"></span>
+    <label><input type="checkbox" id="only" checked> only mismatches</label>
+    <label><input type="checkbox" id="worst"> worst first</label>
+    <label>threshold <input type="number" id="threshold" min="0" step="0.5" style="width:4.5em"> %</label>
+    <label>size <input type="range" id="size" min="200" max="768" step="8" value="384"></label>
+    <span class="none">hold the mouse on a bemu picture to see AMSpiriT Lite in its place; ↑↓ change test</span>
+  </header>
+  <div id="view"></div>
+</main>
+<script>
+const DATA = /*DATA*/null;
+const ARCHS = [
+  ["cpc/CPC", "Real hardware", true], ["amspirit/lite-1.15", "AMSpiriT Lite 1.15", true],
+  ["amspirit/0.953", "AMSpiriT 0.953", false], ["cpcse/0.17.0", "CPC-SE", false],
+  ["winape/2.0b3", "WinAPE", false], ["cpcec/20220806", "CPCEC", false],
+];
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const params = new URLSearchParams(location.hash.slice(1));
+let crtc = +(params.get("crtc") || 0), current = params.get("test"), shown = [];
+
+const threshold = () => +$("threshold").value;
+const differs = s => s.score !== null && s.score > threshold();
+// few blocks differ over the picture, but they make a solid patch: not a match
+const local = s => s.score !== null && !differs(s) && s.patch >= DATA.patch;
+const lost = s => s.played && !s.ours;
+const shotsOf = test => test.rows.map(r => r.crtc[crtc]).filter(Boolean);
+const worstOf = test => Math.max(0, ...shotsOf(test).map(s => lost(s) ? 101 : s.score ?? 0));
+
+function renderCrtcs() {
+  $("crtc").innerHTML = [0, 1, 2, 3, 4].map(c => {
+    const all = DATA.tests.flatMap(t => t.rows.map(r => r.crtc[c])).filter(Boolean);
+    const run = all.some(s => s.played);
+    const note = run ? `${all.filter(differs).length} differ, ${all.filter(local).length} locally, ${all.filter(lost).length} missing` : "not run";
+    return `<option value="${c}" ${c === crtc ? "selected" : ""}>CRTC ${c} (${note})</option>`;
+  }).join("");
+}
+
+function renderList() {
+  const q = $("search").value.toLowerCase();
+  shown = DATA.tests.filter(t => shotsOf(t).length)
+    .filter(t => !q || (t.id + " " + t.name).toLowerCase().includes(q)
+      || t.rows.some(r => r.hex.toLowerCase().includes(q)))
+    .filter(t => !$("only").checked || q || shotsOf(t).some(s => differs(s) || local(s) || lost(s)));
+  if ($("worst").checked) shown.sort((a, b) => worstOf(b) - worstOf(a));
+  if (!shown.some(t => t.id === current)) current = shown[0]?.id;
+  let module = "";
+  $("list").innerHTML = shown.map(t => {
+    const shots = shotsOf(t), bad = shots.filter(differs).length, gone = shots.filter(lost).length;
+    const near = shots.filter(local).length;
+    const badge = !shots.some(s => s.played) ? '<span class="badge none">not run</span>'
+      : bad || gone ? `<span class="badge bad">${bad ? bad + " ≠" : ""} ${gone ? gone + " ∅" : ""}</span>`
+      : near ? `<span class="badge local">${near} ~</span>`
+      : '<span class="badge good">✓</span>';
+    let head = "";
+    if (!$("worst").checked && t.id[0] !== module) { module = t.id[0]; head = `<h4>Module ${module}</h4>`; }
+    return `${head}<div data-id="${esc(t.id)}" class="${t.id === current ? "selected" : ""}">
+      <span><b>${esc(t.id)}</b> ${esc(t.name)}</span>${badge}</div>`;
+  }).join("");
+  $("list").querySelector(".selected")?.scrollIntoView({ block: "nearest" });
+}
+
+const missing = text => `<div class="absent">${text}</div>`;
+
+function renderTest() {
+  const test = shown.find(t => t.id === current);
+  const failures = DATA.failures.length ? `<p id="failures">${esc(DATA.failures.join("\n"))}</p>` : "";
+  if (!test) { $("view").innerHTML = failures + "<p>Nothing to show.</p>"; return; }
+  const archs = ARCHS.filter((a, i) => $("arch" + i).checked);
+  const columns = `grid-template-columns: repeat(${archs.length + 1}, ${$("size").value}px)`;
+  let rows = test.rows.filter(r => r.crtc[crtc]);
+  if ($("only").checked) rows = rows.filter(r => differs(r.crtc[crtc]) || local(r.crtc[crtc]) || lost(r.crtc[crtc]));
+  $("view").innerHTML = failures + `<h2>${esc(test.id)}: ${esc(test.name)} <small class="none">${esc(test.desc)}</small></h2>`
+    + (rows.length ? "" : "<p>No mismatch here on this CRTC.</p>")
+    + rows.map(row => {
+      const s = row.crtc[crtc];
+      const offset = s.offset ? ` <span class="none">(bemu 1 px ${s.offset > 0 ? "right" : "left"} of AMSpiriT)</span>` : "";
+      const score = s.score === null ? "" : `<span class="${differs(s) ? "bad" : local(s) ? "local" : "good"}">${s.score} %${local(s) ? ", local difference" : ""}</span>${offset}`;
+      const ours = s.ours
+        ? `<img class="ours" src="${s.ours}" data-ref="${s.ref || ""}" draggable="false">`
+        : missing(s.played ? "not captured" : "not run");
+      const refs = archs.map(([path, label]) => {
+        const url = path === "amspirit/lite-1.15" && s.ref ? s.ref : `${DATA.site}/images/${path}/${s.name}.webp`;
+        // AMSpiriT has no picture of some screens (none of CRTC 3): the Lite one instead
+        const fallback = path === "amspirit/0.953" ? s.ref || `${DATA.site}/images/amspirit/lite-1.15/${s.name}.webp` : "";
+        return `<figure><a href="${url}" target="_blank"><img loading="lazy" src="${url}" data-fallback="${fallback}"></a>
+          <figcaption>${label}</figcaption></figure>`;
+      }).join("");
+      return `<h4>${esc(row.label)} <small class="none">${esc(s.name)}${row.hex ? ", SSM " + esc(row.hex) : ""}</small> ${score}</h4>
+        <div class="row" style="${columns}"><figure>${ours}<figcaption>bemu</figcaption></figure>${refs}</div>`;
+    }).join("");
+  // the site answers a page where it has no picture
+  $("view").querySelectorAll("a img").forEach(img =>
+    img.onerror = () => {
+      const other = img.dataset.fallback;
+      if (!other) { img.closest("a").outerHTML = missing("no reference"); return; }
+      img.dataset.fallback = "";
+      img.src = img.closest("a").href = other;
+      img.closest("figure").querySelector("figcaption").textContent = "AMSpiriT Lite 1.15 (no AMSpiriT picture)";
+    });
+}
+
+function render() {
+  renderList();
+  renderTest();
+  history.replaceState(null, "", `#crtc=${crtc}&test=${current ?? ""}`);
+}
+
+$("archs").innerHTML = ARCHS.map(([, label, on], i) =>
+  `<label><input type="checkbox" id="arch${i}" ${on ? "checked" : ""}> ${label}</label> `).join("");
+$("threshold").value = DATA.threshold;
+$("crtc").onchange = e => { crtc = +e.target.value; render(); };
+$("search").oninput = render;
+for (const id of ["only", "worst"]) $(id).onchange = render;
+$("threshold").onchange = () => { renderCrtcs(); render(); };
+$("archs").onchange = renderTest;
+$("size").oninput = renderTest;
+$("list").onclick = e => {
+  const item = e.target.closest("[data-id]");
+  if (item) { current = item.dataset.id; render(); $("view").scrollTop = 0; }
+};
+document.onkeydown = e => {
+  if (!["ArrowUp", "ArrowDown"].includes(e.key) || e.target.matches("input, select")) return;
+  e.preventDefault();
+  const i = shown.findIndex(t => t.id === current) + (e.key === "ArrowDown" ? 1 : -1);
+  if (shown[i]) { current = shown[i].id; render(); $("view").scrollTop = 0; }
+};
+$("view").onmousedown = e => {
+  const img = e.target.closest("img.ours");
+  if (!img || !img.dataset.ref) return;
+  const ours = img.src;
+  img.src = img.dataset.ref;
+  addEventListener("mouseup", () => img.src = ours, { once: true });
+};
+renderCrtcs();
+render();
+</script>
+</body>
+</html>

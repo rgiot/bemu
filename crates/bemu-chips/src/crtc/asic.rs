@@ -101,8 +101,8 @@ fn status_2(context: &ReadContext) -> u8 {
     event(0, row_end && c4 == register(4), false)
         | event(1, row_end && c4 == register(6).wrapping_sub(1), false)
         | event(2, row_end && c4 == register(7).wrapping_sub(1), false)
-        // toggles every 16 frames
-        | (u8::from(context.fields & 16 != 0) << 3)
+        // toggles every 16 CRTC frames, so every 16 lines when each line is a frame (Shaker DU F)
+        | (u8::from(context.frames & 16 != 0) << 3)
         | 1 << 4
         | event(5, c9 == r9, false)
         | event(7, row_end || (c9 == 0 && c0 < r0), true)
@@ -177,18 +177,23 @@ impl CrtcChip for Asic {
         phase == 0
     }
 
-    /// A register taken on the edge reaches the comparators on the next one, R3 excepted: the
-    /// HSYNC width is compared with it at once, so an R3 equal to the C3 the HSYNC is about to reach
+    /// A register taken on the edge reaches the comparators on the next one, R2 and R3 excepted.
+    /// R2 is compared with the character the edge begins: an R2 equal to it raises a whole HSYNC
+    /// on time (ACCC 14.6.2; Shaker AR B, whose R3=2 pulse changes the mode). The HSYNC width is compared with it at once, so an R3 equal to the C3 the HSYNC is about to reach
     /// ends it on this edge (Shaker BI F-H on the real CPC+ and cost-down 6128: whether by
     /// `OUT (C),r` or `OUTI`), while an R3=0 taken on the HSYNC's first edge comes too late to stop
     /// it (BI A/E: 16 characters). Taken at once, R0, R1 and the others act a character early
     /// (Shaker A3, AO H and BP move away from the real CPC).
     fn queue_write(&mut self, r: u8, v: u8) -> bool {
-        if r == 3 {
+        if r == 2 || r == 3 {
             return false;
         }
         self.pending.push((CHARACTER_TICKS, r, v));
         true
+    }
+
+    fn compares_r1_at_write(&self) -> bool {
+        false
     }
 
     fn due_writes(&mut self) -> Option<Vec<(u8, u8)>> {
@@ -213,6 +218,12 @@ impl CrtcChip for Asic {
         if r == 8 && previous.r8 & 3 != 3 && core.regs[8] & 3 == 3 {
             core.parity_c9 = core.vlc.value() & 1 != 0;
         }
+    }
+
+    /// Not on the ASICs: R2 taken on an edge is for the character that begins there, and the one
+    /// the edge ends has gone by (Shaker AR A: R2=9 written then raises no HSYNC).
+    fn supports_r2_jit(&self) -> bool {
+        false
     }
 
     /// ACCC 14.4.4: "this technique does not work on CRTC's 3 and 4".
@@ -338,12 +349,24 @@ impl CrtcChip for Asic {
 
     // ---- VSYNC ----
 
+    /// ACCC 19.7.3: with R7=0 the VSYNC is decided before ParityFrame switches, so it goes by the
+    /// parity of the frame that ended (Shaker CO).
+    fn mid_vsync(&self, core: &Core) -> bool {
+        core.interlaced() && (core.parity_frame == (core.vcc.value() == 0))
+    }
+
     /// ACCC §16.4.4: only on a row's first line (C9=0, or ParityC9 in IVM) at C0=0 (C0=R0/2 for
-    /// the MID-VSYNC): an R7 set to C4 later in the row does nothing.
+    /// the MID-VSYNC): an R7 set to C4 later in the row does nothing. ACCC 19.7.1: in IVM with R9
+    /// odd, on an odd frame, the VSYNC of an odd C4 waits for the row's second line.
     fn vsync_may_start_here(&self, core: &Core) -> bool {
-        core.vlc.value() == u8::from(core.ivm_lines && core.parity_c9)
+        let late = core.ivm_lines
+            && core.regs[9] & 1 != 0
+            && core.parity_frame
+            && core.vcc.value() & 1 != 0;
+        let line = u8::from(core.ivm_lines && core.parity_c9) + if late { 2 } else { 0 };
+        core.vlc.value() == line
             && core.hcc
-                == if core.interlaced() && !core.parity_frame {
+                == if self.mid_vsync(core) {
                     core.regs[0] / 2
                 } else {
                     0

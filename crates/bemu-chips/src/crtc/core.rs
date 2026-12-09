@@ -39,6 +39,8 @@ pub struct Core {
     pub vtac: u8,
     /// C3l, the HSYNC character counter.
     pub hsc: u8,
+    /// The HSYNC restarted on this character (ACCC §15.3.4).
+    pub hsync_restarted: bool,
     /// The frame is in its vertical adjustment (R5 lines and/or the interlace line).
     pub(super) in_vertical_adjust: bool,
     /// An extra interlace line follows the R5 lines of this frame.
@@ -55,6 +57,8 @@ pub struct Core {
     pub(super) write_taken: bool,
     /// The VSYNCs begun, for the cursor's blinking.
     pub(super) fields: u8,
+    /// CRTC frames begun (C4 back to 0), whatever the VSYNC: the ASIC's status 2 bit 3.
+    pub(super) frames: u8,
     /// R16 or R17 read since the last light pen strobe (none is emulated): what clears the
     /// UM6845R's L status bit.
     pub(super) light_pen_read: bool,
@@ -138,6 +142,7 @@ impl Default for Core {
             hdc: 0,
             vtac: 0,
             hsc: 0,
+            hsync_restarted: false,
             in_vertical_adjust: false,
             interlace_extra_line: false,
             vsync_skips_first_line_end: false,
@@ -145,6 +150,7 @@ impl Default for Core {
             vsync_running: false,
             write_taken: false,
             fields: 0,
+            frames: 0,
             light_pen_read: false,
             line_ends: 0,
             r0_ends_line: false,
@@ -225,6 +231,17 @@ impl Core {
         }
     }
 
+    /// CRTC 1 and 2 count the adjustment with C5 (`vtac`) beside C9, which goes on counting rows:
+    /// C9 back to 0 after R9, C4 and the video pointer move on (ACCC 11.2.3; Shaker AP J).
+    pub(super) fn count_row_line_in_adjustment(&mut self) {
+        let row_end = self.vlc == self.regs[9];
+        self.vlc += 1;
+        if row_end {
+            self.vlc.reset();
+            self.vcc += 1;
+        }
+    }
+
     /// A row has ended (CRTC 1-4): C4 moves on; on the frame's last row the frame ends, or the
     /// adjustment (R5 lines, then the interlace line when `extra`) starts. True on a new frame.
     pub(super) fn end_row(&mut self, last_row: bool, extra: bool, adjust_keeps_c4: bool) -> bool {
@@ -284,7 +301,10 @@ impl Core {
                 self.r6_border = true;
             }
         }
-        if self.r6_zero_seen && first_line && self.hcc >= self.regs[1] {
+        // (not when C0=R1 is the line's very last character: Shaker B5, R1=R0=63, R6 put back
+        // to 6 on the same line, the real CRTC 2 goes on displaying)
+        let r1_ends_display = self.hcc >= self.regs[1] && self.regs[1] < self.regs[0];
+        if self.r6_zero_seen && first_line && r1_ends_display {
             self.r6_border = true;
         }
         self.r6_border

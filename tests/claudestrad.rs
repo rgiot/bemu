@@ -30,6 +30,9 @@
 //! `cargo test --release --test claudestrad -- --ignored --nocapture`. Run one case with its name
 //! as a filter, e.g. `... --ignored intpos`.
 
+#[path = "common/shots.rs"]
+mod shots;
+use shots::one_row_per_line;
 use bemu::crtc::CrtcType;
 use bemu::csl_runner::{CslRunner, Progress};
 use bemu::keyboard::CpcKey;
@@ -204,6 +207,11 @@ const CASES: &[Case] = &[
 /// is only reported). Keep it honest: a missing entry (and no truth file) means "identical text, same
 /// colours, and at least [`MIN_MATCH`] of the pixels".
 const KNOWN_DIFFERENCES: &[(&str, &str, f64)] = &[
+    // the R6=0 line of a frame: bemu draws it dashed on CRTC 0 and 2, the BORDER byte first, as the
+    // real CPC does in Shaker B7 I and AP. CLAUDESTRAD draws the video byte first on CRTC 2, and a
+    // solid line on CRTC 0, as the one real CRTC 0 of KUKU's photo does
+    ("KUKU", "crtc0", 0.49),
+    ("KUKU", "crtc2", 0.32),
     // the real 6128+ runs the DMA 3 us later than CLAUDESTRAD's emulation (the green rectangle is
     // 3 us to the right, the yellow one off the screen): bemu follows the photo
     ("PLUSDMA2", "6128plus", 0.90),
@@ -319,10 +327,11 @@ fn run(case: &Case, which: Machine, target: Option<&str>, m4: bool) -> RgbImage 
         runner
             .run_text(&script(case), std::env::current_dir().unwrap())
             .unwrap_or_else(|e| panic!("{}: the CSL fails: {e}", case.name));
-        return image::open(dir.join("shot_01.png"))
+        let shot = image::open(dir.join("shot_01.png"))
             .or_else(|_| image::open(dir.join("shot.png")))
             .unwrap_or_else(|e| panic!("{}: no screenshot: {e}", case.name))
             .to_rgb8();
+        return one_row_per_line(&shot);
     };
 
     // boot, load the disc, type the command, then wait for good: the loop below decides what
@@ -635,7 +644,8 @@ fn check_truth(case: &Case, failures: &mut Vec<String>) {
         let truth = std::fs::read_to_string(format!("{dir}/{file}")).unwrap();
         // A line that starts with `~` is a measurement that varies a little on a real machine (a
         // count of loops, a number of frames): its numbers (decimal, or hex after `&`) may differ by
-        // 1.5% and 1 count, the rest must be identical. A line that ends with `...` is a prefix: what
+        // 1.5% and 1 count, the rest must be identical (7% for PPIRACE's false reads, see below). A
+        // line that ends with `...` is a prefix: what
         // follows on the screen (CLAUDESTRAD's own columns beside the measure, say) is not the real
         // machine's. The two go together.
         let number = |t: &str| -> Option<f64> {
@@ -643,6 +653,13 @@ fn check_truth(case: &Case, failures: &mut Vec<String>) {
                 Some(hex) => i64::from_str_radix(hex, 16).ok().map(|v| v as f64),
                 None => t.trim_end_matches(',').parse::<f64>().ok(),
             }
+        };
+        // PPIRACE counts how often its interrupt falls inside its own keyboard read, which where the
+        // first interrupt falls decides: with the same code, `RUN` typed a few milliseconds later
+        // gives 290, 299 or 310 (CRTC 2), and the real machines showed 303, 304 and 311.5.
+        let margin = |line: &str| match case.name {
+            "PPIRACE" if line.contains("fausses") => 0.07,
+            _ => 0.015,
         };
         let matches = |truth_line: &str, screen_line: &str| -> bool {
             let tolerant = truth_line.starts_with('~');
@@ -655,7 +672,7 @@ fn check_truth(case: &Case, failures: &mut Vec<String>) {
             }
             a.len() == b.len()
                 && a.iter().zip(&b).all(|(x, y)| match (tolerant, number(x), number(y)) {
-                    (true, Some(x), Some(y)) => (x - y).abs() <= (x.abs() * 0.015).max(1.0),
+                    (true, Some(x), Some(y)) => (x - y).abs() <= (x.abs() * margin(truth_line)).max(1.0),
                     _ => x == y,
                 })
         };

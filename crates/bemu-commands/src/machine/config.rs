@@ -73,8 +73,13 @@ impl Config {
         self.curvature.clamp(0.0, 4.0)
     }
 
+    /// The model configured; `crtc = 3` makes it its CPC+ (the CRTC is inside the ASIC).
     pub fn model(&self) -> Result<CpcModel, String> {
-        self.model.parse::<CpcModel>()
+        let model = self.model.parse::<CpcModel>()?;
+        Ok(match self.crtc {
+            Some(3) => model.for_crtc(3),
+            _ => model,
+        })
     }
 
     /// Settings that determine the motherboard, its ROMs and expansions.
