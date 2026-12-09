@@ -356,8 +356,10 @@ impl Crtc {
         let previous = PreviousRegisters {
             r0: self.core.regs[0],
             r3l: self.core.regs[3] & 0x0f,
+            r4: self.core.regs[4],
             r5: self.core.regs[5],
             r8: self.core.regs[8],
+            r9: self.core.regs[9],
         };
         if r == 0 && self.chip.r0_lowered_on_c0_ends_line() {
             // An R0 written by an OUT (C),r8 (on the quarter of a microsecond after the character's
@@ -1953,6 +1955,74 @@ mod test {
             }
             assert!(!crtc.in_vertical_adjust);
         }
+    }
+
+    /// CRTC 0 on the frame's last line (R4=10, R9=7, R5=`r5`), at C0=`c0`, writes `writes`;
+    /// returns (C4, C9) of the lines that follow, up to the next frame.
+    fn crtc0_last_line_writes(r5: u8, c0: u8, writes: &[(u8, u8)]) -> Vec<(u8, u8)> {
+        let mut crtc = crtc_with(CrtcType::Crtc0, &[(4, 10), (9, 7), (6, 127), (7, 127)]);
+        crtc.do_write_register(5, r5);
+        while !(crtc.vcc == 10 && crtc.vlc == 7) {
+            crtc.update_memory_address();
+        }
+        if crtc.hcc != c0 {
+            step_until_hcc(&mut crtc, c0);
+        }
+        for &(r, v) in writes {
+            crtc.do_write_register(r, v);
+        }
+        let mut seen = Vec::new();
+        for _ in 0..40 {
+            run_line(&mut crtc);
+            seen.push((crtc.vcc.value(), crtc.c9()));
+            if crtc.vcc.value() == 0 {
+                break;
+            }
+        }
+        seen
+    }
+
+    /// ACCC 11.2.2, examples 1 to 3: the adjustment's C9 after a last line where R4 and R9 are
+    /// left alone (C9 back to 0, C4 on, then up to R5), R4 is moved (C9 counts on up to R5) or
+    /// R9 is moved (C4 stays, C9 counts on up to the new R9 first).
+    #[test]
+    fn test_crtc0_adjustment_counts_c9_against_r9_then_r5() {
+        assert_eq!(crtc0_last_line_writes(3, 3, &[]), [(11, 0), (11, 1), (11, 2), (0, 0)]);
+        assert_eq!(
+            crtc0_last_line_writes(12, 3, &[(4, 20)]),
+            [(10, 8), (10, 9), (10, 10), (10, 11), (0, 0)]
+        );
+        assert_eq!(
+            crtc0_last_line_writes(4, 3, &[(9, 9)]),
+            [(10, 8), (10, 9), (11, 0), (11, 1), (11, 2), (11, 3), (0, 0)]
+        );
+    }
+
+    /// ACCC 10.3.1.2 / 12.2: R4 moved on C0==1 of a last line starts the adjustment even with
+    /// R5=0: that line is its first one, and C9 counts on (round 31) until it equals R5.
+    #[test]
+    fn test_crtc0_last_line_undone_on_c0_1_starts_the_adjustment() {
+        let seen = crtc0_last_line_writes(0, 1, &[(4, 20)]);
+        let expected: Vec<(u8, u8)> =
+            (8..32).map(|c9| (10, c9)).chain([(0, 0)]).collect();
+        assert_eq!(seen, expected);
+        // on C0==0 it only cancels the last line
+        let seen = crtc0_last_line_writes(0, 0, &[(4, 20)]);
+        assert_eq!(seen[0], (11, 0));
+    }
+
+    /// ACCC 10.3.1.2: R9 written on C0==R0 while C9 equalled it: C4 and C9 both step.
+    #[test]
+    fn test_crtc0_r9_written_on_r0_steps_c4_and_c9() {
+        let mut crtc = crtc_with(CrtcType::Crtc0, &[(4, 10), (9, 7), (6, 127), (7, 127)]);
+        while !(crtc.vcc == 3 && crtc.vlc == 7) {
+            crtc.update_memory_address();
+        }
+        let r0 = crtc.regs[0];
+        step_until_hcc(&mut crtc, r0);
+        crtc.do_write_register(9, 9);
+        run_line(&mut crtc);
+        assert_eq!((crtc.vcc.value(), crtc.vlc.value()), (4, 8));
     }
 
     /// CRTC 1, an adjustment following C4=0: the video pointer still comes from R12/R13

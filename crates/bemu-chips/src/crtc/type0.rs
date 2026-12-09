@@ -75,6 +75,9 @@ pub struct Crtc0 {
     c0_wrapped: bool,
     /// A line ended on this character (what tells C0 reaching 0 by a line end from a wrap)
     line_just_ended: bool,
+    /// ACCC 10.3.1.2 / 11.2.2: R9 written on C0==R0 while C9 equalled its old value: the line end
+    /// compares C9 with the old R9 first (C4 steps), then counts C9 on (both move).
+    r9_written_on_r0_match: bool,
 }
 
 impl Crtc0 {
@@ -121,9 +124,39 @@ impl Crtc0 {
         }
     }
 
+    /// ACCC 11.2.2: the adjustment that R5 asked for (or a C0=1 write, see `register_written`)
+    /// is counted on C9 itself, against R9 while C4==R4 and against R5 once C4<>R4.
+    fn counts_c9_against_r9_and_r5(&self, core: &Core) -> bool {
+        self.adjust_counts_to_r5 && !core.interlace_extra_line && !core.ivm_lines
+    }
+
+    /// One line end of that adjustment (C9 is `vtac`): true when it ends (the C9 of the new line
+    /// equals R5, which sets the last line state again: C4 and C9 go to 0).
+    fn adjust_step(&mut self, core: &mut Core, r9_on_r0: bool) -> bool {
+        if core.vcc == core.regs[4] {
+            if r9_on_r0 {
+                // compared with the old R9 first: C4 steps, then C9 against R5 (ACCC 11.2.2)
+                core.vcc += 1;
+                core.vtac = (core.vtac + 1) & 0x1f;
+                return core.vtac == core.regs[5] & 0x1f;
+            }
+            if core.vtac == core.regs[9] & 0x1f {
+                core.vtac = 0;
+                core.vcc += 1;
+            } else {
+                core.vtac = (core.vtac + 1) & 0x1f;
+            }
+            false
+        } else {
+            core.vtac = (core.vtac + 1) & 0x1f;
+            core.vtac == core.regs[5] & 0x1f
+        }
+    }
+
     /// The vertical counting of a line whose counters are managed (C0 reached 1 or more).
     fn count_managed_line(&mut self, core: &mut Core) -> bool {
         let mut new_frame = false;
+        let r9_on_r0 = std::mem::take(&mut self.r9_written_on_r0_match);
         if self.r0_enlarge_c9_to_r5 {
             self.last_line = false;
             core.vlc += 1;
@@ -137,7 +170,9 @@ impl Crtc0 {
             // VCC/VLC are held here; only the adjust counter advances, one raster line at a time,
             // until it has topped up the frame by R5 extra lines.
             let extra = u8::from(core.interlace_extra_line);
-            let ended = if self.adjust_counts_to_r5 {
+            let ended = if self.counts_c9_against_r9_and_r5(core) {
+                self.adjust_step(core, r9_on_r0)
+            } else if self.adjust_counts_to_r5 {
                 // ACCC 11.3: there is no C5, C9 counts on to R5, read live: an R5 lowered below
                 // the count makes the 5 bit counter overflow and go round up to the new value
                 core.vtac = (core.vtac + 1) & 0x1f;
@@ -171,9 +206,27 @@ impl Crtc0 {
             };
             if self.last_line {
                 self.last_line = false;
+                let extra = core.interlaced() && core.parity_r6;
+                if self.additional_r5 && !extra && !core.ivm_lines && !ivm_now {
+                    // ACCC 11.2.2: the last line's own end is already counted as in the
+                    // adjustment, with the R4/R9 values of this moment (a write after C0=1
+                    // changes it: C9 counts on instead of going back to 0)
+                    core.in_vertical_adjust = true;
+                    self.adjust_counts_to_r5 = true;
+                    core.interlace_extra_line = false;
+                    core.vtac = core.vlc.value();
+                    core.vlc.reset();
+                    if self.adjust_step(core, r9_on_r0) {
+                        self.last_line = false;
+                        core.end_adjustment();
+                        new_frame = true;
+                    }
+                    core.ivm_lines = ivm_now;
+                    core.parity_c9 = core.parity_frame;
+                    return new_frame;
+                }
                 core.vlc.reset();
                 core.vcc += 1;
-                let extra = core.interlaced() && core.parity_r6;
                 if !(self.additional_armed || self.additional_r5 || extra) {
                     core.vcc.reset();
                     new_frame = true;
@@ -185,6 +238,10 @@ impl Crtc0 {
                 }
             } else if end_of_row {
                 core.vlc.reset();
+                core.vcc += 1;
+            } else if r9_on_r0 && !core.ivm_lines && !ivm_now {
+                // ACCC 10.3.1.2: C9 matched the old R9: C4 steps, and C9 counts on as well
+                core.vlc += 1;
                 core.vcc += 1;
             } else {
                 core.vlc += 1;
@@ -351,7 +408,27 @@ impl CrtcChip for Crtc0 {
         }
         // CRTC 0 keeps assessing the last line while C0<2 (ACCC 12.2)
         if (r == 4 || r == 9) && core.hcc < 2 {
+            let was_last = self.last_line && !core.in_vertical_adjust;
             self.assess_last_line(core);
+            // ACCC 10.3.1.2 / 12.2: a last line undone on C0==1 starts the vertical adjustment
+            // (whatever R5), the current line being its first line
+            if was_last && !self.last_line && core.hcc == 1 && !core.ivm_lines {
+                core.in_vertical_adjust = true;
+                self.adjust_counts_to_r5 = true;
+                self.additional_armed = false;
+                self.additional_r5 = false;
+                core.interlace_extra_line = false;
+                core.vtac = core.vlc.value();
+                core.vlc.reset();
+            }
+        }
+        if r == 9
+            && core.hcc == core.regs[0]
+            && core.regs[0] > 1
+            && core.vlc.value() == previous.r9 & 0x1f
+            && previous.r9 != core.regs[9]
+        {
+            self.r9_written_on_r0_match = true;
         }
         if r == 5 && core.hcc <= 2 {
             self.assess_additional_line(core);
