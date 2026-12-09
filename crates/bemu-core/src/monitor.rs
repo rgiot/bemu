@@ -875,7 +875,16 @@ impl Monitor {
         // with several other pulses in the line (Shaker AT/F: R2 rewritten during the HSYNC makes three
         // pulses a line) AMSpiriT, and the real CPC's photo, go by the last one before the line sync:
         // the picture is pulled right by about 10 pixels, as by that pulse alone
-        let last = self.pulses.last().copied();
+        // pulses closer than `MONITOR_PULL_DEADZONE` make one sync complex, which pulls from where
+        // it starts (Shaker DH B2 on the real CPC: a chained pair 30 and 36 usec after the line
+        // sync moves the picture left, as a late pulse at 30 usec)
+        let mut first = self.pulses.len().saturating_sub(1);
+        while first > 0
+            && ((self.pulses[first].0 - self.pulses[first - 1].0) as i64) <= MONITOR_PULL_DEADZONE
+        {
+            first -= 1;
+        }
+        let last = self.pulses.get(first).copied();
         // a single other pulse glued behind the previous line sync, 2 usec after its end, is the
         // chained HSYNC of a CRTC 1 (ACCC 15.3.4) and pulls like any late one (Shaker DH B1 on
         // AMSpiriT and the real CPC's photo). With two such pairs a line (DH B2) they do not.
@@ -887,7 +896,12 @@ impl Monitor {
             // late for the previous sync
             let after = (*other - previous) as i64;
             // (a 1 usec pulse pulls 3: Shaker D3 D1-D4, once the line sync of 1 usec is placed right)
-            let late_pull = ((*width - MONITOR_PULL_DEAD_WIDTH).max(0) * 5 + 6) / 12;
+            // (a complex of several pulses pulls as their pulls together: DH B2's pair, 13 ticks on
+            // the real CPC's photo where one such pulse pulls 7)
+            let late_pull: i32 = self.pulses[first..]
+                .iter()
+                .map(|&(_, width)| ((width - MONITOR_PULL_DEAD_WIDTH).max(0) * 5 + 6) / 12)
+                .sum();
             if (after > MONITOR_PULL_DEADZONE || glued) && after < MONITOR_PULL_END_LATE {
                 target = -((i64::from(late_pull) * interpolate(&MONITOR_PULL_LATE, after) + 500)
                     / 1000) as i32;
