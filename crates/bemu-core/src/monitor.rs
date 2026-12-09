@@ -143,14 +143,10 @@ const MONITOR_CREEP_FADE: [(i64, i64); 3] = [(0, 1000), (20 * 16, 1000), (28 * 1
 /// way left each line, both ways, from the line after (AMSpiriT Lite 1.16,
 /// validation/fuzz/gen_pull3_probe.py: 3, 6, 10, 13 px for 1 to 4 usec pulses).
 const MONITOR_AHEAD_PULL: [(i64, i64); 5] = [(0, 0), (16, 43), (32, 98), (48, 159), (64, 209)];
-const MONITOR_AHEAD_TAPER: [(i64, i64); 6] = [
-    (12 * 16, 1000),
-    (28 * 16, 1000),
-    (29 * 16, 745),
-    (30 * 16, 540),
-    (32 * 16, 145),
-    (33 * 16, 0),
-];
+/// (At 33 characters ahead the real CTM 644 still pulls 10, 6, 3 and 1 ticks for 4 to 1 usec pulses:
+/// Shaker D3 A7-D7, where AMSpiriT Lite's taper had ended, and 31 usec after the line sync, a
+/// late pulse pulls nothing.)
+const MONITOR_AHEAD_TAPER: [(i64, i64); 3] = [(12 * 16, 1000), (28 * 16, 1000), (33 * 16, 770)];
 
 /// How AMSpiriT Lite 1.16 moves the picture with a second sync far ahead of the line sync
 /// ([`MONITOR_AHEAD_PULL`]), line after line, measured with validation/fuzz/gen_pull3_probe.py
