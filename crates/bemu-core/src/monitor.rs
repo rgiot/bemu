@@ -103,6 +103,13 @@ const MONITOR_TRAIN_PULSES: usize = 6;
 /// movement on the right edges.
 const MONITOR_TRAIN_RESPONSE: [i32; 12] = [-5, -8, -6, 1, 5, 5, 5, 7, 10, 12, 12, 12];
 const MONITOR_TRAIN_ORIGIN: i32 = 440;
+/// Ticks into its first line before which a train has not moved the picture yet: the first of its
+/// syncs comes there, and the picture steps. On the left edges of the real CTM 644's photo of
+/// Shaker D4 the blocks left of it (2 and 3) have not moved on their first line, the ones right of it
+/// (4 and 5) are 5 and 7 pixels further.
+const MONITOR_TRAIN_STEP: i32 = 500;
+/// How many lines of a train have that step (the second keeps the first's end before it).
+const MONITOR_TRAIN_STEP_LINES: usize = 2;
 /// How much of the table the picture goes through along a line, in lines: twice a line's time. Both
 /// edges of the photo's blocks say so: the further right, the sooner the movement comes, by about a
 /// quarter of a line a block (blocks 8 usec apart).
@@ -946,10 +953,23 @@ impl Monitor {
 
     /// Where a line of a train of syncs has the picture, `x` ticks after it began.
     fn train_shift(&self, x: usize) -> i32 {
+        self.train_shift_on(self.train_lines, x)
+    }
+
+    /// [`Self::train_shift`] on the train's line number `lines` (1 for its first).
+    fn train_shift_on(&self, lines: usize, x: usize) -> i32 {
+        // (before its first sync of a line, the picture is still where the line before left it)
+        if lines <= MONITOR_TRAIN_STEP_LINES && (x as i32) < MONITOR_TRAIN_STEP {
+            return if lines == 1 {
+                0
+            } else {
+                self.train_shift_on(lines - 1, MONITOR_TRAIN_STEP as usize)
+            };
+        }
         let last = MONITOR_TRAIN_RESPONSE.len() - 1;
         let line = RASTER_LINE_LENGTH as i32;
         let along = MONITOR_TRAIN_PACE * (x as i32 - MONITOR_TRAIN_ORIGIN);
-        let at = (self.train_lines as i32 - 1) * line + along;
+        let at = (lines as i32 - 1) * line + along;
         // (the line before the first of the table is where the picture was: 0)
         let value = |i: i32| match usize::try_from(i) {
             Ok(i) => MONITOR_TRAIN_RESPONSE[i.min(last)],
@@ -1303,6 +1323,21 @@ mod test {
             shifts.push(mon.shift);
         }
         assert_eq!(shifts, [-14, -8, -5, -3, -2, -1, 0]);
+    }
+
+    #[test]
+    fn a_train_moves_the_picture_from_its_first_sync_on_its_first_line() {
+        // Shaker D4 on the real CTM 644: the left edges of the blocks before the first sync of the
+        // train's first line have not moved, those after it have (and the second line keeps that)
+        let mut monitor = Monitor::default();
+        monitor.train_lines = 1;
+        monitor.train_pull = 12;
+        assert_eq!(monitor.train_shift(300), 0);
+        assert_eq!(monitor.train_shift(435), 0);
+        assert!(monitor.train_shift(563) <= -5);
+        assert!(monitor.train_shift(691) <= monitor.train_shift(563));
+        monitor.train_lines = 2;
+        assert_eq!(monitor.train_shift(300), monitor.train_shift_on(1, 500));
     }
 
     /// Eight syncs a line (Shaker D4): the picture swings left before it settles to the right.
