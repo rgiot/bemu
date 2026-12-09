@@ -153,7 +153,7 @@ impl CrtcChip for Crtc1 {
         true
     }
 
-    fn chains_hsync_without_reset(&self) -> bool {
+    fn shows_chained_hsync_to_ga(&self) -> bool {
         true
     }
 

@@ -210,6 +210,10 @@ impl CrtcChip for Crtc0 {
         "HD6845S"
     }
 
+    fn keeps_c3_when_hsync_chains(&self) -> bool {
+        false
+    }
+
     fn write_mask(&self, reg: u8) -> u8 {
         WRITE_MASK.get(usize::from(reg)).copied().unwrap_or(0)
     }

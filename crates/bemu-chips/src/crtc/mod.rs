@@ -492,7 +492,7 @@ impl Crtc {
     }
 
     /// The HSYNC ended and started again on this character without its signal being seen low
-    /// (see [`CrtcChip::chains_hsync_without_reset`]): true for the whole character.
+    /// (see [`CrtcChip::shows_chained_hsync_to_ga`]): true for the whole character.
     pub fn hsync_restarted(&self) -> bool {
         self.core.hsync_restarted
     }
@@ -719,8 +719,8 @@ impl Crtc {
         {
             chip.hsync_starting(core);
             // ACCC §15.3.4: C0=R2 on the character the HSYNC ends: C3l is not zeroed
-            if hsync_before && chip.chains_hsync_without_reset() {
-                core.hsync_restarted = true;
+            if hsync_before && chip.keeps_c3_when_hsync_chains() {
+                core.hsync_restarted = chip.shows_chained_hsync_to_ga();
             } else {
                 core.hsc = 0;
             }
@@ -1248,6 +1248,30 @@ mod test {
             crtc.update_memory_address();
         }
         assert_eq!(more, 11, "C3l goes from 6 round to 1");
+    }
+
+    /// ACCC §15.3.4/5: CRTC 2, 3 and 4 also keep C3l, but the Gate Array sees one HSYNC (Shaker
+    /// AT E: R2 rewritten to R2+R3 during the HSYNC makes it 26 characters long, not 20).
+    #[test]
+    fn test_chained_hsync_of_the_others() {
+        for kind in [CrtcType::Crtc2, CrtcType::Crtc3, CrtcType::Crtc4] {
+            let mut crtc = Crtc::from(kind);
+            crtc.regs[0] = 63;
+            crtc.regs[2] = 11;
+            crtc.regs[3] = 10;
+            while !crtc.hsync() {
+                crtc.update_memory_address();
+            }
+            crtc.regs[2] = 21;
+            let mut length = 0;
+            while crtc.hsync() {
+                length += 1;
+                assert!(!crtc.hsync_restarted());
+                assert!(length <= 40, "{kind:?}: HSYNC never ended");
+                crtc.update_memory_address();
+            }
+            assert_eq!(length, 26, "{kind:?}");
+        }
     }
 
     /// An R1 written equal to C0 raises the BORDER at once, except on the ASICs, where it only

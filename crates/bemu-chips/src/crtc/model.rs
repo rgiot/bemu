@@ -235,10 +235,15 @@ pub trait CrtcChip: Debug + Send {
         false
     }
 
-    /// ACCC §15.3.4: when C0=R2 falls on the character an HSYNC ends, CRTC 1 drops the signal
-    /// and raises it again too fast to be seen, without zeroing C3l: the new HSYNC lasts until the
-    /// counter comes round to R3l (or R3l is rewritten), and the Gate Array counts it from there.
-    fn chains_hsync_without_reset(&self) -> bool {
+    /// ACCC §15.3.4/5: when C0=R2 falls on the character an HSYNC ends, C3l is not zeroed: the
+    /// HSYNC goes on until the counter comes round to R3l (or R3l is rewritten). CRTC 1 to 4.
+    fn keeps_c3_when_hsync_chains(&self) -> bool {
+        true
+    }
+
+    /// ACCC §15.3.4: and CRTC 1 drops the signal and raises it again too fast to be seen, so the
+    /// Gate Array counts that second HSYNC from there. The others hold it, in one piece.
+    fn shows_chained_hsync_to_ga(&self) -> bool {
         false
     }
 
