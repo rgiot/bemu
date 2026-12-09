@@ -725,62 +725,6 @@ impl CslRunner {
         }
     }
 
-    /// Published scripts that cannot work as written, corrected before they are played (each
-    /// change is listed in the report's `ignored`).
-    ///
-    /// WE SHOULD NOT MODIFY THE WAITS OF A PUBLISHED SCRIPT: a test that outlasts its wait is
-    /// first a suspected timing bug of bemu, and a longer wait would hide it. Do not add an entry
-    /// here without having shown that another emulator or a real CPC takes as long.
-    ///
-    /// Shaker 2.7's scripts press SPACE while a test still runs, so the next key is spent leaving
-    /// its result screen and the screens after it are never reached.
-    /// - Module A: after the AU key ('U', which has a 9th sub-test in 2.7: 16 s, as
-    ///   CPCSyntaxError does; AI was lost) and after '4' (the CRTC 1-4 scripts wait 8 s where A4
-    ///   takes longer: A8 was lost on CRTC 2, A5 and A6 on CRTC 3). Not checked as said above.
-    /// - Module B on CRTC 1: BF0 searches R4 for 47 s, in bemu as in AMSpiriT Lite 1.18.3, and the
-    ///   script waits 30 s (its comment is "???"): BCAPS was lost.
-    fn apply_errata(&mut self, text: String) -> String {
-        // (module disc, only for this `crtc_select`, key, published wait, wait played)
-        const WAITS: [(&str, Option<&str>, &str, &str, &str); 3] = [
-            ("SHAKE27A", None, "'U'", "14000000", "16000000"),
-            ("SHAKE27A", None, "'4'", "8000000", "10000000"),
-            ("SHAKE27B", Some("1A"), r"'\(FN0)'", "30000000", "50000000"),
-        ];
-        if !WAITS.iter().any(|(disc, ..)| text.contains(disc)) {
-            return text;
-        }
-        let mut lines: Vec<String> = text.lines().map(str::to_owned).collect();
-        let instruction = |line: &str| line.split(';').next().unwrap_or("").trim().to_owned();
-        let wanted: Vec<_> = WAITS
-            .iter()
-            .filter(|(disc, crtc, ..)| {
-                text.contains(disc)
-                    && crtc.map_or(true, |c| {
-                        lines.iter().any(|l| instruction(l) == format!("crtc_select {c}"))
-                    })
-            })
-            .collect();
-        for n in 0..lines.len() {
-            let Some(&&(_, _, key, short, long)) = wanted
-                .iter()
-                .find(|(_, _, key, ..)| instruction(&lines[n]) == format!("key_output {key}"))
-            else {
-                continue;
-            };
-            let Some(w) = (n + 1..lines.len()).find(|&w| !instruction(&lines[w]).is_empty()) else {
-                continue;
-            };
-            if instruction(&lines[w]) == format!("wait {short}") {
-                lines[w] = format!("wait {long}");
-                self.report.ignored.push(format!(
-                    "erratum: line {}, wait after key {key} {short} -> {long} (the test is still running)",
-                    w + 1
-                ));
-            }
-        }
-        lines.join("\n") + "\n"
-    }
-
     /// Start a script file, played by [`Self::advance`].
     pub fn start_file(&mut self, path: impl AsRef<Path>) -> Result<(), String> {
         let name = path.as_ref().to_string_lossy().into_owned();
@@ -791,8 +735,7 @@ impl CslRunner {
     /// from `base_dir`.
     pub fn start_text(&mut self, text: &str, base_dir: impl Into<PathBuf>) -> Result<(), String> {
         self.base_dir = base_dir.into();
-        let text = self.apply_errata(text.to_owned());
-        let script = parse_csl_with_rich_errors(&text, None).map_err(|e| e.to_string())?;
+        let script = parse_csl_with_rich_errors(text, None).map_err(|e| e.to_string())?;
         self.script = script.iter().cloned().collect();
         self.waiting = None;
         Ok(())
@@ -801,7 +744,6 @@ impl CslRunner {
     /// The script `name` (from `dir`) replaces what is left of the one playing.
     fn load_script(&mut self, name: &str, dir: &Path) -> Result<(), String> {
         let (path, text) = self.files.script(dir, name)?;
-        let text = self.apply_errata(text);
         let script = parse_csl_with_rich_errors(&text, Some(path.display().to_string()))
             .map_err(|e| format!("{}: {e}", path.display()))?;
         self.base_dir = path.parent().unwrap_or(Path::new(".")).to_path_buf();
@@ -2143,41 +2085,6 @@ mod test {
             "the lone archive stands in"
         );
         assert_eq!(notes.len(), 1);
-    }
-
-    /// Shaker 2.7 module B: the wait after BF0 is lengthened on CRTC 1 only.
-    #[test]
-    fn shaker_27_bf0_wait_erratum() {
-        let script = |crtc: &str| {
-            format!("crtc_select {crtc}\nkey_output 'RUN\"SHAKE27B.BIN\"\\(RET)'\nkey_output '\\(FN0)'\nwait 30000000\t; ???\n")
-        };
-        let mut runner = CslRunner::new(std::env::temp_dir());
-        let fixed = runner.apply_errata(script("1A"));
-        assert_eq!(fixed.lines().nth(3), Some("wait 50000000"));
-        let fixed = runner.apply_errata(script("0"));
-        assert_eq!(fixed.lines().nth(3), Some("wait 30000000\t; ???"));
-        assert_eq!(runner.report.ignored.len(), 1);
-    }
-
-    /// Shaker 2.7 module A: the wait after the AU key is lengthened, nothing else changes.
-    #[test]
-    fn shaker_27_au_wait_erratum() {
-        let mut runner = CslRunner::new(std::env::temp_dir());
-        let script = "key_output 'RUN\"SHAKE27A\"\\(RET)'\nkey_output 'U'\n; comment\nwait 14000000\t; 11803953+1007210\nkey_output 'Y'\nwait 14000000\n";
-        let fixed = runner.apply_errata(script.to_owned());
-        assert_eq!(fixed.lines().nth(3), Some("wait 16000000"));
-        assert_eq!(
-            fixed.lines().nth(5),
-            Some("wait 14000000"),
-            "only the wait after 'U'"
-        );
-        assert_eq!(runner.report.ignored.len(), 1);
-        let other = "key_output 'U'\nwait 14000000\n";
-        assert_eq!(
-            runner.apply_errata(other.to_owned()),
-            other,
-            "not a Shaker 2.7 module A script"
-        );
     }
 
     #[test]
