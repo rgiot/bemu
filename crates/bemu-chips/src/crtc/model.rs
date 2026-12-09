@@ -116,8 +116,10 @@ pub enum DisplaySkew {
 pub struct PreviousRegisters {
     pub r0: u8,
     pub(crate) r3l: u8,
+    pub r4: u8,
     pub r5: u8,
     pub r8: u8,
+    pub r9: u8,
 }
 
 /// One CRTC chip: what it is (register bits, read-back, sync widths, skew) and how it runs the
