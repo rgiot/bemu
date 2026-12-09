@@ -473,9 +473,12 @@ pub(crate) const MODE_SWITCH_DELAY_TICKS: u8 = 1;
 /// mode: ACCC 9.3.1, "a HSYNC of at least 2 usec is required for the graphic
 /// mode update" (R3 = 1 never changes the mode). The GA counts whole
 /// characters: an R2.JIT HSYNC of R3=2 starts part-way through a character
-/// and is a little shorter than 2 usec on the pin, yet updates the mode
-/// (Shaker AR), while R3=1 is exactly one character long.
-pub(crate) const MODE_UPDATE_MIN_HSYNC_TICKS: u64 = 17;
+/// and is 1.75 usec on the pin (28 ticks), yet updates the mode (Shaker AR),
+/// while an R3=1 HSYNC stretched by an R3.JIT in its 2nd usec, 1.25 usec (20
+/// ticks), does not (ACCC 9.3.4.1: "if this technique is used on the 2nd usec
+/// of the HSYNC, the change of graphics mode does not take place"; Shaker BI
+/// B on the real CPC 2, whose OUT (C),r8 write leaves the text in its mode).
+pub(crate) const MODE_UPDATE_MIN_HSYNC_TICKS: u64 = 24;
 
 /// The latch at the end of a short HSYNC (R3 below the 6 usec cap) misses the
 /// mode writes of the last this many ticks: the Gate Array's own period is
