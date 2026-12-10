@@ -207,6 +207,10 @@ const CASES: &[Case] = &[
 /// is only reported). Keep it honest: a missing entry (and no truth file) means "identical text, same
 /// colours, and at least [`MIN_MATCH`] of the pixels".
 const KNOWN_DIFFERENCES: &[(&str, &str, f64)] = &[
+    // "VSYNC avec R3=&28: 13 x 10 us" (a count the program calls ~13): bemu counts 12 without an M4
+    // board, 13 with one. The photo is of someone else's CRTC 0, whose cards and Gate Array are not
+    // known (ACCC 27.7.2: Gate Arrays differ by 1/16 us on the interrupt).
+    ("CRTCTEST", "truth:crtc0", 0.0),
     // the R6=0 line of a frame: bemu draws it dashed on CRTC 0 and 2, the BORDER byte first, as the
     // real CPC does in Shaker B7 I and AP. CLAUDESTRAD draws the video byte first on CRTC 2, and a
     // solid line on CRTC 0, as the one real CRTC 0 of KUKU's photo does
@@ -309,6 +313,26 @@ fn script(case: &Case) -> String {
     s
 }
 
+/// What an M4 board does to the machine's timing, without its ROM: its ROM answers `RUN"` from the
+/// SD card, so the disc in drive A would never be read (`|A` did not bring it back).
+struct M4Load;
+
+impl bemu::expansion_port::ExpansionDevice for M4Load {
+    fn tick(&mut self, _port: &mut bemu::expansion_port::ExpansionPort) {}
+
+    fn delays_interrupt(&self) -> bool {
+        true
+    }
+
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+}
+
 /// Plays the case. With a `target` (the text of the reference screen) the run is adaptive: it
 /// looks at the screen twice per emulated second, presses a key when the program asks for one,
 /// and stops when the screen shows the target (or is as far along as the target and no longer
@@ -336,13 +360,8 @@ fn run(case: &Case, which: Machine, target: Option<&str>, m4: bool) -> RgbImage 
 
     // boot, load the disc, type the command, then wait for good: the loop below decides what
     // happens next (the keys, the end)
-    #[cfg(feature = "ext-m4")]
     if m4 {
-        let sd = std::env::temp_dir().join(format!("bemu-claudestrad-m4-{}", std::process::id()));
-        std::fs::create_dir_all(&sd).unwrap();
-        runner.motherboard_mut().plug_expansion(Box::new(
-            bemu::m4::M4Board::with_bundled_rom(&sd).unwrap(),
-        ));
+        runner.motherboard_mut().plug_expansion(Box::new(M4Load));
     }
     // (an M4 stays plugged only if the machine is not rebuilt: no `reset` then)
     let reset = if m4 { "" } else { "reset\n" };
@@ -619,12 +638,9 @@ fn check_truth(case: &Case, failures: &mut Vec<String>) {
             continue;
         }
         let plus = label == "6128plus";
-        // The M4's ROM answers `RUN"` from its SD card, so the disc in drive A is never read
-        // (`|A` did not bring it back): the photos with an M4 cannot be replayed yet.
-        // A photo with the M4 board is compared with bemu without one: the board's ROM answers `RUN"`
-        // from its SD card, so it cannot be plugged in a run, and its effect on the interrupt (one
-        // tick, says LISEZMOI) is not seen in the photos transcribed so far (INTPOS: the CRTC 0 with
-        // the M4 reads as the CRTC 1 without).
+        // A photo with the M4 board is compared with bemu with the board's delay of the interrupt
+        // (one T state, says LISEZMOI: see `M4Load`), without its ROM, which would answer `RUN"`
+        // from its SD card.
         let which = if plus {
             Machine::Plus
         } else {
@@ -635,7 +651,8 @@ fn check_truth(case: &Case, failures: &mut Vec<String>) {
             .unwrap()
             .to_rgb8();
         let target = read_text(&reference).text();
-        let ours = run(case, which, Some(&target), false);
+        // (a photo with the M4 board: its delay of the interrupt, see `M4Load`)
+        let ours = run(case, which, Some(&target), label.ends_with("_m4"));
         let out = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/claudestrad");
         let _ = std::fs::create_dir_all(&out);
         let _ = ours.save(out.join(format!("{}_{label}.png", case.name)));

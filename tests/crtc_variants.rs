@@ -489,11 +489,11 @@ fn asics_status_registers_report_the_counters_events() {
     let read = |crtc, selected, c0, c4, c9, vsync_line| {
         read_in(crtc, selected, c0, c4, c9, vsync_line, true)
     };
-    // STATUS 1's bit 6: always set on CRTC 4, the vertical border on CRTC 3 (Kevin Thacker's acid
-    // test "VBlank")
-    assert_eq!(read_in(Crtc4, 10, 10, 0, 0, None, false) & 0x40, 0x40);
-    assert_eq!(read_in(Crtc3, 10, 10, 0, 0, None, false) & 0x40, 0);
-    assert_eq!(read_in(Crtc3, 10, 10, 30, 0, None, true) & 0x40, 0x40);
+    // STATUS 1's bit 6: always set, over the displayed lines too (ACCC 21.3.4.1, Shaker DU G8)
+    for crtc in [Crtc3, Crtc4] {
+        assert_eq!(read_in(crtc, 10, 10, 0, 0, None, false) & 0x40, 0x40, "{crtc:?}");
+        assert_eq!(read_in(crtc, 10, 10, 30, 0, None, true) & 0x40, 0x40, "{crtc:?}");
+    }
     for crtc in [Crtc3, Crtc4] {
         // STATUS 1 (in the border): bit 6 set; bit 0 set at C0=R0; bit 3 cleared at C0=R2; bit 5
         // cleared on the VSYNC's last line (OffseT's TestCRTC: the end of the VBL)

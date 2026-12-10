@@ -1,0 +1,100 @@
+# INTINST
+
+After which instruction of a run is the interrupt taken? This test is for Shaker DI A.
+
+**The DI A mismatch:**
+- The real CRTC 0 lands in DI A's "HSYNC OFF on 0/16 MHz" column: SET n,(IX+n') #40, CP (IX+n) C2/C2.
+- bemu lands in the "1-2/16 MHz" column: #44, C5/C5.
+- ACCC 27.7.2 explains why the column matters. If the HSYNC ends before the Gate Array's first 1/16 µs cycle under T3, the interrupt is taken at the end of the current instruction. If it ends later, it is taken after the next one. Which way an instruction falls depends on how its M-cycles sit against the Gate Array's WAIT pattern.
+- CLAUDESTRAD's INTPOS covers only LD A,(nn), EX (SP),HL and NOP. bemu passes it, and the one change that made DI A give #40 broke INTPOS. This test measures the instructions DI A uses, and a few others, on real hardware.
+
+**What it does:** for each instruction, it:
+1. synchronises on an interrupt (the VSYNC, then two HALTs);
+2. waits so that the next interrupt, 52 lines later, falls in the middle of a run of copies of the instruction;
+3. shifts that run by 0 to 7 µs (the 8 columns);
+4. reads, in the interrupt handler, how many copies ran before the interrupt (hex).
+
+Each row is measured twice. A `!` at the end of a row means the second pass differed.
+
+The value drops by one each time the shift adds an instruction's length. The column where it drops is the point to compare.
+
+**Build:** `basm intinst.asm` (writes INTINST.BIN on intinst.dsk). **Run:** `RUN"INTINST"`. In bemu: `bemu --csl intinst.csl`.
+
+bemu before e71ad8ec, CRTC 0 and CRTC 1 (identical; CRTC 1 still gives it):
+```
+shift (us)    0  1  2  3  4  5  6  7
+NOP          66 65 64 63 62 61 60 5F
+LD A,(nn)    1A 1A 1A 19 19 19 19 18
+EX (SP),HL   12 11 11 11 11 11 11 10
+SET 0,(IX+0) 0F 0F 0F 0F 0F 0E 0E 0E
+BIT 0,(IX+0) 11 11 11 11 11 11 10 10
+CP (IX+0)    15 15 15 14 14 14 14 14
+LD (IX+0),n  12 11 11 11 11 11 11 10
+DEC DE       34 33 33 32 32 31 31 30
+ADD HL,DE    23 22 22 22 21 21 21 20
+INC (HL)     22 22 22 21 21 21 20 20
+RLC (HL)     1A 1A 19 19 19 19 18 18
+LDI          15 15 15 14 14 14 14 14
+IN A,(C)     1A 1A 19 19 19 19 18 18
+LD HL,(nn)   15 15 15 14 14 14 14 14
+DJNZ next    1A 1A 1A 19 19 19 19 18
+```
+
+bemu, CRTC 2 (and CRTC 0 since e71ad8ec; AMSpiriT's CRTC 0 and 2):
+```
+shift (us)    0  1  2  3  4  5  6  7
+NOP          66 65 64 63 62 61 60 5F
+LD A,(nn)    1A 1A 19 19 19 19 18 18
+EX (SP),HL   12 11 11 11 11 11 11 10
+SET 0,(IX+0) 0F 0F 0F 0F 0E 0E 0E 0E
+BIT 0,(IX+0) 11 11 11 11 11 11 10 10
+CP (IX+0)    15 15 14 14 14 14 14 13
+LD (IX+0),n  11 11 11 11 11 11 10 10
+DEC DE       34 33 33 32 32 31 31 30
+ADD HL,DE    22 22 22 21 21 21 20 20
+INC (HL)     22 22 22 21 21 21 20 20
+RLC (HL)     1A 1A 19 19 19 19 18 18
+LDI          15 15 15 14 14 14 14 14
+IN A,(C)     1A 1A 19 19 19 19 18 18
+LD HL,(nn)   15 15 14 14 14 14 14 13
+DJNZ next    1A 1A 19 19 19 19 18 18
+```
+
+## Other emulators
+
+All runs below are complete and stable: no `!`.
+- AMSpiriT Lite 1.18.3 on CRTC 0 and CRTC 2 gives exactly bemu's CRTC 2 table.
+- ACE-DL gives the same table on CRTC 0, 1 and 2.
+
+On CRTC 0, AMSpiriT and ACE agree with each other, against bemu, on 7 rows: LD A,(nn), SET, CP (IX+0), LD (IX+0),n, ADD HL,DE, LD HL,(nn) and DJNZ. In each, bemu takes the interrupt one instruction later. That fits DI A's "1-2/16 MHz too late". The two emulators disagree with each other on EX (SP),HL, DEC DE and LDI.
+
+| row | bemu CRTC 0 (before) and 1 | bemu CRTC 2 = AMSpiriT CRTC 0/2 | AMSpiriT CRTC 1 | ACE CRTC 0/1/2 |
+|---|---|---|---|---|
+| NOP | 66 65 64 63 62 61 60 5F | 66 65 64 63 62 61 60 5F | 66 65 64 63 62 61 60 5F | 66 65 64 63 62 61 60 5F |
+| LD A,(nn) | 1A 1A 1A 19 19 19 19 18 | 1A 1A 19 19 19 19 18 18 | 1A 1A 1A 19 19 19 19 18 | 1A 1A 19 19 19 19 18 18 |
+| EX (SP),HL | 12 11 11 11 11 11 11 10 | 12 11 11 11 11 11 11 10 | 12 11 11 11 11 11 11 10 | 11 11 11 11 11 11 10 10 |
+| SET 0,(IX+0) | 0F 0F 0F 0F 0F 0E 0E 0E | 0F 0F 0F 0F 0E 0E 0E 0E | 0F 0F 0F 0F 0F 0E 0E 0E | 0F 0F 0F 0F 0E 0E 0E 0E |
+| BIT 0,(IX+0) | 11 11 11 11 11 11 10 10 | 11 11 11 11 11 11 10 10 | 11 11 11 11 11 11 10 10 | 11 11 11 11 11 11 10 10 |
+| CP (IX+0) | 15 15 15 14 14 14 14 14 | 15 15 14 14 14 14 14 13 | 15 15 15 14 14 14 14 14 | 15 15 14 14 14 14 14 13 |
+| LD (IX+0),n | 12 11 11 11 11 11 11 10 | 11 11 11 11 11 11 10 10 | 12 11 11 11 11 11 11 10 | 11 11 11 11 11 11 10 10 |
+| DEC DE | 34 33 33 32 32 31 31 30 | 34 33 33 32 32 31 31 30 | 34 33 33 32 32 31 31 30 | 33 33 32 32 31 31 30 30 |
+| ADD HL,DE | 23 22 22 22 21 21 21 20 | 22 22 22 21 21 21 20 20 | 23 22 22 22 21 21 21 20 | 22 22 22 21 21 21 20 20 |
+| INC (HL) | 22 22 22 21 21 21 20 20 | 22 22 22 21 21 21 20 20 | 23 22 22 22 21 21 21 20 | 22 22 22 21 21 21 20 20 |
+| RLC (HL) | 1A 1A 19 19 19 19 18 18 | 1A 1A 19 19 19 19 18 18 | 1A 1A 1A 19 19 19 19 18 | 1A 1A 19 19 19 19 18 18 |
+| LDI | 15 15 15 14 14 14 14 14 | 15 15 15 14 14 14 14 14 | 15 15 15 14 14 14 14 14 | 15 15 14 14 14 14 14 13 |
+| IN A,(C) | 1A 1A 19 19 19 19 18 18 | 1A 1A 19 19 19 19 18 18 | 1A 1A 1A 19 19 19 19 18 | 1A 1A 19 19 19 19 18 18 |
+| LD HL,(nn) | 15 15 15 14 14 14 14 14 | 15 15 14 14 14 14 14 13 | 15 15 15 14 14 14 14 14 | 15 15 14 14 14 14 14 13 |
+| DJNZ next | 1A 1A 1A 19 19 19 19 18 | 1A 1A 19 19 19 19 18 18 | 1A 1A 19 19 19 19 18 18 | 1A 1A 19 19 19 19 18 18 |
+
+## The M4 board, a likely suspect
+
+CLAUDESTRAD's notes say a plugged-in M4 board delays the interrupt by one tick. All the CRTC 0 interrupt truths bemu was tuned on (INTPOS, INTPOS2, HALTPOS, INTLAT) were measured with an M4 plugged in. That may be why bemu's CRTC 0 is one step later than the Shaker DI A photo, AMSpiriT and ACE.
+
+If you can, please run INTINST on CRTC 0 twice, **with and without the M4**. Since the M4's ROM answers `RUN"` from its SD card, either put INTINST.BIN on the SD card for the run with the M4, or unplug it for the run from the disc. If the M4 explains it:
+- without the M4, the table should match the "bemu CRTC 2 = AMSpiriT CRTC 0/2" column;
+- with the M4, it should match bemu's current CRTC 0 column.
+
+Since e71ad8ec, bemu's CRTC 0 has the interrupt timing of a CPC without an M4 board, and the M4 adds its
+own delay (4 ticks). INTINST then gives AMSpiriT's tables on CRTC 0 and 2. CPCSyntaxError 0.14.2 (bundled
+with bndbuild) gives AMSpiriT's CRTC 0 table except EX (SP),HL. On CRTC 1 it misses the real CLAUDESTRAD
+truths (INTPOS, INTPOS2, INTPOS3, INTREP), as it does INTPOS2's EX (SP),HL on CRTC 2.

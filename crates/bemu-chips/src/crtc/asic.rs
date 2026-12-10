@@ -40,15 +40,11 @@ impl Asic {
 impl Asic {
     /// STATUS 1 (R10, ACCC §21.3.4.1): events of the line, each bit its event's value while it
     /// lasts and the other one otherwise.
-    /// STATUS 1's bit 6: always 1 on CRTC 4 (ACCC §21.3.4.1), the vertical border (C4 >= R6) on the
-    /// CPC+'s ASIC (CRTC 3): 0 over the 200 lines displayed, 1 over the border (Kevin Thacker's
-    /// acid test "VBlank" in crtc3_4_status, measured on a 6128+ and a type 4 CPC).
-    fn status_1_bit_6(&self, context: &ReadContext) -> u8 {
-        if self.crtc_type == CrtcType::Crtc3 && !context.vertical_border {
-            0
-        } else {
-            1 << 6
-        }
+    /// STATUS 1's bit 6: always 1 on CRTC 3 and 4 (ACCC §21.3.4.1; the real CRTC 3 passes Shaker
+    /// DU's "always 1" check, page G8). Kevin Thacker's acid test "VBlank" (crtc3_4_status) expects
+    /// it to follow the vertical border instead: it fails here.
+    fn status_1_bit_6(&self, _context: &ReadContext) -> u8 {
+        1 << 6
     }
 
     fn status_1(&self, context: &ReadContext) -> u8 {
@@ -122,6 +118,13 @@ fn status_2(context: &ReadContext) -> u8 {
 impl CrtcChip for Asic {
     fn crtc_type(&self) -> CrtcType {
         self.crtc_type
+    }
+
+    /// As the CRTC 0 (ACCC 27.7.2: the CRTCs 2, 3 and 4 generally give the CRTC 0's results).
+    /// AMSpiriT's 6128+ gives the CRTC 0's INTINST table but for DEC DE, one column earlier
+    /// whatever the skew (-4 to -16): that one is the Z80's timing on the Plus, not the interrupt's.
+    fn interrupt_skew_ticks(&self) -> i32 {
+        -4
     }
 
     fn name(&self) -> &'static str {

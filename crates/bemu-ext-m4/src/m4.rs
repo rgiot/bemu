@@ -1364,6 +1364,12 @@ impl M4Board {
 }
 
 impl ExpansionDevice for M4Board {
+    /// The board draws enough current to delay the interrupt (CLAUDESTRAD's measures on a CRTC 0
+    /// and a CRTC 2, with and without it: one T state later).
+    fn delays_interrupt(&self) -> bool {
+        true
+    }
+
     fn tick(&mut self, port: &mut ExpansionPort) {
         if let Some((address, value)) = port.io_write_started() {
             if address & 0x2000 == 0 {

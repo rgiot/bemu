@@ -26,6 +26,8 @@ fn main() {
     runner.run_text(&format!("csl_version 1.0\nwait {skip}\n"), ".").unwrap();
     runner.monitor_mut().log_beam();
     runner.monitor_mut().take_beam_log();
+    // ALL=a-b prints every line a to b of frame ALL_FRAME (default 1)
+    let all_frame: usize = std::env::var("ALL_FRAME").ok().and_then(|s| s.parse().ok()).unwrap_or(1);
     let mut prev: Option<bemu_core::monitor::BeamLine> = None;
     let mut total = 0;
     for f in 0..frames {
@@ -42,7 +44,7 @@ fn main() {
                     Some(a.parse::<usize>().ok()?..=b.parse::<usize>().ok()?)
                 });
                 let shown = match &range {
-                    Some(r) => f == 1 && r.contains(&l.line),
+                    Some(r) => f == all_frame && r.contains(&l.line),
                     None => l.line > p.line && l.line < 300 && moved.abs() > threshold,
                 };
                 if shown {
@@ -57,7 +59,8 @@ fn main() {
         if !jumps.is_empty() {
             total += 1;
             println!("frame {f}: {} jumps", jumps.len());
-            for j in jumps.iter().take(12) {
+            let cap = if std::env::var("ALL").is_ok() { usize::MAX } else { 12 };
+            for j in jumps.iter().take(cap) {
                 println!("{j}");
             }
             if let Some(img) = runner.last_frame() {
