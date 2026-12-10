@@ -1214,6 +1214,9 @@ fn run_debug_server(
         if let Some(pc) = server.take_stop() {
             eprintln!("debug server: breakpoint at {pc:#06x}");
         }
+        if let Some(note) = server.take_stop_note() {
+            eprintln!("debug server: {note}");
+        }
         if frame.is_some() {
             // The CPC's own pace.
             deadline += frame_duration;

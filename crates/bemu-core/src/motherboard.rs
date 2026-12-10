@@ -119,6 +119,8 @@ pub struct Motherboard {
     saved_disc_files: Vec<String>,
     /// The I/O writes `(port, value)` since they were last taken, when watched.
     io_writes: Option<Vec<(u16, u8)>>,
+    /// The CRTC's syncs, when watched (see [`Motherboard::watch_syncs`]).
+    sync_watch: Option<SyncWatch>,
 
     model: CpcModel,
     /// The CRTC of the CPC before it became a CPC+ ([`Self::change_model`]).
@@ -205,6 +207,7 @@ impl Default for Motherboard {
             disc_files: [None, None],
             saved_disc_files: Vec::new(),
             io_writes: None,
+            sync_watch: None,
             model: CpcModel::default(),
             crtc_before_plus: CrtcType::Crtc0,
             ram_banking: true,
@@ -222,6 +225,73 @@ impl Default for Motherboard {
 }
 
 pub use bemu_base::model::CpcModel;
+
+/// NOPs between two VSYNC starts on a standard screen: 312 lines of 64 NOPs.
+pub const NOPS_PER_FRAME: usize = 312 * NOPS_PER_LINE;
+/// NOPs between two HSYNC starts on a standard screen.
+pub const NOPS_PER_LINE: usize = 64;
+
+/// A CRTC sync signal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SyncKind {
+    Vsync,
+    Hsync,
+}
+
+/// A sync that did not start the standard time after the previous one ([`NOPS_PER_FRAME`] for a
+/// VSYNC, [`NOPS_PER_LINE`] for an HSYNC), as [`Motherboard::take_irregular_syncs`] reports it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct IrregularSync {
+    pub kind: SyncKind,
+    /// NOPs since the previous one started.
+    pub nops: usize,
+}
+
+/// When the CRTC's syncs last started, and the irregular ones not yet taken.
+#[derive(Debug, Default, Clone)]
+struct SyncWatch {
+    /// The VS and HS levels last seen.
+    vsync: bool,
+    hsync: bool,
+    /// T-state counter when each last started.
+    vsync_start: Option<usize>,
+    hsync_start: Option<usize>,
+    irregular: Vec<IrregularSync>,
+}
+
+impl SyncWatch {
+    /// The CRTC's VS and HS pins now, at the T-state `now`.
+    fn update(&mut self, vsync: bool, hsync: bool, now: usize) {
+        if vsync && !self.vsync {
+            Self::started(&mut self.vsync_start, &mut self.irregular, SyncKind::Vsync, now);
+        }
+        if hsync && !self.hsync {
+            Self::started(&mut self.hsync_start, &mut self.irregular, SyncKind::Hsync, now);
+        }
+        self.vsync = vsync;
+        self.hsync = hsync;
+    }
+
+    fn started(
+        start: &mut Option<usize>,
+        irregular: &mut Vec<IrregularSync>,
+        kind: SyncKind,
+        now: usize,
+    ) {
+        let expected = match kind {
+            SyncKind::Vsync => NOPS_PER_FRAME,
+            SyncKind::Hsync => NOPS_PER_LINE,
+        };
+        // none before (or the counter restarted, at a reset): nothing to compare with
+        if let Some(elapsed) = start.and_then(|start| now.checked_sub(start)) {
+            let nops = (elapsed + 2) / 4;
+            if nops != expected {
+                irregular.push(IrregularSync { kind, nops });
+            }
+        }
+        *start = Some(now);
+    }
+}
 
 /// One access of the CPU to the memory or an IO port, as recorded by
 /// [`Motherboard::watch_bus`]. Opcode fetches (M1 cycles) are not memory
@@ -1548,6 +1618,13 @@ impl Motherboard {
         // 0) and the gate array (VSYNC/HSYNC/DISPEN).
         if crtc_changed {
             let vsync = self.crtc.get_pin(CrtcPin::VS);
+            if let Some(watch) = &mut self.sync_watch {
+                watch.update(
+                    vsync,
+                    self.crtc.get_pin(CrtcPin::HS),
+                    self.t_state_counter.value(),
+                );
+            }
             if vsync && !self.ppi.get_pin(PpiPin::B0) && self.psg.logs_frames() {
                 // a frame begins: the sound export's tick
                 self.psg.log_frame();
@@ -2455,6 +2532,32 @@ impl Motherboard {
         self.io_writes
             .iter_mut()
             .flat_map(|writes| writes.drain(..))
+    }
+
+    /// Follow (`true`) or not (`false`, the default) when the CRTC's VSYNC and HSYNC start, for
+    /// [`Self::take_irregular_syncs`]. Watching does not change timing; starting again forgets
+    /// the syncs seen before.
+    pub fn watch_syncs(&mut self, watch: bool) {
+        self.sync_watch = watch.then(|| SyncWatch {
+            vsync: self.crtc.get_pin(CrtcPin::VS),
+            hsync: self.crtc.get_pin(CrtcPin::HS),
+            ..SyncWatch::default()
+        });
+    }
+
+    /// Whether the syncs are followed ([`Self::watch_syncs`]).
+    pub fn watches_syncs(&self) -> bool {
+        self.sync_watch.is_some()
+    }
+
+    /// The syncs that started an unusual time after the previous one of their kind, since the
+    /// last call: a VSYNC not 312 lines (19968 NOPs) after the previous VSYNC, an HSYNC not 64
+    /// NOPs after the previous HSYNC. Empty when not watching.
+    pub fn take_irregular_syncs(&mut self) -> Vec<IrregularSync> {
+        self.sync_watch
+            .as_mut()
+            .map(|watch| std::mem::take(&mut watch.irregular))
+            .unwrap_or_default()
     }
 
     /// The accesses recorded since the last call (empty when not watching).

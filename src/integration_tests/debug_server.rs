@@ -715,3 +715,68 @@ fn quit_is_reported_to_the_loop() {
     assert_eq!(call(&mut server, &mut mb, "POST", "/api/quit", "").0, 200);
     assert!(server.quit_requested());
 }
+
+/// Code writing the CRTC registers `(register, value)` from `address`, then looping (`JR $`).
+fn crtc_program(mb: &mut Motherboard, address: u16, registers: &[(u8, u8)]) {
+    let mut code = Vec::new();
+    for &(register, value) in registers {
+        // LD BC,&BC00+r; OUT (C),C; LD BC,&BD00+v; OUT (C),C
+        code.extend([0x01, register, 0xbc, 0xed, 0x49, 0x01, value, 0xbd, 0xed, 0x49]);
+    }
+    code.extend([0x18, 0xfe]);
+    mb.write_buffer(address, &code);
+    mb.set_pc(address);
+}
+
+const STANDARD_CRTC: &[(u8, u8)] = &[
+    (0, 63),
+    (1, 40),
+    (2, 46),
+    (3, 0x8e),
+    (4, 38),
+    (5, 0),
+    (6, 25),
+    (7, 30),
+    (9, 7),
+];
+
+/// Instructions for about `frames` frames of `JR $` (3 NOPs each).
+fn frames(frames: usize) -> usize {
+    frames * 19968 / 3
+}
+
+#[test]
+fn sync_breakpoints_stop_on_an_unusual_vsync_or_hsync() {
+    let (mut server, mut mb) = (server(), machine());
+    crtc_program(&mut mb, 0x4000, STANDARD_CRTC);
+    run(&mut server, &mut mb, frames(2));
+    server.set_break_on_bad_vsync(true, &mut mb);
+    server.set_break_on_bad_hsync(true, &mut mb);
+    assert!(server.has_breakpoints() && server.is_active());
+    // a standard screen: no stop
+    run(&mut server, &mut mb, frames(4));
+    assert!(!server.paused(), "{:?}", server.take_stop_note());
+
+    // 38 character rows: the next VSYNC comes 8 lines early (304 lines)
+    server.set_break_on_bad_hsync(false, &mut mb);
+    crtc_program(&mut mb, 0x4100, &[(4, 37)]);
+    run(&mut server, &mut mb, frames(3));
+    assert!(server.paused());
+    assert!(server.take_stop().is_some());
+    let note = server.take_stop_note().unwrap();
+    assert!(note.starts_with("VSYNC 19456 NOPs"), "{note}");
+
+    // 63-NOP lines: the next HSYNC comes a NOP early (the VSYNC too, but it is not watched)
+    server.set_break_on_bad_vsync(false, &mut mb);
+    server.set_break_on_bad_hsync(true, &mut mb);
+    server.set_paused(false);
+    crtc_program(&mut mb, 0x4200, &[(4, 38), (0, 62)]);
+    run(&mut server, &mut mb, frames(1));
+    assert!(server.paused());
+    let note = server.take_stop_note().unwrap();
+    assert!(note.starts_with("HSYNC 63 NOPs"), "{note}");
+
+    // gone with the other breakpoints
+    server.clear_breakpoints(&mut mb);
+    assert!(!server.breaks_on_bad_hsync() && !mb.watches_syncs());
+}
