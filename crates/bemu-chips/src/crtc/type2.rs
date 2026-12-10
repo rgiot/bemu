@@ -58,8 +58,11 @@ impl Crtc2 {
     /// (ACCC 20.3.3; Shaker B5: R9 raised after the new R12 on a split's last line).
     fn is_frame_last_line(&self, core: &Core) -> bool {
         if core.in_vertical_adjust {
-            core.vtac.saturating_add(1)
-                >= core.regs[5].saturating_add(u8::from(core.interlace_extra_line))
+            // (C5 compared for equality: an R5 lowered under it is reached after the overflow;
+            // see `Core::count_adjust_line_wrapping`)
+            let target = (core.regs[5] & 0x1f).wrapping_add(u8::from(core.interlace_extra_line))
+                & 0x1f;
+            target == 0 || (core.vtac + 1) & 0x1f == target
         } else {
             (self.last_line || (core.vcc == core.regs[4] && self.c9_is_last(core)))
                 && core.regs[5] == 0
@@ -200,7 +203,7 @@ impl CrtcChip for Crtc2 {
                 return true;
             }
             core.count_row_line_in_adjustment();
-            return core.count_adjust_line();
+            return core.count_adjust_line_wrapping();
         }
         core.ivm_lines = false;
         // ACCC 19.8.3: C9.IVM steps beside C9 at every line end, IVM or not

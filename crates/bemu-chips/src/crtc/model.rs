@@ -65,6 +65,8 @@ pub struct ReadContext<'a> {
     /// Whether the last completed line was in the vertical border by R6
     /// (the "V" bit of the UM6845R status register).
     pub vertical_border: bool,
+    /// CRTC 1's V bit as ACCC 21.3.3 latches it (see `Core::status_border_r6`).
+    pub status_border_r6: bool,
     /// A random bit, for the floating values some chips return.
     pub noise: bool,
     /// The counters, for the status registers of the CRTCs 3 and 4 (ACCC §21.3.4): C0, C4, C9,
@@ -202,7 +204,7 @@ pub trait CrtcChip: Debug + Send {
     /// Register `r` has just been written: the chip's own side effects.
     fn register_written(&mut self, _core: &mut Core, _r: u8, _previous: PreviousRegisters) {}
 
-    /// R3.JIT (ACCC 14.4.4): an R3l write equal to the running C3l stops the HSYNC at once.
+    /// R3.JIT (ACCC 14.5.4): an R3l write equal to the running C3l stops the HSYNC at once.
     fn supports_r3_jit(&self) -> bool {
         true
     }
@@ -213,7 +215,7 @@ pub trait CrtcChip: Debug + Send {
         true
     }
 
-    /// ACCC 17.4: an R1 written equal to C0 is acted on at once. Not on the ASICs, where a value
+    /// ACCC 17.3: an R1 written equal to C0 is acted on at once. Not on the ASICs, where a value
     /// reaches the comparators with the next character (Shaker AO H and I).
     fn compares_r1_at_write(&self) -> bool {
         true
@@ -235,7 +237,7 @@ pub trait CrtcChip: Debug + Send {
     /// First thing on each character, before the HSYNC is counted.
     fn new_character(&mut self, _core: &mut Core) {}
 
-    /// ACCC §14.4.2: writing R3l=0 while an HSYNC is running cancels it on CRTC 1; the others
+    /// ACCC §14.5.2: writing R3l=0 while an HSYNC is running cancels it on CRTC 1; the others
     /// treat 0 as a count to reach (after overflowing).
     fn zero_r3_cancels_running_hsync(&self) -> bool {
         false
@@ -391,6 +393,12 @@ pub trait CrtcChip: Debug + Send {
 
     /// A VSYNC begun in the middle of a line does not count that line (CRTC 0, ACCC 16.4.1).
     fn vsync_counts_from_next_line(&self) -> bool {
+        false
+    }
+
+    /// CRTC 0 (ACCC 16.4.1.2): with R0=0, C0 staying at 0, the VSYNC line counter C3h is frozen
+    /// like all the other counters, and a VSYNC does not end.
+    fn vsync_counter_frozen_on_r0_zero(&self, _core: &Core) -> bool {
         false
     }
 

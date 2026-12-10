@@ -330,6 +330,29 @@ pub struct Monitor {
     last_levels: Option<([u32; 3], Rgb<u8>)>,
     /// A frame given back ([`Monitor::recycle`]), drawn next instead of a new one.
     spare: Option<RgbImage>,
+    /// Where each line started, for tools that look for beam jumps ([`Monitor::log_beam`]).
+    beam_log: Option<Vec<BeamLine>>,
+}
+
+/// One line of the beam log ([`Monitor::log_beam`]).
+#[derive(Clone, Copy, Debug)]
+pub struct BeamLine {
+    /// The monitor's line in its frame.
+    pub line: usize,
+    /// When the line's first pixel is drawn (ticks since the beginning of time).
+    pub start: u64,
+    /// The discriminator's offset of the picture on that line (ticks, + = right).
+    pub shift: i32,
+    /// The line began on a sync pulse's end (else the oscillator ran out).
+    pub on_sync: bool,
+    /// The phase error of that sync (ticks, - = early) and whether it was followed.
+    pub error: i64,
+    pub followed: bool,
+    /// The width of the pulse that ended the line before (ticks), where the beam was then, and
+    /// whether the line oscillator was locked.
+    pub pulse: usize,
+    pub x_before: usize,
+    pub locked: bool,
 }
 
 impl Default for Monitor {
@@ -384,6 +407,7 @@ impl Monitor {
             brightness: None,
             last_levels: None,
             spare: None,
+            beam_log: None,
         }
     }
 
@@ -449,6 +473,16 @@ impl Monitor {
 
     /// Give back a frame of [`Self::take_frame`] that is no longer needed: a later frame is drawn
     /// in it rather than in a newly allocated one.
+    /// Keep where each line starts from now on (see [`BeamLine`]), for [`Self::take_beam_log`].
+    pub fn log_beam(&mut self) {
+        self.beam_log.get_or_insert_with(Vec::new);
+    }
+
+    /// The lines logged since the last call (see [`Self::log_beam`]).
+    pub fn take_beam_log(&mut self) -> Vec<BeamLine> {
+        self.beam_log.as_mut().map(std::mem::take).unwrap_or_default()
+    }
+
     pub fn recycle(&mut self, frame: RgbImage) {
         if frame.dimensions() == (MONITOR_ACTIVE_PIXELS as u32, MONITOR_HEIGHT as u32) {
             self.spare = Some(frame);
@@ -724,20 +758,22 @@ impl Monitor {
                 self.free_lines = 0;
             }
             if x_before > 2 || self.pll_active > 0 {
-                self.follow_sync(x_before, was_locked);
+                self.follow_sync(x_before);
             } else {
                 self.ran_free = false;
             }
         }
         if line_end {
             self.x = 0;
+            let mut follow = (0, false);
             if pulse_end {
                 // the line oscillator is referenced to the middle of the sync pulse (ACCC 14.4: the
                 // picture moves half a microsecond when R3l drops by one; Shaker D3 on AMSpiriT), down to
                 // the shortest pulse it takes (R3=3 on CRTC 1: a 1 usec C-HSYNC, 24 ticks right, as
                 // AMSpiriT; validation/fuzz/gen_pull4_probe.py)
                 self.sync_adj = (hsync_pulse as i64 - 64).clamp(-64, 32) / 2;
-                self.follow_sync(x_before, was_locked);
+                self.follow_sync(x_before);
+                follow = (self.pll_error, self.x != 0 || self.hold != 0);
             } else {
                 self.ran_free = true;
             }
@@ -749,6 +785,19 @@ impl Monitor {
                 // no VSYNC: the frame oscillator rolls the picture
                 self.end_frame();
                 self.synchronised = true;
+            }
+            if let Some(log) = self.beam_log.as_mut() {
+                log.push(BeamLine {
+                    line: self.line,
+                    start: self.now + self.hold as u64 - self.x as u64,
+                    shift: self.shift,
+                    on_sync: pulse_end,
+                    error: follow.0,
+                    followed: follow.1,
+                    pulse: hsync_pulse,
+                    x_before,
+                    locked: was_locked,
+                });
             }
         }
 
@@ -813,8 +862,8 @@ impl Monitor {
     /// oscillator expected it (negative: early) pulls the start of the line by a fifth of it, at most
     /// 12 ticks a line, so a moving HSYNC (the waving screens of What a Cool Weekend) shows a smooth
     /// curve; measured against AMSpiriT with validation/fuzz/gen_wave_probe.py. Far outside
-    /// that range, or when the oscillator was not locked, the beam simply restarts.
-    fn follow_sync(&mut self, x_before: usize, was_locked: bool) {
+    /// that range the beam simply restarts.
+    fn follow_sync(&mut self, x_before: usize) {
         let adj = std::mem::take(&mut self.sync_adj);
         // after a line the oscillator ran free (a line without a sync: R3=2 on CRTC 1), the sync
         // either comes just after it went round (late), or at the end of the next line as usual
@@ -828,8 +877,9 @@ impl Monitor {
         let capture_late = self.capture_late();
         let previous = std::mem::replace(&mut self.pll_error, error);
         let before = std::mem::replace(&mut self.pll_error_before, previous);
-        if !was_locked || !(-MONITOR_PLL_CAPTURE_EARLY..=capture_late).contains(&error)
-        {
+        // (an oscillator that lost its syncs still runs at its own pace: a sync coming back near
+        // where it expects one is pulled in as any other, the beam does not jump to it)
+        if !(-MONITOR_PLL_CAPTURE_EARLY..=capture_late).contains(&error) {
             return;
         }
         if error.abs() > 2 {
@@ -1223,6 +1273,33 @@ mod test {
             *image.get_pixel(MONITOR_ACTIVE_PIXELS as u32 - 1, 100),
             Rgb([255, 0, 0])
         );
+    }
+
+    /// The line oscillator runs on through lines without HSYNC: when the syncs come back, a little
+    /// early, the beam is pulled to them a few ticks a line, it does not jump.
+    #[test]
+    fn syncs_back_after_lines_without_hsync_are_pulled_in() {
+        let mut mon = Monitor::default();
+        frame(&mut mon, 312, 64);
+        frame(&mut mon, 100, 64);
+        mon.log_beam();
+        for l in 0..40 {
+            let at = if l < 8 { usize::MAX } else { 736 - 29 };
+            for t in 0..RASTER_LINE_LENGTH {
+                let hsync = t >= at && t < at + 32;
+                mon.receive((100., 0., 0.).into(), Sync { vsync: false, hsync });
+            }
+        }
+        let log = mon.take_beam_log();
+        assert!(log.len() > 30);
+        for pair in log.windows(2) {
+            let period = (pair[1].start - pair[0].start) as i64;
+            assert!(
+                (period - RASTER_LINE_LENGTH as i64).abs() <= MONITOR_PLL_MAX_PULL,
+                "line {} lasted {period} ticks",
+                pair[1].line
+            );
+        }
     }
 
     #[test]

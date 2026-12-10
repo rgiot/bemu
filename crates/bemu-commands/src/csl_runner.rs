@@ -692,6 +692,11 @@ impl CslRunner {
         &mut self.motherboard
     }
 
+    /// The monitor the frames are drawn on.
+    pub fn monitor_mut(&mut self) -> &mut Monitor {
+        &mut self.monitor
+    }
+
     /// The last whole frame the monitor displayed.
     pub fn last_frame(&self) -> Option<&image::RgbImage> {
         self.last_frame.as_ref()

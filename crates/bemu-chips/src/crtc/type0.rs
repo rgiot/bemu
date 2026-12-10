@@ -592,6 +592,10 @@ impl CrtcChip for Crtc0 {
         true
     }
 
+    fn vsync_counter_frozen_on_r0_zero(&self, core: &Core) -> bool {
+        core.regs[0] == 0
+    }
+
     fn c9_is_last(&self, core: &Core) -> bool {
         if core.ivm_lines {
             let r9 = core.regs[9];

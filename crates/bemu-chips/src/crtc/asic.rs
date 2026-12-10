@@ -190,7 +190,7 @@ impl CrtcChip for Asic {
 
     /// A register taken on the edge reaches the comparators on the next one, R2 and R3 excepted.
     /// R2 is compared with the character the edge begins: an R2 equal to it raises a whole HSYNC
-    /// on time (ACCC 14.6.2; Shaker AR B, whose R3=2 pulse changes the mode). The HSYNC width is compared with it at once, so an R3 equal to the C3 the HSYNC is about to reach
+    /// on time (ACCC 14.7.2; Shaker AR B, whose R3=2 pulse changes the mode). The HSYNC width is compared with it at once, so an R3 equal to the C3 the HSYNC is about to reach
     /// ends it on this edge (Shaker BI F-H on the real CPC+ and cost-down 6128: whether by
     /// `OUT (C),r` or `OUTI`), while an R3=0 taken on the HSYNC's first edge comes too late to stop
     /// it (BI A/E: 16 characters). Taken at once, R0, R1 and the others act a character early
@@ -237,7 +237,7 @@ impl CrtcChip for Asic {
         false
     }
 
-    /// ACCC 14.4.4: "this technique does not work on CRTC's 3 and 4".
+    /// ACCC 14.5.4: "this technique does not work on CRTC's 3 and 4".
     fn supports_r3_jit(&self) -> bool {
         false
     }

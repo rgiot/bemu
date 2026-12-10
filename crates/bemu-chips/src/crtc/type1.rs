@@ -75,14 +75,15 @@ impl CrtcChip for Crtc1 {
 
     /// ACCC §21.3.1/§21.3.3: the only chip with a status register:
     /// `x L V x x x x x`. L (bit 6) is 1 for a light pen reading and 0 when
-    /// R16/R17 can be read; V (bit 5) is 1 while the BORDER by R6 holds.
+    /// R16/R17 can be read; V (bit 5) is 1 while the BORDER by R6 holds (ACCC 21.3.3: set
+    /// when the row C4=R6 starts, cleared when the frame starts, held in between).
     /// The other bits are unused and read 0. No light pen strobe is emulated (LPSTB, pin 47
     /// of the expansion port), so L is 1 from power on, which is what Madram's CRTC detection
     /// (Amstrad Live, 05/2000) expects of a CRTC 1 (`&40` once V is masked out), until R16 or
     /// R17 is read (Kevin Thacker's acid test "type 1 status (clear lpen)").
     fn read_status(&self, context: &ReadContext) -> u8 {
         (if context.light_pen_full { 1 << 6 } else { 0 })
-            | if context.vertical_border { 1 << 5 } else { 0 }
+            | if context.status_border_r6 { 1 << 5 } else { 0 }
     }
 
     /// ACCC §14.6: with R3l = 0, CRTC 1 does not produce an HSYNC.
@@ -176,7 +177,7 @@ impl CrtcChip for Crtc1 {
     fn count_line(&mut self, core: &mut Core) -> bool {
         if core.in_vertical_adjust {
             core.count_row_line_in_adjustment();
-            return core.count_adjust_line();
+            return core.count_adjust_line_wrapping();
         }
         // interlace video mode (ACCC 19.8.2): C9 is incremented by 1 more when R9 is even, the
         // row ends when C9 and R9 match without bit 0, and C9 then restarts from ParityC9
@@ -223,9 +224,10 @@ impl CrtcChip for Crtc1 {
     fn line_started(&mut self, core: &mut Core, new_frame: bool, _c4_before: u8) {
         if new_frame {
             core.parity_frame = !core.parity_frame;
-            // with R9 even the rows alternate even and odd lines, and a frame's first row has
-            // the frame's parity, however the last one ended (Shaker CO, delayed VSYNC)
-            if core.ivm_lines && core.regs[9] & 1 == 0 {
+            // ACCC 19.5.3: "At the beginning of the Frame, ParityC9=ParityFrame", whatever R9: a
+            // frame's first row has the frame's parity however the last one ended (Shaker CO,
+            // delayed VSYNC, R9 even), and with R9 odd the fields alternate frame by frame
+            if core.ivm_lines {
                 core.parity_c9 = core.parity_frame;
                 core.vlc = u8::from(core.parity_c9).into();
             }

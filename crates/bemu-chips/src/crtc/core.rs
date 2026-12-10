@@ -85,6 +85,9 @@ pub struct Core {
     /// Whether the last completed line was in the vertical border by R6
     /// (the UM6845R status register's V bit).
     pub(super) vertical_border: bool,
+    /// CRTC 1's status bit V (ACCC 21.3.3): set when the row C4=R6 starts, cleared when a frame
+    /// starts, held otherwise.
+    pub(super) status_border_r6: bool,
     /// The BORDER by R6, latched until the next frame on the chips that latch it.
     pub(super) r6_border: bool,
     /// R6 was 0 during this frame's first line: the C4=R6 conflict of ACCC §18.3.2 (CRTC 0, 2).
@@ -163,6 +166,7 @@ impl Default for Core {
             r1_zero_late: false,
             border_history: [false; 3],
             vertical_border: false,
+            status_border_r6: false,
             r6_border: false,
             r6_zero_seen: false,
             r6_frozen_latch: false,
@@ -236,6 +240,23 @@ impl Core {
         let extra = u8::from(self.interlace_extra_line);
         self.vtac += 1;
         if self.vtac >= self.regs[5].saturating_add(extra) {
+            self.end_adjustment();
+            true
+        } else {
+            false
+        }
+    }
+
+    /// [`Self::count_adjust_line`] for CRTC 1 and 2 (ACCC 11.3.1, 11.3.2): C5 is a 5 bit counter
+    /// compared for equality, so an R5 lowered under C5+1 makes it overflow and go round up to
+    /// the new value. An R5 set to 0 ends the adjustment at once, as it did before: ACCC 11.3.2
+    /// has CRTC 1's C5 loop then, but Shaker B1 R9E7 C-G (R5=0 written on C5=9) on the real CPC 1
+    /// show the frame ending there.
+    pub(super) fn count_adjust_line_wrapping(&mut self) -> bool {
+        let extra = u8::from(self.interlace_extra_line);
+        self.vtac = (self.vtac + 1) & 0x1f;
+        let target = ((self.regs[5] & 0x1f) + extra) & 0x1f;
+        if target == 0 || self.vtac == target {
             self.end_adjustment();
             true
         } else {
@@ -382,6 +403,7 @@ impl Core {
         self.r1_zero_late = false;
         self.hsync_late_ticks = 0;
         self.vertical_border = false;
+        self.status_border_r6 = false;
         self.border_history = [false; 3];
         self.r6_border = false;
         self.r6_zero_seen = false;

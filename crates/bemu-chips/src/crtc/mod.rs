@@ -307,6 +307,7 @@ impl Crtc {
             registers: &core.regs,
             selected: core.ar,
             vertical_border: core.vertical_border,
+            status_border_r6: core.status_border_r6,
             noise: core.noise & 1 != 0,
             c0: core.hcc,
             c4: core.vcc.value(),
@@ -402,10 +403,10 @@ impl Crtc {
             }
         }
 
-        // R3.JIT, ACCC §14.4.4 / §14.5.4: R3l written (by an OUT(C),r8, on CRTC
+        // R3.JIT, ACCC §14.5.4: R3l written (by an OUT(C),r8, on CRTC
         // 0, 1 and 2) with exactly the running C3l, while it was above it,
         // stops the HSYNC at once instead of letting the 4-bit counter wrap.
-        // On CRTC 1 so does R3l=0, whatever C3l (ACCC §14.4.2; Shaker AY A).
+        // On CRTC 1 so does R3l=0, whatever C3l (ACCC §14.5.2; Shaker AY A).
         if r == 3 && self.core.hsync() {
             let new_r3l = self.core.regs[3] & 0x0f;
             // (a 0 that stands for 16, CRTC 2, is not reached: the pulse that just started
@@ -444,7 +445,7 @@ impl Crtc {
         {
             self.core.r1_zero_late = true;
         }
-        // ACCC §17.4: "the condition C0=R1 is considered immediately on a
+        // ACCC §17.3: "the condition C0=R1 is considered immediately on a
         // line", and it can be met several times in one line by reprogramming
         // R1: the video pointer is updated (on the last scan line of the
         // row) and the BORDER starts at once.
@@ -622,7 +623,7 @@ impl Crtc {
         let core = &mut self.core;
         chip.new_character(core);
 
-        // ACCC §14.4: C3l is a 4-bit counter. Lowering R3l below it during HSYNC (R3.JIT) makes
+        // ACCC §14.5: C3l is a 4-bit counter. Lowering R3l below it during HSYNC (R3.JIT) makes
         // it count up to 15 and come back round: 0 is only the value that is "never early to
         // reach". (CRTC 1 cancels the HSYNC when R3l=0 is written, in `write_register`.)
         let hsync_before = core.hsync();
@@ -657,6 +658,8 @@ impl Crtc {
 
         if line_end {
             core.r0_ends_line = false;
+            // (a line of one character: C0 stayed at 0)
+            let c0_stayed_at_0 = core.hcc == 0;
             core.hcc = 0;
             core.line_ends += 1;
 
@@ -665,6 +668,8 @@ impl Crtc {
             if core.vsync() {
                 if core.vsync_skips_first_line_end {
                     core.vsync_skips_first_line_end = false;
+                } else if c0_stayed_at_0 && chip.vsync_counter_frozen_on_r0_zero(core) {
+                    // ACCC 16.4.1.2: C3h does not count while C0 stays at 0 (CRTC 0)
                 } else {
                     // a 4 bit counter: an R3 lowered below the count makes it go round
                     // (16 lines more), and a width of 16 is the counter back at 0
@@ -697,6 +702,16 @@ impl Crtc {
             // Sampled once per line, at C0=R0 (ACCC §21.3.3); an R6 of 0
             // while the frame is running is not detected by the chip.
             core.vertical_border = core.regs[6] != 0 && core.vcc >= core.regs[6];
+            // ACCC 21.3.3: CRTC 1's V bit is a state, taken on these two conditions only, at the
+            // start of a frame (C4=C9=0) and of the row C4=R6 (C9=0, or its parity in IVM): an R6
+            // moved above C4 later does not clear it, one moved under C4 does not set it, and
+            // R6=0 while C4>0 is not seen
+            if new_frame {
+                core.status_border_r6 = false;
+            } else if core.vcc.value() != c4_before && core.regs[6] != 0 && core.vcc == core.regs[6]
+            {
+                core.status_border_r6 = true;
+            }
         }
         chip.character_counted(core);
 
@@ -1213,7 +1228,7 @@ mod test {
         }
     }
 
-    /// ACCC §14.4: lowering R3l below the running 4-bit HSYNC counter makes
+    /// ACCC §14.5: lowering R3l below the running 4-bit HSYNC counter makes
     /// it overflow, so the HSYNC lasts until the counter reaches R3l again
     /// (16 - old + new chars from its start), not 256 chars.
     #[test]
@@ -1294,7 +1309,7 @@ mod test {
     }
 
     /// An R1 written equal to C0 raises the BORDER at once, except on the ASICs, where it only
-    /// reaches the comparators with the next character (ACCC 17.4, 17.5.2; Shaker AO H and I).
+    /// reaches the comparators with the next character (ACCC 17.3, 17.5.2; Shaker AO H and I).
     #[test]
     fn test_r1_written_on_its_own_character() {
         for kind in [CrtcType::Crtc0, CrtcType::Crtc3, CrtcType::Crtc4] {
@@ -1318,7 +1333,7 @@ mod test {
     }
 
     /// CRTC 2, where R3l=0 stands for 16: writing it on the first character of an HSYNC does not
-    /// stop it (ACCC 14.4.1; Shaker BI A).
+    /// stop it (ACCC 14.5.1; Shaker BI A).
     #[test]
     fn test_crtc2_r3_zero_on_the_first_character() {
         let mut crtc = Crtc::from(CrtcType::Crtc2);
@@ -1418,7 +1433,7 @@ mod test {
         panic!("C0 never reached {hcc}");
     }
 
-    /// ACCC §17.4/§17.5: once the BORDER R1 has started on a line (here an
+    /// ACCC §17.3/§17.5: once the BORDER R1 has started on a line (here an
     /// R1=0 on C0=0), raising R1 does not bring the display back before the
     /// next line.
     #[test]
@@ -1820,7 +1835,7 @@ mod test {
     }
 
     /// CRTC 1 stops a running HSYNC as soon as R3l=0 is written; CRTC 0 and 2 count on up
-    /// to the 4-bit counter coming back to 0 (ACCC 14.4.2, Shaker AY A).
+    /// to the 4-bit counter coming back to 0 (ACCC 14.5.2, Shaker AY A).
     #[test]
     fn test_r3_zero_written_during_hsync() {
         for (crtc_type, still_running) in [
