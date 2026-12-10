@@ -305,6 +305,8 @@ pub struct Monitor {
     next_shift: i32,
     /// The offset left (1/16 ticks) once the second sync is gone, see `discriminate`.
     releasing: i32,
+    /// The first stage of the pull towards a second sync (1/16 ticks), see `discriminate`.
+    aiming: i32,
     /// The pull of a second sync far ahead of the line sync (see [`AheadPull`]).
     ahead: AheadPull,
     /// The knobs on the back of the monitor (`with_holds`): -100 to 100, 0 the set position.
@@ -368,6 +370,7 @@ impl Monitor {
             long_sync_at: 0,
             next_shift: 0,
             releasing: 0,
+            aiming: 0,
             ahead: AheadPull::default(),
             hhold: 0,
             vhold: 0,
@@ -947,6 +950,7 @@ impl Monitor {
                 * self.train_pull
                 / 12;
             self.releasing = 0;
+            self.aiming = 0;
         } else if target == 0 {
             // no second sync: the picture eases back, keeping 5/8 of the offset left each line
             // (Shaker AT/AY, AMSpiriT Lite and the real CPC's photo: 10 pixels, then 6, 3, 2, 1)
@@ -954,13 +958,23 @@ impl Monitor {
                 self.releasing = self.next_shift * 16;
             }
             self.releasing = self.releasing * 5 / 8;
+            self.aiming = 0;
             self.next_shift = self.releasing / 16;
         } else {
-            // 3/8 of the way left each line (AMSpiriT Lite: 8, 14, 18, 20, 22 for 23)
+            // two stages, each 3/8 of its way left each line: the real CTM 644 is half way after
+            // about 4 lines and there after 9 to 12 (Shaker AY A and DH B2 on CRTC 0, the
+            // photos; AMSpiriT Lite, with one stage, is half way after 2: 8, 14, 18, 20, 22 for 23).
+            // A pulse glued behind the line sync pulls at once, in one stage (DH B1 on CRTC 1,
+            // the photo: 7 pixels on its first line)
             if self.releasing == 0 {
                 self.releasing = self.next_shift * 16;
             }
-            self.releasing += (target * 16 - self.releasing) * 3 / 8;
+            if self.aiming == 0 || glued {
+                self.aiming = self.releasing;
+            }
+            let aim = if glued { target * 16 } else { self.aiming };
+            self.aiming += (target * 16 - self.aiming) * 3 / 8;
+            self.releasing += (aim - self.releasing) * 3 / 8;
             self.next_shift = (self.releasing + 8 * self.releasing.signum()) / 16;
         }
     }
