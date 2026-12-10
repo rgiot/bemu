@@ -536,9 +536,11 @@ mod tests {
         assert!(machine.typing());
     }
 
+    #[cfg(feature = "ext-m4")]
     #[test]
     fn hardware_settings_restart_the_machine() {
-        let mut machine = Machine::new(Config { m4: true, rulezcharge: true, ..Config::default() }, sd()).unwrap();
+        // RulezCharge off (the default): its ROM comes with the M4's WiFi only
+        let mut machine = Machine::new(Config { m4: true, ..Config::default() }, sd()).unwrap();
         machine.run_frame(&Input::default());
         machine.motherboard.write_bank_byte(1, 0x123, 0x99);
         let changed = Config { m4: false, ..machine.config.clone() };
