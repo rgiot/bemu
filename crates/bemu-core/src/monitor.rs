@@ -80,6 +80,9 @@ const MONITOR_PLL_MAX_PULL: i64 = 12;
 const MONITOR_PLL_KNEE: i64 = 9;
 const MONITOR_PLL_CAPTURE_EARLY: i64 = 48;
 const MONITOR_PLL_CAPTURE_LATE: i64 = 36;
+/// Up to how late, after the oscillator went round, a sync out of the capture window still pulls it
+/// as hard as it can instead of restarting the line.
+const MONITOR_PLL_SLIP_LATE: i64 = 64;
 
 const MONITOR_HPULSE_MIN: usize = 4;
 const MONITOR_HPULSE_MAX: usize = 128;
@@ -723,7 +726,7 @@ impl Monitor {
             && !pulse_end
             && was_locked_now
             && self.ran_free
-            && (self.x as i64) < self.capture_late();
+            && (self.x as i64) <= MONITOR_PLL_SLIP_LATE.max(self.capture_late());
         let line_end = pulse_end || free_run;
         // the sync pulses, dated, for the second-sync discriminator
         if hsync_pulse > 0
@@ -758,7 +761,7 @@ impl Monitor {
                 self.free_lines = 0;
             }
             if x_before > 2 || self.pll_active > 0 {
-                self.follow_sync(x_before);
+                self.follow_sync(x_before, true);
             } else {
                 self.ran_free = false;
             }
@@ -772,7 +775,7 @@ impl Monitor {
                 // the shortest pulse it takes (R3=3 on CRTC 1: a 1 usec C-HSYNC, 24 ticks right, as
                 // AMSpiriT; validation/fuzz/gen_pull4_probe.py)
                 self.sync_adj = (hsync_pulse as i64 - 64).clamp(-64, 32) / 2;
-                self.follow_sync(x_before);
+                self.follow_sync(x_before, was_locked);
                 follow = (self.pll_error, self.x != 0 || self.hold != 0);
             } else {
                 self.ran_free = true;
@@ -863,7 +866,9 @@ impl Monitor {
     /// 12 ticks a line, so a moving HSYNC (the waving screens of What a Cool Weekend) shows a smooth
     /// curve; measured against AMSpiriT with validation/fuzz/gen_wave_probe.py. Far outside
     /// that range the beam simply restarts.
-    fn follow_sync(&mut self, x_before: usize) {
+    /// `locked`: the oscillator was following syncs before this one (a sync far out of the capture
+    /// window then pulls it as hard as it can, else the beam restarts at the sync).
+    fn follow_sync(&mut self, x_before: usize, locked: bool) {
         let adj = std::mem::take(&mut self.sync_adj);
         // after a line the oscillator ran free (a line without a sync: R3=2 on CRTC 1), the sync
         // either comes just after it went round (late), or at the end of the next line as usual
@@ -873,13 +878,29 @@ impl Monitor {
             x_before as i64 - self.line_length as i64
         };
         let error = error - adj;
-        self.ran_free = false;
+        let came_after_free_run = std::mem::take(&mut self.ran_free);
         let capture_late = self.capture_late();
         let previous = std::mem::replace(&mut self.pll_error, error);
         let before = std::mem::replace(&mut self.pll_error_before, previous);
         // (an oscillator that lost its syncs still runs at its own pace: a sync coming back near
         // where it expects one is pulled in as any other, the beam does not jump to it)
         if !(-MONITOR_PLL_CAPTURE_EARLY..=capture_late).contains(&error) {
+            if !(locked && came_after_free_run && (0..=MONITOR_PLL_SLIP_LATE).contains(&error)) {
+                return;
+            }
+            // a little too late after the oscillator went round, while it was following moving
+            // syncs, the sync still pulls it as hard as it can: the picture slips, the beam does not
+            // jump to the sync (What a Cool Weekend's waving
+            // surfer: a sync 40 ticks late for 4 lines unlocked the monitor, which then drew a line
+            // of 40 ticks, a 57 pixel step AMSpiriT does not show)
+            self.pll_active = 12;
+            self.pll_rem = 0;
+            let start = error - MONITOR_PLL_MAX_PULL * error.signum() + adj;
+            if start >= 0 {
+                self.x = start as usize;
+            } else {
+                self.hold = (-start) as usize;
+            }
             return;
         }
         if error.abs() > 2 {
@@ -1302,6 +1323,41 @@ mod test {
         }
     }
 
+    /// What a Cool Weekend's waving surfer: the HSYNC comes 40 ticks late for a few lines. The oscillator, which runs out before each of these syncs, is
+    /// pulled to them as hard as it can: the beam never restarts at a sync (a line of 40 ticks).
+    #[test]
+    fn syncs_late_after_the_oscillator_ran_out_are_pulled_in() {
+        let mut mon = Monitor::default();
+        frame(&mut mon, 312, 64);
+        frame(&mut mon, 100, 64);
+        mon.log_beam();
+        let lates = [0, 0, 0, 40, 40, 40, 40, 40, 40, 40, 40, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        for late in lates {
+            for t in 0..RASTER_LINE_LENGTH {
+                let hsync = (736 + late..800 + late).contains(&t);
+                mon.receive((100., 0., 0.).into(), Sync { vsync: false, hsync });
+            }
+        }
+        let log = mon.take_beam_log();
+        // (a sync after the oscillator went round moves the start of the line it began)
+        let mut starts: Vec<(usize, u64)> = Vec::new();
+        for entry in &log {
+            match starts.last_mut() {
+                Some(last) if last.0 == entry.line => last.1 = entry.start,
+                _ => starts.push((entry.line, entry.start)),
+            }
+        }
+        assert!(starts.len() > 15);
+        for pair in starts.windows(2) {
+            let period = (pair[1].1 - pair[0].1) as i64;
+            assert!(
+                (period - RASTER_LINE_LENGTH as i64).abs() <= MONITOR_PLL_MAX_PULL,
+                "line {} lasted {period} ticks",
+                pair[1].0
+            );
+        }
+    }
+
     #[test]
     fn a_too_short_hsync_does_not_synchronise() {
         let mut short = Monitor::default();
@@ -1672,7 +1728,8 @@ mod test {
             for _ in 0..3 {
                 marked_frame(&mut mon);
             }
-            let rows = bar_x(&mon, &[30, 60, 90, 180, 210]);
+            // (rows that are not a multiple of each other: the tear repeats every few tens of lines)
+            let rows = bar_x(&mon, &[30, 61, 95, 180, 214]);
             assert!(
                 rows.windows(2).any(|w| w[0] != w[1]),
                 "tears at {h}: {rows:?}"
@@ -1682,9 +1739,10 @@ mod test {
         for _ in 0..3 {
             marked_frame(&mut mon);
         }
-        let rows = bar_x(&mon, &[30, 60, 90, 180, 210]);
+        let rows = bar_x(&mon, &[30, 61, 95, 180, 214]);
+        // (within the pull's remainder, a pixel)
         assert!(
-            rows.windows(2).all(|w| w[0] == w[1]),
+            rows.windows(2).all(|w| (w[0] - w[1]).abs() <= 1),
             "steady at 60: {rows:?}"
         );
     }
