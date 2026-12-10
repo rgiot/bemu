@@ -2,7 +2,7 @@
 //! pointers and the BORDER/sync bookkeeping that the chips share. What a chip does with it
 //! (and its own extra state) lives in `type0.rs`, `type1.rs`, `type2.rs` and `asic.rs`.
 
-use super::model::Registers;
+use super::model::{DisplaySkew, Registers};
 use super::CrtcPin;
 use bemu_base::bits::*;
 use bemu_base::chip::PinsBuffer;
@@ -78,7 +78,9 @@ pub struct Core {
     /// R1=0 came after C0=0: not considered until the next line.
     pub(super) r1_zero_late: bool,
     /// The horizontal BORDER condition of the last characters, newest first:
-    /// the R8 display skew delays it by 1 or 2 characters (ACCC §19.2.3).
+    /// the R8 display skew delays it by 1 or 2 characters (ACCC §19.2.3). It
+    /// holds C0=R0 on the chips that replace a missed C0=R1 with it, which
+    /// only shows once delayed (see [`Core::horizontal_border`]).
     pub(super) border_history: [bool; 3],
     /// Whether the last completed line was in the vertical border by R6
     /// (the UM6845R status register's V bit).
@@ -179,6 +181,16 @@ impl Default for Core {
 }
 
 impl Core {
+    /// The horizontal BORDER on this character with the display `skew`: the
+    /// condition of 0 to 2 characters ago, the R1 state alone when unskewed.
+    pub(super) fn horizontal_border(&self, skew: DisplaySkew) -> bool {
+        match skew {
+            DisplaySkew::Delayed(0) => self.r1_latch,
+            DisplaySkew::Delayed(chars) => self.border_history[usize::from(chars)],
+            DisplaySkew::Blanked => true,
+        }
+    }
+
     pub(super) fn set_pin(&mut self, pin: CrtcPin, value: bool) {
         let pin: u64 = pin.into();
         let buffer = self.pins.current_mut();

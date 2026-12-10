@@ -74,6 +74,8 @@ pub struct ReadContext<'a> {
     pub c9: u8,
     /// In the vertical adjustment (where C9 counts its lines on CRTC 3 and 4).
     pub in_vertical_adjust: bool,
+    /// The adjustment lines already counted (C5 on CRTCs 1-4).
+    pub adjust_lines: u8,
     pub vsync_line: Option<u8>,
     pub vma: u16,
     pub vma_prime: u16,
@@ -270,6 +272,12 @@ pub trait CrtcChip: Debug + Send {
 
     /// An HSYNC is starting (C0=R2).
     fn hsync_starting(&mut self, _core: &mut Core) {}
+
+    /// R3l rewritten now starts a new HSYNC that goes on counting C3l: the HSYNC ended on this
+    /// character, where C0=R2 again (ACCC §15.3.3, CRTC 0).
+    fn r3_write_restarts_hsync(&self, _core: &Core) -> bool {
+        false
+    }
 
     /// Ticks added to the delay between the end of the HSYNC and the Gate Array's INT line going
     /// down: negative when this chip's interrupt comes earlier than the others'. Measured on real

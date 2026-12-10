@@ -312,6 +312,7 @@ impl Crtc {
             c4: core.vcc.value(),
             c9: core.vlc.value(),
             in_vertical_adjust: core.in_vertical_adjust,
+            adjust_lines: core.vtac,
             vsync_line: core.vsync_running.then_some(core.vsc),
             vma: core.crtc_vma,
             vma_prime: core.crtc_vma_prime,
@@ -394,10 +395,7 @@ impl Crtc {
             let before = self.chip.display_skew(previous.r8);
             let now = self.chip.display_skew(self.core.regs[8]);
             if r == 6 || before != now {
-                let horizontal_border = match now {
-                    DisplaySkew::Delayed(chars) => self.core.border_history[usize::from(chars)],
-                    DisplaySkew::Blanked => true,
-                };
+                let horizontal_border = self.core.horizontal_border(now);
                 let vertical_border = self.chip.border_r6(&mut self.core);
                 self.core
                     .set_pin(CrtcPin::DE, !(horizontal_border || vertical_border));
@@ -420,6 +418,24 @@ impl Crtc {
             if jit || cancelled {
                 self.core.off(CrtcPin::HS);
             }
+        }
+        // ACCC §15.3.3, CRTC 0: two HSYNCs do not chain when C0=R2 comes back on the character
+        // the first one ends, unless R3l is rewritten there: a new HSYNC then starts without C3l
+        // being zeroed, part-way through the character like an R2.JIT one, and lasts until C3l
+        // reaches the new R3l (Shaker DH A2-A8 on the real CPC: R0=7, R2=6, R3=8 then #0B-#0E
+        // on C0=6, a second black run of 3 to 6 characters).
+        if r == 3
+            && !self.core.hsync()
+            && self.core.regs[3] & 0x0f != previous.r3l
+            && self.chip.r3_write_restarts_hsync(&self.core)
+        {
+            let core = &mut self.core;
+            core.on(CrtcPin::HS);
+            core.hsync_late_ticks = if core.phase_ticks == 0 {
+                16
+            } else {
+                core.phase_ticks
+            };
         }
         // ACCC §17.5: R1=0 written after C0=0 is too late for this line
         if r == 1
@@ -687,10 +703,13 @@ impl Crtc {
         // ACCC §19.2.3/§19.2.4: the horizontal BORDER condition (C0 reached R1 - or R0 if R1 was
         // not reached, CRTC 0 and 2) goes through a delay line of 0 to 2 characters set by the R8
         // skew field.
+        // The C0=R0 condition enters the delay line whatever the skew of the moment: a skew set
+        // on the next character still gets its BORDER from it (ACCC §19.2.5.2; Shaker A2 A on
+        // the real CPC 0, R8=#10 written on C0=0 of every R0=3 line: the 4th bar of the first
+        // line keeps the BORDER character on its left). Unskewed, it is only the half
+        // character of `second_byte_is_border`.
         let skew = chip.display_skew(core.regs[8]);
-        let replaced_by_r0 = chip.anticipates_border_byte()
-            && core.hcc == core.regs[0]
-            && matches!(skew, DisplaySkew::Delayed(d) if d > 0);
+        let replaced_by_r0 = chip.anticipates_border_byte() && core.hcc == core.regs[0];
         core.border_history.rotate_right(1);
         // ACCC §17.3-§17.5: on every CRTC the BORDER R1 is a state set by the C0=R1 equality (or
         // R1=0), cleared when a line starts; raising R1 afterwards does not bring the display back
@@ -705,10 +724,7 @@ impl Crtc {
         }
         let by_r1 = core.r1_latch;
         core.border_history[0] = by_r1 || replaced_by_r0;
-        let horizontal_border = match skew {
-            DisplaySkew::Delayed(chars) => core.border_history[usize::from(chars)],
-            DisplaySkew::Blanked => true,
-        };
+        let horizontal_border = core.horizontal_border(skew);
         let vertical_border = chip.border_r6(core);
         core.set_pin(CrtcPin::DE, !(horizontal_border || vertical_border));
 
@@ -2078,6 +2094,31 @@ mod test {
         let flips: Vec<usize> = (1..64).filter(|&i| bits[i] != bits[i - 1]).collect();
         assert!(flips.len() >= 3, "{flips:?}");
         assert!(flips.windows(2).all(|w| w[1] - w[0] == 16), "{flips:?}");
+    }
+
+    /// CRTC 3 and 4, status 2 bit 4 (Shaker DU B2, D, G27 and G31 on the real 6128+): 1 all the
+    /// time with R5=0; with R5>0, 1 only on the last character of the last adjustment line.
+    #[test]
+    fn test_asic_status_2_bit_4_marks_the_end_of_the_adjustment() {
+        for crtc_type in [CrtcType::Crtc3, CrtcType::Crtc4] {
+            let mut crtc = crtc_with(crtc_type, &[(4, 10), (9, 3), (6, 127), (7, 127)]);
+            let bit4 = |crtc: &mut Crtc| {
+                crtc.core.ar = 11;
+                crtc.chip.read_register(&Crtc::read_context(&mut crtc.core)) & 0x10
+            };
+            assert_eq!(bit4(&mut crtc), 0x10, "{crtc_type:?} R5=0");
+            crtc.do_write_register(5, 3);
+            let mut ones = Vec::new();
+            for _ in 0..(64 * 4 * 300) {
+                crtc.update_memory_address();
+                if bit4(&mut crtc) != 0 {
+                    ones.push((crtc.in_vertical_adjust, crtc.vtac, crtc.hcc));
+                }
+            }
+            let r0 = crtc.regs[0];
+            assert!(!ones.is_empty(), "{crtc_type:?}");
+            assert!(ones.iter().all(|&o| o == (true, 2, r0)), "{crtc_type:?} {ones:?}");
+        }
     }
 
     /// CRTC 2: written on C0=R1 of the frame's last line, R12/R13 are still taken (Shaker ACOPY on a

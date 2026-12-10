@@ -53,8 +53,10 @@ const SSM_NAMED_SCREENSHOT: u16 = 0xfffe;
 /// program that, because of some remaining bug, never raises the code or
 /// never cycles the drive motor. [`CslRunner::set_wait_timeout_us`] can
 /// shorten it, e.g. for a test that deliberately waits for a code that
-/// never comes.
-const DEFAULT_WAIT_TIMEOUT_US: u64 = 90_000_000;
+/// never comes. The CSL standard itself sets no limit, so this one must
+/// outlast the slowest genuine test: Shaker C9 B (CRTC 2, add line
+/// trigger) takes about 235 s of ~1500 frame-synchronised trials.
+const DEFAULT_WAIT_TIMEOUT_US: u64 = 300_000_000;
 
 /// A screenshot the script produced.
 #[derive(Debug, Clone)]

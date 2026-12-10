@@ -489,6 +489,10 @@ impl CrtcChip for Crtc0 {
         self.hsync_ended_on_char
     }
 
+    fn r3_write_restarts_hsync(&self, core: &Core) -> bool {
+        self.hsync_ended_on_char && core.hcc == core.regs[2]
+    }
+
     fn hsync_starting(&mut self, core: &mut Core) {
         // R3l=2 written just before the pulse (HBL's panel writes R3=2 on C0=R2-1): too late for
         // the early window, the pulse itself is still not blanked
@@ -594,6 +598,21 @@ impl CrtcChip for Crtc0 {
             self.c9_vma(core) == (r9 + ((r9 ^ u8::from(core.parity_c9)) & 1)) & 0x1f
         } else {
             core.vlc == core.regs[9]
+        }
+    }
+
+    /// C0=R1: VMA' takes the next row's address when C9 equals R9. In an R5 adjustment counted
+    /// on C9 itself (ACCC 11.2.2) that is the C9 of the adjustment, which runs on past R9: the
+    /// address moves on a row there too (Shaker BRETURN B on the real CPC 0 and AMSpiriT: R9
+    /// set to 3 on the adjustment's line 1, then to 10 on line 5, moves it after lines 3 and 10).
+    fn r1_reached(&mut self, core: &mut Core) {
+        let last = if core.in_vertical_adjust && self.adjust_counts_to_r5 && !core.ivm_lines {
+            self.c9_vma(core) == core.regs[9] & 0x1f
+        } else {
+            self.c9_is_last(core)
+        };
+        if last {
+            core.crtc_vma_prime = core.crtc_vma;
         }
     }
 

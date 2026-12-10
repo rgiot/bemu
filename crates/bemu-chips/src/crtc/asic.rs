@@ -101,14 +101,22 @@ fn status_2(context: &ReadContext) -> u8 {
         }
     };
     let row_end = c9 == r9 && c0 == r0;
+    let c9 = context.c9;
     event(0, row_end && c4 == register(4), false)
         | event(1, row_end && c4 == register(6).wrapping_sub(1), false)
         | event(2, row_end && c4 == register(7).wrapping_sub(1), false)
         // toggles every 16 CRTC frames, so every 16 lines when each line is a frame (Shaker DU F)
         | (u8::from(context.frames & 16 != 0) << 3)
-        | 1 << 4
+        // Shaker DU on the real CRTC 3: always 1 with R5=0 (G22), 0 over the whole frame with
+        // R4=37/R5=8 (G27), and the R5 search of B2 counts the lines from the frame's last
+        // character to a 1: C5 reaching R5, on the last character of the adjustment
+        | u8::from(if context.in_vertical_adjust {
+            context.adjust_lines.wrapping_add(1) == register(5) && c0 == r0
+        } else {
+            register(5) == 0
+        }) << 4
         | event(5, c9 == r9, false)
-        | event(7, row_end || (c9 == 0 && c0 < r0), true)
+        | event(7, (c9 == r9 && c0 == r0) || (c9 == 0 && c0 < r0), true)
 }
 
 impl CrtcChip for Asic {

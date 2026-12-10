@@ -305,6 +305,8 @@ pub struct Monitor {
     next_shift: i32,
     /// The offset left (1/16 ticks) once the second sync is gone, see `discriminate`.
     releasing: i32,
+    /// The first stage of the pull towards a second sync (1/16 ticks), see `discriminate`.
+    aiming: i32,
     /// The pull of a second sync far ahead of the line sync (see [`AheadPull`]).
     ahead: AheadPull,
     /// The knobs on the back of the monitor (`with_holds`): -100 to 100, 0 the set position.
@@ -368,6 +370,7 @@ impl Monitor {
             long_sync_at: 0,
             next_shift: 0,
             releasing: 0,
+            aiming: 0,
             ahead: AheadPull::default(),
             hhold: 0,
             vhold: 0,
@@ -875,7 +878,16 @@ impl Monitor {
         // with several other pulses in the line (Shaker AT/F: R2 rewritten during the HSYNC makes three
         // pulses a line) AMSpiriT, and the real CPC's photo, go by the last one before the line sync:
         // the picture is pulled right by about 10 pixels, as by that pulse alone
-        let last = self.pulses.last().copied();
+        // pulses closer than `MONITOR_PULL_DEADZONE` make one sync complex, which pulls from where
+        // it starts (Shaker DH B2 on the real CPC: a chained pair 30 and 36 usec after the line
+        // sync moves the picture left, as a late pulse at 30 usec)
+        let mut first = self.pulses.len().saturating_sub(1);
+        while first > 0
+            && ((self.pulses[first].0 - self.pulses[first - 1].0) as i64) <= MONITOR_PULL_DEADZONE
+        {
+            first -= 1;
+        }
+        let last = self.pulses.get(first).copied();
         // a single other pulse glued behind the previous line sync, 2 usec after its end, is the
         // chained HSYNC of a CRTC 1 (ACCC 15.3.4) and pulls like any late one (Shaker DH B1 on
         // AMSpiriT and the real CPC's photo). With two such pairs a line (DH B2) they do not.
@@ -887,7 +899,12 @@ impl Monitor {
             // late for the previous sync
             let after = (*other - previous) as i64;
             // (a 1 usec pulse pulls 3: Shaker D3 D1-D4, once the line sync of 1 usec is placed right)
-            let late_pull = ((*width - MONITOR_PULL_DEAD_WIDTH).max(0) * 5 + 6) / 12;
+            // (a complex of several pulses pulls as their pulls together: DH B2's pair, 13 ticks on
+            // the real CPC's photo where one such pulse pulls 7)
+            let late_pull: i32 = self.pulses[first..]
+                .iter()
+                .map(|&(_, width)| ((width - MONITOR_PULL_DEAD_WIDTH).max(0) * 5 + 6) / 12)
+                .sum();
             if (after > MONITOR_PULL_DEADZONE || glued) && after < MONITOR_PULL_END_LATE {
                 target = -((i64::from(late_pull) * interpolate(&MONITOR_PULL_LATE, after) + 500)
                     / 1000) as i32;
@@ -933,6 +950,7 @@ impl Monitor {
                 * self.train_pull
                 / 12;
             self.releasing = 0;
+            self.aiming = 0;
         } else if target == 0 {
             // no second sync: the picture eases back, keeping 5/8 of the offset left each line
             // (Shaker AT/AY, AMSpiriT Lite and the real CPC's photo: 10 pixels, then 6, 3, 2, 1)
@@ -940,13 +958,23 @@ impl Monitor {
                 self.releasing = self.next_shift * 16;
             }
             self.releasing = self.releasing * 5 / 8;
+            self.aiming = 0;
             self.next_shift = self.releasing / 16;
         } else {
-            // 3/8 of the way left each line (AMSpiriT Lite: 8, 14, 18, 20, 22 for 23)
+            // two stages, each 3/8 of its way left each line: the real CTM 644 is half way after
+            // about 4 lines and there after 9 to 12 (Shaker AY A and DH B2 on CRTC 0, the
+            // photos; AMSpiriT Lite, with one stage, is half way after 2: 8, 14, 18, 20, 22 for 23).
+            // A pulse glued behind the line sync pulls at once, in one stage (DH B1 on CRTC 1,
+            // the photo: 7 pixels on its first line)
             if self.releasing == 0 {
                 self.releasing = self.next_shift * 16;
             }
-            self.releasing += (target * 16 - self.releasing) * 3 / 8;
+            if self.aiming == 0 || glued {
+                self.aiming = self.releasing;
+            }
+            let aim = if glued { target * 16 } else { self.aiming };
+            self.aiming += (target * 16 - self.aiming) * 3 / 8;
+            self.releasing += (aim - self.releasing) * 3 / 8;
             self.next_shift = (self.releasing + 8 * self.releasing.signum()) / 16;
         }
     }

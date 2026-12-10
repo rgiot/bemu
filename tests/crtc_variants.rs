@@ -93,6 +93,8 @@ fn read_register(crtc: CrtcType, selected: u8) -> u8 {
         fields: 0,
         frames: 0,
         light_pen_full: true,
+        in_vertical_adjust: false,
+        adjust_lines: 0,
     })
 }
 
@@ -140,6 +142,8 @@ fn pointer_registers_read_back_six_or_eight_bits() {
             fields: 0,
             frames: 0,
             light_pen_full: true,
+            in_vertical_adjust: false,
+            adjust_lines: 0,
         });
         assert_eq!(value, 0x3f, "{crtc:?} R{selected}");
     }
@@ -210,6 +214,8 @@ fn read_status(crtc: CrtcType, vertical_border: bool, noise: bool) -> u8 {
         fields: 0,
         frames: 0,
         light_pen_full: true,
+        in_vertical_adjust: false,
+        adjust_lines: 0,
     })
 }
 
@@ -472,6 +478,8 @@ fn asics_status_registers_report_the_counters_events() {
             fields: 0,
             frames: 0,
             light_pen_full: true,
+            in_vertical_adjust: false,
+            adjust_lines: 0,
         })
     };
     let read = |crtc, selected, c0, c4, c9, vsync_line| {
