@@ -24,8 +24,9 @@ pub static DMP2000: &RomImage = include_bytes!("../../../roms/dmp2000.rom");
 /// The M4 board's ROM (Duke's M4ROM v2.0.8).
 #[cfg(feature = "ext-m4")]
 pub static M4: &RomImage = include_bytes!("../../../roms/m4rom.rom");
-/// RulezCharge 0.9b2 for the M4 (CPCrulez): browses the SD card and downloads software from
-/// cpcrulez.fr, through the M4's WiFi. Started with |RZ.
+/// RulezCharge 0.9b3m4 for the M4 (CPCrulez): browses the SD card and downloads software from
+/// cpcrulez.fr (its pages for the M4, m4.cpcrulez.fr), through the M4's WiFi. Started with |RZ.
+/// The file is 16383 bytes: one zero byte makes it the 16K of a ROM.
 #[cfg(feature = "ext-m4-wifi")]
 pub(crate) static RULEZCHARGE: &RomImage = include_bytes!("../../../roms/rulezcharge.rom");
 /// UniDOS 1.51 (Futurs') and its DOS nodes.
@@ -96,7 +97,7 @@ pub(crate) fn embedded_roms() -> Vec<Embedded> {
     roms.push((
         "rulezcharge",
         RULEZCHARGE,
-        "RulezCharge 0.9b2, downloads from cpcrulez.fr (|RZ)",
+        "RulezCharge 0.9b3m4, downloads from cpcrulez.fr (|RZ)",
     ));
     #[cfg(feature = "os-unidos")]
     roms.extend([
