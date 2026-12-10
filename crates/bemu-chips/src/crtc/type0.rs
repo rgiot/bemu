@@ -268,7 +268,7 @@ impl CrtcChip for Crtc0 {
     /// the CRTCs 2, 3 and 4 generally are. -4 to -8 give AMSpiriT's results in
     /// validation/hardware_tests/intinst; -4 is the smallest. (CLAUDESTRAD's CRTC 0 measures were
     /// made with an M4 board plugged in, which delays the interrupt by one T state: see
-    /// `ExpansionDevice::interrupt_delay_ticks`.)
+    /// `ExpansionDevice::delays_interrupt`.)
     fn interrupt_skew_ticks(&self) -> i32 {
         -4
     }

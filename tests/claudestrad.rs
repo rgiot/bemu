@@ -320,8 +320,8 @@ struct M4Load;
 impl bemu::expansion_port::ExpansionDevice for M4Load {
     fn tick(&mut self, _port: &mut bemu::expansion_port::ExpansionPort) {}
 
-    fn interrupt_delay_ticks(&self) -> i32 {
-        4
+    fn delays_interrupt(&self) -> bool {
+        true
     }
 
     fn as_any(&self) -> &dyn std::any::Any {

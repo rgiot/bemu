@@ -105,6 +105,10 @@ const CARD_LINES_IDLE: u64 = ExpansionPin::Neg_INT as u64
     | ExpansionPin::Neg_RESET as u64
     | ExpansionPin::READY as u64;
 
+/// Ticks (16 MHz) by which a card drawing too much current delays the INT the Z80 sees: one T
+/// state (CLAUDESTRAD's LISEZMOI: "carte M4 branchee : elle retarde l'interruption d'un top").
+pub const LOADED_INTERRUPT_DELAY_TICKS: i32 = 4;
+
 /// A card plugged on the expansion port.
 pub trait ExpansionDevice: Any {
     /// One tick (16 MHz): the card sees the port's pins (their levels of the previous tick too,
@@ -114,11 +118,11 @@ pub trait ExpansionDevice: Any {
     /// The CPC's /RESET.
     fn reset(&mut self) {}
 
-    /// Ticks (16 MHz) by which the card makes the Z80 see the Gate Array's INT later: the load it
-    /// puts on the bus. 0 for most cards; an M4 board delays it by one T state (CLAUDESTRAD's
-    /// measures, with and without one).
-    fn interrupt_delay_ticks(&self) -> i32 {
-        0
+    /// The card draws so much current that the Z80 sees the Gate Array's INT later (by
+    /// [`LOADED_INTERRUPT_DELAY_TICKS`]): an M4 board does (CLAUDESTRAD's measures, with and
+    /// without one). Not a delay per card: a bus loaded once or twice is late the same way.
+    fn delays_interrupt(&self) -> bool {
+        false
     }
 
     /// The card's sound, left and right, 0 when silent; read once a microsecond.
@@ -214,9 +218,13 @@ impl ExpansionPort {
     }
 
     /// How much later the cards plugged make the Z80 see INT (see
-    /// [`ExpansionDevice::interrupt_delay_ticks`]).
+    /// [`ExpansionDevice::delays_interrupt`]).
     pub fn interrupt_delay_ticks(&self) -> i32 {
-        self.devices.iter().map(|d| d.interrupt_delay_ticks()).sum()
+        if self.devices.iter().any(|d| d.delays_interrupt()) {
+            LOADED_INTERRUPT_DELAY_TICKS
+        } else {
+            0
+        }
     }
 
     /// Take the first card of type `T` off the port (the cards after it move up the chain).
