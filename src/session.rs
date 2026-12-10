@@ -1100,6 +1100,9 @@ pub fn run_window(
             if let Some(pc) = core.debugger.take_stop() {
                 eprintln!("debugger: stopped at {pc:#06x}");
             }
+            if let Some(note) = core.debugger.take_stop_note() {
+                window.notify(note, false);
+            }
             frame
         };
         let Some(mut frame) = frame else {

@@ -693,6 +693,30 @@ impl ViewWindow for Breakpoints {
         let resolve = |name: &str| symbols.and_then(|s| s.resolve(name));
         super::breakpoints::show(ui, &mut self.manager, bus, &resolve);
         super::widgets::rule(ui);
+        // ACE's BadVBL and BadHBL
+        for (id, label, hint) in [
+            (
+                "breakpoint-bad-vsync-toggle",
+                "Stop on a bad VSYNC",
+                "Stop when a VSYNC does not start 312 lines (19968 NOPs) after the previous one",
+            ),
+            (
+                "breakpoint-bad-hsync-toggle",
+                "Stop on a bad HSYNC",
+                "Stop when an HSYNC does not start 64 NOPs after the previous one",
+            ),
+        ] {
+            let state = commands::state(id, target);
+            let mut checked = state.checked;
+            if ui
+                .add_enabled(state.enabled, egui::Checkbox::new(&mut checked, label))
+                .on_hover_text(hint)
+                .changed()
+            {
+                push(bus, id, None);
+            }
+        }
+        super::widgets::rule(ui);
         if let Some(debugger) = target.debugger() {
             let symbols = debugger.symbols();
             ui.strong("Execution");

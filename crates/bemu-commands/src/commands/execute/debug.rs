@@ -385,6 +385,28 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             }
             done()
         }
+        "breakpoint-bad-vsync-toggle" => {
+            let (debugger, mb) = debugger(target)?;
+            let on = !debugger.breaks_on_bad_vsync();
+            debugger.set_break_on_bad_vsync(on, mb);
+            said(if on {
+                "stop when a VSYNC is not 312 lines after the previous one"
+            } else {
+                "no stop on a bad VSYNC"
+            }
+            .to_owned())
+        }
+        "breakpoint-bad-hsync-toggle" => {
+            let (debugger, mb) = debugger(target)?;
+            let on = !debugger.breaks_on_bad_hsync();
+            debugger.set_break_on_bad_hsync(on, mb);
+            said(if on {
+                "stop when an HSYNC is not 64 NOPs after the previous one"
+            } else {
+                "no stop on a bad HSYNC"
+            }
+            .to_owned())
+        }
         "history-record-toggle" => {
             let debugger = target.debugger_mut().ok_or(CommandError::Unsupported)?;
             debugger.set_recording_history(!debugger.records_history());
@@ -617,6 +639,14 @@ pub(super) fn state(id: &str, cx: &StateCx) -> Option<CommandState> {
         "counter-toggle" | "counter-reset" | "counter-delete" => {
             CommandState::enabled(debugger.is_some_and(|d| !d.counters().is_empty()))
         }
+        "breakpoint-bad-vsync-toggle" => CommandState {
+            enabled: debugger.is_some(),
+            checked: debugger.is_some_and(|d| d.breaks_on_bad_vsync()),
+        },
+        "breakpoint-bad-hsync-toggle" => CommandState {
+            enabled: debugger.is_some(),
+            checked: debugger.is_some_and(|d| d.breaks_on_bad_hsync()),
+        },
         "history-record-toggle" => CommandState {
             enabled: debugger.is_some(),
             checked: debugger.is_some_and(|d| d.records_history()),
