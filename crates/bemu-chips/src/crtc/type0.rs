@@ -263,6 +263,16 @@ impl CrtcChip for Crtc0 {
         CrtcType::Crtc0
     }
 
+    /// As on the CRTC 2 (see there): the real CRTC 0 is in Shaker DI A's "HSYNC OFF on 0/16 MHz"
+    /// column (SET n,(IX+n'): #40, CP (IX+n): C2/C2), as AMSpiriT and ACE are, and as ACCC 27.7.2 says
+    /// the CRTCs 2, 3 and 4 generally are. -4 to -8 give AMSpiriT's results in
+    /// validation/hardware_tests/intinst; -4 is the smallest. (CLAUDESTRAD's CRTC 0 measures were
+    /// made with an M4 board plugged in, which delays the interrupt by one T state: see
+    /// `ExpansionDevice::interrupt_delay_ticks`.)
+    fn interrupt_skew_ticks(&self) -> i32 {
+        -4
+    }
+
     fn name(&self) -> &'static str {
         "HD6845S"
     }

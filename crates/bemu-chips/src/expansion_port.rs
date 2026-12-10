@@ -114,6 +114,13 @@ pub trait ExpansionDevice: Any {
     /// The CPC's /RESET.
     fn reset(&mut self) {}
 
+    /// Ticks (16 MHz) by which the card makes the Z80 see the Gate Array's INT later: the load it
+    /// puts on the bus. 0 for most cards; an M4 board delays it by one T state (CLAUDESTRAD's
+    /// measures, with and without one).
+    fn interrupt_delay_ticks(&self) -> i32 {
+        0
+    }
+
     /// The card's sound, left and right, 0 when silent; read once a microsecond.
     fn sound(&self) -> [f32; 2] {
         [0.0; 2]
@@ -204,6 +211,12 @@ impl ExpansionPort {
 
     pub fn is_empty(&self) -> bool {
         self.devices.is_empty()
+    }
+
+    /// How much later the cards plugged make the Z80 see INT (see
+    /// [`ExpansionDevice::interrupt_delay_ticks`]).
+    pub fn interrupt_delay_ticks(&self) -> i32 {
+        self.devices.iter().map(|d| d.interrupt_delay_ticks()).sum()
     }
 
     /// Take the first card of type `T` off the port (the cards after it move up the chain).

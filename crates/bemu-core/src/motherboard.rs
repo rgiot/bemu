@@ -1042,7 +1042,12 @@ impl Motherboard {
             }
         }
         self.ga.set_last_idle_t(self.cpu.last_idle_t());
-        self.ga.set_interrupt_skew(self.crtc.interrupt_skew_ticks());
+        let cards_delay = self
+            .expansion_port
+            .as_ref()
+            .map_or(0, |port| port.interrupt_delay_ticks());
+        self.ga
+            .set_interrupt_skew(self.crtc.interrupt_skew_ticks() + cards_delay);
         self.ga
             .set_monitor_hsync_advance(self.crtc.hsync_late_ticks());
         self.ga

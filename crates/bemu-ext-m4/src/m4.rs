@@ -1364,6 +1364,12 @@ impl M4Board {
 }
 
 impl ExpansionDevice for M4Board {
+    /// One T state: CLAUDESTRAD's interrupt measures on a CRTC 0 and a CRTC 2 with the board read
+    /// as the same machines without it, an interrupt one T state later.
+    fn interrupt_delay_ticks(&self) -> i32 {
+        4
+    }
+
     fn tick(&mut self, port: &mut ExpansionPort) {
         if let Some((address, value)) = port.io_write_started() {
             if address & 0x2000 == 0 {

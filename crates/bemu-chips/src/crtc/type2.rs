@@ -76,10 +76,12 @@ impl CrtcChip for Crtc2 {
         CrtcType::Crtc2
     }
 
-    /// Between -3 and -6 ticks reproduces the real CRTC 2 (INTPOS2 and INTREP on a CRTC 2 without
-    /// M4: -2 and +8 do not, -4 to -16 do); -4 is the smallest change that does.
+    /// The real CRTC 2 without an M4 board (INTPOS2, INTREP) takes -4 to -16 ticks; with one (INTPOS:
+    /// LD A,(nn) with D=2 accepted at 3282, as on the CRTC 0 without M4), the board's 4 ticks
+    /// included, -4 or less: -8 for both. (CPCSyntaxError, -4 here, misses INTPOS with the M4 and
+    /// INTPOS2's EX (SP),HL.)
     fn interrupt_skew_ticks(&self) -> i32 {
-        -4
+        -8
     }
 
     fn name(&self) -> &'static str {
