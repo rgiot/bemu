@@ -395,10 +395,7 @@ impl Crtc {
             let before = self.chip.display_skew(previous.r8);
             let now = self.chip.display_skew(self.core.regs[8]);
             if r == 6 || before != now {
-                let horizontal_border = match now {
-                    DisplaySkew::Delayed(chars) => self.core.border_history[usize::from(chars)],
-                    DisplaySkew::Blanked => true,
-                };
+                let horizontal_border = self.core.horizontal_border(now);
                 let vertical_border = self.chip.border_r6(&mut self.core);
                 self.core
                     .set_pin(CrtcPin::DE, !(horizontal_border || vertical_border));
@@ -688,10 +685,13 @@ impl Crtc {
         // ACCC §19.2.3/§19.2.4: the horizontal BORDER condition (C0 reached R1 - or R0 if R1 was
         // not reached, CRTC 0 and 2) goes through a delay line of 0 to 2 characters set by the R8
         // skew field.
+        // The C0=R0 condition enters the delay line whatever the skew of the moment: a skew set
+        // on the next character still gets its BORDER from it (ACCC §19.2.5.2; Shaker A2 A on
+        // the real CPC 0, R8=#10 written on C0=0 of every R0=3 line: the 4th bar of the first
+        // line keeps the BORDER character on its left). Unskewed, it is only the half
+        // character of `second_byte_is_border`.
         let skew = chip.display_skew(core.regs[8]);
-        let replaced_by_r0 = chip.anticipates_border_byte()
-            && core.hcc == core.regs[0]
-            && matches!(skew, DisplaySkew::Delayed(d) if d > 0);
+        let replaced_by_r0 = chip.anticipates_border_byte() && core.hcc == core.regs[0];
         core.border_history.rotate_right(1);
         // ACCC §17.3-§17.5: on every CRTC the BORDER R1 is a state set by the C0=R1 equality (or
         // R1=0), cleared when a line starts; raising R1 afterwards does not bring the display back
@@ -706,10 +706,7 @@ impl Crtc {
         }
         let by_r1 = core.r1_latch;
         core.border_history[0] = by_r1 || replaced_by_r0;
-        let horizontal_border = match skew {
-            DisplaySkew::Delayed(chars) => core.border_history[usize::from(chars)],
-            DisplaySkew::Blanked => true,
-        };
+        let horizontal_border = core.horizontal_border(skew);
         let vertical_border = chip.border_r6(core);
         core.set_pin(CrtcPin::DE, !(horizontal_border || vertical_border));
 
