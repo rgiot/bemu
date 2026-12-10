@@ -120,6 +120,13 @@ impl CrtcChip for Asic {
         self.crtc_type
     }
 
+    /// As the CRTC 0 (ACCC 27.7.2: the CRTCs 2, 3 and 4 generally give the CRTC 0's results).
+    /// AMSpiriT's 6128+ gives the CRTC 0's INTINST table but for DEC DE, one column earlier
+    /// whatever the skew (-4 to -16): that one is the Z80's timing on the Plus, not the interrupt's.
+    fn interrupt_skew_ticks(&self) -> i32 {
+        -4
+    }
+
     fn name(&self) -> &'static str {
         match self.crtc_type {
             CrtcType::Crtc3 => "ASIC 40489",
