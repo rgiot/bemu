@@ -109,6 +109,8 @@ ga-set-mode,,added,
 keyboard-write,new,added,
 joystick-write,new,added,
 history-record-toggle,,added,
+breakpoint-bad-vsync-toggle,new,added,ACE
+breakpoint-bad-hsync-toggle,new,added,ACE
 history-set-size,POST /api/config history_size,added,
 basic-export,GET /api/basic_export,added,
 basic-step,POST /api/basic_step,added,

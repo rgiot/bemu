@@ -62,7 +62,7 @@ use bemu_debug::breakpoints::{
 use bemu_chips::keyboard::CpcKey;
 use bemu_chips::memory::PhysicalAddress;
 use bemu_core::monitor::Monitor;
-use bemu_core::motherboard::{BusAccess, BusAccessKind, Motherboard};
+use bemu_core::motherboard::{BusAccess, BusAccessKind, Motherboard, SyncKind, NOPS_PER_FRAME};
 use bemu_chips::z80::{HasValue, InterruptMode, Reg16, Reg8};
 
 /// AMSpiriT's port, the CPC 6128's name.
@@ -447,6 +447,12 @@ pub struct DebugServer {
     step_out_sp: Option<u16>,
     /// Pause at the end of the frame.
     step_frame: bool,
+    /// Stop when a VSYNC does not start 312 lines after the previous one, an HSYNC 64 NOPs after
+    /// the previous one (ACE's BadVBL and BadHBL breakpoints).
+    break_on_bad_vsync: bool,
+    break_on_bad_hsync: bool,
+    /// Why the last stop happened, when the breakpoint has more to say than its address.
+    stop_note: Option<String>,
     /// The HTTP server, when the API is served.
     #[cfg(not(target_arch = "wasm32"))]
     listener: Option<http::Listener>,
@@ -621,6 +627,9 @@ impl DebugServer {
             beam_stale: false,
             step_out_sp: None,
             step_frame: false,
+            break_on_bad_vsync: false,
+            break_on_bad_hsync: false,
+            stop_note: None,
             #[cfg(not(target_arch = "wasm32"))]
             listener: None,
         }
@@ -816,6 +825,9 @@ impl DebugServer {
                     .publish("basic_error", &BasicErrorEvent { error });
             }
         }
+        if self.break_on_bad_vsync || self.break_on_bad_hsync {
+            self.check_syncs(motherboard);
+        }
         if let (Some(before), Some(after)) = (self.previous_beam.take(), self.beam) {
             if let Some(index) = self
                 .raster_breakpoints
@@ -863,6 +875,86 @@ impl DebugServer {
                 self.autostart = None;
             }
         }
+    }
+
+    /// Stop on the first sync (of the kinds watched) that started an unusual time after the
+    /// previous one during the instruction just executed.
+    fn check_syncs(&mut self, motherboard: &mut Motherboard) {
+        // a machine replaced (a snapshot, another model) comes without the watch
+        if !motherboard.watches_syncs() {
+            motherboard.watch_syncs(true);
+        }
+        let irregular = motherboard.take_irregular_syncs();
+        let Some(sync) = irregular.into_iter().find(|sync| match sync.kind {
+            SyncKind::Vsync => self.break_on_bad_vsync,
+            SyncKind::Hsync => self.break_on_bad_hsync,
+        }) else {
+            return;
+        };
+        let (kind, name, note) = match sync.kind {
+            SyncKind::Vsync => (
+                "bad_vsync",
+                "VSYNC",
+                format!(
+                    "VSYNC {} NOPs after the previous one ({} lines {} NOPs; a frame is 312 lines, {NOPS_PER_FRAME} NOPs)",
+                    sync.nops,
+                    sync.nops / NOPS_PER_LINE,
+                    sync.nops % NOPS_PER_LINE,
+                ),
+            ),
+            SyncKind::Hsync => (
+                "bad_hsync",
+                "HSYNC",
+                format!(
+                    "HSYNC {} NOPs after the previous one (a line is {NOPS_PER_LINE} NOPs)",
+                    sync.nops
+                ),
+            ),
+        };
+        self.stop(
+            motherboard,
+            StopInfo {
+                name: Some(format!("{name} after {} NOPs", sync.nops)),
+                ..StopInfo::of(kind)
+            },
+        );
+        self.stop_note = Some(note);
+    }
+
+    /// Stop (`true`) or not when a VSYNC does not start 312 lines (19968 NOPs) after the previous
+    /// one.
+    pub fn set_break_on_bad_vsync(&mut self, on: bool, motherboard: &mut Motherboard) {
+        self.break_on_bad_vsync = on;
+        self.update_sync_watch(motherboard);
+    }
+
+    /// Stop (`true`) or not when an HSYNC does not start 64 NOPs after the previous one.
+    pub fn set_break_on_bad_hsync(&mut self, on: bool, motherboard: &mut Motherboard) {
+        self.break_on_bad_hsync = on;
+        self.update_sync_watch(motherboard);
+    }
+
+    pub fn breaks_on_bad_vsync(&self) -> bool {
+        self.break_on_bad_vsync
+    }
+
+    pub fn breaks_on_bad_hsync(&self) -> bool {
+        self.break_on_bad_hsync
+    }
+
+    /// The motherboard follows the syncs only while one of those breakpoints is set.
+    fn update_sync_watch(&mut self, motherboard: &mut Motherboard) {
+        let watch = self.break_on_bad_vsync || self.break_on_bad_hsync;
+        if watch != motherboard.watches_syncs() {
+            motherboard.watch_syncs(watch);
+        }
+        self.command();
+    }
+
+    /// Why the last stop happened, when there is more to say than where (a sync breakpoint: how
+    /// far the sync was from the previous one); taken once.
+    pub fn take_stop_note(&mut self) -> Option<String> {
+        self.stop_note.take()
     }
 
     /// An advanced breakpoint hit, if its condition holds: counted, and
@@ -1219,7 +1311,10 @@ impl DebugServer {
         self.raster_breakpoints.clear();
         self.basic_breakpoints.clear();
         self.basic_statement_breakpoints.clear();
+        self.break_on_bad_vsync = false;
+        self.break_on_bad_hsync = false;
         motherboard.watch_bus(false);
+        motherboard.watch_syncs(false);
         self.command();
     }
 
@@ -1261,6 +1356,8 @@ impl DebugServer {
             || !self.raster_breakpoints.is_empty()
             || !self.basic_breakpoints.is_empty()
             || !self.basic_statement_breakpoints.is_empty()
+            || self.break_on_bad_vsync
+            || self.break_on_bad_hsync
     }
 
     /// The BASIC line breakpoints.
@@ -3341,7 +3438,8 @@ impl StopInfo {
 
 /// What a `z80_bp` event's `kind` means, in one word: `breakpoint` (an
 /// execution, memory or I/O breakpoint), `raster`, `step`, `step_over`
-/// (its run to the instruction after), `step_out`, `run_to`, `run_to_beam`.
+/// (its run to the instruction after), `step_out`, `run_to`, `run_to_beam`; `bad_vsync` and
+/// `bad_hsync` (a sync not 312 lines / 64 NOPs after the previous one) are breakpoints.
 fn stop_reason(kind: &str) -> StopReason {
     match kind {
         "raster" => StopReason::Raster,

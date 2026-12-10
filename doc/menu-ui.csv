@@ -246,6 +246,8 @@ Debug,Breakpoints,Remove breakpoint…,,breakpoint-remove,,Remove an execution b
 Debug,Breakpoints,,,,,,,sep,,
 Debug,Breakpoints,Add memory / I/O breakpoint…,,breakpoint-add-advanced,,"Stop, watch or count on a memory or I/O access, with mask / value / condition",Dialog,inp,,
 Debug,Breakpoints,Add raster breakpoint…,,breakpoint-add-raster,,Stop when the beam reaches a position,Asks x / y / NOP,inp,,
+Debug,Breakpoints,Stop on a bad VSYNC,,breakpoint-bad-vsync-toggle,,"Stop when a VSYNC does not start 312 lines (19968 NOPs) after the previous one",Checkable; ACE's BadVBL; the stop tells how far it was,tog,,
+Debug,Breakpoints,Stop on a bad HSYNC,,breakpoint-bad-hsync-toggle,,"Stop when an HSYNC does not start 64 NOPs after the previous one",Checkable; ACE's BadHBL; the stop tells how far it was,tog,,
 Debug,Breakpoints,,,,,,,sep,,
 Debug,Breakpoints,Show breakpoints,,view-breakpoints,,"Open the list of all breakpoints (remove one, enable, disable)",,act,,
 Debug,Breakpoints,Remove all,,breakpoints-clear,,Remove every breakpoint,monitor 'clear ADDR' removes one,act,,
