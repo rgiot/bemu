@@ -1063,7 +1063,7 @@ fn start_recorder(
 }
 
 fn finish_recorder(recorder: recorder::Recorder, path: &str) {
-    match recorder.finish() {
+    match recorder::wait_on_terminal(recorder.finish(), std::path::Path::new(path)) {
         Ok(frames) => eprintln!(
             "{path}: {frames} frames ({:.1}s)",
             frames as f64 * 312.0 / 15625.0

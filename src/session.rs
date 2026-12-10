@@ -226,6 +226,10 @@ struct Window {
     buffer: Vec<u32>,
     audio: Option<AudioOut>,
     recorder: Option<(crate::recorder::Recorder, PathBuf)>,
+    /// Recordings stopped whose final file is being encoded (in the background).
+    encodings: Vec<(crate::recorder::Encoding, PathBuf)>,
+    /// The percent of the encoding last shown on the terminal (without the interface).
+    encoding_shown: Option<u32>,
     series: Option<Series>,
     host_keyboard: HostKeyboard,
     overlay: Option<Overlay>,
@@ -264,6 +268,67 @@ impl Window {
         }
         let _ = error;
         eprintln!("{text}");
+    }
+
+    /// The videos being encoded: how far they are (a bar over the picture, or the terminal),
+    /// and the end of those that are over.
+    fn poll_encodings(&mut self) {
+        let mut i = 0;
+        while i < self.encodings.len() {
+            match self.encodings[i].0.poll() {
+                Some(result) => {
+                    let (_, path) = self.encodings.remove(i);
+                    if self.encoding_shown.take().is_some() {
+                        eprintln!();
+                    }
+                    match result {
+                        Ok(frames) => self.notify(
+                            format!(
+                                "{}: {frames} frames ({:.1}s) written",
+                                path.display(),
+                                frames as f64 * 312.0 / 15625.0
+                            ),
+                            false,
+                        ),
+                        Err(e) => self.notify(e, true),
+                    }
+                }
+                None => i += 1,
+            }
+        }
+        let progress = self.encodings.first().map(|(encoding, path)| {
+            let name = path.file_name().unwrap_or(path.as_os_str()).to_string_lossy();
+            let more = match self.encodings.len() {
+                1 => String::new(),
+                n => format!(" (+{} more)", n - 1),
+            };
+            (format!("Encoding {name}{more}"), encoding.fraction())
+        });
+        #[cfg(feature = "gui")]
+        if let Some(gui) = &mut self.gui {
+            gui.set_progress(progress);
+            return;
+        }
+        if let Some((text, fraction)) = progress {
+            let percent = (fraction * 100.0) as u32;
+            if self.encoding_shown != Some(percent) {
+                self.encoding_shown = Some(percent);
+                eprint!("\r{text}: {percent}%");
+            }
+        }
+    }
+
+    /// Waits for the videos being encoded (the window is closing), on the terminal.
+    fn wait_encodings(&mut self) {
+        if self.encoding_shown.take().is_some() {
+            eprintln!();
+        }
+        for (encoding, path) in std::mem::take(&mut self.encodings) {
+            match crate::recorder::wait_on_terminal(encoding, &path) {
+                Ok(frames) => eprintln!("{}: {frames} frames written", path.display()),
+                Err(e) => eprintln!("{e}"),
+            }
+        }
     }
 
     /// The function keys pressed since the last frame: their commands.
@@ -515,12 +580,9 @@ impl Window {
             Recording::Ym => finish_ym(core.motherboard),
             Recording::Video => {
                 if let Some((recorder, path)) = self.recorder.take() {
-                    match recorder.finish() {
-                        Ok(frames) => {
-                            self.notify(format!("{}: {frames} frames", path.display()), false)
-                        }
-                        Err(e) => self.notify(e, true),
-                    }
+                    // the final file is encoded in the background: see `poll_encodings`
+                    self.notify(format!("{}: encoding the video", path.display()), false);
+                    self.encodings.push((recorder.finish(), path));
                 }
                 // back to the display's own filter (the GPU one when chosen)
                 let settings = core.settings.clone();
@@ -863,6 +925,8 @@ pub fn run_window(
         paced_fps: if audio.is_some() { 0 } else { 50 },
         audio,
         recorder: None,
+        encodings: Vec::new(),
+        encoding_shown: None,
         series: None,
         host_keyboard: HostKeyboard::new(args.keyboard),
         overlay: args.overlay.then(Overlay::default),
@@ -922,6 +986,7 @@ pub fn run_window(
     let mut last_turn_at = std::time::Instant::now();
 
     while window.window.is_open() && !stop_requested() && !window.quit {
+        window.poll_encodings();
         let mut input = window.window.poll_input();
         let keyboard_taken = window.interface(&core, &mut bus);
         if keyboard_taken {
@@ -1167,6 +1232,8 @@ pub fn run_window(
     for recording in core.recording.clone() {
         window.stop_recording(recording, &mut core);
     }
+    // a video stopped (now or before) is written before bemu ends
+    window.wait_encodings();
     // the windows as they are, for the next session
     #[cfg(feature = "gui")]
     if let Some(gui) = &window.gui {
