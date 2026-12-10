@@ -1360,19 +1360,52 @@ impl GateArray {
                 self.shown_previous = Shown::Pen(pen);
             }
         }
-        for age in 0..PALETTE_LOOKUP_LAG_TICKS {
+        // ACCC 9.3.4.1 and 9.3.4.3.1 (discrete Gate Array, CRTC 0-2): when MODE 2 is left at the
+        // end of the HSYNC-GA, the display resumes on the 4th pixel-M2 of a byte still in MODE 2,
+        // and the new mode starts on the 5th, from the bits MODE 2 has not consumed (see
+        // `PixelAutomata::reconstruct_for_mode_switch`). Shaker AR on the real CPC 0 (and
+        // AMSpiriT): a 4 pixel blue strip between the R3=2 HSYNC's black and the pink bars.
+        let resumes_in_old_mode = self.pending_at_hsync_end
+            && self.plus.is_none()
+            && self.sync_black_lag == SYNC_BLACK_LAG_TICKS;
+        // the byte the display resumes in: its next step, its byte and what is left of it
+        let mut resumed: Option<(usize, u8, PixelAutomata)> = None;
+        // oldest first, the way they go out
+        for age in (0..PALETTE_LOOKUP_LAG_TICKS).rev() {
             let Some((step, byte, old)) = self.decoded_from.get(age + delay) else {
                 continue;
             };
+            let Shown::Pen(Pen::Pen(_)) = self.shown_ring.get(age) else {
+                continue;
+            };
+            if let Some((next, of, rest)) = &mut resumed {
+                if byte == *of && step as usize == *next && rest.mode().is_some() {
+                    *next += 1;
+                    let pen = rest.generate_pen(false);
+                    self.shown_ring.set(age, Shown::Pen(pen));
+                    continue;
+                }
+                // (the bytes after it are only decoded again)
+                *of = !byte;
+                *next = usize::MAX;
+            } else if resumes_in_old_mode
+                && old == VideoMode::Mode2
+                && step == PixelOrder::Pixel4
+            {
+                // this pixel stays in MODE 2
+                let mut rest = PixelAutomata::new(byte, old).with_step(step);
+                rest.generate_pen(false);
+                let rest = rest.reconstruct_for_mode_switch(new_mode, self.ga_type);
+                resumed = Some((step as usize + 1, byte, rest));
+                continue;
+            }
             if old == new_mode {
                 continue;
             }
-            if let Shown::Pen(Pen::Pen(_)) = self.shown_ring.get(age) {
-                let pen = PixelAutomata::new(byte, new_mode)
-                    .with_step(step)
-                    .generate_pen(false);
-                self.shown_ring.set(age, Shown::Pen(pen));
-            }
+            let pen = PixelAutomata::new(byte, new_mode)
+                .with_step(step)
+                .generate_pen(false);
+            self.shown_ring.set(age, Shown::Pen(pen));
         }
     }
 
