@@ -102,6 +102,8 @@ pub struct Gui {
     windows: Windows,
     texts: Vec<(String, String)>,
     toasts: VecDeque<Toast>,
+    /// A long task's progress (a video being encoded): its text and how far it is, from 0 to 1.
+    progress: Option<(String, f32)>,
     file_requests: Vec<FileRequest>,
     menu_height: f32,
     /// In fullscreen the bars are drawn over the picture, which keeps the whole screen.
@@ -229,6 +231,7 @@ impl Gui {
             windows: Windows::default(),
             texts: Vec::new(),
             toasts: VecDeque::new(),
+            progress: None,
             file_requests: Vec::new(),
             menu_height: 0.0,
             bars_over_picture: false,
@@ -530,6 +533,11 @@ impl Gui {
         while self.toasts.len() > 4 {
             self.toasts.pop_front();
         }
+    }
+
+    /// Show a long task's progress over the picture (a bar), or nothing with `None`.
+    pub fn set_progress(&mut self, progress: Option<(String, f32)>) {
+        self.progress = progress;
     }
 
     /// Show what the commands reported (their messages, their errors).
@@ -899,13 +907,23 @@ impl Gui {
     fn toasts(&mut self, ctx: &egui::Context) {
         let now = ctx.input(|i| i.time);
         self.toasts.retain(|toast| toast.until > now);
-        if self.toasts.is_empty() {
+        if self.toasts.is_empty() && self.progress.is_none() {
             return;
         }
         egui::Area::new(egui::Id::unique("toasts"))
             .anchor(egui::Align2::CENTER_BOTTOM, [0.0, -12.0])
             .interactable(false)
             .show(ctx, |ui| {
+                if let Some((text, fraction)) = &self.progress {
+                    egui::Frame::popup(ui.style()).show(ui, |ui| {
+                        ui.label(text.as_str());
+                        ui.add(
+                            egui::ProgressBar::new(*fraction)
+                                .desired_width(320.0)
+                                .show_percentage(),
+                        );
+                    });
+                }
                 for toast in &self.toasts {
                     egui::Frame::popup(ui.style()).show(ui, |ui| {
                         let text = egui::RichText::new(&toast.text);

@@ -14,10 +14,16 @@
 //! settings: 2160 lines high, bt601 -> bt709, x264 at CRF 25, MP3 audio. Its crop is not
 //! applied (our frames are the `--display` filter's), only its display aspect, which
 //! differs on a CPC+ (its wider picture).
+//!
+//! That final pass takes a while (a 4K x264 encode, slower than real time on most machines): it
+//! runs in the background ([`Encoding`]), and says how far it is (ffmpeg's `-progress`).
 
-use std::io::{BufWriter, Write};
+use std::io::{BufRead, BufReader, BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
+use std::thread::JoinHandle;
 
 use bemu::psg::AudioConfig;
 
@@ -138,9 +144,25 @@ impl Recorder {
         Ok(())
     }
 
-    /// Close the encoder and write the final file. Returns the number of
-    /// frames recorded.
-    pub fn finish(mut self) -> Result<usize, String> {
+    /// Close the encoder and write the final file, in the background: the [`Encoding`] says how
+    /// far it is, and when it is over the number of frames recorded.
+    pub fn finish(self) -> Encoding {
+        let frames = self.frames;
+        let done = Arc::new(AtomicUsize::new(0));
+        let thread = {
+            let done = done.clone();
+            std::thread::spawn(move || self.encode(&done))
+        };
+        Encoding {
+            frames,
+            done,
+            thread: Some(thread),
+            result: None,
+        }
+    }
+
+    /// The final pass: `done` counts the frames it has written.
+    fn encode(mut self, done: &AtomicUsize) -> Result<usize, String> {
         self.frames_in
             .flush()
             .map_err(|e| format!("ffmpeg stopped: {e}"))?;
@@ -189,9 +211,24 @@ impl Recorder {
         }
         // yuv420p: the pixel format every player can read.
         mux.args(["-pix_fmt", "yuv420p"]).arg(&self.output);
-        let status = mux
-            .status()
+        // how far it is: `frame=N` lines on its standard output
+        mux.args(["-progress", "pipe:1", "-nostats"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped());
+        detach_from_terminal_signals(&mut mux);
+        let mut child = mux
+            .spawn()
             .map_err(|e| format!("cannot start ffmpeg: {e}"))?;
+        if let Some(out) = child.stdout.take() {
+            for line in BufReader::new(out).lines().map_while(Result::ok) {
+                if let Some(frame) = line.strip_prefix("frame=") {
+                    if let Ok(frame) = frame.trim().parse() {
+                        done.store(frame, Ordering::Relaxed);
+                    }
+                }
+            }
+        }
+        let status = child.wait().map_err(|e| e.to_string())?;
 
         let _ = std::fs::remove_file(&self.video_only);
         if let Some((_, path, _)) = &self.audio {
@@ -205,6 +242,65 @@ impl Recorder {
         }
         Ok(self.frames)
     }
+}
+
+/// The final pass of a recording, running in the background ([`Recorder::finish`]).
+pub struct Encoding {
+    /// The frames of the recording.
+    frames: usize,
+    /// The frames written so far.
+    done: Arc<AtomicUsize>,
+    thread: Option<JoinHandle<Result<usize, String>>>,
+    result: Option<Result<usize, String>>,
+}
+
+impl Encoding {
+    /// How far it is, from 0 to 1.
+    pub fn fraction(&self) -> f32 {
+        if self.frames == 0 {
+            return 1.0;
+        }
+        (self.done.load(Ordering::Relaxed) as f32 / self.frames as f32).min(1.0)
+    }
+
+    /// The end, once it is over: the number of frames, or what went wrong.
+    pub fn poll(&mut self) -> Option<Result<usize, String>> {
+        if self.thread.as_ref().is_some_and(JoinHandle::is_finished) {
+            let thread = self.thread.take().unwrap();
+            self.result = Some(
+                thread
+                    .join()
+                    .unwrap_or_else(|_| Err("the video encoding panicked".to_owned())),
+            );
+        }
+        self.result.take()
+    }
+
+    /// Waits for the end, telling `progress` how far it is (from 0 to 1) every quarter second.
+    pub fn wait(mut self, mut progress: impl FnMut(f32)) -> Result<usize, String> {
+        loop {
+            progress(self.fraction());
+            if let Some(result) = self.poll() {
+                return result;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(250));
+        }
+    }
+}
+
+/// Waits for `encoding`, showing on the terminal how far it is (`<path>: encoding 42%`, on one
+/// line that ends when it is over).
+pub fn wait_on_terminal(encoding: Encoding, path: &Path) -> Result<usize, String> {
+    let mut shown = None;
+    let result = encoding.wait(|fraction| {
+        let percent = (fraction * 100.0) as u32;
+        if shown != Some(percent) {
+            shown = Some(percent);
+            eprint!("\r{}: encoding {percent}%", path.display());
+        }
+    });
+    eprintln!();
+    result
 }
 
 /// Ctrl+C is sent to the whole foreground process group: without this the
