@@ -185,8 +185,15 @@ mod tests {
         let config = Config::from_json("").unwrap();
         assert_eq!(config, Config::default());
         assert!(!config.m4 && !config.rulezcharge, "the lighter machine by default");
-        let config = Config { m4: true, m4_wifi: true, rulezcharge: true, unidos: true, ..config };
         assert!(!config.display().unwrap().is_raw(), "the CTM by default");
+        config.build(None, &sd()).unwrap();
+    }
+
+    /// The M4 with its WiFi and RulezCharge, and UniDOS: their ROMs are embedded with the features.
+    #[cfg(all(feature = "ext-m4-wifi", feature = "os-unidos"))]
+    #[test]
+    fn the_whole_machine_is_built() {
+        let config = Config { m4: true, m4_wifi: true, rulezcharge: true, unidos: true, ..Config::default() };
         let mb = config.build(None, &sd()).unwrap();
         assert!(mb.has_expansion::<bemu_ext_m4::m4::M4Board>());
         assert!(mb.upper_rom(5).is_some(), "RulezCharge");
@@ -226,6 +233,7 @@ mod tests {
         let config = Config::from_json(r#"{"display": "raw", "m4": false, "unidos": false}"#).unwrap();
         assert!(config.display().unwrap().is_raw());
         let mb = config.build(None, &sd()).unwrap();
+        #[cfg(feature = "ext-m4")]
         assert!(!mb.has_expansion::<bemu_ext_m4::m4::M4Board>());
         assert_eq!(bemu_basic::autorun::boot_seconds(&mb), bemu_basic::autorun::AUTORUN_AT_SECONDS);
         assert!(Config::from_json(r#"{"colour": true}"#).is_err());
