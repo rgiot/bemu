@@ -46,7 +46,7 @@
   },
   {
    "kind": "rom",
-   "name": "RulezCharge 0.9b2 for the M4",
+   "name": "RulezCharge 0.9b3m4 for the M4",
    "version": "",
    "license": "Owner's terms (see the text)",
    "owner": "CPCrulez (https://cpcrulez.fr)",
@@ -54,7 +54,7 @@
     "desktop",
     "android"
    ],
-   "text": "Copyright CPCrulez. Its licence is not stated: it is distributed with bemu, unmodified, so that RulezCharge can be used with the emulated M4. Its authors can ask for its removal.",
+   "text": "Copyright CPCrulez. Its licence is not stated: it is distributed with bemu, unmodified (but for a zero byte that makes it 16K), so that RulezCharge can be used with the emulated M4. Its authors can ask for its removal.",
    "note": "RulezCharge: downloads software from cpcrulez.fr (|RZ)",
    "url": "https://cpcrulez.fr"
   },

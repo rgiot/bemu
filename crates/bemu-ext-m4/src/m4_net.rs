@@ -643,7 +643,7 @@ fn http_get_traced(url: &str) -> Result<(String, Vec<u8>), String> {
     } else {
         format!("http://{url}")
     };
-    // the cookies the sites set along the way (cpcrulez.fr hands one out in a redirect and
+    // the cookies the sites set along the way (cpcrulez.fr has handed one out in a redirect and
     // wants it back): name=value by host, for this request only
     let mut cookies: Vec<(String, String, String)> = Vec::new();
     for hop in 0..8 {
@@ -694,7 +694,7 @@ fn http_get_traced(url: &str) -> Result<(String, Vec<u8>), String> {
             };
             continue;
         }
-        // the name the server gives (cpcrulez.fr's `?d=` downloads), else the path's last part
+        // the name the server gives (m4.cpcrulez.fr's `?d=` downloads), else the path's last part
         let path = response
             .get_url()
             .split('?')
@@ -955,13 +955,13 @@ mod test {
     #[test]
     fn a_mapped_host_and_the_name_a_server_gives() {
         let mut net = network();
-        net.map_host("cpcrulez.fr", "127.0.0.1:8080");
+        net.map_host("m4.cpcrulez.fr", "127.0.0.1:8080");
         assert_eq!(
-            net.rewrite("cpcrulez.fr/m4/?d=00192778"),
-            "http://127.0.0.1:8080/m4/?d=00192778"
+            net.rewrite("m4.cpcrulez.fr/index.php?d=00192778"),
+            "http://127.0.0.1:8080/index.php?d=00192778"
         );
         assert_eq!(
-            net.rewrite("http://cpcrulez.fr:80/x"),
+            net.rewrite("http://m4.cpcrulez.fr:80/x"),
             "http://127.0.0.1:8080/x"
         );
         assert_eq!(

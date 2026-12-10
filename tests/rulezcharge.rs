@@ -1,9 +1,10 @@
 #![cfg(feature = "ext-m4-wifi")]
-//! RulezCharge (inner://rulezcharge) on the M4, against a local stand-in for cpcrulez.fr: |RZ,
+//! RulezCharge (inner://rulezcharge) on the M4, against a local stand-in for m4.cpcrulez.fr: |RZ,
 //! ESC past its start screen, ESC for Download/search, a search, RETURN on the first result.
 //! It sends the search (HTTPGETMEM + COPYBUF), asks for the entry's details, then downloads the
 //! file (HTTPGET), which lands in the SD folder under the name the server gives.
-//! The replies follow the site's layout (`/m4/?w=aa&s=`, `?i=`, `?d=`).
+//! The replies follow the site's layout (`/index.php?w=aa&s=`, `?i=`, `?d=`), on m4.cpcrulez.fr
+//! since RulezCharge 0.9b3m4 (0.9b2 asked cpcrulez.fr/m4/, gone since).
 
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;
@@ -49,7 +50,7 @@ fn download() -> Vec<u8> {
     (0..20_000u32).map(|i| (i * 7 + 3) as u8).collect()
 }
 
-/// Answers each request as cpcrulez.fr's M4 pages do; the paths asked are kept.
+/// Answers each request as m4.cpcrulez.fr's pages do; the paths asked are kept.
 fn serve(listener: TcpListener, asked: Arc<Mutex<Vec<String>>>) {
     for stream in listener.incoming() {
         let Ok(mut stream) = stream else { continue };
@@ -66,11 +67,11 @@ fn serve(listener: TcpListener, asked: Arc<Mutex<Vec<String>>>) {
             .unwrap_or_default()
             .to_owned();
         asked.lock().unwrap().push(path.clone());
-        let (headers, body) = if path.starts_with("/m4/?w=") {
+        let (headers, body) = if path.starts_with("/index.php?w=") {
             (String::new(), search_reply())
-        } else if path.starts_with("/m4/?i=") {
+        } else if path.starts_with("/index.php?i=") {
             (String::new(), info_reply())
-        } else if path.starts_with("/m4/?d=") {
+        } else if path.starts_with("/index.php?d=") {
             (
                 format!("Content-Disposition: attachment; filename=\"{FILE}\"\r\n"),
                 download(),
@@ -106,7 +107,7 @@ fn rulezcharge_searches_and_downloads() {
     let motherboard = runner.motherboard_mut();
     let board = M4Board::with_bundled_rom(&sd)
         .unwrap()
-        .with_host("cpcrulez.fr", &address);
+        .with_host("m4.cpcrulez.fr", &address);
     motherboard.plug_expansion(Box::new(board));
     motherboard
         .set_upper_rom(5, Some(&load_rom("inner://rulezcharge").unwrap()))
@@ -127,15 +128,15 @@ fn rulezcharge_searches_and_downloads() {
 
     let asked = asked.lock().unwrap().clone();
     assert!(
-        asked.iter().any(|path| path == "/m4/?w=aa&s=test"),
+        asked.iter().any(|path| path == "/index.php?w=aa&s=test"),
         "the search: {asked:?}"
     );
     assert!(
-        asked.iter().any(|path| path == &format!("/m4/?i={ID}")),
+        asked.iter().any(|path| path == &format!("/index.php?i={ID}")),
         "the details: {asked:?}"
     );
     assert!(
-        asked.iter().any(|path| path == &format!("/m4/?d=001{ID}")),
+        asked.iter().any(|path| path == &format!("/index.php?d=001{ID}")),
         "the download: {asked:?}"
     );
     let downloaded =
