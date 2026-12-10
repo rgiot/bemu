@@ -442,6 +442,12 @@ pub struct Args {
     /// What the CPC programs into the Dandanator's flash goes back to the file.
     #[arg(long, requires = "dandanator", help_heading = EXPANSIONS)]
     pub dandanator_writable: bool,
+
+    /// A DevCart (cpclib-devcart's development cartridge), serving its protocol on ADDR
+    /// (127.0.0.1:6128 by default; `0.0.0.0:6128` for the whole network): `devcart sna demo.sna`
+    /// or bndbuild's `devcart` task send it snapshots and ROMs, as to the real card.
+    #[arg(long, value_name = "ADDR", num_args = 0..=1, default_missing_value = "127.0.0.1:6128", help_heading = EXPANSIONS)]
+    pub devcart: Option<String>,
 }
 
 const AFTER_HELP: &str = "\

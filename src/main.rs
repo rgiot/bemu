@@ -341,6 +341,20 @@ fn main() {
             }
         );
     }
+    #[cfg(not(feature = "ext-devcart"))]
+    if args.devcart.is_some() {
+        without_feature("--devcart", "devcart");
+    }
+    #[cfg(feature = "ext-devcart")]
+    if let Some(address) = &args.devcart {
+        let card = bemu::devcart::DevCart::listen(address)
+            .unwrap_or_else(|e| panic!("--devcart {address}: {e}"));
+        eprintln!(
+            "the DevCart listens on {}",
+            card.address().map_or(address.clone(), |a| a.to_string())
+        );
+        motherboard.plug_expansion(Box::new(card));
+    }
     #[cfg(not(feature = "ext-willy"))]
     if args.willy_opl3().is_some() || args.willy_s2p.is_some() {
         without_feature("--willy-opl3/--willy-s2p", "willy");

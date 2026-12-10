@@ -99,6 +99,8 @@ pub struct Motherboard {
     fdc_read_active: bool,
     /// What a read of a port nothing decodes returns.
     floating_bus: u8,
+    /// A card holds the expansion port's /RESET low: the machine restarts when it lets it go.
+    card_reset: bool,
     /// The byte latched onto the data bus for the currently active input
     /// cycle (see `fdc_read_active`) - held steady and reused across the
     /// cycle's repeated ticks instead of re-deriving it (which would
@@ -199,6 +201,7 @@ impl Default for Motherboard {
             last_traced_pc: 0,
             fdc_read_active: false,
             floating_bus: 0xff,
+            card_reset: false,
             cached_input_byte: 0xff,
             input_ticks: 0,
             psg: Default::default(),
@@ -814,6 +817,15 @@ impl Motherboard {
         });
         // /NMI: the CPU latches its falling edge
         self.cpu.set_nmi_line(port.get_pin(ExpansionPin::Neg_NMI));
+        // /RESET: held low by a card (a DevCart resetting the CPC to restore a snapshot), the
+        // machine restarts as it rises, as with the reset button
+        let reset_low = !port.get_pin(ExpansionPin::Neg_RESET);
+        if reset_low {
+            self.card_reset = true;
+        } else if self.card_reset {
+            self.card_reset = false;
+            self.restart();
+        }
     }
 
     /// The cards' sound for the coming microsecond.
