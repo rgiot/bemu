@@ -215,6 +215,9 @@ fn asic_crtc_status() {
             // ok", "ok, then failed")
             "Vsync end",
             "Cursor active on scanline",
+            // it expects STATUS 1's bit 6 to follow the vertical border; bemu keeps it at 1, as
+            // ACCC 21.3.4.1 and the real CRTC 3 photo of Shaker DU G8
+            "VBlank",
         ],
     );
 }
