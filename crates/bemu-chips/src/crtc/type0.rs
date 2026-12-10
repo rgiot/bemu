@@ -601,6 +601,21 @@ impl CrtcChip for Crtc0 {
         }
     }
 
+    /// C0=R1: VMA' takes the next row's address when C9 equals R9. In an R5 adjustment counted
+    /// on C9 itself (ACCC 11.2.2) that is the C9 of the adjustment, which runs on past R9: the
+    /// address moves on a row there too (Shaker BRETURN B on the real CPC 0 and AMSpiriT: R9
+    /// set to 3 on the adjustment's line 1, then to 10 on line 5, moves it after lines 3 and 10).
+    fn r1_reached(&mut self, core: &mut Core) {
+        let last = if core.in_vertical_adjust && self.adjust_counts_to_r5 && !core.ivm_lines {
+            self.c9_vma(core) == core.regs[9] & 0x1f
+        } else {
+            self.c9_is_last(core)
+        };
+        if last {
+            core.crtc_vma_prime = core.crtc_vma;
+        }
+    }
+
     /// ACCC §19.8.1: in IVM, C9 is shifted left with the parity in bit 0; ACCC 11.2.2: there is
     /// no C5, C9 itself counts the lines of an R5 adjustment (and so goes out on RA).
     fn c9_vma(&self, core: &Core) -> u8 {
