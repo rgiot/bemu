@@ -419,6 +419,24 @@ impl Crtc {
                 self.core.off(CrtcPin::HS);
             }
         }
+        // ACCC §15.3.3, CRTC 0: two HSYNCs do not chain when C0=R2 comes back on the character
+        // the first one ends, unless R3l is rewritten there: a new HSYNC then starts without C3l
+        // being zeroed, part-way through the character like an R2.JIT one, and lasts until C3l
+        // reaches the new R3l (Shaker DH A2-A8 on the real CPC: R0=7, R2=6, R3=8 then #0B-#0E
+        // on C0=6, a second black run of 3 to 6 characters).
+        if r == 3
+            && !self.core.hsync()
+            && self.core.regs[3] & 0x0f != previous.r3l
+            && self.chip.r3_write_restarts_hsync(&self.core)
+        {
+            let core = &mut self.core;
+            core.on(CrtcPin::HS);
+            core.hsync_late_ticks = if core.phase_ticks == 0 {
+                16
+            } else {
+                core.phase_ticks
+            };
+        }
         // ACCC §17.5: R1=0 written after C0=0 is too late for this line
         if r == 1
             && self.core.regs[1] == 0

@@ -489,6 +489,10 @@ impl CrtcChip for Crtc0 {
         self.hsync_ended_on_char
     }
 
+    fn r3_write_restarts_hsync(&self, core: &Core) -> bool {
+        self.hsync_ended_on_char && core.hcc == core.regs[2]
+    }
+
     fn hsync_starting(&mut self, core: &mut Core) {
         // R3l=2 written just before the pulse (HBL's panel writes R3=2 on C0=R2-1): too late for
         // the early window, the pulse itself is still not blanked
