@@ -864,6 +864,10 @@ pub struct AsicVideo {
     byte_y: u16,
     /// Pixels displayed since the border ended on this line (for the extended border).
     displayed: u16,
+    /// The sprite whose pixels the CPU wrote since the GA last asked: see `sprite_read_lost`.
+    sprite_ram_written: Option<usize>,
+    /// A sprite pixel lost to a CPU write on a line: (Y, first X, last X + 1).
+    lost: Option<(u16, u16, u16)>,
 }
 
 impl Default for AsicVideo {
@@ -884,6 +888,8 @@ impl Default for AsicVideo {
             byte_x: 0,
             byte_y: 0,
             displayed: 0,
+            sprite_ram_written: None,
+            lost: None,
         }
     }
 }
@@ -964,6 +970,7 @@ impl AsicVideo {
     fn write_sprite_data(&mut self, address: u16, value: u8) {
         let sprite = usize::from(address >> 8 & 0x0f);
         self.sprite_data[sprite][usize::from(address & 0xff)] = value & 0x0f;
+        self.sprite_ram_written = Some(sprite);
         self.line = None;
     }
 
@@ -1012,6 +1019,10 @@ impl AsicVideo {
 
     /// The sprite pens of line `y`: sprite 0 in front of 1... (Arnold V 2.1).
     fn draw_line(&mut self, y: u16) {
+        // (a pixel lost on another line is back)
+        if self.lost.is_some_and(|(lost_y, ..)| lost_y != y) {
+            self.lost = None;
+        }
         self.line_pens.fill(0);
         for sprite in (0..16).rev() {
             let magnification = self.sprite_magnification[sprite];
@@ -1036,7 +1047,49 @@ impl AsicVideo {
                 }
             }
         }
+        if let Some((_, x0, x1)) = self.lost.filter(|&(lost_y, ..)| lost_y == y) {
+            for x in x0..x1 {
+                self.line_pens[usize::from(x & 0x3ff)] = 0;
+            }
+        }
         self.line = Some(y);
+    }
+
+    /// The sprite whose pixels the CPU wrote since the last call (then forgotten).
+    pub(crate) fn take_sprite_ram_written(&mut self) -> Option<usize> {
+        self.sprite_ram_written.take()
+    }
+
+    /// The pixel of `written` the ASIC reads for position (`x`, `y`) is lost to a CPU write in
+    /// that sprite's pixels: that (magnified) pixel is transparent on that line, if `written` is
+    /// the frontmost sprite there (Roudoudou's stress test, against ACE-DL: a column of each
+    /// yellow sprite rewritten while it is displayed shows the screen; the sprite displayed while
+    /// another one is written keeps its pixel).
+    pub(crate) fn sprite_read_lost(&mut self, written: usize, x: u16, y: u16) {
+        for sprite in 0..16 {
+            let magnification = self.sprite_magnification[sprite];
+            let (mx, my) = (magnification >> 2, magnification & 3);
+            if mx == 0 || my == 0 {
+                continue;
+            }
+            let (zoom_x, zoom_y) = (1u16 << (mx - 1), 1u16 << (my - 1));
+            let dy = y.wrapping_sub(self.sprite_y(sprite)) & 0x1ff;
+            let dx = x.wrapping_sub(self.sprite_x(sprite)) & 0x3ff;
+            if dy >= 16 * zoom_y || dx >= 16 * zoom_x {
+                continue;
+            }
+            let column = dx / zoom_x;
+            if self.sprite_data[sprite][usize::from(dy / zoom_y) * 16 + usize::from(column)] == 0 {
+                continue;
+            }
+            if sprite != written {
+                return;
+            }
+            let x0 = self.sprite_x(sprite).wrapping_add(column * zoom_x);
+            self.lost = Some((y, x0, x0 + zoom_x));
+            self.line = None;
+            return;
+        }
     }
 
     /// The byte about to be displayed was fetched for character `hcc` (its 2nd byte with
@@ -1069,12 +1122,25 @@ impl AsicVideo {
         self.sscr & 0x80 != 0 && self.displayed <= 16
     }
 
-    /// The sprite pen (1-15, 0 for none) at pixel `pixel` of the byte being displayed.
-    pub(crate) fn sprite_pen(&mut self, pixel: usize) -> u8 {
-        if self.line != Some(self.byte_y) {
-            self.draw_line(self.byte_y);
+    /// The sprite pen at pixel `pixel` of the byte being displayed, with the sprites as they are.
+    #[cfg(test)]
+    fn sprite_pen(&mut self, pixel: usize) -> u8 {
+        let (x, y) = self.sprite_position(pixel);
+        self.sprite_pen_at(x, y)
+    }
+
+    /// The sprite position (x, y) of pixel `pixel` of the byte being displayed.
+    pub(crate) fn sprite_position(&self, pixel: usize) -> (u16, u16) {
+        ((self.byte_x + pixel as u16) & 0x3ff, self.byte_y)
+    }
+
+    /// The sprite pen (1-15, 0 for none) at sprite position (`x`, `y`), with the sprites as
+    /// they are now.
+    pub(crate) fn sprite_pen_at(&mut self, x: u16, y: u16) -> u8 {
+        if self.line != Some(y) {
+            self.draw_line(y);
         }
-        self.line_pens[usize::from((self.byte_x + pixel as u16) & 0x3ff)]
+        self.line_pens[usize::from(x & 0x3ff)]
     }
 }
 

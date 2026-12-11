@@ -31,19 +31,19 @@ const MATCHING: f64 = 0.2;
 /// The tests bemu does not pass yet: the share (%) of the compared pixels that differ from ACE
 /// now, and what differs.
 const KNOWN_DIFFERENCES: &[(&str, f64, &str)] = &[
-    (
-        "sprites",
-        0.9,
-        "the red sprite moved during the line: its X writes act 2-3 T-states later than in ACE",
-    ),
-    ("stress", 3.3, "the green left edge, the top sprites, lines in the yellow blocks"),
+    ("sprites", 0.4, "the sprites moved during the line, a few pixels off"),
 ];
 
 /// Areas left out of the comparison, in ACE's picture (x0, y0, x1, y1, excluded): the registers
 /// atboot prints from SP to the secondary HL are what the machine held before its reset (the
 /// photo's, SP=BFFE IY=A67C DE=C087..., are a soft reset's, ACE's its own choice); its IR
-/// (I=0, R=3 at the first LD A,R) is compared.
-const IGNORED: &[(&str, [u32; 4])] = &[("atboot", [40, 108, 160, 298])];
+/// (I=0, R=3 at the first LD A,R) is compared. stress never writes the border's palette entry
+/// (&6420): what the ASIC's palette RAM holds at power on, ACE's green.
+const IGNORED: &[(&str, [u32; 4])] = &[
+    ("atboot", [40, 108, 160, 298]),
+    ("stress", [0, 0, 15, 544]),
+    ("stress", [0, 540, 766, 544]),
+];
 
 /// How long each cartridge runs before bemu's picture is taken (its picture no longer changes
 /// then, but for the animated parts).
