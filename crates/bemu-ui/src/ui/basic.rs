@@ -209,6 +209,8 @@ pub(super) struct BasicWindow {
     no_bytes: bool,
     /// The lines whose bytes are all shown (the others: their first row).
     bytes_open: std::collections::HashSet<u16>,
+    /// The statement under the pointer (its address), its bytes lit.
+    hovered: Option<u16>,
     /// No arrows for the jumps and loops.
     no_arrows: bool,
     /// The loops' returns, the current statement and the recent assignments not shown.
@@ -411,6 +413,8 @@ impl ViewWindow for BasicWindow {
         let statement_bps = debugger.basic_statement_breakpoints().clone();
         let find_line = self.find_line.take();
         let bytes_open = &mut self.bytes_open;
+        let hovered_before = self.hovered;
+        let mut hovered_now = None;
         egui::ScrollArea::both()
             .auto_shrink([false, false])
             .show(ui, |ui| {
@@ -466,31 +470,73 @@ impl ViewWindow for BasicWindow {
                             } else {
                                 BYTES_FOLDED
                             };
-                            let bytes: Vec<String> = (0..shown as u16)
-                                .map(|i| format!("{:02X}", mb.read_video_ram_byte(line.addr.wrapping_add(i))))
+                            // the bytes of the statements lit as their text: run, with a
+                            // breakpoint, under the pointer
+                            let lit: Vec<(std::ops::Range<usize>, StatementLight)> = line
+                                .statements
+                                .iter()
+                                .filter_map(|statement| {
+                                    let light = statement_light(
+                                        current == Some(statement.addr),
+                                        statement_bps.contains(&statement.addr),
+                                        hovered_before == Some(statement.addr),
+                                    )?;
+                                    let start = statement.addr.wrapping_add(1).wrapping_sub(line.addr) as usize;
+                                    let end = statement.end.wrapping_sub(line.addr) as usize;
+                                    (start < end && end <= line.length as usize).then_some((start..end, light))
+                                })
                                 .collect();
-                            let mut text = bytes
-                                .chunks(BYTES_PER_ROW)
-                                .map(|row| row.join(" "))
-                                .collect::<Vec<_>>()
-                                .join("\n");
-                            if folds && !open {
-                                text.push_str(&format!(" …+{}", line.length as usize - BYTES_FOLDED));
-                            } else if line.length > BYTES_SHOWN {
-                                text.push_str(&format!("\n… {} more", line.length - BYTES_SHOWN));
-                            }
+                            let light_of = |i: usize| lit.iter().find(|(r, _)| r.contains(&i)).map(|(_, l)| *l);
                             ui.allocate_ui_with_layout(
                                 egui::vec2(BYTES_WIDTH, 0.0),
                                 egui::Layout::top_down(egui::Align::Min),
                                 |ui| {
                                     ui.set_width(BYTES_WIDTH);
-                                    let mut text = egui::RichText::new(text)
-                                        .monospace()
-                                        .color(ui.visuals().weak_text_color());
-                                    if line.hidden.is_some() {
-                                        text = text.italics();
+                                    let format = |light: Option<StatementLight>| {
+                                        let mut format = egui::TextFormat {
+                                            font_id: egui::TextStyle::Monospace.resolve(ui.style()),
+                                            color: ui.visuals().weak_text_color(),
+                                            italics: line.hidden.is_some(),
+                                            ..Default::default()
+                                        };
+                                        if let Some(light) = light {
+                                            let (background, color) = light.colors(ui.visuals().dark_mode);
+                                            format.background = background;
+                                            format.color = color;
+                                        }
+                                        format
+                                    };
+                                    let mut job = egui::text::LayoutJob::default();
+                                    for i in 0..shown {
+                                        if i > 0 {
+                                            // a space lit between two bytes of a statement
+                                            let (separator, light) = if i % BYTES_PER_ROW == 0 {
+                                                ("\n", None)
+                                            } else {
+                                                (" ", light_of(i - 1).filter(|l| Some(*l) == light_of(i)))
+                                            };
+                                            job.append(separator, 0.0, format(light));
+                                        }
+                                        let byte = mb.read_video_ram_byte(line.addr.wrapping_add(i as u16));
+                                        job.append(&format!("{byte:02X}"), 0.0, format(light_of(i)));
                                     }
-                                    let mut label = egui::Label::new(text).wrap_mode(egui::TextWrapMode::Extend);
+                                    let hidden = line.length as usize;
+                                    if folds && !open {
+                                        // lit when a statement lit has bytes folded away
+                                        job.append(" ", 0.0, format(None));
+                                        job.append(
+                                            &format!("…+{}", hidden - BYTES_FOLDED),
+                                            0.0,
+                                            format((BYTES_FOLDED..hidden).find_map(light_of)),
+                                        );
+                                    } else if line.length > BYTES_SHOWN {
+                                        job.append(
+                                            &format!("\n… {} more", line.length - BYTES_SHOWN),
+                                            0.0,
+                                            format(None),
+                                        );
+                                    }
+                                    let mut label = egui::Label::new(job).wrap_mode(egui::TextWrapMode::Extend);
                                     if folds {
                                         label = label.sense(egui::Sense::click());
                                     }
@@ -527,14 +573,10 @@ impl ViewWindow for BasicWindow {
                             if line.hidden.is_some() {
                                 text = text.italics();
                             }
-                            if is_current {
-                                text = text
-                                    .background_color(egui::Color32::from_rgb(250, 220, 90))
-                                    .color(egui::Color32::BLACK);
-                            } else if has_bp {
-                                text = text
-                                    .background_color(egui::Color32::from_rgb(220, 50, 50))
-                                    .color(egui::Color32::WHITE);
+                            // run or with a breakpoint (the pointer lights the bytes only)
+                            if let Some(light) = statement_light(is_current, has_bp, false) {
+                                let (background, color) = light.colors(ui.visuals().dark_mode);
+                                text = text.background_color(background).color(color);
                             }
                             let response = ui
                                 .add(egui::Label::new(text).sense(egui::Sense::click()))
@@ -590,6 +632,9 @@ impl ViewWindow for BasicWindow {
                                     ui.close();
                                 }
                             });
+                            if response.hovered() {
+                                hovered_now = Some(statement.addr);
+                            }
                             rects.push(response.rect);
                             if is_current {
                                 current_rect = Some(response.rect);
@@ -623,6 +668,44 @@ impl ViewWindow for BasicWindow {
                     arrows.paint(ui.painter(), right, &anchor, &highlighted, ui.visuals().dark_mode);
                 }
             });
+        if hovered_now != self.hovered {
+            // the bytes lit follow the pointer at once
+            self.hovered = hovered_now;
+            ui.ctx().request_repaint();
+        }
+    }
+}
+
+/// How a statement is lit, in the listing and in its bytes.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum StatementLight {
+    Current,
+    Breakpoint,
+    Hovered,
+}
+
+/// The light of a statement run, with a breakpoint, under the pointer (in that order).
+fn statement_light(current: bool, breakpoint: bool, hovered: bool) -> Option<StatementLight> {
+    if current {
+        Some(StatementLight::Current)
+    } else if breakpoint {
+        Some(StatementLight::Breakpoint)
+    } else if hovered {
+        Some(StatementLight::Hovered)
+    } else {
+        None
+    }
+}
+
+impl StatementLight {
+    /// Its background and text colours.
+    fn colors(self, dark: bool) -> (egui::Color32, egui::Color32) {
+        match self {
+            Self::Current => (egui::Color32::from_rgb(250, 220, 90), egui::Color32::BLACK),
+            Self::Breakpoint => (egui::Color32::from_rgb(220, 50, 50), egui::Color32::WHITE),
+            Self::Hovered if dark => (egui::Color32::from_gray(80), egui::Color32::WHITE),
+            Self::Hovered => (egui::Color32::from_gray(200), egui::Color32::BLACK),
+        }
     }
 }
 
