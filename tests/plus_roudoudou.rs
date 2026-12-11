@@ -3,8 +3,9 @@
 //! photos of these tests.
 //!
 //! Two ACE captures, taken a few seconds apart, are kept for each test: only the pixels where they
-//! agree are compared (the rest is animated), out of the areas `IGNORED` lists. The pictures are aligned as ACE's 766x544 screen
-//! sits in bemu's 768x544 one: bemu = ACE + (1, 4).
+//! agree are compared (the rest is animated), out of the areas `IGNORED` lists; for the tests
+//! that `ANIMATED` lists, all of each capture, with the closest of bemu's frames. The pictures are
+//! aligned as ACE's 766x544 screen sits in bemu's 768x544 one: bemu = ACE + (1, 4).
 //!
 //! The tests are slow (seconds of emulated time each): they are ignored by default, run them with
 //! `cargo test --release --test plus_roudoudou -- --ignored --nocapture`. A test passes when at
@@ -30,9 +31,7 @@ const MATCHING: f64 = 0.2;
 
 /// The tests bemu does not pass yet: the share (%) of the compared pixels that differ from ACE
 /// now, and what differs.
-const KNOWN_DIFFERENCES: &[(&str, f64, &str)] = &[
-    ("sprites", 0.4, "the sprites moved during the line, a few pixels off"),
-];
+const KNOWN_DIFFERENCES: &[(&str, f64, &str)] = &[];
 
 /// Areas left out of the comparison, in ACE's picture (x0, y0, x1, y1, excluded): the registers
 /// atboot prints from SP to the secondary HL are what the machine held before its reset (the
@@ -49,22 +48,39 @@ const IGNORED: &[(&str, [u32; 4])] = &[
 /// then, but for the animated parts).
 const SECONDS: u64 = 10;
 
-/// bemu's picture of `name.cpr` after `SECONDS` seconds on a 6128+.
-fn bemu_picture(name: &str) -> RgbImage {
+/// The tests whose whole picture is animated, and in how many frames the animation comes back:
+/// each ACE capture is compared, every pixel of it, with the bemu frame of that period closest
+/// to it (sprites: its rows of sprites moved during the line are drawn again every 256 frames,
+/// and bemu has frames that match each ACE capture to the pixel there).
+const ANIMATED: &[(&str, u32)] = &[("sprites", 256)];
+
+/// A frame (312 lines of 64 µs).
+const FRAME_US: u64 = 312 * 64;
+
+/// bemu's pictures of `name.cpr` on a 6128+: after `SECONDS` seconds, then `frames - 1` more,
+/// one per frame.
+fn bemu_pictures(name: &str, frames: u32) -> Vec<RgbImage> {
     let dir = std::env::temp_dir().join(format!("bemu_plus_roudoudou_{name}"));
     let _ = std::fs::remove_dir_all(&dir);
     let mut runner = CslRunner::new(&dir);
-    let script = format!(
+    let mut script = format!(
         "csl_version 1.4\ncpc_model 4\nrom_config C 0 '{DIR}/{name}.cpr'\nreset\n\
-         wait {}\nscreenshot_name 'bemu'\nscreenshot\n",
+         wait {}\n",
         SECONDS * 1_000_000
     );
+    for frame in 0..frames {
+        script += &format!("screenshot_name 'bemu{frame}'\nscreenshot\nwait {FRAME_US}\n");
+    }
     runner
         .run_text(&script, std::env::current_dir().unwrap())
         .unwrap_or_else(|e| panic!("{name}: the CSL fails: {e}"));
-    image::open(dir.join("bemu.png"))
-        .unwrap_or_else(|e| panic!("{name}: no screenshot: {e}"))
-        .to_rgb8()
+    (0..frames)
+        .map(|frame| {
+            image::open(dir.join(format!("bemu{frame}.png")))
+                .unwrap_or_else(|e| panic!("{name}: no screenshot {frame}: {e}"))
+                .to_rgb8()
+        })
+        .collect()
 }
 
 fn close(a: &Rgb<u8>, b: &Rgb<u8>) -> bool {
@@ -112,13 +128,29 @@ fn check(name: &str) {
             .unwrap_or_else(|e| panic!("{name}: ACE capture {n}: {e}"))
             .to_rgb8()
     };
-    let bemu = bemu_picture(name);
     let ignored: Vec<[u32; 4]> = IGNORED
         .iter()
         .filter(|(n, _)| *n == name)
         .map(|&(_, area)| area)
         .collect();
-    let (share, map) = compare(&bemu, &ace(1), &ace(2), &ignored);
+    let (share, map) = match ANIMATED.iter().find(|(n, _)| *n == name) {
+        None => compare(&bemu_pictures(name, 1)[0], &ace(1), &ace(2), &ignored),
+        Some(&(_, period)) => {
+            let frames = bemu_pictures(name, period);
+            // the worse of the two captures, each with its closest frame
+            [ace(1), ace(2)]
+                .iter()
+                .map(|ace| {
+                    frames
+                        .iter()
+                        .map(|frame| compare(frame, ace, ace, &ignored))
+                        .min_by(|a, b| a.0.total_cmp(&b.0))
+                        .unwrap()
+                })
+                .max_by(|a, b| a.0.total_cmp(&b.0))
+                .unwrap()
+        }
+    };
     let out = std::env::temp_dir().join(format!("bemu_plus_roudoudou_{name}"));
     map.save(out.join("differing.png")).unwrap();
     println!("{name}: {share:.2} % of the pixels differ from ACE (pictures in {})", out.display());

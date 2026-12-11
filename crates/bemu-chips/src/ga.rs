@@ -415,8 +415,9 @@ pub const PALETTE_LOOKUP_LAG_TICKS: usize = 21;
 /// than the palette lookup ([`PALETTE_LOOKUP_LAG_TICKS`]). Roudoudou's sprite tests, checked
 /// against ACE-DL (and a real Plus: the "x2" stripes), move a sprite mid-line: its writes act
 /// earlier against the beam than with the sprite chosen with the pen. 15 fits best (with
-/// sprites, 0.9 % of the compared pixels differ at 0, 0.49 % at 10, 0.32 % at 15, 0.37 % at 16,
-/// 0.57 % at 20).
+/// sprites, 0.9 % of the pixels where ACE's two captures agree differ at 0, 0.49 % at 10, 0.32 %
+/// at 15, 0.37 % at 16, 0.57 % at 20; at 15, bemu has frames that match each capture to the
+/// pixel).
 pub const SPRITE_DECISION_LAG_TICKS: usize = 15;
 
 /// Pushes of an unchanged palette after which every slot of the palette history is that palette
@@ -1710,6 +1711,7 @@ impl GateArray {
         self.pixel_start_ring.push(starts);
         if let Some(plus) = &mut self.plus {
             self.sprite_at_ring.push(sprite_at);
+            plus.pixel_tick();
             // a CPU write to the sprite RAM takes the ASIC's read of the sprite pixel it is
             // choosing (Roudoudou's stress test against ACE-DL: one tick either way is as good,
             // 5 earlier or later is not)

@@ -143,6 +143,12 @@ const DMA_LOAD_US: u8 = 8;
 /// Microseconds a CPU access to the PPI that starts with a LOAD's hold of the PSG delays it.
 const PSG_ACCESS_FIRST_US: u8 = 2;
 
+/// Ticks (mode 2 pixels) between a write to a sprite's magnification and the sprite drawn with
+/// it (a write to its position or pixels acts at once). Roudoudou's stress test, against ACE-DL:
+/// a sprite switched off and on again during the line by its magnification is cut 5 pixels right
+/// of where the same writes to its Y cut it (4 or 6 leave a pixel either way).
+const MAGNIFICATION_WRITE_DELAY_TICKS: u8 = 5;
+
 /// A DMA channel seen from outside (see [`Asic::dma_channels`]).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct DmaState {
@@ -583,6 +589,8 @@ impl Asic {
             video.sprite_position[sprite].copy_from_slice(&chunk[0x800 + sprite * 8..][..4]);
             video.sprite_magnification[sprite] = chunk[0x800 + sprite * 8 + 4] & 0x0f;
         }
+        video.shown_magnification = video.sprite_magnification;
+        video.magnification_due = [0; 16];
         for (index, entry) in video.palette.iter_mut().enumerate() {
             *entry = u16::from(chunk[0x880 + index * 2])
                 | (u16::from(chunk[0x881 + index * 2] & 0x0f) << 8);
@@ -846,6 +854,11 @@ pub struct AsicVideo {
     /// The position registers as written (X, Y: low then high byte).
     sprite_position: [[u8; 4]; 16],
     sprite_magnification: [u8; 16],
+    /// The magnifications the sprites are drawn with: a write reaches them
+    /// [`MAGNIFICATION_WRITE_DELAY_TICKS`] after the register (`magnification_due`, the ticks to
+    /// go for each sprite, 0 for none).
+    shown_magnification: [u8; 16],
+    magnification_due: [u8; 16],
     /// SSCR (its vertical scroll goes to the CRTC).
     pub sscr: u8,
     /// PRI is not 0: the R52 interrupts are off.
@@ -879,6 +892,8 @@ impl Default for AsicVideo {
             sprite_data: [[0; 256]; 16],
             sprite_position: [[0; 4]; 16],
             sprite_magnification: [0; 16],
+            shown_magnification: [0; 16],
+            magnification_due: [0; 16],
             sscr: 0,
             pri_active: false,
             bus_value: 0x79,
@@ -901,6 +916,8 @@ impl AsicVideo {
         self.unlocked = false;
         self.rmr2 = 0;
         self.sprite_magnification = [0; 16];
+        self.shown_magnification = [0; 16];
+        self.magnification_due = [0; 16];
         self.sscr = 0;
         self.pri_active = false;
         self.line = None;
@@ -980,7 +997,10 @@ impl AsicVideo {
         let sprite = usize::from((address >> 3) & 0x0f);
         match address & 7 {
             offset @ 0..=3 => self.sprite_position[sprite][usize::from(offset)] = value,
-            _ => self.sprite_magnification[sprite] = value & 0x0f,
+            _ => {
+                self.sprite_magnification[sprite] = value & 0x0f;
+                self.magnification_due[sprite] = MAGNIFICATION_WRITE_DELAY_TICKS;
+            }
         }
         self.line = None;
     }
@@ -1025,7 +1045,7 @@ impl AsicVideo {
         }
         self.line_pens.fill(0);
         for sprite in (0..16).rev() {
-            let magnification = self.sprite_magnification[sprite];
+            let magnification = self.shown_magnification[sprite];
             let (mx, my) = (magnification >> 2, magnification & 3);
             if mx == 0 || my == 0 {
                 continue;
@@ -1055,40 +1075,47 @@ impl AsicVideo {
         self.line = Some(y);
     }
 
+    /// A tick (a mode 2 pixel) went by: the magnifications written
+    /// [`MAGNIFICATION_WRITE_DELAY_TICKS`] ago reach the sprites.
+    pub(crate) fn pixel_tick(&mut self) {
+        for sprite in 0..16 {
+            match self.magnification_due[sprite] {
+                0 => {}
+                1 => {
+                    self.magnification_due[sprite] = 0;
+                    self.shown_magnification[sprite] = self.sprite_magnification[sprite];
+                    self.line = None;
+                }
+                due => self.magnification_due[sprite] = due - 1,
+            }
+        }
+    }
+
     /// The sprite whose pixels the CPU wrote since the last call (then forgotten).
     pub(crate) fn take_sprite_ram_written(&mut self) -> Option<usize> {
         self.sprite_ram_written.take()
     }
 
-    /// The pixel of `written` the ASIC reads for position (`x`, `y`) is lost to a CPU write in
-    /// that sprite's pixels: that (magnified) pixel is transparent on that line, if `written` is
-    /// the frontmost sprite there (Roudoudou's stress test, against ACE-DL: a column of each
-    /// yellow sprite rewritten while it is displayed shows the screen; the sprite displayed while
-    /// another one is written keeps its pixel).
+    /// The ASIC's sprite read for position (`x`, `y`) is lost to a CPU write in the pixels of
+    /// sprite `written`: if that sprite is at (`x`, `y`), the 4 pixels of that read (the ASIC
+    /// reads the sprites 4 pixels at a time, on the beam's grid) are transparent on that line.
+    /// Roudoudou's stress test, against ACE-DL: a column of each yellow sprite, rewritten while it
+    /// is displayed, shows the screen, but where another sprite is displayed; the green sprite,
+    /// rewritten as it moves 3 pixels a line, has its gaps of 4 pixels at the same X on every
+    /// line.
     pub(crate) fn sprite_read_lost(&mut self, written: usize, x: u16, y: u16) {
-        for sprite in 0..16 {
-            let magnification = self.sprite_magnification[sprite];
-            let (mx, my) = (magnification >> 2, magnification & 3);
-            if mx == 0 || my == 0 {
-                continue;
-            }
-            let (zoom_x, zoom_y) = (1u16 << (mx - 1), 1u16 << (my - 1));
-            let dy = y.wrapping_sub(self.sprite_y(sprite)) & 0x1ff;
-            let dx = x.wrapping_sub(self.sprite_x(sprite)) & 0x3ff;
-            if dy >= 16 * zoom_y || dx >= 16 * zoom_x {
-                continue;
-            }
-            let column = dx / zoom_x;
-            if self.sprite_data[sprite][usize::from(dy / zoom_y) * 16 + usize::from(column)] == 0 {
-                continue;
-            }
-            if sprite != written {
-                return;
-            }
-            let x0 = self.sprite_x(sprite).wrapping_add(column * zoom_x);
-            self.lost = Some((y, x0, x0 + zoom_x));
-            self.line = None;
+        let magnification = self.shown_magnification[written];
+        let (mx, my) = (magnification >> 2, magnification & 3);
+        if mx == 0 || my == 0 {
             return;
+        }
+        let (zoom_x, zoom_y) = (1u16 << (mx - 1), 1u16 << (my - 1));
+        let dy = y.wrapping_sub(self.sprite_y(written)) & 0x1ff;
+        let dx = x.wrapping_sub(self.sprite_x(written)) & 0x3ff;
+        if dy < 16 * zoom_y && dx < 16 * zoom_x {
+            let x0 = x & !3;
+            self.lost = Some((y, x0, x0 + 4));
+            self.line = None;
         }
     }
 
@@ -1277,6 +1304,10 @@ mod test {
         asic.write(&mut video, 0x6004, 0b1001);
         asic.write(&mut video, 0x600c, 0b0101);
         video.byte_fetched(2, false, 1, 0); // line 8, X 32
+        for tick in 0..MAGNIFICATION_WRITE_DELAY_TICKS {
+            assert_eq!(video.sprite_pen(0), 0, "the magnifications are not there yet ({tick})");
+            video.pixel_tick();
+        }
         assert_eq!(video.sprite_pen(0), 1);
         video.byte_fetched(2, true, 1, 0); // X 40: sprite 0 in front
         assert_eq!(video.sprite_pen(0), 1);
