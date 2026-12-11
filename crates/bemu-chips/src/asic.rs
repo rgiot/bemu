@@ -158,6 +158,11 @@ const MAGNIFICATION_WRITE_DELAY_TICKS: u8 = 4;
 /// had them, 2 pixels before a character boundary, not on it.
 const PALETTE_WRITE_DELAY_TICKS: u8 = 2;
 
+/// Ticks between the Z80 taking the data of a read of a sprite's pixels and the ASIC losing its
+/// own read of them to it (a write loses it as it lands): with two test cartridges in ACE-DL, the
+/// slot of 4 pixels lost is the one after the one bemu lost without it, and whole.
+const SPRITE_READ_TAKEN_DELAY_TICKS: u8 = 3;
+
 /// A DMA channel seen from outside (see [`Asic::dma_channels`]).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct DmaState {
@@ -893,8 +898,15 @@ pub struct AsicVideo {
     byte_y: u16,
     /// Pixels displayed since the border ended on this line (for the extended border).
     displayed: u16,
-    /// The sprite whose pixels the CPU wrote since the GA last asked: see `sprite_read_lost`.
-    sprite_ram_written: Option<usize>,
+    /// The sprite whose pixels the CPU accessed (taking the ASIC's read) since the GA last
+    /// asked: see `sprite_read_lost`.
+    sprite_ram_accessed: Option<usize>,
+    /// The sprite whose pixels the CPU's last data access (a memory read or write, not an
+    /// opcode fetch) read, if it read sprite pixels: see `cpu_data_access`.
+    cpu_reading_sprite: Option<usize>,
+    /// A read of a sprite's pixels that takes the ASIC's read, and the ticks before it does (see
+    /// [`SPRITE_READ_TAKEN_DELAY_TICKS`]).
+    sprite_read_due: Option<(usize, u8)>,
     /// A sprite pixel lost to a CPU write on a line: (Y, first X, last X + 1).
     lost: Option<(u16, u16, u16)>,
 }
@@ -921,7 +933,9 @@ impl Default for AsicVideo {
             byte_x: 0,
             byte_y: 0,
             displayed: 0,
-            sprite_ram_written: None,
+            sprite_ram_accessed: None,
+            cpu_reading_sprite: None,
+            sprite_read_due: None,
             lost: None,
         }
     }
@@ -1013,7 +1027,7 @@ impl AsicVideo {
     fn write_sprite_data(&mut self, address: u16, value: u8) {
         let sprite = usize::from(address >> 8 & 0x0f);
         self.sprite_data[sprite][usize::from(address & 0xff)] = value & 0x0f;
-        self.sprite_ram_written = Some(sprite);
+        self.sprite_ram_accessed = Some(sprite);
         self.line = None;
     }
 
@@ -1106,6 +1120,14 @@ impl AsicVideo {
     /// written [`PALETTE_WRITE_DELAY_TICKS`] ticks ago the display (a write the tick before acts
     /// on this tick without a delay: the countdowns start one higher).
     pub(crate) fn pixel_tick(&mut self) {
+        match self.sprite_read_due {
+            Some((sprite, 1)) => {
+                self.sprite_read_due = None;
+                self.sprite_ram_accessed = Some(sprite);
+            }
+            Some((sprite, due)) => self.sprite_read_due = Some((sprite, due - 1)),
+            None => {}
+        }
         for index in 0..32 {
             match self.palette_due[index] {
                 0 => {}
@@ -1129,13 +1151,29 @@ impl AsicVideo {
         }
     }
 
-    /// The sprite whose pixels the CPU wrote since the last call (then forgotten).
-    pub(crate) fn take_sprite_ram_written(&mut self) -> Option<usize> {
-        self.sprite_ram_written.take()
+    /// The sprite whose pixels the CPU accessed since the last call (then forgotten).
+    pub(crate) fn take_sprite_ram_accessed(&mut self) -> Option<usize> {
+        self.sprite_ram_accessed.take()
     }
 
-    /// The ASIC's sprite read for position (`x`, `y`) is lost to a CPU write in the pixels of
-    /// sprite `written`: if that sprite is at (`x`, `y`), the 4 pixels of that read (the ASIC
+    /// The CPU makes a data access to memory (a read or a write, not an opcode fetch):
+    /// `sprite_read` the sprite whose pixels it reads, if it reads sprite pixels (a write to them
+    /// takes the ASIC's read itself, see `write_sprite_data`). A read of a sprite's pixels takes
+    /// the ASIC's read of that sprite, unless the access before was already a read of that
+    /// sprite's pixels. Two test cartridges in ACE-DL: of 4 reads in a row of one sprite's pixels,
+    /// at any addresses, one takes it; reads with a read of the RAM between them all do; every
+    /// write does; the 4 pixels lost are those bemu loses. Where ACE takes it in a run of reads is
+    /// the last read, 6 us after the first: that needs to know the next access, which the ASIC
+    /// cannot (nor bemu, the pixel being out by then), so the first one takes it here.
+    pub fn cpu_data_access(&mut self, sprite_read: Option<usize>) {
+        if let Some(sprite) = sprite_read.filter(|&s| self.cpu_reading_sprite != Some(s)) {
+            self.sprite_read_due = Some((sprite, SPRITE_READ_TAKEN_DELAY_TICKS + 1));
+        }
+        self.cpu_reading_sprite = sprite_read;
+    }
+
+    /// The ASIC's sprite read for position (`x`, `y`) is lost to a CPU access to the pixels of
+    /// sprite `written` (see `cpu_data_access`): if that sprite is at (`x`, `y`), the 4 pixels of that read (the ASIC
     /// reads the sprites 4 pixels at a time, on the beam's grid) are transparent on that line.
     /// Roudoudou's stress test, against ACE-DL: a column of each yellow sprite, rewritten while it
     /// is displayed, shows the screen, but where another sprite is displayed; the green sprite,

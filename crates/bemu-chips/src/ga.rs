@@ -1712,10 +1712,10 @@ impl GateArray {
         if let Some(plus) = &mut self.plus {
             self.sprite_at_ring.push(sprite_at);
             plus.pixel_tick();
-            // a CPU write to the sprite RAM takes the ASIC's read of the sprite pixel it is
+            // a CPU access to the sprite RAM takes the ASIC's read of the sprite pixel it is
             // choosing (Roudoudou's stress test against ACE-DL: one tick either way is as good,
             // 5 earlier or later is not)
-            if let Some(written) = plus.take_sprite_ram_written() {
+            if let Some(written) = plus.take_sprite_ram_accessed() {
                 if let Some((x, y)) = self.sprite_at_ring.get(SPRITE_DECISION_LAG_TICKS) {
                     plus.sprite_read_lost(written, x, y);
                 }

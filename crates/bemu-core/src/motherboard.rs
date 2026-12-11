@@ -974,6 +974,9 @@ impl Motherboard {
 
     /// A memory write of the CPU reaches memory (and the debugger's bus log).
     fn write_memory_now(&mut self, addr: u16, byte: u8) {
+        if let Some(video) = self.ga.plus_mut() {
+            video.cpu_data_access(None);
+        }
         // what the write replaces, for the debugger (only when it watches the bus)
         let previous = if self.bus_log.is_some() {
             match self.physical_address_for_write(addr) {
@@ -1342,6 +1345,11 @@ impl Motherboard {
             }
             if self.cpu.get_pin(Z80Pin::Neg_M1) {
                 self.log_bus(BusAccessKind::MemoryRead, addr, byte);
+                // a data read: the CPC+'s sprites are told (it can take the ASIC's read)
+                let sprite_read = self.sprite_pixels_at(addr);
+                if let Some(video) = self.ga.plus_mut() {
+                    video.cpu_data_access(sprite_read);
+                }
             }
             self.cpu.set_data_on_pins(byte);
             self.cpu.set_pin(Z80Pin::Neg_RD, true); // TODO do the real stuff - but here I am sure to not play with the data bus ...
@@ -2486,6 +2494,11 @@ impl Motherboard {
     /// The CPC+'s register page is mapped at `addr` (RMR2 bits 4-3 at 3): it hides the RAM and
     /// ROMs there, for reads and writes.
     #[inline]
+    /// The CPC+ sprite whose pixels are at `addr` (&4000-&4FFF with the ASIC's registers mapped).
+    fn sprite_pixels_at(&self, addr: u16) -> Option<usize> {
+        (self.in_register_page(addr) && addr < 0x5000).then(|| usize::from((addr >> 8) & 0x0f))
+    }
+
     fn in_register_page(&self, addr: u16) -> bool {
         (0x4000..0x8000).contains(&addr)
             && self.ga.plus().is_some_and(|plus| plus.rmr2 & 0x18 == 0x18)
