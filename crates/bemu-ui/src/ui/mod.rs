@@ -11,6 +11,8 @@
 //! gives what to draw, [`Painter`] draws it with wgpu after the picture.
 
 mod basic;
+mod basic_arrows;
+mod basic_changes;
 mod breakpoints;
 mod chips;
 mod code_views;

@@ -2,10 +2,10 @@
 //! buffers and pointers), and its `GOSUB` / `FOR` / `WHILE` stack. The addresses are the ROM's
 //! (see [`Workspace`](crate::basic_program::Workspace)).
 
-use bemu_api::{BasicArea, BasicProgramInfo, BasicStackEntry, BasicStackKind};
+use bemu_api::{BasicArea, BasicProgramInfo, BasicStackEntry, BasicStackKind, BasicValue};
 use bemu_core::motherboard::Motherboard;
 
-use cpclib::basic::memory::{self, StackEntry, StackKind};
+use cpclib::basic::memory::{self, StackEntry, StackKind, VarKind};
 
 use crate::basic_program::{deek, peek, state, BasicRom, ListedLine, Ram};
 
@@ -113,6 +113,25 @@ pub fn execution_stack(motherboard: &Motherboard) -> Vec<BasicStackEntry> {
         .into_iter()
         .map(stack_entry)
         .collect()
+}
+
+/// A `FOR`'s limit and step, from its entry in the stack: after the variable's address, both
+/// integers (an entry of 16 bytes) or both reals (22 bytes), then the step's sign.
+pub fn for_bounds(motherboard: &Motherboard, entry: &BasicStackEntry) -> Option<(BasicValue, BasicValue)> {
+    if entry.kind != BasicStackKind::For {
+        return None;
+    }
+    let ram = Ram(motherboard);
+    let (kind, size) = if peek(motherboard, entry.addr.wrapping_add(15)) == 16 {
+        (VarKind::Integer, 2)
+    } else if peek(motherboard, entry.addr.wrapping_add(21)) == 22 {
+        (VarKind::Real, 5)
+    } else {
+        return None;
+    };
+    let limit = entry.addr.wrapping_add(2);
+    let value = |addr| crate::basic_vars::value(memory::value_at(&ram, kind, addr));
+    Some((value(limit), value(limit.wrapping_add(size))))
 }
 
 /// How many `GOSUB`s the program is in (step over / out count them).
