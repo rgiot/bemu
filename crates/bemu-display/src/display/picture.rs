@@ -97,6 +97,8 @@ pub struct Picture {
     /// The CPU rendering cannot be had (no CPU backend in this build): the GPU draws.
     software_unavailable: bool,
     renderer: String,
+    /// Where the last draw put the picture in its target: left, top, width, height, in pixels.
+    placed: Option<[f32; 4]>,
 }
 
 impl Picture {
@@ -139,6 +141,7 @@ impl Picture {
             soft_frame: None,
             software_unavailable: false,
             renderer: String::new(),
+            placed: None,
         }
     }
 
@@ -162,6 +165,12 @@ impl Picture {
     /// (software)", the raw picture).
     pub fn renderer(&self) -> &str {
         &self.renderer
+    }
+
+    /// Where the last draw put the picture in its target: left, top, width, height, in pixels
+    /// (for a pointer on the CPC's screen).
+    pub fn placed(&self) -> Option<[f32; 4]> {
+        self.placed
     }
 
     /// The CPU's picture of `mode` through `warp`, made if it is not the current one. Whether
@@ -491,14 +500,9 @@ impl Picture {
             occlusion_query_set: None,
             multiview_mask: None,
         });
-        pass.set_viewport(
-            ((window_w - w) / 2.0).floor(),
-            (top + (window_h - h) / 2.0).floor(),
-            w,
-            h,
-            0.0,
-            1.0,
-        );
+        let (left, top) = (((window_w - w) / 2.0).floor(), (top + (window_h - h) / 2.0).floor());
+        self.placed = Some([left, top, w, h]);
+        pass.set_viewport(left, top, w, h, 0.0, 1.0);
         match (&self.resampler, resampled) {
             (Some(resampler), true) => resampler.draw(&mut pass),
             _ => {

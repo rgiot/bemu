@@ -391,6 +391,15 @@ cursor to it, then press COPY (Alt) to copy its characters into the line being t
 real CPC. That is also how a character the CPC has no key for is typed: the `~` of an M4's 8.3
 name (`COLUMN~1.DSK`, as `CAT` shows it) is copied from the screen, or written `CHR$(126)`.
 
+## Mouse
+
+A Kempston mouse (`--kempston-mouse`, or Machine > Expansions > Kempston mouse) follows the
+host's mouse while it is over the CPC's screen, in the default window (`--frontend winit`): its
+counters, read at &FBEE (X) and &FBEF (Y), count a mode 1 pixel for each one the pointer
+crosses, X to the right and Y upwards. Its left and right buttons are bits 0 and 1 of &FAEF,
+active low. The interface keeps its own moves and clicks: a menu or a window under the pointer
+moves nothing.
+
 ## Example scripts
 
 `examples/` holds scripts that set a machine up and run something on it; each

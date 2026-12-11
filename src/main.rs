@@ -210,6 +210,9 @@ fn main() {
         #[cfg(not(feature = "ext-playcity"))]
         without_feature("--playcity", "playcity");
     }
+    if args.kempston_mouse {
+        builder.plug_kempston_mouse();
+    }
     if args.digiblaster {
         #[cfg(feature = "ext-digiblaster")]
         builder.plug_digiblaster();
