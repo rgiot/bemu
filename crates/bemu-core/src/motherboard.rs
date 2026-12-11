@@ -99,6 +99,10 @@ pub struct Motherboard {
     fdc_read_active: bool,
     /// What a read of a port nothing decodes returns.
     floating_bus: u8,
+    /// A card holds the expansion port's /RESET low: the machine restarts when it lets it go.
+    card_reset: bool,
+    /// Ticks until the cards are asked again for a disc to put in drive B.
+    card_disc_poll: u16,
     /// The byte latched onto the data bus for the currently active input
     /// cycle (see `fdc_read_active`) - held steady and reused across the
     /// cycle's repeated ticks instead of re-deriving it (which would
@@ -199,6 +203,8 @@ impl Default for Motherboard {
             last_traced_pc: 0,
             fdc_read_active: false,
             floating_bus: 0xff,
+            card_reset: false,
+            card_disc_poll: 0,
             cached_input_byte: 0xff,
             input_ticks: 0,
             psg: Default::default(),
@@ -814,6 +820,34 @@ impl Motherboard {
         });
         // /NMI: the CPU latches its falling edge
         self.cpu.set_nmi_line(port.get_pin(ExpansionPin::Neg_NMI));
+        // /RESET: held low by a card (a DevCart resetting the CPC to restore a snapshot), the
+        // machine restarts as it rises, as with the reset button
+        let reset_low = !port.get_pin(ExpansionPin::Neg_RESET);
+        if reset_low {
+            self.card_reset = true;
+        } else if self.card_reset {
+            self.card_reset = false;
+            self.restart();
+        }
+        // a disc a card put in its drive on the external drive port (drive B), looked for once a
+        // millisecond
+        if self.card_disc_poll > 0 {
+            self.card_disc_poll -= 1;
+        } else {
+            self.card_disc_poll = 16_000;
+            let change = self
+                .expansion_port
+                .as_mut()
+                .and_then(|port| port.take_disc_change());
+            if let Some(image) = change {
+                let image = image.and_then(|bytes| {
+                    bemu_media::disc_image::load_disc_bytes(&bytes, "devcart.dsk", None)
+                        .map_err(|e| eprintln!("the card's disc: {e}"))
+                        .ok()
+                });
+                self.insert_disc(FdcDrive::B, image);
+            }
+        }
     }
 
     /// The cards' sound for the coming microsecond.

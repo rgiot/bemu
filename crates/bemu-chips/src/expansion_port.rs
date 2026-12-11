@@ -135,6 +135,12 @@ pub trait ExpansionDevice: Any {
         Vec::new()
     }
 
+    /// A card that emulates a drive on the CPC's external drive port (a DevCart): the disc image
+    /// it put in that drive (drive B) since the last call, `Some(None)` when it emptied it.
+    fn take_disc_change(&mut self) -> Option<Option<Vec<u8>>> {
+        None
+    }
+
     fn as_any(&self) -> &dyn Any;
     fn as_any_mut(&mut self) -> &mut dyn Any;
 }
@@ -234,6 +240,12 @@ impl ExpansionPort {
             .iter()
             .position(|device| device.as_any().is::<T>())?;
         Some(self.devices.remove(index))
+    }
+
+    /// The disc a card put in drive B (or took out) since the last call: see
+    /// [`ExpansionDevice::take_disc_change`].
+    pub fn take_disc_change(&mut self) -> Option<Option<Vec<u8>>> {
+        self.devices.iter_mut().find_map(|device| device.take_disc_change())
     }
 
     pub fn devices(&self) -> impl Iterator<Item = &dyn ExpansionDevice> {

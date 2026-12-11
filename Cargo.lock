@@ -685,6 +685,7 @@ dependencies = [
  "bemu-ext-albireo",
  "bemu-ext-booster",
  "bemu-ext-dandanator",
+ "bemu-ext-devcart",
  "bemu-ext-dmp2000",
  "bemu-ext-m4",
  "bemu-ext-nova",
@@ -698,6 +699,7 @@ dependencies = [
  "cpclib",
  "cpclib-asm",
  "cpclib-csl",
+ "cpclib-devcart",
  "cpclib-disc",
  "cpclib-macros",
  "cpclib-ocr",
@@ -894,6 +896,16 @@ version = "0.1.0"
 dependencies = [
  "bemu-base",
  "bemu-chips",
+]
+
+[[package]]
+name = "bemu-ext-devcart"
+version = "0.1.0"
+dependencies = [
+ "bemu-base",
+ "bemu-chips",
+ "bemu-ext-booster",
+ "cpclib-devcart",
 ]
 
 [[package]]
@@ -2201,6 +2213,7 @@ dependencies = [
  "cpclib-cprcli",
  "cpclib-crunch",
  "cpclib-cslcli",
+ "cpclib-devcart",
  "cpclib-disc",
  "cpclib-imgconverter",
  "cpclib-locomotive",
@@ -2393,6 +2406,14 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.20",
+]
+
+[[package]]
+name = "cpclib-devcart"
+version = "0.11.0"
+dependencies = [
+ "cpclib-common",
+ "fs-err",
 ]
 
 [[package]]

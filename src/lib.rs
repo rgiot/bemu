@@ -15,6 +15,8 @@ pub use bemu_chips::crtc;
 pub use bemu_commands::csl_runner;
 #[cfg(feature = "ext-dandanator")]
 pub use bemu_ext_dandanator::dandanator;
+#[cfg(feature = "ext-devcart")]
+pub use bemu_ext_devcart as devcart;
 pub use bemu_media::disc_image;
 pub use bemu_ext_dmp2000::dmp2000;
 pub use bemu_chips::expansion;
