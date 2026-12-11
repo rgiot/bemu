@@ -1284,22 +1284,22 @@ impl MouseTrack {
         }
     }
 
-    /// What moved since the last poll, for a picture drawn at `placed` (left, top, width,
-    /// height, in the window's pixels).
-    fn take(&mut self, placed: Option<[f32; 4]>) -> bemu::mice::HostMouse {
+    /// What moved since the last poll, measured on the picture drawn at `placed` (left, top,
+    /// width, height, in the window's pixels).
+    fn take(&mut self, placed: Option<[f32; 4]>) -> bemu::mice::Pointer {
         let moved = std::mem::take(&mut self.moved);
         let pressed = std::mem::take(&mut self.pressed);
         let Some([left, top, width, height]) = placed.filter(|p| p[2] > 0.0 && p[3] > 0.0) else {
-            return bemu::mice::HostMouse::default();
+            return bemu::mice::Pointer::default();
         };
         let at = self
             .position
             .filter(|_| !self.over_ui)
             .map(|(x, y)| ((x as f32 - left) / width, (y as f32 - top) / height))
             .filter(|(x, y)| (0.0..1.0).contains(x) && (0.0..1.0).contains(y));
-        bemu::mice::HostMouse {
-            dx: moved.0 as f32 / width * 384.0,
-            dy: moved.1 as f32 / height * 272.0,
+        bemu::mice::Pointer {
+            dx: moved.0 as f32 / width,
+            dy: moved.1 as f32 / height,
             buttons: std::array::from_fn(|b| self.held[b] || pressed[b]),
             at,
         }
@@ -1966,13 +1966,14 @@ mod test {
     const PLACED: Option<[f32; 4]> = Some([100.0, 50.0, 768.0, 544.0]);
 
     #[test]
-    fn the_mouse_moves_in_the_cpcs_pixels() {
+    fn the_mouse_moves_on_the_picture() {
         let mut mouse = MouseTrack::default();
         mouse.moved((200.0, 200.0), false);
         mouse.moved((220.0, 190.0), false);
         let host = mouse.take(PLACED);
-        // 2 window pixels a mode 1 pixel, 2 a scanline
-        assert_eq!((host.dx, host.dy), (10.0, -5.0));
+        // in the picture's widths and heights
+        assert_eq!((host.dx, host.dy), (20.0 / 768.0, -10.0 / 544.0));
+        assert_eq!(host.moved_in_pixels(), (10.0, -5.0), "10 mode 1 pixels, 5 lines");
         assert_eq!(host.at, Some((120.0 / 768.0, 140.0 / 544.0)));
         assert_eq!(mouse.take(PLACED).dx, 0.0, "taken");
     }

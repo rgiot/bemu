@@ -171,7 +171,7 @@ pub struct HostInput {
     /// the simulated joystick window.
     pub joysticks: Joysticks,
     /// The mouse, for the CPC's pointing devices (see [`crate::mice`]).
-    pub mouse: crate::mice::HostMouse,
+    pub mouse: crate::mice::Pointer,
 }
 
 /// Queue of characters typed on the host keyboard.

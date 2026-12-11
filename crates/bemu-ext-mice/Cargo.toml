@@ -1,0 +1,11 @@
+# The CPC's pointing devices, moved by the host's mouse: the Kempston mouse (on the expansion
+# port), the AMX mouse and the Gunstick light gun (on the joystick port).
+[package]
+name = "bemu-ext-mice"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[dependencies]
+bemu-chips = { path = "../bemu-chips" }

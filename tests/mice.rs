@@ -1,6 +1,6 @@
 //! The pointing devices read by Z80 code, as a program does, the host's mouse moving them.
 
-use bemu::mice::HostMouse;
+use bemu::mice::Pointer;
 use bemu::motherboard::{Motherboard, MotherboardBuilder};
 use bemu::z80::{HasValue, Reg16};
 
@@ -44,10 +44,12 @@ loop
     run(&mut motherboard, 1000);
     assert_eq!(read(&motherboard), [0, 0, 0xff]);
     // right 10 pixels, up 4 lines, the left button held
-    bemu::mice::apply(
-        &mut motherboard,
-        &HostMouse { dx: 10.0, dy: -4.0, buttons: [true, false, false], at: None },
-    );
+    motherboard.pointer(&Pointer {
+        dx: 10.0 / 384.0,
+        dy: -4.0 / 272.0,
+        buttons: [true, false, false],
+        at: None,
+    });
     run(&mut motherboard, 1000);
     assert_eq!(read(&motherboard), [10, 4, 0xfe]);
 }
@@ -77,10 +79,7 @@ loop
     run(&mut motherboard, 1000);
     assert_eq!(line(&motherboard), 0xff);
     // 2 pixels left, the right button held: 2/300 s of "left"
-    bemu::mice::apply(
-        &mut motherboard,
-        &HostMouse { dx: -2.0, buttons: [false, true, false], ..Default::default() },
-    );
+    motherboard.pointer(&Pointer { dx: -2.0 / 384.0, buttons: [false, true, false], ..Default::default() });
     run(&mut motherboard, 1000);
     assert_eq!(line(&motherboard), 0xff & !0x04 & !0x20);
     run(&mut motherboard, 2 * 4_000_000 / 300);
@@ -128,10 +127,7 @@ ink
     let mut motherboard = builder.build();
     motherboard.write_buffer(0x100, &program);
     motherboard.cpu_mut().reg16_mut(Reg16::Pc).set(0x100);
-    bemu::mice::apply(
-        &mut motherboard,
-        &HostMouse { buttons: [true, false, false], at: Some((0.5, 0.5)), ..Default::default() },
-    );
+    motherboard.pointer(&Pointer { buttons: [true, false, false], at: Some((0.5, 0.5)), ..Default::default() });
     let mut monitor = bemu::monitor::Monitor::default();
     for _ in 0..4 {
         bemu::frame::run_frame(&mut motherboard, &mut monitor, None, None, 2 * bemu::frame::FRAME_T_STATES);

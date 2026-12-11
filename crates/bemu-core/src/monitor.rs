@@ -523,9 +523,6 @@ impl Monitor {
         (self.x, self.line)
     }
 
-    /// The picture's size (a frame's, [`Self::take_frame`]): its pixels (16 a usec) and lines.
-    pub const PICTURE_SIZE: (usize, usize) = (MONITOR_ACTIVE_PIXELS, MONITOR_HEIGHT);
-
     /// The picture's pixel (`x`, `y`) of the frame being drawn, if the beam drew it already
     /// (`None`: it is still to come in this frame, or out of the picture).
     pub fn drawn_pixel(&self, x: usize, y: usize) -> Option<image::Rgb<u8>> {
@@ -1152,6 +1149,14 @@ fn pixel_of(rgb: RgbLevels, black: u8) -> Rgb<u8> {
 #[cfg(test)]
 mod test {
     use super::*;
+
+    #[test]
+    fn a_pointers_units_are_the_pictures() {
+        use bemu_chips::joystick_port::{PICTURE_LINES, PICTURE_MODE1_PIXELS};
+        // a mode 1 pixel is 2 of the picture's
+        assert_eq!(PICTURE_MODE1_PIXELS as usize * 2, MONITOR_ACTIVE_PIXELS);
+        assert_eq!(PICTURE_LINES as usize, MONITOR_HEIGHT);
+    }
 
     #[test]
     fn brightness_moves_the_grey_but_not_black_nor_white() {
@@ -1837,6 +1842,18 @@ mod test {
             .filter(|&x| mon.texture.get_pixel(x, 40).0 == [0, 0, 0])
             .count();
         assert_eq!(blacks, 0);
+    }
+}
+
+
+/// What a light sensor (a light gun) sees: the picture as the beam draws it.
+impl bemu_chips::joystick_port::Screen for Monitor {
+    fn size(&self) -> (usize, usize) {
+        (MONITOR_ACTIVE_PIXELS, MONITOR_HEIGHT)
+    }
+
+    fn drawn(&self, x: usize, y: usize) -> Option<[u8; 3]> {
+        self.drawn_pixel(x, y).map(|pixel| pixel.0)
     }
 }
 
