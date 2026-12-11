@@ -102,11 +102,19 @@ impl Arrows {
             ) else {
                 continue;
             };
-            // the start a little below, the end a little above: a link within a line stays two
-            let (from, to) = (from + 2.0, to - 2.0);
+            // the start a little below, the end a little above; within a line, a hook as high as
+            // the row
+            let gap = if link.from.line == link.to.line { 5.0 } else { 2.0 };
+            let (from, to) = (from + gap, to - gap);
             let x = right - MARGIN - lane as f32 * LANE_WIDTH;
             let color = color(link.kind, dark);
-            let stroke = egui::Stroke::new(if highlighted(link) { 2.4 } else { 1.2 }, color);
+            let dashed = matches!(link.kind, FlowKind::ForNext | FlowKind::WhileWend);
+            let width = match (highlighted(link), dashed) {
+                (true, _) => 2.4,
+                (false, true) => 1.6,
+                (false, false) => 1.2,
+            };
+            let stroke = egui::Stroke::new(width, color);
             let points = [
                 egui::pos2(right - 1.0, from),
                 egui::pos2(x, from),
