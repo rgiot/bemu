@@ -1,26 +1,26 @@
 #![cfg(feature = "ext-multiface")]
 //! The Multiface II stopping a program, with a ROM of our own in place of Romantic Robot's (the
-//! same calls to &0065, the same NMI).
+//! same NMI, the same return: &0065, then OUT &FEEA). `BEMU_MF2_ROM` names Romantic Robot's ROM
+//! for the test that runs it (skipped without it).
 
 use bemu::expansion_port::ExpansionPort;
 use bemu::motherboard::{Motherboard, MotherboardBuilder};
 use bemu::multiface::{saved, Multiface2, SIZE};
 use bemu::z80::{HasValue, Reg16};
 
-/// The ROM: a RET at &0065; at &0066 (the NMI), what Romantic Robot's does in short: it calls
-/// &0065 (visible), keeps a byte of its RAM (the CRTC register the program selected) at &8000,
-/// writes &42 at &2000 (its RAM), then calls &0065 again (hidden, paged out). The RET there
-/// returns to &0077 of the CPC's memory: the program's RETN.
+/// The ROM: a RET at &0065; at &0066 (the NMI), what Romantic Robot's does in short: it keeps a
+/// byte of its RAM (the CRTC register the program selected) at &8000, writes &42 at &2000 (its
+/// RAM), then gives the program back: CALL &0065, OUT &FEEA (paged out, hidden). The next opcode
+/// is the CPC's memory's: the program's RETN.
 fn rom() -> Vec<u8> {
     let mut rom = vec![0; SIZE];
     rom[0x65] = 0xc9;
     let handler = cpclib_macros::assemble!(
         "
         org 0x66
-        call 0x65
         ld a,(0x3cff) : ld (0x8000),a
         ld a,0x42 : ld (0x2000),a
-        call 0x65
+        ld bc,0xfeea : call 0x65 : out (c),c
         "
     );
     rom[0x66..0x66 + handler.len()].copy_from_slice(handler);
@@ -59,8 +59,8 @@ loop
     let mut motherboard = builder.build();
     motherboard.plug_expansion(Box::new(Multiface2::new(&rom()).unwrap()));
     motherboard.write_buffer(0x4000, program);
-    // where the Multiface's last RET lands, in the CPC's RAM: the program's way back
-    let back = 0x66 + 3 + 3 + 3 + 2 + 3 + 3;
+    // after the Multiface's OUT, in the CPC's RAM: the program's way back
+    let back = 0x66 + 3 + 3 + 2 + 3 + 3 + 3 + 2;
     motherboard.write_buffer(back, &[0xed, 0x45]); // RETN
     motherboard.write_byte(0x2000, 0x99);
     motherboard.cpu_mut().reg16_mut(Reg16::Pc).set(0x4000);
@@ -81,4 +81,43 @@ loop
     let counted_after = motherboard.read_byte(0x9000);
     run(&mut motherboard, 1000);
     assert_ne!(motherboard.read_byte(0x9000), counted_after, "and it runs on");
+}
+
+/// Romantic Robot's ROM (`BEMU_MF2_ROM`) on a 6128 at BASIC's prompt: the stop button runs it
+/// (its menu waits for a key), R gives BASIC back with the card hidden, and the button works
+/// again.
+#[test]
+fn romantic_robots_rom_stops_and_gives_basic_back() {
+    use bemu::keyboard::CpcKey;
+    let Ok(rom) = std::fs::read(std::env::var("BEMU_MF2_ROM").unwrap_or_default()) else {
+        eprintln!("BEMU_MF2_ROM names no ROM: not checked");
+        return;
+    };
+    let mut motherboard = MotherboardBuilder::default().build();
+    motherboard.plug_expansion(Box::new(Multiface2::new(&rom).unwrap()));
+    // BASIC's prompt
+    run(&mut motherboard, 3_000_000);
+
+    assert!(card(&mut motherboard).stop());
+    run(&mut motherboard, 2_000_000);
+    let pc = motherboard.cpu().reg16(Reg16::Pc).value();
+    let card_state = card(&mut motherboard);
+    assert!(card_state.is_paged() && card_state.is_stopped(), "its menu runs");
+    assert!(pc < 0x4000, "in the card's ROM or RAM: PC {pc:04X}");
+
+    // R: return
+    motherboard.keyboard_mut().set_pressed(CpcKey::R, true);
+    run(&mut motherboard, 400_000);
+    motherboard.keyboard_mut().set_pressed(CpcKey::R, false);
+    run(&mut motherboard, 1_000_000);
+    let card_state = card(&mut motherboard);
+    assert!(
+        !card_state.is_paged() && !card_state.is_visible() && !card_state.is_stopped(),
+        "BASIC given back, the card hidden"
+    );
+
+    // and again
+    assert!(card(&mut motherboard).stop(), "the button works again");
+    run(&mut motherboard, 2_000_000);
+    assert!(card(&mut motherboard).is_paged(), "its menu runs again");
 }

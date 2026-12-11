@@ -7,10 +7,11 @@
 //!   there go to the card's RAM (or nowhere, under its ROM), not to the CPC's.
 //! - **The stop button.** It pages the card in and pulls /NMI: the Z80 runs the card's ROM at
 //!   &0066. Pressing it again does nothing until the program stopped has been given back.
-//! - **Visible and invisible.** The card's ROM calls &0065 (a RET) twice: once when it starts,
-//!   which makes the card visible, and once to give the program back, which pages the card out
-//!   and hides it. Only a visible card answers OUT &FEE8 (page in) and &FEEA (page out). It is
-//!   visible after a reset, so a program can find it, until a stop and its return hide it.
+//! - **Visible and invisible.** Only a visible card answers OUT &FEE8 (page in) and &FEEA (page
+//!   out): it is after a reset (a program can find it) and while its program runs. To give the
+//!   program back, its ROM calls &0065 (a RET), then pages itself out with an OUT &FEEA from its
+//!   RAM (Romantic Robot's 1986 ROM: `LD BC,&FEEA : CALL &0065 : ... JP` to its RAM, `OUT (C),C`
+//!   there): that OUT hides the card, and the stop button works again.
 //! - **The hardware's state.** It keeps what the CPU writes to the Gate Array, the CRTC, the
 //!   PPI's control and the ROM select in its RAM, for its program to save and restore. The ports
 //!   are decoded fully by their high byte.
@@ -58,8 +59,8 @@ pub struct Multiface2 {
     paged: bool,
     /// The stop button was pressed and the program stopped is not given back yet.
     stopped: bool,
-    /// Since the stop, &0065 was called once (the card's program started).
-    started: bool,
+    /// Since the stop, &0065 was called: the program is being given back.
+    leaving: bool,
     /// The ticks /NMI is still pulled.
     nmi: u8,
     /// The address of the opcode being fetched.
@@ -81,7 +82,7 @@ impl Multiface2 {
             visible: true,
             paged: false,
             stopped: false,
-            started: false,
+            leaving: false,
             nmi: 0,
             fetching: None,
         };
@@ -96,7 +97,9 @@ impl Multiface2 {
             return false;
         }
         self.stopped = true;
-        self.started = false;
+        self.leaving = false;
+        // its program uses its ports
+        self.visible = true;
         self.paged = true;
         self.nmi = NMI_TICKS;
         true
@@ -120,21 +123,10 @@ impl Multiface2 {
         &self.ram
     }
 
-    /// &0065 was fetched while the card was paged in.
+    /// &0065 was fetched while the card was paged in (its program gives the stopped one back).
     fn called_0065(&mut self) {
-        if !self.stopped {
-            return;
-        }
-        if !self.started {
-            // its program starts
-            self.started = true;
-            self.visible = true;
-        } else {
-            // it gives the program back
-            self.visible = false;
-            self.paged = false;
-            self.stopped = false;
-            self.started = false;
+        if self.stopped {
+            self.leaving = true;
         }
     }
 
@@ -143,7 +135,15 @@ impl Multiface2 {
         if self.visible {
             match port {
                 0xfee8 => self.paged = true,
-                0xfeea => self.paged = false,
+                0xfeea => {
+                    self.paged = false;
+                    if self.leaving {
+                        // the program given back: hidden, the stop button armed again
+                        self.visible = false;
+                        self.stopped = false;
+                        self.leaving = false;
+                    }
+                }
                 _ => {}
             }
         }
@@ -211,10 +211,8 @@ impl ExpansionDevice for Multiface2 {
             }
         }
         // the opcode fetched: &0065 hides or shows the card, once the fetch is over
-        if port.m1_ends() {
-            if self.fetching.take() == Some(0x0065) {
-                self.called_0065();
-            }
+        if port.m1_ends() && self.fetching.take() == Some(0x0065) {
+            self.called_0065();
         }
 
         if self.nmi > 0 {
@@ -228,7 +226,7 @@ impl ExpansionDevice for Multiface2 {
         self.visible = true;
         self.paged = false;
         self.stopped = false;
-        self.started = false;
+        self.leaving = false;
         self.nmi = 0;
         self.fetching = None;
     }
@@ -296,17 +294,21 @@ mod tests {
     fn the_stop_and_its_return_hide_the_card() {
         let mut card = Multiface2::new(&[0; SIZE]).unwrap();
         assert!(card.stop());
-        assert!(card.is_paged() && card.is_stopped());
+        assert!(card.is_paged() && card.is_stopped() && card.is_visible());
         assert!(!card.stop(), "not twice");
+        // its program pages out and in, to see the CPC's memory: still stopped
+        card.io_write(0xfeea, 0);
+        card.io_write(0xfee8, 0);
+        assert!(card.is_paged() && card.is_stopped());
+        // the return: &0065, then the OUT &FEEA
         card.called_0065();
         assert!(card.is_visible() && card.is_paged());
-        card.called_0065();
+        card.io_write(0xfeea, 0);
         assert!(!card.is_visible() && !card.is_paged() && !card.is_stopped());
         card.io_write(0xfee8, 0);
         assert!(!card.is_paged(), "invisible");
-        // the button works again, and the card's program makes it visible
+        // the button works again, and makes it visible to its program
         assert!(card.stop());
-        card.called_0065();
         assert!(card.is_visible());
         card.reset();
         assert!(card.is_visible() && !card.is_paged() && !card.is_stopped());
