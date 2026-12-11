@@ -523,6 +523,23 @@ impl Monitor {
         (self.x, self.line)
     }
 
+    /// The picture's size (a frame's, [`Self::take_frame`]): its pixels (16 a usec) and lines.
+    pub const PICTURE_SIZE: (usize, usize) = (MONITOR_ACTIVE_PIXELS, MONITOR_HEIGHT);
+
+    /// The picture's pixel (`x`, `y`) of the frame being drawn, if the beam drew it already
+    /// (`None`: it is still to come in this frame, or out of the picture).
+    pub fn drawn_pixel(&self, x: usize, y: usize) -> Option<image::Rgb<u8>> {
+        if x >= MONITOR_ACTIVE_PIXELS || y >= MONITOR_HEIGHT {
+            return None;
+        }
+        let (crop_x, crop_y) = self.crop_origin();
+        // above the picture: the frame starts, nothing drawn yet
+        let beam_y = self.line.checked_sub(crop_y)?;
+        let beam_x = self.x as isize - crop_x;
+        let drawn = y < beam_y || (y == beam_y && (x as isize) < beam_x);
+        drawn.then(|| *self.texture.get_pixel(x as u32, y as u32))
+    }
+
     /// Where the picture starts in beam coordinates (the first pixel of the
     /// visible area: the image's (0, 0)).
     pub fn crop_origin(&self) -> (isize, usize) {

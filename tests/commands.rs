@@ -134,6 +134,12 @@ fn cards_are_plugged_and_unplugged_while_it_runs() {
     assert!(state("joystick-amx-mouse-toggle", &host).checked);
     host.run("joystick-amx-mouse-toggle").unwrap();
     assert!(!state("joystick-amx-mouse-toggle", &host).checked);
+    host.run("joystick-amx-mouse-toggle").unwrap();
+    host.run("joystick-gunstick-toggle").unwrap();
+    assert!(state("joystick-gunstick-toggle", &host).checked);
+    assert!(!state("joystick-amx-mouse-toggle", &host).checked, "one device on the port");
+    host.run("joystick-gunstick-toggle").unwrap();
+    assert!(!state("joystick-gunstick-toggle", &host).checked);
 }
 
 #[test]

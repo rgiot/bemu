@@ -1,6 +1,6 @@
 //! Pointing devices: the host's mouse ([`HostMouse`], as a frontend reports it) and the CPC's
-//! devices it moves. The Kempston mouse sits on the expansion port, the AMX mouse on the
-//! joystick port ([`JoystickPortDevice`]).
+//! devices it moves. The Kempston mouse sits on the expansion port, the AMX mouse and the
+//! Gunstick (a light gun) on the joystick port ([`JoystickPortDevice`]).
 
 use bemu_chips::expansion_port::{ExpansionDevice, ExpansionPort};
 use std::any::Any;
@@ -185,10 +185,79 @@ impl AmxMouse {
     }
 }
 
+/// The Gunstick, MHT's light gun, on the joystick port (matrix line 9): its trigger is bit 4 (the
+/// host's left button), its light sensor bit 1, both low when active. The sensor sees the
+/// screen where the host's pointer is; [`Gunstick::sense`] tells it what is there, as the beam
+/// draws it.
+#[derive(Clone, Debug, Default)]
+pub struct Gunstick {
+    trigger: bool,
+    /// Where it aims on the CPC's picture, 0..1 from its top left (`None`: off the screen).
+    aim: Option<(f32, f32)>,
+    /// The sensor sees light.
+    light: bool,
+    /// The screen under the gun in the last frame: what the sensor sees until the beam draws it
+    /// again.
+    last_frame: [u8; 3],
+}
+
+impl Gunstick {
+    /// How bright the screen must be under the gun for the sensor to see it (the luminance,
+    /// 0..1): grey targets count, red and blue ones don't.
+    pub const THRESHOLD: f32 = 0.45;
+
+    /// The host's mouse moved it (where it aims) and holds its trigger.
+    pub fn update(&mut self, mouse: &HostMouse) {
+        self.trigger = mouse.buttons[0];
+        self.aim = mouse.at;
+    }
+
+    /// Where it aims, in the picture's pixels of `size` (`None`: off the screen).
+    pub fn aim(&self, (width, height): (usize, usize)) -> Option<(usize, usize)> {
+        let (x, y) = self.aim?;
+        let (x, y) = ((x * width as f32) as usize, (y * height as f32) as usize);
+        (x < width && y < height).then_some((x, y))
+    }
+
+    /// The screen under the gun is `rgb`: the sensor sees it if it is bright enough.
+    pub fn sense(&mut self, rgb: [u8; 3]) {
+        let [r, g, b] = rgb.map(f32::from);
+        self.light = (0.299 * r + 0.587 * g + 0.114 * b) / 255.0 > Self::THRESHOLD;
+    }
+
+    /// What the sensor sees while the beam draws a frame of `size` pixels: what `drawn` gives
+    /// under the gun (the frame's pixel, once the beam drew it), else the last frame's.
+    pub fn watch(&mut self, size: (usize, usize), drawn: impl Fn(usize, usize) -> Option<[u8; 3]>) {
+        let rgb = match self.aim(size) {
+            Some((x, y)) => drawn(x, y).unwrap_or(self.last_frame),
+            None => [0; 3],
+        };
+        self.sense(rgb);
+    }
+
+    /// A frame is complete: `pixel` gives its pixels, of `size`.
+    pub fn frame_done(&mut self, size: (usize, usize), pixel: impl Fn(usize, usize) -> [u8; 3]) {
+        self.last_frame = self.aim(size).map_or([0; 3], |(x, y)| pixel(x, y));
+    }
+
+    /// Matrix line 9, `keyboard` the keyboard's (its bit 7, DEL, kept).
+    pub fn line(&self, keyboard: u8) -> u8 {
+        let mut line = 0x7f | (keyboard & 0x80);
+        if self.light {
+            line &= !0x02;
+        }
+        if self.trigger {
+            line &= !0x10;
+        }
+        line
+    }
+}
+
 /// A device on the joystick port (in place of joystick 1: it answers matrix line 9).
 #[derive(Clone, Debug)]
 pub enum JoystickPortDevice {
     AmxMouse(AmxMouse),
+    Gunstick(Gunstick),
 }
 
 impl JoystickPortDevice {
@@ -196,6 +265,7 @@ impl JoystickPortDevice {
     pub fn name(&self) -> &'static str {
         match self {
             Self::AmxMouse(_) => "AMX mouse",
+            Self::Gunstick(_) => "Gunstick",
         }
     }
 
@@ -203,6 +273,7 @@ impl JoystickPortDevice {
     pub fn line(&self, keyboard: u8, now: u64) -> u8 {
         match self {
             Self::AmxMouse(amx) => amx.line(keyboard, now),
+            Self::Gunstick(gun) => gun.line(keyboard),
         }
     }
 }
@@ -210,8 +281,10 @@ impl JoystickPortDevice {
 /// The host's mouse to the CPC's pointing devices plugged, once a poll.
 pub fn apply(motherboard: &mut Motherboard, mouse: &HostMouse) {
     let now = motherboard.t_state_counter().value() as u64;
-    if let Some(JoystickPortDevice::AmxMouse(amx)) = motherboard.joystick_port_device_mut() {
-        amx.update(mouse, now);
+    match motherboard.joystick_port_device_mut() {
+        Some(JoystickPortDevice::AmxMouse(amx)) => amx.update(mouse, now),
+        Some(JoystickPortDevice::Gunstick(gun)) => gun.update(mouse),
+        None => {}
     }
     if let Some(kempston) = motherboard
         .expansion_port_mut()
@@ -294,6 +367,25 @@ mod tests {
         assert_eq!(amx.line(0xff, 0), 0xff & !0x10 & !0x40);
         amx.update(&HostMouse { buttons: [false, true, false], ..Default::default() }, 0);
         assert_eq!(amx.line(0xff, 0), 0xff & !0x20);
+    }
+
+    #[test]
+    fn the_gunstick_fires_and_sees_the_light() {
+        let mut gun = Gunstick::default();
+        assert_eq!(gun.line(0xff), 0xff);
+        gun.update(&HostMouse { buttons: [true, false, false], at: Some((0.5, 0.25)), ..Default::default() });
+        assert_eq!(gun.line(0xff), 0xff & !0x10, "the trigger");
+        assert_eq!(gun.aim((768, 272)), Some((384, 68)));
+        gun.sense([0x80, 0x80, 0x80]);
+        assert_eq!(gun.line(0x7f), 0x7f & !0x10 & !0x02, "grey: light; DEL kept");
+        for dark in [[0xff, 0, 0], [0, 0, 0xff], [0, 0, 0x80], [0, 0, 0]] {
+            gun.sense(dark);
+            assert_eq!(gun.line(0xff) & 0x02, 0x02, "{dark:?}: no light");
+        }
+        gun.sense([0xff, 0xff, 0x80]);
+        assert_eq!(gun.line(0xff) & 0x02, 0, "yellow");
+        gun.update(&HostMouse::default());
+        assert_eq!(gun.aim((768, 272)), None, "off the screen");
     }
 
     #[test]

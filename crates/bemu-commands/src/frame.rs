@@ -25,6 +25,22 @@ pub fn note_io_writes(overlay: &mut Overlay, motherboard: &mut Motherboard, moni
     }
 }
 
+/// A Gunstick's sensor sees the screen where it aims: the pixel of the frame the beam is
+/// drawing once drawn, else the last frame's (`done`: the frame just completed).
+fn watch_gunstick(motherboard: &mut Motherboard, monitor: &Monitor, done: Option<&RgbImage>) {
+    use bemu_core::mice::JoystickPortDevice;
+    let Some(JoystickPortDevice::Gunstick(gun)) = motherboard.joystick_port_device_mut() else {
+        return;
+    };
+    let size = Monitor::PICTURE_SIZE;
+    match done {
+        Some(frame) if frame.dimensions() == (size.0 as u32, size.1 as u32) => {
+            gun.frame_done(size, |x, y| frame.get_pixel(x as u32, y as u32).0)
+        }
+        _ => gun.watch(size, |x, y| monitor.drawn_pixel(x, y).map(|p| p.0)),
+    }
+}
+
 /// Run `motherboard` to its next whole frame (`Some`), until the debugger stops it (a
 /// breakpoint, a step: `None`, the monitor keeping the part of the frame drawn), or for
 /// `max_t_states` (a machine whose CRTC makes no frame: `None`). The overlay notes the I/O
@@ -46,6 +62,7 @@ pub fn run_frame(
                 frame = monitor.take_frame();
             }
         });
+        watch_gunstick(motherboard, monitor, frame.as_ref());
         if let Some(overlay) = overlay.as_deref_mut() {
             note_io_writes(overlay, motherboard, monitor);
         }

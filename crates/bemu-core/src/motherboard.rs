@@ -340,6 +340,8 @@ pub struct MotherboardBuilder {
     kempston_mouse: bool,
     /// An AMX mouse on the joystick port.
     amx_mouse: bool,
+    /// A Gunstick on the joystick port.
+    gunstick: bool,
     /// A DMP2000 printer on the printer port.
     dmp2000: bool,
     /// The files it writes by itself, once idle.
@@ -412,6 +414,12 @@ impl MotherboardBuilder {
     /// Plug an AMX mouse on the joystick port (in place of joystick 1).
     pub fn plug_amx_mouse(&mut self) -> &mut Self {
         self.amx_mouse = true;
+        self
+    }
+
+    /// Plug a Gunstick (a light gun) on the joystick port (in place of joystick 1).
+    pub fn plug_gunstick(&mut self) -> &mut Self {
+        self.gunstick = true;
         self
     }
 
@@ -552,6 +560,11 @@ impl MotherboardBuilder {
         }
         if self.amx_mouse {
             motherboard.set_joystick_port_device(Some(crate::mice::JoystickPortDevice::AmxMouse(
+                Default::default(),
+            )));
+        }
+        if self.gunstick {
+            motherboard.set_joystick_port_device(Some(crate::mice::JoystickPortDevice::Gunstick(
                 Default::default(),
             )));
         }

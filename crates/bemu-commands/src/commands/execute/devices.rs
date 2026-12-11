@@ -291,6 +291,16 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             mb.set_joystick_port_device(device);
             done()
         }
+        "joystick-gunstick-toggle" => {
+            use bemu_core::mice::JoystickPortDevice;
+            let mb = target.motherboard_mut();
+            let device = match mb.joystick_port_device() {
+                Some(JoystickPortDevice::Gunstick(_)) => None,
+                _ => Some(JoystickPortDevice::Gunstick(Default::default())),
+            };
+            mb.set_joystick_port_device(device);
+            done()
+        }
         "expansion-kempston-mouse-toggle" => {
             use bemu_core::mice::KempstonMouse;
             let mb = target.motherboard_mut();
@@ -518,6 +528,10 @@ pub(super) fn state(id: &str, cx: &StateCx) -> Option<CommandState> {
         "joystick-amx-mouse-toggle" => CommandState::checked(matches!(
             mb.joystick_port_device(),
             Some(bemu_core::mice::JoystickPortDevice::AmxMouse(_))
+        )),
+        "joystick-gunstick-toggle" => CommandState::checked(matches!(
+            mb.joystick_port_device(),
+            Some(bemu_core::mice::JoystickPortDevice::Gunstick(_))
         )),
         "expansion-kempston-mouse-toggle" => {
             CommandState::checked(mb.has_expansion::<bemu_core::mice::KempstonMouse>())

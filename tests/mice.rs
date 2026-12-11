@@ -86,3 +86,63 @@ loop
     run(&mut motherboard, 2 * 4_000_000 / 300);
     assert_eq!(line(&motherboard), 0xff & !0x20, "the steps sent");
 }
+
+/// A Gunstick aimed at the middle of a screen of `ink` (a hardware colour: the border and
+/// every pen), its trigger pulled: what a program reading line 9 sees after a few frames.
+fn gunstick_sees(ink: u8) -> u8 {
+    let mut program = cpclib_macros::assemble!(
+        "
+        org 0x100
+        di
+        ; the firmware's CRTC: 40x25 characters of 8 lines, 50 Hz
+        ld hl,crtc : ld c,0
+crtc_loop
+        ld b,0xbc : out (c),c : ld a,(hl) : inc hl : inc b : out (c),a
+        inc c : ld a,c : cp 14 : jr nz,crtc_loop
+        ; the border and the 16 pens: the ink (patched below)
+        ld bc,0x7f10 : out (c),c : ld a,(ink) : out (c),a
+        ld c,0 : ld e,16
+pens
+        out (c),c : out (c),a : inc c : dec e : jr nz,pens
+        ; line 9 through the PSG's register 14
+        ld bc,0xf782 : out (c),c
+        ld bc,0xf40e : out (c),c
+        ld bc,0xf6c0 : out (c),c
+        ld bc,0xf600 : out (c),c
+        ld bc,0xf792 : out (c),c
+loop
+        ld bc,0xf649 : out (c),c
+        ld b,0xf4 : in a,(c) : ld (0x4000),a
+        jr loop
+crtc
+        db 63,40,46,0x8e,38,0,25,30,0,7,0,0,0x30,0
+ink
+        db 0
+        "
+    )
+    .to_vec();
+    let at = program.len() - 1;
+    program[at] = 0x40 | ink;
+    let mut builder = MotherboardBuilder::default();
+    builder.disable_lower_rom().disable_upper_rom().plug_gunstick();
+    let mut motherboard = builder.build();
+    motherboard.write_buffer(0x100, &program);
+    motherboard.cpu_mut().reg16_mut(Reg16::Pc).set(0x100);
+    bemu::mice::apply(
+        &mut motherboard,
+        &HostMouse { buttons: [true, false, false], at: Some((0.5, 0.5)), ..Default::default() },
+    );
+    let mut monitor = bemu::monitor::Monitor::default();
+    for _ in 0..4 {
+        bemu::frame::run_frame(&mut motherboard, &mut monitor, None, None, 2 * bemu::frame::FRAME_T_STATES);
+    }
+    motherboard.read_byte(0x4000)
+}
+
+#[test]
+fn the_gunstick_sees_a_white_screen_not_a_black_one() {
+    // bright white: the trigger and the light
+    assert_eq!(gunstick_sees(0x0b), 0xff & !0x10 & !0x02);
+    // black: the trigger only
+    assert_eq!(gunstick_sees(0x14), 0xff & !0x10);
+}
