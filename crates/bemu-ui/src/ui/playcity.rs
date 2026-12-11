@@ -41,7 +41,7 @@ fn card_ui(ui: &mut egui::Ui, mb: &Motherboard, card: &bemu_core::sound_cards::P
         egui::CollapsingHeader::new(egui::RichText::new(name).strong())
             .id_salt(id)
             .default_open(true)
-            .show(ui, |ui| super::psg::show_chip(ui, mb, ay, clock, id));
+            .show(ui, |ui| super::psg::show_chip(ui, mb, ay, clock, id, None));
     }
 }
 

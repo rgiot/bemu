@@ -68,17 +68,19 @@ pub(crate) fn envelope_levels(shape: u8) -> Vec<u8> {
 }
 
 pub fn show(ui: &mut egui::Ui, mb: &Motherboard) {
-    show_chip(ui, mb, mb.psg(), PSG_HZ, "psg-window");
+    show_chip(ui, mb, mb.psg(), PSG_HZ, "psg-window", Some("the keyboard"));
 }
 
 /// An AY (the CPC's, a PlayCity's), clocked at `clock_hz`; `id` keeps its heat and levels
-/// apart from the other AYs'. `mb` gives the machine's time (a paused one adds no levels).
+/// apart from the other AYs'. `mb` gives the machine's time (a paused one adds no levels);
+/// `port_a` names what its port A reads as an input (the CPC's: the keyboard).
 pub fn show_chip(
     ui: &mut egui::Ui,
     mb: &Motherboard,
     psg: &bemu_chips::psg::Psg,
     clock_hz: f64,
     id: &str,
+    port_a: Option<&str>,
 ) {
     let reg = |r: u8| psg.register(r);
     let salt = id;
@@ -148,10 +150,10 @@ pub fn show_chip(
             ui.monospace(format!(
                 "Port A    &{:02X} ({})",
                 reg(14),
-                match (state.port_a_input, std::ptr::eq(psg, mb.psg())) {
-                    (true, true) => "input: the keyboard",
-                    (true, false) => "input",
-                    (false, _) => "output",
+                match (state.port_a_input, port_a) {
+                    (true, Some(source)) => format!("input: {source}"),
+                    (true, None) => "input".to_string(),
+                    (false, _) => "output".to_string(),
                 }
             ));
         });
