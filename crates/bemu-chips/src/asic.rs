@@ -145,9 +145,18 @@ const PSG_ACCESS_FIRST_US: u8 = 2;
 
 /// Ticks (mode 2 pixels) between a write to a sprite's magnification and the sprite drawn with
 /// it (a write to its position or pixels acts at once). Roudoudou's stress test, against ACE-DL:
-/// a sprite switched off and on again during the line by its magnification is cut 5 pixels right
-/// of where the same writes to its Y cut it (4 or 6 leave a pixel either way).
-const MAGNIFICATION_WRITE_DELAY_TICKS: u8 = 5;
+/// a sprite switched off and on again during the line by its magnification is cut 4 pixels (a
+/// read of the ASIC) right of where the same writes to its Y cut it (3 or 5 leave a pixel either
+/// way).
+const MAGNIFICATION_WRITE_DELAY_TICKS: u8 = 4;
+
+/// Ticks (mode 2 pixels) between a write to the ASIC's palette registers (&6400-&643F) and the
+/// colours displayed with it, further than the Gate Array's lookup (`PALETTE_LOOKUP_LAG_TICKS`).
+/// Roudoudou's dma, split and stress tests, against ACE-DL, had every such colour change 2 pixels
+/// early without it (1 or 3 leave them a pixel off). A write through the Gate Array's port acts at
+/// once: Shaker's A9 on a real 6128+ (split rasters on ink 0 with OUTI) has its bars where bemu
+/// had them, 2 pixels before a character boundary, not on it.
+const PALETTE_WRITE_DELAY_TICKS: u8 = 2;
 
 /// A DMA channel seen from outside (see [`Asic::dma_channels`]).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -595,6 +604,8 @@ impl Asic {
             *entry = u16::from(chunk[0x880 + index * 2])
                 | (u16::from(chunk[0x881 + index * 2] & 0x0f) << 8);
         }
+        video.shown_palette = video.palette;
+        video.palette_due = [0; 32];
         self.pri = chunk[0x8c0];
         video.pri_active = self.pri != 0;
         self.splt = chunk[0x8c1];
@@ -850,6 +861,11 @@ pub struct AsicVideo {
     /// RMR2: bits 4-3 where the lower ROM is (and the register page), bits 2-0 its page.
     pub rmr2: u8,
     pub palette: [u16; 32],
+    /// The palette the colours are displayed with: a write reaches it
+    /// [`PALETTE_WRITE_DELAY_TICKS`] after the register (`palette_due`, the ticks to go for each
+    /// entry, 0 for none).
+    shown_palette: [u16; 32],
+    palette_due: [u8; 32],
     sprite_data: [[u8; 256]; 16],
     /// The position registers as written (X, Y: low then high byte).
     sprite_position: [[u8; 4]; 16],
@@ -889,6 +905,8 @@ impl Default for AsicVideo {
             unlocked: false,
             rmr2: 0,
             palette: [palette_entry(INK_LEVELS[20]); 32],
+            shown_palette: [palette_entry(INK_LEVELS[20]); 32],
+            palette_due: [0; 32],
             sprite_data: [[0; 256]; 16],
             sprite_position: [[0; 4]; 16],
             sprite_magnification: [0; 16],
@@ -925,7 +943,11 @@ impl AsicVideo {
 
     /// The Gate Array's port sets pen `pen` (16: the border) to the hardware ink `ink`.
     pub fn set_ink(&mut self, pen: u8, ink: u8) {
-        self.palette[usize::from(pen)] = palette_entry(INK_LEVELS[usize::from(ink & 0x1f)]);
+        // (at once: see PALETTE_WRITE_DELAY_TICKS)
+        let entry = palette_entry(INK_LEVELS[usize::from(ink & 0x1f)]);
+        self.palette[usize::from(pen)] = entry;
+        self.shown_palette[usize::from(pen)] = entry;
+        self.palette_due[usize::from(pen)] = 0;
     }
 
     /// Palette entry `index` (0-15 pens, 16 border, 17-31 sprite colours 1-15) as levels for the
@@ -959,8 +981,10 @@ impl AsicVideo {
         self.palette[index & 31]
     }
 
+    /// The colour palette entry `index` is displayed with now (see
+    /// [`PALETTE_WRITE_DELAY_TICKS`]).
     pub fn rgb(&self, index: usize) -> crate::ga::RgbLevels {
-        let entry = self.palette[index];
+        let entry = self.shown_palette[index];
         let level = |nibble: u16| f32::from((nibble & 0x0f) as u8) * 100.0 / 15.0;
         (level(entry >> 4), level(entry >> 8), level(entry)).into()
     }
@@ -975,12 +999,14 @@ impl AsicVideo {
     }
 
     fn write_palette(&mut self, address: u16, value: u8) {
-        let entry = &mut self.palette[usize::from((address >> 1) & 0x1f)];
+        let index = usize::from((address >> 1) & 0x1f);
+        let entry = &mut self.palette[index];
         *entry = if address & 1 == 0 {
             (*entry & 0x0f00) | u16::from(value)
         } else {
             (*entry & 0x00ff) | (u16::from(value & 0x0f) << 8)
         };
+        self.palette_due[index] = PALETTE_WRITE_DELAY_TICKS + 1;
     }
 
     /// Sprite data keeps the 4 low bits ("Extra CPC Plus Hardware Information").
@@ -999,7 +1025,7 @@ impl AsicVideo {
             offset @ 0..=3 => self.sprite_position[sprite][usize::from(offset)] = value,
             _ => {
                 self.sprite_magnification[sprite] = value & 0x0f;
-                self.magnification_due[sprite] = MAGNIFICATION_WRITE_DELAY_TICKS;
+                self.magnification_due[sprite] = MAGNIFICATION_WRITE_DELAY_TICKS + 1;
             }
         }
         self.line = None;
@@ -1075,9 +1101,21 @@ impl AsicVideo {
         self.line = Some(y);
     }
 
-    /// A tick (a mode 2 pixel) went by: the magnifications written
-    /// [`MAGNIFICATION_WRITE_DELAY_TICKS`] ago reach the sprites.
+    /// A tick (a mode 2 pixel) begins: the magnifications written
+    /// [`MAGNIFICATION_WRITE_DELAY_TICKS`] ticks ago reach the sprites, the palette entries
+    /// written [`PALETTE_WRITE_DELAY_TICKS`] ticks ago the display (a write the tick before acts
+    /// on this tick without a delay: the countdowns start one higher).
     pub(crate) fn pixel_tick(&mut self) {
+        for index in 0..32 {
+            match self.palette_due[index] {
+                0 => {}
+                1 => {
+                    self.palette_due[index] = 0;
+                    self.shown_palette[index] = self.palette[index];
+                }
+                due => self.palette_due[index] = due - 1,
+            }
+        }
         for sprite in 0..16 {
             match self.magnification_due[sprite] {
                 0 => {}
@@ -1304,7 +1342,7 @@ mod test {
         asic.write(&mut video, 0x6004, 0b1001);
         asic.write(&mut video, 0x600c, 0b0101);
         video.byte_fetched(2, false, 1, 0); // line 8, X 32
-        for tick in 0..MAGNIFICATION_WRITE_DELAY_TICKS {
+        for tick in 0..=MAGNIFICATION_WRITE_DELAY_TICKS {
             assert_eq!(video.sprite_pen(0), 0, "the magnifications are not there yet ({tick})");
             video.pixel_tick();
         }

@@ -25,9 +25,9 @@ const ACE_OFFSET: (u32, u32) = (1, 4);
 /// Two pixels differ when their RGB values are this far apart, summed.
 const PIXEL_TOLERANCE: i32 = 60;
 
-/// A test passes when at most this share (%) of the compared pixels differ (atboot and dma: about
-/// 0.1 %, bemu's palette changes landing 2 pixels left of ACE's).
-const MATCHING: f64 = 0.2;
+/// A test passes when at most this share (%) of the compared pixels differ (they all match ACE to
+/// the pixel).
+const MATCHING: f64 = 0.01;
 
 /// The tests bemu does not pass yet: the share (%) of the compared pixels that differ from ACE
 /// now, and what differs.
@@ -153,7 +153,7 @@ fn check(name: &str) {
     };
     let out = std::env::temp_dir().join(format!("bemu_plus_roudoudou_{name}"));
     map.save(out.join("differing.png")).unwrap();
-    println!("{name}: {share:.2} % of the pixels differ from ACE (pictures in {})", out.display());
+    println!("{name}: {share:.3} % of the pixels differ from ACE (pictures in {})", out.display());
 
     match KNOWN_DIFFERENCES.iter().find(|(n, _, _)| *n == name) {
         None => assert!(
