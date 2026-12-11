@@ -100,7 +100,11 @@ impl Cartridge {
 }
 
 /// The sequence written to the CRTC's select register (&BCxx) that opens the lock, after a
-/// non-zero byte then a zero (Arnold V 2.11). The same without its last byte closes it.
+/// non-zero byte then a zero (Arnold V 2.11): 13 bytes the ASIC's shift registers check, then the
+/// "STATE" byte, &CD to open the lock and any other value to close it, then the "EOK" byte, any
+/// value, which takes the ASIC out of the sequence and gives the CRTC's register selection back
+/// (the user's notes on RMR2; Roudoudou's atboot cartridge sends &87 there and the real 6128+
+/// opens, as ACE-DL does). The usual &EE is kept here as the EOK byte the sequence is written with.
 const UNLOCK_SEQUENCE: [u8; 15] = [
     0xff, 0x77, 0xb3, 0x51, 0xa8, 0xd4, 0x62, 0x39, 0x9c, 0x46, 0x2b, 0x15, 0x8a, 0xcd, 0xee,
 ];
@@ -135,6 +139,9 @@ const DMA_EXECUTE_DELAY_US: u8 = 3;
 
 /// Microseconds a DMA LOAD lasts (Arnold V 2.6: "at least 8 cycles").
 const DMA_LOAD_US: u8 = 8;
+
+/// Microseconds a CPU access to the PPI that starts with a LOAD's hold of the PSG delays it.
+const PSG_ACCESS_FIRST_US: u8 = 2;
 
 /// A DMA channel seen from outside (see [`Asic::dma_channels`]).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -224,6 +231,10 @@ pub struct Asic {
     /// The channels active on this line, and the microsecond their last execution ends.
     dma_active: [bool; 3],
     dma_end: u8,
+    /// The microseconds of the DMA's line (bit n: `dma_us` n) a LOAD holds the PSG in, and the
+    /// first of each LOAD's.
+    psg_busy: u64,
+    psg_busy_first: u64,
     /// The analogue inputs (6 bits each).
     adc: [u8; 8],
 }
@@ -249,6 +260,8 @@ impl Default for Asic {
             dma_us: None,
             dma_active: [false; 3],
             dma_end: 0,
+            psg_busy: 0,
+            psg_busy_first: 0,
             adc: ADC_IDLE,
         }
     }
@@ -288,11 +301,14 @@ impl Asic {
             _ => LockSequence::NonZero,
         };
         self.lock = match self.lock {
+            // the EOK byte, any value, ends the sequence
             LockSequence::Matched(n) if n + 1 == UNLOCK_SEQUENCE.len() => {
-                // the sequence played up to its last byte: EE opens the lock, anything else
-                // closes it
-                self.unlocked = value == UNLOCK_SEQUENCE[n];
                 restart(value, self.last_select)
+            }
+            // the STATE byte: &CD opens the lock, anything else closes it
+            LockSequence::Matched(n) if n + 2 == UNLOCK_SEQUENCE.len() => {
+                self.unlocked = value == UNLOCK_SEQUENCE[n];
+                LockSequence::Matched(n + 1)
             }
             LockSequence::Matched(n) if value == UNLOCK_SEQUENCE[n] => LockSequence::Matched(n + 1),
             _ => restart(value, self.last_select),
@@ -310,6 +326,31 @@ impl Asic {
     /// analogue port, &3F or 0 with nothing plugged).
     pub fn set_analogue_input(&mut self, channel: usize, value: u8) {
         self.adc[channel & 7] = value & 0x3f;
+    }
+
+    /// A DMA LOAD holds the PSG: a CPU access to the PPI waits until it is free (Roudoudou's
+    /// atboot and dma cartridges, ACE-DL and a real 6128+: atboot's wait-state loop locks onto the
+    /// LOADs, dma's bars end where the LOAD lets their OUTs go).
+    pub fn psg_busy(&self) -> bool {
+        self.dma_us
+            .is_some_and(|us| us < 64 && self.psg_busy & (1u64 << us) != 0)
+    }
+
+    /// A CPU access to the PPI starts: in a LOAD's first microsecond it goes first and that
+    /// LOAD and the ones after it wait 2 us, the access waiting for them (dma: the first bar of
+    /// each step is 2 us longer, the second channel's LOAD later too, as ACE-DL draws them).
+    pub fn psg_access_starts(&mut self) {
+        let Some(us) = self.dma_us.filter(|&us| us < 64) else {
+            return;
+        };
+        if self.psg_busy_first & (1u64 << us) == 0 {
+            return;
+        }
+        let before = (1u64 << us) - 1;
+        let later = |mask: u64| (mask & before) | ((mask & !before) << PSG_ACCESS_FIRST_US);
+        self.psg_busy = later(self.psg_busy);
+        self.psg_busy_first = later(self.psg_busy_first);
+        self.dma_end += PSG_ACCESS_FIRST_US;
     }
 
     /// A DMA channel requests an interrupt.
@@ -575,6 +616,8 @@ impl Asic {
             }
         }
         self.dma_us = None;
+        self.psg_busy = 0;
+        self.psg_busy_first = 0;
         video.rmr2 = chunk[0x8f5] & 0x1f;
         self.unlocked = chunk[0x8f6] != 0;
         video.unlocked = self.unlocked;
@@ -675,11 +718,21 @@ impl Asic {
         if us == fetches {
             // all fetched: the executions follow, one after the other
             let mut at = fetches + 1 + DMA_EXECUTE_DELAY_US;
+            self.psg_busy = 0;
+            self.psg_busy_first = 0;
             for &channel in &active {
                 let dma = &mut self.dma[channel];
                 dma.execute_at = at;
                 at += match dma.fetched {
-                    Some(instruction) if instruction & 0x7000 == 0 => DMA_LOAD_US,
+                    Some(instruction) if instruction & 0x7000 == 0 => {
+                        // the PSG is the LOAD's for the last 7 us of its 8 counted from the end
+                        // of the fetches, without the delay the flags and interrupts show
+                        // (atboot's lock and dma's steps, against ACE-DL)
+                        let first = dma.execute_at - DMA_EXECUTE_DELAY_US + 1;
+                        self.psg_busy |= ((1u64 << (DMA_LOAD_US - 1)) - 1) << first;
+                        self.psg_busy_first |= 1u64 << first;
+                        DMA_LOAD_US
+                    }
                     _ => 1,
                 };
             }
@@ -1036,7 +1089,7 @@ mod test {
     }
 
     #[test]
-    fn the_lock_opens_with_the_sequence_and_closes_without_its_last_byte() {
+    fn the_lock_opens_with_the_sequence_and_closes_with_another_state_byte() {
         let mut asic = Asic::default();
         write_sequence(
             &mut asic,
@@ -1050,7 +1103,26 @@ mod test {
             &mut asic,
             &[
                 0x01, 0x00, 0xff, 0x77, 0xb3, 0x51, 0xa8, 0xd4, 0x62, 0x39, 0x9c, 0x46, 0x2b, 0x15,
-                0x8a, 0xcd, 0xa5,
+                0x8a, 0xa5, 0xee,
+            ],
+        );
+        assert!(!asic.unlocked());
+        // any EOK byte (Roudoudou's atboot: &87): the lock is open from the STATE byte on
+        write_sequence(
+            &mut asic,
+            &[
+                0x05, 0x00, 0xff, 0x77, 0xb3, 0x51, 0xa8, 0xd4, 0x62, 0x39, 0x9c, 0x46, 0x2b, 0x15,
+                0x8a, 0xcd,
+            ],
+        );
+        assert!(asic.unlocked());
+        write_sequence(&mut asic, &[0x87]);
+        assert!(asic.unlocked());
+        write_sequence(
+            &mut asic,
+            &[
+                0x01, 0x00, 0xff, 0x77, 0xb3, 0x51, 0xa8, 0xd4, 0x62, 0x39, 0x9c, 0x46, 0x2b, 0x15,
+                0x8a, 0x00,
             ],
         );
         assert!(!asic.unlocked());
@@ -1208,6 +1280,53 @@ mod test {
             }
         }
         None
+    }
+
+    /// Runs one DMA line of channels 0 and 1 (a LOAD each) and gives the microseconds the PSG is
+    /// held in; a CPU access to the PPI starts at `access_at`.
+    fn psg_held(access_at: Option<u8>) -> Vec<u8> {
+        let mut asic = Asic::default();
+        let mut video = AsicVideo::default();
+        let mut psg = crate::psg::Psg::default();
+        let read = |_| 0;
+        for sar in [0x6c00, 0x6c04] {
+            asic.write(&mut video, sar, 0x00);
+            asic.write(&mut video, sar + 1, 0x01);
+        }
+        asic.write(&mut video, 0x6c0f, 0x03);
+        asic.start_dma_line();
+        let mut held = Vec::new();
+        for us in 1..30 {
+            if asic.dma_us.is_none() {
+                break;
+            }
+            asic.dma_us = Some(us);
+            asic.dma_microsecond(us, &mut psg, read);
+            if access_at == Some(us) {
+                asic.psg_access_starts();
+            }
+            if asic.psg_busy() {
+                held.push(us);
+            }
+        }
+        held
+    }
+
+    #[test]
+    fn a_dma_load_holds_the_psg_for_7_us_from_the_end_of_the_fetches() {
+        // fetches at 1 and 2, the LOADs' 8 us from 3 and 11, the PSG held for their last 7
+        let expected: Vec<u8> = (4..11).chain(12..19).collect();
+        assert_eq!(psg_held(None), expected);
+        // an access later than a LOAD's first microsecond waits for it, the LOADs as they were
+        assert_eq!(psg_held(Some(5)), expected);
+    }
+
+    #[test]
+    fn an_access_in_a_loads_first_microsecond_delays_the_loads_from_there() {
+        let delayed: Vec<u8> = (6..13).chain(14..21).collect();
+        assert_eq!(psg_held(Some(4)), delayed);
+        let second: Vec<u8> = (4..11).chain(14..21).collect();
+        assert_eq!(psg_held(Some(12)), second);
     }
 
     #[test]

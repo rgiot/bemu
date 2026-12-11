@@ -99,6 +99,10 @@ pub struct Motherboard {
     fdc_read_active: bool,
     /// What a read of a port nothing decodes returns.
     floating_bus: u8,
+    /// Ticks the CPU's I/O cycle has been held by the ASIC (a DMA LOAD on the PSG), and whether
+    /// the PSG was seen held since.
+    io_hold_ticks: u32,
+    io_hold_seen_busy: bool,
     /// The byte latched onto the data bus for the currently active input
     /// cycle (see `fdc_read_active`) - held steady and reused across the
     /// cycle's repeated ticks instead of re-deriving it (which would
@@ -199,6 +203,8 @@ impl Default for Motherboard {
             last_traced_pc: 0,
             fdc_read_active: false,
             floating_bus: 0xff,
+            io_hold_ticks: 0,
+            io_hold_seen_busy: false,
             cached_input_byte: 0xff,
             input_ticks: 0,
             psg: Default::default(),
@@ -929,6 +935,39 @@ impl Motherboard {
         self.restart();
     }
 
+    /// The CPC+ ASIC holds /WAIT on an I/O cycle to the PPI (A11 low) while a DMA LOAD has the
+    /// PSG, before the port sees it, in whole microseconds, until the LOAD lets the PSG go (see
+    /// [`bemu_chips::asic::Asic::psg_busy`]).
+    fn hold_io_for_the_asic(&mut self) {
+        let Some(asic) = &mut self.asic else {
+            return;
+        };
+        let held = self.io_hold_ticks != 0;
+        let hold = if held {
+            let busy = asic.psg_busy();
+            self.io_hold_seen_busy |= busy;
+            busy || !self.io_hold_seen_busy || !self.io_hold_ticks.is_multiple_of(4)
+        } else {
+            let hold = asic.psg_busy()
+                && self
+                    .cpu
+                    .io_cycle_starting()
+                    .is_some_and(|port| port & 0x0800 == 0);
+            if hold {
+                asic.psg_access_starts();
+            }
+            self.io_hold_seen_busy = asic.psg_busy();
+            hold
+        };
+        if hold {
+            self.io_hold_ticks += 1;
+            self.cpu.set_pin(Z80Pin::Neg_WAIT, false);
+        } else if held {
+            self.io_hold_ticks = 0;
+            self.cpu.set_pin(Z80Pin::Neg_WAIT, true);
+        }
+    }
+
     #[inline]
     fn stabilize_run(&mut self) {
         self.reset();
@@ -1146,6 +1185,7 @@ impl Motherboard {
         self.handle_read_access();
 
         if self.cpu.is_activated() {
+            self.hold_io_for_the_asic();
             self.cpu.tick(); // Virtually uses 4 cycles
             self.t_state_counter.inc();
 

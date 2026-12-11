@@ -463,6 +463,26 @@ impl Z80 {
         )
     }
 
+    /// The port of the I/O cycle about to start (the T1 of an Input or Output M-cycle), for a chip
+    /// that holds /WAIT before the port sees it.
+    pub fn io_cycle_starting(&self) -> Option<u16> {
+        match self.next_state {
+            MCycle::Input(TState::T1, nb) => Some(
+                self.get_read_address_from_opcode_information()
+                    .wrapping_add(nb as u16),
+            ),
+            MCycle::Output(TState::T1, _) => {
+                let info = self.opcode_information()?;
+                Some(if info.compute_between_read_write() {
+                    self.get_address_from_pins()
+                } else {
+                    self.get_write_address_from_opcode_information()
+                })
+            }
+            _ => None,
+        }
+    }
+
     /// During the fetch cycle, the CPU collected the information to obtain the address to read/write
     /// This method obtains it
     fn get_read_address_from_opcode_information(&self) -> u16 {
@@ -2270,7 +2290,12 @@ impl Z80 {
             return;
         }
         let im2 = self.im == InterruptMode::Mode2;
-        self.wz.set(if im2 { 0 } else { 0x38 });
+        // IM 0: the RST on the bus (&FF, RST &38, without a device driving it)
+        let rst = match (self.im, self.interrupt_vector) {
+            (InterruptMode::Mode0, Some(byte)) if byte & 0xc7 == 0xc7 => u16::from(byte & 0x38),
+            _ => 0x38,
+        };
+        self.wz.set(if im2 { 0 } else { rst });
         self.im2_stage = u8::from(im2);
         // the response of an IM 1 interrupt lasts 5 us (ACCC 27.4), two more
         // than the M1 and the two pushes
@@ -2591,7 +2616,33 @@ impl Chip for Z80 {
                 // /M1 is only low during T1-T2 (already released in T2)
                 self.set_pin(Z80Pin::Neg_M1, true);
                 self.set_pin(Z80Pin::Neg_RFSH, true);
-                self.simulate_call_0x38_after_fetch();
+                match self.interrupt_vector {
+                    // IM 0: the byte on the bus is an instruction, executed where the program
+                    // is. One without operand nor memory access runs there (the CPC+'s ASIC
+                    // drives its vector in every mode: &04, INC B, or &06 with IVR at 0, so an IM 0
+                    // interrupt does not go to &38 there, as on the real 6128+ and ACE-DL:
+                    // Roudoudou's atboot prints "IM 00"). An RST (&FF on a plain CPC, where the
+                    // pull-ups give it) is a call, below; the other instructions too, still.
+                    Some(byte)
+                        if self.im == InterruptMode::Mode0
+                            && !self.nmi_in_progress
+                            && byte & 0xc7 != 0xc7
+                            && !matches!(byte, 0xcb | 0xdd | 0xed | 0xfd | 0x76)
+                            && {
+                                let info = &OPCODE_PREFIX[usize::from(byte)];
+                                info.nb_additional_opcode_bytes == 0
+                                    && info.nb_bytes_to_read == 0
+                                    && info.nb_bytes_to_write == 0
+                            } =>
+                    {
+                        self.ir.set(byte);
+                        self.next_state = MCycle::FetchOpcode(TState::T4, 0, OpcodePrefix::None);
+                        if self.decode_step() {
+                            self.execute_step();
+                        }
+                    }
+                    _ => self.simulate_call_0x38_after_fetch(),
+                }
             }
 
             MCycle::FetchOpcode(TState::T4, nb, prefix) => {
