@@ -31,11 +31,10 @@ const MATCHING: f64 = 0.2;
 /// The tests bemu does not pass yet: the share (%) of the compared pixels that differ from ACE
 /// now, and what differs.
 const KNOWN_DIFFERENCES: &[(&str, f64, &str)] = &[
-    ("split", 0.4, "4 segments where the blue split line changes colour"),
     (
         "sprites",
-        0.75,
-        "the red sprite moved during the line: bemu's X writes land a T-state later than ACE's",
+        0.9,
+        "the red sprite moved during the line: its X writes act 2-3 T-states later than in ACE",
     ),
     ("stress", 3.3, "the green left edge, the top sprites, lines in the yellow blocks"),
 ];

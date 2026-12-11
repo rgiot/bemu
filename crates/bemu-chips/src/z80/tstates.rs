@@ -293,6 +293,46 @@ fn run_cycles(cycles: &[Cycle]) -> BusTiming {
     }
 }
 
+/// The T-states (from the start of an aligned instruction, through the Gate Array's /WAIT) on
+/// which the last `writes` memory cycles of the instruction, its memory writes, start their T2:
+/// /WR goes active then, whatever /WAIT does after. `prefix` as for [`cpc_bus_timing`].
+pub fn memory_write_t_states(prefix: u8, op: u8, taken: bool, writes: usize) -> Vec<u32> {
+    let prefix = match prefix {
+        0xcb => OpcodePrefix::Cb,
+        0xed => OpcodePrefix::Ed,
+        0xdd => OpcodePrefix::Dd,
+        0xfd => OpcodePrefix::Fd,
+        0xdc => OpcodePrefix::DdCb,
+        0xfc => OpcodePrefix::FdCb,
+        _ => OpcodePrefix::None,
+    };
+    let cycles = cycles(prefix, op, taken, false);
+    let bus = cycles.iter().filter(|c| matches!(c, B(_))).count();
+    let waits_from = |sample: u32| -> u32 {
+        let mut s = sample;
+        while s % 4 != FREE_T_STATE {
+            s += 1;
+        }
+        s - sample
+    };
+    let (mut t, mut seen, mut out) = (0u32, 0usize, Vec::new());
+    for c in cycles {
+        match c {
+            B(n) => {
+                let waits = waits_from(t + 1);
+                if seen + writes >= bus {
+                    out.push(t + 1);
+                }
+                seen += 1;
+                t += u32::from(n) + waits;
+            }
+            IO => t += 4 + waits_from(t + 2),
+            I(n) => t += u32::from(n),
+        }
+    }
+    out
+}
+
 /// The CPC timing of an instruction (`prefix` as the first byte: 0, CB, ED, DD, FD; 0xDC/0xFC
 /// for DD CB/FD CB): its T-states once stretched by the Gate Array, and where its I/O falls.
 pub fn cpc_bus_timing(prefix: u8, op: u8, taken: bool, repeat: bool) -> BusTiming {

@@ -298,6 +298,11 @@ pub struct Z80 {
     /// (Kevin Thacker's acid test "ld a,r/ld a,i p/v int test": LD A,I has 3 of them).
     instr_t: u32,
     int_first_t: Option<u32>,
+    /// The `instr_t` the memory write being made is due on (its /WR at the start of the real
+    /// write cycle's T2, see `memory_write_t_states`), and whether the writes are an interrupt
+    /// response's pushes (left as they are).
+    write_due_t: Option<u32>,
+    interrupt_response: bool,
 
     /// IM 2 response: 0 = none, 1 = the return address is being pushed, 2 = the
     /// vector is being read (address `I<<8 | #FF`, the data bus being pulled up).
@@ -461,6 +466,31 @@ impl Z80 {
         self.get_address_from_address_source(
             &self.opcode_information.as_ref().unwrap().write_address,
         )
+    }
+
+    /// The `instr_t` on which the instruction's memory write number `nb` is due: /WR goes active
+    /// at the start of the T2 of its write cycle, the Gate Array's /WAIT only stretching the
+    /// cycle after it (Roudoudou's split: the bars of PUSH, LD (IY+d),A, LD (HL),n... where ACE-DL
+    /// and a real 6128+ draw them).
+    fn memory_write_due_t(&self, nb: usize) -> Option<u32> {
+        let prefix = match self.instr_prefix {
+            OpcodePrefix::None => 0x00,
+            OpcodePrefix::Cb => 0xcb,
+            OpcodePrefix::Ed => 0xed,
+            OpcodePrefix::Dd => 0xdd,
+            OpcodePrefix::Fd => 0xfd,
+            OpcodePrefix::DdCb => 0xdc,
+            OpcodePrefix::FdCb => 0xfc,
+        };
+        let writes = usize::from(self.opcode_information()?.nb_bytes_to_write);
+        let due = super::tstates::memory_write_t_states(prefix, self.instr_op, true, writes);
+        due.get(nb).map(|&t| t + MEMORY_WRITE_DUE_OFFSET)
+    }
+
+    /// Ticks the memory write the CPU is making now must wait before it reaches memory (0: now).
+    pub fn memory_write_delay(&self) -> u32 {
+        self.write_due_t
+            .map_or(0, |due| due.saturating_sub(self.instr_t))
     }
 
     /// The port of the I/O cycle about to start (the T1 of an Input or Output M-cycle), for a chip
@@ -2280,6 +2310,7 @@ impl Z80 {
 
     /// Handcraft a call to let the CPU jump in 0x38
     fn simulate_call_0x38_after_fetch(&mut self) {
+        self.interrupt_response = true;
         self.opcode_information = Some(&OPCODE_PREFIX[0xcd]);
         self.ir.set(0xcd);
         if std::mem::take(&mut self.nmi_in_progress) {
@@ -2318,6 +2349,11 @@ impl Z80 {
         };
     }
 }
+
+/// From the model's T-state of a write's T2 start to the `instr_t` it is due on: a write reaches
+/// memory 2 CPU ticks after it, as the writes of LD (HL),n and LDI always did (no wait state
+/// delays them).
+const MEMORY_WRITE_DUE_OFFSET: u32 = 2;
 
 impl Z80 {
     pub fn next_state(&self) -> &MCycle {
@@ -2513,6 +2549,7 @@ impl Chip for Z80 {
             MCycle::FetchOpcode(TState::T1, 0, OpcodePrefix::None)
         ) {
             self.instr_t = 0;
+            self.interrupt_response = false;
             self.int_first_t = if self.interruption_received {
                 Some(0)
             } else {
@@ -2792,7 +2829,11 @@ impl Chip for Z80 {
             }
 
             MCycle::Write(TState::T1, nb) | MCycle::Output(TState::T1, nb) => {
-                let _opcode_information = self.opcode_information().unwrap();
+                self.write_due_t = if self.next_state.is_output() || self.interrupt_response {
+                    None
+                } else {
+                    self.memory_write_due_t(usize::from(nb))
+                };
 
                 let opcode_information = self.opcode_information().unwrap();
 

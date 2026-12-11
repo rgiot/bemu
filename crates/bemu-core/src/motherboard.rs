@@ -99,6 +99,9 @@ pub struct Motherboard {
     fdc_read_active: bool,
     /// What a read of a port nothing decodes returns.
     floating_bus: u8,
+    /// Memory writes the CPU made before their time (see `Z80::memory_write_delay`): address,
+    /// value, ticks left.
+    delayed_writes: Vec<(u16, u8, u32)>,
     /// Ticks the CPU's I/O cycle has been held by the ASIC (a DMA LOAD on the PSG), and whether
     /// the PSG was seen held since.
     io_hold_ticks: u32,
@@ -204,6 +207,7 @@ impl Default for Motherboard {
             fdc_read_active: false,
             floating_bus: 0xff,
             io_hold_ticks: 0,
+            delayed_writes: Vec::new(),
             io_hold_seen_busy: false,
             cached_input_byte: 0xff,
             input_ticks: 0,
@@ -968,6 +972,23 @@ impl Motherboard {
         }
     }
 
+    /// A memory write of the CPU reaches memory (and the debugger's bus log).
+    fn write_memory_now(&mut self, addr: u16, byte: u8) {
+        // what the write replaces, for the debugger (only when it watches the bus)
+        let previous = if self.bus_log.is_some() {
+            match self.physical_address_for_write(addr) {
+                PhysicalAddress::Ram { bank, offset } => {
+                    self.read_bank_byte(bank, offset).unwrap_or(byte)
+                }
+                _ => byte,
+            }
+        } else {
+            byte
+        };
+        self.write_byte(addr, byte);
+        self.log_bus_write(addr, byte, previous);
+    }
+
     #[inline]
     fn stabilize_run(&mut self) {
         self.reset();
@@ -1185,6 +1206,16 @@ impl Motherboard {
         self.handle_read_access();
 
         if self.cpu.is_activated() {
+            // the CPU's T-states count the delayed memory writes down
+            if !self.delayed_writes.is_empty() {
+                for write in &mut self.delayed_writes {
+                    write.2 -= 1;
+                }
+                while let Some(&(addr, byte, 0)) = self.delayed_writes.first() {
+                    self.delayed_writes.remove(0);
+                    self.write_memory_now(addr, byte);
+                }
+            }
             self.hold_io_for_the_asic();
             self.cpu.tick(); // Virtually uses 4 cycles
             self.t_state_counter.inc();
@@ -1214,23 +1245,15 @@ impl Motherboard {
         } else if self.cpu_request_byte_write() {
             let addr = self.cpu.get_address_from_pins();
             let byte = self.cpu.get_data_from_pins();
-            //    eprintln!("0x{:x}=0x{:x}", addr, byte);
-            // what the write replaces, for the debugger (only when it watches the bus)
-            let previous = if self.bus_log.is_some() {
-                match self.physical_address_for_write(addr) {
-                    PhysicalAddress::Ram { bank, offset } => {
-                        self.read_bank_byte(bank, offset).unwrap_or(byte)
-                    }
-                    _ => byte,
-                }
-            } else {
-                byte
-            };
-            self.write_byte(addr, byte);
-            self.log_bus_write(addr, byte, previous);
+            // the write reaches memory when the real write cycle's /WR goes active
+            match self.cpu.memory_write_delay() {
+                0 => self.write_memory_now(addr, byte),
+                delay => self.delayed_writes.push((addr, byte, delay)),
+            }
             self.cpu.set_pin(Z80Pin::Neg_WR, true); // TODO do the real stuff - but here I am sure to not play with the data bus ...
             self.fdc_write_active = false;
         } else if self.cpu_request_byte_output() {
+
             // there is nothing to do there as the pin syncing method already did everything
             // ... except for the FDC, which isn't a pin-level `Chip` (see
             // fdc.rs) and so isn't reached by `sync_chips_pins()`. This
