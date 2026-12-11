@@ -2413,6 +2413,7 @@ name = "cpclib-devcart"
 version = "0.11.0"
 dependencies = [
  "cpclib-common",
+ "fs-err",
 ]
 
 [[package]]
