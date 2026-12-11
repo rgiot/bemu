@@ -51,3 +51,38 @@ loop
     run(&mut motherboard, 1000);
     assert_eq!(read(&motherboard), [10, 4, 0xfe]);
 }
+
+#[test]
+fn a_program_reads_the_amx_mouse_on_line_9() {
+    let program = cpclib_macros::assemble!(
+        "
+        di
+        ld bc,0xf782 : out (c),c
+        ld bc,0xf40e : out (c),c
+        ld bc,0xf6c0 : out (c),c
+        ld bc,0xf600 : out (c),c
+        ld bc,0xf792 : out (c),c
+loop
+        ld bc,0xf649 : out (c),c
+        ld b,0xf4 : in a,(c) : ld (0x4000),a
+        jr loop
+        "
+    );
+    let mut builder = MotherboardBuilder::default();
+    builder.disable_lower_rom().disable_upper_rom().plug_amx_mouse();
+    let mut motherboard = builder.build();
+    motherboard.write_buffer(0x100, program);
+    motherboard.cpu_mut().reg16_mut(Reg16::Pc).set(0x100);
+    let line = |mb: &Motherboard| mb.read_byte(0x4000);
+    run(&mut motherboard, 1000);
+    assert_eq!(line(&motherboard), 0xff);
+    // 2 pixels left, the right button held: 2/300 s of "left"
+    bemu::mice::apply(
+        &mut motherboard,
+        &HostMouse { dx: -2.0, buttons: [false, true, false], ..Default::default() },
+    );
+    run(&mut motherboard, 1000);
+    assert_eq!(line(&motherboard), 0xff & !0x04 & !0x20);
+    run(&mut motherboard, 2 * 4_000_000 / 300);
+    assert_eq!(line(&motherboard), 0xff & !0x20, "the steps sent");
+}

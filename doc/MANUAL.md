@@ -400,6 +400,12 @@ crosses, X to the right and Y upwards. Its left and right buttons are bits 0 and
 active low. The interface keeps its own moves and clicks: a menu or a window under the pointer
 moves nothing.
 
+An AMX mouse (`--amx-mouse`, or Machine > Joystick > AMX mouse) takes joystick 1's place, on
+the keyboard matrix's line 9: for each mode 1 pixel (or scanline) the pointer crosses, it holds
+a direction bit low (0 up, 1 down, 2 left, 3 right) for 1/300 s, the time between two
+interrupts, as the real one does. A faster move than 12 steps ahead is cut short. Its buttons
+are bits 4 (left), 5 (right) and 6 (middle), low when held; bit 7 stays the keyboard's DEL.
+
 ## Example scripts
 
 `examples/` holds scripts that set a machine up and run something on it; each

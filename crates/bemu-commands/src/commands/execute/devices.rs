@@ -281,6 +281,16 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             #[cfg(not(feature = "ext-playcity"))]
             Err(CommandError::Unsupported)
         }
+        "joystick-amx-mouse-toggle" => {
+            use bemu_core::mice::JoystickPortDevice;
+            let mb = target.motherboard_mut();
+            let device = match mb.joystick_port_device() {
+                Some(JoystickPortDevice::AmxMouse(_)) => None,
+                _ => Some(JoystickPortDevice::AmxMouse(Default::default())),
+            };
+            mb.set_joystick_port_device(device);
+            done()
+        }
         "expansion-kempston-mouse-toggle" => {
             use bemu_core::mice::KempstonMouse;
             let mb = target.motherboard_mut();
@@ -505,6 +515,10 @@ pub(super) fn state(id: &str, cx: &StateCx) -> Option<CommandState> {
         "expansion-playcity-toggle" => {
             CommandState::checked(mb.has_expansion::<bemu_core::sound_cards::PlayCity>())
         }
+        "joystick-amx-mouse-toggle" => CommandState::checked(matches!(
+            mb.joystick_port_device(),
+            Some(bemu_core::mice::JoystickPortDevice::AmxMouse(_))
+        )),
         "expansion-kempston-mouse-toggle" => {
             CommandState::checked(mb.has_expansion::<bemu_core::mice::KempstonMouse>())
         }

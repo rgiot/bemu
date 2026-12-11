@@ -169,6 +169,8 @@ Machine,Joystick,Joystick 2,Host,joystick-2-host,,Joystick 2: use a host-connect
 Machine,Joystick,Joystick 2,Simulated,joystick-2-simulated,,Joystick 2: use the simulated joystick window,Radio,rad,,
 Machine,Joystick,,,,,,,sep,,
 Machine,Joystick,Open simulated window,,joystick-simulated-window,,Open the simulated joystick window (stick + 3 fire buttons),,act,,
+Machine,Joystick,,,,,,,sep,,
+Machine,Joystick,AMX mouse,,joystick-amx-mouse-toggle,,"An AMX mouse on the joystick port, in place of joystick 1, moved by the host's mouse over the CPC's screen",Checkable,tog,,
 Machine,,,,,,,,sep,,
 Machine,Expansions,Albireo,Plugged,expansion-albireo-toggle,,Plug / unplug the Albireo (CH376 at &FE80),Checkable; plugging asks the USB path (albireo-select-path),tog,,
 Machine,Expansions,Nova,Plugged,expansion-nova-toggle,,"Plug / unplug the Nova (32K NVRAM, a clock)",Checkable; plugging asks the NVRAM file,tog,,
