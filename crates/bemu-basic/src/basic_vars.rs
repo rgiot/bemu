@@ -16,7 +16,7 @@ fn kind(kind: VarKind) -> BasicVarKind {
     }
 }
 
-fn value(value: Value) -> BasicValue {
+pub(crate) fn value(value: Value) -> BasicValue {
     match value {
         Value::Integer(v) => BasicValue::Integer(v),
         Value::Real(v) => BasicValue::Real(v),
