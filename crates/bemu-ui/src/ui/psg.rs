@@ -68,9 +68,21 @@ pub(crate) fn envelope_levels(shape: u8) -> Vec<u8> {
 }
 
 pub fn show(ui: &mut egui::Ui, mb: &Motherboard) {
-    let psg = mb.psg();
+    show_chip(ui, mb, mb.psg(), PSG_HZ, "psg-window");
+}
+
+/// An AY (the CPC's, a PlayCity's), clocked at `clock_hz`; `id` keeps its heat and levels
+/// apart from the other AYs'. `mb` gives the machine's time (a paused one adds no levels).
+pub fn show_chip(
+    ui: &mut egui::Ui,
+    mb: &Motherboard,
+    psg: &bemu_chips::psg::Psg,
+    clock_hz: f64,
+    id: &str,
+) {
     let reg = |r: u8| psg.register(r);
-    let id = egui::Id::unique("psg-window");
+    let salt = id;
+    let id = egui::Id::unique(id);
     let mut memory: Memory = ui.data(|d| d.get_temp(id)).unwrap_or_default();
     let values: Vec<u32> = (0..16u8).map(|r| u32::from(reg(r))).collect();
     super::heat::observe(ui, &mut memory.heat, 0, mb, &values);
@@ -83,12 +95,12 @@ pub fn show(ui: &mut egui::Ui, mb: &Motherboard) {
         }
     }
 
-    registers(ui, mb, &memory);
+    registers(ui, psg, &memory);
     ui.add_space(4.0);
     // the same values as /api/psg
-    let state = bemu_core::state::psg(mb);
+    let state = bemu_core::state::psg_of(psg, clock_hz);
     let notes: [Option<i32>; 3] = std::array::from_fn(|c| state.channels[c].sounding());
-    egui::Grid::new("psg-channels")
+    egui::Grid::new((salt, "psg-channels"))
         .striped(true)
         .show(ui, |ui| {
             for heading in ["", "Period", "Frequency", "Note", "Tone", "Noise", "Volume"] {
@@ -136,10 +148,10 @@ pub fn show(ui: &mut egui::Ui, mb: &Motherboard) {
             ui.monospace(format!(
                 "Port A    &{:02X} ({})",
                 reg(14),
-                if state.port_a_input {
-                    "input: the keyboard"
-                } else {
-                    "output"
+                match (state.port_a_input, std::ptr::eq(psg, mb.psg())) {
+                    (true, true) => "input: the keyboard",
+                    (true, false) => "input",
+                    (false, _) => "output",
                 }
             ));
         });
@@ -153,7 +165,7 @@ pub fn show(ui: &mut egui::Ui, mb: &Motherboard) {
 }
 
 /// R0-R15 in boxes, lit for a second after a change, the selected one outlined.
-fn registers(ui: &mut egui::Ui, mb: &Motherboard, memory: &Memory) {
+fn registers(ui: &mut egui::Ui, psg: &bemu_chips::psg::Psg, memory: &Memory) {
     const ROLES: [&str; 16] = [
         "A fine",
         "A coarse",
@@ -172,7 +184,7 @@ fn registers(ui: &mut egui::Ui, mb: &Motherboard, memory: &Memory) {
         "Port A",
         "Port B",
     ];
-    let selected = mb.psg().selected_register();
+    let selected = psg.selected_register();
     // two rows of eight: the tone and noise registers, then the volumes, envelope and ports
     ui.vertical(|ui| {
         ui.spacing_mut().item_spacing = egui::vec2(3.0, 3.0);
@@ -180,7 +192,7 @@ fn registers(ui: &mut egui::Ui, mb: &Motherboard, memory: &Memory) {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing = egui::vec2(3.0, 3.0);
                 for r in row {
-                    let value = mb.psg().register(r);
+                    let value = psg.register(r);
                     let heat = memory.heat.heat(usize::from(r));
                     let lit = heat > 0.0;
                     let visuals = ui.visuals().clone();

@@ -338,6 +338,7 @@ pub enum View {
     Crtc,
     GateArray,
     Psg,
+    PlayCity,
     Fdc,
     MemoryMap,
     Memory,
@@ -418,12 +419,13 @@ impl ViewInfo {
 
 impl View {
     /// Every view, in the order of the Window menu.
-    pub const ALL: [View; 35] = [
+    pub const ALL: [View; 36] = [
         View::Z80,
         View::Stack,
         View::Crtc,
         View::GateArray,
         View::Psg,
+        View::PlayCity,
         View::Fdc,
         View::MemoryMap,
         View::Memory,
@@ -464,6 +466,7 @@ impl View {
             View::Crtc => I::debugger("view-crtc", "CRTC"),
             View::GateArray => I::debugger("view-ga", "Gate Array"),
             View::Psg => I::debugger("view-psg", "PSG"),
+            View::PlayCity => I::debugger("view-playcity", "PlayCity"),
             View::Fdc => I::debugger("view-fdc", "FDC"),
             View::MemoryMap => I::debugger("view-memmap", "Memory map"),
             View::Memory => I::debugger("view-memory", "Memory").copies(),

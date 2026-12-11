@@ -278,6 +278,7 @@ Debug,Chips,Beam position,,view-beam,,Show the beam position and the CPU / CRTC 
 Debug,Chips,Gate Array,,view-ga,,"Open the Gate Array state (mode, pens, ROM / RAM banking)",A CPC only: a CPC+ or a GX4000 has the ASIC (view-asic),act,,
 Debug,Chips,ASIC (CPC+),,view-asic,,"Open the CPC+ ASIC: the Gate Array's part (mode, registers), its 12-bit palette, lock, raster interrupt, split, soft scroll, RMR2, DMA, hardware sprites",A CPC+ or a GX4000 only,act,,
 Debug,Chips,PSG,,view-psg,,"Open the PSG registers, decoded",,act,,
+Debug,Chips,PlayCity,,view-playcity,,"Open the PlayCity card: its two AYs (registers, notes, envelope, levels, at the clock its CTC gives them) and its CTC's four channels",A PlayCity has to be plugged (Expansions > PlayCity),act,,
 Debug,Chips,PPI,,view-ppi,,"Open the PPI: its ports decoded (VSYNC, brand, cassette, motor, PSG control) and the keyboard matrix",,act,,
 Debug,Chips,FDC,,view-fdc,,"Open the FDC status, motor, heads",,act,,
 Debug,Chips,Tape,,view-tape,,"Open the cassette deck: position, duration, PLAY, motor, level, the recording",,act,,
