@@ -347,12 +347,16 @@ fn main() {
     }
     #[cfg(feature = "ext-devcart")]
     if let Some(address) = &args.devcart {
+        // two Booster+ at &FF00 would both drive the bus
+        if args.booster().is_some() {
+            panic!("--devcart has its own Booster+ (its serial port on the next TCP port): drop --booster/--miniboster");
+        }
         let card = bemu::devcart::DevCart::listen(address)
             .unwrap_or_else(|e| panic!("--devcart {address}: {e}"));
         let listening = card.address().expect("the card listens");
         // its Booster's serial port: the next TCP port
         let mut booster = listening;
-        booster.set_port(listening.port() + 1);
+        booster.set_port(listening.port().checked_add(1).expect("--devcart: a port below 65535"));
         let card = card
             .with_booster(&booster.to_string())
             .unwrap_or_else(|e| panic!("--devcart: the Booster's serial port on {booster}: {e}"));
