@@ -349,10 +349,14 @@ fn main() {
     if let Some(address) = &args.devcart {
         let card = bemu::devcart::DevCart::listen(address)
             .unwrap_or_else(|e| panic!("--devcart {address}: {e}"));
-        eprintln!(
-            "the DevCart listens on {}",
-            card.address().map_or(address.clone(), |a| a.to_string())
-        );
+        let listening = card.address().expect("the card listens");
+        // its Booster's serial port: the next TCP port
+        let mut booster = listening;
+        booster.set_port(listening.port() + 1);
+        let card = card
+            .with_booster(&booster.to_string())
+            .unwrap_or_else(|e| panic!("--devcart: the Booster's serial port on {booster}: {e}"));
+        eprintln!("the DevCart listens on {listening}, its Booster's serial port on {booster}");
         motherboard.plug_expansion(Box::new(card));
     }
     #[cfg(not(feature = "ext-willy"))]

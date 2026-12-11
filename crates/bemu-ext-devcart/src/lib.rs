@@ -3,14 +3,19 @@
 //! The card's behaviour is cpclib-devcart's [`Card`] (the same code as the card's reference):
 //! this crate wires it to the port's pins, and serves the card's protocol on the host's network
 //! so that `devcart` and bndbuild drive the emulated card as they drive the real one.
+//!
+//! The card's other functions are bemu's own devices: the disc of its drive goes in bemu's drive
+//! B, and its CPC Booster+ is [`bemu_ext_booster`]'s, its serial port on TCP
+//! ([`DevCart::with_booster`]).
 
 use std::any::Any;
 
 use bemu_base::chip::Chip;
 use bemu_chips::expansion_port::{ExpansionDevice, ExpansionPin, ExpansionPort};
+pub use bemu_ext_booster::booster::{Booster, Loopback, Model, TcpLink};
 pub use cpclib_devcart::card::{Card, Disable};
-pub use cpclib_devcart::protocol::{Request, Response};
 use cpclib_devcart::net::Server;
+pub use cpclib_devcart::protocol::{Request, Response};
 
 /// The ticks (16 MHz) the card holds /RESET low.
 const RESET_TICKS: u32 = 64;
@@ -25,6 +30,8 @@ pub struct DevCart {
     /// The last tick saw a memory read (/MREQ and /RD low).
     reading: bool,
     poll: u32,
+    /// The card's CPC Booster+.
+    booster: Option<Booster>,
 }
 
 impl Default for DevCart {
@@ -42,7 +49,26 @@ impl DevCart {
             resetting: 0,
             reading: false,
             poll: 0,
+            booster: None,
         }
+    }
+
+    /// The card's CPC Booster+ answers at &FF00, its serial port wired to a TCP socket that
+    /// listens on `address` (`127.0.0.1:6129`...): a PC tool talks to the CPC through it.
+    pub fn with_booster(mut self, address: &str) -> std::io::Result<Self> {
+        let link = TcpLink::listen(address)?;
+        self.booster = Some(Booster::new(Model::BoosterPlus).with_link(Box::new(link)));
+        Ok(self)
+    }
+
+    /// The card's Booster, with what its serial port is wired to (tests).
+    pub fn with_booster_board(mut self, booster: Booster) -> Self {
+        self.booster = Some(booster);
+        self
+    }
+
+    pub fn booster(&self) -> Option<&Booster> {
+        self.booster.as_ref()
     }
 
     /// A card that serves its protocol on `address` (`127.0.0.1:6128`, `0.0.0.0:6128`...).
@@ -78,6 +104,10 @@ impl DevCart {
 
 impl ExpansionDevice for DevCart {
     fn tick(&mut self, port: &mut ExpansionPort) {
+        if let Some(booster) = &mut self.booster {
+            booster.tick(port);
+        }
+
         self.poll += 1;
         if self.poll >= POLL_TICKS {
             self.poll = 0;
@@ -123,6 +153,17 @@ impl ExpansionDevice for DevCart {
     fn reset(&mut self) {
         self.card.cpc_reset();
         self.reading = false;
+        if let Some(booster) = &mut self.booster {
+            booster.reset();
+        }
+    }
+
+    fn sound(&self) -> [f32; 2] {
+        self.booster.as_ref().map_or([0.0; 2], Booster::sound)
+    }
+
+    fn take_disc_change(&mut self) -> Option<Option<Vec<u8>>> {
+        self.card.take_disc_change()
     }
 
     fn as_any(&self) -> &dyn Any {

@@ -9,5 +9,6 @@ publish = false
 [dependencies]
 bemu-base = { path = "../bemu-base" }
 bemu-chips = { path = "../bemu-chips" }
+bemu-ext-booster = { path = "../bemu-ext-booster" }
 # the card's behaviour, its protocol and its server: shared with the card's firmware
 cpclib-devcart = { path = "../../../rust.cpcdemotools/cpclib-devcart", default-features = false, features = ["std"] }

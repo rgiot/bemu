@@ -904,6 +904,7 @@ version = "0.1.0"
 dependencies = [
  "bemu-base",
  "bemu-chips",
+ "bemu-ext-booster",
  "cpclib-devcart",
 ]
 

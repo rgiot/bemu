@@ -445,7 +445,8 @@ pub struct Args {
 
     /// A DevCart (cpclib-devcart's development cartridge), serving its protocol on ADDR
     /// (127.0.0.1:6128 by default; `0.0.0.0:6128` for the whole network): `devcart sna demo.sna`
-    /// or bndbuild's `devcart` task send it snapshots and ROMs, as to the real card.
+    /// or bndbuild's `devcart` task send it snapshots, ROMs and discs (for drive B), as to the real
+    /// card. Its CPC Booster+'s serial port listens on the next TCP port (6129 by default).
     #[arg(long, value_name = "ADDR", num_args = 0..=1, default_missing_value = "127.0.0.1:6128", help_heading = EXPANSIONS)]
     pub devcart: Option<String>,
 }

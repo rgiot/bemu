@@ -22,7 +22,9 @@ fn card(motherboard: &mut Motherboard) -> &mut DevCart {
         .unwrap()
 }
 
-const CRTC: [u8; 18] = [63, 32, 42, 0x8e, 38, 0, 32, 34, 0, 7, 0, 0, 0x20, 0x00, 0, 0, 0, 0];
+const CRTC: [u8; 18] = [
+    63, 32, 42, 0x8e, 38, 0, 32, 34, 0, 7, 0, 0, 0x20, 0x00, 0, 0, 0, 0,
+];
 
 /// 128 KB: every block a pattern of its own, a `JR $` at &4000.
 fn snapshot() -> (Vec<u8>, Vec<u8>) {
@@ -71,7 +73,10 @@ fn snapshot() -> (Vec<u8>, Vec<u8>) {
     }
     for pen in 0..17 {
         // ink `pen` (the firmware's numbers: the hardware ones have aliases)
-        fields.push((offset::GA_PALETTE + pen, Ink::from(pen as u8).hardware_number()));
+        fields.push((
+            offset::GA_PALETTE + pen,
+            Ink::from(pen as u8).hardware_number(),
+        ));
     }
     for register in 0..14 {
         fields.push((offset::PSG_REGS + register, register as u8 * 3));
@@ -128,7 +133,11 @@ fn a_snapshot_is_restored_through_the_card() {
         assert_eq!(palette[pen].number(), pen as u8, "pen {pen}");
     }
     let config = motherboard.memory_config();
-    assert_eq!(format!("{:?}", config.0.lower_rom), "Disable", "lower ROM off");
+    assert_eq!(
+        format!("{:?}", config.0.lower_rom),
+        "Disable",
+        "lower ROM off"
+    );
     assert_eq!(motherboard.upper_rom_number(), 7);
     assert_eq!(motherboard.psg().register(5), 15);
 }
@@ -150,4 +159,71 @@ fn a_card_listens_on_the_network() {
         assert!(waited < 5_000, "no answer");
     }
     assert!(client.join().unwrap().starts_with("DevCart"));
+}
+
+#[test]
+fn a_disc_goes_in_drive_b() {
+    use bemu::fdc::FdcDrive;
+
+    let mut motherboard = MotherboardBuilder::default().build();
+    motherboard.plug_expansion(Box::new(DevCart::new()));
+    run(&mut motherboard, 2_000);
+    assert!(motherboard.fdc().image(FdcDrive::B).is_none());
+
+    let dsk = std::fs::read("validation/RHINO.DSK").unwrap();
+    let response = card(&mut motherboard).request(Request::DiscInsert(dsk));
+    assert!(matches!(response, Response::Ok(_)), "{response:?}");
+    run(&mut motherboard, 2_000);
+    assert!(motherboard.fdc().image(FdcDrive::B).is_some(), "in drive B");
+    assert!(motherboard.fdc().image(FdcDrive::A).is_none(), "not A");
+
+    card(&mut motherboard).request(Request::DiscEject);
+    run(&mut motherboard, 2_000);
+    assert!(motherboard.fdc().image(FdcDrive::B).is_none(), "ejected");
+}
+
+#[test]
+fn the_card_has_a_booster() {
+    use bemu::devcart::{Booster, Loopback, Model};
+
+    let mut motherboard = MotherboardBuilder::default().build();
+    let booster = Booster::new(Model::BoosterPlus).with_link(Box::<Loopback>::default());
+    motherboard.plug_expansion(Box::new(DevCart::new().with_booster_board(booster)));
+    run(&mut motherboard, 20_000);
+
+    // LD BC,&FF00 / IN A,(C) / LD (&8000),A / INC C / IN A,(C) / LD (&8001),A / JR $
+    let program = [
+        0x01, 0x00, 0xff, 0xed, 0x78, 0x32, 0x00, 0x80, 0x0c, 0xed, 0x78, 0x32, 0x01, 0x80, 0x18,
+        0xfe,
+    ];
+    let mut memory = vec![0u8; 0x20000];
+    memory[0x4000..0x4000 + program.len()].copy_from_slice(&program);
+    let fields = [
+        (offset::PC, 0x00),
+        (offset::PC + 1, 0x40),
+        (offset::SP, 0xf0),
+        (offset::SP + 1, 0xbf),
+        (offset::GA_ROMCFG, 0x0d),
+        (offset::GA_RAMCFG, 0xc0),
+    ];
+    let response =
+        card(&mut motherboard).request(Request::PutSna(Snapshot::build_v2(&fields, &memory)));
+    assert!(matches!(response, Response::Ok(_)), "{response:?}");
+    let mut waited = 0;
+    while card(&mut motherboard).card().restoring() || waited == 0 {
+        run(&mut motherboard, 50_000);
+        waited += 50_000;
+        assert!(waited < 2_000_000, "the stub never left");
+    }
+    run(&mut motherboard, 1_000);
+
+    assert_eq!(motherboard.cpu().pc(), 0x400e, "at the JR $");
+    assert_eq!(
+        (
+            motherboard.read_bank_byte(2, 0),
+            motherboard.read_bank_byte(2, 1)
+        ),
+        (Some(170), Some(85)),
+        "the Booster+'s test bytes"
+    );
 }
