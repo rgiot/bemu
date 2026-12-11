@@ -208,9 +208,14 @@ impl CrtcChip for Crtc2 {
             return core.count_adjust_line_wrapping();
         }
         core.ivm_lines = false;
-        // ACCC 19.8.3: C9.IVM steps beside C9 at every line end, IVM or not
+        // ACCC 19.8.3: C9.IVM steps beside C9 at every line end, IVM or not, and goes back to 0
+        // "twice during a C4 character. Once when C9.IVM reaches R9 (out of parity) and once when C9
+        // reaches R9/2". In a normal row the first falls with C9 reaching R9 or R9/2; with C9 past R9
+        // (Shaker B1 R9E6 H2: R9=6 written on C9=7 with IVM, C9 runs on to 31) C9.IVM goes round
+        // every R9/2+1 lines on its own, and VMA' takes VMA each time: the photo's lower block, 6
+        // rows earlier
         let (c9, r9) = (core.vlc.value(), core.regs[9] & 0x1f);
-        self.c9_ivm = if c9 == r9 || c9 == r9 >> 1 {
+        self.c9_ivm = if c9 == r9 || c9 == r9 >> 1 || self.c9_ivm == r9 >> 1 {
             0
         } else {
             (self.c9_ivm + 1) & 0x1f
