@@ -1,42 +1,26 @@
-//! What the BASIC program changed in its variables: the values compared from one look at them
-//! to the next (each frame while it runs, each step when stepped), for the BASIC debugger's
-//! recent assignments and the variables window's heatmap. A variable created counts as
-//! assigned; one gone (`CLEAR`, `RUN`) is forgotten. The heat fades as in the other windows
-//! ([`super::heat`]): over the machine's last moves or the last second.
+//! What the BASIC program changed in its variables, for the variables window's heatmap: the
+//! values compared from one look at them to the next (each frame while it runs, each step when
+//! stepped). A variable created counts as changed; one gone (`CLEAR`, `RUN`) is forgotten. The
+//! heat fades as in the other windows ([`super::heat`]): over the machine's last moves or the
+//! last second. (The BASIC debugger's recent assignments are the debugger's, every one.)
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::HashMap;
 
 use bemu_api::{BasicValue, BasicVariables};
 use bemu_core::motherboard::Motherboard;
 
 use super::heat::{LIT_S, MOVES};
 
-/// The assignments kept.
-const LOG_SIZE: usize = 200;
-
-/// A value assigned.
-#[derive(Debug, Clone, PartialEq)]
-pub(super) struct Assignment {
-    /// The move of the machine it was seen at.
-    pub at: u64,
-    /// `n!`, `v!(4,14)`.
-    pub name: String,
-    pub value: BasicValue,
-}
-
 #[derive(Default)]
 pub(super) struct Changes {
     values: HashMap<String, BasicValue>,
     /// Each name's last change: the move and the time.
     changed: HashMap<String, (u64, f64)>,
-    log: VecDeque<Assignment>,
     /// The machine's clock at the last look (none yet).
     clock: Option<u64>,
     /// The moves of the machine seen.
     moves: u64,
     now: f64,
-    /// The move of the last change seen.
-    last_change: Option<u64>,
 }
 
 /// An array element's name: `v!(4,14)`.
@@ -86,41 +70,15 @@ impl Changes {
             // what is there already is not a change
             self.values = current;
             self.changed.clear();
-            self.log.clear();
-            self.last_change = None;
             return;
         }
-        let mut changed: Vec<&String> = current
-            .iter()
-            .filter(|(name, value)| self.values.get(*name) != Some(value))
-            .map(|(name, _)| name)
-            .collect();
-        // the first of the names first in the log
-        changed.sort_by(|a, b| b.cmp(a));
-        if !changed.is_empty() {
-            self.last_change = Some(self.moves);
+        for (name, value) in &current {
+            if self.values.get(name) != Some(value) {
+                self.changed.insert(name.clone(), (self.moves, now));
+            }
         }
-        for name in changed {
-            self.changed.insert(name.clone(), (self.moves, now));
-            self.log.push_front(Assignment {
-                at: self.moves,
-                name: name.clone(),
-                value: current[name].clone(),
-            });
-        }
-        self.log.truncate(LOG_SIZE);
         self.changed.retain(|name, _| current.contains_key(name));
         self.values = current;
-    }
-
-    /// The assignments seen, the latest first.
-    pub fn log(&self) -> impl Iterator<Item = &Assignment> {
-        self.log.iter()
-    }
-
-    /// Whether an assignment is of the latest change seen.
-    pub fn is_latest(&self, assignment: &Assignment) -> bool {
-        self.last_change == Some(assignment.at)
     }
 
     /// A name's heat by the machine's moves and by the time since its change.
@@ -182,22 +140,17 @@ mod tests {
         }
     }
 
-    /// Changes are logged the latest first and cool down over the machine's moves; a reset
-    /// starts again.
+    /// Changes are lit, and cool down over the machine's moves; a reset starts again.
     #[test]
-    fn changes_are_logged_and_cool_down() {
+    fn changes_are_lit_and_cool_down() {
         let mut changes = Changes::default();
         // the time here passing too slowly to keep a change lit
         let later = 100.0;
         changes.observe(100, 0.0, &vars(1, 0));
-        assert_eq!(changes.log().count(), 0, "what is there at first is not a change");
+        assert_eq!(changes.heat("n%"), 0.0, "what is there at first is not a change");
         changes.observe(200, later, &vars(2, 0));
         changes.observe(200, 2.0 * later, &vars(3, 0)); // the machine did not move: not looked at
         changes.observe(300, 3.0 * later, &vars(2, 9));
-        let log: Vec<(&str, &BasicValue)> = changes.log().map(|a| (a.name.as_str(), &a.value)).collect();
-        assert_eq!(log, [("v%(1,0)", &BasicValue::Integer(9)), ("n%", &BasicValue::Integer(2))]);
-        assert!(changes.is_latest(changes.log().next().unwrap()));
-        assert!(!changes.is_latest(changes.log().nth(1).unwrap()));
         assert_eq!(changes.heat("v%(1,0)"), 1.0);
         assert_eq!(changes.array_heat("v%"), 1.0);
         assert!(changes.heat("n%") > 0.0 && changes.heat("n%") < 1.0);
@@ -208,6 +161,6 @@ mod tests {
         assert_eq!(changes.heat("v%(1,0)"), 0.0, "cooled down");
         // a reset: seen again from scratch
         changes.observe(50, 100.0 * later, &vars(7, 7));
-        assert_eq!((changes.log().count(), changes.heat("n%")), (0, 0.0));
+        assert_eq!(changes.heat("n%"), 0.0);
     }
 }

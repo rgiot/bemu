@@ -413,6 +413,10 @@ pub struct DebugServer {
     /// Record the history even with nothing else to do after each instruction (the History
     /// window's Record): the emulation then runs through the debugger.
     recording_history: bool,
+    /// The BASIC assignments followed (see [`Self::watch_basic_assignments`]).
+    assignments: Option<AssignmentWatch>,
+    /// The assignments seen, the latest first.
+    basic_assignments: std::collections::VecDeque<bemu_basic::basic_assign::Assignment>,
     /// The instruction about to be executed, recorded once it has been.
     fetched: Option<(u16, [u8; 4])>,
     /// The last complete frame, for `GET /api/screenshot`.
@@ -460,6 +464,28 @@ pub struct DebugServer {
 
 /// AMSpiriT's default depth of `GET /api/history`.
 const DEFAULT_HISTORY_SIZE: usize = 20;
+
+/// How long the BASIC assignments are followed once asked (four seconds of the machine: a
+/// window drawn less often than the machine's frames, at full speed, keeps them followed).
+const ASSIGNMENTS_LEASE: usize = 4_000_000 * 4;
+/// The writes of a statement kept to be matched with its variables (a statement moving
+/// many bytes, `DIM`, the garbage collector, has the rest left out).
+const ASSIGNMENT_WRITES: usize = 8192;
+/// The BASIC assignments kept.
+const ASSIGNMENTS_KEPT: usize = 500;
+
+/// The BASIC assignments followed.
+struct AssignmentWatch {
+    /// The end of the lease (the machine's T-states).
+    until: usize,
+    /// The addresses written since the statement started.
+    written: Vec<u16>,
+    /// The statement running: its line and its address.
+    statement: (Option<u16>, u16),
+    /// The statements started.
+    statements: u64,
+    layout: bemu_basic::basic_assign::Layout,
+}
 
 /// One SSE client: the events waiting to be written to it.
 struct SseClient {
@@ -607,6 +633,8 @@ impl DebugServer {
             history: VecDeque::new(),
             history_size: DEFAULT_HISTORY_SIZE,
             recording_history: false,
+            assignments: None,
+            basic_assignments: Default::default(),
             fetched: None,
             last_frame: None,
             beam: None,
@@ -768,7 +796,77 @@ impl DebugServer {
 
     /// Whether some breakpoint needs the bus accesses.
     fn watches_bus(&self) -> bool {
-        self.advanced.iter().any(|b| b.kind != BreakpointKind::Exec)
+        self.assignments.is_some() || self.advanced.iter().any(|b| b.kind != BreakpointKind::Exec)
+    }
+
+    /// Follow the BASIC program's assignments for a while: the next [`ASSIGNMENTS_LEASE`]
+    /// T-states (a window showing them asks again each time it is drawn, and they stop being
+    /// followed, the bus no longer watched, once it is closed).
+    pub fn watch_basic_assignments(&mut self, motherboard: &mut Motherboard) {
+        let until = motherboard.t_state_counter().value().saturating_add(ASSIGNMENTS_LEASE);
+        match &mut self.assignments {
+            Some(watch) => watch.until = until,
+            None => {
+                let mut layout = bemu_basic::basic_assign::Layout::default();
+                // what is there already is not assigned
+                bemu_basic::basic_assign::assigned(motherboard, &[], &mut layout);
+                let state = basic_program::state(motherboard);
+                self.assignments = Some(AssignmentWatch {
+                    until,
+                    written: Vec::new(),
+                    statement: (state.line, state.stmt_addr),
+                    // on from those told before
+                    statements: self.basic_assignments.front().map_or(0, |a| a.statement + 1),
+                    layout,
+                });
+                motherboard.watch_bus(true);
+            }
+        }
+    }
+
+    /// The BASIC assignments seen while followed, the latest first.
+    pub fn basic_assignments(&self) -> &std::collections::VecDeque<bemu_basic::basic_assign::Assignment> {
+        &self.basic_assignments
+    }
+
+    /// The writes of the instruction just run; at the start of a statement, what the one before
+    /// assigned.
+    fn follow_assignments(&mut self, motherboard: &mut Motherboard, accesses: &[BusAccess], at_statement: bool) {
+        let Some(watch) = &mut self.assignments else {
+            return;
+        };
+        let now = motherboard.t_state_counter().value();
+        // past its lease, or a reset (the clock restarted)
+        if now > watch.until || watch.until - now > ASSIGNMENTS_LEASE {
+            self.assignments = None;
+            motherboard.watch_bus(self.watches_bus());
+            return;
+        }
+        for access in accesses {
+            if access.kind == BusAccessKind::MemoryWrite && watch.written.len() < ASSIGNMENT_WRITES {
+                watch.written.push(access.address);
+            }
+        }
+        if !at_statement {
+            return;
+        }
+        let (line, stmt_addr) = watch.statement;
+        if !watch.written.is_empty() {
+            for (name, value) in bemu_basic::basic_assign::assigned(motherboard, &watch.written, &mut watch.layout) {
+                self.basic_assignments.push_front(bemu_basic::basic_assign::Assignment {
+                    line,
+                    stmt_addr,
+                    statement: watch.statements,
+                    name,
+                    value,
+                });
+            }
+            self.basic_assignments.truncate(ASSIGNMENTS_KEPT);
+            watch.written.clear();
+        }
+        let state = basic_program::state(motherboard);
+        watch.statement = (state.line, state.stmt_addr);
+        watch.statements += 1;
     }
 
     /// To call after each instruction the emulation executes.
@@ -785,7 +883,12 @@ impl DebugServer {
             self.history.push_back(executed);
         }
         // Data accesses of the instruction just executed.
-        for access in motherboard.take_bus_accesses() {
+        let accesses = motherboard.take_bus_accesses();
+        if self.assignments.is_some() {
+            let at_statement = basic_program::at_statement(motherboard);
+            self.follow_assignments(motherboard, &accesses, at_statement);
+        }
+        for access in accesses {
             for index in 0..self.advanced.len() {
                 if self.advanced[index].hit_by_access(&access) {
                     self.hit(index, Some((access, executed_pc)), motherboard);
@@ -1338,6 +1441,7 @@ impl DebugServer {
             || self.basic_target.is_some()
             || !self.counters.is_empty()
             || self.recording_history
+            || self.assignments.is_some()
     }
 
     /// Record the instructions run while nothing else makes the debugger active.
@@ -4472,6 +4576,55 @@ mod test {
             assert_eq!(basic_program::state(&mb).line, Some(40));
             let a = bemu_basic::basic_vars::variables(&mb);
             assert_eq!(a[0].value, Some(BasicValue::Real(6.0)), "{a:?}");
+        }
+    }
+
+    /// Every assignment is told, with its line, the same value again too; what moves values
+    /// without assigning them (DIM clearing an array, a variable created moving the arrays) is
+    /// not.
+    #[test]
+    fn basic_assignments_are_followed() {
+        let source = "10 a=1:a=2:b$=\"x\":c%=7\n\
+                      20 DIM v%(3):v%(2)=5:READ d:FOR i=1 TO 2:NEXT\n\
+                      30 b$=\"x\":e=3:DATA 9\n\
+                      40 END\n";
+        for model in MODELS {
+            let (mut server, mut mb) = (server(), booted_model(model));
+            basic_program::load(&mut mb, source).unwrap();
+            server.watch_basic_assignments(&mut mb);
+            call(&mut server, &mut mb, "POST", "/api/basic_bp", "40");
+            call(&mut server, &mut mb, "POST", "/api/keytype", r#"{"text":"RUN\r"}"#);
+            run(&mut server, &mut mb, 20_000_000);
+            assert_eq!(basic_program::state(&mb).line, Some(40), "{}", model.name());
+            let told: Vec<(Option<u16>, String, BasicValue)> = server
+                .basic_assignments()
+                .iter()
+                .rev()
+                .map(|a| (a.line, a.name.clone(), a.value.clone()))
+                .collect();
+            let int = BasicValue::Integer;
+            let real = BasicValue::Real;
+            let text = |t: &str| BasicValue::String(t.to_owned());
+            let expected: Vec<(Option<u16>, String, BasicValue)> = [
+                (10, "a!", real(1.0)),
+                (10, "a!", real(2.0)),
+                (10, "b$", text("x")),
+                (10, "c%", int(7)),
+                (20, "v%(2)", int(5)),
+                (20, "d!", real(9.0)),
+                (20, "i!", real(1.0)),
+                (20, "i!", real(2.0)),
+                (20, "i!", real(3.0)),
+                (30, "b$", text("x")),
+                (30, "e!", real(3.0)),
+            ]
+            .into_iter()
+            .map(|(line, name, value)| (Some(line), name.to_owned(), value))
+            .collect();
+            assert_eq!(told, expected, "{}", model.name());
+            // one statement, one number: a=1 and a=2 are two
+            let statements: Vec<u64> = server.basic_assignments().iter().rev().map(|a| a.statement).collect();
+            assert!(statements[0] < statements[1], "{statements:?}");
         }
     }
 

@@ -4,6 +4,7 @@
 //! stack; and the BASIC variables window. What they show is cpclib-basic's reading of the
 //! memory ([`bemu_basic`]), what they change goes through the commands.
 
+use std::collections::VecDeque;
 use std::hash::{Hash, Hasher};
 
 use bemu_api::{BasicStackKind, BasicValue, BasicVarKind, BasicVariable};
@@ -14,6 +15,7 @@ use bemu_core::motherboard::Motherboard;
 
 use super::basic_arrows::Arrows;
 use super::basic_changes::{element_name, Changes};
+use bemu_basic::basic_assign::Assignment;
 use super::views::push;
 use super::widgets::{icon_button, Icon};
 use super::window::{Cx, ViewWindow};
@@ -205,23 +207,29 @@ pub(super) struct BasicWindow {
     find_line: Option<u16>,
     /// The bytes of each line not shown.
     no_bytes: bool,
+    /// The lines whose bytes are all shown (the others: their first row).
+    bytes_open: std::collections::HashSet<u16>,
     /// No arrows for the jumps and loops.
     no_arrows: bool,
     /// The loops' returns, the current statement and the recent assignments not shown.
     no_returns: bool,
-    /// The variables' changes, for the recent assignments.
-    changes: Changes,
 }
 
 /// The bytes of a line shown on a row of the listing, and the width of their column.
 const BYTES_PER_ROW: usize = 8;
 const BYTES_WIDTH: f32 = 186.0;
+/// The bytes of a line shown folded (with the count of the others, on one row).
+const BYTES_FOLDED: usize = 6;
 /// The bytes of a line shown at most (a length read from a damaged program can be anything).
 const BYTES_SHOWN: u16 = 256;
 
 impl ViewWindow for BasicWindow {
     fn ui(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {
         let (target, bus, _) = cx.parts();
+        if !self.no_returns {
+            // the assignments followed while they are shown
+            bus.follow_basic_assignments();
+        }
         let mb = target.motherboard();
         let Some(debugger) = target.debugger() else {
             ui.weak("The BASIC debugger needs the debugger (Debug > Debugger)");
@@ -348,9 +356,7 @@ impl ViewWindow for BasicWindow {
             })
         });
         if !self.no_returns {
-            self.changes
-                .watch(ui, mb, &bemu_basic::basic_vars::all(mb, ELEMENTS_SHOWN));
-            let changes = &self.changes;
+            let assignments = debugger.basic_assignments();
             egui::Panel::bottom("basic-returns")
                 .resizable(true)
                 .default_size(140.0)
@@ -373,7 +379,11 @@ impl ViewWindow for BasicWindow {
                         egui::ScrollArea::vertical()
                             .id_salt("recent-assignments")
                             .auto_shrink([false, false])
-                            .show(&mut columns[2], |ui| assignments_ui(ui, changes));
+                            .show(&mut columns[2], |ui| {
+                                if let Some(line) = assignments_ui(ui, &lines, assignments) {
+                                    self.find_line = Some(line);
+                                }
+                            });
                     });
                 });
         }
@@ -400,6 +410,7 @@ impl ViewWindow for BasicWindow {
         let line_bps = debugger.basic_line_breakpoints().clone();
         let statement_bps = debugger.basic_statement_breakpoints().clone();
         let find_line = self.find_line.take();
+        let bytes_open = &mut self.bytes_open;
         egui::ScrollArea::both()
             .auto_shrink([false, false])
             .show(ui, |ui| {
@@ -445,9 +456,17 @@ impl ViewWindow for BasicWindow {
                                 Hidden::LineZero => "Hidden from LIST: line 0 (LIST starts at 1)",
                             });
                         }
-                        // its bytes, in a column of their own width, on as many rows as they need
+                        // its bytes, in a column of their own width: their first row, or all of
+                        // them on as many rows as they need (a click unfolds or folds them)
                         if show_bytes {
-                            let bytes: Vec<String> = (0..line.length.min(BYTES_SHOWN))
+                            let open = bytes_open.contains(&line.number);
+                            let folds = line.length as usize > BYTES_PER_ROW;
+                            let shown = if open || !folds {
+                                line.length.min(BYTES_SHOWN) as usize
+                            } else {
+                                BYTES_FOLDED
+                            };
+                            let bytes: Vec<String> = (0..shown as u16)
                                 .map(|i| format!("{:02X}", mb.read_video_ram_byte(line.addr.wrapping_add(i))))
                                 .collect();
                             let mut text = bytes
@@ -455,7 +474,9 @@ impl ViewWindow for BasicWindow {
                                 .map(|row| row.join(" "))
                                 .collect::<Vec<_>>()
                                 .join("\n");
-                            if line.length > BYTES_SHOWN {
+                            if folds && !open {
+                                text.push_str(&format!(" …+{}", line.length as usize - BYTES_FOLDED));
+                            } else if line.length > BYTES_SHOWN {
                                 text.push_str(&format!("\n… {} more", line.length - BYTES_SHOWN));
                             }
                             ui.allocate_ui_with_layout(
@@ -469,16 +490,27 @@ impl ViewWindow for BasicWindow {
                                     if line.hidden.is_some() {
                                         text = text.italics();
                                     }
-                                    ui.add(egui::Label::new(text).wrap_mode(egui::TextWrapMode::Extend))
-                                        .on_hover_text(format!(
-                                            "&{:04X}: {} bytes (length field {})",
-                                            line.addr,
-                                            line.length,
-                                            u16::from_le_bytes([
-                                                mb.read_video_ram_byte(line.addr),
-                                                mb.read_video_ram_byte(line.addr.wrapping_add(1)),
-                                            ])
-                                        ));
+                                    let mut label = egui::Label::new(text).wrap_mode(egui::TextWrapMode::Extend);
+                                    if folds {
+                                        label = label.sense(egui::Sense::click());
+                                    }
+                                    let response = ui.add(label).on_hover_text(format!(
+                                        "&{:04X}: {} bytes (length field {}){}",
+                                        line.addr,
+                                        line.length,
+                                        u16::from_le_bytes([
+                                            mb.read_video_ram_byte(line.addr),
+                                            mb.read_video_ram_byte(line.addr.wrapping_add(1)),
+                                        ]),
+                                        match (folds, open) {
+                                            (false, _) => "",
+                                            (true, false) => "; click to show them all",
+                                            (true, true) => "; click to fold them",
+                                        }
+                                    ));
+                                    if response.clicked() && !bytes_open.remove(&line.number) {
+                                        bytes_open.insert(line.number);
+                                    }
                                 },
                             );
                         }
@@ -733,22 +765,44 @@ fn current_statement_ui(ui: &mut egui::Ui, mb: &Motherboard, lines: &[ListedLine
     });
 }
 
-/// The values assigned lately, the latest first, those of the last change in bold.
-fn assignments_ui(ui: &mut egui::Ui, changes: &Changes) {
+/// The values assigned lately, the latest first, those of the last statement that assigned
+/// in bold, each after its statement (a link to it); the line clicked.
+fn assignments_ui(ui: &mut egui::Ui, lines: &[ListedLine], assignments: &VecDeque<Assignment>) -> Option<u16> {
     ui.strong("Recent assignments").on_hover_text(
-        "The values that changed, the latest first (those of the last change in bold), seen at \
-         each step, or at each frame while the program runs: a value assigned and assigned again \
-         within a frame is seen once",
+        "Every value the program assigned (LET, FOR and NEXT, READ, INPUT…), the latest first, \
+         after the statement that assigned it; those of the last one in bold. Followed while \
+         shown: the CPU's writes to the variables are watched, which slows the emulation a little",
     );
-    let mut log = changes.log().peekable();
-    if log.peek().is_none() {
+    let Some(latest) = assignments.front().map(|a| a.statement) else {
         ui.weak("none yet");
-        return;
-    }
-    for assignment in log {
-        let text = egui::RichText::new(format!("{}={}", assignment.name, value_text(&assignment.value))).monospace();
-        ui.label(if changes.is_latest(assignment) { text.strong() } else { text.weak() });
-    }
+        return None;
+    };
+    let mut clicked = None;
+    egui::Grid::new("recent-assignments").show(ui, |ui| {
+        for assignment in assignments {
+            match assignment.line {
+                Some(number) => {
+                    let statement = lines
+                        .iter()
+                        .find(|l| l.number == number)
+                        .and_then(|l| l.statements.iter().position(|s| s.addr == assignment.stmt_addr))
+                        .map(|i| format!(":{}", i + 1))
+                        .unwrap_or_default();
+                    if ui.link(egui::RichText::new(format!("{number}{statement}")).monospace()).clicked() {
+                        clicked = Some(number);
+                    }
+                }
+                None => {
+                    ui.weak("direct");
+                }
+            }
+            let text =
+                egui::RichText::new(format!("{}={}", assignment.name, value_text(&assignment.value))).monospace();
+            ui.label(if assignment.statement == latest { text.strong() } else { text });
+            ui.end_row();
+        }
+    });
+    clicked
 }
 
 /// The variable named `name` as written (`n`, `A%`), its type mark from the `DEF`s when it has none.

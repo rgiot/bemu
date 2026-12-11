@@ -492,6 +492,8 @@ pub struct CommandBus {
     prompt: Option<ArgPrompt>,
     recent: VecDeque<&'static str>,
     reports: VecDeque<Report>,
+    /// A window shows the BASIC assignments: they are followed (see [`Self::follow_basic_assignments`]).
+    basic_assignments: bool,
 }
 
 /// How many commands the palette remembers.
@@ -516,6 +518,11 @@ impl CommandBus {
     /// Run the queued commands. A command that needs an argument leaves its prompt for the
     /// host to ask.
     pub fn run(&mut self, target: &mut dyn CommandTarget) {
+        if std::mem::take(&mut self.basic_assignments) {
+            if let Some((debugger, motherboard)) = target.debugger_and_motherboard() {
+                debugger.watch_basic_assignments(motherboard);
+            }
+        }
         while let Some(command) = self.queue.pop_front() {
             let id = command.id;
             let result = command.execute(target);
@@ -534,6 +541,12 @@ impl CommandBus {
                 }),
             }
         }
+    }
+
+    /// A window shows the BASIC program's assignments: the debugger follows them a while
+    /// longer (asked again each time it is drawn), from the next [`Self::run`].
+    pub fn follow_basic_assignments(&mut self) {
+        self.basic_assignments = true;
     }
 
     /// The argument to ask, if a command needs one.
