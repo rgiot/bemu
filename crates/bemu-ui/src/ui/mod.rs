@@ -12,6 +12,7 @@
 
 mod basic;
 mod basic_arrows;
+mod basic_changes;
 mod breakpoints;
 mod chips;
 mod code_views;

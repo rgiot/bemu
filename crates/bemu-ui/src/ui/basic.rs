@@ -13,6 +13,7 @@ use bemu_commands::commands::{self, Arg, CommandBus, CommandTarget};
 use bemu_core::motherboard::Motherboard;
 
 use super::basic_arrows::Arrows;
+use super::basic_changes::{element_name, Changes};
 use super::views::push;
 use super::widgets::{icon_button, Icon};
 use super::window::{Cx, ViewWindow};
@@ -206,8 +207,10 @@ pub(super) struct BasicWindow {
     no_bytes: bool,
     /// No arrows for the jumps and loops.
     no_arrows: bool,
-    /// The loops' returns and the current statement not shown.
+    /// The loops' returns, the current statement and the recent assignments not shown.
     no_returns: bool,
+    /// The variables' changes, for the recent assignments.
+    changes: Changes,
 }
 
 /// The bytes of a line shown on a row of the listing, and the width of their column.
@@ -306,7 +309,7 @@ impl ViewWindow for BasicWindow {
                 .toggle_value(&mut returns, "Returns")
                 .on_hover_text(
                     "Below: where the running loops' NEXT and WEND and the GOSUBs' RETURN go back to, \
-                     and the variables of the statement run",
+                     the variables of the statement run and the values assigned lately",
                 )
                 .changed()
             {
@@ -345,11 +348,14 @@ impl ViewWindow for BasicWindow {
             })
         });
         if !self.no_returns {
+            self.changes
+                .watch(ui, mb, &bemu_basic::basic_vars::all(mb, ELEMENTS_SHOWN));
+            let changes = &self.changes;
             egui::Panel::bottom("basic-returns")
                 .resizable(true)
                 .default_size(140.0)
                 .show(ui, |ui| {
-                    ui.columns(2, |columns| {
+                    ui.columns(3, |columns| {
                         egui::ScrollArea::vertical()
                             .id_salt("returns")
                             .auto_shrink([false, false])
@@ -364,6 +370,10 @@ impl ViewWindow for BasicWindow {
                             .show(&mut columns[1], |ui| {
                                 current_statement_ui(ui, mb, &lines, current_at);
                             });
+                        egui::ScrollArea::vertical()
+                            .id_salt("recent-assignments")
+                            .auto_shrink([false, false])
+                            .show(&mut columns[2], |ui| assignments_ui(ui, changes));
                     });
                 });
         }
@@ -723,6 +733,24 @@ fn current_statement_ui(ui: &mut egui::Ui, mb: &Motherboard, lines: &[ListedLine
     });
 }
 
+/// The values assigned lately, the latest first, those of the last change in bold.
+fn assignments_ui(ui: &mut egui::Ui, changes: &Changes) {
+    ui.strong("Recent assignments").on_hover_text(
+        "The values that changed, the latest first (those of the last change in bold), seen at \
+         each step, or at each frame while the program runs: a value assigned and assigned again \
+         within a frame is seen once",
+    );
+    let mut log = changes.log().peekable();
+    if log.peek().is_none() {
+        ui.weak("none yet");
+        return;
+    }
+    for assignment in log {
+        let text = egui::RichText::new(format!("{}={}", assignment.name, value_text(&assignment.value))).monospace();
+        ui.label(if changes.is_latest(assignment) { text.strong() } else { text.weak() });
+    }
+}
+
 /// The variable named `name` as written (`n`, `A%`), its type mark from the `DEF`s when it has none.
 fn find_variable<'a>(name: &str, variables: &'a [BasicVariable], defaults: &[char]) -> Option<&'a BasicVariable> {
     variables.iter().find(|v| same_name(&v.name, name, defaults))
@@ -794,6 +822,9 @@ fn interpreter(ui: &mut egui::Ui, info: &bemu_api::BasicProgramInfo) {
 #[derive(Default)]
 pub(super) struct BasicVariablesWindow {
     filter: String,
+    /// The changes not lit.
+    no_heat: bool,
+    changes: Changes,
 }
 
 /// The elements of an array shown at most.
@@ -876,7 +907,28 @@ impl ViewWindow for BasicVariablesWindow {
         ui.horizontal(|ui| {
             ui.label("Filter");
             ui.add(egui::TextEdit::singleline(&mut self.filter).desired_width(140.0));
+            ui.separator();
+            let mut heat = !self.no_heat;
+            if ui
+                .toggle_value(&mut heat, "Heat")
+                .on_hover_text(
+                    "Light the values that changed lately, fading over the next steps or a second; \
+                     an array by its element changed last",
+                )
+                .changed()
+            {
+                self.no_heat = !heat;
+            }
         });
+        self.changes.watch(ui, mb, &vars);
+        let changes = &self.changes;
+        let no_heat = self.no_heat;
+        let heat = |name: &str| if no_heat { 0.0 } else { changes.heat(name) };
+        // lit: in the strong colour, to be read on the fill
+        let lit = |text: String, heat: f32| {
+            let text = egui::RichText::new(text).monospace();
+            super::heat::text(if heat > 0.0 { text.strong() } else { text }, heat)
+        };
         super::widgets::rule(ui);
         let filter = self.filter.trim().to_lowercase();
         let shown = |name: &str| filter.is_empty() || name.to_lowercase().contains(&filter);
@@ -888,10 +940,11 @@ impl ViewWindow for BasicVariablesWindow {
                 }
                 egui::Grid::new("basic-vars").striped(true).show(ui, |ui| {
                     for variable in vars.variables.iter().filter(|v| shown(&v.name)) {
-                        ui.monospace(&variable.name);
+                        let heat = heat(&variable.name);
+                        ui.label(lit(variable.name.clone(), heat));
                         ui.weak(kind_text(variable.kind));
                         match &variable.value {
-                            Some(value) => ui.monospace(value_text(value)),
+                            Some(value) => ui.label(lit(value_text(value), heat)),
                             None => ui.weak(format!("defined at &{:04X}", variable.addr)),
                         };
                         ui.weak(format!("&{:04X}", variable.addr));
@@ -902,29 +955,27 @@ impl ViewWindow for BasicVariablesWindow {
                     let dims: Vec<String> = array.dims.iter().map(|d| d.to_string()).collect();
                     // on garbage (no program, a machine not yet booted) the sizes can be anything
                     let count = array.dims.iter().fold(1usize, |n, &d| n.saturating_mul(d as usize + 1));
-                    egui::CollapsingHeader::new(
-                        egui::RichText::new(format!(
+                    let array_heat = if no_heat { 0.0 } else { changes.array_heat(&array.name) };
+                    egui::CollapsingHeader::new(lit(format!(
                             "{}({})  {} · {} elements · &{:04X}",
                             array.name,
                             dims.join(","),
                             kind_text(array.kind),
                             count,
                             array.addr
-                        ))
-                        .monospace(),
-                    )
+                        ),
+                        array_heat,
+                    ))
                     .id_salt(("basic-array", &array.name))
                     .show(ui, |ui| {
                         egui::Grid::new(("basic-array-grid", &array.name))
                             .striped(true)
                             .show(ui, |ui| {
                                 for (n, value) in array.values.iter().enumerate() {
-                                    let indices: Vec<String> = bemu_basic::basic_vars::indices(&array.dims, n)
-                                        .iter()
-                                        .map(|i| i.to_string())
-                                        .collect();
-                                    ui.monospace(format!("{}({})", array.name, indices.join(",")));
-                                    ui.monospace(value_text(value));
+                                    let name = element_name(&array.name, &array.dims, n);
+                                    let heat = heat(&name);
+                                    ui.label(lit(name, heat));
+                                    ui.label(lit(value_text(value), heat));
                                     ui.end_row();
                                 }
                             });
