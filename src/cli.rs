@@ -384,6 +384,11 @@ pub struct Args {
     #[arg(long, value_name = "DIR|IMAGE", help_heading = EXPANSIONS)]
     pub albireo: Option<String>,
 
+    /// Romantic Robot's Multiface II, with its ROM (a dump of its 8K program). Its stop button
+    /// is Machine > Expansions > Multiface II > Stop button (Shift+F8).
+    #[arg(long, value_name = "FILE.rom", help_heading = EXPANSIONS)]
+    pub multiface2: Option<String>,
+
     /// A Nova (32K NVRAM, a clock), the NVRAM kept in the file.
     #[arg(long, value_name = "FILE", help_heading = EXPANSIONS)]
     pub nova: Option<String>,

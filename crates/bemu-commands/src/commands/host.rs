@@ -259,6 +259,8 @@ pub struct DeviceFiles {
     /// The Dandanator's romset, and whether the CPC writes it back.
     pub dandanator: Option<(String, Arc<[u8]>)>,
     pub dandanator_writable: bool,
+    /// The Multiface II's ROM (Romantic Robot's program).
+    pub multiface: Option<(String, Arc<[u8]>)>,
 }
 
 impl Default for DeviceFiles {
@@ -284,6 +286,7 @@ impl Default for DeviceFiles {
             booster_adc: None,
             dandanator: None,
             dandanator_writable: false,
+            multiface: None,
         }
     }
 }

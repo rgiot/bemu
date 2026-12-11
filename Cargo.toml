@@ -40,6 +40,7 @@ bemu-ext-dmp2000 = { path = "crates/bemu-ext-dmp2000" }
 bemu-ext-m4 = { path = "crates/bemu-ext-m4", optional = true }
 bemu-ext-albireo = { path = "crates/bemu-ext-albireo", optional = true }
 bemu-ext-nova = { path = "crates/bemu-ext-nova", optional = true }
+bemu-ext-multiface = { path = "crates/bemu-ext-multiface", optional = true }
 bemu-ext-booster = { path = "crates/bemu-ext-booster", optional = true }
 bemu-ext-dandanator = { path = "crates/bemu-ext-dandanator", optional = true }
 bemu-ext-willy = { path = "crates/bemu-ext-willy", optional = true }
@@ -124,7 +125,7 @@ itertools = "0.10.0"
 
 [features]
 default = ["native-dialogs", "audio", "databases", "ext-all", "os-all", "app-all", "gpu-window", "music"]
-ext-all = ["ext-playcity", "ext-digiblaster", "ext-m4", "ext-m4-wifi", "ext-albireo", "ext-nova", "ext-booster", "ext-willy", "ext-dandanator"]
+ext-all = ["ext-playcity", "ext-digiblaster", "ext-m4", "ext-m4-wifi", "ext-albireo", "ext-nova", "ext-booster", "ext-willy", "ext-dandanator", "ext-multiface"]
 os-all = ["os-unidos", "os-symbos"]
 app-all = ["app-orgams"]
 # The extensions, each of which can be left out of a build:
@@ -144,6 +145,7 @@ ext-willy = ["dep:bemu-ext-willy", "bemu-core/ext-willy", "bemu-commands/ext-wil
 ext-albireo = ["dep:bemu-ext-albireo", "bemu-commands/ext-albireo", "bemu-ui?/ext-albireo"]
 # the Nova (NVRAM and a clock)
 ext-nova = ["dep:bemu-ext-nova", "bemu-commands/ext-nova", "bemu-ui?/ext-nova"]
+ext-multiface = ["dep:bemu-ext-multiface", "bemu-commands/ext-multiface", "bemu-ui?/ext-multiface"]
 # the CPC Booster+ and the MiniBooster (a UART, PWM sound, an ADC, EEPROM... on the expansion port)
 ext-booster = ["dep:bemu-ext-booster", "bemu-commands/ext-booster", "bemu-ui?/ext-booster"]
 # the UniDOS ROMs and its nodes, embedded (inner://unidos...)
