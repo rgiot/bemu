@@ -177,10 +177,11 @@ pub extern "C" fn retro_run() {
         if c.env.is_some_and(|env| unsafe { env(ENVIRONMENT_GET_VARIABLE_UPDATE, &mut changed as *mut _ as *mut c_void) }) && changed {
             let _ = machine.configure(settings(c.env)); // a new machine when the hardware changes
         }
+        // B, the main button, is Fire 2 (bit 4): the one of a one-button joystick (pin 6)
         let held = |id| unsafe { input(0, DEVICE_JOYPAD, 0, id) != 0 };
         c.keys.joystick(
             [(DEVICE_ID_JOYPAD_UP, JOY_UP), (DEVICE_ID_JOYPAD_DOWN, JOY_DOWN), (DEVICE_ID_JOYPAD_LEFT, JOY_LEFT),
-             (DEVICE_ID_JOYPAD_RIGHT, JOY_RIGHT), (DEVICE_ID_JOYPAD_B, JOY_FIRE1), (DEVICE_ID_JOYPAD_A, JOY_FIRE2)]
+             (DEVICE_ID_JOYPAD_RIGHT, JOY_RIGHT), (DEVICE_ID_JOYPAD_B, JOY_FIRE2), (DEVICE_ID_JOYPAD_A, JOY_FIRE1)]
                 .iter().filter(|(id, _)| held(*id)).fold(0, |bits, (_, bit)| bits | bit),
         );
         mouse(&c.keys, |device, id| unsafe { input(0, device, 0, id) }, c.size);

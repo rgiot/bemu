@@ -33,7 +33,9 @@ object Joystick {
     const val DOWN = 2
     const val LEFT = 4
     const val RIGHT = 8
+    /** Fire 1, line 9 bit 5. */
     const val FIRE1 = 16
+    /** Fire 2, line 9 bit 4: the button of a one-button joystick. */
     const val FIRE2 = 32
     const val DIRECTIONS = UP or DOWN or LEFT or RIGHT
 }

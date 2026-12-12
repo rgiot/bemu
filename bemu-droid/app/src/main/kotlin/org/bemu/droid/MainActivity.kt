@@ -523,8 +523,9 @@ class MainActivity : ComponentActivity(), Controls {
                 KeyEvent.KEYCODE_DPAD_DOWN -> Joystick.DOWN
                 KeyEvent.KEYCODE_DPAD_LEFT -> Joystick.LEFT
                 KeyEvent.KEYCODE_DPAD_RIGHT -> Joystick.RIGHT
-                KeyEvent.KEYCODE_BUTTON_A -> Joystick.FIRE1
-                KeyEvent.KEYCODE_BUTTON_B -> Joystick.FIRE2
+                // A, the main button, is Fire 2: the one of a one-button joystick
+                KeyEvent.KEYCODE_BUTTON_A -> Joystick.FIRE2
+                KeyEvent.KEYCODE_BUTTON_B -> Joystick.FIRE1
                 else -> 0
             }
             if (bit != 0) {
