@@ -130,6 +130,10 @@ fn cards_are_plugged_and_unplugged_while_it_runs() {
     assert!(state("expansion-kempston-mouse-toggle", &host).checked);
     host.run("expansion-kempston-mouse-toggle").unwrap();
     assert!(!state("expansion-kempston-mouse-toggle", &host).checked);
+    host.run("joystick-amx-mouse-toggle").unwrap();
+    assert!(state("joystick-amx-mouse-toggle", &host).checked);
+    host.run("joystick-amx-mouse-toggle").unwrap();
+    assert!(!state("joystick-amx-mouse-toggle", &host).checked);
 }
 
 #[test]

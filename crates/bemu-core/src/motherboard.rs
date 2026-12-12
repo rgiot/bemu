@@ -79,6 +79,9 @@ pub struct Motherboard {
     expansion_port: Option<Box<ExpansionPort>>,
     /// The printer port, when a device is plugged on it (a Digiblaster).
     printer_port: Option<Box<PrinterPort>>,
+    /// A device on the joystick port in place of joystick 1 (the AMX mouse): it answers matrix
+    /// line 9.
+    joystick_port_device: Option<crate::mice::JoystickPortDevice>,
     // The FDC isn't a pin-level `Chip` (see fdc.rs), so unlike the other
     // peripherals its register writes/reads aren't naturally idempotent
     // across repeated calls: a single Z80 `OUT`/`IN` instruction's bus
@@ -183,6 +186,7 @@ impl Default for Motherboard {
             cassette_idle: false,
             expansion_port: None,
             printer_port: None,
+            joystick_port_device: None,
             fdc_write_active: false,
             us: 0,
             trace_pc_from: std::env::var("BEMU_TRACE_PC")
@@ -334,6 +338,8 @@ pub struct MotherboardBuilder {
     digiblaster: bool,
     /// A Kempston mouse on the expansion port.
     kempston_mouse: bool,
+    /// An AMX mouse on the joystick port.
+    amx_mouse: bool,
     /// A DMP2000 printer on the printer port.
     dmp2000: bool,
     /// The files it writes by itself, once idle.
@@ -400,6 +406,12 @@ impl MotherboardBuilder {
     /// Plug a Kempston mouse (&FBEE, &FBEF, &FAEF).
     pub fn plug_kempston_mouse(&mut self) -> &mut Self {
         self.kempston_mouse = true;
+        self
+    }
+
+    /// Plug an AMX mouse on the joystick port (in place of joystick 1).
+    pub fn plug_amx_mouse(&mut self) -> &mut Self {
+        self.amx_mouse = true;
         self
     }
 
@@ -537,6 +549,11 @@ impl MotherboardBuilder {
         }
         if self.kempston_mouse {
             motherboard.plug_expansion(Box::new(crate::mice::KempstonMouse::default()));
+        }
+        if self.amx_mouse {
+            motherboard.set_joystick_port_device(Some(crate::mice::JoystickPortDevice::AmxMouse(
+                Default::default(),
+            )));
         }
         #[cfg(feature = "ext-willy")]
         if let Some(base) = self.willy_opl3 {
@@ -1500,8 +1517,11 @@ impl Motherboard {
         // read back as a hardware fault and cold-reset on - reproduced via
         // HBL.DSK rebooting during its "amsdos leaving" sequence.
         if self.psg.port_a_is_input() {
-            self.psg
-                .set_register(REG_IO_PORT_A, self.keyboard.line(row_select));
+            let mut line = self.keyboard.line(row_select);
+            if let (9, Some(device)) = (row_select, &self.joystick_port_device) {
+                line = device.line(line, self.t_state_counter().value() as u64);
+            }
+            self.psg.set_register(REG_IO_PORT_A, line);
         }
 
         // The bus is shared: the PPI drives it when port A is an output (what the CPU wrote), the PSG
@@ -2192,6 +2212,20 @@ impl Motherboard {
         }
         self.update_sound_mix();
         card
+    }
+
+    /// Plug `device` on the joystick port, in place of joystick 1 (`None` unplugs it).
+    pub fn set_joystick_port_device(&mut self, device: Option<crate::mice::JoystickPortDevice>) {
+        self.joystick_port_device = device;
+    }
+
+    /// The device on the joystick port, if any.
+    pub fn joystick_port_device(&self) -> Option<&crate::mice::JoystickPortDevice> {
+        self.joystick_port_device.as_ref()
+    }
+
+    pub fn joystick_port_device_mut(&mut self) -> Option<&mut crate::mice::JoystickPortDevice> {
+        self.joystick_port_device.as_mut()
     }
 
     /// Whether a card of type `T` is on the expansion port.

@@ -41,7 +41,7 @@
 - Dandanator Mini
 - Digiblaster
 - DMP2000 printer, which prints to PNG pages
-- Kempston mouse
+- Kempston mouse, AMX mouse
 - M4 board, with Wi-Fi
 - Nova
 - PlayCity

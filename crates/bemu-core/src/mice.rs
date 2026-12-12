@@ -1,5 +1,6 @@
 //! Pointing devices: the host's mouse ([`HostMouse`], as a frontend reports it) and the CPC's
-//! devices it moves. The Kempston mouse sits on the expansion port.
+//! devices it moves. The Kempston mouse sits on the expansion port, the AMX mouse on the
+//! joystick port ([`JoystickPortDevice`]).
 
 use bemu_chips::expansion_port::{ExpansionDevice, ExpansionPort};
 use std::any::Any;
@@ -98,8 +99,120 @@ impl ExpansionDevice for KempstonMouse {
     }
 }
 
+/// The T-states of one AMX step: the mouse sends a direction for 1/300 s for each step (the
+/// firmware's interrupts: the AMX's software counts the directions it sees on each).
+const AMX_STEP_T_STATES: u64 = 4_000_000 / 300;
+
+/// The steps an AMX mouse keeps to send, at most: what a fast move left beyond them is lost
+/// (as the real one does), not sent late.
+const AMX_MAX_STEPS: u64 = 12;
+
+/// One axis of an AMX mouse: the direction it sends, until when.
+#[derive(Clone, Copy, Debug, Default)]
+struct AmxAxis {
+    /// -1 (left, up), 0 or 1 (right, down).
+    sign: i8,
+    /// The T-state its direction stops at.
+    until: u64,
+    /// The move not sent yet (below one step).
+    rest: f32,
+}
+
+impl AmxAxis {
+    fn moved(&mut self, by: f32, now: u64) {
+        let by = self.rest + by;
+        let steps = by.trunc();
+        self.rest = by - steps;
+        if steps == 0.0 {
+            return;
+        }
+        let sign = steps.signum() as i8;
+        // the same way: after the steps still to send; the other way: from now on
+        let from = if sign == self.sign { self.until.max(now) } else { now };
+        self.sign = sign;
+        self.until = (from + steps.abs() as u64 * AMX_STEP_T_STATES)
+            .min(now + AMX_MAX_STEPS * AMX_STEP_T_STATES);
+    }
+
+    /// Its direction at `now`: -1, 0 or 1.
+    fn at(&self, now: u64) -> i8 {
+        if now < self.until {
+            self.sign
+        } else {
+            0
+        }
+    }
+}
+
+/// The AMX mouse, on the joystick port (matrix line 9): while it moves, the direction bits (0
+/// up, 1 down, 2 left, 3 right) are low for 1/300 s a step; its buttons are bits 4 (left), 5
+/// (right) and 6 (middle), low when held. Bit 7 stays the keyboard's (DEL).
+#[derive(Clone, Debug, Default)]
+pub struct AmxMouse {
+    x: AmxAxis,
+    y: AmxAxis,
+    buttons: [bool; 3],
+}
+
+impl AmxMouse {
+    /// The host's mouse moved it at `now` (T-states), and holds its buttons. A step is a mode 1
+    /// pixel across, a scanline down.
+    pub fn update(&mut self, mouse: &HostMouse, now: u64) {
+        self.x.moved(mouse.dx, now);
+        self.y.moved(mouse.dy, now);
+        self.buttons = mouse.buttons;
+    }
+
+    /// Matrix line 9 at `now`, `keyboard` the keyboard's (its bit 7, DEL, kept).
+    pub fn line(&self, keyboard: u8, now: u64) -> u8 {
+        let mut line = 0x7f | (keyboard & 0x80);
+        match self.y.at(now) {
+            -1 => line &= !0x01,
+            1 => line &= !0x02,
+            _ => {}
+        }
+        match self.x.at(now) {
+            -1 => line &= !0x04,
+            1 => line &= !0x08,
+            _ => {}
+        }
+        for (bit, held) in self.buttons.iter().enumerate() {
+            if *held {
+                line &= !(0x10 << bit);
+            }
+        }
+        line
+    }
+}
+
+/// A device on the joystick port (in place of joystick 1: it answers matrix line 9).
+#[derive(Clone, Debug)]
+pub enum JoystickPortDevice {
+    AmxMouse(AmxMouse),
+}
+
+impl JoystickPortDevice {
+    /// Its name, for the interface.
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::AmxMouse(_) => "AMX mouse",
+        }
+    }
+
+    /// Matrix line 9 at `now` (T-states), `keyboard` the keyboard's.
+    pub fn line(&self, keyboard: u8, now: u64) -> u8 {
+        match self {
+            Self::AmxMouse(amx) => amx.line(keyboard, now),
+        }
+    }
+}
+
 /// The host's mouse to the CPC's pointing devices plugged, once a poll.
 pub fn apply(motherboard: &mut Motherboard, mouse: &HostMouse) {
+    let now = motherboard.t_state_counter().value() as u64;
+    if let Some(JoystickPortDevice::AmxMouse(amx)) = motherboard.joystick_port_device_mut() {
+        amx.update(mouse, now);
+    }
     if let Some(kempston) = motherboard
         .expansion_port_mut()
         .and_then(|port| port.device_mut::<KempstonMouse>())
@@ -137,6 +250,50 @@ mod tests {
             mouse.update(&moved(-0.25, 0.0));
         }
         assert_eq!(mouse.x(), 0);
+    }
+
+    const STEP: u64 = AMX_STEP_T_STATES;
+
+    #[test]
+    fn the_amx_sends_a_direction_for_each_step() {
+        let mut amx = AmxMouse::default();
+        assert_eq!(amx.line(0xff, 0), 0xff);
+        assert_eq!(amx.line(0x7f, 0), 0x7f, "DEL is the keyboard's");
+        // 3 pixels right, 1 line up
+        amx.update(&moved(3.0, -1.0), 1000);
+        assert_eq!(amx.line(0xff, 1000), 0xff & !0x08 & !0x01);
+        assert_eq!(amx.line(0xff, 1000 + STEP), 0xff & !0x08, "up for one step");
+        assert_eq!(amx.line(0xff, 1000 + 3 * STEP - 1), 0xff & !0x08);
+        assert_eq!(amx.line(0xff, 1000 + 3 * STEP), 0xff, "right for three");
+        // left, down
+        amx.update(&moved(-1.0, 1.0), 10 * STEP);
+        assert_eq!(amx.line(0xff, 10 * STEP), 0xff & !0x04 & !0x02);
+    }
+
+    #[test]
+    fn the_amx_adds_the_moves_the_same_way_and_drops_too_many() {
+        let mut amx = AmxMouse::default();
+        amx.update(&moved(2.0, 0.0), 0);
+        amx.update(&moved(2.0, 0.0), STEP);
+        assert_eq!(amx.line(0xff, 4 * STEP - 1), 0xff & !0x08, "after the first ones");
+        assert_eq!(amx.line(0xff, 4 * STEP), 0xff);
+        // the other way: from now on
+        amx.update(&moved(-1.0, 0.0), 5 * STEP);
+        amx.update(&moved(1.0, 0.0), 5 * STEP + 10);
+        assert_eq!(amx.line(0xff, 5 * STEP + 10), 0xff & !0x08);
+        // a fast move: no more than AMX_MAX_STEPS
+        amx.update(&moved(0.0, 1000.0), 100 * STEP);
+        assert_eq!(amx.line(0xff, (100 + AMX_MAX_STEPS) * STEP - 1), 0xff & !0x02);
+        assert_eq!(amx.line(0xff, (100 + AMX_MAX_STEPS) * STEP), 0xff);
+    }
+
+    #[test]
+    fn the_amx_buttons_are_bits_4_to_6() {
+        let mut amx = AmxMouse::default();
+        amx.update(&HostMouse { buttons: [true, false, true], ..Default::default() }, 0);
+        assert_eq!(amx.line(0xff, 0), 0xff & !0x10 & !0x40);
+        amx.update(&HostMouse { buttons: [false, true, false], ..Default::default() }, 0);
+        assert_eq!(amx.line(0xff, 0), 0xff & !0x20);
     }
 
     #[test]
