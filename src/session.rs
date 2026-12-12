@@ -985,9 +985,21 @@ pub fn run_window(
     let mut hidden_run = 0_usize;
     let mut last_turn_at = std::time::Instant::now();
 
+    // the host's pointer captured for a mouse plugged (a click on the picture captures it)
+    let mut pointer_captured = false;
+
     while window.window.is_open() && !stop_requested() && !window.quit {
         window.poll_encodings();
+        window
+            .window
+            .set_pointer_capture(core.motherboard.wants_relative_pointer());
         let mut input = window.window.poll_input();
+        if window.window.pointer_captured() != pointer_captured {
+            pointer_captured = !pointer_captured;
+            if pointer_captured {
+                window.notify("mouse: captured for the CPC's mouse, Ctrl+Alt gives it back".into(), false);
+            }
+        }
         let keyboard_taken = window.interface(&core, &mut bus);
         if keyboard_taken {
             input = HostInput {

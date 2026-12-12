@@ -80,6 +80,7 @@ slower.
   | `dmp2000` | `true` plugs an Amstrad DMP2000 printer on the printer port (read what it printed with `printout()`); `dmp2000Charset`: `'usa'` (default), `'france'`, `'germany'`, `'uk'`, `'denmark'`, `'sweden'`, `'italy'`, `'spain'` or `'japan'` | `false` |
   | `playcity` | `true` plugs a PlayCity: two more AYs (right, left) and a CTC (raster NMI, timer interrupts) | `false` |
   | `digiblaster` | `true` plugs a Digiblaster: an 8-bit DAC on the printer port | `false` |
+  | `mouse` | what the page's mouse moves: `'kempston'` (a Kempston mouse on the expansion port), `'amx'` (an AMX mouse on the joystick port, in place of joystick 1) or `'gunstick'` (MHT's light gun, on the joystick port: aim at the picture, click to fire). A click on the picture locks the pointer for a mouse (Pointer Lock), Escape gives it back | none |
   | `language` | `'en'`, or `'fr'`: the French 6128's ROMs and its AZERTY keyboard (typed text follows it) | `'en'` |
   | `brand` | `'amstrad'`, `'schneider'`, `'awa'`, `'orion'`, `'saisho'`, `'solavox'`, `'triumph'`, `'isp'` | `'amstrad'` |
   | `display` | `'raw'`, `'ctm'`, `'trinitron'`, `'gt65'` (or `'gt64'`, green), `'mm12'` (grey), `'atari'` | `'ctm'` |

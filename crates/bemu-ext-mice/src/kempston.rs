@@ -78,6 +78,10 @@ impl ExpansionDevice for KempstonMouse {
         self.update(pointer);
     }
 
+    fn relative_pointer(&self) -> bool {
+        true
+    }
+
     fn as_any(&self) -> &dyn Any {
         self
     }

@@ -7,7 +7,7 @@ use bemu::motherboard::{CpcModel, MotherboardBuilder};
 use bemu::ppi::Brand;
 use serde::Deserialize;
 
-/// `{ model, crtc, gateArray, ramKb, discInterface, playcity, digiblaster, dmp2000, dmp2000Charset, willyOpl3, language, brand, display, curvature, blackLevel }`, each optional:
+/// `{ model, crtc, gateArray, ramKb, discInterface, playcity, digiblaster, dmp2000, dmp2000Charset, willyOpl3, mouse, language, brand, display, curvature, blackLevel }`, each optional:
 /// a 6128 with its own disc interface, CRTC 0, Gate Array 40010, ctm display by default.
 #[derive(Deserialize, Default, Clone, Debug)]
 #[serde(rename_all = "camelCase", default, deny_unknown_fields)]
@@ -53,6 +53,9 @@ pub struct Config {
     /// "symbolic" (the default: a key types its character) or "positional" (a key presses the
     /// CPC key at its place, for games).
     pub keyboard: Option<String>,
+    /// What the page's mouse moves: "kempston" (a Kempston mouse on the expansion port), "amx"
+    /// (an AMX mouse on the joystick port) or "gunstick" (MHT's light gun, on the joystick port).
+    pub mouse: Option<String>,
     /// The menu bar, the command palette (Ctrl+Shift+P) and the debugger's windows over the
     /// picture: true by default on WebGPU / WebGL (never on Canvas 2D); false hides them.
     pub menu: Option<bool>
@@ -112,6 +115,19 @@ impl Config {
             builder.plug_playcity();
             #[cfg(not(feature = "ext-playcity"))]
             return Err("playcity: this build has no PlayCity".into());
+        }
+        match self.mouse.as_deref() {
+            None | Some("none") => {},
+            Some("kempston") => {
+                builder.plug_kempston_mouse();
+            },
+            Some("amx") => {
+                builder.plug_amx_mouse();
+            },
+            Some("gunstick") => {
+                builder.plug_gunstick();
+            },
+            Some(other) => return Err(format!("mouse must be kempston, amx or gunstick, not {other:?}"))
         }
         if self.digiblaster == Some(true) {
             #[cfg(feature = "ext-digiblaster")]

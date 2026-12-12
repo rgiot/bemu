@@ -98,6 +98,10 @@ pub struct Emulator {
     debugger: Option<bemu::debug_server::DebugServer>,
     /// The CRTC / Gate Array writes drawn on the picture (Video > Overlay).
     overlay: Option<bemu::overlay::Overlay>,
+    /// The page's mouse, for the CPC's pointing devices.
+    mouse: crate::mouse::PageMouse,
+    /// The canvas's device pixels per CSS pixel.
+    pixel_ratio: f32,
 }
 
 #[wasm_bindgen]
@@ -157,6 +161,8 @@ impl Emulator {
             debugger: ui.is_none().then(bemu::commands::debugger),
             ui,
             overlay: None,
+            mouse: Default::default(),
+            pixel_ratio: 1.0,
         })
     }
 
@@ -634,9 +640,45 @@ impl Emulator {
     }
 
     /// The pointer over the canvas, at (`x`, `y`) CSS pixels: "move", "down", "up" or "leave",
-    /// `button` as `PointerEvent.button`. Whether the interface is under it.
-    pub fn ui_pointer(&mut self, kind: &str, x: f32, y: f32, button: u8) -> bool {
-        self.ui.as_mut().is_some_and(|ui| ui.pointer(kind, x, y, button))
+    /// `button` as `PointerEvent.button`, moved by (`dx`, `dy`) CSS pixels (`movementX` /
+    /// `movementY`: a locked pointer's moves too). For the interface and the CPC's mouse;
+    /// whether the interface is under it.
+    pub fn ui_pointer(&mut self, kind: &str, x: f32, y: f32, button: u8, dx: f32, dy: f32) -> bool {
+        let over = self.ui.as_mut().is_some_and(|ui| ui.pointer(kind, x, y, button));
+        let at = (x * self.pixel_ratio, y * self.pixel_ratio);
+        // a click on the picture locks the pointer for a mouse: that click is the page's
+        if kind == "down"
+            && button == 0
+            && !over
+            && !self.mouse.locked()
+            && self.motherboard.wants_relative_pointer()
+            && crate::mouse::on_picture(at, self.gfx.placed())
+        {
+            self.mouse.ask_lock();
+            return over;
+        }
+        self.mouse.event(kind, at, button, over);
+        if kind == "move" {
+            self.mouse.moved_by((dx * self.pixel_ratio, dy * self.pixel_ratio));
+        }
+        over
+    }
+
+    /// Whether the last click asked for the pointer to be locked (taken): the page calls
+    /// `requestPointerLock()`.
+    pub fn take_pointer_lock_request(&mut self) -> bool {
+        self.mouse.take_lock_request()
+    }
+
+    /// The pointer was locked to the canvas (`pointerlockchange`) or given back.
+    pub fn pointer_locked(&mut self, locked: bool) {
+        self.mouse.set_locked(locked);
+    }
+
+    /// Whether the device plugged counts the mouse's moves (a mouse, not the gun): the page locks
+    /// the pointer for it, and gives it back when it is unplugged.
+    pub fn wants_pointer_lock(&self) -> bool {
+        self.motherboard.wants_relative_pointer()
     }
 
     /// The wheel over the canvas, in CSS pixels.
@@ -648,6 +690,9 @@ impl Emulator {
 
     /// The canvas's device pixels per CSS pixel (`devicePixelRatio`).
     pub fn ui_scale(&mut self, pixels_per_point: f32) {
+        if pixels_per_point.is_finite() && pixels_per_point > 0.0 {
+            self.pixel_ratio = pixels_per_point;
+        }
         if let Some(ui) = &mut self.ui {
             ui.set_pixels_per_point(pixels_per_point);
         }
@@ -1164,6 +1209,8 @@ impl Emulator {
             mouse: Default::default(),
         };
         self.apply_gamepads(&mut input);
+        let pointer = self.mouse.take(self.gfx.placed());
+        self.motherboard.pointer(&pointer);
         // the debugger types (Auto-type, the palette): the host keyboard would release its key
         if self.ui.as_ref().is_some_and(|ui| ui.debugger.is_typing()) {
             return;

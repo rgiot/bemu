@@ -394,6 +394,7 @@ dependencies = [
  "bemu-core",
  "bemu-media",
  "cpclib",
+ "cpclib-bemu-api",
  "cpclib-csl",
 ]
 
@@ -447,6 +448,7 @@ dependencies = [
  "bemu-chips",
  "bemu-ext-digiblaster",
  "bemu-ext-dmp2000",
+ "bemu-ext-mice",
  "bemu-ext-playcity",
  "bemu-media",
  "cpclib-bemu-api",
@@ -529,6 +531,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "bemu-ext-mice"
+version = "0.1.0"
+dependencies = [
+ "bemu-chips",
+]
+
+[[package]]
 name = "bemu-ext-playcity"
 version = "0.1.0"
 dependencies = [
@@ -543,6 +552,7 @@ dependencies = [
  "bemu-basic",
  "bemu-core",
  "bemu-media",
+ "delharc",
 ]
 
 [[package]]
@@ -558,6 +568,7 @@ dependencies = [
 name = "bemu-media"
 version = "0.1.0"
 dependencies = [
+ "cpclib-common",
  "cpclib-disc",
  "flate2",
  "hxcfe",
@@ -583,6 +594,7 @@ name = "bemu-ui"
 version = "0.1.0"
 dependencies = [
  "bemu-base",
+ "bemu-basic",
  "bemu-chips",
  "bemu-commands",
  "bemu-core",
@@ -591,6 +603,7 @@ dependencies = [
  "bemu-ext-dmp2000",
  "bemu-media",
  "cpclib",
+ "cpclib-bemu-api",
  "cpclib-dap",
  "egui",
  "egui-wgpu",
@@ -1534,6 +1547,17 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.119",
+]
+
+[[package]]
+name = "delharc"
+version = "0.6.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3658b90877f637514897c3dcbd628e0d290bcc7fee551a398b3994ebdc62d51e"
+dependencies = [
+ "bitflags 2.13.2",
+ "chrono",
+ "memchr",
 ]
 
 [[package]]

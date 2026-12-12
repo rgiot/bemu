@@ -138,6 +138,11 @@ pub trait ExpansionDevice: Any {
     /// The host's mouse moved, once a poll (a mouse card follows it).
     fn pointer(&mut self, _pointer: &crate::joystick_port::Pointer) {}
 
+    /// It follows the mouse's moves (a mouse card): the host can capture its pointer for it.
+    fn relative_pointer(&self) -> bool {
+        false
+    }
+
     fn as_any(&self) -> &dyn Any;
     fn as_any_mut(&mut self) -> &mut dyn Any;
 }
@@ -237,6 +242,11 @@ impl ExpansionPort {
             .iter()
             .position(|device| device.as_any().is::<T>())?;
         Some(self.devices.remove(index))
+    }
+
+    /// A card follows the mouse's moves.
+    pub fn relative_pointer(&self) -> bool {
+        self.devices.iter().any(|device| device.relative_pointer())
     }
 
     /// The host's mouse moved: every card sees it.

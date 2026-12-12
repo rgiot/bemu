@@ -61,6 +61,12 @@ pub trait JoystickPortDevice: Any {
     /// The host's mouse moved it at `now`, once a poll.
     fn pointer(&mut self, _pointer: &Pointer, _now: u64) {}
 
+    /// It follows the mouse's moves, not where it points (a mouse, not a light gun): the host
+    /// can capture its pointer for it.
+    fn relative_pointer(&self) -> bool {
+        false
+    }
+
     /// The beam drew some more of `screen` (after each instruction).
     fn beam(&mut self, _screen: &dyn Screen) {}
 

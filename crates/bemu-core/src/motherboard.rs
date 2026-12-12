@@ -2328,6 +2328,13 @@ impl Motherboard {
         self.joystick_port.as_ref().is_some_and(|device| device.as_any().is::<T>())
     }
 
+    /// A device plugged follows the mouse's moves (a mouse, not a light gun): the host can
+    /// capture its pointer.
+    pub fn wants_relative_pointer(&self) -> bool {
+        self.joystick_port.as_ref().is_some_and(|device| device.relative_pointer())
+            || self.expansion_port.as_ref().is_some_and(|port| port.relative_pointer())
+    }
+
     /// The host's mouse moved (once a poll): the pointing devices plugged follow it.
     pub fn pointer(&mut self, pointer: &Pointer) {
         let now = self.t_state_counter().value() as u64;

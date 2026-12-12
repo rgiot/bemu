@@ -26,11 +26,12 @@ struct Core {
 }
 
 /// The core options: (key, description and values) of ENVIRONMENT_SET_VARIABLES.
-const OPTIONS: [(&CStr, &CStr); 4] = [
+const OPTIONS: [(&CStr, &CStr); 5] = [
     (c"bemu_model", c"Model; 6128|464|664|6128plus|464plus|gx4000"),
     (c"bemu_crtc", c"CRTC; auto|0|1|2|3|4"),
     (c"bemu_language", c"Language (ROMs and keyboard); en|fr"),
     (c"bemu_autorun", c"Autorun the disc or tape; enabled|disabled"),
+    (c"bemu_mouse", c"Mouse (Kempston: expansion port; AMX, Gunstick: joystick port); none|kempston|amx|gunstick"),
 ];
 
 /// The settings the frontend holds, over the defaults.
@@ -46,7 +47,28 @@ fn settings(env: Option<EnvironmentFn>) -> Config {
     config.crtc = get(OPTIONS[1].0).and_then(|crtc| crtc.parse().ok());
     config.language = get(OPTIONS[2].0).unwrap_or(config.language);
     config.autorun = get(OPTIONS[3].0).is_none_or(|v| v == "enabled");
+    config.mouse = get(OPTIONS[4].0).unwrap_or(config.mouse);
     config
+}
+
+/// The frontend's mouse to `keys`, the picture being `size`: its moves (RETRO_DEVICE_MOUSE, in
+/// the picture's pixels) and buttons for a mouse, where it points (RETRO_DEVICE_POINTER, -0x7fff
+/// to 0x7fff across the picture) for the gun. `state(device, id)` reads the frontend's input.
+fn mouse(keys: &Input, state: impl Fn(c_uint, c_uint) -> i16, size: (u32, u32)) {
+    // no picture yet: the core's
+    let (width, height) = if size.0 == 0 || size.1 == 0 { (WIDTH, HEIGHT) } else { size };
+    let (width, height) = (width as f32, height as f32);
+    keys.mouse_moved(
+        f32::from(state(DEVICE_MOUSE, DEVICE_ID_MOUSE_X)) / width,
+        f32::from(state(DEVICE_MOUSE, DEVICE_ID_MOUSE_Y)) / height,
+    );
+    let held = |id| state(DEVICE_MOUSE, id) != 0;
+    let buttons = [held(DEVICE_ID_MOUSE_LEFT), held(DEVICE_ID_MOUSE_RIGHT), held(DEVICE_ID_MOUSE_MIDDLE)];
+    // off the picture, the frontends report -0x8000
+    let on = |v: i16| (f32::from(v) + 32767.0) / 65534.0;
+    let (x, y) = (state(DEVICE_POINTER, DEVICE_ID_POINTER_X), state(DEVICE_POINTER, DEVICE_ID_POINTER_Y));
+    let at = (x > -32767 && x < 32767 && y > -32767 && y < 32767).then(|| (on(x), on(y)));
+    keys.mouse_at(at, buttons);
 }
 
 // libretro calls a core from one thread
@@ -161,6 +183,7 @@ pub extern "C" fn retro_run() {
              (DEVICE_ID_JOYPAD_RIGHT, JOY_RIGHT), (DEVICE_ID_JOYPAD_B, JOY_FIRE1), (DEVICE_ID_JOYPAD_A, JOY_FIRE2)]
                 .iter().filter(|(id, _)| held(*id)).fold(0, |bits, (_, bit)| bits | bit),
         );
+        mouse(&c.keys, |device, id| unsafe { input(0, device, 0, id) }, c.size);
         if let Some(picture) = machine.run_frame(&c.keys) {
             c.size = picture.dimensions();
             c.picture = picture.pixels().map(|p| u32::from_be_bytes([0, p[0], p[1], p[2]])).collect();
@@ -225,5 +248,34 @@ mod tests {
         assert!(unsafe { retro_unserialize(saved.as_ptr() as *const c_void, saved.len()) });
         unsafe { key_event(true, 0, 'a' as u32, 0) };
         retro_run();
+    }
+}
+
+#[cfg(test)]
+mod mouse_tests {
+    use super::*;
+
+    #[test]
+    fn the_frontends_mouse_is_measured_on_the_picture() {
+        let keys = Input::default();
+        // 20 pixels right on a 768 pixels wide picture, the left button, the pointer at its centre
+        let state = |device, id| match (device, id) {
+            (DEVICE_MOUSE, DEVICE_ID_MOUSE_X) => 20,
+            (DEVICE_MOUSE, DEVICE_ID_MOUSE_LEFT) => 1,
+            _ => 0,
+        };
+        mouse(&keys, state, (WIDTH, HEIGHT));
+        let mut machine = Machine::new(Config { mouse: "kempston".into(), ..Config::default() }, std::env::temp_dir()).unwrap();
+        machine.run_frame(&keys);
+        let port = machine.motherboard.expansion_port().unwrap();
+        let kempston = port.device::<bemu::mice::KempstonMouse>().unwrap();
+        assert_eq!((kempston.x(), kempston.buttons()), (10, 0xfe), "10 mode 1 pixels, the left button");
+
+        // off the picture
+        mouse(&keys, |device, _| if device == DEVICE_POINTER { -0x8000 } else { 0 }, (WIDTH, HEIGHT));
+        let mut machine = Machine::new(Config { mouse: "gunstick".into(), ..Config::default() }, std::env::temp_dir()).unwrap();
+        machine.run_frame(&keys);
+        let gun = machine.motherboard.joystick_port().unwrap().as_any().downcast_ref::<bemu::mice::Gunstick>().unwrap();
+        assert_eq!(gun.aim((768, 272)), None);
     }
 }

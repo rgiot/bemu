@@ -68,7 +68,8 @@ export class Engine {
             ctmMinimum: [this.#core.ctm_min_width?.() ?? 0, this.#core.ctm_min_height?.() ?? 0],
             tape: tape ? { position: tape[0], duration: tape[1], playing: tape[2] !== 0 } : null,
             driveActive: this.#core.drive_active?.() ?? false,
-            driveTransfers: this.#core.drive_transfers?.() ?? 0
+            driveTransfers: this.#core.drive_transfers?.() ?? 0,
+            pointerLock: this.#core.wants_pointer_lock?.() ?? false
         };
     }
 
@@ -150,11 +151,15 @@ export class Engine {
         return taken;
     }
     /** The pointer over the canvas (CSS pixels): the menus, the palette, the debugger's windows. */
-    uiPointer(kind, x, y, button) {
-        const over = this.#core.ui_pointer(kind, x, y, button);
+    uiPointer(kind, x, y, button, dx = 0, dy = 0) {
+        const over = this.#core.ui_pointer(kind, x, y, button, dx, dy);
         this.#redrawIfPaused();
         return over;
     }
+    /** Whether the last click on the picture asked for the pointer to be locked (for a mouse). */
+    takePointerLockRequest() { return this.#core.take_pointer_lock_request(); }
+    /** The pointer was locked to the canvas, or given back. */
+    pointerLocked(locked) { this.#core.pointer_locked(locked); }
     uiWheel(dx, dy) {
         this.#core.ui_wheel(dx, dy);
         this.#redrawIfPaused();
