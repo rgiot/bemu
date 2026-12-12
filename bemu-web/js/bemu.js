@@ -261,6 +261,10 @@ export class Bemu {
         transport.onState = (state) => {
             this.#state = state;
             this.#updateDisplayWarning();
+            // the mouse unplugged: the pointer is given back
+            if (!state?.pointerLock && typeof document !== 'undefined' && document.pointerLockElement === canvas) {
+                document.exitPointerLock?.();
+            }
         };
 
         this.#listen(canvas, 'keydown', (event) => this.#keyDown(event));
@@ -270,7 +274,8 @@ export class Bemu {
         });
         // the menus, the command palette and the debugger's windows (config `menu`)
         const pointer = (kind) => (event) => {
-            this.#send('uiPointer', kind, event.offsetX, event.offsetY, event.button ?? 0);
+            this.#send('uiPointer', kind, event.offsetX, event.offsetY, event.button ?? 0,
+                event.movementX ?? 0, event.movementY ?? 0);
         };
         this.#listen(canvas, 'pointermove', pointer('move'));
         this.#listen(canvas, 'pointerdown', pointer('down'));
@@ -288,7 +293,18 @@ export class Bemu {
         this.#listen(canvas, 'pointerdown', () => {
             canvas.focus();
             this.#startAudio();
+            // a click on the picture locks the pointer for a CPC mouse (config `mouse`); Escape
+            // gives it back (the browser's)
+            if (this.#state?.pointerLock && typeof document !== 'undefined' && document.pointerLockElement !== canvas) {
+                this.#transport.call('takePointerLockRequest').then((asked) => {
+                    if (asked && !this.#destroyed) this.#lockPointer();
+                }, () => {});
+            }
         });
+        if (typeof document !== 'undefined') {
+            this.#listen(document, 'pointerlockchange', () =>
+                this.#send('pointerLocked', document.pointerLockElement === canvas));
+        }
         if (typeof window !== 'undefined') {
             // the input over a menu item is fixed to the page: it follows the canvas
             this.#listen(window, 'scroll', () => this.#placeFileInput());
@@ -929,6 +945,20 @@ export class Bemu {
     }
 
     /** A call whose outcome only matters when it fails: input, resizing. */
+    /** The pointer locked to the canvas, raw (unaccelerated) moves where the browser has them. */
+    #lockPointer() {
+        const canvas = this.#canvas;
+        if (!canvas.requestPointerLock) return;
+        let request;
+        try {
+            request = canvas.requestPointerLock({ unadjustedMovement: true });
+        } catch {
+            request = canvas.requestPointerLock();
+        }
+        // a browser without raw moves refuses the option: locked without it
+        request?.catch?.(() => canvas.requestPointerLock()?.catch?.(() => {}));
+    }
+
     #send(method, ...args) {
         this.#transport.call(method, args).catch((error) => {
             if (this.#destroyed) return;

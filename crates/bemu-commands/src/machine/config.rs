@@ -35,6 +35,10 @@ pub struct Config {
     pub autorun: bool,
     /// Sound.
     pub audio: bool,
+    /// What the host's mouse moves: "none", "kempston" (a Kempston mouse on the expansion port),
+    /// "amx" (an AMX mouse on the joystick port) or "gunstick" (MHT's light gun, on the
+    /// joystick port).
+    pub mouse: String,
 }
 
 impl Default for Config {
@@ -52,6 +56,7 @@ impl Default for Config {
             playcity: false,
             autorun: true,
             audio: true,
+            mouse: "none".to_owned(),
         }
     }
 }
@@ -149,8 +154,24 @@ impl Config {
         for (slot, rom) in self.roms(disc) {
             motherboard.set_upper_rom(slot, Some(&load_rom(rom)?))?;
         }
+        self.plug_mouse(&mut motherboard)?;
         motherboard.restart();
         Ok(motherboard)
+    }
+
+    /// The pointing device of [`Config::mouse`] on `motherboard`, the others unplugged.
+    pub(crate) fn plug_mouse(&self, motherboard: &mut Motherboard) -> Result<(), String> {
+        use bemu_core::mice::{AmxMouse, Gunstick, KempstonMouse};
+        motherboard.unplug_expansion::<KempstonMouse>();
+        motherboard.unplug_joystick_port();
+        match self.mouse.as_str() {
+            "none" | "" => {}
+            "kempston" => motherboard.plug_expansion(Box::new(KempstonMouse::default())),
+            "amx" => motherboard.plug_joystick_port(Box::new(AmxMouse::default())),
+            "gunstick" => motherboard.plug_joystick_port(Box::new(Gunstick::default())),
+            other => return Err(format!("mouse must be none, kempston, amx or gunstick, not {other:?}")),
+        }
+        Ok(())
     }
 
     /// The upper ROMs (slot, inner name) besides the model's.

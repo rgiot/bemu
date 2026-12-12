@@ -114,6 +114,17 @@ impl Gfx {
         }
     }
 
+    /// Where the picture was last drawn in the canvas: left, top, width, height in device pixels.
+    pub fn placed(&self) -> Option<[f32; 4]> {
+        match self {
+            Self::Gpu(gpu) => gpu.picture.placed(),
+            Self::Flat(flat) => {
+                let (x, y, w, h, _) = crate::viewport::fit(flat.size, (RAW_WIDTH, RAW_HEIGHT), true);
+                Some([x, y, w, h])
+            }
+        }
+    }
+
     /// How large the picture is shown in the canvas.
     pub fn set_picture_size(&mut self, size: PictureSize) {
         if let Self::Gpu(gpu) = self {

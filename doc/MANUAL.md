@@ -437,6 +437,11 @@ drawn once the beam has passed it, else the last frame's. It sees light when tha
 luminance is above 45%: white, yellow, grey or cyan targets, not red or blue ones. In a CRT
 display, aim with the raw picture's geometry: the glass's curvature is not taken into account.
 
+The web build plugs one with its `mouse` setting (`'kempston'`, `'amx'` or `'gunstick'`, see
+`bemu-web/README.md`): a click on the picture locks the pointer for a mouse (the browser's
+Pointer Lock), Escape gives it back. The libretro core has a "Mouse" core option: the
+frontend's mouse moves a Kempston or AMX mouse, and its pointer aims the Gunstick.
+
 ## Example scripts
 
 `examples/` holds scripts that set a machine up and run something on it; each

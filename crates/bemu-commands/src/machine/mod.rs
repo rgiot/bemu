@@ -11,6 +11,7 @@ use bemu_display::display::{DisplayMode, Warp};
 use bemu_chips::fdc::FdcDrive;
 use crate::frame::FRAME_T_STATES;
 use bemu_core::joystick::JoystickState;
+use bemu_core::mice::Pointer;
 use bemu_chips::keyboard::{key_at, NB_LINES};
 use bemu_core::monitor::Monitor;
 use bemu_firmware::open_media::{self, Kind, Unknown};
@@ -38,6 +39,8 @@ pub struct Input {
     keys: [AtomicU8; NB_LINES],
     /// The joystick: [`JOY_UP`] | [`JOY_FIRE1`]...
     joystick: AtomicU8,
+    /// The host's mouse since the last frame, for the pointing devices (see [`Config::mouse`]).
+    mouse: Mutex<Pointer>,
     /// The CRT can be drawn (the GPU has compute shaders).
     pub crt: AtomicBool,
     /// The phone was too slow for the CRT: the picture is raw now (the app says so once).
@@ -67,6 +70,29 @@ impl Input {
 
     pub fn joystick(&self, bits: u8) {
         self.joystick.store(bits, Ordering::Relaxed);
+    }
+
+    /// The host's mouse moved by (`dx`, `dy`), in picture widths and heights (see [`Pointer`]).
+    pub fn mouse_moved(&self, dx: f32, dy: f32) {
+        let mut mouse = self.mouse.lock().unwrap_or_else(|e| e.into_inner());
+        mouse.dx += dx;
+        mouse.dy += dy;
+    }
+
+    /// Where the host's mouse points on the picture (0..1 from its top left; `None`: off it), and
+    /// its buttons held (left, right, middle).
+    pub fn mouse_at(&self, at: Option<(f32, f32)>, buttons: [bool; 3]) {
+        let mut mouse = self.mouse.lock().unwrap_or_else(|e| e.into_inner());
+        mouse.at = at;
+        mouse.buttons = buttons;
+    }
+
+    /// The mouse since the last frame: its move taken.
+    fn take_mouse(&self) -> Pointer {
+        let mut mouse = self.mouse.lock().unwrap_or_else(|e| e.into_inner());
+        let taken = *mouse;
+        (mouse.dx, mouse.dy) = (0.0, 0.0);
+        taken
     }
 }
 
@@ -156,6 +182,9 @@ impl Machine {
     pub fn configure(&mut self, config: Config) -> Result<(), String> {
         config.display()?;
         if !self.config.requires_restart(&config) {
+            if config.mouse != self.config.mouse {
+                config.plug_mouse(&mut self.motherboard)?;
+            }
             self.config = config;
             return Ok(());
         }
@@ -377,6 +406,12 @@ impl Machine {
         self.typist = Some(Typist::new(text, now, self.motherboard.keyboard_layout()));
     }
 
+    /// Whether the device the mouse moves counts moves (a mouse), not points (the gun): the host
+    /// may capture its pointer for it.
+    pub fn wants_relative_pointer(&self) -> bool {
+        self.motherboard.wants_relative_pointer()
+    }
+
     /// Whether something is being typed for the user (the autorun).
     pub fn typing(&self) -> bool {
         self.typist.as_ref().is_some_and(|typist| !typist.is_done())
@@ -406,6 +441,7 @@ impl Machine {
             }
             .apply_to_matrix(&mut self.motherboard, 9);
         }
+        self.motherboard.pointer(&input.take_mouse());
         if let Some(typist) = &mut self.typist {
             typist.update(&mut self.motherboard);
             if typist.is_done() {
@@ -478,6 +514,37 @@ mod tests {
         assert!(frames > 400, "{frames} frames");
         assert!(!machine.typing());
         assert_eq!(machine.motherboard.read_bank_byte(2, 0x1000), Some(0x42), "GAME.BIN ran");
+    }
+
+    #[test]
+    fn the_setting_plugs_the_mouse_the_host_moves() {
+        use bemu_core::mice::{AmxMouse, Gunstick, KempstonMouse};
+        let config = Config { mouse: "kempston".into(), ..Config::default() };
+        let mut machine = Machine::new(config.clone(), sd()).unwrap();
+        assert!(machine.wants_relative_pointer(), "a mouse counts moves");
+        let input = Input::default();
+        input.mouse_moved(10.0 / 384.0, 0.0);
+        input.mouse_at(None, [true, false, false]);
+        machine.run_frame(&input);
+        let kempston = |machine: &Machine| {
+            let port = machine.motherboard.expansion_port().unwrap();
+            let mouse = port.device::<KempstonMouse>().unwrap();
+            (mouse.x(), mouse.buttons())
+        };
+        assert_eq!(kempston(&machine), (10, 0xfe), "10 mode 1 pixels, the left button held");
+        machine.run_frame(&input);
+        assert_eq!(kempston(&machine).0, 10, "a move is taken once");
+
+        // another device without a restart, then none
+        machine.configure(Config { mouse: "gunstick".into(), ..config.clone() }).unwrap();
+        assert!(!machine.motherboard.has_expansion::<KempstonMouse>());
+        assert!(machine.motherboard.has_joystick_port::<Gunstick>());
+        assert!(!machine.wants_relative_pointer(), "the gun points");
+        machine.configure(Config { mouse: "amx".into(), ..config.clone() }).unwrap();
+        assert!(machine.motherboard.has_joystick_port::<AmxMouse>());
+        machine.configure(Config::default()).unwrap();
+        assert!(machine.motherboard.joystick_port().is_none());
+        assert!(machine.configure(Config { mouse: "trackball".into(), ..config }).is_err());
     }
 
     #[test]
