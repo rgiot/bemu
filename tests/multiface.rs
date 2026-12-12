@@ -1,7 +1,7 @@
 #![cfg(feature = "ext-multiface")]
 //! The Multiface II stopping a program, with a ROM of our own in place of Romantic Robot's (the
-//! same NMI, the same return: &0065, then OUT &FEEA). `BEMU_MF2_ROM` names Romantic Robot's ROM
-//! for the test that runs it (skipped without it).
+//! same NMI, the same return: &0065, then OUT &FEEA), and with Romantic Robot's, the one bemu
+//! comes with.
 
 use bemu::expansion_port::ExpansionPort;
 use bemu::motherboard::{Motherboard, MotherboardBuilder};
@@ -83,18 +83,14 @@ loop
     assert_ne!(motherboard.read_byte(0x9000), counted_after, "and it runs on");
 }
 
-/// Romantic Robot's ROM (`BEMU_MF2_ROM`) on a 6128 at BASIC's prompt: the stop button runs it
+/// Romantic Robot's ROM (the one bemu comes with) on a 6128 at BASIC's prompt: the stop button runs it
 /// (its menu waits for a key), R gives BASIC back with the card hidden, and the button works
 /// again.
 #[test]
 fn romantic_robots_rom_stops_and_gives_basic_back() {
     use bemu::keyboard::CpcKey;
-    let Ok(rom) = std::fs::read(std::env::var("BEMU_MF2_ROM").unwrap_or_default()) else {
-        eprintln!("BEMU_MF2_ROM names no ROM: not checked");
-        return;
-    };
     let mut motherboard = MotherboardBuilder::default().build();
-    motherboard.plug_expansion(Box::new(Multiface2::new(&rom).unwrap()));
+    motherboard.plug_expansion(Box::new(Multiface2::with_bundled_rom()));
     // BASIC's prompt
     run(&mut motherboard, 3_000_000);
 

@@ -193,7 +193,7 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
                     return said("the Multiface II is unplugged");
                 }
                 let mut files = devices(target)?;
-                if id == "multiface-select-rom" || files.multiface.is_none() {
+                if id == "multiface-select-rom" {
                     let arg = arg!(
                         command,
                         "The Multiface II's ROM (8K)",
@@ -202,10 +202,12 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
                     let (name, data) = arg.bytes()?;
                     files.multiface = Some((name, data.into()));
                 }
-                let Some((_, rom)) = files.multiface.clone() else {
-                    return done();
+                // the ROM chosen, else the one bemu comes with
+                let card = match &files.multiface {
+                    Some((_, rom)) => Multiface2::new(rom),
+                    None => Ok(Multiface2::with_bundled_rom()),
                 };
-                replug(target.motherboard_mut(), Multiface2::new(&rom))?;
+                replug(target.motherboard_mut(), card)?;
                 settings(target)?.devices = files;
                 said("the Multiface II is plugged")
             }

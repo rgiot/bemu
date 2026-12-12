@@ -142,6 +142,24 @@ fn cards_are_plugged_and_unplugged_while_it_runs() {
     assert!(!state("joystick-gunstick-toggle", &host).checked);
 }
 
+/// The Multiface II comes with its ROM: plugged without asking a file, its stop button works.
+#[cfg(feature = "ext-multiface")]
+#[test]
+fn the_multiface_is_plugged_with_the_rom_bemu_comes_with() {
+    let mut host = Host::new();
+    host.run("expansion-multiface-toggle").unwrap();
+    assert!(state("expansion-multiface-toggle", &host).checked);
+    host.run("multiface-stop").unwrap();
+    let card = host
+        .motherboard
+        .expansion_port()
+        .and_then(|port| port.device::<bemu::multiface::Multiface2>())
+        .unwrap();
+    assert!(card.is_stopped());
+    host.run("expansion-multiface-toggle").unwrap();
+    assert!(!state("expansion-multiface-toggle", &host).checked);
+}
+
 #[test]
 fn a_cpc_plus_keeps_the_ram_and_gives_back_its_crtc() {
     let mut host = Host::new();
