@@ -12,5 +12,6 @@ pub mod fdc;
 pub mod memory;
 pub mod keyboard;
 pub mod expansion_port;
+pub mod joystick_port;
 pub mod pal;
 pub mod expansion;

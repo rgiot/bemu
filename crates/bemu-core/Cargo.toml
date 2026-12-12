@@ -12,6 +12,7 @@ bemu-base = { path = "../bemu-base" }
 bemu-media = { path = "../bemu-media" }
 bemu-chips = { path = "../bemu-chips" }
 bemu-ext-dmp2000 = { path = "../bemu-ext-dmp2000" }
+bemu-ext-mice = { path = "../bemu-ext-mice" }
 bemu-ext-playcity = { path = "../bemu-ext-playcity", optional = true }
 bemu-ext-digiblaster = { path = "../bemu-ext-digiblaster", optional = true }
 bemu-ext-willy = { path = "../bemu-ext-willy", optional = true }

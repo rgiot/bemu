@@ -41,7 +41,9 @@
 - Dandanator Mini
 - Digiblaster
 - DMP2000 printer, which prints to PNG pages
+- Kempston mouse, AMX mouse, Gunstick (light gun)
 - M4 board, with Wi-Fi
+- Multiface II (its ROM not included)
 - Nova
 - PlayCity
 - Willy: OPL3 and General MIDI

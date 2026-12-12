@@ -328,6 +328,21 @@ pub struct Args {
     #[arg(long, help_heading = EXPANSIONS)]
     pub playcity: bool,
 
+    /// A Kempston mouse on the expansion port (&FBEE X, &FBEF Y, &FAEF buttons), moved by the
+    /// host's mouse over the CPC's screen.
+    #[arg(long, help_heading = EXPANSIONS)]
+    pub kempston_mouse: bool,
+
+    /// An AMX mouse on the joystick port, in place of joystick 1 (matrix line 9), moved by the
+    /// host's mouse over the CPC's screen.
+    #[arg(long, help_heading = EXPANSIONS)]
+    pub amx_mouse: bool,
+
+    /// A Gunstick (MHT's light gun) on the joystick port, in place of joystick 1: it aims where
+    /// the host's mouse points on the CPC's screen, the left button its trigger.
+    #[arg(long, help_heading = EXPANSIONS)]
+    pub gunstick: bool,
+
     /// A DAC on the printer port (a signed byte written to &EFxx).
     #[arg(long, help_heading = EXPANSIONS)]
     pub digiblaster: bool,
@@ -383,6 +398,11 @@ pub struct Args {
     /// partitioned).
     #[arg(long, value_name = "DIR|IMAGE", help_heading = EXPANSIONS)]
     pub albireo: Option<String>,
+
+    /// Romantic Robot's Multiface II, with its ROM (a dump of its 8K program). Its stop button
+    /// is Machine > Expansions > Multiface II > Stop button (Shift+F8).
+    #[arg(long, value_name = "FILE.rom", help_heading = EXPANSIONS)]
+    pub multiface2: Option<String>,
 
     /// A Nova (32K NVRAM, a clock), the NVRAM kept in the file.
     #[arg(long, value_name = "FILE", help_heading = EXPANSIONS)]

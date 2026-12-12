@@ -135,6 +135,9 @@ pub trait ExpansionDevice: Any {
         Vec::new()
     }
 
+    /// The host's mouse moved, once a poll (a mouse card follows it).
+    fn pointer(&mut self, _pointer: &crate::joystick_port::Pointer) {}
+
     fn as_any(&self) -> &dyn Any;
     fn as_any_mut(&mut self) -> &mut dyn Any;
 }
@@ -234,6 +237,13 @@ impl ExpansionPort {
             .iter()
             .position(|device| device.as_any().is::<T>())?;
         Some(self.devices.remove(index))
+    }
+
+    /// The host's mouse moved: every card sees it.
+    pub fn pointer(&mut self, pointer: &crate::joystick_port::Pointer) {
+        for device in &mut self.devices {
+            device.pointer(pointer);
+        }
     }
 
     pub fn devices(&self) -> impl Iterator<Item = &dyn ExpansionDevice> {

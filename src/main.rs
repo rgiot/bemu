@@ -210,6 +210,15 @@ fn main() {
         #[cfg(not(feature = "ext-playcity"))]
         without_feature("--playcity", "playcity");
     }
+    if args.kempston_mouse {
+        builder.plug_kempston_mouse();
+    }
+    if args.amx_mouse {
+        builder.plug_amx_mouse();
+    }
+    if args.gunstick {
+        builder.plug_gunstick();
+    }
     if args.digiblaster {
         #[cfg(feature = "ext-digiblaster")]
         builder.plug_digiblaster();
@@ -264,6 +273,18 @@ fn main() {
             .unwrap_or_else(|e| panic!("--albireo: {e}"));
         motherboard.plug_expansion(Box::new(board));
         eprintln!("{image}: the Albireo's USB key");
+    }
+    #[cfg(not(feature = "ext-multiface"))]
+    if args.multiface2.is_some() {
+        without_feature("--multiface2", "multiface");
+    }
+    #[cfg(feature = "ext-multiface")]
+    if let Some(file) = &args.multiface2 {
+        let rom = std::fs::read(file).unwrap_or_else(|e| panic!("--multiface2: {file}: {e}"));
+        let card = bemu::multiface::Multiface2::new(&rom)
+            .unwrap_or_else(|e| panic!("--multiface2: {file}: {e}"));
+        motherboard.plug_expansion(Box::new(card));
+        eprintln!("{file}: the Multiface II's ROM (Shift+F8: its stop button)");
     }
     #[cfg(not(feature = "ext-nova"))]
     if args.nova.is_some() {

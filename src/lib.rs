@@ -29,6 +29,8 @@ pub use bemu_ext_m4::m4;
 pub use bemu_ext_m4::m4_net;
 #[cfg(feature = "ext-nova")]
 pub use bemu_ext_nova::nova;
+#[cfg(feature = "ext-multiface")]
+pub use bemu_ext_multiface::multiface;
 pub use bemu_display::overlay;
 pub use bemu_chips::pal;
 pub use bemu_chips::ppi;
@@ -78,6 +80,7 @@ pub use bemu_display::display;
 pub use bemu_commands::frame;
 pub use bemu_core::input;
 pub use bemu_core::joystick;
+pub use bemu_core::mice;
 #[cfg(feature = "gui")]
 pub use bemu_ui::ui;
 

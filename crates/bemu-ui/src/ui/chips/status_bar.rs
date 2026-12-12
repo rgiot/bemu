@@ -56,6 +56,12 @@ pub(crate) fn status_bar(ui: &mut egui::Ui, target: &dyn bemu_commands::commands
         if mb.has_expansion::<bemu_core::sound_cards::PlayCity>() {
             cards.push("PlayCity");
         }
+        if mb.has_expansion::<bemu_core::mice::KempstonMouse>() {
+            cards.push("Kempston mouse");
+        }
+        if let Some(device) = mb.joystick_port() {
+            cards.push(device.name());
+        }
         #[cfg(feature = "ext-m4")]
         if mb.has_expansion::<bemu_ext_m4::m4::M4Board>() {
             cards.push("M4");
@@ -63,6 +69,10 @@ pub(crate) fn status_bar(ui: &mut egui::Ui, target: &dyn bemu_commands::commands
         #[cfg(feature = "ext-albireo")]
         if mb.has_expansion::<bemu_ext_albireo::ch376::Albireo>() {
             cards.push("Albireo");
+        }
+        #[cfg(feature = "ext-multiface")]
+        if mb.has_expansion::<bemu_ext_multiface::multiface::Multiface2>() {
+            cards.push("Multiface II");
         }
         #[cfg(feature = "ext-nova")]
         if mb.has_expansion::<bemu_ext_nova::nova::Nova>() {

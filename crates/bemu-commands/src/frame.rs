@@ -46,6 +46,10 @@ pub fn run_frame(
                 frame = monitor.take_frame();
             }
         });
+        // a light sensor on the joystick port sees what the beam drew
+        if let Some(device) = motherboard.joystick_port_mut() {
+            device.beam(monitor);
+        }
         if let Some(overlay) = overlay.as_deref_mut() {
             note_io_writes(overlay, motherboard, monitor);
         }

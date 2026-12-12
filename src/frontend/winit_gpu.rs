@@ -39,7 +39,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
-use winit::event::{ElementState, KeyEvent, WindowEvent};
+use winit::event::{ElementState, KeyEvent, MouseButton, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, EventLoop};
 use winit::keyboard::ModifiersState;
 use winit::keyboard::{Key, KeyCode, KeyLocation, NamedKey, PhysicalKey};
@@ -839,6 +839,8 @@ struct App {
     pressed: Vec<HostKey>,
     /// The state of both joysticks, from host-connected joysticks.
     joysticks: Joysticks,
+    /// The mouse over the window, for the CPC's pointing devices.
+    mouse: MouseTrack,
     /// gilrs polls the host's joypads; `None` when it could not start.
     gilrs: Option<Gilrs>,
     /// Which connected gamepad is mapped to joystick 0 / 1.
@@ -1152,6 +1154,10 @@ impl ApplicationHandler for App {
             return;
         }
         // the interface first: what it takes (a click on a menu, a key in a field) is not the CPC's
+        let over_ui = self
+            .ui
+            .as_ref()
+            .is_some_and(|ui| ui.ctx.is_pointer_over_egui() || ui.ctx.egui_is_using_pointer());
         if let (Some(ui), Some(window)) = (&mut self.ui, &self.window) {
             if let Some(state) = &mut ui.state {
                 let response = state.on_window_event(window, &event);
@@ -1215,12 +1221,87 @@ impl ApplicationHandler for App {
                 }
             }
             WindowEvent::DroppedFile(path) => self.dropped.push(path),
+            WindowEvent::CursorMoved { position, .. } => {
+                self.mouse.moved((position.x, position.y), over_ui)
+            }
+            WindowEvent::CursorLeft { .. } => self.mouse.left(),
+            WindowEvent::MouseInput { state, button, .. } => {
+                self.mouse.button(button, state == ElementState::Pressed, over_ui)
+            }
             WindowEvent::Focused(false) => {
                 self.held.clear();
                 self.placed.clear();
                 self.joysticks = Joysticks::default();
+                self.mouse.left();
             }
             _ => {}
+        }
+    }
+}
+
+/// The mouse over the main window, between two polls.
+#[derive(Default)]
+struct MouseTrack {
+    /// Where it is, in the window's pixels (`None`: out of it).
+    position: Option<(f64, f64)>,
+    /// Over the interface (a menu, a window): its moves and clicks are not the CPC's.
+    over_ui: bool,
+    /// How far it moved since the last poll, in the window's pixels.
+    moved: (f64, f64),
+    /// Left, right, middle: held.
+    held: [bool; 3],
+    /// Pressed since the last poll (a click between two frames counts).
+    pressed: [bool; 3],
+}
+
+impl MouseTrack {
+    fn moved(&mut self, to: (f64, f64), over_ui: bool) {
+        if let (Some(from), false) = (self.position, over_ui) {
+            self.moved.0 += to.0 - from.0;
+            self.moved.1 += to.1 - from.1;
+        }
+        self.position = Some(to);
+        self.over_ui = over_ui;
+    }
+
+    fn left(&mut self) {
+        self.position = None;
+        self.held = [false; 3];
+    }
+
+    fn button(&mut self, button: MouseButton, down: bool, over_ui: bool) {
+        let index = match button {
+            MouseButton::Left => 0,
+            MouseButton::Right => 1,
+            MouseButton::Middle => 2,
+            _ => return,
+        };
+        if !down {
+            self.held[index] = false;
+        } else if !over_ui && self.position.is_some() {
+            self.held[index] = true;
+            self.pressed[index] = true;
+        }
+    }
+
+    /// What moved since the last poll, measured on the picture drawn at `placed` (left, top,
+    /// width, height, in the window's pixels).
+    fn take(&mut self, placed: Option<[f32; 4]>) -> bemu::mice::Pointer {
+        let moved = std::mem::take(&mut self.moved);
+        let pressed = std::mem::take(&mut self.pressed);
+        let Some([left, top, width, height]) = placed.filter(|p| p[2] > 0.0 && p[3] > 0.0) else {
+            return bemu::mice::Pointer::default();
+        };
+        let at = self
+            .position
+            .filter(|_| !self.over_ui)
+            .map(|(x, y)| ((x as f32 - left) / width, (y as f32 - top) / height))
+            .filter(|(x, y)| (0.0..1.0).contains(x) && (0.0..1.0).contains(y));
+        bemu::mice::Pointer {
+            dx: moved.0 as f32 / width,
+            dy: moved.1 as f32 / height,
+            buttons: std::array::from_fn(|b| self.held[b] || pressed[b]),
+            at,
         }
     }
 }
@@ -1275,6 +1356,7 @@ impl WinitGpuFrontend {
                 dropped: Vec::new(),
                 pressed: Vec::new(),
                 joysticks: Joysticks::default(),
+                mouse: MouseTrack::default(),
                 gilrs: Gilrs::new().ok(),
                 joy0_id: None,
                 joy1_id: None,
@@ -1512,6 +1594,10 @@ impl Frontend for WinitGpuFrontend {
             typed: std::mem::take(&mut self.app.typed),
             placed: self.app.placed.values().copied().collect(),
             joysticks: self.app.joysticks,
+            mouse: self
+                .app
+                .mouse
+                .take(self.app.gfx.as_ref().and_then(|gfx| gfx.picture.placed())),
         }
     }
 
@@ -1700,7 +1786,7 @@ impl Frontend for WinitGpuFrontend {
 
 #[cfg(test)]
 mod test {
-    use super::{refreshes_per_frame, PendingTextures};
+    use super::{refreshes_per_frame, MouseButton, MouseTrack, PendingTextures};
 
     fn image_delta(pos: Option<[usize; 2]>) -> egui::epaint::ImageDelta {
         let image = egui::ColorImage::new([2, 2], vec![egui::Color32::WHITE; 4]);
@@ -1874,5 +1960,44 @@ mod test {
             None,
             "more than 4 refreshes a frame"
         );
+    }
+
+    /// A picture of 768x544 window pixels at (100, 50).
+    const PLACED: Option<[f32; 4]> = Some([100.0, 50.0, 768.0, 544.0]);
+
+    #[test]
+    fn the_mouse_moves_on_the_picture() {
+        let mut mouse = MouseTrack::default();
+        mouse.moved((200.0, 200.0), false);
+        mouse.moved((220.0, 190.0), false);
+        let host = mouse.take(PLACED);
+        // in the picture's widths and heights
+        assert_eq!((host.dx, host.dy), (20.0 / 768.0, -10.0 / 544.0));
+        assert_eq!(host.moved_in_pixels(), (10.0, -5.0), "10 mode 1 pixels, 5 lines");
+        assert_eq!(host.at, Some((120.0 / 768.0, 140.0 / 544.0)));
+        assert_eq!(mouse.take(PLACED).dx, 0.0, "taken");
+    }
+
+    #[test]
+    fn the_interface_keeps_its_moves_and_clicks() {
+        let mut mouse = MouseTrack::default();
+        mouse.moved((200.0, 200.0), true);
+        mouse.moved((300.0, 200.0), true);
+        mouse.button(MouseButton::Left, true, true);
+        let host = mouse.take(PLACED);
+        assert_eq!((host.dx, host.at, host.buttons), (0.0, None, [false; 3]));
+    }
+
+    #[test]
+    fn a_click_between_two_polls_counts() {
+        let mut mouse = MouseTrack::default();
+        mouse.moved((200.0, 200.0), false);
+        mouse.button(MouseButton::Right, true, false);
+        mouse.button(MouseButton::Right, false, false);
+        assert_eq!(mouse.take(PLACED).buttons, [false, true, false]);
+        assert_eq!(mouse.take(PLACED).buttons, [false; 3]);
+        // off the picture: not on the CPC's screen
+        mouse.moved((10.0, 10.0), false);
+        assert_eq!(mouse.take(PLACED).at, None);
     }
 }

@@ -100,14 +100,19 @@ pub fn note_name(midi: i32) -> String {
 
 /// `GET /api/psg`: AMSpiriT's fields, the 16 registers, and the channels read.
 pub fn psg(mb: &Motherboard) -> Psg {
-    let psg = mb.psg();
+    psg_of(mb.psg(), PSG_HZ)
+}
+
+/// An AY's state, clocked at `clock_hz` (the CPC's: [`PSG_HZ`]; a PlayCity's run at 2 MHz, or
+/// what its CTC makes).
+pub fn psg_of(psg: &bemu_chips::psg::Psg, clock_hz: f64) -> Psg {
     let reg = |r: u8| psg.register(r);
     let word = |low: u8| u16::from_le_bytes([reg(low), reg(low + 1)]);
     let mixer = reg(7);
     let channels = (0..3u8)
         .map(|channel| {
             let period = word(channel * 2) & 0xfff;
-            let frequency_hz = tone_hz(period);
+            let frequency_hz = clock_hz / (16.0 * f64::from(period.max(1)));
             let note = nearest_note(frequency_hz);
             let volume = reg(8 + channel);
             PsgChannel {
@@ -139,8 +144,8 @@ pub fn psg(mb: &Motherboard) -> Psg {
         regs: (0..16).map(reg).collect(),
         selected_reg: psg.selected_register(),
         channels,
-        noise_hz: PSG_HZ / (16.0 * f64::from(noise.max(1))),
-        envelope_hz: PSG_HZ / (256.0 * f64::from(env_period.max(1))),
+        noise_hz: clock_hz / (16.0 * f64::from(noise.max(1))),
+        envelope_hz: clock_hz / (256.0 * f64::from(env_period.max(1))),
         port_a_input: psg.port_a_is_input(),
     }
 }

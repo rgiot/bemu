@@ -374,6 +374,24 @@ curl -s -X POST http://127.0.0.1:6128/api/step                 # one instruction
 curl -s -X POST http://127.0.0.1:6128/api/config -d '{"paused":false}'
 ```
 
+## Multiface II
+
+Romantic Robot's Multiface II needs its ROM, a dump of its 8K program (bemu has none to give):
+`--multiface2 FILE.rom`, or Machine > Expansions > Multiface II > Plugged, which asks for it the
+first time (ROM… changes it). A file saved on a CPC's disc, with its 128-byte AMSDOS header, is
+taken too.
+
+Its stop button is Machine > Expansions > Multiface II > Stop button, or Shift+F8: the program
+stops and the Multiface's menu takes over. The button does nothing more until the menu gives
+the program back. Then, as the real card does, the Multiface hides itself: OUT &FEE8 (page in)
+and &FEEA (page out) only work after a reset or a stop, so the program it gave back can't find
+it.
+
+While paged in, its ROM is at &0000-&1FFF and its RAM at &2000-&3FFF, in place of the CPC's
+ROM or RAM there; the writes there go to its RAM, the CPC's keeps its bytes. It keeps in its
+RAM what the CPU writes to the Gate Array, the CRTC, the PPI's control and the ROM select, for
+its program to save and restore the machine.
+
 ## Keyboard
 
 The host's keys press the CPC's: the letters, digits and punctuation, RETURN (Enter), the
@@ -390,6 +408,29 @@ nothing. To edit a line already on the screen, hold SHIFT with the cursor keys t
 cursor to it, then press COPY (Alt) to copy its characters into the line being typed, as on a
 real CPC. That is also how a character the CPC has no key for is typed: the `~` of an M4's 8.3
 name (`COLUMN~1.DSK`, as `CAT` shows it) is copied from the screen, or written `CHR$(126)`.
+
+## Mouse
+
+A Kempston mouse (`--kempston-mouse`, or Machine > Expansions > Kempston mouse) follows the
+host's mouse while it is over the CPC's screen, in the default window (`--frontend winit`): its
+counters, read at &FBEE (X) and &FBEF (Y), count a mode 1 pixel for each one the pointer
+crosses, X to the right and Y upwards. Its left and right buttons are bits 0 and 1 of &FAEF,
+active low. The interface keeps its own moves and clicks: a menu or a window under the pointer
+moves nothing.
+
+An AMX mouse (`--amx-mouse`, or Machine > Joystick > AMX mouse) takes joystick 1's place, on
+the keyboard matrix's line 9: for each mode 1 pixel (or scanline) the pointer crosses, it holds
+a direction bit low (0 up, 1 down, 2 left, 3 right) for 1/300 s, the time between two
+interrupts, as the real one does. A faster move than 12 steps ahead is cut short. Its buttons
+are bits 4 (left), 5 (right) and 6 (middle), low when held; bit 7 stays the keyboard's DEL.
+
+A Gunstick, MHT's light gun (`--gunstick`, or Machine > Joystick > Gunstick), also takes
+joystick 1's place: it aims where the host's mouse points on the CPC's screen, and the left
+button is its trigger (bit 4 of line 9, low when pulled). Its sensor (bit 1, low when it sees
+light) sees the screen under the pointer as the beam draws it: the pixel of the frame being
+drawn once the beam has passed it, else the last frame's. It sees light when that pixel's
+luminance is above 45%: white, yellow, grey or cyan targets, not red or blue ones. In a CRT
+display, aim with the raw picture's geometry: the glass's curvature is not taken into account.
 
 ## Example scripts
 
