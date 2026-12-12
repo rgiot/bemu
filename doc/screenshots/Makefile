@@ -43,7 +43,7 @@ UNIDOS := --nova $(TMP)/nova.bin --albireo $(TMP)/usb --rom 1=inner://unidos-nov
 
 SHOTS := hbl.webp amazing.jpg dsc4.jpg oc4-last.jpg ghostnop.jpg batman-dots.jpg stillrising.jpg \
          fromscratch.jpg camembert4.jpg madness.jpg rhino.jpg skoh.jpg dtc.jpg wcw.jpg \
-         sp97-eliot.jpg sp97-rainbird.jpg eerie.jpg rewired.jpg batman-movie.jpg sonic.jpg \
+         sp97-eliot.jpg sp97-rainbird.jpg eerie.jpg rewired.jpg batman-movie.jpg sonic.jpg crtc3.jpg \
          symbos.jpg unidos.jpg orgams.jpg crt-green.jpg overlay.jpg
 
 # $(call run,options,first picture at (s),end (s),how often,display,folder of the frames)
@@ -121,6 +121,9 @@ batman-movie.jpg:
 	$(call shot,$(BATMOVIE),18)
 sonic.jpg:
 	$(call shot,$(SONIC),30)
+# the golden face and its sprites
+crtc3.jpg:
+	$(call shot,--cart $(D)/crtc3/crtc3.cpr,80)
 $(TMP)/%.zip:
 	@mkdir -p $(TMP)
 	curl -fsSL -o $@.part $(SYMURL)/$*.zip && mv $@.part $@
