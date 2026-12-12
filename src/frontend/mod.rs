@@ -164,4 +164,15 @@ pub trait Frontend {
     fn fullscreen(&self) -> bool {
         false
     }
+
+    /// A device plugged follows the mouse's moves (a Kempston or AMX mouse): a click on the
+    /// picture captures the host's pointer for it, Ctrl+Alt (or leaving the window) releases it.
+    fn set_pointer_capture(&mut self, wanted: bool) {
+        let _ = wanted;
+    }
+
+    /// Whether the host's pointer is captured.
+    fn pointer_captured(&self) -> bool {
+        false
+    }
 }

@@ -142,3 +142,16 @@ fn the_gunstick_sees_a_white_screen_not_a_black_one() {
     // black: the trigger only
     assert_eq!(gunstick_sees(0x14), 0xff & !0x10);
 }
+
+#[test]
+fn the_mice_ask_for_the_hosts_pointer_the_gun_does_not() {
+    let wants = |plug: fn(&mut MotherboardBuilder) -> &mut MotherboardBuilder| {
+        let mut builder = MotherboardBuilder::default();
+        plug(&mut builder);
+        builder.build().wants_relative_pointer()
+    };
+    assert!(!wants(|b| b));
+    assert!(wants(|b| b.plug_kempston_mouse()));
+    assert!(wants(|b| b.plug_amx_mouse()));
+    assert!(!wants(|b| b.plug_gunstick()), "it aims: the pointer stays free");
+}

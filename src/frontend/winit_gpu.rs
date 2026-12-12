@@ -39,14 +39,14 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
-use winit::event::{ElementState, KeyEvent, MouseButton, WindowEvent};
+use winit::event::{DeviceEvent, DeviceId, ElementState, KeyEvent, MouseButton, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, EventLoop};
 use winit::keyboard::ModifiersState;
 use winit::keyboard::{Key, KeyCode, KeyLocation, NamedKey, PhysicalKey};
 use winit::monitor::VideoModeHandle;
 use winit::platform::modifier_supplement::KeyEventExtModifierSupplement;
 use winit::platform::pump_events::{EventLoopExtPumpEvents, PumpStatus};
-use winit::window::{Fullscreen, Window, WindowId};
+use winit::window::{CursorGrabMode, Fullscreen, Window, WindowId};
 
 /// The window's initial width, in logical pixels.
 const INITIAL_WIDTH: f64 = 1152.0;
@@ -841,6 +841,10 @@ struct App {
     joysticks: Joysticks,
     /// The mouse over the window, for the CPC's pointing devices.
     mouse: MouseTrack,
+    /// A device plugged follows the mouse's moves: a click on the picture captures the pointer.
+    capture_wanted: bool,
+    /// The pointer is captured (hidden, held in the window): the mouse's raw moves are the CPC's.
+    captured: bool,
     /// gilrs polls the host's joypads; `None` when it could not start.
     gilrs: Option<Gilrs>,
     /// Which connected gamepad is mapped to joystick 0 / 1.
@@ -953,6 +957,42 @@ impl App {
             _ => eprintln!("fullscreen: borderless at the desktop's rate (not a multiple of 50 Hz: the clock paces the emulation)")
         }
         window.set_cursor_visible(false);
+    }
+
+    /// Capture the pointer: held in the window (locked where the system can, else confined) and
+    /// hidden; the mouse's raw moves go to the CPC's mouse.
+    fn capture_pointer(&mut self) {
+        let Some(window) = &self.window else {
+            return;
+        };
+        let grabbed = window
+            .set_cursor_grab(CursorGrabMode::Locked)
+            .or_else(|_| window.set_cursor_grab(CursorGrabMode::Confined));
+        if let Err(e) = grabbed {
+            eprintln!("mouse: the pointer cannot be captured ({e})");
+            return;
+        }
+        window.set_cursor_visible(false);
+        self.captured = true;
+    }
+
+    /// Where the last draw put the CPC's picture in the window: left, top, width, height.
+    fn placed_picture(&self) -> Option<[f32; 4]> {
+        self.gfx.as_ref().and_then(|gfx| gfx.picture.placed())
+    }
+
+    /// Give the pointer back (Ctrl+Alt, the window left, no mouse plugged any more).
+    fn release_pointer(&mut self) {
+        if !self.captured {
+            return;
+        }
+        self.captured = false;
+        eprintln!("mouse: given back");
+        if let Some(window) = &self.window {
+            let _ = window.set_cursor_grab(CursorGrabMode::None);
+            // fullscreen hides it anyway
+            window.set_cursor_visible(!self.fullscreen);
+        }
     }
 
     /// Out of fullscreen, by the toggle or by the window's own control.
@@ -1148,6 +1188,13 @@ impl ApplicationHandler for App {
         }
     }
 
+    fn device_event(&mut self, _event_loop: &ActiveEventLoop, _device: DeviceId, event: DeviceEvent) {
+        // the mouse's raw moves, while the pointer is captured
+        if let (DeviceEvent::MouseMotion { delta }, true) = (event, self.captured) {
+            self.mouse.moved_by(delta);
+        }
+    }
+
     fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
         // a debugger's window: its own interface, nothing for the CPC
         if self.view_event(id, &event) {
@@ -1206,6 +1253,10 @@ impl ApplicationHandler for App {
                             self.held.insert(event.physical_key, key);
                             self.pressed.push(key);
                         }
+                        // Ctrl+Alt gives the captured pointer back
+                        if self.captured && ctrl_and_alt_held(self.held.keys()) {
+                            self.release_pointer();
+                        }
                         if let Some(key) = placed_key(event.physical_key) {
                             self.placed.insert(event.physical_key, key);
                         }
@@ -1221,22 +1272,44 @@ impl ApplicationHandler for App {
                 }
             }
             WindowEvent::DroppedFile(path) => self.dropped.push(path),
-            WindowEvent::CursorMoved { position, .. } => {
+            // captured: the raw moves count (device_event), the pointer stays where it is
+            WindowEvent::CursorMoved { position, .. } if !self.captured => {
                 self.mouse.moved((position.x, position.y), over_ui)
             }
-            WindowEvent::CursorLeft { .. } => self.mouse.left(),
+            WindowEvent::CursorLeft { .. } if !self.captured => self.mouse.left(),
             WindowEvent::MouseInput { state, button, .. } => {
-                self.mouse.button(button, state == ElementState::Pressed, over_ui)
+                let down = state == ElementState::Pressed;
+                let on_picture = !over_ui && self.mouse.on_picture(self.placed_picture());
+                if down && button == MouseButton::Left && self.capture_wanted && !self.captured && on_picture {
+                    // the click that captures is not the CPC's
+                    self.capture_pointer();
+                } else {
+                    self.mouse.button(button, down, over_ui && !self.captured)
+                }
             }
             WindowEvent::Focused(false) => {
                 self.held.clear();
                 self.placed.clear();
                 self.joysticks = Joysticks::default();
+                self.release_pointer();
                 self.mouse.left();
             }
             _ => {}
         }
     }
+}
+
+/// A Control key and an Alt key are held (both sides count).
+fn ctrl_and_alt_held<'a>(keys: impl IntoIterator<Item = &'a PhysicalKey>) -> bool {
+    let (mut ctrl, mut alt) = (false, false);
+    for key in keys {
+        match key {
+            PhysicalKey::Code(KeyCode::ControlLeft | KeyCode::ControlRight) => ctrl = true,
+            PhysicalKey::Code(KeyCode::AltLeft | KeyCode::AltRight) => alt = true,
+            _ => {}
+        }
+    }
+    ctrl && alt
 }
 
 /// The mouse over the main window, between two polls.
@@ -1262,6 +1335,23 @@ impl MouseTrack {
         }
         self.position = Some(to);
         self.over_ui = over_ui;
+    }
+
+    /// A raw move (the pointer captured), in about the window's pixels.
+    fn moved_by(&mut self, (dx, dy): (f64, f64)) {
+        self.moved.0 += dx;
+        self.moved.1 += dy;
+    }
+
+    /// The pointer is on the picture drawn at `placed` (left, top, width, height).
+    fn on_picture(&self, placed: Option<[f32; 4]>) -> bool {
+        match (self.position, placed) {
+            (Some((x, y)), Some([left, top, width, height])) => {
+                let (x, y) = (x as f32 - left, y as f32 - top);
+                (0.0..width).contains(&x) && (0.0..height).contains(&y)
+            }
+            _ => false,
+        }
     }
 
     fn left(&mut self) {
@@ -1357,6 +1447,8 @@ impl WinitGpuFrontend {
                 pressed: Vec::new(),
                 joysticks: Joysticks::default(),
                 mouse: MouseTrack::default(),
+                capture_wanted: false,
+                captured: false,
                 gilrs: Gilrs::new().ok(),
                 joy0_id: None,
                 joy1_id: None,
@@ -1597,7 +1689,7 @@ impl Frontend for WinitGpuFrontend {
             mouse: self
                 .app
                 .mouse
-                .take(self.app.gfx.as_ref().and_then(|gfx| gfx.picture.placed())),
+                .take(self.app.placed_picture()),
         }
     }
 
@@ -1781,6 +1873,17 @@ impl Frontend for WinitGpuFrontend {
 
     fn fullscreen(&self) -> bool {
         self.app.fullscreen
+    }
+
+    fn set_pointer_capture(&mut self, wanted: bool) {
+        self.app.capture_wanted = wanted;
+        if !wanted {
+            self.app.release_pointer();
+        }
+    }
+
+    fn pointer_captured(&self) -> bool {
+        self.app.captured
     }
 }
 
@@ -1999,5 +2102,20 @@ mod test {
         // off the picture: not on the CPC's screen
         mouse.moved((10.0, 10.0), false);
         assert_eq!(mouse.take(PLACED).at, None);
+    }
+
+    #[test]
+    fn a_captured_mouse_moves_by_its_raw_moves() {
+        let mut mouse = MouseTrack::default();
+        mouse.moved((200.0, 200.0), false);
+        assert!(mouse.on_picture(PLACED), "a click there captures the pointer");
+        mouse.moved((50.0, 200.0), false);
+        assert!(!mouse.on_picture(PLACED), "left of the picture");
+        mouse.take(PLACED);
+        // captured: the raw moves, wherever the pointer is
+        mouse.moved_by((8.0, -4.0));
+        mouse.moved_by((8.0, 0.0));
+        let host = mouse.take(PLACED);
+        assert_eq!(host.moved_in_pixels(), (8.0, -2.0), "16 window pixels: 8 mode 1 ones");
     }
 }

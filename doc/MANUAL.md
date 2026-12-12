@@ -424,6 +424,11 @@ a direction bit low (0 up, 1 down, 2 left, 3 right) for 1/300 s, the time betwee
 interrupts, as the real one does. A faster move than 12 steps ahead is cut short. Its buttons
 are bits 4 (left), 5 (right) and 6 (middle), low when held; bit 7 stays the keyboard's DEL.
 
+With either mouse plugged, a click on the CPC's screen captures the host's pointer: it is
+hidden and held in the window, and the mouse's own moves go to the CPC's, however far it goes
+(the click itself is not the CPC's). Ctrl+Alt gives the pointer back, as does leaving the
+window or unplugging the mouse. The Gunstick aims where the pointer is: it does not capture it.
+
 A Gunstick, MHT's light gun (`--gunstick`, or Machine > Joystick > Gunstick), also takes
 joystick 1's place: it aims where the host's mouse points on the CPC's screen, and the left
 button is its trigger (bit 4 of line 9, low when pulled). Its sensor (bit 1, low when it sees

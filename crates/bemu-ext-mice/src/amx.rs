@@ -90,6 +90,10 @@ impl JoystickPortDevice for AmxMouse {
         self.buttons = pointer.buttons;
     }
 
+    fn relative_pointer(&self) -> bool {
+        true
+    }
+
     fn as_any(&self) -> &dyn Any {
         self
     }
