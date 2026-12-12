@@ -310,6 +310,8 @@ pub struct Renderer {
     slot: Arc<(Mutex<Slot>, Condvar)>,
     /// The last draws' mean duration, in microseconds.
     draw_micros: Arc<AtomicU64>,
+    /// Where the last picture was drawn, kept by the drawing thread (see [`Gfx::placed`]).
+    placed: Arc<Mutex<Option<[f32; 4]>>>,
     thread: Option<std::thread::JoinHandle<()>>,
 }
 
@@ -318,8 +320,9 @@ impl Default for Renderer {
         let gfx = Arc::new(Mutex::new(Gfx::default()));
         let slot = Arc::new((Mutex::new(Slot::default()), Condvar::new()));
         let draw_micros = Arc::new(AtomicU64::new(0));
+        let placed = Arc::new(Mutex::new(None));
         let thread = {
-            let (gfx, slot, draw_micros) = (gfx.clone(), slot.clone(), draw_micros.clone());
+            let (gfx, slot, draw_micros, placed) = (gfx.clone(), slot.clone(), draw_micros.clone(), placed.clone());
             std::thread::Builder::new()
                 .name("bemu-render".to_owned())
                 .spawn(move || loop {
@@ -337,10 +340,12 @@ impl Default for Renderer {
                         }
                     };
                     let start = Instant::now();
-                    let result = gfx
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .show(job.frame.as_ref(), job.mode, job.warp);
+                    let result = {
+                        let mut gfx = gfx.lock().unwrap_or_else(|e| e.into_inner());
+                        let result = gfx.show(job.frame.as_ref(), job.mode, job.warp);
+                        *placed.lock().unwrap_or_else(|e| e.into_inner()) = gfx.placed();
+                        result
+                    };
                     if let Err(e) = result {
                         log::error!("{e}");
                     }
@@ -350,7 +355,7 @@ impl Default for Renderer {
                 })
                 .ok()
         };
-        Self { gfx, slot, draw_micros, thread }
+        Self { gfx, slot, draw_micros, placed, thread }
     }
 }
 
@@ -398,6 +403,11 @@ impl Renderer {
 
     pub fn resize(&self, size: (u32, u32)) {
         self.gfx().resize(size);
+    }
+
+    /// Where the last picture was drawn (see [`Gfx::placed`]), without waiting for a draw.
+    pub fn placed(&self) -> Option<[f32; 4]> {
+        *self.placed.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     /// `frame` to draw (`None`: the previous picture again) as `mode`, handed to the drawing
