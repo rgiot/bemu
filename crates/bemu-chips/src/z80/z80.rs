@@ -252,6 +252,12 @@ pub struct Z80 {
     pub ix: Register16,
     pub iy: Register16,
     pub(crate) wz: Register16,
+    /// MEMPTR, the internal address register as programs see it: through
+    /// the X and Y flags of BIT n,(HL) (its high byte) and as the base CPI
+    /// and CPD step. Kept apart from `wz`, which this core also uses to
+    /// hold operands and data in the middle of an instruction; set by
+    /// `memptr_before` and `memptr_after` from the instruction executed.
+    memptr: u16,
 
     pub i: Register8,
     pub r: Register8,
@@ -734,11 +740,15 @@ impl Z80 {
             // codes, see SSM-STANDARD-EN.pdf), which are NOPs.
             let opcode = super::decoder::with_operands(*prefix, self.ir.get(), memory);
             //       dbg!(&opcode);
-            self.execute_opcode(
+            let (mnemonic, arg1, arg2) = (
                 opcode.mnemonic().unwrap(),
                 opcode.mnemonic_arg1(),
                 opcode.mnemonic_arg2(),
             );
+            let before = self.memptr_inputs(mnemonic, arg1);
+            self.execute_opcode(mnemonic, arg1, arg2);
+            self.memptr_after(mnemonic, arg1, arg2, before);
+            self.copy_indexed_cb_result(*prefix);
 
             // reset the various buffers
             let in_middle = self.must_execute_instruction_in_middle();
@@ -995,7 +1005,7 @@ impl Z80 {
                 let xy_source: u8 = if matches!(arg2, Some(DataAccess::Register8(_))) {
                     val
                 } else {
-                    self.reg16(Reg16::Wz).high().get()
+                    (self.memptr >> 8) as u8
                 };
                 self.auto_update_flags_x_y(xy_source);
 
@@ -2458,6 +2468,192 @@ impl Z80 {
     }
 }
 
+impl Z80 {
+    /// DD CB d op / FD CB d op with op & 7 != 6, BIT apart: the undocumented
+    /// forms (`RLC (IX+d),B`, `SET 0,(IX+d),A`...) also copy the byte they
+    /// write to memory into r[op & 7] - H and L, not IXH and IXL (z80test's
+    /// "SRO (XY),R", "SET N,(XY),R" and "RES N,(XY),R").
+    fn copy_indexed_cb_result(&mut self, prefix: OpcodePrefix) {
+        let op = self.ir.get();
+        if !matches!(prefix, OpcodePrefix::DdCb | OpcodePrefix::FdCb) || op >> 6 == 1 {
+            return;
+        }
+        let register = match op & 7 {
+            0 => Reg8::B,
+            1 => Reg8::C,
+            2 => Reg8::D,
+            3 => Reg8::E,
+            4 => Reg8::H,
+            5 => Reg8::L,
+            7 => Reg8::A,
+            _ => return,
+        };
+        let result = self.get_data_from_pins();
+        self.reg8_mut(register).set(result);
+    }
+}
+
+/// What MEMPTR is made of, read before the instruction executes.
+#[derive(Clone, Copy)]
+struct MemptrInputs {
+    pc: u16,
+    a: u8,
+    bc: u16,
+    hl: u16,
+    /// The 16-bit register an ADD/ADC/SBC adds to.
+    destination: u16,
+    /// Whether a conditional RET or JR is taken.
+    taken: bool,
+}
+
+/// MEMPTR (see also `memptr_on_read` and the (IX+d) writes, set as the
+/// address goes out), after "MEMPTR, esoteric register of the Zilog Z80" (boo_boo and
+/// Vladimir Kladov) and the z80test MEMPTR suite (Patrik Rak, which checks
+/// it after every tested instruction).
+impl Z80 {
+    pub fn memptr(&self) -> u16 {
+        self.memptr
+    }
+
+    pub fn set_memptr(&mut self, value: u16) {
+        self.memptr = value;
+    }
+
+    /// The first read of an instruction: (IX+d) and (IY+d) set MEMPTR to
+    /// their address (BIT n,(IX+d) then takes its X and Y flags from it), IN
+    /// to its port plus 1 (INI) or minus 1 (IND), from the address bus: A
+    /// and B may have changed by the time the instruction executes.
+    fn memptr_on_read(&mut self, address: u16) {
+        if self.im2_stage == 2 {
+            return;
+        }
+        let Some(info) = self.opcode_information() else {
+            return;
+        };
+        if matches!(info.read_address, AddressSource::Indexed(_)) {
+            self.memptr = address;
+        } else if info.read_from_pins {
+            match info.token.mnemonic() {
+                Some(Mnemonic::In | Mnemonic::Ini | Mnemonic::Inir) => {
+                    self.memptr = address.wrapping_add(1)
+                }
+                Some(Mnemonic::Ind | Mnemonic::Indr) => self.memptr = address.wrapping_sub(1),
+                _ => {}
+            }
+        }
+    }
+
+    fn memptr_inputs(&self, mnemonic: &Mnemonic, arg1: Option<&DataAccess>) -> MemptrInputs {
+        let destination = match arg1 {
+            Some(DataAccess::Register16(reg)) => self.reg16(reg.into()).value(),
+            Some(DataAccess::IndexRegister16(reg)) => self.reg16(reg.into()).value(),
+            _ => 0,
+        };
+        let taken = match (mnemonic, arg1) {
+            (Mnemonic::Ret | Mnemonic::Jr, Some(DataAccess::FlagTest(test))) => {
+                self.test_flag(*test)
+            }
+            _ => true,
+        };
+        MemptrInputs {
+            pc: self.pc.value(),
+            a: self.a(),
+            bc: self.bc(),
+            hl: self.hl.value(),
+            destination,
+            taken,
+        }
+    }
+
+    fn memptr_after(
+        &mut self,
+        mnemonic: &Mnemonic,
+        arg1: Option<&DataAccess>,
+        arg2: Option<&DataAccess>,
+        before: MemptrInputs,
+    ) {
+        use cpclib_asm::preamble::{Register16 as R16, Register8 as R8};
+        let value = |access: Option<&DataAccess>| match access {
+            Some(
+                DataAccess::Expression(e) | DataAccess::Memory(e) | DataAccess::PortN(e),
+            ) => Some(eval_expr_to_i32(e) as u16),
+            _ => None,
+        };
+        let is_a = |access: Option<&DataAccess>| {
+            matches!(access, Some(DataAccess::Register8(R8::A)))
+        };
+        let pair = |access: Option<&DataAccess>| match access {
+            Some(DataAccess::MemoryRegister16(reg @ (R16::Bc | R16::De))) => {
+                Some(self.reg16(reg.into()).value())
+            }
+            _ => None,
+        };
+        // A block instruction going round again: PC is back on it.
+        let repeating = self.pc.value() != before.pc;
+        let with_a = |low: u16| u16::from(before.a) << 8 | (low & 0xff);
+        let pc = self.pc.value();
+        self.memptr = match mnemonic {
+            Mnemonic::Ld => match (arg1, arg2) {
+                (Some(DataAccess::Memory(_)), _) if is_a(arg2) => {
+                    with_a(value(arg1).unwrap().wrapping_add(1))
+                }
+                (Some(DataAccess::Memory(_)), _) => value(arg1).unwrap().wrapping_add(1),
+                (_, Some(DataAccess::Memory(_))) => value(arg2).unwrap().wrapping_add(1),
+                _ if is_a(arg2) && pair(arg1).is_some() => {
+                    with_a(pair(arg1).unwrap().wrapping_add(1))
+                }
+                _ if is_a(arg1) && pair(arg2).is_some() => pair(arg2).unwrap().wrapping_add(1),
+                _ => return,
+            },
+            Mnemonic::ExMemSp => before.destination_after(self, arg1),
+            Mnemonic::Add | Mnemonic::Adc | Mnemonic::Sbc
+                if matches!(
+                    arg1,
+                    Some(DataAccess::Register16(_) | DataAccess::IndexRegister16(_))
+                ) =>
+            {
+                before.destination.wrapping_add(1)
+            }
+            Mnemonic::Rld | Mnemonic::Rrd => before.hl.wrapping_add(1),
+            // taken or not
+            Mnemonic::Jp | Mnemonic::Call => match value(arg2).or(value(arg1)) {
+                Some(address) => address,
+                None => return, // JP (HL), JP (IX)
+            },
+            Mnemonic::Jr | Mnemonic::Ret if before.taken => pc,
+            Mnemonic::Djnz if self.reg8(Reg8::B).value() != 0 => pc,
+            Mnemonic::Reti | Mnemonic::Retn | Mnemonic::Rst => pc,
+            Mnemonic::Out => match arg1 {
+                Some(DataAccess::PortN(_)) => with_a(value(arg1).unwrap().wrapping_add(1)),
+                _ => before.bc.wrapping_add(1),
+            },
+            Mnemonic::Ldir | Mnemonic::Lddr if repeating => pc.wrapping_add(1),
+            Mnemonic::Cpir | Mnemonic::Cpdr | Mnemonic::Inir | Mnemonic::Indr
+            | Mnemonic::Otir | Mnemonic::Otdr
+                if repeating =>
+            {
+                pc.wrapping_add(1)
+            }
+            Mnemonic::Cpi | Mnemonic::Cpir => self.memptr.wrapping_add(1),
+            Mnemonic::Cpd | Mnemonic::Cpdr => self.memptr.wrapping_sub(1),
+            Mnemonic::Outi | Mnemonic::Otir => self.bc().wrapping_add(1),
+            Mnemonic::Outd | Mnemonic::Otdr => self.bc().wrapping_sub(1),
+            _ => return,
+        };
+    }
+}
+
+impl MemptrInputs {
+    /// EX (SP),HL/IX/IY: the value the register now holds.
+    fn destination_after(self, cpu: &Z80, arg1: Option<&DataAccess>) -> u16 {
+        match arg1 {
+            Some(DataAccess::Register16(reg)) => cpu.reg16(reg.into()).value(),
+            Some(DataAccess::IndexRegister16(reg)) => cpu.reg16(reg.into()).value(),
+            _ => cpu.memptr,
+        }
+    }
+}
+
 /// Set registers value
 impl Z80 {
     pub fn set_pc(&mut self, value: u16) {
@@ -2713,6 +2909,13 @@ impl Chip for Z80 {
                             // nothing happens there we can read the next instruction without executing anything
                             // serve for call/jp/jr
                             // TODO check if it must serve for loop based instruction
+                            // JP cc,nn and CALL cc,nn set MEMPTR to nn, taken or not
+                            if matches!(
+                                opcode_information.token.mnemonic(),
+                                Some(Mnemonic::Jp | Mnemonic::Call)
+                            ) {
+                                self.memptr = self.wz.value();
+                            }
                             self.instruction_finished();
                         } else if opcode_information.expect_read() {
                             if opcode_information.read_from_pins {
@@ -2742,6 +2945,9 @@ impl Chip for Z80 {
                     .get_read_address_from_opcode_information()
                     .wrapping_add(nb as u16);
                 self.set_address_on_pins(address);
+                if nb == 0 {
+                    self.memptr_on_read(address);
+                }
 
                 //  dbg!("READ ADDR={:x}", address);
 
@@ -2850,6 +3056,14 @@ impl Chip for Z80 {
                         self.get_write_address_from_opcode_information()
                             .wrapping_add(nb as u16)
                     };
+                    if nb == 0
+                        && matches!(
+                            self.opcode_information().unwrap().write_address,
+                            AddressSource::Indexed(_)
+                        )
+                    {
+                        self.memptr = address;
+                    }
                     //eprintln!("Write in 0x{:x}", address);
                     self.set_address_on_pins(address);
                 } else {
