@@ -14,6 +14,7 @@ import android.view.KeyEvent
 import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.core.os.BundleCompat
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
@@ -90,6 +91,12 @@ fun ToolButton2(label: String, onClick: () -> Unit) {
 class MainActivity : ComponentActivity(), Controls {
     override var handle = 0L
         private set
+    /**
+     * The file being given to the emulator, until it answered. Android may end the activity and
+     * make a new one meanwhile (the emulator ended with it: the answer is "no emulator"): it is
+     * handed to that one, which loads it again (see [onSaveInstanceState]).
+     */
+    @Volatile private var loading: Uri? = null
     private var settings by mutableStateOf(Settings())
     private var showSettings by mutableStateOf(false)
     private var showLicences by mutableStateOf(false)
@@ -231,7 +238,14 @@ class MainActivity : ComponentActivity(), Controls {
         }
         if (savedInstanceState == null) {
             handleIntent(intent)
+        } else {
+            BundleCompat.getParcelable(savedInstanceState, PENDING_LOAD, Uri::class.java)?.let(::load)
         }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        loading?.let { outState.putParcelable(PENDING_LOAD, it) }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -287,6 +301,7 @@ class MainActivity : ComponentActivity(), Controls {
 
     /** The file at [uri] read and given to the emulator, off the UI thread. */
     private fun load(uri: Uri) {
+        loading = uri
         thread(name = "bemu-load") {
             val name = displayName(uri)
             // (a content URI's last segment is an opaque "msf:1234", not the name)
@@ -302,6 +317,12 @@ class MainActivity : ComponentActivity(), Controls {
             } catch (e: Exception) {
                 "error:$name: ${e.message}"
             }
+            // the activity ended meanwhile: the next one loads it (see `loading`)
+            if (handle == 0L) {
+                Log.i("bemu", "load $name: left to the next activity ($answer)")
+                return@thread
+            }
+            loading = null
             // the CI's smoke test reads it (bemu-droid/tests/smoke.sh)
             Log.i("bemu", "load $name: $answer")
             runOnUiThread {
@@ -523,6 +544,8 @@ class MainActivity : ComponentActivity(), Controls {
         private const val RECENT_KEY = "recent_files"
         /** The Open dialog shows at most this many recent files. */
         private const val MAX_RECENT = 8
+        /** The instance state's key for [loading]. */
+        private const val PENDING_LOAD = "pending_load"
 
         /** The autorun's text in plain words: RUN"DISC rather than RUN"DISC\(RET). */
         fun plain(typed: String) = typed.replace(Regex("""\\\((RET|WAIT [^)]*)\)"""), " ").trim()
