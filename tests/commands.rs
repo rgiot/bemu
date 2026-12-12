@@ -126,6 +126,20 @@ fn cards_are_plugged_and_unplugged_while_it_runs() {
     host.run("expansion-playcity-toggle").unwrap();
     assert!(!state("expansion-playcity-toggle", &host).checked);
     assert_eq!(host.motherboard.read_byte(0x9000), 0x42);
+    host.run("expansion-kempston-mouse-toggle").unwrap();
+    assert!(state("expansion-kempston-mouse-toggle", &host).checked);
+    host.run("expansion-kempston-mouse-toggle").unwrap();
+    assert!(!state("expansion-kempston-mouse-toggle", &host).checked);
+    host.run("joystick-amx-mouse-toggle").unwrap();
+    assert!(state("joystick-amx-mouse-toggle", &host).checked);
+    host.run("joystick-amx-mouse-toggle").unwrap();
+    assert!(!state("joystick-amx-mouse-toggle", &host).checked);
+    host.run("joystick-amx-mouse-toggle").unwrap();
+    host.run("joystick-gunstick-toggle").unwrap();
+    assert!(state("joystick-gunstick-toggle", &host).checked);
+    assert!(!state("joystick-amx-mouse-toggle", &host).checked, "one device on the port");
+    host.run("joystick-gunstick-toggle").unwrap();
+    assert!(!state("joystick-gunstick-toggle", &host).checked);
 }
 
 #[test]

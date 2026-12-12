@@ -802,6 +802,7 @@ dependencies = [
  "bemu-chips",
  "bemu-ext-digiblaster",
  "bemu-ext-dmp2000",
+ "bemu-ext-mice",
  "bemu-ext-playcity",
  "bemu-ext-willy",
  "bemu-media",
@@ -925,6 +926,13 @@ dependencies = [
  "cpclib-disc",
  "ureq 2.12.1",
  "web-time",
+]
+
+[[package]]
+name = "bemu-ext-mice"
+version = "0.1.0"
+dependencies = [
+ "bemu-chips",
 ]
 
 [[package]]

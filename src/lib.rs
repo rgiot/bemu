@@ -80,6 +80,7 @@ pub use bemu_display::display;
 pub use bemu_commands::frame;
 pub use bemu_core::input;
 pub use bemu_core::joystick;
+pub use bemu_core::mice;
 #[cfg(feature = "gui")]
 pub use bemu_ui::ui;
 

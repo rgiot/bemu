@@ -1161,6 +1161,7 @@ impl Emulator {
             typed: std::mem::take(&mut self.typed),
             placed: self.placed.values().copied().collect(),
             joysticks: bemu::joystick::Joysticks::default(),
+            mouse: Default::default(),
         };
         self.apply_gamepads(&mut input);
         // the debugger types (Auto-type, the palette): the host keyboard would release its key

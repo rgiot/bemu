@@ -10,6 +10,7 @@ use bemu_chips::expansion_port::{
 };
 use bemu_chips::fdc::{Fdc, FdcDrive};
 use bemu_chips::ga::*;
+use bemu_chips::joystick_port::{JoystickPortDevice, Pointer};
 use bemu_chips::keyboard::KeyboardMatrix;
 use bemu_chips::memory::*;
 use bemu_chips::pal::*;
@@ -79,6 +80,9 @@ pub struct Motherboard {
     expansion_port: Option<Box<ExpansionPort>>,
     /// The printer port, when a device is plugged on it (a Digiblaster).
     printer_port: Option<Box<PrinterPort>>,
+    /// A device on the joystick port in place of joystick 1 (an AMX mouse, a light gun): it
+    /// answers matrix line 9.
+    joystick_port: Option<Box<dyn JoystickPortDevice>>,
     // The FDC isn't a pin-level `Chip` (see fdc.rs), so unlike the other
     // peripherals its register writes/reads aren't naturally idempotent
     // across repeated calls: a single Z80 `OUT`/`IN` instruction's bus
@@ -183,6 +187,7 @@ impl Default for Motherboard {
             cassette_idle: false,
             expansion_port: None,
             printer_port: None,
+            joystick_port: None,
             fdc_write_active: false,
             us: 0,
             trace_pc_from: std::env::var("BEMU_TRACE_PC")
@@ -332,6 +337,12 @@ pub struct MotherboardBuilder {
     playcity: bool,
     #[cfg(feature = "ext-digiblaster")]
     digiblaster: bool,
+    /// A Kempston mouse on the expansion port.
+    kempston_mouse: bool,
+    /// An AMX mouse on the joystick port.
+    amx_mouse: bool,
+    /// A Gunstick on the joystick port.
+    gunstick: bool,
     /// A DMP2000 printer on the printer port.
     dmp2000: bool,
     /// The files it writes by itself, once idle.
@@ -392,6 +403,24 @@ impl MotherboardBuilder {
     #[cfg(feature = "ext-playcity")]
     pub fn plug_playcity(&mut self) -> &mut Self {
         self.playcity = true;
+        self
+    }
+
+    /// Plug a Kempston mouse (&FBEE, &FBEF, &FAEF).
+    pub fn plug_kempston_mouse(&mut self) -> &mut Self {
+        self.kempston_mouse = true;
+        self
+    }
+
+    /// Plug an AMX mouse on the joystick port (in place of joystick 1).
+    pub fn plug_amx_mouse(&mut self) -> &mut Self {
+        self.amx_mouse = true;
+        self
+    }
+
+    /// Plug a Gunstick (a light gun) on the joystick port (in place of joystick 1).
+    pub fn plug_gunstick(&mut self) -> &mut Self {
+        self.gunstick = true;
         self
     }
 
@@ -526,6 +555,15 @@ impl MotherboardBuilder {
         #[cfg(feature = "ext-playcity")]
         if self.playcity {
             motherboard.plug_expansion(Box::new(crate::sound_cards::PlayCity::default()));
+        }
+        if self.kempston_mouse {
+            motherboard.plug_expansion(Box::new(crate::mice::KempstonMouse::default()));
+        }
+        if self.amx_mouse {
+            motherboard.plug_joystick_port(Box::new(crate::mice::AmxMouse::default()));
+        }
+        if self.gunstick {
+            motherboard.plug_joystick_port(Box::new(crate::mice::Gunstick::default()));
         }
         #[cfg(feature = "ext-willy")]
         if let Some(base) = self.willy_opl3 {
@@ -1496,8 +1534,11 @@ impl Motherboard {
         // read back as a hardware fault and cold-reset on - reproduced via
         // HBL.DSK rebooting during its "amsdos leaving" sequence.
         if self.psg.port_a_is_input() {
-            self.psg
-                .set_register(REG_IO_PORT_A, self.keyboard.line(row_select));
+            let mut line = self.keyboard.line(row_select);
+            if let (9, Some(device)) = (row_select, &self.joystick_port) {
+                line = device.line(line, self.t_state_counter().value() as u64);
+            }
+            self.psg.set_register(REG_IO_PORT_A, line);
         }
 
         // The bus is shared: the PPI drives it when port A is an output (what the CPU wrote), the PSG
@@ -2188,6 +2229,41 @@ impl Motherboard {
         }
         self.update_sound_mix();
         card
+    }
+
+    /// Plug `device` on the joystick port, in place of joystick 1 (the one there is unplugged).
+    pub fn plug_joystick_port(&mut self, device: Box<dyn JoystickPortDevice>) {
+        self.joystick_port = Some(device);
+    }
+
+    /// Take the device off the joystick port: joystick 1 answers again.
+    pub fn unplug_joystick_port(&mut self) -> Option<Box<dyn JoystickPortDevice>> {
+        self.joystick_port.take()
+    }
+
+    /// The device on the joystick port, if any.
+    pub fn joystick_port(&self) -> Option<&dyn JoystickPortDevice> {
+        self.joystick_port.as_deref()
+    }
+
+    pub fn joystick_port_mut(&mut self) -> Option<&mut dyn JoystickPortDevice> {
+        self.joystick_port.as_deref_mut()
+    }
+
+    /// Whether the device on the joystick port is a `T`.
+    pub fn has_joystick_port<T: JoystickPortDevice>(&self) -> bool {
+        self.joystick_port.as_ref().is_some_and(|device| device.as_any().is::<T>())
+    }
+
+    /// The host's mouse moved (once a poll): the pointing devices plugged follow it.
+    pub fn pointer(&mut self, pointer: &Pointer) {
+        let now = self.t_state_counter().value() as u64;
+        if let Some(device) = &mut self.joystick_port {
+            device.pointer(pointer, now);
+        }
+        if let Some(port) = &mut self.expansion_port {
+            port.pointer(pointer);
+        }
     }
 
     /// Whether a card of type `T` is on the expansion port.

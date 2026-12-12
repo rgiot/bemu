@@ -29,6 +29,7 @@ mod menu;
 mod paging;
 mod paint;
 mod palette;
+mod playcity;
 mod printer;
 mod prompt;
 mod psg;

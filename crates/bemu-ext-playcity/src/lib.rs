@@ -73,6 +73,24 @@ impl CtcChannel {
     }
 }
 
+/// A CTC channel as a debugger shows it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CtcChannelState {
+    /// The control word last written.
+    pub control: u8,
+    /// 1-256.
+    pub time_constant: u16,
+    pub counter: u16,
+    pub running: bool,
+    /// Counter mode (counts its CLK/TRG edges), else timer mode (the system clock, prescaled).
+    pub counter_mode: bool,
+    /// 16 or 256, in timer mode.
+    pub prescale: u16,
+    pub interrupt_enabled: bool,
+    pub interrupt_pending: bool,
+    pub in_service: bool,
+}
+
 /// What the CTC follows of the bus.
 #[derive(Clone, Debug, Default)]
 struct BusWatch {
@@ -84,7 +102,7 @@ struct BusWatch {
 
 /// A Z80 CTC (Z84C30): four counter/timer channels.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct Ctc {
+pub struct Ctc {
     channels: [CtcChannel; 4],
     vector: u8,
     zc_to: [bool; 4],
@@ -127,6 +145,27 @@ impl Ctc {
     /// The down-counter's value.
     pub fn read(&self, channel: usize) -> u8 {
         self.channels[channel].counter as u8
+    }
+
+    /// Channel `channel` (0-3) as a debugger shows it.
+    pub fn channel_state(&self, channel: usize) -> CtcChannelState {
+        let ch = &self.channels[channel];
+        CtcChannelState {
+            control: ch.control,
+            time_constant: ch.time_constant,
+            counter: ch.counter,
+            running: ch.running,
+            counter_mode: ch.counter_mode(),
+            prescale: ch.prescale(),
+            interrupt_enabled: ch.interrupt_enabled(),
+            interrupt_pending: ch.interrupt_pending,
+            in_service: ch.in_service,
+        }
+    }
+
+    /// The interrupt vector (bits 7-3; the channel's number makes bits 2-1).
+    pub fn vector(&self) -> u8 {
+        self.vector
     }
 
     /// Whether channel `channel` counts (a time constant was given, and a triggered timer got
@@ -297,12 +336,34 @@ impl PlayCity {
         }
     }
 
+    /// The two AYs, right then left.
+    pub fn ays(&self) -> &[Psg; 2] {
+        &self.ays
+    }
+
+    /// The CTC, for a debugger.
+    pub fn ctc(&self) -> &Ctc {
+        &self.ctc
+    }
+
+    /// The AYs' clock, in Hz: CLK4 halved (2 MHz) while channel 0 does not count, else channel
+    /// 0's ZC/TO halved (4 MHz / prescale / time constant / 2 in timer mode, 4 MHz / time
+    /// constant / 2 in counter mode, CLK4 being its trigger).
+    pub fn ay_clock_hz(&self) -> f64 {
+        let channel = self.ctc.channel_state(0);
+        if !channel.running {
+            return 2_000_000.0;
+        }
+        let divider = f64::from(channel.time_constant.max(1))
+            * if channel.counter_mode { 1.0 } else { f64::from(channel.prescale) };
+        4_000_000.0 / divider / 2.0
+    }
+
     /// The two AYs' sound, right then left, 0..1 each.
     pub fn levels(&self) -> [f32; 2] {
         let mono = |ay: &Psg| ay.channel_levels().iter().sum::<f32>() / 3.0;
         [mono(&self.ays[0]), mono(&self.ays[1])]
     }
-
 }
 
 impl ExpansionDevice for PlayCity {
@@ -515,5 +576,26 @@ mod test {
         let [right, left] = port.device::<PlayCity>().unwrap().levels();
         assert_eq!(right, 0.0);
         assert!(left > 0.2, "one channel of three at full volume: {left}");
+    }
+
+    #[test]
+    fn the_debugger_sees_the_registers_and_the_ays_clock() {
+        let mut port = port_with_playcity();
+        fn card(port: &ExpansionPort) -> &PlayCity {
+            port.device::<PlayCity>().unwrap()
+        }
+        assert_eq!(card(&port).ay_clock_hz(), 2_000_000.0, "CLK4 halved");
+        // channel 0: timer, prescaler 16, a constant of 2
+        out(&mut port, 0xf880, 0x05);
+        out(&mut port, 0xf880, 2);
+        out(&mut port, 0xf988, 8);
+        out(&mut port, 0xf888, 15);
+        let card = card(&port);
+        let channel = card.ctc().channel_state(0);
+        assert!(channel.running && !channel.counter_mode);
+        assert_eq!((channel.prescale, channel.time_constant), (16, 2));
+        assert_eq!(card.ay_clock_hz(), 4_000_000.0 / 32.0 / 2.0);
+        let [right, left] = card.ays();
+        assert_eq!((left.register(8), right.register(8)), (15, 0));
     }
 }

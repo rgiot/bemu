@@ -322,6 +322,36 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             #[cfg(not(feature = "ext-playcity"))]
             Err(CommandError::Unsupported)
         }
+        "joystick-amx-mouse-toggle" => {
+            use bemu_core::mice::AmxMouse;
+            let mb = target.motherboard_mut();
+            if mb.has_joystick_port::<AmxMouse>() {
+                mb.unplug_joystick_port();
+            } else {
+                mb.plug_joystick_port(Box::new(AmxMouse::default()));
+            }
+            done()
+        }
+        "joystick-gunstick-toggle" => {
+            use bemu_core::mice::Gunstick;
+            let mb = target.motherboard_mut();
+            if mb.has_joystick_port::<Gunstick>() {
+                mb.unplug_joystick_port();
+            } else {
+                mb.plug_joystick_port(Box::new(Gunstick::default()));
+            }
+            done()
+        }
+        "expansion-kempston-mouse-toggle" => {
+            use bemu_core::mice::KempstonMouse;
+            let mb = target.motherboard_mut();
+            if mb.has_expansion::<KempstonMouse>() {
+                mb.unplug_expansion::<KempstonMouse>();
+            } else {
+                mb.plug_expansion(Box::new(KempstonMouse::default()));
+            }
+            done()
+        }
         "willy-opl3-toggle"
         | "willy-opl3-set-address"
         | "willy-s2p-toggle"
@@ -545,6 +575,15 @@ pub(super) fn state(id: &str, cx: &StateCx) -> Option<CommandState> {
         #[cfg(feature = "ext-playcity")]
         "expansion-playcity-toggle" => {
             CommandState::checked(mb.has_expansion::<bemu_core::sound_cards::PlayCity>())
+        }
+        "joystick-amx-mouse-toggle" => {
+            CommandState::checked(mb.has_joystick_port::<bemu_core::mice::AmxMouse>())
+        }
+        "joystick-gunstick-toggle" => {
+            CommandState::checked(mb.has_joystick_port::<bemu_core::mice::Gunstick>())
+        }
+        "expansion-kempston-mouse-toggle" => {
+            CommandState::checked(mb.has_expansion::<bemu_core::mice::KempstonMouse>())
         }
         #[cfg(feature = "ext-willy")]
         "willy-opl3-toggle" => expansion(mb.has_expansion::<bemu_ext_willy::willy::Opl3Lpt>()),

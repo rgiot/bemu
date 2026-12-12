@@ -409,6 +409,29 @@ cursor to it, then press COPY (Alt) to copy its characters into the line being t
 real CPC. That is also how a character the CPC has no key for is typed: the `~` of an M4's 8.3
 name (`COLUMN~1.DSK`, as `CAT` shows it) is copied from the screen, or written `CHR$(126)`.
 
+## Mouse
+
+A Kempston mouse (`--kempston-mouse`, or Machine > Expansions > Kempston mouse) follows the
+host's mouse while it is over the CPC's screen, in the default window (`--frontend winit`): its
+counters, read at &FBEE (X) and &FBEF (Y), count a mode 1 pixel for each one the pointer
+crosses, X to the right and Y upwards. Its left and right buttons are bits 0 and 1 of &FAEF,
+active low. The interface keeps its own moves and clicks: a menu or a window under the pointer
+moves nothing.
+
+An AMX mouse (`--amx-mouse`, or Machine > Joystick > AMX mouse) takes joystick 1's place, on
+the keyboard matrix's line 9: for each mode 1 pixel (or scanline) the pointer crosses, it holds
+a direction bit low (0 up, 1 down, 2 left, 3 right) for 1/300 s, the time between two
+interrupts, as the real one does. A faster move than 12 steps ahead is cut short. Its buttons
+are bits 4 (left), 5 (right) and 6 (middle), low when held; bit 7 stays the keyboard's DEL.
+
+A Gunstick, MHT's light gun (`--gunstick`, or Machine > Joystick > Gunstick), also takes
+joystick 1's place: it aims where the host's mouse points on the CPC's screen, and the left
+button is its trigger (bit 4 of line 9, low when pulled). Its sensor (bit 1, low when it sees
+light) sees the screen under the pointer as the beam draws it: the pixel of the frame being
+drawn once the beam has passed it, else the last frame's. It sees light when that pixel's
+luminance is above 45%: white, yellow, grey or cyan targets, not red or blue ones. In a CRT
+display, aim with the raw picture's geometry: the glass's curvature is not taken into account.
+
 ## Example scripts
 
 `examples/` holds scripts that set a machine up and run something on it; each

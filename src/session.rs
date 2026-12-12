@@ -990,7 +990,10 @@ pub fn run_window(
         let mut input = window.window.poll_input();
         let keyboard_taken = window.interface(&core, &mut bus);
         if keyboard_taken {
-            input = HostInput::default();
+            input = HostInput {
+                mouse: input.mouse,
+                ..HostInput::default()
+            };
         }
         // the simulated joystick window drives the joysticks set to Simulated
         #[cfg(feature = "gui")]
@@ -1081,6 +1084,7 @@ pub fn run_window(
         }
         // After the host keyboard, which would release the typed keys.
         type_due_keys(typist, core.motherboard);
+        core.motherboard.pointer(&input.mouse);
 
         core.debugger
             .poll_with(core.motherboard, Some(&window.monitor));
