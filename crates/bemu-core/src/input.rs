@@ -170,6 +170,8 @@ pub struct HostInput {
     /// The state of both joysticks, as polled by the frontend (host joysticks) or driven by
     /// the simulated joystick window.
     pub joysticks: Joysticks,
+    /// The mouse, for the CPC's pointing devices (see [`crate::mice`]).
+    pub mouse: crate::mice::HostMouse,
 }
 
 /// Queue of characters typed on the host keyboard.
@@ -1231,6 +1233,7 @@ mod test {
             placed: placed.to_vec(),
             typed: typed.chars().collect(),
             joysticks: Joysticks::default(),
+            mouse: Default::default(),
         };
         keyboard.apply(&mut motherboard, &input(&[HostKey::A], &[HostKey::Q], "a"));
         assert!(motherboard.keyboard().is_pressed(CpcKey::Q));
@@ -1615,6 +1618,7 @@ mod test {
                 typed,
                 placed,
                 joysticks: Joysticks::default(),
+                mouse: Default::default(),
             },
         );
         for (key, pressed) in [

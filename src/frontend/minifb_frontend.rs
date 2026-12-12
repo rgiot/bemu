@@ -94,6 +94,7 @@ impl Frontend for MinifbFrontend {
             typed,
             placed,
             joysticks: Joysticks::default(),
+            mouse: Default::default(),
         }
     }
 

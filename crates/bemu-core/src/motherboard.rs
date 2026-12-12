@@ -332,6 +332,8 @@ pub struct MotherboardBuilder {
     playcity: bool,
     #[cfg(feature = "ext-digiblaster")]
     digiblaster: bool,
+    /// A Kempston mouse on the expansion port.
+    kempston_mouse: bool,
     /// A DMP2000 printer on the printer port.
     dmp2000: bool,
     /// The files it writes by itself, once idle.
@@ -392,6 +394,12 @@ impl MotherboardBuilder {
     #[cfg(feature = "ext-playcity")]
     pub fn plug_playcity(&mut self) -> &mut Self {
         self.playcity = true;
+        self
+    }
+
+    /// Plug a Kempston mouse (&FBEE, &FBEF, &FAEF).
+    pub fn plug_kempston_mouse(&mut self) -> &mut Self {
+        self.kempston_mouse = true;
         self
     }
 
@@ -526,6 +534,9 @@ impl MotherboardBuilder {
         #[cfg(feature = "ext-playcity")]
         if self.playcity {
             motherboard.plug_expansion(Box::new(crate::sound_cards::PlayCity::default()));
+        }
+        if self.kempston_mouse {
+            motherboard.plug_expansion(Box::new(crate::mice::KempstonMouse::default()));
         }
         #[cfg(feature = "ext-willy")]
         if let Some(base) = self.willy_opl3 {
