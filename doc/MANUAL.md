@@ -376,12 +376,16 @@ curl -s -X POST http://127.0.0.1:6128/api/config -d '{"paused":false}'
 
 ## Multiface II
 
-Romantic Robot's Multiface II needs its ROM, a dump of its 8K program (bemu has none to give):
-`--multiface2 FILE.rom`, or Machine > Expansions > Multiface II > Plugged, which asks for it the
-first time (ROM… changes it). A file saved on a CPC's disc, with its 128-byte AMSDOS header, is
-taken too.
+Romantic Robot's Multiface II comes with its 1986 ROM: `--multiface2`, or Machine > Expansions >
+Multiface II > Plugged. Another dump of its 8K program can replace it: `--multiface2 FILE.rom`, or
+ROM… in the same menu. A file saved on a CPC's disc, with its 128-byte AMSDOS header, is taken
+too.
 
-Its stop button is Machine > Expansions > Multiface II > Stop button, or Shift+F8: the program
+Machine > Expansions > Multiface II > Window shows the card with its two buttons, Stop (the red
+one) and Reset (the CPC's), and what the card is doing: hidden or not, paged in or not, a program
+stopped or not.
+
+Its stop button is also Machine > Expansions > Multiface II > Stop button, or Shift+F8: the program
 stops and the Multiface's menu takes over. The button does nothing more until the menu gives
 the program back. Then, as the real card does, the Multiface hides itself: OUT &FEE8 (page in)
 and &FEEA (page out) only work after a reset or a stop, so the program it gave back can't find

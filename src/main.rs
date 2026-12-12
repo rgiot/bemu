@@ -280,11 +280,14 @@ fn main() {
     }
     #[cfg(feature = "ext-multiface")]
     if let Some(file) = &args.multiface2 {
-        let rom = std::fs::read(file).unwrap_or_else(|e| panic!("--multiface2: {file}: {e}"));
-        let card = bemu::multiface::Multiface2::new(&rom)
-            .unwrap_or_else(|e| panic!("--multiface2: {file}: {e}"));
+        let card = if file.is_empty() {
+            bemu::multiface::Multiface2::with_bundled_rom()
+        } else {
+            let rom = std::fs::read(file).unwrap_or_else(|e| panic!("--multiface2: {file}: {e}"));
+            bemu::multiface::Multiface2::new(&rom).unwrap_or_else(|e| panic!("--multiface2: {file}: {e}"))
+        };
         motherboard.plug_expansion(Box::new(card));
-        eprintln!("{file}: the Multiface II's ROM (Shift+F8: its stop button)");
+        eprintln!("the Multiface II is plugged (Shift+F8: its stop button)");
     }
     #[cfg(not(feature = "ext-nova"))]
     if args.nova.is_some() {

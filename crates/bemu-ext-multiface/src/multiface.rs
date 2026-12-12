@@ -67,7 +67,15 @@ pub struct Multiface2 {
     fetching: Option<u16>,
 }
 
+/// The 8K program bemu comes with: the Multiface II's 1986 ROM (Romantic Robot's).
+pub static BUNDLED_ROM: &[u8] = include_bytes!("../../../roms/multiface2.rom");
+
 impl Multiface2 {
+    /// A card with the ROM bemu comes with ([`BUNDLED_ROM`]).
+    pub fn with_bundled_rom() -> Self {
+        Self::new(BUNDLED_ROM).expect("the bundled ROM is 8K")
+    }
+
     /// A card with `rom`, its program: 8K, or 8K after an AMSDOS header (a file saved on a
     /// CPC's disc).
     pub fn new(rom: &[u8]) -> Result<Self, String> {

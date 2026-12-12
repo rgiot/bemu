@@ -368,6 +368,8 @@ pub enum View {
     Licences,
     Joystick,
     Keyboard,
+    /// The Multiface II's buttons.
+    Multiface,
     Demozoo,
     Pouet,
     CpcPower,
@@ -422,7 +424,7 @@ impl ViewInfo {
 
 impl View {
     /// Every view, in the order of the Window menu.
-    pub const ALL: [View; 36] = [
+    pub const ALL: [View; 37] = [
         View::Z80,
         View::Stack,
         View::Crtc,
@@ -455,6 +457,7 @@ impl View {
         View::Licences,
         View::Joystick,
         View::Keyboard,
+        View::Multiface,
         View::Demozoo,
         View::Pouet,
         View::CpcPower,
@@ -500,6 +503,7 @@ impl View {
                 .resizable(640.0, 560.0),
             View::Joystick => I::debugger("joystick-simulated-window", "Joystick"),
             View::Keyboard => I::debugger("keyboard-view", "Keyboard").resizable(820.0, 300.0),
+            View::Multiface => I::debugger("multiface-window", "Multiface II"),
             View::Demozoo => I::debugger("demozoo-open", "Demozoo")
                 .copies()
                 .resizable(1000.0, 700.0),
