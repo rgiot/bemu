@@ -951,6 +951,15 @@ impl Fdc {
                 }
                 byte
             }
+            // A read while the FDC waits for a parameter byte is a transfer too: it takes the
+            // byte its data register holds (the last one written) and the command goes on.
+            // Arnold 5's DTEST finds the FDC that way: &04 (Sense Drive Status), two reads,
+            // the first one as the drive number, the second one ST3, then MSR must be &80.
+            Phase::Command if !self.command.is_empty() && self.st & msr::RQM != 0 => {
+                let byte = *self.command.last().unwrap();
+                self.write_command_byte(byte);
+                byte
+            }
             Phase::Command => 0xff,
         }
     }
