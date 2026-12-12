@@ -22,6 +22,11 @@ data class Settings(
     val rulezcharge: Boolean = false,
     val unidos: Boolean = false,
     val playcity: Boolean = false,
+    /**
+     * What a finger on the picture moves: "none", "kempston" (a Kempston mouse), "amx" (an AMX
+     * mouse) or "gunstick" (MHT's light gun).
+     */
+    val mouse: String = "none",
     val autorun: Boolean = true,
     val audio: Boolean = true,
     /** A short vibration when a key, the stick or a fire button is touched. */
@@ -49,6 +54,7 @@ data class Settings(
         .put("rulezcharge", rulezcharge)
         .put("unidos", unidos)
         .put("playcity", playcity)
+        .put("mouse", mouse)
         .put("autorun", autorun)
         .put("audio", audio)
         .toString()
@@ -63,6 +69,7 @@ data class Settings(
         .put("rulezcharge", rulezcharge)
         .put("unidos", unidos)
         .put("playcity", playcity)
+        .put("mouse", mouse)
         .put("autorun", autorun)
         .put("audio", audio)
         .put("vibrate", vibrate)
@@ -108,6 +115,7 @@ data class Settings(
                 rulezcharge = o.optBoolean("rulezcharge", d.rulezcharge),
                 unidos = o.optBoolean("unidos", d.unidos),
                 playcity = o.optBoolean("playcity", d.playcity),
+                mouse = o.optString("mouse", d.mouse),
                 autorun = o.optBoolean("autorun", d.autorun),
                 audio = o.optBoolean("audio", d.audio),
                 vibrate = o.optBoolean("vibrate", d.vibrate),

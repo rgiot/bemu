@@ -139,6 +139,11 @@ impl Gfx {
         }
     }
 
+    /// Where the picture was last drawn in the surface: left, top, width, height in its pixels.
+    pub fn placed(&self) -> Option<[f32; 4]> {
+        self.gpu.as_ref().and_then(|gpu| gpu.picture.placed())
+    }
+
     /// `frame` uploaded, then shown as `mode` through `warp`, letterboxed in the surface.
     pub fn show(&mut self, frame: Option<&RgbImage>, mode: DisplayMode, warp: Warp) -> Result<(), String> {
         let (Some(gpu), Some(target)) = (&mut self.gpu, &self.target) else {

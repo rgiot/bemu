@@ -104,6 +104,9 @@ class MainActivity : ComponentActivity(), Controls {
     private var showCatalogue by mutableStateOf(false)
     /** The phone was found too slow for the CTM: the app says so (once). */
     private var crtDropped by mutableStateOf(false)
+    /** A finger on the picture moves the CPC's mouse (or aims the Gunstick). */
+    override val mouse: Boolean
+        get() = settings.mouse != "none"
     /** Whether a cartridge (CPR) is inserted: BemuScreen shows the joystick then. */
     override var cartridgeLoaded: Boolean
         get() = _cartridgeLoaded

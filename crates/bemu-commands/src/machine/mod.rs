@@ -41,6 +41,10 @@ pub struct Input {
     joystick: AtomicU8,
     /// The host's mouse since the last frame, for the pointing devices (see [`Config::mouse`]).
     mouse: Mutex<Pointer>,
+    /// The buttons clicked since the last frame (a tap shorter than a frame is not lost).
+    clicked: Mutex<[bool; 3]>,
+    /// Where the picture was last drawn in the surface: left, top, width, height in its pixels.
+    placed: Mutex<Option<[f32; 4]>>,
     /// The CRT can be drawn (the GPU has compute shaders).
     pub crt: AtomicBool,
     /// The phone was too slow for the CRT: the picture is raw now (the app says so once).
@@ -87,11 +91,36 @@ impl Input {
         mouse.buttons = buttons;
     }
 
-    /// The mouse since the last frame: its move taken.
+    /// The picture was drawn at `placed` in the surface (left, top, width, height, its pixels).
+    pub fn set_placed(&self, placed: Option<[f32; 4]>) {
+        *self.placed.lock().unwrap_or_else(|e| e.into_inner()) = placed;
+    }
+
+    /// A finger on the touch screen at `at` (the surface's pixels), moved by `by`; `click`: a tap
+    /// there (the left button, the gun's trigger). Measured on the picture where it was drawn.
+    pub fn touch(&self, at: (f32, f32), by: (f32, f32), click: bool) {
+        let placed = *self.placed.lock().unwrap_or_else(|e| e.into_inner());
+        let Some([left, top, width, height]) = placed.filter(|p| p[2] > 0.0 && p[3] > 0.0) else {
+            return;
+        };
+        self.mouse_moved(by.0 / width, by.1 / height);
+        let on = ((at.0 - left) / width, (at.1 - top) / height);
+        let on = ((0.0..1.0).contains(&on.0) && (0.0..1.0).contains(&on.1)).then_some(on);
+        self.mouse_at(on, [false; 3]);
+        if click {
+            self.clicked.lock().unwrap_or_else(|e| e.into_inner())[0] = true;
+        }
+    }
+
+    /// The mouse since the last frame: its move and its clicks taken.
     fn take_mouse(&self) -> Pointer {
         let mut mouse = self.mouse.lock().unwrap_or_else(|e| e.into_inner());
-        let taken = *mouse;
+        let mut taken = *mouse;
         (mouse.dx, mouse.dy) = (0.0, 0.0);
+        let clicked = std::mem::take(&mut *self.clicked.lock().unwrap_or_else(|e| e.into_inner()));
+        for (held, clicked) in taken.buttons.iter_mut().zip(clicked) {
+            *held |= clicked;
+        }
         taken
     }
 }
@@ -534,6 +563,14 @@ mod tests {
         assert_eq!(kempston(&machine), (10, 0xfe), "10 mode 1 pixels, the left button held");
         machine.run_frame(&input);
         assert_eq!(kempston(&machine).0, 10, "a move is taken once");
+
+        // a tap on the touch screen: the picture drawn at (100, 0), 768 pixels wide
+        input.set_placed(Some([100.0, 0.0, 768.0, 544.0]));
+        input.touch((300.0, 100.0), (20.0, 0.0), true);
+        machine.run_frame(&input);
+        assert_eq!(kempston(&machine), (20, 0xfe), "10 more pixels, the tap a click");
+        machine.run_frame(&input);
+        assert_eq!(kempston(&machine), (20, 0xff), "clicked once");
 
         // another device without a restart, then none
         machine.configure(Config { mouse: "gunstick".into(), ..config.clone() }).unwrap();

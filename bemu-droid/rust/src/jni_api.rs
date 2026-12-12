@@ -300,6 +300,24 @@ pub extern "system" fn Java_org_bemu_droid_Native_resize(_env: JNIEnv, _this: JO
     }
 }
 
+/// `pointer(handle, x, y, dx, dy, click)`: a finger on the surface at (`x`, `y`) its pixels, moved by
+/// (`dx`, `dy`); `click`: a tap there. For the CPC's mouse or the Gunstick, if one is plugged.
+#[no_mangle]
+pub extern "system" fn Java_org_bemu_droid_Native_pointer(
+    _env: JNIEnv,
+    _this: JObject,
+    handle: jlong,
+    x: jni::sys::jfloat,
+    y: jni::sys::jfloat,
+    dx: jni::sys::jfloat,
+    dy: jni::sys::jfloat,
+    click: jboolean,
+) {
+    if let Some(handle) = unsafe { self::handle(handle) } {
+        handle.input.touch((x, y), (dx, dy), click != JNI_FALSE);
+    }
+}
+
 /// `pause(handle, paused)`: the app goes to the background (or comes back).
 #[no_mangle]
 pub extern "system" fn Java_org_bemu_droid_Native_pause(_env: JNIEnv, _this: JObject, handle: jlong, paused: jboolean) {
