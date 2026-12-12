@@ -297,6 +297,8 @@ impl Runner {
         let draw_start = Instant::now();
         if attempted_draw {
             self.gfx.show(picture, mode, warp);
+            // where a finger lands on the picture (Input::touch)
+            self.input.set_placed(self.gfx.placed());
         }
         let drawing = if attempted_draw { draw_start.elapsed() } else { Duration::ZERO };
         // The CRT's capability, read from the flag set at attach time: not a lock on the GPU, which

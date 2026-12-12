@@ -53,6 +53,12 @@ object Native {
     external fun joystick(handle: Long, bits: Int)
 
     /**
+     * A finger on the surface at ([x], [y]) surface pixels, moved by ([dx], [dy]); [click]: a tap
+     * there (the mouse's left button, the gun's trigger). The CPC's mouse, if one is plugged.
+     */
+    external fun pointer(handle: Long, x: Float, y: Float, dx: Float, dy: Float, click: Boolean)
+
+    /**
      * The keycaps in [language] ("en", "fr"): 80 lines by the firmware's key numbers, "normal<TAB>shifted",
      * empty for a key that types no printable character.
      */

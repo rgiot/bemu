@@ -23,6 +23,10 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.ui.input.pointer.PointerInputScope
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -50,6 +54,8 @@ interface Controls {
     fun catalogues()
     /** Whether a cartridge (CPR) is inserted: the joystick is then shown by default. */
     var cartridgeLoaded: Boolean
+    /** Whether a finger on the picture moves a CPC mouse or aims the Gunstick (settings). */
+    val mouse: Boolean
 }
 
 /**
@@ -122,11 +128,11 @@ fun BemuScreen(controls: Controls) {
                     }
                     if (keyboard) {
                         Box(Modifier.weight(1f).fillMaxHeight()) {
-                            EmulatorSurface(controls.handle, Modifier.fillMaxSize())
+                            EmulatorSurface(controls, Modifier.fillMaxSize())
                             CpcKeyboardOverlay(onKey = onKey, modifier = Modifier.fillMaxSize())
                         }
                     } else {
-                        EmulatorSurface(controls.handle, Modifier.weight(1f).fillMaxHeight())
+                        EmulatorSurface(controls, Modifier.weight(1f).fillMaxHeight())
                     }
                     Column(
                         Modifier.width(side).fillMaxHeight().padding(8.dp),
@@ -146,10 +152,10 @@ fun BemuScreen(controls: Controls) {
                 // otherwise a 4:3 picture with the keyboard or joystick+fire buttons under it
                 if (keyboard || joystickVisible) {
                     Box(Modifier.fillMaxWidth().aspectRatio(4f / 3f)) {
-                        EmulatorSurface(controls.handle, Modifier.fillMaxSize())
+                        EmulatorSurface(controls, Modifier.fillMaxSize())
                     }
                 } else {
-                    EmulatorSurface(controls.handle, Modifier.weight(1f).fillMaxWidth())
+                    EmulatorSurface(controls, Modifier.weight(1f).fillMaxWidth())
                 }
                 // the keyboard under the screen, in the room portrait leaves below the 4:3 picture;
                 // else the joystick and fire buttons
@@ -245,27 +251,69 @@ private fun ToolButton(label: String, selected: Boolean = false, onClick: () -> 
     }
 }
 
-/** The surface the emulator draws in (from its own thread, in Rust). */
+/**
+ * The surface the emulator draws in (from its own thread, in Rust). With a CPC mouse (or the
+ * Gunstick) plugged, a finger on it moves the mouse (and aims the gun) and a tap clicks (fires).
+ */
 @Composable
-private fun EmulatorSurface(handle: Long, modifier: Modifier) {
-    AndroidView(
-        modifier = modifier,
-        factory = { context ->
-            SurfaceView(context).apply {
-                holder.addCallback(object : SurfaceHolder.Callback {
-                    override fun surfaceCreated(holder: SurfaceHolder) {
-                        Native.setSurface(handle, holder.surface)
-                    }
+private fun EmulatorSurface(controls: Controls, modifier: Modifier) {
+    val handle = controls.handle
+    Box(modifier) {
+        AndroidView(
+            modifier = Modifier.fillMaxSize(),
+            factory = { context ->
+                SurfaceView(context).apply {
+                    holder.addCallback(object : SurfaceHolder.Callback {
+                        override fun surfaceCreated(holder: SurfaceHolder) {
+                            Native.setSurface(handle, holder.surface)
+                        }
 
-                    override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
-                        Native.resize(handle, width, height)
-                    }
+                        override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
+                            Native.resize(handle, width, height)
+                        }
 
-                    override fun surfaceDestroyed(holder: SurfaceHolder) {
-                        Native.setSurface(handle, null)
-                    }
-                })
+                        override fun surfaceDestroyed(holder: SurfaceHolder) {
+                            Native.setSurface(handle, null)
+                        }
+                    })
+                }
+            },
+        )
+        if (controls.mouse) {
+            Box(Modifier.fillMaxSize().pointerInput(handle) { touchMouse(handle) })
+        }
+    }
+}
+
+/** A tap no longer and no further than this is a click. */
+private const val TAP_MILLIS = 300L
+
+/**
+ * One finger's gestures on the surface to the CPC's mouse, in the surface's pixels: its moves, and
+ * a short tap that hardly moved as a click (the left button), where it touched.
+ */
+private suspend fun PointerInputScope.touchMouse(handle: Long) {
+    awaitEachGesture {
+        val down = awaitFirstDown()
+        down.consume()
+        var last = down.position
+        var travelled = 0f
+        Native.pointer(handle, last.x, last.y, 0f, 0f, false)
+        var up = down.uptimeMillis
+        while (true) {
+            val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
+            change.consume()
+            val by = change.position - last
+            travelled += by.getDistance()
+            Native.pointer(handle, change.position.x, change.position.y, by.x, by.y, false)
+            last = change.position
+            if (!change.pressed) {
+                up = change.uptimeMillis
+                break
             }
-        },
-    )
+        }
+        if (up - down.uptimeMillis <= TAP_MILLIS && travelled <= viewConfiguration.touchSlop) {
+            Native.pointer(handle, last.x, last.y, 0f, 0f, true)
+        }
+    }
 }

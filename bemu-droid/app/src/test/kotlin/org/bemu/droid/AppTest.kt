@@ -83,7 +83,7 @@ class SettingsTest {
         // rust/src/config.rs refuses unknown fields
         val keys = org.json.JSONObject(Settings().toEngineJson(Locale.US)).keys().asSequence().toSet()
         assertEquals(
-            setOf("model", "language", "display", "m4", "m4Wifi", "rulezcharge", "unidos", "playcity", "autorun", "audio"),
+            setOf("model", "language", "display", "m4", "m4Wifi", "rulezcharge", "unidos", "playcity", "autorun", "audio", "mouse"),
             keys,
         )
     }
