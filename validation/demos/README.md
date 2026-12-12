@@ -20,6 +20,7 @@ takes a screenshot every 5 seconds:
 | foursome | Pulpo Corrosivo, Foursome (Benediction Coding Party 2022, scene.org) | `RUN"FOURSOME"` |
 | ovfprev | Overflow (Logon System), 5 previews 1992 (genesis8.free.fr). The loader asks `PREVIEW (1/5) ?`: type the preview number, then a key; ESC leaves to BASIC, so the script resets between previews | `RUN"-PREVIEW"`, `1`..`5`, space |
 | stillscrolling | Still Scrolling (Lost, Found and More, scene.org). `CREDITS.BAS` waits for a key, then runs it. It does not run on CRTC 1/2 | `RUN"CREDITS"`, space |
+| crtc3 | Alchimie 2017 CPC+ demo, CRTC 3 v1.1 (128K cartridge, 2022: Roudoudou, Zik, Hwikaa, Coy Hot, Fra, Disquier). `crtc3.csl`: a 6128+, a screenshot every 5 s up to its end scroller. Its first screen says to try it on a real machine: it tells bemu from a real CPC+ | the cartridge starts it |
 | wcw | Benediction, What a Cool Weekend (2000, scene.org). Press space for the second part (the waving screens: smooth sine on AMSpiriT, jagged on bemu) | `RUN"-WACWE!"`, space |
 
 `../../examples/probe_pc_sample.rs` lists what the Z80 is doing when a demo waits (the ovfprev prompt is a BASIC INPUT).

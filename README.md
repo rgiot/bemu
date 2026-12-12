@@ -91,7 +91,7 @@ CRT monitors drawn by the GPU (colour, green, grey, with curvature and afterglow
 | <img src="doc/screenshots/sp97-eliot.jpg" width="400"><br>*System Party 97, Eliot's part (CPC+)* | <img src="doc/screenshots/sp97-rainbird.jpg" width="400"><br>*System Party 97, Rainbird's part* |
 | <img src="doc/screenshots/dtc.jpg" width="400"><br>*DTC, Arkos* | <img src="doc/screenshots/eerie.jpg" width="400"><br>*Eerie Forest, Logon System (CPC+)* |
 | <img src="doc/screenshots/rewired.jpg" width="400"><br>*(re)Wired, Da Boxon Team (CPC+)* | <img src="doc/screenshots/batman-movie.jpg" width="400"><br>*Batman the Movie, Ocean (CPC+)* |
-| <img src="doc/screenshots/sonic.jpg" width="400"><br>*Sonic the Hedgehog (CPC+)* |  |
+| <img src="doc/screenshots/sonic.jpg" width="400"><br>*Sonic the Hedgehog (CPC+)* | <img src="doc/screenshots/crtc3.jpg" width="400"><br>*CRTC 3, Alchimie 2017 demo (CPC+)* |
 
 ### Operating systems and applications
 

@@ -1,0 +1,184 @@
+csl_version 1.4
+cpc_model 4
+rom_config C 0 'crtc3.cpr'
+reset
+wait 5000000
+screenshot_name 'crtc3_01'
+screenshot
+wait 5000000
+screenshot_name 'crtc3_02'
+screenshot
+wait 5000000
+screenshot_name 'crtc3_03'
+screenshot
+wait 5000000
+screenshot_name 'crtc3_04'
+screenshot
+wait 5000000
+screenshot_name 'crtc3_05'
+screenshot
+wait 5000000
+screenshot_name 'crtc3_06'
+screenshot
+wait 5000000
+screenshot_name 'crtc3_07'
+screenshot
+wait 5000000
+screenshot_name 'crtc3_08'
+screenshot
+wait 5000000
+screenshot_name 'crtc3_09'
+screenshot
+wait 5000000
+screenshot_name 'crtc3_10'
+screenshot
+wait 5000000
+screenshot_name 'crtc3_11'
+screenshot
+wait 5000000
+screenshot_name 'crtc3_12'
+screenshot
+wait 5000000
+screenshot_name 'crtc3_13'
+screenshot
+wait 5000000
+screenshot_name 'crtc3_14'
+screenshot
+wait 5000000
+screenshot_name 'crtc3_15'
+screenshot
+wait 5000000
+screenshot_name 'crtc3_16'
+screenshot
+wait 5000000
+screenshot_name 'crtc3_17'
+screenshot
+wait 5000000
+screenshot_name 'crtc3_18'
+screenshot
+wait 5000000
+screenshot_name 'crtc3_19'
+screenshot
+wait 5000000
+screenshot_name 'crtc3_20'
+screenshot
+wait 5000000
+screenshot_name 'crtc3_21'
+screenshot
+wait 5000000
+screenshot_name 'crtc3_22'
+screenshot
+wait 5000000
+screenshot_name 'crtc3_23'
+screenshot
+wait 5000000
+screenshot_name 'crtc3_24'
+screenshot
+wait 5000000
+screenshot_name 'crtc3_25'
+screenshot
+wait 5000000
+screenshot_name 'crtc3_26'
+screenshot
+wait 5000000
+screenshot_name 'crtc3_27'
+screenshot
+wait 5000000
+screenshot_name 'crtc3_28'
+screenshot
+wait 5000000
+screenshot_name 'crtc3_29'
+screenshot
+wait 5000000
+screenshot_name 'crtc3_30'
+screenshot
+wait 5000000
+screenshot_name 'crtc3_31'
+screenshot
+wait 5000000
+screenshot_name 'crtc3_32'
+screenshot
+wait 5000000
+screenshot_name 'crtc3_33'
+screenshot
+wait 5000000
+screenshot_name 'crtc3_34'
+screenshot
+wait 5000000
+screenshot_name 'crtc3_35'
+screenshot
+wait 5000000
+screenshot_name 'crtc3_36'
+screenshot
+wait 5000000
+screenshot_name 'crtc3_37'
+screenshot
+wait 5000000
+screenshot_name 'crtc3_38'
+screenshot
+wait 5000000
+screenshot_name 'crtc3_39'
+screenshot
+wait 5000000
+screenshot_name 'crtc3_40'
+screenshot
+wait 5000000
+screenshot_name 'crtc3_41'
+screenshot
+wait 5000000
+screenshot_name 'crtc3_42'
+screenshot
+wait 5000000
+screenshot_name 'crtc3_43'
+screenshot
+wait 5000000
+screenshot_name 'crtc3_44'
+screenshot
+wait 5000000
+screenshot_name 'crtc3_45'
+screenshot
+wait 5000000
+screenshot_name 'crtc3_46'
+screenshot
+wait 5000000
+screenshot_name 'crtc3_47'
+screenshot
+wait 5000000
+screenshot_name 'crtc3_48'
+screenshot
+wait 5000000
+screenshot_name 'crtc3_49'
+screenshot
+wait 5000000
+screenshot_name 'crtc3_50'
+screenshot
+wait 5000000
+screenshot_name 'crtc3_51'
+screenshot
+wait 5000000
+screenshot_name 'crtc3_52'
+screenshot
+wait 5000000
+screenshot_name 'crtc3_53'
+screenshot
+wait 5000000
+screenshot_name 'crtc3_54'
+screenshot
+wait 5000000
+screenshot_name 'crtc3_55'
+screenshot
+wait 5000000
+screenshot_name 'crtc3_56'
+screenshot
+wait 5000000
+screenshot_name 'crtc3_57'
+screenshot
+wait 5000000
+screenshot_name 'crtc3_58'
+screenshot
+wait 5000000
+screenshot_name 'crtc3_59'
+screenshot
+wait 5000000
+screenshot_name 'crtc3_60'
+screenshot
