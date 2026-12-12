@@ -687,6 +687,7 @@ dependencies = [
  "bemu-ext-dandanator",
  "bemu-ext-dmp2000",
  "bemu-ext-m4",
+ "bemu-ext-multiface",
  "bemu-ext-nova",
  "bemu-ext-willy",
  "bemu-firmware",
@@ -774,6 +775,7 @@ dependencies = [
  "bemu-ext-dandanator",
  "bemu-ext-dmp2000",
  "bemu-ext-m4",
+ "bemu-ext-multiface",
  "bemu-ext-nova",
  "bemu-ext-willy",
  "bemu-firmware",
@@ -934,6 +936,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "bemu-ext-multiface"
+version = "0.1.0"
+dependencies = [
+ "bemu-base",
+ "bemu-chips",
+]
+
+[[package]]
 name = "bemu-ext-nova"
 version = "0.1.0"
 dependencies = [
@@ -1011,6 +1021,7 @@ dependencies = [
  "bemu-ext-dandanator",
  "bemu-ext-dmp2000",
  "bemu-ext-m4",
+ "bemu-ext-multiface",
  "bemu-ext-nova",
  "bemu-ext-willy",
  "bemu-media",

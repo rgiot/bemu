@@ -374,6 +374,24 @@ curl -s -X POST http://127.0.0.1:6128/api/step                 # one instruction
 curl -s -X POST http://127.0.0.1:6128/api/config -d '{"paused":false}'
 ```
 
+## Multiface II
+
+Romantic Robot's Multiface II needs its ROM, a dump of its 8K program (bemu has none to give):
+`--multiface2 FILE.rom`, or Machine > Expansions > Multiface II > Plugged, which asks for it the
+first time (ROM… changes it). A file saved on a CPC's disc, with its 128-byte AMSDOS header, is
+taken too.
+
+Its stop button is Machine > Expansions > Multiface II > Stop button, or Shift+F8: the program
+stops and the Multiface's menu takes over. The button does nothing more until the menu gives
+the program back. Then, as the real card does, the Multiface hides itself: OUT &FEE8 (page in)
+and &FEEA (page out) only work after a reset or a stop, so the program it gave back can't find
+it.
+
+While paged in, its ROM is at &0000-&1FFF and its RAM at &2000-&3FFF, in place of the CPC's
+ROM or RAM there; the writes there go to its RAM, the CPC's keeps its bytes. It keeps in its
+RAM what the CPU writes to the Gate Array, the CRTC, the PPI's control and the ROM select, for
+its program to save and restore the machine.
+
 ## Keyboard
 
 The host's keys press the CPC's: the letters, digits and punctuation, RETURN (Enter), the

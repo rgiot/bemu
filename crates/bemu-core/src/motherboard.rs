@@ -1224,7 +1224,14 @@ impl Motherboard {
             } else {
                 byte
             };
-            self.write_byte(addr, byte);
+            // RAMDIS: a card takes the write (a Multiface's RAM), the CPC's RAM keeps its byte
+            let taken = self
+                .expansion_port
+                .as_ref()
+                .is_some_and(|port| port.get_pin(ExpansionPin::RAMDIS));
+            if !taken {
+                self.write_byte(addr, byte);
+            }
             self.log_bus_write(addr, byte, previous);
             self.cpu.set_pin(Z80Pin::Neg_WR, true); // TODO do the real stuff - but here I am sure to not play with the data bus ...
             self.fdc_write_active = false;

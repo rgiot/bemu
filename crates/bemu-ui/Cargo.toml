@@ -21,6 +21,7 @@ bemu-ext-dmp2000 = { path = "../bemu-ext-dmp2000" }
 bemu-ext-m4 = { path = "../bemu-ext-m4", optional = true }
 bemu-ext-albireo = { path = "../bemu-ext-albireo", optional = true }
 bemu-ext-nova = { path = "../bemu-ext-nova", optional = true }
+bemu-ext-multiface = { path = "../bemu-ext-multiface", optional = true }
 bemu-ext-booster = { path = "../bemu-ext-booster", optional = true }
 bemu-ext-dandanator = { path = "../bemu-ext-dandanator", optional = true }
 bemu-ext-willy = { path = "../bemu-ext-willy", optional = true }
@@ -59,6 +60,7 @@ ext-digiblaster = ["bemu-core/ext-digiblaster"]
 ext-m4 = ["dep:bemu-ext-m4"]
 ext-albireo = ["dep:bemu-ext-albireo"]
 ext-nova = ["dep:bemu-ext-nova"]
+ext-multiface = ["dep:bemu-ext-multiface"]
 ext-booster = ["dep:bemu-ext-booster"]
 ext-dandanator = ["dep:bemu-ext-dandanator"]
 ext-willy = ["dep:bemu-ext-willy", "bemu-core/ext-willy"]

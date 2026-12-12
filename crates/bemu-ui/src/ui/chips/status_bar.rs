@@ -70,6 +70,10 @@ pub(crate) fn status_bar(ui: &mut egui::Ui, target: &dyn bemu_commands::commands
         if mb.has_expansion::<bemu_ext_albireo::ch376::Albireo>() {
             cards.push("Albireo");
         }
+        #[cfg(feature = "ext-multiface")]
+        if mb.has_expansion::<bemu_ext_multiface::multiface::Multiface2>() {
+            cards.push("Multiface II");
+        }
         #[cfg(feature = "ext-nova")]
         if mb.has_expansion::<bemu_ext_nova::nova::Nova>() {
             cards.push("Nova");

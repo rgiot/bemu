@@ -171,6 +171,47 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             #[cfg(not(feature = "ext-dandanator"))]
             Err(CommandError::Unsupported)
         }
+        "expansion-multiface-toggle" | "multiface-select-rom" | "multiface-stop" => {
+            #[cfg(feature = "ext-multiface")]
+            {
+                use bemu_ext_multiface::multiface::Multiface2;
+                if id == "multiface-stop" {
+                    let card = target
+                        .motherboard_mut()
+                        .expansion_port_mut()
+                        .and_then(|port| port.device_mut::<Multiface2>())
+                        .ok_or_else(|| failed("no Multiface II: plug it (Machine > Expansions)"))?;
+                    return said(if card.stop() {
+                        "Multiface II: stopped"
+                    } else {
+                        "Multiface II: already stopped (give the program back first)"
+                    });
+                }
+                let plugged = target.motherboard().has_expansion::<Multiface2>();
+                if id == "expansion-multiface-toggle" && plugged {
+                    target.motherboard_mut().unplug_expansion::<Multiface2>();
+                    return said("the Multiface II is unplugged");
+                }
+                let mut files = devices(target)?;
+                if id == "multiface-select-rom" || files.multiface.is_none() {
+                    let arg = arg!(
+                        command,
+                        "The Multiface II's ROM (8K)",
+                        ArgKind::OpenFile(&["rom", "bin"])
+                    );
+                    let (name, data) = arg.bytes()?;
+                    files.multiface = Some((name, data.into()));
+                }
+                let Some((_, rom)) = files.multiface.clone() else {
+                    return done();
+                };
+                replug(target.motherboard_mut(), Multiface2::new(&rom))?;
+                settings(target)?.devices = files;
+                said("the Multiface II is plugged")
+            }
+            #[cfg(not(feature = "ext-multiface"))]
+            Err(CommandError::Unsupported)
+        }
         "expansion-nova-toggle" | "nova-select-file" => {
             #[cfg(feature = "ext-nova")]
             {
@@ -497,6 +538,16 @@ pub(super) fn state(id: &str, cx: &StateCx) -> Option<CommandState> {
                 && settings.is_some_and(|s| s.devices.dandanator.is_some()),
             checked: settings.is_some_and(|s| s.devices.dandanator_writable),
         },
+        #[cfg(feature = "ext-multiface")]
+        "expansion-multiface-toggle" => CommandState::checked(
+            mb.has_expansion::<bemu_ext_multiface::multiface::Multiface2>(),
+        ),
+        #[cfg(feature = "ext-multiface")]
+        "multiface-select-rom" => needs_settings,
+        #[cfg(feature = "ext-multiface")]
+        "multiface-stop" => CommandState::enabled(
+            mb.has_expansion::<bemu_ext_multiface::multiface::Multiface2>(),
+        ),
         #[cfg(feature = "ext-nova")]
         "expansion-nova-toggle" => CommandState {
             enabled: true,
