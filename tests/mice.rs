@@ -87,7 +87,8 @@ loop
 }
 
 /// A Gunstick aimed at the middle of a screen of `ink` (a hardware colour: the border and
-/// every pen), its trigger pulled: what a program reading line 9 sees after a few frames.
+/// every pen), its trigger pulled: what a program reading line 9 over a few frames saw, its
+/// reads ANDed (the sensor lights only as the beam passes under it).
 fn gunstick_sees(ink: u8) -> u8 {
     let mut program = cpclib_macros::assemble!(
         "
@@ -109,9 +110,10 @@ pens
         ld bc,0xf6c0 : out (c),c
         ld bc,0xf600 : out (c),c
         ld bc,0xf792 : out (c),c
+        ld hl,0x4000 : ld (hl),0xff
 loop
         ld bc,0xf649 : out (c),c
-        ld b,0xf4 : in a,(c) : ld (0x4000),a
+        ld b,0xf4 : in a,(c) : and (hl) : ld (hl),a
         jr loop
 crtc
         db 63,40,46,0x8e,38,0,25,30,0,7,0,0,0x30,0

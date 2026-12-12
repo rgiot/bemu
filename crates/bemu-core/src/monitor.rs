@@ -1855,6 +1855,10 @@ impl bemu_chips::joystick_port::Screen for Monitor {
     fn drawn(&self, x: usize, y: usize) -> Option<[u8; 3]> {
         self.drawn_pixel(x, y).map(|pixel| pixel.0)
     }
+
+    fn beam_line(&self) -> Option<usize> {
+        self.line.checked_sub(self.crop_origin().1)
+    }
 }
 
 #[cfg(test)]

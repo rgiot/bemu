@@ -47,6 +47,10 @@ pub trait Screen {
     /// Pixel (`x`, `y`) of the frame being drawn, once the beam drew it (`None`: still to come
     /// in this frame).
     fn drawn(&self, x: usize, y: usize) -> Option<[u8; 3]>;
+
+    /// The picture's line the beam is drawing (`None`: above the picture, the frame not started
+    /// on it yet).
+    fn beam_line(&self) -> Option<usize>;
 }
 
 /// A device on the joystick port, in place of joystick 1.
@@ -69,6 +73,11 @@ pub trait JoystickPortDevice: Any {
 
     /// The beam drew some more of `screen` (after each instruction).
     fn beam(&mut self, _screen: &dyn Screen) {}
+
+    /// It sees the screen (a light gun): a frame not drawn is a frame it is blind in.
+    fn sees_the_screen(&self) -> bool {
+        false
+    }
 
     fn as_any(&self) -> &dyn Any;
     fn as_any_mut(&mut self) -> &mut dyn Any;

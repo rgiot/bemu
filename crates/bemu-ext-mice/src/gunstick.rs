@@ -6,8 +6,9 @@ use bemu_chips::joystick_port::{JoystickPortDevice, Pointer, Screen};
 
 /// The Gunstick, on the joystick port (matrix line 9): its trigger is bit 4 (the host's left
 /// button), its light sensor bit 1, both low when active. The sensor sees the screen where the
-/// host's pointer is: the pixel of the frame being drawn once the beam drew it, else the last
-/// frame's.
+/// host's pointer is, as a phototransistor does: a flash as the beam draws a bright pixel
+/// there, for [`Self::LIT_LINES`], then dark until the next frame draws it. A game counts the
+/// lit samples over a frame (Target Plus, in an 8-bit counter a whole lit frame wraps to 0).
 #[derive(Clone, Debug, Default)]
 pub struct Gunstick {
     trigger: bool,
@@ -15,14 +16,16 @@ pub struct Gunstick {
     aim: Option<(f32, f32)>,
     /// The sensor sees light.
     light: bool,
-    /// The screen under the gun, as the beam last drew it.
-    seen: [u8; 3],
 }
 
 impl Gunstick {
     /// How bright the screen must be under the gun for the sensor to see it (the luminance,
     /// 0..1): grey targets count, red and blue ones don't.
     pub const THRESHOLD: f32 = 0.45;
+
+    /// How many lines the sensor sees light once the beam drew the pixel it aims at: the glow
+    /// of the phosphor, and the lines around the pixel in its field.
+    pub const LIT_LINES: usize = 8;
 
     /// Where it aims, in the pixels of a picture of `size` (`None`: off the screen).
     pub fn aim(&self, (width, height): (usize, usize)) -> Option<(usize, usize)> {
@@ -31,10 +34,10 @@ impl Gunstick {
         (x < width && y < height).then_some((x, y))
     }
 
-    /// The screen under the gun is `rgb`: the sensor sees it if it is bright enough.
-    fn sense(&mut self, rgb: [u8; 3]) {
+    /// `rgb` is bright enough for the sensor.
+    fn bright(rgb: [u8; 3]) -> bool {
         let [r, g, b] = rgb.map(f32::from);
-        self.light = (0.299 * r + 0.587 * g + 0.114 * b) / 255.0 > Self::THRESHOLD;
+        (0.299 * r + 0.587 * g + 0.114 * b) / 255.0 > Self::THRESHOLD
     }
 }
 
@@ -59,17 +62,16 @@ impl JoystickPortDevice for Gunstick {
         self.aim = pointer.at;
     }
 
+    fn sees_the_screen(&self) -> bool {
+        true
+    }
+
     fn beam(&mut self, screen: &dyn Screen) {
-        let rgb = match self.aim(screen.size()) {
-            Some((x, y)) => {
-                if let Some(drawn) = screen.drawn(x, y) {
-                    self.seen = drawn;
-                }
-                self.seen
-            }
-            None => [0; 3],
-        };
-        self.sense(rgb);
+        self.light = self.aim(screen.size()).is_some_and(|(x, y)| {
+            // drawn this frame, and the beam still close enough under it
+            screen.beam_line().is_some_and(|line| line < y + Self::LIT_LINES)
+                && screen.drawn(x, y).is_some_and(Self::bright)
+        });
     }
 
     fn as_any(&self) -> &dyn Any {
@@ -99,6 +101,10 @@ mod tests {
         fn drawn(&self, _x: usize, y: usize) -> Option<[u8; 3]> {
             (y < self.beam).then_some(self.rgb)
         }
+
+        fn beam_line(&self) -> Option<usize> {
+            Some(self.beam)
+        }
     }
 
     fn aimed(at: Option<(f32, f32)>, trigger: bool) -> Pointer {
@@ -112,29 +118,32 @@ mod tests {
         gun.pointer(&aimed(Some((0.5, 0.25)), true), 0);
         assert_eq!(gun.line(0xff, 0), 0xff & !0x10, "the trigger");
         assert_eq!(gun.aim((768, 272)), Some((384, 68)));
-        gun.beam(&Flat { rgb: [0x80; 3], beam: 272 });
+        gun.beam(&Flat { rgb: [0x80; 3], beam: 70 });
         assert_eq!(gun.line(0x7f, 0), 0x7f & !0x10 & !0x02, "grey: light; DEL kept");
         for dark in [[0xff, 0, 0], [0, 0, 0xff], [0, 0, 0x80], [0, 0, 0]] {
-            gun.beam(&Flat { rgb: dark, beam: 272 });
+            gun.beam(&Flat { rgb: dark, beam: 70 });
             assert_eq!(gun.line(0xff, 0) & 0x02, 0x02, "{dark:?}: no light");
         }
-        gun.beam(&Flat { rgb: [0xff, 0xff, 0x80], beam: 272 });
+        gun.beam(&Flat { rgb: [0xff, 0xff, 0x80], beam: 70 });
         assert_eq!(gun.line(0xff, 0) & 0x02, 0, "yellow");
         gun.pointer(&aimed(None, false), 0);
-        gun.beam(&Flat { rgb: [0xff; 3], beam: 272 });
+        gun.beam(&Flat { rgb: [0xff; 3], beam: 70 });
         assert_eq!(gun.line(0xff, 0), 0xff, "off the screen: no light");
     }
 
     #[test]
-    fn it_sees_the_last_frame_until_the_beam_draws_its_pixel() {
+    fn it_sees_a_flash_as_the_beam_draws_its_pixel() {
         let mut gun = Gunstick::default();
         gun.pointer(&aimed(Some((0.5, 0.5)), false), 0);
-        gun.beam(&Flat { rgb: [0xff; 3], beam: 272 });
-        assert_eq!(gun.line(0xff, 0) & 0x02, 0, "white");
-        // a black frame starts: above the gun, then past it
-        gun.beam(&Flat { rgb: [0; 3], beam: 10 });
-        assert_eq!(gun.line(0xff, 0) & 0x02, 0, "the white frame still");
-        gun.beam(&Flat { rgb: [0; 3], beam: 200 });
-        assert_eq!(gun.line(0xff, 0) & 0x02, 0x02, "black, once drawn");
+        let lit = |gun: &Gunstick| gun.line(0xff, 0) & 0x02 == 0;
+        // white, the beam above the gun (it is on line 136), on it, then past it
+        let mut lines = Vec::new();
+        for beam in [100, 136, 137, 140, 144, 145, 200] {
+            gun.beam(&Flat { rgb: [0xff; 3], beam });
+            lines.push(lit(&gun));
+        }
+        assert_eq!(lines, [false, false, true, true, false, false, false]);
+        gun.beam(&Flat { rgb: [0; 3], beam: 140 });
+        assert!(!lit(&gun), "black");
     }
 }

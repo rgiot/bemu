@@ -432,9 +432,11 @@ window or unplugging the mouse. The Gunstick aims where the pointer is: it does 
 A Gunstick, MHT's light gun (`--gunstick`, or Machine > Joystick > Gunstick), also takes
 joystick 1's place: it aims where the host's mouse points on the CPC's screen, and the left
 button is its trigger (bit 4 of line 9, low when pulled). Its sensor (bit 1, low when it sees
-light) sees the screen under the pointer as the beam draws it: the pixel of the frame being
-drawn once the beam has passed it, else the last frame's. It sees light when that pixel's
-luminance is above 45%: white, yellow, grey or cyan targets, not red or blue ones. In a CRT
+light) sees the screen under the pointer as the beam draws it, as a real one does: a flash
+for 8 lines once the beam has drawn the pixel under the pointer, then dark until the next
+frame draws it (games count the lit reads over a frame). It sees light when that pixel's
+luminance is above 45%: white, yellow, grey or cyan targets, not red or blue ones. The frames
+a slow phone skips are drawn all the same while it is plugged: it needs them. In a CRT
 display, aim with the raw picture's geometry: the glass's curvature is not taken into account.
 
 The web build plugs one with its `mouse` setting (`'kempston'`, `'amx'` or `'gunstick'`, see
