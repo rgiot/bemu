@@ -2362,6 +2362,17 @@ impl Z80 {
 }
 /// Get registers value
 impl Z80 {
+    /// The last instruction (the one an interrupt is taken after) is a single byte with no memory
+    /// access: no prefix, no operand, nothing read or written (HALT, NOP, INC A...). The CPC+'s
+    /// vectored interrupt bug spares them.
+    pub fn last_instruction_is_one_byte_without_memory_access(&self) -> bool {
+        let info = OpcodePrefix::None.opcode_information(self.instr_op);
+        self.instr_prefix == OpcodePrefix::None
+            && info.nb_additional_opcode_bytes == 0
+            && info.nb_bytes_to_read == 0
+            && info.nb_bytes_to_write == 0
+    }
+
     pub fn pc(&self) -> u16 {
         self.reg16(Reg16::Pc).value()
     }
@@ -3065,6 +3076,25 @@ impl Activable for Z80 {
 #[allow(non_snake_case)] // the tests are named after the states they go through (FetchOpcode...)
 mod test {
     use super::*;
+
+    #[test]
+    fn one_byte_instructions_without_memory_access() {
+        let mut cpu = Z80::default();
+        let mut spared = |prefix, op| {
+            cpu.instr_prefix = prefix;
+            cpu.instr_op = op;
+            cpu.last_instruction_is_one_byte_without_memory_access()
+        };
+        // HALT, NOP, INC A, EX DE,HL, JP (HL), DI
+        for op in [0x76, 0x00, 0x3c, 0xeb, 0xe9, 0xf3] {
+            assert!(spared(OpcodePrefix::None, op), "&{op:02X}");
+        }
+        // LD (DE),A, LD A,(HL), PUSH HL, POP HL, RET, RST &38, EX (SP),HL, LD A,n, DJNZ, JP nn
+        for op in [0x12, 0x7e, 0xe5, 0xe1, 0xc9, 0xff, 0xe3, 0x3e, 0x10, 0xc3] {
+            assert!(!spared(OpcodePrefix::None, op), "&{op:02X}");
+        }
+        assert!(!spared(OpcodePrefix::Ed, 0x44), "NEG");
+    }
 
     #[test]
     fn test_pins_indices() {
