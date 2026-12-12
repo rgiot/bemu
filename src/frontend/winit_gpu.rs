@@ -1588,9 +1588,11 @@ impl Frontend for WinitGpuFrontend {
                             id if self.app.joy1_id == Some(id) => &mut self.app.joysticks.joy1,
                             _ => continue,
                         };
+                        // the main button is Fire 2 (bit 4), the one of a one-button joystick
+                        // (pin 6): the fire games and Amstrad Diagnostics read
                         match button {
-                            gilrs::Button::South => joy.fire[0] = true,
-                            gilrs::Button::East => joy.fire[1] = true,
+                            gilrs::Button::South => joy.fire[1] = true,
+                            gilrs::Button::East => joy.fire[0] = true,
                             gilrs::Button::West => joy.fire[2] = true,
                             _ => {}
                         }
@@ -1610,8 +1612,8 @@ impl Frontend for WinitGpuFrontend {
                             _ => continue,
                         };
                         match button {
-                            gilrs::Button::South => joy.fire[0] = false,
-                            gilrs::Button::East => joy.fire[1] = false,
+                            gilrs::Button::South => joy.fire[1] = false,
+                            gilrs::Button::East => joy.fire[0] = false,
                             gilrs::Button::West => joy.fire[2] = false,
                             _ => {}
                         }

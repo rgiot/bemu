@@ -363,3 +363,49 @@ fn system_info_reports_the_configured_crtc_type() {
     let frames = run_diag(1, &[]);
     assert_matches_golden(&frames[0], "menu_crtc1_lower_ram_passed.png");
 }
+
+/// The fire buttons as the tool numbers them in its keyboard test: its "1"
+/// is key 76 (line 9 bit 4), what bemu, the firmware manual and cpcwiki
+/// call Fire 2 - the button of a one-button joystick (connector pin 6), the
+/// fire games read; its "2" is Fire 1 (bit 5). The main button of a host
+/// gamepad presses Fire 2 for that reason.
+#[test]
+#[ignore = "slow: boots the real firmware and a real diagnostics tool from disc"]
+fn fire_2_is_the_diagnostics_first_fire_button() {
+    let dir = std::env::temp_dir().join(format!("bemu_amstrad_diag_fire_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut runner = CslRunner::new(&dir);
+    let report = runner
+        .run_text(
+            "csl_version 1.6\n\
+             crtc_select 0\n\
+             reset\n\
+             wait 3000000\n\
+             disk_insert 'AmstradDiag.dsk'\n\
+             key_delay 70000 70000 400000\n\
+             key_output 'RUN\"DIAG.BIN\"\\(RET)'\n\
+             wait 8000000\n\
+             key_output 'K'\n\
+             wait 3000000\n\
+             joystick 0 fire2\n\
+             wait 1000000\n\
+             screenshot\n\
+             joystick 0\n\
+             wait 500000\n\
+             joystick 0 fire1\n\
+             wait 1000000\n\
+             screenshot\n",
+            DISC_DIR,
+        )
+        .expect("the diagnostics script should run to completion");
+    let frames: Vec<RgbImage> = report
+        .screenshots
+        .iter()
+        .map(|s| image::open(&s.path).unwrap().into_rgb8())
+        .collect();
+    // the tool's buttons 1 and 2, cyan while held
+    let held = |frame: &RgbImage, x: u32| frame.get_pixel(x, 376).0 == [14, 242, 241];
+    let (one, two) = (381, 411);
+    assert!(held(&frames[0], one) && !held(&frames[0], two), "fire2 should light the tool's 1");
+    assert!(held(&frames[1], two) && !held(&frames[1], one), "fire1 should light the tool's 2");
+}

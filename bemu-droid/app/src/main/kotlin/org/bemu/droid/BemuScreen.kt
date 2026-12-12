@@ -178,19 +178,23 @@ fun BemuScreen(controls: Controls) {
     }
 }
 
-/** Fire 1 and 2, the second above and right of the first (as a thumb reaches them). */
+/**
+ * The main fire button and the second one, above and right of it (as a thumb reaches them). The
+ * main one is the CPC's Fire 2 (line 9 bit 4): the button of a one-button joystick (pin 6), the
+ * fire games read, and the "1" of Amstrad Diagnostics.
+ */
 @Composable
 private fun FireButtons(joystick: JoystickState, size: Dp) {
     val button = size * 0.48f
     Box(Modifier.width(size).height(size)) {
         FireButton(
             "1",
-            onHeld = { joystick.fire(Joystick.FIRE1, it) },
+            onHeld = { joystick.fire(Joystick.FIRE2, it) },
             modifier = Modifier.width(button).align(Alignment.BottomStart),
         )
         FireButton(
             "2",
-            onHeld = { joystick.fire(Joystick.FIRE2, it) },
+            onHeld = { joystick.fire(Joystick.FIRE1, it) },
             modifier = Modifier.width(button).align(Alignment.TopEnd),
         )
     }

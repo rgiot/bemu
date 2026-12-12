@@ -1278,11 +1278,12 @@ impl Emulator {
             } else {
                 web_sys::console::warn_1(&"bemu: invalid gamepad axes".into());
             }
-            // buttons 0/1/2 → fire1/fire2/fire3 (South/East/West on typical gamepads)
+            // buttons 0/1/2 (South/East/West on typical gamepads) → fire2/fire1/fire3:
+            // the main button is Fire 2 (bit 4), the one of a one-button joystick (pin 6)
             let buttons = gamepad.buttons();
             for index in 0..buttons.length().min(3) {
                 match buttons.get(index).dyn_into::<GamepadButton>() {
-                    Ok(button) => joy.fire[index as usize] = button.pressed(),
+                    Ok(button) => joy.fire[[1, 0, 2][index as usize]] = button.pressed(),
                     Err(_) => web_sys::console::warn_1(&"bemu: invalid gamepad button".into()),
                 }
             }

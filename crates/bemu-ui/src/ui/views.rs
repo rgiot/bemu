@@ -964,7 +964,8 @@ fn joystick_controls(ui: &mut egui::Ui, capture_id: egui::Id) -> JoystickState {
             egui::Vec2::ZERO
         };
         (stick.x, stick.y) = joystick_direction(offset, dead_zone);
-        stick.fire[0] = active && secondary_down;
+        // Fire 2 (bit 4): the button of a one-button joystick
+        stick.fire[1] = active && secondary_down;
 
         let painter = ui.painter();
         let case = egui::Color32::from_rgb(39, 38, 45);
@@ -1626,7 +1627,7 @@ mod joystick_tests {
             true,
         );
         assert_eq!((stick.x, stick.y), (1, -1));
-        assert!(stick.fire[0]);
+        assert!(stick.fire[1]);
         let stick = frame(
             &ctx,
             vec![egui::Event::PointerButton {
@@ -1637,7 +1638,7 @@ mod joystick_tests {
             }],
             true,
         );
-        assert!(!stick.fire[0]);
+        assert!(!stick.fire[1]);
         let outside = egui::pos2(300.0, 105.0);
         let stick = frame(&ctx, vec![egui::Event::PointerMoved(outside)], true);
         assert_eq!((stick.x, stick.y), (1, 0));
