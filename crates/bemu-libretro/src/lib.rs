@@ -226,8 +226,18 @@ mod tests {
     unsafe extern "C" fn poll() {}
     unsafe extern "C" fn input(_: c_uint, _: c_uint, _: c_uint, _: c_uint) -> i16 { 0 }
 
+    /// `body` on a thread with a larger stack: unoptimised, a machine is built through big values
+    /// on the stack, more than a test thread's 2 MB (an optimised build does not need it).
+    pub(super) fn with_stack(body: impl FnOnce() + Send + 'static) {
+        std::thread::Builder::new().stack_size(64 << 20).spawn(body).unwrap().join().unwrap();
+    }
+
     #[test]
     fn a_snapshot_runs_and_comes_back_through_the_save_state() {
+        with_stack(a_snapshot_runs_and_comes_back);
+    }
+
+    fn a_snapshot_runs_and_comes_back() {
         let sna = bemu::snapshot::save_sna_bytes(&Machine::new(Config::default(), std::env::temp_dir()).unwrap().motherboard).unwrap();
         retro_set_environment(env);
         retro_set_video_refresh(video);
@@ -257,6 +267,10 @@ mod mouse_tests {
 
     #[test]
     fn the_frontends_mouse_is_measured_on_the_picture() {
+        super::tests::with_stack(the_frontends_mouse_is_measured);
+    }
+
+    fn the_frontends_mouse_is_measured() {
         let keys = Input::default();
         // 20 pixels right on a 768 pixels wide picture, the left button, the pointer at its centre
         let state = |device, id| match (device, id) {
