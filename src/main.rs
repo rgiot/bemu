@@ -216,6 +216,9 @@ fn main() {
     if args.amx_mouse {
         builder.plug_amx_mouse();
     }
+    if args.gunstick {
+        builder.plug_gunstick();
+    }
     if args.digiblaster {
         #[cfg(feature = "ext-digiblaster")]
         builder.plug_digiblaster();

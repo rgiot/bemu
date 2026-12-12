@@ -1084,7 +1084,7 @@ pub fn run_window(
         }
         // After the host keyboard, which would release the typed keys.
         type_due_keys(typist, core.motherboard);
-        bemu::mice::apply(core.motherboard, &input.mouse);
+        core.motherboard.pointer(&input.mouse);
 
         core.debugger
             .poll_with(core.motherboard, Some(&window.monitor));

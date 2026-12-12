@@ -59,7 +59,7 @@ pub(crate) fn status_bar(ui: &mut egui::Ui, target: &dyn bemu_commands::commands
         if mb.has_expansion::<bemu_core::mice::KempstonMouse>() {
             cards.push("Kempston mouse");
         }
-        if let Some(device) = mb.joystick_port_device() {
+        if let Some(device) = mb.joystick_port() {
             cards.push(device.name());
         }
         #[cfg(feature = "ext-m4")]

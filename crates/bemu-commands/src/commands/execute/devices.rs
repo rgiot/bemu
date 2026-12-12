@@ -282,13 +282,23 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             Err(CommandError::Unsupported)
         }
         "joystick-amx-mouse-toggle" => {
-            use bemu_core::mice::JoystickPortDevice;
+            use bemu_core::mice::AmxMouse;
             let mb = target.motherboard_mut();
-            let device = match mb.joystick_port_device() {
-                Some(JoystickPortDevice::AmxMouse(_)) => None,
-                _ => Some(JoystickPortDevice::AmxMouse(Default::default())),
-            };
-            mb.set_joystick_port_device(device);
+            if mb.has_joystick_port::<AmxMouse>() {
+                mb.unplug_joystick_port();
+            } else {
+                mb.plug_joystick_port(Box::new(AmxMouse::default()));
+            }
+            done()
+        }
+        "joystick-gunstick-toggle" => {
+            use bemu_core::mice::Gunstick;
+            let mb = target.motherboard_mut();
+            if mb.has_joystick_port::<Gunstick>() {
+                mb.unplug_joystick_port();
+            } else {
+                mb.plug_joystick_port(Box::new(Gunstick::default()));
+            }
             done()
         }
         "expansion-kempston-mouse-toggle" => {
@@ -515,10 +525,12 @@ pub(super) fn state(id: &str, cx: &StateCx) -> Option<CommandState> {
         "expansion-playcity-toggle" => {
             CommandState::checked(mb.has_expansion::<bemu_core::sound_cards::PlayCity>())
         }
-        "joystick-amx-mouse-toggle" => CommandState::checked(matches!(
-            mb.joystick_port_device(),
-            Some(bemu_core::mice::JoystickPortDevice::AmxMouse(_))
-        )),
+        "joystick-amx-mouse-toggle" => {
+            CommandState::checked(mb.has_joystick_port::<bemu_core::mice::AmxMouse>())
+        }
+        "joystick-gunstick-toggle" => {
+            CommandState::checked(mb.has_joystick_port::<bemu_core::mice::Gunstick>())
+        }
         "expansion-kempston-mouse-toggle" => {
             CommandState::checked(mb.has_expansion::<bemu_core::mice::KempstonMouse>())
         }
