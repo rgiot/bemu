@@ -127,6 +127,7 @@ pub(crate) fn new_window(view: View, copy: u8) -> Box<dyn ViewWindow> {
         View::Crtc => plain(views::crtc),
         View::GateArray => plain(views::gate_array),
         View::Psg => plain(views::psg),
+        View::PlayCity => plain(|ui, cx| super::playcity::show(ui, cx.target.motherboard())),
         View::Fdc => Box::<views::Fdc>::default(),
         View::MemoryMap => plain(views::memory_map),
         View::Beam => plain(views::beam),
