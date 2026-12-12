@@ -527,8 +527,11 @@ impl TState {
 }
 
 impl OpcodeInformation {
+    /// The 2 bytes go to the stack, the high byte first (PUSH, CALL: to SP-1 then SP-2; EX (SP),HL
+    /// and EX (SP),IX/IY: to SP+1 then SP, as on a real Z80: Roudoudou's split test, against
+    /// ACE-DL, has the palette entry's G byte cleared before its R and B).
     pub(crate) fn write_on_stack(&self) -> bool {
-        self.write_address == AddressSource::Stack(StackDelta::MinusTwo)
+        matches!(self.write_address, AddressSource::Stack(_))
     }
 
     /// Fetch is finished for opcode of 1 byte with no memory/port access

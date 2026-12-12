@@ -100,7 +100,11 @@ impl Cartridge {
 }
 
 /// The sequence written to the CRTC's select register (&BCxx) that opens the lock, after a
-/// non-zero byte then a zero (Arnold V 2.11). The same without its last byte closes it.
+/// non-zero byte then a zero (Arnold V 2.11): 13 bytes the ASIC's shift registers check, then the
+/// "STATE" byte, &CD to open the lock and any other value to close it, then the "EOK" byte, any
+/// value, which takes the ASIC out of the sequence and gives the CRTC's register selection back
+/// (the user's notes on RMR2; Roudoudou's atboot cartridge sends &87 there and the real 6128+
+/// opens, as ACE-DL does). The usual &EE is kept here as the EOK byte the sequence is written with.
 const UNLOCK_SEQUENCE: [u8; 15] = [
     0xff, 0x77, 0xb3, 0x51, 0xa8, 0xd4, 0x62, 0x39, 0x9c, 0x46, 0x2b, 0x15, 0x8a, 0xcd, 0xee,
 ];
@@ -135,6 +139,29 @@ const DMA_EXECUTE_DELAY_US: u8 = 3;
 
 /// Microseconds a DMA LOAD lasts (Arnold V 2.6: "at least 8 cycles").
 const DMA_LOAD_US: u8 = 8;
+
+/// Microseconds a CPU access to the PPI that starts with a LOAD's hold of the PSG delays it.
+const PSG_ACCESS_FIRST_US: u8 = 2;
+
+/// Ticks (mode 2 pixels) between a write to a sprite's magnification and the sprite drawn with
+/// it (a write to its position or pixels acts at once). Roudoudou's stress test, against ACE-DL:
+/// a sprite switched off and on again during the line by its magnification is cut 4 pixels (a
+/// read of the ASIC) right of where the same writes to its Y cut it (3 or 5 leave a pixel either
+/// way).
+const MAGNIFICATION_WRITE_DELAY_TICKS: u8 = 4;
+
+/// Ticks (mode 2 pixels) between a write to the ASIC's palette registers (&6400-&643F) and the
+/// colours displayed with it, further than the Gate Array's lookup (`PALETTE_LOOKUP_LAG_TICKS`).
+/// Roudoudou's dma, split and stress tests, against ACE-DL, had every such colour change 2 pixels
+/// early without it (1 or 3 leave them a pixel off). A write through the Gate Array's port acts at
+/// once: Shaker's A9 on a real 6128+ (split rasters on ink 0 with OUTI) has its bars where bemu
+/// had them, 2 pixels before a character boundary, not on it.
+const PALETTE_WRITE_DELAY_TICKS: u8 = 2;
+
+/// Ticks between the Z80 taking the data of a read of a sprite's pixels and the ASIC losing its
+/// own read of them to it (a write loses it as it lands): with two test cartridges in ACE-DL, the
+/// slot of 4 pixels lost is the one after the one bemu lost without it, and whole.
+const SPRITE_READ_TAKEN_DELAY_TICKS: u8 = 3;
 
 /// A DMA channel seen from outside (see [`Asic::dma_channels`]).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -224,6 +251,10 @@ pub struct Asic {
     /// The channels active on this line, and the microsecond their last execution ends.
     dma_active: [bool; 3],
     dma_end: u8,
+    /// The microseconds of the DMA's line (bit n: `dma_us` n) a LOAD holds the PSG in, and the
+    /// first of each LOAD's.
+    psg_busy: u64,
+    psg_busy_first: u64,
     /// The analogue inputs (6 bits each).
     adc: [u8; 8],
 }
@@ -249,6 +280,8 @@ impl Default for Asic {
             dma_us: None,
             dma_active: [false; 3],
             dma_end: 0,
+            psg_busy: 0,
+            psg_busy_first: 0,
             adc: ADC_IDLE,
         }
     }
@@ -288,11 +321,14 @@ impl Asic {
             _ => LockSequence::NonZero,
         };
         self.lock = match self.lock {
+            // the EOK byte, any value, ends the sequence
             LockSequence::Matched(n) if n + 1 == UNLOCK_SEQUENCE.len() => {
-                // the sequence played up to its last byte: EE opens the lock, anything else
-                // closes it
-                self.unlocked = value == UNLOCK_SEQUENCE[n];
                 restart(value, self.last_select)
+            }
+            // the STATE byte: &CD opens the lock, anything else closes it
+            LockSequence::Matched(n) if n + 2 == UNLOCK_SEQUENCE.len() => {
+                self.unlocked = value == UNLOCK_SEQUENCE[n];
+                LockSequence::Matched(n + 1)
             }
             LockSequence::Matched(n) if value == UNLOCK_SEQUENCE[n] => LockSequence::Matched(n + 1),
             _ => restart(value, self.last_select),
@@ -310,6 +346,31 @@ impl Asic {
     /// analogue port, &3F or 0 with nothing plugged).
     pub fn set_analogue_input(&mut self, channel: usize, value: u8) {
         self.adc[channel & 7] = value & 0x3f;
+    }
+
+    /// A DMA LOAD holds the PSG: a CPU access to the PPI waits until it is free (Roudoudou's
+    /// atboot and dma cartridges, ACE-DL and a real 6128+: atboot's wait-state loop locks onto the
+    /// LOADs, dma's bars end where the LOAD lets their OUTs go).
+    pub fn psg_busy(&self) -> bool {
+        self.dma_us
+            .is_some_and(|us| us < 64 && self.psg_busy & (1u64 << us) != 0)
+    }
+
+    /// A CPU access to the PPI starts: in a LOAD's first microsecond it goes first and that
+    /// LOAD and the ones after it wait 2 us, the access waiting for them (dma: the first bar of
+    /// each step is 2 us longer, the second channel's LOAD later too, as ACE-DL draws them).
+    pub fn psg_access_starts(&mut self) {
+        let Some(us) = self.dma_us.filter(|&us| us < 64) else {
+            return;
+        };
+        if self.psg_busy_first & (1u64 << us) == 0 {
+            return;
+        }
+        let before = (1u64 << us) - 1;
+        let later = |mask: u64| (mask & before) | ((mask & !before) << PSG_ACCESS_FIRST_US);
+        self.psg_busy = later(self.psg_busy);
+        self.psg_busy_first = later(self.psg_busy_first);
+        self.dma_end += PSG_ACCESS_FIRST_US;
     }
 
     /// A DMA channel requests an interrupt.
@@ -542,10 +603,14 @@ impl Asic {
             video.sprite_position[sprite].copy_from_slice(&chunk[0x800 + sprite * 8..][..4]);
             video.sprite_magnification[sprite] = chunk[0x800 + sprite * 8 + 4] & 0x0f;
         }
+        video.shown_magnification = video.sprite_magnification;
+        video.magnification_due = [0; 16];
         for (index, entry) in video.palette.iter_mut().enumerate() {
             *entry = u16::from(chunk[0x880 + index * 2])
                 | (u16::from(chunk[0x881 + index * 2] & 0x0f) << 8);
         }
+        video.shown_palette = video.palette;
+        video.palette_due = [0; 32];
         self.pri = chunk[0x8c0];
         video.pri_active = self.pri != 0;
         self.splt = chunk[0x8c1];
@@ -575,6 +640,8 @@ impl Asic {
             }
         }
         self.dma_us = None;
+        self.psg_busy = 0;
+        self.psg_busy_first = 0;
         video.rmr2 = chunk[0x8f5] & 0x1f;
         self.unlocked = chunk[0x8f6] != 0;
         video.unlocked = self.unlocked;
@@ -675,11 +742,21 @@ impl Asic {
         if us == fetches {
             // all fetched: the executions follow, one after the other
             let mut at = fetches + 1 + DMA_EXECUTE_DELAY_US;
+            self.psg_busy = 0;
+            self.psg_busy_first = 0;
             for &channel in &active {
                 let dma = &mut self.dma[channel];
                 dma.execute_at = at;
                 at += match dma.fetched {
-                    Some(instruction) if instruction & 0x7000 == 0 => DMA_LOAD_US,
+                    Some(instruction) if instruction & 0x7000 == 0 => {
+                        // the PSG is the LOAD's for the last 7 us of its 8 counted from the end
+                        // of the fetches, without the delay the flags and interrupts show
+                        // (atboot's lock and dma's steps, against ACE-DL)
+                        let first = dma.execute_at - DMA_EXECUTE_DELAY_US + 1;
+                        self.psg_busy |= ((1u64 << (DMA_LOAD_US - 1)) - 1) << first;
+                        self.psg_busy_first |= 1u64 << first;
+                        DMA_LOAD_US
+                    }
                     _ => 1,
                 };
             }
@@ -789,10 +866,20 @@ pub struct AsicVideo {
     /// RMR2: bits 4-3 where the lower ROM is (and the register page), bits 2-0 its page.
     pub rmr2: u8,
     pub palette: [u16; 32],
+    /// The palette the colours are displayed with: a write reaches it
+    /// [`PALETTE_WRITE_DELAY_TICKS`] after the register (`palette_due`, the ticks to go for each
+    /// entry, 0 for none).
+    shown_palette: [u16; 32],
+    palette_due: [u8; 32],
     sprite_data: [[u8; 256]; 16],
     /// The position registers as written (X, Y: low then high byte).
     sprite_position: [[u8; 4]; 16],
     sprite_magnification: [u8; 16],
+    /// The magnifications the sprites are drawn with: a write reaches them
+    /// [`MAGNIFICATION_WRITE_DELAY_TICKS`] after the register (`magnification_due`, the ticks to
+    /// go for each sprite, 0 for none).
+    shown_magnification: [u8; 16],
+    magnification_due: [u8; 16],
     /// SSCR (its vertical scroll goes to the CRTC).
     pub sscr: u8,
     /// PRI is not 0: the R52 interrupts are off.
@@ -811,6 +898,17 @@ pub struct AsicVideo {
     byte_y: u16,
     /// Pixels displayed since the border ended on this line (for the extended border).
     displayed: u16,
+    /// The sprite whose pixels the CPU accessed (taking the ASIC's read) since the GA last
+    /// asked: see `sprite_read_lost`.
+    sprite_ram_accessed: Option<usize>,
+    /// The sprite whose pixels the CPU's last data access (a memory read or write, not an
+    /// opcode fetch) read, if it read sprite pixels: see `cpu_data_access`.
+    cpu_reading_sprite: Option<usize>,
+    /// A read of a sprite's pixels that takes the ASIC's read, and the ticks before it does (see
+    /// [`SPRITE_READ_TAKEN_DELAY_TICKS`]).
+    sprite_read_due: Option<(usize, u8)>,
+    /// A sprite pixel lost to a CPU write on a line: (Y, first X, last X + 1).
+    lost: Option<(u16, u16, u16)>,
 }
 
 impl Default for AsicVideo {
@@ -819,9 +917,13 @@ impl Default for AsicVideo {
             unlocked: false,
             rmr2: 0,
             palette: [palette_entry(INK_LEVELS[20]); 32],
+            shown_palette: [palette_entry(INK_LEVELS[20]); 32],
+            palette_due: [0; 32],
             sprite_data: [[0; 256]; 16],
             sprite_position: [[0; 4]; 16],
             sprite_magnification: [0; 16],
+            shown_magnification: [0; 16],
+            magnification_due: [0; 16],
             sscr: 0,
             pri_active: false,
             bus_value: 0x79,
@@ -831,6 +933,10 @@ impl Default for AsicVideo {
             byte_x: 0,
             byte_y: 0,
             displayed: 0,
+            sprite_ram_accessed: None,
+            cpu_reading_sprite: None,
+            sprite_read_due: None,
+            lost: None,
         }
     }
 }
@@ -842,6 +948,8 @@ impl AsicVideo {
         self.unlocked = false;
         self.rmr2 = 0;
         self.sprite_magnification = [0; 16];
+        self.shown_magnification = [0; 16];
+        self.magnification_due = [0; 16];
         self.sscr = 0;
         self.pri_active = false;
         self.line = None;
@@ -849,7 +957,11 @@ impl AsicVideo {
 
     /// The Gate Array's port sets pen `pen` (16: the border) to the hardware ink `ink`.
     pub fn set_ink(&mut self, pen: u8, ink: u8) {
-        self.palette[usize::from(pen)] = palette_entry(INK_LEVELS[usize::from(ink & 0x1f)]);
+        // (at once: see PALETTE_WRITE_DELAY_TICKS)
+        let entry = palette_entry(INK_LEVELS[usize::from(ink & 0x1f)]);
+        self.palette[usize::from(pen)] = entry;
+        self.shown_palette[usize::from(pen)] = entry;
+        self.palette_due[usize::from(pen)] = 0;
     }
 
     /// Palette entry `index` (0-15 pens, 16 border, 17-31 sprite colours 1-15) as levels for the
@@ -883,8 +995,10 @@ impl AsicVideo {
         self.palette[index & 31]
     }
 
+    /// The colour palette entry `index` is displayed with now (see
+    /// [`PALETTE_WRITE_DELAY_TICKS`]).
     pub fn rgb(&self, index: usize) -> crate::ga::RgbLevels {
-        let entry = self.palette[index];
+        let entry = self.shown_palette[index];
         let level = |nibble: u16| f32::from((nibble & 0x0f) as u8) * 100.0 / 15.0;
         (level(entry >> 4), level(entry >> 8), level(entry)).into()
     }
@@ -899,18 +1013,21 @@ impl AsicVideo {
     }
 
     fn write_palette(&mut self, address: u16, value: u8) {
-        let entry = &mut self.palette[usize::from((address >> 1) & 0x1f)];
+        let index = usize::from((address >> 1) & 0x1f);
+        let entry = &mut self.palette[index];
         *entry = if address & 1 == 0 {
             (*entry & 0x0f00) | u16::from(value)
         } else {
             (*entry & 0x00ff) | (u16::from(value & 0x0f) << 8)
         };
+        self.palette_due[index] = PALETTE_WRITE_DELAY_TICKS + 1;
     }
 
     /// Sprite data keeps the 4 low bits ("Extra CPC Plus Hardware Information").
     fn write_sprite_data(&mut self, address: u16, value: u8) {
         let sprite = usize::from(address >> 8 & 0x0f);
         self.sprite_data[sprite][usize::from(address & 0xff)] = value & 0x0f;
+        self.sprite_ram_accessed = Some(sprite);
         self.line = None;
     }
 
@@ -920,7 +1037,10 @@ impl AsicVideo {
         let sprite = usize::from((address >> 3) & 0x0f);
         match address & 7 {
             offset @ 0..=3 => self.sprite_position[sprite][usize::from(offset)] = value,
-            _ => self.sprite_magnification[sprite] = value & 0x0f,
+            _ => {
+                self.sprite_magnification[sprite] = value & 0x0f;
+                self.magnification_due[sprite] = MAGNIFICATION_WRITE_DELAY_TICKS + 1;
+            }
         }
         self.line = None;
     }
@@ -959,9 +1079,13 @@ impl AsicVideo {
 
     /// The sprite pens of line `y`: sprite 0 in front of 1... (Arnold V 2.1).
     fn draw_line(&mut self, y: u16) {
+        // (a pixel lost on another line is back)
+        if self.lost.is_some_and(|(lost_y, ..)| lost_y != y) {
+            self.lost = None;
+        }
         self.line_pens.fill(0);
         for sprite in (0..16).rev() {
-            let magnification = self.sprite_magnification[sprite];
+            let magnification = self.shown_magnification[sprite];
             let (mx, my) = (magnification >> 2, magnification & 3);
             if mx == 0 || my == 0 {
                 continue;
@@ -983,7 +1107,92 @@ impl AsicVideo {
                 }
             }
         }
+        if let Some((_, x0, x1)) = self.lost.filter(|&(lost_y, ..)| lost_y == y) {
+            for x in x0..x1 {
+                self.line_pens[usize::from(x & 0x3ff)] = 0;
+            }
+        }
         self.line = Some(y);
+    }
+
+    /// A tick (a mode 2 pixel) begins: the magnifications written
+    /// [`MAGNIFICATION_WRITE_DELAY_TICKS`] ticks ago reach the sprites, the palette entries
+    /// written [`PALETTE_WRITE_DELAY_TICKS`] ticks ago the display (a write the tick before acts
+    /// on this tick without a delay: the countdowns start one higher).
+    pub(crate) fn pixel_tick(&mut self) {
+        match self.sprite_read_due {
+            Some((sprite, 1)) => {
+                self.sprite_read_due = None;
+                self.sprite_ram_accessed = Some(sprite);
+            }
+            Some((sprite, due)) => self.sprite_read_due = Some((sprite, due - 1)),
+            None => {}
+        }
+        for index in 0..32 {
+            match self.palette_due[index] {
+                0 => {}
+                1 => {
+                    self.palette_due[index] = 0;
+                    self.shown_palette[index] = self.palette[index];
+                }
+                due => self.palette_due[index] = due - 1,
+            }
+        }
+        for sprite in 0..16 {
+            match self.magnification_due[sprite] {
+                0 => {}
+                1 => {
+                    self.magnification_due[sprite] = 0;
+                    self.shown_magnification[sprite] = self.sprite_magnification[sprite];
+                    self.line = None;
+                }
+                due => self.magnification_due[sprite] = due - 1,
+            }
+        }
+    }
+
+    /// The sprite whose pixels the CPU accessed since the last call (then forgotten).
+    pub(crate) fn take_sprite_ram_accessed(&mut self) -> Option<usize> {
+        self.sprite_ram_accessed.take()
+    }
+
+    /// The CPU makes a data access to memory (a read or a write, not an opcode fetch):
+    /// `sprite_read` the sprite whose pixels it reads, if it reads sprite pixels (a write to them
+    /// takes the ASIC's read itself, see `write_sprite_data`). A read of a sprite's pixels takes
+    /// the ASIC's read of that sprite, unless the access before was already a read of that
+    /// sprite's pixels. Two test cartridges in ACE-DL: of 4 reads in a row of one sprite's pixels,
+    /// at any addresses, one takes it; reads with a read of the RAM between them all do; every
+    /// write does; the 4 pixels lost are those bemu loses. Where ACE takes it in a run of reads is
+    /// the last read, 6 us after the first: that needs to know the next access, which the ASIC
+    /// cannot (nor bemu, the pixel being out by then), so the first one takes it here.
+    pub fn cpu_data_access(&mut self, sprite_read: Option<usize>) {
+        if let Some(sprite) = sprite_read.filter(|&s| self.cpu_reading_sprite != Some(s)) {
+            self.sprite_read_due = Some((sprite, SPRITE_READ_TAKEN_DELAY_TICKS + 1));
+        }
+        self.cpu_reading_sprite = sprite_read;
+    }
+
+    /// The ASIC's sprite read for position (`x`, `y`) is lost to a CPU access to the pixels of
+    /// sprite `written` (see `cpu_data_access`): if that sprite is at (`x`, `y`), the 4 pixels of that read (the ASIC
+    /// reads the sprites 4 pixels at a time, on the beam's grid) are transparent on that line.
+    /// Roudoudou's stress test, against ACE-DL: a column of each yellow sprite, rewritten while it
+    /// is displayed, shows the screen, but where another sprite is displayed; the green sprite,
+    /// rewritten as it moves 3 pixels a line, has its gaps of 4 pixels at the same X on every
+    /// line.
+    pub(crate) fn sprite_read_lost(&mut self, written: usize, x: u16, y: u16) {
+        let magnification = self.shown_magnification[written];
+        let (mx, my) = (magnification >> 2, magnification & 3);
+        if mx == 0 || my == 0 {
+            return;
+        }
+        let (zoom_x, zoom_y) = (1u16 << (mx - 1), 1u16 << (my - 1));
+        let dy = y.wrapping_sub(self.sprite_y(written)) & 0x1ff;
+        let dx = x.wrapping_sub(self.sprite_x(written)) & 0x3ff;
+        if dy < 16 * zoom_y && dx < 16 * zoom_x {
+            let x0 = x & !3;
+            self.lost = Some((y, x0, x0 + 4));
+            self.line = None;
+        }
     }
 
     /// The byte about to be displayed was fetched for character `hcc` (its 2nd byte with
@@ -1016,12 +1225,25 @@ impl AsicVideo {
         self.sscr & 0x80 != 0 && self.displayed <= 16
     }
 
-    /// The sprite pen (1-15, 0 for none) at pixel `pixel` of the byte being displayed.
-    pub(crate) fn sprite_pen(&mut self, pixel: usize) -> u8 {
-        if self.line != Some(self.byte_y) {
-            self.draw_line(self.byte_y);
+    /// The sprite pen at pixel `pixel` of the byte being displayed, with the sprites as they are.
+    #[cfg(test)]
+    fn sprite_pen(&mut self, pixel: usize) -> u8 {
+        let (x, y) = self.sprite_position(pixel);
+        self.sprite_pen_at(x, y)
+    }
+
+    /// The sprite position (x, y) of pixel `pixel` of the byte being displayed.
+    pub(crate) fn sprite_position(&self, pixel: usize) -> (u16, u16) {
+        ((self.byte_x + pixel as u16) & 0x3ff, self.byte_y)
+    }
+
+    /// The sprite pen (1-15, 0 for none) at sprite position (`x`, `y`), with the sprites as
+    /// they are now.
+    pub(crate) fn sprite_pen_at(&mut self, x: u16, y: u16) -> u8 {
+        if self.line != Some(y) {
+            self.draw_line(y);
         }
-        self.line_pens[usize::from((self.byte_x + pixel as u16) & 0x3ff)]
+        self.line_pens[usize::from(x & 0x3ff)]
     }
 }
 
@@ -1036,7 +1258,7 @@ mod test {
     }
 
     #[test]
-    fn the_lock_opens_with_the_sequence_and_closes_without_its_last_byte() {
+    fn the_lock_opens_with_the_sequence_and_closes_with_another_state_byte() {
         let mut asic = Asic::default();
         write_sequence(
             &mut asic,
@@ -1050,7 +1272,26 @@ mod test {
             &mut asic,
             &[
                 0x01, 0x00, 0xff, 0x77, 0xb3, 0x51, 0xa8, 0xd4, 0x62, 0x39, 0x9c, 0x46, 0x2b, 0x15,
-                0x8a, 0xcd, 0xa5,
+                0x8a, 0xa5, 0xee,
+            ],
+        );
+        assert!(!asic.unlocked());
+        // any EOK byte (Roudoudou's atboot: &87): the lock is open from the STATE byte on
+        write_sequence(
+            &mut asic,
+            &[
+                0x05, 0x00, 0xff, 0x77, 0xb3, 0x51, 0xa8, 0xd4, 0x62, 0x39, 0x9c, 0x46, 0x2b, 0x15,
+                0x8a, 0xcd,
+            ],
+        );
+        assert!(asic.unlocked());
+        write_sequence(&mut asic, &[0x87]);
+        assert!(asic.unlocked());
+        write_sequence(
+            &mut asic,
+            &[
+                0x01, 0x00, 0xff, 0x77, 0xb3, 0x51, 0xa8, 0xd4, 0x62, 0x39, 0x9c, 0x46, 0x2b, 0x15,
+                0x8a, 0x00,
             ],
         );
         assert!(!asic.unlocked());
@@ -1139,6 +1380,10 @@ mod test {
         asic.write(&mut video, 0x6004, 0b1001);
         asic.write(&mut video, 0x600c, 0b0101);
         video.byte_fetched(2, false, 1, 0); // line 8, X 32
+        for tick in 0..=MAGNIFICATION_WRITE_DELAY_TICKS {
+            assert_eq!(video.sprite_pen(0), 0, "the magnifications are not there yet ({tick})");
+            video.pixel_tick();
+        }
         assert_eq!(video.sprite_pen(0), 1);
         video.byte_fetched(2, true, 1, 0); // X 40: sprite 0 in front
         assert_eq!(video.sprite_pen(0), 1);
@@ -1208,6 +1453,53 @@ mod test {
             }
         }
         None
+    }
+
+    /// Runs one DMA line of channels 0 and 1 (a LOAD each) and gives the microseconds the PSG is
+    /// held in; a CPU access to the PPI starts at `access_at`.
+    fn psg_held(access_at: Option<u8>) -> Vec<u8> {
+        let mut asic = Asic::default();
+        let mut video = AsicVideo::default();
+        let mut psg = crate::psg::Psg::default();
+        let read = |_| 0;
+        for sar in [0x6c00, 0x6c04] {
+            asic.write(&mut video, sar, 0x00);
+            asic.write(&mut video, sar + 1, 0x01);
+        }
+        asic.write(&mut video, 0x6c0f, 0x03);
+        asic.start_dma_line();
+        let mut held = Vec::new();
+        for us in 1..30 {
+            if asic.dma_us.is_none() {
+                break;
+            }
+            asic.dma_us = Some(us);
+            asic.dma_microsecond(us, &mut psg, read);
+            if access_at == Some(us) {
+                asic.psg_access_starts();
+            }
+            if asic.psg_busy() {
+                held.push(us);
+            }
+        }
+        held
+    }
+
+    #[test]
+    fn a_dma_load_holds_the_psg_for_7_us_from_the_end_of_the_fetches() {
+        // fetches at 1 and 2, the LOADs' 8 us from 3 and 11, the PSG held for their last 7
+        let expected: Vec<u8> = (4..11).chain(12..19).collect();
+        assert_eq!(psg_held(None), expected);
+        // an access later than a LOAD's first microsecond waits for it, the LOADs as they were
+        assert_eq!(psg_held(Some(5)), expected);
+    }
+
+    #[test]
+    fn an_access_in_a_loads_first_microsecond_delays_the_loads_from_there() {
+        let delayed: Vec<u8> = (6..13).chain(14..21).collect();
+        assert_eq!(psg_held(Some(4)), delayed);
+        let second: Vec<u8> = (4..11).chain(14..21).collect();
+        assert_eq!(psg_held(Some(12)), second);
     }
 
     #[test]

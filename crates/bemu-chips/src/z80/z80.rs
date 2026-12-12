@@ -298,6 +298,11 @@ pub struct Z80 {
     /// (Kevin Thacker's acid test "ld a,r/ld a,i p/v int test": LD A,I has 3 of them).
     instr_t: u32,
     int_first_t: Option<u32>,
+    /// The `instr_t` the memory write being made is due on (its /WR at the start of the real
+    /// write cycle's T2, see `memory_write_t_states`), and whether the writes are an interrupt
+    /// response's pushes (left as they are).
+    write_due_t: Option<u32>,
+    interrupt_response: bool,
 
     /// IM 2 response: 0 = none, 1 = the return address is being pushed, 2 = the
     /// vector is being read (address `I<<8 | #FF`, the data bus being pulled up).
@@ -461,6 +466,51 @@ impl Z80 {
         self.get_address_from_address_source(
             &self.opcode_information.as_ref().unwrap().write_address,
         )
+    }
+
+    /// The `instr_t` on which the instruction's memory write number `nb` is due: /WR goes active
+    /// at the start of the T2 of its write cycle, the Gate Array's /WAIT only stretching the
+    /// cycle after it (Roudoudou's split: the bars of PUSH, LD (IY+d),A, LD (HL),n... where ACE-DL
+    /// and a real 6128+ draw them).
+    fn memory_write_due_t(&self, nb: usize) -> Option<u32> {
+        let prefix = match self.instr_prefix {
+            OpcodePrefix::None => 0x00,
+            OpcodePrefix::Cb => 0xcb,
+            OpcodePrefix::Ed => 0xed,
+            OpcodePrefix::Dd => 0xdd,
+            OpcodePrefix::Fd => 0xfd,
+            OpcodePrefix::DdCb => 0xdc,
+            OpcodePrefix::FdCb => 0xfc,
+        };
+        let writes = usize::from(self.opcode_information()?.nb_bytes_to_write);
+        let due = super::tstates::memory_write_t_states(prefix, self.instr_op, true, writes);
+        due.get(nb).map(|&t| t + MEMORY_WRITE_DUE_OFFSET)
+    }
+
+    /// Ticks the memory write the CPU is making now must wait before it reaches memory (0: now).
+    pub fn memory_write_delay(&self) -> u32 {
+        self.write_due_t
+            .map_or(0, |due| due.saturating_sub(self.instr_t))
+    }
+
+    /// The port of the I/O cycle about to start (the T1 of an Input or Output M-cycle), for a chip
+    /// that holds /WAIT before the port sees it.
+    pub fn io_cycle_starting(&self) -> Option<u16> {
+        match self.next_state {
+            MCycle::Input(TState::T1, nb) => Some(
+                self.get_read_address_from_opcode_information()
+                    .wrapping_add(nb as u16),
+            ),
+            MCycle::Output(TState::T1, _) => {
+                let info = self.opcode_information()?;
+                Some(if info.compute_between_read_write() {
+                    self.get_address_from_pins()
+                } else {
+                    self.get_write_address_from_opcode_information()
+                })
+            }
+            _ => None,
+        }
     }
 
     /// During the fetch cycle, the CPU collected the information to obtain the address to read/write
@@ -2260,6 +2310,7 @@ impl Z80 {
 
     /// Handcraft a call to let the CPU jump in 0x38
     fn simulate_call_0x38_after_fetch(&mut self) {
+        self.interrupt_response = true;
         self.opcode_information = Some(&OPCODE_PREFIX[0xcd]);
         self.ir.set(0xcd);
         if std::mem::take(&mut self.nmi_in_progress) {
@@ -2270,7 +2321,12 @@ impl Z80 {
             return;
         }
         let im2 = self.im == InterruptMode::Mode2;
-        self.wz.set(if im2 { 0 } else { 0x38 });
+        // IM 0: the RST on the bus (&FF, RST &38, without a device driving it)
+        let rst = match (self.im, self.interrupt_vector) {
+            (InterruptMode::Mode0, Some(byte)) if byte & 0xc7 == 0xc7 => u16::from(byte & 0x38),
+            _ => 0x38,
+        };
+        self.wz.set(if im2 { 0 } else { rst });
         self.im2_stage = u8::from(im2);
         // the response of an IM 1 interrupt lasts 5 us (ACCC 27.4), two more
         // than the M1 and the two pushes
@@ -2293,6 +2349,11 @@ impl Z80 {
         };
     }
 }
+
+/// From the model's T-state of a write's T2 start to the `instr_t` it is due on: a write reaches
+/// memory 2 CPU ticks after it, as the writes of LD (HL),n and LDI always did (no wait state
+/// delays them).
+const MEMORY_WRITE_DUE_OFFSET: u32 = 2;
 
 impl Z80 {
     pub fn next_state(&self) -> &MCycle {
@@ -2488,6 +2549,7 @@ impl Chip for Z80 {
             MCycle::FetchOpcode(TState::T1, 0, OpcodePrefix::None)
         ) {
             self.instr_t = 0;
+            self.interrupt_response = false;
             self.int_first_t = if self.interruption_received {
                 Some(0)
             } else {
@@ -2591,7 +2653,33 @@ impl Chip for Z80 {
                 // /M1 is only low during T1-T2 (already released in T2)
                 self.set_pin(Z80Pin::Neg_M1, true);
                 self.set_pin(Z80Pin::Neg_RFSH, true);
-                self.simulate_call_0x38_after_fetch();
+                match self.interrupt_vector {
+                    // IM 0: the byte on the bus is an instruction, executed where the program
+                    // is. One without operand nor memory access runs there (the CPC+'s ASIC
+                    // drives its vector in every mode: &04, INC B, or &06 with IVR at 0, so an IM 0
+                    // interrupt does not go to &38 there, as on the real 6128+ and ACE-DL:
+                    // Roudoudou's atboot prints "IM 00"). An RST (&FF on a plain CPC, where the
+                    // pull-ups give it) is a call, below; the other instructions too, still.
+                    Some(byte)
+                        if self.im == InterruptMode::Mode0
+                            && !self.nmi_in_progress
+                            && byte & 0xc7 != 0xc7
+                            && !matches!(byte, 0xcb | 0xdd | 0xed | 0xfd | 0x76)
+                            && {
+                                let info = &OPCODE_PREFIX[usize::from(byte)];
+                                info.nb_additional_opcode_bytes == 0
+                                    && info.nb_bytes_to_read == 0
+                                    && info.nb_bytes_to_write == 0
+                            } =>
+                    {
+                        self.ir.set(byte);
+                        self.next_state = MCycle::FetchOpcode(TState::T4, 0, OpcodePrefix::None);
+                        if self.decode_step() {
+                            self.execute_step();
+                        }
+                    }
+                    _ => self.simulate_call_0x38_after_fetch(),
+                }
             }
 
             MCycle::FetchOpcode(TState::T4, nb, prefix) => {
@@ -2741,7 +2829,11 @@ impl Chip for Z80 {
             }
 
             MCycle::Write(TState::T1, nb) | MCycle::Output(TState::T1, nb) => {
-                let _opcode_information = self.opcode_information().unwrap();
+                self.write_due_t = if self.next_state.is_output() || self.interrupt_response {
+                    None
+                } else {
+                    self.memory_write_due_t(usize::from(nb))
+                };
 
                 let opcode_information = self.opcode_information().unwrap();
 

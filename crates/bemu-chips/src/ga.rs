@@ -410,6 +410,16 @@ pub(crate) const HSYNC_GA_DELAY_TICKS: usize = 2;
 /// Shaker A3 rule out moving the interrupt or the CRTC writes instead).
 pub const PALETTE_LOOKUP_LAG_TICKS: usize = 21;
 
+/// Ticks between the CPC+'s pixel leaving the pen decoder and the ASIC choosing whether a sprite
+/// covers it, with the sprite registers and data as they are then: later than the pen, earlier
+/// than the palette lookup ([`PALETTE_LOOKUP_LAG_TICKS`]). Roudoudou's sprite tests, checked
+/// against ACE-DL (and a real Plus: the "x2" stripes), move a sprite mid-line: its writes act
+/// earlier against the beam than with the sprite chosen with the pen. 15 fits best (with
+/// sprites, 0.9 % of the pixels where ACE's two captures agree differ at 0, 0.49 % at 10, 0.32 %
+/// at 15, 0.37 % at 16, 0.57 % at 20; at 15, bemu has frames that match each capture to the
+/// pixel).
+pub const SPRITE_DECISION_LAG_TICKS: usize = 15;
+
 /// Pushes of an unchanged palette after which every slot of the palette history is that palette
 /// (the history is [`GateArrayType::palette_write_delay_ticks`] + 1 long at most).
 const PALETTE_SETTLED_TICKS: u8 = 3;
@@ -1140,6 +1150,11 @@ pub struct GateArray {
     palette: [Ink; 17],
     /// The last outputs, newest first: the ink of `[PALETTE_LOOKUP_LAG_TICKS]` is looked up now
     shown_ring: History<Shown, { PALETTE_LOOKUP_LAG_TICKS + 1 }>,
+    /// The CPC+: the sprite position (x, y) of each of the last outputs, newest first, `None`
+    /// where no sprite can be (the border, the black); see [`SPRITE_DECISION_LAG_TICKS`]
+    sprite_at_ring: History<Option<(u16, u16)>, { SPRITE_DECISION_LAG_TICKS + 1 }>,
+    /// The sprite position of the previous tick's pixel, delayed with it (`shown_previous`)
+    sprite_at_previous: Option<(u16, u16)>,
     /// The automaton's state (pixel, byte, mode) each pixel was decoded from, newest first, so a
     /// mode switch can decode again the pixels that have not come out yet (see `apply_video_mode`)
     decoded_from: History<Option<(PixelOrder, u8, VideoMode)>, { PALETTE_LOOKUP_LAG_TICKS + 2 }>,
@@ -1252,6 +1267,8 @@ impl Default for GateArray {
             ],
 
             shown_ring: History::new(Shown::Black),
+            sprite_at_ring: History::new(None),
+            sprite_at_previous: None,
             decoded_from: History::new(None),
             lookup_lag: PALETTE_LOOKUP_LAG_TICKS,
             palette_ring: History::new([Ink(0); 17]),
@@ -1577,15 +1594,18 @@ impl GateArray {
             PixelAutomata::NeedToReadMemory => None,
         });
         let mut starts = true;
+        let mut sprite_at = None;
         let shown = if self.pixel_automata.is_done() {
             // the last pixel of a delayed (non MODE 2) byte still comes out
             let shown = if self.rgb_delayed {
                 starts = self.start_previous;
+                sprite_at = self.sprite_at_previous;
                 self.shown_previous
             } else {
                 Shown::Black
             };
             self.shown_previous = Shown::Black;
+            self.sprite_at_previous = None;
             self.start_previous = true;
             self.rgb_delayed = false;
             shown
@@ -1609,7 +1629,7 @@ impl GateArray {
                 extended = plus.extended_border(!dispen_border);
             }
             let border = dispen_border || extended;
-            let mut computed = Shown::Pen(if border { Pen::Border } else { raw });
+            let computed = Shown::Pen(if border { Pen::Border } else { raw });
             if tick < DISPEN_LATCH_TICKS {
                 self.byte_pens[tick] = (raw, dispen_border, extended);
             }
@@ -1621,19 +1641,15 @@ impl GateArray {
                 };
             }
             self.byte_tick += 1;
-            if let Some(plus) = &mut self.plus {
-                // the sprites, in front of the screen and behind the border, on the screen's
-                // pixels: mixed before the delay of the modes 0 and 1 below, so that a sprite
-                // covers the pixel it is placed on (Eerie Forest's black sprites hide its scene
-                // to the display's last pixel, which came out a tick late, uncovered, in the
-                // border's first tick)
-                if !border {
-                    let sprite = plus.sprite_pen(tick);
-                    if sprite != 0 {
-                        computed = Shown::Sprite(sprite);
-                    }
-                }
-            }
+            // the sprites, in front of the screen and behind the border, on the screen's
+            // pixels: placed before the delay of the modes 0 and 1 below, so that a sprite
+            // covers the pixel it is placed on (Eerie Forest's black sprites hide its scene
+            // to the display's last pixel, which came out a tick late, uncovered, in the
+            // border's first tick); chosen later, see SPRITE_DECISION_LAG_TICKS
+            let computed_sprite_at = match &self.plus {
+                Some(plus) if !border => Some(plus.sprite_position(tick)),
+                _ => None,
+            };
             // ACCC §9.3 (GA 40007/8/10): the pixels of MODE 2 are displayed one
             // pixel earlier than those of the other modes (the BORDER stops and
             // starts one pixel earlier too); the other modes are what we delay
@@ -1657,12 +1673,15 @@ impl GateArray {
             let early = mode == Some(VideoMode::Mode2) && self.plus.is_none();
             let pixel = if early {
                 starts = new_pixel;
+                sprite_at = computed_sprite_at;
                 computed
             } else {
                 starts = self.start_previous;
+                sprite_at = self.sprite_at_previous;
                 self.shown_previous
             };
             self.shown_previous = computed;
+            self.sprite_at_previous = computed_sprite_at;
             self.start_previous = new_pixel;
             self.rgb_delayed = !early;
             // the black zone of an R3l=2 window comes BLANK_DELAY_TICKS later (see the constant); the
@@ -1676,6 +1695,7 @@ impl GateArray {
                         self.shown_ring.set(age, Shown::Black);
                     }
                 }
+                sprite_at = None;
                 Shown::Black
             } else {
                 pixel
@@ -1689,6 +1709,30 @@ impl GateArray {
         // The ink is looked up in the palette as it is now, a few ticks after the pen was known.
         self.shown_ring.push(shown);
         self.pixel_start_ring.push(starts);
+        if let Some(plus) = &mut self.plus {
+            self.sprite_at_ring.push(sprite_at);
+            plus.pixel_tick();
+            // a CPU access to the sprite RAM takes the ASIC's read of the sprite pixel it is
+            // choosing (Roudoudou's stress test against ACE-DL: one tick either way is as good,
+            // 5 earlier or later is not)
+            if let Some(written) = plus.take_sprite_ram_accessed() {
+                if let Some((x, y)) = self.sprite_at_ring.get(SPRITE_DECISION_LAG_TICKS) {
+                    plus.sprite_read_lost(written, x, y);
+                }
+            }
+            // the ASIC chooses the sprite now, with its registers as they are now, for a pixel
+            // that is still a screen pixel
+            if let (Some((x, y)), Shown::Pen(Pen::Pen(_))) = (
+                self.sprite_at_ring.get(SPRITE_DECISION_LAG_TICKS),
+                self.shown_ring.get(SPRITE_DECISION_LAG_TICKS),
+            ) {
+                let sprite = plus.sprite_pen_at(x, y);
+                if sprite != 0 {
+                    self.shown_ring
+                        .set(SPRITE_DECISION_LAG_TICKS, Shown::Sprite(sprite));
+                }
+            }
+        }
         if self.byte_tick == DISPEN_LATCH_TICKS + 1 {
             self.latch_byte_dispen();
         }

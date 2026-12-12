@@ -103,6 +103,13 @@ pub struct Motherboard {
     fdc_read_active: bool,
     /// What a read of a port nothing decodes returns.
     floating_bus: u8,
+    /// Memory writes the CPU made before their time (see `Z80::memory_write_delay`): address,
+    /// value, taken by a card (RAMDIS, as the CPU made it), ticks left.
+    delayed_writes: Vec<(u16, u8, bool, u32)>,
+    /// Ticks the CPU's I/O cycle has been held by the ASIC (a DMA LOAD on the PSG), and whether
+    /// the PSG was seen held since.
+    io_hold_ticks: u32,
+    io_hold_seen_busy: bool,
     /// The byte latched onto the data bus for the currently active input
     /// cycle (see `fdc_read_active`) - held steady and reused across the
     /// cycle's repeated ticks instead of re-deriving it (which would
@@ -204,6 +211,9 @@ impl Default for Motherboard {
             last_traced_pc: 0,
             fdc_read_active: false,
             floating_bus: 0xff,
+            io_hold_ticks: 0,
+            delayed_writes: Vec::new(),
+            io_hold_seen_busy: false,
             cached_input_byte: 0xff,
             input_ticks: 0,
             psg: Default::default(),
@@ -967,6 +977,63 @@ impl Motherboard {
         self.restart();
     }
 
+    /// The CPC+ ASIC holds /WAIT on an I/O cycle to the PPI (A11 low) while a DMA LOAD has the
+    /// PSG, before the port sees it, in whole microseconds, until the LOAD lets the PSG go (see
+    /// [`bemu_chips::asic::Asic::psg_busy`]).
+    fn hold_io_for_the_asic(&mut self) {
+        let Some(asic) = &mut self.asic else {
+            return;
+        };
+        let held = self.io_hold_ticks != 0;
+        let hold = if held {
+            let busy = asic.psg_busy();
+            self.io_hold_seen_busy |= busy;
+            busy || !self.io_hold_seen_busy || !self.io_hold_ticks.is_multiple_of(4)
+        } else {
+            let hold = asic.psg_busy()
+                && self
+                    .cpu
+                    .io_cycle_starting()
+                    .is_some_and(|port| port & 0x0800 == 0);
+            if hold {
+                asic.psg_access_starts();
+            }
+            self.io_hold_seen_busy = asic.psg_busy();
+            hold
+        };
+        if hold {
+            self.io_hold_ticks += 1;
+            self.cpu.set_pin(Z80Pin::Neg_WAIT, false);
+        } else if held {
+            self.io_hold_ticks = 0;
+            self.cpu.set_pin(Z80Pin::Neg_WAIT, true);
+        }
+    }
+
+    /// A memory write of the CPU reaches memory (and the debugger's bus log).
+    /// The CPU's memory write of `byte` at `addr` lands (in the CPC's memory unless a card
+    /// `taken` it).
+    fn write_memory_now(&mut self, addr: u16, byte: u8, taken: bool) {
+        if let Some(video) = self.ga.plus_mut() {
+            video.cpu_data_access(None);
+        }
+        // what the write replaces, for the debugger (only when it watches the bus)
+        let previous = if self.bus_log.is_some() {
+            match self.physical_address_for_write(addr) {
+                PhysicalAddress::Ram { bank, offset } => {
+                    self.read_bank_byte(bank, offset).unwrap_or(byte)
+                }
+                _ => byte,
+            }
+        } else {
+            byte
+        };
+        if !taken {
+            self.write_byte(addr, byte);
+        }
+        self.log_bus_write(addr, byte, previous);
+    }
+
     #[inline]
     fn stabilize_run(&mut self) {
         self.reset();
@@ -1184,6 +1251,17 @@ impl Motherboard {
         self.handle_read_access();
 
         if self.cpu.is_activated() {
+            // the CPU's T-states count the delayed memory writes down
+            if !self.delayed_writes.is_empty() {
+                for write in &mut self.delayed_writes {
+                    write.3 -= 1;
+                }
+                while let Some(&(addr, byte, taken, 0)) = self.delayed_writes.first() {
+                    self.delayed_writes.remove(0);
+                    self.write_memory_now(addr, byte, taken);
+                }
+            }
+            self.hold_io_for_the_asic();
             self.cpu.tick(); // Virtually uses 4 cycles
             self.t_state_counter.inc();
 
@@ -1212,30 +1290,20 @@ impl Motherboard {
         } else if self.cpu_request_byte_write() {
             let addr = self.cpu.get_address_from_pins();
             let byte = self.cpu.get_data_from_pins();
-            //    eprintln!("0x{:x}=0x{:x}", addr, byte);
-            // what the write replaces, for the debugger (only when it watches the bus)
-            let previous = if self.bus_log.is_some() {
-                match self.physical_address_for_write(addr) {
-                    PhysicalAddress::Ram { bank, offset } => {
-                        self.read_bank_byte(bank, offset).unwrap_or(byte)
-                    }
-                    _ => byte,
-                }
-            } else {
-                byte
-            };
             // RAMDIS: a card takes the write (a Multiface's RAM), the CPC's RAM keeps its byte
             let taken = self
                 .expansion_port
                 .as_ref()
                 .is_some_and(|port| port.get_pin(ExpansionPin::RAMDIS));
-            if !taken {
-                self.write_byte(addr, byte);
+            // the write reaches memory when the real write cycle's /WR goes active
+            match self.cpu.memory_write_delay() {
+                0 => self.write_memory_now(addr, byte, taken),
+                delay => self.delayed_writes.push((addr, byte, taken, delay)),
             }
-            self.log_bus_write(addr, byte, previous);
             self.cpu.set_pin(Z80Pin::Neg_WR, true); // TODO do the real stuff - but here I am sure to not play with the data bus ...
             self.fdc_write_active = false;
         } else if self.cpu_request_byte_output() {
+
             // there is nothing to do there as the pin syncing method already did everything
             // ... except for the FDC, which isn't a pin-level `Chip` (see
             // fdc.rs) and so isn't reached by `sync_chips_pins()`. This
@@ -1324,6 +1392,11 @@ impl Motherboard {
             }
             if self.cpu.get_pin(Z80Pin::Neg_M1) {
                 self.log_bus(BusAccessKind::MemoryRead, addr, byte);
+                // a data read: the CPC+'s sprites are told (it can take the ASIC's read)
+                let sprite_read = self.sprite_pixels_at(addr);
+                if let Some(video) = self.ga.plus_mut() {
+                    video.cpu_data_access(sprite_read);
+                }
             }
             self.cpu.set_data_on_pins(byte);
             self.cpu.set_pin(Z80Pin::Neg_RD, true); // TODO do the real stuff - but here I am sure to not play with the data bus ...
@@ -2506,6 +2579,11 @@ impl Motherboard {
     /// The CPC+'s register page is mapped at `addr` (RMR2 bits 4-3 at 3): it hides the RAM and
     /// ROMs there, for reads and writes.
     #[inline]
+    /// The CPC+ sprite whose pixels are at `addr` (&4000-&4FFF with the ASIC's registers mapped).
+    fn sprite_pixels_at(&self, addr: u16) -> Option<usize> {
+        (self.in_register_page(addr) && addr < 0x5000).then(|| usize::from((addr >> 8) & 0x0f))
+    }
+
     fn in_register_page(&self, addr: u16) -> bool {
         (0x4000..0x8000).contains(&addr)
             && self.ga.plus().is_some_and(|plus| plus.rmr2 & 0x18 == 0x18)

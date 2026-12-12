@@ -7,7 +7,7 @@ mod registers;
 mod registers_identifiers;
 mod states;
 mod tstates;
-pub use tstates::{cpc_bus_timing, BusTiming};
+pub use tstates::{cpc_bus_timing, memory_write_t_states, BusTiming};
 #[allow(clippy::module_inception)] // the Z80 itself, in its module with its tables
 mod z80;
 
