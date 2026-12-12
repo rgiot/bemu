@@ -486,7 +486,13 @@ impl Machine {
     }
 
     /// One frame nobody sees: no pixels are generated (the sync, the sound and the interrupts go on).
+    /// A light gun plugged sees the screen, so its frames are drawn all the same (Target Plus
+    /// reads the gun on one frame in two: skipping those would blind it).
     pub fn run_frame_hidden(&mut self, input: &Input) {
+        if self.motherboard.joystick_port().is_some_and(|device| device.sees_the_screen()) {
+            self.run_frame(input);
+            return;
+        }
         self.apply(input);
         self.motherboard.set_video(false);
         let end = self.motherboard.t_state_counter().value() + FRAME_T_STATES;
