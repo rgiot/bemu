@@ -240,6 +240,23 @@ fn breakpoints_and_steps_go_through_the_debugger() {
 }
 
 #[test]
+fn adding_a_basic_line_breakpoint_keeps_the_statement_breakpoints() {
+    let mut host = Host::new();
+    bemu::basic_program::load(&mut host.motherboard, "10 PRINT 1:PRINT 2\n20 GOTO 10\n").unwrap();
+    host.run_with("breakpoint-toggle-basic", Arg::Text("&0170".into()))
+        .unwrap();
+    host.run_with("breakpoint-add-basic", Arg::Number(20)).unwrap();
+    assert_eq!(
+        host.debugger.basic_line_breakpoints().iter().copied().collect::<Vec<_>>(),
+        [20]
+    );
+    assert_eq!(
+        host.debugger.basic_statement_breakpoints().iter().copied().collect::<Vec<_>>(),
+        [0x0170]
+    );
+}
+
+#[test]
 fn a_configuration_round_trips() {
     let mut host = Host::new();
     host.run("machine-crtc-1").unwrap();

@@ -1940,14 +1940,24 @@ impl DebugServer {
                 })?);
             }
         }
+        Ok(reply(&self.set_basic_breakpoints_to(lines, statements)))
+    }
+
+    /// Stop at the BASIC `lines` and at the `statements` (their addresses), in place of the
+    /// BASIC breakpoints set so far (`POST /api/basic_bp`).
+    pub fn set_basic_breakpoints_to(
+        &mut self,
+        lines: std::collections::BTreeSet<u16>,
+        statements: std::collections::BTreeSet<u16>,
+    ) -> BasicBreakpointsSet {
         self.basic_breakpoints = lines;
         self.basic_statement_breakpoints = statements;
-        Ok(reply(&BasicBreakpointsSet {
+        BasicBreakpointsSet {
             ok: true,
             lines: self.basic_breakpoints.iter().copied().collect(),
             statements: self.basic_statement_breakpoints.iter().copied().collect(),
             cmd_seq: self.command(),
-        }))
+        }
     }
 
     /// `GET /api/basic_bp`'s body.

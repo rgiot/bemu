@@ -167,20 +167,12 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
         "breakpoint-add-basic" => {
             let arg = arg!(command, "Stop at the BASIC line", ArgKind::BasicLine);
             let line = basic_line(target, &arg)?;
-            let (debugger, mb) = debugger(target)?;
-            let lines = debugger
-                .api("GET", "/api/basic_bp", &[], "", mb)
-                .map_err(failed)?;
-            let mut list: Vec<String> = lines["lines"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .map(|v| v.to_string())
-                .collect();
-            list.push(line.to_string());
-            debugger
-                .api("POST", "/api/basic_bp", &[], &list.join(","), mb)
-                .map_err(CommandError::Invalid)?;
+            let (debugger, _) = debugger(target)?;
+            // the statement breakpoints stay
+            let mut lines = debugger.basic_line_breakpoints().clone();
+            lines.insert(line);
+            let statements = debugger.basic_statement_breakpoints().clone();
+            debugger.set_basic_breakpoints_to(lines, statements);
             done()
         }
         "breakpoints-clear" => {
@@ -468,7 +460,7 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             );
             let entry = arg.text();
             let entry = entry.trim();
-            let (debugger, mb) = debugger(target)?;
+            let (debugger, _) = debugger(target)?;
             let statement = entry
                 .strip_prefix('&')
                 .map(|hex| u16::from_str_radix(hex, 16))
@@ -493,14 +485,7 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
                     statements.insert(statement);
                 }
             }
-            let body: Vec<String> = lines
-                .iter()
-                .map(|l| l.to_string())
-                .chain(statements.iter().map(|s| format!("&{s:04X}")))
-                .collect();
-            debugger
-                .api("POST", "/api/basic_bp", &[], &body.join(","), mb)
-                .map_err(CommandError::Invalid)?;
+            debugger.set_basic_breakpoints_to(lines, statements);
             done()
         }
         "basic-run-to" => {
