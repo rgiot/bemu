@@ -524,7 +524,7 @@ impl Crtc {
 
     /// See [`CrtcChip::interrupt_skew_ticks`].
     pub fn interrupt_skew_ticks(&self) -> i32 {
-        self.chip.interrupt_skew_ticks()
+        self.chip.interrupt_skew_ticks(&self.core)
     }
 
     /// Start recording the register writes (diagnostics).

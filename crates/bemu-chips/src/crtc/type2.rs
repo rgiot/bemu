@@ -80,7 +80,7 @@ impl CrtcChip for Crtc2 {
     /// LD A,(nn) with D=2 accepted at 3282, as on the CRTC 0 without M4), the board's 4 ticks
     /// included, -4 or less: -8 for both. (CPCSyntaxError, -4 here, misses INTPOS with the M4 and
     /// INTPOS2's EX (SP),HL.)
-    fn interrupt_skew_ticks(&self) -> i32 {
+    fn interrupt_skew_ticks(&self, _core: &Core) -> i32 {
         -8
     }
 
