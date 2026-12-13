@@ -279,3 +279,60 @@ fn test_z80_vsync_full_frame() {
         19968 * 16
     );
 }
+
+/// Microseconds from the CRTC's VSYNC rising to the Gate Array's C-VSYNC rising, with R0=63 and an
+/// HSYNC from C0=`r2` 14 characters wide (R3=&8E), in the second frame.
+fn c_vsync_delay_us(model: bemu::motherboard::CpcModel, r2: u8) -> u64 {
+    use bemu::z80::{HasValue, Reg16, Reg8};
+    let mut builder = MotherboardBuilder::default();
+    builder
+        .set_model(model)
+        .disable_lower_rom()
+        .disable_upper_rom();
+    let mut motherboard = builder.build();
+    motherboard.write_buffer(0x0000, &[0; 0x8000]);
+    let program = cpclib_macros::assemble!(
+        " ld bc, 0xbc02 : out (c), c : ld b, 0xbd : out (c), e
+          ld bc, 0xbc03 : out (c), c : ld bc, 0xbd8e : out (c), c
+          loop: jr loop"
+    );
+    motherboard.write_buffer(0x100, program);
+    motherboard.cpu_mut().reg16_mut(Reg16::Pc).set(0x100);
+    motherboard.cpu_mut().reg8_mut(Reg8::E).set(r2);
+    let mut delays = Vec::new();
+    let mut since_vsync = None;
+    let mut vsync_before = motherboard.crtc().vsync();
+    let mut c_vsync_before = false;
+    while delays.len() < 2 {
+        let (_, sync) = motherboard.tick();
+        let vsync = motherboard.crtc().vsync();
+        if vsync && !vsync_before {
+            since_vsync = Some(0u64);
+        }
+        if let Some(ticks) = since_vsync.as_mut() {
+            *ticks += 1;
+        }
+        if sync.vsync && !c_vsync_before {
+            if let Some(ticks) = since_vsync.take() {
+                delays.push(ticks);
+            }
+        }
+        (vsync_before, c_vsync_before) = (vsync, sync.vsync);
+    }
+    (delays[1] + 8) / 16
+}
+
+/// An HSYNC that ends in the very microsecond the VSYNC rises (R2+R3l=64 with R0=63, the CPC+ demo
+/// Sappy from its second part): the CPC's 40010 hears that end after the VSYNC and leaves it out of its
+/// count (AMSpiriT), the C-VSYNC rises 2 HSYNC ends later, 4 us after an HSYNC from C0=46's. The
+/// CPC+'s ASIC counts it: the C-VSYNC rises a line earlier, the picture is a line lower (ACE-DL and
+/// AMSpiriT Lite, Sappy's pictures to the pixel).
+#[test]
+fn a_plus_counts_an_hsync_ending_as_the_vsync_rises() {
+    use bemu::motherboard::CpcModel;
+    for (model, change) in [(CpcModel::Cpc6128, 4i64), (CpcModel::Cpc6128Plus, -60)] {
+        let early = c_vsync_delay_us(model, 46) as i64;
+        let late = c_vsync_delay_us(model, 50) as i64;
+        assert_eq!(late - early, change, "{model:?}: {early} us then {late} us");
+    }
+}
