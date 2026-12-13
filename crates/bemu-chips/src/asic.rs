@@ -151,12 +151,12 @@ const PSG_ACCESS_FIRST_US: u8 = 2;
 const MAGNIFICATION_WRITE_DELAY_TICKS: u8 = 4;
 
 /// Ticks (mode 2 pixels) between a write to the ASIC's palette registers (&6400-&643F) and the
-/// colours displayed with it, further than the Gate Array's lookup (`PALETTE_LOOKUP_LAG_TICKS`).
-/// Roudoudou's dma, split and stress tests, against ACE-DL, had every such colour change 2 pixels
-/// early without it (1 or 3 leave them a pixel off). A write through the Gate Array's port acts at
-/// once: Shaker's A9 on a real 6128+ (split rasters on ink 0 with OUTI) has its bars where bemu
-/// had them, 2 pixels before a character boundary, not on it.
-const PALETTE_WRITE_DELAY_TICKS: u8 = 2;
+/// colours displayed with it, further than the Gate Array's lookup (`PALETTE_LOOKUP_LAG_TICKS`
+/// less `PLUS_PIXELS_SOONER_TICKS` on the Plus). Roudoudou's dma, split and stress tests, against
+/// ACE-DL, have every such colour change where ACE has it with 1 (0 or 2 leave them a pixel off).
+/// A write through the Gate Array's port acts at once, on its own latch tick
+/// (`PLUS_GA_WRITE_LATCH_CLOCK`).
+const PALETTE_WRITE_DELAY_TICKS: u8 = 1;
 
 /// Ticks between the Z80 taking the data of a read of a sprite's pixels and the ASIC losing its
 /// own read of them to it (a write loses it as it lands): with two test cartridges in ACE-DL, the

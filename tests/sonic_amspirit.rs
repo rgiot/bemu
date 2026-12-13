@@ -20,14 +20,15 @@ use image::RgbImage;
 const TOLERATED: usize = 64;
 
 /// Pixels that differ at the CPC+'s 16 levels per channel. AMSpiriT's shots are 542 lines (each
-/// line twice), from level 5 to 245, one pixel to the left of ours.
+/// line twice), from level 5 to 245, where ours are (the CPC+ gives its pixels a tick sooner
+/// than a CPC: see `PLUS_PIXELS_SOONER_TICKS`).
 fn differing_pixels(amspirit: &RgbImage, ours: &RgbImage) -> usize {
     let level = |v: u8| (v as f64 / 17.0).round() as i32;
     let amspirit_level = |v: u8| ((v as f64 - 5.0) / 240.0 * 15.0).round().clamp(0.0, 15.0) as i32;
     let mut count = 0;
     for y in 0..271 {
-        for x in 0..767 {
-            let (a, b) = (ours.get_pixel(x + 1, y), amspirit.get_pixel(x, y * 2));
+        for x in 0..768 {
+            let (a, b) = (ours.get_pixel(x, y), amspirit.get_pixel(x, y * 2));
             if (0..3).any(|c| level(a[c]) != amspirit_level(b[c])) {
                 count += 1;
             }

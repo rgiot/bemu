@@ -11,7 +11,7 @@ use image::RgbImage;
 const DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/validation/plus_sprite_ram");
 
 /// Where ACE's picture is in bemu's.
-const ACE_OFFSET: (u32, u32) = (1, 4);
+const ACE_OFFSET: (u32, u32) = (0, 4);
 
 /// The sprites' insides in ACE's picture (x0, y0, x1, y1): 64x64 pixels at 128 and 384, line 64,
 /// less their edges.

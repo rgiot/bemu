@@ -42,5 +42,6 @@ Compared with AMSpiriT Lite 1.16.0 (the Linux AppImage of amspirit.fr, run headl
   one emulator, later in the other (both ways): the sky's gradient at the left edge (x 0-20), a
   pen inside Sonic, a digit of the ring counter. A palette write about 1 us apart, to be
   explained (the interrupt that writes it, or when the ASIC applies it).
-- Colours: AMSpiriT draws the levels from 5 to 245, bemu from 0 to 255, and its picture is one
-  pixel to the left: a difference of rendering, not of the machine.
+- Colours: AMSpiriT draws the levels from 5 to 245, bemu from 0 to 255: a difference of
+  rendering, not of the machine. The pictures are at the same place since the Plus gate array
+  gives its pixels one tick sooner (`PLUS_PIXELS_SOONER_TICKS`).
