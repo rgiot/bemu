@@ -17,8 +17,14 @@
 //! applied (our frames are the `--display` filter's), only its display aspect, which
 //! differs on a CPC+ (its wider picture).
 //!
-//! That final pass takes a while (a 4K x264 encode, slower than real time on most machines): it
-//! runs in the background ([`Encoding`]), and says how far it is (ffmpeg's `-progress`).
+//! That final pass takes a while (a 4K x264 encode): it runs in the background ([`Encoding`]),
+//! and says how far it is (ffmpeg's `-progress`).
+//!
+//! A live recording (`--record-live`, Video > Encode while recording) makes the final video
+//! while the machine runs instead, with x264's `veryfast` preset (about the same size at CRF 25,
+//! but the encoder must keep up with 50 frames a second: a machine too slow for it slows the
+//! emulation down, the video's timing staying right). The final pass then only adds the sound,
+//! the video copied: a few seconds.
 
 use std::io::{BufRead, BufReader, BufWriter, Write};
 use std::path::{Path, PathBuf};
@@ -49,6 +55,8 @@ pub struct Recorder {
     video_only: PathBuf,
     audio: Option<(AudioConfig, PathBuf, BufWriter<std::fs::File>)>,
     plus: bool,
+    /// The video is encoded as recorded (its final codec): the final pass only adds the sound.
+    live: bool,
     frames: usize,
     /// Reused for the RGB bytes of each frame.
     rgb: Vec<u8>,
@@ -56,16 +64,25 @@ pub struct Recorder {
 
 impl Recorder {
     /// Start recording `width`x`height` frames, with the PSG's samples in
-    /// the `audio` format if any. `plus` is for a CPC+, whose picture is wider.
+    /// the `audio` format if any. `plus` is for a CPC+, whose picture is wider. `live`: the
+    /// video encoded as it is recorded (see the module).
     pub fn start(
         output: &Path,
         width: usize,
         height: usize,
         audio: Option<AudioConfig>,
         plus: bool,
+        live: bool,
     ) -> Result<Self, String> {
         check_ffmpeg()?;
-        let video_only = temporary(output, "video.mkv");
+        // live, the video in its final codec: Matroska holds x264 (and is readable when ffmpeg
+        // stops early); the other containers keep their own codecs, so their own extension
+        let video_only = match output.extension().and_then(|e| e.to_str()) {
+            Some(extension) if live && !uses_ace_settings(output) => {
+                temporary(output, &format!("video.{extension}"))
+            }
+            _ => temporary(output, "video.mkv"),
+        };
         let size = format!("{width}x{height}");
         let mut command = Command::new("ffmpeg");
         command
@@ -78,11 +95,19 @@ impl Recorder {
                 "-pix_fmt",
                 "rgb24",
             ])
-            .args(["-s", &size, "-framerate", FRAME_RATE, "-i", "-"])
+            .args(["-s", &size, "-framerate", FRAME_RATE, "-i", "-"]);
+        if !live {
             // Lossless intermediate: the final pass picks the real codec.
-            .args(["-c:v", "ffv1"])
-            .arg(&video_only)
-            .stdin(Stdio::piped());
+            command.args(["-c:v", "ffv1"]);
+        } else if uses_ace_settings(output) {
+            command
+                .args(ace_video_args(plus))
+                .args(["-preset", "veryfast"]);
+        }
+        if live {
+            command.args(["-pix_fmt", "yuv420p"]);
+        }
+        command.arg(&video_only).stdin(Stdio::piped());
         detach_from_terminal_signals(&mut command);
         let encoder = command
             .spawn()
@@ -109,6 +134,7 @@ impl Recorder {
             video_only,
             audio,
             plus,
+            live,
             frames: 0,
             rgb: Vec::with_capacity(width * height * 3),
         })
@@ -190,6 +216,12 @@ impl Recorder {
                 .arg(&path);
             self.audio = Some((config, path, out));
         }
+        if self.live {
+            // the video already in its codec: only the sound to encode
+            mux.args(["-c:v", "copy"]);
+        } else if uses_ace_settings(&self.output) {
+            mux.args(ace_video_args(self.plus));
+        }
         if self.audio.is_some() {
             match lossless_audio_codec(&self.output) {
                 // the sound kept as produced, at 192kHz
@@ -198,26 +230,11 @@ impl Recorder {
                 None => mux.args(["-ar", "48000"]),
             };
         }
-        if uses_ace_settings(&self.output) {
-            let (aspect_width, aspect_height) = if self.plus { PLUS_ASPECT } else { CPC_ASPECT };
-            // an even width, as yuv420p needs
-            let video_width = VIDEO_HEIGHT * aspect_width / aspect_height / 2 * 2;
-            let filter = format!(
-                "colorspace=all=bt709:iall=bt601-6-625:fast=1,scale={video_width}:{VIDEO_HEIGHT},setsar=1:1"
-            );
-            mux.args(["-vf", &filter])
-                .args([
-                    "-colorspace",
-                    "1",
-                    "-color_primaries",
-                    "1",
-                    "-color_trc",
-                    "1",
-                ])
-                .args(["-vcodec", "libx264", "-crf", "25"]);
+        if !self.live {
+            // yuv420p: the pixel format every player can read (live, already so).
+            mux.args(["-pix_fmt", "yuv420p"]);
         }
-        // yuv420p: the pixel format every player can read.
-        mux.args(["-pix_fmt", "yuv420p"]).arg(&self.output);
+        mux.arg(&self.output);
         // how far it is: `frame=N` lines on its standard output
         mux.args(["-progress", "pipe:1", "-nostats"])
             .stdin(Stdio::null())
@@ -336,6 +353,32 @@ fn lossless_audio_codec(output: &Path) -> Option<&'static str> {
         "mov" => Some("alac"),
         _ => None,
     }
+}
+
+/// ACE's video settings (see the module): 2160 lines high, bt601 -> bt709, x264 at CRF 25.
+fn ace_video_args(plus: bool) -> Vec<String> {
+    let (aspect_width, aspect_height) = if plus { PLUS_ASPECT } else { CPC_ASPECT };
+    // an even width, as yuv420p needs
+    let video_width = VIDEO_HEIGHT * aspect_width / aspect_height / 2 * 2;
+    let filter = format!(
+        "colorspace=all=bt709:iall=bt601-6-625:fast=1,scale={video_width}:{VIDEO_HEIGHT},setsar=1:1"
+    );
+    [
+        "-vf",
+        &filter,
+        "-colorspace",
+        "1",
+        "-color_primaries",
+        "1",
+        "-color_trc",
+        "1",
+        "-vcodec",
+        "libx264",
+        "-crf",
+        "25",
+    ]
+    .map(str::to_owned)
+    .to_vec()
 }
 
 /// The containers the x264 settings suit; the others (`.webm`...) keep ffmpeg's codecs.

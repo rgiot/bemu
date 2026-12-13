@@ -197,6 +197,11 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             settings.frame_skip = !settings.frame_skip;
             done()
         }
+        "video-record-live-toggle" => {
+            let settings = settings(target)?;
+            settings.record_live = !settings.record_live;
+            done()
+        }
         _ => Err(elsewhere()),
     }
 }
@@ -260,6 +265,11 @@ pub(super) fn state(id: &str, cx: &StateCx) -> Option<CommandState> {
         "video-frame-skip-toggle" => CommandState {
             enabled: has_settings,
             checked: settings.is_some_and(|s| s.frame_skip),
+        },
+        // read when a video recording starts (src/session.rs)
+        "video-record-live-toggle" => CommandState {
+            enabled: has_settings,
+            checked: settings.is_some_and(|s| s.record_live),
         },
         _ => return None,
     })

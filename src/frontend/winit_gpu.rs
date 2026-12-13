@@ -66,6 +66,16 @@ struct UiLayer {
     bottom_pixels: f32,
 }
 
+impl Drop for UiLayer {
+    /// An interface frame never drawn (the window covered, or bemu ending): its texture
+    /// updates are dropped with it, as egui asks.
+    fn drop(&mut self) {
+        if let Some(output) = &mut self.output {
+            output.textures_delta.clear();
+        }
+    }
+}
+
 /// A debugger's window, a window of the system: its surface on the main window's GPU device,
 /// its own interface.
 struct ViewWindow {
@@ -1535,6 +1545,10 @@ impl WinitGpuFrontend {
 impl Frontend for WinitGpuFrontend {
     fn is_open(&self) -> bool {
         !self.app.closed
+    }
+
+    fn shows_after_close(&self) -> bool {
+        self.app.gfx.is_some()
     }
 
     fn set_speed_factor(&mut self, on: bool) {

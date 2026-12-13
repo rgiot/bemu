@@ -401,3 +401,61 @@ fn ld_a_i_p_v_reads_0_when_an_interrupt_follows() {
         "P/V after the LD A,I the interrupt followed"
     );
 }
+
+/// The C0 at which the CPU reaches &38 for the interrupts of a frame, with HSYNC from C0=50
+/// `width` characters wide (EI+HALT, R0=63).
+fn interrupt_columns(model: bemu::motherboard::CpcModel, width: u8) -> Vec<u8> {
+    let mut builder = MotherboardBuilder::default();
+    builder
+        .set_model(model)
+        .disable_lower_rom()
+        .disable_upper_rom()
+        .enable_interruptions();
+    let mut motherboard = builder.build();
+    let program = cpclib_macros::assemble!(
+        " ld bc, 0xbc02 : out (c), c : ld bc, 0xbd32 : out (c), c
+          ld bc, 0xbc03 : out (c), c : ld b, 0xbd : out (c), e
+          ei
+          loop: halt : jr loop"
+    );
+    motherboard.write_buffer(0x38, cpclib_macros::assemble!(" ei : ret"));
+    motherboard.write_buffer(0x100, program);
+    motherboard.cpu_mut().reg16_mut(Reg16::Pc).set(0x100);
+    motherboard.cpu_mut().reg8_mut(Reg8::E).set(width);
+    let mut columns = Vec::new();
+    let mut previous = motherboard.pc();
+    // two frames: the first ones settle
+    for _ in 0..2 * 19968 * 16 {
+        motherboard.tick();
+        let pc = motherboard.pc();
+        if pc == 0x38 && previous != 0x38 {
+            columns.push(motherboard.crtc().counters().hcc);
+        }
+        previous = pc;
+    }
+    columns.split_off(columns.len() / 2)
+}
+
+/// On a CPC+ an HSYNC that ends on the line's last character (C0=R0) gives its interrupt a
+/// microsecond later, with the line's end: from C0=50, a width of 13 has its interrupts two
+/// microseconds after a width of 12's (one for the longer HSYNC). On a CPC, one. I-Loop (R2=50,
+/// a width of 13) times its colour changes along the line from it: they then fall where ACE-DL
+/// shows them.
+#[test]
+fn a_plus_hsync_ending_on_the_line_end_delays_the_interrupt() {
+    use bemu::motherboard::CpcModel;
+    for (model, later) in [(CpcModel::Cpc6128Plus, 2), (CpcModel::Cpc6128, 1)] {
+        let (short, long) = (interrupt_columns(model, 12), interrupt_columns(model, 13));
+        assert!(
+            !short.is_empty() && short.len() == long.len(),
+            "{model:?}: {short:?} {long:?}"
+        );
+        for (s, l) in short.iter().zip(&long) {
+            assert_eq!(
+                (*l + 64 - *s) % 64,
+                later,
+                "{model:?}: width 12 at C0={s}, width 13 at C0={l}"
+            );
+        }
+    }
+}

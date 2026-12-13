@@ -578,6 +578,7 @@ fn main() {
             filter.as_mut(),
             args.black_level,
             (args.hhold, args.vhold),
+            args.record_live,
         ),
         None => {
             let mut handle = |_motherboard: &mut bemu::motherboard::Motherboard| false;
@@ -1071,8 +1072,9 @@ fn start_recorder(
     audio: Option<AudioConfig>,
     size: (usize, usize),
     plus: bool,
+    live: bool,
 ) -> recorder::Recorder {
-    recorder::Recorder::start(std::path::Path::new(path), size.0, size.1, audio, plus)
+    recorder::Recorder::start(std::path::Path::new(path), size.0, size.1, audio, plus, live)
         .unwrap_or_else(|e| {
             eprintln!("{e}");
             std::process::exit(1)
@@ -1102,6 +1104,7 @@ fn run_recording(
     filter: &mut dyn DisplayFilter,
     black_level: u8,
     holds: (i8, i8),
+    live: bool,
 ) {
     motherboard.set_audio_output(Some(RECORD_AUDIO()));
     let mut recorder = start_recorder(
@@ -1109,6 +1112,7 @@ fn run_recording(
         Some(RECORD_AUDIO()),
         filter.output_size(),
         motherboard.asic().is_some(),
+        live,
     );
     let (width, height) = filter.output_size();
     let mut buffer = vec![0u32; width * height];

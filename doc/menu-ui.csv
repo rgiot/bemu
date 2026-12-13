@@ -317,6 +317,7 @@ Video,Save Screenshot,,,screenshot-save,,Save the last frame as a PNG (asks the 
 Video,Copy Screenshot,,,screenshot-copy,,Copy the last frame to the clipboard,,act,,
 Video,Screenshot series,,,screenshot-series-start,screenshot-series-stop,Save a screenshot every N seconds or frames (1f = every frame),"Checkable; asks directory, interval, first screenshot time",ss,,
 Video,Save Video,,,video-start,video-stop,Record a video with sound through ffmpeg (asks the file),Checkable: selected when running; another click stops the capture. Needs ffmpeg; no display change while recording,ss,,
+Video,Encode while recording,,,video-record-live-toggle,,"The video is encoded while the machine runs (x264's veryfast preset), ready a few seconds after the recording ends; else it is encoded once the recording ends, with a progress bar","Checkable; off by default (--record-live); read when a recording starts. A machine too slow for the encoder slows the emulation down, the video's timing staying right",tog,,recordLive
 Video,,,,,,,,sep,,
 Video,Monitor,Rendering,Raw,video-rendering-raw,,The monitor's ideal picture,Radio,rad,,10:rendering
 Video,Monitor,Rendering,CTM,video-rendering-ctm,,Amstrad CTM644 colour monitor tube,Radio,rad,,10:rendering*

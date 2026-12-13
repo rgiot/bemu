@@ -269,7 +269,7 @@ impl CrtcChip for Crtc0 {
     /// validation/hardware_tests/intinst; -4 is the smallest. (CLAUDESTRAD's CRTC 0 measures were
     /// made with an M4 board plugged in, which delays the interrupt by one T state: see
     /// `ExpansionDevice::delays_interrupt`.)
-    fn interrupt_skew_ticks(&self) -> i32 {
+    fn interrupt_skew_ticks(&self, _core: &Core) -> i32 {
         -4
     }
 
