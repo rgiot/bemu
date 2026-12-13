@@ -244,6 +244,8 @@ pub struct Asic {
     hsync: bool,
     /// The line was PRI's while HSYNC was on, at the previous microsecond.
     raster_match: bool,
+    /// HSYNC was on during the last character (C0=R0) of the line that just ended.
+    hsync_at_line_end: bool,
     /// Microseconds before the programmable raster interrupt.
     raster_countdown: Option<u8>,
     /// Microseconds since the HSYNC started, while the DMA channels work.
@@ -276,6 +278,7 @@ impl Default for Asic {
             ga_interrupt: false,
             hsync: false,
             raster_match: false,
+            hsync_at_line_end: false,
             raster_countdown: None,
             dma_us: None,
             dma_active: [false; 3],
@@ -678,8 +681,21 @@ impl Asic {
         // the raster interrupt is asked when the line is PRI's while HSYNC is on: from the HSYNC
         // start on that line, or from the line start when the previous line's HSYNC runs over
         // into it (ACE-DL: R2=51 and a width of 14, the HSYNC ending on C0=0; RE-WIRED, Benediction
-        // 2026, writes its split line for each line just after this interrupt and relies on it)
-        let matches = hsync
+        // 2026, writes its split line for each line just after this interrupt and relies on it).
+        // An HSYNC that ends on the line's last character (C0=R0) still meets the next line at
+        // its start: CRTC 3 (Benediction 2017) has R2=50 and a width of 14, and its PRI=2 must
+        // bring its per-line split loop (SPLT, SSA, and the scroll that makes up for C9) into line
+        // 2, as its source says ("split screen ligne 2+1->3"). A line later, every line showed the
+        // row one RA further on (its spheres, its wobbler, its plasma's first line, its Wolverine
+        // picture), where ACE-DL shows them right.
+        let regs = crtc.registers();
+        let at_line_start = counters.hcc == 0 && self.hsync_at_line_end;
+        if counters.hcc == regs[0] {
+            self.hsync_at_line_end = hsync;
+        } else if counters.hcc == 0 {
+            self.hsync_at_line_end = false;
+        }
+        let matches = (hsync || at_line_start)
             && self.pri != 0
             && line_number(counters.vcc, counters.vlc) == u16::from(self.pri);
         if matches && !self.raster_match {
@@ -1672,6 +1688,11 @@ mod test {
         assert!(
             (vcc, vlc) == (0, 1) && hcc < 4,
             "line 0's HSYNC running over into line 1: {hcc}"
+        );
+        let (vcc, vlc, hcc) = raster_interrupt_position(50);
+        assert!(
+            (vcc, vlc) == (0, 1) && hcc < 4,
+            "line 0's HSYNC ending on its last character still meets line 1: {hcc}"
         );
     }
 }
