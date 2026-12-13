@@ -486,21 +486,14 @@ impl Machine {
     }
 
     /// One frame nobody sees: no pixels are generated (the sync, the sound and the interrupts go on).
-    /// A light gun plugged sees the screen, so its frames are drawn all the same (Target Plus
-    /// reads the gun on one frame in two: skipping those would blind it).
+    /// A light gun plugged sees the screen, so its frames are drawn all the same.
     pub fn run_frame_hidden(&mut self, input: &Input) {
-        if self.motherboard.joystick_port().is_some_and(|device| device.sees_the_screen()) {
+        if !crate::frame::can_run_unseen(&self.motherboard) {
             self.run_frame(input);
             return;
         }
         self.apply(input);
-        self.motherboard.set_video(false);
-        let end = self.motherboard.t_state_counter().value() + FRAME_T_STATES;
-        while self.motherboard.t_state_counter().value() < end {
-            self.motherboard.execute_next_opcode_no_video();
-        }
-        self.motherboard.take_io_writes().for_each(drop);
-        self.motherboard.set_video(true);
+        crate::frame::run_unseen(&mut self.motherboard, FRAME_T_STATES);
     }
 
     /// The sound of the frames run since the last call (stereo, interleaved).

@@ -30,9 +30,10 @@ use crate::cli::{Args, FrontendKind};
 use crate::frontend;
 use crate::frontend::{Frontend, MinifbFrontend};
 use crate::{
-    export_samples, finish_printer_export, finish_wav, finish_ym, open_audio, play_frame_audio,
-    recording_wav, recording_ym, start_wav, start_ym, stop_requested, type_due_keys,
-    viewing_monitor, AudioOut, Reloader, Typist, FRAME_SHOWN_EVERY, FRAME_T_STATES, RECORD_AUDIO,
+    exact_monitor, export_samples, finish_printer_export, finish_wav, finish_ym, open_audio,
+    play_frame_audio, recording_wav, recording_ym, start_wav, start_ym, stop_requested,
+    type_due_keys, viewing_monitor, AudioOut, Reloader, Typist, FRAME_SHOWN_EVERY, FRAME_T_STATES,
+    RECORD_AUDIO,
 };
 
 /// Frame skip: the most frames in a row made without a picture (a picture at least every third).
@@ -40,30 +41,19 @@ const MAX_HIDDEN_FRAMES: usize = 2;
 
 /// Whether the next frame is made without a picture: `wanted` (frame skip is on, nothing needs the
 /// picture, the machine is behind) and fewer than [`MAX_HIDDEN_FRAMES`] came just before.
-fn skip_picture(wanted: bool, hidden_run: usize) -> bool {
-    wanted && hidden_run < MAX_HIDDEN_FRAMES
+/// The window's monitor: exact for the debug server, else for a picture to look at with
+/// `settings`' knobs.
+fn window_monitor(exact: bool, settings: &HostSettings) -> CrtMonitor {
+    if exact {
+        exact_monitor()
+    } else {
+        viewing_monitor(settings.black_level, (settings.hhold, settings.vhold))
+            .with_brightness(settings.brightness)
+    }
 }
 
-#[cfg(test)]
-mod frame_skip_tests {
-    use super::*;
-
-    /// A machine always behind shows a picture every third frame, never two frames in a row without.
-    #[test]
-    fn a_picture_comes_at_least_every_third_frame() {
-        let mut run = 0;
-        let mut pictures = Vec::new();
-        for frame in 0..9 {
-            let skipped = skip_picture(true, run);
-            run = if skipped { run + 1 } else { 0 };
-            if !skipped {
-                pictures.push(frame);
-            }
-        }
-        assert_eq!(pictures, [2, 5, 8]);
-        // not behind (or not wanted): every picture
-        assert!((0..9).all(|_| !skip_picture(false, 0)));
-    }
+fn skip_picture(wanted: bool, hidden_run: usize) -> bool {
+    wanted && hidden_run < MAX_HIDDEN_FRAMES
 }
 
 /// What the commands act on.
@@ -484,14 +474,7 @@ impl Window {
     /// The machine of a script that ends goes on as the window's.
     fn adopt(&mut self, mut runner: CslRunner, core: &mut Core) {
         *core.motherboard = bemu::frame::end_script(&mut runner);
-        self.monitor = if self.exact_monitor {
-            let mut monitor = CrtMonitor::default();
-            monitor.keep_full_frames();
-            monitor
-        } else {
-            viewing_monitor(core.settings.black_level, (core.settings.hhold, core.settings.vhold))
-                .with_brightness(core.settings.brightness)
-        };
+        self.monitor = window_monitor(self.exact_monitor, &core.settings);
     }
 
     /// The script to its next frame (a frame's time at most): the frame, if one completed.
@@ -653,14 +636,7 @@ impl Window {
             || exact != self.exact_monitor
         {
             self.exact_monitor = exact;
-            self.monitor = if exact {
-                let mut monitor = CrtMonitor::default();
-                monitor.keep_full_frames();
-                monitor
-            } else {
-                viewing_monitor(wanted.black_level, (wanted.hhold, wanted.vhold))
-                    .with_brightness(wanted.brightness)
-            };
+            self.monitor = window_monitor(exact, &wanted);
         }
         if wanted.fullscreen != applied.fullscreen {
             self.window.set_fullscreen(wanted.fullscreen);
@@ -905,14 +881,11 @@ pub fn run_window(
         core.gui = gui.is_some();
     }
     // The debug server's pictures stay exact: no lifted black.
-    let mut monitor = if has_server {
-        CrtMonitor::default()
+    let monitor = if has_server {
+        exact_monitor()
     } else {
         viewing_monitor(args.black_level, (args.hhold, args.vhold))
     };
-    if has_server {
-        monitor.keep_full_frames();
-    }
     let filter = mode.filter_on(gpu, args.curvature(), args.afterglow());
     let (fw, fh) = filter.output_size();
     let mut window = Window {
@@ -1106,14 +1079,7 @@ pub fn run_window(
         if core.debugger.paused() {
             // stopped (F8, a breakpoint, the debugger): the window and its menus stay alive
             // the beam where the monitor stopped: for the windows (CRTC, Beam)
-            let (x, line) = window.monitor.beam();
-            let (crop_x, crop_y) = window.monitor.crop_origin();
-            core.debugger.set_beam(Beam {
-                x,
-                line,
-                crop_x,
-                crop_y,
-            });
+            core.debugger.set_beam(Beam::of(&window.monitor));
             window.show_paused(&core.settings);
             std::thread::sleep(std::time::Duration::from_millis(15));
             continue;
@@ -1126,6 +1092,7 @@ pub fn run_window(
             && window.recorder.is_none()
             && window.series.is_none()
             && !core.debugger.is_active()
+            && bemu::frame::can_run_unseen(core.motherboard)
             && last_present.elapsed() < FRAME_SHOWN_EVERY;
         // Frame skip (Video > Skip frames when too slow), at the real speed: a machine behind real
         // time makes no picture for some frames, two in a row at most, so that the program keeps
@@ -1144,28 +1111,20 @@ pub fn run_window(
             && window.series.is_none()
             && window.overlay.is_none()
             && !core.debugger.is_active()
+            && bemu::frame::can_run_unseen(core.motherboard)
             && window.behind(&core.settings, last_turn);
         let skipped = skip_picture(skipped, hidden_run);
         hidden_run = if skipped { hidden_run + 1 } else { 0 };
-        core.motherboard.set_video(!(unseen || skipped));
         if skipped {
-            let end = core.motherboard.t_state_counter().value() + FRAME_T_STATES;
-            while core.motherboard.t_state_counter().value() < end {
-                core.motherboard.execute_next_opcode_no_video();
-            }
+            bemu::frame::run_unseen(core.motherboard, FRAME_T_STATES);
             let samples = core.motherboard_mut().take_audio_samples();
             export_samples(core.motherboard_mut(), &samples);
-            core.motherboard.take_io_writes().for_each(drop);
             window.play(&core.settings, &samples);
             continue;
         }
         if unseen {
-            let end = core.motherboard.t_state_counter().value() + FRAME_T_STATES;
-            while core.motherboard.t_state_counter().value() < end {
-                core.motherboard.execute_next_opcode_no_video();
-            }
+            bemu::frame::run_unseen(core.motherboard, FRAME_T_STATES);
             core.motherboard.take_audio_samples();
-            core.motherboard.take_io_writes().for_each(drop);
             continue;
         }
         let frame = if core.csl.is_some() {
@@ -1285,5 +1244,27 @@ pub fn run_window(
                 missing as f64 / audio.config().sample_rate as f64
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod frame_skip_tests {
+    use super::*;
+
+    /// A machine always behind shows a picture every third frame, never two frames in a row without.
+    #[test]
+    fn a_picture_comes_at_least_every_third_frame() {
+        let mut run = 0;
+        let mut pictures = Vec::new();
+        for frame in 0..9 {
+            let skipped = skip_picture(true, run);
+            run = if skipped { run + 1 } else { 0 };
+            if !skipped {
+                pictures.push(frame);
+            }
+        }
+        assert_eq!(pictures, [2, 5, 8]);
+        // not behind (or not wanted): every picture
+        assert!((0..9).all(|_| !skip_picture(false, 0)));
     }
 }

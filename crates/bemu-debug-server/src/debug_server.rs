@@ -262,6 +262,20 @@ pub struct Beam {
     pub crop_y: usize,
 }
 
+impl Beam {
+    /// Where `monitor`'s beam is, and the origin of its cropped picture.
+    pub fn of(monitor: &Monitor) -> Self {
+        let (x, line) = monitor.beam();
+        let (crop_x, crop_y) = monitor.crop_origin();
+        Self {
+            x,
+            line,
+            crop_x,
+            crop_y,
+        }
+    }
+}
+
 /// Ticks of the monitor in one NOP (1us), NOPs in a line and lines in a
 /// standard frame: 64 NOPs a line, 19968 a frame.
 pub(crate) const BEAM_TICKS_PER_NOP: usize = 16;

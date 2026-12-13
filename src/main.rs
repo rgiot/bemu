@@ -84,6 +84,13 @@ fn viewing_monitor(black_level: u8, holds: (i8, i8)) -> CrtMonitor {
         .with_holds(holds.0, holds.1)
 }
 
+/// The monitor of the debug server's pictures: exact (no lifted black), its frames whole.
+fn exact_monitor() -> CrtMonitor {
+    let mut monitor = CrtMonitor::default();
+    monitor.keep_full_frames();
+    monitor
+}
+
 fn insert_disc(path: &str, drive: FdcDrive, motherboard: &mut bemu::motherboard::Motherboard) {
     let image = load_disc_file(path).unwrap_or_else(|e| panic!("{e}"));
     motherboard.fdc_mut().insert_image(drive, Some(image));
@@ -990,13 +997,7 @@ fn run_headless(
             while motherboard.t_state_counter().value() < target_t_states && !stop_requested() {
                 type_due_keys(typist, motherboard);
                 poll_sound_export(motherboard);
-                let mut frame = None;
-                motherboard.execute_next_opcode_with_video(|(rgb, sync)| {
-                    monitor.receive(rgb, sync);
-                    if frame.is_none() {
-                        frame = monitor.take_frame();
-                    }
-                });
+                let frame = bemu::frame::step_video(motherboard, &mut monitor);
                 if let Some(overlay) = &mut overlay {
                     bemu::frame::note_io_writes(overlay, motherboard, &monitor);
                 }
@@ -1042,15 +1043,7 @@ fn run_headless(
         {
             type_due_keys(typist, motherboard);
             poll_sound_export(motherboard);
-            motherboard.execute_next_opcode_with_video(|(rgb, sync)| {
-                monitor.receive(rgb, sync);
-                // take_frame() consumes it: a later tick within this same
-                // multi-tick opcode would otherwise immediately overwrite
-                // a just-captured frame with the None the second take gives.
-                if frame.is_none() {
-                    frame = monitor.take_frame();
-                }
-            });
+            frame = bemu::frame::step_video(motherboard, &mut monitor);
             if let Some(overlay) = &mut overlay {
                 bemu::frame::note_io_writes(overlay, motherboard, &monitor);
             }
@@ -1123,13 +1116,7 @@ fn run_recording(
     let mut monitor = viewing_monitor(black_level, holds);
     while motherboard.t_state_counter().value() < target_t_states && !stop_requested() {
         type_due_keys(typist, motherboard);
-        let mut frame = None;
-        motherboard.execute_next_opcode_with_video(|(rgb, sync)| {
-            monitor.receive(rgb, sync);
-            if frame.is_none() {
-                frame = monitor.take_frame();
-            }
-        });
+        let frame = bemu::frame::step_video(motherboard, &mut monitor);
         if let Some(frame) = frame {
             filter.render(&frame, &mut buffer);
             let samples = motherboard.take_audio_samples();
@@ -1212,8 +1199,7 @@ fn run_debug_server(
     reloader: &mut Option<Reloader>,
 ) {
     ctrlc::set_handler(|| STOP.store(true, std::sync::atomic::Ordering::Relaxed)).ok();
-    let mut monitor = CrtMonitor::default();
-    monitor.keep_full_frames();
+    let mut monitor = exact_monitor();
     let frame_duration = std::time::Duration::from_micros(19_968);
     let mut deadline = std::time::Instant::now();
     while !stop_requested() && !server.quit_requested() {

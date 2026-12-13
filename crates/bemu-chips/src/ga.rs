@@ -1664,7 +1664,7 @@ impl GateArray {
                             VideoMode::Mode1 => 2,
                             VideoMode::Mode2 => 1,
                         };
-                        (step as usize) % width == 0
+                        (step as usize).is_multiple_of(width)
                     }
                     None => true,
                 };
