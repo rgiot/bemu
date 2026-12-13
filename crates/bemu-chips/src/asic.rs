@@ -422,12 +422,13 @@ impl Asic {
     /// The vectored interrupt bug (CPCWiki "Plus Vectored Interrupt Bug", gerald's logic analyser):
     /// with the interrupted code where A13=0, the ASIC sees two acknowledges and the second one
     /// gets DMA channel 0's vector (4) instead of the raster's; with A13=1 (`pc` bit 13 set) it
-    /// does not happen. Not modelled, from the same page: it spares one-byte instructions without
-    /// a memory access (HALT included), and with IVR bit 0 clear it can hit DMA interrupts too.
-    pub fn acknowledge(&mut self, pc: u16) -> u8 {
+    /// does not happen, nor after a one-byte instruction without a memory access, HALT included
+    /// (`spared`). FlowLIB (the CRTC 3 demo) checks all three to tell a real Plus from an emulator.
+    /// Not modelled, from the same page: with IVR bit 0 clear it can hit DMA interrupts too.
+    pub fn acknowledge(&mut self, pc: u16, spared: bool) -> u8 {
         let source = if self.ga_interrupt {
             self.raster_acknowledged = true;
-            if pc & 0x2000 != 0 {
+            if spared || pc & 0x2000 != 0 {
                 6
             } else {
                 4
@@ -1422,7 +1423,7 @@ mod test {
         assert_eq!(psg.register(0), 0x42);
         assert_eq!(lines, 7, "LOAD, REPEAT, (LOAD, LOOP) twice, INT|STOP");
         assert!(asic.dma_interrupt());
-        assert_eq!(asic.acknowledge(0x2000) & 7, 4, "channel 0's vector");
+        assert_eq!(asic.acknowledge(0x2000, false) & 7, 4, "channel 0's vector");
         assert!(
             !asic.dma_interrupt(),
             "cleared by the acknowledge, IVR bit 0 being clear"
@@ -1587,8 +1588,9 @@ mod test {
         let mut video = AsicVideo::default();
         asic.write(&mut video, 0x6805, 0x40);
         asic.note_ga_interrupt(true);
-        assert_eq!(asic.acknowledge(0x2345), 0x46);
-        assert_eq!(asic.acknowledge(0x1345), 0x44);
+        assert_eq!(asic.acknowledge(0x2345, false), 0x46);
+        assert_eq!(asic.acknowledge(0x1345, false), 0x44);
+        assert_eq!(asic.acknowledge(0x1345, true), 0x46, "after a HALT");
     }
 
     #[test]

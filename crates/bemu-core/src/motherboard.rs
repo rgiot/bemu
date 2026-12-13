@@ -1431,8 +1431,9 @@ impl Motherboard {
                     // an interrupt acknowledge: the IM 2 vector is what a card puts on the bus,
                     // or the CPC+'s ASIC (the interrupt's source)
                     if let Some(asic) = &mut self.asic {
+                        let spared = self.cpu.last_instruction_is_one_byte_without_memory_access();
                         self.cpu
-                            .set_interrupt_vector(Some(asic.acknowledge(self.cpu.pc())));
+                            .set_interrupt_vector(Some(asic.acknowledge(self.cpu.pc(), spared)));
                     } else if let Some(port) = &self.expansion_port {
                         self.cpu.set_interrupt_vector(port.driven_data());
                     }
