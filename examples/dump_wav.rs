@@ -9,7 +9,7 @@
 //!                        e.g. --type 'run"disc\n'
 //!   --type-at <N>        emulated second at which to type (default 3)
 //!   --seconds <N>        emulated seconds to record (default 10)
-//!   --rate <Hz>          output sample rate (default 44100)
+//!   --rate <Hz>          output sample rate (default 192000, as bemu)
 //!   --stereo             CPC stereo socket wiring (A left, B centre, C
 //!                        right) instead of the internal speaker's mono
 //! ```
@@ -55,7 +55,7 @@ fn parse_args() -> Args {
         text: None,
         type_at: 3.0,
         seconds: 10.0,
-        rate: 44_100,
+        rate: bemu::psg::OUTPUT_RATE_HZ,
         stereo: false,
         output: String::new(),
     };

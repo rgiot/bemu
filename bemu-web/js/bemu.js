@@ -1053,7 +1053,12 @@ export class Bemu {
                 this.#preparedAudioContext = null;
                 if (!context) {
                     if (typeof AudioContext === 'undefined') throw new Error('Web Audio is not available in this browser.');
-                    context = new AudioContext({ latencyHint: 'interactive' });
+                    // 192kHz, as every bemu frontend; a browser that refuses it gets its own rate
+                    try {
+                        context = new AudioContext({ latencyHint: 'interactive', sampleRate: 192000 });
+                    } catch {
+                        context = new AudioContext({ latencyHint: 'interactive' });
+                    }
                 }
                 if (!context.audioWorklet) {
                     throw new Error('AudioWorklet is unavailable. Serve this page over HTTPS or use localhost, and check browser support.');

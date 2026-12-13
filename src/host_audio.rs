@@ -116,10 +116,10 @@ mod device {
             let device = cpal::default_host()
                 .default_output_device()
                 .ok_or("no audio output device")?;
-            let supported = device.default_output_config().map_err(|e| e.to_string())?;
+            let supported = output_config(&device)?;
             let stream_config = supported.config();
             let rate = stream_config.sample_rate;
-            // Match the device's own rate: no second resampling stage.
+            // The PSG produces the device's own rate: no second resampling stage.
             let config = if stream_config.channels >= 2 {
                 AudioConfig::stereo(rate)
             } else {
@@ -172,7 +172,30 @@ mod device {
         }
     }
 
-    fn build<T: SizedSample + FromSample<f32>>(
+    /// The device's configuration at [`bemu::psg::OUTPUT_RATE_HZ`] (192kHz), in its default
+    /// sample format and channels where it can; else its default configuration.
+    fn output_config(device: &cpal::Device) -> Result<cpal::SupportedStreamConfig, String> {
+        let default = device.default_output_config().map_err(|e| e.to_string())?;
+        let rate = bemu::psg::OUTPUT_RATE_HZ;
+        let mut ranges: Vec<_> = device
+            .supported_output_configs()
+            .map(|ranges| ranges.collect())
+            .unwrap_or_default();
+        // the default's format and channels first, then stereo before mono
+        ranges.sort_by_key(|range| {
+            (
+                range.sample_format() != default.sample_format(),
+                range.channels() != default.channels(),
+                range.channels() < 2,
+            )
+        });
+        Ok(ranges
+            .into_iter()
+            .find_map(|range| range.try_with_sample_rate(rate))
+            .unwrap_or(default))
+    }
+
+        fn build<T: SizedSample + FromSample<f32>>(
         device: &cpal::Device,
         config: &cpal::StreamConfig,
         queue: &Arc<Mutex<FrameQueue>>,

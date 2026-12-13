@@ -104,6 +104,12 @@ pub(crate) const PSG_CLOCK_HZ: u32 = 1_000_000;
 pub(crate) const CLOCKS_PER_STEP: u8 = 8;
 const STEP_RATE_HZ: u32 = PSG_CLOCK_HZ / CLOCKS_PER_STEP as u32;
 
+/// The output rate every frontend asks for (the device's, the browser's, libretro's, the
+/// recordings'): 192kHz. Below the resampler's passband edge the sound is the same at any
+/// rate; above, 192kHz keeps the AY's content up to 67kHz for what comes after (a host's
+/// own filters, a recording processed later), as on a capture of the real machine.
+pub const OUTPUT_RATE_HZ: u32 = 192_000;
+
 /// What [`Psg::take_samples`] produces.
 ///
 /// Resampling: the channel levels are a 1MHz piecewise-constant signal,

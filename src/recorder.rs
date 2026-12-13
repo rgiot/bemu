@@ -188,6 +188,10 @@ impl Recorder {
                 .arg(&path);
             self.audio = Some((config, path, out));
         }
+        if self.audio.is_some() {
+            // the codecs of videos (MP3, AAC, Opus) go up to 48kHz: ffmpeg resamples the 192kHz
+            mux.args(["-ar", "48000"]);
+        }
         if uses_ace_settings(&self.output) {
             let (aspect_width, aspect_height) = if self.plus { PLUS_ASPECT } else { CPC_ASPECT };
             // an even width, as yuv420p needs

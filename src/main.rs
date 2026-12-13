@@ -1064,7 +1064,7 @@ fn run_headless(
 }
 
 /// The format the PSG is recorded in when no audio device dictates it.
-const RECORD_AUDIO: fn() -> AudioConfig = || AudioConfig::stereo(48_000);
+const RECORD_AUDIO: fn() -> AudioConfig = || AudioConfig::stereo(bemu::psg::OUTPUT_RATE_HZ);
 
 fn start_recorder(
     path: &str,
