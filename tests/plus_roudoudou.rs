@@ -5,7 +5,8 @@
 //! Two ACE captures, taken a few seconds apart, are kept for each test: only the pixels where they
 //! agree are compared (the rest is animated), out of the areas `IGNORED` lists; for the tests
 //! that `ANIMATED` lists, all of each capture, with the closest of bemu's frames. The pictures are
-//! aligned as ACE's 766x544 screen sits in bemu's 768x544 one: bemu = ACE + (1, 4).
+//! aligned as ACE's 766x544 screen sits in bemu's 768x544 one: bemu = ACE + (0, 4) (it was
+//! (1, 4) before the Plus gave its pixels a tick sooner).
 //!
 //! The tests are slow (seconds of emulated time each): they are ignored by default, run them with
 //! `cargo test --release --test plus_roudoudou -- --ignored --nocapture`. A test passes when at
@@ -20,7 +21,7 @@ use image::{Rgb, RgbImage};
 const DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/validation/plus_roudoudou");
 
 /// Where ACE's picture is in bemu's.
-const ACE_OFFSET: (u32, u32) = (1, 4);
+const ACE_OFFSET: (u32, u32) = (0, 4);
 
 /// Two pixels differ when their RGB values are this far apart, summed.
 const PIXEL_TOLERANCE: i32 = 60;

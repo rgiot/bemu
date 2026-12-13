@@ -33,7 +33,7 @@ the wait-state wedges; sprites: the magnified red sprite and its 3 thin copies).
 `ace/NAME_1.png` and `ace/NAME_2.png` are ACE-DL's screen (web API `getScreen`, debug grid off),
 taken a few seconds apart once the program runs. Only the pixels where the two agree are compared:
 the rest (the sprites' animation) moves. ACE's 766x544 screen sits in bemu's 768x544 one at
-(1, 4).
+(0, 4).
 
 The photo of atboot reads IR=0000 and AF=0040 at boot, as ACE does; its other registers (SP=BFFE,
 IX=BFFE, IY=A67C, BC=0100...) differ from ACE's (SP=C000, IX=IY=FFFF, the others 0000): the

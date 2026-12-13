@@ -1,7 +1,7 @@
 //! Amstrad's Arnold 5 Diagnostic ROM v1.3, the CPC+ factory test cartridge
 //! (`validation/plus_arnold5`): its tests are entered from its menu on a 6128+ and bemu's picture
 //! is compared with ACE-DL's (`ace/`), aligned as ACE's 766x544 screen sits in bemu's 768x544 one:
-//! bemu = ACE + (1, 4).
+//! bemu = ACE + (0, 4).
 //!
 //! The menu misses presses that come too close (its own debounce), so the harness moves its bar
 //! one press at a time and reads where it is from the picture.
@@ -14,7 +14,7 @@ use image::{Rgb, RgbImage};
 const DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/validation/plus_arnold5");
 
 /// Where ACE's picture is in bemu's.
-const ACE_OFFSET: (u32, u32) = (1, 4);
+const ACE_OFFSET: (u32, u32) = (0, 4);
 
 /// Two pixels differ when their RGB values are this far apart, summed.
 const PIXEL_TOLERANCE: i32 = 60;

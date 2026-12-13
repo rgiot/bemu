@@ -549,6 +549,18 @@ pub(crate) const INTERRUPT_AFTER_HSYNC_TICKS: u32 = 9 - HSYNC_GA_DELAY_TICKS as 
 /// pixel-identical to AMSpiriT Lite's on this tick, and drift away on both sides.
 pub(crate) const GA_WRITE_LATCH_CLOCK: u8 = 10;
 
+/// The CPC+'s Gate Array, in its ASIC, gives its pixels a tick sooner than the 40010 (a shorter
+/// output pipeline, [`PALETTE_LOOKUP_LAG_TICKS`] minus this) and takes a register write
+/// [`PLUS_GA_WRITE_LATCH_CLOCK`] 2 ticks earlier. Shaker's A9 on a 6128+ (split rasters on ink 0
+/// written with OUTI, OUT (C),r and OUT (n),A) is then AMSpiriT Lite's to the pixel: its picture a
+/// pixel left of a CPC's, its bars two. I-Loop (CPC+, colour changes along the line with OUT
+/// (C),r) then has AMSpiriT's edges, and Roudoudou's tests match ACE-DL with its picture where
+/// AMSpiriT's is (ACE + (0, 4)).
+pub(crate) const PLUS_PIXELS_SOONER_TICKS: usize = 1;
+
+/// See [`PLUS_PIXELS_SOONER_TICKS`].
+pub(crate) const PLUS_GA_WRITE_LATCH_CLOCK: u8 = GA_WRITE_LATCH_CLOCK - 2;
+
 /// The phase of CCLK (the CRTC's character clock) in the Gate Array's 16-tick cycle, against the
 /// CPU clock: the CRTC counts on the CPU's microsecond boundary, as in the 40010's sequencer (CCLK
 /// switches within a tick of it). An `OUT (C),r` then reaches the CRTC on the 2nd T-state of the
@@ -1985,8 +1997,23 @@ impl GateArray {
     }
 
     /// Become the CPC+'s ASIC (its palette, sprites, soft scroll, RMR2), or a Gate Array again.
+    /// The tick of the cycle on which the Gate Array takes a register write: the CPC+'s, in its
+    /// ASIC, takes it earlier (see [`PLUS_GA_WRITE_LATCH_CLOCK`]).
+    fn latch_clock(&self) -> u8 {
+        if self.plus.is_some() {
+            PLUS_GA_WRITE_LATCH_CLOCK
+        } else {
+            GA_WRITE_LATCH_CLOCK
+        }
+    }
+
     pub fn set_plus(&mut self, plus: bool) {
         self.plus = plus.then(Default::default);
+        self.lookup_lag = if plus {
+            PALETTE_LOOKUP_LAG_TICKS - PLUS_PIXELS_SOONER_TICKS
+        } else {
+            PALETTE_LOOKUP_LAG_TICKS
+        };
     }
 
     pub fn plus(&self) -> Option<&crate::asic::AsicVideo> {
@@ -2180,7 +2207,7 @@ impl Chip for GateArray {
         if !self.get_pin(GateArrayPin::Neg_RD) {
             // the CPC+: an IN writes, the value the ASIC reads (see `AsicVideo::bus_value`)
             if let Some(value) = self.plus.as_ref().map(|plus| plus.bus_value) {
-                if !self.write_seen && self.clock == GA_WRITE_LATCH_CLOCK {
+                if !self.write_seen && self.clock == self.latch_clock() {
                     self.write_seen = true;
                     self.write_register(value);
                 }
@@ -2198,7 +2225,7 @@ impl Chip for GateArray {
             // by roughly an order of magnitude (stderr I/O in a hot path).
         } else {
             // out expected: latched on the GA's own tick, once per bus cycle
-            if !self.write_seen && self.clock == GA_WRITE_LATCH_CLOCK {
+            if !self.write_seen && self.clock == self.latch_clock() {
                 self.write_seen = true;
                 self.write_register(self.get_data_from_pins());
             }
@@ -2741,3 +2768,4 @@ mod test {
         );
     }
 }
+
