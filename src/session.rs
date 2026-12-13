@@ -308,6 +308,23 @@ impl Window {
         }
     }
 
+    /// The window closing with videos still being encoded: it stays, the machine stopped, with
+    /// the encoding's bar, until they are written. The interface goes on answering, but its
+    /// commands are not run: bemu is ending.
+    fn show_encodings(&mut self, core: &Core, bus: &mut CommandBus) {
+        if self.encodings.is_empty() || !self.window.shows_after_close() {
+            return;
+        }
+        self.notify("bemu ends once the video is written".into(), false);
+        while !self.encodings.is_empty() {
+            self.poll_encodings();
+            self.window.poll_input();
+            self.interface(core, bus);
+            self.show_paused(&core.settings);
+            std::thread::sleep(std::time::Duration::from_millis(15));
+        }
+    }
+
     /// Waits for the videos being encoded (the window is closing), on the terminal.
     fn wait_encodings(&mut self) {
         if self.encoding_shown.take().is_some() {
@@ -1210,7 +1227,9 @@ pub fn run_window(
     for recording in core.recording.clone() {
         window.stop_recording(recording, &mut core);
     }
-    // a video stopped (now or before) is written before bemu ends
+    // a video stopped (now or before) is written before bemu ends: the window stays, with its
+    // bar, until then (else the terminal says how far it is)
+    window.show_encodings(&core, &mut bus);
     window.wait_encodings();
     // the windows as they are, for the next session
     #[cfg(feature = "gui")]

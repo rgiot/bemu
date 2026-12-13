@@ -21,6 +21,12 @@ pub trait Frontend {
     /// Whether the user has not closed the window.
     fn is_open(&self) -> bool;
 
+    /// Whether the window can still be drawn, and its interface used, once the user closed it
+    /// (closing only asked bemu to end): it then shows what bemu finishes before ending.
+    fn shows_after_close(&self) -> bool {
+        false
+    }
+
     /// Cap `present` (and so input polling) to `fps` calls per second;
     /// 0 for no cap.
     fn set_target_fps(&mut self, fps: usize);
