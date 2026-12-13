@@ -285,7 +285,8 @@ pub trait CrtcChip: Debug + Send {
     /// down: negative when this chip's interrupt comes earlier than the others'. Measured on real
     /// machines (the user's photos of INTPOS2 and INTREP: on a CRTC 2 an interrupt lands one
     /// microsecond earlier in some alignments than on a CRTC 1, the same program and the same R3).
-    fn interrupt_skew_ticks(&self) -> i32 {
+    /// It is read when the Gate Array sees the HSYNC end, `core` as it is then.
+    fn interrupt_skew_ticks(&self, _core: &Core) -> i32 {
         0
     }
 
