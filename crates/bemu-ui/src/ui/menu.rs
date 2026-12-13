@@ -124,6 +124,12 @@ fn level(
     buttons
 }
 
+/// The items and submenus of the menu at `path` (`["Machine", "CRTC"]`), as the bar shows
+/// them: for the status bar's menus.
+pub(crate) fn items(ui: &mut egui::Ui, path: &[&str], target: &dyn CommandTarget, bus: &mut CommandBus) {
+    level(ui, path, target, bus);
+}
+
 /// A blank as wide as a check box less the button's padding: a plain item's text starts where a
 /// check box's or a radio button's does.
 fn indent(ui: &egui::Ui) -> egui::Atom<'static> {

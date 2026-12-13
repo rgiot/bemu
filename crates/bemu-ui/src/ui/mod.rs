@@ -776,7 +776,7 @@ impl Gui {
         // the status bar, with the menus (shown and hidden together)
         self.status_height = if visible {
             egui::Panel::bottom("status")
-                .show(ui, |ui| chips::status_bar(ui, target))
+                .show(ui, |ui| chips::status_bar(ui, target, bus))
                 .response
                 .rect
                 .height()
@@ -1259,5 +1259,72 @@ mod tests {
                 gui.views.clear();
             }
         }
+    }
+
+    /// Where `text` is drawn in `output` (the centre of its first line), if anywhere.
+    fn text_at(output: &egui::FullOutput, text: &str) -> Option<egui::Pos2> {
+        fn find(shape: &egui::Shape, text: &str) -> Option<egui::Pos2> {
+            match shape {
+                egui::Shape::Text(t) if t.galley.text() == text => {
+                    Some(t.pos + t.galley.rect.center().to_vec2())
+                }
+                egui::Shape::Vec(shapes) => shapes.iter().find_map(|s| find(s, text)),
+                _ => None,
+            }
+        }
+        output.shapes.iter().find_map(|clipped| find(&clipped.shape, text))
+    }
+
+    /// The status bar's parts open their menus: a click on the CRTC, then on another type, gives
+    /// the machine that CRTC; a drive's menu lists its recent discs.
+    #[test]
+    fn the_status_bar_opens_the_menus_of_its_parts() {
+        let mut settings = HostSettings::default();
+        settings.media.recent_discs[0] = vec!["/somewhere/game.dsk".into()];
+        let mut target = Target(Motherboard::default(), bemu_commands::commands::debugger(), settings);
+        let mut bus = CommandBus::default();
+        let mut gui = Gui::new();
+        let mut time = 0.0;
+        let mut step = |gui: &mut Gui, target: &Target, bus: &mut CommandBus, events: Vec<egui::Event>| {
+            time += 0.02;
+            let raw = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1400.0, 756.0))),
+                time: Some(time),
+                focused: true,
+                events,
+                ..Default::default()
+            };
+            let mut output = gui.run(raw, target, bus);
+            output.textures_delta.clear();
+            output
+        };
+        let click = |pos: egui::Pos2| {
+            let button = |pressed| egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            };
+            vec![egui::Event::PointerMoved(pos), button(true), button(false)]
+        };
+        // a click on a part, then on an item of its menu
+        let mut choose = |gui: &mut Gui, target: &Target, bus: &mut CommandBus, part: &str, item: &str| {
+            let output = step(gui, target, bus, Vec::new());
+            let at = text_at(&output, part).unwrap_or_else(|| panic!("no {part} in the status bar"));
+            step(gui, target, bus, click(at));
+            let output = step(gui, target, bus, Vec::new());
+            let at = text_at(&output, item).unwrap_or_else(|| panic!("no {item} in the menu of {part}"));
+            step(gui, target, bus, click(at));
+        };
+        choose(&mut gui, &target, &mut bus, "CRTC 0", "CRTC 2");
+        bus.run(&mut target);
+        assert_eq!(target.0.crtc().crtc_type() as u8, 2);
+        choose(&mut gui, &target, &mut bus, "A: empty", "game.dsk");
+        bus.run(&mut target);
+        let reports: Vec<String> = bus.take_reports().map(|r| format!("{r:?}")).collect();
+        assert!(
+            reports.iter().any(|r| r.contains("game.dsk")),
+            "the recent disc was asked for: {reports:?}"
+        );
     }
 }

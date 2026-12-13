@@ -1,6 +1,50 @@
-//! The status bar: the machine, its speed, the drives' LEDs.
+//! The status bar: the machine, its speed, the drives' LEDs. A click on a part of it (the
+//! model, the CRTC, the Gate Array, the memory, the expansions, the tape, the cartridge, a
+//! drive) opens a menu of its choices: the menus' own items, the recent files first for a
+//! medium.
 
 use super::*;
+use bemu_commands::commands::{Arg, Command, CommandBus, CommandTarget};
+
+/// A part of the bar that opens a menu: `text`, scrolling under the pointer beyond `max_width`.
+fn part(ui: &mut egui::Ui, text: impl Into<String>, strong: bool, max_width: f32) -> egui::Response {
+    let marquee = crate::ui::marquee::Marquee::new(text).button().max_width(max_width);
+    if strong { marquee.strong() } else { marquee }.show(ui)
+}
+
+/// The menu of a part of the bar, opened by a click on it.
+fn part_menu(response: &egui::Response, content: impl FnOnce(&mut egui::Ui)) {
+    egui::Popup::menu(response)
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+        .show(content);
+}
+
+/// The recent `files` (the last first): a click runs `id` on the one chosen.
+fn recent_files(ui: &mut egui::Ui, bus: &mut CommandBus, id: &str, files: &[String], what: &str) {
+    if files.is_empty() {
+        ui.weak(format!("No recent {what}"));
+    }
+    for file in files {
+        let clicked = crate::ui::marquee::Marquee::new(short_name(file))
+            .button()
+            .max_width(380.0)
+            .show(ui)
+            .on_hover_text(file.as_str())
+            .clicked();
+        if clicked {
+            if let Ok(command) = Command::with_arg(id, Arg::Path(file.into())) {
+                bus.push(command);
+            }
+            ui.close();
+        }
+    }
+    ui.separator();
+}
+
+/// The items of the menu at `path` (`["Machine", "CRTC"]`), as the menu bar shows them.
+fn items(ui: &mut egui::Ui, path: &[&str], target: &dyn CommandTarget, bus: &mut CommandBus) {
+    crate::ui::menu::items(ui, path, target, bus);
+}
 
 /// The file name of a path or a name given (`games.zip#side b.dsk` → `side b.dsk`).
 fn short_name(name: &str) -> &str {
@@ -10,35 +54,44 @@ fn short_name(name: &str) -> &str {
 
 /// The status bar of the main window: the machine's configuration, the drives with their LED,
 /// the tape, and whether it runs.
-pub(crate) fn status_bar(ui: &mut egui::Ui, target: &dyn bemu_commands::commands::CommandTarget) {
+pub(crate) fn status_bar(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut CommandBus) {
     let mb = target.motherboard();
     let settings = target.settings();
     const GREEN: egui::Color32 = egui::Color32::from_rgb(60, 220, 90);
     const RED: egui::Color32 = egui::Color32::from_rgb(230, 60, 60);
+    let no_files: &[String] = &[];
     ui.horizontal(|ui| {
         // the tape and the recorder
         let motor = mb.ppi().get_data_c_from_pins() & 0x10 != 0;
-        if let Some(deck) = mb.tape_deck() {
-            led(ui, motor && deck.playing(), GREEN);
-            let name = settings
-                .and_then(|s| s.media.tape.as_deref())
-                .map(short_name)
-                .unwrap_or("tape");
-            crate::ui::marquee::Marquee::new(format!(
-                "{name} {:.0}/{:.0} s",
-                deck.position_seconds(),
-                deck.tape().duration_seconds()
-            ))
-            .max_width(240.0)
-            .show(ui);
-            crate::ui::widgets::rule(ui);
-        }
+        let deck = mb.tape_deck();
+        led(ui, motor && deck.is_some_and(|deck| deck.playing()), GREEN);
+        let text = match deck {
+            Some(deck) => {
+                let name = settings
+                    .and_then(|s| s.media.tape.as_deref())
+                    .map(short_name)
+                    .unwrap_or("tape");
+                format!(
+                    "{name} {:.0}/{:.0} s",
+                    deck.position_seconds(),
+                    deck.tape().duration_seconds()
+                )
+            }
+            None => "tape: none".to_owned(),
+        };
+        let tape = part(ui, text, false, 240.0).on_hover_text("The cassette deck: a click for its menu");
+        part_menu(&tape, |ui| {
+            let recent = settings.map_or(no_files, |s| &s.media.recent_tapes);
+            recent_files(ui, bus, "tape-insert", recent, "tape");
+            items(ui, &["File", "Tape"], target, bus);
+        });
+        crate::ui::widgets::rule(ui);
         if let Some(recorder) = mb.tape_recorder() {
             led(ui, motor, RED);
             ui.label(format!("REC {:.1} s", recorder.seconds()));
             crate::ui::widgets::rule(ui);
         }
-        // the machine
+        // the machine: each part its menu
         let crtc = mb.crtc();
         let ram = mb.total_ram_kb();
         let ga = match (mb.ga().plus(), mb.ga().gate_array_type()) {
@@ -46,11 +99,28 @@ pub(crate) fn status_bar(ui: &mut egui::Ui, target: &dyn bemu_commands::commands
             (None, bemu_chips::ga::GateArrayType::Ga40010) => "GA 40010",
             _ => "GA 40007/8",
         };
-        let mut machine = format!(
-            "CPC {} · CRTC {} · {ga} · {ram}K",
-            mb.model().name(),
-            crtc.crtc_type() as u8
-        );
+        let dot = |ui: &mut egui::Ui| {
+            ui.weak("·");
+        };
+        let model = part(ui, format!("CPC {}", mb.model().name()), false, 160.0)
+            .on_hover_text("The machine: a click for the platforms");
+        part_menu(&model, |ui| {
+            items(ui, &["Machine", "Platform"], target, bus);
+            ui.separator();
+            ui.menu_button("ROM language", |ui| items(ui, &["Machine", "ROM language"], target, bus));
+        });
+        dot(ui);
+        let crtc_part = part(ui, format!("CRTC {}", crtc.crtc_type() as u8), false, 80.0)
+            .on_hover_text(format!("{}: a click for the CRTC types", crtc.chip_name()));
+        part_menu(&crtc_part, |ui| items(ui, &["Machine", "CRTC"], target, bus));
+        dot(ui);
+        let ga_part = part(ui, ga, false, 100.0).on_hover_text("The Gate Array: a click for its versions");
+        part_menu(&ga_part, |ui| items(ui, &["Machine", "Gate Array"], target, bus));
+        dot(ui);
+        let ram_part = part(ui, format!("{ram}K"), false, 80.0)
+            .on_hover_text(format!("{ram}K of RAM: a click for the memory expansions"));
+        part_menu(&ram_part, |ui| items(ui, &["Machine", "Memory expansion"], target, bus));
+        dot(ui);
         let mut cards: Vec<&str> = Vec::new();
         #[cfg(feature = "ext-playcity")]
         if mb.has_expansion::<bemu_core::sound_cards::PlayCity>() {
@@ -105,23 +175,32 @@ pub(crate) fn status_bar(ui: &mut egui::Ui, target: &dyn bemu_commands::commands
         {
             cards.push("Digiblaster");
         }
-        if !cards.is_empty() {
-            machine.push_str(&format!(" · {}", cards.join(", ")));
+        let cards_text = if cards.is_empty() { "no expansion".to_owned() } else { cards.join(", ") };
+        let cards_part = part(ui, cards_text, false, (ui.available_width() * 0.3).max(80.0))
+            .on_hover_text("The expansions and the joystick port: a click for their menus");
+        part_menu(&cards_part, |ui| {
+            items(ui, &["Machine", "Expansions"], target, bus);
+            ui.separator();
+            ui.menu_button("Joystick", |ui| items(ui, &["Machine", "Joystick"], target, bus));
+        });
+        // a CPC+: its cartridge
+        if mb.model().is_plus() {
+            crate::ui::widgets::rule(ui);
+            let name = settings
+                .and_then(|s| s.media.cartridge.as_deref())
+                .map(short_name)
+                .unwrap_or("system cartridge");
+            let cartridge = part(ui, format!("cart: {name}"), false, 200.0)
+                .on_hover_text("The cartridge: a click for its menu");
+            part_menu(&cartridge, |ui| {
+                let recent = settings.map_or(no_files, |s| &s.media.recent_cartridges);
+                recent_files(ui, bus, "cartridge-insert", recent, "cartridge");
+                items(ui, &["File", "Cartridge"], target, bus);
+            });
         }
-        // what is left of the bar goes to the machine and the drives: half each at most
-        let room = ui.available_width() * 0.5;
-        crate::ui::marquee::Marquee::new(machine)
-            .max_width(room)
-            .show(ui)
-            .on_hover_text(format!(
-                "{} (CRTC type {}), {}K of RAM",
-                crtc.chip_name(),
-                crtc.crtc_type() as u8,
-                ram
-            ));
         // on the right, from the right edge: the drives, then how it runs
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            drive_leds(ui, target);
+            drive_leds(ui, target, bus);
             crate::ui::widgets::rule(ui);
             let paused = target
                 .debugger()
@@ -198,7 +277,7 @@ fn measured_speed(ui: &egui::Ui, mb: &bemu_core::motherboard::Motherboard, runni
 /// The drives, right to left (B at the edge): the LED lit while the motor turns for the drive
 /// addressed, blinking a moment when its head changes track; the disc's name (bold and `*` once
 /// written to).
-fn drive_leds(ui: &mut egui::Ui, target: &dyn bemu_commands::commands::CommandTarget) {
+fn drive_leds(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut CommandBus) {
     use bemu_chips::fdc::FdcDrive;
     const GREEN: egui::Color32 = egui::Color32::from_rgb(60, 220, 90);
     /// How long the LED blinks after a step.
@@ -240,12 +319,17 @@ fn drive_leds(ui: &mut egui::Ui, target: &dyn bemu_commands::commands::CommandTa
         let label = format!("{}: {text}", ["A", "B"][unit]);
         // a long name scrolls under the pointer instead of pushing the bar's other items off
         let response = if fdc.is_modified(drive) {
-            crate::ui::marquee::Marquee::new(format!("{label} *")).strong()
+            part(ui, format!("{label} *"), true, 260.0)
         } else {
-            crate::ui::marquee::Marquee::new(label)
-        }
-        .max_width(260.0)
-        .show(ui);
+            part(ui, label, false, 260.0)
+        };
+        let letter = ["A", "B"][unit];
+        part_menu(&response, |ui| {
+            let recent = settings.map_or(&[][..], |s| &s.media.recent_discs[unit][..]);
+            let id = format!("drive-{}-insert-recent", letter.to_ascii_lowercase());
+            recent_files(ui, bus, &id, recent, "disc");
+            items(ui, &["File", &format!("Drive {letter}")], target, bus);
+        });
         response.on_hover_text(format!(
             "drive {}: {}, track {}{}",
             ["A", "B"][unit],

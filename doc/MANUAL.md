@@ -180,6 +180,12 @@ The command palette shows each command's name, its id and what it does; a comman
 to choose (the CRTC, the speed, the rendering...) or an argument to give (an address, a number)
 asks it in a second step.
 
+Each part of the status bar is a menu too, as in most emulators: a click on the model, the
+CRTC, the Gate Array, the RAM or the cards opens the matching Machine menu (another CRTC, more
+RAM, a card plugged in), and a click on the tape, the cartridge or a drive lists the latest files
+opened there, then its File menu. The latest discs, tapes and cartridges (10 each) are kept in
+`session.json` and come back at every start, with or without arguments.
+
 The minifb frontend (`--frontend minifb`) has no menu: its function keys run the same commands.
 
 ## CPC Booster+ and MiniBooster
