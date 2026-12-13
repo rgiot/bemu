@@ -91,16 +91,17 @@ pub struct Motherboard {
     // and other chips tolerate being asked to "write"/"read" several times
     // for that one instruction because doing so is a no-op the 2nd+ time.
     // The FDC's command/result byte queues are not a no-op the 2nd time -
-    // these track whether the current bus request was already serviced so
-    // it's only acted on once, on its first tick.
-    fdc_write_active: bool,
+    // these track whether the current I/O request (to any port) was already
+    // serviced so it's only acted on once, on its first tick.
+    io_write_serviced: bool,
     /// Microseconds since the start and the PC jump trace (BEMU_TRACE_PC=<from us>)
     us: u64,
     trace_pc_from: Option<u64>,
     trace_pc_to: u64,
     trace_pc_min: i32,
     last_traced_pc: u16,
-    fdc_read_active: bool,
+    /// The input cycle under way was already serviced (as `io_write_serviced` for the reads).
+    io_read_serviced: bool,
     /// What a read of a port nothing decodes returns.
     floating_bus: u8,
     /// Memory writes the CPU made before their time (see `Z80::memory_write_delay`): address,
@@ -111,7 +112,7 @@ pub struct Motherboard {
     io_hold_ticks: u32,
     io_hold_seen_busy: bool,
     /// The byte latched onto the data bus for the currently active input
-    /// cycle (see `fdc_read_active`) - held steady and reused across the
+    /// cycle (see `io_read_serviced`) - held steady and reused across the
     /// cycle's repeated ticks instead of re-deriving it (which would
     /// re-invoke `Fdc::read_data` and advance its internal state each time).
     cached_input_byte: u8,
@@ -195,7 +196,7 @@ impl Default for Motherboard {
             expansion_port: None,
             printer_port: None,
             joystick_port: None,
-            fdc_write_active: false,
+            io_write_serviced: false,
             us: 0,
             trace_pc_from: std::env::var("BEMU_TRACE_PC")
                 .ok()
@@ -209,7 +210,7 @@ impl Default for Motherboard {
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(4),
             last_traced_pc: 0,
-            fdc_read_active: false,
+            io_read_serviced: false,
             floating_bus: 0xff,
             io_hold_ticks: 0,
             delayed_writes: Vec::new(),
@@ -1301,7 +1302,7 @@ impl Motherboard {
                 delay => self.delayed_writes.push((addr, byte, taken, delay)),
             }
             self.cpu.set_pin(Z80Pin::Neg_WR, true); // TODO do the real stuff - but here I am sure to not play with the data bus ...
-            self.fdc_write_active = false;
+            self.io_write_serviced = false;
         } else if self.cpu_request_byte_output() {
 
             // there is nothing to do there as the pin syncing method already did everything
@@ -1310,7 +1311,7 @@ impl Motherboard {
             // condition stays true for several consecutive ticks per single
             // `OUT` instruction (matching real M-cycle timing), so the
             // actual write only happens once, on the first such tick.
-            if !self.fdc_write_active {
+            if !self.io_write_serviced {
                 let addr = self.cpu.get_address_from_pins();
                 let byte = self.cpu.get_data_from_pins();
                 self.log_bus(BusAccessKind::IoWrite, addr, byte);
@@ -1347,9 +1348,9 @@ impl Motherboard {
                     self.fdc.write_data(byte);
                 }
             }
-            self.fdc_write_active = true;
+            self.io_write_serviced = true;
         } else {
-            self.fdc_write_active = false;
+            self.io_write_serviced = false;
         }
     }
 
@@ -1400,13 +1401,13 @@ impl Motherboard {
             }
             self.cpu.set_data_on_pins(byte);
             self.cpu.set_pin(Z80Pin::Neg_RD, true); // TODO do the real stuff - but here I am sure to not play with the data bus ...
-            self.fdc_read_active = false;
+            self.io_read_serviced = false;
         } else if self.cpu_request_byte_input() {
             // The request is held for the whole input cycle; `input_byte` (which can advance the
             // FDC's internal state) is called once, on the tick the Z80 latches the data bus: at
             // the end of the cycle's T3 (`INPUT_LATCH_TICKS`), the first tick for an interrupt
             // acknowledge. The byte is then held on the bus.
-            self.input_ticks = if self.fdc_read_active {
+            self.input_ticks = if self.io_read_serviced {
                 self.input_ticks + 1
             } else {
                 0
@@ -1443,9 +1444,9 @@ impl Motherboard {
             if latch {
                 self.cpu.set_pin(Z80Pin::Neg_RD, true);
             }
-            self.fdc_read_active = true;
+            self.io_read_serviced = true;
         } else {
-            self.fdc_read_active = false;
+            self.io_read_serviced = false;
         }
     }
 
@@ -2552,46 +2553,50 @@ impl Motherboard {
     /// Whatever's plugged into the expansion port, as the trait `Memory`
     /// itself needs to reach its (real, on-card) RAM/ROM - see
     /// `src/memory.rs`'s `Expansion` doc comment for why `Memory` never
-    /// owns this storage. Read-only: the write paths below need a `&mut`
-    /// version too, but a `&mut self` helper for that would conflict with
-    /// also borrowing `self.memory` mutably in the same call - they
-    /// destructure `self` into its `memory`/`large_ram_expansion` fields
-    /// directly instead, which the borrow checker can see are disjoint.
+    /// owns this storage. Read-only: a `&mut` version would conflict with
+    /// also borrowing `self.memory` mutably in the same call, so
+    /// [`Self::ram_write`] destructures `self` into its two fields instead,
+    /// which the borrow checker can see are disjoint.
     fn expansion_ram_source(&self) -> Option<&dyn Expansion> {
         self.large_ram_expansion
             .as_ref()
             .map(|e| e as &dyn Expansion)
     }
 
-    /// Write the databuffer in memory according to the memory configuration
-    pub fn write_buffer(&mut self, mut addr: u16, buffer: &[u8]) {
-        let config = self.memory_config();
+    /// Write `byte` at `addr` of the memory mapped as `config` says (the RAM of the large RAM
+    /// expansion included): the one place the write paths below reach the RAM.
+    fn ram_write(&mut self, addr: u16, byte: u8, config: &MemoryConfig) {
         let Motherboard {
             memory,
             large_ram_expansion,
             ..
         } = self;
-        for byte in buffer.iter() {
-            memory.write(
-                addr,
-                *byte,
-                &config,
-                large_ram_expansion
-                    .as_mut()
-                    .map(|e| e as &mut dyn Expansion),
-            );
+        memory.write(
+            addr,
+            byte,
+            config,
+            large_ram_expansion
+                .as_mut()
+                .map(|e| e as &mut dyn Expansion),
+        );
+    }
+
+    /// Write `buffer` at `addr` on, as the CPU would (the CPC+'s register page included).
+    pub fn write_buffer(&mut self, mut addr: u16, buffer: &[u8]) {
+        for &byte in buffer {
+            self.write_byte(addr, byte);
             addr = addr.wrapping_add(1);
         }
     }
 
-    /// The CPC+'s register page is mapped at `addr` (RMR2 bits 4-3 at 3): it hides the RAM and
-    /// ROMs there, for reads and writes.
-    #[inline]
     /// The CPC+ sprite whose pixels are at `addr` (&4000-&4FFF with the ASIC's registers mapped).
     fn sprite_pixels_at(&self, addr: u16) -> Option<usize> {
         (self.in_register_page(addr) && addr < 0x5000).then(|| usize::from((addr >> 8) & 0x0f))
     }
 
+    /// The CPC+'s register page is mapped at `addr` (RMR2 bits 4-3 at 3): it hides the RAM and
+    /// ROMs there, for reads and writes.
+    #[inline]
     fn in_register_page(&self, addr: u16) -> bool {
         (0x4000..0x8000).contains(&addr)
             && self.ga.plus().is_some_and(|plus| plus.rmr2 & 0x18 == 0x18)
@@ -2609,47 +2614,15 @@ impl Motherboard {
             }
             return;
         }
-        let memory_cfg = self.memory_config();
-        let Motherboard {
-            memory,
-            large_ram_expansion,
-            ..
-        } = self;
-        memory.write(
-            addr,
-            byte,
-            &memory_cfg,
-            large_ram_expansion
-                .as_mut()
-                .map(|e| e as &mut dyn Expansion),
-        );
+        let config = self.memory_config();
+        self.ram_write(addr, byte, &config);
     }
 
+    /// Write `word` at `addr` (low byte first), as the CPU would.
     pub fn write_word(&mut self, addr: u16, word: u16) {
-        let memory_cfg = self.memory_config();
-        let low = (word & 0xff) as u8;
-        let high = ((word & 0xff00) >> 8) as u8;
-        let Motherboard {
-            memory,
-            large_ram_expansion,
-            ..
-        } = self;
-        memory.write(
-            addr,
-            low,
-            &memory_cfg,
-            large_ram_expansion
-                .as_mut()
-                .map(|e| e as &mut dyn Expansion),
-        );
-        memory.write(
-            addr.wrapping_add(1),
-            high,
-            &memory_cfg,
-            large_ram_expansion
-                .as_mut()
-                .map(|e| e as &mut dyn Expansion),
-        );
+        let [low, high] = word.to_le_bytes();
+        self.write_byte(addr, low);
+        self.write_byte(addr.wrapping_add(1), high);
     }
 
     /// Read one memory byte according to the memory configuration
@@ -2822,19 +2795,7 @@ impl Motherboard {
             return false;
         }
         let config = self.physical_bank_config(bank);
-        let Motherboard {
-            memory,
-            large_ram_expansion,
-            ..
-        } = self;
-        memory.write(
-            offset & 0x3fff,
-            byte,
-            &config,
-            large_ram_expansion
-                .as_mut()
-                .map(|e| e as &mut dyn Expansion),
-        );
+        self.ram_write(offset & 0x3fff, byte, &config);
         true
     }
 
@@ -2842,19 +2803,7 @@ impl Motherboard {
     /// (ROM overlays, extra RAM pages) - the counterpart of
     /// [`Self::read_video_ram_byte`].
     pub fn write_base_ram(&mut self, addr: u16, byte: u8) {
-        let Motherboard {
-            memory,
-            large_ram_expansion,
-            ..
-        } = self;
-        memory.write(
-            addr,
-            byte,
-            &MemoryConfig::default(),
-            large_ram_expansion
-                .as_mut()
-                .map(|e| e as &mut dyn Expansion),
-        );
+        self.ram_write(addr, byte, &MemoryConfig::default());
     }
 
     /// Read a byte the way the video hardware sees it: always from RAM, even
