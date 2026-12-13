@@ -445,8 +445,12 @@ display, aim with the raw picture's geometry: the glass's curvature is not taken
 
 The web build plugs one with its `mouse` setting (`'kempston'`, `'amx'` or `'gunstick'`, see
 `bemu-web/README.md`): a click on the picture locks the pointer for a mouse (the browser's
-Pointer Lock), Escape gives it back. The libretro core has a "Mouse" core option: the
-frontend's mouse moves a Kempston or AMX mouse, and its pointer aims the Gunstick.
+Pointer Lock), Escape gives it back. In the libretro core, port 1's device (RetroArch's
+Controls > Port 1 Controls > Device Type) is the joystick, a Kempston mouse, an AMX mouse or
+the Gunstick, which reads RetroArch's light gun (its place on the screen, its trigger). With
+the joystick, the "Mouse" core option still plugs one: the frontend's mouse moves a Kempston
+or AMX mouse, and its pointer aims the Gunstick. The controls menu names the joystick's
+buttons: B is Fire 2 (the main button), A Fire 1.
 
 ## Example scripts
 

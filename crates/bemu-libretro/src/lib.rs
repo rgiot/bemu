@@ -23,7 +23,57 @@ struct Core {
     keys: Input,
     picture: Vec<u32>,
     size: (u32, u32),
+    /// The device the frontend plugged in port 1 (`retro_set_controller_port_device`).
+    device: c_uint,
 }
+
+/// libretro.h's RETRO_DEVICE_SUBCLASS: a kind of `base` device, numbered `id`.
+const fn subclass(base: c_uint, id: c_uint) -> c_uint {
+    ((id + 1) << DEVICE_TYPE_SHIFT) | base
+}
+const KEMPSTON: c_uint = subclass(DEVICE_MOUSE, 0);
+const AMX: c_uint = subclass(DEVICE_MOUSE, 1);
+const GUNSTICK: c_uint = subclass(DEVICE_LIGHTGUN, 0);
+// the light gun's place on the screen, newer than libretro-sys
+const DEVICE_ID_LIGHTGUN_SCREEN_X: c_uint = 13;
+const DEVICE_ID_LIGHTGUN_SCREEN_Y: c_uint = 14;
+const DEVICE_ID_LIGHTGUN_IS_OFFSCREEN: c_uint = 15;
+
+/// The frontend keeps pointers to what a core declares (its controllers, its buttons' names):
+/// static tables of them.
+struct Declared<T>(T);
+// SAFETY: read-only tables of pointers to static strings
+unsafe impl<T> Sync for Declared<T> {}
+
+/// What can be plugged in port 1, as the frontend's menu offers it: the joystick, or what
+/// takes its place on the CPC (a mouse, the light gun).
+static CONTROLLERS: Declared<[ControllerDescription; 4]> = Declared([
+    ControllerDescription { desc: c"Joystick".as_ptr(), id: DEVICE_JOYPAD },
+    ControllerDescription { desc: c"Kempston mouse".as_ptr(), id: KEMPSTON },
+    ControllerDescription { desc: c"AMX mouse".as_ptr(), id: AMX },
+    ControllerDescription { desc: c"Gunstick (light gun)".as_ptr(), id: GUNSTICK },
+]);
+static PORTS: Declared<[ControllerInfo; 2]> = Declared([
+    ControllerInfo { types: CONTROLLERS.0.as_ptr(), num_types: CONTROLLERS.0.len() as c_uint },
+    ControllerInfo { types: std::ptr::null(), num_types: 0 },
+]);
+
+/// What the buttons do, for the frontend's controls menu.
+static DESCRIPTORS: Declared<[InputDescriptor; 8]> = {
+    const fn joypad(id: c_uint, description: &'static CStr) -> InputDescriptor {
+        InputDescriptor { port: 0, device: DEVICE_JOYPAD, index: 0, id, description: description.as_ptr() }
+    }
+    Declared([
+        joypad(DEVICE_ID_JOYPAD_UP, c"Up"),
+        joypad(DEVICE_ID_JOYPAD_DOWN, c"Down"),
+        joypad(DEVICE_ID_JOYPAD_LEFT, c"Left"),
+        joypad(DEVICE_ID_JOYPAD_RIGHT, c"Right"),
+        joypad(DEVICE_ID_JOYPAD_B, c"Fire 2 (the main button)"),
+        joypad(DEVICE_ID_JOYPAD_A, c"Fire 1"),
+        InputDescriptor { port: 0, device: DEVICE_LIGHTGUN, index: 0, id: DEVICE_ID_LIGHTGUN_TRIGGER, description: c"Gunstick trigger".as_ptr() },
+        InputDescriptor { port: 0, device: 0, index: 0, id: 0, description: std::ptr::null() },
+    ])
+};
 
 /// The core options: (key, description and values) of ENVIRONMENT_SET_VARIABLES.
 const OPTIONS: [(&CStr, &CStr); 5] = [
@@ -34,8 +84,9 @@ const OPTIONS: [(&CStr, &CStr); 5] = [
     (c"bemu_mouse", c"Mouse (Kempston: expansion port; AMX, Gunstick: joystick port); none|kempston|amx|gunstick"),
 ];
 
-/// The settings the frontend holds, over the defaults.
-fn settings(env: Option<EnvironmentFn>) -> Config {
+/// The settings the frontend holds, over the defaults; a mouse or the light gun plugged in port 1
+/// (`device`) over the mouse option.
+fn settings(env: Option<EnvironmentFn>, device: c_uint) -> Config {
     let get = |key: &CStr| {
         let mut var = Variable { key: key.as_ptr(), value: std::ptr::null() };
         let found = env.is_some_and(|env| unsafe { env(ENVIRONMENT_GET_VARIABLE, &mut var as *mut _ as *mut c_void) });
@@ -47,8 +98,22 @@ fn settings(env: Option<EnvironmentFn>) -> Config {
     config.crtc = get(OPTIONS[1].0).and_then(|crtc| crtc.parse().ok());
     config.language = get(OPTIONS[2].0).unwrap_or(config.language);
     config.autorun = get(OPTIONS[3].0).is_none_or(|v| v == "enabled");
-    config.mouse = get(OPTIONS[4].0).unwrap_or(config.mouse);
+    config.mouse = match device {
+        KEMPSTON | DEVICE_MOUSE => "kempston".into(),
+        AMX => "amx".into(),
+        GUNSTICK | DEVICE_LIGHTGUN => "gunstick".into(),
+        _ => get(OPTIONS[4].0).unwrap_or(config.mouse),
+    };
     config
+}
+
+/// The frontend's light gun to `keys`: where it points on the screen (-0x7fff to 0x7fff across
+/// it), its trigger.
+fn light_gun(keys: &Input, state: impl Fn(c_uint) -> i16) {
+    let on = |v: i16| (f32::from(v) + 32767.0) / 65534.0;
+    let at = (state(DEVICE_ID_LIGHTGUN_IS_OFFSCREEN) == 0)
+        .then(|| (on(state(DEVICE_ID_LIGHTGUN_SCREEN_X)), on(state(DEVICE_ID_LIGHTGUN_SCREEN_Y))));
+    keys.mouse_at(at, [state(DEVICE_ID_LIGHTGUN_TRIGGER) != 0, false, false]);
 }
 
 /// The frontend's mouse to `keys`, the picture being `size`: its moves (RETRO_DEVICE_MOUSE, in
@@ -81,7 +146,20 @@ fn core<T>(f: impl FnOnce(&mut Core) -> T) -> T {
 #[no_mangle] pub extern "C" fn retro_init() {}
 #[no_mangle] pub extern "C" fn retro_deinit() { core(|c| c.machine = None) }
 #[no_mangle] pub extern "C" fn retro_set_audio_sample(_: AudioSampleFn) {}
-#[no_mangle] pub extern "C" fn retro_set_controller_port_device(_: c_uint, _: c_uint) {}
+/// Port 1's device chosen in the frontend's menu: a mouse or the light gun is plugged at once.
+#[no_mangle]
+pub extern "C" fn retro_set_controller_port_device(port: c_uint, device: c_uint) {
+    if port != 0 {
+        return;
+    }
+    core(|c| {
+        c.device = device;
+        let config = settings(c.env, device);
+        if let Some(machine) = c.machine.as_mut() {
+            let _ = machine.configure(config);
+        }
+    })
+}
 #[no_mangle] pub extern "C" fn retro_set_video_refresh(f: VideoRefreshFn) { core(|c| c.video = Some(f)) }
 #[no_mangle] pub extern "C" fn retro_set_audio_sample_batch(f: AudioSampleBatchFn) { core(|c| c.audio = Some(f)) }
 #[no_mangle] pub extern "C" fn retro_set_input_poll(f: InputPollFn) { core(|c| c.poll = Some(f)) }
@@ -89,7 +167,10 @@ fn core<T>(f: impl FnOnce(&mut Core) -> T) -> T {
 #[no_mangle] pub extern "C" fn retro_set_environment(f: EnvironmentFn) {
     let mut variables: Vec<Variable> = OPTIONS.iter().map(|(key, text)| Variable { key: key.as_ptr(), value: text.as_ptr() }).collect();
     variables.push(Variable { key: std::ptr::null(), value: std::ptr::null() });
-    unsafe { f(ENVIRONMENT_SET_VARIABLES, variables.as_mut_ptr() as *mut c_void) };
+    unsafe {
+        f(ENVIRONMENT_SET_VARIABLES, variables.as_mut_ptr() as *mut c_void);
+        f(ENVIRONMENT_SET_CONTROLLER_INFO, PORTS.0.as_ptr() as *mut c_void);
+    }
     core(|c| c.env = Some(f))
 }
 
@@ -146,8 +227,9 @@ pub unsafe extern "C" fn retro_load_game(game: *const GameInfo) -> bool {
         if let Some(env) = c.env {
             env(ENVIRONMENT_SET_PIXEL_FORMAT, &mut format as *mut _ as *mut c_void);
             env(ENVIRONMENT_SET_KEYBOARD_CALLBACK, &mut keyboard as *mut _ as *mut c_void);
+            env(ENVIRONMENT_SET_INPUT_DESCRIPTORS, DESCRIPTORS.0.as_ptr() as *mut c_void);
         }
-        let Ok(mut machine) = Machine::new(settings(c.env), std::env::temp_dir()) else { return false };
+        let Ok(mut machine) = Machine::new(settings(c.env, c.device), std::env::temp_dir()) else { return false };
         machine.set_audio(Some(AudioConfig { sample_rate: RATE, stereo: true, dc_filter: true }));
         let loaded = machine.load(&name, bytes).is_ok();
         c.machine = Some(machine);
@@ -175,7 +257,7 @@ pub extern "C" fn retro_run() {
         let Some(machine) = c.machine.as_mut() else { return };
         let mut changed = false;
         if c.env.is_some_and(|env| unsafe { env(ENVIRONMENT_GET_VARIABLE_UPDATE, &mut changed as *mut _ as *mut c_void) }) && changed {
-            let _ = machine.configure(settings(c.env)); // a new machine when the hardware changes
+            let _ = machine.configure(settings(c.env, c.device)); // a new machine when the hardware changes
         }
         // B, the main button, is Fire 2 (bit 4): the one of a one-button joystick (pin 6)
         let held = |id| unsafe { input(0, DEVICE_JOYPAD, 0, id) != 0 };
@@ -184,7 +266,11 @@ pub extern "C" fn retro_run() {
              (DEVICE_ID_JOYPAD_RIGHT, JOY_RIGHT), (DEVICE_ID_JOYPAD_B, JOY_FIRE2), (DEVICE_ID_JOYPAD_A, JOY_FIRE1)]
                 .iter().filter(|(id, _)| held(*id)).fold(0, |bits, (_, bit)| bits | bit),
         );
-        mouse(&c.keys, |device, id| unsafe { input(0, device, 0, id) }, c.size);
+        if c.device == GUNSTICK || c.device == DEVICE_LIGHTGUN {
+            light_gun(&c.keys, |id| unsafe { input(0, DEVICE_LIGHTGUN, 0, id) });
+        } else {
+            mouse(&c.keys, |device, id| unsafe { input(0, device, 0, id) }, c.size);
+        }
         if let Some(picture) = machine.run_frame(&c.keys) {
             c.size = picture.dimensions();
             c.picture = picture.pixels().map(|p| u32::from_be_bytes([0, p[0], p[1], p[2]])).collect();
@@ -289,6 +375,45 @@ mod mouse_tests {
         // off the picture
         mouse(&keys, |device, _| if device == DEVICE_POINTER { -0x8000 } else { 0 }, (WIDTH, HEIGHT));
         let mut machine = Machine::new(Config { mouse: "gunstick".into(), ..Config::default() }, std::env::temp_dir()).unwrap();
+        machine.run_frame(&keys);
+        let gun = machine.motherboard.joystick_port().unwrap().as_any().downcast_ref::<bemu::mice::Gunstick>().unwrap();
+        assert_eq!(gun.aim((768, 272)), None);
+    }
+}
+
+#[cfg(test)]
+mod device_tests {
+    use super::*;
+
+    #[test]
+    fn the_device_plugged_in_port_1_is_the_mouse() {
+        assert_eq!(settings(None, DEVICE_JOYPAD).mouse, "none", "the joystick: the option's");
+        assert_eq!(settings(None, KEMPSTON).mouse, "kempston");
+        assert_eq!(settings(None, AMX).mouse, "amx");
+        assert_eq!(settings(None, GUNSTICK).mouse, "gunstick");
+        let ids: Vec<c_uint> = CONTROLLERS.0.iter().map(|c| c.id).collect();
+        assert_eq!(ids, [DEVICE_JOYPAD, 0x102, 0x202, 0x104], "RETRO_DEVICE_SUBCLASS's numbers");
+        assert!(PORTS.0[1].types.is_null(), "the list of ports ends");
+        assert!(DESCRIPTORS.0.last().unwrap().description.is_null(), "the list of buttons ends");
+    }
+
+    #[test]
+    fn the_frontends_light_gun_aims_the_gunstick() {
+        super::tests::with_stack(the_light_gun_aims);
+    }
+
+    fn the_light_gun_aims() {
+        let keys = Input::default();
+        // the screen's centre, the trigger pulled
+        light_gun(&keys, |id| if id == DEVICE_ID_LIGHTGUN_TRIGGER { 1 } else { 0 });
+        let mut machine = Machine::new(Config { mouse: "gunstick".into(), ..Config::default() }, std::env::temp_dir()).unwrap();
+        machine.run_frame(&keys);
+        let gun = machine.motherboard.joystick_port().unwrap();
+        assert_eq!(gun.line(0xff, 0) & 0x10, 0, "the trigger");
+        let gunstick = gun.as_any().downcast_ref::<bemu::mice::Gunstick>().unwrap();
+        assert_eq!(gunstick.aim((768, 272)), Some((384, 136)));
+        // off the screen
+        light_gun(&keys, |id| if id == DEVICE_ID_LIGHTGUN_IS_OFFSCREEN { 1 } else { 0 });
         machine.run_frame(&keys);
         let gun = machine.motherboard.joystick_port().unwrap().as_any().downcast_ref::<bemu::mice::Gunstick>().unwrap();
         assert_eq!(gun.aim((768, 272)), None);
