@@ -1066,7 +1066,9 @@ pub struct GateArray {
     v26: Option<u8>,
     /// The CRTC's HSYNC ended when its VSYNC rose (an HSYNC up to C0=R0): the Gate Array hears of that
     /// end a few ticks later, but it does not count in V26 (AMSpiriT: R2+R3l=64 does not move the
-    /// picture; only an HSYNC running past C0=0 does, ACCC 16.2.2).
+    /// picture; only an HSYNC running past C0=0 does, ACCC 16.2.2). Not on the CPC+: its ASIC counts
+    /// that end, and the C-VSYNC rises a line earlier (Sappy, R2=50 and R3=&8E with R0=63: its
+    /// pictures a line lower, ACE-DL's and AMSpiriT Lite's to the pixel).
     v26_ignores_next_end: bool,
     /// C-VSYNC (ACCC's SIG_GA_VSYNC).
     c_vsync: bool,
@@ -2110,7 +2112,8 @@ impl Chip for GateArray {
             self.vsync_counter = VSyncCounter::VSync(0);
             self.v26 = Some(0);
             self.vsync_black = true;
-            self.v26_ignores_next_end = !self.get_pin(GateArrayPin::HSYNC) && self.hsync_ga;
+            self.v26_ignores_next_end =
+                self.plus.is_none() && !self.get_pin(GateArrayPin::HSYNC) && self.hsync_ga;
             let pin_active = self.get_pin(GateArrayPin::HSYNC);
             self.vsync_sync_hsyncs = if pin_active && self.r52.deref() > &50 {
                 1
