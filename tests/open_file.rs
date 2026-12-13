@@ -156,7 +156,8 @@ fn a_csl_script_opened_from_a_file_searches_its_own_folder() {
 #[test]
 fn a_disc_starts_on_a_cpc_plus_too() {
     // its firmware takes longer to read keys: the start of the typed line was lost
-    for model in ["6128plus"] {
+    {
+        let model = "6128plus";
         let mut host = Host::new(model);
         host.open("game.dsk", disc()).unwrap();
         host.run(10.0);

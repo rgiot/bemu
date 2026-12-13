@@ -1337,11 +1337,10 @@ fn keyboard_view(
                 input.ctrl_click = true;
             }
 
-            if response.is_pointer_button_down_on() && !(key == CpcKey::Shift && control_down) {
-                if !input.keys_held.contains(&key) {
+            if response.is_pointer_button_down_on() && !(key == CpcKey::Shift && control_down)
+                && !input.keys_held.contains(&key) {
                     input.keys_held.push(key);
                 }
-            }
         };
 
     let main_left = rect.left() + board_padding;

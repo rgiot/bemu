@@ -320,7 +320,7 @@ pub fn set_header(disc: &mut DiscImage, key: &str, file_type: u8, load: u16, exe
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::disc_image::{Sector, Track};
+    
 
     /// A formatted DATA disc: 40 tracks of 9 sectors &C1-&C9 (interleaved), filled with &E5.
     pub(crate) fn data_disc() -> DiscImage {

@@ -112,7 +112,7 @@ fn main() {
                         mix(frame.as_raw());
                     }
                     if let Some((dir, from)) = &shots {
-                        if frames >= *from && frames % 10 == 0 {
+                        if frames >= *from && frames.is_multiple_of(10) {
                             frame.save(dir.join(format!("f{frames:05}.png"))).expect("a picture");
                         }
                     }

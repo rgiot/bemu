@@ -276,7 +276,7 @@ fn picture(disc: &DiscImage, side: u8) -> egui::ColorImage {
             } else if radius < 0.1 {
                 // the hub's hole
                 continue;
-            } else if radius < INNER || radius >= OUTER {
+            } else if !(INNER..OUTER).contains(&radius) {
                 // the label and the rim
                 if radius < INNER - 0.04 {
                     egui::Color32::from_rgb(58, 54, 50)

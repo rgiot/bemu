@@ -2,7 +2,6 @@
 //! script), then for the next frames logs where each monitor line starts and reports the lines
 //! whose start moves by more than `threshold` ticks (default 8) from the line before, or whose
 //! picture offset jumps: a beam cannot teleport. The frames with jumps are saved in `outdir`.
-use bemu::chip::Chip;
 use bemu::csl_runner::CslRunner;
 
 fn main() {

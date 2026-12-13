@@ -265,7 +265,7 @@ impl ViewWindow {
             geometry: None,
             fitting: Fitting::new(
                 sized.is_none(),
-                egui::vec2(initial_size.width as f32, initial_size.height as f32),
+                egui::vec2(initial_size.width, initial_size.height),
             ),
         })
     }
