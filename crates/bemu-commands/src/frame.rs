@@ -25,6 +25,41 @@ pub fn note_io_writes(overlay: &mut Overlay, motherboard: &mut Motherboard, moni
     }
 }
 
+/// Execute `motherboard`'s next instruction, its video to `monitor`: the frame it completed,
+/// if any (the first one: an instruction of several ticks never completes two).
+pub fn step_video(motherboard: &mut Motherboard, monitor: &mut Monitor) -> Option<RgbImage> {
+    let mut frame = None;
+    motherboard.execute_next_opcode_with_video(|(rgb, sync)| {
+        monitor.receive(rgb, sync);
+        if frame.is_none() {
+            frame = monitor.take_frame();
+        }
+    });
+    frame
+}
+
+/// Whether `motherboard` can run a frame without its picture: not with a light sensor on its
+/// joystick port, which sees the screen (Target Plus reads the gun on one frame in two:
+/// skipping those would blind it).
+pub fn can_run_unseen(motherboard: &Motherboard) -> bool {
+    !motherboard
+        .joystick_port()
+        .is_some_and(|device| device.sees_the_screen())
+}
+
+/// Run `motherboard` for `t_states` without any picture (the sync, the sound and the
+/// interrupts go on): frames nobody sees. Their I/O writes are dropped, as there is no beam
+/// to note them at.
+pub fn run_unseen(motherboard: &mut Motherboard, t_states: usize) {
+    motherboard.set_video(false);
+    let end = motherboard.t_state_counter().value() + t_states;
+    while motherboard.t_state_counter().value() < end {
+        motherboard.execute_next_opcode_no_video();
+    }
+    motherboard.take_io_writes().for_each(drop);
+    motherboard.set_video(true);
+}
+
 /// Run `motherboard` to its next whole frame (`Some`), until the debugger stops it (a
 /// breakpoint, a step: `None`, the monitor keeping the part of the frame drawn), or for
 /// `max_t_states` (a machine whose CRTC makes no frame: `None`). The overlay notes the I/O
@@ -40,12 +75,7 @@ pub fn run_frame(
     let start = motherboard.t_state_counter().value();
     let mut frame = None;
     while frame.is_none() {
-        motherboard.execute_next_opcode_with_video(|(rgb, sync)| {
-            monitor.receive(rgb, sync);
-            if frame.is_none() {
-                frame = monitor.take_frame();
-            }
-        });
+        frame = step_video(motherboard, monitor);
         // a light sensor on the joystick port sees what the beam drew
         if let Some(device) = motherboard.joystick_port_mut() {
             device.beam(monitor);
@@ -54,14 +84,7 @@ pub fn run_frame(
             note_io_writes(overlay, motherboard, monitor);
         }
         if let Some(debugger) = debugger.as_deref_mut().filter(|d| d.is_active()) {
-            let (x, line) = monitor.beam();
-            let (crop_x, crop_y) = monitor.crop_origin();
-            debugger.set_beam(Beam {
-                x,
-                line,
-                crop_x,
-                crop_y,
-            });
+            debugger.set_beam(Beam::of(monitor));
             debugger.after_instruction(motherboard);
             if debugger.paused() {
                 return None;

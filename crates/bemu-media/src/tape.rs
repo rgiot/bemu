@@ -402,7 +402,7 @@ impl TapeRecorder {
         if self.odd {
             return;
         }
-        if self.samples % 8 == 0 {
+        if self.samples.is_multiple_of(8) {
             self.bytes.push(0);
         }
         if level {
@@ -424,7 +424,7 @@ impl TapeRecorder {
         let blocks = self.bytes.len().div_ceil(BLOCK);
         for (i, chunk) in self.bytes.chunks(BLOCK).enumerate() {
             let last = i + 1 == blocks;
-            let used = if last && self.samples % 8 != 0 {
+            let used = if last && !self.samples.is_multiple_of(8) {
                 self.samples % 8
             } else {
                 8

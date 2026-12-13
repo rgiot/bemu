@@ -89,11 +89,11 @@ fn machine_crtc_run(id: &str, rest: &str, target: &mut dyn CommandTarget) -> Com
 fn machine_crtc_state(_: &str, rest: &str, cx: &StateCx) -> CommandState {
     let StateCx { mb, .. } = *cx;
     let n: u8 = rest.parse().unwrap_or(0);
-    return CommandState {
+    CommandState {
         // CRTC 3 is a CPC+'s, which has no other
         enabled: mb.model().is_plus() == (n == 3),
         checked: mb.crtc().crtc_type() as u8 == n,
-    };
+    }
 }
 
 // machine-platform-*
@@ -108,11 +108,11 @@ fn machine_platform_run(id: &str, rest: &str, target: &mut dyn CommandTarget) ->
 
 fn machine_platform_state(_: &str, rest: &str, cx: &StateCx) -> CommandState {
     let StateCx { mb, .. } = *cx;
-    return CommandState::checked(
+    CommandState::checked(
         PLATFORMS
             .iter()
             .any(|(n, m)| *n == rest && *m == mb.model()),
-    );
+    )
 }
 
 // machine-brand-*
@@ -128,11 +128,11 @@ fn machine_brand_run(id: &str, rest: &str, target: &mut dyn CommandTarget) -> Co
 
 fn machine_brand_state(_: &str, rest: &str, cx: &StateCx) -> CommandState {
     let StateCx { mb, .. } = *cx;
-    return CommandState::checked(
+    CommandState::checked(
         BRANDS
             .iter()
             .any(|(n, b)| *n == rest && *b == mb.ppi().brand()),
-    );
+    )
 }
 
 // machine-ram-*
@@ -157,13 +157,13 @@ fn machine_ram_state(_: &str, rest: &str, cx: &StateCx) -> CommandState {
     let own = model_ram_kb(mb.model());
     // a 6128's own 128K is banked by its Gate Array: it cannot have less
     let below_own = rest.parse::<usize>().is_ok_and(|kb| kb < own);
-    return CommandState {
+    CommandState {
         enabled: !below_own,
         checked: match rest {
             "default" => total == own,
             kb => kb.parse() == Ok(total) && total != own,
         },
-    };
+    }
 }
 
 // restore-*
@@ -340,11 +340,11 @@ fn rom_set_run(id: &str, _: &str, target: &mut dyn CommandTarget) -> CommandResu
     if id == "rom-set-orgams" && !fitted && total_ram_kb(mb) < 576 {
         mb.set_total_ram_kb(Some(576)).map_err(failed)?;
     }
-    return said(if fitted {
+    said(if fitted {
         "ROMs removed"
     } else {
         "ROMs fitted: reset to use them"
-    });
+    })
 }
 
 /// SymbOS: its cartridge on a CPC Plus, else its ROMs; fitted, it is installed on the mass storage
@@ -471,8 +471,8 @@ fn rom_set_state(id: &str, _: &str, cx: &StateCx) -> CommandState {
     let embedded = rom_set(id, mb)
         .iter()
         .all(|(_, name)| bemu_base::roms::load_rom(name).is_ok());
-    return CommandState {
+    CommandState {
         enabled: available && embedded,
         checked: rom_set_fitted(id, mb),
-    };
+    }
 }

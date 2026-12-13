@@ -1192,8 +1192,8 @@ mod test {
         for t in 0..(RASTER_LINE_LENGTH * 750) {
             let line = t / RASTER_LINE_LENGTH;
             let x = t % RASTER_LINE_LENGTH;
-            let vsync = line % 312 < 16 || (line % 83 == 0 && (300..317).contains(&x));
-            let hsync = (736..800).contains(&x) || (line % 7 == 0 && (170..184).contains(&x));
+            let vsync = line % 312 < 16 || (line.is_multiple_of(83) && (300..317).contains(&x));
+            let hsync = (736..800).contains(&x) || (line.is_multiple_of(7) && (170..184).contains(&x));
             let rgb = (
                 ((t % 101) as f32),
                 ((t / 13 % 101) as f32),
@@ -1798,7 +1798,7 @@ mod test {
                 let main = (736..800).contains(&t);
                 // a pulse 11 usec after the previous line sync, and one 24 usec before this one
                 let other =
-                    l >= 10 && l < 40 && ((176..240).contains(&t) || (352..416).contains(&t));
+                    (10..40).contains(&l) && ((176..240).contains(&t) || (352..416).contains(&t));
                 mon.receive(
                     (100., 0., 0.).into(),
                     Sync {

@@ -337,12 +337,11 @@ mod tests {
         assert_eq!(image.size, [16, 8]);
         let rows = |column: usize, glyph: [u8; 8]| {
             (0..8)
-                .map(|y| {
+                .all(|y| {
                     (0..8).fold(0u8, |bits, x| {
                         bits << 1 | u8::from(image.pixels[y * 16 + column * 8 + x] == egui::Color32::WHITE)
                     }) == glyph[y]
                 })
-                .all(|same| same)
         };
         assert!(rows(0, glyph('A')) && glyph('A') != [0; 8]);
         assert!(rows(1, glyph('?')));

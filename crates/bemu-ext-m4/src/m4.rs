@@ -1311,7 +1311,7 @@ impl M4Board {
             .filter_map(|(name, short)| {
                 let metadata = self.card.meta(&path.join(&name))?;
                 let name = name.to_string_lossy().into_owned();
-                (!name.starts_with('.')).then(|| DirEntry {
+                (!name.starts_with('.')).then_some(DirEntry {
                     name,
                     short,
                     directory: metadata.is_dir,

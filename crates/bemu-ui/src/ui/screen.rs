@@ -243,24 +243,6 @@ pub fn show(ui: &mut egui::Ui, mb: &Motherboard, state: &mut ScreenState) {
     ));
 }
 
-#[cfg(test)]
-mod test {
-    use super::*;
-
-    #[test]
-    fn the_screen_is_addressed_as_the_crtc_does() {
-        // the standard screen: line 1 is &800 on, character row 1 is 80 bytes on
-        assert_eq!(byte_address(0xc000, 80, 8, 0, 0), 0xc000);
-        assert_eq!(byte_address(0xc000, 80, 8, 1, 0), 0xc800);
-        assert_eq!(byte_address(0xc000, 80, 8, 8, 3), 0xc053);
-        // within its 16K page
-        assert_eq!(
-            byte_address(0xc000, 80, 8, 7, 0x7ff),
-            0xc000 | (0x3800 + 0x7ff)
-        );
-    }
-}
-
 /// The pens as the window draws them: the Gate Array's inks, or the window's own for the pens
 /// clicked (cpclib's VS Code screen view: to read a sprite in other colours). A click on a pen
 /// shows the 27 inks to pick from.
@@ -320,4 +302,22 @@ fn pens(ui: &mut egui::Ui, mb: &Motherboard, state: &mut ScreenState) {
             state.overrides = [None; 16];
         }
     });
+}
+
+#[cfg(test)]
+mod test {
+    use super::*;
+
+    #[test]
+    fn the_screen_is_addressed_as_the_crtc_does() {
+        // the standard screen: line 1 is &800 on, character row 1 is 80 bytes on
+        assert_eq!(byte_address(0xc000, 80, 8, 0, 0), 0xc000);
+        assert_eq!(byte_address(0xc000, 80, 8, 1, 0), 0xc800);
+        assert_eq!(byte_address(0xc000, 80, 8, 8, 3), 0xc053);
+        // within its 16K page
+        assert_eq!(
+            byte_address(0xc000, 80, 8, 7, 0x7ff),
+            0xc000 | (0x3800 + 0x7ff)
+        );
+    }
 }

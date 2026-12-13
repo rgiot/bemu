@@ -51,7 +51,7 @@ impl CatArt {
         #[cfg(not(target_arch = "wasm32"))]
         let _ = std::thread::Builder::new()
             .name("catart-boot".into())
-            .spawn(|| bemu_commands::catart::prepare());
+            .spawn(bemu_commands::catart::prepare);
     }
 
     pub(super) fn show(&mut self, ui: &mut egui::Ui, disc: &DiscImage, hash: u64) {

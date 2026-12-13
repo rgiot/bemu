@@ -1314,13 +1314,19 @@ impl CslRunner {
         }
         let mut motherboard = builder.build();
         let previous = &mut self.motherboard;
+        // what the reset could not keep, for the report
+        let mut lost = Vec::new();
         if motherboard.total_ram_kb() != previous.total_ram_kb() {
-            let _ = motherboard.set_total_ram_kb(Some(previous.total_ram_kb()));
+            if let Err(e) = motherboard.set_total_ram_kb(Some(previous.total_ram_kb())) {
+                lost.push(format!("reset: the RAM not kept: {e}"));
+            }
         }
         for slot in 0..=255 {
             if motherboard.upper_rom(slot) != previous.upper_rom(slot) {
                 let rom = previous.upper_rom(slot).map(<[u8]>::to_vec);
-                let _ = motherboard.set_upper_rom(slot, rom.as_deref());
+                if let Err(e) = motherboard.set_upper_rom(slot, rom.as_deref()) {
+                    lost.push(format!("reset: the ROM of slot {slot} not kept: {e}"));
+                }
             }
         }
         if let Some(cartridge) = previous
@@ -1344,6 +1350,9 @@ impl CslRunner {
         self.key_events.clear();
         self.keys_busy_until = 0;
         self.ssm_while_typing.clear();
+        for note in lost {
+            self.note(note);
+        }
     }
 
     // ---------------------------------------------------------------- time

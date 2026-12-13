@@ -815,16 +815,12 @@ impl Emulator {
         if self.csl.is_some()
             || self.ui.as_ref().is_some_and(|ui| ui.debugger.is_active())
             || self.debugger.as_ref().is_some_and(|d| d.is_active())
+            || !bemu::frame::can_run_unseen(&self.motherboard)
         {
             return self.advance_frame();
         }
         self.apply_keyboard();
-        self.motherboard.set_video(false);
-        let end = self.motherboard.t_state_counter().value() + FRAME_T_STATES;
-        while self.motherboard.t_state_counter().value() < end {
-            self.motherboard.execute_next_opcode_no_video();
-        }
-        self.motherboard.set_video(true);
+        bemu::frame::run_unseen(&mut self.motherboard, FRAME_T_STATES);
         self.frames += 1;
         Ok(())
     }
