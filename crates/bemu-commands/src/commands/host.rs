@@ -188,6 +188,9 @@ pub struct HostSettings {
     /// A page too slow for real time makes the picture of some frames only (Video > Skip frames
     /// when too slow): off, every picture is made (a video recording wants that).
     pub frame_skip: bool,
+    /// A video recording encoded while the machine runs (Video > Encode while recording), not
+    /// once it ends: ready sooner, but the encoder must keep up.
+    pub record_live: bool,
     /// A disc or a tape inserted starts by itself: the machine restarts and `RUN"` is typed once
     /// BASIC waits for a key (File > Autorun).
     pub autorun: bool,
@@ -310,6 +313,7 @@ impl Default for HostSettings {
             native_zoom: false,
             fullscreen: false,
             frame_skip: false,
+            record_live: false,
             autorun: true,
             restore: RestoreMode::default(),
             overlay: false,

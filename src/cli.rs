@@ -225,6 +225,12 @@ pub struct Args {
     #[arg(long, value_name = "FILE", help_heading = RECORD)]
     pub record: Option<String>,
 
+    /// The --record video encoded while the machine runs (x264's veryfast preset): ready a few
+    /// seconds after the end, but a machine too slow for it slows the emulation down. Without
+    /// it, the video is encoded once the recording ends (Video > Encode while recording).
+    #[arg(long, help_heading = RECORD)]
+    pub record_live: bool,
+
     /// The AY's registers once a frame (on the VSYNC), as a YM6 file, until the run ends.
     #[arg(long, value_name = "FILE", help_heading = RECORD)]
     pub record_ym: Option<String>,

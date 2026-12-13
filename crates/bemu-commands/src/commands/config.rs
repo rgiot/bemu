@@ -199,6 +199,20 @@ mod tests {
         assert!(state("video-frame-skip-toggle", &target).enabled);
     }
 
+    /// Video > Encode while recording: a switch of the configuration, off by default (the video
+    /// encoded once the recording ends).
+    #[test]
+    fn the_live_recording_switch_is_saved_and_off_by_default() {
+        let mut target = target();
+        let saved: Value = serde_json::from_str(&save(&mut target)).unwrap();
+        assert_eq!(saved["recordLive"], false);
+        Command::new("video-record-live-toggle").unwrap().execute(&mut target).unwrap();
+        assert!(target.1.record_live);
+        let saved: Value = serde_json::from_str(&save(&mut target)).unwrap();
+        assert_eq!(saved["recordLive"], true);
+        assert!(state("video-record-live-toggle", &target).checked);
+    }
+
     /// File > Autorun is on by default, in a configuration that leaves it out too.
     #[test]
     fn autorun_is_saved_and_on_without_its_key() {

@@ -557,6 +557,7 @@ impl Window {
                     height,
                     Some(config),
                     core.motherboard.asic().is_some(),
+                    core.settings.record_live,
                 ) {
                     Ok(recorder) => self.recorder = Some((recorder, path)),
                     Err(e) => return self.notify(e, true),
@@ -826,6 +827,7 @@ fn settings_of(args: &Args, sound: bool) -> HostSettings {
         watch_files: args.watch,
         save_snapshot_on_exit: args.save_sna.as_ref().map(PathBuf::from),
         debug_port: args.debug_port(),
+        record_live: args.record_live,
         ..HostSettings::default()
     };
     settings.media.disc_inserted(0, args.dsk_a.clone());
