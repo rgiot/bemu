@@ -57,8 +57,7 @@
 //!
 //! The emulation uses the YM2149's DAC: 32 envelope steps of 1.5dB (the
 //! AY has 16 of 3dB, so its envelope is coarser) and fixed volumes mapped
-//! onto even YM steps (3dB per volume unit, as on the AY). The crate also
-//! halves the amplitude of a channel whose tone period is 0 or 1.
+//! onto even YM steps (3dB per volume unit, as on the AY).
 
 use ym2149::{Ym2149, Ym2149Backend};
 
@@ -105,6 +104,12 @@ pub(crate) const PSG_CLOCK_HZ: u32 = 1_000_000;
 pub(crate) const CLOCKS_PER_STEP: u8 = 8;
 const STEP_RATE_HZ: u32 = PSG_CLOCK_HZ / CLOCKS_PER_STEP as u32;
 
+/// The output rate every frontend asks for (the device's, the browser's, libretro's, the
+/// recordings'): 192kHz. Below the resampler's passband edge the sound is the same at any
+/// rate; above, 192kHz keeps the AY's content up to 67kHz for what comes after (a host's
+/// own filters, a recording processed later), as on a capture of the real machine.
+pub const OUTPUT_RATE_HZ: u32 = 192_000;
+
 /// What [`Psg::take_samples`] produces.
 ///
 /// Resampling: the channel levels are a 1MHz piecewise-constant signal,
@@ -112,7 +117,8 @@ const STEP_RATE_HZ: u32 = PSG_CLOCK_HZ / CLOCKS_PER_STEP as u32;
 /// conversion to `sample_rate` has to remove it first or it folds back
 /// into the audible band. Each level change is therefore added to the
 /// output as a band-limited step (a windowed-sinc low-pass, flat up to
-/// about 0.42 x `sample_rate`, see [`StepKernel`]). Output is delayed by
+/// 0.35 x `sample_rate`, -6dB at 0.42 and -63dB at the Nyquist frequency,
+/// see [`StepKernel`]: flat to 16.8kHz at 48kHz). Output is delayed by
 /// [`KERNEL_HALF_TAPS`] samples. Silence stays exactly silent, a constant
 /// level exactly constant, and the cost is only paid when a level changes.
 ///
@@ -187,9 +193,16 @@ const KERNEL_PHASES: usize = 128;
 const KERNEL_CUTOFF: f64 = 0.42;
 const RING_SIZE: usize = 64;
 
-/// The windowed-sinc low-pass impulse, tabulated for each sub-sample position of the
-/// event. Every phase is normalised to sum to 1: integrating the impulses gives a step
-/// that settles exactly on the new level.
+/// Points of the integration of the impulse over one output sample, in [`StepKernel::new`].
+const KERNEL_INTEGRATION_POINTS: usize = 32;
+
+/// The band-limited step, tabulated for each sub-sample position of the event: what it
+/// adds to each output sample, the outputs summing these increments. A tap is the integral
+/// of the windowed-sinc low-pass impulse over its sample, so that the running sum is the
+/// continuous step response sampled. (Summing the impulse's own samples instead is a
+/// discrete integration, which boosts the treble by x / sin x: +1.6dB at 15.6kHz and +4dB
+/// near 20kHz at 48kHz, a sound that changed with the output rate.) Every phase is
+/// normalised to sum to 1: the step settles exactly on the new level.
 #[derive(Debug, Clone)]
 struct StepKernel {
     taps: Vec<f32>,
@@ -197,22 +210,35 @@ struct StepKernel {
 
 impl StepKernel {
     fn new() -> Self {
-        let mut taps = Vec::with_capacity(KERNEL_PHASES * KERNEL_TAPS);
         let half = KERNEL_HALF_TAPS as f64;
+        // the windowed-sinc low-pass impulse, `x` output samples after the event
+        let impulse = |x: f64| {
+            if x.abs() >= half {
+                return 0.0;
+            }
+            let arg = 2.0 * KERNEL_CUTOFF * x;
+            let sinc = if arg.abs() < 1e-12 {
+                1.0
+            } else {
+                (std::f64::consts::PI * arg).sin() / (std::f64::consts::PI * arg)
+            };
+            let angle = std::f64::consts::PI * x / half;
+            let window = 0.42 + 0.5 * angle.cos() + 0.08 * (2.0 * angle).cos();
+            sinc * window
+        };
+        let mut taps = Vec::with_capacity(KERNEL_PHASES * KERNEL_TAPS);
         for phase in 0..KERNEL_PHASES {
             let fraction = phase as f64 / KERNEL_PHASES as f64;
             let mut row = [0.0f64; KERNEL_TAPS];
             for (tap, value) in row.iter_mut().enumerate() {
-                let x = tap as f64 - half + 1.0 - fraction;
-                let arg = 2.0 * KERNEL_CUTOFF * x;
-                let sinc = if arg.abs() < 1e-12 {
-                    1.0
-                } else {
-                    (std::f64::consts::PI * arg).sin() / (std::f64::consts::PI * arg)
-                };
-                let angle = std::f64::consts::PI * x / half;
-                let window = 0.42 + 0.5 * angle.cos() + 0.08 * (2.0 * angle).cos();
-                *value = sinc * window;
+                // the sample ends `end` samples after the event: its increment is the
+                // impulse over the sample before (midpoint rule)
+                let end = tap as f64 - half + 1.0 - fraction;
+                let points = KERNEL_INTEGRATION_POINTS as f64;
+                *value = (0..KERNEL_INTEGRATION_POINTS)
+                    .map(|i| impulse(end - 1.0 + (i as f64 + 0.5) / points))
+                    .sum::<f64>()
+                    / points;
             }
             let sum: f64 = row.iter().sum();
             taps.extend(row.iter().map(|v| (v / sum) as f32));
@@ -557,15 +583,18 @@ impl Psg {
         let (a, b, c) = self.chip.get_channel_outputs();
         let mut levels = [a.max(0.0), b.max(0.0), c.max(0.0)];
 
-        // The crate halves a channel whose tone period is 0 or 1 even when
-        // its tone is disabled in R7. A disabled tone does not reach the
-        // channel's output (datasheet mixer: the volume/envelope is output
-        // as is), which is how sample players use a channel as a DAC -
-        // often leaving its period at 0.
-        let mixer = self.register(REG_MIXER);
+        // The crate halves a channel whose tone period is 0 or 1: it averages
+        // its steps down to a host rate, where the 62.5kHz tone of such a
+        // period would be lost, and the halving stands for it. Here every
+        // step is kept, the tone toggles at 62.5kHz and the resampler's
+        // low-pass makes it the half volume the CPC's output gives (the
+        // "half step" of CRTC 3 sample players): halved again, it was a
+        // quarter. A disabled tone does not reach the output at all
+        // (datasheet mixer: the volume/envelope is output as is), which is
+        // how sample players use a channel as a DAC, often leaving its
+        // period at 0.
         for (channel, level) in levels.iter_mut().enumerate() {
-            let tone_disabled = mixer & (1 << channel) != 0;
-            if tone_disabled && self.tone_period(channel) <= 1 {
+            if self.tone_period(channel) <= 1 {
                 *level = (*level * 2.0).min(1.0);
             }
         }
@@ -1222,5 +1251,60 @@ mod test {
     #[should_panic]
     fn a_zero_sample_rate_is_rejected() {
         Psg::default().set_audio_output(Some(AudioConfig::mono(0)));
+    }
+
+    /// A tone of period 0 or 1 toggles at 62.5kHz: far above what the CPC's output passes, it
+    /// is heard as a constant half of the channel's volume (CRTC 3 sample players use it as a
+    /// half step). The crate halves such a channel's amplitude besides toggling it, which gave
+    /// a quarter.
+    #[test]
+    fn a_tone_of_period_0_or_1_averages_to_half_the_volume() {
+        for period in [0u8, 1] {
+            let mut psg = Psg::default();
+            write_all(
+                &mut psg,
+                &[(0, period), (1, 0), (7, mixer(0b001, 0)), (8, 15)],
+            );
+            let a = channel(&run(&mut psg, 1000), 0);
+            let mean = a[FIRST_STEP..].iter().sum::<f32>() / (a.len() - FIRST_STEP) as f32;
+            let full = dac_level(15)[0];
+            assert!(
+                (mean - full / 2.0).abs() < 0.01,
+                "period {period}: mean {mean}, full volume {full}"
+            );
+        }
+    }
+
+    /// The amplitude of a tone's fundamental, from samples at `rate`.
+    fn fundamental(samples: &[f32], rate: u32, frequency: f64) -> f64 {
+        let (re, im) = samples.iter().enumerate().fold((0.0, 0.0), |(re, im), (i, &x)| {
+            let angle = 2.0 * std::f64::consts::PI * frequency * i as f64 / f64::from(rate);
+            (re + f64::from(x) * angle.cos(), im - f64::from(x) * angle.sin())
+        });
+        2.0 * re.hypot(im) / samples.len() as f64
+    }
+
+    /// The sound does not depend on the output rate below its passband's edge: a 15.6kHz
+    /// tone is as loud at 44.1kHz and 48kHz as at 192kHz (it was 1.6dB louder at 48kHz, the
+    /// treble boost of a discretely integrated impulse).
+    #[test]
+    fn a_treble_tone_is_as_loud_at_every_output_rate() {
+        let level = |rate: u32| {
+            let mut psg = Psg::default();
+            let mut config = AudioConfig::mono(rate);
+            config.dc_filter = false;
+            psg.set_audio_output(Some(config));
+            // TP = 4: 62500 / 4 = 15625Hz
+            write_all(&mut psg, &[(0, 4), (1, 0), (7, mixer(0b001, 0)), (8, 15)]);
+            run(&mut psg, 200_000);
+            let samples = psg.take_samples();
+            let settled = &samples[rate as usize / 100..];
+            fundamental(settled, rate, 15_625.0)
+        };
+        let reference = level(192_000);
+        for rate in [44_100, 48_000, 96_000] {
+            let db = 20.0 * (level(rate) / reference).log10();
+            assert!(db.abs() < 0.1, "{rate}Hz: {db:+.2}dB from 192kHz");
+        }
     }
 }

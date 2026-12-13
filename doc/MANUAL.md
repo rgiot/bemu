@@ -236,6 +236,12 @@ cargo run --release --example dump_wav -- --dsk game.dsk --type 'run"game\n' --s
 cargo run --release --example dump_wav -- --csl script.csl out.wav
 ```
 
+The sound is produced at 192kHz everywhere: the window and Android ask the sound device for it
+(a device that refuses gets its own rate), the web page asks the browser, the libretro core and
+`--record-wav` give 192kHz; a `--record` video keeps it at 192kHz, lossless (FLAC in `.mp4` and
+`.mkv`, ALAC in `.mov`), except in `.webm`, whose Opus stops at 48kHz.
+Below 16kHz the sound is the same at any rate.
+
 Sound is played live in the window by default (the `audio` feature, on; build with `--no-default-features` where there is no audio library; on
 Linux it needs the ALSA headers, e.g. `libasound2-dev`):
 

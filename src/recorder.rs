@@ -11,7 +11,9 @@
 //!
 //! The container is chosen by `ffmpeg` from the output file's extension (`.mp4`,
 //! `.mkv`, `.webm`, ...). For `.mp4`, `.mkv` and `.mov` the final pass follows ACE's
-//! settings: 2160 lines high, bt601 -> bt709, x264 at CRF 25, MP3 audio. Its crop is not
+//! video settings: 2160 lines high, bt601 -> bt709, x264 at CRF 25. Their sound is kept at
+//! 192kHz, lossless (FLAC, ALAC in `.mov`) where ACE uses MP3, which stops at 48kHz; other
+//! containers (`.webm`) get ffmpeg's codec at 48kHz. Its crop is not
 //! applied (our frames are the `--display` filter's), only its display aspect, which
 //! differs on a CPC+ (its wider picture).
 //!
@@ -220,8 +222,13 @@ impl Recorder {
         } else if uses_ace_settings(&self.output) {
             mux.args(ace_video_args(self.plus));
         }
-        if self.audio.is_some() && uses_ace_settings(&self.output) {
-            mux.args(["-codec:a", "libmp3lame", "-qscale:a", "0"]);
+        if self.audio.is_some() {
+            match lossless_audio_codec(&self.output) {
+                // the sound kept as produced, at 192kHz
+                Some(codec) => mux.args(["-codec:a", codec]),
+                // the others' codecs (Opus, Vorbis...) go up to 48kHz: ffmpeg resamples
+                None => mux.args(["-ar", "48000"]),
+            };
         }
         if !self.live {
             // yuv420p: the pixel format every player can read (live, already so).
@@ -337,6 +344,17 @@ fn detach_from_terminal_signals(command: &mut Command) {
     }
 }
 
+/// The lossless codec that keeps the 192kHz sound in `output`'s container: FLAC in `.mp4` and
+/// `.mkv`, ALAC in `.mov` (which has no FLAC). The others (`.webm`...) keep ffmpeg's codec.
+fn lossless_audio_codec(output: &Path) -> Option<&'static str> {
+    let extension = output.extension()?.to_str()?.to_ascii_lowercase();
+    match extension.as_str() {
+        "mp4" | "mkv" => Some("flac"),
+        "mov" => Some("alac"),
+        _ => None,
+    }
+}
+
 /// ACE's video settings (see the module): 2160 lines high, bt601 -> bt709, x264 at CRF 25.
 fn ace_video_args(plus: bool) -> Vec<String> {
     let (aspect_width, aspect_height) = if plus { PLUS_ASPECT } else { CPC_ASPECT };
@@ -363,7 +381,7 @@ fn ace_video_args(plus: bool) -> Vec<String> {
     .to_vec()
 }
 
-/// The containers the x264 + MP3 settings suit; the others (`.webm`...) keep ffmpeg's codecs.
+/// The containers the x264 settings suit; the others (`.webm`...) keep ffmpeg's codecs.
 fn uses_ace_settings(output: &Path) -> bool {
     output
         .extension()

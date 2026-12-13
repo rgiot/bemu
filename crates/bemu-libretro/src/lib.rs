@@ -8,7 +8,7 @@ use libretro_sys::*;
 use std::cell::RefCell;
 use std::ffi::{c_char, c_uint, c_void, CStr};
 
-const RATE: u32 = 44_100;
+const RATE: u32 = bemu::psg::OUTPUT_RATE_HZ;
 const WIDTH: u32 = 768;
 const HEIGHT: u32 = 272;
 
@@ -339,7 +339,8 @@ mod tests {
         }
         let (w, h, frames, calls) = SEEN.with(Cell::get);
         assert_eq!((w, h, calls), (WIDTH, HEIGHT, 100));
-        assert!((880..=884).contains(&frames), "{frames} sound frames of 1/50 s");
+        let expected = f64::from(RATE) * FRAME_T_STATES as f64 / 4_000_000.0;
+        assert!((frames as f64 - expected).abs() <= 2.0, "{frames} sound frames of 1/50 s");
         let mut saved = vec![0u8; retro_serialize_size()];
         assert!(unsafe { retro_serialize(saved.as_mut_ptr() as *mut c_void, saved.len()) });
         assert!(unsafe { retro_unserialize(saved.as_ptr() as *const c_void, saved.len()) });
