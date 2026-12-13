@@ -57,8 +57,7 @@
 //!
 //! The emulation uses the YM2149's DAC: 32 envelope steps of 1.5dB (the
 //! AY has 16 of 3dB, so its envelope is coarser) and fixed volumes mapped
-//! onto even YM steps (3dB per volume unit, as on the AY). The crate also
-//! halves the amplitude of a channel whose tone period is 0 or 1.
+//! onto even YM steps (3dB per volume unit, as on the AY).
 
 use ym2149::{Ym2149, Ym2149Backend};
 
@@ -557,15 +556,18 @@ impl Psg {
         let (a, b, c) = self.chip.get_channel_outputs();
         let mut levels = [a.max(0.0), b.max(0.0), c.max(0.0)];
 
-        // The crate halves a channel whose tone period is 0 or 1 even when
-        // its tone is disabled in R7. A disabled tone does not reach the
-        // channel's output (datasheet mixer: the volume/envelope is output
-        // as is), which is how sample players use a channel as a DAC -
-        // often leaving its period at 0.
-        let mixer = self.register(REG_MIXER);
+        // The crate halves a channel whose tone period is 0 or 1: it averages
+        // its steps down to a host rate, where the 62.5kHz tone of such a
+        // period would be lost, and the halving stands for it. Here every
+        // step is kept, the tone toggles at 62.5kHz and the resampler's
+        // low-pass makes it the half volume the CPC's output gives (the
+        // "half step" of CRTC 3 sample players): halved again, it was a
+        // quarter. A disabled tone does not reach the output at all
+        // (datasheet mixer: the volume/envelope is output as is), which is
+        // how sample players use a channel as a DAC, often leaving its
+        // period at 0.
         for (channel, level) in levels.iter_mut().enumerate() {
-            let tone_disabled = mixer & (1 << channel) != 0;
-            if tone_disabled && self.tone_period(channel) <= 1 {
+            if self.tone_period(channel) <= 1 {
                 *level = (*level * 2.0).min(1.0);
             }
         }
@@ -1222,5 +1224,27 @@ mod test {
     #[should_panic]
     fn a_zero_sample_rate_is_rejected() {
         Psg::default().set_audio_output(Some(AudioConfig::mono(0)));
+    }
+
+    /// A tone of period 0 or 1 toggles at 62.5kHz: far above what the CPC's output passes, it
+    /// is heard as a constant half of the channel's volume (CRTC 3 sample players use it as a
+    /// half step). The crate halves such a channel's amplitude besides toggling it, which gave
+    /// a quarter.
+    #[test]
+    fn a_tone_of_period_0_or_1_averages_to_half_the_volume() {
+        for period in [0u8, 1] {
+            let mut psg = Psg::default();
+            write_all(
+                &mut psg,
+                &[(0, period), (1, 0), (7, mixer(0b001, 0)), (8, 15)],
+            );
+            let a = channel(&run(&mut psg, 1000), 0);
+            let mean = a[FIRST_STEP..].iter().sum::<f32>() / (a.len() - FIRST_STEP) as f32;
+            let full = dac_level(15)[0];
+            assert!(
+                (mean - full / 2.0).abs() < 0.01,
+                "period {period}: mean {mean}, full volume {full}"
+            );
+        }
     }
 }
