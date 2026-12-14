@@ -1089,7 +1089,7 @@ mod tests {
         assert!(!gui.wants_beam_position(), "answered");
         bus.run(&mut target);
         let (server, mb) = (&mut target.1, &mut target.0);
-        let listed = server.api("GET", "/api/raster_bp", &[], "", mb).unwrap();
+        let listed = server.api("GET", "/api/raster_bp", &[], "", mb).unwrap().to_string();
         assert!(listed.contains("\"line\":120"), "{listed}");
         assert!(listed.contains("\"nop\":33"), "{listed}");
     }
