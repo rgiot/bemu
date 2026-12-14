@@ -313,6 +313,25 @@ pub(super) fn controls(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut 
                 push(bus, id, None);
             }
         }
+        // with the past kept (Debug > History > Keep the past): back an instruction, a line,
+        // a frame
+        if target.debugger().is_some_and(|d| d.rewind().is_some()) {
+            ui.separator();
+            for (id, label, tip) in [
+                ("debug-back-instruction", "Back", "Back to the instruction before"),
+                ("debug-back-line", "Back line", "Back a raster line (64 NOPs)"),
+                ("debug-back-frame", "Back frame", "Back a frame (19968 NOPs)"),
+            ] {
+                let enabled = commands::state(id, target).enabled;
+                if ui
+                    .add_enabled(enabled, egui::Button::new(label))
+                    .on_hover_text(tip)
+                    .clicked()
+                {
+                    push(bus, id, None);
+                }
+            }
+        }
     });
     super::widgets::rule(ui);
 }

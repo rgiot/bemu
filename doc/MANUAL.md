@@ -149,6 +149,17 @@ The BASIC menu loads and exports a listing, steps a statement, runs to a line or
 command that cannot run now (no disc to flip, no script to stop) is greyed out, its tooltip says
 why.
 
+Debug > History > Keep the past keeps a checkpoint of the machine at every frame and every
+step, then Debug > Step back (and the Back buttons of the debugger's windows) goes back an
+instruction, a raster line (64 NOPs) or a frame (19968 NOPs). A checkpoint holds the chips, the
+cards and only the RAM banks written since the one before, compressed: hours of a demo fit in
+the 256 MB it may take, the oldest forgotten beyond. A step back restores the checkpoint before
+and runs the machine on from it to the instruction asked (the emulation is deterministic: the
+keys, the mouse, a poke happen while the machine stands still, and a checkpoint is taken when it
+runs again), drawing the picture again. Running on from the past forgets the future it left. A
+card that keeps no state of its own, or the M4 with files or sockets open, is named by
+`GET /api/rewind` (`replayable`): its replay may differ.
+
 The Watch window (Debug > Code and memory > Watch) shows what is typed in it, live: an address
 (`&BE00`), a symbol, or an expression of the breakpoint language (`HL`, `peek(&BE00)+1`, `deek(SP)`), a byte
 or a word, lit when it changed lately. "Stop" on an address stops the machine when its value
