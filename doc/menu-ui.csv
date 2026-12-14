@@ -110,7 +110,8 @@ Machine,Platform,Amstrad 464 Plus,,machine-platform-cpc464plus,,Switch to a Amst
 Machine,Platform,Amstrad 6128 Plus,,machine-platform-cpc6128plus,,Switch to a Amstrad 6128 Plus,Radio,rad,,1:platform
 Machine,Platform,GX4000,,machine-platform-gx4000,,Switch to a GX4000,Radio,rad,,1:platform
 Machine,CRTC,CRTC 0,,machine-crtc-0,,CRTC type 0,Radio; applied without losing the state,rad,,2:crtc*
-Machine,CRTC,CRTC 1,,machine-crtc-1,,CRTC type 1,Radio,rad,,2:crtc
+Machine,CRTC,CRTC 1A,,machine-crtc-1,,CRTC type 1A (UM6845R),Radio,rad,,2:crtc
+Machine,CRTC,CRTC 1B,,machine-crtc-1b,,"CRTC type 1B (UM6845R that takes R5=#10 in a rupture for dummies as no parity in the C9=R9 test)",Radio,rad,,2:crtc
 Machine,CRTC,CRTC 2,,machine-crtc-2,,CRTC type 2,Radio,rad,,2:crtc
 Machine,CRTC,CRTC 3,,machine-crtc-3,,CRTC type 3,Radio,rad,,2:crtc
 Machine,CRTC,CRTC 4,,machine-crtc-4,,CRTC type 4 (draft stopped at 3; the code accepts 0-4),Radio,rad,,2:crtc

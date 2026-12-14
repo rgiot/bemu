@@ -17,43 +17,97 @@ pub const NB_REGISTERS: usize = 18;
 /// The register file: R0-R17, already masked to what the chip stores.
 pub type Registers = [u8; NB_REGISTERS];
 
-/// The five CRTC types (ACCC numbering; 4 is the "pre-ASIC" cost-reduced
-/// CPC's chip, numbered after 3 because it was discovered after it).
-#[derive(PartialEq, Eq, Debug, Clone, Copy, Hash, serde::Serialize, serde::Deserialize)]
-#[repr(u8)]
-#[derive(Default)]
+/// The CRTCs found in CPCs (ACCC numbering; 4 is the "pre-ASIC" cost-reduced CPC's chip,
+/// numbered after 3 because it was discovered after it). Type 1 comes in two variants, 1A and
+/// 1B, with the same markings (ACCC 11.6.2).
+#[derive(PartialEq, Eq, Debug, Clone, Copy, Hash, Default, serde::Serialize, serde::Deserialize)]
 pub enum CrtcType {
     /// Hitachi HD6845S / UMC UM6845
     #[default]
-    Crtc0 = 0,
+    Crtc0,
     /// UMC UM6845R
-    Crtc1 = 1,
+    Crtc1A,
+    /// UMC UM6845R that takes an R5 of #10 in a rupture for dummies as "no parity in the C9=R9
+    /// test" (ACCC 11.6.2): 3 of the 7 machines tested had one
+    Crtc1B,
     /// Motorola MC6845
-    Crtc2 = 2,
+    Crtc2,
     /// Amstrad ASIC 40489 (CPC+)
-    Crtc3 = 3,
+    Crtc3,
     /// Amstrad ASIC 40226 ("pre-ASIC" cost-reduced CPC)
-    Crtc4 = 4,
+    Crtc4,
 }
 
 impl CrtcType {
-    pub const ALL: [CrtcType; 5] = [
+    pub const ALL: [CrtcType; 6] = [
         CrtcType::Crtc0,
-        CrtcType::Crtc1,
+        CrtcType::Crtc1A,
+        CrtcType::Crtc1B,
         CrtcType::Crtc2,
         CrtcType::Crtc3,
         CrtcType::Crtc4,
     ];
+
+    /// The ACCC type number, 0-4: 1A and 1B are both type 1.
+    pub fn number(self) -> u8 {
+        match self {
+            CrtcType::Crtc0 => 0,
+            CrtcType::Crtc1A | CrtcType::Crtc1B => 1,
+            CrtcType::Crtc2 => 2,
+            CrtcType::Crtc3 => 3,
+            CrtcType::Crtc4 => 4,
+        }
+    }
+
+    /// Its name: the type number, with the variant of type 1 (`0`, `1A`, `1B`, `2`, `3`, `4`).
+    pub fn label(self) -> &'static str {
+        match self {
+            CrtcType::Crtc0 => "0",
+            CrtcType::Crtc1A => "1A",
+            CrtcType::Crtc1B => "1B",
+            CrtcType::Crtc2 => "2",
+            CrtcType::Crtc3 => "3",
+            CrtcType::Crtc4 => "4",
+        }
+    }
 }
 
+impl std::fmt::Display for CrtcType {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.label())
+    }
+}
+
+/// A type number, 0-4: 1 is a 1A.
 impl TryFrom<u8> for CrtcType {
     type Error = String;
 
     fn try_from(number: u8) -> Result<Self, String> {
+        match number {
+            0 => Ok(CrtcType::Crtc0),
+            1 => Ok(CrtcType::Crtc1A),
+            2 => Ok(CrtcType::Crtc2),
+            3 => Ok(CrtcType::Crtc3),
+            4 => Ok(CrtcType::Crtc4),
+            _ => Err(format!("{number} is not a CRTC type (0-4)")),
+        }
+    }
+}
+
+/// A label, case ignored (`1b`), or a type number (`1` is a 1A).
+impl std::str::FromStr for CrtcType {
+    type Err = String;
+
+    fn from_str(name: &str) -> Result<Self, String> {
         CrtcType::ALL
-            .get(usize::from(number))
-            .copied()
-            .ok_or_else(|| format!("{number} is not a CRTC type (0-4)"))
+            .into_iter()
+            .find(|kind| kind.label().eq_ignore_ascii_case(name))
+            .or_else(|| {
+                name.parse::<u8>()
+                    .ok()
+                    .and_then(|n| CrtcType::try_from(n).ok())
+            })
+            .ok_or_else(|| format!("{name} is not a CRTC (0, 1, 1A, 1B, 2, 3 or 4)"))
     }
 }
 
@@ -168,6 +222,12 @@ pub trait CrtcChip: Debug + Send {
 
     /// A copy of the chip's own state, for a snapshot or a rewind checkpoint.
     fn state(&self) -> ChipState;
+
+    /// Become `variant`, another variant of the same chip, keeping its state (CRTC 1A and 1B);
+    /// false when `variant` is another chip.
+    fn become_variant(&mut self, _variant: CrtcType) -> bool {
+        false
+    }
 
     fn name(&self) -> &'static str;
 

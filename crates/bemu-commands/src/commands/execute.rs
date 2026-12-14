@@ -730,6 +730,7 @@ fn is_elsewhere(error: &CommandError) -> bool {
 
 /// The areas of the commands, each its commands' actions and their states side by side.
 mod choices;
+pub(crate) use choices::crtc_choice;
 mod debug;
 mod devices;
 mod disc_editor;

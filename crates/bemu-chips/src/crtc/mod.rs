@@ -182,7 +182,8 @@ impl CrtcType {
     pub fn new_chip(self) -> Box<dyn CrtcChip> {
         match self {
             CrtcType::Crtc0 => Box::new(type0::Crtc0::new()),
-            CrtcType::Crtc1 => Box::new(type1::Crtc1::default()),
+            CrtcType::Crtc1A => Box::new(type1::Crtc1::new(false)),
+            CrtcType::Crtc1B => Box::new(type1::Crtc1::new(true)),
             CrtcType::Crtc2 => Box::new(type2::Crtc2::default()),
             CrtcType::Crtc3 | CrtcType::Crtc4 => Box::new(asic::Asic::new(self)),
         }
@@ -245,6 +246,12 @@ impl Crtc {
     /// Which chip this is.
     pub fn crtc_type(&self) -> CrtcType {
         self.chip.crtc_type()
+    }
+
+    /// Become `variant` of the same chip (CRTC 1A and 1B), its whole state kept; false, and
+    /// nothing changed, when `variant` is another chip.
+    pub fn become_variant(&mut self, variant: CrtcType) -> bool {
+        self.chip.become_variant(variant)
     }
 
     /// The chip's name (HD6845S, UM6845R...).
@@ -1275,7 +1282,7 @@ mod test {
     /// before the counter has come round (Shaker DH).
     #[test]
     fn test_crtc1_chained_hsync_keeps_its_counter() {
-        let mut crtc = Crtc::from(CrtcType::Crtc1);
+        let mut crtc = Crtc::from(CrtcType::Crtc1A);
         crtc.regs[0] = 1;
         crtc.regs[2] = 0;
         crtc.regs[3] = 6;
@@ -1389,7 +1396,7 @@ mod test {
     /// ACCC 18.2.3: CRTC 1 shows an R6=0 BORDER, and its end, where the write lands (Shaker AP J).
     #[test]
     fn test_crtc1_r6_zero_at_once() {
-        let mut crtc = Crtc::from(CrtcType::Crtc1);
+        let mut crtc = Crtc::from(CrtcType::Crtc1A);
         crtc.regs[0] = 63;
         crtc.regs[1] = 40;
         crtc.regs[6] = 25;
@@ -1643,7 +1650,7 @@ mod test {
 
     const ALL_TYPES: [CrtcType; 5] = [
         CrtcType::Crtc0,
-        CrtcType::Crtc1,
+        CrtcType::Crtc1A,
         CrtcType::Crtc2,
         CrtcType::Crtc3,
         CrtcType::Crtc4,
@@ -1737,7 +1744,7 @@ mod test {
             crtc.update_memory_address();
             assert!(!crtc.vsync());
         }
-        let mut crtc = crtc_with(CrtcType::Crtc1, &regs);
+        let mut crtc = crtc_with(CrtcType::Crtc1A, &regs);
         step_while(&mut crtc, false);
     }
 
@@ -1767,7 +1774,7 @@ mod test {
     #[test]
     fn test_interlace_sync_on_crtc_1_to_4() {
         for kind in [
-            CrtcType::Crtc1,
+            CrtcType::Crtc1A,
             CrtcType::Crtc2,
             CrtcType::Crtc3,
             CrtcType::Crtc4,
@@ -1854,7 +1861,7 @@ mod test {
     fn test_r3_zero_written_during_hsync() {
         for (crtc_type, still_running) in [
             (CrtcType::Crtc0, true),
-            (CrtcType::Crtc1, false),
+            (CrtcType::Crtc1A, false),
             (CrtcType::Crtc2, true),
         ] {
             let mut crtc = crtc_with(crtc_type, &[(3, 0x8a)]);
@@ -1941,7 +1948,7 @@ mod test {
     /// counting rows of R9+1 lines, C4 and the video pointer with them.
     #[test]
     fn test_crtc12_rows_go_on_in_the_vertical_adjustment() {
-        for crtc_type in [CrtcType::Crtc1, CrtcType::Crtc2] {
+        for crtc_type in [CrtcType::Crtc1A, CrtcType::Crtc2] {
             let mut crtc = crtc_with(crtc_type, &[(4, 10), (9, 3), (6, 127), (7, 127)]);
             // a whole frame first, so that VMA' has been through a real last line
             for row in [5, 6, 5] {
@@ -1968,6 +1975,43 @@ mod test {
                 }
             }
             assert!(!crtc.in_vertical_adjust);
+        }
+    }
+
+    /// ACCC 11.6.1-11.6.2: a rupture for dummies (R5 raised from 0 on C0=R0, then back to 0) on
+    /// row 2 of each frame. Its C9=R9 test uses the frame parity: on one frame of two it fails, VMA'
+    /// is not updated and row 3 starts from R12/R13 again: the row repeats. With R5=#10 a CRTC 1B leaves the parity out of
+    /// the test, so no row repeats; a 1A, or a 1B with another R5, still repeats.
+    #[test]
+    fn test_crtc1b_rfd_with_r5_10_leaves_the_parity_out() {
+        for (crtc_type, r5, repeats) in [
+            (CrtcType::Crtc1A, 0x10, true),
+            (CrtcType::Crtc1B, 0x10, false),
+            (CrtcType::Crtc1B, 0x01, true),
+        ] {
+            let mut crtc = crtc_with(crtc_type, &[(4, 10), (9, 7), (6, 127), (7, 127)]);
+            let mut repeated = Vec::new();
+            for _frame in 0..4 {
+                while !(crtc.vcc == 2 && crtc.vlc == 0) {
+                    crtc.update_memory_address();
+                }
+                let r0 = crtc.regs[0];
+                step_until_hcc(&mut crtc, r0);
+                crtc.do_write_register(5, r5);
+                crtc.do_write_register(5, 0);
+                while crtc.vcc != 3 {
+                    crtc.update_memory_address();
+                }
+                // the RFD reloads R12/R13 on row 2's lines: row 3 follows on from there unless
+                // the C9=R9 test failed and it starts from R12/R13 again
+                repeated.push(crtc.crtc_vma == crtc.base_address());
+            }
+            let label = format!("{crtc_type:?} R5={r5:#x}: {repeated:?}");
+            if repeats {
+                assert_eq!(repeated.iter().filter(|r| **r).count(), 2, "{label}");
+            } else {
+                assert!(repeated.iter().all(|r| !r), "{label}");
+            }
         }
     }
 
@@ -2074,7 +2118,7 @@ mod test {
     /// while C4=1 (ACCC 11.2.4).
     #[test]
     fn test_crtc1_adjustment_after_first_row_reads_r12_again() {
-        let mut crtc = crtc_with(CrtcType::Crtc1, &[(9, 7), (6, 127), (7, 127)]);
+        let mut crtc = crtc_with(CrtcType::Crtc1A, &[(9, 7), (6, 127), (7, 127)]);
         while crtc.vcc != 5 {
             crtc.update_memory_address();
         }
@@ -2175,7 +2219,7 @@ mod test {
     /// AMSpiriT Lite and CPCSE). Written on the first line of a frame it is final.
     #[test]
     fn test_crtc1_r6_zero_border_is_not_latched() {
-        let mut crtc = crtc_with(CrtcType::Crtc1, &[]);
+        let mut crtc = crtc_with(CrtcType::Crtc1A, &[]);
         while !(crtc.vcc == crtc.regs[4] && crtc.vlc == crtc.regs[9]) {
             crtc.update_memory_address();
         }
@@ -2214,7 +2258,7 @@ mod test {
     fn test_r6_zero_conflict_on_the_first_line_of_a_frame() {
         for (crtc_type, conflicts) in [
             (CrtcType::Crtc0, true),
-            (CrtcType::Crtc1, false),
+            (CrtcType::Crtc1A, false),
             (CrtcType::Crtc2, true),
         ] {
             let mut crtc = crtc_with(crtc_type, &[]);
@@ -2270,7 +2314,7 @@ mod test {
     #[test]
     fn test_crtc1_ivm_first_row_has_the_frame_parity() {
         for r4 in [6, 7] {
-            let mut crtc = crtc_with(CrtcType::Crtc1, &[(9, 8), (4, r4), (7, 127)]);
+            let mut crtc = crtc_with(CrtcType::Crtc1A, &[(9, 8), (4, r4), (7, 127)]);
             crtc.do_write_register(8, 3);
             for frame in 0..6 {
                 while crtc.vcc == 0 {

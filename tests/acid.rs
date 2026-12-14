@@ -225,7 +225,7 @@ fn asic_crtc_status() {
 #[test]
 #[ignore = "slow: minutes of emulated time"]
 fn crtc1_status() {
-    check("type1ctrl.bin", CrtcType::Crtc1, 300, &[], 5, &[]);
+    check("type1ctrl.bin", CrtcType::Crtc1A, 300, &[], 5, &[]);
 }
 
 #[test]

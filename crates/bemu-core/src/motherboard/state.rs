@@ -368,7 +368,7 @@ mod test {
         machine.fdc_mut().flip_disc(FdcDrive::A).unwrap();
         assert_ne!(machine.host_identity(), identity, "flipped");
         let identity = machine.host_identity();
-        machine.change_crtc(CrtcType::Crtc1).unwrap();
+        machine.change_crtc(CrtcType::Crtc1A).unwrap();
         assert_ne!(machine.host_identity(), identity, "another CRTC");
     }
 

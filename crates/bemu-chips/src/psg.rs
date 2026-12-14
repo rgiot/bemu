@@ -53,13 +53,91 @@
 //! integration of the 1MHz stream (see [`AudioConfig`]), then collected
 //! with [`Psg::take_samples`].
 //!
-//! ## Known differences with the CPC's AY-3-8912
+//! ## The AY-3-8912's DAC
 //!
-//! The emulation uses the YM2149's DAC: 32 envelope steps of 1.5dB (the
-//! AY has 16 of 3dB, so its envelope is coarser) and fixed volumes mapped
-//! onto even YM steps (3dB per volume unit, as on the AY).
+//! The crate is a YM2149: 32 envelope steps on a DAC of 1.5dB steps. The
+//! CPC's AY-3-8912 has 16 levels, and they are not evenly spaced in dB. Each
+//! channel's YM step is therefore read back from the crate and played on
+//! the AY's measured levels ([`AY_LEVELS`]): a fixed volume `v` is level
+//! `v`, and envelope step `s` is level `s / 2`, so the envelope keeps the
+//! AY's 16 levels of 16 * EP clocks each (the YM's odd steps do not exist
+//! on the AY).
 
 use ym2149::{Ym2149, Ym2149Backend};
+
+/// The AY-3-8912's 16 output levels, 0.0 silent and 1.0 the loudest (volume 15, or the
+/// envelope's top). They are measured on the chip, as Arkos Tracker 3 plays them (its
+/// `Volumes::baseVolumesAy`, MIT licence). They are not 3dB apart: the loud steps are closer
+/// together (15 to 14 is -1.9dB) and the quiet ones further apart (2 to 1 is -9.5dB).
+pub const AY_LEVELS: [f32; 16] = [
+    0.0,
+    231.0 / 65535.0,
+    695.0 / 65535.0,
+    1158.0 / 65535.0,
+    2084.0 / 65535.0,
+    2779.0 / 65535.0,
+    4168.0 / 65535.0,
+    6716.0 / 65535.0,
+    8105.0 / 65535.0,
+    13200.0 / 65535.0,
+    18294.0 / 65535.0,
+    24315.0 / 65535.0,
+    32189.0 / 65535.0,
+    40757.0 / 65535.0,
+    52799.0 / 65535.0,
+    1.0,
+];
+
+/// The DAC a sound chip plays its levels on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Dac {
+    /// The CPC's AY-3-8912: 16 measured levels ([`AY_LEVELS`]).
+    #[default]
+    Ay,
+    /// A YM2149 or a compatible (the PlayCity's YMZ294): 32 steps of 1.5dB.
+    Ym2149,
+}
+
+/// The crate's YM2149 DAC, step by step (its private `YM2149_LOG_LEVELS`): what its channel
+/// outputs are read back against. `fixed_volume_follows_the_ay_table` fails if the crate's
+/// own table changes.
+#[rustfmt::skip]
+const YM2149_LOG_LEVELS: [u32; 32] = [
+    152 / 3, 181 / 3, 215 / 3, 255 / 3,
+    304 / 3, 362 / 3, 430 / 3, 511 / 3,
+    608 / 3, 724 / 3, 861 / 3, 1023 / 3,
+    1217 / 3, 1448 / 3, 1722 / 3, 2047 / 3,
+    2435 / 3, 2896 / 3, 3444 / 3, 4095 / 3,
+    4870 / 3, 5792 / 3, 6888 / 3, 8191 / 3,
+    9741 / 3, 11584 / 3, 13776 / 3, 16383 / 3,
+    19483 / 3, 23169 / 3, 27553 / 3, 32767 / 3,
+];
+
+/// The level of a channel's output, as the crate gives it, on `dac`: `output` is the crate's amplitude
+/// for YM step `s` (`YM2149_LOG_LEVELS[s]` over its loudest), halved by the crate when the
+/// channel's tone period is 0 or 1 (`halved`); 0 or less is silence.
+fn dac_level(dac: Dac, output: f32, halved: bool) -> f32 {
+    if output <= 0.0 {
+        return 0.0;
+    }
+    let loudest = YM2149_LOG_LEVELS[31] as f32;
+    let target = output * loudest;
+    let step = (0..32)
+        .min_by(|&x, &y| {
+            let level = |s: usize| {
+                let level = YM2149_LOG_LEVELS[s];
+                (if halved { level >> 1 } else { level }) as f32
+            };
+            (level(x) - target)
+                .abs()
+                .total_cmp(&(level(y) - target).abs())
+        })
+        .unwrap_or(0);
+    match dac {
+        Dac::Ay => AY_LEVELS[step / 2],
+        Dac::Ym2149 => YM2149_LOG_LEVELS[step] as f32 / loudest,
+    }
+}
 
 /// The bits of each register the AY-3-8912 keeps (the others read back 0): 12-bit tone periods,
 /// 5-bit noise period and volumes, 4-bit envelope shape (Kevin Thacker's acid test "reg
@@ -125,9 +203,11 @@ pub const OUTPUT_RATE_HZ: u32 = 192_000;
 /// Mixing:
 /// - mono: (A + B + C) / 3, what reaches the CPC's internal speaker;
 /// - stereo (interleaved left, right): the CPC's stereo socket wires
-///   channel A to the left, C to the right and B to both sides through a
-///   resistor network; this is modelled as left = (A + B/2) / 1.5 and
-///   right = (C + B/2) / 1.5 (an approximation of the resistor ratios).
+///   channel C to the left, A to the right and B to both sides through a
+///   resistor network; this is modelled as left = (C + B/2) / 1.5 and
+///   right = (A + B/2) / 1.5 (an approximation of the resistor ratios).
+///   C is on the left as on a real 6128+ capture of the CRTC 3 demo, and as
+///   CPC owners report it.
 ///
 /// Without `dc_filter` samples are in 0.0..=1.0 (the DAC output, silence
 /// at 0). With it, a first-order high-pass at [`DC_FILTER_CUTOFF_HZ`]
@@ -331,7 +411,7 @@ impl AudioOutput {
     fn mix(&self, [a, b, c]: [f32; 3]) -> [f64; 2] {
         let (a, b, c) = (a as f64, b as f64, c as f64);
         if self.config.stereo {
-            [(a + b / 2.0) / 1.5, (c + b / 2.0) / 1.5]
+            [(c + b / 2.0) / 1.5, (a + b / 2.0) / 1.5]
         } else {
             let mono = (a + b + c) / 3.0;
             [mono, mono]
@@ -386,6 +466,13 @@ pub struct Psg {
     prescaler: u8,
     /// Output level of channels A, B, C (0.0..=1.0) after the last step.
     levels: [f32; 3],
+    /// The DAC the levels are played on: what the chip is, kept by the PSG restored into.
+    #[serde(skip)]
+    dac: Dac,
+    /// Per channel, the crate's last output, whether it was halved, and its DAC level: of the
+    /// DAC's, kept with it.
+    #[serde(skip)]
+    dac_cache: [(f32, bool, f32); 3],
     /// The host's sound: kept by the PSG restored into (see [`Psg::restore`]).
     #[serde(skip)]
     audio: Option<AudioOutput>,
@@ -418,6 +505,8 @@ impl Default for Psg {
             clock_pin: false,
             prescaler: 0,
             levels: [0.0; 3],
+            dac: Dac::Ay,
+            dac_cache: [(0.0, false, 0.0); 3],
             audio: None,
             frame_log: None,
             extra: [0.0; 2],
@@ -440,13 +529,15 @@ impl Psg {
     }
 
     /// Takes the state of `saved` (from a snapshot or a checkpoint), keeping the host's sound
-    /// output and the YM log of this one; the generators are given the saved registers.
+    /// output, the DAC and the YM log of this one; the generators are given the saved registers.
     pub fn restore(&mut self, saved: Psg) {
         let audio = self.audio.take();
         let frame_log = self.frame_log.take();
+        let (dac, dac_cache) = (self.dac, self.dac_cache);
         *self = saved;
         self.audio = audio;
         self.frame_log = frame_log;
+        (self.dac, self.dac_cache) = (dac, dac_cache);
         for reg in 0..NB_SOUND_REGISTERS {
             self.chip.write_register(reg, self.registers[reg as usize]);
         }
@@ -458,10 +549,19 @@ impl Psg {
         let audio = self.audio.take();
         let frame_log = self.frame_log.take();
         let gain = self.gain;
+        let dac = self.dac;
         *self = Self::default();
         self.audio = audio;
         self.frame_log = frame_log;
         self.gain = gain;
+        self.dac = dac;
+    }
+
+    /// The same chip on another DAC (the CPC's own is [`Dac::Ay`]).
+    pub fn with_dac(mut self, dac: Dac) -> Self {
+        self.dac = dac;
+        self.dac_cache = [(0.0, false, 0.0); 3];
+        self
     }
 
     /// The sound cards' sound for the next microsecond (left, right), and the AY's share of the
@@ -606,24 +706,25 @@ impl Psg {
         // Bipolar (+level when the channel's tone/noise gate is high,
         // -level when it is low) - the DAC itself outputs 0 when low.
         let (a, b, c) = self.chip.get_channel_outputs();
-        let mut levels = [a.max(0.0), b.max(0.0), c.max(0.0)];
 
         // The crate halves a channel whose tone period is 0 or 1: it averages
         // its steps down to a host rate, where the 62.5kHz tone of such a
         // period would be lost, and the halving stands for it. Here every
         // step is kept, the tone toggles at 62.5kHz and the resampler's
         // low-pass makes it the half volume the CPC's output gives (the
-        // "half step" of CRTC 3 sample players): halved again, it was a
-        // quarter. A disabled tone does not reach the output at all
-        // (datasheet mixer: the volume/envelope is output as is), which is
-        // how sample players use a channel as a DAC, often leaving its
-        // period at 0.
-        for (channel, level) in levels.iter_mut().enumerate() {
-            if self.tone_period(channel) <= 1 {
-                *level = (*level * 2.0).min(1.0);
+        // "half step" of CRTC 3 sample players): the level is read back
+        // unhalved (halved again, it was a quarter). A disabled tone does not
+        // reach the output at all (datasheet mixer: the volume/envelope is
+        // output as is), which is how sample players use a channel as a DAC,
+        // often leaving its period at 0.
+        for (channel, output) in [a, b, c].into_iter().enumerate() {
+            let halved = self.tone_period(channel) <= 1;
+            let cached = &mut self.dac_cache[channel];
+            if (cached.0, cached.1) != (output, halved) {
+                *cached = (output, halved, dac_level(self.dac, output, halved));
             }
+            self.levels[channel] = cached.2;
         }
-        self.levels = levels;
     }
 
     /// The 12-bit tone period of `channel` (0 = A).
@@ -902,27 +1003,30 @@ mod test {
     }
 
     #[test]
-    fn fixed_volume_follows_the_logarithmic_table() {
-        // Datasheet DAC: volume 0 is silent, each unit below 15 is -3dB,
-        // i.e. a factor 1/sqrt(2) in amplitude.
+    fn fixed_volume_follows_the_ay_table() {
+        // The AY-3-8912's measured levels, volume 15 being the loudest (1.0).
         assert_eq!(dac_level(0), [0.0; 3]);
-        let loudest = dac_level(15)[0];
-        assert!(loudest > 0.5, "{loudest}");
-        let mut previous = 0.0;
         for volume in 1..=15u8 {
             let level = dac_level(volume);
             assert!(level[0] == level[1] && level[1] == level[2]);
-            let expected = loudest * 2f32.powf(-((15 - volume) as f32) / 2.0);
-            assert!(
-                (level[0] / expected - 1.0).abs() < 0.02,
-                "volume {volume}: {} instead of {expected}",
-                level[0]
-            );
-            assert!(level[0] > previous);
-            previous = level[0];
+            assert_eq!(level[0], AY_LEVELS[volume as usize], "volume {volume}");
         }
+        assert_eq!(dac_level(15)[0], 1.0);
         // Bits 5-7 of the amplitude registers are not implemented.
         assert_eq!(dac_level(0xef), dac_level(0x0f));
+    }
+
+    #[test]
+    fn a_ym2149_dac_keeps_its_steps_of_1_5db() {
+        let mut psg = Psg::default().with_dac(Dac::Ym2149);
+        write_all(&mut psg, &[(7, mixer(0, 0)), (8, 15), (9, 14)]);
+        let [v15, v14, _] = *run(&mut psg, 16).last().unwrap();
+        // Volume 15 is YM step 30, 1.5dB under the envelope's top; each volume unit is 3dB.
+        assert!((20.0 * v15.log10() + 1.5).abs() < 0.1, "{v15}");
+        assert!(
+            (20.0 * (v14 / v15).log10() + 3.0).abs() < 0.1,
+            "{v14} {v15}"
+        );
     }
 
     #[test]
@@ -979,14 +1083,12 @@ mod test {
         assert!(high(&both) > high(&tone) / 4);
     }
 
-    /// Envelope step (0-31) from a channel level: the YM2149 DAC has 32
-    /// steps of 1.5dB (factor 2^(1/4)), step 0 being silent.
+    /// Envelope level (0-15) from a channel level: the AY's DAC level.
     fn envelope_step(level: f32) -> u8 {
-        if level <= 0.0 {
-            0
-        } else {
-            (31.0 + 4.0 * level.log2()).round() as u8
-        }
+        AY_LEVELS
+            .iter()
+            .position(|&l| l == level)
+            .unwrap_or_else(|| panic!("{level} is not an AY level")) as u8
     }
 
     /// The envelope shapes as drawn in the datasheet, from the four bits of
@@ -1030,9 +1132,10 @@ mod test {
             let steps: Vec<u8> = (0..4 * 32)
                 .map(|_| envelope_step(run(&mut psg, 8)[7][0]))
                 .collect();
-            // The first step is taken during the first sampled period.
+            // The first step is taken during the first sampled period. The AY
+            // plays YM steps 2n and 2n + 1 on its level n.
             let expected: Vec<u8> = (1..=steps.len())
-                .map(|s| reference_envelope(shape, s))
+                .map(|s| reference_envelope(shape, s) / 2)
                 .collect();
             assert_eq!(steps, expected, "shape {shape:#x}");
         }
@@ -1058,7 +1161,7 @@ mod test {
                 .collect();
             // Jumps from the bottom of a ramp back to the top.
             let restarts: Vec<usize> = (FIRST_STEP + 1..steps.len())
-                .filter(|&i| steps[i] == 31 && steps[i - 1] == 0)
+                .filter(|&i| steps[i] == 15 && steps[i - 1] == 0)
                 .collect();
             assert_eq!(restarts.len(), 4, "EP={ep}");
             for pair in restarts.windows(2) {
@@ -1086,11 +1189,12 @@ mod test {
             steps.push(envelope_step(psg.channel_levels()[0]));
         }
         psg.bus_cycle(BusControl::Inactive, 0x08);
-        // The ramp went on during the pulse instead of being held at 31.
-        assert_eq!(*steps.last().unwrap(), 31 - 20);
+        // The ramp went on during the pulse instead of being held at the top: 20 YM steps
+        // down, AY level (31 - 20) / 2.
+        assert_eq!(*steps.last().unwrap(), (31 - 20) / 2);
         // A new pulse with the same value is a new write: restart.
         write(&mut psg, 13, 0x08);
-        assert_eq!(envelope_step(run(&mut psg, 8)[7][0]), 30);
+        assert_eq!(envelope_step(run(&mut psg, 8)[7][0]), 30 / 2);
     }
 
     #[test]
@@ -1221,11 +1325,11 @@ mod test {
     }
 
     #[test]
-    fn stereo_puts_a_left_c_right_and_b_in_the_middle() {
+    fn stereo_puts_c_left_a_right_and_b_in_the_middle() {
         let level = dac_level(15)[0];
         for (volumes, left, right) in [
-            ([15, 0, 0], level / 1.5, 0.0),
-            ([0, 0, 15], 0.0, level / 1.5),
+            ([15, 0, 0], 0.0, level / 1.5),
+            ([0, 0, 15], level / 1.5, 0.0),
             ([0, 15, 0], level / 3.0, level / 3.0),
         ] {
             let mut psg = Psg::default();

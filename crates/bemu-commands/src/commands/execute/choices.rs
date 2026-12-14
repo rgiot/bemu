@@ -76,23 +76,32 @@ pub(super) static FAMILIES: &[Family] = &[
 ];
 
 // machine-crtc-*
+
+/// The end of a CRTC's menu id: its type number, `1b` for the 1B (`machine-crtc-1` is the 1A, as
+/// before the two were told apart).
+pub(crate) fn crtc_choice(crtc: CrtcType) -> String {
+    match crtc {
+        CrtcType::Crtc1B => "1b".to_owned(),
+        _ => crtc.number().to_string(),
+    }
+}
+
 fn machine_crtc_run(id: &str, rest: &str, target: &mut dyn CommandTarget) -> CommandResult {
-    let n: u8 = rest.parse().map_err(|_| CommandError::Unknown(id.into()))?;
-    let crtc = CrtcType::try_from(n).map_err(|_| CommandError::Unknown(id.into()))?;
+    let crtc: CrtcType = rest.parse().map_err(|_| CommandError::Unknown(id.into()))?;
     target
         .motherboard_mut()
         .change_crtc(crtc)
         .map_err(CommandError::Unavailable)?;
-    said(format!("CRTC {n}"))
+    said(format!("CRTC {crtc}"))
 }
 
 fn machine_crtc_state(_: &str, rest: &str, cx: &StateCx) -> CommandState {
     let StateCx { mb, .. } = *cx;
-    let n: u8 = rest.parse().unwrap_or(0);
+    let crtc: CrtcType = rest.parse().unwrap_or_default();
     CommandState {
         // CRTC 3 is a CPC+'s, which has no other
-        enabled: mb.model().is_plus() == (n == 3),
-        checked: mb.crtc().crtc_type() as u8 == n,
+        enabled: mb.model().is_plus() == (crtc == CrtcType::Crtc3),
+        checked: mb.crtc().crtc_type() == crtc,
     }
 }
 

@@ -436,7 +436,7 @@ pub(super) fn crtc(ui: &mut egui::Ui, cx: &mut Cx) {
     ui.label(format!(
         "{} ({})",
         mb.crtc().chip_name(),
-        mb.crtc().crtc_type() as u8
+        mb.crtc().crtc_type()
     ));
     ui.horizontal_top(|ui| {
         ui.vertical(|ui| {

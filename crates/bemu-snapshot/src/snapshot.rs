@@ -257,7 +257,7 @@ fn snapshot_of(motherboard: &Motherboard, with_bemu: bool) -> Result<Snapshot, S
         set(CRTC_REG(Some(register)), (*value).into());
     }
     set(CRTC_SEL, crtc.selected_register().into());
-    set(CRTC_TYPE, crtc.crtc_type() as u16);
+    set(CRTC_TYPE, crtc.crtc_type().number().into());
     let c = crtc.counters();
     set(CRTC_HCC, c.hcc.into());
     set(CRTC_CLC, c.vcc.into());

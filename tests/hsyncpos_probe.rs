@@ -15,7 +15,7 @@ fn profile() -> Vec<Option<f64>> {
     let bin = include_bytes!("fixtures/claudestrad/hsyncpos/HSYNCPOS.BIN");
     let code = &bin[128..128 + 0x375];
     let mut builder = MotherboardBuilder::default();
-    builder.set_crtc(CrtcType::Crtc1);
+    builder.set_crtc(CrtcType::Crtc1A);
     let mut mb = builder.disable_lower_rom().disable_upper_rom().enable_interruptions().build();
     mb.write_buffer(0x8000, code);
     mb.set_pc(0x8000);
