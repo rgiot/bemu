@@ -11,7 +11,7 @@ use bemu_chips::joystick_port::Pointer;
 /// X counts up to the right, Y up towards the top (the mouse moved up), one a mode 1 pixel or a
 /// scanline. The buttons' byte is &FF at rest, bit 0 cleared while the left one is held, bit 1 the
 /// right one. The counters wrap: the software takes the difference of two reads.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct KempstonMouse {
     x: u8,
     y: u8,
@@ -20,6 +20,8 @@ pub struct KempstonMouse {
     /// Left, right.
     buttons: [bool; 2],
 }
+
+bemu_chips::device_state!(KempstonMouse, b"KMPS");
 
 impl KempstonMouse {
     pub const X_PORT: u16 = 0xfbee;
@@ -64,6 +66,8 @@ impl KempstonMouse {
 }
 
 impl ExpansionDevice for KempstonMouse {
+    bemu_chips::device_state_hooks!();
+
     fn tick(&mut self, port: &mut ExpansionPort) {
         if let Some(value) = port.io_read().and_then(|address| self.read(address)) {
             port.drive_data(value);

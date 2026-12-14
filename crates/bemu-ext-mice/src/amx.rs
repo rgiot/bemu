@@ -13,7 +13,7 @@ const STEP_T_STATES: u64 = 4_000_000 / 300;
 const MAX_STEPS: u64 = 12;
 
 /// One axis of an AMX mouse: the direction it sends, until when.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, serde::Serialize, serde::Deserialize)]
 struct Axis {
     /// -1 (left, up), 0 or 1 (right, down).
     sign: i8,
@@ -51,14 +51,18 @@ impl Axis {
 /// The AMX mouse, on the joystick port (matrix line 9): while it moves, the direction bits (0
 /// up, 1 down, 2 left, 3 right) are low for 1/300 s a step, a step being a mode 1 pixel across or
 /// a scanline down; its buttons are bits 4 (left), 5 (right) and 6 (middle), low when held.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct AmxMouse {
     x: Axis,
     y: Axis,
     buttons: [bool; 3],
 }
 
+bemu_chips::device_state!(AmxMouse, b"AMX ");
+
 impl JoystickPortDevice for AmxMouse {
+    bemu_chips::device_state_hooks!();
+
     fn name(&self) -> &'static str {
         "AMX mouse"
     }

@@ -124,6 +124,43 @@ pub trait DeviceState {
     fn restore_state(&mut self, state: &[u8]) -> Result<(), String>;
 }
 
+/// [`DeviceState`] for a device whose whole struct is its state (serde), and the hooks of its
+/// device trait: `device_state!(Type, b"CODE")` in that crate, then
+/// `device_state_hooks!()` in its `impl ExpansionDevice` (or `PrinterDevice`, `JoystickPortDevice`).
+#[macro_export]
+macro_rules! device_state {
+    ($ty:ty, $code:expr) => {
+        impl $crate::expansion_port::DeviceState for $ty {
+            fn state_code(&self) -> [u8; 4] {
+                *$code
+            }
+
+            fn save_state(&self) -> Vec<u8> {
+                $crate::expansion_port::encode_state(self)
+            }
+
+            fn restore_state(&mut self, state: &[u8]) -> Result<(), String> {
+                *self = $crate::expansion_port::decode_state(state)?;
+                Ok(())
+            }
+        }
+    };
+}
+
+/// The device trait's hooks to a [`DeviceState`] the device implements.
+#[macro_export]
+macro_rules! device_state_hooks {
+    () => {
+        fn device_state(&self) -> Option<&dyn $crate::expansion_port::DeviceState> {
+            Some(self)
+        }
+
+        fn device_state_mut(&mut self) -> Option<&mut dyn $crate::expansion_port::DeviceState> {
+            Some(self)
+        }
+    };
+}
+
 /// A device's state as bytes, for [`DeviceState::save_state`] (postcard, bemu's own).
 pub fn encode_state<T: serde::Serialize>(state: &T) -> Vec<u8> {
     postcard::to_allocvec(state).expect("a device's state encodes")

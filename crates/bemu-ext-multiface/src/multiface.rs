@@ -49,9 +49,12 @@ pub mod saved {
     pub const RAM_CONFIGURATION: usize = 0x1fff;
 }
 
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct Multiface2 {
+    /// Its ROM, the machine's configuration: not in its state.
+    #[serde(skip, default = "Multiface2::no_rom")]
     rom: Box<[u8; SIZE]>,
+    #[serde(with = "bemu_base::serde_arrays::boxed")]
     ram: Box<[u8; SIZE]>,
     /// Answers OUT &FEE8 and &FEEA.
     visible: bool,
@@ -181,7 +184,33 @@ impl Multiface2 {
     }
 }
 
+impl bemu_chips::expansion_port::DeviceState for Multiface2 {
+    fn state_code(&self) -> [u8; 4] {
+        *b"MF2 "
+    }
+
+    fn save_state(&self) -> Vec<u8> {
+        bemu_chips::expansion_port::encode_state(self)
+    }
+
+    /// Its ROM stays.
+    fn restore_state(&mut self, state: &[u8]) -> Result<(), String> {
+        let mut saved: Multiface2 = bemu_chips::expansion_port::decode_state(state)?;
+        saved.rom = std::mem::replace(&mut self.rom, Multiface2::no_rom());
+        *self = saved;
+        Ok(())
+    }
+}
+
+impl Multiface2 {
+    fn no_rom() -> Box<[u8; SIZE]> {
+        Box::new([0; SIZE])
+    }
+}
+
 impl ExpansionDevice for Multiface2 {
+    bemu_chips::device_state_hooks!();
+
     fn tick(&mut self, port: &mut ExpansionPort) {
         if let Some((address, value)) = port.io_write_started() {
             self.io_write(address, value);
