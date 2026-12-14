@@ -3949,21 +3949,24 @@ fn ranged(name: &str, value: Option<Int>, min: i64, max: i64) -> Result<Option<i
 
 /// The query as `T` (see [`bemu_api`]): each parameter a string, [`Int`] reads numbers from them.
 /// `POST /api/step_back`'s query.
-#[derive(serde::Deserialize, schemars::JsonSchema, Default)]
+#[derive(serde::Deserialize, Default)]
+#[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
 pub struct StepBackQuery {
     /// instruction (the default), line (64 NOPs) or frame (19968 NOPs).
     pub grain: Option<String>,
 }
 
 /// `POST /api/rewind`'s body.
-#[derive(serde::Deserialize, schemars::JsonSchema)]
+#[derive(serde::Deserialize)]
+#[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
 pub struct SetRewind {
     /// Keep the machine's past (from now on), or forget it.
     pub on: bool,
 }
 
 /// `GET /api/rewind`: the machine's past kept.
-#[derive(serde::Serialize, schemars::JsonSchema)]
+#[derive(serde::Serialize)]
+#[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
 pub struct RewindState {
     pub on: bool,
     /// Checkpoints kept (one a frame, one a step).
