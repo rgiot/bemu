@@ -52,7 +52,7 @@ fn short_name(name: &str) -> &str {
     name.rsplit('#').next().unwrap_or(name)
 }
 
-/// The status bar of the main window: the machine's configuration, the drives with their LED,
+/// The status bar of the main window: the machine's configuration, then on the right the drives with their LED,
 /// the tape, and whether it runs.
 pub(crate) fn status_bar(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut CommandBus) {
     let mb = target.motherboard();
@@ -61,36 +61,6 @@ pub(crate) fn status_bar(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mu
     const RED: egui::Color32 = egui::Color32::from_rgb(230, 60, 60);
     let no_files: &[String] = &[];
     ui.horizontal(|ui| {
-        // the tape and the recorder
-        let motor = mb.ppi().get_data_c_from_pins() & 0x10 != 0;
-        let deck = mb.tape_deck();
-        led(ui, motor && deck.is_some_and(|deck| deck.playing()), GREEN);
-        let text = match deck {
-            Some(deck) => {
-                let name = settings
-                    .and_then(|s| s.media.tape.as_deref())
-                    .map(short_name)
-                    .unwrap_or("tape");
-                format!(
-                    "{name} {:.0}/{:.0} s",
-                    deck.position_seconds(),
-                    deck.tape().duration_seconds()
-                )
-            }
-            None => "tape: none".to_owned(),
-        };
-        let tape = part(ui, text, false, 240.0).on_hover_text("The cassette deck: a click for its menu");
-        part_menu(&tape, |ui| {
-            let recent = settings.map_or(no_files, |s| &s.media.recent_tapes);
-            recent_files(ui, bus, "tape-insert", recent, "tape");
-            items(ui, &["File", "Tape"], target, bus);
-        });
-        crate::ui::widgets::rule(ui);
-        if let Some(recorder) = mb.tape_recorder() {
-            led(ui, motor, RED);
-            ui.label(format!("REC {:.1} s", recorder.seconds()));
-            crate::ui::widgets::rule(ui);
-        }
         // the machine: each part its menu
         let crtc = mb.crtc();
         let ram = mb.total_ram_kb();
@@ -198,8 +168,36 @@ pub(crate) fn status_bar(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mu
                 items(ui, &["File", "Cartridge"], target, bus);
             });
         }
-        // on the right, from the right edge: the drives, then how it runs
+        // on the right, from the right edge: the recorder, the tape, the drives, then how it runs
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let motor = mb.ppi().get_data_c_from_pins() & 0x10 != 0;
+            if let Some(recorder) = mb.tape_recorder() {
+                ui.label(format!("REC {:.1} s", recorder.seconds()));
+                led(ui, motor, RED);
+            }
+            let deck = mb.tape_deck();
+            let text = match deck {
+                Some(deck) => {
+                    let name = settings
+                        .and_then(|s| s.media.tape.as_deref())
+                        .map(short_name)
+                        .unwrap_or("tape");
+                    format!(
+                        "{name} {:.0}/{:.0} s",
+                        deck.position_seconds(),
+                        deck.tape().duration_seconds()
+                    )
+                }
+                None => "tape: none".to_owned(),
+            };
+            let tape = part(ui, text, false, 240.0).on_hover_text("The cassette deck: a click for its menu");
+            part_menu(&tape, |ui| {
+                let recent = settings.map_or(no_files, |s| &s.media.recent_tapes);
+                recent_files(ui, bus, "tape-insert", recent, "tape");
+                items(ui, &["File", "Tape"], target, bus);
+            });
+            led(ui, motor && deck.is_some_and(|deck| deck.playing()), GREEN);
+            crate::ui::widgets::rule(ui);
             drive_leds(ui, target, bus);
             crate::ui::widgets::rule(ui);
             let paused = target
