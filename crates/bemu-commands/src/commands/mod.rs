@@ -27,7 +27,7 @@ pub mod palette;
 pub use execute::{state, MACHINE_RAM_SIZES};
 pub use host::{
     DeviceFiles, HostRequest, HostSettings, MediaPaths, Recording, RestoreMode, Speed, TypingDelays, View,
-    DEFAULT_DEBUG_PORT,
+    DEFAULT_DEBUG_PORT, RECENT_DISCS,
 };
 
 use std::collections::VecDeque;

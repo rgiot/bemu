@@ -939,6 +939,10 @@ pub fn run_window(
         gui,
     };
     core.motherboard.watch_io_writes(args.overlay);
+    // the recent files of the last session, under those of the command line
+    if let Some(dir) = bemu::session_store::config_dir() {
+        bemu::session_store::restore_recent(&mut core, &dir);
+    }
     // no argument: the last session (File > Start with the last session)
     if std::env::args_os().len() == 1 {
         if let Some(dir) = bemu::session_store::config_dir() {

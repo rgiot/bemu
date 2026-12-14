@@ -40,8 +40,10 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             let tape = bemu_media::tape::Tape::from_cdt(&bytes).map_err(failed)?;
             target.motherboard_mut().insert_tape(Some(tape));
             let autorun = target.settings().is_some_and(|s| s.autorun);
+            // a file of the host: a page's files are given as bytes, named only
+            let host_file = target.has_file_system() && std::path::Path::new(&name).exists();
             if let Some(settings) = target.settings_mut() {
-                settings.media.tape = Some(name.clone());
+                settings.media.tape_inserted(&name, host_file);
             }
             if autorun {
                 let typed = bemu_basic::autorun::tape_command(target.motherboard().has_disc_interface());
@@ -358,8 +360,10 @@ pub(super) fn insert_cartridge(
             debugger.add_advanced_breakpoint(breakpoint, mb);
         }
     }
+    // a file of the host: a page's files are given as bytes, named only
+    let host_file = target.has_file_system() && std::path::Path::new(name).exists();
     if let Some(settings) = target.settings_mut() {
-        settings.media.cartridge = Some(name.to_owned());
+        settings.media.cartridge_inserted(name, host_file);
     }
     said(format!("cartridge: {name}"))
 }

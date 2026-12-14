@@ -52,6 +52,11 @@ pub fn save(target: &mut dyn CommandTarget, dir: &Path) -> Result<(), String> {
             "driveA": media.discs[0], "driveB": media.discs[1], "tape": media.tape,
             "cartridge": media.cartridge,
         },
+        // the lists of the status bar's menus and of File > Drive > Insert recent disc
+        "recent": {
+            "driveA": media.recent_discs[0], "driveB": media.recent_discs[1],
+            "tape": media.recent_tapes, "cartridge": media.recent_cartridges,
+        },
     });
     if mode == RestoreMode::State {
         write(dir, STATE_FILE, &bemu_snapshot::snapshot::save_sna_bytes(target.motherboard())?)?;
@@ -62,6 +67,30 @@ pub fn save(target: &mut dyn CommandTarget, dir: &Path) -> Result<(), String> {
 /// The file of a medium, if it is still there (`archive.zip#disc.dsk`: the archive).
 fn present(path: &str) -> bool {
     Path::new(path.split('#').next().unwrap_or(path)).exists()
+}
+
+/// Bring back the recent files of the session kept in `dir` (whatever File > Start with the
+/// last session says, and when the start has arguments): after the files used since the start,
+/// which stay on top.
+pub fn restore_recent(target: &mut dyn CommandTarget, dir: &Path) {
+    let Ok(text) = std::fs::read_to_string(dir.join(SESSION_FILE)) else { return };
+    let Ok(session) = serde_json::from_str::<Value>(&text) else { return };
+    let Some(settings) = target.settings_mut() else { return };
+    let media = &mut settings.media;
+    let merge = |list: &mut Vec<String>, key: &str| {
+        let saved = session["recent"][key].as_array().into_iter().flatten().filter_map(Value::as_str);
+        for file in saved {
+            if !list.iter().any(|f| f == file) {
+                list.push(file.to_owned());
+            }
+        }
+        list.truncate(crate::commands::RECENT_DISCS);
+    };
+    let [a, b] = &mut media.recent_discs;
+    merge(a, "driveA");
+    merge(b, "driveB");
+    merge(&mut media.recent_tapes, "tape");
+    merge(&mut media.recent_cartridges, "cartridge");
 }
 
 /// Bring back the session kept in `dir`, as its mode says. What could not be restored (a file
@@ -195,6 +224,24 @@ mod tests {
         let mut after = target();
         assert!(restore(&mut after, &dir).is_empty());
         assert_ne!(after.0.model(), bemu_core::motherboard::CpcModel::Cpc464);
+    }
+
+    #[test]
+    fn the_recent_files_come_back_under_those_of_the_new_session() {
+        let dir = folder("recent");
+        let mut before = target();
+        before.1.media.disc_inserted(0, Some("old.dsk".into()));
+        before.1.media.disc_inserted(0, Some("last.dsk".into()));
+        before.1.media.tape_inserted("game.cdt", true);
+        before.1.media.cartridge_inserted("game.cpr", true);
+        save(&mut before, &dir).unwrap();
+        let mut after = target();
+        after.1.media.disc_inserted(0, Some("new.dsk".into()));
+        after.1.media.disc_inserted(0, Some("old.dsk".into()));
+        restore_recent(&mut after, &dir);
+        assert_eq!(after.1.media.recent_discs[0], ["old.dsk", "new.dsk", "last.dsk"]);
+        assert_eq!(after.1.media.recent_tapes, ["game.cdt"]);
+        assert_eq!(after.1.media.recent_cartridges, ["game.cpr"]);
     }
 
     #[test]

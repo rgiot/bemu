@@ -64,29 +64,55 @@ pub struct MediaPaths {
     pub snapshot: Option<PathBuf>,
     /// The tape's file.
     pub tape: Option<String>,
+    /// The tapes used lately, the last first.
+    pub recent_tapes: Vec<String>,
     /// The cartridge's file (a CPC+).
     pub cartridge: Option<String>,
+    /// The cartridges used lately, the last first.
+    pub recent_cartridges: Vec<String>,
     /// Quick snapshots taken (`bemu_NNNN.sna`).
     pub(crate) quick_snapshots: usize,
 }
 
-/// How many recent discs are kept.
-pub(crate) const RECENT_DISCS: usize = 10;
+/// How many recent discs (tapes, cartridges) are kept.
+pub const RECENT_DISCS: usize = 10;
+
+/// `path` at the top of the `recent` list.
+fn remember(recent: &mut Vec<String>, path: &str) {
+    recent.retain(|p| p != path);
+    recent.insert(0, path.to_owned());
+    recent.truncate(RECENT_DISCS);
+}
 
 impl MediaPaths {
     /// Note `path` as drive `drive`'s disc, at the top of its recent list.
     pub fn disc_inserted(&mut self, drive: usize, path: Option<String>) {
         if let Some(path) = &path {
-            let recent = &mut self.recent_discs[drive];
-            recent.retain(|p| p != path);
-            recent.insert(0, path.clone());
-            recent.truncate(RECENT_DISCS);
+            remember(&mut self.recent_discs[drive], path);
         }
         self.archive_discs[drive] = path
             .as_deref()
             .map(bemu_media::disc_image::archive_disc_entries_of_file)
             .unwrap_or_default();
         self.discs[drive] = path;
+    }
+
+    /// Note `path` as the tape's file; a file of the host (`recent`) at the top of the recent
+    /// tapes.
+    pub fn tape_inserted(&mut self, path: &str, recent: bool) {
+        if recent {
+            remember(&mut self.recent_tapes, path);
+        }
+        self.tape = Some(path.to_owned());
+    }
+
+    /// Note `path` as the cartridge's file; a file of the host (`recent`) at the top of the
+    /// recent cartridges.
+    pub fn cartridge_inserted(&mut self, path: &str, recent: bool) {
+        if recent {
+            remember(&mut self.recent_cartridges, path);
+        }
+        self.cartridge = Some(path.to_owned());
     }
 
     /// Drive `drive`'s disc removed.
