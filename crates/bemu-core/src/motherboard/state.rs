@@ -117,6 +117,41 @@ impl Motherboard {
         Ok(())
     }
 
+    /// The state of [`Motherboard::save_state`] part by part, each named: what tells which chip
+    /// two states differ by.
+    pub fn state_parts(&self) -> Vec<(&'static str, Vec<u8>)> {
+        vec![
+            ("cpu", postcard::to_allocvec(&self.cpu).expect("encodes")),
+            ("crtc", postcard::to_allocvec(&self.crtc).expect("encodes")),
+            ("ga", postcard::to_allocvec(&self.ga).expect("encodes")),
+            ("pal", postcard::to_allocvec(&self.pal).expect("encodes")),
+            ("ppi", postcard::to_allocvec(&self.ppi).expect("encodes")),
+            ("rom_selector", postcard::to_allocvec(&self.rom_selector).expect("encodes")),
+            ("asic", postcard::to_allocvec(&self.asic).expect("encodes")),
+            ("large_ram_expansion", postcard::to_allocvec(&self.large_ram_expansion).expect("encodes")),
+            ("fdc", postcard::to_allocvec(&self.fdc).expect("encodes")),
+            ("cassette_idle", postcard::to_allocvec(&self.cassette_idle).expect("encodes")),
+            ("io_write_serviced", postcard::to_allocvec(&self.io_write_serviced).expect("encodes")),
+            ("us", postcard::to_allocvec(&self.us).expect("encodes")),
+            ("io_read_serviced", postcard::to_allocvec(&self.io_read_serviced).expect("encodes")),
+            ("floating_bus", postcard::to_allocvec(&self.floating_bus).expect("encodes")),
+            ("delayed_writes", postcard::to_allocvec(&self.delayed_writes).expect("encodes")),
+            ("io_hold_ticks", postcard::to_allocvec(&self.io_hold_ticks).expect("encodes")),
+            ("io_hold_seen_busy", postcard::to_allocvec(&self.io_hold_seen_busy).expect("encodes")),
+            ("cached_input_byte", postcard::to_allocvec(&self.cached_input_byte).expect("encodes")),
+            ("input_ticks", postcard::to_allocvec(&self.input_ticks).expect("encodes")),
+            ("psg", postcard::to_allocvec(&self.psg).expect("encodes")),
+            ("keyboard", postcard::to_allocvec(&self.keyboard).expect("encodes")),
+            ("model", postcard::to_allocvec(&self.model).expect("encodes")),
+            ("crtc_before_plus", postcard::to_allocvec(&self.crtc_before_plus).expect("encodes")),
+            ("ram_banking", postcard::to_allocvec(&self.ram_banking).expect("encodes")),
+            ("disc_interface", postcard::to_allocvec(&self.disc_interface).expect("encodes")),
+            ("keyboard_layout", postcard::to_allocvec(&self.keyboard_layout).expect("encodes")),
+            ("t_state_counter", postcard::to_allocvec(&self.t_state_counter).expect("encodes")),
+            ("nops_counter", postcard::to_allocvec(&self.nops_counter).expect("encodes")),
+        ]
+    }
+
     /// All the RAM by 16K banks: the machine's (its 64K, then each extra page), then a large
     /// expansion card's.
     pub fn ram_banks(&self) -> Vec<&[u8; 0x4000]> {
@@ -201,6 +236,18 @@ mod test {
         put_ram(&mut other, &ram);
         run(&mut other, 400_000);
         assert_eq!(other.state_hash(), expected, "restored into a new machine");
+    }
+
+    /// A state restored then saved again gives the same bytes: nothing in it is ordered at
+    /// random (a `HashMap`'s order changes from a map to another).
+    #[test]
+    fn a_restored_state_saves_the_same_bytes() {
+        let mut machine = Motherboard::default();
+        run(&mut machine, 1_000_003);
+        let state = machine.save_state();
+        let mut other = Motherboard::default();
+        other.restore_state(&state).unwrap();
+        assert_eq!(other.save_state(), state);
     }
 
     #[test]

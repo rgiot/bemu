@@ -23,7 +23,7 @@
 //! under the head (a cursor that advances as sectors pass), so Read ID walks
 //! the track like the real chip does.
 
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 
 use bemu_media::disc_image::{flag, size_from_code, DiscImage, Sector, Track};
 use cpclib_disc::AnyDisc;
@@ -453,7 +453,7 @@ struct Drive {
     cursor: usize,
     /// How often each sector was read, to alternate the copies of a weak
     /// sector: (head, track, index in the track).
-    reads: HashMap<(u8, u8, usize), usize>,
+    reads: BTreeMap<(u8, u8, usize), usize>,
 }
 
 /// The data-transfer command in progress: where it is and what it searches.
