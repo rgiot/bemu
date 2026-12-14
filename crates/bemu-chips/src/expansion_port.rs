@@ -122,6 +122,12 @@ pub trait DeviceState {
 
     /// Back to a state of [`DeviceState::save_state`].
     fn restore_state(&mut self, state: &[u8]) -> Result<(), String>;
+
+    /// Whether running again from a state saved now does what the machine did: `Err` says why
+    /// not (files open on the host, a network connection), and the rewind stops there.
+    fn replayable(&self) -> Result<(), String> {
+        Ok(())
+    }
 }
 
 /// [`DeviceState`] for a device whose whole struct is its state (serde), and the hooks of its

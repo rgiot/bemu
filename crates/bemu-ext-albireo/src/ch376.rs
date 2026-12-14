@@ -76,7 +76,7 @@ const CHUNK: usize = 64;
 const SECTOR: u64 = 512;
 
 /// A transfer under way.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 enum Transfer {
     None,
     /// BYTE_READ: bytes left, the size of the chunk given.
@@ -98,7 +98,7 @@ enum Transfer {
 }
 
 /// The file or directory open.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 struct OpenEntry {
     /// From the root, the names as on the volume.
     path: Vec<String>,
@@ -107,8 +107,11 @@ struct OpenEntry {
 }
 
 /// The CH376.
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Ch376 {
     /// The USB key plugged.
+    /// The card or the disc it reads: media, kept as it is.
+    #[serde(skip)]
     volume: Option<Box<dyn Volume>>,
     /// SET_USB_MODE's: the key answers in USB host mode (5-7), not as an SD card (3).
     mode: u8,
@@ -128,6 +131,7 @@ pub struct Ch376 {
     directory: Vec<String>,
     open: Option<OpenEntry>,
     /// FILE_OPEN with a wildcard: the entries matching, the next one.
+    #[serde(with = "enumeration")]
     enumeration: Option<(Vec<[u8; 32]>, usize)>,
     transfer: Transfer,
 }
@@ -1193,6 +1197,7 @@ fn wildcard(pattern: &str, name: &str) -> bool {
 }
 
 /// The Albireo board: its CH376 at &FE80 (data) and &FE81 (command, status).
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Albireo {
     pub ch376: Ch376,
     /// The data byte read by the IN under way.
@@ -1231,7 +1236,54 @@ impl Albireo {
     }
 }
 
+/// serde for the directory entries listed: 32 bytes each.
+mod enumeration {
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    type Entries = Option<(Vec<[u8; 32]>, usize)>;
+
+    pub fn serialize<S: Serializer>(entries: &Entries, s: S) -> Result<S::Ok, S::Error> {
+        entries
+            .as_ref()
+            .map(|(list, at)| (list.iter().map(|e| e.to_vec()).collect::<Vec<_>>(), *at))
+            .serialize(s)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Entries, D::Error> {
+        let entries: Option<(Vec<Vec<u8>>, usize)> = Deserialize::deserialize(d)?;
+        entries
+            .map(|(list, at)| {
+                let list = list
+                    .into_iter()
+                    .map(|e| <[u8; 32]>::try_from(e).map_err(|_| serde::de::Error::custom("an entry")))
+                    .collect::<Result<Vec<_>, _>>()?;
+                Ok((list, at))
+            })
+            .transpose()
+    }
+}
+
+impl bemu_chips::expansion_port::DeviceState for Albireo {
+    fn state_code(&self) -> [u8; 4] {
+        *b"ALBI"
+    }
+
+    fn save_state(&self) -> Vec<u8> {
+        bemu_chips::expansion_port::encode_state(self)
+    }
+
+    /// The card (or the disc) stays: what was written on it since is not taken back.
+    fn restore_state(&mut self, state: &[u8]) -> Result<(), String> {
+        let mut saved: Albireo = bemu_chips::expansion_port::decode_state(state)?;
+        saved.ch376.volume = self.ch376.volume.take();
+        *self = saved;
+        Ok(())
+    }
+}
+
 impl ExpansionDevice for Albireo {
+    bemu_chips::device_state_hooks!();
+
     fn tick(&mut self, port: &mut ExpansionPort) {
         if let Some((address, value)) = port.io_write_started() {
             match address {

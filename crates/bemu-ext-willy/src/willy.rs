@@ -55,6 +55,9 @@ pub struct Opl3Lpt {
     sample: [f32; 2],
     /// Register writes so far (for the tests and the debugger).
     writes: u64,
+    /// The registers as written, both banks: what a restored card gives its chip again (the CPU
+    /// reads nothing back, the chip's state is only heard).
+    registers: [[u8; 256]; 2],
 }
 
 impl Opl3Lpt {
@@ -66,6 +69,7 @@ impl Opl3Lpt {
             ticks: 0,
             sample: [0.0; 2],
             writes: 0,
+            registers: [[0; 256]; 2],
         }
     }
 
@@ -94,6 +98,7 @@ impl Opl3Lpt {
                 };
                 let _ = self.chip.write_address(register, bank());
                 let _ = self.chip.write_data(value, bank(), false);
+                self.registers[usize::from(second)][usize::from(register)] = value;
                 self.writes += 1;
             }
         }
@@ -109,7 +114,57 @@ impl Opl3Lpt {
     }
 }
 
+/// The OPL3LPT's state: its registers (given to the chip again), its port and its timing.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Opl3State {
+    selected: (u8, bool),
+    ticks: u32,
+    writes: u64,
+    #[serde(with = "bemu_base::serde_arrays::array2")]
+    registers: [[u8; 256]; 2],
+}
+
+impl bemu_chips::expansion_port::DeviceState for Opl3Lpt {
+    fn state_code(&self) -> [u8; 4] {
+        *b"OPL3"
+    }
+
+    fn save_state(&self) -> Vec<u8> {
+        bemu_chips::expansion_port::encode_state(&Opl3State {
+            selected: self.selected,
+            ticks: self.ticks,
+            writes: self.writes,
+            registers: self.registers,
+        })
+    }
+
+    fn restore_state(&mut self, state: &[u8]) -> Result<(), String> {
+        let saved: Opl3State = bemu_chips::expansion_port::decode_state(state)?;
+        let _ = self.chip.reset(None);
+        for (bank, registers) in saved.registers.iter().enumerate() {
+            let file = || {
+                if bank == 1 {
+                    OplRegisterFile::Secondary
+                } else {
+                    OplRegisterFile::Primary
+                }
+            };
+            for (register, &value) in registers.iter().enumerate() {
+                let _ = self.chip.write_address(register as u8, file());
+                let _ = self.chip.write_data(value, file(), false);
+            }
+        }
+        self.selected = saved.selected;
+        self.ticks = saved.ticks;
+        self.writes = saved.writes;
+        self.registers = saved.registers;
+        Ok(())
+    }
+}
+
 impl ExpansionDevice for Opl3Lpt {
+    bemu_chips::device_state_hooks!();
+
     fn tick(&mut self, port: &mut ExpansionPort) {
         if let Some((address, value)) = port.io_write_started() {
             if address & 0xfffc == self.base {
@@ -143,7 +198,7 @@ impl ExpansionDevice for Opl3Lpt {
 }
 
 /// The MIDI bytes put together into messages (running status; SysEx and real-time skipped).
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 struct MidiParser {
     status: u8,
     data: Vec<u8>,
@@ -301,7 +356,56 @@ impl S2p {
     }
 }
 
+/// The S2P's state: the MIDI it was being sent, its answers, its timing. The synthesizer's
+/// voices are only heard: not kept.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct S2pState {
+    parser: MidiParser,
+    answers: std::collections::VecDeque<u8>,
+    position: usize,
+    fraction: u32,
+    ticks: u32,
+    messages: u64,
+    answering: Option<u8>,
+}
+
+impl bemu_chips::expansion_port::DeviceState for S2p {
+    fn state_code(&self) -> [u8; 4] {
+        *b"S2P "
+    }
+
+    fn save_state(&self) -> Vec<u8> {
+        bemu_chips::expansion_port::encode_state(&S2pState {
+            parser: MidiParser {
+                status: self.parser.status,
+                data: self.parser.data.clone(),
+                in_sysex: self.parser.in_sysex,
+            },
+            answers: self.answers.clone(),
+            position: self.position,
+            fraction: self.fraction,
+            ticks: self.ticks,
+            messages: self.messages,
+            answering: self.answering,
+        })
+    }
+
+    fn restore_state(&mut self, state: &[u8]) -> Result<(), String> {
+        let saved: S2pState = bemu_chips::expansion_port::decode_state(state)?;
+        self.parser = saved.parser;
+        self.answers = saved.answers;
+        self.position = saved.position;
+        self.fraction = saved.fraction;
+        self.ticks = saved.ticks;
+        self.messages = saved.messages;
+        self.answering = saved.answering;
+        Ok(())
+    }
+}
+
 impl ExpansionDevice for S2p {
+    bemu_chips::device_state_hooks!();
+
     fn tick(&mut self, port: &mut ExpansionPort) {
         if let Some((address, value)) = port.io_write_started() {
             if address & 0xfffc == self.base {

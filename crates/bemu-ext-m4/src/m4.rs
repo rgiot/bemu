@@ -1363,7 +1363,62 @@ impl M4Board {
     }
 }
 
+/// What the M4 keeps of its state: its ROM (its answers are written there), its registers, the
+/// command being received, the current folder. The files open on the SD card, a listing under
+/// way, the network are the host's: not kept (see [`DeviceState::replayable`]).
+#[derive(serde::Serialize, serde::Deserialize)]
+struct M4State {
+    #[serde(with = "bemu_base::serde_arrays::boxed")]
+    rom: Box<[u8; 0x4000]>,
+    selected_rom: u8,
+    slot: u8,
+    command: Vec<u8>,
+    cwd: Vec<String>,
+    pattern: String,
+}
+
+impl bemu_chips::expansion_port::DeviceState for M4Board {
+    fn state_code(&self) -> [u8; 4] {
+        *b"M4  "
+    }
+
+    fn save_state(&self) -> Vec<u8> {
+        bemu_chips::expansion_port::encode_state(&M4State {
+            rom: self.rom.clone(),
+            selected_rom: self.selected_rom,
+            slot: self.slot,
+            command: self.command.clone(),
+            cwd: self.cwd.clone(),
+            pattern: self.pattern.clone(),
+        })
+    }
+
+    fn restore_state(&mut self, state: &[u8]) -> Result<(), String> {
+        let saved: M4State = bemu_chips::expansion_port::decode_state(state)?;
+        self.rom = saved.rom;
+        self.selected_rom = saved.selected_rom;
+        self.slot = saved.slot;
+        self.command = saved.command;
+        self.cwd = saved.cwd;
+        self.pattern = saved.pattern;
+        Ok(())
+    }
+
+    fn replayable(&self) -> Result<(), String> {
+        if !self.files.is_empty() || self.listing.is_some() {
+            return Err("the M4 has files open on its SD card".to_owned());
+        }
+        #[cfg(all(feature = "wifi", not(target_arch = "wasm32")))]
+        if self.net.in_use() {
+            return Err("the M4 uses the network".to_owned());
+        }
+        Ok(())
+    }
+}
+
 impl ExpansionDevice for M4Board {
+    bemu_chips::device_state_hooks!();
+
     /// The board draws enough current to delay the interrupt (CLAUDESTRAD's measures on a CRTC 0
     /// and a CRTC 2, with and without it: one T state later).
     fn delays_interrupt(&self) -> bool {
