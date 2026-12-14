@@ -184,6 +184,9 @@ pub struct Timeline {
     budget: usize,
     /// The memory it takes.
     bytes: usize,
+    /// A seek starts this many T-states before its target, when kept: the picture of a
+    /// replay with video is then whole (see [`Self::set_lead_in`]).
+    lead_in: usize,
 }
 
 impl Default for Timeline {
@@ -200,6 +203,7 @@ impl Timeline {
             next_id: 0,
             budget,
             bytes: 0,
+            lead_in: 0,
         }
     }
 
@@ -231,6 +235,12 @@ impl Timeline {
     pub fn set_budget(&mut self, budget: usize) {
         self.budget = budget;
         self.keep_to_budget();
+    }
+
+    /// A seek replays from at least `t_states` before its target (a frame: the monitor's
+    /// picture drawn whole again), when the past is kept that far.
+    pub fn set_lead_in(&mut self, t_states: usize) {
+        self.lead_in = t_states;
     }
 
     /// The T-state of the oldest checkpoint: how far back the machine can go.
@@ -324,7 +334,8 @@ impl Timeline {
         step: &mut dyn FnMut(&mut Motherboard),
     ) -> Result<(), String> {
         let index = self
-            .checkpoint_before(t_state)
+            .checkpoint_before(t_state.saturating_sub(self.lead_in))
+            .or_else(|| self.checkpoint_before(t_state))
             .ok_or_else(|| "the machine's past is not kept that far back".to_owned())?;
         self.restore(index, machine)?;
         while machine.t_state_counter().value() < t_state {

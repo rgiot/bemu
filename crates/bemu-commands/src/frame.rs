@@ -73,6 +73,9 @@ pub fn run_frame(
     max_t_states: usize,
 ) -> Option<RgbImage> {
     let start = motherboard.t_state_counter().value();
+    if let Some(debugger) = debugger.as_deref_mut() {
+        debugger.before_running(motherboard);
+    }
     let mut frame = None;
     while frame.is_none() {
         frame = step_video(motherboard, monitor);
@@ -103,6 +106,27 @@ pub fn run_frame(
         }
     }
     frame
+}
+
+/// Make the step back the debugger was asked for (Debug > Step back): the machine run again
+/// from the checkpoint before, its picture drawn again on `monitor`. `false`: none asked.
+pub fn step_back(
+    debugger: &mut DebugServer,
+    motherboard: &mut Motherboard,
+    monitor: &mut Monitor,
+) -> bool {
+    let Some(grain) = debugger.take_step_back() else {
+        return false;
+    };
+    let result = match debugger.rewind() {
+        Some(timeline) => timeline.step_back(motherboard, grain, &mut |machine| {
+            step_video(machine, monitor);
+        }),
+        None => Err("the machine's past is not kept (Debug > Rewind)".to_owned()),
+    };
+    debugger.set_beam(Beam::of(monitor));
+    debugger.stepped_back(motherboard, result);
+    true
 }
 
 /// What a CSL script did in [`play_frame`].
@@ -151,4 +175,56 @@ pub fn start_script(runner: &mut CslRunner, machine: &mut Motherboard) {
 /// sound with it.
 pub fn end_script(runner: &mut CslRunner) -> Motherboard {
     std::mem::take(runner.motherboard_mut())
+}
+
+#[cfg(test)]
+mod test {
+    use super::*;
+
+    /// The window's way: frames run through the debugger keep the past; a step back made on
+    /// the monitor lands on the start of the instruction before, paused, its history trimmed.
+    #[test]
+    fn a_step_back_goes_back_an_instruction() {
+        let mut machine = Motherboard::default();
+        let mut monitor = Monitor::default();
+        let mut debugger = DebugServer::offline();
+        debugger.set_rewind(true);
+        debugger.set_recording_history(true);
+        for _ in 0..30 {
+            run_frame(&mut machine, &mut monitor, Some(&mut debugger), None, FRAME_T_STATES * 2);
+        }
+        // two steps, the machine's state before each
+        let mut before = Vec::new();
+        for _ in 0..2 {
+            before.push((machine.t_state_counter().value(), machine.state_hash()));
+            debugger.step();
+            run_frame(&mut machine, &mut monitor, Some(&mut debugger), None, FRAME_T_STATES * 2);
+            assert!(debugger.paused());
+        }
+        let history = debugger.history().count();
+
+        debugger.step_back(bemu_rewind::Grain::Instruction).unwrap();
+        assert!(step_back(&mut debugger, &mut machine, &mut monitor));
+        assert!(debugger.paused());
+        assert_eq!(
+            (machine.t_state_counter().value(), machine.state_hash()),
+            before[1]
+        );
+        assert_eq!(debugger.history().count(), history - 1);
+        assert!(!step_back(&mut debugger, &mut machine, &mut monitor), "done once");
+
+        // a frame back, then running on: the machine goes on as it did
+        debugger.step_back(bemu_rewind::Grain::Frame).unwrap();
+        step_back(&mut debugger, &mut machine, &mut monitor);
+        assert!(machine.t_state_counter().value() < before[0].0);
+        debugger.set_paused(false);
+        while machine.t_state_counter().value() < before[0].0 {
+            debugger.step();
+            run_frame(&mut machine, &mut monitor, Some(&mut debugger), None, FRAME_T_STATES * 2);
+        }
+        assert_eq!(
+            (machine.t_state_counter().value(), machine.state_hash()),
+            before[0]
+        );
+    }
 }

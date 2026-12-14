@@ -159,6 +159,15 @@ fn typed_routes() -> ApiRouter<Shared> {
             "step: one instruction, over it, out of the routine, or a frame",
             "Run one instruction, then pause (a z80_bp event, reason step); or step over it (a CALL, RST, DJNZ or block \
              loop run whole: reason run_to), out of the routine (reason step_out), or to the end of the frame (a pause event).";
+        post_with "/api/step_back" (DocQuery<super::StepBackQuery>, NoInput) -> axum::Json<CommandAck>:
+            "step back: an instruction, a raster line or a frame",
+            "Go back to the start of the instruction before (grain=instruction), a raster line back (line) or a frame back \
+             (frame), then pause (a z80_bp event, reason step). The machine is run again from its checkpoint before: \
+             the past must be kept (POST /api/rewind).";
+        get_with "/api/rewind" (NoInput, NoInput) -> axum::Json<super::RewindState>:
+            "the machine's past kept", "Whether the past is kept, its checkpoints, the memory they take, how far back.";
+        post_with "/api/rewind" (NoInput, DocJson<super::SetRewind>) -> axum::Json<super::RewindState>:
+            "keep the machine's past, or forget it", "Keep a checkpoint at every frame and step (on), or forget them.";
         post_with "/api/run_to" (NoInput, DocJson<RunTo>) -> axum::Json<CommandAck>:
             "run to an address or a beam position, once",
             "Run to an address or symbol (a z80_bp event, reason run_to), or to a beam position (reason run_to_beam), once, then pause.";

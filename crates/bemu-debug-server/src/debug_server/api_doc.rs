@@ -45,6 +45,8 @@ pub(super) const EXAMPLES: &[Example] = &[
     example("GET", "/api/memmap", "paging=C4,-L", ""),
     example("POST", "/api/exec", "", r#"{"addr":"0x4000"}"#),
     example("POST", "/api/step", "mode=over", ""),
+    example("POST", "/api/step_back", "grain=line", ""),
+    example("POST", "/api/rewind", "", r#"{"on":true}"#),
     example("POST", "/api/run_to", "", r#"{"addr":"0x4000"}"#),
     example("POST", "/api/config", "", r#"{"paused":true}"#),
     example("POST", "/api/z80_bp", "", "0x4000, B01:0010"),

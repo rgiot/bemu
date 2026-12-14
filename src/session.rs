@@ -1096,6 +1096,8 @@ pub fn run_window(
 
         core.debugger
             .poll_with(core.motherboard, Some(&window.monitor));
+        // Debug > Step back: the machine run again from its checkpoint, drawn on the monitor
+        bemu::frame::step_back(&mut core.debugger, core.motherboard, &mut window.monitor);
         if core.debugger.quit_requested() {
             break;
         }
