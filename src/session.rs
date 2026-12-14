@@ -986,9 +986,14 @@ pub fn run_window(
 
     while window.window.is_open() && !stop_requested() && !window.quit {
         window.poll_encodings();
+        // not while a beam position is asked: the pointer clicks the picture for the debugger
+        #[cfg(feature = "gui")]
+        let asks_beam = window.gui.as_ref().is_some_and(|gui| gui.wants_beam_position());
+        #[cfg(not(feature = "gui"))]
+        let asks_beam = false;
         window
             .window
-            .set_pointer_capture(core.motherboard.wants_relative_pointer());
+            .set_pointer_capture(core.motherboard.wants_relative_pointer() && !asks_beam);
         let mut input = window.window.poll_input();
         if window.window.pointer_captured() != pointer_captured {
             pointer_captured = !pointer_captured;
@@ -1097,20 +1102,24 @@ pub fn run_window(
         // a beam position asked (Add raster breakpoint): a click on the picture gives it, not
         // the CPC's mouse or gun
         #[cfg(feature = "gui")]
-        if let Some(gui) = window.gui.as_mut().filter(|gui| gui.wants_beam_position()) {
-            let at = mouse.at.and_then(|at| {
-                bemu::frame::beam_of_pointer(
-                    at,
-                    core.settings.display,
-                    core.settings.curvature,
-                    &window.monitor,
-                )
-            });
-            gui.beam_hovered(at);
-            if let (Some(at), true) = (at, mouse.buttons[0]) {
-                gui.beam_picked(at);
+        if let Some(gui) = window.gui.as_mut() {
+            if gui.wants_beam_position() {
+                let at = mouse.at.and_then(|at| {
+                    bemu::frame::beam_of_pointer(
+                        at,
+                        core.settings.display,
+                        core.settings.curvature,
+                        &window.monitor,
+                    )
+                });
+                gui.beam_hovered(at);
+                if let (Some(at), true) = (at, mouse.buttons[0]) {
+                    gui.beam_picked(at);
+                }
             }
-            mouse.buttons = [false; 3];
+            if gui.takes_pointer_buttons(mouse.buttons.contains(&true)) {
+                mouse.buttons = [false; 3];
+            }
         }
         core.motherboard.pointer(&mouse);
 

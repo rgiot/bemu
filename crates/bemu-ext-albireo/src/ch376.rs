@@ -134,6 +134,10 @@ pub struct Ch376 {
     #[serde(with = "enumeration")]
     enumeration: Option<(Vec<[u8; 32]>, usize)>,
     transfer: Transfer,
+    /// The changes made to the key's files (written, made, erased, renamed): a replay over one
+    /// would do it again (see `DeviceState::host_writes`). Not in the state.
+    #[serde(skip)]
+    host_writes: u64,
 }
 
 impl Ch376 {
@@ -154,6 +158,7 @@ impl Ch376 {
             open: None,
             enumeration: None,
             transfer: Transfer::None,
+            host_writes: 0,
         };
         chip.plug(volume);
         chip
@@ -538,6 +543,7 @@ impl Ch376 {
             let new_name = entry_name(&new_name);
             let mut to = open.path.clone();
             *to.last_mut().unwrap() = new_name.clone();
+            self.host_writes += 1;
             let renamed = self
                 .volume()
                 .and_then(|volume| volume.rename(&open.path, &to));
@@ -553,6 +559,7 @@ impl Ch376 {
 
     fn file_create(&mut self) {
         let path = self.resolve(&self.file_name.clone());
+        self.host_writes += 1;
         let created = self.volume().and_then(|volume| volume.create(&path));
         match created {
             Ok(()) => {
@@ -574,6 +581,7 @@ impl Ch376 {
                 return self.raise(ERR_FOUND_NAME);
             }
         } else {
+            self.host_writes += 1;
             if self
                 .volume()
                 .and_then(|volume| volume.create_dir(&path))
@@ -597,6 +605,7 @@ impl Ch376 {
             Some(open) => open.path.clone(),
             None => self.resolve(&self.file_name.clone()),
         };
+        self.host_writes += 1;
         match self.volume().and_then(|volume| volume.remove(&path)) {
             Ok(()) => {
                 self.open = None;
@@ -658,6 +667,7 @@ impl Ch376 {
     /// The bytes the CPU wrote (WR_REQ_DATA, WR_HOST_DATA): to the file, or to the sector.
     fn store_written(&mut self) {
         let data = std::mem::take(&mut self.buffer);
+        self.host_writes += 1;
         match self.transfer {
             Transfer::ByteWrite { left } => {
                 let Some(open) = self.open.clone() else {
@@ -1276,6 +1286,7 @@ impl bemu_chips::expansion_port::DeviceState for Albireo {
     fn restore_state(&mut self, state: &[u8]) -> Result<(), String> {
         let mut saved: Albireo = bemu_chips::expansion_port::decode_state(state)?;
         saved.ch376.volume = self.ch376.volume.take();
+        saved.ch376.host_writes = self.ch376.host_writes;
         *self = saved;
         Ok(())
     }
@@ -1289,6 +1300,10 @@ impl bemu_chips::expansion_port::DeviceState for Albireo {
             }
             _ => Ok(()),
         }
+    }
+
+    fn host_writes(&self) -> u64 {
+        self.ch376.host_writes
     }
 }
 

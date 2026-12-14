@@ -620,6 +620,9 @@ pub struct M4Board {
     /// since: a replay reads the time the run read.
     started_seconds: i64,
     clock_ticks: u64,
+    /// The commands that changed the SD card's files (written, erased, renamed, made): a
+    /// replay over one would do it again (see `DeviceState::host_writes`). Not in the state.
+    host_writes: u64,
 }
 
 /// Where the socket table is in the ROM (&FE00).
@@ -676,6 +679,7 @@ impl M4Board {
             ticks: 0,
             started_seconds: host_seconds(),
             clock_ticks: 0,
+            host_writes: 0,
         })
     }
 
@@ -758,6 +762,9 @@ impl M4Board {
                 self.write_rom(SOCK_INFO, &table);
                 return;
             }
+        }
+        if matches!(command, C_ERASEFILE | C_RENAME | C_COPYFILE | C_MAKEDIR) {
+            self.host_writes += 1;
         }
         let payload = match command {
             C_SDREAD => self.sd_read(params),
@@ -1115,6 +1122,9 @@ impl M4Board {
             }
             _ => {}
         }
+        if writing {
+            self.host_writes += 1;
+        }
         match self.card.open(&path, options) {
             Ok(file) => {
                 self.files.insert(fd, file);
@@ -1163,6 +1173,7 @@ impl M4Board {
             } else {
                 extension.to_owned()
             };
+            self.host_writes += 1;
             let _ = self.card.rename(&path, &path.with_extension(extension));
         }
         true
@@ -1217,6 +1228,7 @@ impl M4Board {
     /// C_WRITE: fd, the data.
     fn write(&mut self, params: &[u8]) -> Vec<u8> {
         let data = params.get(1..).unwrap_or(&[]);
+        self.host_writes += 1;
         let written = self
             .files
             .get_mut(&byte(params, 0))
@@ -1418,6 +1430,7 @@ impl bemu_chips::expansion_port::DeviceState for M4Board {
         self.pattern = saved.pattern;
         self.started_seconds = saved.started_seconds;
         self.clock_ticks = saved.clock_ticks;
+        // (host_writes stays: the files are not taken back)
         Ok(())
     }
 
@@ -1430,6 +1443,10 @@ impl bemu_chips::expansion_port::DeviceState for M4Board {
             return Err("the M4 uses the network".to_owned());
         }
         Ok(())
+    }
+
+    fn host_writes(&self) -> u64 {
+        self.host_writes
     }
 }
 

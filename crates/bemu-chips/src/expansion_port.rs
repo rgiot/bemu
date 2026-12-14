@@ -129,6 +129,13 @@ pub trait DeviceState {
         Ok(())
     }
 
+    /// How many times the device changed the host's files (written, erased, renamed) so far:
+    /// a replay over one would do it again, so the rewind refuses it. Not in the state: a
+    /// restore keeps it.
+    fn host_writes(&self) -> u64 {
+        0
+    }
+
     /// A large memory of the device (a flash, a RAM), which the rewind keeps apart, 16K by 16K
     /// and only where written, as the CPC's RAM: [`DeviceState::save_registers`] leaves it out.
     fn memory(&self) -> Option<&[u8]> {

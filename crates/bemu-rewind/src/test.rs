@@ -336,3 +336,111 @@ fn a_poke_back_survives_a_replay() {
     timeline.seek(&mut machine, target, &mut step).unwrap();
     assert_eq!(machine.read_byte(0x4000), 0);
 }
+
+/// A card for the tests: its state a byte the test sets (refused back when 1), and the writes
+/// it made on the host's files.
+struct Card {
+    state: std::sync::Arc<std::sync::atomic::AtomicU8>,
+    writes: std::sync::Arc<std::sync::atomic::AtomicU64>,
+}
+
+impl Card {
+    /// The card, its state and its writes (to change them while it is plugged).
+    #[allow(clippy::type_complexity)]
+    fn new() -> (
+        Box<Self>,
+        std::sync::Arc<std::sync::atomic::AtomicU8>,
+        std::sync::Arc<std::sync::atomic::AtomicU64>,
+    ) {
+        let card = Card { state: Default::default(), writes: Default::default() };
+        let (state, writes) = (card.state.clone(), card.writes.clone());
+        (Box::new(card), state, writes)
+    }
+}
+
+impl bemu_chips::expansion_port::DeviceState for Card {
+    fn state_code(&self) -> [u8; 4] {
+        *b"CARD"
+    }
+
+    fn save_state(&self) -> Vec<u8> {
+        vec![self.state.load(std::sync::atomic::Ordering::Relaxed)]
+    }
+
+    fn restore_state(&mut self, state: &[u8]) -> Result<(), String> {
+        self.state.store(state[0], std::sync::atomic::Ordering::Relaxed);
+        if state[0] == 1 {
+            return Err("refused".to_owned());
+        }
+        Ok(())
+    }
+
+    fn host_writes(&self) -> u64 {
+        self.writes.load(std::sync::atomic::Ordering::Relaxed)
+    }
+}
+
+impl bemu_chips::expansion_port::ExpansionDevice for Card {
+    fn tick(&mut self, _: &mut bemu_chips::expansion_port::ExpansionPort) {}
+
+    bemu_chips::device_state_hooks!();
+
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+}
+
+/// A card wrote on the host's files: a replay over that write is refused, the machine left as
+/// it was; one after it, or before it, goes.
+#[test]
+fn a_replay_over_a_host_write_is_refused() {
+    let mut machine = Motherboard::default();
+    let (card, _, writes) = Card::new();
+    machine.plug_expansion(card);
+    let mut timeline = Timeline::default();
+    for frame in 0..6 {
+        if frame == 4 {
+            // during frame 3: between its checkpoint and the next
+            writes.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
+        run_frame(&mut timeline, &mut machine);
+    }
+    let before = (now(&machine), machine.state_hash());
+    let in_frame = |frame: usize| timeline.checkpoints[frame].t_state + 1000;
+    let refused = timeline.seek(&mut machine, in_frame(3), &mut step);
+    assert_eq!(refused.unwrap_err(), HOST_WRITTEN);
+    assert_eq!((now(&machine), machine.state_hash()), before);
+    assert!(timeline.step_back(&mut machine, Grain::Frame, &mut step).is_ok());
+    assert!(timeline.seek(&mut machine, in_frame(4), &mut step).is_ok());
+    // before the write, from a checkpoint before it too
+    assert!(timeline.seek(&mut machine, in_frame(1), &mut step).is_ok());
+}
+
+/// A seek whose restore fails half done (a card refusing its state) puts the machine back
+/// where it was.
+#[test]
+fn a_failed_seek_leaves_the_machine_as_it_was() {
+    let mut machine = Motherboard::default();
+    let (card, state, _) = Card::new();
+    machine.plug_expansion(card);
+    let mut timeline = Timeline::default();
+    for frame in 0..6 {
+        state.store(
+            match frame {
+                3 => 1,
+                4.. => 2,
+                _ => 0,
+            },
+            std::sync::atomic::Ordering::Relaxed,
+        );
+        run_frame(&mut timeline, &mut machine);
+    }
+    let before = (now(&machine), machine.state_hash());
+    let target = timeline.checkpoints[3].t_state + 1000;
+    assert!(timeline.seek_or_back(&mut machine, target, &mut step).is_err());
+    assert_eq!((now(&machine), machine.state_hash()), before);
+}

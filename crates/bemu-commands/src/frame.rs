@@ -91,6 +91,13 @@ pub fn run_unseen(motherboard: &mut Motherboard, t_states: usize) {
     motherboard.set_video(true);
 }
 
+/// Whether `debugger` sees the next instruction of `motherboard`: when it is active, or when
+/// the past is kept and a trigger on the PC may change the machine mid-frame (the past then
+/// needs a checkpoint just after it).
+pub(crate) fn follows(debugger: &DebugServer, motherboard: &Motherboard) -> bool {
+    debugger.is_active() || (debugger.rewind().is_some() && motherboard.has_pc_trigger())
+}
+
 /// Run `motherboard` to its next whole frame (`Some`), until the debugger stops it (a
 /// breakpoint, a step: `None`, the monitor keeping the part of the frame drawn), or for
 /// `max_t_states` (a machine whose CRTC makes no frame: `None`). The overlay notes the I/O
@@ -109,14 +116,13 @@ pub fn run_frame(
     }
     let mut frame = None;
     while frame.is_none() {
+        // decided before the instruction: a trigger it fires is gone after it
+        let followed = debugger.as_deref().is_some_and(|d| follows(d, motherboard));
         frame = step_instruction(motherboard, monitor);
         if let Some(overlay) = overlay.as_deref_mut() {
             note_io_writes(overlay, motherboard, monitor);
         }
-        // a trigger on the PC changes the machine mid-frame: the past kept needs its checkpoint
-        if let Some(debugger) = debugger.as_deref_mut().filter(|d| {
-            d.is_active() || (d.rewind().is_some() && motherboard.has_pc_trigger())
-        }) {
+        if let Some(debugger) = debugger.as_deref_mut().filter(|_| followed) {
             debugger.set_beam(Beam::of(monitor));
             debugger.after_instruction(motherboard);
             if debugger.paused() {
@@ -158,7 +164,7 @@ pub fn step_back(
     };
     let result = match (debugger.rewind(), previous) {
         (Some(timeline), Some(at)) if timeline.oldest_t_state().is_some_and(|o| o <= at) => {
-            timeline.seek(motherboard, at, &mut step)
+            timeline.seek_or_back(motherboard, at, &mut step)
         }
         (Some(timeline), _) => timeline.step_back(motherboard, grain, &mut step),
         (None, _) => Err("the machine's past is not kept (Debug > History > Keep the past)".to_owned()),
@@ -308,22 +314,32 @@ mod test {
     }
 
     /// `frames` frames run as [`run_frame`] runs them, the machine noted at each frame's end and
-    /// every `every` instructions.
+    /// every `every` instructions; with the instructions after which the joystick port's light
+    /// sensor saw light.
     fn frames_noting(
         machine: &mut Motherboard,
         monitor: &mut Monitor,
         debugger: &mut DebugServer,
         frames: usize,
         every: usize,
-    ) -> Vec<(usize, u64)> {
+    ) -> (Vec<(usize, u64)>, usize) {
         let mut seen = Vec::new();
         let mut count = 0;
+        let mut lit = 0;
         for _ in 0..frames {
             debugger.before_running(machine);
-            while step_instruction(machine, monitor).is_none() {
-                if debugger.is_active() {
+            loop {
+                let followed = follows(debugger, machine);
+                let frame = step_instruction(machine, monitor);
+                if followed {
                     debugger.set_beam(Beam::of(monitor));
                     debugger.after_instruction(machine);
+                }
+                if machine.joystick_port().is_some_and(|gun| gun.line(0xff, 0) & 0x02 == 0) {
+                    lit += 1;
+                }
+                if frame.is_some() {
+                    break;
                 }
                 count += 1;
                 if count % every == 0 {
@@ -333,12 +349,12 @@ mod test {
             debugger.frame_completed(machine);
             seen.push((machine.t_state_counter().value(), machine.state_hash()));
         }
-        seen
+        (seen, lit)
     }
 
     /// Replayed, the machine goes where it went, at the frames' ends and between: keys
     /// auto-typed in the middle of the frames (each followed by a checkpoint), a light gun
-    /// seeing the beam.
+    /// seeing the beam (the replay draws on the run's monitor, as the frontends').
     #[test]
     fn a_replay_does_what_the_run_did() {
         use bemu_chips::keyboard::CpcKey;
@@ -349,6 +365,10 @@ mod test {
         let mut debugger = DebugServer::offline();
         debugger.set_rewind(true);
         frames(&mut machine, &mut monitor, &mut debugger, 20);
+        // the screen lit (pen 1, yellow, in mode 1) for the gun to see
+        for address in 0xc000..=0xffff_u16 {
+            machine.write_byte(address, 0xf0);
+        }
         // the gun aimed at the middle of the picture, its trigger held
         machine.pointer(&bemu_chips::joystick_port::Pointer {
             buttons: [true, false, false],
@@ -358,10 +378,11 @@ mod test {
         // a key every 3000 µs: several a frame, in its middle
         debugger.set_key_delays(1500, 1500);
         debugger.type_keys([CpcKey::A, CpcKey::B, CpcKey::C].repeat(8).into_iter().map(|key| vec![key]).collect());
-        let seen = frames_noting(&mut machine, &mut monitor, &mut debugger, 12, 1777);
+        let (seen, lit) = frames_noting(&mut machine, &mut monitor, &mut debugger, 12, 1777);
+        assert!(lit > 0, "the gun saw light");
         let end = seen.last().copied().unwrap();
         let mut step = |m: &mut Motherboard| {
-            step_instruction(m, &mut Monitor::default());
+            step_instruction(m, &mut monitor);
         };
         for &(t_state, hash) in seen.iter().rev().skip(1) {
             let timeline = debugger.rewind().unwrap();
@@ -379,22 +400,28 @@ mod test {
     fn a_replay_goes_through_a_trigger_on_the_pc() {
         use std::sync::atomic::{AtomicUsize, Ordering};
         static FIRED: AtomicUsize = AtomicUsize::new(0);
+        static FIRED_AT: AtomicUsize = AtomicUsize::new(0);
         let mut machine = Motherboard::default();
         let mut monitor = Monitor::default();
         let mut debugger = DebugServer::offline();
         debugger.set_rewind(true);
         assert!(!debugger.is_active());
         frames(&mut machine, &mut monitor, &mut debugger, 60);
+        assert_ne!(machine.read_byte(0x4000), 0x99);
         // the interrupt's handler: in a frame's middle
         machine.on_pc(
             0x0038,
             Box::new(|machine| {
                 FIRED.fetch_add(1, Ordering::Relaxed);
+                FIRED_AT.store(machine.t_state_counter().value(), Ordering::Relaxed);
                 machine.write_byte(0x4000, 0x99);
             }),
         );
+        let start = machine.t_state_counter().value();
         let seen = frames(&mut machine, &mut monitor, &mut debugger, 4);
         assert_eq!(FIRED.load(Ordering::Relaxed), 1);
+        let fired_at = FIRED_AT.load(Ordering::Relaxed);
+        assert!(fired_at > start && fired_at < seen[0].0, "fired mid-frame");
         let mut step = |m: &mut Motherboard| {
             step_instruction(m, &mut Monitor::default());
         };
@@ -404,6 +431,14 @@ mod test {
             assert_eq!(machine.state_hash(), hash, "at T-state {t_state}");
             assert_eq!(machine.read_byte(0x4000), 0x99);
         }
+        // just after the trigger, in its frame: the edit is there (a checkpoint after it)
+        let timeline = debugger.rewind().unwrap();
+        timeline.seek(&mut machine, fired_at + 20, &mut step).unwrap();
+        assert_eq!(machine.read_byte(0x4000), 0x99);
+        // just before, it is not
+        let timeline = debugger.rewind().unwrap();
+        timeline.seek(&mut machine, fired_at - 20, &mut step).unwrap();
+        assert_ne!(machine.read_byte(0x4000), 0x99);
         assert_eq!(FIRED.load(Ordering::Relaxed), 1);
     }
 
@@ -433,6 +468,46 @@ mod test {
         assert!(back < here.0 && here.0 - back < 100, "{back} for {}", here.0);
         step_instruction(&mut machine, &mut monitor);
         assert_eq!((machine.t_state_counter().value(), machine.state_hash()), here);
+    }
+
+    /// Two steps back of an instruction, the history having a gap (frames run unseen between
+    /// its instructions): each goes one instruction back, not to the instruction before the gap.
+    #[test]
+    fn steps_back_over_a_gap_in_the_history() {
+        let mut machine = Motherboard::default();
+        let mut monitor = Monitor::default();
+        let mut debugger = DebugServer::offline();
+        debugger.set_rewind(true);
+        debugger.set_recording_history(true);
+        frames(&mut machine, &mut monitor, &mut debugger, 30);
+        debugger.step();
+        run_frame(&mut machine, &mut monitor, Some(&mut debugger), None, FRAME_T_STATES * 2);
+        debugger.set_paused(false);
+        // the gap: frames the history does not see
+        debugger.set_recording_history(false);
+        frames(&mut machine, &mut monitor, &mut debugger, 3);
+        // an instruction seen again
+        debugger.set_recording_history(true);
+        debugger.step();
+        run_frame(&mut machine, &mut monitor, Some(&mut debugger), None, FRAME_T_STATES * 2);
+        assert!(debugger.paused());
+        let here = (machine.t_state_counter().value(), machine.state_hash());
+
+        let mut back = |debugger: &mut DebugServer, machine: &mut Motherboard| {
+            debugger.step_back(bemu_rewind::Grain::Instruction).unwrap();
+            assert!(step_back(debugger, machine, &mut monitor));
+            (machine.t_state_counter().value(), machine.state_hash())
+        };
+        let once = back(&mut debugger, &mut machine);
+        assert!(once.0 < here.0 && here.0 - once.0 < 100, "{once:?} for {here:?}");
+        let twice = back(&mut debugger, &mut machine);
+        assert!(twice.0 < once.0 && once.0 - twice.0 < 100, "{twice:?} for {once:?}");
+        let mut forward = |machine: &mut Motherboard| {
+            step_instruction(machine, &mut Monitor::default());
+            (machine.t_state_counter().value(), machine.state_hash())
+        };
+        assert_eq!(forward(&mut machine), once);
+        assert_eq!(forward(&mut machine), here);
     }
 
     /// The loop of the debug server without a window does the step back the API asks, and

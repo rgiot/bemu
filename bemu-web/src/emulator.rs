@@ -651,7 +651,7 @@ impl Emulator {
             && button == 0
             && !over
             && !self.mouse.locked()
-            && self.motherboard.wants_relative_pointer()
+            && self.wants_pointer_lock()
             && crate::mouse::on_picture(at, self.gfx.placed())
         {
             self.mouse.ask_lock();
@@ -677,8 +677,10 @@ impl Emulator {
 
     /// Whether the device plugged counts the mouse's moves (a mouse, not the gun): the page locks
     /// the pointer for it, and gives it back when it is unplugged.
+    /// Not while a beam position is asked (Add raster breakpoint): the pointer clicks the picture.
     pub fn wants_pointer_lock(&self) -> bool {
         self.motherboard.wants_relative_pointer()
+            && !self.ui.as_ref().is_some_and(|ui| ui.gui.wants_beam_position())
     }
 
     /// The wheel over the canvas, in CSS pixels.
@@ -1216,15 +1218,19 @@ impl Emulator {
         let mut pointer = self.mouse.take(self.gfx.placed());
         // a beam position asked (Add raster breakpoint): a click on the picture gives it, not
         // the CPC's mouse or gun
-        if let Some(ui) = self.ui.as_mut().filter(|ui| ui.gui.wants_beam_position()) {
-            let at = pointer.at.and_then(|at| {
-                bemu::frame::beam_of_pointer(at, self.display, self.curvature, &self.monitor)
-            });
-            ui.gui.beam_hovered(at);
-            if let (Some(at), true) = (at, pointer.buttons[0]) {
-                ui.gui.beam_picked(at);
+        if let Some(ui) = self.ui.as_mut() {
+            if ui.gui.wants_beam_position() {
+                let at = pointer.at.and_then(|at| {
+                    bemu::frame::beam_of_pointer(at, self.display, self.curvature, &self.monitor)
+                });
+                ui.gui.beam_hovered(at);
+                if let (Some(at), true) = (at, pointer.buttons[0]) {
+                    ui.gui.beam_picked(at);
+                }
             }
-            pointer.buttons = [false; 3];
+            if ui.gui.takes_pointer_buttons(pointer.buttons.contains(&true)) {
+                pointer.buttons = [false; 3];
+            }
         }
         self.motherboard.pointer(&pointer);
         // the debugger types (Auto-type, the palette): the host keyboard would release its key

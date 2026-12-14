@@ -158,8 +158,10 @@ and runs the machine on from it to the instruction asked (the emulation is deter
 keys, the mouse, a poke happen while the machine stands still, and a checkpoint is taken when it
 runs again), drawing the picture again. Running or stepping on from the past forgets the
 future it left: a step back, then a step forward, then a step back again goes back in the new
-future. Loading a snapshot, another disc, tape or card, another model or a reset forgets the
-past. A replay may differ from what the machine did with a card that keeps no state of its
+future. Loading a snapshot, another disc, tape or card, another model, another CRTC, a disc
+flipped, another drive kind or disc timing, or a reset forgets the past. A step back over a
+file the M4 or the Albireo wrote, erased or renamed on the computer is refused: the replay
+would do it again. A replay may differ from what the machine did with a card that keeps no state of its
 own, a Booster whose serial link is plugged (a loopback, a socket), an M4 with files or sockets
 open, or an Albireo with a file open on its key; and the discs are not kept with the past, so a
 disc written since is read as it is now. The stop after a step back tells which, and so does

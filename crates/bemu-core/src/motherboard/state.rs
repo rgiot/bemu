@@ -238,6 +238,12 @@ impl Motherboard {
         states
     }
 
+    /// How many times the devices changed the host's files so far (see
+    /// [`DeviceState::host_writes`]).
+    pub fn host_writes(&self) -> u64 {
+        self.device_state_list().0.iter().map(|state| state.host_writes()).sum()
+    }
+
     /// The state of each device that keeps one, by its record code ([`DeviceState`]), and the
     /// names of the devices that keep none.
     pub fn device_states(&self) -> (Vec<([u8; 4], Vec<u8>)>, Vec<&'static str>) {
@@ -351,6 +357,31 @@ mod test {
         run(&mut expanded, 1_000_000);
         assert!(machine.restore_state(&expanded.save_state()).is_err());
         assert_eq!(machine.state_hash(), before);
+    }
+
+    /// A CRTC changed, a disc flipped: the host changed the machine (a past kept starts again).
+    #[test]
+    fn a_host_change_is_another_machine() {
+        let mut machine = Motherboard::default();
+        machine.insert_disc(FdcDrive::A, Some(bemu_media::disc_image::DiscImage::formatted_data()));
+        let identity = machine.host_identity();
+        machine.fdc_mut().flip_disc(FdcDrive::A).unwrap();
+        assert_ne!(machine.host_identity(), identity, "flipped");
+        let identity = machine.host_identity();
+        machine.change_crtc(CrtcType::Crtc1).unwrap();
+        assert_ne!(machine.host_identity(), identity, "another CRTC");
+    }
+
+    /// A disc written stays to be saved when a state from before is restored.
+    #[test]
+    fn a_restored_state_keeps_the_disc_to_save() {
+        let mut machine = Motherboard::default();
+        machine.insert_disc(FdcDrive::A, Some(bemu_media::disc_image::DiscImage::formatted_data()));
+        let state = machine.save_state();
+        machine.fdc_mut().edit_image(FdcDrive::A, |_| Ok(())).unwrap().unwrap();
+        assert!(machine.fdc().is_modified(FdcDrive::A));
+        machine.restore_state(&state).unwrap();
+        assert!(machine.fdc().is_modified(FdcDrive::A));
     }
 
     /// The tape's head goes back where it was (the tape itself stays in the deck).

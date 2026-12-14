@@ -538,6 +538,10 @@ pub struct Fdc {
     /// state, a replay from before a write reads what the disc holds now.
     #[serde(skip)]
     disc_writes: u64,
+    /// The host changed the drives (a kind, a disc flipped, the timing): a past kept is of
+    /// other drives (see `Motherboard::host_identity`).
+    #[serde(skip)]
+    config_changes: u64,
 
     /// Real drive timing (rotation, seek, 32 us a byte) instead of instant transfers.
     timing: bool,
@@ -586,6 +590,7 @@ impl Default for Fdc {
             command_log: None,
             recent: std::collections::VecDeque::new(),
             disc_writes: 0,
+            config_changes: 0,
             timing: false,
             now_us: 0,
             rqm_at: 0,
@@ -602,17 +607,25 @@ impl Default for Fdc {
 }
 
 impl Fdc {
-    /// Takes the state of `saved` (a snapshot's, a checkpoint's), keeping the discs in the drives
-    /// (they are media, not the chip's state) and the command logs.
     /// The writes to the discs so far (see `disc_writes`).
     pub fn disc_writes(&self) -> u64 {
         self.disc_writes
     }
 
+    /// How many times the host changed the drives (see `config_changes`).
+    pub fn config_changes(&self) -> u64 {
+        self.config_changes
+    }
+
+    /// Takes the state of `saved` (a snapshot's, a checkpoint's), keeping the discs in the drives
+    /// (they are media, not the chip's state), whether they were written since loaded (to be
+    /// saved), and the command logs.
     pub fn restore(&mut self, mut saved: Fdc) {
         for (drive, mine) in saved.drives.iter_mut().zip(&mut self.drives) {
             drive.disc = mine.disc.take();
+            drive.modified = mine.modified;
         }
+        saved.config_changes = self.config_changes;
         saved.command_log = self.command_log.take();
         saved.recent = std::mem::take(&mut self.recent);
         saved.disc_writes = self.disc_writes;
@@ -673,6 +686,7 @@ impl Fdc {
     /// Real drive timing: rotation (200 ms a turn, 32 us a byte), head steps, 12 us between the bytes
     /// of the command and result phases, overrun when the CPU is too slow. Off, transfers are instant.
     pub fn set_realistic_timing(&mut self, on: bool) {
+        self.config_changes += 1;
         self.timing = on;
     }
 
@@ -810,6 +824,7 @@ impl Fdc {
 
     /// Make a drive a 3" or a 3.5" one.
     pub fn set_drive_kind(&mut self, drive: FdcDrive, kind: DriveKind) {
+        self.config_changes += 1;
         let unit = &mut self.drives[drive.index()];
         unit.kind = kind;
         unit.track = unit.track.min(kind.max_track());
@@ -831,6 +846,7 @@ impl Fdc {
         }
         d.flipped = !d.flipped;
         d.cursor = 0;
+        self.config_changes += 1;
         d.reads.clear();
         self.pending_interrupt[unit] = Some(st0::IC_READY_CHANGED | unit as u8);
         Some(u8::from(self.drives[unit].flipped))

@@ -1603,7 +1603,13 @@ impl Motherboard {
     /// Which machine this is, and how many times the host changed it: a past kept of another
     /// identity is of another machine (see `bemu-rewind`).
     pub fn host_identity(&self) -> (u64, u64) {
-        (self.host_id, self.host_changes)
+        (self.host_id, self.host_changes + self.fdc.config_changes())
+    }
+
+    /// The host changed the machine's memory while it ran (a BASIC program put in): a
+    /// checkpoint follows (see `bemu-rewind`).
+    pub fn host_edited(&mut self) {
+        self.host_edits += 1;
     }
 
     /// How many times the host changed the machine while it ran (a trigger on the PC).
@@ -2305,6 +2311,7 @@ impl Motherboard {
                 self.model.name()
             ));
         }
+        self.host_changed();
         self.replace_crtc(crtc_type);
         Ok(())
     }

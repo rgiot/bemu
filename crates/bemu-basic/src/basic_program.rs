@@ -195,6 +195,7 @@ pub fn load(motherboard: &mut Motherboard, source: &str) -> Result<usize, String
 /// as `LOAD` reads it): see [`load`]. Returns the program's size.
 pub fn load_tokenised(motherboard: &mut Motherboard, bytes: &[u8]) -> Result<usize, String> {
     room_for(motherboard, bytes.len())?;
+    motherboard.host_edited();
     let start = state(motherboard).prog_start;
     let end = start as usize + bytes.len();
     for (i, &byte) in bytes.iter().enumerate() {

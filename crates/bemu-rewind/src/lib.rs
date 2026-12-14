@@ -225,6 +225,9 @@ struct Checkpoint {
     t_state: usize,
     /// The FDC's disc writes then (see [`Timeline::replay_note`]).
     disc_writes: u64,
+    /// The changes the cards had made to the host's files then
+    /// ([`Motherboard::host_writes`]): a replay over one is refused.
+    host_writes: u64,
 }
 
 /// What a checkpoint costs besides its histories' versions.
@@ -259,6 +262,9 @@ impl Default for Timeline {
 
 /// The refusal of a step back past the oldest checkpoint.
 const NOT_KEPT: &str = "the machine's past is not kept that far back";
+/// The refusal of a replay over a change a card made to the host's files.
+const HOST_WRITTEN: &str =
+    "a card (M4, Albireo) wrote on the host's files since: a replay would do it again";
 
 impl Timeline {
     pub fn new(budget: usize) -> Self {
@@ -399,6 +405,7 @@ impl Timeline {
             id,
             t_state,
             disc_writes: machine.fdc().disc_writes(),
+            host_writes: machine.host_writes(),
         });
         self.keep_to_budget();
     }
@@ -470,6 +477,18 @@ impl Timeline {
         })
     }
 
+    /// Refused when a card changed the host's files while the machine ran from checkpoint
+    /// `start` to `t_state`: a replay would do it again (an M4's file erased twice).
+    fn no_host_writes(&self, machine: &Motherboard, start: usize, t_state: usize) -> Result<(), String> {
+        let after = self.checkpoints.range(start + 1..).find(|c| c.t_state > t_state);
+        let writes = after.map_or_else(|| machine.host_writes(), |c| c.host_writes);
+        if writes == self.checkpoints[start].host_writes {
+            Ok(())
+        } else {
+            Err(HOST_WRITTEN.to_owned())
+        }
+    }
+
     /// Run `replay` with the machine marked as replaying (its writes to the host left out),
     /// what it left behind dropped (the sound, the bus accesses, the I/O writes: heard and seen
     /// already).
@@ -496,6 +515,7 @@ impl Timeline {
         step: &mut dyn FnMut(&mut Motherboard),
     ) -> Result<(), String> {
         let mut index = self.seek_start(t_state).ok_or_else(|| NOT_KEPT.to_owned())?;
+        self.no_host_writes(machine, index, t_state)?;
         self.restore(index, machine)?;
         Self::replaying(machine, |machine| loop {
             let now = machine.t_state_counter().value();
@@ -518,6 +538,19 @@ impl Timeline {
         })
     }
 
+    /// [`Self::seek`], and on an error the machine back where it was (when it can be).
+    pub fn seek_or_back(
+        &self,
+        machine: &mut Motherboard,
+        t_state: usize,
+        step: &mut dyn FnMut(&mut Motherboard),
+    ) -> Result<(), String> {
+        let now = machine.t_state_counter().value();
+        self.seek(machine, t_state, step).inspect_err(|_| {
+            let _ = self.seek(machine, now, step);
+        })
+    }
+
     /// The T-state of the last instruction start before `before` at which `test` holds (the
     /// machine about to run that instruction), searched back from checkpoint to checkpoint.
     /// The machine is left anywhere: [`Self::seek`] then.
@@ -536,6 +569,7 @@ impl Timeline {
                 .checkpoints
                 .get(index + 1)
                 .map_or(before, |next| next.t_state.min(before));
+            self.no_host_writes(machine, index, end.saturating_sub(1))?;
             self.restore(index, machine)?;
             let found = Self::replaying(machine, |machine| {
                 let mut found = None;
@@ -572,7 +606,7 @@ impl Timeline {
             .ok_or_else(|| NOT_KEPT.to_owned())?;
         let found = self.last_before(machine, target + 1, step, &mut |_| true);
         match found {
-            Ok(Some(t_state)) => self.seek(machine, t_state, step),
+            Ok(Some(t_state)) => self.seek_or_back(machine, t_state, step),
             // the machine was run: back where it was
             Ok(None) => {
                 self.seek(machine, now, step)?;

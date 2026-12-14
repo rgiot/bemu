@@ -140,6 +140,8 @@ pub struct Gui {
     /// (line, NOP), from the host ([`Gui::beam_hovered`], [`Gui::beam_picked`]).
     beam_hovered: Option<(usize, usize)>,
     beam_picked: Option<(usize, usize)>,
+    /// The pointer's button that picked a beam position is still held: not the CPC's.
+    pick_held: bool,
 }
 
 /// Files dragged out of a debugger's window of the system.
@@ -255,6 +257,7 @@ impl Gui {
             drag_out: None,
             beam_hovered: None,
             beam_picked: None,
+            pick_held: false,
         }
     }
 
@@ -612,6 +615,15 @@ impl Gui {
     /// The picture was clicked at this beam position (line, NOP): the answer asked.
     pub fn beam_picked(&mut self, at: (usize, usize)) {
         self.beam_picked = Some(at);
+        self.pick_held = true;
+    }
+
+    /// Whether the pointer's buttons (`held`: one of them is down) are the debugger's, not the
+    /// CPC's: while a beam position is asked, and after a pick until they are let go (the click
+    /// that answered does not reach the CPC's mouse or gun when the question closes).
+    pub fn takes_pointer_buttons(&mut self, held: bool) -> bool {
+        self.pick_held &= held;
+        self.wants_beam_position() || self.pick_held
     }
 
     /// The height of the menu bar, in points (0 without it, and in fullscreen, where it is drawn
@@ -1087,6 +1099,11 @@ mod tests {
         gui.beam_picked((120, 33));
         frame(&mut gui, &target, &mut bus, 0.04);
         assert!(!gui.wants_beam_position(), "answered");
+        // the click that answered is not the CPC's until the button is let go
+        assert!(gui.takes_pointer_buttons(true));
+        assert!(gui.takes_pointer_buttons(true));
+        assert!(!gui.takes_pointer_buttons(false));
+        assert!(!gui.takes_pointer_buttons(true), "a new click is the CPC's");
         bus.run(&mut target);
         let (server, mb) = (&mut target.1, &mut target.0);
         let listed = server.api("GET", "/api/raster_bp", &[], "", mb).unwrap().to_string();
