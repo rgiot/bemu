@@ -24,11 +24,25 @@ const CLOCK: usize = SIZE - 8;
 
 /// The clock: its registers as last set (write mode) or read (read mode), and how far from the
 /// host's time it was set.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 struct Clock {
     control: u8,
     registers: [u8; 7],
     offset_seconds: i64,
+    /// The host's time when the card was plugged, and the machine's ticks since: the clock runs
+    /// on the machine's time, so that a replay (the rewind) reads the same time again.
+    started_seconds: i64,
+    ticks: u64,
+}
+
+/// The machine's ticks in a second (16 MHz).
+const TICKS_PER_SECOND: u64 = 16_000_000;
+
+impl Clock {
+    /// The time on the machine's clock, in seconds since 1970, before the time the CPC set.
+    fn seconds(&self) -> i64 {
+        self.started_seconds + (self.ticks / TICKS_PER_SECOND) as i64
+    }
 }
 
 pub struct Nova {
@@ -58,7 +72,10 @@ impl Nova {
         Ok(Self {
             ram,
             mapping: 0,
-            clock: Clock::default(),
+            clock: Clock {
+                started_seconds: host_seconds(),
+                ..Clock::default()
+            },
             file,
             dirty: false,
         })
@@ -122,7 +139,7 @@ impl Nova {
         if previous & 0x80 != 0 && value & 0x80 == 0 {
             // the time written is set
             if let Some(set) = seconds_of(&self.clock.registers) {
-                self.clock.offset_seconds = set - host_seconds();
+                self.clock.offset_seconds = set - self.clock.seconds();
             }
         }
         self.clock.control = value;
@@ -131,7 +148,7 @@ impl Nova {
     /// The registers for the time now: seconds, minutes, hours, day of the week (1-7, Monday
     /// 1), day, month, year (00-99), in BCD.
     fn now(&self) -> [u8; 7] {
-        let seconds = host_seconds() + self.clock.offset_seconds;
+        let seconds = self.clock.seconds() + self.clock.offset_seconds;
         let (days, time) = (seconds.div_euclid(86_400), seconds.rem_euclid(86_400));
         let (year, month, day) = bemu_base::calendar::civil_from_days(days);
         // 1970-01-01 was a Thursday
@@ -156,8 +173,44 @@ impl Drop for Nova {
     }
 }
 
+/// Its RAM (also in its file), its mapping and its clock.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct NovaState {
+    ram: Vec<u8>,
+    mapping: u8,
+    clock: Clock,
+}
+
+impl bemu_chips::expansion_port::DeviceState for Nova {
+    fn state_code(&self) -> [u8; 4] {
+        *b"NOVA"
+    }
+
+    fn save_state(&self) -> Vec<u8> {
+        bemu_chips::expansion_port::encode_state(&NovaState {
+            ram: self.ram.clone(),
+            mapping: self.mapping,
+            clock: self.clock.clone(),
+        })
+    }
+
+    fn restore_state(&mut self, state: &[u8]) -> Result<(), String> {
+        let NovaState { ram, mapping, clock } = bemu_chips::expansion_port::decode_state(state)?;
+        if ram != self.ram {
+            self.ram = ram;
+            self.dirty = true;
+        }
+        self.mapping = mapping;
+        self.clock = clock;
+        Ok(())
+    }
+}
+
 impl ExpansionDevice for Nova {
+    bemu_chips::device_state_hooks!();
+
     fn tick(&mut self, port: &mut ExpansionPort) {
+        self.clock.ticks += 1;
         if let Some((address, value)) = port.io_write_started() {
             if address == 0xfe82 {
                 self.mapping = value;

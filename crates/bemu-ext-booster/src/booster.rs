@@ -56,7 +56,7 @@ const UDRE: u8 = 0x20;
 const DOR: u8 = 0x08;
 
 /// Which board.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Model {
     /// The CPC Booster+: `&FF01` reads 85.
     BoosterPlus,
@@ -315,7 +315,7 @@ impl AdcSource {
 }
 
 /// The 5 TTL pins: the host's side of the wires.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, serde::Serialize, serde::Deserialize)]
 struct Pins {
     /// Bits the outside world drives...
     driven: u8,
@@ -324,7 +324,7 @@ struct Pins {
 }
 
 /// The UART: the registers of the ATmega16's and the frames in transit.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
 struct Uart {
     ubrr: u8,
     /// UDR as the CPU reads it, valid when RXC is set.
@@ -379,27 +379,36 @@ impl Uart {
     }
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Booster {
     model: Model,
     /// Ticks since the board is on.
     now: u64,
+    /// The host's side: kept as it is.
+    #[serde(skip, default = "Booster::unplugged")]
     link: Box<dyn SerialLink>,
     uart: Uart,
     pwm: [u8; 2],
     /// The first value of a buffered stereo pair (&FF26), waiting for the second.
     pwm_pending: Option<u8>,
+    #[serde(with = "bemu_base::serde_arrays::array")]
     eeprom: [u8; EEPROM_SIZE],
     eeprom_address: u16,
+    #[serde(skip)]
     eeprom_file: Option<PathBuf>,
+    /// The sound sampled: configuration, kept as it is.
+    #[serde(skip, default = "Booster::silence")]
     adc: AdcSource,
     adc_frequency: u8,
     adc_channel: u8,
     key_buffer: Vec<u8>,
     key_pressed: u8,
     flash: Vec<u8>,
+    #[serde(skip)]
     flash_file: Option<PathBuf>,
     flash_dirty: bool,
     /// The page buffer of the update, and its position (&FF15).
+    #[serde(with = "bemu_base::serde_arrays::array")]
     page_buffer: [u8; PAGE_SIZE],
     page_buffer_position: u8,
     page: [u8; 2],
@@ -834,7 +843,41 @@ pub(crate) fn find_key(lines: &[u8]) -> u8 {
     0
 }
 
+impl Booster {
+    fn unplugged() -> Box<dyn SerialLink> {
+        Box::new(Unplugged)
+    }
+
+    fn silence() -> AdcSource {
+        AdcSource::constant(128)
+    }
+}
+
+impl bemu_chips::expansion_port::DeviceState for Booster {
+    fn state_code(&self) -> [u8; 4] {
+        *b"BOOS"
+    }
+
+    fn save_state(&self) -> Vec<u8> {
+        bemu_chips::expansion_port::encode_state(self)
+    }
+
+    /// The serial link, the files and the sound sampled stay.
+    fn restore_state(&mut self, state: &[u8]) -> Result<(), String> {
+        let mut saved: Booster = bemu_chips::expansion_port::decode_state(state)?;
+        std::mem::swap(&mut saved.link, &mut self.link);
+        saved.eeprom_file = self.eeprom_file.take();
+        saved.flash_file = self.flash_file.take();
+        std::mem::swap(&mut saved.adc, &mut self.adc);
+        saved.flash_dirty |= saved.flash != self.flash;
+        *self = saved;
+        Ok(())
+    }
+}
+
 impl ExpansionDevice for Booster {
+    bemu_chips::device_state_hooks!();
+
     fn tick(&mut self, port: &mut ExpansionPort) {
         self.now += 1;
 

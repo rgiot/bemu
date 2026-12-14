@@ -28,7 +28,7 @@ pub const SIZE: usize = 512 * 1024;
 const SLOT: usize = 0x4000;
 
 /// The flash's command decoder (SST39SF040).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 enum Flash {
     #[default]
     Read,
@@ -243,7 +243,54 @@ impl Dandanator {
     }
 }
 
+/// Its flash (also in its file), its registers and the command under way.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct DandanatorState {
+    flash: Vec<u8>,
+    pending: [u8; 4],
+    current: [u8; 4],
+    fetched: [u8; 2],
+    fetching: Option<u8>,
+    command: Option<u8>,
+    state: Flash,
+}
+
+impl bemu_chips::expansion_port::DeviceState for Dandanator {
+    fn state_code(&self) -> [u8; 4] {
+        *b"DAND"
+    }
+
+    fn save_state(&self) -> Vec<u8> {
+        bemu_chips::expansion_port::encode_state(&DandanatorState {
+            flash: self.flash.clone(),
+            pending: self.pending,
+            current: self.current,
+            fetched: self.fetched,
+            fetching: self.fetching,
+            command: self.command,
+            state: self.state,
+        })
+    }
+
+    fn restore_state(&mut self, state: &[u8]) -> Result<(), String> {
+        let saved: DandanatorState = bemu_chips::expansion_port::decode_state(state)?;
+        if saved.flash != self.flash {
+            self.flash = saved.flash;
+            self.dirty = true;
+        }
+        self.pending = saved.pending;
+        self.current = saved.current;
+        self.fetched = saved.fetched;
+        self.fetching = saved.fetching;
+        self.command = saved.command;
+        self.state = saved.state;
+        Ok(())
+    }
+}
+
 impl ExpansionDevice for Dandanator {
+    bemu_chips::device_state_hooks!();
+
     fn tick(&mut self, port: &mut ExpansionPort) {
         let mreq = !port.get_pin(ExpansionPin::Neg_MREQ);
         let m1 = !port.get_pin(ExpansionPin::Neg_M1);
