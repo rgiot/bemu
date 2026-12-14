@@ -61,7 +61,7 @@ pub fn save_sna_bytes_version(motherboard: &Motherboard, version: u8) -> Result<
         other => return Err(format!("snapshot version {other}: 1, 2 or 3")),
     };
     let mut bytes = Vec::new();
-    snapshot_of(motherboard)?
+    snapshot_of(motherboard, true)?
         .write_all(&mut bytes, version)
         .map_err(|e| format!("cannot write the snapshot: {e}"))?;
     Ok(bytes)
@@ -72,7 +72,76 @@ pub fn save_sna(motherboard: &Motherboard, path: &str) -> Result<(), String> {
     std::fs::write(path, save_sna_bytes(motherboard)?).map_err(|e| format!("{path}: {e}"))
 }
 
-fn snapshot_of(motherboard: &Motherboard) -> Result<Snapshot, String> {
+/// bemu's chunk: what the standard chunks leave out, for the machine to go on from the very cycle
+/// it was saved on. Records `code[4] length:u32 (little endian) data`, a reader skipping those it
+/// does not know:
+/// - `MOBO`: the chips and the board ([`Motherboard::save_state`], private to bemu: refused by
+///   another version);
+/// - `XRAM`: a large RAM expansion card's banks, 16K each.
+pub const BEMU_CHUNK: &str = "BEMU";
+
+fn bemu_chunk(motherboard: &Motherboard) -> Vec<u8> {
+    let mut chunk = Vec::new();
+    let mut record = |code: &[u8; 4], data: &[u8]| {
+        chunk.extend_from_slice(code);
+        chunk.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        chunk.extend_from_slice(data);
+    };
+    record(b"MOBO", &motherboard.save_state());
+    let machine_banks = motherboard.ram_dump().len() / 0x4000;
+    let card: Vec<u8> = motherboard.ram_banks()[machine_banks..]
+        .iter()
+        .flat_map(|bank| bank.iter().copied())
+        .collect();
+    if !card.is_empty() {
+        record(b"XRAM", &card);
+    }
+    chunk
+}
+
+/// The records of a `BEMU` chunk.
+fn bemu_records(chunk: &[u8]) -> Result<Vec<([u8; 4], &[u8])>, String> {
+    let mut records = Vec::new();
+    let mut rest = chunk;
+    while !rest.is_empty() {
+        if rest.len() < 8 {
+            return Err("a cut record".to_owned());
+        }
+        let code: [u8; 4] = rest[..4].try_into().unwrap();
+        let len = u32::from_le_bytes(rest[4..8].try_into().unwrap()) as usize;
+        let data = rest.get(8..8 + len).ok_or("a cut record")?;
+        records.push((code, data));
+        rest = &rest[8 + len..];
+    }
+    Ok(records)
+}
+
+/// The state of a `BEMU` chunk over what the standard chunks loaded; the RAM put again bank by
+/// bank (the standard load writes it as the CPU would, through a CPC+'s register page when open).
+fn load_bemu_chunk(motherboard: &mut Motherboard, chunk: &[u8], memory: &[u8]) -> Result<(), String> {
+    let records = bemu_records(chunk)?;
+    let state = records
+        .iter()
+        .find(|(code, _)| code == b"MOBO")
+        .ok_or("no MOBO record")?
+        .1;
+    motherboard.restore_state(state)?;
+    let card = records
+        .iter()
+        .find(|(code, _)| code == b"XRAM")
+        .map_or(&[][..], |(_, data)| data);
+    for (bank, data) in motherboard
+        .ram_banks_mut()
+        .into_iter()
+        .zip(memory.chunks(0x4000).chain(card.chunks(0x4000)))
+    {
+        bank[..data.len()].copy_from_slice(data);
+    }
+    Ok(())
+}
+
+/// The snapshot of `motherboard`, with bemu's own chunk or with the standard ones only.
+fn snapshot_of(motherboard: &Motherboard, with_bemu: bool) -> Result<Snapshot, String> {
     use bemu_chips::z80::{HasValue, InterruptMode, Reg16, Reg8};
     use SnapshotFlag::*;
 
@@ -178,6 +247,9 @@ fn snapshot_of(motherboard: &Motherboard) -> Result<Snapshot, String> {
     if let Some(chunk) = motherboard.asic_snapshot_chunk() {
         snapshot.add_chunk(cpclib::sna::UnknownChunk::new("CPC+", chunk));
     }
+    if with_bemu {
+        snapshot.add_chunk(cpclib::sna::UnknownChunk::new(BEMU_CHUNK, bemu_chunk(motherboard)));
+    }
 
     let ram = motherboard.ram_dump();
     snapshot.resize(ram.len() / 0x10000);
@@ -214,6 +286,17 @@ fn load_snapshot(motherboard: &mut Motherboard, snapshot: &Snapshot) -> Result<(
         .find(|chunk| chunk.code().as_str() == "CPC+")
     {
         motherboard.restore_asic_snapshot_chunk(chunk.data())?;
+    }
+    // bemu's own chunk, last: the whole state, over what the chunks above approached
+    if let Some(chunk) = snapshot
+        .chunks()
+        .iter()
+        .find(|chunk| chunk.code().as_str() == BEMU_CHUNK)
+    {
+        if let Err(e) = load_bemu_chunk(motherboard, chunk.data(), &snapshot.memory_dump()?) {
+            // the standard chunks are loaded: the machine runs, if not on the very same cycle
+            eprintln!("the snapshot's BEMU chunk is not used: {e}");
+        }
     }
 
     Ok(())
@@ -1012,6 +1095,48 @@ mod breakpoint_test {
         wabp.add_breakpoint(WabpAnyBreakpoint::new(0x9000));
         wabp.add_breakpoint(WabpAnyBreakpoint::new(0x0038));
         assert_eq!(parse("WABP", &wabp.to_bytes()), (vec![0x9000, 0x0038], 0));
+    }
+
+    /// Saved inside an instruction, a machine loads back from its snapshot in the very same state
+    /// (the BEMU chunk), and both run on alike: on a CPC and on a CPC+.
+    #[test]
+    fn a_snapshot_resumes_on_the_very_cycle() {
+        use bemu_base::model::CpcModel;
+        for model in [CpcModel::Cpc6128, CpcModel::Cpc6128Plus] {
+            let new = || {
+                bemu_core::motherboard::MotherboardBuilder::default()
+                    .set_model(model)
+                    .build()
+            };
+            let mut machine = new();
+            for _ in 0..3_000_001 {
+                machine.tick();
+            }
+            let bytes = save_sna_bytes(&machine).unwrap();
+            let mut copy = new();
+            load_sna_bytes(&mut copy, &bytes).unwrap();
+            assert_eq!(copy.state_hash(), machine.state_hash(), "{model:?}: loaded");
+            for _ in 0..500_000 {
+                machine.tick();
+                copy.tick();
+            }
+            assert_eq!(copy.state_hash(), machine.state_hash(), "{model:?}: run on");
+        }
+    }
+
+    /// Without its BEMU chunk (as another emulator would ignore it), a snapshot still loads.
+    #[test]
+    fn a_snapshot_loads_without_its_bemu_chunk() {
+        let mut machine = Motherboard::default();
+        for _ in 0..2_000_000 {
+            machine.tick();
+        }
+        let snapshot = snapshot_of(&machine, false).unwrap();
+        let mut bytes = Vec::new();
+        snapshot.write_all(&mut bytes, SnapshotVersion::V3).unwrap();
+        let mut copy = Motherboard::default();
+        load_sna_bytes(&mut copy, &bytes).unwrap();
+        assert_eq!(copy.ram_dump(), machine.ram_dump());
     }
 
     /// A booted machine saved and loaded into another has the same state, and both then run
