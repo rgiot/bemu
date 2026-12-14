@@ -172,6 +172,21 @@ pub struct Motherboard {
     /// What to do when the PC reaches an address (see [`Motherboard::on_pc`]).
     #[serde(skip)]
     pc_trigger: Option<(u16, PcTrigger)>,
+    /// This machine, among those the host made (a script's, a snapshot's), and how many times the
+    /// host changed what it is (another model, a ROM, a disc, a card...): a past kept for a step
+    /// back is of one machine as it was ([`Motherboard::host_identity`]).
+    #[serde(skip, default = "Motherboard::new_id")]
+    host_id: u64,
+    #[serde(skip)]
+    host_changes: u64,
+    /// How many times the host changed the machine while it ran (a trigger on the PC): a
+    /// replay cannot do it again, a checkpoint follows ([`Motherboard::host_edits`]).
+    #[serde(skip)]
+    host_edits: u64,
+    /// The machine runs again what it ran (a step back): what it writes to the host (the tape
+    /// recorded, the sound export's frames) is written already.
+    #[serde(skip)]
+    replaying: bool,
 }
 
 /// What runs at an instruction boundary chosen by its address: [`Motherboard::on_pc`].
@@ -253,6 +268,10 @@ impl Default for Motherboard {
             nops_counter: Default::default(),
             pc_watch: None,
             pc_trigger: None,
+            host_id: Motherboard::new_id(),
+            host_changes: 0,
+            host_edits: 0,
+            replaying: false,
         };
         motherboard.stabilize_run();
         motherboard
@@ -761,6 +780,7 @@ impl Motherboard {
 
     /// Put `image` in `drive` (None ejects), the disc there saved first if it was written to.
     pub fn insert_disc(&mut self, drive: FdcDrive, image: Option<bemu_media::disc_image::DiscImage>) {
+        self.host_changed();
         self.save_disc(drive);
         self.fdc.insert_image(drive, image);
     }
@@ -768,6 +788,7 @@ impl Motherboard {
     /// Put `tape` in the cassette deck (rewound, PLAY down: it plays when the CPC starts the
     /// motor); `None` ejects it.
     pub fn insert_tape(&mut self, tape: Option<bemu_media::tape::Tape>) {
+        self.host_changed();
         self.tape = tape.map(|tape| Box::new(bemu_media::tape::TapeDeck::new(tape)));
         if self.tape.is_none() {
             self.ppi.set_pin(PpiPin::B7, self.cassette_idle);
@@ -789,6 +810,7 @@ impl Motherboard {
 
     /// Plug a card on the expansion port (after the ones already there).
     pub fn plug_expansion(&mut self, device: Box<dyn ExpansionDevice>) {
+        self.host_changed();
         self.expansion_port
             .get_or_insert_with(Box::default)
             .plug(device);
@@ -797,6 +819,7 @@ impl Motherboard {
 
     /// Plug a device on the printer port (in place of the one there).
     pub fn plug_printer(&mut self, device: Box<dyn PrinterDevice>) {
+        self.host_changed();
         self.printer_port
             .get_or_insert_with(Box::default)
             .plug(device);
@@ -968,6 +991,7 @@ impl Motherboard {
     /// 0, as at power on (RAM is kept). [`Self::reset`] alone leaves the
     /// CPU's /WAIT low: it never runs again.
     pub fn restart(&mut self) {
+        self.host_changed();
         // what was waiting for the old run's firmware is not for this one
         self.pc_trigger = None;
         self.pc_watch = None;
@@ -1135,7 +1159,7 @@ impl Motherboard {
                 tape.advance_us(self.ppi.get_pin(PpiPin::C4));
                 self.ppi.set_pin(PpiPin::B7, tape.level());
             }
-            if let Some(recorder) = &mut self.tape_recorder {
+            if let Some(recorder) = self.tape_recorder.as_mut().filter(|_| !self.replaying) {
                 // the cassette write line is port C's bit 5
                 recorder.advance_us(self.ppi.get_pin(PpiPin::C4), self.ppi.get_pin(PpiPin::C5));
             }
@@ -1542,6 +1566,7 @@ impl Motherboard {
         if self.pc_trigger.as_ref().is_some_and(|(address, _)| *address == self.cpu.pc()) {
             if let Some((_, action)) = self.pc_trigger.take() {
                 action(self);
+                self.host_edits += 1;
             }
         }
     }
@@ -1560,10 +1585,38 @@ impl Motherboard {
         self.pc_trigger = Some((address, action));
     }
 
+    /// A new machine's [`Self::host_identity`].
+    fn new_id() -> u64 {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// The host changed what the machine is (a model, a ROM, a disc, a card, a reset).
+    pub fn host_changed(&mut self) {
+        self.host_changes += 1;
+    }
+
+    /// Which machine this is, and how many times the host changed it: a past kept of another
+    /// identity is of another machine (see `bemu-rewind`).
+    pub fn host_identity(&self) -> (u64, u64) {
+        (self.host_id, self.host_changes)
+    }
+
+    /// How many times the host changed the machine while it ran (a trigger on the PC).
+    pub fn host_edits(&self) -> u64 {
+        self.host_edits
+    }
+
+    /// The machine runs again what it ran (`true`): its writes to the host are left out.
+    pub fn set_replaying(&mut self, replaying: bool) {
+        self.replaying = replaying;
+    }
+
     /// Run the trigger of [`Self::on_pc`] now (it did not fire: its address was never reached).
     pub fn fire_pc_trigger(&mut self) {
         if let Some((_, action)) = self.pc_trigger.take() {
             action(self);
+            self.host_edits += 1;
         }
     }
 
@@ -1767,7 +1820,7 @@ impl Motherboard {
                     self.t_state_counter.value(),
                 );
             }
-            if vsync && !self.ppi.get_pin(PpiPin::B0) && self.psg.logs_frames() {
+            if vsync && !self.ppi.get_pin(PpiPin::B0) && self.psg.logs_frames() && !self.replaying {
                 // a frame begins: the sound export's tick
                 self.psg.log_frame();
                 for (_, chip) in self.expansion_sound_chips() {
@@ -2120,6 +2173,7 @@ impl Motherboard {
     /// Provides the memory configuration for a proper access
     /// Fill the extra RAM page `page` (a 128K snapshot's second 64K, ...).
     pub fn load_extra_ram_page(&mut self, page: usize, data: &[u8]) {
+        self.host_changed();
         self.memory.load_extra_page(page, data);
     }
 
@@ -2163,6 +2217,7 @@ impl Motherboard {
     /// MMR is then back to the base 64K). A CPC+ brings its CRTC 3; leaving one gives back the
     /// CRTC the CPC had before (CRTC 0 when there was none). Restart it afterwards.
     pub fn set_model(&mut self, model: CpcModel) {
+        self.host_changed();
         self.model = model;
         if !matches!(model, CpcModel::Cpc6128 | CpcModel::Cpc6128Plus) {
             // French ROMs exist for the 6128 (and its system cartridge) only
@@ -2316,6 +2371,7 @@ impl Motherboard {
 
     /// Unplug the first card of type `T` from the expansion port, the machine running on.
     pub fn unplug_expansion<T: ExpansionDevice>(&mut self) -> Option<Box<dyn ExpansionDevice>> {
+        self.host_changed();
         let port = self.expansion_port.as_deref_mut()?;
         let card = port.unplug::<T>();
         if port.is_empty() {
@@ -2327,11 +2383,13 @@ impl Motherboard {
 
     /// Plug `device` on the joystick port, in place of joystick 1 (the one there is unplugged).
     pub fn plug_joystick_port(&mut self, device: Box<dyn JoystickPortDevice>) {
+        self.host_changed();
         self.joystick_port = Some(device);
     }
 
     /// Take the device off the joystick port: joystick 1 answers again.
     pub fn unplug_joystick_port(&mut self) -> Option<Box<dyn JoystickPortDevice>> {
+        self.host_changed();
         self.joystick_port.take()
     }
 
@@ -2376,6 +2434,7 @@ impl Motherboard {
 
     /// Unplug whatever is on the printer port.
     pub fn unplug_printer(&mut self) -> Option<Box<dyn PrinterDevice>> {
+        self.host_changed();
         let device = self.printer_port.take().and_then(|mut port| port.unplug());
         self.update_sound_mix();
         device
@@ -2384,6 +2443,7 @@ impl Motherboard {
     /// Put `cartridge` in the slot of a CPC+ (`None`: its system cartridge). Restart it
     /// afterwards, as the cartridge is changed with the power off.
     pub fn insert_cartridge(&mut self, cartridge: Option<bemu_chips::asic::Cartridge>) {
+        self.host_changed();
         self.memory.insert_cartridge(cartridge);
     }
 
@@ -2453,6 +2513,7 @@ impl Motherboard {
     }
 
     pub fn set_upper_rom(&mut self, slot: u8, data: Option<&[u8]>) -> Result<(), String> {
+        self.host_changed();
         self.memory.set_upper_rom(slot, data)
     }
 
@@ -2548,6 +2609,7 @@ impl Motherboard {
     /// > unreachable, not explicitly resized away, matching the spec's own
     /// > note that a real card "replaces", not adds to, that internal page.
     pub fn plug_large_ram_expansion(&mut self, bank_count: usize) {
+        self.host_changed();
         self.ram_banking = true;
         self.large_ram_expansion = Some(LargeRamExpansion::new(bank_count));
     }
@@ -2558,6 +2620,7 @@ impl Motherboard {
     /// `with_expansion_high_bits` at all once `large_ram_expansion` is
     /// `None`.
     pub fn unplug_large_ram_expansion(&mut self) {
+        self.host_changed();
         self.large_ram_expansion = None;
     }
 

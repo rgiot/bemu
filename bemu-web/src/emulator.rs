@@ -797,6 +797,9 @@ impl Emulator {
         if let Some(debugger) = &mut self.debugger {
             debugger.poll_with(&mut self.motherboard, Some(&self.monitor));
         }
+        // a step back asked (the menus, the API): the machine run again from its checkpoint
+        let debugger = api_debugger(&mut self.ui, &mut self.debugger);
+        bemu::frame::step_back(debugger, &mut self.motherboard, &mut self.monitor);
         if self.ui.as_ref().is_some_and(WebUi::paused) || self.debugger.as_ref().is_some_and(|d| d.paused()) {
             return Ok(());
         }
@@ -820,6 +823,8 @@ impl Emulator {
             return self.advance_frame();
         }
         self.apply_keyboard();
+        // the past kept for a step back has a checkpoint before each run, seen or not
+        api_debugger(&mut self.ui, &mut self.debugger).before_running(&self.motherboard);
         bemu::frame::run_unseen(&mut self.motherboard, FRAME_T_STATES);
         self.frames += 1;
         Ok(())

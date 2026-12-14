@@ -1140,6 +1140,10 @@ pub fn run_window(
             && window.behind(&core.settings, last_turn);
         let skipped = skip_picture(skipped, hidden_run);
         hidden_run = if skipped { hidden_run + 1 } else { 0 };
+        if skipped || unseen {
+            // the past kept for a step back has a checkpoint before each run, seen or not
+            core.debugger.before_running(core.motherboard);
+        }
         if skipped {
             bemu::frame::run_unseen(core.motherboard, FRAME_T_STATES);
             let samples = core.motherboard_mut().take_audio_samples();

@@ -19,7 +19,7 @@ fn run_frame(timeline: &mut Timeline, machine: &mut Motherboard) {
 
 #[test]
 fn a_bank_comes_back_as_each_version_kept() {
-    let mut history = BankHistory::new();
+    let mut history = History::new();
     let mut bank = [0u8; BANK];
     let mut kept = Vec::new();
     for id in 0..100u64 {
@@ -34,15 +34,15 @@ fn a_bank_comes_back_as_each_version_kept() {
         kept.push(bank);
     }
     for (id, bank) in kept.iter().enumerate() {
-        assert_eq!(*history.at(id as u64), *bank, "version {id}");
+        assert_eq!(history.at(id as u64), bank, "version {id}");
     }
     history.forget_before(60);
     assert!(history.versions[0].key);
     for (id, bank) in kept.iter().enumerate().skip(60) {
-        assert_eq!(*history.at(id as u64), *bank, "version {id} after forgetting");
+        assert_eq!(history.at(id as u64), bank, "version {id} after forgetting");
     }
     history.truncate_after(80);
-    assert_eq!(*history.latest, kept[80]);
+    assert_eq!(history.latest, kept[80]);
 }
 
 /// Any instruction start since the oldest checkpoint is reached again: the same machine, its
@@ -170,4 +170,108 @@ fn a_timeline_keeps_to_its_budget() {
         timeline.len(),
         timeline.bytes()
     );
+}
+
+/// Random records, going back and budgets: the bytes counted are the bytes kept, and the oldest
+/// version of each history stays whole.
+#[test]
+fn the_bytes_counted_are_the_bytes_kept() {
+    let mut machine = Motherboard::default();
+    let mut timeline = Timeline::new(120_000);
+    // a small deterministic generator
+    let mut seed = 0x2545_f491_u64;
+    let mut random = move |n: usize| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed % n as u64) as usize
+    };
+    for round in 0..60 {
+        match random(4) {
+            0 if timeline.len() > 2 => {
+                let oldest = timeline.oldest_t_state().unwrap();
+                let target = oldest + random(now(&machine) - oldest);
+                timeline.seek(&mut machine, target, &mut step).unwrap();
+                // a poke: another future
+                machine.write_byte(0x4000 + round, round as u8);
+            }
+            1 => timeline.set_budget(40_000 + random(100_000)),
+            _ => {}
+        }
+        run_frame(&mut timeline, &mut machine);
+        let kept: usize = timeline.banks.iter().map(History::bytes).sum::<usize>()
+            + timeline.board.bytes()
+            + timeline.devices.iter().map(|(_, h)| h.bytes()).sum::<usize>()
+            + timeline.len() * CHECKPOINT_BYTES;
+        assert_eq!(timeline.bytes(), kept, "round {round}");
+        let histories = timeline
+            .banks
+            .iter()
+            .chain([&timeline.board])
+            .chain(timeline.devices.iter().map(|(_, h)| h));
+        for history in histories {
+            assert!(history.versions[0].key, "round {round}");
+        }
+    }
+}
+
+/// A step back past the oldest checkpoint runs nothing: the machine is as it was.
+#[test]
+fn a_refused_step_back_runs_nothing() {
+    let mut machine = Motherboard::default();
+    let mut timeline = Timeline::default();
+    run_frame(&mut timeline, &mut machine);
+    // a frame back: the first checkpoint; another: before it
+    timeline.step_back(&mut machine, Grain::Frame, &mut step).unwrap();
+    let before = (now(&machine), machine.state_hash());
+    let mut steps = 0;
+    let refused = timeline.step_back(&mut machine, Grain::Frame, &mut |m: &mut Motherboard| {
+        steps += 1;
+        step(m)
+    });
+    assert!(refused.is_err());
+    assert_eq!(steps, 0);
+    assert_eq!((now(&machine), machine.state_hash()), before);
+}
+
+/// Another machine, or the same changed by the host (another model, a reset), starts the past
+/// again; a past is never restored into another machine.
+#[test]
+fn another_machine_starts_the_past_again() {
+    let mut machine = Motherboard::default();
+    let mut timeline = Timeline::default();
+    for _ in 0..5 {
+        run_frame(&mut timeline, &mut machine);
+    }
+    let mut other = Motherboard::default();
+    assert!(timeline.seek(&mut other, timeline.oldest_t_state().unwrap(), &mut step).is_err());
+    machine.set_model(bemu_core::motherboard::CpcModel::Cpc6128Plus);
+    for _ in 0..2 {
+        run_frame(&mut timeline, &mut machine);
+    }
+    assert_eq!(timeline.len(), 2);
+    machine.restart();
+    run_frame(&mut timeline, &mut machine);
+    assert_eq!(timeline.len(), 1);
+}
+
+/// A card's state that does not change costs nothing more a checkpoint: a Dandanator's 512K
+/// of flash is kept once.
+#[test]
+fn an_unchanged_card_state_is_kept_once() {
+    let mut machine = Motherboard::default();
+    machine.plug_expansion(Box::new(bemu_ext_dandanator::dandanator::Dandanator::new(&[])));
+    let mut timeline = Timeline::default();
+    run_frame(&mut timeline, &mut machine);
+    let first = timeline.bytes();
+    for _ in 0..10 {
+        run_frame(&mut timeline, &mut machine);
+    }
+    let per_frame = (timeline.bytes() - first) / 10;
+    assert!(per_frame < 1024 + 4 * BANK, "{per_frame} bytes a frame");
+    // its registers change, its flash does not: each version a small difference
+    let device = &timeline.devices[0].1;
+    for version in device.versions.iter().skip(1) {
+        assert!(version.bytes.len() < 4096, "{} bytes", version.bytes.len());
+    }
 }

@@ -61,13 +61,16 @@ impl Motherboard {
             .map_err(|e| format!("a damaged bemu state: {e}"))?;
         let head: SavedHead =
             postcard::from_bytes(rest).map_err(|e| format!("a damaged bemu state: {e}"))?;
-        if let (Some(deck), Some((index, remaining, high, playing))) = (&mut self.tape, head) {
-            deck.set_head(bemu_media::tape::TapeHead {
-                index: index as usize,
-                remaining,
-                high,
-                playing,
-            });
+        // what the machine cannot take is refused before anything of it changes
+        if saved.model != self.model {
+            return Err(format!(
+                "the state is of a {:?}, the machine a {:?}",
+                saved.model, self.model
+            ));
+        }
+        // (its bank count is the RAM's, kept apart: the caller checks it)
+        if self.large_ram_expansion.is_some() != saved.large_ram_expansion.is_some() {
+            return Err("the state is of a machine with another RAM expansion".to_owned());
         }
         // Every field named: one added to the board has to be told here what a restore does
         // with it.
@@ -117,7 +120,19 @@ impl Motherboard {
             nops_counter,
             pc_watch: _,
             pc_trigger: _,
+            host_id: _,
+            host_changes: _,
+            host_edits: _,
+            replaying: _,
         } = saved;
+        if let (Some(deck), Some((index, remaining, high, playing))) = (&mut self.tape, head) {
+            deck.set_head(bemu_media::tape::TapeHead {
+                index: index as usize,
+                remaining,
+                high,
+                playing,
+            });
+        }
         self.cpu = cpu;
         self.crtc = crtc;
         // whether the pixels are made is the host's choice, not the machine's
@@ -128,13 +143,8 @@ impl Motherboard {
         self.ppi = ppi;
         self.rom_selector = rom_selector;
         self.asic = asic;
-        match (&mut self.large_ram_expansion, large_ram_expansion) {
-            (Some(mine), Some(saved)) => mine.restore(saved),
-            (mine, saved) => {
-                if mine.is_some() != saved.is_some() {
-                    return Err("the state is of a machine with another RAM expansion".to_owned());
-                }
-            }
+        if let (Some(mine), Some(saved)) = (&mut self.large_ram_expansion, large_ram_expansion) {
+            mine.restore(saved);
         }
         self.fdc.restore(fdc);
         if let (Some(mine), Some(saved)) = (&mut self.expansion_port, expansion_port) {
@@ -320,6 +330,25 @@ mod test {
             }
         }
         assert_eq!(with.ram_banks(), without.ram_banks());
+    }
+
+    /// A state the machine cannot take (another model, another RAM expansion) is refused, the
+    /// machine left as it was.
+    #[test]
+    fn a_refused_state_changes_nothing() {
+        let mut plus = MotherboardBuilder::default().set_model(CpcModel::Cpc6128Plus).build();
+        run(&mut plus, 1_000_000);
+        let mut machine = Motherboard::default();
+        run(&mut machine, 1_234_567);
+        let before = machine.state_hash();
+        assert!(machine.restore_state(&plus.save_state()).is_err());
+        assert_eq!(machine.state_hash(), before);
+
+        let mut expanded = Motherboard::default();
+        expanded.plug_large_ram_expansion(4);
+        run(&mut expanded, 1_000_000);
+        assert!(machine.restore_state(&expanded.save_state()).is_err());
+        assert_eq!(machine.state_hash(), before);
     }
 
     /// The tape's head goes back where it was (the tape itself stays in the deck).

@@ -428,9 +428,11 @@ pub struct DebugServer {
     /// The T-state each instruction of the history started at (a step back forgets those run
     /// after the machine's new present).
     history_at: VecDeque<usize>,
-    /// The machine's past, kept while Debug > Rewind is on: a checkpoint each time the machine
+    /// The machine's past, kept while Debug > History > Keep the past is on: a checkpoint each time the machine
     /// runs again ([`Self::before_running`]).
     rewind: Option<bemu_rewind::Timeline>,
+    /// The machine's host edits ([`Motherboard::host_edits`]) a checkpoint was taken after.
+    host_edits_seen: u64,
     /// A step back asked, for the frontend to make (it replays the machine on its monitor, see
     /// [`Self::take_step_back`]).
     step_back: Option<bemu_rewind::Grain>,
@@ -660,6 +662,7 @@ impl DebugServer {
             history: VecDeque::new(),
             history_at: VecDeque::new(),
             rewind: None,
+            host_edits_seen: 0,
             step_back: None,
             history_size: DEFAULT_HISTORY_SIZE,
             recording_history: false,
@@ -1005,11 +1008,22 @@ impl DebugServer {
         self.fetched = Some((pc, instruction_bytes(motherboard, pc)));
         self.fetched_at = motherboard.t_state_counter().value();
         self.report_pause();
+        let keys = self.rewind.is_some().then(|| motherboard.keyboard().lines());
         self.type_due_keys(motherboard);
         if let Some(typist) = &mut self.autostart {
             typist.update(motherboard);
             if typist.is_done() {
                 self.autostart = None;
+            }
+        }
+        // the host changed the machine in the middle of a run (a key typed, a trigger on the
+        // PC): a replay cannot do it again, a checkpoint follows it
+        if let Some(keys) = keys {
+            if keys != motherboard.keyboard().lines()
+                || motherboard.host_edits() != self.host_edits_seen
+            {
+                self.host_edits_seen = motherboard.host_edits();
+                self.before_running(motherboard);
             }
         }
     }
@@ -1421,13 +1435,19 @@ impl DebugServer {
     /// Go back by `grain` (the machine pauses there): `Err` without the past kept.
     pub fn step_back(&mut self, grain: bemu_rewind::Grain) -> Result<(), String> {
         if self.rewind.as_ref().is_none_or(|timeline| timeline.is_empty()) {
-            return Err("the machine's past is not kept (Debug > Rewind)".to_owned());
+            return Err("the machine's past is not kept (Debug > History > Keep the past)".to_owned());
         }
         self.cancel_run_targets();
         self.paused = true;
         self.step_back = Some(grain);
         self.command();
         Ok(())
+    }
+
+    /// Where the last instruction of the history started, when it is before `now` (the start a
+    /// step back of an instruction goes to).
+    pub fn previous_instruction_at(&self, now: usize) -> Option<usize> {
+        self.history_at.back().copied().filter(|&at| at < now)
     }
 
     /// The step back asked, for the frontend: it replays the machine with
@@ -1450,10 +1470,17 @@ impl DebugServer {
         self.counted_t_states = now;
         self.previous_beam = None;
         self.mark_applied();
-        if let Err(error) = &result {
-            self.stop_note = Some(error.clone());
-        }
+        // why the machine may not be where it was: told with the stop
+        let note = match &result {
+            Err(error) => Some(error.clone()),
+            Ok(()) => motherboard.replayable().err().or_else(|| {
+                self.rewind
+                    .as_ref()
+                    .and_then(|timeline| timeline.replay_note(motherboard, now))
+            }),
+        };
         self.stop(motherboard, StopInfo::of("step_back"));
+        self.stop_note = note;
     }
 
     /// The number of instructions the history keeps (resizing empties it, as in AMSpiriT).
@@ -1492,6 +1519,12 @@ impl DebugServer {
 
     /// Tell the debugger's clients the machine was reset.
     pub fn reset_done(&mut self, hard: bool) {
+        // a new run: the instructions and the past before it are of another
+        self.history.clear();
+        self.history_at.clear();
+        if let Some(timeline) = &mut self.rewind {
+            timeline.clear();
+        }
         self.events.publish("reset", &ResetEvent { hard });
         self.command();
     }

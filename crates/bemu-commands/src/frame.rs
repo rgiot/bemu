@@ -38,6 +38,17 @@ pub fn step_video(motherboard: &mut Motherboard, monitor: &mut Monitor) -> Optio
     frame
 }
 
+/// Execute `motherboard`'s next instruction as a frame runs it: its video to `monitor`, which a
+/// light sensor on the joystick port then sees (the frame it completed, if any). A replay (a step
+/// back) runs the same.
+pub fn step_instruction(motherboard: &mut Motherboard, monitor: &mut Monitor) -> Option<RgbImage> {
+    let frame = step_video(motherboard, monitor);
+    if let Some(device) = motherboard.joystick_port_mut() {
+        device.beam(monitor);
+    }
+    frame
+}
+
 /// Whether `motherboard` can run a frame without its picture: not with a light sensor on its
 /// joystick port, which sees the screen (Target Plus reads the gun on one frame in two:
 /// skipping those would blind it).
@@ -78,11 +89,7 @@ pub fn run_frame(
     }
     let mut frame = None;
     while frame.is_none() {
-        frame = step_video(motherboard, monitor);
-        // a light sensor on the joystick port sees what the beam drew
-        if let Some(device) = motherboard.joystick_port_mut() {
-            device.beam(monitor);
-        }
+        frame = step_instruction(motherboard, monitor);
         if let Some(overlay) = overlay.as_deref_mut() {
             note_io_writes(overlay, motherboard, monitor);
         }
@@ -118,11 +125,20 @@ pub fn step_back(
     let Some(grain) = debugger.take_step_back() else {
         return false;
     };
-    let result = match debugger.rewind() {
-        Some(timeline) => timeline.step_back(motherboard, grain, &mut |machine| {
-            step_video(machine, monitor);
-        }),
-        None => Err("the machine's past is not kept (Debug > Rewind)".to_owned()),
+    let now = motherboard.t_state_counter().value();
+    // an instruction back: where it started is in the history, one replay goes there
+    let previous = (grain == bemu_rewind::Grain::Instruction)
+        .then(|| debugger.previous_instruction_at(now))
+        .flatten();
+    let mut step = |machine: &mut Motherboard| {
+        step_instruction(machine, monitor);
+    };
+    let result = match (debugger.rewind(), previous) {
+        (Some(timeline), Some(at)) if timeline.oldest_t_state().is_some_and(|o| o <= at) => {
+            timeline.seek(motherboard, at, &mut step)
+        }
+        (Some(timeline), _) => timeline.step_back(motherboard, grain, &mut step),
+        (None, _) => Err("the machine's past is not kept (Debug > History > Keep the past)".to_owned()),
     };
     debugger.set_beam(Beam::of(monitor));
     debugger.stepped_back(motherboard, result);
@@ -225,6 +241,83 @@ mod test {
         assert_eq!(
             (machine.t_state_counter().value(), machine.state_hash()),
             before[0]
+        );
+    }
+
+    /// Run `frames` frames through `debugger` (the past kept), each frame's end and the machine
+    /// then noted.
+    fn frames(
+        machine: &mut Motherboard,
+        monitor: &mut Monitor,
+        debugger: &mut DebugServer,
+        frames: usize,
+    ) -> Vec<(usize, u64)> {
+        (0..frames)
+            .map(|_| {
+                run_frame(machine, monitor, Some(debugger), None, FRAME_T_STATES * 2);
+                (machine.t_state_counter().value(), machine.state_hash())
+            })
+            .collect()
+    }
+
+    /// Replayed, the machine goes where it went: keys auto-typed in the middle of the frames
+    /// (each followed by a checkpoint), a light gun seeing the beam.
+    #[test]
+    fn a_replay_does_what_the_run_did() {
+        use bemu_chips::keyboard::CpcKey;
+        let mut machine = bemu_core::motherboard::MotherboardBuilder::default()
+            .plug_gunstick()
+            .build();
+        let mut monitor = Monitor::default();
+        let mut debugger = DebugServer::offline();
+        debugger.set_rewind(true);
+        frames(&mut machine, &mut monitor, &mut debugger, 20);
+        // the gun aimed at the middle of the picture, its trigger held
+        machine.pointer(&bemu_chips::joystick_port::Pointer {
+            buttons: [true, false, false],
+            at: Some((0.5, 0.5)),
+            ..Default::default()
+        });
+        // a key every 3000 µs: several a frame, in its middle
+        debugger.set_key_delays(1500, 1500);
+        debugger.type_keys([CpcKey::A, CpcKey::B, CpcKey::C].repeat(8).into_iter().map(|key| vec![key]).collect());
+        let seen = frames(&mut machine, &mut monitor, &mut debugger, 12);
+        let end = seen.last().copied().unwrap();
+        for &(t_state, hash) in &seen[1..seen.len() - 1] {
+            let timeline = debugger.rewind().unwrap();
+            timeline
+                .seek(&mut machine, t_state, &mut |m| {
+                    step_instruction(m, &mut monitor);
+                })
+                .unwrap();
+            assert_eq!(machine.state_hash(), hash, "at T-state {t_state}");
+        }
+        let timeline = debugger.rewind().unwrap();
+        timeline
+            .seek(&mut machine, end.0, &mut |m| {
+                step_instruction(m, &mut monitor);
+            })
+            .unwrap();
+        assert_eq!(machine.state_hash(), end.1);
+    }
+
+    /// The loop of the debug server without a window does the step back the API asks, and
+    /// tells it (a stop event).
+    #[test]
+    fn a_step_back_asked_is_told() {
+        let mut machine = Motherboard::default();
+        let mut monitor = Monitor::default();
+        let mut debugger = DebugServer::offline();
+        let events = debugger.subscribe_events(None);
+        debugger.set_rewind(true);
+        frames(&mut machine, &mut monitor, &mut debugger, 5);
+        drop(events.drain());
+        debugger.step_back(bemu_rewind::Grain::Line).unwrap();
+        assert!(step_back(&mut debugger, &mut machine, &mut monitor));
+        let told = events.drain();
+        assert!(
+            told.iter().any(|event| event.contains("z80_bp")),
+            "{told:?}"
         );
     }
 }

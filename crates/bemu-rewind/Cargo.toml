@@ -14,3 +14,4 @@ lz4_flex = "0.11"
 
 [dev-dependencies]
 bemu-chips = { path = "../bemu-chips" }
+bemu-ext-dandanator = { path = "../bemu-ext-dandanator" }

@@ -1021,6 +1021,7 @@ version = "0.1.0"
 dependencies = [
  "bemu-chips",
  "bemu-core",
+ "bemu-ext-dandanator",
  "lz4_flex",
 ]
 

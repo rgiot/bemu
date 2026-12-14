@@ -534,6 +534,10 @@ pub struct Fdc {
     /// The last commands (always kept, a few): the debugger's FDC window.
     #[serde(skip)]
     recent: std::collections::VecDeque<CommandRecord>,
+    /// The writes to the discs so far (a sector, a track formatted): the discs are not in the
+    /// state, a replay from before a write reads what the disc holds now.
+    #[serde(skip)]
+    disc_writes: u64,
 
     /// Real drive timing (rotation, seek, 32 us a byte) instead of instant transfers.
     timing: bool,
@@ -581,6 +585,7 @@ impl Default for Fdc {
             exec_pos: 0,
             command_log: None,
             recent: std::collections::VecDeque::new(),
+            disc_writes: 0,
             timing: false,
             now_us: 0,
             rqm_at: 0,
@@ -599,12 +604,18 @@ impl Default for Fdc {
 impl Fdc {
     /// Takes the state of `saved` (a snapshot's, a checkpoint's), keeping the discs in the drives
     /// (they are media, not the chip's state) and the command logs.
+    /// The writes to the discs so far (see `disc_writes`).
+    pub fn disc_writes(&self) -> u64 {
+        self.disc_writes
+    }
+
     pub fn restore(&mut self, mut saved: Fdc) {
         for (drive, mine) in saved.drives.iter_mut().zip(&mut self.drives) {
             drive.disc = mine.disc.take();
         }
         saved.command_log = self.command_log.take();
         saved.recent = std::mem::take(&mut self.recent);
+        saved.disc_writes = self.disc_writes;
         *self = saved;
     }
 
@@ -1728,6 +1739,7 @@ impl Fdc {
         if let Some(disc) = drive.disc.as_mut() {
             disc.sector_written(side, track, index);
             drive.modified = true;
+            self.disc_writes += 1;
         }
     }
 
@@ -1870,6 +1882,7 @@ impl Fdc {
                 disc.track_formatted(side, track_number);
             }
             drive.modified = true;
+            self.disc_writes += 1;
         }
 
         if formatted {
