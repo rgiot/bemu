@@ -718,6 +718,7 @@ dependencies = [
  "wgpu",
  "winit",
  "zip 2.6.1",
+ "zstd",
 ]
 
 [[package]]

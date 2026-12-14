@@ -122,6 +122,7 @@ codegen-units = 1
 cpclib-ocr = { path = "../rust.cpcdemotools/cpclib-ocr" }
 # examples/signal_generation.rs
 itertools = "0.10.0"
+zstd = "0.13"
 
 [features]
 default = ["native-dialogs", "audio", "databases", "ext-all", "os-all", "app-all", "gpu-window", "music"]
