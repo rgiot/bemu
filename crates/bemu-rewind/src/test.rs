@@ -1,0 +1,173 @@
+use super::*;
+
+fn step(machine: &mut Motherboard) {
+    machine.execute_next_opcode_no_video();
+}
+
+fn now(machine: &Motherboard) -> usize {
+    machine.t_state_counter().value()
+}
+
+/// Run `machine` a frame's time, a checkpoint first.
+fn run_frame(timeline: &mut Timeline, machine: &mut Motherboard) {
+    timeline.record(machine);
+    let end = now(machine) + FRAME_T_STATES;
+    while now(machine) < end {
+        step(machine);
+    }
+}
+
+#[test]
+fn a_bank_comes_back_as_each_version_kept() {
+    let mut history = BankHistory::new();
+    let mut bank = [0u8; BANK];
+    let mut kept = Vec::new();
+    for id in 0..100u64 {
+        // a few bytes changed each time, some times none
+        if id % 7 != 3 {
+            for i in 0..16 {
+                let at = (id as usize * 997 + i * 131) % BANK;
+                bank[at] = bank[at].wrapping_add(id as u8 + 1);
+            }
+        }
+        history.store(id, &bank);
+        kept.push(bank);
+    }
+    for (id, bank) in kept.iter().enumerate() {
+        assert_eq!(*history.at(id as u64), *bank, "version {id}");
+    }
+    history.forget_before(60);
+    assert!(history.versions[0].key);
+    for (id, bank) in kept.iter().enumerate().skip(60) {
+        assert_eq!(*history.at(id as u64), *bank, "version {id} after forgetting");
+    }
+    history.truncate_after(80);
+    assert_eq!(*history.latest, kept[80]);
+}
+
+/// Any instruction start since the oldest checkpoint is reached again: the same machine, its
+/// RAM too.
+#[test]
+fn a_seek_finds_the_machine_as_it_was() {
+    let mut machine = Motherboard::default();
+    let mut timeline = Timeline::default();
+    let mut seen = Vec::new();
+    for frame in 0..120 {
+        timeline.record(&machine);
+        let end = now(&machine) + FRAME_T_STATES;
+        let mut count = 0;
+        while now(&machine) < end {
+            // some instructions of the frames: on the checkpoint, the first, deep in the frame
+            if frame % 10 == 9 && (count == 0 || count == 1 || count == 4321) {
+                seen.push((now(&machine), machine.state_hash()));
+            }
+            step(&mut machine);
+            count += 1;
+        }
+    }
+    let end = (now(&machine), machine.state_hash());
+    for &(t_state, hash) in seen.iter().rev() {
+        timeline.seek(&mut machine, t_state, &mut step).unwrap();
+        assert_eq!(now(&machine), t_state);
+        assert_eq!(machine.state_hash(), hash, "at T-state {t_state}");
+    }
+    timeline.seek(&mut machine, end.0, &mut step).unwrap();
+    assert_eq!(machine.state_hash(), end.1);
+}
+
+/// Back an instruction, a line, a frame: the start of the instruction that ran then.
+#[test]
+fn a_step_back_finds_the_instruction_before() {
+    let mut machine = Motherboard::default();
+    let mut timeline = Timeline::default();
+    for _ in 0..60 {
+        run_frame(&mut timeline, &mut machine);
+    }
+    // the instruction starts of the last two frames, and the machine at each
+    timeline.record(&machine);
+    let mut starts = Vec::new();
+    let end = now(&machine) + 2 * FRAME_T_STATES;
+    while now(&machine) < end {
+        starts.push((now(&machine), machine.state_hash()));
+        step(&mut machine);
+    }
+    let last_before = |t: usize| *starts.iter().rev().find(|(s, _)| *s <= t).unwrap();
+
+    let here = now(&machine);
+    timeline.step_back(&mut machine, Grain::Instruction, &mut step).unwrap();
+    assert_eq!((now(&machine), machine.state_hash()), *starts.last().unwrap());
+    timeline.step_back(&mut machine, Grain::Instruction, &mut step).unwrap();
+    assert_eq!((now(&machine), machine.state_hash()), starts[starts.len() - 2]);
+
+    let here_now = now(&machine);
+    timeline.step_back(&mut machine, Grain::Line, &mut step).unwrap();
+    assert_eq!((now(&machine), machine.state_hash()), last_before(here_now - LINE_T_STATES));
+
+    let here_now = now(&machine);
+    timeline.step_back(&mut machine, Grain::Frame, &mut step).unwrap();
+    assert_eq!((now(&machine), machine.state_hash()), last_before(here_now - FRAME_T_STATES));
+    assert!(now(&machine) < here);
+}
+
+/// Going back further than kept is refused, the machine left where it was.
+#[test]
+fn a_step_back_past_the_history_is_refused() {
+    let mut machine = Motherboard::default();
+    let mut timeline = Timeline::default();
+    run_frame(&mut timeline, &mut machine);
+    // one frame back: the checkpoint; two: before it
+    timeline.step_back(&mut machine, Grain::Frame, &mut step).unwrap();
+    let before = (now(&machine), machine.state_hash());
+    assert!(timeline.step_back(&mut machine, Grain::Frame, &mut step).is_err());
+    assert_eq!((now(&machine), machine.state_hash()), before);
+}
+
+/// Running on from the past forgets the future it left.
+#[test]
+fn running_from_the_past_forgets_the_future() {
+    let mut machine = Motherboard::default();
+    let mut timeline = Timeline::default();
+    for _ in 0..10 {
+        run_frame(&mut timeline, &mut machine);
+    }
+    assert_eq!(timeline.len(), 10);
+    let target = timeline.checkpoints[4].t_state + 1000;
+    timeline.seek(&mut machine, target, &mut step).unwrap();
+    // a poke: another future
+    machine.write_byte(0x4000, 0x55);
+    let target = now(&machine);
+    timeline.record(&machine);
+    assert_eq!(timeline.len(), 6);
+    for _ in 0..3 {
+        run_frame(&mut timeline, &mut machine);
+    }
+    let end = (now(&machine), machine.state_hash());
+    timeline.seek(&mut machine, target, &mut step).unwrap();
+    assert_eq!(machine.read_byte(0x4000), 0x55);
+    timeline.seek(&mut machine, end.0, &mut step).unwrap();
+    assert_eq!(machine.state_hash(), end.1);
+}
+
+/// Beyond its budget, a timeline forgets its oldest checkpoints; the ones kept still give the
+/// machine back.
+#[test]
+fn a_timeline_keeps_to_its_budget() {
+    let mut machine = Motherboard::default();
+    let mut timeline = Timeline::new(60_000);
+    for _ in 0..150 {
+        run_frame(&mut timeline, &mut machine);
+    }
+    assert!(timeline.bytes() <= 60_000, "{} bytes", timeline.bytes());
+    assert!(timeline.len() < 150);
+    let oldest = timeline.oldest_t_state().unwrap();
+    assert!(timeline.seek(&mut machine, oldest - 1, &mut step).is_err());
+    let end = (now(&machine), machine.state_hash());
+    timeline.seek(&mut machine, oldest + 5000, &mut step).unwrap();
+    timeline.seek(&mut machine, end.0, &mut step).unwrap();
+    assert_eq!(machine.state_hash(), end.1);
+    eprintln!(
+        "{} checkpoints in {} bytes",
+        timeline.len(),
+        timeline.bytes()
+    );
+}

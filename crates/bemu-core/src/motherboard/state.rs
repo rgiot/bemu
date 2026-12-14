@@ -9,13 +9,42 @@ use super::*;
 /// snapshot then loads from its standard chunks only).
 pub const STATE_VERSION: u32 = 1;
 
+/// The tape deck's head, as saved: index, remaining, level, PLAY down.
+type SavedHead = Option<(u64, i64, bool, bool)>;
+
 impl Motherboard {
-    /// The state of the chips and of the board, without the RAM, the media (discs, tape), the
-    /// cards' own state and the host's side (logs, watches, hooks).
+    /// The state of the chips and of the board, without the RAM, the media (discs, tape: but
+    /// where the tape's head is), the cards' own state and the host's side (logs, watches, hooks).
     pub fn save_state(&self) -> Vec<u8> {
+        let head: SavedHead = self.tape.as_ref().map(|deck| {
+            let head = deck.head();
+            (head.index as u64, head.remaining, head.high, head.playing)
+        });
         postcard::to_extend(&STATE_VERSION, Vec::new())
             .and_then(|bytes| postcard::to_extend(self, bytes))
+            .and_then(|bytes| postcard::to_extend(&head, bytes))
             .expect("the machine's state encodes")
+    }
+
+    /// Whether running on from a state saved now does what the machine does: `Err` names what
+    /// a replay could not do again (a card with no state, or one using the host's files or
+    /// network).
+    pub fn replayable(&self) -> Result<(), String> {
+        let (_, missing) = self.device_states();
+        if let Some(name) = missing.first() {
+            return Err(format!("{name} keeps no state"));
+        }
+        let mut states: Vec<&dyn bemu_chips::expansion_port::DeviceState> = Vec::new();
+        if let Some(port) = &self.expansion_port {
+            states.extend(port.devices().filter_map(|device| device.device_state()));
+        }
+        if let Some(device) = self.printer_port.as_ref().and_then(|port| port.device()) {
+            states.extend(device.device_state());
+        }
+        if let Some(device) = &self.joystick_port {
+            states.extend(device.device_state());
+        }
+        states.iter().try_for_each(|state| state.replayable())
     }
 
     /// Back to a state of [`Motherboard::save_state`]. The RAM, the media, the ROMs and the host's
@@ -28,8 +57,18 @@ impl Motherboard {
                 "a bemu state of version {version}, this bemu reads version {STATE_VERSION}"
             ));
         }
-        let saved: Motherboard =
+        let (saved, rest): (Motherboard, _) = postcard::take_from_bytes(rest)
+            .map_err(|e| format!("a damaged bemu state: {e}"))?;
+        let head: SavedHead =
             postcard::from_bytes(rest).map_err(|e| format!("a damaged bemu state: {e}"))?;
+        if let (Some(deck), Some((index, remaining, high, playing))) = (&mut self.tape, head) {
+            deck.set_head(bemu_media::tape::TapeHead {
+                index: index as usize,
+                remaining,
+                high,
+                playing,
+            });
+        }
         // Every field named: one added to the board has to be told here what a restore does
         // with it.
         let Motherboard {
@@ -81,7 +120,10 @@ impl Motherboard {
         } = saved;
         self.cpu = cpu;
         self.crtc = crtc;
+        // whether the pixels are made is the host's choice, not the machine's
+        let video = self.ga.video();
         self.ga = ga;
+        self.ga.set_video(video);
         self.pal = pal;
         self.ppi = ppi;
         self.rom_selector = rom_selector;
@@ -185,7 +227,7 @@ impl Motherboard {
     /// code; one without its record is left as it is.
     pub fn restore_device_states(&mut self, records: &[([u8; 4], &[u8])]) -> Result<(), String> {
         let find = |code: [u8; 4]| records.iter().find(|(c, _)| *c == code).map(|(_, data)| *data);
-        let mut restore = |state: Option<&mut dyn bemu_chips::expansion_port::DeviceState>| {
+        let restore = |state: Option<&mut dyn bemu_chips::expansion_port::DeviceState>| {
             if let Some(state) = state {
                 if let Some(data) = find(state.state_code()) {
                     return state.restore_state(data);
@@ -258,6 +300,48 @@ mod test {
         for (bank, saved) in machine.ram_banks_mut().into_iter().zip(ram) {
             *bank = *saved;
         }
+    }
+
+    /// The machine runs the same with or without its pixels made: a replay without video ends
+    /// where the run with video did. Only the Gate Array's pixel pipeline differs, which the
+    /// CPU never sees.
+    #[test]
+    fn the_video_changes_nothing_the_cpu_sees() {
+        let (mut with, mut without) = (Motherboard::default(), Motherboard::default());
+        without.set_video(false);
+        for _ in 0..200_000 {
+            with.execute_next_opcode_no_video();
+            without.execute_next_opcode_no_video();
+        }
+        without.set_video(true);
+        for ((name, a), (_, b)) in with.state_parts().iter().zip(without.state_parts()) {
+            if *name != "ga" {
+                assert_eq!(*a, b, "{name} differs");
+            }
+        }
+        assert_eq!(with.ram_banks(), without.ram_banks());
+    }
+
+    /// The tape's head goes back where it was (the tape itself stays in the deck).
+    #[test]
+    fn a_restored_state_puts_the_tape_head_back() {
+        // a pure tone: 2000 pulses of 1000 T-states
+        let cdt = [b"ZXTape!\x1a\x01\x14".as_slice(), &[0x12, 0xe8, 0x03, 0xd0, 0x07]].concat();
+        let mut machine = Motherboard::default();
+        machine.insert_tape(Some(bemu_media::tape::Tape::from_cdt(&cdt).unwrap()));
+        let deck = machine.tape.as_mut().unwrap();
+        for _ in 0..12_345 {
+            deck.advance_us(true);
+        }
+        let head = deck.head();
+        let state = machine.save_state();
+        let deck = machine.tape.as_mut().unwrap();
+        for _ in 0..50_000 {
+            deck.advance_us(true);
+        }
+        assert_ne!(deck.head(), head);
+        machine.restore_state(&state).unwrap();
+        assert_eq!(machine.tape.as_ref().unwrap().head(), head);
     }
 
     /// Saved on a tick inside an instruction (not on its boundary), during the firmware's boot:
