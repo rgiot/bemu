@@ -87,7 +87,7 @@ impl Operands for Bytes {
 }
 
 /// Counts the operand bytes the decoding asks for.
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 struct Counter(Cell<u8>);
 
 impl Counter {

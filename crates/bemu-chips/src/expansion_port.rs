@@ -35,7 +35,7 @@ use bemu_base::chip::{Chip, PinsBuffer};
 use crate::psg::Psg;
 
 #[allow(non_camel_case_types)]
-#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+#[derive(Copy, Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[repr(u64)]
 pub enum ExpansionPin {
     A0 = 1 << 0,
@@ -198,7 +198,7 @@ impl Chip for ExpansionPort {
 }
 
 /// What the CPC puts on the port for one tick.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct CpcSide {
     pub address: u16,
     pub data: u8,
@@ -394,7 +394,7 @@ impl ExpansionPort {
 /// What a printer-port device sees: the CPC's latch (&EFxx, A12 low) puts bits 0-6 on D0-D6 and
 /// bit 7, inverted, on /STROBE.
 #[allow(non_camel_case_types)]
-#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+#[derive(Copy, Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[repr(u64)]
 pub enum PrinterPin {
     D0 = 1 << 0,
@@ -443,7 +443,7 @@ pub trait PrinterDevice: Any {
 }
 
 /// The printer port: the CPC's 74LS273 latch.
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct PrinterPort {
     pins: PinsBuffer,
     device: Option<Box<dyn PrinterDevice>>,

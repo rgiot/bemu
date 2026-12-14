@@ -1,14 +1,14 @@
 use bemu_base::chip::*;
 
 /// A Bank contains 16kb
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct Bank([u8; 0x4000]);
 
 /// A Page contains 4 Banks
-#[derive(Default, Clone)]
+#[derive(Default, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Page([Bank; 4]);
 
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Rom(Bank);
 
 pub trait Readable {
@@ -91,7 +91,7 @@ pub struct Memory {
 }
 
 /// Number of the page
-#[derive(PartialEq, Copy, Clone, Debug)]
+#[derive(PartialEq, Copy, Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub enum PageNumber {
     /// Main memory linked to CRTC
     Base,
@@ -106,7 +106,7 @@ pub enum PageNumber {
 }
 
 /// Number of the bank
-#[derive(PartialEq, Copy, Clone, Debug)]
+#[derive(PartialEq, Copy, Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub enum BankNumber {
     Bank0,
     Bank1,
@@ -125,7 +125,7 @@ impl BankNumber {
     }
 }
 
-#[derive(PartialEq, Copy, Clone, Debug)]
+#[derive(PartialEq, Copy, Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct BankConfig(pub PageNumber, pub BankNumber);
 
 impl BankConfig {
@@ -168,7 +168,7 @@ impl BankConfig {
 /// mapping. For debuggers: a breakpoint on a physical location fires
 /// whatever address the code is reached through, and only when that RAM
 /// bank or ROM is mapped.
-#[derive(PartialEq, Eq, Hash, Copy, Clone, Debug)]
+#[derive(PartialEq, Eq, Hash, Copy, Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub enum PhysicalAddress {
     /// A 16K RAM bank (see [`BankConfig::physical_index`]) and an offset in it.
     Ram {
@@ -188,7 +188,7 @@ pub enum PhysicalAddress {
 // [0x4000 - 0x7fff]
 // [0x8000 - 0xbfff]
 //[0xc000 - 0xffff]
-#[derive(PartialEq, Copy, Clone, Debug)]
+#[derive(PartialEq, Copy, Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct RamConfig(pub [BankConfig; 4]);
 
 impl RamConfig {
@@ -216,13 +216,13 @@ impl RamConfig {
 
 /// I have no idea of how is coded the ROM selection stuff within the CPC.
 /// So I create this chip only for this purpose
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct UpperRomSelector {
     rom_number: u8,
     pins: PinsBuffer,
 }
 
-#[derive(PartialEq, Copy, Clone, Debug, Default)]
+#[derive(PartialEq, Copy, Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub enum Flag {
     Enable,
     #[default]
@@ -238,7 +238,7 @@ impl Flag {
     }
 }
 
-#[derive(PartialEq, Copy, Clone, Debug)]
+#[derive(PartialEq, Copy, Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct RomConfig {
     pub lower_rom: Flag,
     pub upper_rom: Flag,
@@ -249,11 +249,11 @@ pub struct RomConfig {
     pub lower_rom_quarter: u8,
 }
 
-#[derive(PartialEq, Copy, Clone, Debug)]
+#[derive(PartialEq, Copy, Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct MemoryConfig(pub RomConfig, pub RamConfig);
 
 #[allow(non_camel_case_types)]
-#[derive(Copy, Clone, Debug, PartialEq)]
+#[derive(Copy, Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 #[repr(u64)]
 pub enum UpperRomSelectorPin {
     D7 = 1 << 7,

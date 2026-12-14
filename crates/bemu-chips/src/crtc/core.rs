@@ -10,7 +10,7 @@ use bemu_base::chip::PinsBuffer;
 /// A register write in the CRTC's log: (C0, C4, C9, register, value).
 pub(crate) type RegisterWrite = (u8, u8, u8, u8, u8);
 
-#[derive(Debug)]
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub struct Core {
     pub(super) pins: PinsBuffer,
 

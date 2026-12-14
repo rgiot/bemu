@@ -9,6 +9,8 @@ publish = false
 
 [dependencies]
 num = "0.4.0"
+# the chips' state, saved in a snapshot's BEMU chunk and in the rewind checkpoints
+serde = { version = "1", features = ["derive"] }
 
 [features]
 # the embedded ROMs of the extensions

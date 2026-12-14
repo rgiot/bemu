@@ -19,7 +19,7 @@ pub type Registers = [u8; NB_REGISTERS];
 
 /// The five CRTC types (ACCC numbering; 4 is the "pre-ASIC" cost-reduced
 /// CPC's chip, numbered after 3 because it was discovered after it).
-#[derive(PartialEq, Eq, Debug, Clone, Copy, Hash)]
+#[derive(PartialEq, Eq, Debug, Clone, Copy, Hash, serde::Serialize, serde::Deserialize)]
 #[repr(u8)]
 #[derive(Default)]
 pub enum CrtcType {
@@ -107,7 +107,7 @@ impl ReadContext<'_> {
 }
 
 /// How the display skew field of R8 shifts DISPTMG.
-#[derive(PartialEq, Eq, Debug, Clone, Copy)]
+#[derive(PartialEq, Eq, Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub enum DisplaySkew {
     /// DISPTMG delayed by that many characters (0-2).
     Delayed(u8),
@@ -116,7 +116,7 @@ pub enum DisplaySkew {
 }
 
 /// The registers as they were before a write, for the side effects that depend on the change.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
 pub struct PreviousRegisters {
     pub r0: u8,
     pub(crate) r3l: u8,

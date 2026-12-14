@@ -136,7 +136,7 @@ fn occurrence(from: u64, offset: u64, period: u64) -> u64 {
 const NB_UNITS: usize = 4;
 
 /// The kind of drive a unit is.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub enum DriveKind {
     /// A CPC 3" drive (the 664/6128's, the DDI-1's FD-1): one head, about 42 tracks. The FDC's
     /// side select does not reach a head: which side of the disc is read is the side the user
@@ -275,7 +275,7 @@ impl std::str::FromStr for DriveKind {
 }
 
 /// Which drive unit a CSL `disk_insert`/an FDC command targets.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub enum FdcDrive {
     #[default]
     A,
@@ -291,7 +291,7 @@ impl FdcDrive {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 enum Phase {
     Command,
     Execution,
@@ -300,7 +300,7 @@ enum Phase {
 
 /// The commands of the uPD765A (datasheet Table 4). `Version` is a 765B
 /// command: on the 765A it is just another invalid command (ST0 = &80).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 enum Cmd {
     ReadData,
     ReadDeletedData,
@@ -423,7 +423,7 @@ const RECENT_COMMANDS: usize = 16;
 
 /// One command as seen on the data register: the bytes the CPU wrote and
 /// the result bytes the FDC answered (empty for commands with no result).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct CommandRecord {
     /// How many more times it ran right after, the same (a driver polling Sense Interrupt
     /// Status): counted in [`Fdc::recent_commands`] only.
@@ -435,7 +435,7 @@ pub struct CommandRecord {
     pub end_us: u64,
 }
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 struct Drive {
     kind: DriveKind,
     /// A 3" drive reads side B of the disc (the disc was flipped): its second side in the image.
@@ -454,7 +454,7 @@ struct Drive {
 }
 
 /// The data-transfer command in progress: where it is and what it searches.
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 struct Transfer {
     unit: usize,
     /// Physical side being accessed.

@@ -21,7 +21,7 @@ use std::ops::{Deref, DerefMut};
 use bemu_base::chip::*;
 
 #[allow(non_camel_case_types)]
-#[derive(Copy, Clone, Debug, PartialEq)]
+#[derive(Copy, Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 #[repr(u64)]
 pub enum CrtcPin {
     D0 = 1 << 0,
@@ -129,7 +129,7 @@ const R0_RAISE_TAKEN: u16 = 16;
 /// A CRTC: the shared 6845 machinery ([`Core`]) driven at each character clock, and the chip
 /// ([`CrtcChip`]: `type0.rs`, `type1.rs`, `type2.rs`, `asic.rs`) called wherever the chips
 /// differ. Reads through [`Core`] (counters, sync states) work on it directly.
-#[derive(Debug)]
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub struct Crtc {
     core: Core,
     chip: Box<dyn CrtcChip>,
@@ -866,7 +866,7 @@ impl Crtc {
 }
 
 /// The CRTC counters of a version 3 snapshot (offsets &A9-&B1).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct CrtcCounters {
     /// C0
     pub hcc: u8,

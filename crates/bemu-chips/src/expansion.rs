@@ -118,7 +118,7 @@ impl MemoryExpansion for LargeRamExpansion {
 }
 
 #[allow(non_camel_case_types)]
-#[derive(Copy, Clone, Debug, PartialEq)]
+#[derive(Copy, Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 #[repr(u64)]
 pub enum LargeRamExpansionPin {
     A8 = 1 << 0,

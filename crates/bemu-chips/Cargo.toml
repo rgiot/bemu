@@ -16,6 +16,8 @@ lazy_static = "1.4.0"
 array-init = "2.0.0"
 delegate = "0.5.1"
 ym2149 = "0.9.1"
+# the chips' state, saved in a snapshot's BEMU chunk and in the rewind checkpoints
+serde = { version = "1", features = ["derive"] }
 smallvec = "1.6.1"
 # the CPC+ cartridges
 cpclib-cpr = { path = "../../../rust.cpcdemotools/cpclib-cpr" }

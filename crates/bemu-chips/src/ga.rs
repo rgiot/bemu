@@ -12,7 +12,7 @@ use lazy_static::*;
 // https://www.grimware.org/doku.php/documentations/devices/gatearray
 
 #[allow(non_camel_case_types)]
-#[derive(Copy, Clone, Debug, PartialEq)]
+#[derive(Copy, Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 #[repr(u64)]
 pub enum GateArrayPin {
     /// Specify if the pin is for CPU or CRTC. 1MHZ signal
@@ -111,9 +111,9 @@ const GA_PIN_DATA_BUS: [GateArrayPin; 8] = [
 ];
 
 /// Content of the PENR register
-#[derive(Debug)]
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub struct PENR(u8);
-#[derive(Debug, Copy, Clone)]
+#[derive(Debug, Copy, Clone, serde::Serialize, serde::Deserialize)]
 pub enum Pen {
     Pen(u8),
     Border,
@@ -202,9 +202,9 @@ lazy_static! {
 }
 
 /// Content of the INKR register
-#[derive(Debug)]
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub struct INKR(u8);
-#[derive(Debug, Copy, Clone, PartialEq)]
+#[derive(Debug, Copy, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Ink(u8);
 
 impl Ink {
@@ -233,7 +233,7 @@ impl From<cpclib::image::ga::Ink> for Ink {
     }
 }
 
-#[derive(Copy, Clone, Debug, PartialEq)]
+#[derive(Copy, Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct RgbLevels((f32, f32, f32));
 impl RgbLevels {
     pub fn r(&self) -> f32 {
@@ -308,10 +308,10 @@ impl ToRGBLevels for Ink {
 }
 
 /// Content of the RMR register
-#[derive(Debug)]
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub struct RMR(u8);
 
-#[derive(Clone, Copy, Debug, PartialEq, Default)]
+#[derive(Clone, Copy, Debug, PartialEq, Default, serde::Serialize, serde::Deserialize)]
 pub enum VideoMode {
     #[default]
     Mode0,
@@ -434,7 +434,7 @@ const PALETTE_SETTLED_TICKS: u8 = 3;
 pub const DISPEN_LATCH_TICKS: usize = 6;
 
 /// What a tick of the video output shows, before the palette turns it into a colour.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
 enum Shown {
     /// Blanking: nothing, whatever the palette is.
     Black,
@@ -624,7 +624,7 @@ impl RMR {
     }
 }
 
-#[derive(Copy, Clone, PartialEq, Debug)]
+#[derive(Copy, Clone, PartialEq, Debug, serde::Serialize, serde::Deserialize)]
 pub(crate) enum PixelOrder {
     Pixel1,
     Pixel2,
@@ -673,7 +673,7 @@ impl PixelOrder {
 }
 
 /// This is this strcuture that has the responsibility to produce the colors
-#[derive(Debug, Default)]
+#[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
 pub(crate) enum PixelAutomata {
     /// The pixel to produce next, of the byte, in its mode (the pens: the palette is applied later).
     AvailablePixel(PixelOrder, u8, VideoMode),
@@ -918,7 +918,7 @@ impl PixelAutomata {
 }
 
 /// Synchronization information comes from a specific pin SYNC. I guess it contains (how?) both vsync and hsync information. Anyway, CTM has no access at all to VSYNC and HSYNC of CRTC
-#[derive(Copy, Clone, PartialEq, Debug)]
+#[derive(Copy, Clone, PartialEq, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Sync {
     pub hsync: bool,
     pub vsync: bool,
@@ -926,7 +926,7 @@ pub struct Sync {
 
 /// Handle the vsync information to generate interrupt
 /// two lines after vsync
-#[derive(Debug, Default)]
+#[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
 pub(crate) enum VSyncCounter {
     #[default]
     NoVsync,
@@ -935,7 +935,7 @@ pub(crate) enum VSyncCounter {
 
 /// Handle the hsync information to generate hsync signal
 /// two nops  after hsync
-#[derive(Debug, Default)]
+#[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
 pub(crate) enum HSyncCounter {
     #[default]
     NoHsync,
@@ -955,7 +955,7 @@ impl HSyncCounter {
     }
 }
 /// Handle the interruption generation
-#[derive(Debug)]
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub(crate) enum InterruptionSignal {
     NoSignal,
     Signal,
@@ -994,7 +994,7 @@ pub(crate) enum InterruptionSignal {
 /// verified against the ACCC's own tables/diagrams directly (not
 /// transcribed from OCR/text-extracted PDF text, which mangles these
 /// multi-column tables) before writing it down.
-#[derive(Debug, PartialEq, Eq, Clone, Copy, Default)]
+#[derive(Debug, PartialEq, Eq, Clone, Copy, Default, serde::Serialize, serde::Deserialize)]
 pub enum GateArrayType {
     /// Ferranti 40007 / 40008 ULA.
     Ga40007_8,
@@ -1049,7 +1049,7 @@ impl GateArrayType {
 /// Version 40010 is targeted; it suffers of a shift in pixel rendering for mode 2
 /// TODO ensure the following sentence is applied
 /// The effect of an INKR command appears almost immediatly always with the same timings, but the change is not in sync with the character display of the CRTC so the new color appears somehow in the middle of a character (the CRTC display unit).
-#[derive(Debug)]
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub struct GateArray {
     pub clock: u8,
     pins: PinsBuffer,

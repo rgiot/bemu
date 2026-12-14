@@ -70,7 +70,7 @@ const REGISTER_MASKS: [u8; 16] = [
 
 /// BDIR/BC1 bus state, decoded from PPI port C bits 7 and 6 - see the
 /// module doc comment for the truth table this collapses from.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum BusControl {
     Inactive,
     Read,
@@ -132,7 +132,7 @@ pub const OUTPUT_RATE_HZ: u32 = 192_000;
 /// Without `dc_filter` samples are in 0.0..=1.0 (the DAC output, silence
 /// at 0). With it, a first-order high-pass at [`DC_FILTER_CUTOFF_HZ`]
 /// (the role of the output coupling capacitor) centres them around 0.0.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct AudioConfig {
     pub sample_rate: u32,
     pub stereo: bool,
@@ -169,7 +169,7 @@ impl AudioConfig {
 pub(crate) const DC_FILTER_CUTOFF_HZ: f64 = 10.0;
 
 /// First-order DC blocker: y[n] = x[n] - x[n-1] + r * y[n-1].
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 struct DcBlocker {
     previous_input: f64,
     previous_output: f64,
@@ -203,7 +203,7 @@ const KERNEL_INTEGRATION_POINTS: usize = 32;
 /// discrete integration, which boosts the treble by x / sin x: +1.6dB at 15.6kHz and +4dB
 /// near 20kHz at 48kHz, a sound that changed with the output rate.) Every phase is
 /// normalised to sum to 1: the step settles exactly on the new level.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 struct StepKernel {
     taps: Vec<f32>,
 }
@@ -252,7 +252,7 @@ impl StepKernel {
 }
 
 /// Mixer + resampler from the 1MHz level stream to `config.sample_rate`.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 struct AudioOutput {
     config: AudioConfig,
     kernel: StepKernel,
@@ -392,7 +392,7 @@ pub struct Psg {
 }
 
 /// The registers frame by frame, as a YM file keeps them.
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 struct FrameLog {
     frames: Vec<[u8; 16]>,
     /// R13 written since the last frame: the envelope restarts (a YM file marks "not written"

@@ -726,6 +726,7 @@ name = "bemu-base"
 version = "0.1.0"
 dependencies = [
  "num",
+ "serde",
 ]
 
 [[package]]
@@ -757,6 +758,7 @@ dependencies = [
  "delegate 0.5.1",
  "lazy_static",
  "num",
+ "serde",
  "smallvec",
  "ym2149",
 ]

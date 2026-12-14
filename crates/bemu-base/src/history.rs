@@ -6,7 +6,7 @@ const SLOTS: usize = 32;
 
 /// The last `N` values pushed, newest first ([`Self::get`] by age). A push moves an index, not
 /// the values: rotating the arrays a tick at a time took a fifth of the emulation's time.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct History<T, const N: usize> {
     values: [T; SLOTS],
     /// Index of the newest value.

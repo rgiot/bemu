@@ -3,7 +3,7 @@
 /// The CPC models: their ROMs (OS, BASIC 1.0 or 1.1, AMSDOS on the disc
 /// machines) and whether the PAL banking the 6128's second 64K is fitted. The CPC+ (464+, 6128+,
 /// and the GX4000 console) has its ASIC (CRTC 3) and a cartridge instead of ROMs.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum CpcModel {
     Cpc464,
     Cpc664,

@@ -17,7 +17,7 @@ pub const PICTURE_LINES: f32 = 272.0;
 
 /// The host's mouse since the last poll, on the CPC's picture (the monitor's whole picture,
 /// border included).
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Pointer {
     /// How far it moved across, in picture widths, right positive.
     pub dx: f32,
