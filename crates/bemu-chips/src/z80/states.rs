@@ -457,9 +457,45 @@ pub enum OpcodePrefix {
     FdCb,
 }
 
+/// serde for the opcode under way: its prefix and its byte, which find it again in the tables.
+pub(crate) mod opcode_key {
+    use super::*;
+
+    const PREFIXES: [OpcodePrefix; 7] = [
+        OpcodePrefix::None,
+        OpcodePrefix::Dd,
+        OpcodePrefix::Fd,
+        OpcodePrefix::Cb,
+        OpcodePrefix::Ed,
+        OpcodePrefix::DdCb,
+        OpcodePrefix::FdCb,
+    ];
+
+    pub fn serialize<S: serde::Serializer>(
+        info: &Option<&'static OpcodeInformation>,
+        s: S,
+    ) -> Result<S::Ok, S::Error> {
+        let key = info.and_then(|info| {
+            PREFIXES.iter().find_map(|prefix| {
+                (0..=255u8)
+                    .find(|&op| std::ptr::eq(prefix.opcode_information(op), info))
+                    .map(|op| (*prefix, op))
+            })
+        });
+        serde::Serialize::serialize(&key, s)
+    }
+
+    pub fn deserialize<'de, D: serde::Deserializer<'de>>(
+        d: D,
+    ) -> Result<Option<&'static OpcodeInformation>, D::Error> {
+        let key: Option<(OpcodePrefix, u8)> = serde::Deserialize::deserialize(d)?;
+        Ok(key.map(|(prefix, op)| prefix.opcode_information(op)))
+    }
+}
+
 /// Contains all the informations needed to drive the next
 /// cycles of the instruction
-#[derive(Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, PartialEq)]
 pub struct OpcodeInformation {
     /// Prefix for the current opcode
     pub prefix: OpcodePrefix,

@@ -153,6 +153,7 @@ pub(crate) enum ScreenRefresh {
     SixtyHz = 0,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Ppi {
     pins: PinsBuffer,
     brand: Brand,

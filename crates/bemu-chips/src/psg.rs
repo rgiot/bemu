@@ -169,7 +169,7 @@ impl AudioConfig {
 pub(crate) const DC_FILTER_CUTOFF_HZ: f64 = 10.0;
 
 /// First-order DC blocker: y[n] = x[n] - x[n-1] + r * y[n-1].
-#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Default)]
 struct DcBlocker {
     previous_input: f64,
     previous_output: f64,
@@ -203,7 +203,7 @@ const KERNEL_INTEGRATION_POINTS: usize = 32;
 /// discrete integration, which boosts the treble by x / sin x: +1.6dB at 15.6kHz and +4dB
 /// near 20kHz at 48kHz, a sound that changed with the output rate.) Every phase is
 /// normalised to sum to 1: the step settles exactly on the new level.
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone)]
 struct StepKernel {
     taps: Vec<f32>,
 }
@@ -252,7 +252,7 @@ impl StepKernel {
 }
 
 /// Mixer + resampler from the 1MHz level stream to `config.sample_rate`.
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone)]
 struct AudioOutput {
     config: AudioConfig,
     kernel: StepKernel,
@@ -370,20 +370,27 @@ impl AudioOutput {
     }
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Psg {
     registers: [u8; NB_REGISTERS],
     selected_register: Option<u8>,
     /// The (register, value) already forwarded to the chip during the
     /// write pulse currently on the bus - `None` outside of a write pulse.
     forwarded_write: Option<(u8, u8)>,
+    /// The tone, noise and envelope generators: only what is heard, nothing the CPU reads, so
+    /// not kept (the registers are given to them again, see [`Psg::restore`]).
+    #[serde(skip, default = "Psg::new_chip")]
     chip: Ym2149,
     clock_pin: bool,
     /// Input clocks since the last generator step (0..CLOCKS_PER_STEP).
     prescaler: u8,
     /// Output level of channels A, B, C (0.0..=1.0) after the last step.
     levels: [f32; 3],
+    /// The host's sound: kept by the PSG restored into (see [`Psg::restore`]).
+    #[serde(skip)]
     audio: Option<AudioOutput>,
     /// The registers once per frame, when logged (a YM export).
+    #[serde(skip)]
     frame_log: Option<FrameLog>,
     /// The sound cards' sound for the coming microsecond (left, right), mixed with the AY's.
     extra: [f32; 2],
@@ -392,7 +399,7 @@ pub struct Psg {
 }
 
 /// The registers frame by frame, as a YM file keeps them.
-#[derive(Default, serde::Serialize, serde::Deserialize)]
+#[derive(Default)]
 struct FrameLog {
     frames: Vec<[u8; 16]>,
     /// R13 written since the last frame: the envelope restarts (a YM file marks "not written"
@@ -427,6 +434,24 @@ impl Default for Psg {
 }
 
 impl Psg {
+    /// A generator in its power-on state (its registers given by [`Psg::restore`]).
+    fn new_chip() -> Ym2149 {
+        Ym2149::with_clocks(PSG_CLOCK_HZ, STEP_RATE_HZ)
+    }
+
+    /// Takes the state of `saved` (from a snapshot or a checkpoint), keeping the host's sound
+    /// output and the YM log of this one; the generators are given the saved registers.
+    pub fn restore(&mut self, saved: Psg) {
+        let audio = self.audio.take();
+        let frame_log = self.frame_log.take();
+        *self = saved;
+        self.audio = audio;
+        self.frame_log = frame_log;
+        for reg in 0..NB_SOUND_REGISTERS {
+            self.chip.write_register(reg, self.registers[reg as usize]);
+        }
+    }
+
     /// Reset the chip (the CPC's RESET line). The audio output settings and
     /// the samples not taken yet are kept: the host's sound stream goes on.
     pub fn reset(&mut self) {

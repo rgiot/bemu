@@ -3,6 +3,7 @@
 //! mixing of audio streams.
 
 pub mod chip;
+pub mod serde_arrays;
 pub mod bits;
 pub mod counter;
 pub mod calendar;

@@ -69,11 +69,14 @@ pub trait RamBankExpansion {
 /// high) always means high-bits=0, keeping the first 512K numbered exactly
 /// as plain dk'tronics hardware would, and successive ports &7Exx, &7Dxx,
 /// ... address the next 512K blocks up to 4MB (64 banks) total.
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct LargeRamExpansion {
     pins: PinsBuffer,
     /// The card's own RAM chips - real hardware carries these on the card
     /// itself, not inside the CPC (see `crate::memory::Expansion`'s doc
-    /// comment), one [`Page`] (64kb) per bank actually fitted.
+    /// comment), one [`Page`] (64kb) per bank actually fitted. Not in its serde state: the RAM
+    /// is kept with the machine's.
+    #[serde(skip)]
     banks: Vec<Page>,
     /// Latched high bits (A8-A10, inverted) from the last RAM-select write
     /// this card saw - persists between writes exactly like `Pal`'s own

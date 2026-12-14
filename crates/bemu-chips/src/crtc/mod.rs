@@ -132,6 +132,7 @@ const R0_RAISE_TAKEN: u16 = 16;
 #[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub struct Crtc {
     core: Core,
+    #[serde(with = "model::chip_state")]
     chip: Box<dyn CrtcChip>,
     /// A write may be waiting in the chip (see [`CrtcChip::queue_write`]): its queue is only
     /// looked at then, not through a virtual call on every tick

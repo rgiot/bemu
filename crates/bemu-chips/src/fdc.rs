@@ -442,6 +442,9 @@ struct Drive {
     flipped: bool,
     /// The FDC wrote to the disc since it was inserted (or saved).
     modified: bool,
+    /// The disc is not part of the chips' state: it is kept with the media (see
+    /// `Fdc::restore_state`).
+    #[serde(skip)]
     disc: Option<DiscImage>,
     /// Cylinder the head is over (PCN).
     track: u8,
@@ -480,6 +483,7 @@ struct Transfer {
     track_queue: Vec<usize>,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Fdc {
     motor: bool,
     /// When the motor was last switched off (None: not since the machine started), and from when
@@ -525,8 +529,10 @@ pub struct Fdc {
     /// Every command executed so far, when logging was asked for (see
     /// [`Fdc::start_command_log`]): a debugging aid for whoever needs to see
     /// what a driver such as AMSDOS really says to the chip.
+    #[serde(skip)]
     command_log: Option<Vec<CommandRecord>>,
     /// The last commands (always kept, a few): the debugger's FDC window.
+    #[serde(skip)]
     recent: std::collections::VecDeque<CommandRecord>,
 
     /// Real drive timing (rotation, seek, 32 us a byte) instead of instant transfers.

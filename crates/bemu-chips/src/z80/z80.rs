@@ -227,7 +227,7 @@ struct IoWindow {
     t: u8,
 }
 
-#[derive(Default, Debug)]
+#[derive(Default, Debug, serde::Serialize, serde::Deserialize)]
 /// https://gist.github.com/drhelius/8497817
 pub struct Z80 {
     /// Encoding of the 40 Z80Pin
@@ -274,6 +274,7 @@ pub struct Z80 {
     pub(crate) refresh_addr: u16,
 
     /// Information for the current opcode - Setup after fetching the very first byte
+    #[serde(with = "crate::z80::states::opcode_key")]
     pub(crate) opcode_information: Option<&'static OpcodeInformation>,
 
     /// Some instruction using ix and read & write need to have a correction of timing

@@ -3,7 +3,7 @@
 use cpclib_asm::preamble::Token;
 use smallvec::SmallVec;
 
-#[derive(Debug, serde::Serialize, serde::Deserialize)]
+#[derive(Debug)]
 pub struct DisassembledInstruction {
     pub token: Token,
     pub address: u16,

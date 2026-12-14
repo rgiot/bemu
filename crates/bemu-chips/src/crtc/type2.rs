@@ -8,7 +8,7 @@ use super::core::Core;
 use super::model::{pointer_mask, CrtcChip, CrtcType, DisplaySkew, PreviousRegisters, ReadContext};
 use super::type1::WRITE_MASK;
 
-#[derive(Debug, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Crtc2 {
     /// ACCC 12.4.1: "Last Line" (C4 and C9 go to 0 on the next line, decided on C0==0 or by an
     /// R4/R9 update and never cancelled during the line), "Last Line Management" (an R4/R9
@@ -72,6 +72,10 @@ impl Crtc2 {
 }
 
 impl CrtcChip for Crtc2 {
+    fn state(&self) -> super::model::ChipState {
+        super::model::ChipState::Crtc2(self.clone())
+    }
+
     fn crtc_type(&self) -> CrtcType {
         CrtcType::Crtc2
     }

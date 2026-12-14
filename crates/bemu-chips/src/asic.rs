@@ -180,7 +180,7 @@ pub struct DmaState {
 }
 
 /// A hardware sprite seen from outside (see [`AsicVideo::sprite`]).
-#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Copy)]
 pub struct SpriteState<'a> {
     /// Its position, in the ASIC's coordinates (X 10 bits, Y 9 bits).
     pub x: u16,
@@ -888,6 +888,7 @@ pub struct AsicVideo {
     /// entry, 0 for none).
     shown_palette: [u16; 32],
     palette_due: [u8; 32],
+    #[serde(with = "bemu_base::serde_arrays::array2")]
     sprite_data: [[u8; 256]; 16],
     /// The position registers as written (X, Y: low then high byte).
     sprite_position: [[u8; 4]; 16],
@@ -906,6 +907,7 @@ pub struct AsicVideo {
     /// the Eagle's Nest's border).
     pub bus_value: u8,
     /// The sprite pens of the line being drawn (0: none), by X (10 bits), and that line.
+    #[serde(with = "bemu_base::serde_arrays::boxed")]
     line_pens: Box<[u8; 1024]>,
     line: Option<u16>,
     /// The screen pens of the last ticks, newest first, for the horizontal soft scroll.

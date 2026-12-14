@@ -2,7 +2,7 @@ use bemu_base::chip::*;
 
 /// A Bank contains 16kb
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
-pub struct Bank([u8; 0x4000]);
+pub struct Bank(#[serde(with = "bemu_base::serde_arrays::array")] [u8; 0x4000]);
 
 /// A Page contains 4 Banks
 #[derive(Default, Clone, serde::Serialize, serde::Deserialize)]

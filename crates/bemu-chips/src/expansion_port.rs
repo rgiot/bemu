@@ -446,6 +446,8 @@ pub trait PrinterDevice: Any {
 #[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct PrinterPort {
     pins: PinsBuffer,
+    /// The device keeps its own state (`ExpansionState`), not the port.
+    #[serde(skip)]
     device: Option<Box<dyn PrinterDevice>>,
 }
 

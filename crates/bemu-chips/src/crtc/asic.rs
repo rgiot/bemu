@@ -21,7 +21,7 @@ const WRITE_MASK: [u8; 16] = [
 /// Ticks of a character (1 us).
 const CHARACTER_TICKS: u8 = 16;
 
-#[derive(Debug, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Asic {
     crtc_type: CrtcType,
     /// Register writes waiting for the next character edge (ticks left, register, value).
@@ -116,6 +116,10 @@ fn status_2(context: &ReadContext) -> u8 {
 }
 
 impl CrtcChip for Asic {
+    fn state(&self) -> super::model::ChipState {
+        super::model::ChipState::Asic(self.clone())
+    }
+
     fn crtc_type(&self) -> CrtcType {
         self.crtc_type
     }

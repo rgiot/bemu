@@ -15,7 +15,7 @@ pub(super) const WRITE_MASK: [u8; 16] = [
     0xff, 0xff, 0xff, 0x0f, 0x7f, 0x1f, 0x7f, 0x7f, 0x03, 0x1f, 0x7f, 0x1f, 0x3f, 0xff, 0x3f, 0xff,
 ];
 
-#[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Default, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Crtc1 {
     /// ACCC 11.6: a rupture for dummies is running: VMA is reloaded from R12/R13 at the start of
     /// every line until the C9=R9 test at C0=R1 passes (it depends on the frame parity)
@@ -40,6 +40,10 @@ impl Crtc1 {
 }
 
 impl CrtcChip for Crtc1 {
+    fn state(&self) -> super::model::ChipState {
+        super::model::ChipState::Crtc1(self.clone())
+    }
+
     fn crtc_type(&self) -> CrtcType {
         CrtcType::Crtc1
     }
