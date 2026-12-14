@@ -183,13 +183,14 @@ pub trait CrtcChip: Debug + Send {
         true
     }
 
-    /// A write the chip applies later (the ASICs): true when it is queued.
-    fn queue_write(&mut self, _r: u8, _v: u8) -> bool {
+    /// A write the chip applies later (the ASICs): true when it is queued. `fresh`: the CPU began
+    /// the write on the very tick the chip takes it (an `OUTI`'s, on the edge).
+    fn queue_write(&mut self, _r: u8, _v: u8, _fresh: bool) -> bool {
         false
     }
 
-    /// The queued writes that apply on this tick, if any (called every tick).
-    fn due_writes(&mut self) -> Option<Vec<(u8, u8)>> {
+    /// The queued writes that apply on this tick, if any (called every tick), with their `fresh`.
+    fn due_writes(&mut self) -> Option<Vec<(u8, u8, bool)>> {
         None
     }
 
@@ -318,6 +319,12 @@ pub trait CrtcChip: Debug + Send {
     /// An R0 lowered, written during the character C0=R0 itself, still ends the line there
     /// (CRTC 0: Overflow, Logon System; lowered below C0 later, C0 counts on to 255).
     fn r0_lowered_on_c0_ends_line(&self) -> bool {
+        false
+    }
+
+    /// CRTC 3/4: an R0 taken on the very edge the CPU began writing it (an `OUTI`), that reaches
+    /// the comparators on the edge ending the line (C0=R0), does not stop that end.
+    fn r0_on_its_end_edge_ends_line(&self) -> bool {
         false
     }
 

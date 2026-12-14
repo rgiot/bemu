@@ -25,7 +25,7 @@ const CHARACTER_TICKS: u8 = 16;
 pub struct Asic {
     crtc_type: CrtcType,
     /// Register writes waiting for the next character edge (ticks left, register, value).
-    pending: Vec<(u8, u8, u8)>,
+    pending: Vec<(u8, u8, u8, bool)>,
 }
 
 impl Asic {
@@ -208,11 +208,21 @@ impl CrtcChip for Asic {
     /// `OUT (C),r` or `OUTI`), while an R3=0 taken on the HSYNC's first edge comes too late to stop
     /// it (BI A/E: 16 characters). Taken at once, R0, R1 and the others act a character early
     /// (Shaker A3, AO H and BP move away from the real CPC).
-    fn queue_write(&mut self, r: u8, v: u8) -> bool {
+    fn queue_write(&mut self, r: u8, v: u8, fresh: bool) -> bool {
         if r == 2 || r == 3 {
             return false;
         }
-        self.pending.push((CHARACTER_TICKS, r, v));
+        self.pending.push((CHARACTER_TICKS, r, v, fresh));
+        true
+    }
+
+    /// An R0 taken on the edge its write began on (an `OUTI`, whose IORQ rises on that edge) and
+    /// reaching the comparators on the edge that ends the line (C0=R0) comes too late for that end:
+    /// the line ends with the old R0 (Shaker B6 A on a real 6128+: an `OUTI` writing R0=63 on that
+    /// edge, the 20-character line ends; a microsecond earlier it makes it 64 long). An
+    /// `OUT (C),r`, whose IORQ was up for most of the microsecond, is in time (Shaker A2, A7, BP,
+    /// DT, AMSpiriT).
+    fn r0_on_its_end_edge_ends_line(&self) -> bool {
         true
     }
 
@@ -220,7 +230,7 @@ impl CrtcChip for Asic {
         false
     }
 
-    fn due_writes(&mut self) -> Option<Vec<(u8, u8)>> {
+    fn due_writes(&mut self) -> Option<Vec<(u8, u8, bool)>> {
         if self.pending.is_empty() {
             return None;
         }
@@ -231,7 +241,7 @@ impl CrtcChip for Asic {
             .pending
             .iter()
             .filter(|w| w.0 == 0)
-            .map(|w| (w.1, w.2))
+            .map(|w| (w.1, w.2, w.3))
             .collect();
         self.pending.retain(|w| w.0 != 0);
         Some(due)
