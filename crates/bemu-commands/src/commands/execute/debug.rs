@@ -75,7 +75,7 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             done()
         }
         "debug-run-to-beam" | "breakpoint-add-raster" => {
-            let arg = arg!(command, "Beam position: LINE,NOP (NOP 0-63)", ArgKind::Text);
+            let arg = arg!(command, "Beam position: LINE,NOP (NOP 0-63)", ArgKind::BeamPosition);
             let text = arg.text();
             let (line, nop) = text.split_once(',').unwrap_or((text.as_str(), "0"));
             let (debugger, mb) = debugger(target)?;

@@ -1092,7 +1092,27 @@ pub fn run_window(
         }
         // After the host keyboard, which would release the typed keys.
         type_due_keys(typist, core.motherboard);
-        core.motherboard.pointer(&input.mouse);
+        #[allow(unused_mut)]
+        let mut mouse = input.mouse;
+        // a beam position asked (Add raster breakpoint): a click on the picture gives it, not
+        // the CPC's mouse or gun
+        #[cfg(feature = "gui")]
+        if let Some(gui) = window.gui.as_mut().filter(|gui| gui.wants_beam_position()) {
+            let at = mouse.at.and_then(|at| {
+                bemu::frame::beam_of_pointer(
+                    at,
+                    core.settings.display,
+                    core.settings.curvature,
+                    &window.monitor,
+                )
+            });
+            gui.beam_hovered(at);
+            if let (Some(at), true) = (at, mouse.buttons[0]) {
+                gui.beam_picked(at);
+            }
+            mouse.buttons = [false; 3];
+        }
+        core.motherboard.pointer(&mouse);
 
         core.debugger
             .poll_with(core.motherboard, Some(&window.monitor));

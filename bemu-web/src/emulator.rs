@@ -1213,7 +1213,19 @@ impl Emulator {
             mouse: Default::default(),
         };
         self.apply_gamepads(&mut input);
-        let pointer = self.mouse.take(self.gfx.placed());
+        let mut pointer = self.mouse.take(self.gfx.placed());
+        // a beam position asked (Add raster breakpoint): a click on the picture gives it, not
+        // the CPC's mouse or gun
+        if let Some(ui) = self.ui.as_mut().filter(|ui| ui.gui.wants_beam_position()) {
+            let at = pointer.at.and_then(|at| {
+                bemu::frame::beam_of_pointer(at, self.display, self.curvature, &self.monitor)
+            });
+            ui.gui.beam_hovered(at);
+            if let (Some(at), true) = (at, pointer.buttons[0]) {
+                ui.gui.beam_picked(at);
+            }
+            pointer.buttons = [false; 3];
+        }
         self.motherboard.pointer(&pointer);
         // the debugger types (Auto-type, the palette): the host keyboard would release its key
         if self.ui.as_ref().is_some_and(|ui| ui.debugger.is_typing()) {

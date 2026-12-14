@@ -248,6 +248,9 @@ pub enum ArgKind {
     /// A line of the BASIC program in memory: its number, one of the program's (completed
     /// from them as it is typed).
     BasicLine,
+    /// A position of the beam, `LINE,NOP` (line 0-311 since the frame started, NOP 0-63 in the
+    /// line): typed, or clicked on the picture.
+    BeamPosition,
 }
 
 /// The question asked for an argument.

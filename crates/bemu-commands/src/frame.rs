@@ -60,6 +60,24 @@ pub fn can_run_unseen(motherboard: &Motherboard) -> bool {
         && !motherboard.has_pc_trigger()
 }
 
+/// The beam position (line since the frame started, NOP in the line: a raster breakpoint's) of
+/// the point `at` of the picture shown (fractions of its width and height, as a mouse's
+/// [`Pointer::at`](bemu_chips::joystick_port::Pointer::at)), seen through the glass of `display`
+/// curved `curvature` times (the curve undone). `None` off the picture or the glass.
+pub fn beam_of_pointer(
+    at: (f32, f32),
+    display: bemu_display::display::DisplayMode,
+    curvature: f32,
+    monitor: &Monitor,
+) -> Option<(usize, usize)> {
+    let (x, y, seen) = display.warp(curvature).source(at.0, at.1, (1e-3, 1e-3));
+    if seen < 0.5 {
+        return None;
+    }
+    let (tick, line) = monitor.beam_at(x, y)?;
+    Some((line, tick / 16))
+}
+
 /// Run `motherboard` for `t_states` without any picture (the sync, the sound and the
 /// interrupts go on): frames nobody sees. Their I/O writes are dropped, as there is no beam
 /// to note them at.
@@ -263,6 +281,30 @@ mod test {
                 (machine.t_state_counter().value(), machine.state_hash())
             })
             .collect()
+    }
+
+    /// A point of the picture is where the beam draws it: its top left corner the picture's
+    /// first pixel, its middle the same through a CRT's curved glass, its corners off a
+    /// curved glass.
+    #[test]
+    fn a_point_of_the_picture_is_a_beam_position() {
+        use bemu_display::display::{CrtProfile, DisplayMode};
+        let mut monitor = Monitor::default();
+        let mut machine = Motherboard::default();
+        while run_frame(&mut machine, &mut monitor, None, None, FRAME_T_STATES * 2).is_none() {}
+        let (crop_x, crop_y) = monitor.crop_origin();
+        let flat = |at| beam_of_pointer(at, DisplayMode::Raw, 0.0, &monitor);
+        assert_eq!(flat((0.0, 0.0)), Some((crop_y, crop_x as usize / 16)));
+        // a mode 1 pixel is 2 ticks, a NOP 16: the middle of the 768 pixels' 384th
+        assert_eq!(flat((0.5, 0.5)), Some((crop_y + 136, (crop_x as usize + 384) / 16)));
+        assert_eq!(flat((1.0, 0.5)), None);
+        let ctm = |at| beam_of_pointer(at, DisplayMode::Crt(CrtProfile::Ctm644), 1.0, &monitor);
+        assert_eq!(ctm((0.5, 0.5)), flat((0.5, 0.5)));
+        assert_eq!(ctm((0.001, 0.001)), None, "off the glass");
+        // the glass shows the picture's edge nearer its middle (away from the middle column):
+        // the flat picture's point is further out than the one clicked
+        let (line, _) = ctm((0.9, 0.05)).unwrap();
+        assert!(line < flat((0.9, 0.05)).unwrap().0);
     }
 
     /// `frames` frames run as [`run_frame`] runs them, the machine noted at each frame's end and
