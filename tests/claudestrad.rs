@@ -281,7 +281,7 @@ fn machine(machine: Machine, playcity: bool) -> MotherboardBuilder {
         Machine::Crtc(n) => {
             builder.set_crtc(match n {
                 0 => CrtcType::Crtc0,
-                1 => CrtcType::Crtc1,
+                1 => CrtcType::Crtc1A,
                 _ => CrtcType::Crtc2,
             });
         }

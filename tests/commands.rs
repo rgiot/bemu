@@ -86,7 +86,7 @@ fn a_new_crtc_takes_over_the_registers_and_counters() {
     let registers = host.motherboard.crtc().registers();
     host.run("machine-crtc-1").unwrap();
     let crtc = host.motherboard.crtc();
-    assert_eq!(crtc.crtc_type(), CrtcType::Crtc1);
+    assert_eq!(crtc.crtc_type(), CrtcType::Crtc1A);
     assert_eq!(crtc.counters(), before);
     // as the new chip stores them (a CRTC 1 has no VSYNC width in R3)
     for r in [0, 1, 2, 4, 5, 6, 7, 9, 12, 13] {
@@ -97,7 +97,7 @@ fn a_new_crtc_takes_over_the_registers_and_counters() {
     assert!(!state("machine-crtc-0", &host).checked);
     // and the frame goes on
     host.frames(2);
-    assert_eq!(host.motherboard.crtc().crtc_type(), CrtcType::Crtc1);
+    assert_eq!(host.motherboard.crtc().crtc_type(), CrtcType::Crtc1A);
 }
 
 #[test]
@@ -277,7 +277,7 @@ fn a_configuration_round_trips() {
         },
     )
     .unwrap();
-    assert_eq!(host.motherboard.crtc().crtc_type(), CrtcType::Crtc1);
+    assert_eq!(host.motherboard.crtc().crtc_type(), CrtcType::Crtc1A);
 }
 
 /// Run until the debugger pauses (at most `limit` instructions).

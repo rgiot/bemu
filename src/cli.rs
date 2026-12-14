@@ -59,9 +59,9 @@ pub struct Args {
     #[arg(long, help_heading = MACHINE)]
     no_disc: bool,
 
-    /// The CRTC type. 3 is inside the CPC+'s ASIC: it makes the machine a Plus, and a Plus has
-    /// no other.
-    #[arg(long, value_name = "0-4", default_value = "0", value_parser = parse_crtc, help_heading = MACHINE)]
+    /// The CRTC type: 0-4, or 1A and 1B, the two variants of type 1 (1 is a 1A). 3 is inside
+    /// the CPC+'s ASIC: it makes the machine a Plus, and a Plus has no other.
+    #[arg(long, value_name = "0-4|1A|1B", default_value = "0", value_parser = parse_crtc, help_heading = MACHINE)]
     pub crtc: CrtcType,
 
     /// The Gate Array (the 40007/8 are one pixel ahead: palette writes).
@@ -613,11 +613,9 @@ fn parse_charset(value: &str) -> Result<u8, String> {
         .ok_or_else(|| NAMES.join(", "))
 }
 
+/// `0`-`4`, `1A` or `1B` (`1` is a 1A).
 fn parse_crtc(value: &str) -> Result<CrtcType, String> {
-    value
-        .parse::<u8>()
-        .map_err(|_| "0-4".to_owned())
-        .and_then(CrtcType::try_from)
+    value.parse()
 }
 
 fn parse_gate_array(value: &str) -> Result<bemu::ga::GateArrayType, String> {

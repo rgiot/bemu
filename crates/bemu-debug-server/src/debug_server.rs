@@ -1764,7 +1764,7 @@ impl DebugServer {
             ticks: (motherboard.t_state_counter().value() / T_STATES_PER_NOP) as u64,
             paused: self.paused,
             cpc_model: motherboard.model().name().to_string(),
-            crtc_type: motherboard.crtc().crtc_type() as u8,
+            crtc_type: motherboard.crtc().crtc_type().number(),
             autotyping: !self.typing.is_empty() || self.typed_pressed.is_some(),
             autotype_remaining: self.typing.len() as u64,
             ram_apply_seq: self.ram_seq,
@@ -1795,7 +1795,7 @@ impl DebugServer {
     fn crtc_state(&self, motherboard: &Motherboard) -> Crtc {
         let crtc = motherboard.crtc();
         Crtc {
-            crtc_type: crtc.crtc_type() as u8,
+            crtc_type: crtc.crtc_type().number(),
             regs: (0..14).map(|r| crtc.do_read_register(r)).collect(),
             selected_reg: crtc.selected_register(),
             // Extension: the counters (C0, C4, C9, VSYNC, R5 adjust) and
@@ -2443,7 +2443,7 @@ impl DebugServer {
     /// `GET /api/config`.
     fn get_config(&self, motherboard: &Motherboard) -> Config {
         Config {
-            crtc_type: motherboard.crtc().crtc_type() as u8,
+            crtc_type: motherboard.crtc().crtc_type().number(),
             paused: self.paused,
             history_size: self.history_size as u64,
         }

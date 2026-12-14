@@ -1,4 +1,5 @@
-//! CRTC 1: UMC UM6845R.
+//! CRTC 1: UMC UM6845R, in its two variants 1A and 1B (ACCC 11.6.2), which differ only in what
+//! an R5 of #10 does in a rupture for dummies.
 //!
 //! No last line state: C4 is compared with R4 whenever C9 reaches R9. Its own: R12/R13 reloaded
 //! on every line of the first row, VMA' taken at the end of the C0=R1 character (cancelled by an
@@ -17,20 +18,36 @@ pub(super) const WRITE_MASK: [u8; 16] = [
 
 #[derive(Debug, Default)]
 pub struct Crtc1 {
+    /// A CRTC 1B: a rupture for dummies with R5=#10 takes the parity out of the C9=R9 test
+    b: bool,
     /// ACCC 11.6: a rupture for dummies is running: VMA is reloaded from R12/R13 at the start of
     /// every line until the C9=R9 test at C0=R1 passes (it depends on the frame parity)
     rfd_active: bool,
     /// ACCC 17.4.2: the address VMA' will take at the end of this character if C0=R1 still holds
     vma_latch_pending: Option<u16>,
+    /// ACCC 11.6.2: a rupture for dummies with R5=#10 on a CRTC 1B took the frame parity out of
+    /// the C9=R9 test at C0=R1, until a rupture with another R5
+    parity_test_off: bool,
+    /// A rupture with an R5 other than #10 put the parity in that test in this frame: an R5=#10
+    /// can no longer take it out before the next frame
+    parity_test_locked: bool,
 }
 
 impl Crtc1 {
+    /// A CRTC 1B when `b`, else a 1A.
+    pub fn new(b: bool) -> Self {
+        Crtc1 {
+            b,
+            ..Crtc1::default()
+        }
+    }
+
     /// VMA' takes the address of the next row. During an RFD (ACCC 11.6.1) the test is made with
     /// the frame parity: on an even frame it fails and the row repeats, on an odd one it passes,
     /// VMA' is updated and the RFD is over.
     fn commit_next_row_address(&mut self, core: &mut Core, vma: u16) {
         if self.rfd_active {
-            if !core.parity_frame {
+            if !core.parity_frame && !self.parity_test_off {
                 return;
             }
             self.rfd_active = false;
@@ -41,7 +58,21 @@ impl Crtc1 {
 
 impl CrtcChip for Crtc1 {
     fn crtc_type(&self) -> CrtcType {
-        CrtcType::Crtc1
+        if self.b {
+            CrtcType::Crtc1B
+        } else {
+            CrtcType::Crtc1A
+        }
+    }
+
+    fn become_variant(&mut self, variant: CrtcType) -> bool {
+        match variant {
+            CrtcType::Crtc1A | CrtcType::Crtc1B => {
+                self.b = variant == CrtcType::Crtc1B;
+                true
+            }
+            _ => false,
+        }
     }
 
     fn name(&self) -> &'static str {
@@ -101,7 +132,7 @@ impl CrtcChip for Crtc1 {
     }
 
     fn reset(&mut self, _core: &mut Core) {
-        *self = Crtc1::default();
+        *self = Crtc1::new(self.b);
     }
 
     // ---- register writes ----
@@ -136,6 +167,14 @@ impl CrtcChip for Crtc1 {
         if r == 5 && previous.r5 & 0x1f == 0 && core.regs[5] & 0x1f != 0 && core.hcc == core.regs[0]
         {
             self.rfd_active = true;
+            // ACCC 11.6.2: on a 1B an R5 of #10 takes the parity out of the C9=R9 test (unless
+            // another R5 put it in during this frame); any other value puts it in for the frame
+            if self.b && core.regs[5] & 0x1f == 0x10 {
+                self.parity_test_off |= !self.parity_test_locked;
+            } else {
+                self.parity_test_off = false;
+                self.parity_test_locked = true;
+            }
         }
         if r == 6 {
             core.latch_r6_written_with_c4();
@@ -224,6 +263,7 @@ impl CrtcChip for Crtc1 {
     fn line_started(&mut self, core: &mut Core, new_frame: bool, _c4_before: u8) {
         if new_frame {
             core.parity_frame = !core.parity_frame;
+            self.parity_test_locked = false;
             // ACCC 19.5.3: "At the beginning of the Frame, ParityC9=ParityFrame", whatever R9: a
             // frame's first row has the frame's parity however the last one ended (Shaker CO,
             // delayed VSYNC, R9 even), and with R9 odd the fields alternate frame by frame

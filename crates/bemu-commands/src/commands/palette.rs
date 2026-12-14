@@ -304,7 +304,7 @@ mod tests {
     fn radio_families_are_one_command() {
         let crtc = choices().iter().find(|c| c.id == "machine-crtc").unwrap();
         assert_eq!(crtc.label, "CRTC");
-        assert_eq!(crtc.items.len(), 5);
+        assert_eq!(crtc.items.len(), 6);
         let kind = choices().iter().find(|c| c.id == "drive-a").unwrap();
         assert_eq!(kind.label, "Drive A: Kind");
         let charset = choices()

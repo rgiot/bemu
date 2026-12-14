@@ -167,7 +167,7 @@ fn write_summary(
             "    {{\"path\": {:?}, \"ssm_code\": {}, \"crtc\": {}, \"at_us\": {}}}{comma}",
             shot.path.file_name().unwrap().to_string_lossy(),
             shot.ssm_code.map_or("null".to_owned(), |c| format!("{c}")),
-            shot.crtc as u8,
+            shot.crtc.number(),
             shot.at_us
         );
     }

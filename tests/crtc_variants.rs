@@ -126,7 +126,7 @@ fn pointer_registers_read_back_six_or_eight_bits() {
         (Crtc0, 12),
         (Crtc0, 14),
         (Crtc0, 16),
-        (Crtc1, 14),
+        (Crtc1A, 14),
         (Crtc2, 16),
     ] {
         let value = crtc.new_chip().read_register(&ReadContext {
@@ -154,7 +154,7 @@ fn pointer_registers_read_back_six_or_eight_bits() {
 #[test]
 fn crtc1_and_2_read_only_r14_to_r17() {
     // ACCC §21.2.2
-    for crtc in [Crtc1, Crtc2] {
+    for crtc in [Crtc1A, Crtc2] {
         assert_eq!(read_register(crtc, 14), 0x2b);
         assert_eq!(read_register(crtc, 15), 0xc3);
         assert_eq!(read_register(crtc, 16), 0x15);
@@ -167,11 +167,11 @@ fn crtc1_and_2_read_only_r14_to_r17() {
 
 #[test]
 fn crtc1_alone_returns_something_for_register_31() {
-    assert!(matches!(read_register(Crtc1, 31), 0x7f | 0xff));
+    assert!(matches!(read_register(Crtc1A, 31), 0x7f | 0xff));
     assert_eq!(read_register(Crtc2, 31), 0);
     assert_eq!(read_register(Crtc0, 31), 0);
     // "and all values whose bits 0-4 are 1"
-    assert!(read_register(Crtc1, 0xff) != 0);
+    assert!(read_register(Crtc1A, 0xff) != 0);
 }
 
 #[test]
@@ -193,7 +193,7 @@ fn asics_read_through_a_three_bit_table() {
 #[test]
 fn register_4_reads_zero_on_the_6845s() {
     // what RHINO/MadRam's "read register 4" test relies on
-    for crtc in [Crtc0, Crtc1, Crtc2] {
+    for crtc in [Crtc0, Crtc1A, Crtc2] {
         assert_eq!(read_register(crtc, 4), 0, "{crtc:?}");
     }
 }
@@ -225,8 +225,8 @@ fn read_status(crtc: CrtcType, vertical_border: bool, noise: bool) -> u8 {
 #[test]
 fn only_crtc1_has_a_status_register() {
     // ACCC §21.3.1/§21.3.3: x L V x x x x x, V = BORDER by R6, L = 1 (no light pen strobe)
-    assert_eq!(read_status(Crtc1, true, false), 0x40 | 1 << 5);
-    assert_eq!(read_status(Crtc1, false, false), 0x40);
+    assert_eq!(read_status(Crtc1A, true, false), 0x40 | 1 << 5);
+    assert_eq!(read_status(Crtc1A, false, false), 0x40);
 }
 
 #[test]
@@ -273,7 +273,7 @@ fn crtc0_status_is_random_but_only_ever_ff_or_7f_and_reproducible() {
 #[test]
 fn hsync_width_follows_r3l_with_chip_specific_zero() {
     // ACCC §14.6: R3l = 0 gives no HSYNC on CRTC 0 and 1, 16 characters on 2, 3, 4
-    for crtc in [Crtc0, Crtc1] {
+    for crtc in [Crtc0, Crtc1A] {
         assert_eq!(crtc.new_chip().hsync_width(0x00), None, "{crtc:?}");
         assert_eq!(crtc.new_chip().hsync_width(0xf0), None, "{crtc:?}");
         assert_eq!(crtc.new_chip().hsync_width(0x05), Some(5));
@@ -287,7 +287,7 @@ fn hsync_width_follows_r3l_with_chip_specific_zero() {
 #[test]
 fn vsync_width_is_r3h_only_on_crtc_0_3_4() {
     // ACCC §14.1: 1 and 2 are fixed at 16; 0 means 16 on the others
-    for crtc in [Crtc1, Crtc2] {
+    for crtc in [Crtc1A, Crtc2] {
         assert_eq!(crtc.new_chip().vsync_width(0x80), 16, "{crtc:?}");
         assert_eq!(crtc.new_chip().vsync_width(0x30), 16, "{crtc:?}");
     }
@@ -311,7 +311,7 @@ fn display_skew_exists_on_crtc_0_3_4_only() {
         assert_eq!(crtc.new_chip().display_skew(0x20), DisplaySkew::Delayed(2));
         assert_eq!(crtc.new_chip().display_skew(0x30), DisplaySkew::Blanked);
     }
-    for crtc in [Crtc1, Crtc2] {
+    for crtc in [Crtc1A, Crtc2] {
         assert_eq!(
             crtc.new_chip().display_skew(0x30),
             DisplaySkew::Delayed(0),
@@ -323,7 +323,7 @@ fn display_skew_exists_on_crtc_0_3_4_only() {
 #[test]
 fn a_zero_width_hsync_is_never_started_on_crtc_0_and_1() {
     // R3l = 0: no HSYNC pulse at all (it used to start and never end)
-    for crtc in [Crtc0, Crtc1] {
+    for crtc in [Crtc0, Crtc1A] {
         let mut motherboard = MotherboardBuilder::default()
             .disable_lower_rom()
             .disable_upper_rom()
@@ -363,12 +363,31 @@ fn crtc_3_and_the_cpc_plus_go_together() {
 
 #[test]
 fn the_type_can_be_read_back_and_converted_from_a_number() {
-    for (number, crtc) in CrtcType::ALL.into_iter().enumerate() {
+    for crtc in CrtcType::ALL {
         assert_eq!(Crtc::from(crtc).crtc_type(), crtc);
-        assert_eq!(CrtcType::try_from(number as u8), Ok(crtc));
-        assert_eq!(crtc as usize, number);
+        assert_eq!(crtc.label().parse::<CrtcType>(), Ok(crtc));
+        assert_eq!(crtc.label().to_lowercase().parse::<CrtcType>(), Ok(crtc));
+        // a number is the type: 1 is a 1A
+        let by_number = CrtcType::try_from(crtc.number()).unwrap();
+        assert_eq!(by_number.number(), crtc.number());
+        assert_eq!(crtc.number().to_string().parse::<CrtcType>(), Ok(by_number));
     }
+    assert_eq!(CrtcType::try_from(1), Ok(CrtcType::Crtc1A));
     assert!(CrtcType::try_from(5).is_err());
+    assert!("1C".parse::<CrtcType>().is_err());
+}
+
+/// ACCC 11.6.2: 1A and 1B are the same chip; going from one to the other keeps its state.
+#[test]
+fn a_crtc_1a_becomes_a_1b_in_place() {
+    let mut crtc = Crtc::from(CrtcType::Crtc1A);
+    assert!(crtc.become_variant(CrtcType::Crtc1B));
+    assert_eq!(crtc.crtc_type(), CrtcType::Crtc1B);
+    assert!(crtc.become_variant(CrtcType::Crtc1A));
+    assert_eq!(crtc.crtc_type(), CrtcType::Crtc1A);
+    assert!(!crtc.become_variant(CrtcType::Crtc2));
+    assert_eq!(crtc.crtc_type(), CrtcType::Crtc1A);
+    assert!(!Crtc::from(CrtcType::Crtc0).become_variant(CrtcType::Crtc1A));
 }
 
 // ------------------------------------------------ the detection programs
@@ -436,7 +455,7 @@ fn rhino_identifies_every_crtc_type() {
     for crtc in CrtcType::ALL {
         assert_eq!(
             rhino_routine_result(crtc),
-            crtc as u8,
+            crtc.number(),
             "RHINO took {crtc:?} for another chip"
         );
     }

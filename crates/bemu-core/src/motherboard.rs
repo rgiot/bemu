@@ -2218,9 +2218,14 @@ impl Motherboard {
         Ok(())
     }
 
-    /// The chip swapped, whatever the model: [`Self::change_crtc`] and [`Self::set_model`].
+    /// The chip swapped, whatever the model: [`Self::change_crtc`] and [`Self::set_model`]. A
+    /// variant of the chip fitted (CRTC 1A and 1B) keeps all of its state.
     fn replace_crtc(&mut self, crtc_type: CrtcType) {
         if self.crtc.crtc_type() == crtc_type {
+            return;
+        }
+        if self.crtc.become_variant(crtc_type) {
+            self.fit_crtc_chips(crtc_type);
             return;
         }
         let (registers, selected, counters) = (
