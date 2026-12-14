@@ -459,3 +459,53 @@ fn a_plus_hsync_ending_on_the_line_end_delays_the_interrupt() {
         }
     }
 }
+
+/// The last column of the line during which an `OUTI` started at C0=`start` writes R0=63, the
+/// lines being 20 characters long (R0=19) before it.
+fn line_end_after_an_r0_outi(model: bemu::motherboard::CpcModel, start: u8) -> u8 {
+    let mut builder = MotherboardBuilder::default();
+    builder
+        .set_model(model)
+        .disable_lower_rom()
+        .disable_upper_rom();
+    let mut motherboard = builder.build();
+    motherboard.write_buffer(0x0000, &[0; 0x8000]);
+    motherboard.write_buffer(
+        0x100,
+        cpclib_macros::assemble!(
+            " ld bc, 0xbc00 : out (c), c : ld bc, 0xbd13 : out (c), c : ld b, 0xbe : ld hl, 0x7000"
+        ),
+    );
+    motherboard.write_buffer(0x7000, &[63]);
+    motherboard.write_buffer(0x7100, cpclib_macros::assemble!(" outi"));
+    motherboard.cpu_mut().reg16_mut(Reg16::Pc).set(0x100);
+    // through the NOPs (a microsecond each) for a few lines, then the OUTI from the column asked
+    while motherboard.pc() < 0x400 || motherboard.crtc().counters().hcc != start {
+        motherboard.execute_next_opcode_no_video();
+    }
+    motherboard.cpu_mut().reg16_mut(Reg16::Pc).set(0x7100);
+    let mut last = motherboard.crtc().counters().hcc;
+    loop {
+        motherboard.tick();
+        let hcc = motherboard.crtc().counters().hcc;
+        if hcc < last {
+            return last;
+        }
+        last = hcc;
+    }
+}
+
+/// Shaker B6 A ("OUTI story", on a real 6128+): an `OUTI` writing R0 lands on the 5th microsecond;
+/// started one microsecond too late (from C0=14 with R0=19), it reaches the ASIC's CRTC on the
+/// very edge the line ends on, and the line ends: only from C0=13 does the new R0 make it longer.
+#[test]
+fn a_plus_r0_written_on_the_line_end_comes_too_late() {
+    use bemu::motherboard::CpcModel;
+    for (start, end) in [(13, 63), (14, 19), (15, 19)] {
+        assert_eq!(
+            line_end_after_an_r0_outi(CpcModel::Cpc6128Plus, start),
+            end,
+            "OUTI from C0={start}"
+        );
+    }
+}

@@ -264,7 +264,8 @@ impl Crtc {
         let val = self.get_data_from_pins();
         let r = self.core.ar;
         if self.is_register_writable(r) {
-            if self.chip.queue_write(r, val) {
+            let fresh = self.core.write_held_ticks <= 1;
+            if self.chip.queue_write(r, val, fresh) {
                 self.writes_queued = true;
             } else {
                 self.do_write_register(r, val);
@@ -379,6 +380,13 @@ impl Crtc {
                 && self.core.phase_ticks == R0_OUT_PHASE_TICKS
                 && (u16::from(v & mask) < u16::from(old) + R0_RAISE_TAKEN || old <= R0_SHORT_LINE_ENDS);
             self.core.r0_ends_at = old;
+        } else if r == 0
+            && self.chip.r0_on_its_end_edge_ends_line()
+            && self.core.due_write_fresh
+            && self.core.hcc == self.core.regs[0]
+        {
+            self.core.r0_ends_line = true;
+            self.core.r0_ends_at = self.core.regs[0];
         }
         self.chip.before_write(&mut self.core, r, v & mask);
         if let Some(register) = self.core.regs.get_mut(usize::from(r)) {
@@ -489,12 +497,17 @@ impl Crtc {
         self.core.phase_ticks = phase;
         if self.get_pin(CrtcPin::CS) || self.get_pin(CrtcPin::EN) || self.get_pin(CrtcPin::RW) {
             self.core.write_taken = false;
+            self.core.write_held_ticks = 0;
+        } else {
+            self.core.write_held_ticks = self.core.write_held_ticks.saturating_add(1);
         }
         if self.writes_queued {
             match self.chip.due_writes() {
                 Some(due) => {
-                    for (r, v) in due {
+                    for (r, v, fresh) in due {
+                        self.core.due_write_fresh = fresh;
                         self.do_write_register(r, v);
+                        self.core.due_write_fresh = false;
                     }
                 }
                 None => self.writes_queued = false,
@@ -1874,7 +1887,7 @@ mod test {
                 while !(crtc.hcc == 10 && !crtc.get_pin(CrtcPin::HS)) {
                     crtc.update_memory_address();
                 }
-                assert!(!crtc.chip.queue_write(2, r2), "R2 is taken at once");
+                assert!(!crtc.chip.queue_write(2, r2, false), "R2 is taken at once");
                 crtc.do_write_register(2, r2);
                 assert!(!crtc.get_pin(CrtcPin::HS), "not on the character that ends");
                 let mut characters = 0;

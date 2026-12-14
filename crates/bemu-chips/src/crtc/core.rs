@@ -55,6 +55,10 @@ pub struct Core {
     pub(super) vsync_running: bool,
     /// The write of the current bus cycle was latched (see `Crtc::execute_tick`)
     pub(super) write_taken: bool,
+    /// Ticks the CPU has held a write to the CRTC so far (0 when it holds none).
+    pub(super) write_held_ticks: u8,
+    /// The queued write being applied was taken on the tick the CPU began it (see `queue_write`).
+    pub(super) due_write_fresh: bool,
     /// The VSYNCs begun, for the cursor's blinking.
     pub(super) fields: u8,
     /// CRTC frames begun (C4 back to 0), whatever the VSYNC: the ASIC's status 2 bit 3.
@@ -154,6 +158,8 @@ impl Default for Core {
             vsync_ended_on_r7: false,
             vsync_running: false,
             write_taken: false,
+            write_held_ticks: 0,
+            due_write_fresh: false,
             fields: 0,
             frames: 0,
             light_pen_read: false,
