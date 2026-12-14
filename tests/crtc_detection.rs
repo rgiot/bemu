@@ -23,7 +23,7 @@ use bemu::z80::{HasValue, Reg16, Reg8};
 
 const CRTCS: [CrtcType; 5] = [
     CrtcType::Crtc0,
-    CrtcType::Crtc1,
+    CrtcType::Crtc1A,
     CrtcType::Crtc2,
     CrtcType::Crtc3,
     CrtcType::Crtc4,
@@ -74,7 +74,7 @@ fn madram(crtc: CrtcType) -> u8 {
             motherboard.read_byte(pc.wrapping_add(1)),
         ] == [0x18, 0xfe]
     });
-    assert!(ended, "CRTC {}: Madram's test didn't end", crtc as u8);
+    assert!(ended, "CRTC {}: Madram's test didn't end", crtc.number());
     motherboard.cpu().reg8(Reg8::A).value()
 }
 
@@ -134,7 +134,7 @@ fn offset(crtc: CrtcType) -> (Vec<u8>, u8) {
     let ended = run_until(&mut motherboard, 10, |motherboard| {
         motherboard.read_byte(DONE) == 0xaa
     });
-    assert!(ended, "CRTC {}: OffseT's TestCRTC didn't end", crtc as u8);
+    assert!(ended, "CRTC {}: OffseT's TestCRTC didn't end", crtc.number());
     let masks = (0..OFFSET_TESTS.len() as u16)
         .map(|index| motherboard.read_byte(MASKS + index))
         .collect();
@@ -144,7 +144,7 @@ fn offset(crtc: CrtcType) -> (Vec<u8>, u8) {
 #[test]
 fn offset_testcrtc_finds_each_crtc() {
     for crtc in CRTCS {
-        let n = crtc as u8;
+        let n = crtc.number();
         let (masks, answer) = offset(crtc);
         for (test, mask) in OFFSET_TESTS.iter().zip(&masks) {
             assert!(
@@ -221,7 +221,7 @@ fn call_from_basic(
     assert!(
         ended,
         "CRTC {}: the listing at &{org:04x} didn't end (PC &{:04x})",
-        crtc as u8,
+        crtc.number(),
         motherboard.pc()
     );
     motherboard

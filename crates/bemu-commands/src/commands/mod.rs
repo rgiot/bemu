@@ -21,6 +21,7 @@
 
 pub mod config;
 mod execute;
+pub(crate) use execute::crtc_choice;
 mod host;
 pub mod palette;
 
@@ -695,7 +696,11 @@ mod tests {
         ids.dedup();
         assert_eq!(ids.len(), COMMANDS.len());
         let crtc1 = spec("machine-crtc-1").unwrap();
-        assert_eq!(crtc1.path, ["Machine", "CRTC", "CRTC 1"]);
+        assert_eq!(crtc1.path, ["Machine", "CRTC", "CRTC 1A"]);
+        assert_eq!(
+            spec("machine-crtc-1b").unwrap().path,
+            ["Machine", "CRTC", "CRTC 1B"]
+        );
         assert_eq!(crtc1.kind, Kind::Radio);
         assert_eq!(
             spec("drive-b-flip-disc").unwrap().shortcut,

@@ -80,7 +80,7 @@ pub(crate) fn status_bar(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mu
             ui.menu_button("ROM language", |ui| items(ui, &["Machine", "ROM language"], target, bus));
         });
         dot(ui);
-        let crtc_part = part(ui, format!("CRTC {}", crtc.crtc_type() as u8), false, 80.0)
+        let crtc_part = part(ui, format!("CRTC {}", crtc.crtc_type()), false, 80.0)
             .on_hover_text(format!("{}: a click for the CRTC types", crtc.chip_name()));
         part_menu(&crtc_part, |ui| items(ui, &["Machine", "CRTC"], target, bus));
         dot(ui);

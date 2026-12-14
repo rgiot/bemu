@@ -447,7 +447,8 @@ pub struct CslRunner {
     motherboard: Motherboard,
     /// The machine the script's settings apply to (see [`Self::set_machine`]).
     base: MotherboardBuilder,
-    /// Chosen by `crtc_select`, applied at the next `reset`.
+    /// Chosen by `crtc_select`, applied at the next `reset` (at once when it is another variant
+    /// of the chip fitted).
     crtc: CrtcType,
     /// Chosen by `gate_array`, applied at the next `reset`.
     gate_array: bemu_chips::ga::GateArrayType,
@@ -905,11 +906,16 @@ impl CslRunner {
         match instruction {
             CslVersion(_) | Comment(_) | Empty => {}
             InstructionWithComment(inner, _) => return self.execute(inner),
-            // the CRTC comes with its machine: 3 is a CPC+'s ASIC, the others are a CPC's
+            // the CRTC comes with its machine: 3 is a CPC+'s ASIC, the others are a CPC's. Another
+            // variant of the chip fitted (1A, 1B) is fitted at once: Shaker's module B goes from
+            // 1A to 1B without a reset for its test O
             CrtcSelect(model) => {
                 self.crtc = crtc_type(*model);
                 let model = self.model.unwrap_or(self.base.model());
-                self.model = Some(model.for_crtc(self.crtc as u8));
+                self.model = Some(model.for_crtc(self.crtc.number()));
+                if self.motherboard.crtc().crtc_type().number() == self.crtc.number() {
+                    self.motherboard.change_crtc(self.crtc)?;
+                }
             }
             GateArray(model) => {
                 self.gate_array = match model {
@@ -1237,7 +1243,10 @@ impl CslRunner {
         }
         // a CPC+'s CRTC is in its ASIC
         if !model.is_plus() {
-            ids.push(format!("machine-crtc-{}", self.crtc as u8));
+            ids.push(format!(
+                "machine-crtc-{}",
+                crate::commands::crtc_choice(self.crtc)
+            ));
         }
         ids.push(
             match self.gate_array {
@@ -1296,11 +1305,7 @@ impl CslRunner {
     /// the tape and the sound recorded so far go in the new one.
     fn rebuild(&mut self) {
         if self.verbose {
-            eprintln!(
-                "[{:>9} µs] reset, CRTC {}",
-                self.elapsed_us(),
-                self.crtc as u8
-            );
+            eprintln!("[{:>9} µs] reset, CRTC {}", self.elapsed_us(), self.crtc);
         }
         self.elapsed_before_reset_us = self.elapsed_us();
         let live = &self.motherboard;
@@ -1540,10 +1545,10 @@ impl CslRunner {
         let stem = match (name, ssm_code) {
             (Some(name), _) => name.trim_end_matches(".png").to_owned(),
             (None, Some(code)) => match (self.module, self.manifest) {
-                (Some(module), Some(manifest)) => manifest.file_stem(module, self.crtc as u8, code),
-                _ => format!("BEMU_{}_{code:04X}", self.crtc as u8),
+                (Some(module), Some(manifest)) => manifest.file_stem(module, self.crtc.number(), code),
+                _ => format!("BEMU_{}_{code:04X}", self.crtc.number()),
             },
-            (None, None) => format!("BEMU_{}", self.crtc as u8),
+            (None, None) => format!("BEMU_{}", self.crtc.number()),
         };
         // a zoomed picture the script did not name: its width tells it from the full one
         let stem = match (scale, name) {
@@ -1738,11 +1743,12 @@ fn drive(unit: usize) -> FdcDrive {
     if unit == 0 { FdcDrive::A } else { FdcDrive::B }
 }
 
-/// CSL type names to ours (1A/1B are both the UM6845R).
+/// CSL type names to ours (`1` is a 1A).
 fn crtc_type(model: CslCrtc) -> CrtcType {
     match model {
         CslCrtc::Type0 => CrtcType::Crtc0,
-        CslCrtc::Type1 | CslCrtc::Type1A | CslCrtc::Type1B => CrtcType::Crtc1,
+        CslCrtc::Type1 | CslCrtc::Type1A => CrtcType::Crtc1A,
+        CslCrtc::Type1B => CrtcType::Crtc1B,
         CslCrtc::Type2 => CrtcType::Crtc2,
         CslCrtc::Type3 => CrtcType::Crtc3,
         CslCrtc::Type4 => CrtcType::Crtc4,
@@ -2104,9 +2110,10 @@ mod test {
     }
 
     #[test]
-    fn both_um6845r_names_are_crtc_1() {
-        assert_eq!(crtc_type(CslCrtc::Type1A), CrtcType::Crtc1);
-        assert_eq!(crtc_type(CslCrtc::Type1B), CrtcType::Crtc1);
+    fn the_um6845r_names_are_crtc_1a_and_1b() {
+        assert_eq!(crtc_type(CslCrtc::Type1), CrtcType::Crtc1A);
+        assert_eq!(crtc_type(CslCrtc::Type1A), CrtcType::Crtc1A);
+        assert_eq!(crtc_type(CslCrtc::Type1B), CrtcType::Crtc1B);
         assert_eq!(crtc_type(CslCrtc::Type4), CrtcType::Crtc4);
     }
 

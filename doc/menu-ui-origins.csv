@@ -137,6 +137,7 @@ machine-platform-cpc6128plus,--model,draft,all
 machine-platform-gx4000,--model,draft,all
 machine-crtc-0,--crtc,draft,ACE
 machine-crtc-1,--crtc,draft,
+machine-crtc-1b,--crtc,added,
 machine-crtc-2,--crtc,draft,
 machine-crtc-3,--crtc,draft,
 machine-crtc-4,--crtc,added,

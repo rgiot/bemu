@@ -55,7 +55,7 @@ fn csl_load_chains_scripts_and_the_last_crtc_select_wins() {
 fn reset_rebuilds_the_machine_with_the_selected_crtc() {
     let mut runner = CslRunner::new(scratch_dir("reset"));
     for crtc in CrtcType::ALL {
-        let script = format!("crtc_select {}\nreset\nwait 100\n", crtc as u8);
+        let script = format!("crtc_select {}\nreset\nwait 100\n", crtc.label());
         runner.run_text(&script, ".").unwrap();
         assert_eq!(runner.motherboard().crtc().crtc_type(), crtc);
         // CRTC 3 is a CPC+'s, the others a CPC's (also coming back from the CPC+)
