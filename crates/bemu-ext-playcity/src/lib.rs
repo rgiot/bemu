@@ -286,7 +286,6 @@ impl Ctc {
 }
 
 /// The PlayCity card.
-#[derive(Default)]
 pub struct PlayCity {
     pub(crate) ctc: Ctc,
     /// Right then left.
@@ -295,6 +294,20 @@ pub struct PlayCity {
     ay_clock: bool,
     /// The level of the source of [`Self::ay_clock`], for its edges.
     ay_clock_source: bool,
+}
+
+impl Default for PlayCity {
+    fn default() -> Self {
+        // Its two chips are YMZ294s, YM2149 compatibles: their DAC is the YM's, not the
+        // CPC's AY.
+        let ymz294 = || Psg::default().with_dac(bemu_chips::psg::Dac::Ym2149);
+        Self {
+            ctc: Ctc::default(),
+            ays: [ymz294(), ymz294()],
+            ay_clock: false,
+            ay_clock_source: false,
+        }
+    }
 }
 
 impl PlayCity {

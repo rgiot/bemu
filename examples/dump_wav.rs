@@ -10,7 +10,7 @@
 //!   --type-at <N>        emulated second at which to type (default 3)
 //!   --seconds <N>        emulated seconds to record (default 10)
 //!   --rate <Hz>          output sample rate (default 192000, as bemu)
-//!   --stereo             CPC stereo socket wiring (A left, B centre, C
+//!   --stereo             CPC stereo socket wiring (C left, B centre, A
 //!                        right) instead of the internal speaker's mono
 //! ```
 
