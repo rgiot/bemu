@@ -597,6 +597,17 @@ impl Default for Fdc {
 }
 
 impl Fdc {
+    /// Takes the state of `saved` (a snapshot's, a checkpoint's), keeping the discs in the drives
+    /// (they are media, not the chip's state) and the command logs.
+    pub fn restore(&mut self, mut saved: Fdc) {
+        for (drive, mine) in saved.drives.iter_mut().zip(&mut self.drives) {
+            drive.disc = mine.disc.take();
+        }
+        saved.command_log = self.command_log.take();
+        saved.recent = std::mem::take(&mut self.recent);
+        *self = saved;
+    }
+
     pub fn reset(&mut self) {
         self.motor = false;
         self.st0 = 0;

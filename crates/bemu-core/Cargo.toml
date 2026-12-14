@@ -20,6 +20,9 @@ bemu-ext-willy = { path = "../bemu-ext-willy", optional = true }
 bemu-api = { package = "cpclib-bemu-api", path = "../../../rust.cpcdemotools/cpclib-bemu-api" }
 image = "0.23.14"
 serde_json = "1"
+# the machine's state (a snapshot's BEMU chunk, the rewind checkpoints)
+serde = { version = "1", features = ["derive"] }
+postcard = { version = "1", default-features = false, features = ["use-std"] }
 smallvec = "1.6.1"
 delegate = "0.5.1"
 

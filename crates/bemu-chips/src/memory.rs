@@ -8,6 +8,18 @@ pub struct Bank(#[serde(with = "bemu_base::serde_arrays::array")] [u8; 0x4000]);
 #[derive(Default, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Page([Bank; 4]);
 
+impl Page {
+    /// Its 4 banks' bytes.
+    pub fn banks(&self) -> impl Iterator<Item = &[u8; 0x4000]> {
+        self.0.iter().map(|bank| &bank.0)
+    }
+
+    /// Its 4 banks' bytes, to write.
+    pub fn banks_mut(&mut self) -> impl Iterator<Item = &mut [u8; 0x4000]> {
+        self.0.iter_mut().map(|bank| &mut bank.0)
+    }
+}
+
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Rom(Bank);
 
@@ -675,6 +687,20 @@ impl Memory {
             .iter()
             .flat_map(|bank| bank.0.iter().copied())
             .collect()
+    }
+
+    /// The RAM's 16K banks: the main memory's 4, then 4 for each extra page.
+    pub fn ram_banks(&self) -> impl Iterator<Item = &[u8; 0x4000]> {
+        std::iter::once(&self.main_memory)
+            .chain(&self.additional_memory)
+            .flat_map(|page| page.0.iter().map(|bank| &bank.0))
+    }
+
+    /// The RAM's 16K banks to write, in the order of [`Memory::ram_banks`].
+    pub fn ram_banks_mut(&mut self) -> impl Iterator<Item = &mut [u8; 0x4000]> {
+        std::iter::once(&mut self.main_memory)
+            .chain(&mut self.additional_memory)
+            .flat_map(|page| page.0.iter_mut().map(|bank| &mut bank.0))
     }
 
     /// How many extra 64kb pages are currently fitted (see

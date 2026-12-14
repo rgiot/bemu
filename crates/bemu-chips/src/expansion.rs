@@ -85,6 +85,23 @@ pub struct LargeRamExpansion {
 }
 
 impl LargeRamExpansion {
+    /// Takes the state of `saved` (a snapshot's, a checkpoint's), keeping the RAM (saved by
+    /// banks, see [`LargeRamExpansion::ram_banks`]).
+    pub fn restore(&mut self, mut saved: LargeRamExpansion) {
+        saved.banks = std::mem::take(&mut self.banks);
+        *self = saved;
+    }
+
+    /// The card's 16K banks, 4 for each of its 64K banks.
+    pub fn ram_banks(&self) -> impl Iterator<Item = &[u8; 0x4000]> {
+        self.banks.iter().flat_map(|page| page.banks())
+    }
+
+    /// The card's 16K banks to write, in the order of [`LargeRamExpansion::ram_banks`].
+    pub fn ram_banks_mut(&mut self) -> impl Iterator<Item = &mut [u8; 0x4000]> {
+        self.banks.iter_mut().flat_map(|page| page.banks_mut())
+    }
+
     /// `bank_count` 64kb banks actually fitted (1-64: e.g. 8 for a 512K
     /// card, 64 for a full 4MB one).
     pub fn new(bank_count: usize) -> Self {

@@ -49,10 +49,14 @@ const CPU_BUS_PINS: u64 = Z80Pin::A8 as u64
     | Z80Pin::Neg_WR as u64
     | Z80Pin::Neg_M1 as u64;
 
+mod state;
+pub use state::STATE_VERSION;
+
 /// Motherboard of the AMstrad CPC
 /// Some component are emulated at the lowest level as possible (Z80/CRTC) while
 /// some others are partially emulated (GA/PAL) or totally ignored (RAM)
 /// http://www.cpcwiki.eu/index.php/Default_I/O_Port_Summary
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Motherboard {
     cpu: Z80,
     crtc: Crtc,
@@ -60,6 +64,7 @@ pub struct Motherboard {
     pal: Pal,
     ppi: Ppi,
     rom_selector: UpperRomSelector,
+    #[serde(skip)]
     memory: Memory,
     /// The CPC+'s ASIC (its lock, register page, interrupts, DMA): `None` on a CPC.
     asic: Option<Box<bemu_chips::asic::Asic>>,
@@ -69,19 +74,24 @@ pub struct Motherboard {
     large_ram_expansion: Option<LargeRamExpansion>,
     fdc: Fdc,
     /// The cassette deck, with a tape in it.
+    #[serde(skip)]
     tape: Option<Box<bemu_media::tape::TapeDeck>>,
     /// The cassette recorder, recording what the CPC writes on its cassette port.
+    #[serde(skip)]
     tape_recorder: Option<Box<bemu_media::tape::TapeRecorder>>,
     /// What port B's bit 7 (the cassette input) reads with no tape playing: 0 on the CPCs with a
     /// cassette port, 1 on the CPC+ (CRTC 3), which has none (Shaker A4 prints port B as #DE/#DF on
     /// a real 6128+).
     cassette_idle: bool,
     /// The expansion port, when a card is plugged on it (a PlayCity).
+    #[serde(skip)]
     expansion_port: Option<Box<ExpansionPort>>,
     /// The printer port, when a device is plugged on it (a Digiblaster).
+    #[serde(skip)]
     printer_port: Option<Box<PrinterPort>>,
     /// A device on the joystick port in place of joystick 1 (an AMX mouse, a light gun): it
     /// answers matrix line 9.
+    #[serde(skip)]
     joystick_port: Option<Box<dyn JoystickPortDevice>>,
     // The FDC isn't a pin-level `Chip` (see fdc.rs), so unlike the other
     // peripherals its register writes/reads aren't naturally idempotent
@@ -96,9 +106,13 @@ pub struct Motherboard {
     io_write_serviced: bool,
     /// Microseconds since the start and the PC jump trace (BEMU_TRACE_PC=<from us>)
     us: u64,
+    #[serde(skip)]
     trace_pc_from: Option<u64>,
+    #[serde(skip)]
     trace_pc_to: u64,
+    #[serde(skip)]
     trace_pc_min: i32,
+    #[serde(skip)]
     last_traced_pc: u16,
     /// The input cycle under way was already serviced (as `io_write_serviced` for the reads).
     io_read_serviced: bool,
@@ -124,14 +138,19 @@ pub struct Motherboard {
 
     /// The CPU's bus accesses, recorded for debuggers (watchpoints) while
     /// `Some` - see [`Motherboard::watch_bus`].
+    #[serde(skip)]
     bus_log: Option<Vec<BusAccess>>,
     /// The files the discs of drives A and B are saved to when the FDC wrote to them (see
     /// [`Motherboard::set_disc_file`]), and those saved since [`Motherboard::take_saved_disc_files`].
+    #[serde(skip)]
     disc_files: [Option<String>; 2],
+    #[serde(skip)]
     saved_disc_files: Vec<String>,
     /// The I/O writes `(port, value)` since they were last taken, when watched.
+    #[serde(skip)]
     io_writes: Option<Vec<(u16, u8)>>,
     /// The CRTC's syncs, when watched (see [`Motherboard::watch_syncs`]).
+    #[serde(skip)]
     sync_watch: Option<SyncWatch>,
 
     model: CpcModel,
@@ -150,8 +169,10 @@ pub struct Motherboard {
     // Counter of nops
     nops_counter: Counter,
     /// An address watched (see [`Motherboard::watch_pc`]), and whether an instruction there ran.
+    #[serde(skip)]
     pc_watch: Option<(u16, bool)>,
     /// What to do when the PC reaches an address (see [`Motherboard::on_pc`]).
+    #[serde(skip)]
     pc_trigger: Option<(u16, PcTrigger)>,
 }
 
