@@ -14,6 +14,7 @@
 
 use std::collections::VecDeque;
 
+use bemu_chips::expansion_port::DeviceState;
 use bemu_core::motherboard::Motherboard;
 
 /// A RAM bank: 16K.
@@ -51,11 +52,15 @@ impl Grain {
 }
 
 /// One version of a kept byte string: whole (a key) or as its difference with the version
-/// before (same length).
+/// before (both padded with zeros to the longer).
 struct Version {
     /// The checkpoint that kept it.
     checkpoint: u64,
     key: bool,
+    /// The bytes' length.
+    len: usize,
+    /// The bytes' hash: what tells, without decoding them, whether a machine holds them.
+    hash: u64,
     /// lz4.
     bytes: Vec<u8>,
 }
@@ -78,6 +83,13 @@ fn unpack(bytes: &[u8]) -> Vec<u8> {
     lz4_flex::decompress_size_prepended(bytes).expect("bytes the timeline packed")
 }
 
+fn hash_of(data: &[u8]) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    data.hash(&mut hasher);
+    hasher.finish()
+}
+
 impl History {
     fn new() -> Self {
         Self {
@@ -86,31 +98,33 @@ impl History {
         }
     }
 
-    #[cfg(test)]
+    /// The bytes it takes: its versions, and the latest bytes whole.
     fn bytes(&self) -> usize {
-        self.versions.iter().map(|version| version.bytes.len()).sum()
+        self.versions.iter().map(|version| version.bytes.len()).sum::<usize>() + self.latest.len()
     }
 
-    /// Keep `data` at `checkpoint` if it changed: the bytes it took.
-    fn store(&mut self, checkpoint: u64, data: &[u8]) -> usize {
+    /// Keep `data` at `checkpoint` if it changed: the bytes it took (the versions' and the
+    /// latest's growth).
+    fn store(&mut self, checkpoint: u64, data: &[u8]) -> isize {
         if !self.versions.is_empty() && data == self.latest.as_slice() {
             return 0;
         }
         let since_key = self.versions.iter().rev().take_while(|v| !v.key).count();
-        let key = self.versions.is_empty()
-            || since_key + 1 >= KEY_EVERY
-            || data.len() != self.latest.len();
+        let key = self.versions.is_empty() || since_key + 1 >= KEY_EVERY;
         let bytes = if key {
             lz4_flex::compress_prepend_size(data)
         } else {
             let mut difference = self.latest.clone();
+            difference.resize(difference.len().max(data.len()), 0);
             xor_into(&mut difference, data);
             lz4_flex::compress_prepend_size(&difference)
         };
-        let size = bytes.len();
+        let size = bytes.len() as isize + data.len() as isize - self.latest.len() as isize;
         self.versions.push_back(Version {
             checkpoint,
             key,
+            len: data.len(),
+            hash: hash_of(data),
             bytes,
         });
         self.latest.clear();
@@ -126,33 +140,57 @@ impl History {
             .expect("the oldest version is whole");
         let mut data = unpack(&self.versions[key].bytes);
         for version in self.versions.range(key + 1..=index) {
-            xor_into(&mut data, &unpack(&version.bytes));
+            let difference = unpack(&version.bytes);
+            data.resize(data.len().max(difference.len()), 0);
+            xor_into(&mut data, &difference);
+            data.truncate(version.len);
         }
         data
     }
 
-    /// Whether `checkpoint` kept a version (the bytes changed since the checkpoint before).
-    fn changed_at(&self, checkpoint: u64) -> bool {
-        self.versions
-            .binary_search_by_key(&checkpoint, |v| v.checkpoint)
-            .is_ok()
+    /// The version in use at `checkpoint`.
+    fn index_at(&self, checkpoint: u64) -> usize {
+        self.versions.partition_point(|v| v.checkpoint <= checkpoint).max(1) - 1
     }
 
     /// The bytes at `checkpoint`.
     fn at(&self, checkpoint: u64) -> Vec<u8> {
-        let after = self.versions.partition_point(|v| v.checkpoint <= checkpoint);
-        self.decode(after.max(1) - 1)
+        let index = self.index_at(checkpoint);
+        if index + 1 == self.versions.len() {
+            self.latest.clone()
+        } else {
+            self.decode(index)
+        }
+    }
+
+    /// Whether `data` is what was kept at `checkpoint`.
+    fn holds_at(&self, checkpoint: u64, data: &[u8]) -> bool {
+        let index = self.index_at(checkpoint);
+        if index + 1 == self.versions.len() {
+            data == self.latest.as_slice()
+        } else {
+            let version = &self.versions[index];
+            data.len() == version.len && hash_of(data) == version.hash
+        }
+    }
+
+    /// Put in `data` what was kept at `checkpoint` (decoded only when it differs).
+    fn restore_into(&self, checkpoint: u64, data: &mut [u8]) {
+        if !self.holds_at(checkpoint, data) {
+            data.copy_from_slice(&self.at(checkpoint));
+        }
     }
 
     /// Forget the versions kept after `checkpoint`: the bytes freed.
-    fn truncate_after(&mut self, checkpoint: u64) -> usize {
+    fn truncate_after(&mut self, checkpoint: u64) -> isize {
         let keep = self.versions.partition_point(|v| v.checkpoint <= checkpoint);
-        let freed = self.versions.range(keep..).map(|v| v.bytes.len()).sum();
-        if keep < self.versions.len() {
-            self.versions.truncate(keep);
-            self.latest = if keep > 0 { self.decode(keep - 1) } else { Vec::new() };
+        if keep == self.versions.len() {
+            return 0;
         }
-        freed
+        let before = self.bytes() as isize;
+        self.latest = if keep > 0 { self.decode(keep - 1) } else { Vec::new() };
+        self.versions.truncate(keep);
+        before - self.bytes() as isize
     }
 
     /// Forget what only the checkpoints before `checkpoint` need: the version in use at
@@ -173,6 +211,14 @@ impl History {
     }
 }
 
+/// What a device keeps: its registers, and its memory by 16K (see
+/// [`DeviceState::memory`](bemu_chips::expansion_port::DeviceState::memory)).
+struct DeviceHistory {
+    code: [u8; 4],
+    registers: History,
+    memory: Vec<History>,
+}
+
 /// A checkpoint: the machine at a T-state, its bytes kept by the histories.
 struct Checkpoint {
     id: u64,
@@ -191,14 +237,14 @@ pub struct Timeline {
     banks: Vec<History>,
     /// The board's state ([`Motherboard::save_state`]).
     board: History,
-    /// Each card's state, by its record code ([`Motherboard::device_states`]).
-    devices: Vec<([u8; 4], History)>,
+    /// Each card's state ([`Motherboard::device_state_list`]).
+    devices: Vec<DeviceHistory>,
     /// The machine the past is of ([`Motherboard::host_identity`]).
     identity: Option<(u64, u64)>,
     next_id: u64,
     /// The memory the timeline may take (it forgets its oldest checkpoints beyond).
     budget: usize,
-    /// The memory it takes.
+    /// The memory its checkpoints and histories take.
     bytes: usize,
     /// A seek starts this many T-states before its target, when kept: the picture of a
     /// replay with video is then whole (see [`Self::set_lead_in`]).
@@ -253,6 +299,11 @@ impl Timeline {
         self.bytes
     }
 
+    /// Add `change` to the bytes counted.
+    fn count(&mut self, change: isize) {
+        self.bytes = (self.bytes as isize + change) as usize;
+    }
+
     pub fn budget(&self) -> usize {
         self.budget
     }
@@ -277,7 +328,9 @@ impl Timeline {
         self.banks
             .iter_mut()
             .chain(std::iter::once(&mut self.board))
-            .chain(self.devices.iter_mut().map(|(_, history)| history))
+            .chain(self.devices.iter_mut().flat_map(|device| {
+                std::iter::once(&mut device.registers).chain(device.memory.iter_mut())
+            }))
     }
 
     /// A checkpoint of `machine` as it is, about to run: what comes after it in the timeline (a
@@ -287,9 +340,12 @@ impl Timeline {
     pub fn record(&mut self, machine: &Motherboard) {
         let t_state = machine.t_state_counter().value();
         let ram = machine.ram_banks();
-        let (devices, _) = machine.device_states();
+        let (devices, _) = machine.device_state_list();
+        let memory_banks = |device: &dyn DeviceState| device.memory().map_or(0, |m| m.len().div_ceil(BANK));
         let same_devices = devices.len() == self.devices.len()
-            && devices.iter().zip(&self.devices).all(|((a, _), (b, _))| a == b);
+            && devices.iter().zip(&self.devices).all(|(device, kept)| {
+                device.state_code() == kept.code && memory_banks(*device) == kept.memory.len()
+            });
         if self.identity != Some(machine.host_identity())
             || ram.len() != self.banks.len()
             || !same_devices
@@ -305,18 +361,22 @@ impl Timeline {
         match self.checkpoints.back().map(|c| c.id) {
             None => self.clear(),
             Some(last) if truncated => {
-                let mut freed = 0;
-                for history in self.histories_mut() {
-                    freed += history.truncate_after(last);
-                }
-                self.bytes -= freed;
+                let freed: isize = self.histories_mut().map(|h| h.truncate_after(last)).sum();
+                self.count(-freed);
             }
             Some(_) => {}
         }
         if self.identity.is_none() {
             self.identity = Some(machine.host_identity());
             self.banks = (0..ram.len()).map(|_| History::new()).collect();
-            self.devices = devices.iter().map(|(code, _)| (*code, History::new())).collect();
+            self.devices = devices
+                .iter()
+                .map(|device| DeviceHistory {
+                    code: device.state_code(),
+                    registers: History::new(),
+                    memory: (0..memory_banks(*device)).map(|_| History::new()).collect(),
+                })
+                .collect();
         }
         let id = self.next_id;
         self.next_id += 1;
@@ -325,10 +385,16 @@ impl Timeline {
             added += history.store(id, bank);
         }
         added += self.board.store(id, &machine.save_state());
-        for ((_, history), (_, data)) in self.devices.iter_mut().zip(&devices) {
-            added += history.store(id, data);
+        for (kept, device) in self.devices.iter_mut().zip(&devices) {
+            added += kept.registers.store(id, &device.save_registers());
+            if let Some(memory) = device.memory() {
+                for (history, bank) in kept.memory.iter_mut().zip(memory.chunks(BANK)) {
+                    added += history.store(id, bank);
+                }
+            }
         }
-        self.bytes += added + CHECKPOINT_BYTES;
+        self.count(added);
+        self.bytes += CHECKPOINT_BYTES;
         self.checkpoints.push_back(Checkpoint {
             id,
             t_state,
@@ -343,16 +409,14 @@ impl Timeline {
             self.checkpoints.pop_front();
             self.bytes -= CHECKPOINT_BYTES;
             let now_oldest = self.checkpoints[0].id;
-            let mut freed = 0;
-            for history in self.histories_mut() {
-                freed += history.forget_before(now_oldest);
-            }
-            self.bytes = (self.bytes as isize - freed) as usize;
+            let freed: isize = self.histories_mut().map(|h| h.forget_before(now_oldest)).sum();
+            self.count(-freed);
         }
     }
 
     /// The machine as checkpoint `index` kept it: refused (the machine left as it was) when the
-    /// machine is not the one the past is of.
+    /// machine is not the one the past is of. What the machine holds as it was kept (most RAM
+    /// banks, on a replay) is not decoded again.
     fn restore(&self, index: usize, machine: &mut Motherboard) -> Result<(), String> {
         if self.identity != Some(machine.host_identity())
             || machine.ram_banks().len() != self.banks.len()
@@ -361,38 +425,25 @@ impl Timeline {
         }
         let id = self.checkpoints[index].id;
         machine.restore_state(&self.board.at(id))?;
-        let devices: Vec<_> = self
-            .devices
-            .iter()
-            .map(|(code, history)| (*code, history.at(id)))
-            .collect();
-        let devices: Vec<_> = devices.iter().map(|(code, data)| (*code, data.as_slice())).collect();
-        machine.restore_device_states(&devices)?;
-        for (history, bank) in self.banks.iter().zip(machine.ram_banks_mut()) {
-            bank.copy_from_slice(&history.at(id));
-        }
-        Ok(())
-    }
-
-    /// The machine a replay ran to checkpoint `index` as the checkpoint kept it: what the host
-    /// changed there (a key typed, a poke) the replay cannot do. The board's state is restored,
-    /// and the banks and cards that changed since the checkpoint before (the others are what
-    /// the replay made them).
-    fn restore_changes(&self, index: usize, machine: &mut Motherboard) -> Result<(), String> {
-        let id = self.checkpoints[index].id;
-        machine.restore_state(&self.board.at(id))?;
-        let devices: Vec<_> = self
-            .devices
-            .iter()
-            .filter(|(_, history)| history.changed_at(id))
-            .map(|(code, history)| (*code, history.at(id)))
-            .collect();
-        let devices: Vec<_> = devices.iter().map(|(code, data)| (*code, data.as_slice())).collect();
-        machine.restore_device_states(&devices)?;
-        for (history, bank) in self.banks.iter().zip(machine.ram_banks_mut()) {
-            if history.changed_at(id) {
-                bank.copy_from_slice(&history.at(id));
+        for (kept, device) in self.devices.iter().zip(machine.device_states_mut()) {
+            device.restore_registers(&kept.registers.at(id))?;
+            let changed = device.memory().is_some_and(|memory| {
+                kept.memory
+                    .iter()
+                    .zip(memory.chunks(BANK))
+                    .any(|(history, bank)| !history.holds_at(id, bank))
+            });
+            // (asked only when written: a device's file follows what it is given)
+            if changed {
+                if let Some(memory) = device.memory_mut() {
+                    for (history, bank) in kept.memory.iter().zip(memory.chunks_mut(BANK)) {
+                        history.restore_into(id, bank);
+                    }
+                }
             }
+        }
+        for (history, bank) in self.banks.iter().zip(machine.ram_banks_mut()) {
+            history.restore_into(id, bank);
         }
         Ok(())
     }
@@ -457,7 +508,7 @@ impl Timeline {
                     ));
                 }
                 index += 1;
-                self.restore_changes(index, machine)?;
+                self.restore(index, machine)?;
                 continue;
             }
             if now >= t_state {

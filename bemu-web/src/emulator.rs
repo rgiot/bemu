@@ -818,6 +818,9 @@ impl Emulator {
         if self.csl.is_some()
             || self.ui.as_ref().is_some_and(|ui| ui.debugger.is_active())
             || self.debugger.as_ref().is_some_and(|d| d.is_active())
+            // a step back is made by advance_frame, a paused machine stays where it is
+            || self.ui.as_ref().is_some_and(|ui| ui.debugger.paused() || ui.debugger.has_step_back())
+            || self.debugger.as_ref().is_some_and(|d| d.paused() || d.has_step_back())
             || !bemu::frame::can_run_unseen(&self.motherboard)
         {
             return self.advance_frame();

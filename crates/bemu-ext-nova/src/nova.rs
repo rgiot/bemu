@@ -173,12 +173,21 @@ impl Drop for Nova {
     }
 }
 
-/// Its RAM (also in its file), its mapping and its clock.
+/// Its mapping and its clock (its RAM follows them, see
+/// [`DeviceState::memory`](bemu_chips::expansion_port::DeviceState::memory)).
 #[derive(serde::Serialize, serde::Deserialize)]
 struct NovaState {
-    ram: Vec<u8>,
     mapping: u8,
     clock: Clock,
+}
+
+impl Nova {
+    fn registers(&self) -> NovaState {
+        NovaState {
+            mapping: self.mapping,
+            clock: self.clock.clone(),
+        }
+    }
 }
 
 impl bemu_chips::expansion_port::DeviceState for Nova {
@@ -187,19 +196,37 @@ impl bemu_chips::expansion_port::DeviceState for Nova {
     }
 
     fn save_state(&self) -> Vec<u8> {
-        bemu_chips::expansion_port::encode_state(&NovaState {
-            ram: self.ram.clone(),
-            mapping: self.mapping,
-            clock: self.clock.clone(),
-        })
+        bemu_chips::expansion_port::encode_with_memory(&self.registers(), &self.ram)
     }
 
     fn restore_state(&mut self, state: &[u8]) -> Result<(), String> {
-        let NovaState { ram, mapping, clock } = bemu_chips::expansion_port::decode_state(state)?;
-        if ram != self.ram {
-            self.ram = ram;
+        let (NovaState { mapping, clock }, ram) =
+            bemu_chips::expansion_port::decode_with_memory(state, SIZE)?;
+        if ram != self.ram.as_slice() {
+            self.ram.copy_from_slice(ram);
             self.dirty = true;
         }
+        self.mapping = mapping;
+        self.clock = clock;
+        Ok(())
+    }
+
+    fn memory(&self) -> Option<&[u8]> {
+        Some(&self.ram)
+    }
+
+    fn memory_mut(&mut self) -> Option<&mut [u8]> {
+        // written back: its file follows
+        self.dirty = true;
+        Some(&mut self.ram)
+    }
+
+    fn save_registers(&self) -> Vec<u8> {
+        bemu_chips::expansion_port::encode_state(&self.registers())
+    }
+
+    fn restore_registers(&mut self, state: &[u8]) -> Result<(), String> {
+        let NovaState { mapping, clock } = bemu_chips::expansion_port::decode_state(state)?;
         self.mapping = mapping;
         self.clock = clock;
         Ok(())

@@ -127,6 +127,7 @@ fn bemu_records(chunk: &[u8]) -> Result<Vec<([u8; 4], &[u8])>, String> {
 
 /// The state of a `BEMU` chunk over what the standard chunks loaded; the RAM put again bank by
 /// bank (the standard load writes it as the CPU would, through a CPC+'s register page when open).
+/// All or nothing: on an error the machine is left as the standard chunks made it.
 fn load_bemu_chunk(motherboard: &mut Motherboard, chunk: &[u8], memory: &[u8]) -> Result<(), String> {
     let records = bemu_records(chunk)?;
     let state = records
@@ -134,12 +135,36 @@ fn load_bemu_chunk(motherboard: &mut Motherboard, chunk: &[u8], memory: &[u8]) -
         .find(|(code, _)| code == b"MOBO")
         .ok_or("no MOBO record")?
         .1;
-    motherboard.restore_state(state)?;
     let card = records
         .iter()
         .find(|(code, _)| code == b"XRAM")
         .map_or(&[][..], |(_, data)| data);
-    motherboard.restore_device_states(&records)?;
+    let machine_banks = motherboard.ram_dump().len() / 0x4000;
+    let card_banks = motherboard.ram_banks().len() - machine_banks;
+    if card.len() != card_banks * 0x4000 || memory.len() > machine_banks * 0x4000 {
+        return Err(format!(
+            "its RAM ({}K, and {}K on a card) is not the machine's ({}K, and {}K)",
+            memory.len() / 1024,
+            card.len() / 1024,
+            machine_banks * 16,
+            card_banks * 16
+        ));
+    }
+    // what is put back if a part is refused
+    let kept_state = motherboard.save_state();
+    let kept_devices = motherboard.device_states().0;
+    let applied = motherboard
+        .restore_state(state)
+        .and_then(|()| motherboard.restore_device_states(&records));
+    if let Err(e) = applied {
+        let kept: Vec<([u8; 4], &[u8])> =
+            kept_devices.iter().map(|(code, data)| (*code, &data[..])).collect();
+        motherboard
+            .restore_state(&kept_state)
+            .and_then(|()| motherboard.restore_device_states(&kept))
+            .expect("the machine takes back its own state");
+        return Err(e);
+    }
     for (bank, data) in motherboard
         .ram_banks_mut()
         .into_iter()
@@ -270,6 +295,8 @@ fn snapshot_of(motherboard: &Motherboard, with_bemu: bool) -> Result<Snapshot, S
 }
 
 fn load_snapshot(motherboard: &mut Motherboard, snapshot: &Snapshot) -> Result<(), String> {
+    // Another machine now: a past kept is of the one before.
+    motherboard.host_changed();
     let word = |flag: SnapshotFlag| -> u16 {
         snapshot
             .get_value(&flag)
@@ -1132,6 +1159,86 @@ mod breakpoint_test {
             }
             assert_eq!(copy.state_hash(), machine.state_hash(), "{model:?}: run on");
         }
+    }
+
+    /// A card that refuses the state 1, after taking it.
+    struct Refusing(u8);
+
+    impl bemu_chips::expansion_port::DeviceState for Refusing {
+        fn state_code(&self) -> [u8; 4] {
+            *b"REFU"
+        }
+
+        fn save_state(&self) -> Vec<u8> {
+            vec![self.0]
+        }
+
+        fn restore_state(&mut self, state: &[u8]) -> Result<(), String> {
+            self.0 = state[0];
+            if self.0 == 1 {
+                return Err("refused".to_owned());
+            }
+            Ok(())
+        }
+    }
+
+    impl bemu_chips::expansion_port::ExpansionDevice for Refusing {
+        fn tick(&mut self, _: &mut bemu_chips::expansion_port::ExpansionPort) {}
+
+        fn device_state(&self) -> Option<&dyn bemu_chips::expansion_port::DeviceState> {
+            Some(self)
+        }
+
+        fn device_state_mut(&mut self) -> Option<&mut dyn bemu_chips::expansion_port::DeviceState> {
+            Some(self)
+        }
+
+        fn as_any(&self) -> &dyn std::any::Any {
+            self
+        }
+
+        fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+            self
+        }
+    }
+
+    /// A BEMU chunk the machine cannot take whole (a card's state refused, a RAM card of another
+    /// size) leaves the machine as it was.
+    #[test]
+    fn a_refused_bemu_chunk_changes_nothing() {
+        let mut ran = Motherboard::default();
+        ran.plug_expansion(Box::new(Refusing(1)));
+        for _ in 0..2_000_000 {
+            ran.tick();
+        }
+        let chunk = bemu_chunk(&ran);
+        let memory = ran.ram_dump();
+
+        let mut machine = Motherboard::default();
+        machine.plug_expansion(Box::new(Refusing(2)));
+        let before = machine.state_hash();
+        assert!(load_bemu_chunk(&mut machine, &chunk, &memory).is_err());
+        assert_eq!(machine.state_hash(), before, "a card refused");
+
+        let mut machine = Motherboard::default();
+        machine.plug_large_ram_expansion(32);
+        let before = machine.state_hash();
+        let mut plain = Motherboard::default();
+        for _ in 0..2_000_000 {
+            plain.tick();
+        }
+        assert!(load_bemu_chunk(&mut machine, &bemu_chunk(&plain), &plain.ram_dump()).is_err());
+        assert_eq!(machine.state_hash(), before, "no RAM of the card");
+    }
+
+    /// A snapshot loaded is another machine for a past kept (see bemu-rewind).
+    #[test]
+    fn a_loaded_snapshot_is_another_machine() {
+        let mut machine = Motherboard::default();
+        let bytes = save_sna_bytes(&machine).unwrap();
+        let before = machine.host_identity();
+        load_sna_bytes(&mut machine, &bytes).unwrap();
+        assert_ne!(machine.host_identity(), before);
     }
 
     /// Without its BEMU chunk (as another emulator would ignore it), a snapshot still loads.

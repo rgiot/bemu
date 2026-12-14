@@ -4,6 +4,7 @@
 //! the banks written since the previous one, a snapshot keeps it in its MEM chunks.
 
 use super::*;
+use bemu_chips::expansion_port::DeviceState;
 
 /// The encoding of [`Motherboard::save_state`]: a state of another version is refused (the
 /// snapshot then loads from its standard chunks only).
@@ -30,19 +31,9 @@ impl Motherboard {
     /// a replay could not do again (a card with no state, or one using the host's files or
     /// network).
     pub fn replayable(&self) -> Result<(), String> {
-        let (_, missing) = self.device_states();
+        let (states, missing) = self.device_state_list();
         if let Some(name) = missing.first() {
             return Err(format!("{name} keeps no state"));
-        }
-        let mut states: Vec<&dyn bemu_chips::expansion_port::DeviceState> = Vec::new();
-        if let Some(port) = &self.expansion_port {
-            states.extend(port.devices().filter_map(|device| device.device_state()));
-        }
-        if let Some(device) = self.printer_port.as_ref().and_then(|port| port.device()) {
-            states.extend(device.device_state());
-        }
-        if let Some(device) = &self.joystick_port {
-            states.extend(device.device_state());
         }
         states.iter().try_for_each(|state| state.replayable())
     }
@@ -210,13 +201,12 @@ impl Motherboard {
         ]
     }
 
-    /// The state of each device (the cards, the printer port's, the joystick port's), by its
-    /// record code ([`DeviceState`](bemu_chips::expansion_port::DeviceState)), and the names of
-    /// the devices that keep none.
-    pub fn device_states(&self) -> (Vec<([u8; 4], Vec<u8>)>, Vec<&'static str>) {
-        let (mut states, mut missing) = (Vec::new(), Vec::new());
-        let mut add = |state: Option<&dyn bemu_chips::expansion_port::DeviceState>, name| match state {
-            Some(state) => states.push((state.state_code(), state.save_state())),
+    /// The devices that keep their state (the cards, the printer port's, the joystick port's),
+    /// and the names of those that keep none.
+    pub fn device_state_list(&self) -> (Vec<&dyn DeviceState>, Vec<&'static str>) {
+        let (mut states, mut missing): (Vec<&dyn DeviceState>, _) = (Vec::new(), Vec::new());
+        let mut add = |state, name| match state {
+            Some(state) => states.push(state),
             None => missing.push(name),
         };
         if let Some(port) = &self.expansion_port {
@@ -233,28 +223,40 @@ impl Motherboard {
         (states, missing)
     }
 
+    /// The devices of [`Motherboard::device_state_list`] that keep their state, to restore.
+    pub fn device_states_mut(&mut self) -> Vec<&mut dyn DeviceState> {
+        let mut states: Vec<&mut dyn DeviceState> = Vec::new();
+        if let Some(port) = &mut self.expansion_port {
+            states.extend(port.devices_mut().filter_map(|device| device.device_state_mut()));
+        }
+        if let Some(device) = self.printer_port.as_mut().and_then(|port| port.device_mut()) {
+            states.extend(device.device_state_mut());
+        }
+        if let Some(device) = &mut self.joystick_port {
+            states.extend(device.device_state_mut());
+        }
+        states
+    }
+
+    /// The state of each device that keeps one, by its record code ([`DeviceState`]), and the
+    /// names of the devices that keep none.
+    pub fn device_states(&self) -> (Vec<([u8; 4], Vec<u8>)>, Vec<&'static str>) {
+        let (states, missing) = self.device_state_list();
+        let states = states
+            .into_iter()
+            .map(|state| (state.state_code(), state.save_state()))
+            .collect();
+        (states, missing)
+    }
+
     /// Back to the states of [`Motherboard::device_states`]: each device takes the record of its
     /// code; one without its record is left as it is.
     pub fn restore_device_states(&mut self, records: &[([u8; 4], &[u8])]) -> Result<(), String> {
         let find = |code: [u8; 4]| records.iter().find(|(c, _)| *c == code).map(|(_, data)| *data);
-        let restore = |state: Option<&mut dyn bemu_chips::expansion_port::DeviceState>| {
-            if let Some(state) = state {
-                if let Some(data) = find(state.state_code()) {
-                    return state.restore_state(data);
-                }
+        for state in self.device_states_mut() {
+            if let Some(data) = find(state.state_code()) {
+                state.restore_state(data)?;
             }
-            Ok(())
-        };
-        if let Some(port) = &mut self.expansion_port {
-            for device in port.devices_mut() {
-                restore(device.device_state_mut())?;
-            }
-        }
-        if let Some(device) = self.printer_port.as_mut().and_then(|port| port.device_mut()) {
-            restore(device.device_state_mut())?;
-        }
-        if let Some(device) = &mut self.joystick_port {
-            restore(device.device_state_mut())?;
         }
         Ok(())
     }

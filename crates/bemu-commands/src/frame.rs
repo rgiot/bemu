@@ -53,9 +53,11 @@ pub fn step_instruction(motherboard: &mut Motherboard, monitor: &mut Monitor) ->
 /// joystick port, which sees the screen (Target Plus reads the gun on one frame in two:
 /// skipping those would blind it).
 pub fn can_run_unseen(motherboard: &Motherboard) -> bool {
+    // a trigger on the PC is followed by a checkpoint, when the past is kept (see `run_frame`)
     !motherboard
         .joystick_port()
         .is_some_and(|device| device.sees_the_screen())
+        && !motherboard.has_pc_trigger()
 }
 
 /// Run `motherboard` for `t_states` without any picture (the sync, the sound and the
@@ -93,7 +95,10 @@ pub fn run_frame(
         if let Some(overlay) = overlay.as_deref_mut() {
             note_io_writes(overlay, motherboard, monitor);
         }
-        if let Some(debugger) = debugger.as_deref_mut().filter(|d| d.is_active()) {
+        // a trigger on the PC changes the machine mid-frame: the past kept needs its checkpoint
+        if let Some(debugger) = debugger.as_deref_mut().filter(|d| {
+            d.is_active() || (d.rewind().is_some() && motherboard.has_pc_trigger())
+        }) {
             debugger.set_beam(Beam::of(monitor));
             debugger.after_instruction(motherboard);
             if debugger.paused() {
@@ -260,8 +265,38 @@ mod test {
             .collect()
     }
 
-    /// Replayed, the machine goes where it went: keys auto-typed in the middle of the frames
-    /// (each followed by a checkpoint), a light gun seeing the beam.
+    /// `frames` frames run as [`run_frame`] runs them, the machine noted at each frame's end and
+    /// every `every` instructions.
+    fn frames_noting(
+        machine: &mut Motherboard,
+        monitor: &mut Monitor,
+        debugger: &mut DebugServer,
+        frames: usize,
+        every: usize,
+    ) -> Vec<(usize, u64)> {
+        let mut seen = Vec::new();
+        let mut count = 0;
+        for _ in 0..frames {
+            debugger.before_running(machine);
+            while step_instruction(machine, monitor).is_none() {
+                if debugger.is_active() {
+                    debugger.set_beam(Beam::of(monitor));
+                    debugger.after_instruction(machine);
+                }
+                count += 1;
+                if count % every == 0 {
+                    seen.push((machine.t_state_counter().value(), machine.state_hash()));
+                }
+            }
+            debugger.frame_completed(machine);
+            seen.push((machine.t_state_counter().value(), machine.state_hash()));
+        }
+        seen
+    }
+
+    /// Replayed, the machine goes where it went, at the frames' ends and between: keys
+    /// auto-typed in the middle of the frames (each followed by a checkpoint), a light gun
+    /// seeing the beam.
     #[test]
     fn a_replay_does_what_the_run_did() {
         use bemu_chips::keyboard::CpcKey;
@@ -281,24 +316,81 @@ mod test {
         // a key every 3000 µs: several a frame, in its middle
         debugger.set_key_delays(1500, 1500);
         debugger.type_keys([CpcKey::A, CpcKey::B, CpcKey::C].repeat(8).into_iter().map(|key| vec![key]).collect());
-        let seen = frames(&mut machine, &mut monitor, &mut debugger, 12);
+        let seen = frames_noting(&mut machine, &mut monitor, &mut debugger, 12, 1777);
         let end = seen.last().copied().unwrap();
-        for &(t_state, hash) in &seen[1..seen.len() - 1] {
+        let mut step = |m: &mut Motherboard| {
+            step_instruction(m, &mut Monitor::default());
+        };
+        for &(t_state, hash) in seen.iter().rev().skip(1) {
             let timeline = debugger.rewind().unwrap();
-            timeline
-                .seek(&mut machine, t_state, &mut |m| {
-                    step_instruction(m, &mut monitor);
-                })
-                .unwrap();
+            timeline.seek(&mut machine, t_state, &mut step).unwrap();
             assert_eq!(machine.state_hash(), hash, "at T-state {t_state}");
         }
         let timeline = debugger.rewind().unwrap();
-        timeline
-            .seek(&mut machine, end.0, &mut |m| {
-                step_instruction(m, &mut monitor);
-            })
-            .unwrap();
+        timeline.seek(&mut machine, end.0, &mut step).unwrap();
         assert_eq!(machine.state_hash(), end.1);
+    }
+
+    /// A trigger on the PC (the host's poke when the firmware gets there) is in the past kept:
+    /// a replay through it finds the machine as the trigger left it, the trigger run once.
+    #[test]
+    fn a_replay_goes_through_a_trigger_on_the_pc() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static FIRED: AtomicUsize = AtomicUsize::new(0);
+        let mut machine = Motherboard::default();
+        let mut monitor = Monitor::default();
+        let mut debugger = DebugServer::offline();
+        debugger.set_rewind(true);
+        assert!(!debugger.is_active());
+        frames(&mut machine, &mut monitor, &mut debugger, 60);
+        // the interrupt's handler: in a frame's middle
+        machine.on_pc(
+            0x0038,
+            Box::new(|machine| {
+                FIRED.fetch_add(1, Ordering::Relaxed);
+                machine.write_byte(0x4000, 0x99);
+            }),
+        );
+        let seen = frames(&mut machine, &mut monitor, &mut debugger, 4);
+        assert_eq!(FIRED.load(Ordering::Relaxed), 1);
+        let mut step = |m: &mut Motherboard| {
+            step_instruction(m, &mut Monitor::default());
+        };
+        for &(t_state, hash) in seen.iter().rev() {
+            let timeline = debugger.rewind().unwrap();
+            timeline.seek(&mut machine, t_state, &mut step).unwrap();
+            assert_eq!(machine.state_hash(), hash, "at T-state {t_state}");
+            assert_eq!(machine.read_byte(0x4000), 0x99);
+        }
+        assert_eq!(FIRED.load(Ordering::Relaxed), 1);
+    }
+
+    /// After frames the debugger did not see (inactive), a step back of an instruction goes to
+    /// the instruction before the machine's, not to the last one the history has.
+    #[test]
+    fn a_step_back_after_a_free_run() {
+        let mut machine = Motherboard::default();
+        let mut monitor = Monitor::default();
+        let mut debugger = DebugServer::offline();
+        debugger.set_rewind(true);
+        debugger.set_recording_history(true);
+        frames(&mut machine, &mut monitor, &mut debugger, 30);
+        debugger.step();
+        run_frame(&mut machine, &mut monitor, Some(&mut debugger), None, FRAME_T_STATES * 2);
+        debugger.set_paused(false);
+        // free: the debugger not active, the history (kept) not followed
+        debugger.set_recording_history(false);
+        assert!(debugger.history().count() > 0);
+        assert!(!debugger.is_active());
+        frames(&mut machine, &mut monitor, &mut debugger, 3);
+        let here = (machine.t_state_counter().value(), machine.state_hash());
+
+        debugger.step_back(bemu_rewind::Grain::Instruction).unwrap();
+        assert!(step_back(&mut debugger, &mut machine, &mut monitor));
+        let back = machine.t_state_counter().value();
+        assert!(back < here.0 && here.0 - back < 100, "{back} for {}", here.0);
+        step_instruction(&mut machine, &mut monitor);
+        assert_eq!((machine.t_state_counter().value(), machine.state_hash()), here);
     }
 
     /// The loop of the debug server without a window does the step back the API asks, and

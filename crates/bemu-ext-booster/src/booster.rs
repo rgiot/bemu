@@ -94,6 +94,10 @@ pub trait SerialLink: Send {
     fn loops_back(&self) -> bool {
         false
     }
+    /// Nothing is connected: a replay sends nothing and receives nothing either.
+    fn unplugged(&self) -> bool {
+        false
+    }
 }
 
 /// The TX wired to the RX.
@@ -123,6 +127,10 @@ impl SerialLink for Unplugged {
 
     fn receive(&mut self) -> Option<u8> {
         None
+    }
+
+    fn unplugged(&self) -> bool {
+        true
     }
 }
 
@@ -873,6 +881,16 @@ impl bemu_chips::expansion_port::DeviceState for Booster {
         *self = saved;
         Ok(())
     }
+
+    /// The bytes of a serial link are the host's: a loopback holds those in flight, a socket
+    /// would send them twice.
+    fn replayable(&self) -> Result<(), String> {
+        if self.link.unplugged() {
+            Ok(())
+        } else {
+            Err("the Booster's serial link is the host's".to_owned())
+        }
+    }
 }
 
 impl ExpansionDevice for Booster {
@@ -919,6 +937,15 @@ mod test {
 
     fn board() -> Booster {
         Booster::new(Model::BoosterPlus)
+    }
+
+    /// A replay cannot run a serial link again: only an unplugged board replays.
+    #[test]
+    fn a_linked_board_is_not_replayable() {
+        use bemu_chips::expansion_port::DeviceState;
+        assert!(board().replayable().is_ok());
+        let linked = board().with_link(Box::new(Loopback::default()));
+        assert!(linked.replayable().is_err());
     }
 
     #[test]

@@ -156,9 +156,14 @@ cards and only the RAM banks written since the one before, compressed: hours of 
 the 256 MB it may take, the oldest forgotten beyond. A step back restores the checkpoint before
 and runs the machine on from it to the instruction asked (the emulation is deterministic: the
 keys, the mouse, a poke happen while the machine stands still, and a checkpoint is taken when it
-runs again), drawing the picture again. Running on from the past forgets the future it left. A
-card that keeps no state of its own, or the M4 with files or sockets open, is named by
-`GET /api/rewind` (`replayable`): its replay may differ.
+runs again), drawing the picture again. Running or stepping on from the past forgets the
+future it left: a step back, then a step forward, then a step back again goes back in the new
+future. Loading a snapshot, another disc, tape or card, another model or a reset forgets the
+past. A replay may differ from what the machine did with a card that keeps no state of its
+own, a Booster whose serial link is plugged (a loopback, a socket), an M4 with files or sockets
+open, or an Albireo with a file open on its key; and the discs are not kept with the past, so a
+disc written since is read as it is now. The stop after a step back tells which, and so does
+`GET /api/rewind` (`replayable`).
 
 The Watch window (Debug > Code and memory > Watch) shows what is typed in it, live: an address
 (`&BE00`), a symbol, or an expression of the breakpoint language (`HL`, `peek(&BE00)+1`, `deek(SP)`), a byte

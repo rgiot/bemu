@@ -8,10 +8,10 @@ license = "MIT OR Apache-2.0"
 publish = false
 
 [dependencies]
+bemu-chips = { path = "../bemu-chips" }
 bemu-core = { path = "../bemu-core" }
 # the RAM banks kept, as their differences with the previous ones (pure Rust: the web build too)
 lz4_flex = "0.11"
 
 [dev-dependencies]
-bemu-chips = { path = "../bemu-chips" }
 bemu-ext-dandanator = { path = "../bemu-ext-dandanator" }

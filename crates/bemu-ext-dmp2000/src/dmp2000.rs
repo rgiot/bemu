@@ -289,6 +289,9 @@ pub struct Dmp2000 {
     /// or a killed window still leaves them).
     #[serde(skip)]
     export_prefix: Option<String>,
+    /// A replay runs (see bemu-rewind): no file is written.
+    #[serde(skip)]
+    replaying: bool,
     /// Bytes came since the last export.
     unexported: bool,
     idle_us: u32,
@@ -360,6 +363,7 @@ impl Dmp2000 {
             strobe_active: false,
             busy_us: 0,
             export_prefix: None,
+            replaying: false,
             unexported: false,
             idle_us: 0,
             parse: Parse::Idle,
@@ -716,7 +720,7 @@ impl Dmp2000 {
 
     #[cfg(not(target_arch = "wasm32"))]
     fn export_now(&self) {
-        let Some(prefix) = &self.export_prefix else {
+        let Some(prefix) = self.export_prefix.as_ref().filter(|_| !self.replaying) else {
             return;
         };
         match self.write_files(prefix) {
@@ -1339,6 +1343,7 @@ impl bemu_chips::expansion_port::DeviceState for Dmp2000 {
         let mut saved: Dmp2000 = bemu_chips::expansion_port::decode_state(state)?;
         std::mem::swap(&mut saved.font, &mut self.font);
         saved.export_prefix = self.export_prefix.take();
+        saved.replaying = self.replaying;
         *self = saved;
         Ok(())
     }
@@ -1346,6 +1351,10 @@ impl bemu_chips::expansion_port::DeviceState for Dmp2000 {
 
 impl PrinterDevice for Dmp2000 {
     bemu_chips::device_state_hooks!();
+
+    fn set_replaying(&mut self, replaying: bool) {
+        self.replaying = replaying;
+    }
 
     fn update(&mut self, port: &PrinterPort) {
         // the byte is taken when /STROBE falls

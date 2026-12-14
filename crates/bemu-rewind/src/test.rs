@@ -153,11 +153,13 @@ fn running_from_the_past_forgets_the_future() {
 #[test]
 fn a_timeline_keeps_to_its_budget() {
     let mut machine = Motherboard::default();
-    let mut timeline = Timeline::new(60_000);
+    // the latest bytes (the RAM's 128K whole) and some frames
+    let budget = 200_000;
+    let mut timeline = Timeline::new(budget);
     for _ in 0..150 {
         run_frame(&mut timeline, &mut machine);
     }
-    assert!(timeline.bytes() <= 60_000, "{} bytes", timeline.bytes());
+    assert!(timeline.bytes() <= budget, "{} bytes", timeline.bytes());
     assert!(timeline.len() < 150);
     let oldest = timeline.oldest_t_state().unwrap();
     assert!(timeline.seek(&mut machine, oldest - 1, &mut step).is_err());
@@ -177,7 +179,7 @@ fn a_timeline_keeps_to_its_budget() {
 #[test]
 fn the_bytes_counted_are_the_bytes_kept() {
     let mut machine = Motherboard::default();
-    let mut timeline = Timeline::new(120_000);
+    let mut timeline = Timeline::new(300_000);
     // a small deterministic generator
     let mut seed = 0x2545_f491_u64;
     let mut random = move |n: usize| {
@@ -195,20 +197,30 @@ fn the_bytes_counted_are_the_bytes_kept() {
                 // a poke: another future
                 machine.write_byte(0x4000 + round, round as u8);
             }
-            1 => timeline.set_budget(40_000 + random(100_000)),
+            1 => timeline.set_budget(180_000 + random(200_000)),
             _ => {}
         }
         run_frame(&mut timeline, &mut machine);
         let kept: usize = timeline.banks.iter().map(History::bytes).sum::<usize>()
             + timeline.board.bytes()
-            + timeline.devices.iter().map(|(_, h)| h.bytes()).sum::<usize>()
+            + timeline
+                .devices
+                .iter()
+                .flat_map(|d| std::iter::once(&d.registers).chain(&d.memory))
+                .map(History::bytes)
+                .sum::<usize>()
             + timeline.len() * CHECKPOINT_BYTES;
         assert_eq!(timeline.bytes(), kept, "round {round}");
         let histories = timeline
             .banks
             .iter()
             .chain([&timeline.board])
-            .chain(timeline.devices.iter().map(|(_, h)| h));
+            .chain(
+                timeline
+                    .devices
+                    .iter()
+                    .flat_map(|d| std::iter::once(&d.registers).chain(&d.memory)),
+            );
         for history in histories {
             assert!(history.versions[0].key, "round {round}");
         }
@@ -269,9 +281,58 @@ fn an_unchanged_card_state_is_kept_once() {
     }
     let per_frame = (timeline.bytes() - first) / 10;
     assert!(per_frame < 1024 + 4 * BANK, "{per_frame} bytes a frame");
-    // its registers change, its flash does not: each version a small difference
-    let device = &timeline.devices[0].1;
-    for version in device.versions.iter().skip(1) {
-        assert!(version.bytes.len() < 4096, "{} bytes", version.bytes.len());
+    // its registers change, its flash does not: kept once
+    let device = &timeline.devices[0];
+    for version in device.registers.versions.iter() {
+        assert!(version.bytes.len() < 256, "{} bytes", version.bytes.len());
     }
+    assert!(device.memory.iter().all(|history| history.versions.len() == 1));
+}
+
+/// Bytes whose length changes (a printer's paper) come back as each version kept, and the
+/// versions after the first stay differences.
+#[test]
+fn a_history_of_changing_lengths() {
+    let mut history = History::new();
+    let mut data = vec![1u8; 100];
+    let mut kept = Vec::new();
+    for id in 0..40u64 {
+        match id % 4 {
+            0 => data.extend(std::iter::repeat_n(id as u8, 50)),
+            1 => data.truncate(data.len() - 30),
+            _ => data[id as usize] ^= 0x5a,
+        }
+        history.store(id, &data);
+        kept.push(data.clone());
+    }
+    for (id, data) in kept.iter().enumerate() {
+        assert_eq!(&history.at(id as u64), data, "version {id}");
+    }
+    assert!(history.versions.iter().filter(|v| v.key).count() <= 2);
+}
+
+/// A poke that puts back the bytes of the checkpoint before (a bank kept once for both) is
+/// what a replay through that checkpoint finds, not what the program had written.
+#[test]
+fn a_poke_back_survives_a_replay() {
+    let mut machine = Motherboard::default();
+    let mut timeline = Timeline::default();
+    timeline.set_lead_in(FRAME_T_STATES);
+    for _ in 0..5 {
+        run_frame(&mut timeline, &mut machine);
+    }
+    // DI; LD A,&55; LD (&4000),A; JR $
+    for (at, byte) in [0xf3, 0x3e, 0x55, 0x32, 0x00, 0x40, 0x18, 0xfe].into_iter().enumerate() {
+        machine.write_byte(0x8000 + at as u16, byte);
+    }
+    machine.write_byte(0x4000, 0);
+    machine.set_pc(0x8000);
+    run_frame(&mut timeline, &mut machine);
+    assert_eq!(machine.read_byte(0x4000), 0x55);
+    // put back as it was: the bank as the checkpoint before kept it
+    machine.write_byte(0x4000, 0);
+    let target = now(&machine) + 100;
+    run_frame(&mut timeline, &mut machine);
+    timeline.seek(&mut machine, target, &mut step).unwrap();
+    assert_eq!(machine.read_byte(0x4000), 0);
 }

@@ -1279,6 +1279,17 @@ impl bemu_chips::expansion_port::DeviceState for Albireo {
         *self = saved;
         Ok(())
     }
+
+    /// The key is the host's: what a replay reads or writes in a file open on it is no more what
+    /// the run did, as the run wrote on it.
+    fn replayable(&self) -> Result<(), String> {
+        match &self.ch376.open {
+            Some(entry) if !entry.directory => {
+                Err("the Albireo has a file open on its key".to_owned())
+            }
+            _ => Ok(()),
+        }
+    }
 }
 
 impl ExpansionDevice for Albireo {

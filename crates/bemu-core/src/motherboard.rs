@@ -64,7 +64,7 @@ pub struct Motherboard {
     pal: Pal,
     ppi: Ppi,
     rom_selector: UpperRomSelector,
-    #[serde(skip)]
+    #[serde(skip, default = "Memory::placeholder")]
     memory: Memory,
     /// The CPC+'s ASIC (its lock, register page, interrupts, DMA): `None` on a CPC.
     asic: Option<Box<bemu_chips::asic::Asic>>,
@@ -1560,6 +1560,10 @@ impl Motherboard {
                 break;
             }
         }
+        // A replay runs again what the triggers did: the edits are in the checkpoints.
+        if self.replaying {
+            return;
+        }
         if let Some((address, hit)) = &mut self.pc_watch {
             *hit |= self.cpu.pc() == *address;
         }
@@ -1607,9 +1611,22 @@ impl Motherboard {
         self.host_edits
     }
 
+    /// Whether a trigger waits for the PC (see [`Self::on_pc`]).
+    pub fn has_pc_trigger(&self) -> bool {
+        self.pc_trigger.is_some()
+    }
+
     /// The machine runs again what it ran (`true`): its writes to the host are left out.
     pub fn set_replaying(&mut self, replaying: bool) {
         self.replaying = replaying;
+        if let Some(port) = &mut self.expansion_port {
+            for device in port.devices_mut() {
+                device.set_replaying(replaying);
+            }
+        }
+        if let Some(device) = self.printer_port.as_mut().and_then(|port| port.device_mut()) {
+            device.set_replaying(replaying);
+        }
     }
 
     /// Run the trigger of [`Self::on_pc`] now (it did not fire: its address was never reached).
@@ -2520,6 +2537,7 @@ impl Motherboard {
     /// Fit or remove a disc interface (a DDI-1 on a 464): AMSDOS as upper
     /// ROM 7 and the FDC on its ports.
     pub fn set_disc_interface(&mut self, fitted: bool) {
+        self.host_changed();
         self.disc_interface = fitted;
         self.memory.set_amsdos(fitted);
     }
@@ -2546,6 +2564,7 @@ impl Motherboard {
                 self.model.name()
             ));
         }
+        self.host_changed();
         self.keyboard_layout = layout;
         self.memory.set_firmware(self.model, layout);
         Ok(())

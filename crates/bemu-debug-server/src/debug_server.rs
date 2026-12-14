@@ -428,6 +428,8 @@ pub struct DebugServer {
     /// The T-state each instruction of the history started at (a step back forgets those run
     /// after the machine's new present).
     history_at: VecDeque<usize>,
+    /// Where the history's last instruction ended (`None`: the machine ran on unseen since).
+    history_end: Option<usize>,
     /// The machine's past, kept while Debug > History > Keep the past is on: a checkpoint each time the machine
     /// runs again ([`Self::before_running`]).
     rewind: Option<bemu_rewind::Timeline>,
@@ -661,6 +663,7 @@ impl DebugServer {
             quit: false,
             history: VecDeque::new(),
             history_at: VecDeque::new(),
+            history_end: None,
             rewind: None,
             host_edits_seen: 0,
             step_back: None,
@@ -917,6 +920,7 @@ impl DebugServer {
             }
             self.history.push_back(executed);
             self.history_at.push_back(self.fetched_at);
+            self.history_end = Some(motherboard.t_state_counter().value());
         }
         // Data accesses of the instruction just executed.
         let accesses = motherboard.take_bus_accesses();
@@ -1430,6 +1434,11 @@ impl DebugServer {
         if let Some(timeline) = &mut self.rewind {
             timeline.record(motherboard);
         }
+        // not active, the debugger does not see the instructions of this run
+        if !self.is_active() {
+            self.fetched = None;
+            self.history_end = None;
+        }
     }
 
     /// Go back by `grain` (the machine pauses there): `Err` without the past kept.
@@ -1444,10 +1453,18 @@ impl DebugServer {
         Ok(())
     }
 
-    /// Where the last instruction of the history started, when it is before `now` (the start a
+    /// Where the last instruction of the history started, when it ended at `now` (the start a
     /// step back of an instruction goes to).
     pub fn previous_instruction_at(&self, now: usize) -> Option<usize> {
-        self.history_at.back().copied().filter(|&at| at < now)
+        self.history_at
+            .back()
+            .copied()
+            .filter(|_| self.history_end == Some(now))
+    }
+
+    /// Whether a step back waits for the frontend (see [`Self::take_step_back`]).
+    pub fn has_step_back(&self) -> bool {
+        self.step_back.is_some()
     }
 
     /// The step back asked, for the frontend: it replays the machine with
@@ -1460,10 +1477,14 @@ impl DebugServer {
     /// the future left, and the clients are told of the stop.
     pub fn stepped_back(&mut self, motherboard: &Motherboard, result: Result<(), String>) {
         let now = motherboard.t_state_counter().value();
-        while self.history_at.back().is_some_and(|&at| at >= now) {
+        let mut end = self.history_end;
+        while let Some(&at) = self.history_at.back().filter(|&&at| at >= now) {
+            end = Some(at);
             self.history_at.pop_back();
             self.history.pop_back();
         }
+        // the history reaches the present only if an instruction of it ended where the machine is
+        self.history_end = end.filter(|&end| end == now);
         let pc = motherboard.pc();
         self.fetched = Some((pc, instruction_bytes(motherboard, pc)));
         self.fetched_at = now;
@@ -1488,6 +1509,7 @@ impl DebugServer {
         self.history_size = size.clamp(1, 100_000);
         self.history.clear();
         self.history_at.clear();
+        self.history_end = None;
     }
 
     pub fn history_size(&self) -> usize {
@@ -1522,6 +1544,7 @@ impl DebugServer {
         // a new run: the instructions and the past before it are of another
         self.history.clear();
         self.history_at.clear();
+        self.history_end = None;
         if let Some(timeline) = &mut self.rewind {
             timeline.clear();
         }

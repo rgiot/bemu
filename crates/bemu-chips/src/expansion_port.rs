@@ -128,6 +128,50 @@ pub trait DeviceState {
     fn replayable(&self) -> Result<(), String> {
         Ok(())
     }
+
+    /// A large memory of the device (a flash, a RAM), which the rewind keeps apart, 16K by 16K
+    /// and only where written, as the CPC's RAM: [`DeviceState::save_registers`] leaves it out.
+    fn memory(&self) -> Option<&[u8]> {
+        None
+    }
+
+    fn memory_mut(&mut self) -> Option<&mut [u8]> {
+        None
+    }
+
+    /// The state without [`DeviceState::memory`] (all of it for a device without one).
+    fn save_registers(&self) -> Vec<u8> {
+        self.save_state()
+    }
+
+    /// Back to a state of [`DeviceState::save_registers`]: the memory is left as it is.
+    fn restore_registers(&mut self, state: &[u8]) -> Result<(), String> {
+        self.restore_state(state)
+    }
+}
+
+/// The state of a device with a [`DeviceState::memory`]: its registers (serde, the memory
+/// skipped), then the memory.
+pub fn encode_with_memory<T: serde::Serialize>(registers: &T, memory: &[u8]) -> Vec<u8> {
+    let mut bytes = encode_state(registers);
+    bytes.extend_from_slice(memory);
+    bytes
+}
+
+/// The registers of [`encode_with_memory`], and its memory when it is of `size` bytes.
+pub fn decode_with_memory<T: serde::de::DeserializeOwned>(
+    state: &[u8],
+    size: usize,
+) -> Result<(T, &[u8]), String> {
+    let (registers, memory) = postcard::take_from_bytes(state)
+        .map_err(|e| format!("a damaged device state: {e}"))?;
+    if memory.len() != size {
+        return Err(format!(
+            "a device state with {} bytes of memory, the device has {size}",
+            memory.len()
+        ));
+    }
+    Ok((registers, memory))
 }
 
 /// [`DeviceState`] for a device whose whole struct is its state (serde), and the hooks of its
@@ -178,6 +222,10 @@ pub fn decode_state<T: serde::de::DeserializeOwned>(state: &[u8]) -> Result<T, S
 }
 
 pub trait ExpansionDevice: Any {
+    /// The machine runs again what it ran (`true`, see bemu-rewind): what the device does to
+    /// the host (files written, bytes sent) is left out meanwhile.
+    fn set_replaying(&mut self, _replaying: bool) {}
+
     /// One tick (16 MHz): the card sees the port's pins (their levels of the previous tick too,
     /// for the edges) and pulls or drives the lines it drives.
     fn tick(&mut self, port: &mut ExpansionPort);
@@ -509,6 +557,10 @@ impl From<PrinterPin> for u64 {
 
 /// A device on the printer port.
 pub trait PrinterDevice: Any {
+    /// The machine runs again what it ran (`true`, see bemu-rewind): what the device does to
+    /// the host (files written, bytes sent) is left out meanwhile.
+    fn set_replaying(&mut self, _replaying: bool) {}
+
     /// The port's pins changed.
     fn update(&mut self, port: &PrinterPort);
 

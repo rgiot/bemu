@@ -478,6 +478,22 @@ impl UpperRomSelector {
     }
 }
 
+impl Memory {
+    /// A memory with no extra page and no ROM: what a machine's state decoded holds in its
+    /// place (the state leaves the memory out), without the cost of the ROMs' copies.
+    pub fn placeholder() -> Self {
+        Memory {
+            main_memory: Page::default(),
+            additional_memory: Vec::new(),
+            upper_roms: Vec::new(),
+            lower_rom: Rom(Bank::default()),
+            cartridge: None,
+            cartridge_disc_rom: false,
+            system_cartridge: false,
+        }
+    }
+}
+
 impl Default for Memory {
     fn default() -> Self {
         let mut roms = vec![Some(Rom::basic_6128())]; // 0
