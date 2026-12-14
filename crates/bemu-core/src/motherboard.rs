@@ -84,10 +84,8 @@ pub struct Motherboard {
     /// a real 6128+).
     cassette_idle: bool,
     /// The expansion port, when a card is plugged on it (a PlayCity).
-    #[serde(skip)]
     expansion_port: Option<Box<ExpansionPort>>,
     /// The printer port, when a device is plugged on it (a Digiblaster).
-    #[serde(skip)]
     printer_port: Option<Box<PrinterPort>>,
     /// A device on the joystick port in place of joystick 1 (an AMX mouse, a light gun): it
     /// answers matrix line 9.

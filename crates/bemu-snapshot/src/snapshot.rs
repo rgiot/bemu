@@ -77,7 +77,9 @@ pub fn save_sna(motherboard: &Motherboard, path: &str) -> Result<(), String> {
 /// does not know:
 /// - `MOBO`: the chips and the board ([`Motherboard::save_state`], private to bemu: refused by
 ///   another version);
-/// - `XRAM`: a large RAM expansion card's banks, 16K each.
+/// - `XRAM`: a large RAM expansion card's banks, 16K each;
+/// - a record for each device that keeps its state, by its own code
+///   ([`DeviceState`](bemu_chips::expansion_port::DeviceState)).
 pub const BEMU_CHUNK: &str = "BEMU";
 
 fn bemu_chunk(motherboard: &Motherboard) -> Vec<u8> {
@@ -95,6 +97,13 @@ fn bemu_chunk(motherboard: &Motherboard) -> Vec<u8> {
         .collect();
     if !card.is_empty() {
         record(b"XRAM", &card);
+    }
+    let (states, missing) = motherboard.device_states();
+    for (code, state) in states {
+        record(&code, &state);
+    }
+    for device in missing {
+        eprintln!("the snapshot does not keep the state of {device}");
     }
     chunk
 }
@@ -130,6 +139,7 @@ fn load_bemu_chunk(motherboard: &mut Motherboard, chunk: &[u8], memory: &[u8]) -
         .iter()
         .find(|(code, _)| code == b"XRAM")
         .map_or(&[][..], |(_, data)| data);
+    motherboard.restore_device_states(&records)?;
     for (bank, data) in motherboard
         .ram_banks_mut()
         .into_iter()

@@ -18,6 +18,7 @@ delegate = "0.5.1"
 ym2149 = "0.9.1"
 # the chips' state, saved in a snapshot's BEMU chunk and in the rewind checkpoints
 serde = { version = "1", features = ["derive"] }
+postcard = { version = "1", default-features = false, features = ["use-std"] }
 smallvec = "1.6.1"
 # the CPC+ cartridges
 cpclib-cpr = { path = "../../../rust.cpcdemotools/cpclib-cpr" }

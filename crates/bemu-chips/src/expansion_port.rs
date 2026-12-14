@@ -110,6 +110,30 @@ const CARD_LINES_IDLE: u64 = ExpansionPin::Neg_INT as u64
 pub const LOADED_INTERRUPT_DELAY_TICKS: i32 = 4;
 
 /// A card plugged on the expansion port.
+/// What a device (a card on the expansion port, a device on the printer or the joystick port)
+/// keeps of its own state in a snapshot's BEMU chunk and in the rewind checkpoints: its
+/// registers, its RAM, its clock; not its media (an SD card's folder, a ROM file), which the
+/// machine's configuration gives again.
+pub trait DeviceState {
+    /// Its record in the BEMU chunk: 4 bytes, the device's own (not `MOBO` nor `XRAM`).
+    fn state_code(&self) -> [u8; 4];
+
+    fn save_state(&self) -> Vec<u8>;
+
+    /// Back to a state of [`DeviceState::save_state`].
+    fn restore_state(&mut self, state: &[u8]) -> Result<(), String>;
+}
+
+/// A device's state as bytes, for [`DeviceState::save_state`] (postcard, bemu's own).
+pub fn encode_state<T: serde::Serialize>(state: &T) -> Vec<u8> {
+    postcard::to_allocvec(state).expect("a device's state encodes")
+}
+
+/// The state of [`encode_state`] back.
+pub fn decode_state<T: serde::de::DeserializeOwned>(state: &[u8]) -> Result<T, String> {
+    postcard::from_bytes(state).map_err(|e| format!("a damaged device state: {e}"))
+}
+
 pub trait ExpansionDevice: Any {
     /// One tick (16 MHz): the card sees the port's pins (their levels of the previous tick too,
     /// for the edges) and pulls or drives the lines it drives.
@@ -143,16 +167,35 @@ pub trait ExpansionDevice: Any {
         false
     }
 
+    /// Its state for the snapshots and the rewind (see [`DeviceState`]); `None`: it has none
+    /// saved yet, so a snapshot leaves it as it is and the rewind is off.
+    fn device_state(&self) -> Option<&dyn DeviceState> {
+        None
+    }
+
+    /// The same, to restore it.
+    fn device_state_mut(&mut self) -> Option<&mut dyn DeviceState> {
+        None
+    }
+
+    /// Its name, to say which device keeps no state.
+    fn device_name(&self) -> &'static str {
+        std::any::type_name::<Self>()
+    }
+
     fn as_any(&self) -> &dyn Any;
     fn as_any_mut(&mut self) -> &mut dyn Any;
 }
 
 /// The expansion port's pins, and the cards plugged on it (daisy-chained: each sees the same
 /// pins).
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct ExpansionPort {
     pins: PinsBuffer,
     /// A card drives the data bus this tick.
     data_driven: bool,
+    /// The cards keep their own state ([`DeviceState`]), not the port.
+    #[serde(skip)]
     devices: Vec<Box<dyn ExpansionDevice>>,
 }
 
@@ -217,6 +260,12 @@ pub struct CpcSide {
 }
 
 impl ExpansionPort {
+    /// Takes the state of `saved`, keeping the cards (they restore their own state).
+    pub fn restore(&mut self, mut saved: ExpansionPort) {
+        saved.devices = std::mem::take(&mut self.devices);
+        *self = saved;
+    }
+
     pub fn plug(&mut self, device: Box<dyn ExpansionDevice>) {
         self.devices.push(device);
     }
@@ -420,6 +469,21 @@ pub trait PrinterDevice: Any {
     /// The port's pins changed.
     fn update(&mut self, port: &PrinterPort);
 
+    /// Its state, as [`ExpansionDevice::device_state`].
+    fn device_state(&self) -> Option<&dyn DeviceState> {
+        None
+    }
+
+    /// The same, to restore it.
+    fn device_state_mut(&mut self) -> Option<&mut dyn DeviceState> {
+        None
+    }
+
+    /// Its name, to say which device keeps no state.
+    fn device_name(&self) -> &'static str {
+        std::any::type_name::<Self>()
+    }
+
     fn sound(&self) -> [f32; 2] {
         [0.0; 2]
     }
@@ -452,6 +516,12 @@ pub struct PrinterPort {
 }
 
 impl PrinterPort {
+    /// Takes the state of `saved`, keeping the device (it restores its own state).
+    pub fn restore(&mut self, mut saved: PrinterPort) {
+        saved.device = self.device.take();
+        *self = saved;
+    }
+
     pub fn plug(&mut self, device: Box<dyn PrinterDevice>) {
         self.device = Some(device);
         self.latch(0);

@@ -46,8 +46,8 @@ impl Motherboard {
             tape: _,
             tape_recorder: _,
             cassette_idle,
-            expansion_port: _,
-            printer_port: _,
+            expansion_port,
+            printer_port,
             joystick_port: _,
             io_write_serviced,
             us,
@@ -95,6 +95,12 @@ impl Motherboard {
             }
         }
         self.fdc.restore(fdc);
+        if let (Some(mine), Some(saved)) = (&mut self.expansion_port, expansion_port) {
+            mine.restore(*saved);
+        }
+        if let (Some(mine), Some(saved)) = (&mut self.printer_port, printer_port) {
+            mine.restore(*saved);
+        }
         self.cassette_idle = cassette_idle;
         self.io_write_serviced = io_write_serviced;
         self.us = us;
@@ -152,6 +158,55 @@ impl Motherboard {
         ]
     }
 
+    /// The state of each device (the cards, the printer port's, the joystick port's), by its
+    /// record code ([`DeviceState`](bemu_chips::expansion_port::DeviceState)), and the names of
+    /// the devices that keep none.
+    pub fn device_states(&self) -> (Vec<([u8; 4], Vec<u8>)>, Vec<&'static str>) {
+        let (mut states, mut missing) = (Vec::new(), Vec::new());
+        let mut add = |state: Option<&dyn bemu_chips::expansion_port::DeviceState>, name| match state {
+            Some(state) => states.push((state.state_code(), state.save_state())),
+            None => missing.push(name),
+        };
+        if let Some(port) = &self.expansion_port {
+            for device in port.devices() {
+                add(device.device_state(), device.device_name());
+            }
+        }
+        if let Some(device) = self.printer_port.as_ref().and_then(|port| port.device()) {
+            add(device.device_state(), device.device_name());
+        }
+        if let Some(device) = &self.joystick_port {
+            add(device.device_state(), device.name());
+        }
+        (states, missing)
+    }
+
+    /// Back to the states of [`Motherboard::device_states`]: each device takes the record of its
+    /// code; one without its record is left as it is.
+    pub fn restore_device_states(&mut self, records: &[([u8; 4], &[u8])]) -> Result<(), String> {
+        let find = |code: [u8; 4]| records.iter().find(|(c, _)| *c == code).map(|(_, data)| *data);
+        let mut restore = |state: Option<&mut dyn bemu_chips::expansion_port::DeviceState>| {
+            if let Some(state) = state {
+                if let Some(data) = find(state.state_code()) {
+                    return state.restore_state(data);
+                }
+            }
+            Ok(())
+        };
+        if let Some(port) = &mut self.expansion_port {
+            for device in port.devices_mut() {
+                restore(device.device_state_mut())?;
+            }
+        }
+        if let Some(device) = self.printer_port.as_mut().and_then(|port| port.device_mut()) {
+            restore(device.device_state_mut())?;
+        }
+        if let Some(device) = &mut self.joystick_port {
+            restore(device.device_state_mut())?;
+        }
+        Ok(())
+    }
+
     /// All the RAM by 16K banks: the machine's (its 64K, then each extra page), then a large
     /// expansion card's.
     pub fn ram_banks(&self) -> Vec<&[u8; 0x4000]> {
@@ -177,6 +232,7 @@ impl Motherboard {
         use std::hash::{Hash, Hasher};
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         self.save_state().hash(&mut hasher);
+        self.device_states().0.hash(&mut hasher);
         for bank in self.ram_banks() {
             bank.hash(&mut hasher);
         }

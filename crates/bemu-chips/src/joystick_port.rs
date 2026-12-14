@@ -58,6 +58,16 @@ pub trait JoystickPortDevice: Any {
     /// Its name, for the interface.
     fn name(&self) -> &'static str;
 
+    /// Its state, as [`crate::expansion_port::ExpansionDevice::device_state`].
+    fn device_state(&self) -> Option<&dyn crate::expansion_port::DeviceState> {
+        None
+    }
+
+    /// The same, to restore it.
+    fn device_state_mut(&mut self) -> Option<&mut dyn crate::expansion_port::DeviceState> {
+        None
+    }
+
     /// Matrix line 9 at `now` (in T-states), `keyboard` being the keyboard's (its bit 7, DEL, is
     /// not the port's).
     fn line(&self, keyboard: u8, now: u64) -> u8;
