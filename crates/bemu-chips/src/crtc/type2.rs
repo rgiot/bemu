@@ -87,12 +87,12 @@ impl CrtcChip for Crtc2 {
         CrtcType::Crtc2
     }
 
-    /// The fastest of the chips: a tick sooner than the CRTC 0 (see the trait). Its interrupt
-    /// is then a tick sooner too, which the Z80 does not see: without an M4 board (INTPOS2,
-    /// INTREP) as with one (INTPOS: LD A,(nn) with D=2 accepted at 3282, as on the CRTC 0
-    /// without M4) it gives the CRTC 0's T-state.
-    fn hs_output_delay_ticks(&self) -> u8 {
-        0
+    /// The real CRTC 2 without an M4 board (INTPOS2, INTREP) takes -4 to -16 ticks; with one (INTPOS:
+    /// LD A,(nn) with D=2 accepted at 3282, as on the CRTC 0 without M4), the board's 4 ticks
+    /// included, -4 or less: -8 for both. (CPCSyntaxError, -4 here, misses INTPOS with the M4 and
+    /// INTPOS2's EX (SP),HL.)
+    fn interrupt_skew_ticks(&self, _core: &Core) -> i32 {
+        -8
     }
 
     fn name(&self) -> &'static str {

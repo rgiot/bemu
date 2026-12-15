@@ -529,9 +529,9 @@ impl Crtc {
     }
 
 
-    /// C0 is on the line's last character (C0=R0).
-    pub fn on_last_character(&self) -> bool {
-        self.core.hcc == self.core.regs[0]
+    /// See [`CrtcChip::interrupt_skew_ticks`].
+    pub fn interrupt_skew_ticks(&self) -> i32 {
+        self.chip.interrupt_skew_ticks(&self.core)
     }
 
     /// Start recording the register writes (diagnostics).

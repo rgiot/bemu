@@ -200,11 +200,6 @@ impl CrtcChip for Crtc1 {
         true
     }
 
-    /// The slowest of the chips: a tick later than the CRTC 0 (see the trait).
-    fn hs_output_delay_ticks(&self) -> u8 {
-        2
-    }
-
     fn zero_r3_cancels_running_hsync(&self) -> bool {
         true
     }
