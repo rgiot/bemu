@@ -531,14 +531,25 @@ pub(crate) const MODE_WRITE_DELAY_TWO_WIDE_TICKS: usize = 5;
 /// clock edge (see [`RESET_CLOCK`]), Shaker BR A's #C4/#CC table is the real CPC's again.
 pub(crate) const ACK_IORQ_TICKS: u32 = 4;
 
-/// The INT line rises 9 ticks after the CRTC's HSYNC ends (the GA already hears of that end
-/// `HSYNC_GA_DELAY_TICKS` late): just before the next microsecond boundary of the CPU, which
-/// samples it there, a microsecond after the end (ACCC 27.6.1, "an interrupt always starts 1 usec
-/// AFTER THE END OF THE HSYNC"). The CPU only sees INT on its microsecond boundaries (on the
-/// character clock edge, see [`RESET_CLOCK`]), so this decides which one: 2 ticks later
-/// and it waited a microsecond more. Measured on Rhino-Raster (EI+HALT, pen writes timed to the
-/// microsecond) with [`GA_WRITE_LATCH_CLOCK`].
-pub(crate) const INTERRUPT_AFTER_HSYNC_TICKS: u32 = 7;
+/// The INT line falls this many ticks after the Gate Array took the end of the HSYNC in (itself
+/// `HSYNC_GA_DELAY_TICKS` after the pin fell): a microsecond after the end (ACCC 27.6.1, "an
+/// interrupt always starts 1 usec AFTER THE END OF THE HSYNC"). The CPU only looks at INT every
+/// 4 ticks, so this decides on which T-state it sees it. Measured on Rhino-Raster (EI+HALT, pen
+/// writes timed to the microsecond) with [`GA_WRITE_LATCH_CLOCK`].
+///
+/// It is the same for every CRTC: the Gate Array does not know which one it is wired to. The
+/// chips do not give the same interrupt T-state all the same (ACCC 27.7.2: the HSYNC ends "more
+/// or less late on a 1/16th MHz scale"), and that comes from their HS pin alone, which each
+/// drives after its own delay (`CrtcChip::hs_output_delay_ticks`). With a CRTC 0 the pin falls
+/// a tick after the character clock, and INT falls on step 5 of the Gate Array's clock: the Z80
+/// sees it on step 6. A CRTC 2 is a tick sooner (step 4, seen on 6 too) and a CRTC 1 a tick
+/// later (step 6, seen on 10: a T-state later than the others).
+pub(crate) const INTERRUPT_AFTER_HSYNC_TICKS: u32 = 3;
+
+/// The longest a CRTC takes to move its HS pin after its VS pin, for two things it decided on
+/// the same character (see `CrtcChip::hs_output_delay_ticks`; the VS pin has no such delay). An
+/// HSYNC edge up to this many ticks after the VSYNC rose is taken as simultaneous with it.
+pub(crate) const HS_AFTER_VS_MAX_TICKS: u8 = 2;
 
 /// The tick of the Gate Array's 16-tick cycle (`clock`) on which it latches a register write:
 /// the 40010 takes it on its own sequencer phase (its write strobe comes from S0 and S7, once per
@@ -1137,10 +1148,11 @@ pub struct GateArray {
     hsync_in: History<bool, 2>,
     hsync_ga: bool,
     hsync_ga_prev: bool,
-    /// The VSYNC pin rose on the previous tick (see `must_execute_tick`'s HSYNC glitch).
-    vsync_rose: bool,
-    /// The VSYNC was compared with the HSYNC on the previous tick: the `hsync_ga` it used.
-    vsync_judged: Option<bool>,
+    /// Ticks since the VSYNC pin rose, while the HSYNC is still watched for what it does
+    /// around that rise (see `pre_tick`).
+    vsync_age: Option<u8>,
+    /// `hsync_ga` on the tick the VSYNC pin rose: the HS pin just before.
+    hsync_before_vsync: bool,
     /// Video mode decided at the last HSYNC end, applied one pixel later.
     pending_mode: Option<VideoMode>,
     /// Ticks left before the pending mode applies (see [`MODE_SWITCH_DELAY_TICKS`])
@@ -1154,8 +1166,8 @@ pub struct GateArray {
     mode_latched: bool,
     /// Ticks left before the INT line rises (see `schedule_interrupt`).
     interrupt_delay: Option<u32>,
-    /// Ticks the CRTC says to add to the INT delay (see `CrtcChip::interrupt_skew_ticks`).
-    interrupt_skew: i32,
+    /// CPC+ only: the HSYNC that just ended did so with its line (see `set_hsync_ended_with_line`).
+    hsync_ended_with_line: bool,
     /// The interrupt requested last is the CPC+'s programmable raster interrupt, not R52's.
     raster_interrupt: bool,
     ack_armed: bool,
@@ -1243,8 +1255,8 @@ impl Default for GateArray {
             abs_tick: 0,
             hsync_in: History::new(false),
             hsync_ga: false,
-            vsync_rose: false,
-            vsync_judged: None,
+            vsync_age: None,
+            hsync_before_vsync: false,
             hsync_ga_prev: false,
             pending_mode: None,
             pending_mode_wait: 0,
@@ -1252,7 +1264,7 @@ impl Default for GateArray {
             mode_history: History::new(VideoMode::Mode1),
             mode_latched: false,
             interrupt_delay: None,
-            interrupt_skew: 0,
+            hsync_ended_with_line: false,
             raster_interrupt: false,
             ack_armed: false,
             ack_countdown: None,
@@ -1467,7 +1479,8 @@ impl GateArray {
     /// HSYNC regardless of the CRTC" - R52 itself counts on the HSYNC end,
     /// only the INT line it raises comes up a microsecond later.
     fn schedule_interrupt(&mut self) {
-        self.interrupt_delay = Some((INTERRUPT_AFTER_HSYNC_TICKS as i32 + self.interrupt_skew).max(1) as u32);
+        let with_line = if self.hsync_ended_with_line { 16 } else { 0 };
+        self.interrupt_delay = Some(INTERRUPT_AFTER_HSYNC_TICKS + with_line);
     }
 
     /// The CRTC HSYNC as the GA sees it (a few pixels late, see
@@ -2067,8 +2080,14 @@ impl GateArray {
         self.blank_late_ticks = ticks;
     }
 
-    pub fn set_interrupt_skew(&mut self, ticks: i32) {
-        self.interrupt_skew = ticks;
+    /// CPC+ only, where the CRTC and the Gate Array are one chip (the ASIC), so this is not a
+    /// wire between two chips: the HSYNC ends on the line's last character (C0=R0). The ASIC
+    /// then ends it for the interrupt with the line, a microsecond later, as it meets the next
+    /// line for the raster interrupt (see `Asic::microsecond`). I-Loop (CPC+, R2=50 and a width
+    /// of 13) times its colour changes along the line from the interrupt: a microsecond
+    /// earlier, every split raster of its play area was 16 pixels left of ACE-DL's.
+    pub fn set_hsync_ended_with_line(&mut self, with_line: bool) {
+        self.hsync_ended_with_line = with_line;
     }
 
     /// The VSYNC pin rises: what the HSYNC pin's level (`pin_active`) changes for the lines
@@ -2112,20 +2131,16 @@ impl Chip for GateArray {
         }
         self.mode_history.push(self.rmr.video_mode());
         let hsync_pin = self.get_pin(GateArrayPin::HSYNC);
-        // The VSYNC pin rose on the previous tick: what the HSYNC was doing then. The CRTC's HS
-        // pin is a tick behind its VS pin (its output delay, see `Core::drive_hs`), so the two
-        // are compared a tick after the VSYNC is seen.
-        let vsync_judged = self.vsync_judged.take();
-        if self.vsync_rose {
-            self.vsync_meets_hsync(hsync_pin, self.hsync_ga_prev);
-            self.vsync_judged = Some(self.hsync_ga_prev);
-        }
-        self.vsync_rose = self.is_upfront(GateArrayPin::VSYNC);
-        if self.vsync_rose {
+        if self.is_upfront(GateArrayPin::VSYNC) {
             //vsync occured
             self.vsync_counter = VSyncCounter::VSync(0);
             self.v26 = Some(0);
             self.vsync_black = true;
+            // what the HSYNC does around this rise is looked at below, over the next ticks
+            self.vsync_age = Some(0);
+            self.v26_ignores_next_end = false;
+            self.vsync_sync_hsyncs = 2;
+            self.vsync_ignores_next_end = false;
         }
 
         // A low of a single tick on the HSYNC pin, between two highs: CRTC 1 ended an HSYNC and
@@ -2163,10 +2178,6 @@ impl Chip for GateArray {
             // (the second HSYNC began when the pin went low, a tick ago)
             self.monitor_hsync_advance =
                 usize::from((self.clock + 16 - HSYNC_RISE_CLOCK - 1) % 16);
-            if let Some(hsync_ga) = vsync_judged {
-                // the VSYNC was compared with the glitch: the HSYNC was running after all
-                self.vsync_meets_hsync(true, hsync_ga);
-            }
         }
 
         // the HSYNC as the GA sees it, a few pixels after the CRTC raised it (the short low
@@ -2174,6 +2185,33 @@ impl Chip for GateArray {
         self.hsync_ga_prev = self.hsync_ga;
         self.hsync_ga = restarted || self.hsync_in.get(HSYNC_GA_DELAY_TICKS - 1);
         self.hsync_in.push(hsync_pin);
+
+        // The VSYNC rose a few ticks ago: was the HSYNC ending, or running, on that character
+        // of the CRTC? The CRTC moves both pins on its character clock, but the HS pin up to
+        // `HS_AFTER_VS_MAX_TICKS` later than the VS pin, depending on the chip. The Gate Array
+        // does not know the chip: it gives the HSYNC that long to move (one tick more here, as
+        // `hsync_ga` is the pin a tick ago).
+        //  - it was high before the VSYNC and falls in that time: it ended with the VSYNC;
+        //  - it is high when that time is over: it runs through the VSYNC's rise, or starts
+        //    with it.
+        if let Some(age) = self.vsync_age {
+            if age == 0 {
+                self.hsync_before_vsync = self.hsync_ga;
+            } else if self.hsync_before_vsync && self.hsync_ga_prev && !self.hsync_ga {
+                self.vsync_meets_hsync(false, true);
+                self.vsync_age = None;
+            }
+            if self.vsync_age.is_some() {
+                if age > HS_AFTER_VS_MAX_TICKS {
+                    if self.hsync_ga {
+                        self.vsync_meets_hsync(true, true);
+                    }
+                    self.vsync_age = None;
+                } else {
+                    self.vsync_age = Some(age + 1);
+                }
+            }
+        }
 
         if let Some(left) = self.interrupt_delay {
             if left <= 1 {

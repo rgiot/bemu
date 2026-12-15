@@ -1259,8 +1259,11 @@ impl Motherboard {
                 asic.note_ga_interrupt(!self.ga.get_pin(GateArrayPin::INTERRUPT));
             }
         }
-        self.ga
-            .set_interrupt_skew(self.crtc.interrupt_skew_ticks());
+        if self.asic.is_some() {
+            // (inside the ASIC: its CRTC and its Gate Array are the same chip)
+            self.ga
+                .set_hsync_ended_with_line(self.crtc.on_last_character());
+        }
         self.ga
             .set_crtc_hsync_two_wide(self.crtc.hsync_blank_window());
         self.ga
@@ -3050,7 +3053,7 @@ mod test {
     #[test]
     fn a_normal_hsync_reaches_the_gate_array_on_its_known_clock_step() {
         // (ticks after `HSYNC_RISE_CLOCK`: each chip's output delay)
-        for (crtc_type, delay) in [(CrtcType::Crtc0, 1), (CrtcType::Crtc1A, 1), (CrtcType::Crtc2, 1)] {
+        for (crtc_type, delay) in [(CrtcType::Crtc0, 1), (CrtcType::Crtc1A, 2), (CrtcType::Crtc2, 0)] {
             let mut builder = MotherboardBuilder::default();
             builder.set_crtc(crtc_type);
             let mut motherboard = builder.build();
