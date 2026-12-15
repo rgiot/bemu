@@ -4,10 +4,7 @@ use bemu_base::bits::*;
 use bemu_base::chip::*;
 use bemu_base::history::History;
 use crate::memory::Flag;
-use array_init::*;
 use delegate::delegate;
-use lazy_static::*;
-
 // https://www.cpc-power.com/cpcarchives/index.php?page=articles&num=47
 // https://www.grimware.org/doku.php/documentations/devices/gatearray
 
@@ -161,45 +158,55 @@ impl Pen {
     }
 }
 
-/// The 8 pens of a mode 2 byte.
-type Mode2Pens = (Pen, Pen, Pen, Pen, Pen, Pen, Pen, Pen);
-
-lazy_static! {
-    /// LUT to retreive the pens in a given byte in mode 0
-    static ref BYTE_TO_MODE0_PENS: [(Pen, Pen); 256] =
-        array_init(|byte|{
-            let pens = cpclib::image::pixels::mode0::byte_to_pens(byte as u8);
-            (Pen::from(pens[0]), Pen::from(pens[1]))
-        });
-
-    /// LUT to retreive the pens in a given byte in mode 1
-    static ref BYTE_TO_MODE1_PENS: [(Pen, Pen, Pen, Pen); 256] =
-    array_init(|byte|{
-        let pens = cpclib::image::pixels::mode1::byte_to_pens(byte as u8);
-        (
-            Pen::from(pens[0]),
-            Pen::from(pens[1]),
-            Pen::from(pens[2]),
-            Pen::from(pens[3]),
-        )
-    });
-
-    /// LUT to retreive the pens in a given byte in mode 2
-    static ref BYTE_TO_MODE2_PENS: [Mode2Pens; 256] =
-    array_init(|byte|{
-        let pens = cpclib::image::pixels::mode2::byte_to_pens(byte as u8);
-        (
-            Pen::from(pens[0]),
-            Pen::from(pens[1]),
-            Pen::from(pens[2]),
-            Pen::from(pens[3]),
-            Pen::from(pens[4]),
-            Pen::from(pens[5]),
-            Pen::from(pens[6]),
-            Pen::from(pens[7]),
-        )
-    });
+/// The pens of each byte, built at compile time: a table built on first use (lazy_static) cost
+/// a check on every pixel. The bits of a byte hold its pixels interleaved, the leftmost pixel in
+/// the high bits: in mode 0, pixel 0 is bits 7, 3, 5, 1 (pen bits 0 to 3) and pixel 1 bits 6, 2,
+/// 4, 0; in mode 1, pixel `p` is bits `7 - p` and `3 - p`; in mode 2, pixel `p` is bit `7 - p`.
+const fn bit(byte: usize, n: usize) -> u8 {
+    ((byte >> n) & 1) as u8
 }
+
+/// Mode 0: the 2 pens of each byte.
+static BYTE_TO_MODE0_PENS: [[u8; 2]; 256] = {
+    let mut table = [[0; 2]; 256];
+    let mut byte = 0;
+    while byte < 256 {
+        table[byte][0] = bit(byte, 7) | bit(byte, 3) << 1 | bit(byte, 5) << 2 | bit(byte, 1) << 3;
+        table[byte][1] = bit(byte, 6) | bit(byte, 2) << 1 | bit(byte, 4) << 2 | bit(byte, 0) << 3;
+        byte += 1;
+    }
+    table
+};
+
+/// Mode 1: the 4 pens of each byte.
+static BYTE_TO_MODE1_PENS: [[u8; 4]; 256] = {
+    let mut table = [[0; 4]; 256];
+    let mut byte = 0;
+    while byte < 256 {
+        let mut pixel = 0;
+        while pixel < 4 {
+            table[byte][pixel] = bit(byte, 7 - pixel) | bit(byte, 3 - pixel) << 1;
+            pixel += 1;
+        }
+        byte += 1;
+    }
+    table
+};
+
+/// Mode 2: the 8 pens of each byte.
+static BYTE_TO_MODE2_PENS: [[u8; 8]; 256] = {
+    let mut table = [[0; 8]; 256];
+    let mut byte = 0;
+    while byte < 256 {
+        let mut pixel = 0;
+        while pixel < 8 {
+            table[byte][pixel] = bit(byte, 7 - pixel);
+            pixel += 1;
+        }
+        byte += 1;
+    }
+    table
+};
 
 /// Content of the INKR register
 #[derive(Debug, serde::Serialize, serde::Deserialize)]
@@ -745,16 +752,16 @@ impl PixelAutomata {
         match (self.step(), self.byte()) {
             (Some(step), Some(byte)) => {
                 let pens = BYTE_TO_MODE0_PENS[byte as usize];
-                match step {
+                Pen::Pen(match step {
                     PixelOrder::Pixel1
                     | PixelOrder::Pixel2
                     | PixelOrder::Pixel3
-                    | PixelOrder::Pixel4 => pens.0,
+                    | PixelOrder::Pixel4 => pens[0],
                     PixelOrder::Pixel5
                     | PixelOrder::Pixel6
                     | PixelOrder::Pixel7
-                    | PixelOrder::Pixel8 => pens.1,
-                }
+                    | PixelOrder::Pixel8 => pens[1],
+                })
             }
             _ => unreachable!(),
         }
@@ -763,12 +770,12 @@ impl PixelAutomata {
         match (self.step(), self.byte()) {
             (Some(step), Some(byte)) => {
                 let pens = BYTE_TO_MODE1_PENS[byte as usize];
-                match step {
-                    PixelOrder::Pixel1 | PixelOrder::Pixel2 => pens.0,
-                    PixelOrder::Pixel3 | PixelOrder::Pixel4 => pens.1,
-                    PixelOrder::Pixel5 | PixelOrder::Pixel6 => pens.2,
-                    PixelOrder::Pixel7 | PixelOrder::Pixel8 => pens.3,
-                }
+                Pen::Pen(match step {
+                    PixelOrder::Pixel1 | PixelOrder::Pixel2 => pens[0],
+                    PixelOrder::Pixel3 | PixelOrder::Pixel4 => pens[1],
+                    PixelOrder::Pixel5 | PixelOrder::Pixel6 => pens[2],
+                    PixelOrder::Pixel7 | PixelOrder::Pixel8 => pens[3],
+                })
             }
             _ => unreachable!(),
         }
@@ -778,16 +785,16 @@ impl PixelAutomata {
         match (self.step(), self.byte()) {
             (Some(step), Some(byte)) => {
                 let pens = BYTE_TO_MODE2_PENS[byte as usize];
-                match step {
-                    PixelOrder::Pixel1 => pens.0,
-                    PixelOrder::Pixel2 => pens.1,
-                    PixelOrder::Pixel3 => pens.2,
-                    PixelOrder::Pixel4 => pens.3,
-                    PixelOrder::Pixel5 => pens.4,
-                    PixelOrder::Pixel6 => pens.5,
-                    PixelOrder::Pixel7 => pens.6,
-                    PixelOrder::Pixel8 => pens.7,
-                }
+                Pen::Pen(match step {
+                    PixelOrder::Pixel1 => pens[0],
+                    PixelOrder::Pixel2 => pens[1],
+                    PixelOrder::Pixel3 => pens[2],
+                    PixelOrder::Pixel4 => pens[3],
+                    PixelOrder::Pixel5 => pens[4],
+                    PixelOrder::Pixel6 => pens[5],
+                    PixelOrder::Pixel7 => pens[6],
+                    PixelOrder::Pixel8 => pens[7],
+                })
             }
             _ => unreachable!(),
         }
@@ -2288,6 +2295,18 @@ impl GateArray {
 mod test {
     use super::*;
 
+    /// The tables built at compile time give each byte the pens cpclib decodes.
+    #[test]
+    fn the_pen_tables_decode_every_byte_as_cpclib() {
+        use cpclib::image::pixels::{mode0, mode1, mode2};
+        for byte in 0..=255u8 {
+            let pens = |list: Vec<cpclib::image::ga::Pen>| list.iter().map(|p| p.number()).collect::<Vec<_>>();
+            assert_eq!(BYTE_TO_MODE0_PENS[byte as usize].to_vec(), pens(mode0::byte_to_pens(byte).to_vec()), "mode 0, {byte:#04x}");
+            assert_eq!(BYTE_TO_MODE1_PENS[byte as usize].to_vec(), pens(mode1::byte_to_pens(byte).to_vec()), "mode 1, {byte:#04x}");
+            assert_eq!(BYTE_TO_MODE2_PENS[byte as usize].to_vec(), pens(mode2::byte_to_pens(byte).to_vec()), "mode 2, {byte:#04x}");
+        }
+    }
+
     #[test]
     fn a_pixel_decoded_again_in_the_new_mode_keeps_its_byte_and_place() {
         let old = PixelAutomata::new(0b1011_0100, VideoMode::Mode1).with_step(PixelOrder::Pixel3);
@@ -2392,14 +2411,14 @@ mod test {
         ] {
             let r = at().reconstruct_for_mode_switch(VideoMode::Mode0, ga);
             let v = r.byte().unwrap();
-            let pen = BYTE_TO_MODE0_PENS[v as usize].1.value();
+            let pen = BYTE_TO_MODE0_PENS[v as usize][1];
             assert_eq!(pen, (pad << 3) | (1 << 1) | 1, "mode 0, pad {pad}");
             assert_eq!(r.step(), Some(&PixelOrder::Pixel5));
         }
         // MODE 3: colour (b1, b5) = (1, 1)
         let r = at().reconstruct_for_mode_switch(VideoMode::Mode3, GateArrayType::Ga40010);
         assert_eq!(
-            BYTE_TO_MODE0_PENS[r.byte().unwrap() as usize].1.value() & 3,
+            BYTE_TO_MODE0_PENS[r.byte().unwrap() as usize][1] & 3,
             0b11
         );
         // MODE 2: pixels b5, b4, b3 then the continuation (b2) on slots 5..8
@@ -2407,10 +2426,10 @@ mod test {
         let pens = BYTE_TO_MODE2_PENS[r.byte().unwrap() as usize];
         assert_eq!(
             [
-                pens.4.value(),
-                pens.5.value(),
-                pens.6.value(),
-                pens.7.value()
+                pens[4],
+                pens[5],
+                pens[6],
+                pens[7]
             ],
             [1, 1, 0, 1]
         );
@@ -2685,10 +2704,10 @@ mod test {
         let automata_palette = *ga.palette();
         assert_eq!(automata_palette, palette);
         let inks = [
-            automata_palette[pens.0.value() as usize],
-            automata_palette[pens.1.value() as usize],
-            automata_palette[pens.2.value() as usize],
-            automata_palette[pens.3.value() as usize],
+            automata_palette[pens[0] as usize],
+            automata_palette[pens[1] as usize],
+            automata_palette[pens[2] as usize],
+            automata_palette[pens[3] as usize],
         ];
         println!("List of inks to use. {:?}", inks);
 
