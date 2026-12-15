@@ -111,6 +111,72 @@ impl std::str::FromStr for CrtcType {
     }
 }
 
+/// A CRTC in settings (JSON...), for `#[serde(with = "bemu_chips::crtc::setting")]` on an
+/// `Option<CrtcType>`: a type number, `1` being a 1A, or a label (`"1A"`, `"1b"`, `"2"`).
+/// Written back as its number, so that a 1A stays `1`, except a 1B: `"1B"`. (The derived
+/// serde of [`CrtcType`] is the machine state's, in snapshots and rewind checkpoints.)
+pub mod setting {
+    use super::CrtcType;
+
+    pub fn serialize<S: serde::Serializer>(
+        crtc: &Option<CrtcType>,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        match crtc {
+            None => serializer.serialize_none(),
+            Some(CrtcType::Crtc1B) => serializer.serialize_str(CrtcType::Crtc1B.label()),
+            Some(crtc) => serializer.serialize_u8(crtc.number()),
+        }
+    }
+
+    pub fn deserialize<'de, D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Option<CrtcType>, D::Error> {
+        struct Visitor;
+        impl<'de> serde::de::Visitor<'de> for Visitor {
+            type Value = Option<CrtcType>;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("a CRTC: 0-4, \"1A\" or \"1B\"")
+            }
+
+            fn visit_none<E: serde::de::Error>(self) -> Result<Self::Value, E> {
+                Ok(None)
+            }
+
+            fn visit_unit<E: serde::de::Error>(self) -> Result<Self::Value, E> {
+                Ok(None)
+            }
+
+            fn visit_some<D: serde::Deserializer<'de>>(
+                self,
+                deserializer: D,
+            ) -> Result<Self::Value, D::Error> {
+                deserializer.deserialize_any(self)
+            }
+
+            fn visit_u64<E: serde::de::Error>(self, number: u64) -> Result<Self::Value, E> {
+                u8::try_from(number)
+                    .map_err(|_| format!("{number} is not a CRTC type (0-4)"))
+                    .and_then(CrtcType::try_from)
+                    .map(Some)
+                    .map_err(E::custom)
+            }
+
+            fn visit_i64<E: serde::de::Error>(self, number: i64) -> Result<Self::Value, E> {
+                u64::try_from(number)
+                    .map_err(|_| E::custom(format!("{number} is not a CRTC type (0-4)")))
+                    .and_then(|number| self.visit_u64(number))
+            }
+
+            fn visit_str<E: serde::de::Error>(self, name: &str) -> Result<Self::Value, E> {
+                name.parse().map(Some).map_err(E::custom)
+            }
+        }
+        deserializer.deserialize_option(Visitor)
+    }
+}
+
 /// What a register read may depend on, gathered by the core.
 pub struct ReadContext<'a> {
     pub registers: &'a Registers,

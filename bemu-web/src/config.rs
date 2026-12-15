@@ -15,8 +15,9 @@ pub struct Config {
     /// "464", "664" or "6128"; a CPC+ (its ASIC is CRTC 3 whatever `crtc` says, and it takes a cartridge,
     /// see `Emulator::insert_cartridge`): "464plus", "6128plus" or "gx4000".
     pub model: Option<String>,
-    /// 0 to 4.
-    pub crtc: Option<u8>,
+    /// 0 to 4 (1 is a 1A), "1A" or "1B".
+    #[serde(deserialize_with = "bemu::crtc::setting::deserialize")]
+    pub crtc: Option<CrtcType>,
     /// "40007", "40008" or "40010".
     pub gate_array: Option<String>,
     /// All the RAM, in KB: 64 to 576 by 64 (the standard extra banks), or 4160 (a 4MB expansion).
@@ -85,7 +86,7 @@ impl Config {
             builder.set_model(model.parse::<CpcModel>()?);
         }
         if let Some(crtc) = self.crtc {
-            builder.set_crtc(CrtcType::try_from(crtc).map_err(|_| format!("crtc must be 0-4, not {crtc}"))?);
+            builder.set_crtc(crtc);
         }
         if let Some(ga) = &self.gate_array {
             builder.set_gate_array_type(match ga.as_str() {
@@ -238,7 +239,10 @@ mod test {
         assert!(mb.has_disc_interface());
 
         assert!(config("{}").unwrap().machine().is_ok(), "all defaults");
-        assert!(config(r#"{"crtc": 5}"#).unwrap().machine().is_err());
+        assert!(config(r#"{"crtc": 5}"#).is_err());
+        assert_eq!(config(r#"{"crtc": 1}"#).unwrap().crtc, Some(CrtcType::Crtc1A));
+        assert_eq!(config(r#"{"crtc": "1a"}"#).unwrap().crtc, Some(CrtcType::Crtc1A));
+        assert_eq!(config(r#"{"crtc": "1B"}"#).unwrap().crtc, Some(CrtcType::Crtc1B));
         assert!(config(r#"{"ramKb": 100}"#).unwrap().machine().is_err());
         assert!(config(r#"{"model": "6129"}"#).unwrap().machine().is_err());
         assert!(config(r#"{"display": "tv"}"#).unwrap().display().is_err());
