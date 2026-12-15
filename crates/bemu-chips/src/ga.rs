@@ -1130,10 +1130,8 @@ pub struct GateArray {
     hsync_pipe: History<bool, HSYNC_GA_DELAY_TICKS>,
     hsync_ga: bool,
     hsync_ga_prev: bool,
-    /// A CRTC HSYNC restarted without being seen low (ACCC 15.3.4), delayed like `hsync_pipe`.
-    restart_pipe: History<bool, HSYNC_GA_DELAY_TICKS>,
-    restart_signal: bool,
-    restart_ga: bool,
+    /// The VSYNC pin rose on the previous tick (see `must_execute_tick`'s HSYNC glitch).
+    vsync_rose: bool,
     /// Video mode decided at the last HSYNC end, applied one pixel later.
     pending_mode: Option<VideoMode>,
     /// Ticks left before the pending mode applies (see [`MODE_SWITCH_DELAY_TICKS`])
@@ -1238,9 +1236,7 @@ impl Default for GateArray {
             abs_tick: 0,
             hsync_pipe: History::new(false),
             hsync_ga: false,
-            restart_pipe: History::new(false),
-            restart_signal: false,
-            restart_ga: false,
+            vsync_rose: false,
             hsync_ga_prev: false,
             pending_mode: None,
             pending_mode_wait: 0,
@@ -2058,11 +2054,6 @@ impl GateArray {
         self.blank_window = self.blank_pipe.delay(window);
     }
 
-    /// The CRTC's HSYNC has just restarted: the Gate Array counts it from its beginning again.
-    pub fn set_crtc_hsync_restarted(&mut self, restarted: bool) {
-        self.restart_signal = restarted;
-    }
-
     pub fn set_blank_window_late_ticks(&mut self, ticks: u8) {
         self.blank_late_ticks = ticks;
     }
@@ -2077,6 +2068,18 @@ impl GateArray {
 
     pub fn set_last_idle_t(&mut self, idle: u8) {
         self.last_idle_t = idle;
+    }
+
+    /// The VSYNC pin rises: what the HSYNC pin's level (`pin_active`) changes for the lines
+    /// and the monitor HSYNCs counted from here.
+    fn vsync_meets_hsync(&mut self, pin_active: bool) {
+        self.v26_ignores_next_end = self.plus.is_none() && !pin_active && self.hsync_ga;
+        self.vsync_sync_hsyncs = if pin_active && self.r52.deref() > &50 {
+            1
+        } else {
+            2
+        };
+        self.vsync_ignores_next_end = !pin_active && self.hsync_ga;
     }
 
     fn handle_cpu_acknowledge_of_interruption(&mut self) {
@@ -2107,30 +2110,44 @@ impl Chip for GateArray {
             self.write_seen = false;
         }
         self.mode_history.push(self.rmr.video_mode());
-        if self.is_upfront(GateArrayPin::VSYNC) {
+        let vsync_rose = self.is_upfront(GateArrayPin::VSYNC);
+        if vsync_rose {
             //vsync occured
             self.vsync_counter = VSyncCounter::VSync(0);
             self.v26 = Some(0);
             self.vsync_black = true;
-            self.v26_ignores_next_end =
-                self.plus.is_none() && !self.get_pin(GateArrayPin::HSYNC) && self.hsync_ga;
-            let pin_active = self.get_pin(GateArrayPin::HSYNC);
-            self.vsync_sync_hsyncs = if pin_active && self.r52.deref() > &50 {
-                1
-            } else {
-                2
-            };
-            self.vsync_ignores_next_end = !pin_active && self.hsync_ga;
+            self.vsync_meets_hsync(self.get_pin(GateArrayPin::HSYNC));
         }
+
+        // A low of a single tick on the HSYNC pin, between two highs: CRTC 1 ended an HSYNC and
+        // started another on the same character (ACCC 15.3.4: "an invisible end of HSYNC, then
+        // immediately reactivate the signal for the GATE ARRAY. The latter then reset to 0 its
+        // internal character counter and sends a second HSYNC monitor").
+        //
+        // The Gate Array is not told about it: it reads it on its pin, from the levels of the
+        // last two ticks it keeps in `hsync_pipe`. Such a short low does not go further in: it
+        // is taken out of the pipe, so nothing downstream sees an end of HSYNC (no line counted,
+        // no mode latched, the display stays black). Only the HSYNC counter starts again from
+        // 0, on the tick the pin is back up, which gives the second monitor HSYNC.
+        //
+        // Any other low of one tick would be read the same way: the Gate Array cannot tell why
+        // the pin moved.
+        const _: () = assert!(HSYNC_GA_DELAY_TICKS >= 2, "the glitch is read on two past levels");
+        let restarted = self.get_pin(GateArrayPin::HSYNC)
+            && !self.hsync_pipe.get(0)
+            && self.hsync_pipe.get(1);
+        if restarted {
+            self.hsync_pipe.set(0, true);
+            if self.vsync_rose {
+                // the VSYNC rose on the glitch: the HSYNC was running after all
+                self.vsync_meets_hsync(true);
+            }
+        }
+        self.vsync_rose = vsync_rose;
 
         // the HSYNC as the GA sees it, a few pixels after the CRTC raised it
         self.hsync_ga_prev = self.hsync_ga;
         self.hsync_ga = self.hsync_pipe.delay(self.get_pin(GateArrayPin::HSYNC));
-        let restart = self.restart_pipe.delay(self.restart_signal);
-        let restarted = restart && !std::mem::replace(&mut self.restart_ga, restart);
-        if !restart {
-            self.restart_ga = false;
-        }
 
         if let Some(left) = self.interrupt_delay {
             if left <= 1 {
@@ -2466,6 +2483,40 @@ mod test {
 
         ga.tick();
         ga.tick();
+    }
+
+    /// ACCC 15.3.4: the HSYNC pin low for a single tick (CRTC 1's chained HSYNC) is not an end
+    /// of HSYNC for the Gate Array (no line counted), and its HSYNC counter starts again.
+    #[test]
+    fn a_one_tick_low_on_hsync_restarts_the_count_without_ending_the_hsync() {
+        let mut ga = GateArray::default();
+        let tick = |ga: &mut GateArray, hsync: bool| {
+            ga.save_pins_state();
+            ga.set_pin(GateArrayPin::HSYNC, hsync);
+            ga.tick();
+        };
+        for _ in 0..40 {
+            tick(&mut ga, true);
+        }
+        let ends = ga.hsync_ends;
+        assert!(matches!(ga.hsync_counter, HSyncCounter::HSync(n) if n > 30));
+        tick(&mut ga, false);
+        tick(&mut ga, true);
+        assert!(matches!(ga.hsync_counter, HSyncCounter::HSync(0)), "counted from 0 again");
+        for n in 1..=8 {
+            tick(&mut ga, true);
+            assert!(ga.hsync_ga(), "the low did not go through");
+            assert!(matches!(ga.hsync_counter, HSyncCounter::HSync(m) if m == n));
+        }
+        assert_eq!(ga.hsync_ends, ends, "no end of HSYNC");
+
+        // two ticks low is an end
+        tick(&mut ga, false);
+        tick(&mut ga, false);
+        for _ in 0..4 {
+            tick(&mut ga, true);
+        }
+        assert_eq!(ga.hsync_ends, ends + 1);
     }
 
     #[test]

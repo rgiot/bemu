@@ -39,8 +39,10 @@ pub struct Core {
     pub vtac: u8,
     /// C3l, the HSYNC character counter.
     pub hsc: u8,
-    /// The HSYNC restarted on this character (ACCC §15.3.4).
-    pub hsync_restarted: bool,
+    /// The HSYNC ended and started again on this character (ACCC §15.3.4, CRTC 1): the HS pin
+    /// is low for one tick, then comes back (see [`Core::end_hs_glitch`]). Inside the chip the
+    /// HSYNC already runs again.
+    pub(super) hs_glitch: bool,
     /// The frame is in its vertical adjustment (R5 lines and/or the interlace line).
     pub(super) in_vertical_adjust: bool,
     /// An extra interlace line follows the R5 lines of this frame.
@@ -151,7 +153,7 @@ impl Default for Core {
             hdc: 0,
             vtac: 0,
             hsc: 0,
-            hsync_restarted: false,
+            hs_glitch: false,
             in_vertical_adjust: false,
             interlace_extra_line: false,
             vsync_skips_first_line_end: false,
@@ -220,9 +222,23 @@ impl Core {
         self.set_pin(pin, false);
     }
 
-    /// Check if the CRTC as generated a HSYNC
+    /// The HSYNC runs. The HS pin follows it, except for the one tick it stays low between two
+    /// chained HSYNCs (see [`Core::end_hs_glitch`]).
     pub fn hsync(&self) -> bool {
-        self.get_pin(CrtcPin::HS)
+        self.get_pin(CrtcPin::HS) || self.hs_glitch
+    }
+
+    /// The HS pin comes back up, one tick after the HSYNC that chained dropped it.
+    ///
+    /// ACCC §15.3.4: on CRTC 1, when C0=R2 falls on the character an HSYNC ends, the chip "has
+    /// time to generate an invisible end of HSYNC, then immediately reactivate the signal". The
+    /// Gate Array is told nothing: all it gets is this short low on its HSYNC pin, from which it
+    /// works out by itself that a new HSYNC began.
+    pub(super) fn end_hs_glitch(&mut self) {
+        if self.hs_glitch {
+            self.hs_glitch = false;
+            self.on(CrtcPin::HS);
+        }
     }
 
     /// The VSYNC is running (a ghost VSYNC of CRTC 2 runs without the VS pin).

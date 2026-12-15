@@ -413,9 +413,10 @@ pub trait CrtcChip: Debug + Send {
         true
     }
 
-    /// ACCC §15.3.4: and CRTC 1 drops the signal and raises it again too fast to be seen, so the
-    /// Gate Array counts that second HSYNC from there. The others hold it, in one piece.
-    fn shows_chained_hsync_to_ga(&self) -> bool {
+    /// ACCC §15.3.4: and CRTC 1 drops the HS pin and raises it again too fast to be seen on the
+    /// screen (one tick here), which is enough for the Gate Array to count a second HSYNC from
+    /// there. The others hold the pin up, in one piece.
+    fn drops_hs_between_chained_hsyncs(&self) -> bool {
         false
     }
 
