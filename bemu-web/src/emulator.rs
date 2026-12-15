@@ -10,7 +10,7 @@ use bemu::csl_runner::{CslReport, CslRunner, MemFiles, ScreenshotSink};
 use bemu::frame::{ScriptStep, FRAME_T_STATES};
 use bemu::disc_image::{load_disc_bytes, DiscImage};
 use bemu::display::{CrtProfile, DisplayMode};
-use bemu::fdc::{DriveKind, FdcDrive};
+use bemu::fdc::FdcDrive;
 use bemu::input::{HostInput, HostKey, HostKeyboard};
 use bemu::monitor::Monitor;
 use bemu::pacer::{Env, Pacer};
@@ -40,9 +40,10 @@ fn carry_card<T: bemu::expansion_port::ExpansionDevice>(old: &mut Motherboard, n
 }
 
 fn build_machine(config: &Config) -> Result<Motherboard, JsError> {
+    let kinds = config.drive_kinds().map_err(|e| JsError::new(&e))?;
     let mut motherboard = config.machine().map_err(|e| JsError::new(&e))?.build();
-    for drive in [FdcDrive::A, FdcDrive::B] {
-        motherboard.fdc_mut().set_drive_kind(drive, DriveKind::ThreeAndHalfInch);
+    for (drive, kind) in [FdcDrive::A, FdcDrive::B].into_iter().zip(kinds) {
+        motherboard.fdc_mut().set_drive_kind(drive, kind);
     }
     Ok(motherboard)
 }

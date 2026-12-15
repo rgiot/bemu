@@ -102,6 +102,7 @@ export async function enter(panel) {
       // a CPC+'s CRTC is its ASIC
       item.crtcs || /plus|gx4000/.test(item.config?.model ?? '') ? null : `CRTC ${item.config?.crtc ?? 0}`,
       item.config?.ramKb ? `${item.config.ramKb}K` : null,
+      item.config?.driveA ? `${item.config.driveA}" drive A` : null,
       item.config?.playcity ? 'PlayCity' : null,
       item.config?.mouse ? { gunstick: 'Gunstick light gun', kempston: 'Kempston mouse', amx: 'AMX mouse' }[item.config.mouse] : null,
     ].filter(Boolean).join(', ');

@@ -7,7 +7,7 @@ use bemu::motherboard::{CpcModel, MotherboardBuilder};
 use bemu::ppi::Brand;
 use serde::Deserialize;
 
-/// `{ model, crtc, gateArray, ramKb, discInterface, playcity, digiblaster, dmp2000, dmp2000Charset, willyOpl3, mouse, language, brand, display, curvature, blackLevel }`, each optional:
+/// `{ model, crtc, gateArray, ramKb, discInterface, driveA, driveB, playcity, digiblaster, dmp2000, dmp2000Charset, willyOpl3, mouse, language, brand, display, curvature, blackLevel }`, each optional:
 /// a 6128 with its own disc interface, CRTC 0, Gate Array 40010, ctm display by default.
 #[derive(Deserialize, Default, Clone, Debug)]
 #[serde(rename_all = "camelCase", default, deny_unknown_fields)]
@@ -23,6 +23,10 @@ pub struct Config {
     pub ram_kb: Option<usize>,
     /// A disc interface fitted (a DDI-1 on a 464) or removed; the model's own if unset.
     pub disc_interface: Option<bool>,
+    /// The drives: "3" (a CPC's own: one head, the disc turned by hand), "3.5" (double sided,
+    /// its side chosen by the FDC: the default, which reads every disc image) or "gotek".
+    pub drive_a: Option<String>,
+    pub drive_b: Option<String>,
     /// A PlayCity plugged (two more AYs and a CTC).
     pub playcity: Option<bool>,
     /// A Digiblaster plugged (a DAC on the printer port).
@@ -188,6 +192,18 @@ impl Config {
         self.keyboard.as_deref().unwrap_or("symbolic").parse()
     }
 
+    /// The kinds of drives A and B (see `drive_a`).
+    pub fn drive_kinds(&self) -> Result<[bemu::fdc::DriveKind; 2], String> {
+        use bemu::fdc::DriveKind;
+        let kind = |name: &Option<String>, drive: &str| match name.as_deref() {
+            None | Some("3.5") => Ok(DriveKind::ThreeAndHalfInch),
+            Some("3") => Ok(DriveKind::ThreeInch),
+            Some("gotek") => Ok(DriveKind::Gotek),
+            Some(other) => Err(format!("{drive} must be \"3\", \"3.5\" or \"gotek\", not {other:?}"))
+        };
+        Ok([kind(&self.drive_a, "driveA")?, kind(&self.drive_b, "driveB")?])
+    }
+
     pub fn black_level(&self) -> u8 {
         self.black_level.unwrap_or(8)
     }
@@ -247,6 +263,15 @@ mod test {
         assert_eq!(french.keyboard_layout(), bemu::keyboard::KeyboardLayout::French);
         assert!(config(r#"{"language": "fr", "model": "464"}"#).unwrap().machine().is_err());
         assert!(config(r#"{"language": "de"}"#).unwrap().machine().is_err());
+    }
+
+    #[test]
+    fn the_drives_are_3_5_unless_asked() {
+        use bemu::fdc::DriveKind::*;
+        assert_eq!(config("{}").unwrap().drive_kinds().unwrap(), [ThreeAndHalfInch, ThreeAndHalfInch]);
+        let asked = config(r#"{"driveA": "3", "driveB": "gotek"}"#).unwrap();
+        assert_eq!(asked.drive_kinds().unwrap(), [ThreeInch, Gotek]);
+        assert!(config(r#"{"driveA": "5.25"}"#).unwrap().drive_kinds().is_err());
     }
 
     #[cfg(feature = "ext-willy")]

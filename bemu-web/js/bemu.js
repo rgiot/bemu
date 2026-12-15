@@ -155,7 +155,7 @@ export class WorkerTransport {
 export class Bemu {
     /**
      * An emulator in `target`: a canvas, or an element a canvas is added to (filling it).
-     * `config`: { model, crtc, gateArray, ramKb, discInterface, brand, display, blackLevel, keyboard }.
+     * `config`: { model, crtc, gateArray, ramKb, discInterface, driveA, driveB, brand, display, blackLevel, keyboard }.
      * `options`: { webgpu (true), worker (true), wasmUrl, audioContext, fullscreenKey ('F11', or null), autoStart (false) }.
      * With `worker`, the emulation runs in a Web Worker when the browser can draw in one.
      */

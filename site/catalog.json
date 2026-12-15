@@ -18,7 +18,7 @@
  },
  {
   "id": "batman-forever",
-  "title": "Batman Forever (Batman Group)",
+  "title": "Batman Forever (Batman Group), 3\" discs",
   "category": "Demos",
   "description": "The Batman Group's megademo, on its 3\" discs: the script turns the disc when asked.",
   "files": [
@@ -26,11 +26,30 @@
   ],
   "config": {
    "model": "6128",
-   "crtc": 0
+   "crtc": 0,
+   "driveA": "3"
   },
   "start": {
    "kind": "csl",
    "csl": "validation/demos/batman/batman_3.csl"
+  }
+ },
+ {
+  "id": "batman-forever-35",
+  "title": "Batman Forever (Batman Group), 3.5\" disc",
+  "category": "Demos",
+  "description": "The one-disc version: it needs a double-sided 3.5\" drive A (on a 3\" drive it says WRONG DISK FOR YOUR CONFIGURATION).",
+  "files": [
+   "validation/demos/batman/batman_forever.zip"
+  ],
+  "config": {
+   "model": "6128",
+   "crtc": 0,
+   "driveA": "3.5"
+  },
+  "start": {
+   "kind": "csl",
+   "csl": "validation/demos/batman/batman_35.csl"
   }
  },
  {
@@ -536,6 +555,28 @@
    "kind": "disc",
    "disc": "validation/Benediction/bnd4_package.dsk",
    "type": "RUN\"#MENU\"\n"
+  }
+ },
+ {
+  "id": "blocus",
+  "title": "Bloc Us (Benediction & Brainstorm)",
+  "category": "Demos",
+  "description": "A 2011 demo by Benediction and Brainstorm.",
+  "files": [
+   "validation/demos/blocus/BlocUs(2011)(Benediction-Brainstorm).dsk"
+  ],
+  "crtcs": [
+   0,
+   1
+  ],
+  "config": {
+   "model": "6128",
+   "crtc": 0
+  },
+  "start": {
+   "kind": "disc",
+   "disc": "validation/demos/blocus/BlocUs(2011)(Benediction-Brainstorm).dsk",
+   "type": "RUN\"-BLOC.US\"\n"
   }
  },
  {
@@ -1387,6 +1428,56 @@
    "kind": "disc",
    "disc": "validation/AmstradDiag/AmstradDiag.dsk",
    "type": "RUN\"DIAG.BIN\"\n"
+  }
+ },
+ {
+  "id": "sonic",
+  "title": "Sonic the Hedgehog (2025)",
+  "category": "Games",
+  "description": "A 2025 homebrew GX4000 cartridge: multiplexed hardware sprites, soft scroll, palette gradients.",
+  "files": [
+   "validation/games/sonic/Sonic the Hedgehog (UK) (64K) (2025) [Original].cpr"
+  ],
+  "config": {
+   "model": "gx4000"
+  },
+  "start": {
+   "kind": "cartridge",
+   "cartridge": "validation/games/sonic/Sonic the Hedgehog (UK) (64K) (2025) [Original].cpr"
+  }
+ },
+ {
+  "id": "klax",
+  "title": "Klax (Domark, 1990)",
+  "category": "Games",
+  "description": "A CPC+ cartridge game.",
+  "files": [
+   "validation/games/Klax (1990)(Domark).zip"
+  ],
+  "config": {
+   "model": "6128plus"
+  },
+  "start": {
+   "kind": "cartridge",
+   "cartridge": "validation/games/Klax (1990)(Domark).zip",
+   "entry": "Klax (1990)(Domark).cpr"
+  }
+ },
+ {
+  "id": "prehistorik2",
+  "title": "Prehistorik II (Titus, 1993)",
+  "category": "Games",
+  "description": "Uses the CPC+ raster interrupt on a Plus (it also runs on an older CPC).",
+  "files": [
+   "validation/games/Prehistorik II (UK,F,G) (1993) [CPC CPC+] [Original].dsk"
+  ],
+  "config": {
+   "model": "6128plus"
+  },
+  "start": {
+   "kind": "disc",
+   "disc": "validation/games/Prehistorik II (UK,F,G) (1993) [CPC CPC+] [Original].dsk",
+   "type": "RUN\"DISC\"\n"
   }
  }
 ]
