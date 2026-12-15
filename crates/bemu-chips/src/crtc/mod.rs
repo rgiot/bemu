@@ -637,6 +637,16 @@ impl Crtc {
         self.chip.vsync_width(self.regs[3])
     }
 
+    /// `Some(blank)` while R3l=2: the Gate Array's blanking follows this window instead of the HSYNC pin
+    pub fn hsync_blank_window(&self) -> Option<bool> {
+        self.chip.hsync_blank_window(&self.core)
+    }
+
+    /// See [`CrtcChip::blank_window_late_ticks`].
+    pub fn blank_window_late_ticks(&self) -> u8 {
+        self.chip.blank_window_late_ticks()
+    }
+
     /// HSync width in chars; `None` when no HSYNC is produced.
     fn hsync_width(&self) -> Option<u8> {
         self.chip.hsync_width(self.regs[3])
@@ -655,12 +665,14 @@ impl Crtc {
         let hsync_before = core.hsync();
         if core.hsync() {
             core.hsc = (core.hsc + 1) & 0x0f;
+            chip.hsync_counted(core);
             let r3l = core.regs[3] & 0x0f;
             if core.hsc == r3l {
                 chip.hsync_ended(core);
                 core.stop_hsync();
             }
         }
+        chip.character_starts(core);
 
         core.hcc = core.hcc.wrapping_add(1);
         core.hdc = core.hdc.wrapping_add(1);
@@ -770,11 +782,13 @@ impl Crtc {
 
         // ACCC 15.1: during a HSYNC the C0=R2 condition is not managed, so a HSYNC cannot restart
         // within a HSYNC (and a zero width produces none on the chips that treat it that way)
+        chip.before_hsync_check(core);
         if core.hcc == core.regs[2]
             && !core.hsync()
             && !chip.hsync_start_blocked()
             && chip.hsync_width(core.regs[3]).is_some()
         {
+            chip.hsync_starting(core);
             // ACCC §15.3.4: C0=R2 on the character the HSYNC ends: C3l is not zeroed
             if hsync_before && chip.keeps_c3_when_hsync_chains() {
                 // (the pin goes low for a tick, though the HSYNC runs again)
@@ -1879,6 +1893,18 @@ mod test {
         }
     }
 
+    /// CRTC 0: R2 rewritten to the next character with R3l=2 still blanks one character
+    /// ahead of the HSYNC (Shaker AR B1).
+    #[test]
+    fn test_crtc0_two_wide_hsync_after_late_r2() {
+        let mut crtc = crtc_with(CrtcType::Crtc0, &[(3, 0x82)]);
+        while !(crtc.hcc == 10 && !crtc.hsync()) {
+            crtc.update_memory_address();
+        }
+        crtc.do_write_register(2, 11);
+        assert_eq!(crtc.hsync_blank_window(), Some(true));
+    }
+
     /// ASICs: R2 is not delayed like most registers, and an R2 equal to the character that is
     /// ending is too late (Shaker AR A and B).
     #[test]
@@ -1902,8 +1928,26 @@ mod test {
         }
     }
 
-    /// CRTC 0: an HSYNC whose counter goes round past 2 and meets R3l=2 later runs on to there
-    /// (Shaker AY C).
+    /// CRTC 0: an R2.JIT HSYNC with R3l=2 has no early window, it is blanked to its end
+    /// (Shaker AR A).
+    #[test]
+    fn test_crtc0_two_wide_r2_jit_stays_blanked() {
+        let mut crtc = crtc_with(CrtcType::Crtc0, &[(3, 0x82)]);
+        while !(crtc.hcc == 10 && !crtc.hsync()) {
+            crtc.update_memory_address();
+        }
+        crtc.do_write_register(2, 10);
+        let mut characters = 0;
+        while crtc.hsync() {
+            assert_eq!(crtc.hsync_blank_window(), None, "{characters} characters on");
+            crtc.update_memory_address();
+            characters += 1;
+        }
+        assert_eq!(characters, 2);
+    }
+
+    /// CRTC 0: an HSYNC whose counter goes round past 2 and meets R3l=2 later is not a
+    /// two characters wide one: it stays blanked to its end (Shaker AY C).
     #[test]
     fn test_crtc0_wrapped_hsync_ending_on_two() {
         let mut crtc = crtc_with(CrtcType::Crtc0, &[(3, 0x8a)]);
@@ -1913,6 +1957,7 @@ mod test {
         crtc.do_write_register(3, 0x82);
         let mut characters = 0;
         while crtc.hsync() {
+            assert_eq!(crtc.hsync_blank_window(), None, "{characters} characters on");
             crtc.update_memory_address();
             characters += 1;
         }

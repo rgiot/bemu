@@ -50,6 +50,21 @@ pub struct Crtc0 {
     /// ACCC §13.2.2: the line reached C0=2, which validates the VSYNC test of the next C0=0
     /// (cancelled there): with R0<2 no VSYNC starts.
     vsync_authorized: bool,
+    /// Characters left of the blanking window of an R3l=2 HSYNC, which the Gate Array draws a
+    /// character before the CRTC's pulse (see `hsync_blank_window`)
+    early_blank_chars: u8,
+    /// The running HSYNC began as an R3l=2 one (its character-early blanking window was opened)
+    two_wide_pulse: bool,
+    /// Characters during which an R3l=2 just written is "just before the pulse" (see
+    /// `hsync_starting`).
+    r3_just_two: u8,
+    /// The HSYNC was started by an R2.JIT: it blanks itself, as on the other CRTCs (Shaker AR A:
+    /// an R3l=2 one stayed black for one of its two characters only).
+    late_pulse: bool,
+    /// Ticks into its character at which a write opened the early window
+    window_late_ticks: u8,
+    /// C3l went past 2 during the running HSYNC (see `hsync_counted`).
+    passed_two: bool,
     /// The HSYNC ended as C0 reached its current value: C0=R2 is not looked at on that character
     /// (Shaker AT E: R2 moved during the pulse to where it ends does not start another one; CRTCs
     /// 1-4 start it, AT E and BCOPY A there).
@@ -359,6 +374,36 @@ impl CrtcChip for Crtc0 {
         {
             self.r0_enlarge_steps_c4 = true;
         }
+        if r == 3 && self.hsync_is_two_wide(core) && previous.r3l != 2 {
+            self.r3_just_two = 2;
+        }
+        // R2.JIT (see `Crtc::do_write_register`): the pulse starts now, with no early window
+        if r == 2 && !core.hsync() && core.hcc == core.regs[2] {
+            self.late_pulse = true;
+        }
+        // R2 moved to the next character with R3l already 2: its early window opens now (Shaker
+        // AR B1, as on AMSpiriT and a real CPC); the black still starts with the character
+        if r == 2
+            && self.hsync_is_two_wide(core)
+            && !core.hsync()
+            && (if core.hcc == core.regs[0] { 0 } else { core.hcc.wrapping_add(1) }) == core.regs[2]
+        {
+            if self.early_blank_chars == 0 {
+                self.window_late_ticks = core.phase_ticks;
+            }
+            self.early_blank_chars = 2;
+            self.two_wide_pulse = true;
+        }
+        // an early window of an R3l=2 HSYNC that turns out wide (R3 raised on the very
+        // character R2 names, HBL's main sync) is not drawn early
+        if r == 3
+            && self.early_blank_chars > 0
+            && core.hcc == core.regs[2]
+            && !self.hsync_is_two_wide(core)
+        {
+            self.early_blank_chars = 0;
+            self.two_wide_pulse = false;
+        }
         if r == 6 {
             if self.counters_frozen {
                 core.latch_r6_in_frozen_line();
@@ -397,6 +442,18 @@ impl CrtcChip for Crtc0 {
 
     // ---- HSYNC ----
 
+    fn hsync_counted(&mut self, core: &mut Core) {
+        // an R3l=2 written during the pulse (HBL's panel: R3=7 then 2 on C0=R2+1) makes it a
+        // short pulse too, not blanked from then on - if it still ends at 2 (written later, C3l
+        // has passed 2 and the pulse runs on: Shaker AY C keeps it black, also once the 4-bit
+        // counter has wrapped below 2 again)
+        if core.hsc > 2 {
+            self.passed_two = true;
+        } else if self.hsync_is_two_wide(core) && !self.passed_two && !self.late_pulse {
+            self.two_wide_pulse = true;
+        }
+    }
+
     fn new_character(&mut self, _core: &mut Core) {
         self.hsync_ended_on_char = false;
     }
@@ -405,12 +462,64 @@ impl CrtcChip for Crtc0 {
         self.hsync_ended_on_char = true;
     }
 
+    fn character_starts(&mut self, _core: &mut Core) {
+        self.early_blank_chars = self.early_blank_chars.saturating_sub(1);
+        self.r3_just_two = self.r3_just_two.saturating_sub(1);
+    }
+
+    /// R3l=2: the Gate Array blanks and takes the mode a character before the pulse (AMSpiriT
+    /// probe on HBL's R3=2 pulses), the pulse itself keeps its place for the interrupt counter.
+    /// The character before the pulse is the last of the line when R2=0 (Overflow's "Hi-Tech"
+    /// preview, R0=24 and R3=2 at R2=0: the pulse was not blanked, a block of the screen showed
+    /// where AMSpiriT and CPCEC have black).
+    fn before_hsync_check(&mut self, core: &mut Core) {
+        if self.hsync_is_two_wide(core)
+            && (if core.hcc == core.regs[0] { 0 } else { core.hcc.wrapping_add(1) }) == core.regs[2]
+            && !core.hsync()
+        {
+            self.window_late_ticks = 0;
+            self.early_blank_chars = 2;
+            self.two_wide_pulse = true;
+        }
+        if !core.hsync() {
+            self.late_pulse = false;
+            self.passed_two = false;
+            if self.early_blank_chars == 0 {
+                self.two_wide_pulse = false;
+            }
+        }
+    }
+
     fn hsync_start_blocked(&self) -> bool {
         self.hsync_ended_on_char
     }
 
     fn r3_write_restarts_hsync(&self, core: &Core) -> bool {
         self.hsync_ended_on_char && core.hcc == core.regs[2]
+    }
+
+    fn hsync_starting(&mut self, core: &mut Core) {
+        // R3l=2 written just before the pulse (HBL's panel writes R3=2 on C0=R2-1): too late for
+        // the early window, the pulse itself is still not blanked
+        if self.hsync_is_two_wide(core) && (self.r3_just_two > 0 || self.early_blank_chars > 0) {
+            self.two_wide_pulse = true;
+        }
+    }
+
+    fn hsync_blank_window(&self, core: &Core) -> Option<bool> {
+        if self.early_blank_chars > 0 {
+            Some(true)
+        } else {
+            (self.two_wide_pulse && core.hsync()).then_some(false)
+        }
+    }
+
+    fn blank_window_late_ticks(&self) -> u8 {
+        self.window_late_ticks
+    }
+
+    fn hsync_is_two_wide(&self, core: &Core) -> bool {
+        self.hsync_width(core.regs[3]) == Some(2)
     }
 
     // ---- lines and frames ----

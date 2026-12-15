@@ -440,13 +440,25 @@ pub trait CrtcChip: Debug + Send {
         1
     }
 
+    /// A character of the running HSYNC has been counted (C3l is up to date).
+    fn hsync_counted(&mut self, _core: &mut Core) {}
+
     /// The HSYNC has just ended (its last character).
     fn hsync_ended(&mut self, _core: &mut Core) {}
+
+    /// Each character, once the HSYNC count is done and before C0 moves.
+    fn character_starts(&mut self, _core: &mut Core) {}
+
+    /// Before C0=R2 is looked at, each character.
+    fn before_hsync_check(&mut self, _core: &mut Core) {}
 
     /// C0=R2 does not start an HSYNC on this character.
     fn hsync_start_blocked(&self) -> bool {
         false
     }
+
+    /// An HSYNC is starting (C0=R2).
+    fn hsync_starting(&mut self, _core: &mut Core) {}
 
     /// R3l rewritten now starts a new HSYNC that goes on counting C3l: the HSYNC ended on this
     /// character, where C0=R2 again (ACCC §15.3.3, CRTC 0).
@@ -458,6 +470,22 @@ pub trait CrtcChip: Debug + Send {
     /// data bus against the Z80: the lines are ANDed (PALA14B: only the real 6128's CRTC 1 does it;
     /// the photos of a CRTC 0 and a CRTC 2 show the Z80's byte intact).
     fn drives_bus_in_a_write(&self) -> bool {
+        false
+    }
+
+    /// `Some(blank)` while R3l=2 on CRTC 0: the Gate Array's blanking follows this window
+    /// instead of the HSYNC pin.
+    /// Ticks by which the blanking window opened after the character it covers began.
+    fn blank_window_late_ticks(&self) -> u8 {
+        0
+    }
+
+    fn hsync_blank_window(&self, _core: &Core) -> Option<bool> {
+        None
+    }
+
+    /// R3l=2 on a CRTC 0: its HSYNC is too short for the monitor (see the Gate Array).
+    fn hsync_is_two_wide(&self, _core: &Core) -> bool {
         false
     }
 
