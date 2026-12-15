@@ -497,6 +497,13 @@ pub trait CrtcChip: Debug + Send {
         false
     }
 
+    /// C0 wrapping from 255 to 0 (an R0 lowered under C0) starts the display again like a line
+    /// start. ACCC 17.1: not on CRTC 0, "yet to be verified on the other CRTC's"; only the
+    /// C0=R0 comparison enables it (Longshot, CPCWiki, 11.12.2026, likely on CRTC 2 too).
+    fn c0_wrap_enables_display(&self) -> bool {
+        true
+    }
+
     /// C0 has just gone back to 0 through R0, before anything is counted (CRTC 0's R0=0 freeze).
     fn line_wraps(&mut self, _core: &mut Core) {}
 

@@ -746,12 +746,14 @@ impl Crtc {
         // character of `second_byte_is_border`.
         let skew = chip.display_skew(core.regs[8]);
         let replaced_by_r0 = chip.anticipates_border_byte() && core.hcc == core.regs[0];
+        let wrapped = core.hcc == 0 && !line_end;
         core.border_history.rotate_right(1);
         // ACCC §17.3-§17.5: on every CRTC the BORDER R1 is a state set by the C0=R1 equality (or
         // R1=0), cleared when a line starts; raising R1 afterwards does not bring the display back
         // before the next line, and an R1 lowered under C0 does not set it (Shaker AO_H on CRTC
-        // 2, 3, 4: R1=0 then R1=40 during a line)
-        if core.hcc == 0 {
+        // 2, 3, 4: R1=0 then R1=40 during a line); C0 back to 0 by a 255 -> 0 wrap is no line
+        // start on the chips that say so (ACCC 17.1)
+        if core.hcc == 0 && !(wrapped && !chip.c0_wrap_enables_display()) {
             core.r1_zero_late = false;
             core.r1_latch = false;
         }
@@ -2331,6 +2333,92 @@ mod test {
                     );
                 }
             }
+        }
+    }
+
+    /// ACCC 17.1: C0 back to 0 by a 255 -> 0 wrap (R0 lowered under C0) does not start the
+    /// display again on CRTC 0 and 2: only a line start (C0=R0) does. CRTC 1 is not verified.
+    #[test]
+    fn test_c0_wrap_keeps_the_border() {
+        for (kind, display) in [
+            (CrtcType::Crtc0, false),
+            (CrtcType::Crtc1A, true),
+            (CrtcType::Crtc2, false),
+        ] {
+            let mut crtc = crtc_with(kind, &[]);
+            while !(crtc.vcc == 2 && crtc.hcc == 50) {
+                crtc.update_memory_address();
+            }
+            let lines = crtc.line_ends;
+            crtc.do_write_register(0, 20);
+            step_until_hcc(&mut crtc, 5);
+            assert_eq!(crtc.line_ends, lines, "{kind:?}: no line end before the wrap");
+            assert_eq!(crtc.get_pin(CrtcPin::DE), display, "{kind:?}");
+            step_until_hcc(&mut crtc, 0);
+            step_until_hcc(&mut crtc, 5);
+            assert!(crtc.get_pin(CrtcPin::DE), "{kind:?}: the next line displays");
+        }
+    }
+
+    /// ACCC 19.5.4 (1.12, Longshot on CPCWiki): with the parity frozen (R6 > R4), R6 written with
+    /// the value of C4 in the middle of a line and put back before the line ends still sets
+    /// ParityR6: the next frame has the other parity (CRTC 0 and 2).
+    #[test]
+    fn test_r6_written_with_c4_sets_the_parity() {
+        for kind in [CrtcType::Crtc0, CrtcType::Crtc2] {
+            let mut crtc = crtc_with(kind, &[(8, 1), (6, 50)]);
+            let mut parities = vec![];
+            for frame in 0..6 {
+                while crtc.vcc == 0 {
+                    crtc.update_memory_address();
+                }
+                if frame == 3 {
+                    while !(crtc.vcc == 10 && crtc.hcc == 12) {
+                        crtc.update_memory_address();
+                    }
+                    crtc.do_write_register(6, 10);
+                    step_until_hcc(&mut crtc, 18);
+                    crtc.do_write_register(6, 50);
+                }
+                while crtc.vcc != 0 {
+                    crtc.update_memory_address();
+                }
+                parities.push(crtc.core.parity_frame);
+            }
+            // (each entry is the parity of the frame starting after that loop)
+            let p = parities[2];
+            assert_eq!(parities[1], p, "{kind:?}: frozen {parities:?}");
+            assert_eq!(parities[3..], [!p, !p, !p], "{kind:?}: {parities:?}");
+        }
+    }
+
+    /// ACCC 12.4.1 (Shaker C7 on the real CPC 2): R9 written with C9 on the row C4=R4, while the
+    /// HSYNC runs, still makes the line the frame's last one.
+    #[test]
+    fn test_crtc2_r9_written_during_hsync_ends_the_frame() {
+        let mut crtc = crtc_with(CrtcType::Crtc2, &[(4, 1)]);
+        while !(crtc.vcc == 1 && crtc.vlc == 1 && crtc.hcc == crtc.regs[2] + 2) {
+            crtc.update_memory_address();
+        }
+        assert!(crtc.hsync());
+        crtc.do_write_register(9, 1);
+        step_until_hcc(&mut crtc, 0);
+        assert_eq!((crtc.vcc.value(), crtc.vlc.value()), (0, 0));
+    }
+
+    /// ACCC 12.4.1: on C0==0 of a CRTC 2 last line, R4 written with another value is in time for
+    /// the evaluation: the line is not a last one, C4 goes on.
+    #[test]
+    fn test_crtc2_r4_written_on_c0_zero_undoes_the_last_line() {
+        for (r4, c4_next) in [(38, 0), (10, 39)] {
+            let mut crtc = crtc_with(CrtcType::Crtc2, &[]);
+            while !(crtc.vcc == crtc.regs[4] && crtc.vlc == crtc.regs[9] && crtc.hcc == 0) {
+                crtc.update_memory_address();
+            }
+            crtc.do_write_register(4, r4);
+            step_until_hcc(&mut crtc, 1);
+            step_until_hcc(&mut crtc, 0);
+            assert_eq!(crtc.vcc.value(), c4_next, "R4={r4}");
         }
     }
 }
