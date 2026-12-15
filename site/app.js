@@ -46,7 +46,8 @@ export async function mountEmulator(screen, config, options = {}) {
     throw new DOMException('superseded', 'AbortError');
   }
   placeholder?.remove();
-  current = { emu, screen };
+  const bar = screen.parentElement.querySelector('.indicators');
+  current = { emu, screen, stopIndicators: bar ? indicators(emu, bar) : null };
   window.emu = emu; // for the browser's console
   return emu;
 }
@@ -54,11 +55,51 @@ export async function mountEmulator(screen, config, options = {}) {
 /** The emulator of the open tab destroyed, its picture removed. */
 export function unmountEmulator() {
   if (!current) return;
-  const { emu, screen } = current;
+  const { emu, screen, stopIndicators } = current;
   current = null;
+  stopIndicators?.();
   emu.destroy();
   for (const canvas of screen.querySelectorAll('canvas')) canvas.remove();
   if (window.emu === emu) delete window.emu;
+}
+
+/**
+ * The drive light and the frame rate of `emu` in `bar` (an `.indicators` element under the picture).
+ * The light is on while the drive's motor runs, and bright while sectors move (each transfer the
+ * controller begins keeps it bright a moment). Returns what stops them.
+ */
+function indicators(emu, bar) {
+  const led = document.createElement('span');
+  led.className = 'led';
+  const drive = document.createElement('span');
+  drive.textContent = 'Drive';
+  const rate = document.createElement('span');
+  rate.className = 'rate';
+  bar.replaceChildren(led, drive, rate);
+  bar.hidden = false;
+  let transfers = emu.driveTransfers;
+  let brightUntil = 0;
+  let frame = 0;
+  const tick = (now) => {
+    if (emu.driveTransfers !== transfers) {
+      transfers = emu.driveTransfers;
+      brightUntil = now + 150;
+    }
+    led.classList.toggle('on', Boolean(emu.driveActive));
+    led.classList.toggle('busy', now < brightUntil);
+    frame = requestAnimationFrame(tick);
+  };
+  frame = requestAnimationFrame(tick);
+  const onStats = ({ fps, speed }) => {
+    rate.textContent = `${fps.toFixed(0)} frames/s, ${speed.toFixed(2)}× real time`;
+  };
+  emu.on('stats', onStats);
+  return () => {
+    cancelAnimationFrame(frame);
+    emu.off('stats', onStats);
+    bar.replaceChildren();
+    bar.hidden = true;
+  };
 }
 
 /** The emulator of the open tab, if any. */
@@ -101,9 +142,18 @@ for (const pre of document.querySelectorAll('pre')) {
 
 let openTab = null;
 
-async function show(name) {
-  if (!(name in TABS)) name = 'about';
-  if (name === openTab) return;
+/** Shows a tab, or the tab holding the element of that id (an anchor inside it). */
+async function show(hash) {
+  let name = hash;
+  let anchor = null;
+  if (!(name in TABS)) {
+    anchor = hash ? document.getElementById(hash) : null;
+    name = anchor?.closest('[role="tabpanel"]')?.id ?? 'about';
+  }
+  if (name === openTab) {
+    anchor?.scrollIntoView();
+    return;
+  }
   const leaving = openTab && TABS[openTab];
   openTab = name;
   for (const tab of document.querySelectorAll('[role="tab"]')) {
@@ -113,7 +163,8 @@ async function show(name) {
   leaving?.leave?.();
   generation++;
   unmountEmulator();
-  window.scrollTo(0, 0);
+  if (anchor) anchor.scrollIntoView();
+  else window.scrollTo(0, 0);
   try {
     await TABS[name]?.enter?.(document.getElementById(name));
   } catch (error) {

@@ -3,7 +3,6 @@
 import { mountEmulator, currentEmulator, unlockAudio } from '../app.js';
 
 let catalog = null;
-let screenshotUrls = [];
 
 /** The catalog of `catalog.json`, loaded once. */
 async function loadCatalog() {
@@ -35,8 +34,11 @@ async function scriptOf(item, crtc) {
     const path = start.csl.replaceAll('{crtc}', String(crtc));
     const response = await fetch(url(path));
     if (!response.ok) throw new Error(`${path}: ${response.status}`);
-    // one script alone: a script that chains to the next one (Shaker, CRTC after CRTC) stops here
-    const text = (await response.text()).replace(/^\s*csl_load\b.*$/gim, '');
+    // one script alone: a script that chains to the next one (Shaker, CRTC after CRTC) stops here;
+    // its screenshots (what the regression tests compare) are not taken: the picture is there to see
+    const text = (await response.text())
+      .replace(/^\s*csl_load\b.*$/gim, '')
+      .replace(/^\s*screenshot(_name)?\b.*$/gim, '');
     return { text, dir: path.split('/').slice(0, -1).join('/') };
   }
   // a script of our own: BASIC first (a few seconds of the firmware's start), then the media
@@ -61,7 +63,6 @@ export async function enter(panel) {
   const crtcSelect = panel.querySelector('#validation-crtc');
   const info = panel.querySelector('#validation-info');
   const status = panel.querySelector('#validation-status');
-  const shots = panel.querySelector('#validation-shots');
   const display = panel.querySelector('#validation-display');
   const screen = panel.querySelector('#validation-screen');
   const say = (text) => { status.textContent = text; };
@@ -124,9 +125,6 @@ export async function enter(panel) {
     const item = picked();
     describe(item);
     if (!item) return;
-    for (const old of screenshotUrls) URL.revokeObjectURL(old);
-    screenshotUrls = [];
-    shots.replaceChildren();
     const crtc = item.crtcs ? Number(crtcSelect.value) : item.config?.crtc;
     const config = { ...item.config, display: display.value, menu: false };
     if (crtc !== undefined) config.crtc = crtc;
@@ -134,16 +132,6 @@ export async function enter(panel) {
     try {
       const emu = await mountEmulator(screen, config);
       emu.on('error', (error) => say(`error: ${error.message ?? error}`));
-      emu.on('screenshot', ({ name, png }) => {
-        const figure = document.createElement('figure');
-        const img = document.createElement('img');
-        const link = URL.createObjectURL(new Blob([png], { type: 'image/png' }));
-        screenshotUrls.push(link);
-        img.src = link;
-        img.alt = name;
-        figure.append(img, name);
-        shots.append(figure);
-      });
       emu.on('csl-done', (report) => {
         if (currentEmulator() !== emu) return;
         say(report.error ? `script error: ${report.error}` : `${item.title}: the script is over, the machine runs on`);

@@ -30,14 +30,19 @@
       <h1>bemu, the Benediction emulator</h1>
       <p class="lead">An Amstrad CPC and CPC+ emulator in Rust, built for demo makers. The same code runs on
         the desktop, on Android, in RetroArch, and in any web page as a WebAssembly library.</p>
+      <p class="note"><strong>Accuracy first, speed second.</strong> bemu emulates the machine cycle by cycle,
+        down to what the CRTC and the Gate Array do at each microsecond, so that demos relying on the
+        hardware's corners show what a real CPC shows. That costs computing power: in a browser it keeps
+        up only on a powerful computer. Elsewhere, and for everyday use, the
+        <a href="#native">native version</a> is faster and does more (debugger, expansions, files on your disc).</p>
       <div class="cta">
         <a class="primary" href="#full">Try it now</a>
         <a href="#validation">Run a demo or a test</a>
-        <a href="https://github.com/rgiot/bemu/releases/tag/latest">Downloads</a>
+        <a href="#native">Native version</a>
       </div>
     </div>
     <figure>
-      <img src="screenshots/hbl.webp" alt="The HBL intro by Benediction running in bemu" width="768" height="544">
+      <img src="screenshots/hbl.webp" alt="The HBL intro by Benediction running in bemu" width="768" height="580">
       <figcaption>The HBL intro by Benediction</figcaption>
     </figure>
   </div>
@@ -51,6 +56,21 @@
     <div><h3>Expansions</h3><p>PlayCity, Digiblaster, M4, Albireo, Nova, Dandanator, DMP2000 printer, mice and the Gunstick light gun.</p></div>
     <div><h3>For developers</h3><p>Debugger windows, breakpoints on code, memory, I/O and the beam, stepping back in time, an HTTP debug API, CSL scripts.</p></div>
   </div>
+
+  <h2 id="native">The native version</h2>
+  <p>Faster than the web build, with the debugger, every expansion and the files of your computer. Development
+    builds, made after each change (<a href="https://github.com/rgiot/bemu/releases/tag/latest">all files</a>,
+    <a href="https://github.com/rgiot/bemu/blob/master/doc/MANUAL.md">manual</a>):</p>
+  <ul class="downloads">
+    <li>Linux x86-64: <a href="https://github.com/rgiot/bemu/releases/download/latest/bemu-linux-x86_64.tar.gz">bemu-linux-x86_64.tar.gz</a></li>
+    <li>macOS ARM64: <a href="https://github.com/rgiot/bemu/releases/download/latest/bemu-macos-arm64.tar.gz">bemu-macos-arm64.tar.gz</a></li>
+    <li>Windows x86-64: <a href="https://github.com/rgiot/bemu/releases/download/latest/bemu-windows-x86_64.zip">bemu-windows-x86_64.zip</a>,
+      ARM64: <a href="https://github.com/rgiot/bemu/releases/download/latest/bemu-windows-aarch64.zip">bemu-windows-aarch64.zip</a></li>
+    <li>Android: <a href="https://github.com/rgiot/bemu/releases/download/latest/bemu-droid.apk">bemu-droid.apk</a></li>
+    <li>RetroArch core: <a href="https://github.com/rgiot/bemu/releases/download/latest/bemu-libretro-linux-x86_64.tar.gz">Linux</a>,
+      <a href="https://github.com/rgiot/bemu/releases/download/latest/bemu-libretro-macos-arm64.tar.gz">macOS</a>,
+      <a href="https://github.com/rgiot/bemu/releases/download/latest/bemu-libretro-windows-x86_64.zip">Windows</a></li>
+  </ul>
 
   <h2>Put a CPC in your page</h2>
   <p>The web build is a small JavaScript module, <code>bemu.js</code>, with a WebAssembly core. Download
@@ -143,6 +163,7 @@ emu.start();</code></pre>
   <div class="emu-layout">
     <div>
       <div class="screen" id="light-screen"><div class="placeholder">Starting the emulator…</div></div>
+      <div class="indicators" hidden></div>
       <p class="status" id="light-status"></p>
     </div>
     <form class="controls" id="light-controls" onsubmit="return false">
@@ -211,8 +232,8 @@ applyButton.onclick = () =&gt; emu.configure({ model: model.value, crtc: Number(
   <div class="emu-layout">
     <div>
       <div class="screen" id="validation-screen"><div class="placeholder">Pick something to run.</div></div>
+      <div class="indicators" hidden></div>
       <p class="status" id="validation-status"></p>
-      <div class="shots" id="validation-shots"></div>
     </div>
     <div class="controls picker">
       <label class="block">Content <select id="validation-item"><option value="">Choose…</option></select></label>
