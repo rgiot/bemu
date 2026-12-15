@@ -930,6 +930,15 @@ impl Monitor {
             }
             return;
         }
+        // A sync on time drains what is left of the earlier pulls, as the phase of a real oscillator
+        // relaxes once its syncs come back where it expects them. Kept, the fifths of rare one-tick
+        // errors piled up and moved the line a whole tick every few frames: S&KOH's part 1 (322-line
+        // frames, one sync a tick early per frame, 285 lines without any) then took the syncs of the
+        // next frame for late ones, lost the lock and its second-sync pull, and the picture jumped
+        // half a microsecond every sixth frame, which AMSpiriT Lite does not show.
+        if error == 0 {
+            self.pll_rem = self.pll_rem * 4 / 5;
+        }
         if error.abs() > 2 {
             self.pll_active = 12;
         } else if self.pll_active > 0 {
@@ -1356,6 +1365,36 @@ mod test {
                 pair[1].line
             );
         }
+    }
+
+    /// S&KOH's part 1: syncs on a few lines of each frame only, one of them a tick early, the others
+    /// on time. Its pulls must not pile up from frame to frame: the line keeps its phase (it moved a
+    /// tick every five frames, and the next frame's syncs came too late to be followed).
+    #[test]
+    fn a_rare_sync_a_tick_early_does_not_drift_the_line() {
+        let mut mon = Monitor::default();
+        frame(&mut mon, 312, 64);
+        frame(&mut mon, 312, 64);
+        mon.log_beam();
+        let mut phases = vec![];
+        for _ in 0..30 {
+            for l in 0..312 {
+                // (syncs on a few lines only, as in S&KOH: the oscillator runs free on the others)
+                let vsync = l < 16;
+                let at = match l {
+                    30 => 735,
+                    16..=40 => 736,
+                    _ => usize::MAX - 100,
+                };
+                for t in 0..RASTER_LINE_LENGTH {
+                    let hsync = t >= at && t < at + 64;
+                    mon.receive((100., 0., 0.).into(), Sync { vsync, hsync });
+                }
+            }
+            let log = mon.take_beam_log();
+            phases.push(log.iter().find(|l| l.line == 200).map(|l| l.start % 1024));
+        }
+        assert!(phases.windows(2).all(|p| p[0] == p[1]), "{phases:?}");
     }
 
     /// What a Cool Weekend's waving surfer: the HSYNC comes 40 ticks late for a few lines. The oscillator, which runs out before each of these syncs, is
