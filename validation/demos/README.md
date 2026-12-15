@@ -25,6 +25,7 @@ takes a screenshot every 5 seconds:
 
 `../../examples/probe_pc_sample.rs` lists what the Z80 is doing when a demo waits (the ovfprev prompt is a BASIC INPUT).
 | rewired | Da Boxon Team, (re)Wired (BND 26, pouet 107256), a CPC+ intro (`--model 6128plus`, `RUN"RE-WIRED"`). A plasma made of one SSCR, SPLT and SSA write a line, a straight rubber bar the scroll is compensated for, and 2 lines in mode 2 (RMR writes at C0=20 and C0=39) between the mode 0 plasma and the mode 1 logo. The bar must be at the same X on those lines (CPCEC and a real CPC+ agree): the discrete Gate Array shows mode 2 one pixel before the other modes, the ASIC does not | `RUN"RE-WIRED"` |
+| barbar | Benediction, BarBar (Sundown 2016, pouet 67791), a CPC+ intro (`--model 6128plus`). `RUNME` on the disc is not the one to run | `RUN"#BARBAR"` |
 | amazing | Logon System, The Amazing Megademo (rev 2, 2021; cpcrulez.fr/f/9ta). All CRTCs: it prints `CRTC 0 detected`, then a one-line rupture (RVI/RVLL) intro with a QR code page | `RUN"AMAZING"` |
 | camenbert4 | Mortel, Camenbert 4 (C-Meeting 2004, scene.org). Loader says `CRTC n DETECTED` on a real machine; bemu (CRTC 1) says `EMULATOR DETECTED : CRTC 1` and the plasma is green where AMSpiriT draws a rainbow: a good test of the limits | `RUN"-CAMENB4"` |
 | stillone | iMPACT, Still The One (2023). Needs CRTC 1 and the 512K DK'tronics RAM (`memory_exp 4`, CSL v1.1) | `RUN"STO.BAS"` |

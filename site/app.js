@@ -90,8 +90,14 @@ function indicators(emu, bar) {
     frame = requestAnimationFrame(tick);
   };
   frame = requestAnimationFrame(tick);
+  // The figures of the last few seconds, averaged: a second's count depends on where the frames
+  // fall against the second's ends, and a second catching up on a slow one counts 51 or 52.
+  const recent = [];
   const onStats = ({ fps, speed }) => {
-    rate.textContent = `${fps.toFixed(0)} frames/s, ${speed.toFixed(2)}× real time`;
+    recent.push({ fps, speed });
+    if (recent.length > 4) recent.shift();
+    const mean = (key) => recent.reduce((sum, s) => sum + s[key], 0) / recent.length;
+    rate.textContent = `${mean('fps').toFixed(0)} frames/s, ${mean('speed').toFixed(2)}× real time`;
   };
   emu.on('stats', onStats);
   return () => {
