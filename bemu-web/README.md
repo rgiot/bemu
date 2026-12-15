@@ -98,7 +98,8 @@ slower.
   - `worker` (default `true`): runs the emulation in a Web Worker; `emu.threaded` tells which mode is used. Without WebGPU (or with a software adapter) the CRT shaders run on WebGL 2 when it exists, else Canvas 2D shows the raw picture only.
   - `wasmUrl`: where `bemu_web_bg.wasm` is, if not next to `bemu.js`.
   - `audioContext`: an `AudioContext` created during a user gesture, to satisfy browser autoplay
-    policies while the emulator loads asynchronously. The emulator owns and closes it after
+    policies while the emulator loads asynchronously: the sound then starts as soon as the emulator
+    runs, without waiting for a click in it. The emulator owns and closes it after
     successful creation; if `Bemu.create` fails, the caller remains responsible for closing it.
   - `fullscreenKey` (default `'F11'`, or `null` for none).
   - `turboKey` (default `'F10'`, or `null` for none): toggles full speed, see "Speed".
@@ -280,7 +281,7 @@ setTimeout(() => emu.setSpeed(1), 10000); // back to real time once it has loade
   - Function keys and Ctrl/Meta shortcuts are left to the browser, except the emulator's own:
     `F10` (full speed) and `F11` (fullscreen), which the options can change or turn off.
 - **Sound:** browsers only allow it after a click or a key, so it starts with the first click or
-  key in the emulator. AudioWorklet also needs HTTPS or localhost; errors are reported through
+  key in the emulator, or as soon as it runs when the page passed an `audioContext` made in a click. AudioWorklet also needs HTTPS or localhost; errors are reported through
   `'audio-error'` and in the console.
 - **Fullscreen:** the browser's Fullscreen API on the canvas.
 
