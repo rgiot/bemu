@@ -99,7 +99,8 @@ export async function enter(panel) {
     }
     const machine = [
       { '464': 'CPC 464', '664': 'CPC 664', '6128': 'CPC 6128', '464plus': '464+', '6128plus': '6128+', gx4000: 'GX4000' }[item.config?.model ?? '6128'],
-      item.crtcs ? null : `CRTC ${item.config?.crtc ?? 0}`,
+      // a CPC+'s CRTC is its ASIC
+      item.crtcs || /plus|gx4000/.test(item.config?.model ?? '') ? null : `CRTC ${item.config?.crtc ?? 0}`,
       item.config?.ramKb ? `${item.config.ramKb}K` : null,
       item.config?.playcity ? 'PlayCity' : null,
       item.config?.mouse ? { gunstick: 'Gunstick light gun', kempston: 'Kempston mouse', amx: 'AMX mouse' }[item.config.mouse] : null,
@@ -158,7 +159,7 @@ export async function enter(panel) {
       }
       if (currentEmulator() === emu) {
         say(`${item.title}: running`);
-        emu.canvas.focus();
+        emu.canvas.focus({ preventScroll: true });
       }
     } catch (error) {
       if (error?.name !== 'AbortError') say(error.message ?? String(error));

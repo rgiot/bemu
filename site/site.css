@@ -39,6 +39,7 @@
 }
 
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 body {
   margin: 0;
   background: var(--bg);
@@ -111,6 +112,9 @@ table.api td, table.api th { border-top: 1px solid var(--line); padding: 6px 8px
 /* the emulators */
 .screen {
   width: 100%;
+  /* the whole picture in the window, under the header */
+  max-width: calc((100vh - 140px) * 768 / 544);
+  margin: 0 auto;
   aspect-ratio: 768 / 544;
   background: #000;
   border-radius: 8px;

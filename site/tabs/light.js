@@ -54,7 +54,7 @@ export async function enter(panel) {
     if (!action) return;
     try {
       await actions[action]();
-      if (action !== 'fullscreen') emu.canvas.focus();
+      if (action !== 'fullscreen') emu.canvas.focus({ preventScroll: true });
     } catch (error) {
       say(error.message ?? String(error));
     }
@@ -63,7 +63,7 @@ export async function enter(panel) {
     if (event.key === 'Enter') {
       event.preventDefault();
       actions.type();
-      emu.canvas.focus();
+      emu.canvas.focus({ preventScroll: true });
     }
   };
   // a CPC+'s CRTC is its ASIC (3), and only a CPC+ has one
@@ -92,7 +92,7 @@ export async function enter(panel) {
       await insertFile(emu, file);
       say(`${file.name} inserted${/\.dsk$|\.zip$/i.test(file.name) ? ': type cat, then run"name' : ''}`);
       emu.start();
-      emu.canvas.focus();
+      emu.canvas.focus({ preventScroll: true });
     } catch (error) {
       say(error.message ?? String(error));
     }

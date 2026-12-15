@@ -20,7 +20,7 @@ export async function enter(panel) {
   emu.on('audio-error', (error) => say(`no sound: ${error.message ?? error}`));
   await emu.plugM4();
   emu.start();
-  emu.canvas.focus();
+  emu.canvas.focus({ preventScroll: true });
   say(`running on ${emu.backend}`);
   dropZone(panel.querySelector('#full-drop'), emu, say);
 }
@@ -40,7 +40,7 @@ function dropZone(zone, emu, say) {
         say(`${file.name} inserted`);
       }
       emu.start();
-      emu.canvas.focus();
+      emu.canvas.focus({ preventScroll: true });
     } catch (error) {
       say(error.message ?? String(error));
     }

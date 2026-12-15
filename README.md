@@ -12,7 +12,7 @@
 
 *The HBL intro by Benediction*
 
-[Features](#features) · [Screenshots](#screenshots) · [Accuracy](#accuracy) · [Download](#download) · [Quick start](#quick-start) · [Manual](doc/MANUAL.md)
+**[Try it in your browser](https://rgiot.github.io/bemu/)** · [Features](#features) · [Screenshots](#screenshots) · [Accuracy](#accuracy) · [Download](#download) · [Quick start](#quick-start) · [Manual](doc/MANUAL.md)
 
 </div>
 
