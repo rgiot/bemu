@@ -8,7 +8,9 @@ export async function enter(panel) {
   const say = (text) => { status.textContent = text; };
   say('');
   const value = (name) => form.elements[name].value;
-  const machine = () => ({ model: value('model'), crtc: Number(value('crtc')) });
+  // the CRTC as the select says it: 0, '1A', '1B', 2, 3 or 4
+  const crtc = () => (/^\d$/.test(value('crtc')) ? Number(value('crtc')) : value('crtc'));
+  const machine = () => ({ model: value('model'), crtc: crtc() });
 
   const emu = await mountEmulator(panel.querySelector('#light-screen'), {
     ...machine(),
@@ -61,7 +63,7 @@ export async function enter(panel) {
   const isPlus = () => /plus|gx4000/.test(value('model'));
   form.elements.model.onchange = () => {
     if (isPlus()) form.elements.crtc.value = '3';
-    else if (value('crtc') === '3') form.elements.crtc.value = '1';
+    else if (value('crtc') === '3') form.elements.crtc.value = '1A';
     form.elements.crtc.disabled = isPlus();
   };
   form.elements.model.onchange();
