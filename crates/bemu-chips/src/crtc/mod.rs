@@ -20,6 +20,10 @@ use std::ops::{Deref, DerefMut};
 
 use bemu_base::chip::*;
 
+/// Ticks (16 MHz) from the character clock edge the CRTC counts on to its other edge: the middle
+/// of the character, where the Gate Array goes from its first video byte to the second.
+const HALF_CHARACTER_TICKS: u8 = 8;
+
 #[allow(non_camel_case_types)]
 #[derive(Copy, Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 #[repr(u64)]
@@ -415,7 +419,7 @@ impl Crtc {
                 let horizontal_border = self.core.horizontal_border(now);
                 let vertical_border = self.chip.border_r6(&mut self.core);
                 self.core
-                    .set_pin(CrtcPin::DE, !(horizontal_border || vertical_border));
+                    .set_display(!(horizontal_border || vertical_border));
             }
         }
 
@@ -466,7 +470,7 @@ impl Crtc {
             self.core.r1_latch = true;
             if let DisplaySkew::Delayed(chars) = self.chip.display_skew(self.core.regs[8]) {
                 if self.core.border_history[usize::from(chars)] {
-                    self.core.set_pin(CrtcPin::DE, false);
+                    self.core.set_display(false);
                 }
             }
         }
@@ -512,6 +516,7 @@ impl Crtc {
                 None => self.writes_queued = false,
             }
         }
+        self.drive_display();
     }
 
     /// See [`CrtcChip::takes_edge_write_before_character`].
@@ -557,11 +562,11 @@ impl Crtc {
     /// ACCC 17.6.2: on this character (C0=R0 reached with the display still
     /// on) only the first of its two bytes carries video, the second is
     /// BORDER (CRTC 0 and 2, without an R8 display skew).
-    pub fn second_byte_is_border(&self) -> bool {
+    fn second_byte_is_border(&self) -> bool {
         let skew = (self.regs[8] >> 4) & 3;
         self.chip.anticipates_border_byte()
             && self.hcc == self.regs[0]
-            && self.get_pin(CrtcPin::DE)
+            && self.core.display
             && (skew == 0 || skew == 3)
     }
 
@@ -569,12 +574,34 @@ impl Crtc {
     /// alternate a byte of BORDER and a byte of video as long as R1 has not
     /// been reached. On the screen the BORDER byte comes first (Shaker B7 I,
     /// real CPC).
-    pub fn r6_conflict_first_byte_is_border(&self) -> bool {
+    fn r6_conflict_first_byte_is_border(&self) -> bool {
         self.chip.has_r6_zero_conflict()
             && self.vcc == 0
             && self.vlc == 0
             && self.regs[6] == 0
-            && self.get_pin(CrtcPin::DE)
+            && self.core.display
+    }
+
+    /// Puts the display enable on the DE pin for this tick.
+    ///
+    /// A character is two video bytes: the Gate Array fetches one in each half of the character
+    /// clock, and blanks a byte when DE is low as it fetches it. Most characters are displayed or
+    /// BORDER as a whole. On two kinds of characters the chip moves DE in the middle, when the
+    /// character clock changes level (the CRTC sees both edges of CCLK on its pin):
+    /// - C0=R0 with the display still on (CRTC 0 and 2, ACCC 17.6.2): DE falls for the second
+    ///   byte;
+    /// - the first line of a frame with R6=0 (CRTC 0 and 2, ACCC 18.3.2): DE is low for the
+    ///   first byte and comes up for the second.
+    ///
+    /// The motherboard used to read these two conditions inside the chip and to mix them with DE
+    /// for the Gate Array. The chip now drives its pin itself, and the Gate Array's DISPEN is
+    /// that pin and nothing else.
+    fn drive_display(&mut self) {
+        let second_byte = self.core.phase_ticks >= HALF_CHARACTER_TICKS;
+        let on = self.core.display
+            && !(second_byte && self.second_byte_is_border())
+            && !(!second_byte && self.r6_conflict_first_byte_is_border());
+        self.core.set_pin(CrtcPin::DE, on);
     }
 
     /// The CRTC 0 "last line of the frame" state (diagnostics).
@@ -746,7 +773,7 @@ impl Crtc {
         core.border_history[0] = by_r1 || replaced_by_r0;
         let horizontal_border = core.horizontal_border(skew);
         let vertical_border = chip.border_r6(core);
-        core.set_pin(CrtcPin::DE, !(horizontal_border || vertical_border));
+        core.set_display(!(horizontal_border || vertical_border));
 
         // ACCC 15.1: during a HSYNC the C0=R2 condition is not managed, so a HSYNC cannot restart
         // within a HSYNC (and a zero width produces none on the chips that treat it that way)
@@ -950,7 +977,7 @@ impl Crtc {
     /// the displayed area, MA on R14:R15 and RA within R10..R11, as R10's bits 6-5 make it blink
     /// (00 steady, 01 off, 10 every 16 fields, 11 every 32). The skew of R8 is not applied.
     pub fn cursor(&self) -> bool {
-        if !self.get_pin(CrtcPin::DE) {
+        if !self.core.display {
             return false;
         }
         let core = &self.core;
@@ -1017,11 +1044,13 @@ impl Chip for Crtc {
             (true, false) => self.status_register(),
             (true, true) => self.read_crtc_register(),
         };
+        self.drive_display();
     }
 
     /// Execute the normal CRTC address behavior
     fn pre_tick(&mut self) {
         self.update_memory_address();
+        self.drive_display();
     }
 
     fn reset(&mut self) {

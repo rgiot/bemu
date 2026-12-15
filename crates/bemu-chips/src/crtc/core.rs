@@ -43,6 +43,9 @@ pub struct Core {
     /// is low for one tick, then comes back (see [`Core::end_hs_glitch`]). Inside the chip the
     /// HSYNC already runs again.
     pub(super) hs_glitch: bool,
+    /// The current character is displayed, before what the chip does to DE within it (see
+    /// [`Core::set_display`]).
+    pub(super) display: bool,
     /// The frame is in its vertical adjustment (R5 lines and/or the interlace line).
     pub(super) in_vertical_adjust: bool,
     /// An extra interlace line follows the R5 lines of this frame.
@@ -151,6 +154,7 @@ impl Default for Core {
             vtac: 0,
             hsc: 0,
             hs_glitch: false,
+            display: false,
             in_vertical_adjust: false,
             interlace_extra_line: false,
             vsync_skips_first_line_end: false,
@@ -222,6 +226,14 @@ impl Core {
     /// chained HSYNCs (see [`Core::end_hs_glitch`]).
     pub fn hsync(&self) -> bool {
         self.get_pin(CrtcPin::HS) || self.hs_glitch
+    }
+
+    /// The character is displayed (`true`) or BORDER, as a whole. The DE pin follows, and
+    /// [`super::Crtc::drive_display`] then refines it for the characters of which only one of
+    /// the two bytes is displayed.
+    pub(super) fn set_display(&mut self, on: bool) {
+        self.display = on;
+        self.set_pin(CrtcPin::DE, on);
     }
 
     /// The HS pin comes back up, one tick after the HSYNC that chained dropped it.
@@ -319,7 +331,7 @@ impl Core {
     pub(super) fn latch_r6_written_with_c4(&mut self) {
         if self.vcc == self.regs[6] && !(self.vcc == 0 && self.vlc == 0) {
             self.r6_border = true;
-            self.set_pin(CrtcPin::DE, false);
+            self.set_display(false);
         }
     }
 
@@ -330,7 +342,7 @@ impl Core {
         if self.vcc == self.regs[6] {
             self.r6_border = true;
             self.r6_frozen_latch = true;
-            self.set_pin(CrtcPin::DE, false);
+            self.set_display(false);
         }
     }
 
@@ -439,7 +451,7 @@ impl Core {
         self.parity_c9 = false;
         self.ivm_lines = false;
         self.interlace_extra_line = false;
-        self.set_pin(CrtcPin::DE, true);
+        self.set_display(true);
         self.set_pin(CrtcPin::HS, false);
         self.set_pin(CrtcPin::VS, false);
     }

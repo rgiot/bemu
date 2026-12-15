@@ -1218,11 +1218,10 @@ impl Motherboard {
         // the paper end) a pixel late - the first pixel of the next fetched
         // byte leaked at the right edge of every line and the first pixel of
         // the line was lost.
-        let second_byte = self.ga.get_pin(GateArrayPin::CCLK);
-        let display = self.crtc.get_pin(CrtcPin::DE)
-            && !(self.crtc.second_byte_is_border() && second_byte)
-            && !(self.crtc.r6_conflict_first_byte_is_border() && !second_byte);
-        self.ga.set_pin(GateArrayPin::DISPEN, display);
+        // (a wire: the CRTC moves DE itself within the characters of which one byte only is
+        // displayed, see `Crtc::drive_display`)
+        self.ga
+            .set_pin(GateArrayPin::DISPEN, self.crtc.get_pin(CrtcPin::DE));
         // Unlike the CRTC (whose is_activated() gates on CCLK - a genuinely
         // free-running clock unrelated to chip-select, since its internal
         // counters must advance regardless of CPU access), the PPI's
@@ -3070,6 +3069,33 @@ mod test {
                 before = hsync;
             }
             assert!(rises >= 15, "{crtc_type:?}: {rises} HSYNCs");
+        }
+    }
+
+    /// The CRTC moves DE in the middle of a character by its own count of the ticks since the
+    /// character clock edge: that middle is where the Gate Array's CCLK pin changes level.
+    #[test]
+    fn the_crtc_half_character_is_the_other_edge_of_cclk() {
+        for crtc_type in [
+            CrtcType::Crtc0,
+            CrtcType::Crtc1A,
+            CrtcType::Crtc2,
+            CrtcType::Crtc3,
+            CrtcType::Crtc4,
+        ] {
+            let mut builder = MotherboardBuilder::default();
+            builder.set_crtc(crtc_type);
+            let mut motherboard = builder.build();
+            for _ in 0..16 * 64 * 4 {
+                motherboard.tick();
+                // (after a tick, the Gate Array's pins are those of the next one)
+                let next_phase = (motherboard.crtc.phase_ticks() + 1) % 16;
+                assert_eq!(
+                    motherboard.ga.get_pin(GateArrayPin::CCLK),
+                    next_phase >= 8,
+                    "{crtc_type:?}"
+                );
+            }
         }
     }
 

@@ -8,7 +8,6 @@
 
 use super::core::Core;
 use super::model::{pointer_mask, CrtcChip, CrtcType, DisplaySkew, PreviousRegisters, ReadContext};
-use super::CrtcPin;
 
 /// ACCC §4.3: like CRTC 2, only R3l (HSYNC width) and R8's interlace bits
 /// exist.
@@ -186,7 +185,7 @@ impl CrtcChip for Crtc1 {
             // final for the rest of the frame
             if core.regs[6] == 0 && core.vcc == 0 && core.vlc == 0 {
                 core.r6_border = true;
-                core.set_pin(CrtcPin::DE, false);
+                core.set_display(false);
             }
         }
     }
