@@ -39,10 +39,14 @@ pub struct Core {
     pub vtac: u8,
     /// C3l, the HSYNC character counter.
     pub hsc: u8,
-    /// The HSYNC ended and started again on this character (ACCC §15.3.4, CRTC 1): the HS pin
-    /// is low for one tick, then comes back (see [`Core::end_hs_glitch`]). Inside the chip the
+    /// The HSYNC runs (see [`Core::hsync`]).
+    pub(super) hsync_on: bool,
+    /// The HSYNC ended and started again on this character (ACCC §15.3.4, CRTC 1): the level
+    /// sent to the HS pin is low for this tick (see [`Core::drive_hs`]). Inside the chip the
     /// HSYNC already runs again.
     pub(super) hs_glitch: bool,
+    /// The last levels sent to the HS pin, the newest in bit 0, one bit per tick.
+    pub(super) hs_line: u8,
     /// The current character is displayed, before what the chip does to DE within it (see
     /// [`Core::set_display`]).
     pub(super) display: bool,
@@ -153,7 +157,9 @@ impl Default for Core {
             hdc: 0,
             vtac: 0,
             hsc: 0,
+            hsync_on: false,
             hs_glitch: false,
+            hs_line: 0,
             display: false,
             in_vertical_adjust: false,
             interlace_extra_line: false,
@@ -209,23 +215,58 @@ impl Core {
         *buffer = (*buffer & !pin) | (pin & u64::from(value).wrapping_neg());
     }
 
-    pub(super) fn get_pin(&self, pin: CrtcPin) -> bool {
-        let pin: u64 = pin.into();
-        self.pins.current() & pin != 0
-    }
 
-    pub(super) fn on(&mut self, pin: CrtcPin) {
-        self.set_pin(pin, true);
-    }
 
     pub(super) fn off(&mut self, pin: CrtcPin) {
         self.set_pin(pin, false);
     }
 
-    /// The HSYNC runs. The HS pin follows it, except for the one tick it stays low between two
-    /// chained HSYNCs (see [`Core::end_hs_glitch`]).
+    /// The HSYNC runs, inside the chip. The HS pin shows it some ticks later (see
+    /// [`Core::drive_hs`]).
     pub fn hsync(&self) -> bool {
-        self.get_pin(CrtcPin::HS) || self.hs_glitch
+        self.hsync_on
+    }
+
+    pub(super) fn start_hsync(&mut self) {
+        self.hsync_on = true;
+    }
+
+    pub(super) fn stop_hsync(&mut self) {
+        self.hsync_on = false;
+    }
+
+    /// A new tick (16 MHz) begins: the levels on their way to the HS pin move one step.
+    pub(super) fn next_tick(&mut self) {
+        self.hs_line <<= 1;
+        self.hs_glitch = false;
+    }
+
+    /// Puts the HSYNC on the HS pin, `delay` ticks after the chip decided it.
+    ///
+    /// The chips do not drive their sync output equally fast. The ACCC gives it in mode 2
+    /// pixels (ticks): the black of an HSYNC starts on the 4th pixel of the character on a CRTC
+    /// 2, the 5th on a CRTC 0 and the 6th on a CRTC 1 (14.7.1); the HSYNC of a CRTC 1 ends a
+    /// pixel later than the others' (14.5.4); and whether the Z80 sees the interrupt before or
+    /// after it ends its instruction hangs on when "the end of the HSYNC signal" comes, "more
+    /// or less late on a 1/16th MHz scale" (27.7.2). All of it is this one delay, per chip: the
+    /// Gate Array is not told which CRTC is fitted, it only sees its pin move sooner or later.
+    ///
+    /// The level decided on this tick is `hsync_on`, low for the tick of an HSYNC that chained
+    /// (`hs_glitch`: ACCC 15.3.4, CRTC 1 "has time to generate an invisible end of HSYNC, then
+    /// immediately reactivate the signal"). It may be called several times in a tick (a
+    /// register write after the character was counted): the last call counts.
+    pub(super) fn drive_hs(&mut self, delay: u8) {
+        let level = self.hsync_on && !self.hs_glitch;
+        self.hs_line = (self.hs_line & !1) | u8::from(level);
+        self.set_pin(CrtcPin::HS, self.hs_line >> delay & 1 != 0);
+    }
+
+    /// The HSYNC as a saved machine had it (no level on its way to the pin).
+    pub(super) fn restore_hsync(&mut self, on: bool) {
+        self.hsync_on = on;
+        self.hs_glitch = false;
+        self.hs_line = if on { 0xff } else { 0 };
+        self.set_pin(CrtcPin::HS, on);
     }
 
     /// The character is displayed (`true`) or BORDER, as a whole. The DE pin follows, and
@@ -234,19 +275,6 @@ impl Core {
     pub(super) fn set_display(&mut self, on: bool) {
         self.display = on;
         self.set_pin(CrtcPin::DE, on);
-    }
-
-    /// The HS pin comes back up, one tick after the HSYNC that chained dropped it.
-    ///
-    /// ACCC §15.3.4: on CRTC 1, when C0=R2 falls on the character an HSYNC ends, the chip "has
-    /// time to generate an invisible end of HSYNC, then immediately reactivate the signal". The
-    /// Gate Array is told nothing: all it gets is this short low on its HSYNC pin, from which it
-    /// works out by itself that a new HSYNC began.
-    pub(super) fn end_hs_glitch(&mut self) {
-        if self.hs_glitch {
-            self.hs_glitch = false;
-            self.on(CrtcPin::HS);
-        }
     }
 
     /// The VSYNC is running (a ghost VSYNC of CRTC 2 runs without the VS pin).
@@ -452,7 +480,7 @@ impl Core {
         self.ivm_lines = false;
         self.interlace_extra_line = false;
         self.set_display(true);
-        self.set_pin(CrtcPin::HS, false);
+        self.restore_hsync(false);
         self.set_pin(CrtcPin::VS, false);
     }
 }

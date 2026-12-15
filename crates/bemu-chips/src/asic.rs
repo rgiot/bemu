@@ -668,11 +668,10 @@ impl Asic {
         psg: &mut crate::psg::Psg,
         read_ram: impl Fn(u16) -> u8,
     ) {
-        use bemu_base::chip::Chip;
-        use crate::crtc::CrtcPin;
 
         let counters = crtc.counters();
-        let hsync = crtc.get_pin(CrtcPin::HS);
+        // (the ASIC holds the CRTC: its HSYNC is read inside the chip, not on a pin)
+        let hsync = crtc.hsync();
         if hsync && !self.hsync {
             self.start_dma_line();
         }

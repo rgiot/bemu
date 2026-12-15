@@ -420,6 +420,12 @@ pub trait CrtcChip: Debug + Send {
         false
     }
 
+    /// Ticks between the chip deciding its HSYNC and the HS pin showing it (see
+    /// `Core::drive_hs`).
+    fn hs_output_delay_ticks(&self) -> u8 {
+        1
+    }
+
     /// A character of the running HSYNC has been counted (C3l is up to date).
     fn hsync_counted(&mut self, _core: &mut Core) {}
 

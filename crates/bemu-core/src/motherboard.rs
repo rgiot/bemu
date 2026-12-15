@@ -2796,7 +2796,7 @@ impl Motherboard {
     pub fn watch_syncs(&mut self, watch: bool) {
         self.sync_watch = watch.then(|| SyncWatch {
             vsync: self.crtc.get_pin(CrtcPin::VS),
-            hsync: self.crtc.get_pin(CrtcPin::HS),
+            hsync: self.crtc.hsync(),
             ..SyncWatch::default()
         });
     }
@@ -3049,7 +3049,8 @@ mod test {
     /// with the character clock reaches its pin on `HSYNC_RISE_CLOCK`.
     #[test]
     fn a_normal_hsync_reaches_the_gate_array_on_its_known_clock_step() {
-        for crtc_type in [CrtcType::Crtc0, CrtcType::Crtc1A, CrtcType::Crtc2] {
+        // (ticks after `HSYNC_RISE_CLOCK`: each chip's output delay)
+        for (crtc_type, delay) in [(CrtcType::Crtc0, 1), (CrtcType::Crtc1A, 1), (CrtcType::Crtc2, 1)] {
             let mut builder = MotherboardBuilder::default();
             builder.set_crtc(crtc_type);
             let mut motherboard = builder.build();
@@ -3062,7 +3063,7 @@ mod test {
                     rises += 1;
                     assert_eq!(
                         motherboard.ga.clock,
-                        bemu_chips::ga::HSYNC_RISE_CLOCK,
+                        bemu_chips::ga::HSYNC_RISE_CLOCK + delay,
                         "{crtc_type:?}"
                     );
                 }

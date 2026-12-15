@@ -395,7 +395,10 @@ impl INKR {
 /// 9.3.4.3.3, CRTC 0/1/2: "display resumes from the 4th Pixel-M2 of the 5th
 /// VRAM byte"; the mode itself changes one pixel after the display is
 /// restored).
-pub(crate) const HSYNC_GA_DELAY_TICKS: usize = 2;
+///
+/// The delay is in two parts: the CRTC's own output delay (`Core::drive_hs`: 1 tick on a CRTC 0)
+/// and this one, inside the Gate Array.
+pub(crate) const HSYNC_GA_DELAY_TICKS: usize = 1;
 
 /// Ticks (16 per microsecond) between the Gate Array knowing the pen of a pixel and the colour
 /// being output: the video byte is read from RAM about a microsecond before it is displayed, and the
@@ -535,7 +538,7 @@ pub(crate) const ACK_IORQ_TICKS: u32 = 4;
 /// character clock edge, see [`RESET_CLOCK`]), so this decides which one: 2 ticks later
 /// and it waited a microsecond more. Measured on Rhino-Raster (EI+HALT, pen writes timed to the
 /// microsecond) with [`GA_WRITE_LATCH_CLOCK`].
-pub(crate) const INTERRUPT_AFTER_HSYNC_TICKS: u32 = 9 - HSYNC_GA_DELAY_TICKS as u32;
+pub(crate) const INTERRUPT_AFTER_HSYNC_TICKS: u32 = 7;
 
 /// The tick of the Gate Array's 16-tick cycle (`clock`) on which it latches a register write:
 /// the 40010 takes it on its own sequencer phase (its write strobe comes from S0 and S7, once per
@@ -565,9 +568,9 @@ pub(crate) const PLUS_GA_WRITE_LATCH_CLOCK: u8 = GA_WRITE_LATCH_CLOCK - 2;
 /// writes landing 12 ticks late in the character).
 pub(crate) const CCLK_PHASE: u8 = 9;
 
-/// The step of the Gate Array's 16-tick sequencer (`clock`) on which its HSYNC pin moves when the
-/// CRTC changes it with the character clock (see `must_execute_tick`; a motherboard test checks
-/// it against the real wiring).
+/// The step of the Gate Array's 16-tick sequencer (`clock`) on which its HSYNC pin moves when a
+/// CRTC without output delay changes it with the character clock (see `pre_tick`; a motherboard
+/// test checks it, and each CRTC's delay, against the real wiring).
 pub const HSYNC_RISE_CLOCK: u8 = 0;
 
 /// Where the Gate Array's 16-tick sequencer (`clock`) stands when the Z80 leaves reset: the CPU's
@@ -1098,7 +1101,7 @@ pub struct GateArray {
     video: bool,
     /// blanking window of an R3l=2 HSYNC (see `Crtc::hsync_blank_window`), as the GA sees it
     blank_window: Option<bool>,
-    blank_pipe: History<Option<bool>, HSYNC_GA_DELAY_TICKS>,
+    blank_pipe: History<Option<bool>, 2>,
     /// See `Crtc::blank_window_late_ticks`
     blank_late_ticks: u8,
     shown_previous: Shown,
@@ -1131,11 +1134,13 @@ pub struct GateArray {
     /// GA clock ticks since power-on (timestamps of the RMR mode writes).
     abs_tick: u64,
     /// The CRTC HSYNC as the GA sees it (see [`HSYNC_GA_DELAY_TICKS`]).
-    hsync_pipe: History<bool, HSYNC_GA_DELAY_TICKS>,
+    hsync_in: History<bool, 2>,
     hsync_ga: bool,
     hsync_ga_prev: bool,
     /// The VSYNC pin rose on the previous tick (see `must_execute_tick`'s HSYNC glitch).
     vsync_rose: bool,
+    /// The VSYNC was compared with the HSYNC on the previous tick: the `hsync_ga` it used.
+    vsync_judged: Option<bool>,
     /// Video mode decided at the last HSYNC end, applied one pixel later.
     pending_mode: Option<VideoMode>,
     /// Ticks left before the pending mode applies (see [`MODE_SWITCH_DELAY_TICKS`])
@@ -1236,9 +1241,10 @@ impl Default for GateArray {
             byte_shown: [None; DISPEN_LATCH_TICKS + 1],
             rgb_delayed: false,
             abs_tick: 0,
-            hsync_pipe: History::new(false),
+            hsync_in: History::new(false),
             hsync_ga: false,
             vsync_rose: false,
+            vsync_judged: None,
             hsync_ga_prev: false,
             pending_mode: None,
             pending_mode_wait: 0,
@@ -1811,7 +1817,9 @@ impl GateArray {
     fn generate_sync(&mut self) {
         let hsync = match self.hsync_counter {
             HSyncCounter::NoHsync => false,
-            HSyncCounter::HSync(n) => (32..96).contains(&(n + self.monitor_hsync_advance)), // from 2 nops during 4 nops
+            // from 2 nops during 4 nops, counted from where an HSYNC of the fastest CRTC rises
+            // (a tick before the CRTC 0's, see `monitor_hsync_advance`)
+            HSyncCounter::HSync(n) => (33..97).contains(&(n + self.monitor_hsync_advance)),
         };
 
         self.sync = Sync {
@@ -2065,14 +2073,14 @@ impl GateArray {
 
     /// The VSYNC pin rises: what the HSYNC pin's level (`pin_active`) changes for the lines
     /// and the monitor HSYNCs counted from here.
-    fn vsync_meets_hsync(&mut self, pin_active: bool) {
-        self.v26_ignores_next_end = self.plus.is_none() && !pin_active && self.hsync_ga;
+    fn vsync_meets_hsync(&mut self, pin_active: bool, hsync_ga: bool) {
+        self.v26_ignores_next_end = self.plus.is_none() && !pin_active && hsync_ga;
         self.vsync_sync_hsyncs = if pin_active && self.r52.deref() > &50 {
             1
         } else {
             2
         };
-        self.vsync_ignores_next_end = !pin_active && self.hsync_ga;
+        self.vsync_ignores_next_end = !pin_active && hsync_ga;
     }
 
     fn handle_cpu_acknowledge_of_interruption(&mut self) {
@@ -2103,13 +2111,21 @@ impl Chip for GateArray {
             self.write_seen = false;
         }
         self.mode_history.push(self.rmr.video_mode());
-        let vsync_rose = self.is_upfront(GateArrayPin::VSYNC);
-        if vsync_rose {
+        let hsync_pin = self.get_pin(GateArrayPin::HSYNC);
+        // The VSYNC pin rose on the previous tick: what the HSYNC was doing then. The CRTC's HS
+        // pin is a tick behind its VS pin (its output delay, see `Core::drive_hs`), so the two
+        // are compared a tick after the VSYNC is seen.
+        let vsync_judged = self.vsync_judged.take();
+        if self.vsync_rose {
+            self.vsync_meets_hsync(hsync_pin, self.hsync_ga_prev);
+            self.vsync_judged = Some(self.hsync_ga_prev);
+        }
+        self.vsync_rose = self.is_upfront(GateArrayPin::VSYNC);
+        if self.vsync_rose {
             //vsync occured
             self.vsync_counter = VSyncCounter::VSync(0);
             self.v26 = Some(0);
             self.vsync_black = true;
-            self.vsync_meets_hsync(self.get_pin(GateArrayPin::HSYNC));
         }
 
         // A low of a single tick on the HSYNC pin, between two highs: CRTC 1 ended an HSYNC and
@@ -2118,45 +2134,46 @@ impl Chip for GateArray {
         // internal character counter and sends a second HSYNC monitor").
         //
         // The Gate Array is not told about it: it reads it on its pin, from the levels of the
-        // last two ticks it keeps in `hsync_pipe`. Such a short low does not go further in: it
-        // is taken out of the pipe, so nothing downstream sees an end of HSYNC (no line counted,
-        // no mode latched, the display stays black). Only the HSYNC counter starts again from
-        // 0, on the tick the pin is back up, which gives the second monitor HSYNC.
+        // last two ticks (`hsync_in`). Such a short low does not go further in: nothing
+        // downstream sees an end of HSYNC (no line counted, no mode latched, the display stays
+        // black). Only the HSYNC counter starts again, from the tick the pin went low, which
+        // gives the second monitor HSYNC.
         //
         // Any other low of one tick would be read the same way: the Gate Array cannot tell why
         // the pin moved.
-        const _: () = assert!(HSYNC_GA_DELAY_TICKS >= 2, "the glitch is read on two past levels");
-        let restarted = self.get_pin(GateArrayPin::HSYNC)
-            && !self.hsync_pipe.get(0)
-            && self.hsync_pipe.get(1);
+        let restarted = hsync_pin && !self.hsync_in.get(0) && self.hsync_in.get(1);
         // The HSYNC pin rises. The CRTC raises it with its character clock, which the Gate Array
-        // makes itself (CCLK): the pin then always moves on the same step of the Gate Array's
-        // 16-tick clock, `HSYNC_RISE_CLOCK`. An R2.JIT HSYNC (R2 written while C0=R2, ACCC
-        // 14.7.1) rises part-way through the character instead, so on another step.
+        // makes itself (CCLK): the pin of a given CRTC then always moves on the same step of the
+        // Gate Array's 16-tick clock, `HSYNC_RISE_CLOCK` for the fastest chip (a motherboard
+        // test checks it against the real wiring), a tick or two later for the others. An R2.JIT
+        // HSYNC (R2 written while C0=R2, ACCC 14.7.1) rises part-way through the character
+        // instead, so on a later step.
         //
         // ACCC 14.7.1: "The delayed display of the HSYNC black zone does not change the
         // synchronization of the monitor". The black follows the pin, so it starts late. The
-        // monitor's HSYNC is counted in characters: it is placed as if the pin had risen with
-        // the character clock, that is `monitor_hsync_advance` ticks sooner. The Gate Array
-        // gets this number from its own clock: nobody tells it that the HSYNC is late.
-        if self.get_pin(GateArrayPin::HSYNC) && !self.hsync_pipe.get(0) && !restarted {
+        // monitor's HSYNC is counted in characters: it is placed as if the pin had risen on
+        // `HSYNC_RISE_CLOCK`, that is `monitor_hsync_advance` ticks sooner. The Gate Array
+        // gets this number from its own clock: nobody tells it that the HSYNC is late, nor
+        // which CRTC it is wired to.
+        if hsync_pin && !self.hsync_in.get(0) && !restarted {
             self.monitor_hsync_advance =
                 usize::from((self.clock + 16 - HSYNC_RISE_CLOCK) % 16);
         }
         if restarted {
-            // (it rose one tick after the clock; the second HSYNC is counted from that tick)
-            self.monitor_hsync_advance = 0;
-            self.hsync_pipe.set(0, true);
-            if self.vsync_rose {
-                // the VSYNC rose on the glitch: the HSYNC was running after all
-                self.vsync_meets_hsync(true);
+            // (the second HSYNC began when the pin went low, a tick ago)
+            self.monitor_hsync_advance =
+                usize::from((self.clock + 16 - HSYNC_RISE_CLOCK - 1) % 16);
+            if let Some(hsync_ga) = vsync_judged {
+                // the VSYNC was compared with the glitch: the HSYNC was running after all
+                self.vsync_meets_hsync(true, hsync_ga);
             }
         }
-        self.vsync_rose = vsync_rose;
 
-        // the HSYNC as the GA sees it, a few pixels after the CRTC raised it
+        // the HSYNC as the GA sees it, a few pixels after the CRTC raised it (the short low
+        // taken out)
         self.hsync_ga_prev = self.hsync_ga;
-        self.hsync_ga = self.hsync_pipe.delay(self.get_pin(GateArrayPin::HSYNC));
+        self.hsync_ga = restarted || self.hsync_in.get(HSYNC_GA_DELAY_TICKS - 1);
+        self.hsync_in.push(hsync_pin);
 
         if let Some(left) = self.interrupt_delay {
             if left <= 1 {
@@ -2180,7 +2197,8 @@ impl Chip for GateArray {
         } else if self.hsync_ga_prev && !self.hsync_ga {
             self.manage_hsync_end();
         } else if restarted && self.hsync_ga {
-            self.hsync_counter = HSyncCounter::HSync(0);
+            // (0 on the tick the pin went low, the one before this one)
+            self.hsync_counter = HSyncCounter::HSync(1);
         } else if self.hsync_ga {
             self.hsync_counter.inc();
         }
@@ -2502,8 +2520,11 @@ mod test {
         assert!(matches!(ga.hsync_counter, HSyncCounter::HSync(n) if n > 30));
         tick(&mut ga, false);
         tick(&mut ga, true);
-        assert!(matches!(ga.hsync_counter, HSyncCounter::HSync(0)), "counted from 0 again");
-        for n in 1..=8 {
+        assert!(
+            matches!(ga.hsync_counter, HSyncCounter::HSync(1)),
+            "counted again from the tick of the low"
+        );
+        for n in 2..=9 {
             tick(&mut ga, true);
             assert!(ga.hsync_ga(), "the low did not go through");
             assert!(matches!(ga.hsync_counter, HSyncCounter::HSync(m) if m == n));
