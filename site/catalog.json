@@ -120,6 +120,33 @@
   }
  },
  {
+  "id": "crtc-robots",
+  "title": "Can Robots Take Control? (Benediction)",
+  "category": "Demos",
+  "description": "Revision 2021: the CRTC demo, written to run on every CRTC. This is its 3.5\" single-sided disc (drive A must be a 3.5\" one); its directory is drawn as ASCII art that reads RUN\"CRTC\".",
+  "files": [
+   "validation/demos/can_robots_take_control/crtc_final.zip"
+  ],
+  "crtcs": [
+   0,
+   1,
+   2,
+   3,
+   4
+  ],
+  "config": {
+   "model": "6128",
+   "crtc": 0,
+   "driveA": "3.5"
+  },
+  "start": {
+   "kind": "disc",
+   "disc": "validation/demos/can_robots_take_control/crtc_final.zip",
+   "entry": "post_revision/3_5_inches/crtc_3_5_i.dsk",
+   "type": "RUN\"CRTC\"\n"
+  }
+ },
+ {
   "id": "dreamend",
   "title": "Dream End",
   "category": "Demos",
