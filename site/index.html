@@ -1,0 +1,234 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>bemu, an Amstrad CPC emulator</title>
+<meta name="description" content="bemu, the Benediction emulator: an Amstrad CPC and CPC+ emulator in Rust, built for demo makers, that runs in a web page.">
+<link rel="stylesheet" href="site.css">
+</head>
+<body>
+<header class="site">
+  <div class="wrap">
+    <a class="brand" href="#about">bemu<small>Amstrad CPC &amp; CPC+</small></a>
+    <nav class="tabs" role="tablist" aria-label="Sections">
+      <a role="tab" href="#about" id="tab-about" aria-controls="about">bemu on your page</a>
+      <a role="tab" href="#full" id="tab-full" aria-controls="full">Full emulator</a>
+      <a role="tab" href="#light" id="tab-light" aria-controls="light">Light embedding</a>
+      <a role="tab" href="#validation" id="tab-validation" aria-controls="validation">Validation content</a>
+    </nav>
+    <a class="github" href="https://github.com/rgiot/bemu">GitHub</a>
+  </div>
+</header>
+
+<main><div class="wrap">
+
+<!-- 1: what bemu is, and how to put it in a page -->
+<section role="tabpanel" id="about" aria-labelledby="tab-about" hidden>
+  <div class="hero">
+    <div>
+      <h1>bemu, the Benediction emulator</h1>
+      <p class="lead">An Amstrad CPC and CPC+ emulator in Rust, built for demo makers. The same code runs on
+        the desktop, on Android, in RetroArch, and in any web page as a WebAssembly library.</p>
+      <div class="cta">
+        <a class="primary" href="#full">Try it now</a>
+        <a href="#validation">Run a demo or a test</a>
+        <a href="https://github.com/rgiot/bemu/releases/tag/latest">Downloads</a>
+      </div>
+    </div>
+    <figure>
+      <img src="screenshots/hbl.webp" alt="The HBL intro by Benediction running in bemu" width="768" height="544">
+      <figcaption>The HBL intro by Benediction</figcaption>
+    </figure>
+  </div>
+
+  <h2>What it emulates</h2>
+  <div class="features">
+    <div><h3>Every model</h3><p>CPC 464, 664, 6128, 464+, 6128+ and GX4000, with up to 576K of RAM.</p></div>
+    <div><h3>Every CRTC</h3><p>Types 0 to 4 and the three Gate Arrays, checked against the Shaker test suite and real machines.</p></div>
+    <div><h3>The CPC+ ASIC</h3><p>4096 colours, sprites, soft scroll, split screen, raster interrupts, DMA sound.</p></div>
+    <div><h3>Media</h3><p>DSK and HFE discs (protections, weak bits), CDT tapes, CPR cartridges, SNA snapshots, straight from a zip.</p></div>
+    <div><h3>Expansions</h3><p>PlayCity, Digiblaster, M4, Albireo, Nova, Dandanator, DMP2000 printer, mice and the Gunstick light gun.</p></div>
+    <div><h3>For developers</h3><p>Debugger windows, breakpoints on code, memory, I/O and the beam, stepping back in time, an HTTP debug API, CSL scripts.</p></div>
+  </div>
+
+  <h2>Put a CPC in your page</h2>
+  <p>The web build is a small JavaScript module, <code>bemu.js</code>, with a WebAssembly core. Download
+    <a href="https://github.com/rgiot/bemu/releases/download/latest/bemu-web.zip">bemu-web.zip</a> and copy its
+    <code>pkg</code> folder next to your page. Then:</p>
+  <pre><code>&lt;div id="cpc" style="width: 768px; aspect-ratio: 768 / 544"&gt;&lt;/div&gt;
+&lt;script type="module"&gt;
+  import { Bemu } from './pkg/bemu.js';
+
+  const emu = await Bemu.create(document.querySelector('#cpc'), { model: '6128', crtc: 1 });
+  await emu.insertDisc('A', 'demo.dsk');
+  emu.typeText('run"demo\n');
+  emu.start();
+&lt;/script&gt;</code></pre>
+  <p>The emulator takes the keyboard when its picture has the focus, plays the sound once the visitor has
+    clicked or pressed a key (browsers require it), and goes fullscreen with <kbd>F11</kbd>.</p>
+
+  <h3>Hosting</h3>
+  <ul>
+    <li>Serve the page over HTTP(S): ES modules and <code>fetch</code> don't work from <code>file://</code>.
+      Sound needs HTTPS (or <code>localhost</code>).</li>
+    <li>Serve <code>.wasm</code> files as <code>application/wasm</code> for a faster start.</li>
+    <li>The files you give the emulator by URL must come from your site, or from a site that allows it (CORS).</li>
+  </ul>
+
+  <h3>Choosing the machine</h3>
+  <p>The second argument of <code>Bemu.create</code> describes the machine. Every field is optional:</p>
+  <div class="table-scroll"><table class="api">
+    <tr><th>field</th><th>values</th></tr>
+    <tr><td><code>model</code></td><td><code>'464'</code>, <code>'664'</code>, <code>'6128'</code> (default), <code>'464plus'</code>, <code>'6128plus'</code>, <code>'gx4000'</code></td></tr>
+    <tr><td><code>crtc</code></td><td><code>0</code> to <code>4</code></td></tr>
+    <tr><td><code>gateArray</code>, <code>ramKb</code></td><td><code>'40007'</code>, <code>'40008'</code>, <code>'40010'</code>; <code>64</code> to <code>576</code>, or <code>4160</code> (4 MB)</td></tr>
+    <tr><td><code>playcity</code>, <code>digiblaster</code>, <code>dmp2000</code></td><td><code>true</code> plugs the card or the printer</td></tr>
+    <tr><td><code>mouse</code></td><td><code>'kempston'</code>, <code>'amx'</code> or <code>'gunstick'</code> (the light gun)</td></tr>
+    <tr><td><code>display</code></td><td><code>'raw'</code> (the pixels), or a CRT drawn on the GPU: <code>'ctm'</code>, <code>'trinitron'</code>, <code>'gt65'</code>, <code>'mm12'</code>, <code>'atari'</code></td></tr>
+    <tr><td><code>menu</code></td><td><code>false</code> hides the menu bar, the command palette and the debugger windows</td></tr>
+    <tr><td><code>keyboard</code></td><td><code>'symbolic'</code> (for typing) or <code>'positional'</code> (for games)</td></tr>
+  </table></div>
+
+  <h3>Two ways to embed it</h3>
+  <p><strong><a href="#full">Full emulator</a></strong>: the emulator draws its own menu bar over the picture,
+    with every command of the desktop version (media, cards, video, the debugger). Nothing more to write.</p>
+  <p><strong><a href="#light">Light embedding</a></strong>: <code>menu: false</code>, and your page drives the
+    emulator with its own controls through methods such as <code>start()</code>, <code>pause()</code>,
+    <code>reset()</code>, <code>configure()</code>, <code>insertDisc()</code>, <code>loadSnapshot()</code>,
+    <code>typeText()</code>, <code>setVolume()</code> and <code>screenshot()</code>.</p>
+  <p>The complete API, with the events, CSL scripts and the debug API, is described in the
+    <a href="https://github.com/rgiot/bemu/blob/master/bemu-web/README.md">bemu-web README</a>.</p>
+
+  <h2>Seen in bemu</h2>
+  <div class="gallery">
+    <figure><img src="screenshots/batman-dots.jpg" alt="" loading="lazy">Batman Forever, 3960 dots tunnel</figure>
+    <figure><img src="screenshots/oc4-last.jpg" alt="" loading="lazy">Onescreen Colonies #4</figure>
+    <figure><img src="screenshots/madness.jpg" alt="" loading="lazy">Madness, Contrast (CRTC 1)</figure>
+    <figure><img src="screenshots/eerie.jpg" alt="" loading="lazy">Eerie Forest, Logon System (CPC+)</figure>
+    <figure><img src="screenshots/symbos.jpg" alt="" loading="lazy">SymbOS on an M4</figure>
+    <figure><img src="screenshots/overlay.jpg" alt="" loading="lazy">The beam overlay of the hardware writes</figure>
+  </div>
+</section>
+
+<!-- 2: the emulator with its own menus, a lot plugged -->
+<section role="tabpanel" id="full" aria-labelledby="tab-full" hidden>
+  <h1>Full emulator</h1>
+  <p class="lead">The emulator with its own menu bar, as on the desktop. This one is a 6128 with 576K of RAM,
+    a PlayCity, a Digiblaster, a DMP2000 printer and an M4 board.</p>
+  <div class="emu-layout wide">
+    <div>
+      <div class="screen" id="full-screen"><div class="placeholder">Starting the emulator…</div></div>
+      <p class="keys">Click the picture to type on the CPC and hear it.
+        <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd>: the command palette ·
+        <kbd>F11</kbd>: fullscreen · <kbd>F10</kbd>: full speed.
+        The menus change the running machine (model, CRTC, cards, monitor) and open the debugger.</p>
+      <div class="drop" id="full-drop">Drop a .dsk, .cdt, .sna, .cpr or .zip here (Shift: drive B), or use File in the menu bar.</div>
+      <p class="status" id="full-status"></p>
+    </div>
+  </div>
+  <h2>The code of this tab</h2>
+  <pre><code>const emu = await Bemu.create(element, {
+  model: '6128', ramKb: 576, playcity: true, digiblaster: true, dmp2000: true, display: 'raw',
+});
+await emu.plugM4();
+emu.start();</code></pre>
+</section>
+
+<!-- 3: no menus, no cards: the page's own controls -->
+<section role="tabpanel" id="light" aria-labelledby="tab-light" hidden>
+  <h1>Light embedding</h1>
+  <p class="lead">No menu bar and no expansion: everything around the picture is plain HTML calling the
+    emulator's methods.</p>
+  <div class="emu-layout">
+    <div>
+      <div class="screen" id="light-screen"><div class="placeholder">Starting the emulator…</div></div>
+      <p class="status" id="light-status"></p>
+    </div>
+    <form class="controls" id="light-controls" onsubmit="return false">
+      <h3>Machine</h3>
+      <label class="block">Model
+        <select name="model">
+          <option value="464">CPC 464</option><option value="664">CPC 664</option>
+          <option value="6128" selected>CPC 6128</option><option value="464plus">464+</option>
+          <option value="6128plus">6128+</option><option value="gx4000">GX4000</option>
+        </select></label>
+      <label class="block">CRTC
+        <select name="crtc"><option>0</option><option selected>1</option><option>2</option><option>3</option><option>4</option></select></label>
+      <div class="row"><button type="button" data-action="apply">Apply (restarts)</button></div>
+
+      <h3>Run</h3>
+      <div class="row">
+        <button type="button" data-action="start" class="primary">Run</button>
+        <button type="button" data-action="pause">Pause</button>
+        <button type="button" data-action="step">Frame</button>
+        <button type="button" data-action="reset">Reset</button>
+      </div>
+      <label class="block">Speed
+        <select name="speed"><option value="0.5">half</option><option value="1" selected>real time</option><option value="2">2×</option><option value="max">full</option></select></label>
+
+      <h3>Media</h3>
+      <label class="block">Disc, tape, snapshot or cartridge
+        <input type="file" name="file" accept=".dsk,.hfe,.cdt,.tzx,.sna,.cpr,.zip"></label>
+      <div class="row"><button type="button" data-action="eject">Eject disc A</button></div>
+
+      <h3>Keyboard</h3>
+      <label class="block">Type
+        <input type="text" name="text" placeholder='cat  or  run"disc' autocomplete="off"></label>
+      <div class="row"><button type="button" data-action="type">Type it (Return added)</button></div>
+      <label class="block">Mapping
+        <select name="keyboard"><option value="symbolic">symbolic (for typing)</option><option value="positional">positional (for games)</option></select></label>
+
+      <h3>Picture and sound</h3>
+      <label class="block">Monitor
+        <select name="display"><option value="raw" selected>raw pixels</option><option value="ctm">CTM 644 (colour CRT)</option>
+          <option value="trinitron">Trinitron</option><option value="gt65">GT65 (green)</option><option value="mm12">MM12 (grey)</option></select></label>
+      <label class="block">Volume <input type="range" name="volume" min="0" max="1" step="0.05" value="0.8"></label>
+      <div class="row">
+        <label><input type="checkbox" name="mute"> Mute</label>
+        <button type="button" data-action="fullscreen">Fullscreen</button>
+        <button type="button" data-action="screenshot">Screenshot</button>
+      </div>
+    </form>
+  </div>
+  <h2>The code of this tab</h2>
+  <pre><code>const emu = await Bemu.create(element, { model: '6128', crtc: 1, display: 'raw', menu: false });
+emu.start();
+
+runButton.onclick = () =&gt; emu.start();
+pauseButton.onclick = () =&gt; emu.pause();
+fileInput.onchange = () =&gt; emu.insertDisc('A', fileInput.files[0]);
+typeButton.onclick = () =&gt; emu.typeText(textInput.value + '\n');
+volume.oninput = () =&gt; emu.setVolume(Number(volume.value));
+applyButton.onclick = () =&gt; emu.configure({ model: model.value, crtc: Number(crtc.value) });</code></pre>
+</section>
+
+<!-- 4: the validation content, each run on the machine it needs -->
+<section role="tabpanel" id="validation" aria-labelledby="tab-validation" hidden>
+  <h1>Validation content</h1>
+  <p class="lead">The demos, games and test programs bemu is checked against. Pick one: the emulator is set
+    up for it (model, CRTC, cards) and runs it.</p>
+  <div class="emu-layout">
+    <div>
+      <div class="screen" id="validation-screen"><div class="placeholder">Pick something to run.</div></div>
+      <p class="status" id="validation-status"></p>
+      <div class="shots" id="validation-shots"></div>
+    </div>
+    <div class="controls picker">
+      <label class="block">Content <select id="validation-item"><option value="">Choose…</option></select></label>
+      <label class="block" id="validation-crtc-label" hidden>CRTC <select id="validation-crtc"></select></label>
+      <div class="item-info" id="validation-info"></div>
+      <div class="row">
+        <button type="button" id="validation-restart">Run again</button>
+        <button type="button" id="validation-fullscreen">Fullscreen</button>
+      </div>
+      <label class="block">Monitor
+        <select id="validation-display"><option value="raw" selected>raw pixels</option><option value="ctm">CTM 644 (colour CRT)</option></select></label>
+    </div>
+  </div>
+</section>
+
+</div></main>
+<script type="module" src="app.js"></script>
+</body>
+</html>
