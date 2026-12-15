@@ -2058,15 +2058,20 @@ impl GateArray {
     /// When the CPU acknowledge the interrupt (eg. it is going to jump to the interrupt vector), the Gate Array will reset bit5 of the counter, so the next interrupt can't occur closer than 32 HSync.
     /// An R2.JIT HSYNC rises late for the black zone, but the monitor is
     /// synchronised as if it had risen on its character (ACCC 14.7.1).
+    /// CHEAT: not a pin. The CRTC's own knowledge of its HSYNC (see the note in
+    /// `Motherboard::tick`).
     pub fn set_crtc_hsync_two_wide(&mut self, window: Option<bool>) {
         self.crtc_hsync_two_wide = window.is_some();
         self.blank_window = self.blank_pipe.delay(window);
     }
 
+    /// CHEAT: not a pin (see the note in `Motherboard::tick`).
     pub fn set_blank_window_late_ticks(&mut self, ticks: u8) {
         self.blank_late_ticks = ticks;
     }
 
+    /// CHEAT: not a pin. A number that depends on the CRTC's type, which a Gate Array cannot
+    /// know (see the note in `Motherboard::tick`).
     pub fn set_interrupt_skew(&mut self, ticks: i32) {
         self.interrupt_skew = ticks;
     }

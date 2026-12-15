@@ -1259,6 +1259,32 @@ impl Motherboard {
                 asic.note_ga_interrupt(!self.ga.get_pin(GateArrayPin::INTERRUPT));
             }
         }
+        // CHEAT: the three calls below hand the Gate Array values taken inside the CRTC. No wire
+        // carries them on a CPC: chips only share their pins, and everything else in this
+        // function goes through pins. They are the two places where a Gate Array reading its
+        // pins alone could not give back the pictures and interrupt timings measured so far
+        // (both were tried, and compared on the whole Shaker suite):
+        //
+        // 1. `set_interrupt_skew`: the Gate Array's interrupt does not come on the same tick
+        //    with every CRTC. The honest model is a CRTC that moves its HS pin a tick sooner or
+        //    later (`CrtcChip::hs_output_delay_ticks`). It was tried with 0, 1 and 2 ticks for
+        //    the CRTC 2, 0 and 1: the interrupts keep their T-state, but the black of the HSYNC
+        //    moves by a pixel on the CRTC 1 and 2, and an M4 board no longer delays the CRTC 1's
+        //    interrupt. Keeping the black where it is needs the HS pins to move together, and
+        //    then nothing on the pins tells the chips apart. (A Gate Array that would recognise
+        //    the chip from the pin's phase only to cancel it is the same cheat, hidden.)
+        //
+        // 2. `set_crtc_hsync_two_wide` and `set_blank_window_late_ticks`: the black and the
+        //    mode of an HSYNC of two characters on a CRTC 0 (see `Crtc::hsync_blank_window`).
+        //    The CRTC says, a character before the pulse, that it will be two characters wide,
+        //    and whether to blank it: three pulses that are the same on the HS pin (R3=2 set
+        //    long before, set on C0=R2-1, or set during the pulse) give three different
+        //    pictures, and the first black pixel comes out before the pin has fallen. From the
+        //    pin alone the Gate Array blanks them all like any HSYNC: Shaker AR then differs by
+        //    a pixel, and pulses HBL needs unblanked are black.
+        //
+        // To remove them, the real cause has to be found on the machine: what the HD6845S does
+        // on its HS pin in these cases, or a Gate Array rule not known yet.
         self.ga
             .set_interrupt_skew(self.crtc.interrupt_skew_ticks());
         self.ga

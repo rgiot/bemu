@@ -457,6 +457,9 @@ pub trait CrtcChip: Debug + Send {
     /// machines (the user's photos of INTPOS2 and INTREP: on a CRTC 2 an interrupt lands one
     /// microsecond earlier in some alignments than on a CRTC 1, the same program and the same R3).
     /// It is read when the Gate Array sees the HSYNC end, `core` as it is then.
+    ///
+    /// CHEAT: the Gate Array is handed this number, it does not get it from a pin (see the note
+    /// in `Motherboard::tick`).
     fn interrupt_skew_ticks(&self, _core: &Core) -> i32 {
         0
     }
@@ -471,6 +474,9 @@ pub trait CrtcChip: Debug + Send {
     /// `Some(blank)` while R3l=2 on CRTC 0: the Gate Array's blanking follows this window
     /// instead of the HSYNC pin.
     /// Ticks by which the blanking window opened after the character it covers began.
+    ///
+    /// CHEAT: this and `hsync_blank_window` are handed to the Gate Array, they are not pins (see
+    /// the note in `Motherboard::tick`).
     fn blank_window_late_ticks(&self) -> u8 {
         0
     }
