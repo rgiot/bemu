@@ -14,7 +14,7 @@ mod type2;
 
 pub use self::core::Core;
 use model::PreviousRegisters;
-pub use model::{CrtcChip, CrtcType, DisplaySkew, ReadContext, Registers, NB_REGISTERS};
+pub use model::{setting, CrtcChip, CrtcType, DisplaySkew, ReadContext, Registers, NB_REGISTERS};
 
 use std::ops::{Deref, DerefMut};
 

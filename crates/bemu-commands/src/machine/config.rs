@@ -12,8 +12,9 @@ use serde::{Deserialize, Serialize};
 pub struct Config {
     /// "464", "664", "6128", "6128plus", "464plus" or "gx4000".
     pub model: String,
-    /// The CRTC type, 0-4 (none: the model's).
-    pub crtc: Option<u8>,
+    /// The CRTC: 0-4 (1 is a 1A), "1A" or "1B" (none: the model's).
+    #[serde(with = "bemu_chips::crtc::setting")]
+    pub crtc: Option<bemu_chips::crtc::CrtcType>,
     /// "en" or "fr" (the 6128's French ROMs and AZERTY keyboard).
     pub language: String,
     /// "ctm" (the CTM644 colour monitor), "gt65" (green), "mm12" (grey), "trinitron", "atari" or
@@ -82,7 +83,7 @@ impl Config {
     pub fn model(&self) -> Result<CpcModel, String> {
         let model = self.model.parse::<CpcModel>()?;
         Ok(match self.crtc {
-            Some(3) => model.for_crtc(3),
+            Some(bemu_chips::crtc::CrtcType::Crtc3) => model.for_crtc(3),
             _ => model,
         })
     }
@@ -110,9 +111,7 @@ impl Config {
         builder.enable_interruptions();
         builder.set_model(model);
         if let Some(crtc) = self.crtc {
-            builder.set_crtc(
-                bemu_chips::crtc::CrtcType::try_from(crtc).map_err(|_| format!("crtc must be 0-4, not {crtc}"))?,
-            );
+            builder.set_crtc(crtc);
         }
         match self.language.as_str() {
             "en" | "" => {}
@@ -233,7 +232,7 @@ mod tests {
         ];
         let hardware = [
             Config { model: "464".into(), ..config.clone() },
-            Config { crtc: Some(1), ..config.clone() },
+            Config { crtc: Some(bemu_chips::crtc::CrtcType::Crtc1A), ..config.clone() },
             Config { language: "fr".into(), ..config.clone() },
             Config { m4: false, ..config.clone() },
             Config { m4_wifi: false, ..config.clone() },
@@ -261,5 +260,27 @@ mod tests {
         assert!(Config::from_json(r#"{"display": "tv"}"#).unwrap().display().is_err());
         let plus = config.build(Some(CpcModel::Cpc6128Plus), &sd()).unwrap();
         assert!(plus.model().is_plus());
+    }
+
+    /// `crtc`: a number (1 is a 1A) or a name, written back as before for all but a 1B.
+    #[test]
+    fn the_crtc_is_a_number_or_a_name() {
+        use bemu_chips::crtc::CrtcType;
+        let crtc = |json: &str| Config::from_json(&format!(r#"{{"crtc": {json}}}"#)).map(|c| c.crtc);
+        assert_eq!(crtc("1"), Ok(Some(CrtcType::Crtc1A)));
+        assert_eq!(crtc(r#""1A""#), Ok(Some(CrtcType::Crtc1A)));
+        assert_eq!(crtc(r#""1b""#), Ok(Some(CrtcType::Crtc1B)));
+        assert_eq!(crtc("2"), Ok(Some(CrtcType::Crtc2)));
+        assert_eq!(crtc("null"), Ok(None));
+        assert!(crtc("5").is_err());
+        assert!(crtc("-1").is_err());
+        assert!(crtc(r#""1C""#).is_err());
+        for (kind, json) in [(CrtcType::Crtc1A, "1"), (CrtcType::Crtc1B, r#""1B""#), (CrtcType::Crtc4, "4")] {
+            let written = serde_json::to_string(&Config { crtc: Some(kind), ..Config::default() }).unwrap();
+            assert!(written.contains(&format!(r#""crtc":{json}"#)), "{written}");
+            assert_eq!(Config::from_json(&written).unwrap().crtc, Some(kind));
+        }
+        let mb = Config { crtc: Some(CrtcType::Crtc1B), ..Config::default() }.build(None, &sd()).unwrap();
+        assert_eq!(mb.crtc().crtc_type(), CrtcType::Crtc1B);
     }
 }

@@ -73,7 +73,7 @@ slower.
   | field | values | default |
   |---|---|---|
   | `model` | `'464'`, `'664'`, `'6128'`, or a CPC+: `'464plus'`, `'6128plus'`, `'gx4000'` | `'6128'` |
-  | `crtc` | `0` to `4` | `0` |
+  | `crtc` | `0` to `4` (`1` is a 1A), `'1A'` or `'1B'` | `0` |
   | `gateArray` | `'40007'`, `'40008'`, `'40010'` | `'40010'` |
   | `ramKb` | `64`, `128`, … `576` (standard extra banks), or `4160` (a 4 MB expansion) | the model's |
   | `discInterface` | `true` / `false` | the model's |

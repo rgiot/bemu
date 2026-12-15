@@ -78,7 +78,7 @@ static DESCRIPTORS: Declared<[InputDescriptor; 8]> = {
 /// The core options: (key, description and values) of ENVIRONMENT_SET_VARIABLES.
 const OPTIONS: [(&CStr, &CStr); 5] = [
     (c"bemu_model", c"Model; 6128|464|664|6128plus|464plus|gx4000"),
-    (c"bemu_crtc", c"CRTC; auto|0|1|2|3|4"),
+    (c"bemu_crtc", c"CRTC (1 is a 1A); auto|0|1|1B|2|3|4"),
     (c"bemu_language", c"Language (ROMs and keyboard); en|fr"),
     (c"bemu_autorun", c"Autorun the disc or tape; enabled|disabled"),
     (c"bemu_mouse", c"Mouse (Kempston: expansion port; AMX, Gunstick: joystick port); none|kempston|amx|gunstick"),
