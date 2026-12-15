@@ -1467,7 +1467,7 @@
   "id": "prehistorik2",
   "title": "Prehistorik II (Titus, 1993)",
   "category": "Games",
-  "description": "Uses the CPC+ raster interrupt on a Plus (it also runs on an older CPC).",
+  "description": "The disc lists only DISC (its directory is protected): RUN\"DISC\", then space on the centring screen. It uses the CPC+ raster interrupt.",
   "files": [
    "validation/games/Prehistorik II (UK,F,G) (1993) [CPC CPC+] [Original].dsk"
   ],
@@ -1475,9 +1475,8 @@
    "model": "6128plus"
   },
   "start": {
-   "kind": "disc",
-   "disc": "validation/games/Prehistorik II (UK,F,G) (1993) [CPC CPC+] [Original].dsk",
-   "type": "RUN\"DISC\"\n"
+   "kind": "csl",
+   "csl": "validation/games/prehistorik2.csl"
   }
  }
 ]
