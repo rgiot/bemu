@@ -448,11 +448,6 @@ impl Crtc {
         {
             let core = &mut self.core;
             core.on(CrtcPin::HS);
-            core.hsync_late_ticks = if core.phase_ticks == 0 {
-                16
-            } else {
-                core.phase_ticks
-            };
         }
         // ACCC §17.5: R1=0 written after C0=0 is too late for this line
         if r == 1
@@ -490,13 +485,8 @@ impl Crtc {
             core.hsc = 0;
             core.on(CrtcPin::HS);
             core.hdc = 0;
-            // a write on the clock edge is taken before the character is counted: at the end of
-            // the previous one
-            core.hsync_late_ticks = if core.phase_ticks == 0 {
-                16
-            } else {
-                core.phase_ticks
-            };
+            // (the pin rises part-way through the character: the Gate Array reads how late on
+            // its own clock, see `GateArray::monitor_hsync_advance`)
         }
     }
 
@@ -533,10 +523,6 @@ impl Crtc {
         self.core.phase_ticks
     }
 
-    /// Ticks by which the running HSYNC started late (R2.JIT), else 0.
-    pub fn hsync_late_ticks(&self) -> u8 {
-        self.core.hsync_late_ticks
-    }
 
     /// See [`CrtcChip::interrupt_skew_ticks`].
     pub fn interrupt_skew_ticks(&self) -> i32 {
@@ -783,7 +769,6 @@ impl Crtc {
                 core.hsc = 0;
                 core.on(CrtcPin::HS);
             }
-            core.hsync_late_ticks = 0;
             core.hdc = 0;
         }
 

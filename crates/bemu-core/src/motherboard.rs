@@ -1264,8 +1264,6 @@ impl Motherboard {
         self.ga
             .set_interrupt_skew(self.crtc.interrupt_skew_ticks());
         self.ga
-            .set_monitor_hsync_advance(self.crtc.hsync_late_ticks());
-        self.ga
             .set_crtc_hsync_two_wide(self.crtc.hsync_blank_window());
         self.ga
             .set_blank_window_late_ticks(self.crtc.blank_window_late_ticks());
@@ -3048,6 +3046,33 @@ impl Motherboard {
 #[cfg(test)]
 mod test {
     use super::*;
+
+    /// The Gate Array reads how late an HSYNC is on its own clock (R2.JIT): an HSYNC raised
+    /// with the character clock reaches its pin on `HSYNC_RISE_CLOCK`.
+    #[test]
+    fn a_normal_hsync_reaches_the_gate_array_on_its_known_clock_step() {
+        for crtc_type in [CrtcType::Crtc0, CrtcType::Crtc1A, CrtcType::Crtc2] {
+            let mut builder = MotherboardBuilder::default();
+            builder.set_crtc(crtc_type);
+            let mut motherboard = builder.build();
+            let mut rises = 0;
+            let mut before = false;
+            for _ in 0..16 * 64 * 20 {
+                motherboard.tick();
+                let hsync = motherboard.ga.get_pin(GateArrayPin::HSYNC);
+                if hsync && !before {
+                    rises += 1;
+                    assert_eq!(
+                        motherboard.ga.clock,
+                        bemu_chips::ga::HSYNC_RISE_CLOCK,
+                        "{crtc_type:?}"
+                    );
+                }
+                before = hsync;
+            }
+            assert!(rises >= 15, "{crtc_type:?}: {rises} HSYNCs");
+        }
+    }
 
     #[test]
     fn test_pins_consistency() {

@@ -75,9 +75,6 @@ pub struct Core {
     pub(crate) r0_ends_at: u8,
     /// Motherboard ticks since the last character clock edge (0..15).
     pub(super) phase_ticks: u8,
-    /// How many ticks late the running HSYNC rose compared to its C0=R2
-    /// character (R2.JIT, ACCC 14.7.1: the monitor sync does not move).
-    pub(super) hsync_late_ticks: u8,
 
     /// BORDER R1 latched on this line (CRTC 0 and 1).
     pub(super) r1_latch: bool,
@@ -169,7 +166,6 @@ impl Default for Core {
             r0_ends_line: false,
             r0_ends_at: 0,
             phase_ticks: 0,
-            hsync_late_ticks: 0,
             r1_latch: false,
             r1_zero_late: false,
             border_history: [false; 3],
@@ -432,7 +428,6 @@ impl Core {
         self.vsync_running = false;
         self.r1_latch = false;
         self.r1_zero_late = false;
-        self.hsync_late_ticks = 0;
         self.vertical_border = false;
         self.status_border_r6 = false;
         self.border_history = [false; 3];

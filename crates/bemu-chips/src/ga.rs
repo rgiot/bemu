@@ -569,6 +569,11 @@ pub(crate) const PLUS_GA_WRITE_LATCH_CLOCK: u8 = GA_WRITE_LATCH_CLOCK - 2;
 /// writes landing 12 ticks late in the character).
 pub(crate) const CCLK_PHASE: u8 = 9;
 
+/// The step of the Gate Array's 16-tick sequencer (`clock`) on which its HSYNC pin moves when the
+/// CRTC changes it with the character clock (see `must_execute_tick`; a motherboard test checks
+/// it against the real wiring).
+pub const HSYNC_RISE_CLOCK: u8 = 0;
+
 /// Where the Gate Array's 16-tick sequencer (`clock`) stands when the Z80 leaves reset: the CPU's
 /// microseconds (its /WAIT cycle) then start on the CRTC character clock edge. ACCC 13.6: an
 /// `OUTI` reaches the CRTC at the start of the character of its I/O microsecond, an `OUT (C),r` on
@@ -1087,6 +1092,9 @@ pub struct GateArray {
     hsync_counter: HSyncCounter,
     /// Number of HSYNC falling edges seen so far (diagnostics).
     hsync_ends: u64,
+    /// Ticks by which the running HSYNC rose after the character clock (R2.JIT, ACCC 14.7.1),
+    /// 0 for an HSYNC that rose with it. Read on the pin's rise, from the Gate Array's own
+    /// clock (see `must_execute_tick`).
     monitor_hsync_advance: usize,
     /// R3l=2 right now (CRTC 0): the HSYNC-GA period is too short for the monitor; see `MODE_LATCH_TWO_WIDE_TICKS`
     crtc_hsync_two_wide: bool,
@@ -2062,10 +2070,6 @@ impl GateArray {
         self.interrupt_skew = ticks;
     }
 
-    pub fn set_monitor_hsync_advance(&mut self, ticks: u8) {
-        self.monitor_hsync_advance = usize::from(ticks);
-    }
-
     pub fn set_last_idle_t(&mut self, idle: u8) {
         self.last_idle_t = idle;
     }
@@ -2136,7 +2140,23 @@ impl Chip for GateArray {
         let restarted = self.get_pin(GateArrayPin::HSYNC)
             && !self.hsync_pipe.get(0)
             && self.hsync_pipe.get(1);
+        // The HSYNC pin rises. The CRTC raises it with its character clock, which the Gate Array
+        // makes itself (CCLK): the pin then always moves on the same step of the Gate Array's
+        // 16-tick clock, `HSYNC_RISE_CLOCK`. An R2.JIT HSYNC (R2 written while C0=R2, ACCC
+        // 14.7.1) rises part-way through the character instead, so on another step.
+        //
+        // ACCC 14.7.1: "The delayed display of the HSYNC black zone does not change the
+        // synchronization of the monitor". The black follows the pin, so it starts late. The
+        // monitor's HSYNC is counted in characters: it is placed as if the pin had risen with
+        // the character clock, that is `monitor_hsync_advance` ticks sooner. The Gate Array
+        // gets this number from its own clock: nobody tells it that the HSYNC is late.
+        if self.get_pin(GateArrayPin::HSYNC) && !self.hsync_pipe.get(0) && !restarted {
+            self.monitor_hsync_advance =
+                usize::from((self.clock + 16 - HSYNC_RISE_CLOCK) % 16);
+        }
         if restarted {
+            // (it rose one tick after the clock; the second HSYNC is counted from that tick)
+            self.monitor_hsync_advance = 0;
             self.hsync_pipe.set(0, true);
             if self.vsync_rose {
                 // the VSYNC rose on the glitch: the HSYNC was running after all
