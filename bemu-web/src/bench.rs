@@ -15,7 +15,8 @@ pub fn bench(sna: &[u8], model: &str, seconds: usize) -> Result<usize, JsError> 
     bemu::snapshot::load_sna_bytes(&mut motherboard, sna).map_err(|e| JsError::new(&e))?;
     let mut monitor = Monitor::default();
     let mut frames = 0;
-    let end = seconds * 4_000_000;
+    // from the snapshot's own time (a snapshot taken late brings its clock back)
+    let end = motherboard.t_state_counter().value() + seconds * 4_000_000;
     while motherboard.t_state_counter().value() < end {
         motherboard.execute_next_opcode_with_video(|(rgb, sync)| monitor.receive(rgb, sync));
         if let Some(frame) = monitor.take_frame() {
@@ -43,7 +44,8 @@ pub fn bench_cartridge(cpr: &[u8], model: &str, seconds: usize) -> Result<usize,
     motherboard.restart();
     let mut monitor = Monitor::default();
     let mut frames = 0;
-    let end = seconds * 4_000_000;
+    // from the snapshot's own time (a snapshot taken late brings its clock back)
+    let end = motherboard.t_state_counter().value() + seconds * 4_000_000;
     while motherboard.t_state_counter().value() < end {
         motherboard.execute_next_opcode_with_video(|(rgb, sync)| monitor.receive(rgb, sync));
         if let Some(frame) = monitor.take_frame() {
