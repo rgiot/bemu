@@ -35,12 +35,14 @@ async function scriptOf(item, crtc) {
     const path = start.csl.replaceAll('{crtc}', String(crtc));
     const response = await fetch(url(path));
     if (!response.ok) throw new Error(`${path}: ${response.status}`);
-    return { text: await response.text(), dir: path.split('/').slice(0, -1).join('/') };
+    // one script alone: a script that chains to the next one (Shaker, CRTC after CRTC) stops here
+    const text = (await response.text()).replace(/^\s*csl_load\b.*$/gim, '');
+    return { text, dir: path.split('/').slice(0, -1).join('/') };
   }
   // a script of our own: BASIC first (a few seconds of the firmware's start), then the media
   const lines = ['csl_version 1.4', 'reset', `wait ${start.boot ?? 3000000}`];
   if (start.kind === 'disc') {
-    lines.push(`disk_insert '${nameFor(start.disc)}'`);
+    lines.push(`disk_insert '${nameFor(start.disc)}${start.entry ? `#${start.entry}` : ''}'`);
     if (start.discB) lines.push(`disk_insert B '${nameFor(start.discB)}'`);
   } else if (start.kind === 'tape') {
     lines.push(`tape_insert '${nameFor(start.tape)}'`, 'tape_play');

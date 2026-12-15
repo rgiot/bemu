@@ -1,1 +1,1392 @@
-[]
+[
+ {
+  "id": "amazing",
+  "title": "The Amazing Megademo (Logon System)",
+  "category": "Demos",
+  "description": "Says which CRTC it found, then a one-line rupture intro.",
+  "files": [
+   "validation/demos/amazing/amazing.dsk"
+  ],
+  "config": {
+   "model": "6128",
+   "crtc": 0
+  },
+  "start": {
+   "kind": "csl",
+   "csl": "validation/demos/amazing/amazing.csl"
+  }
+ },
+ {
+  "id": "batman-forever",
+  "title": "Batman Forever (Batman Group)",
+  "category": "Demos",
+  "description": "The Batman Group's megademo, on its 3\" discs: the script turns the disc when asked.",
+  "files": [
+   "validation/demos/batman/batman_forever.zip"
+  ],
+  "config": {
+   "model": "6128",
+   "crtc": 0
+  },
+  "start": {
+   "kind": "csl",
+   "csl": "validation/demos/batman/batman_3.csl"
+  }
+ },
+ {
+  "id": "borderline",
+  "title": "Borderline (Pulpo Corrosivo)",
+  "category": "Demos",
+  "description": "A demo released at BCP 2024.",
+  "files": [
+   "validation/demos/borderline/borderline.dsk"
+  ],
+  "config": {
+   "model": "6128",
+   "crtc": 0
+  },
+  "start": {
+   "kind": "csl",
+   "csl": "validation/demos/borderline/borderline.csl"
+  }
+ },
+ {
+  "id": "camembert4",
+  "title": "Camembert 4 (Mortel)",
+  "category": "Demos",
+  "description": "The C-Meeting 2004 demo: its loader tells which CRTC it found.",
+  "files": [
+   "validation/demos/camenbert4/camenbert4.dsk"
+  ],
+  "config": {
+   "model": "6128",
+   "crtc": 1
+  },
+  "start": {
+   "kind": "csl",
+   "csl": "validation/demos/camenbert4/camenbert4.csl"
+  }
+ },
+ {
+  "id": "checkmate",
+  "title": "Checkmate (Pulpo Corrosivo)",
+  "category": "Demos",
+  "description": "A 4K intro from Revision 2023.",
+  "files": [
+   "validation/demos/checkmate/checkmate.dsk"
+  ],
+  "config": {
+   "model": "6128",
+   "crtc": 0
+  },
+  "start": {
+   "kind": "csl",
+   "csl": "validation/demos/checkmate/checkmate.csl"
+  }
+ },
+ {
+  "id": "crtc3",
+  "title": "CRTC 3 (Alchimie 2017)",
+  "category": "Demos",
+  "description": "A 128K CPC+ cartridge demo, up to its end scroller.",
+  "files": [
+   "validation/demos/crtc3/crtc3.cpr"
+  ],
+  "config": {
+   "model": "6128plus"
+  },
+  "start": {
+   "kind": "csl",
+   "csl": "validation/demos/crtc3/crtc3.csl"
+  }
+ },
+ {
+  "id": "dreamend",
+  "title": "Dream End",
+  "category": "Demos",
+  "description": "A demo on CRTC 1.",
+  "files": [
+   "validation/demos/dreamend/dreamend.dsk"
+  ],
+  "config": {
+   "model": "6128",
+   "crtc": 1
+  },
+  "start": {
+   "kind": "csl",
+   "csl": "validation/demos/dreamend/dreamend.csl"
+  }
+ },
+ {
+  "id": "dsc4",
+  "title": "DSC4 (Logon System)",
+  "category": "Demos",
+  "description": "A demo by Logon System.",
+  "files": [
+   "validation/demos/dsc4/dsc4.dsk"
+  ],
+  "config": {
+   "model": "6128",
+   "crtc": 0
+  },
+  "start": {
+   "kind": "csl",
+   "csl": "validation/demos/dsc4/dsc4.csl"
+  }
+ },
+ {
+  "id": "dtc",
+  "title": "DTC (Arkos)",
+  "category": "Demos",
+  "description": "Detects the CRTC and the interlace, then the demo.",
+  "files": [
+   "validation/demos/dtc/dtc.dsk"
+  ],
+  "config": {
+   "model": "6128",
+   "crtc": 0
+  },
+  "start": {
+   "kind": "csl",
+   "csl": "validation/demos/dtc/dtc.csl"
+  }
+ },
+ {
+  "id": "eerie-forest",
+  "title": "Eerie Forest (Logon System & TotO)",
+  "category": "Demos",
+  "description": "A one-screen CPC+ cartridge intro after Shadow of the Beast: animated sprites and music.",
+  "files": [
+   "validation/demos/eerie_forest_logon_system_2017_.zip"
+  ],
+  "config": {
+   "model": "6128plus"
+  },
+  "start": {
+   "kind": "cartridge",
+   "cartridge": "validation/demos/eerie_forest_logon_system_2017_.zip",
+   "entry": "Eerie_Forest_(Logon_System_2017).cpr"
+  }
+ },
+ {
+  "id": "foursome",
+  "title": "Foursome (Pulpo Corrosivo)",
+  "category": "Demos",
+  "description": "A demo released at BCP 2022.",
+  "files": [
+   "validation/demos/foursome/foursome.dsk"
+  ],
+  "config": {
+   "model": "6128",
+   "crtc": 0
+  },
+  "start": {
+   "kind": "csl",
+   "csl": "validation/demos/foursome/foursome.csl"
+  }
+ },
+ {
+  "id": "fromscratch",
+  "title": "From Scratch",
+  "category": "Demos",
+  "description": "With its R.V.I. wobbler.",
+  "files": [
+   "validation/demos/fromscratch/fromscratch.dsk"
+  ],
+  "config": {
+   "model": "6128",
+   "crtc": 1
+  },
+  "start": {
+   "kind": "csl",
+   "csl": "validation/demos/fromscratch/fromscratch.csl"
+  }
+ },
+ {
+  "id": "ghostnop",
+  "title": "Ghost NOP (Pulpo Corrosivo & Futurs')",
+  "category": "Demos",
+  "description": "A demo from Revision 2024.",
+  "files": [
+   "validation/demos/ghostnop/ghostnop.dsk"
+  ],
+  "config": {
+   "model": "6128",
+   "crtc": 0
+  },
+  "start": {
+   "kind": "csl",
+   "csl": "validation/demos/ghostnop/ghostnop.csl"
+  }
+ },
+ {
+  "id": "hbl",
+  "title": "HBL (Benediction)",
+  "category": "Demos",
+  "description": "A logo made of sprites, through to the picture's fade-out.",
+  "files": [
+   "validation/Benediction/HBL.DSK"
+  ],
+  "config": {
+   "model": "6128",
+   "crtc": 0
+  },
+  "start": {
+   "kind": "csl",
+   "csl": "validation/demos/hbl/hbl.csl"
+  }
+ },
+ {
+  "id": "madness",
+  "title": "Madness (Contrast)",
+  "category": "Demos",
+  "description": "Its plasma depends on the CRTC: a rainbow on CRTC 1, greenish on CRTC 0, noise on CRTC 2.",
+  "files": [
+   "validation/demos/madness/madness.dsk"
+  ],
+  "crtcs": [
+   0,
+   1,
+   2
+  ],
+  "config": {
+   "model": "6128",
+   "crtc": 1
+  },
+  "start": {
+   "kind": "disc",
+   "disc": "validation/demos/madness/madness.dsk",
+   "type": "RUN\"MADNESS\"\n"
+  }
+ },
+ {
+  "id": "oc0",
+  "title": "Onescreen Colonies #0 (Vanity)",
+  "category": "Demos",
+  "description": "One-screen demos on CRTC 1.",
+  "files": [
+   "validation/demos/oc0/oc0.dsk"
+  ],
+  "config": {
+   "model": "6128",
+   "crtc": 1,
+   "gateArray": "40007"
+  },
+  "start": {
+   "kind": "csl",
+   "csl": "validation/demos/oc0/oc0.csl"
+  }
+ },
+ {
+  "id": "oc1",
+  "title": "Onescreen Colonies #1 (Vanity)",
+  "category": "Demos",
+  "description": "Plasmanoid, then Vertical Nightmare: two HSYNCs a line.",
+  "files": [
+   "validation/demos/oc1/oc1.dsk"
+  ],
+  "config": {
+   "model": "6128",
+   "crtc": 1,
+   "gateArray": "40007"
+  },
+  "start": {
+   "kind": "csl",
+   "csl": "validation/demos/oc1/oc1.csl"
+  }
+ },
+ {
+  "id": "oc2",
+  "title": "Onescreen Colonies #2 (Vanity)",
+  "category": "Demos",
+  "description": "One-screen demos.",
+  "files": [
+   "validation/demos/oc2/oc2.dsk"
+  ],
+  "config": {
+   "model": "6128",
+   "crtc": 0
+  },
+  "start": {
+   "kind": "csl",
+   "csl": "validation/demos/oc2/oc2.csl"
+  }
+ },
+ {
+  "id": "oc3",
+  "title": "Onescreen Colonies #3 (Vanity)",
+  "category": "Demos",
+  "description": "One-screen demos, with Futurs'. bemu matches the reference shots of AMSpiriT pixel for pixel.",
+  "files": [
+   "validation/demos/oc3/oc3.dsk"
+  ],
+  "config": {
+   "model": "6128",
+   "crtc": 1,
+   "gateArray": "40007"
+  },
+  "start": {
+   "kind": "csl",
+   "csl": "validation/demos/oc3/oc3.csl"
+  }
+ },
+ {
+  "id": "oc4",
+  "title": "Onescreen Colonies #4 (Vanity)",
+  "category": "Demos",
+  "description": "One-screen demos in several parts.",
+  "files": [
+   "validation/demos/oc4/oc4.dsk"
+  ],
+  "config": {
+   "model": "6128",
+   "crtc": 0
+  },
+  "start": {
+   "kind": "csl",
+   "csl": "validation/demos/oc4/oc4.csl"
+  }
+ },
+ {
+  "id": "ovfprev",
+  "title": "Overflow previews (Logon System)",
+  "category": "Demos",
+  "description": "The five previews of 1992, one after the other.",
+  "files": [
+   "validation/demos/ovfprev/ovfprev.dsk"
+  ],
+  "config": {
+   "model": "6128",
+   "crtc": 0
+  },
+  "start": {
+   "kind": "csl",
+   "csl": "validation/demos/ovfprev/ovfprev.csl"
+  }
+ },
+ {
+  "id": "rewired",
+  "title": "(re)Wired (Da Boxon Team)",
+  "category": "Demos",
+  "description": "A CPC+ intro: a plasma of split-screen writes on each line, a rubber bar, mode 2 lines between modes 0 and 1.",
+  "files": [
+   "validation/demos/rewired/RE-WIRED.zip"
+  ],
+  "config": {
+   "model": "6128plus"
+  },
+  "start": {
+   "kind": "disc",
+   "disc": "validation/demos/rewired/RE-WIRED.zip",
+   "entry": "RE-WIRED.DSK",
+   "type": "RUN\"RE-WIRED\"\n",
+   "boot": 4000000
+  }
+ },
+ {
+  "id": "rhino-raster",
+  "title": "Rhino-Raster (Mad-Ram)",
+  "category": "Demos",
+  "description": "A mode 2 picture in 3 colours, its outline drawn by ink changes timed to the microsecond.",
+  "files": [
+   "validation/rhino_mdr.dsk"
+  ],
+  "config": {
+   "model": "6128",
+   "crtc": 1
+  },
+  "start": {
+   "kind": "csl",
+   "csl": "validation/demos/rhino/rhino.csl"
+  }
+ },
+ {
+  "id": "scrollfactory",
+  "title": "Scroll Factory (Impact)",
+  "category": "Demos",
+  "description": "Scrolls of all kinds, and the Vanity HBL Killer.",
+  "files": [
+   "validation/demos/scrollfactory/scrollf.dsk"
+  ],
+  "config": {
+   "model": "6128",
+   "crtc": 0
+  },
+  "start": {
+   "kind": "csl",
+   "csl": "validation/demos/scrollfactory/scrollfactory.csl"
+  }
+ },
+ {
+  "id": "skoh",
+  "title": "S&KOH",
+  "category": "Demos",
+  "description": "Bouncing logos between rainbow bars, then the Overflow part.",
+  "files": [
+   "validation/demos/skoh/skoh.dsk"
+  ],
+  "config": {
+   "model": "6128",
+   "crtc": 0
+  },
+  "start": {
+   "kind": "csl",
+   "csl": "validation/demos/skoh/skoh.csl"
+  }
+ },
+ {
+  "id": "sp97",
+  "title": "System Party 97 (Benediction)",
+  "category": "Demos",
+  "description": "Rainbird's part: waving rasters.",
+  "files": [
+   "validation/demos/sp97/sp97.dsk"
+  ],
+  "config": {
+   "model": "6128",
+   "crtc": 0
+  },
+  "start": {
+   "kind": "csl",
+   "csl": "validation/demos/sp97/sp97.csl"
+  }
+ },
+ {
+  "id": "stillone",
+  "title": "Still The One (iMPACT)",
+  "category": "Demos",
+  "description": "Needs CRTC 1 and 512K of extra RAM.",
+  "files": [
+   "validation/demos/stillone/stillone.dsk"
+  ],
+  "config": {
+   "model": "6128",
+   "crtc": 1,
+   "ramKb": 576
+  },
+  "start": {
+   "kind": "csl",
+   "csl": "validation/demos/stillone/stillone.csl"
+  }
+ },
+ {
+  "id": "stillrising",
+  "title": "Still Rising",
+  "category": "Demos",
+  "description": "With its rotozoom.",
+  "files": [
+   "validation/demos/stillrising/stillrising.dsk"
+  ],
+  "config": {
+   "model": "6128",
+   "crtc": 1
+  },
+  "start": {
+   "kind": "csl",
+   "csl": "validation/demos/stillrising/stillrising.csl"
+  }
+ },
+ {
+  "id": "stillscrolling",
+  "title": "Still Scrolling",
+  "category": "Demos",
+  "description": "Credits first; it does not run on CRTC 1 or 2.",
+  "files": [
+   "validation/demos/stillscrolling/stillscrolling.dsk"
+  ],
+  "config": {
+   "model": "6128",
+   "crtc": 0
+  },
+  "start": {
+   "kind": "csl",
+   "csl": "validation/demos/stillscrolling/stillscrolling.csl"
+  }
+ },
+ {
+  "id": "wcw",
+  "title": "What a Cool Weekend (Benediction)",
+  "category": "Demos",
+  "description": "Two parts: the second has waving screens.",
+  "files": [
+   "validation/demos/wcw/wcw.dsk"
+  ],
+  "config": {
+   "model": "6128",
+   "crtc": 0
+  },
+  "start": {
+   "kind": "csl",
+   "csl": "validation/demos/wcw/wcw.csl"
+  }
+ },
+ {
+  "id": "bnd4",
+  "title": "Benediction package 4",
+  "category": "Demos",
+  "description": "A menu in a custom font, in multi-colour mode 2.",
+  "files": [
+   "validation/Benediction/bnd4_package.dsk"
+  ],
+  "config": {
+   "model": "6128",
+   "crtc": 0
+  },
+  "start": {
+   "kind": "disc",
+   "disc": "validation/Benediction/bnd4_package.dsk",
+   "type": "RUN\"#MENU\"\n"
+  }
+ },
+ {
+  "id": "shaker-a",
+  "title": "Shaker 27, module A",
+  "category": "CRTC tests",
+  "description": "Logon System's CRTC test suite, its screens stepped through by a script: VRAM updates, R0 and R13 timing, the Gate Array's pixels, inks and modes. A module is long: it runs for many minutes.",
+  "files": [
+   "validation/Shaker_CSL/shaker27.dsk"
+  ],
+  "crtcs": [
+   0,
+   1,
+   2,
+   3,
+   4
+  ],
+  "config": {
+   "model": "6128",
+   "crtc": 0
+  },
+  "start": {
+   "kind": "csl",
+   "csl": "validation/Shaker_CSL/MODULE_A/SHAKER-A-{crtc}.CSL"
+  }
+ },
+ {
+  "id": "shaker-b",
+  "title": "Shaker 27, module B",
+  "category": "CRTC tests",
+  "description": "Logon System's CRTC test suite, its screens stepped through by a script: Interlace, R5, telling CRTC 1A from 1B, the interrupt's delay. A module is long: it runs for many minutes.",
+  "files": [
+   "validation/Shaker_CSL/shaker27.dsk"
+  ],
+  "crtcs": [
+   0,
+   1,
+   2,
+   3,
+   4
+  ],
+  "config": {
+   "model": "6128",
+   "crtc": 0
+  },
+  "start": {
+   "kind": "csl",
+   "csl": "validation/Shaker_CSL/MODULE_B/SHAKER-B-{crtc}.CSL"
+  }
+ },
+ {
+  "id": "shaker-c",
+  "title": "Shaker 27, module C",
+  "category": "CRTC tests",
+  "description": "Logon System's CRTC test suite, its screens stepped through by a script: The last line, the frame parity, the added line. A module is long: it runs for many minutes.",
+  "files": [
+   "validation/Shaker_CSL/shaker27.dsk"
+  ],
+  "crtcs": [
+   0,
+   1,
+   2,
+   3,
+   4
+  ],
+  "config": {
+   "model": "6128",
+   "crtc": 0
+  },
+  "start": {
+   "kind": "csl",
+   "csl": "validation/Shaker_CSL/MODULE_C/SHAKER-C-{crtc}.CSL"
+  }
+ },
+ {
+  "id": "shaker-d",
+  "title": "Shaker 27, module D",
+  "category": "CRTC tests",
+  "description": "Logon System's CRTC test suite, its screens stepped through by a script: C-SYNC, the Gate Array's HSYNC and VSYNC. A module is long: it runs for many minutes.",
+  "files": [
+   "validation/Shaker_CSL/shaker27.dsk"
+  ],
+  "crtcs": [
+   0,
+   1,
+   2,
+   3,
+   4
+  ],
+  "config": {
+   "model": "6128",
+   "crtc": 0
+  },
+  "start": {
+   "kind": "csl",
+   "csl": "validation/Shaker_CSL/MODULE_D/SHAKER-D-{crtc}.CSL"
+  }
+ },
+ {
+  "id": "shaker-e",
+  "title": "Shaker 27, module E",
+  "category": "CRTC tests",
+  "description": "Logon System's CRTC test suite, its screens stepped through by a script: R5 stories, C4 and C9 logic. A module is long: it runs for many minutes.",
+  "files": [
+   "validation/Shaker_CSL/shaker27.dsk"
+  ],
+  "crtcs": [
+   0,
+   1,
+   2,
+   3,
+   4
+  ],
+  "config": {
+   "model": "6128",
+   "crtc": 0
+  },
+  "start": {
+   "kind": "csl",
+   "csl": "validation/Shaker_CSL/MODULE_E/SHAKER-E-{crtc}.CSL"
+  }
+ },
+ {
+  "id": "rhino-crtc",
+  "title": "CRTC detection (Longshot)",
+  "category": "CRTC tests",
+  "description": "Prints the type of the CRTC it found: change the CRTC to see it follow.",
+  "files": [
+   "validation/RHINO.DSK"
+  ],
+  "crtcs": [
+   0,
+   1,
+   2,
+   3,
+   4
+  ],
+  "config": {
+   "model": "6128",
+   "crtc": 0
+  },
+  "start": {
+   "kind": "disc",
+   "disc": "validation/RHINO.DSK",
+   "type": "RUN\"RHINO\"\n"
+  }
+ },
+ {
+  "id": "testcrtc",
+  "title": "TESTCRTC",
+  "category": "CRTC tests",
+  "description": "A BASIC program with the Offset (1992) and NoRecess (2018) CRTC detections.",
+  "files": [
+   "validation/TESTCRTC.DSK"
+  ],
+  "crtcs": [
+   0,
+   1,
+   2,
+   3,
+   4
+  ],
+  "config": {
+   "model": "6128",
+   "crtc": 0
+  },
+  "start": {
+   "kind": "disc",
+   "disc": "validation/TESTCRTC.DSK",
+   "type": "RUN\"TESTCRTC\"\n"
+  }
+ },
+ {
+  "id": "hw-r0enlarge",
+  "title": "R0ENLARGE: R0 writes on CRTC 0",
+  "category": "CRTC tests",
+  "description": "A sweep of R0 writes timed to the microsecond: rows of E or . for each microsecond of delay: whether the line was enlarged.",
+  "files": [
+   "validation/hardware_tests/r0enlarge/r0enlarge.dsk"
+  ],
+  "config": {
+   "model": "6128",
+   "crtc": 0
+  },
+  "start": {
+   "kind": "csl",
+   "csl": "validation/hardware_tests/r0enlarge/r0enlarge.csl"
+  }
+ },
+ {
+  "id": "hw-r0latency",
+  "title": "R0LATENCY: R0 writes on CRTC 0",
+  "category": "CRTC tests",
+  "description": "A sweep of R0 writes timed to the microsecond: when an R0 write takes effect.",
+  "files": [
+   "validation/hardware_tests/r0latency/r0latency.dsk"
+  ],
+  "config": {
+   "model": "6128",
+   "crtc": 0
+  },
+  "start": {
+   "kind": "csl",
+   "csl": "validation/hardware_tests/r0latency/r0latency.csl"
+  }
+ },
+ {
+  "id": "hw-r0lower",
+  "title": "R0LOWER: R0 writes on CRTC 0",
+  "category": "CRTC tests",
+  "description": "A sweep of R0 writes timed to the microsecond: R0 lowered under the character counter.",
+  "files": [
+   "validation/hardware_tests/r0lower/r0lower.dsk"
+  ],
+  "config": {
+   "model": "6128",
+   "crtc": 0
+  },
+  "start": {
+   "kind": "csl",
+   "csl": "validation/hardware_tests/r0lower/r0lower.csl"
+  }
+ },
+ {
+  "id": "hw-r0side",
+  "title": "R0SIDE: R0 writes on CRTC 0",
+  "category": "CRTC tests",
+  "description": "A sweep of R0 writes timed to the microsecond: R0 written on either side of the counter.",
+  "files": [
+   "validation/hardware_tests/r0side/r0side.dsk"
+  ],
+  "config": {
+   "model": "6128",
+   "crtc": 0
+  },
+  "start": {
+   "kind": "csl",
+   "csl": "validation/hardware_tests/r0side/r0side.csl"
+  }
+ },
+ {
+  "id": "hw-r0wrap",
+  "title": "R0WRAP: R0 writes on CRTC 0",
+  "category": "CRTC tests",
+  "description": "A sweep of R0 writes timed to the microsecond: the VSYNC's time after the counter wraps.",
+  "files": [
+   "validation/hardware_tests/r0wrap/r0wrap.dsk"
+  ],
+  "config": {
+   "model": "6128",
+   "crtc": 0
+  },
+  "start": {
+   "kind": "csl",
+   "csl": "validation/hardware_tests/r0wrap/r0wrap.csl"
+  }
+ },
+ {
+  "id": "hw-drivetime",
+  "title": "DRIVETIME: AMSDOS load times",
+  "category": "Hardware tests",
+  "description": "Times a 36K load, a CAT, a far 1K load and an 8K load, in 1/300 s.",
+  "files": [
+   "validation/hardware_tests/drivetime/drivetime.dsk"
+  ],
+  "config": {
+   "model": "6128",
+   "crtc": 0
+  },
+  "start": {
+   "kind": "csl",
+   "csl": "validation/hardware_tests/drivetime/drivetime.csl"
+  }
+ },
+ {
+  "id": "hw-intinst",
+  "title": "INTINST: where the interrupt is taken",
+  "category": "Hardware tests",
+  "description": "After which instruction the Z80 takes the interrupt, for each instruction and each microsecond of shift.",
+  "files": [
+   "validation/hardware_tests/intinst/intinst.dsk"
+  ],
+  "config": {
+   "model": "6128",
+   "crtc": 0
+  },
+  "start": {
+   "kind": "csl",
+   "csl": "validation/hardware_tests/intinst/intinst.csl"
+  }
+ },
+ {
+  "id": "hw-pollphase",
+  "title": "POLLPHASE: leaving a VSYNC poll",
+  "category": "Hardware tests",
+  "description": "Three white bands in the top border: their places show when a VSYNC poll ends, for three kinds of OUT.",
+  "files": [
+   "validation/hardware_tests/pollphase/pollphase.dsk"
+  ],
+  "config": {
+   "model": "6128",
+   "crtc": 0
+  },
+  "start": {
+   "kind": "csl",
+   "csl": "validation/hardware_tests/pollphase/pollphase.csl"
+  }
+ },
+ {
+  "id": "inttiming",
+  "title": "Interrupt timing probe",
+  "category": "Hardware tests",
+  "description": "After EI and HALT, a white mark one microsecond later on each line: a diagonal showing where the code runs after the interrupt.",
+  "files": [
+   "validation/inttiming/inttiming.sna"
+  ],
+  "config": {
+   "model": "6128",
+   "crtc": 0
+  },
+  "start": {
+   "kind": "snapshot",
+   "snapshot": "validation/inttiming/inttiming.sna",
+   "boot": 100000
+  }
+ },
+ {
+  "id": "modesplit-0_1",
+  "title": "Mode split: mode 0, then 1 in the line",
+  "category": "Hardware tests",
+  "description": "Mode 1 written to the Gate Array one microsecond later on each pair of lines of a mode 0 screen: how a mode change in the middle of a line turns into pixels.",
+  "files": [
+   "validation/modesplit/modesplit_0_1.sna"
+  ],
+  "config": {
+   "model": "6128",
+   "crtc": 0
+  },
+  "start": {
+   "kind": "snapshot",
+   "snapshot": "validation/modesplit/modesplit_0_1.sna",
+   "boot": 100000
+  }
+ },
+ {
+  "id": "modesplit-0_2",
+  "title": "Mode split: mode 0, then 2 in the line",
+  "category": "Hardware tests",
+  "description": "Mode 2 written to the Gate Array one microsecond later on each pair of lines of a mode 0 screen: how a mode change in the middle of a line turns into pixels.",
+  "files": [
+   "validation/modesplit/modesplit_0_2.sna"
+  ],
+  "config": {
+   "model": "6128",
+   "crtc": 0
+  },
+  "start": {
+   "kind": "snapshot",
+   "snapshot": "validation/modesplit/modesplit_0_2.sna",
+   "boot": 100000
+  }
+ },
+ {
+  "id": "modesplit-1_0",
+  "title": "Mode split: mode 1, then 0 in the line",
+  "category": "Hardware tests",
+  "description": "Mode 0 written to the Gate Array one microsecond later on each pair of lines of a mode 1 screen: how a mode change in the middle of a line turns into pixels.",
+  "files": [
+   "validation/modesplit/modesplit_1_0.sna"
+  ],
+  "config": {
+   "model": "6128",
+   "crtc": 0
+  },
+  "start": {
+   "kind": "snapshot",
+   "snapshot": "validation/modesplit/modesplit_1_0.sna",
+   "boot": 100000
+  }
+ },
+ {
+  "id": "modesplit-1_2",
+  "title": "Mode split: mode 1, then 2 in the line",
+  "category": "Hardware tests",
+  "description": "Mode 2 written to the Gate Array one microsecond later on each pair of lines of a mode 1 screen: how a mode change in the middle of a line turns into pixels.",
+  "files": [
+   "validation/modesplit/modesplit_1_2.sna"
+  ],
+  "config": {
+   "model": "6128",
+   "crtc": 0
+  },
+  "start": {
+   "kind": "snapshot",
+   "snapshot": "validation/modesplit/modesplit_1_2.sna",
+   "boot": 100000
+  }
+ },
+ {
+  "id": "modesplit-2_0",
+  "title": "Mode split: mode 2, then 0 in the line",
+  "category": "Hardware tests",
+  "description": "Mode 0 written to the Gate Array one microsecond later on each pair of lines of a mode 2 screen: how a mode change in the middle of a line turns into pixels.",
+  "files": [
+   "validation/modesplit/modesplit_2_0.sna"
+  ],
+  "config": {
+   "model": "6128",
+   "crtc": 0
+  },
+  "start": {
+   "kind": "snapshot",
+   "snapshot": "validation/modesplit/modesplit_2_0.sna",
+   "boot": 100000
+  }
+ },
+ {
+  "id": "modesplit-2_1",
+  "title": "Mode split: mode 2, then 1 in the line",
+  "category": "Hardware tests",
+  "description": "Mode 1 written to the Gate Array one microsecond later on each pair of lines of a mode 2 screen: how a mode change in the middle of a line turns into pixels.",
+  "files": [
+   "validation/modesplit/modesplit_2_1.sna"
+  ],
+  "config": {
+   "model": "6128",
+   "crtc": 0
+  },
+  "start": {
+   "kind": "snapshot",
+   "snapshot": "validation/modesplit/modesplit_2_1.sna",
+   "boot": 100000
+  }
+ },
+ {
+  "id": "realkit-pal1",
+  "title": "Real-CPC kit: PAL1",
+  "category": "Hardware tests",
+  "description": "The 27 inks, first set. One steady picture, compared with photos of real CPCs.",
+  "files": [
+   "validation/realcpc/REALKIT.dsk"
+  ],
+  "crtcs": [
+   0,
+   1,
+   2,
+   3,
+   4
+  ],
+  "config": {
+   "model": "6128",
+   "crtc": 1
+  },
+  "start": {
+   "kind": "disc",
+   "disc": "validation/realcpc/REALKIT.dsk",
+   "type": "RUN\"PAL1\"\n"
+  }
+ },
+ {
+  "id": "realkit-pal2",
+  "title": "Real-CPC kit: PAL2",
+  "category": "Hardware tests",
+  "description": "The 27 inks, second set. One steady picture, compared with photos of real CPCs.",
+  "files": [
+   "validation/realcpc/REALKIT.dsk"
+  ],
+  "crtcs": [
+   0,
+   1,
+   2,
+   3,
+   4
+  ],
+  "config": {
+   "model": "6128",
+   "crtc": 1
+  },
+  "start": {
+   "kind": "disc",
+   "disc": "validation/realcpc/REALKIT.dsk",
+   "type": "RUN\"PAL2\"\n"
+  }
+ },
+ {
+  "id": "realkit-alt24",
+  "title": "Real-CPC kit: ALT24",
+  "category": "Hardware tests",
+  "description": "Alternating HSYNC widths: how the monitor follows. One steady picture, compared with photos of real CPCs.",
+  "files": [
+   "validation/realcpc/REALKIT.dsk"
+  ],
+  "crtcs": [
+   0,
+   1,
+   2,
+   3,
+   4
+  ],
+  "config": {
+   "model": "6128",
+   "crtc": 1
+  },
+  "start": {
+   "kind": "disc",
+   "disc": "validation/realcpc/REALKIT.dsk",
+   "type": "RUN\"ALT24\"\n"
+  }
+ },
+ {
+  "id": "realkit-w424",
+  "title": "Real-CPC kit: W424",
+  "category": "Hardware tests",
+  "description": "A narrowed HSYNC. One steady picture, compared with photos of real CPCs.",
+  "files": [
+   "validation/realcpc/REALKIT.dsk"
+  ],
+  "crtcs": [
+   0,
+   1,
+   2,
+   3,
+   4
+  ],
+  "config": {
+   "model": "6128",
+   "crtc": 1
+  },
+  "start": {
+   "kind": "disc",
+   "disc": "validation/realcpc/REALKIT.dsk",
+   "type": "RUN\"W424\"\n"
+  }
+ },
+ {
+  "id": "realkit-wave24",
+  "title": "Real-CPC kit: WAVE24",
+  "category": "Hardware tests",
+  "description": "HSYNC widths changing in a wave. One steady picture, compared with photos of real CPCs.",
+  "files": [
+   "validation/realcpc/REALKIT.dsk"
+  ],
+  "crtcs": [
+   0,
+   1,
+   2,
+   3,
+   4
+  ],
+  "config": {
+   "model": "6128",
+   "crtc": 1
+  },
+  "start": {
+   "kind": "disc",
+   "disc": "validation/realcpc/REALKIT.dsk",
+   "type": "RUN\"WAVE24\"\n"
+  }
+ },
+ {
+  "id": "realkit-short24",
+  "title": "Real-CPC kit: SHORT24",
+  "category": "Hardware tests",
+  "description": "Short HSYNCs. One steady picture, compared with photos of real CPCs.",
+  "files": [
+   "validation/realcpc/REALKIT.dsk"
+  ],
+  "crtcs": [
+   0,
+   1,
+   2,
+   3,
+   4
+  ],
+  "config": {
+   "model": "6128",
+   "crtc": 1
+  },
+  "start": {
+   "kind": "disc",
+   "disc": "validation/realcpc/REALKIT.dsk",
+   "type": "RUN\"SHORT24\"\n"
+  }
+ },
+ {
+  "id": "realkit-pul224",
+  "title": "Real-CPC kit: PUL224",
+  "category": "Hardware tests",
+  "description": "A second HSYNC in the line. One steady picture, compared with photos of real CPCs.",
+  "files": [
+   "validation/realcpc/REALKIT.dsk"
+  ],
+  "crtcs": [
+   0,
+   1,
+   2,
+   3,
+   4
+  ],
+  "config": {
+   "model": "6128",
+   "crtc": 1
+  },
+  "start": {
+   "kind": "disc",
+   "disc": "validation/realcpc/REALKIT.dsk",
+   "type": "RUN\"PUL224\"\n"
+  }
+ },
+ {
+  "id": "realkit-ink124",
+  "title": "Real-CPC kit: INK124",
+  "category": "Hardware tests",
+  "description": "An ink changed in the middle of the line. One steady picture, compared with photos of real CPCs.",
+  "files": [
+   "validation/realcpc/REALKIT.dsk"
+  ],
+  "crtcs": [
+   0,
+   1,
+   2,
+   3,
+   4
+  ],
+  "config": {
+   "model": "6128",
+   "crtc": 1
+  },
+  "start": {
+   "kind": "disc",
+   "disc": "validation/realcpc/REALKIT.dsk",
+   "type": "RUN\"INK124\"\n"
+  }
+ },
+ {
+  "id": "plus-arnold5",
+  "title": "Arnold 5 diagnostics (Amstrad's CPC+ test ROM)",
+  "category": "CPC+ tests",
+  "description": "Amstrad's factory test cartridge: flyback, interrupts, RAM, sound, modes, palettes, keyboard, sprites, split, soft scroll, raster interrupts, DMA. Choose in its menu.",
+  "files": [
+   "validation/plus_arnold5/arnold5.cpr"
+  ],
+  "config": {
+   "model": "6128plus"
+  },
+  "start": {
+   "kind": "cartridge",
+   "cartridge": "validation/plus_arnold5/arnold5.cpr"
+  }
+ },
+ {
+  "id": "plus-atboot",
+  "title": "Roudoudou's CPC+ test: atboot",
+  "category": "CPC+ tests",
+  "description": "The Z80's registers at boot, the interrupt mode, unlocking the ASIC, wait states.",
+  "files": [
+   "validation/plus_roudoudou/atboot.cpr"
+  ],
+  "config": {
+   "model": "6128plus"
+  },
+  "start": {
+   "kind": "cartridge",
+   "cartridge": "validation/plus_roudoudou/atboot.cpr"
+  }
+ },
+ {
+  "id": "plus-dma",
+  "title": "Roudoudou's CPC+ test: dma",
+  "category": "CPC+ tests",
+  "description": "DMA channels against the CPU.",
+  "files": [
+   "validation/plus_roudoudou/dma.cpr"
+  ],
+  "config": {
+   "model": "6128plus"
+  },
+  "start": {
+   "kind": "cartridge",
+   "cartridge": "validation/plus_roudoudou/dma.cpr"
+  }
+ },
+ {
+  "id": "plus-split",
+  "title": "Roudoudou's CPC+ test: split",
+  "category": "CPC+ tests",
+  "description": "The ASIC's split screen against rasters.",
+  "files": [
+   "validation/plus_roudoudou/split.cpr"
+  ],
+  "config": {
+   "model": "6128plus"
+  },
+  "start": {
+   "kind": "cartridge",
+   "cartridge": "validation/plus_roudoudou/split.cpr"
+  }
+ },
+ {
+  "id": "plus-sprites",
+  "title": "Roudoudou's CPC+ test: sprites",
+  "category": "CPC+ tests",
+  "description": "Sprite palettes, positions and magnification.",
+  "files": [
+   "validation/plus_roudoudou/sprites.cpr"
+  ],
+  "config": {
+   "model": "6128plus"
+  },
+  "start": {
+   "kind": "cartridge",
+   "cartridge": "validation/plus_roudoudou/sprites.cpr"
+  }
+ },
+ {
+  "id": "plus-stress",
+  "title": "Roudoudou's CPC+ test: stress",
+  "category": "CPC+ tests",
+  "description": "Everything at once.",
+  "files": [
+   "validation/plus_roudoudou/stress.cpr"
+  ],
+  "config": {
+   "model": "6128plus"
+  },
+  "start": {
+   "kind": "cartridge",
+   "cartridge": "validation/plus_roudoudou/stress.cpr"
+  }
+ },
+ {
+  "id": "plus-sprite-reads-writes",
+  "title": "CPC+ sprite RAM: reads writes",
+  "category": "CPC+ tests",
+  "description": "Two magnified sprites, the CPU reading and writing their pixels during the display: holes where the ASIC loses its read.",
+  "files": [
+   "validation/plus_sprite_ram/reads_writes.cpr"
+  ],
+  "config": {
+   "model": "6128plus"
+  },
+  "start": {
+   "kind": "cartridge",
+   "cartridge": "validation/plus_sprite_ram/reads_writes.cpr"
+  }
+ },
+ {
+  "id": "plus-sprite-reads-runs",
+  "title": "CPC+ sprite RAM: reads runs",
+  "category": "CPC+ tests",
+  "description": "Two magnified sprites, the CPU reading their pixels during the display: holes where the ASIC loses its read.",
+  "files": [
+   "validation/plus_sprite_ram/reads_runs.cpr"
+  ],
+  "config": {
+   "model": "6128plus"
+  },
+  "start": {
+   "kind": "cartridge",
+   "cartridge": "validation/plus_sprite_ram/reads_runs.cpr"
+  }
+ },
+ {
+  "id": "z80-full",
+  "title": "Z80 test: full",
+  "category": "Z80 tests",
+  "description": "Patrik Rak's z80test (every instruction, all flags): each instruction tested, then the count of failures. Long: try full speed (F10).",
+  "files": [
+   "validation/z80test/full.dsk"
+  ],
+  "config": {
+   "model": "6128",
+   "crtc": 0
+  },
+  "start": {
+   "kind": "disc",
+   "disc": "validation/z80test/full.dsk",
+   "type": "RUN\"Z80FULL.BIN\"\n"
+  }
+ },
+ {
+  "id": "z80-docflags",
+  "title": "Z80 test: docflags",
+  "category": "Z80 tests",
+  "description": "Patrik Rak's z80test (the documented flags): each instruction tested, then the count of failures. Long: try full speed (F10).",
+  "files": [
+   "validation/z80test/docflags.dsk"
+  ],
+  "config": {
+   "model": "6128",
+   "crtc": 0
+  },
+  "start": {
+   "kind": "disc",
+   "disc": "validation/z80test/docflags.dsk",
+   "type": "RUN\"Z80DOCFL.BIN\"\n"
+  }
+ },
+ {
+  "id": "z80-memptr",
+  "title": "Z80 test: memptr",
+  "category": "Z80 tests",
+  "description": "Patrik Rak's z80test (MEMPTR, the hidden register): each instruction tested, then the count of failures. Long: try full speed (F10).",
+  "files": [
+   "validation/z80test/memptr.dsk"
+  ],
+  "config": {
+   "model": "6128",
+   "crtc": 0
+  },
+  "start": {
+   "kind": "disc",
+   "disc": "validation/z80test/memptr.dsk",
+   "type": "RUN\"Z80MEMPT.BIN\"\n"
+  }
+ },
+ {
+  "id": "z80-xcf",
+  "title": "Z80 test: xcf",
+  "category": "Z80 tests",
+  "description": "The Z80 XCF Flavor test: how SCF and CCF set the undocumented flags.",
+  "files": [
+   "validation/z80test/xcf.dsk"
+  ],
+  "config": {
+   "model": "6128",
+   "crtc": 0
+  },
+  "start": {
+   "kind": "disc",
+   "disc": "validation/z80test/xcf.dsk",
+   "type": "RUN\"Z80XCFFL.BIN\"\n"
+  }
+ },
+ {
+  "id": "amstrad-diag",
+  "title": "Amstrad Diagnostics (Noel Llopis)",
+  "category": "Tools",
+  "description": "A hardware self-test: RAM, ROM, keyboard; it identifies the model, the RAM and the disc controller. MIT licence.",
+  "files": [
+   "validation/AmstradDiag/AmstradDiag.dsk",
+   "validation/AmstradDiag/NOTICE.md"
+  ],
+  "config": {
+   "model": "6128",
+   "crtc": 0
+  },
+  "start": {
+   "kind": "disc",
+   "disc": "validation/AmstradDiag/AmstradDiag.dsk",
+   "type": "RUN\"DIAG.BIN\"\n"
+  }
+ }
+]
