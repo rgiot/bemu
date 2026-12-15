@@ -157,6 +157,8 @@ export class Bemu {
      * An emulator in `target`: a canvas, or an element a canvas is added to (filling it).
      * `config`: { model, crtc, gateArray, ramKb, discInterface, driveA, driveB, brand, display, blackLevel, keyboard }.
      * `options`: { webgpu (true), worker (true), wasmUrl, audioContext, fullscreenKey ('F11', or null), autoStart (false) }.
+     * `audioContext`: one the page made in a click or key handler, which the browser lets play:
+     * the sound then starts with the emulator, without waiting for a gesture in it.
      * With `worker`, the emulation runs in a Web Worker when the browser can draw in one.
      */
     static async create(target, config = {}, options = {}) {
@@ -613,7 +615,10 @@ export class Bemu {
      */
     enableAudio() { return this.#startAudio(); }
 
-    /** 0 (silent) to 1. Sound starts with the first click or key in the emulator. */
+    /**
+     * 0 (silent) to 1. Sound starts with the first click or key in the emulator, or when it starts
+     * running if the page gave it an `audioContext`.
+     */
     setVolume(volume) {
         this.#volume = Math.max(0, Math.min(1, volume));
         this.#applyVolume();
@@ -974,6 +979,8 @@ export class Bemu {
         }
         this.#running = running;
         if (tellEngine) this.#send(running ? 'start' : 'pause');
+        // an `audioContext` the page made in a gesture may play already: no need to wait for one
+        if (running && !this.#audio && this.#preparedAudioContext) this.#startAudio();
         if (this.#audio) {
             const change = running ? this.#audio.context.resume() : this.#audio.context.suspend();
             change.catch((error) => this.#audioStateError(error));
