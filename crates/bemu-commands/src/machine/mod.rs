@@ -340,7 +340,7 @@ impl Machine {
             match medium.kind {
                 MediaKind::Disc => {
                     let disc = bemu_media::disc_image::load_disc_bytes(&medium.bytes, name, None)?;
-                    typed = autorun::disc_command(&disc);
+                    typed = autorun::disc_command_on(&disc, &motherboard);
                     motherboard.fdc_mut().insert_image(FdcDrive::A, Some(disc));
                 }
                 MediaKind::Tape => {

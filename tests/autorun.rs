@@ -112,7 +112,9 @@ fn a_disc_starts_by_itself_on_unidos_and_the_m4() {
     assert_eq!(text, "RUN\"GAME.BIN\\(RET)");
 
     let mut motherboard = droid_machine();
-    motherboard.fdc_mut().insert_image(FdcDrive::A, Some(disc));
+    motherboard.fdc_mut().insert_image(FdcDrive::A, Some(disc.clone()));
+    // the M4's ROM is above 16: UniDOS keeps the floppies, nothing more to type
+    assert_eq!(bemu::autorun::disc_command_on(&disc, &motherboard).as_deref(), Some(text.as_str()));
     assert_eq!(boot_seconds(&motherboard), AUTORUN_EXPANDED_AT_SECONDS);
     let mut typist = bemu::autorun::typist(&text, &motherboard);
     let started = run_until_started(&mut motherboard, &mut typist);
@@ -153,4 +155,25 @@ fn the_typing_waits_for_basic_on_a_464_too() {
     assert!((0.5..1.5).contains(&started), "typing started at {started:.2} s");
     run(&mut motherboard, &mut typist, 2.0);
     assert!(typist.is_done());
+}
+
+/// The M4 with its ROM in slot 6 (the web's and the desktop's): its SD card is the drive, so
+/// `RUN"` alone is not found; the autorun types `|DISC` first and the disc runs.
+#[test]
+#[cfg(feature = "ext-m4")]
+fn a_disc_starts_by_itself_beside_the_m4_rom_in_slot_6() {
+    let bytes = disc_with(&[("DATA.DAT", 0x4000, &[0u8; 3000]), ("GAME.BIN", 0x4000, &MARKER)]);
+    let disc = load_dsk(&bytes).unwrap();
+    let mut motherboard = MotherboardBuilder::default().build();
+    let m4 = bemu::m4::M4Board::with_bundled_rom_in_memory(bemu::m4::MemoryCard::new()).unwrap();
+    motherboard.plug_expansion(Box::new(m4));
+    motherboard.restart();
+    motherboard.fdc_mut().insert_image(FdcDrive::A, Some(disc.clone()));
+    let text = bemu::autorun::disc_command_on(&disc, &motherboard).unwrap();
+    assert_eq!(text, "|DISC\\(RET)RUN\"GAME.BIN\\(RET)");
+    let mut typist = bemu::autorun::typist(&text, &motherboard);
+    run_until_started(&mut motherboard, &mut typist);
+    run(&mut motherboard, &mut typist, 6.0);
+    assert!(typist.is_done(), "everything was typed");
+    assert_eq!(motherboard.read_bank_byte(2, 0x1000), Some(0x42), "GAME.BIN ran (its mark at &9000)");
 }

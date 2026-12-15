@@ -247,7 +247,9 @@ fn insert_disc_with(
         && autorun
         && target.settings().is_some_and(|s| s.autorun)
         && target.motherboard().has_disc_interface();
-    let typed = autorun_wanted.then(|| bemu_basic::autorun::disc_command(&image)).flatten();
+    let typed = autorun_wanted
+        .then(|| bemu_basic::autorun::disc_command_on(&image, target.motherboard()))
+        .flatten();
     // a disc with two sides that starts by itself needs a drive that reads both: a 3" drive reads
     // the one that is up (a 3.5" drive has two heads); a 3.5" drive or a Gotek is left as it is
     let two_sided = image.nb_heads() > 1;

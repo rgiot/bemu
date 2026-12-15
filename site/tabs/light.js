@@ -2,16 +2,10 @@
 import { mountEmulator, download } from '../app.js';
 import { insertFile } from './full.js';
 
-let stopStats = null;
-
 export async function enter(panel) {
   const form = panel.querySelector('#light-controls');
   const status = panel.querySelector('#light-status');
-  // a message, and the speed under it
-  let message = '';
-  let speedText = '';
-  const render = () => { status.textContent = [message, speedText].filter(Boolean).join('\n'); };
-  const say = (text) => { message = text; render(); };
+  const say = (text) => { status.textContent = text; };
   say('');
   const value = (name) => form.elements[name].value;
   const machine = () => ({ model: value('model'), crtc: Number(value('crtc')) });
@@ -26,9 +20,6 @@ export async function enter(panel) {
   emu.setMuted(form.elements.mute.checked);
   emu.on('error', (error) => say(`error: ${error.message ?? error}`));
   emu.on('audio-error', (error) => say(`no sound: ${error.message ?? error}`));
-  const onStats = ({ fps, speed }) => { speedText = `${fps.toFixed(0)} frames/s, ${speed.toFixed(2)}× real time`; render(); };
-  emu.on('stats', onStats);
-  stopStats = () => emu.off('stats', onStats);
   emu.start();
 
   // what the buttons do: each is one call of the API
@@ -100,7 +91,4 @@ export async function enter(panel) {
   };
 }
 
-export function leave() {
-  stopStats?.();
-  stopStats = null;
-}
+export function leave() {}

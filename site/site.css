@@ -90,7 +90,8 @@ section[role="tabpanel"][hidden] { display: none; }
 
 .lead { font-size: 18px; color: var(--muted); max-width: 760px; }
 .hero { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 28px; align-items: center; margin-top: 16px; }
-.hero img { width: 100%; border-radius: 8px; display: block; }
+.hero img { width: 100%; height: auto; border-radius: 8px; display: block; }
+.hero .note { font-size: 14px; color: var(--muted); }
 .hero figcaption { font-size: 13px; color: var(--muted); margin-top: 4px; }
 .cta { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 14px; }
 .cta a {
@@ -154,10 +155,14 @@ kbd { font-family: inherit; font-size: 12px; border: 1px solid var(--line); bord
 .picker { display: grid; gap: 8px; }
 .item-info { font-size: 14px; }
 .item-info .meta { color: var(--muted); font-size: 13px; }
-.shots { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px; margin-top: 12px; }
-.shots figure { margin: 0; font-size: 11px; color: var(--muted); word-break: break-all; }
-.shots img { width: 100%; display: block; border-radius: 4px; image-rendering: pixelated; }
 
 @media (max-width: 860px) {
   .hero, .emu-layout { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* the drive light and the frame rate, under the picture */
+.indicators { display: flex; align-items: center; gap: 8px; margin-top: 8px; font-size: 13px; color: var(--muted); }
+.indicators .rate { margin-left: auto; font-variant-numeric: tabular-nums; }
+.led { width: 10px; height: 10px; border-radius: 50%; background: #3a2a1a; box-shadow: inset 0 0 2px #000; }
+.led.on { background: #b86a10; }
+.led.busy { background: #ffb020; box-shadow: 0 0 6px #ffb020; }

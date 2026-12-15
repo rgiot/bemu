@@ -115,7 +115,15 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
                 if files.m4_sd.is_some()
                     && (plugged || id == "m4-select-folder" || id == "expansion-m4-toggle")
                 {
-                    replug(target.motherboard_mut(), m4_board(&files))?;
+                    let mut board = m4_board(&files);
+                    // beside UniDOS, its ROM where UniDOS starts it (see rom-set-unidos)
+                    let unidos = slot_holds(target.motherboard(), 7, "inner://unidos");
+                    if let Ok(m4) = &mut board {
+                        if unidos && m4.slot() == bemu_ext_m4::m4::M4_ROM_SLOT {
+                            m4.set_slot(bemu_ext_m4::m4::M4_ROM_SLOT_WITH_UNIDOS);
+                        }
+                    }
+                    replug(target.motherboard_mut(), board)?;
                 }
                 let plugged_now = files.m4_sd.is_some()
                     && (id == "m4-select-folder" || id == "expansion-m4-toggle");
