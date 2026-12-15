@@ -986,9 +986,14 @@ pub fn run_window(
 
     while window.window.is_open() && !stop_requested() && !window.quit {
         window.poll_encodings();
+        // not while a beam position is asked: the pointer clicks the picture for the debugger
+        #[cfg(feature = "gui")]
+        let asks_beam = window.gui.as_ref().is_some_and(|gui| gui.wants_beam_position());
+        #[cfg(not(feature = "gui"))]
+        let asks_beam = false;
         window
             .window
-            .set_pointer_capture(core.motherboard.wants_relative_pointer());
+            .set_pointer_capture(core.motherboard.wants_relative_pointer() && !asks_beam);
         let mut input = window.window.poll_input();
         if window.window.pointer_captured() != pointer_captured {
             pointer_captured = !pointer_captured;
@@ -1092,10 +1097,36 @@ pub fn run_window(
         }
         // After the host keyboard, which would release the typed keys.
         type_due_keys(typist, core.motherboard);
-        core.motherboard.pointer(&input.mouse);
+        #[allow(unused_mut)]
+        let mut mouse = input.mouse;
+        // a beam position asked (Add raster breakpoint): a click on the picture gives it, not
+        // the CPC's mouse or gun
+        #[cfg(feature = "gui")]
+        if let Some(gui) = window.gui.as_mut() {
+            if gui.wants_beam_position() {
+                let at = mouse.at.and_then(|at| {
+                    bemu::frame::beam_of_pointer(
+                        at,
+                        core.settings.display,
+                        core.settings.curvature,
+                        &window.monitor,
+                    )
+                });
+                gui.beam_hovered(at);
+                if let (Some(at), true) = (at, mouse.buttons[0]) {
+                    gui.beam_picked(at);
+                }
+            }
+            if gui.takes_pointer_buttons(mouse.buttons.contains(&true)) {
+                mouse.buttons = [false; 3];
+            }
+        }
+        core.motherboard.pointer(&mouse);
 
         core.debugger
             .poll_with(core.motherboard, Some(&window.monitor));
+        // Debug > Step back: the machine run again from its checkpoint, drawn on the monitor
+        bemu::frame::step_back(&mut core.debugger, core.motherboard, &mut window.monitor);
         if core.debugger.quit_requested() {
             break;
         }
@@ -1138,6 +1169,10 @@ pub fn run_window(
             && window.behind(&core.settings, last_turn);
         let skipped = skip_picture(skipped, hidden_run);
         hidden_run = if skipped { hidden_run + 1 } else { 0 };
+        if skipped || unseen {
+            // the past kept for a step back has a checkpoint before each run, seen or not
+            core.debugger.before_running(core.motherboard);
+        }
         if skipped {
             bemu::frame::run_unseen(core.motherboard, FRAME_T_STATES);
             let samples = core.motherboard_mut().take_audio_samples();

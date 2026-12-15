@@ -49,10 +49,14 @@ const CPU_BUS_PINS: u64 = Z80Pin::A8 as u64
     | Z80Pin::Neg_WR as u64
     | Z80Pin::Neg_M1 as u64;
 
+mod state;
+pub use state::STATE_VERSION;
+
 /// Motherboard of the AMstrad CPC
 /// Some component are emulated at the lowest level as possible (Z80/CRTC) while
 /// some others are partially emulated (GA/PAL) or totally ignored (RAM)
 /// http://www.cpcwiki.eu/index.php/Default_I/O_Port_Summary
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Motherboard {
     cpu: Z80,
     crtc: Crtc,
@@ -60,6 +64,7 @@ pub struct Motherboard {
     pal: Pal,
     ppi: Ppi,
     rom_selector: UpperRomSelector,
+    #[serde(skip, default = "Memory::placeholder")]
     memory: Memory,
     /// The CPC+'s ASIC (its lock, register page, interrupts, DMA): `None` on a CPC.
     asic: Option<Box<bemu_chips::asic::Asic>>,
@@ -69,8 +74,10 @@ pub struct Motherboard {
     large_ram_expansion: Option<LargeRamExpansion>,
     fdc: Fdc,
     /// The cassette deck, with a tape in it.
+    #[serde(skip)]
     tape: Option<Box<bemu_media::tape::TapeDeck>>,
     /// The cassette recorder, recording what the CPC writes on its cassette port.
+    #[serde(skip)]
     tape_recorder: Option<Box<bemu_media::tape::TapeRecorder>>,
     /// What port B's bit 7 (the cassette input) reads with no tape playing: 0 on the CPCs with a
     /// cassette port, 1 on the CPC+ (CRTC 3), which has none (Shaker A4 prints port B as #DE/#DF on
@@ -82,6 +89,7 @@ pub struct Motherboard {
     printer_port: Option<Box<PrinterPort>>,
     /// A device on the joystick port in place of joystick 1 (an AMX mouse, a light gun): it
     /// answers matrix line 9.
+    #[serde(skip)]
     joystick_port: Option<Box<dyn JoystickPortDevice>>,
     // The FDC isn't a pin-level `Chip` (see fdc.rs), so unlike the other
     // peripherals its register writes/reads aren't naturally idempotent
@@ -96,9 +104,13 @@ pub struct Motherboard {
     io_write_serviced: bool,
     /// Microseconds since the start and the PC jump trace (BEMU_TRACE_PC=<from us>)
     us: u64,
+    #[serde(skip)]
     trace_pc_from: Option<u64>,
+    #[serde(skip)]
     trace_pc_to: u64,
+    #[serde(skip)]
     trace_pc_min: i32,
+    #[serde(skip)]
     last_traced_pc: u16,
     /// The input cycle under way was already serviced (as `io_write_serviced` for the reads).
     io_read_serviced: bool,
@@ -124,14 +136,19 @@ pub struct Motherboard {
 
     /// The CPU's bus accesses, recorded for debuggers (watchpoints) while
     /// `Some` - see [`Motherboard::watch_bus`].
+    #[serde(skip)]
     bus_log: Option<Vec<BusAccess>>,
     /// The files the discs of drives A and B are saved to when the FDC wrote to them (see
     /// [`Motherboard::set_disc_file`]), and those saved since [`Motherboard::take_saved_disc_files`].
+    #[serde(skip)]
     disc_files: [Option<String>; 2],
+    #[serde(skip)]
     saved_disc_files: Vec<String>,
     /// The I/O writes `(port, value)` since they were last taken, when watched.
+    #[serde(skip)]
     io_writes: Option<Vec<(u16, u8)>>,
     /// The CRTC's syncs, when watched (see [`Motherboard::watch_syncs`]).
+    #[serde(skip)]
     sync_watch: Option<SyncWatch>,
 
     model: CpcModel,
@@ -150,9 +167,26 @@ pub struct Motherboard {
     // Counter of nops
     nops_counter: Counter,
     /// An address watched (see [`Motherboard::watch_pc`]), and whether an instruction there ran.
+    #[serde(skip)]
     pc_watch: Option<(u16, bool)>,
     /// What to do when the PC reaches an address (see [`Motherboard::on_pc`]).
+    #[serde(skip)]
     pc_trigger: Option<(u16, PcTrigger)>,
+    /// This machine, among those the host made (a script's, a snapshot's), and how many times the
+    /// host changed what it is (another model, a ROM, a disc, a card...): a past kept for a step
+    /// back is of one machine as it was ([`Motherboard::host_identity`]).
+    #[serde(skip, default = "Motherboard::new_id")]
+    host_id: u64,
+    #[serde(skip)]
+    host_changes: u64,
+    /// How many times the host changed the machine while it ran (a trigger on the PC): a
+    /// replay cannot do it again, a checkpoint follows ([`Motherboard::host_edits`]).
+    #[serde(skip)]
+    host_edits: u64,
+    /// The machine runs again what it ran (a step back): what it writes to the host (the tape
+    /// recorded, the sound export's frames) is written already.
+    #[serde(skip)]
+    replaying: bool,
 }
 
 /// What runs at an instruction boundary chosen by its address: [`Motherboard::on_pc`].
@@ -234,6 +268,10 @@ impl Default for Motherboard {
             nops_counter: Default::default(),
             pc_watch: None,
             pc_trigger: None,
+            host_id: Motherboard::new_id(),
+            host_changes: 0,
+            host_edits: 0,
+            replaying: false,
         };
         motherboard.stabilize_run();
         motherboard
@@ -742,6 +780,7 @@ impl Motherboard {
 
     /// Put `image` in `drive` (None ejects), the disc there saved first if it was written to.
     pub fn insert_disc(&mut self, drive: FdcDrive, image: Option<bemu_media::disc_image::DiscImage>) {
+        self.host_changed();
         self.save_disc(drive);
         self.fdc.insert_image(drive, image);
     }
@@ -749,6 +788,7 @@ impl Motherboard {
     /// Put `tape` in the cassette deck (rewound, PLAY down: it plays when the CPC starts the
     /// motor); `None` ejects it.
     pub fn insert_tape(&mut self, tape: Option<bemu_media::tape::Tape>) {
+        self.host_changed();
         self.tape = tape.map(|tape| Box::new(bemu_media::tape::TapeDeck::new(tape)));
         if self.tape.is_none() {
             self.ppi.set_pin(PpiPin::B7, self.cassette_idle);
@@ -770,6 +810,7 @@ impl Motherboard {
 
     /// Plug a card on the expansion port (after the ones already there).
     pub fn plug_expansion(&mut self, device: Box<dyn ExpansionDevice>) {
+        self.host_changed();
         self.expansion_port
             .get_or_insert_with(Box::default)
             .plug(device);
@@ -778,6 +819,7 @@ impl Motherboard {
 
     /// Plug a device on the printer port (in place of the one there).
     pub fn plug_printer(&mut self, device: Box<dyn PrinterDevice>) {
+        self.host_changed();
         self.printer_port
             .get_or_insert_with(Box::default)
             .plug(device);
@@ -949,6 +991,7 @@ impl Motherboard {
     /// 0, as at power on (RAM is kept). [`Self::reset`] alone leaves the
     /// CPU's /WAIT low: it never runs again.
     pub fn restart(&mut self) {
+        self.host_changed();
         // what was waiting for the old run's firmware is not for this one
         self.pc_trigger = None;
         self.pc_watch = None;
@@ -1116,7 +1159,7 @@ impl Motherboard {
                 tape.advance_us(self.ppi.get_pin(PpiPin::C4));
                 self.ppi.set_pin(PpiPin::B7, tape.level());
             }
-            if let Some(recorder) = &mut self.tape_recorder {
+            if let Some(recorder) = self.tape_recorder.as_mut().filter(|_| !self.replaying) {
                 // the cassette write line is port C's bit 5
                 recorder.advance_us(self.ppi.get_pin(PpiPin::C4), self.ppi.get_pin(PpiPin::C5));
             }
@@ -1517,12 +1560,17 @@ impl Motherboard {
                 break;
             }
         }
+        // A replay runs again what the triggers did: the edits are in the checkpoints.
+        if self.replaying {
+            return;
+        }
         if let Some((address, hit)) = &mut self.pc_watch {
             *hit |= self.cpu.pc() == *address;
         }
         if self.pc_trigger.as_ref().is_some_and(|(address, _)| *address == self.cpu.pc()) {
             if let Some((_, action)) = self.pc_trigger.take() {
                 action(self);
+                self.host_edits += 1;
             }
         }
     }
@@ -1541,10 +1589,57 @@ impl Motherboard {
         self.pc_trigger = Some((address, action));
     }
 
+    /// A new machine's [`Self::host_identity`].
+    fn new_id() -> u64 {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// The host changed what the machine is (a model, a ROM, a disc, a card, a reset).
+    pub fn host_changed(&mut self) {
+        self.host_changes += 1;
+    }
+
+    /// Which machine this is, and how many times the host changed it: a past kept of another
+    /// identity is of another machine (see `bemu-rewind`).
+    pub fn host_identity(&self) -> (u64, u64) {
+        (self.host_id, self.host_changes + self.fdc.config_changes())
+    }
+
+    /// The host changed the machine's memory while it ran (a BASIC program put in): a
+    /// checkpoint follows (see `bemu-rewind`).
+    pub fn host_edited(&mut self) {
+        self.host_edits += 1;
+    }
+
+    /// How many times the host changed the machine while it ran (a trigger on the PC).
+    pub fn host_edits(&self) -> u64 {
+        self.host_edits
+    }
+
+    /// Whether a trigger waits for the PC (see [`Self::on_pc`]).
+    pub fn has_pc_trigger(&self) -> bool {
+        self.pc_trigger.is_some()
+    }
+
+    /// The machine runs again what it ran (`true`): its writes to the host are left out.
+    pub fn set_replaying(&mut self, replaying: bool) {
+        self.replaying = replaying;
+        if let Some(port) = &mut self.expansion_port {
+            for device in port.devices_mut() {
+                device.set_replaying(replaying);
+            }
+        }
+        if let Some(device) = self.printer_port.as_mut().and_then(|port| port.device_mut()) {
+            device.set_replaying(replaying);
+        }
+    }
+
     /// Run the trigger of [`Self::on_pc`] now (it did not fire: its address was never reached).
     pub fn fire_pc_trigger(&mut self) {
         if let Some((_, action)) = self.pc_trigger.take() {
             action(self);
+            self.host_edits += 1;
         }
     }
 
@@ -1748,7 +1843,7 @@ impl Motherboard {
                     self.t_state_counter.value(),
                 );
             }
-            if vsync && !self.ppi.get_pin(PpiPin::B0) && self.psg.logs_frames() {
+            if vsync && !self.ppi.get_pin(PpiPin::B0) && self.psg.logs_frames() && !self.replaying {
                 // a frame begins: the sound export's tick
                 self.psg.log_frame();
                 for (_, chip) in self.expansion_sound_chips() {
@@ -2101,6 +2196,7 @@ impl Motherboard {
     /// Provides the memory configuration for a proper access
     /// Fill the extra RAM page `page` (a 128K snapshot's second 64K, ...).
     pub fn load_extra_ram_page(&mut self, page: usize, data: &[u8]) {
+        self.host_changed();
         self.memory.load_extra_page(page, data);
     }
 
@@ -2144,6 +2240,7 @@ impl Motherboard {
     /// MMR is then back to the base 64K). A CPC+ brings its CRTC 3; leaving one gives back the
     /// CRTC the CPC had before (CRTC 0 when there was none). Restart it afterwards.
     pub fn set_model(&mut self, model: CpcModel) {
+        self.host_changed();
         self.model = model;
         if !matches!(model, CpcModel::Cpc6128 | CpcModel::Cpc6128Plus) {
             // French ROMs exist for the 6128 (and its system cartridge) only
@@ -2214,6 +2311,7 @@ impl Motherboard {
                 self.model.name()
             ));
         }
+        self.host_changed();
         self.replace_crtc(crtc_type);
         Ok(())
     }
@@ -2302,6 +2400,7 @@ impl Motherboard {
 
     /// Unplug the first card of type `T` from the expansion port, the machine running on.
     pub fn unplug_expansion<T: ExpansionDevice>(&mut self) -> Option<Box<dyn ExpansionDevice>> {
+        self.host_changed();
         let port = self.expansion_port.as_deref_mut()?;
         let card = port.unplug::<T>();
         if port.is_empty() {
@@ -2313,11 +2412,13 @@ impl Motherboard {
 
     /// Plug `device` on the joystick port, in place of joystick 1 (the one there is unplugged).
     pub fn plug_joystick_port(&mut self, device: Box<dyn JoystickPortDevice>) {
+        self.host_changed();
         self.joystick_port = Some(device);
     }
 
     /// Take the device off the joystick port: joystick 1 answers again.
     pub fn unplug_joystick_port(&mut self) -> Option<Box<dyn JoystickPortDevice>> {
+        self.host_changed();
         self.joystick_port.take()
     }
 
@@ -2362,6 +2463,7 @@ impl Motherboard {
 
     /// Unplug whatever is on the printer port.
     pub fn unplug_printer(&mut self) -> Option<Box<dyn PrinterDevice>> {
+        self.host_changed();
         let device = self.printer_port.take().and_then(|mut port| port.unplug());
         self.update_sound_mix();
         device
@@ -2370,6 +2472,7 @@ impl Motherboard {
     /// Put `cartridge` in the slot of a CPC+ (`None`: its system cartridge). Restart it
     /// afterwards, as the cartridge is changed with the power off.
     pub fn insert_cartridge(&mut self, cartridge: Option<bemu_chips::asic::Cartridge>) {
+        self.host_changed();
         self.memory.insert_cartridge(cartridge);
     }
 
@@ -2439,12 +2542,14 @@ impl Motherboard {
     }
 
     pub fn set_upper_rom(&mut self, slot: u8, data: Option<&[u8]>) -> Result<(), String> {
+        self.host_changed();
         self.memory.set_upper_rom(slot, data)
     }
 
     /// Fit or remove a disc interface (a DDI-1 on a 464): AMSDOS as upper
     /// ROM 7 and the FDC on its ports.
     pub fn set_disc_interface(&mut self, fitted: bool) {
+        self.host_changed();
         self.disc_interface = fitted;
         self.memory.set_amsdos(fitted);
     }
@@ -2471,6 +2576,7 @@ impl Motherboard {
                 self.model.name()
             ));
         }
+        self.host_changed();
         self.keyboard_layout = layout;
         self.memory.set_firmware(self.model, layout);
         Ok(())
@@ -2534,6 +2640,7 @@ impl Motherboard {
     /// > unreachable, not explicitly resized away, matching the spec's own
     /// > note that a real card "replaces", not adds to, that internal page.
     pub fn plug_large_ram_expansion(&mut self, bank_count: usize) {
+        self.host_changed();
         self.ram_banking = true;
         self.large_ram_expansion = Some(LargeRamExpansion::new(bank_count));
     }
@@ -2544,6 +2651,7 @@ impl Motherboard {
     /// `with_expansion_high_bits` at all once `large_ram_expansion` is
     /// `None`.
     pub fn unplug_large_ram_expansion(&mut self) {
+        self.host_changed();
         self.large_ram_expansion = None;
     }
 

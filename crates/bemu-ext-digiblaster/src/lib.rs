@@ -6,7 +6,7 @@ use std::any::Any;
 use bemu_chips::expansion_port::{PrinterDevice, PrinterPin, PrinterPort};
 
 /// The Digiblaster: an 8-bit DAC on the printer port.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct Digiblaster {
     /// -1..1.
     sample: f32,
@@ -18,7 +18,11 @@ impl Digiblaster {
     }
 }
 
+bemu_chips::device_state!(Digiblaster, b"DIGI");
+
 impl PrinterDevice for Digiblaster {
+    bemu_chips::device_state_hooks!();
+
     fn update(&mut self, port: &PrinterPort) {
         let unsigned = port.data() | u8::from(port.get_pin(PrinterPin::Neg_STROBE)) << 7;
         self.sample = (f32::from(unsigned) - 128.0) / 128.0;

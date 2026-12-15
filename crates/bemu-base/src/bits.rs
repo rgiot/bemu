@@ -10,7 +10,7 @@ use num::{
 /**
  * Number stored with a maximum number of bits
  */
-#[derive(Debug, Default, PartialEq, PartialOrd)]
+#[derive(Debug, Default, PartialEq, PartialOrd, serde::Serialize, serde::Deserialize)]
 pub struct BitMax<T, const C: usize>(T);
 
 impl<T, const C: usize> BitMax<T, C>

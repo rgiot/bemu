@@ -38,7 +38,7 @@ fn eval_data_access_to_i32(access: &DataAccess) -> i32 {
 
 // http://www.z80.info/zinout.htm#Z80CPU
 #[allow(non_camel_case_types)]
-#[derive(Copy, Clone, Debug, PartialEq)]
+#[derive(Copy, Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 #[repr(u64)]
 pub enum Z80Pin {
     A11 = 1 << 0,
@@ -136,7 +136,7 @@ const PIN_ADDRESS_BUS: [Z80Pin; 16] = [
 ];
 
 #[repr(u8)]
-#[derive(Copy, Clone, Debug, PartialEq)]
+#[derive(Copy, Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum Z80Flags {
     // Set if the 2-complement value is negative. It’s simply a copy of the most significant bit.
     S = 1 << 7,
@@ -211,7 +211,7 @@ impl Z80Flags {
 
 }
 
-#[derive(Debug, PartialEq, Clone, Copy, Default)]
+#[derive(Debug, PartialEq, Clone, Copy, Default, serde::Serialize, serde::Deserialize)]
 pub enum InterruptMode {
     Mode0,
     #[default]
@@ -220,14 +220,14 @@ pub enum InterruptMode {
 }
 
 /// See [`Z80::io_window`].
-#[derive(Default, Debug, Clone, Copy)]
+#[derive(Default, Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
 struct IoWindow {
     start: u8,
     end: u8,
     t: u8,
 }
 
-#[derive(Default, Debug)]
+#[derive(Default, Debug, serde::Serialize, serde::Deserialize)]
 /// https://gist.github.com/drhelius/8497817
 pub struct Z80 {
     /// Encoding of the 40 Z80Pin
@@ -274,6 +274,7 @@ pub struct Z80 {
     pub(crate) refresh_addr: u16,
 
     /// Information for the current opcode - Setup after fetching the very first byte
+    #[serde(with = "crate::z80::states::opcode_key")]
     pub(crate) opcode_information: Option<&'static OpcodeInformation>,
 
     /// Some instruction using ix and read & write need to have a correction of timing
@@ -2505,7 +2506,7 @@ impl Z80 {
 }
 
 /// What MEMPTR is made of, read before the instruction executes.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
 struct MemptrInputs {
     pc: u16,
     a: u8,

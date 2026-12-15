@@ -86,6 +86,11 @@ pub struct Network {
 }
 
 impl Network {
+    /// A socket is open, or a name being looked up: the host's network is in use.
+    pub fn in_use(&self) -> bool {
+        self.sockets.iter().any(Option::is_some) || self.resolving.is_some()
+    }
+
     pub fn new(enabled: bool) -> Self {
         Self {
             enabled,

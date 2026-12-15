@@ -278,7 +278,8 @@ impl WebUi {
             }
             _ => self.events.push(egui::Event::PointerGone),
         }
-        self.gui.wants_pointer() || self.gui.wants_keyboard()
+        // (a beam position asked: the picture is clicked, while the question keeps the keys)
+        self.gui.wants_pointer() || (self.gui.wants_keyboard() && !self.gui.wants_beam_position())
     }
 
     pub fn wheel(&mut self, dx: f32, dy: f32) {

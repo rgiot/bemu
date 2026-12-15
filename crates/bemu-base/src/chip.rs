@@ -2,7 +2,7 @@ use std::fmt;
 
 /// Previous and current state to be able to compute the front and decrease
 
-#[derive(Default, Copy, Clone, PartialEq)]
+#[derive(Default, Copy, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct PinsBuffer(pub u64, pub u64);
 
 impl PinsBuffer {

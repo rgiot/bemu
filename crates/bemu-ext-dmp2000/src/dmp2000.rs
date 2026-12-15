@@ -66,7 +66,7 @@ fn feed_px(units: i32) -> f32 {
 }
 
 /// A sheet: the ink the needles left, 0 (none) to 255 (a lot).
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct Page {
     /// A row of pixels once a needle has struck it.
     ink: Vec<Option<Box<[u8]>>>,
@@ -192,7 +192,7 @@ impl Page {
 }
 
 /// What the parser waits for.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 enum Parse {
     Idle,
     /// After ESC.
@@ -225,21 +225,21 @@ enum Parse {
     },
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 enum EighthBit {
     Accept,
     Set,
     Unset,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 enum Script {
     Super,
     Sub,
 }
 
 /// A user defined character: 11 columns of needles, the first of them.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 struct Download {
     start: u8,
     columns: [u8; 11],
@@ -248,7 +248,7 @@ struct Download {
 /// A character of the printer's EPROM: the attribute (as a download character's: bit 7 clear
 /// when it descends, bits 4-6 where it starts and bits 0-3 where it ends in the 11 columns) and
 /// the 11 columns of each of the two passes.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 struct RealGlyph {
     attribute: u8,
     pass: [[u8; 11]; 2],
@@ -275,8 +275,11 @@ struct Glyph {
     last: usize,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Dmp2000 {
     /// The 256 8x8 glyphs, a row a byte (bit 7 the leftmost column).
+    /// Its EPROM: configuration, kept as it is.
+    #[serde(skip)]
     font: Vec<[u8; 8]>,
     raw: Vec<u8>,
     /// /STROBE was low at the last latch.
@@ -284,7 +287,11 @@ pub struct Dmp2000 {
     busy_us: u32,
     /// Where the files go by themselves, once the printer has been idle (a run ended by Ctrl+C
     /// or a killed window still leaves them).
+    #[serde(skip)]
     export_prefix: Option<String>,
+    /// A replay runs (see bemu-rewind): no file is written.
+    #[serde(skip)]
+    replaying: bool,
     /// Bytes came since the last export.
     unexported: bool,
     idle_us: u32,
@@ -356,6 +363,7 @@ impl Dmp2000 {
             strobe_active: false,
             busy_us: 0,
             export_prefix: None,
+            replaying: false,
             unexported: false,
             idle_us: 0,
             parse: Parse::Idle,
@@ -712,7 +720,7 @@ impl Dmp2000 {
 
     #[cfg(not(target_arch = "wasm32"))]
     fn export_now(&self) {
-        let Some(prefix) = &self.export_prefix else {
+        let Some(prefix) = self.export_prefix.as_ref().filter(|_| !self.replaying) else {
             return;
         };
         match self.write_files(prefix) {
@@ -1321,7 +1329,33 @@ impl Dmp2000 {
     }
 }
 
+impl bemu_chips::expansion_port::DeviceState for Dmp2000 {
+    fn state_code(&self) -> [u8; 4] {
+        *b"DMP2"
+    }
+
+    fn save_state(&self) -> Vec<u8> {
+        bemu_chips::expansion_port::encode_state(self)
+    }
+
+    /// The font and where the pages go stay; the paper goes back to what was printed then.
+    fn restore_state(&mut self, state: &[u8]) -> Result<(), String> {
+        let mut saved: Dmp2000 = bemu_chips::expansion_port::decode_state(state)?;
+        std::mem::swap(&mut saved.font, &mut self.font);
+        saved.export_prefix = self.export_prefix.take();
+        saved.replaying = self.replaying;
+        *self = saved;
+        Ok(())
+    }
+}
+
 impl PrinterDevice for Dmp2000 {
+    bemu_chips::device_state_hooks!();
+
+    fn set_replaying(&mut self, replaying: bool) {
+        self.replaying = replaying;
+    }
+
     fn update(&mut self, port: &PrinterPort) {
         // the byte is taken when /STROBE falls
         let active = !port.get_pin(PrinterPin::Neg_STROBE);

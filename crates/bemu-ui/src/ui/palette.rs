@@ -29,6 +29,8 @@ pub struct Palette {
     focus: bool,
     /// Frames shown: a click from before it opened does not close it.
     frames: u32,
+    /// A beam position asked: the one under the pointer on the picture (line, NOP).
+    pub hovered_beam: Option<(usize, usize)>,
 }
 
 impl Default for Palette {
@@ -38,6 +40,7 @@ impl Default for Palette {
             query: String::new(),
             selected: 0,
             focus: true,
+            hovered_beam: None,
             frames: 0,
         }
     }
@@ -165,6 +168,14 @@ impl Palette {
         }
     }
 
+    /// The command asking a beam position, which a click on the picture gives.
+    pub fn asks_beam(&self) -> Option<&'static str> {
+        match &self.step {
+            Step::Argument(prompt) if prompt.kind == ArgKind::BeamPosition => Some(prompt.id),
+            _ => None,
+        }
+    }
+
     /// Ask `prompt` here (a text, an address, a number, a choice).
     pub fn ask(&mut self, prompt: ArgPrompt) {
         self.query = match prompt.kind {
@@ -231,7 +242,12 @@ impl Palette {
                 open = self.contents(ui, &keys, target, bus, recent);
             });
         self.frames += 1;
-        if self.frames > 2 && ctx.input(|i| i.pointer.any_click()) && !ctx.is_pointer_over_egui() {
+        // (a click on the picture gives a beam position asked)
+        if self.frames > 2
+            && self.asks_beam().is_none()
+            && ctx.input(|i| i.pointer.any_click())
+            && !ctx.is_pointer_over_egui()
+        {
             return false;
         }
         open
@@ -553,9 +569,16 @@ impl Palette {
                     ArgKind::Address => "&BE00, #38, 1000, or a symbol".to_owned(),
                     ArgKind::Number { min, max, .. } => format!("a number from {min} to {max}"),
                     ArgKind::Decimal { min, max, .. } => format!("a number from {min} to {max}"),
+                    ArgKind::BeamPosition => "LINE,NOP: line 0-311, NOP 0-63".to_owned(),
                     _ => String::new(),
                 };
                 self.field(ui, &hint);
+                if prompt.kind == ArgKind::BeamPosition {
+                    ui.weak(format!(
+                        "Or click on the picture. {}",
+                        super::prompt::beam_hint(self.hovered_beam)
+                    ));
+                }
                 // a number with limits: a slider too, kept in step with the text
                 match prompt.kind {
                     ArgKind::Number { min, max, default } => {

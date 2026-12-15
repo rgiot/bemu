@@ -23,7 +23,7 @@
 //! under the head (a cursor that advances as sectors pass), so Read ID walks
 //! the track like the real chip does.
 
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 
 use bemu_media::disc_image::{flag, size_from_code, DiscImage, Sector, Track};
 use cpclib_disc::AnyDisc;
@@ -136,7 +136,7 @@ fn occurrence(from: u64, offset: u64, period: u64) -> u64 {
 const NB_UNITS: usize = 4;
 
 /// The kind of drive a unit is.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub enum DriveKind {
     /// A CPC 3" drive (the 664/6128's, the DDI-1's FD-1): one head, about 42 tracks. The FDC's
     /// side select does not reach a head: which side of the disc is read is the side the user
@@ -275,7 +275,7 @@ impl std::str::FromStr for DriveKind {
 }
 
 /// Which drive unit a CSL `disk_insert`/an FDC command targets.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub enum FdcDrive {
     #[default]
     A,
@@ -291,7 +291,7 @@ impl FdcDrive {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 enum Phase {
     Command,
     Execution,
@@ -300,7 +300,7 @@ enum Phase {
 
 /// The commands of the uPD765A (datasheet Table 4). `Version` is a 765B
 /// command: on the 765A it is just another invalid command (ST0 = &80).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 enum Cmd {
     ReadData,
     ReadDeletedData,
@@ -423,7 +423,7 @@ const RECENT_COMMANDS: usize = 16;
 
 /// One command as seen on the data register: the bytes the CPU wrote and
 /// the result bytes the FDC answered (empty for commands with no result).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct CommandRecord {
     /// How many more times it ran right after, the same (a driver polling Sense Interrupt
     /// Status): counted in [`Fdc::recent_commands`] only.
@@ -435,13 +435,16 @@ pub struct CommandRecord {
     pub end_us: u64,
 }
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 struct Drive {
     kind: DriveKind,
     /// A 3" drive reads side B of the disc (the disc was flipped): its second side in the image.
     flipped: bool,
     /// The FDC wrote to the disc since it was inserted (or saved).
     modified: bool,
+    /// The disc is not part of the chips' state: it is kept with the media (see
+    /// `Fdc::restore_state`).
+    #[serde(skip)]
     disc: Option<DiscImage>,
     /// Cylinder the head is over (PCN).
     track: u8,
@@ -450,11 +453,11 @@ struct Drive {
     cursor: usize,
     /// How often each sector was read, to alternate the copies of a weak
     /// sector: (head, track, index in the track).
-    reads: HashMap<(u8, u8, usize), usize>,
+    reads: BTreeMap<(u8, u8, usize), usize>,
 }
 
 /// The data-transfer command in progress: where it is and what it searches.
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 struct Transfer {
     unit: usize,
     /// Physical side being accessed.
@@ -480,6 +483,7 @@ struct Transfer {
     track_queue: Vec<usize>,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Fdc {
     motor: bool,
     /// When the motor was last switched off (None: not since the machine started), and from when
@@ -525,9 +529,19 @@ pub struct Fdc {
     /// Every command executed so far, when logging was asked for (see
     /// [`Fdc::start_command_log`]): a debugging aid for whoever needs to see
     /// what a driver such as AMSDOS really says to the chip.
+    #[serde(skip)]
     command_log: Option<Vec<CommandRecord>>,
     /// The last commands (always kept, a few): the debugger's FDC window.
+    #[serde(skip)]
     recent: std::collections::VecDeque<CommandRecord>,
+    /// The writes to the discs so far (a sector, a track formatted): the discs are not in the
+    /// state, a replay from before a write reads what the disc holds now.
+    #[serde(skip)]
+    disc_writes: u64,
+    /// The host changed the drives (a kind, a disc flipped, the timing): a past kept is of
+    /// other drives (see `Motherboard::host_identity`).
+    #[serde(skip)]
+    config_changes: u64,
 
     /// Real drive timing (rotation, seek, 32 us a byte) instead of instant transfers.
     timing: bool,
@@ -575,6 +589,8 @@ impl Default for Fdc {
             exec_pos: 0,
             command_log: None,
             recent: std::collections::VecDeque::new(),
+            disc_writes: 0,
+            config_changes: 0,
             timing: false,
             now_us: 0,
             rqm_at: 0,
@@ -591,6 +607,31 @@ impl Default for Fdc {
 }
 
 impl Fdc {
+    /// The writes to the discs so far (see `disc_writes`).
+    pub fn disc_writes(&self) -> u64 {
+        self.disc_writes
+    }
+
+    /// How many times the host changed the drives (see `config_changes`).
+    pub fn config_changes(&self) -> u64 {
+        self.config_changes
+    }
+
+    /// Takes the state of `saved` (a snapshot's, a checkpoint's), keeping the discs in the drives
+    /// (they are media, not the chip's state), whether they were written since loaded (to be
+    /// saved), and the command logs.
+    pub fn restore(&mut self, mut saved: Fdc) {
+        for (drive, mine) in saved.drives.iter_mut().zip(&mut self.drives) {
+            drive.disc = mine.disc.take();
+            drive.modified = mine.modified;
+        }
+        saved.config_changes = self.config_changes;
+        saved.command_log = self.command_log.take();
+        saved.recent = std::mem::take(&mut self.recent);
+        saved.disc_writes = self.disc_writes;
+        *self = saved;
+    }
+
     pub fn reset(&mut self) {
         self.motor = false;
         self.st0 = 0;
@@ -645,6 +686,7 @@ impl Fdc {
     /// Real drive timing: rotation (200 ms a turn, 32 us a byte), head steps, 12 us between the bytes
     /// of the command and result phases, overrun when the CPU is too slow. Off, transfers are instant.
     pub fn set_realistic_timing(&mut self, on: bool) {
+        self.config_changes += 1;
         self.timing = on;
     }
 
@@ -782,6 +824,7 @@ impl Fdc {
 
     /// Make a drive a 3" or a 3.5" one.
     pub fn set_drive_kind(&mut self, drive: FdcDrive, kind: DriveKind) {
+        self.config_changes += 1;
         let unit = &mut self.drives[drive.index()];
         unit.kind = kind;
         unit.track = unit.track.min(kind.max_track());
@@ -803,6 +846,7 @@ impl Fdc {
         }
         d.flipped = !d.flipped;
         d.cursor = 0;
+        self.config_changes += 1;
         d.reads.clear();
         self.pending_interrupt[unit] = Some(st0::IC_READY_CHANGED | unit as u8);
         Some(u8::from(self.drives[unit].flipped))
@@ -1711,6 +1755,7 @@ impl Fdc {
         if let Some(disc) = drive.disc.as_mut() {
             disc.sector_written(side, track, index);
             drive.modified = true;
+            self.disc_writes += 1;
         }
     }
 
@@ -1853,6 +1898,7 @@ impl Fdc {
                 disc.track_formatted(side, track_number);
             }
             drive.modified = true;
+            self.disc_writes += 1;
         }
 
         if formatted {

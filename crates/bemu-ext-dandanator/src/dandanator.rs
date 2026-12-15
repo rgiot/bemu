@@ -28,7 +28,7 @@ pub const SIZE: usize = 512 * 1024;
 const SLOT: usize = 0x4000;
 
 /// The flash's command decoder (SST39SF040).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 enum Flash {
     #[default]
     Read,
@@ -243,7 +243,82 @@ impl Dandanator {
     }
 }
 
+/// Its registers and the command under way (its flash follows them, see
+/// [`DeviceState::memory`](bemu_chips::expansion_port::DeviceState::memory)).
+#[derive(serde::Serialize, serde::Deserialize)]
+struct DandanatorState {
+    pending: [u8; 4],
+    current: [u8; 4],
+    fetched: [u8; 2],
+    fetching: Option<u8>,
+    command: Option<u8>,
+    state: Flash,
+}
+
+impl Dandanator {
+    fn registers(&self) -> DandanatorState {
+        DandanatorState {
+            pending: self.pending,
+            current: self.current,
+            fetched: self.fetched,
+            fetching: self.fetching,
+            command: self.command,
+            state: self.state,
+        }
+    }
+
+    fn set_registers(&mut self, saved: DandanatorState) {
+        self.pending = saved.pending;
+        self.current = saved.current;
+        self.fetched = saved.fetched;
+        self.fetching = saved.fetching;
+        self.command = saved.command;
+        self.state = saved.state;
+    }
+}
+
+impl bemu_chips::expansion_port::DeviceState for Dandanator {
+    fn state_code(&self) -> [u8; 4] {
+        *b"DAND"
+    }
+
+    fn save_state(&self) -> Vec<u8> {
+        bemu_chips::expansion_port::encode_with_memory(&self.registers(), &self.flash)
+    }
+
+    fn restore_state(&mut self, state: &[u8]) -> Result<(), String> {
+        let (saved, flash) = bemu_chips::expansion_port::decode_with_memory(state, SIZE)?;
+        if flash != self.flash.as_slice() {
+            self.flash.copy_from_slice(flash);
+            self.dirty = true;
+        }
+        self.set_registers(saved);
+        Ok(())
+    }
+
+    fn memory(&self) -> Option<&[u8]> {
+        Some(&self.flash)
+    }
+
+    fn memory_mut(&mut self) -> Option<&mut [u8]> {
+        // written back: its file follows
+        self.dirty = true;
+        Some(&mut self.flash)
+    }
+
+    fn save_registers(&self) -> Vec<u8> {
+        bemu_chips::expansion_port::encode_state(&self.registers())
+    }
+
+    fn restore_registers(&mut self, state: &[u8]) -> Result<(), String> {
+        self.set_registers(bemu_chips::expansion_port::decode_state(state)?);
+        Ok(())
+    }
+}
+
 impl ExpansionDevice for Dandanator {
+    bemu_chips::device_state_hooks!();
+
     fn tick(&mut self, port: &mut ExpansionPort) {
         let mreq = !port.get_pin(ExpansionPin::Neg_MREQ);
         let m1 = !port.get_pin(ExpansionPin::Neg_M1);

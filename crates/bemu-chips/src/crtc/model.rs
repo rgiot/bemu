@@ -20,7 +20,7 @@ pub type Registers = [u8; NB_REGISTERS];
 /// The CRTCs found in CPCs (ACCC numbering; 4 is the "pre-ASIC" cost-reduced CPC's chip,
 /// numbered after 3 because it was discovered after it). Type 1 comes in two variants, 1A and
 /// 1B, with the same markings (ACCC 11.6.2).
-#[derive(PartialEq, Eq, Debug, Clone, Copy, Hash, Default)]
+#[derive(PartialEq, Eq, Debug, Clone, Copy, Hash, Default, serde::Serialize, serde::Deserialize)]
 pub enum CrtcType {
     /// Hitachi HD6845S / UMC UM6845
     #[default]
@@ -161,7 +161,7 @@ impl ReadContext<'_> {
 }
 
 /// How the display skew field of R8 shifts DISPTMG.
-#[derive(PartialEq, Eq, Debug, Clone, Copy)]
+#[derive(PartialEq, Eq, Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub enum DisplaySkew {
     /// DISPTMG delayed by that many characters (0-2).
     Delayed(u8),
@@ -170,7 +170,7 @@ pub enum DisplaySkew {
 }
 
 /// The registers as they were before a write, for the side effects that depend on the change.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
 pub struct PreviousRegisters {
     pub r0: u8,
     pub(crate) r3l: u8,
@@ -183,8 +183,45 @@ pub struct PreviousRegisters {
 /// One CRTC chip: what it is (register bits, read-back, sync widths, skew) and how it runs the
 /// counters of [`Core`] at each point of the character clock where the chips differ. The
 /// default methods are the plain 6845 behaviour; each chip overrides what it does its own way.
+/// The state of whichever chip a [`crate::crtc::Crtc`] has, saved by its type.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub enum ChipState {
+    Crtc0(super::type0::Crtc0),
+    Crtc1(super::type1::Crtc1),
+    Crtc2(super::type2::Crtc2),
+    Asic(super::asic::Asic),
+}
+
+impl ChipState {
+    pub fn into_chip(self) -> Box<dyn CrtcChip> {
+        match self {
+            ChipState::Crtc0(chip) => Box::new(chip),
+            ChipState::Crtc1(chip) => Box::new(chip),
+            ChipState::Crtc2(chip) => Box::new(chip),
+            ChipState::Asic(chip) => Box::new(chip),
+        }
+    }
+}
+
+/// serde for a [`crate::crtc::Crtc`]'s chip, through its [`ChipState`].
+pub(crate) mod chip_state {
+    use super::*;
+
+    #[allow(clippy::borrowed_box)]
+    pub fn serialize<S: serde::Serializer>(chip: &Box<dyn CrtcChip>, s: S) -> Result<S::Ok, S::Error> {
+        serde::Serialize::serialize(&chip.state(), s)
+    }
+
+    pub fn deserialize<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Box<dyn CrtcChip>, D::Error> {
+        <ChipState as serde::Deserialize>::deserialize(d).map(ChipState::into_chip)
+    }
+}
+
 pub trait CrtcChip: Debug + Send {
     fn crtc_type(&self) -> CrtcType;
+
+    /// A copy of the chip's own state, for a snapshot or a rewind checkpoint.
+    fn state(&self) -> ChipState;
 
     /// Become `variant`, another variant of the same chip, keeping its state (CRTC 1A and 1B);
     /// false when `variant` is another chip.

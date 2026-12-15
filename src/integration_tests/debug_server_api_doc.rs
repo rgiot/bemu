@@ -47,7 +47,9 @@ fn the_examples_are_accepted() {
         let accepted = response.status == 200
             // The beam is known only when a monitor drives the emulation.
             || path == "/api/beam" && response.status == 400
-            || path == "/api/screenshot" && response.status == 503;
+            || path == "/api/screenshot" && response.status == 503
+            // A step back needs a past: checkpoints, taken as frames run.
+            || path == "/api/step_back" && response.status == 400;
         assert!(
             accepted,
             "{method} {path}?{query}: {} {}",

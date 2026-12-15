@@ -136,6 +136,12 @@ pub struct Gui {
     /// Files dragged out of a window of the system, let go where the host is to say (on the
     /// CPC's picture: loaded): see [`Gui::take_drag_out`].
     drag_out: Option<DragOut>,
+    /// A beam position asked: the one under the pointer on the picture, and the one clicked
+    /// (line, NOP), from the host ([`Gui::beam_hovered`], [`Gui::beam_picked`]).
+    beam_hovered: Option<(usize, usize)>,
+    beam_picked: Option<(usize, usize)>,
+    /// The pointer's button that picked a beam position is still held: not the CPC's.
+    pick_held: bool,
 }
 
 /// Files dragged out of a debugger's window of the system.
@@ -249,6 +255,9 @@ impl Gui {
             fitted: BTreeMap::new(),
             claimed_drops: Vec::new(),
             drag_out: None,
+            beam_hovered: None,
+            beam_picked: None,
+            pick_held: false,
         }
     }
 
@@ -590,6 +599,33 @@ impl Gui {
         self.ctx.egui_wants_pointer_input()
     }
 
+    /// Whether a beam position is asked (Add raster breakpoint, Run to the beam): the host
+    /// gives the one under the pointer ([`Self::beam_hovered`]), a click on the picture answers
+    /// ([`Self::beam_picked`]) and is not the CPC's.
+    pub fn wants_beam_position(&self) -> bool {
+        self.prompt.as_ref().is_some_and(|prompt| prompt.asks_beam())
+            || self.palette.as_ref().is_some_and(|palette| palette.asks_beam().is_some())
+    }
+
+    /// The beam position (line, NOP) under the pointer on the picture, `None` off it.
+    pub fn beam_hovered(&mut self, at: Option<(usize, usize)>) {
+        self.beam_hovered = at;
+    }
+
+    /// The picture was clicked at this beam position (line, NOP): the answer asked.
+    pub fn beam_picked(&mut self, at: (usize, usize)) {
+        self.beam_picked = Some(at);
+        self.pick_held = true;
+    }
+
+    /// Whether the pointer's buttons (`held`: one of them is down) are the debugger's, not the
+    /// CPC's: while a beam position is asked, and after a pick until they are let go (the click
+    /// that answered does not reach the CPC's mouse or gun when the question closes).
+    pub fn takes_pointer_buttons(&mut self, held: bool) -> bool {
+        self.pick_held &= held;
+        self.wants_beam_position() || self.pick_held
+    }
+
     /// The height of the menu bar, in points (0 without it, and in fullscreen, where it is drawn
     /// over the picture): the picture goes below.
     pub fn menu_height(&self) -> f32 {
@@ -783,6 +819,33 @@ impl Gui {
         } else {
             0.0
         };
+        // a beam position asked, clicked on the picture: the command runs with it
+        if let Some((line, nop)) = self.beam_picked.take() {
+            let asking = match (&self.prompt, &self.palette) {
+                (Some(prompt), _) if prompt.asks_beam() => Some(prompt.id()),
+                (_, Some(palette)) => palette.asks_beam(),
+                _ => None,
+            };
+            if let Some(id) = asking {
+                if let Ok(command) = commands::Command::with_arg(id, Arg::Text(format!("{line},{nop}")))
+                {
+                    bus.push(command);
+                }
+                self.prompt = None;
+                self.palette = None;
+            }
+        }
+        if self.wants_beam_position() {
+            if self.beam_hovered.is_some() && !ctx.is_pointer_over_egui() {
+                ctx.set_cursor_icon(egui::CursorIcon::Crosshair);
+            }
+            if let Some(prompt) = &mut self.prompt {
+                prompt.hovered_beam = self.beam_hovered;
+            }
+            if let Some(palette) = &mut self.palette {
+                palette.hovered_beam = self.beam_hovered;
+            }
+        }
         if let Some(palette) = &mut self.palette {
             let recent: Vec<_> = bus.recent().collect();
             if !palette.show(ctx, target, bus, &recent) {
@@ -988,6 +1051,12 @@ mod tests {
         fn debugger(&self) -> Option<&DebugServer> {
             Some(&self.1)
         }
+        fn debugger_mut(&mut self) -> Option<&mut DebugServer> {
+            Some(&mut self.1)
+        }
+        fn debugger_and_motherboard(&mut self) -> Option<(&mut DebugServer, &mut Motherboard)> {
+            Some((&mut self.1, &mut self.0))
+        }
         fn settings(&self) -> Option<&HostSettings> {
             Some(&self.2)
         }
@@ -1008,6 +1077,38 @@ mod tests {
             ..Default::default()
         };
         gui.run(raw, target, bus).textures_delta.clear();
+    }
+
+    /// Add raster breakpoint, from the menu or the palette, asks a beam position: the picture
+    /// clicked gives it (the host tells where), and the breakpoint is there.
+    #[test]
+    fn a_click_on_the_picture_gives_the_beam_position() {
+        let mut target = Target(
+            Motherboard::default(),
+            bemu_commands::commands::debugger(),
+            HostSettings::default(),
+        );
+        let mut bus = CommandBus::default();
+        let mut gui = Gui::new();
+        bus.push_id("breakpoint-add-raster");
+        bus.run(&mut target);
+        frame(&mut gui, &target, &mut bus, 0.0);
+        assert!(gui.wants_beam_position());
+        gui.beam_hovered(Some((120, 33)));
+        frame(&mut gui, &target, &mut bus, 0.02);
+        gui.beam_picked((120, 33));
+        frame(&mut gui, &target, &mut bus, 0.04);
+        assert!(!gui.wants_beam_position(), "answered");
+        // the click that answered is not the CPC's until the button is let go
+        assert!(gui.takes_pointer_buttons(true));
+        assert!(gui.takes_pointer_buttons(true));
+        assert!(!gui.takes_pointer_buttons(false));
+        assert!(!gui.takes_pointer_buttons(true), "a new click is the CPC's");
+        bus.run(&mut target);
+        let (server, mb) = (&mut target.1, &mut target.0);
+        let listed = server.api("GET", "/api/raster_bp", &[], "", mb).unwrap().to_string();
+        assert!(listed.contains("\"line\":120"), "{listed}");
+        assert!(listed.contains("\"nop\":33"), "{listed}");
     }
 
     #[test]

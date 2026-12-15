@@ -9,7 +9,7 @@ use bemu_chips::joystick_port::{JoystickPortDevice, Pointer, Screen};
 /// host's pointer is, as a phototransistor does: a flash as the beam draws a bright pixel
 /// there, for [`Self::LIT_LINES`], then dark until the next frame draws it. A game counts the
 /// lit samples over a frame (Target Plus, in an 8-bit counter a whole lit frame wraps to 0).
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct Gunstick {
     trigger: bool,
     /// Where it aims on the CPC's picture, 0..1 from its top left (`None`: off the screen).
@@ -41,7 +41,11 @@ impl Gunstick {
     }
 }
 
+bemu_chips::device_state!(Gunstick, b"GUNS");
+
 impl JoystickPortDevice for Gunstick {
+    bemu_chips::device_state_hooks!();
+
     fn name(&self) -> &'static str {
         "Gunstick"
     }

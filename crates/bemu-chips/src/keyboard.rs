@@ -18,7 +18,7 @@
 /// A physical CPC key, identified by what it is, not by any host input
 /// library's keycode.
 #[allow(missing_docs)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum CpcKey {
     A,
     B,
@@ -232,7 +232,7 @@ pub const NB_LINES: usize = 10;
 ///
 /// Matches the format `CslInstruction::KeyboardWrite([u8; 10])` already
 /// uses: each line is active-low (bit = 0 means that key **is** pressed).
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub struct KeyboardMatrix {
     lines: [u8; NB_LINES],
     /// Each line as the PSG reads it, the keyclash included: kept up to date when a key changes,
@@ -652,7 +652,7 @@ pub fn key_at(index: usize) -> Option<CpcKey> {
 
 /// What the keys type: the key translation tables of the firmware (the lower ROM), so UK
 /// (QWERTY, the English ROMs) or French (AZERTY, the French 6128's ROMs).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum KeyboardLayout {
     #[default]
     Uk,

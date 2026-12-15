@@ -16,7 +16,7 @@ pub(super) const WRITE_MASK: [u8; 16] = [
     0xff, 0xff, 0xff, 0x0f, 0x7f, 0x1f, 0x7f, 0x7f, 0x03, 0x1f, 0x7f, 0x1f, 0x3f, 0xff, 0x3f, 0xff,
 ];
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Crtc1 {
     /// A CRTC 1B: a rupture for dummies with R5=#10 takes the parity out of the C9=R9 test
     b: bool,
@@ -57,6 +57,10 @@ impl Crtc1 {
 }
 
 impl CrtcChip for Crtc1 {
+    fn state(&self) -> super::model::ChipState {
+        super::model::ChipState::Crtc1(self.clone())
+    }
+
     fn crtc_type(&self) -> CrtcType {
         if self.b {
             CrtcType::Crtc1B

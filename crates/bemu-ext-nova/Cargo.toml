@@ -7,6 +7,8 @@ license = "MIT OR Apache-2.0"
 publish = false
 
 [dependencies]
+# its state in the snapshots and the rewind
+serde = { version = "1", features = ["derive"] }
 bemu-base = { path = "../bemu-base" }
 bemu-chips = { path = "../bemu-chips" }
 

@@ -440,6 +440,16 @@ impl TapeRecorder {
     }
 }
 
+/// Where a deck's head is on its tape: what a saved machine keeps of the deck (the tape itself is
+/// the media's).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TapeHead {
+    pub index: usize,
+    pub remaining: i64,
+    pub high: bool,
+    pub playing: bool,
+}
+
 /// The cassette deck: a tape, its position, and whether PLAY is down.
 #[derive(Clone, Debug, Default)]
 pub struct TapeDeck {
@@ -466,6 +476,24 @@ impl TapeDeck {
 
     pub fn tape(&self) -> &Tape {
         &self.tape
+    }
+
+    /// Where the head is.
+    pub fn head(&self) -> TapeHead {
+        TapeHead {
+            index: self.index,
+            remaining: self.remaining,
+            high: self.high,
+            playing: self.playing,
+        }
+    }
+
+    /// The head back where [`Self::head`] said.
+    pub fn set_head(&mut self, head: TapeHead) {
+        self.index = head.index;
+        self.remaining = head.remaining;
+        self.high = head.high;
+        self.playing = head.playing;
     }
 
     /// PLAY down (`true`) or STOP.

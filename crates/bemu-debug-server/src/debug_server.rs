@@ -185,6 +185,8 @@ const ROUTES: &[Route] = &[
     Route { path: "/api/ram", methods: &["GET", "POST"], summary: "read / write RAM (bank, view=raw|cpu), optional jump", extension: false },
     Route { path: "/api/exec", methods: &["POST"], summary: "set PC", extension: false },
     Route { path: "/api/step", methods: &["POST"], summary: "execute one instruction and pause (?mode=over|out|frame: step over, out, a frame)", extension: false },
+    Route { path: "/api/step_back", methods: &["POST"], summary: "go back an instruction, a raster line or a frame, and pause (?grain=instruction|line|frame; needs the past kept: POST /api/rewind)", extension: true },
+    Route { path: "/api/rewind", methods: &["GET", "POST"], summary: "whether the machine's past is kept, how far back; POST {\"on\":true} keeps it", extension: true },
     Route { path: "/api/run_to", methods: &["POST"], summary: "run to an address or symbol (addr), or a beam position (line, nop), once", extension: true },
     Route { path: "/api/config", methods: &["GET", "POST"], summary: "pause/resume, soft/hard reset", extension: false },
     Route { path: "/api/z80_bp", methods: &["POST", "DELETE"], summary: "replace the PC breakpoints (?add=1: add them): CPU addresses, symbols (label, label+n) or Bnn:hhhh, comma-separated; DELETE removes those listed", extension: false },
@@ -423,6 +425,17 @@ pub struct DebugServer {
     quit: bool,
     /// Executed instructions, oldest first: (PC, 4 bytes as fetched).
     history: VecDeque<(u16, [u8; 4])>,
+    /// The T-states each instruction of the history started and ended at (a step back forgets
+    /// those run after the machine's new present; a run unseen leaves a gap between two).
+    history_at: VecDeque<(usize, usize)>,
+    /// The machine's past, kept while Debug > History > Keep the past is on: a checkpoint each time the machine
+    /// runs again ([`Self::before_running`]).
+    rewind: Option<bemu_rewind::Timeline>,
+    /// The machine's host edits ([`Motherboard::host_edits`]) a checkpoint was taken after.
+    host_edits_seen: u64,
+    /// A step back asked, for the frontend to make (it replays the machine on its monitor, see
+    /// [`Self::take_step_back`]).
+    step_back: Option<bemu_rewind::Grain>,
     history_size: usize,
     /// Record the history even with nothing else to do after each instruction (the History
     /// window's Record): the emulation then runs through the debugger.
@@ -433,6 +446,8 @@ pub struct DebugServer {
     basic_assignments: std::collections::VecDeque<bemu_basic::basic_assign::Assignment>,
     /// The instruction about to be executed, recorded once it has been.
     fetched: Option<(u16, [u8; 4])>,
+    /// The T-state it starts at.
+    fetched_at: usize,
     /// The last complete frame, for `GET /api/screenshot`.
     last_frame: Option<image::RgbImage>,
     /// The beam now and after the previous instruction.
@@ -645,11 +660,16 @@ impl DebugServer {
             last_stop: None,
             quit: false,
             history: VecDeque::new(),
+            history_at: VecDeque::new(),
+            rewind: None,
+            host_edits_seen: 0,
+            step_back: None,
             history_size: DEFAULT_HISTORY_SIZE,
             recording_history: false,
             assignments: None,
             basic_assignments: Default::default(),
             fetched: None,
+            fetched_at: 0,
             last_frame: None,
             beam: None,
             previous_beam: None,
@@ -893,8 +913,11 @@ impl DebugServer {
         if let Some(executed) = self.fetched.take() {
             if self.history.len() >= self.history_size {
                 self.history.pop_front();
+                self.history_at.pop_front();
             }
             self.history.push_back(executed);
+            self.history_at
+                .push_back((self.fetched_at, motherboard.t_state_counter().value()));
         }
         // Data accesses of the instruction just executed.
         let accesses = motherboard.take_bus_accesses();
@@ -984,12 +1007,24 @@ impl DebugServer {
             }
         }
         self.fetched = Some((pc, instruction_bytes(motherboard, pc)));
+        self.fetched_at = motherboard.t_state_counter().value();
         self.report_pause();
+        let keys = self.rewind.is_some().then(|| motherboard.keyboard().lines());
         self.type_due_keys(motherboard);
         if let Some(typist) = &mut self.autostart {
             typist.update(motherboard);
             if typist.is_done() {
                 self.autostart = None;
+            }
+        }
+        // the host changed the machine in the middle of a run (a key typed, a trigger on the
+        // PC): a replay cannot do it again, a checkpoint follows it
+        if let Some(keys) = keys {
+            if keys != motherboard.keyboard().lines()
+                || motherboard.host_edits() != self.host_edits_seen
+            {
+                self.host_edits_seen = motherboard.host_edits();
+                self.before_running(motherboard);
             }
         }
     }
@@ -1371,10 +1406,103 @@ impl DebugServer {
         self.command();
     }
 
+    /// Keep the machine's past (`true`: from now on), to step back in it; or forget it.
+    pub fn set_rewind(&mut self, on: bool) {
+        if on != self.rewind.is_some() {
+            self.rewind = on.then(|| {
+                let mut timeline = bemu_rewind::Timeline::default();
+                timeline.set_lead_in(bemu_rewind::FRAME_T_STATES);
+                timeline
+            });
+        }
+    }
+
+    /// The machine's past, when kept.
+    pub fn rewind(&self) -> Option<&bemu_rewind::Timeline> {
+        self.rewind.as_ref()
+    }
+
+    pub fn rewind_mut(&mut self) -> Option<&mut bemu_rewind::Timeline> {
+        self.rewind.as_mut()
+    }
+
+    /// The machine is about to run (a frame, a step): its checkpoint, when the past is kept.
+    pub fn before_running(&mut self, motherboard: &Motherboard) {
+        if let Some(timeline) = &mut self.rewind {
+            timeline.record(motherboard);
+        }
+        // not active, the debugger does not see the instructions of this run
+        if !self.is_active() {
+            self.fetched = None;
+        }
+    }
+
+    /// Go back by `grain` (the machine pauses there): `Err` without the past kept.
+    pub fn step_back(&mut self, grain: bemu_rewind::Grain) -> Result<(), String> {
+        if self.rewind.as_ref().is_none_or(|timeline| timeline.is_empty()) {
+            return Err("the machine's past is not kept (Debug > History > Keep the past)".to_owned());
+        }
+        self.cancel_run_targets();
+        self.paused = true;
+        self.step_back = Some(grain);
+        self.command();
+        Ok(())
+    }
+
+    /// Where the last instruction of the history started, when it ended at `now` (the start a
+    /// step back of an instruction goes to).
+    pub fn previous_instruction_at(&self, now: usize) -> Option<usize> {
+        self.history_at
+            .back()
+            .filter(|&&(_, end)| end == now)
+            .map(|&(start, _)| start)
+    }
+
+    /// Whether a step back waits for the frontend (see [`Self::take_step_back`]).
+    pub fn has_step_back(&self) -> bool {
+        self.step_back.is_some()
+    }
+
+    /// The step back asked, for the frontend: it replays the machine with
+    /// [`bemu_rewind::Timeline::step_back`], then tells [`Self::stepped_back`].
+    pub fn take_step_back(&mut self) -> Option<bemu_rewind::Grain> {
+        self.step_back.take()
+    }
+
+    /// The machine went back (or could not: `result`): the history forgets the instructions of
+    /// the future left, and the clients are told of the stop.
+    pub fn stepped_back(&mut self, motherboard: &Motherboard, result: Result<(), String>) {
+        let now = motherboard.t_state_counter().value();
+        // the history reaches the present only if an instruction of it ended where the machine
+        // is (see `previous_instruction_at`)
+        while self.history_at.back().is_some_and(|&(start, _)| start >= now) {
+            self.history_at.pop_back();
+            self.history.pop_back();
+        }
+        let pc = motherboard.pc();
+        self.fetched = Some((pc, instruction_bytes(motherboard, pc)));
+        self.fetched_at = now;
+        self.counted_t_states = now;
+        self.previous_beam = None;
+        self.mark_applied();
+        // why the machine may not be where it was: told with the stop
+        let note = match &result {
+            Err(error) => Some(error.clone()),
+            Ok(()) => motherboard.replayable().err().or_else(|| {
+                self.rewind
+                    .as_ref()
+                    .and_then(|timeline| timeline.replay_note(motherboard, now))
+            }),
+        };
+        self.stop(motherboard, StopInfo::of("step_back"));
+        self.stop_note = note;
+    }
+
     /// The number of instructions the history keeps (resizing empties it, as in AMSpiriT).
     pub fn set_history_size(&mut self, size: usize) {
         self.history_size = size.clamp(1, 100_000);
         self.history.clear();
+        self.history_at.clear();
     }
 
     pub fn history_size(&self) -> usize {
@@ -1406,6 +1534,12 @@ impl DebugServer {
 
     /// Tell the debugger's clients the machine was reset.
     pub fn reset_done(&mut self, hard: bool) {
+        // a new run: the instructions and the past before it are of another
+        self.history.clear();
+        self.history_at.clear();
+        if let Some(timeline) = &mut self.rewind {
+            timeline.clear();
+        }
         self.events.publish("reset", &ResetEvent { hard });
         self.command();
     }
@@ -1682,6 +1816,12 @@ impl DebugServer {
             ("POST", "/api/ram") => self.write_ram(request, motherboard),
             ("POST", "/api/exec") => self.exec(request, motherboard),
             ("POST", "/api/step") => self.step_request(request, motherboard),
+            ("POST", "/api/step_back") => self.step_back_request(request, motherboard),
+            ("GET", "/api/rewind") => Ok(reply(&self.rewind_state(motherboard))),
+            ("POST", "/api/rewind") => body_as::<SetRewind>(request).map(|set| {
+                self.set_rewind(set.on);
+                reply(&self.rewind_state(motherboard))
+            }),
             ("POST", "/api/run_to") => self.run_to_request(request, motherboard),
             ("GET", "/api/config") => Ok(reply(&self.get_config(motherboard))),
             ("POST", "/api/config") => self.config(request, motherboard),
@@ -2239,6 +2379,39 @@ impl DebugServer {
         let query: StepQuery = query_as(request)?;
         let ack = self.step_by(query.mode.unwrap_or_default(), motherboard)?;
         Ok(reply(&ack))
+    }
+
+    /// `POST /api/step_back`.
+    fn step_back_request(&mut self, request: &ApiRequest, motherboard: &mut Motherboard) -> ApiResult {
+        let query: StepBackQuery = query_as(request)?;
+        let command = match query.grain.as_deref().unwrap_or("instruction") {
+            "instruction" => "debug-back-instruction",
+            "line" => "debug-back-line",
+            "frame" => "debug-back-frame",
+            other => {
+                return Err(ApiError::field("grain", format!(
+                    "grain {other}: instruction, line or frame"
+                )))
+            }
+        };
+        self.run_command(command, None, motherboard)?;
+        Ok(reply(&CommandAck::new(self.cmd_seq)))
+    }
+
+    /// `GET /api/rewind`.
+    fn rewind_state(&self, motherboard: &Motherboard) -> RewindState {
+        let timeline = self.rewind.as_ref();
+        let now = motherboard.t_state_counter().value();
+        RewindState {
+            on: timeline.is_some(),
+            checkpoints: timeline.map_or(0, |t| t.len()),
+            bytes: timeline.map_or(0, |t| t.bytes()),
+            budget: timeline.map_or(0, |t| t.budget()),
+            nops_back: timeline
+                .and_then(|t| t.oldest_t_state())
+                .map_or(0, |oldest| (now.saturating_sub(oldest) / T_STATES_PER_NOP) as u64),
+            replayable: motherboard.replayable().err(),
+        }
     }
 
     /// Run as far as `mode` says, then pause.
@@ -3571,7 +3744,8 @@ impl StopInfo {
 fn stop_reason(kind: &str) -> StopReason {
     match kind {
         "raster" => StopReason::Raster,
-        "step" => StopReason::Step,
+        // the API's reasons are cpclib's: a step back is a step
+        "step" | "step_back" => StopReason::Step,
         "step_out" => StopReason::StepOut,
         "run_to" => StopReason::RunTo,
         "run_to_beam" => StopReason::RunToBeam,
@@ -3822,6 +3996,39 @@ fn ranged(name: &str, value: Option<Int>, min: i64, max: i64) -> Result<Option<i
 }
 
 /// The query as `T` (see [`bemu_api`]): each parameter a string, [`Int`] reads numbers from them.
+/// `POST /api/step_back`'s query.
+#[derive(serde::Deserialize, Default)]
+#[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
+pub struct StepBackQuery {
+    /// instruction (the default), line (64 NOPs) or frame (19968 NOPs).
+    pub grain: Option<String>,
+}
+
+/// `POST /api/rewind`'s body.
+#[derive(serde::Deserialize)]
+#[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
+pub struct SetRewind {
+    /// Keep the machine's past (from now on), or forget it.
+    pub on: bool,
+}
+
+/// `GET /api/rewind`: the machine's past kept.
+#[derive(serde::Serialize)]
+#[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
+pub struct RewindState {
+    pub on: bool,
+    /// Checkpoints kept (one a frame, one a step).
+    pub checkpoints: usize,
+    /// Memory they take, and may take.
+    pub bytes: usize,
+    pub budget: usize,
+    /// How far back the machine can go.
+    pub nops_back: u64,
+    /// Why a replay could differ from what the machine did (a card keeping no state, files
+    /// open on the host), if it could.
+    pub replayable: Option<String>,
+}
+
 fn query_as<T: serde::de::DeserializeOwned>(request: &ApiRequest) -> Result<T, ApiError> {
     // An empty value (`?mode=`) is no value.
     let map: serde_json::Map<String, Value> = request

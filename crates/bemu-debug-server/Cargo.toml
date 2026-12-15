@@ -15,6 +15,8 @@ bemu-core = { path = "../bemu-core" }
 bemu-basic = { path = "../bemu-basic" }
 bemu-debug = { path = "../bemu-debug" }
 bemu-snapshot = { path = "../bemu-snapshot" }
+# going back in time (Debug > Step back)
+bemu-rewind = { path = "../bemu-rewind" }
 # the debug API's documents (shared with cpclib-dap, a client)
 bemu-api = { package = "cpclib-bemu-api", path = "../../../rust.cpcdemotools/cpclib-bemu-api" }
 cpclib = { path = "../../../rust.cpcdemotools/cpclib", default-features = false }

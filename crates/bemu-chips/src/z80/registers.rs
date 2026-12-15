@@ -49,7 +49,7 @@ pub trait HasValue {
 }
 
 /// Represents an 8 bit register
-#[derive(Copy, Clone, PartialEq)]
+#[derive(Copy, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Register8 {
     /// The 8 bit value of the register
     pub val: u8,
@@ -127,7 +127,7 @@ impl Register8 {
 }
 
 /// Represents a 16 bits register by decomposing it in 2 8 bits registers
-#[derive(Copy, Clone, Default, PartialEq)]
+#[derive(Copy, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Register16 {
     pub low: Register8,
     pub high: Register8,

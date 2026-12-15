@@ -718,6 +718,7 @@ dependencies = [
  "wgpu",
  "winit",
  "zip 2.6.1",
+ "zstd",
 ]
 
 [[package]]
@@ -725,6 +726,7 @@ name = "bemu-base"
 version = "0.1.0"
 dependencies = [
  "num",
+ "serde",
 ]
 
 [[package]]
@@ -756,6 +758,8 @@ dependencies = [
  "delegate 0.5.1",
  "lazy_static",
  "num",
+ "postcard",
+ "serde",
  "smallvec",
  "ym2149",
 ]
@@ -780,6 +784,7 @@ dependencies = [
  "bemu-ext-willy",
  "bemu-firmware",
  "bemu-media",
+ "bemu-rewind",
  "bemu-snapshot",
  "camino",
  "cpclib",
@@ -809,6 +814,8 @@ dependencies = [
  "cpclib-bemu-api",
  "delegate 0.5.1",
  "image 0.23.14",
+ "postcard",
+ "serde",
  "serde_json",
  "smallvec",
 ]
@@ -850,6 +857,7 @@ dependencies = [
  "bemu-core",
  "bemu-debug",
  "bemu-media",
+ "bemu-rewind",
  "bemu-snapshot",
  "cpclib",
  "cpclib-bemu-api",
@@ -882,13 +890,16 @@ dependencies = [
  "bemu-base",
  "bemu-chips",
  "fatfs",
+ "serde",
 ]
 
 [[package]]
 name = "bemu-ext-booster"
 version = "0.1.0"
 dependencies = [
+ "bemu-base",
  "bemu-chips",
+ "serde",
 ]
 
 [[package]]
@@ -897,6 +908,7 @@ version = "0.1.0"
 dependencies = [
  "bemu-base",
  "bemu-chips",
+ "serde",
 ]
 
 [[package]]
@@ -905,6 +917,7 @@ version = "0.1.0"
 dependencies = [
  "bemu-base",
  "bemu-chips",
+ "serde",
 ]
 
 [[package]]
@@ -914,6 +927,7 @@ dependencies = [
  "bemu-base",
  "bemu-chips",
  "image 0.23.14",
+ "serde",
 ]
 
 [[package]]
@@ -924,6 +938,7 @@ dependencies = [
  "bemu-chips",
  "cpclib",
  "cpclib-disc",
+ "serde",
  "ureq 2.12.1",
  "web-time",
 ]
@@ -933,6 +948,7 @@ name = "bemu-ext-mice"
 version = "0.1.0"
 dependencies = [
  "bemu-chips",
+ "serde",
 ]
 
 [[package]]
@@ -941,6 +957,7 @@ version = "0.1.0"
 dependencies = [
  "bemu-base",
  "bemu-chips",
+ "serde",
 ]
 
 [[package]]
@@ -949,6 +966,7 @@ version = "0.1.0"
 dependencies = [
  "bemu-base",
  "bemu-chips",
+ "serde",
  "web-time",
 ]
 
@@ -958,15 +976,18 @@ version = "0.1.0"
 dependencies = [
  "bemu-base",
  "bemu-chips",
+ "serde",
 ]
 
 [[package]]
 name = "bemu-ext-willy"
 version = "0.1.0"
 dependencies = [
+ "bemu-base",
  "bemu-chips",
  "nuked-opl3",
  "rustysynth",
+ "serde",
 ]
 
 [[package]]
@@ -992,6 +1013,16 @@ dependencies = [
  "sevenz-rust2",
  "tar",
  "zip 2.6.1",
+]
+
+[[package]]
+name = "bemu-rewind"
+version = "0.1.0"
+dependencies = [
+ "bemu-chips",
+ "bemu-core",
+ "bemu-ext-dandanator",
+ "lz4_flex",
 ]
 
 [[package]]
@@ -1646,6 +1677,15 @@ name = "cmov"
 version = "0.5.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0c9ea0ac24bc397ab3c98583a3c9ba74fa56b09a4449bbe172b9b1ddb016027a"
+
+[[package]]
+name = "cobs"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0fa961b519f0b462e3a3b4a34b64d119eeaca1d59af726fe450bbba07a9fc0a1"
+dependencies = [
+ "thiserror 2.0.20",
+]
 
 [[package]]
 name = "codespan-reporting"
@@ -4014,6 +4054,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "embedded-io"
+version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ef1a6892d9eef45c8fa6b9e0086428a2cca8491aca8f787c534a3d6d0bcb3ced"
+
+[[package]]
+name = "embedded-io"
+version = "0.6.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "edd0f118536f44f5ccd48bcb8b111bdc3de888b58c74639dfb034a357d0f206d"
+
+[[package]]
 name = "encode_unicode"
 version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6152,6 +6204,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "lz4_flex"
+version = "0.11.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "13591d77a9b6d941f7e6fcade7f9dfd9e801308752bde50c0a9bb5852778c22c"
+dependencies = [
+ "twox-hash",
+]
+
+[[package]]
 name = "lzma-rust2"
 version = "0.16.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7895,6 +7956,18 @@ dependencies = [
  "shell-words",
  "winapi",
  "winreg",
+]
+
+[[package]]
+name = "postcard"
+version = "1.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5431b3dcfdf6d1985c87d11f267a171c0dec0a8cd544c6727b747d36365f1fca"
+dependencies = [
+ "cobs",
+ "embedded-io 0.4.0",
+ "embedded-io 0.6.1",
+ "serde",
 ]
 
 [[package]]

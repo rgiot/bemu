@@ -35,7 +35,7 @@ use bemu_base::chip::{Chip, PinsBuffer};
 use crate::psg::Psg;
 
 #[allow(non_camel_case_types)]
-#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+#[derive(Copy, Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[repr(u64)]
 pub enum ExpansionPin {
     A0 = 1 << 0,
@@ -110,7 +110,129 @@ const CARD_LINES_IDLE: u64 = ExpansionPin::Neg_INT as u64
 pub const LOADED_INTERRUPT_DELAY_TICKS: i32 = 4;
 
 /// A card plugged on the expansion port.
+/// What a device (a card on the expansion port, a device on the printer or the joystick port)
+/// keeps of its own state in a snapshot's BEMU chunk and in the rewind checkpoints: its
+/// registers, its RAM, its clock; not its media (an SD card's folder, a ROM file), which the
+/// machine's configuration gives again.
+pub trait DeviceState {
+    /// Its record in the BEMU chunk: 4 bytes, the device's own (not `MOBO` nor `XRAM`).
+    fn state_code(&self) -> [u8; 4];
+
+    fn save_state(&self) -> Vec<u8>;
+
+    /// Back to a state of [`DeviceState::save_state`].
+    fn restore_state(&mut self, state: &[u8]) -> Result<(), String>;
+
+    /// Whether running again from a state saved now does what the machine did: `Err` says why
+    /// not (files open on the host, a network connection), and the rewind stops there.
+    fn replayable(&self) -> Result<(), String> {
+        Ok(())
+    }
+
+    /// How many times the device changed the host's files (written, erased, renamed) so far:
+    /// a replay over one would do it again, so the rewind refuses it. Not in the state: a
+    /// restore keeps it.
+    fn host_writes(&self) -> u64 {
+        0
+    }
+
+    /// A large memory of the device (a flash, a RAM), which the rewind keeps apart, 16K by 16K
+    /// and only where written, as the CPC's RAM: [`DeviceState::save_registers`] leaves it out.
+    fn memory(&self) -> Option<&[u8]> {
+        None
+    }
+
+    fn memory_mut(&mut self) -> Option<&mut [u8]> {
+        None
+    }
+
+    /// The state without [`DeviceState::memory`] (all of it for a device without one).
+    fn save_registers(&self) -> Vec<u8> {
+        self.save_state()
+    }
+
+    /// Back to a state of [`DeviceState::save_registers`]: the memory is left as it is.
+    fn restore_registers(&mut self, state: &[u8]) -> Result<(), String> {
+        self.restore_state(state)
+    }
+}
+
+/// The state of a device with a [`DeviceState::memory`]: its registers (serde, the memory
+/// skipped), then the memory.
+pub fn encode_with_memory<T: serde::Serialize>(registers: &T, memory: &[u8]) -> Vec<u8> {
+    let mut bytes = encode_state(registers);
+    bytes.extend_from_slice(memory);
+    bytes
+}
+
+/// The registers of [`encode_with_memory`], and its memory when it is of `size` bytes.
+pub fn decode_with_memory<T: serde::de::DeserializeOwned>(
+    state: &[u8],
+    size: usize,
+) -> Result<(T, &[u8]), String> {
+    let (registers, memory) = postcard::take_from_bytes(state)
+        .map_err(|e| format!("a damaged device state: {e}"))?;
+    if memory.len() != size {
+        return Err(format!(
+            "a device state with {} bytes of memory, the device has {size}",
+            memory.len()
+        ));
+    }
+    Ok((registers, memory))
+}
+
+/// [`DeviceState`] for a device whose whole struct is its state (serde), and the hooks of its
+/// device trait: `device_state!(Type, b"CODE")` in that crate, then
+/// `device_state_hooks!()` in its `impl ExpansionDevice` (or `PrinterDevice`, `JoystickPortDevice`).
+#[macro_export]
+macro_rules! device_state {
+    ($ty:ty, $code:expr) => {
+        impl $crate::expansion_port::DeviceState for $ty {
+            fn state_code(&self) -> [u8; 4] {
+                *$code
+            }
+
+            fn save_state(&self) -> Vec<u8> {
+                $crate::expansion_port::encode_state(self)
+            }
+
+            fn restore_state(&mut self, state: &[u8]) -> Result<(), String> {
+                *self = $crate::expansion_port::decode_state(state)?;
+                Ok(())
+            }
+        }
+    };
+}
+
+/// The device trait's hooks to a [`DeviceState`] the device implements.
+#[macro_export]
+macro_rules! device_state_hooks {
+    () => {
+        fn device_state(&self) -> Option<&dyn $crate::expansion_port::DeviceState> {
+            Some(self)
+        }
+
+        fn device_state_mut(&mut self) -> Option<&mut dyn $crate::expansion_port::DeviceState> {
+            Some(self)
+        }
+    };
+}
+
+/// A device's state as bytes, for [`DeviceState::save_state`] (postcard, bemu's own).
+pub fn encode_state<T: serde::Serialize>(state: &T) -> Vec<u8> {
+    postcard::to_allocvec(state).expect("a device's state encodes")
+}
+
+/// The state of [`encode_state`] back.
+pub fn decode_state<T: serde::de::DeserializeOwned>(state: &[u8]) -> Result<T, String> {
+    postcard::from_bytes(state).map_err(|e| format!("a damaged device state: {e}"))
+}
+
 pub trait ExpansionDevice: Any {
+    /// The machine runs again what it ran (`true`, see bemu-rewind): what the device does to
+    /// the host (files written, bytes sent) is left out meanwhile.
+    fn set_replaying(&mut self, _replaying: bool) {}
+
     /// One tick (16 MHz): the card sees the port's pins (their levels of the previous tick too,
     /// for the edges) and pulls or drives the lines it drives.
     fn tick(&mut self, port: &mut ExpansionPort);
@@ -143,16 +265,35 @@ pub trait ExpansionDevice: Any {
         false
     }
 
+    /// Its state for the snapshots and the rewind (see [`DeviceState`]); `None`: it has none
+    /// saved yet, so a snapshot leaves it as it is and the rewind is off.
+    fn device_state(&self) -> Option<&dyn DeviceState> {
+        None
+    }
+
+    /// The same, to restore it.
+    fn device_state_mut(&mut self) -> Option<&mut dyn DeviceState> {
+        None
+    }
+
+    /// Its name, to say which device keeps no state.
+    fn device_name(&self) -> &'static str {
+        std::any::type_name::<Self>()
+    }
+
     fn as_any(&self) -> &dyn Any;
     fn as_any_mut(&mut self) -> &mut dyn Any;
 }
 
 /// The expansion port's pins, and the cards plugged on it (daisy-chained: each sees the same
 /// pins).
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct ExpansionPort {
     pins: PinsBuffer,
     /// A card drives the data bus this tick.
     data_driven: bool,
+    /// The cards keep their own state ([`DeviceState`]), not the port.
+    #[serde(skip)]
     devices: Vec<Box<dyn ExpansionDevice>>,
 }
 
@@ -198,7 +339,7 @@ impl Chip for ExpansionPort {
 }
 
 /// What the CPC puts on the port for one tick.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct CpcSide {
     pub address: u16,
     pub data: u8,
@@ -217,6 +358,12 @@ pub struct CpcSide {
 }
 
 impl ExpansionPort {
+    /// Takes the state of `saved`, keeping the cards (they restore their own state).
+    pub fn restore(&mut self, mut saved: ExpansionPort) {
+        saved.devices = std::mem::take(&mut self.devices);
+        *self = saved;
+    }
+
     pub fn plug(&mut self, device: Box<dyn ExpansionDevice>) {
         self.devices.push(device);
     }
@@ -394,7 +541,7 @@ impl ExpansionPort {
 /// What a printer-port device sees: the CPC's latch (&EFxx, A12 low) puts bits 0-6 on D0-D6 and
 /// bit 7, inverted, on /STROBE.
 #[allow(non_camel_case_types)]
-#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+#[derive(Copy, Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[repr(u64)]
 pub enum PrinterPin {
     D0 = 1 << 0,
@@ -417,8 +564,27 @@ impl From<PrinterPin> for u64 {
 
 /// A device on the printer port.
 pub trait PrinterDevice: Any {
+    /// The machine runs again what it ran (`true`, see bemu-rewind): what the device does to
+    /// the host (files written, bytes sent) is left out meanwhile.
+    fn set_replaying(&mut self, _replaying: bool) {}
+
     /// The port's pins changed.
     fn update(&mut self, port: &PrinterPort);
+
+    /// Its state, as [`ExpansionDevice::device_state`].
+    fn device_state(&self) -> Option<&dyn DeviceState> {
+        None
+    }
+
+    /// The same, to restore it.
+    fn device_state_mut(&mut self) -> Option<&mut dyn DeviceState> {
+        None
+    }
+
+    /// Its name, to say which device keeps no state.
+    fn device_name(&self) -> &'static str {
+        std::any::type_name::<Self>()
+    }
 
     fn sound(&self) -> [f32; 2] {
         [0.0; 2]
@@ -443,13 +609,21 @@ pub trait PrinterDevice: Any {
 }
 
 /// The printer port: the CPC's 74LS273 latch.
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct PrinterPort {
     pins: PinsBuffer,
+    /// The device keeps its own state (`ExpansionState`), not the port.
+    #[serde(skip)]
     device: Option<Box<dyn PrinterDevice>>,
 }
 
 impl PrinterPort {
+    /// Takes the state of `saved`, keeping the device (it restores its own state).
+    pub fn restore(&mut self, mut saved: PrinterPort) {
+        saved.device = self.device.take();
+        *self = saved;
+    }
+
     pub fn plug(&mut self, device: Box<dyn PrinterDevice>) {
         self.device = Some(device);
         self.latch(0);

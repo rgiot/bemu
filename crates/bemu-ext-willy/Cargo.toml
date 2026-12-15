@@ -7,6 +7,9 @@ license = "MIT OR Apache-2.0"
 publish = false
 
 [dependencies]
+bemu-base = { path = "../bemu-base" }
+# its state in the snapshots and the rewind
+serde = { version = "1", features = ["derive"] }
 bemu-chips = { path = "../bemu-chips" }
 nuked-opl3 = "0.1"
 rustysynth = "1.3"

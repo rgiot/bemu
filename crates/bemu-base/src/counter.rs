@@ -1,6 +1,6 @@
 //! Counting related stuff
 
-#[derive(Copy, Clone, Debug, Default)]
+#[derive(Copy, Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct Counter(usize);
 
 impl From<usize> for Counter {

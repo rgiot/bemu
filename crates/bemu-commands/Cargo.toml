@@ -17,6 +17,7 @@ bemu-basic = { path = "../bemu-basic" }
 bemu-firmware = { path = "../bemu-firmware" }
 bemu-snapshot = { path = "../bemu-snapshot" }
 bemu-debug-server = { path = "../bemu-debug-server" }
+bemu-rewind = { path = "../bemu-rewind" }
 bemu-display = { path = "../bemu-display" }
 bemu-ext-dmp2000 = { path = "../bemu-ext-dmp2000" }
 bemu-ext-m4 = { path = "../bemu-ext-m4", optional = true }

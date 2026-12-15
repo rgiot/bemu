@@ -615,6 +615,7 @@ name = "bemu-base"
 version = "0.1.0"
 dependencies = [
  "num",
+ "serde",
 ]
 
 [[package]]
@@ -646,6 +647,8 @@ dependencies = [
  "delegate 0.5.2",
  "lazy_static",
  "num",
+ "postcard",
+ "serde",
  "smallvec",
  "ym2149",
 ]
@@ -668,6 +671,7 @@ dependencies = [
  "bemu-ext-willy",
  "bemu-firmware",
  "bemu-media",
+ "bemu-rewind",
  "bemu-snapshot",
  "cpclib",
  "cpclib-csl",
@@ -693,6 +697,8 @@ dependencies = [
  "cpclib-bemu-api",
  "delegate 0.5.2",
  "image 0.23.14",
+ "postcard",
+ "serde",
  "serde_json",
  "smallvec",
 ]
@@ -733,6 +739,7 @@ dependencies = [
  "bemu-core",
  "bemu-debug",
  "bemu-media",
+ "bemu-rewind",
  "bemu-snapshot",
  "cpclib",
  "cpclib-bemu-api",
@@ -764,6 +771,7 @@ dependencies = [
  "bemu-base",
  "bemu-chips",
  "fatfs",
+ "serde",
 ]
 
 [[package]]
@@ -772,6 +780,7 @@ version = "0.1.0"
 dependencies = [
  "bemu-base",
  "bemu-chips",
+ "serde",
 ]
 
 [[package]]
@@ -780,6 +789,7 @@ version = "0.1.0"
 dependencies = [
  "bemu-base",
  "bemu-chips",
+ "serde",
 ]
 
 [[package]]
@@ -789,6 +799,7 @@ dependencies = [
  "bemu-base",
  "bemu-chips",
  "image 0.23.14",
+ "serde",
 ]
 
 [[package]]
@@ -799,6 +810,7 @@ dependencies = [
  "bemu-chips",
  "cpclib",
  "cpclib-disc",
+ "serde",
  "web-time",
 ]
 
@@ -807,6 +819,7 @@ name = "bemu-ext-mice"
 version = "0.1.0"
 dependencies = [
  "bemu-chips",
+ "serde",
 ]
 
 [[package]]
@@ -815,6 +828,7 @@ version = "0.1.0"
 dependencies = [
  "bemu-base",
  "bemu-chips",
+ "serde",
  "web-time",
 ]
 
@@ -824,15 +838,18 @@ version = "0.1.0"
 dependencies = [
  "bemu-base",
  "bemu-chips",
+ "serde",
 ]
 
 [[package]]
 name = "bemu-ext-willy"
 version = "0.1.0"
 dependencies = [
+ "bemu-base",
  "bemu-chips",
  "nuked-opl3",
  "rustysynth",
+ "serde",
 ]
 
 [[package]]
@@ -857,6 +874,15 @@ dependencies = [
  "sevenz-rust2",
  "tar",
  "zip",
+]
+
+[[package]]
+name = "bemu-rewind"
+version = "0.1.0"
+dependencies = [
+ "bemu-chips",
+ "bemu-core",
+ "lz4_flex",
 ]
 
 [[package]]
@@ -1387,6 +1413,15 @@ dependencies = [
  "error-code",
  "str-buf",
  "winapi",
+]
+
+[[package]]
+name = "cobs"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0fa961b519f0b462e3a3b4a34b64d119eeaca1d59af726fe450bbba07a9fc0a1"
+dependencies = [
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -2945,6 +2980,18 @@ checksum = "0c4c685bbef7fe13c3c6dd4da26841ed3980ef33e841cddfa15ce8a8fb3f1884"
 dependencies = [
  "embedded-hal 1.0.0",
 ]
+
+[[package]]
+name = "embedded-io"
+version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ef1a6892d9eef45c8fa6b9e0086428a2cca8491aca8f787c534a3d6d0bcb3ced"
+
+[[package]]
+name = "embedded-io"
+version = "0.6.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "edd0f118536f44f5ccd48bcb8b111bdc3de888b58c74639dfb034a357d0f206d"
 
 [[package]]
 name = "encode_unicode"
@@ -4665,6 +4712,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "lz4_flex"
+version = "0.11.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "13591d77a9b6d941f7e6fcade7f9dfd9e801308752bde50c0a9bb5852778c22c"
+dependencies = [
+ "twox-hash",
+]
+
+[[package]]
 name = "lzma-rust2"
 version = "0.23.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5696,6 +5752,18 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "10ab3eb7f3becc3a1cbc4f2c6f20267996cfc1a6467a873763411b136a122715"
 dependencies = [
  "portable-atomic",
+]
+
+[[package]]
+name = "postcard"
+version = "1.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5431b3dcfdf6d1985c87d11f267a171c0dec0a8cd544c6727b747d36365f1fca"
+dependencies = [
+ "cobs",
+ "embedded-io 0.4.0",
+ "embedded-io 0.6.1",
+ "serde",
 ]
 
 [[package]]

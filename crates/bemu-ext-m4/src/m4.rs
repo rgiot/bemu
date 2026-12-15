@@ -616,6 +616,13 @@ pub struct M4Board {
     /// Ticks since the sockets were last polled.
     #[cfg(all(feature = "wifi", not(target_arch = "wasm32")))]
     ticks: u32,
+    /// Its clock: the host's time when it was plugged in, then the machine's ticks (16 MHz)
+    /// since: a replay reads the time the run read.
+    started_seconds: i64,
+    clock_ticks: u64,
+    /// The commands that changed the SD card's files (written, erased, renamed, made): a
+    /// replay over one would do it again (see `DeviceState::host_writes`). Not in the state.
+    host_writes: u64,
 }
 
 /// Where the socket table is in the ROM (&FE00).
@@ -670,6 +677,9 @@ impl M4Board {
             net,
             #[cfg(all(feature = "wifi", not(target_arch = "wasm32")))]
             ticks: 0,
+            started_seconds: host_seconds(),
+            clock_ticks: 0,
+            host_writes: 0,
         })
     }
 
@@ -752,6 +762,9 @@ impl M4Board {
                 self.write_rom(SOCK_INFO, &table);
                 return;
             }
+        }
+        if matches!(command, C_ERASEFILE | C_RENAME | C_COPYFILE | C_MAKEDIR) {
+            self.host_writes += 1;
         }
         let payload = match command {
             C_SDREAD => self.sd_read(params),
@@ -853,7 +866,7 @@ impl M4Board {
             // short, as the firmware's: RulezCharge copies it into a fixed field of its help box
             // (a longer one ran over its code)
             C_VERSION => b"v2.0.8 (bemu)\0".to_vec(),
-            C_TIME => nul_terminated(&now(self.time_zone())),
+            C_TIME => nul_terminated(&time_text(self.seconds() + self.time_zone() * 3600)),
             // the last payload byte is the status: 5 would be "connected"
             C_NETSTAT => nul_terminated("No network in bemu."),
             _ => nul_terminated(UNSUPPORTED),
@@ -862,6 +875,11 @@ impl M4Board {
     }
 
     /// The time zone of the board's settings (`tz`, hours).
+    /// The card's clock, in seconds since 1970 (UTC).
+    fn seconds(&self) -> i64 {
+        self.started_seconds + (self.clock_ticks / CLOCK_TICKS_PER_SECOND) as i64
+    }
+
     fn time_zone(&self) -> i64 {
         #[cfg(all(feature = "wifi", not(target_arch = "wasm32")))]
         return self.net.time_zone();
@@ -1104,6 +1122,9 @@ impl M4Board {
             }
             _ => {}
         }
+        if writing {
+            self.host_writes += 1;
+        }
         match self.card.open(&path, options) {
             Ok(file) => {
                 self.files.insert(fd, file);
@@ -1152,6 +1173,7 @@ impl M4Board {
             } else {
                 extension.to_owned()
             };
+            self.host_writes += 1;
             let _ = self.card.rename(&path, &path.with_extension(extension));
         }
         true
@@ -1206,6 +1228,7 @@ impl M4Board {
     /// C_WRITE: fd, the data.
     fn write(&mut self, params: &[u8]) -> Vec<u8> {
         let data = params.get(1..).unwrap_or(&[]);
+        self.host_writes += 1;
         let written = self
             .files
             .get_mut(&byte(params, 0))
@@ -1363,7 +1386,73 @@ impl M4Board {
     }
 }
 
+/// What the M4 keeps of its state: its ROM (its answers are written there), its registers, the
+/// command being received, the current folder. The files open on the SD card, a listing under
+/// way, the network are the host's: not kept (see [`DeviceState::replayable`]).
+#[derive(serde::Serialize, serde::Deserialize)]
+struct M4State {
+    #[serde(with = "bemu_base::serde_arrays::boxed")]
+    rom: Box<[u8; 0x4000]>,
+    selected_rom: u8,
+    slot: u8,
+    command: Vec<u8>,
+    cwd: Vec<String>,
+    pattern: String,
+    started_seconds: i64,
+    clock_ticks: u64,
+}
+
+impl bemu_chips::expansion_port::DeviceState for M4Board {
+    fn state_code(&self) -> [u8; 4] {
+        *b"M4  "
+    }
+
+    fn save_state(&self) -> Vec<u8> {
+        bemu_chips::expansion_port::encode_state(&M4State {
+            rom: self.rom.clone(),
+            selected_rom: self.selected_rom,
+            slot: self.slot,
+            command: self.command.clone(),
+            cwd: self.cwd.clone(),
+            pattern: self.pattern.clone(),
+            started_seconds: self.started_seconds,
+            clock_ticks: self.clock_ticks,
+        })
+    }
+
+    fn restore_state(&mut self, state: &[u8]) -> Result<(), String> {
+        let saved: M4State = bemu_chips::expansion_port::decode_state(state)?;
+        self.rom = saved.rom;
+        self.selected_rom = saved.selected_rom;
+        self.slot = saved.slot;
+        self.command = saved.command;
+        self.cwd = saved.cwd;
+        self.pattern = saved.pattern;
+        self.started_seconds = saved.started_seconds;
+        self.clock_ticks = saved.clock_ticks;
+        // (host_writes stays: the files are not taken back)
+        Ok(())
+    }
+
+    fn replayable(&self) -> Result<(), String> {
+        if !self.files.is_empty() || self.listing.is_some() {
+            return Err("the M4 has files open on its SD card".to_owned());
+        }
+        #[cfg(all(feature = "wifi", not(target_arch = "wasm32")))]
+        if self.net.in_use() {
+            return Err("the M4 uses the network".to_owned());
+        }
+        Ok(())
+    }
+
+    fn host_writes(&self) -> u64 {
+        self.host_writes
+    }
+}
+
 impl ExpansionDevice for M4Board {
+    bemu_chips::device_state_hooks!();
+
     /// The board draws enough current to delay the interrupt (CLAUDESTRAD's measures on a CRTC 0
     /// and a CRTC 2, with and without it: one T state later).
     fn delays_interrupt(&self) -> bool {
@@ -1371,6 +1460,7 @@ impl ExpansionDevice for M4Board {
     }
 
     fn tick(&mut self, port: &mut ExpansionPort) {
+        self.clock_ticks += 1;
         if let Some((address, value)) = port.io_write_started() {
             if address & 0x2000 == 0 {
                 // the upper ROM select, which the board decodes too
@@ -1690,16 +1780,23 @@ fn wildcard(pattern: &str, name: &str) -> bool {
 
 /// The time, as the board prints it (UTC).
 /// The time, as the board prints it (and UniDOS's node reads it): UTC plus `time_zone` hours.
-fn now(time_zone: i64) -> String {
+/// The machine's ticks a second (16 MHz).
+const CLOCK_TICKS_PER_SECOND: u64 = 16_000_000;
+
+/// The host's time, in seconds since 1970 (UTC).
+fn host_seconds() -> i64 {
     #[cfg(not(target_arch = "wasm32"))]
     use std::time::{SystemTime, UNIX_EPOCH};
     // std's clock panics in a browser
     #[cfg(target_arch = "wasm32")]
     use web_time::{SystemTime, UNIX_EPOCH};
-    let seconds = SystemTime::now()
+    SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_secs() as i64)
-        + time_zone * 3600;
+}
+
+/// `seconds` since 1970 as the M4 tells the time: `HH:MM:SS YYYY-MM-DD`.
+fn time_text(seconds: i64) -> String {
     let (days, time) = (seconds.div_euclid(86_400), seconds.rem_euclid(86_400));
     let (year, month, day) = bemu_base::calendar::civil_from_days(days);
     format!(
@@ -1755,6 +1852,23 @@ mod test {
         let rom = board.rom();
         assert_eq!(rom[RESPONSE + 3], 0, "read");
         rom[RESPONSE + 4..RESPONSE + 4 + 512].to_vec()
+    }
+
+    /// The card's clock runs on the machine's ticks: a state restored tells the time it told
+    /// then, however late the host is.
+    #[test]
+    fn the_time_is_the_machines() {
+        use bemu_chips::expansion_port::DeviceState;
+        let (mut board, _) = board("time");
+        board.clock_ticks = 5 * CLOCK_TICKS_PER_SECOND + 1;
+        let state = board.save_state();
+        let told = run(&mut board, C_TIME, &[]);
+        board.clock_ticks += 3 * CLOCK_TICKS_PER_SECOND;
+        assert_ne!(run(&mut board, C_TIME, &[]), told);
+        board.started_seconds += 1000;
+        board.restore_state(&state).unwrap();
+        assert_eq!(run(&mut board, C_TIME, &[]), told);
+        assert_eq!(time_text(86_400 + 3661), "01:01:01 1970-01-02");
     }
 
     /// SymbOS's M4 driver reads the card's sectors: the folder is a FAT32 disc, its files'

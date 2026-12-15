@@ -1208,6 +1208,8 @@ fn run_debug_server(
     let mut deadline = std::time::Instant::now();
     while !stop_requested() && !server.quit_requested() {
         server.poll_with(motherboard, Some(&monitor));
+        // Debug > Step back, /api/step_back: the machine run again from its checkpoint
+        bemu::frame::step_back(server, motherboard, &mut monitor);
         if server.paused() {
             std::thread::sleep(std::time::Duration::from_millis(2));
             deadline = std::time::Instant::now();

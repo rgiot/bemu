@@ -1,7 +1,7 @@
 use bemu_base::chip::*;
 
 #[allow(non_camel_case_types)]
-#[derive(Copy, Clone, Debug, PartialEq)]
+#[derive(Copy, Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 #[repr(u64)]
 pub enum PpiPin {
     // Input
@@ -112,7 +112,7 @@ const PPI_PIN_DATA_C_BUS: [PpiPin; 8] = [
 /// the cassette write line on bit 5; the motor relay (bit 4) and the AY's BDIR/BC1 stay low.
 const PORT_C_FLOATING: u8 = 0x2f;
 
-#[derive(PartialEq, Clone, Copy, Default)]
+#[derive(PartialEq, Clone, Copy, Default, serde::Serialize, serde::Deserialize)]
 pub(crate) enum PpiMode {
     #[default]
     Mode0,
@@ -120,7 +120,7 @@ pub(crate) enum PpiMode {
     Mode2,
 }
 
-#[derive(PartialEq, Default)]
+#[derive(PartialEq, Default, serde::Serialize, serde::Deserialize)]
 pub(crate) enum PpiDirection {
     Input,
     #[default]
@@ -129,7 +129,7 @@ pub(crate) enum PpiDirection {
 
 /// The brand displayed by firmware
 #[repr(u8)]
-#[derive(Copy, Clone, Default, Debug, PartialEq, Eq)]
+#[derive(Copy, Clone, Default, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Brand {
     Lsp = 0,
     Triumph = 1,
@@ -142,7 +142,7 @@ pub enum Brand {
     Amstrad = 7,
 }
 
-#[derive(Copy, Clone)]
+#[derive(Copy, Clone, serde::Serialize, serde::Deserialize)]
 #[repr(u8)]
 #[derive(Default)]
 pub(crate) enum ScreenRefresh {
@@ -153,6 +153,7 @@ pub(crate) enum ScreenRefresh {
     SixtyHz = 0,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Ppi {
     pins: PinsBuffer,
     brand: Brand,

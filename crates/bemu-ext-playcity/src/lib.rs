@@ -20,7 +20,7 @@ use bemu_base::chip::Chip;
 use bemu_chips::expansion_port::{ExpansionDevice, ExpansionPin, ExpansionPort};
 use bemu_chips::psg::Psg;
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 struct CtcChannel {
     control: u8,
     /// 1-256 (a written 0 is 256).
@@ -92,7 +92,7 @@ pub struct CtcChannelState {
 }
 
 /// What the CTC follows of the bus.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 struct BusWatch {
     in_acknowledge: bool,
     /// The vector given during this acknowledge.
@@ -101,7 +101,7 @@ struct BusWatch {
 }
 
 /// A Z80 CTC (Z84C30): four counter/timer channels.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct Ctc {
     channels: [CtcChannel; 4],
     vector: u8,
@@ -286,6 +286,7 @@ impl Ctc {
 }
 
 /// The PlayCity card.
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct PlayCity {
     pub(crate) ctc: Ctc,
     /// Right then left.
@@ -379,7 +380,31 @@ impl PlayCity {
     }
 }
 
+impl bemu_chips::expansion_port::DeviceState for PlayCity {
+    fn state_code(&self) -> [u8; 4] {
+        *b"PLAY"
+    }
+
+    fn save_state(&self) -> Vec<u8> {
+        bemu_chips::expansion_port::encode_state(self)
+    }
+
+    /// The AYs keep their sound output (see [`Psg::restore`]).
+    fn restore_state(&mut self, state: &[u8]) -> Result<(), String> {
+        let mut saved: PlayCity = bemu_chips::expansion_port::decode_state(state)?;
+        for (mine, saved) in self.ays.iter_mut().zip(&mut saved.ays) {
+            mine.restore(std::mem::take(saved));
+        }
+        self.ctc = saved.ctc;
+        self.ay_clock = saved.ay_clock;
+        self.ay_clock_source = saved.ay_clock_source;
+        Ok(())
+    }
+}
+
 impl ExpansionDevice for PlayCity {
+    bemu_chips::device_state_hooks!();
+
     fn tick(&mut self, port: &mut ExpansionPort) {
         // the CPU's accesses
         if let Some((address, value)) = port.io_write_started() {

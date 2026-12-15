@@ -432,7 +432,7 @@ lazy_static! {
 
 /// Possible states for a cycle
 /// Warning: Wait state does not count
-#[derive(Debug, PartialEq, Default)]
+#[derive(Debug, PartialEq, Default, serde::Serialize, serde::Deserialize)]
 pub enum TState {
     #[default]
     T1,
@@ -445,7 +445,7 @@ pub enum TState {
 /// prefixed operations
 #[derive(Debug, PartialEq, Copy, Clone)]
 /// TODO modify for multiprefix opcodes
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub enum OpcodePrefix {
     #[default]
     None,
@@ -455,6 +455,42 @@ pub enum OpcodePrefix {
     Ed,
     DdCb,
     FdCb,
+}
+
+/// serde for the opcode under way: its prefix and its byte, which find it again in the tables.
+pub(crate) mod opcode_key {
+    use super::*;
+
+    const PREFIXES: [OpcodePrefix; 7] = [
+        OpcodePrefix::None,
+        OpcodePrefix::Dd,
+        OpcodePrefix::Fd,
+        OpcodePrefix::Cb,
+        OpcodePrefix::Ed,
+        OpcodePrefix::DdCb,
+        OpcodePrefix::FdCb,
+    ];
+
+    pub fn serialize<S: serde::Serializer>(
+        info: &Option<&'static OpcodeInformation>,
+        s: S,
+    ) -> Result<S::Ok, S::Error> {
+        let key = info.and_then(|info| {
+            PREFIXES.iter().find_map(|prefix| {
+                (0..=255u8)
+                    .find(|&op| std::ptr::eq(prefix.opcode_information(op), info))
+                    .map(|op| (*prefix, op))
+            })
+        });
+        serde::Serialize::serialize(&key, s)
+    }
+
+    pub fn deserialize<'de, D: serde::Deserializer<'de>>(
+        d: D,
+    ) -> Result<Option<&'static OpcodeInformation>, D::Error> {
+        let key: Option<(OpcodePrefix, u8)> = serde::Deserialize::deserialize(d)?;
+        Ok(key.map(|(prefix, op)| prefix.opcode_information(op)))
+    }
 }
 
 /// Contains all the informations needed to drive the next
@@ -488,7 +524,7 @@ pub struct OpcodeInformation {
 }
 
 /// Where the CPU searches the address information to be put on the address line
-#[derive(Debug, PartialEq, Copy, Clone)]
+#[derive(Debug, PartialEq, Copy, Clone, serde::Serialize, serde::Deserialize)]
 pub enum AddressSource {
     /// No address handled by the opcode
     None,
@@ -507,7 +543,7 @@ pub enum AddressSource {
 }
 
 // Some operations use a modified value of the the SP register
-#[derive(Debug, PartialEq, Copy, Clone)]
+#[derive(Debug, PartialEq, Copy, Clone, serde::Serialize, serde::Deserialize)]
 pub enum StackDelta {
     /// Use the stack value
     Zero,
@@ -667,7 +703,7 @@ impl OpcodePrefix {
 }
 
 /// Where the CPU searches the information to link with the data bus
-#[derive(Debug, PartialEq, Copy, Clone)]
+#[derive(Debug, PartialEq, Copy, Clone, serde::Serialize, serde::Deserialize)]
 pub enum DataSource {
     /// No data handled by the opcode
     None,
@@ -706,7 +742,7 @@ impl From<&DataAccess> for DataSource {
 }
 
 /// Simulate the Cycles of the CPU. No need to simulate the pipeline stuff however
-#[derive(Debug, PartialEq)]
+#[derive(Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum MCycle {
     /// M1 (State, byte number, opcode prefix)
     /// - T1: request the reading of a byte

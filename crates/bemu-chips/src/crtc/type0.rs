@@ -18,7 +18,7 @@ const WRITE_MASK: [u8; 16] = [
 /// C0 below which an R7 written with the value of C4 does not start a VSYNC
 const BLOCKED_R7_C0: u8 = 2;
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Crtc0 {
     /// ACCC 12.2, 10.3.1: the frame's last line, evaluated (C4==R4 && C9==R9) only while C0<2.
     /// Once set it resets C4 and C9 on the next line whatever R4/R9 become; when not set, C4
@@ -259,6 +259,10 @@ impl Crtc0 {
 }
 
 impl CrtcChip for Crtc0 {
+    fn state(&self) -> super::model::ChipState {
+        super::model::ChipState::Crtc0(self.clone())
+    }
+
     fn crtc_type(&self) -> CrtcType {
         CrtcType::Crtc0
     }

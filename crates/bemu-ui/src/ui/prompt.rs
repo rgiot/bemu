@@ -34,6 +34,8 @@ pub(crate) struct Prompt {
     focused: bool,
     /// The BASIC line chosen in the list.
     selected: usize,
+    /// A beam position asked: the one under the pointer on the picture (line, NOP).
+    pub hovered_beam: Option<(usize, usize)>,
 }
 
 impl Prompt {
@@ -61,7 +63,18 @@ impl Prompt {
             browser,
             focused: false,
             selected: 0,
+            hovered_beam: None,
         }
+    }
+
+    /// The command that asks.
+    pub fn id(&self) -> &'static str {
+        self.question.id
+    }
+
+    /// Whether it asks a beam position, which a click on the picture gives.
+    pub fn asks_beam(&self) -> bool {
+        self.question.kind == ArgKind::BeamPosition
     }
 
     pub fn show(&mut self, ctx: &egui::Context, target: &dyn CommandTarget) -> Answer {
@@ -70,11 +83,17 @@ impl Prompt {
         let mut close = false;
         let id = self.question.id;
         let escape = ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+        // a position on the picture is clicked there: the window keeps out of its way
+        let (align, offset) = if self.asks_beam() {
+            (egui::Align2::RIGHT_BOTTOM, [-12.0, -12.0])
+        } else {
+            (egui::Align2::CENTER_CENTER, [0.0, 0.0])
+        };
         egui::Window::new(self.question.title)
             .id(egui::Id::unique(("prompt", id)))
             .collapsible(false)
             .open(&mut open)
-            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .anchor(align, offset)
             .default_width(460.0)
             .show(ctx, |ui| {
                 if let Some(browser) = &mut self.browser {
@@ -181,11 +200,16 @@ impl Prompt {
                         });
                     }
                     _ => {
+                        if self.asks_beam() {
+                            ui.label("Click on the picture where the beam is to be, or type it.");
+                            ui.weak(beam_hint(self.hovered_beam));
+                        }
                         let field = ui.add(
                             egui::TextEdit::singleline(&mut self.text)
                                 .desired_width(f32::INFINITY)
                                 .hint_text(match self.question.kind {
                                     ArgKind::Address => "&BE00, #38, 1000, or a symbol",
+                                    ArgKind::BeamPosition => "LINE,NOP: line 0-311, NOP 0-63",
                                     _ => "",
                                 }),
                         );
@@ -212,5 +236,13 @@ impl Prompt {
             return Answer::Cancelled;
         }
         answer
+    }
+}
+
+/// What the pointer is over, a beam position being asked.
+pub(crate) fn beam_hint(hovered: Option<(usize, usize)>) -> String {
+    match hovered {
+        Some((line, nop)) => format!("Under the pointer: line {line}, NOP {nop}"),
+        None => "Point at the picture".to_owned(),
     }
 }

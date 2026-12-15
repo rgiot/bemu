@@ -13,7 +13,7 @@ use super::states::OpcodePrefix;
 /// One piece of an instruction: an opcode fetch or memory cycle of n T-states (the Z80 samples
 /// /WAIT on its T2), an I/O cycle (T1, T2, TW*, T3: IORQ from T2, /WAIT sampled on TW*) or
 /// internal T-states.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
 enum Cycle {
     Bus(u8),
     Io,
@@ -243,7 +243,7 @@ pub(crate) const FREE_T_STATE: u32 = 1;
 
 /// An instruction run through the Gate Array's /WAIT, from an aligned start (T1 of its opcode
 /// fetch on the first T-state of a microsecond).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct BusTiming {
     /// T-states from the start to the end of the instruction's last T-state.
     pub t_states: u32,

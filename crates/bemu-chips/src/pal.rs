@@ -5,7 +5,7 @@ use delegate::delegate;
 /// The real CPC pal does not have access to D3-D5.
 /// Extra memory selection is done elsewhere and I while not code the extra logic elswhere. Thus, there are more pins there
 #[allow(non_camel_case_types)]
-#[derive(Copy, Clone, Debug, PartialEq)]
+#[derive(Copy, Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 #[repr(u64)]
 pub enum PalPin {
     /// Reset at start
@@ -56,7 +56,7 @@ const PAL_PIN_DATA_BUS: [PalPin; 8] = [
 ];
 
 /// MMR register that contains the RAM memory configuration
-#[derive(Debug)]
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub struct MMR(u8);
 
 impl MMR {
@@ -70,9 +70,9 @@ impl MMR {
     }
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct MemoryMapping(u8);
-#[derive(Debug, PartialEq)]
+#[derive(Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct PageMapping(u8);
 
 impl From<PageMapping> for PageNumber {
@@ -148,7 +148,7 @@ impl MMR {
 /// Pal manages the memory selection.
 /// On a real CPC it does not have access to bit 3-5 of the data.
 /// Here, we take the liberty to do it
-#[derive(Debug)]
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub struct Pal {
     pins: PinsBuffer,
     mmr: MMR,

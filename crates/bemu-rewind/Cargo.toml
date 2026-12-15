@@ -1,0 +1,17 @@
+# Going back in time: the machine saved at every frame (and every debugger step), and put back
+# where it was at any T-state by running it again from the checkpoint before.
+[package]
+name = "bemu-rewind"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[dependencies]
+bemu-chips = { path = "../bemu-chips" }
+bemu-core = { path = "../bemu-core" }
+# the RAM banks kept, as their differences with the previous ones (pure Rust: the web build too)
+lz4_flex = "0.11"
+
+[dev-dependencies]
+bemu-ext-dandanator = { path = "../bemu-ext-dandanator" }

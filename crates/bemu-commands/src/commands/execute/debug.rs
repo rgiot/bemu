@@ -51,6 +51,23 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             debugger(target)?.0.step_frame();
             done()
         }
+        "debug-back-instruction" | "debug-back-line" | "debug-back-frame" => {
+            let grain = match id {
+                "debug-back-instruction" => bemu_rewind::Grain::Instruction,
+                "debug-back-line" => bemu_rewind::Grain::Line,
+                _ => bemu_rewind::Grain::Frame,
+            };
+            debugger(target)?
+                .0
+                .step_back(grain)
+                .map_err(CommandError::Invalid)?;
+            done()
+        }
+        "history-rewind-toggle" => {
+            let debugger = target.debugger_mut().ok_or(CommandError::Unsupported)?;
+            debugger.set_rewind(debugger.rewind().is_none());
+            done()
+        }
         "debug-run-to-address" => {
             let arg = arg!(command, "Run to the address or symbol", ArgKind::Address);
             let address = address(&arg, target)?;
@@ -58,7 +75,7 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             done()
         }
         "debug-run-to-beam" | "breakpoint-add-raster" => {
-            let arg = arg!(command, "Beam position: LINE,NOP (NOP 0-63)", ArgKind::Text);
+            let arg = arg!(command, "Beam position: LINE,NOP (NOP 0-63)", ArgKind::BeamPosition);
             let text = arg.text();
             let (line, nop) = text.split_once(',').unwrap_or((text.as_str(), "0"));
             let (debugger, mb) = debugger(target)?;
@@ -602,6 +619,13 @@ pub(super) fn state(id: &str, cx: &StateCx) -> Option<CommandState> {
         | "autotype-text"
         | "autotype-file" => needs_debugger,
         "debug-step-frame" => CommandState::enabled(debugger.is_some() && paused),
+        "debug-back-instruction" | "debug-back-line" | "debug-back-frame" => CommandState::enabled(
+            debugger.is_some_and(|d| d.rewind().is_some_and(|timeline| !timeline.is_empty())),
+        ),
+        "history-rewind-toggle" => CommandState {
+            enabled: debugger.is_some(),
+            checked: debugger.is_some_and(|d| d.rewind().is_some()),
+        },
         // in a program (not at the prompt), paused / running
         "basic-step" | "basic-step-line" | "basic-step-over" | "basic-run-to" => {
             CommandState::enabled(

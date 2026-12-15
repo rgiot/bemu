@@ -537,6 +537,19 @@ impl Monitor {
         drawn.then(|| *self.texture.get_pixel(x as u32, y as u32))
     }
 
+    /// The beam position (tick in the line, line since the frame started, as [`Self::beam`]) that
+    /// draws the picture's point at (`x`, `y`), fractions of its width and height.
+    pub fn beam_at(&self, x: f32, y: f32) -> Option<(usize, usize)> {
+        if !(0.0..1.0).contains(&x) || !(0.0..1.0).contains(&y) {
+            return None;
+        }
+        let (crop_x, crop_y) = self.crop_origin();
+        let pixel_x = (x * MONITOR_ACTIVE_PIXELS as f32) as isize;
+        let pixel_y = (y * MONITOR_HEIGHT as f32) as usize;
+        let tick = (pixel_x + crop_x).clamp(0, RASTER_LINE_LENGTH as isize - 1) as usize;
+        Some((tick, pixel_y + crop_y))
+    }
+
     /// Where the picture starts in beam coordinates (the first pixel of the
     /// visible area: the image's (0, 0)).
     pub fn crop_origin(&self) -> (isize, usize) {

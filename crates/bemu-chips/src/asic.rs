@@ -13,7 +13,7 @@ use crate::memory::Bank;
 
 /// A ROM cartridge: up to 32 pages of 16K (a 512K EPROM). A smaller EPROM leaves its upper
 /// address lines unconnected: its pages repeat.
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct Cartridge {
     pages: Vec<Box<Bank>>,
     /// The CPR's chunks other than its pages, `(code, data)`: the debug information an assembler
@@ -109,7 +109,7 @@ const UNLOCK_SEQUENCE: [u8; 15] = [
     0xff, 0x77, 0xb3, 0x51, 0xa8, 0xd4, 0x62, 0x39, 0x9c, 0x46, 0x2b, 0x15, 0x8a, 0xcd, 0xee,
 ];
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 enum LockSequence {
     /// Waiting for a non-zero byte.
     Idle,
@@ -164,7 +164,7 @@ const PALETTE_WRITE_DELAY_TICKS: u8 = 1;
 const SPRITE_READ_TAKEN_DELAY_TICKS: u8 = 3;
 
 /// A DMA channel seen from outside (see [`Asic::dma_channels`]).
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct DmaState {
     /// SAR: the next instruction's address.
     pub address: u16,
@@ -200,7 +200,7 @@ impl SpriteState<'_> {
 }
 
 /// One sound "DMA" channel (Arnold V 2.6).
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy, Default, serde::Serialize, serde::Deserialize)]
 struct DmaChannel {
     /// SAR: the next instruction (in the base 64K, word aligned).
     address: u16,
@@ -220,7 +220,7 @@ struct DmaChannel {
 
 /// The CPC+ ASIC's own registers and machinery (the cartridge is fitted to the memory, the video
 /// side is the Gate Array's [`AsicVideo`]).
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Asic {
     lock: LockSequence,
     last_select: u8,
@@ -876,7 +876,7 @@ fn palette_entry((red, green, blue): (u8, u8, u8)) -> u16 {
 /// The pixel side of the ASIC, which replaces the Gate Array's: the 32 entry palette of 4096
 /// colours (16 pens, the border, 15 sprite colours), the 16 sprites, the soft scroll; and RMR2,
 /// written through the Gate Array's port.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct AsicVideo {
     /// RMR2 can be written (the lock is open).
     pub unlocked: bool,
@@ -888,6 +888,7 @@ pub struct AsicVideo {
     /// entry, 0 for none).
     shown_palette: [u16; 32],
     palette_due: [u8; 32],
+    #[serde(with = "bemu_base::serde_arrays::array2")]
     sprite_data: [[u8; 256]; 16],
     /// The position registers as written (X, Y: low then high byte).
     sprite_position: [[u8; 4]; 16],
@@ -906,6 +907,7 @@ pub struct AsicVideo {
     /// the Eagle's Nest's border).
     pub bus_value: u8,
     /// The sprite pens of the line being drawn (0: none), by X (10 bits), and that line.
+    #[serde(with = "bemu_base::serde_arrays::boxed")]
     line_pens: Box<[u8; 1024]>,
     line: Option<u16>,
     /// The screen pens of the last ticks, newest first, for the horizontal soft scroll.

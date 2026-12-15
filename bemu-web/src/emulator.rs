@@ -651,7 +651,7 @@ impl Emulator {
             && button == 0
             && !over
             && !self.mouse.locked()
-            && self.motherboard.wants_relative_pointer()
+            && self.wants_pointer_lock()
             && crate::mouse::on_picture(at, self.gfx.placed())
         {
             self.mouse.ask_lock();
@@ -677,8 +677,10 @@ impl Emulator {
 
     /// Whether the device plugged counts the mouse's moves (a mouse, not the gun): the page locks
     /// the pointer for it, and gives it back when it is unplugged.
+    /// Not while a beam position is asked (Add raster breakpoint): the pointer clicks the picture.
     pub fn wants_pointer_lock(&self) -> bool {
         self.motherboard.wants_relative_pointer()
+            && !self.ui.as_ref().is_some_and(|ui| ui.gui.wants_beam_position())
     }
 
     /// The wheel over the canvas, in CSS pixels.
@@ -797,6 +799,9 @@ impl Emulator {
         if let Some(debugger) = &mut self.debugger {
             debugger.poll_with(&mut self.motherboard, Some(&self.monitor));
         }
+        // a step back asked (the menus, the API): the machine run again from its checkpoint
+        let debugger = api_debugger(&mut self.ui, &mut self.debugger);
+        bemu::frame::step_back(debugger, &mut self.motherboard, &mut self.monitor);
         if self.ui.as_ref().is_some_and(WebUi::paused) || self.debugger.as_ref().is_some_and(|d| d.paused()) {
             return Ok(());
         }
@@ -815,11 +820,16 @@ impl Emulator {
         if self.csl.is_some()
             || self.ui.as_ref().is_some_and(|ui| ui.debugger.is_active())
             || self.debugger.as_ref().is_some_and(|d| d.is_active())
+            // a step back is made by advance_frame, a paused machine stays where it is
+            || self.ui.as_ref().is_some_and(|ui| ui.debugger.paused() || ui.debugger.has_step_back())
+            || self.debugger.as_ref().is_some_and(|d| d.paused() || d.has_step_back())
             || !bemu::frame::can_run_unseen(&self.motherboard)
         {
             return self.advance_frame();
         }
         self.apply_keyboard();
+        // the past kept for a step back has a checkpoint before each run, seen or not
+        api_debugger(&mut self.ui, &mut self.debugger).before_running(&self.motherboard);
         bemu::frame::run_unseen(&mut self.motherboard, FRAME_T_STATES);
         self.frames += 1;
         Ok(())
@@ -1205,7 +1215,23 @@ impl Emulator {
             mouse: Default::default(),
         };
         self.apply_gamepads(&mut input);
-        let pointer = self.mouse.take(self.gfx.placed());
+        let mut pointer = self.mouse.take(self.gfx.placed());
+        // a beam position asked (Add raster breakpoint): a click on the picture gives it, not
+        // the CPC's mouse or gun
+        if let Some(ui) = self.ui.as_mut() {
+            if ui.gui.wants_beam_position() {
+                let at = pointer.at.and_then(|at| {
+                    bemu::frame::beam_of_pointer(at, self.display, self.curvature, &self.monitor)
+                });
+                ui.gui.beam_hovered(at);
+                if let (Some(at), true) = (at, pointer.buttons[0]) {
+                    ui.gui.beam_picked(at);
+                }
+            }
+            if ui.gui.takes_pointer_buttons(pointer.buttons.contains(&true)) {
+                pointer.buttons = [false; 3];
+            }
+        }
         self.motherboard.pointer(&pointer);
         // the debugger types (Auto-type, the palette): the host keyboard would release its key
         if self.ui.as_ref().is_some_and(|ui| ui.debugger.is_typing()) {

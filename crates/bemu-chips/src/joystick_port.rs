@@ -17,7 +17,7 @@ pub const PICTURE_LINES: f32 = 272.0;
 
 /// The host's mouse since the last poll, on the CPC's picture (the monitor's whole picture,
 /// border included).
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Pointer {
     /// How far it moved across, in picture widths, right positive.
     pub dx: f32,
@@ -57,6 +57,16 @@ pub trait Screen {
 pub trait JoystickPortDevice: Any {
     /// Its name, for the interface.
     fn name(&self) -> &'static str;
+
+    /// Its state, as [`crate::expansion_port::ExpansionDevice::device_state`].
+    fn device_state(&self) -> Option<&dyn crate::expansion_port::DeviceState> {
+        None
+    }
+
+    /// The same, to restore it.
+    fn device_state_mut(&mut self) -> Option<&mut dyn crate::expansion_port::DeviceState> {
+        None
+    }
 
     /// Matrix line 9 at `now` (in T-states), `keyboard` being the keyboard's (its bit 7, DEL, is
     /// not the port's).

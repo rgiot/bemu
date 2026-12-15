@@ -76,7 +76,7 @@ const CHUNK: usize = 64;
 const SECTOR: u64 = 512;
 
 /// A transfer under way.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 enum Transfer {
     None,
     /// BYTE_READ: bytes left, the size of the chunk given.
@@ -98,7 +98,7 @@ enum Transfer {
 }
 
 /// The file or directory open.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 struct OpenEntry {
     /// From the root, the names as on the volume.
     path: Vec<String>,
@@ -107,8 +107,11 @@ struct OpenEntry {
 }
 
 /// The CH376.
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Ch376 {
     /// The USB key plugged.
+    /// The card or the disc it reads: media, kept as it is.
+    #[serde(skip)]
     volume: Option<Box<dyn Volume>>,
     /// SET_USB_MODE's: the key answers in USB host mode (5-7), not as an SD card (3).
     mode: u8,
@@ -128,8 +131,13 @@ pub struct Ch376 {
     directory: Vec<String>,
     open: Option<OpenEntry>,
     /// FILE_OPEN with a wildcard: the entries matching, the next one.
+    #[serde(with = "enumeration")]
     enumeration: Option<(Vec<[u8; 32]>, usize)>,
     transfer: Transfer,
+    /// The changes made to the key's files (written, made, erased, renamed): a replay over one
+    /// would do it again (see `DeviceState::host_writes`). Not in the state.
+    #[serde(skip)]
+    host_writes: u64,
 }
 
 impl Ch376 {
@@ -150,6 +158,7 @@ impl Ch376 {
             open: None,
             enumeration: None,
             transfer: Transfer::None,
+            host_writes: 0,
         };
         chip.plug(volume);
         chip
@@ -534,6 +543,7 @@ impl Ch376 {
             let new_name = entry_name(&new_name);
             let mut to = open.path.clone();
             *to.last_mut().unwrap() = new_name.clone();
+            self.host_writes += 1;
             let renamed = self
                 .volume()
                 .and_then(|volume| volume.rename(&open.path, &to));
@@ -549,6 +559,7 @@ impl Ch376 {
 
     fn file_create(&mut self) {
         let path = self.resolve(&self.file_name.clone());
+        self.host_writes += 1;
         let created = self.volume().and_then(|volume| volume.create(&path));
         match created {
             Ok(()) => {
@@ -570,6 +581,7 @@ impl Ch376 {
                 return self.raise(ERR_FOUND_NAME);
             }
         } else {
+            self.host_writes += 1;
             if self
                 .volume()
                 .and_then(|volume| volume.create_dir(&path))
@@ -593,6 +605,7 @@ impl Ch376 {
             Some(open) => open.path.clone(),
             None => self.resolve(&self.file_name.clone()),
         };
+        self.host_writes += 1;
         match self.volume().and_then(|volume| volume.remove(&path)) {
             Ok(()) => {
                 self.open = None;
@@ -654,6 +667,7 @@ impl Ch376 {
     /// The bytes the CPU wrote (WR_REQ_DATA, WR_HOST_DATA): to the file, or to the sector.
     fn store_written(&mut self) {
         let data = std::mem::take(&mut self.buffer);
+        self.host_writes += 1;
         match self.transfer {
             Transfer::ByteWrite { left } => {
                 let Some(open) = self.open.clone() else {
@@ -1193,6 +1207,7 @@ fn wildcard(pattern: &str, name: &str) -> bool {
 }
 
 /// The Albireo board: its CH376 at &FE80 (data) and &FE81 (command, status).
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Albireo {
     pub ch376: Ch376,
     /// The data byte read by the IN under way.
@@ -1231,7 +1246,70 @@ impl Albireo {
     }
 }
 
+/// serde for the directory entries listed: 32 bytes each.
+mod enumeration {
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    type Entries = Option<(Vec<[u8; 32]>, usize)>;
+
+    pub fn serialize<S: Serializer>(entries: &Entries, s: S) -> Result<S::Ok, S::Error> {
+        entries
+            .as_ref()
+            .map(|(list, at)| (list.iter().map(|e| e.to_vec()).collect::<Vec<_>>(), *at))
+            .serialize(s)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Entries, D::Error> {
+        let entries: Option<(Vec<Vec<u8>>, usize)> = Deserialize::deserialize(d)?;
+        entries
+            .map(|(list, at)| {
+                let list = list
+                    .into_iter()
+                    .map(|e| <[u8; 32]>::try_from(e).map_err(|_| serde::de::Error::custom("an entry")))
+                    .collect::<Result<Vec<_>, _>>()?;
+                Ok((list, at))
+            })
+            .transpose()
+    }
+}
+
+impl bemu_chips::expansion_port::DeviceState for Albireo {
+    fn state_code(&self) -> [u8; 4] {
+        *b"ALBI"
+    }
+
+    fn save_state(&self) -> Vec<u8> {
+        bemu_chips::expansion_port::encode_state(self)
+    }
+
+    /// The card (or the disc) stays: what was written on it since is not taken back.
+    fn restore_state(&mut self, state: &[u8]) -> Result<(), String> {
+        let mut saved: Albireo = bemu_chips::expansion_port::decode_state(state)?;
+        saved.ch376.volume = self.ch376.volume.take();
+        saved.ch376.host_writes = self.ch376.host_writes;
+        *self = saved;
+        Ok(())
+    }
+
+    /// The key is the host's: what a replay reads or writes in a file open on it is no more what
+    /// the run did, as the run wrote on it.
+    fn replayable(&self) -> Result<(), String> {
+        match &self.ch376.open {
+            Some(entry) if !entry.directory => {
+                Err("the Albireo has a file open on its key".to_owned())
+            }
+            _ => Ok(()),
+        }
+    }
+
+    fn host_writes(&self) -> u64 {
+        self.ch376.host_writes
+    }
+}
+
 impl ExpansionDevice for Albireo {
+    bemu_chips::device_state_hooks!();
+
     fn tick(&mut self, port: &mut ExpansionPort) {
         if let Some((address, value)) = port.io_write_started() {
             match address {
