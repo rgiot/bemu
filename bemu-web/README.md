@@ -77,6 +77,7 @@ slower.
   | `gateArray` | `'40007'`, `'40008'`, `'40010'` | `'40010'` |
   | `ramKb` | `64`, `128`, … `576` (standard extra banks), or `4160` (a 4 MB expansion) | the model's |
   | `discInterface` | `true` / `false` | the model's |
+  | `driveA`, `driveB` | `'3'` (a CPC's own drive: one head, a double-sided disc turned by hand), `'3.5'` (double sided, the FDC chooses the side: every disc image reads) or `'gotek'` | `'3.5'` |
   | `dmp2000` | `true` plugs an Amstrad DMP2000 printer on the printer port (read what it printed with `printout()`); `dmp2000Charset`: `'usa'` (default), `'france'`, `'germany'`, `'uk'`, `'denmark'`, `'sweden'`, `'italy'`, `'spain'` or `'japan'` | `false` |
   | `playcity` | `true` plugs a PlayCity: two more AYs (right, left) and a CTC (raster NMI, timer interrupts) | `false` |
   | `digiblaster` | `true` plugs a Digiblaster: an 8-bit DAC on the printer port | `false` |

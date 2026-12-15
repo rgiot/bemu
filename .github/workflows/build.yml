@@ -179,6 +179,46 @@ jobs:
           path: bemu/dist/
           if-no-files-found: error
 
+  # The web site (https://rgiot.github.io/bemu/): site/, the web library just built and the
+  # validation content of site/catalog.json, published on GitHub Pages after each push on master.
+  # Pages must be set to "GitHub Actions" in the repository's settings (Settings > Pages > Source).
+  site:
+    name: Web site
+    needs: [web]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Download web distribution
+        uses: actions/download-artifact@v4
+        with:
+          name: bemu-web
+          path: web-dist
+      - name: Assemble the site
+        run: python3 tools/build_site.py --pkg web-dist/pkg --out _site
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+  pages:
+    name: Publish web site
+    needs: [site]
+    runs-on: ubuntu-24.04
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/master'
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
+
   # third_party/licenses.json (Help > Third-party licences, NOTICE.md) lists what the builds link:
   # it must follow the dependencies (tools/licenses.py writes it)
   licenses:
