@@ -769,6 +769,9 @@ pub enum MCycle {
     /// #38 lasts 5 us, an RST #38 4 us and the M1 plus the two pushes 3),
     /// before the return address is pushed: (T-state, microseconds left)
     InterruptWait(TState, u8),
+    /// One microsecond before the acknowledge cycle of an interrupt (see
+    /// `Z80::instruction_finished`): nothing moves on the pins.
+    InterruptLead(TState),
 }
 
 impl Default for MCycle {
@@ -806,6 +809,9 @@ impl std::fmt::Display for MCycle {
             Self::InterruptWait(t, left) => {
                 format!("IW({:#?},{})", t, left)
             }
+            Self::InterruptLead(t) => {
+                format!("IL({:#?})", t)
+            }
         };
         write!(f, "\"{}\"", inner)
     }
@@ -816,8 +822,13 @@ impl MCycle {
         MCycle::Fake(TState::T1, duration)
     }
 
-    pub(crate) fn new_interruption() -> Self {
-        MCycle::InterruptM1(TState::T1)
+    /// The response to an interrupt: its acknowledge cycle, a microsecond later when `late`.
+    pub(crate) fn new_interruption(late: bool) -> Self {
+        if late {
+            MCycle::InterruptLead(TState::T1)
+        } else {
+            MCycle::InterruptM1(TState::T1)
+        }
     }
 
 }
@@ -837,7 +848,7 @@ impl MCycle {
     }
 
     pub(crate) fn is_interruption(&self) -> bool {
-        matches!(self, Self::InterruptM1(_))
+        matches!(self, Self::InterruptM1(_) | Self::InterruptLead(_))
     }
 
     pub(crate) fn inc_state(&mut self) {
@@ -870,6 +881,9 @@ impl MCycle {
 
             MCycle::InterruptM1(TState::T4) => MCycle::Write(TState::T1, 0),
             MCycle::InterruptM1(t) => MCycle::InterruptM1(t.inc_state()),
+
+            MCycle::InterruptLead(TState::T4) => MCycle::InterruptM1(TState::T1),
+            MCycle::InterruptLead(t) => MCycle::InterruptLead(t.inc_state()),
         }
     }
 

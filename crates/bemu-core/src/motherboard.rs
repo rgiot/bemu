@@ -1260,7 +1260,6 @@ impl Motherboard {
                 asic.note_ga_interrupt(!self.ga.get_pin(GateArrayPin::INTERRUPT));
             }
         }
-        self.ga.set_last_idle_t(self.cpu.last_idle_t());
         self.ga
             .set_interrupt_skew(self.crtc.interrupt_skew_ticks());
         self.ga

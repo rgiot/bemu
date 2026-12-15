@@ -522,10 +522,6 @@ pub(crate) const MODE_LATCH_TWO_WIDE_TICKS: u64 = 16;
 /// (pixel-identical with 5), with 6 it stayed in mode 1. HBL, OSC4, Camenbert 4, Dream End and Shaker A/C do not change.
 pub(crate) const MODE_WRITE_DELAY_TWO_WIDE_TICKS: usize = 5;
 
-/// The acknowledge of an interrupt is heard this much later when the
-/// interrupted instruction ends with at most one idle T-state.
-pub(crate) const ACK_LATE_TICKS: u32 = 16;
-
 /// Ticks from the start of the acknowledge cycle (its /M1) to the /IORQ the Gate Array decodes it
 /// by: the Z80 asserts it a T-state later, after its automatic wait states (Zilog Z80 CPU User
 /// Manual, Interrupt Request/Acknowledge Cycle). With the CPU's microseconds on the character
@@ -1157,8 +1153,6 @@ pub struct GateArray {
     interrupt_skew: i32,
     /// The interrupt requested last is the CPC+'s programmable raster interrupt, not R52's.
     raster_interrupt: bool,
-    /// T-states the last executed instruction left idle (see `z80::tstates`).
-    last_idle_t: u8,
     ack_armed: bool,
     ack_countdown: Option<u32>,
     interrupt_signal_counter: InterruptionSignal,
@@ -1254,7 +1248,6 @@ impl Default for GateArray {
             interrupt_delay: None,
             interrupt_skew: 0,
             raster_interrupt: false,
-            last_idle_t: 0,
             ack_armed: false,
             ack_countdown: None,
 
@@ -2070,10 +2063,6 @@ impl GateArray {
         self.interrupt_skew = ticks;
     }
 
-    pub fn set_last_idle_t(&mut self, idle: u8) {
-        self.last_idle_t = idle;
-    }
-
     /// The VSYNC pin rises: what the HSYNC pin's level (`pin_active`) changes for the lines
     /// and the monitor HSYNCs counted from here.
     fn vsync_meets_hsync(&mut self, pin_active: bool) {
@@ -2212,17 +2201,8 @@ impl Chip for GateArray {
             self.set_pin(GateArrayPin::INTERRUPT, true);
             if !self.ack_armed && self.clock.is_multiple_of(4) {
                 self.ack_armed = true;
-                // ACCC §27.3.1/§27.7.1: the Gate Array hears of the acknowledge
-                // on the Z80A's own last T-state of the interrupted
-                // instruction. One that ends with 2 or more idle T-states
-                // is heard in its last microsecond; the others a
-                // microsecond later (SHAKER BR/A on a real CPC, and the
-                // same rule in CPCSyntaxError's timing).
-                if self.last_idle_t <= 1 {
-                    self.ack_countdown = Some(ACK_IORQ_TICKS + ACK_LATE_TICKS);
-                } else {
-                    self.ack_countdown = Some(ACK_IORQ_TICKS);
-                }
+                // (when the cycle starts is the Z80's business: see `MCycle::InterruptLead`)
+                self.ack_countdown = Some(ACK_IORQ_TICKS);
             }
         } else {
             self.ack_armed = false;

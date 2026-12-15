@@ -2208,7 +2208,7 @@ impl Z80 {
             // NMI: not maskable; IFF2 keeps IFF1 for the RETN that ends it
             self.iff1 = false;
             self.nmi_in_progress = true;
-            self.next_state = MCycle::new_interruption();
+            self.next_state = MCycle::new_interruption(false);
             return;
         }
         // an INT first seen in the idle T-states padding the instruction came after the Z80 sampled
@@ -2236,7 +2236,17 @@ impl Z80 {
             // same thing as IM 1. IM 2's vector is read after the acknowledge
             // (simulate_call_0x38_after_fetch).
 
-            self.next_state = MCycle::new_interruption();
+            // ACCC §27.3.1/§27.7.1: the acknowledge cycle (/M1 with /IORQ) follows the Z80A's
+            // own last T-state of the interrupted instruction. Here every instruction is padded
+            // to whole microseconds. One that ends with 2 idle T-states or more really ended
+            // inside its last microsecond: its acknowledge starts at once. The others end with
+            // the microsecond: theirs starts a microsecond later (SHAKER BR/A on a real CPC, and
+            // the same rule in CPCSyntaxError's timing).
+            //
+            // The Z80 does this wait itself, on its pins: the Gate Array only sees /M1 and /IORQ
+            // go down, it is not told how the instruction ended. The whole response keeps its
+            // length (see `simulate_call_0x38_after_fetch`).
+            self.next_state = MCycle::new_interruption(self.last_idle_t <= 1);
         //      dbg!(&self.next_state);
         } else {
             self.next_state = Default::default();
@@ -2345,14 +2355,13 @@ impl Z80 {
         // T-states in its last one: the acknowledge starts inside it
         // IM 2 reads the vector in two more microseconds: 6 us in all (ACCC
         // 27.5, CPCSyntaxError's 19 T-states), so the wait is shorter
-        let extra: u8 = match (im2, self.last_idle_t >= 2) {
-            (false, false) => 2,
-            (false, true) => 1,
-            // IM 2 answers one microsecond later than ACCC's 6 us on the user's real 6128 (INTLAT:
-            // the loop counts of 11 of its 12 instructions fit that, to 1 count)
-            (true, false) => 2,
-            (true, true) => 1,
-        };
+        // (IM 2 answers one microsecond later than ACCC's 6 us on the user's real 6128: INTLAT,
+        // the loop counts of 11 of its 12 instructions fit that, to 1 count)
+        //
+        // One of the two microseconds was waited before the acknowledge cycle, when the
+        // instruction left less than 2 idle T-states (`MCycle::InterruptLead`): one is left here
+        // in every case.
+        let extra: u8 = 1;
         self.next_state = if extra == 0 {
             MCycle::Write(TState::T1, 0)
         } else {
@@ -3183,6 +3192,10 @@ impl Chip for Z80 {
             }
 
             MCycle::InterruptWait(_, _) => {
+                self.next_state.inc_state();
+            }
+
+            MCycle::InterruptLead(_) => {
                 self.next_state.inc_state();
             }
 
