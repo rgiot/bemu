@@ -241,24 +241,20 @@ impl Core {
         self.hs_glitch = false;
     }
 
-    /// Puts the HSYNC on the HS pin, `delay` ticks after the chip decided it.
+    /// Puts the HSYNC on the HS pin, `delay` ticks after the chip decided it. It may be called
+    /// several times in a tick (a register write after the character was counted): the last
+    /// call counts.
     ///
-    /// The chips do not drive their sync output equally fast. The ACCC gives it in mode 2
-    /// pixels (ticks): the black of an HSYNC starts on the 4th pixel of the character on a CRTC
-    /// 2, the 5th on a CRTC 0 and the 6th on a CRTC 1 (14.7.1); the HSYNC of a CRTC 1 ends a
-    /// pixel later than the others' (14.5.4); and whether the Z80 sees the interrupt before or
-    /// after it ends its instruction hangs on when "the end of the HSYNC signal" comes, "more
-    /// or less late on a 1/16th MHz scale" (27.7.2). All of it is this one delay, per chip: the
-    /// Gate Array is not told which CRTC is fitted, it only sees its pin move sooner or later.
-    ///
-    /// The level decided on this tick is `hsync_on`, low for the tick of an HSYNC that chained
-    /// (`hs_glitch`: ACCC 15.3.4, CRTC 1 "has time to generate an invisible end of HSYNC, then
-    /// immediately reactivate the signal"). It may be called several times in a tick (a
-    /// register write after the character was counted): the last call counts.
+    /// An HSYNC that chained (`hs_glitch`: ACCC 15.3.4, CRTC 1 "has time to generate an
+    /// invisible end of HSYNC, then immediately reactivate the signal") pulls the pin low for
+    /// one tick, and this low does not wait for the delay: it is on the pin on the tick the
+    /// chip chains. Nothing measured says so. It is chosen because the Gate Array can only know
+    /// that a low was this short one once the pin is high again, a tick later, and it cuts its
+    /// monitor HSYNC then: with the low delayed like the level, the cut came a tick later and
+    /// the lines of Shaker DH B (CRTC 1) moved by a pixel.
     pub(super) fn drive_hs(&mut self, delay: u8) {
-        let level = self.hsync_on && !self.hs_glitch;
-        self.hs_line = (self.hs_line & !1) | u8::from(level);
-        self.set_pin(CrtcPin::HS, self.hs_line >> delay & 1 != 0);
+        self.hs_line = (self.hs_line & !1) | u8::from(self.hsync_on);
+        self.set_pin(CrtcPin::HS, self.hs_line >> delay & 1 != 0 && !self.hs_glitch);
     }
 
     /// The HSYNC as a saved machine had it (no level on its way to the pin).

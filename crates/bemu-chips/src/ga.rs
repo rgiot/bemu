@@ -1139,8 +1139,6 @@ pub struct GateArray {
     hsync_ga_prev: bool,
     /// The VSYNC pin rose on the previous tick (see `must_execute_tick`'s HSYNC glitch).
     vsync_rose: bool,
-    /// The VSYNC was compared with the HSYNC on the previous tick: the `hsync_ga` it used.
-    vsync_judged: Option<bool>,
     /// Video mode decided at the last HSYNC end, applied one pixel later.
     pending_mode: Option<VideoMode>,
     /// Ticks left before the pending mode applies (see [`MODE_SWITCH_DELAY_TICKS`])
@@ -1244,7 +1242,6 @@ impl Default for GateArray {
             hsync_in: History::new(false),
             hsync_ga: false,
             vsync_rose: false,
-            vsync_judged: None,
             hsync_ga_prev: false,
             pending_mode: None,
             pending_mode_wait: 0,
@@ -2120,10 +2117,10 @@ impl Chip for GateArray {
         // The VSYNC pin rose on the previous tick: what the HSYNC was doing then. The CRTC's HS
         // pin is a tick behind its VS pin (its output delay, see `Core::drive_hs`), so the two
         // are compared a tick after the VSYNC is seen.
-        let vsync_judged = self.vsync_judged.take();
+        // (A chained HSYNC's short low, if it fell with the VSYNC, is over by then: the pin is
+        // high again and the HSYNC counts as running.)
         if self.vsync_rose {
             self.vsync_meets_hsync(hsync_pin, self.hsync_ga_prev);
-            self.vsync_judged = Some(self.hsync_ga_prev);
         }
         self.vsync_rose = self.is_upfront(GateArrayPin::VSYNC);
         if self.vsync_rose {
@@ -2141,8 +2138,8 @@ impl Chip for GateArray {
         // The Gate Array is not told about it: it reads it on its pin, from the levels of the
         // last two ticks (`hsync_in`). Such a short low does not go further in: nothing
         // downstream sees an end of HSYNC (no line counted, no mode latched, the display stays
-        // black). Only the HSYNC counter starts again, from the tick the pin went low, which
-        // gives the second monitor HSYNC.
+        // black). Only the HSYNC counter starts again, from the tick the pin is high again,
+        // which gives the second monitor HSYNC and cuts the first one there.
         //
         // Any other low of one tick would be read the same way: the Gate Array cannot tell why
         // the pin moved.
@@ -2165,13 +2162,9 @@ impl Chip for GateArray {
                 usize::from((self.clock + 16 - HSYNC_RISE_CLOCK) % 16);
         }
         if restarted {
-            // (the second HSYNC began when the pin went low, a tick ago)
+            // (counted from this tick, where the pin is high again)
             self.monitor_hsync_advance =
-                usize::from((self.clock + 16 - HSYNC_RISE_CLOCK - 1) % 16);
-            if let Some(hsync_ga) = vsync_judged {
-                // the VSYNC was compared with the glitch: the HSYNC was running after all
-                self.vsync_meets_hsync(true, hsync_ga);
-            }
+                usize::from((self.clock + 16 - HSYNC_RISE_CLOCK) % 16);
         }
 
         // the HSYNC as the GA sees it, a few pixels after the CRTC raised it (the short low
@@ -2202,8 +2195,7 @@ impl Chip for GateArray {
         } else if self.hsync_ga_prev && !self.hsync_ga {
             self.manage_hsync_end();
         } else if restarted && self.hsync_ga {
-            // (0 on the tick the pin went low, the one before this one)
-            self.hsync_counter = HSyncCounter::HSync(1);
+            self.hsync_counter = HSyncCounter::HSync(0);
         } else if self.hsync_ga {
             self.hsync_counter.inc();
         }
@@ -2526,10 +2518,10 @@ mod test {
         tick(&mut ga, false);
         tick(&mut ga, true);
         assert!(
-            matches!(ga.hsync_counter, HSyncCounter::HSync(1)),
-            "counted again from the tick of the low"
+            matches!(ga.hsync_counter, HSyncCounter::HSync(0)),
+            "counted again from the tick after the low"
         );
-        for n in 2..=9 {
+        for n in 1..=8 {
             tick(&mut ga, true);
             assert!(ga.hsync_ga(), "the low did not go through");
             assert!(matches!(ga.hsync_counter, HSyncCounter::HSync(m) if m == n));
