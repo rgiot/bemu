@@ -11,7 +11,7 @@ use super::type1::WRITE_MASK;
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Crtc2 {
     /// ACCC 12.4.1: "Last Line" (C4 and C9 go to 0 on the next line, decided on C0==0 or by an
-    /// R4/R9 update and never cancelled during the line), "Last Line Management" (an R4/R9
+    /// R4/R9 update and never cancelled after that C0), "Last Line Management" (an R4/R9
     /// update may still set it: not on the frame's first line) and "Previous Last Line"
     /// (C4==R4 and C9==R9 on the last character of the HSYNC: the next C0==0 does not take the
     /// line as a last one again).
@@ -44,13 +44,20 @@ impl Crtc2 {
     /// one or an HSYNC is on C0==0, starting there or still running from the previous line (ACCC
     /// 15.4 note 1, 15.6); R4/R9 updates may still make it one, except on a frame's first line.
     fn line_start(&mut self, core: &Core) {
-        self.last_line = !core.in_vertical_adjust
+        self.last_line = self.last_line_on_c0_zero(core);
+        self.last_line_management = !(core.vcc.value() == 0 && core.vlc.value() == 0);
+    }
+
+    /// The evaluation made on C0==0. An R4 written on that C0 is in time for it, and can make
+    /// the line a last one or not (ACCC 12.4.1: "updating R4 to 10 on position C0==0 will cause
+    /// C4<>R4, setting the Last Line state to false").
+    fn last_line_on_c0_zero(&self, core: &Core) -> bool {
+        !core.in_vertical_adjust
             && core.vcc == core.regs[4]
             && core.vlc == core.regs[9]
             && !self.previous_last_line
             && core.regs[2] != 0
-            && !core.hsync();
-        self.last_line_management = !(core.vcc.value() == 0 && core.vlc.value() == 0);
+            && !core.hsync()
     }
 
     /// The last line of the frame: C4=R4 and C9=R9 with no adjustment to follow, or the last
@@ -138,11 +145,15 @@ impl CrtcChip for Crtc2 {
     // ---- register writes ----
 
     fn register_written(&mut self, core: &mut Core, r: u8, previous: PreviousRegisters) {
-        // ACCC 12.4.1: an R4/R9 update outside HSYNC can make the current line the last one
-        if matches!(r, 4 | 9)
+        // ACCC 12.4.1: an R4/R9 update can make the current line the last one, during the HSYNC
+        // too (the sentence of ACCC 1.11 §15.6 saying otherwise is an error, Longshot on CPCWiki,
+        // 11.12.2026; Shaker C7 on the real CPC 2: R9=1 written on C4=R4=1, C9=1 gives a new frame
+        // wherever the write falls). R9 on C0==0 is too late for that line, R4 is not.
+        if r == 4 && core.hcc == 0 {
+            self.last_line = self.last_line_on_c0_zero(core);
+        } else if matches!(r, 4 | 9)
             && !self.last_line
             && self.last_line_management
-            && !core.hsync()
             && !core.in_vertical_adjust
             && !(r == 9 && core.hcc == 0)
         {
@@ -184,6 +195,7 @@ impl CrtcChip for Crtc2 {
         }
         if r == 6 {
             core.latch_r6_written_with_c4();
+            core.parity_from_r6_written();
         }
     }
 
@@ -258,6 +270,10 @@ impl CrtcChip for Crtc2 {
 
     fn has_r6_zero_conflict(&self) -> bool {
         true
+    }
+
+    fn c0_wrap_enables_display(&self) -> bool {
+        false
     }
 
     // ---- VSYNC ----

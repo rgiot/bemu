@@ -419,6 +419,7 @@ impl CrtcChip for Crtc0 {
                 core.latch_r6_in_frozen_line();
             }
             core.latch_r6_written_with_c4();
+            core.parity_from_r6_written();
         }
         // CRTC 0 keeps assessing the last line while C0<2 (ACCC 12.2)
         if (r == 4 || r == 9) && core.hcc < 2 {
@@ -604,6 +605,10 @@ impl CrtcChip for Crtc0 {
 
     fn r0_lowered_on_c0_ends_line(&self) -> bool {
         true
+    }
+
+    fn c0_wrap_enables_display(&self) -> bool {
+        false
     }
 
     fn vsync_counter_frozen_on_r0_zero(&self, core: &Core) -> bool {

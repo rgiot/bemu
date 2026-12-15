@@ -361,6 +361,15 @@ impl Core {
         }
     }
 
+    /// CRTC 0 and 2: R6 written with the value of C4 anywhere in the line sets ParityR6 too: the
+    /// C4==R6 equality toggles it, not C0=0 (Longshot, CPCWiki, 12.12.2026: his Shaker test and a
+    /// frame-length one of kenshin_imura, for ACCC 1.12 §19.5.4).
+    pub(super) fn parity_from_r6_written(&mut self) {
+        if self.vcc == self.regs[6] {
+            self.parity_r6 = !self.parity_frame;
+        }
+    }
+
     /// The adjustment is over: the next line is the first one of a new frame.
     pub(super) fn end_adjustment(&mut self) {
         self.in_vertical_adjust = false;
