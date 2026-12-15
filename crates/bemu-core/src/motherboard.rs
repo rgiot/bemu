@@ -1261,12 +1261,8 @@ impl Motherboard {
             }
         }
         self.ga.set_last_idle_t(self.cpu.last_idle_t());
-        let cards_delay = self
-            .expansion_port
-            .as_ref()
-            .map_or(0, |port| port.interrupt_delay_ticks());
         self.ga
-            .set_interrupt_skew(self.crtc.interrupt_skew_ticks() + cards_delay);
+            .set_interrupt_skew(self.crtc.interrupt_skew_ticks());
         self.ga
             .set_monitor_hsync_advance(self.crtc.hsync_late_ticks());
         self.ga
@@ -1319,6 +1315,11 @@ impl Motherboard {
 
         // Divides and distribute the 16Mhz clock for next round
         self.ga.manage_clocks();
+
+        // the INT wire, loaded by the cards: the Z80 sees the Gate Array pull it later
+        if let Some(port) = &mut self.expansion_port {
+            port.interrupt_wire(!self.ga.get_pin(GateArrayPin::INTERRUPT));
+        }
 
         // make the synchro between the pins of the various chips
         // TODO replace that by a real bus abstraction
@@ -1820,7 +1821,13 @@ impl Motherboard {
                 .as_ref()
                 .is_none_or(|port| port.get_pin(ExpansionPin::Neg_INT));
             let dma = self.asic.as_ref().is_some_and(|asic| asic.dma_interrupt());
-            let line = self.ga.get_pin(GateArrayPin::INTERRUPT) && card && !dma;
+            // (a card that loads the wire makes the Gate Array's pull late for the Z80)
+            let late = self
+                .expansion_port
+                .as_ref()
+                .is_some_and(|port| port.interrupt_is_late());
+            let ga = self.ga.get_pin(GateArrayPin::INTERRUPT) || late;
+            let line = ga && card && !dma;
             self.cpu.set_pin(Z80Pin::Neg_INT, line);
         }
         if ga_changed {
