@@ -670,6 +670,23 @@ fn the_unidos_set_is_removed_whole_even_with_a_variant_in_slot_1() {
     assert!(state("rom-set-unidos", &host).checked);
 }
 
+/// UniDOS fitted beside an M4 moves the M4's ROM above 16 (in slot 6 it takes the discs over and
+/// drive A is not found any more); removed, the ROM is back in 6.
+#[cfg(all(feature = "ext-m4", feature = "os-unidos"))]
+#[test]
+fn unidos_moves_the_m4_rom_out_of_the_discs_way() {
+    use bemu::m4::{M4Board, M4_ROM_SLOT, M4_ROM_SLOT_WITH_UNIDOS};
+    let mut host = Host::new();
+    let m4 = M4Board::with_bundled_rom_in_memory(bemu::m4::MemoryCard::new()).unwrap();
+    host.motherboard.plug_expansion(Box::new(m4));
+    let slot = |host: &Host| host.motherboard.expansion_port().and_then(|p| p.device::<M4Board>()).map(M4Board::slot);
+    assert_eq!(slot(&host), Some(M4_ROM_SLOT));
+    host.run("rom-set-unidos").unwrap();
+    assert_eq!(slot(&host), Some(M4_ROM_SLOT_WITH_UNIDOS));
+    host.run("rom-set-unidos").unwrap();
+    assert_eq!(slot(&host), Some(M4_ROM_SLOT));
+}
+
 /// File > Open music file: the song made into a program by cpclib-bndbuild (its tools downloaded
 /// the first time: hence ignored, `cargo test -- --ignored` runs it), put in memory and started:
 /// the AY plays, its registers change frame after frame.

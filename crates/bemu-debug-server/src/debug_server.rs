@@ -3115,7 +3115,7 @@ impl DebugServer {
     /// tape, started as a user would once the machine is powered off and on.
     fn autorun_request(&mut self, motherboard: &mut Motherboard) -> ApiResult {
         let text = match motherboard.fdc().image(bemu_chips::fdc::FdcDrive::A) {
-            Some(disc) => bemu_basic::autorun::disc_command(disc)
+            Some(disc) => bemu_basic::autorun::disc_command_on(disc, motherboard)
                 .ok_or_else(|| ApiError::new("nothing to run on the disc in drive A"))?,
             None if motherboard.tape_deck().is_some() => {
                 bemu_basic::autorun::tape_command(motherboard.has_disc_interface())

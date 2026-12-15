@@ -726,6 +726,16 @@ impl M4Board {
         self
     }
 
+    /// The upper ROM slot of its ROM.
+    pub fn slot(&self) -> u8 {
+        self.slot
+    }
+
+    /// Its ROM moved to slot `slot` (the firmware finds it there at the next reset).
+    pub fn set_slot(&mut self, slot: u8) {
+        self.slot = slot;
+    }
+
     /// The ROM as the board has written it.
     pub fn rom(&self) -> &[u8; 0x4000] {
         &self.rom

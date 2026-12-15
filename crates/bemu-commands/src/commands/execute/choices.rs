@@ -346,6 +346,15 @@ fn rom_set_run(id: &str, _: &str, target: &mut dyn CommandTarget) -> CommandResu
         let fitted = mb.has_disc_interface();
         mb.set_disc_interface(fitted);
     }
+    // beside UniDOS the M4's ROM goes above 16, where UniDOS starts it after itself: in slot 6 it
+    // takes the discs over and drive A is not found any more; without UniDOS, back in 6
+    #[cfg(feature = "ext-m4")]
+    if id == "rom-set-unidos" {
+        use bemu_ext_m4::m4::{M4Board, M4_ROM_SLOT, M4_ROM_SLOT_WITH_UNIDOS};
+        if let Some(m4) = mb.expansion_port_mut().and_then(|port| port.device_mut::<M4Board>()) {
+            m4.set_slot(if fitted { M4_ROM_SLOT } else { M4_ROM_SLOT_WITH_UNIDOS });
+        }
+    }
     if id == "rom-set-orgams" && !fitted && total_ram_kb(mb) < 576 {
         mb.set_total_ram_kb(Some(576)).map_err(failed)?;
     }

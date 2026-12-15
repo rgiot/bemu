@@ -162,6 +162,30 @@ pub fn disc_command(disc: &DiscImage) -> Option<String> {
     }
 }
 
+/// [`disc_command`] for `disc` in drive A of `motherboard`: `|DISC` first when the machine has an M4
+/// whose ROM the firmware starts (a slot below 16): that ROM makes its SD card the drive, and
+/// `RUN"` would look there (with UniDOS the M4's ROM is above 16 and UniDOS keeps the floppies).
+pub fn disc_command_on(disc: &DiscImage, motherboard: &bemu_core::motherboard::Motherboard) -> Option<String> {
+    let command = disc_command(disc)?;
+    Some(if m4_takes_the_discs(motherboard) { format!("|DISC\\(RET){command}") } else { command })
+}
+
+/// Whether an M4 is plugged with its ROM in a slot the firmware starts (0 to 15).
+fn m4_takes_the_discs(motherboard: &bemu_core::motherboard::Motherboard) -> bool {
+    #[cfg(feature = "ext-m4")]
+    {
+        motherboard
+            .expansion_port()
+            .and_then(|port| port.device::<bemu_ext_m4::m4::M4Board>())
+            .is_some_and(|m4| m4.slot() < 16)
+    }
+    #[cfg(not(feature = "ext-m4"))]
+    {
+        let _ = motherboard;
+        false
+    }
+}
+
 /// What to type to load a tape's first program: `|TAPE` first on a machine with a disc ROM,
 /// then `RUN"`, and a key for "Press PLAY then any key".
 pub fn tape_command(has_disc_rom: bool) -> String {
