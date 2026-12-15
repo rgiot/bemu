@@ -101,8 +101,9 @@
   <div class="table-scroll"><table class="api">
     <tr><th>field</th><th>values</th></tr>
     <tr><td><code>model</code></td><td><code>'464'</code>, <code>'664'</code>, <code>'6128'</code> (default), <code>'464plus'</code>, <code>'6128plus'</code>, <code>'gx4000'</code></td></tr>
-    <tr><td><code>crtc</code></td><td><code>0</code> to <code>4</code></td></tr>
-    <tr><td><code>gateArray</code>, <code>ramKb</code></td><td><code>'40007'</code>, <code>'40008'</code>, <code>'40010'</code>; <code>64</code> to <code>576</code>, or <code>4160</code> (4 MB)</td></tr>
+    <tr><td><code>crtc</code></td><td><code>0</code> to <code>4</code> (<code>1</code> is a 1A), <code>'1A'</code> or <code>'1B'</code></td></tr>
+    <tr><td><code>gateArray</code></td><td><code>'40007'</code>, <code>'40008'</code>, <code>'40010'</code> (default)</td></tr>
+    <tr><td><code>ramKb</code></td><td><code>64</code>, <code>128</code>, … <code>576</code> (the standard extra banks), or <code>4160</code> (a 4 MB expansion); the model's by default</td></tr>
     <tr><td><code>playcity</code>, <code>digiblaster</code>, <code>dmp2000</code></td><td><code>true</code> plugs the card or the printer</td></tr>
     <tr><td><code>mouse</code></td><td><code>'kempston'</code>, <code>'amx'</code> or <code>'gunstick'</code> (the light gun)</td></tr>
     <tr><td><code>display</code></td><td><code>'raw'</code> (the pixels), or a CRT drawn on the GPU: <code>'ctm'</code>, <code>'trinitron'</code>, <code>'gt65'</code>, <code>'mm12'</code>, <code>'atari'</code></td></tr>
@@ -175,7 +176,7 @@ emu.start();</code></pre>
           <option value="6128plus">6128+</option><option value="gx4000">GX4000</option>
         </select></label>
       <label class="block">CRTC
-        <select name="crtc"><option>0</option><option selected>1</option><option>2</option><option>3</option><option>4</option></select></label>
+        <select name="crtc"><option>0</option><option value="1A" selected>1A</option><option>1B</option><option>2</option><option>3</option><option>4</option></select></label>
       <div class="row"><button type="button" data-action="apply">Apply (restarts)</button></div>
 
       <h3>Run</h3>
@@ -221,7 +222,7 @@ pauseButton.onclick = () =&gt; emu.pause();
 fileInput.onchange = () =&gt; emu.insertDisc('A', fileInput.files[0]);
 typeButton.onclick = () =&gt; emu.typeText(textInput.value + '\n');
 volume.oninput = () =&gt; emu.setVolume(Number(volume.value));
-applyButton.onclick = () =&gt; emu.configure({ model: model.value, crtc: Number(crtc.value) });</code></pre>
+applyButton.onclick = () =&gt; emu.configure({ model: model.value, crtc: crtc.value });</code></pre>
 </section>
 
 <!-- 4: the validation content, each run on the machine it needs -->
