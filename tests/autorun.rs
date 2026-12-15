@@ -154,3 +154,34 @@ fn the_typing_waits_for_basic_on_a_464_too() {
     run(&mut motherboard, &mut typist, 2.0);
     assert!(typist.is_done());
 }
+
+/// TEMP: the web full tab's machine: the M4 with its ROM in slot 6, then optionally the UniDOS set.
+#[cfg(all(feature = "ext-m4", feature = "os-unidos"))]
+fn web_machine(unidos: bool, prefix: &str) -> bool {
+    use bemu::roms::load_rom;
+    let bytes = disc_with(&[("DATA.DAT", 0x4000, &[0u8; 3000]), ("GAME.BIN", 0x4000, &MARKER)]);
+    let disc = load_dsk(&bytes).unwrap();
+    let mut motherboard = MotherboardBuilder::default().build();
+    let m4 = bemu::m4::M4Board::with_bundled_rom_in_memory(bemu::m4::MemoryCard::new()).unwrap();
+    motherboard.plug_expansion(Box::new(m4));
+    if unidos {
+        for (slot, rom) in [(7, "inner://unidos"), (14, "inner://unitools"), (15, "inner://amsdos"), (1, "inner://unidos-m4")] {
+            motherboard.set_upper_rom(slot, Some(&load_rom(rom).unwrap())).unwrap();
+        }
+    }
+    motherboard.restart();
+    motherboard.fdc_mut().insert_image(FdcDrive::A, Some(disc.clone()));
+    let text = format!("{prefix}{}", disc_command(&disc).unwrap());
+    let mut typist = bemu::autorun::typist(&text, &motherboard);
+    run_until_started(&mut motherboard, &mut typist);
+    run(&mut motherboard, &mut typist, 6.0);
+    motherboard.read_bank_byte(2, 0x1000) == Some(0x42)
+}
+
+#[test]
+#[cfg(all(feature = "ext-m4", feature = "os-unidos"))]
+fn temp_web_matrix() {
+    for (unidos, prefix) in [(false, ""), (true, ""), (true, "|A\\(RET)"), (true, "|DRIVE,\"DFA\"\\(RET)")] {
+        eprintln!("unidos {unidos} prefix {prefix:?}: ran {}", web_machine(unidos, prefix));
+    }
+}
