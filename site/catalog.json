@@ -567,6 +567,23 @@
   }
  },
  {
+  "id": "barbar",
+  "title": "BarBar (Benediction)",
+  "category": "Demos",
+  "description": "A CPC+ intro, Sundown 2016: Eliot's code, Pandafox's graphics, Brink's music.",
+  "files": [
+   "validation/demos/barbar/barbar.dsk"
+  ],
+  "config": {
+   "model": "6128plus"
+  },
+  "start": {
+   "kind": "disc",
+   "disc": "validation/demos/barbar/barbar.dsk",
+   "type": "RUN\"#BARBAR\"\n"
+  }
+ },
+ {
   "id": "bnd4",
   "title": "Benediction package 4",
   "category": "Demos",

@@ -75,14 +75,20 @@ export async function enter(panel) {
     return;
   }
   if (select.options.length <= 1) {
+    // By title within each category (the categories keep the catalog's order); a leading
+    // bracket or quote does not count, so "(re)Wired" goes with the Rs.
+    const key = (item) => item.title.replace(/^[^\p{L}\p{N}]+/u, '');
+    const byName = [...items.entries()].sort(([, a], [, b]) =>
+      key(a).localeCompare(key(b), 'en', { sensitivity: 'base', numeric: true }));
     const groups = new Map();
-    for (const [index, item] of items.entries()) {
-      if (!groups.has(item.category)) {
-        const group = document.createElement('optgroup');
-        group.label = item.category;
-        groups.set(item.category, group);
-        select.append(group);
-      }
+    for (const item of items) {
+      if (groups.has(item.category)) continue;
+      const group = document.createElement('optgroup');
+      group.label = item.category;
+      groups.set(item.category, group);
+      select.append(group);
+    }
+    for (const [index, item] of byName) {
       groups.get(item.category).append(new Option(item.title, String(index)));
     }
   }
