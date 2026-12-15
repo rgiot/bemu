@@ -1264,10 +1264,6 @@ impl Motherboard {
             self.ga
                 .set_hsync_ended_with_line(self.crtc.on_last_character());
         }
-        self.ga
-            .set_crtc_hsync_two_wide(self.crtc.hsync_blank_window());
-        self.ga
-            .set_blank_window_late_ticks(self.crtc.blank_window_late_ticks());
         self.ga.tick();
         if self.ram_banking {
             self.pal.tick();
