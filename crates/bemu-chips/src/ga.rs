@@ -560,6 +560,16 @@ pub(crate) const ACK_IORQ_TICKS: u32 = 4;
 /// `clock` and INT on step 4, with a CRTC 0 on steps 1 and 5, with a CRTC 1 on steps 2 and 6.
 /// The Z80 looks at INT on steps 2, 6, 10 and 14: it sees the first two on step 6 and the
 /// CRTC 1's on step 10, a T-state later.
+///
+/// ACCC 27.7.2 draws it this way: INT moves with the end of the HSYNC, a tick later on the pin
+/// is a tick later on INT, and the Z80 takes it on one T-state or on the next ("a simple delay
+/// of some 1/16th of MHz is then enough to scuttle an interruption").
+///
+/// A card that slows the INT wire by a tick (an M4, see `LOADED_INTERRUPT_DELAY_TICKS`) makes
+/// the CRTC 0's interrupt (step 5) miss step 6, and not the CRTC 2's (step 4): both measured.
+/// With a CRTC 1 (step 6, seen on step 10) the card changes nothing here. Nothing measured says
+/// what it does there; when the Gate Array was handed an offset per CRTC, it pulled INT on
+/// step 9 with a CRTC 1 and the card cost it a T-state too.
 pub(crate) const INTERRUPT_AFTER_HSYNC_TICKS: u32 = 4;
 
 /// The tick of the Gate Array's 16-tick cycle (`clock`) on which it latches a register write:
