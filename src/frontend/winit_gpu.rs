@@ -1217,7 +1217,20 @@ impl ApplicationHandler for App {
             .is_some_and(|ui| ui.ctx.is_pointer_over_egui() || ui.ctx.egui_is_using_pointer());
         if let (Some(ui), Some(window)) = (&mut self.ui, &self.window) {
             if let Some(state) = &mut ui.state {
-                let response = state.on_window_event(window, &event);
+                // TAB is the CPC's unless a field takes the keys: egui-winit counts every Tab as
+                // consumed (egui would focus its first widget with it, which then takes every key)
+                let typing = ui.ctx.egui_wants_keyboard_input() || ui.ctx.any_popup_open();
+                let cpc_tab = !typing
+                    && matches!(&event, WindowEvent::KeyboardInput { event: key, .. }
+                        if key.logical_key == Key::Named(NamedKey::Tab));
+                let response = if cpc_tab {
+                    egui_winit::EventResponse {
+                        repaint: false,
+                        consumed: false,
+                    }
+                } else {
+                    state.on_window_event(window, &event)
+                };
                 let typing = ui.ctx.egui_wants_keyboard_input() || ui.ctx.any_popup_open();
                 if let WindowEvent::KeyboardInput { event: key, .. } = &event {
                     if key.state == ElementState::Pressed
