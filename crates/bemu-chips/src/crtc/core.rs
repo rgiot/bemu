@@ -45,6 +45,10 @@ pub struct Core {
     /// (see [`Core::drive_hs`]): the HSYNC ended and started again on this character (ACCC
     /// §15.3.4, CRTC 1), or a CRTC 0 shapes its HSYNC of two characters (see `Crtc0`).
     pub(super) hs_glitch: bool,
+    /// The HS pin is high for this tick, while no HSYNC has reached it (see
+    /// [`Core::drive_hs`]): a CRTC 0 announces an HSYNC of two characters (see `Crtc0`).
+    #[serde(default)]
+    pub(super) hs_spike: bool,
     /// The last levels sent to the HS pin, the newest in bit 0, one bit per tick.
     pub(super) hs_line: u8,
     /// The current character is displayed, before what the chip does to DE within it (see
@@ -159,6 +163,7 @@ impl Default for Core {
             hsc: 0,
             hsync_on: false,
             hs_glitch: false,
+            hs_spike: false,
             hs_line: 0,
             display: false,
             in_vertical_adjust: false,
@@ -239,6 +244,7 @@ impl Core {
     pub(super) fn next_tick(&mut self) {
         self.hs_line <<= 1;
         self.hs_glitch = false;
+        self.hs_spike = false;
     }
 
     /// Puts the HSYNC on the HS pin, `delay` ticks after the chip decided it. It may be called
@@ -252,21 +258,21 @@ impl Core {
     /// that a low was this short one once the pin is high again, a tick later, and it cuts its
     /// monitor HSYNC then: with the low delayed like the level, the cut came a tick later and
     /// the lines of Shaker DH B (CRTC 1) moved by a pixel.
+    ///
+    /// A high of one tick (`hs_spike`) does not wait for the delay either.
     pub(super) fn drive_hs(&mut self, delay: u8) {
         self.hs_line = (self.hs_line & !1) | u8::from(self.hsync_on);
-        self.set_pin(CrtcPin::HS, self.hs_line >> delay & 1 != 0 && !self.hs_glitch);
-    }
-
-    /// The HSYNC that starts on this tick is on the HS pin at once, without the output delay
-    /// (CRTC 0, see `Crtc0::hsync_starting`): the levels on their way to the pin are high too.
-    pub(super) fn skip_hs_delay(&mut self) {
-        self.hs_line = 0xff;
+        self.set_pin(
+            CrtcPin::HS,
+            (self.hs_line >> delay & 1 != 0 || self.hs_spike) && !self.hs_glitch,
+        );
     }
 
     /// The HSYNC as a saved machine had it (no level on its way to the pin).
     pub(super) fn restore_hsync(&mut self, on: bool) {
         self.hsync_on = on;
         self.hs_glitch = false;
+        self.hs_spike = false;
         self.hs_line = if on { 0xff } else { 0 };
         self.set_pin(CrtcPin::HS, on);
     }

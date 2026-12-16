@@ -18,14 +18,23 @@ const WRITE_MASK: [u8; 16] = [
 /// C0 below which an R7 written with the value of C4 does not start a VSYNC
 const BLOCKED_R7_C0: u8 = 2;
 
+/// The tick of the character before a prepared HSYNC of two characters on which the HS pin is
+/// high for one tick (see `Crtc0::hsync_starting`): the last one, so that the pin is low for a
+/// single tick before the HSYNC itself reaches it.
+const PREPARED_HIGH_TICK: u8 = 15;
+
 /// The tick of its first character on which an HSYNC of two characters that was not prepared
 /// pulls the HS pin low (see `Crtc0::mark_unprepared`): the pin, a tick behind the chip, has
-/// then been high for one tick.
+/// then been high for one tick. It is the tick on which the Gate Array would have taken the
+/// HSYNC in (its `HSYNC_SAMPLE_CLOCK`): it reads the low there.
 const UNPREPARED_START_LOW_TICK: u8 = 2;
 
 /// The earliest tick of the first character for the low of an HSYNC that becomes one of two
 /// characters by a write of R3 (see `Crtc0::mark_unprepared`): a tick after
-/// [`UNPREPARED_START_LOW_TICK`], the two are not the same to the Gate Array.
+/// [`UNPREPARED_START_LOW_TICK`], the two are not the same to the Gate Array. On a CPC a write
+/// reaches the chip on tick 0 (`OUTI`) or 4 (`OUT (C),r`) of a character, so the low is on tick
+/// 3 or 4: between two of the ticks on which the Gate Array takes the HSYNC in (2 and 6), which
+/// does not see an end of HSYNC.
 const UNPREPARED_WRITE_LOW_TICK: u8 = 3;
 
 #[derive(Debug, Default, Clone, serde::Serialize, serde::Deserialize)]
@@ -295,16 +304,6 @@ impl CrtcChip for Crtc0 {
         CrtcType::Crtc0
     }
 
-    /// As on the CRTC 2 (see there): the real CRTC 0 is in Shaker DI A's "HSYNC OFF on 0/16 MHz"
-    /// column (SET n,(IX+n'): #40, CP (IX+n): C2/C2), as AMSpiriT and ACE are, and as ACCC 27.7.2 says
-    /// the CRTCs 2, 3 and 4 generally are. -4 to -8 give AMSpiriT's results in
-    /// validation/hardware_tests/intinst; -4 is the smallest. (CLAUDESTRAD's CRTC 0 measures were
-    /// made with an M4 board plugged in, which delays the interrupt by one T state: see
-    /// `ExpansionDevice::delays_interrupt`.)
-    fn interrupt_skew_ticks(&self, _core: &Core) -> i32 {
-        -4
-    }
-
     fn name(&self) -> &'static str {
         "HD6845S"
     }
@@ -503,9 +502,9 @@ impl CrtcChip for Crtc0 {
     fn character_starts(&mut self, core: &mut Core) {
         // The second character of a prepared HSYNC of two characters begins: the HS pin goes
         // low for one tick, at once, and the HSYNC goes on. It is the same short low as the one
-        // of a CRTC 1 that chains two HSYNCs (see `Core::drive_hs`), 16 ticks after the pin
-        // rose instead of 15, and it is how the Gate Array knows this HSYNC from an ordinary
-        // one, whose mode it takes later (see `GateArray::hs_two_wide`).
+        // of a CRTC 1 that chains two HSYNCs (see `Core::drive_hs`), in an HSYNC that began
+        // with a short low (see `hsync_starting`), and it is how the Gate Array knows this
+        // HSYNC from an ordinary one, whose mode it takes later (see `GateArray::hs_two_wide`).
         //
         // Nothing measured says the HD6845S does this. What was fitted is on the screen: with
         // this chip the mode of an R3l=2 HSYNC is the one of a microsecond into it (HBL and
@@ -540,6 +539,10 @@ impl CrtcChip for Crtc0 {
     }
 
     fn tick_starts(&mut self, core: &mut Core) {
+        // a prepared HSYNC of two characters comes on the next character (see `hsync_starting`)
+        if core.phase_ticks == PREPARED_HIGH_TICK && self.prepared_chars == 2 {
+            core.hs_spike = true;
+        }
         if self.hs_low_at == Some(core.phase_ticks) {
             self.hs_low_at = None;
             core.hs_glitch = true;
@@ -557,10 +560,14 @@ impl CrtcChip for Crtc0 {
     /// The HS pin of an HSYNC of two characters (R3l=2).
     ///
     /// Prepared a character ahead (R3l was 2 when C0 reached R2-1, or R2 was moved to the next
-    /// character): the HSYNC is on the pin a tick sooner than any other, without the output
-    /// delay. The Gate Array blanks from its pin: the black starts a pixel of mode 2 sooner
-    /// than with an R3 of 3 or more, and ends where it would (Shaker AR, and HBL's black boxes
-    /// against AMSpiriT Lite).
+    /// character): the pin is high for the last tick of the character before the HSYNC
+    /// (`tick_starts`), low for the tick after, then the HSYNC reaches it like any other, after
+    /// the output delay. The Gate Array, which takes its HSYNC pin in once every four ticks,
+    /// reads this short low on the pin itself and has the HSYNC running from the tick the pin
+    /// is high again, a tick sooner than it takes an ordinary one in: the black starts a pixel
+    /// of mode 2 sooner than with an R3 of 3 or more, and ends where it would (Shaker AR, and
+    /// HBL's black boxes against AMSpiriT Lite). The HSYNC ends on the pin when any other does:
+    /// the Gate Array's interrupt, timed from that fall, is not moved.
     ///
     /// Not prepared (R3l=2 written on C0=R2-1, HBL's panel): the HSYNC rises like any other,
     /// then the pin goes low for a tick (see `mark_unprepared`).
@@ -572,9 +579,7 @@ impl CrtcChip for Crtc0 {
     /// expect it and without R3 being written (C0 reaching R2 by a line cut short) is an
     /// ordinary HSYNC, black for its two characters.
     fn hsync_starting(&mut self, core: &mut Core) {
-        if self.prepared_chars > 0 {
-            core.skip_hs_delay();
-        } else if self.hsync_is_two_wide(core) && self.r3_just_two > 0 {
+        if self.prepared_chars == 0 && self.hsync_is_two_wide(core) && self.r3_just_two > 0 {
             self.two_wide_pulse = true;
             self.mark_unprepared(core, UNPREPARED_START_LOW_TICK);
         }

@@ -124,21 +124,18 @@ impl CrtcChip for Asic {
         self.crtc_type
     }
 
-    /// As the CRTC 0 (ACCC 27.7.2: the CRTCs 2, 3 and 4 generally give the CRTC 0's results).
-    /// AMSpiriT's 6128+ gives the CRTC 0's INTINST table but for DEC DE, one column earlier
-    /// whatever the skew (-4 to -16): that one is the Z80's timing on the Plus, not the interrupt's.
-    ///
     /// An HSYNC that ends on the line's last character (C0=R0) ends for the interrupt with the
     /// line, a microsecond later, as it meets the next line for the raster interrupt (see
     /// `Asic::microsecond`). I-Loop (CPC+, R2=50 and a width of 13) times its colour changes
     /// along the line from the interrupt: a microsecond earlier, every split raster of its play
     /// area was 16 pixels left of ACE-DL's.
-    fn interrupt_skew_ticks(&self, core: &Core) -> i32 {
-        if core.hcc == core.regs[0] {
-            -4 + 16
-        } else {
-            -4
-        }
+    ///
+    /// (Otherwise the ASIC's interrupt has the CRTC 0's timing, ACCC 27.7.2: the CRTCs 2, 3 and
+    /// 4 generally give the CRTC 0's results. AMSpiriT's 6128+ gives the CRTC 0's INTINST table
+    /// but for DEC DE, one column earlier whatever the interrupt's tick: that one is the Z80's
+    /// timing on the Plus, not the interrupt's.)
+    fn hsync_ends_with_line(&self, core: &Core) -> bool {
+        core.hcc == core.regs[0]
     }
 
     fn name(&self) -> &'static str {

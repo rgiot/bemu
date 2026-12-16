@@ -532,9 +532,9 @@ impl Crtc {
     }
 
 
-    /// See [`CrtcChip::interrupt_skew_ticks`].
-    pub fn interrupt_skew_ticks(&self) -> i32 {
-        self.chip.interrupt_skew_ticks(&self.core)
+    /// See [`CrtcChip::hsync_ends_with_line`].
+    pub fn hsync_ends_with_line(&self) -> bool {
+        self.chip.hsync_ends_with_line(&self.core)
     }
 
     /// Start recording the register writes (diagnostics).
@@ -1929,26 +1929,28 @@ mod test {
         );
     }
 
-    /// CRTC 0: an HSYNC of two characters (R3l=2) is prepared a character ahead. It is on the
-    /// pin a tick sooner than an ordinary one, and the pin goes low for a tick where its
-    /// second character begins.
+    /// CRTC 0: an HSYNC of two characters (R3l=2) is prepared a character ahead. The pin is
+    /// high for the last tick of the character before it, the HSYNC is on the pin when an
+    /// ordinary one is, and the pin goes low for a tick where its second character begins.
     #[test]
     fn test_crtc0_hs_pin_of_a_prepared_two_wide_hsync() {
         let mut crtc = crtc_with(CrtcType::Crtc0, &[(2, 11), (3, 0x82)]);
-        let pin = hs_from(&mut crtc, 11, 3);
+        let pin = hs_from(&mut crtc, 10, 4);
         assert_eq!(
             drawn(&pin),
-            "################.################..............."
+            "...............#.###############.################..............."
         );
-        // the other CRTCs: an ordinary HSYNC
-        for kind in [CrtcType::Crtc1A, CrtcType::Crtc2] {
+        // the other CRTCs: an ordinary HSYNC, after the chip's own output delay
+        for (kind, delay) in [(CrtcType::Crtc1A, 2), (CrtcType::Crtc2, 0)] {
             let mut crtc = crtc_with(kind, &[(2, 11), (3, 0x82)]);
-            let pin = hs_from(&mut crtc, 11, 3);
-            assert_eq!(
-                drawn(&pin),
-                ".################################...............",
-                "{kind:?}"
+            let pin = hs_from(&mut crtc, 10, 4);
+            let expected = format!(
+                "{}{}{}",
+                ".".repeat(16 + delay),
+                "#".repeat(32),
+                ".".repeat(16 - delay)
             );
+            assert_eq!(drawn(&pin), expected, "{kind:?}");
         }
     }
 
@@ -1960,30 +1962,32 @@ mod test {
         while crtc.hcc != 9 {
             hs_of_character(&mut crtc, None);
         }
-        hs_of_character(&mut crtc, Some((4, 2, 11)));
+        let mut pin = hs_of_character(&mut crtc, Some((4, 2, 11))).to_vec();
         assert_eq!(crtc.hcc, 10);
-        let pin = hs_from(&mut crtc, 11, 3);
+        pin.extend(hs_from(&mut crtc, 11, 3));
         assert_eq!(
             drawn(&pin),
-            "################.################..............."
+            "...............#.###############.################..............."
         );
     }
 
     /// CRTC 0: a prepared HSYNC of two characters whose R3 is raised on its first character
-    /// (HBL's main sync) goes on as an ordinary one, risen a tick sooner.
+    /// (HBL's main sync) goes on as an ordinary one, after the one tick high and the one tick
+    /// low of its preparation.
     #[test]
     fn test_crtc0_prepared_hsync_made_wide() {
         let mut crtc = crtc_with(CrtcType::Crtc0, &[(2, 11), (3, 0x82)]);
-        while crtc.hcc != 10 {
+        while crtc.hcc != 9 {
             hs_of_character(&mut crtc, None);
         }
-        let mut pin = hs_of_character(&mut crtc, Some((4, 3, 0x84))).to_vec();
+        let mut pin = hs_of_character(&mut crtc, None).to_vec();
+        pin.extend(hs_of_character(&mut crtc, Some((4, 3, 0x84))));
         for _ in 0..4 {
             pin.extend(hs_of_character(&mut crtc, None));
         }
         assert_eq!(
             drawn(&pin),
-            "#################################################################..............."
+            format!("...............#.{}...............", "#".repeat(64))
         );
     }
 

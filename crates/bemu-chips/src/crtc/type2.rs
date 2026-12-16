@@ -87,12 +87,13 @@ impl CrtcChip for Crtc2 {
         CrtcType::Crtc2
     }
 
-    /// The real CRTC 2 without an M4 board (INTPOS2, INTREP) takes -4 to -16 ticks; with one (INTPOS:
-    /// LD A,(nn) with D=2 accepted at 3282, as on the CRTC 0 without M4), the board's 4 ticks
-    /// included, -4 or less: -8 for both. (CPCSyntaxError, -4 here, misses INTPOS with the M4 and
-    /// INTPOS2's EX (SP),HL.)
-    fn interrupt_skew_ticks(&self, _core: &Core) -> i32 {
-        -8
+    /// The fastest of the chips: a tick sooner than the CRTC 0 (see the trait). The Gate
+    /// Array's interrupt is then a tick sooner too, which the Z80 does not see without a card
+    /// (INTPOS2, INTREP: the CRTC 0's T-state). With an M4 board, whose tick on the INT wire
+    /// makes the CRTC 0's interrupt miss its T-state, the CRTC 2's is still in time (INTPOS:
+    /// LD A,(nn) with D=2 accepted at 3282, as on the CRTC 0 without M4).
+    fn hs_output_delay_ticks(&self) -> u8 {
+        0
     }
 
     fn name(&self) -> &'static str {
