@@ -18,24 +18,8 @@ const WRITE_MASK: [u8; 16] = [
 /// C0 below which an R7 written with the value of C4 does not start a VSYNC
 const BLOCKED_R7_C0: u8 = 2;
 
-/// The tick of the character before a prepared HSYNC of two characters on which the HS pin is
-/// high for one tick (see `Crtc0::hsync_starting`): the last one, so that the pin is low for a
-/// single tick before the HSYNC itself reaches it.
-const PREPARED_HIGH_TICK: u8 = 15;
-
-/// The tick of its first character on which an HSYNC of two characters that was not prepared
-/// pulls the HS pin low (see `Crtc0::mark_unprepared`): the pin, a tick behind the chip, has
-/// then been high for one tick. It is the tick on which the Gate Array would have taken the
-/// HSYNC in (its `HSYNC_SAMPLE_CLOCK`): it reads the low there.
-const UNPREPARED_START_LOW_TICK: u8 = 2;
-
-/// The earliest tick of the first character for the low of an HSYNC that becomes one of two
-/// characters by a write of R3 (see `Crtc0::mark_unprepared`): a tick after
-/// [`UNPREPARED_START_LOW_TICK`], the two are not the same to the Gate Array. On a CPC a write
-/// reaches the chip on tick 0 (`OUTI`) or 4 (`OUT (C),r`) of a character, so the low is on tick
-/// 3 or 4: between two of the ticks on which the Gate Array takes the HSYNC in (2 and 6), which
-/// does not see an end of HSYNC.
-const UNPREPARED_WRITE_LOW_TICK: u8 = 3;
+// An HSYNC of two characters (R3l=2) is an HSYNC like any other on this chip's HS pin: see
+// doc/R3-2-CRTC0.md for the special case that used to be here, and how to get it back.
 
 #[derive(Debug, Default, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Crtc0 {
@@ -69,21 +53,6 @@ pub struct Crtc0 {
     /// ACCC §13.2.2: the line reached C0=2, which validates the VSYNC test of the next C0=0
     /// (cancelled there): with R0<2 no VSYNC starts.
     vsync_authorized: bool,
-    /// An HSYNC of two characters (R3l=2) has been prepared, a character ahead: the characters
-    /// left of that preparation, 2 on the character before C0=R2, 1 on the HSYNC's first
-    /// character (see `hsync_starting` for what it changes on the HS pin).
-    prepared_chars: u8,
-    /// The running HSYNC is one of two characters (R3l=2), prepared or not.
-    two_wide_pulse: bool,
-    /// Characters during which an R3l=2 just written is "just before the pulse" (see
-    /// `hsync_starting`).
-    r3_just_two: u8,
-    /// The HSYNC was started by an R2.JIT: an ordinary HSYNC on the pin, as on the other CRTCs
-    /// (Shaker AR A: an R3l=2 one stayed black for one of its two characters only).
-    late_pulse: bool,
-    /// The tick of the character on which the HS pin is to be pulled low for a tick (see
-    /// `mark_unprepared`).
-    hs_low_at: Option<u8>,
     /// The HSYNC ended as C0 reached its current value: C0=R2 is not looked at on that character
     /// (Shaker AT E: R2 moved during the pulse to where it ends does not start another one; CRTCs
     /// 1-4 start it, AT E and BCOPY A there).
@@ -104,24 +73,6 @@ impl Crtc0 {
         Crtc0 {
             vsync_authorized: true,
             ..Default::default()
-        }
-    }
-
-    /// An HSYNC of two characters that the chip had not prepared (R3l=2 written on the
-    /// character before it, or during its first character) pulls the HS pin low for one tick,
-    /// on the tick `earliest` of the HSYNC's first character or when R3 is written if that is
-    /// later, and the HSYNC goes on.
-    ///
-    /// The Gate Array does not show such an HSYNC as black from there on (see
-    /// `GateArray::hs_shown_until`): HBL needs these pulses unblanked, the first kind wholly,
-    /// the second from its second character. As for the rest of this chip's R3l=2 HSYNCs (see
-    /// `hsync_starting`), no measurement is behind the low: it is what the pin has to carry for
-    /// the Gate Array to know.
-    fn mark_unprepared(&mut self, core: &mut Core, earliest: u8) {
-        if core.phase_ticks >= earliest {
-            core.hs_glitch = true;
-        } else {
-            self.hs_low_at = Some(earliest);
         }
     }
 
@@ -411,48 +362,6 @@ impl CrtcChip for Crtc0 {
         {
             self.r0_enlarge_steps_c4 = true;
         }
-        if r == 3 && self.hsync_is_two_wide(core) && previous.r3l != 2 {
-            self.r3_just_two = 2;
-        }
-        // R3l=2 written during the first character of an HSYNC that was not one of two
-        // characters (HBL's panel: R3=7, then 2 once the HSYNC has begun): it becomes one,
-        // unprepared. Written later, C3l is past 1 and the pulse ends or runs on as an ordinary
-        // one (Shaker AY C keeps it black).
-        if r == 3
-            && core.hsync()
-            && core.hsc == 0
-            && self.hsync_is_two_wide(core)
-            && !self.two_wide_pulse
-            && !self.late_pulse
-        {
-            self.two_wide_pulse = true;
-            self.mark_unprepared(core, UNPREPARED_WRITE_LOW_TICK);
-        }
-        // R2.JIT (see `Crtc::do_write_register`): the pulse starts now, unprepared
-        if r == 2 && !core.hsync() && core.hcc == core.regs[2] {
-            self.late_pulse = true;
-        }
-        // R2 moved to the next character with R3l already 2: its HSYNC is prepared from now
-        // (Shaker AR B1, as on AMSpiriT and a real CPC), which is as good as from the start of
-        // the character
-        if r == 2
-            && self.hsync_is_two_wide(core)
-            && !core.hsync()
-            && (if core.hcc == core.regs[0] { 0 } else { core.hcc.wrapping_add(1) }) == core.regs[2]
-        {
-            self.prepared_chars = 2;
-            self.two_wide_pulse = true;
-        }
-        // a prepared R3l=2 HSYNC that turns out wide (R3 raised on the very character R2 names,
-        // HBL's main sync) goes on as an ordinary one
-        if r == 3
-            && self.prepared_chars > 0
-            && core.hcc == core.regs[2]
-            && !self.hsync_is_two_wide(core)
-        {
-            self.prepared_chars = 0;
-            self.two_wide_pulse = false;
-        }
         if r == 6 {
             if self.counters_frozen {
                 core.latch_r6_in_frozen_line();
@@ -499,94 +408,12 @@ impl CrtcChip for Crtc0 {
         self.hsync_ended_on_char = true;
     }
 
-    fn character_starts(&mut self, core: &mut Core) {
-        // The second character of a prepared HSYNC of two characters begins: the HS pin goes
-        // low for one tick, at once, and the HSYNC goes on. It is the same short low as the one
-        // of a CRTC 1 that chains two HSYNCs (see `Core::drive_hs`), in an HSYNC that began
-        // with a short low (see `hsync_starting`), and it is how the Gate Array knows this
-        // HSYNC from an ordinary one, whose mode it takes later (see `GateArray::hs_two_wide`).
-        //
-        // Nothing measured says the HD6845S does this. What was fitted is on the screen: with
-        // this chip the mode of an R3l=2 HSYNC is the one of a microsecond into it (HBL and
-        // Scroll Factory against AMSpiriT, see `MODE_LATCH_TWO_WIDE_TICKS`), which the Gate
-        // Array does with no other HSYNC. It has to learn it from the pin, and no later than
-        // this tick: a low at the junction of the two characters is the least that tells it.
-        if self.prepared_chars == 1 && self.two_wide_pulse && core.hsync() {
-            core.hs_glitch = true;
-        }
-        self.prepared_chars = self.prepared_chars.saturating_sub(1);
-        self.r3_just_two = self.r3_just_two.saturating_sub(1);
-    }
-
-    /// R3l=2 and C0=R2 on the next character: the HSYNC of two characters is prepared (see
-    /// `hsync_starting`). The character before the pulse is the last of the line when R2=0
-    /// (Overflow's "Hi-Tech" preview, R0=24 and R3=2 at R2=0).
-    fn before_hsync_check(&mut self, core: &mut Core) {
-        if self.hsync_is_two_wide(core)
-            && (if core.hcc == core.regs[0] { 0 } else { core.hcc.wrapping_add(1) }) == core.regs[2]
-            && !core.hsync()
-        {
-            self.prepared_chars = 2;
-            self.two_wide_pulse = true;
-        }
-        if !core.hsync() {
-            self.late_pulse = false;
-            self.hs_low_at = None;
-            if self.prepared_chars == 0 {
-                self.two_wide_pulse = false;
-            }
-        }
-    }
-
-    fn tick_starts(&mut self, core: &mut Core) {
-        // a prepared HSYNC of two characters comes on the next character (see `hsync_starting`)
-        if core.phase_ticks == PREPARED_HIGH_TICK && self.prepared_chars == 2 {
-            core.hs_spike = true;
-        }
-        if self.hs_low_at == Some(core.phase_ticks) {
-            self.hs_low_at = None;
-            core.hs_glitch = true;
-        }
-    }
-
     fn hsync_start_blocked(&self) -> bool {
         self.hsync_ended_on_char
     }
 
     fn r3_write_restarts_hsync(&self, core: &Core) -> bool {
         self.hsync_ended_on_char && core.hcc == core.regs[2]
-    }
-
-    /// The HS pin of an HSYNC of two characters (R3l=2).
-    ///
-    /// Prepared a character ahead (R3l was 2 when C0 reached R2-1, or R2 was moved to the next
-    /// character): the pin is high for the last tick of the character before the HSYNC
-    /// (`tick_starts`), low for the tick after, then the HSYNC reaches it like any other, after
-    /// the output delay. The Gate Array, which takes its HSYNC pin in once every four ticks,
-    /// reads this short low on the pin itself and has the HSYNC running from the tick the pin
-    /// is high again, a tick sooner than it takes an ordinary one in: the black starts a pixel
-    /// of mode 2 sooner than with an R3 of 3 or more, and ends where it would (Shaker AR, and
-    /// HBL's black boxes against AMSpiriT Lite). The HSYNC ends on the pin when any other does:
-    /// the Gate Array's interrupt, timed from that fall, is not moved.
-    ///
-    /// Not prepared (R3l=2 written on C0=R2-1, HBL's panel): the HSYNC rises like any other,
-    /// then the pin goes low for a tick (see `mark_unprepared`).
-    ///
-    /// Why the chip would do either is not known, and nothing was measured on its pin: the
-    /// pictures only show that these HSYNCs are not blanked like the others. These shapes are
-    /// the simplest ones found that give the Gate Array, on its HSYNC pin alone, what it needs
-    /// to draw them. What they do not carry: an R3l=2 HSYNC that starts where the chip did not
-    /// expect it and without R3 being written (C0 reaching R2 by a line cut short) is an
-    /// ordinary HSYNC, black for its two characters.
-    fn hsync_starting(&mut self, core: &mut Core) {
-        if self.prepared_chars == 0 && self.hsync_is_two_wide(core) && self.r3_just_two > 0 {
-            self.two_wide_pulse = true;
-            self.mark_unprepared(core, UNPREPARED_START_LOW_TICK);
-        }
-    }
-
-    fn hsync_is_two_wide(&self, core: &Core) -> bool {
-        self.hsync_width(core.regs[3]) == Some(2)
     }
 
     // ---- lines and frames ----

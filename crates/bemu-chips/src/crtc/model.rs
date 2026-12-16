@@ -450,22 +450,10 @@ pub trait CrtcChip: Debug + Send {
     /// The HSYNC has just ended (its last character).
     fn hsync_ended(&mut self, _core: &mut Core) {}
 
-    /// Each character, once the HSYNC count is done and before C0 moves.
-    fn character_starts(&mut self, _core: &mut Core) {}
-
-    /// Before C0=R2 is looked at, each character.
-    fn before_hsync_check(&mut self, _core: &mut Core) {}
-
-    /// Each tick (16 MHz) but the character's first, before the pins are driven.
-    fn tick_starts(&mut self, _core: &mut Core) {}
-
     /// C0=R2 does not start an HSYNC on this character.
     fn hsync_start_blocked(&self) -> bool {
         false
     }
-
-    /// An HSYNC is starting (C0=R2).
-    fn hsync_starting(&mut self, _core: &mut Core) {}
 
     /// R3l rewritten now starts a new HSYNC that goes on counting C3l: the HSYNC ended on this
     /// character, where C0=R2 again (ACCC §15.3.3, CRTC 0).
@@ -484,11 +472,6 @@ pub trait CrtcChip: Debug + Send {
     /// data bus against the Z80: the lines are ANDed (PALA14B: only the real 6128's CRTC 1 does it;
     /// the photos of a CRTC 0 and a CRTC 2 show the Z80's byte intact).
     fn drives_bus_in_a_write(&self) -> bool {
-        false
-    }
-
-    /// R3l=2 on a CRTC 0: its HSYNC is too short for the monitor (see the Gate Array).
-    fn hsync_is_two_wide(&self, _core: &Core) -> bool {
         false
     }
 

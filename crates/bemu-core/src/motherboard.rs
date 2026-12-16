@@ -3071,23 +3071,16 @@ mod test {
         }
     }
 
-    /// A CRTC 0's HSYNC of two characters (R3l=2), as the Gate Array has it on its HSYNC pin:
-    /// one tick high on the step before `HSYNC_RISE_CLOCK`, one tick low, then the HSYNC after
-    /// the chip's output delay, with one tick low where its second character begins. The
-    /// CRTC 1's: two characters, after its own delay.
+    /// An HSYNC of two characters (R3l=2), as the Gate Array has it on its HSYNC pin: two
+    /// characters high, after the output delay of the chip, and nothing else. The CRTC 0's is
+    /// no different from the others' (doc/R3-2-CRTC0.md).
     #[test]
-    fn a_crtc0_hsync_of_two_characters_as_the_gate_array_sees_it() {
-        for (crtc_type, rise, expected) in [
-            (
-                CrtcType::Crtc0,
-                (bemu_chips::ga::HSYNC_RISE_CLOCK + 15) % 16,
-                "#.###############.################",
-            ),
-            (
-                CrtcType::Crtc1A,
-                bemu_chips::ga::HSYNC_RISE_CLOCK + 2,
-                "################################",
-            ),
+    fn an_hsync_of_two_characters_as_the_gate_array_sees_it() {
+        let expected = "################################";
+        for (crtc_type, rise) in [
+            (CrtcType::Crtc0, bemu_chips::ga::HSYNC_RISE_CLOCK + 1),
+            (CrtcType::Crtc1A, bemu_chips::ga::HSYNC_RISE_CLOCK + 2),
+            (CrtcType::Crtc2, bemu_chips::ga::HSYNC_RISE_CLOCK),
         ] {
             let mut builder = MotherboardBuilder::default();
             builder.set_crtc(crtc_type);
