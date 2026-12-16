@@ -122,17 +122,27 @@ Pictures are 768 pixels wide; x counts from 0.
 | Shaker AR, right box of B and C | 467–499 | 468–499 | AMSpiriT: 467–499 |
 | All other Shaker pictures, CRTC 0 modules A–E | same | same | |
 | HBL's panel (150 pictures of our run) | unprepared pulses show ink black (0,2,1) | they show sync black (0,0,0) | none on disk |
-| HBL, same run: 76 pictures differ, 37,320 px | | about 34,200 px black against ink black; about 2,030 px in one pixel column (colour where the cheat had black); about 1,090 px in 4-pixel dashes (for instance x=580–583, lines 232–239) | open |
-| Scroll Factory's title | right part in mode 0, pixel-identical with AMSpiriT | not run again | AMSpiriT (older capture) |
+| HBL, same run: 76 pictures differ | | black against ink black, and one pixel column (colour where the cheat had black); nothing else | none on disk |
+| Scroll Factory's title | right part in mode 0, pixel-identical with AMSpiriT | the same picture | AMSpiriT (older capture) |
 | Overflow preview 3, the 6 pictures `ovfprev_p3_1..6` | mode 0 garbage on rows 422–485 | readable mode 2 strip | no picture; the demo's intent is plain |
 
 The AMSpiriT pictures of AR start where the cheat starts on the left boxes and are 32 pixels
 wide: they agree with neither variant on both edges. They are lossy captures of an older
 version. ACCC gives 32 pixels.
 
-The 4-pixel dashes of HBL are not explained. They sit where a mode 1 to mode 0 change falls
-inside a byte, which ACCC §9.3.4.3.3 describes ("cooking" of the pixels); the cheat hid them
-under its black.
+The 4-pixel dashes of HBL were a fault of the plain pulse as first written, and are gone. On
+these lines the panel is in mode 1 left of the R3=2 HSYNC and in mode 0 right of it, and the
+black ends in the middle of a byte. ACCC §9.3.4.3.3: when mode 1 is left, the second half of
+that byte is not what mode 0 would read there, its colour is made of the bits mode 1 has left
+(0, b3, b1, b5 on a 40010). The cheat took the mode 16 ticks sooner, while that byte was being
+decoded, and the rule applied there. With the mode taken at the end of the pulse the pixels on
+their way out are decoded again, and that half byte was decoded as plain mode 0: a dash of the
+wrong ink along the black. `GateArray::decode_again` now applies the rule there, as it already
+did when mode 2 is left. HBL is then the cheat's picture but for the black of the pulses (sync
+black, one pixel narrower).
+
+Scroll Factory, run again (30 pictures): 9 differ from the cheat's, by that one pixel column of
+black only. Its title is the same.
 
 ## What would settle it
 

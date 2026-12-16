@@ -1449,6 +1449,25 @@ impl GateArray {
                 resumed = Some((step as usize + 1, byte, rest));
                 continue;
             }
+            if resumes_in_old_mode
+                && resumed.is_none()
+                && old == VideoMode::Mode1
+                && step == PixelOrder::Pixel5
+            {
+                // ACCC 9.3.4.3.3: when MODE 1 is left, the new mode starts on the 5th pixel-M2
+                // of the byte too, with the bits MODE 1 has left of it: this half byte is not
+                // the one the new mode would have read. HBL's panel (MODE 1 on the left of an
+                // R3=2 HSYNC, MODE 0 on its right): without it, the 4 pixels after the black
+                // were MODE 0's second pixel of the byte, dashes of the wrong ink along the
+                // black (doc/R3-2-CRTC0.md).
+                let mut rest = PixelAutomata::new(byte, old)
+                    .with_step(step)
+                    .reconstruct_for_mode_switch(new_mode, self.ga_type);
+                let pen = rest.generate_pen(false);
+                self.shown_ring.set(age, Shown::Pen(pen));
+                resumed = Some((step as usize + 1, byte, rest));
+                continue;
+            }
             if old == new_mode {
                 continue;
             }
@@ -2506,6 +2525,61 @@ mod test {
 
         ga.tick();
         ga.tick();
+    }
+
+    /// ACCC 9.3.4.3.3, HBL's panel: MODE 1 left for MODE 0 at the end of an HSYNC. The pixels
+    /// on their way out are decoded again in MODE 0, but for the second half of the first byte
+    /// on the way: its colour is made of what MODE 1 left of the byte (0, b3, b1, b5 on a
+    /// 40010), not MODE 0's second pixel (b0, b4, b2, b6).
+    #[test]
+    fn the_half_byte_after_an_hsync_that_leaves_mode_1_is_made_of_its_leftover_bits() {
+        let steps = [
+            PixelOrder::Pixel1,
+            PixelOrder::Pixel2,
+            PixelOrder::Pixel3,
+            PixelOrder::Pixel4,
+            PixelOrder::Pixel5,
+            PixelOrder::Pixel6,
+            PixelOrder::Pixel7,
+            PixelOrder::Pixel8,
+        ];
+        let pen_of = |shown: Shown| match shown {
+            Shown::Pen(Pen::Pen(n)) => n,
+            other => panic!("{other:?}"),
+        };
+        // 0x44: MODE 0 reads pens 0 and 3; its leftover bits are all 0. 0x8c: pens 3 and 2.
+        let mut ga = GateArray::default();
+        ga.current_mode = VideoMode::Mode1;
+        for byte in [0x44u8, 0x8c] {
+            for step in steps {
+                // (a pixel goes to the output ring a tick after it is decoded)
+                ga.decoded_from.push(Some((step, byte, VideoMode::Mode1)));
+                ga.shown_ring.push(Shown::Pen(Pen::Pen(9)));
+            }
+        }
+        ga.decoded_from.push(None);
+        ga.shown_previous = Shown::Black;
+        ga.pending_at_hsync_end = true;
+        ga.apply_video_mode(VideoMode::Mode0);
+        // oldest first: the two halves of each byte
+        let out: Vec<u8> = (0..16).rev().map(|age| pen_of(ga.shown_ring.get(age))).collect();
+        assert_eq!(out[..4], [0; 4], "MODE 0's first pixel of 0x44");
+        assert_eq!(out[4..8], [0; 4], "the leftover bits, not pen 3");
+        assert_eq!(out[8..12], [3; 4]);
+        assert_eq!(out[12..], [2; 4]);
+
+        // a mode taken elsewhere than at the end of an HSYNC: plain MODE 0
+        let mut ga = GateArray::default();
+        ga.current_mode = VideoMode::Mode1;
+        for step in steps {
+            ga.decoded_from.push(Some((step, 0x44, VideoMode::Mode1)));
+            ga.shown_ring.push(Shown::Pen(Pen::Pen(9)));
+        }
+        ga.decoded_from.push(None);
+        ga.shown_previous = Shown::Black;
+        ga.apply_video_mode(VideoMode::Mode0);
+        let out: Vec<u8> = (0..8).rev().map(|age| pen_of(ga.shown_ring.get(age))).collect();
+        assert_eq!(out, [0, 0, 0, 0, 3, 3, 3, 3]);
     }
 
     /// One tick of the Gate Array with `hsync` on its HSYNC pin.
