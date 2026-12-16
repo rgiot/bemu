@@ -41,9 +41,9 @@ pub struct Core {
     pub hsc: u8,
     /// The HSYNC runs (see [`Core::hsync`]).
     pub(super) hsync_on: bool,
-    /// The HSYNC ended and started again on this character (ACCC §15.3.4, CRTC 1): the level
-    /// sent to the HS pin is low for this tick (see [`Core::drive_hs`]). Inside the chip the
-    /// HSYNC already runs again.
+    /// The level sent to the HS pin is low for this tick, while the HSYNC runs inside the chip
+    /// (see [`Core::drive_hs`]): the HSYNC ended and started again on this character (ACCC
+    /// §15.3.4, CRTC 1), or a CRTC 0 shapes its HSYNC of two characters (see `Crtc0`).
     pub(super) hs_glitch: bool,
     /// The last levels sent to the HS pin, the newest in bit 0, one bit per tick.
     pub(super) hs_line: u8,
@@ -255,6 +255,12 @@ impl Core {
     pub(super) fn drive_hs(&mut self, delay: u8) {
         self.hs_line = (self.hs_line & !1) | u8::from(self.hsync_on);
         self.set_pin(CrtcPin::HS, self.hs_line >> delay & 1 != 0 && !self.hs_glitch);
+    }
+
+    /// The HSYNC that starts on this tick is on the HS pin at once, without the output delay
+    /// (CRTC 0, see `Crtc0::hsync_starting`): the levels on their way to the pin are high too.
+    pub(super) fn skip_hs_delay(&mut self) {
+        self.hs_line = 0xff;
     }
 
     /// The HSYNC as a saved machine had it (no level on its way to the pin).

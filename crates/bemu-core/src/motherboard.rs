@@ -1259,38 +1259,28 @@ impl Motherboard {
                 asic.note_ga_interrupt(!self.ga.get_pin(GateArrayPin::INTERRUPT));
             }
         }
-        // CHEAT: the three calls below hand the Gate Array values taken inside the CRTC. No wire
-        // carries them on a CPC: chips only share their pins, and everything else in this
-        // function goes through pins. They are the two places where a Gate Array reading its
-        // pins alone could not give back the pictures and interrupt timings measured so far
-        // (both were tried, and compared on the whole Shaker suite):
+        // CHEAT: the call below hands the Gate Array a value taken inside the CRTC. No wire
+        // carries it on a CPC: chips only share their pins, and everything else in this
+        // function goes through pins. It is the one place left where a Gate Array reading its
+        // pins alone could not give back the interrupt timings measured so far (it was tried,
+        // and compared on the whole Shaker suite).
         //
-        // 1. `set_interrupt_skew`: the Gate Array's interrupt does not come on the same tick
-        //    with every CRTC. The honest model is a CRTC that moves its HS pin a tick sooner or
-        //    later (`CrtcChip::hs_output_delay_ticks`). It was tried with 0, 1 and 2 ticks for
-        //    the CRTC 2, 0 and 1: the interrupts keep their T-state, but the black of the HSYNC
-        //    moves by a pixel on the CRTC 1 and 2, and an M4 board no longer delays the CRTC 1's
-        //    interrupt. Keeping the black where it is needs the HS pins to move together, and
-        //    then nothing on the pins tells the chips apart. (A Gate Array that would recognise
-        //    the chip from the pin's phase only to cancel it is the same cheat, hidden.)
+        // `set_interrupt_skew`: the Gate Array's interrupt does not come on the same tick with
+        // every CRTC. The honest model is a CRTC that moves its HS pin a tick sooner or later
+        // (`CrtcChip::hs_output_delay_ticks`). It was tried with 0, 1 and 2 ticks for the CRTC
+        // 2, 0 and 1: the interrupts keep their T-state, but the black of the HSYNC moves by a
+        // pixel on the CRTC 1 and 2, and an M4 board no longer delays the CRTC 1's interrupt.
+        // Keeping the black where it is needs the HS pins to move together, and then nothing on
+        // the pins tells the chips apart. (A Gate Array that would recognise the chip from the
+        // pin's phase only to cancel it is the same cheat, hidden.)
         //
-        // 2. `set_crtc_hsync_two_wide` and `set_blank_window_late_ticks`: the black and the
-        //    mode of an HSYNC of two characters on a CRTC 0 (see `Crtc::hsync_blank_window`).
-        //    The CRTC says, a character before the pulse, that it will be two characters wide,
-        //    and whether to blank it: three pulses that are the same on the HS pin (R3=2 set
-        //    long before, set on C0=R2-1, or set during the pulse) give three different
-        //    pictures, and the first black pixel comes out before the pin has fallen. From the
-        //    pin alone the Gate Array blanks them all like any HSYNC: Shaker AR then differs by
-        //    a pixel, and pulses HBL needs unblanked are black.
+        // To remove it, the real cause has to be found on the machine.
         //
-        // To remove them, the real cause has to be found on the machine: what the HD6845S does
-        // on its HS pin in these cases, or a Gate Array rule not known yet.
+        // (The black and the mode of a CRTC 0's HSYNC of two characters used to be handed over
+        // here as well. The CRTC 0 now shapes its HS pin and the Gate Array reads it there: see
+        // `Crtc0::hsync_starting` and `GateArray::hs_two_wide`.)
         self.ga
             .set_interrupt_skew(self.crtc.interrupt_skew_ticks());
-        self.ga
-            .set_crtc_hsync_two_wide(self.crtc.hsync_blank_window());
-        self.ga
-            .set_blank_window_late_ticks(self.crtc.blank_window_late_ticks());
         self.ga.tick();
         if self.ram_banking {
             self.pal.tick();
@@ -3096,6 +3086,74 @@ mod test {
                 before = hsync;
             }
             assert!(rises >= 15, "{crtc_type:?}: {rises} HSYNCs");
+        }
+    }
+
+    /// A CRTC 0's HSYNC of two characters (R3l=2), as the Gate Array has it on its HSYNC pin:
+    /// risen on `HSYNC_RISE_CLOCK` (no output delay), a tick longer than two characters, with
+    /// one tick low where its second character begins. The other CRTCs': two characters, risen
+    /// a tick later.
+    #[test]
+    fn a_crtc0_hsync_of_two_characters_as_the_gate_array_sees_it() {
+        for (crtc_type, rise, expected) in [
+            (
+                CrtcType::Crtc0,
+                bemu_chips::ga::HSYNC_RISE_CLOCK,
+                "################.################",
+            ),
+            (
+                CrtcType::Crtc1A,
+                bemu_chips::ga::HSYNC_RISE_CLOCK + 1,
+                "################################",
+            ),
+        ] {
+            let mut builder = MotherboardBuilder::default();
+            builder.set_crtc(crtc_type);
+            let mut motherboard = builder.build();
+            // (the firmware sets the CRTC up as it starts, R3 included: the HSYNCs are looked at
+            // once R3 has been ours for three lines, and from the start again if it is taken
+            // back)
+            let mut settled = 0;
+            let mut waves = Vec::new();
+            let mut wave = String::new();
+            let mut lows = 0;
+            for _ in 0..16 * 64 * 400 {
+                if waves.len() == 20 {
+                    break;
+                }
+                if motherboard.crtc.regs_r(3) & 0x0f != 2 {
+                    motherboard.crtc.do_write_register(3, 0x82);
+                    settled = 0;
+                    waves.clear();
+                    wave.clear();
+                }
+                motherboard.tick();
+                settled += 1;
+                let hsync = motherboard.ga.get_pin(GateArrayPin::HSYNC);
+                if settled < 16 * 64 * 3 || (wave.is_empty() && settled == 16 * 64 * 3 && hsync) {
+                    settled = settled.min(16 * 64 * 3 - 1);
+                    continue;
+                }
+                if hsync && wave.is_empty() {
+                    assert_eq!(motherboard.ga.clock, rise, "{crtc_type:?}");
+                }
+                if hsync {
+                    wave.extend(std::iter::repeat_n('.', lows));
+                    wave.push('#');
+                    lows = 0;
+                } else if !wave.is_empty() {
+                    lows += 1;
+                    // (two ticks low: the HSYNC is over)
+                    if lows == 2 {
+                        waves.push(std::mem::take(&mut wave));
+                        lows = 0;
+                    }
+                }
+            }
+            assert!(waves.len() >= 15, "{crtc_type:?}: {} HSYNCs", waves.len());
+            for wave in waves {
+                assert_eq!(wave, expected, "{crtc_type:?}");
+            }
         }
     }
 
