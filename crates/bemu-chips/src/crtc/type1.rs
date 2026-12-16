@@ -200,6 +200,13 @@ impl CrtcChip for Crtc1 {
         true
     }
 
+    /// The slowest of the chips: a tick later than the CRTC 0 (see the trait). The Gate
+    /// Array's interrupt is then a tick later too, and the Z80 sees it a T-state after the
+    /// CRTC 0's.
+    fn hs_output_delay_ticks(&self) -> u8 {
+        2
+    }
+
     fn zero_r3_cancels_running_hsync(&self) -> bool {
         true
     }

@@ -111,10 +111,12 @@ const CARD_LINES_IDLE: u64 = ExpansionPin::Neg_INT as u64
 /// What is measured is one T-state: CLAUDESTRAD's LISEZMOI, "carte M4 branchee : elle retarde
 /// l'interruption d'un top". The Z80 looks at INT once per T-state (every 4 ticks), so a wire
 /// only one tick slower is enough to make it miss a T-state, when the Gate Array pulls INT just
-/// before the Z80 looks. That is the case on a CRTC 0 and a CRTC 1. On a CRTC 2 the Gate Array
-/// pulls INT 2 ticks sooner (see `CrtcChip::interrupt_skew_ticks`) and the Z80 still sees it in
-/// time with the card, as on the real machine (INTPOS on a CRTC 2 with an M4 gives the results
-/// of a CRTC 0 without one). A wire 4 ticks slower would make it late there too.
+/// before the Z80 looks. That is the case on a CRTC 0. On a CRTC 2 the HSYNC pin falls a tick
+/// sooner (see `CrtcChip::hs_output_delay_ticks`), the Gate Array pulls INT a tick sooner, and
+/// the Z80 still sees it in time with the card, as on the real machine (INTPOS on a CRTC 2 with
+/// an M4 gives the results of a CRTC 0 without one). A wire 2 ticks slower would make it late
+/// there too. On a CRTC 1 the Z80 already waits for the next T-state without a card, and a tick
+/// more on the wire changes nothing (no measure of a CRTC 1 with an M4 says otherwise).
 ///
 /// It is a property of the wire, not of a chip: the Gate Array pulls its pin at the same instant
 /// with or without the card.

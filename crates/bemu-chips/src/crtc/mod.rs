@@ -529,9 +529,9 @@ impl Crtc {
     }
 
 
-    /// See [`CrtcChip::interrupt_skew_ticks`].
-    pub fn interrupt_skew_ticks(&self) -> i32 {
-        self.chip.interrupt_skew_ticks(&self.core)
+    /// See [`CrtcChip::hsync_ends_with_line`].
+    pub fn hsync_ends_with_line(&self) -> bool {
+        self.chip.hsync_ends_with_line(&self.core)
     }
 
     /// Start recording the register writes (diagnostics).

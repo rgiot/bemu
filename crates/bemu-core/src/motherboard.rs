@@ -1259,20 +1259,21 @@ impl Motherboard {
                 asic.note_ga_interrupt(!self.ga.get_pin(GateArrayPin::INTERRUPT));
             }
         }
-        // CHEAT: the three calls below hand the Gate Array values taken inside the CRTC. No wire
+        // (inside the ASIC of a CRTC 3 or 4, where the CRTC and the Gate Array are the same
+        // chip: never with a CRTC 0, 1 or 2)
+        self.ga
+            .set_hsync_ends_with_line(self.crtc.hsync_ends_with_line());
+
+        // CHEAT: the two calls below hand the Gate Array values taken inside the CRTC. No wire
         // carries them on a CPC: chips only share their pins, and everything else in this
-        // function goes through pins. They are the two places where a Gate Array reading its
-        // pins alone could not give back the pictures and interrupt timings measured so far
-        // (both were tried, and compared on the whole Shaker suite):
+        // function goes through pins. They are the one place where a Gate Array reading its
+        // pins alone could not give back the pictures measured so far (it was tried, and
+        // compared on the whole Shaker suite):
         //
-        // 1. `set_interrupt_skew`: the Gate Array's interrupt does not come on the same tick
-        //    with every CRTC. The honest model is a CRTC that moves its HS pin a tick sooner or
-        //    later (`CrtcChip::hs_output_delay_ticks`). It was tried with 0, 1 and 2 ticks for
-        //    the CRTC 2, 0 and 1: the interrupts keep their T-state, but the black of the HSYNC
-        //    moves by a pixel on the CRTC 1 and 2, and an M4 board no longer delays the CRTC 1's
-        //    interrupt. Keeping the black where it is needs the HS pins to move together, and
-        //    then nothing on the pins tells the chips apart. (A Gate Array that would recognise
-        //    the chip from the pin's phase only to cancel it is the same cheat, hidden.)
+        // 1. (Solved: the Gate Array's interrupt does not come on the same tick with every
+        //    CRTC. Each CRTC moves its HS pin after its own delay, see
+        //    `CrtcChip::hs_output_delay_ticks`, and the Gate Array times its interrupt from
+        //    the pin, see `INTERRUPT_AFTER_HSYNC_TICKS` in the Gate Array.)
         //
         // 2. `set_crtc_hsync_two_wide` and `set_blank_window_late_ticks`: the black and the
         //    mode of an HSYNC of two characters on a CRTC 0 (see `Crtc::hsync_blank_window`).
@@ -1285,8 +1286,6 @@ impl Motherboard {
         //
         // To remove them, the real cause has to be found on the machine: what the HD6845S does
         // on its HS pin in these cases, or a Gate Array rule not known yet.
-        self.ga
-            .set_interrupt_skew(self.crtc.interrupt_skew_ticks());
         self.ga
             .set_crtc_hsync_two_wide(self.crtc.hsync_blank_window());
         self.ga
@@ -3076,7 +3075,7 @@ mod test {
     #[test]
     fn a_normal_hsync_reaches_the_gate_array_on_its_known_clock_step() {
         // (ticks after `HSYNC_RISE_CLOCK`: each chip's output delay)
-        for (crtc_type, delay) in [(CrtcType::Crtc0, 1), (CrtcType::Crtc1A, 1), (CrtcType::Crtc2, 1)] {
+        for (crtc_type, delay) in [(CrtcType::Crtc0, 1), (CrtcType::Crtc1A, 2), (CrtcType::Crtc2, 0)] {
             let mut builder = MotherboardBuilder::default();
             builder.set_crtc(crtc_type);
             let mut motherboard = builder.build();
@@ -3097,6 +3096,72 @@ mod test {
             }
             assert!(rises >= 15, "{crtc_type:?}: {rises} HSYNCs");
         }
+    }
+
+    /// A card that loads the INT wire, as an M4 board does.
+    struct Load;
+
+    impl ExpansionDevice for Load {
+        fn tick(&mut self, _port: &mut ExpansionPort) {}
+
+        fn delays_interrupt(&self) -> bool {
+            true
+        }
+
+        fn as_any(&self) -> &dyn std::any::Any {
+            self
+        }
+
+        fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+            self
+        }
+    }
+
+    /// The step of the Gate Array's clock on which it pulls INT, and the step on which the Z80
+    /// sees it (it looks every 4 ticks), on a machine that runs its firmware, with or without
+    /// a card that loads the INT wire.
+    fn interrupt_steps(crtc_type: CrtcType, loaded: bool) -> (u8, u8) {
+        let mut builder = MotherboardBuilder::default();
+        builder.set_crtc(crtc_type);
+        let mut motherboard = builder.build();
+        if loaded {
+            motherboard.plug_expansion(Box::new(Load));
+        }
+        let mut pulled_on = None;
+        let mut pulled_before = false;
+        for _ in 0..16 * 64 * 312 * 4 {
+            // (the Gate Array does this tick on step `step`)
+            let step = motherboard.ga.clock;
+            motherboard.tick();
+            let pulled = !motherboard.ga.get_pin(GateArrayPin::INTERRUPT);
+            if pulled && !pulled_before {
+                pulled_on = Some(step);
+            }
+            pulled_before = pulled;
+            if let Some(pulled_on) = pulled_on {
+                if !motherboard.cpu.get_pin(Z80Pin::Neg_INT) {
+                    // the Z80's pin is low from the end of this tick: the Z80 reads it on the
+                    // first of the steps 2, 6, 10 and 14 after this one
+                    return (pulled_on, ((step + 2) / 4 * 4 + 2) % 16);
+                }
+            }
+        }
+        panic!("{crtc_type:?}: no interrupt");
+    }
+
+    /// The Gate Array times its interrupt from its HSYNC pin, which each CRTC moves after its
+    /// own delay: nothing else tells it which chip is fitted. The CRTC 2 and the CRTC 0 give
+    /// the Z80 the same T-state, the CRTC 1 the next one. A card that loads the INT wire makes
+    /// the CRTC 0's interrupt miss its T-state, not the CRTC 2's.
+    #[test]
+    fn the_interrupt_step_comes_from_the_crtc_hs_pin() {
+        assert_eq!(interrupt_steps(CrtcType::Crtc2, false), (4, 6));
+        assert_eq!(interrupt_steps(CrtcType::Crtc0, false), (5, 6));
+        assert_eq!(interrupt_steps(CrtcType::Crtc1A, false), (6, 10));
+        assert_eq!(interrupt_steps(CrtcType::Crtc3, false), (5, 6));
+        assert_eq!(interrupt_steps(CrtcType::Crtc2, true), (4, 6));
+        assert_eq!(interrupt_steps(CrtcType::Crtc0, true), (5, 10));
+        assert_eq!(interrupt_steps(CrtcType::Crtc1A, true), (6, 10));
     }
 
     /// The CRTC moves DE in the middle of a character by its own count of the ticks since the
