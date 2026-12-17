@@ -346,7 +346,6 @@ pub struct Z80 {
     late_writes: Vec<(u16, u8, u32)>,
     /// TRANSITION: the board has the Gate Array of the schematic, which strobes the RAM on the
     /// T-state /WAIT lets go of, not from the T2 of the write cycle (see `memory_write_due_t`).
-    #[serde(skip)]
     writes_on_strobe: bool,
     /// The address, data and /MREQ pins as the model left them, while a late write is on the
     /// bus in their place.

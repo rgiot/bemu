@@ -593,13 +593,16 @@ impl MotherboardBuilder {
             crtc: crtc_type.into(),
             ..Default::default()
         };
-        // TRANSITION: BEMU_GA40010 fits the Gate Array of the schematic (see `GateArray::schematic`)
-        if std::env::var_os("BEMU_GA40010").is_some() {
-            motherboard.fit_schematic_gate_array();
-        }
-
         if self.model.is_some() || model.is_plus() {
             motherboard.set_model(model);
+        }
+        // TRANSITION: BEMU_GA40010 fits the Gate Array of the schematic (see
+        // `GateArray::schematic`) on the machines that have a 40010: not the CPC+, nor the
+        // cost-down board (CRTC 4), whose ASICs hold another Gate Array
+        let has_40010 = !model.is_plus()
+            && !matches!(motherboard.crtc.crtc_type(), CrtcType::Crtc3 | CrtcType::Crtc4);
+        if has_40010 && std::env::var_os("BEMU_GA40010").is_some() {
+            motherboard.fit_schematic_gate_array();
         }
         if let Some(fitted) = self.disc_interface {
             motherboard.set_disc_interface(fitted);
@@ -2369,6 +2372,8 @@ impl Motherboard {
         );
         let mut crtc: Crtc = crtc_type.into();
         crtc.restore(&registers, selected, Some(counters));
+        // (TRANSITION: the new chip is on the same board, see `fit_schematic_gate_array`)
+        crtc.set_real_clock(self.ga.schematic().is_some());
         self.crtc = crtc;
         self.fit_crtc_chips(crtc_type);
     }

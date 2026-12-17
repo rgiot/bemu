@@ -140,7 +140,6 @@ pub struct Crtc {
     /// TRANSITION: the character clock comes from the Gate Array of the schematic, whose CCLK
     /// falls where the real one does: a tick and a half after the IORQ of an OUTI, not with it
     /// as the older Gate Array's does. See [`Crtc::write_setup_ticks`].
-    #[serde(skip)]
     real_clock: bool,
 }
 
