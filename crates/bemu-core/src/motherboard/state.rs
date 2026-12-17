@@ -8,7 +8,7 @@ use bemu_chips::expansion_port::DeviceState;
 
 /// The encoding of [`Motherboard::save_state`]: a state of another version is refused (the
 /// snapshot then loads from its standard chunks only).
-pub const STATE_VERSION: u32 = 2;
+pub const STATE_VERSION: u32 = 3;
 
 /// The tape deck's head, as saved: index, remaining, level, PLAY down.
 type SavedHead = Option<(u64, i64, bool, bool)>;
@@ -90,7 +90,7 @@ impl Motherboard {
             last_traced_pc: _,
             io_read_serviced,
             floating_bus,
-            delayed_writes,
+            memory_written,
             io_hold_ticks,
             io_hold_seen_busy,
             cached_input_byte,
@@ -149,7 +149,7 @@ impl Motherboard {
         self.us = us;
         self.io_read_serviced = io_read_serviced;
         self.floating_bus = floating_bus;
-        self.delayed_writes = delayed_writes;
+        self.memory_written = memory_written;
         self.io_hold_ticks = io_hold_ticks;
         self.io_hold_seen_busy = io_hold_seen_busy;
         self.cached_input_byte = cached_input_byte;
@@ -184,7 +184,7 @@ impl Motherboard {
             ("us", postcard::to_allocvec(&self.us).expect("encodes")),
             ("io_read_serviced", postcard::to_allocvec(&self.io_read_serviced).expect("encodes")),
             ("floating_bus", postcard::to_allocvec(&self.floating_bus).expect("encodes")),
-            ("delayed_writes", postcard::to_allocvec(&self.delayed_writes).expect("encodes")),
+            ("memory_written", postcard::to_allocvec(&self.memory_written).expect("encodes")),
             ("io_hold_ticks", postcard::to_allocvec(&self.io_hold_ticks).expect("encodes")),
             ("io_hold_seen_busy", postcard::to_allocvec(&self.io_hold_seen_busy).expect("encodes")),
             ("cached_input_byte", postcard::to_allocvec(&self.cached_input_byte).expect("encodes")),
