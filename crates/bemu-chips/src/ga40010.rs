@@ -377,13 +377,14 @@ impl Ga40010 {
     }
 
     /// Everything gates, latches and asynchronous resets do, until nothing moves any more.
+    ///
+    /// One pass goes down the chain of what depends on what. The only way back up is /INT, which
+    /// the acknowledge latch at the top of the pass reads: a second pass when it moved.
     fn settle(&mut self) {
-        for _ in 0..3 {
-            let before = self.clone();
+        let int_n = self.int_n;
+        self.settle_once();
+        if self.int_n != int_n {
             self.settle_once();
-            if *self == before {
-                break;
-            }
         }
     }
 
