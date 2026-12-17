@@ -1558,7 +1558,7 @@ impl GateArray {
     pub fn rgb(&self) -> RgbLevels {
         match &self.schematic {
             Some(chip) => match chip.shown_colour() {
-                Some(colour) => RGB_PERCENTAGE_LEVELS_PER_INK[colour as usize],
+                Some(colour) => INKR(colour).ink().to_rgb_levels(),
                 None => (0., 0., 0.).into(),
             },
             None => self.rgb,
