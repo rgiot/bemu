@@ -137,6 +137,11 @@ pub struct Crtc {
     /// A write may be waiting in the chip (see [`CrtcChip::queue_write`]): its queue is only
     /// looked at then, not through a virtual call on every tick
     writes_queued: bool,
+    /// TRANSITION: the character clock comes from the Gate Array of the schematic, whose CCLK
+    /// falls where the real one does: a tick and a half after the IORQ of an OUTI, not with it
+    /// as the older Gate Array's does. See [`Crtc::write_setup_ticks`].
+    #[serde(skip)]
+    real_clock: bool,
 }
 
 impl Deref for Crtc {
@@ -171,6 +176,7 @@ impl From<CrtcType> for Crtc {
             core: Core::default(),
             chip: from.new_chip(),
             writes_queued: false,
+            real_clock: false,
         };
         crtc.reset();
         crtc
@@ -513,6 +519,27 @@ impl Crtc {
             }
         }
         self.drive_pins();
+    }
+
+    /// TRANSITION: see the `real_clock` field.
+    pub fn set_real_clock(&mut self, on: bool) {
+        self.real_clock = on;
+    }
+
+    /// The ticks a register write must be held before the chip has it. On a real CPC the IORQ
+    /// of an OUTI falls 1 to 1.5 ticks before the character clock, and the write does not count
+    /// for that character on a CRTC 0 or 2 (it does on a CRTC 1, see
+    /// [`CrtcChip::takes_edge_write_before_character`]; Shaker A4, "OUTI ON C0vs=#3c:01" on a
+    /// real CRTC 0): they need more than that to take it.
+    ///
+    /// With the older Gate Array the IORQ and the clock edge fall on the same tick, and the
+    /// order of the two on that tick does the same job: no setup then.
+    fn write_setup_ticks(&self) -> u8 {
+        if self.real_clock && !self.chip.takes_edge_write_before_character() {
+            2
+        } else {
+            0
+        }
     }
 
     /// See [`CrtcChip::takes_edge_write_before_character`].
@@ -1012,7 +1039,9 @@ impl Chip for Crtc {
 
     fn must_execute_tick(&self) -> bool {
         !self.get_pin(CrtcPin::CS) & !self.get_pin(CrtcPin::EN)
-            && (self.get_pin(CrtcPin::RW) || self.chip.samples_write_at(self.core.phase_ticks))
+            && (self.get_pin(CrtcPin::RW)
+                || (self.chip.samples_write_at(self.core.phase_ticks)
+                    && self.core.write_held_ticks >= self.write_setup_ticks()))
     }
 
     /// Execute the requested command from the CPU

@@ -344,6 +344,10 @@ pub struct Z80 {
     /// Memory writes whose real cycle comes later than this model's `Write` M-cycle: address,
     /// byte, CPU clocks left before their /WR (see `show_late_write`).
     late_writes: Vec<(u16, u8, u32)>,
+    /// TRANSITION: the board has the Gate Array of the schematic, which strobes the RAM on the
+    /// T-state /WAIT lets go of, not from the T2 of the write cycle (see `memory_write_due_t`).
+    #[serde(skip)]
+    writes_on_strobe: bool,
     /// The address, data and /MREQ pins as the model left them, while a late write is on the
     /// bus in their place.
     bus_under_late_write: Option<(u16, u8, bool)>,
@@ -475,6 +479,11 @@ impl Z80 {
         self.opcode_information
     }
     /// Get the adress where to write based on what as been collected at fetch step
+    /// TRANSITION: see the `writes_on_strobe` field.
+    pub fn set_writes_on_strobe(&mut self, on: bool) {
+        self.writes_on_strobe = on;
+    }
+
     fn get_write_address_from_opcode_information(&self) -> u16 {
         self.get_address_from_address_source(
             &self.opcode_information.as_ref().unwrap().write_address,
@@ -496,6 +505,13 @@ impl Z80 {
             OpcodePrefix::FdCb => 0xfc,
         };
         let writes = usize::from(self.opcode_information()?.nb_bytes_to_write);
+        if self.writes_on_strobe {
+            // (a T-state sooner than below from its T-state: the strobe is the second sixteenth
+            // of it; a write this model cannot show that soon is shown at once, which no video
+            // read can tell apart, the RAM being read 5 and 9 sixteenths after the strobe)
+            let due = super::tstates::memory_strobe_t_states(prefix, self.instr_op, true, writes);
+            return due.get(nb).map(|&t| t + MEMORY_WRITE_DUE_OFFSET - 1);
+        }
         let due = super::tstates::memory_write_t_states(prefix, self.instr_op, true, writes);
         due.get(nb).map(|&t| t + MEMORY_WRITE_DUE_OFFSET)
     }

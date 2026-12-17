@@ -598,7 +598,7 @@ impl MotherboardBuilder {
         };
         // TRANSITION: BEMU_GA40010 fits the Gate Array of the schematic (see `GateArray::schematic`)
         if std::env::var_os("BEMU_GA40010").is_some() {
-            motherboard.ga.set_schematic(true);
+            motherboard.fit_schematic_gate_array();
         }
 
         if self.model.is_some() || model.is_plus() {
@@ -692,6 +692,16 @@ fn experiment(name: &'static str) -> Option<u8> {
 }
 
 impl Motherboard {
+    /// TRANSITION: fits the Gate Array of the schematic (see `GateArray::schematic`), and tells
+    /// the chips whose timing was fitted to the older one's clocks.
+    pub fn fit_schematic_gate_array(&mut self) {
+        self.ga.set_schematic(true);
+        self.crtc.set_real_clock(true);
+        if std::env::var_os("BEMU_GA_STROBE").is_some() {
+            self.cpu.set_writes_on_strobe(true);
+        }
+    }
+
     #[inline]
     pub fn cpu(&self) -> &Z80 {
         &self.cpu
@@ -3243,7 +3253,7 @@ mod test {
     #[test]
     fn the_firmware_boots_on_the_gate_array_of_the_schematic() {
         let mut motherboard = MotherboardBuilder::default().build();
-        motherboard.ga.set_schematic(true);
+        motherboard.fit_schematic_gate_array();
         let (mut interrupts, mut int_n) = (0, true);
         for _ in 0..16 * 64 * 312 * 60 {
             motherboard.tick();
@@ -3268,7 +3278,7 @@ mod test {
     fn periods_of_the_bus_edges() {
         use std::collections::BTreeMap;
         let mut motherboard = MotherboardBuilder::default().build();
-        motherboard.ga.set_schematic(true);
+        motherboard.fit_schematic_gate_array();
         let mut seen: BTreeMap<(&str, bool, u8), usize> = BTreeMap::new();
         let mut before = [true; 8];
         for tick in 0..16 * 64 * 312 * 40 {
@@ -3301,6 +3311,47 @@ mod test {
         }
     }
 
+    /// Exploration: the period of the schematic's sequencer on which the board writes the RAM
+    /// for the memory writes of a few instructions, run in a loop with interrupts off.
+    #[test]
+    #[ignore]
+    fn periods_of_the_writes_of_each_instruction() {
+        let mut motherboard = MotherboardBuilder::default();
+        let mut motherboard = motherboard.disable_lower_rom().disable_upper_rom().build();
+        motherboard.fit_schematic_gate_array();
+        // DI; LD HL,&8000; LD SP,&9000; loop: LD (HL),A; NOP; LD (&8010),HL; NOP; PUSH DE;
+        // POP DE; LD (HL),&FF; NOP; JR loop
+        let program = [
+            0xf3, 0x21, 0x00, 0x80, 0x31, 0x00, 0x90, // 0x4007:
+            0x77, 0x00, 0x22, 0x10, 0x80, 0x00, 0xd5, 0xd1, 0x36, 0xff, 0x00, 0x18, 0xf3,
+        ];
+        for (offset, byte) in program.iter().enumerate() {
+            motherboard.write_byte(0x4000 + offset as u16, *byte);
+        }
+        motherboard.cpu_mut().set_pc(0x4000);
+        let mut written_before = None;
+        let mut lines = Vec::new();
+        let mut m1_before = true;
+        for _ in 0..16 * 200 {
+            motherboard.tick();
+            let period = (motherboard.ga.schematic().unwrap().period() + 15) % 16;
+            let m1 = motherboard.cpu.get_pin(Z80Pin::Neg_M1);
+            if !m1 && m1_before {
+                lines.push(format!("  /M1 falls in period {period} (pc {:04x})", motherboard.cpu.pc()));
+            }
+            m1_before = m1;
+            if motherboard.memory_written != written_before {
+                if let Some((addr, byte)) = motherboard.memory_written {
+                    lines.push(format!("write {addr:04x}={byte:02x} in period {period}"));
+                }
+            }
+            written_before = motherboard.memory_written;
+        }
+        for line in lines.iter().skip(lines.len().saturating_sub(24)) {
+            println!("{line}");
+        }
+    }
+
     /// Exploration: for each memory write of the Z80, on which period /WR falls and rises,
     /// and how many times the Gate Array of the schematic lowers /MWE meanwhile (a real
     /// write is one /MWE, at period 14).
@@ -3309,15 +3360,21 @@ mod test {
     fn periods_of_the_memory_writes() {
         use std::collections::BTreeMap;
         let mut motherboard = MotherboardBuilder::default().build();
-        motherboard.ga.set_schematic(true);
+        motherboard.fit_schematic_gate_array();
         let mut seen: BTreeMap<(u8, u8, u8), usize> = BTreeMap::new();
         let (mut wr_before, mut mwe_before) = (true, true);
         let (mut fall, mut mwes) = (0, 0);
+        let mut board: BTreeMap<u8, usize> = BTreeMap::new();
+        let mut written_before = None;
         for _ in 0..16 * 64 * 312 * 40 {
             motherboard.tick();
             let chip = motherboard.ga.schematic().unwrap();
             let period = (chip.period() + 15) % 16;
             let mwe = chip.mwe_n();
+            if motherboard.memory_written != written_before && motherboard.memory_written.is_some() {
+                *board.entry(period).or_default() += 1;
+            }
+            written_before = motherboard.memory_written;
             let cpu = &motherboard.cpu;
             let wr = cpu.get_pin(Z80Pin::Neg_WR) || cpu.get_pin(Z80Pin::Neg_MREQ);
             if !wr && wr_before {
@@ -3335,6 +3392,9 @@ mod test {
         }
         for ((fall, rise, mwes), count) in seen {
             println!("/WR falls ending period {fall:2}, rises ending {rise:2}, {mwes} /MWE: {count}");
+        }
+        for (period, count) in board {
+            println!("the board writes the RAM in the tick of period {period:2}: {count}");
         }
     }
 

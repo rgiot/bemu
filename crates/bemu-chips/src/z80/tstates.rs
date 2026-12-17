@@ -297,6 +297,17 @@ fn run_cycles(cycles: &[Cycle]) -> BusTiming {
 /// which the last `writes` memory cycles of the instruction, its memory writes, start their T2:
 /// /WR goes active then, whatever /WAIT does after. `prefix` as for [`cpc_bus_timing`].
 pub fn memory_write_t_states(prefix: u8, op: u8, taken: bool, writes: usize) -> Vec<u32> {
+    write_t_states(prefix, op, taken, writes, false)
+}
+
+/// As [`memory_write_t_states`], but the T-states on which the Gate Array strobes the RAM: the
+/// last T2 or TW of each write cycle, the one /WAIT is inactive on. The 40010 lowers /MWE only
+/// there (two sixteenths of a microsecond, schematic sheet 4), wherever the cycle began.
+pub fn memory_strobe_t_states(prefix: u8, op: u8, taken: bool, writes: usize) -> Vec<u32> {
+    write_t_states(prefix, op, taken, writes, true)
+}
+
+fn write_t_states(prefix: u8, op: u8, taken: bool, writes: usize, strobe: bool) -> Vec<u32> {
     let prefix = match prefix {
         0xcb => OpcodePrefix::Cb,
         0xed => OpcodePrefix::Ed,
@@ -321,7 +332,7 @@ pub fn memory_write_t_states(prefix: u8, op: u8, taken: bool, writes: usize) -> 
             B(n) => {
                 let waits = waits_from(t + 1);
                 if seen + writes >= bus {
-                    out.push(t + 1);
+                    out.push(t + 1 + if strobe { waits } else { 0 });
                 }
                 seen += 1;
                 t += u32::from(n) + waits;
