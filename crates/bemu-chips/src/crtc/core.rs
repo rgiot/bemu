@@ -217,6 +217,10 @@ impl Core {
 
 
 
+    pub(super) fn get_pin(&self, pin: CrtcPin) -> bool {
+        self.pins.1 & u64::from(pin) != 0
+    }
+
     pub(super) fn off(&mut self, pin: CrtcPin) {
         self.set_pin(pin, false);
     }

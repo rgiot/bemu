@@ -20,10 +20,6 @@ use std::ops::{Deref, DerefMut};
 
 use bemu_base::chip::*;
 
-/// Ticks (16 MHz) from the character clock edge the CRTC counts on to its other edge: the middle
-/// of the character, where the Gate Array goes from its first video byte to the second.
-const HALF_CHARACTER_TICKS: u8 = 8;
-
 #[allow(non_camel_case_types)]
 #[derive(Copy, Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 #[repr(u64)]
@@ -597,7 +593,9 @@ impl Crtc {
     /// for the Gate Array. The chip now drives its pin itself, and the Gate Array's DISPEN is
     /// that pin and nothing else.
     fn drive_display(&mut self) {
-        let second_byte = self.core.phase_ticks >= HALF_CHARACTER_TICKS;
+        // (the level of the pin itself: the 40010 keeps CCLK low for 11 of the 16 periods of a
+        // character, not for half of them)
+        let second_byte = self.core.get_pin(CrtcPin::CCLK);
         let on = self.core.display
             && !(second_byte && self.second_byte_is_border())
             && !(!second_byte && self.r6_conflict_first_byte_is_border());
