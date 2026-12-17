@@ -1595,7 +1595,15 @@ impl GateArray {
         let Some(mut chip) = self.schematic.take() else {
             return;
         };
-        while chip.period() != (self.clock + SCHEMATIC_PERIOD_AHEAD) % 16 {
+        // TRANSITION: BEMU_GA_AHEAD tries another value without a rebuild
+        static AHEAD: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
+        let ahead = *AHEAD.get_or_init(|| {
+            std::env::var("BEMU_GA_AHEAD")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(SCHEMATIC_PERIOD_AHEAD)
+        });
+        while chip.period() != (self.clock + ahead) % 16 {
             chip.clock();
         }
         if chip.e244_n() {
