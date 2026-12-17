@@ -932,8 +932,13 @@ impl PixelAutomata {
                 } else {
                     0x00u8
                 };
-                let real_bits = byte & ((1u8 << remaining) - 1);
-                let virtual_byte = (real_bits << missed) | (pad_byte & ((1u8 << missed) - 1));
+                // (every bit of the byte may be missed: nothing real is left then)
+                let virtual_byte = if missed >= 8 {
+                    pad_byte
+                } else {
+                    let real_bits = byte & ((1u8 << remaining) - 1);
+                    (real_bits << missed) | (pad_byte & ((1u8 << missed) - 1))
+                };
                 // Resume from Pixel1, not from wherever the old byte's own
                 // count had reached: the ACCC is explicit that the new
                 // mode treats the recovered bits "as if they were the 1st

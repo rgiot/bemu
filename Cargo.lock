@@ -756,6 +756,7 @@ dependencies = [
  "cpclib-disc",
  "cpclib-tokens",
  "delegate 0.5.1",
+ "flate2",
  "lazy_static",
  "num",
  "postcard",

@@ -34,3 +34,7 @@ cpclib-asm = { path = "../../../rust.cpcdemotools/cpclib-asm", default-features 
 cpclib = { path = "../../../rust.cpcdemotools/cpclib", default-features = false }
 cpclib-tokens = { path = "../../../rust.cpcdemotools/cpclib-tokens", default-features = false }
 cpclib-asm = { path = "../../../rust.cpcdemotools/cpclib-asm", default-features = false }
+
+[dev-dependencies]
+# the fixtures of the Gate Array's conformance tests are gzipped
+flate2 = "1"
