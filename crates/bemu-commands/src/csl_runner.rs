@@ -617,6 +617,11 @@ impl CslRunner {
         self.monitor = std::mem::take(&mut self.monitor).with_black_level(level);
     }
 
+    /// The monitor the screenshots are of (see `MonitorModel`: a GT65 for `--display gt65`).
+    pub fn set_monitor_model(&mut self, model: bemu_core::monitor::MonitorModel) {
+        self.monitor = std::mem::take(&mut self.monitor).with_model(model);
+    }
+
     /// The monitor's H-hold and V-hold knobs, -100 to 100 (see `--hhold`).
     pub fn set_holds(&mut self, hhold: i8, vhold: i8) {
         self.monitor = std::mem::take(&mut self.monitor).with_holds(hhold, vhold);
