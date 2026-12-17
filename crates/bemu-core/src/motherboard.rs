@@ -116,9 +116,9 @@ pub struct Motherboard {
     io_read_serviced: bool,
     /// What a read of a port nothing decodes returns.
     floating_bus: u8,
-    /// Memory writes the CPU made before their time (see `Z80::memory_write_delay`): address,
-    /// value, taken by a card (RAMDIS, as the CPU made it), ticks left.
-    delayed_writes: Vec<(u16, u8, bool, u32)>,
+    /// The memory write on the CPU's pins (/MREQ and /WR low) that already reached memory: a
+    /// write is held for several ticks and counts once.
+    memory_written: Option<(u16, u8)>,
     /// Ticks the CPU's I/O cycle has been held by the ASIC (a DMA LOAD on the PSG), and whether
     /// the PSG was seen held since.
     io_hold_ticks: u32,
@@ -247,7 +247,7 @@ impl Default for Motherboard {
             io_read_serviced: false,
             floating_bus: 0xff,
             io_hold_ticks: 0,
-            delayed_writes: Vec::new(),
+            memory_written: None,
             io_hold_seen_busy: false,
             cached_input_byte: 0xff,
             input_ticks: 0,
@@ -1283,16 +1283,6 @@ impl Motherboard {
         self.handle_read_access();
 
         if self.cpu.is_activated() {
-            // the CPU's T-states count the delayed memory writes down
-            if !self.delayed_writes.is_empty() {
-                for write in &mut self.delayed_writes {
-                    write.3 -= 1;
-                }
-                while let Some(&(addr, byte, taken, 0)) = self.delayed_writes.first() {
-                    self.delayed_writes.remove(0);
-                    self.write_memory_now(addr, byte, taken);
-                }
-            }
             self.hold_io_for_the_asic();
             self.cpu.tick(); // Virtually uses 4 cycles
             self.t_state_counter.inc();
@@ -1332,12 +1322,12 @@ impl Motherboard {
                 .expansion_port
                 .as_ref()
                 .is_some_and(|port| port.get_pin(ExpansionPin::RAMDIS));
-            // the write reaches memory when the real write cycle's /WR goes active
-            match self.cpu.memory_write_delay() {
-                0 => self.write_memory_now(addr, byte, taken),
-                delay => self.delayed_writes.push((addr, byte, taken, delay)),
+            // the write reaches memory when /WR goes active: the Z80 times it (see
+            // `Z80::show_late_write`) and holds it, so it counts once
+            if self.memory_written != Some((addr, byte)) {
+                self.write_memory_now(addr, byte, taken);
+                self.memory_written = Some((addr, byte));
             }
-            self.cpu.set_pin(Z80Pin::Neg_WR, true); // TODO do the real stuff - but here I am sure to not play with the data bus ...
             self.io_write_serviced = false;
         } else if self.cpu_request_byte_output() {
 
@@ -1385,8 +1375,10 @@ impl Motherboard {
                 }
             }
             self.io_write_serviced = true;
+            self.memory_written = None;
         } else {
             self.io_write_serviced = false;
+            self.memory_written = None;
         }
     }
 

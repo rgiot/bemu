@@ -341,6 +341,12 @@ pub struct Z80 {
     /// the real I/O cycle once stretched by the Gate Array's /WAIT, see `tstates`), counted from
     /// the T1 of the Output M-cycle; `t` is the T-state of the next tick.
     io_window: Option<IoWindow>,
+    /// Memory writes whose real cycle comes later than this model's `Write` M-cycle: address,
+    /// byte, CPU clocks left before their /WR (see `show_late_write`).
+    late_writes: Vec<(u16, u8, u32)>,
+    /// The address, data and /MREQ pins as the model left them, while a late write is on the
+    /// bus in their place.
+    bus_under_late_write: Option<(u16, u8, bool)>,
 
     /// Low byte of a not-yet-completed SSM (ScreenShot Management) pair:
     /// set when an "ED <neutral>" instruction is executed and we're
@@ -494,10 +500,51 @@ impl Z80 {
         due.get(nb).map(|&t| t + MEMORY_WRITE_DUE_OFFSET)
     }
 
-    /// Ticks the memory write the CPU is making now must wait before it reaches memory (0: now).
-    pub fn memory_write_delay(&self) -> u32 {
+    /// CPU clocks the memory write of the `Write` M-cycle under way is early by (0: on time).
+    fn memory_write_delay(&self) -> u32 {
         self.write_due_t
             .map_or(0, |due| due.saturating_sub(self.instr_t))
+    }
+
+    /// A late write's time has come: the bus goes back to what the model left on it, and the
+    /// writes still waiting are one clock nearer. Every clock, /WAIT or not.
+    fn end_late_write(&mut self) {
+        if let Some((address, data, mreq)) = self.bus_under_late_write.take() {
+            self.set_address_on_pins(address);
+            self.set_data_on_pins(data);
+            self.set_pin(Z80Pin::Neg_MREQ, mreq);
+            self.on(Z80Pin::Neg_WR);
+        }
+        for write in &mut self.late_writes {
+            write.2 -= 1;
+        }
+    }
+
+    /// The memory write whose time has come goes on the bus for one clock: address, data, /MREQ
+    /// and /WR, as the real write cycle's T2 does.
+    ///
+    /// This model runs an instruction as M-cycles of one microsecond each, which are not where
+    /// the real ones are: the real /WR of a write (`memory_write_t_states`) can come up to 5
+    /// T-states after the model's `Write` T2. The Z80 waits for it by itself, so that the memory
+    /// and the cards see the write on the pins when a real CPC's do. The write falls in its own
+    /// `Write` M-cycle or in the idle M-cycle after it, never on a read (the model's read cycles
+    /// are not re-timed: a read under way would be hidden by the write for this clock).
+    fn show_late_write(&mut self) {
+        let Some(&(address, data, 0)) = self.late_writes.first() else {
+            return;
+        };
+        self.late_writes.remove(0);
+        debug_assert!(self.get_pin(Z80Pin::Neg_RD), "a late write over a read");
+        debug_assert!(self.get_pin(Z80Pin::Neg_WR), "a late write over another write");
+        self.bus_under_late_write = Some((
+            self.get_address_from_pins(),
+            self.get_data_from_pins(),
+            self.get_pin(Z80Pin::Neg_MREQ),
+        ));
+        self.set_address_on_pins(address);
+        self.set_data_on_pins(data);
+        self.off(Z80Pin::Neg_MREQ);
+        self.off(Z80Pin::Neg_WR);
     }
 
     /// The port of the I/O cycle about to start (the T1 of an Input or Output M-cycle), for a chip
@@ -2742,6 +2789,14 @@ impl Chip for Z80 {
         self.get_pin(Z80Pin::Neg_CLK) && self.get_pin(Z80Pin::Neg_WAIT) // TODO do that only for Fetch/T2
     }
 
+    fn tick(&mut self) {
+        self.end_late_write();
+        if self.must_execute_tick() {
+            self.execute_tick();
+        }
+        self.show_late_write();
+    }
+
     fn execute_tick(&mut self) {
         // ACCC 4.4.4: IORQ and /WR of an output follow the real I/O cycle (T2 to T3), which may
         // run on into the next M-cycle of this model (OUT (C),r: into its 4th microsecond)
@@ -3122,7 +3177,15 @@ impl Chip for Z80 {
             MCycle::Write(TState::T2, _nb) | MCycle::Output(TState::T2, _nb) => {
                 // (an output's IORQ and /WR follow `io_window`)
                 if !self.next_state.is_output() {
-                    self.off(Z80Pin::Neg_WR); // or is it the writer that does that ?
+                    // /WR now, or when the real write cycle has it (see `show_late_write`)
+                    match self.memory_write_delay() {
+                        0 => self.off(Z80Pin::Neg_WR),
+                        delay => self.late_writes.push((
+                            self.get_address_from_pins(),
+                            self.get_data_from_pins(),
+                            delay,
+                        )),
+                    }
                 }
 
                 self.next_state.inc_state();
@@ -3226,6 +3289,8 @@ impl Chip for Z80 {
 
         self.next_state = MCycle::FetchOpcode(TState::T1, 0, OpcodePrefix::None);
         self.io_window = None;
+        self.late_writes.clear();
+        self.bus_under_late_write = None;
 
         self.sp.set(0xffff);
         self.pc.set(0x0000);
