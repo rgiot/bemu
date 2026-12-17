@@ -247,6 +247,39 @@ const VSYNC_DEBUG_COLOR: Rgb<u8> = Rgb([0, 64, 255]);
 const HSYNC_COLOR: Rgb<u8> = Rgb([0, 0, 0]);
 const VSYNC_COLOR: Rgb<u8> = Rgb([0, 0, 0]);
 
+/// The black ink of a GT64/GT65 (0-255, see [`Monitor::with_black_level`]): a lit green, as on the
+/// photo of a real GT65 showing Madness (the green of the ink black is about 15-20 % of the light
+/// of a full green, read through the CRT's gamma of 2: 255 * sqrt(0.16)).
+const GT65_BLACK_LEVEL: u8 = 100;
+
+/// Which monitor the CPC is plugged into: how it takes the sync pulses and how dark its black is.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum MonitorModel {
+    /// The CTM 644 colour monitor (and what the validation suites are measured on): RGB with a
+    /// separate sync, the line oscillator an LA7800 whose discriminator is pulled by the other
+    /// sync pulses of a line (see `discriminate`).
+    #[default]
+    Ctm644,
+    /// The GT64/GT65 green monitors: they take the LUM output, the sync mixed in, so every sync
+    /// pulse is blacker than black and cuts the beam, where a black ink stays a lit green (only
+    /// the HSYNC and VSYNC show black, on a real GT65's photo of Madness). Their line sync is
+    /// discrete (a diode-pair phase comparator and an LC oscillator, no LA7800): the other pulses
+    /// of a line do not pull the picture (Madness's two extra HSYNCs a line, which shift the
+    /// CTM's picture, leave the GT65's straight).
+    Gt65,
+}
+
+impl MonitorModel {
+    /// The level a black ink is drawn at, with the black level knob at `knob`: a GT65's is never
+    /// below its lit green.
+    pub fn black_level(self, knob: u8) -> u8 {
+        match self {
+            Self::Ctm644 => knob,
+            Self::Gt65 => knob.max(GT65_BLACK_LEVEL),
+        }
+    }
+}
+
 pub struct Monitor {
     /// What has been drawn since the last vertical synchronisation.
     texture: RgbImage,
@@ -326,6 +359,8 @@ pub struct Monitor {
     hsync_color: Rgb<u8>,
     /// Level (0-255) the beam draws a black ink at: see [`Monitor::with_black_level`].
     black_level: u8,
+    /// The monitor plugged in, see [`Monitor::with_model`].
+    model: MonitorModel,
     /// Brightness curve of the 256 levels, see [`Monitor::with_brightness`] (`None`: as is).
     brightness: Option<Box<[u8; 256]>>,
     /// The last levels converted (their bits) and their pixel: the levels change far less
@@ -407,6 +442,7 @@ impl Monitor {
             frame_t0: 0,
             hsync_color,
             black_level: 0,
+            model: MonitorModel::Ctm644,
             brightness: None,
             last_levels: None,
             spare: None,
@@ -451,6 +487,13 @@ impl Monitor {
     pub fn with_black_level(mut self, level: u8) -> Self {
         self.black_level = level;
         self.last_levels = None;
+        self
+    }
+
+    /// A monitor of `model`: how it takes the sync pulses (see [`MonitorModel`]). Its black
+    /// level is [`Self::with_black_level`]'s: see [`MonitorModel::black_level`].
+    pub fn with_model(mut self, model: MonitorModel) -> Self {
+        self.model = model;
         self
     }
 
@@ -766,7 +809,8 @@ impl Monitor {
                 self.discriminate(start);
                 self.last_sync_start = Some(start);
                 self.pulses.clear();
-            } else if self.pulses.len() < 8 {
+            } else if self.model == MonitorModel::Ctm644 && self.pulses.len() < 8 {
+                // (a GT65 keeps none: its line sync is not pulled by them)
                 self.pulses.push((start, hsync_pulse as i32));
             }
         }
@@ -856,7 +900,8 @@ impl Monitor {
         if visible || in_full {
             let pixel = if vsync {
                 self.vsync_color
-            } else if hsync && self.hsync_listened {
+            } else if hsync && (self.hsync_listened || self.model == MonitorModel::Gt65) {
+                // (a GT65's sync comes on its video: any pulse cuts the beam)
                 self.hsync_color
             } else {
                 self.pixel(rgb)
@@ -1894,6 +1939,35 @@ mod test {
             .filter(|&x| mon.texture.get_pixel(x, 40).0 == [0, 0, 0])
             .count();
         assert_eq!(blacks, 0);
+    }
+
+    /// Madness's extra HSYNCs (two a line) on a GT65: the picture does not move, and each pulse
+    /// shows black (4 usec here) in a picture whose black ink is a lit green.
+    #[test]
+    fn a_gt65_is_not_pulled_and_shows_every_sync_black() {
+        let mut mon = Monitor::default()
+            .with_model(MonitorModel::Gt65)
+            .with_black_level(MonitorModel::Gt65.black_level(8));
+        for l in 0..120 {
+            for t in 0..RASTER_LINE_LENGTH {
+                let main = (736..800).contains(&t);
+                let other = l >= 30 && (176..240).contains(&t);
+                mon.receive(
+                    (0., 0., 0.).into(),
+                    Sync {
+                        vsync: false,
+                        hsync: main || other,
+                    },
+                );
+            }
+            assert_eq!(mon.shift, 0, "line {l}");
+        }
+        let row: Vec<_> = (0..MONITOR_ACTIVE_PIXELS as u32)
+            .map(|x| mon.texture.get_pixel(x, 40).0)
+            .collect();
+        let blacks = row.iter().filter(|p| **p == [0, 0, 0]).count();
+        assert_eq!(blacks, 64, "the extra pulse, blacker than black");
+        assert!(row.iter().filter(|p| **p != [0, 0, 0]).all(|p| p[0] == GT65_BLACK_LEVEL));
     }
 }
 

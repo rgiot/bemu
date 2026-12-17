@@ -77,10 +77,13 @@ mod watch;
 
 use cli::{parse_args, Args};
 
-/// The monitor for a picture to look at: its black ink above the blanking, its hold knobs set.
-fn viewing_monitor(black_level: u8, holds: (i8, i8)) -> CrtMonitor {
+/// The monitor for a picture to look at, as `mode` shows it (a GT65's sync and black, see
+/// `MonitorModel`): its black ink above the blanking, its hold knobs set.
+fn viewing_monitor(mode: bemu::display::DisplayMode, black_level: u8, holds: (i8, i8)) -> CrtMonitor {
+    let model = mode.monitor_model();
     CrtMonitor::default()
-        .with_black_level(black_level)
+        .with_model(model)
+        .with_black_level(model.black_level(black_level))
         .with_holds(holds.0, holds.1)
 }
 
@@ -151,7 +154,8 @@ fn run_csl(args: &Args, script: &str) {
         // a CSL's screenshots are single frames: no persistence to carry from one to the next
         (!args.display().is_raw()).then(|| args.display().filter_on(args.gpu, args.curvature(), 0.0)),
     );
-    runner.set_black_level(args.black_level);
+    runner.set_monitor_model(args.display().monitor_model());
+    runner.set_black_level(args.display().monitor_model().black_level(args.black_level));
     runner.set_holds(args.hhold, args.vhold);
     runner.set_drive_kind(0, args.drive_a);
     runner.set_drive_kind(1, args.drive_b);
@@ -576,6 +580,7 @@ fn main() {
             args.seconds,
             &mut typist,
             filter.as_mut(),
+            args.display(),
             args.black_level,
             (args.hhold, args.vhold),
             args.record_live,
@@ -992,7 +997,7 @@ fn run_headless(
                 type_due_keys(typist, motherboard);
                 poll_sound_export(motherboard);
             }
-            let mut monitor = viewing_monitor(black_level, holds);
+            let mut monitor = viewing_monitor(mode, black_level, holds);
             motherboard.watch_io_writes(show_overlay);
             let mut seen = 0u64;
             while motherboard.t_state_counter().value() < target_t_states && !stop_requested() {
@@ -1032,7 +1037,7 @@ fn run_headless(
             break;
         }
 
-        let mut monitor = viewing_monitor(black_level, holds);
+        let mut monitor = viewing_monitor(mode, black_level, holds);
         let mut frame = None;
         // the writes of the frame captured only
         motherboard.watch_io_writes(show_overlay);
@@ -1102,6 +1107,7 @@ fn run_recording(
     seconds: u64,
     typist: &mut Option<Typist>,
     filter: &mut dyn DisplayFilter,
+    mode: bemu::display::DisplayMode,
     black_level: u8,
     holds: (i8, i8),
     live: bool,
@@ -1117,7 +1123,7 @@ fn run_recording(
     let (width, height) = filter.output_size();
     let mut buffer = vec![0u32; width * height];
     let target_t_states = seconds as usize * T_STATES_PER_SECOND;
-    let mut monitor = viewing_monitor(black_level, holds);
+    let mut monitor = viewing_monitor(mode, black_level, holds);
     while motherboard.t_state_counter().value() < target_t_states && !stop_requested() {
         type_due_keys(typist, motherboard);
         let frame = bemu::frame::step_video(motherboard, &mut monitor);

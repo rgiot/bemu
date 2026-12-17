@@ -47,7 +47,7 @@ fn window_monitor(exact: bool, settings: &HostSettings) -> CrtMonitor {
     if exact {
         exact_monitor()
     } else {
-        viewing_monitor(settings.black_level, (settings.hhold, settings.vhold))
+        viewing_monitor(settings.display, settings.black_level, (settings.hhold, settings.vhold))
             .with_brightness(settings.brightness)
     }
 }
@@ -649,6 +649,7 @@ impl Window {
         // the debug server's pictures are exact (no lifted black, whole frames)
         let exact = core.debugger.listening_port().is_some();
         if wanted.black_level != applied.black_level
+            || wanted.display.monitor_model() != applied.display.monitor_model()
             || wanted.brightness != applied.brightness
             || (wanted.hhold, wanted.vhold) != (applied.hhold, applied.vhold)
             || exact != self.exact_monitor
@@ -903,7 +904,7 @@ pub fn run_window(
     let monitor = if has_server {
         exact_monitor()
     } else {
-        viewing_monitor(args.black_level, (args.hhold, args.vhold))
+        viewing_monitor(mode, args.black_level, (args.hhold, args.vhold))
     };
     let filter = mode.filter_on(gpu, args.curvature(), args.afterglow());
     let (fw, fh) = filter.output_size();
