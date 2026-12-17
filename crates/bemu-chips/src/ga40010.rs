@@ -26,7 +26,7 @@
 
 /// The input pins. The control lines are levels: `true` is the high (inactive) level of an
 /// active-low line.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Pins {
     pub m1_n: bool,
     pub iorq_n: bool,
@@ -66,7 +66,7 @@ const SEQUENCE: [u8; 16] = [
 /// register write on the bus.
 pub const REGISTER_PERIOD: u8 = 0;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Ga40010 {
     /// The pins as last given.
     p: Pins,
@@ -145,6 +145,8 @@ pub struct Ga40010 {
     colour: u8,
     /// Red, green, blue: 0, 1 (the pin is not driven: half level) or 2.
     rgb: [u8; 3],
+    /// The colour number the RGB flip-flops were loaded from; `None` while they are held reset.
+    shown_colour: Option<u8>,
 }
 
 impl Default for Ga40010 {
@@ -194,6 +196,7 @@ impl Default for Ga40010 {
             shifter: 0,
             colour: 0,
             rgb: [0; 3],
+            shown_colour: None,
         }
     }
 }
@@ -292,6 +295,17 @@ impl Ga40010 {
 
     pub fn ramrd_n(&self) -> bool {
         self.rom() || self.p.mreq_n || self.p.rd_n
+    }
+
+    /// The colour number on the RGB pins (the pins only carry its three levels per gun); `None`
+    /// for the black of the HSYNC and of the vertical blanking.
+    pub fn shown_colour(&self) -> Option<u8> {
+        self.shown_colour
+    }
+
+    /// The video RAM's byte is taken at the end of this period: /CAS rises on the next one.
+    pub fn takes_video_byte(&self) -> bool {
+        self.period == 5 || self.period == 10
     }
 
     /// The sixteen inks then the border, as colour numbers (the five bits written to the chip).
@@ -460,6 +474,7 @@ impl Ga40010 {
         // sheet 18: the RGB flip-flops are held reset in the HSYNC and the vertical blanking
         if p.hsync || self.lines_after_vsync() {
             self.rgb = [0; 3];
+            self.shown_colour = None;
         }
     }
 
@@ -474,6 +489,7 @@ impl Ga40010 {
         // sheet 18: colour number to RGB (unless held reset)
         if !(p.hsync || self.lines_after_vsync()) {
             self.rgb = rgb_of(self.colour);
+            self.shown_colour = Some(self.colour);
         }
 
         // sheet 13: the colour of the pixel

@@ -589,6 +589,10 @@ impl MotherboardBuilder {
             crtc: crtc_type.into(),
             ..Default::default()
         };
+        // TRANSITION: BEMU_GA40010 fits the Gate Array of the schematic (see `GateArray::schematic`)
+        if std::env::var_os("BEMU_GA40010").is_some() {
+            motherboard.ga.set_schematic(true);
+        }
 
         if self.model.is_some() || model.is_plus() {
             motherboard.set_model(model);
@@ -1297,6 +1301,29 @@ impl Motherboard {
 
         // Divides and distribute the 16Mhz clock for next round
         self.ga.manage_clocks();
+
+        // TRANSITION: the Gate Array of the schematic, when fitted (see `GateArray::schematic`)
+        if let Some(chip) = self.ga.schematic() {
+            let video = if chip.takes_video_byte() {
+                // (the address bit 0 of a video byte is CCLK)
+                let address = self.crtc.get_address_from_pins() & !1 | u16::from(chip.cclk());
+                self.read_video_ram_byte(address)
+            } else {
+                0xff
+            };
+            let cpu = &self.cpu;
+            let pins = bemu_chips::ga40010::Pins {
+                m1_n: cpu.get_pin(Z80Pin::Neg_M1),
+                iorq_n: cpu.get_pin(Z80Pin::Neg_IORQ),
+                rd_n: cpu.get_pin(Z80Pin::Neg_RD),
+                mreq_n: cpu.get_pin(Z80Pin::Neg_MREQ),
+                a15: cpu.get_pin(Z80Pin::A15),
+                a14: cpu.get_pin(Z80Pin::A14),
+                d: cpu.get_data_from_pins(),
+                ..Default::default()
+            };
+            self.ga.clock_schematic(pins, video);
+        }
 
         // the INT wire, loaded by the cards: the Z80 sees the Gate Array pull it later
         if let Some(port) = &mut self.expansion_port {
@@ -3166,6 +3193,30 @@ mod test {
         for lag in [best.saturating_sub(1), best, best + 1] {
             println!("  colours, emulator {lag:2} ticks after the chip: same on {:.2} %", same(lag));
         }
+    }
+
+    /// TRANSITION: with the Gate Array of the schematic fitted, the machine boots: the firmware
+    /// programs the same palette in it as in the automaton that still runs beside it, and its
+    /// interrupts are served.
+    #[test]
+    fn the_firmware_boots_on_the_gate_array_of_the_schematic() {
+        let mut motherboard = MotherboardBuilder::default().build();
+        motherboard.ga.set_schematic(true);
+        let (mut interrupts, mut int_n) = (0, true);
+        for _ in 0..16 * 64 * 312 * 60 {
+            motherboard.tick();
+            let now = motherboard.ga.get_pin(GateArrayPin::INTERRUPT);
+            interrupts += usize::from(int_n && !now);
+            int_n = now;
+        }
+        let chip = motherboard.ga.schematic().unwrap();
+        assert_eq!(
+            chip.palette(),
+            motherboard.ga.palette().map(|ink| ink.hardware_number() & 0x1f)
+        );
+        assert_eq!(chip.shown_mode(), 1);
+        // six interrupts per frame, all acknowledged
+        assert!((350..=360).contains(&interrupts), "{interrupts} interrupts");
     }
 
     /// The Gate Array reads how late an HSYNC is on its own clock (R2.JIT): an HSYNC raised
