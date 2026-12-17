@@ -1320,7 +1320,11 @@ impl Motherboard {
                 a15: cpu.get_pin(Z80Pin::A15),
                 a14: cpu.get_pin(Z80Pin::A14),
                 d: cpu.get_data_from_pins(),
-                ..Default::default()
+                // the CRTC's own pins: the Gate Array's copies are only refreshed below, a
+                // tick too late for this period
+                hsync: self.crtc.get_pin(CrtcPin::HS),
+                vsync: self.crtc.get_pin(CrtcPin::VS),
+                dispen: self.crtc.get_pin(CrtcPin::DE),
             };
             self.ga.clock_schematic(pins, video);
         }
@@ -3217,6 +3221,46 @@ mod test {
         assert_eq!(chip.shown_mode(), 1);
         // six interrupts per frame, all acknowledged
         assert!((350..=360).contains(&interrupts), "{interrupts} interrupts");
+    }
+
+    /// TRANSITION, exploration: on which period of the schematic's sequencer each line of the
+    /// Z80 moves, and each output of the CRTC, as the Gate Array sees them.
+    #[test]
+    #[ignore]
+    fn periods_of_the_bus_edges() {
+        use std::collections::BTreeMap;
+        let mut motherboard = MotherboardBuilder::default().build();
+        motherboard.ga.set_schematic(true);
+        let mut seen: BTreeMap<(&str, bool, u8), usize> = BTreeMap::new();
+        let mut before = [true; 8];
+        for tick in 0..16 * 64 * 312 * 40 {
+            motherboard.tick();
+            // the period that the clock edge at the end of this tick closes
+            let period = (motherboard.ga.schematic().unwrap().period() + 15) % 16;
+            let cpu = &motherboard.cpu;
+            let now = [
+                cpu.get_pin(Z80Pin::Neg_M1),
+                cpu.get_pin(Z80Pin::Neg_IORQ),
+                cpu.get_pin(Z80Pin::Neg_MREQ),
+                cpu.get_pin(Z80Pin::Neg_RD),
+                cpu.get_pin(Z80Pin::Neg_WR),
+                motherboard.crtc.get_pin(CrtcPin::HS),
+                motherboard.ga.get_pin(GateArrayPin::HSYNC),
+                motherboard.crtc.get_pin(CrtcPin::DE),
+            ];
+            let names = ["/M1", "/IORQ", "/MREQ", "/RD", "/WR", "HS (CRTC pin)", "HS (GA pin)", "DE"];
+            if tick > 16 * 64 * 312 * 30 {
+                for i in 0..8 {
+                    if now[i] != before[i] {
+                        *seen.entry((names[i], now[i], period)).or_default() += 1;
+                    }
+                }
+            }
+            before = now;
+        }
+        for ((name, rises, period), count) in seen {
+            println!("{name:14} {} seen by the edge that ends period {period:2}: {count}", if rises { "rise" } else { "fall" });
+        }
     }
 
     /// The Gate Array reads how late an HSYNC is on its own clock (R2.JIT): an HSYNC raised

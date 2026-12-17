@@ -1586,7 +1586,7 @@ impl GateArray {
     }
 
     /// One period of the schematic's chip, at the end of the board's tick: `cpu` holds the
-    /// Z80's lines as they are now (HSYNC, VSYNC and DISPEN are read on this chip's own pins),
+    /// lines of the Z80 and of the CRTC as they are now (`d`: the Z80's data),
     /// `video` is the byte the video RAM presents. Its CCLK and INT then go on the pins.
     ///
     /// The chip's sequencer is kept [`SCHEMATIC_PERIOD_AHEAD`] periods ahead of this
@@ -1609,9 +1609,6 @@ impl GateArray {
         if chip.e244_n() {
             cpu.d = video;
         }
-        cpu.hsync = self.get_pin(GateArrayPin::HSYNC);
-        cpu.vsync = self.get_pin(GateArrayPin::VSYNC);
-        cpu.dispen = self.get_pin(GateArrayPin::DISPEN);
         chip.pins(cpu);
         chip.clock();
         self.set_pin(GateArrayPin::CCLK, chip.cclk());
