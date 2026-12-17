@@ -294,6 +294,11 @@ impl Ga40010 {
         self.rom() || self.p.mreq_n || self.p.rd_n
     }
 
+    /// The sixteen inks then the border, as colour numbers (the five bits written to the chip).
+    pub fn palette(&self) -> [u8; 17] {
+        std::array::from_fn(|pen| if pen < 16 { self.inks[pen] } else { self.border })
+    }
+
     /// The mode the pixels are decoded in.
     pub fn shown_mode(&self) -> u8 {
         self.shown_mode

@@ -3035,6 +3035,139 @@ impl Motherboard {
 mod test {
     use super::*;
 
+    /// How far the machine is from a real 40010: the Gate Array of the schematic
+    /// (`bemu_chips::ga40010`) runs next to the emulator's, fed with the same pins, and each of
+    /// its outputs is compared with the emulator's. Prints, per signal, how many ticks the
+    /// emulator's edges are after the chip's. SHADOW_CRTC picks the CRTC (0, 1, 2), SHADOW_PHASE
+    /// shifts the chip's sequencer against the emulator's clock.
+    #[test]
+    #[ignore]
+    fn shadow_40010() {
+        use bemu_chips::ga40010::{Ga40010, Pins};
+        use std::collections::BTreeMap;
+        let env = |name: &str, default: usize| {
+            std::env::var(name).ok().and_then(|v| v.parse().ok()).unwrap_or(default)
+        };
+        let crtc_type = [CrtcType::Crtc0, CrtcType::Crtc1A, CrtcType::Crtc2][env("SHADOW_CRTC", 0)];
+        let mut builder = MotherboardBuilder::default();
+        builder.set_crtc(crtc_type);
+        let mut motherboard = builder.build();
+        let mut chip = Ga40010::default();
+        while (chip.period() as usize + 16 - env("SHADOW_PHASE", 15)) % 16
+            != motherboard.ga.clock as usize
+        {
+            chip.clock();
+        }
+        // per signal: the emulator's and the chip's value on every tick
+        let names = ["PHI", "CCLK", "/INT", "HSYNC (monitor)", "VSYNC (monitor)", "black"];
+        let mut seen: Vec<(Vec<bool>, Vec<bool>)> = vec![Default::default(); names.len()];
+        let mut colours: (Vec<[u8; 3]>, Vec<[u8; 3]>) = Default::default();
+        let (boot, measured) = (16 * 64 * 312 * 60, 16 * 64 * 312 * 4);
+        for tick in 0..boot + measured {
+            let (rgb, sync) = motherboard.tick();
+            let cpu = &motherboard.cpu;
+            let crtc = &motherboard.crtc;
+            let d = if chip.e244_n() {
+                let address = crtc.get_address_from_pins() & !1 | u16::from(chip.cclk());
+                motherboard.read_video_ram_byte(address)
+            } else {
+                cpu.get_data_from_pins()
+            };
+            chip.pins(Pins {
+                m1_n: cpu.get_pin(Z80Pin::Neg_M1),
+                iorq_n: cpu.get_pin(Z80Pin::Neg_IORQ),
+                rd_n: cpu.get_pin(Z80Pin::Neg_RD),
+                mreq_n: cpu.get_pin(Z80Pin::Neg_MREQ),
+                a15: cpu.get_pin(Z80Pin::A15),
+                a14: cpu.get_pin(Z80Pin::A14),
+                d,
+                hsync: motherboard.ga.get_pin(GateArrayPin::HSYNC),
+                vsync: motherboard.ga.get_pin(GateArrayPin::VSYNC),
+                dispen: motherboard.ga.get_pin(GateArrayPin::DISPEN),
+            });
+            chip.clock();
+            if tick < boot {
+                continue;
+            }
+            let level = |v: f32| (v / 48.0).round() as u8;
+            let old_rgb = [level(rgb.r()), level(rgb.g()), level(rgb.b())];
+            let ga = &motherboard.ga;
+            let old = [
+                ga.get_pin(GateArrayPin::NCPU),
+                ga.get_pin(GateArrayPin::CCLK),
+                ga.get_pin(GateArrayPin::INTERRUPT),
+                sync.hsync,
+                sync.vsync,
+                old_rgb == [0; 3],
+            ];
+            let new = [
+                chip.phi(),
+                chip.cclk(),
+                chip.int_n(),
+                chip.monitor_hsync(),
+                chip.monitor_vsync(),
+                chip.rgb() == [0; 3],
+            ];
+            for (i, pair) in seen.iter_mut().enumerate() {
+                pair.0.push(old[i]);
+                pair.1.push(new[i]);
+            }
+            colours.0.push(old_rgb);
+            colours.1.push(chip.rgb());
+        }
+        let edges = |values: &[bool], rising: bool| -> Vec<i64> {
+            (1..values.len())
+                .filter(|&i| values[i] == rising && values[i - 1] != rising)
+                .map(|i| i as i64)
+                .collect()
+        };
+        println!("{crtc_type:?}: ticks the emulator is after the chip (edge: offset x count)");
+        for (name, (old, new)) in names.iter().zip(&seen) {
+            for rising in [true, false] {
+                let (old, new) = (edges(old, rising), edges(new, rising));
+                let mut offsets: BTreeMap<String, usize> = BTreeMap::new();
+                for &at in &new {
+                    let i = old.partition_point(|&x| x < at);
+                    let nearest = [i.wrapping_sub(1), i]
+                        .iter()
+                        .filter_map(|&k| old.get(k))
+                        .map(|&x| x - at)
+                        .min_by_key(|d| d.abs());
+                    let key = match nearest {
+                        Some(d) if d.abs() <= 64 => format!("{d:+}"),
+                        _ => "none".to_string(),
+                    };
+                    *offsets.entry(key).or_default() += 1;
+                }
+                let mut offsets: Vec<_> = offsets.into_iter().collect();
+                offsets.sort_by_key(|(_, count)| std::cmp::Reverse(*count));
+                let text: Vec<String> =
+                    offsets.iter().take(6).map(|(k, n)| format!("{k} x {n}")).collect();
+                println!(
+                    "  {name:16} {}  chip {:6} emulator {:6}   {}",
+                    if rising { "rise" } else { "fall" },
+                    new.len(),
+                    old.len(),
+                    text.join(", ")
+                );
+            }
+        }
+        println!("  palette, chip:     {:02x?}", chip.palette());
+        println!(
+            "  palette, emulator: {:02x?}",
+            motherboard.ga.palette().map(|ink| ink.hardware_number() & 0x1f)
+        );
+        let n = colours.0.len();
+        let same = |lag: usize| {
+            (64..n - 64).filter(|&i| colours.0[i + lag] == colours.1[i]).count() as f64 * 100.0
+                / (n - 128) as f64
+        };
+        let best = (0..40).max_by(|&a, &b| same(a).total_cmp(&same(b))).unwrap();
+        for lag in [best.saturating_sub(1), best, best + 1] {
+            println!("  colours, emulator {lag:2} ticks after the chip: same on {:.2} %", same(lag));
+        }
+    }
+
     /// The Gate Array reads how late an HSYNC is on its own clock (R2.JIT): an HSYNC raised
     /// with the character clock reaches its pin on `HSYNC_RISE_CLOCK`.
     #[test]
