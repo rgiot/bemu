@@ -115,6 +115,8 @@ impl Motherboard {
             host_changes: _,
             host_edits: _,
             replaying: _,
+            write_waiting: _,
+            video_read: _,
         } = saved;
         if let (Some(deck), Some((index, remaining, high, playing))) = (&mut self.tape, head) {
             deck.set_head(bemu_media::tape::TapeHead {

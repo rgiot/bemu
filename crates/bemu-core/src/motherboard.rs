@@ -119,6 +119,11 @@ pub struct Motherboard {
     /// The memory write on the CPU's pins (/MREQ and /WR low) that already reached memory: a
     /// write is held for several ticks and counts once.
     memory_written: Option<(u16, u8)>,
+    /// TRANSITION (experiment, `BEMU_GA_MWE`): a memory write waiting for the period on which
+    /// the Gate Array of the schematic strobes the RAM (/MWE), and the video byte the RAM put
+    /// out on the last video /CAS (`BEMU_GA_VRD`).
+    write_waiting: Option<(u16, u8, bool)>,
+    video_read: u8,
     /// Ticks the CPU's I/O cycle has been held by the ASIC (a DMA LOAD on the PSG), and whether
     /// the PSG was seen held since.
     io_hold_ticks: u32,
@@ -248,6 +253,8 @@ impl Default for Motherboard {
             floating_bus: 0xff,
             io_hold_ticks: 0,
             memory_written: None,
+            write_waiting: None,
+            video_read: 0xff,
             io_hold_seen_busy: false,
             cached_input_byte: 0xff,
             input_ticks: 0,
@@ -673,6 +680,17 @@ impl MotherboardBuilder {
 }
 
 // Fields access
+/// TRANSITION: a knob of the experiments on the Gate Array of the schematic, read once from the
+/// environment (`BEMU_GA_MWE`, `BEMU_GA_VRD`).
+fn experiment(name: &'static str) -> Option<u8> {
+    use std::sync::OnceLock;
+    static KNOBS: OnceLock<[Option<u8>; 2]> = OnceLock::new();
+    let knobs = KNOBS.get_or_init(|| {
+        ["BEMU_GA_MWE", "BEMU_GA_VRD"].map(|n| std::env::var(n).ok().and_then(|v| v.parse().ok()))
+    });
+    knobs[usize::from(name == "BEMU_GA_VRD")]
+}
+
 impl Motherboard {
     #[inline]
     pub fn cpu(&self) -> &Z80 {
@@ -1304,9 +1322,22 @@ impl Motherboard {
 
         // TRANSITION: the Gate Array of the schematic, when fitted (see `GateArray::schematic`)
         if let Some(chip) = self.ga.schematic() {
-            let video = if chip.takes_video_byte() {
+            let (period, cclk, takes) = (chip.period(), chip.cclk(), chip.takes_video_byte());
+            if experiment("BEMU_GA_MWE") == Some(period) {
+                if let Some((addr, byte, taken)) = self.write_waiting.take() {
+                    self.write_memory_now(addr, byte, taken);
+                }
+            }
+            let video = if experiment("BEMU_GA_VRD").is_some() {
+                // the RAM puts the byte out when the video /CAS falls (periods 3 and 7)
+                if period == 3 || period == 7 {
+                    let address = self.crtc.get_address_from_pins() & !1 | u16::from(period == 7);
+                    self.video_read = self.read_video_ram_byte(address);
+                }
+                self.video_read
+            } else if takes {
                 // (the address bit 0 of a video byte is CCLK)
-                let address = self.crtc.get_address_from_pins() & !1 | u16::from(chip.cclk());
+                let address = self.crtc.get_address_from_pins() & !1 | u16::from(cclk);
                 self.read_video_ram_byte(address)
             } else {
                 0xff
@@ -1356,7 +1387,14 @@ impl Motherboard {
             // the write reaches memory when /WR goes active: the Z80 times it (see
             // `Z80::show_late_write`) and holds it, so it counts once
             if self.memory_written != Some((addr, byte)) {
-                self.write_memory_now(addr, byte, taken);
+                if experiment("BEMU_GA_MWE").is_some() && self.ga.schematic().is_some() {
+                    if let Some((addr, byte, taken)) = self.write_waiting.take() {
+                        self.write_memory_now(addr, byte, taken);
+                    }
+                    self.write_waiting = Some((addr, byte, taken));
+                } else {
+                    self.write_memory_now(addr, byte, taken);
+                }
                 self.memory_written = Some((addr, byte));
             }
             self.io_write_serviced = false;
@@ -3260,6 +3298,43 @@ mod test {
         }
         for ((name, rises, period), count) in seen {
             println!("{name:14} {} seen by the edge that ends period {period:2}: {count}", if rises { "rise" } else { "fall" });
+        }
+    }
+
+    /// Exploration: for each memory write of the Z80, on which period /WR falls and rises,
+    /// and how many times the Gate Array of the schematic lowers /MWE meanwhile (a real
+    /// write is one /MWE, at period 14).
+    #[test]
+    #[ignore]
+    fn periods_of_the_memory_writes() {
+        use std::collections::BTreeMap;
+        let mut motherboard = MotherboardBuilder::default().build();
+        motherboard.ga.set_schematic(true);
+        let mut seen: BTreeMap<(u8, u8, u8), usize> = BTreeMap::new();
+        let (mut wr_before, mut mwe_before) = (true, true);
+        let (mut fall, mut mwes) = (0, 0);
+        for _ in 0..16 * 64 * 312 * 40 {
+            motherboard.tick();
+            let chip = motherboard.ga.schematic().unwrap();
+            let period = (chip.period() + 15) % 16;
+            let mwe = chip.mwe_n();
+            let cpu = &motherboard.cpu;
+            let wr = cpu.get_pin(Z80Pin::Neg_WR) || cpu.get_pin(Z80Pin::Neg_MREQ);
+            if !wr && wr_before {
+                fall = period;
+                mwes = 0;
+            }
+            if !wr && !mwe && mwe_before {
+                mwes += 1;
+            }
+            if wr && !wr_before {
+                *seen.entry((fall, period, mwes)).or_default() += 1;
+            }
+            wr_before = wr;
+            mwe_before = mwe;
+        }
+        for ((fall, rise, mwes), count) in seen {
+            println!("/WR falls ending period {fall:2}, rises ending {rise:2}, {mwes} /MWE: {count}");
         }
     }
 
