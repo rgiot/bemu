@@ -1218,11 +1218,10 @@ impl Motherboard {
         // the paper end) a pixel late - the first pixel of the next fetched
         // byte leaked at the right edge of every line and the first pixel of
         // the line was lost.
-        let second_byte = self.ga.get_pin(GateArrayPin::CCLK);
-        let display = self.crtc.get_pin(CrtcPin::DE)
-            && !(self.crtc.second_byte_is_border() && second_byte)
-            && !(self.crtc.r6_conflict_first_byte_is_border() && !second_byte);
-        self.ga.set_pin(GateArrayPin::DISPEN, display);
+        // (a wire: the CRTC moves DE itself within the characters of which one byte only is
+        // displayed, see `Crtc::drive_display`)
+        self.ga
+            .set_pin(GateArrayPin::DISPEN, self.crtc.get_pin(CrtcPin::DE));
         // Unlike the CRTC (whose is_activated() gates on CCLK - a genuinely
         // free-running clock unrelated to chip-select, since its internal
         // counters must advance regardless of CPU access), the PPI's
@@ -1260,21 +1259,10 @@ impl Motherboard {
                 asic.note_ga_interrupt(!self.ga.get_pin(GateArrayPin::INTERRUPT));
             }
         }
-        self.ga.set_last_idle_t(self.cpu.last_idle_t());
-        let cards_delay = self
-            .expansion_port
-            .as_ref()
-            .map_or(0, |port| port.interrupt_delay_ticks());
+        // (inside the ASIC of a CRTC 3 or 4, where the CRTC and the Gate Array are the same
+        // chip: never with a CRTC 0, 1 or 2)
         self.ga
-            .set_interrupt_skew(self.crtc.interrupt_skew_ticks() + cards_delay);
-        self.ga
-            .set_monitor_hsync_advance(self.crtc.hsync_late_ticks());
-        self.ga
-            .set_crtc_hsync_two_wide(self.crtc.hsync_blank_window());
-        self.ga
-            .set_crtc_hsync_restarted(self.crtc.hsync_restarted());
-        self.ga
-            .set_blank_window_late_ticks(self.crtc.blank_window_late_ticks());
+            .set_hsync_ends_with_line(self.crtc.hsync_ends_with_line());
         self.ga.tick();
         if self.ram_banking {
             self.pal.tick();
@@ -1319,6 +1307,11 @@ impl Motherboard {
 
         // Divides and distribute the 16Mhz clock for next round
         self.ga.manage_clocks();
+
+        // the INT wire, loaded by the cards: the Z80 sees the Gate Array pull it later
+        if let Some(port) = &mut self.expansion_port {
+            port.interrupt_wire(!self.ga.get_pin(GateArrayPin::INTERRUPT));
+        }
 
         // make the synchro between the pins of the various chips
         // TODO replace that by a real bus abstraction
@@ -1820,7 +1813,13 @@ impl Motherboard {
                 .as_ref()
                 .is_none_or(|port| port.get_pin(ExpansionPin::Neg_INT));
             let dma = self.asic.as_ref().is_some_and(|asic| asic.dma_interrupt());
-            let line = self.ga.get_pin(GateArrayPin::INTERRUPT) && card && !dma;
+            // (a card that loads the wire makes the Gate Array's pull late for the Z80)
+            let late = self
+                .expansion_port
+                .as_ref()
+                .is_some_and(|port| port.interrupt_is_late());
+            let ga = self.ga.get_pin(GateArrayPin::INTERRUPT) || late;
+            let line = ga && card && !dma;
             self.cpu.set_pin(Z80Pin::Neg_INT, line);
         }
         if ga_changed {
@@ -2795,7 +2794,7 @@ impl Motherboard {
     pub fn watch_syncs(&mut self, watch: bool) {
         self.sync_watch = watch.then(|| SyncWatch {
             vsync: self.crtc.get_pin(CrtcPin::VS),
-            hsync: self.crtc.get_pin(CrtcPin::HS),
+            hsync: self.crtc.hsync(),
             ..SyncWatch::default()
         });
     }
@@ -3043,6 +3042,188 @@ impl Motherboard {
 #[cfg(test)]
 mod test {
     use super::*;
+
+    /// The Gate Array reads how late an HSYNC is on its own clock (R2.JIT): an HSYNC raised
+    /// with the character clock reaches its pin on `HSYNC_RISE_CLOCK`.
+    #[test]
+    fn a_normal_hsync_reaches_the_gate_array_on_its_known_clock_step() {
+        // (ticks after `HSYNC_RISE_CLOCK`: each chip's output delay)
+        for (crtc_type, delay) in [(CrtcType::Crtc0, 1), (CrtcType::Crtc1A, 2), (CrtcType::Crtc2, 0)] {
+            let mut builder = MotherboardBuilder::default();
+            builder.set_crtc(crtc_type);
+            let mut motherboard = builder.build();
+            let mut rises = 0;
+            let mut before = false;
+            for _ in 0..16 * 64 * 20 {
+                motherboard.tick();
+                let hsync = motherboard.ga.get_pin(GateArrayPin::HSYNC);
+                if hsync && !before {
+                    rises += 1;
+                    assert_eq!(
+                        motherboard.ga.clock,
+                        bemu_chips::ga::HSYNC_RISE_CLOCK + delay,
+                        "{crtc_type:?}"
+                    );
+                }
+                before = hsync;
+            }
+            assert!(rises >= 15, "{crtc_type:?}: {rises} HSYNCs");
+        }
+    }
+
+    /// An HSYNC of two characters (R3l=2), as the Gate Array has it on its HSYNC pin: two
+    /// characters high, after the output delay of the chip, and nothing else. The CRTC 0's is
+    /// no different from the others' (doc/R3-2-CRTC0.md).
+    #[test]
+    fn an_hsync_of_two_characters_as_the_gate_array_sees_it() {
+        let expected = "################################";
+        for (crtc_type, rise) in [
+            (CrtcType::Crtc0, bemu_chips::ga::HSYNC_RISE_CLOCK + 1),
+            (CrtcType::Crtc1A, bemu_chips::ga::HSYNC_RISE_CLOCK + 2),
+            (CrtcType::Crtc2, bemu_chips::ga::HSYNC_RISE_CLOCK),
+        ] {
+            let mut builder = MotherboardBuilder::default();
+            builder.set_crtc(crtc_type);
+            let mut motherboard = builder.build();
+            // (the firmware sets the CRTC up as it starts, R3 included: the HSYNCs are looked at
+            // once R3 has been ours for three lines, and from the start again if it is taken
+            // back)
+            let mut settled = 0;
+            let mut waves = Vec::new();
+            let mut wave = String::new();
+            let mut lows = 0;
+            for _ in 0..16 * 64 * 400 {
+                if waves.len() == 20 {
+                    break;
+                }
+                if motherboard.crtc.regs_r(3) & 0x0f != 2 {
+                    motherboard.crtc.do_write_register(3, 0x82);
+                    settled = 0;
+                    waves.clear();
+                    wave.clear();
+                }
+                motherboard.tick();
+                settled += 1;
+                let hsync = motherboard.ga.get_pin(GateArrayPin::HSYNC);
+                if settled < 16 * 64 * 3 || (wave.is_empty() && settled == 16 * 64 * 3 && hsync) {
+                    settled = settled.min(16 * 64 * 3 - 1);
+                    continue;
+                }
+                if hsync && wave.is_empty() {
+                    assert_eq!(motherboard.ga.clock, rise, "{crtc_type:?}");
+                }
+                if hsync {
+                    wave.extend(std::iter::repeat_n('.', lows));
+                    wave.push('#');
+                    lows = 0;
+                } else if !wave.is_empty() {
+                    lows += 1;
+                    // (two ticks low: the HSYNC is over)
+                    if lows == 2 {
+                        waves.push(std::mem::take(&mut wave));
+                        lows = 0;
+                    }
+                }
+            }
+            assert!(waves.len() >= 15, "{crtc_type:?}: {} HSYNCs", waves.len());
+            for wave in waves {
+                assert_eq!(wave, expected, "{crtc_type:?}");
+            }
+        }
+    }
+
+    /// A card that loads the INT wire, as an M4 board does.
+    struct Load;
+
+    impl ExpansionDevice for Load {
+        fn tick(&mut self, _port: &mut ExpansionPort) {}
+
+        fn delays_interrupt(&self) -> bool {
+            true
+        }
+
+        fn as_any(&self) -> &dyn std::any::Any {
+            self
+        }
+
+        fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+            self
+        }
+    }
+
+    /// The step of the Gate Array's clock on which it pulls INT, and the step on which the Z80
+    /// sees it (it looks every 4 ticks), on a machine that runs its firmware, with or without
+    /// a card that loads the INT wire.
+    fn interrupt_steps(crtc_type: CrtcType, loaded: bool) -> (u8, u8) {
+        let mut builder = MotherboardBuilder::default();
+        builder.set_crtc(crtc_type);
+        let mut motherboard = builder.build();
+        if loaded {
+            motherboard.plug_expansion(Box::new(Load));
+        }
+        let mut pulled_on = None;
+        let mut pulled_before = false;
+        for _ in 0..16 * 64 * 312 * 4 {
+            // (the Gate Array does this tick on step `step`)
+            let step = motherboard.ga.clock;
+            motherboard.tick();
+            let pulled = !motherboard.ga.get_pin(GateArrayPin::INTERRUPT);
+            if pulled && !pulled_before {
+                pulled_on = Some(step);
+            }
+            pulled_before = pulled;
+            if let Some(pulled_on) = pulled_on {
+                if !motherboard.cpu.get_pin(Z80Pin::Neg_INT) {
+                    // the Z80's pin is low from the end of this tick: the Z80 reads it on the
+                    // first of the steps 2, 6, 10 and 14 after this one
+                    return (pulled_on, ((step + 2) / 4 * 4 + 2) % 16);
+                }
+            }
+        }
+        panic!("{crtc_type:?}: no interrupt");
+    }
+
+    /// The Gate Array times its interrupt from its HSYNC pin, which each CRTC moves after its
+    /// own delay: nothing else tells it which chip is fitted. The CRTC 2 and the CRTC 0 give
+    /// the Z80 the same T-state, the CRTC 1 the next one. A card that loads the INT wire makes
+    /// the CRTC 0's interrupt miss its T-state, not the CRTC 2's.
+    #[test]
+    fn the_interrupt_step_comes_from_the_crtc_hs_pin() {
+        assert_eq!(interrupt_steps(CrtcType::Crtc2, false), (4, 6));
+        assert_eq!(interrupt_steps(CrtcType::Crtc0, false), (5, 6));
+        assert_eq!(interrupt_steps(CrtcType::Crtc1A, false), (6, 10));
+        assert_eq!(interrupt_steps(CrtcType::Crtc3, false), (5, 6));
+        assert_eq!(interrupt_steps(CrtcType::Crtc2, true), (4, 6));
+        assert_eq!(interrupt_steps(CrtcType::Crtc0, true), (5, 10));
+        assert_eq!(interrupt_steps(CrtcType::Crtc1A, true), (6, 10));
+    }
+
+    /// The CRTC moves DE in the middle of a character by its own count of the ticks since the
+    /// character clock edge: that middle is where the Gate Array's CCLK pin changes level.
+    #[test]
+    fn the_crtc_half_character_is_the_other_edge_of_cclk() {
+        for crtc_type in [
+            CrtcType::Crtc0,
+            CrtcType::Crtc1A,
+            CrtcType::Crtc2,
+            CrtcType::Crtc3,
+            CrtcType::Crtc4,
+        ] {
+            let mut builder = MotherboardBuilder::default();
+            builder.set_crtc(crtc_type);
+            let mut motherboard = builder.build();
+            for _ in 0..16 * 64 * 4 {
+                motherboard.tick();
+                // (after a tick, the Gate Array's pins are those of the next one)
+                let next_phase = (motherboard.crtc.phase_ticks() + 1) % 16;
+                assert_eq!(
+                    motherboard.ga.get_pin(GateArrayPin::CCLK),
+                    next_phase >= 8,
+                    "{crtc_type:?}"
+                );
+            }
+        }
+    }
 
     #[test]
     fn test_pins_consistency() {

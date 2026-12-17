@@ -413,31 +413,47 @@ pub trait CrtcChip: Debug + Send {
         true
     }
 
-    /// ACCC §15.3.4: and CRTC 1 drops the signal and raises it again too fast to be seen, so the
-    /// Gate Array counts that second HSYNC from there. The others hold it, in one piece.
-    fn shows_chained_hsync_to_ga(&self) -> bool {
+    /// ACCC §15.3.4: and CRTC 1 drops the HS pin and raises it again too fast to be seen on the
+    /// screen (one tick here), which is enough for the Gate Array to count a second HSYNC from
+    /// there. The others hold the pin up, in one piece.
+    fn drops_hs_between_chained_hsyncs(&self) -> bool {
         false
     }
 
-    /// A character of the running HSYNC has been counted (C3l is up to date).
-    fn hsync_counted(&mut self, _core: &mut Core) {}
+    /// Ticks between the chip deciding its HSYNC, on its character clock or on a register
+    /// write, and the HS pin showing it (see `Core::drive_hs`). The chips are not equally fast:
+    /// the CRTC 2 is the fastest (0), then the CRTC 0 (1), then the CRTC 1 (2).
+    ///
+    /// The order and the step of one tick are ACCC 14.7.1's: the black of the HSYNC starts on
+    /// the 4th mode-2 pixel of the character with a CRTC 2, the 5th with a CRTC 0, the 6th
+    /// with a CRTC 1. And ACCC 27.7.2: the HSYNC ends "more or less late on a 1/16th MHz
+    /// scale", which is what makes the Gate Array's interrupt come on another T-state of the
+    /// Z80 from a chip to another. The Gate Array times its interrupt from the pin's fall and
+    /// the Z80 looks at it every 4 ticks: with a CRTC 2 or a CRTC 0 it is in time for the same
+    /// T-state, with a CRTC 1 it waits for the next one. Seen on real machines: Shaker DI A's
+    /// "HSYNC OFF on 0/16 MHz" column for the CRTC 0 (SET n,(IX+n'): #40, CP (IX+n): C2/C2),
+    /// the user's photos of INTPOS2 and INTREP for the CRTC 1 and 2 (the CRTC 2's interrupt
+    /// lands a microsecond earlier in some alignments than the CRTC 1's, the same program and
+    /// the same R3). And with a card that slows the INT wire by a tick (an M4), the CRTC 0's
+    /// interrupt misses its T-state and the CRTC 2's does not (INTPOS, see
+    /// `LOADED_INTERRUPT_DELAY_TICKS`).
+    ///
+    /// (The picture does not show these delays here: the Gate Array takes its HSYNC pin in on
+    /// one tick in four, see `HSYNC_SAMPLE_CLOCK` in the Gate Array.)
+    ///
+    /// 1 is the CRTC 0's, and the ASICs' (ACCC 27.7.2: the CRTCs 2, 3 and 4 generally give the
+    /// CRTC 0's results).
+    fn hs_output_delay_ticks(&self) -> u8 {
+        1
+    }
 
     /// The HSYNC has just ended (its last character).
     fn hsync_ended(&mut self, _core: &mut Core) {}
-
-    /// Each character, once the HSYNC count is done and before C0 moves.
-    fn character_starts(&mut self, _core: &mut Core) {}
-
-    /// Before C0=R2 is looked at, each character.
-    fn before_hsync_check(&mut self, _core: &mut Core) {}
 
     /// C0=R2 does not start an HSYNC on this character.
     fn hsync_start_blocked(&self) -> bool {
         false
     }
-
-    /// An HSYNC is starting (C0=R2).
-    fn hsync_starting(&mut self, _core: &mut Core) {}
 
     /// R3l rewritten now starts a new HSYNC that goes on counting C3l: the HSYNC ended on this
     /// character, where C0=R2 again (ACCC §15.3.3, CRTC 0).
@@ -445,35 +461,17 @@ pub trait CrtcChip: Debug + Send {
         false
     }
 
-    /// Ticks added to the delay between the end of the HSYNC and the Gate Array's INT line going
-    /// down: negative when this chip's interrupt comes earlier than the others'. Measured on real
-    /// machines (the user's photos of INTPOS2 and INTREP: on a CRTC 2 an interrupt lands one
-    /// microsecond earlier in some alignments than on a CRTC 1, the same program and the same R3).
-    /// It is read when the Gate Array sees the HSYNC end, `core` as it is then.
-    fn interrupt_skew_ticks(&self, _core: &Core) -> i32 {
-        0
+    /// The ASICs only (CRTC 3 and 4), which are the CRTC and the Gate Array in one chip: an
+    /// HSYNC that ends now ends, for the interrupt, with the line (see the ASIC's). The others
+    /// have no wire to say such a thing.
+    fn hsync_ends_with_line(&self, _core: &Core) -> bool {
+        false
     }
 
     /// An OUT to a port that also selects this chip for a read (A14=0, A9=A8=1) makes it drive the
     /// data bus against the Z80: the lines are ANDed (PALA14B: only the real 6128's CRTC 1 does it;
     /// the photos of a CRTC 0 and a CRTC 2 show the Z80's byte intact).
     fn drives_bus_in_a_write(&self) -> bool {
-        false
-    }
-
-    /// `Some(blank)` while R3l=2 on CRTC 0: the Gate Array's blanking follows this window
-    /// instead of the HSYNC pin.
-    /// Ticks by which the blanking window opened after the character it covers began.
-    fn blank_window_late_ticks(&self) -> u8 {
-        0
-    }
-
-    fn hsync_blank_window(&self, _core: &Core) -> Option<bool> {
-        None
-    }
-
-    /// R3l=2 on a CRTC 0: its HSYNC is too short for the monitor (see the Gate Array).
-    fn hsync_is_two_wide(&self, _core: &Core) -> bool {
         false
     }
 

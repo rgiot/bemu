@@ -105,9 +105,22 @@ const CARD_LINES_IDLE: u64 = ExpansionPin::Neg_INT as u64
     | ExpansionPin::Neg_RESET as u64
     | ExpansionPin::READY as u64;
 
-/// Ticks (16 MHz) by which a card drawing too much current delays the INT the Z80 sees: one T
-/// state (CLAUDESTRAD's LISEZMOI: "carte M4 branchee : elle retarde l'interruption d'un top").
-pub const LOADED_INTERRUPT_DELAY_TICKS: i32 = 4;
+/// Ticks (16 MHz) a card drawing too much current adds to the INT wire, between the Gate Array's
+/// pin and the Z80's (see [`ExpansionPort::interrupt_wire`]).
+///
+/// What is measured is one T-state: CLAUDESTRAD's LISEZMOI, "carte M4 branchee : elle retarde
+/// l'interruption d'un top". The Z80 looks at INT once per T-state (every 4 ticks), so a wire
+/// only one tick slower is enough to make it miss a T-state, when the Gate Array pulls INT just
+/// before the Z80 looks. That is the case on a CRTC 0. On a CRTC 2 the HSYNC pin falls a tick
+/// sooner (see `CrtcChip::hs_output_delay_ticks`), the Gate Array pulls INT a tick sooner, and
+/// the Z80 still sees it in time with the card, as on the real machine (INTPOS on a CRTC 2 with
+/// an M4 gives the results of a CRTC 0 without one). A wire 2 ticks slower would make it late
+/// there too. On a CRTC 1 the Z80 already waits for the next T-state without a card, and a tick
+/// more on the wire changes nothing (no measure of a CRTC 1 with an M4 says otherwise).
+///
+/// It is a property of the wire, not of a chip: the Gate Array pulls its pin at the same instant
+/// with or without the card.
+pub const LOADED_INTERRUPT_DELAY_TICKS: u8 = 1;
 
 /// A card plugged on the expansion port.
 /// What a device (a card on the expansion port, a device on the printer or the joystick port)
@@ -243,6 +256,8 @@ pub trait ExpansionDevice: Any {
     /// The card draws so much current that the Z80 sees the Gate Array's INT later (by
     /// [`LOADED_INTERRUPT_DELAY_TICKS`]): an M4 board does (CLAUDESTRAD's measures, with and
     /// without one). Not a delay per card: a bus loaded once or twice is late the same way.
+    ///
+    /// This is the card's electrical load, fixed when it is plugged: not a state it shares.
     fn delays_interrupt(&self) -> bool {
         false
     }
@@ -292,6 +307,13 @@ pub struct ExpansionPort {
     pins: PinsBuffer,
     /// A card drives the data bus this tick.
     data_driven: bool,
+    /// Ticks the Gate Array has pulled INT for, counted up to the wire's delay (see
+    /// [`ExpansionPort::interrupt_wire`]).
+    #[serde(default)]
+    int_pulled_ticks: u8,
+    /// See [`ExpansionPort::interrupt_is_late`].
+    #[serde(default)]
+    int_late: bool,
     /// The cards keep their own state ([`DeviceState`]), not the port.
     #[serde(skip)]
     devices: Vec<Box<dyn ExpansionDevice>>,
@@ -303,6 +325,8 @@ impl Default for ExpansionPort {
         Self {
             pins: PinsBuffer(CARD_LINES_IDLE, CARD_LINES_IDLE),
             data_driven: false,
+            int_pulled_ticks: 0,
+            int_late: false,
             devices: Vec::new(),
         }
     }
@@ -374,12 +398,40 @@ impl ExpansionPort {
 
     /// How much later the cards plugged make the Z80 see INT (see
     /// [`ExpansionDevice::delays_interrupt`]).
-    pub fn interrupt_delay_ticks(&self) -> i32 {
+    pub fn interrupt_delay_ticks(&self) -> u8 {
         if self.devices.iter().any(|d| d.delays_interrupt()) {
             LOADED_INTERRUPT_DELAY_TICKS
         } else {
             0
         }
+    }
+
+    /// The INT wire between the Gate Array and the Z80, once a tick: `pulled` is the Gate
+    /// Array's pin (it asks for an interrupt). [`Self::interrupt_is_late`] then tells whether
+    /// the Z80's pin does not see it yet.
+    ///
+    /// A loaded wire is slow to go down: the Z80 sees the request only once the Gate Array has
+    /// pulled for [`LOADED_INTERRUPT_DELAY_TICKS`] ticks more than on a bare machine. When the
+    /// Gate Array lets go (the Z80 acknowledged), the Z80 sees it at once, as on a bare
+    /// machine: CLAUDESTRAD measures the start of the interrupt only.
+    ///
+    /// The Gate Array knows nothing of this: its pin moves at the same tick with or without a
+    /// card, only the wire differs.
+    pub fn interrupt_wire(&mut self, pulled: bool) {
+        let delay = self.interrupt_delay_ticks();
+        self.int_late = pulled && self.int_pulled_ticks < delay;
+        self.int_pulled_ticks = if self.int_late {
+            self.int_pulled_ticks + 1
+        } else if pulled {
+            delay
+        } else {
+            0
+        };
+    }
+
+    /// The Gate Array pulls INT and the loaded wire has not brought it to the Z80 yet.
+    pub fn interrupt_is_late(&self) -> bool {
+        self.int_late
     }
 
     /// Take the first card of type `T` off the port (the cards after it move up the chain).

@@ -20,6 +20,10 @@ use std::ops::{Deref, DerefMut};
 
 use bemu_base::chip::*;
 
+/// Ticks (16 MHz) from the character clock edge the CRTC counts on to its other edge: the middle
+/// of the character, where the Gate Array goes from its first video byte to the second.
+const HALF_CHARACTER_TICKS: u8 = 8;
+
 #[allow(non_camel_case_types)]
 #[derive(Copy, Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 #[repr(u64)]
@@ -415,7 +419,7 @@ impl Crtc {
                 let horizontal_border = self.core.horizontal_border(now);
                 let vertical_border = self.chip.border_r6(&mut self.core);
                 self.core
-                    .set_pin(CrtcPin::DE, !(horizontal_border || vertical_border));
+                    .set_display(!(horizontal_border || vertical_border));
             }
         }
 
@@ -433,7 +437,7 @@ impl Crtc {
                 && !(new_r3l == 0 && self.chip.hsync_width(0).is_some());
             let cancelled = new_r3l == 0 && self.chip.zero_r3_cancels_running_hsync();
             if jit || cancelled {
-                self.core.off(CrtcPin::HS);
+                self.core.stop_hsync();
             }
         }
         // ACCC §15.3.3, CRTC 0: two HSYNCs do not chain when C0=R2 comes back on the character
@@ -447,12 +451,7 @@ impl Crtc {
             && self.chip.r3_write_restarts_hsync(&self.core)
         {
             let core = &mut self.core;
-            core.on(CrtcPin::HS);
-            core.hsync_late_ticks = if core.phase_ticks == 0 {
-                16
-            } else {
-                core.phase_ticks
-            };
+            core.start_hsync();
         }
         // ACCC §17.5: R1=0 written after C0=0 is too late for this line
         if r == 1
@@ -471,7 +470,7 @@ impl Crtc {
             self.core.r1_latch = true;
             if let DisplaySkew::Delayed(chars) = self.chip.display_skew(self.core.regs[8]) {
                 if self.core.border_history[usize::from(chars)] {
-                    self.core.set_pin(CrtcPin::DE, false);
+                    self.core.set_display(false);
                 }
             }
         }
@@ -488,21 +487,17 @@ impl Crtc {
         {
             let core = &mut self.core;
             core.hsc = 0;
-            core.on(CrtcPin::HS);
+            core.start_hsync();
             core.hdc = 0;
-            // a write on the clock edge is taken before the character is counted: at the end of
-            // the previous one
-            core.hsync_late_ticks = if core.phase_ticks == 0 {
-                16
-            } else {
-                core.phase_ticks
-            };
+            // (the pin rises part-way through the character: the Gate Array reads how late on
+            // its own clock, see `GateArray::monitor_hsync_advance`)
         }
     }
 
     /// The motherboard tells where in the character clock this tick falls (every tick).
     pub fn set_phase_ticks(&mut self, phase: u8) {
         self.core.phase_ticks = phase;
+        self.core.next_tick();
         if self.get_pin(CrtcPin::CS) || self.get_pin(CrtcPin::EN) || self.get_pin(CrtcPin::RW) {
             self.core.write_taken = false;
             self.core.write_held_ticks = 0;
@@ -521,6 +516,7 @@ impl Crtc {
                 None => self.writes_queued = false,
             }
         }
+        self.drive_pins();
     }
 
     /// See [`CrtcChip::takes_edge_write_before_character`].
@@ -532,20 +528,10 @@ impl Crtc {
         self.core.phase_ticks
     }
 
-    /// The HSYNC ended and started again on this character without its signal being seen low
-    /// (see [`CrtcChip::shows_chained_hsync_to_ga`]): true for the whole character.
-    pub fn hsync_restarted(&self) -> bool {
-        self.core.hsync_restarted
-    }
 
-    /// Ticks by which the running HSYNC started late (R2.JIT), else 0.
-    pub fn hsync_late_ticks(&self) -> u8 {
-        self.core.hsync_late_ticks
-    }
-
-    /// See [`CrtcChip::interrupt_skew_ticks`].
-    pub fn interrupt_skew_ticks(&self) -> i32 {
-        self.chip.interrupt_skew_ticks(&self.core)
+    /// See [`CrtcChip::hsync_ends_with_line`].
+    pub fn hsync_ends_with_line(&self) -> bool {
+        self.chip.hsync_ends_with_line(&self.core)
     }
 
     /// Start recording the register writes (diagnostics).
@@ -576,11 +562,11 @@ impl Crtc {
     /// ACCC 17.6.2: on this character (C0=R0 reached with the display still
     /// on) only the first of its two bytes carries video, the second is
     /// BORDER (CRTC 0 and 2, without an R8 display skew).
-    pub fn second_byte_is_border(&self) -> bool {
+    fn second_byte_is_border(&self) -> bool {
         let skew = (self.regs[8] >> 4) & 3;
         self.chip.anticipates_border_byte()
             && self.hcc == self.regs[0]
-            && self.get_pin(CrtcPin::DE)
+            && self.core.display
             && (skew == 0 || skew == 3)
     }
 
@@ -588,12 +574,40 @@ impl Crtc {
     /// alternate a byte of BORDER and a byte of video as long as R1 has not
     /// been reached. On the screen the BORDER byte comes first (Shaker B7 I,
     /// real CPC).
-    pub fn r6_conflict_first_byte_is_border(&self) -> bool {
+    fn r6_conflict_first_byte_is_border(&self) -> bool {
         self.chip.has_r6_zero_conflict()
             && self.vcc == 0
             && self.vlc == 0
             && self.regs[6] == 0
-            && self.get_pin(CrtcPin::DE)
+            && self.core.display
+    }
+
+    /// Puts the display enable on the DE pin for this tick.
+    ///
+    /// A character is two video bytes: the Gate Array fetches one in each half of the character
+    /// clock, and blanks a byte when DE is low as it fetches it. Most characters are displayed or
+    /// BORDER as a whole. On two kinds of characters the chip moves DE in the middle, when the
+    /// character clock changes level (the CRTC sees both edges of CCLK on its pin):
+    /// - C0=R0 with the display still on (CRTC 0 and 2, ACCC 17.6.2): DE falls for the second
+    ///   byte;
+    /// - the first line of a frame with R6=0 (CRTC 0 and 2, ACCC 18.3.2): DE is low for the
+    ///   first byte and comes up for the second.
+    ///
+    /// The motherboard used to read these two conditions inside the chip and to mix them with DE
+    /// for the Gate Array. The chip now drives its pin itself, and the Gate Array's DISPEN is
+    /// that pin and nothing else.
+    fn drive_display(&mut self) {
+        let second_byte = self.core.phase_ticks >= HALF_CHARACTER_TICKS;
+        let on = self.core.display
+            && !(second_byte && self.second_byte_is_border())
+            && !(!second_byte && self.r6_conflict_first_byte_is_border());
+        self.core.set_pin(CrtcPin::DE, on);
+    }
+
+    /// The chip's outputs for this tick, once it has done its work.
+    fn drive_pins(&mut self) {
+        self.drive_display();
+        self.core.drive_hs(self.chip.hs_output_delay_ticks());
     }
 
     /// The CRTC 0 "last line of the frame" state (diagnostics).
@@ -623,16 +637,6 @@ impl Crtc {
         self.chip.vsync_width(self.regs[3])
     }
 
-    /// `Some(blank)` while R3l=2: the Gate Array's blanking follows this window instead of the HSYNC pin
-    pub fn hsync_blank_window(&self) -> Option<bool> {
-        self.chip.hsync_blank_window(&self.core)
-    }
-
-    /// See [`CrtcChip::blank_window_late_ticks`].
-    pub fn blank_window_late_ticks(&self) -> u8 {
-        self.chip.blank_window_late_ticks()
-    }
-
     /// HSync width in chars; `None` when no HSYNC is produced.
     fn hsync_width(&self) -> Option<u8> {
         self.chip.hsync_width(self.regs[3])
@@ -647,18 +651,16 @@ impl Crtc {
         // ACCC §14.5: C3l is a 4-bit counter. Lowering R3l below it during HSYNC (R3.JIT) makes
         // it count up to 15 and come back round: 0 is only the value that is "never early to
         // reach". (CRTC 1 cancels the HSYNC when R3l=0 is written, in `write_register`.)
+        core.hs_glitch = false;
         let hsync_before = core.hsync();
-        core.hsync_restarted = false;
         if core.hsync() {
             core.hsc = (core.hsc + 1) & 0x0f;
-            chip.hsync_counted(core);
             let r3l = core.regs[3] & 0x0f;
             if core.hsc == r3l {
                 chip.hsync_ended(core);
-                core.off(CrtcPin::HS);
+                core.stop_hsync();
             }
         }
-        chip.character_starts(core);
 
         core.hcc = core.hcc.wrapping_add(1);
         core.hdc = core.hdc.wrapping_add(1);
@@ -764,25 +766,24 @@ impl Crtc {
         core.border_history[0] = by_r1 || replaced_by_r0;
         let horizontal_border = core.horizontal_border(skew);
         let vertical_border = chip.border_r6(core);
-        core.set_pin(CrtcPin::DE, !(horizontal_border || vertical_border));
+        core.set_display(!(horizontal_border || vertical_border));
 
         // ACCC 15.1: during a HSYNC the C0=R2 condition is not managed, so a HSYNC cannot restart
         // within a HSYNC (and a zero width produces none on the chips that treat it that way)
-        chip.before_hsync_check(core);
         if core.hcc == core.regs[2]
             && !core.hsync()
             && !chip.hsync_start_blocked()
             && chip.hsync_width(core.regs[3]).is_some()
         {
-            chip.hsync_starting(core);
             // ACCC §15.3.4: C0=R2 on the character the HSYNC ends: C3l is not zeroed
             if hsync_before && chip.keeps_c3_when_hsync_chains() {
-                core.hsync_restarted = chip.shows_chained_hsync_to_ga();
+                // (the pin goes low for a tick, though the HSYNC runs again)
+                core.hs_glitch = chip.drops_hs_between_chained_hsyncs();
+                core.start_hsync();
             } else {
                 core.hsc = 0;
+                core.start_hsync();
             }
-            core.on(CrtcPin::HS);
-            core.hsync_late_ticks = 0;
             core.hdc = 0;
         }
 
@@ -917,7 +918,7 @@ impl Crtc {
         core.in_vertical_adjust = c.in_vertical_adjust;
         core.vsync_running = c.vsync;
         core.set_pin(CrtcPin::VS, c.vsync);
-        core.set_pin(CrtcPin::HS, c.hsync);
+        core.restore_hsync(c.hsync);
         self.chip.restored(&mut self.core);
         // VMA as the standard frame has it: the row starts R1 characters after the previous one
         let row = if c.in_vertical_adjust {
@@ -964,7 +965,7 @@ impl Crtc {
     /// the displayed area, MA on R14:R15 and RA within R10..R11, as R10's bits 6-5 make it blink
     /// (00 steady, 01 off, 10 every 16 fields, 11 every 32). The skew of R8 is not applied.
     pub fn cursor(&self) -> bool {
-        if !self.get_pin(CrtcPin::DE) {
+        if !self.core.display {
             return false;
         }
         let core = &self.core;
@@ -1031,11 +1032,13 @@ impl Chip for Crtc {
             (true, false) => self.status_register(),
             (true, true) => self.read_crtc_register(),
         };
+        self.drive_pins();
     }
 
     /// Execute the normal CRTC address behavior
     fn pre_tick(&mut self) {
         self.update_memory_address();
+        self.drive_pins();
     }
 
     fn reset(&mut self) {
@@ -1191,9 +1194,9 @@ mod test {
                     if crtc.hcc >= crtc.regs[2]
                         && crtc.hcc < crtc.regs[2] + crtc.hsync_width().unwrap()
                     {
-                        assert!(crtc.get_pin(CrtcPin::HS));
+                        assert!(crtc.hsync());
                     } else {
-                        assert!(!crtc.get_pin(CrtcPin::HS));
+                        assert!(!crtc.hsync());
                     }
 
                     // VSYNC duration is expressed in raster lines, not in character lines.
@@ -1292,14 +1295,15 @@ mod test {
             crtc.update_memory_address();
         }
         for _ in 0..6 {
-            assert!(!crtc.hsync_restarted());
+            assert!(!crtc.core.hs_glitch);
             crtc.update_memory_address();
         }
-        assert!(crtc.hsync() && crtc.hsync_restarted());
+        // the level sent to the pin is low, and the HSYNC runs again inside the chip
+        assert!(crtc.hsync() && crtc.core.hs_glitch);
         assert_eq!(crtc.hsc, 6);
         crtc.regs[3] = 1;
         let mut more = 0;
-        while crtc.hsync() && !(more > 0 && crtc.hsync_restarted()) {
+        while crtc.hsync() && !(more > 0 && crtc.core.hs_glitch) {
             more += 1;
             assert!(more <= 16, "HSYNC never ended");
             crtc.update_memory_address();
@@ -1323,7 +1327,7 @@ mod test {
             let mut length = 0;
             while crtc.hsync() {
                 length += 1;
-                assert!(!crtc.hsync_restarted());
+                assert!(!crtc.core.hs_glitch, "{kind:?}: the pin dropped");
                 assert!(length <= 40, "{kind:?}: HSYNC never ended");
                 crtc.update_memory_address();
             }
@@ -1867,24 +1871,146 @@ mod test {
             (CrtcType::Crtc2, true),
         ] {
             let mut crtc = crtc_with(crtc_type, &[(3, 0x8a)]);
-            while !(crtc.get_pin(CrtcPin::HS) && crtc.hsc == 4) {
+            while !(crtc.hsync() && crtc.hsc == 4) {
                 crtc.update_memory_address();
             }
             crtc.do_write_register(3, 0x80);
-            assert_eq!(crtc.get_pin(CrtcPin::HS), still_running, "{crtc_type:?}");
+            assert_eq!(crtc.hsync(), still_running, "{crtc_type:?}");
         }
     }
 
-    /// CRTC 0: R2 rewritten to the next character with R3l=2 still blanks one character
-    /// ahead of the HSYNC (Shaker AR B1).
+    /// The HS pin over one character, tick by tick, `write` being a register written on a
+    /// tick of it.
+    fn hs_of_character(crtc: &mut Crtc, write: Option<(u8, u8, u8)>) -> [bool; 16] {
+        let mut levels = [false; 16];
+        for (tick, level) in levels.iter_mut().enumerate() {
+            crtc.set_phase_ticks(tick as u8);
+            if tick == 0 {
+                crtc.pre_tick();
+            }
+            if let Some((_, r, v)) = write.filter(|&(at, ..)| usize::from(at) == tick) {
+                crtc.do_write_register(r, v);
+                crtc.drive_pins();
+            }
+            *level = crtc.get_pin(CrtcPin::HS);
+        }
+        levels
+    }
+
+    /// The HS pin from the character C0=`from` on, for `characters` characters.
+    fn hs_from(crtc: &mut Crtc, from: u8, characters: usize) -> Vec<bool> {
+        while crtc.hcc.wrapping_add(1) != from {
+            hs_of_character(crtc, None);
+        }
+        (0..characters)
+            .flat_map(|_| hs_of_character(crtc, None))
+            .collect()
+    }
+
+    /// `levels` as a string of `#` (high) and `.` (low).
+    fn drawn(levels: &[bool]) -> String {
+        levels.iter().map(|&high| if high { '#' } else { '.' }).collect()
+    }
+
+    /// An ordinary HSYNC is on the HS pin a tick after the chip starts it and ends it.
+    #[test]
+    fn test_crtc0_hs_pin_of_an_ordinary_hsync() {
+        let mut crtc = crtc_with(CrtcType::Crtc0, &[(2, 11), (3, 0x83)]);
+        let pin = hs_from(&mut crtc, 11, 4);
+        assert_eq!(
+            drawn(&pin),
+            ".################################################..............."
+        );
+    }
+
+    /// An HSYNC of two characters (R3l=2) is a plain pulse of 32 ticks on the HS pin of every
+    /// chip, after the chip's own output delay: the CRTC 0 does nothing special with it
+    /// (doc/R3-2-CRTC0.md).
+    #[test]
+    fn test_hs_pin_of_a_two_wide_hsync() {
+        for (kind, delay) in [(CrtcType::Crtc0, 1), (CrtcType::Crtc1A, 2), (CrtcType::Crtc2, 0)] {
+            let mut crtc = crtc_with(kind, &[(2, 11), (3, 0x82)]);
+            let pin = hs_from(&mut crtc, 10, 4);
+            let expected = format!(
+                "{}{}{}",
+                ".".repeat(16 + delay),
+                "#".repeat(32),
+                ".".repeat(16 - delay)
+            );
+            assert_eq!(drawn(&pin), expected, "{kind:?}");
+        }
+    }
+
+    /// CRTC 0: R2 rewritten to the next character with R3l=2 gives the same plain pulse
+    /// (Shaker AR B1).
     #[test]
     fn test_crtc0_two_wide_hsync_after_late_r2() {
-        let mut crtc = crtc_with(CrtcType::Crtc0, &[(3, 0x82)]);
-        while !(crtc.hcc == 10 && !crtc.get_pin(CrtcPin::HS)) {
-            crtc.update_memory_address();
+        let mut crtc = crtc_with(CrtcType::Crtc0, &[(2, 40), (3, 0x82)]);
+        while crtc.hcc != 9 {
+            hs_of_character(&mut crtc, None);
         }
-        crtc.do_write_register(2, 11);
-        assert_eq!(crtc.hsync_blank_window(), Some(true));
+        let mut pin = hs_of_character(&mut crtc, Some((4, 2, 11))).to_vec();
+        assert_eq!(crtc.hcc, 10);
+        pin.extend(hs_from(&mut crtc, 11, 3));
+        assert_eq!(
+            drawn(&pin),
+            format!("{}{}{}", ".".repeat(17), "#".repeat(32), ".".repeat(15))
+        );
+    }
+
+    /// CRTC 0: an HSYNC that starts with R3l=2 and whose R3 is raised on its first character
+    /// (HBL's main sync) is a plain pulse of the new length.
+    #[test]
+    fn test_crtc0_two_wide_hsync_made_wide() {
+        let mut crtc = crtc_with(CrtcType::Crtc0, &[(2, 11), (3, 0x82)]);
+        while crtc.hcc != 9 {
+            hs_of_character(&mut crtc, None);
+        }
+        let mut pin = hs_of_character(&mut crtc, None).to_vec();
+        pin.extend(hs_of_character(&mut crtc, Some((4, 3, 0x84))));
+        for _ in 0..4 {
+            pin.extend(hs_of_character(&mut crtc, None));
+        }
+        assert_eq!(
+            drawn(&pin),
+            format!("{}{}{}", ".".repeat(17), "#".repeat(64), ".".repeat(15))
+        );
+    }
+
+    /// CRTC 0: R3l=2 written on the character before the HSYNC (HBL's panel) gives the same
+    /// plain pulse of 32 ticks as an R3l=2 written long before.
+    #[test]
+    fn test_crtc0_hs_pin_of_a_two_wide_hsync_written_just_before() {
+        let mut crtc = crtc_with(CrtcType::Crtc0, &[(2, 11), (3, 0x87)]);
+        while crtc.hcc != 9 {
+            hs_of_character(&mut crtc, None);
+        }
+        hs_of_character(&mut crtc, Some((4, 3, 0x82)));
+        let pin = hs_from(&mut crtc, 11, 3);
+        assert_eq!(
+            drawn(&pin),
+            format!(".{}{}", "#".repeat(32), ".".repeat(15))
+        );
+    }
+
+    /// CRTC 0: R3l=2 written during the first character of an HSYNC (HBL's panel) makes it one
+    /// of two characters, and nothing else moves on the pin, whenever it is written.
+    #[test]
+    fn test_crtc0_hs_pin_of_an_hsync_made_two_wide() {
+        for written_on in [1, 4, 9] {
+            let mut crtc = crtc_with(CrtcType::Crtc0, &[(2, 11), (3, 0x87)]);
+            while crtc.hcc != 10 {
+                hs_of_character(&mut crtc, None);
+            }
+            let mut pin = hs_of_character(&mut crtc, Some((written_on, 3, 0x82))).to_vec();
+            pin.extend(hs_of_character(&mut crtc, None));
+            pin.extend(hs_of_character(&mut crtc, None));
+            assert_eq!(
+                drawn(&pin),
+                format!(".{}{}", "#".repeat(32), ".".repeat(15)),
+                "R3 written on tick {written_on}"
+            );
+        }
     }
 
     /// ASICs: R2 is not delayed like most registers, and an R2 equal to the character that is
@@ -1894,53 +2020,55 @@ mod test {
         for kind in [CrtcType::Crtc3, CrtcType::Crtc4] {
             for (r2, expected) in [(10, 0), (11, 2)] {
                 let mut crtc = crtc_with(kind, &[(3, 0x82)]);
-                while !(crtc.hcc == 10 && !crtc.get_pin(CrtcPin::HS)) {
+                while !(crtc.hcc == 10 && !crtc.hsync()) {
                     crtc.update_memory_address();
                 }
                 assert!(!crtc.chip.queue_write(2, r2, false), "R2 is taken at once");
                 crtc.do_write_register(2, r2);
-                assert!(!crtc.get_pin(CrtcPin::HS), "not on the character that ends");
+                assert!(!crtc.hsync(), "not on the character that ends");
                 let mut characters = 0;
                 for _ in 0..8 {
                     crtc.update_memory_address();
-                    characters += u32::from(crtc.get_pin(CrtcPin::HS));
+                    characters += u32::from(crtc.hsync());
                 }
                 assert_eq!(characters, expected, "{kind:?} R2={r2}");
             }
         }
     }
 
-    /// CRTC 0: an R2.JIT HSYNC with R3l=2 has no early window, it is blanked to its end
-    /// (Shaker AR A).
+    /// CRTC 0: an R2.JIT HSYNC with R3l=2 rises when R2 is written and ends where it would have:
+    /// 28 ticks on the pin (Shaker AR A).
     #[test]
     fn test_crtc0_two_wide_r2_jit_stays_blanked() {
-        let mut crtc = crtc_with(CrtcType::Crtc0, &[(3, 0x82)]);
-        while !(crtc.hcc == 10 && !crtc.get_pin(CrtcPin::HS)) {
-            crtc.update_memory_address();
+        let mut crtc = crtc_with(CrtcType::Crtc0, &[(2, 40), (3, 0x82)]);
+        while crtc.hcc != 9 {
+            hs_of_character(&mut crtc, None);
         }
-        crtc.do_write_register(2, 10);
-        let mut characters = 0;
-        while crtc.get_pin(CrtcPin::HS) {
-            assert_eq!(crtc.hsync_blank_window(), None, "{characters} characters on");
-            crtc.update_memory_address();
-            characters += 1;
-        }
-        assert_eq!(characters, 2);
+        let mut pin = hs_of_character(&mut crtc, Some((4, 2, 10))).to_vec();
+        assert_eq!(crtc.hcc, 10);
+        pin.extend(hs_of_character(&mut crtc, None));
+        pin.extend(hs_of_character(&mut crtc, None));
+        assert_eq!(
+            drawn(&pin),
+            ".....############################..............."
+        );
     }
 
-    /// CRTC 0: an HSYNC whose counter goes round past 2 and meets R3l=2 later is not a
-    /// two characters wide one: it stays blanked to its end (Shaker AY C).
+    /// CRTC 0: an HSYNC whose counter goes round past 2 and meets R3l=2 later keeps its pin
+    /// high to its end (Shaker AY C).
     #[test]
     fn test_crtc0_wrapped_hsync_ending_on_two() {
-        let mut crtc = crtc_with(CrtcType::Crtc0, &[(3, 0x8a)]);
-        while !(crtc.get_pin(CrtcPin::HS) && crtc.hsc == 4) {
-            crtc.update_memory_address();
+        let mut crtc = crtc_with(CrtcType::Crtc0, &[(2, 11), (3, 0x8a)]);
+        while !(crtc.hsync() && crtc.hsc == 4) {
+            hs_of_character(&mut crtc, None);
         }
         crtc.do_write_register(3, 0x82);
         let mut characters = 0;
-        while crtc.get_pin(CrtcPin::HS) {
-            assert_eq!(crtc.hsync_blank_window(), None, "{characters} characters on");
-            crtc.update_memory_address();
+        while crtc.hsync() {
+            let pin = hs_of_character(&mut crtc, None);
+            if crtc.hsync() {
+                assert_eq!(pin, [true; 16], "{characters} characters on");
+            }
             characters += 1;
         }
         assert_eq!(characters, 14);
