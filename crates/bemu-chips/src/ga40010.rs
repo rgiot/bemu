@@ -303,11 +303,6 @@ impl Ga40010 {
         self.shown_colour
     }
 
-    /// The video RAM's byte is taken at the end of this period: /CAS rises on the next one.
-    pub fn takes_video_byte(&self) -> bool {
-        self.period == 5 || self.period == 10
-    }
-
     /// The sixteen inks then the border, as colour numbers (the five bits written to the chip).
     pub fn palette(&self) -> [u8; 17] {
         std::array::from_fn(|pen| if pen < 16 { self.inks[pen] } else { self.border })
