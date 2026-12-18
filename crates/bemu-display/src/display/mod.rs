@@ -92,6 +92,15 @@ impl DisplayMode {
         }
     }
 
+    /// The monitor the picture is of: a GT64/GT65 takes its sync and black on the LUM output
+    /// (see [`bemu_core::monitor::MonitorModel`]); the others are shown as a CTM 644 sees the CPC.
+    pub fn monitor_model(self) -> bemu_core::monitor::MonitorModel {
+        match self {
+            Self::Crt(CrtProfile::Gt65) => bemu_core::monitor::MonitorModel::Gt65,
+            _ => bemu_core::monitor::MonitorModel::Ctm644,
+        }
+    }
+
     /// The next mode, cycling through all of them (what F9 does).
     pub fn next(self) -> Self {
         match self {
