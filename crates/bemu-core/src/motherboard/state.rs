@@ -8,7 +8,7 @@ use bemu_chips::expansion_port::DeviceState;
 
 /// The encoding of [`Motherboard::save_state`]: a state of another version is refused (the
 /// snapshot then loads from its standard chunks only).
-pub const STATE_VERSION: u32 = 4;
+pub const STATE_VERSION: u32 = 5;
 
 /// The tape deck's head, as saved: index, remaining, level, PLAY down.
 type SavedHead = Option<(u64, i64, bool, bool)>;
@@ -115,7 +115,7 @@ impl Motherboard {
             host_changes: _,
             host_edits: _,
             replaying: _,
-            video_read: _,
+            video_read,
         } = saved;
         if let (Some(deck), Some((index, remaining, high, playing))) = (&mut self.tape, head) {
             deck.set_head(bemu_media::tape::TapeHead {
@@ -126,6 +126,7 @@ impl Motherboard {
             });
         }
         self.cpu = cpu;
+        self.video_read = video_read;
         self.crtc = crtc;
         // whether the pixels are made is the host's choice, not the machine's
         let video = self.ga.video();

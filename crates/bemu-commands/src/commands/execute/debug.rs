@@ -313,7 +313,7 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             target
                 .motherboard_mut()
                 .ga_mut()
-                .set_ink(bemu_chips::ga::Pen::from(pen), bemu_chips::ga::Ink::from(ink));
+                .load_ink(bemu_chips::ga::Pen::from(pen), bemu_chips::ga::Ink::from(ink));
             done()
         }
         "ga-set-mode" => {
@@ -335,7 +335,7 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             target
                 .motherboard_mut()
                 .ga_mut()
-                .set_video_mode(bemu_chips::ga::VideoMode::from(mode));
+                .load_video_mode(bemu_chips::ga::VideoMode::from(mode));
             done()
         }
         "z80-set-register" => {

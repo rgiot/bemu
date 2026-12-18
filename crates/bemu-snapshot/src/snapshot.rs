@@ -475,15 +475,15 @@ fn load_gate_array(motherboard: &mut Motherboard, byte: &impl Fn(SnapshotFlag) -
     for pen in 0..=16u8 {
         let select = if pen == 16 { 0x10 } else { pen };
         let hardware_ink = byte(GA_PAL(Some(pen as usize))) & 0x1f;
-        ga.write_register(select);
-        ga.write_register(0x40 | hardware_ink);
+        ga.load_register(select);
+        ga.load_register(0x40 | hardware_ink);
     }
     // RMR: mode and ROM paging bits, forced into its address range (bit7
     // set, bit6 clear) the way real firmware always leaves it, per the
     // format's own documented convention.
-    ga.write_register(0x80 | (byte(GA_ROMCFG) & 0x1f));
+    ga.load_register(0x80 | (byte(GA_ROMCFG) & 0x1f));
     // the pen selected, as it was (the palette's writes above changed it)
-    ga.write_register(byte(GA_PEN) & 0x1f);
+    ga.load_register(byte(GA_PEN) & 0x1f);
     ga.set_r52(byte(GA_ISC));
 
     // The upper ROM page number is a separate latch (the ROM select port),

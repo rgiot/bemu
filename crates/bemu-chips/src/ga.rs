@@ -2171,6 +2171,9 @@ impl GateArray {
     /// Restore the interrupt counter (a snapshot's).
     pub fn set_r52(&mut self, value: u8) {
         self.r52 = Bit8Max6::from(value & 0x3f);
+        if let Some(chip) = &mut self.schematic {
+            chip.load_interrupt_count(value);
+        }
     }
 
     /// The ASICs only (CRTC 3 and 4), where the CRTC and the Gate Array are one chip, so this
@@ -2405,13 +2408,37 @@ impl Chip for GateArray {
 }
 
 impl GateArray {
-    /// Feed one byte through the gate array's own register-select logic,
-    /// the way an `OUT` to its port does (see [`Chip::execute_tick`]):
-    /// dispatches on its top bits to PENR/INKR/RMR. Public so a snapshot
-    /// loader can replay a `.SNA`'s recorded GA bytes exactly as the real
-    /// chip would have seen them, rather than reconstructing the resulting
-    /// pen/palette/mode state by hand.
-    pub fn write_register(&mut self, command: u8) {
+    /// A register as a snapshot or a debugger sets it, by no pin: the byte an `OUT` to the
+    /// chip's port would have written. A `.SNA`'s recorded bytes are replayed so, rather than
+    /// the pen, palette and mode rebuilt by hand. The Gate Array of the schematic, if fitted,
+    /// takes it too.
+    pub fn load_register(&mut self, command: u8) {
+        self.write_register(command);
+        if let Some(chip) = &mut self.schematic {
+            chip.load_register(command);
+        }
+    }
+
+    /// An ink changed by the debugger: see [`Self::load_register`].
+    pub fn load_ink(&mut self, pen: Pen, ink: Ink) {
+        let selected = self.penr.0;
+        self.load_register(pen.value());
+        self.load_register(0x40 | ink.hardware_number());
+        self.load_register(selected & 0x1f);
+    }
+
+    /// The mode changed by the debugger: see [`Self::load_register`].
+    pub fn load_video_mode(&mut self, mode: VideoMode) {
+        self.set_video_mode(mode);
+        if let Some(chip) = &mut self.schematic {
+            chip.load_register(0x80 | self.rmr.0 & 0x0f);
+        }
+    }
+
+    /// What an `OUT` to the chip's port does to its registers, for [`Self::load_register`]
+    /// and the automaton's own port (see [`Chip::execute_tick`]): dispatches on the top bits
+    /// to PENR/INKR/RMR.
+    fn write_register(&mut self, command: u8) {
         if PENR::is_addressed(command) {
             self.penr = PENR(command);
         } else if INKR::is_addressed(command) {

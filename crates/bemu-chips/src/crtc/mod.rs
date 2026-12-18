@@ -632,6 +632,7 @@ impl Crtc {
     fn drive_pins(&mut self) {
         self.drive_display();
         self.core.drive_hs(self.chip.hs_output_delay_ticks());
+        self.core.drive_vs(self.chip.hs_output_delay_ticks());
     }
 
     /// The CRTC 0 "last line of the frame" state (diagnostics).
@@ -723,7 +724,7 @@ impl Crtc {
                     core.vsc = (core.vsc + 1) & 0x0f;
                     if core.vsc == chip.vsync_width(core.regs[3]) & 0x0f {
                         core.vsync_running = false;
-                        core.off(CrtcPin::VS);
+                        core.set_vs(false);
                         core.vsync_ended_on_r7 = core.vcc == core.regs[7];
                     }
                 }
@@ -837,7 +838,7 @@ impl Crtc {
             let ghost = chip.ghost_vsync_during_hsync()
                 && core.regs[2] != 0
                 && (core.hsync() || hsync_before);
-            core.set_pin(CrtcPin::VS, !ghost);
+            core.set_vs(!ghost);
         }
         chip.after_vsync_check(core);
 
@@ -941,7 +942,7 @@ impl Crtc {
         core.vsc = c.vsc & 0x0f;
         core.in_vertical_adjust = c.in_vertical_adjust;
         core.vsync_running = c.vsync;
-        core.set_pin(CrtcPin::VS, c.vsync);
+        core.restore_vs(c.vsync);
         core.restore_hsync(c.hsync);
         self.chip.restored(&mut self.core);
         // VMA as the standard frame has it: the row starts R1 characters after the previous one
@@ -1231,9 +1232,9 @@ mod test {
                     let vsync_start = (crtc.regs[7] as u16) * (crtc.regs[9] as u16 + 1);
                     let vsync_end = vsync_start + crtc.vsync_height() as u16;
                     if raster_line >= vsync_start && raster_line < vsync_end {
-                        assert!(crtc.get_pin(CrtcPin::VS));
+                        assert!(crtc.core.vs_on);
                     } else {
-                        assert!(!crtc.get_pin(CrtcPin::VS));
+                        assert!(!crtc.core.vs_on);
                     }
 
                     // test for address
@@ -1790,15 +1791,15 @@ mod test {
         assert_eq!(ran, 16);
         for _ in 0..100_000 {
             crtc.update_memory_address();
-            assert!(!crtc.get_pin(CrtcPin::VS));
+            assert!(!crtc.core.vs_on);
         }
         let mut crtc = crtc_with(CrtcType::Crtc2, &[(0, 31), (1, 20), (2, 0)]);
         step_while(&mut crtc, false);
-        assert!(crtc.get_pin(CrtcPin::VS));
+        assert!(crtc.core.vs_on);
         // the other chips have no ghost
         let mut crtc = crtc_with(CrtcType::Crtc0, &[(0, 31), (1, 20), (2, 24)]);
         step_while(&mut crtc, false);
-        assert!(crtc.get_pin(CrtcPin::VS));
+        assert!(crtc.core.vs_on);
     }
 
     /// Interlace sync (R8=1, and R8=3 on CRTC 2): VSYNC every 312.5 lines, the

@@ -596,14 +596,7 @@ impl MotherboardBuilder {
         if self.model.is_some() || model.is_plus() {
             motherboard.set_model(model);
         }
-        // TRANSITION: BEMU_GA40010 fits the Gate Array of the schematic (see
-        // `GateArray::schematic`) on the machines that have a 40010: not the CPC+, nor the
-        // cost-down board (CRTC 4), whose ASICs hold another Gate Array
-        let has_40010 = !model.is_plus()
-            && !matches!(motherboard.crtc.crtc_type(), CrtcType::Crtc3 | CrtcType::Crtc4);
-        if has_40010 && std::env::var_os("BEMU_GA40010").is_some() {
-            motherboard.fit_schematic_gate_array();
-        }
+        motherboard.fit_gate_array();
         if let Some(fitted) = self.disc_interface {
             motherboard.set_disc_interface(fitted);
         }
@@ -681,12 +674,31 @@ impl MotherboardBuilder {
 
 // Fields access
 impl Motherboard {
-    /// TRANSITION: fits the Gate Array of the schematic (see `GateArray::schematic`), and tells
-    /// the chips whose timing was fitted to the older one's clocks.
-    pub fn fit_schematic_gate_array(&mut self) {
-        self.ga.set_schematic(true);
-        self.crtc.set_real_clock(true);
-        self.cpu.set_writes_on_strobe(true);
+    /// Fits the Gate Array the board has. A 40010 (every CPC but the CPC+ and the cost-down
+    /// board of the CRTC 4, whose ASICs hold another one) is the chip of the schematic, see
+    /// `GateArray::schematic`; the others keep the older automaton.
+    ///
+    /// Called when the board is built, and when its model or its CRTC changes. A 40010 fitted
+    /// on a running machine starts as the chip does at power on: its inks and its mode are the
+    /// ones the program writes next.
+    ///
+    /// TRANSITION: `BEMU_GA40010=0` keeps the older automaton on every board, to compare the
+    /// two.
+    fn fit_gate_array(&mut self) {
+        let has_40010 = !self.model.is_plus()
+            && !matches!(self.crtc.crtc_type(), CrtcType::Crtc3 | CrtcType::Crtc4);
+        let refused = std::env::var_os("BEMU_GA40010").is_some_and(|v| v == "0");
+        self.fit_schematic_gate_array(has_40010 && !refused);
+    }
+
+    /// Fits (or removes) the Gate Array of the schematic, and tells the chips whose timing was
+    /// fitted to the older one's clocks. Nothing changes if it is already so.
+    pub fn fit_schematic_gate_array(&mut self, on: bool) {
+        if self.ga.schematic().is_some() != on {
+            self.ga.set_schematic(on);
+        }
+        self.crtc.set_real_clock(on);
+        self.cpu.set_writes_on_strobe(on);
     }
 
     #[inline]
@@ -2299,6 +2311,7 @@ impl Motherboard {
             };
             self.replace_crtc(crtc_type);
         }
+        self.fit_gate_array();
         if let Some(plus) = self.ga.plus_mut() {
             plus.bus_value = if model == CpcModel::Cpc6128Plus {
                 0x79
@@ -2352,6 +2365,7 @@ impl Motherboard {
         }
         self.host_changed();
         self.replace_crtc(crtc_type);
+        self.fit_gate_array();
         Ok(())
     }
 
@@ -3224,7 +3238,7 @@ mod test {
     #[test]
     fn the_firmware_boots_on_the_gate_array_of_the_schematic() {
         let mut motherboard = MotherboardBuilder::default().build();
-        motherboard.fit_schematic_gate_array();
+        motherboard.fit_schematic_gate_array(true);
         let (mut interrupts, mut int_n) = (0, true);
         for _ in 0..16 * 64 * 312 * 60 {
             motherboard.tick();
@@ -3249,7 +3263,7 @@ mod test {
     fn periods_of_the_bus_edges() {
         use std::collections::BTreeMap;
         let mut motherboard = MotherboardBuilder::default().build();
-        motherboard.fit_schematic_gate_array();
+        motherboard.fit_schematic_gate_array(true);
         let mut seen: BTreeMap<(&str, bool, u8), usize> = BTreeMap::new();
         let mut before = [true; 8];
         for tick in 0..16 * 64 * 312 * 40 {
@@ -3290,7 +3304,7 @@ mod test {
     fn the_ram_is_written_where_the_gate_array_strobes_it() {
         let mut motherboard = MotherboardBuilder::default();
         let mut motherboard = motherboard.disable_lower_rom().disable_upper_rom().build();
-        motherboard.fit_schematic_gate_array();
+        motherboard.fit_schematic_gate_array(true);
         // DI; LD HL,&8000; LD SP,&9000; loop: LD (HL),A; NOP; LD (&8010),HL; NOP; PUSH DE;
         // POP DE; LD (HL),&FF; NOP; JR loop
         let program = [
@@ -3318,11 +3332,21 @@ mod test {
         assert!(writes > 40, "{writes} writes");
     }
 
+    /// The period of the 40010's sequencer in which CCLK is low again: the CRTC counts there,
+    /// and an HSYNC raised with the character clock reaches the Gate Array's pin in that period
+    /// plus the output delay of the chip.
+    const CCLK_FALL_PERIOD: u8 = 11;
+
+    /// The period of the 40010 that the clock edge at the end of the last tick closed.
+    fn closed_period(motherboard: &Motherboard) -> u8 {
+        (motherboard.ga.schematic().unwrap().period() + 15) % 16
+    }
+
     /// The Gate Array reads how late an HSYNC is on its own clock (R2.JIT): an HSYNC raised
-    /// with the character clock reaches its pin on `HSYNC_RISE_CLOCK`.
+    /// with the character clock reaches its pin in `CCLK_FALL_PERIOD`.
     #[test]
     fn a_normal_hsync_reaches_the_gate_array_on_its_known_clock_step() {
-        // (ticks after `HSYNC_RISE_CLOCK`: each chip's output delay)
+        // (periods after `CCLK_FALL_PERIOD`: each chip's output delay)
         for (crtc_type, delay) in [(CrtcType::Crtc0, 1), (CrtcType::Crtc1A, 2), (CrtcType::Crtc2, 0)] {
             let mut builder = MotherboardBuilder::default();
             builder.set_crtc(crtc_type);
@@ -3335,8 +3359,8 @@ mod test {
                 if hsync && !before {
                     rises += 1;
                     assert_eq!(
-                        motherboard.ga.clock,
-                        bemu_chips::ga::HSYNC_RISE_CLOCK + delay,
+                        closed_period(&motherboard),
+                        CCLK_FALL_PERIOD + delay,
                         "{crtc_type:?}"
                     );
                 }
@@ -3353,9 +3377,9 @@ mod test {
     fn an_hsync_of_two_characters_as_the_gate_array_sees_it() {
         let expected = "################################";
         for (crtc_type, rise) in [
-            (CrtcType::Crtc0, bemu_chips::ga::HSYNC_RISE_CLOCK + 1),
-            (CrtcType::Crtc1A, bemu_chips::ga::HSYNC_RISE_CLOCK + 2),
-            (CrtcType::Crtc2, bemu_chips::ga::HSYNC_RISE_CLOCK),
+            (CrtcType::Crtc0, CCLK_FALL_PERIOD + 1),
+            (CrtcType::Crtc1A, CCLK_FALL_PERIOD + 2),
+            (CrtcType::Crtc2, CCLK_FALL_PERIOD),
         ] {
             let mut builder = MotherboardBuilder::default();
             builder.set_crtc(crtc_type);
@@ -3385,7 +3409,7 @@ mod test {
                     continue;
                 }
                 if hsync && wave.is_empty() {
-                    assert_eq!(motherboard.ga.clock, rise, "{crtc_type:?}");
+                    assert_eq!(closed_period(&motherboard), rise, "{crtc_type:?}");
                 }
                 if hsync {
                     wave.extend(std::iter::repeat_n('.', lows));
@@ -3473,10 +3497,11 @@ mod test {
         assert_eq!(interrupt_steps(CrtcType::Crtc1A, true), (6, 10));
     }
 
-    /// The CRTC moves DE in the middle of a character by its own count of the ticks since the
-    /// character clock edge: that middle is where the Gate Array's CCLK pin changes level.
+    /// The CRTC counts its ticks from the falling edge of CCLK, the Gate Array's pin. On a
+    /// 40010 CCLK is high for five periods, and rises eleven ticks into the character; the
+    /// older automaton of the other boards has it high for the second half.
     #[test]
-    fn the_crtc_half_character_is_the_other_edge_of_cclk() {
+    fn the_crtc_character_starts_where_cclk_falls() {
         for crtc_type in [
             CrtcType::Crtc0,
             CrtcType::Crtc1A,
@@ -3487,13 +3512,18 @@ mod test {
             let mut builder = MotherboardBuilder::default();
             builder.set_crtc(crtc_type);
             let mut motherboard = builder.build();
+            let high_from = if motherboard.ga.schematic().is_some() { 11 } else { 8 };
+            // (at power on the CRTC has not had its first clock edge yet)
+            for _ in 0..32 {
+                motherboard.tick();
+            }
             for _ in 0..16 * 64 * 4 {
                 motherboard.tick();
                 // (after a tick, the Gate Array's pins are those of the next one)
                 let next_phase = (motherboard.crtc.phase_ticks() + 1) % 16;
                 assert_eq!(
                     motherboard.ga.get_pin(GateArrayPin::CCLK),
-                    next_phase >= 8,
+                    next_phase >= high_from,
                     "{crtc_type:?}"
                 );
             }
@@ -3863,7 +3893,7 @@ mod model_test {
         );
 
         // RMR2 does not exist while the lock is closed
-        mb.ga.write_register(0xb8);
+        mb.ga.load_register(0xb8);
         mb.write_byte(0x6402, 0x5a);
         assert_eq!(
             mb.read_bank_byte(1, 0x2402),
@@ -3878,7 +3908,7 @@ mod model_test {
                 mb.ga.plus_mut().unwrap().unlocked = true;
             }
         }
-        mb.ga.write_register(0xb8);
+        mb.ga.load_register(0xb8);
         mb.write_byte(0x6402, 0x21);
         mb.write_byte(0x6403, 0xf7);
         assert_eq!(
@@ -3896,11 +3926,11 @@ mod model_test {
             mb.read_bank_byte(1, 0x3820).unwrap(),
             "where no register is: the RAM"
         );
-        mb.ga.write_register(0xa0);
+        mb.ga.load_register(0xa0);
         assert_eq!(mb.read_byte(0x6402), 0x5a, "the page unmapped");
 
         // the lower ROM at &4000 (RMR2 &A9: page 1, BASIC), the upper ROM from the cartridge
-        mb.ga.write_register(0xa9);
+        mb.ga.load_register(0xa9);
         let basic = mb.read_byte(0x4000);
         mb.force_rom_config(RomConfig {
             upper_rom: Flag::Enable,

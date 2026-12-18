@@ -19,6 +19,16 @@ fn nop_machine() -> bemu::motherboard::Motherboard {
     motherboard
 }
 
+/// Runs until the VSYNC inside the CRTC is `on`, then until its VS pin has followed: a chip's
+/// outputs take up to two ticks (16 MHz).
+fn run_until_vs_pin(motherboard: &mut bemu::motherboard::Motherboard, on: bool) {
+    while motherboard.crtc().vsync() != on {
+        motherboard.tick();
+    }
+    motherboard.tick();
+    motherboard.tick();
+}
+
 /// CRTC module is supposed to generate properly the vsync
 /// This file aims at testing all the wirings related to CRTC signal
 
@@ -27,17 +37,13 @@ fn test_crtc_vsync_distribution() {
     // build a CPC that only execute NOP
     let mut motherboard = nop_machine();
 
-    while !motherboard.crtc().vsync() {
-        motherboard.tick();
-    }
+    run_until_vs_pin(&mut motherboard, true);
 
     assert!(motherboard.crtc().vsync());
     assert!(motherboard.ga().get_pin(GateArrayPin::VSYNC));
     assert!(motherboard.ppi().get_pin(PpiPin::B0));
 
-    while motherboard.crtc().vsync() {
-        motherboard.tick();
-    }
+    run_until_vs_pin(&mut motherboard, false);
     assert!(!motherboard.crtc().vsync());
     assert!(!motherboard.ga().get_pin(GateArrayPin::VSYNC));
     assert!(!motherboard.ppi().get_pin(PpiPin::B0));
@@ -79,14 +85,10 @@ fn test_ppi_vsync_test() {
     // build a CPC that only execute NOP
     let mut motherboard = nop_machine();
 
-    while !motherboard.crtc().vsync() {
-        motherboard.tick();
-    }
+    run_until_vs_pin(&mut motherboard, true);
     assert!(check_vsync_from_ppi(motherboard.ppi_mut()));
 
-    while motherboard.crtc().vsync() {
-        motherboard.tick();
-    }
+    run_until_vs_pin(&mut motherboard, false);
     assert!(!check_vsync_from_ppi(motherboard.ppi_mut()));
 }
 

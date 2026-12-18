@@ -318,6 +318,38 @@ impl Ga40010 {
         self.vcount & 0b11100 != 0b11100
     }
 
+    /// The byte on the data bus goes in the register its two top bits name (sheet 4).
+    fn write(&mut self, d: u8) {
+        match d >> 6 {
+            0 => self.pen = d & 0x1f,
+            1 if self.pen & 0x10 != 0 => self.border = d & 0x1f,
+            1 => self.inks[(self.pen & 0x0f) as usize] = d & 0x1f,
+            2 => {
+                self.upper_rom_off = d & 8 != 0;
+                self.lower_rom_off = d & 4 != 0;
+                self.mode = d & 3;
+                self.irq_reset = d & 0x10 != 0;
+            }
+            _ => {}
+        }
+    }
+
+    /// A register as a snapshot or a debugger sets it, by no pin: the byte an `OUT` would
+    /// have written. The mode is shown at once (no HSYNC to wait for), and the interrupt
+    /// counter is left alone (see [`Self::load_interrupt_count`]).
+    pub fn load_register(&mut self, d: u8) {
+        self.write(d);
+        self.irq_reset = false;
+        if d >> 6 == 2 {
+            self.shown_mode = self.mode;
+        }
+    }
+
+    /// The count of HSYNCs since the last interrupt (0-51), as a snapshot holds it.
+    pub fn load_interrupt_count(&mut self, count: u8) {
+        self.int_count = count & 0x3f;
+    }
+
     // ---- the pins move ----
 
     /// The input pins as they are now: the parts of the chip no clock drives react at once.
@@ -394,18 +426,7 @@ impl Ga40010 {
             p.m1_n && p.a14 && !p.a15 && !p.iorq_n && self.period == REGISTER_PERIOD;
         self.irq_reset = false;
         if selected {
-            match p.d >> 6 {
-                0 => self.pen = p.d & 0x1f,
-                1 if self.pen & 0x10 != 0 => self.border = p.d & 0x1f,
-                1 => self.inks[(self.pen & 0x0f) as usize] = p.d & 0x1f,
-                2 => {
-                    self.upper_rom_off = p.d & 8 != 0;
-                    self.lower_rom_off = p.d & 4 != 0;
-                    self.mode = p.d & 3;
-                    self.irq_reset = p.d & 0x10 != 0;
-                }
-                _ => {}
-            }
+            self.write(p.d);
         }
 
         // sheet 7: U707 resets U708 between the rise of /M1 and the next rise of /PHI
