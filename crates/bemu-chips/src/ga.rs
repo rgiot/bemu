@@ -606,10 +606,13 @@ pub const HSYNC_RISE_CLOCK: u8 = 0;
 /// [`INTERRUPT_AFTER_HSYNC_TICKS`] that the older automaton held: nothing measures the ripple
 /// itself, the value is the one that puts /INT on the same tick as that automaton, whose own
 /// delay was fitted to ACCC 27.7.2 and to the real CPC's photos (Shaker DI B3 on a CRTC 0 reads
-/// #0759, #0779, #077A... with it, #0758, #077A, #0779... without). About 310 ns for six
-/// flip-flops and the gates around them. It is applied here, on the pin, so that the chip's
-/// logic stays what the conformance vectors check.
-pub(crate) const INTERRUPT_RIPPLE_PERIODS: u8 = 5;
+/// #0759, #0779, #077A... with it, #0758, #077A, #0779... without). It is applied here, on the
+/// pin, so that the chip's logic stays what the conformance vectors check.
+///
+/// The board's Z80 reads the pin on the tick after the chip's period, which makes five
+/// sixteenths in all (about 310 ns for six flip-flops and the gates around them); with one
+/// more, a CRTC 0 gives the interrupts of a CRTC 1 (Shaker DI A, B4 to B6).
+pub(crate) const INTERRUPT_RIPPLE_PERIODS: u8 = 4;
 
 /// The period of the schematic's sequencer (`ga40010.rs`) when this automaton's clock is 0, as
 /// the board steps them. With it, the Z80 of the emulator runs its T-states where a real one
