@@ -1684,8 +1684,10 @@ impl GateArray {
         // the colours on the RGB pins (FITTED, see `SCHEMATIC_COLOUR_TICKS`)
         self.schematic_colours.rotate_right(1);
         self.schematic_colours[0] = (!chip.vertical_blanking()).then(|| chip.loaded_colour());
-        // (the HSYNC taken in once per cycle of the Z80's clock, as the older automaton did)
-        let taken = if self.clock % HSYNC_SAMPLE_PERIOD == HSYNC_SAMPLE_CLOCK % HSYNC_SAMPLE_PERIOD {
+        // (the HSYNC taken in once per cycle of the Z80's clock, on the step the older automaton
+        // took it on: `manage_clocks` has already moved `clock` to the next step)
+        let step = (self.clock + 15) % 16;
+        let taken = if step % HSYNC_SAMPLE_PERIOD == HSYNC_SAMPLE_CLOCK % HSYNC_SAMPLE_PERIOD {
             cpu.hsync
         } else {
             self.schematic_hsync & 1 != 0
