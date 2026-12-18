@@ -624,7 +624,8 @@ pub(crate) const INTERRUPT_RIPPLE_PERIODS: u8 = 4;
 /// delays give back the older automaton's pictures (as close as possible to the former
 /// behaviour, the user's choice, 2026-12-18): measured on a line, against the HS pin, black
 /// from +10 to the HSYNC's end +10, monitor HSYNC from +35 to +99, first pixel at +310 before;
-/// with the schematic's chip and these delays +6, +31 to +95, +306: the same distances.
+/// with the schematic's chip and these delays +6, +31 to +95, +306: the same distances
+/// (CRTC 0).
 ///
 /// The colour written to an ink still meets the same pixels: the colour numbers are delayed
 /// once made, after the inks were looked up.
@@ -635,10 +636,13 @@ pub(crate) const INTERRUPT_RIPPLE_PERIODS: u8 = 4;
 /// the chip's flip-flops one tick late, as `GateArray::rgb` read them before).
 pub(crate) const SCHEMATIC_COLOUR_TICKS: usize = 3;
 
-/// FITTED: the ticks from the HSYNC pin to the black on the RGB pins, against the HSYNC pin as
-/// the chip got it (the schematic's flip-flops are reset at once, sheet 18): see
-/// [`SCHEMATIC_COLOUR_TICKS`].
-pub(crate) const SCHEMATIC_HSYNC_BLACK_TICKS: u8 = 5;
+/// FITTED: the ticks from the HSYNC to the black on the RGB pins (the schematic's flip-flops are
+/// reset by the pin at once, sheet 18), see [`SCHEMATIC_COLOUR_TICKS`]. The HSYNC is the pin
+/// taken in once per cycle of the 4 MHz clock, as the older automaton took it
+/// ([`HSYNC_SAMPLE_CLOCK`]): the black is then on the same pixel with the CRTC 0, 1 and 2,
+/// whose HS pins move 1, 2 and 0 ticks after the character clock; it follows the pin to the
+/// tick in the schematic, a pixel sooner on a CRTC 2 and later on a CRTC 1.
+pub(crate) const SCHEMATIC_HSYNC_BLACK_TICKS: u8 = 4;
 
 /// The period of the schematic's sequencer (`ga40010.rs`) when this automaton's clock is 0, as
 /// the board steps them. With it, the Z80 of the emulator runs its T-states where a real one
@@ -1680,7 +1684,13 @@ impl GateArray {
         // the colours on the RGB pins (FITTED, see `SCHEMATIC_COLOUR_TICKS`)
         self.schematic_colours.rotate_right(1);
         self.schematic_colours[0] = (!chip.vertical_blanking()).then(|| chip.loaded_colour());
-        self.schematic_hsync = self.schematic_hsync << 1 | u8::from(cpu.hsync);
+        // (the HSYNC taken in once per cycle of the Z80's clock, as the older automaton did)
+        let taken = if self.clock % HSYNC_SAMPLE_PERIOD == HSYNC_SAMPLE_CLOCK % HSYNC_SAMPLE_PERIOD {
+            cpu.hsync
+        } else {
+            self.schematic_hsync & 1 != 0
+        };
+        self.schematic_hsync = self.schematic_hsync << 1 | u8::from(taken);
         let black = self.schematic_hsync >> SCHEMATIC_HSYNC_BLACK_TICKS & 1 != 0;
         self.schematic_shown = if black {
             None
