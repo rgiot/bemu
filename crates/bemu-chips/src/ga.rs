@@ -596,6 +596,21 @@ pub(crate) const CCLK_PHASE: u8 = 9;
 /// test checks it, and each CRTC's delay, against the real wiring).
 pub const HSYNC_RISE_CLOCK: u8 = 0;
 
+/// Periods (sixteenths of a microsecond) from the fall of the HSYNC pin to the fall of /INT on
+/// the 40010 of the schematic (`ga40010.rs`).
+///
+/// The schematic (sheet 8) clocks the interrupt counter with the HSYNC pin itself: it is a
+/// ripple counter of six flip-flops, each clocked by the one before, and /INT falls when the
+/// last one does. The logic of `ga40010.rs` has no propagation time, and gives /INT with the
+/// pin. On the real chip it comes later, and this is the part of
+/// [`INTERRUPT_AFTER_HSYNC_TICKS`] that the older automaton held: nothing measures the ripple
+/// itself, the value is the one that puts /INT on the same tick as that automaton, whose own
+/// delay was fitted to ACCC 27.7.2 and to the real CPC's photos (Shaker DI B3 on a CRTC 0 reads
+/// #0759, #0779, #077A... with it, #0758, #077A, #0779... without). About 310 ns for six
+/// flip-flops and the gates around them. It is applied here, on the pin, so that the chip's
+/// logic stays what the conformance vectors check.
+pub(crate) const INTERRUPT_RIPPLE_PERIODS: u8 = 5;
+
 /// The period of the schematic's sequencer (`ga40010.rs`) when this automaton's clock is 0, as
 /// the board steps them. With it, the Z80 of the emulator runs its T-states where a real one
 /// does: its opcode fetch has its T2 on the periods READY is high.
@@ -1240,6 +1255,9 @@ pub struct GateArray {
     /// and the sync come from it. This automaton still runs, for what reads its registers
     /// (debugger, snapshots). See [`GateArray::clock_schematic`].
     schematic: Option<Box<crate::ga40010::Ga40010>>,
+    /// The /INT of that chip on the last periods, newest in bit 0 (see
+    /// [`INTERRUPT_RIPPLE_PERIODS`]).
+    schematic_int: u8,
 }
 
 impl Default for GateArray {
@@ -1334,6 +1352,7 @@ impl Default for GateArray {
             r52: Default::default(),
             plus: None,
             schematic: None,
+            schematic_int: 0xff,
         };
         ga.reset();
         ga.divide_clock();
@@ -1612,7 +1631,10 @@ impl GateArray {
         chip.pins(cpu);
         chip.clock();
         self.set_pin(GateArrayPin::CCLK, chip.cclk());
-        self.set_pin(GateArrayPin::INTERRUPT, chip.int_n());
+        // /INT falls once the interrupt counter has rippled, and rises at once
+        self.schematic_int = self.schematic_int << 1 | u8::from(chip.int_n());
+        let rippled = self.schematic_int >> INTERRUPT_RIPPLE_PERIODS & 1 != 0;
+        self.set_pin(GateArrayPin::INTERRUPT, chip.int_n() || rippled);
         self.schematic = Some(chip);
     }
 
