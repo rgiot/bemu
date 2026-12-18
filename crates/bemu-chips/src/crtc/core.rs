@@ -282,13 +282,13 @@ impl Core {
         self.vs_on = on;
     }
 
-    /// Puts the VSYNC on the VS pin, `delay` ticks after the chip decided it: the two sync
-    /// outputs of a chip are as slow as each other (see `CrtcChip::hs_output_delay_ticks`).
+    /// Puts the VSYNC on the VS pin, `delay` ticks after the chip decided it (see
+    /// `CrtcChip::vs_output_delay_ticks`).
     ///
-    /// Nothing measured gives the VS pin's own delay. It matters where an HSYNC ends on the
-    /// character the VSYNC starts on (R2+R3l=64 with R0=63): the 40010 counts its lines after
-    /// the VSYNC on the falls of HSYNC, and leaves that one out (AMSpiriT, see
-    /// `tests/vsync.rs`), which it can only do if the VSYNC is not there before the fall.
+    /// It matters where an HSYNC ends on the character the VSYNC starts on (R2+R3l=64 with
+    /// R0=63): the 40010 counts its lines after the VSYNC on the falls of HSYNC, and leaves that
+    /// one out (AMSpiriT, see `tests/vsync.rs`), which it can only do if the VSYNC is not there
+    /// before the fall.
     pub(super) fn drive_vs(&mut self, delay: u8) {
         self.vs_line = (self.vs_line & !1) | u8::from(self.vs_on);
         self.set_pin(CrtcPin::VS, self.vs_line >> delay & 1 != 0);

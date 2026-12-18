@@ -632,7 +632,7 @@ impl Crtc {
     fn drive_pins(&mut self) {
         self.drive_display();
         self.core.drive_hs(self.chip.hs_output_delay_ticks());
-        self.core.drive_vs(self.chip.hs_output_delay_ticks());
+        self.core.drive_vs(self.chip.vs_output_delay_ticks());
     }
 
     /// The CRTC 0 "last line of the frame" state (diagnostics).
