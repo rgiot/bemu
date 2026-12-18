@@ -230,10 +230,6 @@ impl Core {
         self.pins.1 & u64::from(pin) != 0
     }
 
-    pub(super) fn off(&mut self, pin: CrtcPin) {
-        self.set_pin(pin, false);
-    }
-
     /// The HSYNC runs, inside the chip. The HS pin shows it some ticks later (see
     /// [`Core::drive_hs`]).
     pub fn hsync(&self) -> bool {

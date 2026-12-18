@@ -147,6 +147,8 @@ pub struct Ga40010 {
     rgb: [u8; 3],
     /// The colour number the RGB flip-flops were loaded from; `None` while they are held reset.
     shown_colour: Option<u8>,
+    /// The colour number the RGB flip-flops were clocked with, held reset or not.
+    loaded_colour: u8,
 }
 
 impl Default for Ga40010 {
@@ -197,6 +199,7 @@ impl Default for Ga40010 {
             colour: 0,
             rgb: [0; 3],
             shown_colour: None,
+            loaded_colour: 0,
         }
     }
 }
@@ -301,6 +304,17 @@ impl Ga40010 {
     /// for the black of the HSYNC and of the vertical blanking.
     pub fn shown_colour(&self) -> Option<u8> {
         self.shown_colour
+    }
+
+    /// The colour number the RGB flip-flops were last clocked with, as if no reset held them
+    /// (for a board that blanks them itself, see `GateArray::clock_schematic`).
+    pub fn loaded_colour(&self) -> u8 {
+        self.loaded_colour
+    }
+
+    /// The vertical blanking: the RGB flip-flops held reset for the lines after a VSYNC.
+    pub fn vertical_blanking(&self) -> bool {
+        self.lines_after_vsync()
     }
 
     /// The sixteen inks then the border, as colour numbers (the five bits written to the chip).
@@ -504,6 +518,7 @@ impl Ga40010 {
         let cclk = self.cclk();
 
         // sheet 18: colour number to RGB (unless held reset)
+        self.loaded_colour = self.colour;
         if !(p.hsync || self.lines_after_vsync()) {
             self.rgb = rgb_of(self.colour);
             self.shown_colour = Some(self.colour);
