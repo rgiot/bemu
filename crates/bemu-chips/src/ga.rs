@@ -614,8 +614,8 @@ pub const HSYNC_RISE_CLOCK: u8 = 0;
 /// more, a CRTC 0 gives the interrupts of a CRTC 1 (Shaker DI A, B4 to B6).
 pub(crate) const INTERRUPT_RIPPLE_PERIODS: u8 = 4;
 
-/// FITTED, NOT FROM THE SCHEMATIC: the ticks (16 MHz) the monitor's HSYNC and VSYNC of the 40010
-/// of the schematic take to reach the monitor; [`SCHEMATIC_COLOUR_TICKS`] and
+/// FITTED, NOT FROM THE SCHEMATIC: the ticks (16 MHz) the monitor's HSYNC of the 40010 of the
+/// schematic takes to reach the monitor; [`SCHEMATIC_COLOUR_TICKS`] and
 /// [`SCHEMATIC_HSYNC_BLACK_TICKS`] are those of its colours and of its HSYNC black.
 ///
 /// With them the chip's outputs are the older automaton's, to the tick (as close as possible
@@ -636,7 +636,8 @@ pub(crate) const INTERRUPT_RIPPLE_PERIODS: u8 = 4;
 /// pins a tick apart, the older automaton drew the same picture with the three. A monitor's
 /// HSYNC cut short by the HSYNC (R3 below 6) ends a tick after the HSYNC so taken in: 3
 /// characters long with an R3 of 5, where the schematic's ends with the pin, 1 to 3 ticks
-/// later. The mode is taken from the pin itself: taken in, it moved Shaker AR on a CRTC 0.
+/// later. The monitor's VSYNC starts and ends a tick after an HSYNC so taken in has ended (the
+/// schematic's: with the pin, up to 3 ticks sooner). The mode is taken from the pin itself: taken in, it moved Shaker AR on a CRTC 0.
 ///
 /// The colour written to an ink still meets the same pixels: the colour numbers are delayed
 /// once made, after the inks were looked up. The interrupt is not delayed.
@@ -1309,10 +1310,13 @@ pub struct GateArray {
     /// The HSYNC pin on the last ticks, newest in bit 0 (see [`SCHEMATIC_HSYNC_BLACK_TICKS`]).
     #[serde(default)]
     schematic_hsync: u16,
-    /// The monitor's HSYNC and VSYNC of that chip on the last ticks, newest in bit 0 (see
+    /// The monitor's HSYNC of that chip on the last ticks, newest in bit 0 (see
     /// [`SCHEMATIC_SYNC_TICKS`]).
     #[serde(default)]
-    schematic_monitor: (u8, u8),
+    schematic_monitor: u8,
+    /// The VSYNC sent to the monitor (see [`SCHEMATIC_SYNC_TICKS`]).
+    #[serde(default)]
+    schematic_vsync: bool,
     /// The colour put on the RGB pins, `None` for black.
     #[serde(default)]
     schematic_shown: Option<u8>,
@@ -1413,7 +1417,8 @@ impl Default for GateArray {
             schematic_int: 0xff,
             schematic_colours: Default::default(),
             schematic_hsync: 0,
-            schematic_monitor: (0, 0),
+            schematic_monitor: 0,
+            schematic_vsync: false,
             schematic_shown: None,
         };
         ga.reset();
@@ -1650,11 +1655,11 @@ impl GateArray {
     pub fn sync(&self) -> Sync {
         match &self.schematic {
             Some(_) => {
-                let (h, v) = self.schematic_monitor;
+                let h = self.schematic_monitor;
                 Sync {
                     // (cut short by the HSYNC, see `SCHEMATIC_SYNC_TICKS`)
                     hsync: h >> SCHEMATIC_SYNC_TICKS & 1 != 0 && self.schematic_hsync & 2 != 0,
-                    vsync: v >> SCHEMATIC_SYNC_TICKS & 1 != 0,
+                    vsync: self.schematic_vsync,
                 }
             }
             None => self.sync,
@@ -1713,11 +1718,11 @@ impl GateArray {
             self.schematic_hsync & 1 != 0
         };
         self.schematic_hsync = self.schematic_hsync << 1 | u16::from(taken);
-        let (h, v) = self.schematic_monitor;
-        self.schematic_monitor = (
-            h << 1 | u8::from(chip.monitor_hsync()),
-            v << 1 | u8::from(chip.monitor_vsync()),
-        );
+        self.schematic_monitor = self.schematic_monitor << 1 | u8::from(chip.monitor_hsync());
+        // (FITTED: the monitor's VSYNC, a tick after the HSYNC so taken in has ended)
+        if self.schematic_hsync >> 1 & 3 == 0b10 {
+            self.schematic_vsync = chip.monitor_vsync();
+        }
         let black = self.schematic_hsync >> SCHEMATIC_HSYNC_BLACK_TICKS & 1 != 0;
         self.schematic_shown = if black {
             None
