@@ -614,35 +614,46 @@ pub const HSYNC_RISE_CLOCK: u8 = 0;
 /// more, a CRTC 0 gives the interrupts of a CRTC 1 (Shaker DI A, B4 to B6).
 pub(crate) const INTERRUPT_RIPPLE_PERIODS: u8 = 4;
 
-/// FITTED, NOT FROM THE SCHEMATIC: the ticks (16 MHz) the colours of the 40010 of the schematic
-/// take to reach the monitor, and [`SCHEMATIC_HSYNC_BLACK_TICKS`] those of its HSYNC black.
+/// FITTED, NOT FROM THE SCHEMATIC: the ticks (16 MHz) the monitor's HSYNC and VSYNC of the 40010
+/// of the schematic take to reach the monitor; [`SCHEMATIC_COLOUR_TICKS`] and
+/// [`SCHEMATIC_HSYNC_BLACK_TICKS`] are those of its colours and of its HSYNC black.
 ///
-/// The schematic's chip puts a pixel out 3 ticks sooner, against its own monitor HSYNC, than
-/// the older automaton did, and its HSYNC black (RGB flip-flops reset by the HSYNC pin, sheet
-/// 18) 2 ticks sooner still, against its pixels. Every Shaker picture moved 3 pixels to the
-/// left, and the HSYNC's black edges 2 more (module A: AT, AY, AR; module D: D3). These two
-/// delays give back the older automaton's pictures (as close as possible to the former
-/// behaviour, the user's choice, 2026-12-18): measured on a line, against the HS pin, black
-/// from +10 to the HSYNC's end +10, monitor HSYNC from +35 to +99, first pixel at +310 before;
-/// with the schematic's chip and these delays +6, +31 to +95, +306: the same distances
-/// (CRTC 0).
+/// With them the chip's outputs are the older automaton's, to the tick (as close as possible
+/// to the former behaviour, the user's choice, 2026-12-18). Measured on a line, against the
+/// HS pin of a CRTC 0, older automaton then the schematic's chip as it is:
+///
+/// | | black | monitor HSYNC | first pixel |
+/// |---|---|---|---|
+/// | older automaton | +10 to the HSYNC's end +10 | +35 to +99 | +310 |
+/// | the schematic's chip | +1 to the end +1 | +31 to +95 | +303 |
+///
+/// Every Shaker picture was 3 pixels to the left (the pixels nearer the monitor's HSYNC), the
+/// HSYNC's black edges 2 more (module A: AT, AY, AR), and the pictures the monitor locks on
+/// with two HSYNCs a line (module D: D3) 1 to 3 pixels off.
+///
+/// The HSYNC (black and monitor's) is also taken from the pin taken in once per 4 MHz cycle,
+/// as the older automaton took it (`HSYNC_SAMPLE_CLOCK`): the CRTC 0, 1 and 2 move their HS
+/// pins a tick apart, the older automaton drew the same picture with the three. A monitor's
+/// HSYNC cut short by the HSYNC (R3 below 6) ends a tick after the HSYNC so taken in: 3
+/// characters long with an R3 of 5, where the schematic's ends with the pin, 1 to 3 ticks
+/// later. The mode is taken from the pin itself: taken in, it moved Shaker AR on a CRTC 0.
 ///
 /// The colour written to an ink still meets the same pixels: the colour numbers are delayed
-/// once made, after the inks were looked up.
+/// once made, after the inks were looked up. The interrupt is not delayed.
 ///
 /// What the real 40010 does is not settled here: the photo of Shaker AT on a real CPC (CRTC 0)
 /// rather shows the schematic's black edges, 2 pixels sooner. To go back to the schematic's
-/// own timing: 0 here and 0 for [`SCHEMATIC_HSYNC_BLACK_TICKS`] (the board's tick then shows
-/// the chip's flip-flops one tick late, as `GateArray::rgb` read them before).
-pub(crate) const SCHEMATIC_COLOUR_TICKS: usize = 3;
+/// own timing: 0 here and for the two others (the board's tick then shows the chip's flip-flops
+/// one tick late, as `GateArray::rgb` read them first), and the pin itself for the HSYNC.
+pub(crate) const SCHEMATIC_SYNC_TICKS: u8 = 4;
 
-/// FITTED: the ticks from the HSYNC to the black on the RGB pins (the schematic's flip-flops are
-/// reset by the pin at once, sheet 18), see [`SCHEMATIC_COLOUR_TICKS`]. The HSYNC is the pin
-/// taken in once per cycle of the 4 MHz clock, as the older automaton took it
-/// ([`HSYNC_SAMPLE_CLOCK`]): the black is then on the same pixel with the CRTC 0, 1 and 2,
-/// whose HS pins move 1, 2 and 0 ticks after the character clock; it follows the pin to the
-/// tick in the schematic, a pixel sooner on a CRTC 2 and later on a CRTC 1.
-pub(crate) const SCHEMATIC_HSYNC_BLACK_TICKS: u8 = 4;
+/// FITTED: the colours, see [`SCHEMATIC_SYNC_TICKS`].
+pub(crate) const SCHEMATIC_COLOUR_TICKS: usize = 7;
+
+/// FITTED: the ticks from the HSYNC taken in once per 4 MHz cycle to the black on the RGB pins
+/// (the schematic's flip-flops are reset by the pin at once, sheet 18), see
+/// [`SCHEMATIC_SYNC_TICKS`].
+pub(crate) const SCHEMATIC_HSYNC_BLACK_TICKS: u8 = 8;
 
 /// The period of the schematic's sequencer (`ga40010.rs`) when this automaton's clock is 0, as
 /// the board steps them. With it, the Z80 of the emulator runs its T-states where a real one
@@ -1297,7 +1308,11 @@ pub struct GateArray {
     schematic_colours: [Option<u8>; SCHEMATIC_COLOUR_TICKS + 1],
     /// The HSYNC pin on the last ticks, newest in bit 0 (see [`SCHEMATIC_HSYNC_BLACK_TICKS`]).
     #[serde(default)]
-    schematic_hsync: u8,
+    schematic_hsync: u16,
+    /// The monitor's HSYNC and VSYNC of that chip on the last ticks, newest in bit 0 (see
+    /// [`SCHEMATIC_SYNC_TICKS`]).
+    #[serde(default)]
+    schematic_monitor: (u8, u8),
     /// The colour put on the RGB pins, `None` for black.
     #[serde(default)]
     schematic_shown: Option<u8>,
@@ -1398,6 +1413,7 @@ impl Default for GateArray {
             schematic_int: 0xff,
             schematic_colours: Default::default(),
             schematic_hsync: 0,
+            schematic_monitor: (0, 0),
             schematic_shown: None,
         };
         ga.reset();
@@ -1633,10 +1649,14 @@ impl GateArray {
     /// Return the sync info generated by GA
     pub fn sync(&self) -> Sync {
         match &self.schematic {
-            Some(chip) => Sync {
-                hsync: chip.monitor_hsync(),
-                vsync: chip.monitor_vsync(),
-            },
+            Some(_) => {
+                let (h, v) = self.schematic_monitor;
+                Sync {
+                    // (cut short by the HSYNC, see `SCHEMATIC_SYNC_TICKS`)
+                    hsync: h >> SCHEMATIC_SYNC_TICKS & 1 != 0 && self.schematic_hsync & 2 != 0,
+                    vsync: v >> SCHEMATIC_SYNC_TICKS & 1 != 0,
+                }
+            }
             None => self.sync,
         }
     }
@@ -1692,7 +1712,12 @@ impl GateArray {
         } else {
             self.schematic_hsync & 1 != 0
         };
-        self.schematic_hsync = self.schematic_hsync << 1 | u8::from(taken);
+        self.schematic_hsync = self.schematic_hsync << 1 | u16::from(taken);
+        let (h, v) = self.schematic_monitor;
+        self.schematic_monitor = (
+            h << 1 | u8::from(chip.monitor_hsync()),
+            v << 1 | u8::from(chip.monitor_vsync()),
+        );
         let black = self.schematic_hsync >> SCHEMATIC_HSYNC_BLACK_TICKS & 1 != 0;
         self.schematic_shown = if black {
             None
