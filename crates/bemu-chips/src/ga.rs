@@ -650,6 +650,24 @@ pub(crate) const INTERRUPT_RIPPLE_PERIODS: u8 = 4;
 /// one tick late, as `GateArray::rgb` read them first), and the pin itself for the HSYNC.
 pub(crate) const SCHEMATIC_SYNC_TICKS: u8 = 4;
 
+/// FITTED, NOT FROM THE SCHEMATIC: the next monitor's HSYNC of the 40010 of the schematic goes
+/// out one tick sooner than [`SCHEMATIC_SYNC_TICKS`] says, both edges. Two events ask for it,
+/// both read on the pins, and both copied from the older automaton (former behaviour):
+///
+/// - the HS pin low for a single tick between two highs: a CRTC 1 ended an HSYNC and started
+///   another on the same character (ACCC 15.3.4). The chip of the schematic sends a second
+///   monitor's HSYNC, as the older automaton did, 6 characters after the first; the older
+///   automaton's came a tick sooner. That tick decides whether the monitor follows it: the
+///   text under the stripes of Shaker DH B1 and B2 is bent on the real CPC's photo (CRTC 1)
+///   and with the older automaton, straight without this;
+/// - the VS pin rising: the older automaton started its HSYNC count again there, and the next
+///   HSYNC counted from one. Nothing in the schematic does so and no photo shows it (one
+///   scanline, one pixel to the left, in Shaker D3 D1 to D11): kept for the pictures to be the
+///   older automaton's, the first thing to drop.
+pub(crate) const SCHEMATIC_EARLY_HSYNC: u8 = 1;
+/// The monitor's HSYNC that [`SCHEMATIC_EARLY_HSYNC`] moves has started.
+pub(crate) const SCHEMATIC_EARLY_HSYNC_RUNS: u8 = 2;
+
 /// FITTED: the colours, see [`SCHEMATIC_SYNC_TICKS`].
 pub(crate) const SCHEMATIC_COLOUR_TICKS: usize = 7;
 
@@ -1316,6 +1334,14 @@ pub struct GateArray {
     /// [`SCHEMATIC_SYNC_TICKS`]).
     #[serde(default)]
     schematic_monitor: u8,
+    /// The HS pin on the last two ticks (bits 0 and 1, newest in bit 0) and the VS pin on the
+    /// last one (bit 2).
+    #[serde(default)]
+    schematic_pins: u8,
+    /// Whether the next monitor's HSYNC goes out a tick sooner: [`SCHEMATIC_EARLY_HSYNC`],
+    /// then [`SCHEMATIC_EARLY_HSYNC_RUNS`] while that HSYNC lasts.
+    #[serde(default)]
+    schematic_early: u8,
     /// The VSYNC sent to the monitor (see [`SCHEMATIC_SYNC_TICKS`]).
     #[serde(default)]
     schematic_vsync: bool,
@@ -1421,6 +1447,8 @@ impl Default for GateArray {
             schematic_hsync: 0,
             schematic_monitor: 0,
             schematic_vsync: false,
+            schematic_pins: 0,
+            schematic_early: 0,
             schematic_shown: None,
         };
         ga.reset();
@@ -1720,7 +1748,29 @@ impl GateArray {
             self.schematic_hsync & 1 != 0
         };
         self.schematic_hsync = self.schematic_hsync << 1 | u16::from(taken);
-        self.schematic_monitor = self.schematic_monitor << 1 | u8::from(chip.monitor_hsync());
+        // (FITTED: the monitor's HSYNC a tick sooner, see `SCHEMATIC_EARLY_HSYNC`)
+        let pins = self.schematic_pins;
+        let restarted = cpu.hsync && pins & 0b011 == 0b010;
+        let vsync_rose = cpu.vsync && pins & 0b100 == 0;
+        self.schematic_pins =
+            (pins << 1 & 0b010) | u8::from(cpu.hsync) | u8::from(cpu.vsync) << 2;
+        if restarted || vsync_rose {
+            self.schematic_early = SCHEMATIC_EARLY_HSYNC;
+        }
+        let monitor = chip.monitor_hsync();
+        let was = self.schematic_monitor & 1 != 0;
+        let mut history = self.schematic_monitor << 1 | u8::from(monitor);
+        if self.schematic_early == SCHEMATIC_EARLY_HSYNC && monitor && !was {
+            self.schematic_early = SCHEMATIC_EARLY_HSYNC_RUNS;
+        }
+        if self.schematic_early == SCHEMATIC_EARLY_HSYNC_RUNS {
+            // (the level is written a tick deeper in the history)
+            history = history & !2 | u8::from(monitor) << 1;
+            if !monitor {
+                self.schematic_early = 0;
+            }
+        }
+        self.schematic_monitor = history;
         // (FITTED: the monitor's VSYNC, a tick after the HSYNC so taken in has ended)
         if self.schematic_hsync >> 1 & 3 == 0b10 {
             self.schematic_vsync = chip.monitor_vsync();
