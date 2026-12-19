@@ -637,7 +637,9 @@ pub(crate) const INTERRUPT_RIPPLE_PERIODS: u8 = 4;
 /// HSYNC cut short by the HSYNC (R3 below 6) ends a tick after the HSYNC so taken in: 3
 /// characters long with an R3 of 5, where the schematic's ends with the pin, 1 to 3 ticks
 /// later. The monitor's VSYNC starts and ends a tick after an HSYNC so taken in has ended (the
-/// schematic's: with the pin, up to 3 ticks sooner). The mode is taken from the pin itself: taken in, it moved Shaker AR on a CRTC 0.
+/// schematic's: with the pin, up to 3 ticks sooner; the older automaton read the pin a tick
+/// late, which made it 4 ticks later still on a CRTC 1, with no picture of Shaker to show for
+/// it: not copied). The mode is taken from the pin itself: taken in, it moved Shaker AR on a CRTC 0.
 ///
 /// The colour written to an ink still meets the same pixels: the colour numbers are delayed
 /// once made, after the inks were looked up. The interrupt is not delayed.
