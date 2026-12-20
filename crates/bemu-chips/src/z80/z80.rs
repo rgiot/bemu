@@ -2359,6 +2359,18 @@ impl Z80 {
         super::tstates::internal_after(prefix, op, self.branch_taken, repeat, self.bus_cycles)
     }
 
+    /// The falling edge of the clock: an input's T3 latches the data bus on it, and the
+    /// cycle ends (/IORQ and /RD go up with the next rising edge).
+    pub fn falling_edge(&mut self) {
+        if self.held || !std::mem::take(&mut self.input_ending) {
+            return;
+        }
+        if let MCycle::Input(TState::T4, nb) = self.next_state {
+            self.read_cycle_end(nb);
+            self.cycle_done();
+        }
+    }
+
     /// Whether the Z80 is about to start an instruction (its opcode fetch's T1 comes next).
     pub fn at_instruction_start(&self) -> bool {
         self.next_state.is_new_opcode() && self.idle_t == 0 && !self.finish_pending
@@ -2930,6 +2942,7 @@ impl Chip for Z80 {
             self.set_pin(Z80Pin::Neg_IORQ, true);
             self.set_pin(Z80Pin::Neg_WR, true);
         }
+        // (a clock driven without its falling edge, as the unit tests do: the input ends here)
         if std::mem::take(&mut self.input_ending) {
             if let MCycle::Input(TState::T4, nb) = self.next_state {
                 self.read_cycle_end(nb);

@@ -44,8 +44,11 @@ fn execute_program(load: u16, exec: u16, test: &[u8]) -> Motherboard {
             break;
         }
 
-        // normal end
+        // normal end: one more step, so that the chips have seen the last bus cycle (an
+        // instruction ends with its last T-state; an output's latch can come in the
+        // microsecond after it)
         if current_pattern == *end_pattern {
+            motherboard.execute_next_opcode();
             break;
         }
     }

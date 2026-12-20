@@ -36,8 +36,10 @@ const MEMORY_READ_PERIOD: u8 = 10;
 /// The period READY rises on: an I/O cycle whose /IORQ is low by then gets its T3 next.
 const READY_RISES_PERIOD: u8 = 12;
 
-/// FITTED: the period on which an input's byte is put on the bus, in the T3 that follows.
-const INPUT_PERIOD: u8 = 4;
+/// The period on which an input's byte is put on the bus: the falling edge of the Z80's clock in
+/// the T3 that follows READY, on which the Z80 latches it. (It was a tick later when the Z80 took
+/// the byte on the next T-state.)
+const INPUT_PERIOD: u8 = 3;
 
 /// FITTED (boards without the Gate Array of the schematic): ticks from the Z80's /WR falling
 /// to the RAM taking the byte.
@@ -1353,13 +1355,18 @@ impl Motherboard {
 
         self.handle_read_access();
 
+        if self.cpu.is_downfront(Z80::clock_pin()) {
+            self.cpu.falling_edge();
+        }
         if self.cpu.is_activated() {
             self.hold_io_for_the_asic();
             self.cpu.tick(); // Virtually uses 4 cycles
             self.t_state_counter.inc();
 
-            // By definition it is a new opcode because the previous one has been executed
-            if self.t_state_counter.value().is_multiple_of(4) {
+            // a microsecond counts from its first T-state: an instruction that ends inside one
+            // has used it (the next one waits for the Gate Array there), so at an instruction
+            // boundary the count is the microseconds the instructions took on a CPC
+            if self.t_state_counter.value() % 4 == 1 {
                 self.nops_counter.inc();
             }
         }
@@ -4040,9 +4047,7 @@ mod test {
         let _res = motherboard.execute_next_opcode();
         dbg!(&motherboard.cpu.next_state);
         assert_eq!(motherboard.pc(), 0x38);
-        // HALT, then the response: 19 T-states with its wait states, which end in the sixth
-        // microsecond
-        assert_eq!(motherboard.nops_counter().value(), 1 + 4);
+        assert_eq!(motherboard.nops_counter().value(), 1 + 5);
     }
 }
 
