@@ -663,6 +663,10 @@ pub(crate) const SCHEMATIC_SYNC_TICKS: u8 = 4;
 ///   scanline, one pixel to the left, in Shaker D3 D1 to D11): kept for the pictures to be the
 ///   older automaton's, the first thing to drop.
 pub(crate) const SCHEMATIC_EARLY_HSYNC: u8 = 1;
+/// FITTED: the periods of the chip of the schematic (one in four, numbered after the clock
+/// edge) on which its HSYNC pin is taken in for the black and the monitor's HSYNC: the step
+/// `HSYNC_SAMPLE_CLOCK` of the older automaton, in the chip's own count.
+pub(crate) const SCHEMATIC_HSYNC_SAMPLE_PERIOD: u8 = 2;
 /// FITTED, NOT FROM THE SCHEMATIC: the tick of the monitor's HSYNC history (the next to go
 /// out) that an HSYNC restarted (see [`SCHEMATIC_EARLY_HSYNC`]) clears. The monitor's HSYNC still running then
 /// ends a tick sooner, 63 ticks long with an R3 of 6: the older automaton cut it where the pin
@@ -1347,6 +1351,12 @@ pub struct GateArray {
     /// then [`SCHEMATIC_EARLY_HSYNC_RUNS`] while that HSYNC lasts.
     #[serde(default)]
     schematic_early: u8,
+    /// The /CAS pin of the chip of the schematic on the last tick, and what its fall asked of
+    /// the video RAM (see [`Self::schematic_fetch`]).
+    #[serde(default = "high")]
+    schematic_cas_n: bool,
+    #[serde(default)]
+    schematic_fetch: Option<bool>,
     /// The VSYNC sent to the monitor (see [`SCHEMATIC_SYNC_TICKS`]).
     #[serde(default)]
     schematic_vsync: bool,
@@ -1452,6 +1462,8 @@ impl Default for GateArray {
             schematic_hsync: 0,
             schematic_monitor: 0,
             schematic_vsync: false,
+            schematic_cas_n: true,
+            schematic_fetch: None,
             schematic_pins: 0,
             schematic_early: 0,
             schematic_shown: None,
@@ -1496,6 +1508,10 @@ impl GateArray {
     }
 
     pub(crate) fn divide_clock(&mut self) {
+        if self.schematic.is_some() {
+            // (the clocks are the chip's own pins: see `clock_schematic`)
+            return;
+        }
         self.set_pin(GateArrayPin::NCPU, (self.clock % 4) >= 2); // this delay is needed to let time to CRTC to get cpu infos from pins
         self.set_pin(GateArrayPin::CCLK, !(((self.clock + CCLK_PHASE) % 16) >= 8));
     }
@@ -1704,6 +1720,46 @@ impl GateArray {
     /// Fits (or removes) the 40010 of the schematic: see the `schematic` field.
     pub fn set_schematic(&mut self, on: bool) {
         self.schematic = on.then(Box::default);
+        self.schematic_cas_n = true;
+        self.schematic_fetch = None;
+        self.align_schematic();
+    }
+
+    /// TRANSITION: clocks the chip of the schematic until its sequencer is
+    /// [`SCHEMATIC_PERIOD_AHEAD`] periods ahead of the older automaton's clock, when the chip
+    /// is fitted and when the board is reset. The two then count the same 16 MHz and stay so;
+    /// nothing reads the older automaton's clock while the chip is fitted (the Z80's clock, the
+    /// CRTC's and the RAM's strobes are the chip's pins).
+    ///
+    /// On a reset this stands for [`RESET_CLOCK`], which is FITTED: the step of the sequencer
+    /// on which the Z80 leaves its reset. A real 40010's sequencer has no reset.
+    fn align_schematic(&mut self) {
+        if let Some(chip) = &mut self.schematic {
+            // (between two ticks: the chip has been clocked for the tick, the older automaton's
+            // clock is moved at the start of the next)
+            while chip.period() != (self.clock + SCHEMATIC_PERIOD_AHEAD + 1) % 16 {
+                chip.clock();
+            }
+        }
+    }
+
+    /// One period of the 16 MHz clock with nothing else moving on the board (it waits for an
+    /// edge of the Z80's clock after a reset): the older automaton's clock and, when fitted,
+    /// the chip of the schematic with the pins it already has.
+    pub fn clock_alone(&mut self) {
+        self.manage_clocks();
+        if let Some(chip) = &mut self.schematic {
+            chip.clock();
+            let (cclk, phi) = (chip.cclk(), chip.phi());
+            self.set_pin(GateArrayPin::CCLK, cclk);
+            self.set_pin(GateArrayPin::NCPU, phi);
+        }
+    }
+
+    /// The video RAM's strobe of the chip of the schematic on the last tick: `Some` when its
+    /// /CAS fell for a video byte, with the bit 0 of the byte's address (CCLK).
+    pub fn schematic_fetch(&self) -> Option<bool> {
+        self.schematic_fetch
     }
 
     pub fn schematic(&self) -> Option<&crate::ga40010::Ga40010> {
@@ -1720,23 +1776,22 @@ impl GateArray {
         let Some(mut chip) = self.schematic.take() else {
             return;
         };
-        // TRANSITION: BEMU_GA_AHEAD tries another value without a rebuild
-        static AHEAD: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
-        let ahead = *AHEAD.get_or_init(|| {
-            std::env::var("BEMU_GA_AHEAD")
-                .ok()
-                .and_then(|v| v.parse().ok())
-                .unwrap_or(SCHEMATIC_PERIOD_AHEAD)
-        });
-        while chip.period() != (self.clock + ahead) % 16 {
-            chip.clock();
-        }
+        // (both count the same 16 MHz: see `align_schematic`)
+        debug_assert_eq!(chip.period(), (self.clock + SCHEMATIC_PERIOD_AHEAD) % 16);
         if chip.e244_n() {
             cpu.d = video;
         }
         chip.pins(cpu);
         chip.clock();
+        // the two clocks it makes: the CRTC's and the Z80's
         self.set_pin(GateArrayPin::CCLK, chip.cclk());
+        self.set_pin(GateArrayPin::NCPU, chip.phi());
+        // its /CAS falls for the video (the Z80 does not own the RAM address): the RAM puts a
+        // byte out, at the address whose bit 0 is CCLK
+        let cas_n = chip.cas_n();
+        self.schematic_fetch =
+            (self.schematic_cas_n && !cas_n && chip.cpu_n()).then(|| chip.cclk());
+        self.schematic_cas_n = cas_n;
         // /INT falls once the interrupt counter has rippled, and rises at once
         self.schematic_int = self.schematic_int << 1 | u8::from(chip.int_n());
         let rippled = self.schematic_int >> INTERRUPT_RIPPLE_PERIODS & 1 != 0;
@@ -1746,8 +1801,7 @@ impl GateArray {
         self.schematic_colours[0] = (!chip.vertical_blanking()).then(|| chip.loaded_colour());
         // (the HSYNC taken in once per cycle of the Z80's clock, on the step the older automaton
         // took it on: `manage_clocks` has already moved `clock` to the next step)
-        let step = (self.clock + 15) % 16;
-        let taken = if step % HSYNC_SAMPLE_PERIOD == HSYNC_SAMPLE_CLOCK % HSYNC_SAMPLE_PERIOD {
+        let taken = if chip.period() % HSYNC_SAMPLE_PERIOD == SCHEMATIC_HSYNC_SAMPLE_PERIOD {
             cpu.hsync
         } else {
             self.schematic_hsync & 1 != 0
@@ -2590,6 +2644,7 @@ impl Chip for GateArray {
 
     fn reset(&mut self) {
         self.clock = RESET_CLOCK;
+        self.align_schematic();
         self.on(GateArrayPin::INTERRUPT);
         if let Some(plus) = &mut self.plus {
             plus.reset();
@@ -3428,3 +3483,7 @@ mod test {
     }
 }
 
+
+fn high() -> bool {
+    true
+}

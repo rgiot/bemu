@@ -1118,7 +1118,7 @@ impl Motherboard {
     fn stabilize_run(&mut self) {
         self.reset();
         while !self.cpu.is_activated() {
-            self.ga.manage_clocks();
+            self.ga.clock_alone();
             self.sync_chips_pins(); // just to get the front stuff
         }
         self.cpu.set_pin(Z80Pin::Neg_WAIT, true); // delegate that to GA !!
@@ -1335,13 +1335,12 @@ impl Motherboard {
         self.ga.manage_clocks();
 
         // TRANSITION: the Gate Array of the schematic, when fitted (see `GateArray::schematic`)
-        if let Some(chip) = self.ga.schematic() {
-            // the RAM puts a video byte out when the video /CAS falls, in periods 3 and 7 (the
-            // address bit 0 is CCLK: low for the first, high for the second); a write of the
-            // Z80 comes on period 14 (see `Z80::set_writes_on_strobe`), never between the two
-            let period = chip.period();
-            if period == 3 || period == 7 {
-                let address = self.crtc.get_address_from_pins() & !1 | u16::from(period == 7);
+        if self.ga.schematic().is_some() {
+            // the RAM puts a video byte out when the video /CAS falls (the address bit 0 is
+            // CCLK: low for the first byte of a character, high for the second); a write of the
+            // Z80 comes on its own /CAS (see `Z80::set_writes_on_strobe`), never between the two
+            if let Some(second) = self.ga.schematic_fetch() {
+                let address = self.crtc.get_address_from_pins() & !1 | u16::from(second);
                 self.video_read = self.read_video_ram_byte(address);
             }
             let video = self.video_read;
