@@ -464,10 +464,11 @@ fn timing_in_a_c_is_four_us() {
     );
 }
 
-/// Duration in T-states (CPC rounding) of a single instruction.
+/// Duration in T-states (CPC rounding) of a single instruction: the Z80 ends it on its last
+/// T-state, and the next opcode fetch waits for the Gate Array to the end of that microsecond.
 fn instruction_t_states(code: &[u8]) -> usize {
     let (_, motherboard) = execute_instruction(0x4000, code);
-    motherboard.t_state_counter().value()
+    motherboard.t_state_counter().value().div_ceil(4) * 4
 }
 
 #[test]

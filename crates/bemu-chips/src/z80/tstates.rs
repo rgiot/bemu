@@ -9,14 +9,9 @@
 //! (SHAKER BR/A).
 
 //!
-//! CHEAT (pins only): this Z80 runs every bus cycle as one whole microsecond, and works out
-//! here, from a table of each instruction's real cycles and from the Gate Array's known /WAIT
-//! pattern ([`FREE_T_STATE`]), where the real T-states would fall: when a write's /WR, an
-//! output's IORQ and the end of the instruction come. A real Z80 knows nothing of that pattern:
-//! it only looks at its /WAIT pin on the T2 of each cycle. The pin is wired (the Gate Array's
-//! READY) and does set the Z80's place in the microsecond, but the lengths below are still
-//! computed, not waited. To be dropped when the Z80 runs its real T-states: cycles of 3 to 6
-//! of them, stretched by the pin alone (`bench.rs` records what must not move then).
+//! The Z80 runs its real cycles (see `Z80::run_state`); what it takes from here is the internal
+//! T-states of each instruction ([`internal_after`]). The rest is a reference: the CPC length of
+//! each instruction under the Gate Array's /WAIT, which the tests compare the machine with.
 
 use super::states::OpcodePrefix;
 

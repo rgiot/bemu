@@ -2635,7 +2635,6 @@ impl Chip for GateArray {
             self.set_pin(GateArrayPin::INTERRUPT, true);
             if !self.ack_armed && self.clock.is_multiple_of(4) {
                 self.ack_armed = true;
-                // (when the cycle starts is the Z80's business: see `MCycle::InterruptLead`)
                 self.ack_countdown = Some(ACK_IORQ_TICKS);
             }
         } else {

@@ -543,38 +543,6 @@ impl Z80 {
         )
     }
 
-    /// The `instr_t` on which the instruction's memory write number `nb` is due: /WR goes active
-    /// at the start of the T2 of its write cycle, the Gate Array's /WAIT only stretching the
-    /// cycle after it (Roudoudou's split: the bars of PUSH, LD (IY+d),A, LD (HL),n... where ACE-DL
-    /// and a real 6128+ draw them).
-    fn memory_write_due_t(&self, nb: usize) -> Option<u32> {
-        let prefix = match self.instr_prefix {
-            OpcodePrefix::None => 0x00,
-            OpcodePrefix::Cb => 0xcb,
-            OpcodePrefix::Ed => 0xed,
-            OpcodePrefix::Dd => 0xdd,
-            OpcodePrefix::Fd => 0xfd,
-            OpcodePrefix::DdCb => 0xdc,
-            OpcodePrefix::FdCb => 0xfc,
-        };
-        let writes = usize::from(self.opcode_information()?.nb_bytes_to_write);
-        if self.writes_on_strobe {
-            // (a T-state sooner than below from its T-state: the strobe is the second sixteenth
-            // of it; a write this model cannot show that soon is shown at once, which no video
-            // read can tell apart, the RAM being read 5 and 9 sixteenths after the strobe)
-            let due = super::tstates::memory_strobe_t_states(prefix, self.instr_op, true, writes);
-            return due.get(nb).map(|&t| t + MEMORY_WRITE_DUE_OFFSET - 1);
-        }
-        let due = super::tstates::memory_write_t_states(prefix, self.instr_op, true, writes);
-        due.get(nb).map(|&t| t + MEMORY_WRITE_DUE_OFFSET)
-    }
-
-    /// CPU clocks the memory write of the `Write` M-cycle under way is early by (0: on time).
-    fn memory_write_delay(&self) -> u32 {
-        self.write_due_t
-            .map_or(0, |due| due.saturating_sub(self.instr_t))
-    }
-
     /// A late write's time has come: the bus goes back to what the model left on it, and the
     /// writes still waiting are one clock nearer. Every clock, /WAIT or not.
     fn end_late_write(&mut self) {
@@ -792,36 +760,6 @@ impl Z80 {
             MCycle::IoWait(TState::T1, false)
         } else {
             MCycle::Input(TState::T1, 0)
-        }
-    }
-
-    /// Where IORQ and /WR of the output being started are active, in T-states from the T1 of
-    /// this model's Output M-cycle (which sits in the microsecond of the real I/O cycle's T2).
-    fn output_window(&self) -> IoWindow {
-        let prefix = match self.instr_prefix {
-            OpcodePrefix::None => 0x00,
-            OpcodePrefix::Cb => 0xcb,
-            OpcodePrefix::Ed => 0xed,
-            OpcodePrefix::Dd => 0xdd,
-            OpcodePrefix::Fd => 0xfd,
-            OpcodePrefix::DdCb => 0xdc,
-            OpcodePrefix::FdCb => 0xfc,
-        };
-        let timing = super::tstates::cpc_bus_timing(prefix, self.instr_op, false, false);
-        match (timing.iorq_t, timing.iorq_end_t) {
-            (Some(start), Some(end)) => {
-                let base = start / 4 * 4;
-                IoWindow {
-                    start: (start - base) as u8,
-                    end: (end - base) as u8,
-                    t: 0,
-                }
-            }
-            _ => IoWindow {
-                start: 0,
-                end: 2,
-                t: 0,
-            },
         }
     }
 
@@ -2546,11 +2484,6 @@ impl Z80 {
         };
     }
 }
-
-/// From the model's T-state of a write's T2 start to the `instr_t` it is due on: a write reaches
-/// memory 2 CPU ticks after it, as the writes of LD (HL),n and LDI always did (no wait state
-/// delays them).
-const MEMORY_WRITE_DUE_OFFSET: u32 = 2;
 
 impl Z80 {
     pub fn next_state(&self) -> &MCycle {
