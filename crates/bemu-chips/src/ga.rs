@@ -668,6 +668,13 @@ pub(crate) const SCHEMATIC_SYNC_TICKS: u8 = 4;
 ///   scanline, one pixel to the left, in Shaker D3 D1 to D11): kept for the pictures to be the
 ///   older automaton's, the first thing to drop.
 pub(crate) const SCHEMATIC_EARLY_HSYNC: u8 = 1;
+/// FITTED, NOT FROM THE SCHEMATIC: the tick of the monitor's HSYNC history (the next to go
+/// out) that an HSYNC restarted (see [`SCHEMATIC_EARLY_HSYNC`]) clears. The monitor's HSYNC still running then
+/// ends a tick sooner, 63 ticks long with an R3 of 6: the older automaton cut it where the pin
+/// came back high. With that tick and the one of the second HSYNC the monitor is pulled as in
+/// Shaker DH B1 and B2 on the real CPC (CRTC 1); with only one of the two, the text stays
+/// straight.
+pub(crate) const SCHEMATIC_RESTART_CUT: u8 = 1 << (SCHEMATIC_SYNC_TICKS - 1);
 /// The monitor's HSYNC that [`SCHEMATIC_EARLY_HSYNC`] moves has started.
 pub(crate) const SCHEMATIC_EARLY_HSYNC_RUNS: u8 = 2;
 
@@ -1784,6 +1791,10 @@ impl GateArray {
             if !monitor {
                 self.schematic_early = 0;
             }
+        }
+        if restarted {
+            // (FITTED: the monitor's HSYNC that was running ends a tick sooner)
+            history &= !SCHEMATIC_RESTART_CUT;
         }
         self.schematic_monitor = history;
         // (FITTED: the monitor's VSYNC, a tick after the HSYNC so taken in has ended)
