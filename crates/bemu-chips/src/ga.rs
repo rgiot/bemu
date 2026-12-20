@@ -526,6 +526,13 @@ pub const ASIC_MODE_LATCH_CAP_TICKS: u64 = 7 * 16;
 // when it ends, like any HSYNC shorter than the cap (ACCC 9.3.4.1; 40010 schematic, sheets 8 and
 // 10). doc/R3-2-CRTC0.md tells what used to be here for the CRTC 0 and how to get it back.
 
+/// FITTED: the step of the sequencer on which the Gate Array takes in an interrupt acknowledge
+/// (/M1 and /IORQ low). The Z80 lowers /IORQ in the first of the two wait states it adds to
+/// the cycle, wherever that falls in the microsecond, and holds it until READY lets it go on:
+/// this step always comes in between, once. It is where the acknowledge was seen when the Z80
+/// of the emulator began the cycle with the microsecond.
+pub(crate) const ACK_TAKEN_CLOCK: u8 = 15;
+
 /// Ticks from the start of the acknowledge cycle (its /M1) to the /IORQ the Gate Array decodes it
 /// by: the Z80 asserts it a T-state later, after its automatic wait states (Zilog Z80 CPU User
 /// Manual, Interrupt Request/Acknowledge Cycle). With the CPU's microseconds on the character
@@ -1280,6 +1287,9 @@ pub struct GateArray {
     /// The interrupt requested last is the CPC+'s programmable raster interrupt, not R52's.
     raster_interrupt: bool,
     ack_armed: bool,
+    /// The acknowledge cycle on the pins has been taken in (see `ACK_TAKEN_CLOCK`).
+    #[serde(default)]
+    ack_taken: bool,
     ack_countdown: Option<u32>,
     interrupt_signal_counter: InterruptionSignal,
 
@@ -1411,6 +1421,7 @@ impl Default for GateArray {
             hsync_ends_with_line: false,
             raster_interrupt: false,
             ack_armed: false,
+            ack_taken: false,
             ack_countdown: None,
 
             interrupt_signal_counter: InterruptionSignal::NoSignal,
@@ -2613,7 +2624,12 @@ impl Chip for GateArray {
         }
 
         // XXX play with the modulo to handle the appropriate timing
-        if !self.get_pin(GateArrayPin::Neg_M1) && !self.get_pin(GateArrayPin::Neg_IORQ) {
+        let acknowledge =
+            !self.get_pin(GateArrayPin::Neg_M1) && !self.get_pin(GateArrayPin::Neg_IORQ);
+        // the Z80 holds /M1 and /IORQ through its wait states: the Gate Array takes the cycle
+        // in on one step of its sequencer
+        self.ack_taken = acknowledge && (self.ack_taken || self.clock == ACK_TAKEN_CLOCK);
+        if self.ack_taken {
             // the request is held until the CPU answers it
             self.interrupt_signal_counter = InterruptionSignal::NoSignal;
             self.set_pin(GateArrayPin::INTERRUPT, true);
