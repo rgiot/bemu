@@ -354,6 +354,32 @@ pub struct Z80 {
     /// [`Z80::hold`]). Set before each clock, so not kept in a saved state.
     #[serde(skip)]
     held: bool,
+    /// Internal T-states still to run before the next bus cycle, or before the instruction
+    /// ends: the Z80 does nothing on its pins during them.
+    #[serde(default)]
+    idle_t: u8,
+    /// The instruction ends with the T-state under way, or with the last of `idle_t`.
+    #[serde(default)]
+    finish_pending: bool,
+    /// Bus cycles the instruction has done so far (opcode fetches, memory and I/O cycles).
+    #[serde(default)]
+    bus_cycles: u8,
+    /// The instruction under way is decoded: `instr_prefix` and `instr_op` are its own.
+    #[serde(default)]
+    decoded: bool,
+    /// Its condition holds: the jump, the call or the return is taken (DJNZ: B is not 0).
+    #[serde(default)]
+    branch_taken: bool,
+    /// T-states of an interrupt acknowledge done before /IORQ falls: its T1 and T2.
+    #[serde(default)]
+    ack_t: u8,
+    /// An input's T3 has run: the data bus is latched and /IORQ let go when it ends, as the
+    /// next T-state starts.
+    #[serde(default)]
+    input_ending: bool,
+    /// An output's T3 has run: /IORQ and /WR are let go when it ends.
+    #[serde(default)]
+    output_ending: bool,
 
     /// Low byte of a not-yet-completed SSM (ScreenShot Management) pair:
     /// set when an "ED <neutral>" instruction is executed and we're
@@ -467,7 +493,7 @@ impl Z80 {
 impl Z80 {
     /// Check if at the next tick the CPU will start the very beginning of an instruction
     pub fn is_aligned_with_new_instruction(&self) -> bool {
-        self.next_state.is_new_opcode()
+        self.at_instruction_start()
     }
 
     /// Check if some operations has to be handled in the middle of the instructions (i.e. read / operation / write)
@@ -491,8 +517,9 @@ impl Z80 {
     }
 
     /// Whether the next T-state is one on which the Z80 looks at /WAIT: the T2 of an opcode
-    /// fetch, of a memory or I/O cycle, of an interrupt acknowledge. It stays on it (TW) while
-    /// the pin is low.
+    /// fetch or of a memory cycle, the wait state an I/O cycle always has after its T2 (the `T3`
+    /// of this model's I/O states), the second wait state of an interrupt acknowledge (its
+    /// `T2`). It stays on it (TW) while the pin is low.
     fn samples_wait(&self) -> bool {
         matches!(
             self.next_state,
@@ -500,8 +527,8 @@ impl Z80 {
                 | MCycle::InterruptM1(TState::T2)
                 | MCycle::Read(TState::T2, _)
                 | MCycle::Write(TState::T2, _)
-                | MCycle::Input(TState::T2, _)
-                | MCycle::Output(TState::T2, _)
+                | MCycle::Input(TState::T3, _)
+                | MCycle::Output(TState::T3, _)
         )
     }
 
@@ -896,6 +923,8 @@ impl Z80 {
                     _ => OpcodePrefix::Ed,
                 };
                 self.next_state = MCycle::FetchOpcode(TState::T1, 0, prefix);
+                // (the cycles of the instruction are counted from the new prefix)
+                self.bus_cycles = 0;
                 false
             }
             0xcb if matches!(
@@ -947,6 +976,11 @@ impl Z80 {
                 self.instr_op = self.ir.get();
                 self.opcode_information = Some(current_prefix.opcode_information(self.ir.get()));
                 let opcode_information = self.opcode_information.as_ref().unwrap();
+                self.decoded = true;
+                self.branch_taken = match opcode_information.flag_test {
+                    Some(flag) => self.test_flag(flag),
+                    None => true,
+                };
 
                 //dbg!(opcode_information);
 
@@ -958,6 +992,7 @@ impl Z80 {
                         None,
                     ) = opcode_information.token
                     {
+                        self.branch_taken = self.test_flag(test);
                         if !self.test_flag(test) {
                             self.next_state = MCycle::new_fake(1);
                             return false;
@@ -1236,6 +1271,7 @@ impl Z80 {
 
             Mnemonic::Djnz => {
                 self.reg8_mut(Reg8::B).dec();
+                self.branch_taken = self.reg8(Reg8::B).value() != 0;
                 if self.reg8(Reg8::B).value() != 0 {
                     // Same reasoning as JR above: use the raw fetched
                     // displacement byte rather than re-evaluating the
@@ -2277,9 +2313,59 @@ impl Z80 {
         self.interruption_received = val;
     }
 
-    /// Handle interruption if any
-    // must be called only at the end of an instruction
+    /// The instruction has done its last bus cycle: it ends with the T-state under way, or
+    /// after the internal T-states it still has (see `cycle_done`).
     fn instruction_finished(&mut self) {
+        self.finish_pending = true;
+    }
+
+    /// The bus cycle under way is over: the states that stood for whole microseconds without
+    /// a bus cycle are passed, and the internal T-states the real instruction has here are
+    /// counted. The instruction ends on the last of them when it has asked to.
+    fn cycle_done(&mut self) {
+        self.bus_cycles += 1;
+        loop {
+            match self.next_state {
+                MCycle::Fake(_, _) => {
+                    self.instruction_finished();
+                    break;
+                }
+                MCycle::IoWait(_, true) => self.next_state = MCycle::Output(TState::T1, 0),
+                MCycle::IoWait(_, false) => self.next_state = MCycle::Input(TState::T1, 0),
+                MCycle::InterruptWait(_, _) => self.next_state = MCycle::Write(TState::T1, 0),
+                MCycle::InterruptLead(_) => self.next_state = MCycle::InterruptM1(TState::T1),
+                _ => break,
+            }
+        }
+        self.idle_t = self.internal_after_cycle();
+        if self.idle_t == 0 && std::mem::take(&mut self.finish_pending) {
+            self.finish_now();
+        }
+    }
+
+    /// Internal T-states that follow the bus cycle just done.
+    fn internal_after_cycle(&self) -> u8 {
+        if self.interrupt_response {
+            // the M1 of an interrupt's response has a fifth T-state (as an RST's)
+            return u8::from(self.bus_cycles == 1);
+        }
+        if !self.decoded {
+            return 0;
+        }
+        let (prefix, op) = (self.instr_prefix, self.instr_op);
+        let repeat = prefix == OpcodePrefix::Ed
+            && matches!(op, 0xb0..=0xb3 | 0xb8..=0xbb)
+            && self.pc.get() == self.instr_start_pc;
+        super::tstates::internal_after(prefix, op, self.branch_taken, repeat, self.bus_cycles)
+    }
+
+    /// Whether the Z80 is about to start an instruction (its opcode fetch's T1 comes next).
+    pub fn at_instruction_start(&self) -> bool {
+        self.next_state.is_new_opcode() && self.idle_t == 0 && !self.finish_pending
+    }
+
+    /// Handle interruption if any, on the last T-state of an instruction
+    fn finish_now(&mut self) {
         if !self.next_state.is_interruption() {
             self.record_idle_tail();
         }
@@ -2300,11 +2386,7 @@ impl Z80 {
             self.next_state = MCycle::new_interruption(false);
             return;
         }
-        // an INT first seen in the idle T-states padding the instruction came after the Z80 sampled
-        let int_too_late = self
-            .int_first_t
-            .is_some_and(|t| t + u32::from(self.int_idle_t) >= self.instr_t);
-        if self.interruption_received && self.iff1 && !shadowed && !int_too_late
+        if self.interruption_received && self.iff1 && !shadowed
         /*
         && matches!(
             self.next_state,
@@ -2335,7 +2417,7 @@ impl Z80 {
             // The Z80 does this wait itself, on its pins: the Gate Array only sees /M1 and /IORQ
             // go down, it is not told how the instruction ended. The whole response keeps its
             // length (see `simulate_call_0x38_after_fetch`).
-            self.next_state = MCycle::new_interruption(self.last_idle_t <= 1);
+            self.next_state = MCycle::InterruptM1(TState::T1);
         //      dbg!(&self.next_state);
         } else {
             self.next_state = Default::default();
@@ -2831,50 +2913,80 @@ impl Chip for Z80 {
         self.end_late_write();
         if self.must_execute_tick() {
             self.execute_tick();
+        } else if self.get_pin(Z80Pin::Neg_CLK)
+            && !self.held
+            && matches!(self.next_state, MCycle::Write(TState::T2, _))
+        {
+            // a write's T2 with /WAIT low: /WR goes down all the same, the cycle only goes on
+            // to its T3 when /WAIT lets it
+            self.off(Z80Pin::Neg_WR);
         }
         self.show_late_write();
     }
 
     fn execute_tick(&mut self) {
-        // ACCC 4.4.4: IORQ and /WR of an output follow the real I/O cycle (T2 to T3), which may
-        // run on into the next M-cycle of this model (OUT (C),r: into its 4th microsecond)
-        if let Some(window) = self.io_window {
-            if window.t > window.end {
-                self.set_pin(Z80Pin::Neg_IORQ, true);
-                self.set_pin(Z80Pin::Neg_WR, true);
-                self.io_window = None;
-            } else {
-                let active = window.t >= window.start;
-                self.set_pin(Z80Pin::Neg_IORQ, !active);
-                self.set_pin(Z80Pin::Neg_WR, !active);
-                self.io_window = Some(IoWindow {
-                    t: window.t + 1,
-                    ..window
-                });
+        // the end of an I/O cycle's T3: this clock's edge
+        if std::mem::take(&mut self.output_ending) {
+            self.set_pin(Z80Pin::Neg_IORQ, true);
+            self.set_pin(Z80Pin::Neg_WR, true);
+        }
+        if std::mem::take(&mut self.input_ending) {
+            if let MCycle::Input(TState::T4, nb) = self.next_state {
+                self.read_cycle_end(nb);
+                self.cycle_done();
             }
         }
-        //  dbg!(&self.next_state)
-        if matches!(
-            self.next_state,
-            MCycle::FetchOpcode(TState::T1, 0, OpcodePrefix::None)
-        ) {
+        if self.idle_t == 0
+            && matches!(
+                self.next_state,
+                MCycle::FetchOpcode(TState::T1, 0, OpcodePrefix::None)
+            )
+        {
             self.instr_t = 0;
             self.interrupt_response = false;
-            self.int_first_t = if self.interruption_received {
-                Some(0)
-            } else {
-                None
-            };
+            self.bus_cycles = 0;
+            self.decoded = false;
         }
         self.instr_t += 1;
+        // /INT is looked at on every T-state; the last one of the instruction decides
         if !self.get_pin(Z80Pin::Neg_INT) && !self.next_state.is_interruption() {
             self.interruption_received |= true;
-            self.int_first_t.get_or_insert(self.instr_t - 1);
-            //          dbg!("Z80 see interrupt pin", self.interruption_received, self.iff1);
         }
+        if self.idle_t > 0 {
+            self.idle_t -= 1;
+            if self.idle_t == 0 && std::mem::take(&mut self.finish_pending) {
+                self.finish_now();
+            }
+            return;
+        }
+        self.run_state();
+    }
+
+    fn reset(&mut self) {
+        self.reset_chip();
+    }
+}
+
+impl Z80 {
+    /// One T-state of the bus cycle under way.
+    fn run_state(&mut self) {
         match self.next_state {
             // First state of the fetch process
             MCycle::FetchOpcode(TState::T1, _, _) | MCycle::InterruptM1(TState::T1) => {
+                if self.next_state.is_interruption() {
+                    // an interrupt acknowledge: /M1 on T1, /IORQ only on the first of the two
+                    // wait states the Z80 adds after T2 (an NMI: an ordinary opcode fetch)
+                    if !self.nmi_in_progress && self.ack_t < 2 {
+                        if self.ack_t == 0 {
+                            self.set_address_on_pins(self.pc.get());
+                            self.set_pin(Z80Pin::Neg_M1, false);
+                        }
+                        self.ack_t += 1;
+                        return;
+                    }
+                    self.ack_t = 0;
+                    self.bus_cycles = 0;
+                }
                 self.expect_additional_fake_cycle = 0;
 
                 // Every M1 cycle - an opcode or a prefix byte, or the
@@ -2959,8 +3071,18 @@ impl Chip for Z80 {
             MCycle::FetchOpcode(TState::T3, _, _) | MCycle::InterruptM1(TState::T3) => {
                 // we do nothing here
                 // but, IRL, the decoding appears there
+                let m1 = match self.next_state {
+                    MCycle::FetchOpcode(_, nb, prefix) => {
+                        nb == 0 && !prefix.is_for_indexed_opcode()
+                    }
+                    _ => true,
+                };
                 self.next_state.inc_state();
                 self.set_pin(Z80Pin::Neg_MREQ, false); // is it normal there ?
+                if !m1 {
+                    // an operand byte: a memory read, three T-states
+                    self.run_state();
+                }
             }
 
             MCycle::InterruptM1(TState::T4) => {
@@ -2995,6 +3117,7 @@ impl Chip for Z80 {
                     }
                     _ => self.simulate_call_0x38_after_fetch(),
                 }
+                self.cycle_done();
             }
 
             MCycle::FetchOpcode(TState::T4, nb, prefix) => {
@@ -3057,6 +3180,7 @@ impl Chip for Z80 {
                         self.next_state = MCycle::FetchOpcode(TState::T1, nb + 1, prefix);
                     }
                 }
+                self.cycle_done();
             }
 
             MCycle::Read(TState::T1, nb) | MCycle::Input(TState::T1, nb) => {
@@ -3074,8 +3198,11 @@ impl Chip for Z80 {
                 debug_assert!(self.get_pin(Z80Pin::Neg_RD));
                 debug_assert!(self.get_pin(Z80Pin::Neg_WR));
 
-                self.off(self.next_state.read_pin_type().unwrap());
-                self.off(Z80Pin::Neg_RD);
+                // (an input: /IORQ and /RD on T2)
+                if !self.next_state.is_input() {
+                    self.off(self.next_state.read_pin_type().unwrap());
+                    self.off(Z80Pin::Neg_RD);
+                }
                 self.next_state.inc_state();
             }
             MCycle::Read(TState::T2, nb) => {
@@ -3087,15 +3214,69 @@ impl Chip for Z80 {
                 self.on(Z80Pin::Neg_RD);
                 self.next_state.inc_state();
             }
-            // an input holds IORQ and /RD until the data bus is latched, on T3 (see `MCycle::Input`'s T4)
+            // an input holds IORQ and /RD until the data bus is latched, at the end of its T3
             MCycle::Input(TState::T2, _) => {
+                self.off(Z80Pin::Neg_IORQ);
+                self.off(Z80Pin::Neg_RD);
                 self.next_state.inc_state();
             }
-            // simulate wait
-            MCycle::Read(TState::T3, _nb) | MCycle::Input(TState::T3, _nb) => {
+            // the wait state of an I/O cycle (see `samples_wait`)
+            MCycle::Input(TState::T3, _nb) => {
                 self.next_state.inc_state();
             }
-            MCycle::Read(TState::T4, nb) | MCycle::Input(TState::T4, nb) => {
+            // T3 of a memory read: the cycle ends with it
+            MCycle::Read(TState::T3, nb) => {
+                self.next_state.inc_state();
+                self.read_cycle_end(nb);
+                self.cycle_done();
+            }
+            // T3 of an input: the bus is latched when it ends (see `execute_tick`)
+            MCycle::Input(TState::T4, _nb) => {
+                self.input_ending = true;
+            }
+            MCycle::Read(TState::T4, _nb) => unreachable!("a memory read has three T-states"),
+
+            MCycle::Write(TState::T1, nb) | MCycle::Output(TState::T1, nb) => {
+                self.write_cycle_start(nb);
+            }
+            MCycle::Write(TState::T2, _nb) => {
+                self.off(Z80Pin::Neg_WR);
+                self.next_state.inc_state();
+            }
+            MCycle::Output(TState::T2, _nb) => {
+                self.off(Z80Pin::Neg_IORQ);
+                self.off(Z80Pin::Neg_WR);
+                self.next_state.inc_state();
+            }
+            // the wait state of an I/O cycle
+            MCycle::Output(TState::T3, _nb) => {
+                self.next_state.inc_state();
+            }
+            // T3 of a memory write: the cycle ends with it
+            MCycle::Write(TState::T3, nb) => {
+                self.next_state.inc_state();
+                self.write_cycle_end(nb);
+                self.cycle_done();
+            }
+            // T3 of an output: /IORQ and /WR are let go when it ends (see `execute_tick`)
+            MCycle::Output(TState::T4, nb) => {
+                self.output_ending = true;
+                self.write_cycle_end(nb);
+                self.cycle_done();
+            }
+            MCycle::Write(TState::T4, _nb) => unreachable!("a memory write has three T-states"),
+
+            MCycle::InterruptWait(_, _)
+            | MCycle::InterruptLead(_)
+            | MCycle::IoWait(_, _)
+            | MCycle::Fake(_, _) => unreachable!("passed in `cycle_done`"),
+        }
+    }
+
+    /// The end of a memory read or of an input: the byte is taken, and the next cycle chosen.
+    fn read_cycle_end(&mut self, nb: u8) {
+        {
+            {
                 if self.next_state.is_input() {
                     let byte = self.get_data_from_pins();
                     self.store_currently_read_byte(byte, nb);
@@ -3152,13 +3333,13 @@ impl Chip for Z80 {
                     }
                 }
             }
+        }
+    }
 
-            MCycle::Write(TState::T1, nb) | MCycle::Output(TState::T1, nb) => {
-                self.write_due_t = if self.next_state.is_output() || self.interrupt_response {
-                    None
-                } else {
-                    self.memory_write_due_t(usize::from(nb))
-                };
+    /// T1 of a memory write or of an output: the address and the data.
+    fn write_cycle_start(&mut self, nb: u8) {
+        {
+            {
 
                 let opcode_information = self.opcode_information().unwrap();
 
@@ -3206,40 +3387,15 @@ impl Chip for Z80 {
                 let byte = self.get_byte_to_write_from_opcode_information(nb);
                 self.set_data_on_pins(byte);
 
-                if self.next_state.is_output() {
-                    let window = self.output_window();
-                    if window.start == 0 {
-                        self.off(self.next_state.write_pin_type().unwrap());
-                        self.off(Z80Pin::Neg_WR);
-                    }
-                    self.io_window = Some(IoWindow { t: 1, ..window });
-                }
-
                 self.next_state.inc_state();
             }
-            MCycle::Write(TState::T2, _nb) | MCycle::Output(TState::T2, _nb) => {
-                // (an output's IORQ and /WR follow `io_window`)
-                if !self.next_state.is_output() {
-                    // /WR now, or when the real write cycle has it (see `show_late_write`)
-                    match self.memory_write_delay() {
-                        0 => self.off(Z80Pin::Neg_WR),
-                        delay => self.late_writes.push((
-                            self.get_address_from_pins(),
-                            self.get_data_from_pins(),
-                            delay,
-                        )),
-                    }
-                }
+        }
+    }
 
-                self.next_state.inc_state();
-            }
-
-            // simulates a wait state
-            MCycle::Write(TState::T3, _nb) | MCycle::Output(TState::T3, _nb) => {
-                self.next_state.inc_state();
-            }
-
-            MCycle::Write(TState::T4, nb) | MCycle::Output(TState::T4, nb) => {
+    /// The end of a memory write or of an output: the next cycle is chosen.
+    fn write_cycle_end(&mut self, nb: u8) {
+        {
+            {
                 if !self.next_state.is_output() {
                     self.on(self.next_state.write_pin_type().unwrap());
                     self.on(Z80Pin::Neg_WR);
@@ -3269,6 +3425,8 @@ impl Chip for Z80 {
                         self.opcode_information = Some(&OPCODE_PREFIX[0xc9]);
                         self.ir.set(0xc9);
                         self.next_state = MCycle::Read(TState::T1, 0);
+                        // (the response goes on: it ends after the two reads)
+                        self.finish_pending = false;
                     }
                     // See the matching comment in the `Read`/`Input` T4
                     // handler: `execute_step()` may have just accepted a
@@ -3297,30 +3455,12 @@ impl Chip for Z80 {
                 }
             }
 
-            MCycle::InterruptWait(_, _) => {
-                self.next_state.inc_state();
-            }
-
-            MCycle::InterruptLead(_) => {
-                self.next_state.inc_state();
-            }
-
-            MCycle::IoWait(_, _) => {
-                // nothing happens on the buses; the I/O cycle starts a
-                // microsecond later (ACCC 4.4.3)
-                self.next_state.inc_state();
-            }
-
-            MCycle::Fake(TState::T4, 1) => {
-                self.instruction_finished();
-            }
-            MCycle::Fake(_, _) => {
-                self.next_state.inc_state();
-            }
         }
     }
+}
 
-    fn reset(&mut self) {
+impl Z80 {
+    fn reset_chip(&mut self) {
         self.pins = (0, 0).into();
 
         self.set_pin(Z80Pin::Neg_MREQ, true);
@@ -3332,6 +3472,13 @@ impl Chip for Z80 {
 
         self.next_state = MCycle::FetchOpcode(TState::T1, 0, OpcodePrefix::None);
         self.io_window = None;
+        self.idle_t = 0;
+        self.finish_pending = false;
+        self.bus_cycles = 0;
+        self.decoded = false;
+        self.ack_t = 0;
+        self.input_ending = false;
+        self.output_ending = false;
         self.late_writes.clear();
         self.bus_under_late_write = None;
 
@@ -3565,9 +3712,9 @@ mod test {
             cpu.next_state,
             MCycle::FetchOpcode(TState::T1, 1, OpcodePrefix::None)
         );
+        // (an operand byte: a memory read, three T-states)
         cpu.tick();
         cpu.set_data_on_pins(0x12);
-        cpu.tick();
         cpu.tick();
         cpu.tick();
 
@@ -3579,7 +3726,6 @@ mod test {
         );
         cpu.tick();
         cpu.set_data_on_pins(0x34);
-        cpu.tick();
         cpu.tick();
         cpu.tick();
 
@@ -3596,7 +3742,6 @@ mod test {
         assert_eq!(cpu.get_data_from_pins(), 0xff);
         assert!(!cpu.get_pin(Z80Pin::Neg_MREQ));
         assert!(!cpu.get_pin(Z80Pin::Neg_WR));
-        cpu.tick();
         cpu.tick();
 
         //next opcode
@@ -3680,21 +3825,19 @@ mod test {
         cpu.tick();
         cpu.tick();
 
+        // (the operand bytes and the read: memory cycles of three T-states)
         cpu.tick();
         cpu.set_data_on_pins(0xff);
-        cpu.tick();
         cpu.tick();
         cpu.tick();
 
         cpu.tick();
         cpu.set_data_on_pins(0xff);
-        cpu.tick();
         cpu.tick();
         cpu.tick();
 
         cpu.tick();
         cpu.set_data_on_pins(0x34);
-        cpu.tick();
         cpu.tick();
         cpu.tick();
 
@@ -4041,12 +4184,7 @@ mod test {
             MCycle::FetchOpcode(TState::T3, 1, OpcodePrefix::None)
         );
 
-        cpu.tick();
-        assert_eq!(
-            cpu.next_state,
-            MCycle::FetchOpcode(TState::T4, 1, OpcodePrefix::None)
-        );
-
+        // (the operand byte is a memory read: its T3 ends it)
         cpu.tick();
         assert_eq!(
             cpu.next_state,

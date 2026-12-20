@@ -8,7 +8,7 @@ use bemu_chips::expansion_port::DeviceState;
 
 /// The encoding of [`Motherboard::save_state`]: a state of another version is refused (the
 /// snapshot then loads from its standard chunks only).
-pub const STATE_VERSION: u32 = 8;
+pub const STATE_VERSION: u32 = 9;
 
 /// The tape deck's head, as saved: index, remaining, level, PLAY down.
 type SavedHead = Option<(u64, i64, bool, bool)>;
@@ -91,6 +91,9 @@ impl Motherboard {
             io_read_serviced,
             floating_bus,
             memory_written,
+            memory_read_served,
+            input_granted,
+            write_pending,
             io_hold_ticks,
             io_hold_seen_busy,
             cached_input_byte,
@@ -152,6 +155,9 @@ impl Motherboard {
         self.io_read_serviced = io_read_serviced;
         self.floating_bus = floating_bus;
         self.memory_written = memory_written;
+        self.memory_read_served = memory_read_served;
+        self.input_granted = input_granted;
+        self.write_pending = write_pending;
         self.io_hold_ticks = io_hold_ticks;
         self.io_hold_seen_busy = io_hold_seen_busy;
         self.cached_input_byte = cached_input_byte;
@@ -187,6 +193,12 @@ impl Motherboard {
             ("io_read_serviced", postcard::to_allocvec(&self.io_read_serviced).expect("encodes")),
             ("floating_bus", postcard::to_allocvec(&self.floating_bus).expect("encodes")),
             ("memory_written", postcard::to_allocvec(&self.memory_written).expect("encodes")),
+            (
+                "memory_read_served",
+                postcard::to_allocvec(&self.memory_read_served).expect("encodes"),
+            ),
+            ("input_granted", postcard::to_allocvec(&self.input_granted).expect("encodes")),
+            ("write_pending", postcard::to_allocvec(&self.write_pending).expect("encodes")),
             ("io_hold_ticks", postcard::to_allocvec(&self.io_hold_ticks).expect("encodes")),
             ("io_hold_seen_busy", postcard::to_allocvec(&self.io_hold_seen_busy).expect("encodes")),
             ("cached_input_byte", postcard::to_allocvec(&self.cached_input_byte).expect("encodes")),

@@ -27,6 +27,22 @@ use std::fmt;
 /// VSYNC on PPI port B first, is seen as it is 10 ticks into that microsecond.
 const INPUT_LATCH_TICKS: u32 = 10;
 
+/// FITTED: the period of the Gate Array's sequencer on which the board answers a memory read
+/// of the Z80 (/MREQ and /RD low). The real RAM is strobed by the Gate Array's /CAS on a fixed
+/// period too, three later; this one is where the board always answered, when the Z80 of the
+/// emulator began every cycle with the microsecond.
+const MEMORY_READ_PERIOD: u8 = 10;
+
+/// The period READY rises on: an I/O cycle whose /IORQ is low by then gets its T3 next.
+const READY_RISES_PERIOD: u8 = 12;
+
+/// FITTED: the period on which an input's byte is put on the bus, in the T3 that follows.
+const INPUT_PERIOD: u8 = 4;
+
+/// FITTED (boards without the Gate Array of the schematic): ticks from the Z80's /WR falling
+/// to the RAM taking the byte.
+const MEMORY_WRITE_TICKS: u8 = 4;
+
 /// The CPU lines [`Motherboard::sync_chips_pins`] copies to the other chips, or decides from
 const CPU_BUS_PINS: u64 = Z80Pin::A8 as u64
     | Z80Pin::A9 as u64
@@ -119,6 +135,16 @@ pub struct Motherboard {
     /// The memory write on the CPU's pins (/MREQ and /WR low) that already reached memory: a
     /// write is held for several ticks and counts once.
     memory_written: Option<(u16, u8)>,
+    /// The memory read on the CPU's pins was answered (see `MEMORY_READ_PERIOD`).
+    #[serde(default)]
+    memory_read_served: bool,
+    /// READY rose during the input cycle under way (see `READY_RISES_PERIOD`).
+    #[serde(default)]
+    input_granted: bool,
+    /// A memory write seen on the pins, on its way to the RAM: address, byte, ticks left (see
+    /// `MEMORY_WRITE_TICKS`).
+    #[serde(default)]
+    write_pending: Option<(u16, u8, u8)>,
     /// TRANSITION (Gate Array of the schematic): the byte the RAM put out on the last video
     /// /CAS, which the Gate Array latches two or three periods later.
     video_read: u8,
@@ -251,6 +277,9 @@ impl Default for Motherboard {
             floating_bus: 0xff,
             io_hold_ticks: 0,
             memory_written: None,
+            memory_read_served: false,
+            input_granted: false,
+            write_pending: None,
             video_read: 0xff,
             io_hold_seen_busy: false,
             cached_input_byte: 0xff,
@@ -1382,6 +1411,20 @@ impl Motherboard {
 
     // Manage the operations where CPU requests a write
     pub(crate) fn handle_write_access(&mut self) {
+        if let Some((addr, byte, left)) = self.write_pending.take() {
+            if left == 0 {
+                let taken = self
+                    .expansion_port
+                    .as_ref()
+                    .is_some_and(|port| port.get_pin(ExpansionPin::RAMDIS));
+                self.write_memory_now(addr, byte, taken);
+                if let Some(asic) = &mut self.asic {
+                    asic.bus_cycle(None);
+                }
+            } else {
+                self.write_pending = Some((addr, byte, left - 1));
+            }
+        }
         if self.ga_request_read() {
             unimplemented!();
         } else if self.cpu_request_byte_write() {
@@ -1392,13 +1435,24 @@ impl Motherboard {
                 .expansion_port
                 .as_ref()
                 .is_some_and(|port| port.get_pin(ExpansionPin::RAMDIS));
-            // the write reaches memory when /WR goes active: the Z80 times it (see
-            // `Z80::show_late_write`) and holds it, so it counts once
+            // the Z80 holds /WR from its T2 until /WAIT lets the cycle end, and the write counts
+            // once: the Gate Array of the schematic strobes the RAM (/MWE) in the T-state READY
+            // is high on; the boards without it take the byte a fixed time after /WR falls
             if self.memory_written != Some((addr, byte)) {
-                self.write_memory_now(addr, byte, taken);
-                self.memory_written = Some((addr, byte));
-                if let Some(asic) = &mut self.asic {
-                    asic.bus_cycle(None);
+                match self.ga.schematic() {
+                    Some(chip) => {
+                        if !chip.mwe_n() {
+                            self.write_memory_now(addr, byte, taken);
+                            self.memory_written = Some((addr, byte));
+                            if let Some(asic) = &mut self.asic {
+                                asic.bus_cycle(None);
+                            }
+                        }
+                    }
+                    None => {
+                        self.write_pending = Some((addr, byte, MEMORY_WRITE_TICKS - 1));
+                        self.memory_written = Some((addr, byte));
+                    }
                 }
             }
             self.io_write_serviced = false;
@@ -1484,6 +1538,13 @@ impl Motherboard {
         if self.ga_request_read() {
             unimplemented!();
         } else if self.cpu_request_byte_read() {
+            self.io_read_serviced = false;
+            // the Z80 holds /MREQ and /RD from its T1 until /WAIT lets its T2 end: the memory
+            // answers once, on its period
+            if self.memory_read_served || self.ga.period() != MEMORY_READ_PERIOD {
+                return;
+            }
+            self.memory_read_served = true;
             let addr = self.cpu.get_address_from_pins();
             let mut byte = self.read_byte(addr);
             if let Some(port) = &self.expansion_port {
@@ -1508,9 +1569,8 @@ impl Motherboard {
                 }
             }
             self.cpu.set_data_on_pins(byte);
-            self.cpu.set_pin(Z80Pin::Neg_RD, true); // TODO do the real stuff - but here I am sure to not play with the data bus ...
-            self.io_read_serviced = false;
         } else if self.cpu_request_byte_input() {
+            self.memory_read_served = false;
             // The request is held for the whole input cycle; `input_byte` (which can advance the
             // FDC's internal state) is called once, on the tick the Z80 latches the data bus: at
             // the end of the cycle's T3 (`INPUT_LATCH_TICKS`), the first tick for an interrupt
@@ -1521,7 +1581,20 @@ impl Motherboard {
                 0
             };
             let acknowledge = !self.cpu.get_pin(Z80Pin::Neg_M1);
-            let latch = self.input_ticks == if acknowledge { 0 } else { INPUT_LATCH_TICKS };
+            // an input: the Z80 goes on to its T3 once READY has risen with /IORQ low, and
+            // latches the bus in it
+            let period = self.ga.period();
+            if self.input_ticks == 0 {
+                self.input_granted = false;
+            }
+            let latch = if acknowledge {
+                self.input_ticks == 0
+            } else {
+                self.input_granted && period == INPUT_PERIOD
+            };
+            if period == READY_RISES_PERIOD {
+                self.input_granted = true;
+            }
             if latch && acknowledge {
                 // an interrupt acknowledge (/RD stays high on a real Z80: no chip of the board
                 // answers): the bus carries the vector of the interrupt's source, the CPC+'s
@@ -1562,6 +1635,7 @@ impl Motherboard {
             self.io_read_serviced = true;
         } else {
             self.io_read_serviced = false;
+            self.memory_read_served = false;
         }
     }
 
@@ -1607,7 +1681,7 @@ impl Motherboard {
         F: FnMut((RgbLevels, Sync)),
     {
         assert!(
-            self.cpu.next_state.is_new_opcode(),
+            self.cpu.at_instruction_start(),
             "We have to start by a new opcode"
         );
 
@@ -1618,14 +1692,14 @@ impl Motherboard {
         loop {
             on_tick(self.tick());
 
-            has_executed_first_state_counter |= !self.cpu.next_state.is_new_opcode();
+            has_executed_first_state_counter |= !self.cpu.at_instruction_start();
 
             if has_executed_first_state_counter && self.cpu.is_downfront(Z80::clock_pin()) {
                 has_finished_z80_execution = true;
             }
 
             if self.cpu.is_activated()
-                && self.cpu.next_state.is_new_opcode()
+                && self.cpu.at_instruction_start()
                 && has_executed_first_state_counter
                 && has_finished_z80_execution
             {
@@ -3569,7 +3643,8 @@ mod test {
     }
 
     /// The Z80 takes its place in the microsecond from the Gate Array's READY pin alone: put one
-    /// to three T-states off, it waits on the T2 of its next bus cycle and is back in step.
+    /// to three T-states off, it waits on the T2 of its next opcode fetch, and its instructions
+    /// are whole microseconds apart again.
     #[test]
     fn the_z80_aligns_on_the_ready_pin() {
         for schematic in [true, false] {
@@ -3585,29 +3660,133 @@ mod test {
                     motherboard.ga.clock_alone();
                     motherboard.sync_chips_pins();
                 }
-                let mut sampled = 0;
-                let mut waited = 0;
-                for tick in 0..2000 {
+                // the ticks on which an opcode fetch gets through its T2
+                let mut fetched = Vec::new();
+                for tick in 0..2000u32 {
                     let cpu = &motherboard.cpu;
                     if cpu.is_activated()
+                        && cpu.get_pin(Z80Pin::Neg_WAIT)
                         && matches!(
                             cpu.next_state(),
-                            bemu_chips::z80::MCycle::FetchOpcode(bemu_chips::z80::TState::T2, _, _)
+                            bemu_chips::z80::MCycle::FetchOpcode(
+                                bemu_chips::z80::TState::T2,
+                                0,
+                                _
+                            )
                         )
                     {
-                        if cpu.get_pin(Z80Pin::Neg_WAIT) {
-                            sampled += 1;
-                        } else {
-                            assert!(tick < 64, "still waiting after the first cycles");
-                            waited += 1;
-                        }
+                        fetched.push(tick);
                     }
                     motherboard.tick();
                 }
-                assert!(waited > 0, "schematic {schematic}, {off} off: no wait state");
-                assert!(sampled > 20);
+                assert!(fetched.len() > 20);
+                for pair in fetched.windows(2) {
+                    assert_eq!(
+                        (pair[1] - pair[0]) % 16,
+                        0,
+                        "schematic {schematic}, {off} off: {fetched:?}"
+                    );
+                }
             }
         }
+    }
+
+    /// Every instruction on the whole board: the tick on which each of its memory and port
+    /// accesses is served, and the registers after it, against a recorded list
+    /// (`bus_services.txt`). What Shaker would see of a change to the Z80's cycles or to how the
+    /// board answers them, in seconds. `BEMU_BUS_SERVICES=write` records the list again.
+    #[test]
+    fn bus_services_are_where_they_were_recorded() {
+        use std::fmt::Write;
+        let mut now = String::new();
+        for schematic in [true, false] {
+            for op in 0..=255u8 {
+                let mut programs = vec![vec![0xcb, op], vec![0xed, op, 0x10, 0x80]];
+                if !matches!(op, 0xcb | 0xdd | 0xed | 0xfd | 0x76) {
+                    programs.push(vec![op, 0x10, 0x80]);
+                    programs.push(vec![0xdd, op, 0x05, 0x80]);
+                }
+                programs.push(vec![0xfd, 0xcb, 0x05, op]);
+                for program in programs {
+                    for variant in 0..2 {
+                        let mut board = Motherboard::default();
+                        board.fit_schematic_gate_array(schematic);
+                        let config = board.memory_config();
+                        for (i, byte) in program.iter().enumerate() {
+                            board.memory.write(0x4004 + i as u16, *byte, &config, None);
+                        }
+                        // four NOPs first: the instruction starts on a whole microsecond
+                        board.cpu.pc.set(0x4000);
+                        let mut guard = 0;
+                        while !(board.cpu.next_state.is_new_opcode()
+                            && board.cpu.pc.get() == 0x4004)
+                        {
+                            board.tick();
+                            guard += 1;
+                            assert!(guard < 400);
+                        }
+                        let (f, bc) = if variant == 0 { (0x00, 0xfe02) } else { (0xff, 0x0001) };
+                        board.cpu.set_af(0x1200 | f);
+                        board.cpu.bc.set(bc);
+                        board.cpu.sp.set(0x9000);
+                        board.cpu.hl.set(0x8000);
+                        board.cpu.de.set(0x8040);
+                        board.cpu.ix.set(0x8100);
+                        board.cpu.iy.set(0x8200);
+                        board.watch_bus(true);
+                        let name: String = program.iter().map(|b| format!("{b:02x}")).collect();
+                        let _ = write!(now, "{} {name} {variant}:", u8::from(schematic));
+                        for tick in 0..16 * 14 {
+                            board.tick();
+                            for access in board.take_bus_accesses() {
+                                let kind = match access.kind {
+                                    BusAccessKind::MemoryRead => 'R',
+                                    BusAccessKind::MemoryWrite => 'W',
+                                    BusAccessKind::IoRead => 'I',
+                                    BusAccessKind::IoWrite => 'O',
+                                };
+                                let _ = write!(
+                                    now,
+                                    " {kind}{tick}:{:04x}={:02x}",
+                                    access.address, access.value
+                                );
+                            }
+                        }
+                        let c = &board.cpu;
+                        let _ = writeln!(
+                            now,
+                            " | {:04x} {:04x} {:04x} {:04x} {:04x} {:04x}",
+                            c.sp.get(),
+                            c.af.get(),
+                            c.bc.get(),
+                            c.de.get(),
+                            c.hl.get(),
+                            c.ix.get()
+                        );
+                    }
+                }
+            }
+        }
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/src/motherboard/bus_services.txt");
+        if std::env::var_os("BEMU_BUS_SERVICES").is_some_and(|v| v == "write") {
+            std::fs::write(path, &now).unwrap();
+            return;
+        }
+        if let Some(to) = std::env::var_os("BEMU_BUS_SERVICES_DUMP") {
+            std::fs::write(to, &now).unwrap();
+        }
+        let recorded = std::fs::read_to_string(path).unwrap();
+        let mut differing = 0;
+        for (a, b) in now.lines().zip(recorded.lines()) {
+            if a != b {
+                if differing < 20 {
+                    eprintln!("now      {a}\nrecorded {b}");
+                }
+                differing += 1;
+            }
+        }
+        assert_eq!(differing, 0, "instructions whose bus accesses moved");
+        assert_eq!(now.lines().count(), recorded.lines().count());
     }
 
     #[test]
@@ -3767,7 +3946,10 @@ mod test {
             0x4003
         );
 
-        assert_eq!(video.len(), 4 * 3 * 4);
+        // 11 T-states: the opcode fetch, two reads of 3, and the wait state the Gate Array
+        // gives the second one (the instruction after starts in what is left of the third
+        // microsecond, and waits there)
+        assert_eq!(video.len(), 4 * 11);
     }
 
     #[test]
@@ -3858,7 +4040,9 @@ mod test {
         let _res = motherboard.execute_next_opcode();
         dbg!(&motherboard.cpu.next_state);
         assert_eq!(motherboard.pc(), 0x38);
-        assert_eq!(motherboard.nops_counter().value(), 1 + 5);
+        // HALT, then the response: 19 T-states with its wait states, which end in the sixth
+        // microsecond
+        assert_eq!(motherboard.nops_counter().value(), 1 + 4);
     }
 }
 

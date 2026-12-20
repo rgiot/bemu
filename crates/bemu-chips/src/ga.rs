@@ -1770,6 +1770,17 @@ impl GateArray {
         self.schematic_fetch
     }
 
+    /// Where the sequencer stands at the start of a board tick (before `manage_clocks`): the
+    /// period of the chip of the schematic, or the same count for the older automaton. The
+    /// board times its answers to the Z80's bus cycles by it, as the real one does by the
+    /// strobes the Gate Array makes on these periods (/CAS, /MWE, READY).
+    pub fn period(&self) -> u8 {
+        match &self.schematic {
+            Some(chip) => chip.period(),
+            None => (self.clock + SCHEMATIC_PERIOD_AHEAD + 1) % 16,
+        }
+    }
+
     pub fn schematic(&self) -> Option<&crate::ga40010::Ga40010> {
         self.schematic.as_deref()
     }

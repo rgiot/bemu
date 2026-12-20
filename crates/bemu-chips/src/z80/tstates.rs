@@ -209,6 +209,32 @@ fn cycles(prefix: OpcodePrefix, op: u8, taken: bool, repeat: bool) -> Vec<Cycle>
     }
 }
 
+/// The internal T-states that follow the `done`-th bus cycle of the instruction (opcode
+/// fetches, memory and I/O cycles, counted from 1), before its next bus cycle or its end.
+pub(crate) fn internal_after(
+    prefix: OpcodePrefix,
+    op: u8,
+    taken: bool,
+    repeat: bool,
+    done: u8,
+) -> u8 {
+    let mut seen = 0;
+    let mut internal = 0;
+    for c in cycles(prefix, op, taken, repeat) {
+        match c {
+            I(n) if seen == done => internal += n,
+            I(_) => {}
+            _ => {
+                if seen == done {
+                    break;
+                }
+                seen += 1;
+            }
+        }
+    }
+    internal
+}
+
 /// T-states left idle at the end of the last microsecond of the instruction:
 /// 0 to 3. `taken` is for conditional branches, `repeat` for the block
 /// instructions that go round again.

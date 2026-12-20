@@ -91,14 +91,14 @@ impl Bench {
         cpu.set_pin(Z80Pin::Neg_CLK, true);
         cpu.tick();
         let t = self.t;
-        if before.0 && !low(cpu, Z80Pin::Neg_RD) {
-            let kind = if before.1 {
-                'F'
-            } else if before.3 {
-                'I'
-            } else {
-                'R'
-            };
+        // the end of a read: /RD up again, or /IORQ for an input (the next cycle's /RD may
+        // come down on the same clock)
+        if before.0 && before.3 && !before.1 {
+            if !low(cpu, Z80Pin::Neg_IORQ) {
+                let _ = write!(self.events, " I{t}");
+            }
+        } else if before.0 && !low(cpu, Z80Pin::Neg_RD) {
+            let kind = if before.1 { 'F' } else { 'R' };
             let _ = write!(self.events, " {kind}{t}");
         }
         if low(cpu, Z80Pin::Neg_WR) {
@@ -121,15 +121,19 @@ impl Bench {
     /// Runs to the start of the third instruction (or `limit` T-states), and gives the events
     /// and the registers.
     fn run(mut self, limit: u32) -> String {
-        while self.t < limit {
+        // (a few T-states into the third: where an instruction starts is not an event, only
+        // what its cycles do is, and a fetch waits for /WAIT wherever it began)
+        let mut left = 6;
+        while self.t < limit && left > 0 {
             self.t_state();
-            if self.boundaries == 3 {
-                break;
+            if self.boundaries >= 3 {
+                left -= 1;
             }
         }
+        let end = self.t;
         let c = &self.cpu;
         format!(
-            "{} | {:04x} {:04x} {:04x} {:04x} {:04x} {:04x} {:04x} {:04x}",
+            "{} E{end} | {:04x} {:04x} {:04x} {:04x} {:04x} {:04x} {:04x} {:04x}",
             self.events.trim_start(),
             c.pc.get(),
             c.sp.get(),
@@ -202,6 +206,22 @@ fn record() -> String {
     out
 }
 
+/// A recorded line without what may differ: the T-states instructions start on (`N`), and the
+/// events after the earlier of two runs' ends (compared by the caller on the common part).
+fn comparable(line: &str) -> (String, Vec<(u32, String)>, String) {
+    let (head, rest) = line.split_once(": ").unwrap();
+    let (events, registers) = rest.split_once(" | ").unwrap();
+    let events = events
+        .split(' ')
+        .filter(|e| !e.is_empty() && !e.starts_with('N') && !e.starts_with('E'))
+        .map(|e| {
+            let digits: String = e[1..].chars().take_while(char::is_ascii_digit).collect();
+            (digits.parse().unwrap(), e.to_string())
+        })
+        .collect();
+    (head.to_string(), events, registers.to_string())
+}
+
 #[test]
 fn bus_events_are_where_they_were_recorded() {
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/src/z80/bus_events.txt");
@@ -210,10 +230,13 @@ fn bus_events_are_where_they_were_recorded() {
         std::fs::write(path, &now).unwrap();
         return;
     }
+    if let Some(to) = std::env::var_os("BEMU_Z80_EVENTS_DUMP") {
+        std::fs::write(to, &now).unwrap();
+    }
     let recorded = std::fs::read_to_string(path).unwrap();
     let mut differing = 0;
     for (a, b) in now.lines().zip(recorded.lines()) {
-        if a != b {
+        if comparable(a) != comparable(b) {
             if differing < 20 {
                 eprintln!("now      {a}\nrecorded {b}");
             }
