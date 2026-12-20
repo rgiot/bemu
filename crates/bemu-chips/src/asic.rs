@@ -261,6 +261,10 @@ pub struct Asic {
     /// first of each LOAD's.
     psg_busy: u64,
     psg_busy_first: u64,
+    /// The last byte latched as the PSG's address through the PPI's lines (the PPI of a CPC+ is
+    /// a part of the ASIC): what a DMA LOAD puts back. &FF (no register) until one is latched.
+    #[serde(default = "no_psg_address")]
+    psg_address: u8,
     /// The analogue inputs (6 bits each).
     adc: [u8; 8],
 }
@@ -290,6 +294,7 @@ impl Default for Asic {
             dma_end: 0,
             psg_busy: 0,
             psg_busy_first: 0,
+            psg_address: no_psg_address(),
             adc: ADC_IDLE,
         }
     }
@@ -818,6 +823,11 @@ impl Asic {
         }
     }
 
+    /// The PPI's lines latched `address` into the PSG (see the `psg_address` field).
+    pub fn psg_address_latched(&mut self, address: u8) {
+        self.psg_address = address;
+    }
+
     /// One DMA instruction (Arnold V 2.6; Quasar CPC 20 for the combinations: bit 15 is
     /// ignored, LOAD when bits 14-12 are 0, else bit 12 PAUSE, 13 REPEAT, 14 the control group
     /// whose bit 0 is LOOP, 4 INT and 5 STOP).
@@ -825,8 +835,13 @@ impl Asic {
         let dma = &mut self.dma[channel];
         let kind = (instruction >> 12) & 7;
         if kind == 0 {
-            // the PSG's address register is put back as it was: the CPU's selection stays
-            psg.set_register((instruction >> 8) as u8 & 0x0f, instruction as u8);
+            // the ASIC drives the PSG's own bus: the register's address, the value, then the
+            // address the CPU had latched (its selection stays)
+            use crate::psg::BusControl;
+            psg.bus_cycle(BusControl::LatchAddress, (instruction >> 8) as u8 & 0x0f);
+            psg.bus_cycle(BusControl::Write, instruction as u8);
+            psg.bus_cycle(BusControl::LatchAddress, self.psg_address);
+            psg.bus_cycle(BusControl::Inactive, 0xff);
             return;
         }
         let argument = instruction & 0x0fff;
@@ -1728,4 +1743,8 @@ mod test {
             "line 0's HSYNC ending on its last character still meets line 1: {hcc}"
         );
     }
+}
+
+fn no_psg_address() -> u8 {
+    0xff
 }

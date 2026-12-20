@@ -15,7 +15,7 @@ use bemu_chips::keyboard::KeyboardMatrix;
 use bemu_chips::memory::*;
 use bemu_chips::pal::*;
 use bemu_chips::ppi::*;
-use bemu_chips::psg::{AudioConfig, BusControl, Psg, REG_IO_PORT_A};
+use bemu_chips::psg::{AudioConfig, BusControl, Psg};
 use bemu_chips::z80::*;
 
 use std::fmt;
@@ -1057,6 +1057,12 @@ impl Motherboard {
         self.restart();
     }
 
+    /// CHEAT (pins only): the ASIC is told the port of an I/O cycle before the Z80 puts it on
+    /// the address bus (`Z80::io_cycle_starting` reads the Z80's next state). A real ASIC pulls
+    /// /WAIT once it sees /IORQ and the address, and the Z80 samples it in the cycle's TW; the
+    /// Z80 of the emulator cannot stretch an I/O cycle it has begun (its waits are computed
+    /// when the instruction starts, see `z80/tstates.rs`). To be dropped with that.
+    ///
     /// The CPC+ ASIC holds /WAIT on an I/O cycle to the PPI (A11 low) while a DMA LOAD has the
     /// PSG, before the port sees it, in whole microseconds, until the LOAD lets the PSG go (see
     /// [`bemu_chips::asic::Asic::psg_busy`]).
@@ -1770,11 +1776,12 @@ impl Motherboard {
         // read back as a hardware fault and cold-reset on - reproduced via
         // HBL.DSK rebooting during its "amsdos leaving" sequence.
         if self.psg.port_a_is_input() {
+            // (asked first only to spare the keyboard's scan: the PSG decides what its pins do)
             let mut line = self.keyboard.line(row_select);
             if let (9, Some(device)) = (row_select, &self.joystick_port) {
                 line = device.line(line, self.t_state_counter().value() as u64);
             }
-            self.psg.set_register(REG_IO_PORT_A, line);
+            self.psg.drive_io_port_a(line);
         }
 
         // The bus is shared: the PPI drives it when port A is an output (what the CPU wrote), the PSG
@@ -1787,6 +1794,12 @@ impl Motherboard {
         } else {
             self.ppi.get_data_a_from_pins()
         };
+        if control == BusControl::LatchAddress {
+            if let Some(asic) = &mut self.asic {
+                // (the PPI of a CPC+ is inside the ASIC, which made this cycle)
+                asic.psg_address_latched(data_bus);
+            }
+        }
         if let Some(read_value) = self.psg.bus_cycle(control, data_bus) {
             self.ppi.set_port_a_input(if a_out {
                 latch & read_value

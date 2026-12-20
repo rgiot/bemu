@@ -628,6 +628,15 @@ impl Psg {
         }
     }
 
+    /// The levels on the eight pins of I/O port A (the keyboard's lines on a CPC): register 14
+    /// follows them while the port is an input (the datasheet: it "tracks the signals applied
+    /// to the I/O port").
+    pub fn drive_io_port_a(&mut self, levels: u8) {
+        if self.port_a_is_input() {
+            self.set_register(REG_IO_PORT_A, levels);
+        }
+    }
+
     pub fn selected_register(&self) -> Option<u8> {
         self.selected_register
     }
