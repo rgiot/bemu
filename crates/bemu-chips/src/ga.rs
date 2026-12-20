@@ -637,12 +637,7 @@ pub(crate) const INTERRUPT_RIPPLE_PERIODS: u8 = 4;
 /// HSYNC cut short by the HSYNC (R3 below 6) ends a tick after the HSYNC so taken in: 3
 /// characters long with an R3 of 5, where the schematic's ends with the pin, 1 to 3 ticks
 /// later. The monitor's VSYNC starts and ends a tick after an HSYNC so taken in has ended (the
-/// schematic's: with the pin, up to 3 ticks sooner). For the VSYNC that HSYNC is taken from
-/// the pin as it was a tick before, as the older automaton read it: a CRTC 1, whose HS pin
-/// moves on the very step it is taken in, then has its VSYNC 4 ticks later than a CRTC 0 or
-/// 2. The older automaton made up for that tick everywhere else, which is why the black and
-/// the monitor's HSYNC are taken from the pin of the tick itself. The mode is taken from the
-/// pin itself: taken in, it moved Shaker AR on a CRTC 0.
+/// schematic's: with the pin, up to 3 ticks sooner). The mode is taken from the pin itself: taken in, it moved Shaker AR on a CRTC 0.
 ///
 /// The colour written to an ink still meets the same pixels: the colour numbers are delayed
 /// once made, after the inks were looked up. The interrupt is not delayed.
@@ -1352,10 +1347,6 @@ pub struct GateArray {
     /// then [`SCHEMATIC_EARLY_HSYNC_RUNS`] while that HSYNC lasts.
     #[serde(default)]
     schematic_early: u8,
-    /// The HSYNC taken in from the pin of the tick before, newest in bit 0: what times the
-    /// monitor's VSYNC (see [`SCHEMATIC_SYNC_TICKS`]).
-    #[serde(default)]
-    schematic_hsync_late: u8,
     /// The VSYNC sent to the monitor (see [`SCHEMATIC_SYNC_TICKS`]).
     #[serde(default)]
     schematic_vsync: bool,
@@ -1461,7 +1452,6 @@ impl Default for GateArray {
             schematic_hsync: 0,
             schematic_monitor: 0,
             schematic_vsync: false,
-            schematic_hsync_late: 0,
             schematic_pins: 0,
             schematic_early: 0,
             schematic_shown: None,
@@ -1763,13 +1753,6 @@ impl GateArray {
             self.schematic_hsync & 1 != 0
         };
         self.schematic_hsync = self.schematic_hsync << 1 | u16::from(taken);
-        // (FITTED: the same from the pin as it was a tick before, for the VSYNC alone)
-        let late = if step % HSYNC_SAMPLE_PERIOD == HSYNC_SAMPLE_CLOCK % HSYNC_SAMPLE_PERIOD {
-            self.schematic_pins & 1 != 0
-        } else {
-            self.schematic_hsync_late & 1 != 0
-        };
-        self.schematic_hsync_late = self.schematic_hsync_late << 1 | u8::from(late);
         // (FITTED: the monitor's HSYNC a tick sooner, see `SCHEMATIC_EARLY_HSYNC`)
         let pins = self.schematic_pins;
         let restarted = cpu.hsync && pins & 0b011 == 0b010;
@@ -1798,7 +1781,7 @@ impl GateArray {
         }
         self.schematic_monitor = history;
         // (FITTED: the monitor's VSYNC, a tick after the HSYNC so taken in has ended)
-        if self.schematic_hsync_late >> 1 & 3 == 0b10 {
+        if self.schematic_hsync >> 1 & 3 == 0b10 {
             self.schematic_vsync = chip.monitor_vsync();
         }
         let black = self.schematic_hsync >> SCHEMATIC_HSYNC_BLACK_TICKS & 1 != 0;
