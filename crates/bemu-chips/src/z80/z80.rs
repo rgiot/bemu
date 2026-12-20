@@ -2376,12 +2376,6 @@ impl Z80 {
         self.nmi_pending = true;
     }
 
-    /// The low byte of the IM 2 vector the interrupting device gives, `None` for the floating
-    /// bus (&FF).
-    pub fn set_interrupt_vector(&mut self, vector: Option<u8>) {
-        self.interrupt_vector = vector;
-    }
-
     /// The level of the /NMI pin: its falling edge is latched, the NMI taken at the end of the
     /// instruction.
     pub fn set_nmi_line(&mut self, level: bool) {
@@ -2893,6 +2887,11 @@ impl Chip for Z80 {
                 self.next_state.inc_state();
             }
             MCycle::InterruptM1(TState::T2) => {
+                if !self.nmi_in_progress {
+                    // the byte the interrupting device put on the bus (pulled up to &FF when
+                    // nothing drives it): the low byte of an IM 2 vector, an IM 0 instruction
+                    self.interrupt_vector = Some(self.get_data_from_pins());
+                }
                 self.set_pin(Z80Pin::Neg_RD, true);
                 let request = self.m1_request_pin();
                 self.set_pin(request, true);

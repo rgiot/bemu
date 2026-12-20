@@ -1391,6 +1391,9 @@ impl Motherboard {
             if self.memory_written != Some((addr, byte)) {
                 self.write_memory_now(addr, byte, taken);
                 self.memory_written = Some((addr, byte));
+                if let Some(asic) = &mut self.asic {
+                    asic.bus_cycle(None);
+                }
             }
             self.io_write_serviced = false;
         } else if self.cpu_request_byte_output() {
@@ -1405,6 +1408,9 @@ impl Motherboard {
                 let addr = self.cpu.get_address_from_pins();
                 let byte = self.cpu.get_data_from_pins();
                 self.log_bus(BusAccessKind::IoWrite, addr, byte);
+                if let Some(asic) = &mut self.asic {
+                    asic.bus_cycle(None);
+                }
                 if let Some(writes) = &mut self.io_writes {
                     writes.push((addr, byte));
                 }
@@ -1483,6 +1489,10 @@ impl Motherboard {
                     byte = port.driven_data().unwrap_or(self.floating_bus);
                 }
             }
+            if let Some(asic) = &mut self.asic {
+                // (the ASIC is on the bus: an opcode fetch has /M1 low)
+                asic.bus_cycle((!self.cpu.get_pin(Z80Pin::Neg_M1)).then_some(byte));
+            }
             if self.cpu.get_pin(Z80Pin::Neg_M1) {
                 self.log_bus(BusAccessKind::MemoryRead, addr, byte);
                 // a data read: the CPC+'s sprites are told (it can take the ASIC's read)
@@ -1506,9 +1516,27 @@ impl Motherboard {
             };
             let acknowledge = !self.cpu.get_pin(Z80Pin::Neg_M1);
             let latch = self.input_ticks == if acknowledge { 0 } else { INPUT_LATCH_TICKS };
-            if latch {
+            if latch && acknowledge {
+                // an interrupt acknowledge (/RD stays high on a real Z80: no chip of the board
+                // answers): the bus carries the vector of the interrupt's source, the CPC+'s
+                // ASIC or a card, or floats. The Z80 reads it on its data pins. The ASIC sees
+                // the address bus (the Z80's PC) like everything else on it.
+                let addr = self.cpu.get_address_from_pins();
+                self.cached_input_byte = match &mut self.asic {
+                    Some(asic) => asic.acknowledge(addr),
+                    None => self
+                        .expansion_port
+                        .as_ref()
+                        .and_then(|port| port.driven_data())
+                        .unwrap_or(0xff),
+                };
+                self.log_bus(BusAccessKind::IoRead, addr, self.cached_input_byte);
+            } else if latch {
                 let addr = self.cpu.get_address_from_pins();
                 self.cached_input_byte = self.input_byte(addr);
+                if let Some(asic) = &mut self.asic {
+                    asic.bus_cycle(None);
+                }
                 if !acknowledge && addr & 0x4300 == 0 {
                     // an IN from the CRTC's select register: on a CPC+ the lock hears it too
                     if let (Some(asic), Some(video)) =
@@ -1520,17 +1548,6 @@ impl Motherboard {
                     }
                 }
                 self.log_bus(BusAccessKind::IoRead, addr, self.cached_input_byte);
-                if !self.cpu.get_pin(Z80Pin::Neg_M1) {
-                    // an interrupt acknowledge: the IM 2 vector is what a card puts on the bus,
-                    // or the CPC+'s ASIC (the interrupt's source)
-                    if let Some(asic) = &mut self.asic {
-                        let spared = self.cpu.last_instruction_is_one_byte_without_memory_access();
-                        self.cpu
-                            .set_interrupt_vector(Some(asic.acknowledge(self.cpu.pc(), spared)));
-                    } else if let Some(port) = &self.expansion_port {
-                        self.cpu.set_interrupt_vector(port.driven_data());
-                    }
-                }
             }
             self.cpu.set_data_on_pins(self.cached_input_byte);
             if latch {

@@ -240,6 +240,10 @@ pub struct Asic {
     raster_acknowledged: bool,
     /// The Gate Array's interrupt request (R52 or PRI), as last seen outside an acknowledge.
     ga_interrupt: bool,
+    /// The Z80's last bus cycle was an opcode fetch (/M1 low), of a prefix byte, and came
+    /// after the fetch of a prefix byte: what the ASIC saw on the bus (see [`Self::bus_cycle`]).
+    #[serde(default)]
+    last_fetch: (bool, bool, bool),
     /// The CRTC's HSYNC at the previous microsecond.
     hsync: bool,
     /// The line was PRI's while HSYNC was on, at the previous microsecond.
@@ -276,6 +280,7 @@ impl Default for Asic {
             dma_interrupts: 0,
             raster_acknowledged: false,
             ga_interrupt: false,
+            last_fetch: (false, false, false),
             hsync: false,
             raster_match: false,
             hsync_at_line_end: false,
@@ -425,10 +430,29 @@ impl Asic {
     /// The vectored interrupt bug (CPCWiki "Plus Vectored Interrupt Bug", gerald's logic analyser):
     /// with the interrupted code where A13=0, the ASIC sees two acknowledges and the second one
     /// gets DMA channel 0's vector (4) instead of the raster's; with A13=1 (`pc` bit 13 set) it
-    /// does not happen, nor after a one-byte instruction without a memory access, HALT included
-    /// (`spared`). FlowLIB (the CRTC 3 demo) checks all three to tell a real Plus from an emulator.
+    /// does not happen, nor after a one-byte instruction without a memory access, HALT included.
+    /// FlowLIB (the CRTC 3 demo) checks all three to tell a real Plus from an emulator.
     /// Not modelled, from the same page: with IVR bit 0 clear it can hit DMA interrupts too.
-    pub fn acknowledge(&mut self, pc: u16, spared: bool) -> u8 {
+    ///
+    /// `pc` is the address bus during the acknowledge (the Z80 puts its PC there). The ASIC
+    /// knows the one-byte instruction from the bus alone: the cycle before the acknowledge was
+    /// an opcode fetch, not preceded by the fetch of a prefix (see [`Self::bus_cycle`]).
+    /// A bus cycle of the Z80 as the ASIC sees it on its pins: `Some(byte)` for an opcode fetch
+    /// (/M1, /MREQ and /RD low, the byte on the data bus), `None` for a memory read or write and
+    /// for an I/O. The refresh and the acknowledge are not told.
+    pub fn bus_cycle(&mut self, fetched: Option<u8>) {
+        self.last_fetch = match fetched {
+            Some(byte) => (
+                true,
+                matches!(byte, 0xcb | 0xdd | 0xed | 0xfd),
+                self.last_fetch.0 && self.last_fetch.1,
+            ),
+            None => (false, false, false),
+        };
+    }
+
+    pub fn acknowledge(&mut self, pc: u16) -> u8 {
+        let spared = self.last_fetch.0 && !self.last_fetch.2;
         let source = if self.ga_interrupt {
             self.raster_acknowledged = true;
             if spared || pc & 0x2000 != 0 {
@@ -1440,7 +1464,7 @@ mod test {
         assert_eq!(psg.register(0), 0x42);
         assert_eq!(lines, 7, "LOAD, REPEAT, (LOAD, LOOP) twice, INT|STOP");
         assert!(asic.dma_interrupt());
-        assert_eq!(asic.acknowledge(0x2000, false) & 7, 4, "channel 0's vector");
+        assert_eq!(asic.acknowledge(0x2000) & 7, 4, "channel 0's vector");
         assert!(
             !asic.dma_interrupt(),
             "cleared by the acknowledge, IVR bit 0 being clear"
@@ -1605,9 +1629,17 @@ mod test {
         let mut video = AsicVideo::default();
         asic.write(&mut video, 0x6805, 0x40);
         asic.note_ga_interrupt(true);
-        assert_eq!(asic.acknowledge(0x2345, false), 0x46);
-        assert_eq!(asic.acknowledge(0x1345, false), 0x44);
-        assert_eq!(asic.acknowledge(0x1345, true), 0x46, "after a HALT");
+        asic.bus_cycle(None);
+        assert_eq!(asic.acknowledge(0x2345), 0x46);
+        assert_eq!(asic.acknowledge(0x1345), 0x44);
+        asic.bus_cycle(Some(0x76));
+        assert_eq!(asic.acknowledge(0x1345), 0x46, "after a HALT");
+        asic.bus_cycle(Some(0xed));
+        asic.bus_cycle(Some(0x44));
+        assert_eq!(asic.acknowledge(0x1345), 0x44, "after a NEG: two bytes");
+        asic.bus_cycle(Some(0x3e));
+        asic.bus_cycle(None);
+        assert_eq!(asic.acknowledge(0x1345), 0x44, "after a LD A,n: an operand read");
     }
 
     #[test]
