@@ -1061,7 +1061,9 @@ impl Motherboard {
     /// the address bus (`Z80::io_cycle_starting` reads the Z80's next state). A real ASIC pulls
     /// /WAIT once it sees /IORQ and the address, and the Z80 samples it in the cycle's TW; the
     /// Z80 of the emulator cannot stretch an I/O cycle it has begun (its waits are computed
-    /// when the instruction starts, see `z80/tstates.rs`). To be dropped with that.
+    /// when the instruction starts, see `z80/tstates.rs`). To be dropped with that. So the board
+    /// stops the Z80 outright (`Z80::hold`), not through its /WAIT pin, which only the Gate
+    /// Array's READY drives.
     ///
     /// The CPC+ ASIC holds /WAIT on an I/O cycle to the PPI (A11 low) while a DMA LOAD has the
     /// PSG, before the port sees it, in whole microseconds, until the LOAD lets the PSG go (see
@@ -1089,11 +1091,10 @@ impl Motherboard {
         };
         if hold {
             self.io_hold_ticks += 1;
-            self.cpu.set_pin(Z80Pin::Neg_WAIT, false);
         } else if held {
             self.io_hold_ticks = 0;
-            self.cpu.set_pin(Z80Pin::Neg_WAIT, true);
         }
+        self.cpu.hold(hold);
     }
 
     /// A memory write of the CPU reaches memory (and the debugger's bus log).
@@ -1127,7 +1128,6 @@ impl Motherboard {
             self.ga.clock_alone();
             self.sync_chips_pins(); // just to get the front stuff
         }
-        self.cpu.set_pin(Z80Pin::Neg_WAIT, true); // delegate that to GA !!
     }
 
     /// Reset all the components of the motherboard
@@ -1886,9 +1886,9 @@ impl Motherboard {
         if ga_changed {
             sync_pins(
                 &self.ga,
-                &[GateArrayPin::NCPU, GateArrayPin::INTERRUPT],
+                &[GateArrayPin::NCPU, GateArrayPin::INTERRUPT, GateArrayPin::READY],
                 &mut self.cpu,
-                &[Z80Pin::Neg_CLK, Z80Pin::Neg_INT],
+                &[Z80Pin::Neg_CLK, Z80Pin::Neg_INT, Z80Pin::Neg_WAIT],
             );
         }
         // /INT is wired-or: a card on the expansion port pulls it too, and the CPC+'s DMA
@@ -3268,7 +3268,7 @@ mod test {
     #[test]
     fn the_firmware_boots_on_the_gate_array_of_the_schematic() {
         let mut motherboard = MotherboardBuilder::default().build();
-        motherboard.fit_schematic_gate_array(true);
+        motherboard.fit_schematic_gate_array(std::env::var_os("OLDGA").is_none());
         let (mut interrupts, mut int_n) = (0, true);
         for _ in 0..16 * 64 * 312 * 60 {
             motherboard.tick();
@@ -3566,6 +3566,48 @@ mod test {
         motherboard.cpu.set_data_on_pins(0xfe);
         motherboard.sync_chips_pins();
         assert_eq!(motherboard.ga.get_data_from_pins(), 0xfe);
+    }
+
+    /// The Z80 takes its place in the microsecond from the Gate Array's READY pin alone: put one
+    /// to three T-states off, it waits on the T2 of its next bus cycle and is back in step.
+    #[test]
+    fn the_z80_aligns_on_the_ready_pin() {
+        for schematic in [true, false] {
+            for off in 1..4 {
+                let mut motherboard = Motherboard::default();
+                motherboard.fit_schematic_gate_array(schematic);
+                // the Z80 misses `off` of its clocks
+                let mut missed = 0;
+                while missed < off {
+                    if motherboard.cpu.is_activated() {
+                        missed += 1;
+                    }
+                    motherboard.ga.clock_alone();
+                    motherboard.sync_chips_pins();
+                }
+                let mut sampled = 0;
+                let mut waited = 0;
+                for tick in 0..2000 {
+                    let cpu = &motherboard.cpu;
+                    if cpu.is_activated()
+                        && matches!(
+                            cpu.next_state(),
+                            bemu_chips::z80::MCycle::FetchOpcode(bemu_chips::z80::TState::T2, _, _)
+                        )
+                    {
+                        if cpu.get_pin(Z80Pin::Neg_WAIT) {
+                            sampled += 1;
+                        } else {
+                            assert!(tick < 64, "still waiting after the first cycles");
+                            waited += 1;
+                        }
+                    }
+                    motherboard.tick();
+                }
+                assert!(waited > 0, "schematic {schematic}, {off} off: no wait state");
+                assert!(sampled > 20);
+            }
+        }
     }
 
     #[test]

@@ -1515,6 +1515,12 @@ impl GateArray {
         }
         self.set_pin(GateArrayPin::NCPU, (self.clock % 4) >= 2); // this delay is needed to let time to CRTC to get cpu infos from pins
         self.set_pin(GateArrayPin::CCLK, !(((self.clock + CCLK_PHASE) % 16) >= 8));
+        // READY, on the periods the chip of the schematic gives it (`Ga40010::ready`): a quarter
+        // of each microsecond, the T-state on which the Z80 may end a T2
+        self.set_pin(
+            GateArrayPin::READY,
+            (self.clock + SCHEMATIC_PERIOD_AHEAD) % 16 >= 12,
+        );
     }
 
     /// Switches to `new_mode` while the pixel pipeline may be mid-byte: the
@@ -1751,9 +1757,10 @@ impl GateArray {
         self.manage_clocks();
         if let Some(chip) = &mut self.schematic {
             chip.clock();
-            let (cclk, phi) = (chip.cclk(), chip.phi());
+            let (cclk, phi, ready) = (chip.cclk(), chip.phi(), chip.ready());
             self.set_pin(GateArrayPin::CCLK, cclk);
             self.set_pin(GateArrayPin::NCPU, phi);
+            self.set_pin(GateArrayPin::READY, ready);
         }
     }
 
@@ -1787,6 +1794,8 @@ impl GateArray {
         // the two clocks it makes: the CRTC's and the Z80's
         self.set_pin(GateArrayPin::CCLK, chip.cclk());
         self.set_pin(GateArrayPin::NCPU, chip.phi());
+        // READY: the Z80's /WAIT
+        self.set_pin(GateArrayPin::READY, chip.ready());
         // its /CAS falls for the video (the Z80 does not own the RAM address): the RAM puts a
         // byte out, at the address whose bit 0 is CCLK
         let cas_n = chip.cas_n();

@@ -350,6 +350,10 @@ pub struct Z80 {
     /// The address, data and /MREQ pins as the model left them, while a late write is on the
     /// bus in their place.
     bus_under_late_write: Option<(u16, u8, bool)>,
+    /// CHEAT (pins only): the board stops this Z80 where it stands, whatever its T-state (see
+    /// [`Z80::hold`]). Set before each clock, so not kept in a saved state.
+    #[serde(skip)]
+    held: bool,
 
     /// Low byte of a not-yet-completed SSM (ScreenShot Management) pair:
     /// set when an "ED <neutral>" instruction is executed and we're
@@ -478,6 +482,29 @@ impl Z80 {
         self.opcode_information
     }
     /// Get the adress where to write based on what as been collected at fetch step
+    /// CHEAT (pins only): stops the Z80 on its next clocks, on any T-state, until `hold(false)`.
+    /// A real Z80 can only be stopped through /WAIT, which it looks at on the T2 (or TW) of a
+    /// bus cycle; the board uses this for a wait this model cannot take there (the CPC+ ASIC
+    /// holding an I/O cycle while its DMA has the PSG).
+    pub fn hold(&mut self, held: bool) {
+        self.held = held;
+    }
+
+    /// Whether the next T-state is one on which the Z80 looks at /WAIT: the T2 of an opcode
+    /// fetch, of a memory or I/O cycle, of an interrupt acknowledge. It stays on it (TW) while
+    /// the pin is low.
+    fn samples_wait(&self) -> bool {
+        matches!(
+            self.next_state,
+            MCycle::FetchOpcode(TState::T2, _, _)
+                | MCycle::InterruptM1(TState::T2)
+                | MCycle::Read(TState::T2, _)
+                | MCycle::Write(TState::T2, _)
+                | MCycle::Input(TState::T2, _)
+                | MCycle::Output(TState::T2, _)
+        )
+    }
+
     /// TRANSITION: see the `writes_on_strobe` field.
     pub fn set_writes_on_strobe(&mut self, on: bool) {
         self.writes_on_strobe = on;
@@ -2795,7 +2822,9 @@ impl Chip for Z80 {
     }
 
     fn must_execute_tick(&self) -> bool {
-        self.get_pin(Z80Pin::Neg_CLK) && self.get_pin(Z80Pin::Neg_WAIT) // TODO do that only for Fetch/T2
+        self.get_pin(Z80Pin::Neg_CLK)
+            && !self.held
+            && (self.get_pin(Z80Pin::Neg_WAIT) || !self.samples_wait())
     }
 
     fn tick(&mut self) {
