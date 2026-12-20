@@ -2333,20 +2333,16 @@ impl Motherboard {
     /// its ports on a mode-set write, unlike a real 8255, and no cassette input; the ASICs' Gate
     /// Array syncs (CRTC 3 and 4).
     fn fit_crtc_chips(&mut self, crtc_type: CrtcType) {
+        // (the CPC+ has no 8255: its PPI is a part of the ASIC, with that circuit's behaviour)
         self.ppi
             .set_clears_ports_on_mode_set(crtc_type != CrtcType::Crtc3);
         self.cassette_idle = crtc_type == CrtcType::Crtc3;
         self.ppi.set_pin(PpiPin::B7, self.cassette_idle);
-        self.ga
-            .set_c_vsync_needs_crtc_vsync(matches!(crtc_type, CrtcType::Crtc3 | CrtcType::Crtc4));
-        self.ga.set_sync_black_lag_ticks(match crtc_type {
-            CrtcType::Crtc3 => bemu_chips::ga::CRTC3_SYNC_BLACK_LAG_TICKS,
-            CrtcType::Crtc4 => bemu_chips::ga::CRTC4_SYNC_BLACK_LAG_TICKS,
-            _ => bemu_chips::ga::SYNC_BLACK_LAG_TICKS,
-        });
-        self.ga.set_mode_latch_cap_ticks(match crtc_type {
-            CrtcType::Crtc3 | CrtcType::Crtc4 => bemu_chips::ga::ASIC_MODE_LATCH_CAP_TICKS,
-            _ => bemu_chips::ga::MODE_LATCH_CAP_TICKS,
+        // (a CRTC 3 or 4 is one chip with its Gate Array: the type names the ASIC)
+        self.ga.fit_kind(match crtc_type {
+            CrtcType::Crtc3 => bemu_chips::ga::GateArrayKind::PlusAsic,
+            CrtcType::Crtc4 => bemu_chips::ga::GateArrayKind::CostDownAsic,
+            _ => bemu_chips::ga::GateArrayKind::Discrete,
         });
     }
 

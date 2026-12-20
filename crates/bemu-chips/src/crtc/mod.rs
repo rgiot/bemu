@@ -380,7 +380,7 @@ impl Crtc {
         if r == 0 && self.chip.r0_lowered_on_c0_ends_line() {
             // An R0 written by an OUT (C),r8 (on the quarter of a microsecond after the character's
             // start) during the character C0=R0 itself ends the line there (Overflow's R0=110 -> 63
-            // on C0=110, 60 -> 63 on C0=60, 13 -> 24 on C0=13). Fitted on two demos against AMSpiriT
+            // on C0=110, 60 -> 63 on C0=60, 13 -> 24 on C0=13). FITTED on two demos against AMSpiriT
             // Lite and CPCSyntaxError, which do not take these writes on that character but one
             // later (the demo's code is about a microsecond off the CRTC here, the cause is not
             // found): lines of 5 characters or less are left alone (Madness' R0=4 -> 58 makes lines

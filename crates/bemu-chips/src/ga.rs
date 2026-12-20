@@ -405,7 +405,7 @@ impl INKR {
 /// picture does not tell the chips apart; only what the Gate Array does from the pin itself
 /// (its interrupt, see [`INTERRUPT_AFTER_HSYNC_TICKS`]) does.
 ///
-/// No measurement gives the step, nor shows that the 40010 re-times its HSYNC this way: it is
+/// FITTED: no measurement gives the step, nor shows that the 40010 re-times its HSYNC this way: it is
 /// what puts the black of the HSYNC on the same pixel with the three chips, as the emulators the
 /// pictures are checked against draw it (ACCC 14.7.1 says the black starts on the 4th, 5th or
 /// 6th pixel with a CRTC 2, 0 or 1: a Gate Array that follows the pin to the tick).
@@ -596,8 +596,8 @@ pub(crate) const CCLK_PHASE: u8 = 9;
 /// test checks it, and each CRTC's delay, against the real wiring).
 pub const HSYNC_RISE_CLOCK: u8 = 0;
 
-/// Periods (sixteenths of a microsecond) from the fall of the HSYNC pin to the fall of /INT on
-/// the 40010 of the schematic (`ga40010.rs`).
+/// FITTED: periods (sixteenths of a microsecond) from the fall of the HSYNC pin to the fall of
+/// /INT on the 40010 of the schematic (`ga40010.rs`).
 ///
 /// The schematic (sheet 8) clocks the interrupt counter with the HSYNC pin itself: it is a
 /// ripple counter of six flip-flops, each clocked by the one before, and /INT falls when the
@@ -685,9 +685,10 @@ pub(crate) const SCHEMATIC_COLOUR_TICKS: usize = 7;
 /// [`SCHEMATIC_SYNC_TICKS`].
 pub(crate) const SCHEMATIC_HSYNC_BLACK_TICKS: u8 = 8;
 
-/// The period of the schematic's sequencer (`ga40010.rs`) when this automaton's clock is 0, as
-/// the board steps them. With it, the Z80 of the emulator runs its T-states where a real one
-/// does: its opcode fetch has its T2 on the periods READY is high.
+/// TRANSITION: the period of the schematic's sequencer (`ga40010.rs`) when this automaton's
+/// clock is 0. The two only meet in `GateArray::align_schematic` (the chip fitted, a reset): it
+/// decides on which period the Z80 leaves its reset. With it, the Z80 of the emulator runs its
+/// T-states where a real one does: its opcode fetch has its T2 on the periods READY is high.
 pub const SCHEMATIC_PERIOD_AHEAD: u8 = 10;
 
 /// The step on which the Gate Array takes in an HSYNC raised with the character clock, whatever
@@ -2296,6 +2297,17 @@ fn flag(on: bool) -> Flag {
     }
 }
 
+/// The Gate Array circuits a board can carry (see [`GateArray::fit_kind`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GateArrayKind {
+    /// The 40007, 40008 or 40010 of a CPC.
+    Discrete,
+    /// The one inside the ASIC of a CPC+ (with the CRTC called 3).
+    PlusAsic,
+    /// The one inside the ASIC of a cost-down CPC (with the CRTC called 4).
+    CostDownAsic,
+}
+
 /// Accessors
 impl GateArray {
     /// Whether the upper ROM is paged in: the latch of the chip of the schematic when it is
@@ -2393,19 +2405,22 @@ impl GateArray {
         self.plus.as_deref_mut()
     }
 
-    /// Ticks between the sync and its black on the output (see [`SYNC_BLACK_LAG_TICKS`]).
-    pub fn set_sync_black_lag_ticks(&mut self, ticks: usize) {
-        self.sync_black_lag = ticks.min(CRTC4_SYNC_BLACK_LAG_TICKS);
-    }
-
-    /// Ticks into an HSYNC after which the video mode is taken at the latest.
-    pub fn set_mode_latch_cap_ticks(&mut self, ticks: u64) {
-        self.mode_latch_cap = ticks;
-    }
-
-    /// CRTCs 3 and 4: the C-VSYNC also needs the CRTC's VSYNC (see `c_vsync_needs_crtc_vsync`).
-    pub fn set_c_vsync_needs_crtc_vsync(&mut self, needs: bool) {
-        self.c_vsync_needs_crtc_vsync = needs;
+    /// Which Gate Array this is: the board fits one with the machine it builds, as it fits a
+    /// CRTC. Nothing here is told about the chips around: the 40010 and the two ASICs are three
+    /// different circuits, with their own delays between the sync and its black, their own
+    /// latest tick for the video mode in an HSYNC, and their own gating of the C-VSYNC (the
+    /// ASICs hold the CRTC too, and gate it with the CRTC's VSYNC inside the chip).
+    pub fn fit_kind(&mut self, kind: GateArrayKind) {
+        let (lag, cap, gated) = match kind {
+            GateArrayKind::Discrete => (SYNC_BLACK_LAG_TICKS, MODE_LATCH_CAP_TICKS, false),
+            GateArrayKind::PlusAsic => (CRTC3_SYNC_BLACK_LAG_TICKS, ASIC_MODE_LATCH_CAP_TICKS, true),
+            GateArrayKind::CostDownAsic => {
+                (CRTC4_SYNC_BLACK_LAG_TICKS, ASIC_MODE_LATCH_CAP_TICKS, true)
+            }
+        };
+        self.sync_black_lag = lag.min(CRTC4_SYNC_BLACK_LAG_TICKS);
+        self.mode_latch_cap = cap;
+        self.c_vsync_needs_crtc_vsync = gated;
     }
 
     pub fn r52(&self) -> u8 {

@@ -258,7 +258,7 @@ impl Core {
     /// An HSYNC that chained (`hs_glitch`: ACCC 15.3.4, CRTC 1 "has time to generate an
     /// invisible end of HSYNC, then immediately reactivate the signal") pulls the pin low for
     /// one tick, and this low does not wait for the delay: it is on the pin on the tick the
-    /// chip chains. Nothing measured says so. It is chosen because the Gate Array can only know
+    /// chip chains. FITTED: nothing measured says so. It is chosen because the Gate Array can only know
     /// that a low was this short one once the pin is high again, a tick later, and it cuts its
     /// monitor HSYNC then: with the low delayed like the level, the cut came a tick later and
     /// the lines of Shaker DH B (CRTC 1) moved by a pixel.

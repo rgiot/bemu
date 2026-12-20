@@ -450,7 +450,7 @@ pub trait CrtcChip: Debug + Send {
     /// The ticks (16 MHz) between the chip's VSYNC and its VS pin. One on the three chips of the
     /// CPC: with it a CRTC 0, 1 and 2 under the 40010 of the schematic give the DT pictures of
     /// Shaker as the older Gate Array did (with none, or the HS pin's delay, 16 of them were two
-    /// pixels off on the CRTC 1 and 2, see `Core::drive_vs`). Not measured on a real chip.
+    /// pixels off on the CRTC 1 and 2, see `Core::drive_vs`). FITTED: not measured on a real chip.
     ///
     /// The ASICs (CRTC 3 and 4) have none: their CRTC and Gate Array are one chip.
     fn vs_output_delay_ticks(&self) -> u8 {
