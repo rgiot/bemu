@@ -914,6 +914,11 @@ impl Motherboard {
             let config = self.memory_config();
             config.is_in_enabled_lower_rom(address) || config.is_in_enabled_upper_rom(address)
         };
+        // (the pins of the chip of the schematic itself, when it is fitted)
+        let (romen, ramrd) = self
+            .ga
+            .schematic_memory_pins()
+            .unwrap_or((!rom, !(memory_read && !rom)));
         let Some(port) = &mut self.expansion_port else {
             return;
         };
@@ -929,8 +934,8 @@ impl Motherboard {
             wr: cpu.get_pin(Z80Pin::Neg_WR),
             halt: cpu.get_pin(Z80Pin::Neg_HALT),
             busak: cpu.get_pin(Z80Pin::Neg_BUSACK),
-            romen: !rom,
-            ramrd: !(memory_read && !rom),
+            romen,
+            ramrd,
             cursor: self.crtc.cursor(),
             clk4: cpu.get_pin(Z80Pin::Neg_CLK),
         });

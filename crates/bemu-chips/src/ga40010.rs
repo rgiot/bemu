@@ -292,6 +292,22 @@ impl Ga40010 {
             || (!self.upper_rom_off && self.p.a15 && self.p.a14)
     }
 
+    /// Whether the lower and the upper ROMs are paged in (the RMR's bits 2 and 3, as latched).
+    pub fn roms_paged(&self) -> (bool, bool) {
+        (!self.lower_rom_off, !self.upper_rom_off)
+    }
+
+    /// Sets the two ROM bits of the RMR without a write of the Z80 (reset of the board, a
+    /// snapshot, the debugger).
+    pub fn load_roms_paged(&mut self, lower: Option<bool>, upper: Option<bool>) {
+        if let Some(lower) = lower {
+            self.lower_rom_off = !lower;
+        }
+        if let Some(upper) = upper {
+            self.upper_rom_off = !upper;
+        }
+    }
+
     pub fn romen_n(&self) -> bool {
         !self.rom() || self.p.mreq_n || self.p.rd_n
     }

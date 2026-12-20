@@ -2220,12 +2220,6 @@ impl GateArray {
     delegate! {
         // Delegate all methods EXCEPT video mode as it is bufferized
         to self.rmr {
-            pub fn upper_rom_pagging(&self) -> Flag;
-            pub fn lower_rom_pagging(&self) -> Flag;
-
-            pub fn force_upper_rom_pagging(&mut self, flag: Flag);
-            pub fn force_lower_rom_pagging(&mut self, flag: Flag);
-
             pub(crate) fn interrupt_counter(&self) -> bool;
         }
 
@@ -2240,8 +2234,52 @@ impl GateArray {
     }
 }
 
+fn flag(on: bool) -> Flag {
+    if on {
+        Flag::Enable
+    } else {
+        Flag::Disable
+    }
+}
+
 /// Accessors
 impl GateArray {
+    /// Whether the upper ROM is paged in: the latch of the chip of the schematic when it is
+    /// fitted (it takes a write on its own period), the older automaton's otherwise.
+    pub fn upper_rom_pagging(&self) -> Flag {
+        match &self.schematic {
+            Some(chip) => flag(chip.roms_paged().1),
+            None => self.rmr.upper_rom_pagging(),
+        }
+    }
+
+    /// The same for the lower ROM.
+    pub fn lower_rom_pagging(&self) -> Flag {
+        match &self.schematic {
+            Some(chip) => flag(chip.roms_paged().0),
+            None => self.rmr.lower_rom_pagging(),
+        }
+    }
+
+    pub fn force_upper_rom_pagging(&mut self, flag: Flag) {
+        self.rmr.force_upper_rom_pagging(flag);
+        if let Some(chip) = &mut self.schematic {
+            chip.load_roms_paged(None, Some(flag.is_enabled()));
+        }
+    }
+
+    pub fn force_lower_rom_pagging(&mut self, flag: Flag) {
+        self.rmr.force_lower_rom_pagging(flag);
+        if let Some(chip) = &mut self.schematic {
+            chip.load_roms_paged(Some(flag.is_enabled()), None);
+        }
+    }
+
+    /// The /ROMEN and /RAMRD pins of the chip of the schematic, when it is fitted.
+    pub fn schematic_memory_pins(&self) -> Option<(bool, bool)> {
+        self.schematic.as_ref().map(|chip| (chip.romen_n(), chip.ramrd_n()))
+    }
+
     /// The RMR as last written (`0x80` | interrupt reset | ROM disables |
     /// mode).
     pub fn rmr(&self) -> u8 {
