@@ -871,7 +871,7 @@ impl Asic {
 
 /// What the Gate Array's colour logic turns a hardware ink number into on the CPC+: levels of
 /// red, green and blue out of 15 ("Extra CPC Plus Hardware Information", measured).
-const INK_LEVELS: [(u8, u8, u8); 32] = [
+pub(crate) const INK_LEVELS: [(u8, u8, u8); 32] = [
     (6, 6, 6),
     (6, 6, 6),
     (0, 15, 6),

@@ -234,8 +234,19 @@ impl From<cpclib::image::ga::Ink> for Ink {
 }
 
 #[derive(Copy, Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct RgbLevels((f32, f32, f32));
+pub struct RgbLevels(pub(crate) (f32, f32, f32));
 impl RgbLevels {
+    /// No light.
+    pub const BLACK: Self = Self((0., 0., 0.));
+
+    /// From levels out of 15 (a CPC+ palette entry's nibbles).
+    pub const fn of_nibbles(red: u8, green: u8, blue: u8) -> Self {
+        const fn level(nibble: u8) -> f32 {
+            (nibble & 0x0f) as f32 * 100.0 / 15.0
+        }
+        Self((level(red), level(green), level(blue)))
+    }
+
     pub fn r(&self) -> f32 {
         self.0 .0
     }
@@ -1583,10 +1594,7 @@ impl GateArray {
     /// Return the RGB level
     pub fn rgb(&self) -> RgbLevels {
         match &self.schematic {
-            Some(chip) => match chip.colour_out() {
-                Some(colour) => INKR(colour).ink().to_rgb_levels(),
-                None => (0., 0., 0.).into(),
-            },
+            Some(chip) => chip.rgb_levels(),
             None => self.rgb,
         }
     }
@@ -2628,6 +2636,21 @@ mod test {
         assert_eq!(chip.shown_mode(), 2);
         assert_eq!(chip.roms_paged(), before.roms_paged());
         assert_eq!(chip.period(), before.period());
+    }
+
+    #[test]
+    fn each_gate_array_kind_has_its_colours() {
+        use crate::ga40010::{CostDownAsicGa, Ga40010, GaKind, PlusAsicGa, INKS_40010};
+        // the 40010's, by colour number, are the inks the CPC's firmware knows them as
+        for colour in 0..32 {
+            assert_eq!(INKS_40010[colour], INKR(colour as u8).ink().to_rgb_levels());
+        }
+        assert_eq!(CostDownAsicGa::INKS, Ga40010::INKS);
+        // the CPC+'s: its own levels, out of 15 (black, colour 20, is black; white, 11, white)
+        assert_eq!(PlusAsicGa::INKS[20], RgbLevels::BLACK);
+        assert_ne!(Ga40010::INKS[20], RgbLevels::BLACK);
+        assert_eq!(PlusAsicGa::INKS[11], RgbLevels((100., 100., 100.)));
+        assert_eq!(PlusAsicGa::INKS[4], RgbLevels::of_nibbles(0, 0, 6));
     }
 
     /*

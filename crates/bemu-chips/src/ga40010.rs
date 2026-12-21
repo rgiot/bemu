@@ -29,6 +29,7 @@
 //! constants are all a Gate Array changes, each FITTED (not drawn on the schematic) and saying
 //! where its value comes from. `Ga<K>` is built once per kind with them as constants.
 
+use crate::ga::RgbLevels;
 use std::marker::PhantomData;
 
 /// What makes a Gate Array of the 40010 of the schematic: its delays and flags, as constants.
@@ -125,7 +126,62 @@ pub trait GaKind:
     /// those machines has the write of "marker 08" still taken, see `ASIC_MODE_LATCH_CAP_TICKS`
     /// in `ga.rs`).
     const MODE_TAKEN_LATE: bool = false;
+
+    /// What the colour on the RGB pins (the 5 bits of a colour number) gives on the monitor,
+    /// red, green and blue in percent.
+    const INKS: [RgbLevels; 32] = INKS_40010;
 }
+
+/// The colours of the 40010, by colour number: its three levels per gun (sheet 18), as
+/// measured (grimware, see `ga.rs`). The 5 numbers that duplicate another give its colour.
+pub const INKS_40010: [RgbLevels; 32] = [
+    RgbLevels((43.2692, 49.0385, 41.8269)),
+    RgbLevels((43.2692, 49.0385, 41.8269)),
+    RgbLevels((0.0, 95.1923, 41.8269)),
+    RgbLevels((95.1923, 95.1923, 42.7885)),
+    RgbLevels((0.0, 0.9615, 41.8269)),
+    RgbLevels((94.2308, 0.9615, 40.8654)),
+    RgbLevels((0.0, 47.1154, 40.8654)),
+    RgbLevels((95.1923, 49.0385, 41.8269)),
+    RgbLevels((94.2308, 0.9615, 40.8654)),
+    RgbLevels((95.1923, 95.1923, 42.7885)),
+    RgbLevels((95.1923, 95.1923, 5.2885)),
+    RgbLevels((100.0, 95.1923, 97.5962)),
+    RgbLevels((95.1923, 1.9231, 2.4038)),
+    RgbLevels((95.1923, 0.9615, 95.6731)),
+    RgbLevels((95.1923, 49.0385, 5.2885)),
+    RgbLevels((98.0769, 50.0, 97.5962)),
+    RgbLevels((0.0, 0.9615, 41.8269)),
+    RgbLevels((0.0, 95.1923, 41.8269)),
+    RgbLevels((0.9615, 94.2308, 0.4808)),
+    RgbLevels((5.7692, 95.1923, 94.7115)),
+    RgbLevels((0.0, 0.9615, 0.4808)),
+    RgbLevels((4.8077, 0.9615, 95.6731)),
+    RgbLevels((0.9615, 47.1154, 0.4808)),
+    RgbLevels((4.8077, 48.0769, 95.6731)),
+    RgbLevels((41.3462, 0.9615, 40.8654)),
+    RgbLevels((44.2308, 95.1923, 41.8269)),
+    RgbLevels((44.2308, 96.1538, 1.4423)),
+    RgbLevels((44.2308, 95.1923, 95.6731)),
+    RgbLevels((42.3077, 0.9615, 0.4808)),
+    RgbLevels((42.3077, 0.9615, 94.7115)),
+    RgbLevels((43.2692, 48.0769, 0.4808)),
+    RgbLevels((43.2692, 48.0769, 96.6346)),
+];
+
+/// The colours of the CPC+'s ASIC, by colour number: an ink of the CPC written to it becomes a
+/// 12-bit palette entry, 16 levels per gun ("Extra CPC Plus Hardware Information", measured),
+/// near the 40010's but not the same (its black is black, its half levels are 6 of 15).
+pub const INKS_PLUS: [RgbLevels; 32] = {
+    let mut inks = [RgbLevels::BLACK; 32];
+    let mut colour = 0;
+    while colour < 32 {
+        let (red, green, blue) = crate::asic::INK_LEVELS[colour];
+        inks[colour] = RgbLevels::of_nibbles(red, green, blue);
+        colour += 1;
+    }
+    inks
+};
 
 /// The 40010: the schematic as drawn.
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
@@ -155,6 +211,7 @@ impl GaKind for PlusAsicGa {
         + (crate::ga::CRTC3_SYNC_BLACK_LAG_TICKS - crate::ga::SYNC_BLACK_LAG_TICKS);
     const VBLANK_BLACK_TICKS: usize = Self::HSYNC_BLACK_TICKS;
     const MODE_TAKEN_LATE: bool = true;
+    const INKS: [RgbLevels; 32] = INKS_PLUS;
 }
 
 /// The colours kept for [`GaKind::COLOUR_TICKS`].
@@ -662,6 +719,15 @@ impl<V: GaKind> Ga<V> {
         self.out.shown
     }
 
+    /// What the monitor shows of the RGB pins (see [`GaKind::INKS`]).
+    #[inline]
+    pub fn rgb_levels(&self) -> RgbLevels {
+        match self.out.shown {
+            Some(colour) => V::INKS[usize::from(colour & 31)],
+            None => RgbLevels::BLACK,
+        }
+    }
+
     /// The monitor's HSYNC and VSYNC, as they go out.
     pub fn monitor_sync(&self) -> (bool, bool) {
         // (cut short by the HSYNC, see `GaKind::SYNC_TICKS`)
@@ -1023,6 +1089,7 @@ forward! {
     fn shown_mode(&self) -> u8;
     fn int_pin_n(&self) -> bool;
     fn colour_out(&self) -> Option<u8>;
+    fn rgb_levels(&self) -> RgbLevels;
     fn monitor_sync(&self) -> (bool, bool);
     fn video_fetch(&self) -> Option<bool>;
     mut fn load_roms_paged(&mut self, lower: Option<bool>, upper: Option<bool>);
