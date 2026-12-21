@@ -11,8 +11,9 @@ use itertools::Itertools;
 fn execute_instruction(load: u16, test: &[u8]) -> (Vec<(RgbLevels, Sync)>, Motherboard) {
     let mut motherboard = Motherboard::default();
 
-    assert_eq!(VideoMode::Mode0, VideoMode::from(motherboard.ga_mode()));
-    assert_eq!(VideoMode::Mode0, VideoMode::from(motherboard.ga_next_mode()));
+    // (the Gate Array's mode at power on: the schematic's chip presets mode 1)
+    assert_eq!(VideoMode::Mode1, VideoMode::from(motherboard.ga_mode()));
+    assert_eq!(VideoMode::Mode1, VideoMode::from(motherboard.ga_next_mode()));
 
     let res = execute_instruction_in(&mut motherboard, load, test);
     (res, motherboard)

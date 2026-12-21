@@ -19,8 +19,9 @@ fn execute_program(load: u16, exec: u16, test: &[u8]) -> Motherboard {
         .disable_upper_rom()
         .build();
 
-    assert_eq!(VideoMode::Mode0, VideoMode::from(motherboard.ga_mode()));
-    assert_eq!(VideoMode::Mode0, VideoMode::from(motherboard.ga_next_mode()));
+    // (the Gate Array's mode at power on: the schematic's chip presets mode 1)
+    assert_eq!(VideoMode::Mode1, VideoMode::from(motherboard.ga_mode()));
+    assert_eq!(VideoMode::Mode1, VideoMode::from(motherboard.ga_next_mode()));
 
     motherboard.write_buffer(load, test);
     motherboard.cpu_mut().reg16_mut(Reg16::Pc).set(exec);
@@ -841,8 +842,8 @@ fn execute_out1() {
     // wait (too much) to be sure screen mode changed
     let motherboard = execute_program(0x4000, 0x4000, code);
 
-    assert_eq!(VideoMode::Mode0, VideoMode::from(motherboard.ga_mode()));
-    assert_eq!(VideoMode::Mode0, VideoMode::from(motherboard.ga_next_mode()));
+    assert_eq!(VideoMode::Mode1, VideoMode::from(motherboard.ga_mode()));
+    assert_eq!(VideoMode::Mode1, VideoMode::from(motherboard.ga_next_mode()));
 
     let code = dbg!(cpclib_macros::assemble!(
         "
@@ -855,8 +856,8 @@ fn execute_out1() {
     // wait (too much) to be sure screen mode changed
     let motherboard = execute_program(0x4000, 0x4000, code);
 
-    assert_eq!(VideoMode::Mode0, VideoMode::from(motherboard.ga_mode()));
-    assert_eq!(VideoMode::Mode0, VideoMode::from(motherboard.ga_next_mode()));
+    assert_eq!(VideoMode::Mode1, VideoMode::from(motherboard.ga_mode()));
+    assert_eq!(VideoMode::Mode1, VideoMode::from(motherboard.ga_next_mode()));
 
     let code = dbg!(cpclib_macros::assemble!(
         "
@@ -870,7 +871,7 @@ fn execute_out1() {
     // wait (too much) to be sure screen mode changed
     let motherboard = execute_program(0x4000, 0x4000, code);
 
-    assert_eq!(VideoMode::Mode0, VideoMode::from(motherboard.ga_mode()));
+    assert_eq!(VideoMode::Mode1, VideoMode::from(motherboard.ga_mode()));
     assert_eq!(VideoMode::Mode2, VideoMode::from(motherboard.ga_next_mode()));
 }
 

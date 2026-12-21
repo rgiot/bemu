@@ -359,11 +359,17 @@ mod test {
             without.execute_next_opcode_no_video();
         }
         without.set_video(true);
+        // (the video part holds the Gate Array: its CRTC is compared on its own)
         for ((name, a), (_, b)) in with.state_parts().iter().zip(without.state_parts()) {
-            if *name != "ga" {
+            if *name != "video" {
                 assert_eq!(*a, b, "{name} differs");
             }
         }
+        assert_eq!(with.crtc_registers(), without.crtc_registers());
+        assert_eq!(with.crtc_selected_register(), without.crtc_selected_register());
+        assert_eq!(format!("{:?}", with.crtc_counters()), format!("{:?}", without.crtc_counters()));
+        assert_eq!(with.ga_palette(), without.ga_palette());
+        assert_eq!((with.ga_rmr(), with.ga_period()), (without.ga_rmr(), without.ga_period()));
         assert_eq!(with.ram_banks(), without.ram_banks());
     }
 
