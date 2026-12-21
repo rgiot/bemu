@@ -932,6 +932,99 @@ mod test {
         builder
     }
 
+    /// The colours a machine shows after the HSYNC ends on lines where the mode was changed:
+    /// an HSYNC of 3 characters (R3) ends inside the display (R1 = 50), so the mode changes
+    /// within a byte (ACCC 9.3.4.3); every byte is #B2, pen n is shown as n, the border as 16.
+    fn mode_split(mut machine: Motherboard, from: u8, to: u8) -> Vec<Vec<u8>> {
+        for _ in 0..60_000 {
+            machine.execute_next_opcode_no_video();
+        }
+        // 16 hardware colours of distinct levels, and the border's
+        const HW: [u8; 17] = [0, 2, 3, 4, 5, 6, 7, 10, 11, 12, 13, 14, 15, 18, 19, 20, 21];
+        for (pen, hw) in HW.iter().enumerate() {
+            machine.ga_load_register(pen as u8);
+            machine.ga_load_register(0x40 | hw);
+        }
+        let mut banks = machine.ram_banks_mut();
+        banks[3].fill(0xb2);
+        #[rustfmt::skip]
+        let program = [
+            0xf3, // DI
+            0x01, 0x03, 0xbc, 0xed, 0x49, 0x01, 0x83, 0xbd, 0xed, 0x49, // R3 = #83
+            0x01, 0x01, 0xbc, 0xed, 0x49, 0x01, 0x32, 0xbd, 0xed, 0x49, // R1 = 50
+            0x01, 0x8c | from, 0x7f, 0xed, 0x49, 0x06, 0x0f, 0x10, 0xfe, // mode `from`, wait
+            0x01, 0x8c | to, 0x7f, 0xed, 0x49, 0x06, 0x0f, 0x10, 0xfe, // mode `to`, wait
+            0x18, 0xec, // JR to `from`
+        ];
+        banks[1][..program.len()].copy_from_slice(&program);
+        machine.set_pc(0x4000);
+        let mut video = Vec::new();
+        for _ in 0..20_000 {
+            machine.execute_next_opcode_with_video(|tick| video.push(tick));
+        }
+        let pen = |levels: RgbLevels| {
+            HW.iter()
+                .position(|&hw| bemu_chips::ga40010::INKS_40010[usize::from(hw)] == levels)
+                .map_or(99, |pen| pen as u8)
+        };
+        let mut lines = Vec::new();
+        for (i, w) in video.windows(2).enumerate() {
+            if w[0].1.hsync && !w[1].1.hsync {
+                lines.push(video[i + 1..].iter().take(16).map(|(rgb, _)| pen(*rgb)).collect());
+            }
+        }
+        lines
+    }
+
+    /// A mode changed within a byte, on a CRTC 0 (ACCC 9.3.4.3, its tables for an HSYNC that
+    /// ends inside the display, byte #B2): the 40007 and 40008 take one bit fewer from a mode 2
+    /// left and read 1s for the bits gone, the 40010 0s; from mode 0 or 1 both show the same.
+    #[test]
+    fn a_mode_changed_within_a_byte_shows_the_pens_of_the_compendium() {
+        if std::env::var_os("BEMU_GA40010").is_some_and(|v| v == "0") {
+            return;
+        }
+        let (b, d) = ([1, 0, 1, 1, 0, 0, 1, 0], [13; 4]);
+        // the first 8 pixels shown after the HSYNC: the byte whose mode changed, then the next
+        let to_2 = |c: [u8; 3]| [c[0], c[1], c[2], b[0], b[1], b[2], b[3], b[4]];
+        for (ga_type, from, to, there, back) in [
+            // mode 2 to 0: (0, b0, 0, b2) or (1, b1, 1, b3); mode 0 to 2: b6, b5, b4
+            (GateArrayType::Ga40010, 2, 0, [0, 0, 0, 0, d[0], d[1], d[2], d[3]], to_2([0, 1, 1])),
+            (GateArrayType::Ga40007_8, 2, 0, [14, 14, 14, 14, d[0], d[1], d[2], d[3]], to_2([0, 1, 1])),
+            // mode 2 to 1: (0, b2) (0, b1) or (1, b3) (1, b2); mode 1 to 2: b5, b4, b3
+            (GateArrayType::Ga40010, 2, 1, [0, 0, 1, 1, 1, 1, 0, 0], to_2([1, 1, 0])),
+            (GateArrayType::Ga40007_8, 2, 1, [2, 2, 2, 2, 1, 1, 0, 0], to_2([1, 1, 0])),
+            // mode 1 to 0: (0, b3, b1, b5) or (1, b3, b1, b5); mode 0 to 1: (b2, b6) (b1, b5)
+            (GateArrayType::Ga40010, 1, 0, [3, 3, 3, 3, d[0], d[1], d[2], d[3]], [0, 0, 3, 3, 1, 1, 0, 0]),
+            (GateArrayType::Ga40007_8, 1, 0, [11, 11, 11, 11, d[0], d[1], d[2], d[3]], [0, 0, 3, 3, 1, 1, 0, 0]),
+        ] {
+            let lines = mode_split(builder(CrtcType::Crtc0, ga_type).build(), from, to);
+            for (a, z, pens) in [(from, to, there), (to, from, back)] {
+                assert!(
+                    lines.iter().any(|line| line[7..15] == pens),
+                    "{ga_type:?}, mode {a} to {z}: {pens:?} in none of\n{:?}",
+                    lines.iter().map(|line| &line[7..15]).collect::<std::collections::BTreeSet<_>>()
+                );
+            }
+        }
+    }
+
+    /// The 40007 and 40008 show the 40010's picture when no mode changes within a byte (see
+    /// `GaKind::MODE_2_LEFT_EARLY`): the firmware's start is the same, but the first colour
+    /// out of the power on, a tick sooner.
+    #[test]
+    fn the_40007_shows_the_40010s_picture() {
+        if std::env::var_os("BEMU_GA40010").is_some_and(|v| v == "0") {
+            return;
+        }
+        let a = run(builder(CrtcType::Crtc0, GateArrayType::Ga40010).build(), 60_000);
+        let b = run(builder(CrtcType::Crtc0, GateArrayType::Ga40007_8).build(), 60_000);
+        let differ: Vec<usize> = (0..a.0.len()).filter(|&i| a.0[i] != b.0[i]).collect();
+        assert_eq!(differ, [7]);
+        assert!(a.1 == b.1);
+        assert_eq!((a.2, a.3), (b.2, b.3));
+    }
+
     /// Each board on the Gate Array of the schematic runs as the older board with that chip in
     /// it (the board it replaces): the same picture, tick by tick, and the same machine.
     #[test]
@@ -945,7 +1038,8 @@ mod test {
             (CrtcType::Crtc1B, GateArrayType::Ga40010, Fit::Ga40010Crtc1),
             (CrtcType::Crtc2, GateArrayType::Ga40010, Fit::Ga40010Crtc2),
             (CrtcType::Crtc4, GateArrayType::Ga40010, Fit::CostDownAsic),
-            (CrtcType::Crtc0, GateArrayType::Ga40007_8, Fit::Ga40007Crtc0),
+            // (the older board's chip is a 40010 whatever the family: the 40007 is compared
+            // with the 40010 in `the_40007_shows_the_40010s_picture`)
         ] {
             let machine = builder(crtc_type, ga_type).build();
             assert_eq!(machine.fit(), fit);
