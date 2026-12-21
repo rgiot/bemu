@@ -2,7 +2,6 @@ use bemu::{
     chip::{Activable, Chip, ReadDataChip},
     crtc::CrtcPin,
     debug::Monitor,
-    ga::GateArrayPin,
     motherboard::MotherboardBuilder,
     ppi::{Ppi, PpiPin},
 };

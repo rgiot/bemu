@@ -849,6 +849,93 @@ impl VideoChips for Legacy {
     }
 }
 
+/// Which video chips the motherboards of each CPC take, as types: a board is built (or a
+/// machine moved to it) only for a model that [`Mounts`](mounts::Mounts) its video part, so a
+/// combination no CPC was made with does not compile. The table (the CPC compendium, "Gate
+/// Array", from Gérald Vincent's survey of the boards):
+///
+/// | model | 40007 | 40008 | 40010 | ASIC |
+/// |---|---|---|---|---|
+/// | 464 | yes | yes | yes | 40226 (the cost-down board, CRTC 4) |
+/// | 664 | | | yes | |
+/// | 6128 | yes | yes | yes | 40226 (the cost-down board, CRTC 4) |
+/// | 464+, 6128+, GX4000 | | | | 40489 (CRTC 3) |
+///
+/// The 40007 and 40008 are pin compatible, one kind here ([`Ga40007_8`]); the 40010 is not pin
+/// compatible with them, but some 464 and 6128 boards have a place for each. The CRTC 0, 1 and
+/// 2 go with any of the three.
+pub mod mounts {
+    use super::*;
+    use bemu_base::model::CpcModel;
+
+    /// A CPC model, as a type.
+    pub trait CpcVariant: 'static {
+        const MODEL: CpcModel;
+    }
+
+    macro_rules! variants {
+        ($($name:ident),*) => {$(
+            #[doc = concat!("The ", stringify!($name), ", as a type.")]
+            #[derive(Debug, Clone, Copy, Default)]
+            pub struct $name;
+            impl CpcVariant for $name {
+                const MODEL: CpcModel = CpcModel::$name;
+            }
+        )*};
+    }
+    variants!(Cpc464, Cpc664, Cpc6128, Cpc464Plus, Cpc6128Plus, Gx4000);
+
+    /// The model's boards have a place for a Gate Array of the kind `K` (its CRTC apart).
+    pub trait TakesGa<K: GaKind>: CpcVariant {}
+    impl TakesGa<Ga40010> for Cpc464 {}
+    impl TakesGa<Ga40010> for Cpc664 {}
+    impl TakesGa<Ga40010> for Cpc6128 {}
+    // (no 664 board takes a 40007 or a 40008)
+    impl TakesGa<Ga40007_8> for Cpc464 {}
+    impl TakesGa<Ga40007_8> for Cpc6128 {}
+
+    /// The model was also made on the cost-down board: the ASIC 40226, its CRTC called 4.
+    pub trait CostDownBoard: CpcVariant {}
+    impl CostDownBoard for Cpc464 {}
+    impl CostDownBoard for Cpc6128 {}
+
+    /// The model is a CPC+: the ASIC 40489, its CRTC called 3.
+    pub trait PlusBoard: CpcVariant {}
+    impl PlusBoard for Cpc464Plus {}
+    impl PlusBoard for Cpc6128Plus {}
+    impl PlusBoard for Gx4000 {}
+
+    /// The model's motherboard carries the video part `V`.
+    ///
+    /// ```compile_fail
+    /// use bemu_chips::{crtc::Crtc0, video::{mounts::*, Discrete40007_8}};
+    /// fn mounted<M: Mounts<V>, V: bemu_chips::video::VideoChips>() {}
+    /// // no 664 board takes a 40007/40008
+    /// mounted::<Cpc664, Discrete40007_8<Crtc0>>();
+    /// ```
+    ///
+    /// ```compile_fail
+    /// use bemu_chips::video::{mounts::*, CostDownAsic};
+    /// fn mounted<M: Mounts<V>, V: bemu_chips::video::VideoChips>() {}
+    /// // no 664 was made on the cost-down board
+    /// mounted::<Cpc664, CostDownAsic>();
+    /// ```
+    ///
+    /// ```
+    /// use bemu_chips::{crtc::Crtc1, video::{mounts::*, Discrete40007_8, CostDownAsic}};
+    /// fn mounted<M: Mounts<V>, V: bemu_chips::video::VideoChips>() {}
+    /// mounted::<Cpc6128, Discrete40007_8<Crtc1>>();
+    /// mounted::<Cpc464, CostDownAsic>();
+    /// ```
+    pub trait Mounts<V: VideoChips>: CpcVariant {}
+    impl<M: TakesGa<K>, K: GaKind, C: DiscreteCrtc> Mounts<Discrete<K, C>> for M {}
+    impl<M: CostDownBoard> Mounts<CostDownAsic> for M {}
+    impl<M: PlusBoard> Mounts<PlusAsic> for M {}
+    /// TRANSITION: the older Gate Array runs every model (the CPC+ until its video is in
+    /// [`PlusAsic`], every CPC with `BEMU_GA40010=0`).
+    impl<M: CpcVariant> Mounts<Legacy> for M {}
+}
+
 #[cfg(test)]
 mod test {
     use super::*;

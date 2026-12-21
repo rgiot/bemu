@@ -9,6 +9,7 @@
 use super::*;
 use bemu_chips::crtc::{Crtc0, Crtc1, Crtc2};
 use bemu_chips::expansion_port::DeviceState;
+use bemu_chips::video::mounts::*;
 use bemu_chips::video::{CostDownAsic, Discrete40007_8, Discrete40010};
 
 /// The machine: its board, built for its video chips.
@@ -67,16 +68,34 @@ impl Fit {
         Fit::CostDownAsic,
     ];
 
-    /// The board of a `model` with a CRTC of `crtc_type` and a Gate Array of `ga_type`.
-    pub fn of(model: CpcModel, crtc_type: CrtcType, ga_type: GateArrayType) -> Fit {
-        // TRANSITION: the CPC+ keeps the older Gate Array (its video goes to `PlusAsic` next),
-        // and `BEMU_GA40010=0` keeps it on every board, to compare the two
-        let refused = std::env::var_os("BEMU_GA40010").is_some_and(|v| v == "0");
-        if refused || model.is_plus() || crtc_type == CrtcType::Crtc3 {
-            return Fit::Legacy;
+    /// The board of a `model` with a CRTC of `crtc_type` and a Gate Array of `ga_type`, or why
+    /// no such CPC was made: the table of `bemu_chips::video::mounts`, which the types check
+    /// again when the board is built ([`mount`]).
+    pub fn of(model: CpcModel, crtc_type: CrtcType, ga_type: GateArrayType) -> Result<Fit, String> {
+        let name = model.name();
+        match (model.is_plus(), crtc_type) {
+            // TRANSITION: the CPC+ keeps the older Gate Array (its video goes to `PlusAsic`)
+            (true, CrtcType::Crtc3) => return Ok(Fit::Legacy),
+            (true, _) => return Err(format!("the {name} has its CRTC in its ASIC (CRTC 3)")),
+            (false, CrtcType::Crtc3) => {
+                return Err(format!(
+                    "CRTC 3 is inside the CPC+'s ASIC: the {name} cannot have it"
+                ))
+            }
+            (false, CrtcType::Crtc4) if model == CpcModel::Cpc664 => {
+                return Err("no 664 was made on the cost-down board (CRTC 4)".to_owned())
+            }
+            _ => {}
+        }
+        if model == CpcModel::Cpc664 && ga_type == GateArrayType::Ga40007_8 {
+            return Err("no 664 board takes a 40007/40008: its Gate Array is a 40010".to_owned());
+        }
+        // TRANSITION: `BEMU_GA40010=0` keeps the older Gate Array on every board, to compare
+        if std::env::var_os("BEMU_GA40010").is_some_and(|v| v == "0") {
+            return Ok(Fit::Legacy);
         }
         let ga40010 = ga_type == GateArrayType::Ga40010;
-        match (crtc_type, ga40010) {
+        Ok(match (crtc_type, ga40010) {
             (CrtcType::Crtc4, _) => Fit::CostDownAsic,
             (CrtcType::Crtc0, true) => Fit::Ga40010Crtc0,
             (CrtcType::Crtc1A | CrtcType::Crtc1B, true) => Fit::Ga40010Crtc1,
@@ -84,7 +103,26 @@ impl Fit {
             (CrtcType::Crtc0, false) => Fit::Ga40007Crtc0,
             (CrtcType::Crtc1A | CrtcType::Crtc1B, false) => Fit::Ga40007Crtc1,
             (CrtcType::Crtc2, false) => Fit::Ga40007Crtc2,
-            (CrtcType::Crtc3, _) => Fit::Legacy,
+            (CrtcType::Crtc3, _) => unreachable!("refused above"),
+        })
+    }
+
+    /// What a `model` has in place of a CRTC of `crtc_type` and a Gate Array of `ga_type` when
+    /// no such CPC was made: a CPC+ has its ASIC's CRTC 3, a CPC a CRTC 0 for it, a 664 its
+    /// 40010 and a CRTC 0 for the cost-down board's CRTC 4.
+    pub fn nearest(model: CpcModel, crtc_type: CrtcType, ga_type: GateArrayType) -> (CrtcType, GateArrayType) {
+        if model.is_plus() {
+            (CrtcType::Crtc3, ga_type)
+        } else if crtc_type == CrtcType::Crtc3 {
+            Self::nearest(model, CrtcType::Crtc0, ga_type)
+        } else if model == CpcModel::Cpc664 {
+            let crtc_type = match crtc_type {
+                CrtcType::Crtc4 => CrtcType::Crtc0,
+                other => other,
+            };
+            (crtc_type, GateArrayType::Ga40010)
+        } else {
+            (crtc_type, ga_type)
         }
     }
 }
@@ -144,7 +182,65 @@ macro_rules! on_fit {
         }
     };
 }
-pub(super) use on_fit;
+
+/// `$body` with the types `$m` (the model) and `$v` (the video part of the board `$fit`), for
+/// the boards the model is made with: an arm compiles only if `$m: Mounts<$v>` (in `$body`, see
+/// [`mount`]), so the list cannot hold a CPC that was not made. `None` for one not listed.
+macro_rules! on_mount {
+    ($model:expr, $fit:expr, $m:ident, $v:ident => $body:expr) => {{
+        use bemu_chips::crtc::{Crtc0, Crtc1, Crtc2};
+        use bemu_chips::video::{CostDownAsic, Discrete40007_8, Discrete40010, Legacy};
+        macro_rules! arm {
+            ($M:ty, $V:ty) => {{
+                #[allow(dead_code)]
+                type $m = $M;
+                #[allow(dead_code)]
+                type $v = $V;
+                Some($body)
+            }};
+        }
+        match ($model, $fit) {
+            (CpcModel::Cpc464, Fit::Legacy) => arm!(Cpc464, Legacy),
+            (CpcModel::Cpc464, Fit::Ga40010Crtc0) => arm!(Cpc464, Discrete40010<Crtc0>),
+            (CpcModel::Cpc464, Fit::Ga40010Crtc1) => arm!(Cpc464, Discrete40010<Crtc1>),
+            (CpcModel::Cpc464, Fit::Ga40010Crtc2) => arm!(Cpc464, Discrete40010<Crtc2>),
+            (CpcModel::Cpc464, Fit::Ga40007Crtc0) => arm!(Cpc464, Discrete40007_8<Crtc0>),
+            (CpcModel::Cpc464, Fit::Ga40007Crtc1) => arm!(Cpc464, Discrete40007_8<Crtc1>),
+            (CpcModel::Cpc464, Fit::Ga40007Crtc2) => arm!(Cpc464, Discrete40007_8<Crtc2>),
+            (CpcModel::Cpc464, Fit::CostDownAsic) => arm!(Cpc464, CostDownAsic),
+            (CpcModel::Cpc664, Fit::Legacy) => arm!(Cpc664, Legacy),
+            (CpcModel::Cpc664, Fit::Ga40010Crtc0) => arm!(Cpc664, Discrete40010<Crtc0>),
+            (CpcModel::Cpc664, Fit::Ga40010Crtc1) => arm!(Cpc664, Discrete40010<Crtc1>),
+            (CpcModel::Cpc664, Fit::Ga40010Crtc2) => arm!(Cpc664, Discrete40010<Crtc2>),
+            // (no arm for a 664 with a 40007/40008 or a CRTC 4: `Cpc664: Mounts<..>` does not
+            // hold, the arm would not compile)
+            (CpcModel::Cpc6128, Fit::Legacy) => arm!(Cpc6128, Legacy),
+            (CpcModel::Cpc6128, Fit::Ga40010Crtc0) => arm!(Cpc6128, Discrete40010<Crtc0>),
+            (CpcModel::Cpc6128, Fit::Ga40010Crtc1) => arm!(Cpc6128, Discrete40010<Crtc1>),
+            (CpcModel::Cpc6128, Fit::Ga40010Crtc2) => arm!(Cpc6128, Discrete40010<Crtc2>),
+            (CpcModel::Cpc6128, Fit::Ga40007Crtc0) => arm!(Cpc6128, Discrete40007_8<Crtc0>),
+            (CpcModel::Cpc6128, Fit::Ga40007Crtc1) => arm!(Cpc6128, Discrete40007_8<Crtc1>),
+            (CpcModel::Cpc6128, Fit::Ga40007Crtc2) => arm!(Cpc6128, Discrete40007_8<Crtc2>),
+            (CpcModel::Cpc6128, Fit::CostDownAsic) => arm!(Cpc6128, CostDownAsic),
+            (CpcModel::Cpc464Plus, Fit::Legacy) => arm!(Cpc464Plus, Legacy),
+            (CpcModel::Cpc6128Plus, Fit::Legacy) => arm!(Cpc6128Plus, Legacy),
+            (CpcModel::Gx4000, Fit::Legacy) => arm!(Gx4000, Legacy),
+            _ => None,
+        }
+    }};
+}
+pub(super) use on_mount;
+
+/// The machine on a board for the video part `V`, of a model `M` made with it: the only way a
+/// board becomes the machine ([`MotherboardBuilder::build`], [`Motherboard::refit_to`]).
+pub(super) fn mount<M: Mounts<V>, V: VideoChips>(board: Board<V>) -> Motherboard
+where
+    Motherboard: From<Board<V>>,
+{
+    // (the board's own model may still be the one it leaves: `Motherboard::set_model` moves the
+    // machine to the board of `M` first, then names the model. `M` only proves `V` is of it.)
+    Motherboard::from(board)
+}
 
 impl From<Board<Legacy>> for Motherboard {
     fn from(board: Board<Legacy>) -> Self {
@@ -230,37 +326,62 @@ impl Motherboard {
         }
     }
 
-    /// The machine moved to the board of `model` with a CRTC of `crtc_type`, if it is another
-    /// one (see [`Board::with_video`]).
-    fn refit(&mut self, model: CpcModel, crtc_type: CrtcType) {
-        self.refit_to(Fit::of(model, crtc_type, self.gate_array_type()), crtc_type);
-    }
-
-    /// The machine moved to the board `fit`, its CRTC of `crtc_type`.
-    fn refit_to(&mut self, fit: Fit, crtc_type: CrtcType) {
+    /// The machine moved to the board `fit` of `model` (the model it is, or becomes), its CRTC
+    /// of `crtc_type` (see [`Board::with_video`]). `fit` is one [`Fit::of`] gave for `model`.
+    fn refit_to(&mut self, model: CpcModel, fit: Fit, crtc_type: CrtcType) {
         if fit == self.fit() {
             return;
         }
         let machine = std::mem::replace(self, Motherboard::Legacy(Board::default()));
-        *self = on_board!(machine, board => on_fit!(fit, W => Motherboard::from(board.with_video::<W>(crtc_type))));
+        *self = on_board!(machine, board => {
+            on_mount!(model, fit, M, W => mount::<M, W>(board.with_video::<W>(crtc_type)))
+                .expect("Fit::of gives the boards a model is made with")
+        });
+    }
+
+    /// The chips of a `model` (the model it is, or becomes) with a CRTC of `crtc_type` and a
+    /// Gate Array of `ga_type`: the machine moves to their board, the CRTC fitted, the family
+    /// named. Refused, and nothing changed, when no such CPC was made.
+    fn fit_chips(
+        &mut self,
+        model: CpcModel,
+        crtc_type: CrtcType,
+        ga_type: GateArrayType,
+    ) -> Result<(), String> {
+        let fit = Fit::of(model, crtc_type, ga_type)?;
+        on_board!(&mut *self, board => board.set_gate_array_type(ga_type));
+        self.refit_to(model, fit, crtc_type);
+        // (on the same board: the older one holds every CRTC, Crtc1 the 1A and the 1B)
+        on_board!(self, board => board.replace_crtc(crtc_type));
+        Ok(())
     }
 
     /// Become a `model`: its ROMs, and RAM banking only on a 6128 (the
     /// MMR is then back to the base 64K). A CPC+ brings its CRTC 3; leaving one gives back the
-    /// CRTC the CPC had before (CRTC 0 when there was none). Restart it afterwards.
+    /// CRTC the CPC had before (CRTC 0 when there was none). A 664 brings its 40010, and a
+    /// CRTC 0 in place of the cost-down board's CRTC 4: no 664 had either (see
+    /// `bemu_chips::video::mounts`). Restart it afterwards.
     pub fn set_model(&mut self, model: CpcModel) {
-        let crtc_type = on_board!(self, board => board.crtc_for_model(model));
-        self.refit(model, crtc_type);
+        self.fit_model_chips(model);
         on_board!(self, board => board.set_model(model))
+    }
+
+    /// The chips `model` has, from the ones fitted ([`Self::set_model`]).
+    fn fit_model_chips(&mut self, model: CpcModel) {
+        let crtc_type = on_board!(self, board => board.crtc_for_model(model));
+        let (crtc_type, ga_type) = Fit::nearest(model, crtc_type, self.gate_array_type());
+        self.fit_chips(model, crtc_type, ga_type)
+            .expect("the nearest chips are of a CPC that was made");
     }
 
     /// Fit a CRTC of another type while the machine runs: the registers (masked as the new
     /// chip stores them), the selected register and the counters go over to the new chip, as a
-    /// version 3 snapshot carries them, so the picture goes on where it was. CRTC 3 is inside the
-    /// CPC+'s ASIC: a CPC+ takes no other, a CPC cannot take it (see [`Self::change_model`]).
+    /// version 3 snapshot carries them, so the picture goes on where it was. Refused when no such
+    /// CPC was made: CRTC 3 is inside the CPC+'s ASIC (a CPC+ takes no other, a CPC cannot take
+    /// it, see [`Self::change_model`]), and no 664 was made on the cost-down board (CRTC 4).
     pub fn change_crtc(&mut self, crtc_type: CrtcType) -> Result<(), String> {
         on_board!(self, board => board.check_crtc(crtc_type))?;
-        self.refit(self.model(), crtc_type);
+        self.fit_chips(self.model(), crtc_type, self.gate_array_type())?;
         on_board!(self, board => board.change_crtc(crtc_type))
     }
 
@@ -270,17 +391,19 @@ impl Motherboard {
         if model == self.model() {
             return;
         }
-        let crtc_type = on_board!(self, board => board.crtc_for_model(model));
-        self.refit(model, crtc_type);
+        self.fit_model_chips(model);
         on_board!(self, board => board.change_model(model))
     }
 
     /// Fit a Gate Array of the family `ga_type` (the machine moves to its board, see
     /// [`Board::with_video`]); the ASICs hold their own, the family is kept for the CPC the
-    /// machine goes back to.
-    pub fn set_gate_array_type(&mut self, ga_type: GateArrayType) {
-        on_board!(self, board => board.set_gate_array_type(ga_type));
-        self.refit(self.model(), self.crtc_type());
+    /// machine goes back to. Refused on a 664, whose boards take a 40010 only.
+    pub fn set_gate_array_type(&mut self, ga_type: GateArrayType) -> Result<(), String> {
+        let (model, crtc_type) = (self.model(), self.crtc_type());
+        if model == CpcModel::Cpc664 && ga_type != GateArrayType::Ga40010 {
+            return Err("no 664 board takes a 40007/40008: its Gate Array is a 40010".to_owned());
+        }
+        self.fit_chips(model, crtc_type, ga_type)
     }
 
     /// The state of the chips and of the board, without the RAM, the media (discs, tape: but
@@ -310,8 +433,12 @@ impl Motherboard {
             let crtc_type = on_board!(&*self, board => on_fit!(fit, W => {
                 board.decode_state::<W>(bytes).map(|(saved, _)| saved.crtc_type())
             }))?;
-            // (the chips the move makes are replaced by the state's)
-            self.refit_to(fit, crtc_type);
+            // (the chips the move makes are replaced by the state's; the state is of this
+            // model, `decode_state` checked it)
+            if on_mount!(self.model(), fit, M, W => ()).is_none() {
+                return Err(format!("the state is of a board the {} was not made with", self.model().name()));
+            }
+            self.refit_to(self.model(), fit, crtc_type);
         }
         on_board!(self, board => board.restore_state(bytes))
     }
@@ -865,7 +992,7 @@ mod test {
         assert_eq!((machine.fit(), machine.crtc_type()), (Fit::Legacy, CrtcType::Crtc3));
         machine.change_model(CpcModel::Cpc6128);
         assert_eq!((machine.fit(), machine.crtc_type()), (Fit::Ga40010Crtc1, CrtcType::Crtc1A));
-        machine.set_gate_array_type(GateArrayType::Ga40007_8);
+        machine.set_gate_array_type(GateArrayType::Ga40007_8).unwrap();
         assert_eq!(machine.fit(), Fit::Ga40007Crtc1);
         for _ in 0..30_000 {
             machine.execute_next_opcode_no_video();
@@ -875,6 +1002,85 @@ mod test {
         let mut other = builder(CrtcType::Crtc0, GateArrayType::Ga40010).build();
         other.restore_state(&state).unwrap();
         assert_eq!((other.fit(), other.crtc_type()), (Fit::Ga40007Crtc1, CrtcType::Crtc1A));
+    }
+
+    /// The CPCs that were made (ACCC, the Gate Array compatibility table): a 464 and a 6128 take
+    /// a 40007/40008 or a 40010 with a CRTC 0, 1 or 2, or come on the cost-down board (CRTC 4);
+    /// a 664 has a 40010 and a CRTC 0, 1 or 2; a CPC+ its ASIC's CRTC 3. Every other is refused,
+    /// and the builder fits the nearest one made.
+    #[test]
+    fn only_the_cpcs_made_are_built() {
+        let crtcs = [
+            CrtcType::Crtc0,
+            CrtcType::Crtc1A,
+            CrtcType::Crtc1B,
+            CrtcType::Crtc2,
+            CrtcType::Crtc3,
+            CrtcType::Crtc4,
+        ];
+        let gas = [GateArrayType::Ga40010, GateArrayType::Ga40007_8];
+        for model in CpcModel::ALL {
+            for crtc_type in crtcs {
+                for ga_type in gas {
+                    let made = match model {
+                        CpcModel::Cpc464 | CpcModel::Cpc6128 => crtc_type != CrtcType::Crtc3,
+                        CpcModel::Cpc664 => {
+                            !matches!(crtc_type, CrtcType::Crtc3 | CrtcType::Crtc4)
+                                && ga_type == GateArrayType::Ga40010
+                        }
+                        _ => crtc_type == CrtcType::Crtc3,
+                    };
+                    let mut builder = MotherboardBuilder::default();
+                    builder
+                        .set_model(model)
+                        .set_crtc(crtc_type)
+                        .set_gate_array_type(ga_type);
+                    let what = format!("{model:?} {crtc_type:?} {ga_type:?}");
+                    assert_eq!(Fit::of(model, crtc_type, ga_type).is_ok(), made, "{what}");
+                    // (the builder makes a CPC with a CRTC 3 a CPC+, and gives a CPC+ its CRTC 3)
+                    let (model, crtc_type) = (builder.model(), builder.crtc());
+                    let made = Fit::of(model, crtc_type, ga_type).is_ok();
+                    assert_eq!(builder.check().is_ok(), made, "{what}");
+                    let machine = builder.build();
+                    let built = (machine.model(), machine.crtc_type(), machine.gate_array_type());
+                    let nearest = Fit::nearest(model, crtc_type, ga_type);
+                    if made {
+                        assert_eq!(built, (model, crtc_type, ga_type), "{what}");
+                    } else {
+                        assert_eq!(built, (model, nearest.0, nearest.1), "{what}");
+                        assert!(Fit::of(model, nearest.0, nearest.1).is_ok(), "{what}");
+                    }
+                }
+            }
+        }
+    }
+
+    /// A machine running as a CPC that was not made is refused, and left as it is; becoming a
+    /// 664 brings its own chips.
+    #[test]
+    fn a_running_machine_stays_a_cpc_that_was_made() {
+        let mut builder = MotherboardBuilder::default();
+        builder
+            .set_model(CpcModel::Cpc6128)
+            .set_crtc(CrtcType::Crtc1A)
+            .set_gate_array_type(GateArrayType::Ga40007_8);
+        let mut machine = builder.build();
+        machine.change_model(CpcModel::Cpc664);
+        assert_eq!(machine.gate_array_type(), GateArrayType::Ga40010);
+        assert_eq!(machine.crtc_type(), CrtcType::Crtc1A);
+        assert!(machine.set_gate_array_type(GateArrayType::Ga40007_8).is_err());
+        assert!(machine.change_crtc(CrtcType::Crtc4).is_err());
+        assert_eq!(machine.gate_array_type(), GateArrayType::Ga40010);
+        assert_eq!(machine.crtc_type(), CrtcType::Crtc1A);
+
+        let mut builder = MotherboardBuilder::default();
+        builder.set_model(CpcModel::Cpc6128).set_crtc(CrtcType::Crtc4);
+        let mut machine = builder.build();
+        machine.change_model(CpcModel::Cpc664);
+        assert_eq!(machine.crtc_type(), CrtcType::Crtc0);
+        machine.change_model(CpcModel::Cpc464);
+        assert!(machine.change_crtc(CrtcType::Crtc4).is_ok());
+        assert!(machine.set_gate_array_type(GateArrayType::Ga40007_8).is_ok());
     }
 
     /// A machine restored from a state (a snapshot's BEMU chunk, a rewind checkpoint) goes on

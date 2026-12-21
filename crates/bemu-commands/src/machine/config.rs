@@ -129,6 +129,8 @@ impl Config {
         if self.playcity {
             return Err("this build has no PlayCity".into());
         }
+        // no such CPC was made (a 664 with a CRTC 4, a CPC+ with another CRTC than its ASIC's)
+        builder.check()?;
         let mut motherboard = builder.build();
         // the drives of the 6128 and the CPC+
         let disc = motherboard.has_disc_interface();

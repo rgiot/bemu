@@ -64,7 +64,7 @@ const CPU_BUS_PINS: u64 = Z80Pin::A8 as u64
 mod facade;
 mod state;
 pub use facade::{Fit, Motherboard};
-use facade::on_fit;
+use bemu_chips::video::mounts::*;
 pub use state::STATE_VERSION;
 
 /// Motherboard of the AMstrad CPC
@@ -631,9 +631,24 @@ impl MotherboardBuilder {
         self.ga_type.unwrap_or_default()
     }
 
-    pub fn build(self) -> Motherboard {
-        let fit = Fit::of(self.model(), self.crtc(), self.gate_array_type());
-        on_fit!(fit, V => Motherboard::from(self.build_board::<V>()))
+    /// Whether such a CPC was made: its model, its CRTC and its Gate Array (the table of
+    /// `bemu_chips::video::mounts`). [`Self::build`] builds the nearest one that was.
+    pub fn check(&self) -> Result<(), String> {
+        Fit::of(self.model(), self.crtc(), self.gate_array_type()).map(drop)
+    }
+
+    pub fn build(mut self) -> Motherboard {
+        let model = self.model();
+        if let Err(e) = self.check() {
+            let (crtc_type, ga_type) = Fit::nearest(model, self.crtc(), self.gate_array_type());
+            eprintln!("{e}: a {crtc_type:?} and a {ga_type:?} are fitted");
+            self.crtc_type = Some(crtc_type);
+            self.ga_type = Some(ga_type);
+        }
+        let fit = Fit::of(model, self.crtc(), self.gate_array_type())
+            .expect("the nearest chips are of a CPC that was made");
+        facade::on_mount!(model, fit, M, V => facade::mount::<M, V>(self.build_board::<V>()))
+            .expect("Fit::of gives the boards a model is made with")
     }
 
     /// TRANSITION: the machine on the older Gate Array ([`Fit::Legacy`]), with the chip of the
