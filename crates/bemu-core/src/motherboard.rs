@@ -20,13 +20,6 @@ use bemu_chips::z80::*;
 
 use std::fmt;
 
-/// Ticks from the start of an input cycle (the T1 of this model's Input M-cycle, which opens the
-/// microsecond of the real cycle's T3) to the Z80 latching the data bus, on the falling edge of
-/// that T3 (Zilog Z80 CPU User Manual, Input or Output Cycles: `IN A,(C)`'s T3 is the 3rd T-state
-/// of its 4th microsecond once stretched by /WAIT, ACCC 7.2). A signal read through a port, the
-/// VSYNC on PPI port B first, is seen as it is 10 ticks into that microsecond.
-const INPUT_LATCH_TICKS: u32 = 10;
-
 /// FITTED: the period of the Gate Array's sequencer on which the board answers a memory read
 /// of the Z80 (/MREQ and /RD low). The real RAM is strobed by the Gate Array's /CAS on a fixed
 /// period too, three later; this one is where the board always answered, when the Z80 of the
@@ -159,7 +152,7 @@ pub struct Motherboard {
     /// cycle's repeated ticks instead of re-deriving it (which would
     /// re-invoke `Fdc::read_data` and advance its internal state each time).
     cached_input_byte: u8,
-    /// Ticks since the current input cycle began (see `INPUT_LATCH_TICKS`).
+    /// Ticks since the current input cycle began (0: its first tick).
     input_ticks: u32,
 
     psg: Psg,
@@ -1581,8 +1574,8 @@ impl Motherboard {
             self.memory_read_served = false;
             // The request is held for the whole input cycle; `input_byte` (which can advance the
             // FDC's internal state) is called once, on the tick the Z80 latches the data bus: at
-            // the end of the cycle's T3 (`INPUT_LATCH_TICKS`), the first tick for an interrupt
-            // acknowledge. The byte is then held on the bus.
+            // the falling edge of the cycle's T3 (`INPUT_PERIOD`), the first tick for an
+            // interrupt acknowledge. The byte is then held on the bus.
             self.input_ticks = if self.io_read_serviced {
                 self.input_ticks + 1
             } else {

@@ -603,95 +603,6 @@ pub(crate) const CCLK_PHASE: u8 = 9;
 /// test checks it, and each CRTC's delay, against the real wiring).
 pub const HSYNC_RISE_CLOCK: u8 = 0;
 
-/// FITTED: periods (sixteenths of a microsecond) from the fall of the HSYNC pin to the fall of
-/// /INT on the 40010 of the schematic (`ga40010.rs`).
-///
-/// The schematic (sheet 8) clocks the interrupt counter with the HSYNC pin itself: it is a
-/// ripple counter of six flip-flops, each clocked by the one before, and /INT falls when the
-/// last one does. The logic of `ga40010.rs` has no propagation time, and gives /INT with the
-/// pin. On the real chip it comes later, and this is the part of
-/// [`INTERRUPT_AFTER_HSYNC_TICKS`] that the older automaton held: nothing measures the ripple
-/// itself, the value is the one that puts /INT on the same tick as that automaton, whose own
-/// delay was fitted to ACCC 27.7.2 and to the real CPC's photos (Shaker DI B3 on a CRTC 0 reads
-/// #0759, #0779, #077A... with it, #0758, #077A, #0779... without). It is applied here, on the
-/// pin, so that the chip's logic stays what the conformance vectors check.
-///
-/// The board's Z80 reads the pin on the tick after the chip's period, which makes five
-/// sixteenths in all (about 310 ns for six flip-flops and the gates around them); with one
-/// more, a CRTC 0 gives the interrupts of a CRTC 1 (Shaker DI A, B4 to B6).
-pub(crate) const INTERRUPT_RIPPLE_PERIODS: u8 = 4;
-
-/// FITTED, NOT FROM THE SCHEMATIC: the ticks (16 MHz) the monitor's HSYNC of the 40010 of the
-/// schematic takes to reach the monitor; [`SCHEMATIC_COLOUR_TICKS`] and
-/// [`SCHEMATIC_HSYNC_BLACK_TICKS`] are those of its colours and of its HSYNC black.
-///
-/// With them the chip's outputs are the older automaton's, to the tick (as close as possible
-/// to the former behaviour, the user's choice, 2026-12-18). Measured on a line, against the
-/// HS pin of a CRTC 0, older automaton then the schematic's chip as it is:
-///
-/// | | black | monitor HSYNC | first pixel |
-/// |---|---|---|---|
-/// | older automaton | +10 to the HSYNC's end +10 | +35 to +99 | +310 |
-/// | the schematic's chip | +1 to the end +1 | +31 to +95 | +303 |
-///
-/// Every Shaker picture was 3 pixels to the left (the pixels nearer the monitor's HSYNC), the
-/// HSYNC's black edges 2 more (module A: AT, AY, AR), and the pictures the monitor locks on
-/// with two HSYNCs a line (module D: D3) 1 to 3 pixels off.
-///
-/// The HSYNC (black and monitor's) is also taken from the pin taken in once per 4 MHz cycle,
-/// as the older automaton took it (`HSYNC_SAMPLE_CLOCK`): the CRTC 0, 1 and 2 move their HS
-/// pins a tick apart, the older automaton drew the same picture with the three. A monitor's
-/// HSYNC cut short by the HSYNC (R3 below 6) ends a tick after the HSYNC so taken in: 3
-/// characters long with an R3 of 5, where the schematic's ends with the pin, 1 to 3 ticks
-/// later. The monitor's VSYNC starts and ends a tick after an HSYNC so taken in has ended (the
-/// schematic's: with the pin, up to 3 ticks sooner). The mode is taken from the pin itself: taken in, it moved Shaker AR on a CRTC 0.
-///
-/// The colour written to an ink still meets the same pixels: the colour numbers are delayed
-/// once made, after the inks were looked up. The interrupt is not delayed.
-///
-/// What the real 40010 does is not settled here: the photo of Shaker AT on a real CPC (CRTC 0)
-/// rather shows the schematic's black edges, 2 pixels sooner. To go back to the schematic's
-/// own timing: 0 here and for the two others (the board's tick then shows the chip's flip-flops
-/// one tick late, as `GateArray::rgb` read them first), and the pin itself for the HSYNC.
-pub(crate) const SCHEMATIC_SYNC_TICKS: u8 = 4;
-
-/// FITTED, NOT FROM THE SCHEMATIC: the next monitor's HSYNC of the 40010 of the schematic goes
-/// out one tick sooner than [`SCHEMATIC_SYNC_TICKS`] says, both edges. Two events ask for it,
-/// both read on the pins, and both copied from the older automaton (former behaviour):
-///
-/// - the HS pin low for a single tick between two highs: a CRTC 1 ended an HSYNC and started
-///   another on the same character (ACCC 15.3.4). The chip of the schematic sends a second
-///   monitor's HSYNC, as the older automaton did, 6 characters after the first; the older
-///   automaton's came a tick sooner. That tick decides whether the monitor follows it: the
-///   text under the stripes of Shaker DH B1 and B2 is bent on the real CPC's photo (CRTC 1)
-///   and with the older automaton, straight without this;
-/// - the VS pin rising: the older automaton started its HSYNC count again there, and the next
-///   HSYNC counted from one. Nothing in the schematic does so and no photo shows it (one
-///   scanline, one pixel to the left, in Shaker D3 D1 to D11): kept for the pictures to be the
-///   older automaton's, the first thing to drop.
-pub(crate) const SCHEMATIC_EARLY_HSYNC: u8 = 1;
-/// FITTED: the periods of the chip of the schematic (one in four, numbered after the clock
-/// edge) on which its HSYNC pin is taken in for the black and the monitor's HSYNC: the step
-/// `HSYNC_SAMPLE_CLOCK` of the older automaton, in the chip's own count.
-pub(crate) const SCHEMATIC_HSYNC_SAMPLE_PERIOD: u8 = 2;
-/// FITTED, NOT FROM THE SCHEMATIC: the tick of the monitor's HSYNC history (the next to go
-/// out) that an HSYNC restarted (see [`SCHEMATIC_EARLY_HSYNC`]) clears. The monitor's HSYNC still running then
-/// ends a tick sooner, 63 ticks long with an R3 of 6: the older automaton cut it where the pin
-/// came back high. With that tick and the one of the second HSYNC the monitor is pulled as in
-/// Shaker DH B1 and B2 on the real CPC (CRTC 1); with only one of the two, the text stays
-/// straight.
-pub(crate) const SCHEMATIC_RESTART_CUT: u8 = 1 << (SCHEMATIC_SYNC_TICKS - 1);
-/// The monitor's HSYNC that [`SCHEMATIC_EARLY_HSYNC`] moves has started.
-pub(crate) const SCHEMATIC_EARLY_HSYNC_RUNS: u8 = 2;
-
-/// FITTED: the colours, see [`SCHEMATIC_SYNC_TICKS`].
-pub(crate) const SCHEMATIC_COLOUR_TICKS: usize = 7;
-
-/// FITTED: the ticks from the HSYNC taken in once per 4 MHz cycle to the black on the RGB pins
-/// (the schematic's flip-flops are reset by the pin at once, sheet 18), see
-/// [`SCHEMATIC_SYNC_TICKS`].
-pub(crate) const SCHEMATIC_HSYNC_BLACK_TICKS: u8 = 8;
-
 /// TRANSITION: the period of the schematic's sequencer (`ga40010.rs`) when this automaton's
 /// clock is 0. The two only meet in `GateArray::align_schematic` (the chip fitted, a reset): it
 /// decides on which period the Z80 leaves its reset. With it, the Z80 of the emulator runs its
@@ -1343,43 +1254,6 @@ pub struct GateArray {
     /// The circuit this Gate Array is (see [`GateArray::fit_kind`]).
     #[serde(default)]
     kind: GateArrayKind,
-    /// The /INT of that chip on the last periods, newest in bit 0 (see
-    /// [`INTERRUPT_RIPPLE_PERIODS`]).
-    schematic_int: u8,
-    /// The colours of that chip on the last ticks, newest first (see
-    /// [`SCHEMATIC_COLOUR_TICKS`]).
-    #[serde(default)]
-    schematic_colours: [Option<u8>; SCHEMATIC_COLOUR_TICKS + 1],
-    /// The vertical blanking of that chip on the last ticks, newest in bit 0.
-    #[serde(default)]
-    schematic_vblank: u32,
-    /// The HSYNC pin on the last ticks, newest in bit 0 (see [`SCHEMATIC_HSYNC_BLACK_TICKS`]).
-    #[serde(default)]
-    schematic_hsync: u32,
-    /// The monitor's HSYNC of that chip on the last ticks, newest in bit 0 (see
-    /// [`SCHEMATIC_SYNC_TICKS`]).
-    #[serde(default)]
-    schematic_monitor: u8,
-    /// The HS pin on the last two ticks (bits 0 and 1, newest in bit 0) and the VS pin on the
-    /// last one (bit 2).
-    #[serde(default)]
-    schematic_pins: u8,
-    /// Whether the next monitor's HSYNC goes out a tick sooner: [`SCHEMATIC_EARLY_HSYNC`],
-    /// then [`SCHEMATIC_EARLY_HSYNC_RUNS`] while that HSYNC lasts.
-    #[serde(default)]
-    schematic_early: u8,
-    /// The /CAS pin of the chip of the schematic on the last tick, and what its fall asked of
-    /// the video RAM (see [`Self::schematic_fetch`]).
-    #[serde(default = "high")]
-    schematic_cas_n: bool,
-    #[serde(default)]
-    schematic_fetch: Option<bool>,
-    /// The VSYNC sent to the monitor (see [`SCHEMATIC_SYNC_TICKS`]).
-    #[serde(default)]
-    schematic_vsync: bool,
-    /// The colour put on the RGB pins, `None` for black.
-    #[serde(default)]
-    schematic_shown: Option<u8>,
 }
 
 impl Default for GateArray {
@@ -1476,17 +1350,6 @@ impl Default for GateArray {
             plus: None,
             schematic: None,
             kind: GateArrayKind::Discrete,
-            schematic_int: 0xff,
-            schematic_colours: Default::default(),
-            schematic_vblank: 0,
-            schematic_hsync: 0,
-            schematic_monitor: 0,
-            schematic_vsync: false,
-            schematic_cas_n: true,
-            schematic_fetch: None,
-            schematic_pins: 0,
-            schematic_early: 0,
-            schematic_shown: None,
         };
         ga.reset();
         ga.divide_clock();
@@ -1720,7 +1583,7 @@ impl GateArray {
     /// Return the RGB level
     pub fn rgb(&self) -> RgbLevels {
         match &self.schematic {
-            Some(_) => match self.schematic_shown {
+            Some(chip) => match chip.colour_out() {
                 Some(colour) => INKR(colour).ink().to_rgb_levels(),
                 None => (0., 0., 0.).into(),
             },
@@ -1731,13 +1594,12 @@ impl GateArray {
     /// Return the sync info generated by GA
     pub fn sync(&self) -> Sync {
         match &self.schematic {
-            Some(_) => {
-                let h = self.schematic_monitor;
+            Some(chip) => {
+                let (hsync, vsync) = chip.monitor_sync();
                 Sync {
-                    // (cut short by the HSYNC, see `SCHEMATIC_SYNC_TICKS`)
-                    hsync: h >> SCHEMATIC_SYNC_TICKS & 1 != 0 && self.schematic_hsync & 2 != 0,
+                    hsync,
                     // (the ASICs gate it with their CRTC's VSYNC, see `fit_kind`)
-                    vsync: self.schematic_vsync
+                    vsync: vsync
                         && (!self.c_vsync_needs_crtc_vsync || self.get_pin(GateArrayPin::VSYNC)),
                 }
             }
@@ -1748,8 +1610,6 @@ impl GateArray {
     /// Fits (or removes) the 40010 of the schematic: see the `schematic` field.
     pub fn set_schematic(&mut self, on: bool) {
         self.schematic = on.then(|| Box::new(crate::ga40010::AnyGa::of_kind(self.kind)));
-        self.schematic_cas_n = true;
-        self.schematic_fetch = None;
         self.align_schematic();
     }
 
@@ -1806,7 +1666,7 @@ impl GateArray {
     /// The video RAM's strobe of the chip of the schematic on the last tick: `Some` when its
     /// /CAS fell for a video byte, with the bit 0 of the byte's address (CCLK).
     pub fn schematic_fetch(&self) -> Option<bool> {
-        self.schematic_fetch
+        self.schematic.as_ref().and_then(|chip| chip.video_fetch())
     }
 
     /// Where the sequencer stands at the start of a board tick (before `manage_clocks`): the
@@ -1830,96 +1690,18 @@ impl GateArray {
     ///
     /// The chip's sequencer is kept [`SCHEMATIC_PERIOD_AHEAD`] periods ahead of this
     /// automaton's clock.
-    pub fn clock_schematic(&mut self, mut cpu: crate::ga40010::Pins, video: u8) {
-        let Some(mut chip) = self.schematic.take() else {
+    pub fn clock_schematic(&mut self, cpu: crate::ga40010::Pins, video: u8) {
+        let Some(chip) = &mut self.schematic else {
             return;
         };
         // (both count the same 16 MHz: see `align_schematic`)
         debug_assert_eq!(chip.period(), (self.clock + SCHEMATIC_PERIOD_AHEAD) % 16);
-        if chip.e244_n() {
-            cpu.d = video;
-        }
-        chip.pins(cpu);
-        chip.clock();
-        // the two clocks it makes: the CRTC's and the Z80's
-        self.set_pin(GateArrayPin::CCLK, chip.cclk());
-        self.set_pin(GateArrayPin::NCPU, chip.phi());
-        // READY: the Z80's /WAIT
-        self.set_pin(GateArrayPin::READY, chip.ready());
-        // its /CAS falls for the video (the Z80 does not own the RAM address): the RAM puts a
-        // byte out, at the address whose bit 0 is CCLK
-        let cas_n = chip.cas_n();
-        self.schematic_fetch =
-            (self.schematic_cas_n && !cas_n && chip.cpu_n()).then(|| chip.cclk());
-        self.schematic_cas_n = cas_n;
-        // /INT falls once the interrupt counter has rippled, and rises at once
-        self.schematic_int = self.schematic_int << 1 | u8::from(chip.int_n());
-        let rippled = self.schematic_int >> INTERRUPT_RIPPLE_PERIODS & 1 != 0;
-        self.set_pin(GateArrayPin::INTERRUPT, chip.int_n() || rippled);
-        // the colours on the RGB pins (FITTED, see `SCHEMATIC_COLOUR_TICKS`)
-        self.schematic_colours.rotate_right(1);
-        self.schematic_colours[0] = Some(chip.loaded_colour());
-        self.schematic_vblank = self.schematic_vblank << 1 | u32::from(chip.vertical_blanking());
-        // (the HSYNC taken in once per cycle of the Z80's clock, on the step the older automaton
-        // took it on: `manage_clocks` has already moved `clock` to the next step)
-        let taken = if chip.period() % HSYNC_SAMPLE_PERIOD == SCHEMATIC_HSYNC_SAMPLE_PERIOD {
-            cpu.hsync
-        } else {
-            self.schematic_hsync & 1 != 0
-        };
-        self.schematic_hsync = self.schematic_hsync << 1 | u32::from(taken);
-        // (FITTED: the monitor's HSYNC a tick sooner, see `SCHEMATIC_EARLY_HSYNC`)
-        let pins = self.schematic_pins;
-        let restarted = cpu.hsync && pins & 0b011 == 0b010;
-        let vsync_rose = cpu.vsync && pins & 0b100 == 0;
-        self.schematic_pins =
-            (pins << 1 & 0b010) | u8::from(cpu.hsync) | u8::from(cpu.vsync) << 2;
-        if restarted || vsync_rose {
-            self.schematic_early = SCHEMATIC_EARLY_HSYNC;
-        }
-        let monitor = chip.monitor_hsync();
-        let was = self.schematic_monitor & 1 != 0;
-        let mut history = self.schematic_monitor << 1 | u8::from(monitor);
-        if self.schematic_early == SCHEMATIC_EARLY_HSYNC && monitor && !was {
-            self.schematic_early = SCHEMATIC_EARLY_HSYNC_RUNS;
-        }
-        if self.schematic_early == SCHEMATIC_EARLY_HSYNC_RUNS {
-            // (the level is written a tick deeper in the history)
-            history = history & !2 | u8::from(monitor) << 1;
-            if !monitor {
-                self.schematic_early = 0;
-            }
-        }
-        if restarted {
-            // (FITTED: the monitor's HSYNC that was running ends a tick sooner)
-            history &= !SCHEMATIC_RESTART_CUT;
-        }
-        self.schematic_monitor = history;
-        // (FITTED: the monitor's VSYNC, a tick after the HSYNC so taken in has ended)
-        if self.schematic_hsync >> 1 & 3 == 0b10 {
-            self.schematic_vsync = chip.monitor_vsync();
-        }
-        // (FITTED: the ASICs show the HSYNC black later, by as many ticks as the older
-        // automaton's lag does there, see `CRTC4_SYNC_BLACK_LAG_TICKS`; the vertical blanking,
-        // as late as the colours on the 40010, too: the older automaton blacks both through
-        // that lag)
-        // (on the ASICs the vertical blanking's black is exactly as late as the HSYNC's: Shaker DT
-        // on CRTC 4, its first line, a tick sooner otherwise)
-        let asic_lag = self.sync_black_lag.saturating_sub(SYNC_BLACK_LAG_TICKS);
-        let hsync_black = SCHEMATIC_HSYNC_BLACK_TICKS as usize + asic_lag;
-        let vblank_black = if asic_lag == 0 {
-            SCHEMATIC_COLOUR_TICKS
-        } else {
-            hsync_black
-        };
-        let black = self.schematic_hsync >> hsync_black & 1 != 0
-            || self.schematic_vblank >> vblank_black & 1 != 0;
-        self.schematic_shown = if black {
-            None
-        } else {
-            self.schematic_colours[SCHEMATIC_COLOUR_TICKS]
-        };
-        self.schematic = Some(chip);
+        let out = chip.tick(cpu, video);
+        // the two clocks it makes: the CRTC's and the Z80's; READY: the Z80's /WAIT
+        self.set_pin(GateArrayPin::CCLK, out.cclk);
+        self.set_pin(GateArrayPin::NCPU, out.phi);
+        self.set_pin(GateArrayPin::READY, out.ready);
+        self.set_pin(GateArrayPin::INTERRUPT, out.int_n);
     }
 
     /// Whether the pixel pipeline needs a fresh byte fetched for it now.
@@ -3606,7 +3388,3 @@ mod test {
     }
 }
 
-
-fn high() -> bool {
-    true
-}
