@@ -344,9 +344,6 @@ pub struct Z80 {
     /// Memory writes whose real cycle comes later than this model's `Write` M-cycle: address,
     /// byte, CPU clocks left before their /WR (see `show_late_write`).
     late_writes: Vec<(u16, u8, u32)>,
-    /// TRANSITION: the board has the Gate Array of the schematic, which strobes the RAM on the
-    /// T-state /WAIT lets go of, not from the T2 of the write cycle (see `memory_write_due_t`).
-    writes_on_strobe: bool,
     /// The address, data and /MREQ pins as the model left them, while a late write is on the
     /// bus in their place.
     bus_under_late_write: Option<(u16, u8, bool)>,
@@ -530,11 +527,6 @@ impl Z80 {
                 | MCycle::Input(TState::T3, _)
                 | MCycle::Output(TState::T3, _)
         )
-    }
-
-    /// TRANSITION: see the `writes_on_strobe` field.
-    pub fn set_writes_on_strobe(&mut self, on: bool) {
-        self.writes_on_strobe = on;
     }
 
     fn get_write_address_from_opcode_information(&self) -> u16 {

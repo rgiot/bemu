@@ -55,7 +55,7 @@ fn cat_command_lists_shaker_disk_contents() {
     run_opcodes(&mut motherboard, CAT_OPCODES);
 
     if let Ok(path) = std::env::var("SHAKER_CAT_PNG") {
-        render_screen(&motherboard, &path);
+        render_screen(&mut motherboard, &path);
     }
     let after = screen_lines(&motherboard);
 

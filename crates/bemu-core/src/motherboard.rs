@@ -10,7 +10,7 @@ use bemu_chips::expansion_port::{
 };
 use bemu_chips::fdc::{Fdc, FdcDrive};
 use bemu_chips::ga::*;
-use bemu_chips::video::{Legacy, VideoChips};
+use bemu_chips::video::VideoChips;
 use bemu_chips::joystick_port::{JoystickPortDevice, Pointer};
 use bemu_chips::keyboard::KeyboardMatrix;
 use bemu_chips::memory::*;
@@ -652,13 +652,6 @@ impl MotherboardBuilder {
             .expect("Fit::of gives the boards a model is made with")
     }
 
-    /// TRANSITION: the machine on the older Gate Array ([`Fit::Legacy`]), with the chip of the
-    /// schematic in it on a CPC: what the other boards are compared with, and what the tests that
-    /// look at that Gate Array's own state run on.
-    pub fn build_legacy(self) -> Motherboard {
-        Motherboard::from(self.build_board::<Legacy>())
-    }
-
     /// The board, built for the video part `V` (see [`Fit`]).
     fn build_board<V: VideoChips>(self) -> Board<V> {
         let (model, crtc_type) = (self.model(), self.crtc());
@@ -670,7 +663,6 @@ impl MotherboardBuilder {
         if self.model.is_some() || model.is_plus() {
             motherboard.set_model(model);
         }
-        motherboard.fit_gate_array();
         if let Some(fitted) = self.disc_interface {
             motherboard.set_disc_interface(fitted);
         }
@@ -719,9 +711,6 @@ impl MotherboardBuilder {
         }
         if let Some(ga_type) = self.ga_type {
             motherboard.ga_type = ga_type;
-            if let Some((ga, _)) = motherboard.video.legacy_mut() {
-                ga.set_gate_array_type(ga_type);
-            }
         }
         motherboard.fit_crtc_chips(crtc_type);
 
@@ -751,42 +740,6 @@ impl MotherboardBuilder {
 
 // Fields access
 impl<V: VideoChips> Board<V> {
-    /// Fits the Gate Array the board has. A 40010 (every CPC but the CPC+ and the cost-down
-    /// board of the CRTC 4, whose ASICs hold another one) is the chip of the schematic, see
-    /// `GateArray::schematic`; the others keep the older automaton.
-    ///
-    /// Called when the board is built, and when its model or its CRTC changes. A 40010 fitted
-    /// on a running machine starts as the chip does at power on: its inks and its mode are the
-    /// ones the program writes next.
-    ///
-    /// TRANSITION: `BEMU_GA40010=0` keeps the older automaton on every board, to compare the
-    /// two.
-    fn fit_gate_array(&mut self) {
-        // (a CRTC 4 is the cost-down ASIC, Gate Array and CRTC in one chip: it runs on the Gate
-        // Array of the schematic too)
-        let has_40010 = !self.model.is_plus() && self.video.crtc_type() != CrtcType::Crtc3;
-        let refused = std::env::var_os("BEMU_GA40010").is_some_and(|v| v == "0");
-        self.fit_schematic_gate_array(has_40010 && !refused);
-    }
-
-    /// Fits (or removes) the Gate Array of the schematic, and tells the chips whose timing was
-    /// fitted to the older one's clocks. Nothing changes if it is already so.
-    ///
-    /// The boards on a Gate Array of the schematic itself (not [`Legacy`]) always have it.
-    pub fn fit_schematic_gate_array(&mut self, on: bool) {
-        let on = match self.video.legacy_mut() {
-            Some((ga, _)) => {
-                if ga.schematic().is_some() != on {
-                    ga.set_schematic(on);
-                }
-                on
-            }
-            None => true,
-        };
-        self.video.crtc_mut().set_real_clock(on);
-        self.cpu.set_writes_on_strobe(on);
-    }
-
     #[inline]
     pub fn cpu(&self) -> &Z80 {
         &self.cpu
@@ -808,7 +761,7 @@ impl<V: VideoChips> Board<V> {
     }
 
     /// Generate the picture (the default), or not: frames nobody sees (a fast-forward) run faster
-    /// without it, with no other difference to the machine. See [`GateArray::set_video`].
+    /// without it, with no other difference to the machine.
     pub fn set_video(&mut self, on: bool) {
         self.video.ga_set_video(on);
     }
@@ -820,16 +773,6 @@ impl<V: VideoChips> Board<V> {
 
     pub fn ga_mut(&mut self) -> &mut V::Ga {
         self.video.ga_mut()
-    }
-
-    /// TRANSITION: the older Gate Array and its boxed CRTC, on the boards that still have them
-    /// (see `bemu_chips::video::Legacy`); `None` on the others.
-    pub fn legacy(&self) -> Option<(&GateArray, &Crtc)> {
-        self.video.legacy()
-    }
-
-    pub fn legacy_mut(&mut self) -> Option<(&mut GateArray, &mut Crtc)> {
-        self.video.legacy_mut()
     }
 
     /// The video part (the board's own type for it).
@@ -904,12 +847,9 @@ impl<V: VideoChips> Board<V> {
     }
 
     /// The Gate Array's family as the settings name it; the board the machine is on changes
-    /// with it ([`Motherboard::set_gate_array_type`]), but on [`Legacy`], which holds them all.
+    /// with it ([`Motherboard::set_gate_array_type`]).
     pub(crate) fn set_gate_array_type(&mut self, ga_type: GateArrayType) {
         self.ga_type = ga_type;
-        if let Some((ga, _)) = self.video.legacy_mut() {
-            ga.set_gate_array_type(ga_type);
-        }
     }
 
     pub fn ppi(&self) -> &Ppi {
@@ -1439,11 +1379,8 @@ impl<V: VideoChips> Board<V> {
         // byte leaked at the right edge of every line and the first pixel of
         // the line was lost.
         // (a wire: the CRTC moves DE itself within the characters of which one byte only is
-        // displayed, see `Crtc::drive_display`)
-        // (the chip of the schematic takes it from the CRTC's pin when it is clocked)
-        if let Some((ga, crtc)) = self.video.legacy_mut() {
-            ga.set_pin(GateArrayPin::DISPEN, crtc.get_pin(CrtcPin::DE));
-        }
+        // displayed, see `Crtc::drive_display`; the Gate Array takes it from the CRTC's pin when
+        // it is clocked)
         // Unlike the CRTC (whose is_activated() gates on CCLK - a genuinely
         // free-running clock unrelated to chip-select, since its internal
         // counters must advance regardless of CPU access), the PPI's
@@ -1459,39 +1396,10 @@ impl<V: VideoChips> Board<V> {
         // unconditionally here and let that internal check decide.
         self.ppi.tick();
         self.sync_psg();
-        // The gate array owns the video bus: when its pixel pipeline is
-        // empty it fetches the byte at the address the CRTC currently
-        // exposes (MA/RA), whatever ROM is overlaid for the CPU.
-        // (no picture, no fetch: see `set_video`)
-        // (TRANSITION: the older automaton's pixels; the chip of the schematic fetches its own,
-        // see `VideoChips::video_fetch`)
-        let fetch = self.video.legacy().and_then(|(ga, crtc)| {
-            (ga.video() && ga.need_memory_byte())
-                .then(|| ga.video_fetch_address(crtc.get_address_from_pins()))
-        });
-        if let Some(address) = fetch {
-            let byte = self.read_video_ram_byte(address);
-            let counters = self.video.crtc().counters();
-            let has_asic = self.asic.is_some();
-            if let Some((ga, _)) = self.video.legacy_mut() {
-                ga.set_memory_byte(byte);
-                if has_asic {
-                    if let Some(plus) = ga.plus_mut() {
-                        plus.byte_fetched(counters.hcc, address & 1 != 0, counters.vcc, counters.vlc);
-                    }
-                }
-            }
-        }
         if let Some(asic) = &mut self.asic {
             if self.cpu.get_pin(Z80Pin::Neg_M1) || self.cpu.get_pin(Z80Pin::Neg_IORQ) {
                 asic.note_ga_interrupt(!self.video.ga_int_n());
             }
-        }
-        // (inside the ASIC of a CRTC 3 or 4, where the CRTC and the Gate Array are the same
-        // chip: never with a CRTC 0, 1 or 2)
-        if let Some((ga, crtc)) = self.video.legacy_mut() {
-            ga.set_hsync_ends_with_line(crtc.hsync_ends_with_line());
-            ga.tick();
         }
         if self.ram_banking {
             self.pal.tick();
@@ -1529,14 +1437,8 @@ impl<V: VideoChips> Board<V> {
 
         let ga_output = (self.video.rgb_levels(), self.video.sync());
 
-        // Divides and distribute the 16Mhz clock for next round
-        if let Some((ga, _)) = self.video.legacy_mut() {
-            ga.manage_clocks();
-        }
-
-        // the Gate Array of the schematic (TRANSITION: on the older one, when fitted, see
-        // `GateArray::schematic`)
-        if self.video.schematic() {
+        // the Gate Array
+        {
             // the RAM puts a video byte out when the video /CAS falls (the address bit 0 is
             // CCLK: low for the first byte of a character, high for the second); a write of the
             // Z80 comes on its own /CAS (see `Z80::set_writes_on_strobe`), never between the two
@@ -2102,8 +2004,8 @@ impl<V: VideoChips> Board<V> {
             let &PinsBuffer(previous, current) = self.cpu.pins_buffer();
             (previous ^ current) & CPU_BUS_PINS != 0
         };
-        // (the chip of the schematic has no pins kept: its outputs are read each tick)
-        let ga_changed = self.video.legacy().is_none_or(|(ga, _)| ga.any_pin_changed());
+        // (the Gate Array has no pins kept: its outputs are read each tick)
+        let ga_changed = true;
         let crtc_changed = self.video.crtc().any_pin_changed();
 
         // Unlike `pal`/`rom_selector`/`ppi`/`large_ram_expansion` (pure
@@ -2124,9 +2026,6 @@ impl<V: VideoChips> Board<V> {
         // below (the actual expensive ~125 pin operations) are safe to
         // skip per-source - the saves themselves are cheap (one `u64`
         // compare each) regardless.
-        if let Some((ga, _)) = self.video.legacy_mut() {
-            ga.save_pins_state();
-        }
         self.video.crtc_mut().save_pins_state();
         self.cpu.save_pins_state();
 
@@ -2177,20 +2076,6 @@ impl<V: VideoChips> Board<V> {
                 }
             }
             self.ppi.set_pin(PpiPin::B0, vsync);
-            // (TRANSITION: the older automaton's copies; the chip of the schematic takes the CRTC's
-            // pins when it is clocked)
-            if let Some((ga, crtc)) = self.video.legacy_mut() {
-                sync_pins(
-                    &*crtc,
-                    &[CrtcPin::VS, CrtcPin::HS, CrtcPin::DE],
-                    ga,
-                    &[
-                        GateArrayPin::VSYNC,
-                        GateArrayPin::HSYNC,
-                        GateArrayPin::DISPEN,
-                    ],
-                );
-            }
         }
 
         // CPU-sourced: the bulk of real bus traffic - address/data/control
@@ -2206,32 +2091,6 @@ impl<V: VideoChips> Board<V> {
 
             if !neg_iord {
                 assert!(!self.cpu.get_pin(Z80Pin::Neg_IORQ));
-            }
-
-            // CPU to GA (TRANSITION: the older automaton's pins; the chip of the schematic is given
-            // the Z80's when it is clocked)
-            if let Some((ga, _)) = self.video.legacy_mut() {
-                sync_pins(&self.cpu, Z80::pins_data(), ga, GateArray::pins_data());
-                sync_pins(
-                    &self.cpu,
-                    &[
-                        Z80Pin::A14,
-                        Z80Pin::A15,
-                        Z80Pin::Neg_IORQ,
-                        Z80Pin::Neg_RD,
-                        Z80Pin::Neg_M1,
-                        Z80Pin::Neg_MREQ,
-                    ],
-                    ga,
-                    &[
-                        GateArrayPin::A14,
-                        GateArrayPin::A15,
-                        GateArrayPin::Neg_IORQ,
-                        GateArrayPin::Neg_RD,
-                        GateArrayPin::Neg_M1,
-                        GateArrayPin::Neg_MREQ,
-                    ],
-                );
             }
 
             // CPU to PAL
@@ -2285,10 +2144,6 @@ impl<V: VideoChips> Board<V> {
                     ];
                     for (bit, pal_pin) in pal_pins.into_iter().enumerate() {
                         if driven >> bit & 1 == 0 {
-                            // (TRANSITION: the older automaton reads the bus from its pins)
-                            if let Some((ga, _)) = self.video.legacy_mut() {
-                                ga.set_pin(GateArray::pins_data()[bit], false);
-                            }
                             self.pal.set_pin(pal_pin, false);
                         }
                     }
@@ -2573,14 +2428,10 @@ impl<V: VideoChips> Board<V> {
             self.keyboard_layout = Default::default();
         }
         if model.is_plus() != self.asic.is_some() {
-            if let Some((ga, _)) = self.video.legacy_mut() {
-                ga.set_plus(model.is_plus());
-            }
             self.asic = model.is_plus().then(Default::default);
         }
         let crtc_type = self.crtc_for_model(model);
         self.replace_crtc(crtc_type);
-        self.fit_gate_array();
         if let Some(plus) = self.video.ga_plus_mut() {
             plus.bus_value = if model == CpcModel::Cpc6128Plus {
                 0x79
@@ -2617,15 +2468,8 @@ impl<V: VideoChips> Board<V> {
             .set_clears_ports_on_mode_set(crtc_type != CrtcType::Crtc3);
         self.cassette_idle = crtc_type == CrtcType::Crtc3;
         self.ppi.set_pin(PpiPin::B7, self.cassette_idle);
-        // (a CRTC 3 or 4 is one chip with its Gate Array: the type names the ASIC; the other
-        // boards' video part is built for its chips)
-        if let Some((ga, _)) = self.video.legacy_mut() {
-            ga.fit_kind(match crtc_type {
-                CrtcType::Crtc3 => bemu_chips::ga::GateArrayKind::PlusAsic,
-                CrtcType::Crtc4 => bemu_chips::ga::GateArrayKind::CostDownAsic,
-                _ => bemu_chips::ga::GateArrayKind::Discrete,
-            });
-        }
+        // (a CRTC 3 or 4 is one chip with its Gate Array: the board's video part is built for
+        // its chips)
     }
 
     /// Fit a CRTC of another type while the machine runs: the registers (masked as the new
@@ -2636,7 +2480,6 @@ impl<V: VideoChips> Board<V> {
         self.check_crtc(crtc_type)?;
         self.host_changed();
         self.replace_crtc(crtc_type);
-        self.fit_gate_array();
         Ok(())
     }
 
@@ -2660,8 +2503,8 @@ impl<V: VideoChips> Board<V> {
     /// The chip swapped, whatever the model: [`Self::change_crtc`] and [`Self::set_model`]. A
     /// variant of the chip fitted (CRTC 1A and 1B) keeps all of its state.
     ///
-    /// Another chip on a board other than [`Legacy`] is another board: [`Motherboard`] moves the
-    /// machine to it first ([`Self::with_video`]), so the chip is already there.
+    /// Another chip is another board: [`Motherboard`] moves the machine to it first
+    /// ([`Self::with_video`]), so the chip is already there.
     fn replace_crtc(&mut self, crtc_type: CrtcType) {
         if self.video.crtc_type() == crtc_type {
             return;
@@ -2670,17 +2513,7 @@ impl<V: VideoChips> Board<V> {
             self.fit_crtc_chips(crtc_type);
             return;
         }
-        let Some((ga, old)) = self.video.legacy_mut() else {
-            unreachable!("a {crtc_type:?} needs another board: the Motherboard moves to it first")
-        };
-        let (registers, selected, counters) =
-            (old.registers(), old.selected_register(), old.counters());
-        let mut crtc: Crtc = crtc_type.into();
-        crtc.restore(&registers, selected, Some(counters));
-        // (TRANSITION: the new chip is on the same board, see `fit_schematic_gate_array`)
-        crtc.set_real_clock(ga.schematic().is_some());
-        *old = crtc;
-        self.fit_crtc_chips(crtc_type);
+        unreachable!("a {crtc_type:?} needs another board: the Motherboard moves to it first")
     }
 
     /// The machine moved to the video part `W` with a CRTC of `crtc_type` (another CRTC, or a
@@ -2818,10 +2651,6 @@ impl<V: VideoChips> Board<V> {
             host_edits,
             replaying,
         };
-        if let Some((ga, _)) = board.video.legacy_mut() {
-            ga.set_gate_array_type(board.ga_type);
-        }
-        board.fit_gate_array();
         board.fit_crtc_chips(crtc_type);
         board
     }
@@ -3535,179 +3364,40 @@ impl<V: VideoChips> Board<V> {
 mod test {
     use super::*;
     // (the board itself: these tests look at its parts)
-    type Motherboard = super::Board<Legacy>;
+    type Motherboard = super::Board<bemu_chips::video::Discrete40010<bemu_chips::crtc::Crtc0>>;
 
-    /// How far the machine is from a real 40010: the Gate Array of the schematic
-    /// (`bemu_chips::ga40010`) runs next to the emulator's, fed with the same pins, and each of
-    /// its outputs is compared with the emulator's. Prints, per signal, how many ticks the
-    /// emulator's edges are after the chip's. SHADOW_CRTC picks the CRTC (0, 1, 2), SHADOW_PHASE
-    /// shifts the chip's sequencer against the emulator's clock.
+    /// The machine boots on the Gate Array: the firmware programs its palette (pen 0 blue, 1
+    /// bright yellow, the border blue) and mode 1, and its interrupts are served.
     #[test]
-    #[ignore]
-    fn shadow_40010() {
-        use bemu_chips::ga40010::{Ga, Ga40010, Pins};
-        use std::collections::BTreeMap;
-        let env = |name: &str, default: usize| {
-            std::env::var(name).ok().and_then(|v| v.parse().ok()).unwrap_or(default)
-        };
-        let crtc_type = [CrtcType::Crtc0, CrtcType::Crtc1A, CrtcType::Crtc2][env("SHADOW_CRTC", 0)];
-        let mut builder = MotherboardBuilder::default();
-        builder.set_crtc(crtc_type);
-        let mut motherboard = builder.build_legacy().into_board();
-        let mut chip = Ga::<Ga40010>::default();
-        while (chip.period() as usize + 16 - env("SHADOW_PHASE", 15)) % 16
-            != motherboard.video.ga.clock as usize
-        {
-            chip.clock();
-        }
-        // per signal: the emulator's and the chip's value on every tick
-        let names = ["PHI", "CCLK", "/INT", "HSYNC (monitor)", "VSYNC (monitor)", "black"];
-        let mut seen: Vec<(Vec<bool>, Vec<bool>)> = vec![Default::default(); names.len()];
-        let mut colours: (Vec<[u8; 3]>, Vec<[u8; 3]>) = Default::default();
-        let (boot, measured) = (16 * 64 * 312 * 60, 16 * 64 * 312 * 4);
-        for tick in 0..boot + measured {
-            let (rgb, sync) = motherboard.tick();
-            let cpu = &motherboard.cpu;
-            let crtc = &motherboard.video.crtc;
-            let d = if chip.e244_n() {
-                let address = crtc.get_address_from_pins() & !1 | u16::from(chip.cclk());
-                motherboard.read_video_ram_byte(address)
-            } else {
-                cpu.get_data_from_pins()
-            };
-            chip.pins(Pins {
-                m1_n: cpu.get_pin(Z80Pin::Neg_M1),
-                iorq_n: cpu.get_pin(Z80Pin::Neg_IORQ),
-                rd_n: cpu.get_pin(Z80Pin::Neg_RD),
-                mreq_n: cpu.get_pin(Z80Pin::Neg_MREQ),
-                a15: cpu.get_pin(Z80Pin::A15),
-                a14: cpu.get_pin(Z80Pin::A14),
-                d,
-                hsync: motherboard.video.ga.get_pin(GateArrayPin::HSYNC),
-                vsync: motherboard.video.ga.get_pin(GateArrayPin::VSYNC),
-                dispen: motherboard.video.ga.get_pin(GateArrayPin::DISPEN),
-            });
-            chip.clock();
-            if tick < boot {
-                continue;
-            }
-            let level = |v: f32| (v / 48.0).round() as u8;
-            let old_rgb = [level(rgb.r()), level(rgb.g()), level(rgb.b())];
-            let ga = &motherboard.video.ga;
-            let old = [
-                ga.get_pin(GateArrayPin::NCPU),
-                ga.get_pin(GateArrayPin::CCLK),
-                ga.get_pin(GateArrayPin::INTERRUPT),
-                sync.hsync,
-                sync.vsync,
-                old_rgb == [0; 3],
-            ];
-            let new = [
-                chip.phi(),
-                chip.cclk(),
-                chip.int_n(),
-                chip.monitor_hsync(),
-                chip.monitor_vsync(),
-                chip.rgb() == [0; 3],
-            ];
-            for (i, pair) in seen.iter_mut().enumerate() {
-                pair.0.push(old[i]);
-                pair.1.push(new[i]);
-            }
-            colours.0.push(old_rgb);
-            colours.1.push(chip.rgb());
-        }
-        let edges = |values: &[bool], rising: bool| -> Vec<i64> {
-            (1..values.len())
-                .filter(|&i| values[i] == rising && values[i - 1] != rising)
-                .map(|i| i as i64)
-                .collect()
-        };
-        println!("{crtc_type:?}: ticks the emulator is after the chip (edge: offset x count)");
-        for (name, (old, new)) in names.iter().zip(&seen) {
-            for rising in [true, false] {
-                let (old, new) = (edges(old, rising), edges(new, rising));
-                let mut offsets: BTreeMap<String, usize> = BTreeMap::new();
-                for &at in &new {
-                    let i = old.partition_point(|&x| x < at);
-                    let nearest = [i.wrapping_sub(1), i]
-                        .iter()
-                        .filter_map(|&k| old.get(k))
-                        .map(|&x| x - at)
-                        .min_by_key(|d| d.abs());
-                    let key = match nearest {
-                        Some(d) if d.abs() <= 64 => format!("{d:+}"),
-                        _ => "none".to_string(),
-                    };
-                    *offsets.entry(key).or_default() += 1;
-                }
-                let mut offsets: Vec<_> = offsets.into_iter().collect();
-                offsets.sort_by_key(|(_, count)| std::cmp::Reverse(*count));
-                let text: Vec<String> =
-                    offsets.iter().take(6).map(|(k, n)| format!("{k} x {n}")).collect();
-                println!(
-                    "  {name:16} {}  chip {:6} emulator {:6}   {}",
-                    if rising { "rise" } else { "fall" },
-                    new.len(),
-                    old.len(),
-                    text.join(", ")
-                );
-            }
-        }
-        println!("  palette, chip:     {:02x?}", chip.palette());
-        println!(
-            "  palette, emulator: {:02x?}",
-            motherboard.video.ga.palette().map(|ink| ink.hardware_number() & 0x1f)
-        );
-        let n = colours.0.len();
-        let same = |lag: usize| {
-            (64..n - 64).filter(|&i| colours.0[i + lag] == colours.1[i]).count() as f64 * 100.0
-                / (n - 128) as f64
-        };
-        let best = (0..40).max_by(|&a, &b| same(a).total_cmp(&same(b))).unwrap();
-        for lag in [best.saturating_sub(1), best, best + 1] {
-            println!("  colours, emulator {lag:2} ticks after the chip: same on {:.2} %", same(lag));
-        }
-    }
-
-    /// TRANSITION: with the Gate Array of the schematic fitted, the machine boots: the firmware
-    /// programs the same palette in it as in the automaton that still runs beside it, and its
-    /// interrupts are served.
-    #[test]
-    fn the_firmware_boots_on_the_gate_array_of_the_schematic() {
-        let mut motherboard = MotherboardBuilder::default().build_legacy().into_board();
-        motherboard.fit_schematic_gate_array(std::env::var_os("OLDGA").is_none());
+    fn the_firmware_boots_on_the_gate_array() {
+        let mut motherboard: Motherboard = MotherboardBuilder::default().build().into_board();
         let (mut interrupts, mut int_n) = (0, true);
         for _ in 0..16 * 64 * 312 * 60 {
             motherboard.tick();
-            let now = motherboard.video.ga.get_pin(GateArrayPin::INTERRUPT);
+            let now = motherboard.video.ga.int_n();
             interrupts += usize::from(int_n && !now);
             int_n = now;
         }
-        let chip = motherboard.video.ga.schematic().unwrap();
-        assert_eq!(
-            chip.palette(),
-            motherboard.video.ga.palette().map(|ink| ink.hardware_number() & 0x1f)
-        );
-        assert_eq!(chip.shown_mode(), 1);
+        let palette = motherboard.video.ga.palette();
+        assert_eq!((palette[0], palette[1], palette[16]), (0x04, 0x0a, 0x04));
+        assert_eq!(motherboard.video.ga.shown_mode(), 1);
         // six interrupts per frame, all acknowledged
         assert!((350..=360).contains(&interrupts), "{interrupts} interrupts");
     }
 
-    /// TRANSITION, exploration: on which period of the schematic's sequencer each line of the
+    /// Exploration: on which period of the schematic's sequencer each line of the
     /// Z80 moves, and each output of the CRTC, as the Gate Array sees them.
     #[test]
     #[ignore]
     fn periods_of_the_bus_edges() {
         use std::collections::BTreeMap;
-        let mut motherboard = MotherboardBuilder::default().build_legacy().into_board();
-        motherboard.fit_schematic_gate_array(true);
+        let mut motherboard: Motherboard = MotherboardBuilder::default().build().into_board();
         let mut seen: BTreeMap<(&str, bool, u8), usize> = BTreeMap::new();
-        let mut before = [true; 8];
+        let mut before = [true; 7];
         for tick in 0..16 * 64 * 312 * 40 {
             motherboard.tick();
             // the period that the clock edge at the end of this tick closes
-            let period = (motherboard.video.ga.schematic().unwrap().period() + 15) % 16;
+            let period = (motherboard.video.ga.period() + 15) % 16;
             let cpu = &motherboard.cpu;
             let now = [
                 cpu.get_pin(Z80Pin::Neg_M1),
@@ -3716,12 +3406,11 @@ mod test {
                 cpu.get_pin(Z80Pin::Neg_RD),
                 cpu.get_pin(Z80Pin::Neg_WR),
                 motherboard.video.crtc.get_pin(CrtcPin::HS),
-                motherboard.video.ga.get_pin(GateArrayPin::HSYNC),
                 motherboard.video.crtc.get_pin(CrtcPin::DE),
             ];
-            let names = ["/M1", "/IORQ", "/MREQ", "/RD", "/WR", "HS (CRTC pin)", "HS (GA pin)", "DE"];
+            let names = ["/M1", "/IORQ", "/MREQ", "/RD", "/WR", "HS", "DE"];
             if tick > 16 * 64 * 312 * 30 {
-                for i in 0..8 {
+                for i in 0..7 {
                     if now[i] != before[i] {
                         *seen.entry((names[i], now[i], period)).or_default() += 1;
                     }
@@ -3741,8 +3430,7 @@ mod test {
     #[test]
     fn the_ram_is_written_where_the_gate_array_strobes_it() {
         let mut motherboard = MotherboardBuilder::default();
-        let mut motherboard = motherboard.disable_lower_rom().disable_upper_rom().build_legacy().into_board();
-        motherboard.fit_schematic_gate_array(true);
+        let mut motherboard: Motherboard = motherboard.disable_lower_rom().disable_upper_rom().build().into_board();
         // DI; LD HL,&8000; LD SP,&9000; loop: LD (HL),A; NOP; LD (&8010),HL; NOP; PUSH DE;
         // POP DE; LD (HL),&FF; NOP; JR loop
         let program = [
@@ -3758,7 +3446,7 @@ mod test {
         for _ in 0..16 * 200 {
             motherboard.tick();
             // the period that the clock edge at the end of this tick closed
-            let period = (motherboard.video.ga.schematic().unwrap().period() + 15) % 16;
+            let period = (motherboard.video.ga.period() + 15) % 16;
             if motherboard.memory_written != written_before {
                 if let Some((addr, _)) = motherboard.memory_written {
                     assert_eq!(period, 14, "write at {addr:04x}");
@@ -3776,8 +3464,9 @@ mod test {
     const CCLK_FALL_PERIOD: u8 = 11;
 
     /// The period of the 40010 that the clock edge at the end of the last tick closed.
-    fn closed_period(motherboard: &Motherboard) -> u8 {
-        (motherboard.video.ga.schematic().unwrap().period() + 15) % 16
+    fn closed_period<V: VideoChips>(motherboard: &Board<V>) -> u8 {
+        use bemu_chips::video::GaLike;
+        (motherboard.video.ga().ga_period() + 15) % 16
     }
 
     /// The Gate Array reads how late an HSYNC is on its own clock (R2.JIT): an HSYNC raised
@@ -3788,12 +3477,14 @@ mod test {
         for (crtc_type, delay) in [(CrtcType::Crtc0, 1), (CrtcType::Crtc1A, 2), (CrtcType::Crtc2, 0)] {
             let mut builder = MotherboardBuilder::default();
             builder.set_crtc(crtc_type);
-            let mut motherboard = builder.build_legacy().into_board();
+            // (the Gate Array's HSYNC pin is the CRTC's: a wire)
+            facade::on_board!(builder.build(), motherboard => {
+            let mut motherboard = motherboard;
             let mut rises = 0;
             let mut before = false;
             for _ in 0..16 * 64 * 20 {
                 motherboard.tick();
-                let hsync = motherboard.video.ga.get_pin(GateArrayPin::HSYNC);
+                let hsync = motherboard.video.crtc.get_pin(CrtcPin::HS);
                 if hsync && !before {
                     rises += 1;
                     assert_eq!(
@@ -3805,6 +3496,7 @@ mod test {
                 before = hsync;
             }
             assert!(rises >= 15, "{crtc_type:?}: {rises} HSYNCs");
+            })
         }
     }
 
@@ -3821,7 +3513,8 @@ mod test {
         ] {
             let mut builder = MotherboardBuilder::default();
             builder.set_crtc(crtc_type);
-            let mut motherboard = builder.build_legacy().into_board();
+            facade::on_board!(builder.build(), motherboard => {
+            let mut motherboard = motherboard;
             // (the firmware sets the CRTC up as it starts, R3 included: the HSYNCs are looked at
             // once R3 has been ours for three lines, and from the start again if it is taken
             // back)
@@ -3841,7 +3534,7 @@ mod test {
                 }
                 motherboard.tick();
                 settled += 1;
-                let hsync = motherboard.video.ga.get_pin(GateArrayPin::HSYNC);
+                let hsync = motherboard.video.crtc.get_pin(CrtcPin::HS);
                 if settled < 16 * 64 * 3 || (wave.is_empty() && settled == 16 * 64 * 3 && hsync) {
                     settled = settled.min(16 * 64 * 3 - 1);
                     continue;
@@ -3866,6 +3559,7 @@ mod test {
             for wave in waves {
                 assert_eq!(wave, expected, "{crtc_type:?}");
             }
+            })
         }
     }
 
@@ -3894,17 +3588,19 @@ mod test {
     fn interrupt_steps(crtc_type: CrtcType, loaded: bool) -> (u8, u8) {
         let mut builder = MotherboardBuilder::default();
         builder.set_crtc(crtc_type);
-        let mut motherboard = builder.build_legacy().into_board();
+        facade::on_board!(builder.build(), motherboard => {
+        let mut motherboard = motherboard;
         if loaded {
             motherboard.plug_expansion(Box::new(Load));
         }
         let mut pulled_on = None;
         let mut pulled_before = false;
         for _ in 0..16 * 64 * 312 * 4 {
-            // (the Gate Array does this tick on step `step`)
-            let step = motherboard.video.ga.clock;
+            // (the Gate Array does this tick on step `step`: its periods counted from where the
+            // steps of the board's timings start, as `video::RESET_PERIOD` counts them)
+            let step = (motherboard.video.ga.period() + 15 - bemu_chips::ga::SCHEMATIC_PERIOD_AHEAD) % 16;
             motherboard.tick();
-            let pulled = !motherboard.video.ga.get_pin(GateArrayPin::INTERRUPT);
+            let pulled = !motherboard.video.ga.int_n();
             if pulled && !pulled_before {
                 pulled_on = Some(step);
             }
@@ -3917,6 +3613,7 @@ mod test {
                 }
             }
         }
+        });
         panic!("{crtc_type:?}: no interrupt");
     }
 
@@ -3924,20 +3621,22 @@ mod test {
     /// own delay: nothing else tells it which chip is fitted. The CRTC 2 and the CRTC 0 give
     /// the Z80 the same T-state, the CRTC 1 the next one. A card that loads the INT wire makes
     /// the CRTC 0's interrupt miss its T-state, not the CRTC 2's.
+    ///
+    /// (The Z80's steps are the ones measured on the older Gate Array, now gone; its /INT pin,
+    /// counted the same way, fell 4 steps after this chip's.)
     #[test]
     fn the_interrupt_step_comes_from_the_crtc_hs_pin() {
-        assert_eq!(interrupt_steps(CrtcType::Crtc2, false), (4, 6));
-        assert_eq!(interrupt_steps(CrtcType::Crtc0, false), (5, 6));
-        assert_eq!(interrupt_steps(CrtcType::Crtc1A, false), (6, 10));
-        assert_eq!(interrupt_steps(CrtcType::Crtc3, false), (5, 6));
-        assert_eq!(interrupt_steps(CrtcType::Crtc2, true), (4, 6));
-        assert_eq!(interrupt_steps(CrtcType::Crtc0, true), (5, 10));
-        assert_eq!(interrupt_steps(CrtcType::Crtc1A, true), (6, 10));
+        assert_eq!(interrupt_steps(CrtcType::Crtc2, false), (0, 6));
+        assert_eq!(interrupt_steps(CrtcType::Crtc0, false), (1, 6));
+        assert_eq!(interrupt_steps(CrtcType::Crtc1A, false), (2, 10));
+        assert_eq!(interrupt_steps(CrtcType::Crtc3, false), (1, 6));
+        assert_eq!(interrupt_steps(CrtcType::Crtc2, true), (0, 6));
+        assert_eq!(interrupt_steps(CrtcType::Crtc0, true), (1, 10));
+        assert_eq!(interrupt_steps(CrtcType::Crtc1A, true), (2, 10));
     }
 
     /// The CRTC counts its ticks from the falling edge of CCLK, the Gate Array's pin. On a
-    /// 40010 CCLK is high for five periods, and rises eleven ticks into the character; the
-    /// older automaton of the other boards has it high for the second half.
+    /// 40010 CCLK is high for five periods, and rises eleven ticks into the character.
     #[test]
     fn the_crtc_character_starts_where_cclk_falls() {
         for crtc_type in [
@@ -3949,8 +3648,9 @@ mod test {
         ] {
             let mut builder = MotherboardBuilder::default();
             builder.set_crtc(crtc_type);
-            let mut motherboard = builder.build_legacy().into_board();
-            let high_from = if motherboard.video.ga.schematic().is_some() { 11 } else { 8 };
+            facade::on_board!(builder.build(), motherboard => {
+            let mut motherboard = motherboard;
+            let high_from = 11;
             // (at power on the CRTC has not had its first clock edge yet)
             for _ in 0..32 {
                 motherboard.tick();
@@ -3959,21 +3659,10 @@ mod test {
                 motherboard.tick();
                 // (after a tick, the Gate Array's pins are those of the next one)
                 let next_phase = (motherboard.video.crtc.phase_ticks() + 1) % 16;
-                assert_eq!(
-                    motherboard.video.ga.get_pin(GateArrayPin::CCLK),
-                    next_phase >= high_from,
-                    "{crtc_type:?}"
-                );
+                assert_eq!(motherboard.video.ga.cclk(), next_phase >= high_from, "{crtc_type:?}");
             }
+            })
         }
-    }
-
-    #[test]
-    fn test_pins_consistency() {
-        let mut motherboard = Motherboard::default();
-        motherboard.cpu.set_data_on_pins(0xfe);
-        motherboard.sync_chips_pins();
-        assert_eq!(motherboard.video.ga.get_data_from_pins(), 0xfe);
     }
 
     /// The Z80 takes its place in the microsecond from the Gate Array's READY pin alone: put one
@@ -3981,17 +3670,16 @@ mod test {
     /// are whole microseconds apart again.
     #[test]
     fn the_z80_aligns_on_the_ready_pin() {
-        for schematic in [true, false] {
+        {
             for off in 1..4 {
                 let mut motherboard = Motherboard::default();
-                motherboard.fit_schematic_gate_array(schematic);
                 // the Z80 misses `off` of its clocks
                 let mut missed = 0;
                 while missed < off {
                     if motherboard.cpu.is_activated() {
                         missed += 1;
                     }
-                    motherboard.video.ga.clock_alone();
+                    motherboard.video.ga.clock();
                     motherboard.sync_chips_pins();
                 }
                 // the ticks on which an opcode fetch gets through its T2
@@ -4018,7 +3706,7 @@ mod test {
                     assert_eq!(
                         (pair[1] - pair[0]) % 16,
                         0,
-                        "schematic {schematic}, {off} off: {fetched:?}"
+                        "{off} off: {fetched:?}"
                     );
                 }
             }
@@ -4033,7 +3721,7 @@ mod test {
     fn bus_services_are_where_they_were_recorded() {
         use std::fmt::Write;
         let mut now = String::new();
-        for schematic in [true, false] {
+        {
             for op in 0..=255u8 {
                 let mut programs = vec![vec![0xcb, op], vec![0xed, op, 0x10, 0x80]];
                 if !matches!(op, 0xcb | 0xdd | 0xed | 0xfd | 0x76) {
@@ -4044,7 +3732,6 @@ mod test {
                 for program in programs {
                     for variant in 0..2 {
                         let mut board = Motherboard::default();
-                        board.fit_schematic_gate_array(schematic);
                         let config = board.memory_config();
                         for (i, byte) in program.iter().enumerate() {
                             board.memory.write(0x4004 + i as u16, *byte, &config, None);
@@ -4069,7 +3756,7 @@ mod test {
                         board.cpu.iy.set(0x8200);
                         board.watch_bus(true);
                         let name: String = program.iter().map(|b| format!("{b:02x}")).collect();
-                        let _ = write!(now, "{} {name} {variant}:", u8::from(schematic));
+                        let _ = write!(now, "{name} {variant}:");
                         for tick in 0..16 * 14 {
                             board.tick();
                             for access in board.take_bus_accesses() {
@@ -4215,10 +3902,10 @@ mod test {
 
     #[test]
     fn test_motherboard_builder() {
-        let motherboard = MotherboardBuilder::default()
+        let motherboard: Motherboard = MotherboardBuilder::default()
             .disable_lower_rom()
             .disable_upper_rom()
-            .build_legacy().into_board();
+            .build().into_board();
         let memory_config = motherboard.memory_config();
         assert_eq!(memory_config.0.lower_rom, Flag::Disable);
         assert_eq!(memory_config.0.upper_rom, Flag::Disable);
@@ -4229,7 +3916,7 @@ mod test {
     #[test]
     fn a_prefix_after_a_prefix_gives_way_to_it() {
         let mut motherboard = MotherboardBuilder::default();
-        let mut motherboard = motherboard.disable_lower_rom().disable_upper_rom().build_legacy().into_board();
+        let mut motherboard: Motherboard = motherboard.disable_lower_rom().disable_upper_rom().build().into_board();
         // FD DD 21 34 12: LD IX,&1234; FD DD E5: PUSH IX; DD ED 44: NEG; DD FD 21 78 56: LD IY,&5678
         let program = [
             0xfd, 0xdd, 0x21, 0x34, 0x12, 0x3e, 0x05, 0xdd, 0xed, 0x44, 0xdd, 0xfd, 0x21, 0x78,
@@ -4310,7 +3997,7 @@ mod test {
                 count_crtc += 1;
             }
 
-            motherboard.video.ga.manage_clocks();
+            motherboard.video.ga.clock();
             motherboard.sync_chips_pins();
         }
 
@@ -4321,10 +4008,10 @@ mod test {
 
     #[test]
     fn motherboard_execute_step_nop() {
-        let mut motherboard = MotherboardBuilder::default()
+        let mut motherboard: Motherboard = MotherboardBuilder::default()
             .disable_lower_rom()
             .disable_upper_rom()
-            .build_legacy().into_board();
+            .build().into_board();
 
         // full of nop, no need to inject
         motherboard.set_pc(0x1000);
@@ -4340,10 +4027,10 @@ mod test {
 
     #[test]
     fn motherboard_execute_step_halt_no_inter() {
-        let mut motherboard = MotherboardBuilder::default()
+        let mut motherboard: Motherboard = MotherboardBuilder::default()
             .disable_lower_rom()
             .disable_upper_rom()
-            .build_legacy().into_board();
+            .build().into_board();
 
         motherboard.nops_counter_mut().reset();
         motherboard.set_pc(0x1000);
@@ -4358,11 +4045,11 @@ mod test {
 
     #[test]
     fn motherboard_execute_step_halt() {
-        let mut motherboard = MotherboardBuilder::default()
+        let mut motherboard: Motherboard = MotherboardBuilder::default()
             .disable_lower_rom()
             .disable_upper_rom()
             .enable_interruptions()
-            .build_legacy().into_board();
+            .build().into_board();
 
         motherboard.nops_counter_mut().reset();
         motherboard.set_pc(0x1000);
@@ -4382,14 +4069,14 @@ mod test {
 mod model_test {
     use super::*;
     // (the board itself: these tests look at its parts)
-    type Motherboard = super::Board<Legacy>;
+    type Motherboard = super::Board<bemu_chips::video::Discrete40010<bemu_chips::crtc::Crtc0>>;
 
     /// Without the picture ([`Motherboard::set_video`]) the machine runs exactly as with it:
     /// the same CPU state and memory after 2 s from the boot, only no pixels made.
     #[test]
     fn a_machine_without_picture_runs_as_with_it() {
         let run = |video: bool| {
-            let mut mb = MotherboardBuilder::default().enable_interruptions().build_legacy().into_board();
+            let mut mb: Motherboard = MotherboardBuilder::default().enable_interruptions().build().into_board();
             mb.set_video(video);
             while mb.t_state_counter().value() < 8_000_000 {
                 mb.execute_next_opcode_no_video();
@@ -4417,7 +4104,7 @@ mod model_test {
         if let Some(pages) = extra_pages {
             builder.set_extra_ram_pages(pages);
         }
-        let mut mb = builder.build_legacy().into_board();
+        let mut mb: Motherboard = builder.build().into_board();
         // The code runs from &8000.
         mb.write_buffer(
             0x8000,
@@ -4455,7 +4142,7 @@ mod model_test {
             .set_model(CpcModel::Cpc6128)
             .disable_lower_rom()
             .disable_upper_rom();
-        let mut mb = builder.build_legacy().into_board();
+        let mut mb: Motherboard = builder.build().into_board();
         // LD BC,&01C4: OUT (C),C - A15=0 selects the RAM configuration even with A14=0.
         mb.write_buffer(
             0x8000,
@@ -4470,9 +4157,9 @@ mod model_test {
 
     #[test]
     fn a_plus_maps_its_cartridge_and_its_register_page() {
-        let mut mb = MotherboardBuilder::default()
+        let mut mb: Board<bemu_chips::video::PlusAsic> = MotherboardBuilder::default()
             .set_model(CpcModel::Cpc6128Plus)
-            .build_legacy().into_board();
+            .build().into_board();
         assert_eq!(mb.crtc().crtc_type(), CrtcType::Crtc3, "the ASIC's CRTC");
         assert!(mb.has_disc_interface() && mb.has_ram_banking());
         let lower_rom: Vec<u8> = (0..0x4000).map(|address| mb.read_byte(address)).collect();
@@ -4495,7 +4182,7 @@ mod model_test {
             0x8a, 0xcd, 0xee,
         ] {
             if mb.asic.as_mut().unwrap().crtc_select_written(byte) {
-                mb.video.ga.plus_mut().unwrap().unlocked = true;
+                mb.video.ga.plus_mut().unwrap().video.unlocked = true;
             }
         }
         mb.video.ga.load_register(0xb8);
@@ -4542,9 +4229,9 @@ mod model_test {
             "ROM 7 is AMSDOS (page 3), not BASIC"
         );
 
-        let gx = MotherboardBuilder::default()
+        let gx: Board<bemu_chips::video::PlusAsic> = MotherboardBuilder::default()
             .set_model(CpcModel::Gx4000)
-            .build_legacy().into_board();
+            .build().into_board();
         assert!(!gx.has_disc_interface() && !gx.has_ram_banking());
         assert_eq!("6128+".parse::<CpcModel>(), Ok(CpcModel::Cpc6128Plus));
         assert_eq!("GX4000".parse::<CpcModel>(), Ok(CpcModel::Gx4000));
@@ -4553,19 +4240,19 @@ mod model_test {
     #[test]
     fn the_fdc_answers_with_a_disc_interface_only() {
         let msr = |mb: &mut Motherboard| mb.input_byte(0xfb7e);
-        let mut mb = MotherboardBuilder::default()
+        let mut mb: Motherboard = MotherboardBuilder::default()
             .set_model(CpcModel::Cpc464)
-            .build_legacy().into_board();
+            .build().into_board();
         assert_eq!(msr(&mut mb), 0xff, "464: nothing on &FB7E");
         assert!(!mb.has_disc_interface());
-        let mut mb = MotherboardBuilder::default()
+        let mut mb: Motherboard = MotherboardBuilder::default()
             .set_model(CpcModel::Cpc464)
             .set_disc_interface(true)
-            .build_legacy().into_board();
+            .build().into_board();
         assert_eq!(msr(&mut mb), 0x80, "464 with a DDI-1");
-        let mut mb = MotherboardBuilder::default()
+        let mut mb: Motherboard = MotherboardBuilder::default()
             .set_model(CpcModel::Cpc664)
-            .build_legacy().into_board();
+            .build().into_board();
         assert_eq!(msr(&mut mb), 0x80);
         assert_eq!("cpc464".parse::<CpcModel>(), Ok(CpcModel::Cpc464));
         assert!("6129".parse::<CpcModel>().is_err());

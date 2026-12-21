@@ -106,9 +106,8 @@ pub trait Chip {
     fn is_upfront(&self, pin: Self::PinType) -> bool {
         let pin: u64 = pin.into();
 
-        // See `set_pin`'s comment - same reasoning. `GateArray::
-        // must_execute_tick()` calls this every GA tick (every
-        // `Motherboard::tick()`), so this was on the hottest path too.
+        // See `set_pin`'s comment - same reasoning: the chips' ticks call
+        // this on every `Motherboard::tick()`, the hottest path.
         debug_assert_eq!(pin.count_ones(), 1);
 
         let PinsBuffer(previous, current) = self.pins_buffer();

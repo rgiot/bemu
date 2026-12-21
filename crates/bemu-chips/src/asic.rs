@@ -1312,7 +1312,8 @@ impl AsicVideo {
     }
 
     /// The sprite position (x, y) of pixel `pixel` of the byte being displayed.
-    pub(crate) fn sprite_position(&self, pixel: usize) -> (u16, u16) {
+    #[cfg(test)]
+    fn sprite_position(&self, pixel: usize) -> (u16, u16) {
         ((self.byte_x + pixel as u16) & 0x3ff, self.byte_y)
     }
 

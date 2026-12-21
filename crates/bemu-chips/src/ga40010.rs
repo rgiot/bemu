@@ -87,7 +87,7 @@ pub trait GaKind:
     /// What the real 40010 does is not settled here: the photo of Shaker AT on a real CPC
     /// (CRTC 0) rather shows the schematic's black edges, 2 pixels sooner. To go back to the
     /// schematic's own timing: 0 here and for the two others (the board's tick then shows the
-    /// chip's flip-flops one tick late, as `GateArray::rgb` read them first), and the pin itself
+    /// chip's flip-flops one tick late, as the older automaton read them first), and the pin itself
     /// for the HSYNC.
     const SYNC_TICKS: u8 = 4;
 
@@ -234,7 +234,7 @@ pub const PLUS_SPRITE_LEAD_TICKS: usize =
 
 /// FITTED, NOT FROM THE SCHEMATIC: ticks from the Gate Array's latch taking an ink to the
 /// CPC+'s palette showing it. The older automaton took the write later in the microsecond
-/// (`ga::PLUS_GA_WRITE_LATCH_CLOCK`, fitted to Shaker's A9 on a 6128+ and I-Loop as AMSpiriT
+/// (2 ticks before its 40010's latch, fitted to Shaker's A9 on a 6128+ and I-Loop as AMSpiriT
 /// Lite draws them, and to Roudoudou's tests against ACE-DL): this puts the colour written on
 /// the pixel it put it on (an ink written over and over along a line, in modes 1 and 2).
 pub const PLUS_INK_TICKS: u8 = 5;
@@ -896,8 +896,7 @@ impl<V: GaKind> Ga<V> {
         self.shown_colour
     }
 
-    /// The colour number the RGB flip-flops were last clocked with, as if no reset held them
-    /// (for a board that blanks them itself, see `GateArray::clock_schematic`).
+    /// The colour number the RGB flip-flops were last clocked with, as if no reset held them.
     pub fn loaded_colour(&self) -> u8 {
         self.loaded_colour
     }
@@ -1212,7 +1211,10 @@ impl<V: GaKind> Ga<V> {
     }
 
     /// PRI is set to a line on the CPC+: the counter's interrupt asked and not acknowledged is
-    /// cancelled (see `GateArray::cancel_r52_interrupt`), not the raster's.
+    /// cancelled, not the raster's ("Lorsqu'une interruption raster est mise, les interruptions
+    /// GA sont annulées", Asic: interruptions raster et DMA). Eerie Forest (Logon System, 2017)
+    /// keeps the interrupts disabled for 0.76 s with PRI at 0, then sets PRI to 1 and enables
+    /// them: it must get its first interrupt at line 1, not the counter's at once.
     pub fn cancel_r52_interrupt(&mut self) {
         if !self.raster_interrupt {
             self.int_n = true;
@@ -1476,107 +1478,6 @@ fn rgb_of(colour: u8) -> [u8; 3] {
         level((c(1) && c(2)) || none, (!c(2) && c(0)) || c(1)),
         level(!((c(1) || c(2)) && (c(3) || c(4))), c(0)),
     ]
-}
-
-/// One of the Gate Arrays, chosen when the board is built (TRANSITION: until the board holds
-/// its video chips itself, the Gate Array of `ga.rs` keeps the chip and calls it through this).
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub enum AnyGa {
-    Ga40010(Ga<Ga40010>),
-    Ga40007_8(Ga<Ga40007_8>),
-    CostDownAsic(Ga<CostDownAsicGa>),
-    PlusAsic(Ga<PlusAsicGa>),
-}
-
-impl Default for AnyGa {
-    fn default() -> Self {
-        AnyGa::Ga40010(Ga::default())
-    }
-}
-
-macro_rules! forward {
-    ($(fn $name:ident(&self $(, $arg:ident: $ty:ty)*) -> $ret:ty;)* $(mut fn $mname:ident(&mut self $(, $marg:ident: $mty:ty)*);)*) => {
-        impl AnyGa {
-            $(
-                pub fn $name(&self $(, $arg: $ty)*) -> $ret {
-                    match self {
-                        AnyGa::Ga40010(g) => g.$name($($arg),*),
-                        AnyGa::Ga40007_8(g) => g.$name($($arg),*),
-                        AnyGa::CostDownAsic(g) => g.$name($($arg),*),
-                        AnyGa::PlusAsic(g) => g.$name($($arg),*),
-                    }
-                }
-            )*
-            $(
-                pub fn $mname(&mut self $(, $marg: $mty)*) {
-                    match self {
-                        AnyGa::Ga40010(g) => g.$mname($($marg),*),
-                        AnyGa::Ga40007_8(g) => g.$mname($($marg),*),
-                        AnyGa::CostDownAsic(g) => g.$mname($($marg),*),
-                        AnyGa::PlusAsic(g) => g.$mname($($marg),*),
-                    }
-                }
-            )*
-        }
-    };
-}
-
-forward! {
-    fn period(&self) -> u8;
-    fn phi(&self) -> bool;
-    fn cclk(&self) -> bool;
-    fn cpu_n(&self) -> bool;
-    fn ready(&self) -> bool;
-    fn ras_n(&self) -> bool;
-    fn cas_n(&self) -> bool;
-    fn casad_n(&self) -> bool;
-    fn mwe_n(&self) -> bool;
-    fn e244_n(&self) -> bool;
-    fn int_n(&self) -> bool;
-    fn monitor_hsync(&self) -> bool;
-    fn monitor_vsync(&self) -> bool;
-    fn sync_n(&self) -> bool;
-    fn rgb(&self) -> [u8; 3];
-    fn roms_paged(&self) -> (bool, bool);
-    fn romen_n(&self) -> bool;
-    fn ramrd_n(&self) -> bool;
-    fn shown_colour(&self) -> Option<u8>;
-    fn loaded_colour(&self) -> u8;
-    fn vertical_blanking(&self) -> bool;
-    fn palette(&self) -> [u8; 17];
-    fn shown_mode(&self) -> u8;
-    fn int_pin_n(&self) -> bool;
-    fn colour_out(&self) -> Option<u8>;
-    fn rgb_levels(&self) -> RgbLevels;
-    fn monitor_sync(&self) -> (bool, bool);
-    fn video_fetch(&self) -> Option<bool>;
-    mut fn load_roms_paged(&mut self, lower: Option<bool>, upper: Option<bool>);
-    mut fn load_register(&mut self, d: u8);
-    mut fn load_interrupt_count(&mut self, count: u8);
-    mut fn pins(&mut self, pins: Pins);
-    mut fn clock(&mut self);
-}
-
-impl AnyGa {
-    /// See [`Ga::tick`]: the one call per period, chosen once for the four kinds.
-    #[inline]
-    pub fn tick(&mut self, cpu: Pins, video: u8) -> Clocked {
-        match self {
-            AnyGa::Ga40010(g) => g.tick(cpu, video),
-            AnyGa::Ga40007_8(g) => g.tick(cpu, video),
-            AnyGa::CostDownAsic(g) => g.tick(cpu, video),
-            AnyGa::PlusAsic(g) => g.tick(cpu, video),
-        }
-    }
-
-    /// The chip of a Gate Array of this kind, at power-on.
-    pub fn of_kind(kind: crate::ga::GateArrayKind) -> Self {
-        match kind {
-            crate::ga::GateArrayKind::Discrete => AnyGa::Ga40010(Ga::default()),
-            crate::ga::GateArrayKind::CostDownAsic => AnyGa::CostDownAsic(Ga::default()),
-            crate::ga::GateArrayKind::PlusAsic => AnyGa::PlusAsic(Ga::default()),
-        }
-    }
 }
 
 #[cfg(test)]

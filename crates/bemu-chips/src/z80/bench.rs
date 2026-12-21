@@ -22,7 +22,7 @@ struct Bench {
 }
 
 impl Bench {
-    fn new(program: &[u8], strobe: bool) -> Self {
+    fn new(program: &[u8]) -> Self {
         let mut cpu = Z80::default();
         for pin in [
             Z80Pin::Neg_MREQ,
@@ -37,7 +37,6 @@ impl Bench {
         ] {
             cpu.set_pin(pin, true);
         }
-        cpu.set_writes_on_strobe(strobe);
         cpu.pc.set(0x4000);
         cpu.sp.set(0x9000);
         cpu.hl.set(0x8000);
@@ -168,15 +167,15 @@ fn programs() -> Vec<Vec<u8>> {
 fn record() -> String {
     use std::fmt::Write;
     let mut out = String::new();
-    for strobe in [true, false] {
+    {
         for program in programs() {
             for variant in 0..2 {
-                let mut bench = Bench::new(&program, strobe);
+                let mut bench = Bench::new(&program);
                 let (f, bc) = if variant == 0 { (0x00, 0x0102) } else { (0xff, 0x0001) };
                 bench.cpu.set_af(0x1200 | f);
                 bench.cpu.bc.set(bc);
                 let name: String = program.iter().map(|b| format!("{b:02x}")).collect();
-                let _ = writeln!(out, "{} {name} {variant}: {}", u8::from(strobe), bench.run(200));
+                let _ = writeln!(out, "{name} {variant}: {}", bench.run(200));
             }
         }
     }
@@ -193,7 +192,7 @@ fn record() -> String {
     for program in interrupted {
         for mode in [InterruptMode::Mode1, InterruptMode::Mode2] {
             for from in 0..14 {
-                let mut bench = Bench::new(program, true);
+                let mut bench = Bench::new(program);
                 bench.cpu.set_iffs(true, true);
                 bench.cpu.set_im(mode);
                 bench.cpu.bc.set(0x7f10);

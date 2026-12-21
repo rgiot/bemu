@@ -48,7 +48,7 @@ as `AMSPIRIT_<crtc>_<hex code>.png`/`.sna`.
 
 ## What's still needed to close the R52 question
 
-`examples/debug_r52_bit5.rs` (repo root) reproduces the exact R2=46/R3=8
+`examples/debug_r52_bit5.rs` (repo root, removed with the older Gate Array) reproduced the exact R2=46/R3=8
 CRTC0 setup in bemu and logs every R52 reset, split by which of the
 two reset paths fired (the unconditional "R52==52" path vs. the VSYNC-
 boundary bit-5-dependent path currently gated the *opposite* way from

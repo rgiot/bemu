@@ -120,7 +120,7 @@ codegen-units = 1
 [dev-dependencies]
 # reads the text of a CPC screen (tests/claudestrad.rs)
 cpclib-ocr = { path = "../rust.cpcdemotools/cpclib-ocr" }
-# examples/signal_generation.rs
+# tests/timing.rs
 itertools = "0.10.0"
 zstd = "0.13"
 

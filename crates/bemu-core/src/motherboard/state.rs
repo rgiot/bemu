@@ -329,19 +329,19 @@ impl<V: VideoChips> Board<V> {
 mod test {
     use super::*;
     // (the board itself: these tests look at its parts)
-    type Motherboard = super::Board<Legacy>;
+    type Motherboard = super::Board<bemu_chips::video::Discrete40010<bemu_chips::crtc::Crtc0>>;
 
-    fn run(machine: &mut Motherboard, ticks: usize) {
+    fn run<V: VideoChips>(machine: &mut Board<V>, ticks: usize) {
         for _ in 0..ticks {
             machine.tick();
         }
     }
 
-    fn ram_of(machine: &Motherboard) -> Vec<[u8; 0x4000]> {
+    fn ram_of<V: VideoChips>(machine: &Board<V>) -> Vec<[u8; 0x4000]> {
         machine.ram_banks().into_iter().copied().collect()
     }
 
-    fn put_ram(machine: &mut Motherboard, ram: &[[u8; 0x4000]]) {
+    fn put_ram<V: VideoChips>(machine: &mut Board<V>, ram: &[[u8; 0x4000]]) {
         for (bank, saved) in machine.ram_banks_mut().into_iter().zip(ram) {
             *bank = *saved;
         }
@@ -377,7 +377,10 @@ mod test {
     /// machine left as it was.
     #[test]
     fn a_refused_state_changes_nothing() {
-        let mut plus = MotherboardBuilder::default().set_model(CpcModel::Cpc6128Plus).build_legacy().into_board();
+        let mut plus = MotherboardBuilder::default()
+            .set_model(CpcModel::Cpc6128Plus)
+            .build()
+            .into_board::<bemu_chips::video::PlusAsic>();
         run(&mut plus, 1_000_000);
         let mut machine = Motherboard::default();
         run(&mut machine, 1_234_567);
@@ -395,13 +398,16 @@ mod test {
     /// A CRTC changed, a disc flipped: the host changed the machine (a past kept starts again).
     #[test]
     fn a_host_change_is_another_machine() {
-        let mut machine = Motherboard::default();
+        // (a CRTC 1A, which becomes a 1B on its board)
+        let mut builder = MotherboardBuilder::default();
+        builder.set_crtc(CrtcType::Crtc1A);
+        let mut machine = builder.build().into_board::<bemu_chips::video::Discrete40010<bemu_chips::crtc::Crtc1>>();
         machine.insert_disc(FdcDrive::A, Some(bemu_media::disc_image::DiscImage::formatted_data()));
         let identity = machine.host_identity();
         machine.fdc_mut().flip_disc(FdcDrive::A).unwrap();
         assert_ne!(machine.host_identity(), identity, "flipped");
         let identity = machine.host_identity();
-        machine.change_crtc(CrtcType::Crtc1A).unwrap();
+        machine.change_crtc(CrtcType::Crtc1B).unwrap();
         assert_ne!(machine.host_identity(), identity, "another CRTC");
     }
 
@@ -449,10 +455,15 @@ mod test {
     /// The same on a 6128+: its ASIC (the cartridge's boot, the palette, the interrupts).
     #[test]
     fn a_restored_plus_runs_on_as_the_original() {
-        restored_runs_on(|| MotherboardBuilder::default().set_model(CpcModel::Cpc6128Plus).build_legacy().into_board());
+        restored_runs_on(|| {
+            MotherboardBuilder::default()
+                .set_model(CpcModel::Cpc6128Plus)
+                .build()
+                .into_board::<bemu_chips::video::PlusAsic>()
+        });
     }
 
-    fn restored_runs_on(new: impl Fn() -> Motherboard) {
+    fn restored_runs_on<V: VideoChips>(new: impl Fn() -> Board<V>) {
         let mut machine = new();
         run(&mut machine, 2_345_679);
         let (state, ram) = (machine.save_state(), ram_of(&machine));

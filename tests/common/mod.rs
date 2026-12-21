@@ -3,8 +3,6 @@
 //! what ended up on screen.
 #![allow(dead_code)]
 
-use bemu::chip::*;
-use bemu::crtc::*;
 use bemu::ga::*;
 use bemu::keyboard::CpcKey;
 use bemu::monitor::*;
@@ -140,77 +138,14 @@ pub fn screen_lines(motherboard: &Motherboard) -> Vec<String> {
         .collect()
 }
 
-fn beginning_steps(ga: &mut GateArray, crtc: &mut Crtc) {
-    ga.save_pins_state();
-    crtc.save_pins_state();
-    sync_pins(ga, &[GateArrayPin::CCLK], crtc, &[CrtcPin::CCLK]);
-    sync_pins(
-        crtc,
-        &[CrtcPin::VS, CrtcPin::HS, CrtcPin::DE],
-        ga,
-        &[
-            GateArrayPin::VSYNC,
-            GateArrayPin::HSYNC,
-            GateArrayPin::DISPEN,
-        ],
-    );
-}
-
-fn end_steps(ga: &mut GateArray, crtc: &mut Crtc, monitor: &mut Monitor) {
-    ga.tick();
-    if crtc.is_activated() {
-        crtc.tick();
-    }
-    let rgb = ga.rgb();
-    let vsync = ga.get_pin(GateArrayPin::VSYNC);
-    let hsync = ga.get_pin(GateArrayPin::HSYNC);
-    monitor.receive(rgb, Sync { vsync, hsync });
-    ga.manage_clocks();
-}
-
-/// Render the machine's current screen memory/palette/mode as one clean
-/// frame out of a fresh CRTC/GA (a live machine's own timing is too
-/// chaotic to catch a whole frame reliably), for a human to look at.
-pub fn render_screen(motherboard: &Motherboard, out_path: &str) {
-    let mut bank = [0u8; 0x10000];
-    for (addr, byte) in bank.iter_mut().enumerate() {
-        *byte = motherboard.read_video_ram_byte(addr as u16);
-    }
-    let palette = motherboard.ga_inks();
-    let mode = VideoMode::from(motherboard.ga_mode());
-
-    let mut crtc = Crtc::default();
-    crtc.do_write_register(12, motherboard.crtc_regs_r(12));
-    crtc.do_write_register(13, motherboard.crtc_regs_r(13));
-    crtc.vlc = 7.into();
-    crtc.vcc = 29.into();
-    crtc.hcc = 63;
-    crtc.seed_vma_for_test(crtc_start(motherboard), 29);
-    crtc.set_address_on_pins();
-
+/// Save the machine's next two frames, as its monitor shows them (the second one whole), for
+/// a human to look at. The machine runs on for them.
+pub fn render_screen(motherboard: &mut Motherboard, out_path: &str) {
     let mut monitor = Monitor::debug();
-
-    let mut ga = GateArray::default();
-    ga.set_palette(palette);
-    ga.force_active_video_mode(mode);
-    ga.set_video_mode(mode);
-    ga.set_pin(GateArrayPin::CCLK, false);
-    ga.seed_clock_for_test();
-
-    for _char_line in 0..=crtc.r4() {
-        for _scan_line in 0..=crtc.r9() {
-            for _char in 0..=crtc.r0() {
-                for _pixel in 0..16 {
-                    beginning_steps(&mut ga, &mut crtc);
-                    if ga.need_memory_byte() {
-                        let fetch_address = ga.video_fetch_address(crtc.get_address_from_pins());
-                        ga.set_memory_byte(bank[fetch_address as usize]);
-                    }
-                    end_steps(&mut ga, &mut crtc, &mut monitor);
-                }
-            }
-        }
+    let start = motherboard.t_state_counter().value() as u64;
+    // (two frames of 20 ms: 80000 T-states)
+    while (motherboard.t_state_counter().value() as u64).wrapping_sub(start) < 2 * 80_000 {
+        motherboard.execute_next_opcode_with_video(|(rgb, sync)| monitor.receive(rgb, sync));
     }
-
     monitor.image().save(out_path).unwrap();
 }

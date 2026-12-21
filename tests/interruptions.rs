@@ -222,8 +222,8 @@ fn test_interruption_mode1_one_frame() {
     // AMSpiriT's own Shaker self-test, which produces real, matching-its-
     // own-expectation interrupts right at this transition - see
     // `validation/Shaker_CSL/MODULE_B/reference_screenshots/
-    // BR_B_r52reset.png` and the `GateArray::manage_hsync_end` comment
-    // this corresponds to. 2176 nops = 34 lines, the shortened gap here.
+    // BR_B_r52reset.png` (the Gate Array's interrupt counter, see
+    // `bemu_chips::ga40010`). 2176 nops = 34 lines, the shortened gap here.
     assert_eq!(gaps, vec![3328, 3328, 3328, 2176, 3328]);
 }
 

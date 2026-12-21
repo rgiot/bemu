@@ -144,10 +144,6 @@ pub struct Crtc<C: CrtcChip = Box<dyn CrtcChip>> {
     /// A write may be waiting in the chip (see [`CrtcChip::queue_write`]): its queue is only
     /// looked at then, not through a virtual call on every tick
     writes_queued: bool,
-    /// TRANSITION: the character clock comes from the Gate Array of the schematic, whose CCLK
-    /// falls where the real one does: a tick and a half after the IORQ of an OUTI, not with it
-    /// as the older Gate Array's does. See [`Crtc::write_setup_ticks`].
-    real_clock: bool,
 }
 
 impl<C: CrtcChip> Deref for Crtc<C> {
@@ -189,7 +185,6 @@ impl<C: CrtcChip> Crtc<C> {
             core: Core::default(),
             chip,
             writes_queued: false,
-            real_clock: false,
         };
         crtc.reset();
         crtc
@@ -504,8 +499,8 @@ impl<C: CrtcChip> Crtc<C> {
             core.hsc = 0;
             core.start_hsync();
             core.hdc = 0;
-            // (the pin rises part-way through the character: the Gate Array reads how late on
-            // its own clock, see `GateArray::monitor_hsync_advance`)
+            // (the pin rises part-way through the character: the Gate Array samples it on its
+            // own clock, see `ga40010`)
         }
     }
 
@@ -534,21 +529,16 @@ impl<C: CrtcChip> Crtc<C> {
         self.drive_pins();
     }
 
-    /// TRANSITION: see the `real_clock` field.
-    pub fn set_real_clock(&mut self, on: bool) {
-        self.real_clock = on;
-    }
-
     /// The ticks a register write must be held before the chip has it. On a real CPC the IORQ
     /// of an OUTI falls 1 to 1.5 ticks before the character clock, and the write does not count
     /// for that character on a CRTC 0 or 2 (it does on a CRTC 1, see
     /// [`CrtcChip::takes_edge_write_before_character`]; Shaker A4, "OUTI ON C0vs=#3c:01" on a
     /// real CRTC 0): they need more than that to take it.
     ///
-    /// With the older Gate Array the IORQ and the clock edge fall on the same tick, and the
-    /// order of the two on that tick does the same job: no setup then.
+    /// (The character clock comes from the Gate Array, whose CCLK falls where the real one
+    /// does: a tick and a half after the IORQ of an OUTI.)
     fn write_setup_ticks(&self) -> u8 {
-        if self.real_clock && !self.chip.takes_edge_write_before_character() {
+        if !self.chip.takes_edge_write_before_character() {
             2
         } else {
             0
@@ -557,16 +547,11 @@ impl<C: CrtcChip> Crtc<C> {
 
     /// The ticks a write may have been held and still count as begun on this edge (an `OUTI`'s
     /// IORQ, see [`CrtcChip::queue_write`]), not up for most of the microsecond as an
-    /// `OUT (C),r`'s. With the older Gate Array the IORQ and the edge fall on the same tick; with
-    /// the Gate Array of the schematic the IORQ falls 1 to 1.5 ticks before CCLK (see
+    /// `OUT (C),r`'s. The IORQ falls 1 to 1.5 ticks before CCLK (see
     /// [`Crtc::write_setup_ticks`]): the ASIC (CRTC 4) takes such an `OUTI` held 2 ticks
     /// (Shaker A4 and B6 A; the others are held 14).
     fn fresh_write_ticks(&self) -> u8 {
-        if self.real_clock {
-            2
-        } else {
-            1
-        }
+        2
     }
 
     /// See [`CrtcChip::takes_edge_write_before_character`].
@@ -1210,6 +1195,8 @@ mod test {
     #[test]
     fn test_standard_crtc() {
         let mut crtc = Crtc::default();
+        // (selected, its bus read: a write would need its setup ticks, see `write_setup_ticks`)
+        crtc.set_pin(CrtcPin::RW, true);
 
         for char_line in 0..=crtc.regs[4] {
             for scan_line in 0..=crtc.regs[9] {

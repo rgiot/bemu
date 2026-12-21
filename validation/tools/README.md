@@ -128,8 +128,7 @@ mostly *not* a CRTC/GA bug:
 
 - `BEMU_TRACE_REG=1`: every CRTC register write with C0/C4/C9 (stderr; each
   write appears several times, `trace_compare.py` collapses them).
-- Examples worth knowing: `probe_frame_writes`, `probe_rows`, `probe_line_stats`,
-  `probe_line_pixels`, `probe_trace`, `dump_ram`, `disasm_bin`, `run_csl`,
+- Examples worth knowing: `probe_frame_writes`, `probe_line_stats`, `probe_trace`, `dump_ram`, `disasm_bin`, `run_csl`,
   `run_shaker_suite`.
 - `tests/instruction_timings.rs` checks every opcode's duration against the
   ACCC chapter 26 table (it found two Z80 timing bugs).

@@ -6,8 +6,7 @@
 //! - [`CostDownAsic`]: the ASIC of the cost-down CPC, the CRTC called 4 and its Gate Array in
 //!   one chip;
 //! - [`PlusAsic`]: the ASIC of the CPC+, the CRTC called 3 and its Gate Array in one chip, with
-//!   the CPC+'s own video;
-//! - [`Legacy`] (TRANSITION): the older Gate Array automaton and a boxed CRTC, to compare.
+//!   the CPC+'s own video.
 //!
 //! Each holds its chips by value, of types known when the board is built: `Discrete<Ga40010,
 //! Crtc0>` is compiled for that pair, with the kind's constants (see [`GaKind`]) and the CRTC's
@@ -28,12 +27,9 @@ use crate::asic::AsicVideo;
 use crate::crtc::{
     Asic, Crtc, Crtc0, Crtc1, Crtc2, CrtcChip, CrtcCounters, CrtcPin, CrtcType,
 };
-use crate::ga::{
-    GateArray, GateArrayPin, GateArrayType, Ink, RgbLevels, Sync, RESET_CLOCK,
-    SCHEMATIC_PERIOD_AHEAD,
-};
-use crate::ga40010::{Clocked, CostDownAsicGa, Ga, Ga40007_8, Ga40010, GaKind, Pins, PlusAsicGa};
+use crate::ga::{GateArrayType, Ink, RgbLevels, Sync, RESET_CLOCK, SCHEMATIC_PERIOD_AHEAD};
 use bemu_base::chip::Chip;
+use crate::ga40010::{Clocked, CostDownAsicGa, Ga, Ga40007_8, Ga40010, GaKind, Pins, PlusAsicGa};
 use delegate::delegate;
 
 /// What the board and its host ask of a CRTC, whatever its type.
@@ -136,7 +132,7 @@ impl<C: CrtcChip> CrtcLike for Crtc<C> {
 /// registers, and its clock when nothing else moves.
 pub trait GaLike {
     /// Where the sequencer stands at the start of a board tick: the board times its answers
-    /// to the Z80's bus cycles by it (see `GateArray::period`).
+    /// to the Z80's bus cycles by it.
     fn ga_period(&self) -> u8;
     /// The CRTC's clock.
     fn ga_cclk(&self) -> bool;
@@ -146,10 +142,10 @@ pub trait GaLike {
     fn ga_ready(&self) -> bool;
     /// The /INT pin.
     fn ga_int_n(&self) -> bool;
-    /// The /MWE pin, which strobes a Z80 write in the RAM: `None` on the older automaton, which
+    /// The /MWE pin, which strobes a Z80 write in the RAM: `None` on a chip without it, which
     /// has the board time the writes.
     fn ga_mwe_n(&self) -> Option<bool>;
-    /// The /ROMEN and /RAMRD pins: `None` on the older automaton.
+    /// The /ROMEN and /RAMRD pins: `None` on a chip without them.
     fn ga_memory_pins(&self) -> Option<(bool, bool)>;
     /// Whether the lower and the upper ROMs are paged in.
     fn ga_roms_paged(&self) -> (bool, bool);
@@ -182,7 +178,7 @@ pub trait GaLike {
     fn ga_load_r52(&mut self, count: u8);
     /// The family the chip is of.
     fn ga_type(&self) -> GateArrayType;
-    /// The CPC+'s video, in its ASIC (TRANSITION: and in the older Gate Array).
+    /// The CPC+'s video, in its ASIC.
     #[inline]
     fn ga_plus(&self) -> Option<&AsicVideo> {
         None
@@ -198,7 +194,7 @@ pub trait GaLike {
     fn ga_clock_alone(&mut self);
     /// Moves the sequencer to stand on `period` at the start of the next tick.
     fn ga_align(&mut self, period: u8);
-    /// Whether the picture is made (see `GateArray::set_video`).
+    /// Whether the picture is made (the chip always makes it).
     fn ga_video(&self) -> bool;
     fn ga_set_video(&mut self, on: bool);
 }
@@ -320,137 +316,6 @@ impl<K: GaKind> GaLike for Ga<K> {
     fn ga_set_video(&mut self, _on: bool) {}
 }
 
-/// TRANSITION: the older automaton, with the chip of the schematic in it when fitted.
-impl GaLike for GateArray {
-    #[inline]
-    fn ga_period(&self) -> u8 {
-        self.period()
-    }
-    #[inline]
-    fn ga_cclk(&self) -> bool {
-        self.get_pin(GateArrayPin::CCLK)
-    }
-    #[inline]
-    fn ga_phi(&self) -> bool {
-        self.get_pin(GateArrayPin::NCPU)
-    }
-    #[inline]
-    fn ga_ready(&self) -> bool {
-        self.get_pin(GateArrayPin::READY)
-    }
-    #[inline]
-    fn ga_int_n(&self) -> bool {
-        self.get_pin(GateArrayPin::INTERRUPT)
-    }
-    #[inline]
-    fn ga_mwe_n(&self) -> Option<bool> {
-        self.schematic().map(|chip| chip.mwe_n())
-    }
-    #[inline]
-    fn ga_memory_pins(&self) -> Option<(bool, bool)> {
-        self.schematic_memory_pins()
-    }
-    #[inline]
-    fn ga_roms_paged(&self) -> (bool, bool) {
-        (
-            self.lower_rom_pagging().is_enabled(),
-            self.upper_rom_pagging().is_enabled(),
-        )
-    }
-    fn ga_load_roms_paged(&mut self, lower: Option<bool>, upper: Option<bool>) {
-        let flag = |on: bool| {
-            if on {
-                crate::memory::Flag::Enable
-            } else {
-                crate::memory::Flag::Disable
-            }
-        };
-        if let Some(lower) = lower {
-            self.force_lower_rom_pagging(flag(lower));
-        }
-        if let Some(upper) = upper {
-            self.force_upper_rom_pagging(flag(upper));
-        }
-    }
-    #[inline]
-    fn ga_rgb_levels(&self) -> RgbLevels {
-        self.rgb()
-    }
-    #[inline]
-    fn ga_monitor_sync(&self) -> (bool, bool) {
-        let sync = self.sync();
-        (sync.hsync, sync.vsync)
-    }
-    #[inline]
-    fn ga_palette(&self) -> [u8; 17] {
-        self.palette().map(|ink| ink.hardware_number() & 0x1f)
-    }
-    #[inline]
-    fn ga_inks(&self) -> [Ink; 17] {
-        *self.palette()
-    }
-    #[inline]
-    fn ga_selected_pen(&self) -> u8 {
-        self.selected_pen()
-    }
-    #[inline]
-    fn ga_rmr(&self) -> u8 {
-        self.rmr()
-    }
-    #[inline]
-    fn ga_r52(&self) -> u8 {
-        self.r52()
-    }
-    #[inline]
-    fn ga_mode(&self) -> u8 {
-        self.active_video_mode() as u8
-    }
-    #[inline]
-    fn ga_next_mode(&self) -> u8 {
-        self.next_video_mode() as u8
-    }
-    #[inline]
-    fn ga_load_register(&mut self, d: u8) {
-        self.load_register(d)
-    }
-    #[inline]
-    fn ga_load_r52(&mut self, count: u8) {
-        self.set_r52(count)
-    }
-    #[inline]
-    fn ga_type(&self) -> GateArrayType {
-        self.gate_array_type()
-    }
-    #[inline]
-    fn ga_plus(&self) -> Option<&AsicVideo> {
-        self.plus()
-    }
-    #[inline]
-    fn ga_plus_mut(&mut self) -> Option<&mut AsicVideo> {
-        self.plus_mut()
-    }
-    #[inline]
-    fn ga_reset(&mut self) {
-        Chip::reset(self)
-    }
-    #[inline]
-    fn ga_clock_alone(&mut self) {
-        self.clock_alone()
-    }
-    #[inline]
-    fn ga_align(&mut self, period: u8) {
-        self.align_to_period(period)
-    }
-    #[inline]
-    fn ga_video(&self) -> bool {
-        self.video()
-    }
-    #[inline]
-    fn ga_set_video(&mut self, on: bool) {
-        self.set_video(on)
-    }
-}
-
 /// A video part forwards the CRTC's calls to its `crtc` and the Gate Array's to its `ga`.
 macro_rules! forward_to_chips {
     ($part:ty $(, $param:ident: $bound:path)*) => {
@@ -541,23 +406,6 @@ pub trait VideoChips:
 
     /// The part with a CRTC of this type (the ASICs have theirs).
     fn for_crtc(crtc_type: CrtcType) -> Self;
-
-    /// TRANSITION: the older automaton and its CRTC, on [`Legacy`] only (a constant `None`
-    /// elsewhere: what the board does with them is compiled out of the other boards).
-    #[inline]
-    fn legacy(&self) -> Option<(&GateArray, &Crtc)> {
-        None
-    }
-    #[inline]
-    fn legacy_mut(&mut self) -> Option<(&mut GateArray, &mut Crtc)> {
-        None
-    }
-
-    /// The Gate Array of the schematic clocks the board (on [`Legacy`]: when fitted).
-    #[inline]
-    fn schematic(&self) -> bool {
-        true
-    }
 
     /// The video RAM's strobe on the last tick: `Some` when /CAS fell for a video byte, with
     /// the bit 0 of the byte's address (CCLK).
@@ -674,8 +522,7 @@ fn fresh_ga<K: GaKind>() -> Ga<K> {
 impl<K: GaKind, C: DiscreteCrtc> Discrete<K, C> {
     /// With this CRTC chip (a CRTC 1B: `Crtc1::new(true)`).
     pub fn with_crtc(chip: C) -> Self {
-        let mut crtc = Crtc::with_chip(chip);
-        crtc.set_real_clock(true);
+        let crtc = Crtc::with_chip(chip);
         Self {
             ga: fresh_ga(),
             crtc,
@@ -722,8 +569,7 @@ pub struct CostDownAsic {
 
 impl Default for CostDownAsic {
     fn default() -> Self {
-        let mut crtc = Crtc::with_chip(Asic::new(CrtcType::Crtc4));
-        crtc.set_real_clock(true);
+        let crtc = Crtc::with_chip(Asic::new(CrtcType::Crtc4));
         Self {
             ga: fresh_ga(),
             crtc,
@@ -760,8 +606,7 @@ pub struct PlusAsic {
 
 impl Default for PlusAsic {
     fn default() -> Self {
-        let mut crtc = Crtc::with_chip(Asic::new(CrtcType::Crtc3));
-        crtc.set_real_clock(true);
+        let crtc = Crtc::with_chip(Asic::new(CrtcType::Crtc3));
         Self {
             ga: fresh_ga(),
             crtc,
@@ -833,95 +678,6 @@ impl VideoChips for PlusAsic {
     #[inline]
     fn sync(&self) -> Sync {
         asic_sync(&self.ga, &self.crtc)
-    }
-}
-
-/// TRANSITION: the older pair, the `GateArray` of `ga.rs` (its automaton, and the chip of the
-/// schematic inside it when fitted) and a CRTC of any type, boxed: `BEMU_GA40010=0` runs every
-/// board on it, to compare.
-///
-/// (its fields in the order the board had them: a saved state's bytes are the same)
-#[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
-pub struct Legacy {
-    pub crtc: Crtc,
-    pub ga: GateArray,
-}
-
-forward_to_chips!(Legacy);
-
-impl VideoChips for Legacy {
-    type Ga = GateArray;
-    type Crtc = Box<dyn CrtcChip>;
-    // (the board asks the CRTC and the Gate Array which they are)
-    const IS_ASIC: bool = false;
-
-    #[inline]
-    fn ga(&self) -> &GateArray {
-        &self.ga
-    }
-    #[inline]
-    fn ga_mut(&mut self) -> &mut GateArray {
-        &mut self.ga
-    }
-    #[inline]
-    fn crtc(&self) -> &Crtc {
-        &self.crtc
-    }
-    #[inline]
-    fn crtc_mut(&mut self) -> &mut Crtc {
-        &mut self.crtc
-    }
-
-    fn for_crtc(crtc_type: CrtcType) -> Self {
-        Self {
-            crtc: crtc_type.into(),
-            ga: GateArray::default(),
-        }
-    }
-
-    #[inline]
-    fn legacy(&self) -> Option<(&GateArray, &Crtc)> {
-        Some((&self.ga, &self.crtc))
-    }
-    #[inline]
-    fn legacy_mut(&mut self) -> Option<(&mut GateArray, &mut Crtc)> {
-        Some((&mut self.ga, &mut self.crtc))
-    }
-
-    #[inline]
-    fn schematic(&self) -> bool {
-        self.ga.schematic().is_some()
-    }
-
-    #[inline]
-    fn raise_raster_interrupt(&mut self) {
-        self.ga.raise_raster_interrupt();
-    }
-
-    #[inline]
-    fn cancel_r52_interrupt(&mut self) {
-        self.ga.cancel_r52_interrupt();
-    }
-
-    #[inline]
-    fn video_fetch(&self) -> Option<bool> {
-        self.ga.schematic_fetch()
-    }
-
-    #[inline]
-    fn clock_ga(&mut self, mut cpu: Pins, video: u8) {
-        // (the CRTC's own pins: the Gate Array's copies are only refreshed after, a tick too
-        // late for this period)
-        cpu.hsync = self.crtc.get_pin(CrtcPin::HS);
-        cpu.vsync = self.crtc.get_pin(CrtcPin::VS);
-        cpu.dispen = self.crtc.get_pin(CrtcPin::DE);
-        self.ga.clock_schematic(cpu, video);
-    }
-
-    /// (the older automaton gates the ASICs' VSYNC itself, see `GateArray::fit_kind`)
-    #[inline]
-    fn sync(&self) -> Sync {
-        self.ga.sync()
     }
 }
 
@@ -1007,8 +763,6 @@ pub mod mounts {
     impl<M: TakesGa<K>, K: GaKind, C: DiscreteCrtc> Mounts<Discrete<K, C>> for M {}
     impl<M: CostDownBoard> Mounts<CostDownAsic> for M {}
     impl<M: PlusBoard> Mounts<PlusAsic> for M {}
-    /// TRANSITION: the older Gate Array runs every model (with `BEMU_GA40010=0`).
-    impl<M: CpcVariant> Mounts<Legacy> for M {}
 }
 
 #[cfg(test)]
@@ -1024,7 +778,6 @@ mod test {
         assert_eq!(b.ga_type(), GateArrayType::Ga40007_8);
         assert_eq!(CostDownAsic::default().crtc_type(), CrtcType::Crtc4);
         assert_eq!(PlusAsic::default().crtc_type(), CrtcType::Crtc3);
-        assert_eq!(Legacy::for_crtc(CrtcType::Crtc2).crtc_type(), CrtcType::Crtc2);
         const {
             assert!(!Discrete40010::<Crtc0>::IS_ASIC && CostDownAsic::IS_ASIC && PlusAsic::IS_PLUS)
         };
@@ -1055,35 +808,5 @@ mod test {
         let back: Discrete40010<Crtc1> = postcard::from_bytes(&bytes).unwrap();
         assert_eq!(back.crtc_type(), CrtcType::Crtc1B);
         assert_eq!(back.ga, part.ga);
-    }
-
-    #[test]
-    fn the_registers_read_the_same_on_both_gate_arrays() {
-        let mut new = Discrete40010::<Crtc0>::default();
-        let mut old = Legacy::default();
-        old.ga.set_schematic(true);
-        // (the older automaton starts its inks on black, the chip on colour 0: the firmware
-        // sets them all)
-        for pen in 0..17u8 {
-            for d in [if pen == 16 { 0x10 } else { pen }, 0x40 | (pen + 3)] {
-                new.ga_load_register(d);
-                old.ga_load_register(d);
-            }
-        }
-        for d in [0x03, 0x40 | 0x0a, 0x10, 0x40 | 0x14, 0x80 | 0x08 | 0x02, 0x05] {
-            new.ga_load_register(d);
-            old.ga_load_register(d);
-        }
-        new.ga_load_r52(17);
-        old.ga_load_r52(17);
-        // (the older automaton keeps inks: a duplicate colour number reads as its primary one)
-        assert_eq!(new.ga_inks(), old.ga_inks());
-        assert_eq!(new.ga_selected_pen(), old.ga_selected_pen());
-        assert_eq!(new.ga_rmr(), old.ga_rmr());
-        assert_eq!(new.ga_r52(), old.ga_r52());
-        assert_eq!(new.ga_roms_paged(), old.ga_roms_paged());
-        assert_eq!(new.ga_mode(), 2);
-        // and a fresh board's sequencer stands where the older one's does
-        assert_eq!(new.ga_period(), Legacy::default().ga_period());
     }
 }

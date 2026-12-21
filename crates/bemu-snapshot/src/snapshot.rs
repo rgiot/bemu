@@ -2,7 +2,7 @@
 //! into a running [`Motherboard`]: CPU registers, the base 64K of RAM, the
 //! CRTC's registers, the gate array's ink/mode/ROM-paging state and the
 //! PSG's registers - replayed through each chip's own real register-write
-//! path (see [`bemu_chips::ga::GateArray::write_register`]) rather than by
+//! path (the Gate Array's: a write on its port) rather than by
 //! reconstructing the resulting state by hand, wherever that path exists.
 //!
 //! The CRTC takes its registers as stored (not written: a write has side
