@@ -1302,8 +1302,9 @@ impl<V: VideoChips> Board<V> {
         // left on the data bus. Access is idempotent for the duration of a
         // cycle (the data bus is stable), so servicing it on every tick is
         // safe.
+        // (the CRTC counts its phase inside the character from its own CCLK pin)
+        self.video.crtc_mut().clock_ticked();
         if self.video.crtc().is_activated() {
-            self.video.crtc_mut().set_phase_ticks(0);
             self.fdc.advance(1); // one character = one microsecond
             if self.sound_cards_fitted() {
                 self.psg.set_extra_sound(self.expansion_sound(), 0.5);
@@ -1367,7 +1368,6 @@ impl<V: VideoChips> Board<V> {
             }
         } else {
             let crtc = self.video.crtc_mut();
-            crtc.set_phase_ticks(crtc.phase_ticks().saturating_add(1));
             if crtc.must_execute_tick() {
                 crtc.execute_tick();
             }
@@ -1931,16 +1931,13 @@ impl<V: VideoChips> Board<V> {
             self.psg.drive_io_port_a(line);
         }
 
-        // The bus is shared: the PPI drives it when port A is an output (what the CPU wrote), the PSG
-        // drives it while it is read. Both together fight (we take the AND); the latch survives it, so
-        // the next PSG latch/write cycle still sees what the CPU wrote.
-        let a_out = self.ppi.port_a_is_output();
-        let latch = self.ppi.port_a_latch();
-        let data_bus = if a_out {
-            latch
-        } else {
-            self.ppi.get_data_a_from_pins()
-        };
+        // The bus is shared: the PPI's port A pins drive it while they are outputs (what the CPU
+        // wrote), the PSG drives it while it is read. Both together fight (we take the AND); the
+        // PPI keeps driving its byte through it, so the next PSG latch/write cycle still sees what
+        // the CPU wrote. Driven by neither, the PSG sees the level the wire had on the tick before
+        // (port A's pins took it; it floats high, below, a tick after nobody drives it).
+        let driven = self.ppi.port_a_driven();
+        let data_bus = driven.unwrap_or_else(|| self.ppi.get_data_a_from_pins());
         if control == BusControl::LatchAddress {
             if let Some(asic) = &mut self.asic {
                 // (the PPI of a CPC+ is inside the ASIC, which made this cycle)
@@ -1948,13 +1945,9 @@ impl<V: VideoChips> Board<V> {
             }
         }
         if let Some(read_value) = self.psg.bus_cycle(control, data_bus) {
-            self.ppi.set_port_a_input(if a_out {
-                latch & read_value
-            } else {
-                read_value
-            });
-        } else if a_out {
-            self.ppi.set_port_a_input(latch);
+            self.ppi.set_port_a_input(driven.map_or(read_value, |byte| byte & read_value));
+        } else if let Some(byte) = driven {
+            self.ppi.set_port_a_input(byte);
         } else {
             // port A an input, the PSG not read: nothing drives the bus, it floats high (Kevin
             // Thacker's acid test "psg inactive; PPI port A input, write PPI port A and read back")

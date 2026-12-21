@@ -272,14 +272,16 @@ impl Ppi {
         self.set_pin(PpiPin::B6, true);
     }
 
-    /// Drive port A's pins from an external source (the PSG, whose data bus
-    /// *is* port A on real hardware - see `psg.rs`) rather than from the
-    /// CPU. `Motherboard` calls this right after a PSG read bus cycle so
-    /// the byte is already sitting on port A by the time the CPU's `IN
-    /// A,(C)` reaches `execute_tick()`.
-    /// Whether port A drives the data bus shared with the PSG.
+    /// Whether port A is an output (the debugger shows it; the board reads
+    /// [`Ppi::port_a_driven`]).
     pub fn port_a_is_output(&self) -> bool {
         self.direction_a == PpiDirection::Output
+    }
+
+    /// What port A's pins drive on the data bus shared with the PSG: the byte the CPU last
+    /// wrote while the port is an output, nothing (high impedance) while it is an input.
+    pub fn port_a_driven(&self) -> Option<u8> {
+        self.port_a_is_output().then_some(self.port_a_latch)
     }
 
     /// The control word that set the ports' modes and directions (the inverse of a mode set).
@@ -356,11 +358,16 @@ impl Ppi {
         self.set_data_c_on_pins(self.port_c_latch & mask | PORT_C_FLOATING & !mask);
     }
 
-    /// The port A output latch (what the CPU last wrote).
+    /// The port A output latch (what the CPU last wrote), for a snapshot (the board reads
+    /// [`Ppi::port_a_driven`]).
     pub fn port_a_latch(&self) -> u8 {
         self.port_a_latch
     }
 
+    /// Port A's pins take the data bus's level (the PSG, whose data bus *is* port A on real
+    /// hardware - see `psg.rs`, the PPI's own drive, or both fighting). `Motherboard` calls this
+    /// right after a PSG bus cycle so the byte is already sitting on port A by the time the
+    /// CPU's `IN A,(C)` reaches `execute_tick()`.
     pub fn set_port_a_input(&mut self, value: u8) {
         self.set_data_a_on_pins(value);
     }

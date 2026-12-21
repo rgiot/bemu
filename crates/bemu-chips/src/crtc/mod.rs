@@ -504,8 +504,22 @@ impl<C: CrtcChip> Crtc<C> {
         }
     }
 
-    /// The motherboard tells where in the character clock this tick falls (every tick).
-    pub fn set_phase_ticks(&mut self, phase: u8) {
+    /// One tick of the board's clock (every tick, before the chip runs): the chip counts the
+    /// ticks since its CCLK pin last rose, its phase inside the character. It has no pin telling
+    /// it more: the count is the time elapsed since its own clock edge, which a real chip lives
+    /// through (its write setup and hold, its HSYNC part-way through a character).
+    pub fn clock_ticked(&mut self) {
+        let phase = if self.is_activated() {
+            0
+        } else {
+            self.core.phase_ticks.saturating_add(1)
+        };
+        self.set_phase_ticks(phase);
+    }
+
+    /// Where in the character clock this tick falls: see [`Crtc::clock_ticked`] (tests set it
+    /// directly).
+    fn set_phase_ticks(&mut self, phase: u8) {
         self.core.phase_ticks = phase;
         self.core.next_tick();
         if self.get_pin(CrtcPin::CS) || self.get_pin(CrtcPin::EN) || self.get_pin(CrtcPin::RW) {
