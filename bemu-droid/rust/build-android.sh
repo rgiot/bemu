@@ -4,6 +4,10 @@
 #
 #   bemu-droid/rust/build-android.sh [--debug] [ABI...]     (ABIs: arm64-v8a x86_64 armeabi-v7a x86)
 #
+# BEMU_TARGET_CPU tunes the arm64 library for one CPU (rustc's -C target-cpu, added to the features
+# of .cargo/config.toml), e.g. oryon-1 for the Snapdragon 8 Elite's Oryon cores (Realme GT 8 Pro):
+# it may crash on other phones. Give it its own CARGO_TARGET_DIR, or it rebuilds the generic one.
+#
 # Needs cargo-ndk (cargo install cargo-ndk), the Rust targets of the ABIs (rustup target add
 # aarch64-linux-android x86_64-linux-android) and the NDK (ANDROID_NDK_HOME, or ANDROID_HOME's ndk/).
 set -euo pipefail
@@ -38,6 +42,10 @@ flags=()
 [ "$profile" = release ] && flags+=(--release)
 targets=()
 for abi in "${abis[@]}"; do targets+=(-t "$abi"); done
+if [ -n "${BEMU_TARGET_CPU:-}" ]; then
+    # (an array given with --config is appended to the config file's)
+    flags+=(--config "target.aarch64-linux-android.rustflags=[\"-C\", \"target-cpu=$BEMU_TARGET_CPU\"]")
+fi
 
 cargo ndk "${targets[@]}" -P 26 -o "$here/../app/src/main/jniLibs" build "${flags[@]}"
 

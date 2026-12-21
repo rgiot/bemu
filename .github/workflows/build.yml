@@ -331,6 +331,23 @@ jobs:
           cp $apk/release/app-universal-release.apk dist/bemu-droid.apk
           cp $apk/release/app-arm64-v8a-release.apk dist/bemu-droid-arm64.apk
           cp bemu-droid/app/build/outputs/bundle/release/app-release.aab dist/bemu-droid.aab
+      # arm64 alone, tuned for the Oryon cores of the Snapdragon 8 Elite (Gen 5: Realme GT 8 Pro):
+      # Armv8.6 with i8mm and bf16, no SVE. It may crash on other phones: the generic APKs above
+      # stay the ones to install there. After them, as it rebuilds jniLibs; its own Cargo target
+      # directory keeps the generic build's cache.
+      - name: Build the APK for the Snapdragon 8 Elite (Oryon)
+        working-directory: bemu/bemu-droid
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          BEMU_ABIS: arm64-v8a
+          BEMU_TARGET_CPU: oryon-1
+        run: |
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.2.12479018"
+          export CARGO_TARGET_DIR="$PWD/rust/target-oryon"
+          ./gradlew --no-daemon assembleRelease
+          cp app/build/outputs/apk/release/app-arm64-v8a-release.apk ../dist/bemu-droid-oryon.apk
       - uses: actions/upload-artifact@v4
         with:
           name: bemu-android

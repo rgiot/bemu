@@ -100,6 +100,8 @@ The CI (`.github/workflows/build.yml`) builds the app and tests it:
 - The `android` job runs the Kotlin unit tests and the host tests. It uploads the `bemu-android` artifact:
   - `bemu-droid.apk` (universal);
   - `bemu-droid-arm64.apk` (about half the size, for most phones);
+  - `bemu-droid-oryon.apk` (arm64, tuned for the Snapdragon 8 Elite's Oryon cores, e.g. the Realme GT 8 Pro:
+    `BEMU_TARGET_CPU=oryon-1`, see `rust/build-android.sh`; it may crash on other phones);
   - `bemu-droid.aab` (for Google Play);
   - `bemu-droid-debug.apk`.
 - The `android-smoke` job installs the debug APK on an Android emulator and opens a disc as "Open with" would. It
