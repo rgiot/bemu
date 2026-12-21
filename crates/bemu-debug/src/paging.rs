@@ -86,13 +86,13 @@ impl Paging {
     /// Take the emulator's paging as the window's own.
     pub fn synchronise(&mut self, mb: &Motherboard) {
         let mmr = mb.mmr();
-        let rmr = mb.ga().rmr();
+        let rmr = mb.ga_rmr();
         self.ram_config = mmr & 7;
         self.page = (mmr >> 3) & 7;
         self.lower_rom = rmr & 4 == 0;
         self.upper_rom = rmr & 8 == 0;
         self.upper_number = mb.upper_rom_number();
-        if let Some(plus) = mb.ga().plus() {
+        if let Some(plus) = mb.ga_plus() {
             let rmr2 = plus.rmr2();
             self.lower_page = rmr2 & 7;
             self.lower_block = match (rmr2 >> 3) & 3 {
@@ -122,7 +122,7 @@ impl Paging {
             if block == 1 && mb.register_page_mapped() {
                 return Source::Registers;
             }
-            let lower_page = mb.ga().plus().map_or(0, |plus| plus.rmr2() & 7);
+            let lower_page = mb.ga_plus().map_or(0, |plus| plus.rmr2() & 7);
             return match mb.physical_address(block * 0x4000) {
                 bemu_chips::memory::PhysicalAddress::LowerRom { .. } if cartridge => {
                     Source::Cartridge(lower_page)
@@ -288,7 +288,7 @@ pub fn read_space(mb: &Motherboard, space: bemu_api::Space, offset: u32) -> Opti
         // a CPC+: the cartridge page RMR2 selects
         Space::Lower => match mb.any_cartridge() {
             Some(_) => {
-                let page = mb.ga().plus().map_or(0, |plus| plus.rmr2() & 7);
+                let page = mb.ga_plus().map_or(0, |plus| plus.rmr2() & 7);
                 mb.read_cartridge_byte(page, in_16k)
             }
             None => Some(mb.read_lower_rom_byte(in_16k)),
@@ -422,8 +422,8 @@ mod test {
                 }
                 // the emulator's paging (the lower ROM on after the reset): the same map
                 let followed = map(&follow, &mb);
-                own.lower_rom = mb.ga().rmr() & 4 == 0;
-                own.upper_rom = mb.ga().rmr() & 8 == 0;
+                own.lower_rom = mb.ga_rmr() & 4 == 0;
+                own.upper_rom = mb.ga_rmr() & 8 == 0;
                 assert_eq!(followed, map(&own, &mb), "&{mmr:02X}");
                 // under the lower ROM, writes go to the configuration's first bank
                 assert_eq!(followed[0].1, shift(banks[0]), "&{mmr:02X}");

@@ -17,15 +17,15 @@ fn main() {
         .unwrap();
     bemu::snapshot::load_sna(runner.motherboard_mut(), &sna).expect("load sna");
     let mb = runner.motherboard_mut();
-    mb.crtc_mut().start_write_log();
-    let mut last_ends = mb.crtc().line_ends;
+    mb.crtc_start_write_log();
+    let mut last_ends = mb.legacy().unwrap().1.line_ends;
     let mut started = false;
-    let mut prev_vs = mb.crtc().vsync();
+    let mut prev_vs = mb.crtc_vsync();
     let mut line_start = 0usize;
     let mut cur: Option<(u8, u8, bool)> = None;
     for t in 0..us * 16 {
         mb.tick();
-        let c = mb.crtc();
+        let c = mb.legacy().unwrap().1;
         let vs = c.vsync();
         if !started && vs && !prev_vs {
             started = true;
@@ -46,7 +46,7 @@ fn main() {
         }
     }
     // the register writes (C0 C4 C9 reg value), on stderr, to compare with CPCSE_TRACE_REG
-    for (c0, c4, c9, r, v) in mb.crtc_mut().take_write_log() {
+    for (c0, c4, c9, r, v) in mb.crtc_take_write_log() {
         eprintln!("WRITE R{r}<-{v} C0={c0} C4={c4} C9={c9}");
     }
 }

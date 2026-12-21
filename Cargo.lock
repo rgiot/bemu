@@ -755,7 +755,7 @@ dependencies = [
  "cpclib-cpr",
  "cpclib-disc",
  "cpclib-tokens",
- "delegate 0.5.1",
+ "delegate",
  "flate2",
  "lazy_static",
  "num",
@@ -813,7 +813,7 @@ dependencies = [
  "bemu-ext-willy",
  "bemu-media",
  "cpclib-bemu-api",
- "delegate 0.13.5",
+ "delegate",
  "image 0.23.14",
  "postcard",
  "serde",
@@ -2056,7 +2056,7 @@ dependencies = [
  "cpclib-xfer",
  "cpclib-z80emu",
  "custom_error",
- "delegate 0.13.5",
+ "delegate",
  "either",
  "getset",
  "paste",
@@ -2099,7 +2099,7 @@ dependencies = [
  "cpclib-tokens",
  "cpclib-z80flow",
  "custom_error",
- "delegate 0.13.5",
+ "delegate",
  "either",
  "enumflags2",
  "fs-err",
@@ -2190,7 +2190,7 @@ dependencies = [
  "cpclib-asm",
  "cpclib-common",
  "cpclib-tokens",
- "delegate 0.13.5",
+ "delegate",
  "fs-err",
  "serde",
 ]
@@ -2267,7 +2267,7 @@ dependencies = [
  "cpclib-runner",
  "cpclib-sna",
  "cpclib-xfertool",
- "delegate 0.13.5",
+ "delegate",
  "dircpy",
  "dot-writer",
  "either",
@@ -2326,7 +2326,7 @@ dependencies = [
  "cpclib-basic",
  "cpclib-common",
  "cpclib-image",
- "delegate 0.13.5",
+ "delegate",
  "owo-colors 4.3.0",
  "paste",
 ]
@@ -2336,7 +2336,7 @@ name = "cpclib-chunks"
 version = "0.11.0"
 dependencies = [
  "cpclib-common",
- "delegate 0.13.5",
+ "delegate",
  "nutype",
  "strum 0.28.0",
 ]
@@ -2466,7 +2466,7 @@ dependencies = [
  "cpclib-common",
  "cpclib-tokens",
  "custom_error",
- "delegate 0.13.5",
+ "delegate",
  "either",
  "enumn",
  "fs-err",
@@ -2482,7 +2482,7 @@ version = "0.11.0"
 dependencies = [
  "cpclib-common",
  "cpclib-disc",
- "delegate 0.13.5",
+ "delegate",
  "either",
  "fs-err",
 ]
@@ -2495,7 +2495,7 @@ dependencies = [
  "as-slice",
  "cpclib-common",
  "cpclib-files",
- "delegate 0.13.5",
+ "delegate",
  "fs-err",
  "gif 0.14.2",
  "gif-dispose",
@@ -2562,7 +2562,7 @@ dependencies = [
  "cpclib-asm",
  "cpclib-common",
  "cpclib-csl",
- "delegate 0.13.5",
+ "delegate",
  "directories",
  "enigo",
  "flate2",
@@ -2593,7 +2593,7 @@ dependencies = [
  "cpclib-build-argv-derive",
  "cpclib-chunks",
  "cpclib-common",
- "delegate 0.13.5",
+ "delegate",
  "fs-err",
  "nutype",
  "serde",
@@ -2621,7 +2621,7 @@ dependencies = [
  "cfg-if",
  "cpclib-common",
  "cpclib-sna",
- "delegate 0.13.5",
+ "delegate",
  "either",
  "memchr",
  "ordered-float",
@@ -2643,7 +2643,7 @@ dependencies = [
  "cpclib-disc",
  "cpclib-sna",
  "custom_error",
- "delegate 0.13.5",
+ "delegate",
  "either",
  "fs-err",
  "getset",
@@ -2665,7 +2665,7 @@ dependencies = [
  "cpclib-sna",
  "cpclib-xfer",
  "custom_error",
- "delegate 0.13.5",
+ "delegate",
  "either",
  "getset",
  "path-absolutize",
@@ -2685,7 +2685,7 @@ dependencies = [
  "cpclib-common",
  "cpclib-sna",
  "cpclib-tokens",
- "delegate 0.13.5",
+ "delegate",
  "either",
  "paste",
 ]
@@ -3588,17 +3588,6 @@ name = "deflate64"
 version = "0.1.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ac6b926516df9c60bfa16e107b21086399f8285a44ca9711344b9e553c5146e2"
-
-[[package]]
-name = "delegate"
-version = "0.5.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d9521a61c2b177e0515b69dd1bd0f396a6b322832c54b4ba03cd33030ff6014b"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 1.0.71",
-]
 
 [[package]]
 name = "delegate"

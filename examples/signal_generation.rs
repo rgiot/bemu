@@ -91,14 +91,14 @@ impl TickCollector {
     fn collect(&mut self, motherboard: &Motherboard) {
         for (idx, pin_data) in self.pins.iter().enumerate() {
             let data: PinData = match pin_data.0 {
-                PinEnum::Ga(pin) => motherboard.ga().get_pin(pin).into(),
+                PinEnum::Ga(pin) => motherboard.legacy().unwrap().0.get_pin(pin).into(),
                 PinEnum::Cpu(pin) => motherboard.cpu().get_pin(pin).into(),
-                PinEnum::Crtc(pin) => motherboard.crtc().get_pin(pin).into(),
+                PinEnum::Crtc(pin) => motherboard.crtc_pin(pin).into(),
 
                 PinEnum::CpuAddr => motherboard.cpu().get_address_from_pins().into(),
                 PinEnum::CpuData => (motherboard.cpu().get_data_from_pins() as u16).into(),
 
-                PinEnum::CrtcAddr => motherboard.crtc().get_address_from_pins().into(),
+                PinEnum::CrtcAddr => motherboard.legacy().unwrap().1.get_address_from_pins().into(),
 
                 PinEnum::CpuState => motherboard.cpu().next_state().to_string().into(),
             };
@@ -275,7 +275,7 @@ fn main() {
     let mut motherboard = MotherboardBuilder::default()
         .disable_lower_rom()
         .disable_upper_rom()
-        .build();
+        .build_legacy();
 
     motherboard.set_sp(0x8000);
     motherboard.set_pc(0x1000);

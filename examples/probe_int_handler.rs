@@ -34,7 +34,7 @@ fn main() {
             .map(|i| format!("{:02X}", mb.read_byte(pc.wrapping_add(i))))
             .collect();
         let t0 = mb.t_state_counter().value();
-        let c = mb.crtc().hcc;
+        let c = mb.crtc_counters().hcc;
         mb.execute_next_opcode_no_video();
         let dt = mb.t_state_counter().value() - t0;
         println!("{pc:04X}: {:<12} {dt:3}T  (C0={c})", b.join(" "));

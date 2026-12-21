@@ -22,7 +22,7 @@ fn main() {
     while mb.t_state_counter().value() / 4 < start + length {
         let pc = mb.pc();
         mb.execute_next_opcode_no_video();
-        let c = mb.crtc().counters();
+        let c = mb.crtc_counters();
         if show_vma && (c.vcc, c.vlc) != last_line {
             last_line = (c.vcc, c.vlc);
             println!(
@@ -30,7 +30,7 @@ fn main() {
                 c.vcc,
                 c.vlc,
                 c.hcc,
-                mb.crtc().vma()
+                mb.crtc_vma()
             );
         }
         for access in mb.take_bus_accesses() {

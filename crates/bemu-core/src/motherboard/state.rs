@@ -8,12 +8,12 @@ use bemu_chips::expansion_port::DeviceState;
 
 /// The encoding of [`Motherboard::save_state`]: a state of another version is refused (the
 /// snapshot then loads from its standard chunks only).
-pub const STATE_VERSION: u32 = 9;
+pub const STATE_VERSION: u32 = 10;
 
 /// The tape deck's head, as saved: index, remaining, level, PLAY down.
-type SavedHead = Option<(u64, i64, bool, bool)>;
+pub(crate) type SavedHead = Option<(u64, i64, bool, bool)>;
 
-impl Board<Legacy> {
+impl<V: VideoChips> Board<V> {
     /// The state of the chips and of the board, without the RAM, the media (discs, tape: but
     /// where the tape's head is), the cards' own state and the host's side (logs, watches, hooks).
     pub fn save_state(&self) -> Vec<u8> {
@@ -38,9 +38,13 @@ impl Board<Legacy> {
         states.iter().try_for_each(|state| state.replayable())
     }
 
-    /// Back to a state of [`Motherboard::save_state`]. The RAM, the media, the ROMs and the host's
-    /// side are left as they are.
-    pub fn restore_state(&mut self, bytes: &[u8]) -> Result<(), String> {
+    /// The board and the tape's head a state of a board on the video part `W` holds, if this
+    /// machine can take it: what [`Self::restore_state`] restores, and what tells before a
+    /// restore on another board ([`Motherboard::restore_state`]) that it will be taken.
+    pub(crate) fn decode_state<W: VideoChips>(
+        &self,
+        bytes: &[u8],
+    ) -> Result<(Board<W>, SavedHead), String> {
         let (version, rest) = postcard::take_from_bytes::<u32>(bytes)
             .map_err(|e| format!("not a bemu state: {e}"))?;
         if version != STATE_VERSION {
@@ -48,7 +52,7 @@ impl Board<Legacy> {
                 "a bemu state of version {version}, this bemu reads version {STATE_VERSION}"
             ));
         }
-        let (saved, rest): (Board<Legacy>, _) = postcard::take_from_bytes(rest)
+        let (saved, rest): (Board<W>, _) = postcard::take_from_bytes(rest)
             .map_err(|e| format!("a damaged bemu state: {e}"))?;
         let head: SavedHead =
             postcard::from_bytes(rest).map_err(|e| format!("a damaged bemu state: {e}"))?;
@@ -63,6 +67,13 @@ impl Board<Legacy> {
         if self.large_ram_expansion.is_some() != saved.large_ram_expansion.is_some() {
             return Err("the state is of a machine with another RAM expansion".to_owned());
         }
+        Ok((saved, head))
+    }
+
+    /// Back to a state of [`Motherboard::save_state`]. The RAM, the media, the ROMs and the host's
+    /// side are left as they are.
+    pub fn restore_state(&mut self, bytes: &[u8]) -> Result<(), String> {
+        let (saved, head) = self.decode_state::<V>(bytes)?;
         // Every field named: one added to the board has to be told here what a restore does
         // with it.
         let Board {
@@ -106,6 +117,7 @@ impl Board<Legacy> {
             sync_watch: _,
             model,
             crtc_before_plus,
+            ga_type,
             ram_banking,
             disc_interface,
             keyboard_layout,
@@ -130,9 +142,9 @@ impl Board<Legacy> {
         self.cpu = cpu;
         self.video_read = video_read;
         // whether the pixels are made is the host's choice, not the machine's
-        let shown = self.video.ga.video();
+        let shown = self.video.ga_video();
         self.video = video;
-        self.video.ga.set_video(shown);
+        self.video.ga_set_video(shown);
         self.pal = pal;
         self.ppi = ppi;
         self.rom_selector = rom_selector;
@@ -164,6 +176,7 @@ impl Board<Legacy> {
         self.keyboard = keyboard;
         self.model = model;
         self.crtc_before_plus = crtc_before_plus;
+        self.ga_type = ga_type;
         self.ram_banking = ram_banking;
         self.disc_interface = disc_interface;
         self.keyboard_layout = keyboard_layout;
@@ -177,8 +190,7 @@ impl Board<Legacy> {
     pub fn state_parts(&self) -> Vec<(&'static str, Vec<u8>)> {
         vec![
             ("cpu", postcard::to_allocvec(&self.cpu).expect("encodes")),
-            ("crtc", postcard::to_allocvec(&self.video.crtc).expect("encodes")),
-            ("ga", postcard::to_allocvec(&self.video.ga).expect("encodes")),
+            ("video", postcard::to_allocvec(&self.video).expect("encodes")),
             ("pal", postcard::to_allocvec(&self.pal).expect("encodes")),
             ("ppi", postcard::to_allocvec(&self.ppi).expect("encodes")),
             ("rom_selector", postcard::to_allocvec(&self.rom_selector).expect("encodes")),
@@ -205,6 +217,7 @@ impl Board<Legacy> {
             ("keyboard", postcard::to_allocvec(&self.keyboard).expect("encodes")),
             ("model", postcard::to_allocvec(&self.model).expect("encodes")),
             ("crtc_before_plus", postcard::to_allocvec(&self.crtc_before_plus).expect("encodes")),
+            ("ga_type", postcard::to_allocvec(&self.ga_type).expect("encodes")),
             ("ram_banking", postcard::to_allocvec(&self.ram_banking).expect("encodes")),
             ("disc_interface", postcard::to_allocvec(&self.disc_interface).expect("encodes")),
             ("keyboard_layout", postcard::to_allocvec(&self.keyboard_layout).expect("encodes")),
@@ -358,7 +371,7 @@ mod test {
     /// machine left as it was.
     #[test]
     fn a_refused_state_changes_nothing() {
-        let mut plus = MotherboardBuilder::default().set_model(CpcModel::Cpc6128Plus).build().into_board();
+        let mut plus = MotherboardBuilder::default().set_model(CpcModel::Cpc6128Plus).build_legacy().into_board();
         run(&mut plus, 1_000_000);
         let mut machine = Motherboard::default();
         run(&mut machine, 1_234_567);
@@ -430,7 +443,7 @@ mod test {
     /// The same on a 6128+: its ASIC (the cartridge's boot, the palette, the interrupts).
     #[test]
     fn a_restored_plus_runs_on_as_the_original() {
-        restored_runs_on(|| MotherboardBuilder::default().set_model(CpcModel::Cpc6128Plus).build().into_board());
+        restored_runs_on(|| MotherboardBuilder::default().set_model(CpcModel::Cpc6128Plus).build_legacy().into_board());
     }
 
     fn restored_runs_on(new: impl Fn() -> Motherboard) {

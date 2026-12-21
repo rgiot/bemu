@@ -4,12 +4,8 @@
 use bemu::motherboard::{Motherboard, MotherboardBuilder};
 
 fn clock(mb: &Motherboard) -> String {
-    format!("{:#?}", mb.ga())
-        .lines()
-        .find(|l| l.trim_start().starts_with("clock:"))
-        .unwrap()
-        .trim()
-        .to_owned()
+    // the Gate Array's sequencer
+    format!("period {}", mb.ga_period())
 }
 
 #[test]

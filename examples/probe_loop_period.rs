@@ -10,13 +10,13 @@ fn main() {
     let base = std::path::Path::new(&path).parent().unwrap().to_path_buf();
     runner.run_text(&text, &base).expect("csl");
     let mb = runner.motherboard_mut();
-    mb.crtc_mut().start_write_log();
+    mb.crtc_start_write_log();
     let (mut t, mut prev_vs, mut last_vs, mut last_r0, mut seen) =
-        (0u64, mb.crtc().vsync(), 0u64, 0u64, 0);
+        (0u64, mb.crtc_vsync(), 0u64, 0u64, 0);
     while seen < n {
         mb.tick();
         t += 1;
-        let vs = mb.crtc().vsync();
+        let vs = mb.crtc_vsync();
         if vs && !prev_vs {
             println!("VSYNC at {t} (+{})", t - last_vs);
             last_vs = t;
@@ -24,7 +24,7 @@ fn main() {
         }
         prev_vs = vs;
         let mut first = true;
-        for (_, _, _, r, v) in mb.crtc_mut().take_write_log() {
+        for (_, _, _, r, v) in mb.crtc_take_write_log() {
             if r == 0 && v == 0 && first && t - last_r0 > 100 {
                 println!("  R0<-0 at {t} (+{})", t - last_r0);
                 last_r0 = t;

@@ -17,10 +17,10 @@ fn main() {
     let base = std::path::Path::new(&path).parent().unwrap().to_path_buf();
     runner.run_text(&text, &base).expect("csl");
     let mb = runner.motherboard_mut();
-    println!("gate array: {:?}", mb.ga().gate_array_type());
+    println!("gate array: {:?}", mb.gate_array_type());
     let mut monitor = Monitor::default();
     let mut printed_palette = false;
-    mb.crtc_mut().start_write_log();
+    mb.crtc_start_write_log();
     let mut writes_shown = false;
     let mut frames = 0;
     while frames < 2 {
@@ -34,8 +34,7 @@ fn main() {
             if y == line && !printed_palette && px >= from {
                 printed_palette = true;
                 let pal: Vec<String> = mb
-                    .ga()
-                    .palette()
+                    .ga_inks()
                     .iter()
                     .enumerate()
                     .map(|(i, ink)| {
@@ -50,7 +49,7 @@ fn main() {
                     .collect();
                 println!("palette: {}", pal.join(" "));
             }
-            let writes = mb.crtc_mut().take_write_log();
+            let writes = mb.crtc_take_write_log();
             if y == line || y + 1 == line {
                 for (c0, c4, c9, r, v) in writes {
                     println!(
@@ -61,7 +60,7 @@ fn main() {
                     writes_shown = true;
                     println!(
                         "R0..R3 at line start: {:?}",
-                        (0..4).map(|r| mb.crtc().regs_r(r)).collect::<Vec<_>>()
+                        (0..4).map(|r| mb.crtc_regs_r(r)).collect::<Vec<_>>()
                     );
                 }
             }
@@ -71,14 +70,14 @@ fn main() {
                     rgb.r(),
                     rgb.g(),
                     rgb.b(),
-                    mb.ga().get_pin(GateArrayPin::DISPEN) as u8,
-                    mb.ga().hsync_ga() as u8,
-                    mb.ga().active_video_mode(),
-                    mb.ga().next_video_mode(),
-                    mb.ga().rmr(),
-                    mb.crtc().hsync() as u8,
-                    mb.crtc().hcc,
-                    mb.crtc().get_pin(bemu::crtc::CrtcPin::DE) as u8
+                    mb.legacy().unwrap().0.get_pin(GateArrayPin::DISPEN) as u8,
+                    mb.legacy().unwrap().0.hsync_ga() as u8,
+                    mb.legacy().unwrap().0.active_video_mode(),
+                    mb.legacy().unwrap().0.next_video_mode(),
+                    mb.ga_rmr(),
+                    mb.crtc_hsync() as u8,
+                    mb.crtc_counters().hcc,
+                    mb.crtc_pin(bemu::crtc::CrtcPin::DE) as u8
                 );
             }
         }

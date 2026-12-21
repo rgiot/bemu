@@ -19,7 +19,7 @@ fn main() {
     let mut line = String::new();
     while n < skip + lines {
         mb.tick();
-        let c = mb.crtc();
+        let c = mb.legacy().unwrap().1;
         let hcc = c.hcc;
         if hcc != last_hcc && hcc == 0 {
             if n >= skip && !line.is_empty() {

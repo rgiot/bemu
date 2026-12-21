@@ -19,8 +19,8 @@ fn execute_program(load: u16, exec: u16, test: &[u8]) -> Motherboard {
         .disable_upper_rom()
         .build();
 
-    assert_eq!(VideoMode::Mode0, motherboard.ga().active_video_mode());
-    assert_eq!(VideoMode::Mode0, motherboard.ga().next_video_mode());
+    assert_eq!(VideoMode::Mode0, VideoMode::from(motherboard.ga_mode()));
+    assert_eq!(VideoMode::Mode0, VideoMode::from(motherboard.ga_next_mode()));
 
     motherboard.write_buffer(load, test);
     motherboard.cpu_mut().reg16_mut(Reg16::Pc).set(exec);
@@ -841,8 +841,8 @@ fn execute_out1() {
     // wait (too much) to be sure screen mode changed
     let motherboard = execute_program(0x4000, 0x4000, code);
 
-    assert_eq!(VideoMode::Mode0, motherboard.ga().active_video_mode());
-    assert_eq!(VideoMode::Mode0, motherboard.ga().next_video_mode());
+    assert_eq!(VideoMode::Mode0, VideoMode::from(motherboard.ga_mode()));
+    assert_eq!(VideoMode::Mode0, VideoMode::from(motherboard.ga_next_mode()));
 
     let code = dbg!(cpclib_macros::assemble!(
         "
@@ -855,8 +855,8 @@ fn execute_out1() {
     // wait (too much) to be sure screen mode changed
     let motherboard = execute_program(0x4000, 0x4000, code);
 
-    assert_eq!(VideoMode::Mode0, motherboard.ga().active_video_mode());
-    assert_eq!(VideoMode::Mode0, motherboard.ga().next_video_mode());
+    assert_eq!(VideoMode::Mode0, VideoMode::from(motherboard.ga_mode()));
+    assert_eq!(VideoMode::Mode0, VideoMode::from(motherboard.ga_next_mode()));
 
     let code = dbg!(cpclib_macros::assemble!(
         "
@@ -870,8 +870,8 @@ fn execute_out1() {
     // wait (too much) to be sure screen mode changed
     let motherboard = execute_program(0x4000, 0x4000, code);
 
-    assert_eq!(VideoMode::Mode0, motherboard.ga().active_video_mode());
-    assert_eq!(VideoMode::Mode2, motherboard.ga().next_video_mode());
+    assert_eq!(VideoMode::Mode0, VideoMode::from(motherboard.ga_mode()));
+    assert_eq!(VideoMode::Mode2, VideoMode::from(motherboard.ga_next_mode()));
 }
 
 #[test]
@@ -892,7 +892,7 @@ fn execute_out2() {
     );
 
     let motherboard = execute_program(0x4000, 0x4000, code);
-    assert_eq!(Ink::from(26), motherboard.ga().palette()[0]);
+    assert_eq!(Ink::from(26), motherboard.ga_inks()[0]);
 }
 
 #[test]
@@ -910,7 +910,7 @@ fn execute_out3() {
     );
 
     let motherboard = execute_program(0x4000, 0x4000, code);
-    assert_eq!(6, motherboard.crtc().ar());
+    assert_eq!(6, motherboard.crtc_selected_register());
 }
 
 #[test]
@@ -931,7 +931,7 @@ fn execute_out4() {
     );
 
     let motherboard = execute_program(0x4000, 0x4000, code);
-    assert_eq!(10, motherboard.crtc().r6());
+    assert_eq!(10, motherboard.crtc_regs_r(6));
 }
 
 #[test]
@@ -954,7 +954,7 @@ table
     );
 
     let motherboard = execute_program(0x4000, 0x4000, code);
-    assert_eq!(Ink::from(26), motherboard.ga().palette()[0]);
+    assert_eq!(Ink::from(26), motherboard.ga_inks()[0]);
     assert_eq!(motherboard.cpu().b(), 0x7f);
 
     assert_eq!(motherboard.cpu().hl(), 0x5000 - 1);

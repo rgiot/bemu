@@ -16,10 +16,10 @@ fn main() {
     let base = std::path::Path::new(&path).parent().unwrap().to_path_buf();
     runner.run_text(&text, &base).expect("csl");
     let mb = runner.motherboard_mut();
-    let mut prev_vs = mb.crtc().vsync();
+    let mut prev_vs = mb.crtc_vsync();
     loop {
         mb.tick();
-        let vs = mb.crtc().vsync();
+        let vs = mb.crtc_vsync();
         if vs && !prev_vs {
             break;
         }
@@ -35,7 +35,7 @@ fn main() {
         if tick >= from && tick < to {
             cols.push((rgb.r() as u8, rgb.g() as u8, rgb.b() as u8));
         }
-        let hcc = mb.crtc().hcc;
+        let hcc = mb.crtc_counters().hcc;
         if hcc == 0 && last_hcc != 0 {
             let mut changes = 0;
             let mut fast = 0;

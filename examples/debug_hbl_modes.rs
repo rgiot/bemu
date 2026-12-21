@@ -34,7 +34,7 @@ fn main() {
     }
     let mb = runner.motherboard_mut();
     let regs = |mb: &bemu::motherboard::Motherboard| {
-        let c = mb.crtc();
+        let c = mb.legacy().unwrap().1;
         [
             c.r0(),
             c.r1(),
@@ -69,9 +69,9 @@ fn main() {
     }
     let mut last = (
         regs(mb),
-        mb.ga().next_video_mode(),
-        mb.ga().active_video_mode(),
-        mb.ga().hsync_ends(),
+        mb.legacy().unwrap().0.next_video_mode(),
+        mb.legacy().unwrap().0.active_video_mode(),
+        mb.legacy().unwrap().0.hsync_ends(),
     );
     println!(
         "start PC={:04X} regs R0-R7,R9={:?} next={:?} active={:?}",
@@ -111,7 +111,7 @@ fn main() {
                 let (t, de) = call_t.take().unwrap();
                 delays.push((de, mb.nops_counter().value() as u64 - t));
             }
-            let vs = mb.crtc().vsync();
+            let vs = mb.crtc_vsync();
             if vs && !vs_prev {
                 vs_rise = mb.nops_counter().value() as u64;
             }
@@ -141,9 +141,9 @@ fn main() {
         mb.execute_next_opcode_no_video();
         let now = (
             regs(mb),
-            mb.ga().next_video_mode(),
-            mb.ga().active_video_mode(),
-            mb.ga().hsync_ends(),
+            mb.legacy().unwrap().0.next_video_mode(),
+            mb.legacy().unwrap().0.active_video_mode(),
+            mb.legacy().unwrap().0.hsync_ends(),
         );
         if (now.0, now.1, now.2) != (last.0, last.1, last.2) {
             println!(

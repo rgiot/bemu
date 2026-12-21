@@ -16,7 +16,7 @@ fn main() {
     let mut shown = 0;
     for t in 0..ticks {
         mb.tick();
-        let c = mb.crtc();
+        let c = mb.legacy().unwrap().1;
         let r9 = if std::env::var("WITH_R9").is_ok() {
             c.r9()
         } else {

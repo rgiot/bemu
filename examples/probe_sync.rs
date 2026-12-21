@@ -18,7 +18,7 @@ fn main() {
     let mut sets: BTreeMap<[u8; 8], u64> = BTreeMap::new();
     for _ in 0..ticks {
         let (_rgb, sync) = mb.tick();
-        let c = mb.crtc();
+        let c = mb.legacy().unwrap().1;
         if c.hcc > 63 {
             overflow_ticks += 1;
         }

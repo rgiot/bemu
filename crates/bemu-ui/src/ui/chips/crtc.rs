@@ -4,9 +4,8 @@ use super::*;
 
 /// The CRTC: the counters' flags and what the registers make (timings, screen address).
 pub fn crtc(ui: &mut egui::Ui, mb: &Motherboard) {
-    let crtc = mb.crtc();
-    let r = crtc.registers();
-    let counters = crtc.counters();
+    let r = mb.crtc_registers();
+    let counters = mb.crtc_counters();
     let line_us = u32::from(r[0]) + 1;
     let char_lines = u32::from(r[9] & 0x1f) + 1;
     let frame_lines = (u32::from(r[4] & 0x7f) + 1) * char_lines + u32::from(r[5] & 0x1f);
@@ -69,9 +68,8 @@ pub fn crtc(ui: &mut egui::Ui, mb: &Motherboard) {
 /// the reasons below.
 pub(crate) fn crtc_registers(ui: &mut egui::Ui, mb: &Motherboard) {
     use cpclib_dap::inspect::CrtcSeverity;
-    let crtc = mb.crtc();
-    let registers = crtc.registers();
-    let selected = usize::from(crtc.selected_register());
+    let registers = mb.crtc_registers();
+    let selected = usize::from(mb.crtc_selected_register());
     let warnings = cpclib_dap::inspect::validate_crtc(&registers);
     let values: Vec<u32> = registers.iter().map(|&r| u32::from(r)).collect();
     let heat = crate::ui::heat::watch(ui, "crtc-registers", 0, mb, &values);
@@ -203,9 +201,8 @@ pub(crate) fn follow_registers(
 pub(crate) fn beam_map(ui: &mut egui::Ui, mb: &Motherboard) {
     const X: f32 = 4.0; // pixels per µs
     const Y: f32 = 1.0; // pixels per line
-    let crtc = mb.crtc();
-    let r = crtc.registers();
-    let c = crtc.counters();
+    let r = mb.crtc_registers();
+    let c = mb.crtc_counters();
     let char_lines = u32::from(r[9] & 0x1f) + 1;
     let width = u32::from(r[0]) + 1;
     let lines = ((u32::from(r[4] & 0x7f) + 1) * char_lines + u32::from(r[5] & 0x1f)).max(1);

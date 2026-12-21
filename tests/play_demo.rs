@@ -52,7 +52,7 @@ fn bnd4_package_boots_into_its_menu() {
     // BASIC's own boot screen is Mode 1 with the firmware running from
     // lower ROM (PC < 0x4000); the menu takes over both.
     assert_eq!(
-        motherboard.ga().current_mode(),
+        VideoMode::from(motherboard.ga_mode()),
         VideoMode::Mode2,
         "the menu never took over the screen"
     );

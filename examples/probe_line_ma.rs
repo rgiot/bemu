@@ -19,7 +19,7 @@ fn main() {
     while ticks / 16 < to {
         mb.tick();
         ticks += 1;
-        let c = mb.crtc();
+        let c = mb.legacy().unwrap().1;
         if c.hcc != last_c0 && c.hcc == 0 && ticks / 16 >= from {
             println!(
                 "us={} C4={} C9={} ma={:04x}",

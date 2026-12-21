@@ -12,18 +12,16 @@ pub fn gate_array(ui: &mut egui::Ui, mb: &Motherboard, bus: &mut CommandBus) {
 
 /// The chip and the screen mode, a button per mode (`ga-set-mode`, from the next line).
 pub(super) fn ga_mode(ui: &mut egui::Ui, mb: &Motherboard, bus: &mut CommandBus) {
-    let ga = mb.ga();
-    let mode = |mode: bemu_chips::ga::VideoMode| mode as u8;
     ui.horizontal(|ui| {
         ui.label(format!(
             "{}: mode",
-            match (ga.plus(), ga.gate_array_type()) {
+            match (mb.ga_plus(), mb.gate_array_type()) {
                 (Some(_), _) => "ASIC",
                 (None, bemu_chips::ga::GateArrayType::Ga40010) => "40010",
                 _ => "40007/40008",
             }
         ));
-        let active = mode(ga.active_video_mode());
+        let active = mb.ga_mode();
         for wanted in 0..4u8 {
             if ui
                 .selectable_label(active == wanted, wanted.to_string())
@@ -37,8 +35,8 @@ pub(super) fn ga_mode(ui: &mut egui::Ui, mb: &Motherboard, bus: &mut CommandBus)
                 }
             }
         }
-        if mode(ga.next_video_mode()) != active {
-            ui.weak(format!("(next line: mode {})", mode(ga.next_video_mode())));
+        if mb.ga_next_mode() != active {
+            ui.weak(format!("(next line: mode {})", mb.ga_next_mode()));
         }
     });
 }
@@ -46,9 +44,8 @@ pub(super) fn ga_mode(ui: &mut egui::Ui, mb: &Motherboard, bus: &mut CommandBus)
 /// The 16 pens and the border, each a swatch that opens the 27 inks (`ga-set-ink`).
 fn ga_inks(ui: &mut egui::Ui, mb: &Motherboard, bus: &mut CommandBus) {
     use crate::ui::widgets::{ink_picker, Picked};
-    let ga = mb.ga();
-    let palette = ga.palette();
-    let pen = ga.selected_pen();
+    let palette = mb.ga_inks();
+    let pen = mb.ga_selected_pen();
     let values: Vec<u32> = palette.iter().map(|ink| u32::from(ink.number())).collect();
     let heat = crate::ui::heat::watch(ui, "ga-inks", 0, mb, &values);
     ui.weak("A click on a pen gives it another ink, until the program writes it again")
@@ -103,9 +100,8 @@ fn ga_inks(ui: &mut egui::Ui, mb: &Motherboard, bus: &mut CommandBus) {
 
 /// The selected pen, RMR decoded, the upper ROM, the interrupt counter.
 pub(super) fn ga_state(ui: &mut egui::Ui, mb: &Motherboard) {
-    let ga = mb.ga();
-    let pen = ga.selected_pen();
-    let rmr = ga.rmr();
+    let pen = mb.ga_selected_pen();
+    let rmr = mb.ga_rmr();
     egui::Grid::new("ga-state").striped(true).show(ui, |ui| {
         ui.label("Selected pen");
         ui.monospace(if pen == 16 {
@@ -126,7 +122,7 @@ pub(super) fn ga_state(ui: &mut egui::Ui, mb: &Motherboard) {
         ui.monospace(format!("{}", mb.upper_rom_number()));
         ui.end_row();
         ui.label("Interrupt counter (R52)");
-        ui.monospace(format!("{} / 52", ga.r52()));
+        ui.monospace(format!("{} / 52", mb.ga_r52()));
         ui.end_row();
     });
 }

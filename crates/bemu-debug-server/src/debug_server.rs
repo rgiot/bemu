@@ -1904,7 +1904,7 @@ impl DebugServer {
             ticks: (motherboard.t_state_counter().value() / T_STATES_PER_NOP) as u64,
             paused: self.paused,
             cpc_model: motherboard.model().name().to_string(),
-            crtc_type: motherboard.crtc().crtc_type().number(),
+            crtc_type: motherboard.crtc_type().number(),
             autotyping: !self.typing.is_empty() || self.typed_pressed.is_some(),
             autotype_remaining: self.typing.len() as u64,
             ram_apply_seq: self.ram_seq,
@@ -1933,19 +1933,19 @@ impl DebugServer {
     }
 
     fn crtc_state(&self, motherboard: &Motherboard) -> Crtc {
-        let crtc = motherboard.crtc();
+        let c = motherboard.crtc_counters();
         Crtc {
-            crtc_type: crtc.crtc_type().number(),
-            regs: (0..14).map(|r| crtc.do_read_register(r)).collect(),
-            selected_reg: crtc.selected_register(),
+            crtc_type: motherboard.crtc_type().number(),
+            regs: (0..14).map(|r| motherboard.crtc_do_read_register(r)).collect(),
+            selected_reg: motherboard.crtc_selected_register(),
             // Extension: the counters (C0, C4, C9, VSYNC, R5 adjust) and
             // the address the CRTC outputs.
-            hcc: crtc.hcc,
-            vcc: crtc.vcc.value(),
-            vlc: crtc.vlc.value(),
-            vsc: crtc.vsc,
-            vtac: crtc.vtac,
-            ma: crtc.vma(),
+            hcc: c.hcc,
+            vcc: c.vcc,
+            vlc: c.vlc,
+            vsc: c.vsc,
+            vtac: c.vtac,
+            ma: motherboard.crtc_vma(),
             rasterline: self.beam.map(|beam| beam.line as u64),
         }
     }
@@ -2616,7 +2616,7 @@ impl DebugServer {
     /// `GET /api/config`.
     fn get_config(&self, motherboard: &Motherboard) -> Config {
         Config {
-            crtc_type: motherboard.crtc().crtc_type().number(),
+            crtc_type: motherboard.crtc_type().number(),
             paused: self.paused,
             history_size: self.history_size as u64,
         }
@@ -3292,31 +3292,25 @@ fn ga(motherboard: &Motherboard) -> Value {
 }
 
 fn ga_state(motherboard: &Motherboard) -> GateArray {
-    use bemu_chips::ga::VideoMode;
-    let ga = motherboard.ga();
-    let palette = ga.palette();
+    let palette = motherboard.ga_inks();
     let mmr = motherboard.mmr();
+    let (lower_rom, upper_rom) = motherboard.ga_roms_paged();
     GateArray {
-        mode: match ga.active_video_mode() {
-            VideoMode::Mode0 => 0,
-            VideoMode::Mode1 => 1,
-            VideoMode::Mode2 => 2,
-            VideoMode::Mode3 => 3,
-        },
-        pen: ga.selected_pen(),
+        mode: motherboard.ga_mode(),
+        pen: motherboard.ga_selected_pen(),
         // The hardware colour numbers (0x40 | n is the INKR write).
         border_idx: palette[16].hardware_number(),
         border_rgb: rgb(palette[16].into()),
         ink_idx: palette[..16].iter().map(|ink| ink.hardware_number()).collect(),
         ink_rgb: palette[..16].iter().map(|&ink| rgb(ink.into())).collect(),
-        rmr: ga.rmr(),
+        rmr: motherboard.ga_rmr(),
         ram_mode: mmr & 7,
         ram_page: (mmr >> 3) & 7,
         // Extension: firmware ink numbers, ROM enables, interrupt counter.
         ink_firmware: palette.iter().map(|ink| ink.number()).collect(),
-        lower_rom: ga.lower_rom_pagging().is_enabled(),
-        upper_rom: ga.upper_rom_pagging().is_enabled(),
-        r52: ga.r52(),
+        lower_rom,
+        upper_rom,
+        r52: motherboard.ga_r52(),
     }
 }
 
@@ -3444,11 +3438,11 @@ fn memmap_state(motherboard: &Motherboard, paging: &bemu_debug::paging::Paging) 
         })
         .collect();
     let (mmr, rmr) = if paging.follow {
-        (motherboard.mmr(), motherboard.ga().rmr())
+        (motherboard.mmr(), motherboard.ga_rmr())
     } else {
         // the values that would page it: the RAM's, and RMR's ROM bits (set: disabled)
         let mmr = 0xc0 | ((paging.page & 7) << 3) | paging.ram_config;
-        let rmr = (motherboard.ga().rmr() & !0x0c)
+        let rmr = (motherboard.ga_rmr() & !0x0c)
             | if paging.lower_rom { 0 } else { 0x04 }
             | if paging.upper_rom { 0 } else { 0x08 };
         (mmr, rmr)
@@ -3636,15 +3630,15 @@ impl MachineContext<'_> {
         let motherboard = self.motherboard;
         let flags = motherboard.cpu().reg8(Reg8::F).get();
         let flag = |bit: u8, set: bool| Some(((flags >> bit & 1 == 1) == set) as i64);
-        let crtc = motherboard.crtc();
+        let c = motherboard.crtc_counters();
         let mmr = motherboard.mmr();
-        let ga = motherboard.ga();
-        let rmr2 = ga.plus().map(|plus| plus.rmr2());
+        let (lower_rom, upper_rom) = motherboard.ga_roms_paged();
+        let rmr2 = motherboard.ga_plus().map(|plus| plus.rmr2());
         if let Some(number) = name
             .strip_prefix("CRTCR")
             .and_then(|n| n.parse::<u8>().ok())
         {
-            return Some(crtc.register_value(number) as i64);
+            return Some(motherboard.crtc_register_value(number) as i64);
         }
         match name {
             "FLAGZ" => flag(6, true),
@@ -3655,19 +3649,19 @@ impl MachineContext<'_> {
             "FLAGP" => flag(7, false),
             "FLAGPE" => flag(2, true),
             "FLAGPO" => flag(2, false),
-            "C0" => Some(crtc.hcc as i64),
-            "C3H" => Some(crtc.hsc as i64),
-            "C3V" => Some(crtc.vsc as i64),
-            "C4" => Some(crtc.vcc.value() as i64),
-            "C5" => Some(crtc.vtac as i64),
-            "C9" => Some(crtc.vlc.value() as i64),
-            "CRTCSEL" => Some(crtc.selected_register() as i64),
+            "C0" => Some(c.hcc as i64),
+            "C3H" => Some(c.hsc as i64),
+            "C3V" => Some(c.vsc as i64),
+            "C4" => Some(c.vcc as i64),
+            "C5" => Some(c.vtac as i64),
+            "C9" => Some(c.vlc as i64),
+            "CRTCSEL" => Some(motherboard.crtc_selected_register() as i64),
             "LINECOUNT" => self.beam.map(|beam| beam.line as i64),
             "LINECYCLE" => self.beam.map(|beam| beam.nop() as i64),
             "MEMPAGE" => Some((mmr >> 3 & 7) as i64),
             "MEMBANKMODE" => Some((mmr & 7) as i64),
-            "LOWERROMON" => Some(ga.lower_rom_pagging().is_enabled() as i64),
-            "UPPERROMON" => Some(ga.upper_rom_pagging().is_enabled() as i64),
+            "LOWERROMON" => Some(lower_rom as i64),
+            "UPPERROMON" => Some(upper_rom as i64),
             "UPPERROMNUM" => Some(motherboard.upper_rom_number() as i64),
             // A Plus's RMR2 (on a CPC, none: the lower ROM is the firmware at 0):
             // the cartridge page the lower ROM is, where, or the ASIC's

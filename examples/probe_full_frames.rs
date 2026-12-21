@@ -19,7 +19,7 @@ fn main() {
     while saved < n {
         mb.execute_next_opcode_with_video(|(rgb, sync)| monitor.receive(rgb, sync));
         if monitor.take_frame().is_some() {
-            let c = mb.crtc();
+            let c = mb.legacy().unwrap().1;
             println!(
                 "frame done at C4={} C9={} C0={} vs={}",
                 c.vcc.value(),

@@ -67,6 +67,6 @@ fn main() {
             }
         }
     }
-    let _ = runner.motherboard_mut().crtc().vsync();
+    let _ = runner.motherboard_mut().crtc_vsync();
     println!("{total} of {frames} frames with jumps");
 }

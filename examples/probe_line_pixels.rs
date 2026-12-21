@@ -19,10 +19,10 @@ fn main() {
     let base = std::path::Path::new(&path).parent().unwrap().to_path_buf();
     runner.run_text(&text, &base).expect("csl");
     let mb = runner.motherboard_mut();
-    let mut prev_vs = mb.crtc().vsync();
+    let mut prev_vs = mb.crtc_vsync();
     loop {
         mb.tick();
-        let vs = mb.crtc().vsync();
+        let vs = mb.crtc_vsync();
         if vs && !prev_vs {
             break;
         }
@@ -34,10 +34,10 @@ fn main() {
     loop {
         let (rgb, sync) = mb.tick();
         tick += 1;
-        let hcc = mb.crtc().hcc;
+        let hcc = mb.crtc_counters().hcc;
         if n == line && ranges.iter().any(|(f, t)| tick >= *f && tick < *t) {
-            let dispen = mb.ga().get_pin(GateArrayPin::DISPEN);
-            println!("tick {tick:4} C0={hcc:2} rgb=({:.0},{:.0},{:.0}) DISPEN={} chs={} hs_ga={} next={:?} active={:?}", rgb.r(), rgb.g(), rgb.b(), dispen, sync.hsync, mb.ga().hsync_ga(), mb.ga().next_video_mode(), mb.ga().active_video_mode());
+            let dispen = mb.legacy().unwrap().0.get_pin(GateArrayPin::DISPEN);
+            println!("tick {tick:4} C0={hcc:2} rgb=({:.0},{:.0},{:.0}) DISPEN={} chs={} hs_ga={} next={:?} active={:?}", rgb.r(), rgb.g(), rgb.b(), dispen, sync.hsync, mb.legacy().unwrap().0.hsync_ga(), mb.legacy().unwrap().0.next_video_mode(), mb.legacy().unwrap().0.active_video_mode());
         }
         if hcc == 0 && last_hcc != 0 {
             n += 1;

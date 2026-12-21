@@ -15,14 +15,14 @@ fn main() {
     runner.run_text(&text, &base).expect("csl");
     let mb = runner.motherboard_mut();
     let mut tick = 0u64;
-    let mut prev_vs = mb.crtc().vsync();
+    let mut prev_vs = mb.crtc_vsync();
     let mut vs_at: Option<u64> = None;
     let mut last_vs: Option<u64> = None;
     let mut seen = 0;
     while seen < frames {
         mb.tick();
         tick += 1;
-        let vs = mb.crtc().vsync();
+        let vs = mb.crtc_vsync();
         if vs && !prev_vs {
             if let Some(last) = last_vs {
                 print!(
@@ -41,7 +41,7 @@ fn main() {
                     "code {:3}.{:02} us after the VSYNC (C0={})",
                     (tick - at) / 16,
                     (tick - at) % 16,
-                    mb.crtc().hcc
+                    mb.crtc_counters().hcc
                 );
                 seen += 1;
             }

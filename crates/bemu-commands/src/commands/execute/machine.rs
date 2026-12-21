@@ -10,7 +10,6 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
         "machine-ga-40007" | "machine-ga-40010" => {
             target
                 .motherboard_mut()
-                .ga_mut()
                 .set_gate_array_type(if id == "machine-ga-40007" {
                     GateArrayType::Ga40007_8
                 } else {
@@ -201,10 +200,10 @@ pub(super) fn state(id: &str, cx: &StateCx) -> Option<CommandState> {
     let needs_settings = CommandState::enabled(has_settings);
     Some(match id {
         "machine-ga-40007" => {
-            CommandState::checked(mb.ga().gate_array_type() == GateArrayType::Ga40007_8)
+            CommandState::checked(mb.gate_array_type() == GateArrayType::Ga40007_8)
         }
         "machine-ga-40010" => {
-            CommandState::checked(mb.ga().gate_array_type() == GateArrayType::Ga40010)
+            CommandState::checked(mb.gate_array_type() == GateArrayType::Ga40010)
         }
         "machine-language-en" => CommandState::checked(mb.keyboard_layout() == KeyboardLayout::Uk),
         "machine-language-fr" => CommandState {

@@ -15,7 +15,7 @@ fn main() {
     runner.run_text(&text, &base).expect("csl");
     let mb = runner.motherboard_mut();
     let mut frame = 0;
-    let mut was_vsync = mb.crtc().vsync();
+    let mut was_vsync = mb.crtc_vsync();
     let mut selected = 0u8;
     while frame < frames {
         let pc = mb.pc();
@@ -47,7 +47,7 @@ fn main() {
             (0xed, 0xa3 | 0xab | 0xb3 | 0xbb) => Some((b.wrapping_sub(1), mb.read_byte(hl))),
             _ => None,
         };
-        let c = mb.crtc().counters();
+        let c = mb.crtc_counters();
         let t = mb.t_state_counter().value();
         if let Some((port_high, value)) = write {
             // A9=A8=0 -> select (&BC), A8=1 -> data (&BD); A14 low selects the CRTC
@@ -63,7 +63,7 @@ fn main() {
             }
         }
         mb.execute_next_opcode_no_video();
-        let vsync = mb.crtc().vsync();
+        let vsync = mb.crtc_vsync();
         if vsync && !was_vsync {
             frame += 1;
         }

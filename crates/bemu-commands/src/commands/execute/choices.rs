@@ -101,7 +101,7 @@ fn machine_crtc_state(_: &str, rest: &str, cx: &StateCx) -> CommandState {
     CommandState {
         // CRTC 3 is a CPC+'s, which has no other
         enabled: mb.model().is_plus() == (crtc == CrtcType::Crtc3),
-        checked: mb.crtc().crtc_type() == crtc,
+        checked: mb.crtc_type() == crtc,
     }
 }
 

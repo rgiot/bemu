@@ -56,13 +56,13 @@ fn main() {
 
     eprintln!(
         "R2={} R3={} - idle loop at {:04X}",
-        mb.crtc().r2(),
-        mb.crtc().r3(),
+        mb.crtc_regs_r(2),
+        mb.crtc_regs_r(3),
         idle_at
     );
 
     let mut last_pc = mb.pc();
-    let mut last_r52 = mb.ga().r52();
+    let mut last_r52 = mb.ga_r52();
     let mut resets = 0u32;
     let mut interrupts = 0u32;
     const MAX_RESETS: u32 = 40;
@@ -73,7 +73,7 @@ fn main() {
         mb.execute_next_opcode_no_video();
         steps += 1;
         let pc = mb.pc();
-        let r52 = mb.ga().r52();
+        let r52 = mb.ga_r52();
 
         // Capture the value R52 had the instant before it drops (a reset
         // just happened) - checking it *after* acceptance is too late, the

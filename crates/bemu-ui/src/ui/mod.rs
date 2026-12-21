@@ -1419,7 +1419,7 @@ mod tests {
         };
         choose(&mut gui, &target, &mut bus, "CRTC 0", "CRTC 2");
         bus.run(&mut target);
-        assert_eq!(target.0.crtc().crtc_type().number(), 2);
+        assert_eq!(target.0.crtc_type().number(), 2);
         choose(&mut gui, &target, &mut bus, "A: empty", "game.dsk");
         bus.run(&mut target);
         let reports: Vec<String> = bus.take_reports().map(|r| format!("{r:?}")).collect();

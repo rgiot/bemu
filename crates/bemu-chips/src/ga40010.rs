@@ -130,6 +130,9 @@ pub trait GaKind:
     /// What the colour on the RGB pins (the 5 bits of a colour number) gives on the monitor,
     /// red, green and blue in percent.
     const INKS: [RgbLevels; 32] = INKS_40010;
+
+    /// The family the chip is of, as the machine's settings name it.
+    const TYPE: crate::ga::GateArrayType = crate::ga::GateArrayType::Ga40010;
 }
 
 /// The colours of the 40010, by colour number: its three levels per gun (sheet 18), as
@@ -191,7 +194,9 @@ impl GaKind for Ga40010 {}
 /// The 40007 and the 40008.
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
 pub struct Ga40007_8;
-impl GaKind for Ga40007_8 {}
+impl GaKind for Ga40007_8 {
+    const TYPE: crate::ga::GateArrayType = crate::ga::GateArrayType::Ga40007_8;
+}
 
 /// The Gate Array inside the ASIC of the cost-down CPC (whose CRTC is called 4).
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
@@ -776,6 +781,41 @@ impl<V: GaKind> Ga<V> {
     /// The count of HSYNCs since the last interrupt (0-51), as a snapshot holds it.
     pub fn load_interrupt_count(&mut self, count: u8) {
         self.int_count = count & 0x3f;
+    }
+
+    /// The count of HSYNCs since the last interrupt (0-51).
+    pub fn interrupt_count(&self) -> u8 {
+        self.int_count
+    }
+
+    /// The pen the next ink write sets: 0-15, or 16 for the border.
+    pub fn selected_pen(&self) -> u8 {
+        if self.pen & 0x10 != 0 {
+            16
+        } else {
+            self.pen & 0x0f
+        }
+    }
+
+    /// The RMR as its latches hold it (`0x80` | interrupt reset | ROM disables | mode).
+    pub fn rmr(&self) -> u8 {
+        0x80 | u8::from(self.irq_reset) << 4
+            | u8::from(self.upper_rom_off) << 3
+            | u8::from(self.lower_rom_off) << 2
+            | self.mode
+    }
+
+    /// The mode the next line takes (the RMR's).
+    pub fn mode(&self) -> u8 {
+        self.mode
+    }
+
+    /// Clocks the chip alone until its sequencer is on `period` (a board built or reset: see
+    /// `ga::RESET_CLOCK`).
+    pub fn align(&mut self, period: u8) {
+        while self.period != period % 16 {
+            self.clock();
+        }
     }
 
     // ---- the pins move ----

@@ -20,7 +20,7 @@ fn main() {
         assert!(guard < 80_000_000);
     }
     let regs = |mb: &bemu::motherboard::Motherboard| {
-        let c = mb.crtc();
+        let c = mb.legacy().unwrap().1;
         [
             c.r0(),
             c.r1(),
@@ -50,7 +50,7 @@ fn main() {
             println!(
                 "{i} PC={:04X} sel={} {}",
                 mb.pc(),
-                mb.crtc().selected_register(),
+                mb.crtc_selected_register(),
                 ch.join(" ")
             );
             prev = now;

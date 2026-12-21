@@ -17,7 +17,7 @@ fn main() {
     runner.run_text(&text, &base).expect("csl");
     let mb = runner.motherboard_mut();
     // start on a VSYNC
-    let in_vsync = |mb: &bemu::motherboard::Motherboard| mb.crtc().vsync();
+    let in_vsync = |mb: &bemu::motherboard::Motherboard| mb.crtc_vsync();
     while in_vsync(mb) {
         mb.execute_next_opcode_no_video();
     }
@@ -40,7 +40,7 @@ fn main() {
     let mut moves = vec![0usize; 16];
     let mut pixel_writes = vec![0usize; 16];
     let line = |mb: &bemu::motherboard::Motherboard| {
-        let c = mb.crtc().counters();
+        let c = mb.crtc_counters();
         // a CRTC row is 8 lines on this game (R9=7)
         (c.vcc as usize) * 8 + c.vlc as usize
     };

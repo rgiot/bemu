@@ -1,7 +1,6 @@
 
 use bemu_base::chip::{Chip, ReadAddressChip, ReadDataChip};
-use bemu_chips::crtc::{Crtc, CrtcPin};
-use bemu_chips::ga::*;
+use bemu_chips::crtc::CrtcPin;
 use bemu_core::motherboard::Motherboard;
 use bemu_chips::z80::Z80Flags;
 use bemu_chips::z80::Z80Pin;
@@ -36,72 +35,59 @@ impl Monitor {
         Monitor::monitor_stack(motherboard, 2, 8);
 
         print!("ga:\t");
-        Monitor::monitor_ga(motherboard.ga());
+        Monitor::monitor_ga(motherboard);
         print!("\t");
-        Monitor::monitor_ga_pins(motherboard.ga());
+        Monitor::monitor_ga_pins(motherboard);
 
         print!("crtc:\t");
-        Monitor::monitor_crtc_registers(motherboard.crtc());
+        Monitor::monitor_crtc_registers(motherboard);
         print!("\t");
-        Monitor::monitor_crtc_counters(motherboard.crtc());
+        Monitor::monitor_crtc_counters(motherboard);
         print!("\t");
-        Monitor::monitor_crtc_pins(motherboard.crtc());
+        Monitor::monitor_crtc_pins(motherboard);
 
         print!("next:\t");
         Monitor::monitor_next_instruction(motherboard)
     }
 
-    pub(crate) fn monitor_crtc(crtc: &Crtc) {
-        Monitor::monitor_crtc_counters(crtc);
-        Monitor::monitor_crtc_registers(crtc)
+    pub(crate) fn monitor_crtc(mb: &Motherboard) {
+        Monitor::monitor_crtc_counters(mb);
+        Monitor::monitor_crtc_registers(mb)
     }
 
-    pub(crate) fn monitor_crtc_registers(crtc: &Crtc) {
-        println!(
-            "AR:{} R0:{} R1:{} R2:{} R3:{} R4:{} R5:{} R6:{} R7:{} R8:{} R9:{} R10:{} R11:{} R12:{} R13:{}",
-            crtc.ar(),
-            crtc.r0(),
-            crtc.r1(),
-            crtc.r2(),
-            crtc.r3(),
-            crtc.r4(),
-            crtc.r5(),
-            crtc.r6(),
-            crtc.r7(),
-            crtc.r8(),
-            crtc.r9(),
-            crtc.r10(),
-            crtc.r11(),
-            crtc.r12(),
-            crtc.r13(),
-        )
+    pub(crate) fn monitor_crtc_registers(mb: &Motherboard) {
+        let r = mb.crtc_registers();
+        print!("AR:{}", mb.crtc_selected_register());
+        for (n, value) in r.iter().take(14).enumerate() {
+            print!(" R{n}:{value}");
+        }
+        println!();
     }
 
-    pub fn monitor_crtc_counters(crtc: &Crtc) {
+    pub fn monitor_crtc_counters(mb: &Motherboard) {
+        let c = mb.crtc_counters();
         println!(
-            "VSC:{}{} VCC:{} VLC:{} VTAC:{} | HSC:{}{} HDC:{} HCC:{} | VMA:0x{:x}",
-            if crtc.vsync() { "*" } else { "" },
-            crtc.vsc,
-            crtc.vcc.value(),
-            crtc.vlc.value(),
-            crtc.vtac,
-            if crtc.hsync() { "*" } else { "" },
-            crtc.hsc,
-            crtc.hdc,
-            crtc.hcc,
-            crtc.vma()
+            "VSC:{}{} VCC:{} VLC:{} VTAC:{} | HSC:{}{} HCC:{} | VMA:0x{:x}",
+            if c.vsync { "*" } else { "" },
+            c.vsc,
+            c.vcc,
+            c.vlc,
+            c.vtac,
+            if c.hsync { "*" } else { "" },
+            c.hsc,
+            c.hcc,
+            mb.crtc_vma()
         );
     }
 
-    pub(crate) fn monitor_crtc_pins(crtc: &Crtc) {
+    pub(crate) fn monitor_crtc_pins(mb: &Motherboard) {
         println!(
-            "CCLK:{} EN:{} A8/RS:{} A9/RW:{} A14/CS:{}, data: {}",
-            crtc.get_pin(CrtcPin::CCLK),
-            crtc.get_pin(CrtcPin::EN),
-            crtc.get_pin(CrtcPin::RS),
-            crtc.get_pin(CrtcPin::RW),
-            crtc.get_pin(CrtcPin::CS),
-            crtc.get_data_from_pins(),
+            "CCLK:{} EN:{} A8/RS:{} A9/RW:{} A14/CS:{}",
+            mb.crtc_pin(CrtcPin::CCLK),
+            mb.crtc_pin(CrtcPin::EN),
+            mb.crtc_pin(CrtcPin::RS),
+            mb.crtc_pin(CrtcPin::RW),
+            mb.crtc_pin(CrtcPin::CS),
         );
     }
 
@@ -199,23 +185,26 @@ impl Monitor {
         println!();
     }
 
-    pub(crate) fn monitor_ga(ga: &GateArray) {
+    pub(crate) fn monitor_ga(mb: &Motherboard) {
+        let (lower, upper) = mb.ga_roms_paged();
         println!(
-            "Pen: {:#?} Mode:{} R52: {} UR: {:?}  LR: {:?} Palette {:?}",
-            ga.pen().value(),
-            ga.current_mode() as u8,
-            ga.r52(),
-            ga.upper_rom_pagging(),
-            ga.lower_rom_pagging(),
-            ga.palette()
+            "Pen: {} Mode:{} R52: {} UR: {}  LR: {} Palette {:?}",
+            mb.ga_selected_pen(),
+            mb.ga_mode(),
+            mb.ga_r52(),
+            upper,
+            lower,
+            mb.ga_palette()
         );
     }
-    pub(crate) fn monitor_ga_pins(cpu: &GateArray) {
+    /// The Gate Array's address decoding inputs (the Z80's pins it is wired to).
+    pub(crate) fn monitor_ga_pins(mb: &Motherboard) {
+        let cpu = mb.cpu();
         println!(
             "A15:{} A14:{} IORQ:{}",
-            cpu.get_pin(GateArrayPin::A15),
-            cpu.get_pin(GateArrayPin::A14),
-            cpu.get_pin(GateArrayPin::Neg_IORQ),
+            cpu.get_pin(Z80Pin::A15),
+            cpu.get_pin(Z80Pin::A14),
+            cpu.get_pin(Z80Pin::Neg_IORQ),
         );
     }
 
@@ -455,10 +444,10 @@ impl<'f> MonitorContext<'f> {
                     .for_each(|b| println!("{}", self.describe_breakpoint(b)));
             }
             InfoKind::Crtc => {
-                Monitor::monitor_crtc(motherboard.crtc());
+                Monitor::monitor_crtc(motherboard);
             }
             InfoKind::Ga => {
-                Monitor::monitor_ga(motherboard.ga());
+                Monitor::monitor_ga(motherboard);
             }
             InfoKind::Stack => {
                 Monitor::monitor_stack(motherboard, 2, 2);

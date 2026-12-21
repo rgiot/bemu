@@ -15,10 +15,10 @@ fn main() {
     let mb = runner.motherboard_mut();
     let mut ticks = 0u64;
     let mut start = (0u64, 0u16);
-    let mut r0 = mb.crtc().r0();
+    let mut r0 = mb.crtc_regs_r(0);
     let mut seen = 0;
     let mut aligned_before = false;
-    let mut vsync_before = mb.crtc().vsync();
+    let mut vsync_before = mb.crtc_vsync();
     let mut last_vsync = 0u64;
     while seen < changes {
         mb.tick();
@@ -28,12 +28,12 @@ fn main() {
             start = (ticks, mb.pc());
         }
         aligned_before = aligned;
-        let vsync_now = mb.crtc().vsync();
+        let vsync_now = mb.crtc_vsync();
         if vsync_now && !vsync_before {
             last_vsync = ticks;
         }
         vsync_before = vsync_now;
-        let now = mb.crtc().r0();
+        let now = mb.crtc_regs_r(0);
         if now != r0 {
             let pc = start.1;
             let bytes = [mb.read_byte(pc), mb.read_byte(pc.wrapping_add(1))];
@@ -44,7 +44,7 @@ fn main() {
                 bytes[1],
                 since / 16,
                 since % 16,
-                mb.crtc().hcc,
+                mb.crtc_counters().hcc,
                 ticks / 16,
                 (ticks - last_vsync) / 16
             );

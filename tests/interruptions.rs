@@ -43,7 +43,7 @@ fn test_interruption_mode1_halt_di() {
         }
         motherboard.execute_next_opcode();
 
-        assert!(motherboard.ga().r52() <= 52);
+        assert!(motherboard.ga_r52() <= 52);
     }
 
     assert_eq!(interrupt_count, 0);
@@ -87,7 +87,7 @@ fn test_interruption_mode1_halt_ei() {
         }
         motherboard.execute_next_opcode();
 
-        assert!(motherboard.ga().r52() <= 52);
+        assert!(motherboard.ga_r52() <= 52);
     }
 
     assert!(dbg!(motherboard.nops_counter().value()) <= dbg!(19968 / 6 + 3));
@@ -133,7 +133,7 @@ fn test_interruption_mode1_halt_ei() {
             _ => unreachable!("{:04x}={:?}", pc, token),
         }
         motherboard.execute_next_opcode();
-        assert!(motherboard.ga().r52() <= 52);
+        assert!(motherboard.ga_r52() <= 52);
     }
 
     assert!(dbg!(motherboard.nops_counter().value()) <= dbg!(19968 / 6 + 3));
@@ -205,7 +205,7 @@ fn test_interruption_mode1_one_frame() {
             prev_interr_time = Some(nops);
         }
 
-        assert!(motherboard.ga().r52() <= 52);
+        assert!(motherboard.ga_r52() <= 52);
     }
 
     // 312 lines / 52 lines-per-interrupt = 6 interrupts per 50Hz frame -
@@ -429,7 +429,7 @@ fn interrupt_columns(model: bemu::motherboard::CpcModel, width: u8) -> Vec<u8> {
         motherboard.tick();
         let pc = motherboard.pc();
         if pc == 0x38 && previous != 0x38 {
-            columns.push(motherboard.crtc().counters().hcc);
+            columns.push(motherboard.crtc_counters().hcc);
         }
         previous = pc;
     }
@@ -480,14 +480,14 @@ fn line_end_after_an_r0_outi(model: bemu::motherboard::CpcModel, start: u8) -> u
     motherboard.write_buffer(0x7100, cpclib_macros::assemble!(" outi"));
     motherboard.cpu_mut().reg16_mut(Reg16::Pc).set(0x100);
     // through the NOPs (a microsecond each) for a few lines, then the OUTI from the column asked
-    while motherboard.pc() < 0x400 || motherboard.crtc().counters().hcc != start {
+    while motherboard.pc() < 0x400 || motherboard.crtc_counters().hcc != start {
         motherboard.execute_next_opcode_no_video();
     }
     motherboard.cpu_mut().reg16_mut(Reg16::Pc).set(0x7100);
-    let mut last = motherboard.crtc().counters().hcc;
+    let mut last = motherboard.crtc_counters().hcc;
     loop {
         motherboard.tick();
-        let hcc = motherboard.crtc().counters().hcc;
+        let hcc = motherboard.crtc_counters().hcc;
         if hcc < last {
             return last;
         }

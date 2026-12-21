@@ -310,10 +310,14 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
                 .and_then(|word| word.parse::<u8>().ok())
                 .filter(|&ink| ink <= 26)
                 .ok_or_else(|| CommandError::Invalid("an ink 0-26".into()))?;
-            target
-                .motherboard_mut()
-                .ga_mut()
-                .load_ink(bemu_chips::ga::Pen::from(pen), bemu_chips::ga::Ink::from(ink));
+            // the pen selected, then its ink, as the Z80 would write them; the pen the program
+            // selected is selected again
+            let mb = target.motherboard_mut();
+            let selected = mb.ga_selected_pen();
+            let select = |pen: u8| if pen >= 16 { 0x10 } else { pen };
+            mb.ga_load_register(select(pen));
+            mb.ga_load_register(0x40 | bemu_chips::ga::Ink::from(ink).hardware_number());
+            mb.ga_load_register(select(selected));
             done()
         }
         "ga-set-mode" => {
@@ -332,10 +336,9 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
                 .filter(|mode| (0..=3).contains(mode))
                 .ok_or_else(|| CommandError::Invalid("a mode 0-3".into()))?
                 as u8;
-            target
-                .motherboard_mut()
-                .ga_mut()
-                .load_video_mode(bemu_chips::ga::VideoMode::from(mode));
+            // the RMR with this mode, as the Z80 would write it (the next line takes it)
+            let mb = target.motherboard_mut();
+            mb.ga_load_register(mb.ga_rmr() & 0x8c | mode);
             done()
         }
         "z80-set-register" => {

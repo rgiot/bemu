@@ -66,7 +66,7 @@ fn video_address(ma: u16, ra: u16, byte: u16) -> u16 {
 
 /// Start address currently programmed in the CRTC (R12/R13).
 fn crtc_start(motherboard: &Motherboard) -> u16 {
-    ((u16::from(motherboard.crtc().r12()) << 8) | u16::from(motherboard.crtc().r13())) & 0x3fff
+    ((u16::from(motherboard.crtc_regs_r(12)) << 8) | u16::from(motherboard.crtc_regs_r(13))) & 0x3fff
 }
 
 /// Decode a mode 1 or mode 2 text screen back into text by matching every
@@ -75,7 +75,7 @@ fn crtc_start(motherboard: &Motherboard) -> u16 {
 /// program using the firmware font) actually printed rather than on pixels.
 /// Cells matching no glyph (e.g. the cursor block) are '?'.
 pub fn screen_lines(motherboard: &Motherboard) -> Vec<String> {
-    let mode = motherboard.ga().current_mode();
+    let mode = VideoMode::from(motherboard.ga_mode());
     // (characters per line, bytes per character, pixels per byte)
     let (columns, bytes_per_char) = match mode {
         VideoMode::Mode1 => (40u16, 2u16),
@@ -176,12 +176,12 @@ pub fn render_screen(motherboard: &Motherboard, out_path: &str) {
     for (addr, byte) in bank.iter_mut().enumerate() {
         *byte = motherboard.read_video_ram_byte(addr as u16);
     }
-    let palette = *motherboard.ga().palette();
-    let mode = motherboard.ga().current_mode();
+    let palette = motherboard.ga_inks();
+    let mode = VideoMode::from(motherboard.ga_mode());
 
     let mut crtc = Crtc::default();
-    crtc.do_write_register(12, motherboard.crtc().r12());
-    crtc.do_write_register(13, motherboard.crtc().r13());
+    crtc.do_write_register(12, motherboard.crtc_regs_r(12));
+    crtc.do_write_register(13, motherboard.crtc_regs_r(13));
     crtc.vlc = 7.into();
     crtc.vcc = 29.into();
     crtc.hcc = 63;

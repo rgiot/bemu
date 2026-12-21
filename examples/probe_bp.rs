@@ -47,7 +47,7 @@ fn main() {
                 );
             }
             {
-                let c = mb.crtc();
+                let c = mb.legacy().unwrap().1;
                 println!("  crtc regs R0-R9=[{},{},{},{},{},{},{},{},{},{}] selected={} C0={} C4={:?} C9={} vsync={}", c.r0(),c.r1(),c.r2(),c.r3(),c.r4(),c.r5(),c.r6(),c.r7(),c.r8(),c.r9(), c.selected_register(), c.hcc, c.vcc, c.vlc.value(), c.vsync() as u8);
             }
             println!(

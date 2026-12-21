@@ -14,10 +14,10 @@ fn main() {
     let base = std::path::Path::new(&path).parent().unwrap().to_path_buf();
     runner.run_text(&text, &base).expect("csl");
     let mb = runner.motherboard_mut();
-    let mut prev_vs = mb.crtc().vsync();
+    let mut prev_vs = mb.crtc_vsync();
     loop {
         mb.tick();
-        let vs = mb.crtc().vsync();
+        let vs = mb.crtc_vsync();
         if vs && !prev_vs {
             break;
         }
@@ -36,8 +36,8 @@ fn main() {
             "{:5}.{:02} C0={:3} hs={}",
             tick / 16,
             tick % 16,
-            mb.crtc().hcc,
-            u8::from(mb.crtc().hsync())
+            mb.crtc_counters().hcc,
+            u8::from(mb.crtc_hsync())
         );
         for (port, value) in writes {
             println!("{at}   OUT {port:04X},{value:02X}");

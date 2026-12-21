@@ -19,20 +19,20 @@ fn main() {
         guard += 1;
         assert!(guard < 80_000_000, "never reached the pc");
     }
-    mb.crtc_mut().start_write_log();
+    mb.crtc_start_write_log();
     let mut n = 0;
     let mut last_hcc = 255u8;
     let mut line = String::new();
     while n < lines {
         mb.tick();
-        let hcc = mb.crtc().hcc;
-        let writes = mb.crtc_mut().take_write_log();
+        let hcc = mb.crtc_counters().hcc;
+        let writes = mb.crtc_take_write_log();
         for (c0, c4, c9, r, v) in writes {
             line.push_str(&format!(" R{r}={v}@{c0}"));
             let _ = (c4, c9);
         }
         if hcc != last_hcc && hcc == 0 {
-            let c = mb.crtc();
+            let c = mb.legacy().unwrap().1;
             println!(
                 "C4={:?} C9={} LL={} |{}",
                 c.vcc,

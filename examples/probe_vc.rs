@@ -14,11 +14,11 @@ fn main() {
         .run_text(&std::fs::read_to_string(&script).unwrap(), base)
         .unwrap();
     let mb = runner.motherboard_mut();
-    let mut last = mb.crtc().line_ends;
+    let mut last = mb.legacy().unwrap().1.line_ends;
     let mut n = 0;
     while n < lines {
         mb.tick();
-        let c = mb.crtc();
+        let c = mb.legacy().unwrap().1;
         if c.line_ends != last {
             last = c.line_ends;
             println!(

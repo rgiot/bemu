@@ -14,10 +14,10 @@ fn main() {
     let base = std::path::Path::new(&path).parent().unwrap().to_path_buf();
     runner.run_text(&text, &base).expect("csl");
     let mb = runner.motherboard_mut();
-    let mut prev_vs = mb.crtc().vsync();
+    let mut prev_vs = mb.crtc_vsync();
     loop {
         mb.tick();
-        let vs = mb.crtc().vsync();
+        let vs = mb.crtc_vsync();
         if vs && !prev_vs {
             break;
         }
@@ -30,7 +30,7 @@ fn main() {
     while us < count {
         mb.tick();
         tick += 1;
-        let c = mb.crtc();
+        let c = mb.legacy().unwrap().1;
         if (every_us && tick % 16 == 0) || (!every_us && c.hcc != last_c0) {
             last_c0 = c.hcc;
             us += 1;

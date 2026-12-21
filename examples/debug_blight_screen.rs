@@ -63,12 +63,12 @@ fn main() {
         mb.cpu().reg16(Reg16::De).value(),
         mb.cpu().reg16(Reg16::Hl).value(),
     );
-    eprintln!("GA mode: {:?}", mb.ga().current_mode());
+    eprintln!("GA mode: {:?}", mb.legacy().unwrap().0.current_mode());
     eprintln!(
         "CRTC R12/R13 (screen start address high/low): {:02X}/{:02X} -> base {:04X}",
-        mb.crtc().r12(),
-        mb.crtc().r13(),
-        (mb.crtc().r12() as u16) << 8 | mb.crtc().r13() as u16
+        mb.crtc_regs_r(12),
+        mb.crtc_regs_r(13),
+        (mb.crtc_regs_r(12) as u16) << 8 | mb.crtc_regs_r(13) as u16
     );
 
     eprintln!("\nFirst 256 bytes at 0xC000 (loader's documented decompress target):");

@@ -15,7 +15,7 @@ fn main() {
         for _ in 0..20000 {
             mb.execute_next_opcode_no_video();
         }
-        let c = mb.crtc();
+        let c = mb.legacy().unwrap().1;
         println!(
             "PC={:04X} R0-R9={:?} mode next={:?} active={:?}",
             mb.pc(),
@@ -31,8 +31,8 @@ fn main() {
                 c.r8(),
                 c.r9()
             ],
-            mb.ga().next_video_mode(),
-            mb.ga().active_video_mode()
+            mb.legacy().unwrap().0.next_video_mode(),
+            mb.legacy().unwrap().0.active_video_mode()
         );
     }
 }

@@ -25,26 +25,26 @@ fn main() {
     }
     let mb = runner.motherboard_mut();
     let mut vs_rises = 0;
-    let mut prev_vs = mb.crtc().vsync();
-    let mut last_ends = mb.crtc().line_ends;
+    let mut prev_vs = mb.crtc_vsync();
+    let mut last_ends = mb.legacy().unwrap().1.line_ends;
     let mut pulses: Vec<(u32, u32)> = vec![];
     let mut cur_start: Option<u32> = None;
     let mut prev_hs = false;
-    let mut prev_mode = format!("{:?}", mb.ga().active_video_mode());
+    let mut prev_mode = format!("{:?}", mb.legacy().unwrap().0.active_video_mode());
     let mut mode_changes: Vec<String> = vec![];
     let mut rgbs: Vec<String> = vec![];
     let dump = std::env::var("RGB").is_ok();
     let mut t_in_line = 0u32;
     while vs_rises <= n {
         mb.tick();
-        let c = mb.crtc();
+        let c = mb.legacy().unwrap().1;
         let vs = c.vsync();
         if vs && !prev_vs {
             vs_rises += 1;
         }
         prev_vs = vs;
         let hs = if std::env::var("GA").is_ok() {
-            mb.ga().hsync_ga()
+            mb.legacy().unwrap().0.hsync_ga()
         } else if std::env::var("DE").is_ok() {
             !c.get_pin(CrtcPin::DE)
         } else {
@@ -59,13 +59,13 @@ fn main() {
             }
         }
         prev_hs = hs;
-        let m = format!("{:?}", mb.ga().active_video_mode());
+        let m = format!("{:?}", mb.legacy().unwrap().0.active_video_mode());
         if m != prev_mode {
             mode_changes.push(format!("{}.{}:{}", t_in_line / 16, t_in_line % 16, m));
             prev_mode = m;
         }
         if dump && t_in_line.is_multiple_of(2) && t_in_line < 64 * 16 {
-            let r = mb.ga().rgb();
+            let r = mb.legacy().unwrap().0.rgb();
             rgbs.push(format!(
                 "{}:{:.0}/{:.0}/{:.0}",
                 t_in_line / 2,
@@ -80,13 +80,12 @@ fn main() {
             if vs_rises >= 1 && !pulses.is_empty() {
                 if dump {
                     let pal: Vec<String> = mb
-                        .ga()
-                        .palette()
+                        .ga_inks()
                         .iter()
                         .take(4)
                         .map(|i| format!("{:?}", i))
                         .collect();
-                    print!("pal={:?} mode={:?} ", pal, mb.ga().active_video_mode());
+                    print!("pal={:?} mode={:?} ", pal, mb.legacy().unwrap().0.active_video_mode());
                     let mut runs: Vec<String> = vec![];
                     let mut last = String::new();
                     for r in &rgbs {

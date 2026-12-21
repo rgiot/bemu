@@ -50,17 +50,17 @@ fn main() {
     }
     let snap = |mb: &bemu::motherboard::Motherboard| {
         (
-            mb.crtc().hsync(),
-            mb.ga().hsync_ends(),
-            mb.ga().next_video_mode(),
-            mb.ga().active_video_mode(),
-            mb.crtc().r2(),
-            mb.crtc().r3(),
+            mb.crtc_hsync(),
+            mb.legacy().unwrap().0.hsync_ends(),
+            mb.legacy().unwrap().0.next_video_mode(),
+            mb.legacy().unwrap().0.active_video_mode(),
+            mb.crtc_regs_r(2),
+            mb.crtc_regs_r(3),
             mb.pc(),
         )
     };
     let mut last = snap(mb);
-    let mut vs_prev = mb.crtc().vsync();
+    let mut vs_prev = mb.crtc_vsync();
     println!(
         "tick 0 PC={:04X} crtc_hsync={} ga_hsync_ends={} next={:?} active={:?} R2={} R3={}",
         last.6, last.0, last.1, last.2, last.3, last.4, last.5
@@ -77,19 +77,19 @@ fn main() {
         if t >= rgb_from && t < rgb_to {
             println!(
                 "rgb tick {t:5} hsync_ga={} rgb={:?} active={:?}",
-                mb.ga().hsync_ga(),
-                mb.ga().rgb(),
-                mb.ga().active_video_mode()
+                mb.legacy().unwrap().0.hsync_ga(),
+                mb.legacy().unwrap().0.rgb(),
+                mb.legacy().unwrap().0.active_video_mode()
             );
         }
         let now = snap(mb);
         let mut ev = Vec::new();
-        if mb.crtc().vsync() != vs_prev {
-            vs_prev = mb.crtc().vsync();
+        if mb.crtc_vsync() != vs_prev {
+            vs_prev = mb.crtc_vsync();
             println!(
                 "tick {t:5} CRTC VSYNC -> {} (C0={})",
                 vs_prev,
-                mb.crtc().hcc
+                mb.crtc_counters().hcc
             );
         }
         if now.0 != last.0 {
@@ -99,7 +99,7 @@ fn main() {
             ev.push("GA_HSYNC_END".to_string());
         }
         if now.2 != last.2 {
-            ev.push(format!("RMR next->{:?} (C0={})", now.2, mb.crtc().hcc));
+            ev.push(format!("RMR next->{:?} (C0={})", now.2, mb.crtc_counters().hcc));
         }
         if now.3 != last.3 {
             ev.push(format!("ACTIVE->{:?}", now.3));
@@ -109,7 +109,7 @@ fn main() {
                 "R2/R3 = {}/{} (C0={})",
                 now.4,
                 now.5,
-                mb.crtc().hcc
+                mb.crtc_counters().hcc
             ));
         }
         if !ev.is_empty() {

@@ -281,6 +281,6 @@ mod tests {
             assert_eq!(Config::from_json(&written).unwrap().crtc, Some(kind));
         }
         let mb = Config { crtc: Some(CrtcType::Crtc1B), ..Config::default() }.build(None, &sd()).unwrap();
-        assert_eq!(mb.crtc().crtc_type(), CrtcType::Crtc1B);
+        assert_eq!(mb.crtc_type(), CrtcType::Crtc1B);
     }
 }

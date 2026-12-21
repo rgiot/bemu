@@ -27,7 +27,7 @@ fn main() {
     let mb = runner.motherboard_mut();
     let mut last: VecDeque<u16> = VecDeque::new();
     let mut count = 0u64;
-    let before = get(mb.crtc());
+    let before = get(mb.legacy().unwrap().1);
     let mut prev = before;
     while count < max {
         let pc = mb.pc();
@@ -37,7 +37,7 @@ fn main() {
         if last.len() > 40 {
             last.pop_front();
         }
-        let now = get(mb.crtc());
+        let now = get(mb.legacy().unwrap().1);
         if now != prev {
             println!(
                 "R{reg} {prev} -> {now} after {count} instr, t={}",

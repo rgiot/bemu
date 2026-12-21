@@ -208,6 +208,11 @@ pub struct INKR(u8);
 pub struct Ink(u8);
 
 impl Ink {
+    /// The ink of a hardware colour number (the 5 bits written to the Gate Array).
+    pub fn of_hardware(number: u8) -> Ink {
+        INKR(number).ink()
+    }
+
     /// The firmware ink number (0-26).
     pub fn number(&self) -> u8 {
         self.0
@@ -629,7 +634,7 @@ pub(crate) const HSYNC_TAKEN_CLOCK: u8 = HSYNC_SAMPLE_CLOCK;
 /// microseconds (its /WAIT cycle) then start on the CRTC character clock edge. ACCC 13.6: an
 /// `OUTI` reaches the CRTC at the start of the character of its I/O microsecond, an `OUT (C),r` on
 /// its 2nd T-state (4 ticks in), and Shaker's VSYNC-synchronised writes land there (BI on CRTC 0).
-pub(crate) const RESET_CLOCK: u8 = 12;
+pub const RESET_CLOCK: u8 = 12;
 
 impl RMR {
     fn interrupt_counter(&self) -> bool {
@@ -1655,6 +1660,13 @@ impl GateArray {
                 chip.clock();
             }
         }
+    }
+
+    /// The sequencer moved to stand on `period` at the start of the next tick (see
+    /// [`Self::period`]): a chip of another family replaced (the board's CRTC changed).
+    pub fn align_to_period(&mut self, period: u8) {
+        self.clock = (period + 32 - SCHEMATIC_PERIOD_AHEAD - 1) % 16;
+        self.align_schematic();
     }
 
     /// One period of the 16 MHz clock with nothing else moving on the board (it waits for an
