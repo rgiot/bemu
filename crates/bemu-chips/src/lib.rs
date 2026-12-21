@@ -6,6 +6,7 @@ pub mod z80;
 pub mod crtc;
 pub mod ga;
 pub mod ga40010;
+pub mod video;
 pub mod asic;
 pub mod psg;
 pub mod ppi;
