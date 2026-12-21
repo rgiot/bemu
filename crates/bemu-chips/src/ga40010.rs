@@ -780,6 +780,11 @@ impl<V: GaKind> Ga<V> {
 
     // ---- the pins move ----
 
+    /// The input pins as last given.
+    pub fn pins_given(&self) -> Pins {
+        self.p
+    }
+
     /// The input pins as they are now: the parts of the chip no clock drives react at once.
     pub fn pins(&mut self, pins: Pins) {
         let old = std::mem::replace(&mut self.p, pins);

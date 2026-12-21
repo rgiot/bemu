@@ -13,6 +13,10 @@ mod type1;
 mod type2;
 
 pub use self::core::Core;
+pub use asic::Asic;
+pub use type0::Crtc0;
+pub use type1::Crtc1;
+pub use type2::Crtc2;
 use model::PreviousRegisters;
 pub use model::{setting, CrtcChip, CrtcType, DisplaySkew, ReadContext, Registers, NB_REGISTERS};
 
