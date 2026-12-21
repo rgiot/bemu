@@ -1339,7 +1339,10 @@ pub struct GateArray {
     /// `ga40010.rs` runs beside this automaton, on the same pins, and CCLK, INT, the colours
     /// and the sync come from it. This automaton still runs, for what reads its registers
     /// (debugger, snapshots). See [`GateArray::clock_schematic`].
-    schematic: Option<Box<crate::ga40010::Ga40010>>,
+    schematic: Option<Box<crate::ga40010::AnyGa>>,
+    /// The circuit this Gate Array is (see [`GateArray::fit_kind`]).
+    #[serde(default)]
+    kind: GateArrayKind,
     /// The /INT of that chip on the last periods, newest in bit 0 (see
     /// [`INTERRUPT_RIPPLE_PERIODS`]).
     schematic_int: u8,
@@ -1472,6 +1475,7 @@ impl Default for GateArray {
             r52: Default::default(),
             plus: None,
             schematic: None,
+            kind: GateArrayKind::Discrete,
             schematic_int: 0xff,
             schematic_colours: Default::default(),
             schematic_vblank: 0,
@@ -1743,10 +1747,28 @@ impl GateArray {
 
     /// Fits (or removes) the 40010 of the schematic: see the `schematic` field.
     pub fn set_schematic(&mut self, on: bool) {
-        self.schematic = on.then(Box::default);
+        self.schematic = on.then(|| Box::new(crate::ga40010::AnyGa::of_kind(self.kind)));
         self.schematic_cas_n = true;
         self.schematic_fetch = None;
         self.align_schematic();
+    }
+
+    /// The chip of another kind just fitted takes the registers of the one it replaces (the
+    /// CRTC changed while the machine runs), as a snapshot loads them: the inks, the border,
+    /// the selected pen, the mode, the ROM bits and the interrupt counter.
+    fn carry_registers(&mut self, old: &crate::ga40010::AnyGa) {
+        let Some(chip) = &mut self.schematic else {
+            return;
+        };
+        for (pen, colour) in old.palette().into_iter().enumerate() {
+            chip.load_register(pen as u8);
+            chip.load_register(0x40 | colour);
+        }
+        chip.load_register(self.penr.0 & 0x1f);
+        chip.load_register(0x80 | self.rmr.0 & 0x0f);
+        let (lower, upper) = old.roms_paged();
+        chip.load_roms_paged(Some(lower), Some(upper));
+        chip.load_interrupt_count(*self.r52.deref());
     }
 
     /// TRANSITION: clocks the chip of the schematic until its sequencer is
@@ -1798,7 +1820,7 @@ impl GateArray {
         }
     }
 
-    pub fn schematic(&self) -> Option<&crate::ga40010::Ga40010> {
+    pub fn schematic(&self) -> Option<&crate::ga40010::AnyGa> {
         self.schematic.as_deref()
     }
 
@@ -1814,7 +1836,6 @@ impl GateArray {
         };
         // (both count the same 16 MHz: see `align_schematic`)
         debug_assert_eq!(chip.period(), (self.clock + SCHEMATIC_PERIOD_AHEAD) % 16);
-        chip.set_asic_mode_late(self.mode_latch_cap > MODE_LATCH_CAP_TICKS);
         if chip.e244_n() {
             cpu.d = video;
         }
@@ -2351,9 +2372,10 @@ fn flag(on: bool) -> Flag {
 }
 
 /// The Gate Array circuits a board can carry (see [`GateArray::fit_kind`]).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub enum GateArrayKind {
     /// The 40007, 40008 or 40010 of a CPC.
+    #[default]
     Discrete,
     /// The one inside the ASIC of a CPC+ (with the CRTC called 3).
     PlusAsic,
@@ -2472,6 +2494,13 @@ impl GateArray {
             }
         };
         self.sync_black_lag = lag.min(CRTC4_SYNC_BLACK_LAG_TICKS);
+        if self.kind != kind {
+            self.kind = kind;
+            if let Some(old) = self.schematic.take() {
+                self.set_schematic(true);
+                self.carry_registers(&old);
+            }
+        }
         self.mode_latch_cap = cap;
         self.c_vsync_needs_crtc_vsync = gated;
     }
@@ -2795,6 +2824,28 @@ mod test {
             new,
             PixelAutomata::AvailablePixel(PixelOrder::Pixel3, 0b1011_0100, VideoMode::Mode0)
         ));
+    }
+
+    #[test]
+    fn the_chip_of_another_kind_keeps_the_registers() {
+        let mut ga = GateArray::default();
+        ga.set_schematic(true);
+        ga.load_register(0x03);
+        ga.load_register(0x40 | 0x0a);
+        ga.load_register(0x10);
+        ga.load_register(0x40 | 0x14);
+        ga.load_register(0x80 | 0x04 | 0x02);
+        ga.set_r52(17);
+        let before = ga.schematic().unwrap().clone();
+        ga.fit_kind(GateArrayKind::CostDownAsic);
+        let chip = ga.schematic().unwrap();
+        assert!(matches!(chip, crate::ga40010::AnyGa::CostDownAsic(_)));
+        assert_eq!(chip.palette(), before.palette());
+        assert_eq!(chip.palette()[3], 0x0a);
+        assert_eq!(chip.palette()[16], 0x14);
+        assert_eq!(chip.shown_mode(), 2);
+        assert_eq!(chip.roms_paged(), before.roms_paged());
+        assert_eq!(chip.period(), before.period());
     }
 
     /*

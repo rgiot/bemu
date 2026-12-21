@@ -3219,7 +3219,7 @@ mod test {
     #[test]
     #[ignore]
     fn shadow_40010() {
-        use bemu_chips::ga40010::{Ga40010, Pins};
+        use bemu_chips::ga40010::{Ga, Ga40010, Pins};
         use std::collections::BTreeMap;
         let env = |name: &str, default: usize| {
             std::env::var(name).ok().and_then(|v| v.parse().ok()).unwrap_or(default)
@@ -3228,7 +3228,7 @@ mod test {
         let mut builder = MotherboardBuilder::default();
         builder.set_crtc(crtc_type);
         let mut motherboard = builder.build();
-        let mut chip = Ga40010::default();
+        let mut chip = Ga::<Ga40010>::default();
         while (chip.period() as usize + 16 - env("SHADOW_PHASE", 15)) % 16
             != motherboard.ga.clock as usize
         {

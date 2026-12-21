@@ -17,12 +17,54 @@
 //! A video byte is latched when /CAS rises on periods 6 and 11, loaded in the shift register on
 //! periods 8 and 0, and its first pixel is on the RGB pins on periods 10 and 2.
 //!
-//! How time is cut: the pins are given once per period ([`Ga40010::pins`]: what moved since the
+//! How time is cut: the pins are given once per period ([`Ga::pins`]: what moved since the
 //! period before, the asynchronous parts of the chip react at once), then the clock runs one
-//! period ([`Ga40010::clock`]: the rising edge every flip-flop takes, then the falling edge that
+//! period ([`Ga::clock`]: the rising edge every flip-flop takes, then the falling edge that
 //! READY and /CASAD take half a period later).
 //!
 //! Not drawn here: the RESET pin (it only presets the border, the ROM bits and the mode).
+//!
+//! The schematic is the 40010's. The other Gate Arrays (the 40007 and 40008, and those inside
+//! the ASICs of the cost-down CPC and of the CPC+) are this chip with a [`GaVariant`]: each hook
+//! a variant changes is FITTED, not drawn on the schematic, and says where its value comes from.
+
+use std::marker::PhantomData;
+
+/// What a Gate Array changes to the 40010 of the schematic (FITTED: none of it is drawn).
+pub trait GaVariant:
+    Clone + Copy + Default + std::fmt::Debug + PartialEq + Eq + Send + Sync + 'static
+{
+    /// The mode is taken a fall of CCLK after the monitor's HSYNC ended, or when the HSYNC ends
+    /// if sooner, not when the monitor's HSYNC ends: the ASICs of the CPC+ and of the cost-down
+    /// CPC (CRTC 3 and 4) take it a microsecond later than the 40010 (Shaker AE on those
+    /// machines has the write of "marker 08" still taken, see `ASIC_MODE_LATCH_CAP_TICKS` in
+    /// `ga.rs`).
+    const MODE_TAKEN_LATE: bool = false;
+}
+
+/// The 40010: the schematic as drawn.
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+pub struct Ga40010;
+impl GaVariant for Ga40010 {}
+
+/// The 40007 and the 40008.
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+pub struct Ga40007_8;
+impl GaVariant for Ga40007_8 {}
+
+/// The Gate Array inside the ASIC of the cost-down CPC (whose CRTC is called 4).
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+pub struct CostDownAsicGa;
+impl GaVariant for CostDownAsicGa {
+    const MODE_TAKEN_LATE: bool = true;
+}
+
+/// The Gate Array inside the ASIC of the CPC+ (whose CRTC is called 3).
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+pub struct PlusAsicGa;
+impl GaVariant for PlusAsicGa {
+    const MODE_TAKEN_LATE: bool = true;
+}
 
 /// The input pins. The control lines are levels: `true` is the high (inactive) level of an
 /// active-low line.
@@ -67,7 +109,8 @@ const SEQUENCE: [u8; 16] = [
 pub const REGISTER_PERIOD: u8 = 0;
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct Ga40010 {
+#[serde(bound = "")]
+pub struct Ga<V: GaVariant> {
     /// The pins as last given.
     p: Pins,
     /// The period of the sequencer: an index in [`SEQUENCE`].
@@ -107,7 +150,7 @@ pub struct Ga40010 {
     /// Holds the counter at zero from its 52nd HSYNC to the next (U811/U816).
     int_clear_52: bool,
     /// The five ripple bits that count HSYNCs after a VSYNC (U809..U829): not a binary count,
-    /// see [`Ga40010::lines_after_vsync`].
+    /// see [`Ga::lines_after_vsync`].
     vcount: u8,
     /// The four ripple bits that count CCLKs in an HSYNC (U808..U824).
     hcount: u8,
@@ -128,11 +171,8 @@ pub struct Ga40010 {
     /// The mode the pixels are decoded in (U1003/U1004), taken when the monitor's HSYNC ends.
     shown_mode: u8,
     mode_sync: bool,
-    /// NOT ON THE SCHEMATIC (FITTED): the ASICs of the CPC+ and of the cost-down CPC take the
-    /// mode a CCLK after the monitor's HSYNC ended (see [`Ga40010::set_asic_mode_late`]).
-    #[serde(default)]
-    asic_mode_late: bool,
-    /// The fall of CCLK after the monitor's HSYNC ended in a running HSYNC has come.
+    /// The fall of CCLK after the monitor's HSYNC ended in a running HSYNC has come (see
+    /// [`GaVariant::MODE_TAKEN_LATE`]).
     #[serde(default)]
     hcount_over: bool,
     load: bool,
@@ -156,9 +196,11 @@ pub struct Ga40010 {
     shown_colour: Option<u8>,
     /// The colour number the RGB flip-flops were clocked with, held reset or not.
     loaded_colour: u8,
+    #[serde(skip)]
+    variant: PhantomData<V>,
 }
 
-impl Default for Ga40010 {
+impl<V: GaVariant> Default for Ga<V> {
     fn default() -> Self {
         Self {
             p: Pins::default(),
@@ -193,7 +235,6 @@ impl Default for Ga40010 {
             dispen: false,
             shown_mode: 1,
             mode_sync: true,
-            asic_mode_late: false,
             hcount_over: false,
             load: false,
             dispen_loaded: false,
@@ -209,6 +250,7 @@ impl Default for Ga40010 {
             rgb: [0; 3],
             shown_colour: None,
             loaded_colour: 0,
+            variant: PhantomData,
         }
     }
 }
@@ -219,7 +261,7 @@ fn toggle(bits: &mut u8, bit: u8) -> bool {
     *bits & (1 << bit) == 0
 }
 
-impl Ga40010 {
+impl<V: GaVariant> Ga<V> {
     fn s(&self, bit: u8) -> bool {
         SEQUENCE[self.period as usize] & (1 << bit) != 0
     }
@@ -348,14 +390,6 @@ impl Ga40010 {
     }
 
     /// The mode the pixels are decoded in.
-    /// FITTED, not on the schematic: the ASICs of the CPC+ and of the cost-down CPC (CRTC 3 and
-    /// 4) take the mode a microsecond later than the 40010 (Shaker AE on those machines has the
-    /// write of "marker 08" still taken, see `ASIC_MODE_LATCH_CAP_TICKS` in `ga.rs`): here, on
-    /// the fall of CCLK after the monitor's HSYNC ended, or when the HSYNC ends if sooner.
-    pub fn set_asic_mode_late(&mut self, on: bool) {
-        self.asic_mode_late = on;
-    }
-
     pub fn shown_mode(&self) -> u8 {
         self.shown_mode
     }
@@ -530,7 +564,7 @@ impl Ga40010 {
         }
         // sheet 10: the mode is taken when the monitor's HSYNC ends
         // (FITTED, the ASICs: a CCLK later when the HSYNC still runs)
-        let late = self.asic_mode_late && self.hcount == 8 && !self.hcount_over;
+        let late = V::MODE_TAKEN_LATE && self.hcount == 8 && !self.hcount_over;
         let mode_sync = !self.monitor_hsync() && !late;
         if mode_sync && !self.mode_sync {
             self.shown_mode = self.mode;
@@ -637,6 +671,91 @@ fn rgb_of(colour: u8) -> [u8; 3] {
         level((c(1) && c(2)) || none, (!c(2) && c(0)) || c(1)),
         level(!((c(1) || c(2)) && (c(3) || c(4))), c(0)),
     ]
+}
+
+/// One of the Gate Arrays, chosen when the board is built (TRANSITION: until the board holds
+/// its video chips itself, the Gate Array of `ga.rs` keeps the chip and calls it through this).
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum AnyGa {
+    Ga40010(Ga<Ga40010>),
+    Ga40007_8(Ga<Ga40007_8>),
+    CostDownAsic(Ga<CostDownAsicGa>),
+    PlusAsic(Ga<PlusAsicGa>),
+}
+
+impl Default for AnyGa {
+    fn default() -> Self {
+        AnyGa::Ga40010(Ga::default())
+    }
+}
+
+macro_rules! forward {
+    ($(fn $name:ident(&self $(, $arg:ident: $ty:ty)*) -> $ret:ty;)* $(mut fn $mname:ident(&mut self $(, $marg:ident: $mty:ty)*);)*) => {
+        impl AnyGa {
+            $(
+                pub fn $name(&self $(, $arg: $ty)*) -> $ret {
+                    match self {
+                        AnyGa::Ga40010(g) => g.$name($($arg),*),
+                        AnyGa::Ga40007_8(g) => g.$name($($arg),*),
+                        AnyGa::CostDownAsic(g) => g.$name($($arg),*),
+                        AnyGa::PlusAsic(g) => g.$name($($arg),*),
+                    }
+                }
+            )*
+            $(
+                pub fn $mname(&mut self $(, $marg: $mty)*) {
+                    match self {
+                        AnyGa::Ga40010(g) => g.$mname($($marg),*),
+                        AnyGa::Ga40007_8(g) => g.$mname($($marg),*),
+                        AnyGa::CostDownAsic(g) => g.$mname($($marg),*),
+                        AnyGa::PlusAsic(g) => g.$mname($($marg),*),
+                    }
+                }
+            )*
+        }
+    };
+}
+
+forward! {
+    fn period(&self) -> u8;
+    fn phi(&self) -> bool;
+    fn cclk(&self) -> bool;
+    fn cpu_n(&self) -> bool;
+    fn ready(&self) -> bool;
+    fn ras_n(&self) -> bool;
+    fn cas_n(&self) -> bool;
+    fn casad_n(&self) -> bool;
+    fn mwe_n(&self) -> bool;
+    fn e244_n(&self) -> bool;
+    fn int_n(&self) -> bool;
+    fn monitor_hsync(&self) -> bool;
+    fn monitor_vsync(&self) -> bool;
+    fn sync_n(&self) -> bool;
+    fn rgb(&self) -> [u8; 3];
+    fn roms_paged(&self) -> (bool, bool);
+    fn romen_n(&self) -> bool;
+    fn ramrd_n(&self) -> bool;
+    fn shown_colour(&self) -> Option<u8>;
+    fn loaded_colour(&self) -> u8;
+    fn vertical_blanking(&self) -> bool;
+    fn palette(&self) -> [u8; 17];
+    fn shown_mode(&self) -> u8;
+    mut fn load_roms_paged(&mut self, lower: Option<bool>, upper: Option<bool>);
+    mut fn load_register(&mut self, d: u8);
+    mut fn load_interrupt_count(&mut self, count: u8);
+    mut fn pins(&mut self, pins: Pins);
+    mut fn clock(&mut self);
+}
+
+impl AnyGa {
+    /// The chip of a Gate Array of this kind, at power-on.
+    pub fn of_kind(kind: crate::ga::GateArrayKind) -> Self {
+        match kind {
+            crate::ga::GateArrayKind::Discrete => AnyGa::Ga40010(Ga::default()),
+            crate::ga::GateArrayKind::CostDownAsic => AnyGa::CostDownAsic(Ga::default()),
+            crate::ga::GateArrayKind::PlusAsic => AnyGa::PlusAsic(Ga::default()),
+        }
+    }
 }
 
 #[cfg(test)]

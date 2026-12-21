@@ -56,7 +56,7 @@ fn fixture(name: &str) -> Vec<Period> {
 }
 
 /// The output pins, as a fixture packs them.
-fn outputs(ga: &Ga40010) -> u32 {
+fn outputs(ga: &Ga<Ga40010>) -> u32 {
     let rgb = ga.rgb();
     [
         (ga.phi() as u32, 1),
@@ -89,7 +89,7 @@ const OUTPUT_NAMES: [&str; 21] = [
 /// Replays a fixture: every output pin of every period must be the simulated chip's.
 fn conforms(name: &str) {
     let periods = fixture(name);
-    let mut ga = Ga40010::default();
+    let mut ga = Ga::<Ga40010>::default();
     // the fixture starts one period after the start state of the simulation
     ga.clock();
     let mut wrong = [0usize; 21];
@@ -142,8 +142,8 @@ fn conforms_with_a_crtc_two_periods_late() {
 }
 
 /// The periods a signal is high in, over the sixteen of the sequencer.
-fn high_periods(signal: impl Fn(&Ga40010) -> bool) -> Vec<u8> {
-    let mut ga = Ga40010::default();
+fn high_periods(signal: impl Fn(&Ga<Ga40010>) -> bool) -> Vec<u8> {
+    let mut ga = Ga::<Ga40010>::default();
     for _ in 0..64 {
         ga.clock();
     }
