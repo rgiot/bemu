@@ -716,8 +716,9 @@ impl Motherboard {
     /// TRANSITION: `BEMU_GA40010=0` keeps the older automaton on every board, to compare the
     /// two.
     fn fit_gate_array(&mut self) {
-        let has_40010 = !self.model.is_plus()
-            && !matches!(self.crtc.crtc_type(), CrtcType::Crtc3 | CrtcType::Crtc4);
+        // (a CRTC 4 is the cost-down ASIC, Gate Array and CRTC in one chip: it runs on the Gate
+        // Array of the schematic too)
+        let has_40010 = !self.model.is_plus() && self.crtc.crtc_type() != CrtcType::Crtc3;
         let refused = std::env::var_os("BEMU_GA40010").is_some_and(|v| v == "0");
         self.fit_schematic_gate_array(has_40010 && !refused);
     }
