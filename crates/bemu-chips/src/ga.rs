@@ -1343,10 +1343,13 @@ pub struct GateArray {
     /// The /INT of that chip on the last periods, newest in bit 0 (see
     /// [`INTERRUPT_RIPPLE_PERIODS`]).
     schematic_int: u8,
-    /// The colours of that chip on the last ticks, newest first, `None` in the vertical
-    /// blanking (see [`SCHEMATIC_COLOUR_TICKS`]).
+    /// The colours of that chip on the last ticks, newest first (see
+    /// [`SCHEMATIC_COLOUR_TICKS`]).
     #[serde(default)]
     schematic_colours: [Option<u8>; SCHEMATIC_COLOUR_TICKS + 1],
+    /// The vertical blanking of that chip on the last ticks, newest in bit 0.
+    #[serde(default)]
+    schematic_vblank: u32,
     /// The HSYNC pin on the last ticks, newest in bit 0 (see [`SCHEMATIC_HSYNC_BLACK_TICKS`]).
     #[serde(default)]
     schematic_hsync: u32,
@@ -1471,6 +1474,7 @@ impl Default for GateArray {
             schematic: None,
             schematic_int: 0xff,
             schematic_colours: Default::default(),
+            schematic_vblank: 0,
             schematic_hsync: 0,
             schematic_monitor: 0,
             schematic_vsync: false,
@@ -1833,7 +1837,8 @@ impl GateArray {
         self.set_pin(GateArrayPin::INTERRUPT, chip.int_n() || rippled);
         // the colours on the RGB pins (FITTED, see `SCHEMATIC_COLOUR_TICKS`)
         self.schematic_colours.rotate_right(1);
-        self.schematic_colours[0] = (!chip.vertical_blanking()).then(|| chip.loaded_colour());
+        self.schematic_colours[0] = Some(chip.loaded_colour());
+        self.schematic_vblank = self.schematic_vblank << 1 | u32::from(chip.vertical_blanking());
         // (the HSYNC taken in once per cycle of the Z80's clock, on the step the older automaton
         // took it on: `manage_clocks` has already moved `clock` to the next step)
         let taken = if chip.period() % HSYNC_SAMPLE_PERIOD == SCHEMATIC_HSYNC_SAMPLE_PERIOD {
@@ -1873,11 +1878,14 @@ impl GateArray {
         if self.schematic_hsync >> 1 & 3 == 0b10 {
             self.schematic_vsync = chip.monitor_vsync();
         }
-        // (FITTED: the ASICs show it later, by as many ticks as the older automaton's lag does
-        // there, see `CRTC4_SYNC_BLACK_LAG_TICKS`)
-        let lag = SCHEMATIC_HSYNC_BLACK_TICKS as usize
-            + self.sync_black_lag.saturating_sub(SYNC_BLACK_LAG_TICKS);
-        let black = self.schematic_hsync >> lag & 1 != 0;
+        // (FITTED: the ASICs show the HSYNC black later, by as many ticks as the older
+        // automaton's lag does there, see `CRTC4_SYNC_BLACK_LAG_TICKS`; the vertical blanking,
+        // as late as the colours on the 40010, too: the older automaton blacks both through
+        // that lag)
+        let asic_lag = self.sync_black_lag.saturating_sub(SYNC_BLACK_LAG_TICKS);
+        let black = self.schematic_hsync >> (SCHEMATIC_HSYNC_BLACK_TICKS as usize + asic_lag) & 1
+            != 0
+            || self.schematic_vblank >> (SCHEMATIC_COLOUR_TICKS + asic_lag) & 1 != 0;
         self.schematic_shown = if black {
             None
         } else {

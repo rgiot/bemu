@@ -277,7 +277,7 @@ impl Crtc {
         let val = self.get_data_from_pins();
         let r = self.core.ar;
         if self.is_register_writable(r) {
-            let fresh = self.core.write_held_ticks <= 1;
+            let fresh = self.core.write_held_ticks <= self.fresh_write_ticks();
             if self.chip.queue_write(r, val, fresh) {
                 self.writes_queued = true;
             } else {
@@ -538,6 +538,19 @@ impl Crtc {
             2
         } else {
             0
+        }
+    }
+
+    /// The ticks a write may have been held and still count as begun on this edge (an `OUTI`'s
+    /// IORQ, see [`CrtcChip::queue_write`]), not up for most of the microsecond as an
+    /// `OUT (C),r`'s. With the older Gate Array the IORQ and the edge fall on the same tick; with
+    /// the Gate Array of the schematic the IORQ falls 1 to 1.5 ticks before CCLK (see
+    /// [`Crtc::write_setup_ticks`]): a quarter of a microsecond then.
+    fn fresh_write_ticks(&self) -> u8 {
+        if self.real_clock {
+            4
+        } else {
+            1
         }
     }
 
