@@ -8,7 +8,7 @@ use bemu_chips::expansion_port::DeviceState;
 
 /// The encoding of [`Motherboard::save_state`]: a state of another version is refused (the
 /// snapshot then loads from its standard chunks only).
-pub const STATE_VERSION: u32 = 11;
+pub const STATE_VERSION: u32 = 12;
 
 /// The tape deck's head, as saved: index, remaining, level, PLAY down.
 pub(crate) type SavedHead = Option<(u64, i64, bool, bool)>;

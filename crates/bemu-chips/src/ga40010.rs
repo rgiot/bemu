@@ -92,7 +92,7 @@ pub trait GaKind:
     const SYNC_TICKS: u8 = 4;
 
     /// FITTED: the colours, see [`GaKind::SYNC_TICKS`]. Below [`COLOUR_RING`].
-    const COLOUR_TICKS: usize = 7;
+    const COLOUR_TICKS: usize = 7 - Self::PIXELS_LATE as usize;
 
     /// FITTED: the ticks from the HSYNC taken in to the black on the RGB pins (the schematic's
     /// flip-flops are reset by the pin at once, sheet 18), see [`GaKind::SYNC_TICKS`].
@@ -105,7 +105,7 @@ pub trait GaKind:
     /// FITTED: the ticks from the vertical blanking to the black on the RGB pins: as late as the
     /// colours on the 40010; on the ASICs exactly as late as their HSYNC's black (Shaker DT on
     /// CRTC 4, its first line, a tick sooner otherwise).
-    const VBLANK_BLACK_TICKS: usize = Self::COLOUR_TICKS;
+    const VBLANK_BLACK_TICKS: usize = 7;
 
     /// FITTED: the periods of the chip (one in four, numbered after the clock edge) on which its
     /// HSYNC pin is taken in for the black and the monitor's HSYNC: the step
@@ -127,41 +127,34 @@ pub trait GaKind:
     /// in `ga.rs`).
     const MODE_TAKEN_LATE: bool = false;
 
-    /// FITTED, NOT FROM THE SCHEMATIC (the 40007 and 40008 were not drawn): a mode 2 left
-    /// during a byte stops shifting its bits a tick sooner than on the 40010. Everything else
-    /// of the pixels is the 40010's: a steady picture, the mode changed at the same pixel, and
-    /// a mode 2 entered (from mode 0, 1 or 3) as on the 40010.
+    /// FITTED, NOT FROM THE SCHEMATIC (only the 40010 was drawn): the periods the pixels run
+    /// late, sheets 10, 11 and 13: the shift register takes its byte that many periods after
+    /// the 40010's (`S5 ^ S6` of the sequencer, `S6 ^ S7` a period later, `S7 ^ /S0` two; the
+    /// latch of sheet 9, written on /CAS on periods 6 and 11, still holds the byte then), its
+    /// clock of mode 0 (PHI) is as late, and the colours come out as many ticks sooner (the
+    /// default [`GaKind::COLOUR_TICKS`]): a steady picture is where the 40010 puts it.
     ///
-    /// The ACCC (9.3.4.3 and 9.3.4.4, the drawings of their tables, pages 58 to 68) says the
-    /// 40007 and 40008 are "ahead of 0.0625 µs" when they take the bits of the byte that make a
-    /// pen, and draws it only where mode 2 is left: mode 2 to 0 gives the pens (1, b1, 1, b3)
-    /// where the 40010 gives (0, b0, 0, b2) (four bits gone for five, the 1s are
-    /// [`GaKind::SHIFTED_IN`]), and the last pixel of mode 2 is b4 for b3; mode 2 to 1 gives
-    /// (1, b3) (1, b2) for (0, b2) (0, b1). From mode 0, 1 or 3 its tables are the 40010's.
-    ///
-    /// How: the pixels (sheets 10 and 11) run a period late, the shift register taking its byte
-    /// on the 7th and 15th periods of the sequencer (`S6 ^ S7`, where the 40010 has `S5 ^ S6`;
-    /// the latch of sheet 9, written on /CAS on periods 6 and 11, still holds it then), and the
-    /// mode they are decoded in a period after it is taken. [`GaKind::COLOUR_TICKS`] is a tick
-    /// shorter with it: the picture is the 40010's. But the shift register keeps the rate of
-    /// mode 2 only while the mode taken (not the one a period late) is still 2: a mode 2 left
-    /// stops a tick sooner, one entered starts as late as the rest. The ACCC's "ahead" read as
-    /// the mode decoded for the rate a period ahead of the one for the pens.
-    ///
-    /// Not modelled:
-    /// - the HSYNC's black a tick longer on the 40007 and 40008 (ACCC 14.5.4; its tables of
-    ///   9.3.4.3 draw it as the 40010's);
-    /// - a palette write one pixel sooner (the older automaton's `palette_write_delay_ticks`, 1
-    ///   for 2 on the 40010, `ga.rs`, from the same sentence of ACCC 9.1: no drawing of the ACCC
-    ///   shows it on the 40007 and 40008; here a write lands as on the 40010);
-    /// - the 3 to 2 cell of the ACCC's drawing (page 64) where the 40007 and 40008 lose bit 7
-    ///   (its table, page 63, has none).
-    const MODE_2_LEFT_EARLY: bool = false;
+    /// What moves is what the pixels meet at a set time, the mode taken (unless
+    /// [`GaKind::MODE_LATE`]) and an ink written: a mode taken at the same time meets a byte
+    /// with fewer of its bits shifted out, an ink written reaches pixels that many ticks sooner
+    /// ([`GaKind::INKS_LATE`] takes one back). See [`Ga40007_8`] for what the ACCC shows of it.
+    const PIXELS_LATE: u8 = 0;
+
+    /// FITTED: the mode the pixels are decoded in is taken a period late too (see
+    /// [`GaKind::PIXELS_LATE`], meant for a single period), but for the rate of mode 2: the shift
+    /// register stops shifting at that rate when the mode taken is no longer 2, a period sooner
+    /// than the pens change.
+    const MODE_LATE: bool = false;
+
+    /// FITTED: the inks the colours are made of are those of a period before: an ink written
+    /// reaches the pixels a tick later (see [`CostDownAsicGa`]). Not the border: nothing shows
+    /// it later.
+    const INKS_LATE: bool = false;
 
     /// FITTED, NOT FROM THE SCHEMATIC: what the shift register (sheet 11) takes in on the right
     /// as it shifts, the bits a mode changed during a byte reads where the byte's own are gone:
     /// "Bits missed by the GATE ARRAY 40010 are considered 0", "with the 40007 and 40008 missed
-    /// bits are considered to be 1" (ACCC 9.3.4.3, see [`GaKind::MODE_2_LEFT_EARLY`]). Nothing
+    /// bits are considered to be 1" (ACCC 9.3.4.3, see [`Ga40007_8`]). Nothing
     /// else reads them: a byte gives all
     /// its pixels before the next is loaded.
     const SHIFTED_IN: u8 = 0;
@@ -231,21 +224,59 @@ pub struct Ga40010;
 impl GaKind for Ga40010 {}
 
 /// The 40007 and the 40008.
+///
+/// FITTED, NOT FROM THE SCHEMATIC (they were not drawn): a mode 2 left during a byte stops
+/// shifting its bits a tick sooner than on the 40010, and the bits gone read 1. Everything else
+/// of the pixels is the 40010's: a steady picture, the mode changed at the same pixel, and a
+/// mode 2 entered (from mode 0, 1 or 3) as on the 40010.
+///
+/// The ACCC (9.3.4.3 and 9.3.4.4, the drawings of their tables, pages 58 to 68) says the 40007
+/// and 40008 are "ahead of 0.0625 µs" when they take the bits of the byte that make a pen, and
+/// draws it only where mode 2 is left: mode 2 to 0 gives the pens (1, b1, 1, b3) where the
+/// 40010 gives (0, b0, 0, b2) (four bits gone for five, the 1s are [`GaKind::SHIFTED_IN`]),
+/// and the last pixel of mode 2 is b4 for b3; mode 2 to 1 gives (1, b3) (1, b2) for (0, b2)
+/// (0, b1). From mode 0, 1 or 3 its tables are the 40010's.
+///
+/// How: the pixels run a period late ([`GaKind::PIXELS_LATE`]), the mode they are decoded in
+/// too ([`GaKind::MODE_LATE`]), but the rate of mode 2 follows the mode taken: a mode 2 left
+/// stops a tick sooner, one entered starts as late as the rest. The ACCC's "ahead" read as the
+/// mode decoded for the rate a period ahead of the one for the pens.
+///
+/// Not modelled:
+/// - the HSYNC's black a tick longer (ACCC 14.5.4; its tables of 9.3.4.3 draw it as the
+///   40010's);
+/// - a palette write one pixel sooner (the older automaton's `palette_write_delay_ticks`, 1 for
+///   2 on the 40010, `ga.rs`, from the same sentence of ACCC 9.1: no drawing of the ACCC shows
+///   it on the 40007 and 40008; here a write lands as on the 40010);
+/// - the 3 to 2 cell of the ACCC's drawing (page 64) where they lose bit 7 (its table, page
+///   63, has none).
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
 pub struct Ga40007_8;
 impl GaKind for Ga40007_8 {
-    // (see `GaKind::MODE_2_LEFT_EARLY`)
-    const MODE_2_LEFT_EARLY: bool = true;
-    const COLOUR_TICKS: usize = Ga40010::COLOUR_TICKS - 1;
-    const VBLANK_BLACK_TICKS: usize = Ga40010::VBLANK_BLACK_TICKS;
+    const PIXELS_LATE: u8 = 1;
+    const MODE_LATE: bool = true;
     const SHIFTED_IN: u8 = 1;
     const TYPE: crate::ga::GateArrayType = crate::ga::GateArrayType::Ga40007_8;
 }
 
-/// The Gate Array inside the ASIC of the cost-down CPC (whose CRTC is called 4).
+/// The Gate Array inside the ASIC of the cost-down CPC (the 40226, whose CRTC is called 4).
+///
+/// FITTED, NOT FROM THE SCHEMATIC (only the 40010 was drawn): an ink written reaches mode 2's
+/// pixels a tick later than on the 40010, the same pixels in modes 0 and 1. The ACCC (9.2.2,
+/// the drawings of page 50, OUTI, OUT (C) and OUT (n) on the Gate Array) has the colour of
+/// mode 2 change on pixel 152 on the 40010, the first of its byte, a tick before mode 0's pixel
+/// 38, and on pixel 153 on the 40226, with mode 0's. The inks are read a period late
+/// ([`GaKind::INKS_LATE`]): only mode 2, a pixel a tick, shows it.
+///
+/// Not modelled: where a mode changed during a byte changes in it (ACCC 9.3.4.5: on the 4th
+/// pixel of mode 2 where the 40010 has the 6th). The mode only changes at the end of an HSYNC,
+/// whose black here ends with the next byte (as fitted to the older automaton and to Shaker,
+/// see [`GaKind::HSYNC_BLACK_TICKS`]): that byte is black, the ACCC draws its black ending a
+/// tick before the mode changes.
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
 pub struct CostDownAsicGa;
 impl GaKind for CostDownAsicGa {
+    const INKS_LATE: bool = true;
     const HSYNC_BLACK_TICKS: usize = Ga40010::HSYNC_BLACK_TICKS
         + (crate::ga::CRTC4_SYNC_BLACK_LAG_TICKS - crate::ga::SYNC_BLACK_LAG_TICKS);
     const VBLANK_BLACK_TICKS: usize = Self::HSYNC_BLACK_TICKS;
@@ -451,8 +482,10 @@ pub struct Ga<V: GaKind> {
     // sheet 10: video control
     /// The mode the pixels are decoded in (U1003/U1004), taken when the monitor's HSYNC ends.
     shown_mode: u8,
-    /// [`Self::shown_mode`] a period late (see [`GaKind::MODE_2_LEFT_EARLY`]).
+    /// [`Self::shown_mode`] a period late (see [`GaKind::MODE_LATE`]).
     pixel_mode: u8,
+    /// The inks of a period before (see [`GaKind::INKS_LATE`]).
+    inks_late: [u8; 16],
     mode_sync: bool,
     /// The fall of CCLK after the monitor's HSYNC ended in a running HSYNC has come (see
     /// [`GaKind::MODE_TAKEN_LATE`]).
@@ -464,6 +497,8 @@ pub struct Ga<V: GaKind> {
     /// The 8 MHz clock aligned on the loads (U1013), and PHI one period late (U1007).
     half_rate: bool,
     phi_late: bool,
+    /// PHI on the pixels' periods (see [`GaKind::PIXELS_LATE`]).
+    phi_pixels_n: bool,
     colour_keep: bool,
     ink_sel: bool,
     border_sel: bool,
@@ -521,12 +556,14 @@ impl<V: GaKind> Default for Ga<V> {
             dispen: false,
             shown_mode: 1,
             pixel_mode: 1,
+            inks_late: [0; 16],
             mode_sync: true,
             hcount_over: false,
             load: false,
             dispen_loaded: false,
             half_rate: false,
             phi_late: false,
+            phi_pixels_n: false,
             colour_keep: false,
             ink_sel: false,
             border_sel: false,
@@ -552,6 +589,17 @@ fn toggle(bits: &mut u8, bit: u8) -> bool {
 impl<V: GaKind> Ga<V> {
     fn s(&self, bit: u8) -> bool {
         SEQUENCE[self.period as usize] & (1 << bit) != 0
+    }
+
+    /// `S<bit>` on the pixels' periods: what it was [`GaKind::PIXELS_LATE`] periods ago, which
+    /// the Johnson counter holds in its next bits (inverted past S7).
+    fn s_pixels(&self, bit: u8) -> bool {
+        let bit = bit + V::PIXELS_LATE;
+        if bit < 8 {
+            self.s(bit)
+        } else {
+            !self.s(bit - 8)
+        }
     }
 
     // ---- outputs ----
@@ -824,6 +872,7 @@ impl<V: GaKind> Ga<V> {
             self.shown_mode = self.mode;
             self.pixel_mode = self.mode;
         }
+        self.inks_late = self.inks;
     }
 
     /// The count of HSYNCs since the last interrupt (0-51), as a snapshot holds it.
@@ -1034,17 +1083,22 @@ impl<V: GaKind> Ga<V> {
         }
 
         // sheet 13: the colour of the pixel
-        // (a period late on the 40007 and 40008, see `GaKind::MODE_2_LEFT_EARLY`)
-        let mode = if V::MODE_2_LEFT_EARLY { self.pixel_mode } else { self.shown_mode };
+        // (a period late on the 40007 and 40008, see `GaKind::MODE_LATE`)
+        let mode = if V::MODE_LATE { self.pixel_mode } else { self.shown_mode };
         self.pixel_mode = self.shown_mode;
         let (mode_0, mode_2) = (mode == 0, mode == 2);
         let x = self.shifter;
         let pen = (x >> 7 & 1)
             | if mode_2 { 0 } else { (x >> 3 & 1) << 1 }
             | if mode_0 { (x >> 5 & 1) << 2 | (x >> 1 & 1) << 3 } else { 0 };
+        // (those of a period before on the cost-down ASIC, see `GaKind::INKS_LATE`)
+        let inks = if V::INKS_LATE { &self.inks_late } else { &self.inks };
         self.colour = if self.colour_keep { self.colour } else { 0 }
             | if self.border_sel { self.border } else { 0 }
-            | if self.ink_sel { self.inks[pen as usize] } else { 0 };
+            | if self.ink_sel { inks[pen as usize] } else { 0 };
+        if V::INKS_LATE {
+            self.inks_late = self.inks;
+        }
 
         // sheet 11: the shift register
         self.shifter = if self.shift { x << 1 | V::SHIFTED_IN } else { 0 }
@@ -1057,8 +1111,8 @@ impl<V: GaKind> Ga<V> {
             || (mode == 1 && self.half_rate)
             || (self.half_rate && self.phi_late);
         let pixel = self.half_rate || mode_2;
-        // (a period later on the 40007 and 40008, see `GaKind::MODE_2_LEFT_EARLY`)
-        let load = if V::MODE_2_LEFT_EARLY { s6 ^ s7 } else { s5 ^ s6 };
+        // (later on the 40007, 40008 and the cost-down ASIC, see `GaKind::PIXELS_LATE`)
+        let load = self.s_pixels(5) ^ self.s_pixels(6);
         self.colour_keep = !pixel;
         self.ink_sel = pixel && dispen;
         self.border_sel = pixel && !dispen;
@@ -1066,7 +1120,7 @@ impl<V: GaKind> Ga<V> {
         self.keep = !advance;
         self.half_rate = self.load || !self.half_rate;
         self.dispen_loaded = dispen;
-        self.phi_late = !self.phi_n;
+        self.phi_late = !self.phi_pixels_n;
         self.load = load;
 
         // sheet 7
@@ -1078,6 +1132,11 @@ impl<V: GaKind> Ga<V> {
             self.m1_seen = p.m1_n;
         }
         self.phi_n = phi_n;
+        self.phi_pixels_n = if V::PIXELS_LATE == 0 {
+            phi_n
+        } else {
+            (self.s_pixels(1) ^ self.s_pixels(3)) || (self.s_pixels(5) ^ self.s_pixels(7))
+        };
         self.ras_n = (s6 || !self.s(2)) && self.s(0);
 
         // sheet 2

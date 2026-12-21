@@ -970,7 +970,7 @@ mod test {
         let mut lines = Vec::new();
         for (i, w) in video.windows(2).enumerate() {
             if w[0].1.hsync && !w[1].1.hsync {
-                lines.push(video[i + 1..].iter().take(16).map(|(rgb, _)| pen(*rgb)).collect());
+                lines.push(video[i + 1..].iter().take(24).map(|(rgb, _)| pen(*rgb)).collect());
             }
         }
         lines
@@ -1009,8 +1009,68 @@ mod test {
         }
     }
 
+    /// Where a palette written over and over changes the colour on the line (ticks from the
+    /// end of the monitor's HSYNC, mod 16), in mode `mode` (every byte #FF, pen 1 in mode 2,
+    /// 3 in mode 1).
+    fn palette_edges(mut machine: Motherboard, mode: u8) -> std::collections::BTreeMap<usize, usize> {
+        for _ in 0..60_000 {
+            machine.execute_next_opcode_no_video();
+        }
+        let mut banks = machine.ram_banks_mut();
+        banks[3].fill(0xff);
+        let pen = if mode == 2 { 1 } else { 3 };
+        #[rustfmt::skip]
+        let program = [
+            0xf3, // DI
+            0x01, 0x8c | mode, 0x7f, 0xed, 0x49, // the mode
+            0x01, pen, 0x7f, 0xed, 0x49, // the pen
+            0x0e, 0x4b, 0xed, 0x49, 0x0e, 0x54, 0xed, 0x49, // white, black
+            0x18, 0xf6, // JR to white
+        ];
+        banks[1][..program.len()].copy_from_slice(&program);
+        machine.set_pc(0x4000);
+        let mut video = Vec::new();
+        for _ in 0..20_000 {
+            machine.execute_next_opcode_with_video(|tick| video.push(tick));
+        }
+        let mut edges = std::collections::BTreeMap::new();
+        let mut since = None;
+        for w in video.windows(2) {
+            if w[0].1.hsync && !w[1].1.hsync {
+                since = Some(0);
+            }
+            if let Some(n) = &mut since {
+                *n += 1;
+                if *n > 40 && *n < 600 && w[0].0 != w[1].0 {
+                    *edges.entry(*n % 16).or_insert(0) += 1;
+                }
+            }
+        }
+        edges
+    }
+
+    /// An ink written reaches mode 2's pixels a tick sooner than modes 0 and 1's on the 40010
+    /// (its first pixel of mode 2 is a tick sooner), the same on the cost-down ASIC (40226):
+    /// ACCC 9.2.2, the drawings of page 50.
+    #[test]
+    fn an_ink_written_reaches_the_pixels_of_the_compendium() {
+        if std::env::var_os("BEMU_GA40010").is_some_and(|v| v == "0") {
+            return;
+        }
+        // (where an ink written changes the colour, mod 16: the most seen, the other edges
+        // being the display's own)
+        let edge = |crtc_type, mode| {
+            let edges = palette_edges(builder(crtc_type, GateArrayType::Ga40010).build(), mode);
+            edges.into_iter().max_by_key(|&(_, n)| n).map(|(at, _)| at)
+        };
+        assert_eq!(edge(CrtcType::Crtc0, 1), Some(12));
+        assert_eq!(edge(CrtcType::Crtc0, 2), Some(11));
+        assert_eq!(edge(CrtcType::Crtc4, 1), Some(12));
+        assert_eq!(edge(CrtcType::Crtc4, 2), Some(12));
+    }
+
     /// The 40007 and 40008 show the 40010's picture when no mode changes within a byte (see
-    /// `GaKind::MODE_2_LEFT_EARLY`): the firmware's start is the same, but the first colour
+    /// `Ga40007_8`): the firmware's start is the same, but the first colour
     /// out of the power on, a tick sooner.
     #[test]
     fn the_40007_shows_the_40010s_picture() {
