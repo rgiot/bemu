@@ -150,13 +150,14 @@ const PSG_ACCESS_FIRST_US: u8 = 2;
 /// way).
 const MAGNIFICATION_WRITE_DELAY_TICKS: u8 = 4;
 
-/// Ticks (mode 2 pixels) between a write to the ASIC's palette registers (&6400-&643F) and the
-/// colours displayed with it, further than the Gate Array's lookup (`PALETTE_LOOKUP_LAG_TICKS`
-/// less `PLUS_PIXELS_SOONER_TICKS` on the Plus). Roudoudou's dma, split and stress tests, against
-/// ACE-DL, have every such colour change where ACE has it with 1 (0 or 2 leave them a pixel off).
-/// A write through the Gate Array's port acts at once, on its own latch tick
-/// (`PLUS_GA_WRITE_LATCH_CLOCK`).
-const PALETTE_WRITE_DELAY_TICKS: u8 = 1;
+/// FITTED: ticks (mode 2 pixels) between a write to the ASIC's palette registers (&6400-&643F)
+/// and the colours displayed with it, further than the Gate Array's lookup
+/// (`PALETTE_LOOKUP_LAG_TICKS` less `PLUS_PIXELS_SOONER_TICKS` on the Plus). Roudoudou's
+/// atboot, dma, split and stress tests, against ACE-DL, have every such colour change where ACE
+/// has it with 2 (1 or 3 leave them a pixel off; it was 1 on the older board, which counted it
+/// from another step of its tick). A write through the Gate Array's port goes its own way (see
+/// `ga40010::PLUS_INK_TICKS`).
+const PALETTE_WRITE_DELAY_TICKS: u8 = 2;
 
 /// Ticks between the Z80 taking the data of a read of a sprite's pixels and the ASIC losing its
 /// own read of them to it (a write loses it as it lands): with two test cartridges in ACE-DL, the
@@ -690,13 +691,16 @@ impl Asic {
     /// One microsecond, after the CRTC counted its character: the HSYNC start (raster
     /// interrupt, DMA), the DMA channels' work.
     /// `read_ram` reads the base 64K, as the DMA does whatever the CPU maps.
-    pub fn microsecond(
+    ///
+    /// Says whether the raster interrupt is raised now: the board raises it on its Gate Array
+    /// (the ASIC's, whose /INT it is).
+    #[must_use]
+    pub fn microsecond<C: crate::crtc::CrtcChip>(
         &mut self,
-        crtc: &crate::crtc::Crtc,
-        ga: &mut crate::ga::GateArray,
+        crtc: &crate::crtc::Crtc<C>,
         psg: &mut crate::psg::Psg,
         read_ram: impl Fn(u16) -> u8,
-    ) {
+    ) -> bool {
 
         let counters = crtc.counters();
         // (the ASIC holds the CRTC: its HSYNC is read inside the chip, not on a pin)
@@ -731,10 +735,11 @@ impl Asic {
         }
         self.raster_match = matches;
 
+        let mut raster = false;
         if let Some(left) = self.raster_countdown {
             if left <= 1 {
                 self.raster_countdown = None;
-                ga.raise_raster_interrupt();
+                raster = true;
             } else {
                 self.raster_countdown = Some(left - 1);
             }
@@ -745,6 +750,7 @@ impl Asic {
             self.dma_us = Some(us);
             self.dma_microsecond(us, psg, read_ram);
         }
+        raster
     }
 
     /// The HSYNC starts: the pauses count down, the channels left active fetch an instruction
@@ -914,7 +920,7 @@ fn palette_entry((red, green, blue): (u8, u8, u8)) -> u16 {
 /// The pixel side of the ASIC, which replaces the Gate Array's: the 32 entry palette of 4096
 /// colours (16 pens, the border, 15 sprite colours), the 16 sprites, the soft scroll; and RMR2,
 /// written through the Gate Array's port.
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct AsicVideo {
     /// RMR2 can be written (the lock is open).
     pub unlocked: bool,
@@ -1019,6 +1025,14 @@ impl AsicVideo {
         self.palette[usize::from(pen)] = entry;
         self.shown_palette[usize::from(pen)] = entry;
         self.palette_due[usize::from(pen)] = 0;
+    }
+
+    /// The same, the colour shown from `ticks` ticks on (the pixels of the tick after the write
+    /// with 0, see [`Self::pixel_tick`]).
+    pub fn set_ink_in(&mut self, pen: u8, ink: u8, ticks: u8) {
+        let index = usize::from(pen);
+        self.palette[index] = palette_entry(INK_LEVELS[usize::from(ink & 0x1f)]);
+        self.palette_due[index] = ticks + 1;
     }
 
     /// Palette entry `index` (0-15 pens, 16 border, 17-31 sprite colours 1-15) as levels for the
@@ -1256,8 +1270,16 @@ impl AsicVideo {
     /// `second`) on row `vcc`, line `vlc` of the CRTC: sprites are placed on the CRTC's counters
     /// ("Extra CPC Plus Hardware Information"), one X per mode 2 pixel, one Y per line.
     pub fn byte_fetched(&mut self, hcc: u8, second: bool, vcc: u8, vlc: u8) {
-        self.byte_x = (u16::from(hcc) * 16 + if second { 8 } else { 0 }) & 0x3ff;
-        self.byte_y = ((u16::from(vcc) << 3) | u16::from(vlc & 7)) & 0x1ff;
+        (self.byte_x, self.byte_y) = Self::beam_position(hcc, second, vcc, vlc);
+    }
+
+    /// The sprite position (x, y) of the first pixel of the byte fetched for character `hcc`
+    /// (its 2nd byte with `second`) on row `vcc`, line `vlc` (see [`Self::byte_fetched`]).
+    pub fn beam_position(hcc: u8, second: bool, vcc: u8, vlc: u8) -> (u16, u16) {
+        (
+            (u16::from(hcc) * 16 + if second { 8 } else { 0 }) & 0x3ff,
+            ((u16::from(vcc) << 3) | u16::from(vlc & 7)) & 0x1ff,
+        )
     }
 
     /// The horizontal soft scroll (SSCR bits 3-0): the screen pens come that many mode 2 pixels
@@ -1690,10 +1712,10 @@ mod test {
     /// Where the raster interrupt is asked for PRI 1 (C4, C9, C0), with HSYNC at `r2` for 14
     /// characters on a 64 character line.
     fn raster_interrupt_position(r2: u8) -> (u8, u8, u8) {
-        use bemu_base::chip::Chip;
         use crate::crtc::{Crtc, CrtcType};
-        use crate::ga::{GateArray, GateArrayPin};
-        let mut crtc = Crtc::from(CrtcType::Crtc3);
+        use crate::ga40010::{Ga, PlusAsicGa};
+        use bemu_base::chip::Chip;
+        let mut crtc = Crtc::with_chip(crate::crtc::Asic::new(CrtcType::Crtc3));
         for (register, value) in [
             (0, 63),
             (1, 40),
@@ -1706,17 +1728,17 @@ mod test {
         ] {
             crtc.do_write_register(register, value);
         }
-        let mut ga = GateArray::default();
-        ga.set_plus(true);
-        ga.reset();
+        let mut ga = Ga::<PlusAsicGa>::default();
         let mut psg = crate::psg::Psg::default();
         let mut asic = Asic::default();
         let mut video = AsicVideo::default();
         asic.write(&mut video, 0x6800, 1);
         for _ in 0..40_000 {
             crtc.tick();
-            asic.microsecond(&crtc, &mut ga, &mut psg, |_| 0);
-            if !ga.get_pin(GateArrayPin::INTERRUPT) {
+            if asic.microsecond(&crtc, &mut psg, |_| 0) {
+                ga.raise_raster_interrupt();
+            }
+            if !ga.int_pin_n() {
                 let c = crtc.counters();
                 return (c.vcc, c.vlc, c.hcc);
             }

@@ -2109,7 +2109,7 @@ impl GateArray {
 
     /// The CPC+'s programmable raster interrupt: the INT line as R52's, whose bit 5 it resets
     /// ("Extra CPC Plus Hardware Information": the next R52 interrupt is at least 32 lines away).
-    pub(crate) fn raise_raster_interrupt(&mut self) {
+    pub fn raise_raster_interrupt(&mut self) {
         self.r52.bitand_assign(0b011111);
         self.request_interrupt();
         self.raster_interrupt = true;

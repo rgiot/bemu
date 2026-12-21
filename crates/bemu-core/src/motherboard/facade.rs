@@ -10,11 +10,11 @@ use super::*;
 use bemu_chips::crtc::{Crtc0, Crtc1, Crtc2};
 use bemu_chips::expansion_port::DeviceState;
 use bemu_chips::video::mounts::*;
-use bemu_chips::video::{CostDownAsic, Discrete40007_8, Discrete40010};
+use bemu_chips::video::{CostDownAsic, Discrete40007_8, Discrete40010, PlusAsic};
 
 /// The machine: its board, built for its video chips.
 pub enum Motherboard {
-    /// TRANSITION: the older Gate Array and a boxed CRTC (see `bemu_chips::video::Legacy`): the CPC+, and every CPC with `BEMU_GA40010=0`.
+    /// TRANSITION: the older Gate Array and a boxed CRTC (see `bemu_chips::video::Legacy`): every CPC with `BEMU_GA40010=0`, to compare.
     Legacy(Board<Legacy>),
     /// A 40010 and a CRTC 0 (HD6845S, UM6845).
     Ga40010Crtc0(Board<Discrete40010<Crtc0>>),
@@ -30,6 +30,8 @@ pub enum Motherboard {
     Ga40007Crtc2(Board<Discrete40007_8<Crtc2>>),
     /// The cost-down board: its ASIC holds the Gate Array and the CRTC 4.
     CostDownAsic(Board<CostDownAsic>),
+    /// The CPC+: its ASIC holds the Gate Array, the CRTC 3 and the CPC+'s video.
+    PlusAsic(Board<PlusAsic>),
 }
 
 /// Which board a machine is built on: [`Motherboard`]'s variants. Its number ends a saved
@@ -37,7 +39,7 @@ pub enum Motherboard {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
 pub enum Fit {
-    /// TRANSITION: the older Gate Array and a boxed CRTC (see `bemu_chips::video::Legacy`): the CPC+, and every CPC with `BEMU_GA40010=0`.
+    /// TRANSITION: the older Gate Array and a boxed CRTC (see `bemu_chips::video::Legacy`): every CPC with `BEMU_GA40010=0`, to compare.
     Legacy,
     /// A 40010 and a CRTC 0 (HD6845S, UM6845).
     Ga40010Crtc0,
@@ -53,11 +55,13 @@ pub enum Fit {
     Ga40007Crtc2,
     /// The cost-down board: its ASIC holds the Gate Array and the CRTC 4.
     CostDownAsic,
+    /// The CPC+: its ASIC holds the Gate Array, the CRTC 3 and the CPC+'s video.
+    PlusAsic,
 }
 
 impl Fit {
     /// Every board, by its number.
-    pub const ALL: [Fit; 8] = [
+    pub const ALL: [Fit; 9] = [
         Fit::Legacy,
         Fit::Ga40010Crtc0,
         Fit::Ga40010Crtc1,
@@ -66,6 +70,7 @@ impl Fit {
         Fit::Ga40007Crtc1,
         Fit::Ga40007Crtc2,
         Fit::CostDownAsic,
+        Fit::PlusAsic,
     ];
 
     /// The board of a `model` with a CRTC of `crtc_type` and a Gate Array of `ga_type`, or why
@@ -74,8 +79,11 @@ impl Fit {
     pub fn of(model: CpcModel, crtc_type: CrtcType, ga_type: GateArrayType) -> Result<Fit, String> {
         let name = model.name();
         match (model.is_plus(), crtc_type) {
-            // TRANSITION: the CPC+ keeps the older Gate Array (its video goes to `PlusAsic`)
-            (true, CrtcType::Crtc3) => return Ok(Fit::Legacy),
+            // TRANSITION: `BEMU_GA40010=0` keeps the older Gate Array on the CPC+ too
+            (true, CrtcType::Crtc3) if std::env::var_os("BEMU_GA40010").is_some_and(|v| v == "0") => {
+                return Ok(Fit::Legacy)
+            }
+            (true, CrtcType::Crtc3) => return Ok(Fit::PlusAsic),
             (true, _) => return Err(format!("the {name} has its CRTC in its ASIC (CRTC 3)")),
             (false, CrtcType::Crtc3) => {
                 return Err(format!(
@@ -139,6 +147,7 @@ macro_rules! on_board {
             Motherboard::Ga40007Crtc1($board) => $body,
             Motherboard::Ga40007Crtc2($board) => $body,
             Motherboard::CostDownAsic($board) => $body,
+            Motherboard::PlusAsic($board) => $body,
         }
     };
 }
@@ -179,6 +188,10 @@ macro_rules! on_fit {
                 type $v = bemu_chips::video::CostDownAsic;
                 $body
             }
+            Fit::PlusAsic => {
+                type $v = bemu_chips::video::PlusAsic;
+                $body
+            }
         }
     };
 }
@@ -189,7 +202,7 @@ macro_rules! on_fit {
 macro_rules! on_mount {
     ($model:expr, $fit:expr, $m:ident, $v:ident => $body:expr) => {{
         use bemu_chips::crtc::{Crtc0, Crtc1, Crtc2};
-        use bemu_chips::video::{CostDownAsic, Discrete40007_8, Discrete40010, Legacy};
+        use bemu_chips::video::{CostDownAsic, Discrete40007_8, Discrete40010, Legacy, PlusAsic};
         macro_rules! arm {
             ($M:ty, $V:ty) => {{
                 #[allow(dead_code)]
@@ -225,6 +238,9 @@ macro_rules! on_mount {
             (CpcModel::Cpc464Plus, Fit::Legacy) => arm!(Cpc464Plus, Legacy),
             (CpcModel::Cpc6128Plus, Fit::Legacy) => arm!(Cpc6128Plus, Legacy),
             (CpcModel::Gx4000, Fit::Legacy) => arm!(Gx4000, Legacy),
+            (CpcModel::Cpc464Plus, Fit::PlusAsic) => arm!(Cpc464Plus, PlusAsic),
+            (CpcModel::Cpc6128Plus, Fit::PlusAsic) => arm!(Cpc6128Plus, PlusAsic),
+            (CpcModel::Gx4000, Fit::PlusAsic) => arm!(Gx4000, PlusAsic),
             _ => None,
         }
     }};
@@ -290,6 +306,12 @@ impl From<Board<CostDownAsic>> for Motherboard {
     }
 }
 
+impl From<Board<PlusAsic>> for Motherboard {
+    fn from(board: Board<PlusAsic>) -> Self {
+        Motherboard::PlusAsic(board)
+    }
+}
+
 impl Default for Motherboard {
     fn default() -> Self {
         MotherboardBuilder::default().build()
@@ -314,6 +336,7 @@ impl Motherboard {
             Motherboard::Ga40007Crtc1(_) => Fit::Ga40007Crtc1,
             Motherboard::Ga40007Crtc2(_) => Fit::Ga40007Crtc2,
             Motherboard::CostDownAsic(_) => Fit::CostDownAsic,
+            Motherboard::PlusAsic(_) => Fit::PlusAsic,
         }
     }
 
@@ -502,6 +525,7 @@ impl Motherboard {
             Motherboard::Ga40007Crtc1(board) => board,
             Motherboard::Ga40007Crtc2(board) => board,
             Motherboard::CostDownAsic(board) => board,
+            Motherboard::PlusAsic(board) => board,
         } {
             /// Fits (or removes) the Gate Array of the schematic, and tells the chips whose timing was
             /// fitted to the older one's clocks. Nothing changes if it is already so.
@@ -1115,8 +1139,55 @@ mod test {
         }
     }
 
+    /// The last whole frame a machine shows after `instructions`: its lines from the end of
+    /// each monitor HSYNC, from the start of the monitor's VSYNC.
+    fn last_frame(mut machine: Motherboard, instructions: usize) -> Vec<Vec<RgbLevels>> {
+        let mut video = Vec::new();
+        for i in 0..instructions {
+            if i + 40_000 > instructions {
+                machine.execute_next_opcode_with_video(|tick| video.push(tick));
+            } else {
+                machine.execute_next_opcode_no_video();
+            }
+        }
+        let mut lines: Vec<Vec<RgbLevels>> = Vec::new();
+        let mut frames = Vec::new();
+        for w in video.windows(2) {
+            if !w[0].1.vsync && w[1].1.vsync {
+                frames.push(std::mem::take(&mut lines));
+            }
+            if w[0].1.hsync && !w[1].1.hsync {
+                lines.push(Vec::new());
+            }
+            if let Some(line) = lines.last_mut() {
+                line.push(w[1].0);
+            }
+        }
+        frames.pop().expect("a whole frame")
+    }
+
+    /// The CPC+ on its ASIC shows what it showed on the older board: BASIC's start, and an ink
+    /// written along the line on the same pixels in each mode (where the colour changes, see
+    /// [`palette_edges`]). Their Z80s do not run on the same ticks (the older board times it
+    /// itself), so the pictures are compared, not the ticks.
+    #[test]
+    fn the_plus_shows_the_older_boards_picture() {
+        if std::env::var_os("BEMU_GA40010").is_some_and(|v| v == "0") {
+            return;
+        }
+        let mut plus = MotherboardBuilder::default();
+        plus.set_model(CpcModel::Cpc6128Plus);
+        assert_eq!(plus.build().fit(), Fit::PlusAsic);
+        for mode in [0, 1, 2] {
+            let (new, old) = (palette_edges(plus.build(), mode), palette_edges(plus.build_legacy(), mode));
+            assert_eq!(new, old, "mode {mode}");
+        }
+        let (new, old) = (last_frame(plus.build(), 600_000), last_frame(plus.build_legacy(), 600_000));
+        assert!(new == old, "BASIC's start");
+    }
+
     /// Another CRTC moves the machine to its board, the registers and the Gate Array's state
-    /// with it; a CPC+ goes back to the older board, and back.
+    /// with it; a CPC+ goes to its ASIC, and back.
     #[test]
     fn another_crtc_moves_the_machine_to_its_board() {
         if std::env::var_os("BEMU_GA40010").is_some_and(|v| v == "0") {
@@ -1141,9 +1212,9 @@ mod test {
         assert_eq!((machine.fit(), machine.crtc_type()), (Fit::Ga40010Crtc1, CrtcType::Crtc1B));
         machine.change_crtc(CrtcType::Crtc1A).unwrap();
         assert_eq!((machine.fit(), machine.crtc_type()), (Fit::Ga40010Crtc1, CrtcType::Crtc1A));
-        // the CPC+ is on the older board (TRANSITION), and gives back the CRTC it had
+        // the CPC+ is on its ASIC, and gives back the CRTC it had
         machine.change_model(CpcModel::Cpc6128Plus);
-        assert_eq!((machine.fit(), machine.crtc_type()), (Fit::Legacy, CrtcType::Crtc3));
+        assert_eq!((machine.fit(), machine.crtc_type()), (Fit::PlusAsic, CrtcType::Crtc3));
         machine.change_model(CpcModel::Cpc6128);
         assert_eq!((machine.fit(), machine.crtc_type()), (Fit::Ga40010Crtc1, CrtcType::Crtc1A));
         machine.set_gate_array_type(GateArrayType::Ga40007_8).unwrap();
@@ -1280,7 +1351,7 @@ mod test {
         let mut plus = plus.set_model(CpcModel::Cpc6128Plus).build();
         let before = plus.save_state();
         assert!(plus.restore_state(&cpc.save_state()).is_err());
-        assert_eq!(plus.fit(), Fit::Legacy);
+        assert_eq!(plus.fit(), Fit::PlusAsic);
         assert_eq!(plus.save_state(), before);
     }
 }

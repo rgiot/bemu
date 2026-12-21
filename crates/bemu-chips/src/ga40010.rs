@@ -165,6 +165,172 @@ pub trait GaKind:
 
     /// The family the chip is of, as the machine's settings name it.
     const TYPE: crate::ga::GateArrayType = crate::ga::GateArrayType::Ga40010;
+
+    /// FITTED, NOT FROM THE SCHEMATIC: the period the register latches are open on (see
+    /// [`REGISTER_PERIOD`]).
+    const REGISTER_PERIOD: u8 = REGISTER_PERIOD;
+
+    /// What the chip has beside the Gate Array: the CPC+'s video ([`PlusVideo`]), or nothing.
+    type Plus: PlusPart;
+}
+
+/// What a Gate Array has beside the schematic's logic: the CPC+'s video in its ASIC, or nothing
+/// (`()`).
+pub trait PlusPart:
+    Clone
+    + Default
+    + std::fmt::Debug
+    + PartialEq
+    + Eq
+    + serde::Serialize
+    + serde::de::DeserializeOwned
+    + Send
+    + Sync
+    + 'static
+{
+    /// The chip is the CPC+'s ASIC: its pixels are pens, which [`PlusVideo`] colours.
+    const PLUS: bool;
+    fn get(&self) -> Option<&PlusVideo>;
+    fn get_mut(&mut self) -> Option<&mut PlusVideo>;
+}
+
+impl PlusPart for () {
+    const PLUS: bool = false;
+    #[inline]
+    fn get(&self) -> Option<&PlusVideo> {
+        None
+    }
+    #[inline]
+    fn get_mut(&mut self) -> Option<&mut PlusVideo> {
+        None
+    }
+}
+
+impl PlusPart for PlusVideo {
+    const PLUS: bool = true;
+    #[inline]
+    fn get(&self) -> Option<&PlusVideo> {
+        Some(self)
+    }
+    #[inline]
+    fn get_mut(&mut self) -> Option<&mut PlusVideo> {
+        Some(self)
+    }
+}
+
+/// FITTED, NOT FROM THE SCHEMATIC: ticks from the pen the Gate Array of the CPC+ takes from
+/// its shift register to its colour on the RGB pins. The older automaton had the CPC+'s pixels
+/// a tick sooner than the 40010's (`ga::PLUS_PIXELS_SOONER_TICKS`: Shaker's A9 on a 6128+, a
+/// pixel left of a CPC's, as on AMSpiriT Lite; Roudoudou's tests against ACE-DL): the 40010
+/// has its colour [`GaKind::COLOUR_TICKS`] after the tick that follows the pen's.
+pub const PLUS_PEN_TICKS: usize = Ga40010::COLOUR_TICKS + 1 - crate::ga::PLUS_PIXELS_SOONER_TICKS;
+
+/// FITTED, NOT FROM THE SCHEMATIC: the CPC+ chooses the sprite in front of a pixel this many
+/// ticks before its colour goes out, with its sprite registers as they are then (the older
+/// automaton's `ga::SPRITE_DECISION_LAG_TICKS`, 5 ticks before its palette lookup: Roudoudou's
+/// stress test against ACE-DL).
+pub const PLUS_SPRITE_LEAD_TICKS: usize =
+    crate::ga::PALETTE_LOOKUP_LAG_TICKS - crate::ga::SPRITE_DECISION_LAG_TICKS;
+
+/// FITTED, NOT FROM THE SCHEMATIC: ticks from the Gate Array's latch taking an ink to the
+/// CPC+'s palette showing it. The older automaton took the write later in the microsecond
+/// (`ga::PLUS_GA_WRITE_LATCH_CLOCK`, fitted to Shaker's A9 on a 6128+ and I-Loop as AMSpiriT
+/// Lite draws them, and to Roudoudou's tests against ACE-DL): this puts the colour written on
+/// the pixel it put it on (an ink written over and over along a line, in modes 1 and 2).
+pub const PLUS_INK_TICKS: u8 = 5;
+
+/// The pens kept for [`PLUS_PEN_TICKS`].
+const PLUS_RING: usize = PLUS_PEN_TICKS + 1;
+
+/// The CPC+'s video, inside its ASIC beside the Gate Array: the soft scroll, the extended
+/// border, the sprites and the palette of 4096 colours (see [`AsicVideo`]) take the Gate Array's
+/// pens on their way to the RGB pins. The ASIC is one chip: its CRTC tells it where the beam
+/// is (see `video::PlusAsic`), the Gate Array's register writes reach its palette.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct PlusVideo {
+    pub video: crate::asic::AsicVideo,
+    /// The pen of the shift register (shown or not) and whether DISPEN shows it, as the colour
+    /// stage takes them.
+    pen: u8,
+    display: bool,
+    /// Where the bytes are on the beam (sprite X of their first pixel, Y): the one fetched, the
+    /// one in the buffer, the one in the shift register; and the pixels of the last shifted.
+    fetched: (u16, u16),
+    buffered: (u16, u16),
+    shifted: (u16, u16),
+    shifted_ticks: u16,
+    /// The sprite position of the pen taken: the beam's of the tick before, in every mode (see
+    /// `Ga::clock`).
+    at: (u16, u16),
+    /// The pen, DISPEN and the sprite position of this tick, before mode 2's tick late.
+    now: (u8, bool, (u16, u16)),
+    /// The pens (0-15 the screen's, 16 the border, 17-31 a sprite's colour) on their way out,
+    /// newest first, with the sprite position of the screen's.
+    ring: [(u8, Option<(u16, u16)>); PLUS_RING],
+    /// The palette entry on the RGB pins, `None` for black.
+    shown: Option<u8>,
+    /// The ASIC's CRTC ends its HSYNC on the line's last character (see
+    /// `crtc::CrtcChip::hsync_ends_with_line`): one chip, no pin (see `video::PlusAsic`).
+    #[serde(default)]
+    pub(crate) hsync_ends_with_line: bool,
+    /// Periods before the interrupt the counter gave with such an HSYNC (see
+    /// [`PLUS_LINE_END_INTERRUPT_PERIODS`]).
+    #[serde(default)]
+    interrupt_wait: u8,
+}
+
+/// FITTED, NOT FROM THE SCHEMATIC: on the CPC+ an HSYNC that ends on the line's last character
+/// (C0=R0) gives the counter's interrupt a microsecond later, with the line's end: from C0=50
+/// a width of 13 has its interrupts two microseconds after a width of 12's, one on a CPC.
+/// I-Loop (R2=50, a width of 13) times its colour changes along the line from it: they then
+/// fall where ACE-DL shows them (the older automaton's rule, `tests/interruptions.rs`).
+pub const PLUS_LINE_END_INTERRUPT_PERIODS: u8 = 16;
+
+impl PlusVideo {
+    /// The byte the video RAM puts out was fetched for this beam position (see
+    /// [`crate::asic::AsicVideo::beam_position`]).
+    pub fn fetched(&mut self, at: (u16, u16)) {
+        self.fetched = at;
+    }
+
+    /// The palette entry on the RGB pins, `None` for black.
+    pub fn shown(&self) -> Option<u8> {
+        self.shown
+    }
+
+    /// One tick of the ASIC's pixels: the pen taken from the Gate Array, through the soft
+    /// scroll, the extended border and the sprites, to the palette. `black`: the Gate Array
+    /// blacks the RGB pins (its HSYNC and vertical blanking).
+    fn tick(&mut self, black: bool) {
+        let video = &mut self.video;
+        // the soft scroll delays the screen's pens, not the border
+        let pen = video.scroll(self.pen);
+        let extended = video.extended_border(self.display);
+        let border = !self.display || extended;
+        self.ring.rotate_right(1);
+        self.ring[0] = if border { (16, None) } else { (pen, Some(self.at)) };
+        video.pixel_tick();
+        // a CPU access to the sprite RAM takes the ASIC's read of the sprite pixel it is
+        // choosing (see `AsicVideo::sprite_read_lost`)
+        let lead = PLUS_PEN_TICKS - PLUS_SPRITE_LEAD_TICKS;
+        // (the ASIC reads the sprites on the beam's own position, a tick ahead of the one the
+        // pixels carry, see `PlusVideo::at`)
+        if let Some(written) = video.take_sprite_ram_accessed() {
+            if let (_, Some((x, y))) = self.ring[lead] {
+                video.sprite_read_lost(written, x.wrapping_add(1) & 0x3ff, y);
+            }
+        }
+        // the sprite in front of a screen pixel, chosen with its registers as they are now
+        if let (pen, Some((x, y))) = self.ring[lead] {
+            if pen < 16 {
+                let sprite = video.sprite_pen_at(x, y);
+                if sprite != 0 {
+                    self.ring[lead].0 = 16 + sprite;
+                }
+            }
+        }
+        self.shown = (!black).then_some(self.ring[PLUS_PEN_TICKS].0);
+    }
 }
 
 /// The colours of the 40010, by colour number: its three levels per gun (sheet 18), as
@@ -221,7 +387,9 @@ pub const INKS_PLUS: [RgbLevels; 32] = {
 /// The 40010: the schematic as drawn.
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
 pub struct Ga40010;
-impl GaKind for Ga40010 {}
+impl GaKind for Ga40010 {
+    type Plus = ();
+}
 
 /// The 40007 and the 40008.
 ///
@@ -253,6 +421,7 @@ impl GaKind for Ga40010 {}
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
 pub struct Ga40007_8;
 impl GaKind for Ga40007_8 {
+    type Plus = ();
     const PIXELS_LATE: u8 = 1;
     const MODE_LATE: bool = true;
     const SHIFTED_IN: u8 = 1;
@@ -276,6 +445,7 @@ impl GaKind for Ga40007_8 {
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
 pub struct CostDownAsicGa;
 impl GaKind for CostDownAsicGa {
+    type Plus = ();
     const INKS_LATE: bool = true;
     const HSYNC_BLACK_TICKS: usize = Ga40010::HSYNC_BLACK_TICKS
         + (crate::ga::CRTC4_SYNC_BLACK_LAG_TICKS - crate::ga::SYNC_BLACK_LAG_TICKS);
@@ -283,10 +453,19 @@ impl GaKind for CostDownAsicGa {
     const MODE_TAKEN_LATE: bool = true;
 }
 
-/// The Gate Array inside the ASIC of the CPC+ (whose CRTC is called 3).
+/// The Gate Array inside the ASIC of the CPC+ (whose CRTC is called 3), with the CPC+'s video
+/// beside it ([`PlusVideo`]).
+///
+/// FITTED, NOT FROM THE SCHEMATIC (only the 40010 was drawn):
+/// - an `IN` from its port writes the value the ASIC puts on the bus (`AsicVideo::bus_value`);
+/// - with the lock open, `&A0`-`&BF` is RMR2, not the RMR;
+/// - its pixels are pens, coloured by the CPC+'s video ([`PLUS_PEN_TICKS`]);
+/// - the R52 interrupts are off while PRI is set, and the raster interrupt (asked by the
+///   ASIC's registers, see `asic::Asic::microsecond`) pulls /INT too.
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
 pub struct PlusAsicGa;
 impl GaKind for PlusAsicGa {
+    type Plus = PlusVideo;
     const HSYNC_BLACK_TICKS: usize = Ga40010::HSYNC_BLACK_TICKS
         + (crate::ga::CRTC3_SYNC_BLACK_LAG_TICKS - crate::ga::SYNC_BLACK_LAG_TICKS);
     const VBLANK_BLACK_TICKS: usize = Self::HSYNC_BLACK_TICKS;
@@ -517,6 +696,12 @@ pub struct Ga<V: GaKind> {
     /// See [`Outputs`].
     #[serde(default)]
     out: Outputs,
+    /// The interrupt asked last is the CPC+'s raster interrupt, not the counter's.
+    #[serde(default)]
+    raster_interrupt: bool,
+    /// The CPC+'s video (see [`GaKind::Plus`]).
+    #[serde(default)]
+    plus: V::Plus,
     #[serde(skip)]
     kind: PhantomData<V>,
 }
@@ -575,6 +760,8 @@ impl<V: GaKind> Default for Ga<V> {
             shown_colour: None,
             loaded_colour: 0,
             out: Outputs::default(),
+            raster_interrupt: false,
+            plus: Default::default(),
             kind: PhantomData,
         }
     }
@@ -739,6 +926,12 @@ impl<V: GaKind> Ga<V> {
         const { assert!(V::COLOUR_TICKS < COLOUR_RING && V::HSYNC_BLACK_TICKS < 32) };
         if self.e244_n() {
             cpu.d = video;
+        } else if let Some(plus) = self.plus.get() {
+            // the CPC+: the ASIC answers an IN from the Gate Array's port, and takes its value
+            // as a write (see `AsicVideo::bus_value`)
+            if !cpu.rd_n && cpu.a14 && !cpu.a15 {
+                cpu.d = plus.video.bus_value;
+            }
         }
         self.pins(cpu);
         self.clock();
@@ -800,6 +993,9 @@ impl<V: GaKind> Ga<V> {
         } else {
             out.colours[V::COLOUR_TICKS]
         };
+        if let Some(plus) = self.plus.get_mut() {
+            plus.tick(black);
+        }
         Clocked {
             cclk: self.cclk(),
             phi: self.phi(),
@@ -810,8 +1006,13 @@ impl<V: GaKind> Ga<V> {
 
     /// The /INT pin: it falls once the interrupt counter has rippled (see
     /// [`GaKind::INTERRUPT_RIPPLE_PERIODS`]), and rises at once.
+    ///
+    /// FITTED, NOT FROM THE SCHEMATIC: the CPC+'s raster interrupt does not come through the
+    /// counter, and pulls the pin at once, as the older automaton had it (its own delay is the
+    /// ASIC's, `asic::RASTER_INTERRUPT_DELAY`).
     pub fn int_pin_n(&self) -> bool {
-        self.int_n || self.out.int >> V::INTERRUPT_RIPPLE_PERIODS & 1 != 0
+        self.int_n
+            || (!self.raster_interrupt && self.out.int >> V::INTERRUPT_RIPPLE_PERIODS & 1 != 0)
     }
 
     /// The colour on the RGB pins, `None` for black.
@@ -822,6 +1023,12 @@ impl<V: GaKind> Ga<V> {
     /// What the monitor shows of the RGB pins (see [`GaKind::INKS`]).
     #[inline]
     pub fn rgb_levels(&self) -> RgbLevels {
+        if let Some(plus) = self.plus.get() {
+            return match plus.shown {
+                Some(entry) => plus.video.rgb(usize::from(entry)),
+                None => RgbLevels::BLACK,
+            };
+        }
         match self.out.shown {
             Some(colour) => V::INKS[usize::from(colour & 31)],
             None => RgbLevels::BLACK,
@@ -848,6 +1055,18 @@ impl<V: GaKind> Ga<V> {
 
     /// The byte on the data bus goes in the register its two top bits name (sheet 4).
     fn write(&mut self, d: u8) {
+        let pen = self.selected_pen();
+        if let Some(plus) = self.plus.get_mut() {
+            // the CPC+'s palette takes the ink; with the lock open, RMR2 takes &A0-&BF
+            match d >> 6 {
+                1 => plus.video.set_ink_in(pen, d & 0x1f, PLUS_INK_TICKS),
+                2 if plus.video.unlocked && d & 0xe0 == 0xa0 => {
+                    plus.video.rmr2 = d & 0x1f;
+                    return;
+                }
+                _ => {}
+            }
+        }
         match d >> 6 {
             0 => self.pen = d & 0x1f,
             1 if self.pen & 0x10 != 0 => self.border = d & 0x1f,
@@ -957,15 +1176,56 @@ impl<V: GaKind> Ga<V> {
             self.int_count &= 0x1f;
         }
         if before & 0x20 != 0 && self.int_count & 0x20 == 0 {
+            self.counter_interrupt();
+        }
+    }
+
+    /// Bit 5 of the counter fell: the interrupt, at once, or with the line's end on the CPC+
+    /// (see [`PLUS_LINE_END_INTERRUPT_PERIODS`]).
+    fn counter_interrupt(&mut self) {
+        // (not when the counter falls with an acknowledge or a reset: no interrupt then)
+        let given = !(self.irq_reset || self.int_ack);
+        if let Some(plus) = self.plus.get_mut().filter(|plus| given && plus.hsync_ends_with_line) {
+            plus.interrupt_wait = PLUS_LINE_END_INTERRUPT_PERIODS;
+        } else {
             self.interrupt();
         }
     }
 
     /// Bit 5 of the counter fell: this clocks the interrupt's flip-flop (U836).
     fn interrupt(&mut self) {
-        if !(self.irq_reset || self.int_ack) {
+        // (the CPC+: not while PRI is set, its raster interrupt replaces it)
+        let off = self.plus.get().is_some_and(|plus| plus.video.pri_active);
+        if !(self.irq_reset || self.int_ack || off) {
             self.int_n = false;
+            self.raster_interrupt = false;
         }
+    }
+
+    /// The CPC+'s raster interrupt pulls /INT, and clears bit 5 of the counter ("Extra CPC Plus
+    /// Hardware Information": the next interrupt of the counter is 32 lines away at least).
+    pub fn raise_raster_interrupt(&mut self) {
+        self.int_count &= 0x1f;
+        self.int_n = false;
+        self.raster_interrupt = true;
+        self.settle();
+    }
+
+    /// PRI is set to a line on the CPC+: the counter's interrupt asked and not acknowledged is
+    /// cancelled (see `GateArray::cancel_r52_interrupt`), not the raster's.
+    pub fn cancel_r52_interrupt(&mut self) {
+        if !self.raster_interrupt {
+            self.int_n = true;
+        }
+    }
+
+    /// The CPC+'s video, on its ASIC.
+    pub fn plus(&self) -> Option<&PlusVideo> {
+        self.plus.get()
+    }
+
+    pub fn plus_mut(&mut self) -> Option<&mut PlusVideo> {
+        self.plus.get_mut()
     }
 
     /// U817: from the rise of the monitor's VSYNC to the next fall of CCLK.
@@ -993,7 +1253,7 @@ impl<V: GaKind> Ga<V> {
 
         // sheet 4: the registers are open latches while U401 is high
         let selected =
-            p.m1_n && p.a14 && !p.a15 && !p.iorq_n && self.period == REGISTER_PERIOD;
+            p.m1_n && p.a14 && !p.a15 && !p.iorq_n && self.period == V::REGISTER_PERIOD;
         self.irq_reset = false;
         if selected {
             self.write(p.d);
@@ -1014,6 +1274,9 @@ impl<V: GaKind> Ga<V> {
         if buffer_clock && !self.buffer_clock {
             self.video = p.d;
             self.dispen = p.dispen;
+            if let Some(plus) = self.plus.get_mut() {
+                plus.buffered = plus.fetched;
+            }
         }
         self.buffer_clock = buffer_clock;
 
@@ -1037,7 +1300,7 @@ impl<V: GaKind> Ga<V> {
             let fell = self.int_count & 0x20 != 0;
             self.int_count = if clear { 0 } else { self.int_count & 0x1f };
             if fell {
-                self.interrupt();
+                self.counter_interrupt();
             }
         }
         if self.irq_reset || self.int_ack {
@@ -1072,6 +1335,13 @@ impl<V: GaKind> Ga<V> {
     /// One period of the 16 MHz clock: its rising edge, then its falling edge.
     pub fn clock(&mut self) {
         let p = self.p;
+        // (the CPC+: an interrupt given with the line's end, see `PLUS_LINE_END_INTERRUPT_PERIODS`)
+        if let Some(plus) = self.plus.get_mut().filter(|plus| plus.interrupt_wait > 0) {
+            plus.interrupt_wait -= 1;
+            if plus.interrupt_wait == 0 {
+                self.interrupt();
+            }
+        }
         let (s1, s3, s5, s6, s7) = (self.s(1), self.s(3), self.s(5), self.s(6), self.s(7));
         let cclk = self.cclk();
 
@@ -1093,9 +1363,35 @@ impl<V: GaKind> Ga<V> {
             | if mode_0 { (x >> 5 & 1) << 2 | (x >> 1 & 1) << 3 } else { 0 };
         // (those of a period before on the cost-down ASIC, see `GaKind::INKS_LATE`)
         let inks = if V::INKS_LATE { &self.inks_late } else { &self.inks };
+        // (the CPC+: pens, which its video colours; 16 for the border)
+        let (ink, border) = if <V::Plus as PlusPart>::PLUS {
+            (pen, 16)
+        } else {
+            (inks[pen as usize], self.border)
+        };
         self.colour = if self.colour_keep { self.colour } else { 0 }
-            | if self.border_sel { self.border } else { 0 }
-            | if self.ink_sel { inks[pen as usize] } else { 0 };
+            | if self.border_sel { border } else { 0 }
+            | if self.ink_sel { ink } else { 0 };
+        if let Some(plus) = self.plus.get_mut() {
+            // (the screen's pen under the border too: the soft scroll delays it)
+            let now = if self.colour_keep {
+                (plus.now.0, plus.now.1)
+            } else {
+                (pen, self.ink_sel)
+            };
+            // (a sprite position per tick, a mode 2 pixel)
+            let (x, y) = plus.shifted;
+            let at = (x.wrapping_add(plus.shifted_ticks) & 0x3ff, y);
+            plus.shifted_ticks = plus.shifted_ticks.wrapping_add(1);
+            // FITTED, NOT FROM THE SCHEMATIC: the CPC+ shows mode 2 a tick later than the
+            // 40010, where its modes 0 and 1 are (the older automaton: (re)Wired's lines in
+            // mode 2 have its bar where the others do). Its sprites are a tick later in every
+            // mode: they do not depend on the screen's (Arnold 5's sprite tests, in mode 1,
+            // against ACE-DL, and Roudoudou's).
+            let taken = if mode_2 { plus.now } else { (now.0, now.1, plus.now.2) };
+            plus.now = (now.0, now.1, at);
+            (plus.pen, plus.display, plus.at) = taken;
+        }
         if V::INKS_LATE {
             self.inks_late = self.inks;
         }
@@ -1104,6 +1400,12 @@ impl<V: GaKind> Ga<V> {
         self.shifter = if self.shift { x << 1 | V::SHIFTED_IN } else { 0 }
             | if self.load { self.video } else { 0 }
             | if self.keep { x } else { 0 };
+        if self.load {
+            if let Some(plus) = self.plus.get_mut() {
+                plus.shifted = plus.buffered;
+                plus.shifted_ticks = 0;
+            }
+        }
 
         // sheet 10: video control
         let dispen = if self.load { self.dispen } else { self.dispen_loaded };

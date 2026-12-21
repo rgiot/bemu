@@ -7,7 +7,7 @@
 //!   one chip;
 //! - [`PlusAsic`]: the ASIC of the CPC+, the CRTC called 3 and its Gate Array in one chip, with
 //!   the CPC+'s own video;
-//! - [`Legacy`] (TRANSITION): the older Gate Array automaton and a boxed CRTC.
+//! - [`Legacy`] (TRANSITION): the older Gate Array automaton and a boxed CRTC, to compare.
 //!
 //! Each holds its chips by value, of types known when the board is built: `Discrete<Ga40010,
 //! Crtc0>` is compiled for that pair, with the kind's constants (see [`GaKind`]) and the CRTC's
@@ -20,9 +20,9 @@
 //! rule holds between chips, not inside one): those wires are drawn here, in
 //! [`VideoChips::sync`], and nowhere on the board.
 //!
-//! TRANSITION: the CPC+'s video (its palette, sprites, soft scroll and split, now in
-//! `GateArray::plus` and in the board's `asic`) is to move into [`PlusAsic`], which owns it on
-//! the real machine; until then the CPC+ runs on [`Legacy`].
+//! The CPC+'s video (its palette, sprites and soft scroll) is in the Gate Array of
+//! [`PlusAsic`]; its registers, DMA and split are the board's `asic` (`asic::Asic`), which the
+//! CPU maps in its memory.
 
 use crate::asic::AsicVideo;
 use crate::crtc::{
@@ -182,7 +182,7 @@ pub trait GaLike {
     fn ga_load_r52(&mut self, count: u8);
     /// The family the chip is of.
     fn ga_type(&self) -> GateArrayType;
-    /// The CPC+'s video (TRANSITION: in the older Gate Array, to go to [`PlusAsic`]).
+    /// The CPC+'s video, in its ASIC (TRANSITION: and in the older Gate Array).
     #[inline]
     fn ga_plus(&self) -> Option<&AsicVideo> {
         None
@@ -288,9 +288,20 @@ impl<K: GaKind> GaLike for Ga<K> {
         K::TYPE
     }
     #[inline]
+    fn ga_plus(&self) -> Option<&AsicVideo> {
+        self.plus().map(|plus| &plus.video)
+    }
+    #[inline]
+    fn ga_plus_mut(&mut self) -> Option<&mut AsicVideo> {
+        self.plus_mut().map(|plus| &mut plus.video)
+    }
+    #[inline]
     fn ga_reset(&mut self) {
         // (the chip has no reset of its sequencer: see `ga::RESET_CLOCK`)
         self.align(RESET_PERIOD);
+        if let Some(plus) = self.plus_mut() {
+            plus.video.reset();
+        }
     }
     #[inline]
     fn ga_clock_alone(&mut self) {
@@ -557,6 +568,14 @@ pub trait VideoChips:
     /// byte the video RAM presents (see [`Ga::tick`]).
     fn clock_ga(&mut self, cpu: Pins, video: u8);
 
+    /// The CPC+'s ASIC raises its raster interrupt (see `asic::Asic::microsecond`).
+    #[inline]
+    fn raise_raster_interrupt(&mut self) {}
+
+    /// PRI is set to a line on the CPC+ (see `ga40010::Ga::cancel_r52_interrupt`).
+    #[inline]
+    fn cancel_r52_interrupt(&mut self) {}
+
     /// What the monitor shows now.
     #[inline]
     fn rgb_levels(&self) -> RgbLevels {
@@ -730,10 +749,9 @@ impl VideoChips for CostDownAsic {
     }
 }
 
-/// The ASIC of the CPC+: the CRTC called 3, a Gate Array and the CPC+'s video, one chip.
-///
-/// TRANSITION: the CPC+'s video is not here yet (see the module), and the CPC+ does not run on
-/// this Gate Array yet: its board is a [`Legacy`] one.
+/// The ASIC of the CPC+: the CRTC called 3, a Gate Array and the CPC+'s video, one chip. The
+/// video is in the Gate Array ([`crate::ga40010::PlusVideo`]); the CRTC tells it where the beam
+/// is, a wire inside the chip ([`VideoChips::clock_ga`]).
 #[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub struct PlusAsic {
     pub ga: Ga<PlusAsicGa>,
@@ -758,7 +776,55 @@ impl VideoChips for PlusAsic {
     type Crtc = Asic;
     const IS_ASIC: bool = true;
     const IS_PLUS: bool = true;
-    parts!();
+
+    #[inline]
+    fn ga(&self) -> &Self::Ga {
+        &self.ga
+    }
+    #[inline]
+    fn ga_mut(&mut self) -> &mut Self::Ga {
+        &mut self.ga
+    }
+    #[inline]
+    fn crtc(&self) -> &Crtc<Asic> {
+        &self.crtc
+    }
+    #[inline]
+    fn crtc_mut(&mut self) -> &mut Crtc<Asic> {
+        &mut self.crtc
+    }
+    #[inline]
+    fn video_fetch(&self) -> Option<bool> {
+        self.ga.video_fetch()
+    }
+
+    #[inline]
+    fn clock_ga(&mut self, cpu: Pins, video: u8) {
+        // (inside the ASIC: whether the CRTC's HSYNC ends with the line, for the interrupt)
+        let with_line = self.crtc.hsync_ends_with_line();
+        if let Some(plus) = self.ga.plus_mut() {
+            plus.hsync_ends_with_line = with_line;
+        }
+        tick_ga(&mut self.ga, &self.crtc, cpu, video);
+        // (inside the ASIC: the sprites are placed on the CRTC's counters, "Extra CPC Plus
+        // Hardware Information")
+        if let Some(second) = self.ga.video_fetch() {
+            let c = self.crtc.counters();
+            if let Some(plus) = self.ga.plus_mut() {
+                plus.fetched(AsicVideo::beam_position(c.hcc, second, c.vcc, c.vlc));
+            }
+        }
+    }
+
+    #[inline]
+    fn raise_raster_interrupt(&mut self) {
+        self.ga.raise_raster_interrupt();
+    }
+
+    #[inline]
+    fn cancel_r52_interrupt(&mut self) {
+        self.ga.cancel_r52_interrupt();
+    }
 
     fn for_crtc(_crtc_type: CrtcType) -> Self {
         Self::default()
@@ -771,8 +837,8 @@ impl VideoChips for PlusAsic {
 }
 
 /// TRANSITION: the older pair, the `GateArray` of `ga.rs` (its automaton, and the chip of the
-/// schematic inside it when fitted) and a CRTC of any type, boxed. The CPC+ runs on it until
-/// its video is in [`PlusAsic`]; `BEMU_GA40010=0` runs every board on it, to compare.
+/// schematic inside it when fitted) and a CRTC of any type, boxed: `BEMU_GA40010=0` runs every
+/// board on it, to compare.
 ///
 /// (its fields in the order the board had them: a saved state's bytes are the same)
 #[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
@@ -825,6 +891,16 @@ impl VideoChips for Legacy {
     #[inline]
     fn schematic(&self) -> bool {
         self.ga.schematic().is_some()
+    }
+
+    #[inline]
+    fn raise_raster_interrupt(&mut self) {
+        self.ga.raise_raster_interrupt();
+    }
+
+    #[inline]
+    fn cancel_r52_interrupt(&mut self) {
+        self.ga.cancel_r52_interrupt();
     }
 
     #[inline]
@@ -931,8 +1007,7 @@ pub mod mounts {
     impl<M: TakesGa<K>, K: GaKind, C: DiscreteCrtc> Mounts<Discrete<K, C>> for M {}
     impl<M: CostDownBoard> Mounts<CostDownAsic> for M {}
     impl<M: PlusBoard> Mounts<PlusAsic> for M {}
-    /// TRANSITION: the older Gate Array runs every model (the CPC+ until its video is in
-    /// [`PlusAsic`], every CPC with `BEMU_GA40010=0`).
+    /// TRANSITION: the older Gate Array runs every model (with `BEMU_GA40010=0`).
     impl<M: CpcVariant> Mounts<Legacy> for M {}
 }
 

@@ -35,8 +35,9 @@ const READY_RISES_PERIOD: u8 = 12;
 /// the byte on the next T-state.)
 const INPUT_PERIOD: u8 = 3;
 
-/// FITTED (boards without the Gate Array of the schematic): ticks from the Z80's /WR falling
-/// to the RAM taking the byte.
+/// FITTED: ticks from the Z80's /WR falling to the CPC+'s ASIC taking a write to its register
+/// page (the older board's for every write, fitted to the RAM; the RAM now takes the byte on the
+/// Gate Array's /MWE).
 const MEMORY_WRITE_TICKS: u8 = 4;
 
 /// The CPU lines [`Motherboard::sync_chips_pins`] copies to the other chips, or decides from
@@ -1415,12 +1416,14 @@ impl<V: VideoChips> Board<V> {
             }
             self.video.crtc_mut().tick(); // Virtually uses 16 cycles
             // the CPC+: raster interrupt, DMA, split (the DMA reads the base 64K)
-            // (TRANSITION: the CPC+ runs on the older Gate Array, see `VideoChips::legacy`)
-            if let (Some(asic), Some((ga, crtc))) = (&mut self.asic, self.video.legacy_mut()) {
+            if let Some(asic) = &mut self.asic {
                 let (psg, memory) = (&mut self.psg, &self.memory);
-                asic.microsecond(crtc, ga, psg, |address| {
+                let raster = asic.microsecond(self.video.crtc(), psg, |address| {
                     memory.read(address, &MemoryConfig::default(), None)
                 });
+                if raster {
+                    self.video.raise_raster_interrupt();
+                }
             }
         } else {
             let crtc = self.video.crtc_mut();
@@ -1599,7 +1602,13 @@ impl<V: VideoChips> Board<V> {
             // once: the Gate Array of the schematic strobes the RAM (/MWE) in the T-state READY
             // is high on; the boards without it take the byte a fixed time after /WR falls
             if self.memory_written != Some((addr, byte)) {
-                match self.video.ga_mwe_n() {
+                // FITTED, NOT FROM THE SCHEMATIC: the CPC+'s register page is not RAM: the ASIC
+                // takes the write from the Z80's pins, [`MEMORY_WRITE_TICKS`] after /WR falls,
+                // not on the RAM's /MWE (a tick sooner): its palette and sprite registers then
+                // change on the pixels the older board changed them on (Roudoudou's tests
+                // against ACE-DL)
+                let mwe_n = if self.in_register_page(addr) { None } else { self.video.ga_mwe_n() };
+                match mwe_n {
                     Some(mwe_n) => {
                         if !mwe_n {
                             self.write_memory_now(addr, byte, taken);
@@ -3202,10 +3211,7 @@ impl<V: VideoChips> Board<V> {
             if let (Some(asic), Some(video)) = (self.asic.as_deref_mut(), self.video.ga_plus_mut()) {
                 asic.write(video, addr, byte);
                 if addr == 0x6800 && byte != 0 {
-                    // (TRANSITION: the CPC+'s Gate Array is the older one)
-                    if let Some((ga, _)) = self.video.legacy_mut() {
-                        ga.cancel_r52_interrupt();
-                    }
+                    self.video.cancel_r52_interrupt();
                 }
             }
             return;
