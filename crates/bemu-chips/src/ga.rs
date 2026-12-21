@@ -1882,10 +1882,17 @@ impl GateArray {
         // automaton's lag does there, see `CRTC4_SYNC_BLACK_LAG_TICKS`; the vertical blanking,
         // as late as the colours on the 40010, too: the older automaton blacks both through
         // that lag)
+        // (on the ASICs the vertical blanking's black is exactly as late as the HSYNC's: Shaker DT
+        // on CRTC 4, its first line, a tick sooner otherwise)
         let asic_lag = self.sync_black_lag.saturating_sub(SYNC_BLACK_LAG_TICKS);
-        let black = self.schematic_hsync >> (SCHEMATIC_HSYNC_BLACK_TICKS as usize + asic_lag) & 1
-            != 0
-            || self.schematic_vblank >> (SCHEMATIC_COLOUR_TICKS + asic_lag) & 1 != 0;
+        let hsync_black = SCHEMATIC_HSYNC_BLACK_TICKS as usize + asic_lag;
+        let vblank_black = if asic_lag == 0 {
+            SCHEMATIC_COLOUR_TICKS
+        } else {
+            hsync_black
+        };
+        let black = self.schematic_hsync >> hsync_black & 1 != 0
+            || self.schematic_vblank >> vblank_black & 1 != 0;
         self.schematic_shown = if black {
             None
         } else {

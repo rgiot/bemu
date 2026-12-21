@@ -545,10 +545,11 @@ impl Crtc {
     /// IORQ, see [`CrtcChip::queue_write`]), not up for most of the microsecond as an
     /// `OUT (C),r`'s. With the older Gate Array the IORQ and the edge fall on the same tick; with
     /// the Gate Array of the schematic the IORQ falls 1 to 1.5 ticks before CCLK (see
-    /// [`Crtc::write_setup_ticks`]): a quarter of a microsecond then.
+    /// [`Crtc::write_setup_ticks`]): the ASIC (CRTC 4) takes such an `OUTI` held 2 ticks
+    /// (Shaker A4 and B6 A; the others are held 14).
     fn fresh_write_ticks(&self) -> u8 {
         if self.real_clock {
-            4
+            2
         } else {
             1
         }
