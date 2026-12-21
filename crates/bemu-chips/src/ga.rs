@@ -1349,7 +1349,7 @@ pub struct GateArray {
     schematic_colours: [Option<u8>; SCHEMATIC_COLOUR_TICKS + 1],
     /// The HSYNC pin on the last ticks, newest in bit 0 (see [`SCHEMATIC_HSYNC_BLACK_TICKS`]).
     #[serde(default)]
-    schematic_hsync: u16,
+    schematic_hsync: u32,
     /// The monitor's HSYNC of that chip on the last ticks, newest in bit 0 (see
     /// [`SCHEMATIC_SYNC_TICKS`]).
     #[serde(default)]
@@ -1728,7 +1728,9 @@ impl GateArray {
                 Sync {
                     // (cut short by the HSYNC, see `SCHEMATIC_SYNC_TICKS`)
                     hsync: h >> SCHEMATIC_SYNC_TICKS & 1 != 0 && self.schematic_hsync & 2 != 0,
-                    vsync: self.schematic_vsync,
+                    // (the ASICs gate it with their CRTC's VSYNC, see `fit_kind`)
+                    vsync: self.schematic_vsync
+                        && (!self.c_vsync_needs_crtc_vsync || self.get_pin(GateArrayPin::VSYNC)),
                 }
             }
             None => self.sync,
@@ -1808,6 +1810,7 @@ impl GateArray {
         };
         // (both count the same 16 MHz: see `align_schematic`)
         debug_assert_eq!(chip.period(), (self.clock + SCHEMATIC_PERIOD_AHEAD) % 16);
+        chip.set_asic_mode_late(self.mode_latch_cap > MODE_LATCH_CAP_TICKS);
         if chip.e244_n() {
             cpu.d = video;
         }
@@ -1838,7 +1841,7 @@ impl GateArray {
         } else {
             self.schematic_hsync & 1 != 0
         };
-        self.schematic_hsync = self.schematic_hsync << 1 | u16::from(taken);
+        self.schematic_hsync = self.schematic_hsync << 1 | u32::from(taken);
         // (FITTED: the monitor's HSYNC a tick sooner, see `SCHEMATIC_EARLY_HSYNC`)
         let pins = self.schematic_pins;
         let restarted = cpu.hsync && pins & 0b011 == 0b010;
@@ -1870,7 +1873,11 @@ impl GateArray {
         if self.schematic_hsync >> 1 & 3 == 0b10 {
             self.schematic_vsync = chip.monitor_vsync();
         }
-        let black = self.schematic_hsync >> SCHEMATIC_HSYNC_BLACK_TICKS & 1 != 0;
+        // (FITTED: the ASICs show it later, by as many ticks as the older automaton's lag does
+        // there, see `CRTC4_SYNC_BLACK_LAG_TICKS`)
+        let lag = SCHEMATIC_HSYNC_BLACK_TICKS as usize
+            + self.sync_black_lag.saturating_sub(SYNC_BLACK_LAG_TICKS);
+        let black = self.schematic_hsync >> lag & 1 != 0;
         self.schematic_shown = if black {
             None
         } else {

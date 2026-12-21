@@ -128,6 +128,13 @@ pub struct Ga40010 {
     /// The mode the pixels are decoded in (U1003/U1004), taken when the monitor's HSYNC ends.
     shown_mode: u8,
     mode_sync: bool,
+    /// NOT ON THE SCHEMATIC (FITTED): the ASICs of the CPC+ and of the cost-down CPC take the
+    /// mode a CCLK after the monitor's HSYNC ended (see [`Ga40010::set_asic_mode_late`]).
+    #[serde(default)]
+    asic_mode_late: bool,
+    /// The fall of CCLK after the monitor's HSYNC ended in a running HSYNC has come.
+    #[serde(default)]
+    hcount_over: bool,
     load: bool,
     /// DISPEN as the last load saw it (U1005/U1008).
     dispen_loaded: bool,
@@ -186,6 +193,8 @@ impl Default for Ga40010 {
             dispen: false,
             shown_mode: 1,
             mode_sync: true,
+            asic_mode_late: false,
+            hcount_over: false,
             load: false,
             dispen_loaded: false,
             half_rate: false,
@@ -339,6 +348,14 @@ impl Ga40010 {
     }
 
     /// The mode the pixels are decoded in.
+    /// FITTED, not on the schematic: the ASICs of the CPC+ and of the cost-down CPC (CRTC 3 and
+    /// 4) take the mode a microsecond later than the 40010 (Shaker AE on those machines has the
+    /// write of "marker 08" still taken, see `ASIC_MODE_LATCH_CAP_TICKS` in `ga.rs`): here, on
+    /// the fall of CCLK after the monitor's HSYNC ended, or when the HSYNC ends if sooner.
+    pub fn set_asic_mode_late(&mut self, on: bool) {
+        self.asic_mode_late = on;
+    }
+
     pub fn shown_mode(&self) -> u8 {
         self.shown_mode
     }
@@ -512,7 +529,9 @@ impl Ga40010 {
             self.hcount = 8;
         }
         // sheet 10: the mode is taken when the monitor's HSYNC ends
-        let mode_sync = !self.monitor_hsync();
+        // (FITTED, the ASICs: a CCLK later when the HSYNC still runs)
+        let late = self.asic_mode_late && self.hcount == 8 && !self.hcount_over;
+        let mode_sync = !self.monitor_hsync() && !late;
         if mode_sync && !self.mode_sync {
             self.shown_mode = self.mode;
         }
@@ -590,6 +609,7 @@ impl Ga40010 {
         if cclk && !self.cclk() {
             self.vsync_seen = p.vsync;
             self.monitor_vsync_seen = self.monitor_vsync();
+            self.hcount_over = p.hsync && self.hcount == 8;
             if p.hsync && self.hcount & 8 == 0 && toggle(&mut self.hcount, 0) {
                 let rose = !toggle(&mut self.hcount, 1);
                 if rose && toggle(&mut self.hcount, 2) {
