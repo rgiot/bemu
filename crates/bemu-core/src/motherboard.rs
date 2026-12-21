@@ -2186,7 +2186,7 @@ impl Motherboard {
                 &self.cpu,
                 Z80::pins_data(),
                 &mut self.crtc,
-                Crtc::pins_data(),
+                <Crtc>::pins_data(),
             );
             if let Some(plus) = self.ga.plus() {
                 // the CPC+: an IN from the CRTC's select or write port writes the ASIC's value

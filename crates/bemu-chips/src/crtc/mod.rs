@@ -130,10 +130,13 @@ const R0_RAISE_TAKEN: u16 = 16;
 /// ([`CrtcChip`]: `type0.rs`, `type1.rs`, `type2.rs`, `asic.rs`) called wherever the chips
 /// differ. Reads through [`Core`] (counters, sync states) work on it directly.
 #[derive(Debug, serde::Serialize, serde::Deserialize)]
-pub struct Crtc {
+#[serde(bound(
+    serialize = "C: serde::Serialize",
+    deserialize = "C: serde::de::DeserializeOwned"
+))]
+pub struct Crtc<C: CrtcChip = Box<dyn CrtcChip>> {
     core: Core,
-    #[serde(with = "model::chip_state")]
-    chip: Box<dyn CrtcChip>,
+    chip: C,
     /// A write may be waiting in the chip (see [`CrtcChip::queue_write`]): its queue is only
     /// looked at then, not through a virtual call on every tick
     writes_queued: bool,
@@ -143,7 +146,7 @@ pub struct Crtc {
     real_clock: bool,
 }
 
-impl Deref for Crtc {
+impl<C: CrtcChip> Deref for Crtc<C> {
     type Target = Core;
 
     fn deref(&self) -> &Core {
@@ -151,7 +154,7 @@ impl Deref for Crtc {
     }
 }
 
-impl DerefMut for Crtc {
+impl<C: CrtcChip> DerefMut for Crtc<C> {
     fn deref_mut(&mut self) -> &mut Core {
         &mut self.core
     }
@@ -171,9 +174,16 @@ impl From<&CrtcType> for Crtc {
 
 impl From<CrtcType> for Crtc {
     fn from(from: CrtcType) -> Self {
+        Crtc::with_chip(from.new_chip())
+    }
+}
+
+impl<C: CrtcChip> Crtc<C> {
+    /// A CRTC with this chip, in its power-on state.
+    pub fn with_chip(chip: C) -> Self {
         let mut crtc = Crtc {
             core: Core::default(),
-            chip: from.new_chip(),
+            chip,
             writes_queued: false,
             real_clock: false,
         };
@@ -195,7 +205,7 @@ impl CrtcType {
     }
 }
 
-impl Crtc {
+impl<C: CrtcChip> Crtc<C> {
     pub fn r0(&self) -> u8 {
         self.regs[0]
     }
@@ -265,7 +275,7 @@ impl Crtc {
     }
 }
 
-impl Crtc {
+impl<C: CrtcChip> Crtc<C> {
     /// Execute the CRTC register selection
     pub(crate) fn select_crtc_register(&mut self) {
         let reg = self.get_data_from_pins();
@@ -935,7 +945,7 @@ pub struct CrtcCounters {
     pub in_vertical_adjust: bool,
 }
 
-impl Crtc {
+impl<C: CrtcChip> Crtc<C> {
     /// Restores the CRTC from a snapshot: the registers as stored (no write side
     /// effect: they are not written in the middle of a frame), the selected
     /// register and, from a version 3 snapshot, the counters. Without counters
@@ -1041,7 +1051,7 @@ impl Crtc {
     }
 }
 
-impl Chip for Crtc {
+impl<C: CrtcChip> Chip for Crtc<C> {
     type PinType = CrtcPin;
 
     fn pins_buffer_mut(&mut self) -> &mut PinsBuffer {
@@ -1088,20 +1098,20 @@ impl Chip for Crtc {
     }
 }
 
-impl DataChip for Crtc {
+impl<C: CrtcChip> DataChip for Crtc<C> {
     fn pins_data() -> &'static [Self::PinType; 8] {
         &CRTC_PIN_DATA_BUS
     }
 }
-impl ReadDataChip for Crtc {}
-impl WriteDataChip for Crtc {}
+impl<C: CrtcChip> ReadDataChip for Crtc<C> {}
+impl<C: CrtcChip> WriteDataChip for Crtc<C> {}
 
-impl AddressChip for Crtc {
+impl<C: CrtcChip> AddressChip for Crtc<C> {
     fn pins_address() -> &'static [Self::PinType; 16] {
         &CRTC_PIN_ADDRESS_BUS
     }
 }
-impl ReadAddressChip for Crtc {
+impl<C: CrtcChip> ReadAddressChip for Crtc<C> {
     /// CCLK as to be negated
     fn get_address_from_pins(&self) -> u16 {
         let addr = self.get_value_from_pins(Self::pins_address());
@@ -1109,7 +1119,7 @@ impl ReadAddressChip for Crtc {
     }
 }
 // Does not implement the writable one because adress is generated
-impl Activable for Crtc {
+impl<C: CrtcChip> Activable for Crtc<C> {
     fn activated_at_up_front() -> bool {
         false
     }
@@ -2328,7 +2338,7 @@ mod test {
                 crtc.update_memory_address();
             }
             crtc.core.ar = 11;
-            crtc.chip.read_register(&Crtc::read_context(&mut crtc.core)) & 8
+            crtc.chip.read_register(&<Crtc>::read_context(&mut crtc.core)) & 8
         };
         // (C4 starts past R4: let it go round)
         for _ in 0..256 {
@@ -2348,7 +2358,7 @@ mod test {
             let mut crtc = crtc_with(crtc_type, &[(4, 10), (9, 3), (6, 127), (7, 127)]);
             let bit4 = |crtc: &mut Crtc| {
                 crtc.core.ar = 11;
-                crtc.chip.read_register(&Crtc::read_context(&mut crtc.core)) & 0x10
+                crtc.chip.read_register(&<Crtc>::read_context(&mut crtc.core)) & 0x10
             };
             assert_eq!(bit4(&mut crtc), 0x10, "{crtc_type:?} R5=0");
             crtc.do_write_register(5, 3);
