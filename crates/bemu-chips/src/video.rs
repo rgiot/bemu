@@ -206,6 +206,17 @@ impl VideoChips for PlusAsic {
     }
 }
 
+/// TRANSITION: the older pair, the `GateArray` of `ga.rs` (its automaton, and the chip of the
+/// schematic inside it when fitted) and a CRTC of any type, boxed. The CPC+ runs on it until
+/// its video is in [`PlusAsic`]; `BEMU_GA40010=0` runs every board on it, to compare.
+///
+/// (its fields in the order the board had them: a saved state's bytes are the same)
+#[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
+pub struct Legacy {
+    pub crtc: Crtc,
+    pub ga: crate::ga::GateArray,
+}
+
 #[cfg(test)]
 mod test {
     use super::*;

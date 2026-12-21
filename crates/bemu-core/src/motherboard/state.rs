@@ -13,7 +13,7 @@ pub const STATE_VERSION: u32 = 9;
 /// The tape deck's head, as saved: index, remaining, level, PLAY down.
 type SavedHead = Option<(u64, i64, bool, bool)>;
 
-impl Motherboard {
+impl Board<Legacy> {
     /// The state of the chips and of the board, without the RAM, the media (discs, tape: but
     /// where the tape's head is), the cards' own state and the host's side (logs, watches, hooks).
     pub fn save_state(&self) -> Vec<u8> {
@@ -48,7 +48,7 @@ impl Motherboard {
                 "a bemu state of version {version}, this bemu reads version {STATE_VERSION}"
             ));
         }
-        let (saved, rest): (Motherboard, _) = postcard::take_from_bytes(rest)
+        let (saved, rest): (Board<Legacy>, _) = postcard::take_from_bytes(rest)
             .map_err(|e| format!("a damaged bemu state: {e}"))?;
         let head: SavedHead =
             postcard::from_bytes(rest).map_err(|e| format!("a damaged bemu state: {e}"))?;
@@ -65,10 +65,9 @@ impl Motherboard {
         }
         // Every field named: one added to the board has to be told here what a restore does
         // with it.
-        let Motherboard {
+        let Board {
             cpu,
-            crtc,
-            ga,
+            video,
             pal,
             ppi,
             rom_selector,
@@ -130,11 +129,10 @@ impl Motherboard {
         }
         self.cpu = cpu;
         self.video_read = video_read;
-        self.crtc = crtc;
         // whether the pixels are made is the host's choice, not the machine's
-        let video = self.ga.video();
-        self.ga = ga;
-        self.ga.set_video(video);
+        let shown = self.video.ga.video();
+        self.video = video;
+        self.video.ga.set_video(shown);
         self.pal = pal;
         self.ppi = ppi;
         self.rom_selector = rom_selector;
@@ -179,8 +177,8 @@ impl Motherboard {
     pub fn state_parts(&self) -> Vec<(&'static str, Vec<u8>)> {
         vec![
             ("cpu", postcard::to_allocvec(&self.cpu).expect("encodes")),
-            ("crtc", postcard::to_allocvec(&self.crtc).expect("encodes")),
-            ("ga", postcard::to_allocvec(&self.ga).expect("encodes")),
+            ("crtc", postcard::to_allocvec(&self.video.crtc).expect("encodes")),
+            ("ga", postcard::to_allocvec(&self.video.ga).expect("encodes")),
             ("pal", postcard::to_allocvec(&self.pal).expect("encodes")),
             ("ppi", postcard::to_allocvec(&self.ppi).expect("encodes")),
             ("rom_selector", postcard::to_allocvec(&self.rom_selector).expect("encodes")),
@@ -317,6 +315,8 @@ impl Motherboard {
 #[cfg(test)]
 mod test {
     use super::*;
+    // (the board itself: these tests look at its parts)
+    type Motherboard = super::Board<Legacy>;
 
     fn run(machine: &mut Motherboard, ticks: usize) {
         for _ in 0..ticks {
@@ -358,7 +358,7 @@ mod test {
     /// machine left as it was.
     #[test]
     fn a_refused_state_changes_nothing() {
-        let mut plus = MotherboardBuilder::default().set_model(CpcModel::Cpc6128Plus).build();
+        let mut plus = MotherboardBuilder::default().set_model(CpcModel::Cpc6128Plus).build().into_board();
         run(&mut plus, 1_000_000);
         let mut machine = Motherboard::default();
         run(&mut machine, 1_234_567);
@@ -430,7 +430,7 @@ mod test {
     /// The same on a 6128+: its ASIC (the cartridge's boot, the palette, the interrupts).
     #[test]
     fn a_restored_plus_runs_on_as_the_original() {
-        restored_runs_on(|| MotherboardBuilder::default().set_model(CpcModel::Cpc6128Plus).build());
+        restored_runs_on(|| MotherboardBuilder::default().set_model(CpcModel::Cpc6128Plus).build().into_board());
     }
 
     fn restored_runs_on(new: impl Fn() -> Motherboard) {

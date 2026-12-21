@@ -813,7 +813,7 @@ dependencies = [
  "bemu-ext-willy",
  "bemu-media",
  "cpclib-bemu-api",
- "delegate 0.5.1",
+ "delegate 0.13.5",
  "image 0.23.14",
  "postcard",
  "serde",
