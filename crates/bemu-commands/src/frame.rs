@@ -6,7 +6,7 @@
 use image::RgbImage;
 
 use crate::csl_runner::{CslReport, CslRunner, Progress};
-use bemu_debug_server::debug_server::{Beam, DebugServer};
+use bemu_debug_server::debug_server::{Back, Beam, DebugServer};
 use bemu_core::monitor::Monitor;
 use bemu_core::motherboard::Motherboard;
 use bemu_display::overlay::Overlay;
@@ -107,6 +107,22 @@ pub fn run_frame(
     motherboard: &mut Motherboard,
     monitor: &mut Monitor,
     mut debugger: Option<&mut DebugServer>,
+    overlay: Option<&mut Overlay>,
+    max_t_states: usize,
+) -> Option<RgbImage> {
+    let frame = run_frame_once(motherboard, monitor, debugger.as_deref_mut(), overlay, max_t_states);
+    // the past kept sees where the run ended: what the host changes until the next one
+    if let Some(debugger) = debugger {
+        debugger.after_running(motherboard);
+    }
+    frame
+}
+
+/// [`run_frame`], the end of the run not told.
+fn run_frame_once(
+    motherboard: &mut Motherboard,
+    monitor: &mut Monitor,
+    mut debugger: Option<&mut DebugServer>,
     mut overlay: Option<&mut Overlay>,
     max_t_states: usize,
 ) -> Option<RgbImage> {
@@ -151,27 +167,90 @@ pub fn step_back(
     motherboard: &mut Motherboard,
     monitor: &mut Monitor,
 ) -> bool {
-    let Some(grain) = debugger.take_step_back() else {
+    let Some(back) = debugger.take_step_back() else {
         return false;
     };
     let now = motherboard.t_state_counter().value();
     // an instruction back: where it started is in the history, one replay goes there
-    let previous = (grain == bemu_rewind::Grain::Instruction)
+    let previous = (back == Back::By(bemu_rewind::Grain::Instruction))
         .then(|| debugger.previous_instruction_at(now))
         .flatten();
-    let mut step = |machine: &mut Motherboard| {
-        step_instruction(machine, monitor);
-    };
-    let result = match (debugger.rewind(), previous) {
-        (Some(timeline), Some(at)) if timeline.oldest_t_state().is_some_and(|o| o <= at) => {
-            timeline.seek_or_back(motherboard, at, &mut step)
-        }
-        (Some(timeline), _) => timeline.step_back(motherboard, grain, &mut step),
+    let result = match (debugger.rewind(), back) {
         (None, _) => Err("the machine's past is not kept (Debug > History > Keep the past)".to_owned()),
+        (Some(timeline), Back::By(grain)) => {
+            let mut step = |machine: &mut Motherboard| {
+                step_instruction(machine, monitor);
+            };
+            match previous {
+                Some(at) if timeline.oldest_t_state().is_some_and(|o| o <= at) => {
+                    timeline.seek_or_back(motherboard, at, &mut step)
+                }
+                _ => timeline.step_back(motherboard, grain, &mut step),
+            }
+        }
+        (Some(timeline), Back::To(t_state)) => {
+            let mut step = |machine: &mut Motherboard| {
+                step_instruction(machine, monitor);
+            };
+            let (oldest, newest) = (timeline.oldest_t_state(), timeline.newest_t_state());
+            match oldest.zip(newest) {
+                Some((oldest, newest)) => {
+                    timeline.seek_or_back(motherboard, t_state.clamp(oldest, newest), &mut step)
+                }
+                None => Err("the machine's past is empty".to_owned()),
+            }
+        }
+        (Some(timeline), Back::Breakpoint) => back_to_breakpoint(debugger, timeline, motherboard, monitor, now),
     };
     debugger.set_beam(Beam::of(monitor));
     debugger.stepped_back(motherboard, result);
     true
+}
+
+/// Run backwards: the machine at the last instruction start before `now` where a breakpoint
+/// stops it (where a run forwards would have stopped), searched back from checkpoint to
+/// checkpoint. Refused, the machine left at `now`, when none did in the past kept.
+fn back_to_breakpoint(
+    debugger: &DebugServer,
+    timeline: &bemu_rewind::Timeline,
+    motherboard: &mut Motherboard,
+    monitor: &mut Monitor,
+    now: usize,
+) -> Result<(), String> {
+    if !debugger.has_backward_stops() {
+        return Err("no breakpoint to run back to".to_owned());
+    }
+    // the bus accesses of the instruction just replayed, for the memory and I/O breakpoints
+    let watched = debugger.watches_the_bus();
+    if watched {
+        motherboard.take_bus_accesses();
+    }
+    // (the T-state they ended at: those of another stretch of the replay are not this one's)
+    let accesses = std::cell::RefCell::new((usize::MAX, Vec::new()));
+    let beam = std::cell::Cell::new(None);
+    let mut step = |machine: &mut Motherboard| {
+        step_instruction(machine, monitor);
+        beam.set(Some(Beam::of(monitor)));
+        if watched {
+            *accesses.borrow_mut() = (machine.t_state_counter().value(), machine.take_bus_accesses());
+        }
+    };
+    let found = timeline.last_before(motherboard, now, &mut step, &mut |machine| {
+        let accesses = accesses.borrow();
+        let just_run = if accesses.0 == machine.t_state_counter().value() { &accesses.1[..] } else { &[] };
+        debugger.stops_backward(machine, just_run, beam.get())
+    });
+    match found {
+        Ok(Some(t_state)) => timeline.seek_or_back(motherboard, t_state, &mut step),
+        Ok(None) => {
+            timeline.seek(motherboard, now, &mut step)?;
+            Err("no breakpoint stops the machine in the past kept".to_owned())
+        }
+        Err(error) => {
+            timeline.seek(motherboard, now, &mut step)?;
+            Err(error)
+        }
+    }
 }
 
 /// What a CSL script did in [`play_frame`].
@@ -271,6 +350,123 @@ mod test {
             (machine.t_state_counter().value(), machine.state_hash()),
             before[0]
         );
+    }
+
+    /// A program writing &4000 every frame and a half or so: DI; LD HL,&4000; then LD DE,&1000,
+    /// a loop down to 0, INC (HL) (at &8009), JR back to LD DE.
+    fn slow_writer() -> Motherboard {
+        let mut machine = Motherboard::default();
+        let program = [
+            0xf3, 0x21, 0x00, 0x40, // DI; LD HL,&4000
+            0x11, 0x00, 0x10, // &8004: LD DE,&1000
+            0x1b, // &8007: DEC DE
+            0x7a, // LD A,D
+            0xb3, // OR E
+            0x20, 0xfb, // JR NZ,&8007
+            0x34, // &800C: INC (HL)
+            0x18, 0xf5, // JR &8004
+        ];
+        for (at, byte) in program.into_iter().enumerate() {
+            machine.write_byte(0x8000 + at as u16, byte);
+        }
+        machine.set_pc(0x8000);
+        machine
+    }
+
+    /// Run on from each stop, `count` stops: where each was (T-state, machine).
+    fn stops(
+        machine: &mut Motherboard,
+        monitor: &mut Monitor,
+        debugger: &mut DebugServer,
+        count: usize,
+    ) -> Vec<(usize, u64)> {
+        let mut stops = Vec::new();
+        while stops.len() < count {
+            debugger.set_paused(false);
+            if run_frame(machine, monitor, Some(debugger), None, FRAME_T_STATES * 2).is_none()
+                && debugger.paused()
+            {
+                stops.push((machine.t_state_counter().value(), machine.state_hash()));
+            }
+        }
+        stops
+    }
+
+    /// Run back to a breakpoint: an execution one, a memory one; each time where the run
+    /// forwards had stopped before, over the checkpoints between.
+    #[test]
+    fn running_back_stops_where_a_breakpoint_did() {
+        use bemu_debug::breakpoints::{AdvancedBreakpoint, BreakpointAccess, BreakpointKind};
+        for memory in [false, true] {
+            let mut machine = slow_writer();
+            let mut monitor = Monitor::default();
+            let mut debugger = DebugServer::offline();
+            debugger.set_rewind(true);
+            frames(&mut machine, &mut monitor, &mut debugger, 3);
+            if memory {
+                let brk = AdvancedBreakpoint {
+                    kind: BreakpointKind::Memory,
+                    access: BreakpointAccess::Write,
+                    ..AdvancedBreakpoint::exec(0x4000)
+                };
+                debugger.add_advanced_breakpoint(brk, &mut machine);
+            } else {
+                debugger.add_exec_breakpoint(0x800c, &machine);
+            }
+            let stops = stops(&mut machine, &mut monitor, &mut debugger, 5);
+            for pair in stops.windows(2) {
+                assert!(pair[1].0 - pair[0].0 > FRAME_T_STATES, "a checkpoint between: {stops:?}");
+            }
+            for expected in stops.iter().rev().skip(1) {
+                debugger.go_back(Back::Breakpoint).unwrap();
+                assert!(step_back(&mut debugger, &mut machine, &mut monitor));
+                assert!(debugger.paused());
+                assert_eq!(
+                    (machine.t_state_counter().value(), machine.state_hash()),
+                    *expected,
+                    "memory: {memory}"
+                );
+                if memory {
+                    // just after the write, as a run forwards stops
+                    assert_eq!(machine.pc(), 0x800d);
+                }
+            }
+            // before the first stop: the frames run before the breakpoint was set hit it too
+            debugger.go_back(Back::Breakpoint).unwrap();
+            step_back(&mut debugger, &mut machine, &mut monitor);
+            assert!(machine.t_state_counter().value() < stops[0].0);
+            assert_eq!(machine.pc(), if memory { 0x800d } else { 0x800c });
+
+            // the timeline's bar: forward into the future left, then back
+            debugger.go_back(Back::To(stops[4].0)).unwrap();
+            step_back(&mut debugger, &mut machine, &mut monitor);
+            assert_eq!(machine.state_hash(), stops[4].1);
+            debugger.go_back(Back::To(stops[2].0)).unwrap();
+            step_back(&mut debugger, &mut machine, &mut monitor);
+            assert_eq!(machine.state_hash(), stops[2].1);
+        }
+    }
+
+    /// The frames the window runs tell their end: the older past is thinned, and a seek into it
+    /// finds the machine as it was.
+    #[test]
+    fn the_frames_run_thin_the_older_past() {
+        let mut machine = slow_writer();
+        let mut monitor = Monitor::default();
+        let mut debugger = DebugServer::offline();
+        debugger.set_rewind(true);
+        debugger
+            .rewind_mut()
+            .unwrap()
+            .set_thinning(8 * FRAME_T_STATES, 3 * FRAME_T_STATES);
+        let seen = frames(&mut machine, &mut monitor, &mut debugger, 40);
+        let timeline = debugger.rewind().unwrap();
+        assert!(timeline.whole_len() * 2 < timeline.len(), "{} of {}", timeline.whole_len(), timeline.len());
+        for &(t_state, hash) in seen.iter().take(30).rev().step_by(7) {
+            debugger.go_back(Back::To(t_state)).unwrap();
+            assert!(step_back(&mut debugger, &mut machine, &mut monitor));
+            assert_eq!(machine.state_hash(), hash, "at {t_state}");
+        }
     }
 
     /// Run `frames` frames through `debugger` (the past kept), each frame's end and the machine

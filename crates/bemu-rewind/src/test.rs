@@ -8,13 +8,185 @@ fn now(machine: &Motherboard) -> usize {
     machine.t_state_counter().value()
 }
 
-/// Run `machine` a frame's time, a checkpoint first.
+/// Run `machine` a frame's time, a checkpoint first, its end told.
 fn run_frame(timeline: &mut Timeline, machine: &mut Motherboard) {
     timeline.record(machine);
     let end = now(machine) + FRAME_T_STATES;
     while now(machine) < end {
         step(machine);
     }
+    timeline.ran(machine);
+}
+
+/// Run `frames` frames, the machine seen (T-state, hash) at an instruction deep in each.
+fn run_seen(timeline: &mut Timeline, machine: &mut Motherboard, frames: usize) -> Vec<(usize, u64)> {
+    let mut seen = Vec::new();
+    for _ in 0..frames {
+        timeline.record(machine);
+        let end = now(machine) + FRAME_T_STATES;
+        let mut count = 0;
+        while now(machine) < end {
+            if count == 1234 {
+                seen.push((now(machine), machine.state_hash()));
+            }
+            step(machine);
+            count += 1;
+        }
+        timeline.ran(machine);
+    }
+    seen
+}
+
+/// A timeline thinned after 20 frames, its RAM kept once in 5 frames beyond.
+fn thinned() -> Timeline {
+    let mut timeline = Timeline::default();
+    timeline.set_thinning(20 * FRAME_T_STATES, 5 * FRAME_T_STATES);
+    timeline
+}
+
+/// The older past keeps the RAM of a checkpoint in five: it takes less, and every instruction
+/// of it comes back the same.
+#[test]
+fn the_older_past_is_thinner_and_comes_back_the_same() {
+    let (mut machine, mut whole) = (Motherboard::default(), Motherboard::default());
+    let mut timeline = thinned();
+    let mut kept_whole = Timeline::default();
+    let seen = run_seen(&mut timeline, &mut machine, 80);
+    for _ in 0..80 {
+        run_frame(&mut kept_whole, &mut whole);
+    }
+    assert_eq!(machine.state_hash(), whole.state_hash());
+    let light = timeline.len() - timeline.whole_len();
+    assert!(light >= 40, "{light} light of {}", timeline.len());
+    assert!(timeline.checkpoints.iter().take(55).skip(1).filter(|c| !c.light).count() <= 12);
+    assert!(
+        timeline.bytes() < kept_whole.bytes(),
+        "{} bytes thinned, {} whole",
+        timeline.bytes(),
+        kept_whole.bytes()
+    );
+    let end = (now(&machine), machine.state_hash());
+    for &(t_state, hash) in seen.iter().rev() {
+        timeline.seek(&mut machine, t_state, &mut step).unwrap();
+        assert_eq!(machine.state_hash(), hash, "at T-state {t_state}");
+    }
+    timeline.seek(&mut machine, end.0, &mut step).unwrap();
+    assert_eq!(machine.state_hash(), end.1);
+}
+
+/// A step back of a frame in the thinned past, and a search back over it, find what the
+/// machine was.
+#[test]
+fn a_step_back_in_the_thinned_past() {
+    let mut machine = Motherboard::default();
+    let mut timeline = thinned();
+    let seen = run_seen(&mut timeline, &mut machine, 60);
+    let (target, hash) = seen[12];
+    timeline.seek(&mut machine, target, &mut step).unwrap();
+    timeline.step_back(&mut machine, Grain::Frame, &mut step).unwrap();
+    timeline.seek(&mut machine, target - FRAME_T_STATES, &mut step).unwrap();
+    let back = (now(&machine), machine.state_hash());
+    timeline.seek(&mut machine, target, &mut step).unwrap();
+    assert_eq!(machine.state_hash(), hash);
+    // the last instruction start before the target where the PC was what it is a frame back
+    let pc = {
+        timeline.seek(&mut machine, back.0, &mut step).unwrap();
+        machine.pc()
+    };
+    let found = timeline
+        .last_before(&mut machine, target, &mut step, &mut |m: &Motherboard| m.pc() == pc)
+        .unwrap()
+        .unwrap();
+    assert!(found >= back.0 && found < target, "{found}");
+}
+
+/// A poke while the machine stood still keeps the RAM of the checkpoint after it, however old;
+/// keys pressed do not (the chips' state is kept), and both come back.
+#[test]
+fn what_the_host_changed_comes_back_from_the_thinned_past() {
+    let mut machine = Motherboard::default();
+    let mut timeline = thinned();
+    let mut seen = run_seen(&mut timeline, &mut machine, 10);
+    machine.write_byte(0x4000, 0x77);
+    let poked = now(&machine);
+    seen.extend(run_seen(&mut timeline, &mut machine, 2));
+    machine
+        .keyboard_mut()
+        .set_pressed(bemu_chips::keyboard::CpcKey::Space, true);
+    let pressed = now(&machine);
+    seen.extend(run_seen(&mut timeline, &mut machine, 60));
+    let at = |t: usize| timeline.checkpoints.iter().find(|c| c.t_state == t).unwrap();
+    assert!(!at(poked).light, "the poke's checkpoint keeps its RAM");
+    assert!(!at(poked).ram_as_run);
+    assert!(at(pressed).ram_as_run);
+    assert!(at(pressed).light, "the key's checkpoint is light");
+    for &(t_state, hash) in seen.iter().rev() {
+        timeline.seek(&mut machine, t_state, &mut step).unwrap();
+        assert_eq!(machine.state_hash(), hash, "at T-state {t_state}");
+    }
+}
+
+/// Without the ends of the runs told, no checkpoint is made light.
+#[test]
+fn no_run_end_told_no_checkpoint_made_light() {
+    let mut machine = Motherboard::default();
+    let mut timeline = thinned();
+    for _ in 0..60 {
+        timeline.record(&machine);
+        let end = now(&machine) + FRAME_T_STATES;
+        while now(&machine) < end {
+            step(&mut machine);
+        }
+    }
+    assert_eq!(timeline.whole_len(), timeline.len());
+}
+
+/// Folding versions into the next: the bytes left at each checkpoint still kept are the same.
+#[test]
+fn a_folded_history_keeps_the_bytes_of_the_others() {
+    let mut history = History::new();
+    let mut bank = [0u8; BANK];
+    let mut kept = Vec::new();
+    for id in 0..100u64 {
+        if id % 5 != 2 {
+            for i in 0..16 {
+                let at = (id as usize * 911 + i * 37) % BANK;
+                bank[at] = bank[at].wrapping_add(id as u8 + 3);
+            }
+        }
+        history.store(id, &bank);
+        kept.push(bank);
+    }
+    // fold all but one in four (keys among them)
+    let mut bytes = history.bytes() as isize;
+    for id in 1..99u64 {
+        if id % 4 != 0 {
+            bytes -= history.fold_into_next(id, id + 1);
+        }
+    }
+    assert_eq!(history.bytes() as isize, bytes);
+    assert!(history.versions[0].key);
+    for (id, bank) in kept.iter().enumerate() {
+        if id % 4 == 0 || id == 99 {
+            assert_eq!(history.at(id as u64), bank, "version {id}");
+        }
+    }
+}
+
+/// The hash tells apart banks a byte apart, wherever it is.
+#[test]
+fn the_hash_sees_one_byte() {
+    let bank = [0u8; BANK];
+    let base = hash_of(&bank);
+    let mut seen = std::collections::HashSet::new();
+    for at in 0..BANK {
+        let mut other = bank;
+        other[at] = 1;
+        let hash = hash_of(&other);
+        assert_ne!(hash, base);
+        assert!(seen.insert(hash), "at {at}");
+    }
+    assert_ne!(hash_of(&[1, 2, 3]), hash_of(&[1, 2, 3, 0]));
 }
 
 #[test]
@@ -178,8 +350,19 @@ fn a_timeline_keeps_to_its_budget() {
 /// version of each history stays whole.
 #[test]
 fn the_bytes_counted_are_the_bytes_kept() {
-    let mut machine = Motherboard::default();
+    bytes_counted_are_kept(Timeline::new(300_000));
+}
+
+/// The same, the past thinned after 10 frames (the seeks into it, the budget forgetting it).
+#[test]
+fn the_bytes_counted_are_the_bytes_kept_thinned() {
     let mut timeline = Timeline::new(300_000);
+    timeline.set_thinning(10 * FRAME_T_STATES, 3 * FRAME_T_STATES);
+    bytes_counted_are_kept(timeline);
+}
+
+fn bytes_counted_are_kept(mut timeline: Timeline) {
+    let mut machine = Motherboard::default();
     // a small deterministic generator
     let mut seed = 0x2545_f491_u64;
     let mut random = move |n: usize| {
@@ -188,7 +371,7 @@ fn the_bytes_counted_are_the_bytes_kept() {
         seed ^= seed << 17;
         (seed % n as u64) as usize
     };
-    for round in 0..60 {
+    for round in 0..90 {
         match random(4) {
             0 if timeline.len() > 2 => {
                 let oldest = timeline.oldest_t_state().unwrap();
@@ -443,4 +626,12 @@ fn a_failed_seek_leaves_the_machine_as_it_was() {
     let target = timeline.checkpoints[3].t_state + 1000;
     assert!(timeline.seek_or_back(&mut machine, target, &mut step).is_err());
     assert_eq!((now(&machine), machine.state_hash()), before);
+}
+
+/// A budget set on a timeline still empty changes nothing.
+#[test]
+fn a_budget_on_an_empty_timeline() {
+    let mut timeline = Timeline::default();
+    timeline.set_budget(1);
+    assert!(timeline.is_empty());
 }

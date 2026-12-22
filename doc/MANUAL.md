@@ -149,23 +149,39 @@ The BASIC menu loads and exports a listing, steps a statement, runs to a line or
 command that cannot run now (no disc to flip, no script to stop) is greyed out, its tooltip says
 why.
 
-Debug > History > Keep the past keeps a checkpoint of the machine at every frame and every
-step, then Debug > Step back (and the Back buttons of the debugger's windows) goes back an
-instruction, a raster line (64 NOPs) or a frame (19968 NOPs). A checkpoint holds the chips, the
-cards and only the RAM banks written since the one before, compressed: hours of a demo fit in
-the 256 MB it may take, the oldest forgotten beyond. A step back restores the checkpoint before
-and runs the machine on from it to the instruction asked (the emulation is deterministic: the
-keys, the mouse, a poke happen while the machine stands still, and a checkpoint is taken when it
-runs again), drawing the picture again. Running or stepping on from the past forgets the
-future it left: a step back, then a step forward, then a step back again goes back in the new
-future. Loading a snapshot, another disc, tape or card, another model, another CRTC, a disc
-flipped, another drive kind or disc timing, or a reset forgets the past. A step back over a
-file the M4 or the Albireo wrote, erased or renamed on the computer is refused: the replay
-would do it again. A replay may differ from what the machine did with a card that keeps no state of its
-own, a Booster whose serial link is plugged (a loopback, a socket), an M4 with files or sockets
-open, or an Albireo with a file open on its key; and the discs are not kept with the past, so a
-disc written since is read as it is now. The stop after a step back tells which, and so does
-`GET /api/rewind` (`replayable`).
+Debug > History > Keep the past (or the Keep the past switch of the debugger's windows) keeps a
+checkpoint of the machine at every frame and every step. It is off until turned on, by hand or
+by a configuration saved with it on (the `keepPast` key); while it is on, the status bar shows
+the past icon (a clock with an arrow turning back) and how far back the machine can go, and a
+click there gives the steps back and Stop keeping the past. Then Debug > Step back, and the Back
+buttons of the debugger's windows (shown greyed out while the past is not kept), go back an
+instruction (Ctrl+Shift+B, Cmd+Shift+B on a Mac), a raster line (64 NOPs) or a frame (19968
+NOPs). Run back (Debug > Step back > To the previous breakpoint, Ctrl+Shift+R) runs backwards: it
+goes back to where a breakpoint last stopped the machine, an execution, memory or I/O one, where
+a run forwards would have stopped (a memory breakpoint just after its access); their conditions
+hold, their pass counts and counters are left out, watches are not stops. Under the controls, a
+bar shows the past kept, the oldest checkpoint on the left, the machine marked where it is: a
+click (or a drag, at its release) goes there, forward too into the future a step back left,
+until the machine runs again.
+
+A checkpoint holds the chips, the cards and only the RAM banks written since the one before,
+compressed; beyond the last 10 seconds, the RAM is kept once a second at most, the checkpoints
+between keeping the chips' and the cards' state alone (a step back there replays a second at
+most). A checkpoint whose RAM the host changed (a poke, a program put in) keeps it, however old.
+Hours of a demo fit in the 256 MB the past may take, the oldest forgotten beyond. A step back
+restores the checkpoint before and runs the machine on from it to the instruction asked (the
+emulation is deterministic: the keys, the mouse, a poke happen while the machine stands still,
+and a checkpoint is taken when it runs again), drawing the picture again. Running or stepping on
+from the past forgets the future it left: a step back, then a step forward, then a step back
+again goes back in the new future. Loading a snapshot, another disc, tape or card, another
+model, another CRTC, a disc flipped, another drive kind or disc timing, or a reset forgets the
+past. A step back over a file the M4 or the Albireo wrote, erased or renamed on the computer is
+refused: the replay would do it again. A replay may differ from what the machine did with a card
+that keeps no state of its own, a Booster whose serial link is plugged (a loopback, a socket), an
+M4 with files or sockets open, or an Albireo with a file open on its key; and the discs are not
+kept with the past, so a disc written since is read as it is now. The stop after a step back
+tells which, and so does `GET /api/rewind` (`replayable`). `POST /api/step_back?grain=breakpoint`
+runs back.
 
 The Watch window (Debug > Code and memory > Watch) shows what is typed in it, live: an address
 (`&BE00`), a symbol, or an expression of the breakpoint language (`HL`, `peek(&BE00)+1`, `deek(SP)`), a byte

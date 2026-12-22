@@ -291,10 +291,12 @@ fn inspect(target: &dyn CommandTarget, what: &str) -> Value {
     })
 }
 
-/// The run controls at the top of the debugger's windows.
+/// The run controls at the top of the debugger's windows: run, pause, the steps; the past kept
+/// (its switch, off until turned on), the steps back in it, and its timeline bar.
 pub(super) fn controls(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut CommandBus) {
     use super::widgets::Icon;
-    ui.horizontal(|ui| {
+    let keeping = target.debugger().is_some_and(|d| d.rewind().is_some());
+    ui.horizontal_wrapped(|ui| {
         for (id, icon, label) in [
             ("debug-run", Some(Icon::Run), "Run"),
             ("debug-pause", Some(Icon::Pause), "Pause"),
@@ -312,27 +314,146 @@ pub(super) fn controls(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut 
                 push(bus, id, None);
             }
         }
-        // with the past kept (Debug > History > Keep the past): back an instruction, a line,
-        // a frame
-        if target.debugger().is_some_and(|d| d.rewind().is_some()) {
-            ui.separator();
-            for (id, label, tip) in [
-                ("debug-back-instruction", "Back", "Back to the instruction before"),
-                ("debug-back-line", "Back line", "Back a raster line (64 NOPs)"),
-                ("debug-back-frame", "Back frame", "Back a frame (19968 NOPs)"),
-            ] {
-                let enabled = commands::state(id, target).enabled;
-                if ui
-                    .add_enabled(enabled, egui::Button::new(label))
-                    .on_hover_text(tip)
-                    .clicked()
-                {
-                    push(bus, id, None);
-                }
+        ui.separator();
+        // the past: kept only once turned on (here, Debug > History > Keep the past, or a
+        // configuration saved with it on)
+        let switch = commands::state("history-rewind-toggle", target);
+        let tip = if keeping {
+            "The machine's past is kept, to step back in it (a checkpoint each frame and each \
+             step). A click forgets it."
+        } else {
+            "Keep the machine's past from now on, to step back in it (Debug > History > Keep the \
+             past). Off until turned on."
+        };
+        if super::widgets::icon_toggle(ui, Icon::Past, "Keep the past", switch.enabled, keeping)
+            .on_hover_text(tip)
+            .clicked()
+        {
+            push(bus, "history-rewind-toggle", None);
+        }
+        for (id, icon, label, tip) in [
+            (
+                "debug-back-instruction",
+                Icon::Back,
+                "Back",
+                "Back to the instruction before (Ctrl+Shift+B, Cmd+Shift+B on a Mac)",
+            ),
+            ("debug-back-line", Icon::BackLine, "Line", "Back a raster line (64 NOPs)"),
+            ("debug-back-frame", Icon::BackFrame, "Frame", "Back a frame (19968 NOPs)"),
+            (
+                "debug-back-breakpoint",
+                Icon::BackBreakpoint,
+                "Run back",
+                "Run backwards, to where a breakpoint last stopped the machine (Ctrl+Shift+R, \
+                 Cmd+Shift+R on a Mac)",
+            ),
+        ] {
+            let enabled = commands::state(id, target).enabled;
+            let tip = if keeping {
+                tip.to_owned()
+            } else {
+                format!("{tip}: the past must be kept first (Keep the past)")
+            };
+            if super::widgets::icon_button(ui, icon, label, enabled)
+                .on_hover_text(tip)
+                .clicked()
+            {
+                push(bus, id, None);
             }
         }
     });
+    if keeping {
+        past_bar(ui, target, bus);
+    }
     super::widgets::rule(ui);
+}
+
+/// T-states of a second (a 4 MHz Z80).
+const SECOND_T_STATES: usize = 4_000_000;
+
+/// `t_states` as seconds and frames, for the timeline bar.
+fn span_text(t_states: usize) -> String {
+    let frames = t_states as f64 / bemu_commands::frame::FRAME_T_STATES as f64;
+    format!(
+        "{:.2} s, {frames:.1} frames",
+        t_states as f64 / SECOND_T_STATES as f64
+    )
+}
+
+/// The past kept as a bar, the oldest checkpoint on the left, the furthest the machine went on
+/// the right (the future a step back left, lighter), the machine marked where it is: a click
+/// (or a drag, at its release) goes there.
+fn past_bar(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut CommandBus) {
+    let Some(timeline) = target.debugger().and_then(|d| d.rewind()) else { return };
+    let now = target.motherboard().t_state_counter().value();
+    let (oldest, newest) = match timeline.oldest_t_state().zip(timeline.newest_t_state()) {
+        Some((oldest, newest)) => (oldest, newest.max(now)),
+        None => {
+            ui.weak("The past is kept from the next run on.");
+            return;
+        }
+    };
+    let span = (newest - oldest).max(1);
+    ui.horizontal(|ui| {
+        ui.weak(format!("{:.1} s", (now.saturating_sub(oldest)) as f64 / SECOND_T_STATES as f64))
+            .on_hover_text(format!("How far back the machine can go: {}", span_text(now.saturating_sub(oldest))));
+        let info = format!(
+            "{:.1} MB, {} checkpoints",
+            timeline.bytes() as f64 / (1 << 20) as f64,
+            timeline.len()
+        );
+        let info_width = 140.0;
+        let width = (ui.available_width() - info_width).max(80.0);
+        let (rect, response) =
+            ui.allocate_exact_size(egui::vec2(width, 14.0), egui::Sense::click_and_drag());
+        let x_of = |t: usize| rect.left() + rect.width() * ((t.saturating_sub(oldest)) as f32 / span as f32);
+        let t_of = |x: f32| {
+            let fraction = ((x - rect.left()) / rect.width()).clamp(0.0, 1.0);
+            oldest + (fraction as f64 * span as f64).round() as usize
+        };
+        let visuals = ui.visuals();
+        let painter = ui.painter();
+        painter.rect_filled(rect, 3.0, visuals.extreme_bg_color);
+        let past = egui::Rect::from_x_y_ranges(rect.left()..=x_of(now), rect.y_range());
+        painter.rect_filled(past, 3.0, visuals.selection.bg_fill.gamma_multiply(0.55));
+        if newest > now {
+            // the future left by a step back: reachable until the machine runs again
+            let future = egui::Rect::from_x_y_ranges(x_of(now)..=rect.right(), rect.y_range());
+            painter.rect_filled(future, 3.0, visuals.selection.bg_fill.gamma_multiply(0.2));
+        }
+        painter.rect_stroke(rect, 3.0, visuals.widgets.noninteractive.bg_stroke, egui::StrokeKind::Inside);
+        let marker = x_of(now);
+        painter.line_segment(
+            [egui::pos2(marker, rect.top() - 2.0), egui::pos2(marker, rect.bottom() + 2.0)],
+            egui::Stroke::new(2.5, visuals.strong_text_color()),
+        );
+        let pointer = response.hover_pos().or(response.interact_pointer_pos());
+        if let Some(pos) = pointer {
+            let t = t_of(pos.x);
+            let x = x_of(t);
+            painter.line_segment(
+                [egui::pos2(x, rect.top()), egui::pos2(x, rect.bottom())],
+                egui::Stroke::new(1.0, visuals.text_color()),
+            );
+            let text = if t <= now {
+                format!("Back {}", span_text(now - t))
+            } else {
+                format!("Forward {} (the future left)", span_text(t - now))
+            };
+            response.clone().on_hover_text(text);
+        }
+        if response.clicked() || response.drag_stopped() {
+            if let Some(pos) = response.interact_pointer_pos() {
+                push(bus, "debug-back-to", Some(Arg::Number(t_of(pos.x) as i64)));
+            }
+        }
+        ui.weak(info).on_hover_text(format!(
+            "{} of them keep the RAM: beyond the last 10 s, the RAM is kept once a second (the \
+             chips' state every time). At most {} MB, the oldest forgotten beyond.",
+            timeline.whole_len(),
+            timeline.budget() >> 20
+        ));
+    });
 }
 
 /// The Z80's registers, those changed lately lit.

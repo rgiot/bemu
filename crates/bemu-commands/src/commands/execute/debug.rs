@@ -63,6 +63,37 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
                 .map_err(CommandError::Invalid)?;
             done()
         }
+        "debug-back-breakpoint" => {
+            debugger(target)?
+                .0
+                .go_back(bemu_debug_server::debug_server::Back::Breakpoint)
+                .map_err(CommandError::Invalid)?;
+            done()
+        }
+        "debug-back-to" => {
+            let (oldest, newest) = target
+                .debugger()
+                .and_then(|d| d.rewind())
+                .and_then(|t| t.oldest_t_state().zip(t.newest_t_state()))
+                .unwrap_or((0, 0));
+            let now = target.motherboard().t_state_counter().value();
+            let arg = arg!(
+                command,
+                "Go to the T-state",
+                ArgKind::Number {
+                    min: oldest as i64,
+                    max: newest as i64,
+                    default: now as i64
+                }
+            );
+            let t_state = usize::try_from(arg.number()?)
+                .map_err(|_| CommandError::Invalid("a T-state of the past kept".into()))?;
+            debugger(target)?
+                .0
+                .go_back(bemu_debug_server::debug_server::Back::To(t_state))
+                .map_err(CommandError::Invalid)?;
+            done()
+        }
         "history-rewind-toggle" => {
             let debugger = target.debugger_mut().ok_or(CommandError::Unsupported)?;
             debugger.set_rewind(debugger.rewind().is_none());
@@ -622,9 +653,14 @@ pub(super) fn state(id: &str, cx: &StateCx) -> Option<CommandState> {
         | "autotype-text"
         | "autotype-file" => needs_debugger,
         "debug-step-frame" => CommandState::enabled(debugger.is_some() && paused),
-        "debug-back-instruction" | "debug-back-line" | "debug-back-frame" => CommandState::enabled(
-            debugger.is_some_and(|d| d.rewind().is_some_and(|timeline| !timeline.is_empty())),
-        ),
+        "debug-back-instruction" | "debug-back-line" | "debug-back-frame" | "debug-back-to" => {
+            CommandState::enabled(
+                debugger.is_some_and(|d| d.rewind().is_some_and(|timeline| !timeline.is_empty())),
+            )
+        }
+        "debug-back-breakpoint" => CommandState::enabled(debugger.is_some_and(|d| {
+            d.has_backward_stops() && d.rewind().is_some_and(|timeline| !timeline.is_empty())
+        })),
         "history-rewind-toggle" => CommandState {
             enabled: debugger.is_some(),
             checked: debugger.is_some_and(|d| d.rewind().is_some()),

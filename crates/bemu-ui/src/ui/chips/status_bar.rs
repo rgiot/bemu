@@ -227,6 +227,11 @@ pub(crate) fn status_bar(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mu
                      emulates each second. Under 100 % the emulation does not keep up.",
                 );
             }
+            // the past kept: said, never kept without the user knowing
+            if target.debugger().is_some_and(|d| d.rewind().is_some()) {
+                crate::ui::widgets::rule(ui);
+                past_indicator(ui, target, bus);
+            }
             // what draws the CRT: said, so that nobody has to guess whether the GPU is used
             if let Some(renderer) = settings.map(|s| s.crt_renderer.as_str()).filter(|r| !r.is_empty()) {
                 crate::ui::widgets::rule(ui);
@@ -241,6 +246,49 @@ pub(crate) fn status_bar(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mu
             }
         });
     });
+}
+
+/// The machine's past is kept (Debug > History > Keep the past): its icon, lit, and how far
+/// back the machine can go; a click for the steps back, and to stop keeping it.
+fn past_indicator(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut CommandBus) {
+    const AMBER: egui::Color32 = egui::Color32::from_rgb(240, 170, 40);
+    let Some(timeline) = target.debugger().and_then(|d| d.rewind()) else { return };
+    let now = target.motherboard().t_state_counter().value();
+    let back = timeline.oldest_t_state().map_or(0, |oldest| now.saturating_sub(oldest));
+    let seconds = back as f64 / 4_000_000.0;
+    // right to left: the text, then the icon before it
+    let text = part(ui, format!("past {seconds:.0} s"), false, 120.0);
+    let side = ui.text_style_height(&egui::TextStyle::Body);
+    let (rect, icon) = ui.allocate_exact_size(egui::vec2(side, side), egui::Sense::click());
+    crate::ui::widgets::paint_icon(ui.painter(), rect.shrink(1.0), crate::ui::widgets::Icon::Past, AMBER);
+    let tip = format!(
+        "The machine's past is kept (Debug > History > Keep the past): the machine can go back \
+         {seconds:.1} s. {:.1} MB in {} checkpoints. A click for the steps back.",
+        timeline.bytes() as f64 / (1 << 20) as f64,
+        timeline.len()
+    );
+    let text = text.on_hover_text(tip.as_str());
+    let icon = icon.on_hover_text(tip);
+    if icon.clicked() {
+        egui::Popup::toggle_id(ui.ctx(), text.id.with("menu"));
+    }
+    egui::Popup::menu(&text)
+        .id(text.id.with("menu"))
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+        .show(|ui| {
+            items(ui, &["Debug", "Step back"], target, bus);
+            ui.separator();
+            if ui
+                .button("Stop keeping the past")
+                .on_hover_text("Forget the machine's past (Debug > History > Keep the past)")
+                .clicked()
+            {
+                if let Ok(command) = Command::new("history-rewind-toggle") {
+                    bus.push(command);
+                }
+                ui.close();
+            }
+        });
 }
 
 /// How fast the machine runs, as the share of real time (a CPC's Z80 does 4 000 000 T-states a

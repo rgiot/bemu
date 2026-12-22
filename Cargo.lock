@@ -773,6 +773,7 @@ dependencies = [
  "bemu-basic",
  "bemu-chips",
  "bemu-core",
+ "bemu-debug",
  "bemu-debug-server",
  "bemu-display",
  "bemu-ext-albireo",

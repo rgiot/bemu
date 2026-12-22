@@ -726,7 +726,7 @@ mod tests {
                 }
             }
         }
-        assert_eq!(seen.len(), 13, "{seen:?}");
+        assert_eq!(seen.len(), 15, "{seen:?}");
     }
 
     /// Code is not left behind for a command that left the menu specification: every id an arm

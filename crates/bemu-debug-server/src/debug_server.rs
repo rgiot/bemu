@@ -185,7 +185,7 @@ const ROUTES: &[Route] = &[
     Route { path: "/api/ram", methods: &["GET", "POST"], summary: "read / write RAM (bank, view=raw|cpu), optional jump", extension: false },
     Route { path: "/api/exec", methods: &["POST"], summary: "set PC", extension: false },
     Route { path: "/api/step", methods: &["POST"], summary: "execute one instruction and pause (?mode=over|out|frame: step over, out, a frame)", extension: false },
-    Route { path: "/api/step_back", methods: &["POST"], summary: "go back an instruction, a raster line or a frame, and pause (?grain=instruction|line|frame; needs the past kept: POST /api/rewind)", extension: true },
+    Route { path: "/api/step_back", methods: &["POST"], summary: "go back an instruction, a raster line, a frame or to the last breakpoint stop, and pause (?grain=instruction|line|frame|breakpoint; needs the past kept: POST /api/rewind)", extension: true },
     Route { path: "/api/rewind", methods: &["GET", "POST"], summary: "whether the machine's past is kept, how far back; POST {\"on\":true} keeps it", extension: true },
     Route { path: "/api/run_to", methods: &["POST"], summary: "run to an address or symbol (addr), or a beam position (line, nop), once", extension: true },
     Route { path: "/api/config", methods: &["GET", "POST"], summary: "pause/resume, soft/hard reset", extension: false },
@@ -435,7 +435,7 @@ pub struct DebugServer {
     host_edits_seen: u64,
     /// A step back asked, for the frontend to make (it replays the machine on its monitor, see
     /// [`Self::take_step_back`]).
-    step_back: Option<bemu_rewind::Grain>,
+    step_back: Option<Back>,
     history_size: usize,
     /// Record the history even with nothing else to do after each instruction (the History
     /// window's Record): the emulation then runs through the debugger.
@@ -1439,14 +1439,71 @@ impl DebugServer {
 
     /// Go back by `grain` (the machine pauses there): `Err` without the past kept.
     pub fn step_back(&mut self, grain: bemu_rewind::Grain) -> Result<(), String> {
+        self.go_back(Back::By(grain))
+    }
+
+    /// Go back as `back` says (the machine pauses there): `Err` without the past kept.
+    pub fn go_back(&mut self, back: Back) -> Result<(), String> {
         if self.rewind.as_ref().is_none_or(|timeline| timeline.is_empty()) {
             return Err("the machine's past is not kept (Debug > History > Keep the past)".to_owned());
         }
         self.cancel_run_targets();
         self.paused = true;
-        self.step_back = Some(grain);
+        self.step_back = Some(back);
         self.command();
         Ok(())
+    }
+
+    /// The machine ended a run (a frame, a step, a run unseen): the past kept notes it, to
+    /// tell what the host changes before the next run (see [`bemu_rewind::Timeline::ran`]).
+    pub fn after_running(&mut self, motherboard: &Motherboard) {
+        if let Some(timeline) = &mut self.rewind {
+            timeline.ran(motherboard);
+        }
+    }
+
+    /// Whether a run backwards stops at `motherboard` as it is, about to run its next
+    /// instruction, `accesses` the bus accesses of the instruction just run: an execution
+    /// breakpoint there, or an advanced one stopping (not a watch) hit and its condition
+    /// holding. Their pass counts and counters are left out: the past ran them already.
+    pub fn stops_backward(
+        &self,
+        motherboard: &Motherboard,
+        accesses: &[BusAccess],
+        beam: Option<Beam>,
+    ) -> bool {
+        let pc = motherboard.pc();
+        if self.exec_breakpoints.contains(&motherboard.physical_address(pc)) {
+            return true;
+        }
+        let holds = |brk: &AdvancedBreakpoint, access: Option<BusAccess>| {
+            brk.condition.as_ref().is_none_or(|condition| {
+                condition.holds(&MachineContext {
+                    motherboard,
+                    access,
+                    beam,
+                })
+            })
+        };
+        self.advanced
+            .iter()
+            .filter(|brk| brk.run == RunMode::Stop)
+            .any(|brk| {
+                (brk.hit_by_execution(pc) && holds(brk, None))
+                    || accesses
+                        .iter()
+                        .any(|access| brk.hit_by_access(access) && holds(brk, Some(*access)))
+            })
+    }
+
+    /// Whether a run backwards has anything to stop at (a breakpoint stopping the machine).
+    pub fn has_backward_stops(&self) -> bool {
+        !self.exec_breakpoints.is_empty() || self.advanced.iter().any(|brk| brk.run == RunMode::Stop)
+    }
+
+    /// Whether the bus is watched for the breakpoints (the accesses of [`Self::stops_backward`]).
+    pub fn watches_the_bus(&self) -> bool {
+        self.watches_bus()
     }
 
     /// Where the last instruction of the history started, when it ended at `now` (the start a
@@ -1465,7 +1522,7 @@ impl DebugServer {
 
     /// The step back asked, for the frontend: it replays the machine with
     /// [`bemu_rewind::Timeline::step_back`], then tells [`Self::stepped_back`].
-    pub fn take_step_back(&mut self) -> Option<bemu_rewind::Grain> {
+    pub fn take_step_back(&mut self) -> Option<Back> {
         self.step_back.take()
     }
 
@@ -2388,9 +2445,10 @@ impl DebugServer {
             "instruction" => "debug-back-instruction",
             "line" => "debug-back-line",
             "frame" => "debug-back-frame",
+            "breakpoint" => "debug-back-breakpoint",
             other => {
                 return Err(ApiError::field("grain", format!(
-                    "grain {other}: instruction, line or frame"
+                    "grain {other}: instruction, line, frame or breakpoint"
                 )))
             }
         };
@@ -3989,12 +4047,24 @@ fn ranged(name: &str, value: Option<Int>, min: i64, max: i64) -> Result<Option<i
         .transpose()
 }
 
+/// Where a step back goes ([`DebugServer::go_back`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Back {
+    /// An instruction, a raster line, a frame back.
+    By(bemu_rewind::Grain),
+    /// The last stop of a breakpoint before (execution, memory, I/O): a run backwards.
+    Breakpoint,
+    /// That T-state, back or forward in the past kept (the timeline's bar).
+    To(usize),
+}
+
 /// The query as `T` (see [`bemu_api`]): each parameter a string, [`Int`] reads numbers from them.
 /// `POST /api/step_back`'s query.
 #[derive(serde::Deserialize, Default)]
 #[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
 pub struct StepBackQuery {
-    /// instruction (the default), line (64 NOPs) or frame (19968 NOPs).
+    /// instruction (the default), line (64 NOPs), frame (19968 NOPs), or breakpoint (back to
+    /// the last stop of a breakpoint: run backwards).
     pub grain: Option<String>,
 }
 

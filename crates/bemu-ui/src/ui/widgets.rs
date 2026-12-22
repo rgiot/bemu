@@ -171,6 +171,16 @@ pub(crate) enum Icon {
     StepOut,
     /// A frame: a screen.
     Frame,
+    /// Back an instruction: a bar, a triangle pointing to it.
+    Back,
+    /// Back a raster line: an arrow pointing left over a line.
+    BackLine,
+    /// Back a frame: a screen, a triangle pointing left in it.
+    BackFrame,
+    /// Back to the previous breakpoint (a run backwards): two triangles pointing left.
+    BackBreakpoint,
+    /// The machine's past kept: a clock, an arrow turning back around it.
+    Past,
 }
 
 /// Draw `icon` in `rect` (a square), in `color`.
@@ -238,6 +248,70 @@ pub(crate) fn paint_icon(painter: &egui::Painter, rect: egui::Rect, icon: Icon, 
             );
             painter.line_segment([p(-0.4, 0.85), p(0.4, 0.85)], stroke);
         }
+        Icon::Back => {
+            painter.line_segment([p(-0.7, -0.7), p(-0.7, 0.7)], stroke);
+            painter.add(egui::Shape::convex_polygon(
+                vec![p(-0.45, 0.0), p(0.7, -0.7), p(0.7, 0.7)],
+                color,
+                egui::Stroke::NONE,
+            ));
+        }
+        Icon::BackLine => {
+            painter.line_segment([p(0.8, -0.2), p(-0.2, -0.2)], stroke);
+            painter.add(egui::Shape::convex_polygon(
+                vec![p(-0.8, -0.2), p(-0.2, -0.65), p(-0.2, 0.25)],
+                color,
+                egui::Stroke::NONE,
+            ));
+            painter.line_segment([p(-0.8, 0.7), p(0.8, 0.7)], stroke);
+        }
+        Icon::BackFrame => {
+            painter.rect_stroke(
+                egui::Rect::from_center_size(p(0.0, -0.1), egui::vec2(1.6 * h, 1.2 * h)),
+                1.0,
+                stroke,
+                egui::StrokeKind::Middle,
+            );
+            painter.add(egui::Shape::convex_polygon(
+                vec![p(-0.35, -0.1), p(0.3, -0.45), p(0.3, 0.25)],
+                color,
+                egui::Stroke::NONE,
+            ));
+            painter.line_segment([p(-0.4, 0.85), p(0.4, 0.85)], stroke);
+        }
+        Icon::BackBreakpoint => {
+            for x in [-0.75, 0.05] {
+                painter.add(egui::Shape::convex_polygon(
+                    vec![p(x, 0.0), p(x + 0.7, -0.65), p(x + 0.7, 0.65)],
+                    color,
+                    egui::Stroke::NONE,
+                ));
+            }
+        }
+        Icon::Past => {
+            // most of a circle, open at the top left, its arrow head there turning back
+            let r = 0.78;
+            let points: Vec<egui::Pos2> = (0..=20)
+                .map(|i| {
+                    let a = -std::f32::consts::FRAC_PI_2 - 0.6 + (i as f32 / 20.0) * 5.4;
+                    p(r * a.cos(), r * a.sin())
+                })
+                .collect();
+            let start = points[0];
+            painter.add(egui::Shape::line(points, stroke));
+            painter.add(egui::Shape::convex_polygon(
+                vec![
+                    start + egui::vec2(-0.42 * h, -0.05 * h),
+                    start + egui::vec2(0.2 * h, -0.4 * h),
+                    start + egui::vec2(0.12 * h, 0.3 * h),
+                ],
+                color,
+                egui::Stroke::NONE,
+            ));
+            // the hands
+            painter.line_segment([p(0.0, 0.0), p(0.0, -0.45)], stroke);
+            painter.line_segment([p(0.0, 0.0), p(0.32, 0.18)], stroke);
+        }
     }
 }
 
@@ -247,6 +321,17 @@ pub(crate) fn icon_button(
     icon: Icon,
     label: &str,
     enabled: bool,
+) -> egui::Response {
+    icon_toggle(ui, icon, label, enabled, false)
+}
+
+/// [`icon_button`], lit when `selected` (a switch that is on).
+pub(crate) fn icon_toggle(
+    ui: &mut egui::Ui,
+    icon: Icon,
+    label: &str,
+    enabled: bool,
+    selected: bool,
 ) -> egui::Response {
     let padding = ui.spacing().button_padding;
     let font = egui::TextStyle::Button.resolve(ui.style());
@@ -268,18 +353,27 @@ pub(crate) fn icon_button(
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label));
     if ui.is_rect_visible(rect) {
         let visuals = if enabled {
-            *ui.style().interact(&response)
+            ui.style().interact_selectable(&response, selected)
         } else {
             ui.visuals().widgets.noninteractive
+        };
+        let fill = if selected {
+            ui.visuals().selection.bg_fill
+        } else if enabled {
+            visuals.weak_bg_fill
+        } else {
+            ui.visuals().widgets.inactive.weak_bg_fill
         };
         ui.painter().rect(
             rect.expand(visuals.expansion),
             visuals.corner_radius,
-            if enabled { visuals.weak_bg_fill } else { ui.visuals().widgets.inactive.weak_bg_fill },
+            fill,
             visuals.bg_stroke,
             egui::StrokeKind::Inside,
         );
-        let color = if enabled {
+        let color = if selected {
+            ui.visuals().selection.stroke.color
+        } else if enabled {
             visuals.text_color()
         } else {
             ui.visuals().weak_text_color()

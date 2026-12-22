@@ -11,6 +11,12 @@
 //! mouse, a poke, a breakpoint's edit) it changes while the machine stands still, and a
 //! checkpoint is taken when the machine runs again ([`Timeline::record`]): no input is replayed,
 //! each checkpoint holds the keyboard and the joystick port as they were.
+//!
+//! The older past is kept thinner: beyond [`RECENT_T_STATES`], a checkpoint keeps its RAM once
+//! a second at most ([`SPARSE_T_STATES`]); the others keep the chips' and the cards' state
+//! alone (light), what a replay passing them gives the machine. A checkpoint keeps its RAM
+//! whatever its age when the host may have changed it: only one whose RAM is as the run before
+//! left it ([`Timeline::ran`]) is made light.
 
 use std::collections::VecDeque;
 
@@ -28,6 +34,14 @@ pub const DEFAULT_BUDGET: usize = 256 << 20;
 /// A bank is kept whole once in this many versions (the others as differences): what a
 /// restore decodes at most.
 const KEY_EVERY: usize = 32;
+/// T-states of a second (a 4 MHz Z80).
+pub const SECOND_T_STATES: usize = 4_000_000;
+/// The past this recent keeps the RAM of every checkpoint: a step back there replays a frame
+/// at most.
+pub const RECENT_T_STATES: usize = 10 * SECOND_T_STATES;
+/// Further back, the RAM is kept once in this many T-states at most: a step back there replays
+/// a second at most.
+pub const SPARSE_T_STATES: usize = SECOND_T_STATES;
 
 /// The step a [`Timeline::step_back`] goes back by.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -83,11 +97,37 @@ fn unpack(bytes: &[u8]) -> Vec<u8> {
     lz4_flex::decompress_size_prepended(bytes).expect("bytes the timeline packed")
 }
 
+/// A 64-bit hash of `data` (MurmurHash3's mixing, a word at a time): what tells kept bytes
+/// apart without comparing them, some GB a second.
 fn hash_of(data: &[u8]) -> u64 {
-    use std::hash::{Hash, Hasher};
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    data.hash(&mut hasher);
-    hasher.finish()
+    const C1: u64 = 0x87c3_7b91_1142_53d5;
+    const C2: u64 = 0x4cf5_ad43_2745_937f;
+    let mut hash = data.len() as u64 ^ 0x9e37_79b9_7f4a_7c15;
+    let (words, rest) = data.as_chunks::<8>();
+    let mut mix = |word: u64| {
+        hash ^= word.wrapping_mul(C1).rotate_left(31).wrapping_mul(C2);
+        hash = hash.rotate_left(27).wrapping_mul(5).wrapping_add(0x52dc_e729);
+    };
+    for word in words {
+        mix(u64::from_le_bytes(*word));
+    }
+    if !rest.is_empty() {
+        let mut word = [0u8; 8];
+        word[..rest.len()].copy_from_slice(rest);
+        mix(u64::from_le_bytes(word));
+    }
+    // the final avalanche
+    hash ^= hash >> 33;
+    hash = hash.wrapping_mul(0xff51_afd7_ed55_8ccd);
+    hash ^= hash >> 33;
+    hash = hash.wrapping_mul(0xc4ce_b9fe_1a85_ec53);
+    hash ^ (hash >> 33)
+}
+
+/// The hash of all the RAM.
+fn ram_hash(ram: &[&[u8; BANK]]) -> u64 {
+    ram.iter()
+        .fold(0, |hash: u64, bank| (hash.rotate_left(5) ^ hash_of(&bank[..])).wrapping_mul(0x9e37_79b9_7f4a_7c15))
 }
 
 impl History {
@@ -209,6 +249,68 @@ impl History {
         }
         freed
     }
+
+    /// Apply version `index`, a difference, to `data` (the bytes of the version before).
+    fn apply(&self, index: usize, data: &mut Vec<u8>) {
+        let version = &self.versions[index];
+        let difference = unpack(&version.bytes);
+        data.resize(data.len().max(difference.len()), 0);
+        xor_into(data, &difference);
+        data.truncate(version.len);
+    }
+
+    /// The bytes of version `index - 1` (`None` when `index` is the first or whole), and of
+    /// version `index + 1`, decoded together.
+    fn decode_around(&self, index: usize) -> (Option<Vec<u8>>, Vec<u8>) {
+        let key = (0..=index)
+            .rev()
+            .find(|&i| self.versions[i].key)
+            .expect("the oldest version is whole");
+        let mut data = unpack(&self.versions[key].bytes);
+        let mut before = None;
+        for i in key + 1..=index + 1 {
+            if i == index {
+                before = Some(data.clone());
+            }
+            self.apply(i, &mut data);
+        }
+        (before, data)
+    }
+
+    /// The bytes at checkpoint `checkpoint` are no longer needed (it was made light): its
+    /// version, if it has one, folds into checkpoint `next`'s (the one after it), so that the
+    /// bytes at `next` and after are the same. The bytes freed.
+    fn fold_into_next(&mut self, checkpoint: u64, next: u64) -> isize {
+        let Ok(index) = self.versions.binary_search_by_key(&checkpoint, |v| v.checkpoint) else {
+            return 0;
+        };
+        if self.versions.get(index + 1).is_none_or(|v| v.checkpoint != next) {
+            // no change at `next`: these bytes are its own
+            self.versions[index].checkpoint = next;
+            return 0;
+        }
+        let mut freed = self.versions[index].bytes.len() as isize;
+        if !self.versions[index + 1].key {
+            // a difference with the version folded: made one with the version before it, or
+            // whole when there is none
+            let (before, after) = self.decode_around(index);
+            let whole = before.is_none();
+            let bytes = match before {
+                None => lz4_flex::compress_prepend_size(&after),
+                Some(mut difference) => {
+                    difference.resize(difference.len().max(after.len()), 0);
+                    xor_into(&mut difference, &after);
+                    lz4_flex::compress_prepend_size(&difference)
+                }
+            };
+            let next = &mut self.versions[index + 1];
+            next.key = whole;
+            freed += next.bytes.len() as isize - bytes.len() as isize;
+            next.bytes = bytes;
+        }
+        self.versions.remove(index);
+        freed
+    }
 }
 
 /// What a device keeps: its registers, and its memory by 16K (see
@@ -228,6 +330,12 @@ struct Checkpoint {
     /// The changes the cards had made to the host's files then
     /// ([`Motherboard::host_writes`]): a replay over one is refused.
     host_writes: u64,
+    /// The RAM was as the run before left it (the host changed none of it): the checkpoint
+    /// may be made light.
+    ram_as_run: bool,
+    /// Its RAM not kept (the chips' and cards' state only): a replay passes it, never starts
+    /// from it.
+    light: bool,
 }
 
 /// What a checkpoint costs besides its histories' versions.
@@ -252,6 +360,16 @@ pub struct Timeline {
     /// A seek starts this many T-states before its target, when kept: the picture of a
     /// replay with video is then whole (see [`Self::set_lead_in`]).
     lead_in: usize,
+    /// Where the last run ended and the hash of the RAM then ([`Self::ran`]).
+    run_end: Option<(usize, u64)>,
+    /// The furthest the machine went (the present, or the future a step back left): a seek
+    /// goes up to there.
+    present: usize,
+    /// The checkpoints up to this T-state were thinned ([`Self::thin`]).
+    thinned_until: usize,
+    /// [`RECENT_T_STATES`] and [`SPARSE_T_STATES`] (see [`Self::set_thinning`]).
+    recent: usize,
+    sparse: usize,
 }
 
 impl Default for Timeline {
@@ -278,7 +396,18 @@ impl Timeline {
             budget,
             bytes: 0,
             lead_in: 0,
+            run_end: None,
+            present: 0,
+            thinned_until: 0,
+            recent: RECENT_T_STATES,
+            sparse: SPARSE_T_STATES,
         }
+    }
+
+    /// Keep the RAM of every checkpoint of the last `recent` T-states, and beyond once in
+    /// `sparse` T-states at most (`sparse` 0: every checkpoint keeps it).
+    pub fn set_thinning(&mut self, recent: usize, sparse: usize) {
+        (self.recent, self.sparse) = (recent, sparse);
     }
 
     /// Forget the past (another machine, other media: it cannot be run again).
@@ -289,6 +418,9 @@ impl Timeline {
         self.devices.clear();
         self.identity = None;
         self.bytes = 0;
+        self.run_end = None;
+        self.present = 0;
+        self.thinned_until = 0;
     }
 
     /// The checkpoints kept.
@@ -330,6 +462,28 @@ impl Timeline {
         self.checkpoints.front().map(|c| c.t_state)
     }
 
+    /// How far forward a seek goes: the furthest the machine ran (a step back leaves that
+    /// future reachable until the machine runs again).
+    pub fn newest_t_state(&self) -> Option<usize> {
+        self.checkpoints.back().map(|c| c.t_state.max(self.present))
+    }
+
+    /// The checkpoints that keep their RAM (the others are light).
+    pub fn whole_len(&self) -> usize {
+        self.checkpoints.iter().filter(|c| !c.light).count()
+    }
+
+    /// The machine ended a run (a frame, a step): what the host changes before the next one is
+    /// seen by [`Self::record`]. Without it, no checkpoint is ever made light.
+    pub fn ran(&mut self, machine: &Motherboard) {
+        if self.identity != Some(machine.host_identity()) {
+            return;
+        }
+        let t_state = machine.t_state_counter().value();
+        self.run_end = Some((t_state, ram_hash(&machine.ram_banks())));
+        self.present = self.present.max(t_state);
+    }
+
     fn histories_mut(&mut self) -> impl Iterator<Item = &mut History> {
         self.banks
             .iter_mut()
@@ -358,6 +512,7 @@ impl Timeline {
         {
             self.clear();
         }
+        let ram_as_run = self.run_end.take().is_some_and(|(at, hash)| at == t_state && hash == ram_hash(&ram));
         let mut truncated = false;
         while self.checkpoints.back().is_some_and(|c| c.t_state >= t_state) {
             self.checkpoints.pop_back();
@@ -369,6 +524,7 @@ impl Timeline {
             Some(last) if truncated => {
                 let freed: isize = self.histories_mut().map(|h| h.truncate_after(last)).sum();
                 self.count(-freed);
+                self.thinned_until = self.thinned_until.min(t_state);
             }
             Some(_) => {}
         }
@@ -406,13 +562,58 @@ impl Timeline {
             t_state,
             disc_writes: machine.fdc().disc_writes(),
             host_writes: machine.host_writes(),
+            ram_as_run,
+            light: false,
         });
+        self.present = t_state;
+        self.thin();
         self.keep_to_budget();
     }
 
-    /// Forget the oldest checkpoints beyond the budget (the newest is always kept).
+    /// Make light the checkpoints older than [`RECENT_T_STATES`] (since the last time) that
+    /// come less than [`SPARSE_T_STATES`] after the last one keeping its RAM, when the host did
+    /// not change their RAM: a replay from the one before gives it again.
+    fn thin(&mut self) {
+        let Some(newest) = self.checkpoints.back().map(|c| c.t_state) else { return };
+        let cutoff = newest.saturating_sub(self.recent);
+        if cutoff <= self.thinned_until {
+            return;
+        }
+        // never the oldest (a replay starts there) nor the newest
+        let start = self.checkpoints.partition_point(|c| c.t_state <= self.thinned_until).max(1);
+        let mut whole_at = self
+            .checkpoints
+            .range(..start)
+            .rev()
+            .find(|c| !c.light)
+            .map_or(0, |c| c.t_state);
+        let mut freed = 0;
+        for index in start..self.checkpoints.len() - 1 {
+            let checkpoint = &self.checkpoints[index];
+            if checkpoint.t_state > cutoff {
+                break;
+            }
+            if checkpoint.light {
+                continue;
+            }
+            if checkpoint.ram_as_run && checkpoint.t_state - whole_at < self.sparse {
+                let (id, next) = (checkpoint.id, self.checkpoints[index + 1].id);
+                for bank in &mut self.banks {
+                    freed += bank.fold_into_next(id, next);
+                }
+                self.checkpoints[index].light = true;
+            } else {
+                whole_at = checkpoint.t_state;
+            }
+        }
+        self.thinned_until = cutoff;
+        self.count(-freed);
+    }
+
+    /// Forget the oldest checkpoints beyond the budget (the newest is always kept), and the
+    /// light ones left first: the oldest keeps its RAM.
     fn keep_to_budget(&mut self) {
-        while self.bytes > self.budget && self.checkpoints.len() > 1 {
+        while self.checkpoints.len() > 1 && (self.bytes > self.budget || self.checkpoints[0].light) {
             self.checkpoints.pop_front();
             self.bytes -= CHECKPOINT_BYTES;
             let now_oldest = self.checkpoints[0].id;
@@ -449,23 +650,62 @@ impl Timeline {
                 }
             }
         }
-        for (history, bank) in self.banks.iter().zip(machine.ram_banks_mut()) {
-            history.restore_into(id, bank);
+        // a light checkpoint is passed by a replay: the RAM is the replay's
+        if !self.checkpoints[index].light {
+            for (history, bank) in self.banks.iter().zip(machine.ram_banks_mut()) {
+                history.restore_into(id, bank);
+            }
         }
         Ok(())
     }
 
-    /// The newest checkpoint at or before `t_state`.
-    fn checkpoint_before(&self, t_state: usize) -> Option<usize> {
-        self.checkpoints
+    /// The newest checkpoint keeping its RAM at or before `t_state`: where a replay to
+    /// `t_state` starts.
+    fn whole_before(&self, t_state: usize) -> Option<usize> {
+        let index = self
+            .checkpoints
             .partition_point(|c| c.t_state <= t_state)
-            .checked_sub(1)
+            .checked_sub(1)?;
+        (0..=index).rev().find(|&i| !self.checkpoints[i].light)
     }
 
     /// The checkpoint a [`Self::seek`] to `t_state` starts from.
     fn seek_start(&self, t_state: usize) -> Option<usize> {
-        self.checkpoint_before(t_state.saturating_sub(self.lead_in))
-            .or_else(|| self.checkpoint_before(t_state))
+        self.whole_before(t_state.saturating_sub(self.lead_in))
+            .or_else(|| self.whole_before(t_state))
+    }
+
+    /// The machine, restored as checkpoint `index` kept it, run to `end`: the checkpoints it
+    /// passes are restored on its way (what the host changed there, the light ones' chips);
+    /// `visit` sees it at each instruction start before `end`.
+    fn run_through(
+        &self,
+        machine: &mut Motherboard,
+        mut index: usize,
+        end: usize,
+        step: &mut dyn FnMut(&mut Motherboard),
+        visit: &mut dyn FnMut(&Motherboard, usize),
+    ) -> Result<(), String> {
+        loop {
+            let now = machine.t_state_counter().value();
+            let next = self.checkpoints.get(index + 1).filter(|next| next.t_state <= end);
+            if let Some(next) = next.filter(|next| next.t_state <= now) {
+                if next.t_state != now {
+                    return Err(format!(
+                        "the replay passed a checkpoint (T-state {}) at {now}",
+                        next.t_state
+                    ));
+                }
+                index += 1;
+                self.restore(index, machine)?;
+                continue;
+            }
+            if now >= end {
+                return Ok(());
+            }
+            visit(machine, now);
+            step(machine);
+        }
     }
 
     /// What a seek to `t_state` cannot do as the machine did: the disc it reads was written
@@ -514,27 +754,11 @@ impl Timeline {
         t_state: usize,
         step: &mut dyn FnMut(&mut Motherboard),
     ) -> Result<(), String> {
-        let mut index = self.seek_start(t_state).ok_or_else(|| NOT_KEPT.to_owned())?;
+        let index = self.seek_start(t_state).ok_or_else(|| NOT_KEPT.to_owned())?;
         self.no_host_writes(machine, index, t_state)?;
         self.restore(index, machine)?;
-        Self::replaying(machine, |machine| loop {
-            let now = machine.t_state_counter().value();
-            let next = self.checkpoints.get(index + 1).filter(|next| next.t_state <= t_state);
-            if let Some(next) = next.filter(|next| next.t_state <= now) {
-                if next.t_state != now {
-                    return Err(format!(
-                        "the replay passed a checkpoint (T-state {}) at {now}",
-                        next.t_state
-                    ));
-                }
-                index += 1;
-                self.restore(index, machine)?;
-                continue;
-            }
-            if now >= t_state {
-                return Ok(());
-            }
-            step(machine);
+        Self::replaying(machine, |machine| {
+            self.run_through(machine, index, t_state, step, &mut |_, _| {})
         })
     }
 
@@ -552,7 +776,8 @@ impl Timeline {
     }
 
     /// The T-state of the last instruction start before `before` at which `test` holds (the
-    /// machine about to run that instruction), searched back from checkpoint to checkpoint.
+    /// machine about to run that instruction, the one before it just run), searched back from
+    /// checkpoint to checkpoint.
     /// The machine is left anywhere: [`Self::seek`] then.
     pub fn last_before(
         &self,
@@ -561,33 +786,37 @@ impl Timeline {
         step: &mut dyn FnMut(&mut Motherboard),
         test: &mut dyn FnMut(&Motherboard) -> bool,
     ) -> Result<Option<usize>, String> {
-        let Some(mut index) = self.checkpoint_before(before.saturating_sub(1)) else {
+        let Some(mut index) = self.whole_before(before.saturating_sub(1)) else {
             return Ok(None);
         };
         loop {
-            let end = self
-                .checkpoints
-                .get(index + 1)
-                .map_or(before, |next| next.t_state.min(before));
+            // to the next checkpoint keeping its RAM (the light ones between passed)
+            let end = (index + 1..self.checkpoints.len())
+                .find(|&i| !self.checkpoints[i].light)
+                .map_or(before, |next| self.checkpoints[next].t_state.min(before));
             self.no_host_writes(machine, index, end.saturating_sub(1))?;
             self.restore(index, machine)?;
-            let found = Self::replaying(machine, |machine| {
-                let mut found = None;
-                loop {
-                    let t_state = machine.t_state_counter().value();
-                    if t_state >= end {
-                        break found;
-                    }
+            let mut found = None;
+            Self::replaying(machine, |machine| {
+                self.run_through(machine, index, end, step, &mut |machine, t_state| {
                     if test(machine) {
                         found = Some(t_state);
                     }
-                    step(machine);
+                })?;
+                // at the checkpoint ending the stretch: the instruction just run (its accesses)
+                // is of this stretch, the next one (searched first) starts with none run
+                if end < before && test(machine) {
+                    found = Some(end);
                 }
-            });
+                Ok::<(), String>(())
+            })?;
             if found.is_some() || index == 0 {
                 return Ok(found);
             }
-            index -= 1;
+            index = (0..index)
+                .rev()
+                .find(|&i| !self.checkpoints[i].light)
+                .expect("the oldest checkpoint keeps its RAM");
         }
     }
 
