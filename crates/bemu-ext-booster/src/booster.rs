@@ -1229,7 +1229,8 @@ mod test {
 
     #[test]
     fn the_registers_answer_on_the_ports_of_the_expansion_port() {
-        use bemu_chips::expansion_port::CpcSide;
+        use bemu_base::chip::Chip;
+        use bemu_chips::expansion_port::{CpcSide, ExpansionPin};
 
         // an IN of &FF01 as the motherboard's cycle shows it: IORQ and RD low on its first tick
         let mut port = ExpansionPort::default();
@@ -1255,14 +1256,14 @@ mod test {
         };
         port.tick_with(idle);
         port.tick_with(reading);
-        assert_eq!(port.driven_data(), Some(238));
+        assert_eq!(port.driven_byte(ExpansionPin::D0), Some(238));
         // another port is left alone
         port.tick_with(idle);
         port.tick_with(CpcSide {
             address: 0xfe81,
             ..reading
         });
-        assert_eq!(port.driven_data(), None);
+        assert_eq!(port.driven_byte(ExpansionPin::D0), None);
         // an OUT: the PWM
         port.tick_with(idle);
         port.tick_with(CpcSide {

@@ -1068,6 +1068,15 @@ impl<C: CrtcChip> Chip for Crtc<C> {
         &self.core.pins
     }
 
+    /// D0-D7 while the CPU reads it (selected, R/W high); its other outputs always.
+    #[inline(always)]
+    fn driven_pins(&self) -> u64 {
+        const D: u64 = 0xff;
+        let reading =
+            !self.get_pin(CrtcPin::CS) && !self.get_pin(CrtcPin::EN) && self.get_pin(CrtcPin::RW);
+        !D | if reading { D } else { 0 }
+    }
+
     fn must_execute_tick(&self) -> bool {
         !self.get_pin(CrtcPin::CS) & !self.get_pin(CrtcPin::EN)
             && (self.get_pin(CrtcPin::RW)

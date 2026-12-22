@@ -901,7 +901,8 @@ impl<V: GaKind> Ga<V> {
     }
 
     /// The Z80's clock (the pin carries its inverse to the inverter of the board).
-    #[inline(always)]
+    /// (The nets the conformance vectors compare; the board reads the pins.)
+    #[cfg(test)]
     pub(crate) fn phi(&self) -> bool {
         !self.phi_n
     }
@@ -918,22 +919,26 @@ impl<V: GaKind> Ga<V> {
         !(self.s(1) && !self.s(7))
     }
 
-    #[inline(always)]
+    /// (The nets the conformance vectors compare; the board reads the pins.)
+    #[cfg(test)]
     pub(crate) fn ready(&self) -> bool {
         self.ready
     }
 
-    #[inline(always)]
+    /// (The nets the conformance vectors compare; the board reads the pins.)
+    #[cfg(test)]
     pub(crate) fn ras_n(&self) -> bool {
         self.ras_n
     }
 
-    #[inline(always)]
+    /// (The nets the conformance vectors compare; the board reads the pins.)
+    #[cfg(test)]
     pub(crate) fn cas_n(&self) -> bool {
         self.cas_n
     }
 
-    #[inline(always)]
+    /// (The nets the conformance vectors compare; the board reads the pins.)
+    #[cfg(test)]
     pub(crate) fn casad_n(&self) -> bool {
         self.casad_n
     }
@@ -1010,12 +1015,14 @@ impl<V: GaKind> Ga<V> {
         self.drive_outputs();
     }
 
-    #[inline(always)]
+    /// (The nets the conformance vectors compare; the board reads the pins.)
+    #[cfg(test)]
     pub(crate) fn romen_n(&self) -> bool {
         !self.rom() || self.inputs().mreq_n() || self.inputs().rd_n()
     }
 
-    #[inline(always)]
+    /// (The nets the conformance vectors compare; the board reads the pins.)
+    #[cfg(test)]
     pub(crate) fn ramrd_n(&self) -> bool {
         self.rom() || self.inputs().mreq_n() || self.inputs().rd_n()
     }

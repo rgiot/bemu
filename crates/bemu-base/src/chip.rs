@@ -259,6 +259,30 @@ pub trait Chip {
         (self.pins_buffer().1 >> low.into().trailing_zeros()) as u8
     }
 
+    /// The pins the chip drives now. A three-state output it leaves off (high impedance) is
+    /// not in it: the wire's level is then another chip's, a pull-up's, or none, which the
+    /// board works out. Every pin by default: a chip without three-state outputs.
+    ///
+    /// The pin word keeps the level on the wire; a driven pin's level is the chip's own drive,
+    /// unless the board put a bus fight's result there (see the chips that say so).
+    #[inline(always)]
+    fn driven_pins(&self) -> u64 {
+        u64::MAX
+    }
+
+    /// Whether the chip drives `pin` now (see [`Self::driven_pins`]).
+    #[inline(always)]
+    fn drives(&self, pin: Self::PinType) -> bool {
+        self.driven_pins() & pin.into() != 0
+    }
+
+    /// The byte on eight pins in a row, `low` the lowest, when the chip drives all eight.
+    #[inline(always)]
+    fn driven_byte(&self, low: Self::PinType) -> Option<u8> {
+        let mask = 0xff_u64 << low.into().trailing_zeros();
+        (self.driven_pins() & mask == mask).then(|| self.byte_on_pins(low))
+    }
+
     #[inline]
     fn get_8bit_value_from_pins(&self, pins: &[Self::PinType]) -> u8 {
         (self.get_value_from_pins(pins) & 0xff) as u8
@@ -443,6 +467,15 @@ mod test {
             chip.get_value_from_pins(&[MyChipPin::A, MyChipPin::B, MyChipPin::C]),
             0b010
         );
+    }
+
+    /// A chip drives every pin unless it says otherwise; `driven_byte` needs all eight.
+    #[test]
+    fn a_driven_byte_needs_its_eight_pins_driven() {
+        let mut chip = MyChip::default();
+        chip.set_byte_on_pins(MyChipPin::A, 0x5a);
+        assert!(chip.drives(MyChipPin::B));
+        assert_eq!(chip.driven_byte(MyChipPin::A), Some(0x5a));
     }
 
     /// `set_pins!` writes the pins listed, keeps the others; `pin_view!` reads them back.

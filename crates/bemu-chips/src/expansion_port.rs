@@ -334,6 +334,13 @@ impl Chip for ExpansionPort {
         &self.pins
     }
 
+    /// The cards' side: their lines (released, they idle on their pull-ups), and D0-D7 while a
+    /// card drives them (see [`Self::drive_data`]). The CPC's lines are the board's.
+    #[inline(always)]
+    fn driven_pins(&self) -> u64 {
+        !CPC_LINES | if self.data_driven { DATA_MASK } else { 0 }
+    }
+
     fn reset(&mut self) {
         for device in &mut self.devices {
             device.reset();
@@ -499,11 +506,6 @@ impl ExpansionPort {
         };
         self.pins.1 = (self.pins.1 & !DATA_MASK) | u64::from(value) << DATA_SHIFT;
         self.data_driven = true;
-    }
-
-    /// What the cards put on the data bus this tick.
-    pub fn driven_data(&self) -> Option<u8> {
-        self.data_driven.then(|| self.data())
     }
 
     /// A card pulls a line that idles high (/INT, /NMI, /EXP, READY for a wait, ...) or raises

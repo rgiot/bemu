@@ -491,9 +491,9 @@ pub struct Psg {
     /// The chip's pins (see [`PsgPin`]).
     #[serde(default)]
     pins: PinsBuffer,
-    /// The byte the chip puts on DA0-DA7 in a read cycle (`None`: it leaves the bus alone).
+    /// The chip drives DA0-DA7 (a read cycle); it leaves them alone otherwise.
     #[serde(default)]
-    driven: Option<u8>,
+    driving: bool,
     registers: [u8; NB_REGISTERS],
     selected_register: Option<u8>,
     /// The (register, value) already forwarded to the chip during the
@@ -539,7 +539,7 @@ impl Default for Psg {
     fn default() -> Self {
         let mut psg = Self {
             pins: PinsBuffer::default(),
-            driven: None,
+            driving: false,
             registers: [0; NB_REGISTERS],
             selected_register: None,
             forwarded_write: None,
@@ -670,11 +670,6 @@ impl Psg {
         }
     }
 
-    /// The byte the chip drives on DA0-DA7 now: in a read cycle, the selected register (see
-    /// [`Self::bus_cycle`]); `None` when it leaves the bus alone.
-    pub fn data_driven(&self) -> Option<u8> {
-        self.driven
-    }
 
     pub fn selected_register(&self) -> Option<u8> {
         self.selected_register
@@ -981,7 +976,7 @@ mod test {
         psg.tick();
         psg.set_pin(PsgPin::BDIR, false);
         psg.tick();
-        assert_eq!(psg.data_driven(), Some(0xbf));
+        assert_eq!(psg.driven_byte(PsgPin::DA0), Some(0xbf));
         assert_eq!(psg.byte_on_pins(PsgPin::DA0), 0xbf);
         // port A an output: register 14 keeps its value
         psg.set_pin(PsgPin::BC1, false);
@@ -989,7 +984,7 @@ mod test {
         psg.set_byte_on_pins(PsgPin::IOA0, 0x12);
         psg.tick();
         assert_eq!(psg.register(REG_IO_PORT_A), 0xbf);
-        assert_eq!(psg.data_driven(), None);
+        assert_eq!(psg.driven_byte(PsgPin::DA0), None);
     }
 
     #[test]
@@ -1533,8 +1528,9 @@ impl Chip for Psg {
         }
         let control = BusControl::from_bdir_bc1(self.get_pin(PsgPin::BDIR), self.get_pin(PsgPin::BC1));
         let data = self.byte_on_pins(PsgPin::DA0);
-        self.driven = self.bus_cycle(control, data);
-        if let Some(byte) = self.driven {
+        let driven = self.bus_cycle(control, data);
+        self.driving = driven.is_some();
+        if let Some(byte) = driven {
             self.set_byte_on_pins(PsgPin::DA0, byte);
         }
         if self.is_activated() {
@@ -1556,6 +1552,22 @@ impl Chip for Psg {
     fn reset(&mut self) {
         Psg::reset(self);
     }
+
+    /// DA0-DA7 in a read cycle (the selected register, see [`Self::bus_cycle`]); the other pins
+    /// are inputs (I/O port A as an output is not wired on a CPC).
+    #[inline(always)]
+    fn driven_pins(&self) -> u64 {
+        if self.driving {
+            Self::DA
+        } else {
+            0
+        }
+    }
+}
+
+impl Psg {
+    /// DA0-DA7.
+    const DA: u64 = 0xff;
 }
 
 impl Activable for Psg {

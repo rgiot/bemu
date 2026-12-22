@@ -396,7 +396,7 @@ impl<K: PpiKind> Ppi<K> {
     /// What port A's pins drive on the data bus shared with the PSG: the byte the CPU last
     /// wrote while the port is an output, nothing (high impedance) while it is an input.
     pub fn port_a_driven(&self) -> Option<u8> {
-        self.port_a_is_output().then_some(self.port_a_latch)
+        self.drives(PpiPin::A0).then_some(self.port_a_latch)
     }
 
     /// The control word that set the ports' modes and directions (the inverse of a mode set).
@@ -555,6 +555,18 @@ impl<K: PpiKind> Ppi<K> {
 
 impl<K: PpiKind> Chip for Ppi<K> {
     type PinType = PpiPin;
+
+    /// D0-D7 while the CPU reads it; port A while an output (port A's pins then keep the
+    /// bus fight's level with the PSG, see [`Ppi::set_port_a_input`]: the byte it drives is its
+    /// latch, [`Ppi::port_a_driven`]); ports B and C (B is wired as inputs on a CPC, which only
+    /// reads its pins).
+    #[inline(always)]
+    fn driven_pins(&self) -> u64 {
+        const D: u64 = 0xff;
+        const A: u64 = 0xff << 40;
+        let reading = !self.get_pin(PpiPin::Neg_CS) && !self.get_pin(PpiPin::Neg_RD);
+        !(D | A) | if reading { D } else { 0 } | if self.port_a_is_output() { A } else { 0 }
+    }
 
     fn must_execute_tick(&self) -> bool {
         !self.get_pin(PpiPin::Neg_CS)

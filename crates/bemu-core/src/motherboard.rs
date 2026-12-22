@@ -1592,7 +1592,7 @@ impl<V: VideoChips> Board<V> {
                 if (rom && port.get_pin(ExpansionPin::ROMDIS))
                     || (!rom && port.get_pin(ExpansionPin::RAMDIS))
                 {
-                    byte = port.driven_data().unwrap_or(self.floating_bus);
+                    byte = port.driven_byte(ExpansionPin::D0).unwrap_or(self.floating_bus);
                 }
             }
             if let Some(asic) = self.video.plus_asic_mut() {
@@ -1647,7 +1647,7 @@ impl<V: VideoChips> Board<V> {
                     None => self
                         .expansion_port
                         .as_ref()
-                        .and_then(|port| port.driven_data())
+                        .and_then(|port| port.driven_byte(ExpansionPin::D0))
                         .unwrap_or(0xff),
                 };
                 self.log_bus(BusAccessKind::IoRead, addr, self.cached_input_byte);
@@ -1914,7 +1914,7 @@ impl<V: VideoChips> Board<V> {
         self.psg.set_pin(PsgPin::CLOCK, self.video.ga_cclk());
         self.psg.tick();
 
-        if let Some(read_value) = self.psg.data_driven() {
+        if let Some(read_value) = self.psg.driven_byte(PsgPin::DA0) {
             self.ppi.set_port_a_input(driven.map_or(read_value, |byte| byte & read_value));
         } else if let Some(byte) = driven {
             self.ppi.set_port_a_input(byte);
@@ -3323,10 +3323,11 @@ impl<V: VideoChips> Board<V> {
         // The Gate Array is write-only: it has no data output driver, so an IN from its port
         // reads the floating bus (&FF), as Madram's CRTC detection (Amstrad Live, 05/2000)
         // expects of every CPC but the CPC+.
-        if self.ppi.must_execute_tick() {
-            self.ppi.get_data_from_pins()
-        } else if self.crtc().must_execute_tick() {
-            self.crtc().get_data_from_pins()
+        // the chip that drives the data bus (see `Chip::driven_pins`)
+        if let Some(byte) = self.ppi.driven_byte(PpiPin::D0) {
+            byte
+        } else if let Some(byte) = self.crtc().driven_byte(CrtcPin::D0) {
+            byte
         } else if self.disc_interface && Self::is_fdc_status_addr(addr) {
             self.fdc.read_status()
         } else if self.disc_interface && Self::is_fdc_data_addr(addr) {
@@ -3334,7 +3335,7 @@ impl<V: VideoChips> Board<V> {
         } else if let Some(value) = self
             .expansion_port
             .as_ref()
-            .and_then(|port| port.driven_data())
+            .and_then(|port| port.driven_byte(ExpansionPin::D0))
         {
             value
         } else {
