@@ -348,7 +348,7 @@ impl Motherboard {
         let fit = Fit::of(model, crtc_type, ga_type)?;
         on_board!(&mut *self, board => board.set_gate_array_type(ga_type));
         self.refit_to(model, fit, crtc_type);
-        // (on the same board: the older one holds every CRTC, Crtc1 the 1A and the 1B)
+        // (on the same board: Crtc1 holds the 1A and the 1B)
         on_board!(self, board => board.replace_crtc(crtc_type));
         Ok(())
     }
@@ -560,8 +560,8 @@ impl Motherboard {
             /// The Gate Array's family, as the machine's settings name it (kept on the ASIC boards,
             /// whose Gate Array is in the ASIC, for the CPC the machine goes back to).
             pub fn gate_array_type(&self) -> GateArrayType;
-            pub fn ppi(&self) -> &Ppi;
-            pub fn ppi_mut(&mut self) -> &mut Ppi;
+            pub fn ppi(&self) -> &dyn PpiState;
+            pub fn ppi_mut(&mut self) -> &mut dyn PpiState;
             /// The PAL's memory mapping register (RAM banking), as last written.
             /// The upper ROM selected (the last number written to &DFxx).
             pub fn upper_rom_number(&self) -> u8;

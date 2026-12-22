@@ -425,7 +425,7 @@ pub trait CrtcChip: Debug + Send {
     /// `LOADED_INTERRUPT_DELAY_TICKS`).
     ///
     /// (The picture does not show these delays here: the Gate Array takes its HSYNC pin in on
-    /// one tick in four, see `HSYNC_SAMPLE_CLOCK` in the Gate Array.)
+    /// one period in four, see `GaKind::HSYNC_SAMPLE_PERIOD`.)
     ///
     /// 1 is the CRTC 0's, and the ASICs' (ACCC 27.7.2: the CRTCs 2, 3 and 4 generally give the
     /// CRTC 0's results).

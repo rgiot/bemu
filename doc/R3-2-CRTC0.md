@@ -137,8 +137,9 @@ that byte is not what mode 0 would read there, its colour is made of the bits mo
 (0, b3, b1, b5 on a 40010). The cheat took the mode 16 ticks sooner, while that byte was being
 decoded, and the rule applied there. With the mode taken at the end of the pulse the pixels on
 their way out are decoded again, and that half byte was decoded as plain mode 0: a dash of the
-wrong ink along the black. `GateArray::decode_again` now applies the rule there, as it already
-did when mode 2 is left. HBL is then the cheat's picture but for the black of the pulses (sync
+wrong ink along the black. The Gate Array of that time (`GateArray::decode_again`, since
+replaced by the chip of the schematic) applied the rule there, as it already did when mode 2 is
+left. HBL is then the cheat's picture but for the black of the pulses (sync
 black, one pixel narrower).
 
 Scroll Factory, run again (30 pictures): 9 differ from the cheat's, by that one pixel column of
@@ -154,8 +155,9 @@ black only. Its title is the same.
 
 ## Not done: the schematic's automaton
 
-The Gate Array still takes its HSYNC pin in on one tick in four (`HSYNC_SAMPLE_CLOCK`) and
-derives the black, the mode and the monitor HSYNC from that. The schematic does it otherwise:
+Done since: every board runs on the Gate Array of the schematic (`ga40010.rs`). What follows
+describes the Gate Array of that time. It took its HSYNC pin in on one tick in four
+(`HSYNC_SAMPLE_CLOCK`) and derived the black, the mode and the monitor HSYNC from that. The schematic does it otherwise:
 RGB reset straight from the pin (sheet 18), a CCLK counter for the monitor HSYNC and the mode
 (sheets 8 and 10). Replacing the sampling by that automaton is a possible follow-up. It would
 move edges by a tick or so on every chip and needs the whole test suite again.

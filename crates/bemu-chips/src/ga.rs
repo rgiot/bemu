@@ -166,42 +166,18 @@ impl From<u8> for VideoMode {
     }
 }
 
-/// The Gate Array does not work from its HSYNC pin directly: it takes the pin in once per cycle
-/// of the 4 MHz clock it makes for the Z80, on the steps of its 16-tick sequencer (`clock`) that
-/// are this one modulo [`HSYNC_SAMPLE_PERIOD`]. What blanks the display, latches the mode,
-/// counts the lines and makes the monitor's HSYNC is this re-timed HSYNC (`hsync_ga`).
-///
-/// With it the display resumes at the 4th pixel-M2 of a byte, as the ACCC describes (9.3.4.3.1
-/// and 9.3.4.3.3, CRTC 0/1/2: "display resumes from the 4th Pixel-M2 of the 5th VRAM byte"; the
-/// mode itself changes one pixel after the display is restored).
-///
-/// The CRTCs do not move their HS pin at the same instant (`CrtcChip::hs_output_delay_ticks`:
-/// 0, 1 or 2 ticks after the character clock, steps 0, 1 and 2 of `clock`), and everything a
-/// CRTC does to its HSYNC within a character (a register write) comes on a T-state of the Z80,
-/// a multiple of 4 ticks later. The three pins are then taken in on the same step, and the
-/// picture does not tell the chips apart; only what the Gate Array does from the pin itself
-/// (its interrupt, see `INTERRUPT_AFTER_HSYNC_TICKS`) does.
-///
-/// FITTED: no measurement gives the step, nor shows that the 40010 re-times its HSYNC this way: it is
-/// what puts the black of the HSYNC on the same pixel with the three chips, as the emulators the
-/// pictures are checked against draw it (ACCC 14.7.1 says the black starts on the 4th, 5th or
-/// 6th pixel with a CRTC 2, 0 or 1: a Gate Array that follows the pin to the tick).
-pub const HSYNC_SAMPLE_CLOCK: u8 = 2;
-
-/// See [`HSYNC_SAMPLE_CLOCK`].
+/// The Gate Array takes its HSYNC pin in once per cycle of the 4 MHz clock it makes for the
+/// Z80: on one period in this many (see `GaKind::HSYNC_SAMPLE_PERIOD`).
 pub const HSYNC_SAMPLE_PERIOD: u8 = 4;
 
 /// Ticks (16 per microsecond) between the Gate Array knowing the pen of a pixel and the colour
 /// being output: the video byte is read from RAM about a microsecond before it is displayed, and the
 /// ink is looked up in the palette only on the way out. A palette write therefore acts on pixels
-/// already fetched, mid-byte and even the microsecond before, not at the next video byte; how far
-/// back depends on the chip, see `palette_write_delay_ticks`: 19 ticks for the GA
-/// 40010, 20 for the 40007/8, which process the bits of the VRAM byte 1/16 us ahead (ACCC 9.1).
-/// Measured on Rhino-Raster (validation/demos/rhino: pen switches timed to the microsecond after an
-/// EI+HALT, with the older Gate Array's write latch on tick 10 of its microsecond): 19 matches ACE-DL exactly (0 pixels
-/// differ), 20 AMSpiriT Lite 1.13/1.16 (0 pixels
-/// differ, its tiny black pixel included), with the interrupt timing left as it is (Dream End and
-/// Shaker A3 rule out moving the interrupt or the CRTC writes instead).
+/// already fetched, mid-byte and even the microsecond before, not at the next video byte.
+/// Measured on Rhino-Raster (validation/demos/rhino: pen switches timed to the microsecond after
+/// an EI+HALT): ACE-DL is matched exactly (0 pixels differ), with the interrupt timing left as
+/// it is (Dream End and Shaker A3 rule out moving the interrupt or the CRTC writes instead). The
+/// ACCC (9.1) has the 40007/8 process the bits of the VRAM byte 1/16 us ahead: see `Ga40007_8`.
 pub const PALETTE_LOOKUP_LAG_TICKS: usize = 21;
 
 /// Ticks between the CPC+'s pixel leaving the pen decoder and the ASIC choosing whether a sprite

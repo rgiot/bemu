@@ -1,3 +1,5 @@
+use std::marker::PhantomData;
+
 use bemu_base::chip::*;
 
 #[allow(non_camel_case_types)]
@@ -153,8 +155,89 @@ pub(crate) enum ScreenRefresh {
     SixtyHz = 0,
 }
 
+/// Which PPI the board has: the CPC's Intel 8255 ([`I8255`]), or the clone inside the CPC+'s
+/// ASIC ([`AsicPpi`]), which differs from it, bugs included. Each kind's behaviour is fixed at
+/// compile time: a board's PPI is `Ppi<K>` for its kind.
+pub trait PpiKind: 'static {
+    /// The kind's name, for a debugger.
+    const NAME: &'static str;
+    /// A mode set (a control word with bit 7 set) clears the output latches, as an 8255 does.
+    ///
+    /// The ASIC's clone keeps them, port C included. The CPC's firmware, and many programs,
+    /// select the PSG's register 14 (`OUT &F4,&0E` then `OUT &F6,&C0`, latch an address) and
+    /// set port A as an input at once (`OUT &F7,&92`), counting on that mode set to put the PSG
+    /// back to inactive (port C = 0). On a CPC+ the PSG stays in "latch an address" with the
+    /// bus floating high: it latches &FF, no register, and reads of the keyboard (register 14)
+    /// return nothing. The keyboard freezes (Barbarian, Super Cycle, Tornado Low Level), the
+    /// VU meters of some demos stay still; the fixed versions write &00 to port C before the
+    /// mode set. The CRTC detection programs also read port C back to tell a CPC+ so.
+    const MODE_SET_CLEARS_LATCHES: bool;
+    /// Port C's pins follow its two halves' directions, and a direct write reaches only the
+    /// bits of the halves in mode 0, as on an 8255. The ASIC's clone drives all of port C, and
+    /// takes a write of all its bits.
+    const PORT_C_FOLLOWS_MODES: bool;
+    /// A read of port B set as an output gives its output latch, as on an 8255 (OffseT's
+    /// TestCRTC writes a value to it and reads it back). The ASIC's clone reads its inputs.
+    const READS_PORT_B_LATCH: bool;
+    /// What a read of the control register puts on the bus, `last` being the last byte written
+    /// to it. An 8255 leaves the bus alone ("illegal").
+    fn control_read(last: u8) -> Option<u8>;
+}
+
+/// The CPC's PPI: an Intel 8255 (or a second source).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct I8255;
+
+impl PpiKind for I8255 {
+    const NAME: &'static str = "8255";
+    const MODE_SET_CLEARS_LATCHES: bool = true;
+    const PORT_C_FOLLOWS_MODES: bool = true;
+    const READS_PORT_B_LATCH: bool = true;
+    fn control_read(_last: u8) -> Option<u8> {
+        None
+    }
+}
+
+/// The PPI inside the CPC+'s ASIC: a clone of the 8255 with its own behaviour (see the
+/// constants of [`PpiKind`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct AsicPpi;
+
+impl PpiKind for AsicPpi {
+    const NAME: &'static str = "ASIC's PPI";
+    const MODE_SET_CLEARS_LATCHES: bool = false;
+    const PORT_C_FOLLOWS_MODES: bool = false;
+    const READS_PORT_B_LATCH: bool = false;
+    /// &00 after a mode set whose bit 4 (port A an input) is clear, &FF after anything else
+    /// ("Extra CPC Plus Hardware Information").
+    fn control_read(last: u8) -> Option<u8> {
+        Some(if last & 0x90 == 0x80 { 0x00 } else { 0xff })
+    }
+}
+
+/// What outside the board (a debugger, a snapshot, a test) sees of the PPI, whatever its kind.
+pub trait PpiState {
+    /// The kind's name (see [`PpiKind::NAME`]).
+    fn kind_name(&self) -> &'static str;
+    fn pin(&self, pin: PpiPin) -> bool;
+    fn brand(&self) -> Brand;
+    fn set_brand(&mut self, brand: Brand);
+    fn control_word(&self) -> u8;
+    fn port_a_is_output(&self) -> bool;
+    fn port_a_latch(&self) -> u8;
+    fn get_data_a_from_pins(&self) -> u8;
+    fn get_data_b_from_pins(&self) -> u8;
+    fn get_data_c_from_pins(&self) -> u8;
+    /// Restore a snapshot's PPI (see [`Ppi::restore`]).
+    fn restore(&mut self, control: u8, port_a: u8, port_c: u8);
+    /// What the CPU reads from the port `port` (0: A, 1: B, 2: C, 3: control), as an `IN`
+    /// selecting the chip would.
+    fn cpu_read(&mut self, port: u8) -> u8;
+}
+
 #[derive(serde::Serialize, serde::Deserialize)]
-pub struct Ppi {
+#[serde(bound = "")]
+pub struct Ppi<K: PpiKind = I8255> {
     pins: PinsBuffer,
     brand: Brand,
     refresh: ScreenRefresh,
@@ -178,15 +261,13 @@ pub struct Ppi {
     direction_c_lower: PpiDirection,
     direction_c_upper: PpiDirection,
 
-    /// A mode-set control word clears the output latches of a real 8255.
-    /// The PPI inside the CPC+'s ASIC does not (it keeps port C, which the
-    /// CRTC detection programs use to recognise such a machine).
-    clears_ports_on_mode_set: bool,
     /// The last byte written to the control register (what the ASIC's PPI reads back).
     last_control: u8,
+    #[serde(skip)]
+    kind: PhantomData<K>,
 }
 
-impl Default for Ppi {
+impl<K: PpiKind> Default for Ppi<K> {
     fn default() -> Self {
         let mut ppi = Self {
             pins: Default::default(),
@@ -205,15 +286,56 @@ impl Default for Ppi {
             port_b_latch: 0,
             direction_c_lower: Default::default(),
             direction_c_upper: Default::default(),
-            clears_ports_on_mode_set: true,
             last_control: 0,
+            kind: PhantomData,
         };
         ppi.reset();
         ppi
     }
 }
 
-impl Ppi {
+impl<K: PpiKind> Ppi<K> {
+    /// The same PPI as one of another kind (the board moves to another machine: the CPC+'s
+    /// ASIC, or back), its latches and pins kept.
+    pub fn into_kind<L: PpiKind>(self) -> Ppi<L> {
+        let Ppi {
+            pins,
+            brand,
+            refresh,
+            mode_a,
+            mode_b,
+            mode_c_lower,
+            mode_c_upper,
+            direction_a,
+            port_a_latch,
+            port_c_latch,
+            direction_b,
+            port_b_latch,
+            direction_c_lower,
+            direction_c_upper,
+            last_control,
+            kind: _,
+        } = self;
+        Ppi {
+            pins,
+            brand,
+            refresh,
+            mode_a,
+            mode_b,
+            mode_c_lower,
+            mode_c_upper,
+            direction_a,
+            port_a_latch,
+            port_c_latch,
+            direction_b,
+            port_b_latch,
+            direction_c_lower,
+            direction_c_upper,
+            last_control,
+            kind: PhantomData,
+        }
+    }
+
     pub(crate) fn is_port_a_addressed(&self) -> bool {
         !self.get_pin(PpiPin::InA1) && !self.get_pin(PpiPin::InA0)
     }
@@ -230,21 +352,14 @@ impl Ppi {
         self.get_pin(PpiPin::InA1) && self.get_pin(PpiPin::InA0)
     }
 
-    /// Whether a mode-set control word clears the ports (a real 8255) or
-    /// leaves them alone (the PPI clone in the CPC+'s ASIC).
-    pub fn set_clears_ports_on_mode_set(&mut self, clears: bool) {
-        self.clears_ports_on_mode_set = clears;
-    }
-
     /// The CPC's RESET line on the 8255: every port an input in mode 0, the latches cleared (the
     /// tape motor, the PSG's control and the keyboard row all released). The hardwired port B
-    /// bits (the brand, 50/60 Hz) and the chip's variant stay.
+    /// bits (the brand, 50/60 Hz) stay.
     pub fn reset_line(&mut self) {
-        let (brand, refresh, clears) = (self.brand, self.refresh, self.clears_ports_on_mode_set);
+        let (brand, refresh) = (self.brand, self.refresh);
         *self = Self::default();
         self.brand = brand;
         self.refresh = refresh;
-        self.clears_ports_on_mode_set = clears;
         self.drive_hardwired_port_b_bits();
     }
 
@@ -315,7 +430,7 @@ impl Ppi {
     /// The pins of port C its output nibbles drive (a real 8255: the CPC+'s ASIC drives them
     /// all).
     fn port_c_output_mask(&self) -> u8 {
-        if !self.clears_ports_on_mode_set {
+        if !K::PORT_C_FOLLOWS_MODES {
             return 0xff;
         }
         let upper = if self.direction_c_upper == PpiDirection::Output {
@@ -335,7 +450,7 @@ impl Ppi {
     /// others going through bit set/reset (Kevin Thacker's acid test "mode 1: port A mode 1 ...,
     /// port C bits output": "this write only effects 2,1,0").
     fn port_c_writable_mask(&self) -> u8 {
-        if !self.clears_ports_on_mode_set {
+        if !K::PORT_C_FOLLOWS_MODES {
             return 0xff;
         }
         let upper = if self.mode_a == PpiMode::Mode0 {
@@ -373,7 +488,7 @@ impl Ppi {
     }
 }
 
-impl Ppi {
+impl<K: PpiKind> Ppi<K> {
     fn set_data_a_on_pins(&mut self, value: u8) {
         self.set_value_in_pins(value, &PPI_PIN_DATA_A_BUS)
     }
@@ -393,7 +508,7 @@ impl Ppi {
     }
 }
 
-impl Ppi {
+impl<K: PpiKind> Ppi<K> {
     fn set_control_configuration(&mut self, byte: u8) {
         self.direction_c_lower = if byte & 1 << 0 != 0 {
             PpiDirection::Input
@@ -438,7 +553,7 @@ impl Ppi {
     }
 }
 
-impl Chip for Ppi {
+impl<K: PpiKind> Chip for Ppi<K> {
     type PinType = PpiPin;
 
     fn must_execute_tick(&self) -> bool {
@@ -501,7 +616,7 @@ impl Chip for Ppi {
                 self.port_b_latch = self.get_data_from_pins();
             } else if !self.get_pin(PpiPin::Neg_RD)
                 && self.direction_b == PpiDirection::Output
-                && self.clears_ports_on_mode_set
+                && K::READS_PORT_B_LATCH
             {
                 // A real 8255 reads an output port's latch: TestCRTC writes a value to port B set
                 // as an output and reads it back; the CPC+'s ASIC (below) reads its inputs.
@@ -568,15 +683,10 @@ impl Chip for Ppi {
                 unimplemented!()
             }
         } else if self.is_control_addressed() && !self.get_pin(PpiPin::Neg_RD) {
-            // Reading the control register: "illegal" on an 8255, which leaves the bus alone. The
-            // PPI of the CPC+'s ASIC answers &00 after a mode set whose bit 4 is clear, &FF after
-            // anything else ("Extra CPC Plus Hardware Information").
-            if !self.clears_ports_on_mode_set {
-                self.set_data_on_pins(if self.last_control & 0x90 == 0x80 {
-                    0x00
-                } else {
-                    0xff
-                });
+            // Reading the control register: "illegal" on an 8255, which leaves the bus alone (see
+            // `PpiKind::control_read`)
+            if let Some(byte) = K::control_read(self.last_control) {
+                self.set_data_on_pins(byte);
             }
         } else if self.is_control_addressed() {
             // Per the datasheet's "Bit Set/Reset Function" section (e.g.
@@ -592,7 +702,8 @@ impl Chip for Ppi {
             if byte & (1 << 7) != 0 {
                 self.set_control_configuration(byte);
 
-                if self.clears_ports_on_mode_set {
+                // (see `PpiKind::MODE_SET_CLEARS_LATCHES`: the CPC+'s ASIC keeps them)
+                if K::MODE_SET_CLEARS_LATCHES {
                     self.port_a_latch = 0;
                     self.port_b_latch = 0;
                     self.set_data_a_on_pins(0);
@@ -649,22 +760,70 @@ impl Chip for Ppi {
     }
 }
 
-impl DataChip for Ppi {
+impl<K: PpiKind> DataChip for Ppi<K> {
     /// Returns the ordered list of pins that contains the data
     fn pins_data() -> &'static [Self::PinType; 8] {
         &PPI_PIN_DATA_BUS
     }
 }
 
-impl ReadDataChip for Ppi {}
-impl WriteDataChip for Ppi {}
+impl<K: PpiKind> ReadDataChip for Ppi<K> {}
+impl<K: PpiKind> WriteDataChip for Ppi<K> {}
 
-impl Activable for Ppi {
+impl<K: PpiKind> Activable for Ppi<K> {
     fn clock_pin() -> Self::PinType {
         PpiPin::Neg_CS
     }
 
     fn activated_at_up_front() -> bool {
         false
+    }
+}
+
+impl<K: PpiKind> PpiState for Ppi<K> {
+    fn kind_name(&self) -> &'static str {
+        K::NAME
+    }
+    fn pin(&self, pin: PpiPin) -> bool {
+        self.get_pin(pin)
+    }
+    fn brand(&self) -> Brand {
+        Ppi::brand(self)
+    }
+    fn set_brand(&mut self, brand: Brand) {
+        Ppi::set_brand(self, brand)
+    }
+    fn control_word(&self) -> u8 {
+        Ppi::control_word(self)
+    }
+    fn port_a_is_output(&self) -> bool {
+        Ppi::port_a_is_output(self)
+    }
+    fn port_a_latch(&self) -> u8 {
+        Ppi::port_a_latch(self)
+    }
+    fn get_data_a_from_pins(&self) -> u8 {
+        Ppi::get_data_a_from_pins(self)
+    }
+    fn get_data_b_from_pins(&self) -> u8 {
+        Ppi::get_data_b_from_pins(self)
+    }
+    fn get_data_c_from_pins(&self) -> u8 {
+        Ppi::get_data_c_from_pins(self)
+    }
+    fn restore(&mut self, control: u8, port_a: u8, port_c: u8) {
+        Ppi::restore(self, control, port_a, port_c)
+    }
+    fn cpu_read(&mut self, port: u8) -> u8 {
+        self.off(PpiPin::Neg_CS);
+        self.on(PpiPin::Neg_WR);
+        self.off(PpiPin::Neg_RD);
+        self.set_pin(PpiPin::InA0, port & 1 != 0);
+        self.set_pin(PpiPin::InA1, port & 2 != 0);
+        self.execute_tick();
+        let byte = self.get_data_from_pins();
+        self.on(PpiPin::Neg_RD);
+        self.on(PpiPin::Neg_CS);
+        byte
     }
 }

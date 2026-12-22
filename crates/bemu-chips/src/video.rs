@@ -142,11 +142,10 @@ pub trait GaLike {
     fn ga_ready(&self) -> bool;
     /// The /INT pin.
     fn ga_int_n(&self) -> bool;
-    /// The /MWE pin, which strobes a Z80 write in the RAM: `None` on a chip without it, which
-    /// has the board time the writes.
-    fn ga_mwe_n(&self) -> Option<bool>;
-    /// The /ROMEN and /RAMRD pins: `None` on a chip without them.
-    fn ga_memory_pins(&self) -> Option<(bool, bool)>;
+    /// The /MWE pin, which strobes a Z80 write in the RAM.
+    fn ga_mwe_n(&self) -> bool;
+    /// The /ROMEN and /RAMRD pins.
+    fn ga_memory_pins(&self) -> (bool, bool);
     /// Whether the lower and the upper ROMs are paged in.
     fn ga_roms_paged(&self) -> (bool, bool);
     /// Pages the ROMs in or out with no write of the Z80 (a reset, a snapshot).
@@ -224,12 +223,12 @@ impl<K: GaKind> GaLike for Ga<K> {
         self.int_pin_n()
     }
     #[inline]
-    fn ga_mwe_n(&self) -> Option<bool> {
-        Some(self.mwe_n())
+    fn ga_mwe_n(&self) -> bool {
+        self.mwe_n()
     }
     #[inline]
-    fn ga_memory_pins(&self) -> Option<(bool, bool)> {
-        Some((self.romen_n(), self.ramrd_n()))
+    fn ga_memory_pins(&self) -> (bool, bool) {
+        (self.romen_n(), self.ramrd_n())
     }
     #[inline]
     fn ga_roms_paged(&self) -> (bool, bool) {
@@ -351,8 +350,8 @@ macro_rules! forward_to_chips {
                     fn ga_phi(&self) -> bool;
                     fn ga_ready(&self) -> bool;
                     fn ga_int_n(&self) -> bool;
-                    fn ga_mwe_n(&self) -> Option<bool>;
-                    fn ga_memory_pins(&self) -> Option<(bool, bool)>;
+                    fn ga_mwe_n(&self) -> bool;
+                    fn ga_memory_pins(&self) -> (bool, bool);
                     fn ga_roms_paged(&self) -> (bool, bool);
                     fn ga_load_roms_paged(&mut self, lower: Option<bool>, upper: Option<bool>);
                     fn ga_rgb_levels(&self) -> RgbLevels;
@@ -394,6 +393,8 @@ pub trait VideoChips:
     type Ga: GaLike;
     /// The CRTC's chip.
     type Crtc: CrtcChip;
+    /// The board's PPI: an 8255, or the clone inside the CPC+'s ASIC.
+    type PpiKind: crate::ppi::PpiKind;
     /// The CRTC and the Gate Array are one chip (CRTC 3 and 4).
     const IS_ASIC: bool;
     /// The CPC+'s ASIC.
@@ -541,6 +542,7 @@ forward_to_chips!(Discrete<K, C>, K: GaKind, C: DiscreteCrtc);
 impl<K: GaKind, C: DiscreteCrtc> VideoChips for Discrete<K, C> {
     type Ga = Ga<K>;
     type Crtc = C;
+    type PpiKind = crate::ppi::I8255;
     const IS_ASIC: bool = false;
     parts!();
 
@@ -582,6 +584,8 @@ forward_to_chips!(CostDownAsic);
 impl VideoChips for CostDownAsic {
     type Ga = Ga<CostDownAsicGa>;
     type Crtc = Asic;
+    // (the cost-down ASIC holds the Gate Array and the CRTC: the PPI is still an 8255)
+    type PpiKind = crate::ppi::I8255;
     const IS_ASIC: bool = true;
     parts!();
 
@@ -619,6 +623,8 @@ forward_to_chips!(PlusAsic);
 impl VideoChips for PlusAsic {
     type Ga = Ga<PlusAsicGa>;
     type Crtc = Asic;
+    // (the CPC+'s ASIC holds the PPI too, a clone of the 8255)
+    type PpiKind = crate::ppi::AsicPpi;
     const IS_ASIC: bool = true;
     const IS_PLUS: bool = true;
 

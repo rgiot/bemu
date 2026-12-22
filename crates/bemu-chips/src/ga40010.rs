@@ -43,10 +43,9 @@ pub trait GaKind:
     /// The schematic (sheet 8) clocks the interrupt counter with the HSYNC pin itself: it is a
     /// ripple counter of six flip-flops, each clocked by the one before, and /INT falls when the
     /// last one does. The logic here has no propagation time, and gives /INT with the pin. On
-    /// the real chip it comes later, and this is the part of `INTERRUPT_AFTER_HSYNC_TICKS`
-    /// (`ga.rs`) that the older automaton held: nothing measures the ripple itself, the value is
-    /// the one that puts /INT on the same tick as that automaton, whose own delay was fitted to
-    /// ACCC 27.7.2 and to the real CPC's photos (Shaker DI B3 on a CRTC 0 reads #0759, #0779,
+    /// the real chip it comes later: nothing measures the ripple itself, the value is the one
+    /// that put /INT on the same tick as the Gate Array bemu had before this one, whose own
+    /// delay was fitted to ACCC 27.7.2 and to the real CPC's photos (Shaker DI B3 on a CRTC 0 reads #0759, #0779,
     /// #077A... with it, #0758, #077A, #0779... without). It is applied on the pin, so that the
     /// chip's logic stays what the conformance vectors check.
     ///
@@ -107,9 +106,15 @@ pub trait GaKind:
     /// CRTC 4, its first line, a tick sooner otherwise).
     const VBLANK_BLACK_TICKS: usize = 7;
 
-    /// FITTED: the periods of the chip (one in four, numbered after the clock edge) on which its
-    /// HSYNC pin is taken in for the black and the monitor's HSYNC: the step
-    /// `HSYNC_SAMPLE_CLOCK` of the older automaton (`ga.rs`), in the chip's own count.
+    /// FITTED: the periods of the chip (one in [`crate::ga::HSYNC_SAMPLE_PERIOD`], numbered
+    /// after the clock edge) on which its HSYNC pin is taken in for the black and the monitor's
+    /// HSYNC, once per cycle of the Z80's clock. No measurement gives the period, nor shows that
+    /// the chip re-times its HSYNC this way: it is what puts the black of the HSYNC on the same
+    /// pixel with the three CRTCs, whose HS pins move 0, 1 or 2 ticks after the character clock,
+    /// as the emulators the pictures are checked against draw it (ACCC 14.7.1 says the black
+    /// starts on the 4th, 5th or 6th pixel with a CRTC 2, 0 or 1: a Gate Array that follows the
+    /// pin to the tick). With it the display resumes at the 4th pixel-M2 of a byte (ACCC
+    /// 9.3.4.3.1 and 9.3.4.3.3).
     const HSYNC_SAMPLE_PERIOD: u8 = 2;
 
     /// FITTED, NOT FROM THE SCHEMATIC: the tick of the monitor's HSYNC history (the next to go
@@ -413,9 +418,8 @@ impl GaKind for Ga40010 {
 /// Not modelled:
 /// - the HSYNC's black a tick longer (ACCC 14.5.4; its tables of 9.3.4.3 draw it as the
 ///   40010's);
-/// - a palette write one pixel sooner (the older automaton's `palette_write_delay_ticks`, 1 for
-///   2 on the 40010, `ga.rs`, from the same sentence of ACCC 9.1: no drawing of the ACCC shows
-///   it on the 40007 and 40008; here a write lands as on the 40010);
+/// - a palette write one pixel sooner (from the same sentence of ACCC 9.1: no drawing of the
+///   ACCC shows it on the 40007 and 40008; here a write lands as on the 40010);
 /// - the 3 to 2 cell of the ACCC's drawing (page 64) where they lose bit 7 (its table, page
 ///   63, has none).
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
@@ -1307,6 +1311,10 @@ impl<V: GaKind> Ga<V> {
         }
         if self.irq_reset || self.int_ack {
             self.int_n = true;
+            // (an interrupt waiting for the line's end on the CPC+ is cancelled with the rest)
+            if let Some(plus) = self.plus.get_mut() {
+                plus.interrupt_wait = 0;
+            }
         }
 
         // the count of CCLKs in an HSYNC: reset out of the HSYNC, its first three bits also

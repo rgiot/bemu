@@ -1,9 +1,9 @@
 use bemu::{
-    chip::{Activable, Chip, ReadDataChip},
+    chip::Activable,
     crtc::CrtcPin,
     debug::Monitor,
     motherboard::MotherboardBuilder,
-    ppi::{Ppi, PpiPin},
+    ppi::{PpiPin, PpiState},
 };
 
 /// A CPC whose RAM holds only NOPs, the ROMs off: the RAM powers up as #00/#FF blocks, whose
@@ -39,11 +39,11 @@ fn test_crtc_vsync_distribution() {
     run_until_vs_pin(&mut motherboard, true);
 
     assert!(motherboard.crtc_vsync());
-    assert!(motherboard.ppi().get_pin(PpiPin::B0));
+    assert!(motherboard.ppi().pin(PpiPin::B0));
 
     run_until_vs_pin(&mut motherboard, false);
     assert!(!motherboard.crtc_vsync());
-    assert!(!motherboard.ppi().get_pin(PpiPin::B0));
+    assert!(!motherboard.ppi().pin(PpiPin::B0));
 }
 
 /// The monitor's C-VSYNC is the Gate Array's (ACCC 16.2.3): it begins at the end of the 2nd HSYNC of
@@ -89,22 +89,9 @@ fn test_ppi_vsync_test() {
     assert!(!check_vsync_from_ppi(motherboard.ppi_mut()));
 }
 
-fn check_vsync_from_ppi(ppi: &mut Ppi) -> bool {
-    // request in 0xf5
-    ppi.off(PpiPin::Neg_CS);
-    ppi.on(PpiPin::Neg_WR);
-    ppi.off(PpiPin::Neg_RD);
-    ppi.on(PpiPin::InA0);
-    ppi.off(PpiPin::InA1);
-
-    // execute it
-    ppi.execute_tick();
-
-    // obtain the appropriate value
-    let val = ppi.get_data_from_pins();
-
-    // check that vsync value is set
-    val & 1 != 0
+fn check_vsync_from_ppi(ppi: &mut dyn PpiState) -> bool {
+    // an IN from port B (&F5xx): its bit 0 is the VSYNC
+    ppi.cpu_read(1) & 1 != 0
 }
 
 #[test]
@@ -171,15 +158,14 @@ fn test_z80_vsync_activated() {
         Monitor::monitor(&motherboard);
         motherboard.execute_next_opcode();
         dbg!(motherboard.ppi().get_data_b_from_pins());
-        dbg!(motherboard.ppi().get_data_from_pins());
     }
     Monitor::monitor(&motherboard);
     assert!(
         motherboard.crtc_pin(CrtcPin::VS),
         "Vsync stopped too soon"
     );
-    assert!(motherboard.ppi().get_pin(PpiPin::B0));
-    assert!(motherboard.ppi().is_port_b_addressed());
+    assert!(motherboard.ppi().pin(PpiPin::B0));
+    assert!(motherboard.ppi().pin(PpiPin::InA0) && !motherboard.ppi().pin(PpiPin::InA1));
     assert_eq!(dbg!(motherboard.ppi().get_data_b_from_pins()) & 1, 1);
     assert_eq!(
         dbg!(motherboard.cpu().a()) & 1,
@@ -202,7 +188,6 @@ fn test_z80_vsync_activated() {
         Monitor::monitor(&motherboard);
         motherboard.execute_next_opcode();
         dbg!(motherboard.ppi().get_data_b_from_pins());
-        dbg!(motherboard.ppi().get_data_from_pins());
     }
     Monitor::monitor(&motherboard);
 
@@ -210,8 +195,8 @@ fn test_z80_vsync_activated() {
         !motherboard.crtc_pin(CrtcPin::VS),
         "Vsync stopped too soon"
     );
-    assert!(!motherboard.ppi().get_pin(PpiPin::B0));
-    assert!(motherboard.ppi().is_port_b_addressed());
+    assert!(!motherboard.ppi().pin(PpiPin::B0));
+    assert!(motherboard.ppi().pin(PpiPin::InA0) && !motherboard.ppi().pin(PpiPin::InA1));
     assert_eq!(dbg!(motherboard.ppi().get_data_b_from_pins()) & 1, 0);
     assert_eq!(dbg!(motherboard.cpu().a()) & 1, 0);
 }

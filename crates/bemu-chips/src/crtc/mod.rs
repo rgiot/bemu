@@ -505,7 +505,8 @@ impl<C: CrtcChip> Crtc<C> {
     }
 
     /// One tick of the board's clock (every tick, before the chip runs): the chip counts the
-    /// ticks since its CCLK pin last rose, its phase inside the character. It has no pin telling
+    /// ticks since its CCLK pin last fell (its character starts there, see `Activable`), its
+    /// phase inside the character. It has no pin telling
     /// it more: the count is the time elapsed since its own clock edge, which a real chip lives
     /// through (its write setup and hold, its HSYNC part-way through a character).
     pub fn clock_ticked(&mut self) {

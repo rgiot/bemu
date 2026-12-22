@@ -270,7 +270,7 @@ pub struct Asic {
     adc: [u8; 8],
     /// The Z80 clocks the ASIC has held /WAIT low on an I/O cycle to its PPI (0: not holding),
     /// whether it has seen the PSG busy since it began, and whether /IORQ was low on the clock
-    /// before (see [`Self::io_wait_n`]).
+    /// before (see [`Self::watch_io`]).
     #[serde(default)]
     io_hold_ticks: u32,
     #[serde(default)]
@@ -278,7 +278,7 @@ pub struct Asic {
     #[serde(default)]
     iorq_seen: bool,
     /// The DMA's microsecond (`dma_us`) as the ASIC latched it on the Z80's clock before (see
-    /// [`Self::io_wait_n`]).
+    /// [`Self::watch_io`]).
     #[serde(default)]
     dma_us_latched: Option<u8>,
     /// The hold began or ended on the Z80's last clock: the PPI's select changes with no change
@@ -386,8 +386,10 @@ impl Asic {
 
     /// A DMA LOAD holds the PSG: a CPU access to the PPI waits until it is free (Roudoudou's
     /// atboot and dma cartridges, ACE-DL and a real 6128+: atboot's wait-state loop locks onto the
-    /// LOADs, dma's bars end where the LOAD lets their OUTs go).
-    pub fn psg_busy(&self) -> bool {
+    /// LOADs, dma's bars end where the LOAD lets their OUTs go). (The ASIC itself goes by the
+    /// microsecond it latched, see [`Self::watch_io`].)
+    #[cfg(test)]
+    fn psg_busy(&self) -> bool {
         self.psg_busy_in(self.dma_us)
     }
 
@@ -396,10 +398,10 @@ impl Asic {
         us.is_some_and(|us| us < 64 && self.psg_busy & (1u64 << us) != 0)
     }
 
-    /// The ASIC's /WAIT output, from the Z80's pins after each of its clocks: an I/O cycle to
-    /// the PPI (/IORQ falling with /M1 high and A11 low) while a DMA LOAD has the PSG is held,
-    /// the PPI not selected (see [`Self::holds_io`]), until the LOAD lets the PSG go, in whole
-    /// microseconds from the cycle's /IORQ. The Z80 looks at /WAIT on the cycle's wait state,
+    /// The ASIC watches the Z80's pins after each of its clocks: an I/O cycle to the PPI
+    /// (/IORQ falling with /M1 high and A11 low) while a DMA LOAD has the PSG is held, /WAIT low
+    /// and the PPI not selected (see [`Self::holds_io`]), until the LOAD lets the PSG go, in
+    /// whole microseconds from the cycle's /IORQ. The Z80 looks at /WAIT on the cycle's wait state,
     /// its next clock, and stays on it while the pin is low. (/WAIT is wired: the Gate Array's
     /// READY pulls it too.)
     ///
@@ -409,7 +411,7 @@ impl Asic {
     /// and a real 6128+ show (0.8 % of their pictures off): on their lines the LOAD lets the
     /// PSG go between the two clocks. Latched, each of dma's 32708 holds starts and ends on the
     /// clock it did when the board stopped the Z80 on that T1 (the cheat this replaces).
-    pub fn io_wait_n(&mut self, iorq_n: bool, m1_n: bool, a11: bool) -> bool {
+    pub fn watch_io(&mut self, iorq_n: bool, m1_n: bool, a11: bool) {
         let starts = !iorq_n && !self.iorq_seen && m1_n && !a11;
         self.iorq_seen = !iorq_n;
         let us = self.dma_us_latched;
@@ -436,7 +438,6 @@ impl Asic {
             self.io_hold_ticks = 0;
         }
         self.io_hold_changed = hold != held;
-        !hold
     }
 
     /// The hold of an I/O cycle began or ended on the Z80's last clock (see [`Self::holds_io`]).
