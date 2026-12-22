@@ -18,7 +18,6 @@ use std::fmt::Debug;
 use std::ops::BitAnd;
 
 use super::alu;
-use cpclib_asm::preamble::Token;
 use cpclib_asm::preamble::{
     DataAccess, DataAccessElem, Expr, ExprEvaluationExt, FlagTest, ListingElement, Mnemonic,
 };
@@ -461,9 +460,7 @@ impl Z80 {
 
     /// Check if some operations has to be handled in the middle of the instructions (i.e. read / operation / write)
     fn must_execute_instruction_in_middle(&self) -> bool {
-        let info = self.opcode_information().unwrap();
-
-        info.compute_between_read_write() && !info.token.is_output_opcode()
+        self.opcode_information().unwrap().execute_in_middle
     }
 
     /// Provide the information for the current instruction to execute
@@ -634,17 +631,7 @@ impl Z80 {
     /// ACCC 4.4.3: the read of IN r,(C) and INI/IND lands on the 4th
     /// microsecond (IN A,(n): the 3rd), so those wait one microsecond first.
     fn input_start_state(&self) -> MCycle {
-        let late = matches!(
-            self.opcode_information().map(|i| &i.token),
-            Some(Token::OpCode(Mnemonic::In, _, Some(DataAccess::PortC), _))
-                | Some(Token::OpCode(
-                    Mnemonic::Ini | Mnemonic::Ind | Mnemonic::Inir | Mnemonic::Indr,
-                    _,
-                    _,
-                    _
-                ))
-        );
-        if late {
+        if self.opcode_information().is_some_and(|info| info.late_input) {
             MCycle::IoWait(TState::T1, false)
         } else {
             MCycle::Input(TState::T1, 0)
@@ -653,10 +640,7 @@ impl Z80 {
 
     /// OUTI/OUTD/OTIR/OTDR
     fn is_block_output(&self) -> bool {
-        matches!(
-            self.opcode_information().and_then(|i| i.token.mnemonic()),
-            Some(Mnemonic::Outi | Mnemonic::Outd | Mnemonic::Otir | Mnemonic::Otdr)
-        )
+        self.opcode_information().is_some_and(|info| info.block_output)
     }
 
     /// Execute the instruction ; all necessary stuffs has already been collected
@@ -811,12 +795,8 @@ impl Z80 {
                 //dbg!(opcode_information);
 
                 if opcode_information.fetch_finished() || current_prefix.is_for_indexed_opcode() {
-                    if let Token::OpCode(
-                        Mnemonic::Ret,
-                        Some(DataAccess::FlagTest(test)),
-                        None,
-                        None,
-                    ) = opcode_information.token
+                    if let (true, Some(test)) =
+                        (opcode_information.conditional_ret, opcode_information.flag_test)
                     {
                         self.branch_taken = self.test_flag(test);
                         if !self.test_flag(test) {
@@ -2002,17 +1982,15 @@ impl Z80 {
     /// Manage the specific treatment after the read_instruction
     /// TODO check if it does not belong to another Cycle (I'm pretty sure of that) !!!
     pub(crate) fn post_read_action(&mut self) {
-        let opcode_info = self.opcode_information.as_ref().unwrap();
-
-        match opcode_info.token.mnemonic() {
+        match self.opcode_information.unwrap().post_read {
             // OUTD/OTDR/OUTI/OTIR read FROM (HL): by the time this runs
             // (right after that read) HL's old value has already served
             // its purpose, so adjusting it immediately is safe.
-            Some(Mnemonic::Outd | Mnemonic::Otdr) => {
+            PostRead::DecHlDecB => {
                 self.reg16_mut(Reg16::Hl).dec();
                 self.reg8_mut(Reg8::B).dec();
             }
-            Some(Mnemonic::Outi | Mnemonic::Otir) => {
+            PostRead::IncHlDecB => {
                 self.reg16_mut(Reg16::Hl).inc();
                 self.reg8_mut(Reg8::B).dec();
             }
@@ -2024,11 +2002,11 @@ impl Z80 {
             // adjusted by the Ini/Ind/Inir/Indr handlers in
             // execute_opcode, which run once the write has already
             // latched its address (see MCycle::Write's T1 handler).
-            Some(Mnemonic::Ind | Mnemonic::Indr | Mnemonic::Ini | Mnemonic::Inir) => {
+            PostRead::DecB => {
                 self.reg8_mut(Reg8::B).dec();
             }
 
-            _ => {
+            PostRead::Nothing => {
                 // by default, there is nothing to
             }
         }
@@ -2547,16 +2525,11 @@ impl Z80 {
         let Some(info) = self.opcode_information() else {
             return;
         };
-        if matches!(info.read_address, AddressSource::Indexed(_)) {
-            self.memptr = address;
-        } else if info.read_from_pins {
-            match info.token.mnemonic() {
-                Some(Mnemonic::In | Mnemonic::Ini | Mnemonic::Inir) => {
-                    self.memptr = address.wrapping_add(1)
-                }
-                Some(Mnemonic::Ind | Mnemonic::Indr) => self.memptr = address.wrapping_sub(1),
-                _ => {}
-            }
+        match info.memptr_on_read {
+            MemptrOnRead::Keep => {}
+            MemptrOnRead::Address => self.memptr = address,
+            MemptrOnRead::AddressPlusOne => self.memptr = address.wrapping_add(1),
+            MemptrOnRead::AddressMinusOne => self.memptr = address.wrapping_sub(1),
         }
     }
 
@@ -3035,10 +3008,7 @@ impl Z80 {
                             // serve for call/jp/jr
                             // TODO check if it must serve for loop based instruction
                             // JP cc,nn and CALL cc,nn set MEMPTR to nn, taken or not
-                            if matches!(
-                                opcode_information.token.mnemonic(),
-                                Some(Mnemonic::Jp | Mnemonic::Call)
-                            ) {
+                            if opcode_information.jp_or_call {
                                 self.memptr = self.wz.value();
                             }
                             self.instruction_finished();
@@ -3221,7 +3191,7 @@ impl Z80 {
 
                 let opcode_information = self.opcode_information().unwrap();
 
-                if !opcode_information.compute_between_read_write() {
+                if !opcode_information.compute_between_read_write {
                     // Get the real address to put on the pins
                     let address = if opcode_information.write_on_stack() {
                         let base = self.get_write_address_from_opcode_information();

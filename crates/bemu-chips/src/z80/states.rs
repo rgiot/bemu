@@ -445,27 +445,11 @@ pub enum TState {
 pub(crate) mod opcode_key {
     use super::*;
 
-    const PREFIXES: [OpcodePrefix; 7] = [
-        OpcodePrefix::None,
-        OpcodePrefix::Dd,
-        OpcodePrefix::Fd,
-        OpcodePrefix::Cb,
-        OpcodePrefix::Ed,
-        OpcodePrefix::DdCb,
-        OpcodePrefix::FdCb,
-    ];
-
     pub fn serialize<S: serde::Serializer>(
         info: &Option<&'static OpcodeInformation>,
         s: S,
     ) -> Result<S::Ok, S::Error> {
-        let key = info.and_then(|info| {
-            PREFIXES.iter().find_map(|prefix| {
-                (0..=255u8)
-                    .find(|&op| std::ptr::eq(prefix.opcode_information(op), info))
-                    .map(|op| (*prefix, op))
-            })
-        });
+        let key = info.map(|info| (info.prefix, info.opcode));
         serde::Serialize::serialize(&key, s)
     }
 
@@ -503,8 +487,59 @@ pub struct OpcodeInformation {
     pub(crate) write_to_pins: bool,
     /// Flag test for conditional execution of instruction
     pub(crate) flag_test: Option<cpclib_asm::preamble::FlagTest>,
+    /// The opcode byte itself: with `prefix`, where this entry is in the tables.
+    pub(crate) opcode: u8,
+    /// Whether the read and write halves of this instruction share the
+    /// same address, so the address already on the pins after the read
+    /// can be reused for the write instead of recomputing it (true RMW,
+    /// e.g. `INC (HL)`, `RLC (HL)`). False for every instruction whose
+    /// read and write sides are on different buses or registers - the
+    /// LDx family (HL to DE) and the block I/O family (a port to/from
+    /// (HL), on the I/O bus for one side and the memory bus for the
+    /// other) - even though both still round-trip the byte through the
+    /// pins rather than computing anything from it.
+    pub(crate) compute_between_read_write: bool,
+    /// The instruction executes between its read and its write (read / operation / write).
+    pub(crate) execute_in_middle: bool,
+    /// OUTI/OUTD/OTIR/OTDR
+    pub(crate) block_output: bool,
+    /// IN r,(C) and INI/IND/INIR/INDR: the port is read a microsecond later than IN A,(n)
+    /// reads it (see `Z80::input_start_state`).
+    pub(crate) late_input: bool,
+    /// What the block I/O instructions do to HL and B right after their read.
+    pub(crate) post_read: PostRead,
+    /// What the first read of the instruction makes of MEMPTR.
+    pub(crate) memptr_on_read: MemptrOnRead,
+    /// RET cc: `flag_test` decides between a read of the stack and one internal T-state.
+    pub(crate) conditional_ret: bool,
+    /// JP and CALL: MEMPTR takes their address, taken or not.
+    pub(crate) jp_or_call: bool,
     //   /// Token just in case it is usefull (to be removed if not)
     pub token: Token,
+}
+
+/// What a block I/O instruction does right after its read (see `Z80::post_read_action`).
+#[derive(Debug, PartialEq, Copy, Clone)]
+pub(crate) enum PostRead {
+    Nothing,
+    /// OUTD/OTDR: HL and B decremented
+    DecHlDecB,
+    /// OUTI/OTIR: HL incremented, B decremented
+    IncHlDecB,
+    /// INI/IND/INIR/INDR: B decremented (HL moves once the byte is written)
+    DecB,
+}
+
+/// What the first read of an instruction makes of MEMPTR (see `Z80::memptr_on_read`).
+#[derive(Debug, PartialEq, Copy, Clone)]
+pub(crate) enum MemptrOnRead {
+    Keep,
+    /// (IX+d), (IY+d): the address read
+    Address,
+    /// IN, INI, INIR: the port plus 1
+    AddressPlusOne,
+    /// IND, INDR: the port minus 1
+    AddressMinusOne,
 }
 
 /// Where the CPU searches the address information to be put on the address line
@@ -568,37 +603,6 @@ impl OpcodeInformation {
     pub(crate) fn expect_write(&self) -> bool {
         self.nb_bytes_to_write != 0
     }
-
-    /// Whether the read and write halves of this instruction share the
-    /// same address, so the address already on the pins after the read
-    /// can be reused for the write instead of recomputing it (true RMW,
-    /// e.g. `INC (HL)`, `RLC (HL)`). False for every instruction whose
-    /// read and write sides are on different buses or registers - the
-    /// LDx family (HL to DE) and the block I/O family (a port to/from
-    /// (HL), on the I/O bus for one side and the memory bus for the
-    /// other) - even though both still round-trip the byte through the
-    /// pins rather than computing anything from it.
-    pub(crate) fn compute_between_read_write(&self) -> bool {
-        self.read_data == DataSource::Pins
-            && self.write_data == DataSource::Pins
-            && !matches!(
-                self.token.mnemonic(),
-                Some(
-                    Mnemonic::Ldd
-                        | Mnemonic::Lddr
-                        | Mnemonic::Ldi
-                        | Mnemonic::Ldir
-                        | Mnemonic::Ini
-                        | Mnemonic::Ind
-                        | Mnemonic::Inir
-                        | Mnemonic::Indr
-                        | Mnemonic::Outi
-                        | Mnemonic::Outd
-                        | Mnemonic::Otir
-                        | Mnemonic::Otdr
-                )
-            )
-    }
 }
 
 impl OpcodePrefix {
@@ -650,6 +654,44 @@ impl OpcodePrefix {
             _ => None,
         };
 
+        let mnemonic = token.mnemonic();
+        let compute_between_read_write = read_data == DataSource::Pins
+            && write_data == DataSource::Pins
+            && !matches!(
+                mnemonic,
+                Some(
+                    Mnemonic::Ldd
+                        | Mnemonic::Lddr
+                        | Mnemonic::Ldi
+                        | Mnemonic::Ldir
+                        | Mnemonic::Ini
+                        | Mnemonic::Ind
+                        | Mnemonic::Inir
+                        | Mnemonic::Indr
+                        | Mnemonic::Outi
+                        | Mnemonic::Outd
+                        | Mnemonic::Otir
+                        | Mnemonic::Otdr
+                )
+            );
+        let post_read = match mnemonic {
+            Some(Mnemonic::Outd | Mnemonic::Otdr) => PostRead::DecHlDecB,
+            Some(Mnemonic::Outi | Mnemonic::Otir) => PostRead::IncHlDecB,
+            Some(Mnemonic::Ind | Mnemonic::Indr | Mnemonic::Ini | Mnemonic::Inir) => PostRead::DecB,
+            _ => PostRead::Nothing,
+        };
+        let memptr_on_read = if matches!(read_address, AddressSource::Indexed(_)) {
+            MemptrOnRead::Address
+        } else if read_from_pins {
+            match mnemonic {
+                Some(Mnemonic::In | Mnemonic::Ini | Mnemonic::Inir) => MemptrOnRead::AddressPlusOne,
+                Some(Mnemonic::Ind | Mnemonic::Indr) => MemptrOnRead::AddressMinusOne,
+                _ => MemptrOnRead::Keep,
+            }
+        } else {
+            MemptrOnRead::Keep
+        };
+
         OpcodeInformation {
             prefix: *self,
             // Warning: for DD CB / FD CB this counts the displacement
@@ -663,8 +705,32 @@ impl OpcodePrefix {
             nb_bytes_to_write,
             read_from_pins,
             write_to_pins,
-            token,
             flag_test,
+            opcode,
+            compute_between_read_write,
+            execute_in_middle: compute_between_read_write && !token.is_output_opcode(),
+            block_output: matches!(
+                mnemonic,
+                Some(Mnemonic::Outi | Mnemonic::Outd | Mnemonic::Otir | Mnemonic::Otdr)
+            ),
+            late_input: matches!(
+                token,
+                Token::OpCode(Mnemonic::In, _, Some(DataAccess::PortC), _)
+                    | Token::OpCode(
+                        Mnemonic::Ini | Mnemonic::Ind | Mnemonic::Inir | Mnemonic::Indr,
+                        _,
+                        _,
+                        _
+                    )
+            ),
+            post_read,
+            memptr_on_read,
+            conditional_ret: matches!(
+                token,
+                Token::OpCode(Mnemonic::Ret, Some(DataAccess::FlagTest(_)), None, None)
+            ),
+            jp_or_call: matches!(mnemonic, Some(Mnemonic::Jp | Mnemonic::Call)),
+            token,
         }
     }
 }
@@ -884,6 +950,111 @@ mod test {
     use cpclib_asm::preamble::FlagTest;
 
     use super::*;
+
+    /// What the Z80 worked out of the token of the instruction each time it needed it is stored
+    /// in the tables: the same answers, for every opcode of every prefix.
+    #[test]
+    fn the_stored_facts_are_what_the_token_says() {
+        for prefix in OpcodePrefix::ALL {
+            for opcode in 0..=255u8 {
+                let info = prefix.opcode_information(opcode);
+                let token = crate::z80::decoder::template(prefix, opcode);
+                let context = format!("{prefix:?} {opcode:#04x} {token:?}");
+                assert_eq!((info.prefix, info.opcode), (prefix, opcode), "{context}");
+
+                // `OpcodeInformation::compute_between_read_write`
+                let compute_between_read_write = info.read_data == DataSource::Pins
+                    && info.write_data == DataSource::Pins
+                    && !matches!(
+                        token.mnemonic(),
+                        Some(
+                            Mnemonic::Ldd
+                                | Mnemonic::Lddr
+                                | Mnemonic::Ldi
+                                | Mnemonic::Ldir
+                                | Mnemonic::Ini
+                                | Mnemonic::Ind
+                                | Mnemonic::Inir
+                                | Mnemonic::Indr
+                                | Mnemonic::Outi
+                                | Mnemonic::Outd
+                                | Mnemonic::Otir
+                                | Mnemonic::Otdr
+                        )
+                    );
+                assert_eq!(info.compute_between_read_write, compute_between_read_write, "{context}");
+                // `Z80::must_execute_instruction_in_middle`
+                assert_eq!(
+                    info.execute_in_middle,
+                    compute_between_read_write && !token.is_output_opcode(),
+                    "{context}"
+                );
+                // `Z80::is_block_output`
+                assert_eq!(
+                    info.block_output,
+                    matches!(
+                        token.mnemonic(),
+                        Some(Mnemonic::Outi | Mnemonic::Outd | Mnemonic::Otir | Mnemonic::Otdr)
+                    ),
+                    "{context}"
+                );
+                // `Z80::input_start_state`
+                assert_eq!(
+                    info.late_input,
+                    matches!(
+                        Some(&token),
+                        Some(Token::OpCode(Mnemonic::In, _, Some(DataAccess::PortC), _))
+                            | Some(Token::OpCode(
+                                Mnemonic::Ini | Mnemonic::Ind | Mnemonic::Inir | Mnemonic::Indr,
+                                _,
+                                _,
+                                _
+                            ))
+                    ),
+                    "{context}"
+                );
+                // `Z80::post_read_action`
+                let post_read = match token.mnemonic() {
+                    Some(Mnemonic::Outd | Mnemonic::Otdr) => PostRead::DecHlDecB,
+                    Some(Mnemonic::Outi | Mnemonic::Otir) => PostRead::IncHlDecB,
+                    Some(Mnemonic::Ind | Mnemonic::Indr | Mnemonic::Ini | Mnemonic::Inir) => {
+                        PostRead::DecB
+                    }
+                    _ => PostRead::Nothing,
+                };
+                assert_eq!(info.post_read, post_read, "{context}");
+                // `Z80::memptr_on_read`
+                let memptr_on_read = if matches!(info.read_address, AddressSource::Indexed(_)) {
+                    MemptrOnRead::Address
+                } else if info.read_from_pins {
+                    match token.mnemonic() {
+                        Some(Mnemonic::In | Mnemonic::Ini | Mnemonic::Inir) => {
+                            MemptrOnRead::AddressPlusOne
+                        }
+                        Some(Mnemonic::Ind | Mnemonic::Indr) => MemptrOnRead::AddressMinusOne,
+                        _ => MemptrOnRead::Keep,
+                    }
+                } else {
+                    MemptrOnRead::Keep
+                };
+                assert_eq!(info.memptr_on_read, memptr_on_read, "{context}");
+                // `Z80::decode_step`: RET cc, and its test
+                match &token {
+                    Token::OpCode(Mnemonic::Ret, Some(DataAccess::FlagTest(test)), None, None) => {
+                        assert!(info.conditional_ret, "{context}");
+                        assert_eq!(info.flag_test, Some(*test), "{context}");
+                    }
+                    _ => assert!(!info.conditional_ret, "{context}"),
+                }
+                // `Z80::run_state`: JP cc and CALL cc not taken
+                assert_eq!(
+                    info.jp_or_call,
+                    matches!(token.mnemonic(), Some(Mnemonic::Jp | Mnemonic::Call)),
+                    "{context}"
+                );
+            }
+        }
+    }
 
     #[test]
     fn lookup_check_hl() {
@@ -1222,7 +1393,7 @@ mod test {
         assert_eq!(srl.read_data, DataSource::Pins);
         assert_eq!(srl.read_address, AddressSource::Register16(Reg16::Hl));
         assert_eq!(srl.write_address, AddressSource::Register16(Reg16::Hl));
-        assert!(srl.compute_between_read_write());
+        assert!(srl.compute_between_read_write);
     }
 
     #[test]
