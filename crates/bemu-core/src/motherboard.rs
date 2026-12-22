@@ -986,7 +986,7 @@ impl<V: VideoChips> Board<V> {
         }
         // the Gate Array's /ROMEN and /RAMRD: a memory read, from a ROM or from the RAM
         let (romen, ramrd) = self.video.ga_memory_pins();
-        let cursor = self.video.crtc().cursor();
+        let cursor = self.video.crtc().get_pin(CrtcPin::CURSOR);
         let Some(port) = self.expansion_port.as_deref_mut() else {
             return;
         };

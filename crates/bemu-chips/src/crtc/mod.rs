@@ -80,6 +80,9 @@ pub enum CrtcPin {
     RA2 = 1 << 33,
     RA3 = 1 << 34,
     RA4 = 1 << 35,
+
+    /// The cursor output (on the CPC it only goes to the expansion port).
+    CURSOR = 1 << 36,
 }
 
 impl From<CrtcPin> for u64 {
@@ -682,6 +685,8 @@ impl<C: CrtcChip> Crtc<C> {
         self.drive_display();
         self.core.drive_hs(self.chip.hs_output_delay_ticks());
         self.core.drive_vs(self.chip.vs_output_delay_ticks());
+        let cursor = self.cursor_shown();
+        self.core.set_pin(CrtcPin::CURSOR, cursor);
     }
 
     /// The CRTC 0 "last line of the frame" state (diagnostics).
@@ -1036,10 +1041,11 @@ impl<C: CrtcChip> Crtc<C> {
         }
     }
 
-    /// The CURSOR output (on the CPC, only on the expansion port: the PlayCity counts it): in
-    /// the displayed area, MA on R14:R15 and RA within R10..R11, as R10's bits 6-5 make it blink
-    /// (00 steady, 01 off, 10 every 16 fields, 11 every 32). The skew of R8 is not applied.
-    pub fn cursor(&self) -> bool {
+    /// The level of the CURSOR pin (on the CPC, only on the expansion port: the PlayCity counts
+    /// it): in the displayed area, MA on R14:R15 and RA within R10..R11, as R10's bits 6-5 make
+    /// it blink (00 steady, 01 off, 10 every 16 fields, 11 every 32). The skew of R8 is not
+    /// applied. The chip drives the pin with its other outputs (see `drive_pins`).
+    fn cursor_shown(&self) -> bool {
         if !self.core.display {
             return false;
         }
@@ -1752,6 +1758,34 @@ mod test {
         CrtcType::Crtc3,
         CrtcType::Crtc4,
     ];
+
+    /// The CURSOR pin is high on the character R14:R15 points to, on the lines R10 to R11 of
+    /// its row (R10's bits 6-5 at 00: no blink): once a line, 4 lines a frame here.
+    #[test]
+    fn the_cursor_pin_is_high_on_its_character() {
+        for kind in ALL_TYPES {
+            let mut crtc = crtc_with(
+                kind,
+                &[
+                    (0, 63), (1, 40), (2, 46), (3, 0x8e), (4, 38), (6, 25), (7, 30), (9, 7),
+                    (12, 0x30), (13, 0), (10, 2), (11, 5), (14, 0x30), (15, 45),
+                ],
+            );
+            // (a first frame for the chip to take its registers, then two counted)
+            let frame = 64 * 8 * 39;
+            let mut high = 0;
+            let mut columns = std::collections::BTreeSet::new();
+            for t in 0..3 * frame {
+                crtc.pre_tick();
+                if t >= frame && crtc.get_pin(CrtcPin::CURSOR) {
+                    high += 1;
+                    columns.insert(crtc.hcc);
+                }
+            }
+            assert_eq!(high, 2 * 4, "{kind:?}");
+            assert_eq!(columns.into_iter().collect::<Vec<_>>(), [5], "{kind:?}: &3000+45 is column 5 of row 1");
+        }
+    }
 
     /// C9 is a 5-bit counter: rows of 32 lines (R9=31) still end, on every CRTC
     /// (AMSpiriT Lite and CPCSE: 8 rows of 32 lines make a 256-line frame).
