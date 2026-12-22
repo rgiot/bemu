@@ -36,6 +36,10 @@ pub const GAMMA: f32 = 2.0;
 pub enum CrtProfile {
     /// Amstrad CTM644: slot mask, staggered triads.
     Ctm644,
+    /// One CTM644 in particular, its owner's ("Krusty"): the CTM's tube, with what was measured
+    /// on photographs of that monitor (validation/ctm_calibration) in place of what is eyeballed
+    /// or taken from other people's CTMs. See [`Self::curvature`].
+    CtmKrusty,
     /// Aperture grille (vertical wires): no gap between the vertical slots.
     Trinitron,
     /// Amstrad GT64 / GT65, the green monitors: the CTM's slot mask and scanlines in one green
@@ -48,7 +52,7 @@ pub enum CrtProfile {
 }
 
 impl CrtProfile {
-    pub const NAMES: &'static str = "ctm|trinitron|gt65|mm12|atari";
+    pub const NAMES: &'static str = "ctm|krusty|trinitron|gt65|mm12|atari";
 
     pub fn params(self) -> CrtParams {
         CrtParams::from_profile(self)
@@ -56,9 +60,17 @@ impl CrtProfile {
 
     /// The bulge of the tube's glass, `(kx, ky)` of [`Warp`] at curvature 1: the 14" monitors
     /// of the CPC (CTM644, GT65) curve both ways, the Trinitron's cylinder only across, the TV the
-    /// most. Eyeballed, not measured.
+    /// most. Eyeballed, not measured, but for Krusty's.
+    ///
+    /// Krusty's is measured on a photograph of the calibration grid (`krusty1/P1000798.JPG`,
+    /// taken from a little to the right of the axis): the outer horizontal lines of the 640 x
+    /// 200 picture bow outwards by 12 pixels of a half-height of 774 (-13.6 at the top, +10.9 at
+    /// the bottom), 1.1 % of the glass's half-height, which is `ky` = 0.022 for lines at 0.70 of
+    /// it that end at 0.85 of the half-width; the outer vertical lines are straight (-1.8 and
+    /// -1.0 pixels of 656, the same way on both sides: the camera's angle, not a bulge).
     pub fn curvature(self) -> (f32, f32) {
         match self {
+            CrtProfile::CtmKrusty => (0.0, 0.022),
             CrtProfile::Ctm644 | CrtProfile::Gt65 | CrtProfile::Mm12 => (0.025, 0.035),
             CrtProfile::Trinitron => (0.0, 0.025),
             CrtProfile::AtariColor => (0.035, 0.045),
@@ -129,6 +141,7 @@ impl FromStr for CrtProfile {
     fn from_str(s: &str) -> Result<Self, String> {
         match s {
             "ctm" => Ok(Self::Ctm644),
+            "krusty" | "ctmkrusty" => Ok(Self::CtmKrusty),
             "trinitron" => Ok(Self::Trinitron),
             "gt65" | "gt64" => Ok(Self::Gt65),
             "mm12" => Ok(Self::Mm12),
@@ -300,7 +313,9 @@ impl CrtParams {
         match profile {
             // what TuxAPE measured on photographs of a CTM: a blue gun a fifth of a pixel off and
             // wider, a beam finer at low light, a cold white
-            CrtProfile::Ctm644 => Self {
+            // (Krusty's photographs so far tell its glass only, see `CrtProfile::curvature`: the
+            // tube is the CTM's until better ones tell its colours)
+            CrtProfile::Ctm644 | CrtProfile::CtmKrusty => Self {
                 blue_shift: 0.4,
                 blue_width: 1.5,
                 beam_thin: 0.73,

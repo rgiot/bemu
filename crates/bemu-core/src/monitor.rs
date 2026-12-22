@@ -306,6 +306,24 @@ impl MonitorModel for Gt65 {
     }
 }
 
+/// One CTM 644 in particular, its owner's ("Krusty"): the CTM 644's behaviour, and the place
+/// for what is measured on that monitor (validation/ctm_calibration). Photographs of it show
+/// 47.3 usec of a line (3.85 before the 40 of a standard screen, 3.55 after) and 284 lines (46
+/// above the 200 of a standard screen, 38 below), where the picture made here is 48 usec by 272
+/// lines, a standard screen in its middle: not applied, the frame's size is one for every model.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CtmKrusty;
+
+impl MonitorModel for CtmKrusty {
+    const NAME: &'static str = "CTM 644 (Krusty)";
+    const PULLED_BY_OTHER_SYNCS: bool = Ctm644::PULLED_BY_OTHER_SYNCS;
+    const SYNC_ON_VIDEO: bool = Ctm644::SYNC_ON_VIDEO;
+
+    fn black_level(knob: u8) -> u8 {
+        Ctm644::black_level(knob)
+    }
+}
+
 /// The Amstrad MM12, the grey monitor of the Plus range. Nobody measured how it takes the sync
 /// pulses: until someone does, it is given the CTM 644's (a separate sync, the other pulses of
 /// a line pulling the picture) and a black ink at the knob's level. A model of its own, so what

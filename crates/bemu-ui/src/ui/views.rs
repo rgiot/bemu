@@ -1548,6 +1548,7 @@ pub(super) fn preferences(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &m
                 for (id, label) in [
                     ("video-rendering-raw", "Raw"),
                     ("video-rendering-ctm", "CTM"),
+                    ("video-rendering-krusty", "CTM Krusty"),
                     ("video-rendering-gt65", "GT64/65"),
                     ("video-rendering-mm12", "MM12"),
                     ("video-rendering-trinitron", "Trinitron"),
