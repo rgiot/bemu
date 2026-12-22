@@ -20,14 +20,23 @@ pub enum PalPin {
     GND = 1 << 8,
     CPU = 1 << 9,
 
+    /// The bank in the 64K the RAM answers with (the RAM's A15 and A14).
     A15_OUT = 1 << 12,
+    /// Low: the extra RAM answers (the page PAGE0-2 give).
     CAS1 = 1 << 13,
+    /// Low: the base 64K answers.
     CAS0 = 1 << 14,
 
     IOWR = 1 << 15,
 
     A14_OUT = 1 << 16,
     VDD = 1 << 17,
+
+    /// The extra RAM's 64K page (D3-D5 as latched): not on the real PAL, whose extra RAM is a
+    /// single page, like D3-D5 (see the enum's doc); a 512K card decodes them itself.
+    PAGE0 = 1 << 18,
+    PAGE1 = 1 << 19,
+    PAGE2 = 1 << 20,
 
     D0 = 1 << 32,
     D1 = 1 << 33,
@@ -184,17 +193,20 @@ impl Chip for Pal {
     }
 
     fn must_execute_tick(&self) -> bool {
-        // The RAM configuration is decoded on A15=0 only (A14 is ignored), so
-        // programs may write it through ports such as &01C4.
-        !self.get_pin(PalPin::A15) && self.get_pin(PalPin::IOWR)
+        true
     }
 
-    /// Retreive the MMR value and store it
+    /// Latch the MMR on an OUT to it, then drive the RAM's lines for the Z80's address.
     fn execute_tick(&mut self) {
-        let a = self.get_data_from_pins();
-        if (a & (1 << 7)) != 0 && (a & (1 << 6) != 0) {
-            self.mmr.set(a);
+        // The RAM configuration is decoded on A15=0 only (A14 is ignored), so
+        // programs may write it through ports such as &01C4.
+        if !self.get_pin(PalPin::A15) && self.get_pin(PalPin::IOWR) {
+            let a = self.get_data_from_pins();
+            if (a & (1 << 7)) != 0 && (a & (1 << 6) != 0) {
+                self.mmr.set(a);
+            }
         }
+        self.drive_outputs();
     }
 
     fn reset(&mut self) {
@@ -203,6 +215,47 @@ impl Chip for Pal {
 }
 
 impl Pal {
+    /// The RAM's lines for the quarter A15 and A14 give: the bank in the 64K, and which RAM
+    /// answers. (The real PAL passes the Gate Array's /CAS to /CAS0 or /CAS1; the board reads
+    /// the RAM on its own period, so the strobe is left out: CAS0 or CAS1 is low as if /CAS
+    /// were.)
+    fn drive_outputs(&mut self) {
+        let quarter = usize::from(self.get_pin(PalPin::A15)) << 1 | usize::from(self.get_pin(PalPin::A14));
+        let BankConfig(page, bank) = self.mmr.get_ram_configuration().0[quarter];
+        let bank = bank.index();
+        let extra = match page {
+            PageNumber::Base => None,
+            PageNumber::Page(page) | PageNumber::Expansion(page) => Some(page),
+        };
+        let page = extra.unwrap_or(0);
+        bemu_base::set_pins!(self, PalPin;
+            A15_OUT => bank & 2 != 0,
+            A14_OUT => bank & 1 != 0,
+            CAS0 => extra.is_some(),
+            CAS1 => extra.is_none(),
+            PAGE0 => page & 1 != 0,
+            PAGE1 => page & 2 != 0,
+            PAGE2 => page & 4 != 0,
+        );
+    }
+
+    /// The RAM bank the PAL's output pins select.
+    #[inline]
+    pub fn selected_bank(&self) -> BankConfig {
+        let bank = (usize::from(self.get_pin(PalPin::A15_OUT)) << 1
+            | usize::from(self.get_pin(PalPin::A14_OUT))) as u8;
+        let page = if self.get_pin(PalPin::CAS1) {
+            PageNumber::Base
+        } else {
+            PageNumber::Page(
+                u8::from(self.get_pin(PalPin::PAGE0))
+                    | u8::from(self.get_pin(PalPin::PAGE1)) << 1
+                    | u8::from(self.get_pin(PalPin::PAGE2)) << 2,
+            )
+        };
+        BankConfig(page, bank.into())
+    }
+
     /// The MMR as last written (`0xC0` | page bits | configuration).
     pub fn mmr(&self) -> u8 {
         self.mmr.0
@@ -246,6 +299,19 @@ mod test {
                 BankConfig(PageNumber::Base, BankNumber::Bank3),
             ])
         );
+
+        // the pins: the quarter in, the bank out
+        pal.mmr.set(0xc7 | 2 << 3);
+        for (quarter, expected) in [
+            (0, BankConfig(PageNumber::Base, BankNumber::Bank0)),
+            (1, BankConfig(PageNumber::Page(2), BankNumber::Bank3)),
+            (3, BankConfig(PageNumber::Base, BankNumber::Bank3)),
+        ] {
+            pal.set_pin(PalPin::A15, quarter & 2 != 0);
+            pal.set_pin(PalPin::A14, quarter & 1 != 0);
+            pal.tick();
+            assert_eq!(pal.selected_bank(), expected, "quarter {quarter}");
+        }
 
         pal.mmr.set(0xc7);
         assert_eq!(pal.mmr.memory_mapping(), MemoryMapping(3));

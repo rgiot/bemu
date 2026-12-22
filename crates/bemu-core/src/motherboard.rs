@@ -1194,7 +1194,7 @@ impl<V: VideoChips> Board<V> {
             byte
         };
         if !taken {
-            self.write_byte(addr, byte);
+            self.cpu_write_byte(addr, byte);
         }
         self.log_bus_write(addr, byte, previous);
     }
@@ -3042,17 +3042,50 @@ impl<V: VideoChips> Board<V> {
                 }
             }
         }
-        let MemoryConfig(roms, ram) = self.memory_config();
+        let config = self.cpu_memory_config(addr, rom);
+        self.memory.read(addr, &config, self.expansion_ram_source())
+    }
+
+    /// The memory a Z80 cycle at `addr` reaches, from the pins: a ROM when `rom` (the Gate
+    /// Array's /ROMEN low: the upper ROM in the last quarter, the lower one elsewhere), else
+    /// the RAM bank the PAL's pins select (no PAL on a 464: A15 and A14 go to the base 64K).
+    /// Only `addr`'s quarter of the configuration is meant: the others are the registers'.
+    fn cpu_memory_config(&self, addr: u16, rom: bool) -> MemoryConfig {
+        let MemoryConfig(roms, mut ram) = self.memory_config();
         let upper = addr >= 0xc000;
-        let config = MemoryConfig(
+        let quarter = usize::from(addr >> 14);
+        let mut bank = if self.ram_banking {
+            self.pal.selected_bank()
+        } else {
+            BankConfig(PageNumber::Base, (quarter as u8).into())
+        };
+        if let Some(expansion) = &self.large_ram_expansion {
+            // FITTED, NOT FROM PINS: a large RAM card's own bank bits (it watches the address
+            // bus for them), read from its state
+            bank = RamConfig([bank; 4])
+                .with_expansion_high_bits(expansion.ram_bank_high_bits())
+                .0[0];
+        }
+        debug_assert_eq!(bank, ram.0[quarter], "the PAL's pins and its MMR disagree at {addr:04X}");
+        ram.0[quarter] = bank;
+        MemoryConfig(
             RomConfig {
                 lower_rom: flag(rom && !upper),
                 upper_rom: flag(rom && upper),
                 ..roms
             },
             ram,
-        );
-        self.memory.read(addr, &config, self.expansion_ram_source())
+        )
+    }
+
+    /// A Z80 write: the CPC+'s register page, else the RAM bank the PAL's pins select.
+    fn cpu_write_byte(&mut self, addr: u16, byte: u8) {
+        if self.in_register_page(addr) {
+            self.write_byte(addr, byte);
+            return;
+        }
+        let config = self.cpu_memory_config(addr, false);
+        self.ram_write(addr, byte, &config);
     }
 
     /// Debug/diagnostic: one byte of a physical RAM bank, whatever the
