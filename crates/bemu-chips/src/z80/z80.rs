@@ -2892,15 +2892,7 @@ mod test {
         cpu.pc.set(0x1234);
         cpu.reg8_mut(Reg8::A).set(0xff);
 
-        force_front(&mut cpu);
-
-        cpu.set_pin(Z80Pin::Neg_MREQ, true);
-        cpu.set_pin(Z80Pin::Neg_RD, true);
-        cpu.set_pin(Z80Pin::Neg_WAIT, true);
-        cpu.set_pin(Z80Pin::Neg_M1, true);
-        cpu.set_pin(Z80Pin::Neg_RFSH, true);
-        cpu.set_pin(Z80Pin::Neg_IORQ, true);
-        cpu.set_pin(Z80Pin::Neg_WR, true);
+        idle_bus(&mut cpu);
 
         // Get opcode
         assert_eq!(cpu.next_state, MCycle::NEW_OPCODE);
@@ -3019,15 +3011,7 @@ mod test {
         let mut cpu = Z80::default();
         cpu.pc.set(0x1234);
 
-        force_front(&mut cpu);
-
-        cpu.set_pin(Z80Pin::Neg_MREQ, true);
-        cpu.set_pin(Z80Pin::Neg_RD, true);
-        cpu.set_pin(Z80Pin::Neg_WAIT, true);
-        cpu.set_pin(Z80Pin::Neg_M1, true);
-        cpu.set_pin(Z80Pin::Neg_RFSH, true);
-        cpu.set_pin(Z80Pin::Neg_IORQ, true);
-        cpu.set_pin(Z80Pin::Neg_WR, true);
+        idle_bus(&mut cpu);
 
         assert_eq!(cpu.next_state, MCycle::NEW_OPCODE);
 
@@ -3065,212 +3049,102 @@ mod test {
         cpu.set_pin(Z80Pin::Neg_CLK, true);
     }
 
-    fn test_byte_FetchOpcode(cpu: &mut Z80, byte: u8) {
-        let pc_base = cpu.reg16(Reg16::Pc).get();
+    /// The clock up, the bus between two cycles: every control pin high, /WAIT included.
+    fn idle_bus(cpu: &mut Z80) {
         force_front(cpu);
+        for pin in [
+            Z80Pin::Neg_MREQ,
+            Z80Pin::Neg_RD,
+            Z80Pin::Neg_WAIT,
+            Z80Pin::Neg_M1,
+            Z80Pin::Neg_RFSH,
+            Z80Pin::Neg_IORQ,
+            Z80Pin::Neg_WR,
+        ] {
+            cpu.set_pin(pin, true);
+        }
+    }
 
-        cpu.set_pin(Z80Pin::Neg_MREQ, true);
-        cpu.set_pin(Z80Pin::Neg_RD, true);
-        cpu.set_pin(Z80Pin::Neg_WAIT, true);
-        cpu.set_pin(Z80Pin::Neg_M1, true);
-        cpu.set_pin(Z80Pin::Neg_RFSH, true);
-        cpu.set_pin(Z80Pin::Neg_IORQ, true);
-        cpu.set_pin(Z80Pin::Neg_WR, true);
+    /// The six control pins the Z80 drives, in one line: the ones named are active (low), the
+    /// others are not.
+    macro_rules! assert_bus {
+        ($cpu:expr; $($active:ident),*) => {{
+            let active: &[Z80Pin] = &[$(Z80Pin::$active),*];
+            for pin in [
+                Z80Pin::Neg_MREQ,
+                Z80Pin::Neg_M1,
+                Z80Pin::Neg_RD,
+                Z80Pin::Neg_IORQ,
+                Z80Pin::Neg_WR,
+                Z80Pin::Neg_RFSH,
+            ] {
+                assert_eq!($cpu.get_pin(pin), !active.contains(&pin), "{pin:?}");
+            }
+        }};
+    }
 
-        assert!(cpu.is_activated());
-        assert_eq!(cpu.next_state, MCycle::NEW_OPCODE);
+    /// The fetch of one byte at `address`, the Gate Array holding /WAIT for a T-state on its T2:
+    /// the pins and the state on each T-state. `nb` is 0 for an opcode or a prefix (an M1 cycle
+    /// of four T-states, the last one decoding or executing), 1 for an operand (an ordinary
+    /// read of three).
+    fn fetch(cpu: &mut Z80, byte: u8, address: u16, nb: u8, prefix: OpcodePrefix) {
+        let at = |t| MCycle::FetchOpcode(t, nb, prefix);
+        let check_bus = |cpu: &Z80| {
+            if nb == 0 {
+                assert_bus!(cpu; Neg_MREQ, Neg_M1, Neg_RD);
+            } else {
+                // the operand is an ordinary read: no /M1
+                assert_bus!(cpu; Neg_MREQ, Neg_RD);
+            }
+        };
+
+        assert_eq!(cpu.next_state, at(TState::T1));
         cpu.tick();
-        let addr = cpu.get_address_from_pins();
-        assert_eq!(addr, pc_base);
-        assert_eq!(cpu.pc.get(), pc_base + 1);
-        assert!(!cpu.get_pin(Z80Pin::Neg_MREQ));
-        assert!(!cpu.get_pin(Z80Pin::Neg_M1));
-        assert!(!cpu.get_pin(Z80Pin::Neg_RD));
-        assert!(cpu.get_pin(Z80Pin::Neg_IORQ));
-        assert!(cpu.get_pin(Z80Pin::Neg_WR));
-        assert!(cpu.get_pin(Z80Pin::Neg_RFSH));
-
-        assert_eq!(
-            cpu.next_state,
-            MCycle::FetchOpcode(TState::T2, 0, OpcodePrefix::None)
-        );
+        assert_eq!(cpu.get_address_from_pins(), address);
+        assert_eq!(cpu.pc.get(), address + 1);
+        check_bus(cpu);
+        assert_eq!(cpu.next_state, at(TState::T2));
 
         // GA set wait
         cpu.set_pin(Z80Pin::Neg_WAIT, false);
         cpu.tick();
-        assert_eq!(cpu.pc.get(), pc_base + 1);
-        assert_eq!(
-            cpu.next_state,
-            MCycle::FetchOpcode(TState::T2, 0, OpcodePrefix::None)
-        );
-        assert!(!cpu.get_pin(Z80Pin::Neg_MREQ));
-        assert!(!cpu.get_pin(Z80Pin::Neg_M1));
-        assert!(!cpu.get_pin(Z80Pin::Neg_RD));
-        assert!(cpu.get_pin(Z80Pin::Neg_IORQ));
-        assert!(cpu.get_pin(Z80Pin::Neg_WR));
-        assert!(cpu.get_pin(Z80Pin::Neg_RFSH));
+        assert_eq!(cpu.pc.get(), address + 1);
+        assert_eq!(cpu.next_state, at(TState::T2));
+        check_bus(cpu);
 
         // Byte is available
         cpu.set_pin(Z80Pin::Neg_WAIT, true);
         cpu.set_data_on_pins(byte);
         cpu.tick();
-        assert_eq!(
-            cpu.next_state,
-            MCycle::FetchOpcode(TState::T3, 0, OpcodePrefix::None)
-        );
+        assert_eq!(cpu.next_state, at(TState::T3));
 
+        // (the operand byte is a memory read: its T3 ends it)
         cpu.tick();
-        assert_eq!(
-            cpu.next_state,
-            MCycle::FetchOpcode(TState::T4, 0, OpcodePrefix::None)
-        );
+        if nb == 0 {
+            assert_eq!(cpu.next_state, at(TState::T4));
+            cpu.tick();
+        }
+    }
 
-        cpu.tick();
+    fn test_byte_FetchOpcode(cpu: &mut Z80, byte: u8) {
+        let pc_base = cpu.reg16(Reg16::Pc).get();
+        idle_bus(cpu);
+        assert!(cpu.is_activated());
+
+        fetch(cpu, byte, pc_base, 0, OpcodePrefix::None);
         assert_eq!(cpu.next_state, MCycle::NEW_OPCODE);
     }
 
     fn test_byte_FetchOpcodeRead(cpu: &mut Z80, byte: u8, data: u8) {
         let pc_base = cpu.reg16(Reg16::Pc).get();
-        force_front(cpu);
+        idle_bus(cpu);
 
-        cpu.set_pin(Z80Pin::Neg_MREQ, true);
-        cpu.set_pin(Z80Pin::Neg_RD, true);
-        cpu.set_pin(Z80Pin::Neg_WAIT, true);
-        cpu.set_pin(Z80Pin::Neg_M1, true);
-        cpu.set_pin(Z80Pin::Neg_RFSH, true);
-        cpu.set_pin(Z80Pin::Neg_IORQ, true);
-        cpu.set_pin(Z80Pin::Neg_WR, true);
-
-        assert_eq!(cpu.next_state, MCycle::NEW_OPCODE);
-        cpu.tick();
-        let addr = cpu.get_address_from_pins();
-        assert_eq!(addr, pc_base);
-        assert_eq!(cpu.pc.get(), pc_base + 1);
-        assert!(!cpu.get_pin(Z80Pin::Neg_MREQ));
-        assert!(!cpu.get_pin(Z80Pin::Neg_M1));
-        assert!(!cpu.get_pin(Z80Pin::Neg_RD));
-        assert!(cpu.get_pin(Z80Pin::Neg_IORQ));
-        assert!(cpu.get_pin(Z80Pin::Neg_WR));
-        assert!(cpu.get_pin(Z80Pin::Neg_RFSH));
-
-        assert_eq!(
-            cpu.next_state,
-            MCycle::FetchOpcode(TState::T2, 0, OpcodePrefix::None)
-        );
-
-        // GA set wait
-        cpu.set_pin(Z80Pin::Neg_WAIT, false);
-        cpu.tick();
-        assert_eq!(cpu.pc.get(), pc_base + 1);
-        assert_eq!(
-            cpu.next_state,
-            MCycle::FetchOpcode(TState::T2, 0, OpcodePrefix::None)
-        );
-        assert!(!cpu.get_pin(Z80Pin::Neg_MREQ));
-        assert!(!cpu.get_pin(Z80Pin::Neg_M1));
-        assert!(!cpu.get_pin(Z80Pin::Neg_RD));
-        assert!(cpu.get_pin(Z80Pin::Neg_IORQ));
-        assert!(cpu.get_pin(Z80Pin::Neg_WR));
-        assert!(cpu.get_pin(Z80Pin::Neg_RFSH));
-
-        // Byte is available
-        cpu.set_pin(Z80Pin::Neg_WAIT, true);
-        cpu.set_data_on_pins(byte);
-        cpu.tick();
-        assert_eq!(
-            cpu.next_state,
-            MCycle::FetchOpcode(TState::T3, 0, OpcodePrefix::None)
-        );
-
-        cpu.tick();
-        assert_eq!(
-            cpu.next_state,
-            MCycle::FetchOpcode(TState::T4, 0, OpcodePrefix::None)
-        );
-
-        cpu.tick(); // execute
+        fetch(cpu, byte, pc_base, 0, OpcodePrefix::None); // execute
         assert_eq!(cpu.next_state, MCycle::Read(TState::T1, 0));
 
         // TODO add assertions there
         cpu.tick();
         cpu.set_data_on_pins(data);
-        cpu.tick();
-        cpu.tick();
-        cpu.tick();
-    }
-
-    #[allow(dead_code)] // for an instruction reading two bytes; none tested yet
-    fn test_byte_FetchOpcodeRead2(cpu: &mut Z80, byte: u8, data: u8, data2: u8) {
-        let pc_base = cpu.reg16(Reg16::Pc).get();
-        force_front(cpu);
-
-        cpu.set_pin(Z80Pin::Neg_MREQ, true);
-        cpu.set_pin(Z80Pin::Neg_RD, true);
-        cpu.set_pin(Z80Pin::Neg_WAIT, true);
-        cpu.set_pin(Z80Pin::Neg_M1, true);
-        cpu.set_pin(Z80Pin::Neg_RFSH, true);
-        cpu.set_pin(Z80Pin::Neg_IORQ, true);
-        cpu.set_pin(Z80Pin::Neg_WR, true);
-
-        assert_eq!(cpu.next_state, MCycle::NEW_OPCODE);
-        cpu.tick();
-        let addr = cpu.get_address_from_pins();
-        assert_eq!(addr, pc_base);
-        assert_eq!(cpu.pc.get(), pc_base + 1);
-        assert!(!cpu.get_pin(Z80Pin::Neg_MREQ));
-        assert!(!cpu.get_pin(Z80Pin::Neg_M1));
-        assert!(!cpu.get_pin(Z80Pin::Neg_RD));
-        assert!(cpu.get_pin(Z80Pin::Neg_IORQ));
-        assert!(cpu.get_pin(Z80Pin::Neg_WR));
-        assert!(cpu.get_pin(Z80Pin::Neg_RFSH));
-
-        assert_eq!(
-            cpu.next_state,
-            MCycle::FetchOpcode(TState::T2, 0, OpcodePrefix::None)
-        );
-
-        // GA set wait
-        cpu.set_pin(Z80Pin::Neg_WAIT, false);
-        cpu.tick();
-        assert_eq!(cpu.pc.get(), pc_base + 1);
-        assert_eq!(
-            cpu.next_state,
-            MCycle::FetchOpcode(TState::T2, 0, OpcodePrefix::None)
-        );
-        assert!(!cpu.get_pin(Z80Pin::Neg_MREQ));
-        assert!(!cpu.get_pin(Z80Pin::Neg_M1));
-        assert!(!cpu.get_pin(Z80Pin::Neg_RD));
-        assert!(cpu.get_pin(Z80Pin::Neg_IORQ));
-        assert!(cpu.get_pin(Z80Pin::Neg_WR));
-        assert!(cpu.get_pin(Z80Pin::Neg_RFSH));
-
-        // Byte is available
-        cpu.set_pin(Z80Pin::Neg_WAIT, true);
-        cpu.set_data_on_pins(byte);
-        cpu.tick();
-        assert_eq!(
-            cpu.next_state,
-            MCycle::FetchOpcode(TState::T3, 0, OpcodePrefix::None)
-        );
-
-        cpu.tick();
-        assert_eq!(
-            cpu.next_state,
-            MCycle::FetchOpcode(TState::T4, 0, OpcodePrefix::None)
-        );
-
-        cpu.tick(); // execute
-        assert_eq!(cpu.next_state, MCycle::Read(TState::T1, 0));
-
-        // TODO add assertions there
-        cpu.tick();
-        cpu.set_data_on_pins(data);
-        cpu.tick();
-        cpu.tick();
-
-        // TODO add assertions there
-        cpu.tick();
-        cpu.set_data_on_pins(data2);
         cpu.tick();
         cpu.tick();
         cpu.tick();
@@ -3278,114 +3152,10 @@ mod test {
 
     fn test_byte_FetchOpcode2(cpu: &mut Z80, byte1: u8, byte2: u8) {
         let pc_base = cpu.reg16(Reg16::Pc).get();
-        force_front(cpu);
+        idle_bus(cpu);
 
-        cpu.set_pin(Z80Pin::Neg_MREQ, true);
-        cpu.set_pin(Z80Pin::Neg_RD, true);
-        cpu.set_pin(Z80Pin::Neg_WAIT, true);
-        cpu.set_pin(Z80Pin::Neg_M1, true);
-        cpu.set_pin(Z80Pin::Neg_RFSH, true);
-        cpu.set_pin(Z80Pin::Neg_IORQ, true);
-        cpu.set_pin(Z80Pin::Neg_WR, true);
-
-        assert_eq!(cpu.next_state, MCycle::NEW_OPCODE);
-        cpu.tick();
-        let addr = cpu.get_address_from_pins();
-        assert_eq!(addr, pc_base);
-        assert_eq!(cpu.pc.get(), pc_base + 1);
-        assert!(!cpu.get_pin(Z80Pin::Neg_MREQ));
-        assert!(!cpu.get_pin(Z80Pin::Neg_M1));
-        assert!(!cpu.get_pin(Z80Pin::Neg_RD));
-        assert!(cpu.get_pin(Z80Pin::Neg_IORQ));
-        assert!(cpu.get_pin(Z80Pin::Neg_WR));
-        assert!(cpu.get_pin(Z80Pin::Neg_RFSH));
-
-        assert_eq!(
-            cpu.next_state,
-            MCycle::FetchOpcode(TState::T2, 0, OpcodePrefix::None)
-        );
-
-        // GA set wait
-        cpu.set_pin(Z80Pin::Neg_WAIT, false);
-        cpu.tick();
-        assert_eq!(cpu.pc.get(), pc_base + 1);
-        assert_eq!(
-            cpu.next_state,
-            MCycle::FetchOpcode(TState::T2, 0, OpcodePrefix::None)
-        );
-        assert!(!cpu.get_pin(Z80Pin::Neg_MREQ));
-        assert!(!cpu.get_pin(Z80Pin::Neg_M1));
-        assert!(!cpu.get_pin(Z80Pin::Neg_RD));
-        assert!(cpu.get_pin(Z80Pin::Neg_IORQ));
-        assert!(cpu.get_pin(Z80Pin::Neg_WR));
-        assert!(cpu.get_pin(Z80Pin::Neg_RFSH));
-
-        // Byte is available
-        cpu.set_pin(Z80Pin::Neg_WAIT, true);
-        cpu.set_data_on_pins(byte1);
-        cpu.tick();
-        assert_eq!(
-            cpu.next_state,
-            MCycle::FetchOpcode(TState::T3, 0, OpcodePrefix::None)
-        );
-
-        cpu.tick();
-        assert_eq!(
-            cpu.next_state,
-            MCycle::FetchOpcode(TState::T4, 0, OpcodePrefix::None)
-        );
-
-        cpu.tick();
-        assert_eq!(
-            cpu.next_state,
-            MCycle::FetchOpcode(TState::T1, 1, OpcodePrefix::None)
-        );
-
-        cpu.tick();
-        let addr = cpu.get_address_from_pins();
-        assert_eq!(addr, pc_base + 1);
-        assert_eq!(cpu.pc.get(), pc_base + 2);
-        assert!(!cpu.get_pin(Z80Pin::Neg_MREQ));
-        assert!(
-            cpu.get_pin(Z80Pin::Neg_M1),
-            "the operand is an ordinary read: no /M1"
-        );
-        assert!(!cpu.get_pin(Z80Pin::Neg_RD));
-        assert!(cpu.get_pin(Z80Pin::Neg_IORQ));
-        assert!(cpu.get_pin(Z80Pin::Neg_WR));
-        assert!(cpu.get_pin(Z80Pin::Neg_RFSH));
-
-        assert_eq!(
-            cpu.next_state,
-            MCycle::FetchOpcode(TState::T2, 1, OpcodePrefix::None)
-        );
-
-        // GA set wait
-        cpu.set_pin(Z80Pin::Neg_WAIT, false);
-        cpu.tick();
-        assert_eq!(cpu.pc.get(), pc_base + 2);
-        assert_eq!(
-            cpu.next_state,
-            MCycle::FetchOpcode(TState::T2, 1, OpcodePrefix::None)
-        );
-        assert!(!cpu.get_pin(Z80Pin::Neg_MREQ));
-        assert!(cpu.get_pin(Z80Pin::Neg_M1));
-        assert!(!cpu.get_pin(Z80Pin::Neg_RD));
-        assert!(cpu.get_pin(Z80Pin::Neg_IORQ));
-        assert!(cpu.get_pin(Z80Pin::Neg_WR));
-        assert!(cpu.get_pin(Z80Pin::Neg_RFSH));
-
-        // Byte is available
-        cpu.set_pin(Z80Pin::Neg_WAIT, true);
-        cpu.set_data_on_pins(byte2);
-        cpu.tick();
-        assert_eq!(
-            cpu.next_state,
-            MCycle::FetchOpcode(TState::T3, 1, OpcodePrefix::None)
-        );
-
-        // (the operand byte is a memory read: its T3 ends it)
-        cpu.tick();
+        fetch(cpu, byte1, pc_base, 0, OpcodePrefix::None);
+        fetch(cpu, byte2, pc_base + 1, 1, OpcodePrefix::None);
         assert_eq!(cpu.next_state, MCycle::NEW_OPCODE);
     }
 
@@ -3396,101 +3166,10 @@ mod test {
         };
 
         let pc_base = cpu.reg16(Reg16::Pc).get();
-        force_front(cpu);
+        idle_bus(cpu);
 
-        cpu.set_pin(Z80Pin::Neg_MREQ, true);
-        cpu.set_pin(Z80Pin::Neg_RD, true);
-        cpu.set_pin(Z80Pin::Neg_WAIT, true);
-        cpu.set_pin(Z80Pin::Neg_M1, true);
-        cpu.set_pin(Z80Pin::Neg_RFSH, true);
-        cpu.set_pin(Z80Pin::Neg_IORQ, true);
-        cpu.set_pin(Z80Pin::Neg_WR, true);
-
-        assert_eq!(cpu.next_state, MCycle::NEW_OPCODE);
-        cpu.tick();
-        let addr = cpu.get_address_from_pins();
-        assert_eq!(addr, pc_base);
-        assert_eq!(cpu.pc.get(), pc_base + 1);
-        assert!(!cpu.get_pin(Z80Pin::Neg_MREQ));
-        assert!(!cpu.get_pin(Z80Pin::Neg_M1));
-        assert!(!cpu.get_pin(Z80Pin::Neg_RD));
-        assert!(cpu.get_pin(Z80Pin::Neg_IORQ));
-        assert!(cpu.get_pin(Z80Pin::Neg_WR));
-        assert!(cpu.get_pin(Z80Pin::Neg_RFSH));
-
-        assert_eq!(
-            cpu.next_state,
-            MCycle::FetchOpcode(TState::T2, 0, OpcodePrefix::None)
-        );
-
-        // GA set wait
-        cpu.set_pin(Z80Pin::Neg_WAIT, false);
-        cpu.tick();
-        assert_eq!(cpu.pc.get(), pc_base + 1);
-        assert_eq!(
-            cpu.next_state,
-            MCycle::FetchOpcode(TState::T2, 0, OpcodePrefix::None)
-        );
-        assert!(!cpu.get_pin(Z80Pin::Neg_MREQ));
-        assert!(!cpu.get_pin(Z80Pin::Neg_M1));
-        assert!(!cpu.get_pin(Z80Pin::Neg_RD));
-        assert!(cpu.get_pin(Z80Pin::Neg_IORQ));
-        assert!(cpu.get_pin(Z80Pin::Neg_WR));
-        assert!(cpu.get_pin(Z80Pin::Neg_RFSH));
-
-        // Byte is available
-        cpu.set_pin(Z80Pin::Neg_WAIT, true);
-        cpu.set_data_on_pins(byte1);
-        cpu.tick();
-        assert_eq!(
-            cpu.next_state,
-            MCycle::FetchOpcode(TState::T3, 0, OpcodePrefix::None)
-        );
-
-        cpu.tick();
-        assert_eq!(
-            cpu.next_state,
-            MCycle::FetchOpcode(TState::T4, 0, OpcodePrefix::None)
-        );
-
-        cpu.tick();
-        assert_eq!(cpu.next_state, MCycle::FetchOpcode(TState::T1, 0, prefix));
-
-        cpu.tick();
-        let addr = cpu.get_address_from_pins();
-        assert_eq!(addr, pc_base + 1);
-        assert_eq!(cpu.pc.get(), pc_base + 2);
-        assert!(!cpu.get_pin(Z80Pin::Neg_MREQ));
-        assert!(!cpu.get_pin(Z80Pin::Neg_M1));
-        assert!(!cpu.get_pin(Z80Pin::Neg_RD));
-        assert!(cpu.get_pin(Z80Pin::Neg_IORQ));
-        assert!(cpu.get_pin(Z80Pin::Neg_WR));
-        assert!(cpu.get_pin(Z80Pin::Neg_RFSH));
-
-        assert_eq!(cpu.next_state, MCycle::FetchOpcode(TState::T2, 0, prefix));
-
-        // GA set wait
-        cpu.set_pin(Z80Pin::Neg_WAIT, false);
-        cpu.tick();
-        assert_eq!(cpu.pc.get(), pc_base + 2);
-        assert_eq!(cpu.next_state, MCycle::FetchOpcode(TState::T2, 0, prefix));
-        assert!(!cpu.get_pin(Z80Pin::Neg_MREQ));
-        assert!(!cpu.get_pin(Z80Pin::Neg_M1));
-        assert!(!cpu.get_pin(Z80Pin::Neg_RD));
-        assert!(cpu.get_pin(Z80Pin::Neg_IORQ));
-        assert!(cpu.get_pin(Z80Pin::Neg_WR));
-        assert!(cpu.get_pin(Z80Pin::Neg_RFSH));
-
-        // Byte is available
-        cpu.set_pin(Z80Pin::Neg_WAIT, true);
-        cpu.set_data_on_pins(byte2);
-        cpu.tick();
-        assert_eq!(cpu.next_state, MCycle::FetchOpcode(TState::T3, 0, prefix));
-
-        cpu.tick();
-        assert_eq!(cpu.next_state, MCycle::FetchOpcode(TState::T4, 0, prefix));
-
-        cpu.tick();
+        fetch(cpu, byte1, pc_base, 0, OpcodePrefix::None);
+        fetch(cpu, byte2, pc_base + 1, 0, prefix);
         assert_eq!(cpu.next_state, MCycle::NEW_OPCODE);
     }
 
