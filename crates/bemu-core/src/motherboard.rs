@@ -149,10 +149,6 @@ pub struct Board<V> {
     /// TRANSITION (Gate Array of the schematic): the byte the RAM put out on the last video
     /// /CAS, which the Gate Array latches two or three periods later.
     video_read: u8,
-    /// Ticks the CPU's I/O cycle has been held by the ASIC (a DMA LOAD on the PSG), and whether
-    /// the PSG was seen held since.
-    io_hold_ticks: u32,
-    io_hold_seen_busy: bool,
     /// The byte latched onto the data bus for the currently active input
     /// cycle (see `io_read_serviced`) - held steady and reused across the
     /// cycle's repeated ticks instead of re-deriving it (which would
@@ -277,13 +273,11 @@ impl<V: VideoChips> Default for Board<V> {
             last_traced_pc: 0,
             io_read_serviced: false,
             floating_bus: 0xff,
-            io_hold_ticks: 0,
             memory_written: None,
             memory_read_served: false,
             input_granted: false,
             write_pending: None,
             video_read: 0xff,
-            io_hold_seen_busy: false,
             cached_input_byte: 0xff,
             input_ticks: 0,
             psg: Default::default(),
@@ -1175,44 +1169,18 @@ impl<V: VideoChips> Board<V> {
         self.restart();
     }
 
-    /// CHEAT (pins only): the ASIC is told the port of an I/O cycle before the Z80 puts it on
-    /// the address bus (`Z80::io_cycle_starting` reads the Z80's next state). A real ASIC pulls
-    /// /WAIT once it sees /IORQ and the address, and the Z80 samples it in the cycle's TW; the
-    /// Z80 of the emulator cannot stretch an I/O cycle it has begun (its waits are computed
-    /// when the instruction starts, see `z80/tstates.rs`). To be dropped with that. So the board
-    /// stops the Z80 outright (`Z80::hold`), not through its /WAIT pin, which only the Gate
-    /// Array's READY drives.
-    ///
-    /// The CPC+ ASIC holds /WAIT on an I/O cycle to the PPI (A11 low) while a DMA LOAD has the
-    /// PSG, before the port sees it, in whole microseconds, until the LOAD lets the PSG go (see
-    /// [`bemu_chips::asic::Asic::psg_busy`]).
-    fn hold_io_for_the_asic(&mut self) {
-        let Some(asic) = &mut self.asic else {
-            return;
-        };
-        let held = self.io_hold_ticks != 0;
-        let hold = if held {
-            let busy = asic.psg_busy();
-            self.io_hold_seen_busy |= busy;
-            busy || !self.io_hold_seen_busy || !self.io_hold_ticks.is_multiple_of(4)
-        } else {
-            let hold = asic.psg_busy()
-                && self
-                    .cpu
-                    .io_cycle_starting()
-                    .is_some_and(|port| port & 0x0800 == 0);
-            if hold {
-                asic.psg_access_starts();
-            }
-            self.io_hold_seen_busy = asic.psg_busy();
-            hold
-        };
-        if hold {
-            self.io_hold_ticks += 1;
-        } else if held {
-            self.io_hold_ticks = 0;
+    /// The CPC+ ASIC watches the Z80's pins on each of its clocks, as the Z80 leaves them: it
+    /// pulls /WAIT (wired with the Gate Array's READY, see `sync_chips_pins`) on an I/O cycle to
+    /// the PPI while a DMA LOAD has the PSG, and does not select its PPI from the tick /IORQ
+    /// falls (see [`bemu_chips::asic::Asic::io_wait_n`]).
+    fn asic_watches_io(&mut self) {
+        if let Some(asic) = &mut self.asic {
+            asic.io_wait_n(
+                self.cpu.get_pin(Z80Pin::Neg_IORQ),
+                self.cpu.get_pin(Z80Pin::Neg_M1),
+                self.cpu.get_pin(Z80Pin::A11),
+            );
         }
-        self.cpu.hold(hold);
     }
 
     /// A memory write of the CPU reaches memory (and the debugger's bus log).
@@ -1423,8 +1391,8 @@ impl<V: VideoChips> Board<V> {
             self.cpu.falling_edge();
         }
         if self.cpu.is_activated() {
-            self.hold_io_for_the_asic();
             self.cpu.tick(); // Virtually uses 4 cycles
+            self.asic_watches_io();
             self.t_state_counter.inc();
 
             // a microsecond counts from its first T-state: an instruction that ends inside one
@@ -1993,10 +1961,12 @@ impl<V: VideoChips> Board<V> {
         // ever changes, these gates would need revisiting.
         // Only the CPU's bus lines count (not CLK, which the GA toggles every 2 ticks, nor the
         // INT/WAIT/HALT lines): they are all the CPU-sourced block below copies or derives from
+        // (and the CPC+ ASIC's hold of an I/O cycle, which selects its PPI or not, see
+        // `asic_watches_io`)
         let cpu_changed = {
             let &PinsBuffer(previous, current) = self.cpu.pins_buffer();
             (previous ^ current) & CPU_BUS_PINS != 0
-        };
+        } || self.asic.as_ref().is_some_and(|asic| asic.io_hold_changed());
         // (the Gate Array has no pins kept: its outputs are read each tick)
         let ga_changed = true;
         let crtc_changed = self.video.crtc().any_pin_changed();
@@ -2026,7 +1996,10 @@ impl<V: VideoChips> Board<V> {
         if ga_changed {
             self.cpu.set_pin(Z80Pin::Neg_CLK, self.video.ga_phi());
             self.cpu.set_pin(Z80Pin::Neg_INT, self.video.ga_int_n());
-            self.cpu.set_pin(Z80Pin::Neg_WAIT, self.video.ga_ready());
+            // (/WAIT is wired: the CPC+ ASIC pulls it too, see `asic_watches_io`)
+            let asic_wait_n = !self.asic.as_ref().is_some_and(|asic| asic.holds_io());
+            self.cpu
+                .set_pin(Z80Pin::Neg_WAIT, asic_wait_n && self.video.ga_ready());
         }
         // /INT is wired-or: a card on the expansion port pulls it too, and the CPC+'s DMA
         // channels
@@ -2241,9 +2214,13 @@ impl<V: VideoChips> Board<V> {
             // again once code executes from a page where A11 stays constant,
             // freezing every PPI port read/write (e.g. VSYNC polling on
             // port B) at whatever stale value it last captured.
+            //
+            // On a CPC+ the PPI is a part of the ASIC, which does not select it while it holds the
+            // cycle (see `asic_watches_io`): it takes the access when the hold ends.
+            let asic_holds = self.asic.as_ref().is_some_and(|asic| asic.holds_io());
             self.ppi.set_pin(
                 PpiPin::Neg_CS,
-                self.cpu.get_pin(Z80Pin::A11) || self.cpu.get_pin(Z80Pin::Neg_IORQ),
+                self.cpu.get_pin(Z80Pin::A11) || self.cpu.get_pin(Z80Pin::Neg_IORQ) || asic_holds,
             );
             self.ppi.set_pin(PpiPin::Neg_RD, neg_iord);
             self.ppi.set_pin(PpiPin::Neg_WR, neg_iowr);
@@ -2549,8 +2526,6 @@ impl<V: VideoChips> Board<V> {
             input_granted,
             write_pending,
             video_read,
-            io_hold_ticks,
-            io_hold_seen_busy,
             cached_input_byte,
             input_ticks,
             psg,
@@ -2618,8 +2593,6 @@ impl<V: VideoChips> Board<V> {
             input_granted,
             write_pending,
             video_read,
-            io_hold_ticks,
-            io_hold_seen_busy,
             cached_input_byte,
             input_ticks,
             psg,

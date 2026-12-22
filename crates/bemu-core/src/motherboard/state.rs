@@ -8,7 +8,7 @@ use bemu_chips::expansion_port::DeviceState;
 
 /// The encoding of [`Motherboard::save_state`]: a state of another version is refused (the
 /// snapshot then loads from its standard chunks only).
-pub const STATE_VERSION: u32 = 13;
+pub const STATE_VERSION: u32 = 14;
 
 /// The tape deck's head, as saved: index, remaining, level, PLAY down.
 pub(crate) type SavedHead = Option<(u64, i64, bool, bool)>;
@@ -104,8 +104,6 @@ impl<V: VideoChips> Board<V> {
             memory_read_served,
             input_granted,
             write_pending,
-            io_hold_ticks,
-            io_hold_seen_busy,
             cached_input_byte,
             input_ticks,
             psg,
@@ -168,8 +166,6 @@ impl<V: VideoChips> Board<V> {
         self.memory_read_served = memory_read_served;
         self.input_granted = input_granted;
         self.write_pending = write_pending;
-        self.io_hold_ticks = io_hold_ticks;
-        self.io_hold_seen_busy = io_hold_seen_busy;
         self.cached_input_byte = cached_input_byte;
         self.input_ticks = input_ticks;
         self.psg.restore(psg);
@@ -209,8 +205,6 @@ impl<V: VideoChips> Board<V> {
             ),
             ("input_granted", postcard::to_allocvec(&self.input_granted).expect("encodes")),
             ("write_pending", postcard::to_allocvec(&self.write_pending).expect("encodes")),
-            ("io_hold_ticks", postcard::to_allocvec(&self.io_hold_ticks).expect("encodes")),
-            ("io_hold_seen_busy", postcard::to_allocvec(&self.io_hold_seen_busy).expect("encodes")),
             ("cached_input_byte", postcard::to_allocvec(&self.cached_input_byte).expect("encodes")),
             ("input_ticks", postcard::to_allocvec(&self.input_ticks).expect("encodes")),
             ("psg", postcard::to_allocvec(&self.psg).expect("encodes")),

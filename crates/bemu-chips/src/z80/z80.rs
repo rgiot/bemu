@@ -347,10 +347,6 @@ pub struct Z80 {
     /// The address, data and /MREQ pins as the model left them, while a late write is on the
     /// bus in their place.
     bus_under_late_write: Option<(u16, u8, bool)>,
-    /// CHEAT (pins only): the board stops this Z80 where it stands, whatever its T-state (see
-    /// [`Z80::hold`]). Set before each clock, so not kept in a saved state.
-    #[serde(skip)]
-    held: bool,
     /// Internal T-states still to run before the next bus cycle, or before the instruction
     /// ends: the Z80 does nothing on its pins during them.
     #[serde(default)]
@@ -504,15 +500,6 @@ impl Z80 {
     fn opcode_information(&self) -> Option<&OpcodeInformation> {
         self.opcode_information
     }
-    /// Get the adress where to write based on what as been collected at fetch step
-    /// CHEAT (pins only): stops the Z80 on its next clocks, on any T-state, until `hold(false)`.
-    /// A real Z80 can only be stopped through /WAIT, which it looks at on the T2 (or TW) of a
-    /// bus cycle; the board uses this for a wait this model cannot take there (the CPC+ ASIC
-    /// holding an I/O cycle while its DMA has the PSG).
-    pub fn hold(&mut self, held: bool) {
-        self.held = held;
-    }
-
     /// Whether the next T-state is one on which the Z80 looks at /WAIT: the T2 of an opcode
     /// fetch or of a memory cycle, the wait state an I/O cycle always has after its T2 (the `T3`
     /// of this model's I/O states), the second wait state of an interrupt acknowledge (its
@@ -574,26 +561,6 @@ impl Z80 {
         self.set_data_on_pins(data);
         self.off(Z80Pin::Neg_MREQ);
         self.off(Z80Pin::Neg_WR);
-    }
-
-    /// The port of the I/O cycle about to start (the T1 of an Input or Output M-cycle), for a chip
-    /// that holds /WAIT before the port sees it.
-    pub fn io_cycle_starting(&self) -> Option<u16> {
-        match self.next_state {
-            MCycle::Input(TState::T1, nb) => Some(
-                self.get_read_address_from_opcode_information()
-                    .wrapping_add(nb as u16),
-            ),
-            MCycle::Output(TState::T1, _) => {
-                let info = self.opcode_information()?;
-                Some(if info.compute_between_read_write() {
-                    self.get_address_from_pins()
-                } else {
-                    self.get_write_address_from_opcode_information()
-                })
-            }
-            _ => None,
-        }
     }
 
     /// During the fetch cycle, the CPU collected the information to obtain the address to read/write
@@ -2292,7 +2259,7 @@ impl Z80 {
     /// The falling edge of the clock: an input's T3 latches the data bus on it, and the
     /// cycle ends (/IORQ and /RD go up with the next rising edge).
     pub fn falling_edge(&mut self) {
-        if self.held || !std::mem::take(&mut self.input_ending) {
+        if !std::mem::take(&mut self.input_ending) {
             return;
         }
         if let MCycle::Input(TState::T4, nb) = self.next_state {
@@ -2842,7 +2809,6 @@ impl Chip for Z80 {
 
     fn must_execute_tick(&self) -> bool {
         self.get_pin(Z80Pin::Neg_CLK)
-            && !self.held
             && (self.get_pin(Z80Pin::Neg_WAIT) || !self.samples_wait())
     }
 
@@ -2851,7 +2817,6 @@ impl Chip for Z80 {
         if self.must_execute_tick() {
             self.execute_tick();
         } else if self.get_pin(Z80Pin::Neg_CLK)
-            && !self.held
             && matches!(self.next_state, MCycle::Write(TState::T2, _))
         {
             // a write's T2 with /WAIT low: /WR goes down all the same, the cycle only goes on
