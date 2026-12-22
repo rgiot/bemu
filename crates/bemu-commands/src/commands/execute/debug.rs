@@ -51,11 +51,12 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             debugger(target)?.0.step_frame();
             done()
         }
+        #[cfg(feature = "rewind")]
         "debug-back-instruction" | "debug-back-line" | "debug-back-frame" => {
             let grain = match id {
-                "debug-back-instruction" => bemu_rewind::Grain::Instruction,
-                "debug-back-line" => bemu_rewind::Grain::Line,
-                _ => bemu_rewind::Grain::Frame,
+                "debug-back-instruction" => crate::debugger::rewind::Grain::Instruction,
+                "debug-back-line" => crate::debugger::rewind::Grain::Line,
+                _ => crate::debugger::rewind::Grain::Frame,
             };
             debugger(target)?
                 .0
@@ -63,13 +64,15 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
                 .map_err(CommandError::Invalid)?;
             done()
         }
+        #[cfg(feature = "rewind")]
         "debug-back-breakpoint" => {
             debugger(target)?
                 .0
-                .go_back(bemu_debug_server::debug_server::Back::Breakpoint)
+                .go_back(crate::debugger::Back::Breakpoint)
                 .map_err(CommandError::Invalid)?;
             done()
         }
+        #[cfg(feature = "rewind")]
         "debug-back-to" => {
             let (oldest, newest) = target
                 .debugger()
@@ -90,10 +93,11 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
                 .map_err(|_| CommandError::Invalid("a T-state of the past kept".into()))?;
             debugger(target)?
                 .0
-                .go_back(bemu_debug_server::debug_server::Back::To(t_state))
+                .go_back(crate::debugger::Back::To(t_state))
                 .map_err(CommandError::Invalid)?;
             done()
         }
+        #[cfg(feature = "rewind")]
         "history-rewind-toggle" => {
             let debugger = target.debugger_mut().ok_or(CommandError::Unsupported)?;
             debugger.set_rewind(debugger.rewind().is_none());
@@ -653,14 +657,17 @@ pub(super) fn state(id: &str, cx: &StateCx) -> Option<CommandState> {
         | "autotype-text"
         | "autotype-file" => needs_debugger,
         "debug-step-frame" => CommandState::enabled(debugger.is_some() && paused),
+        #[cfg(feature = "rewind")]
         "debug-back-instruction" | "debug-back-line" | "debug-back-frame" | "debug-back-to" => {
             CommandState::enabled(
                 debugger.is_some_and(|d| d.rewind().is_some_and(|timeline| !timeline.is_empty())),
             )
         }
+        #[cfg(feature = "rewind")]
         "debug-back-breakpoint" => CommandState::enabled(debugger.is_some_and(|d| {
             d.has_backward_stops() && d.rewind().is_some_and(|timeline| !timeline.is_empty())
         })),
+        #[cfg(feature = "rewind")]
         "history-rewind-toggle" => CommandState {
             enabled: debugger.is_some(),
             checked: debugger.is_some_and(|d| d.rewind().is_some()),

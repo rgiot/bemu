@@ -619,7 +619,6 @@ dependencies = [
  "bemu-commands",
  "bemu-core",
  "bemu-debug",
- "bemu-debug-server",
  "bemu-display",
  "bemu-ext-albireo",
  "bemu-ext-dandanator",
@@ -700,6 +699,7 @@ dependencies = [
  "bemu-basic",
  "bemu-chips",
  "bemu-core",
+ "bemu-debug",
  "bemu-debug-server",
  "bemu-display",
  "bemu-ext-albireo",
@@ -710,7 +710,6 @@ dependencies = [
  "bemu-ext-willy",
  "bemu-firmware",
  "bemu-media",
- "bemu-rewind",
  "bemu-snapshot",
  "cpclib",
  "cpclib-csl",
@@ -778,7 +777,6 @@ dependencies = [
  "bemu-core",
  "bemu-debug",
  "bemu-media",
- "bemu-rewind",
  "bemu-snapshot",
  "cpclib",
  "cpclib-bemu-api",
@@ -936,15 +934,6 @@ dependencies = [
  "sevenz-rust2",
  "tar",
  "zip",
-]
-
-[[package]]
-name = "bemu-rewind"
-version = "0.1.0"
-dependencies = [
- "bemu-chips",
- "bemu-core",
- "lz4_flex",
 ]
 
 [[package]]
@@ -5077,15 +5066,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0fae87c125b03c1d2c0150c90365d7d6bcc53fb73a9acaef207d2d065860f062"
 dependencies = [
  "imgref",
-]
-
-[[package]]
-name = "lz4_flex"
-version = "0.11.7"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "13591d77a9b6d941f7e6fcade7f9dfd9e801308752bde50c0a9bb5852778c22c"
-dependencies = [
- "twox-hash",
 ]
 
 [[package]]

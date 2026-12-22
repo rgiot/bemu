@@ -228,6 +228,7 @@ pub(crate) fn status_bar(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mu
                 );
             }
             // the past kept: said, never kept without the user knowing
+            #[cfg(feature = "rewind")]
             if target.debugger().is_some_and(|d| d.rewind().is_some()) {
                 crate::ui::widgets::rule(ui);
                 past_indicator(ui, target, bus);
@@ -250,6 +251,7 @@ pub(crate) fn status_bar(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mu
 
 /// The machine's past is kept (Debug > History > Keep the past): its icon, lit, and how far
 /// back the machine can go; a click for the steps back, and to stop keeping it.
+#[cfg(feature = "rewind")]
 fn past_indicator(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut CommandBus) {
     const AMBER: egui::Color32 = egui::Color32::from_rgb(240, 170, 40);
     let Some(timeline) = target.debugger().and_then(|d| d.rewind()) else { return };

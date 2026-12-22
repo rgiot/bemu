@@ -75,6 +75,7 @@ pub use bemu_debug::debug;
 pub use bemu_basic::basic_program;
 pub use bemu_debug::breakpoints;
 pub use bemu_commands::commands;
+#[cfg(feature = "debug")]
 pub use bemu_debug_server::debug_server;
 pub use bemu_display::display;
 pub use bemu_commands::frame;
@@ -85,5 +86,5 @@ pub use bemu_core::mice;
 pub use bemu_ui::ui;
 
 
-#[cfg(test)]
+#[cfg(all(test, feature = "debug"))]
 mod integration_tests;

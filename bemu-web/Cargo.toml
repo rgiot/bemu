@@ -9,7 +9,7 @@ description = "The bemu Amstrad CPC emulator, to embed in a web page (see README
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-bemu = { path = "..", default-features = false, features = ["crt-gpu", "gui"] }
+bemu = { path = "..", default-features = false, features = ["crt-gpu", "gui", "rewind"] }
 # the menu bar, the command palette and the debugger's windows (bemu::ui), drawn over the picture
 egui = { version = "0.37", features = ["default_fonts"] }
 image = "0.23.14"

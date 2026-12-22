@@ -430,7 +430,7 @@ pub struct DebugServer {
     history_at: VecDeque<(usize, usize)>,
     /// The machine's past, kept while Debug > History > Keep the past is on: a checkpoint each time the machine
     /// runs again ([`Self::before_running`]).
-    rewind: Option<bemu_rewind::Timeline>,
+    rewind: Option<crate::rewind::Timeline>,
     /// The machine's host edits ([`Motherboard::host_edits`]) a checkpoint was taken after.
     host_edits_seen: u64,
     /// A step back asked, for the frontend to make (it replays the machine on its monitor, see
@@ -1408,21 +1408,24 @@ impl DebugServer {
 
     /// Keep the machine's past (`true`: from now on), to step back in it; or forget it.
     pub fn set_rewind(&mut self, on: bool) {
+        #[cfg(not(feature = "rewind"))]
+        let _ = on;
+        #[cfg(feature = "rewind")]
         if on != self.rewind.is_some() {
             self.rewind = on.then(|| {
-                let mut timeline = bemu_rewind::Timeline::default();
-                timeline.set_lead_in(bemu_rewind::FRAME_T_STATES);
+                let mut timeline = crate::rewind::Timeline::default();
+                timeline.set_lead_in(crate::rewind::FRAME_T_STATES);
                 timeline
             });
         }
     }
 
     /// The machine's past, when kept.
-    pub fn rewind(&self) -> Option<&bemu_rewind::Timeline> {
+    pub fn rewind(&self) -> Option<&crate::rewind::Timeline> {
         self.rewind.as_ref()
     }
 
-    pub fn rewind_mut(&mut self) -> Option<&mut bemu_rewind::Timeline> {
+    pub fn rewind_mut(&mut self) -> Option<&mut crate::rewind::Timeline> {
         self.rewind.as_mut()
     }
 
@@ -1438,7 +1441,7 @@ impl DebugServer {
     }
 
     /// Go back by `grain` (the machine pauses there): `Err` without the past kept.
-    pub fn step_back(&mut self, grain: bemu_rewind::Grain) -> Result<(), String> {
+    pub fn step_back(&mut self, grain: crate::rewind::Grain) -> Result<(), String> {
         self.go_back(Back::By(grain))
     }
 
@@ -1455,7 +1458,7 @@ impl DebugServer {
     }
 
     /// The machine ended a run (a frame, a step, a run unseen): the past kept notes it, to
-    /// tell what the host changes before the next run (see [`bemu_rewind::Timeline::ran`]).
+    /// tell what the host changes before the next run (see [`crate::rewind::Timeline::ran`]).
     pub fn after_running(&mut self, motherboard: &Motherboard) {
         if let Some(timeline) = &mut self.rewind {
             timeline.ran(motherboard);
@@ -1521,7 +1524,7 @@ impl DebugServer {
     }
 
     /// The step back asked, for the frontend: it replays the machine with
-    /// [`bemu_rewind::Timeline::step_back`], then tells [`Self::stepped_back`].
+    /// [`crate::rewind::Timeline::step_back`], then tells [`Self::stepped_back`].
     pub fn take_step_back(&mut self) -> Option<Back> {
         self.step_back.take()
     }
@@ -1875,9 +1878,12 @@ impl DebugServer {
             ("POST", "/api/step") => self.step_request(request, motherboard),
             ("POST", "/api/step_back") => self.step_back_request(request, motherboard),
             ("GET", "/api/rewind") => Ok(reply(&self.rewind_state(motherboard))),
-            ("POST", "/api/rewind") => body_as::<SetRewind>(request).map(|set| {
+            ("POST", "/api/rewind") => body_as::<SetRewind>(request).and_then(|set| {
+                if set.on && !cfg!(feature = "rewind") {
+                    return Err(ApiError::field("on", "this build keeps no past (no rewind feature)"));
+                }
                 self.set_rewind(set.on);
-                reply(&self.rewind_state(motherboard))
+                Ok(reply(&self.rewind_state(motherboard)))
             }),
             ("POST", "/api/run_to") => self.run_to_request(request, motherboard),
             ("GET", "/api/config") => Ok(reply(&self.get_config(motherboard))),
@@ -4051,7 +4057,7 @@ fn ranged(name: &str, value: Option<Int>, min: i64, max: i64) -> Result<Option<i
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Back {
     /// An instruction, a raster line, a frame back.
-    By(bemu_rewind::Grain),
+    By(crate::rewind::Grain),
     /// The last stop of a breakpoint before (execution, memory, I/O): a run backwards.
     Breakpoint,
     /// That T-state, back or forward in the past kept (the timeline's bar).

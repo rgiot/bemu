@@ -16,8 +16,10 @@ bemu-core = { path = "../bemu-core" }
 bemu-basic = { path = "../bemu-basic" }
 bemu-firmware = { path = "../bemu-firmware" }
 bemu-snapshot = { path = "../bemu-snapshot" }
-bemu-debug-server = { path = "../bemu-debug-server" }
-bemu-rewind = { path = "../bemu-rewind" }
+# the breakpoints' types (a snapshot's)
+bemu-debug = { path = "../bemu-debug" }
+# the debugger (the `debug` feature), its past kept (`rewind`)
+bemu-debug-server = { path = "../bemu-debug-server", default-features = false, optional = true }
 bemu-display = { path = "../bemu-display" }
 bemu-ext-dmp2000 = { path = "../bemu-ext-dmp2000" }
 bemu-ext-m4 = { path = "../bemu-ext-m4", optional = true }
@@ -47,10 +49,14 @@ cpclib-bndbuild = { path = "../../../rust.cpcdemotools/cpclib-bndbuild", default
 camino = { version = "1", optional = true }
 
 [dev-dependencies]
-bemu-debug = { path = "../bemu-debug" }
 zip = { version = "2", default-features = false, features = ["deflate"] }
 
 [features]
+default = ["debug", "rewind"]
+# the debugger: breakpoints, steps, the debug API's commands (not on Android)
+debug = ["dep:bemu-debug-server"]
+# Debug > Step back: the machine's past kept (not on Android)
+rewind = ["debug", "bemu-debug-server/rewind"]
 # the extensions the commands plug, configure and show
 ext-playcity = ["bemu-core/ext-playcity"]
 ext-digiblaster = ["bemu-core/ext-digiblaster"]

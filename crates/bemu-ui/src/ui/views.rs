@@ -295,7 +295,6 @@ fn inspect(target: &dyn CommandTarget, what: &str) -> Value {
 /// (its switch, off until turned on), the steps back in it, and its timeline bar.
 pub(super) fn controls(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut CommandBus) {
     use super::widgets::Icon;
-    let keeping = target.debugger().is_some_and(|d| d.rewind().is_some());
     ui.horizontal_wrapped(|ui| {
         for (id, icon, label) in [
             ("debug-run", Some(Icon::Run), "Run"),
@@ -314,9 +313,39 @@ pub(super) fn controls(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut 
                 push(bus, id, None);
             }
         }
+        #[cfg(feature = "rewind")]
+        past_controls(ui, target, bus, PastGrains::Machine);
+    });
+    #[cfg(feature = "rewind")]
+    if target.debugger().is_some_and(|d| d.rewind().is_some()) {
+        past_bar(ui, target, bus);
+    }
+    super::widgets::rule(ui);
+}
+
+/// The steps back a window offers: the machine's (an instruction, a raster line, a frame, a
+/// breakpoint) or the BASIC program's (a statement, a line, a BASIC breakpoint).
+#[cfg(feature = "rewind")]
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum PastGrains {
+    Machine,
+    Basic,
+}
+
+/// The past kept, after the run controls of a debugger's window: its switch (off until turned
+/// on: here, Debug > History > Keep the past, or a configuration saved with it on), then the steps
+/// back in the window's own terms, greyed out while the past is not kept.
+#[cfg(feature = "rewind")]
+pub(super) fn past_controls(
+    ui: &mut egui::Ui,
+    target: &dyn CommandTarget,
+    bus: &mut CommandBus,
+    grains: PastGrains,
+) {
+    use super::widgets::Icon;
+    let keeping = target.debugger().is_some_and(|d| d.rewind().is_some());
+    {
         ui.separator();
-        // the past: kept only once turned on (here, Debug > History > Keep the past, or a
-        // configuration saved with it on)
         let switch = commands::state("history-rewind-toggle", target);
         let tip = if keeping {
             "The machine's past is kept, to step back in it (a checkpoint each frame and each \
@@ -331,23 +360,42 @@ pub(super) fn controls(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut 
         {
             push(bus, "history-rewind-toggle", None);
         }
-        for (id, icon, label, tip) in [
-            (
-                "debug-back-instruction",
-                Icon::Back,
-                "Back",
-                "Back to the instruction before (Ctrl+Shift+B, Cmd+Shift+B on a Mac)",
-            ),
-            ("debug-back-line", Icon::BackLine, "Line", "Back a raster line (64 NOPs)"),
-            ("debug-back-frame", Icon::BackFrame, "Frame", "Back a frame (19968 NOPs)"),
-            (
-                "debug-back-breakpoint",
-                Icon::BackBreakpoint,
-                "Run back",
-                "Run backwards, to where a breakpoint last stopped the machine (Ctrl+Shift+R, \
-                 Cmd+Shift+R on a Mac)",
-            ),
-        ] {
+        let steps: &[(&str, Icon, &str, &str)] = match grains {
+            PastGrains::Machine => &[
+                (
+                    "debug-back-instruction",
+                    Icon::Back,
+                    "Back",
+                    "Back to the instruction before (Ctrl+Shift+B, Cmd+Shift+B on a Mac)",
+                ),
+                ("debug-back-line", Icon::BackLine, "Line", "Back a raster line (64 NOPs)"),
+                ("debug-back-frame", Icon::BackFrame, "Frame", "Back a frame (19968 NOPs)"),
+                (
+                    "debug-back-breakpoint",
+                    Icon::BackBreakpoint,
+                    "Run back",
+                    "Run backwards, to where a breakpoint last stopped the machine (Ctrl+Shift+R, \
+                     Cmd+Shift+R on a Mac)",
+                ),
+            ],
+            PastGrains::Basic => &[
+                ("basic-back-statement", Icon::Back, "Back", "Back to the statement run before"),
+                (
+                    "basic-back-line",
+                    Icon::BackLine,
+                    "Line",
+                    "Back to the start of the line run before (the start of this one, when in \
+                     its middle)",
+                ),
+                (
+                    "basic-back-breakpoint",
+                    Icon::BackBreakpoint,
+                    "Run back",
+                    "Run the program backwards, to where a BASIC breakpoint last stopped it",
+                ),
+            ],
+        };
+        for &(id, icon, label, tip) in steps {
             let enabled = commands::state(id, target).enabled;
             let tip = if keeping {
                 tip.to_owned()
@@ -361,17 +409,15 @@ pub(super) fn controls(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut 
                 push(bus, id, None);
             }
         }
-    });
-    if keeping {
-        past_bar(ui, target, bus);
     }
-    super::widgets::rule(ui);
 }
 
 /// T-states of a second (a 4 MHz Z80).
+#[cfg(feature = "rewind")]
 const SECOND_T_STATES: usize = 4_000_000;
 
 /// `t_states` as seconds and frames, for the timeline bar.
+#[cfg(feature = "rewind")]
 fn span_text(t_states: usize) -> String {
     let frames = t_states as f64 / bemu_commands::frame::FRAME_T_STATES as f64;
     format!(
@@ -383,7 +429,8 @@ fn span_text(t_states: usize) -> String {
 /// The past kept as a bar, the oldest checkpoint on the left, the furthest the machine went on
 /// the right (the future a step back left, lighter), the machine marked where it is: a click
 /// (or a drag, at its release) goes there.
-fn past_bar(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut CommandBus) {
+#[cfg(feature = "rewind")]
+pub(super) fn past_bar(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut CommandBus) {
     let Some(timeline) = target.debugger().and_then(|d| d.rewind()) else { return };
     let now = target.motherboard().t_state_counter().value();
     let (oldest, newest) = match timeline.oldest_t_state().zip(timeline.newest_t_state()) {

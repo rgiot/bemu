@@ -1378,6 +1378,7 @@ mod tests {
 
     /// The past kept is said in the status bar (never while it is not), and stops being kept
     /// from there; the debugger's Back buttons are shown either way, the switch with them.
+    #[cfg(feature = "rewind")]
     #[test]
     fn the_status_bar_says_the_past_is_kept() {
         let mut target = Target(Motherboard::default(), bemu_commands::commands::debugger(), HostSettings::default());

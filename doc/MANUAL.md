@@ -183,6 +183,10 @@ kept with the past, so a disc written since is read as it is now. The stop after
 tells which, and so does `GET /api/rewind` (`replayable`). `POST /api/step_back?grain=breakpoint`
 runs back.
 
+The debugger is the `debug` feature and the past kept the `rewind` feature, both on by default;
+the `bemu` program needs `debug`. The Android app is built without either: its library has
+neither the debug server nor the timeline.
+
 The Watch window (Debug > Code and memory > Watch) shows what is typed in it, live: an address
 (`&BE00`), a symbol, or an expression of the breakpoint language (`HL`, `peek(&BE00)+1`, `deek(SP)`), a byte
 or a word, lit when it changed lately. "Stop" on an address stops the machine when its value

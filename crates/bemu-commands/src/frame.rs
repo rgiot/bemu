@@ -6,7 +6,9 @@
 use image::RgbImage;
 
 use crate::csl_runner::{CslReport, CslRunner, Progress};
-use bemu_debug_server::debug_server::{Back, Beam, DebugServer};
+#[cfg(feature = "debug")]
+use crate::debugger::Back;
+use crate::debugger::{Beam, DebugServer};
 use bemu_core::monitor::Monitor;
 use bemu_core::motherboard::Motherboard;
 use bemu_display::overlay::Overlay;
@@ -160,6 +162,7 @@ fn run_frame_once(
     frame
 }
 
+#[cfg(feature = "debug")]
 /// Make the step back the debugger was asked for (Debug > Step back): the machine run again
 /// from the checkpoint before, its picture drawn again on `monitor`. `false`: none asked.
 pub fn step_back(
@@ -172,7 +175,7 @@ pub fn step_back(
     };
     let now = motherboard.t_state_counter().value();
     // an instruction back: where it started is in the history, one replay goes there
-    let previous = (back == Back::By(bemu_rewind::Grain::Instruction))
+    let previous = (back == Back::By(crate::debugger::rewind::Grain::Instruction))
         .then(|| debugger.previous_instruction_at(now))
         .flatten();
     let result = match (debugger.rewind(), back) {
@@ -207,12 +210,13 @@ pub fn step_back(
     true
 }
 
+#[cfg(feature = "debug")]
 /// Run backwards: the machine at the last instruction start before `now` where a breakpoint
 /// stops it (where a run forwards would have stopped), searched back from checkpoint to
 /// checkpoint. Refused, the machine left at `now`, when none did in the past kept.
 fn back_to_breakpoint(
     debugger: &DebugServer,
-    timeline: &bemu_rewind::Timeline,
+    timeline: &crate::debugger::rewind::Timeline,
     motherboard: &mut Motherboard,
     monitor: &mut Monitor,
     now: usize,
@@ -301,7 +305,7 @@ pub fn end_script(runner: &mut CslRunner) -> Motherboard {
     std::mem::take(runner.motherboard_mut())
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "rewind"))]
 mod test {
     use super::*;
 
@@ -327,7 +331,7 @@ mod test {
         }
         let history = debugger.history().count();
 
-        debugger.step_back(bemu_rewind::Grain::Instruction).unwrap();
+        debugger.step_back(crate::debugger::rewind::Grain::Instruction).unwrap();
         assert!(step_back(&mut debugger, &mut machine, &mut monitor));
         assert!(debugger.paused());
         assert_eq!(
@@ -338,7 +342,7 @@ mod test {
         assert!(!step_back(&mut debugger, &mut machine, &mut monitor), "done once");
 
         // a frame back, then running on: the machine goes on as it did
-        debugger.step_back(bemu_rewind::Grain::Frame).unwrap();
+        debugger.step_back(crate::debugger::rewind::Grain::Frame).unwrap();
         step_back(&mut debugger, &mut machine, &mut monitor);
         assert!(machine.t_state_counter().value() < before[0].0);
         debugger.set_paused(false);
@@ -658,7 +662,7 @@ mod test {
         frames(&mut machine, &mut monitor, &mut debugger, 3);
         let here = (machine.t_state_counter().value(), machine.state_hash());
 
-        debugger.step_back(bemu_rewind::Grain::Instruction).unwrap();
+        debugger.step_back(crate::debugger::rewind::Grain::Instruction).unwrap();
         assert!(step_back(&mut debugger, &mut machine, &mut monitor));
         let back = machine.t_state_counter().value();
         assert!(back < here.0 && here.0 - back < 100, "{back} for {}", here.0);
@@ -690,7 +694,7 @@ mod test {
         let here = (machine.t_state_counter().value(), machine.state_hash());
 
         let mut back = |debugger: &mut DebugServer, machine: &mut Motherboard| {
-            debugger.step_back(bemu_rewind::Grain::Instruction).unwrap();
+            debugger.step_back(crate::debugger::rewind::Grain::Instruction).unwrap();
             assert!(step_back(debugger, machine, &mut monitor));
             (machine.t_state_counter().value(), machine.state_hash())
         };
@@ -717,7 +721,7 @@ mod test {
         debugger.set_rewind(true);
         frames(&mut machine, &mut monitor, &mut debugger, 5);
         drop(events.drain());
-        debugger.step_back(bemu_rewind::Grain::Line).unwrap();
+        debugger.step_back(crate::debugger::rewind::Grain::Line).unwrap();
         assert!(step_back(&mut debugger, &mut machine, &mut monitor));
         let told = events.drain();
         assert!(

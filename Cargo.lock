@@ -786,7 +786,6 @@ dependencies = [
  "bemu-ext-willy",
  "bemu-firmware",
  "bemu-media",
- "bemu-rewind",
  "bemu-snapshot",
  "camino",
  "cpclib",
