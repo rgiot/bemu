@@ -11,8 +11,8 @@ use bemu_chips::expansion_port::{
 use bemu_chips::fdc::{Fdc, FdcDrive};
 use bemu_chips::ga::*;
 use bemu_chips::video::VideoChips;
-use bemu_chips::joystick_port::{JoystickPortDevice, Pointer};
-use bemu_chips::keyboard::KeyboardMatrix;
+use bemu_input::joystick_port::{JoystickPortDevice, Pointer};
+use bemu_input::keyboard::KeyboardMatrix;
 use bemu_chips::memory::*;
 use bemu_chips::pal::*;
 use bemu_chips::ppi::*;
@@ -183,7 +183,7 @@ pub struct Board<V: VideoChips> {
     /// DDI-1 on a 464.
     disc_interface: bool,
     /// The ROMs' language, so what the keys type.
-    keyboard_layout: bemu_chips::keyboard::KeyboardLayout,
+    keyboard_layout: bemu_input::keyboard::KeyboardLayout,
 
     // Counter of t-states (to be removed later)
     t_state_counter: Counter,
@@ -417,7 +417,7 @@ pub struct MotherboardBuilder {
     /// (bits 1-3) to pick which name ("Amstrad", "Schneider", ...) to print
     /// in the boot banner.
     brand: Option<Brand>,
-    keyboard_layout: Option<bemu_chips::keyboard::KeyboardLayout>,
+    keyboard_layout: Option<bemu_input::keyboard::KeyboardLayout>,
     #[cfg(feature = "ext-playcity")]
     playcity: bool,
     #[cfg(feature = "ext-digiblaster")]
@@ -479,7 +479,7 @@ impl MotherboardBuilder {
     }
 
     /// The French ROMs (AZERTY keyboard), on a 6128 only, or the English ones.
-    pub fn set_keyboard_layout(&mut self, layout: bemu_chips::keyboard::KeyboardLayout) -> &mut Self {
+    pub fn set_keyboard_layout(&mut self, layout: bemu_input::keyboard::KeyboardLayout) -> &mut Self {
         self.keyboard_layout = Some(layout);
         self
     }
@@ -2824,9 +2824,9 @@ impl<V: VideoChips> Board<V> {
     /// Fit the French ROMs (AZERTY) or the English ones: the French ones exist for the 6128 only.
     pub fn set_keyboard_layout(
         &mut self,
-        layout: bemu_chips::keyboard::KeyboardLayout,
+        layout: bemu_input::keyboard::KeyboardLayout,
     ) -> Result<(), String> {
-        if layout == bemu_chips::keyboard::KeyboardLayout::French
+        if layout == bemu_input::keyboard::KeyboardLayout::French
             && !matches!(self.model, CpcModel::Cpc6128 | CpcModel::Cpc6128Plus)
         {
             return Err(format!(
@@ -2841,7 +2841,7 @@ impl<V: VideoChips> Board<V> {
     }
 
     /// What the keys type, as the ROMs fitted say.
-    pub fn keyboard_layout(&self) -> bemu_chips::keyboard::KeyboardLayout {
+    pub fn keyboard_layout(&self) -> bemu_input::keyboard::KeyboardLayout {
         self.keyboard_layout
     }
 
@@ -4102,7 +4102,7 @@ mod model_test {
         inactive_between: bool,
     ) -> u8 {
         let mut mb: Board<V> = MotherboardBuilder::default().set_model(model).build().into_board();
-        let mut lines = [0xff; bemu_chips::keyboard::NB_LINES];
+        let mut lines = [0xff; bemu_input::keyboard::NB_LINES];
         lines[5] = 0x5a;
         mb.keyboard_mut().set_lines(lines);
         // LD BC,&F40E / OUT (C),C / LD BC,&F6C0 / OUT (C),C

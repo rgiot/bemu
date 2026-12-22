@@ -10,9 +10,9 @@ use bemu_basic::autorun::{self, MediaKind};
 use bemu_display::display::{DisplayMode, Warp};
 use bemu_chips::fdc::FdcDrive;
 use crate::frame::FRAME_T_STATES;
-use bemu_core::joystick::JoystickState;
+use bemu_input::joystick::JoystickState;
 use bemu_core::mice::Pointer;
-use bemu_chips::keyboard::{key_at, NB_LINES};
+use bemu_input::keyboard::{key_at, NB_LINES};
 use bemu_core::monitor::Monitor;
 use bemu_firmware::open_media::{self, Kind, Unknown};
 use bemu_core::motherboard::{CpcModel, Motherboard};
@@ -468,7 +468,7 @@ impl Machine {
                 y: axis(JOY_UP, JOY_DOWN),
                 fire: [joy & JOY_FIRE1 != 0, joy & JOY_FIRE2 != 0, false],
             }
-            .apply_to_matrix(&mut self.motherboard, 9);
+            .apply_to_matrix(self.motherboard.keyboard_mut(), 9);
         }
         self.motherboard.pointer(&input.take_mouse());
         if let Some(typist) = &mut self.typist {
@@ -592,15 +592,15 @@ mod tests {
         input.joystick(JOY_UP | JOY_FIRE1);
         machine.apply(&input);
         let matrix = machine.motherboard.keyboard_mut();
-        assert!(matrix.is_pressed(bemu_chips::keyboard::CpcKey::A));
-        assert!(matrix.is_pressed(bemu_chips::keyboard::CpcKey::Joy0Up));
-        assert!(matrix.is_pressed(bemu_chips::keyboard::CpcKey::Joy0Fire1));
+        assert!(matrix.is_pressed(bemu_input::keyboard::CpcKey::A));
+        assert!(matrix.is_pressed(bemu_input::keyboard::CpcKey::Joy0Up));
+        assert!(matrix.is_pressed(bemu_input::keyboard::CpcKey::Joy0Fire1));
         input.key(8 * 8 + 5, false);
         input.joystick(0);
         machine.apply(&input);
         let matrix = machine.motherboard.keyboard_mut();
-        assert!(!matrix.is_pressed(bemu_chips::keyboard::CpcKey::A));
-        assert!(!matrix.is_pressed(bemu_chips::keyboard::CpcKey::Joy0Up));
+        assert!(!matrix.is_pressed(bemu_input::keyboard::CpcKey::A));
+        assert!(!matrix.is_pressed(bemu_input::keyboard::CpcKey::Joy0Up));
     }
 
     #[test]

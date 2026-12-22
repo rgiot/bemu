@@ -26,6 +26,7 @@ image = "0.23.14"
 bemu-base = { path = "crates/bemu-base" }
 bemu-media = { path = "crates/bemu-media" }
 bemu-chips = { path = "crates/bemu-chips" }
+bemu-input = { path = "crates/bemu-input" }
 bemu-core = { path = "crates/bemu-core" }
 bemu-basic = { path = "crates/bemu-basic" }
 bemu-firmware = { path = "crates/bemu-firmware" }

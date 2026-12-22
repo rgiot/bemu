@@ -17,7 +17,7 @@
 //!
 //! Register 14 (I/O port A) is what the firmware reads the keyboard matrix
 //! back through: `Motherboard` is expected to keep it in sync with the
-//! currently-selected [`crate::keyboard::KeyboardMatrix`] row (selected via
+//! currently-selected [`bemu_input::keyboard::KeyboardMatrix`] row (selected via
 //! PPI port C bits 0-3) before a read reaches here - this module has no
 //! notion of a keyboard itself, only of "whatever byte register 14 holds".
 //!

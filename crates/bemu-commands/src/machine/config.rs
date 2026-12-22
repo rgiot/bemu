@@ -116,7 +116,7 @@ impl Config {
         match self.language.as_str() {
             "en" | "" => {}
             "fr" if model == CpcModel::Cpc6128 => {
-                builder.set_keyboard_layout(bemu_chips::keyboard::KeyboardLayout::French);
+                builder.set_keyboard_layout(bemu_input::keyboard::KeyboardLayout::French);
             }
             "fr" => {}
             other => return Err(format!("language must be en or fr, not {other:?}")),

@@ -577,9 +577,9 @@ impl Memory {
     pub fn set_firmware(
         &mut self,
         model: bemu_base::model::CpcModel,
-        layout: crate::keyboard::KeyboardLayout,
+        layout: bemu_input::keyboard::KeyboardLayout,
     ) {
-        use crate::keyboard::KeyboardLayout;
+        use bemu_input::keyboard::KeyboardLayout;
         use bemu_base::model::CpcModel;
         let (os, basic) = match (model, layout) {
             (CpcModel::Cpc464, _) => (Rom::os464(), Rom::basic464()),

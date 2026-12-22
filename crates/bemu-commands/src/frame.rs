@@ -62,7 +62,7 @@ pub fn can_run_unseen(motherboard: &Motherboard) -> bool {
 
 /// The beam position (line since the frame started, NOP in the line: a raster breakpoint's) of
 /// the point `at` of the picture shown (fractions of its width and height, as a mouse's
-/// [`Pointer::at`](bemu_chips::joystick_port::Pointer::at)), seen through the glass of `display`
+/// [`Pointer::at`](bemu_input::joystick_port::Pointer::at)), seen through the glass of `display`
 /// curved `curvature` times (the curve undone). `None` off the picture or the glass.
 pub fn beam_of_pointer(
     at: (f32, f32),
@@ -357,7 +357,7 @@ mod test {
     /// seeing the beam (the replay draws on the run's monitor, as the frontends').
     #[test]
     fn a_replay_does_what_the_run_did() {
-        use bemu_chips::keyboard::CpcKey;
+        use bemu_input::keyboard::CpcKey;
         let mut machine = bemu_core::motherboard::MotherboardBuilder::default()
             .plug_gunstick()
             .build();
@@ -370,7 +370,7 @@ mod test {
             machine.write_byte(address, 0xf0);
         }
         // the gun aimed at the middle of the picture, its trigger held
-        machine.pointer(&bemu_chips::joystick_port::Pointer {
+        machine.pointer(&bemu_input::joystick_port::Pointer {
             buttons: [true, false, false],
             at: Some((0.5, 0.5)),
             ..Default::default()

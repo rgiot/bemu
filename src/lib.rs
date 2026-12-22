@@ -22,7 +22,7 @@ pub use bemu_chips::expansion_port;
 pub use bemu_chips::fdc;
 pub use bemu_chips::ga;
 pub use bemu_media::hfe;
-pub use bemu_chips::keyboard;
+pub use bemu_input::keyboard;
 #[cfg(feature = "ext-m4")]
 pub use bemu_ext_m4::m4;
 #[cfg(all(feature = "ext-m4-wifi", not(target_arch = "wasm32")))]
@@ -79,7 +79,7 @@ pub use bemu_debug_server::debug_server;
 pub use bemu_display::display;
 pub use bemu_commands::frame;
 pub use bemu_core::input;
-pub use bemu_core::joystick;
+pub use bemu_input::joystick;
 pub use bemu_core::mice;
 #[cfg(feature = "gui")]
 pub use bemu_ui::ui;

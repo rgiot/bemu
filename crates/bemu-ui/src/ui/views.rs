@@ -7,8 +7,8 @@ use serde_json::Value;
 use super::code_views::Link;
 use super::window::{Cx, ViewWindow, VirtualInput};
 use bemu_commands::commands::{self, Arg, Command, CommandBus, CommandTarget, View};
-use bemu_core::joystick::{JoystickState, Joysticks};
-use bemu_chips::keyboard::CpcKey;
+use bemu_input::joystick::{JoystickState, Joysticks};
+use bemu_input::keyboard::CpcKey;
 
 pub(super) fn push(bus: &mut CommandBus, id: &str, arg: Option<Arg>) {
     let command = match arg {
@@ -1090,7 +1090,7 @@ fn simulated_joystick_controls(ui: &mut egui::Ui, enabled: [bool; 2]) -> Joystic
 
 /// The simulated joystick window: mouse-controlled stick and three fire buttons.
 fn simulated_joystick(ui: &mut egui::Ui, target: &dyn CommandTarget, input: &mut VirtualInput) {
-    use bemu_core::joystick::JoystickSource;
+    use bemu_input::joystick::JoystickSource;
     let settings = match target.settings() {
         Some(s) => s,
         None => {

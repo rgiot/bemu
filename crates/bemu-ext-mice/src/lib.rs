@@ -6,6 +6,6 @@ mod gunstick;
 mod kempston;
 
 pub use amx::AmxMouse;
-pub use bemu_chips::joystick_port::Pointer;
+pub use bemu_input::joystick_port::Pointer;
 pub use gunstick::Gunstick;
 pub use kempston::KempstonMouse;

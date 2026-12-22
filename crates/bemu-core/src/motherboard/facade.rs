@@ -731,9 +731,9 @@ impl Motherboard {
             /// Whether the MMR banks RAM (6128, or RAM expansion).
             pub fn has_ram_banking(&self) -> bool;
             /// Fit the French ROMs (AZERTY) or the English ones: the French ones exist for the 6128 only.
-            pub fn set_keyboard_layout(&mut self, layout: bemu_chips::keyboard::KeyboardLayout,) -> Result<(), String>;
+            pub fn set_keyboard_layout(&mut self, layout: bemu_input::keyboard::KeyboardLayout,) -> Result<(), String>;
             /// What the keys type, as the ROMs fitted say.
-            pub fn keyboard_layout(&self) -> bemu_chips::keyboard::KeyboardLayout;
+            pub fn keyboard_layout(&self) -> bemu_input::keyboard::KeyboardLayout;
             pub fn model(&self) -> CpcModel;
             pub fn disable_lower_rom(&mut self);
             pub fn disable_upper_rom(&mut self);

@@ -691,6 +691,7 @@ dependencies = [
  "bemu-ext-nova",
  "bemu-ext-willy",
  "bemu-firmware",
+ "bemu-input",
  "bemu-media",
  "bemu-snapshot",
  "bemu-ui",
@@ -737,6 +738,7 @@ dependencies = [
  "bemu-chips",
  "bemu-core",
  "bemu-ext-m4",
+ "bemu-input",
  "bemu-media",
  "cpclib",
  "cpclib-bemu-api",
@@ -749,6 +751,7 @@ version = "0.1.0"
 dependencies = [
  "array-init",
  "bemu-base",
+ "bemu-input",
  "bemu-media",
  "cpclib",
  "cpclib-asm",
@@ -784,6 +787,7 @@ dependencies = [
  "bemu-ext-nova",
  "bemu-ext-willy",
  "bemu-firmware",
+ "bemu-input",
  "bemu-media",
  "bemu-rewind",
  "bemu-snapshot",
@@ -811,6 +815,7 @@ dependencies = [
  "bemu-ext-mice",
  "bemu-ext-playcity",
  "bemu-ext-willy",
+ "bemu-input",
  "bemu-media",
  "cpclib-bemu-api",
  "delegate",
@@ -857,6 +862,7 @@ dependencies = [
  "bemu-chips",
  "bemu-core",
  "bemu-debug",
+ "bemu-input",
  "bemu-media",
  "bemu-rewind",
  "bemu-snapshot",
@@ -949,6 +955,7 @@ name = "bemu-ext-mice"
 version = "0.1.0"
 dependencies = [
  "bemu-chips",
+ "bemu-input",
  "serde",
 ]
 
@@ -1000,6 +1007,14 @@ dependencies = [
  "bemu-media",
  "delharc",
  "zip 2.6.1",
+]
+
+[[package]]
+name = "bemu-input"
+version = "0.1.0"
+dependencies = [
+ "bemu-base",
+ "serde",
 ]
 
 [[package]]
@@ -1056,6 +1071,7 @@ dependencies = [
  "bemu-ext-multiface",
  "bemu-ext-nova",
  "bemu-ext-willy",
+ "bemu-input",
  "bemu-media",
  "cpclib",
  "cpclib-amstrad-database",

@@ -11,6 +11,7 @@ publish = false
 bemu-base = { path = "../bemu-base" }
 bemu-media = { path = "../bemu-media" }
 bemu-chips = { path = "../bemu-chips" }
+bemu-input = { path = "../bemu-input" }
 bemu-core = { path = "../bemu-core" }
 bemu-debug = { path = "../bemu-debug" }
 bemu-debug-server = { path = "../bemu-debug-server" }

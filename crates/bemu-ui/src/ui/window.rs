@@ -9,8 +9,8 @@ use std::collections::BTreeMap;
 use super::code_views::{DisassemblyWindow, Link, MemoryWindow};
 use super::views;
 use bemu_commands::commands::{CommandBus, CommandTarget, View};
-use bemu_core::joystick::Joysticks;
-use bemu_chips::keyboard::CpcKey;
+use bemu_input::joystick::Joysticks;
+use bemu_input::keyboard::CpcKey;
 
 /// What the windows give the machine, read by the host each frame: the simulated joysticks
 /// and the virtual keyboard's keys.

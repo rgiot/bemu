@@ -7,8 +7,8 @@
 //! same CPC key, the layout-aware typed-character handling - lives here and
 //! is testable without any window.
 
-use crate::joystick::Joysticks;
-use bemu_chips::keyboard::{CpcKey, KeyboardLayout};
+use bemu_input::joystick::Joysticks;
+use bemu_input::keyboard::{CpcKey, KeyboardLayout};
 use crate::motherboard::Motherboard;
 use std::collections::VecDeque;
 
@@ -347,7 +347,7 @@ impl HostKeyboard {
         // Joystick 2 and the keyboard share physical switches on line 6: either
         // input holding a switch must keep its active-low bit pressed.
         let keyboard_line = motherboard.keyboard().lines()[6];
-        input.joysticks.apply_to_matrix(motherboard);
+        input.joysticks.apply_to_matrix(motherboard.keyboard_mut());
         let matrix = motherboard.keyboard_mut();
         let mut lines = matrix.lines();
         lines[6] &= keyboard_line;
@@ -772,7 +772,7 @@ pub(crate) fn any_host_key_pressed(
         .any(|(host, _)| is_down(*host))
 }
 
-/// Host key -> CPC key, per [`bemu_chips::keyboard`]'s own contract. A first pass
+/// Host key -> CPC key, per [`bemu_input::keyboard`]'s own contract. A first pass
 /// covering the obvious keys; a real CPC keyboard's punctuation doesn't line
 /// up 1:1 with a modern one, so a few of these (`Colon`, `At`, `Caret`) are
 /// best-effort placements rather than a faithful physical-layout match.
@@ -958,7 +958,7 @@ pub(crate) const POSITIONAL_MAP: &[(HostKey, CpcKey)] = {
 #[cfg(test)]
 mod test {
     use super::*;
-    use bemu_chips::keyboard::keys_of_char;
+    use bemu_input::keyboard::keys_of_char;
 
     /// Holding only ONE of two host keys mapped to the same `CpcKey` must
     /// still register as pressed, not get cancelled by the other, unheld,
@@ -1079,7 +1079,7 @@ mod test {
     /// key maps any more (`,` is the UK M's place).
     #[test]
     fn french_typed_keys_are_released() {
-        use bemu_chips::keyboard::KeyboardLayout;
+        use bemu_input::keyboard::KeyboardLayout;
         let mut builder = crate::motherboard::MotherboardBuilder::default();
         builder.set_keyboard_layout(KeyboardLayout::French);
         let mut machine = builder.build();
@@ -1285,7 +1285,7 @@ mod test {
 
     #[test]
     fn joystick_2_and_keyboard_share_matrix_switches() {
-        use crate::joystick::JoystickState;
+        use bemu_input::joystick::JoystickState;
 
         for mapping in [KeyboardMapping::Symbolic, KeyboardMapping::Positional] {
             let mut motherboard = crate::motherboard::MotherboardBuilder::default().build();

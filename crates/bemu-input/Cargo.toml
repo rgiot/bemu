@@ -1,0 +1,11 @@
+# What the user plays the CPC with: the keyboard's matrix and its layouts, the joysticks (wired
+# into the matrix) and the devices of the joystick port (a mouse, a light gun).
+[package]
+name = "bemu-input"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+
+[dependencies]
+bemu-base = { path = "../bemu-base" }
+serde = { version = "1", features = ["derive"] }

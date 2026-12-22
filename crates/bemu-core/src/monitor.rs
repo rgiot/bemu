@@ -1219,7 +1219,7 @@ mod test {
 
     #[test]
     fn a_pointers_units_are_the_pictures() {
-        use bemu_chips::joystick_port::{PICTURE_LINES, PICTURE_MODE1_PIXELS};
+        use bemu_input::joystick_port::{PICTURE_LINES, PICTURE_MODE1_PIXELS};
         // a mode 1 pixel is 2 of the picture's
         assert_eq!(PICTURE_MODE1_PIXELS as usize * 2, MONITOR_ACTIVE_PIXELS);
         assert_eq!(PICTURE_LINES as usize, MONITOR_HEIGHT);
@@ -1973,7 +1973,7 @@ mod test {
 
 
 /// What a light sensor (a light gun) sees: the picture as the beam draws it.
-impl bemu_chips::joystick_port::Screen for Monitor {
+impl bemu_input::joystick_port::Screen for Monitor {
     fn size(&self) -> (usize, usize) {
         (MONITOR_ACTIVE_PIXELS, MONITOR_HEIGHT)
     }
