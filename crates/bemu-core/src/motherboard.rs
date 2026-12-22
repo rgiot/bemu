@@ -28,6 +28,10 @@ use std::fmt;
 /// emulator began every cycle with the microsecond.
 const MEMORY_READ_PERIOD: u8 = 10;
 
+/// The tape heard on a 464's speaker: the head's level, a square wave of ± this (a channel of the
+/// AY at its loudest is 1/3 of the mix): under the music, as the deck's preamplifier makes it.
+const TAPE_VOLUME: f32 = 0.06;
+
 /// FITTED: ticks from the Z80's /WR falling to the CPC+'s ASIC taking a write to its register
 /// page (the older board's for every write, fitted to the RAM; the RAM now takes the byte on the
 /// Gate Array's /MWE).
@@ -61,6 +65,8 @@ mod state;
 pub use facade::{Fit, Motherboard};
 pub use run::{IoWriteNotes, RunEnd};
 use bemu_chips::video::mounts::*;
+mod access_maps;
+pub use access_maps::{AccessMaps, AddressMap, ACCESS_MAPS_BYTES};
 pub use state::STATE_VERSION;
 
 /// Motherboard of the AMstrad CPC
@@ -89,6 +95,10 @@ pub struct Board<V: VideoChips> {
     /// The cassette recorder, recording what the CPC writes on its cassette port.
     #[serde(skip)]
     tape_recorder: Option<Box<bemu_media::tape::TapeRecorder>>,
+    /// The tape's sound kept off the 464's speaker (a choice of the emulator: on the real 464
+    /// the head's preamplifier is wired to the speaker).
+    #[serde(skip)]
+    tape_speaker_off: bool,
     /// The expansion port, when a card is plugged on it (a PlayCity).
     expansion_port: Option<Box<ExpansionPort>>,
     /// The printer port, when a device is plugged on it (a Digiblaster).
@@ -134,6 +144,10 @@ pub struct Board<V: VideoChips> {
     /// `Some` - see [`Motherboard::watch_bus`].
     #[serde(skip)]
     bus_log: Option<Vec<BusAccess>>,
+    /// The addresses the CPU used since [`Motherboard::take_access_maps`], while `Some` (see
+    /// [`Motherboard::keep_access_maps`]): the T-state they start at, and the maps.
+    #[serde(skip)]
+    access_maps: Option<(usize, AccessMaps)>,
     /// The files the discs of drives A and B are saved to when the FDC wrote to them (see
     /// [`Motherboard::set_disc_file`]), and those saved since [`Motherboard::take_saved_disc_files`].
     #[serde(skip)]
@@ -222,6 +236,7 @@ impl<V: VideoChips> Default for Board<V> {
             },
             tape: None,
             tape_recorder: None,
+            tape_speaker_off: false,
             expansion_port: None,
             printer_port: None,
             joystick_port: None,
@@ -247,6 +262,7 @@ impl<V: VideoChips> Default for Board<V> {
             psg: Default::default(),
             keyboard: Default::default(),
             bus_log: None,
+            access_maps: None,
             disc_files: [None, None],
             saved_disc_files: Vec::new(),
             io_writes: None,
@@ -898,6 +914,7 @@ impl<V: VideoChips> Board<V> {
     pub fn insert_tape(&mut self, tape: Option<bemu_media::tape::Tape>) {
         self.host_changed();
         self.tape = tape.map(|tape| Box::new(bemu_media::tape::TapeDeck::new(tape)));
+        self.update_sound_mix();
         if self.tape.is_none() {
             self.ppi.set_pin(PpiPin::B7, Self::CASSETTE_IDLE);
         }
@@ -906,6 +923,7 @@ impl<V: VideoChips> Board<V> {
     /// The cassette deck of `other` comes here, as it is (a reset machine keeps its deck).
     pub(crate) fn take_tape_deck_from<W: VideoChips>(&mut self, other: &mut Board<W>) {
         self.tape = other.tape.take();
+        self.tape_speaker_off = other.tape_speaker_off;
     }
 
     /// What goes on when another machine replaces `other`: its tape deck, its tape recording
@@ -941,6 +959,20 @@ impl<V: VideoChips> Board<V> {
                 .printer_port
                 .as_ref()
                 .is_some_and(|port| port.has_sound())
+    }
+
+    /// Whether the tape is heard on the speaker (a 464 or a 464 Plus only: their deck's
+    /// preamplifier is wired to it, the external deck of a 664 or a 6128 is not).
+    pub fn tape_speaker(&self) -> bool {
+        !self.tape_speaker_off
+    }
+
+    /// The tape heard on a 464's speaker (`true`, as on the real machine) or not.
+    pub fn set_tape_speaker(&mut self, on: bool) {
+        self.tape_speaker_off = !on;
+        if !on {
+            self.update_sound_mix();
+        }
     }
 
     /// The AY's share of the sound: all of it alone, half with cards that make sound.
@@ -1225,17 +1257,34 @@ impl<V: VideoChips> Board<V> {
         // (the CRTC counts its phase inside the character from its own CCLK pin)
         self.video.crtc_mut().clock_ticked();
         if self.video.crtc().is_activated() {
-            if self.sound_cards_fitted() {
-                self.psg.set_extra_sound(self.expansion_sound(), 0.5);
-            }
+            let cards = self.sound_cards_fitted();
+            let mut extra = if cards {
+                self.expansion_sound()
+            } else {
+                [0.0; 2]
+            };
             if let Some(printer) = &mut self.printer_port {
                 printer.advance_us();
                 self.ppi.set_pin(PpiPin::B6, printer.get_pin(PrinterPin::BUSY));
             }
             if let Some(tape) = &mut self.tape {
                 // the cassette motor relay is port C's bit 4, the head's level port B's bit 7
-                tape.advance_us(self.ppi.get_pin(PpiPin::C4));
+                let motor = self.ppi.get_pin(PpiPin::C4);
+                tape.advance_us(motor);
                 self.ppi.set_pin(PpiPin::B7, tape.level());
+                // the deck of a 464 (or 464 Plus): what the head reads is heard on the speaker while it runs
+                if self.model.has_tape_on_speaker() && !self.tape_speaker_off {
+                    if tape.running() {
+                        let level = if tape.level() { TAPE_VOLUME } else { -TAPE_VOLUME };
+                        extra[0] += level;
+                        extra[1] += level;
+                    }
+                    self.psg.set_extra_sound(extra, if cards { 0.5 } else { 1.0 });
+                } else if cards {
+                    self.psg.set_extra_sound(extra, 0.5);
+                }
+            } else if cards {
+                self.psg.set_extra_sound(extra, 0.5);
             }
             if let Some(recorder) = self.tape_recorder.as_mut().filter(|_| !self.replaying) {
                 // the cassette write line is port C's bit 5
@@ -1603,6 +1652,9 @@ impl<V: VideoChips> Board<V> {
             self.cpu.at_instruction_start(),
             "We have to start by a new opcode"
         );
+        if let Some((_, maps)) = &mut self.access_maps {
+            maps.executed.set(self.cpu.pc());
+        }
 
         let mut has_executed_first_state_counter = false;
         let mut has_finished_z80_execution = false;
@@ -2417,6 +2469,7 @@ impl<V: VideoChips> Board<V> {
             fdc,
             tape,
             tape_recorder,
+            tape_speaker_off,
             expansion_port,
             printer_port,
             joystick_port,
@@ -2434,6 +2487,7 @@ impl<V: VideoChips> Board<V> {
             psg,
             keyboard,
             bus_log,
+            access_maps,
             disc_files,
             saved_disc_files,
             io_writes,
@@ -2478,6 +2532,7 @@ impl<V: VideoChips> Board<V> {
             fdc,
             tape,
             tape_recorder,
+            tape_speaker_off,
             expansion_port,
             printer_port,
             joystick_port,
@@ -2495,6 +2550,7 @@ impl<V: VideoChips> Board<V> {
             psg,
             keyboard,
             bus_log,
+            access_maps,
             disc_files,
             saved_disc_files,
             io_writes,
@@ -3065,8 +3121,44 @@ impl<V: VideoChips> Board<V> {
             .unwrap_or_default()
     }
 
+    /// Keep (`true`) or not (the default) the maps of the addresses the CPU uses, for
+    /// [`Self::take_access_maps`]; they start empty, from now. Keeping them does not change timing.
+    pub fn keep_access_maps(&mut self, keep: bool) {
+        if keep != self.access_maps.is_some() {
+            let now = self.t_state_counter().value();
+            self.access_maps = keep.then(|| (now, AccessMaps::default()));
+        }
+    }
+
+    pub fn keeps_access_maps(&self) -> bool {
+        self.access_maps.is_some()
+    }
+
+    /// The maps of the addresses used since the T-state returned with them (none when not
+    /// kept): they start again empty, from now.
+    pub fn take_access_maps(&mut self) -> Option<(usize, AccessMaps)> {
+        let now = self.t_state_counter().value();
+        let (since, maps) = self.access_maps.as_mut()?;
+        let taken = (*since, maps.clone());
+        maps.clear();
+        *since = now;
+        Some(taken)
+    }
+
+    /// The maps start again empty, from now (the machine was put elsewhere in time).
+    pub fn restart_access_maps(&mut self) {
+        let now = self.t_state_counter().value();
+        if let Some((since, maps)) = &mut self.access_maps {
+            maps.clear();
+            *since = now;
+        }
+    }
+
     #[inline]
     fn log_bus(&mut self, kind: BusAccessKind, address: u16, value: u8) {
+        if let Some((_, maps)) = &mut self.access_maps {
+            maps.access(kind, address);
+        }
         if let Some(log) = &mut self.bus_log {
             log.push(BusAccess {
                 kind,
@@ -3079,6 +3171,9 @@ impl<V: VideoChips> Board<V> {
 
     /// A memory write, with the byte it replaced.
     fn log_bus_write(&mut self, address: u16, value: u8, previous: u8) {
+        if let Some((_, maps)) = &mut self.access_maps {
+            maps.written.set(address);
+        }
         if let Some(log) = &mut self.bus_log {
             log.push(BusAccess {
                 kind: BusAccessKind::MemoryWrite,

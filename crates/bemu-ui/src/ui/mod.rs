@@ -16,12 +16,14 @@ mod basic_changes;
 mod breakpoints;
 mod chips;
 mod code_views;
+mod compare;
 mod csl_log;
 mod catart;
 mod disc;
 mod files;
 mod heat;
 mod licences;
+mod loops;
 #[cfg(feature = "native-dialogs")]
 mod native_dialog;
 pub(crate) mod marquee;
@@ -508,6 +510,14 @@ impl Gui {
                 self.texts.push((title.clone(), text.clone()));
                 true
             }
+            HostRequest::Compare { side, name, sna } => {
+                let key = ViewKey::of(View::Compare);
+                if !self.views.insert(key) {
+                    self.focus.push(key);
+                }
+                self.windows.compare().set_file(*side, name, sna);
+                true
+            }
             _ => false,
         }
     }
@@ -516,7 +526,7 @@ impl Gui {
     pub fn can(request: &HostRequest) -> bool {
         matches!(
             request,
-            HostRequest::Open(_) | HostRequest::OpenAt(..) | HostRequest::ShowText { .. }
+            HostRequest::Open(_) | HostRequest::OpenAt(..) | HostRequest::ShowText { .. } | HostRequest::Compare { .. }
         )
     }
 
@@ -1374,6 +1384,60 @@ mod tests {
             }
         }
         output.shapes.iter().find_map(|clipped| find(&clipped.shape, text))
+    }
+
+    /// The past kept is said in the status bar (never while it is not), and stops being kept
+    /// from there; the debugger's Back buttons are shown either way, the switch with them.
+    #[cfg(feature = "rewind")]
+    #[test]
+    fn the_status_bar_says_the_past_is_kept() {
+        let mut target = Target(Motherboard::default(), bemu_commands::commands::debugger(), HostSettings::default());
+        let mut bus = CommandBus::default();
+        let mut gui = Gui::new();
+        let mut time = 0.0;
+        let mut step = |gui: &mut Gui, target: &Target, bus: &mut CommandBus, events: Vec<egui::Event>| {
+            time += 0.02;
+            let raw = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1400.0, 756.0))),
+                time: Some(time),
+                focused: true,
+                events,
+                ..Default::default()
+            };
+            let mut output = gui.run(raw, target, bus);
+            output.textures_delta.clear();
+            output
+        };
+        let click = |pos: egui::Pos2| {
+            let button = |pressed| egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            };
+            vec![egui::Event::PointerMoved(pos), button(true), button(false)]
+        };
+        gui.handle(&HostRequest::Open(View::Z80));
+        step(&mut gui, &target, &mut bus, Vec::new());
+        let output = step(&mut gui, &target, &mut bus, Vec::new());
+        assert!(text_at(&output, "past 0 s").is_none(), "not kept: not said");
+        for label in ["Keep the past", "Back", "Run back"] {
+            assert!(text_at(&output, label).is_some(), "{label} shown while the past is not kept");
+        }
+        // the switch, by hand
+        step(&mut gui, &target, &mut bus, click(text_at(&output, "Keep the past").unwrap()));
+        bus.run(&mut target);
+        assert!(target.1.rewind().is_some());
+        let output = step(&mut gui, &target, &mut bus, Vec::new());
+        let at = text_at(&output, "past 0 s").expect("the past kept, said in the status bar");
+        step(&mut gui, &target, &mut bus, click(at));
+        let output = step(&mut gui, &target, &mut bus, Vec::new());
+        let at = text_at(&output, "Stop keeping the past").expect("its menu");
+        step(&mut gui, &target, &mut bus, click(at));
+        bus.run(&mut target);
+        assert!(target.1.rewind().is_none());
+        let output = step(&mut gui, &target, &mut bus, Vec::new());
+        assert!(text_at(&output, "past 0 s").is_none());
     }
 
     /// The status bar's parts open their menus: a click on the CRTC, then on another type, gives

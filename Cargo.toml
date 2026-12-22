@@ -14,7 +14,18 @@ members = ["crates/bemu-*"]
 # the frontends: their own lockfiles and targets
 exclude = ["bemu-web", "bemu-droid", "crates/bemu-libretro"]
 
+# The emulator's program: its terminal monitor and debug server need the debugger (a build of the
+# library alone, Android's or libretro's, goes without).
+[[bin]]
+name = "bemu"
+path = "src/main.rs"
+required-features = ["debug"]
+
 [dependencies]
+# the memory allocator, the fastest for each platform (src/lib.rs links it into every program,
+# test, example and library made with bemu): mimalloc on macOS, Windows, Android and Linux (glibc,
+# x86_64 and aarch64), jemalloc on 32-bit ARM Linux, the system's on musl and in a web page
+swc_malloc = "2"
 # the catalogue of Demozoo.org (cpclib-amstrad-database), over HTTPS: these features of the ureq it uses
 ureq = { version = "2.12", default-features = false, features = ["tls", "native-certs", "proxy-from-env"], optional = true }
 num = "0.4.0"
@@ -33,9 +44,10 @@ bemu-firmware = { path = "crates/bemu-firmware" }
 bemu-debug = { path = "crates/bemu-debug" }
 bemu-snapshot = { path = "crates/bemu-snapshot" }
 bemu-display = { path = "crates/bemu-display" }
-bemu-debug-server = { path = "crates/bemu-debug-server" }
-bemu-commands = { path = "crates/bemu-commands" }
-bemu-ui = { path = "crates/bemu-ui", optional = true }
+# the debugger (the `debug` feature) and its past kept (`rewind`): not on Android
+bemu-debug-server = { path = "crates/bemu-debug-server", default-features = false, optional = true }
+bemu-commands = { path = "crates/bemu-commands", default-features = false }
+bemu-ui = { path = "crates/bemu-ui", default-features = false, optional = true }
 # the extensions, each a crate (and a feature) of its own
 bemu-ext-dmp2000 = { path = "crates/bemu-ext-dmp2000" }
 bemu-ext-m4 = { path = "crates/bemu-ext-m4", optional = true }
@@ -113,8 +125,17 @@ debug = "line-tables-only"
 debug = false
 
 [profile.release]
-# The whole program optimised together: about 50% faster emulation than the default
-# (crates optimised apart), for a longer build.
+# The crates optimised together, in parallel (thin LTO): what `cargo build --release` and
+# `cargo run --release` make while working on bemu. Measured (bench_speed, M-series Mac): built
+# from nothing in 3m41s against 7m21s for `dist`, rebuilt after a change in one crate in 42s
+# against 3m18s, the emulation 13% slower than `dist`'s.
+lto = "thin"
+
+[profile.dist]
+# The distributions (CI: `cargo build --profile dist`, in target/dist/): the whole program
+# optimised as one (fat LTO, one codegen unit), the fastest emulation (about 1.9x the default
+# profile's without LTO, 15% more than thin LTO), for the longest build.
+inherits = "release"
 lto = "fat"
 codegen-units = 1
 
@@ -126,7 +147,12 @@ itertools = "0.10.0"
 zstd = "0.13"
 
 [features]
-default = ["native-dialogs", "audio", "databases", "ext-all", "os-all", "app-all", "gpu-window", "music"]
+default = ["native-dialogs", "audio", "databases", "ext-all", "os-all", "app-all", "gpu-window", "music", "debug", "rewind"]
+# The debugger: breakpoints, steps, history, counters, the debug API and its server (the `bemu`
+# program needs it). Left out of the Android app.
+debug = ["dep:bemu-debug-server", "bemu-commands/debug"]
+# Debug > Step back: the machine's past kept, gone back in. Left out of the Android app.
+rewind = ["debug", "bemu-debug-server/rewind", "bemu-commands/rewind", "bemu-ui?/rewind"]
 ext-all = ["ext-playcity", "ext-digiblaster", "ext-m4", "ext-m4-wifi", "ext-albireo", "ext-nova", "ext-booster", "ext-willy", "ext-dandanator", "ext-multiface"]
 os-all = ["os-unidos", "os-symbos"]
 app-all = ["app-orgams"]
@@ -173,4 +199,4 @@ gpu-window = ["crt-gpu", "dep:winit", "gui", "dep:egui-winit", "dep:gilrs"]
 # Open / save / folder questions asked by the system's file dialogs (rfd), not the egui browser.
 native-dialogs = ["bemu-ui?/native-dialogs"]
 # The menu bar, the command palette and the debugger's windows (egui), drawn by the GPU.
-gui = ["crt-gpu", "dep:egui", "bemu-commands/gui", "dep:bemu-ui"]
+gui = ["crt-gpu", "dep:egui", "bemu-commands/gui", "dep:bemu-ui", "debug"]

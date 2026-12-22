@@ -190,7 +190,14 @@ fn basic_controls(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut Comma
         {
             push(bus, "basic-run-to", None);
         }
+        // the past, as in the machine's windows, the steps back in the program's terms
+        #[cfg(feature = "rewind")]
+        super::views::past_controls(ui, target, bus, super::views::PastGrains::Basic);
     });
+    #[cfg(feature = "rewind")]
+    if target.debugger().is_some_and(|d| d.rewind().is_some()) {
+        super::views::past_bar(ui, target, bus);
+    }
     super::widgets::rule(ui);
 }
 

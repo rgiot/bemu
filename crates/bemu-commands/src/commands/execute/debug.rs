@@ -51,11 +51,12 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             debugger(target)?.0.step_frame();
             done()
         }
+        #[cfg(feature = "rewind")]
         "debug-back-instruction" | "debug-back-line" | "debug-back-frame" => {
             let grain = match id {
-                "debug-back-instruction" => bemu_rewind::Grain::Instruction,
-                "debug-back-line" => bemu_rewind::Grain::Line,
-                _ => bemu_rewind::Grain::Frame,
+                "debug-back-instruction" => crate::debugger::rewind::Grain::Instruction,
+                "debug-back-line" => crate::debugger::rewind::Grain::Line,
+                _ => crate::debugger::rewind::Grain::Frame,
             };
             debugger(target)?
                 .0
@@ -63,6 +64,159 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
                 .map_err(CommandError::Invalid)?;
             done()
         }
+        #[cfg(feature = "rewind")]
+        "debug-back-cancel" => {
+            debugger(target)?.0.cancel_back_run();
+            done()
+        }
+        #[cfg(feature = "rewind")]
+        "basic-back-statement" | "basic-back-line" | "basic-back-breakpoint" => {
+            use crate::debugger::Back;
+            let back = match id {
+                "basic-back-statement" => Back::BasicStatement,
+                "basic-back-line" => Back::BasicLine,
+                _ => Back::BasicBreakpoint,
+            };
+            debugger(target)?.0.go_back(back).map_err(CommandError::Invalid)?;
+            done()
+        }
+        #[cfg(feature = "rewind")]
+        "debug-back-breakpoint" => {
+            debugger(target)?
+                .0
+                .go_back(crate::debugger::Back::Breakpoint)
+                .map_err(CommandError::Invalid)?;
+            done()
+        }
+        #[cfg(feature = "rewind")]
+        "debug-back-to" => {
+            let (oldest, newest) = target
+                .debugger()
+                .and_then(|d| d.rewind())
+                .and_then(|t| t.oldest_t_state().zip(t.newest_t_state()))
+                .unwrap_or((0, 0));
+            let now = target.motherboard().t_state_counter().value();
+            let arg = arg!(
+                command,
+                "Go to the T-state",
+                ArgKind::Number {
+                    min: oldest as i64,
+                    max: newest as i64,
+                    default: now as i64
+                }
+            );
+            let t_state = usize::try_from(arg.number()?)
+                .map_err(|_| CommandError::Invalid("a T-state of the past kept".into()))?;
+            debugger(target)?
+                .0
+                .go_back(crate::debugger::Back::To(t_state))
+                .map_err(CommandError::Invalid)?;
+            done()
+        }
+        #[cfg(feature = "rewind")]
+        "history-branch-go" | "history-branch-forget" => {
+            // the branch, and where on it (a T-state): N, or N@T
+            let arg = arg!(command, "The branch (N, or N@T-state)", ArgKind::Text);
+            let invalid = || CommandError::Invalid("a branch of the past: N, or N@T-state".into());
+            let (branch, at) = match &arg {
+                Arg::Number(number) => (u32::try_from(*number).map_err(|_| invalid())?, None),
+                Arg::Text(text) => {
+                    let (branch, at) = text.split_once('@').map_or((text.as_str(), None), |(b, t)| (b, Some(t)));
+                    let branch = branch.trim().parse::<u32>().map_err(|_| invalid())?;
+                    let at = at.map(|t| t.trim().parse::<usize>().map_err(|_| invalid())).transpose()?;
+                    (branch, at)
+                }
+                _ => return Err(invalid()),
+            };
+            let (debugger, _) = debugger(target)?;
+            if id == "history-branch-forget" {
+                debugger
+                    .rewind_mut()
+                    .ok_or_else(|| CommandError::Invalid("the machine's past is not kept".into()))?
+                    .forget_branch(branch)
+                    .map_err(CommandError::Invalid)?;
+            } else {
+                debugger
+                    .go_back(crate::debugger::Back::Branch(branch, at))
+                    .map_err(CommandError::Invalid)?;
+            }
+            done()
+        }
+        #[cfg(feature = "rewind")]
+        "history-who-wrote" => {
+            // a RAM byte: Bnn:hhhh (a bank, an offset), or a CPU address (where a write goes now)
+            let arg = arg!(command, "The RAM byte (Bnn:hhhh, or an address)", ArgKind::Text);
+            let text = arg.text();
+            let address = match text.trim().strip_prefix(['B', 'b']).and_then(|rest| rest.split_once(':')) {
+                Some((bank, offset)) => {
+                    let parse = |hex: &str| u16::from_str_radix(hex.trim().trim_start_matches(['&', '#']), 16).ok();
+                    match (parse(bank), parse(offset)) {
+                        (Some(bank), Some(offset)) if offset < 0x4000 => {
+                            bemu_chips::memory::PhysicalAddress::Ram { bank, offset }
+                        }
+                        _ => return Err(CommandError::Invalid(format!("{text}: Bnn:hhhh (hex), hhhh below 4000"))),
+                    }
+                }
+                None => {
+                    let cpu = address(&arg, target)?;
+                    target.motherboard().physical_address_for_write(cpu)
+                }
+            };
+            debugger(target)?
+                .0
+                .go_back(crate::debugger::Back::Wrote(address))
+                .map_err(CommandError::Invalid)?;
+            done()
+        }
+        #[cfg(feature = "rewind")]
+        "history-bookmark-add" => {
+            // a name, or none: the next free Bn
+            let name = command.arg.as_ref().map(|arg| arg.text());
+            let (debugger, mb) = debugger(target)?;
+            let now = mb.t_state_counter().value();
+            // the machine there, to compare it (Compare states)
+            let sna = bemu_snapshot::snapshot::save_sna_bytes(mb).ok();
+            let timeline = debugger
+                .rewind_mut()
+                .ok_or_else(|| CommandError::Invalid("the machine's past is not kept".into()))?;
+            let index = timeline.add_bookmark(name, now).map_err(CommandError::Invalid)?;
+            if let Some(sna) = sna {
+                timeline.keep_bookmark_state(index, sna);
+            }
+            done()
+        }
+        #[cfg(feature = "rewind")]
+        "history-bookmark-go" | "history-bookmark-forget" => {
+            let arg = arg!(
+                command,
+                "The bookmark (its number, from 0)",
+                ArgKind::Number {
+                    min: 0,
+                    max: 999,
+                    default: 0
+                }
+            );
+            let index = arg
+                .number()
+                .ok()
+                .and_then(|n| usize::try_from(n).ok())
+                .ok_or_else(|| CommandError::Invalid("a bookmark: its number, from 0".into()))?;
+            let (debugger, _) = debugger(target)?;
+            let timeline = debugger
+                .rewind_mut()
+                .ok_or_else(|| CommandError::Invalid("the machine's past is not kept".into()))?;
+            if id == "history-bookmark-forget" {
+                timeline.forget_bookmark(index).map_err(CommandError::Invalid)?;
+            } else {
+                let back = match timeline.bookmark_target(index).map_err(CommandError::Invalid)? {
+                    (Some(branch), at) => crate::debugger::Back::Branch(branch, Some(at)),
+                    (None, at) => crate::debugger::Back::To(at),
+                };
+                debugger.go_back(back).map_err(CommandError::Invalid)?;
+            }
+            done()
+        }
+        #[cfg(feature = "rewind")]
         "history-rewind-toggle" => {
             let debugger = target.debugger_mut().ok_or(CommandError::Unsupported)?;
             debugger.set_rewind(debugger.rewind().is_none());
@@ -622,9 +776,43 @@ pub(super) fn state(id: &str, cx: &StateCx) -> Option<CommandState> {
         | "autotype-text"
         | "autotype-file" => needs_debugger,
         "debug-step-frame" => CommandState::enabled(debugger.is_some() && paused),
-        "debug-back-instruction" | "debug-back-line" | "debug-back-frame" => CommandState::enabled(
+        #[cfg(feature = "rewind")]
+        "debug-back-instruction" | "debug-back-line" | "debug-back-frame" | "debug-back-to" => {
+            CommandState::enabled(
+                debugger.is_some_and(|d| d.rewind().is_some_and(|timeline| !timeline.is_empty())),
+            )
+        }
+        #[cfg(feature = "rewind")]
+        "history-branch-go" | "history-branch-forget" => CommandState::enabled(
+            debugger.is_some_and(|d| d.rewind().is_some_and(|timeline| timeline.branches().len() > 1)),
+        ),
+        #[cfg(feature = "rewind")]
+        "history-who-wrote" => CommandState::enabled(
             debugger.is_some_and(|d| d.rewind().is_some_and(|timeline| !timeline.is_empty())),
         ),
+        #[cfg(feature = "rewind")]
+        "history-bookmark-add" => CommandState::enabled(
+            debugger.is_some_and(|d| d.rewind().is_some_and(|timeline| !timeline.is_empty())),
+        ),
+        #[cfg(feature = "rewind")]
+        "history-bookmark-go" | "history-bookmark-forget" => CommandState::enabled(
+            debugger.is_some_and(|d| d.rewind().is_some_and(|timeline| !timeline.bookmarks().is_empty())),
+        ),
+        #[cfg(feature = "rewind")]
+        "debug-back-cancel" => CommandState::enabled(debugger.is_some_and(|d| d.back_progress().is_some())),
+        #[cfg(feature = "rewind")]
+        "basic-back-statement" | "basic-back-line" => CommandState::enabled(
+            debugger.is_some_and(|d| d.rewind().is_some_and(|timeline| !timeline.is_empty())),
+        ),
+        #[cfg(feature = "rewind")]
+        "basic-back-breakpoint" => CommandState::enabled(debugger.is_some_and(|d| {
+            d.has_basic_breakpoints() && d.rewind().is_some_and(|timeline| !timeline.is_empty())
+        })),
+        #[cfg(feature = "rewind")]
+        "debug-back-breakpoint" => CommandState::enabled(debugger.is_some_and(|d| {
+            d.has_backward_stops() && d.rewind().is_some_and(|timeline| !timeline.is_empty())
+        })),
+        #[cfg(feature = "rewind")]
         "history-rewind-toggle" => CommandState {
             enabled: debugger.is_some(),
             checked: debugger.is_some_and(|d| d.rewind().is_some()),

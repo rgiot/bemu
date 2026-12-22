@@ -3,7 +3,7 @@
 //! the window does):
 //! `cargo run --release --example bench_speed -- [seconds] [audio] [video]`
 
-use bemu::monitor::Monitor;
+use bemu::monitor::{AnyMonitor, Monitor};
 use bemu::motherboard::MotherboardBuilder;
 use bemu::psg::AudioConfig;
 use std::time::Instant;
@@ -19,7 +19,8 @@ fn main() {
     let video = options.iter().any(|o| o == "video");
     // `dark`: no picture at all, the Gate Array's pixels included (a fast-forward)
     let dark = options.iter().any(|o| o == "dark");
-    let mut monitor = Monitor::default();
+    // held as the window holds it: its model unknown here, an instruction at a time
+    let mut monitor: Box<dyn AnyMonitor> = Box::new(Monitor::default());
     let mut frames = 0usize;
 
     let start = Instant::now();
@@ -32,13 +33,10 @@ fn main() {
         let end = (second + 1) * 4_000_000;
         while motherboard.t_state_counter().value() < end {
             if video {
-                motherboard.execute_next_opcode_with_video(|(rgb, sync)| {
-                    monitor.receive(rgb, sync);
-                    if let Some(frame) = monitor.take_frame() {
-                        frames += 1;
-                        monitor.recycle(frame);
-                    }
-                });
+                if let Some(frame) = monitor.step(&mut motherboard) {
+                    frames += 1;
+                    monitor.recycle(frame);
+                }
             } else {
                 motherboard.execute_next_opcode_no_video();
             }

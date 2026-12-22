@@ -3,6 +3,7 @@
 //! drives, the screenshots and the sound exported.
 
 pub mod commands;
+pub mod debugger;
 pub mod csl_runner;
 pub mod catart;
 pub mod frame;

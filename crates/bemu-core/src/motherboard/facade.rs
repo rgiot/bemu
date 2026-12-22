@@ -402,6 +402,12 @@ impl Motherboard {
         self.fit_chips(model, crtc_type, ga_type)
     }
 
+    /// The board's chips and fields as JSON, by their own names (what a saved state keeps): to
+    /// compare two machines field by field.
+    pub fn state_json(&self) -> serde_json::Value {
+        on_board!(self, board => serde_json::to_value(board).unwrap_or(serde_json::Value::Null))
+    }
+
     /// The state of the chips and of the board, without the RAM, the media (discs, tape: but
     /// where the tape's head is), the cards' own state and the host's side (logs, watches, hooks).
     /// Its last byte names the board.
@@ -600,6 +606,11 @@ impl Motherboard {
             pub fn tape_recorder(&self) -> Option<&bemu_media::tape::TapeRecorder>;
             pub fn tape_deck(&self) -> Option<&bemu_media::tape::TapeDeck>;
             pub fn tape_deck_mut(&mut self) -> Option<&mut bemu_media::tape::TapeDeck>;
+            /// Whether the tape is heard on the speaker (a 464 or a 464 Plus only: their deck's
+            /// preamplifier is wired to it, the external deck of a 664 or a 6128 is not).
+            pub fn tape_speaker(&self) -> bool;
+            /// The tape heard on a 464's speaker (`true`, as on the real machine) or not.
+            pub fn set_tape_speaker(&mut self, on: bool);
             pub fn psg(&self) -> &Psg;
             pub fn psg_mut(&mut self) -> &mut Psg;
             /// Start (`Some`) or stop (`None`) producing PSG audio samples - see
@@ -800,6 +811,14 @@ impl Motherboard {
             pub fn take_irregular_syncs(&mut self) -> Vec<IrregularSync>;
             /// The accesses recorded since the last call (empty when not watching).
             pub fn take_bus_accesses(&mut self) -> Vec<BusAccess>;
+            /// Keep (`true`) or not the addresses the CPU uses, for
+            /// [`Self::take_access_maps`]; they start empty, from now.
+            pub fn keep_access_maps(&mut self, keep: bool);
+            /// Whether the addresses used are kept ([`Self::keep_access_maps`]).
+            pub fn keeps_access_maps(&self) -> bool;
+            /// The addresses used since the last call (and the T-state they start at), the maps
+            /// starting again empty; `None` when not kept.
+            pub fn take_access_maps(&mut self) -> Option<(usize, AccessMaps)>;
             /// Where the CPU address `addr` lands under the current mapping.
             pub fn physical_address(&self, addr: u16) -> PhysicalAddress;
             /// How many 16K RAM banks exist: the base 64K plus the extra pages, on

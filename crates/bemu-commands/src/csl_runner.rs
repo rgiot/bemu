@@ -28,7 +28,7 @@ use bemu_chips::fdc::FdcDrive;
 use bemu_input::keyboard::CpcKey;
 #[cfg(test)]
 use bemu_input::keyboard::KeyboardLayout;
-use bemu_core::monitor::Monitor;
+use bemu_core::monitor::{AnyMonitor, Monitor};
 use bemu_core::motherboard::{Motherboard, MotherboardBuilder};
 use crate::shakerland::Manifest;
 
@@ -490,7 +490,7 @@ pub struct CslRunner {
     taken: HashMap<String, usize>,
     /// The beam is always followed, so that a screenshot is the last whole frame the
     /// monitor displayed when it was requested (what AMSpiriT saves).
-    monitor: Monitor,
+    monitor: Box<dyn AnyMonitor>,
     /// How screenshots are rendered (`None`: the monitor's frame as is).
     display: Option<Box<dyn bemu_display::display::DisplayFilter>>,
     last_frame: Option<image::RgbImage>,
@@ -566,7 +566,7 @@ impl CslRunner {
             snapshot_dir: None,
             tape_dir: None,
             taken: HashMap::new(),
-            monitor: Monitor::default(),
+            monitor: Box::new(Monitor::default()),
             display: None,
             last_frame: None,
             new_frame: false,
@@ -612,19 +612,21 @@ impl CslRunner {
         self.display = filter;
     }
 
-    /// The level a black ink is drawn at by the monitor (see `--black-level`).
-    pub fn set_black_level(&mut self, level: u8) {
-        self.monitor = std::mem::take(&mut self.monitor).with_black_level(level);
+    /// The monitor's black level knob (see `--black-level`): the level its model draws a black
+    /// ink at then.
+    pub fn set_black_level(&mut self, knob: u8) {
+        self.monitor.set_black_knob(knob);
     }
 
-    /// The monitor the screenshots are of (see `MonitorModel`: a GT65 for `--display gt65`).
-    pub fn set_monitor_model(&mut self, model: bemu_core::monitor::MonitorModel) {
-        self.monitor = std::mem::take(&mut self.monitor).with_model(model);
+    /// The monitor the screenshots are of, in place of the CTM 644 (a GT65 for `--display gt65`,
+    /// see `DisplayMode::monitor`): a new one, to set before its knobs.
+    pub fn set_monitor(&mut self, monitor: Box<dyn AnyMonitor>) {
+        self.monitor = monitor;
     }
 
     /// The monitor's H-hold and V-hold knobs, -100 to 100 (see `--hhold`).
     pub fn set_holds(&mut self, hhold: i8, vhold: i8) {
-        self.monitor = std::mem::take(&mut self.monitor).with_holds(hhold, vhold);
+        self.monitor.set_holds(hhold, vhold);
     }
 
     /// Make drive `unit` (0 = A, 1 = B) a 3" or a 3.5" one, now and after each `reset`.
@@ -699,8 +701,8 @@ impl CslRunner {
     }
 
     /// The monitor the frames are drawn on.
-    pub fn monitor_mut(&mut self) -> &mut Monitor {
-        &mut self.monitor
+    pub fn monitor_mut(&mut self) -> &mut dyn AnyMonitor {
+        &mut *self.monitor
     }
 
     /// The last whole frame the monitor displayed.

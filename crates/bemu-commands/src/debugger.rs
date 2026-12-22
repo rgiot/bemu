@@ -1,0 +1,97 @@
+//! The debugger the commands drive: `bemu-debug-server`'s, with the `debug` feature. Without it
+//! (the Android build), a debugger that cannot be made: the commands and the frames are given
+//! none ([`crate::commands::CommandTarget::debugger`] is `None`), their code is the same.
+
+#[cfg(feature = "debug")]
+pub use bemu_debug_server::debug_server::{
+    Back, BackRun, Beam, CommandArg, CommandRunner, DebugServer, RanInstruction, DEFAULT_PORT,
+};
+#[cfg(feature = "debug")]
+pub use bemu_debug_server::rewind;
+
+#[cfg(not(feature = "debug"))]
+pub use stand_in::*;
+
+#[cfg(not(feature = "debug"))]
+mod stand_in {
+    use bemu_core::monitor::Monitor;
+    use bemu_core::motherboard::Motherboard;
+
+    /// The debug server's port, were there one.
+    pub const DEFAULT_PORT: u16 = 6128;
+
+    /// No debugger in this build: none can be made.
+    pub enum DebugServer {}
+
+    /// The beam's position, for a debugger there is not.
+    #[derive(Clone, Copy, Debug)]
+    pub struct Beam;
+
+    impl Beam {
+        pub fn of(_: &dyn bemu_core::monitor::AnyMonitor) -> Self {
+            Beam
+        }
+    }
+
+    #[allow(clippy::needless_pass_by_ref_mut)]
+    impl DebugServer {
+        pub fn paused(&self) -> bool {
+            match *self {}
+        }
+        pub fn set_paused(&mut self, _: bool) {
+            match *self {}
+        }
+        pub fn is_active(&self) -> bool {
+            match *self {}
+        }
+        pub fn before_running(&mut self, _: &mut Motherboard) {
+            match *self {}
+        }
+        pub fn after_running(&mut self, _: &Motherboard) {
+            match *self {}
+        }
+        pub fn after_instruction(&mut self, _: &mut Motherboard) {
+            match *self {}
+        }
+        pub fn set_beam(&mut self, _: Beam) {
+            match *self {}
+        }
+        pub fn frame_completed(&mut self, _: &Motherboard) {
+            match *self {}
+        }
+        pub fn keep_picture(&mut self, _: &image::RgbImage, _: &Motherboard) {
+            match *self {}
+        }
+        pub fn symbols(&self) -> &bemu_base::symbols::SymbolTable {
+            match *self {}
+        }
+        pub fn add_symbols(&mut self, _: &bemu_base::symbols::SymbolTable) {
+            match *self {}
+        }
+        pub fn add_exec_breakpoint(&mut self, _: u16, _: &Motherboard) {
+            match *self {}
+        }
+        pub fn add_advanced_breakpoint(&mut self, _: bemu_debug::breakpoints::AdvancedBreakpoint, _: &mut Motherboard) {
+            match *self {}
+        }
+        pub fn set_frame(&mut self, _: &image::RgbImage) {
+            match *self {}
+        }
+        pub fn request_quit(&mut self) {
+            match *self {}
+        }
+        pub fn set_key_delays(&mut self, _: u64, _: u64) {
+            match *self {}
+        }
+        pub fn type_keys(&mut self, _: Vec<Vec<bemu_input::keyboard::CpcKey>>) {
+            match *self {}
+        }
+        pub fn watch_basic_assignments(&mut self, _: &mut Motherboard) {
+            match *self {}
+        }
+        /// The past kept: never.
+        pub fn rewind(&self) -> Option<&std::convert::Infallible> {
+            match *self {}
+        }
+    }
+}

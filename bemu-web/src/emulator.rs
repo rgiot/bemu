@@ -830,8 +830,9 @@ impl Emulator {
         }
         self.apply_keyboard();
         // the past kept for a step back has a checkpoint before each run, seen or not
-        api_debugger(&mut self.ui, &mut self.debugger).before_running(&self.motherboard);
+        api_debugger(&mut self.ui, &mut self.debugger).before_running(&mut self.motherboard);
         bemu::frame::run_unseen(&mut self.motherboard, FRAME_T_STATES);
+        api_debugger(&mut self.ui, &mut self.debugger).after_running(&self.motherboard);
         self.frames += 1;
         Ok(())
     }

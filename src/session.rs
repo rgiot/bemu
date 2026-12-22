@@ -21,7 +21,7 @@ use bemu::frame::ScriptStep;
 use bemu::input::{HostInput, HostKey, HostKeyboard, KeyboardMapping};
 #[cfg(feature = "gui")]
 use bemu::joystick::JoystickSource;
-use bemu::monitor::Monitor as CrtMonitor;
+use bemu::monitor::AnyMonitor;
 use bemu::motherboard::{Motherboard, MotherboardBuilder};
 use bemu::overlay::Overlay;
 
@@ -43,12 +43,14 @@ const MAX_HIDDEN_FRAMES: usize = 2;
 /// picture, the machine is behind) and fewer than [`MAX_HIDDEN_FRAMES`] came just before.
 /// The window's monitor: exact for the debug server, else for a picture to look at with
 /// `settings`' knobs.
-fn window_monitor(exact: bool, settings: &HostSettings) -> CrtMonitor {
+fn window_monitor(exact: bool, settings: &HostSettings) -> Box<dyn AnyMonitor> {
     if exact {
         exact_monitor()
     } else {
-        viewing_monitor(settings.display, settings.black_level, (settings.hhold, settings.vhold))
-            .with_brightness(settings.brightness)
+        let mut monitor =
+            viewing_monitor(settings.display, settings.black_level, (settings.hhold, settings.vhold));
+        monitor.set_brightness(settings.brightness);
+        monitor
     }
 }
 
@@ -156,6 +158,7 @@ impl CommandTarget for Core<'_> {
             | HostRequest::OpenAnother(_)
             | HostRequest::OpenAt(..)
             | HostRequest::ShowText { .. }
+            | HostRequest::Compare { .. }
             | HostRequest::OpenUrl(_)
             | HostRequest::CopyScreenshot
             | HostRequest::PasteClipboard => self.gui,
@@ -223,7 +226,7 @@ struct Window {
     series: Option<Series>,
     host_keyboard: HostKeyboard,
     overlay: Option<Overlay>,
-    monitor: CrtMonitor,
+    monitor: Box<dyn AnyMonitor>,
     /// The settings applied, to apply what the commands changed.
     applied: HostSettings,
     /// The last whole frame, for the screenshots.
@@ -649,7 +652,7 @@ impl Window {
         // the debug server's pictures are exact (no lifted black, whole frames)
         let exact = core.debugger.listening_port().is_some();
         if wanted.black_level != applied.black_level
-            || wanted.display.monitor_model() != applied.display.monitor_model()
+            || wanted.display.monitor_name() != applied.display.monitor_name()
             || wanted.brightness != applied.brightness
             || (wanted.hhold, wanted.vhold) != (applied.hhold, applied.vhold)
             || exact != self.exact_monitor
@@ -1110,7 +1113,7 @@ pub fn run_window(
                         at,
                         core.settings.display,
                         core.settings.curvature,
-                        &window.monitor,
+                        &*window.monitor,
                     )
                 });
                 gui.beam_hovered(at);
@@ -1125,16 +1128,16 @@ pub fn run_window(
         core.motherboard.pointer(&mouse);
 
         core.debugger
-            .poll_with(core.motherboard, Some(&window.monitor));
+            .poll_with(core.motherboard, Some(&*window.monitor));
         // Debug > Step back: the machine run again from its checkpoint, drawn on the monitor
-        bemu::frame::step_back(&mut core.debugger, core.motherboard, &mut window.monitor);
+        bemu::frame::step_back(&mut core.debugger, core.motherboard, &mut *window.monitor);
         if core.debugger.quit_requested() {
             break;
         }
         if core.debugger.paused() {
             // stopped (F8, a breakpoint, the debugger): the window and its menus stay alive
             // the beam where the monitor stopped: for the windows (CRTC, Beam)
-            core.debugger.set_beam(Beam::of(&window.monitor));
+            core.debugger.set_beam(Beam::of(&*window.monitor));
             window.show_paused(&core.settings);
             std::thread::sleep(std::time::Duration::from_millis(15));
             continue;
@@ -1171,18 +1174,19 @@ pub fn run_window(
         let skipped = skip_picture(skipped, hidden_run);
         hidden_run = if skipped { hidden_run + 1 } else { 0 };
         if skipped || unseen {
-            // the past kept for a step back has a checkpoint before each run, seen or not
+            // the past kept for a step back has a checkpoint before each run, seen or not, and
+            // sees where it ended
             core.debugger.before_running(core.motherboard);
+            bemu::frame::run_unseen(core.motherboard, FRAME_T_STATES);
+            core.debugger.after_running(core.motherboard);
         }
         if skipped {
-            bemu::frame::run_unseen(core.motherboard, FRAME_T_STATES);
             let samples = core.motherboard_mut().take_audio_samples();
             export_samples(core.motherboard_mut(), &samples);
             window.play(&core.settings, &samples);
             continue;
         }
         if unseen {
-            bemu::frame::run_unseen(core.motherboard, FRAME_T_STATES);
             core.motherboard.take_audio_samples();
             continue;
         }
@@ -1191,7 +1195,7 @@ pub fn run_window(
         } else {
             let frame = bemu::frame::run_frame(
                 core.motherboard,
-                &mut window.monitor,
+                &mut *window.monitor,
                 Some(&mut core.debugger),
                 window.overlay.as_mut(),
                 2 * FRAME_T_STATES,

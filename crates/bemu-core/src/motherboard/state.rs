@@ -8,10 +8,11 @@ use bemu_chips::expansion_port::DeviceState;
 
 /// The encoding of [`Motherboard::save_state`]: a state of another version is refused (the
 /// snapshot then loads from its standard chunks only).
-pub const STATE_VERSION: u32 = 19;
+pub const STATE_VERSION: u32 = 20;
 
-/// The tape deck's head, as saved: index, remaining, level, PLAY down.
-pub(crate) type SavedHead = Option<(u64, i64, bool, bool)>;
+/// The tape deck's head, as saved: index, remaining, level, PLAY down, the motor's spin-up and
+/// coasting.
+pub(crate) type SavedHead = Option<(u64, i64, bool, bool, u32, u32)>;
 
 impl<V: VideoChips> Board<V> {
     /// The state of the chips and of the board, without the RAM, the media (discs, tape: but
@@ -19,7 +20,7 @@ impl<V: VideoChips> Board<V> {
     pub fn save_state(&self) -> Vec<u8> {
         let head: SavedHead = self.tape.as_ref().map(|deck| {
             let head = deck.head();
-            (head.index as u64, head.remaining, head.high, head.playing)
+            (head.index as u64, head.remaining, head.high, head.playing, head.spun, head.coasting)
         });
         postcard::to_extend(&STATE_VERSION, Vec::new())
             .and_then(|bytes| postcard::to_extend(self, bytes))
@@ -103,10 +104,12 @@ impl<V: VideoChips> Board<V> {
             psg,
             keyboard,
             bus_log: _,
+            access_maps: _,
             disc_files: _,
             saved_disc_files: _,
             io_writes: _,
             sync_watch: _,
+            tape_speaker_off: _,
             model,
             crtc_before_plus,
             ga_type,
@@ -123,12 +126,16 @@ impl<V: VideoChips> Board<V> {
             replaying: _,
             video_read,
         } = saved;
-        if let (Some(deck), Some((index, remaining, high, playing))) = (&mut self.tape, head) {
+        if let (Some(deck), Some((index, remaining, high, playing, spun, coasting))) =
+            (&mut self.tape, head)
+        {
             deck.set_head(bemu_media::tape::TapeHead {
                 index: index as usize,
                 remaining,
                 high,
                 playing,
+                spun,
+                coasting,
             });
         }
         self.cpu = cpu;
@@ -166,6 +173,8 @@ impl<V: VideoChips> Board<V> {
         self.keyboard_layout = keyboard_layout;
         self.t_state_counter = t_state_counter;
         self.nops_counter = nops_counter;
+        // the machine is elsewhere in time: the addresses used are counted from here
+        self.restart_access_maps();
         Ok(())
     }
 

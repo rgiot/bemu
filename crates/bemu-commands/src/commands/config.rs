@@ -138,6 +138,46 @@ mod tests {
     }
 
     #[test]
+    fn the_464_speaker_switch_is_saved_and_loaded() {
+        let mut target = target();
+        load(&mut target, r#"{"platform": "machine-platform-cpc464", "tapeSpeaker": false}"#)
+            .unwrap();
+        assert!(!target.0.tape_speaker());
+        let saved: Value = serde_json::from_str(&save(&mut target)).unwrap();
+        assert_eq!(saved["tapeSpeaker"], false);
+        // left out: on, as on the real machine
+        load(&mut target, r#"{"platform": "machine-platform-cpc464"}"#).unwrap();
+        assert!(target.0.tape_speaker());
+    }
+
+    #[test]
+    fn the_tape_is_wound_to_a_position() {
+        let mut target = target();
+        assert!(Command::with_arg("tape-seek", Arg::Text("1".into()))
+            .unwrap()
+            .execute(&mut target)
+            .is_err());
+        // a 1 kHz tone of two seconds
+        let mut cdt = b"ZXTape!\x1a\x01\x14\x12".to_vec();
+        cdt.extend_from_slice(&1750u16.to_le_bytes());
+        cdt.extend_from_slice(&4000u16.to_le_bytes());
+        let tape = bemu_media::tape::Tape::from_cdt(&cdt).unwrap();
+        target.0.insert_tape(Some(tape));
+        Command::with_arg("tape-seek", Arg::Text("1.5".into()))
+            .unwrap()
+            .execute(&mut target)
+            .unwrap();
+        let deck = target.0.tape_deck().unwrap();
+        assert!((deck.position_seconds() - 1.5).abs() < 1e-3 && deck.playing());
+        // past the end: there
+        Command::with_arg("tape-seek", Arg::Text("10".into()))
+            .unwrap()
+            .execute(&mut target)
+            .unwrap();
+        assert!(target.0.tape_deck().unwrap().at_end());
+    }
+
+    #[test]
     fn the_values_go_through_their_commands_and_back() {
         let mut target = target();
         let json = load(&mut target, r#"{"brightness": 40, "hHold": -30, "curvature": 2.5}"#);

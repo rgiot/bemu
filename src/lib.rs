@@ -1,6 +1,10 @@
 // wgpu's `Send` chain, checked by cubecl's `get_resource` (src/display/gpu.rs), is deeper than 128
 #![recursion_limit = "256"]
 
+// the global allocator, chosen for the platform (see Cargo.toml): every program linking bemu has
+// it, the desktop app, the tests, the libretro core, the Android library
+extern crate swc_malloc;
+
 pub use bemu_chips::asic;
 pub use bemu_firmware::amsdos_file;
 pub use bemu_firmware::open_media;
@@ -75,6 +79,7 @@ pub use bemu_debug::debug;
 pub use bemu_basic::basic_program;
 pub use bemu_debug::breakpoints;
 pub use bemu_commands::commands;
+#[cfg(feature = "debug")]
 pub use bemu_debug_server::debug_server;
 pub use bemu_display::display;
 pub use bemu_commands::frame;
@@ -85,5 +90,5 @@ pub use bemu_core::mice;
 pub use bemu_ui::ui;
 
 
-#[cfg(test)]
+#[cfg(all(test, feature = "debug"))]
 mod integration_tests;

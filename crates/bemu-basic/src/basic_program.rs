@@ -142,6 +142,12 @@ fn firmware_up(motherboard: &Motherboard) -> bool {
 
 /// Whether the CPU is at the BASIC ROM's per-statement point (see
 /// [`BasicRom::statement_hook`]), checked against the code before it.
+/// The address the interpreter's PC is at when a statement starts (see [`at_statement`]): an
+/// instruction there runs with every statement.
+pub fn statement_hook(motherboard: &Motherboard) -> u16 {
+    BasicRom::of_machine(motherboard).statement_hook
+}
+
 pub fn at_statement(motherboard: &Motherboard) -> bool {
     let rom = BasicRom::of_machine(motherboard);
     let [low, high] = rom.workspace.current_statement.to_le_bytes();

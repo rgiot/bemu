@@ -94,6 +94,38 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             }
             done()
         }
+        "tape-seek" => {
+            let Some(deck) = target.motherboard().tape_deck() else {
+                return Err(CommandError::Unavailable("no tape inserted".into()));
+            };
+            let duration = deck.tape().duration_seconds();
+            let default = (deck.position_seconds() * 10.0).round() / 10.0;
+            let arg = arg!(
+                command,
+                "Position on the tape (seconds)",
+                ArgKind::Decimal {
+                    min: 0.0,
+                    max: duration,
+                    default
+                }
+            );
+            let seconds: f64 = arg
+                .text()
+                .trim()
+                .parse()
+                .map_err(|_| CommandError::Invalid(format!("a number from 0 to {duration:.1}")))?;
+            target
+                .motherboard_mut()
+                .tape_deck_mut()
+                .expect("a tape inserted")
+                .seek_seconds(seconds.clamp(0.0, duration));
+            done()
+        }
+        "tape-speaker-toggle" => {
+            let mb = target.motherboard_mut();
+            mb.set_tape_speaker(!mb.tape_speaker());
+            done()
+        }
         "cartridge-insert" => {
             if !target.motherboard().model().is_plus() {
                 return Err(CommandError::Unavailable(
@@ -124,6 +156,19 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
         }
         "load-file" => amsdos_file(command, target, false),
         "run-file" => amsdos_file(command, target, true),
+        "compare-file-a" | "compare-file-b" => {
+            let arg = arg!(
+                command,
+                "A snapshot to compare",
+                ArgKind::OpenFile(SNAPSHOT_FILES)
+            );
+            let (name, sna) = arg.bytes()?;
+            let name = std::path::Path::new(&name)
+                .file_name()
+                .map_or(name.clone(), |file| file.to_string_lossy().into_owned());
+            let side = u8::from(id == "compare-file-b");
+            host(target, HostRequest::Compare { side, name, sna })
+        }
         "snapshot-load" => {
             let arg = arg!(
                 command,
@@ -428,6 +473,14 @@ pub(super) fn state(id: &str, cx: &StateCx) -> Option<CommandState> {
             checked: mb.tape_recorder().is_some(),
         },
         "tape-record-stop" => CommandState::enabled(mb.tape_recorder().is_some()),
+        "tape-seek" => CommandState {
+            enabled: mb.tape_deck().is_some(),
+            checked: false,
+        },
+        "tape-speaker-toggle" => CommandState {
+            enabled: mb.model().has_tape_on_speaker(),
+            checked: mb.tape_speaker(),
+        },
         "tape-play" => CommandState {
             enabled: mb.tape_deck().is_some(),
             checked: mb.tape_deck().is_some_and(|deck| deck.playing()),
@@ -472,6 +525,11 @@ pub(super) fn state(id: &str, cx: &StateCx) -> Option<CommandState> {
         ),
         "tools-disc-catalog" => CommandState::enabled(true),
         "tools-disc-convert" => CommandState::enabled(true),
+        "compare-file-a" | "compare-file-b" => CommandState::enabled(target.can(&HostRequest::Compare {
+            side: 0,
+            name: String::new(),
+            sna: Vec::new(),
+        })),
         _ => return None,
     })
 }

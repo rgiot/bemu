@@ -291,10 +291,11 @@ fn inspect(target: &dyn CommandTarget, what: &str) -> Value {
     })
 }
 
-/// The run controls at the top of the debugger's windows.
+/// The run controls at the top of the debugger's windows: run, pause, the steps; the past kept
+/// (its switch, off until turned on), the steps back in it, and its timeline bar.
 pub(super) fn controls(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut CommandBus) {
     use super::widgets::Icon;
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         for (id, icon, label) in [
             ("debug-run", Some(Icon::Run), "Run"),
             ("debug-pause", Some(Icon::Pause), "Pause"),
@@ -312,27 +313,679 @@ pub(super) fn controls(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut 
                 push(bus, id, None);
             }
         }
-        // with the past kept (Debug > History > Keep the past): back an instruction, a line,
-        // a frame
-        if target.debugger().is_some_and(|d| d.rewind().is_some()) {
-            ui.separator();
-            for (id, label, tip) in [
-                ("debug-back-instruction", "Back", "Back to the instruction before"),
-                ("debug-back-line", "Back line", "Back a raster line (64 NOPs)"),
-                ("debug-back-frame", "Back frame", "Back a frame (19968 NOPs)"),
-            ] {
-                let enabled = commands::state(id, target).enabled;
+        #[cfg(feature = "rewind")]
+        past_controls(ui, target, bus, PastGrains::Machine);
+    });
+    #[cfg(feature = "rewind")]
+    if target.debugger().is_some_and(|d| d.rewind().is_some()) {
+        past_bar(ui, target, bus);
+    }
+    super::widgets::rule(ui);
+}
+
+/// The steps back a window offers: the machine's (an instruction, a raster line, a frame, a
+/// breakpoint) or the BASIC program's (a statement, a line, a BASIC breakpoint).
+#[cfg(feature = "rewind")]
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum PastGrains {
+    Machine,
+    Basic,
+}
+
+/// The past kept, after the run controls of a debugger's window: its switch (off until turned
+/// on: here, Debug > History > Keep the past, or a configuration saved with it on), then the steps
+/// back in the window's own terms, greyed out while the past is not kept.
+#[cfg(feature = "rewind")]
+pub(super) fn past_controls(
+    ui: &mut egui::Ui,
+    target: &dyn CommandTarget,
+    bus: &mut CommandBus,
+    grains: PastGrains,
+) {
+    use super::widgets::Icon;
+    let keeping = target.debugger().is_some_and(|d| d.rewind().is_some());
+    {
+        ui.separator();
+        let switch = commands::state("history-rewind-toggle", target);
+        let tip = if keeping {
+            "The machine's past is kept, to step back in it (a checkpoint each frame and each \
+             step). A click forgets it."
+        } else {
+            "Keep the machine's past from now on, to step back in it (Debug > History > Keep the \
+             past). Off until turned on."
+        };
+        if super::widgets::icon_toggle(ui, Icon::Past, "Keep the past", switch.enabled, keeping)
+            .on_hover_text(tip)
+            .clicked()
+        {
+            push(bus, "history-rewind-toggle", None);
+        }
+        let steps: &[(&str, Icon, &str, &str)] = match grains {
+            PastGrains::Machine => &[
+                (
+                    "debug-back-instruction",
+                    Icon::Back,
+                    "Back",
+                    "Back to the instruction before (Ctrl+Shift+B, Cmd+Shift+B on a Mac)",
+                ),
+                ("debug-back-line", Icon::BackLine, "Raster line", "Back a raster line (64 NOPs)"),
+                ("debug-back-frame", Icon::BackFrame, "Frame", "Back a frame (19968 NOPs)"),
+                (
+                    "debug-back-breakpoint",
+                    Icon::BackBreakpoint,
+                    "Run back",
+                    "Run backwards, to where a breakpoint last stopped the machine (Ctrl+Shift+R, \
+                     Cmd+Shift+R on a Mac)",
+                ),
+            ],
+            PastGrains::Basic => &[
+                ("basic-back-statement", Icon::Back, "Back", "Back to the statement run before"),
+                (
+                    "basic-back-line",
+                    Icon::BackLine,
+                    "Line",
+                    "Back to the start of the line run before (the start of this one, when in \
+                     its middle)",
+                ),
+                (
+                    "basic-back-breakpoint",
+                    Icon::BackBreakpoint,
+                    "Run back",
+                    "Run the program backwards, to where a BASIC breakpoint last stopped it",
+                ),
+            ],
+        };
+        for &(id, icon, label, tip) in steps {
+            let enabled = commands::state(id, target).enabled;
+            let tip = if keeping {
+                tip.to_owned()
+            } else {
+                format!("{tip}: the past must be kept first (Keep the past)")
+            };
+            if super::widgets::icon_button(ui, icon, label, enabled)
+                .on_hover_text(tip)
+                .clicked()
+            {
+                push(bus, id, None);
+            }
+        }
+        past_bookmarks(ui, target, bus, keeping);
+        // a run back under way: how far it searched, and a way out
+        if let Some(progress) = target.debugger().and_then(|d| d.back_progress()) {
+            ui.add(
+                egui::ProgressBar::new(progress)
+                    .desired_width(110.0)
+                    .text(format!("running back {:.0} %", progress * 100.0)),
+            )
+            .on_hover_text(
+                "The past is searched for the last stop, the newest first; the stretches where no \
+                 breakpoint's address was used are left out",
+            );
+            if ui
+                .button("Give up")
+                .on_hover_text("Give up the run back: the machine goes back where it was (Run too)")
+                .clicked()
+            {
+                push(bus, "debug-back-cancel", None);
+            }
+        }
+    }
+}
+
+/// Pin where the machine is in its past, and the bookmarks pinned: a click on one goes there (on
+/// whichever branch it is), its cross forgets it.
+#[cfg(feature = "rewind")]
+fn past_bookmarks(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut CommandBus, keeping: bool) {
+    let pin = commands::state("history-bookmark-add", target).enabled;
+    if ui
+        .add_enabled(pin, egui::Button::new("Pin"))
+        .on_hover_text("Pin where the machine is, to come back to it (a flag on the timeline bar)")
+        .on_disabled_hover_text(if keeping {
+            "Pin where the machine is: from its first checkpoint on"
+        } else {
+            "Pin where the machine is: the past must be kept first (Keep the past)"
+        })
+        .clicked()
+    {
+        push(bus, "history-bookmark-add", None);
+    }
+    let bookmarks = target
+        .debugger()
+        .and_then(|d| d.rewind())
+        .map(|timeline| timeline.bookmarks())
+        .unwrap_or_default();
+    if bookmarks.is_empty() {
+        return;
+    }
+    let now = target.motherboard().t_state_counter().value();
+    ui.menu_button(format!("Bookmarks ({})", bookmarks.len()), |ui| {
+        for bookmark in &bookmarks {
+            ui.horizontal(|ui| {
+                let place = match bookmark.branch {
+                    Some(branch) => format!("on branch {branch}"),
+                    None if bookmark.t_state <= now => format!("{} back", span_text(now - bookmark.t_state)),
+                    None => format!("{} on", span_text(bookmark.t_state - now)),
+                };
                 if ui
-                    .add_enabled(enabled, egui::Button::new(label))
-                    .on_hover_text(tip)
+                    .button(&bookmark.name)
+                    .on_hover_text(format!("Go there: {place}"))
                     .clicked()
                 {
-                    push(bus, id, None);
+                    push(bus, "history-bookmark-go", Some(Arg::Number(bookmark.index as i64)));
+                    ui.close();
                 }
+                ui.weak(place);
+                if ui.small_button("×").on_hover_text("Forget it").clicked() {
+                    push(bus, "history-bookmark-forget", Some(Arg::Number(bookmark.index as i64)));
+                }
+            });
+        }
+    });
+}
+
+/// T-states of a second (a 4 MHz Z80).
+#[cfg(feature = "rewind")]
+const SECOND_T_STATES: usize = 4_000_000;
+
+/// `t_states` as seconds and frames, for the timeline bar.
+#[cfg(feature = "rewind")]
+fn span_text(t_states: usize) -> String {
+    let frames = t_states as f64 / bemu_commands::frame::FRAME_T_STATES as f64;
+    format!(
+        "{:.2} s, {frames:.1} frames",
+        t_states as f64 / SECOND_T_STATES as f64
+    )
+}
+
+/// The past kept as a bar, the oldest checkpoint on the left, the furthest the machine went on
+/// the right (the future a step back left, lighter), the machine marked where it is: a click
+/// (or a drag, at its release) goes there. When the past has branches (a change made in the past
+/// keeps the future it left), the tree is drawn under it on the same time scale.
+#[cfg(feature = "rewind")]
+pub(super) fn past_bar(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut CommandBus) {
+    let Some(timeline) = target.debugger().and_then(|d| d.rewind()) else { return };
+    let now = target.motherboard().t_state_counter().value();
+    let (oldest, newest) = match timeline.oldest_t_state().zip(timeline.newest_t_state()) {
+        Some((oldest, newest)) => (oldest, newest.max(now)),
+        None => {
+            ui.weak("The past is kept from the next run on.");
+            return;
+        }
+    };
+    let branches = timeline.branches();
+    // the time scale: the path kept, and every branch
+    let low = branches.iter().map(|b| b.start).chain([oldest]).min().unwrap_or(oldest);
+    let high = branches.iter().map(|b| b.end).chain([newest]).max().unwrap_or(newest);
+    let span = (high - low).max(1);
+    let mut scale = None;
+    ui.horizontal(|ui| {
+        ui.weak(format!("{:.1} s", (now.saturating_sub(oldest)) as f64 / SECOND_T_STATES as f64))
+            .on_hover_text(format!("How far back the machine can go: {}", span_text(now.saturating_sub(oldest))));
+        let info = format!(
+            "{:.1} MB, {} checkpoints",
+            (timeline.bytes() + timeline.branch_bytes()) as f64 / (1 << 20) as f64,
+            timeline.len()
+        );
+        // the room the text after the bar takes
+        let info_width = ui
+            .painter()
+            .layout_no_wrap(info.clone(), egui::TextStyle::Body.resolve(ui.style()), egui::Color32::WHITE)
+            .size()
+            .x
+            + 2.0 * ui.spacing().item_spacing.x;
+        let width = (ui.available_width() - info_width).max(80.0);
+        let (rect, response) =
+            ui.allocate_exact_size(egui::vec2(width, 14.0), egui::Sense::click_and_drag());
+        let x_of = |t: usize| rect.left() + rect.width() * ((t.saturating_sub(low)) as f32 / span as f32);
+        let t_of = |x: f32| {
+            let fraction = ((x - rect.left()) / rect.width()).clamp(0.0, 1.0);
+            (low + (fraction as f64 * span as f64).round() as usize).clamp(oldest, newest)
+        };
+        let visuals = ui.visuals();
+        let painter = ui.painter();
+        painter.rect_filled(rect, 3.0, visuals.extreme_bg_color);
+        let past = egui::Rect::from_x_y_ranges(x_of(oldest)..=x_of(now), rect.y_range());
+        painter.rect_filled(past, 3.0, visuals.selection.bg_fill.gamma_multiply(0.55));
+        if newest > now {
+            // the future left by a step back: replayed by a run, until the machine is changed
+            let future = egui::Rect::from_x_y_ranges(x_of(now)..=x_of(newest), rect.y_range());
+            painter.rect_filled(future, 3.0, visuals.selection.bg_fill.gamma_multiply(0.2));
+        }
+        painter.rect_stroke(rect, 3.0, visuals.widgets.noninteractive.bg_stroke, egui::StrokeKind::Inside);
+        let marker = x_of(now);
+        painter.line_segment(
+            [egui::pos2(marker, rect.top() - 2.0), egui::pos2(marker, rect.bottom() + 2.0)],
+            egui::Stroke::new(2.5, visuals.strong_text_color()),
+        );
+        // what happened, and the bookmarks of the path
+        let marks = timeline.marks();
+        let bookmarks: Vec<_> = timeline.bookmarks().into_iter().filter(|b| b.branch.is_none()).collect();
+        let mut drawn = (f32::NAN, 0);
+        for mark in &marks {
+            let x = x_of(mark.t_state).round();
+            if (x, mark.kinds) == drawn {
+                continue;
+            }
+            drawn = (x, mark.kinds);
+            draw_mark(painter, rect, x, mark.kinds);
+        }
+        for bookmark in &bookmarks {
+            let x = x_of(bookmark.t_state);
+            painter.add(egui::Shape::convex_polygon(
+                vec![egui::pos2(x, rect.top()), egui::pos2(x + 6.0, rect.top() + 3.0), egui::pos2(x, rect.top() + 6.0)],
+                BOOKMARK_COLOUR,
+                egui::Stroke::NONE,
+            ));
+            painter.line_segment(
+                [egui::pos2(x, rect.top()), egui::pos2(x, rect.bottom())],
+                egui::Stroke::new(1.0, BOOKMARK_COLOUR),
+            );
+        }
+        let pointer = response.hover_pos().or(response.interact_pointer_pos());
+        if let Some(pos) = pointer {
+            let t = t_of(pos.x);
+            let x = x_of(t);
+            painter.line_segment(
+                [egui::pos2(x, rect.top()), egui::pos2(x, rect.bottom())],
+                egui::Stroke::new(1.0, visuals.text_color()),
+            );
+            let mut text = if t <= now {
+                format!("Back {}", span_text(now - t))
+            } else {
+                format!("Forward {} (the future left: a run replays it)", span_text(t - now))
+            };
+            // what is under the pointer, 3 pixels around
+            let near = |at: usize| (x_of(at) - pos.x).abs() <= 3.0;
+            for bookmark in bookmarks.iter().filter(|b| near(b.t_state)) {
+                text.push_str(&format!("\nBookmark {}", bookmark.name));
+            }
+            let kinds = marks.iter().filter(|m| near(m.t_state)).fold(0, |kinds, m| kinds | m.kinds);
+            for (bit, what) in MARK_TEXTS {
+                if kinds & bit != 0 {
+                    text.push('\n');
+                    text.push_str(what);
+                }
+            }
+            // what the monitor showed then
+            let picture = timeline.picture_at(t).map(|(at, pixels)| picture_texture(ui.ctx(), at, pixels));
+            response.clone().on_hover_ui(|ui| {
+                if let Some(texture) = &picture {
+                    ui.add(egui::Image::new(texture).fit_to_exact_size(egui::vec2(
+                        2.0 * PICTURE_WIDTH as f32,
+                        2.0 * PICTURE_HEIGHT as f32,
+                    )));
+                }
+                ui.label(text);
+            });
+        }
+        if response.clicked() || response.drag_stopped() {
+            if let Some(pos) = response.interact_pointer_pos() {
+                push(bus, "debug-back-to", Some(Arg::Number(t_of(pos.x) as i64)));
+            }
+        }
+        ui.weak(info).on_hover_text(format!(
+            "{} of them keep the RAM: beyond the last 10 s, the RAM is kept once a second (the \
+             chips' state every time). {} branches. At most {} MB, the branches visited least \
+             recently forgotten first beyond, then the oldest past.",
+            timeline.whole_len(),
+            branches.iter().filter(|b| !b.on_path).count(),
+            timeline.budget() >> 20
+        ));
+        scale = Some((rect.left(), rect.width()));
+    });
+    if let Some((left, width)) = scale.filter(|_| branches.len() > 1) {
+        past_tree(ui, bus, &branches, now, (left, width), (low, span));
+    }
+    if let Some(scale) = scale {
+        past_values(ui, target, bus, timeline, now, scale, (low, span));
+    }
+}
+
+/// A byte followed over the past ([`past_values`]): what was asked, and its values as last
+/// found (made again once a second at most while the past grows).
+#[cfg(feature = "rewind")]
+#[derive(Clone, Default)]
+pub(super) struct Followed {
+    pub(super) text: String,
+    pub(super) word: bool,
+    /// What the values are of: the bank, offset, word, the checkpoints then, and when.
+    pub(super) of: Option<(usize, usize, bool, usize, f64)>,
+    pub(super) values: std::sync::Arc<Vec<(usize, u16)>>,
+}
+
+/// The RAM byte `text` names: Bnn:hhhh, or a CPU address (where a write to it goes now).
+#[cfg(feature = "rewind")]
+fn ram_byte(text: &str, machine: &bemu_core::motherboard::Motherboard) -> Option<(usize, usize)> {
+    let hex = |text: &str| {
+        let text = text.trim();
+        let text = text.strip_prefix("0x").or_else(|| text.strip_prefix(['&', '#', '$'])).unwrap_or(text);
+        u16::from_str_radix(text, 16).ok()
+    };
+    let text = text.trim();
+    if let Some((bank, offset)) = text.strip_prefix(['B', 'b']).and_then(|rest| rest.split_once(':')) {
+        return Some((usize::from(hex(bank)?), usize::from(hex(offset)?).min(0x3fff)));
+    }
+    match machine.physical_address_for_write(hex(text)?) {
+        bemu_chips::memory::PhysicalAddress::Ram { bank, offset } => Some((usize::from(bank), usize::from(offset))),
+        _ => None,
+    }
+}
+
+/// A RAM byte (or word) followed over the past, under the bar on its time scale (`x`: its left
+/// and width; `t`: the T-state at its left and the span): its value as each checkpoint keeping
+/// its bank saw it, as steps. The pointer tells the value; a click goes there.
+#[cfg(feature = "rewind")]
+fn past_values(
+    ui: &mut egui::Ui,
+    target: &dyn CommandTarget,
+    bus: &mut CommandBus,
+    timeline: &bemu_commands::debugger::rewind::Timeline,
+    now: usize,
+    x: (f32, f32),
+    t: (usize, usize),
+) {
+    let id = egui::Id::unique("past-values");
+    let mut followed: Followed = ui.ctx().data(|data| data.get_temp(id)).unwrap_or_default();
+    let machine = target.motherboard();
+    ui.horizontal(|ui| {
+        ui.weak("Follow");
+        ui.add(
+            egui::TextEdit::singleline(&mut followed.text)
+                .desired_width(90.0)
+                .hint_text("&C000, B01:0010"),
+        )
+        .on_hover_text(
+            "A RAM byte to follow over the past: an address (the RAM a write there reaches now) or \
+             Bnn:hhhh",
+        );
+        ui.checkbox(&mut followed.word, "word").on_hover_text("The word there (little-endian)");
+    });
+    let Some((bank, offset)) = ram_byte(&followed.text, machine) else {
+        ui.ctx().data_mut(|data| data.insert_temp(id, followed));
+        return;
+    };
+    let time = ui.input(|input| input.time);
+    let stale = followed.of.is_none_or(|(b, o, w, len, when)| {
+        (b, o, w) != (bank, offset, followed.word) || (len != timeline.len() && time - when >= 1.0)
+    });
+    if stale {
+        followed.values = std::sync::Arc::new(timeline.values_over_time(bank, offset, followed.word));
+        followed.of = Some((bank, offset, followed.word, timeline.len(), time));
+    }
+    let values = followed.values.clone();
+    ui.ctx().data_mut(|data| data.insert_temp(id, followed.clone()));
+    // the value now, from the machine itself
+    let banks = machine.ram_banks();
+    let present = banks.get(bank).map(|bytes| {
+        let low = bytes[offset];
+        match bytes.get(offset + 1) {
+            Some(&high) if followed.word => u16::from_le_bytes([low, high]),
+            _ => u16::from(low),
+        }
+    });
+    let (rect, response) =
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), 36.0), egui::Sense::click());
+    let x_of = |at: usize| x.0 + x.1 * (at.saturating_sub(t.0) as f32 / t.1 as f32);
+    let t_of = |px: f32| t.0 + (((px - x.0) / x.1).clamp(0.0, 1.0) as f64 * t.1 as f64).round() as usize;
+    let most = values.iter().map(|&(_, v)| v).chain(present).max().unwrap_or(0).max(1);
+    let least = values.iter().map(|&(_, v)| v).chain(present).min().unwrap_or(0).min(most - 1);
+    let y_of = |value: u16| {
+        rect.bottom() - 3.0 - (rect.height() - 6.0) * f32::from(value - least) / f32::from(most - least)
+    };
+    let visuals = ui.visuals();
+    let painter = ui.painter();
+    painter.rect_filled(
+        egui::Rect::from_x_y_ranges(x.0..=x.0 + x.1, rect.y_range()),
+        2.0,
+        visuals.extreme_bg_color,
+    );
+    let stroke = egui::Stroke::new(1.5, visuals.selection.bg_fill);
+    let end = x_of(now);
+    for (index, &(at, value)) in values.iter().enumerate() {
+        let to = values.get(index + 1).map_or(end, |&(next, _)| x_of(next));
+        let from = x_of(at);
+        painter.line_segment([egui::pos2(from, y_of(value)), egui::pos2(to, y_of(value))], stroke);
+        if let Some(&(_, next)) = values.get(index + 1) {
+            painter.line_segment([egui::pos2(to, y_of(value)), egui::pos2(to, y_of(next))], stroke);
+        }
+    }
+    let format = |value: u16| {
+        if followed.word {
+            format!("&{value:04X} ({value})")
+        } else {
+            format!("&{value:02X} ({value})")
+        }
+    };
+    painter.text(
+        egui::pos2(x.0 + 3.0, rect.top() + 1.0),
+        egui::Align2::LEFT_TOP,
+        format!("max {}", format(most)),
+        egui::FontId::monospace(9.0),
+        visuals.weak_text_color(),
+    );
+    let response = match response.hover_pos() {
+        Some(pos) => {
+            let at = t_of(pos.x);
+            let value = values.iter().take_while(|&&(when, _)| when <= at).last().map(|&(_, v)| v);
+            let text = match value {
+                Some(value) => format!(
+                    "B{bank:02X}:{offset:04X}: {} {}. A click goes there.",
+                    format(value),
+                    if at <= now { format!("{} back", span_text(now - at)) } else { format!("{} on", span_text(at - now)) }
+                ),
+                None => "Before the past kept".to_owned(),
+            };
+            response.on_hover_text(format!(
+                "{text}\n{} changes kept (a frame apart at most, a second apart in the past thinned){}",
+                values.len(),
+                present.map_or(String::new(), |v| format!("; now {}", format(v)))
+            ))
+        }
+        None => response,
+    };
+    if response.clicked() {
+        if let Some(pos) = response.interact_pointer_pos() {
+            push(bus, "debug-back-to", Some(Arg::Number(t_of(pos.x) as i64)));
+        }
+    }
+}
+
+#[cfg(feature = "rewind")]
+use bemu_commands::debugger::rewind::{PICTURE_HEIGHT, PICTURE_WIDTH};
+
+/// The texture of the picture kept at `at` (the last one made, kept while it is the one shown).
+#[cfg(feature = "rewind")]
+fn picture_texture(ctx: &egui::Context, at: usize, pixels: Vec<u8>) -> egui::TextureHandle {
+    let id = egui::Id::unique("past-picture");
+    if let Some((kept, texture)) = ctx.data(|data| data.get_temp::<(usize, egui::TextureHandle)>(id)) {
+        if kept == at {
+            return texture;
+        }
+    }
+    let image = egui::ColorImage::from_rgb([PICTURE_WIDTH, PICTURE_HEIGHT], &pixels);
+    let texture = ctx.load_texture("past-picture", image, egui::TextureOptions::LINEAR);
+    ctx.data_mut(|data| data.insert_temp(id, (at, texture.clone())));
+    texture
+}
+
+/// A bookmark's flag on the timeline bar.
+#[cfg(feature = "rewind")]
+const BOOKMARK_COLOUR: egui::Color32 = egui::Color32::from_rgb(0xf2, 0xc2, 0x2e);
+
+/// The marks, as the timeline bar's tooltip tells them.
+#[cfg(feature = "rewind")]
+const MARK_TEXTS: [(u8, &str); 3] = {
+    use bemu_commands::debugger::rewind::marks::{DISC, EDIT, STOP};
+    [
+        (STOP, "A breakpoint stopped the machine (red)"),
+        (EDIT, "The machine was changed: a key, a poke, a register (orange)"),
+        (DISC, "A disc was written (blue)"),
+    ]
+};
+
+/// A mark on the timeline bar at `x`: a red line for a stop, an orange tick under for a change,
+/// a blue one over for a disc written.
+#[cfg(feature = "rewind")]
+fn draw_mark(painter: &egui::Painter, rect: egui::Rect, x: f32, kinds: u8) {
+    use bemu_commands::debugger::rewind::marks::{DISC, EDIT, STOP};
+    if kinds & STOP != 0 {
+        painter.line_segment(
+            [egui::pos2(x, rect.top()), egui::pos2(x, rect.bottom())],
+            egui::Stroke::new(1.5, egui::Color32::from_rgb(0xe0, 0x40, 0x40)),
+        );
+    }
+    if kinds & EDIT != 0 {
+        painter.line_segment(
+            [egui::pos2(x, rect.bottom() - 4.0), egui::pos2(x, rect.bottom())],
+            egui::Stroke::new(2.0, egui::Color32::from_rgb(0xf0, 0x90, 0x30)),
+        );
+    }
+    if kinds & DISC != 0 {
+        painter.line_segment(
+            [egui::pos2(x, rect.top()), egui::pos2(x, rect.top() + 4.0)],
+            egui::Stroke::new(2.0, egui::Color32::from_rgb(0x40, 0x90, 0xf0)),
+        );
+    }
+}
+
+/// The lanes of the tree of the past: the path the machine is on first, then each branch off it
+/// on a lane of its own (one going on from a branch off the path keeps its lane).
+#[cfg(feature = "rewind")]
+fn tree_lanes(branches: &[bemu_commands::debugger::rewind::Branch]) -> Vec<usize> {
+    let mut lanes = vec![0; branches.len()];
+    let mut continued = std::collections::HashSet::new();
+    let mut next = 1;
+    for (index, branch) in branches.iter().enumerate() {
+        if branch.on_path {
+            continue;
+        }
+        let parent = branch
+            .parent
+            .and_then(|parent| branches.iter().position(|b| b.id == parent))
+            .filter(|&parent| !branches[parent].on_path);
+        lanes[index] = match parent {
+            Some(parent) if continued.insert(parent) => lanes[parent],
+            _ => {
+                next += 1;
+                next - 1
+            }
+        };
+    }
+    lanes
+}
+
+/// The tree of the past, on the bar's time scale (`x`: its left and width; `t`: the T-state at
+/// its left and the span): the path the machine is on (lit), the branches below it, each joined
+/// to the one it forks from. A click on a branch goes there, at that time; a right click forgets
+/// it.
+#[cfg(feature = "rewind")]
+fn past_tree(
+    ui: &mut egui::Ui,
+    bus: &mut CommandBus,
+    branches: &[bemu_commands::debugger::rewind::Branch],
+    now: usize,
+    x: (f32, f32),
+    t: (usize, usize),
+) {
+    const ROW: f32 = 8.0;
+    const MOST: usize = 12;
+    let lanes = tree_lanes(branches);
+    let rows = lanes.iter().max().map_or(1, |&most| most + 1).min(MOST);
+    let (rect, response) = ui.allocate_exact_size(
+        egui::vec2(ui.available_width(), rows as f32 * ROW + 4.0),
+        egui::Sense::click(),
+    );
+    let x_of = |at: usize| x.0 + x.1 * (at.saturating_sub(t.0) as f32 / t.1 as f32);
+    let t_of = |px: f32| t.0 + (((px - x.0) / x.1).clamp(0.0, 1.0) as f64 * t.1 as f64).round() as usize;
+    let y_of = |lane: usize| rect.top() + 2.0 + lane as f32 * ROW + ROW / 2.0;
+    let visuals = ui.visuals();
+    let painter = ui.painter();
+    let lit = visuals.selection.bg_fill;
+    let weak = visuals.weak_text_color();
+    for (index, branch) in branches.iter().enumerate() {
+        let lane = lanes[index];
+        if lane >= MOST {
+            continue;
+        }
+        let (from, to) = (x_of(branch.start), x_of(branch.end).max(x_of(branch.start) + 2.0));
+        let colour = if branch.on_path { lit } else { weak };
+        painter.line_segment(
+            [egui::pos2(from, y_of(lane)), egui::pos2(to, y_of(lane))],
+            egui::Stroke::new(if branch.on_path { 3.0 } else { 2.0 }, colour),
+        );
+        // joined to the branch it forks from
+        if let Some(parent) = branch.parent.and_then(|p| branches.iter().position(|b| b.id == p)) {
+            let parent_lane = lanes[parent].min(MOST - 1);
+            if parent_lane != lane {
+                painter.line_segment(
+                    [egui::pos2(from, y_of(parent_lane)), egui::pos2(from, y_of(lane))],
+                    egui::Stroke::new(1.0, colour),
+                );
+            }
+            painter.circle_filled(egui::pos2(from, y_of(parent_lane)), 2.5, colour);
+        }
+    }
+    let marker = x_of(now);
+    painter.line_segment(
+        [egui::pos2(marker, rect.top()), egui::pos2(marker, rect.top() + ROW + 2.0)],
+        egui::Stroke::new(2.0, visuals.strong_text_color()),
+    );
+    // the branch under the pointer
+    let under = |pos: egui::Pos2| {
+        let lane = ((pos.y - rect.top() - 2.0) / ROW).floor().max(0.0) as usize;
+        let at = t_of(pos.x);
+        branches
+            .iter()
+            .enumerate()
+            .find(|&(index, branch)| lanes[index] == lane && branch.start <= at && at <= branch.end.max(branch.start))
+            .map(|(_, branch)| (branch, at))
+    };
+    let hovered = response.hover_pos().and_then(under);
+    let response = match hovered {
+        Some((branch, _)) => response.on_hover_text(format!(
+            "Branch {}: from {:.2} s to {:.2} s{}. A click goes there, at that time; a right click \
+             to forget it.",
+            branch.id,
+            branch.start as f64 / SECOND_T_STATES as f64,
+            branch.end as f64 / SECOND_T_STATES as f64,
+            if branch.on_path {
+                ", the machine is on it".to_owned()
+            } else {
+                format!(", {:.1} MB", branch.bytes as f64 / (1 << 20) as f64)
+            }
+        )),
+        None => response.on_hover_text(
+            "The tree of the past: a change made in the past (a key, a poke) keeps the future it \
+             left as a branch. The machine's path is lit.",
+        ),
+    };
+    if response.clicked() {
+        if let Some((branch, at)) = response.interact_pointer_pos().and_then(under) {
+            push(bus, "history-branch-go", Some(Arg::Text(format!("{}@{at}", branch.id))));
+        }
+    }
+    let menu_id = response.id.with("branch");
+    if response.secondary_clicked() {
+        let branch = response.interact_pointer_pos().and_then(under).map(|(branch, _)| branch.id);
+        ui.ctx().data_mut(|data| data.insert_temp(menu_id, branch));
+    }
+    response.context_menu(|ui| {
+        let branch = ui.ctx().data(|data| data.get_temp::<Option<u32>>(menu_id)).flatten();
+        match branch.and_then(|id| branches.iter().find(|b| b.id == id)) {
+            Some(branch) if !branch.on_path => {
+                if ui.button(format!("Forget branch {}", branch.id)).clicked() {
+                    push(bus, "history-branch-forget", Some(Arg::Number(i64::from(branch.id))));
+                    ui.close();
+                }
+            }
+            Some(_) => {
+                ui.weak("The machine is on this branch");
+            }
+            None => {
+                ui.weak("No branch here");
             }
         }
     });
-    super::widgets::rule(ui);
 }
 
 /// The Z80's registers, those changed lately lit.
@@ -520,13 +1173,17 @@ pub(super) fn history(ui: &mut egui::Ui, cx: &mut Cx) {
         ui.label("No debugger");
         return;
     };
-    let history: Vec<_> = debugger.history().cloned().collect();
+    let now = target.motherboard().t_state_counter().value();
+    let history: Vec<_> = debugger.history_entries().collect();
+    // the future a step back left: what a run replays
+    let future: Vec<_> = debugger.future().filter(|entry| entry.start >= now).copied().collect();
+    let keeps_past = debugger.rewind().is_some_and(|timeline| !timeline.is_empty());
     let symbols = debugger.symbols();
     let name_at = |address: u16| symbols.name_at(address).map(str::to_owned);
     let total: usize = history
         .iter()
-        .filter_map(|(pc, bytes)| {
-            cpclib_dap::disassemble::decode(*pc, bytes, 1)
+        .filter_map(|entry| {
+            cpclib_dap::disassemble::decode(entry.pc, &entry.bytes, 1)
                 .first()
                 .and_then(|i| i.cost)
         })
@@ -542,43 +1199,125 @@ pub(super) fn history(ui: &mut egui::Ui, cx: &mut Cx) {
         push(bus, "history-record-toggle", None);
     }
     ui.label(format!(
-        "The last {} instructions, the newest at the bottom: {total} NOPs (Debug > History > Set history size)",
-        history.len()
+        "The last {} instructions, the newest at the bottom: {total} NOPs (Debug > History > Set history size){}",
+        history.len(),
+        if future.is_empty() {
+            String::new()
+        } else {
+            format!(", then the {} of the future left (greyed: a run replays them)", future.len())
+        }
     ));
+    let row = |ui: &mut egui::Ui, entry: &bemu_commands::debugger::RanInstruction, ahead: bool, links: &mut Vec<_>, bus: &mut CommandBus| {
+        if let Some(label) = name_at(entry.pc) {
+            ui.label(
+                egui::RichText::new(format!("{label}:"))
+                    .monospace()
+                    .color(ui.visuals().warn_fg_color),
+            );
+            ui.end_row();
+        }
+        let decoded = cpclib_dap::disassemble::decode(entry.pc, &entry.bytes, 1);
+        let (code, cost) = decoded.first().map_or_else(
+            || (String::from("?"), String::new()),
+            |i| {
+                (
+                    super::chips::with_labels(&i.text, entry.pc, &entry.bytes, name_at),
+                    i.cost.map_or(String::new(), |n| format!("{n}")),
+                )
+            },
+        );
+        // when, from the machine: a click goes there (the past kept)
+        let nops = (entry.start as i64 - now as i64) / 4;
+        let when = egui::RichText::new(format!("{nops:+}")).monospace();
+        let when = if ahead { when.weak() } else { when };
+        let response = ui.add_enabled(keeps_past, egui::Button::new(when).frame(false).small());
+        if response
+            .on_hover_text("NOPs from where the machine is: a click goes there")
+            .on_disabled_hover_text("NOPs from where the machine is (the past kept, a click goes there)")
+            .clicked()
+        {
+            push(bus, "debug-back-to", Some(Arg::Number(entry.start as i64)));
+        }
+        // each address in a disassembly window of its own
+        address_link_to(ui, format!("{:04X}", entry.pc), entry.pc, links, bus, true);
+        let code = egui::RichText::new(code).monospace();
+        ui.label(if ahead { code.weak() } else { code });
+        ui.weak(egui::RichText::new(cost).monospace())
+            .on_hover_text("NOPs");
+        ui.end_row();
+    };
     // at least 20 rows tall when there are more: the window sizes to it
     egui::ScrollArea::vertical()
         .max_height(480.0)
         .min_scrolled_height(400.0)
-        .stick_to_bottom(true)
+        .stick_to_bottom(future.is_empty())
         .show(ui, |ui| {
-            egui::Grid::new("history").striped(true).show(ui, |ui| {
-                for (pc, bytes) in &history {
-                    if let Some(label) = name_at(*pc) {
-                        ui.label(
-                            egui::RichText::new(format!("{label}:"))
-                                .monospace()
-                                .color(ui.visuals().warn_fg_color),
-                        );
-                        ui.end_row();
+            // the loops folded, those opened by a click kept open (by their first T-state)
+            let opened_id = ui.scope_id().with("history-loops-open");
+            let mut opened: std::collections::BTreeSet<usize> =
+                ui.ctx().data(|data| data.get_temp(opened_id)).unwrap_or_default();
+            let mut rows = |ui: &mut egui::Ui, entries: &[bemu_commands::debugger::RanInstruction], ahead: bool, links: &mut Vec<_>, bus: &mut CommandBus| {
+                let pcs: Vec<u16> = entries.iter().map(|entry| entry.pc).collect();
+                let mut loops = super::loops::find(&pcs).into_iter().peekable();
+                let mut at = 0;
+                while at < entries.len() {
+                    let Some(found) = loops.next_if(|found| found.start == at) else {
+                        row(ui, &entries[at], ahead, links, bus);
+                        at += 1;
+                        continue;
+                    };
+                    let end = found.start + found.period * found.passes;
+                    let key = entries[at].start;
+                    // the first pass, then the others folded (or all, opened)
+                    let shown = if opened.contains(&key) { end } else { at + found.period };
+                    for entry in &entries[at..shown] {
+                        row(ui, entry, ahead, links, bus);
                     }
-                    let decoded = cpclib_dap::disassemble::decode(*pc, bytes, 1);
-                    let (code, cost) = decoded.first().map_or_else(
-                        || (String::from("?"), String::new()),
-                        |i| {
-                            (
-                                super::chips::with_labels(&i.text, *pc, bytes, name_at),
-                                i.cost.map_or(String::new(), |n| format!("{n}")),
-                            )
-                        },
-                    );
-                    // each address in a disassembly window of its own
-                    address_link_to(ui, format!("{pc:04X}"), *pc, links, bus, true);
-                    ui.monospace(code);
-                    ui.weak(egui::RichText::new(cost).monospace())
-                        .on_hover_text("NOPs");
+                    let again = &entries[at + found.period..end];
+                    let nops: usize = again.iter().map(|entry| (entry.end - entry.start) / 4).sum();
+                    let (low, high) = pcs[at..at + found.period]
+                        .iter()
+                        .fold((u16::MAX, 0), |(low, high), &pc| (low.min(pc), high.max(pc)));
+                    let text = if opened.contains(&key) {
+                        format!("fold the loop &{low:04X}-&{high:04X}")
+                    } else {
+                        format!(
+                            "loop &{low:04X}-&{high:04X} again × {} ({} instructions, {nops} NOPs)",
+                            found.passes - 1,
+                            again.len()
+                        )
+                    };
+                    // under the code
+                    ui.label("");
+                    ui.label("");
+                    let text = egui::RichText::new(text).italics().color(ui.visuals().warn_fg_color);
+                    if ui
+                        .add(egui::Button::new(text).frame(false).small())
+                        .on_hover_text("A loop run again and again: a click shows or folds its passes")
+                        .clicked()
+                        && !opened.remove(&key)
+                    {
+                        opened.insert(key);
+                    }
                     ui.end_row();
+                    at = end;
+                }
+            };
+            egui::Grid::new("history").striped(true).show(ui, |ui| {
+                rows(ui, &history, false, links, bus);
+                if !future.is_empty() {
+                    let here = ui.strong("— the machine is here —");
+                    // brought into view when the machine moved, not each frame (it scrolls)
+                    let seen = ui.scope_id().with("history-here");
+                    if ui.ctx().data(|data| data.get_temp::<usize>(seen)) != Some(now) {
+                        here.scroll_to_me(Some(egui::Align::Center));
+                        ui.ctx().data_mut(|data| data.insert_temp(seen, now));
+                    }
+                    ui.end_row();
+                    rows(ui, &future, true, links, bus);
                 }
             });
+            ui.ctx().data_mut(|data| data.insert_temp(opened_id, opened));
         });
 }
 
@@ -809,6 +1548,7 @@ pub(super) fn preferences(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &m
                 for (id, label) in [
                     ("video-rendering-raw", "Raw"),
                     ("video-rendering-ctm", "CTM"),
+                    ("video-rendering-krusty", "CTM Krusty"),
                     ("video-rendering-gt65", "GT64/65"),
                     ("video-rendering-mm12", "MM12"),
                     ("video-rendering-trinitron", "Trinitron"),
