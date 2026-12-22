@@ -1,18 +1,30 @@
-//! Generates the Z80's data tables (`$OUT_DIR/z80_timings.rs`), so that the chip reads them as
-//! constants instead of working them out while it runs.
+//! Generates the Z80's data tables (`$OUT_DIR/z80_timings.rs` and `z80_opcodes.rs`), so that
+//! the chip reads them as constants instead of working them out while it runs.
 //!
 //! The script compiles the very files of the crate that describe the instructions (`#[path]`):
-//! what an instruction is made of is written once, in `src/z80/`.
+//! what an instruction is made of is written once, in `src/z80/`, from cpclib's tokens.
 
 use std::fmt::Write as _;
+
+use cpclib_tokens::{FlagTest, Mnemonic};
 
 #[path = "src/z80/opcodes.rs"]
 #[allow(dead_code)]
 mod opcodes;
 pub use opcodes::*;
+#[path = "src/z80/registers_identifiers.rs"]
+#[allow(dead_code)]
+mod registers_identifiers;
+pub use registers_identifiers::*;
 #[path = "src/z80/cycles.rs"]
 #[allow(dead_code)]
 mod cycles;
+#[path = "src/z80/decoder.rs"]
+#[allow(dead_code)]
+mod decoder;
+#[path = "src/z80/opcode_build.rs"]
+#[allow(dead_code)]
+mod opcode_build;
 
 /// The most bus cycles an instruction has: the table keeps the internal T-states after 0 to
 /// `MAX_BUS_CYCLES` of them.
@@ -51,11 +63,192 @@ fn timings() -> String {
     out
 }
 
+/// A value as the Rust expression that makes it, for the generated tables. The matches have no
+/// default: a variant added to one of these types does not compile here before it is written.
+trait Code {
+    fn code(&self) -> String;
+}
+
+impl Code for bool {
+    fn code(&self) -> String {
+        self.to_string()
+    }
+}
+
+impl Code for u8 {
+    fn code(&self) -> String {
+        self.to_string()
+    }
+}
+
+/// The enums without data: the name of the type and of the variant (their `Debug`).
+macro_rules! code_of_plain_enums {
+    ($($name:ident),*) => {$(
+        impl Code for $name {
+            fn code(&self) -> String {
+                format!(concat!(stringify!($name), "::{:?}"), self)
+            }
+        }
+    )*};
+}
+code_of_plain_enums!(OpcodePrefix, Reg8, Reg16, StackDelta, PostRead, MemptrOnRead, Mnemonic, FlagTest);
+
+impl Code for Option<FlagTest> {
+    fn code(&self) -> String {
+        match self {
+            Some(test) => format!("Some({})", test.code()),
+            None => "None".to_owned(),
+        }
+    }
+}
+
+impl Code for AddressSource {
+    fn code(&self) -> String {
+        let data = match self {
+            Self::None => "None".to_owned(),
+            Self::Immediate => "Immediate".to_owned(),
+            Self::Register16(register) => format!("Register16({})", register.code()),
+            Self::IndexRegister16(register) => format!("IndexRegister16({})", register.code()),
+            Self::Indexed(register) => format!("Indexed({})", register.code()),
+            Self::Stack(delta) => format!("Stack({})", delta.code()),
+            Self::PortN => "PortN".to_owned(),
+        };
+        format!("AddressSource::{data}")
+    }
+}
+
+impl Code for DataSource {
+    fn code(&self) -> String {
+        let data = match self {
+            Self::None => "None".to_owned(),
+            Self::Immediate => "Immediate".to_owned(),
+            Self::Pins => "Pins".to_owned(),
+            Self::Zero => "Zero".to_owned(),
+            Self::Register8(register) => format!("Register8({})", register.code()),
+            Self::Register16(register) => format!("Register16({})", register.code()),
+            Self::IndexRegister16(register) => format!("IndexRegister16({})", register.code()),
+            Self::IndexRegister8(register) => format!("IndexRegister8({})", register.code()),
+        };
+        format!("DataSource::{data}")
+    }
+}
+
+impl Code for Arg {
+    fn code(&self) -> String {
+        let data = match self {
+            Self::None => "None".to_owned(),
+            Self::Reg8(register) => format!("Reg8({})", register.code()),
+            Self::Reg16(register) => format!("Reg16({})", register.code()),
+            Self::MemReg16(register) => format!("MemReg16({})", register.code()),
+            Self::Indexed(register) => format!("Indexed({})", register.code()),
+            Self::MemWord => "MemWord".to_owned(),
+            Self::Byte0 => "Byte0".to_owned(),
+            Self::Byte1 => "Byte1".to_owned(),
+            Self::Word => "Word".to_owned(),
+            Self::Relative => "Relative".to_owned(),
+            Self::PortN => "PortN".to_owned(),
+            Self::PortC => "PortC".to_owned(),
+            Self::Const(value) => format!("Const({value})"),
+            Self::Cond(test) => format!("Cond({})", test.code()),
+        };
+        format!("Arg::{data}")
+    }
+}
+
+impl Code for OpcodeInformation {
+    fn code(&self) -> String {
+        // (taken apart without `..`: a field added to the entry must be written here)
+        let OpcodeInformation {
+            prefix,
+            nb_additional_opcode_bytes,
+            read_address,
+            write_address,
+            write_data,
+            read_data,
+            nb_bytes_to_read,
+            nb_bytes_to_write,
+            read_from_pins,
+            write_to_pins,
+            flag_test,
+            opcode,
+            compute_between_read_write,
+            execute_in_middle,
+            block_output,
+            late_input,
+            post_read,
+            memptr_on_read,
+            conditional_ret,
+            jp_or_call,
+            mnemonic,
+            arg1,
+            arg2,
+        } = self;
+        let mut out = String::from("OpcodeInformation { ");
+        macro_rules! fields {
+            ($($field:ident),*) => {$(
+                let _ = write!(out, concat!(stringify!($field), ": {}, "), $field.code());
+            )*};
+        }
+        fields!(
+            prefix,
+            nb_additional_opcode_bytes,
+            read_address,
+            write_address,
+            write_data,
+            read_data,
+            nb_bytes_to_read,
+            nb_bytes_to_write,
+            read_from_pins,
+            write_to_pins,
+            flag_test,
+            opcode,
+            compute_between_read_write,
+            execute_in_middle,
+            block_output,
+            late_input,
+            post_read,
+            memptr_on_read,
+            conditional_ret,
+            jp_or_call,
+            mnemonic,
+            arg1,
+            arg2
+        );
+        out.push('}');
+        out
+    }
+}
+
+/// The entry of every opcode of every prefix, built from cpclib's tokens.
+fn opcodes() -> String {
+    let mut out = String::from(
+        "// Generated by build.rs from src/z80/decoder.rs and src/z80/opcode_build.rs.\n\
+         pub(crate) static OPCODES: [OpcodeInformation; 7 * 256] = [\n",
+    );
+    for (index, prefix) in OpcodePrefix::ALL.into_iter().enumerate() {
+        assert_eq!(prefix as usize, index, "the tables are indexed by `prefix as usize`");
+        for opcode in 0..=255u8 {
+            let information = prefix.build_opcode_information(opcode);
+            let _ = writeln!(out, "    {},", information.code());
+        }
+    }
+    out.push_str("];\n");
+    out
+}
+
 fn main() {
-    for source in ["build.rs", "src/z80/opcodes.rs", "src/z80/cycles.rs"] {
+    for source in [
+        "build.rs",
+        "src/z80/opcodes.rs",
+        "src/z80/registers_identifiers.rs",
+        "src/z80/cycles.rs",
+        "src/z80/decoder.rs",
+        "src/z80/opcode_build.rs",
+    ] {
         println!("cargo:rerun-if-changed={source}");
     }
     let out_dir = std::env::var("OUT_DIR").expect("OUT_DIR");
-    std::fs::write(std::path::Path::new(&out_dir).join("z80_timings.rs"), timings())
-        .expect("writes the Z80's tables");
+    let out_dir = std::path::Path::new(&out_dir);
+    std::fs::write(out_dir.join("z80_timings.rs"), timings()).expect("writes the Z80's tables");
+    std::fs::write(out_dir.join("z80_opcodes.rs"), opcodes()).expect("writes the Z80's tables");
 }

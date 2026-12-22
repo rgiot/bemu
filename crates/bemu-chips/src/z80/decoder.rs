@@ -17,7 +17,7 @@
 //! Operands come from an [`Operands`] source, so one decoding serves the
 //! three uses:
 //! - [`Template`]: placeholder labels "nn"/"nnnn", for the per-opcode
-//!   lookup tables built once (`states.rs`);
+//!   lookup tables (`opcode_build.rs`, run by the build script);
 //! - [`Bytes`]: the operand bytes actually read, for execution and
 //!   disassembly;
 //! - a counter, for the number of operand bytes an opcode needs;
@@ -30,7 +30,7 @@
 
 use std::cell::Cell;
 
-use cpclib_asm::preamble::{
+use cpclib_tokens::{
     BinaryOperation, DataAccess, Expr, FlagTest, IndexRegister16, IndexRegister8, Mnemonic,
     Register16, Register8, Token,
 };
@@ -49,6 +49,7 @@ pub trait Operands {
 }
 
 /// Placeholder operands, as in the assembly tables: "nn" and "nnnn".
+#[allow(dead_code)] // (for the build script and the tests)
 pub(crate) struct Template;
 
 impl Operands for Template {
@@ -67,9 +68,11 @@ impl Operands for Template {
 
 /// Operands named after where they come from: "b0" and "b1" for the first and second operand
 /// bytes, "w" for the word they make, "e" for the offset of JR and DJNZ. For the operands the
-/// tables keep decoded (`states::Arg`): `Template` names every byte "nn".
+/// tables keep decoded (`Arg`): `Template` names every byte "nn".
+#[allow(dead_code)] // (for the build script and the tests)
 pub(crate) struct Slots;
 
+#[allow(dead_code)]
 impl Slots {
     pub(crate) const BYTE: [&'static str; 2] = ["b0", "b1"];
     pub(crate) const WORD: &'static str = "w";
@@ -155,6 +158,7 @@ pub fn decode(prefix: OpcodePrefix, opcode: u8, operands: &impl Operands) -> Tok
 }
 
 /// The instruction with placeholder operands (for the lookup tables).
+#[allow(dead_code)] // (for the build script and the tests)
 pub(crate) fn template(prefix: OpcodePrefix, opcode: u8) -> Token {
     decode(prefix, opcode, &Template)
 }

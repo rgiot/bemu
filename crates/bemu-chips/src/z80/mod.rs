@@ -5,6 +5,8 @@ mod disassembled;
 pub use disassembled::DisassembledInstruction;
 mod registers;
 mod cycles;
+#[cfg(test)]
+mod opcode_build;
 mod opcodes;
 mod registers_identifiers;
 mod states;

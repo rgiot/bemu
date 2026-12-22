@@ -48,37 +48,37 @@ pub enum Reg8 {
     R,
 }
 
-impl From<&cpclib_asm::preamble::Register8> for Reg8 {
-    fn from(val: &cpclib_asm::preamble::Register8) -> Self {
+impl From<&cpclib_tokens::Register8> for Reg8 {
+    fn from(val: &cpclib_tokens::Register8) -> Self {
         match val {
-            cpclib_asm::preamble::Register8::A => Reg8::A,
-            cpclib_asm::preamble::Register8::B => Reg8::B,
-            cpclib_asm::preamble::Register8::C => Reg8::C,
-            cpclib_asm::preamble::Register8::D => Reg8::D,
-            cpclib_asm::preamble::Register8::E => Reg8::E,
-            cpclib_asm::preamble::Register8::H => Reg8::H,
-            cpclib_asm::preamble::Register8::L => Reg8::L,
+            cpclib_tokens::Register8::A => Reg8::A,
+            cpclib_tokens::Register8::B => Reg8::B,
+            cpclib_tokens::Register8::C => Reg8::C,
+            cpclib_tokens::Register8::D => Reg8::D,
+            cpclib_tokens::Register8::E => Reg8::E,
+            cpclib_tokens::Register8::H => Reg8::H,
+            cpclib_tokens::Register8::L => Reg8::L,
         }
     }
 }
-impl From<cpclib_asm::preamble::Register8> for Reg8 {
-    fn from(val: cpclib_asm::preamble::Register8) -> Self {
+impl From<cpclib_tokens::Register8> for Reg8 {
+    fn from(val: cpclib_tokens::Register8) -> Self {
         (&val).into()
     }
 }
 
-impl From<&cpclib_asm::preamble::IndexRegister8> for Reg8 {
-    fn from(val: &cpclib_asm::preamble::IndexRegister8) -> Self {
+impl From<&cpclib_tokens::IndexRegister8> for Reg8 {
+    fn from(val: &cpclib_tokens::IndexRegister8) -> Self {
         match val {
-            cpclib_asm::preamble::IndexRegister8::Ixh => Reg8::Ixh,
-            cpclib_asm::preamble::IndexRegister8::Ixl => Reg8::Ixl,
-            cpclib_asm::preamble::IndexRegister8::Iyh => Reg8::Iyh,
-            cpclib_asm::preamble::IndexRegister8::Iyl => Reg8::Iyl,
+            cpclib_tokens::IndexRegister8::Ixh => Reg8::Ixh,
+            cpclib_tokens::IndexRegister8::Ixl => Reg8::Ixl,
+            cpclib_tokens::IndexRegister8::Iyh => Reg8::Iyh,
+            cpclib_tokens::IndexRegister8::Iyl => Reg8::Iyl,
         }
     }
 }
-impl From<cpclib_asm::preamble::IndexRegister8> for Reg8 {
-    fn from(val: cpclib_asm::preamble::IndexRegister8) -> Self {
+impl From<cpclib_tokens::IndexRegister8> for Reg8 {
+    fn from(val: cpclib_tokens::IndexRegister8) -> Self {
         (&val).into()
     }
 }
@@ -162,44 +162,44 @@ impl Reg16 {
     }
 }
 
-impl From<&cpclib_asm::preamble::Register16> for Reg16 {
-    fn from(val: &cpclib_asm::preamble::Register16) -> Self {
+impl From<&cpclib_tokens::Register16> for Reg16 {
+    fn from(val: &cpclib_tokens::Register16) -> Self {
         match val {
-            cpclib_asm::preamble::Register16::Af => Reg16::Af,
-            cpclib_asm::preamble::Register16::Hl => Reg16::Hl,
-            cpclib_asm::preamble::Register16::Bc => Reg16::Bc,
-            cpclib_asm::preamble::Register16::De => Reg16::De,
-            cpclib_asm::preamble::Register16::Sp => Reg16::Sp,
+            cpclib_tokens::Register16::Af => Reg16::Af,
+            cpclib_tokens::Register16::Hl => Reg16::Hl,
+            cpclib_tokens::Register16::Bc => Reg16::Bc,
+            cpclib_tokens::Register16::De => Reg16::De,
+            cpclib_tokens::Register16::Sp => Reg16::Sp,
         }
     }
 }
 
-impl From<cpclib_asm::preamble::Register16> for Reg16 {
-    fn from(val: cpclib_asm::preamble::Register16) -> Self {
+impl From<cpclib_tokens::Register16> for Reg16 {
+    fn from(val: cpclib_tokens::Register16) -> Self {
         match val {
-            cpclib_asm::preamble::Register16::Af => Reg16::Af,
-            cpclib_asm::preamble::Register16::Hl => Reg16::Hl,
-            cpclib_asm::preamble::Register16::Bc => Reg16::Bc,
-            cpclib_asm::preamble::Register16::De => Reg16::De,
-            cpclib_asm::preamble::Register16::Sp => Reg16::Sp,
+            cpclib_tokens::Register16::Af => Reg16::Af,
+            cpclib_tokens::Register16::Hl => Reg16::Hl,
+            cpclib_tokens::Register16::Bc => Reg16::Bc,
+            cpclib_tokens::Register16::De => Reg16::De,
+            cpclib_tokens::Register16::Sp => Reg16::Sp,
         }
     }
 }
 
-impl From<&cpclib_asm::preamble::IndexRegister16> for Reg16 {
-    fn from(val: &cpclib_asm::preamble::IndexRegister16) -> Self {
+impl From<&cpclib_tokens::IndexRegister16> for Reg16 {
+    fn from(val: &cpclib_tokens::IndexRegister16) -> Self {
         match val {
-            cpclib_asm::preamble::IndexRegister16::Ix => Reg16::Ix,
-            cpclib_asm::preamble::IndexRegister16::Iy => Reg16::Iy,
+            cpclib_tokens::IndexRegister16::Ix => Reg16::Ix,
+            cpclib_tokens::IndexRegister16::Iy => Reg16::Iy,
         }
     }
 }
 
-impl From<cpclib_asm::preamble::IndexRegister16> for Reg16 {
-    fn from(val: cpclib_asm::preamble::IndexRegister16) -> Self {
+impl From<cpclib_tokens::IndexRegister16> for Reg16 {
+    fn from(val: cpclib_tokens::IndexRegister16) -> Self {
         match val {
-            cpclib_asm::preamble::IndexRegister16::Ix => Reg16::Ix,
-            cpclib_asm::preamble::IndexRegister16::Iy => Reg16::Iy,
+            cpclib_tokens::IndexRegister16::Ix => Reg16::Ix,
+            cpclib_tokens::IndexRegister16::Iy => Reg16::Iy,
         }
     }
 }

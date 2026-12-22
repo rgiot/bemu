@@ -13,8 +13,6 @@ bemu-base = { path = "../bemu-base" }
 bemu-input = { path = "../bemu-input" }
 bemu-media = { path = "../bemu-media" }
 num = "0.4.0"
-lazy_static = "1.4.0"
-array-init = "2.0.0"
 delegate = "0.13"
 ym2149 = "0.9.1"
 # the chips' state, saved in a snapshot's BEMU chunk and in the rewind checkpoints
@@ -36,9 +34,11 @@ cpclib = { path = "../../../rust.cpcdemotools/cpclib", default-features = false 
 cpclib-tokens = { path = "../../../rust.cpcdemotools/cpclib-tokens", default-features = false }
 cpclib-asm = { path = "../../../rust.cpcdemotools/cpclib-asm", default-features = false }
 
-# build.rs compiles the Z80's own plain data types (src/z80/opcodes.rs), which derive serde
+# build.rs compiles the Z80's own description of its instructions (src/z80/opcodes.rs,
+# decoder.rs, opcode_build.rs), made of cpclib's tokens, to write its tables as constants
 [build-dependencies]
 serde = { version = "1", features = ["derive"] }
+cpclib-tokens = { path = "../../../rust.cpcdemotools/cpclib-tokens" }
 
 [dev-dependencies]
 # the fixtures of the Gate Array's conformance tests are gzipped

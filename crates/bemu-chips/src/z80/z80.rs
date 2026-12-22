@@ -2143,7 +2143,7 @@ impl Z80 {
     /// Handcraft a call to let the CPU jump in 0x38
     fn simulate_call_0x38_after_fetch(&mut self) {
         self.interrupt_response = true;
-        self.opcode_information = Some(&OPCODE_PREFIX[0xcd]);
+        self.opcode_information = Some(OpcodePrefix::None.opcode_information(0xcd));
         self.ir.set(0xcd);
         if std::mem::take(&mut self.nmi_in_progress) {
             // NMI: a call to &0066 right after its M1 (11 T-states: 3 us here)
@@ -2778,7 +2778,7 @@ impl Z80 {
                             && byte & 0xc7 != 0xc7
                             && !matches!(byte, 0xcb | 0xdd | 0xed | 0xfd | 0x76)
                             && {
-                                let info = &OPCODE_PREFIX[usize::from(byte)];
+                                let info = OpcodePrefix::None.opcode_information(byte);
                                 info.nb_additional_opcode_bytes == 0
                                     && info.nb_bytes_to_read == 0
                                     && info.nb_bytes_to_write == 0
@@ -3086,7 +3086,7 @@ impl Z80 {
                         // handler address at I<<8 | #FF (a RET that reads
                         // there instead of the stack)
                         self.im2_stage = 2;
-                        self.opcode_information = Some(&OPCODE_PREFIX[0xc9]);
+                        self.opcode_information = Some(OpcodePrefix::None.opcode_information(0xc9));
                         self.ir.set(0xc9);
                         self.next_state = MCycle::Read(TState::T1, 0);
                         // (the response goes on: it ends after the two reads)
