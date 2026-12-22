@@ -109,6 +109,7 @@ impl<V: VideoChips> Board<V> {
             psg,
             keyboard,
             bus_log: _,
+            access_maps: _,
             disc_files: _,
             saved_disc_files: _,
             io_writes: _,
@@ -178,6 +179,8 @@ impl<V: VideoChips> Board<V> {
         self.keyboard_layout = keyboard_layout;
         self.t_state_counter = t_state_counter;
         self.nops_counter = nops_counter;
+        // the machine is elsewhere in time: the addresses used are counted from here
+        self.restart_access_maps();
         Ok(())
     }
 

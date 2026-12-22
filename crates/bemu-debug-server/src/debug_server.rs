@@ -62,7 +62,7 @@ use bemu_debug::breakpoints::{
 use bemu_chips::keyboard::CpcKey;
 use bemu_chips::memory::PhysicalAddress;
 use bemu_core::monitor::Monitor;
-use bemu_core::motherboard::{BusAccess, BusAccessKind, Motherboard, SyncKind, NOPS_PER_FRAME};
+use bemu_core::motherboard::{AccessMaps, BusAccess, BusAccessKind, Motherboard, SyncKind, NOPS_PER_FRAME};
 use bemu_chips::z80::{HasValue, InterruptMode, Reg16, Reg8};
 
 /// AMSpiriT's port, the CPC 6128's name.
@@ -438,6 +438,10 @@ pub struct DebugServer {
     step_back: Option<Back>,
     /// The step back under way is a BASIC one: its stop is a BASIC stop.
     basic_back: Option<Back>,
+    /// A run back under way, searched a slice at a time by the frontend.
+    back_run: Option<BackRun>,
+    /// The run back under way was given up.
+    back_cancelled: bool,
     history_size: usize,
     /// Record the history even with nothing else to do after each instruction (the History
     /// window's Record): the emulation then runs through the debugger.
@@ -667,6 +671,8 @@ impl DebugServer {
             host_edits_seen: 0,
             step_back: None,
             basic_back: None,
+            back_run: None,
+            back_cancelled: false,
             history_size: DEFAULT_HISTORY_SIZE,
             recording_history: false,
             assignments: None,
@@ -908,6 +914,11 @@ impl DebugServer {
 
     /// To call after each instruction the emulation executes.
     pub fn after_instruction(&mut self, motherboard: &mut Motherboard) {
+        // a replay of the future kept: the checkpoint reached gives the machine what the host
+        // gave it then
+        if let Some(timeline) = self.rewind.as_mut().filter(|timeline| timeline.is_replaying()) {
+            timeline.replayed(motherboard);
+        }
         self.mark_applied();
         let stepped = std::mem::take(&mut self.stepping);
         self.count_nops(motherboard);
@@ -1433,9 +1444,12 @@ impl DebugServer {
     }
 
     /// The machine is about to run (a frame, a step): its checkpoint, when the past is kept.
-    pub fn before_running(&mut self, motherboard: &Motherboard) {
-        if let Some(timeline) = &mut self.rewind {
-            timeline.record(motherboard);
+    /// In the past, the run replays the future kept (see [`crate::rewind::Timeline::begin_run`]).
+    pub fn before_running(&mut self, motherboard: &mut Motherboard) {
+        match &mut self.rewind {
+            Some(timeline) => timeline.begin_run(motherboard),
+            // the addresses used are kept for the past's searches only
+            None => motherboard.keep_access_maps(false),
         }
         // not active, the debugger does not see the instructions of this run
         if !self.is_active() {
@@ -1540,9 +1554,94 @@ impl DebugServer {
             .map(|&(start, _)| start)
     }
 
-    /// Whether a step back waits for the frontend (see [`Self::take_step_back`]).
+    /// Whether a step back waits for the frontend (see [`Self::take_step_back`]), or a run back
+    /// is under way.
     pub fn has_step_back(&self) -> bool {
-        self.step_back.is_some()
+        self.step_back.is_some() || self.back_run.is_some()
+    }
+
+    /// The run back under way, for the frontend to search on ([`Self::set_back_run`] gives it
+    /// back while not over).
+    pub fn take_back_run(&mut self) -> Option<BackRun> {
+        self.back_run.take()
+    }
+
+    pub fn set_back_run(&mut self, run: BackRun) {
+        self.back_run = Some(run);
+    }
+
+    /// How far the run back under way searched, from 0 to 1 (the past kept searched whole).
+    pub fn back_progress(&self) -> Option<f32> {
+        let run = self.back_run.as_ref()?;
+        let oldest = self.rewind.as_ref()?.oldest_t_state()?;
+        let (before, reached) = (run.search.before(), run.search.reached());
+        let span = before.saturating_sub(oldest).max(1);
+        Some((before.saturating_sub(reached) as f32 / span as f32).clamp(0.0, 1.0))
+    }
+
+    /// Give up the run back under way: the machine goes back where it was.
+    pub fn cancel_back_run(&mut self) {
+        if self.back_run.is_some() {
+            self.back_cancelled = true;
+            self.command();
+        }
+    }
+
+    /// Whether the run back under way was given up (told once).
+    pub fn take_back_cancelled(&mut self) -> bool {
+        std::mem::take(&mut self.back_cancelled)
+    }
+
+    /// The addresses where a run backwards may stop (see [`Self::stops_backward`]): a stretch of
+    /// the past whose access maps meet none is left out of the search. The conditions and the
+    /// values are left out: they are tested where an address is met.
+    pub fn backward_stop_maps(&self) -> AccessMaps {
+        use bemu_chips::memory::PhysicalAddress;
+        let mut wanted = AccessMaps::default();
+        for address in &self.exec_breakpoints {
+            match *address {
+                // a RAM bank may be paged in any 16K of the Z80's space
+                PhysicalAddress::Ram { offset, .. } => {
+                    for slot in 0..4u16 {
+                        wanted.executed.set(slot << 14 | offset);
+                    }
+                }
+                PhysicalAddress::LowerRom { offset } => wanted.executed.set(offset),
+                PhysicalAddress::UpperRom { offset, .. } => wanted.executed.set(0xc000 | offset),
+            }
+        }
+        for brk in self.advanced.iter().filter(|brk| brk.run == RunMode::Stop) {
+            for address in (0..=u16::MAX).filter(|&address| brk.covers(address)) {
+                match brk.kind {
+                    BreakpointKind::Exec => wanted.executed.set(address),
+                    BreakpointKind::Memory => {
+                        if brk.access != BreakpointAccess::Write {
+                            wanted.read.set(address);
+                        }
+                        if brk.access != BreakpointAccess::Read {
+                            wanted.written.set(address);
+                        }
+                    }
+                    BreakpointKind::Io => {
+                        if brk.access != BreakpointAccess::Write {
+                            wanted.io_read.set(address);
+                        }
+                        if brk.access != BreakpointAccess::Read {
+                            wanted.io_written.set(address);
+                        }
+                    }
+                }
+            }
+        }
+        wanted
+    }
+
+    /// The addresses a BASIC run backwards may stop at: the interpreter's, where each statement
+    /// starts (a stretch where BASIC did not run is left out).
+    pub fn basic_stop_maps(motherboard: &Motherboard) -> AccessMaps {
+        let mut wanted = AccessMaps::default();
+        wanted.executed.set(basic_program::statement_hook(motherboard));
+        wanted
     }
 
     /// The step back asked, for the frontend: it replays the machine with
@@ -1693,6 +1792,9 @@ impl DebugServer {
             || !self.counters.is_empty()
             || self.recording_history
             || self.assignments.is_some()
+            // a run in the past replays: the checkpoints it reaches are restored between two
+            // instructions
+            || self.rewind.as_ref().is_some_and(|timeline| timeline.replays())
     }
 
     /// Record the instructions run while nothing else makes the debugger active.
@@ -4094,6 +4196,15 @@ fn ranged(name: &str, value: Option<Int>, min: i64, max: i64) -> Result<Option<i
             })
         })
         .transpose()
+}
+
+/// A run back under way (see [`DebugServer::take_back_run`]): what it looks for, its search,
+/// where the machine was when it started (where it goes back to when it finds nothing).
+#[derive(Clone, Debug)]
+pub struct BackRun {
+    pub back: Back,
+    pub search: crate::rewind::BackSearch,
+    pub from: usize,
 }
 
 /// Where a step back goes ([`DebugServer::go_back`]).

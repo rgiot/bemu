@@ -65,6 +65,11 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             done()
         }
         #[cfg(feature = "rewind")]
+        "debug-back-cancel" => {
+            debugger(target)?.0.cancel_back_run();
+            done()
+        }
+        #[cfg(feature = "rewind")]
         "basic-back-statement" | "basic-back-line" | "basic-back-breakpoint" => {
             use crate::debugger::Back;
             let back = match id {
@@ -674,6 +679,8 @@ pub(super) fn state(id: &str, cx: &StateCx) -> Option<CommandState> {
                 debugger.is_some_and(|d| d.rewind().is_some_and(|timeline| !timeline.is_empty())),
             )
         }
+        #[cfg(feature = "rewind")]
+        "debug-back-cancel" => CommandState::enabled(debugger.is_some_and(|d| d.back_progress().is_some())),
         #[cfg(feature = "rewind")]
         "basic-back-statement" | "basic-back-line" => CommandState::enabled(
             debugger.is_some_and(|d| d.rewind().is_some_and(|timeline| !timeline.is_empty())),

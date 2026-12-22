@@ -409,6 +409,25 @@ pub(super) fn past_controls(
                 push(bus, id, None);
             }
         }
+        // a run back under way: how far it searched, and a way out
+        if let Some(progress) = target.debugger().and_then(|d| d.back_progress()) {
+            ui.add(
+                egui::ProgressBar::new(progress)
+                    .desired_width(110.0)
+                    .text(format!("running back {:.0} %", progress * 100.0)),
+            )
+            .on_hover_text(
+                "The past is searched for the last stop, the newest first; the stretches where no \
+                 breakpoint's address was used are left out",
+            );
+            if ui
+                .button("Give up")
+                .on_hover_text("Give up the run back: the machine goes back where it was (Run too)")
+                .clicked()
+            {
+                push(bus, "debug-back-cancel", None);
+            }
+        }
     }
 }
 

@@ -1,7 +1,7 @@
 //! The past kept, left out of this build (no `rewind` feature): a [`Timeline`] cannot be made,
 //! so the code that uses one, given none, never runs.
 
-use bemu_core::motherboard::Motherboard;
+use bemu_core::motherboard::{AccessMaps, Motherboard};
 
 /// T-states of a raster line.
 pub const LINE_T_STATES: usize = 64 * 4;
@@ -21,11 +21,59 @@ pub enum Grain {
 /// No past kept: there is no timeline.
 pub enum Timeline {}
 
+/// No past kept: a search of it finds nothing (none is ever made: there is no timeline).
+#[derive(Clone, Debug)]
+pub struct BackSearch;
+
+impl BackSearch {
+    pub fn before(&self) -> usize {
+        0
+    }
+    pub fn reached(&self) -> usize {
+        0
+    }
+}
+
 type Step<'a> = &'a mut dyn FnMut(&mut Motherboard);
 
 #[allow(clippy::needless_pass_by_ref_mut)]
 impl Timeline {
-    pub fn record(&mut self, _: &Motherboard) {
+    pub fn record(&mut self, _: &mut Motherboard) {
+        match *self {}
+    }
+    pub fn begin_run(&mut self, _: &mut Motherboard) {
+        match *self {}
+    }
+    pub fn replayed(&mut self, _: &mut Motherboard) {
+        match *self {}
+    }
+    pub fn replays(&self) -> bool {
+        match *self {}
+    }
+    pub fn is_replaying(&self) -> bool {
+        match *self {}
+    }
+    pub fn in_the_past(&self, _: &Motherboard) -> bool {
+        match *self {}
+    }
+    pub fn edited(&self, _: &Motherboard) -> bool {
+        match *self {}
+    }
+    pub fn keep_edit(&mut self, _: &mut Motherboard) -> bool {
+        match *self {}
+    }
+    pub fn search_back(&self, _: usize) -> BackSearch {
+        match *self {}
+    }
+    pub fn search_more(
+        &self,
+        _: &mut BackSearch,
+        _: &mut Motherboard,
+        _: Step,
+        _: &mut dyn FnMut(&Motherboard) -> bool,
+        _: Option<&AccessMaps>,
+        _: usize,
+    ) -> Result<Option<Option<usize>>, String> {
         match *self {}
     }
     pub fn ran(&mut self, _: &Motherboard) {

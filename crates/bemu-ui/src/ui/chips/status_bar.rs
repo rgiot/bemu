@@ -258,14 +258,27 @@ fn past_indicator(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut Comma
     let now = target.motherboard().t_state_counter().value();
     let back = timeline.oldest_t_state().map_or(0, |oldest| now.saturating_sub(oldest));
     let seconds = back as f64 / 4_000_000.0;
+    let debugger = target.debugger();
+    let state = match debugger.and_then(|d| d.back_progress()) {
+        Some(progress) => format!("running back {:.0} %", progress * 100.0),
+        None if timeline.replays() => format!("replaying, past {seconds:.0} s"),
+        None => format!("past {seconds:.0} s"),
+    };
     // right to left: the text, then the icon before it
-    let text = part(ui, format!("past {seconds:.0} s"), false, 120.0);
+    let text = part(ui, state, false, 160.0);
     let side = ui.text_style_height(&egui::TextStyle::Body);
     let (rect, icon) = ui.allocate_exact_size(egui::vec2(side, side), egui::Sense::click());
     crate::ui::widgets::paint_icon(ui.painter(), rect.shrink(1.0), crate::ui::widgets::Icon::Past, AMBER);
+    let replaying = if timeline.replays() {
+        " The machine is in its past: a run replays the future kept (the keys as they were \
+         pressed), until it reaches the present; a change made to the machine starts another \
+         future."
+    } else {
+        ""
+    };
     let tip = format!(
         "The machine's past is kept (Debug > History > Keep the past): the machine can go back \
-         {seconds:.1} s. {:.1} MB in {} checkpoints. A click for the steps back.",
+         {seconds:.1} s. {:.1} MB in {} checkpoints.{replaying} A click for the steps back.",
         timeline.bytes() as f64 / (1 << 20) as f64,
         timeline.len()
     );

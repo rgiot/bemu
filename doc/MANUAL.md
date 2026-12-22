@@ -159,7 +159,12 @@ instruction (Ctrl+Shift+B, Cmd+Shift+B on a Mac), a raster line (64 NOPs) or a f
 NOPs). Run back (Debug > Step back > To the previous breakpoint, Ctrl+Shift+R) runs backwards: it
 goes back to where a breakpoint last stopped the machine, an execution, memory or I/O one, where
 a run forwards would have stopped (a memory breakpoint just after its access); their conditions
-hold, their pass counts and counters are left out, watches are not stops. Under the controls, a
+hold, their pass counts and counters are left out, watches are not stops. A run back searches
+the past a slice at a time, the newest first, the window alive: the controls and the status bar
+show how far it went, Give up (or Run) brings the machine back where it was. Each stretch of the
+past keeps which addresses the CPU ran, read and wrote, and which ports it used: a stretch where
+no breakpoint's address was used is not replayed, so that a breakpoint an hour back is found in
+moments, and one that never stopped the machine is answered at once. Under the controls, a
 bar shows the past kept, the oldest checkpoint on the left, the machine marked where it is: a
 click (or a drag, at its release) goes there, forward too into the future a step back left,
 until the machine runs again.
@@ -174,14 +179,22 @@ their 64 NOPs: a line, there, is the program's.
 A checkpoint holds the chips, the cards and only the RAM banks written since the one before,
 compressed, and the discs when the FDC or the disc editor changed them (only what changed): a
 step back over a save puts the disc back as it was, a step forward the file saved again.
-Beyond the last 10 seconds, the RAM is kept once a second at most, the checkpoints between keeping the chips' and the cards' state alone (a step back there replays a second at
-most). A checkpoint whose RAM the host changed (a poke, a program put in) keeps it, however old.
+Beyond the last 10 seconds, the RAM is kept once a second at most, the checkpoints between
+keeping the chips' and the cards' state alone (a step back there replays a second at most). A
+step back keeps the machines it meets on its way, a frame apart (64 MB at most), so that the
+next steps back near it start from one of them: stepping back again and again replays a frame
+or two each time, not a second. A checkpoint whose RAM the host changed (a poke, a program put in) keeps it, however old.
 Hours of a demo fit in the 256 MB the past may take, the oldest forgotten beyond. A step back
 restores the checkpoint before and runs the machine on from it to the instruction asked (the
 emulation is deterministic: the keys, the mouse, a poke happen while the machine stands still,
 and a checkpoint is taken when it runs again), drawing the picture again. Running or stepping on
-from the past forgets the future it left: a step back, then a step forward, then a step back
-again goes back in the new future. Loading a snapshot, another disc, tape or card, another
+from the past replays the future kept: the keys, the joystick and the pokes come again as they
+came, the machine stops at the breakpoints it stopped at, and the future stays kept (the bar
+still reaches it); the status bar says "replaying". Once at the present, the machine runs on
+live. A change made to the machine in the past (a key pressed, a poke, a register or a chip
+edited) starts another future from there: the future kept is forgotten, and a checkpoint keeps
+the change, so that a step back then a step forward come back to it. A change made at the
+present is kept the same way before a step back. Loading a snapshot, another disc, tape or card, another
 model, another CRTC, a disc flipped, another drive kind or disc timing, or a reset forgets the
 past. A step back over a file the M4 or the Albireo wrote, erased or renamed on the computer is
 refused: the replay would do it again. A replay may differ from what the machine did with a card

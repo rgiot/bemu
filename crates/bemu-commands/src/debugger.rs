@@ -3,7 +3,7 @@
 //! none ([`crate::commands::CommandTarget::debugger`] is `None`), their code is the same.
 
 #[cfg(feature = "debug")]
-pub use bemu_debug_server::debug_server::{Back, Beam, CommandArg, CommandRunner, DebugServer, DEFAULT_PORT};
+pub use bemu_debug_server::debug_server::{Back, BackRun, Beam, CommandArg, CommandRunner, DebugServer, DEFAULT_PORT};
 #[cfg(feature = "debug")]
 pub use bemu_debug_server::rewind;
 
@@ -42,7 +42,7 @@ mod stand_in {
         pub fn is_active(&self) -> bool {
             match *self {}
         }
-        pub fn before_running(&mut self, _: &Motherboard) {
+        pub fn before_running(&mut self, _: &mut Motherboard) {
             match *self {}
         }
         pub fn after_running(&mut self, _: &Motherboard) {

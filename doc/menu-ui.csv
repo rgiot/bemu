@@ -253,6 +253,7 @@ Debug,Step back,One instruction,,debug-back-instruction,,"Go back to the start o
 Debug,Step back,One line,,debug-back-line,,"Go back a raster line (64 NOPs), and pause",Needs Debug > History > Keep the past,act,,,rewind
 Debug,Step back,One frame,,debug-back-frame,,"Go back a frame (19968 NOPs), and pause",Needs Debug > History > Keep the past,act,,,rewind
 Debug,Step back,To the previous breakpoint,,debug-back-breakpoint,,"Run backwards: go back to where a breakpoint last stopped the machine (execution, memory, I/O), and pause","Needs Debug > History > Keep the past; where a run forwards would have stopped: a memory breakpoint just after the access; conditions hold, pass counts and counters are left out",act,Ctrl+Shift+R,,rewind
+Debug,Step back,Give up the run back,,debug-back-cancel,,"Give up the run back under way: the machine goes back where it was","Enabled while a run back searches the past; Run gives it up too",act,,,rewind
 ,,,,debug-back-to,,"Go to a T-state of the past kept, back or forward (the debugger's timeline bar)",No menu item: the timeline bar of the debugger's windows; asks the T-state,inp,,,rewind
 Debug,Run to…,Address,,debug-run-to-address,,Run until a CPU address (or symbol) is reached,Asks the address / symbol,inp,,
 Debug,Run to…,Beam position,,debug-run-to-beam,,"Run until the beam reaches a position (x/y, or NOP in line)","Click on the picture where, or type LINE,NOP",inp,,

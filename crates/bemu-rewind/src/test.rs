@@ -132,7 +132,7 @@ fn no_run_end_told_no_checkpoint_made_light() {
     let mut machine = Motherboard::default();
     let mut timeline = thinned();
     for _ in 0..60 {
-        timeline.record(&machine);
+        timeline.record(&mut machine);
         let end = now(&machine) + FRAME_T_STATES;
         while now(&machine) < end {
             step(&mut machine);
@@ -225,7 +225,7 @@ fn a_seek_finds_the_machine_as_it_was() {
     let mut timeline = Timeline::default();
     let mut seen = Vec::new();
     for frame in 0..120 {
-        timeline.record(&machine);
+        timeline.record(&mut machine);
         let end = now(&machine) + FRAME_T_STATES;
         let mut count = 0;
         while now(&machine) < end {
@@ -256,7 +256,7 @@ fn a_step_back_finds_the_instruction_before() {
         run_frame(&mut timeline, &mut machine);
     }
     // the instruction starts of the last two frames, and the machine at each
-    timeline.record(&machine);
+    timeline.record(&mut machine);
     let mut starts = Vec::new();
     let end = now(&machine) + 2 * FRAME_T_STATES;
     while now(&machine) < end {
@@ -308,7 +308,7 @@ fn running_from_the_past_forgets_the_future() {
     // a poke: another future
     machine.write_byte(0x4000, 0x55);
     let target = now(&machine);
-    timeline.record(&machine);
+    timeline.record(&mut machine);
     assert_eq!(timeline.len(), 6);
     for _ in 0..3 {
         run_frame(&mut timeline, &mut machine);
@@ -393,7 +393,7 @@ fn bytes_counted_are_kept(mut timeline: Timeline) {
                 .flat_map(|d| std::iter::once(&d.registers).chain(&d.memory))
                 .map(History::bytes)
                 .sum::<usize>()
-            + timeline.len() * CHECKPOINT_BYTES;
+            + timeline.checkpoints.iter().map(Checkpoint::bytes).sum::<usize>();
         assert_eq!(timeline.bytes(), kept, "round {round}");
         let histories = timeline
             .banks
@@ -699,3 +699,207 @@ fn the_discs_are_kept_with_the_past() {
     timeline.seek(&mut machine, before - 100, &mut step).unwrap();
     assert_eq!(sector(&machine), original);
 }
+
+/// Run `machine` a frame's time as a frontend does with the past kept: a run begun (a
+/// checkpoint, or a replay in the past), each instruction told to a replay, its end told.
+/// Instructions run counted in `count`.
+fn run_frame_as_frontend(timeline: &mut Timeline, machine: &mut Motherboard, count: &mut usize) {
+    timeline.begin_run(machine);
+    let end = now(machine) + FRAME_T_STATES;
+    while now(machine) < end {
+        step(machine);
+        *count += 1;
+        timeline.replayed(machine);
+    }
+    timeline.ran(machine);
+}
+
+/// A program that waits some frames, writes &5000 once, then loops without writing.
+fn writes_once() -> Motherboard {
+    let mut machine = Motherboard::default();
+    let program = [
+        0xf3, 0x21, 0x00, 0x50, // DI; LD HL,&5000
+        0x01, 0x00, 0x30, // LD BC,&3000
+        0x0b, // &8007: DEC BC
+        0x78, // LD A,B
+        0xb1, // OR C
+        0x20, 0xfb, // JR NZ,&8007
+        0x34, // &800C: INC (HL)
+        0x18, 0xfe, // &800D: JR &800D
+    ];
+    for (at, byte) in program.into_iter().enumerate() {
+        machine.write_byte(0x8000 + at as u16, byte);
+    }
+    machine.set_pc(0x8000);
+    machine
+}
+
+/// The maps say where the program wrote: a search for the write leaves out the stretches
+/// where it could not be, and finds what a whole search finds, replaying far less.
+#[test]
+fn the_maps_leave_out_the_stretches_where_nothing_stops() {
+    let mut machine = writes_once();
+    let mut timeline = Timeline::default();
+    for _ in 0..30 {
+        run_frame(&mut timeline, &mut machine);
+    }
+    timeline.record(&mut machine); // the last stretch's maps
+    let with_write: Vec<bool> = timeline
+        .checkpoints
+        .iter()
+        .filter_map(|c| c.maps.as_ref())
+        .map(|maps| unpack_maps(maps).written.get(0x5000))
+        .collect();
+    assert_eq!(with_write.iter().filter(|&&w| w).count(), 1, "one stretch wrote: {with_write:?}");
+    let maps = timeline.checkpoints.iter().find_map(|c| c.maps.as_ref()).map(|m| unpack_maps(m)).unwrap();
+    assert!(maps.executed.get(0x8007) && !maps.executed.get(0x800b), "instruction starts only");
+
+    let end = now(&machine);
+    let mut wanted = AccessMaps::default();
+    wanted.executed.set(0x800c);
+    let search = |wanted: Option<&AccessMaps>, machine: &mut Motherboard| {
+        let mut count = 0;
+        let mut search = timeline.search_back(end);
+        let found = loop {
+            let mut counting = |machine: &mut Motherboard| {
+                count += 1;
+                step(machine);
+            };
+            if let Some(found) = timeline
+                .search_more(&mut search, machine, &mut counting, &mut |m| m.pc() == 0x800c, wanted, 4 * FRAME_T_STATES)
+                .unwrap()
+            {
+                break found;
+            }
+        };
+        (found, count)
+    };
+    let (whole, whole_count) = search(None, &mut machine);
+    let (skipping, skipping_count) = search(Some(&wanted), &mut machine);
+    assert!(whole.is_some());
+    assert_eq!(skipping, whole);
+    assert!(
+        skipping_count * 5 < whole_count,
+        "{skipping_count} instructions replayed skipping, {whole_count} not"
+    );
+    // nothing to find: answered without a replay
+    let mut nowhere = AccessMaps::default();
+    nowhere.executed.set(0x1234);
+    let mut count = 0;
+    let mut search = timeline.search_back(end);
+    let mut counting = |machine: &mut Motherboard| {
+        count += 1;
+        step(machine);
+    };
+    let found = timeline
+        .search_more(&mut search, &mut machine, &mut counting, &mut |m| m.pc() == 0x1234, Some(&nowhere), usize::MAX)
+        .unwrap();
+    assert_eq!(found, Some(None));
+    assert!(count < FRAME_T_STATES / 4, "{count} instructions replayed (the newest stretch)");
+}
+
+/// A seek keeps the machines it meets: a seek near the last one starts from one of them,
+/// replaying a frame or two, not the second of the thinned past; the machine is as it was.
+#[test]
+fn a_seek_near_the_last_one_starts_from_what_it_met() {
+    let mut machine = Motherboard::default();
+    let mut timeline = thinned();
+    let seen = run_seen(&mut timeline, &mut machine, 80);
+    let counted = |timeline: &Timeline, machine: &mut Motherboard, t_state: usize| {
+        let mut count = 0;
+        timeline
+            .seek(machine, t_state, &mut |machine| {
+                count += 1;
+                step(machine);
+            })
+            .unwrap();
+        count
+    };
+    // frame 30 is in the thinned past (a whole checkpoint once in 5 frames)
+    let (t, hash) = seen[33];
+    let first = counted(&timeline, &mut machine, t);
+    assert_eq!(machine.state_hash(), hash);
+    assert!(timeline.images.borrow().len() >= 2, "{} images", timeline.images.borrow().len());
+    for back in [32, 31] {
+        let (t, hash) = seen[back];
+        let next = counted(&timeline, &mut machine, t);
+        assert_eq!(machine.state_hash(), hash, "frame {back}");
+        assert!(next * 3 < first * 2 && next < 9000 * 2, "{next} instructions, {first} the first time");
+    }
+}
+
+/// Run in the past, the machine replays the future kept: the keys pressed then are pressed
+/// again, the future stays kept, and once at the present the runs make checkpoints again.
+#[test]
+fn a_run_in_the_past_replays_the_keys_pressed_then() {
+    use bemu_chips::keyboard::CpcKey;
+    let mut machine = Motherboard::default();
+    let mut timeline = Timeline::default();
+    let mut count = 0;
+    // the firmware up, then a key held a few frames
+    for _ in 0..60 {
+        run_frame_as_frontend(&mut timeline, &mut machine, &mut count);
+    }
+    // each frame's start, the host's changes made
+    let mut starts = Vec::new();
+    for frame in 0..30 {
+        if frame == 10 {
+            machine.keyboard_mut().set_pressed(CpcKey::A, true);
+        }
+        if frame == 14 {
+            machine.keyboard_mut().set_pressed(CpcKey::A, false);
+        }
+        starts.push((now(&machine), machine.state_hash()));
+        run_frame_as_frontend(&mut timeline, &mut machine, &mut count);
+    }
+    let present = (now(&machine), machine.state_hash());
+    let (kept, newest) = (timeline.len(), timeline.newest_t_state());
+    timeline.seek(&mut machine, starts[5].0, &mut step).unwrap();
+    assert!(timeline.replays(), "a run here replays");
+    for (frame, &start) in starts.iter().enumerate().skip(5) {
+        assert_eq!((now(&machine), machine.state_hash()), start, "frame {frame} of the run kept");
+        run_frame_as_frontend(&mut timeline, &mut machine, &mut count);
+        if frame < 29 {
+            assert!(timeline.is_replaying(), "frame {frame}");
+        }
+    }
+    assert_eq!((now(&machine), machine.state_hash()), present);
+    assert_eq!((timeline.len(), timeline.newest_t_state()), (kept, newest), "the future kept");
+    // at the present: live again
+    run_frame_as_frontend(&mut timeline, &mut machine, &mut count);
+    assert!(!timeline.is_replaying());
+    assert!(timeline.len() > kept);
+}
+
+/// The host changing the machine in the past starts another future: the one kept is forgotten,
+/// a checkpoint keeps the change, and a step back then a step forward come back to it.
+#[test]
+fn a_change_in_the_past_starts_another_future() {
+    let mut machine = Motherboard::default();
+    let mut timeline = Timeline::default();
+    let mut count = 0;
+    for _ in 0..20 {
+        run_frame_as_frontend(&mut timeline, &mut machine, &mut count);
+    }
+    let middle = timeline.checkpoints[10].t_state + 1000;
+    timeline.seek(&mut machine, middle, &mut step).unwrap();
+    let at = now(&machine);
+    assert!(!timeline.edited(&machine));
+    machine.write_byte(0x4000, 0x42);
+    assert!(timeline.edited(&machine));
+    assert!(timeline.keep_edit(&mut machine));
+    assert_eq!(timeline.newest_t_state(), Some(at), "the future kept is forgotten");
+    assert!(!timeline.replays(), "a run goes on live");
+    timeline.seek(&mut machine, timeline.checkpoints[5].t_state, &mut step).unwrap();
+    assert_ne!(machine.read_byte(0x4000), 0x42);
+    timeline.seek(&mut machine, at, &mut step).unwrap();
+    assert_eq!(machine.read_byte(0x4000), 0x42, "the change came back");
+    // and a run from the past changed without being told forks too
+    timeline.seek(&mut machine, timeline.checkpoints[5].t_state + 500, &mut step).unwrap();
+    let from = now(&machine);
+    machine.write_byte(0x4001, 0x43);
+    run_frame_as_frontend(&mut timeline, &mut machine, &mut count);
+    assert!(!timeline.is_replaying());
+    assert_eq!(timeline.checkpoints.back().unwrap().t_state, from);
+}
+
