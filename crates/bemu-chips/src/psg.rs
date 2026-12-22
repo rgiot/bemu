@@ -1520,6 +1520,13 @@ impl Chip for Psg {
     }
 
     fn execute_tick(&mut self) {
+        // Everything the chip does follows its pins: the clock's edges, the bus cycles (the
+        // same cycle again does nothing more, see `bus_cycle`) and register 14 while the port
+        // is an input. Pins as they were on the last tick: nothing to do. (Register 14 may then
+        // lag a direction change, until the next pin moves: a read of it moves BDIR/BC1.)
+        if !self.any_pin_changed() {
+            return;
+        }
         if self.port_a_is_input() {
             let levels = self.byte_on_pins(PsgPin::IOA0);
             self.set_register(REG_IO_PORT_A, levels);

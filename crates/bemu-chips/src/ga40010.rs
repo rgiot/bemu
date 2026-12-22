@@ -608,6 +608,9 @@ impl From<GaPin> for u64 {
     }
 }
 
+/// The input pins (D0-D7 and the control lines): bits 0-16.
+const INPUT_PINS: u64 = (GaPin::DISPEN as u64) << 1 | (GaPin::DISPEN as u64 - 1);
+
 /// The input pins as the chip takes them in: a view of its pin word.
 #[derive(Clone, Copy)]
 struct Inputs(u64);
@@ -845,6 +848,33 @@ fn toggle(bits: &mut u8, bit: u8) -> bool {
     *bits ^= 1 << bit;
     *bits & (1 << bit) == 0
 }
+
+/// The sequencer's share of the output pins, per period: CCLK and /CPU (U306, U305), which
+/// only the sequencer drives, and the two gates /MWE and /244E open (U307, U308) when the
+/// Z80's /RD is high, its /IORQ low (see [`Ga::drive_outputs`]).
+const SEQUENCER_OUTPUTS: [u64; 16] = {
+    let mut table = [0; 16];
+    let mut period = 0;
+    while period < 16 {
+        let bits = SEQUENCE[period];
+        let mut word = 0;
+        if !((bits & 1 << 2 != 0) || (bits & 1 << 5 != 0)) {
+            word |= GaPin::CCLK as u64;
+        }
+        if !((bits & 1 << 1 != 0) && !(bits & 1 << 7 != 0)) {
+            word |= GaPin::Neg_CPU as u64;
+        }
+        if (bits & 1 << 0 != 0) && (bits & 1 << 5 != 0) {
+            word |= GaPin::Neg_MWE as u64;
+        }
+        if (bits & 1 << 2 != 0) && (bits & 1 << 3 != 0) {
+            word |= GaPin::Neg_244E as u64;
+        }
+        table[period] = word;
+        period += 1;
+    }
+    table
+};
 
 impl<V: GaKind> Ga<V> {
     #[inline(always)]
@@ -1095,20 +1125,35 @@ impl<V: GaKind> Ga<V> {
     /// pin made (a snapshot, the debugger, the CPC+'s raster interrupt).
     #[inline(always)]
     fn drive_outputs(&mut self) {
+        // the sequencer's pins from the period's word; /MWE and /244E are low where the word
+        // opens their gate and the Z80 asks (/RD high: a write; /IORQ low)
+        let p = self.inputs();
+        let sequencer = SEQUENCER_OUTPUTS[self.period as usize];
+        let asks = (if p.rd_n() { GaPin::Neg_MWE as u64 } else { 0 })
+            | (if p.iorq_n() { 0 } else { GaPin::Neg_244E as u64 });
+        const GATES: u64 = GaPin::Neg_MWE as u64 | GaPin::Neg_244E as u64;
+        let sequencer = (sequencer & !GATES) | (GATES & !(sequencer & asks));
+        const SEQUENCER: u64 = GaPin::CCLK as u64 | GaPin::Neg_CPU as u64 | GATES;
+        let memory = p.mreq_n() || p.rd_n();
+        let rom = self.rom();
         bemu_base::set_pins!(self, GaPin;
-            CCLK => self.cclk(),
-            PHI => self.phi(),
-            READY => self.ready(),
+            PHI => !self.phi_n,
+            READY => self.ready,
             Neg_INT => self.int_pin_n(),
-            Neg_MWE => self.mwe_n(),
-            Neg_ROMEN => self.romen_n(),
-            Neg_RAMRD => self.ramrd_n(),
-            Neg_CAS => self.cas_n(),
-            Neg_RAS => self.ras_n(),
-            Neg_CASAD => self.casad_n(),
-            Neg_CPU => self.cpu_n(),
-            Neg_244E => self.e244_n(),
+            Neg_ROMEN => !rom || memory,
+            Neg_RAMRD => rom || memory,
+            Neg_CAS => self.cas_n,
+            Neg_RAS => self.ras_n,
+            Neg_CASAD => self.casad_n,
             Neg_SYNC => self.sync_n(),
+        );
+        let word = &mut self.pins.1;
+        *word = (*word & !SEQUENCER) | sequencer;
+        debug_assert!(
+            self.get_pin(GaPin::CCLK) == self.cclk()
+                && self.get_pin(GaPin::Neg_CPU) == self.cpu_n()
+                && self.get_pin(GaPin::Neg_MWE) == self.mwe_n()
+                && self.get_pin(GaPin::Neg_244E) == self.e244_n()
         );
     }
 
@@ -1263,6 +1308,14 @@ impl<V: GaKind> Ga<V> {
     /// previous state): the parts of the chip no clock drives react at once.
     fn inputs_moved(&mut self) {
         let (old, new) = (Inputs(self.pins.0), self.inputs());
+        // The inputs as they were on the last period's settle, which reached the state the
+        // gates and latches keep with them (the period has not moved since): nothing to do.
+        // Not on the CPC+: its ASIC moves the chip between two periods without a pin (its
+        // raster interrupt, its registers), and the settle then has work (skipping it there
+        // moves its picture a tick: the cause was not tracked down).
+        if !<V::Plus as PlusPart>::PLUS && (old.0 ^ new.0) & INPUT_PINS == 0 {
+            return;
+        }
         if old.hsync() && !new.hsync() {
             self.hsync_fell();
         }
