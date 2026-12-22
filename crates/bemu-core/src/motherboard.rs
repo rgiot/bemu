@@ -6,7 +6,7 @@ use bemu_chips::crtc::*;
 use bemu_chips::z80::DisassembledInstruction;
 use bemu_chips::expansion::{LargeRamExpansion, LargeRamExpansionPin, RamBankExpansion};
 use bemu_chips::expansion_port::{
-    CpcSide, ExpansionDevice, ExpansionPin, ExpansionPort, PrinterDevice, PrinterPin, PrinterPort,
+    ExpansionDevice, ExpansionPin, ExpansionPort, PrinterDevice, PrinterPin, PrinterPort,
 };
 use bemu_chips::fdc::{Fdc, FdcDrive};
 use bemu_chips::ga::*;
@@ -1013,29 +1013,35 @@ impl<V: VideoChips> Board<V> {
         if self.expansion_port.is_none() {
             return;
         }
-        let address = self.cpu.get_address_from_pins();
         // the Gate Array's /ROMEN and /RAMRD: a memory read, from a ROM or from the RAM
         let (romen, ramrd) = self.video.ga_memory_pins();
+        let cursor = self.video.crtc().cursor();
         let Some(port) = &mut self.expansion_port else {
             return;
         };
         let cpu = &self.cpu;
-        port.tick_with(CpcSide {
-            address,
-            data: cpu.get_data_from_pins(),
-            mreq: cpu.get_pin(Z80Pin::Neg_MREQ),
-            m1: cpu.get_pin(Z80Pin::Neg_M1),
-            rfsh: cpu.get_pin(Z80Pin::Neg_RFSH),
-            iorq: cpu.get_pin(Z80Pin::Neg_IORQ),
-            rd: cpu.get_pin(Z80Pin::Neg_RD),
-            wr: cpu.get_pin(Z80Pin::Neg_WR),
-            halt: cpu.get_pin(Z80Pin::Neg_HALT),
-            busak: cpu.get_pin(Z80Pin::Neg_BUSACK),
-            romen,
-            ramrd,
-            cursor: self.video.crtc().cursor(),
-            clk4: cpu.get_pin(Z80Pin::Neg_CLK),
-        });
+        let address = cpu.get_address_from_pins();
+        port.save_pins_state();
+        port.set_byte_on_pins(ExpansionPin::A0, address as u8);
+        port.set_byte_on_pins(ExpansionPin::A8, (address >> 8) as u8);
+        port.set_byte_on_pins(ExpansionPin::D0, cpu.get_data_from_pins());
+        for (pin, level) in [
+            (ExpansionPin::Neg_MREQ, cpu.get_pin(Z80Pin::Neg_MREQ)),
+            (ExpansionPin::Neg_M1, cpu.get_pin(Z80Pin::Neg_M1)),
+            (ExpansionPin::Neg_RFSH, cpu.get_pin(Z80Pin::Neg_RFSH)),
+            (ExpansionPin::Neg_IORQ, cpu.get_pin(Z80Pin::Neg_IORQ)),
+            (ExpansionPin::Neg_RD, cpu.get_pin(Z80Pin::Neg_RD)),
+            (ExpansionPin::Neg_WR, cpu.get_pin(Z80Pin::Neg_WR)),
+            (ExpansionPin::Neg_HALT, cpu.get_pin(Z80Pin::Neg_HALT)),
+            (ExpansionPin::Neg_BUSAK, cpu.get_pin(Z80Pin::Neg_BUSACK)),
+            (ExpansionPin::Neg_ROMEN, romen),
+            (ExpansionPin::Neg_RAMRD, ramrd),
+            (ExpansionPin::CURSOR, cursor),
+            (ExpansionPin::CLK4, cpu.get_pin(Z80Pin::Neg_CLK)),
+        ] {
+            port.set_pin(pin, level);
+        }
+        port.tick();
         // /NMI: the CPU latches its falling edge
         self.cpu.set_nmi_line(port.get_pin(ExpansionPin::Neg_NMI));
     }
@@ -1956,7 +1962,7 @@ impl<V: VideoChips> Board<V> {
             let &PinsBuffer(previous, current) = self.cpu.pins_buffer();
             (previous ^ current) & CPU_BUS_PINS != 0
         } || self.video.plus_asic().is_some_and(|asic| asic.io_hold_changed());
-        // (the Gate Array has no pins kept: its outputs are read each tick)
+        // (the Gate Array's outputs move on most ticks: see above)
         let ga_changed = true;
         let crtc_changed = self.video.crtc().any_pin_changed();
 

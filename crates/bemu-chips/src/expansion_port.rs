@@ -96,6 +96,22 @@ const ADDRESS_MASK: u64 = 0xffff;
 const DATA_SHIFT: u32 = 16;
 const DATA_MASK: u64 = 0xff << DATA_SHIFT;
 
+/// The lines the CPC drives: the Z80's, the Gate Array's /ROMEN and /RAMRD, the CRTC's CURSOR.
+const CPC_LINES: u64 = ADDRESS_MASK
+    | DATA_MASK
+    | ExpansionPin::Neg_MREQ as u64
+    | ExpansionPin::Neg_M1 as u64
+    | ExpansionPin::Neg_RFSH as u64
+    | ExpansionPin::Neg_IORQ as u64
+    | ExpansionPin::Neg_RD as u64
+    | ExpansionPin::Neg_WR as u64
+    | ExpansionPin::Neg_HALT as u64
+    | ExpansionPin::Neg_BUSAK as u64
+    | ExpansionPin::Neg_ROMEN as u64
+    | ExpansionPin::Neg_RAMRD as u64
+    | ExpansionPin::CURSOR as u64
+    | ExpansionPin::CLK4 as u64;
+
 /// The lines a card drives that idle high (the open-collector ones, READY); ROMDIS, RAMDIS and
 /// LPEN idle low.
 const CARD_LINES_IDLE: u64 = ExpansionPin::Neg_INT as u64
@@ -122,7 +138,6 @@ const CARD_LINES_IDLE: u64 = ExpansionPin::Neg_INT as u64
 /// with or without the card.
 pub const LOADED_INTERRUPT_DELAY_TICKS: u8 = 1;
 
-/// A card plugged on the expansion port.
 pub use bemu_base::device::DeviceState;
 
 /// The state of a device with a [`DeviceState::memory`]: its registers (serde, the memory
@@ -196,6 +211,7 @@ pub fn decode_state<T: serde::de::DeserializeOwned>(state: &[u8]) -> Result<T, S
     postcard::from_bytes(state).map_err(|e| format!("a damaged device state: {e}"))
 }
 
+/// A card plugged on the expansion port.
 pub trait ExpansionDevice: Any {
     /// The machine runs again what it ran (`true`, see bemu-rewind): what the device does to
     /// the host (files written, bytes sent) is left out meanwhile.
@@ -294,7 +310,13 @@ impl Chip for ExpansionPort {
         true
     }
 
+    /// The CPC's side of the pins is set: the cards' lines are released, then the cards run
+    /// and pull theirs. (The board keeps the pins of the tick before with `save_pins_state`
+    /// before it sets its side, as for the Z80 and the CRTC: the edges of a tick stay seen
+    /// after it.)
     fn execute_tick(&mut self) {
+        self.pins.1 = (self.pins.1 & CPC_LINES) | CARD_LINES_IDLE;
+        self.data_driven = false;
         let mut devices = std::mem::take(&mut self.devices);
         for device in &mut devices {
             device.tick(self);
@@ -317,7 +339,8 @@ impl Chip for ExpansionPort {
     }
 }
 
-/// What the CPC puts on the port for one tick.
+/// What the CPC puts on the port for one tick, for the cards' tests (the board sets the pins
+/// itself): see [`ExpansionPort::tick_with`].
 #[derive(Clone, Copy, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct CpcSide {
     pub address: u16,
@@ -431,8 +454,8 @@ impl ExpansionPort {
             .find_map(|device| device.as_any_mut().downcast_mut::<T>())
     }
 
-    /// One tick: the CPC's side of the pins (the CPU's levels: the `Neg_` ones are the
-    /// electrical levels), the cards' lines released, then the cards run.
+    /// One tick with the CPC's side of the pins set from `cpc` (the `Neg_` ones are the
+    /// electrical levels), for the cards' tests.
     pub fn tick_with(&mut self, cpc: CpcSide) {
         self.save_pins_state();
         let levels = [
@@ -449,15 +472,13 @@ impl ExpansionPort {
             (ExpansionPin::CURSOR, cpc.cursor),
             (ExpansionPin::CLK4, cpc.clk4),
         ];
-        let mut pins = u64::from(cpc.address) | u64::from(cpc.data) << DATA_SHIFT;
+        self.set_byte_on_pins(ExpansionPin::A0, cpc.address as u8);
+        self.set_byte_on_pins(ExpansionPin::A8, (cpc.address >> 8) as u8);
+        self.set_byte_on_pins(ExpansionPin::D0, cpc.data);
         for (pin, level) in levels {
-            if level {
-                pins |= pin as u64;
-            }
+            self.set_pin(pin, level);
         }
-        self.pins.1 = pins | CARD_LINES_IDLE;
-        self.data_driven = false;
-        self.execute_tick();
+        self.tick();
     }
 
     /// A15-A0.
