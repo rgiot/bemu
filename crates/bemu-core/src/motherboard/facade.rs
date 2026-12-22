@@ -139,7 +139,6 @@ macro_rules! on_board {
     };
 }
 
-#[cfg(test)]
 pub(super) use on_board;
 
 /// `$body` with the type `$v`, the video part of the board `$fit`.
@@ -470,7 +469,7 @@ impl Motherboard {
     /// The trigger of [`Self::on_pc`], run when the instruction just executed ended on its
     /// address (see `Board::due_pc_trigger`).
     #[inline]
-    fn fire_due_pc_trigger(&mut self) {
+    pub(super) fn fire_due_pc_trigger(&mut self) {
         if let Some(action) = on_board!(self, board => board.due_pc_trigger()) {
             action(self);
         }

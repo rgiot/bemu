@@ -64,8 +64,10 @@ const CPU_BUS_PINS: u64 = Z80Pin::A8 as u64
     | Z80Pin::Neg_M1 as u64;
 
 mod facade;
+mod run;
 mod state;
 pub use facade::{Fit, Motherboard};
+pub use run::{IoWriteNotes, RunEnd};
 use bemu_chips::video::mounts::*;
 pub use state::STATE_VERSION;
 
