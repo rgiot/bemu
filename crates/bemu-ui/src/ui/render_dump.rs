@@ -222,6 +222,20 @@ fn render_dump_on() {
     gui.set_native_views(true);
     gui.handle(&HostRequest::Compare { side: 0, name: "before.sna".into(), sna });
     dump(&dir, "compare", &mut gui, View::Compare, &target, size);
+
+    // a 464's deck: a tape wound a third of the way, PLAY down, the motor off
+    let Target(_, debugger, settings) = target;
+    let mut mb = bemu_core::motherboard::MotherboardBuilder::default()
+        .set_model(bemu_core::motherboard::CpcModel::Cpc464)
+        .build();
+    let mut cdt = b"ZXTape!\x1a\x01\x14\x12".to_vec();
+    cdt.extend_from_slice(&1750u16.to_le_bytes());
+    cdt.extend_from_slice(&60000u16.to_le_bytes());
+    mb.insert_tape(Some(bemu_media::tape::Tape::from_cdt(&cdt).unwrap()));
+    mb.tape_deck_mut().unwrap().seek_seconds(10.0);
+    let target = Target(mb, debugger, settings);
+    let mut gui = Gui::new();
+    dump(&dir, "tape", &mut gui, View::Tape, &target, [520.0, 260.0]);
     #[cfg(feature = "rewind")]
     dump_past(&dir, size);
 }

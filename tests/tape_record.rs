@@ -40,11 +40,13 @@ fn a_saved_program_loads_back_from_the_recorded_tape() {
     assert!(seconds > 3.0, "{seconds} s recorded");
     std::fs::write(dir.join("a.cdt"), &cdt).unwrap();
 
+    // the recording is some 15.5 s long, and the deck's motor takes 1.5 s to start moving it
+    // (`bemu::tape::MOTOR_SPIN_UP_US`): 17 s to load
     let mut loader = CslRunner::new(&dir);
     loader
         .run_text(
             "cpc_model 0\nreset\nwait 3000000\ntape_insert 'a.cdt'\ntape_play\n\
-             key_output 'LOAD\"A\"\\(RET)'\nwait 1000000\nkey_output ' '\nwait 15000000\nscreenshot\n",
+             key_output 'LOAD\"A\"\\(RET)'\nwait 1000000\nkey_output ' '\nwait 17000000\nscreenshot\n",
             &dir,
         )
         .unwrap();

@@ -94,6 +94,38 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             }
             done()
         }
+        "tape-seek" => {
+            let Some(deck) = target.motherboard().tape_deck() else {
+                return Err(CommandError::Unavailable("no tape inserted".into()));
+            };
+            let duration = deck.tape().duration_seconds();
+            let default = (deck.position_seconds() * 10.0).round() / 10.0;
+            let arg = arg!(
+                command,
+                "Position on the tape (seconds)",
+                ArgKind::Decimal {
+                    min: 0.0,
+                    max: duration,
+                    default
+                }
+            );
+            let seconds: f64 = arg
+                .text()
+                .trim()
+                .parse()
+                .map_err(|_| CommandError::Invalid(format!("a number from 0 to {duration:.1}")))?;
+            target
+                .motherboard_mut()
+                .tape_deck_mut()
+                .expect("a tape inserted")
+                .seek_seconds(seconds.clamp(0.0, duration));
+            done()
+        }
+        "tape-speaker-toggle" => {
+            let mb = target.motherboard_mut();
+            mb.set_tape_speaker(!mb.tape_speaker());
+            done()
+        }
         "cartridge-insert" => {
             if !target.motherboard().model().is_plus() {
                 return Err(CommandError::Unavailable(
@@ -441,6 +473,14 @@ pub(super) fn state(id: &str, cx: &StateCx) -> Option<CommandState> {
             checked: mb.tape_recorder().is_some(),
         },
         "tape-record-stop" => CommandState::enabled(mb.tape_recorder().is_some()),
+        "tape-seek" => CommandState {
+            enabled: mb.tape_deck().is_some(),
+            checked: false,
+        },
+        "tape-speaker-toggle" => CommandState {
+            enabled: mb.model() == CpcModel::Cpc464,
+            checked: mb.tape_speaker(),
+        },
         "tape-play" => CommandState {
             enabled: mb.tape_deck().is_some(),
             checked: mb.tape_deck().is_some_and(|deck| deck.playing()),

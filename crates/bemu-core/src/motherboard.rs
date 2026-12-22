@@ -35,6 +35,10 @@ const READY_RISES_PERIOD: u8 = 12;
 /// the byte on the next T-state.)
 const INPUT_PERIOD: u8 = 3;
 
+/// The tape heard on a 464's speaker: the head's level, a square wave of ± this (a channel of the
+/// AY at its loudest is 1/3 of the mix): under the music, as the deck's preamplifier makes it.
+const TAPE_VOLUME: f32 = 0.06;
+
 /// FITTED: ticks from the Z80's /WR falling to the CPC+'s ASIC taking a write to its register
 /// page (the older board's for every write, fitted to the RAM; the RAM now takes the byte on the
 /// Gate Array's /MWE).
@@ -98,6 +102,10 @@ pub struct Board<V: VideoChips> {
     /// The cassette recorder, recording what the CPC writes on its cassette port.
     #[serde(skip)]
     tape_recorder: Option<Box<bemu_media::tape::TapeRecorder>>,
+    /// The tape's sound kept off the 464's speaker (a choice of the emulator: on the real 464
+    /// the head's preamplifier is wired to the speaker).
+    #[serde(skip)]
+    tape_speaker_off: bool,
     /// What port B's bit 7 (the cassette input) reads with no tape playing: 0 on the CPCs with a
     /// cassette port, 1 on the CPC+ (CRTC 3), which has none (Shaker A4 prints port B as #DE/#DF on
     /// a real 6128+).
@@ -259,6 +267,7 @@ impl<V: VideoChips> Default for Board<V> {
             },
             tape: None,
             tape_recorder: None,
+            tape_speaker_off: false,
             cassette_idle: false,
             expansion_port: None,
             printer_port: None,
@@ -941,6 +950,7 @@ impl<V: VideoChips> Board<V> {
     pub fn insert_tape(&mut self, tape: Option<bemu_media::tape::Tape>) {
         self.host_changed();
         self.tape = tape.map(|tape| Box::new(bemu_media::tape::TapeDeck::new(tape)));
+        self.update_sound_mix();
         if self.tape.is_none() {
             self.ppi.set_pin(PpiPin::B7, self.cassette_idle);
         }
@@ -949,6 +959,7 @@ impl<V: VideoChips> Board<V> {
     /// The cassette deck of `other` comes here, as it is (a reset machine keeps its deck).
     pub(crate) fn take_tape_deck_from<W: VideoChips>(&mut self, other: &mut Board<W>) {
         self.tape = other.tape.take();
+        self.tape_speaker_off = other.tape_speaker_off;
     }
 
     /// What goes on when another machine replaces `other`: its tape deck, its tape recording
@@ -984,6 +995,20 @@ impl<V: VideoChips> Board<V> {
                 .printer_port
                 .as_ref()
                 .is_some_and(|port| port.has_sound())
+    }
+
+    /// Whether the tape is heard on the speaker (a 464 only: its deck's preamplifier is wired to
+    /// it, the external deck of a 664 or a 6128 is not).
+    pub fn tape_speaker(&self) -> bool {
+        !self.tape_speaker_off
+    }
+
+    /// The tape heard on a 464's speaker (`true`, as on the real machine) or not.
+    pub fn set_tape_speaker(&mut self, on: bool) {
+        self.tape_speaker_off = !on;
+        if !on {
+            self.update_sound_mix();
+        }
     }
 
     /// The AY's share of the sound: all of it alone, half with cards that make sound.
@@ -1273,9 +1298,12 @@ impl<V: VideoChips> Board<V> {
         self.video.crtc_mut().clock_ticked();
         if self.video.crtc().is_activated() {
             self.fdc.advance(1); // one character = one microsecond
-            if self.sound_cards_fitted() {
-                self.psg.set_extra_sound(self.expansion_sound(), 0.5);
-            }
+            let cards = self.sound_cards_fitted();
+            let mut extra = if cards {
+                self.expansion_sound()
+            } else {
+                [0.0; 2]
+            };
             if let Some(printer) = &mut self.printer_port {
                 printer.advance_us();
                 if let Some(busy) = printer.busy() {
@@ -1284,8 +1312,22 @@ impl<V: VideoChips> Board<V> {
             }
             if let Some(tape) = &mut self.tape {
                 // the cassette motor relay is port C's bit 4, the head's level port B's bit 7
-                tape.advance_us(self.ppi.get_pin(PpiPin::C4));
+                let motor = self.ppi.get_pin(PpiPin::C4);
+                tape.advance_us(motor);
                 self.ppi.set_pin(PpiPin::B7, tape.level());
+                // the 464's deck: what the head reads is heard on the speaker while it runs
+                if self.model == CpcModel::Cpc464 && !self.tape_speaker_off {
+                    if tape.running() {
+                        let level = if tape.level() { TAPE_VOLUME } else { -TAPE_VOLUME };
+                        extra[0] += level;
+                        extra[1] += level;
+                    }
+                    self.psg.set_extra_sound(extra, if cards { 0.5 } else { 1.0 });
+                } else if cards {
+                    self.psg.set_extra_sound(extra, 0.5);
+                }
+            } else if cards {
+                self.psg.set_extra_sound(extra, 0.5);
             }
             if let Some(recorder) = self.tape_recorder.as_mut().filter(|_| !self.replaying) {
                 // the cassette write line is port C's bit 5
@@ -2516,6 +2558,7 @@ impl<V: VideoChips> Board<V> {
             fdc,
             tape,
             tape_recorder,
+            tape_speaker_off,
             cassette_idle,
             expansion_port,
             printer_port,
@@ -2584,6 +2627,7 @@ impl<V: VideoChips> Board<V> {
             fdc,
             tape,
             tape_recorder,
+            tape_speaker_off,
             cassette_idle,
             expansion_port,
             printer_port,

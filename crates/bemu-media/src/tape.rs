@@ -74,11 +74,15 @@ impl Signal {
         }
     }
 
-    /// A block's pause: the last edge held for a millisecond, then low.
+    /// A block's pause, as the TZX specification has it: an edge ends the block's last pulse
+    /// (a pulse lasts until the next edge: without it, a loader measuring that pulse waits for
+    /// an edge only the next block brings, and after the tape's last block none comes), the
+    /// level it gives held for a millisecond, then low.
     fn pause(&mut self, ms: u16) {
         if ms == 0 {
             return;
         }
+        self.high = !self.high;
         self.hold(UNITS_PER_MS);
         self.high = false;
         self.hold((u32::from(ms) - 1) * UNITS_PER_MS);
@@ -448,7 +452,21 @@ pub struct TapeHead {
     pub remaining: i64,
     pub high: bool,
     pub playing: bool,
+    /// Microseconds the motor has run since its relay closed (to [`MOTOR_SPIN_UP_US`]).
+    pub spun: u32,
+    /// Microseconds since the relay opened, the tape still running on (to [`MOTOR_COAST_US`]).
+    pub coasting: u32,
 }
+
+/// How long the deck's motor takes, once the CPC closes its relay, to move the tape: it stays
+/// still until then. The 464's firmware starts the motor, then waits some 2.6 s before it
+/// listens (the motor up to speed, ROM &2A72); a tape with a short silence before its first
+/// block (Sugarlumps: 0.75 s, the header gone by 2.1 s) needs more than 1.1 s here to load.
+pub const MOTOR_SPIN_UP_US: u32 = 1_500_000;
+
+/// How long the tape runs on once the relay opens: a motor and its capstan do not stop at once
+/// (the firmware's keyboard scan lets the relay go for a few microseconds every 20 ms).
+pub const MOTOR_COAST_US: u32 = 2_000;
 
 /// The cassette deck: a tape, its position, and whether PLAY is down.
 #[derive(Clone, Debug, Default)]
@@ -460,6 +478,10 @@ pub struct TapeDeck {
     remaining: i64,
     high: bool,
     playing: bool,
+    /// See [`TapeHead::spun`].
+    spun: u32,
+    /// See [`TapeHead::coasting`].
+    coasting: u32,
 }
 
 impl TapeDeck {
@@ -485,6 +507,8 @@ impl TapeDeck {
             remaining: self.remaining,
             high: self.high,
             playing: self.playing,
+            spun: self.spun,
+            coasting: self.coasting,
         }
     }
 
@@ -494,6 +518,8 @@ impl TapeDeck {
         self.remaining = head.remaining;
         self.high = head.high;
         self.playing = head.playing;
+        self.spun = head.spun;
+        self.coasting = head.coasting;
     }
 
     /// PLAY down (`true`) or STOP.
@@ -529,6 +555,28 @@ impl TapeDeck {
         (before as i64 + current) as f64 / (f64::from(UNITS_PER_MS) * 1000.0)
     }
 
+    /// The head moved to `seconds` of tape from the start (wound there with the deck's fast
+    /// forward or rewind): PLAY stays as it is, unless the tape's end is reached.
+    pub fn seek_seconds(&mut self, seconds: f64) {
+        let target = (seconds.max(0.0) * f64::from(UNITS_PER_MS) * 1000.0) as i64;
+        let mut start = 0i64;
+        for (index, segment) in self.tape.segments.iter().enumerate() {
+            if let Segment::Level { high, units } = *segment {
+                let end = start + i64::from(units);
+                if end > target {
+                    self.index = index;
+                    self.remaining = end - target;
+                    self.high = high;
+                    return;
+                }
+                start = end;
+            }
+        }
+        self.index = self.tape.segments.len();
+        self.remaining = 0;
+        self.playing = false;
+    }
+
     /// Whether the head is past the tape's end.
     pub fn at_end(&self) -> bool {
         self.index >= self.tape.segments.len()
@@ -539,10 +587,34 @@ impl TapeDeck {
         self.high
     }
 
-    /// One microsecond with the motor `motor`: the tape moves if PLAY is down too.
+    /// Whether the tape is moving under the head: PLAY down, and the motor up to speed (or
+    /// coasting).
+    pub fn running(&self) -> bool {
+        self.playing && self.spun >= MOTOR_SPIN_UP_US
+    }
+
+    /// One microsecond with the motor's relay `motor` (closed: `true`): the motor spins up, then
+    /// the tape moves if PLAY is down; the relay opened, the tape stops a moment later.
     #[inline]
     pub fn advance_us(&mut self, motor: bool) {
-        if !(motor && self.playing) {
+        if motor {
+            self.coasting = 0;
+        } else if self.spun == 0 {
+            return;
+        } else {
+            // the relay open: the motor runs on a moment (a drop shorter than that goes unseen)
+            self.coasting += 1;
+            if self.coasting >= MOTOR_COAST_US {
+                self.spun = 0;
+                self.coasting = 0;
+                return;
+            }
+        }
+        if self.spun < MOTOR_SPIN_UP_US {
+            self.spun += 1;
+            return;
+        }
+        if !self.playing {
             return;
         }
         self.remaining -= UNITS_PER_US;
@@ -575,6 +647,48 @@ impl TapeDeck {
 #[cfg(test)]
 mod test {
     use super::*;
+
+    /// The motor started and up to speed: the tape has not moved yet.
+    fn spin_up(deck: &mut TapeDeck) {
+        let at = deck.position_seconds();
+        for _ in 0..MOTOR_SPIN_UP_US {
+            deck.advance_us(true);
+        }
+        assert_eq!(deck.position_seconds(), at, "still while the motor spins up");
+    }
+
+    #[test]
+    fn the_motor_spins_up_then_coasts() {
+        // a 10 s tone
+        let mut blocks = vec![0x12];
+        blocks.extend_from_slice(&35000u16.to_le_bytes());
+        blocks.extend_from_slice(&1000u16.to_le_bytes());
+        let mut deck = TapeDeck::new(Tape::from_cdt(&cdt(&blocks)).unwrap());
+        // the relay let go for a few microseconds every 20 ms (the firmware's keyboard scan sets
+        // the PPI's mode, which clears port C): the motor does not notice
+        let mut relay = |deck: &mut TapeDeck, us: u32| {
+            for t in 0..us {
+                deck.advance_us(t % 20_000 >= 12);
+            }
+        };
+        relay(&mut deck, MOTOR_SPIN_UP_US);
+        assert_eq!(deck.position_seconds(), 0.0);
+        assert!(!deck.running());
+        relay(&mut deck, 100_000);
+        assert!(deck.running());
+        assert!((deck.position_seconds() - 0.1).abs() < 1e-3, "{}", deck.position_seconds());
+        // the relay open: the tape runs on, then stops
+        let at = deck.position_seconds();
+        for _ in 0..MOTOR_COAST_US + 10 {
+            deck.advance_us(false);
+        }
+        assert!(!deck.running());
+        let moved = deck.position_seconds() - at;
+        assert!((moved - f64::from(MOTOR_COAST_US) / 1e6).abs() < 1e-5, "{moved}");
+        // closed again: from a standstill
+        deck.advance_us(true);
+        assert!(!deck.running());
+    }
 
     fn cdt(blocks: &[u8]) -> Vec<u8> {
         let mut bytes = b"ZXTape!\x1a\x01\x14".to_vec();
@@ -626,6 +740,7 @@ mod test {
         recorder.advance_us(false, false);
         assert!((recorder.seconds() - 0.001).abs() < 1e-9);
         let mut deck = TapeDeck::new(Tape::from_cdt(&recorder.to_cdt()).unwrap());
+        spin_up(&mut deck);
         let mut levels = Vec::new();
         for _ in 0..1000 {
             deck.advance_us(true);
@@ -651,6 +766,7 @@ mod test {
             deck.advance_us(false);
         }
         assert_eq!(deck.position_seconds(), 0.0);
+        spin_up(&mut deck);
         for _ in 0..10_000 {
             deck.advance_us(true);
         }
@@ -667,6 +783,35 @@ mod test {
             deck.advance_us(true);
         }
         assert!(deck.at_end() && !deck.playing());
+    }
+
+    #[test]
+    fn the_head_is_wound_to_a_position() {
+        // two 10 ms tones (high, then low) with a stop between them
+        let mut blocks = vec![0x12];
+        blocks.extend_from_slice(&35000u16.to_le_bytes());
+        blocks.extend_from_slice(&1u16.to_le_bytes());
+        blocks.extend_from_slice(&[0x20, 0, 0]);
+        blocks.extend_from_slice(&[0x12]);
+        blocks.extend_from_slice(&35000u16.to_le_bytes());
+        blocks.extend_from_slice(&1u16.to_le_bytes());
+        let mut deck = TapeDeck::new(Tape::from_cdt(&cdt(&blocks)).unwrap());
+        deck.seek_seconds(0.015);
+        assert!((deck.position_seconds() - 0.015).abs() < 1e-6);
+        assert!(!deck.level() && deck.playing(), "in the second tone, PLAY still down");
+        // what remains of the second tone, and the tape's end
+        spin_up(&mut deck);
+        for _ in 0..5_000 {
+            deck.advance_us(true);
+        }
+        assert!(deck.at_end() && !deck.playing());
+        deck.seek_seconds(0.004);
+        assert!(deck.level() && (deck.position_seconds() - 0.004).abs() < 1e-6);
+        deck.seek_seconds(-1.0);
+        assert_eq!(deck.position_seconds(), 0.0);
+        deck.seek_seconds(1.0);
+        assert!(deck.at_end() && !deck.playing(), "past the end");
+        assert!((deck.position_seconds() - 0.020).abs() < 1e-6);
     }
 
     #[test]
