@@ -328,24 +328,6 @@ impl History {
         data.truncate(version.len);
     }
 
-    /// The bytes of version `index - 1` (`None` when `index` is the first or whole), and of
-    /// version `index + 1`, decoded together.
-    fn decode_around(&self, index: usize) -> (Option<Vec<u8>>, Vec<u8>) {
-        let key = (0..=index)
-            .rev()
-            .find(|&i| self.versions[i].key)
-            .expect("the oldest version is whole");
-        let mut data = unpack(&self.versions[key].bytes);
-        let mut before = None;
-        for i in key + 1..=index + 1 {
-            if i == index {
-                before = Some(data.clone());
-            }
-            self.apply(i, &mut data);
-        }
-        (before, data)
-    }
-
     /// The bytes at checkpoint `checkpoint` are no longer needed (it was made light): its
     /// version, if it has one, folds into checkpoint `next`'s (the one after it), so that the
     /// bytes at `next` and after are the same. The bytes freed.
@@ -360,18 +342,19 @@ impl History {
         }
         let mut freed = self.versions[index].bytes.len() as isize;
         if !self.versions[index + 1].key {
-            // a difference with the version folded: made one with the version before it, or
-            // whole when there is none
-            let (before, after) = self.decode_around(index);
-            let whole = before.is_none();
-            let bytes = match before {
-                None => lz4_flex::compress_prepend_size(&after),
-                Some(mut difference) => {
-                    difference.resize(difference.len().max(after.len()), 0);
-                    xor_into(&mut difference, &after);
-                    lz4_flex::compress_prepend_size(&difference)
-                }
-            };
+            // a difference with the version folded: made one with the version before it (the
+            // two differences together: the bytes before XOR the bytes after, each zero-padded),
+            // or whole when the folded one is (its bytes with the difference applied). Two
+            // versions decoded, whatever the way back to a whole one.
+            let whole = self.versions[index].key;
+            let mut data = unpack(&self.versions[index].bytes);
+            let difference = unpack(&self.versions[index + 1].bytes);
+            data.resize(data.len().max(difference.len()), 0);
+            xor_into(&mut data, &difference);
+            if whole {
+                data.truncate(self.versions[index + 1].len);
+            }
+            let bytes = lz4_flex::compress_prepend_size(&data);
             let next = &mut self.versions[index + 1];
             next.key = whole;
             freed += next.bytes.len() as isize - bytes.len() as isize;

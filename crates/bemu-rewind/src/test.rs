@@ -173,6 +173,32 @@ fn a_folded_history_keeps_the_bytes_of_the_others() {
     }
 }
 
+/// Folded versions of changing lengths (a card's registers): those kept come back the same,
+/// folded one after the other into the next, keys and differences alike.
+#[test]
+fn a_folded_history_of_changing_lengths() {
+    let mut history = History::new();
+    let mut kept = Vec::new();
+    for id in 0..80u64 {
+        let len = 20 + (id as usize * 7) % 13;
+        let data: Vec<u8> = (0..len).map(|i| (i as u64 * 31 + id * 17) as u8 | 1).collect();
+        history.store(id, &data);
+        kept.push(data);
+    }
+    // a run of versions folded one into the next (the folded one each time the one before)
+    for id in 3..40u64 {
+        history.fold_into_next(id, id + 1);
+    }
+    for id in (45..79u64).step_by(2) {
+        history.fold_into_next(id, id + 1);
+    }
+    for (id, data) in kept.iter().enumerate() {
+        if id < 3 || id == 40 || (id >= 41 && (id < 45 || id % 2 == 0 || id == 79)) {
+            assert_eq!(&history.at(id as u64), data, "version {id}");
+        }
+    }
+}
+
 /// The hash tells apart banks a byte apart, wherever it is.
 #[test]
 fn the_hash_sees_one_byte() {
