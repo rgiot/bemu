@@ -114,7 +114,7 @@ The deck's motor takes 1.5 s, once the CPC closes its relay, to move the tape, w
 until then. The 464's firmware starts the motor and waits some 2.6 s before it listens, so a tape
 with little silence before its first block (Sugarlumps) loads all the same.
 
-On a 464 the tape is heard on the speaker while it runs, under the music: its deck's
+On a 464 or a 464 Plus the tape is heard on the speaker while it runs, under the music: its deck's
 preamplifier is wired to it, so a loader that plays music (Breaking Baud) is heard with the tape.
 File > Tape > Heard on the 464's speaker (and the Tape window's switch) keeps it silent; the real
 machine has no such switch. The deck of a 664 or a 6128 is external, so nothing is heard.
