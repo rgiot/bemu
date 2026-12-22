@@ -3,6 +3,7 @@
 
 use std::any::Any;
 
+use bemu_base::chip::Chip;
 use bemu_chips::expansion_port::{PrinterDevice, PrinterPin, PrinterPort};
 
 /// The Digiblaster: an 8-bit DAC on the printer port.
@@ -49,9 +50,9 @@ mod test {
     fn the_digiblaster_takes_the_printer_port() {
         let mut printer = PrinterPort::default();
         printer.plug(Box::new(Digiblaster::default()));
-        printer.latch(0x40);
+        printer.out(0x40);
         assert_eq!(printer.sound(), [0.25, 0.25]);
-        printer.latch(0xc0);
+        printer.out(0xc0);
         assert_eq!(printer.sound(), [-0.25, -0.25]);
     }
 }

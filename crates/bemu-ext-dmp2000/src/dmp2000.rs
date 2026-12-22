@@ -21,6 +21,7 @@
 use std::any::Any;
 
 use crate::dmp2000_charsets;
+use bemu_base::chip::Chip;
 use bemu_chips::expansion_port::{PrinterDevice, PrinterPin, PrinterPort};
 
 /// Pixels per inch of the images, both ways.
@@ -1516,7 +1517,7 @@ mod test {
         port.plug(Box::new(printer()));
         // data, then /STROBE low (bit 7 set) and high again
         for value in [b'H', b'H' | 0x80, b'H', b'i', b'i' | 0x80, b'i'] {
-            port.latch(value);
+            port.out(value);
         }
         let device = port
             .device()

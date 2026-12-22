@@ -6,7 +6,7 @@ use bemu_chips::crtc::*;
 use bemu_chips::z80::DisassembledInstruction;
 use bemu_chips::expansion::{LargeRamExpansion, LargeRamExpansionPin, RamBankExpansion};
 use bemu_chips::expansion_port::{
-    CpcSide, ExpansionDevice, ExpansionPin, ExpansionPort, PrinterDevice, PrinterPort,
+    CpcSide, ExpansionDevice, ExpansionPin, ExpansionPort, PrinterDevice, PrinterPin, PrinterPort,
 };
 use bemu_chips::fdc::{Fdc, FdcDrive};
 use bemu_chips::ga::*;
@@ -1264,9 +1264,7 @@ impl<V: VideoChips> Board<V> {
             }
             if let Some(printer) = &mut self.printer_port {
                 printer.advance_us();
-                if let Some(busy) = printer.busy() {
-                    self.ppi.set_pin(PpiPin::B6, busy);
-                }
+                self.ppi.set_pin(PpiPin::B6, printer.get_pin(PrinterPin::BUSY));
             }
             if let Some(tape) = &mut self.tape {
                 // the cassette motor relay is port C's bit 4, the head's level port B's bit 7
@@ -1349,6 +1347,14 @@ impl<V: VideoChips> Board<V> {
         // unconditionally here and let that internal check decide.
         self.ppi.tick();
         self.sync_psg();
+        if let Some(printer) = &mut self.printer_port {
+            // the 74LS273 on the Z80's data bus, clocked by /IORQ, /WR and A12 ORed
+            let cpu = &self.cpu;
+            printer.set_byte_on_pins(PrinterPin::BUS_D0, cpu.get_data_from_pins());
+            let clk = cpu.get_pin(Z80Pin::Neg_IORQ) || cpu.get_pin(Z80Pin::Neg_WR) || cpu.get_pin(Z80Pin::A12);
+            printer.set_pin(PrinterPin::CLK, clk);
+            printer.tick();
+        }
         let int = !self.video.ga_int_n();
         if let Some(asic) = self.video.plus_asic_mut() {
             if self.cpu.get_pin(Z80Pin::Neg_M1) || self.cpu.get_pin(Z80Pin::Neg_IORQ) {
@@ -1513,12 +1519,6 @@ impl<V: VideoChips> Board<V> {
                         if asic.crtc_select_written(byte) {
                             video.unlocked = asic.unlocked();
                         }
-                    }
-                }
-                if addr & 0x1000 == 0 {
-                    // the printer port's latch
-                    if let Some(printer) = &mut self.printer_port {
-                        printer.latch(byte);
                     }
                 }
                 if !self.disc_interface {

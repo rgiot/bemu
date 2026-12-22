@@ -559,8 +559,20 @@ pub enum PrinterPin {
     D5 = 1 << 5,
     D6 = 1 << 6,
     Neg_STROBE = 1 << 7,
-    /// To the PPI's port B bit 6.
+    /// To the PPI's port B bit 6: the device's, high (a pull-up) when it leaves it alone.
     BUSY = 1 << 8,
+    /// The latch's inputs, on the Z80's data bus.
+    BUS_D0 = 1 << 16,
+    BUS_D1 = 1 << 17,
+    BUS_D2 = 1 << 18,
+    BUS_D3 = 1 << 19,
+    BUS_D4 = 1 << 20,
+    BUS_D5 = 1 << 21,
+    BUS_D6 = 1 << 22,
+    BUS_D7 = 1 << 23,
+    /// The latch's clock: /IORQ, /WR and A12 ORed (low during an OUT with A12 low). The
+    /// 74LS273 takes the bus on its rise, at the end of the write.
+    CLK = 1 << 24,
 }
 
 impl From<PrinterPin> for u64 {
@@ -615,13 +627,27 @@ pub trait PrinterDevice: Any {
     fn as_any_mut(&mut self) -> &mut dyn Any;
 }
 
-/// The printer port: the CPC's 74LS273 latch.
-#[derive(Default, serde::Serialize, serde::Deserialize)]
+/// The printer port: the CPC's 74LS273 latch, and the device plugged on its outputs.
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct PrinterPort {
     pins: PinsBuffer,
     /// The device keeps its own state (`ExpansionState`), not the port.
     #[serde(skip)]
     device: Option<Box<dyn PrinterDevice>>,
+}
+
+impl Default for PrinterPort {
+    fn default() -> Self {
+        let mut port = Self {
+            pins: PinsBuffer::default(),
+            device: None,
+        };
+        // no write in progress, BUSY pulled up
+        port.set_pin(PrinterPin::CLK, true);
+        port.set_pin(PrinterPin::BUSY, true);
+        port.save_pins_state();
+        port
+    }
 }
 
 impl PrinterPort {
@@ -634,6 +660,7 @@ impl PrinterPort {
     pub fn plug(&mut self, device: Box<dyn PrinterDevice>) {
         self.device = Some(device);
         self.latch(0);
+        self.drive_busy();
     }
 
     /// Take the device off the port.
@@ -658,20 +685,24 @@ impl PrinterPort {
         self.device.as_deref()
     }
 
-    /// The CPU writes the latch (an OUT with A12 low).
-    pub fn latch(&mut self, value: u8) {
-        self.pins.0 = self.pins.1;
-        // bit 7 is inverted to /STROBE
-        let strobe = u64::from(value & 0x80 == 0) * PrinterPin::Neg_STROBE as u64;
-        self.pins.1 = (self.pins.1 & PrinterPin::BUSY as u64) | u64::from(value & 0x7f) | strobe;
+    /// The latch takes `value`: bits 0-6 on D0-D6, bit 7 inverted on /STROBE; the device sees
+    /// its new pins.
+    fn latch(&mut self, value: u8) {
+        self.set_byte_on_pins(PrinterPin::D0, (value & 0x7f) | (!value & 0x80));
         if let Some(mut device) = self.device.take() {
             device.update(self);
             self.device = Some(device);
         }
     }
 
-    pub fn get_pin(&self, pin: PrinterPin) -> bool {
-        self.pins.1 & pin as u64 != 0
+    /// An OUT of `value` with A12 low, as the Z80 makes it on the latch's pins: the byte on the
+    /// bus, CLK low, then high (for the devices' tests).
+    pub fn out(&mut self, value: u8) {
+        self.set_byte_on_pins(PrinterPin::BUS_D0, value);
+        for clk in [false, true] {
+            self.set_pin(PrinterPin::CLK, clk);
+            self.tick();
+        }
     }
 
     /// D0-D6.
@@ -679,15 +710,16 @@ impl PrinterPort {
         (self.pins.1 & 0x7f) as u8
     }
 
+    /// The BUSY pin: the device's, or the pull-up's high level.
+    fn drive_busy(&mut self) {
+        let busy = self.device.as_ref().and_then(|device| device.busy()).unwrap_or(true);
+        self.set_pin(PrinterPin::BUSY, busy);
+    }
+
     pub fn sound(&self) -> [f32; 2] {
         self.device
             .as_ref()
             .map_or([0.0; 2], |device| device.sound())
-    }
-
-    /// The device's BUSY line, if it drives it.
-    pub fn busy(&self) -> Option<bool> {
-        self.device.as_ref().and_then(|device| device.busy())
     }
 
     /// Whether the device makes sound.
@@ -697,10 +729,38 @@ impl PrinterPort {
             .is_some_and(|device| device.has_sound())
     }
 
-    /// A microsecond passes for the device.
+    /// A microsecond passes for the device; its BUSY pin follows.
     pub fn advance_us(&mut self) {
         if let Some(device) = &mut self.device {
             device.advance_us();
         }
+        self.drive_busy();
     }
+}
+
+/// The latch on the board: it takes the bus when CLK rises.
+impl Chip for PrinterPort {
+    type PinType = PrinterPin;
+
+    fn must_execute_tick(&self) -> bool {
+        true
+    }
+
+    fn execute_tick(&mut self) {
+        if self.is_upfront(PrinterPin::CLK) {
+            let value = self.byte_on_pins(PrinterPin::BUS_D0);
+            self.latch(value);
+        }
+        self.save_pins_state();
+    }
+
+    fn pins_buffer_mut(&mut self) -> &mut PinsBuffer {
+        &mut self.pins
+    }
+
+    fn pins_buffer(&self) -> &PinsBuffer {
+        &self.pins
+    }
+
+    fn reset(&mut self) {}
 }
