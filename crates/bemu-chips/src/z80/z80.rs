@@ -18,23 +18,7 @@ use std::fmt::Debug;
 use std::ops::BitAnd;
 
 use super::alu;
-use cpclib_asm::preamble::{
-    DataAccess, DataAccessElem, Expr, ExprEvaluationExt, FlagTest, ListingElement, Mnemonic,
-};
-
-fn eval_expr_to_i32(expr: &Expr) -> i32 {
-    match expr {
-        // What the decoder produces for operands: read it directly.
-        // `Expr::eval` builds a whole default assembler environment (a
-        // zeroed memory image included) on every call.
-        Expr::Value(value) => *value,
-        _ => expr.eval().unwrap().int_value().unwrap(),
-    }
-}
-
-fn eval_data_access_to_i32(access: &DataAccess) -> i32 {
-    eval_expr_to_i32(access.get_expression().unwrap())
-}
+use cpclib_asm::preamble::{FlagTest, Mnemonic};
 
 // http://www.z80.info/zinout.htm#Z80CPU
 #[allow(non_camel_case_types)]
@@ -652,30 +636,17 @@ impl Z80 {
 
         let write_follows;
         {
-            // this is the normal behavior
-            // we may add additional duration
-            let prefix = &self.opcode_information.as_ref().unwrap().prefix;
-
-            // Get the two additional bytes needed for the instruction
-            let memory = [self.reg8(Reg8::Z).get(), self.reg8(Reg8::W).get()];
-
-            // Decoded from the opcode bits and the operand bytes (see
-            // `decoder.rs`): the instruction table and this agree on
-            // the same instruction, including the DD/FD opcodes that
-            // execute as their unprefixed form and the undefined ED
-            // opcodes (e.g. those SSM repurposes as screenshot-request
-            // codes, see SSM-STANDARD-EN.pdf), which are NOPs.
-            let opcode = super::decoder::with_operands(*prefix, self.ir.get(), memory);
-            //       dbg!(&opcode);
-            let (mnemonic, arg1, arg2) = (
-                opcode.mnemonic().unwrap(),
-                opcode.mnemonic_arg1(),
-                opcode.mnemonic_arg2(),
-            );
+            // The instruction and its operands, decoded once for the table from the opcode bits
+            // (see `decoder.rs`), the DD/FD opcodes that execute as their unprefixed form and the
+            // undefined ED opcodes (e.g. those SSM repurposes as screenshot-request codes, see
+            // SSM-STANDARD-EN.pdf), which are NOPs, included. The operand bytes are in Z and W.
+            let info = self.opcode_information.unwrap();
+            debug_assert_eq!(info.opcode, self.ir.get(), "the entry is the one of the opcode");
+            let (mnemonic, arg1, arg2) = (info.mnemonic, info.arg1, info.arg2);
             let before = self.memptr_inputs(mnemonic, arg1);
             self.execute_opcode(mnemonic, arg1, arg2);
             self.memptr_after(mnemonic, arg1, arg2, before);
-            self.copy_indexed_cb_result(*prefix);
+            self.copy_indexed_cb_result(info.prefix);
 
             // reset the various buffers
             let in_middle = self.must_execute_instruction_in_middle();
@@ -839,19 +810,14 @@ impl Z80 {
     /// Execute the end of the instruction  (everything related to memory or ports has already been handled for most instruction except for thouse that read and write from memory).
     /// Here we take care of registers modifications and flags configuration
     /// We can consider that here we play the latest t-state
-    fn execute_opcode(
-        &mut self,
-        mnemonic: &Mnemonic,
-        arg1: Option<&DataAccess>,
-        arg2: Option<&DataAccess>,
-    ) {
+    fn execute_opcode(&mut self, mnemonic: Mnemonic, arg1: Arg, arg2: Arg) {
         match mnemonic {
             Mnemonic::Nop => {}
 
             Mnemonic::Adc => match arg1 {
-                Some(DataAccess::Register16(cpclib_asm::preamble::Register16::Hl)) => {
+                Arg::Reg16(Reg16::Hl) => {
                     let left = self.hl.value();
-                    let right = self.get_available_16bits_value(arg2.unwrap());
+                    let right = self.get_available_16bits_value(arg2);
                     let (result, flags) = alu::adc16(left, right, self.flag(Z80Flags::C));
                     self.wz.set(left.wrapping_add(1));
                     self.hl.set(result);
@@ -859,7 +825,7 @@ impl Z80 {
                     self.next_state = MCycle::new_fake(2);
                 }
                 _ => {
-                    let right = self.get_available_8bits_value(arg2.or(arg1).unwrap());
+                    let right = self.get_available_8bits_value(arg2.or(arg1));
                     let (result, flags) = alu::add8(self.a(), right, self.flag(Z80Flags::C));
                     self.reg8_mut(Reg8::A).set(result);
                     self.set_flags(flags);
@@ -868,25 +834,19 @@ impl Z80 {
 
             Mnemonic::Add => {
                 let involve_indexes =
-                    matches!(arg1, Some(DataAccess::IndexRegister16WithIndex(_, _, _)))
-                        | matches!(arg2, Some(DataAccess::IndexRegister16WithIndex(_, _, _)));
+                    matches!(arg1, Arg::Indexed(_)) | matches!(arg2, Arg::Indexed(_));
 
                 match arg1 {
-                    None | Some(DataAccess::Register8(cpclib_asm::preamble::Register8::A)) => {
-                        let right = self.get_available_8bits_value(arg2.or(arg1).unwrap());
+                    Arg::None | Arg::Reg8(Reg8::A) => {
+                        let right = self.get_available_8bits_value(arg2.or(arg1));
                         let (result, flags) = alu::add8(self.a(), right, false);
                         self.reg8_mut(Reg8::A).set(result);
                         self.set_flags(flags);
                     }
 
-                    Some(DataAccess::Register16(_)) | Some(DataAccess::IndexRegister16(_)) => {
-                        let reg: Reg16 = match arg1.unwrap() {
-                            DataAccess::Register16(reg) => reg.into(),
-                            DataAccess::IndexRegister16(reg) => reg.into(),
-                            _ => unimplemented!(),
-                        };
+                    Arg::Reg16(reg) => {
                         let left = self.reg16(reg).value();
-                        let right = self.get_available_16bits_value(arg2.unwrap());
+                        let right = self.get_available_16bits_value(arg2);
                         let (result, flags) = alu::add16(left, right, self.flags());
                         self.wz.set(left.wrapping_add(1));
                         self.reg16_mut(reg).set(result);
@@ -905,7 +865,7 @@ impl Z80 {
             }
 
             Mnemonic::And => {
-                let mut val = self.get_available_8bits_value(arg2.or(arg1).unwrap());
+                let mut val = self.get_available_8bits_value(arg2.or(arg1));
                 val &= self.reg8(Reg8::A).value();
                 self.reg8_mut(Reg8::A).set(val);
 
@@ -917,8 +877,8 @@ impl Z80 {
             }
 
             Mnemonic::Bit => {
-                let val = self.get_available_8bits_value(arg2.unwrap());
-                let number = (eval_data_access_to_i32(arg1.unwrap()) & 7) as u8;
+                let val = self.get_available_8bits_value(arg2);
+                let number = arg1.constant() & 7;
                 let bit_set = val & (1 << number) != 0;
 
                 // Z is set when the tested bit is *clear*; P/V is a copy
@@ -933,14 +893,14 @@ impl Z80 {
                 // X/Y come from the tested register; for a memory operand
                 // real hardware takes them from the high byte of the
                 // internal address register (WZ).
-                let xy_source: u8 = if matches!(arg2, Some(DataAccess::Register8(_))) {
+                let xy_source: u8 = if matches!(arg2, Arg::Reg8(_)) {
                     val
                 } else {
                     (self.memptr >> 8) as u8
                 };
                 self.auto_update_flags_x_y(xy_source);
 
-                if matches!(arg2, Some(DataAccess::IndexRegister16WithIndex(_, _, _))) {
+                if matches!(arg2, Arg::Indexed(_)) {
                     self.next_state = MCycle::new_fake(1);
                 }
             }
@@ -949,13 +909,13 @@ impl Z80 {
                 #[cfg(test)]
                 {
                     // conditional call where condition is not met MUST not arrive there
-                    if arg1.is_some() {
+                    if arg1 != Arg::None {
                         debug_assert!(self.is_condition_met());
                     }
                 }
 
                 let addr = match arg2 {
-                    Some(DataAccess::Expression(exp)) => eval_expr_to_i32(exp) as u16,
+                    Arg::Word => self.wz.value(),
 
                     _ => unreachable!(),
                 };
@@ -971,7 +931,7 @@ impl Z80 {
             }
 
             Mnemonic::Cp => {
-                let right = self.get_available_8bits_value(arg2.or(arg1).unwrap());
+                let right = self.get_available_8bits_value(arg2.or(arg1));
                 let flags = alu::cp8(self.a(), right);
                 self.set_flags(flags);
             }
@@ -1028,30 +988,17 @@ impl Z80 {
             }
 
             Mnemonic::Dec => {
-                match arg1.unwrap() {
-                    DataAccess::Register8(reg) => {
-                        let left: Reg8 = reg.into();
-                        let (result, flags) = alu::dec8(self.reg8(left).value(), self.flags());
-                        self.reg8_mut(left).set(result);
-                        self.set_flags(flags);
-                    }
-                    DataAccess::IndexRegister8(reg) => {
-                        let left: Reg8 = reg.into();
+                match arg1 {
+                    Arg::Reg8(left) => {
                         let (result, flags) = alu::dec8(self.reg8(left).value(), self.flags());
                         self.reg8_mut(left).set(result);
                         self.set_flags(flags);
                     }
                     // 16 bits: no flag at all
-                    DataAccess::Register16(reg) => {
-                        let left: Reg16 = reg.into();
+                    Arg::Reg16(left) => {
                         self.reg16_mut(left).dec();
                     }
-                    DataAccess::IndexRegister16(reg) => {
-                        let left: Reg16 = reg.into();
-                        self.reg16_mut(left).dec();
-                    }
-                    DataAccess::MemoryRegister16(_)
-                    | DataAccess::IndexRegister16WithIndex(_, _, _) => {
+                    Arg::MemReg16(_) | Arg::Indexed(_) => {
                         // executed in the middle
                         let (result, flags) = alu::dec8(self.get_data_from_pins(), self.flags());
                         self.set_data_on_pins(result);
@@ -1060,12 +1007,9 @@ impl Z80 {
                     _ => unreachable!(),
                 }
 
-                if matches!(arg1, Some(DataAccess::IndexRegister16WithIndex(_, _, _))) {
+                if matches!(arg1, Arg::Indexed(_)) {
                     self.expect_additional_fake_cycle = 1;
-                } else if matches!(
-                    arg1,
-                    Some(DataAccess::Register16(_) | DataAccess::IndexRegister16(_))
-                ) {
+                } else if matches!(arg1, Arg::Reg16(_)) {
                     self.next_state = MCycle::new_fake(1);
                 }
             }
@@ -1110,10 +1054,8 @@ impl Z80 {
             }
 
             Mnemonic::ExMemSp => {
-                let reg = match arg1 {
-                    Some(DataAccess::Register16(reg)) => reg.into(),
-                    Some(DataAccess::IndexRegister16(reg)) => reg.into(),
-                    _ => unimplemented!(),
+                let Arg::Reg16(reg) = arg1 else {
+                    unimplemented!()
                 };
                 let val = self.wz.value();
                 self.reg16_mut(reg).set(val);
@@ -1146,7 +1088,7 @@ impl Z80 {
                     // `IN A,(C)` included - is 4 us, the extra microsecond
                     // being waited *before* the port is read (see
                     // `input_start_state`)
-                    Some(DataAccess::Register8(_)) | Some(DataAccess::Expression(_)) => {}
+                    Arg::Reg8(_) | Arg::Const(_) => {}
                     _ => unreachable!(),
                 }
 
@@ -1159,12 +1101,10 @@ impl Z80 {
                 // polling a hardware status bit with `IN A,(C)` then
                 // `JR Z`/`JR NZ`, which would branch on a stale flag
                 // from whatever instruction last set one instead.
-                if !matches!(arg2, Some(DataAccess::PortN(_))) {
+                if arg2 != Arg::PortN {
                     // IN F,(C) (ED 70) reads for the flags only
                     let val = match arg1 {
-                        Some(DataAccess::Register8(_)) => {
-                            self.get_available_8bits_value(arg1.unwrap())
-                        }
+                        Arg::Reg8(_) => self.get_available_8bits_value(arg1),
                         _ => self.get_data_from_pins(),
                     };
                     self.auto_update_flags(val);
@@ -1175,9 +1115,8 @@ impl Z80 {
             }
 
             Mnemonic::Inc => {
-                match arg1.unwrap() {
-                    DataAccess::MemoryRegister16(_)
-                    | DataAccess::IndexRegister16WithIndex(_, _, _) => {
+                match arg1 {
+                    Arg::MemReg16(_) | Arg::Indexed(_) => {
                         // read and write directly in pins (should be launched before writing the results)
                         debug_assert_eq!(
                             self.opcode_information().unwrap().read_data,
@@ -1191,54 +1130,38 @@ impl Z80 {
                         self.set_data_on_pins(result);
                         self.set_flags(flags);
                     }
-                    DataAccess::Register8(reg) => {
-                        let left: Reg8 = reg.into();
-                        let (result, flags) = alu::inc8(self.reg8(left).value(), self.flags());
-                        self.reg8_mut(left).set(result);
-                        self.set_flags(flags);
-                    }
-                    DataAccess::IndexRegister8(reg) => {
-                        let left: Reg8 = reg.into();
+                    Arg::Reg8(left) => {
                         let (result, flags) = alu::inc8(self.reg8(left).value(), self.flags());
                         self.reg8_mut(left).set(result);
                         self.set_flags(flags);
                     }
                     // 16 bits: no flag at all
-                    DataAccess::Register16(reg) => {
-                        let left: Reg16 = reg.into();
-                        self.reg16_mut(left).inc();
-                    }
-                    DataAccess::IndexRegister16(reg) => {
-                        let left: Reg16 = reg.into();
+                    Arg::Reg16(left) => {
                         self.reg16_mut(left).inc();
                     }
                     _ => unimplemented!(),
                 }
 
-                if matches!(arg1, Some(DataAccess::IndexRegister16WithIndex(_, _, _))) {
+                if matches!(arg1, Arg::Indexed(_)) {
                     self.expect_additional_fake_cycle = 1;
-                } else if matches!(
-                    arg1,
-                    Some(DataAccess::Register16(_) | DataAccess::IndexRegister16(_))
-                ) {
+                } else if matches!(arg1, Arg::Reg16(_)) {
                     self.next_state = MCycle::new_fake(1);
                 }
             }
 
             Mnemonic::Jp => {
                 let do_jump = match arg1 {
-                    None => true,
-                    Some(DataAccess::FlagTest(flag_test)) => self.test_flag(*flag_test),
+                    Arg::None => true,
+                    Arg::Cond(flag_test) => self.test_flag(flag_test),
                     _ => unreachable!(),
                 };
 
                 if do_jump {
-                    let adr = match arg2.unwrap() {
-                        DataAccess::Expression(expr) => eval_expr_to_i32(expr) as u16,
+                    let adr = match arg2 {
+                        Arg::Word => self.wz.value(),
 
-                        DataAccess::MemoryRegister16(reg) => self.reg16(reg.into()).value(),
-
-                        DataAccess::MemoryIndexRegister16(reg) => self.reg16(reg.into()).value(),
+                        // JP (HL), JP (IX), JP (IY): the register itself
+                        Arg::MemReg16(reg) => self.reg16(reg).value(),
 
                         _ => unreachable!(),
                     };
@@ -1249,8 +1172,8 @@ impl Z80 {
 
             Mnemonic::Jr => {
                 let do_jump = match arg1 {
-                    None => true,
-                    Some(DataAccess::FlagTest(flag_test)) => self.test_flag(*flag_test),
+                    Arg::None => true,
+                    Arg::Cond(flag_test) => self.test_flag(flag_test),
                     _ => unreachable!(),
                 };
 
@@ -1265,7 +1188,7 @@ impl Z80 {
                 self.next_state = MCycle::new_fake(1);
             }
 
-            Mnemonic::Im => match eval_data_access_to_i32(arg1.unwrap()) {
+            Mnemonic::Im => match arg1.constant() {
                 0 => self.im = InterruptMode::Mode0,
                 1 => self.im = InterruptMode::Mode1,
                 2 => self.im = InterruptMode::Mode2,
@@ -1304,79 +1227,34 @@ impl Z80 {
             Mnemonic::Ld => {
                 // dbg!(self.opcode_information());
 
-                let arg1 = arg1.unwrap();
-                let arg2 = arg2.unwrap();
+                let from_memory = arg2.is_memory();
+                let to_memory = arg1.is_memory();
 
-                let from_memory = matches!(
-                    arg2,
-                    DataAccess::Memory(_)
-                        | DataAccess::MemoryIndexRegister16(_)
-                        | DataAccess::IndexRegister16WithIndex(_, _, _)
-                        | DataAccess::MemoryRegister16(_)
-                );
-                let to_memory = matches!(
-                    arg1,
-                    DataAccess::Memory(_)
-                        | DataAccess::MemoryIndexRegister16(_)
-                        | DataAccess::IndexRegister16WithIndex(_, _, _)
-                        | DataAccess::MemoryRegister16(_)
-                );
+                let involve_indexes =
+                    matches!(arg1, Arg::Indexed(_)) | matches!(arg2, Arg::Indexed(_));
 
-                let involve_indexes = matches!(arg1, DataAccess::IndexRegister16WithIndex(_, _, _))
-                    | matches!(arg2, DataAccess::IndexRegister16WithIndex(_, _, _));
-
-                let involve_special_reg = matches!(
-                    arg1,
-                    DataAccess::SpecialRegisterI | DataAccess::SpecialRegisterR
-                ) | matches!(
-                    arg2,
-                    DataAccess::SpecialRegisterI | DataAccess::SpecialRegisterR
-                );
+                let involve_special_reg = matches!(arg1, Arg::Reg8(Reg8::I | Reg8::R))
+                    | matches!(arg2, Arg::Reg8(Reg8::I | Reg8::R));
 
                 // only LD SP,HL/IX/IY has an internal cycle (6 T-states): LD SP,nn
                 // (3 us on a CPC) and LD SP,(nn) (5 us) do not
                 let involve_sp = matches!(
                     (arg1, arg2),
-                    (
-                        DataAccess::Register16(cpclib_asm::preamble::Register16::Sp),
-                        DataAccess::Register16(cpclib_asm::preamble::Register16::Hl)
-                            | DataAccess::IndexRegister16(_)
-                    )
+                    (Arg::Reg16(Reg16::Sp), Arg::Reg16(Reg16::Hl | Reg16::Ix | Reg16::Iy))
                 );
 
                 if !(from_memory | to_memory) {
                     match arg1 {
-                        DataAccess::Register8(reg) => {
-                            self.inner_ld_reg8_access(reg.into(), arg2);
+                        // (I and R included)
+                        Arg::Reg8(reg) => {
+                            self.inner_ld_reg8_access(reg, arg2);
                         }
-                        DataAccess::IndexRegister8(reg) => {
-                            self.inner_ld_reg8_access(reg.into(), arg2);
-                        }
-                        DataAccess::SpecialRegisterI => {
-                            self.inner_ld_reg8_access(Reg8::I, arg2);
-                        }
-                        DataAccess::SpecialRegisterR => {
-                            self.inner_ld_reg8_access(Reg8::R, arg2);
-                        }
-
-                        DataAccess::Register16(reg) => {
-                            self.inner_ld_reg16_access(reg.into(), arg2);
-                        }
-                        DataAccess::IndexRegister16(reg) => {
-                            self.inner_ld_reg16_access(reg.into(), arg2);
+                        Arg::Reg16(reg) => {
+                            self.inner_ld_reg16_access(reg, arg2);
                         }
 
                         _ => unimplemented!("{:?}", arg1),
                     }
-                } else if matches!(
-                    (arg1, arg2),
-                    (
-                        DataAccess::Register16(cpclib_asm::preamble::Register16::Sp),
-                        DataAccess::Register16(cpclib_asm::preamble::Register16::Hl)
-                            | DataAccess::IndexRegister16(_)
-                    )
-                ) {
-                    self.next_state = MCycle::new_fake(1);
                 }
 
                 // needed for the addition ?
@@ -1384,10 +1262,7 @@ impl Z80 {
                     self.next_state = MCycle::new_fake(1);
                 }
 
-                if matches!(
-                    arg2,
-                    DataAccess::SpecialRegisterI | DataAccess::SpecialRegisterR
-                ) {
+                if matches!(arg2, Arg::Reg8(Reg8::I | Reg8::R)) {
                     self.auto_update_flags(self.a());
                     self.set_flag_off(Z80Flags::N);
                     self.set_flag_off(Z80Flags::H);
@@ -1422,7 +1297,7 @@ impl Z80 {
             }
 
             Mnemonic::Or => {
-                let mut val = self.get_available_8bits_value(arg2.or(arg1).unwrap());
+                let mut val = self.get_available_8bits_value(arg2.or(arg1));
                 val |= self.reg8(Reg8::A).value();
                 self.reg8_mut(Reg8::A).set(val);
 
@@ -1434,8 +1309,7 @@ impl Z80 {
             }
 
             Mnemonic::Out => {
-                if let Some(DataAccess::PortN(_)) = arg1 {
-                } else {
+                if arg1 != Arg::PortN {
                     self.next_state = MCycle::new_fake(1);
                 }
             }
@@ -1481,11 +1355,11 @@ impl Z80 {
             }
 
             Mnemonic::Res => {
-                let mut val = self.get_available_8bits_value(arg2.unwrap());
-                val &= !(1 << eval_data_access_to_i32(arg1.unwrap()));
-                self.store_computed_8bits_value(arg2.unwrap(), val);
+                let mut val = self.get_available_8bits_value(arg2);
+                val &= !(1 << arg1.constant());
+                self.store_computed_8bits_value(arg2, val);
 
-                if matches!(arg2, Some(DataAccess::IndexRegister16WithIndex(_, _, _))) {
+                if matches!(arg2, Arg::Indexed(_)) {
                     self.expect_additional_fake_cycle = 1;
                 }
             }
@@ -1501,7 +1375,7 @@ impl Z80 {
                 }
 
                 // conditional ret is far slower
-                if arg1.is_some() {
+                if arg1 != Arg::None {
                     self.next_state = MCycle::new_fake(1);
                 }
             }
@@ -1523,9 +1397,9 @@ impl Z80 {
             Mnemonic::Rl => {
                 let prev_c = self.test_flag(FlagTest::C);
 
-                let mut val = self.get_available_8bits_value(arg1.unwrap());
+                let mut val = self.get_available_8bits_value(arg1);
                 let c = rla(&mut val, prev_c);
-                self.store_computed_8bits_value(arg1.unwrap(), val);
+                self.store_computed_8bits_value(arg1, val);
 
                 self.set_flag_off(Z80Flags::H);
                 self.set_flag_off(Z80Flags::N);
@@ -1548,9 +1422,9 @@ impl Z80 {
             }
 
             Mnemonic::Rlc => {
-                let mut val = self.get_available_8bits_value(arg1.unwrap());
+                let mut val = self.get_available_8bits_value(arg1);
                 let c = rlc(&mut val);
-                self.store_computed_8bits_value(arg1.unwrap(), val);
+                self.store_computed_8bits_value(arg1, val);
 
                 self.set_flag_off(Z80Flags::H);
                 self.set_flag_off(Z80Flags::N);
@@ -1558,7 +1432,7 @@ impl Z80 {
                 self.auto_update_flags(val);
                 self.auto_update_flags_x_y(val);
 
-                if matches!(arg1, Some(DataAccess::IndexRegister16WithIndex(_, _, _))) {
+                if matches!(arg1, Arg::Indexed(_)) {
                     self.expect_additional_fake_cycle = 1;
                 }
             }
@@ -1590,9 +1464,9 @@ impl Z80 {
             Mnemonic::Rr => {
                 let prev_c = self.test_flag(FlagTest::C);
 
-                let mut val = self.get_available_8bits_value(arg1.unwrap());
+                let mut val = self.get_available_8bits_value(arg1);
                 let c = rr(&mut val, prev_c);
-                self.store_computed_8bits_value(arg1.unwrap(), val);
+                self.store_computed_8bits_value(arg1, val);
 
                 self.set_flag_off(Z80Flags::H);
                 self.set_flag_off(Z80Flags::N);
@@ -1611,9 +1485,9 @@ impl Z80 {
             }
 
             Mnemonic::Rrc => {
-                let mut val = self.get_available_8bits_value(arg1.unwrap());
+                let mut val = self.get_available_8bits_value(arg1);
                 let c = rrc(&mut val);
-                self.store_computed_8bits_value(arg1.unwrap(), val);
+                self.store_computed_8bits_value(arg1, val);
 
                 self.set_flag_off(Z80Flags::H);
                 self.set_flag_off(Z80Flags::N);
@@ -1657,22 +1531,21 @@ impl Z80 {
                 self.sp.dec();
 
                 // The decoder gives the target address (opcode bits 5-3 * 8).
-                let addr = eval_data_access_to_i32(arg1.unwrap()) as u16;
+                let addr = u16::from(arg1.constant());
                 debug_assert!(addr & !0x38 == 0, "RST {addr:#x}");
                 self.pc.set(addr);
                 self.next_state = MCycle::new_fake(1);
             }
 
             Mnemonic::Set => {
-                let bit = eval_data_access_to_i32(arg1.unwrap()) as u8;
+                let bit = arg1.constant();
 
-                match arg2.unwrap() {
-                    DataAccess::Register8(reg8) => {
-                        self.reg8_mut(reg8.into()).set_bit(bit);
+                match arg2 {
+                    Arg::Reg8(reg8) => {
+                        self.reg8_mut(reg8).set_bit(bit);
                     }
 
-                    DataAccess::MemoryRegister16(_)
-                    | DataAccess::IndexRegister16WithIndex(_, _, _) => {
+                    Arg::MemReg16(_) | Arg::Indexed(_) => {
                         // data is on the pins
                         let mut data = self.get_data_from_pins();
                         set_bit(&mut data, bit);
@@ -1684,19 +1557,15 @@ impl Z80 {
                     }
                 }
 
-                if matches!(arg2, Some(DataAccess::IndexRegister16WithIndex(_, _, _))) {
+                if matches!(arg2, Arg::Indexed(_)) {
                     self.expect_additional_fake_cycle = 1;
                 }
             }
 
             Mnemonic::Sbc => {
                 match (arg1, arg2) {
-                    (
-                        Some(DataAccess::Register16(reg1)), // hl by definition
-                        Some(DataAccess::Register16(reg2)),
-                    ) => {
-                        let reg1: Reg16 = reg1.into();
-                        let reg2: Reg16 = reg2.into();
+                    // (hl by definition)
+                    (Arg::Reg16(reg1), Arg::Reg16(reg2)) => {
                         let left = self.reg16(reg1).value();
                         let right = self.reg16(reg2).value();
                         let (result, flags) = alu::sbc16(left, right, self.flag(Z80Flags::C));
@@ -1708,9 +1577,8 @@ impl Z80 {
                         self.next_state = MCycle::new_fake(extra_cycles);
                     }
 
-                    (None, Some(_))
-                    | (Some(DataAccess::Register8(cpclib_asm::preamble::Register8::A)), _) => {
-                        let right = self.get_available_8bits_value(arg2.or(arg1).unwrap());
+                    (Arg::None, _) | (Arg::Reg8(Reg8::A), _) => {
+                        let right = self.get_available_8bits_value(arg2.or(arg1));
                         let (result, flags) = alu::sub8(self.a(), right, self.flag(Z80Flags::C));
                         self.reg8_mut(Reg8::A).set(result);
                         self.set_flags(flags);
@@ -1721,16 +1589,16 @@ impl Z80 {
             }
 
             Mnemonic::Sub => {
-                let right = self.get_available_8bits_value(arg2.or(arg1).unwrap());
+                let right = self.get_available_8bits_value(arg2.or(arg1));
                 let (result, flags) = alu::sub8(self.a(), right, false);
                 self.reg8_mut(Reg8::A).set(result);
                 self.set_flags(flags);
             }
 
             Mnemonic::Sl1 => {
-                let mut val = self.get_available_8bits_value(arg1.unwrap());
+                let mut val = self.get_available_8bits_value(arg1);
                 let c = sl1(&mut val);
-                self.store_computed_8bits_value(arg1.unwrap(), val);
+                self.store_computed_8bits_value(arg1, val);
 
                 self.set_flag_off(Z80Flags::H);
                 self.set_flag_off(Z80Flags::N);
@@ -1740,9 +1608,9 @@ impl Z80 {
             }
 
             Mnemonic::Sla => {
-                let mut val = self.get_available_8bits_value(arg1.unwrap());
+                let mut val = self.get_available_8bits_value(arg1);
                 let c = sla(&mut val);
-                self.store_computed_8bits_value(arg1.unwrap(), val);
+                self.store_computed_8bits_value(arg1, val);
 
                 self.set_flag_off(Z80Flags::H);
                 self.set_flag_off(Z80Flags::N);
@@ -1752,9 +1620,9 @@ impl Z80 {
             }
 
             Mnemonic::Sra => {
-                let mut val = self.get_available_8bits_value(arg1.unwrap());
+                let mut val = self.get_available_8bits_value(arg1);
                 let c = sra(&mut val);
-                self.store_computed_8bits_value(arg1.unwrap(), val);
+                self.store_computed_8bits_value(arg1, val);
 
                 self.set_flag_off(Z80Flags::H);
                 self.set_flag_off(Z80Flags::N);
@@ -1764,9 +1632,9 @@ impl Z80 {
             }
 
             Mnemonic::Srl => {
-                let mut val = self.get_available_8bits_value(arg1.unwrap());
+                let mut val = self.get_available_8bits_value(arg1);
                 let c = srl(&mut val);
-                self.store_computed_8bits_value(arg1.unwrap(), val);
+                self.store_computed_8bits_value(arg1, val);
 
                 self.set_flag_off(Z80Flags::H);
                 self.set_flag_off(Z80Flags::N);
@@ -1776,7 +1644,7 @@ impl Z80 {
             }
 
             Mnemonic::Xor => {
-                let mut val = self.get_available_8bits_value(arg2.or(arg1).unwrap());
+                let mut val = self.get_available_8bits_value(arg2.or(arg1));
                 val ^= self.reg8(Reg8::A).value();
                 self.reg8_mut(Reg8::A).set(val);
 
@@ -1800,10 +1668,8 @@ impl Z80 {
                 | Mnemonic::Sbc
                 | Mnemonic::Sub
                 | Mnemonic::Xor
-        ) && matches!(
-            arg2.or(arg1),
-            Some(DataAccess::IndexRegister16WithIndex(_, _, _))
-        ) {
+        ) && matches!(arg2.or(arg1), Arg::Indexed(_))
+        {
             self.next_state = MCycle::new_fake(1);
         }
 
@@ -1818,7 +1684,7 @@ impl Z80 {
                 | Mnemonic::Sra
                 | Mnemonic::Srl
                 | Mnemonic::Sl1
-        ) && matches!(arg1, Some(DataAccess::IndexRegister16WithIndex(_, _, _)))
+        ) && matches!(arg1, Arg::Indexed(_))
         {
             self.expect_additional_fake_cycle = 1;
         }
@@ -1827,27 +1693,16 @@ impl Z80 {
     /// - Inside a register / straightworard to obtain
     /// - In memory / the cpu has read it and stored it in XXX
     /// - In chip / the cpu has read it and stored it in XXX
-    pub(crate) fn get_available_8bits_value(&self, data: &DataAccess) -> u8 {
+    pub(crate) fn get_available_8bits_value(&self, data: Arg) -> u8 {
         match data {
-            DataAccess::Register8(reg) => {
-                let reg: Reg8 = reg.into();
-                self.reg8(reg).get()
-            }
-            DataAccess::SpecialRegisterI => self.reg8(Reg8::I).get(),
-            DataAccess::SpecialRegisterR => self.reg8(Reg8::R).get(),
-            DataAccess::IndexRegister8(reg) => {
-                let reg: Reg8 = reg.into();
-                self.reg8(reg).get()
-            }
-            DataAccess::MemoryRegister16(_) | DataAccess::IndexRegister16WithIndex(_, _, _) => {
-                // Here we do not care at all of which register is used for memory reading
-                // Because the CPU has already read the information
-                self.reg8(Reg8::Z).get()
-            }
-            DataAccess::Expression(expr) => {
-                eval_expr_to_i32(expr) as u8 // cannot fail as the value has been disassembled
-            }
-            DataAccess::Memory(_) => self.reg8(Reg8::Z).get(),
+            Arg::Reg8(reg) => self.reg8(reg).get(),
+            // Here we do not care at all of which register is used for memory reading
+            // Because the CPU has already read the information
+            Arg::MemReg16(_) | Arg::Indexed(_) | Arg::MemWord => self.reg8(Reg8::Z).get(),
+            // the operand bytes, as they were fetched
+            Arg::Byte0 => self.reg8(Reg8::Z).get(),
+            Arg::Byte1 => self.reg8(Reg8::W).get(),
+            Arg::Const(value) => value,
             _ => {
                 panic!("{:?} unhandled", data);
             }
@@ -1856,20 +1711,12 @@ impl Z80 {
 
     /// "Store" the currently compted value. When it is somewhere in memory, it is stored in the data pins
     /// This function is mainly usefull for the
-    pub(crate) fn store_computed_8bits_value(&mut self, data: &DataAccess, val: u8) {
+    pub(crate) fn store_computed_8bits_value(&mut self, data: Arg, val: u8) {
         match data {
-            DataAccess::Register8(reg) => {
-                let reg: Reg8 = reg.into();
+            Arg::Reg8(reg) => {
                 self.reg8_mut(reg).set(val);
             }
-            DataAccess::IndexRegister8(reg) => {
-                let reg: Reg8 = reg.into();
-                self.reg8_mut(reg).set(val);
-            }
-            DataAccess::MemoryRegister16(_) | DataAccess::IndexRegister16WithIndex(_, _, _) => {
-                self.set_data_on_pins(val);
-            }
-            DataAccess::Memory(_) => {
+            Arg::MemReg16(_) | Arg::Indexed(_) | Arg::MemWord => {
                 self.set_data_on_pins(val);
             }
             _ => {
@@ -1879,26 +1726,11 @@ impl Z80 {
     }
 
     /// Retreive the 16 bits that corresponds to the data choice
-    pub(crate) fn get_available_16bits_value(&self, data: &DataAccess) -> u16 {
+    pub(crate) fn get_available_16bits_value(&self, data: Arg) -> u16 {
         match data {
-            DataAccess::Register16(reg) => {
-                let reg: Reg16 = reg.into();
-                self.reg16(reg).get()
-            }
-            DataAccess::IndexRegister16(reg) => {
-                let reg: Reg16 = reg.into();
-                self.reg16(reg).get()
-            }
-            DataAccess::MemoryRegister16(_reg) => {
-                panic!("Cannot be used / it is done directly during cpu execution");
-                // Here we do not care at all of which register is used for memory reading
-                // Because the CPU has already read the information
-                //  return self.reg16(Reg16::Wz).get();
-            }
-            DataAccess::Expression(expr) => {
-                eval_expr_to_i32(expr) as u16 // cannot fail as the value has been disassembled
-            }
-            DataAccess::Memory(_) => self.reg16(Reg16::Wz).get(),
+            Arg::Reg16(reg) => self.reg16(reg).get(),
+            // the operand word, as it was fetched
+            Arg::Word | Arg::MemWord => self.reg16(Reg16::Wz).get(),
             _ => {
                 panic!("Cannot be used / it is done directly during cpu execution");
             }
@@ -2014,12 +1846,12 @@ impl Z80 {
 }
 
 impl Z80 {
-    fn inner_ld_reg8_access(&mut self, reg: Reg8, access: &DataAccess) {
+    fn inner_ld_reg8_access(&mut self, reg: Reg8, access: Arg) {
         let val = self.get_available_8bits_value(access);
         self.reg8_mut(reg).set(val);
     }
 
-    fn inner_ld_reg16_access(&mut self, reg: Reg16, access: &DataAccess) {
+    fn inner_ld_reg16_access(&mut self, reg: Reg16, access: Arg) {
         let val = self.get_available_16bits_value(access);
         self.reg16_mut(reg).set(val);
     }
@@ -2499,6 +2331,8 @@ struct MemptrInputs {
     destination: u16,
     /// Whether a conditional RET or JR is taken.
     taken: bool,
+    /// The operand bytes of the instruction (W and Z).
+    operands: u16,
 }
 
 /// MEMPTR (see also `memptr_on_read` and the (IX+d) writes, set as the
@@ -2533,16 +2367,13 @@ impl Z80 {
         }
     }
 
-    fn memptr_inputs(&self, mnemonic: &Mnemonic, arg1: Option<&DataAccess>) -> MemptrInputs {
+    fn memptr_inputs(&self, mnemonic: Mnemonic, arg1: Arg) -> MemptrInputs {
         let destination = match arg1 {
-            Some(DataAccess::Register16(reg)) => self.reg16(reg.into()).value(),
-            Some(DataAccess::IndexRegister16(reg)) => self.reg16(reg.into()).value(),
+            Arg::Reg16(reg) => self.reg16(reg).value(),
             _ => 0,
         };
         let taken = match (mnemonic, arg1) {
-            (Mnemonic::Ret | Mnemonic::Jr, Some(DataAccess::FlagTest(test))) => {
-                self.test_flag(*test)
-            }
+            (Mnemonic::Ret | Mnemonic::Jr, Arg::Cond(test)) => self.test_flag(test),
             _ => true,
         };
         MemptrInputs {
@@ -2552,30 +2383,22 @@ impl Z80 {
             hl: self.hl.value(),
             destination,
             taken,
+            operands: self.wz.value(),
         }
     }
 
-    fn memptr_after(
-        &mut self,
-        mnemonic: &Mnemonic,
-        arg1: Option<&DataAccess>,
-        arg2: Option<&DataAccess>,
-        before: MemptrInputs,
-    ) {
-        use cpclib_asm::preamble::{Register16 as R16, Register8 as R8};
-        let value = |access: Option<&DataAccess>| match access {
-            Some(
-                DataAccess::Expression(e) | DataAccess::Memory(e) | DataAccess::PortN(e),
-            ) => Some(eval_expr_to_i32(e) as u16),
+    fn memptr_after(&mut self, mnemonic: Mnemonic, arg1: Arg, arg2: Arg, before: MemptrInputs) {
+        // (an operand that follows the opcode: as fetched, before the instruction executed)
+        let value = |access: Arg| match access {
+            Arg::Byte0 | Arg::PortN => Some(before.operands & 0xff),
+            Arg::Byte1 => Some(before.operands >> 8),
+            Arg::Word | Arg::MemWord => Some(before.operands),
+            Arg::Const(value) => Some(u16::from(value)),
             _ => None,
         };
-        let is_a = |access: Option<&DataAccess>| {
-            matches!(access, Some(DataAccess::Register8(R8::A)))
-        };
-        let pair = |access: Option<&DataAccess>| match access {
-            Some(DataAccess::MemoryRegister16(reg @ (R16::Bc | R16::De))) => {
-                Some(self.reg16(reg.into()).value())
-            }
+        let is_a = |access: Arg| access == Arg::Reg8(Reg8::A);
+        let pair = |access: Arg| match access {
+            Arg::MemReg16(reg @ (Reg16::Bc | Reg16::De)) => Some(self.reg16(reg).value()),
             _ => None,
         };
         // A block instruction going round again: PC is back on it.
@@ -2584,11 +2407,9 @@ impl Z80 {
         let pc = self.pc.value();
         self.memptr = match mnemonic {
             Mnemonic::Ld => match (arg1, arg2) {
-                (Some(DataAccess::Memory(_)), _) if is_a(arg2) => {
-                    with_a(value(arg1).unwrap().wrapping_add(1))
-                }
-                (Some(DataAccess::Memory(_)), _) => value(arg1).unwrap().wrapping_add(1),
-                (_, Some(DataAccess::Memory(_))) => value(arg2).unwrap().wrapping_add(1),
+                (Arg::MemWord, _) if is_a(arg2) => with_a(value(arg1).unwrap().wrapping_add(1)),
+                (Arg::MemWord, _) => value(arg1).unwrap().wrapping_add(1),
+                (_, Arg::MemWord) => value(arg2).unwrap().wrapping_add(1),
                 _ if is_a(arg2) && pair(arg1).is_some() => {
                     with_a(pair(arg1).unwrap().wrapping_add(1))
                 }
@@ -2597,10 +2418,7 @@ impl Z80 {
             },
             Mnemonic::ExMemSp => before.destination_after(self, arg1),
             Mnemonic::Add | Mnemonic::Adc | Mnemonic::Sbc
-                if matches!(
-                    arg1,
-                    Some(DataAccess::Register16(_) | DataAccess::IndexRegister16(_))
-                ) =>
+                if matches!(arg1, Arg::Reg16(_)) =>
             {
                 before.destination.wrapping_add(1)
             }
@@ -2614,7 +2432,7 @@ impl Z80 {
             Mnemonic::Djnz if self.reg8(Reg8::B).value() != 0 => pc,
             Mnemonic::Reti | Mnemonic::Retn | Mnemonic::Rst => pc,
             Mnemonic::Out => match arg1 {
-                Some(DataAccess::PortN(_)) => with_a(value(arg1).unwrap().wrapping_add(1)),
+                Arg::PortN => with_a(value(arg1).unwrap().wrapping_add(1)),
                 _ => before.bc.wrapping_add(1),
             },
             Mnemonic::Ldir | Mnemonic::Lddr if repeating => pc.wrapping_add(1),
@@ -2635,10 +2453,9 @@ impl Z80 {
 
 impl MemptrInputs {
     /// EX (SP),HL/IX/IY: the value the register now holds.
-    fn destination_after(self, cpu: &Z80, arg1: Option<&DataAccess>) -> u16 {
+    fn destination_after(self, cpu: &Z80, arg1: Arg) -> u16 {
         match arg1 {
-            Some(DataAccess::Register16(reg)) => cpu.reg16(reg.into()).value(),
-            Some(DataAccess::IndexRegister16(reg)) => cpu.reg16(reg.into()).value(),
+            Arg::Reg16(reg) => cpu.reg16(reg).value(),
             _ => cpu.memptr,
         }
     }

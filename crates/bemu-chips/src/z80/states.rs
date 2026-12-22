@@ -519,11 +519,8 @@ pub struct OpcodeInformation {
     pub(crate) jp_or_call: bool,
     /// The instruction, as cpclib names it, and its two operands: what `token` holds, decoded
     /// once.
-    #[allow(dead_code)] // (the Z80 executes from them from the next commit on)
     pub(crate) mnemonic: Mnemonic,
-    #[allow(dead_code)]
     pub(crate) arg1: Arg,
-    #[allow(dead_code)]
     pub(crate) arg2: Arg,
     //   /// Token just in case it is usefull (to be removed if not)
     pub token: Token,
@@ -566,6 +563,31 @@ pub(crate) enum Arg {
 }
 
 impl Arg {
+    /// This operand, or `other` when there is none at this place.
+    #[inline]
+    pub(crate) fn or(self, other: Arg) -> Arg {
+        match self {
+            Arg::None => other,
+            _ => self,
+        }
+    }
+
+    /// The value the opcode holds (the bit of BIT, RES and SET, the address of RST, the mode
+    /// of IM).
+    #[inline]
+    pub(crate) fn constant(self) -> u8 {
+        match self {
+            Arg::Const(value) => value,
+            _ => unreachable!("{self:?} is not a constant"),
+        }
+    }
+
+    /// (BC), (DE), (HL), (IX+d), (IY+d), (nn)
+    #[inline]
+    pub(crate) fn is_memory(self) -> bool {
+        matches!(self, Arg::MemReg16(_) | Arg::Indexed(_) | Arg::MemWord)
+    }
+
     /// The operand of a token decoded with `decoder::Slots`. The match on cpclib's kinds has no
     /// default: an operand form added there does not compile here.
     fn of(access: Option<&DataAccess>) -> Arg {
