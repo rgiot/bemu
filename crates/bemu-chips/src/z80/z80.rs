@@ -219,14 +219,6 @@ pub enum InterruptMode {
     Mode2,
 }
 
-/// See [`Z80::io_window`].
-#[derive(Default, Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
-struct IoWindow {
-    start: u8,
-    end: u8,
-    t: u8,
-}
-
 #[derive(Default, Debug, serde::Serialize, serde::Deserialize)]
 /// https://gist.github.com/drhelius/8497817
 pub struct Z80 {
@@ -299,16 +291,8 @@ pub struct Z80 {
     q: u8,
     flags_written: bool,
 
-    /// T-states of the instruction running so far, and the one INT was first seen low on: the Z80
-    /// samples INT on the last T-state the instruction uses, so an INT that only comes during the
-    /// idle T-states the CPC pads it with to its last microsecond waits for the next instruction
-    /// (Kevin Thacker's acid test "ld a,r/ld a,i p/v int test": LD A,I has 3 of them).
-    instr_t: u32,
-    int_first_t: Option<u32>,
-    /// The `instr_t` the memory write being made is due on (its /WR at the start of the real
-    /// write cycle's T2, see `memory_write_t_states`), and whether the writes are an interrupt
-    /// response's pushes (left as they are).
-    write_due_t: Option<u32>,
+    /// An interrupt is being answered: from its acknowledge to the start of the next
+    /// instruction (its M1 has a fifth T-state, see `internal_after_cycle`).
     interrupt_response: bool,
 
     /// IM 2 response: 0 = none, 1 = the return address is being pushed, 2 = the
@@ -332,21 +316,6 @@ pub struct Z80 {
     /// T-states left idle at the end of the last microsecond of the last
     /// executed instruction (0 to 3).
     last_idle_t: u8,
-    /// How many of them an INT arriving in them is too late for (see `instruction_finished`): the
-    /// same, less one when the instruction ends with a memory write. The Z80 samples INT on the
-    /// last T-state of a write, which the real CPC's photos of INTPOS3/INTREP show (an
-    /// `LD (HL),A` takes an INT that comes during its last microsecond, an `INC HL` does not).
-    int_idle_t: u8,
-    /// The output being written: IORQ and /WR active from T-state `start` to `end` (T2 to T3 of
-    /// the real I/O cycle once stretched by the Gate Array's /WAIT, see `tstates`), counted from
-    /// the T1 of the Output M-cycle; `t` is the T-state of the next tick.
-    io_window: Option<IoWindow>,
-    /// Memory writes whose real cycle comes later than this model's `Write` M-cycle: address,
-    /// byte, CPU clocks left before their /WR (see `show_late_write`).
-    late_writes: Vec<(u16, u8, u32)>,
-    /// The address, data and /MREQ pins as the model left them, while a late write is on the
-    /// bus in their place.
-    bus_under_late_write: Option<(u16, u8, bool)>,
     /// Internal T-states still to run before the next bus cycle, or before the instruction
     /// ends: the Z80 does nothing on its pins during them.
     #[serde(default)]
@@ -520,47 +489,6 @@ impl Z80 {
         self.get_address_from_address_source(
             &self.opcode_information.as_ref().unwrap().write_address,
         )
-    }
-
-    /// A late write's time has come: the bus goes back to what the model left on it, and the
-    /// writes still waiting are one clock nearer. Every clock, /WAIT or not.
-    fn end_late_write(&mut self) {
-        if let Some((address, data, mreq)) = self.bus_under_late_write.take() {
-            self.set_address_on_pins(address);
-            self.set_data_on_pins(data);
-            self.set_pin(Z80Pin::Neg_MREQ, mreq);
-            self.on(Z80Pin::Neg_WR);
-        }
-        for write in &mut self.late_writes {
-            write.2 -= 1;
-        }
-    }
-
-    /// The memory write whose time has come goes on the bus for one clock: address, data, /MREQ
-    /// and /WR, as the real write cycle's T2 does.
-    ///
-    /// This model runs an instruction as M-cycles of one microsecond each, which are not where
-    /// the real ones are: the real /WR of a write (`memory_write_t_states`) can come up to 5
-    /// T-states after the model's `Write` T2. The Z80 waits for it by itself, so that the memory
-    /// and the cards see the write on the pins when a real CPC's do. The write falls in its own
-    /// `Write` M-cycle or in the idle M-cycle after it, never on a read (the model's read cycles
-    /// are not re-timed: a read under way would be hidden by the write for this clock).
-    fn show_late_write(&mut self) {
-        let Some(&(address, data, 0)) = self.late_writes.first() else {
-            return;
-        };
-        self.late_writes.remove(0);
-        debug_assert!(self.get_pin(Z80Pin::Neg_RD), "a late write over a read");
-        debug_assert!(self.get_pin(Z80Pin::Neg_WR), "a late write over another write");
-        self.bus_under_late_write = Some((
-            self.get_address_from_pins(),
-            self.get_data_from_pins(),
-            self.get_pin(Z80Pin::Neg_MREQ),
-        ));
-        self.set_address_on_pins(address);
-        self.set_data_on_pins(data);
-        self.off(Z80Pin::Neg_MREQ);
-        self.off(Z80Pin::Neg_WR);
     }
 
     /// During the fetch cycle, the CPU collected the information to obtain the address to read/write
@@ -2361,10 +2289,6 @@ impl Z80 {
         let repeat =
             prefix == OpcodePrefix::Ed && matches!(op, 0xb0..=0xb3 | 0xb8..=0xbb) && pc == start;
         self.last_idle_t = super::tstates::idle_tail(prefix, op, taken, repeat);
-        self.int_idle_t = self.last_idle_t
-            - u8::from(
-                self.last_idle_t > 0 && super::tstates::ends_with_write(prefix, op, taken),
-            );
     }
 
     /// Sets Q, the flags the previous instruction wrote (0 when it wrote none), for a test that
@@ -2878,7 +2802,6 @@ impl Chip for Z80 {
     }
 
     fn tick(&mut self) {
-        self.end_late_write();
         if self.must_execute_tick() {
             self.execute_tick();
         } else if self.get_pin(Z80Pin::Neg_CLK)
@@ -2888,7 +2811,6 @@ impl Chip for Z80 {
             // to its T3 when /WAIT lets it
             self.off(Z80Pin::Neg_WR);
         }
-        self.show_late_write();
     }
 
     fn execute_tick(&mut self) {
@@ -2909,12 +2831,10 @@ impl Chip for Z80 {
                 MCycle::FetchOpcode(TState::T1, 0, OpcodePrefix::None)
             )
         {
-            self.instr_t = 0;
             self.interrupt_response = false;
             self.bus_cycles = 0;
             self.decoded = false;
         }
-        self.instr_t += 1;
         // /INT is looked at on every T-state; the last one of the instruction decides
         if !self.get_pin(Z80Pin::Neg_INT) && !self.next_state.is_interruption() {
             self.interruption_received |= true;
@@ -3425,7 +3345,6 @@ impl Z80 {
         );
 
         self.next_state = MCycle::FetchOpcode(TState::T1, 0, OpcodePrefix::None);
-        self.io_window = None;
         self.idle_t = 0;
         self.finish_pending = false;
         self.bus_cycles = 0;
@@ -3433,8 +3352,6 @@ impl Z80 {
         self.ack_t = 0;
         self.input_ending = false;
         self.output_ending = false;
-        self.late_writes.clear();
-        self.bus_under_late_write = None;
 
         self.sp.set(0xffff);
         self.pc.set(0x0000);
