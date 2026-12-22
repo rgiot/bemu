@@ -59,6 +59,17 @@ fn rewind_measures() {
 /// (the video drawn on the monitor): the checkpoint before each frame, the end of the run told,
 /// the picture kept, against the frame's own emulation. After `load` T-states of loading.
 fn timeline_cost(name: &str, dir: &str, csl: &str, three_and_half: bool, load: usize, frames: usize) {
+    // the machines are big values: more than a test thread's 2 MB stack (optimised, it overflows)
+    let (name, dir, csl) = (name.to_owned(), dir.to_owned(), csl.to_owned());
+    std::thread::Builder::new()
+        .stack_size(64 << 20)
+        .spawn(move || timeline_cost_on(&name, &dir, &csl, three_and_half, load, frames))
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+fn timeline_cost_on(name: &str, dir: &str, csl: &str, three_and_half: bool, load: usize, frames: usize) {
     use bemu_commands::debugger::rewind::Timeline;
     use std::time::{Duration, Instant};
     let mut r = CslRunner::new(std::env::temp_dir().join("bemu_rewind_measure"));
