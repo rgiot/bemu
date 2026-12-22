@@ -48,6 +48,8 @@ pub const SPARSE_T_STATES: usize = SECOND_T_STATES;
 
 mod images;
 pub mod marks;
+mod pictures;
+pub use pictures::{PICTURE_HEIGHT, PICTURE_WIDTH};
 mod replay;
 mod search;
 mod tree;
@@ -469,6 +471,8 @@ pub struct Timeline {
     stops: std::collections::BTreeSet<usize>,
     /// The bookmarks ([`marks`]).
     pins: Vec<marks::Pin>,
+    /// What the monitor showed (see [`pictures`]).
+    pictures: pictures::Pictures,
     /// The furthest the machine went (the present, or the future a step back left): a seek
     /// goes up to there.
     present: usize,
@@ -524,6 +528,7 @@ impl Timeline {
             run_end: None,
             stops: std::collections::BTreeSet::new(),
             pins: Vec::new(),
+            pictures: pictures::Pictures::default(),
             present: 0,
             thinned_until: 0,
             recent: RECENT_T_STATES,
@@ -557,6 +562,7 @@ impl Timeline {
         self.run_end = None;
         self.stops.clear();
         self.pins.clear();
+        self.pictures.clear();
         self.present = 0;
         self.thinned_until = 0;
         self.images.borrow_mut().clear();
@@ -589,7 +595,7 @@ impl Timeline {
             .chain(self.devices.iter().flat_map(|device| std::iter::once(&device.registers).chain(&device.memory)))
             .map(History::bytes)
             .sum();
-        self.bytes = histories + self.checkpoints.iter().map(Checkpoint::bytes).sum::<usize>();
+        self.bytes = histories + self.checkpoints.iter().map(Checkpoint::bytes).sum::<usize>() + self.pictures.bytes();
     }
 
     /// Add `change` to the bytes counted.
@@ -838,6 +844,8 @@ impl Timeline {
             self.forget_lost_pins();
             let oldest = self.checkpoints[0].t_state;
             self.stops = self.stops.split_off(&oldest);
+            let freed = self.pictures.forget_before(oldest);
+            self.count(-(freed as isize));
         }
     }
 

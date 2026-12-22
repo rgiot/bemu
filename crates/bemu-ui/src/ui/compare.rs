@@ -90,6 +90,9 @@ pub struct CompareWindow {
     filter: String,
     /// The bank maps drawn, by bank (made again with the comparison).
     textures: Vec<(usize, egui::TextureHandle)>,
+    /// When both sides are on the machine's path: how many stretches between them wrote each
+    /// offset of a bank (the maps' heat).
+    writes: Option<Vec<u32>>,
     /// The byte clicked: its bank and offset.
     picked: Option<(usize, usize)>,
 }
@@ -103,6 +106,7 @@ impl Default for CompareWindow {
             stale: true,
             filter: String::new(),
             textures: Vec::new(),
+            writes: None,
             picked: None,
         }
     }
@@ -172,7 +176,8 @@ impl CompareWindow {
     }
 
     /// Make the comparison again when it is stale, or when a side is the machine and it ran on.
-    fn update(&mut self, ui: &egui::Ui, now: &Motherboard) {
+    fn update(&mut self, ui: &egui::Ui, target: &dyn CommandTarget) {
+        let now = target.motherboard();
         let t_state = now.t_state_counter().value();
         let time = ui.input(|input| input.time);
         let follows_now = self.sides.iter().any(|side| side.source == Source::Now);
@@ -190,17 +195,42 @@ impl CompareWindow {
             (Some(a), Some(b)) => Some(compare(a, b)),
             _ => None,
         };
+        self.writes = Self::writes(&self.sides, target);
+    }
+
+    /// How many stretches of the path between the sides wrote each offset, when both are on it.
+    #[cfg(feature = "rewind")]
+    fn writes(sides: &[Side; 2], target: &dyn CommandTarget) -> Option<Vec<u32>> {
+        let timeline = target.debugger()?.rewind()?;
+        let now = target.motherboard().t_state_counter().value();
+        let bookmarks = timeline.bookmarks();
+        let when = |side: &Side| match &side.source {
+            Source::Now => Some(now),
+            Source::Bookmark(name, t_state) => bookmarks
+                .iter()
+                .any(|b| &b.name == name && b.t_state == *t_state && b.branch.is_none())
+                .then_some(*t_state),
+            _ => None,
+        };
+        timeline.writes_between(when(&sides[0])?, when(&sides[1])?)
+    }
+
+    #[cfg(not(feature = "rewind"))]
+    fn writes(_: &[Side; 2], _: &dyn CommandTarget) -> Option<Vec<u32>> {
+        None
     }
 
 }
 
-/// The bank map of `bank` (kept in `textures`): the bytes that differ lit, the others shaded by
-/// their value in B.
+/// The bank map of `bank` (kept in `textures`), in the heat colours: the bytes that differ lit,
+/// the more the more often they were written between the sides (`writes`, when known); those
+/// written but the same again dim; the others grey, shaded by their value in B.
 fn texture(
     textures: &mut Vec<(usize, egui::TextureHandle)>,
     difference: &bemu_snapshot::compare::BankDifference,
     ctx: &egui::Context,
     b: &Motherboard,
+    writes: Option<&[u32]>,
 ) -> Option<egui::TextureHandle> {
     let bank = difference.bank;
     if let Some((_, texture)) = textures.iter().find(|(kept, _)| *kept == bank) {
@@ -208,10 +238,18 @@ fn texture(
     }
     let banks = b.ram_banks();
     let bytes = banks.get(bank)?;
+    // the heat scale: log, the most written byte the hottest
+    let most = writes.and_then(|w| w.iter().max().copied()).unwrap_or(0).max(1);
+    let heat = |offset: usize| {
+        writes.map(|w| ((1 + w[offset]) as f32).ln() / ((1 + most) as f32).ln())
+    };
     let pixels: Vec<egui::Color32> = (0..BANK)
         .map(|offset| {
+            let written = writes.is_some_and(|w| w[offset] > 0);
             if difference.differs(offset) {
-                egui::Color32::from_rgb(0xf0, 0x50, 0x40)
+                super::heat::fill(heat(offset).map_or(1.0, |h| 0.5 + 0.5 * h))
+            } else if written {
+                super::heat::fill(0.0).gamma_multiply(0.6)
             } else {
                 let shade = 24 + bytes[offset] / 6;
                 egui::Color32::from_gray(shade)
@@ -256,7 +294,7 @@ impl ViewWindow for CompareWindow {
             ui.strong("B");
             self.side_choice(ui, target, bus, 1);
         });
-        self.update(ui, now);
+        self.update(ui, target);
         ui.separator();
         let Some(comparison) = &self.comparison else {
             ui.weak(
@@ -325,7 +363,7 @@ impl ViewWindow for CompareWindow {
                     };
                     ui.horizontal_wrapped(|ui| {
                         for difference in &comparison.banks {
-                            let Some(texture) = texture(&mut self.textures, difference, ui.ctx(), b) else { continue };
+                            let Some(texture) = texture(&mut self.textures, difference, ui.ctx(), b, self.writes.as_deref()) else { continue };
                             ui.vertical(|ui| {
                                 ui.label(format!("{}: {}", bank_name(difference.bank), count(difference.changed, "byte")));
                                 let response = ui.add(

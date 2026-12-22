@@ -184,6 +184,32 @@ impl Timeline {
         values
     }
 
+    /// How many stretches of the machine's path between `from` and `to` (T-states) wrote each
+    /// offset of a 16K bank (the four 16K of the Z80's space together: a bank may be paged in
+    /// any): a frame each in the recent past, a second in the past thinned. `None` when the
+    /// stretches there are not all known (their maps not kept).
+    pub fn writes_between(&self, from: usize, to: usize) -> Option<Vec<u32>> {
+        let (from, to) = (from.min(to), from.max(to));
+        let start = self.checkpoint_at_or_before(from).unwrap_or(0);
+        let end = self.checkpoints.partition_point(|c| c.t_state < to);
+        let mut counts = vec![0u32; 0x4000];
+        let newest = self.checkpoints.len().saturating_sub(1);
+        for (index, checkpoint) in self.checkpoints.range(start..end).enumerate().filter(|(_, c)| !c.light) {
+            // (the newest's stretch is not over: its maps are not made yet)
+            let maps = match &checkpoint.maps {
+                Some(maps) => crate::unpack_maps(maps),
+                None if start + index == newest => continue,
+                None => return None,
+            };
+            for address in 0..=u16::MAX {
+                if maps.written.get(address) {
+                    counts[usize::from(address & 0x3fff)] += 1;
+                }
+            }
+        }
+        Some(counts)
+    }
+
     /// The bookmarks whose checkpoint is gone are forgotten (the oldest past, a branch).
     pub(crate) fn forget_lost_pins(&mut self) {
         let kept: Vec<bool> = self.pins.iter().map(|pin| self.locate(pin.checkpoint).is_some()).collect();

@@ -86,8 +86,8 @@ impl Comparison {
 /// Compare state `a` with state `b`.
 pub fn compare(a: &Motherboard, b: &Motherboard) -> Comparison {
     let mut chips = Vec::new();
-    let (json_a, json_b) = (serde_json::to_value(a).map(simplify), serde_json::to_value(b).map(simplify));
-    if let (Ok(Value::Object(fields_a)), Ok(Value::Object(fields_b))) = (json_a, json_b) {
+    let (json_a, json_b) = (chips_of(a), chips_of(b));
+    if let (Value::Object(fields_a), Value::Object(fields_b)) = (json_a, json_b) {
         let mut board = Vec::new();
         for (name, value_a) in &fields_a {
             let value_b = fields_b.get(name).unwrap_or(&Value::Null);
@@ -130,6 +130,21 @@ pub fn compare(a: &Motherboard, b: &Motherboard) -> Comparison {
         banks,
         bank_counts: (banks_a.len(), banks_b.len()),
     }
+}
+
+/// The machine's board as JSON, its registers as numbers, the chips of its video part (the
+/// CRTC, the Gate Array, an ASIC's) each a field of their own.
+fn chips_of(machine: &Motherboard) -> Value {
+    let Value::Object(mut fields) = simplify(machine.state_json()) else {
+        return Value::Null;
+    };
+    if let Some(Value::Object(video)) = fields.remove("video") {
+        for (name, chip) in video {
+            let name = if fields.contains_key(&name) { format!("video.{name}") } else { name };
+            fields.insert(name, chip);
+        }
+    }
+    Value::Object(fields)
 }
 
 /// The differences between `a` and `b`, found at `path`.

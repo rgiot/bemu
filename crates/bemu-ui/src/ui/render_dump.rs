@@ -258,6 +258,7 @@ fn dump_past(dir: &std::path::Path, size: [f32; 2]) {
     while step_back(&mut debugger, &mut mb, &mut monitor) && debugger.has_step_back() {}
     mb.write_byte(0x4000, 0);
     debugger.set_recording_history(true);
+    debugger.set_history_size(30_000);
     for _ in 0..20 {
         debugger.set_paused(false);
         run_frame(&mut mb, &mut monitor, Some(&mut debugger), None, bemu_commands::frame::FRAME_T_STATES * 2);

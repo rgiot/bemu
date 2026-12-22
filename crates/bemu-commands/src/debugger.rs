@@ -59,6 +59,9 @@ mod stand_in {
         pub fn frame_completed(&mut self, _: &Motherboard) {
             match *self {}
         }
+        pub fn keep_picture(&mut self, _: &image::RgbImage, _: &Motherboard) {
+            match *self {}
+        }
         pub fn symbols(&self) -> &bemu_base::symbols::SymbolTable {
             match *self {}
         }

@@ -216,8 +216,12 @@ puts two states of the machine side by side: each side is the machine now, a boo
 machine as it was pinned: a bookmark keeps a snapshot of it), or a snapshot file. It lists the
 chips' fields that differ, chip by chip, under their own names (every field a snapshot keeps; a
 long table told as how many of its entries differ), with a filter; then each RAM bank that
-differs, drawn a pixel a byte (128 × 128, the bytes that differ in red, the others shaded by
-their value in B). The pointer tells a byte's values in A and B; a click shows its row of 16 bytes
+differs, drawn a pixel a byte (128 × 128, the others grey, shaded by their value in B). The
+bytes that differ are lit in the heat colours. When both sides are on the machine's path (now,
+or a bookmark on it), the heat says how many stretches of the past between them wrote the byte
+(a frame each in the last 10 seconds, a second before; a log scale, the most written the
+hottest), and the bytes written but the same again are lit dim: a buffer rewritten every frame
+glows, a variable poked once is barely warm. The pointer tells a byte's values in A and B; a click shows its row of 16 bytes
 in both. When B is the machine now and its past is kept, Who wrote it? runs back to the last
 write to that byte: the machine stops after the instruction that wrote it (the search leaves out
 the stretches that wrote nowhere at that offset). Following the machine now, the comparison is
@@ -232,7 +236,18 @@ a second apart in the past thinned) is not seen. The Instruction history window 
 > Show history) tells each instruction's time in NOPs from where the machine is, a click going
 there; after a step back it goes on below "the machine is here" with the instructions of the
 future left, greyed: a run replaying them takes them back into the history, a run doing
-something else forgets them.
+something else forgets them. A loop is folded: when the same 1 to 16 instructions come again at
+least three times in a row (a wait for the VSYNC, a copy, a delay), its first pass is shown,
+then one line "loop &LLLL-&HHHH again × N (M instructions, K NOPs)" stands for the passes after;
+a click opens it, another folds it back. Thirty thousand instructions of a frame then read in a
+screen.
+
+The bar's tooltip shows the picture at that time: the frames shown are kept small as they were
+drawn (192 × 136, a pixel picked from each block, so the CPC's colours stay exact, rasters, split
+screens and CRTC tricks included: nothing is drawn again), ten a second in the last 10 seconds,
+one a second before. A picture costs a hundred bytes for a plain screen and some 26 KB at worst
+(lz4 on the colours' indices); they take 32 MB at most, the oldest forgotten beyond, and go with
+the past they are in.
 
 Loading a snapshot, another disc, tape or card, another
 model, another CRTC, a disc flipped, another drive kind or disc timing, or a reset forgets the

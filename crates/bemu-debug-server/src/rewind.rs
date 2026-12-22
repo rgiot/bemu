@@ -7,6 +7,10 @@ use bemu_core::motherboard::{AccessMaps, Motherboard};
 pub const LINE_T_STATES: usize = 64 * 4;
 /// T-states of a PAL frame.
 pub const FRAME_T_STATES: usize = 312 * 64 * 4;
+/// A picture's size (see the timeline's pictures).
+pub const PICTURE_WIDTH: usize = 192;
+pub const PICTURE_HEIGHT: usize = 136;
+
 /// T-states of a second.
 pub const SECOND_T_STATES: usize = 4_000_000;
 
@@ -116,6 +120,18 @@ impl Timeline {
         match *self {}
     }
     pub fn keep_bookmark_state(&mut self, _: usize, _: Vec<u8>) {
+        match *self {}
+    }
+    pub fn keep_picture(&mut self, _: usize, _: &[u8], _: usize, _: usize) {
+        match *self {}
+    }
+    pub fn picture_at(&self, _: usize) -> Option<(usize, Vec<u8>)> {
+        match *self {}
+    }
+    pub fn pictures(&self) -> (usize, usize) {
+        match *self {}
+    }
+    pub fn writes_between(&self, _: usize, _: usize) -> Option<Vec<u32>> {
         match *self {}
     }
     pub fn values_over_time(&self, _: usize, _: usize, _: bool) -> Vec<(usize, u16)> {

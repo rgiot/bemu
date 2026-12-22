@@ -1115,3 +1115,60 @@ fn a_byte_is_followed_over_the_past() {
     let words = timeline.values_over_time(1, 0x10, true);
     assert_eq!(words.last(), Some(&(written[9].0, u16::from_le_bytes([27, 0x80 | 27]))));
 }
+
+/// The pictures: one every 5 frames, scaled down and packed; what one takes, on a plain screen
+/// and on noise (the worst a demo shows).
+#[test]
+fn the_pictures_of_the_past_are_kept_small() {
+    let mut machine = Motherboard::default();
+    let mut timeline = Timeline::default();
+    let mut count = 0;
+    let (width, height) = (768, 272);
+    let plain = vec![0x20u8; width * height * 3];
+    let mut seed = 0x1234_5678u32;
+    // the CPC's 27 colours at random, a pixel each
+    let noise: Vec<u8> = (0..width * height)
+        .flat_map(|_| {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            let colour = seed % 27;
+            [(colour % 3 * 0x7f) as u8, (colour / 3 % 3 * 0x7f) as u8, (colour / 9 * 0x7f) as u8]
+        })
+        .collect();
+    let mut sizes = Vec::new();
+    for frame in 0..20 {
+        run_frame_as_frontend(&mut timeline, &mut machine, &mut count);
+        let before = timeline.pictures().1;
+        timeline.keep_picture(now(&machine), if frame < 10 { &plain } else { &noise }, width, height);
+        sizes.push(timeline.pictures().1 - before);
+    }
+    assert_eq!(timeline.pictures().0, 4, "one every 5 frames");
+    let kept: Vec<_> = sizes.iter().filter(|&&s| s > 0).collect();
+    println!("a picture: plain {} bytes, noise {} bytes", kept[0], kept[3]);
+    assert!(*kept[0] < 1_000 && *kept[3] < 30_000, "{kept:?}");
+    let (at, pixels) = timeline.picture_at(now(&machine)).unwrap();
+    assert!(at <= now(&machine));
+    assert_eq!(pixels.len(), PICTURE_WIDTH * PICTURE_HEIGHT * 3);
+    // a pixel of the frame's, as it was
+    let (x, y) = (5, 7);
+    let from = ((y * height + height / 2) / PICTURE_HEIGHT * width + (x * width + width / 2) / PICTURE_WIDTH) * 3;
+    let to = (y * PICTURE_WIDTH + x) * 3;
+    assert_eq!(pixels[to..to + 3], noise[from..from + 3]);
+}
+
+/// The writes between two times: the offsets a program wrote, as many times as stretches did.
+#[test]
+fn the_writes_between_two_times_are_counted() {
+    let mut machine = writes_once();
+    let mut timeline = Timeline::default();
+    let mut count = 0;
+    let start = now(&machine);
+    for _ in 0..30 {
+        run_frame_as_frontend(&mut timeline, &mut machine, &mut count);
+    }
+    let counts = timeline.writes_between(start, now(&machine)).expect("the maps kept");
+    // &5000: written once, in one stretch
+    assert_eq!(counts[0x1000], 1);
+    assert_eq!(counts.iter().filter(|&&n| n > 0).count(), 1, "nothing else written");
+}

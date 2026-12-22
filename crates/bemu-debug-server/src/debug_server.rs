@@ -1519,6 +1519,15 @@ impl DebugServer {
         !self.basic_breakpoints.is_empty() || !self.basic_statement_breakpoints.is_empty()
     }
 
+    /// The monitor showed `frame`: the past kept keeps it, small (see
+    /// [`crate::rewind::Timeline::keep_picture`]).
+    pub fn keep_picture(&mut self, frame: &image::RgbImage, motherboard: &Motherboard) {
+        if let Some(timeline) = &mut self.rewind {
+            let t_state = motherboard.t_state_counter().value();
+            timeline.keep_picture(t_state, frame.as_raw(), frame.width() as usize, frame.height() as usize);
+        }
+    }
+
     /// A breakpoint stopped the machine: the past kept marks it there.
     fn mark_stop(&mut self, motherboard: &Motherboard) {
         if let Some(timeline) = &mut self.rewind {

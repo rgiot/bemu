@@ -159,6 +159,7 @@ fn run_frame_once(
     }
     if let (Some(frame), Some(debugger)) = (&frame, debugger) {
         debugger.frame_completed(motherboard);
+        debugger.keep_picture(frame, motherboard);
         if debugger.is_active() {
             debugger.set_frame(frame);
         }

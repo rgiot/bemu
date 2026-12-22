@@ -110,6 +110,7 @@ impl Timeline {
         tail.present = self.present.max(t_state);
         tail.thinned_until = self.thinned_until;
         tail.stops = self.stops.split_off(&t_state);
+        tail.pictures = self.pictures.split_off(t_state);
         let Some(first) = self.checkpoints.get(keep).map(|c| c.id) else {
             tail.banks = self.banks.iter().map(|_| crate::History::new()).collect();
             return tail;
@@ -142,9 +143,11 @@ impl Timeline {
             present,
             thinned_until,
             mut stops,
+            pictures,
             ..
         } = tail;
         self.stops.append(&mut stops);
+        self.pictures.append(pictures);
         if checkpoints.is_empty() {
             self.present = self.present.max(present);
             return;

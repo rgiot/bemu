@@ -23,6 +23,7 @@ mod disc;
 mod files;
 mod heat;
 mod licences;
+mod loops;
 #[cfg(feature = "native-dialogs")]
 mod native_dialog;
 pub(crate) mod marquee;

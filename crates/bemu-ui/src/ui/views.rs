@@ -606,7 +606,17 @@ pub(super) fn past_bar(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut 
                     text.push_str(what);
                 }
             }
-            response.clone().on_hover_text(text);
+            // what the monitor showed then
+            let picture = timeline.picture_at(t).map(|(at, pixels)| picture_texture(ui.ctx(), at, pixels));
+            response.clone().on_hover_ui(|ui| {
+                if let Some(texture) = &picture {
+                    ui.add(egui::Image::new(texture).fit_to_exact_size(egui::vec2(
+                        2.0 * PICTURE_WIDTH as f32,
+                        2.0 * PICTURE_HEIGHT as f32,
+                    )));
+                }
+                ui.label(text);
+            });
         }
         if response.clicked() || response.drag_stopped() {
             if let Some(pos) = response.interact_pointer_pos() {
@@ -778,6 +788,24 @@ fn past_values(
             push(bus, "debug-back-to", Some(Arg::Number(t_of(pos.x) as i64)));
         }
     }
+}
+
+#[cfg(feature = "rewind")]
+use bemu_commands::debugger::rewind::{PICTURE_HEIGHT, PICTURE_WIDTH};
+
+/// The texture of the picture kept at `at` (the last one made, kept while it is the one shown).
+#[cfg(feature = "rewind")]
+fn picture_texture(ctx: &egui::Context, at: usize, pixels: Vec<u8>) -> egui::TextureHandle {
+    let id = egui::Id::unique("past-picture");
+    if let Some((kept, texture)) = ctx.data(|data| data.get_temp::<(usize, egui::TextureHandle)>(id)) {
+        if kept == at {
+            return texture;
+        }
+    }
+    let image = egui::ColorImage::from_rgb([PICTURE_WIDTH, PICTURE_HEIGHT], &pixels);
+    let texture = ctx.load_texture("past-picture", image, egui::TextureOptions::LINEAR);
+    ctx.data_mut(|data| data.insert_temp(id, (at, texture.clone())));
+    texture
 }
 
 /// A bookmark's flag on the timeline bar.
@@ -1224,10 +1252,59 @@ pub(super) fn history(ui: &mut egui::Ui, cx: &mut Cx) {
         .min_scrolled_height(400.0)
         .stick_to_bottom(future.is_empty())
         .show(ui, |ui| {
-            egui::Grid::new("history").striped(true).show(ui, |ui| {
-                for entry in &history {
-                    row(ui, entry, false, links, bus);
+            // the loops folded, those opened by a click kept open (by their first T-state)
+            let opened_id = ui.scope_id().with("history-loops-open");
+            let mut opened: std::collections::BTreeSet<usize> =
+                ui.ctx().data(|data| data.get_temp(opened_id)).unwrap_or_default();
+            let mut rows = |ui: &mut egui::Ui, entries: &[bemu_commands::debugger::RanInstruction], ahead: bool, links: &mut Vec<_>, bus: &mut CommandBus| {
+                let pcs: Vec<u16> = entries.iter().map(|entry| entry.pc).collect();
+                let mut loops = super::loops::find(&pcs).into_iter().peekable();
+                let mut at = 0;
+                while at < entries.len() {
+                    let Some(found) = loops.next_if(|found| found.start == at) else {
+                        row(ui, &entries[at], ahead, links, bus);
+                        at += 1;
+                        continue;
+                    };
+                    let end = found.start + found.period * found.passes;
+                    let key = entries[at].start;
+                    // the first pass, then the others folded (or all, opened)
+                    let shown = if opened.contains(&key) { end } else { at + found.period };
+                    for entry in &entries[at..shown] {
+                        row(ui, entry, ahead, links, bus);
+                    }
+                    let again = &entries[at + found.period..end];
+                    let nops: usize = again.iter().map(|entry| (entry.end - entry.start) / 4).sum();
+                    let (low, high) = pcs[at..at + found.period]
+                        .iter()
+                        .fold((u16::MAX, 0), |(low, high), &pc| (low.min(pc), high.max(pc)));
+                    let text = if opened.contains(&key) {
+                        format!("fold the loop &{low:04X}-&{high:04X}")
+                    } else {
+                        format!(
+                            "loop &{low:04X}-&{high:04X} again × {} ({} instructions, {nops} NOPs)",
+                            found.passes - 1,
+                            again.len()
+                        )
+                    };
+                    // under the code
+                    ui.label("");
+                    ui.label("");
+                    let text = egui::RichText::new(text).italics().color(ui.visuals().warn_fg_color);
+                    if ui
+                        .add(egui::Button::new(text).frame(false).small())
+                        .on_hover_text("A loop run again and again: a click shows or folds its passes")
+                        .clicked()
+                        && !opened.remove(&key)
+                    {
+                        opened.insert(key);
+                    }
+                    ui.end_row();
+                    at = end;
                 }
+            };
+            egui::Grid::new("history").striped(true).show(ui, |ui| {
+                rows(ui, &history, false, links, bus);
                 if !future.is_empty() {
                     let here = ui.strong("— the machine is here —");
                     // brought into view when the machine moved, not each frame (it scrolls)
@@ -1237,11 +1314,10 @@ pub(super) fn history(ui: &mut egui::Ui, cx: &mut Cx) {
                         ui.ctx().data_mut(|data| data.insert_temp(seen, now));
                     }
                     ui.end_row();
-                    for entry in &future {
-                        row(ui, entry, true, links, bus);
-                    }
+                    rows(ui, &future, true, links, bus);
                 }
             });
+            ui.ctx().data_mut(|data| data.insert_temp(opened_id, opened));
         });
 }
 
