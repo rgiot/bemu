@@ -105,6 +105,11 @@ fn dump_after(dir: &std::path::Path, name: &str, gui: &mut Gui, view: View, targ
 #[test]
 #[ignore]
 fn render_dump() {
+    // the machines are big values: more than a test thread's 2 MB stack
+    std::thread::Builder::new().stack_size(64 << 20).spawn(render_dump_on).unwrap().join().unwrap();
+}
+
+fn render_dump_on() {
     let Ok(dir) = std::env::var("BEMU_UI_DUMP") else { return };
     let dir = std::path::PathBuf::from(dir);
     let mut mb = Motherboard::default();

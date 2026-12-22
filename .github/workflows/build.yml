@@ -120,9 +120,11 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y pkg-config libclang-dev
-      # without --locked: bemu-libretro's lock file follows cpclib's master, which moves on its own
+      # without --locked: bemu-libretro's lock file follows cpclib's master, which moves on its own.
+      # The tests in the test profile (26 s of tests): with --release, a second whole fat-LTO build
+      # besides the core's.
       - name: Test
-        run: cargo test --release
+        run: cargo test
       - name: Build
         run: cargo build --release
       - name: Prepare distribution
@@ -327,9 +329,10 @@ jobs:
           # the NDK installed above, not a newer one of the runner's image
           export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.2.12479018"
           ./gradlew --no-daemon testDebugUnitTest assembleDebug assembleRelease bundleRelease
+      # the test profile (its opt-level 2): --release was another whole fat-LTO build
       - name: Test the machine on the host
         working-directory: bemu/bemu-droid/rust
-        run: cargo test --release --no-default-features
+        run: cargo test --no-default-features
       - name: Verify Android profiling symbols
         run: |
           set -euo pipefail
