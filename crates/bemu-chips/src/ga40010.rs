@@ -1310,10 +1310,12 @@ impl<V: GaKind> Ga<V> {
         let (old, new) = (Inputs(self.pins.0), self.inputs());
         // The inputs as they were on the last period's settle, which reached the state the
         // gates and latches keep with them (the period has not moved since): nothing to do.
-        // Not on the CPC+: its ASIC moves the chip between two periods without a pin (its
-        // raster interrupt, its registers), and the settle then has work (skipping it there
-        // moves its picture a tick: the cause was not tracked down).
-        if !<V::Plus as PlusPart>::PLUS && (old.0 ^ new.0) & INPUT_PINS == 0 {
+        // Except on the period the registers are open latches: the CPC+'s palette restarts an
+        // ink's delay on each write the latch takes (`AsicVideo::set_ink_in`), and the write is
+        // taken again on this settle, a tick after the last (skipping it moved the CPC+'s
+        // picture a tick: a probe settling a copy of the chip found no other change, on any
+        // period or kind of chip).
+        if self.period != V::REGISTER_PERIOD && (old.0 ^ new.0) & INPUT_PINS == 0 {
             return;
         }
         if old.hsync() && !new.hsync() {
