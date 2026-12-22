@@ -7,7 +7,7 @@ use super::{Reg16, Reg8};
 
 /// This enumeration aims at helping to treat the
 /// prefixed operations
-#[derive(Debug, PartialEq, Copy, Clone)]
+#[derive(Debug, PartialEq, Eq, Copy, Clone)]
 /// TODO modify for multiprefix opcodes
 #[derive(Default, serde::Serialize, serde::Deserialize)]
 pub enum OpcodePrefix {

@@ -23,7 +23,7 @@ impl OpcodePrefix {
 
 /// Possible states for a cycle
 /// Warning: Wait state does not count
-#[derive(Debug, PartialEq, Clone, Copy, Default, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, PartialEq, Eq, Clone, Copy, Default, serde::Serialize, serde::Deserialize)]
 pub enum TState {
     #[default]
     T1,
@@ -64,7 +64,7 @@ impl TState {
 }
 
 /// Simulate the Cycles of the CPU. No need to simulate the pipeline stuff however
-#[derive(Debug, PartialEq, Clone, Copy, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, PartialEq, Eq, Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub enum MCycle {
     /// M1 (State, byte number, opcode prefix)
     /// - T1: request the reading of a byte
@@ -98,7 +98,7 @@ pub enum MCycle {
 
 impl Default for MCycle {
     fn default() -> Self {
-        MCycle::FetchOpcode(TState::default(), 0, OpcodePrefix::None)
+        MCycle::NEW_OPCODE
     }
 }
 impl std::fmt::Display for MCycle {
@@ -140,6 +140,9 @@ impl std::fmt::Display for MCycle {
 }
 
 impl MCycle {
+    /// The first T-state of an instruction: T1 of the fetch of its first byte.
+    pub const NEW_OPCODE: MCycle = MCycle::FetchOpcode(TState::T1, 0, OpcodePrefix::None);
+
     pub(crate) fn new_fake(duration: u8) -> Self {
         MCycle::Fake(TState::T1, duration)
     }
@@ -158,7 +161,7 @@ impl MCycle {
 impl MCycle {
     /// Test if we are handling a new opcode in the next cycle
     pub fn is_new_opcode(&self) -> bool {
-        *self == MCycle::default()
+        *self == MCycle::NEW_OPCODE
     }
 
     pub(crate) fn is_input(&self) -> bool {

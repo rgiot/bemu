@@ -683,14 +683,28 @@ impl Z80 {
         }
     }
 
-    /// The state starting the port read of the current instruction.
-    /// ACCC 4.4.3: the read of IN r,(C) and INI/IND lands on the 4th
-    /// microsecond (IN A,(n): the 3rd), so those wait one microsecond first.
-    fn input_start_state(&self) -> MCycle {
-        if self.opcode_information().is_some_and(|info| info.late_input) {
-            MCycle::IoWait(TState::T1, false)
+    /// The first bus cycle that follows the opcode and its operands, for an instruction that
+    /// reads or writes: none for the others.
+    ///
+    /// ACCC 4.4.3: the read of IN r,(C) and INI/IND lands on the 4th microsecond (IN A,(n): the
+    /// 3rd), so those wait one microsecond first.
+    fn first_bus_cycle(info: &OpcodeInformation) -> Option<MCycle> {
+        if info.expect_read() {
+            Some(if !info.read_from_pins {
+                MCycle::Read(TState::T1, 0)
+            } else if info.late_input {
+                MCycle::IoWait(TState::T1, false)
+            } else {
+                MCycle::Input(TState::T1, 0)
+            })
+        } else if info.expect_write() {
+            Some(if info.write_to_pins {
+                MCycle::Output(TState::T1, 0)
+            } else {
+                MCycle::Write(TState::T1, 0)
+            })
         } else {
-            MCycle::Input(TState::T1, 0)
+            None
         }
     }
 
@@ -745,133 +759,98 @@ impl Z80 {
         // Check if current opcode is a prefix or a real one
         // In case it is a prefix, we redo a Fetch state from scratch
         let current_prefix = self.next_state.prefix();
-        match self.ir.get() {
-            // For prefixed instructions, we have to restart the process from scratch
-            0xdd if current_prefix == OpcodePrefix::None => {
-                // A non-ED first byte breaks a pending SSM pair (see SSM-STANDARD-EN.pdf).
-                self.pending_ssm_low = None;
-                self.next_state = MCycle::FetchOpcode(TState::T1, 0, OpcodePrefix::Dd);
-                debug_assert!(current_prefix == OpcodePrefix::None, "impossible");
-                false
-            }
-            0xfd if current_prefix == OpcodePrefix::None => {
-                self.pending_ssm_low = None;
-                self.next_state = MCycle::FetchOpcode(TState::T1, 0, OpcodePrefix::Fd);
-                debug_assert!(current_prefix == OpcodePrefix::None, "impossible");
-
-                false
-            }
+        let ir = self.ir.get();
+        // A prefix opens a page: the fetch starts again from scratch for it.
+        let page = match (current_prefix, ir) {
+            (OpcodePrefix::None, 0xdd) => Some(OpcodePrefix::Dd),
+            (OpcodePrefix::None, 0xfd) => Some(OpcodePrefix::Fd),
+            (OpcodePrefix::None, 0xcb) => Some(OpcodePrefix::Cb),
+            (OpcodePrefix::None, 0xed) => Some(OpcodePrefix::Ed),
+            (OpcodePrefix::Dd, 0xcb) => Some(OpcodePrefix::DdCb),
+            (OpcodePrefix::Fd, 0xcb) => Some(OpcodePrefix::FdCb),
             // A DD/FD prefix followed by another prefix: the first one was only its own M1 (4
             // T-states), the new one starts afresh - `FD DD 21 nn nn` is `LD IX,nnnn`, `DD ED
             // 44` is `NEG` (Zilog's Z80 user manual; RE-WIRED's loader starts with `FD DD 21`).
-            0xdd | 0xfd | 0xed if matches!(current_prefix, OpcodePrefix::Dd | OpcodePrefix::Fd) => {
+            (OpcodePrefix::Dd | OpcodePrefix::Fd, 0xdd) => Some(OpcodePrefix::Dd),
+            (OpcodePrefix::Dd | OpcodePrefix::Fd, 0xfd) => Some(OpcodePrefix::Fd),
+            (OpcodePrefix::Dd | OpcodePrefix::Fd, 0xed) => Some(OpcodePrefix::Ed),
+            _ => None,
+        };
+        if let Some(page) = page {
+            let after_index_prefix = matches!(current_prefix, OpcodePrefix::Dd | OpcodePrefix::Fd);
+            // A non-ED first byte breaks a pending SSM pair (see SSM-STANDARD-EN.pdf). ED itself
+            // does not, as the first byte: it may open the second half of the pair.
+            if ir != 0xed || after_index_prefix {
                 self.pending_ssm_low = None;
-                let prefix = match self.ir.get() {
-                    0xdd => OpcodePrefix::Dd,
-                    0xfd => OpcodePrefix::Fd,
-                    _ => OpcodePrefix::Ed,
-                };
-                self.next_state = MCycle::FetchOpcode(TState::T1, 0, prefix);
-                // (the cycles of the instruction are counted from the new prefix)
+            }
+            // (after DD or FD, the cycles of the instruction are counted from the new prefix)
+            if after_index_prefix && ir != 0xcb {
                 self.bus_cycles = 0;
-                false
             }
-            0xcb if matches!(
-                current_prefix,
-                OpcodePrefix::None | OpcodePrefix::Dd | OpcodePrefix::Fd
-            ) =>
+            self.next_state = MCycle::FetchOpcode(TState::T1, 0, page);
+            return false;
+        }
+
+        // SSM (ScreenShot Management) detection: an ED-prefixed
+        // suffix feeds the ED/ED pair detector; any other fully
+        // decoded instruction (no ED prefix at all) breaks a
+        // pending pair. See SSM-STANDARD-EN.pdf.
+        if current_prefix == OpcodePrefix::Ed {
+            self.detect_ssm(self.ir.get());
+        } else {
+            self.pending_ssm_low = None;
+        }
+
+        // Indexed opcodes  need to be exchanged
+        if current_prefix.is_for_indexed_opcode() {
+            let z = self.reg8(Reg8::Z).value();
+            let ir = self.ir.value();
+            self.reg8_mut(Reg8::Z).set(ir);
+            self.ir.set(z);
+        }
+
+        // Get the number of additional bytes to read as well as the information for the next cycles
+        self.instr_prefix = current_prefix;
+        self.instr_op = self.ir.get();
+        self.opcode_information = Some(current_prefix.opcode_information(self.ir.get()));
+        let opcode_information = self.opcode_information.as_ref().unwrap();
+        self.decoded = true;
+        self.branch_taken = match opcode_information.flag_test {
+            Some(flag) => self.test_flag(flag),
+            None => true,
+        };
+
+        //dbg!(opcode_information);
+
+        if opcode_information.fetch_finished() || current_prefix.is_for_indexed_opcode() {
+            if let (true, Some(test)) =
+                (opcode_information.conditional_ret, opcode_information.flag_test)
             {
-                self.pending_ssm_low = None;
-                match current_prefix {
-                    OpcodePrefix::None => {
-                        self.next_state = MCycle::FetchOpcode(TState::T1, 0, OpcodePrefix::Cb);
-                    }
-                    OpcodePrefix::Dd => {
-                        self.next_state = MCycle::FetchOpcode(TState::T1, 0, OpcodePrefix::DdCb);
-                    }
-                    OpcodePrefix::Fd => {
-                        self.next_state = MCycle::FetchOpcode(TState::T1, 0, OpcodePrefix::FdCb);
-                    }
-                    _ => unreachable!(),
-                };
-                false
-            }
-            0xed if current_prefix == OpcodePrefix::None => {
-                self.next_state = MCycle::FetchOpcode(TState::T1, 0, OpcodePrefix::Ed);
-                false
+                self.branch_taken = self.test_flag(test);
+                if !self.test_flag(test) {
+                    self.next_state = MCycle::new_fake(1);
+                    return false;
+                } else {
+                    self.next_state = MCycle::Read(TState::T1, 0);
+                    return false;
+                }
             }
 
-            _ => {
-                // SSM (ScreenShot Management) detection: an ED-prefixed
-                // suffix feeds the ED/ED pair detector; any other fully
-                // decoded instruction (no ED prefix at all) breaks a
-                // pending pair. See SSM-STANDARD-EN.pdf.
-                if current_prefix == OpcodePrefix::Ed {
-                    self.detect_ssm(self.ir.get());
-                } else {
-                    self.pending_ssm_low = None;
-                }
-
-                // Indexed opcodes  need to be exchanged
-                if current_prefix.is_for_indexed_opcode() {
-                    let z = self.reg8(Reg8::Z).value();
-                    let ir = self.ir.value();
-                    self.reg8_mut(Reg8::Z).set(ir);
-                    self.ir.set(z);
-                }
-
-                // Get the number of additional bytes to read as well as the information for the next cycles
-                self.instr_prefix = current_prefix;
-                self.instr_op = self.ir.get();
-                self.opcode_information = Some(current_prefix.opcode_information(self.ir.get()));
-                let opcode_information = self.opcode_information.as_ref().unwrap();
-                self.decoded = true;
-                self.branch_taken = match opcode_information.flag_test {
-                    Some(flag) => self.test_flag(flag),
-                    None => true,
-                };
-
-                //dbg!(opcode_information);
-
-                if opcode_information.fetch_finished() || current_prefix.is_for_indexed_opcode() {
-                    if let (true, Some(test)) =
-                        (opcode_information.conditional_ret, opcode_information.flag_test)
-                    {
-                        self.branch_taken = self.test_flag(test);
-                        if !self.test_flag(test) {
-                            self.next_state = MCycle::new_fake(1);
-                            return false;
-                        } else {
-                            self.next_state = MCycle::Read(TState::T1, 0);
-                            return false;
-                        }
-                    }
-
-                    if opcode_information.expect_read() {
-                        if opcode_information.read_from_pins {
-                            self.next_state = self.input_start_state();
-                        } else {
-                            self.next_state = MCycle::Read(TState::T1, 0);
-                        }
-                        false
-                    } else if opcode_information.expect_write() {
-                        if opcode_information.write_to_pins {
-                            self.next_state = MCycle::Output(TState::T1, 0);
-                        } else {
-                            self.next_state = MCycle::Write(TState::T1, 0);
-                        }
-                        false
-                    } else {
-                        // Start a new opcode
-                        self.next_state = MCycle::FetchOpcode(TState::T1, 0, OpcodePrefix::None);
-                        true
-                    }
-                } else {
-                    // continue to read the bytes for the current opcode
-                    self.next_state = MCycle::FetchOpcode(TState::T1, 1, current_prefix);
+            match Self::first_bus_cycle(opcode_information) {
+                Some(cycle) => {
+                    self.next_state = cycle;
                     false
                 }
+                None => {
+                    // Start a new opcode
+                    self.next_state = MCycle::NEW_OPCODE;
+                    true
+                }
             }
+        } else {
+            // continue to read the bytes for the current opcode
+            self.next_state = MCycle::FetchOpcode(TState::T1, 1, current_prefix);
+            false
         }
     }
 
@@ -1690,7 +1669,7 @@ impl Z80 {
         /*
         && matches!(
             self.next_state,
-            MCycle::FetchOpcode(TState::T1, 0, OpcodePrefix::None)
+            MCycle::NEW_OPCODE
         )*/ /* this test was a nonsense and wrong, it is up to the caller to be sure to call it at the right time*/
         {
             //dbg!("z80 treat interrupt request");
@@ -2204,12 +2183,7 @@ impl Chip for Z80 {
                 self.cycle_done();
             }
         }
-        if self.idle_t == 0
-            && matches!(
-                self.next_state,
-                MCycle::FetchOpcode(TState::T1, 0, OpcodePrefix::None)
-            )
-        {
+        if self.idle_t == 0 && self.next_state.is_new_opcode() {
             self.interrupt_response = false;
             self.bus_cycles = 0;
             self.decoded = false;
@@ -2417,18 +2391,8 @@ impl Z80 {
                                 self.memptr = self.wz.value();
                             }
                             self.instruction_finished();
-                        } else if opcode_information.expect_read() {
-                            if opcode_information.read_from_pins {
-                                self.next_state = self.input_start_state();
-                            } else {
-                                self.next_state = MCycle::Read(TState::T1, 0);
-                            }
-                        } else if opcode_information.expect_write() {
-                            if opcode_information.write_to_pins {
-                                self.next_state = MCycle::Output(TState::T1, 0);
-                            } else {
-                                self.next_state = MCycle::Write(TState::T1, 0);
-                            }
+                        } else if let Some(cycle) = Self::first_bus_cycle(opcode_information) {
+                            self.next_state = cycle;
                         } else {
                             // go back for a new instruction
                             self.execute_step();
@@ -2529,184 +2493,168 @@ impl Z80 {
 
     /// The end of a memory read or of an input: the byte is taken, and the next cycle chosen.
     fn read_cycle_end(&mut self, nb: u8) {
-        {
-            {
-                if self.next_state.is_input() {
-                    let byte = self.get_data_from_pins();
-                    self.store_currently_read_byte(byte, nb);
-                    bemu_base::set_pins!(self, Z80Pin; Neg_IORQ => true, Neg_RD => true);
+        if self.next_state.is_input() {
+            let byte = self.get_data_from_pins();
+            self.store_currently_read_byte(byte, nb);
+            bemu_base::set_pins!(self, Z80Pin; Neg_IORQ => true, Neg_RD => true);
+        }
+        self.post_read_action();
+
+        let opcode_info = self.opcode_information.unwrap();
+        if nb + 1 == opcode_info.nb_bytes_to_read {
+            if 0 != opcode_info.nb_bytes_to_write {
+                if self.must_execute_instruction_in_middle() {
+                    // compute only: `execute_step()` doesn't retire
+                    // the instruction here, the write still follows
+                    self.execute_step();
                 }
-                self.post_read_action();
-
-                let opcode_info = self.opcode_information.unwrap();
-                if nb + 1 == opcode_info.nb_bytes_to_read {
-                    if 0 != opcode_info.nb_bytes_to_write {
-                        if self.must_execute_instruction_in_middle() {
-                            // compute only: `execute_step()` doesn't retire
-                            // the instruction here, the write still follows
-                            self.execute_step();
-                        }
-                        if opcode_info.write_to_pins {
-                            // OUTI/OUTD: the port is written on the 5th microsecond
-                            self.next_state = if self.is_block_output() {
-                                MCycle::IoWait(TState::T1, true)
-                            } else {
-                                MCycle::Output(TState::T1, 0)
-                            };
-                        } else {
-                            self.next_state = MCycle::Write(TState::T1, 0);
-                        }
+                if opcode_info.write_to_pins {
+                    // OUTI/OUTD: the port is written on the 5th microsecond
+                    self.next_state = if self.is_block_output() {
+                        MCycle::IoWait(TState::T1, true)
                     } else {
-                        self.execute_step();
-
-                        // `execute_step()` -> `instruction_finished()` may
-                        // have just accepted a pending interrupt, setting
-                        // `next_state` to `MCycle::new_interruption()`
-                        // (and clearing iff1 as a side effect of doing so).
-                        // That must be preserved here exactly like the
-                        // `Fake(T1, _)` case already is - otherwise the
-                        // interrupt is silently swallowed: iff1 stays
-                        // cleared forever, since the CPU never actually
-                        // reaches the &0038 vector to run the handler that
-                        // would `ei` again.
-                        if !matches!(self.next_state, MCycle::Fake(TState::T1, _))
-                            && !self.next_state.is_interruption()
-                        {
-                            self.next_state =
-                                MCycle::FetchOpcode(TState::T1, 0, OpcodePrefix::None);
-                            // go back for a new instruction
-                        }
-                    }
+                        MCycle::Output(TState::T1, 0)
+                    };
                 } else {
-                    // go to read the next byte
-                    if self.next_state.is_input() {
-                        self.next_state = MCycle::Input(TState::T1, nb + 1);
-                    } else {
-                        self.next_state = MCycle::Read(TState::T1, nb + 1);
-                    }
+                    self.next_state = MCycle::Write(TState::T1, 0);
                 }
+            } else {
+                self.execute_step();
+
+                // `execute_step()` -> `instruction_finished()` may
+                // have just accepted a pending interrupt, setting
+                // `next_state` to `MCycle::new_interruption()`
+                // (and clearing iff1 as a side effect of doing so).
+                // That must be preserved here exactly like the
+                // `Fake(T1, _)` case already is - otherwise the
+                // interrupt is silently swallowed: iff1 stays
+                // cleared forever, since the CPU never actually
+                // reaches the &0038 vector to run the handler that
+                // would `ei` again.
+                if !matches!(self.next_state, MCycle::Fake(TState::T1, _))
+                    && !self.next_state.is_interruption()
+                {
+                    self.next_state = MCycle::NEW_OPCODE;
+                    // go back for a new instruction
+                }
+            }
+        } else {
+            // go to read the next byte
+            if self.next_state.is_input() {
+                self.next_state = MCycle::Input(TState::T1, nb + 1);
+            } else {
+                self.next_state = MCycle::Read(TState::T1, nb + 1);
             }
         }
     }
 
     /// T1 of a memory write or of an output: the address and the data.
     fn write_cycle_start(&mut self, nb: u8) {
-        {
+        let opcode_information = self.opcode_information().unwrap();
+
+        if !opcode_information.compute_between_read_write {
+            // Get the real address to put on the pins
+            let address = if opcode_information.write_on_stack() {
+                let base = self.get_write_address_from_opcode_information();
+                match nb {
+                    0 => base.wrapping_add(1),
+                    1 => base,
+                    _ => unreachable!(),
+                }
+            } else {
+                self.get_write_address_from_opcode_information()
+                    .wrapping_add(nb as u16)
+            };
+            if nb == 0
+                && matches!(
+                    self.opcode_information().unwrap().write_address,
+                    AddressSource::Indexed(_)
+                )
             {
-
-                let opcode_information = self.opcode_information().unwrap();
-
-                if !opcode_information.compute_between_read_write {
-                    // Get the real address to put on the pins
-                    let address = if opcode_information.write_on_stack() {
-                        let base = self.get_write_address_from_opcode_information();
-                        match nb {
-                            0 => base.wrapping_add(1),
-                            1 => base,
-                            _ => unreachable!(),
-                        }
-                    } else {
-                        self.get_write_address_from_opcode_information()
-                            .wrapping_add(nb as u16)
-                    };
-                    if nb == 0
-                        && matches!(
-                            self.opcode_information().unwrap().write_address,
-                            AddressSource::Indexed(_)
-                        )
-                    {
-                        self.memptr = address;
-                    }
-                    //eprintln!("Write in 0x{:x}", address);
-                    self.set_address_on_pins(address);
-                } else {
-                    // address is already at the right place
-                    // to compute it once again will provide false information
-                }
-
-                debug_assert!(self.get_pin(self.next_state.write_pin_type().unwrap()));
-                debug_assert!(self.get_pin(Z80Pin::Neg_RD));
-                debug_assert!(self.get_pin(Z80Pin::Neg_WR));
-
-                // For memory writes, MREQ becomes active one T-state before WR.
-                // I/O writes assert IORQ and WR together on T1: the effect of an
-                // OUT lands on the start of the 3rd (OUT (C),r8 / OUT (n),A) or
-                // 5th (OUTI/OUTD) microsecond of the instruction (ACCC 4.4.3).
-                if !self.next_state.is_output() {
-                    self.off(self.next_state.write_pin_type().unwrap());
-                }
-
-                // Preload the data bus before WR is asserted.
-                let byte = self.get_byte_to_write_from_opcode_information(nb);
-                self.set_data_on_pins(byte);
-
-                self.next_state.inc_state();
+                self.memptr = address;
             }
+            //eprintln!("Write in 0x{:x}", address);
+            self.set_address_on_pins(address);
+        } else {
+            // address is already at the right place
+            // to compute it once again will provide false information
         }
+
+        debug_assert!(self.get_pin(self.next_state.write_pin_type().unwrap()));
+        debug_assert!(self.get_pin(Z80Pin::Neg_RD));
+        debug_assert!(self.get_pin(Z80Pin::Neg_WR));
+
+        // For memory writes, MREQ becomes active one T-state before WR.
+        // I/O writes assert IORQ and WR together on T1: the effect of an
+        // OUT lands on the start of the 3rd (OUT (C),r8 / OUT (n),A) or
+        // 5th (OUTI/OUTD) microsecond of the instruction (ACCC 4.4.3).
+        if !self.next_state.is_output() {
+            self.off(self.next_state.write_pin_type().unwrap());
+        }
+
+        // Preload the data bus before WR is asserted.
+        let byte = self.get_byte_to_write_from_opcode_information(nb);
+        self.set_data_on_pins(byte);
+
+        self.next_state.inc_state();
     }
 
     /// The end of a memory write or of an output: the next cycle is chosen.
     fn write_cycle_end(&mut self, nb: u8) {
-        {
-            {
-                if !self.next_state.is_output() {
-                    bemu_base::set_pins!(self, Z80Pin; Neg_MREQ => true, Neg_WR => true);
+        if !self.next_state.is_output() {
+            bemu_base::set_pins!(self, Z80Pin; Neg_MREQ => true, Neg_WR => true);
+        }
+
+        if nb == self.opcode_information.as_ref().unwrap().nb_bytes_to_write - 1 {
+            // TODO take into account those that do a write after the read (if that exists)
+            if !self.must_execute_instruction_in_middle() {
+                self.execute_step();
+            } else {
+                // Read-modify-write: the compute step already ran
+                // after the read, and this write was the last
+                // M-cycle - the instruction retires now.
+                self.opcode_information = None;
+                // ...unless an internal cycle still follows (RLD,
+                // (IX+d) rotates, RES, SET): a pending interrupt is
+                // only accepted once that cycle is over
+                if self.expect_additional_fake_cycle == 0 {
+                    self.instruction_finished();
                 }
-
-                if nb == self.opcode_information.as_ref().unwrap().nb_bytes_to_write - 1 {
-                    // TODO take into account those that do a write after the read (if that exists)
-                    if !self.must_execute_instruction_in_middle() {
-                        self.execute_step();
-                    } else {
-                        // Read-modify-write: the compute step already ran
-                        // after the read, and this write was the last
-                        // M-cycle - the instruction retires now.
-                        self.opcode_information = None;
-                        // ...unless an internal cycle still follows (RLD,
-                        // (IX+d) rotates, RES, SET): a pending interrupt is
-                        // only accepted once that cycle is over
-                        if self.expect_additional_fake_cycle == 0 {
-                            self.instruction_finished();
-                        }
-                    }
-                    if self.im2_stage == 1 {
-                        // IM 2: the return address is pushed, now fetch the
-                        // handler address at I<<8 | #FF (a RET that reads
-                        // there instead of the stack)
-                        self.im2_stage = 2;
-                        self.opcode_information = Some(OpcodePrefix::None.opcode_information(0xc9));
-                        self.ir.set(0xc9);
-                        self.next_state = MCycle::Read(TState::T1, 0);
-                        // (the response goes on: it ends after the two reads)
-                        self.finish_pending = false;
-                    }
-                    // See the matching comment in the `Read`/`Input` T4
-                    // handler: `execute_step()` may have just accepted a
-                    // pending interrupt via `instruction_finished()`, and
-                    // that must not be overwritten here either.
-                    if self.im2_stage != 2
-                        && !matches!(self.next_state, MCycle::Fake(TState::T1, _))
-                        && !self.next_state.is_interruption()
-                    {
-                        if self.expect_additional_fake_cycle > 0 {
-                            self.next_state = MCycle::new_fake(self.expect_additional_fake_cycle);
-                        } else {
-                            self.next_state =
-                                MCycle::FetchOpcode(TState::T1, 0, OpcodePrefix::None);
-                        }
-                    }
-
-                    // go back for a new instruction
+            }
+            if self.im2_stage == 1 {
+                // IM 2: the return address is pushed, now fetch the
+                // handler address at I<<8 | #FF (a RET that reads
+                // there instead of the stack)
+                self.im2_stage = 2;
+                self.opcode_information = Some(OpcodePrefix::None.opcode_information(0xc9));
+                self.ir.set(0xc9);
+                self.next_state = MCycle::Read(TState::T1, 0);
+                // (the response goes on: it ends after the two reads)
+                self.finish_pending = false;
+            }
+            // See the matching comment in the `Read`/`Input` T4
+            // handler: `execute_step()` may have just accepted a
+            // pending interrupt via `instruction_finished()`, and
+            // that must not be overwritten here either.
+            if self.im2_stage != 2
+                && !matches!(self.next_state, MCycle::Fake(TState::T1, _))
+                && !self.next_state.is_interruption()
+            {
+                if self.expect_additional_fake_cycle > 0 {
+                    self.next_state = MCycle::new_fake(self.expect_additional_fake_cycle);
                 } else {
-                    // go to write the next byte
-                    if self.next_state.is_output() {
-                        self.next_state = MCycle::Output(TState::T1, nb + 1);
-                    } else {
-                        self.next_state = MCycle::Write(TState::T1, nb + 1);
-                    }
+                    self.next_state = MCycle::NEW_OPCODE;
                 }
             }
 
+            // go back for a new instruction
+        } else {
+            // go to write the next byte
+            if self.next_state.is_output() {
+                self.next_state = MCycle::Output(TState::T1, nb + 1);
+            } else {
+                self.next_state = MCycle::Write(TState::T1, nb + 1);
+            }
         }
     }
 }
@@ -2720,7 +2668,7 @@ impl Z80 {
             Neg_RD => true, Neg_M1 => true, Neg_RFSH => true,
         );
 
-        self.next_state = MCycle::FetchOpcode(TState::T1, 0, OpcodePrefix::None);
+        self.next_state = MCycle::NEW_OPCODE;
         self.idle_t = 0;
         self.finish_pending = false;
         self.bus_cycles = 0;
@@ -2955,10 +2903,7 @@ mod test {
         cpu.set_pin(Z80Pin::Neg_WR, true);
 
         // Get opcode
-        assert_eq!(
-            cpu.next_state,
-            MCycle::FetchOpcode(TState::T1, 0, OpcodePrefix::None)
-        );
+        assert_eq!(cpu.next_state, MCycle::NEW_OPCODE);
         cpu.tick();
         cpu.set_data_on_pins(0x32);
         cpu.tick();
@@ -3022,10 +2967,7 @@ mod test {
 
         //next opcode
 
-        assert_eq!(
-            cpu.next_state,
-            MCycle::FetchOpcode(TState::T1, 0, OpcodePrefix::None)
-        );
+        assert_eq!(cpu.next_state, MCycle::NEW_OPCODE);
     }
 
     #[test]
@@ -3087,10 +3029,7 @@ mod test {
         cpu.set_pin(Z80Pin::Neg_IORQ, true);
         cpu.set_pin(Z80Pin::Neg_WR, true);
 
-        assert_eq!(
-            cpu.next_state,
-            MCycle::FetchOpcode(TState::T1, 0, OpcodePrefix::None)
-        );
+        assert_eq!(cpu.next_state, MCycle::NEW_OPCODE);
 
         cpu.reg8_mut(Reg8::A).set(0x12);
         assert_eq!(cpu.reg8(Reg8::A).get(), 0x12);
@@ -3139,10 +3078,7 @@ mod test {
         cpu.set_pin(Z80Pin::Neg_WR, true);
 
         assert!(cpu.is_activated());
-        assert_eq!(
-            cpu.next_state,
-            MCycle::FetchOpcode(TState::T1, 0, OpcodePrefix::None)
-        );
+        assert_eq!(cpu.next_state, MCycle::NEW_OPCODE);
         cpu.tick();
         let addr = cpu.get_address_from_pins();
         assert_eq!(addr, pc_base);
@@ -3190,10 +3126,7 @@ mod test {
         );
 
         cpu.tick();
-        assert_eq!(
-            cpu.next_state,
-            MCycle::FetchOpcode(TState::T1, 0, OpcodePrefix::None)
-        );
+        assert_eq!(cpu.next_state, MCycle::NEW_OPCODE);
     }
 
     fn test_byte_FetchOpcodeRead(cpu: &mut Z80, byte: u8, data: u8) {
@@ -3208,10 +3141,7 @@ mod test {
         cpu.set_pin(Z80Pin::Neg_IORQ, true);
         cpu.set_pin(Z80Pin::Neg_WR, true);
 
-        assert_eq!(
-            cpu.next_state,
-            MCycle::FetchOpcode(TState::T1, 0, OpcodePrefix::None)
-        );
+        assert_eq!(cpu.next_state, MCycle::NEW_OPCODE);
         cpu.tick();
         let addr = cpu.get_address_from_pins();
         assert_eq!(addr, pc_base);
@@ -3282,10 +3212,7 @@ mod test {
         cpu.set_pin(Z80Pin::Neg_IORQ, true);
         cpu.set_pin(Z80Pin::Neg_WR, true);
 
-        assert_eq!(
-            cpu.next_state,
-            MCycle::FetchOpcode(TState::T1, 0, OpcodePrefix::None)
-        );
+        assert_eq!(cpu.next_state, MCycle::NEW_OPCODE);
         cpu.tick();
         let addr = cpu.get_address_from_pins();
         assert_eq!(addr, pc_base);
@@ -3361,10 +3288,7 @@ mod test {
         cpu.set_pin(Z80Pin::Neg_IORQ, true);
         cpu.set_pin(Z80Pin::Neg_WR, true);
 
-        assert_eq!(
-            cpu.next_state,
-            MCycle::FetchOpcode(TState::T1, 0, OpcodePrefix::None)
-        );
+        assert_eq!(cpu.next_state, MCycle::NEW_OPCODE);
         cpu.tick();
         let addr = cpu.get_address_from_pins();
         assert_eq!(addr, pc_base);
@@ -3462,10 +3386,7 @@ mod test {
 
         // (the operand byte is a memory read: its T3 ends it)
         cpu.tick();
-        assert_eq!(
-            cpu.next_state,
-            MCycle::FetchOpcode(TState::T1, 0, OpcodePrefix::None)
-        );
+        assert_eq!(cpu.next_state, MCycle::NEW_OPCODE);
     }
 
     fn test_byte_FetchOpcode_prefix(cpu: &mut Z80, byte1: u8, byte2: u8) {
@@ -3485,10 +3406,7 @@ mod test {
         cpu.set_pin(Z80Pin::Neg_IORQ, true);
         cpu.set_pin(Z80Pin::Neg_WR, true);
 
-        assert_eq!(
-            cpu.next_state,
-            MCycle::FetchOpcode(TState::T1, 0, OpcodePrefix::None)
-        );
+        assert_eq!(cpu.next_state, MCycle::NEW_OPCODE);
         cpu.tick();
         let addr = cpu.get_address_from_pins();
         assert_eq!(addr, pc_base);
@@ -3573,10 +3491,7 @@ mod test {
         assert_eq!(cpu.next_state, MCycle::FetchOpcode(TState::T4, 0, prefix));
 
         cpu.tick();
-        assert_eq!(
-            cpu.next_state,
-            MCycle::FetchOpcode(TState::T1, 0, OpcodePrefix::None)
-        );
+        assert_eq!(cpu.next_state, MCycle::NEW_OPCODE);
     }
 
     #[test]
