@@ -1025,7 +1025,7 @@ impl<V: VideoChips> Board<V> {
         port.set_byte_on_pins(ExpansionPin::A0, address as u8);
         port.set_byte_on_pins(ExpansionPin::A8, (address >> 8) as u8);
         port.set_byte_on_pins(ExpansionPin::D0, cpu.get_data_from_pins());
-        for (pin, level) in [
+        port.set_pins([
             (ExpansionPin::Neg_MREQ, cpu.get_pin(Z80Pin::Neg_MREQ)),
             (ExpansionPin::Neg_M1, cpu.get_pin(Z80Pin::Neg_M1)),
             (ExpansionPin::Neg_RFSH, cpu.get_pin(Z80Pin::Neg_RFSH)),
@@ -1038,9 +1038,7 @@ impl<V: VideoChips> Board<V> {
             (ExpansionPin::Neg_RAMRD, ramrd),
             (ExpansionPin::CURSOR, cursor),
             (ExpansionPin::CLK4, cpu.get_pin(Z80Pin::Neg_CLK)),
-        ] {
-            port.set_pin(pin, level);
-        }
+        ]);
         port.tick();
         // /NMI: the CPU latches its falling edge
         self.cpu.set_nmi_line(port.get_pin(ExpansionPin::Neg_NMI));
@@ -1416,12 +1414,12 @@ impl<V: VideoChips> Board<V> {
             let video = self.video_read;
             let cpu = &self.cpu;
             let ga = self.video.ga_mut();
-            ga.set_pin(GaPin::Neg_M1, cpu.get_pin(Z80Pin::Neg_M1));
-            ga.set_pin(GaPin::Neg_IORQ, cpu.get_pin(Z80Pin::Neg_IORQ));
-            ga.set_pin(GaPin::Neg_RD, cpu.get_pin(Z80Pin::Neg_RD));
-            ga.set_pin(GaPin::Neg_MREQ, cpu.get_pin(Z80Pin::Neg_MREQ));
-            ga.set_pin(GaPin::A15, cpu.get_pin(Z80Pin::A15));
-            ga.set_pin(GaPin::A14, cpu.get_pin(Z80Pin::A14));
+            sync_pins(
+                cpu,
+                &[Z80Pin::Neg_M1, Z80Pin::Neg_IORQ, Z80Pin::Neg_RD, Z80Pin::Neg_MREQ, Z80Pin::A15, Z80Pin::A14],
+                ga,
+                &[GaPin::Neg_M1, GaPin::Neg_IORQ, GaPin::Neg_RD, GaPin::Neg_MREQ, GaPin::A15, GaPin::A14],
+            );
             // the 74LS244 puts the Z80's byte on the RAM's side of the bus while the Gate Array
             // enables it; the RAM's (video) byte is there otherwise
             let bus = if ga.get_pin(GaPin::Neg_244E) {

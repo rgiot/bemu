@@ -1078,7 +1078,7 @@ impl<V: GaKind> Ga<V> {
     /// The output pins from the chip's state. Done after its clock, and after any change no
     /// pin made (a snapshot, the debugger, the CPC+'s raster interrupt).
     fn drive_outputs(&mut self) {
-        let levels = [
+        self.set_pins([
             (GaPin::CCLK, self.cclk()),
             (GaPin::PHI, self.phi()),
             (GaPin::READY, self.ready()),
@@ -1092,10 +1092,7 @@ impl<V: GaKind> Ga<V> {
             (GaPin::Neg_CPU, self.cpu_n()),
             (GaPin::Neg_244E, self.e244_n()),
             (GaPin::Neg_SYNC, self.sync_n()),
-        ];
-        for (pin, level) in levels {
-            self.set_pin(pin, level);
-        }
+        ]);
     }
 
     /// The /INT pin: it falls once the interrupt counter has rippled (see

@@ -95,6 +95,23 @@ pub trait Chip {
         self.pins_buffer_mut().set(pin.into(), value);
     }
 
+    /// Set several pins at once: their mask and their levels are gathered, then the word is
+    /// written once. With the pins constant (the usual case) the mask is folded at compile
+    /// time and each level costs a shift and an OR, with no branch. (The pin-to-pin copies
+    /// between two chips are [`sync_pins`]'s.)
+    #[inline(always)]
+    fn set_pins<const N: usize>(&mut self, levels: [(Self::PinType, bool); N]) {
+        let (mut mask, mut bits) = (0_u64, 0_u64);
+        for (pin, level) in levels {
+            let pin: u64 = pin.into();
+            debug_assert_eq!(pin.count_ones(), 1);
+            mask |= pin;
+            bits |= pin & u64::from(level).wrapping_neg();
+        }
+        let buffer = &mut self.pins_buffer_mut().1;
+        *buffer = (*buffer & !mask) | bits;
+    }
+
     fn off(&mut self, pin: Self::PinType) {
         self.set_pin(pin, false);
     }
@@ -394,6 +411,17 @@ mod test {
             chip.get_value_from_pins(&[MyChipPin::A, MyChipPin::B, MyChipPin::C]),
             0b010
         );
+    }
+
+    /// `set_pins` sets the pins listed, keeps the others.
+    #[test]
+    fn set_pins_sets_the_pins_listed_only() {
+        let mut chip = MyChip::default();
+        chip.set_pin(MyChipPin::C, true);
+        chip.set_pins([(MyChipPin::A, true), (MyChipPin::B, false)]);
+        assert_eq!(chip.pins.1, 0b101);
+        chip.set_pins([(MyChipPin::A, false), (MyChipPin::B, true)]);
+        assert_eq!(chip.pins.1, 0b110);
     }
 
     #[test]

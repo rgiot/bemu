@@ -458,7 +458,7 @@ impl ExpansionPort {
     /// electrical levels), for the cards' tests.
     pub fn tick_with(&mut self, cpc: CpcSide) {
         self.save_pins_state();
-        let levels = [
+        self.set_pins([
             (ExpansionPin::Neg_MREQ, cpc.mreq),
             (ExpansionPin::Neg_M1, cpc.m1),
             (ExpansionPin::Neg_RFSH, cpc.rfsh),
@@ -471,13 +471,10 @@ impl ExpansionPort {
             (ExpansionPin::Neg_RAMRD, cpc.ramrd),
             (ExpansionPin::CURSOR, cpc.cursor),
             (ExpansionPin::CLK4, cpc.clk4),
-        ];
+        ]);
         self.set_byte_on_pins(ExpansionPin::A0, cpc.address as u8);
         self.set_byte_on_pins(ExpansionPin::A8, (cpc.address >> 8) as u8);
         self.set_byte_on_pins(ExpansionPin::D0, cpc.data);
-        for (pin, level) in levels {
-            self.set_pin(pin, level);
-        }
         self.tick();
     }
 
