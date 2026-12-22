@@ -92,12 +92,31 @@ impl DisplayMode {
         }
     }
 
-    /// The monitor the picture is of: a GT64/GT65 takes its sync and black on the LUM output
-    /// (see [`bemu_core::monitor::MonitorModel`]); the others are shown as a CTM 644 sees the CPC.
-    pub fn monitor_model(self) -> bemu_core::monitor::MonitorModel {
+    /// A monitor the picture is of, one model for each tube (see
+    /// [`bemu_core::monitor::MonitorModel`]: a GT64/GT65 takes its sync and black on the LUM
+    /// output). The raw picture is no monitor of its own: it is what the beam of a CTM 644
+    /// draws, shown without its tube. The model is chosen here, once: the monitor made is
+    /// compiled for it.
+    pub fn monitor(self) -> Box<dyn bemu_core::monitor::AnyMonitor> {
+        use bemu_core::monitor::{AtariColor, Ctm644, Gt65, Mm12, MonitorOf, Trinitron};
         match self {
-            Self::Crt(CrtProfile::Gt65) => bemu_core::monitor::MonitorModel::Gt65,
-            _ => bemu_core::monitor::MonitorModel::Ctm644,
+            Self::Raw | Self::Crt(CrtProfile::Ctm644) => Box::new(MonitorOf::<Ctm644>::default()),
+            Self::Crt(CrtProfile::Trinitron) => Box::new(MonitorOf::<Trinitron>::default()),
+            Self::Crt(CrtProfile::Gt65) => Box::new(MonitorOf::<Gt65>::default()),
+            Self::Crt(CrtProfile::Mm12) => Box::new(MonitorOf::<Mm12>::default()),
+            Self::Crt(CrtProfile::AtariColor) => Box::new(MonitorOf::<AtariColor>::default()),
+        }
+    }
+
+    /// The name of [`Self::monitor`]'s model: two displays of the same name share a monitor.
+    pub fn monitor_name(self) -> &'static str {
+        use bemu_core::monitor::{AtariColor, Ctm644, Gt65, Mm12, MonitorModel, Trinitron};
+        match self {
+            Self::Raw | Self::Crt(CrtProfile::Ctm644) => Ctm644::NAME,
+            Self::Crt(CrtProfile::Trinitron) => Trinitron::NAME,
+            Self::Crt(CrtProfile::Gt65) => Gt65::NAME,
+            Self::Crt(CrtProfile::Mm12) => Mm12::NAME,
+            Self::Crt(CrtProfile::AtariColor) => AtariColor::NAME,
         }
     }
 
@@ -301,6 +320,21 @@ mod test {
             Ok(DisplayMode::Crt(CrtProfile::Mm12))
         );
         assert!("nope".parse::<DisplayMode>().is_err());
+    }
+
+    #[test]
+    fn each_tube_has_its_monitor_and_raw_is_the_ctm() {
+        let mut names = Vec::new();
+        let mut mode = DisplayMode::Raw.next();
+        while mode != DisplayMode::Raw {
+            assert_eq!(mode.monitor().model_name(), mode.monitor_name());
+            assert!(!names.contains(&mode.monitor_name()), "{mode:?}");
+            names.push(mode.monitor_name());
+            mode = mode.next();
+        }
+        assert_eq!(names.len(), 5);
+        assert_eq!(DisplayMode::Raw.monitor_name(), "CTM 644");
+        assert_eq!(DisplayMode::Raw.monitor().model_name(), "CTM 644");
     }
 
     #[test]

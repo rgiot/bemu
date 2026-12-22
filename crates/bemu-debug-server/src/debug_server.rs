@@ -61,7 +61,7 @@ use bemu_debug::breakpoints::{
 };
 use bemu_chips::keyboard::CpcKey;
 use bemu_chips::memory::PhysicalAddress;
-use bemu_core::monitor::Monitor;
+use bemu_core::monitor::AnyMonitor;
 use bemu_core::motherboard::{AccessMaps, BusAccess, BusAccessKind, Motherboard, SyncKind, NOPS_PER_FRAME};
 use bemu_chips::z80::{HasValue, InterruptMode, Reg16, Reg8};
 
@@ -268,7 +268,7 @@ pub struct Beam {
 
 impl Beam {
     /// Where `monitor`'s beam is, and the origin of its cropped picture.
-    pub fn of(monitor: &Monitor) -> Self {
+    pub fn of(monitor: &dyn AnyMonitor) -> Self {
         let (x, line) = monitor.beam();
         let (crop_x, crop_y) = monitor.crop_origin();
         Self {
@@ -816,8 +816,8 @@ impl DebugServer {
 
     /// [`Self::poll`], with the monitor drawing the picture: a screenshot
     /// can then show the frame being drawn (`live=1`) and the whole frame
-    /// (`crop=0`, see [`Monitor::keep_full_frames`]).
-    pub fn poll_with(&mut self, motherboard: &mut Motherboard, monitor: Option<&Monitor>) {
+    /// (`crop=0`, see [`bemu_core::monitor::ExactMonitor`]).
+    pub fn poll_with(&mut self, motherboard: &mut Motherboard, monitor: Option<&dyn AnyMonitor>) {
         while let Ok((request, reply)) = self.requests.try_recv() {
             let response = self.handle_with(&request, motherboard, monitor);
             let _ = reply.send(response);
@@ -2083,7 +2083,7 @@ impl DebugServer {
         &mut self,
         request: &ApiRequest,
         motherboard: &mut Motherboard,
-        monitor: Option<&Monitor>,
+        monitor: Option<&dyn AnyMonitor>,
     ) -> ApiResponse {
         let Some(route) = ROUTES.iter().find(|route| route.path == request.path) else {
             return ApiResponse::json(404, json!({ "error": "not found", "path": request.path }));
@@ -3291,7 +3291,7 @@ impl DebugServer {
     ///
     /// `crop=0` and `live=1` need the monitor (the emulator's loop, not a
     /// bare `handle`).
-    fn screenshot(&self, request: &ApiRequest, monitor: Option<&Monitor>) -> ApiResult {
+    fn screenshot(&self, request: &ApiRequest, monitor: Option<&dyn AnyMonitor>) -> ApiResult {
         let query: ScreenshotQuery = query_as(request)?;
         let crop = flag(query.crop, true);
         let live = flag(query.live, self.paused);
@@ -3306,14 +3306,14 @@ impl DebugServer {
         let settled = if crop {
             self.last_frame.as_ref()
         } else {
-            monitor.and_then(Monitor::full_frame)
+            monitor.and_then(|monitor| monitor.full_frame())
         };
         let drawing = match (live, monitor) {
             (true, Some(monitor)) if crop => Some(monitor.image_in_progress()),
             (true, Some(monitor)) => monitor.full_frame_in_progress(),
             _ => None,
         };
-        if !crop && monitor.and_then(Monitor::full_frame_in_progress).is_none() {
+        if !crop && monitor.and_then(|monitor| monitor.full_frame_in_progress()).is_none() {
             return Ok(ApiResponse::json(
                 503,
                 json!({ "error": "whole frames are not kept here (crop=0 needs the emulator's monitor)" }),
