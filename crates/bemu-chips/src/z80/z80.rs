@@ -2791,13 +2791,74 @@ impl DataChip for Z80 {
     }
 }
 
-impl WriteAddressChip for Z80 {}
+// The buses in one operation each, instead of a pin at a time: the pins are numbered as on the
+// package, so A15-A11 are bits 4-0 of the pin word in that order, A10-A0 bits 20-30 in the
+// reverse order, and the data bus bits 6-14 around VCC (bit 10).
+const ADDRESS_HIGH_PINS: u64 = 0x1f;
+const ADDRESS_LOW_PINS: u64 = 0x7ff << 20;
+const DATA_PINS: u64 = 0x7bc0;
 
-impl ReadAddressChip for Z80 {}
+/// The pins of a bus, as one mask.
+const fn pins_mask<const N: usize>(pins: &[Z80Pin; N]) -> u64 {
+    let mut mask = 0;
+    let mut i = 0;
+    while i < N {
+        mask |= pins[i] as u64;
+        i += 1;
+    }
+    mask
+}
+const _: () = assert!(pins_mask(&PIN_ADDRESS_BUS) == ADDRESS_HIGH_PINS | ADDRESS_LOW_PINS);
+const _: () = assert!(pins_mask(&Z80_PIN_DATA_BUS) == DATA_PINS);
+const _: () = assert!(Z80Pin::A11 as u64 == 1 << 0 && Z80Pin::A15 as u64 == 1 << 4);
+const _: () = assert!(Z80Pin::A10 as u64 == 1 << 20 && Z80Pin::A0 as u64 == 1 << 30);
 
-impl WriteDataChip for Z80 {}
+impl WriteAddressChip for Z80 {
+    #[inline]
+    fn set_address_on_pins(&mut self, addr: u16) {
+        // (reversed over 32 bits, A0 is bit 31 and A10 bit 21: one too high)
+        let low = u64::from(u32::from(addr).reverse_bits() >> 1) & ADDRESS_LOW_PINS;
+        let pins = &mut self.pins.1;
+        *pins = (*pins & !(ADDRESS_HIGH_PINS | ADDRESS_LOW_PINS)) | u64::from(addr >> 11) | low;
+    }
+}
 
-impl ReadDataChip for Z80 {}
+impl ReadAddressChip for Z80 {
+    #[inline]
+    fn get_address_from_pins(&self) -> u16 {
+        let pins = self.pins.1 as u32;
+        let high = ((pins & ADDRESS_HIGH_PINS as u32) as u16) << 11;
+        high | ((pins << 1).reverse_bits() as u16 & 0x7ff)
+    }
+}
+
+impl WriteDataChip for Z80 {
+    #[inline]
+    fn set_data_on_pins(&mut self, data: u8) {
+        let d = u64::from(data);
+        let bits = (d & 0x03) << 13 // D0, D1
+            | (d & 0x04) << 9 // D2
+            | (d & 0x08) << 4 // D3
+            | (d & 0x10) << 2 // D4
+            | (d & 0x60) << 3 // D5, D6
+            | (d & 0x80) << 5; // D7
+        let pins = &mut self.pins.1;
+        *pins = (*pins & !DATA_PINS) | bits;
+    }
+}
+
+impl ReadDataChip for Z80 {
+    #[inline]
+    fn get_data_from_pins(&self) -> u8 {
+        let p = self.pins.1;
+        ((p >> 13) & 0x03
+            | (p >> 9) & 0x04
+            | (p >> 4) & 0x08
+            | (p >> 2) & 0x10
+            | (p >> 3) & 0x60
+            | (p >> 5) & 0x80) as u8
+    }
+}
 
 impl Chip for Z80 {
     type PinType = Z80Pin;
@@ -3501,6 +3562,35 @@ mod test {
         let mut cpu = Z80::default();
         cpu.set_address_on_pins(0x7F00);
         assert_eq!(cpu.get_address_from_pins(), 0x7F00);
+    }
+
+    /// The buses written and read in one operation are the pins the generic helpers of
+    /// `Chip` write and read one at a time: every address and every byte, the other pins all
+    /// low then all high, the previous state of the pins left alone.
+    #[test]
+    fn the_buses_in_one_operation_are_the_pins_one_at_a_time() {
+        for others in [0u64, u64::MAX] {
+            let mut cpu = Z80::default();
+            let mut reference = Z80::default();
+            for address in 0..=u16::MAX {
+                cpu.pins = (0x1234_5678_9abc_def0, others).into();
+                reference.pins = cpu.pins;
+                cpu.set_address_on_pins(address);
+                reference.set_value_in_pins(address, Z80::pins_address());
+                assert_eq!(cpu.pins, reference.pins, "address {address:#06x}");
+                assert_eq!(cpu.get_address_from_pins(), address);
+                assert_eq!(reference.get_value_from_pins(Z80::pins_address()), address);
+            }
+            for byte in 0..=u8::MAX {
+                cpu.pins = (0x1234_5678_9abc_def0, others).into();
+                reference.pins = cpu.pins;
+                cpu.set_data_on_pins(byte);
+                reference.set_value_in_pins(byte, Z80::pins_data());
+                assert_eq!(cpu.pins, reference.pins, "byte {byte:#04x}");
+                assert_eq!(cpu.get_data_from_pins(), byte);
+                assert_eq!(reference.get_8bit_value_from_pins(Z80::pins_data()), byte);
+            }
+        }
     }
 
     #[test]
