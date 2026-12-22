@@ -1,4 +1,4 @@
-//! `probe_ovfmem <dsk> <wait us> <preview>`: the screen memory of an Overflow preview, as a mode 1 picture
+//! `probe_ovfmem <dsk> <wait us> <preview> <screen base hex>`: the screen memory of an Overflow preview, as a mode 1 picture (/tmp/ovfmem.pgm)
 use bemu::csl_runner::CslRunner;
 
 fn main() {
