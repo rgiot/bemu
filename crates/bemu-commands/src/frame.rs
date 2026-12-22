@@ -199,7 +199,7 @@ pub fn step_back(
         debugger.stepped_back(motherboard, result);
         return true;
     }
-    if matches!(back, Back::Breakpoint | Back::BasicBreakpoint) {
+    if matches!(back, Back::Breakpoint | Back::BasicBreakpoint | Back::Wrote(_)) {
         let refused = match debugger.rewind() {
             None => Some("the machine's past is not kept (Debug > History > Keep the past)"),
             Some(_) if back == Back::Breakpoint && !debugger.has_backward_stops() => {
@@ -279,7 +279,7 @@ pub fn step_back(
                 None => Err("the machine's past is empty".to_owned()),
             }
         }
-        (Some(_), Back::Breakpoint | Back::BasicBreakpoint | Back::Branch(..)) => {
+        (Some(_), Back::Breakpoint | Back::BasicBreakpoint | Back::Branch(..) | Back::Wrote(_)) => {
             unreachable!("made above")
         }
         (Some(timeline), Back::BasicStatement) => back_where(
@@ -399,7 +399,6 @@ fn run_back_on(debugger: &mut DebugServer, motherboard: &mut Motherboard, monito
     // given up (Escape, the button), or the machine run again: back where it started
     let resume = !debugger.paused();
     let given_up = debugger.take_back_cancelled() || resume;
-    let basic = run.back == Back::BasicBreakpoint;
     let result = {
         let Some(timeline) = debugger.rewind() else {
             debugger.stepped_back(motherboard, Err("the machine's past is no longer kept".to_owned()));
@@ -413,10 +412,17 @@ fn run_back_on(debugger: &mut DebugServer, motherboard: &mut Motherboard, monito
                 .seek(motherboard, run.from, &mut drawn)
                 .and(Err("the run back was given up".to_owned()))
         } else {
-            let found = if basic {
-                search_basic_breakpoints(debugger, timeline, motherboard, monitor, &mut run.search)
-            } else {
-                search_breakpoints(debugger, timeline, motherboard, monitor, &mut run.search)
+            let found = match run.back {
+                Back::BasicBreakpoint => {
+                    search_basic_breakpoints(debugger, timeline, motherboard, monitor, &mut run.search)
+                }
+                Back::Wrote(address) => {
+                    let watched = debugger.watches_the_bus();
+                    let found = search_writes(timeline, motherboard, monitor, &mut run.search, address);
+                    motherboard.watch_bus(watched);
+                    found
+                }
+                _ => search_breakpoints(debugger, timeline, motherboard, monitor, &mut run.search),
             };
             let mut drawn = |machine: &mut Motherboard| {
                 step_instruction(machine, monitor);
@@ -428,10 +434,10 @@ fn run_back_on(debugger: &mut DebugServer, motherboard: &mut Motherboard, monito
                     return;
                 }
                 Ok(Some(Some(t_state))) => timeline.seek_or_back(motherboard, t_state, &mut drawn),
-                Ok(Some(None)) => timeline.seek(motherboard, run.from, &mut drawn).and(Err(if basic {
-                    "no BASIC breakpoint stops the program in the past kept".to_owned()
-                } else {
-                    "no breakpoint stops the machine in the past kept".to_owned()
+                Ok(Some(None)) => timeline.seek(motherboard, run.from, &mut drawn).and(Err(match run.back {
+                    Back::BasicBreakpoint => "no BASIC breakpoint stops the program in the past kept".to_owned(),
+                    Back::Wrote(_) => "nothing wrote this byte in the past kept".to_owned(),
+                    _ => "no breakpoint stops the machine in the past kept".to_owned(),
                 })),
                 Err(error) => timeline.seek(motherboard, run.from, &mut drawn).and(Err(error)),
             }
@@ -483,6 +489,44 @@ fn search_breakpoints(
         Some(&wanted),
         BACK_SLICE_T_STATES,
     )
+}
+
+/// A slice of a run back to the last write to `address` (a RAM byte), without the picture when
+/// nothing sees it; the bus watched meanwhile (the caller puts it back as it was).
+#[cfg(feature = "debug")]
+fn search_writes(
+    timeline: &crate::debugger::rewind::Timeline,
+    motherboard: &mut Motherboard,
+    monitor: &mut Monitor,
+    search: &mut crate::debugger::rewind::BackSearch,
+    address: bemu_chips::memory::PhysicalAddress,
+) -> Result<Option<Option<usize>>, String> {
+    let wanted = DebugServer::write_maps(address);
+    let unseen = can_run_unseen(motherboard);
+    motherboard.set_video(!unseen);
+    motherboard.watch_bus(true);
+    // the accesses of the instruction just replayed, and the T-state it ended at
+    let accesses = std::cell::RefCell::new((usize::MAX, Vec::new()));
+    let found = timeline.search_more(
+        search,
+        motherboard,
+        &mut |machine| {
+            if unseen {
+                machine.execute_next_opcode_no_video();
+            } else {
+                step_instruction(machine, monitor);
+            }
+            *accesses.borrow_mut() = (machine.t_state_counter().value(), machine.take_bus_accesses());
+        },
+        &mut |machine| {
+            let accesses = accesses.borrow();
+            accesses.0 == machine.t_state_counter().value() && DebugServer::wrote(machine, &accesses.1, address)
+        },
+        Some(&wanted),
+        BACK_SLICE_T_STATES,
+    );
+    motherboard.set_video(true);
+    found
 }
 
 /// A slice of a run back to a BASIC breakpoint, without the picture when nothing sees it.
@@ -738,6 +782,73 @@ mod test {
         let again = stops(&mut machine, &mut monitor, &mut debugger, 3);
         assert_eq!(again, kept[2..]);
         assert_eq!(debugger.rewind().unwrap().newest_t_state(), newest, "the future kept");
+    }
+
+    /// A step back keeps the instructions of the future it left: a run replaying them takes
+    /// them back into the history; a run doing something else forgets them.
+    #[test]
+    fn the_history_keeps_the_future_a_step_back_left() {
+        let mut machine = slow_writer();
+        let mut monitor = Monitor::default();
+        let mut debugger = DebugServer::offline();
+        debugger.set_rewind(true);
+        debugger.set_recording_history(true);
+        debugger.set_history_size(1000);
+        for _ in 0..3 {
+            run_frame(&mut machine, &mut monitor, Some(&mut debugger), None, FRAME_T_STATES * 2);
+        }
+        let before: Vec<_> = debugger.history_entries().collect();
+        let now = machine.t_state_counter().value();
+        debugger.go_back(Back::To(before[900].start)).unwrap();
+        step_back_whole(&mut debugger, &mut machine, &mut monitor);
+        let future: Vec<_> = debugger.future().copied().collect();
+        assert_eq!(future, before[900..], "the instructions after the machine");
+        assert_eq!(debugger.history_entries().collect::<Vec<_>>(), before[..900]);
+
+        // replayed a few: back in the history, the rest still ahead
+        for _ in 0..5 {
+            debugger.step();
+            run_frame(&mut machine, &mut monitor, Some(&mut debugger), None, FRAME_T_STATES * 2);
+        }
+        assert_eq!(debugger.future().copied().collect::<Vec<_>>(), before[905..]);
+        assert_eq!(debugger.history_entries().last(), Some(before[904]));
+        assert!(machine.t_state_counter().value() < now);
+
+        // another future: forgotten
+        machine.write_byte(0x4000, 0x77);
+        machine.set_pc(0x8004);
+        debugger.step();
+        run_frame(&mut machine, &mut monitor, Some(&mut debugger), None, FRAME_T_STATES * 2);
+        assert_eq!(debugger.future().count(), 0);
+    }
+
+    /// Who wrote a byte: a run back stops after the last instruction that wrote it; a byte
+    /// nothing wrote leaves the machine where it was.
+    #[test]
+    fn a_run_back_finds_who_wrote_a_byte() {
+        use bemu_chips::memory::PhysicalAddress;
+        let mut machine = slow_writer();
+        let mut monitor = Monitor::default();
+        let mut debugger = DebugServer::offline();
+        debugger.set_rewind(true);
+        // after INC (HL): where the run back is to stop
+        debugger.add_exec_breakpoint(0x800d, &machine);
+        let kept = stops(&mut machine, &mut monitor, &mut debugger, 2);
+        debugger.remove_exec_breakpoint(0x800d, &machine);
+        debugger.set_paused(false);
+        run_frame(&mut machine, &mut monitor, Some(&mut debugger), None, FRAME_T_STATES * 2);
+        let from = (machine.t_state_counter().value(), machine.state_hash());
+        debugger.go_back(Back::Wrote(PhysicalAddress::Ram { bank: 1, offset: 0 })).unwrap();
+        step_back_whole(&mut debugger, &mut machine, &mut monitor);
+        assert_eq!((machine.t_state_counter().value(), machine.state_hash()), kept[1]);
+        assert_eq!(machine.pc(), 0x800d);
+
+        // nothing wrote &4001: back where it was
+        debugger.go_back(Back::To(from.0)).unwrap();
+        step_back_whole(&mut debugger, &mut machine, &mut monitor);
+        debugger.go_back(Back::Wrote(PhysicalAddress::Ram { bank: 1, offset: 1 })).unwrap();
+        step_back_whole(&mut debugger, &mut machine, &mut monitor);
+        assert_eq!((machine.t_state_counter().value(), machine.state_hash()), from);
     }
 
     /// The stops are marked on the past; a bookmark brings the machine back where it was pinned.

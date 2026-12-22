@@ -211,6 +211,29 @@ bookmark is forgotten with the past it is in. `GET /api/rewind` gives them too (
 `branch`); `POST /api/bookmark?name=X` pins where the machine is, `POST /api/bookmark?go=N` goes
 to bookmark N, `DELETE /api/bookmark?index=N` forgets it.
 
+Compare states (Debug > History, or Tools > Compare snapshots…, which asks a snapshot for A)
+puts two states of the machine side by side: each side is the machine now, a bookmark (the
+machine as it was pinned: a bookmark keeps a snapshot of it), or a snapshot file. It lists the
+chips' fields that differ, chip by chip, under their own names (every field a snapshot keeps; a
+long table told as how many of its entries differ), with a filter; then each RAM bank that
+differs, drawn a pixel a byte (128 × 128, the bytes that differ in red, the others shaded by
+their value in B). The pointer tells a byte's values in A and B; a click shows its row of 16 bytes
+in both. When B is the machine now and its past is kept, Who wrote it? runs back to the last
+write to that byte: the machine stops after the instruction that wrote it (the search leaves out
+the stretches that wrote nowhere at that offset). Following the machine now, the comparison is
+made again as it runs, four times a second at most. The run back is also
+`POST /api/step_back?grain=write&at=B01:0123` (or a CPU address: where a write goes now).
+
+Under the bar, Follow takes a RAM byte (an address, the RAM a write there reaches now, or
+Bnn:hhhh; word for the word there) and draws its value over the past kept, on the bar's time
+scale: the pointer tells it, a click goes there. Nothing is replayed for it: the RAM a checkpoint
+keeps is read, so a value that changed and changed back between two checkpoints (a frame apart,
+a second apart in the past thinned) is not seen. The Instruction history window (Debug > History
+> Show history) tells each instruction's time in NOPs from where the machine is, a click going
+there; after a step back it goes on below "the machine is here" with the instructions of the
+future left, greyed: a run replaying them takes them back into the history, a run doing
+something else forgets them.
+
 Loading a snapshot, another disc, tape or card, another
 model, another CRTC, a disc flipped, another drive kind or disc timing, or a reset forgets the
 past. A step back over a file the M4 or the Albireo wrote, erased or renamed on the computer is

@@ -17,6 +17,8 @@ bemu-debug = { path = "../bemu-debug" }
 bemu-debug-server = { path = "../bemu-debug-server", default-features = false }
 bemu-commands = { path = "../bemu-commands", default-features = false, features = ["debug"] }
 bemu-basic = { path = "../bemu-basic" }
+# Compare states: two machines compared, a snapshot loaded apart
+bemu-snapshot = { path = "../bemu-snapshot" }
 bemu-api = { package = "cpclib-bemu-api", path = "../../../rust.cpcdemotools/cpclib-bemu-api" }
 bemu-ext-dmp2000 = { path = "../bemu-ext-dmp2000" }
 bemu-ext-m4 = { path = "../bemu-ext-m4", optional = true }

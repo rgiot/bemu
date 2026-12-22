@@ -53,6 +53,7 @@ pub struct Bookmark {
     pub name: String,
     pub t_state: usize,
     pub branch: Option<u32>,
+    pub state: Option<std::sync::Arc<Vec<u8>>>,
 }
 
 /// No past kept: a search of it finds nothing (none is ever made: there is no timeline).
@@ -112,6 +113,12 @@ impl Timeline {
         match *self {}
     }
     pub fn rename_bookmark(&mut self, _: usize, _: String) -> Result<(), String> {
+        match *self {}
+    }
+    pub fn keep_bookmark_state(&mut self, _: usize, _: Vec<u8>) {
+        match *self {}
+    }
+    pub fn values_over_time(&self, _: usize, _: usize, _: bool) -> Vec<(usize, u16)> {
         match *self {}
     }
     pub fn replayed(&mut self, _: &mut Motherboard) {

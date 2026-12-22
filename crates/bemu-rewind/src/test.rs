@@ -1091,3 +1091,27 @@ fn a_bookmark_follows_its_branch() {
     timeline.forget_bookmark(0).unwrap();
     assert!(timeline.bookmarks().is_empty());
 }
+
+/// A byte's value over the past: each change, where the checkpoint that kept it is.
+#[test]
+fn a_byte_is_followed_over_the_past() {
+    let mut machine = Motherboard::default();
+    let mut timeline = Timeline::default();
+    let mut count = 0;
+    let mut written = Vec::new();
+    for frame in 0..30u8 {
+        // a poke every third frame, at a frame's start (before its checkpoint)
+        if frame % 3 == 0 {
+            machine.write_byte(0x4010, frame);
+            machine.write_byte(0x4011, 0x80 | frame);
+            written.push((now(&machine), frame));
+        }
+        run_frame_as_frontend(&mut timeline, &mut machine, &mut count);
+    }
+    let bytes = timeline.values_over_time(1, 0x10, false);
+    let wanted: Vec<(usize, u16)> = written.iter().map(|&(t, v)| (t, u16::from(v))).collect();
+    // (the first: the RAM as it was before, when not 0)
+    assert_eq!(bytes[bytes.len() - wanted.len()..], wanted[..]);
+    let words = timeline.values_over_time(1, 0x10, true);
+    assert_eq!(words.last(), Some(&(written[9].0, u16::from_le_bytes([27, 0x80 | 27]))));
+}

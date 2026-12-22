@@ -404,6 +404,8 @@ pub enum View {
     Pouet,
     CpcPower,
     CpcRulez,
+    /// Two states of the machine compared (now, a bookmark of its past, a snapshot file).
+    Compare,
 }
 
 /// What a [`View`] is: everything the menus, the interface and the hosts need to know of it.
@@ -454,7 +456,7 @@ impl ViewInfo {
 
 impl View {
     /// Every view, in the order of the Window menu.
-    pub const ALL: [View; 37] = [
+    pub const ALL: [View; 38] = [
         View::Z80,
         View::Stack,
         View::Crtc,
@@ -492,6 +494,7 @@ impl View {
         View::Pouet,
         View::CpcPower,
         View::CpcRulez,
+        View::Compare,
     ];
 
     pub const fn info(self) -> ViewInfo {
@@ -524,6 +527,7 @@ impl View {
             View::Watch => I::debugger("view-watch", "Watch"),
             View::Asic => I::debugger("view-asic", "ASIC (CPC+)"),
             View::Screen => I::debugger("view-screen", "Screen memory"),
+            View::Compare => I::debugger("view-compare", "Compare states").resizable(760.0, 600.0),
             View::Palette => I::debugger("palette-open", "").not_debugger(),
             View::Preferences => I::debugger("preferences-open", "Preferences").not_debugger(),
             View::Shortcuts => I::debugger("help-shortcuts", "Keyboard shortcuts").not_debugger(),
@@ -615,4 +619,11 @@ pub enum HostRequest {
     },
     /// Write the printer's output now.
     SavePrintout,
+    /// Compare a snapshot (a `.SNA` file's bytes, named `name`) as side `side` (0: A, 1: B) of
+    /// the Compare states window.
+    Compare {
+        side: u8,
+        name: String,
+        sna: Vec<u8>,
+    },
 }

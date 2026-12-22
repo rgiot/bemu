@@ -526,7 +526,13 @@ pub(super) fn past_bar(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut 
             (timeline.bytes() + timeline.branch_bytes()) as f64 / (1 << 20) as f64,
             timeline.len()
         );
-        let info_width = 140.0;
+        // the room the text after the bar takes
+        let info_width = ui
+            .painter()
+            .layout_no_wrap(info.clone(), egui::TextStyle::Body.resolve(ui.style()), egui::Color32::WHITE)
+            .size()
+            .x
+            + 2.0 * ui.spacing().item_spacing.x;
         let width = (ui.available_width() - info_width).max(80.0);
         let (rect, response) =
             ui.allocate_exact_size(egui::vec2(width, 14.0), egui::Sense::click_and_drag());
@@ -619,6 +625,158 @@ pub(super) fn past_bar(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut 
     });
     if let Some((left, width)) = scale.filter(|_| branches.len() > 1) {
         past_tree(ui, bus, &branches, now, (left, width), (low, span));
+    }
+    if let Some(scale) = scale {
+        past_values(ui, target, bus, timeline, now, scale, (low, span));
+    }
+}
+
+/// A byte followed over the past ([`past_values`]): what was asked, and its values as last
+/// found (made again once a second at most while the past grows).
+#[cfg(feature = "rewind")]
+#[derive(Clone, Default)]
+pub(super) struct Followed {
+    pub(super) text: String,
+    pub(super) word: bool,
+    /// What the values are of: the bank, offset, word, the checkpoints then, and when.
+    pub(super) of: Option<(usize, usize, bool, usize, f64)>,
+    pub(super) values: std::sync::Arc<Vec<(usize, u16)>>,
+}
+
+/// The RAM byte `text` names: Bnn:hhhh, or a CPU address (where a write to it goes now).
+#[cfg(feature = "rewind")]
+fn ram_byte(text: &str, machine: &bemu_core::motherboard::Motherboard) -> Option<(usize, usize)> {
+    let hex = |text: &str| {
+        let text = text.trim();
+        let text = text.strip_prefix("0x").or_else(|| text.strip_prefix(['&', '#', '$'])).unwrap_or(text);
+        u16::from_str_radix(text, 16).ok()
+    };
+    let text = text.trim();
+    if let Some((bank, offset)) = text.strip_prefix(['B', 'b']).and_then(|rest| rest.split_once(':')) {
+        return Some((usize::from(hex(bank)?), usize::from(hex(offset)?).min(0x3fff)));
+    }
+    match machine.physical_address_for_write(hex(text)?) {
+        bemu_chips::memory::PhysicalAddress::Ram { bank, offset } => Some((usize::from(bank), usize::from(offset))),
+        _ => None,
+    }
+}
+
+/// A RAM byte (or word) followed over the past, under the bar on its time scale (`x`: its left
+/// and width; `t`: the T-state at its left and the span): its value as each checkpoint keeping
+/// its bank saw it, as steps. The pointer tells the value; a click goes there.
+#[cfg(feature = "rewind")]
+fn past_values(
+    ui: &mut egui::Ui,
+    target: &dyn CommandTarget,
+    bus: &mut CommandBus,
+    timeline: &bemu_commands::debugger::rewind::Timeline,
+    now: usize,
+    x: (f32, f32),
+    t: (usize, usize),
+) {
+    let id = egui::Id::unique("past-values");
+    let mut followed: Followed = ui.ctx().data(|data| data.get_temp(id)).unwrap_or_default();
+    let machine = target.motherboard();
+    ui.horizontal(|ui| {
+        ui.weak("Follow");
+        ui.add(
+            egui::TextEdit::singleline(&mut followed.text)
+                .desired_width(90.0)
+                .hint_text("&C000, B01:0010"),
+        )
+        .on_hover_text(
+            "A RAM byte to follow over the past: an address (the RAM a write there reaches now) or \
+             Bnn:hhhh",
+        );
+        ui.checkbox(&mut followed.word, "word").on_hover_text("The word there (little-endian)");
+    });
+    let Some((bank, offset)) = ram_byte(&followed.text, machine) else {
+        ui.ctx().data_mut(|data| data.insert_temp(id, followed));
+        return;
+    };
+    let time = ui.input(|input| input.time);
+    let stale = followed.of.is_none_or(|(b, o, w, len, when)| {
+        (b, o, w) != (bank, offset, followed.word) || (len != timeline.len() && time - when >= 1.0)
+    });
+    if stale {
+        followed.values = std::sync::Arc::new(timeline.values_over_time(bank, offset, followed.word));
+        followed.of = Some((bank, offset, followed.word, timeline.len(), time));
+    }
+    let values = followed.values.clone();
+    ui.ctx().data_mut(|data| data.insert_temp(id, followed.clone()));
+    // the value now, from the machine itself
+    let banks = machine.ram_banks();
+    let present = banks.get(bank).map(|bytes| {
+        let low = bytes[offset];
+        match bytes.get(offset + 1) {
+            Some(&high) if followed.word => u16::from_le_bytes([low, high]),
+            _ => u16::from(low),
+        }
+    });
+    let (rect, response) =
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), 36.0), egui::Sense::click());
+    let x_of = |at: usize| x.0 + x.1 * (at.saturating_sub(t.0) as f32 / t.1 as f32);
+    let t_of = |px: f32| t.0 + (((px - x.0) / x.1).clamp(0.0, 1.0) as f64 * t.1 as f64).round() as usize;
+    let most = values.iter().map(|&(_, v)| v).chain(present).max().unwrap_or(0).max(1);
+    let least = values.iter().map(|&(_, v)| v).chain(present).min().unwrap_or(0).min(most - 1);
+    let y_of = |value: u16| {
+        rect.bottom() - 3.0 - (rect.height() - 6.0) * f32::from(value - least) / f32::from(most - least)
+    };
+    let visuals = ui.visuals();
+    let painter = ui.painter();
+    painter.rect_filled(
+        egui::Rect::from_x_y_ranges(x.0..=x.0 + x.1, rect.y_range()),
+        2.0,
+        visuals.extreme_bg_color,
+    );
+    let stroke = egui::Stroke::new(1.5, visuals.selection.bg_fill);
+    let end = x_of(now);
+    for (index, &(at, value)) in values.iter().enumerate() {
+        let to = values.get(index + 1).map_or(end, |&(next, _)| x_of(next));
+        let from = x_of(at);
+        painter.line_segment([egui::pos2(from, y_of(value)), egui::pos2(to, y_of(value))], stroke);
+        if let Some(&(_, next)) = values.get(index + 1) {
+            painter.line_segment([egui::pos2(to, y_of(value)), egui::pos2(to, y_of(next))], stroke);
+        }
+    }
+    let format = |value: u16| {
+        if followed.word {
+            format!("&{value:04X} ({value})")
+        } else {
+            format!("&{value:02X} ({value})")
+        }
+    };
+    painter.text(
+        egui::pos2(x.0 + 3.0, rect.top() + 1.0),
+        egui::Align2::LEFT_TOP,
+        format!("max {}", format(most)),
+        egui::FontId::monospace(9.0),
+        visuals.weak_text_color(),
+    );
+    let response = match response.hover_pos() {
+        Some(pos) => {
+            let at = t_of(pos.x);
+            let value = values.iter().take_while(|&&(when, _)| when <= at).last().map(|&(_, v)| v);
+            let text = match value {
+                Some(value) => format!(
+                    "B{bank:02X}:{offset:04X}: {} {}. A click goes there.",
+                    format(value),
+                    if at <= now { format!("{} back", span_text(now - at)) } else { format!("{} on", span_text(at - now)) }
+                ),
+                None => "Before the past kept".to_owned(),
+            };
+            response.on_hover_text(format!(
+                "{text}\n{} changes kept (a frame apart at most, a second apart in the past thinned){}",
+                values.len(),
+                present.map_or(String::new(), |v| format!("; now {}", format(v)))
+            ))
+        }
+        None => response,
+    };
+    if response.clicked() {
+        if let Some(pos) = response.interact_pointer_pos() {
+            push(bus, "debug-back-to", Some(Arg::Number(t_of(pos.x) as i64)));
+        }
     }
 }
 
@@ -987,13 +1145,17 @@ pub(super) fn history(ui: &mut egui::Ui, cx: &mut Cx) {
         ui.label("No debugger");
         return;
     };
-    let history: Vec<_> = debugger.history().cloned().collect();
+    let now = target.motherboard().t_state_counter().value();
+    let history: Vec<_> = debugger.history_entries().collect();
+    // the future a step back left: what a run replays
+    let future: Vec<_> = debugger.future().filter(|entry| entry.start >= now).copied().collect();
+    let keeps_past = debugger.rewind().is_some_and(|timeline| !timeline.is_empty());
     let symbols = debugger.symbols();
     let name_at = |address: u16| symbols.name_at(address).map(str::to_owned);
     let total: usize = history
         .iter()
-        .filter_map(|(pc, bytes)| {
-            cpclib_dap::disassemble::decode(*pc, bytes, 1)
+        .filter_map(|entry| {
+            cpclib_dap::disassemble::decode(entry.pc, &entry.bytes, 1)
                 .first()
                 .and_then(|i| i.cost)
         })
@@ -1009,41 +1171,75 @@ pub(super) fn history(ui: &mut egui::Ui, cx: &mut Cx) {
         push(bus, "history-record-toggle", None);
     }
     ui.label(format!(
-        "The last {} instructions, the newest at the bottom: {total} NOPs (Debug > History > Set history size)",
-        history.len()
+        "The last {} instructions, the newest at the bottom: {total} NOPs (Debug > History > Set history size){}",
+        history.len(),
+        if future.is_empty() {
+            String::new()
+        } else {
+            format!(", then the {} of the future left (greyed: a run replays them)", future.len())
+        }
     ));
+    let row = |ui: &mut egui::Ui, entry: &bemu_commands::debugger::RanInstruction, ahead: bool, links: &mut Vec<_>, bus: &mut CommandBus| {
+        if let Some(label) = name_at(entry.pc) {
+            ui.label(
+                egui::RichText::new(format!("{label}:"))
+                    .monospace()
+                    .color(ui.visuals().warn_fg_color),
+            );
+            ui.end_row();
+        }
+        let decoded = cpclib_dap::disassemble::decode(entry.pc, &entry.bytes, 1);
+        let (code, cost) = decoded.first().map_or_else(
+            || (String::from("?"), String::new()),
+            |i| {
+                (
+                    super::chips::with_labels(&i.text, entry.pc, &entry.bytes, name_at),
+                    i.cost.map_or(String::new(), |n| format!("{n}")),
+                )
+            },
+        );
+        // when, from the machine: a click goes there (the past kept)
+        let nops = (entry.start as i64 - now as i64) / 4;
+        let when = egui::RichText::new(format!("{nops:+}")).monospace();
+        let when = if ahead { when.weak() } else { when };
+        let response = ui.add_enabled(keeps_past, egui::Button::new(when).frame(false).small());
+        if response
+            .on_hover_text("NOPs from where the machine is: a click goes there")
+            .on_disabled_hover_text("NOPs from where the machine is (the past kept, a click goes there)")
+            .clicked()
+        {
+            push(bus, "debug-back-to", Some(Arg::Number(entry.start as i64)));
+        }
+        // each address in a disassembly window of its own
+        address_link_to(ui, format!("{:04X}", entry.pc), entry.pc, links, bus, true);
+        let code = egui::RichText::new(code).monospace();
+        ui.label(if ahead { code.weak() } else { code });
+        ui.weak(egui::RichText::new(cost).monospace())
+            .on_hover_text("NOPs");
+        ui.end_row();
+    };
     // at least 20 rows tall when there are more: the window sizes to it
     egui::ScrollArea::vertical()
         .max_height(480.0)
         .min_scrolled_height(400.0)
-        .stick_to_bottom(true)
+        .stick_to_bottom(future.is_empty())
         .show(ui, |ui| {
             egui::Grid::new("history").striped(true).show(ui, |ui| {
-                for (pc, bytes) in &history {
-                    if let Some(label) = name_at(*pc) {
-                        ui.label(
-                            egui::RichText::new(format!("{label}:"))
-                                .monospace()
-                                .color(ui.visuals().warn_fg_color),
-                        );
-                        ui.end_row();
+                for entry in &history {
+                    row(ui, entry, false, links, bus);
+                }
+                if !future.is_empty() {
+                    let here = ui.strong("— the machine is here —");
+                    // brought into view when the machine moved, not each frame (it scrolls)
+                    let seen = ui.scope_id().with("history-here");
+                    if ui.ctx().data(|data| data.get_temp::<usize>(seen)) != Some(now) {
+                        here.scroll_to_me(Some(egui::Align::Center));
+                        ui.ctx().data_mut(|data| data.insert_temp(seen, now));
                     }
-                    let decoded = cpclib_dap::disassemble::decode(*pc, bytes, 1);
-                    let (code, cost) = decoded.first().map_or_else(
-                        || (String::from("?"), String::new()),
-                        |i| {
-                            (
-                                super::chips::with_labels(&i.text, *pc, bytes, name_at),
-                                i.cost.map_or(String::new(), |n| format!("{n}")),
-                            )
-                        },
-                    );
-                    // each address in a disassembly window of its own
-                    address_link_to(ui, format!("{pc:04X}"), *pc, links, bus, true);
-                    ui.monospace(code);
-                    ui.weak(egui::RichText::new(cost).monospace())
-                        .on_hover_text("NOPs");
                     ui.end_row();
+                    for entry in &future {
+                        row(ui, entry, true, links, bus);
+                    }
                 }
             });
         });

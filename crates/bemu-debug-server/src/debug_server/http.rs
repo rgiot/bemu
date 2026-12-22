@@ -162,8 +162,9 @@ fn typed_routes() -> ApiRouter<Shared> {
         post_with "/api/step_back" (DocQuery<super::StepBackQuery>, NoInput) -> axum::Json<CommandAck>:
             "step back: an instruction, a raster line or a frame",
             "Go back to the start of the instruction before (grain=instruction), a raster line back (line) or a frame back \
-             (frame), then pause (a z80_bp event, reason step). The machine is run again from its checkpoint before: \
-             the past must be kept (POST /api/rewind).";
+             (frame), then pause (a z80_bp event, reason step); breakpoint runs back to the last stop of a breakpoint, \
+             write (with at=Bnn:hhhh or an address) to the last write to that RAM byte. The machine is run again \
+             from its checkpoint before: the past must be kept (POST /api/rewind).";
         get_with "/api/rewind" (NoInput, NoInput) -> axum::Json<super::RewindState>:
             "the machine's past kept", "Whether the past is kept, its checkpoints, the memory they take, how far back.";
         post_with "/api/rewind" (NoInput, DocJson<super::SetRewind>) -> axum::Json<super::RewindState>:

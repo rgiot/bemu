@@ -30,6 +30,8 @@ pub(crate) struct Pin {
     t_state: usize,
     /// The checkpoint at or before it.
     checkpoint: u64,
+    /// The machine there, as a snapshot (`.SNA`), when the pinner kept one: to compare it.
+    state: Option<std::sync::Arc<Vec<u8>>>,
 }
 
 /// A bookmark, where it is now ([`Timeline::bookmarks`]).
@@ -41,6 +43,8 @@ pub struct Bookmark {
     pub t_state: usize,
     /// The branch it is on, when not on the machine's path.
     pub branch: Option<u32>,
+    /// The machine there, as a snapshot (`.SNA`), when kept ([`Timeline::keep_bookmark_state`]).
+    pub state: Option<std::sync::Arc<Vec<u8>>>,
 }
 
 impl Timeline {
@@ -103,6 +107,7 @@ impl Timeline {
             name,
             t_state,
             checkpoint: self.checkpoints[index].id,
+            state: None,
         });
         Ok(self.pins.len() - 1)
     }
@@ -118,6 +123,7 @@ impl Timeline {
                     name: pin.name.clone(),
                     t_state: pin.t_state,
                     branch,
+                    state: pin.state.clone(),
                 })
             })
             .collect()
@@ -141,11 +147,41 @@ impl Timeline {
         Ok(())
     }
 
+    /// Keep with bookmark `index` the machine there, as a snapshot (`.SNA`): what the Compare
+    /// states window compares.
+    pub fn keep_bookmark_state(&mut self, index: usize, sna: Vec<u8>) {
+        if let Some(pin) = self.pins.get_mut(index) {
+            pin.state = Some(std::sync::Arc::new(sna));
+        }
+    }
+
     /// Rename bookmark `index`.
     pub fn rename_bookmark(&mut self, index: usize, name: String) -> Result<(), String> {
         let pin = self.pins.get_mut(index).ok_or_else(|| format!("no bookmark {index}"))?;
         pin.name = name;
         Ok(())
+    }
+
+    /// A RAM byte's value (a word's, little-endian, with `word`) over the machine's path, as the
+    /// checkpoints keeping its bank saw it: (T-state, value) each time it changed, the oldest
+    /// first. Nothing is replayed: the bank's versions are decoded one after the other, and a
+    /// version is kept only when the bank changed. A value may change and change back between
+    /// two checkpoints (a frame apart, a second in the thinned past) unseen.
+    pub fn values_over_time(&self, bank: usize, offset: usize, word: bool) -> Vec<(usize, u16)> {
+        let mut values: Vec<(usize, u16)> = Vec::new();
+        let Some(history) = self.banks.get(bank) else { return values };
+        history.walk(|checkpoint, data| {
+            let Some(index) = self.index_of(checkpoint) else { return };
+            let low = data.get(offset).copied().unwrap_or(0);
+            let value = match data.get(offset + 1) {
+                Some(&high) if word => u16::from_le_bytes([low, high]),
+                _ => u16::from(low),
+            };
+            if values.last().is_none_or(|&(_, last)| last != value) {
+                values.push((self.checkpoints[index].t_state, value));
+            }
+        });
+        values
     }
 
     /// The bookmarks whose checkpoint is gone are forgotten (the oldest past, a branch).

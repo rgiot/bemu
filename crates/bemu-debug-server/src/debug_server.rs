@@ -430,6 +430,9 @@ pub struct DebugServer {
     /// The T-states each instruction of the history started and ended at (a step back forgets
     /// those run after the machine's new present; a run unseen leaves a gap between two).
     history_at: VecDeque<(usize, usize)>,
+    /// The instructions of the future a step back left (the machine runs them again when it
+    /// replays): as the history, the nearest first. A run that does something else forgets them.
+    future: VecDeque<RanInstruction>,
     /// The machine's past, kept while Debug > History > Keep the past is on: a checkpoint each time the machine
     /// runs again ([`Self::before_running`]).
     rewind: Option<crate::rewind::Timeline>,
@@ -669,6 +672,7 @@ impl DebugServer {
             quit: false,
             history: VecDeque::new(),
             history_at: VecDeque::new(),
+            future: VecDeque::new(),
             rewind: None,
             host_edits_seen: 0,
             step_back: None,
@@ -927,6 +931,13 @@ impl DebugServer {
         // The instruction just executed: what made the accesses below.
         let executed_pc = self.fetched.as_ref().map(|(pc, _)| *pc);
         if let Some(executed) = self.fetched.take() {
+            // the future kept, run again: it is history again; something else: it is gone
+            let ran = (executed.0, self.fetched_at);
+            if self.future.front().is_some_and(|next| (next.pc, next.start) == ran) {
+                self.future.pop_front();
+            } else {
+                self.future.clear();
+            }
             if self.history.len() >= self.history_size {
                 self.history.pop_front();
                 self.history_at.pop_front();
@@ -1434,6 +1445,7 @@ impl DebugServer {
         let _ = on;
         #[cfg(feature = "rewind")]
         if on != self.rewind.is_some() {
+            self.future.clear();
             self.rewind = on.then(|| {
                 let mut timeline = crate::rewind::Timeline::default();
                 timeline.set_lead_in(crate::rewind::FRAME_T_STATES);
@@ -1455,7 +1467,13 @@ impl DebugServer {
     /// In the past, the run replays the future kept (see [`crate::rewind::Timeline::begin_run`]).
     pub fn before_running(&mut self, motherboard: &mut Motherboard) {
         match &mut self.rewind {
-            Some(timeline) => timeline.begin_run(motherboard),
+            Some(timeline) => {
+                timeline.begin_run(motherboard);
+                // not a replay: another future than the one the history kept
+                if !timeline.is_replaying() {
+                    self.future.clear();
+                }
+            }
             // the addresses used are kept for the past's searches only
             None => motherboard.keep_access_maps(false),
         }
@@ -1548,6 +1566,25 @@ impl DebugServer {
                         .iter()
                         .any(|access| brk.hit_by_access(access) && holds(brk, Some(*access)))
             })
+    }
+
+    /// The addresses a run back to the last write to `address` looks for: the RAM bank may be
+    /// paged in any 16K of the Z80's space.
+    pub fn write_maps(address: bemu_chips::memory::PhysicalAddress) -> AccessMaps {
+        let mut wanted = AccessMaps::default();
+        if let bemu_chips::memory::PhysicalAddress::Ram { offset, .. } = address {
+            for slot in 0..4u16 {
+                wanted.written.set(slot << 14 | offset);
+            }
+        }
+        wanted
+    }
+
+    /// Whether the instruction just run (its bus `accesses`) wrote to `address`.
+    pub fn wrote(motherboard: &Motherboard, accesses: &[BusAccess], address: bemu_chips::memory::PhysicalAddress) -> bool {
+        accesses.iter().any(|access| {
+            access.kind == BusAccessKind::MemoryWrite && motherboard.physical_address_for_write(access.address) == address
+        })
     }
 
     /// Whether a run backwards has anything to stop at (a breakpoint stopping the machine).
@@ -1671,9 +1708,18 @@ impl DebugServer {
         let now = motherboard.t_state_counter().value();
         // the history reaches the present only if an instruction of it ended where the machine
         // is (see `previous_instruction_at`)
-        while self.history_at.back().is_some_and(|&(start, _)| start >= now) {
+        // (they are the future now, as long as the run kept goes on from here)
+        while let Some(&(start, end)) = self.history_at.back().filter(|&&(start, _)| start >= now) {
             self.history_at.pop_back();
-            self.history.pop_back();
+            let (pc, bytes) = self.history.pop_back().expect("as long as history_at");
+            if self.future.len() >= self.history_size {
+                self.future.pop_back();
+            }
+            self.future.push_front(RanInstruction { pc, bytes, start, end });
+        }
+        // a future that does not go on from here (a branch gone to, a run back far away)
+        if self.future.front().is_some_and(|next| next.start != now) {
+            self.future.clear();
         }
         let pc = motherboard.pc();
         self.fetched = Some((pc, instruction_bytes(motherboard, pc)));
@@ -1720,6 +1766,7 @@ impl DebugServer {
         self.history_size = size.clamp(1, 100_000);
         self.history.clear();
         self.history_at.clear();
+        self.future.clear();
     }
 
     pub fn history_size(&self) -> usize {
@@ -1729,6 +1776,20 @@ impl DebugServer {
     /// The executed instructions, oldest first: (PC, the bytes as fetched).
     pub fn history(&self) -> impl Iterator<Item = &(u16, [u8; 4])> {
         self.history.iter()
+    }
+
+    /// The executed instructions with when they ran, oldest first.
+    pub fn history_entries(&self) -> impl Iterator<Item = RanInstruction> + '_ {
+        self.history
+            .iter()
+            .zip(&self.history_at)
+            .map(|(&(pc, bytes), &(start, end))| RanInstruction { pc, bytes, start, end })
+    }
+
+    /// The instructions of the future a step back left, the nearest first: a run replaying it
+    /// runs them again.
+    pub fn future(&self) -> impl Iterator<Item = &RanInstruction> {
+        self.future.iter()
     }
 
     /// Forget what was being typed (the keys queued, the keys held down, an autorun waiting for BASIC):
@@ -1754,6 +1815,7 @@ impl DebugServer {
         // a new run: the instructions and the past before it are of another
         self.history.clear();
         self.history_at.clear();
+        self.future.clear();
         if let Some(timeline) = &mut self.rewind {
             timeline.clear();
         }
@@ -2611,6 +2673,11 @@ impl DebugServer {
     /// `POST /api/step_back`.
     fn step_back_request(&mut self, request: &ApiRequest, motherboard: &mut Motherboard) -> ApiResult {
         let query: StepBackQuery = query_as(request)?;
+        if query.grain.as_deref() == Some("write") {
+            let at = query.at.ok_or_else(|| ApiError::field("at", "the RAM byte: Bnn:hhhh, or an address"))?;
+            self.run_command("history-who-wrote", Some(CommandArg::Text(at)), motherboard)?;
+            return Ok(reply(&CommandAck::new(self.cmd_seq)));
+        }
         let command = match query.grain.as_deref().unwrap_or("instruction") {
             "instruction" => "debug-back-instruction",
             "line" => "debug-back-line",
@@ -2618,7 +2685,7 @@ impl DebugServer {
             "breakpoint" => "debug-back-breakpoint",
             other => {
                 return Err(ApiError::field("grain", format!(
-                    "grain {other}: instruction, line, frame or breakpoint"
+                    "grain {other}: instruction, line, frame, breakpoint or write"
                 )))
             }
         };
@@ -4299,6 +4366,16 @@ pub struct BackRun {
     pub from: usize,
 }
 
+/// An instruction of the history: its address, its bytes as fetched, the T-states it started and
+/// ended at.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RanInstruction {
+    pub pc: u16,
+    pub bytes: [u8; 4],
+    pub start: usize,
+    pub end: usize,
+}
+
 /// Where a step back goes ([`DebugServer::go_back`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Back {
@@ -4317,6 +4394,9 @@ pub enum Back {
     BasicLine,
     /// The last stop of a BASIC breakpoint before: the program run backwards.
     BasicBreakpoint,
+    /// The last write to that RAM byte (a run backwards): the machine stops after the
+    /// instruction that wrote it.
+    Wrote(bemu_chips::memory::PhysicalAddress),
 }
 
 impl Back {
@@ -4331,9 +4411,12 @@ impl Back {
 #[derive(serde::Deserialize, Default)]
 #[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
 pub struct StepBackQuery {
-    /// instruction (the default), line (64 NOPs), frame (19968 NOPs), or breakpoint (back to
-    /// the last stop of a breakpoint: run backwards).
+    /// instruction (the default), line (64 NOPs), frame (19968 NOPs), breakpoint (back to
+    /// the last stop of a breakpoint: run backwards), or write (back to the last write to the
+    /// RAM byte `at`).
     pub grain: Option<String>,
+    /// For grain=write: the RAM byte, Bnn:hhhh or a CPU address.
+    pub at: Option<String>,
 }
 
 /// `POST`/`DELETE /api/branch`'s query.

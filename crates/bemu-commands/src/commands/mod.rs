@@ -125,7 +125,7 @@ pub fn file_picker(id: &str) -> Option<&'static [&'static str]> {
         "tools-disc-convert" => &["dsk", "hfe"],
         "tape-insert" => &["cdt", "tzx"],
         "albireo-select-path" => &["img", "ima", "bin", "fat"],
-        "snapshot-load" => &["sna"],
+        "snapshot-load" | "compare-file-a" | "compare-file-b" => &["sna"],
         // any file: the header tells whether it is one
         "load-file" | "run-file" | "file-open" | "drive-a-import-file" | "drive-b-import-file" => &[],
         "music-open" => execute::open::SONGS,

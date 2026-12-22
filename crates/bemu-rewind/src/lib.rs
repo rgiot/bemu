@@ -303,6 +303,20 @@ impl History {
         freed
     }
 
+    /// Each version's bytes, the oldest first, with the checkpoint that kept it: decoded in one
+    /// pass (a difference applied to the bytes before).
+    fn walk(&self, mut each: impl FnMut(u64, &[u8])) {
+        let mut data = Vec::new();
+        for (index, version) in self.versions.iter().enumerate() {
+            if version.key {
+                data = unpack(&version.bytes);
+            } else {
+                self.apply(index, &mut data);
+            }
+            each(version.checkpoint, &data);
+        }
+    }
+
     /// Apply version `index`, a difference, to `data` (the bytes of the version before).
     fn apply(&self, index: usize, data: &mut Vec<u8>) {
         let version = &self.versions[index];

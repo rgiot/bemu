@@ -143,16 +143,46 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             done()
         }
         #[cfg(feature = "rewind")]
+        "history-who-wrote" => {
+            // a RAM byte: Bnn:hhhh (a bank, an offset), or a CPU address (where a write goes now)
+            let arg = arg!(command, "The RAM byte (Bnn:hhhh, or an address)", ArgKind::Text);
+            let text = arg.text();
+            let address = match text.trim().strip_prefix(['B', 'b']).and_then(|rest| rest.split_once(':')) {
+                Some((bank, offset)) => {
+                    let parse = |hex: &str| u16::from_str_radix(hex.trim().trim_start_matches(['&', '#']), 16).ok();
+                    match (parse(bank), parse(offset)) {
+                        (Some(bank), Some(offset)) if offset < 0x4000 => {
+                            bemu_chips::memory::PhysicalAddress::Ram { bank, offset }
+                        }
+                        _ => return Err(CommandError::Invalid(format!("{text}: Bnn:hhhh (hex), hhhh below 4000"))),
+                    }
+                }
+                None => {
+                    let cpu = address(&arg, target)?;
+                    target.motherboard().physical_address_for_write(cpu)
+                }
+            };
+            debugger(target)?
+                .0
+                .go_back(crate::debugger::Back::Wrote(address))
+                .map_err(CommandError::Invalid)?;
+            done()
+        }
+        #[cfg(feature = "rewind")]
         "history-bookmark-add" => {
             // a name, or none: the next free Bn
             let name = command.arg.as_ref().map(|arg| arg.text());
             let (debugger, mb) = debugger(target)?;
             let now = mb.t_state_counter().value();
-            debugger
+            // the machine there, to compare it (Compare states)
+            let sna = bemu_snapshot::snapshot::save_sna_bytes(mb).ok();
+            let timeline = debugger
                 .rewind_mut()
-                .ok_or_else(|| CommandError::Invalid("the machine's past is not kept".into()))?
-                .add_bookmark(name, now)
-                .map_err(CommandError::Invalid)?;
+                .ok_or_else(|| CommandError::Invalid("the machine's past is not kept".into()))?;
+            let index = timeline.add_bookmark(name, now).map_err(CommandError::Invalid)?;
+            if let Some(sna) = sna {
+                timeline.keep_bookmark_state(index, sna);
+            }
             done()
         }
         #[cfg(feature = "rewind")]
@@ -755,6 +785,10 @@ pub(super) fn state(id: &str, cx: &StateCx) -> Option<CommandState> {
         #[cfg(feature = "rewind")]
         "history-branch-go" | "history-branch-forget" => CommandState::enabled(
             debugger.is_some_and(|d| d.rewind().is_some_and(|timeline| timeline.branches().len() > 1)),
+        ),
+        #[cfg(feature = "rewind")]
+        "history-who-wrote" => CommandState::enabled(
+            debugger.is_some_and(|d| d.rewind().is_some_and(|timeline| !timeline.is_empty())),
         ),
         #[cfg(feature = "rewind")]
         "history-bookmark-add" => CommandState::enabled(

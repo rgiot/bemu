@@ -1036,6 +1036,7 @@ dependencies = [
  "bemu-core",
  "bemu-debug",
  "cpclib",
+ "serde_json",
 ]
 
 [[package]]
@@ -1058,6 +1059,7 @@ dependencies = [
  "bemu-ext-nova",
  "bemu-ext-willy",
  "bemu-media",
+ "bemu-snapshot",
  "cpclib",
  "cpclib-amstrad-database",
  "cpclib-bemu-api",

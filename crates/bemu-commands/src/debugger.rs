@@ -3,7 +3,9 @@
 //! none ([`crate::commands::CommandTarget::debugger`] is `None`), their code is the same.
 
 #[cfg(feature = "debug")]
-pub use bemu_debug_server::debug_server::{Back, BackRun, Beam, CommandArg, CommandRunner, DebugServer, DEFAULT_PORT};
+pub use bemu_debug_server::debug_server::{
+    Back, BackRun, Beam, CommandArg, CommandRunner, DebugServer, RanInstruction, DEFAULT_PORT,
+};
 #[cfg(feature = "debug")]
 pub use bemu_debug_server::rewind;
 

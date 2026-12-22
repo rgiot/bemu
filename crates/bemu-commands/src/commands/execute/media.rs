@@ -124,6 +124,19 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
         }
         "load-file" => amsdos_file(command, target, false),
         "run-file" => amsdos_file(command, target, true),
+        "compare-file-a" | "compare-file-b" => {
+            let arg = arg!(
+                command,
+                "A snapshot to compare",
+                ArgKind::OpenFile(SNAPSHOT_FILES)
+            );
+            let (name, sna) = arg.bytes()?;
+            let name = std::path::Path::new(&name)
+                .file_name()
+                .map_or(name.clone(), |file| file.to_string_lossy().into_owned());
+            let side = u8::from(id == "compare-file-b");
+            host(target, HostRequest::Compare { side, name, sna })
+        }
         "snapshot-load" => {
             let arg = arg!(
                 command,
@@ -472,6 +485,11 @@ pub(super) fn state(id: &str, cx: &StateCx) -> Option<CommandState> {
         ),
         "tools-disc-catalog" => CommandState::enabled(true),
         "tools-disc-convert" => CommandState::enabled(true),
+        "compare-file-a" | "compare-file-b" => CommandState::enabled(target.can(&HostRequest::Compare {
+            side: 0,
+            name: String::new(),
+            sna: Vec::new(),
+        })),
         _ => return None,
     })
 }

@@ -16,6 +16,7 @@ mod basic_changes;
 mod breakpoints;
 mod chips;
 mod code_views;
+mod compare;
 mod csl_log;
 mod catart;
 mod disc;
@@ -508,6 +509,14 @@ impl Gui {
                 self.texts.push((title.clone(), text.clone()));
                 true
             }
+            HostRequest::Compare { side, name, sna } => {
+                let key = ViewKey::of(View::Compare);
+                if !self.views.insert(key) {
+                    self.focus.push(key);
+                }
+                self.windows.compare().set_file(*side, name, sna);
+                true
+            }
             _ => false,
         }
     }
@@ -516,7 +525,7 @@ impl Gui {
     pub fn can(request: &HostRequest) -> bool {
         matches!(
             request,
-            HostRequest::Open(_) | HostRequest::OpenAt(..) | HostRequest::ShowText { .. }
+            HostRequest::Open(_) | HostRequest::OpenAt(..) | HostRequest::ShowText { .. } | HostRequest::Compare { .. }
         )
     }
 

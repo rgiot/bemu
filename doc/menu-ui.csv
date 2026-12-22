@@ -260,6 +260,7 @@ Debug,Step back,Give up the run back,,debug-back-cancel,,"Give up the run back u
 ,,,,history-bookmark-add,,"Pin where the machine is in its past, to come back to it (a name, or none: B1, B2…)",No menu item: the bookmark button of the debugger's past controls,inp,,,rewind
 ,,,,history-bookmark-go,,"Go to a bookmark of the machine's past, on whichever branch it is",No menu item: a bookmark's flag on the debugger's timeline bar; asks the bookmark,inp,,,rewind
 ,,,,history-bookmark-forget,,"Forget a bookmark of the machine's past",No menu item: a bookmark's context menu on the debugger's timeline bar; asks the bookmark,inp,,,rewind
+,,,,history-who-wrote,,"Run back to the last write to a RAM byte: the machine stops after the instruction that wrote it",No menu item: Who wrote it? in the Compare states window; asks the byte (Bnn:hhhh or an address),inp,,,rewind
 Debug,Run to…,Address,,debug-run-to-address,,Run until a CPU address (or symbol) is reached,Asks the address / symbol,inp,,
 Debug,Run to…,Beam position,,debug-run-to-beam,,"Run until the beam reaches a position (x/y, or NOP in line)","Click on the picture where, or type LINE,NOP",inp,,
 Debug,Set PC…,,,debug-set-pc,,Jump: set the program counter,Asks the address,inp,,
@@ -284,7 +285,8 @@ Debug,Counters,Show counters,,view-counters,,"Open the counters: their NOPs, sta
 Debug,History,Show history,,view-history,,Open the last instructions run,,act,,
 Debug,History,Record the history,,history-record-toggle,,"Keep the last instructions run, even with no breakpoint set",Checkable; off by default: the emulation then runs through the debugger,tog,,
 Debug,History,Set history size…,,history-set-size,,Number of instructions kept (1-100000),,inp,,
-Debug,History,Keep the past,,history-rewind-toggle,,"Keep a checkpoint of the machine at every frame and every step, to step back (Debug > Step back)","Checkable; off by default, never turned on by itself (by hand, or a configuration saved with it on); the status bar shows it on; 256 MB at most, the past older than 10 s keeping its RAM once a second, the oldest forgotten beyond; running on from the past forgets the future left",tog,,keepPast,rewind
+Debug,History,Keep the past,,history-rewind-toggle,,"Keep a checkpoint of the machine at every frame and every step, to step back (Debug > Step back)","Checkable; off by default, never turned on by itself (by hand, or a configuration saved with it on); the status bar shows it on; 256 MB at most, the past older than 10 s keeping its RAM once a second, the oldest forgotten beyond; running on from the past keeps the future left as a branch",tog,,keepPast,rewind
+Debug,History,Compare states,,view-compare,,"Open Compare states: two states of the machine side by side (now, a bookmark of its past, a snapshot file), the chips' fields and the RAM bytes that differ","A bank of RAM drawn a pixel a byte; Who wrote it? runs back to the last write to a byte",act,,
 Debug,,,,,,,,sep,,
 Debug,Code and memory,Z80 registers,,view-z80,,Open the Z80 registers,,act,,
 Debug,Code and memory,Stack,,view-stack,,Open the stack,,act,,
@@ -364,7 +366,9 @@ Tools,Auto-type,Type text from file…,,autotype-file,,Type the content of a tex
 Tools,Auto-type,Typing speed…,,autotype-delays,,"How long a typed key is held, the pause after it and after a whole text (µs)","CSL's key_delay: PRESS [AFTER_KEY [AFTER_TEXT]], 70000 70000 400000 by default",inp,,
 Tools,Disc tools,Catalogue of a disc…,,tools-disc-catalog,,Show the files of a disc image,,inp,,
 Tools,Disc tools,Convert disc image…,,tools-disc-convert,,Convert a DSK to HFE (and back),,inp,,
+,,,,compare-file-b,,"Compare a snapshot as B in the Compare states window",No menu item: the B side of the Compare states window; asks the file,inp,,
 Tools,Disc tools,Disc editor,,view-disc,,"Open the disc editor: the files of the disc of a drive (import, export, copy, rename, delete, attributes, header) and its sectors (bytes, IDs, flags, copies)",,act,,
+Tools,Compare snapshots…,,,compare-file-a,,"Compare a snapshot with the machine now, or with another snapshot or a bookmark of its past: the chips' fields and the RAM bytes that differ","Opens the Compare states window, the snapshot as A; asks the file",inp,,
 ,,,,disc-edit,,"Change the disc of a drive: JSON {op, drive, ...} (write, sector, add-copy, remove-copy, delete, rename, attributes, header, copy, export)","No menu item: the disc editor's changes, for the palette and the debug API too",inp,,
 Tools,Demozoo,,,demozoo-open,,Open the Demozoo catalogue (Amstrad CPC & Plus),Browse demos by name or kind; play one to insert it in drive A,act,,
 Tools,Pouet,,,pouet-open,,Open the Pouët.net catalogue (Amstrad CPC & Plus),Browse productions by name or type,act,,
