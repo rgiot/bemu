@@ -1,14 +1,6 @@
 use bemu_base::chip::*;
 
-use crate::z80::arithmetic::rla;
-use crate::z80::arithmetic::rlc;
-use crate::z80::arithmetic::rr;
-use crate::z80::arithmetic::rrc;
 use crate::z80::arithmetic::set_bit;
-use crate::z80::arithmetic::sl1;
-use crate::z80::arithmetic::sla;
-use crate::z80::arithmetic::sra;
-use crate::z80::arithmetic::srl;
 use crate::z80::opcodes::*;
 use crate::z80::registers::*;
 use crate::z80::registers_identifiers::*;
@@ -19,6 +11,40 @@ use std::ops::BitAnd;
 
 use super::alu;
 use cpclib_asm::preamble::{FlagTest, Mnemonic};
+
+/// The 8-bit arithmetic and logic on the accumulator (ADD, ADC, SUB, SBC, AND, XOR, OR, CP):
+/// A and F from A, the operand and F, by one of `alu`'s functions of that shape.
+macro_rules! alu8 {
+    ($cpu:ident, $operand:expr, $operation:path) => {{
+        let right = $cpu.get_available_8bits_value($operand);
+        let (result, flags) = $operation($cpu.a(), right, $cpu.flags());
+        $cpu.reg8_mut(Reg8::A).set(result);
+        $cpu.set_flags(flags);
+    }};
+}
+
+/// The instructions on the accumulator alone (RLCA, RLA, RRCA, RRA, DAA, CPL, NEG): A and F
+/// from A and F.
+macro_rules! accumulator {
+    ($cpu:ident, $operation:path) => {{
+        let (result, flags) = $operation($cpu.a(), $cpu.flags());
+        $cpu.reg8_mut(Reg8::A).set(result);
+        $cpu.set_flags(flags);
+    }};
+}
+
+/// The rotates and shifts of the CB page: the operand and F, from the operand and F. On
+/// (IX+d) and (IY+d) they take 7 us, as RES and SET.
+macro_rules! shift {
+    ($cpu:ident, $operand:expr, $operation:path) => {{
+        let (result, flags) = $operation($cpu.get_available_8bits_value($operand), $cpu.flags());
+        $cpu.store_computed_8bits_value($operand, result);
+        $cpu.set_flags(flags);
+        if matches!($operand, Arg::Indexed(_)) {
+            $cpu.expect_additional_fake_cycle = 1;
+        }
+    }};
+}
 
 // http://www.z80.info/zinout.htm#Z80CPU
 #[allow(non_camel_case_types)]
@@ -171,26 +197,6 @@ impl Z80Flags {
     #[inline]
     pub fn is_off(&self, byte: u8) -> bool {
         !self.is_on(byte)
-    }
-
-    #[inline]
-    /// Update using the standard rule for the given flags
-    pub(crate) fn auto_update_from(&self, byte: &mut u8, res: u8) {
-        match self {
-            Self::S => self.set(res & 1 << 7 != 0, byte),
-            Self::X => self.set(res & 1 << 3 != 0, byte),
-            Self::Y => self.set(res & 1 << 5 != 0, byte),
-            Self::Z => self.set(res == 0, byte),
-            Self::P => self.set(res.count_ones().is_multiple_of(2), byte),
-
-            _ => unreachable!(),
-        }
-    }
-
-    #[inline]
-    /// Update using the standard rule of each provided flag
-    pub(crate) fn auto_update(flags: &[Self], byte: &mut u8, res: u8) {
-        flags.iter().for_each(|f| f.auto_update_from(byte, res));
     }
 
 }
@@ -397,30 +403,6 @@ impl Z80 {
     fn set_flags(&mut self, flags: u8) {
         self.flags_written = true;
         self.reg8_mut(Reg8::F).set(flags);
-    }
-
-    #[inline]
-    fn auto_update_flags(&mut self, val: u8) {
-        self.flags_written = true;
-        let f = &mut self.reg8_mut(Reg8::F).val;
-        Z80Flags::auto_update(
-            &[
-                Z80Flags::S,
-                Z80Flags::Z,
-                Z80Flags::P,
-                Z80Flags::X,
-                Z80Flags::Y,
-            ],
-            f,
-            val,
-        );
-    }
-
-    #[inline]
-    fn auto_update_flags_x_y(&mut self, val: u8) {
-        self.flags_written = true;
-        let f = &mut self.reg8_mut(Reg8::F).val;
-        Z80Flags::auto_update(&[Z80Flags::X, Z80Flags::Y], f, val);
     }
 }
 
@@ -824,12 +806,7 @@ impl Z80 {
                     self.set_flags(flags);
                     self.next_state = MCycle::new_fake(2);
                 }
-                _ => {
-                    let right = self.get_available_8bits_value(arg2.or(arg1));
-                    let (result, flags) = alu::add8(self.a(), right, self.flag(Z80Flags::C));
-                    self.reg8_mut(Reg8::A).set(result);
-                    self.set_flags(flags);
-                }
+                _ => alu8!(self, arg2.or(arg1), alu::adc),
             },
 
             Mnemonic::Add => {
@@ -837,12 +814,7 @@ impl Z80 {
                     matches!(arg1, Arg::Indexed(_)) | matches!(arg2, Arg::Indexed(_));
 
                 match arg1 {
-                    Arg::None | Arg::Reg8(Reg8::A) => {
-                        let right = self.get_available_8bits_value(arg2.or(arg1));
-                        let (result, flags) = alu::add8(self.a(), right, false);
-                        self.reg8_mut(Reg8::A).set(result);
-                        self.set_flags(flags);
-                    }
+                    Arg::None | Arg::Reg8(Reg8::A) => alu8!(self, arg2.or(arg1), alu::add),
 
                     Arg::Reg16(reg) => {
                         let left = self.reg16(reg).value();
@@ -864,32 +836,12 @@ impl Z80 {
                 }
             }
 
-            Mnemonic::And => {
-                let mut val = self.get_available_8bits_value(arg2.or(arg1));
-                val &= self.reg8(Reg8::A).value();
-                self.reg8_mut(Reg8::A).set(val);
-
-                self.auto_update_flags(val);
-                self.set_flag_on(Z80Flags::H);
-                self.set_flag_off(Z80Flags::N);
-                self.set_flag_off(Z80Flags::C);
-                self.auto_update_flags_x_y(val);
-            }
+            Mnemonic::And => alu8!(self, arg2.or(arg1), alu::and),
 
             Mnemonic::Bit => {
                 let val = self.get_available_8bits_value(arg2);
-                let number = arg1.constant() & 7;
-                let bit_set = val & (1 << number) != 0;
-
                 // Z is set when the tested bit is *clear*; P/V is a copy
                 // of Z; S is set when bit 7 is the tested bit and is set.
-                // (This used to set Z when the bit was set - every BIT
-                // was inverted, e.g. the firmware "is ESC held?" test.)
-                self.set_flag_on(Z80Flags::H);
-                self.set_flag(Z80Flags::Z, !bit_set);
-                self.set_flag(Z80Flags::P, !bit_set);
-                self.set_flag(Z80Flags::S, number == 7 && bit_set);
-                self.set_flag_off(Z80Flags::N);
                 // X/Y come from the tested register; for a memory operand
                 // real hardware takes them from the high byte of the
                 // internal address register (WZ).
@@ -898,7 +850,8 @@ impl Z80 {
                 } else {
                     (self.memptr >> 8) as u8
                 };
-                self.auto_update_flags_x_y(xy_source);
+                let flags = alu::bit(val, arg1.constant() & 7, xy_source, self.flags());
+                self.set_flags(flags);
 
                 if matches!(arg2, Arg::Indexed(_)) {
                     self.next_state = MCycle::new_fake(1);
@@ -930,11 +883,7 @@ impl Z80 {
                 self.set_flags(flags);
             }
 
-            Mnemonic::Cp => {
-                let right = self.get_available_8bits_value(arg2.or(arg1));
-                let flags = alu::cp8(self.a(), right);
-                self.set_flags(flags);
-            }
+            Mnemonic::Cp => alu8!(self, arg2.or(arg1), alu::cp),
 
             Mnemonic::Cpi | Mnemonic::Cpd | Mnemonic::Cpir | Mnemonic::Cpdr => {
                 let value = self.get_data_from_pins();
@@ -975,17 +924,9 @@ impl Z80 {
                 }
             }
 
-            Mnemonic::Cpl => {
-                let (result, flags) = alu::cpl(self.a(), self.flags());
-                self.reg8_mut(Reg8::A).set(result);
-                self.set_flags(flags);
-            }
+            Mnemonic::Cpl => accumulator!(self, alu::cpl),
 
-            Mnemonic::Daa => {
-                let (result, flags) = alu::daa(self.a(), self.flags());
-                self.reg8_mut(Reg8::A).set(result);
-                self.set_flags(flags);
-            }
+            Mnemonic::Daa => accumulator!(self, alu::daa),
 
             Mnemonic::Dec => {
                 match arg1 {
@@ -1107,10 +1048,8 @@ impl Z80 {
                         Arg::Reg8(_) => self.get_available_8bits_value(arg1),
                         _ => self.get_data_from_pins(),
                     };
-                    self.auto_update_flags(val);
-                    self.auto_update_flags_x_y(val);
-                    self.set_flag_off(Z80Flags::H);
-                    self.set_flag_off(Z80Flags::N);
+                    let flags = alu::input(val, self.flags());
+                    self.set_flags(flags);
                 }
             }
 
@@ -1263,10 +1202,9 @@ impl Z80 {
                 }
 
                 if matches!(arg2, Arg::Reg8(Reg8::I | Reg8::R)) {
-                    self.auto_update_flags(self.a());
-                    self.set_flag_off(Z80Flags::N);
-                    self.set_flag_off(Z80Flags::H);
-                    self.set_flag(Z80Flags::P, self.iff2);
+                    // (P/V is IFF2)
+                    let flags = alu::ld_a_ir(self.a(), self.iff2, self.flags());
+                    self.set_flags(flags);
                     self.ld_a_ir_ending = true;
                 }
             }
@@ -1290,23 +1228,9 @@ impl Z80 {
                 self.next_state = MCycle::new_fake(if jmp { 2 } else { 1 });
             }
 
-            Mnemonic::Neg => {
-                let (result, flags) = alu::sub8(0, self.a(), false);
-                self.reg8_mut(Reg8::A).set(result);
-                self.set_flags(flags);
-            }
+            Mnemonic::Neg => accumulator!(self, alu::neg),
 
-            Mnemonic::Or => {
-                let mut val = self.get_available_8bits_value(arg2.or(arg1));
-                val |= self.reg8(Reg8::A).value();
-                self.reg8_mut(Reg8::A).set(val);
-
-                self.auto_update_flags(val);
-                self.set_flag_off(Z80Flags::H);
-                self.set_flag_off(Z80Flags::N);
-                self.set_flag_off(Z80Flags::C);
-                self.auto_update_flags_x_y(val);
-            }
+            Mnemonic::Or => alu8!(self, arg2.or(arg1), alu::or),
 
             Mnemonic::Out => {
                 if arg1 != Arg::PortN {
@@ -1394,133 +1318,39 @@ impl Z80 {
                 self.iff1 = self.iff2;
             }
 
-            Mnemonic::Rl => {
-                let prev_c = self.test_flag(FlagTest::C);
+            Mnemonic::Rlc => shift!(self, arg1, alu::rlc),
+            Mnemonic::Rrc => shift!(self, arg1, alu::rrc),
+            Mnemonic::Rl => shift!(self, arg1, alu::rl),
+            Mnemonic::Rr => shift!(self, arg1, alu::rr),
+            Mnemonic::Sla => shift!(self, arg1, alu::sla),
+            Mnemonic::Sra => shift!(self, arg1, alu::sra),
+            Mnemonic::Sl1 => shift!(self, arg1, alu::sl1),
+            Mnemonic::Srl => shift!(self, arg1, alu::srl),
 
-                let mut val = self.get_available_8bits_value(arg1);
-                let c = rla(&mut val, prev_c);
-                self.store_computed_8bits_value(arg1, val);
+            // (the accumulator's own rotates keep S, Z and P/V)
+            Mnemonic::Rlca => accumulator!(self, alu::rlca),
+            Mnemonic::Rla => accumulator!(self, alu::rla),
+            Mnemonic::Rrca => accumulator!(self, alu::rrca),
+            Mnemonic::Rra => accumulator!(self, alu::rra),
 
-                self.set_flag_off(Z80Flags::H);
-                self.set_flag_off(Z80Flags::N);
-                self.set_flag(Z80Flags::C, c);
-                self.auto_update_flags(val);
-                self.auto_update_flags_x_y(val);
-            }
-
-            Mnemonic::Rla => {
-                let prev_c = self.test_flag(FlagTest::C);
-
-                let mut val = self.reg8(Reg8::A).value();
-                let c = rla(&mut val, prev_c);
-                self.reg8_mut(Reg8::A).set(val);
-
-                self.set_flag_off(Z80Flags::H);
-                self.set_flag_off(Z80Flags::N);
-                self.set_flag(Z80Flags::C, c);
-                self.auto_update_flags_x_y(val);
-            }
-
-            Mnemonic::Rlc => {
-                let mut val = self.get_available_8bits_value(arg1);
-                let c = rlc(&mut val);
-                self.store_computed_8bits_value(arg1, val);
-
-                self.set_flag_off(Z80Flags::H);
-                self.set_flag_off(Z80Flags::N);
-                self.set_flag(Z80Flags::C, c);
-                self.auto_update_flags(val);
-                self.auto_update_flags_x_y(val);
-
-                if matches!(arg1, Arg::Indexed(_)) {
-                    self.expect_additional_fake_cycle = 1;
-                }
-            }
-
-            Mnemonic::Rlca => {
-                let c = self.reg8_mut(Reg8::A).rlc();
-
-                self.set_flag_off(Z80Flags::H);
-                self.set_flag_off(Z80Flags::N);
-                self.set_flag(Z80Flags::C, c);
-                self.auto_update_flags_x_y(self.a());
-            }
             Mnemonic::Rld => {
-                let val = self.get_data_from_pins();
-                let a = self.a();
-
-                let a_low = a & 0x0f;
-                let pin_low = val & 0x0f;
-                let pin_high = (val & 0xf0) >> 4;
-
-                self.set_a((a & 0xf0) | pin_high);
-                self.set_data_on_pins((pin_low << 4) | a_low);
-
+                let (a, memory, flags) =
+                    alu::rld(self.a(), self.get_data_from_pins(), self.flags());
+                self.set_a(a);
+                self.set_data_on_pins(memory);
+                self.set_flags(flags);
                 self.expect_additional_fake_cycle = 1;
-                self.auto_update_flags(self.a());
-                self.set_flag_off(Z80Flags::H);
-                self.set_flag_off(Z80Flags::N);
-            }
-            Mnemonic::Rr => {
-                let prev_c = self.test_flag(FlagTest::C);
-
-                let mut val = self.get_available_8bits_value(arg1);
-                let c = rr(&mut val, prev_c);
-                self.store_computed_8bits_value(arg1, val);
-
-                self.set_flag_off(Z80Flags::H);
-                self.set_flag_off(Z80Flags::N);
-                self.set_flag(Z80Flags::C, c);
-                self.auto_update_flags(val);
-                self.auto_update_flags_x_y(val);
-            }
-
-            Mnemonic::Rra => {
-                let prev_c = self.test_flag(FlagTest::C);
-                let c = self.reg8_mut(Reg8::A).rr(prev_c);
-                self.set_flag_off(Z80Flags::H);
-                self.set_flag_off(Z80Flags::N);
-                self.set_flag(Z80Flags::C, c);
-                self.auto_update_flags_x_y(self.a());
-            }
-
-            Mnemonic::Rrc => {
-                let mut val = self.get_available_8bits_value(arg1);
-                let c = rrc(&mut val);
-                self.store_computed_8bits_value(arg1, val);
-
-                self.set_flag_off(Z80Flags::H);
-                self.set_flag_off(Z80Flags::N);
-                self.set_flag(Z80Flags::C, c);
-                self.auto_update_flags(val);
-                self.auto_update_flags_x_y(val);
-            }
-
-            Mnemonic::Rrca => {
-                let c = self.reg8_mut(Reg8::A).rrc();
-
-                self.set_flag_off(Z80Flags::H);
-                self.set_flag_off(Z80Flags::N);
-                self.set_flag(Z80Flags::C, c);
-                self.auto_update_flags_x_y(self.a());
             }
 
             Mnemonic::Rrd => {
-                let val = self.get_data_from_pins();
-                let a = self.a();
-
-                let _a_low = a & 0x0f;
-                let pin_low = val & 0x0f;
-                let pin_high = (val & 0xf0) >> 4;
-
-                self.set_a((a & 0xf0) | pin_low);
-                self.set_data_on_pins((a << 4) | pin_high);
-
+                let (a, memory, flags) =
+                    alu::rrd(self.a(), self.get_data_from_pins(), self.flags());
+                self.set_a(a);
+                self.set_data_on_pins(memory);
+                self.set_flags(flags);
                 self.expect_additional_fake_cycle = 1;
-                self.auto_update_flags(self.a());
-                self.set_flag_off(Z80Flags::H);
-                self.set_flag_off(Z80Flags::N);
             }
+
             Mnemonic::Scf => {
                 let flags = alu::scf(self.a(), self.flags(), self.q);
                 self.set_flags(flags);
@@ -1578,82 +1408,17 @@ impl Z80 {
                     }
 
                     (Arg::None, _) | (Arg::Reg8(Reg8::A), _) => {
-                        let right = self.get_available_8bits_value(arg2.or(arg1));
-                        let (result, flags) = alu::sub8(self.a(), right, self.flag(Z80Flags::C));
-                        self.reg8_mut(Reg8::A).set(result);
-                        self.set_flags(flags);
+                        alu8!(self, arg2.or(arg1), alu::sbc)
                     }
 
                     _ => unimplemented!("{:?}, {:?}", arg1, arg2),
                 }
             }
 
-            Mnemonic::Sub => {
-                let right = self.get_available_8bits_value(arg2.or(arg1));
-                let (result, flags) = alu::sub8(self.a(), right, false);
-                self.reg8_mut(Reg8::A).set(result);
-                self.set_flags(flags);
-            }
+            Mnemonic::Sub => alu8!(self, arg2.or(arg1), alu::sub),
 
-            Mnemonic::Sl1 => {
-                let mut val = self.get_available_8bits_value(arg1);
-                let c = sl1(&mut val);
-                self.store_computed_8bits_value(arg1, val);
+            Mnemonic::Xor => alu8!(self, arg2.or(arg1), alu::xor),
 
-                self.set_flag_off(Z80Flags::H);
-                self.set_flag_off(Z80Flags::N);
-                self.set_flag(Z80Flags::C, c);
-                self.auto_update_flags(val);
-                self.auto_update_flags_x_y(val);
-            }
-
-            Mnemonic::Sla => {
-                let mut val = self.get_available_8bits_value(arg1);
-                let c = sla(&mut val);
-                self.store_computed_8bits_value(arg1, val);
-
-                self.set_flag_off(Z80Flags::H);
-                self.set_flag_off(Z80Flags::N);
-                self.set_flag(Z80Flags::C, c);
-                self.auto_update_flags(val);
-                self.auto_update_flags_x_y(val);
-            }
-
-            Mnemonic::Sra => {
-                let mut val = self.get_available_8bits_value(arg1);
-                let c = sra(&mut val);
-                self.store_computed_8bits_value(arg1, val);
-
-                self.set_flag_off(Z80Flags::H);
-                self.set_flag_off(Z80Flags::N);
-                self.set_flag(Z80Flags::C, c);
-                self.auto_update_flags(val);
-                self.auto_update_flags_x_y(val);
-            }
-
-            Mnemonic::Srl => {
-                let mut val = self.get_available_8bits_value(arg1);
-                let c = srl(&mut val);
-                self.store_computed_8bits_value(arg1, val);
-
-                self.set_flag_off(Z80Flags::H);
-                self.set_flag_off(Z80Flags::N);
-                self.set_flag(Z80Flags::C, c);
-                self.auto_update_flags(val);
-                self.auto_update_flags_x_y(val);
-            }
-
-            Mnemonic::Xor => {
-                let mut val = self.get_available_8bits_value(arg2.or(arg1));
-                val ^= self.reg8(Reg8::A).value();
-                self.reg8_mut(Reg8::A).set(val);
-
-                self.auto_update_flags(val);
-                self.set_flag_off(Z80Flags::H);
-                self.set_flag_off(Z80Flags::N);
-                self.set_flag_off(Z80Flags::C);
-                self.auto_update_flags_x_y(val);
-            }
             _ => unimplemented!("{:?}, {:?}, {:?}", mnemonic, arg1, arg2),
         }
 
@@ -1672,23 +1437,8 @@ impl Z80 {
         {
             self.next_state = MCycle::new_fake(1);
         }
-
-        // rotates and shifts on (IX+d)/(IY+d) take 7 us like RLC, RES and SET
-        // (RLC, RES and SET ask for it themselves)
-        if matches!(
-            mnemonic,
-            Mnemonic::Rl
-                | Mnemonic::Rr
-                | Mnemonic::Rrc
-                | Mnemonic::Sla
-                | Mnemonic::Sra
-                | Mnemonic::Srl
-                | Mnemonic::Sl1
-        ) && matches!(arg1, Arg::Indexed(_))
-        {
-            self.expect_additional_fake_cycle = 1;
-        }
     }
+
     /// Return the value for this data access
     /// - Inside a register / straightworard to obtain
     /// - In memory / the cpu has read it and stored it in XXX
@@ -1875,14 +1625,10 @@ impl Z80 {
     }
 
     fn inner_ldi_ldd_flags(&mut self) {
-        self.set_flag_off(Z80Flags::H);
-        self.set_flag_off(Z80Flags::N);
-        self.set_flag(Z80Flags::P, self.bc() != 0);
-
-        let tmp = self.a().wrapping_add(self.get_data_from_pins());
-        // bit 3 of A + data is X, its bit 1 is Y
-        self.set_flag(Z80Flags::X, tmp & 1 << 3 != 0);
-        self.set_flag(Z80Flags::Y, tmp & 1 << 1 != 0);
+        // (BC is already decremented)
+        let flags =
+            alu::block_load(self.a(), self.get_data_from_pins(), self.bc() != 0, self.flags());
+        self.set_flags(flags);
     }
 
     /// Flags of the block I/O instructions (INI, IND, OUTI, OUTD and their

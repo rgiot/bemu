@@ -15,15 +15,6 @@ pub fn xor(byte: &mut u8, value: u8) {
     *byte ^= value;
 }
 
-pub fn rla(byte: &mut u8, c: bool) -> bool {
-    let bit7 = *byte & 1 << 7 != 0;
-    *byte <<= 1;
-    if c {
-        *byte |= 1;
-    }
-    bit7
-}
-
 pub fn rlc(byte: &mut u8) -> bool {
     let bit7 = *byte & 1 << 7 != 0;
     *byte <<= 1;
@@ -50,30 +41,8 @@ pub fn rrc(byte: &mut u8) -> bool {
     }
     bit0
 }
-pub fn sl1(byte: &mut u8) -> bool {
-    let bit7 = *byte & 1 << 7 != 0;
-    *byte <<= 1;
-    *byte |= 1;
-    bit7
-}
-
-pub fn sla(byte: &mut u8) -> bool {
-    let bit7 = *byte & 1 << 7 != 0;
-    *byte <<= 1;
-    bit7
-}
-
 pub fn srl(byte: &mut u8) -> bool {
     let bit0 = *byte & 1 << 0 != 0;
     *byte >>= 1;
-    bit0
-}
-
-pub fn sra(byte: &mut u8) -> bool {
-    let bit0 = *byte & 1 << 0 != 0;
-    let bit7 = *byte & 1 << 7;
-
-    *byte >>= 1;
-    *byte |= bit7;
     bit0
 }
