@@ -12,7 +12,9 @@ bemu-chips = { path = "../bemu-chips" }
 bemu-core = { path = "../bemu-core" }
 bemu-media = { path = "../bemu-media" }
 # the RAM banks kept, as their differences with the previous ones (pure Rust: the web build too)
-lz4_flex = "0.11"
+# its faster code (some unsafe inside), the decoding still bounds-checked: only bytes packed here
+# are decoded. 10 to 20% faster packing, a frame's difference unpacked twice as fast.
+lz4_flex = { version = "0.11", default-features = false, features = ["std", "checked-decode"] }
 
 [dev-dependencies]
 bemu-ext-dandanator = { path = "../bemu-ext-dandanator" }

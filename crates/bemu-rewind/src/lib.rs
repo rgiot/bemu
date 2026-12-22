@@ -90,14 +90,39 @@ struct Version {
     len: usize,
     /// The bytes' hash: what tells, without decoding them, whether a machine holds them.
     hash: u64,
-    /// lz4.
+    /// lz4, or as they are when not `packed`.
     bytes: Vec<u8>,
+    /// Whether `bytes` are lz4 (all but the one the thinning folds into, see
+    /// [`History::fold_into_next`]).
+    packed: bool,
+}
+
+impl Version {
+    /// Its bytes (a difference, or whole for a key) as they are.
+    fn data(&self) -> Vec<u8> {
+        if self.packed {
+            unpack(&self.bytes)
+        } else {
+            self.bytes.clone()
+        }
+    }
+
+    /// Its bytes as they are, taken (it is left empty).
+    fn take_data(&mut self) -> Vec<u8> {
+        if self.packed {
+            unpack(&self.bytes)
+        } else {
+            std::mem::take(&mut self.bytes)
+        }
+    }
 }
 
 /// The versions of a byte string (a RAM bank, the board's state, a card's), the oldest first
 /// (a key: the first is always one). A new version is kept only when the bytes changed.
 struct History {
     versions: VecDeque<Version>,
+    /// The checkpoint of the version not packed, when there is one.
+    unpacked: Option<u64>,
     /// The bytes as last kept.
     latest: Vec<u8>,
 }
@@ -121,24 +146,37 @@ fn unpack_maps(bytes: &[u8]) -> AccessMaps {
     AccessMaps::from_bytes(&unpack(bytes)).expect("maps the timeline packed")
 }
 
-/// A 64-bit hash of `data` (MurmurHash3's mixing, a word at a time): what tells kept bytes
-/// apart without comparing them, some GB a second.
+/// A 64-bit hash of `data` (MurmurHash3's mixing, a word at a time, in four lanes the
+/// processor runs side by side): what tells kept bytes apart without comparing them, some GB a
+/// second. Never kept anywhere: it can change.
 fn hash_of(data: &[u8]) -> u64 {
     const C1: u64 = 0x87c3_7b91_1142_53d5;
     const C2: u64 = 0x4cf5_ad43_2745_937f;
-    let mut hash = data.len() as u64 ^ 0x9e37_79b9_7f4a_7c15;
-    let (words, rest) = data.as_chunks::<8>();
-    let mut mix = |word: u64| {
-        hash ^= word.wrapping_mul(C1).rotate_left(31).wrapping_mul(C2);
-        hash = hash.rotate_left(27).wrapping_mul(5).wrapping_add(0x52dc_e729);
-    };
+    fn mix(lane: &mut u64, word: u64) {
+        *lane ^= word.wrapping_mul(C1).rotate_left(31).wrapping_mul(C2);
+        *lane = lane.rotate_left(27).wrapping_mul(5).wrapping_add(0x52dc_e729);
+    }
+    let seed = data.len() as u64 ^ 0x9e37_79b9_7f4a_7c15;
+    let mut lanes = [seed, seed ^ C1, seed ^ C2, seed.rotate_left(32)];
+    let (blocks, rest) = data.as_chunks::<32>();
+    for block in blocks {
+        let (words, _) = block.as_chunks::<8>();
+        for (lane, word) in lanes.iter_mut().zip(words) {
+            mix(lane, u64::from_le_bytes(*word));
+        }
+    }
+    let mut hash = seed;
+    for lane in lanes {
+        mix(&mut hash, lane);
+    }
+    let (words, rest) = rest.as_chunks::<8>();
     for word in words {
-        mix(u64::from_le_bytes(*word));
+        mix(&mut hash, u64::from_le_bytes(*word));
     }
     if !rest.is_empty() {
         let mut word = [0u8; 8];
         word[..rest.len()].copy_from_slice(rest);
-        mix(u64::from_le_bytes(word));
+        mix(&mut hash, u64::from_le_bytes(word));
     }
     // the final avalanche
     hash ^= hash >> 33;
@@ -158,6 +196,7 @@ impl History {
     fn new() -> Self {
         Self {
             versions: VecDeque::new(),
+            unpacked: None,
             latest: Vec::new(),
         }
     }
@@ -190,6 +229,7 @@ impl History {
             len: data.len(),
             hash: hash_of(data),
             bytes,
+            packed: true,
         });
         self.latest.clear();
         self.latest.extend_from_slice(data);
@@ -202,9 +242,9 @@ impl History {
             .rev()
             .find(|&i| self.versions[i].key)
             .expect("the oldest version is whole");
-        let mut data = unpack(&self.versions[key].bytes);
+        let mut data = self.versions[key].data();
         for version in self.versions.range(key + 1..=index) {
-            let difference = unpack(&version.bytes);
+            let difference = version.data();
             data.resize(data.len().max(difference.len()), 0);
             xor_into(&mut data, &difference);
             data.truncate(version.len);
@@ -249,6 +289,7 @@ impl History {
     /// history of the checkpoints from `first` on (the first taken out), its oldest version whole
     /// (it needs none of the versions kept here). What is kept ends with `keep`'s bytes.
     fn split_off(&mut self, keep: Option<u64>, first: u64) -> History {
+        self.pack();
         if self.versions.is_empty() {
             return History::new();
         }
@@ -268,18 +309,21 @@ impl History {
             len: start.len(),
             hash: hash_of(&start),
             bytes: lz4_flex::compress_prepend_size(&start),
+            packed: true,
         };
         match versions.front_mut() {
             Some(front) if front.checkpoint == first => *front = whole,
             _ => versions.push_front(whole),
         }
         self.latest = kept_latest;
-        History { versions, latest }
+        History { versions, unpacked: None, latest }
     }
 
     /// Put `other`'s versions after these (its checkpoints come after: its oldest version is
     /// whole, see [`Self::split_off`]).
-    fn append(&mut self, other: History) {
+    fn append(&mut self, mut other: History) {
+        self.pack();
+        other.pack();
         if other.versions.is_empty() {
             return;
         }
@@ -292,13 +336,14 @@ impl History {
     /// `checkpoint` becomes the oldest, whole. The bytes freed (it can be fewer than none: a
     /// difference made whole grows).
     fn forget_before(&mut self, checkpoint: u64) -> isize {
-        let mut freed = 0;
+        let mut freed = self.pack();
         while self.versions.len() >= 2 && self.versions[1].checkpoint <= checkpoint {
             let data = self.decode(1);
             let old = self.versions.pop_front().expect("two versions");
             let next = self.versions.front_mut().expect("one left");
             freed += (old.bytes.len() + next.bytes.len()) as isize;
             next.key = true;
+            next.packed = true;
             next.bytes = lz4_flex::compress_prepend_size(&data);
             freed -= next.bytes.len() as isize;
         }
@@ -311,7 +356,7 @@ impl History {
         let mut data = Vec::new();
         for (index, version) in self.versions.iter().enumerate() {
             if version.key {
-                data = unpack(&version.bytes);
+                data = version.data();
             } else {
                 self.apply(index, &mut data);
             }
@@ -322,7 +367,7 @@ impl History {
     /// Apply version `index`, a difference, to `data` (the bytes of the version before).
     fn apply(&self, index: usize, data: &mut Vec<u8>) {
         let version = &self.versions[index];
-        let difference = unpack(&version.bytes);
+        let difference = version.data();
         data.resize(data.len().max(difference.len()), 0);
         xor_into(data, &difference);
         data.truncate(version.len);
@@ -332,36 +377,63 @@ impl History {
     /// version, if it has one, folds into checkpoint `next`'s (the one after it), so that the
     /// bytes at `next` and after are the same. The bytes freed.
     fn fold_into_next(&mut self, checkpoint: u64, next: u64) -> isize {
+        // the version folded into last time is done with when this is another
+        let mut freed = if self.unpacked != Some(checkpoint) { self.pack() } else { 0 };
         let Ok(index) = self.versions.binary_search_by_key(&checkpoint, |v| v.checkpoint) else {
-            return 0;
+            return freed;
         };
         if self.versions.get(index + 1).is_none_or(|v| v.checkpoint != next) {
             // no change at `next`: these bytes are its own
             self.versions[index].checkpoint = next;
-            return 0;
+            if self.unpacked == Some(checkpoint) {
+                self.unpacked = Some(next);
+            }
+            return freed;
         }
-        let mut freed = self.versions[index].bytes.len() as isize;
+        freed += self.versions[index].bytes.len() as isize;
+        if self.unpacked == Some(checkpoint) {
+            self.unpacked = None;
+        }
         if !self.versions[index + 1].key {
             // a difference with the version folded: made one with the version before it (the
             // two differences together: the bytes before XOR the bytes after, each zero-padded),
-            // or whole when the folded one is (its bytes with the difference applied). Two
-            // versions decoded, whatever the way back to a whole one.
+            // or whole when the folded one is (its bytes with the difference applied). One
+            // version decoded, whatever the way back to a whole one: the bytes folded into are
+            // kept unpacked, for the next fold (the checkpoints of a second folded one after the
+            // other into the next), and packed once that is done.
             let whole = self.versions[index].key;
-            let mut data = unpack(&self.versions[index].bytes);
-            let difference = unpack(&self.versions[index + 1].bytes);
+            let mut data = self.versions[index].take_data();
+            let difference = self.versions[index + 1].data();
             data.resize(data.len().max(difference.len()), 0);
             xor_into(&mut data, &difference);
             if whole {
                 data.truncate(self.versions[index + 1].len);
             }
-            let bytes = lz4_flex::compress_prepend_size(&data);
             let next = &mut self.versions[index + 1];
             next.key = whole;
-            freed += next.bytes.len() as isize - bytes.len() as isize;
-            next.bytes = bytes;
+            freed += next.bytes.len() as isize - data.len() as isize;
+            next.bytes = data;
+            next.packed = false;
+            self.unpacked = Some(next.checkpoint);
         }
         self.versions.remove(index);
         freed
+    }
+
+    /// Pack the version not packed, if there is one: the bytes freed (fewer than none).
+    fn pack(&mut self) -> isize {
+        let Some(checkpoint) = self.unpacked.take() else { return 0 };
+        let Ok(index) = self.versions.binary_search_by_key(&checkpoint, |v| v.checkpoint) else {
+            return 0;
+        };
+        let version = &mut self.versions[index];
+        if version.packed {
+            return 0;
+        }
+        let before = version.bytes.len() as isize;
+        version.bytes = lz4_flex::compress_prepend_size(&version.bytes);
+        version.packed = true;
+        before - version.bytes.len() as isize
     }
 }
 
@@ -461,6 +533,10 @@ pub struct Timeline {
     present: usize,
     /// The checkpoints up to this T-state were thinned ([`Self::thin`]).
     thinned_until: usize,
+    /// The maps the thinning merges into, unpacked: the checkpoint's id, the hash of its maps
+    /// as packed (what tells they are still these) and the maps. A demo uses the same addresses
+    /// frame after frame: the merge then adds nothing, and nothing is packed again.
+    merging: Option<(u64, u64, AccessMaps)>,
     /// [`RECENT_T_STATES`] and [`SPARSE_T_STATES`] (see [`Self::set_thinning`]).
     recent: usize,
     sparse: usize,
@@ -514,6 +590,7 @@ impl Timeline {
             pictures: pictures::Pictures::default(),
             present: 0,
             thinned_until: 0,
+            merging: None,
             recent: RECENT_T_STATES,
             sparse: SPARSE_T_STATES,
             images: RefCell::new(images::Images::default()),
@@ -548,6 +625,7 @@ impl Timeline {
         self.pictures.clear();
         self.present = 0;
         self.thinned_until = 0;
+        self.merging = None;
         self.images.borrow_mut().clear();
         self.left.set(None);
         self.replay.set(None);
@@ -624,9 +702,11 @@ impl Timeline {
             return;
         }
         let t_state = machine.t_state_counter().value();
-        self.run_end = Some((t_state, ram_hash(&machine.ram_banks()), hash_of(&machine.save_state())));
+        let (ram, board) = (ram_hash(&machine.ram_banks()), hash_of(&machine.save_state()));
+        self.run_end = Some((t_state, ram, board));
         self.present = self.present.max(t_state);
-        self.note_left(machine);
+        // (as `note_left`, the hashes made once)
+        self.left.set(Some((t_state, Self::machine_hash_with(machine, board, ram))));
     }
 
     fn histories_mut(&mut self) -> impl Iterator<Item = &mut History> {
@@ -790,11 +870,16 @@ impl Timeline {
                 // its stretch's maps go to the checkpoint a replay of it starts from
                 let maps = self.checkpoints[index].maps.take();
                 let before = self.checkpoints[whole].bytes() + maps.as_ref().map_or(0, Vec::len);
+                let whole_id = self.checkpoints[whole].id;
                 let merged = match (self.checkpoints[whole].maps.take(), maps) {
                     (Some(kept), Some(maps)) => {
-                        let mut kept = unpack_maps(&kept);
-                        kept.union(&unpack_maps(&maps));
-                        Some(pack_maps(&kept))
+                        let mut merging = match self.merging.take() {
+                            Some((id, hash, merging)) if id == whole_id && hash == hash_of(&kept) => merging,
+                            _ => unpack_maps(&kept),
+                        };
+                        let packed = if merging.union(&unpack_maps(&maps)) { pack_maps(&merging) } else { kept };
+                        self.merging = Some((whole_id, hash_of(&packed), merging));
+                        Some(packed)
                     }
                     _ => None,
                 };

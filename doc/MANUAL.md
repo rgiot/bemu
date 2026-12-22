@@ -184,7 +184,9 @@ keeping the chips' and the cards' state alone (a step back there replays a secon
 step back keeps the machines it meets on its way, a frame apart (64 MB at most), so that the
 next steps back near it start from one of them: stepping back again and again replays a frame
 or two each time, not a second. A checkpoint whose RAM the host changed (a poke, a program put in) keeps it, however old.
-Hours of a demo fit in the 256 MB the past may take, the oldest forgotten beyond. A step back
+Half an hour to more than an hour of a demo fits in the 256 MB the past may take (Batman
+Forever keeps some 7 MB a minute, Still Rising 4, Can Robots Take Control? 3.5), the oldest
+forgotten beyond. A step back
 restores the checkpoint before and runs the machine on from it to the instruction asked (the
 emulation is deterministic: the keys, the mouse, a poke happen while the machine stands still,
 and a checkpoint is taken when it runs again), drawing the picture again. Running or stepping on

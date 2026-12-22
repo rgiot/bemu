@@ -213,6 +213,17 @@ fn the_hash_sees_one_byte() {
         assert!(seen.insert(hash), "at {at}");
     }
     assert_ne!(hash_of(&[1, 2, 3]), hash_of(&[1, 2, 3, 0]));
+    // two words swapped (each in its own lane), and the bytes past the last whole block
+    let mut swapped = bank;
+    swapped[0] = 1;
+    let mut other = bank;
+    other[8] = 1;
+    assert_ne!(hash_of(&swapped), hash_of(&other));
+    assert_ne!(hash_of(&swapped[..40]), hash_of(&other[..40]));
+    assert_ne!(hash_of(&bank[..37]), hash_of(&swapped[..37]));
+    let mut tail = [0u8; 37];
+    tail[36] = 1;
+    assert_ne!(hash_of(&[0u8; 37]), hash_of(&tail));
 }
 
 #[test]
@@ -1197,4 +1208,45 @@ fn the_writes_between_two_times_are_counted() {
     // &5000: written once, in one stretch
     assert_eq!(counts[0x1000], 1);
     assert_eq!(counts.iter().filter(|&&n| n > 0).count(), 1, "nothing else written");
+}
+
+/// The maps of a thinned past: merged into the checkpoints kept whole, they still say every
+/// address written (a program writing another one each frame, the past thinned or not).
+#[test]
+fn the_thinned_past_keeps_where_it_wrote() {
+    let program = [
+        0xf3, 0x21, 0x00, 0x50, // DI; LD HL,&5000
+        0x32, 0x00, 0x60, // &8004: LD (&6000),A (every frame)
+        0x77, // LD (HL),A (another address each frame)
+        0x2c, // INC L
+        0x01, 0xc4, 0x09, // LD BC,2500
+        0x0b, // &800C: DEC BC
+        0x78, // LD A,B
+        0xb1, // OR C
+        0x20, 0xfb, // JR NZ,&800C
+        0x18, 0xf1, // JR &8004
+    ];
+    let written = |thin: bool| {
+        let mut machine = Motherboard::default();
+        for (at, byte) in program.into_iter().enumerate() {
+            machine.write_byte(0x8000 + at as u16, byte);
+        }
+        machine.set_pc(0x8000);
+        let mut timeline = Timeline::default();
+        if thin {
+            timeline.set_thinning(10 * FRAME_T_STATES, 5 * FRAME_T_STATES);
+        }
+        let mut count = 0;
+        let start = now(&machine);
+        for _ in 0..60 {
+            run_frame_as_frontend(&mut timeline, &mut machine, &mut count);
+        }
+        let counts = timeline.writes_between(start, now(&machine)).expect("the maps kept");
+        (counts.iter().map(|&n| n > 0).collect::<Vec<_>>(), counts[0x2000])
+    };
+    let (whole, whole_writes) = written(false);
+    let (thinned, thinned_writes) = written(true);
+    assert!(whole.iter().filter(|&&w| w).count() > 40, "a new address most frames");
+    assert_eq!(whole, thinned, "the same addresses written");
+    assert!(thinned_writes < whole_writes, "&6000: in fewer stretches once thinned ({thinned_writes} < {whole_writes})");
 }

@@ -29,15 +29,21 @@ fn mix(hash: u64, other: u64) -> u64 {
 impl Timeline {
     /// A hash of all of `machine`: its chips, its cards and its RAM.
     pub fn machine_hash(machine: &Motherboard) -> u64 {
+        Self::machine_hash_with(machine, hash_of(&machine.save_state()), ram_hash(&machine.ram_banks()))
+    }
+
+    /// [`Self::machine_hash`], the hashes of the board's state and of the RAM given (made
+    /// already).
+    pub(crate) fn machine_hash_with(machine: &Motherboard, board: u64, ram: u64) -> u64 {
         let (devices, _) = machine.device_state_list();
-        let mut hash = hash_of(&machine.save_state());
+        let mut hash = board;
         for device in &devices {
             hash = mix(hash, hash_of(&device.save_registers()));
             if let Some(memory) = device.memory() {
                 hash = mix(hash, hash_of(memory));
             }
         }
-        mix(hash, ram_hash(&machine.ram_banks()))
+        mix(hash, ram)
     }
 
     /// The timeline leaves the machine as it is (a run's end, a seek).

@@ -41,11 +41,14 @@ impl AddressMap {
         self.0.iter().all(|&word| word == 0)
     }
 
-    /// Set the addresses `other` has set.
-    pub fn union(&mut self, other: &AddressMap) {
+    /// Set the addresses `other` has set: whether one was not set.
+    pub fn union(&mut self, other: &AddressMap) -> bool {
+        let mut grew = 0;
         for (word, other) in self.0.iter_mut().zip(other.0.iter()) {
+            grew |= other & !*word;
             *word |= other;
         }
+        grew != 0
     }
 
     /// Whether an address is set in both.
@@ -112,11 +115,13 @@ impl AccessMaps {
         }
     }
 
-    /// Set the addresses `other` has set.
-    pub fn union(&mut self, other: &AccessMaps) {
+    /// Set the addresses `other` has set: whether one was not set.
+    pub fn union(&mut self, other: &AccessMaps) -> bool {
+        let mut grew = false;
         for (mine, other) in self.maps_mut().into_iter().zip(other.maps()) {
-            mine.union(other);
+            grew |= mine.union(other);
         }
+        grew
     }
 
     /// Whether an address set in `wanted` is set here, map by map.
