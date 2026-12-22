@@ -2926,7 +2926,10 @@ impl Z80 {
 
                 let request = self.m1_request_pin();
                 self.set_pin(request, false);
-                self.set_pin(Z80Pin::Neg_RD, false);
+                // (an interrupt acknowledge is /M1 with /IORQ: /RD stays high, no chip is read)
+                if request != Z80Pin::Neg_IORQ {
+                    self.set_pin(Z80Pin::Neg_RD, false);
+                }
                 // the operand bytes are ordinary reads: /M1 stays high (Z80 peripherals, such as
                 // a CTC watching for RETI, tell the opcodes by it)
                 self.set_pin(Z80Pin::Neg_M1, !is_m1);

@@ -1335,8 +1335,8 @@ impl<V: VideoChips> Board<V> {
 
         self.handle_read_access();
 
-        // (the bus log takes an input once, the byte the Z80 latched)
-        let input = (self.bus_log.is_some() && self.cpu_request_byte_input())
+        // (the bus log takes an input or an acknowledge once, the byte the Z80 latched)
+        let input = (self.bus_log.is_some() && self.cpu_reads_io())
             .then(|| (self.cpu.get_address_from_pins(), self.cpu.get_data_from_pins()));
         if self.cpu.is_downfront(Z80::clock_pin()) {
             self.cpu.falling_edge();
@@ -1356,7 +1356,7 @@ impl<V: VideoChips> Board<V> {
                 self.nops_counter.inc();
             }
         }
-        if let Some((addr, byte)) = input.filter(|_| !self.cpu_request_byte_input()) {
+        if let Some((addr, byte)) = input.filter(|_| !self.cpu_reads_io()) {
             self.log_bus(BusAccessKind::IoRead, addr, byte);
         }
 
@@ -1523,6 +1523,21 @@ impl<V: VideoChips> Board<V> {
                 }
             }
             self.cpu.set_data_on_pins(byte);
+        } else if self.cpu_acknowledges() {
+            self.memory_read_served = false;
+            // An interrupt acknowledge (/M1 and /IORQ, /RD high: no chip of the board is read):
+            // the bus carries the vector of the interrupt's source, the CPC+'s ASIC (it saw the
+            // acknowledge begin on the Z80's pins, see `Asic::watch_bus`) or a card, or floats.
+            // The Z80 reads it in its T2.
+            let byte = match self.video.plus_asic() {
+                Some(asic) => asic.vector(),
+                None => self
+                    .expansion_port
+                    .as_ref()
+                    .and_then(|port| port.driven_byte(ExpansionPin::D0))
+                    .unwrap_or(0xff),
+            };
+            self.cpu.set_data_on_pins(byte);
         } else if self.cpu_request_byte_input() {
             self.memory_read_served = false;
             // An input: the chips that answer drive the data bus as long as the cycle lasts,
@@ -1530,22 +1545,7 @@ impl<V: VideoChips> Board<V> {
             // /WAIT, the Gate Array's READY, says which T3), and ends the cycle (see
             // `Z80::falling_edge`).
             let addr = self.cpu.get_address_from_pins();
-            let byte = if !self.cpu.get_pin(Z80Pin::Neg_M1) {
-                // an interrupt acknowledge (the Z80 model lowers /RD, a real one does not: no
-                // chip of the board answers): the bus carries the vector of the interrupt's
-                // source, the CPC+'s ASIC (it saw the acknowledge begin on the Z80's pins, see
-                // `Asic::watch_bus`) or a card, or floats. The Z80 reads it in its T2.
-                match self.video.plus_asic() {
-                    Some(asic) => asic.vector(),
-                    None => self
-                        .expansion_port
-                        .as_ref()
-                        .and_then(|port| port.driven_byte(ExpansionPin::D0))
-                        .unwrap_or(0xff),
-                }
-            } else {
-                self.input_byte(addr)
-            };
+            let byte = self.input_byte(addr);
             self.cpu.set_data_on_pins(byte);
         } else {
             self.memory_read_served = false;
@@ -1565,6 +1565,18 @@ impl<V: VideoChips> Board<V> {
     #[inline]
     fn cpu_request_byte_input(&self) -> bool {
         !self.cpu.get_pin(Z80Pin::Neg_RD) && !self.cpu.get_pin(Z80Pin::Neg_IORQ)
+    }
+
+    /// An input or an interrupt acknowledge under way: the Z80 is about to take the data bus.
+    #[inline]
+    fn cpu_reads_io(&self) -> bool {
+        self.cpu_request_byte_input() || self.cpu_acknowledges()
+    }
+
+    /// An interrupt acknowledge: /M1 and /IORQ low.
+    #[inline]
+    fn cpu_acknowledges(&self) -> bool {
+        !self.cpu.get_pin(Z80Pin::Neg_M1) && !self.cpu.get_pin(Z80Pin::Neg_IORQ)
     }
 
     #[inline]
@@ -4241,6 +4253,27 @@ mod model_test {
         assert!(!gx.has_disc_interface() && !gx.has_ram_banking());
         assert_eq!("6128+".parse::<CpcModel>(), Ok(CpcModel::Cpc6128Plus));
         assert_eq!("GX4000".parse::<CpcModel>(), Ok(CpcModel::Gx4000));
+    }
+
+    #[test]
+    fn an_interrupt_acknowledge_reads_no_chip() {
+        // IM 1 / EI / JR $: the Gate Array's interrupt comes within 52 lines (the machine is
+        // not booted: where the firmware's handler goes then does not matter here)
+        let mut mb: Motherboard = MotherboardBuilder::default()
+            .set_model(CpcModel::Cpc6128)
+            .build().into_board();
+        mb.write_buffer(0x8000, &[0xed, 0x56, 0xfb, 0x18, 0xfe]);
+        mb.cpu_mut().reg16_mut(Reg16::Pc).set(0x8000);
+        let mut acknowledged = 0;
+        for _ in 0..200_000 {
+            mb.tick();
+            let cpu = mb.cpu();
+            if !cpu.get_pin(Z80Pin::Neg_M1) && !cpu.get_pin(Z80Pin::Neg_IORQ) {
+                acknowledged += 1;
+                assert!(cpu.get_pin(Z80Pin::Neg_RD), "/RD stays high: no chip is selected");
+            }
+        }
+        assert!(acknowledged > 0, "an interrupt was acknowledged");
     }
 
     #[test]
