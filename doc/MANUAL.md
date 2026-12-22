@@ -101,6 +101,24 @@ and the M4, whose ROMs boot for longer), before `--type`.
 cargo run --release -- --dsk validation/Benediction/bnd4_package.dsk --autorun
 ```
 
+### Tapes
+
+`--cdt` (or File > Tape > Insert) puts a CDT/TZX tape in the deck, rewound, PLAY down: it runs
+when the CPC starts the motor. Debug > Chips > Tape is the deck. Its keys are rewind, PLAY, STOP,
+eject and record. PLAY stays lit while it is down: a stop block or the tape's end pops it up, as on
+the real deck. The line under the keys says what the deck does (PLAY down and the motor on: the
+tape runs). A click on the tape's bar, or a drag along it, winds the tape there (File > Tape >
+Wind to… asks for the seconds); PLAY stays as it was.
+
+The deck's motor takes 1.5 s, once the CPC closes its relay, to move the tape, which stays still
+until then. The 464's firmware starts the motor and waits some 2.6 s before it listens, so a tape
+with little silence before its first block (Sugarlumps) loads all the same.
+
+On a 464 the tape is heard on the speaker while it runs, under the music: its deck's
+preamplifier is wired to it, so a loader that plays music (Breaking Baud) is heard with the tape.
+File > Tape > Heard on the 464's speaker (and the Tape window's switch) keeps it silent; the real
+machine has no such switch. The deck of a 664 or a 6128 is external, so nothing is heard.
+
 ## Menus and command palette
 
 The window (the default, with the winit frontend) has a menu bar with every command of the

@@ -607,6 +607,11 @@ impl Motherboard {
             pub fn tape_recorder(&self) -> Option<&bemu_media::tape::TapeRecorder>;
             pub fn tape_deck(&self) -> Option<&bemu_media::tape::TapeDeck>;
             pub fn tape_deck_mut(&mut self) -> Option<&mut bemu_media::tape::TapeDeck>;
+            /// Whether the tape is heard on the speaker (a 464 only: its deck's preamplifier is
+            /// wired to it, the external deck of a 664 or a 6128 is not).
+            pub fn tape_speaker(&self) -> bool;
+            /// The tape heard on a 464's speaker (`true`, as on the real machine) or not.
+            pub fn set_tape_speaker(&mut self, on: bool);
             pub fn psg(&self) -> &Psg;
             pub fn psg_mut(&mut self) -> &mut Psg;
             /// Start (`Some`) or stop (`None`) producing PSG audio samples - see
