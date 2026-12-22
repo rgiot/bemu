@@ -1451,9 +1451,7 @@ impl<V: VideoChips> Board<V> {
                 self.write_pending = Some((addr, byte, left - 1));
             }
         }
-        if self.ga_request_read() {
-            unimplemented!();
-        } else if self.cpu_request_byte_write() {
+        if self.cpu_request_byte_write() {
             let addr = self.cpu.get_address_from_pins();
             let byte = self.cpu.get_data_from_pins();
             // RAMDIS: a card takes the write (a Multiface's RAM), the CPC's RAM keeps its byte
@@ -1571,9 +1569,7 @@ impl<V: VideoChips> Board<V> {
 
     /// Manage the operations where CPU requests a read
     pub(crate) fn handle_read_access(&mut self) {
-        if self.ga_request_read() {
-            unimplemented!();
-        } else if self.cpu_request_byte_read() {
+        if self.cpu_request_byte_read() {
             self.io_read_serviced = false;
             // the Z80 holds /MREQ and /RD from its T1 until /WAIT lets its T2 end: the memory
             // answers once, on its period
@@ -1695,12 +1691,6 @@ impl<V: VideoChips> Board<V> {
     #[inline]
     fn cpu_request_byte_output(&self) -> bool {
         !self.cpu.get_pin(Z80Pin::Neg_WR) && !self.cpu.get_pin(Z80Pin::Neg_IORQ)
-    }
-
-    #[inline]
-    /// TODO implement that aspect
-    fn ga_request_read(&self) -> bool {
-        false
     }
 
     /// Completely execute an opcode, handing every tick's video output (the
@@ -1927,9 +1917,11 @@ impl<V: VideoChips> Board<V> {
         self.psg.set_clock_pin(self.video.ga_cclk());
     }
 
-    /// Make the appropriate copy between some pins of some chips to other (we simulate the various buses here)
-    /// TODO improve behavior by handling BUSACK BUSREQ
-    /// XXX as z80 timings are WRONG at them moment, it may change the signals too fast. As a workaround copy are made conditional for some chips
+    /// The wires between the chips: each chip's output pins copied to the input pins they are
+    /// wired to (not yet the expansion port's /BUSRQ to the Z80: no card bemu has asks for the
+    /// bus). The
+    /// copies are grouped by the chip that drives them, and a group is skipped when its chip's
+    /// pins did not change (see below).
     fn sync_chips_pins(&mut self) {
         // This function only ever *reads* from `cpu`, `ga` and `crtc` (as
         // sources) - everything else it touches (`pal`, `rom_selector`,

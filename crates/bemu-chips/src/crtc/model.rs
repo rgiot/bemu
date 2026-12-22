@@ -613,8 +613,8 @@ pub trait CrtcChip: Debug + Send {
     }
 }
 
-/// TRANSITION: a chip chosen while running, until the board is built for its CRTC (see
-/// `video.rs`): every call goes to the chip in the box.
+/// A chip chosen at run time, for the tests and tools that go over the CRTC types (the boards
+/// hold theirs by value, see `video.rs`): every call goes to the chip in the box.
 impl CrtcChip for Box<dyn CrtcChip> {
     #[inline]
     fn crtc_type(&self) -> CrtcType {
