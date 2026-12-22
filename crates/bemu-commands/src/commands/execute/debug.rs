@@ -114,6 +114,35 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             done()
         }
         #[cfg(feature = "rewind")]
+        "history-branch-go" | "history-branch-forget" => {
+            // the branch, and where on it (a T-state): N, or N@T
+            let arg = arg!(command, "The branch (N, or N@T-state)", ArgKind::Text);
+            let invalid = || CommandError::Invalid("a branch of the past: N, or N@T-state".into());
+            let (branch, at) = match &arg {
+                Arg::Number(number) => (u32::try_from(*number).map_err(|_| invalid())?, None),
+                Arg::Text(text) => {
+                    let (branch, at) = text.split_once('@').map_or((text.as_str(), None), |(b, t)| (b, Some(t)));
+                    let branch = branch.trim().parse::<u32>().map_err(|_| invalid())?;
+                    let at = at.map(|t| t.trim().parse::<usize>().map_err(|_| invalid())).transpose()?;
+                    (branch, at)
+                }
+                _ => return Err(invalid()),
+            };
+            let (debugger, _) = debugger(target)?;
+            if id == "history-branch-forget" {
+                debugger
+                    .rewind_mut()
+                    .ok_or_else(|| CommandError::Invalid("the machine's past is not kept".into()))?
+                    .forget_branch(branch)
+                    .map_err(CommandError::Invalid)?;
+            } else {
+                debugger
+                    .go_back(crate::debugger::Back::Branch(branch, at))
+                    .map_err(CommandError::Invalid)?;
+            }
+            done()
+        }
+        #[cfg(feature = "rewind")]
         "history-rewind-toggle" => {
             let debugger = target.debugger_mut().ok_or(CommandError::Unsupported)?;
             debugger.set_rewind(debugger.rewind().is_none());
@@ -679,6 +708,10 @@ pub(super) fn state(id: &str, cx: &StateCx) -> Option<CommandState> {
                 debugger.is_some_and(|d| d.rewind().is_some_and(|timeline| !timeline.is_empty())),
             )
         }
+        #[cfg(feature = "rewind")]
+        "history-branch-go" | "history-branch-forget" => CommandState::enabled(
+            debugger.is_some_and(|d| d.rewind().is_some_and(|timeline| timeline.branches().len() > 1)),
+        ),
         #[cfg(feature = "rewind")]
         "debug-back-cancel" => CommandState::enabled(debugger.is_some_and(|d| d.back_progress().is_some())),
         #[cfg(feature = "rewind")]

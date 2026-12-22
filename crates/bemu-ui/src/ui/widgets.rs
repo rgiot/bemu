@@ -172,14 +172,19 @@ pub(crate) enum Icon {
     /// A frame: a screen.
     Frame,
     /// Back an instruction: a bar, a triangle pointing to it.
+    #[cfg_attr(not(feature = "rewind"), allow(dead_code))]
     Back,
     /// Back a raster line: an arrow pointing left over a line.
+    #[cfg_attr(not(feature = "rewind"), allow(dead_code))]
     BackLine,
     /// Back a frame: a screen, a triangle pointing left in it.
+    #[cfg_attr(not(feature = "rewind"), allow(dead_code))]
     BackFrame,
     /// Back to the previous breakpoint (a run backwards): two triangles pointing left.
+    #[cfg_attr(not(feature = "rewind"), allow(dead_code))]
     BackBreakpoint,
     /// The machine's past kept: a clock, an arrow turning back around it.
+    #[cfg_attr(not(feature = "rewind"), allow(dead_code))]
     Past,
 }
 

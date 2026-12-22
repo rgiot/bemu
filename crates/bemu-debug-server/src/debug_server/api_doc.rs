@@ -47,6 +47,7 @@ pub(super) const EXAMPLES: &[Example] = &[
     example("POST", "/api/step", "mode=over", ""),
     example("POST", "/api/rewind", "", r#"{"on":true}"#),
     example("POST", "/api/step_back", "grain=line", ""),
+    example("POST", "/api/branch", "id=1", ""),
     example("POST", "/api/run_to", "", r#"{"addr":"0x4000"}"#),
     example("POST", "/api/config", "", r#"{"paused":true}"#),
     example("POST", "/api/z80_bp", "", "0x4000, B01:0010"),

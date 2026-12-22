@@ -192,9 +192,15 @@ from the past replays the future kept: the keys, the joystick and the pokes come
 came, the machine stops at the breakpoints it stopped at, and the future stays kept (the bar
 still reaches it); the status bar says "replaying". Once at the present, the machine runs on
 live. A change made to the machine in the past (a key pressed, a poke, a register or a chip
-edited) starts another future from there: the future kept is forgotten, and a checkpoint keeps
-the change, so that a step back then a step forward come back to it. A change made at the
-present is kept the same way before a step back. Loading a snapshot, another disc, tape or card, another
+edited) starts another future from there, and a checkpoint keeps the change, so that a step back
+then a step forward come back to it. The future it left is not forgotten: it becomes a branch,
+and the past is a tree. Under the bar, when there is more than one branch, each has its lane
+(the machine's path lit); a click on one goes there, the machine as it was at that time on it,
+and its context menu forgets it (and the branches from it). Beyond the 256 MB, branches off the
+path go first, the least recently visited first. A change made at the present is kept the same
+way before a step back. `GET /api/rewind` lists the branches (`branches`: `id`, `parent`, `start` and
+`end`, `on_path`, `bytes`) and says whether the machine is `replaying`; `POST /api/branch?id=N&at=T`
+goes to branch N at T-state T (default its end), `DELETE /api/branch?id=N` forgets it. Loading a snapshot, another disc, tape or card, another
 model, another CRTC, a disc flipped, another drive kind or disc timing, or a reset forgets the
 past. A step back over a file the M4 or the Albireo wrote, erased or renamed on the computer is
 refused: the replay would do it again. A replay may differ from what the machine did with a card

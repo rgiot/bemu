@@ -21,6 +21,17 @@ pub enum Grain {
 /// No past kept: there is no timeline.
 pub enum Timeline {}
 
+/// A branch of the tree of the past.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Branch {
+    pub id: u32,
+    pub parent: Option<u32>,
+    pub start: usize,
+    pub end: usize,
+    pub on_path: bool,
+    pub bytes: usize,
+}
+
 /// No past kept: a search of it finds nothing (none is ever made: there is no timeline).
 #[derive(Clone, Debug)]
 pub struct BackSearch;
@@ -42,6 +53,21 @@ impl Timeline {
         match *self {}
     }
     pub fn begin_run(&mut self, _: &mut Motherboard) {
+        match *self {}
+    }
+    pub fn branches(&self) -> Vec<Branch> {
+        match *self {}
+    }
+    pub fn branch_bytes(&self) -> usize {
+        match *self {}
+    }
+    pub fn leaf(&self) -> u32 {
+        match *self {}
+    }
+    pub fn switch_to(&mut self, _: u32, _: &mut Motherboard, _: Option<usize>, _: Step) -> Result<(), String> {
+        match *self {}
+    }
+    pub fn forget_branch(&mut self, _: u32) -> Result<(), String> {
         match *self {}
     }
     pub fn replayed(&mut self, _: &mut Motherboard) {

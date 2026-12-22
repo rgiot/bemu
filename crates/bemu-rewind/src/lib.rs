@@ -49,8 +49,10 @@ pub const SPARSE_T_STATES: usize = SECOND_T_STATES;
 mod images;
 mod replay;
 mod search;
+mod tree;
 
 pub use search::BackSearch;
+pub use tree::Branch;
 
 /// The step a [`Timeline::step_back`] goes back by.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -239,16 +241,47 @@ impl History {
         }
     }
 
-    /// Forget the versions kept after `checkpoint`: the bytes freed.
-    fn truncate_after(&mut self, checkpoint: u64) -> isize {
-        let keep = self.versions.partition_point(|v| v.checkpoint <= checkpoint);
-        if keep == self.versions.len() {
-            return 0;
+    /// Take out the versions of the checkpoints after `keep` (all of them when `None`): the
+    /// history of the checkpoints from `first` on (the first taken out), its oldest version whole
+    /// (it needs none of the versions kept here). What is kept ends with `keep`'s bytes.
+    fn split_off(&mut self, keep: Option<u64>, first: u64) -> History {
+        if self.versions.is_empty() {
+            return History::new();
         }
-        let before = self.bytes() as isize;
-        self.latest = if keep > 0 { self.decode(keep - 1) } else { Vec::new() };
-        self.versions.truncate(keep);
-        before - self.bytes() as isize
+        let start = self.at(first);
+        let kept = keep.map_or(0, |keep| self.versions.partition_point(|v| v.checkpoint <= keep));
+        let kept_latest = if kept > 0 { self.decode(kept - 1) } else { Vec::new() };
+        let mut versions = self.versions.split_off(kept);
+        let latest = if versions.is_empty() {
+            start.clone()
+        } else {
+            std::mem::take(&mut self.latest)
+        };
+        // its oldest version whole: the bytes at `first`
+        let whole = Version {
+            checkpoint: first,
+            key: true,
+            len: start.len(),
+            hash: hash_of(&start),
+            bytes: lz4_flex::compress_prepend_size(&start),
+        };
+        match versions.front_mut() {
+            Some(front) if front.checkpoint == first => *front = whole,
+            _ => versions.push_front(whole),
+        }
+        self.latest = kept_latest;
+        History { versions, latest }
+    }
+
+    /// Put `other`'s versions after these (its checkpoints come after: its oldest version is
+    /// whole, see [`Self::split_off`]).
+    fn append(&mut self, other: History) {
+        if other.versions.is_empty() {
+            return;
+        }
+        debug_assert!(other.versions.front().is_some_and(|v| v.key));
+        self.versions.extend(other.versions);
+        self.latest = other.latest;
     }
 
     /// Forget what only the checkpoints before `checkpoint` need: the version in use at
@@ -339,6 +372,23 @@ struct DeviceHistory {
     memory: Vec<History>,
 }
 
+impl DeviceHistory {
+    fn split_off(&mut self, keep: Option<u64>, first: u64) -> DeviceHistory {
+        DeviceHistory {
+            code: self.code,
+            registers: self.registers.split_off(keep, first),
+            memory: self.memory.iter_mut().map(|history| history.split_off(keep, first)).collect(),
+        }
+    }
+
+    fn append(&mut self, other: DeviceHistory) {
+        self.registers.append(other.registers);
+        for (mine, other) in self.memory.iter_mut().zip(other.memory) {
+            mine.append(other);
+        }
+    }
+}
+
 /// A checkpoint: the machine at a T-state, its bytes kept by the histories.
 struct Checkpoint {
     id: u64,
@@ -413,6 +463,14 @@ pub struct Timeline {
     left: Cell<Option<(usize, u64)>>,
     /// Running in the past replays the future kept (see [`replay`]).
     replay: Cell<Option<replay::Replay>>,
+    /// The tree of the past: every segment, those of the path the checkpoints above are of
+    /// (from a root to [`Self::leaf`]) and the others, kept apart (see [`tree`]).
+    segments: Vec<tree::Segment>,
+    /// The segment the newest checkpoint is of: the end of the path.
+    leaf: u32,
+    next_segment: u32,
+    /// Counts the visits of branches (see [`tree`]).
+    visits: u64,
 }
 
 impl Default for Timeline {
@@ -449,6 +507,10 @@ impl Timeline {
             images: RefCell::new(images::Images::default()),
             left: Cell::new(None),
             replay: Cell::new(None),
+            segments: Vec::new(),
+            leaf: 0,
+            next_segment: 0,
+            visits: 0,
         }
     }
 
@@ -474,6 +536,7 @@ impl Timeline {
         self.images.borrow_mut().clear();
         self.left.set(None);
         self.replay.set(None);
+        self.segments.clear();
     }
 
     /// The checkpoints kept.
@@ -488,6 +551,19 @@ impl Timeline {
     /// The memory taken, about.
     pub fn bytes(&self) -> usize {
         self.bytes
+    }
+
+    /// Count again the memory taken (after a branch was taken out or put in).
+    fn recount(&mut self) {
+        let histories: usize = self
+            .banks
+            .iter()
+            .chain(std::iter::once(&self.board))
+            .chain(self.discs.iter())
+            .chain(self.devices.iter().flat_map(|device| std::iter::once(&device.registers).chain(&device.memory)))
+            .map(History::bytes)
+            .sum();
+        self.bytes = histories + self.checkpoints.iter().map(Checkpoint::bytes).sum::<usize>();
     }
 
     /// Add `change` to the bytes counted.
@@ -579,26 +655,9 @@ impl Timeline {
             self.clear();
         }
         let ram_as_run = self.run_end.take().is_some_and(|(at, hash)| at == t_state && hash == ram_hash(&ram));
-        let mut truncated = false;
-        while self.checkpoints.back().is_some_and(|c| c.t_state >= t_state) {
-            let checkpoint = self.checkpoints.pop_back().expect("one");
-            self.bytes -= checkpoint.bytes();
-            truncated = true;
-        }
-        if truncated {
-            // the machines met in the future left are of no future now
-            self.images.borrow_mut().forget_from(t_state);
-        }
-        match self.checkpoints.back().map(|c| c.id) {
-            None => self.clear(),
-            Some(last) if truncated => {
-                let freed: isize = self.histories_mut().map(|h| h.truncate_after(last)).sum();
-                self.count(-freed);
-                self.thinned_until = self.thinned_until.min(t_state);
-                // the count the discs were kept at may come again with other discs
-                self.discs_kept_at = None;
-            }
-            Some(_) => {}
+        // a run from the past: the future kept goes to a branch of its own, another starts here
+        if self.checkpoints.back().is_some_and(|c| c.t_state >= t_state) {
+            self.fork_at(t_state);
         }
         if self.identity.is_none() {
             self.identity = Some(machine.host_identity());
@@ -611,6 +670,7 @@ impl Timeline {
                     memory: (0..memory_banks(*device)).map(|_| History::new()).collect(),
                 })
                 .collect();
+            self.start_tree(t_state);
         }
         self.end_stretch(taken);
         let id = self.next_id;
@@ -724,6 +784,7 @@ impl Timeline {
     /// Forget the oldest checkpoints beyond the budget (the newest is always kept), and the
     /// light ones left first: the oldest keeps its RAM.
     fn keep_to_budget(&mut self) {
+        self.keep_branches_to_budget();
         while self.checkpoints.len() > 1 && (self.bytes > self.budget || self.checkpoints[0].light) {
             let checkpoint = self.checkpoints.pop_front().expect("two");
             self.bytes -= checkpoint.bytes();

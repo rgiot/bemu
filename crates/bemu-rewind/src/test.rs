@@ -213,8 +213,26 @@ fn a_bank_comes_back_as_each_version_kept() {
     for (id, bank) in kept.iter().enumerate().skip(60) {
         assert_eq!(history.at(id as u64), bank, "version {id} after forgetting");
     }
-    history.truncate_after(80);
+    // split after 80: each side gives its banks, the tail on its own; put back, all again
+    let tail = history.split_off(Some(80), 81);
     assert_eq!(history.latest, kept[80]);
+    assert!(tail.versions[0].key && tail.versions[0].checkpoint == 81);
+    for (id, bank) in kept.iter().enumerate().skip(81) {
+        assert_eq!(tail.at(id as u64), bank, "version {id} of the tail");
+    }
+    history.append(tail);
+    for (id, bank) in kept.iter().enumerate().skip(60) {
+        assert_eq!(history.at(id as u64), bank, "version {id} put back");
+    }
+    // a split where no version starts (id 3 kept none): the tail starts whole there
+    let mut history = History::new();
+    for (id, bank) in kept.iter().enumerate().take(10) {
+        history.store(id as u64, bank);
+    }
+    let tail = history.split_off(Some(2), 3);
+    assert_eq!(tail.at(3), kept[3]);
+    assert_eq!(tail.at(9), kept[9]);
+    assert_eq!(history.latest, kept[2]);
 }
 
 /// Any instruction start since the oldest checkpoint is reached again: the same machine, its
@@ -903,3 +921,95 @@ fn a_change_in_the_past_starts_another_future() {
     assert_eq!(timeline.checkpoints.back().unwrap().t_state, from);
 }
 
+
+/// Fork the run at `t_state`: the machine sought there (the instruction start at or after it),
+/// a byte poked, frames run. Where it forked, and the machine at the end.
+fn fork(timeline: &mut Timeline, machine: &mut Motherboard, t_state: usize, poke: u8) -> (usize, (usize, u64)) {
+    let mut count = 0;
+    timeline.seek(machine, t_state, &mut step).unwrap();
+    let at = now(machine);
+    machine.write_byte(0x4000, poke);
+    for _ in 0..5 {
+        run_frame_as_frontend(timeline, machine, &mut count);
+    }
+    (at, (now(machine), machine.state_hash()))
+}
+
+/// A change in the past makes a branch of the future kept: either can be gone to again, the
+/// machine as it was there; a fork in a branch makes a tree.
+#[test]
+fn a_change_in_the_past_keeps_the_future_as_a_branch() {
+    let mut machine = Motherboard::default();
+    let mut timeline = Timeline::default();
+    let mut count = 0;
+    for _ in 0..20 {
+        run_frame_as_frontend(&mut timeline, &mut machine, &mut count);
+    }
+    let first = (now(&machine), machine.state_hash());
+    let wanted = timeline.checkpoints[10].t_state + 1000;
+    let (at, second) = fork(&mut timeline, &mut machine, wanted, 0x42);
+    let branches = timeline.branches();
+    assert_eq!(branches.len(), 3, "{branches:?}");
+    let root = branches.iter().find(|b| b.parent.is_none()).unwrap().clone();
+    let kept = branches.iter().find(|b| !b.on_path).unwrap().clone();
+    assert_eq!((kept.parent, kept.start, kept.end), (Some(root.id), at, first.0));
+    assert_eq!(root.end, at);
+    assert!(kept.bytes > 0);
+
+    // to the future kept, at its end: the machine as it was
+    timeline.switch_to(kept.id, &mut machine, Some(first.0), &mut step).unwrap();
+    assert_eq!((now(&machine), machine.state_hash()), first);
+    assert_ne!(machine.read_byte(0x4000), 0x42);
+    // and back to the new one
+    let new = timeline.branches().into_iter().find(|b| !b.on_path && b.parent == Some(root.id)).unwrap();
+    timeline.switch_to(new.id, &mut machine, Some(second.0), &mut step).unwrap();
+    assert_eq!((now(&machine), machine.state_hash()), second);
+
+    // a fork in the kept branch, after going there
+    timeline.switch_to(kept.id, &mut machine, None, &mut step).unwrap();
+    let (later, third) = fork(&mut timeline, &mut machine, at + 3 * FRAME_T_STATES, 0x43);
+    let branches = timeline.branches();
+    assert_eq!(branches.len(), 5, "{branches:?}");
+    // every branch is still reached as it was
+    for (id, (t, hash)) in [(new.id, second), (kept.id, (later, 0))] {
+        timeline.switch_to(id, &mut machine, Some(t), &mut step).unwrap();
+        if hash != 0 {
+            assert_eq!((now(&machine), machine.state_hash()), (t, hash));
+        }
+    }
+    let first_again = timeline
+        .branches()
+        .into_iter()
+        .find(|b| b.start == later && b.end == first.0)
+        .expect("the continuation of the kept branch");
+    timeline.switch_to(first_again.id, &mut machine, Some(first.0), &mut step).unwrap();
+    assert_eq!((now(&machine), machine.state_hash()), first);
+    let leaf = timeline.branches().into_iter().find(|b| b.end == third.0 && !b.on_path).unwrap();
+    timeline.switch_to(leaf.id, &mut machine, Some(third.0), &mut step).unwrap();
+    assert_eq!((now(&machine), machine.state_hash()), third);
+
+    // forgetting a branch off the path, and what went on from it
+    let before = timeline.branches().len();
+    assert!(timeline.forget_branch(timeline.leaf()).is_err(), "not the one the machine is on");
+    timeline.forget_branch(new.id).unwrap();
+    assert_eq!(timeline.branches().len(), before - 1);
+}
+
+/// Beyond the budget, the branches visited least recently are forgotten before the oldest past.
+#[test]
+fn the_branches_go_first_beyond_the_budget() {
+    let mut machine = Motherboard::default();
+    let mut timeline = Timeline::default();
+    let mut count = 0;
+    for _ in 0..30 {
+        run_frame_as_frontend(&mut timeline, &mut machine, &mut count);
+    }
+    let oldest = timeline.oldest_t_state();
+    let at = timeline.checkpoints[20].t_state + 10;
+    fork(&mut timeline, &mut machine, at, 1);
+    assert_eq!(timeline.branches().iter().filter(|b| !b.on_path).count(), 1);
+    let budget = timeline.bytes() + timeline.branch_bytes() - 1;
+    timeline.set_budget(budget);
+    assert_eq!(timeline.branches().iter().filter(|b| b.bytes > 0).count(), 0, "the branch forgotten");
+    assert_eq!(timeline.oldest_t_state(), oldest, "the past kept");
+}

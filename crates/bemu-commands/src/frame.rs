@@ -188,6 +188,17 @@ pub fn step_back(
         timeline.keep_edit(motherboard);
     }
     let now = motherboard.t_state_counter().value();
+    if let Back::Branch(id, at) = back {
+        let result = match debugger.rewind_mut() {
+            Some(timeline) => timeline.switch_to(id, motherboard, at, &mut |machine| {
+                step_instruction(machine, monitor);
+            }),
+            None => Err("the machine's past is not kept".to_owned()),
+        };
+        debugger.set_beam(Beam::of(monitor));
+        debugger.stepped_back(motherboard, result);
+        return true;
+    }
     if matches!(back, Back::Breakpoint | Back::BasicBreakpoint) {
         let refused = match debugger.rewind() {
             None => Some("the machine's past is not kept (Debug > History > Keep the past)"),
@@ -268,7 +279,9 @@ pub fn step_back(
                 None => Err("the machine's past is empty".to_owned()),
             }
         }
-        (Some(_), Back::Breakpoint | Back::BasicBreakpoint) => unreachable!("a run back, above"),
+        (Some(_), Back::Breakpoint | Back::BasicBreakpoint | Back::Branch(..)) => {
+            unreachable!("made above")
+        }
         (Some(timeline), Back::BasicStatement) => back_where(
             timeline,
             motherboard,
@@ -725,6 +738,35 @@ mod test {
         let again = stops(&mut machine, &mut monitor, &mut debugger, 3);
         assert_eq!(again, kept[2..]);
         assert_eq!(debugger.rewind().unwrap().newest_t_state(), newest, "the future kept");
+    }
+
+    /// A change in the past keeps the future it left as a branch: the debugger goes back to it,
+    /// the machine as it was there.
+    #[test]
+    fn the_future_left_by_a_change_is_a_branch_to_go_back_to() {
+        let mut machine = slow_writer();
+        let mut monitor = Monitor::default();
+        let mut debugger = DebugServer::offline();
+        debugger.set_rewind(true);
+        for _ in 0..30 {
+            run_frame(&mut machine, &mut monitor, Some(&mut debugger), None, FRAME_T_STATES * 2);
+        }
+        let first = (machine.t_state_counter().value(), machine.state_hash());
+        let back_to = first.0 - 10 * FRAME_T_STATES;
+        debugger.go_back(Back::To(back_to)).unwrap();
+        step_back_whole(&mut debugger, &mut machine, &mut monitor);
+        machine.write_byte(0x4000, 0x99);
+        debugger.set_paused(false);
+        for _ in 0..5 {
+            run_frame(&mut machine, &mut monitor, Some(&mut debugger), None, FRAME_T_STATES * 2);
+        }
+        let timeline = debugger.rewind().unwrap();
+        let kept = timeline.branches().into_iter().find(|b| !b.on_path).expect("the future left");
+        assert_eq!(kept.end, first.0);
+        debugger.go_back(Back::Branch(kept.id, Some(first.0))).unwrap();
+        step_back_whole(&mut debugger, &mut machine, &mut monitor);
+        assert!(debugger.paused());
+        assert_eq!((machine.t_state_counter().value(), machine.state_hash()), first);
     }
 
     /// A run back over a long past goes a slice a call, its progress growing; given up, the

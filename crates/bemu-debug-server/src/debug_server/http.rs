@@ -168,6 +168,12 @@ fn typed_routes() -> ApiRouter<Shared> {
             "the machine's past kept", "Whether the past is kept, its checkpoints, the memory they take, how far back.";
         post_with "/api/rewind" (NoInput, DocJson<super::SetRewind>) -> axum::Json<super::RewindState>:
             "keep the machine's past, or forget it", "Keep a checkpoint at every frame and step (on), or forget them.";
+        post_with "/api/branch" (DocQuery<super::BranchQuery>, NoInput) -> axum::Json<CommandAck>:
+            "go to a branch of the machine's past",
+            "A change made in the past keeps the future it left as a branch (GET /api/rewind's branches). Go to \
+             branch id, at T-state at on it (default its end), then pause.";
+        delete_with "/api/branch" (DocQuery<super::BranchQuery>, NoInput) -> axum::Json<CommandAck>:
+            "forget a branch of the machine's past", "Forget a branch off the machine's path, and the branches from it.";
         post_with "/api/run_to" (NoInput, DocJson<RunTo>) -> axum::Json<CommandAck>:
             "run to an address or a beam position, once",
             "Run to an address or symbol (a z80_bp event, reason run_to), or to a beam position (reason run_to_beam), once, then pause.";

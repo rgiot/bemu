@@ -187,6 +187,7 @@ const ROUTES: &[Route] = &[
     Route { path: "/api/step", methods: &["POST"], summary: "execute one instruction and pause (?mode=over|out|frame: step over, out, a frame)", extension: false },
     Route { path: "/api/step_back", methods: &["POST"], summary: "go back an instruction, a raster line, a frame or to the last breakpoint stop, and pause (?grain=instruction|line|frame|breakpoint; needs the past kept: POST /api/rewind)", extension: true },
     Route { path: "/api/rewind", methods: &["GET", "POST"], summary: "whether the machine's past is kept, how far back; POST {\"on\":true} keeps it", extension: true },
+    Route { path: "/api/branch", methods: &["POST", "DELETE"], summary: "a branch of the machine's past (?id=, see GET /api/rewind): go there (?at= a T-state on it), or forget it", extension: true },
     Route { path: "/api/run_to", methods: &["POST"], summary: "run to an address or symbol (addr), or a beam position (line, nop), once", extension: true },
     Route { path: "/api/config", methods: &["GET", "POST"], summary: "pause/resume, soft/hard reset", extension: false },
     Route { path: "/api/z80_bp", methods: &["POST", "DELETE"], summary: "replace the PC breakpoints (?add=1: add them): CPU addresses, symbols (label, label+n) or Bnn:hhhh, comma-separated; DELETE removes those listed", extension: false },
@@ -2030,6 +2031,8 @@ impl DebugServer {
                 self.set_rewind(set.on);
                 Ok(reply(&self.rewind_state(motherboard)))
             }),
+            ("POST", "/api/branch") => self.branch_request("history-branch-go", request, motherboard),
+            ("DELETE", "/api/branch") => self.branch_request("history-branch-forget", request, motherboard),
             ("POST", "/api/run_to") => self.run_to_request(request, motherboard),
             ("GET", "/api/config") => Ok(reply(&self.get_config(motherboard))),
             ("POST", "/api/config") => self.config(request, motherboard),
@@ -2607,6 +2610,18 @@ impl DebugServer {
         Ok(reply(&CommandAck::new(self.cmd_seq)))
     }
 
+    /// `POST`/`DELETE /api/branch`: go to a branch of the past, or forget it.
+    fn branch_request(&mut self, command: &str, request: &ApiRequest, motherboard: &mut Motherboard) -> ApiResult {
+        let query: BranchQuery = query_as(request)?;
+        let id = ranged("id", Some(query.id), 0, u32::MAX as i64)?.unwrap_or_default();
+        let arg = match ranged("at", query.at, 0, i64::MAX)? {
+            Some(at) => format!("{id}@{at}"),
+            None => id.to_string(),
+        };
+        self.run_command(command, Some(CommandArg::Text(arg)), motherboard)?;
+        Ok(reply(&CommandAck::new(self.cmd_seq)))
+    }
+
     /// `GET /api/rewind`.
     fn rewind_state(&self, motherboard: &Motherboard) -> RewindState {
         let timeline = self.rewind.as_ref();
@@ -2620,6 +2635,22 @@ impl DebugServer {
                 .and_then(|t| t.oldest_t_state())
                 .map_or(0, |oldest| (now.saturating_sub(oldest) / T_STATES_PER_NOP) as u64),
             replayable: motherboard.replayable().err(),
+            replaying: timeline.is_some_and(|t| t.is_replaying()),
+            branches: timeline.map_or_else(Vec::new, |t| {
+                t.branches()
+                    .into_iter()
+                    .map(|branch| BranchState {
+                        id: branch.id,
+                        parent: branch.parent,
+                        start_nop: (branch.start / T_STATES_PER_NOP) as u64,
+                        end_nop: (branch.end / T_STATES_PER_NOP) as u64,
+                        start: branch.start as u64,
+                        end: branch.end as u64,
+                        on_path: branch.on_path,
+                        bytes: branch.bytes,
+                    })
+                    .collect()
+            }),
         }
     }
 
@@ -4216,6 +4247,9 @@ pub enum Back {
     Breakpoint,
     /// That T-state, back or forward in the past kept (the timeline's bar).
     To(usize),
+    /// A branch of the tree of the past (see [`crate::rewind::Timeline::switch_to`]): the
+    /// machine there, at that T-state (its start when `None`).
+    Branch(u32, Option<usize>),
     /// The BASIC statement run before.
     BasicStatement,
     /// The start of the BASIC line run before (of this one, when in its middle).
@@ -4241,6 +4275,16 @@ pub struct StepBackQuery {
     pub grain: Option<String>,
 }
 
+/// `POST`/`DELETE /api/branch`'s query.
+#[derive(serde::Deserialize)]
+#[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
+pub struct BranchQuery {
+    /// The branch (its id in GET /api/rewind's branches).
+    pub id: Int,
+    /// Where on it to go, a T-state (POST only; default: its end).
+    pub at: Option<Int>,
+}
+
 /// `POST /api/rewind`'s body.
 #[derive(serde::Deserialize)]
 #[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
@@ -4264,6 +4308,28 @@ pub struct RewindState {
     /// Why a replay could differ from what the machine did (a card keeping no state, files
     /// open on the host), if it could.
     pub replayable: Option<String>,
+    /// The machine runs in its past, replaying the future kept.
+    pub replaying: bool,
+    /// The tree of the past: a change made in the past keeps the future it left as a branch.
+    pub branches: Vec<BranchState>,
+}
+
+/// A branch of the tree of the past (`GET /api/rewind`).
+#[derive(serde::Serialize)]
+#[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
+pub struct BranchState {
+    pub id: u32,
+    /// The branch it goes on from (none: a root).
+    pub parent: Option<u32>,
+    /// Where it runs, in T-states and in NOPs.
+    pub start: u64,
+    pub end: u64,
+    pub start_nop: u64,
+    pub end_nop: u64,
+    /// The machine is on it (or on one going on from it).
+    pub on_path: bool,
+    /// The memory it takes, off the path.
+    pub bytes: usize,
 }
 
 fn query_as<T: serde::de::DeserializeOwned>(request: &ApiRequest) -> Result<T, ApiError> {

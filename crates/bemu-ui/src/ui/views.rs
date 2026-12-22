@@ -447,7 +447,8 @@ fn span_text(t_states: usize) -> String {
 
 /// The past kept as a bar, the oldest checkpoint on the left, the furthest the machine went on
 /// the right (the future a step back left, lighter), the machine marked where it is: a click
-/// (or a drag, at its release) goes there.
+/// (or a drag, at its release) goes there. When the past has branches (a change made in the past
+/// keeps the future it left), the tree is drawn under it on the same time scale.
 #[cfg(feature = "rewind")]
 pub(super) fn past_bar(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut CommandBus) {
     let Some(timeline) = target.debugger().and_then(|d| d.rewind()) else { return };
@@ -459,32 +460,37 @@ pub(super) fn past_bar(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut 
             return;
         }
     };
-    let span = (newest - oldest).max(1);
+    let branches = timeline.branches();
+    // the time scale: the path kept, and every branch
+    let low = branches.iter().map(|b| b.start).chain([oldest]).min().unwrap_or(oldest);
+    let high = branches.iter().map(|b| b.end).chain([newest]).max().unwrap_or(newest);
+    let span = (high - low).max(1);
+    let mut scale = None;
     ui.horizontal(|ui| {
         ui.weak(format!("{:.1} s", (now.saturating_sub(oldest)) as f64 / SECOND_T_STATES as f64))
             .on_hover_text(format!("How far back the machine can go: {}", span_text(now.saturating_sub(oldest))));
         let info = format!(
             "{:.1} MB, {} checkpoints",
-            timeline.bytes() as f64 / (1 << 20) as f64,
+            (timeline.bytes() + timeline.branch_bytes()) as f64 / (1 << 20) as f64,
             timeline.len()
         );
         let info_width = 140.0;
         let width = (ui.available_width() - info_width).max(80.0);
         let (rect, response) =
             ui.allocate_exact_size(egui::vec2(width, 14.0), egui::Sense::click_and_drag());
-        let x_of = |t: usize| rect.left() + rect.width() * ((t.saturating_sub(oldest)) as f32 / span as f32);
+        let x_of = |t: usize| rect.left() + rect.width() * ((t.saturating_sub(low)) as f32 / span as f32);
         let t_of = |x: f32| {
             let fraction = ((x - rect.left()) / rect.width()).clamp(0.0, 1.0);
-            oldest + (fraction as f64 * span as f64).round() as usize
+            (low + (fraction as f64 * span as f64).round() as usize).clamp(oldest, newest)
         };
         let visuals = ui.visuals();
         let painter = ui.painter();
         painter.rect_filled(rect, 3.0, visuals.extreme_bg_color);
-        let past = egui::Rect::from_x_y_ranges(rect.left()..=x_of(now), rect.y_range());
+        let past = egui::Rect::from_x_y_ranges(x_of(oldest)..=x_of(now), rect.y_range());
         painter.rect_filled(past, 3.0, visuals.selection.bg_fill.gamma_multiply(0.55));
         if newest > now {
-            // the future left by a step back: reachable until the machine runs again
-            let future = egui::Rect::from_x_y_ranges(x_of(now)..=rect.right(), rect.y_range());
+            // the future left by a step back: replayed by a run, until the machine is changed
+            let future = egui::Rect::from_x_y_ranges(x_of(now)..=x_of(newest), rect.y_range());
             painter.rect_filled(future, 3.0, visuals.selection.bg_fill.gamma_multiply(0.2));
         }
         painter.rect_stroke(rect, 3.0, visuals.widgets.noninteractive.bg_stroke, egui::StrokeKind::Inside);
@@ -504,7 +510,7 @@ pub(super) fn past_bar(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut 
             let text = if t <= now {
                 format!("Back {}", span_text(now - t))
             } else {
-                format!("Forward {} (the future left)", span_text(t - now))
+                format!("Forward {} (the future left: a run replays it)", span_text(t - now))
             };
             response.clone().on_hover_text(text);
         }
@@ -515,10 +521,156 @@ pub(super) fn past_bar(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut 
         }
         ui.weak(info).on_hover_text(format!(
             "{} of them keep the RAM: beyond the last 10 s, the RAM is kept once a second (the \
-             chips' state every time). At most {} MB, the oldest forgotten beyond.",
+             chips' state every time). {} branches. At most {} MB, the branches visited least \
+             recently forgotten first beyond, then the oldest past.",
             timeline.whole_len(),
+            branches.iter().filter(|b| !b.on_path).count(),
             timeline.budget() >> 20
         ));
+        scale = Some((rect.left(), rect.width()));
+    });
+    if let Some((left, width)) = scale.filter(|_| branches.len() > 1) {
+        past_tree(ui, bus, &branches, now, (left, width), (low, span));
+    }
+}
+
+/// The lanes of the tree of the past: the path the machine is on first, then each branch off it
+/// on a lane of its own (one going on from a branch off the path keeps its lane).
+#[cfg(feature = "rewind")]
+fn tree_lanes(branches: &[bemu_commands::debugger::rewind::Branch]) -> Vec<usize> {
+    let mut lanes = vec![0; branches.len()];
+    let mut continued = std::collections::HashSet::new();
+    let mut next = 1;
+    for (index, branch) in branches.iter().enumerate() {
+        if branch.on_path {
+            continue;
+        }
+        let parent = branch
+            .parent
+            .and_then(|parent| branches.iter().position(|b| b.id == parent))
+            .filter(|&parent| !branches[parent].on_path);
+        lanes[index] = match parent {
+            Some(parent) if continued.insert(parent) => lanes[parent],
+            _ => {
+                next += 1;
+                next - 1
+            }
+        };
+    }
+    lanes
+}
+
+/// The tree of the past, on the bar's time scale (`x`: its left and width; `t`: the T-state at
+/// its left and the span): the path the machine is on (lit), the branches below it, each joined
+/// to the one it forks from. A click on a branch goes there, at that time; a right click forgets
+/// it.
+#[cfg(feature = "rewind")]
+fn past_tree(
+    ui: &mut egui::Ui,
+    bus: &mut CommandBus,
+    branches: &[bemu_commands::debugger::rewind::Branch],
+    now: usize,
+    x: (f32, f32),
+    t: (usize, usize),
+) {
+    const ROW: f32 = 8.0;
+    const MOST: usize = 12;
+    let lanes = tree_lanes(branches);
+    let rows = lanes.iter().max().map_or(1, |&most| most + 1).min(MOST);
+    let (rect, response) = ui.allocate_exact_size(
+        egui::vec2(ui.available_width(), rows as f32 * ROW + 4.0),
+        egui::Sense::click(),
+    );
+    let x_of = |at: usize| x.0 + x.1 * (at.saturating_sub(t.0) as f32 / t.1 as f32);
+    let t_of = |px: f32| t.0 + (((px - x.0) / x.1).clamp(0.0, 1.0) as f64 * t.1 as f64).round() as usize;
+    let y_of = |lane: usize| rect.top() + 2.0 + lane as f32 * ROW + ROW / 2.0;
+    let visuals = ui.visuals();
+    let painter = ui.painter();
+    let lit = visuals.selection.bg_fill;
+    let weak = visuals.weak_text_color();
+    for (index, branch) in branches.iter().enumerate() {
+        let lane = lanes[index];
+        if lane >= MOST {
+            continue;
+        }
+        let (from, to) = (x_of(branch.start), x_of(branch.end).max(x_of(branch.start) + 2.0));
+        let colour = if branch.on_path { lit } else { weak };
+        painter.line_segment(
+            [egui::pos2(from, y_of(lane)), egui::pos2(to, y_of(lane))],
+            egui::Stroke::new(if branch.on_path { 3.0 } else { 2.0 }, colour),
+        );
+        // joined to the branch it forks from
+        if let Some(parent) = branch.parent.and_then(|p| branches.iter().position(|b| b.id == p)) {
+            let parent_lane = lanes[parent].min(MOST - 1);
+            if parent_lane != lane {
+                painter.line_segment(
+                    [egui::pos2(from, y_of(parent_lane)), egui::pos2(from, y_of(lane))],
+                    egui::Stroke::new(1.0, colour),
+                );
+            }
+            painter.circle_filled(egui::pos2(from, y_of(parent_lane)), 2.5, colour);
+        }
+    }
+    let marker = x_of(now);
+    painter.line_segment(
+        [egui::pos2(marker, rect.top()), egui::pos2(marker, rect.top() + ROW + 2.0)],
+        egui::Stroke::new(2.0, visuals.strong_text_color()),
+    );
+    // the branch under the pointer
+    let under = |pos: egui::Pos2| {
+        let lane = ((pos.y - rect.top() - 2.0) / ROW).floor().max(0.0) as usize;
+        let at = t_of(pos.x);
+        branches
+            .iter()
+            .enumerate()
+            .find(|&(index, branch)| lanes[index] == lane && branch.start <= at && at <= branch.end.max(branch.start))
+            .map(|(_, branch)| (branch, at))
+    };
+    let hovered = response.hover_pos().and_then(under);
+    let response = match hovered {
+        Some((branch, _)) => response.on_hover_text(format!(
+            "Branch {}: from {:.2} s to {:.2} s{}. A click goes there, at that time; a right click \
+             to forget it.",
+            branch.id,
+            branch.start as f64 / SECOND_T_STATES as f64,
+            branch.end as f64 / SECOND_T_STATES as f64,
+            if branch.on_path {
+                ", the machine is on it".to_owned()
+            } else {
+                format!(", {:.1} MB", branch.bytes as f64 / (1 << 20) as f64)
+            }
+        )),
+        None => response.on_hover_text(
+            "The tree of the past: a change made in the past (a key, a poke) keeps the future it \
+             left as a branch. The machine's path is lit.",
+        ),
+    };
+    if response.clicked() {
+        if let Some((branch, at)) = response.interact_pointer_pos().and_then(under) {
+            push(bus, "history-branch-go", Some(Arg::Text(format!("{}@{at}", branch.id))));
+        }
+    }
+    let menu_id = response.id.with("branch");
+    if response.secondary_clicked() {
+        let branch = response.interact_pointer_pos().and_then(under).map(|(branch, _)| branch.id);
+        ui.ctx().data_mut(|data| data.insert_temp(menu_id, branch));
+    }
+    response.context_menu(|ui| {
+        let branch = ui.ctx().data(|data| data.get_temp::<Option<u32>>(menu_id)).flatten();
+        match branch.and_then(|id| branches.iter().find(|b| b.id == id)) {
+            Some(branch) if !branch.on_path => {
+                if ui.button(format!("Forget branch {}", branch.id)).clicked() {
+                    push(bus, "history-branch-forget", Some(Arg::Number(i64::from(branch.id))));
+                    ui.close();
+                }
+            }
+            Some(_) => {
+                ui.weak("The machine is on this branch");
+            }
+            None => {
+                ui.weak("No branch here");
+            }
+        }
     });
 }
 
