@@ -66,6 +66,8 @@ mod facade;
 mod state;
 pub use facade::{Fit, Motherboard};
 use bemu_chips::video::mounts::*;
+mod access_maps;
+pub use access_maps::{AccessMaps, AddressMap, ACCESS_MAPS_BYTES};
 pub use state::STATE_VERSION;
 
 /// Motherboard of the AMstrad CPC
@@ -164,6 +166,10 @@ pub struct Board<V: VideoChips> {
     /// `Some` - see [`Motherboard::watch_bus`].
     #[serde(skip)]
     bus_log: Option<Vec<BusAccess>>,
+    /// The addresses the CPU used since [`Motherboard::take_access_maps`], while `Some` (see
+    /// [`Motherboard::keep_access_maps`]): the T-state they start at, and the maps.
+    #[serde(skip)]
+    access_maps: Option<(usize, AccessMaps)>,
     /// The files the discs of drives A and B are saved to when the FDC wrote to them (see
     /// [`Motherboard::set_disc_file`]), and those saved since [`Motherboard::take_saved_disc_files`].
     #[serde(skip)]
@@ -283,6 +289,7 @@ impl<V: VideoChips> Default for Board<V> {
             psg: Default::default(),
             keyboard: Default::default(),
             bus_log: None,
+            access_maps: None,
             disc_files: [None, None],
             saved_disc_files: Vec::new(),
             io_writes: None,
@@ -1722,6 +1729,9 @@ impl<V: VideoChips> Board<V> {
             self.cpu.at_instruction_start(),
             "We have to start by a new opcode"
         );
+        if let Some((_, maps)) = &mut self.access_maps {
+            maps.executed.set(self.cpu.pc());
+        }
 
         let mut has_executed_first_state_counter = false;
         let mut has_finished_z80_execution = false;
@@ -2528,6 +2538,7 @@ impl<V: VideoChips> Board<V> {
             psg,
             keyboard,
             bus_log,
+            access_maps,
             disc_files,
             saved_disc_files,
             io_writes,
@@ -2595,6 +2606,7 @@ impl<V: VideoChips> Board<V> {
             psg,
             keyboard,
             bus_log,
+            access_maps,
             disc_files,
             saved_disc_files,
             io_writes,
@@ -3106,8 +3118,44 @@ impl<V: VideoChips> Board<V> {
             .unwrap_or_default()
     }
 
+    /// Keep (`true`) or not (the default) the maps of the addresses the CPU uses, for
+    /// [`Self::take_access_maps`]; they start empty, from now. Keeping them does not change timing.
+    pub fn keep_access_maps(&mut self, keep: bool) {
+        if keep != self.access_maps.is_some() {
+            let now = self.t_state_counter().value();
+            self.access_maps = keep.then(|| (now, AccessMaps::default()));
+        }
+    }
+
+    pub fn keeps_access_maps(&self) -> bool {
+        self.access_maps.is_some()
+    }
+
+    /// The maps of the addresses used since the T-state returned with them (none when not
+    /// kept): they start again empty, from now.
+    pub fn take_access_maps(&mut self) -> Option<(usize, AccessMaps)> {
+        let now = self.t_state_counter().value();
+        let (since, maps) = self.access_maps.as_mut()?;
+        let taken = (*since, maps.clone());
+        maps.clear();
+        *since = now;
+        Some(taken)
+    }
+
+    /// The maps start again empty, from now (the machine was put elsewhere in time).
+    pub fn restart_access_maps(&mut self) {
+        let now = self.t_state_counter().value();
+        if let Some((since, maps)) = &mut self.access_maps {
+            maps.clear();
+            *since = now;
+        }
+    }
+
     #[inline]
     fn log_bus(&mut self, kind: BusAccessKind, address: u16, value: u8) {
+        if let Some((_, maps)) = &mut self.access_maps {
+            maps.access(kind, address);
+        }
         if let Some(log) = &mut self.bus_log {
             log.push(BusAccess {
                 kind,
@@ -3120,6 +3168,9 @@ impl<V: VideoChips> Board<V> {
 
     /// A memory write, with the byte it replaced.
     fn log_bus_write(&mut self, address: u16, value: u8, previous: u8) {
+        if let Some((_, maps)) = &mut self.access_maps {
+            maps.written.set(address);
+        }
         if let Some(log) = &mut self.bus_log {
             log.push(BusAccess {
                 kind: BusAccessKind::MemoryWrite,

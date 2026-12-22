@@ -148,6 +148,7 @@ fn paused(target: &dyn CommandTarget) -> bool {
     }
 }
 
+#[cfg_attr(not(feature = "debug"), allow(dead_code))]
 fn set_paused(target: &mut dyn CommandTarget, paused: bool) -> CommandResult {
     if let Some(debugger) = target.debugger_mut() {
         debugger.set_paused(paused);
@@ -160,13 +161,14 @@ fn set_paused(target: &mut dyn CommandTarget, paused: bool) -> CommandResult {
 /// The debugger and the machine, or why not.
 fn debugger(
     target: &mut dyn CommandTarget,
-) -> Result<(&mut bemu_debug_server::debug_server::DebugServer, &mut Mb), CommandError> {
+) -> Result<(&mut crate::debugger::DebugServer, &mut Mb), CommandError> {
     target
         .debugger_and_motherboard()
         .ok_or(CommandError::Unsupported)
 }
 
 /// An address, or a symbol of the debugger.
+#[cfg_attr(not(feature = "debug"), allow(dead_code))]
 fn address(arg: &Arg, target: &dyn CommandTarget) -> Result<u16, CommandError> {
     if let Ok(n) = arg.number() {
         return u16::try_from(n).map_err(|_| CommandError::Invalid(format!("{n}: not an address")));
@@ -691,7 +693,8 @@ pub(super) struct StateCx<'a> {
     mb: &'a Mb,
     settings: Option<&'a super::HostSettings>,
     has_settings: bool,
-    debugger: Option<&'a bemu_debug_server::debug_server::DebugServer>,
+    debugger: Option<&'a crate::debugger::DebugServer>,
+    #[cfg_attr(not(feature = "debug"), allow(dead_code))]
     paused: bool,
     /// The host has files (not a page).
     files: bool,
@@ -733,6 +736,7 @@ fn is_elsewhere(error: &CommandError) -> bool {
 /// The areas of the commands, each its commands' actions and their states side by side.
 mod choices;
 pub(crate) use choices::crtc_choice;
+#[cfg(feature = "debug")]
 mod debug;
 mod devices;
 mod disc_editor;
@@ -746,9 +750,10 @@ pub(crate) mod open;
 type AreaRun = fn(&Command, &mut dyn CommandTarget) -> CommandResult;
 type AreaState = fn(&str, &StateCx) -> Option<CommandState>;
 
-const AREA_RUNS: [AreaRun; 9] = [
+const AREA_RUNS: &[AreaRun] = &[
     media::run,
     disc_editor::run,
+    #[cfg(feature = "debug")]
     debug::run,
     machine::run,
     devices::run,
@@ -758,9 +763,10 @@ const AREA_RUNS: [AreaRun; 9] = [
     open::run,
 ];
 
-const AREA_STATES: [AreaState; 9] = [
+const AREA_STATES: &[AreaState] = &[
     media::state,
     disc_editor::state,
+    #[cfg(feature = "debug")]
     debug::state,
     machine::state,
     devices::state,

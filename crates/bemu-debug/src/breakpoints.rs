@@ -104,7 +104,8 @@ impl AdvancedBreakpoint {
         }
     }
 
-    fn covers(&self, address: u16) -> bool {
+    /// Whether `address` is one it watches (its mask and size).
+    pub fn covers(&self, address: u16) -> bool {
         (address & self.mask).wrapping_sub(self.address & self.mask) < self.size.max(1)
     }
 

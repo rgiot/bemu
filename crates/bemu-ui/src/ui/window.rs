@@ -166,6 +166,7 @@ pub(crate) fn new_window(view: View, copy: u8) -> Box<dyn ViewWindow> {
         View::Basic => Box::<super::basic::BasicWindow>::default(),
         View::BasicVariables => Box::<super::basic::BasicVariablesWindow>::default(),
         View::Disc => Box::<super::disc::DiscWindow>::default(),
+        View::Compare => Box::<super::compare::CompareWindow>::default(),
         View::Disassembly => Box::new(Disassembly {
             id: format!("disassembly-{copy}"),
             window: DisassemblyWindow::default(),
@@ -229,6 +230,16 @@ impl Windows {
             .entry(key)
             .or_insert_with(|| new_window(key.view(), key.copy_number()))
             .as_mut()
+    }
+
+    /// The Compare states window (made when it first opens).
+    pub(crate) fn compare(&mut self) -> &mut super::compare::CompareWindow {
+        let window: &mut dyn Any = self
+            .windows
+            .entry(ViewKey::of(View::Compare))
+            .or_insert_with(|| new_window(View::Compare, 0))
+            .as_mut();
+        window.downcast_mut().expect("the Compare states window")
     }
 
     /// The settings of the windows made so far (open or closed since), for a workspace.

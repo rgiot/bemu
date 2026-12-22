@@ -13,9 +13,12 @@ bemu-media = { path = "../bemu-media" }
 bemu-chips = { path = "../bemu-chips" }
 bemu-core = { path = "../bemu-core" }
 bemu-debug = { path = "../bemu-debug" }
-bemu-debug-server = { path = "../bemu-debug-server" }
-bemu-commands = { path = "../bemu-commands" }
+# the debugger's windows need the debugger; its past kept is the `rewind` feature
+bemu-debug-server = { path = "../bemu-debug-server", default-features = false }
+bemu-commands = { path = "../bemu-commands", default-features = false, features = ["debug"] }
 bemu-basic = { path = "../bemu-basic" }
+# Compare states: two machines compared, a snapshot loaded apart
+bemu-snapshot = { path = "../bemu-snapshot" }
 bemu-api = { package = "cpclib-bemu-api", path = "../../../rust.cpcdemotools/cpclib-bemu-api" }
 bemu-ext-dmp2000 = { path = "../bemu-ext-dmp2000" }
 bemu-ext-m4 = { path = "../bemu-ext-m4", optional = true }
@@ -54,6 +57,9 @@ wgpu = { version = "30", default-features = false, features = ["wgsl", "webgpu"]
 flate2 = "1"
 
 [features]
+default = ["rewind"]
+# Debug > Step back: the switch, the steps back, the timeline bar, the status bar's icon
+rewind = ["bemu-commands/rewind", "bemu-debug-server/rewind"]
 # the extensions the status bar shows
 ext-playcity = ["bemu-core/ext-playcity"]
 ext-digiblaster = ["bemu-core/ext-digiblaster"]

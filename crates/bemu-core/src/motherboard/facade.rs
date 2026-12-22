@@ -403,6 +403,12 @@ impl Motherboard {
         self.fit_chips(model, crtc_type, ga_type)
     }
 
+    /// The board's chips and fields as JSON, by their own names (what a saved state keeps): to
+    /// compare two machines field by field.
+    pub fn state_json(&self) -> serde_json::Value {
+        on_board!(self, board => serde_json::to_value(board).unwrap_or(serde_json::Value::Null))
+    }
+
     /// The state of the chips and of the board, without the RAM, the media (discs, tape: but
     /// where the tape's head is), the cards' own state and the host's side (logs, watches, hooks).
     /// Its last byte names the board.
@@ -801,6 +807,14 @@ impl Motherboard {
             pub fn take_irregular_syncs(&mut self) -> Vec<IrregularSync>;
             /// The accesses recorded since the last call (empty when not watching).
             pub fn take_bus_accesses(&mut self) -> Vec<BusAccess>;
+            /// Keep (`true`) or not the addresses the CPU uses, for
+            /// [`Self::take_access_maps`]; they start empty, from now.
+            pub fn keep_access_maps(&mut self, keep: bool);
+            /// Whether the addresses used are kept ([`Self::keep_access_maps`]).
+            pub fn keeps_access_maps(&self) -> bool;
+            /// The addresses used since the last call (and the T-state they start at), the maps
+            /// starting again empty; `None` when not kept.
+            pub fn take_access_maps(&mut self) -> Option<(usize, AccessMaps)>;
             /// Where the CPU address `addr` lands under the current mapping.
             pub fn physical_address(&self, addr: u16) -> PhysicalAddress;
             /// How many 16K RAM banks exist: the base 64K plus the extra pages, on

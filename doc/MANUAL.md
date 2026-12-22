@@ -149,23 +149,121 @@ The BASIC menu loads and exports a listing, steps a statement, runs to a line or
 command that cannot run now (no disc to flip, no script to stop) is greyed out, its tooltip says
 why.
 
-Debug > History > Keep the past keeps a checkpoint of the machine at every frame and every
-step, then Debug > Step back (and the Back buttons of the debugger's windows) goes back an
-instruction, a raster line (64 NOPs) or a frame (19968 NOPs). A checkpoint holds the chips, the
-cards and only the RAM banks written since the one before, compressed: hours of a demo fit in
-the 256 MB it may take, the oldest forgotten beyond. A step back restores the checkpoint before
-and runs the machine on from it to the instruction asked (the emulation is deterministic: the
-keys, the mouse, a poke happen while the machine stands still, and a checkpoint is taken when it
-runs again), drawing the picture again. Running or stepping on from the past forgets the
-future it left: a step back, then a step forward, then a step back again goes back in the new
-future. Loading a snapshot, another disc, tape or card, another model, another CRTC, a disc
-flipped, another drive kind or disc timing, or a reset forgets the past. A step back over a
-file the M4 or the Albireo wrote, erased or renamed on the computer is refused: the replay
-would do it again. A replay may differ from what the machine did with a card that keeps no state of its
-own, a Booster whose serial link is plugged (a loopback, a socket), an M4 with files or sockets
-open, or an Albireo with a file open on its key; and the discs are not kept with the past, so a
-disc written since is read as it is now. The stop after a step back tells which, and so does
-`GET /api/rewind` (`replayable`).
+Debug > History > Keep the past (or the Keep the past switch of the debugger's windows) keeps a
+checkpoint of the machine at every frame and every step. It is off until turned on, by hand or
+by a configuration saved with it on (the `keepPast` key); while it is on, the status bar shows
+the past icon (a clock with an arrow turning back) and how far back the machine can go, and a
+click there gives the steps back and Stop keeping the past. Then Debug > Step back, and the Back
+buttons of the debugger's windows (shown greyed out while the past is not kept), go back an
+instruction (Ctrl+Shift+B, Cmd+Shift+B on a Mac), a raster line (64 NOPs) or a frame (19968
+NOPs). Run back (Debug > Step back > To the previous breakpoint, Ctrl+Shift+R) runs backwards: it
+goes back to where a breakpoint last stopped the machine, an execution, memory or I/O one, where
+a run forwards would have stopped (a memory breakpoint just after its access); their conditions
+hold, their pass counts and counters are left out, watches are not stops. A run back searches
+the past a slice at a time, the newest first, the window alive: the controls and the status bar
+show how far it went, Give up (or Run) brings the machine back where it was. Each stretch of the
+past keeps which addresses the CPU ran, read and wrote, and which ports it used: a stretch where
+no breakpoint's address was used is not replayed, so that a breakpoint an hour back is found in
+moments, and one that never stopped the machine is answered at once. Under the controls, a
+bar shows the past kept, the oldest checkpoint on the left, the machine marked where it is: a
+click (or a drag, at its release) goes there, forward too into the future a step back left,
+until the machine runs again.
+
+The BASIC debugger steps back in the program's terms, with the same Back buttons and bar under
+its controls (BASIC > Step back): a statement, a line, or to the previous BASIC breakpoint. A
+line's start is its first statement, or a statement of another line than the one run before it:
+with `20 GOSUB 100:C=3` and `100 D=4:RETURN`, line 20 starts again at `C=3` after the `RETURN`,
+and back a line from there goes to `D=4`. The machine's windows say Raster line for
+their 64 NOPs: a line, there, is the program's.
+
+A checkpoint holds the chips, the cards and only the RAM banks written since the one before,
+compressed, and the discs when the FDC or the disc editor changed them (only what changed): a
+step back over a save puts the disc back as it was, a step forward the file saved again.
+Beyond the last 10 seconds, the RAM is kept once a second at most, the checkpoints between
+keeping the chips' and the cards' state alone (a step back there replays a second at most). A
+step back keeps the machines it meets on its way, a frame apart (64 MB at most), so that the
+next steps back near it start from one of them: stepping back again and again replays a frame
+or two each time, not a second. A checkpoint whose RAM the host changed (a poke, a program put in) keeps it, however old.
+Half an hour to more than an hour of a demo fits in the 256 MB the past may take (Batman
+Forever keeps some 7 MB a minute, Still Rising 4, Can Robots Take Control? 3.5), the oldest
+forgotten beyond. A step back
+restores the checkpoint before and runs the machine on from it to the instruction asked (the
+emulation is deterministic: the keys, the mouse, a poke happen while the machine stands still,
+and a checkpoint is taken when it runs again), drawing the picture again. Running or stepping on
+from the past replays the future kept: the keys, the joystick and the pokes come again as they
+came, the machine stops at the breakpoints it stopped at, and the future stays kept (the bar
+still reaches it); the status bar says "replaying". Once at the present, the machine runs on
+live. A change made to the machine in the past (a key pressed, a poke, a register or a chip
+edited) starts another future from there, and a checkpoint keeps the change, so that a step back
+then a step forward come back to it. The future it left is not forgotten: it becomes a branch,
+and the past is a tree. Under the bar, when there is more than one branch, each has its lane
+(the machine's path lit); a click on one goes there, the machine as it was at that time on it,
+and its context menu forgets it (and the branches from it). Beyond the 256 MB, branches off the
+path go first, the least recently visited first. A change made at the present is kept the same
+way before a step back. `GET /api/rewind` lists the branches (`branches`: `id`, `parent`, `start` and
+`end`, `on_path`, `bytes`) and says whether the machine is `replaying`; `POST /api/branch?id=N&at=T`
+goes to branch N at T-state T (default its end), `DELETE /api/branch?id=N` forgets it.
+
+The bar marks what happened on the path: a red line where a breakpoint stopped the machine, an
+orange tick under it where the machine was changed (a key, a poke, a register), a blue one over
+it where a disc was written; its tooltip tells them. Pin pins where the machine is (a yellow flag
+on the bar); the Bookmarks menu goes back to one, on whichever branch it is, or forgets it. A
+bookmark is forgotten with the past it is in. `GET /api/rewind` gives them too (`marks`:
+`t_state`, `nop`, `kinds` among stop, edit, disc; `bookmarks`: `index`, `name`, `t_state`, `nop`,
+`branch`); `POST /api/bookmark?name=X` pins where the machine is, `POST /api/bookmark?go=N` goes
+to bookmark N, `DELETE /api/bookmark?index=N` forgets it.
+
+Compare states (Debug > History, or Tools > Compare snapshots…, which asks a snapshot for A)
+puts two states of the machine side by side: each side is the machine now, a bookmark (the
+machine as it was pinned: a bookmark keeps a snapshot of it), or a snapshot file. It lists the
+chips' fields that differ, chip by chip, under their own names (every field a snapshot keeps; a
+long table told as how many of its entries differ), with a filter; then each RAM bank that
+differs, drawn a pixel a byte (128 × 128, the others grey, shaded by their value in B). The
+bytes that differ are lit in the heat colours. When both sides are on the machine's path (now,
+or a bookmark on it), the heat says how many stretches of the past between them wrote the byte
+(a frame each in the last 10 seconds, a second before; a log scale, the most written the
+hottest), and the bytes written but the same again are lit dim: a buffer rewritten every frame
+glows, a variable poked once is barely warm. The pointer tells a byte's values in A and B; a click shows its row of 16 bytes
+in both. When B is the machine now and its past is kept, Who wrote it? runs back to the last
+write to that byte: the machine stops after the instruction that wrote it (the search leaves out
+the stretches that wrote nowhere at that offset). Following the machine now, the comparison is
+made again as it runs, four times a second at most. The run back is also
+`POST /api/step_back?grain=write&at=B01:0123` (or a CPU address: where a write goes now).
+
+Under the bar, Follow takes a RAM byte (an address, the RAM a write there reaches now, or
+Bnn:hhhh; word for the word there) and draws its value over the past kept, on the bar's time
+scale: the pointer tells it, a click goes there. Nothing is replayed for it: the RAM a checkpoint
+keeps is read, so a value that changed and changed back between two checkpoints (a frame apart,
+a second apart in the past thinned) is not seen. The Instruction history window (Debug > History
+> Show history) tells each instruction's time in NOPs from where the machine is, a click going
+there; after a step back it goes on below "the machine is here" with the instructions of the
+future left, greyed: a run replaying them takes them back into the history, a run doing
+something else forgets them. A loop is folded: when the same 1 to 16 instructions come again at
+least three times in a row (a wait for the VSYNC, a copy, a delay), its first pass is shown,
+then one line "loop &LLLL-&HHHH again × N (M instructions, K NOPs)" stands for the passes after;
+a click opens it, another folds it back. Thirty thousand instructions of a frame then read in a
+screen.
+
+The bar's tooltip shows the picture at that time: the frames shown are kept small as they were
+drawn (192 × 136, a pixel picked from each block, so the CPC's colours stay exact, rasters, split
+screens and CRTC tricks included: nothing is drawn again), ten a second in the last 10 seconds,
+one a second before. A picture costs a hundred bytes for a plain screen and some 26 KB at worst
+(lz4 on the colours' indices); they take 32 MB at most, the oldest forgotten beyond, and go with
+the past they are in.
+
+Loading a snapshot, another disc, tape or card, another
+model, another CRTC, a disc flipped, another drive kind or disc timing, or a reset forgets the
+past. A step back over a file the M4 or the Albireo wrote, erased or renamed on the computer is
+refused: the replay would do it again. A replay may differ from what the machine did with a card
+that keeps no state of its own, a Booster whose serial link is plugged (a loopback, a socket), an
+M4 with files or sockets open, or an Albireo with a file open on its key; and an HFE disc is
+not kept with the past, so one written since is read as it is now. The stop after a step back
+tells which, and so does `GET /api/rewind` (`replayable`). `POST /api/step_back?grain=breakpoint`
+runs back.
+
+The debugger is the `debug` feature and the past kept the `rewind` feature, both on by default;
+the `bemu` program needs `debug`. The Android app is built without either: its library has
+neither the debug server nor the timeline.
 
 The Watch window (Debug > Code and memory > Watch) shows what is typed in it, live: an address
 (`&BE00`), a symbol, or an expression of the breakpoint language (`HL`, `peek(&BE00)+1`, `deek(SP)`), a byte

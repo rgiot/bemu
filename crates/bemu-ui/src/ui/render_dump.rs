@@ -202,4 +202,89 @@ fn render_dump() {
         .get(ViewKey::of(View::Disc))
         .load(&serde_json::json!({ "catart": true, "mode": 1 }));
     dump_after(&dir, "catart", &mut gui, View::Disc, &target, size, std::time::Duration::from_secs(20));
+
+    // Compare states: a snapshot as A, the machine changed since as B (now)
+    let Target(mut mb, debugger, settings) = target;
+    let sna = bemu_snapshot::snapshot::save_sna_bytes(&mb).unwrap();
+    for at in 0..200u16 {
+        mb.write_byte(0xc000 + at * 37, at as u8);
+    }
+    mb.write_byte(0x4321, 0x55);
+    let pc = mb.pc();
+    mb.set_pc(pc.wrapping_add(7));
+    let target = Target(mb, debugger, settings);
+    let mut gui = Gui::new();
+    gui.set_native_views(true);
+    gui.handle(&HostRequest::Compare { side: 0, name: "before.sna".into(), sna });
+    dump(&dir, "compare", &mut gui, View::Compare, &target, size);
+    #[cfg(feature = "rewind")]
+    dump_past(&dir, size);
+}
+
+/// The past kept, under the Z80 window's controls: the stops marked, a bookmark, a branch left
+/// by a change in the past, a byte followed.
+#[cfg(feature = "rewind")]
+fn dump_past(dir: &std::path::Path, size: [f32; 2]) {
+    use bemu_commands::debugger::Back;
+    use bemu_commands::frame::{run_frame, step_back};
+    use bemu_core::monitor::Monitor;
+    let mut mb = Motherboard::default();
+    // DI; LD HL,&4000; then a wait, INC (HL) (&800C), again
+    let program = [0xf3, 0x21, 0x00, 0x40, 0x11, 0x00, 0x10, 0x1b, 0x7a, 0xb3, 0x20, 0xfb, 0x34, 0x18, 0xf5];
+    for (at, byte) in program.into_iter().enumerate() {
+        mb.write_byte(0x8000 + at as u16, byte);
+    }
+    mb.set_pc(0x8000);
+    let mut monitor = Monitor::default();
+    let mut debugger = DebugServer::offline();
+    debugger.set_rewind(true);
+    debugger.add_exec_breakpoint(0x800d, &mb);
+    let mut frames = 0;
+    while frames < 150 {
+        debugger.set_paused(false);
+        run_frame(&mut mb, &mut monitor, Some(&mut debugger), None, bemu_commands::frame::FRAME_T_STATES * 2);
+        frames += 1;
+        if frames == 40 {
+            let at = mb.t_state_counter().value();
+            debugger.rewind_mut().unwrap().add_bookmark(Some("intro".into()), at).unwrap();
+        }
+        if frames == 60 {
+            debugger.remove_exec_breakpoint(0x800d, &mb);
+        }
+    }
+    // back 50 frames, a poke there: the future left is a branch
+    let back_to = mb.t_state_counter().value() - 50 * bemu_commands::frame::FRAME_T_STATES;
+    debugger.go_back(Back::To(back_to)).unwrap();
+    while step_back(&mut debugger, &mut mb, &mut monitor) && debugger.has_step_back() {}
+    mb.write_byte(0x4000, 0);
+    debugger.set_recording_history(true);
+    debugger.set_history_size(30_000);
+    for _ in 0..20 {
+        debugger.set_paused(false);
+        run_frame(&mut mb, &mut monitor, Some(&mut debugger), None, bemu_commands::frame::FRAME_T_STATES * 2);
+    }
+    debugger.set_paused(true);
+    let target = Target(mb, debugger, HostSettings::default());
+    let mut gui = Gui::new();
+    gui.set_native_views(true);
+    gui.handle(&HostRequest::Open(View::Z80));
+    for view in gui.native_views() {
+        view.ctx.data_mut(|data| {
+            data.insert_temp(
+                egui::Id::unique("past-values"),
+                super::views::Followed { text: "&4000".into(), ..Default::default() },
+            )
+        });
+    }
+    dump(dir, "past", &mut gui, View::Z80, &target, size);
+
+    // the history after a step back: the instructions of the future left, greyed
+    let Target(mut mb, mut debugger, settings) = target;
+    let entries: Vec<_> = debugger.history_entries().collect();
+    debugger.go_back(Back::To(entries[entries.len() - 12].start)).unwrap();
+    while step_back(&mut debugger, &mut mb, &mut monitor) && debugger.has_step_back() {}
+    let target = Target(mb, debugger, settings);
+    let mut gui = Gui::new();
+    gui.set_native_views(true);
+    dump(dir, "history", &mut gui, View::History, &target, [size[0], 520.0]);
 }

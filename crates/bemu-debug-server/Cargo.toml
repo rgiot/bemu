@@ -15,8 +15,8 @@ bemu-core = { path = "../bemu-core" }
 bemu-basic = { path = "../bemu-basic" }
 bemu-debug = { path = "../bemu-debug" }
 bemu-snapshot = { path = "../bemu-snapshot" }
-# going back in time (Debug > Step back)
-bemu-rewind = { path = "../bemu-rewind" }
+# going back in time (Debug > Step back): the `rewind` feature
+bemu-rewind = { path = "../bemu-rewind", optional = true }
 # the debug API's documents (shared with cpclib-dap, a client)
 bemu-api = { package = "cpclib-bemu-api", path = "../../../rust.cpcdemotools/cpclib-bemu-api" }
 cpclib = { path = "../../../rust.cpcdemotools/cpclib", default-features = false }
@@ -38,6 +38,11 @@ futures-util = { version = "0.3", default-features = false }
 # std::time::Instant panics in a browser
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 web-time = "1"
+
+[features]
+default = ["rewind"]
+# Debug > Step back: the machine's past kept, gone back in
+rewind = ["dep:bemu-rewind"]
 
 [dev-dependencies]
 # a disc built for the autorun test

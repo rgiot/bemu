@@ -534,8 +534,9 @@ pub struct Fdc {
     /// The last commands (always kept, a few): the debugger's FDC window.
     #[serde(skip)]
     recent: std::collections::VecDeque<CommandRecord>,
-    /// The writes to the discs so far (a sector, a track formatted): the discs are not in the
-    /// state, a replay from before a write reads what the disc holds now.
+    /// The changes to the discs so far (a sector written, a track formatted, a disc editor's
+    /// change): the discs are not in the state, the past kept follows them by it (see
+    /// [`Fdc::put_back_disc`]).
     #[serde(skip)]
     disc_writes: u64,
     /// The host changed the drives (a kind, a disc flipped, the timing): a past kept is of
@@ -916,8 +917,28 @@ impl Fdc {
         let result = edit(slot.disc.as_mut()?);
         if result.is_ok() {
             slot.modified = true;
+            self.disc_writes += 1;
         }
         Some(result)
+    }
+
+    /// Put back the disc of `drive` as it was when the changes to the discs numbered `writes`
+    /// (see [`Fdc::disc_writes`]): the past kept going back over a write. The drive, its head and
+    /// its ready line are left as they are; the disc is modified (it differs from the one now).
+    /// Nothing when the drive is empty.
+    pub fn put_back_disc(&mut self, drive: FdcDrive, image: DiscImage, writes: u64) {
+        let slot = &mut self.drives[drive.index()];
+        if slot.disc.is_some() {
+            slot.disc = Some(image);
+            slot.modified = true;
+        }
+        self.disc_writes = writes;
+    }
+
+    /// The changes to the discs are numbered `writes` from now on: the past kept went back to a
+    /// time the discs were the same.
+    pub fn set_disc_writes(&mut self, writes: u64) {
+        self.disc_writes = writes;
     }
 
     // ---- Register access (called directly from Motherboard's I/O dispatch) ----

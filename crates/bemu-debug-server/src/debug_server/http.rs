@@ -162,12 +162,25 @@ fn typed_routes() -> ApiRouter<Shared> {
         post_with "/api/step_back" (DocQuery<super::StepBackQuery>, NoInput) -> axum::Json<CommandAck>:
             "step back: an instruction, a raster line or a frame",
             "Go back to the start of the instruction before (grain=instruction), a raster line back (line) or a frame back \
-             (frame), then pause (a z80_bp event, reason step). The machine is run again from its checkpoint before: \
-             the past must be kept (POST /api/rewind).";
+             (frame), then pause (a z80_bp event, reason step); breakpoint runs back to the last stop of a breakpoint, \
+             write (with at=Bnn:hhhh or an address) to the last write to that RAM byte. The machine is run again \
+             from its checkpoint before: the past must be kept (POST /api/rewind).";
         get_with "/api/rewind" (NoInput, NoInput) -> axum::Json<super::RewindState>:
             "the machine's past kept", "Whether the past is kept, its checkpoints, the memory they take, how far back.";
         post_with "/api/rewind" (NoInput, DocJson<super::SetRewind>) -> axum::Json<super::RewindState>:
             "keep the machine's past, or forget it", "Keep a checkpoint at every frame and step (on), or forget them.";
+        post_with "/api/branch" (DocQuery<super::BranchQuery>, NoInput) -> axum::Json<CommandAck>:
+            "go to a branch of the machine's past",
+            "A change made in the past keeps the future it left as a branch (GET /api/rewind's branches). Go to \
+             branch id, at T-state at on it (default its end), then pause.";
+        delete_with "/api/branch" (DocQuery<super::BranchQuery>, NoInput) -> axum::Json<CommandAck>:
+            "forget a branch of the machine's past", "Forget a branch off the machine's path, and the branches from it.";
+        post_with "/api/bookmark" (DocQuery<super::BookmarkQuery>, NoInput) -> axum::Json<CommandAck>:
+            "pin where the machine is in its past, or go to a bookmark",
+            "Pin the machine's T-state (named name, default the next free Bn), or go to bookmark go (GET /api/rewind's \
+             bookmarks), on whichever branch it is, then pause.";
+        delete_with "/api/bookmark" (DocQuery<super::ForgetBookmark>, NoInput) -> axum::Json<CommandAck>:
+            "forget a bookmark of the machine's past", "Forget bookmark index (those after it move down one).";
         post_with "/api/run_to" (NoInput, DocJson<RunTo>) -> axum::Json<CommandAck>:
             "run to an address or a beam position, once",
             "Run to an address or symbol (a z80_bp event, reason run_to), or to a beam position (reason run_to_beam), once, then pause.";

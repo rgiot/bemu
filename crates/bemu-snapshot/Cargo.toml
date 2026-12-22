@@ -12,4 +12,5 @@ bemu-base = { path = "../bemu-base" }
 bemu-chips = { path = "../bemu-chips" }
 bemu-core = { path = "../bemu-core" }
 bemu-debug = { path = "../bemu-debug" }
+serde_json = "1"
 cpclib = { path = "../../../rust.cpcdemotools/cpclib", default-features = false }

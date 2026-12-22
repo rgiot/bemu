@@ -34,7 +34,7 @@ pub use host::{
 use std::collections::VecDeque;
 use std::path::PathBuf;
 
-use bemu_debug_server::debug_server::DebugServer;
+use crate::debugger::DebugServer;
 use bemu_core::motherboard::Motherboard;
 
 /// How a command shows in a menu.
@@ -125,7 +125,7 @@ pub fn file_picker(id: &str) -> Option<&'static [&'static str]> {
         "tools-disc-convert" => &["dsk", "hfe"],
         "tape-insert" => &["cdt", "tzx"],
         "albireo-select-path" => &["img", "ima", "bin", "fat"],
-        "snapshot-load" => &["sna"],
+        "snapshot-load" | "compare-file-a" | "compare-file-b" => &["sna"],
         // any file: the header tells whether it is one
         "load-file" | "run-file" | "file-open" | "drive-a-import-file" | "drive-b-import-file" => &[],
         "music-open" => execute::open::SONGS,
@@ -624,16 +624,17 @@ pub fn shortcut_command(chord: Chord, target: &dyn CommandTarget) -> Option<&'st
         .map(|spec| spec.id)
 }
 
-/// The commands for the debugger's API ([`bemu_debug_server::debug_server::CommandRunner`]): the command `id`
+#[cfg(feature = "debug")]
+/// The commands for the debugger's API ([`crate::debugger::CommandRunner`]): the command `id`
 /// run on the debugger and the machine, without a window. Given to every debugger made
 /// (`DebugServer::with_command_runner`).
 pub fn run_for_debugger(
     server: &mut DebugServer,
     motherboard: &mut Motherboard,
     id: &str,
-    arg: Option<bemu_debug_server::debug_server::CommandArg>,
+    arg: Option<crate::debugger::CommandArg>,
 ) -> Result<(), String> {
-    use bemu_debug_server::debug_server::CommandArg;
+    use crate::debugger::CommandArg;
     let command = match arg {
         Some(CommandArg::Number(n)) => Command::with_arg(id, Arg::Number(n)),
         Some(CommandArg::Text(text)) => Command::with_arg(id, Arg::Text(text)),
@@ -651,17 +652,20 @@ pub fn run_for_debugger(
     }
 }
 
+#[cfg(feature = "debug")]
 /// A debugger with the commands of the menus for its API: what every frontend makes.
 pub fn debugger() -> DebugServer {
     DebugServer::offline().with_command_runner(run_for_debugger)
 }
 
 /// The commands' receiver for the API: the machine and the debugger, no window.
+#[cfg(feature = "debug")]
 struct ServerTarget<'a> {
     server: &'a mut DebugServer,
     motherboard: &'a mut Motherboard,
 }
 
+#[cfg(feature = "debug")]
 impl CommandTarget for ServerTarget<'_> {
     fn motherboard(&self) -> &Motherboard {
         self.motherboard
@@ -726,7 +730,8 @@ mod tests {
                 }
             }
         }
-        assert_eq!(seen.len(), 13, "{seen:?}");
+        // Ctrl+Shift+B and Ctrl+Shift+R step back
+        assert_eq!(seen.len(), 13 + 2 * usize::from(cfg!(feature = "rewind")), "{seen:?}");
     }
 
     /// Code is not left behind for a command that left the menu specification: every id an arm
@@ -743,6 +748,9 @@ mod tests {
             ("tools", include_str!("execute/tools.rs")),
         ];
         let stops: Vec<&str> = COMMANDS.iter().filter_map(|spec| spec.stop_id).collect();
+        // a command of the specification this build leaves out (its feature off) keeps its arm
+        let specification = include_str!("../../../../doc/menu-ui.csv");
+        let specified = |id: &str| specification.contains(&format!(",{id},"));
         let mut orphans = Vec::new();
         for (area, source) in AREAS {
             for line in source.lines() {
@@ -754,7 +762,7 @@ mod tests {
                 }
                 let names = head.split("=>").next().unwrap_or("");
                 for id in names.split('"').skip(1).step_by(2) {
-                    if spec(id).is_none() && !stops.contains(&id) {
+                    if spec(id).is_none() && !stops.contains(&id) && !specified(id) {
                         orphans.push(format!("{area}: {id}"));
                     }
                 }
