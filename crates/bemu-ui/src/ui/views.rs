@@ -368,7 +368,7 @@ pub(super) fn past_controls(
                     "Back",
                     "Back to the instruction before (Ctrl+Shift+B, Cmd+Shift+B on a Mac)",
                 ),
-                ("debug-back-line", Icon::BackLine, "Line", "Back a raster line (64 NOPs)"),
+                ("debug-back-line", Icon::BackLine, "Raster line", "Back a raster line (64 NOPs)"),
                 ("debug-back-frame", Icon::BackFrame, "Frame", "Back a frame (19968 NOPs)"),
                 (
                     "debug-back-breakpoint",

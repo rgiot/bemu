@@ -3,6 +3,8 @@
 
 use bemu_core::motherboard::Motherboard;
 
+/// T-states of a raster line.
+pub const LINE_T_STATES: usize = 64 * 4;
 /// T-states of a PAL frame.
 pub const FRAME_T_STATES: usize = 312 * 64 * 4;
 /// T-states of a second.

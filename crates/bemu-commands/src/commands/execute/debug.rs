@@ -65,6 +65,17 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             done()
         }
         #[cfg(feature = "rewind")]
+        "basic-back-statement" | "basic-back-line" | "basic-back-breakpoint" => {
+            use crate::debugger::Back;
+            let back = match id {
+                "basic-back-statement" => Back::BasicStatement,
+                "basic-back-line" => Back::BasicLine,
+                _ => Back::BasicBreakpoint,
+            };
+            debugger(target)?.0.go_back(back).map_err(CommandError::Invalid)?;
+            done()
+        }
+        #[cfg(feature = "rewind")]
         "debug-back-breakpoint" => {
             debugger(target)?
                 .0
@@ -663,6 +674,14 @@ pub(super) fn state(id: &str, cx: &StateCx) -> Option<CommandState> {
                 debugger.is_some_and(|d| d.rewind().is_some_and(|timeline| !timeline.is_empty())),
             )
         }
+        #[cfg(feature = "rewind")]
+        "basic-back-statement" | "basic-back-line" => CommandState::enabled(
+            debugger.is_some_and(|d| d.rewind().is_some_and(|timeline| !timeline.is_empty())),
+        ),
+        #[cfg(feature = "rewind")]
+        "basic-back-breakpoint" => CommandState::enabled(debugger.is_some_and(|d| {
+            d.has_basic_breakpoints() && d.rewind().is_some_and(|timeline| !timeline.is_empty())
+        })),
         #[cfg(feature = "rewind")]
         "debug-back-breakpoint" => CommandState::enabled(debugger.is_some_and(|d| {
             d.has_backward_stops() && d.rewind().is_some_and(|timeline| !timeline.is_empty())

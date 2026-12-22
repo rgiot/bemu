@@ -164,6 +164,13 @@ bar shows the past kept, the oldest checkpoint on the left, the machine marked w
 click (or a drag, at its release) goes there, forward too into the future a step back left,
 until the machine runs again.
 
+The BASIC debugger steps back in the program's terms, with the same Back buttons and bar under
+its controls (BASIC > Step back): a statement, a line, or to the previous BASIC breakpoint. A
+line's start is its first statement, or a statement of another line than the one run before it:
+with `20 GOSUB 100:C=3` and `100 D=4:RETURN`, line 20 starts again at `C=3` after the `RETURN`,
+and back a line from there goes to `D=4`. The machine's windows say Raster line for
+their 64 NOPs: a line, there, is the program's.
+
 A checkpoint holds the chips, the cards and only the RAM banks written since the one before,
 compressed; beyond the last 10 seconds, the RAM is kept once a second at most, the checkpoints
 between keeping the chips' and the cards' state alone (a step back there replays a second at

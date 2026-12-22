@@ -235,6 +235,9 @@ BASIC,Step line,,,basic-step-line,,"Run to the next BASIC line (or the same line
 BASIC,Step over,,,basic-step-over,,"Run to the next BASIC statement, a GOSUB as a whole",Enable only when paused,act,,
 BASIC,Step out,,,basic-step-out,,Run until the current GOSUB returns,Enable only when paused in a GOSUB,act,,
 BASIC,Run to line…,,,basic-run-to,,"Run to a line of the program, once",Asks the line: one of the program's,inp,,
+BASIC,Step back,One statement,,basic-back-statement,,"Go back to the BASIC statement run before, and pause there",Needs Debug > History > Keep the past; the BASIC debugger's Back,act,,,rewind
+BASIC,Step back,One line,,basic-back-line,,"Go back to the start of the BASIC line run before (of this one, when in its middle), and pause there","Needs Debug > History > Keep the past; a line's start: its first statement, or one of another line than the statement run before it (a RETURN, a NEXT)",act,,,rewind
+BASIC,Step back,To the previous breakpoint,,basic-back-breakpoint,,"Run the BASIC program backwards: go back to where a BASIC breakpoint last stopped it, and pause there",Needs Debug > History > Keep the past and a BASIC breakpoint,act,,,rewind
 BASIC,,,,,,,,sep,,
 BASIC,Add line breakpoint…,,,breakpoint-add-basic,,Stop at a BASIC line,Asks the line: one of the program's,inp,,
 BASIC,Toggle breakpoint…,,,breakpoint-toggle-basic,,"Add or remove a BASIC breakpoint: a line (its number) or a statement (its address, &HHHH)",The BASIC debugger's gutter,inp,,

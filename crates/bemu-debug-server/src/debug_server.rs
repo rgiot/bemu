@@ -436,6 +436,8 @@ pub struct DebugServer {
     /// A step back asked, for the frontend to make (it replays the machine on its monitor, see
     /// [`Self::take_step_back`]).
     step_back: Option<Back>,
+    /// The step back under way is a BASIC one: its stop is a BASIC stop.
+    basic_back: Option<Back>,
     history_size: usize,
     /// Record the history even with nothing else to do after each instruction (the History
     /// window's Record): the emulation then runs through the debugger.
@@ -664,6 +666,7 @@ impl DebugServer {
             rewind: None,
             host_edits_seen: 0,
             step_back: None,
+            basic_back: None,
             history_size: DEFAULT_HISTORY_SIZE,
             recording_history: false,
             assignments: None,
@@ -1453,8 +1456,27 @@ impl DebugServer {
         self.cancel_run_targets();
         self.paused = true;
         self.step_back = Some(back);
+        self.basic_back = back.is_basic().then_some(back);
         self.command();
         Ok(())
+    }
+
+    /// Whether a BASIC program run backwards stops at `motherboard` as it is (at a statement):
+    /// a breakpoint on its line (at the line's first statement) or on the statement.
+    pub fn basic_stops_backward(&self, motherboard: &Motherboard) -> bool {
+        if !basic_program::at_statement(motherboard) {
+            return false;
+        }
+        let state = basic_program::state(motherboard);
+        state.line.is_some_and(|line| {
+            (state.first_statement && self.basic_breakpoints.contains(&line))
+                || self.basic_statement_breakpoints.contains(&state.stmt_addr)
+        })
+    }
+
+    /// Whether a BASIC program run backwards has anything to stop at.
+    pub fn has_basic_breakpoints(&self) -> bool {
+        !self.basic_breakpoints.is_empty() || !self.basic_statement_breakpoints.is_empty()
     }
 
     /// The machine ended a run (a frame, a step, a run unseen): the past kept notes it, to
@@ -1556,6 +1578,27 @@ impl DebugServer {
         };
         self.stop(motherboard, StopInfo::of("step_back"));
         self.stop_note = note;
+        // a BASIC step back stops as the BASIC steps do: the BASIC debugger shows the statement
+        let basic_back = self.basic_back.take();
+        if let (Some(back), Ok(())) = (basic_back, &result) {
+            let state = basic_program::state(motherboard);
+            if let Some(line) = state.line.filter(|_| basic_program::at_statement(motherboard)) {
+                self.basic_stop_pc = Some(pc);
+                self.events.publish(
+                    "basic_bp",
+                    &BasicStopEvent {
+                        line,
+                        addr: hex16(state.stmt_addr),
+                        reason: if back == Back::BasicBreakpoint {
+                            BasicStopReason::Breakpoint
+                        } else {
+                            BasicStopReason::Step
+                        },
+                        counters: self.counters_map(),
+                    },
+                );
+            }
+        }
     }
 
     /// The number of instructions the history keeps (resizing empties it, as in AMSpiriT).
@@ -4062,6 +4105,19 @@ pub enum Back {
     Breakpoint,
     /// That T-state, back or forward in the past kept (the timeline's bar).
     To(usize),
+    /// The BASIC statement run before.
+    BasicStatement,
+    /// The start of the BASIC line run before (of this one, when in its middle).
+    BasicLine,
+    /// The last stop of a BASIC breakpoint before: the program run backwards.
+    BasicBreakpoint,
+}
+
+impl Back {
+    /// A step back in the BASIC program's terms: it stops as a BASIC stop.
+    pub fn is_basic(self) -> bool {
+        matches!(self, Back::BasicStatement | Back::BasicLine | Back::BasicBreakpoint)
+    }
 }
 
 /// The query as `T` (see [`bemu_api`]): each parameter a string, [`Int`] reads numbers from them.
