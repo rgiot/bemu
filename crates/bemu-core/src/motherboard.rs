@@ -1580,7 +1580,7 @@ impl<V: VideoChips> Board<V> {
             let acknowledge = !self.cpu.get_pin(Z80Pin::Neg_M1);
             // an input: the Z80 goes on to its T3 once /WAIT has risen with /IORQ low, and
             // latches the bus in it. /WAIT is wired: the Gate Array's READY, and on a CPC+ the
-            // ASIC holding the cycle (see `asic_watches_io`), its PPI not selected meanwhile.
+            // ASIC holding the cycle (see `Asic::watch_io`), its PPI not selected meanwhile.
             let period = self.video.ga_period();
             let asic_holds = self.video.plus_asic().is_some_and(|asic| asic.holds_io());
             if self.input_ticks == 0 {
@@ -1845,15 +1845,14 @@ impl<V: VideoChips> Board<V> {
         // (port A's pins took it; it floats high, below, a tick after nobody drives it).
         let driven = self.ppi.port_a_driven();
         let data_bus = driven.unwrap_or_else(|| self.ppi.get_data_a_from_pins());
-        self.psg.set_pin(PsgPin::BDIR, bdir);
-        self.psg.set_pin(PsgPin::BC1, bc1);
-        self.psg.set_byte_on_pins(PsgPin::DA0, data_bus);
-        // (on a CPC+ the PPI driving them is inside the ASIC)
-        self.video.watch_psg_pins(&self.psg);
         // The PSG's CLOCK pin is wired to the gate array's 1MHz output, the
         // same signal as the CRTC's CCLK: the chip advances on its rising
         // edges (once every 16 ticks).
-        self.psg.set_pin(PsgPin::CLOCK, self.video.ga_cclk());
+        let cclk = self.video.ga_cclk();
+        bemu_base::set_pins!(&mut self.psg, PsgPin; BDIR => bdir, BC1 => bc1, CLOCK => cclk);
+        self.psg.set_byte_on_pins(PsgPin::DA0, data_bus);
+        // (on a CPC+ the PPI driving them is inside the ASIC)
+        self.video.watch_psg_pins(&self.psg);
         self.psg.tick();
 
         if let Some(read_value) = self.psg.driven_byte(PsgPin::DA0) {
@@ -1903,7 +1902,7 @@ impl<V: VideoChips> Board<V> {
         // Only the CPU's bus lines count (not CLK, which the GA toggles every 2 ticks, nor the
         // INT/WAIT/HALT lines): they are all the CPU-sourced block below copies or derives from
         // (and the CPC+ ASIC's hold of an I/O cycle, which selects its PPI or not, see
-        // `asic_watches_io`)
+        // `Asic::watch_io`)
         let cpu_changed = {
             let &PinsBuffer(previous, current) = self.cpu.pins_buffer();
             (previous ^ current) & CPU_BUS_PINS != 0
@@ -1933,18 +1932,9 @@ impl<V: VideoChips> Board<V> {
         self.video.crtc_mut().save_pins_state();
         self.cpu.save_pins_state();
 
-        // GA-sourced: its own clock/interrupt lines, to CPU and CRTC.
-        if ga_changed {
-            self.cpu.set_pin(Z80Pin::Neg_CLK, self.video.ga_phi());
-            self.cpu.set_pin(Z80Pin::Neg_INT, self.video.ga_int_n());
-            // (/WAIT is wired: the CPC+ ASIC pulls it too, see `asic_watches_io`)
-            let asic_wait_n = !self.video.plus_asic().is_some_and(|asic| asic.holds_io());
-            self.cpu
-                .set_pin(Z80Pin::Neg_WAIT, asic_wait_n && self.video.ga_ready());
-        }
         // /INT is wired-or: a card on the expansion port pulls it too, and the CPC+'s DMA
         // channels
-        if self.expansion_port.is_some() || V::IS_PLUS {
+        let int_n = if self.expansion_port.is_some() || V::IS_PLUS {
             let card = self
                 .expansion_port
                 .as_ref()
@@ -1956,12 +1946,25 @@ impl<V: VideoChips> Board<V> {
                 .as_ref()
                 .is_some_and(|port| port.interrupt_is_late());
             let ga = self.video.ga_int_n() || late;
-            let line = ga && card && !dma;
-            self.cpu.set_pin(Z80Pin::Neg_INT, line);
-        }
+            Some(ga && card && !dma)
+        } else {
+            None
+        };
+        // GA-sourced: its own clock/interrupt lines, to CPU and CRTC.
         if ga_changed {
+            // (/WAIT is wired: the CPC+ ASIC pulls it too, see `Asic::watch_io`)
+            let asic_wait_n = !self.video.plus_asic().is_some_and(|asic| asic.holds_io());
+            let (phi, ready) = (self.video.ga_phi(), self.video.ga_ready());
+            let int_n = int_n.unwrap_or_else(|| self.video.ga_int_n());
+            bemu_base::set_pins!(&mut self.cpu, Z80Pin;
+                Neg_CLK => phi,
+                Neg_INT => int_n,
+                Neg_WAIT => asic_wait_n && ready,
+            );
             let cclk = self.video.ga_cclk();
             self.video.crtc_mut().set_pin(CrtcPin::CCLK, cclk);
+        } else if let Some(int_n) = int_n {
+            self.cpu.set_pin(Z80Pin::Neg_INT, int_n);
         }
 
         // CRTC-sourced: video timing signals, to PPI (VSYNC -> port B bit
@@ -2005,13 +2008,13 @@ impl<V: VideoChips> Board<V> {
             // acknowledge also drives IORQ (together with M1) and must not
             // be seen as an access to whatever port the PC happens to spell.
             let en = (neg_iord & neg_iowr) | !self.cpu.get_pin(Z80Pin::Neg_M1);
+            let cpu = &self.cpu;
             let crtc = self.video.crtc_mut();
-            crtc.set_pin(CrtcPin::EN, en);
-            sync_pins(
-                &self.cpu,
-                &[Z80Pin::A8, Z80Pin::A9, Z80Pin::A14],
-                crtc,
-                &[CrtcPin::RS, CrtcPin::RW, CrtcPin::CS],
+            bemu_base::set_pins!(crtc, CrtcPin;
+                EN => en,
+                RS => cpu.get_pin(Z80Pin::A8),
+                RW => cpu.get_pin(Z80Pin::A9),
+                CS => cpu.get_pin(Z80Pin::A14),
             );
             // (the Z80's byte on D0-D7 where the CRTC leaves them; its own outputs otherwise)
             if !crtc.drives(CrtcPin::D0) {
@@ -2050,11 +2053,8 @@ impl<V: VideoChips> Board<V> {
                     PalPin::D5,
                 ],
             );
-            self.pal.set_pin(
-                PalPin::D6_and_D7,
-                self.cpu.get_pin(Z80Pin::D6) && self.cpu.get_pin(Z80Pin::D7),
-            );
-            self.pal.set_pin(PalPin::IOWR, !neg_iowr);
+            let d6_and_d7 = self.cpu.get_pin(Z80Pin::D6) && self.cpu.get_pin(Z80Pin::D7);
+            bemu_base::set_pins!(&mut self.pal, PalPin; D6_and_D7 => d6_and_d7, IOWR => !neg_iowr);
             // An OUT to a port with A14=0 and A9=1 is also a read of the CRTC, which drives the
             // data bus against the Z80 (its pins say so, see `Crtc::settle_data_pins`): on the
             // CRTC whose outputs win, a line is low if either pulls it (PALA14B on a real 6128:
@@ -2129,27 +2129,17 @@ impl<V: VideoChips> Board<V> {
                 &mut self.rom_selector,
                 UpperRomSelector::pins_data(),
             );
-            sync_pins(
-                &self.cpu,
-                &[Z80Pin::A13, Z80Pin::Neg_IORQ, Z80Pin::Neg_WR],
-                &mut self.rom_selector,
-                &[
-                    UpperRomSelectorPin::A13,
-                    UpperRomSelectorPin::IORQ,
-                    UpperRomSelectorPin::WR,
-                ],
+            let cpu = &self.cpu;
+            bemu_base::set_pins!(&mut self.rom_selector, UpperRomSelectorPin;
+                A13 => cpu.get_pin(Z80Pin::A13),
+                IORQ => cpu.get_pin(Z80Pin::Neg_IORQ),
+                WR => cpu.get_pin(Z80Pin::Neg_WR),
             );
 
             // CPU to ppi
             if !neg_iowr {
                 sync_pins(&self.cpu, Z80::pins_data(), &mut self.ppi, <Ppi>::pins_data());
             }
-            sync_pins(
-                &self.cpu,
-                &[Z80Pin::A11, Z80Pin::A9, Z80Pin::A8],
-                &mut self.ppi,
-                &[PpiPin::Neg_CS, PpiPin::InA1, PpiPin::InA0],
-            );
             // Neg_CS must only be asserted during a real I/O bus cycle - A11
             // alone is also whatever it happens to be during ordinary memory
             // fetches, so without gating on Neg_IORQ here the PPI's
@@ -2159,14 +2149,16 @@ impl<V: VideoChips> Board<V> {
             // port B) at whatever stale value it last captured.
             //
             // On a CPC+ the PPI is a part of the ASIC, which does not select it while it holds the
-            // cycle (see `asic_watches_io`): it takes the access when the hold ends.
+            // cycle (see `Asic::watch_io`): it takes the access when the hold ends.
             let asic_holds = self.video.plus_asic().is_some_and(|asic| asic.holds_io());
-            self.ppi.set_pin(
-                PpiPin::Neg_CS,
-                self.cpu.get_pin(Z80Pin::A11) || self.cpu.get_pin(Z80Pin::Neg_IORQ) || asic_holds,
+            let cpu = &self.cpu;
+            bemu_base::set_pins!(&mut self.ppi, PpiPin;
+                Neg_CS => cpu.get_pin(Z80Pin::A11) || cpu.get_pin(Z80Pin::Neg_IORQ) || asic_holds,
+                InA1 => cpu.get_pin(Z80Pin::A9),
+                InA0 => cpu.get_pin(Z80Pin::A8),
+                Neg_RD => neg_iord,
+                Neg_WR => neg_iowr,
             );
-            self.ppi.set_pin(PpiPin::Neg_RD, neg_iord);
-            self.ppi.set_pin(PpiPin::Neg_WR, neg_iowr);
         }
     }
 }
