@@ -1,0 +1,189 @@
+; Arkos, The Midline Process (2004, scene.org): the first CPC demo to read the disc while
+; its music plays (raw sectors, no file but MP). A screenshot every 5 s.
+csl_version 1.4
+crtc_select 0
+key_delay 70000 70000 400000
+reset
+wait 3000000
+disk_insert 'midline_process.zip#MidlineProcess-a.dsk'
+key_output 'RUN"MP"\(RET)'
+wait 5000000
+screenshot_name 'midline_01'
+screenshot
+wait 5000000
+screenshot_name 'midline_02'
+screenshot
+wait 5000000
+screenshot_name 'midline_03'
+screenshot
+wait 5000000
+screenshot_name 'midline_04'
+screenshot
+wait 5000000
+screenshot_name 'midline_05'
+screenshot
+wait 5000000
+screenshot_name 'midline_06'
+screenshot
+wait 5000000
+screenshot_name 'midline_07'
+screenshot
+wait 5000000
+screenshot_name 'midline_08'
+screenshot
+wait 5000000
+screenshot_name 'midline_09'
+screenshot
+wait 5000000
+screenshot_name 'midline_10'
+screenshot
+wait 5000000
+screenshot_name 'midline_11'
+screenshot
+wait 5000000
+screenshot_name 'midline_12'
+screenshot
+wait 5000000
+screenshot_name 'midline_13'
+screenshot
+wait 5000000
+screenshot_name 'midline_14'
+screenshot
+wait 5000000
+screenshot_name 'midline_15'
+screenshot
+wait 5000000
+screenshot_name 'midline_16'
+screenshot
+wait 5000000
+screenshot_name 'midline_17'
+screenshot
+wait 5000000
+screenshot_name 'midline_18'
+screenshot
+wait 5000000
+screenshot_name 'midline_19'
+screenshot
+wait 5000000
+screenshot_name 'midline_20'
+screenshot
+wait 5000000
+screenshot_name 'midline_21'
+screenshot
+wait 5000000
+screenshot_name 'midline_22'
+screenshot
+wait 5000000
+screenshot_name 'midline_23'
+screenshot
+wait 5000000
+screenshot_name 'midline_24'
+screenshot
+wait 5000000
+screenshot_name 'midline_25'
+screenshot
+wait 5000000
+screenshot_name 'midline_26'
+screenshot
+wait 5000000
+screenshot_name 'midline_27'
+screenshot
+wait 5000000
+screenshot_name 'midline_28'
+screenshot
+wait 5000000
+screenshot_name 'midline_29'
+screenshot
+wait 5000000
+screenshot_name 'midline_30'
+screenshot
+wait 5000000
+screenshot_name 'midline_31'
+screenshot
+wait 5000000
+screenshot_name 'midline_32'
+screenshot
+wait 5000000
+screenshot_name 'midline_33'
+screenshot
+wait 5000000
+screenshot_name 'midline_34'
+screenshot
+wait 5000000
+screenshot_name 'midline_35'
+screenshot
+wait 5000000
+screenshot_name 'midline_36'
+screenshot
+wait 5000000
+screenshot_name 'midline_37'
+screenshot
+wait 5000000
+screenshot_name 'midline_38'
+screenshot
+wait 5000000
+screenshot_name 'midline_39'
+screenshot
+wait 5000000
+screenshot_name 'midline_40'
+screenshot
+wait 5000000
+screenshot_name 'midline_41'
+screenshot
+wait 5000000
+screenshot_name 'midline_42'
+screenshot
+wait 5000000
+screenshot_name 'midline_43'
+screenshot
+wait 5000000
+screenshot_name 'midline_44'
+screenshot
+wait 5000000
+screenshot_name 'midline_45'
+screenshot
+wait 5000000
+screenshot_name 'midline_46'
+screenshot
+wait 5000000
+screenshot_name 'midline_47'
+screenshot
+wait 5000000
+screenshot_name 'midline_48'
+screenshot
+wait 5000000
+screenshot_name 'midline_49'
+screenshot
+wait 5000000
+screenshot_name 'midline_50'
+screenshot
+wait 5000000
+screenshot_name 'midline_51'
+screenshot
+wait 5000000
+screenshot_name 'midline_52'
+screenshot
+wait 5000000
+screenshot_name 'midline_53'
+screenshot
+wait 5000000
+screenshot_name 'midline_54'
+screenshot
+wait 5000000
+screenshot_name 'midline_55'
+screenshot
+wait 5000000
+screenshot_name 'midline_56'
+screenshot
+wait 5000000
+screenshot_name 'midline_57'
+screenshot
+wait 5000000
+screenshot_name 'midline_58'
+screenshot
+wait 5000000
+screenshot_name 'midline_59'
+screenshot
+wait 5000000
+screenshot_name 'midline_60'
+screenshot
