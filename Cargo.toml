@@ -22,6 +22,10 @@ path = "src/main.rs"
 required-features = ["debug"]
 
 [dependencies]
+# the memory allocator, the fastest for each platform (src/lib.rs links it into every program,
+# test, example and library made with bemu): mimalloc on macOS, Windows, Android and Linux (glibc,
+# x86_64 and aarch64), jemalloc on 32-bit ARM Linux, the system's on musl and in a web page
+swc_malloc = "2"
 # the catalogue of Demozoo.org (cpclib-amstrad-database), over HTTPS: these features of the ureq it uses
 ureq = { version = "2.12", default-features = false, features = ["tls", "native-certs", "proxy-from-env"], optional = true }
 num = "0.4.0"
@@ -120,8 +124,17 @@ debug = "line-tables-only"
 debug = false
 
 [profile.release]
-# The whole program optimised together: about 50% faster emulation than the default
-# (crates optimised apart), for a longer build.
+# The crates optimised together, in parallel (thin LTO): what `cargo build --release` and
+# `cargo run --release` make while working on bemu. Measured (bench_speed, M-series Mac): built
+# from nothing in 3m41s against 7m21s for `dist`, rebuilt after a change in one crate in 42s
+# against 3m18s, the emulation 13% slower than `dist`'s.
+lto = "thin"
+
+[profile.dist]
+# The distributions (CI: `cargo build --profile dist`, in target/dist/): the whole program
+# optimised as one (fat LTO, one codegen unit), the fastest emulation (about 1.9x the default
+# profile's without LTO, 15% more than thin LTO), for the longest build.
+inherits = "release"
 lto = "fat"
 codegen-units = 1
 

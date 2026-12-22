@@ -644,6 +644,7 @@ dependencies = [
  "minifb",
  "num",
  "serde_json",
+ "swc_malloc",
  "wgpu",
  "zip",
 ]
@@ -682,7 +683,7 @@ dependencies = [
  "cpclib-cpr",
  "cpclib-disc",
  "cpclib-tokens",
- "delegate 0.5.2",
+ "delegate",
  "lazy_static",
  "num",
  "postcard",
@@ -733,7 +734,7 @@ dependencies = [
  "bemu-ext-willy",
  "bemu-media",
  "cpclib-bemu-api",
- "delegate 0.5.2",
+ "delegate",
  "image 0.23.14",
  "postcard",
  "serde",
@@ -1693,7 +1694,7 @@ dependencies = [
  "cpclib-sprite-compiler",
  "cpclib-z80emu",
  "custom_error",
- "delegate 0.13.5",
+ "delegate",
  "either",
  "getset",
  "paste",
@@ -1736,7 +1737,7 @@ dependencies = [
  "cpclib-tokens",
  "cpclib-z80flow",
  "custom_error",
- "delegate 0.13.5",
+ "delegate",
  "either",
  "enumflags2",
  "fs-err",
@@ -1789,7 +1790,7 @@ name = "cpclib-chunks"
 version = "0.11.0"
 dependencies = [
  "cpclib-common",
- "delegate 0.13.5",
+ "delegate",
  "nutype",
  "strum 0.28.0",
 ]
@@ -1874,7 +1875,7 @@ dependencies = [
  "cpclib-common",
  "cpclib-tokens",
  "custom_error",
- "delegate 0.13.5",
+ "delegate",
  "either",
  "enumn",
  "fs-err",
@@ -1890,7 +1891,7 @@ version = "0.11.0"
 dependencies = [
  "cpclib-common",
  "cpclib-disc",
- "delegate 0.13.5",
+ "delegate",
  "either",
  "fs-err",
 ]
@@ -1903,7 +1904,7 @@ dependencies = [
  "as-slice",
  "cpclib-common",
  "cpclib-files",
- "delegate 0.13.5",
+ "delegate",
  "fs-err",
  "gif 0.14.2",
  "gif-dispose",
@@ -1935,7 +1936,7 @@ dependencies = [
  "cfg-if",
  "cpclib-chunks",
  "cpclib-common",
- "delegate 0.13.5",
+ "delegate",
  "fs-err",
  "nutype",
  "serde",
@@ -1963,7 +1964,7 @@ dependencies = [
  "cfg-if",
  "cpclib-common",
  "cpclib-sna",
- "delegate 0.13.5",
+ "delegate",
  "either",
  "memchr",
  "ordered-float",
@@ -1982,7 +1983,7 @@ dependencies = [
  "cpclib-common",
  "cpclib-sna",
  "cpclib-tokens",
- "delegate 0.13.5",
+ "delegate",
  "either",
  "paste",
 ]
@@ -2811,17 +2812,6 @@ checksum = "73770f8e1fe7d64df17ca66ad28994a0a623ea497fa69486e14984e715c5d174"
 dependencies = [
  "adler32",
  "byteorder",
-]
-
-[[package]]
-name = "delegate"
-version = "0.5.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0fd733b5bf0bb5ca3c7cdea2135c91234c80b730e6e8a270851455a63b46c830"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 1.0.109",
 ]
 
 [[package]]
@@ -4916,6 +4906,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b6d2cec3eae94f9f509c767b45932f1ada8350c4bdb85af2fcab4a3c14807981"
 
 [[package]]
+name = "libmimalloc-sys"
+version = "0.1.49"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6a45a52f43e1c16f667ccfe4dd8c85b7f7c204fd5e3bf46c5b0db9a5c3c0b8e9"
+dependencies = [
+ "cc",
+]
+
+[[package]]
 name = "libredox"
 version = "0.1.25"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5183,6 +5182,15 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.119",
+]
+
+[[package]]
+name = "mimalloc"
+version = "0.1.52"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2d4139bb28d14ad1facf21d5eb8825051b326e172d216b39f6d31df53cc97862"
+dependencies = [
+ "libmimalloc-sys",
 ]
 
 [[package]]
@@ -7892,6 +7900,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
 
 [[package]]
+name = "swc_malloc"
+version = "2.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f744d4195ecf00d293d9fcad513dfa985a323f106b78c820bda4198c05c01d9b"
+dependencies = [
+ "mimalloc",
+ "tikv-jemallocator",
+]
+
+[[package]]
 name = "symlink"
 version = "0.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -8111,6 +8129,26 @@ dependencies = [
  "quick-error",
  "weezl",
  "zune-jpeg",
+]
+
+[[package]]
+name = "tikv-jemalloc-sys"
+version = "0.5.4+5.3.0-patched"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9402443cb8fd499b6f327e40565234ff34dbda27460c5b47db0db77443dd85d1"
+dependencies = [
+ "cc",
+ "libc",
+]
+
+[[package]]
+name = "tikv-jemallocator"
+version = "0.5.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "965fe0c26be5c56c94e38ba547249074803efd52adfb66de62107d95aab3eaca"
+dependencies = [
+ "libc",
+ "tikv-jemalloc-sys",
 ]
 
 [[package]]

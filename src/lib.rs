@@ -1,6 +1,10 @@
 // wgpu's `Send` chain, checked by cubecl's `get_resource` (src/display/gpu.rs), is deeper than 128
 #![recursion_limit = "256"]
 
+// the global allocator, chosen for the platform (see Cargo.toml): every program linking bemu has
+// it, the desktop app, the tests, the libretro core, the Android library
+extern crate swc_malloc;
+
 pub use bemu_chips::asic;
 pub use bemu_firmware::amsdos_file;
 pub use bemu_firmware::open_media;
