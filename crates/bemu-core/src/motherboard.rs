@@ -8,7 +8,7 @@ use bemu_chips::expansion::{LargeRamExpansion, LargeRamExpansionPin, RamBankExpa
 use bemu_chips::expansion_port::{
     ExpansionDevice, ExpansionPin, ExpansionPort, PrinterDevice, PrinterPin, PrinterPort,
 };
-use bemu_chips::fdc::{Fdc, FdcDrive};
+use bemu_chips::fdc::{Fdc, FdcDrive, FdcPin};
 use bemu_chips::ga::*;
 use bemu_chips::ga40010::GaPin;
 use bemu_chips::video::VideoChips;
@@ -105,16 +105,9 @@ pub struct Board<V: VideoChips> {
     /// answers matrix line 9.
     #[serde(skip)]
     joystick_port: Option<Box<dyn JoystickPortDevice>>,
-    // The FDC isn't a pin-level `Chip` (see fdc.rs), so unlike the other
-    // peripherals its register writes/reads aren't naturally idempotent
-    // across repeated calls: a single Z80 `OUT`/`IN` instruction's bus
-    // request condition (`cpu_request_byte_output`/`_input`) stays true
-    // for several consecutive `tick()`s (matching real M-cycle timing),
-    // and other chips tolerate being asked to "write"/"read" several times
-    // for that one instruction because doing so is a no-op the 2nd+ time.
-    // The FDC's command/result byte queues are not a no-op the 2nd time -
-    // these track whether the current I/O request (to any port) was already
-    // serviced so it's only acted on once, on its first tick.
+    /// The output cycle under way was already logged: a Z80 `OUT`'s request
+    /// (`cpu_request_byte_output`) stays true for several ticks, the bus log and the I/O
+    /// writes watched take it once, on its first tick (the chips act on their pins' edges).
     io_write_serviced: bool,
     /// Microseconds since the start and the PC jump trace (BEMU_TRACE_PC=<from us>)
     us: u64,
@@ -1214,6 +1207,9 @@ impl<V: VideoChips> Board<V> {
         // ports, the sound or the disc motor in any state)
         self.ppi.reset_line();
         self.psg.reset();
+        // (the RESET line clears the motor flip-flop too)
+        self.fdc.set_pin(FdcPin::MOTOR, false);
+        self.fdc.save_pins_state();
         self.fdc.reset_line();
         if let Some(expansion) = &mut self.large_ram_expansion {
             expansion.reset();
@@ -1253,7 +1249,6 @@ impl<V: VideoChips> Board<V> {
         // (the CRTC counts its phase inside the character from its own CCLK pin)
         self.video.crtc_mut().clock_ticked();
         if self.video.crtc().is_activated() {
-            self.fdc.advance(1); // one character = one microsecond
             if self.sound_cards_fitted() {
                 self.psg.set_extra_sound(self.expansion_sound(), 0.5);
             }
@@ -1479,31 +1474,14 @@ impl<V: VideoChips> Board<V> {
             self.io_write_serviced = false;
         } else if self.cpu_request_byte_output() {
 
-            // there is nothing to do there as the pin syncing method already did everything
-            // ... except for the FDC, which isn't a pin-level `Chip` (see
-            // fdc.rs) and so isn't reached by `sync_chips_pins()`. This
-            // condition stays true for several consecutive ticks per single
-            // `OUT` instruction (matching real M-cycle timing), so the
-            // actual write only happens once, on the first such tick.
+            // the chips take the write from their pins (see `sync_chips_pins`): the bus log and
+            // the I/O writes watched take it once, on its first tick
             if !self.io_write_serviced {
                 let addr = self.cpu.get_address_from_pins();
                 let byte = self.cpu.get_data_from_pins();
                 self.log_bus(BusAccessKind::IoWrite, addr, byte);
                 if let Some(writes) = &mut self.io_writes {
                     writes.push((addr, byte));
-                }
-                if !self.disc_interface {
-                    // Nothing on the disc ports.
-                } else if Self::is_fdc_motor_addr(addr) {
-                    let was_on = self.fdc.motor();
-                    self.fdc.set_motor(byte & 1 != 0);
-                    // a written disc is saved when the motor stops (AMSDOS stops it about 2 s
-                    // after its last access)
-                    if was_on && !self.fdc.motor() {
-                        self.save_modified_discs();
-                    }
-                } else if Self::is_fdc_data_addr(addr) {
-                    self.fdc.write_data(byte);
                 }
             }
             self.io_write_serviced = true;
@@ -1525,14 +1503,10 @@ impl<V: VideoChips> Board<V> {
         (addr & 0xff80) == 0xfa00
     }
 
+    /// The FDC's registers (&FB7E the status, &FB7F the data: A0 picks).
     #[inline]
-    fn is_fdc_status_addr(addr: u16) -> bool {
-        (addr & 0xff81) == 0xfb00
-    }
-
-    #[inline]
-    fn is_fdc_data_addr(addr: u16) -> bool {
-        (addr & 0xff81) == 0xfb01
+    fn is_fdc_addr(addr: u16) -> bool {
+        (addr & 0xff80) == 0xfb00
     }
 
     /// Manage the operations where CPU requests a read
@@ -1965,6 +1939,8 @@ impl<V: VideoChips> Board<V> {
             );
             let cclk = self.video.ga_cclk();
             self.video.crtc_mut().set_pin(CrtcPin::CCLK, cclk);
+            // (the FDC counts its microseconds on the same clock)
+            self.fdc.set_pin(FdcPin::CLK, cclk);
         } else if let Some(int_n) = int_n {
             self.cpu.set_pin(Z80Pin::Neg_INT, int_n);
         }
@@ -2161,6 +2137,40 @@ impl<V: VideoChips> Board<V> {
                 Neg_RD => neg_iord,
                 Neg_WR => neg_iowr,
             );
+
+            // CPU to the disc interface: the FDC selected by its two ports, the motor flip-flop
+            // (its output is the drives' motor line) written by an OUT to the third. Decoded
+            // from A15-A7, as the interface does (see `is_fdc_motor_addr`).
+            let io = !neg_iord || !neg_iowr;
+            let addr = if io && self.disc_interface {
+                self.cpu.get_address_from_pins()
+            } else {
+                0
+            };
+            let cs_n = !(io && self.disc_interface && Self::is_fdc_addr(addr));
+            let cpu = &self.cpu;
+            bemu_base::set_pins!(&mut self.fdc, FdcPin;
+                A0 => cpu.get_pin(Z80Pin::A0),
+                Neg_CS => cs_n,
+                Neg_RD => neg_iord,
+                Neg_WR => neg_iowr,
+            );
+            // (the bus reaches its data pins through the interface's buffer, open while it is
+            // selected)
+            if !cs_n && !self.fdc.drives(FdcPin::D0) {
+                self.fdc.set_byte_on_pins(FdcPin::D0, cpu.get_data_from_pins());
+            }
+            if !neg_iowr && self.disc_interface && Self::is_fdc_motor_addr(addr) {
+                self.fdc.set_pin(FdcPin::MOTOR, cpu.get_pin(Z80Pin::D0));
+            }
+        }
+
+        // the FDC acts on its pins: a written disc is saved when the motor stops (AMSDOS stops it
+        // about 2 s after its last access)
+        let was_on = self.fdc.motor();
+        self.fdc.tick();
+        if was_on && !self.fdc.motor() {
+            self.save_modified_discs();
         }
     }
 }
@@ -3261,10 +3271,8 @@ impl<V: VideoChips> Board<V> {
             byte
         } else if let Some(byte) = self.crtc().driven_byte(CrtcPin::D0) {
             byte
-        } else if self.disc_interface && Self::is_fdc_status_addr(addr) {
-            self.fdc.read_status()
-        } else if self.disc_interface && Self::is_fdc_data_addr(addr) {
-            self.fdc.read_data()
+        } else if let Some(byte) = self.fdc.driven_byte(FdcPin::D0) {
+            byte
         } else if let Some(value) = self
             .expansion_port
             .as_ref()
@@ -4294,7 +4302,21 @@ mod model_test {
 
     #[test]
     fn the_fdc_answers_with_a_disc_interface_only() {
-        let msr = |mb: &mut Motherboard| mb.input_byte(0xfb7e);
+        // the CPU reads the FDC's status: LD BC,&FB7E / IN A,(C) / NOP / JR $ (the IN is over
+        // once the NOP is fetched); A is &00 before
+        let msr = |mb: &mut Motherboard| {
+            mb.write_buffer(0x8000, &[0x01, 0x7e, 0xfb, 0xed, 0x78, 0x00, 0x18, 0xfe]);
+            mb.cpu_mut().reg16_mut(Reg16::Pc).set(0x8000);
+            mb.cpu_mut().reg16_mut(Reg16::Af).set(0);
+            for _ in 0..1000 {
+                if mb.cpu().reg16(Reg16::Pc).value() == 0x8006 {
+                    break;
+                }
+                mb.tick();
+            }
+            assert_eq!(mb.cpu().reg16(Reg16::Pc).value(), 0x8006, "the IN ran");
+            (mb.cpu().reg16(Reg16::Af).value() >> 8) as u8
+        };
         let mut mb: Motherboard = MotherboardBuilder::default()
             .set_model(CpcModel::Cpc464)
             .build().into_board();

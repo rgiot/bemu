@@ -1,14 +1,12 @@
 //! NEC uPD765A (aka "FDC") emulation - the floppy disk controller used by
 //! the CPC's disk interface.
 //!
-//! This is *not* a pin-level `Chip` like the CRTC/PPI/GA: the real uPD765's
-//! interesting behaviour (command/execution/result phases, status
-//! registers) is a byte-level protocol over its two registers, and the CPC
-//! never uses DMA nor the interrupt line - the Z80 always transfers data with
-//! plain `IN`/`OUT`, one byte per port access, polling the main status
-//! register. There's nothing to gain from ticking it every CPU cycle, so it
-//! is driven directly by `Motherboard`'s I/O dispatch via
-//! `read_status`/`read_data`/`write_data`/`set_motor`.
+//! The board drives it through its pins ([`FdcPin`], the `Chip` trait): the data bus, A0, /CS,
+//! /RD and /WR of the CPU's side, its clock, and the drives' motor line. The CPC never uses
+//! DMA nor the interrupt line - the Z80 always transfers data with plain `IN`/`OUT`, one byte
+//! per port access, polling the main status register: the chip's behaviour (command, execution
+//! and result phases, status registers) is a byte-level protocol over its two registers, which
+//! [`Fdc::read_status`], [`Fdc::data_byte`] and [`Fdc::write_data`] model and its pins call.
 //!
 //! Semantics follow the NEC uPD765A/B datasheet (`doc/fdc.upd765ab.pdf`):
 //! all 15 commands, the full sector ID comparison (C/H/R/N, with the
@@ -24,6 +22,8 @@
 //! the track like the real chip does.
 
 use std::collections::BTreeMap;
+
+use bemu_base::chip::{Activable, Chip, PinsBuffer};
 
 use bemu_media::disc_image::{flag, size_from_code, DiscImage, Sector, Track};
 use cpclib_disc::AnyDisc;
@@ -483,8 +483,56 @@ struct Transfer {
     track_queue: Vec<usize>,
 }
 
+/// The pins of the disc unit (the uPD765A and its drives) the board drives. CLK and MOTOR are
+/// not the uPD765A's own: CLK is the board's 1 MHz (the Gate Array's CCLK), on whose rising
+/// edges the model counts its microseconds (the chip's own 4 MHz clock is not modelled below
+/// that); MOTOR is the drives' motor line, the output of the board's motor flip-flop (written
+/// by an OUT to &FA7E, see the board).
+#[allow(non_camel_case_types)]
+#[derive(Copy, Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[repr(u64)]
+pub enum FdcPin {
+    D0 = 1 << 0,
+    D1 = 1 << 1,
+    D2 = 1 << 2,
+    D3 = 1 << 3,
+    D4 = 1 << 4,
+    D5 = 1 << 5,
+    D6 = 1 << 6,
+    D7 = 1 << 7,
+    /// The register: 0 the main status register, 1 the data register.
+    A0 = 1 << 8,
+    Neg_CS = 1 << 9,
+    Neg_RD = 1 << 10,
+    Neg_WR = 1 << 11,
+    CLK = 1 << 12,
+    MOTOR = 1 << 13,
+}
+
+impl From<FdcPin> for u64 {
+    fn from(val: FdcPin) -> Self {
+        val as u64
+    }
+}
+
+/// /CS, /RD and /WR high: the chip not selected; the motor off.
+fn idle_pins() -> PinsBuffer {
+    const IDLE: u64 = FdcPin::Neg_CS as u64 | FdcPin::Neg_RD as u64 | FdcPin::Neg_WR as u64;
+    PinsBuffer(IDLE, IDLE)
+}
+
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct Fdc {
+    /// Its pins (see [`FdcPin`]).
+    #[serde(default = "idle_pins")]
+    pins: PinsBuffer,
+    /// The data bus driven: a read of a register (/CS and /RD low).
+    #[serde(default)]
+    driving: bool,
+    /// The read under way gave a byte of the data register: the chip goes on to the next one
+    /// when it ends.
+    #[serde(default)]
+    giving: bool,
     motor: bool,
     /// When the motor was last switched off (None: not since the machine started), and from when
     /// the drive is ready after it was switched on: a real 3" drive needs its spindle to reach its
@@ -566,6 +614,9 @@ pub struct Fdc {
 impl Default for Fdc {
     fn default() -> Self {
         let mut fdc = Self {
+            pins: idle_pins(),
+            driving: false,
+            giving: false,
             motor: false,
             motor_off_at: None,
             motor_on_at: 0,
@@ -630,6 +681,11 @@ impl Fdc {
         saved.recent = std::mem::take(&mut self.recent);
         saved.disc_writes = self.disc_writes;
         *self = saved;
+        // (a state from before the chip had pins: its motor line as its motor)
+        let motor = if self.motor { FdcPin::MOTOR as u64 } else { 0 };
+        for word in [&mut self.pins.0, &mut self.pins.1] {
+            *word = (*word & !(FdcPin::MOTOR as u64)) | motor;
+        }
     }
 
     pub fn reset(&mut self) {
@@ -970,30 +1026,52 @@ impl Fdc {
         }
     }
 
+    /// A read of the data register: [`Self::data_byte`], then [`Self::data_taken`].
     pub fn read_data(&mut self) -> u8 {
+        let byte = self.data_byte();
+        self.data_taken();
+        byte
+    }
+
+    /// The byte a read of the data register gets: what the chip puts on the data bus while /RD
+    /// is low (the read takes effect when it rises, see [`Self::data_taken`]).
+    pub fn data_byte(&self) -> u8 {
         if !self.rqm_now() {
             return 0xff;
         }
         match self.phase {
+            Phase::Execution if self.st & msr::RQM != 0 && !self.current_cmd.is_from_cpu() => {
+                self.exec_data.get(self.exec_pos).copied().unwrap_or(0xe5)
+            }
+            Phase::Execution => 0xff,
+            Phase::Result => self.result.get(self.result_pos).copied().unwrap_or(0xff),
+            Phase::Command if !self.command.is_empty() && self.st & msr::RQM != 0 => {
+                *self.command.last().unwrap()
+            }
+            Phase::Command => 0xff,
+        }
+    }
+
+    /// A read of the data register ends: the chip goes on to its next byte (see
+    /// [`Self::data_byte`]).
+    pub fn data_taken(&mut self) {
+        if !self.rqm_now() {
+            return;
+        }
+        match self.phase {
             Phase::Execution => {
                 if self.st & msr::RQM != 0 && !self.current_cmd.is_from_cpu() {
-                    let byte = self.exec_data.get(self.exec_pos).copied().unwrap_or(0xe5);
                     self.exec_pos += 1;
                     self.st &= !msr::RQM;
                     self.advance_execution();
-                    byte
-                } else {
-                    0xff
                 }
             }
             Phase::Result => {
-                let byte = self.result.get(self.result_pos).copied().unwrap_or(0xff);
                 self.result_pos += 1;
                 self.rqm_at = self.now_us + PHASE_GAP_US;
                 if self.result_pos >= self.result.len() {
                     self.go_to_command_phase();
                 }
-                byte
             }
             // A read while the FDC waits for a parameter byte is a transfer too: it takes the
             // byte its data register holds (the last one written) and the command goes on.
@@ -1002,9 +1080,8 @@ impl Fdc {
             Phase::Command if !self.command.is_empty() && self.st & msr::RQM != 0 => {
                 let byte = *self.command.last().unwrap();
                 self.write_command_byte(byte);
-                byte
             }
-            Phase::Command => 0xff,
+            Phase::Command => {}
         }
     }
 
@@ -1915,5 +1992,131 @@ impl Fdc {
             self.st1 |= st1::NW;
         }
         self.finish_transfer();
+    }
+}
+
+/// The board drives the chip through its pins. Each tick, in the order the board used to call
+/// it in (which the chip's timing depends on):
+/// - a read of the data register ends (/RD or /CS rises): the chip goes on to its next byte;
+/// - CLK rises: a microsecond passes;
+/// - the motor line moves: the motor starts or stops;
+/// - a write begins (/WR falls with /CS low): the data register takes the byte, if A0 is high
+///   (the status register is read-only);
+/// - a read begins (/CS and /RD low): the chip puts the register's byte on D0-D7 and holds it
+///   until the read ends (the board took an IN's byte once, at its start).
+impl Chip for Fdc {
+    type PinType = FdcPin;
+
+    #[inline(always)]
+    fn driven_pins(&self) -> u64 {
+        if self.driving {
+            0xff
+        } else {
+            0
+        }
+    }
+
+    #[inline(always)]
+    fn must_execute_tick(&self) -> bool {
+        self.any_pin_changed()
+    }
+
+    fn execute_tick(&mut self) {
+        const READ: u64 = FdcPin::Neg_CS as u64 | FdcPin::Neg_RD as u64;
+        const WRITE: u64 = FdcPin::Neg_CS as u64 | FdcPin::Neg_WR as u64;
+        const A0: u64 = FdcPin::A0 as u64;
+        let PinsBuffer(before, now) = self.pins;
+        let reading = now & READ == 0;
+        if self.driving && !reading && std::mem::take(&mut self.giving) {
+            self.data_taken();
+        }
+        if self.is_activated() {
+            self.advance(1);
+        }
+        let motor = now & FdcPin::MOTOR as u64 != 0;
+        if motor != (before & FdcPin::MOTOR as u64 != 0) {
+            self.set_motor(motor);
+        }
+        if before & WRITE != 0 && now & WRITE == 0 && now & A0 != 0 {
+            self.write_data(now as u8);
+        }
+        if reading && !self.driving {
+            let byte = if now & A0 != 0 {
+                self.giving = self.rqm_now();
+                self.data_byte()
+            } else {
+                self.read_status()
+            };
+            self.set_byte_on_pins(FdcPin::D0, byte);
+        }
+        self.driving = reading;
+        self.save_pins_state();
+    }
+
+    #[inline(always)]
+    fn pins_buffer_mut(&mut self) -> &mut PinsBuffer {
+        &mut self.pins
+    }
+
+    #[inline(always)]
+    fn pins_buffer(&self) -> &PinsBuffer {
+        &self.pins
+    }
+
+    fn reset(&mut self) {
+        self.reset_line();
+    }
+}
+
+impl Activable for Fdc {
+    fn clock_pin() -> FdcPin {
+        FdcPin::CLK
+    }
+}
+
+#[cfg(test)]
+mod pin_test {
+    use super::*;
+
+    /// A read (`write` None) or a write of a register (A0: the data register) through the
+    /// chip's pins, the chip selected then deselected: the byte on its data pins meanwhile.
+    fn access(fdc: &mut Fdc, a0: bool, write: Option<u8>) -> u8 {
+        let read = write.is_none();
+        bemu_base::set_pins!(fdc, FdcPin; A0 => a0, Neg_CS => false, Neg_RD => !read, Neg_WR => read);
+        if let Some(byte) = write {
+            fdc.set_byte_on_pins(FdcPin::D0, byte);
+        }
+        fdc.tick();
+        let byte = fdc.byte_on_pins(FdcPin::D0);
+        assert_eq!(fdc.drives(FdcPin::D0), read);
+        bemu_base::set_pins!(fdc, FdcPin; Neg_CS => true, Neg_RD => true, Neg_WR => true);
+        fdc.tick();
+        assert!(!fdc.drives(FdcPin::D0), "the bus let go");
+        byte
+    }
+
+    #[test]
+    fn the_cpu_talks_to_the_fdc_through_its_pins() {
+        let mut fdc = Fdc::default();
+        assert_eq!(access(&mut fdc, false, None), 0x80, "MSR: ready for a command");
+        // Sense Drive Status of drive 0: &04 and its drive, then ST3 to read
+        access(&mut fdc, true, Some(0x04));
+        access(&mut fdc, true, Some(0x00));
+        assert_eq!(access(&mut fdc, false, None) & 0xd0, 0xd0, "a result to read");
+        // a read of the status register takes nothing: ST3 is still there
+        assert_eq!(access(&mut fdc, false, None) & 0xd0, 0xd0);
+        assert_eq!(access(&mut fdc, true, None) & 3, 0, "ST3 of drive 0");
+        assert_eq!(access(&mut fdc, false, None), 0x80, "the result read: a command again");
+    }
+
+    #[test]
+    fn the_motor_line_starts_and_stops_the_motor() {
+        let mut fdc = Fdc::default();
+        fdc.set_pin(FdcPin::MOTOR, true);
+        fdc.tick();
+        assert!(fdc.motor());
+        fdc.set_pin(FdcPin::MOTOR, false);
+        fdc.tick();
+        assert!(!fdc.motor());
     }
 }
