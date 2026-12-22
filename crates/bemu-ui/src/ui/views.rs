@@ -409,6 +409,7 @@ pub(super) fn past_controls(
                 push(bus, id, None);
             }
         }
+        past_bookmarks(ui, target, bus, keeping);
         // a run back under way: how far it searched, and a way out
         if let Some(progress) = target.debugger().and_then(|d| d.back_progress()) {
             ui.add(
@@ -429,6 +430,57 @@ pub(super) fn past_controls(
             }
         }
     }
+}
+
+/// Pin where the machine is in its past, and the bookmarks pinned: a click on one goes there (on
+/// whichever branch it is), its cross forgets it.
+#[cfg(feature = "rewind")]
+fn past_bookmarks(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut CommandBus, keeping: bool) {
+    let pin = commands::state("history-bookmark-add", target).enabled;
+    if ui
+        .add_enabled(pin, egui::Button::new("Pin"))
+        .on_hover_text("Pin where the machine is, to come back to it (a flag on the timeline bar)")
+        .on_disabled_hover_text(if keeping {
+            "Pin where the machine is: from its first checkpoint on"
+        } else {
+            "Pin where the machine is: the past must be kept first (Keep the past)"
+        })
+        .clicked()
+    {
+        push(bus, "history-bookmark-add", None);
+    }
+    let bookmarks = target
+        .debugger()
+        .and_then(|d| d.rewind())
+        .map(|timeline| timeline.bookmarks())
+        .unwrap_or_default();
+    if bookmarks.is_empty() {
+        return;
+    }
+    let now = target.motherboard().t_state_counter().value();
+    ui.menu_button(format!("Bookmarks ({})", bookmarks.len()), |ui| {
+        for bookmark in &bookmarks {
+            ui.horizontal(|ui| {
+                let place = match bookmark.branch {
+                    Some(branch) => format!("on branch {branch}"),
+                    None if bookmark.t_state <= now => format!("{} back", span_text(now - bookmark.t_state)),
+                    None => format!("{} on", span_text(bookmark.t_state - now)),
+                };
+                if ui
+                    .button(&bookmark.name)
+                    .on_hover_text(format!("Go there: {place}"))
+                    .clicked()
+                {
+                    push(bus, "history-bookmark-go", Some(Arg::Number(bookmark.index as i64)));
+                    ui.close();
+                }
+                ui.weak(place);
+                if ui.small_button("×").on_hover_text("Forget it").clicked() {
+                    push(bus, "history-bookmark-forget", Some(Arg::Number(bookmark.index as i64)));
+                }
+            });
+        }
+    });
 }
 
 /// T-states of a second (a 4 MHz Z80).
@@ -499,6 +551,30 @@ pub(super) fn past_bar(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut 
             [egui::pos2(marker, rect.top() - 2.0), egui::pos2(marker, rect.bottom() + 2.0)],
             egui::Stroke::new(2.5, visuals.strong_text_color()),
         );
+        // what happened, and the bookmarks of the path
+        let marks = timeline.marks();
+        let bookmarks: Vec<_> = timeline.bookmarks().into_iter().filter(|b| b.branch.is_none()).collect();
+        let mut drawn = (f32::NAN, 0);
+        for mark in &marks {
+            let x = x_of(mark.t_state).round();
+            if (x, mark.kinds) == drawn {
+                continue;
+            }
+            drawn = (x, mark.kinds);
+            draw_mark(painter, rect, x, mark.kinds);
+        }
+        for bookmark in &bookmarks {
+            let x = x_of(bookmark.t_state);
+            painter.add(egui::Shape::convex_polygon(
+                vec![egui::pos2(x, rect.top()), egui::pos2(x + 6.0, rect.top() + 3.0), egui::pos2(x, rect.top() + 6.0)],
+                BOOKMARK_COLOUR,
+                egui::Stroke::NONE,
+            ));
+            painter.line_segment(
+                [egui::pos2(x, rect.top()), egui::pos2(x, rect.bottom())],
+                egui::Stroke::new(1.0, BOOKMARK_COLOUR),
+            );
+        }
         let pointer = response.hover_pos().or(response.interact_pointer_pos());
         if let Some(pos) = pointer {
             let t = t_of(pos.x);
@@ -507,11 +583,23 @@ pub(super) fn past_bar(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut 
                 [egui::pos2(x, rect.top()), egui::pos2(x, rect.bottom())],
                 egui::Stroke::new(1.0, visuals.text_color()),
             );
-            let text = if t <= now {
+            let mut text = if t <= now {
                 format!("Back {}", span_text(now - t))
             } else {
                 format!("Forward {} (the future left: a run replays it)", span_text(t - now))
             };
+            // what is under the pointer, 3 pixels around
+            let near = |at: usize| (x_of(at) - pos.x).abs() <= 3.0;
+            for bookmark in bookmarks.iter().filter(|b| near(b.t_state)) {
+                text.push_str(&format!("\nBookmark {}", bookmark.name));
+            }
+            let kinds = marks.iter().filter(|m| near(m.t_state)).fold(0, |kinds, m| kinds | m.kinds);
+            for (bit, what) in MARK_TEXTS {
+                if kinds & bit != 0 {
+                    text.push('\n');
+                    text.push_str(what);
+                }
+            }
             response.clone().on_hover_text(text);
         }
         if response.clicked() || response.drag_stopped() {
@@ -531,6 +619,46 @@ pub(super) fn past_bar(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut 
     });
     if let Some((left, width)) = scale.filter(|_| branches.len() > 1) {
         past_tree(ui, bus, &branches, now, (left, width), (low, span));
+    }
+}
+
+/// A bookmark's flag on the timeline bar.
+#[cfg(feature = "rewind")]
+const BOOKMARK_COLOUR: egui::Color32 = egui::Color32::from_rgb(0xf2, 0xc2, 0x2e);
+
+/// The marks, as the timeline bar's tooltip tells them.
+#[cfg(feature = "rewind")]
+const MARK_TEXTS: [(u8, &str); 3] = {
+    use bemu_commands::debugger::rewind::marks::{DISC, EDIT, STOP};
+    [
+        (STOP, "A breakpoint stopped the machine (red)"),
+        (EDIT, "The machine was changed: a key, a poke, a register (orange)"),
+        (DISC, "A disc was written (blue)"),
+    ]
+};
+
+/// A mark on the timeline bar at `x`: a red line for a stop, an orange tick under for a change,
+/// a blue one over for a disc written.
+#[cfg(feature = "rewind")]
+fn draw_mark(painter: &egui::Painter, rect: egui::Rect, x: f32, kinds: u8) {
+    use bemu_commands::debugger::rewind::marks::{DISC, EDIT, STOP};
+    if kinds & STOP != 0 {
+        painter.line_segment(
+            [egui::pos2(x, rect.top()), egui::pos2(x, rect.bottom())],
+            egui::Stroke::new(1.5, egui::Color32::from_rgb(0xe0, 0x40, 0x40)),
+        );
+    }
+    if kinds & EDIT != 0 {
+        painter.line_segment(
+            [egui::pos2(x, rect.bottom() - 4.0), egui::pos2(x, rect.bottom())],
+            egui::Stroke::new(2.0, egui::Color32::from_rgb(0xf0, 0x90, 0x30)),
+        );
+    }
+    if kinds & DISC != 0 {
+        painter.line_segment(
+            [egui::pos2(x, rect.top()), egui::pos2(x, rect.top() + 4.0)],
+            egui::Stroke::new(2.0, egui::Color32::from_rgb(0x40, 0x90, 0xf0)),
+        );
     }
 }
 

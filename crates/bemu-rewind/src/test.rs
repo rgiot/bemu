@@ -1013,3 +1013,81 @@ fn the_branches_go_first_beyond_the_budget() {
     assert_eq!(timeline.branches().iter().filter(|b| b.bytes > 0).count(), 0, "the branch forgotten");
     assert_eq!(timeline.oldest_t_state(), oldest, "the past kept");
 }
+
+/// The marks: a poke at the present, a breakpoint's stop, a change in the past; each kept with
+/// its checkpoint, on whichever branch.
+#[test]
+fn what_happened_is_marked_where_it_happened() {
+    let mut machine = Motherboard::default();
+    let mut timeline = Timeline::default();
+    let mut count = 0;
+    for _ in 0..10 {
+        run_frame_as_frontend(&mut timeline, &mut machine, &mut count);
+    }
+    assert!(timeline.marks().is_empty(), "{:?}", timeline.marks());
+    // a poke at the present, before the next frame
+    let poked = now(&machine);
+    machine.write_byte(0x4000, 1);
+    run_frame_as_frontend(&mut timeline, &mut machine, &mut count);
+    // a stop mid-frame: the checkpoint when it runs on
+    timeline.begin_run(&mut machine);
+    for _ in 0..100 {
+        step(&mut machine);
+    }
+    let stopped = now(&machine);
+    timeline.mark_stop(stopped);
+    timeline.ran(&machine);
+    run_frame_as_frontend(&mut timeline, &mut machine, &mut count);
+    let marks = timeline.marks();
+    assert_eq!(
+        marks,
+        [Mark { t_state: poked, kinds: marks::EDIT }, Mark { t_state: stopped, kinds: marks::STOP }]
+    );
+
+    // a change in the past: marked on the new path; the old marks go with the branch kept
+    let back_to = timeline.checkpoints[3].t_state;
+    let (at, _) = fork(&mut timeline, &mut machine, back_to, 0x42);
+    assert_eq!(timeline.marks(), [Mark { t_state: at, kinds: marks::EDIT }]);
+    let kept = timeline.branches().into_iter().find(|b| !b.on_path).unwrap();
+    timeline.switch_to(kept.id, &mut machine, None, &mut step).unwrap();
+    assert_eq!(timeline.marks(), marks);
+}
+
+/// A bookmark is found on its branch, wherever the machine went since; gone with its past.
+#[test]
+fn a_bookmark_follows_its_branch() {
+    let mut machine = Motherboard::default();
+    let mut timeline = Timeline::default();
+    let mut count = 0;
+    for _ in 0..20 {
+        run_frame_as_frontend(&mut timeline, &mut machine, &mut count);
+    }
+    let late = timeline.checkpoints[15].t_state + 500;
+    let early = timeline.checkpoints[2].t_state + 7;
+    assert_eq!(timeline.add_bookmark(None, late), Ok(0));
+    assert_eq!(timeline.add_bookmark(Some("intro".into()), early), Ok(1));
+    assert_eq!(timeline.add_bookmark(None, late), Ok(2));
+    let names: Vec<_> = timeline.bookmarks().into_iter().map(|b| (b.name, b.branch)).collect();
+    assert_eq!(names, [("B1".into(), None), ("intro".into(), None), ("B2".into(), None)]);
+
+    // a fork before the late one: it is on the branch kept now
+    let back_to = timeline.checkpoints[10].t_state;
+    fork(&mut timeline, &mut machine, back_to, 0x42);
+    let kept = timeline.branches().into_iter().find(|b| !b.on_path).unwrap();
+    assert_eq!(timeline.bookmark_target(0), Ok((Some(kept.id), late)));
+    assert_eq!(timeline.bookmark_target(1), Ok((None, early)));
+    let (branch, at) = timeline.bookmark_target(0).unwrap();
+    timeline.switch_to(branch.unwrap(), &mut machine, Some(at), &mut step).unwrap();
+    assert_eq!(timeline.bookmark_target(0), Ok((None, late)));
+    assert!(now(&machine) >= late && now(&machine) < late + 30);
+
+    // forgetting the branch it is on forgets it
+    let other = timeline.branches().into_iter().find(|b| !b.on_path).unwrap();
+    timeline.switch_to(other.id, &mut machine, None, &mut step).unwrap();
+    let gone = timeline.branches().into_iter().find(|b| !b.on_path).unwrap();
+    timeline.forget_branch(gone.id).unwrap();
+    let names: Vec<_> = timeline.bookmarks().into_iter().map(|b| b.name).collect();
+    assert_eq!(names, ["intro"]);
+    timeline.forget_bookmark(0).unwrap();
+    assert!(timeline.bookmarks().is_empty());
+}

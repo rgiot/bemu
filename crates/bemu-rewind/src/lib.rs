@@ -47,12 +47,14 @@ pub const RECENT_T_STATES: usize = 10 * SECOND_T_STATES;
 pub const SPARSE_T_STATES: usize = SECOND_T_STATES;
 
 mod images;
+pub mod marks;
 mod replay;
 mod search;
 mod tree;
 
 pub use search::BackSearch;
 pub use tree::Branch;
+pub use marks::{Bookmark, Mark};
 
 /// The step a [`Timeline::step_back`] goes back by.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -409,6 +411,8 @@ struct Checkpoint {
     /// between folded in), packed: a search of the past leaves out the stretches where no
     /// breakpoint could stop. `None`: not known (the newest, or maps not kept then).
     maps: Option<Vec<u8>>,
+    /// What happened there ([`marks`]).
+    marks: u8,
 }
 
 impl Checkpoint {
@@ -445,8 +449,12 @@ pub struct Timeline {
     /// A seek starts this many T-states before its target, when kept: the picture of a
     /// replay with video is then whole (see [`Self::set_lead_in`]).
     lead_in: usize,
-    /// Where the last run ended and the hash of the RAM then ([`Self::ran`]).
-    run_end: Option<(usize, u64)>,
+    /// Where the last run ended, the hash of the RAM then and of the board ([`Self::ran`]).
+    run_end: Option<(usize, u64, u64)>,
+    /// Where breakpoints stopped the machine ([`marks`]).
+    stops: std::collections::BTreeSet<usize>,
+    /// The bookmarks ([`marks`]).
+    pins: Vec<marks::Pin>,
     /// The furthest the machine went (the present, or the future a step back left): a seek
     /// goes up to there.
     present: usize,
@@ -500,6 +508,8 @@ impl Timeline {
             bytes: 0,
             lead_in: 0,
             run_end: None,
+            stops: std::collections::BTreeSet::new(),
+            pins: Vec::new(),
             present: 0,
             thinned_until: 0,
             recent: RECENT_T_STATES,
@@ -531,6 +541,8 @@ impl Timeline {
         self.identity = None;
         self.bytes = 0;
         self.run_end = None;
+        self.stops.clear();
+        self.pins.clear();
         self.present = 0;
         self.thinned_until = 0;
         self.images.borrow_mut().clear();
@@ -609,7 +621,7 @@ impl Timeline {
             return;
         }
         let t_state = machine.t_state_counter().value();
-        self.run_end = Some((t_state, ram_hash(&machine.ram_banks())));
+        self.run_end = Some((t_state, ram_hash(&machine.ram_banks()), hash_of(&machine.save_state())));
         self.present = self.present.max(t_state);
         self.note_left(machine);
     }
@@ -629,6 +641,11 @@ impl Timeline {
     /// machine, or one the host changed (a model, a ROM, a disc, a card, a reset), starts the
     /// past again.
     pub fn record(&mut self, machine: &mut Motherboard) {
+        self.record_marked(machine, 0);
+    }
+
+    /// [`Self::record`], the checkpoint marked `marks` besides what it sees itself.
+    pub(crate) fn record_marked(&mut self, machine: &mut Motherboard, mut marks: u8) {
         // the addresses used since the last checkpoint: its stretch's maps (kept from now on)
         let taken = if machine.keeps_access_maps() {
             machine.take_access_maps()
@@ -654,7 +671,12 @@ impl Timeline {
         {
             self.clear();
         }
-        let ram_as_run = self.run_end.take().is_some_and(|(at, hash)| at == t_state && hash == ram_hash(&ram));
+        let board = machine.save_state();
+        let run_end = self.run_end.take();
+        let ram_as_run = run_end.is_some_and(|(at, hash, _)| at == t_state && hash == ram_hash(&ram));
+        if run_end.is_some_and(|(_, _, board_hash)| !ram_as_run || board_hash != hash_of(&board)) {
+            marks |= marks::EDIT;
+        }
         // a run from the past: the future kept goes to a branch of its own, another starts here
         if self.checkpoints.back().is_some_and(|c| c.t_state >= t_state) {
             self.fork_at(t_state);
@@ -679,7 +701,7 @@ impl Timeline {
         for (history, bank) in self.banks.iter_mut().zip(ram) {
             added += history.store(id, bank);
         }
-        added += self.board.store(id, &machine.save_state());
+        added += self.board.store(id, &board);
         for (kept, device) in self.devices.iter_mut().zip(&devices) {
             added += kept.registers.store(id, &device.save_registers());
             if let Some(memory) = device.memory() {
@@ -689,6 +711,9 @@ impl Timeline {
             }
         }
         let writes = machine.fdc().disc_writes();
+        if self.checkpoints.back().is_some_and(|c| c.disc_writes != writes) {
+            marks |= marks::DISC;
+        }
         if self.discs_kept_at != Some(writes) {
             for (history, drive) in self.discs.iter_mut().zip([FdcDrive::A, FdcDrive::B]) {
                 let image = machine.fdc().image(drive).filter(|image| !image.is_bitstream());
@@ -706,6 +731,7 @@ impl Timeline {
             ram_as_run,
             light: false,
             maps: None,
+            marks,
         });
         self.present = t_state;
         self.thin();
@@ -784,6 +810,7 @@ impl Timeline {
     /// Forget the oldest checkpoints beyond the budget (the newest is always kept), and the
     /// light ones left first: the oldest keeps its RAM.
     fn keep_to_budget(&mut self) {
+        let len = (self.checkpoints.len(), self.segments.len());
         self.keep_branches_to_budget();
         while self.checkpoints.len() > 1 && (self.bytes > self.budget || self.checkpoints[0].light) {
             let checkpoint = self.checkpoints.pop_front().expect("two");
@@ -792,6 +819,11 @@ impl Timeline {
             let freed: isize = self.histories_mut().map(|h| h.forget_before(now_oldest)).sum();
             self.count(-freed);
             self.images.borrow_mut().forget_before(self.checkpoints[0].t_state);
+        }
+        if len != (self.checkpoints.len(), self.segments.len()) {
+            self.forget_lost_pins();
+            let oldest = self.checkpoints[0].t_state;
+            self.stops = self.stops.split_off(&oldest);
         }
     }
 

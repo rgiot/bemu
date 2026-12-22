@@ -58,7 +58,7 @@ impl Timeline {
         if self.is_empty() || self.identity != Some(machine.host_identity()) || !self.edited(machine) {
             return false;
         }
-        self.record(machine);
+        self.record_marked(machine, crate::marks::EDIT);
         self.note_left(machine);
         true
     }
@@ -83,8 +83,10 @@ impl Timeline {
     /// The machine is about to run: in the past, as it was left there, it replays the future
     /// kept; else a checkpoint is made ([`Self::record`]: another future when in the past).
     pub fn begin_run(&mut self, machine: &mut Motherboard) {
+        // a change in the past: the last run's end tells nothing (a step back left it there)
+        let edited = self.in_the_past(machine) && self.edited(machine);
         if !self.start_replay(machine) {
-            self.record(machine);
+            self.record_marked(machine, if edited { crate::marks::EDIT } else { 0 });
         }
     }
 

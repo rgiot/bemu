@@ -200,7 +200,18 @@ and its context menu forgets it (and the branches from it). Beyond the 256 MB, b
 path go first, the least recently visited first. A change made at the present is kept the same
 way before a step back. `GET /api/rewind` lists the branches (`branches`: `id`, `parent`, `start` and
 `end`, `on_path`, `bytes`) and says whether the machine is `replaying`; `POST /api/branch?id=N&at=T`
-goes to branch N at T-state T (default its end), `DELETE /api/branch?id=N` forgets it. Loading a snapshot, another disc, tape or card, another
+goes to branch N at T-state T (default its end), `DELETE /api/branch?id=N` forgets it.
+
+The bar marks what happened on the path: a red line where a breakpoint stopped the machine, an
+orange tick under it where the machine was changed (a key, a poke, a register), a blue one over
+it where a disc was written; its tooltip tells them. Pin pins where the machine is (a yellow flag
+on the bar); the Bookmarks menu goes back to one, on whichever branch it is, or forgets it. A
+bookmark is forgotten with the past it is in. `GET /api/rewind` gives them too (`marks`:
+`t_state`, `nop`, `kinds` among stop, edit, disc; `bookmarks`: `index`, `name`, `t_state`, `nop`,
+`branch`); `POST /api/bookmark?name=X` pins where the machine is, `POST /api/bookmark?go=N` goes
+to bookmark N, `DELETE /api/bookmark?index=N` forgets it.
+
+Loading a snapshot, another disc, tape or card, another
 model, another CRTC, a disc flipped, another drive kind or disc timing, or a reset forgets the
 past. A step back over a file the M4 or the Albireo wrote, erased or renamed on the computer is
 refused: the replay would do it again. A replay may differ from what the machine did with a card

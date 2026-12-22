@@ -143,6 +143,50 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             done()
         }
         #[cfg(feature = "rewind")]
+        "history-bookmark-add" => {
+            // a name, or none: the next free Bn
+            let name = command.arg.as_ref().map(|arg| arg.text());
+            let (debugger, mb) = debugger(target)?;
+            let now = mb.t_state_counter().value();
+            debugger
+                .rewind_mut()
+                .ok_or_else(|| CommandError::Invalid("the machine's past is not kept".into()))?
+                .add_bookmark(name, now)
+                .map_err(CommandError::Invalid)?;
+            done()
+        }
+        #[cfg(feature = "rewind")]
+        "history-bookmark-go" | "history-bookmark-forget" => {
+            let arg = arg!(
+                command,
+                "The bookmark (its number, from 0)",
+                ArgKind::Number {
+                    min: 0,
+                    max: 999,
+                    default: 0
+                }
+            );
+            let index = arg
+                .number()
+                .ok()
+                .and_then(|n| usize::try_from(n).ok())
+                .ok_or_else(|| CommandError::Invalid("a bookmark: its number, from 0".into()))?;
+            let (debugger, _) = debugger(target)?;
+            let timeline = debugger
+                .rewind_mut()
+                .ok_or_else(|| CommandError::Invalid("the machine's past is not kept".into()))?;
+            if id == "history-bookmark-forget" {
+                timeline.forget_bookmark(index).map_err(CommandError::Invalid)?;
+            } else {
+                let back = match timeline.bookmark_target(index).map_err(CommandError::Invalid)? {
+                    (Some(branch), at) => crate::debugger::Back::Branch(branch, Some(at)),
+                    (None, at) => crate::debugger::Back::To(at),
+                };
+                debugger.go_back(back).map_err(CommandError::Invalid)?;
+            }
+            done()
+        }
+        #[cfg(feature = "rewind")]
         "history-rewind-toggle" => {
             let debugger = target.debugger_mut().ok_or(CommandError::Unsupported)?;
             debugger.set_rewind(debugger.rewind().is_none());
@@ -711,6 +755,14 @@ pub(super) fn state(id: &str, cx: &StateCx) -> Option<CommandState> {
         #[cfg(feature = "rewind")]
         "history-branch-go" | "history-branch-forget" => CommandState::enabled(
             debugger.is_some_and(|d| d.rewind().is_some_and(|timeline| timeline.branches().len() > 1)),
+        ),
+        #[cfg(feature = "rewind")]
+        "history-bookmark-add" => CommandState::enabled(
+            debugger.is_some_and(|d| d.rewind().is_some_and(|timeline| !timeline.is_empty())),
+        ),
+        #[cfg(feature = "rewind")]
+        "history-bookmark-go" | "history-bookmark-forget" => CommandState::enabled(
+            debugger.is_some_and(|d| d.rewind().is_some_and(|timeline| !timeline.bookmarks().is_empty())),
         ),
         #[cfg(feature = "rewind")]
         "debug-back-cancel" => CommandState::enabled(debugger.is_some_and(|d| d.back_progress().is_some())),

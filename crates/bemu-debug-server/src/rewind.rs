@@ -32,6 +32,29 @@ pub struct Branch {
     pub bytes: usize,
 }
 
+/// What happened at a T-state of the past.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Mark {
+    pub t_state: usize,
+    pub kinds: u8,
+}
+
+/// The kinds of marks.
+pub mod marks {
+    pub const STOP: u8 = 1;
+    pub const EDIT: u8 = 2;
+    pub const DISC: u8 = 4;
+}
+
+/// A point of the past pinned.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Bookmark {
+    pub index: usize,
+    pub name: String,
+    pub t_state: usize,
+    pub branch: Option<u32>,
+}
+
 /// No past kept: a search of it finds nothing (none is ever made: there is no timeline).
 #[derive(Clone, Debug)]
 pub struct BackSearch;
@@ -68,6 +91,27 @@ impl Timeline {
         match *self {}
     }
     pub fn forget_branch(&mut self, _: u32) -> Result<(), String> {
+        match *self {}
+    }
+    pub fn mark_stop(&mut self, _: usize) {
+        match *self {}
+    }
+    pub fn marks(&self) -> Vec<Mark> {
+        match *self {}
+    }
+    pub fn add_bookmark(&mut self, _: Option<String>, _: usize) -> Result<usize, String> {
+        match *self {}
+    }
+    pub fn bookmarks(&self) -> Vec<Bookmark> {
+        match *self {}
+    }
+    pub fn bookmark_target(&self, _: usize) -> Result<(Option<u32>, usize), String> {
+        match *self {}
+    }
+    pub fn forget_bookmark(&mut self, _: usize) -> Result<(), String> {
+        match *self {}
+    }
+    pub fn rename_bookmark(&mut self, _: usize, _: String) -> Result<(), String> {
         match *self {}
     }
     pub fn replayed(&mut self, _: &mut Motherboard) {

@@ -174,6 +174,12 @@ fn typed_routes() -> ApiRouter<Shared> {
              branch id, at T-state at on it (default its end), then pause.";
         delete_with "/api/branch" (DocQuery<super::BranchQuery>, NoInput) -> axum::Json<CommandAck>:
             "forget a branch of the machine's past", "Forget a branch off the machine's path, and the branches from it.";
+        post_with "/api/bookmark" (DocQuery<super::BookmarkQuery>, NoInput) -> axum::Json<CommandAck>:
+            "pin where the machine is in its past, or go to a bookmark",
+            "Pin the machine's T-state (named name, default the next free Bn), or go to bookmark go (GET /api/rewind's \
+             bookmarks), on whichever branch it is, then pause.";
+        delete_with "/api/bookmark" (DocQuery<super::ForgetBookmark>, NoInput) -> axum::Json<CommandAck>:
+            "forget a bookmark of the machine's past", "Forget bookmark index (those after it move down one).";
         post_with "/api/run_to" (NoInput, DocJson<RunTo>) -> axum::Json<CommandAck>:
             "run to an address or a beam position, once",
             "Run to an address or symbol (a z80_bp event, reason run_to), or to a beam position (reason run_to_beam), once, then pause.";

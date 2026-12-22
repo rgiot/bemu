@@ -740,6 +740,41 @@ mod test {
         assert_eq!(debugger.rewind().unwrap().newest_t_state(), newest, "the future kept");
     }
 
+    /// The stops are marked on the past; a bookmark brings the machine back where it was pinned.
+    #[test]
+    fn the_stops_are_marked_and_a_bookmark_comes_back() {
+        use crate::debugger::rewind::{marks, Mark};
+        let mut machine = slow_writer();
+        let mut monitor = Monitor::default();
+        let mut debugger = DebugServer::offline();
+        debugger.set_rewind(true);
+        debugger.add_exec_breakpoint(0x800c, &machine);
+        let kept = stops(&mut machine, &mut monitor, &mut debugger, 3);
+        let pinned = kept[1];
+        // pinned at the second stop, while there
+        debugger.go_back(Back::To(pinned.0)).unwrap();
+        step_back_whole(&mut debugger, &mut machine, &mut monitor);
+        debugger.rewind_mut().unwrap().add_bookmark(None, pinned.0).unwrap();
+        debugger.remove_exec_breakpoint(0x800c, &machine);
+        for _ in 0..3 {
+            debugger.set_paused(false);
+            run_frame(&mut machine, &mut monitor, Some(&mut debugger), None, FRAME_T_STATES * 2);
+        }
+        let timeline = debugger.rewind().unwrap();
+        let stopped: Vec<usize> = timeline
+            .marks()
+            .into_iter()
+            .filter(|mark: &Mark| mark.kinds & marks::STOP != 0)
+            .map(|mark| mark.t_state)
+            .collect();
+        assert_eq!(stopped, kept.iter().map(|k| k.0).collect::<Vec<_>>());
+        let (branch, at) = timeline.bookmark_target(0).unwrap();
+        assert_eq!((branch, at), (None, pinned.0));
+        debugger.go_back(Back::To(at)).unwrap();
+        step_back_whole(&mut debugger, &mut machine, &mut monitor);
+        assert_eq!((machine.t_state_counter().value(), machine.state_hash()), pinned);
+    }
+
     /// A change in the past keeps the future it left as a branch: the debugger goes back to it,
     /// the machine as it was there.
     #[test]

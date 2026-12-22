@@ -257,6 +257,9 @@ Debug,Step back,Give up the run back,,debug-back-cancel,,"Give up the run back u
 ,,,,debug-back-to,,"Go to a T-state of the past kept, back or forward (the debugger's timeline bar)",No menu item: the timeline bar of the debugger's windows; asks the T-state,inp,,,rewind
 ,,,,history-branch-go,,"Go to a branch of the machine's past (a change made in the past keeps the future it left as a branch)",No menu item: the tree under the debugger's timeline bar; asks the branch,inp,,,rewind
 ,,,,history-branch-forget,,"Forget a branch of the machine's past, and those going on from it",No menu item: the tree under the debugger's timeline bar; asks the branch,inp,,,rewind
+,,,,history-bookmark-add,,"Pin where the machine is in its past, to come back to it (a name, or none: B1, B2…)",No menu item: the bookmark button of the debugger's past controls,inp,,,rewind
+,,,,history-bookmark-go,,"Go to a bookmark of the machine's past, on whichever branch it is",No menu item: a bookmark's flag on the debugger's timeline bar; asks the bookmark,inp,,,rewind
+,,,,history-bookmark-forget,,"Forget a bookmark of the machine's past",No menu item: a bookmark's context menu on the debugger's timeline bar; asks the bookmark,inp,,,rewind
 Debug,Run to…,Address,,debug-run-to-address,,Run until a CPU address (or symbol) is reached,Asks the address / symbol,inp,,
 Debug,Run to…,Beam position,,debug-run-to-beam,,"Run until the beam reaches a position (x/y, or NOP in line)","Click on the picture where, or type LINE,NOP",inp,,
 Debug,Set PC…,,,debug-set-pc,,Jump: set the program counter,Asks the address,inp,,

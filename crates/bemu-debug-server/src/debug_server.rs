@@ -187,6 +187,7 @@ const ROUTES: &[Route] = &[
     Route { path: "/api/step", methods: &["POST"], summary: "execute one instruction and pause (?mode=over|out|frame: step over, out, a frame)", extension: false },
     Route { path: "/api/step_back", methods: &["POST"], summary: "go back an instruction, a raster line, a frame or to the last breakpoint stop, and pause (?grain=instruction|line|frame|breakpoint; needs the past kept: POST /api/rewind)", extension: true },
     Route { path: "/api/rewind", methods: &["GET", "POST"], summary: "whether the machine's past is kept, how far back; POST {\"on\":true} keeps it", extension: true },
+    Route { path: "/api/bookmark", methods: &["POST", "DELETE"], summary: "a bookmark of the machine's past: pin where the machine is (?name=), go to one (?go=), forget one (DELETE ?index=)", extension: true },
     Route { path: "/api/branch", methods: &["POST", "DELETE"], summary: "a branch of the machine's past (?id=, see GET /api/rewind): go there (?at= a T-state on it), or forget it", extension: true },
     Route { path: "/api/run_to", methods: &["POST"], summary: "run to an address or symbol (addr), or a beam position (line, nop), once", extension: true },
     Route { path: "/api/config", methods: &["GET", "POST"], summary: "pause/resume, soft/hard reset", extension: false },
@@ -1213,6 +1214,9 @@ impl DebugServer {
 
     fn stop(&mut self, motherboard: &Motherboard, info: StopInfo) {
         self.paused = true;
+        if matches!(stop_reason(info.kind), StopReason::Breakpoint | StopReason::Raster) {
+            self.mark_stop(motherboard);
+        }
         self.cancel_run_targets();
         self.last_stop = Some(motherboard.pc());
         let event = StopEvent {
@@ -1268,6 +1272,9 @@ impl DebugServer {
             _ => None,
         };
         if let Some(reason) = reason {
+            if matches!(reason, BasicStopReason::Breakpoint) {
+                self.mark_stop(motherboard);
+            }
             self.basic_target = None;
             self.paused = true;
             self.cancel_run_targets();
@@ -1492,6 +1499,13 @@ impl DebugServer {
     /// Whether a BASIC program run backwards has anything to stop at.
     pub fn has_basic_breakpoints(&self) -> bool {
         !self.basic_breakpoints.is_empty() || !self.basic_statement_breakpoints.is_empty()
+    }
+
+    /// A breakpoint stopped the machine: the past kept marks it there.
+    fn mark_stop(&mut self, motherboard: &Motherboard) {
+        if let Some(timeline) = &mut self.rewind {
+            timeline.mark_stop(motherboard.t_state_counter().value());
+        }
     }
 
     /// The machine ended a run (a frame, a step, a run unseen): the past kept notes it, to
@@ -2033,6 +2047,8 @@ impl DebugServer {
             }),
             ("POST", "/api/branch") => self.branch_request("history-branch-go", request, motherboard),
             ("DELETE", "/api/branch") => self.branch_request("history-branch-forget", request, motherboard),
+            ("POST", "/api/bookmark") => self.bookmark_request(request, motherboard),
+            ("DELETE", "/api/bookmark") => self.forget_bookmark_request(request, motherboard),
             ("POST", "/api/run_to") => self.run_to_request(request, motherboard),
             ("GET", "/api/config") => Ok(reply(&self.get_config(motherboard))),
             ("POST", "/api/config") => self.config(request, motherboard),
@@ -2610,6 +2626,24 @@ impl DebugServer {
         Ok(reply(&CommandAck::new(self.cmd_seq)))
     }
 
+    /// `POST /api/bookmark`: pin where the machine is, or go to a bookmark.
+    fn bookmark_request(&mut self, request: &ApiRequest, motherboard: &mut Motherboard) -> ApiResult {
+        let query: BookmarkQuery = query_as(request)?;
+        match ranged("go", query.go, 0, i64::MAX)? {
+            Some(index) => self.run_command("history-bookmark-go", Some(CommandArg::Number(index)), motherboard)?,
+            None => self.run_command("history-bookmark-add", query.name.map(CommandArg::Text), motherboard)?,
+        }
+        Ok(reply(&CommandAck::new(self.cmd_seq)))
+    }
+
+    /// `DELETE /api/bookmark`: forget a bookmark.
+    fn forget_bookmark_request(&mut self, request: &ApiRequest, motherboard: &mut Motherboard) -> ApiResult {
+        let query: ForgetBookmark = query_as(request)?;
+        let index = ranged("index", Some(query.index), 0, i64::MAX)?.unwrap_or_default();
+        self.run_command("history-bookmark-forget", Some(CommandArg::Number(index)), motherboard)?;
+        Ok(reply(&CommandAck::new(self.cmd_seq)))
+    }
+
     /// `POST`/`DELETE /api/branch`: go to a branch of the past, or forget it.
     fn branch_request(&mut self, command: &str, request: &ApiRequest, motherboard: &mut Motherboard) -> ApiResult {
         let query: BranchQuery = query_as(request)?;
@@ -2648,6 +2682,33 @@ impl DebugServer {
                         end: branch.end as u64,
                         on_path: branch.on_path,
                         bytes: branch.bytes,
+                    })
+                    .collect()
+            }),
+            marks: timeline.map_or_else(Vec::new, |t| {
+                use crate::rewind::marks::{DISC, EDIT, STOP};
+                t.marks()
+                    .into_iter()
+                    .map(|mark| MarkState {
+                        t_state: mark.t_state as u64,
+                        nop: (mark.t_state / T_STATES_PER_NOP) as u64,
+                        kinds: [(STOP, "stop"), (EDIT, "edit"), (DISC, "disc")]
+                            .into_iter()
+                            .filter(|(bit, _)| mark.kinds & bit != 0)
+                            .map(|(_, name)| name)
+                            .collect(),
+                    })
+                    .collect()
+            }),
+            bookmarks: timeline.map_or_else(Vec::new, |t| {
+                t.bookmarks()
+                    .into_iter()
+                    .map(|bookmark| BookmarkState {
+                        index: bookmark.index,
+                        name: bookmark.name,
+                        t_state: bookmark.t_state as u64,
+                        nop: (bookmark.t_state / T_STATES_PER_NOP) as u64,
+                        branch: bookmark.branch,
                     })
                     .collect()
             }),
@@ -4312,6 +4373,52 @@ pub struct RewindState {
     pub replaying: bool,
     /// The tree of the past: a change made in the past keeps the future it left as a branch.
     pub branches: Vec<BranchState>,
+    /// What happened on the machine's path, oldest first.
+    pub marks: Vec<MarkState>,
+    /// The points of the past pinned (`POST /api/bookmark`).
+    pub bookmarks: Vec<BookmarkState>,
+}
+
+/// What happened at a T-state of the machine's path (`GET /api/rewind`).
+#[derive(serde::Serialize)]
+#[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
+pub struct MarkState {
+    pub t_state: u64,
+    pub nop: u64,
+    /// stop (a breakpoint stopped the machine), edit (the host changed it: a key, a poke, a
+    /// register), disc (the FDC wrote on a disc).
+    pub kinds: Vec<&'static str>,
+}
+
+/// A point of the past pinned (`GET /api/rewind`).
+#[derive(serde::Serialize)]
+#[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
+pub struct BookmarkState {
+    /// Its number, for `POST /api/bookmark?go=` and `DELETE /api/bookmark?index=`.
+    pub index: usize,
+    pub name: String,
+    pub t_state: u64,
+    pub nop: u64,
+    /// The branch it is on, when not on the machine's path.
+    pub branch: Option<u32>,
+}
+
+/// `POST /api/bookmark`'s query.
+#[derive(serde::Deserialize, Default)]
+#[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
+pub struct BookmarkQuery {
+    /// Go to the bookmark of this number (else: pin where the machine is).
+    pub go: Option<Int>,
+    /// The name of the bookmark pinned (default: the next free Bn).
+    pub name: Option<String>,
+}
+
+/// `DELETE /api/bookmark`'s query.
+#[derive(serde::Deserialize)]
+#[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
+pub struct ForgetBookmark {
+    /// The bookmark's number.
+    pub index: Int,
 }
 
 /// A branch of the tree of the past (`GET /api/rewind`).

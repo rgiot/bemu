@@ -24,7 +24,7 @@ pub(crate) struct Segment {
     /// the furthest the machine went).
     end: usize,
     /// Its checkpoints, when off the path.
-    data: Option<Box<Timeline>>,
+    pub(crate) data: Option<Box<Timeline>>,
     /// When it was last on the path (a count): the branches least recently visited are forgotten
     /// first beyond the budget.
     visited: u64,
@@ -109,6 +109,7 @@ impl Timeline {
         tail.next_id = self.next_id;
         tail.present = self.present.max(t_state);
         tail.thinned_until = self.thinned_until;
+        tail.stops = self.stops.split_off(&t_state);
         let Some(first) = self.checkpoints.get(keep).map(|c| c.id) else {
             tail.banks = self.banks.iter().map(|_| crate::History::new()).collect();
             return tail;
@@ -140,8 +141,10 @@ impl Timeline {
             discs,
             present,
             thinned_until,
+            mut stops,
             ..
         } = tail;
+        self.stops.append(&mut stops);
         if checkpoints.is_empty() {
             self.present = self.present.max(present);
             return;
@@ -310,6 +313,7 @@ impl Timeline {
             index += 1;
         }
         self.segments.retain(|segment| !gone.contains(&segment.id));
+        self.forget_lost_pins();
         Ok(())
     }
 
