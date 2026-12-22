@@ -400,6 +400,33 @@ pub trait VideoChips:
     /// The CPC+'s ASIC.
     const IS_PLUS: bool = false;
 
+    /// The rest of the CPC+'s ASIC (its DMA, its register page, what it does on the Z80's
+    /// bus): `None` on the other boards, where it compiles to nothing.
+    #[inline]
+    fn plus_asic(&self) -> Option<&crate::asic::Asic> {
+        None
+    }
+    /// See [`Self::plus_asic`].
+    #[inline]
+    fn plus_asic_mut(&mut self) -> Option<&mut crate::asic::Asic> {
+        None
+    }
+    /// The ASIC with the video it holds in its Gate Array (see [`Self::plus_asic`]).
+    #[inline]
+    fn plus_parts(&self) -> Option<(&crate::asic::Asic, &AsicVideo)> {
+        None
+    }
+    /// See [`Self::plus_parts`].
+    #[inline]
+    fn plus_parts_mut(&mut self) -> Option<(&mut crate::asic::Asic, &mut AsicVideo)> {
+        None
+    }
+    /// The ASIC with the CRTC it holds (see [`Self::plus_asic`]).
+    #[inline]
+    fn plus_asic_and_crtc(&mut self) -> Option<(&mut crate::asic::Asic, &Crtc<Self::Crtc>)> {
+        None
+    }
+
     fn ga(&self) -> &Self::Ga;
     fn ga_mut(&mut self) -> &mut Self::Ga;
     fn crtc(&self) -> &Crtc<Self::Crtc>;
@@ -601,11 +628,14 @@ impl VideoChips for CostDownAsic {
 
 /// The ASIC of the CPC+: the CRTC called 3, a Gate Array and the CPC+'s video, one chip. The
 /// video is in the Gate Array ([`crate::ga40010::PlusVideo`]); the CRTC tells it where the beam
-/// is, a wire inside the chip ([`VideoChips::clock_ga`]).
+/// is, a wire inside the chip ([`VideoChips::clock_ga`]). The rest of the chip (the DMA, the
+/// register page, the hold of the PPI's cycles) is `asic`. Its PPI is the board's, of the kind
+/// [`crate::ppi::AsicPpi`].
 #[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub struct PlusAsic {
     pub ga: Ga<PlusAsicGa>,
     pub crtc: Crtc<Asic>,
+    pub asic: Box<crate::asic::Asic>,
 }
 
 impl Default for PlusAsic {
@@ -614,6 +644,7 @@ impl Default for PlusAsic {
         Self {
             ga: fresh_ga(),
             crtc,
+            asic: Default::default(),
         }
     }
 }
@@ -627,6 +658,27 @@ impl VideoChips for PlusAsic {
     type PpiKind = crate::ppi::AsicPpi;
     const IS_ASIC: bool = true;
     const IS_PLUS: bool = true;
+
+    #[inline]
+    fn plus_asic(&self) -> Option<&crate::asic::Asic> {
+        Some(&self.asic)
+    }
+    #[inline]
+    fn plus_asic_mut(&mut self) -> Option<&mut crate::asic::Asic> {
+        Some(&mut self.asic)
+    }
+    #[inline]
+    fn plus_parts(&self) -> Option<(&crate::asic::Asic, &AsicVideo)> {
+        Some((&self.asic, &self.ga.plus()?.video))
+    }
+    #[inline]
+    fn plus_parts_mut(&mut self) -> Option<(&mut crate::asic::Asic, &mut AsicVideo)> {
+        Some((&mut self.asic, &mut self.ga.plus_mut()?.video))
+    }
+    #[inline]
+    fn plus_asic_and_crtc(&mut self) -> Option<(&mut crate::asic::Asic, &Crtc<Asic>)> {
+        Some((&mut self.asic, &self.crtc))
+    }
 
     #[inline]
     fn ga(&self) -> &Self::Ga {

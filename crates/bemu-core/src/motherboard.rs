@@ -83,8 +83,6 @@ pub struct Board<V: VideoChips> {
     rom_selector: UpperRomSelector,
     #[serde(skip, default = "Memory::placeholder")]
     memory: Memory,
-    /// The CPC+'s ASIC (its lock, register page, interrupts, DMA): `None` on a CPC.
-    asic: Option<Box<bemu_chips::asic::Asic>>,
     /// A card plugged into the expansion port extending RAM banking beyond
     /// the base machine's own 512K limit, if any (see `src/expansion.rs`).
     /// `None` is a stock machine - the common case, and the default.
@@ -96,10 +94,6 @@ pub struct Board<V: VideoChips> {
     /// The cassette recorder, recording what the CPC writes on its cassette port.
     #[serde(skip)]
     tape_recorder: Option<Box<bemu_media::tape::TapeRecorder>>,
-    /// What port B's bit 7 (the cassette input) reads with no tape playing: 0 on the CPCs with a
-    /// cassette port, 1 on the CPC+ (CRTC 3), which has none (Shaker A4 prints port B as #DE/#DF on
-    /// a real 6128+).
-    cassette_idle: bool,
     /// The expansion port, when a card is plugged on it (a PlayCity).
     expansion_port: Option<Box<ExpansionPort>>,
     /// The printer port, when a device is plugged on it (a Digiblaster).
@@ -240,7 +234,6 @@ impl<V: VideoChips> Default for Board<V> {
             ppi: Default::default(),
             rom_selector: Default::default(),
             memory: Default::default(),
-            asic: None,
             large_ram_expansion: None,
             fdc: {
                 // the drive turns and steps like a real one, unless BEMU_FAST_DISC is set
@@ -253,7 +246,6 @@ impl<V: VideoChips> Default for Board<V> {
             },
             tape: None,
             tape_recorder: None,
-            cassette_idle: false,
             expansion_port: None,
             printer_port: None,
             joystick_port: None,
@@ -706,7 +698,7 @@ impl MotherboardBuilder {
         if let Some(ga_type) = self.ga_type {
             motherboard.ga_type = ga_type;
         }
-        motherboard.fit_crtc_chips(crtc_type);
+        motherboard.fit_crtc_chips();
 
         if self.disable_lower_rom {
             motherboard.disable_lower_rom();
@@ -935,7 +927,7 @@ impl<V: VideoChips> Board<V> {
         self.host_changed();
         self.tape = tape.map(|tape| Box::new(bemu_media::tape::TapeDeck::new(tape)));
         if self.tape.is_none() {
-            self.ppi.set_pin(PpiPin::B7, self.cassette_idle);
+            self.ppi.set_pin(PpiPin::B7, Self::CASSETTE_IDLE);
         }
     }
 
@@ -1166,7 +1158,7 @@ impl<V: VideoChips> Board<V> {
     /// the PPI while a DMA LOAD has the PSG, and does not select its PPI from the tick /IORQ
     /// falls (see [`bemu_chips::asic::Asic::watch_io`]).
     fn asic_watches_io(&mut self) {
-        if let Some(asic) = &mut self.asic {
+        if let Some(asic) = self.video.plus_asic_mut() {
             asic.watch_io(
                 self.cpu.get_pin(Z80Pin::Neg_IORQ),
                 self.cpu.get_pin(Z80Pin::Neg_M1),
@@ -1218,7 +1210,7 @@ impl<V: VideoChips> Board<V> {
     pub fn reset(&mut self) {
         self.video.crtc_mut().reset();
         self.video.ga_reset();
-        if let Some(asic) = &mut self.asic {
+        if let Some(asic) = self.video.plus_asic_mut() {
             asic.reset();
         }
         self.pal.reset();
@@ -1312,14 +1304,14 @@ impl<V: VideoChips> Board<V> {
             if let Some(scroll) = self.video.ga_plus().map(|plus| plus.sscr >> 4) {
                 self.video.crtc_mut().set_plus_vertical_scroll(scroll);
             }
-            if let Some(asic) = &self.asic {
-                self.video.crtc_mut().set_plus_split(asic.split());
+            if let Some(split) = self.video.plus_asic().map(|asic| asic.split()) {
+                self.video.crtc_mut().set_plus_split(split);
             }
             self.video.crtc_mut().tick(); // Virtually uses 16 cycles
             // the CPC+: raster interrupt, DMA, split (the DMA reads the base 64K)
-            if let Some(asic) = &mut self.asic {
+            if let Some((asic, crtc)) = self.video.plus_asic_and_crtc() {
                 let (psg, memory) = (&mut self.psg, &self.memory);
-                let raster = asic.microsecond(self.video.crtc(), psg, |address| {
+                let raster = asic.microsecond(crtc, psg, |address| {
                     memory.read(address, &MemoryConfig::default(), None)
                 });
                 if raster {
@@ -1356,9 +1348,10 @@ impl<V: VideoChips> Board<V> {
         // unconditionally here and let that internal check decide.
         self.ppi.tick();
         self.sync_psg();
-        if let Some(asic) = &mut self.asic {
+        let int = !self.video.ga_int_n();
+        if let Some(asic) = self.video.plus_asic_mut() {
             if self.cpu.get_pin(Z80Pin::Neg_M1) || self.cpu.get_pin(Z80Pin::Neg_IORQ) {
-                asic.note_ga_interrupt(!self.video.ga_int_n());
+                asic.note_ga_interrupt(int);
             }
         }
         if self.ram_banking {
@@ -1444,7 +1437,7 @@ impl<V: VideoChips> Board<V> {
                     .as_ref()
                     .is_some_and(|port| port.get_pin(ExpansionPin::RAMDIS));
                 self.write_memory_now(addr, byte, taken);
-                if let Some(asic) = &mut self.asic {
+                if let Some(asic) = self.video.plus_asic_mut() {
                     asic.bus_cycle(None);
                 }
             } else {
@@ -1478,7 +1471,7 @@ impl<V: VideoChips> Board<V> {
                         if !mwe_n {
                             self.write_memory_now(addr, byte, taken);
                             self.memory_written = Some((addr, byte));
-                            if let Some(asic) = &mut self.asic {
+                            if let Some(asic) = self.video.plus_asic_mut() {
                                 asic.bus_cycle(None);
                             }
                         }
@@ -1502,7 +1495,7 @@ impl<V: VideoChips> Board<V> {
                 let addr = self.cpu.get_address_from_pins();
                 let byte = self.cpu.get_data_from_pins();
                 self.log_bus(BusAccessKind::IoWrite, addr, byte);
-                if let Some(asic) = &mut self.asic {
+                if let Some(asic) = self.video.plus_asic_mut() {
                     asic.bus_cycle(None);
                 }
                 if let Some(writes) = &mut self.io_writes {
@@ -1510,11 +1503,9 @@ impl<V: VideoChips> Board<V> {
                 }
                 if addr & 0x4300 == 0 {
                     // the CRTC's select register: the CPC+'s lock listens to it
-                    if let Some(asic) = &mut self.asic {
+                    if let Some((asic, video)) = self.video.plus_parts_mut() {
                         if asic.crtc_select_written(byte) {
-                            if let Some(video) = self.video.ga_plus_mut() {
-                                video.unlocked = asic.unlocked();
-                            }
+                            video.unlocked = asic.unlocked();
                         }
                     }
                 }
@@ -1588,7 +1579,7 @@ impl<V: VideoChips> Board<V> {
                     byte = port.driven_data().unwrap_or(self.floating_bus);
                 }
             }
-            if let Some(asic) = &mut self.asic {
+            if let Some(asic) = self.video.plus_asic_mut() {
                 // (the ASIC is on the bus: an opcode fetch has /M1 low)
                 asic.bus_cycle((!self.cpu.get_pin(Z80Pin::Neg_M1)).then_some(byte));
             }
@@ -1617,7 +1608,7 @@ impl<V: VideoChips> Board<V> {
             // latches the bus in it. /WAIT is wired: the Gate Array's READY, and on a CPC+ the
             // ASIC holding the cycle (see `asic_watches_io`), its PPI not selected meanwhile.
             let period = self.video.ga_period();
-            let asic_holds = self.asic.as_ref().is_some_and(|asic| asic.holds_io());
+            let asic_holds = self.video.plus_asic().is_some_and(|asic| asic.holds_io());
             if self.input_ticks == 0 {
                 self.input_granted = false;
             }
@@ -1635,7 +1626,7 @@ impl<V: VideoChips> Board<V> {
                 // ASIC or a card, or floats. The Z80 reads it on its data pins. The ASIC sees
                 // the address bus (the Z80's PC) like everything else on it.
                 let addr = self.cpu.get_address_from_pins();
-                self.cached_input_byte = match &mut self.asic {
+                self.cached_input_byte = match self.video.plus_asic_mut() {
                     Some(asic) => asic.acknowledge(addr),
                     None => self
                         .expansion_port
@@ -1647,14 +1638,12 @@ impl<V: VideoChips> Board<V> {
             } else if latch {
                 let addr = self.cpu.get_address_from_pins();
                 self.cached_input_byte = self.input_byte(addr);
-                if let Some(asic) = &mut self.asic {
+                if let Some(asic) = self.video.plus_asic_mut() {
                     asic.bus_cycle(None);
                 }
                 if !acknowledge && addr & 0x4300 == 0 {
                     // an IN from the CRTC's select register: on a CPC+ the lock hears it too
-                    if let (Some(asic), Some(video)) =
-                        (self.asic.as_deref_mut(), self.video.ga_plus_mut())
-                    {
+                    if let Some((asic, video)) = self.video.plus_parts_mut() {
                         if asic.crtc_select_written(video.bus_value) {
                             video.unlocked = asic.unlocked();
                         }
@@ -1896,7 +1885,7 @@ impl<V: VideoChips> Board<V> {
         let driven = self.ppi.port_a_driven();
         let data_bus = driven.unwrap_or_else(|| self.ppi.get_data_a_from_pins());
         if control == BusControl::LatchAddress {
-            if let Some(asic) = &mut self.asic {
+            if let Some(asic) = self.video.plus_asic_mut() {
                 // (the PPI of a CPC+ is inside the ASIC, which made this cycle)
                 asic.psg_address_latched(data_bus);
             }
@@ -1957,7 +1946,7 @@ impl<V: VideoChips> Board<V> {
         let cpu_changed = {
             let &PinsBuffer(previous, current) = self.cpu.pins_buffer();
             (previous ^ current) & CPU_BUS_PINS != 0
-        } || self.asic.as_ref().is_some_and(|asic| asic.io_hold_changed());
+        } || self.video.plus_asic().is_some_and(|asic| asic.io_hold_changed());
         // (the Gate Array has no pins kept: its outputs are read each tick)
         let ga_changed = true;
         let crtc_changed = self.video.crtc().any_pin_changed();
@@ -1988,18 +1977,18 @@ impl<V: VideoChips> Board<V> {
             self.cpu.set_pin(Z80Pin::Neg_CLK, self.video.ga_phi());
             self.cpu.set_pin(Z80Pin::Neg_INT, self.video.ga_int_n());
             // (/WAIT is wired: the CPC+ ASIC pulls it too, see `asic_watches_io`)
-            let asic_wait_n = !self.asic.as_ref().is_some_and(|asic| asic.holds_io());
+            let asic_wait_n = !self.video.plus_asic().is_some_and(|asic| asic.holds_io());
             self.cpu
                 .set_pin(Z80Pin::Neg_WAIT, asic_wait_n && self.video.ga_ready());
         }
         // /INT is wired-or: a card on the expansion port pulls it too, and the CPC+'s DMA
         // channels
-        if self.expansion_port.is_some() || self.asic.is_some() {
+        if self.expansion_port.is_some() || V::IS_PLUS {
             let card = self
                 .expansion_port
                 .as_ref()
                 .is_none_or(|port| port.get_pin(ExpansionPin::Neg_INT));
-            let dma = self.asic.as_ref().is_some_and(|asic| asic.dma_interrupt());
+            let dma = self.video.plus_asic().is_some_and(|asic| asic.dma_interrupt());
             // (a card that loads the wire makes the Gate Array's pull late for the Z80)
             let late = self
                 .expansion_port
@@ -2085,7 +2074,7 @@ impl<V: VideoChips> Board<V> {
             // OUT (C),&C4 to &3FC4 selects bank &C4 only if the selected register reads back &C4).
             // D6 and D7, which decide a Gate Array command, are not pulled (PALA14B's last line).
             if !neg_iowr
-                && self.asic.is_none()
+                && !V::IS_PLUS
                 && !self.cpu.get_pin(Z80Pin::A14)
                 && self.cpu.get_pin(Z80Pin::A9)
                 && self.cpu.get_pin(Z80Pin::A8)
@@ -2208,7 +2197,7 @@ impl<V: VideoChips> Board<V> {
             //
             // On a CPC+ the PPI is a part of the ASIC, which does not select it while it holds the
             // cycle (see `asic_watches_io`): it takes the access when the hold ends.
-            let asic_holds = self.asic.as_ref().is_some_and(|asic| asic.holds_io());
+            let asic_holds = self.video.plus_asic().is_some_and(|asic| asic.holds_io());
             self.ppi.set_pin(
                 PpiPin::Neg_CS,
                 self.cpu.get_pin(Z80Pin::A11) || self.cpu.get_pin(Z80Pin::Neg_IORQ) || asic_holds,
@@ -2388,9 +2377,6 @@ impl<V: VideoChips> Board<V> {
             // French ROMs exist for the 6128 (and its system cartridge) only
             self.keyboard_layout = Default::default();
         }
-        if model.is_plus() != self.asic.is_some() {
-            self.asic = model.is_plus().then(Default::default);
-        }
         let crtc_type = self.crtc_for_model(model);
         self.replace_crtc(crtc_type);
         if let Some(plus) = self.video.ga_plus_mut() {
@@ -2420,13 +2406,15 @@ impl<V: VideoChips> Board<V> {
         }
     }
 
-    /// What goes with the CRTC fitted: the CPC+ (CRTC 3) has no cassette input. (Its PPI, inside
-    /// the ASIC, is the board's kind, see `VideoChips::PpiKind`.)
-    fn fit_crtc_chips(&mut self, crtc_type: CrtcType) {
-        // (the CPC+ has no 8255: its PPI is a part of the ASIC, with that circuit's behaviour,
-        // the board's `V::PpiKind`)
-        self.cassette_idle = crtc_type == CrtcType::Crtc3;
-        self.ppi.set_pin(PpiPin::B7, self.cassette_idle);
+    /// What port B's bit 7 (the cassette input) reads with no tape playing: 0 on the CPCs with a
+    /// cassette port, 1 on the CPC+, which has none (Shaker A4 prints port B as #DE/#DF on a real
+    /// 6128+).
+    const CASSETTE_IDLE: bool = V::IS_PLUS;
+
+    /// What goes with the CRTC fitted: the CPC+ has no cassette input. (Its PPI, inside the
+    /// ASIC, is the board's kind, see `VideoChips::PpiKind`.)
+    fn fit_crtc_chips(&mut self) {
+        self.ppi.set_pin(PpiPin::B7, Self::CASSETTE_IDLE);
         // (a CRTC 3 or 4 is one chip with its Gate Array: the board's video part is built for
         // its chips)
     }
@@ -2469,7 +2457,7 @@ impl<V: VideoChips> Board<V> {
             return;
         }
         if self.video.crtc_mut().become_variant(crtc_type) {
-            self.fit_crtc_chips(crtc_type);
+            self.fit_crtc_chips();
             return;
         }
         unreachable!("a {crtc_type:?} needs another board: the Motherboard moves to it first")
@@ -2493,12 +2481,10 @@ impl<V: VideoChips> Board<V> {
             ppi,
             rom_selector,
             memory,
-            asic,
             large_ram_expansion,
             fdc,
             tape,
             tape_recorder,
-            cassette_idle,
             expansion_port,
             printer_port,
             joystick_port,
@@ -2560,12 +2546,10 @@ impl<V: VideoChips> Board<V> {
             ppi: ppi.into_kind(),
             rom_selector,
             memory,
-            asic,
             large_ram_expansion,
             fdc,
             tape,
             tape_recorder,
-            cassette_idle,
             expansion_port,
             printer_port,
             joystick_port,
@@ -2606,7 +2590,7 @@ impl<V: VideoChips> Board<V> {
             host_edits,
             replaying,
         };
-        board.fit_crtc_chips(crtc_type);
+        board.fit_crtc_chips();
         board
     }
 
@@ -2778,32 +2762,33 @@ impl<V: VideoChips> Board<V> {
     /// One byte of the CPC+'s register page (`address` in &4000-&7FFF), as the CPU reads it
     /// there: `None` where no register answers (the RAM then), or on a CPC.
     pub fn read_register_page(&self, address: u16) -> Option<u8> {
-        let (asic, video) = (self.asic.as_deref()?, self.video.ga_plus()?);
+        let (asic, video) = self.video.plus_parts()?;
         asic.read(video, 0x4000 | (address & 0x3fff))
     }
 
     /// The CPC+'s ASIC.
     pub fn asic(&self) -> Option<&bemu_chips::asic::Asic> {
-        self.asic.as_deref()
+        self.video.plus_asic()
     }
 
     /// The CPC+'s analogue input `channel` (0-7) reads `value` (0-&3F).
     pub fn set_analogue_input(&mut self, channel: usize, value: u8) {
-        if let Some(asic) = &mut self.asic {
+        if let Some(asic) = self.video.plus_asic_mut() {
             asic.set_analogue_input(channel, value);
         }
     }
 
     /// The CPC+'s ASIC as a snapshot's "CPC+" chunk; `None` on a CPC.
     pub fn asic_snapshot_chunk(&self) -> Option<Vec<u8>> {
-        Some(self.asic.as_ref()?.snapshot_chunk(self.video.ga_plus()?))
+        let (asic, video) = self.video.plus_parts()?;
+        Some(asic.snapshot_chunk(video))
     }
 
     /// Restore the CPC+'s ASIC from a snapshot's "CPC+" chunk.
     pub fn restore_asic_snapshot_chunk(&mut self, chunk: &[u8]) -> Result<(), String> {
-        match (self.asic.as_deref_mut(), self.video.ga_plus_mut()) {
-            (Some(asic), Some(video)) => asic.restore_snapshot_chunk(video, chunk),
-            _ => Err("a CPC+ chunk in the snapshot of a CPC".to_owned()),
+        match self.video.plus_parts_mut() {
+            Some((asic, video)) => asic.restore_snapshot_chunk(video, chunk),
+            None => Err("a CPC+ chunk in the snapshot of a CPC".to_owned()),
         }
     }
 
@@ -2992,7 +2977,7 @@ impl<V: VideoChips> Board<V> {
     #[inline]
     pub fn write_byte(&mut self, addr: u16, byte: u8) {
         if self.in_register_page(addr) {
-            if let (Some(asic), Some(video)) = (self.asic.as_deref_mut(), self.video.ga_plus_mut()) {
+            if let Some((asic, video)) = self.video.plus_parts_mut() {
                 asic.write(video, addr, byte);
                 if addr == 0x6800 && byte != 0 {
                     self.video.cancel_r52_interrupt();
@@ -3015,7 +3000,7 @@ impl<V: VideoChips> Board<V> {
     #[inline]
     pub fn read_byte(&self, addr: u16) -> u8 {
         if self.in_register_page(addr) {
-            if let (Some(asic), Some(video)) = (self.asic.as_deref(), self.video.ga_plus()) {
+            if let Some((asic, video)) = self.video.plus_parts() {
                 if let Some(byte) = asic.read(video, addr) {
                     return byte;
                 }
@@ -4179,7 +4164,7 @@ mod model_test {
             0xff, 0x00, 0xff, 0x77, 0xb3, 0x51, 0xa8, 0xd4, 0x62, 0x39, 0x9c, 0x46, 0x2b, 0x15,
             0x8a, 0xcd, 0xee,
         ] {
-            if mb.asic.as_mut().unwrap().crtc_select_written(byte) {
+            if mb.video.asic.crtc_select_written(byte) {
                 mb.video.ga.plus_mut().unwrap().video.unlocked = true;
             }
         }
@@ -4195,7 +4180,7 @@ mod model_test {
         let mut holds = 0;
         while mb.cpu.reg16(Reg16::Hl).value() < 0xa000 {
             mb.tick();
-            holds += usize::from(mb.asic.as_ref().unwrap().holds_io());
+            holds += usize::from(mb.video.asic.holds_io());
         }
         assert!(holds > 0, "the ASIC held some of the INs");
         let read: Vec<u8> = (0x9000..0xa000).map(|address| mb.read_byte(address)).collect();
@@ -4232,7 +4217,7 @@ mod model_test {
             0xff, 0x00, 0xff, 0x77, 0xb3, 0x51, 0xa8, 0xd4, 0x62, 0x39, 0x9c, 0x46, 0x2b, 0x15,
             0x8a, 0xcd, 0xee,
         ] {
-            if mb.asic.as_mut().unwrap().crtc_select_written(byte) {
+            if mb.video.asic.crtc_select_written(byte) {
                 mb.video.ga.plus_mut().unwrap().video.unlocked = true;
             }
         }
