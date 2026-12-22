@@ -1582,7 +1582,10 @@ impl<V: VideoChips> Board<V> {
             }
             self.memory_read_served = true;
             let addr = self.cpu.get_address_from_pins();
-            let mut byte = self.read_byte(addr);
+            // a ROM or the RAM: the Gate Array's /ROMEN and /RAMRD say which
+            let (romen, ramrd) = self.video.ga_memory_pins();
+            debug_assert!(romen != ramrd, "a read selects a ROM or the RAM");
+            let mut byte = self.cpu_read_byte(addr, !romen);
             if let Some(port) = &self.expansion_port {
                 // ROMDIS and RAMDIS take the CPC's ROM and RAM off the bus: a card's byte instead
                 let rom = !port.get_pin(ExpansionPin::Neg_ROMEN);
@@ -3025,6 +3028,31 @@ impl<V: VideoChips> Board<V> {
         let memory_cfg = self.memory_config();
         self.memory
             .read(addr, &memory_cfg, self.expansion_ram_source())
+    }
+
+    /// The byte a Z80 read cycle gets at `addr`: from a ROM when `rom` (the Gate Array's
+    /// /ROMEN low: the upper ROM in the last quarter, the lower one elsewhere), else from the
+    /// RAM; the CPC+'s register page first. ([`Self::read_byte`] is the host's view, which
+    /// works the same decode out of the chips' registers.)
+    fn cpu_read_byte(&self, addr: u16, rom: bool) -> u8 {
+        if self.in_register_page(addr) {
+            if let Some((asic, video)) = self.video.plus_parts() {
+                if let Some(byte) = asic.read(video, addr) {
+                    return byte;
+                }
+            }
+        }
+        let MemoryConfig(roms, ram) = self.memory_config();
+        let upper = addr >= 0xc000;
+        let config = MemoryConfig(
+            RomConfig {
+                lower_rom: flag(rom && !upper),
+                upper_rom: flag(rom && upper),
+                ..roms
+            },
+            ram,
+        );
+        self.memory.read(addr, &config, self.expansion_ram_source())
     }
 
     /// Debug/diagnostic: one byte of a physical RAM bank, whatever the

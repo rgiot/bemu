@@ -980,10 +980,17 @@ impl<V: GaKind> Ga<V> {
         self.rgb
     }
 
+    /// A ROM is paged at the Z80's address: the lower one in its quarter (the first, or on
+    /// the CPC+ the one RMR2's bits 4-3 give, 3 meaning the first), the upper one in the last.
     #[inline(always)]
     fn rom(&self) -> bool {
-        (!self.lower_rom_off && !self.inputs().a15() && !self.inputs().a14())
-            || (!self.upper_rom_off && self.inputs().a15() && self.inputs().a14())
+        let quarter = u8::from(self.inputs().a15()) << 1 | u8::from(self.inputs().a14());
+        let lower_quarter = self.plus.get().map_or(0, |plus| match plus.video.rmr2 >> 3 & 3 {
+            3 => 0,
+            quarter => quarter,
+        });
+        (!self.lower_rom_off && quarter == lower_quarter)
+            || (!self.upper_rom_off && quarter == 3)
     }
 
     /// Whether the lower and the upper ROMs are paged in (the RMR's bits 2 and 3, as latched).
@@ -1708,5 +1715,42 @@ impl<V: GaKind> Chip for Ga<V> {
     /// its period (see `video::RESET_PERIOD`).
     fn reset(&mut self) {
         self.align(crate::video::RESET_PERIOD);
+    }
+}
+
+#[cfg(test)]
+mod test {
+    use super::*;
+
+    /// The Z80 reads `address`: whether /ROMEN falls.
+    fn romen_low<V: GaKind>(ga: &mut Ga<V>, address: u16) -> bool {
+        ga.give_inputs(Pins {
+            mreq_n: false,
+            rd_n: false,
+            a15: address & 0x8000 != 0,
+            a14: address & 0x4000 != 0,
+            ..Pins::default()
+        });
+        ga.drive_outputs();
+        !ga.get_pin(GaPin::Neg_ROMEN)
+    }
+
+    /// The lower ROM is where RMR2 puts it on the CPC+ (bits 4-3: the quarter, 3 the first):
+    /// /ROMEN falls there, not in the first quarter, which the RAM answers.
+    #[test]
+    fn the_lower_rom_is_in_the_quarter_rmr2_gives() {
+        let mut ga = Ga::<PlusAsicGa>::default();
+        ga.load_roms_paged(Some(true), Some(false));
+        assert!(romen_low(&mut ga, 0x0000));
+        assert!(!romen_low(&mut ga, 0x4000));
+        ga.plus_mut().unwrap().video.rmr2 = 1 << 3;
+        assert!(!romen_low(&mut ga, 0x0000));
+        assert!(romen_low(&mut ga, 0x4000));
+        ga.plus_mut().unwrap().video.rmr2 = 3 << 3;
+        assert!(romen_low(&mut ga, 0x0000));
+        // a CPC: the lower ROM is in the first quarter
+        let mut ga = Ga::<Ga40010>::default();
+        ga.load_roms_paged(Some(true), Some(false));
+        assert!(romen_low(&mut ga, 0x0000) && !romen_low(&mut ga, 0x4000));
     }
 }
