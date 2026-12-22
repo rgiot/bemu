@@ -2802,9 +2802,11 @@ impl ReadDataChip for Z80 {}
 impl Chip for Z80 {
     type PinType = Z80Pin;
 
+    #[inline(always)]
     fn pins_buffer_mut(&mut self) -> &mut PinsBuffer {
         &mut self.pins
     }
+    #[inline(always)]
     fn pins_buffer(&self) -> &PinsBuffer {
         &self.pins
     }

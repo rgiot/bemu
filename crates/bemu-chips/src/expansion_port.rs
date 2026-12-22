@@ -324,10 +324,12 @@ impl Chip for ExpansionPort {
         self.devices = devices;
     }
 
+    #[inline(always)]
     fn pins_buffer_mut(&mut self) -> &mut PinsBuffer {
         &mut self.pins
     }
 
+    #[inline(always)]
     fn pins_buffer(&self) -> &PinsBuffer {
         &self.pins
     }
@@ -458,20 +460,20 @@ impl ExpansionPort {
     /// electrical levels), for the cards' tests.
     pub fn tick_with(&mut self, cpc: CpcSide) {
         self.save_pins_state();
-        self.set_pins([
-            (ExpansionPin::Neg_MREQ, cpc.mreq),
-            (ExpansionPin::Neg_M1, cpc.m1),
-            (ExpansionPin::Neg_RFSH, cpc.rfsh),
-            (ExpansionPin::Neg_IORQ, cpc.iorq),
-            (ExpansionPin::Neg_RD, cpc.rd),
-            (ExpansionPin::Neg_WR, cpc.wr),
-            (ExpansionPin::Neg_HALT, cpc.halt),
-            (ExpansionPin::Neg_BUSAK, cpc.busak),
-            (ExpansionPin::Neg_ROMEN, cpc.romen),
-            (ExpansionPin::Neg_RAMRD, cpc.ramrd),
-            (ExpansionPin::CURSOR, cpc.cursor),
-            (ExpansionPin::CLK4, cpc.clk4),
-        ]);
+        bemu_base::set_pins!(self, ExpansionPin;
+            Neg_MREQ => cpc.mreq,
+            Neg_M1 => cpc.m1,
+            Neg_RFSH => cpc.rfsh,
+            Neg_IORQ => cpc.iorq,
+            Neg_RD => cpc.rd,
+            Neg_WR => cpc.wr,
+            Neg_HALT => cpc.halt,
+            Neg_BUSAK => cpc.busak,
+            Neg_ROMEN => cpc.romen,
+            Neg_RAMRD => cpc.ramrd,
+            CURSOR => cpc.cursor,
+            CLK4 => cpc.clk4,
+        );
         self.set_byte_on_pins(ExpansionPin::A0, cpc.address as u8);
         self.set_byte_on_pins(ExpansionPin::A8, (cpc.address >> 8) as u8);
         self.set_byte_on_pins(ExpansionPin::D0, cpc.data);
@@ -772,10 +774,12 @@ impl Chip for PrinterPort {
         self.save_pins_state();
     }
 
+    #[inline(always)]
     fn pins_buffer_mut(&mut self) -> &mut PinsBuffer {
         &mut self.pins
     }
 
+    #[inline(always)]
     fn pins_buffer(&self) -> &PinsBuffer {
         &self.pins
     }

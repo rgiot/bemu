@@ -744,10 +744,12 @@ impl<K: PpiKind> Chip for Ppi<K> {
     }
 
     /// The buffer that encodes the current state of the pin (previous, current) (writeable)
+    #[inline(always)]
     fn pins_buffer_mut(&mut self) -> &mut PinsBuffer {
         &mut self.pins
     }
     /// The buffer that encodes the current state of the pin (previous, current) (readable)
+    #[inline(always)]
     fn pins_buffer(&self) -> &PinsBuffer {
         &self.pins
     }

@@ -218,10 +218,12 @@ impl Core {
         }
     }
 
+    #[inline(always)]
     pub(super) fn set_pin(&mut self, pin: CrtcPin, value: bool) {
         self.pins.set(pin.into(), value);
     }
 
+    #[inline(always)]
     pub(super) fn get_pin(&self, pin: CrtcPin) -> bool {
         self.pins.get(pin.into())
     }

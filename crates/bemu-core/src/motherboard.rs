@@ -1016,7 +1016,7 @@ impl<V: VideoChips> Board<V> {
         // the Gate Array's /ROMEN and /RAMRD: a memory read, from a ROM or from the RAM
         let (romen, ramrd) = self.video.ga_memory_pins();
         let cursor = self.video.crtc().cursor();
-        let Some(port) = &mut self.expansion_port else {
+        let Some(port) = self.expansion_port.as_deref_mut() else {
             return;
         };
         let cpu = &self.cpu;
@@ -1025,20 +1025,23 @@ impl<V: VideoChips> Board<V> {
         port.set_byte_on_pins(ExpansionPin::A0, address as u8);
         port.set_byte_on_pins(ExpansionPin::A8, (address >> 8) as u8);
         port.set_byte_on_pins(ExpansionPin::D0, cpu.get_data_from_pins());
-        port.set_pins([
-            (ExpansionPin::Neg_MREQ, cpu.get_pin(Z80Pin::Neg_MREQ)),
-            (ExpansionPin::Neg_M1, cpu.get_pin(Z80Pin::Neg_M1)),
-            (ExpansionPin::Neg_RFSH, cpu.get_pin(Z80Pin::Neg_RFSH)),
-            (ExpansionPin::Neg_IORQ, cpu.get_pin(Z80Pin::Neg_IORQ)),
-            (ExpansionPin::Neg_RD, cpu.get_pin(Z80Pin::Neg_RD)),
-            (ExpansionPin::Neg_WR, cpu.get_pin(Z80Pin::Neg_WR)),
-            (ExpansionPin::Neg_HALT, cpu.get_pin(Z80Pin::Neg_HALT)),
-            (ExpansionPin::Neg_BUSAK, cpu.get_pin(Z80Pin::Neg_BUSACK)),
-            (ExpansionPin::Neg_ROMEN, romen),
-            (ExpansionPin::Neg_RAMRD, ramrd),
-            (ExpansionPin::CURSOR, cursor),
-            (ExpansionPin::CLK4, cpu.get_pin(Z80Pin::Neg_CLK)),
-        ]);
+        sync_pins(
+            cpu,
+            &[
+                Z80Pin::Neg_MREQ, Z80Pin::Neg_M1, Z80Pin::Neg_RFSH, Z80Pin::Neg_IORQ,
+                Z80Pin::Neg_RD, Z80Pin::Neg_WR, Z80Pin::Neg_HALT, Z80Pin::Neg_BUSACK,
+                Z80Pin::Neg_CLK,
+            ],
+            port,
+            &[
+                ExpansionPin::Neg_MREQ, ExpansionPin::Neg_M1, ExpansionPin::Neg_RFSH,
+                ExpansionPin::Neg_IORQ, ExpansionPin::Neg_RD, ExpansionPin::Neg_WR,
+                ExpansionPin::Neg_HALT, ExpansionPin::Neg_BUSAK, ExpansionPin::CLK4,
+            ],
+        );
+        // the Gate Array's /ROMEN and /RAMRD, the CRTC's CURSOR
+        bemu_base::set_pins!(port, ExpansionPin;
+            Neg_ROMEN => romen, Neg_RAMRD => ramrd, CURSOR => cursor);
         port.tick();
         // /NMI: the CPU latches its falling edge
         self.cpu.set_nmi_line(port.get_pin(ExpansionPin::Neg_NMI));

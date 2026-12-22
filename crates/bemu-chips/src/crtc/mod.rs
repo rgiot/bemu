@@ -882,6 +882,7 @@ impl<C: CrtcChip> Crtc<C> {
     /// MA and RA are variables manipulated during the process
     /// they are directly wired to the pin; this fonction replicate them here
     /// should not be called outside of Crtc. Public only for test reasons
+    #[inline]
     pub fn set_address_on_pins(&mut self) {
         self.set_value_in_pins(
             self.core.crtc_vma,
@@ -1058,9 +1059,11 @@ impl<C: CrtcChip> Crtc<C> {
 impl<C: CrtcChip> Chip for Crtc<C> {
     type PinType = CrtcPin;
 
+    #[inline(always)]
     fn pins_buffer_mut(&mut self) -> &mut PinsBuffer {
         &mut self.core.pins
     }
+    #[inline(always)]
     fn pins_buffer(&self) -> &PinsBuffer {
         &self.core.pins
     }
@@ -1117,6 +1120,7 @@ impl<C: CrtcChip> AddressChip for Crtc<C> {
 }
 impl<C: CrtcChip> ReadAddressChip for Crtc<C> {
     /// CCLK as to be negated
+    #[inline]
     fn get_address_from_pins(&self) -> u16 {
         let addr = self.get_value_from_pins(Self::pins_address());
         addr ^ 1

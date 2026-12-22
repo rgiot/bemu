@@ -429,9 +429,11 @@ impl ReadDataChip for UpperRomSelector {}
 impl Chip for UpperRomSelector {
     type PinType = UpperRomSelectorPin;
 
+    #[inline(always)]
     fn pins_buffer_mut(&mut self) -> &mut PinsBuffer {
         &mut self.pins
     }
+    #[inline(always)]
     fn pins_buffer(&self) -> &PinsBuffer {
         &self.pins
     }

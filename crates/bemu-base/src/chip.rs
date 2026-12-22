@@ -7,17 +7,19 @@ pub struct PinsBuffer(pub u64, pub u64);
 
 impl PinsBuffer {
     /// The current state of the pins, one bit per pin.
+    #[inline(always)]
     pub fn current(&self) -> u64 {
         self.1
     }
 
+    #[inline(always)]
     pub fn current_mut(&mut self) -> &mut u64 {
         &mut self.1
     }
 
     /// Set the current level of `pin` (one bit), the others kept: what [`Chip::set_pin`] does,
     /// for a part of a chip that keeps its pins (the CRTC's core).
-    #[inline]
+    #[inline(always)]
     pub fn set(&mut self, pin: u64, value: bool) {
         // Every `PinType` enum variant is defined as a single-bit value by
         // construction (`1 << n`) - this is a guard against a future enum
@@ -33,7 +35,7 @@ impl PinsBuffer {
     }
 
     /// The current level of `pin` (one bit): what [`Chip::get_pin`] reads.
-    #[inline]
+    #[inline(always)]
     pub fn get(&self, pin: u64) -> bool {
         // See `set`'s comment just above - same reasoning.
         debug_assert_eq!(pin.count_ones(), 1);
@@ -54,6 +56,36 @@ impl From<(u64, u64)> for PinsBuffer {
     fn from(from: (u64, u64)) -> Self {
         Self(from.0, from.1)
     }
+}
+
+/// Set several pins of a chip at once, in one write of its pin word:
+/// `set_pins!(chip, GaPin; CCLK => level, PHI => level, ...)`. The pins' mask and each pin's
+/// shift are constants, so each level costs a shift and an OR (the levels are `bool`s).
+#[macro_export]
+macro_rules! set_pins {
+    ($chip:expr, $pin_type:ident; $($pin:ident => $level:expr),+ $(,)?) => {{
+        const MASK: u64 = 0 $(| $pin_type::$pin as u64)+;
+        let bits: u64 = 0 $(| (u64::from($level) << ($pin_type::$pin as u64).trailing_zeros()))+;
+        let word = &mut $crate::chip::Chip::pins_buffer_mut($chip).1;
+        *word = (*word & !MASK) | bits;
+    }};
+}
+
+/// Named readers of some pins on a one-word view of a chip's pins (`struct View(u64)`):
+/// `pin_view!(View, GaPin; m1_n: Neg_M1, hsync: HSYNC)` gives `view.m1_n()`, `view.hsync()`.
+#[macro_export]
+macro_rules! pin_view {
+    ($view:ident, $pin_type:ident; $($name:ident: $pin:ident),+ $(,)?) => {
+        impl $view {
+            $(
+                #[inline(always)]
+                #[allow(dead_code)]
+                fn $name(self) -> bool {
+                    self.0 & $pin_type::$pin as u64 != 0
+                }
+            )+
+        }
+    };
 }
 
 /// Each chip of the machine must implement this trait
@@ -90,43 +122,29 @@ pub trait Chip {
     /// Set the boolean value to the selected pin of the chip
     /// panic if the pin does not exists
     /// panic if the pin is read only
-    #[inline]
+    #[inline(always)]
     fn set_pin(&mut self, pin: Self::PinType, value: bool) {
         self.pins_buffer_mut().set(pin.into(), value);
     }
 
-    /// Set several pins at once: their mask and their levels are gathered, then the word is
-    /// written once. With the pins constant (the usual case) the mask is folded at compile
-    /// time and each level costs a shift and an OR, with no branch. (The pin-to-pin copies
-    /// between two chips are [`sync_pins`]'s.)
     #[inline(always)]
-    fn set_pins<const N: usize>(&mut self, levels: [(Self::PinType, bool); N]) {
-        let (mut mask, mut bits) = (0_u64, 0_u64);
-        for (pin, level) in levels {
-            let pin: u64 = pin.into();
-            debug_assert_eq!(pin.count_ones(), 1);
-            mask |= pin;
-            bits |= pin & u64::from(level).wrapping_neg();
-        }
-        let buffer = &mut self.pins_buffer_mut().1;
-        *buffer = (*buffer & !mask) | bits;
-    }
-
     fn off(&mut self, pin: Self::PinType) {
         self.set_pin(pin, false);
     }
+    #[inline(always)]
     fn on(&mut self, pin: Self::PinType) {
         self.set_pin(pin, true);
     }
 
     /// Get the boolean value of the selected pin of the chip
     /// panic if the pin does not exists
-    #[inline]
+    #[inline(always)]
     fn get_pin(&self, pin: Self::PinType) -> bool {
         self.pins_buffer().get(pin.into())
     }
 
     /// Check if the pin is in a up front state
+    #[inline(always)]
     fn is_upfront(&self, pin: Self::PinType) -> bool {
         let pin: u64 = pin.into();
 
@@ -143,6 +161,7 @@ pub trait Chip {
     }
 
     /// Check if the pin is in a down front state
+    #[inline(always)]
     fn is_downfront(&self, pin: Self::PinType) -> bool {
         let pin: u64 = pin.into();
 
@@ -163,12 +182,14 @@ pub trait Chip {
     /// where none of its source chips changed at all, since every
     /// destination it writes is purely driven by those sources - see that
     /// function's own comment for the full reasoning.
+    #[inline(always)]
     fn any_pin_changed(&self) -> bool {
         let &PinsBuffer(previous, current) = self.pins_buffer();
         previous != current
     }
 
     /// Force the pin to be in front_down state (workaround because of the difference of speec d between chips)
+    #[inline(always)]
     fn force_front_down(&mut self, pin: Self::PinType) {
         let pin: u64 = pin.into();
 
@@ -180,6 +201,7 @@ pub trait Chip {
 
     /// Force to save all the bits of the current state to test is_front and so on
     /// (this is call at the syncing step in the motherboard code)
+    #[inline(always)]
     fn save_pins_state(&mut self) {
         let buffer = self.pins_buffer_mut();
         buffer.0 = buffer.1;
@@ -187,6 +209,7 @@ pub trait Chip {
 
     /// Set the provided value in the provided list of pins. Pin index corresponds to the reversed number [bn, bn-1, ... b1, b0]
     /// panic if the number is larger
+    #[inline]
     fn set_value_in_pins<V>(&mut self, mut value: V, pins: &[Self::PinType])
     where
         V: num::Integer + num::cast::ToPrimitive + num::cast::FromPrimitive,
@@ -205,6 +228,7 @@ pub trait Chip {
         //  assert!(value.to_usize().unwrap() == 0);
     }
 
+    #[inline]
     fn get_value_from_pins(&self, pins: &[Self::PinType]) -> u16 {
         debug_assert!(pins.len() <= 16);
 
@@ -221,6 +245,7 @@ pub trait Chip {
 
     /// Puts `byte` on eight pins in a row: bit 0 on `low`, bit 7 on the seventh pin above it
     /// (one mask, for a bus a chip takes in on every tick).
+    #[inline(always)]
     fn set_byte_on_pins(&mut self, low: Self::PinType, byte: u8) {
         let shift = low.into().trailing_zeros();
         debug_assert!(shift <= 56);
@@ -229,10 +254,12 @@ pub trait Chip {
     }
 
     /// The byte on eight pins in a row (see [`Self::set_byte_on_pins`]).
+    #[inline(always)]
     fn byte_on_pins(&self, low: Self::PinType) -> u8 {
         (self.pins_buffer().1 >> low.into().trailing_zeros()) as u8
     }
 
+    #[inline]
     fn get_8bit_value_from_pins(&self, pins: &[Self::PinType]) -> u8 {
         (self.get_value_from_pins(pins) & 0xff) as u8
     }
@@ -250,6 +277,7 @@ pub trait AddressChip: Chip {
 
 pub trait ReadDataChip: DataChip {
     /// Get the value from the appropriate pins
+    #[inline]
     fn get_data_from_pins(&self) -> u8 {
         self.get_8bit_value_from_pins(Self::pins_data())
     }
@@ -257,6 +285,7 @@ pub trait ReadDataChip: DataChip {
 
 pub trait ReadAddressChip: AddressChip {
     /// Get the provided address from the appropriate pins
+    #[inline]
     fn get_address_from_pins(&self) -> u16 {
         self.get_value_from_pins(Self::pins_address())
     }
@@ -264,6 +293,7 @@ pub trait ReadAddressChip: AddressChip {
 
 pub trait WriteDataChip: DataChip {
     /// Set the value on the appropriate pins
+    #[inline]
     fn set_data_on_pins(&mut self, addr: u8) {
         self.set_value_in_pins(addr, Self::pins_data());
     }
@@ -271,6 +301,7 @@ pub trait WriteDataChip: DataChip {
 
 pub trait WriteAddressChip: AddressChip {
     /// Set the provided address on the appropriate pins
+    #[inline]
     fn set_address_on_pins(&mut self, addr: u16) {
         self.set_value_in_pins(addr, Self::pins_address());
     }
@@ -288,6 +319,7 @@ pub trait Activable: Chip {
     /// Return true if the chip is activated (and thus its specific logic expect the wired pins one has to be executed)
     /// Currently activation is done with the font of the chip. it means that we executae the behavior of the chip in one row
     /// even if it takes several cycles of the Gate array chip that is emulated independnetly
+    #[inline]
     fn is_activated(&self) -> bool {
         if Self::activated_at_up_front() {
             self.is_upfront(Self::clock_pin())
@@ -413,15 +445,20 @@ mod test {
         );
     }
 
-    /// `set_pins` sets the pins listed, keeps the others.
+    /// `set_pins!` writes the pins listed, keeps the others; `pin_view!` reads them back.
     #[test]
-    fn set_pins_sets_the_pins_listed_only() {
+    fn the_pin_macros_write_and_read_the_pins_listed() {
+        #[derive(Clone, Copy)]
+        struct View(u64);
+        crate::pin_view!(View, MyChipPin; a: A, c: C);
         let mut chip = MyChip::default();
-        chip.set_pin(MyChipPin::C, true);
-        chip.set_pins([(MyChipPin::A, true), (MyChipPin::B, false)]);
-        assert_eq!(chip.pins.1, 0b101);
-        chip.set_pins([(MyChipPin::A, false), (MyChipPin::B, true)]);
+        chip.set_pin(MyChipPin::B, true);
+        crate::set_pins!(&mut chip, MyChipPin; A => true, C => false);
+        assert_eq!(chip.pins.1, 0b011);
+        crate::set_pins!(&mut chip, MyChipPin; A => false, C => true);
         assert_eq!(chip.pins.1, 0b110);
+        let view = View(chip.pins.1);
+        assert!(!view.a() && view.c());
     }
 
     #[test]
