@@ -14,6 +14,31 @@ impl PinsBuffer {
     pub fn current_mut(&mut self) -> &mut u64 {
         &mut self.1
     }
+
+    /// Set the current level of `pin` (one bit), the others kept: what [`Chip::set_pin`] does,
+    /// for a part of a chip that keeps its pins (the CRTC's core).
+    #[inline]
+    pub fn set(&mut self, pin: u64, value: bool) {
+        // Every `PinType` enum variant is defined as a single-bit value by
+        // construction (`1 << n`) - this is a guard against a future enum
+        // gaining a non-single-bit variant by mistake, not something that
+        // needs re-checking on every one of the millions of pin accesses a
+        // single Z80 instruction makes. `debug_assert` keeps the check for
+        // tests/debug builds while not paying for it in `--release`, where
+        // this was a real (non-debug) `assert!` - see the architecture/perf
+        // review in [[project_cpu_tick_performance]].
+        debug_assert_eq!(pin.count_ones(), 1);
+        // all the other bits kept, this one set to `value`, without a branch
+        self.1 = (self.1 & !pin) | (pin & u64::from(value).wrapping_neg());
+    }
+
+    /// The current level of `pin` (one bit): what [`Chip::get_pin`] reads.
+    #[inline]
+    pub fn get(&self, pin: u64) -> bool {
+        // See `set`'s comment just above - same reasoning.
+        debug_assert_eq!(pin.count_ones(), 1);
+        self.1 & pin != 0
+    }
 }
 
 impl fmt::Debug for PinsBuffer {
@@ -65,22 +90,9 @@ pub trait Chip {
     /// Set the boolean value to the selected pin of the chip
     /// panic if the pin does not exists
     /// panic if the pin is read only
+    #[inline]
     fn set_pin(&mut self, pin: Self::PinType, value: bool) {
-        let pin: u64 = pin.into();
-        use std::ops::Not;
-        // Every `PinType` enum variant is defined as a single-bit value by
-        // construction (`1 << n`) - this is a guard against a future enum
-        // gaining a non-single-bit variant by mistake, not something that
-        // needs re-checking on every one of the millions of pin accesses a
-        // single Z80 instruction makes. `debug_assert` keeps the check for
-        // tests/debug builds while not paying for it in `--release`, where
-        // this was a real (non-debug) `assert!` - see the architecture/perf
-        // review in [[project_cpu_tick_performance]].
-        debug_assert_eq!(pin.count_ones(), 1);
-
-        let buffer = &mut self.pins_buffer_mut().1;
-        // all the other bits kept, this one set to `value`, without a branch
-        *buffer = (*buffer & pin.not()) | (pin & u64::from(value).wrapping_neg());
+        self.pins_buffer_mut().set(pin.into(), value);
     }
 
     fn off(&mut self, pin: Self::PinType) {
@@ -92,21 +104,16 @@ pub trait Chip {
 
     /// Get the boolean value of the selected pin of the chip
     /// panic if the pin does not exists
+    #[inline]
     fn get_pin(&self, pin: Self::PinType) -> bool {
-        let pin: u64 = pin.into();
-
-        // See `set_pin`'s comment just above - same reasoning.
-        debug_assert_eq!(pin.count_ones(), 1);
-
-        let current = &self.pins_buffer().1;
-        0 != (current & pin)
+        self.pins_buffer().get(pin.into())
     }
 
     /// Check if the pin is in a up front state
     fn is_upfront(&self, pin: Self::PinType) -> bool {
         let pin: u64 = pin.into();
 
-        // See `set_pin`'s comment - same reasoning: the chips' ticks call
+        // See `PinsBuffer::set`'s comment - same reasoning: the chips' ticks call
         // this on every `Motherboard::tick()`, the hottest path.
         debug_assert_eq!(pin.count_ones(), 1);
 

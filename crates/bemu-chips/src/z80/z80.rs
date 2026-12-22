@@ -2395,7 +2395,9 @@ impl Z80 {
     }
 
     /// The level of the /NMI pin: its falling edge is latched, the NMI taken at the end of the
-    /// instruction.
+    /// instruction. (The pin's input, not `set_pin`: the Z80's NMI flip-flop is set by the edge
+    /// itself, between its clocks too, so the latch is done as the level arrives; one taken on
+    /// the T-states would miss a pulse shorter than a T-state.)
     pub fn set_nmi_line(&mut self, level: bool) {
         if !level && self.get_pin(Z80Pin::Neg_NMI) {
             self.nmi_pending = true;

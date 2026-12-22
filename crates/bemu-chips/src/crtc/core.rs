@@ -219,15 +219,11 @@ impl Core {
     }
 
     pub(super) fn set_pin(&mut self, pin: CrtcPin, value: bool) {
-        let pin: u64 = pin.into();
-        let buffer = self.pins.current_mut();
-        *buffer = (*buffer & !pin) | (pin & u64::from(value).wrapping_neg());
+        self.pins.set(pin.into(), value);
     }
 
-
-
     pub(super) fn get_pin(&self, pin: CrtcPin) -> bool {
-        self.pins.1 & u64::from(pin) != 0
+        self.pins.get(pin.into())
     }
 
     /// The HSYNC runs, inside the chip. The HS pin shows it some ticks later (see
