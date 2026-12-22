@@ -2,7 +2,7 @@
 
 use std::any::Any;
 
-use bemu_chips::joystick_port::{JoystickPortDevice, Pointer};
+use bemu_input::joystick_port::{JoystickPortDevice, Pointer};
 
 /// The T-states of one AMX step: the mouse sends a direction for 1/300 s for each step (the
 /// AMX's software counts the directions it sees on each of the firmware's interrupts).
@@ -110,7 +110,7 @@ impl JoystickPortDevice for AmxMouse {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bemu_chips::joystick_port::{PICTURE_LINES, PICTURE_MODE1_PIXELS};
+    use bemu_input::joystick_port::{PICTURE_LINES, PICTURE_MODE1_PIXELS};
 
     const STEP: u64 = STEP_T_STATES;
 

@@ -25,9 +25,9 @@ use crate::commands::{
 use bemu_chips::crtc::CrtcType;
 use bemu_media::disc_image::split_disc_spec;
 use bemu_chips::fdc::FdcDrive;
-use bemu_chips::keyboard::CpcKey;
+use bemu_input::keyboard::CpcKey;
 #[cfg(test)]
-use bemu_chips::keyboard::KeyboardLayout;
+use bemu_input::keyboard::KeyboardLayout;
 use bemu_core::monitor::{AnyMonitor, Monitor};
 use bemu_core::motherboard::{Motherboard, MotherboardBuilder};
 use crate::shakerland::Manifest;
@@ -1783,7 +1783,7 @@ fn find_case_insensitive(path: &Path) -> Option<PathBuf> {
         .map(|entry| entry.path())
 }
 
-pub use bemu_chips::keyboard::keys_of_char;
+pub use bemu_input::keyboard::keys_of_char;
 
 
 pub use bemu_basic::typist::{keys_of, keys_of_text};

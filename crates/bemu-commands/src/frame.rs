@@ -16,7 +16,7 @@ use bemu_basic::basic_program;
 use bemu_core::monitor::AnyMonitor;
 #[cfg(test)]
 use bemu_core::monitor::Monitor;
-use bemu_core::motherboard::Motherboard;
+use bemu_core::motherboard::{IoWriteNotes, Motherboard, RunEnd};
 use bemu_display::overlay::Overlay;
 
 /// The T-states of a PAL frame (312 lines of 64 µs).
@@ -44,11 +44,8 @@ pub fn step_video(motherboard: &mut Motherboard, monitor: &mut dyn AnyMonitor) -
 /// light sensor on the joystick port then sees (the frame it completed, if any). A replay (a step
 /// back) runs the same.
 pub fn step_instruction(motherboard: &mut Motherboard, monitor: &mut dyn AnyMonitor) -> Option<RgbImage> {
-    let frame = step_video(motherboard, monitor);
-    if let Some(device) = motherboard.joystick_port_mut() {
-        device.beam(monitor.screen());
-    }
-    frame
+    // (as above: the board's loop, compiled for this monitor)
+    monitor.step_instruction(motherboard)
 }
 
 /// Whether `motherboard` can run a frame without its picture: not with a light sensor on its
@@ -64,7 +61,7 @@ pub fn can_run_unseen(motherboard: &Motherboard) -> bool {
 
 /// The beam position (line since the frame started, NOP in the line: a raster breakpoint's) of
 /// the point `at` of the picture shown (fractions of its width and height, as a mouse's
-/// [`Pointer::at`](bemu_chips::joystick_port::Pointer::at)), seen through the glass of `display`
+/// [`Pointer::at`](bemu_input::joystick_port::Pointer::at)), seen through the glass of `display`
 /// curved `curvature` times (the curve undone). `None` off the picture or the glass.
 pub fn beam_of_pointer(
     at: (f32, f32),
@@ -84,13 +81,7 @@ pub fn beam_of_pointer(
 /// interrupts go on): frames nobody sees. Their I/O writes are dropped, as there is no beam
 /// to note them at.
 pub fn run_unseen(motherboard: &mut Motherboard, t_states: usize) {
-    motherboard.set_video(false);
-    let end = motherboard.t_state_counter().value() + t_states;
-    while motherboard.t_state_counter().value() < end {
-        motherboard.execute_next_opcode_no_video();
-    }
-    motherboard.take_io_writes().for_each(drop);
-    motherboard.set_video(true);
+    motherboard.run_unseen(t_states);
 }
 
 /// Whether `debugger` sees the next instruction of `motherboard`: when it is active, or when
@@ -129,6 +120,7 @@ fn run_frame_once(
     max_t_states: usize,
 ) -> Option<RgbImage> {
     let start = motherboard.t_state_counter().value();
+    let end = start.saturating_add(max_t_states);
     if let Some(debugger) = debugger.as_deref_mut() {
         debugger.before_running(motherboard);
     }
@@ -136,6 +128,18 @@ fn run_frame_once(
     while frame.is_none() {
         // decided before the instruction: a trigger it fires is gone after it
         let followed = debugger.as_deref().is_some_and(|d| follows(d, motherboard));
+        if !followed {
+            // nobody looks at each instruction: the board runs them to the frame, stopping only
+            // for a trigger on the PC (fired then: the debugger may follow the next ones). (The
+            // debugger, not called meanwhile, cannot become active in between.)
+            let notes = overlay.as_deref_mut().map(|overlay| overlay as &mut dyn IoWriteNotes);
+            match monitor.run_to_frame(motherboard, notes, end) {
+                RunEnd::Frame(picture) => frame = Some(picture),
+                RunEnd::Trigger => {}
+                RunEnd::OutOfTime => return None,
+            }
+            continue;
+        }
         frame = step_instruction(motherboard, monitor);
         if let Some(overlay) = overlay.as_deref_mut() {
             note_io_writes(overlay, motherboard, monitor);
@@ -1160,7 +1164,7 @@ mod test {
     /// seeing the beam (the replay draws on the run's monitor, as the frontends').
     #[test]
     fn a_replay_does_what_the_run_did() {
-        use bemu_chips::keyboard::CpcKey;
+        use bemu_input::keyboard::CpcKey;
         let mut machine = bemu_core::motherboard::MotherboardBuilder::default()
             .plug_gunstick()
             .build();
@@ -1173,7 +1177,7 @@ mod test {
             machine.write_byte(address, 0xf0);
         }
         // the gun aimed at the middle of the picture, its trigger held
-        machine.pointer(&bemu_chips::joystick_port::Pointer {
+        machine.pointer(&bemu_input::joystick_port::Pointer {
             buttons: [true, false, false],
             at: Some((0.5, 0.5)),
             ..Default::default()
@@ -1305,7 +1309,7 @@ mod test {
         assert!(once.0 < here.0 && here.0 - once.0 < 100, "{once:?} for {here:?}");
         let twice = back(&mut debugger, &mut machine);
         assert!(twice.0 < once.0 && once.0 - twice.0 < 100, "{twice:?} for {once:?}");
-        let mut forward = |machine: &mut Motherboard| {
+        let forward = |machine: &mut Motherboard| {
             step_instruction(machine, &mut Monitor::default());
             (machine.t_state_counter().value(), machine.state_hash())
         };

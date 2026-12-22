@@ -112,7 +112,7 @@ fn what_the_host_changed_comes_back_from_the_thinned_past() {
     seen.extend(run_seen(&mut timeline, &mut machine, 2));
     machine
         .keyboard_mut()
-        .set_pressed(bemu_chips::keyboard::CpcKey::Space, true);
+        .set_pressed(bemu_input::keyboard::CpcKey::Space, true);
     let pressed = now(&machine);
     seen.extend(run_seen(&mut timeline, &mut machine, 60));
     let at = |t: usize| timeline.checkpoints.iter().find(|c| c.t_state == t).unwrap();
@@ -887,7 +887,7 @@ fn a_seek_near_the_last_one_starts_from_what_it_met() {
 /// again, the future stays kept, and once at the present the runs make checkpoints again.
 #[test]
 fn a_run_in_the_past_replays_the_keys_pressed_then() {
-    use bemu_chips::keyboard::CpcKey;
+    use bemu_input::keyboard::CpcKey;
     let mut machine = Motherboard::default();
     let mut timeline = Timeline::default();
     let mut count = 0;

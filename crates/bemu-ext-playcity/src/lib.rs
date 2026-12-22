@@ -556,7 +556,7 @@ mod test {
             rd: false,
             ..idle(false)
         });
-        assert_eq!(port.driven_data(), Some(0x20));
+        assert_eq!(port.driven_byte(ExpansionPin::D0), Some(0x20));
         port.tick_with(idle(false));
         assert!(
             port.get_pin(ExpansionPin::Neg_INT),

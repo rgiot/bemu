@@ -49,3 +49,33 @@ fn tick_throughput() {
         elapsed.as_nanos() as f64 / MEASURED_TICKS as f64
     );
 }
+
+/// The machine as the frontends run it, frames nobody sees (`bemu::frame::run_unseen`): the
+/// board runs its own loop, instruction after instruction, the host taking it back once per
+/// call. Same NOP machine as [`tick_throughput`], for the same 50 million ticks (12.5 million
+/// T-states): run alone (`-- --ignored frame_throughput`) to compare with it.
+#[test]
+#[ignore = "benchmark, not a correctness check - run manually to compare before/after a perf change"]
+fn frame_throughput() {
+    let mut motherboard = MotherboardBuilder::default()
+        .disable_lower_rom()
+        .disable_upper_rom()
+        .build();
+    let nops = vec![0u8; 0x10000];
+    motherboard.write_buffer(0, &nops);
+
+    const WARMUP_T_STATES: usize = 250_000;
+    const MEASURED_T_STATES: usize = 12_500_000;
+
+    bemu::frame::run_unseen(&mut motherboard, WARMUP_T_STATES);
+    let start = Instant::now();
+    bemu::frame::run_unseen(&mut motherboard, MEASURED_T_STATES);
+    let elapsed = start.elapsed();
+
+    let ticks = (MEASURED_T_STATES * 4) as f64;
+    eprintln!(
+        "[perf_smoke] {MEASURED_T_STATES} T-states unseen in {elapsed:.3?} ({:.0} ticks/s, {:.1} ns/tick)",
+        ticks / elapsed.as_secs_f64(),
+        elapsed.as_nanos() as f64 / ticks
+    );
+}

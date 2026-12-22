@@ -3,7 +3,7 @@
 use std::any::Any;
 
 use bemu_chips::expansion_port::{ExpansionDevice, ExpansionPort};
-use bemu_chips::joystick_port::Pointer;
+use bemu_input::joystick_port::Pointer;
 
 /// The Kempston mouse: two counters the mouse's moves add to, and its buttons, read at &FBEE (X),
 /// &FBEF (Y) and &FAEF (buttons).
@@ -98,7 +98,7 @@ impl ExpansionDevice for KempstonMouse {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bemu_chips::joystick_port::{PICTURE_LINES, PICTURE_MODE1_PIXELS};
+    use bemu_input::joystick_port::{PICTURE_LINES, PICTURE_MODE1_PIXELS};
 
     /// A move of `dx` mode 1 pixels, `dy` scanlines.
     fn moved(dx: f32, dy: f32) -> Pointer {

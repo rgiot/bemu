@@ -58,10 +58,13 @@ pub trait RamBankExpansion {
 /// The CPC6128-style RAM select (port &7Fxx, value `11bbbccc`: `ccc` the
 /// configuration, `bbb` the bank in 64K units, max 512K) is extended by
 /// giving meaning to address bits the base machine's own decode already
-/// ignores (see `Pal::must_execute_tick`'s `!A15 && A14` - it doesn't look
-/// at A8-A10 at all, so on a stock machine any port in &4000-&7FFF behaves
-/// identically): a card watching those same bits can layer 3 more bits of
-/// bank selection on top without conflicting with the base machine. `bbb`
+/// ignores (see `Pal::execute_tick`: A15 low and nothing else, so on a stock
+/// machine any port below &8000 behaves identically): a card watching
+/// A8-A10 can layer 3 more bits of bank selection on top without
+/// conflicting with the base machine. The card's own decode is
+/// `0xxxxbbbxxxxxxxx` (the CPC4MB's, cpcwiki): A15 low like the PAL, A14 not
+/// looked at either (programs are only advised to keep A14-A12 high, away
+/// from other hardware). `bbb`
 /// (D3-D5) becomes the *low* 3 bits of a 6-bit bank number; the *high* 3
 /// bits come from address lines A8-A10, **inverted** (a card responds when
 /// its assigned address line is driven low, standard practice for sharing
@@ -186,20 +189,23 @@ impl ReadDataChip for LargeRamExpansion {}
 impl Chip for LargeRamExpansion {
     type PinType = LargeRamExpansionPin;
 
+    #[inline(always)]
     fn pins_buffer_mut(&mut self) -> &mut PinsBuffer {
         &mut self.pins
     }
 
+    #[inline(always)]
     fn pins_buffer(&self) -> &PinsBuffer {
         &self.pins
     }
 
-    /// Same partial decode as `Pal::must_execute_tick` - a real card can
-    /// only ever see what the base machine's own (already-partial) address
-    /// decode lets through the bus in the first place.
+    /// The same partial decode as the PAL's (`Pal::execute_tick`): an I/O write with A15 low,
+    /// whatever A14 is. With another decode than the PAL's, a write through a port such as
+    /// &3EC4 would move the PAL's bank bits and leave the card's: the two halves of one bank
+    /// number.
     fn must_execute_tick(&self) -> bool {
         use LargeRamExpansionPin::*;
-        !self.get_pin(A15) && self.get_pin(A14) && self.get_pin(IOWR)
+        !self.get_pin(A15) && self.get_pin(IOWR)
     }
 
     fn execute_tick(&mut self) {
@@ -250,6 +256,17 @@ mod test {
         let mut card = LargeRamExpansion::new(64);
         select(&mut card, 0x7fff, 0b1101_1001); // ccc=001, bbb=011
         assert_eq!(card.ram_bank_high_bits(), 0);
+    }
+
+    /// A14 is not decoded, by the card as by the PAL: a write to &3Exx counts as one to &7Exx.
+    /// A15 high is not a RAM select.
+    #[test]
+    fn a14_is_not_decoded() {
+        let mut card = LargeRamExpansion::new(64);
+        select(&mut card, 0x3eff, 0b1100_0100);
+        assert_eq!(card.ram_bank_high_bits(), 1);
+        select(&mut card, 0xfdff, 0b1100_0100);
+        assert_eq!(card.ram_bank_high_bits(), 1, "A15 high: not for the card");
     }
 
     /// Successive ports 7E, 7D, 7C, ... address the next 512K blocks, per

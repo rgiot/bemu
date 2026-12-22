@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use bemu_display::display::DisplayMode;
 use bemu_core::input::{HostLayout, KeyboardMapping};
-use bemu_core::joystick::JoystickSource;
+use bemu_input::joystick::JoystickSource;
 
 /// The debug server's port (AMSpiriT's).
 pub const DEFAULT_DEBUG_PORT: u16 = crate::debugger::DEFAULT_PORT;

@@ -2395,7 +2395,9 @@ impl Z80 {
     }
 
     /// The level of the /NMI pin: its falling edge is latched, the NMI taken at the end of the
-    /// instruction.
+    /// instruction. (The pin's input, not `set_pin`: the Z80's NMI flip-flop is set by the edge
+    /// itself, between its clocks too, so the latch is done as the level arrives; one taken on
+    /// the T-states would miss a pulse shorter than a T-state.)
     pub fn set_nmi_line(&mut self, level: bool) {
         if !level && self.get_pin(Z80Pin::Neg_NMI) {
             self.nmi_pending = true;
@@ -2800,9 +2802,11 @@ impl ReadDataChip for Z80 {}
 impl Chip for Z80 {
     type PinType = Z80Pin;
 
+    #[inline(always)]
     fn pins_buffer_mut(&mut self) -> &mut PinsBuffer {
         &mut self.pins
     }
+    #[inline(always)]
     fn pins_buffer(&self) -> &PinsBuffer {
         &self.pins
     }
@@ -2922,7 +2926,10 @@ impl Z80 {
 
                 let request = self.m1_request_pin();
                 self.set_pin(request, false);
-                self.set_pin(Z80Pin::Neg_RD, false);
+                // (an interrupt acknowledge is /M1 with /IORQ: /RD stays high, no chip is read)
+                if request != Z80Pin::Neg_IORQ {
+                    self.set_pin(Z80Pin::Neg_RD, false);
+                }
                 // the operand bytes are ordinary reads: /M1 stays high (Z80 peripherals, such as
                 // a CTC watching for RETI, tell the opcodes by it)
                 self.set_pin(Z80Pin::Neg_M1, !is_m1);

@@ -2,7 +2,7 @@
 
 use std::any::Any;
 
-use bemu_chips::joystick_port::{JoystickPortDevice, Pointer, Screen};
+use bemu_input::joystick_port::{JoystickPortDevice, Pointer, Screen};
 
 /// The Gunstick, on the joystick port (matrix line 9): its trigger is bit 4 (the host's left
 /// button), its light sensor bit 1, both low when active. The sensor sees the screen where the

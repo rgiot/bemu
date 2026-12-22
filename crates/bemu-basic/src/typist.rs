@@ -4,7 +4,7 @@
 
 use std::collections::VecDeque;
 
-use bemu_chips::keyboard::{CpcKey, KeyboardLayout};
+use bemu_input::keyboard::{CpcKey, KeyboardLayout};
 use cpclib_csl::{KeyElement, SpecialKey};
 use bemu_core::motherboard::Motherboard;
 
@@ -66,7 +66,7 @@ pub enum Step {
 /// `text`'s keys, with its `\(WAIT n)` pauses (n seconds: a program's prompt to wait for).
 pub(crate) fn steps_of_text(
     text: &str,
-    layout: bemu_chips::keyboard::KeyboardLayout,
+    layout: bemu_input::keyboard::KeyboardLayout,
 ) -> Result<Vec<Step>, String> {
     const WAIT: &str = "\\(WAIT ";
     let mut steps = Vec::new();
@@ -97,7 +97,7 @@ pub(crate) fn steps_of_text(
 }
 
 impl Typist {
-    pub fn new(text: &str, at_seconds: f64, layout: bemu_chips::keyboard::KeyboardLayout) -> Self {
+    pub fn new(text: &str, at_seconds: f64, layout: bemu_input::keyboard::KeyboardLayout) -> Self {
         let keys = steps_of_text(text, layout)
             .unwrap_or_else(|e| {
                 eprintln!("--type: {e}");
@@ -121,7 +121,7 @@ impl Typist {
         text: &str,
         basic: String,
         at_seconds: f64,
-        layout: bemu_chips::keyboard::KeyboardLayout,
+        layout: bemu_input::keyboard::KeyboardLayout,
     ) -> Self {
         let mut typist = Self::new(&format!("RUN\n{text}"), at_seconds, layout);
         typist.basic = Some(basic);
@@ -136,7 +136,7 @@ impl Typist {
     pub fn when_waiting_for_a_key(
         text: &str,
         max_seconds: f64,
-        layout: bemu_chips::keyboard::KeyboardLayout,
+        layout: bemu_input::keyboard::KeyboardLayout,
     ) -> Self {
         let mut typist = Self::new(text, 0.0, layout);
         typist.waiting_for_a_key = Some((max_seconds * T_STATES_PER_SECOND as f64) as usize);
@@ -394,7 +394,7 @@ pub fn keys_of(element: &KeyElement, layout: KeyboardLayout) -> Option<Vec<CpcKe
 
 #[cfg(test)]
 mod tests {
-    use bemu_chips::keyboard::KeyboardLayout;
+    use bemu_input::keyboard::KeyboardLayout;
 
     use super::{steps_of_text, Step, T_STATES_PER_SECOND};
 

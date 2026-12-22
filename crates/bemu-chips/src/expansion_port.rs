@@ -96,6 +96,22 @@ const ADDRESS_MASK: u64 = 0xffff;
 const DATA_SHIFT: u32 = 16;
 const DATA_MASK: u64 = 0xff << DATA_SHIFT;
 
+/// The lines the CPC drives: the Z80's, the Gate Array's /ROMEN and /RAMRD, the CRTC's CURSOR.
+const CPC_LINES: u64 = ADDRESS_MASK
+    | DATA_MASK
+    | ExpansionPin::Neg_MREQ as u64
+    | ExpansionPin::Neg_M1 as u64
+    | ExpansionPin::Neg_RFSH as u64
+    | ExpansionPin::Neg_IORQ as u64
+    | ExpansionPin::Neg_RD as u64
+    | ExpansionPin::Neg_WR as u64
+    | ExpansionPin::Neg_HALT as u64
+    | ExpansionPin::Neg_BUSAK as u64
+    | ExpansionPin::Neg_ROMEN as u64
+    | ExpansionPin::Neg_RAMRD as u64
+    | ExpansionPin::CURSOR as u64
+    | ExpansionPin::CLK4 as u64;
+
 /// The lines a card drives that idle high (the open-collector ones, READY); ROMDIS, RAMDIS and
 /// LPEN idle low.
 const CARD_LINES_IDLE: u64 = ExpansionPin::Neg_INT as u64
@@ -122,53 +138,7 @@ const CARD_LINES_IDLE: u64 = ExpansionPin::Neg_INT as u64
 /// with or without the card.
 pub const LOADED_INTERRUPT_DELAY_TICKS: u8 = 1;
 
-/// A card plugged on the expansion port.
-/// What a device (a card on the expansion port, a device on the printer or the joystick port)
-/// keeps of its own state in a snapshot's BEMU chunk and in the rewind checkpoints: its
-/// registers, its RAM, its clock; not its media (an SD card's folder, a ROM file), which the
-/// machine's configuration gives again.
-pub trait DeviceState {
-    /// Its record in the BEMU chunk: 4 bytes, the device's own (not `MOBO` nor `XRAM`).
-    fn state_code(&self) -> [u8; 4];
-
-    fn save_state(&self) -> Vec<u8>;
-
-    /// Back to a state of [`DeviceState::save_state`].
-    fn restore_state(&mut self, state: &[u8]) -> Result<(), String>;
-
-    /// Whether running again from a state saved now does what the machine did: `Err` says why
-    /// not (files open on the host, a network connection), and the rewind stops there.
-    fn replayable(&self) -> Result<(), String> {
-        Ok(())
-    }
-
-    /// How many times the device changed the host's files (written, erased, renamed) so far:
-    /// a replay over one would do it again, so the rewind refuses it. Not in the state: a
-    /// restore keeps it.
-    fn host_writes(&self) -> u64 {
-        0
-    }
-
-    /// A large memory of the device (a flash, a RAM), which the rewind keeps apart, 16K by 16K
-    /// and only where written, as the CPC's RAM: [`DeviceState::save_registers`] leaves it out.
-    fn memory(&self) -> Option<&[u8]> {
-        None
-    }
-
-    fn memory_mut(&mut self) -> Option<&mut [u8]> {
-        None
-    }
-
-    /// The state without [`DeviceState::memory`] (all of it for a device without one).
-    fn save_registers(&self) -> Vec<u8> {
-        self.save_state()
-    }
-
-    /// Back to a state of [`DeviceState::save_registers`]: the memory is left as it is.
-    fn restore_registers(&mut self, state: &[u8]) -> Result<(), String> {
-        self.restore_state(state)
-    }
-}
+pub use bemu_base::device::DeviceState;
 
 /// The state of a device with a [`DeviceState::memory`]: its registers (serde, the memory
 /// skipped), then the memory.
@@ -241,6 +211,7 @@ pub fn decode_state<T: serde::de::DeserializeOwned>(state: &[u8]) -> Result<T, S
     postcard::from_bytes(state).map_err(|e| format!("a damaged device state: {e}"))
 }
 
+/// A card plugged on the expansion port.
 pub trait ExpansionDevice: Any {
     /// The machine runs again what it ran (`true`, see bemu-rewind): what the device does to
     /// the host (files written, bytes sent) is left out meanwhile.
@@ -273,7 +244,7 @@ pub trait ExpansionDevice: Any {
     }
 
     /// The host's mouse moved, once a poll (a mouse card follows it).
-    fn pointer(&mut self, _pointer: &crate::joystick_port::Pointer) {}
+    fn pointer(&mut self, _pointer: &bemu_input::joystick_port::Pointer) {}
 
     /// It follows the mouse's moves (a mouse card): the host can capture its pointer for it.
     fn relative_pointer(&self) -> bool {
@@ -339,7 +310,13 @@ impl Chip for ExpansionPort {
         true
     }
 
+    /// The CPC's side of the pins is set: the cards' lines are released, then the cards run
+    /// and pull theirs. (The board keeps the pins of the tick before with `save_pins_state`
+    /// before it sets its side, as for the Z80 and the CRTC: the edges of a tick stay seen
+    /// after it.)
     fn execute_tick(&mut self) {
+        self.pins.1 = (self.pins.1 & CPC_LINES) | CARD_LINES_IDLE;
+        self.data_driven = false;
         let mut devices = std::mem::take(&mut self.devices);
         for device in &mut devices {
             device.tick(self);
@@ -347,12 +324,21 @@ impl Chip for ExpansionPort {
         self.devices = devices;
     }
 
+    #[inline(always)]
     fn pins_buffer_mut(&mut self) -> &mut PinsBuffer {
         &mut self.pins
     }
 
+    #[inline(always)]
     fn pins_buffer(&self) -> &PinsBuffer {
         &self.pins
+    }
+
+    /// The cards' side: their lines (released, they idle on their pull-ups), and D0-D7 while a
+    /// card drives them (see [`Self::drive_data`]). The CPC's lines are the board's.
+    #[inline(always)]
+    fn driven_pins(&self) -> u64 {
+        !CPC_LINES | if self.data_driven { DATA_MASK } else { 0 }
     }
 
     fn reset(&mut self) {
@@ -362,7 +348,8 @@ impl Chip for ExpansionPort {
     }
 }
 
-/// What the CPC puts on the port for one tick.
+/// What the CPC puts on the port for one tick, for the cards' tests (the board sets the pins
+/// itself): see [`ExpansionPort::tick_with`].
 #[derive(Clone, Copy, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct CpcSide {
     pub address: u16,
@@ -449,7 +436,7 @@ impl ExpansionPort {
     }
 
     /// The host's mouse moved: every card sees it.
-    pub fn pointer(&mut self, pointer: &crate::joystick_port::Pointer) {
+    pub fn pointer(&mut self, pointer: &bemu_input::joystick_port::Pointer) {
         for device in &mut self.devices {
             device.pointer(pointer);
         }
@@ -476,33 +463,28 @@ impl ExpansionPort {
             .find_map(|device| device.as_any_mut().downcast_mut::<T>())
     }
 
-    /// One tick: the CPC's side of the pins (the CPU's levels: the `Neg_` ones are the
-    /// electrical levels), the cards' lines released, then the cards run.
+    /// One tick with the CPC's side of the pins set from `cpc` (the `Neg_` ones are the
+    /// electrical levels), for the cards' tests.
     pub fn tick_with(&mut self, cpc: CpcSide) {
         self.save_pins_state();
-        let levels = [
-            (ExpansionPin::Neg_MREQ, cpc.mreq),
-            (ExpansionPin::Neg_M1, cpc.m1),
-            (ExpansionPin::Neg_RFSH, cpc.rfsh),
-            (ExpansionPin::Neg_IORQ, cpc.iorq),
-            (ExpansionPin::Neg_RD, cpc.rd),
-            (ExpansionPin::Neg_WR, cpc.wr),
-            (ExpansionPin::Neg_HALT, cpc.halt),
-            (ExpansionPin::Neg_BUSAK, cpc.busak),
-            (ExpansionPin::Neg_ROMEN, cpc.romen),
-            (ExpansionPin::Neg_RAMRD, cpc.ramrd),
-            (ExpansionPin::CURSOR, cpc.cursor),
-            (ExpansionPin::CLK4, cpc.clk4),
-        ];
-        let mut pins = u64::from(cpc.address) | u64::from(cpc.data) << DATA_SHIFT;
-        for (pin, level) in levels {
-            if level {
-                pins |= pin as u64;
-            }
-        }
-        self.pins.1 = pins | CARD_LINES_IDLE;
-        self.data_driven = false;
-        self.execute_tick();
+        bemu_base::set_pins!(self, ExpansionPin;
+            Neg_MREQ => cpc.mreq,
+            Neg_M1 => cpc.m1,
+            Neg_RFSH => cpc.rfsh,
+            Neg_IORQ => cpc.iorq,
+            Neg_RD => cpc.rd,
+            Neg_WR => cpc.wr,
+            Neg_HALT => cpc.halt,
+            Neg_BUSAK => cpc.busak,
+            Neg_ROMEN => cpc.romen,
+            Neg_RAMRD => cpc.ramrd,
+            CURSOR => cpc.cursor,
+            CLK4 => cpc.clk4,
+        );
+        self.set_byte_on_pins(ExpansionPin::A0, cpc.address as u8);
+        self.set_byte_on_pins(ExpansionPin::A8, (cpc.address >> 8) as u8);
+        self.set_byte_on_pins(ExpansionPin::D0, cpc.data);
+        self.tick();
     }
 
     /// A15-A0.
@@ -524,11 +506,6 @@ impl ExpansionPort {
         };
         self.pins.1 = (self.pins.1 & !DATA_MASK) | u64::from(value) << DATA_SHIFT;
         self.data_driven = true;
-    }
-
-    /// What the cards put on the data bus this tick.
-    pub fn driven_data(&self) -> Option<u8> {
-        self.data_driven.then(|| self.data())
     }
 
     /// A card pulls a line that idles high (/INT, /NMI, /EXP, READY for a wait, ...) or raises
@@ -604,8 +581,20 @@ pub enum PrinterPin {
     D5 = 1 << 5,
     D6 = 1 << 6,
     Neg_STROBE = 1 << 7,
-    /// To the PPI's port B bit 6.
+    /// To the PPI's port B bit 6: the device's, high (a pull-up) when it leaves it alone.
     BUSY = 1 << 8,
+    /// The latch's inputs, on the Z80's data bus.
+    BUS_D0 = 1 << 16,
+    BUS_D1 = 1 << 17,
+    BUS_D2 = 1 << 18,
+    BUS_D3 = 1 << 19,
+    BUS_D4 = 1 << 20,
+    BUS_D5 = 1 << 21,
+    BUS_D6 = 1 << 22,
+    BUS_D7 = 1 << 23,
+    /// The latch's clock: /IORQ, /WR and A12 ORed (low during an OUT with A12 low). The
+    /// 74LS273 takes the bus on its rise, at the end of the write.
+    CLK = 1 << 24,
 }
 
 impl From<PrinterPin> for u64 {
@@ -660,13 +649,27 @@ pub trait PrinterDevice: Any {
     fn as_any_mut(&mut self) -> &mut dyn Any;
 }
 
-/// The printer port: the CPC's 74LS273 latch.
-#[derive(Default, serde::Serialize, serde::Deserialize)]
+/// The printer port: the CPC's 74LS273 latch, and the device plugged on its outputs.
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct PrinterPort {
     pins: PinsBuffer,
     /// The device keeps its own state (`ExpansionState`), not the port.
     #[serde(skip)]
     device: Option<Box<dyn PrinterDevice>>,
+}
+
+impl Default for PrinterPort {
+    fn default() -> Self {
+        let mut port = Self {
+            pins: PinsBuffer::default(),
+            device: None,
+        };
+        // no write in progress, BUSY pulled up
+        port.set_pin(PrinterPin::CLK, true);
+        port.set_pin(PrinterPin::BUSY, true);
+        port.save_pins_state();
+        port
+    }
 }
 
 impl PrinterPort {
@@ -679,6 +682,7 @@ impl PrinterPort {
     pub fn plug(&mut self, device: Box<dyn PrinterDevice>) {
         self.device = Some(device);
         self.latch(0);
+        self.drive_busy();
     }
 
     /// Take the device off the port.
@@ -703,20 +707,24 @@ impl PrinterPort {
         self.device.as_deref()
     }
 
-    /// The CPU writes the latch (an OUT with A12 low).
-    pub fn latch(&mut self, value: u8) {
-        self.pins.0 = self.pins.1;
-        // bit 7 is inverted to /STROBE
-        let strobe = u64::from(value & 0x80 == 0) * PrinterPin::Neg_STROBE as u64;
-        self.pins.1 = (self.pins.1 & PrinterPin::BUSY as u64) | u64::from(value & 0x7f) | strobe;
+    /// The latch takes `value`: bits 0-6 on D0-D6, bit 7 inverted on /STROBE; the device sees
+    /// its new pins.
+    fn latch(&mut self, value: u8) {
+        self.set_byte_on_pins(PrinterPin::D0, (value & 0x7f) | (!value & 0x80));
         if let Some(mut device) = self.device.take() {
             device.update(self);
             self.device = Some(device);
         }
     }
 
-    pub fn get_pin(&self, pin: PrinterPin) -> bool {
-        self.pins.1 & pin as u64 != 0
+    /// An OUT of `value` with A12 low, as the Z80 makes it on the latch's pins: the byte on the
+    /// bus, CLK low, then high (for the devices' tests).
+    pub fn out(&mut self, value: u8) {
+        self.set_byte_on_pins(PrinterPin::BUS_D0, value);
+        for clk in [false, true] {
+            self.set_pin(PrinterPin::CLK, clk);
+            self.tick();
+        }
     }
 
     /// D0-D6.
@@ -724,15 +732,16 @@ impl PrinterPort {
         (self.pins.1 & 0x7f) as u8
     }
 
+    /// The BUSY pin: the device's, or the pull-up's high level.
+    fn drive_busy(&mut self) {
+        let busy = self.device.as_ref().and_then(|device| device.busy()).unwrap_or(true);
+        self.set_pin(PrinterPin::BUSY, busy);
+    }
+
     pub fn sound(&self) -> [f32; 2] {
         self.device
             .as_ref()
             .map_or([0.0; 2], |device| device.sound())
-    }
-
-    /// The device's BUSY line, if it drives it.
-    pub fn busy(&self) -> Option<bool> {
-        self.device.as_ref().and_then(|device| device.busy())
     }
 
     /// Whether the device makes sound.
@@ -742,10 +751,40 @@ impl PrinterPort {
             .is_some_and(|device| device.has_sound())
     }
 
-    /// A microsecond passes for the device.
+    /// A microsecond passes for the device; its BUSY pin follows.
     pub fn advance_us(&mut self) {
         if let Some(device) = &mut self.device {
             device.advance_us();
         }
+        self.drive_busy();
     }
+}
+
+/// The latch on the board: it takes the bus when CLK rises.
+impl Chip for PrinterPort {
+    type PinType = PrinterPin;
+
+    fn must_execute_tick(&self) -> bool {
+        true
+    }
+
+    fn execute_tick(&mut self) {
+        if self.is_upfront(PrinterPin::CLK) {
+            let value = self.byte_on_pins(PrinterPin::BUS_D0);
+            self.latch(value);
+        }
+        self.save_pins_state();
+    }
+
+    #[inline(always)]
+    fn pins_buffer_mut(&mut self) -> &mut PinsBuffer {
+        &mut self.pins
+    }
+
+    #[inline(always)]
+    fn pins_buffer(&self) -> &PinsBuffer {
+        &self.pins
+    }
+
+    fn reset(&mut self) {}
 }

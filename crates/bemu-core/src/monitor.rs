@@ -1353,8 +1353,23 @@ impl<M: MonitorModel, F: FullFrame> MonitorOf<M, F> {
 /// is per instruction and nothing is decided per pixel.
 pub trait AnyMonitor: Send {
     /// Execute `motherboard`'s next instruction, its video drawn by this monitor: the frame it
-    /// completed, if any (an instruction never completes two).
+    /// completed, if any (an instruction never completes two). See
+    /// [`Motherboard::step_video`](crate::motherboard::Motherboard::step_video).
     fn step(&mut self, motherboard: &mut crate::motherboard::Motherboard) -> Option<RgbImage>;
+    /// [`step`](Self::step), then a light sensor on the joystick port sees the picture. See
+    /// [`Motherboard::step_instruction`](crate::motherboard::Motherboard::step_instruction).
+    fn step_instruction(
+        &mut self,
+        motherboard: &mut crate::motherboard::Motherboard,
+    ) -> Option<RgbImage>;
+    /// The board's instructions to the next frame, in the loop compiled for this monitor. See
+    /// [`Motherboard::run_to_frame`](crate::motherboard::Motherboard::run_to_frame).
+    fn run_to_frame(
+        &mut self,
+        motherboard: &mut crate::motherboard::Motherboard,
+        notes: Option<&mut dyn crate::motherboard::IoWriteNotes>,
+        end: usize,
+    ) -> crate::motherboard::RunEnd;
     /// See [`MonitorOf::receive`].
     fn receive(&mut self, rgb: RgbLevels, sync: Sync);
     /// See [`MonitorOf::take_frame`].
@@ -1393,14 +1408,28 @@ pub trait AnyMonitor: Send {
     /// The model's name ([`MonitorModel::NAME`]).
     fn model_name(&self) -> &'static str;
     /// The picture as a light sensor on the joystick port sees it.
-    fn screen(&self) -> &dyn bemu_chips::joystick_port::Screen;
+    fn screen(&self) -> &dyn bemu_input::joystick_port::Screen;
 }
 
 impl<M: MonitorModel, F: FullFrame> AnyMonitor for MonitorOf<M, F> {
     fn step(&mut self, motherboard: &mut crate::motherboard::Motherboard) -> Option<RgbImage> {
-        motherboard.execute_next_opcode_with_video(|(rgb, sync)| self.receive(rgb, sync));
-        // (taken once the instruction is over, not looked for at each tick)
-        self.take_frame()
+        motherboard.step_video(self)
+    }
+
+    fn step_instruction(
+        &mut self,
+        motherboard: &mut crate::motherboard::Motherboard,
+    ) -> Option<RgbImage> {
+        motherboard.step_instruction(self)
+    }
+
+    fn run_to_frame(
+        &mut self,
+        motherboard: &mut crate::motherboard::Motherboard,
+        notes: Option<&mut dyn crate::motherboard::IoWriteNotes>,
+        end: usize,
+    ) -> crate::motherboard::RunEnd {
+        motherboard.run_to_frame(self, notes, end)
     }
 
     fn receive(&mut self, rgb: RgbLevels, sync: Sync) {
@@ -1475,7 +1504,7 @@ impl<M: MonitorModel, F: FullFrame> AnyMonitor for MonitorOf<M, F> {
         M::NAME
     }
 
-    fn screen(&self) -> &dyn bemu_chips::joystick_port::Screen {
+    fn screen(&self) -> &dyn bemu_input::joystick_port::Screen {
         self
     }
 }
@@ -1498,7 +1527,7 @@ mod test {
 
     #[test]
     fn a_pointers_units_are_the_pictures() {
-        use bemu_chips::joystick_port::{PICTURE_LINES, PICTURE_MODE1_PIXELS};
+        use bemu_input::joystick_port::{PICTURE_LINES, PICTURE_MODE1_PIXELS};
         // a mode 1 pixel is 2 of the picture's
         assert_eq!(PICTURE_MODE1_PIXELS as usize * 2, MONITOR_ACTIVE_PIXELS);
         assert_eq!(PICTURE_LINES as usize, MONITOR_HEIGHT);
@@ -2248,7 +2277,7 @@ mod test {
 
 
 /// What a light sensor (a light gun) sees: the picture as the beam draws it.
-impl<M: MonitorModel, F: FullFrame> bemu_chips::joystick_port::Screen for MonitorOf<M, F> {
+impl<M: MonitorModel, F: FullFrame> bemu_input::joystick_port::Screen for MonitorOf<M, F> {
     fn size(&self) -> (usize, usize) {
         (MONITOR_ACTIVE_PIXELS, MONITOR_HEIGHT)
     }

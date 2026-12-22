@@ -83,7 +83,7 @@ mod stand_in {
         pub fn set_key_delays(&mut self, _: u64, _: u64) {
             match *self {}
         }
-        pub fn type_keys(&mut self, _: Vec<Vec<bemu_chips::keyboard::CpcKey>>) {
+        pub fn type_keys(&mut self, _: Vec<Vec<bemu_input::keyboard::CpcKey>>) {
             match *self {}
         }
         pub fn watch_basic_assignments(&mut self, _: &mut Motherboard) {

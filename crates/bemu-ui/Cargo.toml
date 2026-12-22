@@ -11,6 +11,7 @@ publish = false
 bemu-base = { path = "../bemu-base" }
 bemu-media = { path = "../bemu-media" }
 bemu-chips = { path = "../bemu-chips" }
+bemu-input = { path = "../bemu-input" }
 bemu-core = { path = "../bemu-core" }
 bemu-debug = { path = "../bemu-debug" }
 # the debugger's windows need the debugger; its past kept is the `rewind` feature

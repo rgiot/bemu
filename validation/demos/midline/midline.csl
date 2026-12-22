@@ -1,0 +1,372 @@
+; Arkos, The Midline Process (2004, scene.org): the first CPC demo to read the disc while
+; its music plays (raw sectors, no file but MP). A screenshot every 5 s; side A ends on
+; TURN DISC (from about 235 s after the RUN), disc B is inserted there.
+csl_version 1.4
+crtc_select 0
+key_delay 70000 70000 400000
+reset
+wait 3000000
+disk_insert 'midline_process.zip#MidlineProcess-a.dsk'
+key_output 'RUN"MP"\(RET)'
+wait 5000000
+screenshot_name 'midline_001'
+screenshot
+wait 5000000
+screenshot_name 'midline_002'
+screenshot
+wait 5000000
+screenshot_name 'midline_003'
+screenshot
+wait 5000000
+screenshot_name 'midline_004'
+screenshot
+wait 5000000
+screenshot_name 'midline_005'
+screenshot
+wait 5000000
+screenshot_name 'midline_006'
+screenshot
+wait 5000000
+screenshot_name 'midline_007'
+screenshot
+wait 5000000
+screenshot_name 'midline_008'
+screenshot
+wait 5000000
+screenshot_name 'midline_009'
+screenshot
+wait 5000000
+screenshot_name 'midline_010'
+screenshot
+wait 5000000
+screenshot_name 'midline_011'
+screenshot
+wait 5000000
+screenshot_name 'midline_012'
+screenshot
+wait 5000000
+screenshot_name 'midline_013'
+screenshot
+wait 5000000
+screenshot_name 'midline_014'
+screenshot
+wait 5000000
+screenshot_name 'midline_015'
+screenshot
+wait 5000000
+screenshot_name 'midline_016'
+screenshot
+wait 5000000
+screenshot_name 'midline_017'
+screenshot
+wait 5000000
+screenshot_name 'midline_018'
+screenshot
+wait 5000000
+screenshot_name 'midline_019'
+screenshot
+wait 5000000
+screenshot_name 'midline_020'
+screenshot
+wait 5000000
+screenshot_name 'midline_021'
+screenshot
+wait 5000000
+screenshot_name 'midline_022'
+screenshot
+wait 5000000
+screenshot_name 'midline_023'
+screenshot
+wait 5000000
+screenshot_name 'midline_024'
+screenshot
+wait 5000000
+screenshot_name 'midline_025'
+screenshot
+wait 5000000
+screenshot_name 'midline_026'
+screenshot
+wait 5000000
+screenshot_name 'midline_027'
+screenshot
+wait 5000000
+screenshot_name 'midline_028'
+screenshot
+wait 5000000
+screenshot_name 'midline_029'
+screenshot
+wait 5000000
+screenshot_name 'midline_030'
+screenshot
+wait 5000000
+screenshot_name 'midline_031'
+screenshot
+wait 5000000
+screenshot_name 'midline_032'
+screenshot
+wait 5000000
+screenshot_name 'midline_033'
+screenshot
+wait 5000000
+screenshot_name 'midline_034'
+screenshot
+wait 5000000
+screenshot_name 'midline_035'
+screenshot
+wait 5000000
+screenshot_name 'midline_036'
+screenshot
+wait 5000000
+screenshot_name 'midline_037'
+screenshot
+wait 5000000
+screenshot_name 'midline_038'
+screenshot
+wait 5000000
+screenshot_name 'midline_039'
+screenshot
+wait 5000000
+screenshot_name 'midline_040'
+screenshot
+wait 5000000
+screenshot_name 'midline_041'
+screenshot
+wait 5000000
+screenshot_name 'midline_042'
+screenshot
+wait 5000000
+screenshot_name 'midline_043'
+screenshot
+wait 5000000
+screenshot_name 'midline_044'
+screenshot
+wait 5000000
+screenshot_name 'midline_045'
+screenshot
+wait 5000000
+screenshot_name 'midline_046'
+screenshot
+wait 5000000
+screenshot_name 'midline_047'
+screenshot
+wait 5000000
+screenshot_name 'midline_048'
+screenshot
+; TURN DISC
+disk_insert 'midline_process.zip#MidlineProcess-b.dsk'
+wait 5000000
+screenshot_name 'midline_049'
+screenshot
+wait 5000000
+screenshot_name 'midline_050'
+screenshot
+wait 5000000
+screenshot_name 'midline_051'
+screenshot
+wait 5000000
+screenshot_name 'midline_052'
+screenshot
+wait 5000000
+screenshot_name 'midline_053'
+screenshot
+wait 5000000
+screenshot_name 'midline_054'
+screenshot
+wait 5000000
+screenshot_name 'midline_055'
+screenshot
+wait 5000000
+screenshot_name 'midline_056'
+screenshot
+wait 5000000
+screenshot_name 'midline_057'
+screenshot
+wait 5000000
+screenshot_name 'midline_058'
+screenshot
+wait 5000000
+screenshot_name 'midline_059'
+screenshot
+wait 5000000
+screenshot_name 'midline_060'
+screenshot
+wait 5000000
+screenshot_name 'midline_061'
+screenshot
+wait 5000000
+screenshot_name 'midline_062'
+screenshot
+wait 5000000
+screenshot_name 'midline_063'
+screenshot
+wait 5000000
+screenshot_name 'midline_064'
+screenshot
+wait 5000000
+screenshot_name 'midline_065'
+screenshot
+wait 5000000
+screenshot_name 'midline_066'
+screenshot
+wait 5000000
+screenshot_name 'midline_067'
+screenshot
+wait 5000000
+screenshot_name 'midline_068'
+screenshot
+wait 5000000
+screenshot_name 'midline_069'
+screenshot
+wait 5000000
+screenshot_name 'midline_070'
+screenshot
+wait 5000000
+screenshot_name 'midline_071'
+screenshot
+wait 5000000
+screenshot_name 'midline_072'
+screenshot
+wait 5000000
+screenshot_name 'midline_073'
+screenshot
+wait 5000000
+screenshot_name 'midline_074'
+screenshot
+wait 5000000
+screenshot_name 'midline_075'
+screenshot
+wait 5000000
+screenshot_name 'midline_076'
+screenshot
+wait 5000000
+screenshot_name 'midline_077'
+screenshot
+wait 5000000
+screenshot_name 'midline_078'
+screenshot
+wait 5000000
+screenshot_name 'midline_079'
+screenshot
+wait 5000000
+screenshot_name 'midline_080'
+screenshot
+wait 5000000
+screenshot_name 'midline_081'
+screenshot
+wait 5000000
+screenshot_name 'midline_082'
+screenshot
+wait 5000000
+screenshot_name 'midline_083'
+screenshot
+wait 5000000
+screenshot_name 'midline_084'
+screenshot
+wait 5000000
+screenshot_name 'midline_085'
+screenshot
+wait 5000000
+screenshot_name 'midline_086'
+screenshot
+wait 5000000
+screenshot_name 'midline_087'
+screenshot
+wait 5000000
+screenshot_name 'midline_088'
+screenshot
+wait 5000000
+screenshot_name 'midline_089'
+screenshot
+wait 5000000
+screenshot_name 'midline_090'
+screenshot
+wait 5000000
+screenshot_name 'midline_091'
+screenshot
+wait 5000000
+screenshot_name 'midline_092'
+screenshot
+wait 5000000
+screenshot_name 'midline_093'
+screenshot
+wait 5000000
+screenshot_name 'midline_094'
+screenshot
+wait 5000000
+screenshot_name 'midline_095'
+screenshot
+wait 5000000
+screenshot_name 'midline_096'
+screenshot
+wait 5000000
+screenshot_name 'midline_097'
+screenshot
+wait 5000000
+screenshot_name 'midline_098'
+screenshot
+wait 5000000
+screenshot_name 'midline_099'
+screenshot
+wait 5000000
+screenshot_name 'midline_100'
+screenshot
+wait 5000000
+screenshot_name 'midline_101'
+screenshot
+wait 5000000
+screenshot_name 'midline_102'
+screenshot
+wait 5000000
+screenshot_name 'midline_103'
+screenshot
+wait 5000000
+screenshot_name 'midline_104'
+screenshot
+wait 5000000
+screenshot_name 'midline_105'
+screenshot
+wait 5000000
+screenshot_name 'midline_106'
+screenshot
+wait 5000000
+screenshot_name 'midline_107'
+screenshot
+wait 5000000
+screenshot_name 'midline_108'
+screenshot
+wait 5000000
+screenshot_name 'midline_109'
+screenshot
+wait 5000000
+screenshot_name 'midline_110'
+screenshot
+wait 5000000
+screenshot_name 'midline_111'
+screenshot
+wait 5000000
+screenshot_name 'midline_112'
+screenshot
+wait 5000000
+screenshot_name 'midline_113'
+screenshot
+wait 5000000
+screenshot_name 'midline_114'
+screenshot
+wait 5000000
+screenshot_name 'midline_115'
+screenshot
+wait 5000000
+screenshot_name 'midline_116'
+screenshot
+wait 5000000
+screenshot_name 'midline_117'
+screenshot
+wait 5000000
+screenshot_name 'midline_118'
+screenshot
+wait 5000000
+screenshot_name 'midline_119'
+screenshot
+wait 5000000
+screenshot_name 'midline_120'
+screenshot

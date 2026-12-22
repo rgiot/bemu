@@ -162,7 +162,7 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
                 Some("1") => 6,
                 _ => return Err(CommandError::Invalid("the joystick: 0 or 1".into())),
             };
-            let mut state = bemu_core::joystick::JoystickState::default();
+            let mut state = bemu_input::joystick::JoystickState::default();
             for word in words {
                 match word.to_ascii_lowercase().as_str() {
                     "up" => state.y = -1,
@@ -179,7 +179,7 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
                     }
                 }
             }
-            state.apply_to_matrix(target.motherboard_mut(), line);
+            state.apply_to_matrix(target.motherboard_mut().keyboard_mut(), line);
             done()
         }
         _ => Err(elsewhere()),

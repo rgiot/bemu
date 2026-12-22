@@ -80,6 +80,9 @@ pub enum CrtcPin {
     RA2 = 1 << 33,
     RA3 = 1 << 34,
     RA4 = 1 << 35,
+
+    /// The cursor output (on the CPC it only goes to the expansion port).
+    CURSOR = 1 << 36,
 }
 
 impl From<CrtcPin> for u64 {
@@ -311,12 +314,28 @@ impl<C: CrtcChip> Crtc<C> {
         self.set_data_on_pins(data);
     }
 
-    /// What the CRTC drives on the data bus when it is read (a read of its selected register, as a
-    /// cycle with A14=0 and A9=A8=1 does), without the side effects of a real read.
-    pub fn bus_value(&mut self) -> Option<u8> {
-        self.chip
-            .drives_bus_in_a_write()
-            .then(|| self.chip.read_register(&Self::read_context(&mut self.core)))
+    /// The data outputs follow the pins at once (a 6845's are not clocked): while the chip is
+    /// selected for a read (see [`Chip::driven_pins`]), the selected register, or the status
+    /// with RS low. The board calls it once it has set the pins. A read's side effects (the
+    /// light pen's flag, the noise of a floating read) are the clock edge's, see
+    /// `execute_tick`: none here, the noise is taken as it is.
+    pub fn settle_data_pins(&mut self) {
+        if self.drives(CrtcPin::D0) {
+            let context = Self::context(&self.core);
+            let data = if self.get_pin(CrtcPin::RS) {
+                self.chip.read_register(&context)
+            } else {
+                self.chip.read_status(&context)
+            };
+            self.set_data_on_pins(data);
+        }
+    }
+
+    /// Whether the chip's data outputs win against the Z80's when both drive the bus (an OUT
+    /// to a port that also selects the chip for a read): the lines are then ANDed. A property
+    /// of the part's output stage (see `CrtcChip::drives_bus_in_a_write`).
+    pub fn pulls_the_bus_against_the_z80(&self) -> bool {
+        self.chip.drives_bus_in_a_write()
     }
 
     /// What a register read may depend on. Advances the noise source, as a
@@ -326,6 +345,11 @@ impl<C: CrtcChip> Crtc<C> {
         core.noise ^= core.noise << 13;
         core.noise ^= core.noise >> 17;
         core.noise ^= core.noise << 5;
+        Self::context(core)
+    }
+
+    /// What a register read may depend on, the noise as it is.
+    fn context(core: &Core) -> ReadContext<'_> {
         ReadContext {
             registers: &core.regs,
             selected: core.ar,
@@ -661,6 +685,8 @@ impl<C: CrtcChip> Crtc<C> {
         self.drive_display();
         self.core.drive_hs(self.chip.hs_output_delay_ticks());
         self.core.drive_vs(self.chip.vs_output_delay_ticks());
+        let cursor = self.cursor_shown();
+        self.core.set_pin(CrtcPin::CURSOR, cursor);
     }
 
     /// The CRTC 0 "last line of the frame" state (diagnostics).
@@ -882,6 +908,7 @@ impl<C: CrtcChip> Crtc<C> {
     /// MA and RA are variables manipulated during the process
     /// they are directly wired to the pin; this fonction replicate them here
     /// should not be called outside of Crtc. Public only for test reasons
+    #[inline]
     pub fn set_address_on_pins(&mut self) {
         self.set_value_in_pins(
             self.core.crtc_vma,
@@ -1014,10 +1041,11 @@ impl<C: CrtcChip> Crtc<C> {
         }
     }
 
-    /// The CURSOR output (on the CPC, only on the expansion port: the PlayCity counts it): in
-    /// the displayed area, MA on R14:R15 and RA within R10..R11, as R10's bits 6-5 make it blink
-    /// (00 steady, 01 off, 10 every 16 fields, 11 every 32). The skew of R8 is not applied.
-    pub fn cursor(&self) -> bool {
+    /// The level of the CURSOR pin (on the CPC, only on the expansion port: the PlayCity counts
+    /// it): in the displayed area, MA on R14:R15 and RA within R10..R11, as R10's bits 6-5 make
+    /// it blink (00 steady, 01 off, 10 every 16 fields, 11 every 32). The skew of R8 is not
+    /// applied. The chip drives the pin with its other outputs (see `drive_pins`).
+    fn cursor_shown(&self) -> bool {
         if !self.core.display {
             return false;
         }
@@ -1058,11 +1086,22 @@ impl<C: CrtcChip> Crtc<C> {
 impl<C: CrtcChip> Chip for Crtc<C> {
     type PinType = CrtcPin;
 
+    #[inline(always)]
     fn pins_buffer_mut(&mut self) -> &mut PinsBuffer {
         &mut self.core.pins
     }
+    #[inline(always)]
     fn pins_buffer(&self) -> &PinsBuffer {
         &self.core.pins
+    }
+
+    /// D0-D7 while the CPU reads it (selected, R/W high); its other outputs always.
+    #[inline(always)]
+    fn driven_pins(&self) -> u64 {
+        const D: u64 = 0xff;
+        let reading =
+            !self.get_pin(CrtcPin::CS) && !self.get_pin(CrtcPin::EN) && self.get_pin(CrtcPin::RW);
+        !D | if reading { D } else { 0 }
     }
 
     fn must_execute_tick(&self) -> bool {
@@ -1117,6 +1156,7 @@ impl<C: CrtcChip> AddressChip for Crtc<C> {
 }
 impl<C: CrtcChip> ReadAddressChip for Crtc<C> {
     /// CCLK as to be negated
+    #[inline]
     fn get_address_from_pins(&self) -> u16 {
         let addr = self.get_value_from_pins(Self::pins_address());
         addr ^ 1
@@ -1718,6 +1758,34 @@ mod test {
         CrtcType::Crtc3,
         CrtcType::Crtc4,
     ];
+
+    /// The CURSOR pin is high on the character R14:R15 points to, on the lines R10 to R11 of
+    /// its row (R10's bits 6-5 at 00: no blink): once a line, 4 lines a frame here.
+    #[test]
+    fn the_cursor_pin_is_high_on_its_character() {
+        for kind in ALL_TYPES {
+            let mut crtc = crtc_with(
+                kind,
+                &[
+                    (0, 63), (1, 40), (2, 46), (3, 0x8e), (4, 38), (6, 25), (7, 30), (9, 7),
+                    (12, 0x30), (13, 0), (10, 2), (11, 5), (14, 0x30), (15, 45),
+                ],
+            );
+            // (a first frame for the chip to take its registers, then two counted)
+            let frame = 64 * 8 * 39;
+            let mut high = 0;
+            let mut columns = std::collections::BTreeSet::new();
+            for t in 0..3 * frame {
+                crtc.pre_tick();
+                if t >= frame && crtc.get_pin(CrtcPin::CURSOR) {
+                    high += 1;
+                    columns.insert(crtc.hcc);
+                }
+            }
+            assert_eq!(high, 2 * 4, "{kind:?}");
+            assert_eq!(columns.into_iter().collect::<Vec<_>>(), [5], "{kind:?}: &3000+45 is column 5 of row 1");
+        }
+    }
 
     /// C9 is a 5-bit counter: rows of 32 lines (R9=31) still end, on every CRTC
     /// (AMSpiriT Lite and CPCSE: 8 rows of 32 lines make a 256-line frame).

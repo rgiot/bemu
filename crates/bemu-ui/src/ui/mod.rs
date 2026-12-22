@@ -50,8 +50,8 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use bemu_commands::commands::{
     self, Arg, ArgKind, CommandBus, CommandError, CommandTarget, HostRequest, Report, View,
 };
-use bemu_core::joystick::Joysticks;
-use bemu_chips::keyboard::CpcKey;
+use bemu_input::joystick::Joysticks;
+use bemu_input::keyboard::CpcKey;
 use window::{ViewKey, Windows, COPIES};
 pub use window::ViewId;
 

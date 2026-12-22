@@ -10,8 +10,7 @@
 //! expressed as an axis pair (-1..=1 each). The virtual stick can press two
 //! directions together for diagonal movement.
 
-use bemu_chips::keyboard::CpcKey;
-use crate::motherboard::Motherboard;
+use crate::keyboard::{CpcKey, KeyboardMatrix};
 
 /// One joystick's state: a direction and three fire buttons.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -34,11 +33,10 @@ impl JoystickState {
         }
     }
 
-    /// Press the CPC matrix keys this joystick state implies onto `motherboard`,
+    /// Press the CPC matrix keys this joystick state implies onto `matrix`,
     /// releasing the ones that are no longer pressed. `line` is the matrix
     /// line the joystick is wired to (9 for joystick 1, 6 for joystick 2).
-    pub fn apply_to_matrix(self, mb: &mut Motherboard, line: u8) {
-        let matrix = mb.keyboard_mut();
+    pub fn apply_to_matrix(self, matrix: &mut KeyboardMatrix, line: u8) {
         let up = self.y < 0;
         let down = self.y > 0;
         let left = self.x < 0;
@@ -81,9 +79,9 @@ pub struct Joysticks {
 
 impl Joysticks {
     /// Apply both joysticks' state onto the keyboard matrix.
-    pub fn apply_to_matrix(self, mb: &mut Motherboard) {
-        self.joy0.apply_to_matrix(mb, 9);
-        self.joy1.apply_to_matrix(mb, 6);
+    pub fn apply_to_matrix(self, matrix: &mut KeyboardMatrix) {
+        self.joy0.apply_to_matrix(matrix, 9);
+        self.joy1.apply_to_matrix(matrix, 6);
     }
 }
 

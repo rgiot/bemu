@@ -59,7 +59,7 @@ use bemu_debug::breakpoints::{
     AdvancedBreakpoint, BreakpointAccess, BreakpointKind, Condition, ConditionContext,
     CounterAction, RunMode,
 };
-use bemu_chips::keyboard::CpcKey;
+use bemu_input::keyboard::CpcKey;
 use bemu_chips::memory::PhysicalAddress;
 use bemu_core::monitor::AnyMonitor;
 use bemu_core::motherboard::{AccessMaps, BusAccess, BusAccessKind, Motherboard, SyncKind, NOPS_PER_FRAME};
@@ -1928,7 +1928,7 @@ impl DebugServer {
     pub fn type_text(
         &mut self,
         text: &str,
-        layout: bemu_chips::keyboard::KeyboardLayout,
+        layout: bemu_input::keyboard::KeyboardLayout,
     ) -> Result<(), String> {
         let mut keys = Vec::new();
         for c in text.chars() {
@@ -3514,7 +3514,7 @@ impl DebugServer {
     fn keytype(
         &mut self,
         request: &ApiRequest,
-        layout: bemu_chips::keyboard::KeyboardLayout,
+        layout: bemu_input::keyboard::KeyboardLayout,
     ) -> ApiResult {
         let typed: KeyType = body_as(request)?;
         let text = typed.text.ok_or_else(|| {

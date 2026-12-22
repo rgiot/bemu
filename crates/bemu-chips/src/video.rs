@@ -29,7 +29,7 @@ use crate::crtc::{
 };
 use crate::ga::{GateArrayType, Ink, RgbLevels, Sync, RESET_CLOCK, SCHEMATIC_PERIOD_AHEAD};
 use bemu_base::chip::Chip;
-use crate::ga40010::{Clocked, CostDownAsicGa, Ga, Ga40007_8, Ga40010, GaKind, Pins, PlusAsicGa};
+use crate::ga40010::{CostDownAsicGa, Ga, Ga40007_8, Ga40010, GaKind, GaPin, PlusAsicGa};
 use delegate::delegate;
 
 /// What the board and its host ask of a CRTC, whatever its type.
@@ -128,17 +128,18 @@ impl<C: CrtcChip> CrtcLike for Crtc<C> {
     }
 }
 
-/// What the board and its host ask of a Gate Array, whatever its kind: its output pins, its
-/// registers, and its clock when nothing else moves.
+/// What the board and its host ask of a Gate Array, whatever its kind: its output pins (each
+/// getter a read of the pin, for the board's readability), its registers, and its clock when
+/// nothing else moves.
 pub trait GaLike {
     /// Where the sequencer stands at the start of a board tick: the board times its answers
     /// to the Z80's bus cycles by it.
     fn ga_period(&self) -> u8;
-    /// The CRTC's clock.
+    /// The CCLK pin: the CRTC's clock.
     fn ga_cclk(&self) -> bool;
-    /// The Z80's clock.
+    /// The PHI pin: the Z80's clock.
     fn ga_phi(&self) -> bool;
-    /// The Z80's /WAIT.
+    /// The READY pin: the Z80's /WAIT.
     fn ga_ready(&self) -> bool;
     /// The /INT pin.
     fn ga_int_n(&self) -> bool;
@@ -208,27 +209,27 @@ impl<K: GaKind> GaLike for Ga<K> {
     }
     #[inline]
     fn ga_cclk(&self) -> bool {
-        self.cclk()
+        self.get_pin(GaPin::CCLK)
     }
     #[inline]
     fn ga_phi(&self) -> bool {
-        self.phi()
+        self.get_pin(GaPin::PHI)
     }
     #[inline]
     fn ga_ready(&self) -> bool {
-        self.ready()
+        self.get_pin(GaPin::READY)
     }
     #[inline]
     fn ga_int_n(&self) -> bool {
-        self.int_pin_n()
+        self.get_pin(GaPin::Neg_INT)
     }
     #[inline]
     fn ga_mwe_n(&self) -> bool {
-        self.mwe_n()
+        self.get_pin(GaPin::Neg_MWE)
     }
     #[inline]
     fn ga_memory_pins(&self) -> (bool, bool) {
-        (self.romen_n(), self.ramrd_n())
+        (self.get_pin(GaPin::Neg_ROMEN), self.get_pin(GaPin::Neg_RAMRD))
     }
     #[inline]
     fn ga_roms_paged(&self) -> (bool, bool) {
@@ -292,15 +293,14 @@ impl<K: GaKind> GaLike for Ga<K> {
     }
     #[inline]
     fn ga_reset(&mut self) {
-        // (the chip has no reset of its sequencer: see `ga::RESET_CLOCK`)
-        self.align(RESET_PERIOD);
+        Chip::reset(self);
         if let Some(plus) = self.plus_mut() {
             plus.video.reset();
         }
     }
     #[inline]
     fn ga_clock_alone(&mut self) {
-        self.clock();
+        self.clock_alone();
     }
     #[inline]
     fn ga_align(&mut self, period: u8) {
@@ -389,8 +389,8 @@ pub trait VideoChips:
     + serde::de::DeserializeOwned
     + 'static
 {
-    /// The Gate Array.
-    type Ga: GaLike;
+    /// The Gate Array: the board drives it and reads it through its pins.
+    type Ga: GaLike + Chip<PinType = GaPin>;
     /// The CRTC's chip.
     type Crtc: CrtcChip;
     /// The board's PPI: an 8255, or the clone inside the CPC+'s ASIC.
@@ -399,6 +399,33 @@ pub trait VideoChips:
     const IS_ASIC: bool;
     /// The CPC+'s ASIC.
     const IS_PLUS: bool = false;
+
+    /// The rest of the CPC+'s ASIC (its DMA, its register page, what it does on the Z80's
+    /// bus): `None` on the other boards, where it compiles to nothing.
+    #[inline]
+    fn plus_asic(&self) -> Option<&crate::asic::Asic> {
+        None
+    }
+    /// See [`Self::plus_asic`].
+    #[inline]
+    fn plus_asic_mut(&mut self) -> Option<&mut crate::asic::Asic> {
+        None
+    }
+    /// The ASIC with the video it holds in its Gate Array (see [`Self::plus_asic`]).
+    #[inline]
+    fn plus_parts(&self) -> Option<(&crate::asic::Asic, &AsicVideo)> {
+        None
+    }
+    /// See [`Self::plus_parts`].
+    #[inline]
+    fn plus_parts_mut(&mut self) -> Option<(&mut crate::asic::Asic, &mut AsicVideo)> {
+        None
+    }
+    /// The ASIC with the CRTC it holds (see [`Self::plus_asic`]).
+    #[inline]
+    fn plus_asic_and_crtc(&mut self) -> Option<(&mut crate::asic::Asic, &Crtc<Self::Crtc>)> {
+        None
+    }
 
     fn ga(&self) -> &Self::Ga;
     fn ga_mut(&mut self) -> &mut Self::Ga;
@@ -412,10 +439,9 @@ pub trait VideoChips:
     /// the bit 0 of the byte's address (CCLK).
     fn video_fetch(&self) -> Option<bool>;
 
-    /// One period of the Gate Array of the schematic: `cpu` holds the Z80's lines (its CRTC
-    /// lines are taken here from the CRTC's pins, whatever `cpu` says of them), `video` the
-    /// byte the video RAM presents (see [`Ga::tick`]).
-    fn clock_ga(&mut self, cpu: Pins, video: u8);
+    /// One period of the Gate Array, the board having set its pins on the Z80's side and the
+    /// bus (its CRTC pins are wired here, to the CRTC's).
+    fn clock_ga(&mut self);
 
     /// The CPC+'s ASIC raises its raster interrupt (see `asic::Asic::microsecond`).
     #[inline]
@@ -424,6 +450,34 @@ pub trait VideoChips:
     /// PRI is set to a line on the CPC+ (see `ga40010::Ga::cancel_r52_interrupt`).
     #[inline]
     fn cancel_r52_interrupt(&mut self) {}
+
+    // The CPC+'s ASIC on the board's wires: these do nothing on the other boards. Inside the
+    // ASIC, its parts (Gate Array, CRTC, PPI, DMA, register page) share what they know; from the
+    // outside it sees only pins: the Z80's, the PSG's it drives.
+
+    /// The ASIC samples the Z80's pins on each of the Z80's clocks (see
+    /// `asic::Asic::watch_io` and `asic::Asic::watch_bus`).
+    #[inline]
+    fn watch_z80_clock(&mut self, _cpu: &crate::z80::Z80) {}
+
+    /// The ASIC samples its Gate Array's interrupt request while the Z80 is not acknowledging
+    /// one (see `asic::Asic::note_ga_interrupt`).
+    #[inline]
+    fn watch_z80_acknowledge(&mut self, _cpu: &crate::z80::Z80) {}
+
+    /// The ASIC's PPI has driven the PSG's control and data pins: the ASIC keeps the address
+    /// latched, for its DMA (see `asic::Asic::psg_address_latched`).
+    #[inline]
+    fn watch_psg_pins(&mut self, _psg: &crate::psg::Psg) {}
+
+    /// Before the CRTC's character: inside the ASIC, its CRTC takes the vertical soft scroll and
+    /// the split from the registers.
+    #[inline]
+    fn wire_asic_crtc(&mut self) {}
+
+    /// The Z80 wrote `byte` at `addr` in the CPC+'s register page.
+    #[inline]
+    fn write_register_page(&mut self, _addr: u16, _byte: u8) {}
 
     /// What the monitor shows now.
     #[inline]
@@ -462,8 +516,8 @@ macro_rules! parts {
             self.ga.video_fetch()
         }
         #[inline]
-        fn clock_ga(&mut self, cpu: Pins, video: u8) {
-            tick_ga(&mut self.ga, &self.crtc, cpu, video);
+        fn clock_ga(&mut self) {
+            tick_ga(&mut self.ga, &self.crtc);
         }
     };
 }
@@ -473,13 +527,11 @@ macro_rules! parts {
 pub fn tick_ga<K: GaKind, C: CrtcChip>(
     ga: &mut Ga<K>,
     crtc: &Crtc<C>,
-    mut cpu: Pins,
-    video: u8,
-) -> Clocked {
-    cpu.hsync = crtc.get_pin(CrtcPin::HS);
-    cpu.vsync = crtc.get_pin(CrtcPin::VS);
-    cpu.dispen = crtc.get_pin(CrtcPin::DE);
-    ga.tick(cpu, video)
+) {
+    ga.set_pin(GaPin::HSYNC, crtc.get_pin(CrtcPin::HS));
+    ga.set_pin(GaPin::VSYNC, crtc.get_pin(CrtcPin::VS));
+    ga.set_pin(GaPin::DISPEN, crtc.get_pin(CrtcPin::DE));
+    ga.tick();
 }
 
 /// The CRTCs of the CPCs with two chips (not the ASICs').
@@ -601,11 +653,14 @@ impl VideoChips for CostDownAsic {
 
 /// The ASIC of the CPC+: the CRTC called 3, a Gate Array and the CPC+'s video, one chip. The
 /// video is in the Gate Array ([`crate::ga40010::PlusVideo`]); the CRTC tells it where the beam
-/// is, a wire inside the chip ([`VideoChips::clock_ga`]).
+/// is, a wire inside the chip ([`VideoChips::clock_ga`]). The rest of the chip (the DMA, the
+/// register page, the hold of the PPI's cycles) is `asic`. Its PPI is the board's, of the kind
+/// [`crate::ppi::AsicPpi`].
 #[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub struct PlusAsic {
     pub ga: Ga<PlusAsicGa>,
     pub crtc: Crtc<Asic>,
+    pub asic: Box<crate::asic::Asic>,
 }
 
 impl Default for PlusAsic {
@@ -614,6 +669,7 @@ impl Default for PlusAsic {
         Self {
             ga: fresh_ga(),
             crtc,
+            asic: Default::default(),
         }
     }
 }
@@ -627,6 +683,27 @@ impl VideoChips for PlusAsic {
     type PpiKind = crate::ppi::AsicPpi;
     const IS_ASIC: bool = true;
     const IS_PLUS: bool = true;
+
+    #[inline]
+    fn plus_asic(&self) -> Option<&crate::asic::Asic> {
+        Some(&self.asic)
+    }
+    #[inline]
+    fn plus_asic_mut(&mut self) -> Option<&mut crate::asic::Asic> {
+        Some(&mut self.asic)
+    }
+    #[inline]
+    fn plus_parts(&self) -> Option<(&crate::asic::Asic, &AsicVideo)> {
+        Some((&self.asic, &self.ga.plus()?.video))
+    }
+    #[inline]
+    fn plus_parts_mut(&mut self) -> Option<(&mut crate::asic::Asic, &mut AsicVideo)> {
+        Some((&mut self.asic, &mut self.ga.plus_mut()?.video))
+    }
+    #[inline]
+    fn plus_asic_and_crtc(&mut self) -> Option<(&mut crate::asic::Asic, &Crtc<Asic>)> {
+        Some((&mut self.asic, &self.crtc))
+    }
 
     #[inline]
     fn ga(&self) -> &Self::Ga {
@@ -650,13 +727,13 @@ impl VideoChips for PlusAsic {
     }
 
     #[inline]
-    fn clock_ga(&mut self, cpu: Pins, video: u8) {
+    fn clock_ga(&mut self) {
         // (inside the ASIC: whether the CRTC's HSYNC ends with the line, for the interrupt)
         let with_line = self.crtc.hsync_ends_with_line();
         if let Some(plus) = self.ga.plus_mut() {
             plus.hsync_ends_with_line = with_line;
         }
-        tick_ga(&mut self.ga, &self.crtc, cpu, video);
+        tick_ga(&mut self.ga, &self.crtc);
         // (inside the ASIC: the sprites are placed on the CRTC's counters, "Extra CPC Plus
         // Hardware Information")
         if let Some(second) = self.ga.video_fetch() {
@@ -675,6 +752,57 @@ impl VideoChips for PlusAsic {
     #[inline]
     fn cancel_r52_interrupt(&mut self) {
         self.ga.cancel_r52_interrupt();
+    }
+
+    #[inline]
+    fn watch_z80_clock(&mut self, cpu: &crate::z80::Z80) {
+        use crate::z80::Z80Pin;
+        self.asic.watch_io(
+            cpu.get_pin(Z80Pin::Neg_IORQ),
+            cpu.get_pin(Z80Pin::Neg_M1),
+            cpu.get_pin(Z80Pin::A11),
+        );
+        if let Some(plus) = self.ga.plus_mut() {
+            // (the lock opens the register page and RMR2 to the Gate Array of the ASIC)
+            if self.asic.watch_bus(cpu, plus.video.bus_value) {
+                plus.video.unlocked = self.asic.unlocked();
+            }
+        }
+    }
+
+    #[inline]
+    fn watch_z80_acknowledge(&mut self, cpu: &crate::z80::Z80) {
+        use crate::z80::Z80Pin;
+        if cpu.get_pin(Z80Pin::Neg_M1) || cpu.get_pin(Z80Pin::Neg_IORQ) {
+            self.asic.note_ga_interrupt(!self.ga.get_pin(GaPin::Neg_INT));
+        }
+    }
+
+    #[inline]
+    fn watch_psg_pins(&mut self, psg: &crate::psg::Psg) {
+        use crate::psg::PsgPin;
+        if psg.get_pin(PsgPin::BDIR) && psg.get_pin(PsgPin::BC1) {
+            self.asic.psg_address_latched(psg.byte_on_pins(PsgPin::DA0));
+        }
+    }
+
+    #[inline]
+    fn wire_asic_crtc(&mut self) {
+        if let Some(plus) = self.ga.plus() {
+            self.crtc.set_plus_vertical_scroll(plus.video.sscr >> 4);
+        }
+        self.crtc.set_plus_split(self.asic.split());
+    }
+
+    #[inline]
+    fn write_register_page(&mut self, addr: u16, byte: u8) {
+        if let Some(plus) = self.ga.plus_mut() {
+            self.asic.write(&mut plus.video, addr, byte);
+        }
+        // (a PRI set to a line cancels the Gate Array's pending interrupt: inside the ASIC)
+        if addr == 0x6800 && byte != 0 {
+            self.ga.cancel_r52_interrupt();
+        }
     }
 
     fn for_crtc(_crtc_type: CrtcType) -> Self {
@@ -793,18 +921,14 @@ mod test {
     fn the_gate_array_takes_its_crtc_lines_from_the_crtc_pins() {
         let mut part = CostDownAsic::default();
         part.crtc.set_pin(CrtcPin::HS, true);
-        // whatever the board passes for them
-        part.clock_ga(Pins::default(), 0);
-        assert!(part.ga.pins_given().hsync);
+        // whatever the board put on the Gate Array's pin
+        part.ga.set_pin(GaPin::HSYNC, false);
+        part.clock_ga();
+        assert!(part.ga.get_pin(GaPin::HSYNC));
         part.crtc.set_pin(CrtcPin::HS, false);
-        part.clock_ga(
-            Pins {
-                hsync: true,
-                ..Pins::default()
-            },
-            0,
-        );
-        assert!(!part.ga.pins_given().hsync);
+        part.ga.set_pin(GaPin::HSYNC, true);
+        part.clock_ga();
+        assert!(!part.ga.get_pin(GaPin::HSYNC));
     }
 
     #[test]

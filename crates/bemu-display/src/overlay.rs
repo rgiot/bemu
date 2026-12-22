@@ -115,6 +115,14 @@ impl Overlay {
     }
 }
 
+/// The board's loop notes each instruction's I/O writes here (see
+/// `bemu_core::motherboard::Board::run_to_frame`).
+impl bemu_core::motherboard::IoWriteNotes for Overlay {
+    fn note_io_write(&mut self, port: u16, value: u8, beam: (usize, usize), origin: (isize, usize)) {
+        self.note(port, value, beam, origin);
+    }
+}
+
 #[cfg(test)]
 mod test {
     use super::*;

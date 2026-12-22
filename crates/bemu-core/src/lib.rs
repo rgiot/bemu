@@ -3,12 +3,11 @@
 
 pub mod motherboard;
 pub mod monitor;
-pub mod joystick;
 pub mod state;
 pub mod input;
 /// The CPC's pointing devices (a crate of their own) and the host's mouse they follow.
 pub mod mice {
-    pub use bemu_chips::joystick_port::{JoystickPortDevice, Pointer, Screen};
+    pub use bemu_input::joystick_port::{JoystickPortDevice, Pointer, Screen};
     pub use bemu_ext_mice::*;
 }
 #[cfg(any(feature = "ext-playcity", feature = "ext-digiblaster"))]

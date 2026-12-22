@@ -58,13 +58,13 @@ pub trait JoystickPortDevice: Any {
     /// Its name, for the interface.
     fn name(&self) -> &'static str;
 
-    /// Its state, as [`crate::expansion_port::ExpansionDevice::device_state`].
-    fn device_state(&self) -> Option<&dyn crate::expansion_port::DeviceState> {
+    /// Its state, as an expansion card's (`ExpansionDevice::device_state`).
+    fn device_state(&self) -> Option<&dyn bemu_base::device::DeviceState> {
         None
     }
 
     /// The same, to restore it.
-    fn device_state_mut(&mut self) -> Option<&mut dyn crate::expansion_port::DeviceState> {
+    fn device_state_mut(&mut self) -> Option<&mut dyn bemu_base::device::DeviceState> {
         None
     }
 

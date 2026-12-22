@@ -429,9 +429,11 @@ impl ReadDataChip for UpperRomSelector {}
 impl Chip for UpperRomSelector {
     type PinType = UpperRomSelectorPin;
 
+    #[inline(always)]
     fn pins_buffer_mut(&mut self) -> &mut PinsBuffer {
         &mut self.pins
     }
+    #[inline(always)]
     fn pins_buffer(&self) -> &PinsBuffer {
         &self.pins
     }
@@ -577,9 +579,9 @@ impl Memory {
     pub fn set_firmware(
         &mut self,
         model: bemu_base::model::CpcModel,
-        layout: crate::keyboard::KeyboardLayout,
+        layout: bemu_input::keyboard::KeyboardLayout,
     ) {
-        use crate::keyboard::KeyboardLayout;
+        use bemu_input::keyboard::KeyboardLayout;
         use bemu_base::model::CpcModel;
         let (os, basic) = match (model, layout) {
             (CpcModel::Cpc464, _) => (Rom::os464(), Rom::basic464()),

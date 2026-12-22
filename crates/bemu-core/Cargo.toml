@@ -9,6 +9,7 @@ publish = false
 
 [dependencies]
 bemu-base = { path = "../bemu-base" }
+bemu-input = { path = "../bemu-input" }
 bemu-media = { path = "../bemu-media" }
 bemu-chips = { path = "../bemu-chips" }
 bemu-ext-dmp2000 = { path = "../bemu-ext-dmp2000" }

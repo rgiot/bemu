@@ -11,8 +11,8 @@ use bemu_display::display::{crt::CrtProfile, DisplayMode};
 use bemu_chips::fdc::{DriveKind, FdcDrive};
 use bemu_chips::ga::GateArrayType;
 use bemu_core::input::{HostLayout, KeyboardMapping};
-use bemu_core::joystick::JoystickSource;
-use bemu_chips::keyboard::KeyboardLayout;
+use bemu_input::joystick::JoystickSource;
+use bemu_input::keyboard::KeyboardLayout;
 use bemu_core::motherboard::{CpcModel, Motherboard};
 use bemu_chips::ppi::Brand;
 

@@ -1,6 +1,6 @@
 # The chips of a CPC and of a CPC+: the Z80, the CRTCs, the Gate Array and the ASIC, the PSG,
-# the PPI, the FDC, the memory and its paging (PAL, RAM expansions), the keyboard, the expansion
-# port.
+# the PPI, the FDC, the memory and its paging (PAL, RAM expansions), the expansion port (the
+# keyboard and the joysticks are in bemu-input).
 [package]
 name = "bemu-chips"
 version = "0.1.0"
@@ -10,6 +10,7 @@ publish = false
 
 [dependencies]
 bemu-base = { path = "../bemu-base" }
+bemu-input = { path = "../bemu-input" }
 bemu-media = { path = "../bemu-media" }
 num = "0.4.0"
 lazy_static = "1.4.0"
