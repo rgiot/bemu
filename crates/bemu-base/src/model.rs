@@ -15,6 +15,12 @@ pub enum CpcModel {
 }
 
 impl CpcModel {
+    /// Whether the tape is heard on the speaker: the deck built in the 464 and the 464 Plus is
+    /// wired to it through its preamplifier (the external deck of a 664 or a 6128 is not).
+    pub fn has_tape_on_speaker(self) -> bool {
+        matches!(self, CpcModel::Cpc464 | CpcModel::Cpc464Plus)
+    }
+
     pub const ALL: [CpcModel; 6] = [
         CpcModel::Cpc464,
         CpcModel::Cpc664,

@@ -997,8 +997,8 @@ impl<V: VideoChips> Board<V> {
                 .is_some_and(|port| port.has_sound())
     }
 
-    /// Whether the tape is heard on the speaker (a 464 only: its deck's preamplifier is wired to
-    /// it, the external deck of a 664 or a 6128 is not).
+    /// Whether the tape is heard on the speaker (a 464 or a 464 Plus only: their deck's
+    /// preamplifier is wired to it, the external deck of a 664 or a 6128 is not).
     pub fn tape_speaker(&self) -> bool {
         !self.tape_speaker_off
     }
@@ -1315,8 +1315,8 @@ impl<V: VideoChips> Board<V> {
                 let motor = self.ppi.get_pin(PpiPin::C4);
                 tape.advance_us(motor);
                 self.ppi.set_pin(PpiPin::B7, tape.level());
-                // the 464's deck: what the head reads is heard on the speaker while it runs
-                if self.model == CpcModel::Cpc464 && !self.tape_speaker_off {
+                // the deck of a 464 (or 464 Plus): what the head reads is heard on the speaker while it runs
+                if self.model.has_tape_on_speaker() && !self.tape_speaker_off {
                     if tape.running() {
                         let level = if tape.level() { TAPE_VOLUME } else { -TAPE_VOLUME };
                         extra[0] += level;

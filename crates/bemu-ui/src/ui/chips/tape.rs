@@ -83,12 +83,12 @@ pub fn tape(ui: &mut egui::Ui, mb: &Motherboard, bus: &mut CommandBus) {
     }
     crate::ui::widgets::rule(ui);
     match mb.model() {
-        CpcModel::Cpc464 => {
+        model if model.has_tape_on_speaker() => {
             let mut on = mb.tape_speaker();
             if ui
                 .checkbox(&mut on, "Tape heard on the speaker")
                 .on_hover_text(
-                    "The 464's deck is wired to the speaker through its preamplifier: the tape is \
+                    "The deck of the 464 (and 464 Plus) is wired to the speaker through its preamplifier: the tape is \
                      heard under the music while it runs. The real machine has no such switch.",
                 )
                 .changed()

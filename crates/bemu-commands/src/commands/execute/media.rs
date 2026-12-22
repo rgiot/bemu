@@ -478,7 +478,7 @@ pub(super) fn state(id: &str, cx: &StateCx) -> Option<CommandState> {
             checked: false,
         },
         "tape-speaker-toggle" => CommandState {
-            enabled: mb.model() == CpcModel::Cpc464,
+            enabled: mb.model().has_tape_on_speaker(),
             checked: mb.tape_speaker(),
         },
         "tape-play" => CommandState {

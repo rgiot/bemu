@@ -50,7 +50,7 @@ File,Tape,Play,,tape-play,,Press PLAY on the deck (the tape runs when the CPC st
 File,Tape,Stop,,tape-stop,,Press STOP on the deck,,act,,
 File,Tape,Rewind,,tape-rewind,,Rewind the tape to its start,,act,,
 File,Tape,Wind to…,,tape-seek,,"Wind the tape to a position, in seconds from its start (Debug > Chips > Tape: drag its bar)","PLAY stays as it is; enable only when a tape is inserted",inp,,
-File,Tape,Heard on the 464's speaker,,tape-speaker-toggle,,"The tape's sound on the speaker while it runs, under the music: the 464's deck is wired to it through its preamplifier","Checkable; on by default, as on the real machine (it has no such switch); a 464 only: the deck of a 664 or a 6128 is external, it is not heard",tog,,tapeSpeaker*
+File,Tape,Heard on the 464's speaker,,tape-speaker-toggle,,"The tape's sound on the speaker while it runs, under the music: the 464's deck is wired to it through its preamplifier","Checkable; on by default, as on the real machine (it has no such switch); a 464 or a 464 Plus only (their deck is built in): the deck of a 664 or a 6128 is external, it is not heard",tog,,tapeSpeaker*
 File,Albireo,Select USB path,,albireo-select-path,,"Choose the USB key of the Albireo: a folder, or a FAT image (whole or partitioned)",Plugs the Albireo if it is not (see machine-expansion-albireo-toggle),inp,,
 File,Albireo,Eject USB key,,albireo-eject,,"Remove the USB key (the Albireo stays plugged, with no key)",Enable only when a key is selected,act,,
 File,M4,Select SD card folder,,m4-select-folder,,Choose the folder that is the M4's SD card,Plugs the M4 if it is not,inp,,
@@ -310,7 +310,7 @@ Debug,Chips,PSG,,view-psg,,"Open the PSG registers, decoded",,act,,
 Debug,Chips,PlayCity,,view-playcity,,"Open the PlayCity card: its two AYs (registers, notes, envelope, levels, at the clock its CTC gives them) and its CTC's four channels",A PlayCity has to be plugged (Expansions > PlayCity),act,,
 Debug,Chips,PPI,,view-ppi,,"Open the PPI: its ports decoded (VSYNC, brand, cassette, motor, PSG control) and the keyboard matrix",,act,,
 Debug,Chips,FDC,,view-fdc,,"Open the FDC status, motor, heads",,act,,
-Debug,Chips,Tape,,view-tape,,"Open the cassette deck: its keys (PLAY lit while down), the tape's bar (click or drag it to wind the tape), motor, level, the recording, and on a 464 the tape heard on the speaker",,act,,
+Debug,Chips,Tape,,view-tape,,"Open the cassette deck: its keys (PLAY lit while down), the tape's bar (click or drag it to wind the tape), motor, level, the recording, and on a 464 or a 464 Plus the tape heard on the speaker",,act,,
 Debug,Chips,Printer,,view-printer,,"Open the printer: what the DMP2000 printed, as text (ASCII) and as the paper (the sheets, to scroll)",A DMP2000 has to be plugged (Expansions > DMP2000),act,,
 Debug,,,,,,,,sep,,
 Debug,Change,Poke memory…,,memory-poke,,Write bytes at an address (or bank),,inp,,

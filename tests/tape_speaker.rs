@@ -60,6 +60,14 @@ fn a_464_plays_the_tape_on_its_speaker() {
 }
 
 #[test]
+fn a_464_plus_plays_the_tape_on_its_speaker_too() {
+    let mut plus = machine(CpcModel::Cpc464Plus);
+    let heard = loudness(&mut plus);
+    assert!(plus.tape_deck().unwrap().position_seconds() > 0.5, "the tape ran");
+    assert!(heard > 0.02, "the tone is heard: {heard}");
+}
+
+#[test]
 fn the_external_deck_of_a_6128_is_not_heard() {
     let mut cpc6128 = machine(CpcModel::Cpc6128);
     let heard = loudness(&mut cpc6128);
