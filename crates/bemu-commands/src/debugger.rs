@@ -28,7 +28,7 @@ mod stand_in {
     pub struct Beam;
 
     impl Beam {
-        pub fn of(_: &Monitor) -> Self {
+        pub fn of(_: &dyn bemu_core::monitor::AnyMonitor) -> Self {
             Beam
         }
     }

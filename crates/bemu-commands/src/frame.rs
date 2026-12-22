@@ -13,6 +13,8 @@ use bemu_core::motherboard::AccessMaps;
 use crate::debugger::{Beam, DebugServer};
 #[cfg(feature = "debug")]
 use bemu_basic::basic_program;
+use bemu_core::monitor::AnyMonitor;
+#[cfg(test)]
 use bemu_core::monitor::Monitor;
 use bemu_core::motherboard::Motherboard;
 use bemu_display::overlay::Overlay;
@@ -24,7 +26,7 @@ pub const FRAME_T_STATES: usize = 312 * 64 * 4;
 const CSL_SLICE_T_STATES: usize = 20_000;
 
 /// The I/O writes of the last instruction on `overlay`, where the beam is.
-pub fn note_io_writes(overlay: &mut Overlay, motherboard: &mut Motherboard, monitor: &Monitor) {
+pub fn note_io_writes(overlay: &mut Overlay, motherboard: &mut Motherboard, monitor: &dyn AnyMonitor) {
     let (beam, origin) = (monitor.beam(), monitor.crop_origin());
     for (port, value) in motherboard.take_io_writes() {
         overlay.note(port, value, beam, origin);
@@ -33,24 +35,18 @@ pub fn note_io_writes(overlay: &mut Overlay, motherboard: &mut Motherboard, moni
 
 /// Execute `motherboard`'s next instruction, its video to `monitor`: the frame it completed,
 /// if any (the first one: an instruction of several ticks never completes two).
-pub fn step_video(motherboard: &mut Motherboard, monitor: &mut Monitor) -> Option<RgbImage> {
-    let mut frame = None;
-    motherboard.execute_next_opcode_with_video(|(rgb, sync)| {
-        monitor.receive(rgb, sync);
-        if frame.is_none() {
-            frame = monitor.take_frame();
-        }
-    });
-    frame
+pub fn step_video(motherboard: &mut Motherboard, monitor: &mut dyn AnyMonitor) -> Option<RgbImage> {
+    // the instruction runs in the monitor's own code, compiled for its model
+    monitor.step(motherboard)
 }
 
 /// Execute `motherboard`'s next instruction as a frame runs it: its video to `monitor`, which a
 /// light sensor on the joystick port then sees (the frame it completed, if any). A replay (a step
 /// back) runs the same.
-pub fn step_instruction(motherboard: &mut Motherboard, monitor: &mut Monitor) -> Option<RgbImage> {
+pub fn step_instruction(motherboard: &mut Motherboard, monitor: &mut dyn AnyMonitor) -> Option<RgbImage> {
     let frame = step_video(motherboard, monitor);
     if let Some(device) = motherboard.joystick_port_mut() {
-        device.beam(monitor);
+        device.beam(monitor.screen());
     }
     frame
 }
@@ -74,7 +70,7 @@ pub fn beam_of_pointer(
     at: (f32, f32),
     display: bemu_display::display::DisplayMode,
     curvature: f32,
-    monitor: &Monitor,
+    monitor: &dyn AnyMonitor,
 ) -> Option<(usize, usize)> {
     let (x, y, seen) = display.warp(curvature).source(at.0, at.1, (1e-3, 1e-3));
     if seen < 0.5 {
@@ -111,7 +107,7 @@ pub(crate) fn follows(debugger: &DebugServer, motherboard: &Motherboard) -> bool
 /// and the frames (its `/api/screenshot` picture).
 pub fn run_frame(
     motherboard: &mut Motherboard,
-    monitor: &mut Monitor,
+    monitor: &mut dyn AnyMonitor,
     mut debugger: Option<&mut DebugServer>,
     overlay: Option<&mut Overlay>,
     max_t_states: usize,
@@ -127,7 +123,7 @@ pub fn run_frame(
 /// [`run_frame`], the end of the run not told.
 fn run_frame_once(
     motherboard: &mut Motherboard,
-    monitor: &mut Monitor,
+    monitor: &mut dyn AnyMonitor,
     mut debugger: Option<&mut DebugServer>,
     mut overlay: Option<&mut Overlay>,
     max_t_states: usize,
@@ -173,7 +169,7 @@ fn run_frame_once(
 pub fn step_back(
     debugger: &mut DebugServer,
     motherboard: &mut Motherboard,
-    monitor: &mut Monitor,
+    monitor: &mut dyn AnyMonitor,
 ) -> bool {
     // a run back under way: searched on, a slice a call
     if let Some(run) = debugger.take_back_run() {
@@ -342,7 +338,7 @@ const NOT_KEPT: &str = "the machine's past is not kept that far back";
 fn back_where(
     timeline: &crate::debugger::rewind::Timeline,
     motherboard: &mut Motherboard,
-    monitor: &mut Monitor,
+    monitor: &mut dyn AnyMonitor,
     now: usize,
     before: usize,
     test: &mut dyn FnMut(&Motherboard) -> bool,
@@ -396,7 +392,7 @@ const BACK_SLICE_T_STATES: usize = 8 * FRAME_T_STATES;
 /// for a BASIC run back. The stretches of the past where no breakpoint's address was used are
 /// left out. Over (found, found nowhere: the machine back where it was, given up), the stop is
 /// told; else the run is given back to the debugger, for the next call.
-fn run_back_on(debugger: &mut DebugServer, motherboard: &mut Motherboard, monitor: &mut Monitor, mut run: BackRun) {
+fn run_back_on(debugger: &mut DebugServer, motherboard: &mut Motherboard, monitor: &mut dyn AnyMonitor, mut run: BackRun) {
     // given up (Escape, the button), or the machine run again: back where it started
     let resume = !debugger.paused();
     let given_up = debugger.take_back_cancelled() || resume;
@@ -459,7 +455,7 @@ fn search_breakpoints(
     debugger: &DebugServer,
     timeline: &crate::debugger::rewind::Timeline,
     motherboard: &mut Motherboard,
-    monitor: &mut Monitor,
+    monitor: &mut dyn AnyMonitor,
     search: &mut crate::debugger::rewind::BackSearch,
 ) -> Result<Option<Option<usize>>, String> {
     // the bus accesses of the instruction just replayed, for the memory and I/O breakpoints
@@ -498,7 +494,7 @@ fn search_breakpoints(
 fn search_writes(
     timeline: &crate::debugger::rewind::Timeline,
     motherboard: &mut Motherboard,
-    monitor: &mut Monitor,
+    monitor: &mut dyn AnyMonitor,
     search: &mut crate::debugger::rewind::BackSearch,
     address: bemu_chips::memory::PhysicalAddress,
 ) -> Result<Option<Option<usize>>, String> {
@@ -536,7 +532,7 @@ fn search_basic_breakpoints(
     debugger: &DebugServer,
     timeline: &crate::debugger::rewind::Timeline,
     motherboard: &mut Motherboard,
-    monitor: &mut Monitor,
+    monitor: &mut dyn AnyMonitor,
     search: &mut crate::debugger::rewind::BackSearch,
 ) -> Result<Option<Option<usize>>, String> {
     let wanted = DebugServer::basic_stop_maps(motherboard);
@@ -660,7 +656,7 @@ mod test {
     }
 
     /// Make the step back asked, a run back to its end (a slice a call, as the frontends do).
-    fn step_back_whole(debugger: &mut DebugServer, machine: &mut Motherboard, monitor: &mut Monitor) -> bool {
+    fn step_back_whole(debugger: &mut DebugServer, machine: &mut Motherboard, monitor: &mut dyn AnyMonitor) -> bool {
         let mut made = false;
         while step_back(debugger, machine, monitor) {
             made = true;
@@ -695,7 +691,7 @@ mod test {
     /// Run on from each stop, `count` stops: where each was (T-state, machine).
     fn stops(
         machine: &mut Motherboard,
-        monitor: &mut Monitor,
+        monitor: &mut dyn AnyMonitor,
         debugger: &mut DebugServer,
         count: usize,
     ) -> Vec<(usize, u64)> {
@@ -979,7 +975,7 @@ mod test {
     }
 
     /// Run frames until `debugger` pauses the machine.
-    fn until_paused(machine: &mut Motherboard, monitor: &mut Monitor, debugger: &mut DebugServer) {
+    fn until_paused(machine: &mut Motherboard, monitor: &mut dyn AnyMonitor, debugger: &mut DebugServer) {
         for _ in 0..2000 {
             run_frame(machine, monitor, Some(debugger), None, FRAME_T_STATES * 2);
             if debugger.paused() {
@@ -1026,7 +1022,7 @@ mod test {
         }
         let lines: Vec<u16> = stops.iter().map(|stop| stop.2).collect();
         assert_eq!(lines, [10, 10, 20, 100, 100, 20, 30, 10, 10, 20], "{stops:?}");
-        let back = |debugger: &mut DebugServer, machine: &mut Motherboard, monitor: &mut Monitor, to: Back| {
+        let back = |debugger: &mut DebugServer, machine: &mut Motherboard, monitor: &mut dyn AnyMonitor, to: Back| {
             debugger.go_back(to).unwrap();
             assert!(step_back_whole(debugger, machine, monitor));
             assert!(debugger.basic_stopped(machine), "a BASIC stop");
@@ -1084,7 +1080,7 @@ mod test {
     /// then noted.
     fn frames(
         machine: &mut Motherboard,
-        monitor: &mut Monitor,
+        monitor: &mut dyn AnyMonitor,
         debugger: &mut DebugServer,
         frames: usize,
     ) -> Vec<(usize, u64)> {
@@ -1125,7 +1121,7 @@ mod test {
     /// sensor saw light.
     fn frames_noting(
         machine: &mut Motherboard,
-        monitor: &mut Monitor,
+        monitor: &mut dyn AnyMonitor,
         debugger: &mut DebugServer,
         frames: usize,
         every: usize,

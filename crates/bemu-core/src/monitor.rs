@@ -253,41 +253,221 @@ const VSYNC_COLOR: Rgb<u8> = Rgb([0, 0, 0]);
 const GT65_BLACK_LEVEL: u8 = 100;
 
 /// Which monitor the CPC is plugged into: how it takes the sync pulses and how dark its black is.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum MonitorModel {
-    /// The CTM 644 colour monitor (and what the validation suites are measured on): RGB with a
-    /// separate sync, the line oscillator an LA7800 whose discriminator is pulled by the other
-    /// sync pulses of a line (see `discriminate`).
-    #[default]
-    Ctm644,
-    /// The GT64/GT65 green monitors: they take the LUM output, the sync mixed in, so every sync
-    /// pulse is blacker than black and cuts the beam, where a black ink stays a lit green (only
-    /// the HSYNC and VSYNC show black, on a real GT65's photo of Madness). Their line sync is
-    /// discrete (a diode-pair phase comparator and an LC oscillator, no LA7800): the other pulses
-    /// of a line do not pull the picture (Madness's two extra HSYNCs a line, which shift the
-    /// CTM's picture, leave the GT65's straight).
-    Gt65,
+///
+/// A type, not a value: [`MonitorOf`] is compiled once for each model, so what a model decides
+/// costs nothing at each pixel (its constants fold, the branches of the other model are not even
+/// in the code).
+pub trait MonitorModel: Copy + Default + std::fmt::Debug + Send + 'static {
+    /// Its name, for the interface and to tell two models apart.
+    const NAME: &'static str;
+    /// The other sync pulses of a line pull the picture (see `discriminate`).
+    const PULLED_BY_OTHER_SYNCS: bool;
+    /// The sync comes on the video: any pulse is blacker than black and cuts the beam, where
+    /// with a separate sync only the pulses the line oscillator listens to do.
+    const SYNC_ON_VIDEO: bool;
+
+    /// The level a black ink is drawn at, with the black level knob at `knob`.
+    fn black_level(knob: u8) -> u8;
 }
 
-impl MonitorModel {
-    /// The level a black ink is drawn at, with the black level knob at `knob`: a GT65's is never
-    /// below its lit green.
-    pub fn black_level(self, knob: u8) -> u8 {
-        match self {
-            Self::Ctm644 => knob,
-            Self::Gt65 => knob.max(GT65_BLACK_LEVEL),
+/// The CTM 644 colour monitor (and what the validation suites are measured on): RGB with a
+/// separate sync, the line oscillator an LA7800 whose discriminator is pulled by the other
+/// sync pulses of a line (see `discriminate`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Ctm644;
+
+impl MonitorModel for Ctm644 {
+    const NAME: &'static str = "CTM 644";
+    const PULLED_BY_OTHER_SYNCS: bool = true;
+    const SYNC_ON_VIDEO: bool = false;
+
+    fn black_level(knob: u8) -> u8 {
+        knob
+    }
+}
+
+/// The GT64/GT65 green monitors: they take the LUM output, the sync mixed in, so every sync
+/// pulse is blacker than black and cuts the beam, where a black ink stays a lit green (only
+/// the HSYNC and VSYNC show black, on a real GT65's photo of Madness). Their line sync is
+/// discrete (a diode-pair phase comparator and an LC oscillator, no LA7800): the other pulses
+/// of a line do not pull the picture (Madness's two extra HSYNCs a line, which shift the
+/// CTM's picture, leave the GT65's straight).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Gt65;
+
+impl MonitorModel for Gt65 {
+    const NAME: &'static str = "GT65";
+    const PULLED_BY_OTHER_SYNCS: bool = false;
+    const SYNC_ON_VIDEO: bool = true;
+
+    /// Never below its lit green.
+    fn black_level(knob: u8) -> u8 {
+        knob.max(GT65_BLACK_LEVEL)
+    }
+}
+
+/// One CTM 644 in particular, its owner's ("Krusty"): the CTM 644's behaviour, and the place
+/// for what is measured on that monitor (validation/ctm_calibration). Photographs of it show
+/// 47.3 usec of a line (3.85 before the 40 of a standard screen, 3.55 after) and 284 lines (46
+/// above the 200 of a standard screen, 38 below), where the picture made here is 48 usec by 272
+/// lines, a standard screen in its middle: not applied, the frame's size is one for every model.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CtmKrusty;
+
+impl MonitorModel for CtmKrusty {
+    const NAME: &'static str = "CTM 644 (Krusty)";
+    const PULLED_BY_OTHER_SYNCS: bool = Ctm644::PULLED_BY_OTHER_SYNCS;
+    const SYNC_ON_VIDEO: bool = Ctm644::SYNC_ON_VIDEO;
+
+    fn black_level(knob: u8) -> u8 {
+        Ctm644::black_level(knob)
+    }
+}
+
+/// The Amstrad MM12, the grey monitor of the Plus range. Nobody measured how it takes the sync
+/// pulses: until someone does, it is given the CTM 644's (a separate sync, the other pulses of
+/// a line pulling the picture) and a black ink at the knob's level. A model of its own, so what
+/// is found out about it is written here and nowhere else.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Mm12;
+
+impl MonitorModel for Mm12 {
+    const NAME: &'static str = "MM12";
+    const PULLED_BY_OTHER_SYNCS: bool = Ctm644::PULLED_BY_OTHER_SYNCS;
+    const SYNC_ON_VIDEO: bool = Ctm644::SYNC_ON_VIDEO;
+
+    fn black_level(knob: u8) -> u8 {
+        knob
+    }
+}
+
+/// A Sony Trinitron on the CPC's RGB output. Its line oscillator is not the CTM's LA7800 and
+/// was not measured: it is given the CTM 644's behaviour until it is (see [`Mm12`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Trinitron;
+
+impl MonitorModel for Trinitron {
+    const NAME: &'static str = "Trinitron";
+    const PULLED_BY_OTHER_SYNCS: bool = Ctm644::PULLED_BY_OTHER_SYNCS;
+    const SYNC_ON_VIDEO: bool = Ctm644::SYNC_ON_VIDEO;
+
+    fn black_level(knob: u8) -> u8 {
+        knob
+    }
+}
+
+/// An Atari colour monitor on the CPC's RGB output: as the [`Trinitron`], the CTM 644's
+/// behaviour until its own is measured.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct AtariColor;
+
+impl MonitorModel for AtariColor {
+    const NAME: &'static str = "Atari colour";
+    const PULLED_BY_OTHER_SYNCS: bool = Ctm644::PULLED_BY_OTHER_SYNCS;
+    const SYNC_ON_VIDEO: bool = Ctm644::SYNC_ON_VIDEO;
+
+    fn black_level(knob: u8) -> u8 {
+        knob
+    }
+}
+
+/// What a monitor keeps of a frame besides its visible picture: a type too (see
+/// [`MonitorModel`]), so a monitor that keeps nothing more has no test of it at each pixel.
+pub trait FullFrame: Default + Send + 'static {
+    /// The whole frames are kept.
+    const KEPT: bool;
+
+    /// The beam draws `pixel` at tick `x` of line `line`.
+    fn put(&mut self, x: u32, line: u32, pixel: Rgb<u8>);
+    /// The frame ended: the one drawn becomes the last one.
+    fn end(&mut self);
+    /// The last whole frame drawn.
+    fn done(&self) -> Option<&RgbImage>;
+    /// The whole frame being drawn: black where the beam has not been yet.
+    fn drawing(&self) -> Option<&RgbImage>;
+}
+
+/// Only the visible picture is kept.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Cropped;
+
+impl FullFrame for Cropped {
+    const KEPT: bool = false;
+
+    #[inline(always)]
+    fn put(&mut self, _: u32, _: u32, _: Rgb<u8>) {}
+    fn end(&mut self) {}
+    fn done(&self) -> Option<&RgbImage> {
+        None
+    }
+    fn drawing(&self) -> Option<&RgbImage> {
+        None
+    }
+}
+
+/// The whole frames as well: every tick of every line, sync and borders included,
+/// [`FULL_FRAME_WIDTH`] by [`FULL_FRAME_HEIGHT`] in the beam's own coordinates
+/// ([`MonitorOf::beam`]) - AMSpiriT's physical video buffer. For debuggers; costs a second
+/// picture drawn.
+#[derive(Debug, Clone)]
+pub struct Whole {
+    drawing: RgbImage,
+    done: Option<RgbImage>,
+}
+
+impl Default for Whole {
+    fn default() -> Self {
+        Whole {
+            drawing: RgbImage::new(FULL_FRAME_WIDTH, FULL_FRAME_HEIGHT),
+            done: None,
         }
     }
 }
 
-pub struct Monitor {
+impl FullFrame for Whole {
+    const KEPT: bool = true;
+
+    #[inline(always)]
+    fn put(&mut self, x: u32, line: u32, pixel: Rgb<u8>) {
+        self.drawing.put_pixel(x, line, pixel);
+    }
+
+    fn end(&mut self) {
+        // The two buffers swap: the one drawn becomes the last frame,
+        // the older one is blanked and drawn next.
+        let done = self
+            .done
+            .get_or_insert_with(|| RgbImage::new(FULL_FRAME_WIDTH, FULL_FRAME_HEIGHT));
+        std::mem::swap(&mut self.drawing, done);
+        self.drawing.fill(0);
+    }
+
+    fn done(&self) -> Option<&RgbImage> {
+        self.done.as_ref()
+    }
+
+    fn drawing(&self) -> Option<&RgbImage> {
+        Some(&self.drawing)
+    }
+}
+
+/// A CTM 644, its visible picture only: the monitor of the tests and of the validation suites.
+pub type Monitor = MonitorOf<Ctm644>;
+/// A GT64/GT65.
+pub type GreenMonitor = MonitorOf<Gt65>;
+/// A CTM 644 that keeps its whole frames (the debug server's).
+pub type ExactMonitor = MonitorOf<Ctm644, Whole>;
+
+/// A monitor of model `M` (see [`MonitorModel`]) that keeps `F` of its frames (see
+/// [`FullFrame`]). Whoever does not know the model at compile time holds it as a
+/// [`AnyMonitor`].
+pub struct MonitorOf<M: MonitorModel, F: FullFrame = Cropped> {
     /// What has been drawn since the last vertical synchronisation.
     texture: RgbImage,
     /// The last whole frame, until taken.
     frame: Option<RgbImage>,
-    /// The whole frames, sync and borders included, when asked for (see
-    /// [`Monitor::keep_full_frames`]).
-    full: Option<FullFrames>,
+    /// The whole frames, sync and borders included, when kept (see [`Whole`]).
+    full: F,
     /// Beam position: ticks since the last line start; lines since the last
     /// frame start.
     x: usize,
@@ -359,8 +539,8 @@ pub struct Monitor {
     hsync_color: Rgb<u8>,
     /// Level (0-255) the beam draws a black ink at: see [`Monitor::with_black_level`].
     black_level: u8,
-    /// The monitor plugged in, see [`Monitor::with_model`].
-    model: MonitorModel,
+    /// The monitor plugged in.
+    model: std::marker::PhantomData<M>,
     /// Brightness curve of the 256 levels, see [`Monitor::with_brightness`] (`None`: as is).
     brightness: Option<Box<[u8; 256]>>,
     /// The last levels converted (their bits) and their pixel: the levels change far less
@@ -393,18 +573,18 @@ pub struct BeamLine {
     pub locked: bool,
 }
 
-impl Default for Monitor {
+impl<M: MonitorModel, F: FullFrame> Default for MonitorOf<M, F> {
     fn default() -> Self {
-        Monitor::with_colors(VSYNC_COLOR, HSYNC_COLOR)
+        Self::with_colors(VSYNC_COLOR, HSYNC_COLOR)
     }
 }
 
-impl Monitor {
+impl<M: MonitorModel, F: FullFrame> MonitorOf<M, F> {
     fn with_colors(vsync_color: Rgb<u8>, hsync_color: Rgb<u8>) -> Self {
-        Monitor {
+        MonitorOf {
             texture: RgbImage::new(MONITOR_ACTIVE_PIXELS as u32, MONITOR_HEIGHT as u32),
             frame: None,
-            full: None,
+            full: F::default(),
             x: 0,
             line: 0,
             hsync_run: 0,
@@ -442,7 +622,7 @@ impl Monitor {
             frame_t0: 0,
             hsync_color,
             black_level: 0,
-            model: MonitorModel::Ctm644,
+            model: std::marker::PhantomData,
             brightness: None,
             last_levels: None,
             spare: None,
@@ -487,13 +667,6 @@ impl Monitor {
     pub fn with_black_level(mut self, level: u8) -> Self {
         self.black_level = level;
         self.last_levels = None;
-        self
-    }
-
-    /// A monitor of `model`: how it takes the sync pulses (see [`MonitorModel`]). Its black
-    /// level is [`Self::with_black_level`]'s: see [`MonitorModel::black_level`].
-    pub fn with_model(mut self, model: MonitorModel) -> Self {
-        self.model = model;
         self
     }
 
@@ -555,7 +728,7 @@ impl Monitor {
 
     /// Generate a debug monitor that colours vbl and vsync
     pub fn debug() -> Self {
-        Monitor::with_colors(VSYNC_DEBUG_COLOR, HSYNC_DEBUG_COLOR)
+        Self::with_colors(VSYNC_DEBUG_COLOR, HSYNC_DEBUG_COLOR)
     }
 
     /// Where the beam is: (tick in the line, 16 per usec - so 1024 per 64
@@ -602,28 +775,15 @@ impl Monitor {
         )
     }
 
-    /// Keep the whole frames as well: every tick of every line, sync and
-    /// borders included, [`FULL_FRAME_WIDTH`] by [`FULL_FRAME_HEIGHT`] in the
-    /// beam's own coordinates ([`Self::beam`]) - AMSpiriT's physical video
-    /// buffer. For debuggers; costs a second picture drawn.
-    pub fn keep_full_frames(&mut self) {
-        if self.full.is_none() {
-            self.full = Some(FullFrames {
-                drawing: RgbImage::new(FULL_FRAME_WIDTH, FULL_FRAME_HEIGHT),
-                done: None,
-            });
-        }
-    }
-
     /// The last whole frame drawn, if kept.
     pub fn full_frame(&self) -> Option<&RgbImage> {
-        self.full.as_ref().and_then(|full| full.done.as_ref())
+        self.full.done()
     }
 
     /// The whole frame being drawn, if kept: black where the beam has not
     /// been yet.
     pub fn full_frame_in_progress(&self) -> Option<&RgbImage> {
-        self.full.as_ref().map(|full| &full.drawing)
+        self.full.drawing()
     }
 
     /// The visible picture being drawn: black where the beam has not been
@@ -809,7 +969,7 @@ impl Monitor {
                 self.discriminate(start);
                 self.last_sync_start = Some(start);
                 self.pulses.clear();
-            } else if self.model == MonitorModel::Ctm644 && self.pulses.len() < 8 {
+            } else if M::PULLED_BY_OTHER_SYNCS && self.pulses.len() < 8 {
                 // (a GT65 keeps none: its line sync is not pulled by them)
                 self.pulses.push((start, hsync_pulse as i32));
             }
@@ -894,13 +1054,13 @@ impl Monitor {
         let y = self.line.wrapping_sub(MONITOR_FIRST_LINE);
         let px = (self.x as isize - MONITOR_FIRST_PIXEL as isize + self.shift as isize) as usize;
         let visible = px < MONITOR_ACTIVE_PIXELS && y < MONITOR_HEIGHT;
-        let in_full = self.full.is_some()
+        let in_full = F::KEPT
             && self.x < FULL_FRAME_WIDTH as usize
             && self.line < FULL_FRAME_HEIGHT as usize;
         if visible || in_full {
             let pixel = if vsync {
                 self.vsync_color
-            } else if hsync && (self.hsync_listened || self.model == MonitorModel::Gt65) {
+            } else if hsync && (M::SYNC_ON_VIDEO || self.hsync_listened) {
                 // (a GT65's sync comes on its video: any pulse cuts the beam)
                 self.hsync_color
             } else {
@@ -915,9 +1075,8 @@ impl Monitor {
                     texture[at - gap * 3..at - gap * 3 + 3].copy_from_slice(&pixel.0);
                 }
             }
-            if let (true, Some(full)) = (in_full, &mut self.full) {
-                full.drawing
-                    .put_pixel(self.x as u32, self.line as u32, pixel);
+            if in_full {
+                self.full.put(self.x as u32, self.line as u32, pixel);
             }
         }
         self.x += 1;
@@ -1180,17 +1339,144 @@ impl Monitor {
             None => RgbImage::new(MONITOR_ACTIVE_PIXELS as u32, MONITOR_HEIGHT as u32),
         };
         self.frame = Some(std::mem::replace(&mut self.texture, next));
-        if let Some(full) = &mut self.full {
-            // The two buffers swap: the one drawn becomes the last frame,
-            // the older one is blanked and drawn next.
-            let done = full
-                .done
-                .get_or_insert_with(|| RgbImage::new(FULL_FRAME_WIDTH, FULL_FRAME_HEIGHT));
-            std::mem::swap(&mut full.drawing, done);
-            full.drawing.fill(0);
-        }
+        self.full.end();
         self.frame_t0 = self.now;
         self.line = 0;
+    }
+}
+
+/// A monitor whose model is only known when the program runs (the display chosen in the
+/// settings, `--display`): what the frontends, the scripts and the debugger hold and are given.
+///
+/// The picture is not made through it tick by tick: [`Self::step`] runs a whole instruction of
+/// the machine inside the monitor's own code, compiled for its model, so the one indirect call
+/// is per instruction and nothing is decided per pixel.
+pub trait AnyMonitor: Send {
+    /// Execute `motherboard`'s next instruction, its video drawn by this monitor: the frame it
+    /// completed, if any (an instruction never completes two).
+    fn step(&mut self, motherboard: &mut crate::motherboard::Motherboard) -> Option<RgbImage>;
+    /// See [`MonitorOf::receive`].
+    fn receive(&mut self, rgb: RgbLevels, sync: Sync);
+    /// See [`MonitorOf::take_frame`].
+    fn take_frame(&mut self) -> Option<RgbImage>;
+    /// See [`MonitorOf::recycle`].
+    fn recycle(&mut self, frame: RgbImage);
+    /// See [`MonitorOf::image`].
+    fn image(&self) -> &RgbImage;
+    /// See [`MonitorOf::image_in_progress`].
+    fn image_in_progress(&self) -> &RgbImage;
+    /// See [`MonitorOf::full_frame`].
+    fn full_frame(&self) -> Option<&RgbImage>;
+    /// See [`MonitorOf::full_frame_in_progress`].
+    fn full_frame_in_progress(&self) -> Option<&RgbImage>;
+    /// See [`MonitorOf::paused_picture`].
+    fn paused_picture(&self, previous: Option<&RgbImage>) -> RgbImage;
+    /// See [`MonitorOf::beam`].
+    fn beam(&self) -> (usize, usize);
+    /// See [`MonitorOf::beam_at`].
+    fn beam_at(&self, x: f32, y: f32) -> Option<(usize, usize)>;
+    /// See [`MonitorOf::crop_origin`].
+    fn crop_origin(&self) -> (isize, usize);
+    /// See [`MonitorOf::holds`].
+    fn holds(&self) -> (i8, i8);
+    /// See [`MonitorOf::with_holds`].
+    fn set_holds(&mut self, hhold: i8, vhold: i8);
+    /// The black level knob at `knob`: the level the model draws a black ink at then (see
+    /// [`MonitorModel::black_level`] and [`MonitorOf::with_black_level`]).
+    fn set_black_knob(&mut self, knob: u8);
+    /// See [`MonitorOf::with_brightness`].
+    fn set_brightness(&mut self, brightness: i8);
+    /// See [`MonitorOf::log_beam`].
+    fn log_beam(&mut self);
+    /// See [`MonitorOf::take_beam_log`].
+    fn take_beam_log(&mut self) -> Vec<BeamLine>;
+    /// The model's name ([`MonitorModel::NAME`]).
+    fn model_name(&self) -> &'static str;
+    /// The picture as a light sensor on the joystick port sees it.
+    fn screen(&self) -> &dyn bemu_chips::joystick_port::Screen;
+}
+
+impl<M: MonitorModel, F: FullFrame> AnyMonitor for MonitorOf<M, F> {
+    fn step(&mut self, motherboard: &mut crate::motherboard::Motherboard) -> Option<RgbImage> {
+        motherboard.execute_next_opcode_with_video(|(rgb, sync)| self.receive(rgb, sync));
+        // (taken once the instruction is over, not looked for at each tick)
+        self.take_frame()
+    }
+
+    fn receive(&mut self, rgb: RgbLevels, sync: Sync) {
+        MonitorOf::receive(self, rgb, sync);
+    }
+
+    fn take_frame(&mut self) -> Option<RgbImage> {
+        MonitorOf::take_frame(self)
+    }
+
+    fn recycle(&mut self, frame: RgbImage) {
+        MonitorOf::recycle(self, frame);
+    }
+
+    fn image(&self) -> &RgbImage {
+        MonitorOf::image(self)
+    }
+
+    fn image_in_progress(&self) -> &RgbImage {
+        MonitorOf::image_in_progress(self)
+    }
+
+    fn full_frame(&self) -> Option<&RgbImage> {
+        MonitorOf::full_frame(self)
+    }
+
+    fn full_frame_in_progress(&self) -> Option<&RgbImage> {
+        MonitorOf::full_frame_in_progress(self)
+    }
+
+    fn paused_picture(&self, previous: Option<&RgbImage>) -> RgbImage {
+        MonitorOf::paused_picture(self, previous)
+    }
+
+    fn beam(&self) -> (usize, usize) {
+        MonitorOf::beam(self)
+    }
+
+    fn beam_at(&self, x: f32, y: f32) -> Option<(usize, usize)> {
+        MonitorOf::beam_at(self, x, y)
+    }
+
+    fn crop_origin(&self) -> (isize, usize) {
+        MonitorOf::crop_origin(self)
+    }
+
+    fn holds(&self) -> (i8, i8) {
+        MonitorOf::holds(self)
+    }
+
+    fn set_holds(&mut self, hhold: i8, vhold: i8) {
+        *self = std::mem::take(self).with_holds(hhold, vhold);
+    }
+
+    fn set_black_knob(&mut self, knob: u8) {
+        *self = std::mem::take(self).with_black_level(M::black_level(knob));
+    }
+
+    fn set_brightness(&mut self, brightness: i8) {
+        *self = std::mem::take(self).with_brightness(brightness);
+    }
+
+    fn log_beam(&mut self) {
+        MonitorOf::log_beam(self);
+    }
+
+    fn take_beam_log(&mut self) -> Vec<BeamLine> {
+        MonitorOf::take_beam_log(self)
+    }
+
+    fn model_name(&self) -> &'static str {
+        M::NAME
+    }
+
+    fn screen(&self) -> &dyn bemu_chips::joystick_port::Screen {
+        self
     }
 }
 
@@ -1198,13 +1484,6 @@ impl Monitor {
 /// oscillator runs when no VSYNC comes.
 pub const FULL_FRAME_WIDTH: u32 = RASTER_LINE_LENGTH as u32;
 pub const FULL_FRAME_HEIGHT: u32 = MONITOR_FREE_RUN_LINES as u32;
-
-/// The whole frames: the one being drawn and the last one.
-#[derive(Debug, Clone)]
-struct FullFrames {
-    drawing: RgbImage,
-    done: Option<RgbImage>,
-}
 
 /// RGB intensities (percent) to 8-bit pixels, 0% being drawn at `black`.
 fn pixel_of(rgb: RgbLevels, black: u8) -> Rgb<u8> {
@@ -1252,10 +1531,8 @@ mod test {
 
     #[test]
     fn idle_fast_path_matches_full_monitor_for_varied_syncs() {
-        let mut fast = Monitor::default().with_black_level(8);
-        let mut reference = Monitor::default().with_black_level(8);
-        fast.keep_full_frames();
-        reference.keep_full_frames();
+        let mut fast = ExactMonitor::default().with_black_level(8);
+        let mut reference = ExactMonitor::default().with_black_level(8);
         for t in 0..(RASTER_LINE_LENGTH * 750) {
             let line = t / RASTER_LINE_LENGTH;
             let x = t % RASTER_LINE_LENGTH;
@@ -1298,8 +1575,8 @@ mod test {
                 );
                 assert_eq!(fast.texture, reference.texture, "texture at tick {t}");
                 assert_eq!(fast.frame, reference.frame, "frame at tick {t}");
-                let a = fast.full.as_ref().unwrap();
-                let b = reference.full.as_ref().unwrap();
+                let a = &fast.full;
+                let b = &reference.full;
                 assert_eq!(a.drawing, b.drawing, "full texture at tick {t}");
                 assert_eq!(a.done, b.done, "full frame at tick {t}");
             }
@@ -1945,9 +2222,7 @@ mod test {
     /// shows black (4 usec here) in a picture whose black ink is a lit green.
     #[test]
     fn a_gt65_is_not_pulled_and_shows_every_sync_black() {
-        let mut mon = Monitor::default()
-            .with_model(MonitorModel::Gt65)
-            .with_black_level(MonitorModel::Gt65.black_level(8));
+        let mut mon = GreenMonitor::default().with_black_level(Gt65::black_level(8));
         for l in 0..120 {
             for t in 0..RASTER_LINE_LENGTH {
                 let main = (736..800).contains(&t);
@@ -1973,7 +2248,7 @@ mod test {
 
 
 /// What a light sensor (a light gun) sees: the picture as the beam draws it.
-impl bemu_chips::joystick_port::Screen for Monitor {
+impl<M: MonitorModel, F: FullFrame> bemu_chips::joystick_port::Screen for MonitorOf<M, F> {
     fn size(&self) -> (usize, usize) {
         (MONITOR_ACTIVE_PIXELS, MONITOR_HEIGHT)
     }

@@ -341,6 +341,7 @@ Video,Encode while recording,,,video-record-live-toggle,,"The video is encoded w
 Video,,,,,,,,sep,,
 Video,Monitor,Rendering,Raw,video-rendering-raw,,The monitor's ideal picture,Radio,rad,,10:rendering
 Video,Monitor,Rendering,CTM,video-rendering-ctm,,Amstrad CTM644 colour monitor tube,Radio,rad,,10:rendering*
+Video,Monitor,Rendering,CTM Krusty,video-rendering-krusty,,"One CTM644 in particular (Krusty's), as measured on photographs of it",Radio,rad,,10:rendering
 Video,Monitor,Rendering,GT65,video-rendering-gt65,,Amstrad GT64 / GT65 green monitor tube (also --display gt64),Radio,rad,,10:rendering
 Video,Monitor,Rendering,MM12,video-rendering-mm12,,Amstrad MM12 grey monochrome monitor tube,Radio,rad,,10:rendering
 Video,Monitor,Rendering,Trinitron,video-rendering-trinitron,,Sony Trinitron-like tube,Radio,rad,,10:rendering

@@ -61,7 +61,7 @@ use bemu::debug_server::DebugServer;
 use bemu::disc_image::load_disc_file;
 use bemu::display::DisplayFilter;
 use bemu::fdc::FdcDrive;
-use bemu::monitor::Monitor as CrtMonitor;
+use bemu::monitor::AnyMonitor;
 use bemu::motherboard::{Motherboard, MotherboardBuilder};
 use bemu::overlay::Overlay;
 use bemu::psg::AudioConfig;
@@ -79,19 +79,16 @@ use cli::{parse_args, Args};
 
 /// The monitor for a picture to look at, as `mode` shows it (a GT65's sync and black, see
 /// `MonitorModel`): its black ink above the blanking, its hold knobs set.
-fn viewing_monitor(mode: bemu::display::DisplayMode, black_level: u8, holds: (i8, i8)) -> CrtMonitor {
-    let model = mode.monitor_model();
-    CrtMonitor::default()
-        .with_model(model)
-        .with_black_level(model.black_level(black_level))
-        .with_holds(holds.0, holds.1)
+fn viewing_monitor(mode: bemu::display::DisplayMode, black_level: u8, holds: (i8, i8)) -> Box<dyn AnyMonitor> {
+    let mut monitor = mode.monitor();
+    monitor.set_black_knob(black_level);
+    monitor.set_holds(holds.0, holds.1);
+    monitor
 }
 
 /// The monitor of the debug server's pictures: exact (no lifted black), its frames whole.
-fn exact_monitor() -> CrtMonitor {
-    let mut monitor = CrtMonitor::default();
-    monitor.keep_full_frames();
-    monitor
+fn exact_monitor() -> Box<dyn AnyMonitor> {
+    Box::new(bemu::monitor::ExactMonitor::default())
 }
 
 fn insert_disc(path: &str, drive: FdcDrive, motherboard: &mut bemu::motherboard::Motherboard) {
@@ -154,8 +151,8 @@ fn run_csl(args: &Args, script: &str) {
         // a CSL's screenshots are single frames: no persistence to carry from one to the next
         (!args.display().is_raw()).then(|| args.display().filter_on(args.gpu, args.curvature(), 0.0)),
     );
-    runner.set_monitor_model(args.display().monitor_model());
-    runner.set_black_level(args.display().monitor_model().black_level(args.black_level));
+    runner.set_monitor(args.display().monitor());
+    runner.set_black_level(args.black_level);
     runner.set_holds(args.hhold, args.vhold);
     runner.set_drive_kind(0, args.drive_a);
     runner.set_drive_kind(1, args.drive_b);
@@ -1003,9 +1000,9 @@ fn run_headless(
             while motherboard.t_state_counter().value() < target_t_states && !stop_requested() {
                 type_due_keys(typist, motherboard);
                 poll_sound_export(motherboard);
-                let frame = bemu::frame::step_video(motherboard, &mut monitor);
+                let frame = bemu::frame::step_video(motherboard, &mut *monitor);
                 if let Some(overlay) = &mut overlay {
-                    bemu::frame::note_io_writes(overlay, motherboard, &monitor);
+                    bemu::frame::note_io_writes(overlay, motherboard, &*monitor);
                 }
                 if let Some(mut frame) = frame {
                     if let Some(overlay) = &mut overlay {
@@ -1049,9 +1046,9 @@ fn run_headless(
         {
             type_due_keys(typist, motherboard);
             poll_sound_export(motherboard);
-            frame = bemu::frame::step_video(motherboard, &mut monitor);
+            frame = bemu::frame::step_video(motherboard, &mut *monitor);
             if let Some(overlay) = &mut overlay {
-                bemu::frame::note_io_writes(overlay, motherboard, &monitor);
+                bemu::frame::note_io_writes(overlay, motherboard, &*monitor);
             }
         }
         motherboard.watch_io_writes(false);
@@ -1126,7 +1123,7 @@ fn run_recording(
     let mut monitor = viewing_monitor(mode, black_level, holds);
     while motherboard.t_state_counter().value() < target_t_states && !stop_requested() {
         type_due_keys(typist, motherboard);
-        let frame = bemu::frame::step_video(motherboard, &mut monitor);
+        let frame = bemu::frame::step_video(motherboard, &mut *monitor);
         if let Some(frame) = frame {
             filter.render(&frame, &mut buffer);
             let samples = motherboard.take_audio_samples();
@@ -1213,9 +1210,9 @@ fn run_debug_server(
     let frame_duration = std::time::Duration::from_micros(19_968);
     let mut deadline = std::time::Instant::now();
     while !stop_requested() && !server.quit_requested() {
-        server.poll_with(motherboard, Some(&monitor));
+        server.poll_with(motherboard, Some(&*monitor));
         // Debug > Step back, /api/step_back: the machine run again from its checkpoint
-        bemu::frame::step_back(server, motherboard, &mut monitor);
+        bemu::frame::step_back(server, motherboard, &mut *monitor);
         if server.paused() {
             std::thread::sleep(std::time::Duration::from_millis(2));
             deadline = std::time::Instant::now();
@@ -1228,7 +1225,7 @@ fn run_debug_server(
         poll_sound_export(motherboard);
         let frame = bemu::frame::run_frame(
             motherboard,
-            &mut monitor,
+            &mut *monitor,
             Some(server),
             None,
             2 * FRAME_T_STATES,

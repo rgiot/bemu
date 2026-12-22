@@ -1202,12 +1202,12 @@ fn autorun_starts_the_disc_inserted() {
 
 #[test]
 fn screenshots_whole_live_and_composite() {
-    use bemu_core::monitor::{FULL_FRAME_HEIGHT, FULL_FRAME_WIDTH};
+    use bemu_core::monitor::{AnyMonitor, ExactMonitor, Monitor, FULL_FRAME_HEIGHT, FULL_FRAME_WIDTH};
     let (mut server, mut mb) = (server(), MotherboardBuilder::default().build());
-    let mut monitor = Monitor::default();
+    let cropped = Monitor::default();
     let shot = |server: &mut DebugServer,
                 mb: &mut Motherboard,
-                monitor: Option<&Monitor>,
+                monitor: Option<&dyn AnyMonitor>,
                 query: &str| {
         let query = query
             .split('&')
@@ -1233,14 +1233,14 @@ fn screenshots_whole_live_and_composite() {
         )
     };
     assert_eq!(
-        shot(&mut server, &mut mb, Some(&monitor), "crop=0").0,
+        shot(&mut server, &mut mb, Some(&cropped), "crop=0").0,
         503,
         "whole frames not kept"
     );
-    monitor.keep_full_frames();
+    let mut monitor = ExactMonitor::default();
     // Three frames, the firmware's border drawn, then half of one.
     let mut frames = 0;
-    let step = |server: &mut DebugServer, mb: &mut Motherboard, monitor: &mut Monitor| {
+    let step = |server: &mut DebugServer, mb: &mut Motherboard, monitor: &mut ExactMonitor| {
         let mut done = None;
         mb.execute_next_opcode_with_video(|(rgb, sync)| {
             monitor.receive(rgb, sync);

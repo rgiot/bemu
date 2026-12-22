@@ -60,9 +60,8 @@ fn main() {
     }
     runner.set_display_filter((!display.is_raw()).then(|| display.filter_on(true, curvature, 0.0)));
     // (a GT65 takes its sync and its black on the LUM output, see `MonitorModel`)
-    let model = display.monitor_model();
-    runner.set_monitor_model(model);
-    runner.set_black_level(model.black_level(black_level));
+    runner.set_monitor(display.monitor());
+    runner.set_black_level(black_level);
     runner.set_verbose(true);
     match runner.run_file(&script) {
         Ok(report) => {

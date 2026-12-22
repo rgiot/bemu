@@ -17,7 +17,8 @@ pub struct Config {
     pub crtc: Option<bemu_chips::crtc::CrtcType>,
     /// "en" or "fr" (the 6128's French ROMs and AZERTY keyboard).
     pub language: String,
-    /// "ctm" (the CTM644 colour monitor), "gt65" (green), "mm12" (grey), "trinitron", "atari" or
+    /// "ctm" (the CTM644 colour monitor), "krusty" (one CTM644 as measured), "gt65" (green), "mm12"
+    /// (grey), "trinitron", "atari" or
     /// "raw" (the picture without a monitor: the cheapest).
     pub display: String,
     /// How curved the glass is, 0 (flat) to 4.
