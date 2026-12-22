@@ -2,7 +2,10 @@
 use lazy_static::lazy_static;
 //use cpclib_asm::preamble::*;
 use super::{OpcodePrefix, Reg16, Reg8, Z80Pin};
-use cpclib_asm::preamble::{DataAccess, DataAccessElem, Expr, ListingElement, Mnemonic, Token};
+use cpclib_asm::preamble::{
+    DataAccess, DataAccessElem, Expr, FlagTest, ListingElement, Mnemonic, Token,
+};
+use cpclib_tokens::OperandKind;
 
 /// Provide all the information needed by the CPU to properly execute the instruction
 trait OpcodeDecoder {
@@ -514,8 +517,104 @@ pub struct OpcodeInformation {
     pub(crate) conditional_ret: bool,
     /// JP and CALL: MEMPTR takes their address, taken or not.
     pub(crate) jp_or_call: bool,
+    /// The instruction, as cpclib names it, and its two operands: what `token` holds, decoded
+    /// once.
+    #[allow(dead_code)] // (the Z80 executes from them from the next commit on)
+    pub(crate) mnemonic: Mnemonic,
+    #[allow(dead_code)]
+    pub(crate) arg1: Arg,
+    #[allow(dead_code)]
+    pub(crate) arg2: Arg,
     //   /// Token just in case it is usefull (to be removed if not)
     pub token: Token,
+}
+
+/// An operand of an instruction, decoded once for the tables: where the Z80 finds it when the
+/// instruction executes. cpclib's `DataAccess` without its expressions: an operand that follows
+/// the opcode is named by its place, its value is in W and Z by then.
+#[derive(Debug, PartialEq, Copy, Clone)]
+pub(crate) enum Arg {
+    /// No operand at this place
+    None,
+    /// r, the halves of IX and IY, I and R
+    Reg8(Reg8),
+    /// rr, IX, IY
+    Reg16(Reg16),
+    /// (BC), (DE), (HL); the (HL), (IX) and (IY) of JP
+    MemReg16(Reg16),
+    /// (IX+d), (IY+d): d is the first operand byte
+    Indexed(Reg16),
+    /// (nn)
+    MemWord,
+    /// n, the first operand byte
+    Byte0,
+    /// n, the second operand byte (LD (IX+d),n)
+    Byte1,
+    /// nn
+    Word,
+    /// e, the offset of JR and DJNZ
+    Relative,
+    /// (n), the port of IN A,(n) and OUT (n),A
+    PortN,
+    /// (C)
+    PortC,
+    /// A value the opcode itself holds: the bit of BIT, RES and SET, the address of RST, the
+    /// mode of IM, the 0 of OUT (C),0
+    Const(u8),
+    /// cc
+    Cond(FlagTest),
+}
+
+impl Arg {
+    /// The operand of a token decoded with `decoder::Slots`. The match on cpclib's kinds has no
+    /// default: an operand form added there does not compile here.
+    fn of(access: Option<&DataAccess>) -> Arg {
+        use super::decoder::Slots;
+        let Some(access) = access else {
+            return Arg::None;
+        };
+        let slot = || match access.get_expression() {
+            Some(Expr::Label(label)) => label.as_str(),
+            other => unreachable!("{other:?} is not an operand slot"),
+        };
+        match access.kind() {
+            OperandKind::Reg8(register) => Arg::Reg8(register.into()),
+            OperandKind::IndexReg8 => Arg::Reg8(access.get_indexregister8().unwrap().into()),
+            OperandKind::SpecialI => Arg::Reg8(Reg8::I),
+            OperandKind::SpecialR => Arg::Reg8(Reg8::R),
+            OperandKind::Reg16(register) => Arg::Reg16(register.into()),
+            OperandKind::IndexReg16(register) => Arg::Reg16(register.into()),
+            OperandKind::MemReg16(register) => Arg::MemReg16(register.into()),
+            OperandKind::MemIndexReg16 => {
+                Arg::MemReg16(access.get_indexregister16().unwrap().into())
+            }
+            OperandKind::Indexed => {
+                let (_, displacement) = access.get_index().unwrap();
+                assert_eq!(displacement, &Expr::Label(Slots::BYTE[0].into()));
+                Arg::Indexed(access.get_indexregister16().unwrap().into())
+            }
+            OperandKind::Memory => {
+                assert_eq!(slot(), Slots::WORD);
+                Arg::MemWord
+            }
+            OperandKind::PortN => {
+                assert_eq!(slot(), Slots::BYTE[0]);
+                Arg::PortN
+            }
+            OperandKind::PortC => Arg::PortC,
+            OperandKind::FlagTest => Arg::Cond(access.get_flag_test().unwrap()),
+            OperandKind::Expression => match access.get_expression().unwrap() {
+                Expr::Value(value) => Arg::Const(u8::try_from(*value).unwrap()),
+                _ => match slot() {
+                    slot if slot == Slots::BYTE[0] => Arg::Byte0,
+                    slot if slot == Slots::BYTE[1] => Arg::Byte1,
+                    slot if slot == Slots::WORD => Arg::Word,
+                    slot if slot == Slots::RELATIVE => Arg::Relative,
+                    slot => unreachable!("{slot}"),
+                },
+            },
+        }
+    }
 }
 
 /// What a block I/O instruction does right after its read (see `Z80::post_read_action`).
@@ -654,6 +753,11 @@ impl OpcodePrefix {
             _ => None,
         };
 
+        // (the operands a second time, named by their place)
+        let slots = super::decoder::decode(*self, opcode, &super::decoder::Slots);
+        let arg1 = Arg::of(slots.mnemonic_arg1());
+        let arg2 = Arg::of(slots.mnemonic_arg2());
+
         let mnemonic = token.mnemonic();
         let compute_between_read_write = read_data == DataSource::Pins
             && write_data == DataSource::Pins
@@ -730,6 +834,9 @@ impl OpcodePrefix {
                 Token::OpCode(Mnemonic::Ret, Some(DataAccess::FlagTest(_)), None, None)
             ),
             jp_or_call: matches!(mnemonic, Some(Mnemonic::Jp | Mnemonic::Call)),
+            mnemonic: *mnemonic.unwrap(),
+            arg1,
+            arg2,
             token,
         }
     }
@@ -950,6 +1057,99 @@ mod test {
     use cpclib_asm::preamble::FlagTest;
 
     use super::*;
+
+    /// The operand of cpclib's token that `arg` stands for, with these operand bytes.
+    fn resolved(arg: Arg, bytes: [u8; 2]) -> Option<DataAccess> {
+        use crate::z80::decoder::{Bytes, Operands};
+        use cpclib_asm::preamble::{
+            BinaryOperation, IndexRegister16, IndexRegister8, Register16, Register8,
+        };
+        let operands = Bytes(bytes);
+        let register8 = |register| match register {
+            Reg8::A => DataAccess::Register8(Register8::A),
+            Reg8::B => DataAccess::Register8(Register8::B),
+            Reg8::C => DataAccess::Register8(Register8::C),
+            Reg8::D => DataAccess::Register8(Register8::D),
+            Reg8::E => DataAccess::Register8(Register8::E),
+            Reg8::H => DataAccess::Register8(Register8::H),
+            Reg8::L => DataAccess::Register8(Register8::L),
+            Reg8::Ixh => DataAccess::IndexRegister8(IndexRegister8::Ixh),
+            Reg8::Ixl => DataAccess::IndexRegister8(IndexRegister8::Ixl),
+            Reg8::Iyh => DataAccess::IndexRegister8(IndexRegister8::Iyh),
+            Reg8::Iyl => DataAccess::IndexRegister8(IndexRegister8::Iyl),
+            Reg8::I => DataAccess::SpecialRegisterI,
+            Reg8::R => DataAccess::SpecialRegisterR,
+            other => unreachable!("{other:?}"),
+        };
+        let register16 = |register| match register {
+            Reg16::Af => Ok(Register16::Af),
+            Reg16::Bc => Ok(Register16::Bc),
+            Reg16::De => Ok(Register16::De),
+            Reg16::Hl => Ok(Register16::Hl),
+            Reg16::Sp => Ok(Register16::Sp),
+            Reg16::Ix => Err(IndexRegister16::Ix),
+            Reg16::Iy => Err(IndexRegister16::Iy),
+            other => unreachable!("{other:?}"),
+        };
+        Some(match arg {
+            Arg::None => return None,
+            Arg::Reg8(register) => register8(register),
+            Arg::Reg16(register) => match register16(register) {
+                Ok(register) => DataAccess::Register16(register),
+                Err(index) => DataAccess::IndexRegister16(index),
+            },
+            Arg::MemReg16(register) => match register16(register) {
+                Ok(register) => DataAccess::MemoryRegister16(register),
+                Err(index) => DataAccess::MemoryIndexRegister16(index),
+            },
+            Arg::Indexed(register) => DataAccess::IndexRegister16WithIndex(
+                register16(register).unwrap_err(),
+                BinaryOperation::Add,
+                operands.byte(0),
+            ),
+            Arg::MemWord => DataAccess::Memory(operands.word()),
+            Arg::Byte0 => DataAccess::Expression(operands.byte(0)),
+            Arg::Byte1 => DataAccess::Expression(operands.byte(1)),
+            Arg::Word => DataAccess::Expression(operands.word()),
+            Arg::Relative => DataAccess::Expression(operands.relative()),
+            Arg::PortN => DataAccess::PortN(operands.byte(0)),
+            Arg::PortC => DataAccess::PortC,
+            Arg::Const(value) => DataAccess::Expression(Expr::Value(i32::from(value))),
+            Arg::Cond(test) => DataAccess::FlagTest(test),
+        })
+    }
+
+    /// The mnemonic and the two operands the tables keep are the token the decoder builds from
+    /// the operand bytes: every opcode of every prefix, every first operand byte and a spread
+    /// of second ones.
+    #[test]
+    fn the_stored_operands_are_the_token_of_the_decoder() {
+        for prefix in OpcodePrefix::ALL {
+            for opcode in 0..=255u8 {
+                let info = prefix.opcode_information(opcode);
+                let first_bytes: Vec<u8> = if info.nb_additional_opcode_bytes == 0 {
+                    vec![0x5a]
+                } else {
+                    (0..=255).collect()
+                };
+                for &low in &first_bytes {
+                    for high in [0x00, 0x01, 0x7f, 0x80, 0xc3, 0xff] {
+                        let bytes = [low, high];
+                        let token = crate::z80::decoder::with_operands(prefix, opcode, bytes);
+                        assert_eq!(
+                            (
+                                Some(&info.mnemonic),
+                                resolved(info.arg1, bytes).as_ref(),
+                                resolved(info.arg2, bytes).as_ref()
+                            ),
+                            (token.mnemonic(), token.mnemonic_arg1(), token.mnemonic_arg2()),
+                            "{prefix:?} {opcode:#04x} {low:#04x} {high:#04x}"
+                        );
+                    }
+                }
+            }
+        }
+    }
 
     /// What the Z80 worked out of the token of the instruction each time it needed it is stored
     /// in the tables: the same answers, for every opcode of every prefix.

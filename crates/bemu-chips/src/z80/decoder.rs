@@ -20,7 +20,9 @@
 //!   lookup tables built once (`states.rs`);
 //! - [`Bytes`]: the operand bytes actually read, for execution and
 //!   disassembly;
-//! - a counter, for the number of operand bytes an opcode needs.
+//! - a counter, for the number of operand bytes an opcode needs;
+//! - [`Slots`]: the name of the place each operand comes from, for the operands the lookup
+//!   tables keep decoded.
 //!
 //! Opcodes with no instruction of their own (holes of the ED page, and
 //! the prefix bytes themselves) decode as `NOP`. A DD/FD-prefixed opcode
@@ -60,6 +62,31 @@ impl Operands for Template {
 
     fn relative(&self) -> Expr {
         Expr::Label("nn".into())
+    }
+}
+
+/// Operands named after where they come from: "b0" and "b1" for the first and second operand
+/// bytes, "w" for the word they make, "e" for the offset of JR and DJNZ. For the operands the
+/// tables keep decoded (`states::Arg`): `Template` names every byte "nn".
+pub(crate) struct Slots;
+
+impl Slots {
+    pub(crate) const BYTE: [&'static str; 2] = ["b0", "b1"];
+    pub(crate) const WORD: &'static str = "w";
+    pub(crate) const RELATIVE: &'static str = "e";
+}
+
+impl Operands for Slots {
+    fn byte(&self, index: usize) -> Expr {
+        Expr::Label(Self::BYTE[index].into())
+    }
+
+    fn word(&self) -> Expr {
+        Expr::Label(Self::WORD.into())
+    }
+
+    fn relative(&self) -> Expr {
+        Expr::Label(Self::RELATIVE.into())
     }
 }
 
