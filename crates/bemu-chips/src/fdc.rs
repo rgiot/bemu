@@ -2003,7 +2003,8 @@ impl Fdc {
 /// - a write begins (/WR falls with /CS low): the data register takes the byte, if A0 is high
 ///   (the status register is read-only);
 /// - a read begins (/CS and /RD low): the chip puts the register's byte on D0-D7 and holds it
-///   until the read ends (the board took an IN's byte once, at its start).
+///   until the read ends (a byte that would change during the read is not seen: the chip's
+///   output latch).
 impl Chip for Fdc {
     type PinType = FdcPin;
 

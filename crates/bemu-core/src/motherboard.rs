@@ -28,14 +28,6 @@ use std::fmt;
 /// emulator began every cycle with the microsecond.
 const MEMORY_READ_PERIOD: u8 = 10;
 
-/// The period READY rises on: an I/O cycle whose /IORQ is low by then gets its T3 next.
-const READY_RISES_PERIOD: u8 = 12;
-
-/// The period on which an input's byte is put on the bus: the falling edge of the Z80's clock in
-/// the T3 that follows READY, on which the Z80 latches it. (It was a tick later when the Z80 took
-/// the byte on the next T-state.)
-const INPUT_PERIOD: u8 = 3;
-
 /// FITTED: ticks from the Z80's /WR falling to the CPC+'s ASIC taking a write to its register
 /// page (the older board's for every write, fitted to the RAM; the RAM now takes the byte on the
 /// Gate Array's /MWE).
@@ -119,8 +111,6 @@ pub struct Board<V: VideoChips> {
     trace_pc_min: i32,
     #[serde(skip)]
     last_traced_pc: u16,
-    /// The input cycle under way was already serviced (as `io_write_serviced` for the reads).
-    io_read_serviced: bool,
     /// What a read of a port nothing decodes returns.
     floating_bus: u8,
     /// The memory write on the CPU's pins (/MREQ and /WR low) that already reached memory: a
@@ -129,9 +119,6 @@ pub struct Board<V: VideoChips> {
     /// The memory read on the CPU's pins was answered (see `MEMORY_READ_PERIOD`).
     #[serde(default)]
     memory_read_served: bool,
-    /// READY rose during the input cycle under way (see `READY_RISES_PERIOD`).
-    #[serde(default)]
-    input_granted: bool,
     /// A memory write seen on the pins, on its way to the RAM: address, byte, ticks left (see
     /// `MEMORY_WRITE_TICKS`).
     #[serde(default)]
@@ -139,13 +126,6 @@ pub struct Board<V: VideoChips> {
     /// The byte the RAM put out on the last video /CAS, which the Gate Array latches two or
     /// three periods later.
     video_read: u8,
-    /// The byte latched onto the data bus for the currently active input
-    /// cycle (see `io_read_serviced`) - held steady and reused across the
-    /// cycle's repeated ticks instead of re-deriving it (which would
-    /// re-invoke `Fdc::read_data` and advance its internal state each time).
-    cached_input_byte: u8,
-    /// Ticks since the current input cycle began (0: its first tick).
-    input_ticks: u32,
 
     psg: Psg,
     keyboard: KeyboardMatrix,
@@ -259,15 +239,11 @@ impl<V: VideoChips> Default for Board<V> {
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(4),
             last_traced_pc: 0,
-            io_read_serviced: false,
             floating_bus: 0xff,
             memory_written: None,
             memory_read_served: false,
-            input_granted: false,
             write_pending: None,
             video_read: 0xff,
-            cached_input_byte: 0xff,
-            input_ticks: 0,
             psg: Default::default(),
             keyboard: Default::default(),
             bus_log: None,
@@ -1359,6 +1335,9 @@ impl<V: VideoChips> Board<V> {
 
         self.handle_read_access();
 
+        // (the bus log takes an input once, the byte the Z80 latched)
+        let input = (self.bus_log.is_some() && self.cpu_request_byte_input())
+            .then(|| (self.cpu.get_address_from_pins(), self.cpu.get_data_from_pins()));
         if self.cpu.is_downfront(Z80::clock_pin()) {
             self.cpu.falling_edge();
         }
@@ -1376,6 +1355,9 @@ impl<V: VideoChips> Board<V> {
             if self.t_state_counter.value() % 4 == 1 {
                 self.nops_counter.inc();
             }
+        }
+        if let Some((addr, byte)) = input.filter(|_| !self.cpu_request_byte_input()) {
+            self.log_bus(BusAccessKind::IoRead, addr, byte);
         }
 
         let ga_output = (self.video.rgb_levels(), self.video.sync());
@@ -1512,7 +1494,6 @@ impl<V: VideoChips> Board<V> {
     /// Manage the operations where CPU requests a read
     pub(crate) fn handle_read_access(&mut self) {
         if self.cpu_request_byte_read() {
-            self.io_read_serviced = false;
             // the Z80 holds /MREQ and /RD from its T1 until /WAIT lets its T2 end: the memory
             // answers once, on its period
             if self.memory_read_served || self.video.ga_period() != MEMORY_READ_PERIOD {
@@ -1544,59 +1525,29 @@ impl<V: VideoChips> Board<V> {
             self.cpu.set_data_on_pins(byte);
         } else if self.cpu_request_byte_input() {
             self.memory_read_served = false;
-            // The request is held for the whole input cycle; `input_byte` (which can advance the
-            // FDC's internal state) is called once, on the tick the Z80 latches the data bus: at
-            // the falling edge of the cycle's T3 (`INPUT_PERIOD`), the first tick for an
-            // interrupt acknowledge. The byte is then held on the bus.
-            self.input_ticks = if self.io_read_serviced {
-                self.input_ticks + 1
-            } else {
-                0
-            };
-            let acknowledge = !self.cpu.get_pin(Z80Pin::Neg_M1);
-            // an input: the Z80 goes on to its T3 once /WAIT has risen with /IORQ low, and
-            // latches the bus in it. /WAIT is wired: the Gate Array's READY, and on a CPC+ the
-            // ASIC holding the cycle (see `Asic::watch_io`), its PPI not selected meanwhile.
-            let period = self.video.ga_period();
-            let asic_holds = self.video.plus_asic().is_some_and(|asic| asic.holds_io());
-            if self.input_ticks == 0 {
-                self.input_granted = false;
-            }
-            let latch = if acknowledge {
-                self.input_ticks == 0
-            } else {
-                self.input_granted && period == INPUT_PERIOD
-            };
-            if period == READY_RISES_PERIOD && !asic_holds {
-                self.input_granted = true;
-            }
-            if latch && acknowledge {
-                // an interrupt acknowledge (/RD stays high on a real Z80: no chip of the board
-                // answers): the bus carries the vector of the interrupt's source, the CPC+'s
-                // ASIC (it saw the acknowledge begin on the Z80's pins, see
-                // `Asic::watch_bus`) or a card, or floats. The Z80 reads it on its data pins.
-                let addr = self.cpu.get_address_from_pins();
-                self.cached_input_byte = match self.video.plus_asic() {
+            // An input: the chips that answer drive the data bus as long as the cycle lasts,
+            // from their pins; the Z80 latches it itself, on its clock's falling edge in T3 (its
+            // /WAIT, the Gate Array's READY, says which T3), and ends the cycle (see
+            // `Z80::falling_edge`).
+            let addr = self.cpu.get_address_from_pins();
+            let byte = if !self.cpu.get_pin(Z80Pin::Neg_M1) {
+                // an interrupt acknowledge (the Z80 model lowers /RD, a real one does not: no
+                // chip of the board answers): the bus carries the vector of the interrupt's
+                // source, the CPC+'s ASIC (it saw the acknowledge begin on the Z80's pins, see
+                // `Asic::watch_bus`) or a card, or floats. The Z80 reads it in its T2.
+                match self.video.plus_asic() {
                     Some(asic) => asic.vector(),
                     None => self
                         .expansion_port
                         .as_ref()
                         .and_then(|port| port.driven_byte(ExpansionPin::D0))
                         .unwrap_or(0xff),
-                };
-                self.log_bus(BusAccessKind::IoRead, addr, self.cached_input_byte);
-            } else if latch {
-                let addr = self.cpu.get_address_from_pins();
-                self.cached_input_byte = self.input_byte(addr);
-                self.log_bus(BusAccessKind::IoRead, addr, self.cached_input_byte);
-            }
-            self.cpu.set_data_on_pins(self.cached_input_byte);
-            if latch {
-                self.cpu.set_pin(Z80Pin::Neg_RD, true);
-            }
-            self.io_read_serviced = true;
+                }
+            } else {
+                self.input_byte(addr)
+            };
+            self.cpu.set_data_on_pins(byte);
         } else {
-            self.io_read_serviced = false;
             self.memory_read_served = false;
         }
     }
@@ -2463,15 +2414,11 @@ impl<V: VideoChips> Board<V> {
             trace_pc_to,
             trace_pc_min,
             last_traced_pc,
-            io_read_serviced,
             floating_bus,
             memory_written,
             memory_read_served,
-            input_granted,
             write_pending,
             video_read,
-            cached_input_byte,
-            input_ticks,
             psg,
             keyboard,
             bus_log,
@@ -2528,15 +2475,11 @@ impl<V: VideoChips> Board<V> {
             trace_pc_to,
             trace_pc_min,
             last_traced_pc,
-            io_read_serviced,
             floating_bus,
             memory_written,
             memory_read_served,
-            input_granted,
             write_pending,
             video_read,
-            cached_input_byte,
-            input_ticks,
             psg,
             keyboard,
             bus_log,
@@ -3255,7 +3198,7 @@ impl<V: VideoChips> Board<V> {
 impl<V: VideoChips> Board<V> {
     /// Return the byte read from a chip
     /// TODO handle the case where there is a read conflict over several chips
-    fn input_byte(&mut self, addr: u16) -> u8 {
+    fn input_byte(&self, addr: u16) -> u8 {
         if let Some(plus) = self.video.ga_plus() {
             // the CPC+'s ASIC answers an IN from the Gate Array's port and the CRTC's select and
             // write ports (and takes it as an OUT, see `AsicVideo::bus_value`)

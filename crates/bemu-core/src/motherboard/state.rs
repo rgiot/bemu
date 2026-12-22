@@ -8,7 +8,7 @@ use bemu_chips::expansion_port::DeviceState;
 
 /// The encoding of [`Motherboard::save_state`]: a state of another version is refused (the
 /// snapshot then loads from its standard chunks only).
-pub const STATE_VERSION: u32 = 18;
+pub const STATE_VERSION: u32 = 19;
 
 /// The tape deck's head, as saved: index, remaining, level, PLAY down.
 pub(crate) type SavedHead = Option<(u64, i64, bool, bool)>;
@@ -96,14 +96,10 @@ impl<V: VideoChips> Board<V> {
             trace_pc_to: _,
             trace_pc_min: _,
             last_traced_pc: _,
-            io_read_serviced,
             floating_bus,
             memory_written,
             memory_read_served,
-            input_granted,
             write_pending,
-            cached_input_byte,
-            input_ticks,
             psg,
             keyboard,
             bus_log: _,
@@ -156,14 +152,10 @@ impl<V: VideoChips> Board<V> {
         }
         self.io_write_serviced = io_write_serviced;
         self.us = us;
-        self.io_read_serviced = io_read_serviced;
         self.floating_bus = floating_bus;
         self.memory_written = memory_written;
         self.memory_read_served = memory_read_served;
-        self.input_granted = input_granted;
         self.write_pending = write_pending;
-        self.cached_input_byte = cached_input_byte;
-        self.input_ticks = input_ticks;
         self.psg.restore(psg);
         self.keyboard = keyboard;
         self.model = model;
@@ -190,17 +182,13 @@ impl<V: VideoChips> Board<V> {
             ("fdc", postcard::to_allocvec(&self.fdc).expect("encodes")),
             ("io_write_serviced", postcard::to_allocvec(&self.io_write_serviced).expect("encodes")),
             ("us", postcard::to_allocvec(&self.us).expect("encodes")),
-            ("io_read_serviced", postcard::to_allocvec(&self.io_read_serviced).expect("encodes")),
             ("floating_bus", postcard::to_allocvec(&self.floating_bus).expect("encodes")),
             ("memory_written", postcard::to_allocvec(&self.memory_written).expect("encodes")),
             (
                 "memory_read_served",
                 postcard::to_allocvec(&self.memory_read_served).expect("encodes"),
             ),
-            ("input_granted", postcard::to_allocvec(&self.input_granted).expect("encodes")),
             ("write_pending", postcard::to_allocvec(&self.write_pending).expect("encodes")),
-            ("cached_input_byte", postcard::to_allocvec(&self.cached_input_byte).expect("encodes")),
-            ("input_ticks", postcard::to_allocvec(&self.input_ticks).expect("encodes")),
             ("psg", postcard::to_allocvec(&self.psg).expect("encodes")),
             ("keyboard", postcard::to_allocvec(&self.keyboard).expect("encodes")),
             ("model", postcard::to_allocvec(&self.model).expect("encodes")),
