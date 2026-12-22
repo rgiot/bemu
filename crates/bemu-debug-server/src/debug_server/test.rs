@@ -303,13 +303,13 @@ fn ace_condition_variables_read_a_cpc_plus_rmr2() {
     };
     assert!(holds(&mb, "LowerROMNum = 0 AND LowerROMAdr = 0 AND ASICPageOn = 0 AND ASICPageOff = 1"));
     // cartridge page 3 at &4000
-    mb.ga_mut().plus_mut().unwrap().rmr2 = 0b01_011;
+    mb.ga_plus_mut().unwrap().rmr2 = 0b01_011;
     assert!(holds(&mb, "LowerROMNum = 3 AND LowerROMAdr = &4000 AND ASICPageOn = 0"));
     // page 5 at &8000
-    mb.ga_mut().plus_mut().unwrap().rmr2 = 0b10_101;
+    mb.ga_plus_mut().unwrap().rmr2 = 0b10_101;
     assert!(holds(&mb, "LowerROMNum = 5 AND LowerROMAdr = &8000"));
     // the registers at &4000, the lower ROM (page 1) at &0000
-    mb.ga_mut().plus_mut().unwrap().rmr2 = 0b11_001;
+    mb.ga_plus_mut().unwrap().rmr2 = 0b11_001;
     assert!(holds(&mb, "ASICPageOn = 1 AND ASICPageOff = 0 AND LowerROMNum = 1 AND LowerROMAdr = 0"));
 }
 

@@ -9,7 +9,7 @@ Differential fuzzing and timing probes (see the memory notes of the project for 
   `cpcse_ram.py`, or AMSpiriT `/api/ram?addr=32768&len=1&view=cpu`).
 * `gen_pull_probe.py`, `gen_pull2_probe.py`, `gen_mode_probe.py`, `gen_hsync_probe.py`, `gen_ink_probe.py`:
   striped screens with extra HSYNC pulses (per line) to see how the monitor reacts. Picture compared with
-  AMSpiriT screenshots (`/api/screenshot`). `examples/probe_hsync_lines` prints the pulses, mode changes and
+  AMSpiriT screenshots (`/api/screenshot`). `examples/probe_hsync_lines` (removed with the older Gate Array) printed the pulses, mode changes and
   (RGB=1) colours of each line in bemu; pick a `phase` for which the pulses are where wanted.
 
 Findings against AMSpiriT (single extra pulse, 200 lines of stripes):

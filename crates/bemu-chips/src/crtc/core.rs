@@ -47,6 +47,13 @@ pub struct Core {
     pub(super) hs_glitch: bool,
     /// The last levels sent to the HS pin, the newest in bit 0, one bit per tick.
     pub(super) hs_line: u8,
+    /// The level the chip gives its VS pin (not the VSYNC itself: a ghost VSYNC of the CRTC 2
+    /// runs with the pin low).
+    #[serde(default)]
+    pub(super) vs_on: bool,
+    /// The last levels sent to the VS pin, as `hs_line`.
+    #[serde(default)]
+    pub(super) vs_line: u8,
     /// The current character is displayed, before what the chip does to DE within it (see
     /// [`Core::set_display`]).
     pub(super) display: bool,
@@ -160,6 +167,8 @@ impl Default for Core {
             hsync_on: false,
             hs_glitch: false,
             hs_line: 0,
+            vs_on: false,
+            vs_line: 0,
             display: false,
             in_vertical_adjust: false,
             interlace_extra_line: false,
@@ -217,8 +226,8 @@ impl Core {
 
 
 
-    pub(super) fn off(&mut self, pin: CrtcPin) {
-        self.set_pin(pin, false);
+    pub(super) fn get_pin(&self, pin: CrtcPin) -> bool {
+        self.pins.1 & u64::from(pin) != 0
     }
 
     /// The HSYNC runs, inside the chip. The HS pin shows it some ticks later (see
@@ -235,9 +244,10 @@ impl Core {
         self.hsync_on = false;
     }
 
-    /// A new tick (16 MHz) begins: the levels on their way to the HS pin move one step.
+    /// A new tick (16 MHz) begins: the levels on their way to the HS and VS pins move one step.
     pub(super) fn next_tick(&mut self) {
         self.hs_line <<= 1;
+        self.vs_line <<= 1;
         self.hs_glitch = false;
     }
 
@@ -248,7 +258,7 @@ impl Core {
     /// An HSYNC that chained (`hs_glitch`: ACCC 15.3.4, CRTC 1 "has time to generate an
     /// invisible end of HSYNC, then immediately reactivate the signal") pulls the pin low for
     /// one tick, and this low does not wait for the delay: it is on the pin on the tick the
-    /// chip chains. Nothing measured says so. It is chosen because the Gate Array can only know
+    /// chip chains. FITTED: nothing measured says so. It is chosen because the Gate Array can only know
     /// that a low was this short one once the pin is high again, a tick later, and it cuts its
     /// monitor HSYNC then: with the low delayed like the level, the cut came a tick later and
     /// the lines of Shaker DH B (CRTC 1) moved by a pixel.
@@ -261,6 +271,30 @@ impl Core {
             CrtcPin::HS,
             self.hs_line >> delay & 1 != 0 && !self.hs_glitch,
         );
+    }
+
+    /// The level the chip decides for its VS pin: [`Core::drive_vs`] puts it there.
+    pub(super) fn set_vs(&mut self, on: bool) {
+        self.vs_on = on;
+    }
+
+    /// Puts the VSYNC on the VS pin, `delay` ticks after the chip decided it (see
+    /// `CrtcChip::vs_output_delay_ticks`).
+    ///
+    /// It matters where an HSYNC ends on the character the VSYNC starts on (R2+R3l=64 with
+    /// R0=63): the 40010 counts its lines after the VSYNC on the falls of HSYNC, and leaves that
+    /// one out (AMSpiriT, see `tests/vsync.rs`), which it can only do if the VSYNC is not there
+    /// before the fall.
+    pub(super) fn drive_vs(&mut self, delay: u8) {
+        self.vs_line = (self.vs_line & !1) | u8::from(self.vs_on);
+        self.set_pin(CrtcPin::VS, self.vs_line >> delay & 1 != 0);
+    }
+
+    /// The VSYNC pin as a saved machine had it (no level on its way to the pin).
+    pub(super) fn restore_vs(&mut self, on: bool) {
+        self.vs_on = on;
+        self.vs_line = if on { 0xff } else { 0 };
+        self.set_pin(CrtcPin::VS, on);
     }
 
     /// The HSYNC as a saved machine had it (no level on its way to the pin).
@@ -483,6 +517,6 @@ impl Core {
         self.interlace_extra_line = false;
         self.set_display(true);
         self.restore_hsync(false);
-        self.set_pin(CrtcPin::VS, false);
+        self.restore_vs(false);
     }
 }

@@ -10,12 +10,12 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
         "machine-ga-40007" | "machine-ga-40010" => {
             target
                 .motherboard_mut()
-                .ga_mut()
                 .set_gate_array_type(if id == "machine-ga-40007" {
                     GateArrayType::Ga40007_8
                 } else {
                     GateArrayType::Ga40010
-                });
+                })
+                .map_err(CommandError::Unavailable)?;
             done()
         }
         "machine-language-en" | "machine-language-fr" => {
@@ -200,11 +200,13 @@ pub(super) fn state(id: &str, cx: &StateCx) -> Option<CommandState> {
     let toggle = |on: bool| cx.toggle(on);
     let needs_settings = CommandState::enabled(has_settings);
     Some(match id {
-        "machine-ga-40007" => {
-            CommandState::checked(mb.ga().gate_array_type() == GateArrayType::Ga40007_8)
-        }
+        // no 664 board takes a 40007/40008 (see `bemu_chips::video::mounts`)
+        "machine-ga-40007" => CommandState {
+            enabled: mb.model() != CpcModel::Cpc664,
+            checked: mb.gate_array_type() == GateArrayType::Ga40007_8,
+        },
         "machine-ga-40010" => {
-            CommandState::checked(mb.ga().gate_array_type() == GateArrayType::Ga40010)
+            CommandState::checked(mb.gate_array_type() == GateArrayType::Ga40010)
         }
         "machine-language-en" => CommandState::checked(mb.keyboard_layout() == KeyboardLayout::Uk),
         "machine-language-fr" => CommandState {

@@ -150,13 +150,14 @@ const PSG_ACCESS_FIRST_US: u8 = 2;
 /// way).
 const MAGNIFICATION_WRITE_DELAY_TICKS: u8 = 4;
 
-/// Ticks (mode 2 pixels) between a write to the ASIC's palette registers (&6400-&643F) and the
-/// colours displayed with it, further than the Gate Array's lookup (`PALETTE_LOOKUP_LAG_TICKS`
-/// less `PLUS_PIXELS_SOONER_TICKS` on the Plus). Roudoudou's dma, split and stress tests, against
-/// ACE-DL, have every such colour change where ACE has it with 1 (0 or 2 leave them a pixel off).
-/// A write through the Gate Array's port acts at once, on its own latch tick
-/// (`PLUS_GA_WRITE_LATCH_CLOCK`).
-const PALETTE_WRITE_DELAY_TICKS: u8 = 1;
+/// FITTED: ticks (mode 2 pixels) between a write to the ASIC's palette registers (&6400-&643F)
+/// and the colours displayed with it, further than the Gate Array's lookup
+/// (`PALETTE_LOOKUP_LAG_TICKS` less `PLUS_PIXELS_SOONER_TICKS` on the Plus). Roudoudou's
+/// atboot, dma, split and stress tests, against ACE-DL, have every such colour change where ACE
+/// has it with 2 (1 or 3 leave them a pixel off; it was 1 on the older board, which counted it
+/// from another step of its tick). A write through the Gate Array's port goes its own way (see
+/// `ga40010::PLUS_INK_TICKS`).
+const PALETTE_WRITE_DELAY_TICKS: u8 = 2;
 
 /// Ticks between the Z80 taking the data of a read of a sprite's pixels and the ASIC losing its
 /// own read of them to it (a write loses it as it lands): with two test cartridges in ACE-DL, the
@@ -240,6 +241,10 @@ pub struct Asic {
     raster_acknowledged: bool,
     /// The Gate Array's interrupt request (R52 or PRI), as last seen outside an acknowledge.
     ga_interrupt: bool,
+    /// The Z80's last bus cycle was an opcode fetch (/M1 low), of a prefix byte, and came
+    /// after the fetch of a prefix byte: what the ASIC saw on the bus (see [`Self::bus_cycle`]).
+    #[serde(default)]
+    last_fetch: (bool, bool, bool),
     /// The CRTC's HSYNC at the previous microsecond.
     hsync: bool,
     /// The line was PRI's while HSYNC was on, at the previous microsecond.
@@ -257,8 +262,29 @@ pub struct Asic {
     /// first of each LOAD's.
     psg_busy: u64,
     psg_busy_first: u64,
+    /// The last byte latched as the PSG's address through the PPI's lines (the PPI of a CPC+ is
+    /// a part of the ASIC): what a DMA LOAD puts back. &FF (no register) until one is latched.
+    #[serde(default = "no_psg_address")]
+    psg_address: u8,
     /// The analogue inputs (6 bits each).
     adc: [u8; 8],
+    /// The Z80 clocks the ASIC has held /WAIT low on an I/O cycle to its PPI (0: not holding),
+    /// whether it has seen the PSG busy since it began, and whether /IORQ was low on the clock
+    /// before (see [`Self::watch_io`]).
+    #[serde(default)]
+    io_hold_ticks: u32,
+    #[serde(default)]
+    io_hold_seen_busy: bool,
+    #[serde(default)]
+    iorq_seen: bool,
+    /// The DMA's microsecond (`dma_us`) as the ASIC latched it on the Z80's clock before (see
+    /// [`Self::watch_io`]).
+    #[serde(default)]
+    dma_us_latched: Option<u8>,
+    /// The hold began or ended on the Z80's last clock: the PPI's select changes with no change
+    /// on the Z80's pins.
+    #[serde(default)]
+    io_hold_changed: bool,
 }
 
 impl Default for Asic {
@@ -276,6 +302,7 @@ impl Default for Asic {
             dma_interrupts: 0,
             raster_acknowledged: false,
             ga_interrupt: false,
+            last_fetch: (false, false, false),
             hsync: false,
             raster_match: false,
             hsync_at_line_end: false,
@@ -285,7 +312,13 @@ impl Default for Asic {
             dma_end: 0,
             psg_busy: 0,
             psg_busy_first: 0,
+            psg_address: no_psg_address(),
             adc: ADC_IDLE,
+            io_hold_ticks: 0,
+            io_hold_seen_busy: false,
+            iorq_seen: false,
+            dma_us_latched: None,
+            io_hold_changed: false,
         }
     }
 }
@@ -353,17 +386,81 @@ impl Asic {
 
     /// A DMA LOAD holds the PSG: a CPU access to the PPI waits until it is free (Roudoudou's
     /// atboot and dma cartridges, ACE-DL and a real 6128+: atboot's wait-state loop locks onto the
-    /// LOADs, dma's bars end where the LOAD lets their OUTs go).
-    pub fn psg_busy(&self) -> bool {
-        self.dma_us
-            .is_some_and(|us| us < 64 && self.psg_busy & (1u64 << us) != 0)
+    /// LOADs, dma's bars end where the LOAD lets their OUTs go). (The ASIC itself goes by the
+    /// microsecond it latched, see [`Self::watch_io`].)
+    #[cfg(test)]
+    fn psg_busy(&self) -> bool {
+        self.psg_busy_in(self.dma_us)
+    }
+
+    /// A LOAD holds the PSG in this microsecond of the DMA's line.
+    fn psg_busy_in(&self, us: Option<u8>) -> bool {
+        us.is_some_and(|us| us < 64 && self.psg_busy & (1u64 << us) != 0)
+    }
+
+    /// The ASIC watches the Z80's pins after each of its clocks: an I/O cycle to the PPI
+    /// (/IORQ falling with /M1 high and A11 low) while a DMA LOAD has the PSG is held, /WAIT low
+    /// and the PPI not selected (see [`Self::holds_io`]), until the LOAD lets the PSG go, in
+    /// whole microseconds from the cycle's /IORQ. The Z80 looks at /WAIT on the cycle's wait state,
+    /// its next clock, and stays on it while the pin is low. (/WAIT is wired: the Gate Array's
+    /// READY pulls it too.)
+    ///
+    /// FITTED: the ASIC acts on the DMA's microsecond as it latched it on the Z80's clock
+    /// before, the cycle's T1, while /IORQ falls on its T2. Taken on the clock /IORQ falls,
+    /// the holds of Roudoudou's atboot and dma cartridges end a microsecond sooner than ACE-DL
+    /// and a real 6128+ show (0.8 % of their pictures off): on their lines the LOAD lets the
+    /// PSG go between the two clocks. Latched, each of dma's 32708 holds starts and ends on the
+    /// clock it did when the board stopped the Z80 on that T1 (the cheat this replaces).
+    pub fn watch_io(&mut self, iorq_n: bool, m1_n: bool, a11: bool) {
+        let starts = !iorq_n && !self.iorq_seen && m1_n && !a11;
+        self.iorq_seen = !iorq_n;
+        let us = self.dma_us_latched;
+        self.dma_us_latched = self.dma_us;
+        let busy = self.psg_busy_in(us);
+        let held = self.io_hold_ticks != 0;
+        let hold = if held {
+            self.io_hold_seen_busy |= busy;
+            // (an access in a LOAD's first microsecond has put the LOADs later: it waits for
+            // them, if one is still to come on the line)
+            busy || (!self.io_hold_seen_busy && self.psg_busy_ahead(us))
+                || !self.io_hold_ticks.is_multiple_of(4)
+        } else {
+            let hold = busy && starts;
+            if hold {
+                self.psg_access_starts(us);
+            }
+            self.io_hold_seen_busy = self.psg_busy_in(us);
+            hold
+        };
+        if hold {
+            self.io_hold_ticks += 1;
+        } else if held {
+            self.io_hold_ticks = 0;
+        }
+        self.io_hold_changed = hold != held;
+    }
+
+    /// The hold of an I/O cycle began or ended on the Z80's last clock (see [`Self::holds_io`]).
+    pub fn io_hold_changed(&self) -> bool {
+        self.io_hold_changed
+    }
+
+    /// The ASIC holds an I/O cycle to its PPI (/WAIT low): the PPI, a part of the ASIC on a
+    /// CPC+, is not selected until it lets the cycle go.
+    pub fn holds_io(&self) -> bool {
+        self.io_hold_ticks != 0
+    }
+
+    /// A LOAD holds the PSG in this microsecond of the DMA's line or a later one.
+    fn psg_busy_ahead(&self, us: Option<u8>) -> bool {
+        us.is_some_and(|us| us < 64 && self.psg_busy >> us != 0)
     }
 
     /// A CPU access to the PPI starts: in a LOAD's first microsecond it goes first and that
     /// LOAD and the ones after it wait 2 us, the access waiting for them (dma: the first bar of
     /// each step is 2 us longer, the second channel's LOAD later too, as ACE-DL draws them).
-    pub fn psg_access_starts(&mut self) {
-        let Some(us) = self.dma_us.filter(|&us| us < 64) else {
+    fn psg_access_starts(&mut self, us: Option<u8>) {
+        let Some(us) = us.filter(|&us| us < 64) else {
             return;
         };
         if self.psg_busy_first & (1u64 << us) == 0 {
@@ -425,10 +522,29 @@ impl Asic {
     /// The vectored interrupt bug (CPCWiki "Plus Vectored Interrupt Bug", gerald's logic analyser):
     /// with the interrupted code where A13=0, the ASIC sees two acknowledges and the second one
     /// gets DMA channel 0's vector (4) instead of the raster's; with A13=1 (`pc` bit 13 set) it
-    /// does not happen, nor after a one-byte instruction without a memory access, HALT included
-    /// (`spared`). FlowLIB (the CRTC 3 demo) checks all three to tell a real Plus from an emulator.
+    /// does not happen, nor after a one-byte instruction without a memory access, HALT included.
+    /// FlowLIB (the CRTC 3 demo) checks all three to tell a real Plus from an emulator.
     /// Not modelled, from the same page: with IVR bit 0 clear it can hit DMA interrupts too.
-    pub fn acknowledge(&mut self, pc: u16, spared: bool) -> u8 {
+    ///
+    /// `pc` is the address bus during the acknowledge (the Z80 puts its PC there). The ASIC
+    /// knows the one-byte instruction from the bus alone: the cycle before the acknowledge was
+    /// an opcode fetch, not preceded by the fetch of a prefix (see [`Self::bus_cycle`]).
+    /// A bus cycle of the Z80 as the ASIC sees it on its pins: `Some(byte)` for an opcode fetch
+    /// (/M1, /MREQ and /RD low, the byte on the data bus), `None` for a memory read or write and
+    /// for an I/O. The refresh and the acknowledge are not told.
+    pub fn bus_cycle(&mut self, fetched: Option<u8>) {
+        self.last_fetch = match fetched {
+            Some(byte) => (
+                true,
+                matches!(byte, 0xcb | 0xdd | 0xed | 0xfd),
+                self.last_fetch.0 && self.last_fetch.1,
+            ),
+            None => (false, false, false),
+        };
+    }
+
+    pub fn acknowledge(&mut self, pc: u16) -> u8 {
+        let spared = self.last_fetch.0 && !self.last_fetch.2;
         let source = if self.ga_interrupt {
             self.raster_acknowledged = true;
             if spared || pc & 0x2000 != 0 {
@@ -661,13 +777,16 @@ impl Asic {
     /// One microsecond, after the CRTC counted its character: the HSYNC start (raster
     /// interrupt, DMA), the DMA channels' work.
     /// `read_ram` reads the base 64K, as the DMA does whatever the CPU maps.
-    pub fn microsecond(
+    ///
+    /// Says whether the raster interrupt is raised now: the board raises it on its Gate Array
+    /// (the ASIC's, whose /INT it is).
+    #[must_use]
+    pub fn microsecond<C: crate::crtc::CrtcChip>(
         &mut self,
-        crtc: &crate::crtc::Crtc,
-        ga: &mut crate::ga::GateArray,
+        crtc: &crate::crtc::Crtc<C>,
         psg: &mut crate::psg::Psg,
         read_ram: impl Fn(u16) -> u8,
-    ) {
+    ) -> bool {
 
         let counters = crtc.counters();
         // (the ASIC holds the CRTC: its HSYNC is read inside the chip, not on a pin)
@@ -702,10 +821,11 @@ impl Asic {
         }
         self.raster_match = matches;
 
+        let mut raster = false;
         if let Some(left) = self.raster_countdown {
             if left <= 1 {
                 self.raster_countdown = None;
-                ga.raise_raster_interrupt();
+                raster = true;
             } else {
                 self.raster_countdown = Some(left - 1);
             }
@@ -716,6 +836,7 @@ impl Asic {
             self.dma_us = Some(us);
             self.dma_microsecond(us, psg, read_ram);
         }
+        raster
     }
 
     /// The HSYNC starts: the pauses count down, the channels left active fetch an instruction
@@ -794,6 +915,11 @@ impl Asic {
         }
     }
 
+    /// The PPI's lines latched `address` into the PSG (see the `psg_address` field).
+    pub fn psg_address_latched(&mut self, address: u8) {
+        self.psg_address = address;
+    }
+
     /// One DMA instruction (Arnold V 2.6; Quasar CPC 20 for the combinations: bit 15 is
     /// ignored, LOAD when bits 14-12 are 0, else bit 12 PAUSE, 13 REPEAT, 14 the control group
     /// whose bit 0 is LOOP, 4 INT and 5 STOP).
@@ -801,8 +927,13 @@ impl Asic {
         let dma = &mut self.dma[channel];
         let kind = (instruction >> 12) & 7;
         if kind == 0 {
-            // the PSG's address register is put back as it was: the CPU's selection stays
-            psg.set_register((instruction >> 8) as u8 & 0x0f, instruction as u8);
+            // the ASIC drives the PSG's own bus: the register's address, the value, then the
+            // address the CPU had latched (its selection stays)
+            use crate::psg::BusControl;
+            psg.bus_cycle(BusControl::LatchAddress, (instruction >> 8) as u8 & 0x0f);
+            psg.bus_cycle(BusControl::Write, instruction as u8);
+            psg.bus_cycle(BusControl::LatchAddress, self.psg_address);
+            psg.bus_cycle(BusControl::Inactive, 0xff);
             return;
         }
         let argument = instruction & 0x0fff;
@@ -832,7 +963,7 @@ impl Asic {
 
 /// What the Gate Array's colour logic turns a hardware ink number into on the CPC+: levels of
 /// red, green and blue out of 15 ("Extra CPC Plus Hardware Information", measured).
-const INK_LEVELS: [(u8, u8, u8); 32] = [
+pub(crate) const INK_LEVELS: [(u8, u8, u8); 32] = [
     (6, 6, 6),
     (6, 6, 6),
     (0, 15, 6),
@@ -875,7 +1006,7 @@ fn palette_entry((red, green, blue): (u8, u8, u8)) -> u16 {
 /// The pixel side of the ASIC, which replaces the Gate Array's: the 32 entry palette of 4096
 /// colours (16 pens, the border, 15 sprite colours), the 16 sprites, the soft scroll; and RMR2,
 /// written through the Gate Array's port.
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct AsicVideo {
     /// RMR2 can be written (the lock is open).
     pub unlocked: bool,
@@ -980,6 +1111,14 @@ impl AsicVideo {
         self.palette[usize::from(pen)] = entry;
         self.shown_palette[usize::from(pen)] = entry;
         self.palette_due[usize::from(pen)] = 0;
+    }
+
+    /// The same, the colour shown from `ticks` ticks on (the pixels of the tick after the write
+    /// with 0, see [`Self::pixel_tick`]).
+    pub fn set_ink_in(&mut self, pen: u8, ink: u8, ticks: u8) {
+        let index = usize::from(pen);
+        self.palette[index] = palette_entry(INK_LEVELS[usize::from(ink & 0x1f)]);
+        self.palette_due[index] = ticks + 1;
     }
 
     /// Palette entry `index` (0-15 pens, 16 border, 17-31 sprite colours 1-15) as levels for the
@@ -1217,8 +1356,16 @@ impl AsicVideo {
     /// `second`) on row `vcc`, line `vlc` of the CRTC: sprites are placed on the CRTC's counters
     /// ("Extra CPC Plus Hardware Information"), one X per mode 2 pixel, one Y per line.
     pub fn byte_fetched(&mut self, hcc: u8, second: bool, vcc: u8, vlc: u8) {
-        self.byte_x = (u16::from(hcc) * 16 + if second { 8 } else { 0 }) & 0x3ff;
-        self.byte_y = ((u16::from(vcc) << 3) | u16::from(vlc & 7)) & 0x1ff;
+        (self.byte_x, self.byte_y) = Self::beam_position(hcc, second, vcc, vlc);
+    }
+
+    /// The sprite position (x, y) of the first pixel of the byte fetched for character `hcc`
+    /// (its 2nd byte with `second`) on row `vcc`, line `vlc` (see [`Self::byte_fetched`]).
+    pub fn beam_position(hcc: u8, second: bool, vcc: u8, vlc: u8) -> (u16, u16) {
+        (
+            (u16::from(hcc) * 16 + if second { 8 } else { 0 }) & 0x3ff,
+            ((u16::from(vcc) << 3) | u16::from(vlc & 7)) & 0x1ff,
+        )
     }
 
     /// The horizontal soft scroll (SSCR bits 3-0): the screen pens come that many mode 2 pixels
@@ -1251,7 +1398,8 @@ impl AsicVideo {
     }
 
     /// The sprite position (x, y) of pixel `pixel` of the byte being displayed.
-    pub(crate) fn sprite_position(&self, pixel: usize) -> (u16, u16) {
+    #[cfg(test)]
+    fn sprite_position(&self, pixel: usize) -> (u16, u16) {
         ((self.byte_x + pixel as u16) & 0x3ff, self.byte_y)
     }
 
@@ -1440,7 +1588,7 @@ mod test {
         assert_eq!(psg.register(0), 0x42);
         assert_eq!(lines, 7, "LOAD, REPEAT, (LOAD, LOOP) twice, INT|STOP");
         assert!(asic.dma_interrupt());
-        assert_eq!(asic.acknowledge(0x2000, false) & 7, 4, "channel 0's vector");
+        assert_eq!(asic.acknowledge(0x2000) & 7, 4, "channel 0's vector");
         assert!(
             !asic.dma_interrupt(),
             "cleared by the acknowledge, IVR bit 0 being clear"
@@ -1494,7 +1642,7 @@ mod test {
             asic.dma_us = Some(us);
             asic.dma_microsecond(us, &mut psg, read);
             if access_at == Some(us) {
-                asic.psg_access_starts();
+                asic.psg_access_starts(asic.dma_us);
             }
             if asic.psg_busy() {
                 held.push(us);
@@ -1605,9 +1753,17 @@ mod test {
         let mut video = AsicVideo::default();
         asic.write(&mut video, 0x6805, 0x40);
         asic.note_ga_interrupt(true);
-        assert_eq!(asic.acknowledge(0x2345, false), 0x46);
-        assert_eq!(asic.acknowledge(0x1345, false), 0x44);
-        assert_eq!(asic.acknowledge(0x1345, true), 0x46, "after a HALT");
+        asic.bus_cycle(None);
+        assert_eq!(asic.acknowledge(0x2345), 0x46);
+        assert_eq!(asic.acknowledge(0x1345), 0x44);
+        asic.bus_cycle(Some(0x76));
+        assert_eq!(asic.acknowledge(0x1345), 0x46, "after a HALT");
+        asic.bus_cycle(Some(0xed));
+        asic.bus_cycle(Some(0x44));
+        assert_eq!(asic.acknowledge(0x1345), 0x44, "after a NEG: two bytes");
+        asic.bus_cycle(Some(0x3e));
+        asic.bus_cycle(None);
+        assert_eq!(asic.acknowledge(0x1345), 0x44, "after a LD A,n: an operand read");
     }
 
     #[test]
@@ -1643,10 +1799,10 @@ mod test {
     /// Where the raster interrupt is asked for PRI 1 (C4, C9, C0), with HSYNC at `r2` for 14
     /// characters on a 64 character line.
     fn raster_interrupt_position(r2: u8) -> (u8, u8, u8) {
-        use bemu_base::chip::Chip;
         use crate::crtc::{Crtc, CrtcType};
-        use crate::ga::{GateArray, GateArrayPin};
-        let mut crtc = Crtc::from(CrtcType::Crtc3);
+        use crate::ga40010::{Ga, PlusAsicGa};
+        use bemu_base::chip::Chip;
+        let mut crtc = Crtc::with_chip(crate::crtc::Asic::new(CrtcType::Crtc3));
         for (register, value) in [
             (0, 63),
             (1, 40),
@@ -1659,17 +1815,17 @@ mod test {
         ] {
             crtc.do_write_register(register, value);
         }
-        let mut ga = GateArray::default();
-        ga.set_plus(true);
-        ga.reset();
+        let mut ga = Ga::<PlusAsicGa>::default();
         let mut psg = crate::psg::Psg::default();
         let mut asic = Asic::default();
         let mut video = AsicVideo::default();
         asic.write(&mut video, 0x6800, 1);
         for _ in 0..40_000 {
             crtc.tick();
-            asic.microsecond(&crtc, &mut ga, &mut psg, |_| 0);
-            if !ga.get_pin(GateArrayPin::INTERRUPT) {
+            if asic.microsecond(&crtc, &mut psg, |_| 0) {
+                ga.raise_raster_interrupt();
+            }
+            if !ga.int_pin_n() {
                 let c = crtc.counters();
                 return (c.vcc, c.vlc, c.hcc);
             }
@@ -1696,4 +1852,8 @@ mod test {
             "line 0's HSYNC ending on its last character still meets line 1: {hcc}"
         );
     }
+}
+
+fn no_psg_address() -> u8 {
+    0xff
 }

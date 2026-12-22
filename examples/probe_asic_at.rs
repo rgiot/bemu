@@ -30,12 +30,12 @@ fn main() {
             }
             if (from..to).contains(&us) {
                 let chunk = mb.asic_snapshot_chunk().unwrap_or_default();
-                let c = mb.crtc().counters();
+                let c = mb.crtc_counters();
                 println!(
                     "us={us} pc={:04X} PRI={:02X} R52={} C4={} C9={} vsync={} IFF1={}",
                     mb.pc(),
                     chunk.get(0x8c0).copied().unwrap_or(0),
-                    mb.ga().r52(),
+                    mb.ga_r52(),
                     c.vcc,
                     c.vlc,
                     c.vsync,
@@ -47,7 +47,7 @@ fn main() {
             continue;
         }
         let chunk = mb.asic_snapshot_chunk().unwrap_or_default();
-        let c = mb.crtc().counters();
+        let c = mb.crtc_counters();
         println!(
             "hit {n}: us={} PRI={:02X} SPLT={:02X} SSA={:02X}{:02X} SSCR={:02X} IVR={:02X} DCSR={:02X} R52={} C0={} C4={} C9={} vsync={} hsync={} IFF1={}",
             mb.t_state_counter().value() / 4,
@@ -58,7 +58,7 @@ fn main() {
             chunk.get(0x8c4).copied().unwrap_or(0),
             chunk.get(0x8c5).copied().unwrap_or(0),
             chunk.get(0x8df).copied().unwrap_or(0),
-            mb.ga().r52(),
+            mb.ga_r52(),
             c.hcc, c.vcc, c.vlc, c.vsync, c.hsync,
             mb.cpu().iff1()
         );

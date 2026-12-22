@@ -840,12 +840,12 @@ impl CslRunner {
             None => true,
             Some(Wait::Until(target) | Wait::Typing(target)) => now >= *target,
             Some(Wait::VsyncOff) => {
-                if !self.motherboard.crtc().vsync() {
+                if !self.motherboard.crtc_vsync() {
                     self.waiting = Some(Wait::VsyncOn);
                 }
                 false
             }
-            Some(Wait::VsyncOn) => self.motherboard.crtc().vsync(),
+            Some(Wait::VsyncOn) => self.motherboard.crtc_vsync(),
             Some(Wait::Ssm {
                 code,
                 deadline,
@@ -918,7 +918,7 @@ impl CslRunner {
                 self.crtc = crtc_type(*model);
                 let model = self.model.unwrap_or(self.base.model());
                 self.model = Some(model.for_crtc(self.crtc.number()));
-                if self.motherboard.crtc().crtc_type().number() == self.crtc.number() {
+                if self.motherboard.crtc_type().number() == self.crtc.number() {
                     self.motherboard.change_crtc(self.crtc)?;
                 }
             }
@@ -1316,8 +1316,8 @@ impl CslRunner {
         let live = &self.motherboard;
         let mut builder = self.base;
         builder
-            .set_crtc(live.crtc().crtc_type())
-            .set_gate_array_type(live.ga().gate_array_type())
+            .set_crtc(live.crtc_type())
+            .set_gate_array_type(live.gate_array_type())
             .enable_interruptions();
         if live.model() != self.base.model() {
             builder.set_model(live.model());
@@ -1500,21 +1500,10 @@ impl CslRunner {
         let mut ticks = 0;
         while self.last_frame.is_none() {
             if ticks > MAX_FRAME_TICKS {
-                let crtc = self.motherboard.crtc();
+                let crtc = self.motherboard.crtc_registers();
                 return Err(format!(
                     "the machine displays no complete frame (R0-R9: {:?}, PC {:04X})",
-                    [
-                        crtc.r0(),
-                        crtc.r1(),
-                        crtc.r2(),
-                        crtc.r3(),
-                        crtc.r4(),
-                        crtc.r5(),
-                        crtc.r6(),
-                        crtc.r7(),
-                        crtc.r8(),
-                        crtc.r9()
-                    ],
+                    &crtc[..10],
                     self.motherboard.pc()
                 ));
             }
@@ -1895,7 +1884,7 @@ mod test {
         );
         let _ = std::fs::remove_dir_all(&dir);
         report.unwrap();
-        assert_eq!(runner.motherboard.crtc().regs_r(1), 32);
+        assert_eq!(runner.motherboard.crtc_regs_r(1), 32);
         assert_ne!(
             runner.motherboard.pc(),
             0,

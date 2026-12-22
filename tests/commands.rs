@@ -82,22 +82,22 @@ impl CommandTarget for Host {
 fn a_new_crtc_takes_over_the_registers_and_counters() {
     let mut host = Host::new();
     host.frames(1);
-    let before = host.motherboard.crtc().counters();
-    let registers = host.motherboard.crtc().registers();
+    let before = host.motherboard.crtc_counters();
+    let registers = host.motherboard.crtc_registers();
     host.run("machine-crtc-1").unwrap();
-    let crtc = host.motherboard.crtc();
+    let crtc = &host.motherboard;
     assert_eq!(crtc.crtc_type(), CrtcType::Crtc1A);
-    assert_eq!(crtc.counters(), before);
+    assert_eq!(crtc.crtc_counters(), before);
     // as the new chip stores them (a CRTC 1 has no VSYNC width in R3)
     for r in [0, 1, 2, 4, 5, 6, 7, 9, 12, 13] {
-        assert_eq!(crtc.registers()[r], registers[r], "R{r}");
+        assert_eq!(crtc.crtc_registers()[r], registers[r], "R{r}");
     }
-    assert_eq!(crtc.registers()[3], registers[3] & 0x0f);
+    assert_eq!(crtc.crtc_registers()[3], registers[3] & 0x0f);
     assert!(state("machine-crtc-1", &host).checked);
     assert!(!state("machine-crtc-0", &host).checked);
     // and the frame goes on
     host.frames(2);
-    assert_eq!(host.motherboard.crtc().crtc_type(), CrtcType::Crtc1A);
+    assert_eq!(host.motherboard.crtc_type(), CrtcType::Crtc1A);
 }
 
 #[test]
@@ -170,11 +170,11 @@ fn a_cpc_plus_keeps_the_ram_and_gives_back_its_crtc() {
     host.motherboard.write_byte(0x9000, 0x42);
     host.run("machine-platform-cpc6128plus").unwrap();
     assert_eq!(host.motherboard.model(), CpcModel::Cpc6128Plus);
-    assert_eq!(host.motherboard.crtc().crtc_type(), CrtcType::Crtc3);
+    assert_eq!(host.motherboard.crtc_type(), CrtcType::Crtc3);
     assert!(!state("machine-crtc-1", &host).enabled);
     assert_eq!(host.motherboard.read_byte(0x9000), 0x42);
     host.run("machine-platform-cpc6128").unwrap();
-    assert_eq!(host.motherboard.crtc().crtc_type(), CrtcType::Crtc2);
+    assert_eq!(host.motherboard.crtc_type(), CrtcType::Crtc2);
     assert_eq!(host.motherboard.read_byte(0x9000), 0x42);
 }
 
@@ -268,7 +268,7 @@ fn a_configuration_round_trips() {
     let _ = std::fs::remove_file(&file);
     assert!(saved.contains("machine-crtc-1"), "{saved}");
     host.run("config-reset").unwrap();
-    assert_eq!(host.motherboard.crtc().crtc_type(), CrtcType::Crtc0);
+    assert_eq!(host.motherboard.crtc_type(), CrtcType::Crtc0);
     host.run_with(
         "config-load",
         Arg::Bytes {
@@ -277,7 +277,7 @@ fn a_configuration_round_trips() {
         },
     )
     .unwrap();
-    assert_eq!(host.motherboard.crtc().crtc_type(), CrtcType::Crtc1A);
+    assert_eq!(host.motherboard.crtc_type(), CrtcType::Crtc1A);
 }
 
 /// Run until the debugger pauses (at most `limit` instructions).
@@ -514,8 +514,8 @@ fn a_pen_gets_an_ink_and_the_screen_a_mode() {
         .unwrap();
     host.run_with("ga-set-ink", Arg::Text("B 26".into()))
         .unwrap();
-    assert_eq!(host.motherboard.ga().palette()[3].number(), 6);
-    assert_eq!(host.motherboard.ga().palette()[16].number(), 26);
+    assert_eq!(host.motherboard.ga_inks()[3].number(), 6);
+    assert_eq!(host.motherboard.ga_inks()[16].number(), 26);
     assert!(host
         .run_with("ga-set-ink", Arg::Text("17 0".into()))
         .is_err());
@@ -524,7 +524,7 @@ fn a_pen_gets_an_ink_and_the_screen_a_mode() {
         .is_err());
     host.run_with("ga-set-mode", Arg::Text("2".into())).unwrap();
     // from the next line (the firmware puts its own back at its next interrupt)
-    assert_eq!(host.motherboard.ga().next_video_mode() as u8, 2);
+    assert_eq!(host.motherboard.ga_next_mode(), 2);
 }
 
 #[test]

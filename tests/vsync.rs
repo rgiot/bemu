@@ -1,10 +1,9 @@
 use bemu::{
-    chip::{Activable, Chip, ReadDataChip},
+    chip::Activable,
     crtc::CrtcPin,
     debug::Monitor,
-    ga::GateArrayPin,
     motherboard::MotherboardBuilder,
-    ppi::{Ppi, PpiPin},
+    ppi::{PpiPin, PpiState},
 };
 
 /// A CPC whose RAM holds only NOPs, the ROMs off: the RAM powers up as #00/#FF blocks, whose
@@ -19,6 +18,16 @@ fn nop_machine() -> bemu::motherboard::Motherboard {
     motherboard
 }
 
+/// Runs until the VSYNC inside the CRTC is `on`, then until its VS pin has followed: a chip's
+/// outputs take up to two ticks (16 MHz).
+fn run_until_vs_pin(motherboard: &mut bemu::motherboard::Motherboard, on: bool) {
+    while motherboard.crtc_vsync() != on {
+        motherboard.tick();
+    }
+    motherboard.tick();
+    motherboard.tick();
+}
+
 /// CRTC module is supposed to generate properly the vsync
 /// This file aims at testing all the wirings related to CRTC signal
 
@@ -27,20 +36,14 @@ fn test_crtc_vsync_distribution() {
     // build a CPC that only execute NOP
     let mut motherboard = nop_machine();
 
-    while !motherboard.crtc().vsync() {
-        motherboard.tick();
-    }
+    run_until_vs_pin(&mut motherboard, true);
 
-    assert!(motherboard.crtc().vsync());
-    assert!(motherboard.ga().get_pin(GateArrayPin::VSYNC));
-    assert!(motherboard.ppi().get_pin(PpiPin::B0));
+    assert!(motherboard.crtc_vsync());
+    assert!(motherboard.ppi().pin(PpiPin::B0));
 
-    while motherboard.crtc().vsync() {
-        motherboard.tick();
-    }
-    assert!(!motherboard.crtc().vsync());
-    assert!(!motherboard.ga().get_pin(GateArrayPin::VSYNC));
-    assert!(!motherboard.ppi().get_pin(PpiPin::B0));
+    run_until_vs_pin(&mut motherboard, false);
+    assert!(!motherboard.crtc_vsync());
+    assert!(!motherboard.ppi().pin(PpiPin::B0));
 }
 
 /// The monitor's C-VSYNC is the Gate Array's (ACCC 16.2.3): it begins at the end of the 2nd HSYNC of
@@ -49,15 +52,15 @@ fn test_crtc_vsync_distribution() {
 fn test_ga_vsync_generation() {
     let mut motherboard = nop_machine();
 
-    while !motherboard.crtc().vsync() {
+    while !motherboard.crtc_vsync() {
         motherboard.tick();
     }
     let mut hsync_ends = 0;
-    let mut hsync_before = motherboard.crtc().hsync();
+    let mut hsync_before = motherboard.crtc_hsync();
     let mut c_vsync_seen = Vec::new();
-    while motherboard.crtc().vsync() {
+    while motherboard.crtc_vsync() {
         let (_, sync) = motherboard.tick();
-        let hsync = motherboard.crtc().hsync();
+        let hsync = motherboard.crtc_hsync();
         if hsync_before && !hsync {
             hsync_ends += 1;
         }
@@ -79,33 +82,16 @@ fn test_ppi_vsync_test() {
     // build a CPC that only execute NOP
     let mut motherboard = nop_machine();
 
-    while !motherboard.crtc().vsync() {
-        motherboard.tick();
-    }
+    run_until_vs_pin(&mut motherboard, true);
     assert!(check_vsync_from_ppi(motherboard.ppi_mut()));
 
-    while motherboard.crtc().vsync() {
-        motherboard.tick();
-    }
+    run_until_vs_pin(&mut motherboard, false);
     assert!(!check_vsync_from_ppi(motherboard.ppi_mut()));
 }
 
-fn check_vsync_from_ppi(ppi: &mut Ppi) -> bool {
-    // request in 0xf5
-    ppi.off(PpiPin::Neg_CS);
-    ppi.on(PpiPin::Neg_WR);
-    ppi.off(PpiPin::Neg_RD);
-    ppi.on(PpiPin::InA0);
-    ppi.off(PpiPin::InA1);
-
-    // execute it
-    ppi.execute_tick();
-
-    // obtain the appropriate value
-    let val = ppi.get_data_from_pins();
-
-    // check that vsync value is set
-    val & 1 != 0
+fn check_vsync_from_ppi(ppi: &mut dyn PpiState) -> bool {
+    // an IN from port B (&F5xx): its bit 0 is the VSYNC
+    ppi.cpu_read(1) & 1 != 0
 }
 
 #[test]
@@ -149,8 +135,8 @@ fn test_z80_vsync_activated() {
             check_vsync_from_ppi(motherboard.ppi_mut()),
             "PPI does not provide vsync"
         );
-        assert!(motherboard.crtc().get_pin(CrtcPin::VS));
-        Monitor::monitor_crtc_counters(motherboard.crtc());
+        assert!(motherboard.crtc_pin(CrtcPin::VS));
+        Monitor::monitor_crtc_counters(&motherboard);
     }
 
     let prog = dbg!(cpclib_macros::assemble!(
@@ -172,15 +158,14 @@ fn test_z80_vsync_activated() {
         Monitor::monitor(&motherboard);
         motherboard.execute_next_opcode();
         dbg!(motherboard.ppi().get_data_b_from_pins());
-        dbg!(motherboard.ppi().get_data_from_pins());
     }
     Monitor::monitor(&motherboard);
     assert!(
-        motherboard.crtc().get_pin(CrtcPin::VS),
+        motherboard.crtc_pin(CrtcPin::VS),
         "Vsync stopped too soon"
     );
-    assert!(motherboard.ppi().get_pin(PpiPin::B0));
-    assert!(motherboard.ppi().is_port_b_addressed());
+    assert!(motherboard.ppi().pin(PpiPin::B0));
+    assert!(motherboard.ppi().pin(PpiPin::InA0) && !motherboard.ppi().pin(PpiPin::InA1));
     assert_eq!(dbg!(motherboard.ppi().get_data_b_from_pins()) & 1, 1);
     assert_eq!(
         dbg!(motherboard.cpu().a()) & 1,
@@ -203,16 +188,15 @@ fn test_z80_vsync_activated() {
         Monitor::monitor(&motherboard);
         motherboard.execute_next_opcode();
         dbg!(motherboard.ppi().get_data_b_from_pins());
-        dbg!(motherboard.ppi().get_data_from_pins());
     }
     Monitor::monitor(&motherboard);
 
     assert!(
-        !motherboard.crtc().get_pin(CrtcPin::VS),
+        !motherboard.crtc_pin(CrtcPin::VS),
         "Vsync stopped too soon"
     );
-    assert!(!motherboard.ppi().get_pin(PpiPin::B0));
-    assert!(motherboard.ppi().is_port_b_addressed());
+    assert!(!motherboard.ppi().pin(PpiPin::B0));
+    assert!(motherboard.ppi().pin(PpiPin::InA0) && !motherboard.ppi().pin(PpiPin::InA1));
     assert_eq!(dbg!(motherboard.ppi().get_data_b_from_pins()) & 1, 0);
     assert_eq!(dbg!(motherboard.cpu().a()) & 1, 0);
 }
@@ -301,11 +285,11 @@ fn c_vsync_delay_us(model: bemu::motherboard::CpcModel, r2: u8) -> u64 {
     motherboard.cpu_mut().reg8_mut(Reg8::E).set(r2);
     let mut delays = Vec::new();
     let mut since_vsync = None;
-    let mut vsync_before = motherboard.crtc().vsync();
+    let mut vsync_before = motherboard.crtc_vsync();
     let mut c_vsync_before = false;
     while delays.len() < 2 {
         let (_, sync) = motherboard.tick();
-        let vsync = motherboard.crtc().vsync();
+        let vsync = motherboard.crtc_vsync();
         if vsync && !vsync_before {
             since_vsync = Some(0u64);
         }

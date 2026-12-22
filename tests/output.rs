@@ -27,7 +27,7 @@ fn test_crtc_registers_modification() {
     motherboard.write_buffer(0x4000, prog);
 
     let end_pattern = cpclib_macros::assemble!(" jr $");
-    assert_eq!(motherboard.crtc().r6(), 25);
+    assert_eq!(motherboard.crtc_regs_r(6), 25);
     loop {
         Monitor::monitor(&motherboard);
         motherboard.execute_next_opcode();
@@ -43,7 +43,7 @@ fn test_crtc_registers_modification() {
     }
     Monitor::monitor(&motherboard);
 
-    assert_eq!(motherboard.crtc().ar(), 6);
+    assert_eq!(motherboard.crtc_selected_register(), 6);
 
-    assert_eq!(motherboard.crtc().r6(), 0);
+    assert_eq!(motherboard.crtc_regs_r(6), 0);
 }

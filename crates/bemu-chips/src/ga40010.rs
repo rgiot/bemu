@@ -1,0 +1,1494 @@
+//! The Amstrad Gate Array 40010 as its schematic draws it: every flip-flop, latch and counter of
+//! Gerald's reverse engineering of the die (`doc/40010-simplified_V03.pdf`, sheet and gate numbers
+//! are quoted along the code), stepped at 16 MHz and talking through its pins only.
+//!
+//! The sequencer's sixteen states are numbered as the periods of Gerald's measured chronogram
+//! (`doc/gerald/GA_Timings.png`): RAS rises on period 0. On that scale:
+//!
+//! | signal            | high during periods                     |
+//! |-------------------|-----------------------------------------|
+//! | PHI (Z80 clock)   | 1-2, 5-6, 9-10, 13-14                   |
+//! | CCLK              | 6-10                                    |
+//! | /CPU              | 0-9                                     |
+//! | READY             | 12.5-16.5                               |
+//! | /RAS              | 0-1, 10-11                              |
+//! | /CAS              | 1-3.5, 6-7.5, 11-13.5                   |
+//!
+//! A video byte is latched when /CAS rises on periods 6 and 11, loaded in the shift register on
+//! periods 8 and 0, and its first pixel is on the RGB pins on periods 10 and 2.
+//!
+//! How time is cut: the pins are given once per period ([`Ga::pins`]: what moved since the
+//! period before, the asynchronous parts of the chip react at once), then the clock runs one
+//! period ([`Ga::clock`]: the rising edge every flip-flop takes, then the falling edge that
+//! READY and /CASAD take half a period later).
+//!
+//! Not drawn here: the RESET pin (it only presets the border, the ROM bits and the mode).
+//!
+//! The schematic is the 40010's. The other Gate Arrays (the 40007 and 40008, and those inside
+//! the ASICs of the cost-down CPC and of the CPC+) are this chip with another [`GaKind`]: its
+//! constants are all a Gate Array changes, each FITTED (not drawn on the schematic) and saying
+//! where its value comes from. `Ga<K>` is built once per kind with them as constants.
+
+use crate::ga::RgbLevels;
+use std::marker::PhantomData;
+
+/// What makes a Gate Array of the 40010 of the schematic: its delays and flags, as constants.
+/// The defaults are the 40010's, FITTED where the schematic does not give them.
+pub trait GaKind:
+    Clone + Copy + Default + std::fmt::Debug + PartialEq + Eq + Send + Sync + 'static
+{
+    /// FITTED: periods (sixteenths of a microsecond) from the fall of the HSYNC pin to the fall
+    /// of /INT.
+    ///
+    /// The schematic (sheet 8) clocks the interrupt counter with the HSYNC pin itself: it is a
+    /// ripple counter of six flip-flops, each clocked by the one before, and /INT falls when the
+    /// last one does. The logic here has no propagation time, and gives /INT with the pin. On
+    /// the real chip it comes later: nothing measures the ripple itself, the value is the one
+    /// that put /INT on the same tick as the Gate Array bemu had before this one, whose own
+    /// delay was fitted to ACCC 27.7.2 and to the real CPC's photos (Shaker DI B3 on a CRTC 0 reads #0759, #0779,
+    /// #077A... with it, #0758, #077A, #0779... without). It is applied on the pin, so that the
+    /// chip's logic stays what the conformance vectors check.
+    ///
+    /// The board's Z80 reads the pin on the tick after the chip's period, which makes five
+    /// sixteenths in all (about 310 ns for six flip-flops and the gates around them); with one
+    /// more, a CRTC 0 gives the interrupts of a CRTC 1 (Shaker DI A, B4 to B6).
+    const INTERRUPT_RIPPLE_PERIODS: u8 = 4;
+
+    /// FITTED, NOT FROM THE SCHEMATIC: the ticks (16 MHz) the monitor's HSYNC takes to reach
+    /// the monitor; [`GaKind::COLOUR_TICKS`] and [`GaKind::HSYNC_BLACK_TICKS`] are those of
+    /// the colours and of the HSYNC black.
+    ///
+    /// With them the chip's outputs are the older automaton's, to the tick (as close as possible
+    /// to the former behaviour, the user's choice, 2026-12-18). Measured on a line, against the
+    /// HS pin of a CRTC 0, older automaton then the schematic's chip as it is:
+    ///
+    /// | | black | monitor HSYNC | first pixel |
+    /// |---|---|---|---|
+    /// | older automaton | +10 to the HSYNC's end +10 | +35 to +99 | +310 |
+    /// | the schematic's chip | +1 to the end +1 | +31 to +95 | +303 |
+    ///
+    /// Every Shaker picture was 3 pixels to the left (the pixels nearer the monitor's HSYNC), the
+    /// HSYNC's black edges 2 more (module A: AT, AY, AR), and the pictures the monitor locks on
+    /// with two HSYNCs a line (module D: D3) 1 to 3 pixels off.
+    ///
+    /// The HSYNC (black and monitor's) is also taken from the pin taken in once per 4 MHz cycle
+    /// (see [`GaKind::HSYNC_SAMPLE_PERIOD`]): the CRTC 0, 1 and 2 move their HS pins a tick
+    /// apart, the older automaton drew the same picture with the three. A monitor's HSYNC cut
+    /// short by the HSYNC (R3 below 6) ends a tick after the HSYNC so taken in: 3 characters
+    /// long with an R3 of 5, where the schematic's ends with the pin, 1 to 3 ticks later. The
+    /// monitor's VSYNC starts and ends a tick after an HSYNC so taken in has ended (the
+    /// schematic's: with the pin, up to 3 ticks sooner). The mode is taken from the pin itself:
+    /// taken in, it moved Shaker AR on a CRTC 0.
+    ///
+    /// The colour written to an ink still meets the same pixels: the colour numbers are delayed
+    /// once made, after the inks were looked up. The interrupt is not delayed.
+    ///
+    /// What the real 40010 does is not settled here: the photo of Shaker AT on a real CPC
+    /// (CRTC 0) rather shows the schematic's black edges, 2 pixels sooner. To go back to the
+    /// schematic's own timing: 0 here and for the two others (the board's tick then shows the
+    /// chip's flip-flops one tick late, as the older automaton read them first), and the pin itself
+    /// for the HSYNC.
+    const SYNC_TICKS: u8 = 4;
+
+    /// FITTED: the colours, see [`GaKind::SYNC_TICKS`]. Below [`COLOUR_RING`].
+    const COLOUR_TICKS: usize = 7 - Self::PIXELS_LATE as usize;
+
+    /// FITTED: the ticks from the HSYNC taken in to the black on the RGB pins (the schematic's
+    /// flip-flops are reset by the pin at once, sheet 18), see [`GaKind::SYNC_TICKS`].
+    ///
+    /// The ASICs' black corresponds to the character the Gate Array displays: later, by as many
+    /// ticks as the older automaton's lag is longer there (ACCC 14.6.2, see
+    /// `CRTC3_SYNC_BLACK_LAG_TICKS` and `CRTC4_SYNC_BLACK_LAG_TICKS` in `ga.rs`).
+    const HSYNC_BLACK_TICKS: usize = 8;
+
+    /// FITTED: the ticks from the vertical blanking to the black on the RGB pins: as late as the
+    /// colours on the 40010; on the ASICs exactly as late as their HSYNC's black (Shaker DT on
+    /// CRTC 4, its first line, a tick sooner otherwise).
+    const VBLANK_BLACK_TICKS: usize = 7;
+
+    /// FITTED: the periods of the chip (one in [`crate::ga::HSYNC_SAMPLE_PERIOD`], numbered
+    /// after the clock edge) on which its HSYNC pin is taken in for the black and the monitor's
+    /// HSYNC, once per cycle of the Z80's clock. No measurement gives the period, nor shows that
+    /// the chip re-times its HSYNC this way: it is what puts the black of the HSYNC on the same
+    /// pixel with the three CRTCs, whose HS pins move 0, 1 or 2 ticks after the character clock,
+    /// as the emulators the pictures are checked against draw it (ACCC 14.7.1 says the black
+    /// starts on the 4th, 5th or 6th pixel with a CRTC 2, 0 or 1: a Gate Array that follows the
+    /// pin to the tick). With it the display resumes at the 4th pixel-M2 of a byte (ACCC
+    /// 9.3.4.3.1 and 9.3.4.3.3).
+    const HSYNC_SAMPLE_PERIOD: u8 = 2;
+
+    /// FITTED, NOT FROM THE SCHEMATIC: the tick of the monitor's HSYNC history (the next to go
+    /// out) that an HSYNC restarted (see [`EARLY_HSYNC`]) clears. The monitor's HSYNC still
+    /// running then ends a tick sooner, 63 ticks long with an R3 of 6: the older automaton cut it
+    /// where the pin came back high. With that tick and the one of the second HSYNC the monitor
+    /// is pulled as in Shaker DH B1 and B2 on the real CPC (CRTC 1); with only one of the two,
+    /// the text stays straight.
+    const RESTART_CUT: u8 = 1 << (Self::SYNC_TICKS - 1);
+
+    /// FITTED: the mode is taken a fall of CCLK after the monitor's HSYNC ended, or when the
+    /// HSYNC ends if sooner, not when the monitor's HSYNC ends: the ASICs of the CPC+ and of the
+    /// cost-down CPC (CRTC 3 and 4) take it a microsecond later than the 40010 (Shaker AE on
+    /// those machines has the write of "marker 08" still taken, see `ASIC_MODE_LATCH_CAP_TICKS`
+    /// in `ga.rs`).
+    const MODE_TAKEN_LATE: bool = false;
+
+    /// FITTED, NOT FROM THE SCHEMATIC (only the 40010 was drawn): the periods the pixels run
+    /// late, sheets 10, 11 and 13: the shift register takes its byte that many periods after
+    /// the 40010's (`S5 ^ S6` of the sequencer, `S6 ^ S7` a period later, `S7 ^ /S0` two; the
+    /// latch of sheet 9, written on /CAS on periods 6 and 11, still holds the byte then), its
+    /// clock of mode 0 (PHI) is as late, and the colours come out as many ticks sooner (the
+    /// default [`GaKind::COLOUR_TICKS`]): a steady picture is where the 40010 puts it.
+    ///
+    /// What moves is what the pixels meet at a set time, the mode taken (unless
+    /// [`GaKind::MODE_LATE`]) and an ink written: a mode taken at the same time meets a byte
+    /// with fewer of its bits shifted out, an ink written reaches pixels that many ticks sooner
+    /// ([`GaKind::INKS_LATE`] takes one back). See [`Ga40007_8`] for what the ACCC shows of it.
+    const PIXELS_LATE: u8 = 0;
+
+    /// FITTED: the mode the pixels are decoded in is taken a period late too (see
+    /// [`GaKind::PIXELS_LATE`], meant for a single period), but for the rate of mode 2: the shift
+    /// register stops shifting at that rate when the mode taken is no longer 2, a period sooner
+    /// than the pens change.
+    const MODE_LATE: bool = false;
+
+    /// FITTED: the inks the colours are made of are those of a period before: an ink written
+    /// reaches the pixels a tick later (see [`CostDownAsicGa`]). Not the border: nothing shows
+    /// it later.
+    const INKS_LATE: bool = false;
+
+    /// FITTED, NOT FROM THE SCHEMATIC: what the shift register (sheet 11) takes in on the right
+    /// as it shifts, the bits a mode changed during a byte reads where the byte's own are gone:
+    /// "Bits missed by the GATE ARRAY 40010 are considered 0", "with the 40007 and 40008 missed
+    /// bits are considered to be 1" (ACCC 9.3.4.3, see [`Ga40007_8`]). Nothing
+    /// else reads them: a byte gives all
+    /// its pixels before the next is loaded.
+    const SHIFTED_IN: u8 = 0;
+
+    /// What the colour on the RGB pins (the 5 bits of a colour number) gives on the monitor,
+    /// red, green and blue in percent.
+    const INKS: [RgbLevels; 32] = INKS_40010;
+
+    /// The family the chip is of, as the machine's settings name it.
+    const TYPE: crate::ga::GateArrayType = crate::ga::GateArrayType::Ga40010;
+
+    /// FITTED, NOT FROM THE SCHEMATIC: the period the register latches are open on (see
+    /// [`REGISTER_PERIOD`]).
+    const REGISTER_PERIOD: u8 = REGISTER_PERIOD;
+
+    /// What the chip has beside the Gate Array: the CPC+'s video ([`PlusVideo`]), or nothing.
+    type Plus: PlusPart;
+}
+
+/// What a Gate Array has beside the schematic's logic: the CPC+'s video in its ASIC, or nothing
+/// (`()`).
+pub trait PlusPart:
+    Clone
+    + Default
+    + std::fmt::Debug
+    + PartialEq
+    + Eq
+    + serde::Serialize
+    + serde::de::DeserializeOwned
+    + Send
+    + Sync
+    + 'static
+{
+    /// The chip is the CPC+'s ASIC: its pixels are pens, which [`PlusVideo`] colours.
+    const PLUS: bool;
+    fn get(&self) -> Option<&PlusVideo>;
+    fn get_mut(&mut self) -> Option<&mut PlusVideo>;
+}
+
+impl PlusPart for () {
+    const PLUS: bool = false;
+    #[inline]
+    fn get(&self) -> Option<&PlusVideo> {
+        None
+    }
+    #[inline]
+    fn get_mut(&mut self) -> Option<&mut PlusVideo> {
+        None
+    }
+}
+
+impl PlusPart for PlusVideo {
+    const PLUS: bool = true;
+    #[inline]
+    fn get(&self) -> Option<&PlusVideo> {
+        Some(self)
+    }
+    #[inline]
+    fn get_mut(&mut self) -> Option<&mut PlusVideo> {
+        Some(self)
+    }
+}
+
+/// FITTED, NOT FROM THE SCHEMATIC: ticks from the pen the Gate Array of the CPC+ takes from
+/// its shift register to its colour on the RGB pins. The older automaton had the CPC+'s pixels
+/// a tick sooner than the 40010's (`ga::PLUS_PIXELS_SOONER_TICKS`: Shaker's A9 on a 6128+, a
+/// pixel left of a CPC's, as on AMSpiriT Lite; Roudoudou's tests against ACE-DL): the 40010
+/// has its colour [`GaKind::COLOUR_TICKS`] after the tick that follows the pen's.
+pub const PLUS_PEN_TICKS: usize = Ga40010::COLOUR_TICKS + 1 - crate::ga::PLUS_PIXELS_SOONER_TICKS;
+
+/// FITTED, NOT FROM THE SCHEMATIC: the CPC+ chooses the sprite in front of a pixel this many
+/// ticks before its colour goes out, with its sprite registers as they are then (the older
+/// automaton's `ga::SPRITE_DECISION_LAG_TICKS`, 5 ticks before its palette lookup: Roudoudou's
+/// stress test against ACE-DL).
+pub const PLUS_SPRITE_LEAD_TICKS: usize =
+    crate::ga::PALETTE_LOOKUP_LAG_TICKS - crate::ga::SPRITE_DECISION_LAG_TICKS;
+
+/// FITTED, NOT FROM THE SCHEMATIC: ticks from the Gate Array's latch taking an ink to the
+/// CPC+'s palette showing it. The older automaton took the write later in the microsecond
+/// (2 ticks before its 40010's latch, fitted to Shaker's A9 on a 6128+ and I-Loop as AMSpiriT
+/// Lite draws them, and to Roudoudou's tests against ACE-DL): this puts the colour written on
+/// the pixel it put it on (an ink written over and over along a line, in modes 1 and 2).
+pub const PLUS_INK_TICKS: u8 = 5;
+
+/// The pens kept for [`PLUS_PEN_TICKS`].
+const PLUS_RING: usize = PLUS_PEN_TICKS + 1;
+
+/// The CPC+'s video, inside its ASIC beside the Gate Array: the soft scroll, the extended
+/// border, the sprites and the palette of 4096 colours (see [`AsicVideo`]) take the Gate Array's
+/// pens on their way to the RGB pins. The ASIC is one chip: its CRTC tells it where the beam
+/// is (see `video::PlusAsic`), the Gate Array's register writes reach its palette.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct PlusVideo {
+    pub video: crate::asic::AsicVideo,
+    /// The pen of the shift register (shown or not) and whether DISPEN shows it, as the colour
+    /// stage takes them.
+    pen: u8,
+    display: bool,
+    /// Where the bytes are on the beam (sprite X of their first pixel, Y): the one fetched, the
+    /// one in the buffer, the one in the shift register; and the pixels of the last shifted.
+    fetched: (u16, u16),
+    buffered: (u16, u16),
+    shifted: (u16, u16),
+    shifted_ticks: u16,
+    /// The sprite position of the pen taken: the beam's of the tick before, in every mode (see
+    /// `Ga::clock`).
+    at: (u16, u16),
+    /// The pen, DISPEN and the sprite position of this tick, before mode 2's tick late.
+    now: (u8, bool, (u16, u16)),
+    /// The pens (0-15 the screen's, 16 the border, 17-31 a sprite's colour) on their way out,
+    /// newest first, with the sprite position of the screen's.
+    ring: [(u8, Option<(u16, u16)>); PLUS_RING],
+    /// The palette entry on the RGB pins, `None` for black.
+    shown: Option<u8>,
+    /// The ASIC's CRTC ends its HSYNC on the line's last character (see
+    /// `crtc::CrtcChip::hsync_ends_with_line`): one chip, no pin (see `video::PlusAsic`).
+    #[serde(default)]
+    pub(crate) hsync_ends_with_line: bool,
+    /// Periods before the interrupt the counter gave with such an HSYNC (see
+    /// [`PLUS_LINE_END_INTERRUPT_PERIODS`]).
+    #[serde(default)]
+    interrupt_wait: u8,
+}
+
+/// FITTED, NOT FROM THE SCHEMATIC: on the CPC+ an HSYNC that ends on the line's last character
+/// (C0=R0) gives the counter's interrupt a microsecond later, with the line's end: from C0=50
+/// a width of 13 has its interrupts two microseconds after a width of 12's, one on a CPC.
+/// I-Loop (R2=50, a width of 13) times its colour changes along the line from it: they then
+/// fall where ACE-DL shows them (the older automaton's rule, `tests/interruptions.rs`).
+pub const PLUS_LINE_END_INTERRUPT_PERIODS: u8 = 16;
+
+impl PlusVideo {
+    /// The byte the video RAM puts out was fetched for this beam position (see
+    /// [`crate::asic::AsicVideo::beam_position`]).
+    pub fn fetched(&mut self, at: (u16, u16)) {
+        self.fetched = at;
+    }
+
+    /// The palette entry on the RGB pins, `None` for black.
+    pub fn shown(&self) -> Option<u8> {
+        self.shown
+    }
+
+    /// One tick of the ASIC's pixels: the pen taken from the Gate Array, through the soft
+    /// scroll, the extended border and the sprites, to the palette. `black`: the Gate Array
+    /// blacks the RGB pins (its HSYNC and vertical blanking).
+    fn tick(&mut self, black: bool) {
+        let video = &mut self.video;
+        // the soft scroll delays the screen's pens, not the border
+        let pen = video.scroll(self.pen);
+        let extended = video.extended_border(self.display);
+        let border = !self.display || extended;
+        self.ring.rotate_right(1);
+        self.ring[0] = if border { (16, None) } else { (pen, Some(self.at)) };
+        video.pixel_tick();
+        // a CPU access to the sprite RAM takes the ASIC's read of the sprite pixel it is
+        // choosing (see `AsicVideo::sprite_read_lost`)
+        let lead = PLUS_PEN_TICKS - PLUS_SPRITE_LEAD_TICKS;
+        // (the ASIC reads the sprites on the beam's own position, a tick ahead of the one the
+        // pixels carry, see `PlusVideo::at`)
+        if let Some(written) = video.take_sprite_ram_accessed() {
+            if let (_, Some((x, y))) = self.ring[lead] {
+                video.sprite_read_lost(written, x.wrapping_add(1) & 0x3ff, y);
+            }
+        }
+        // the sprite in front of a screen pixel, chosen with its registers as they are now
+        if let (pen, Some((x, y))) = self.ring[lead] {
+            if pen < 16 {
+                let sprite = video.sprite_pen_at(x, y);
+                if sprite != 0 {
+                    self.ring[lead].0 = 16 + sprite;
+                }
+            }
+        }
+        self.shown = (!black).then_some(self.ring[PLUS_PEN_TICKS].0);
+    }
+}
+
+/// The colours of the 40010, by colour number: its three levels per gun (sheet 18), as
+/// measured (grimware, see `ga.rs`). The 5 numbers that duplicate another give its colour.
+pub const INKS_40010: [RgbLevels; 32] = [
+    RgbLevels((43.2692, 49.0385, 41.8269)),
+    RgbLevels((43.2692, 49.0385, 41.8269)),
+    RgbLevels((0.0, 95.1923, 41.8269)),
+    RgbLevels((95.1923, 95.1923, 42.7885)),
+    RgbLevels((0.0, 0.9615, 41.8269)),
+    RgbLevels((94.2308, 0.9615, 40.8654)),
+    RgbLevels((0.0, 47.1154, 40.8654)),
+    RgbLevels((95.1923, 49.0385, 41.8269)),
+    RgbLevels((94.2308, 0.9615, 40.8654)),
+    RgbLevels((95.1923, 95.1923, 42.7885)),
+    RgbLevels((95.1923, 95.1923, 5.2885)),
+    RgbLevels((100.0, 95.1923, 97.5962)),
+    RgbLevels((95.1923, 1.9231, 2.4038)),
+    RgbLevels((95.1923, 0.9615, 95.6731)),
+    RgbLevels((95.1923, 49.0385, 5.2885)),
+    RgbLevels((98.0769, 50.0, 97.5962)),
+    RgbLevels((0.0, 0.9615, 41.8269)),
+    RgbLevels((0.0, 95.1923, 41.8269)),
+    RgbLevels((0.9615, 94.2308, 0.4808)),
+    RgbLevels((5.7692, 95.1923, 94.7115)),
+    RgbLevels((0.0, 0.9615, 0.4808)),
+    RgbLevels((4.8077, 0.9615, 95.6731)),
+    RgbLevels((0.9615, 47.1154, 0.4808)),
+    RgbLevels((4.8077, 48.0769, 95.6731)),
+    RgbLevels((41.3462, 0.9615, 40.8654)),
+    RgbLevels((44.2308, 95.1923, 41.8269)),
+    RgbLevels((44.2308, 96.1538, 1.4423)),
+    RgbLevels((44.2308, 95.1923, 95.6731)),
+    RgbLevels((42.3077, 0.9615, 0.4808)),
+    RgbLevels((42.3077, 0.9615, 94.7115)),
+    RgbLevels((43.2692, 48.0769, 0.4808)),
+    RgbLevels((43.2692, 48.0769, 96.6346)),
+];
+
+/// The colours of the CPC+'s ASIC, by colour number: an ink of the CPC written to it becomes a
+/// 12-bit palette entry, 16 levels per gun ("Extra CPC Plus Hardware Information", measured),
+/// near the 40010's but not the same (its black is black, its half levels are 6 of 15).
+pub const INKS_PLUS: [RgbLevels; 32] = {
+    let mut inks = [RgbLevels::BLACK; 32];
+    let mut colour = 0;
+    while colour < 32 {
+        let (red, green, blue) = crate::asic::INK_LEVELS[colour];
+        inks[colour] = RgbLevels::of_nibbles(red, green, blue);
+        colour += 1;
+    }
+    inks
+};
+
+/// The 40010: the schematic as drawn.
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+pub struct Ga40010;
+impl GaKind for Ga40010 {
+    type Plus = ();
+}
+
+/// The 40007 and the 40008.
+///
+/// FITTED, NOT FROM THE SCHEMATIC (they were not drawn): a mode 2 left during a byte stops
+/// shifting its bits a tick sooner than on the 40010, and the bits gone read 1. Everything else
+/// of the pixels is the 40010's: a steady picture, the mode changed at the same pixel, and a
+/// mode 2 entered (from mode 0, 1 or 3) as on the 40010.
+///
+/// The ACCC (9.3.4.3 and 9.3.4.4, the drawings of their tables, pages 58 to 68) says the 40007
+/// and 40008 are "ahead of 0.0625 µs" when they take the bits of the byte that make a pen, and
+/// draws it only where mode 2 is left: mode 2 to 0 gives the pens (1, b1, 1, b3) where the
+/// 40010 gives (0, b0, 0, b2) (four bits gone for five, the 1s are [`GaKind::SHIFTED_IN`]),
+/// and the last pixel of mode 2 is b4 for b3; mode 2 to 1 gives (1, b3) (1, b2) for (0, b2)
+/// (0, b1). From mode 0, 1 or 3 its tables are the 40010's.
+///
+/// How: the pixels run a period late ([`GaKind::PIXELS_LATE`]), the mode they are decoded in
+/// too ([`GaKind::MODE_LATE`]), but the rate of mode 2 follows the mode taken: a mode 2 left
+/// stops a tick sooner, one entered starts as late as the rest. The ACCC's "ahead" read as the
+/// mode decoded for the rate a period ahead of the one for the pens.
+///
+/// Not modelled:
+/// - the HSYNC's black a tick longer (ACCC 14.5.4; its tables of 9.3.4.3 draw it as the
+///   40010's);
+/// - a palette write one pixel sooner (from the same sentence of ACCC 9.1: no drawing of the
+///   ACCC shows it on the 40007 and 40008; here a write lands as on the 40010);
+/// - the 3 to 2 cell of the ACCC's drawing (page 64) where they lose bit 7 (its table, page
+///   63, has none).
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+pub struct Ga40007_8;
+impl GaKind for Ga40007_8 {
+    type Plus = ();
+    const PIXELS_LATE: u8 = 1;
+    const MODE_LATE: bool = true;
+    const SHIFTED_IN: u8 = 1;
+    const TYPE: crate::ga::GateArrayType = crate::ga::GateArrayType::Ga40007_8;
+}
+
+/// The Gate Array inside the ASIC of the cost-down CPC (the 40226, whose CRTC is called 4).
+///
+/// FITTED, NOT FROM THE SCHEMATIC (only the 40010 was drawn): an ink written reaches mode 2's
+/// pixels a tick later than on the 40010, the same pixels in modes 0 and 1. The ACCC (9.2.2,
+/// the drawings of page 50, OUTI, OUT (C) and OUT (n) on the Gate Array) has the colour of
+/// mode 2 change on pixel 152 on the 40010, the first of its byte, a tick before mode 0's pixel
+/// 38, and on pixel 153 on the 40226, with mode 0's. The inks are read a period late
+/// ([`GaKind::INKS_LATE`]): only mode 2, a pixel a tick, shows it.
+///
+/// Not modelled: where a mode changed during a byte changes in it (ACCC 9.3.4.5: on the 4th
+/// pixel of mode 2 where the 40010 has the 6th). The mode only changes at the end of an HSYNC,
+/// whose black here ends with the next byte (as fitted to the older automaton and to Shaker,
+/// see [`GaKind::HSYNC_BLACK_TICKS`]): that byte is black, the ACCC draws its black ending a
+/// tick before the mode changes.
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+pub struct CostDownAsicGa;
+impl GaKind for CostDownAsicGa {
+    type Plus = ();
+    const INKS_LATE: bool = true;
+    const HSYNC_BLACK_TICKS: usize = Ga40010::HSYNC_BLACK_TICKS
+        + (crate::ga::CRTC4_SYNC_BLACK_LAG_TICKS - crate::ga::SYNC_BLACK_LAG_TICKS);
+    const VBLANK_BLACK_TICKS: usize = Self::HSYNC_BLACK_TICKS;
+    const MODE_TAKEN_LATE: bool = true;
+}
+
+/// The Gate Array inside the ASIC of the CPC+ (whose CRTC is called 3), with the CPC+'s video
+/// beside it ([`PlusVideo`]).
+///
+/// FITTED, NOT FROM THE SCHEMATIC (only the 40010 was drawn):
+/// - an `IN` from its port writes the value the ASIC puts on the bus (`AsicVideo::bus_value`);
+/// - with the lock open, `&A0`-`&BF` is RMR2, not the RMR;
+/// - its pixels are pens, coloured by the CPC+'s video ([`PLUS_PEN_TICKS`]);
+/// - the R52 interrupts are off while PRI is set, and the raster interrupt (asked by the
+///   ASIC's registers, see `asic::Asic::microsecond`) pulls /INT too.
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+pub struct PlusAsicGa;
+impl GaKind for PlusAsicGa {
+    type Plus = PlusVideo;
+    const HSYNC_BLACK_TICKS: usize = Ga40010::HSYNC_BLACK_TICKS
+        + (crate::ga::CRTC3_SYNC_BLACK_LAG_TICKS - crate::ga::SYNC_BLACK_LAG_TICKS);
+    const VBLANK_BLACK_TICKS: usize = Self::HSYNC_BLACK_TICKS;
+    const MODE_TAKEN_LATE: bool = true;
+    const INKS: [RgbLevels; 32] = INKS_PLUS;
+}
+
+/// The colours kept for [`GaKind::COLOUR_TICKS`].
+pub const COLOUR_RING: usize = 8;
+
+/// FITTED, NOT FROM THE SCHEMATIC: the next monitor's HSYNC goes out one tick sooner than
+/// [`GaKind::SYNC_TICKS`] says, both edges. Two events ask for it, both read on the pins, and
+/// both copied from the older automaton (former behaviour):
+///
+/// - the HS pin low for a single tick between two highs: a CRTC 1 ended an HSYNC and started
+///   another on the same character (ACCC 15.3.4). The chip of the schematic sends a second
+///   monitor's HSYNC, as the older automaton did, 6 characters after the first; the older
+///   automaton's came a tick sooner. That tick decides whether the monitor follows it: the
+///   text under the stripes of Shaker DH B1 and B2 is bent on the real CPC's photo (CRTC 1)
+///   and with the older automaton, straight without this;
+/// - the VS pin rising: the older automaton started its HSYNC count again there, and the next
+///   HSYNC counted from one. Nothing in the schematic does so and no photo shows it (one
+///   scanline, one pixel to the left, in Shaker D3 D1 to D11): kept for the pictures to be the
+///   older automaton's, the first thing to drop.
+const EARLY_HSYNC: u8 = 1;
+/// The monitor's HSYNC that [`EARLY_HSYNC`] moves has started.
+const EARLY_HSYNC_RUNS: u8 = 2;
+
+/// FITTED, NOT FROM THE SCHEMATIC: what happens between the chip's logic and its pins, see
+/// [`GaKind::SYNC_TICKS`]. [`Ga::tick`] keeps it.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct Outputs {
+    /// /INT on the last periods, newest in bit 0 (see [`GaKind::INTERRUPT_RIPPLE_PERIODS`]).
+    int: u8,
+    /// The colours on the last ticks, newest first (see [`GaKind::COLOUR_TICKS`]).
+    colours: [Option<u8>; COLOUR_RING],
+    /// The vertical blanking on the last ticks, newest in bit 0.
+    vblank: u32,
+    /// The HSYNC pin taken in on the last ticks, newest in bit 0 (see
+    /// [`GaKind::HSYNC_BLACK_TICKS`]).
+    hsync: u32,
+    /// The monitor's HSYNC on the last ticks, newest in bit 0 (see [`GaKind::SYNC_TICKS`]).
+    monitor: u8,
+    /// The HS pin on the last two ticks (bits 0 and 1, newest in bit 0) and the VS pin on the
+    /// last one (bit 2).
+    pins: u8,
+    /// Whether the next monitor's HSYNC goes out a tick sooner: [`EARLY_HSYNC`],
+    /// then [`EARLY_HSYNC_RUNS`] while that HSYNC lasts.
+    early: u8,
+    /// /CAS on the last tick, and what its fall asked of the video RAM (see
+    /// [`Ga::video_fetch`]).
+    cas_n: bool,
+    fetch: Option<bool>,
+    /// The VSYNC sent to the monitor.
+    vsync: bool,
+    /// The colour on the RGB pins, `None` for black.
+    shown: Option<u8>,
+}
+
+impl Default for Outputs {
+    fn default() -> Self {
+        Self {
+            int: 0xff,
+            colours: Default::default(),
+            vblank: 0,
+            hsync: 0,
+            monitor: 0,
+            pins: 0,
+            early: 0,
+            cas_n: true,
+            fetch: None,
+            vsync: false,
+            shown: None,
+        }
+    }
+}
+
+/// The pins the board takes from the chip after each period (see [`Ga::tick`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Clocked {
+    /// The CRTC's clock.
+    pub cclk: bool,
+    /// The Z80's clock.
+    pub phi: bool,
+    /// The Z80's /WAIT.
+    pub ready: bool,
+    /// See [`Ga::int_pin_n`].
+    pub int_n: bool,
+}
+
+/// The input pins. The control lines are levels: `true` is the high (inactive) level of an
+/// active-low line.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Pins {
+    pub m1_n: bool,
+    pub iorq_n: bool,
+    pub rd_n: bool,
+    pub mreq_n: bool,
+    pub a15: bool,
+    pub a14: bool,
+    pub d: u8,
+    pub hsync: bool,
+    pub vsync: bool,
+    pub dispen: bool,
+}
+
+impl Default for Pins {
+    fn default() -> Self {
+        Self {
+            m1_n: true,
+            iorq_n: true,
+            rd_n: true,
+            mreq_n: true,
+            a15: true,
+            a14: true,
+            d: 0xff,
+            hsync: false,
+            vsync: false,
+            dispen: false,
+        }
+    }
+}
+
+/// The states of the sequencer in their order (sheet 2): a Johnson counter, S0 is bit 0.
+const SEQUENCE: [u8; 16] = [
+    0xff, 0xfe, 0xfc, 0xf8, 0xf0, 0xe0, 0xc0, 0x80, 0x00, 0x01, 0x03, 0x07, 0x0f, 0x1f, 0x3f, 0x7f,
+];
+
+/// The registers of sheet 4 are latches, open while the sequencer is on this period with a
+/// register write on the bus.
+pub const REGISTER_PERIOD: u8 = 0;
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(bound = "")]
+pub struct Ga<V: GaKind> {
+    /// The pins as last given.
+    p: Pins,
+    /// The period of the sequencer: an index in [`SEQUENCE`].
+    period: u8,
+
+    // sheet 3: sequencer to output decoder
+    phi_n: bool,
+    ras_n: bool,
+    casad_n: bool,
+    ready: bool,
+
+    // sheet 7: CAS generation
+    /// /M1 as the last rising edge of /PHI saw it (U705).
+    m1_seen: bool,
+    /// Low from the end of an opcode fetch to the end of its refresh /MREQ (U708): the refresh
+    /// must not strobe the RAM.
+    not_refresh: bool,
+    /// The /CAS of the video accesses (U706), and the same half a period later (U709).
+    video_cas: bool,
+    video_cas_late: bool,
+    /// Keeps /CAS high until the Z80 asks for memory (U711/U712).
+    cpu_cas_wait: bool,
+    cas_n: bool,
+
+    // sheet 4 and 5: registers
+    pen: u8,
+    border: u8,
+    inks: [u8; 16],
+    upper_rom_off: bool,
+    lower_rom_off: bool,
+    mode: u8,
+    irq_reset: bool,
+
+    // sheet 8: sync and interrupt
+    /// The six bits of the interrupt counter (U815..U835), clocked by the fall of HSYNC.
+    int_count: u8,
+    /// Holds the counter at zero from its 52nd HSYNC to the next (U811/U816).
+    int_clear_52: bool,
+    /// The five ripple bits that count HSYNCs after a VSYNC (U809..U829): not a binary count,
+    /// see [`Ga::lines_after_vsync`].
+    vcount: u8,
+    /// The four ripple bits that count CCLKs in an HSYNC (U808..U824).
+    hcount: u8,
+    /// VSYNC as the last fall of CCLK saw it (U803).
+    vsync_seen: bool,
+    /// The monitor's VSYNC as the last fall of CCLK saw it (U812).
+    monitor_vsync_seen: bool,
+    /// The Z80 acknowledges the interrupt (U819/U823/U827).
+    int_ack: bool,
+    int_n: bool,
+
+    // sheet 9: video data buffer
+    buffer_clock: bool,
+    video: u8,
+    dispen: bool,
+
+    // sheet 10: video control
+    /// The mode the pixels are decoded in (U1003/U1004), taken when the monitor's HSYNC ends.
+    shown_mode: u8,
+    /// [`Self::shown_mode`] a period late (see [`GaKind::MODE_LATE`]).
+    pixel_mode: u8,
+    /// The inks of a period before (see [`GaKind::INKS_LATE`]).
+    inks_late: [u8; 16],
+    mode_sync: bool,
+    /// The fall of CCLK after the monitor's HSYNC ended in a running HSYNC has come (see
+    /// [`GaKind::MODE_TAKEN_LATE`]).
+    #[serde(default)]
+    hcount_over: bool,
+    load: bool,
+    /// DISPEN as the last load saw it (U1005/U1008).
+    dispen_loaded: bool,
+    /// The 8 MHz clock aligned on the loads (U1013), and PHI one period late (U1007).
+    half_rate: bool,
+    phi_late: bool,
+    /// PHI on the pixels' periods (see [`GaKind::PIXELS_LATE`]).
+    phi_pixels_n: bool,
+    colour_keep: bool,
+    ink_sel: bool,
+    border_sel: bool,
+    shift: bool,
+    keep: bool,
+
+    // sheet 11: shift register; sheet 13: colour; sheet 18: RGB
+    shifter: u8,
+    colour: u8,
+    /// Red, green, blue: 0, 1 (the pin is not driven: half level) or 2.
+    rgb: [u8; 3],
+    /// The colour number the RGB flip-flops were loaded from; `None` while they are held reset.
+    shown_colour: Option<u8>,
+    /// The colour number the RGB flip-flops were clocked with, held reset or not.
+    loaded_colour: u8,
+    /// See [`Outputs`].
+    #[serde(default)]
+    out: Outputs,
+    /// The interrupt asked last is the CPC+'s raster interrupt, not the counter's.
+    #[serde(default)]
+    raster_interrupt: bool,
+    /// The CPC+'s video (see [`GaKind::Plus`]).
+    #[serde(default)]
+    plus: V::Plus,
+    #[serde(skip)]
+    kind: PhantomData<V>,
+}
+
+impl<V: GaKind> Default for Ga<V> {
+    fn default() -> Self {
+        Self {
+            p: Pins::default(),
+            period: 8,
+            phi_n: false,
+            ras_n: true,
+            casad_n: true,
+            ready: false,
+            m1_seen: true,
+            not_refresh: true,
+            video_cas: false,
+            video_cas_late: false,
+            cpu_cas_wait: false,
+            cas_n: true,
+            pen: 0,
+            border: 0x10,
+            inks: [0; 16],
+            upper_rom_off: false,
+            lower_rom_off: false,
+            mode: 1,
+            irq_reset: false,
+            int_count: 0,
+            int_clear_52: false,
+            vcount: 0b11100,
+            hcount: 0,
+            vsync_seen: false,
+            monitor_vsync_seen: false,
+            int_ack: false,
+            int_n: true,
+            buffer_clock: false,
+            video: 0,
+            dispen: false,
+            shown_mode: 1,
+            pixel_mode: 1,
+            inks_late: [0; 16],
+            mode_sync: true,
+            hcount_over: false,
+            load: false,
+            dispen_loaded: false,
+            half_rate: false,
+            phi_late: false,
+            phi_pixels_n: false,
+            colour_keep: false,
+            ink_sel: false,
+            border_sel: false,
+            shift: false,
+            keep: false,
+            shifter: 0,
+            colour: 0,
+            rgb: [0; 3],
+            shown_colour: None,
+            loaded_colour: 0,
+            out: Outputs::default(),
+            raster_interrupt: false,
+            plus: Default::default(),
+            kind: PhantomData,
+        }
+    }
+}
+
+/// One bit of a ripple counter toggles; says whether it fell.
+fn toggle(bits: &mut u8, bit: u8) -> bool {
+    *bits ^= 1 << bit;
+    *bits & (1 << bit) == 0
+}
+
+impl<V: GaKind> Ga<V> {
+    fn s(&self, bit: u8) -> bool {
+        SEQUENCE[self.period as usize] & (1 << bit) != 0
+    }
+
+    /// `S<bit>` on the pixels' periods: what it was [`GaKind::PIXELS_LATE`] periods ago, which
+    /// the Johnson counter holds in its next bits (inverted past S7).
+    fn s_pixels(&self, bit: u8) -> bool {
+        let bit = bit + V::PIXELS_LATE;
+        if bit < 8 {
+            self.s(bit)
+        } else {
+            !self.s(bit - 8)
+        }
+    }
+
+    // ---- outputs ----
+
+    /// The period of the sequencer, on the scale of the module's table.
+    pub fn period(&self) -> u8 {
+        self.period
+    }
+
+    /// The Z80's clock (the pin carries its inverse to the inverter of the board).
+    pub fn phi(&self) -> bool {
+        !self.phi_n
+    }
+
+    /// The CRTC's clock (U306).
+    pub fn cclk(&self) -> bool {
+        !(self.s(2) || self.s(5))
+    }
+
+    /// Low while the Z80 owns the RAM address (U305).
+    pub fn cpu_n(&self) -> bool {
+        !(self.s(1) && !self.s(7))
+    }
+
+    pub fn ready(&self) -> bool {
+        self.ready
+    }
+
+    pub fn ras_n(&self) -> bool {
+        self.ras_n
+    }
+
+    pub fn cas_n(&self) -> bool {
+        self.cas_n
+    }
+
+    pub fn casad_n(&self) -> bool {
+        self.casad_n
+    }
+
+    /// The RAM's write strobe (U307).
+    pub fn mwe_n(&self) -> bool {
+        !(self.s(0) && self.s(5) && self.p.rd_n)
+    }
+
+    /// Low when the 74LS244 puts the Z80's data on the RAM's side of the bus (U308).
+    pub fn e244_n(&self) -> bool {
+        !(self.s(2) && self.s(3) && !self.p.iorq_n)
+    }
+
+    pub fn int_n(&self) -> bool {
+        self.int_n
+    }
+
+    /// The monitor's HSYNC: from the 2nd to the 6th fall of CCLK in the CRTC's HSYNC.
+    pub fn monitor_hsync(&self) -> bool {
+        self.hcount & 4 != 0
+    }
+
+    /// The monitor's VSYNC: from the 2nd to the 6th HSYNC after the CRTC's VSYNC rose (U806).
+    pub fn monitor_vsync(&self) -> bool {
+        self.vcount & 0b11100 == 0b00100
+    }
+
+    /// The composite sync pin (U828/U822).
+    pub fn sync_n(&self) -> bool {
+        !(self.monitor_vsync() ^ self.monitor_hsync())
+    }
+
+    /// Red, green, blue: 0, 1 (half level) or 2.
+    pub fn rgb(&self) -> [u8; 3] {
+        self.rgb
+    }
+
+    fn rom(&self) -> bool {
+        (!self.lower_rom_off && !self.p.a15 && !self.p.a14)
+            || (!self.upper_rom_off && self.p.a15 && self.p.a14)
+    }
+
+    /// Whether the lower and the upper ROMs are paged in (the RMR's bits 2 and 3, as latched).
+    pub fn roms_paged(&self) -> (bool, bool) {
+        (!self.lower_rom_off, !self.upper_rom_off)
+    }
+
+    /// Sets the two ROM bits of the RMR without a write of the Z80 (reset of the board, a
+    /// snapshot, the debugger).
+    pub fn load_roms_paged(&mut self, lower: Option<bool>, upper: Option<bool>) {
+        if let Some(lower) = lower {
+            self.lower_rom_off = !lower;
+        }
+        if let Some(upper) = upper {
+            self.upper_rom_off = !upper;
+        }
+    }
+
+    pub fn romen_n(&self) -> bool {
+        !self.rom() || self.p.mreq_n || self.p.rd_n
+    }
+
+    pub fn ramrd_n(&self) -> bool {
+        self.rom() || self.p.mreq_n || self.p.rd_n
+    }
+
+    /// The colour number on the RGB pins (the pins only carry its three levels per gun); `None`
+    /// for the black of the HSYNC and of the vertical blanking.
+    pub fn shown_colour(&self) -> Option<u8> {
+        self.shown_colour
+    }
+
+    /// The colour number the RGB flip-flops were last clocked with, as if no reset held them.
+    pub fn loaded_colour(&self) -> u8 {
+        self.loaded_colour
+    }
+
+    /// The vertical blanking: the RGB flip-flops held reset for the lines after a VSYNC.
+    pub fn vertical_blanking(&self) -> bool {
+        self.lines_after_vsync()
+    }
+
+    /// The sixteen inks then the border, as colour numbers (the five bits written to the chip).
+    pub fn palette(&self) -> [u8; 17] {
+        std::array::from_fn(|pen| if pen < 16 { self.inks[pen] } else { self.border })
+    }
+
+    /// The mode the pixels are decoded in.
+    pub fn shown_mode(&self) -> u8 {
+        self.shown_mode
+    }
+
+    // ---- the board's tick: the chip and its outputs (FITTED, see `Outputs`) ----
+
+    /// One period on the board: `cpu` holds the lines of the Z80 and of the CRTC as they are
+    /// now (`d`: the Z80's data), `video` is the byte the video RAM presents (on the data bus
+    /// while the 74LS244 does not drive it with the Z80's).
+    pub fn tick(&mut self, mut cpu: Pins, video: u8) -> Clocked {
+        const { assert!(V::COLOUR_TICKS < COLOUR_RING && V::HSYNC_BLACK_TICKS < 32) };
+        if self.e244_n() {
+            cpu.d = video;
+        } else if let Some(plus) = self.plus.get() {
+            // the CPC+: the ASIC answers an IN from the Gate Array's port, and takes its value
+            // as a write (see `AsicVideo::bus_value`)
+            if !cpu.rd_n && cpu.a14 && !cpu.a15 {
+                cpu.d = plus.video.bus_value;
+            }
+        }
+        self.pins(cpu);
+        self.clock();
+        // /CAS falls for the video (the Z80 does not own the RAM address): the RAM puts a byte
+        // out, at the address whose bit 0 is CCLK
+        let (cas_n, cpu_n, cclk) = (self.cas_n, self.cpu_n(), self.cclk());
+        let out = &mut self.out;
+        out.fetch = (out.cas_n && !cas_n && cpu_n).then_some(cclk);
+        out.cas_n = cas_n;
+        out.int = out.int << 1 | u8::from(self.int_n);
+        // the colours (see `GaKind::COLOUR_TICKS`)
+        out.colours.rotate_right(1);
+        out.colours[0] = Some(self.loaded_colour);
+        out.vblank = out.vblank << 1 | u32::from(self.vcount & 0b11100 != 0b11100);
+        // (the HSYNC taken in once per cycle of the Z80's clock, on the step the older automaton
+        // took it on)
+        let taken = if self.period % crate::ga::HSYNC_SAMPLE_PERIOD == V::HSYNC_SAMPLE_PERIOD
+        {
+            cpu.hsync
+        } else {
+            out.hsync & 1 != 0
+        };
+        out.hsync = out.hsync << 1 | u32::from(taken);
+        // (FITTED: the monitor's HSYNC a tick sooner, see `EARLY_HSYNC`)
+        let pins = out.pins;
+        let restarted = cpu.hsync && pins & 0b011 == 0b010;
+        let vsync_rose = cpu.vsync && pins & 0b100 == 0;
+        out.pins = (pins << 1 & 0b010) | u8::from(cpu.hsync) | u8::from(cpu.vsync) << 2;
+        if restarted || vsync_rose {
+            out.early = EARLY_HSYNC;
+        }
+        let monitor = self.hcount & 4 != 0;
+        let was = out.monitor & 1 != 0;
+        let mut history = out.monitor << 1 | u8::from(monitor);
+        if out.early == EARLY_HSYNC && monitor && !was {
+            out.early = EARLY_HSYNC_RUNS;
+        }
+        if out.early == EARLY_HSYNC_RUNS {
+            // (the level is written a tick deeper in the history)
+            history = history & !2 | u8::from(monitor) << 1;
+            if !monitor {
+                out.early = 0;
+            }
+        }
+        if restarted {
+            // (FITTED: the monitor's HSYNC that was running ends a tick sooner)
+            history &= !V::RESTART_CUT;
+        }
+        out.monitor = history;
+        // (FITTED: the monitor's VSYNC, a tick after the HSYNC so taken in has ended)
+        if out.hsync >> 1 & 3 == 0b10 {
+            out.vsync = self.vcount & 0b11100 == 0b00100;
+        }
+        // the black of the HSYNC and of the vertical blanking
+        let black =
+            out.hsync >> V::HSYNC_BLACK_TICKS & 1 != 0 || out.vblank >> V::VBLANK_BLACK_TICKS & 1 != 0;
+        out.shown = if black {
+            None
+        } else {
+            out.colours[V::COLOUR_TICKS]
+        };
+        if let Some(plus) = self.plus.get_mut() {
+            plus.tick(black);
+        }
+        Clocked {
+            cclk: self.cclk(),
+            phi: self.phi(),
+            ready: self.ready,
+            int_n: self.int_pin_n(),
+        }
+    }
+
+    /// The /INT pin: it falls once the interrupt counter has rippled (see
+    /// [`GaKind::INTERRUPT_RIPPLE_PERIODS`]), and rises at once.
+    ///
+    /// FITTED, NOT FROM THE SCHEMATIC: the CPC+'s raster interrupt does not come through the
+    /// counter, and pulls the pin at once, as the older automaton had it (its own delay is the
+    /// ASIC's, `asic::RASTER_INTERRUPT_DELAY`).
+    pub fn int_pin_n(&self) -> bool {
+        self.int_n
+            || (!self.raster_interrupt && self.out.int >> V::INTERRUPT_RIPPLE_PERIODS & 1 != 0)
+    }
+
+    /// The colour on the RGB pins, `None` for black.
+    pub fn colour_out(&self) -> Option<u8> {
+        self.out.shown
+    }
+
+    /// What the monitor shows of the RGB pins (see [`GaKind::INKS`]).
+    #[inline]
+    pub fn rgb_levels(&self) -> RgbLevels {
+        if let Some(plus) = self.plus.get() {
+            return match plus.shown {
+                Some(entry) => plus.video.rgb(usize::from(entry)),
+                None => RgbLevels::BLACK,
+            };
+        }
+        match self.out.shown {
+            Some(colour) => V::INKS[usize::from(colour & 31)],
+            None => RgbLevels::BLACK,
+        }
+    }
+
+    /// The monitor's HSYNC and VSYNC, as they go out.
+    pub fn monitor_sync(&self) -> (bool, bool) {
+        // (cut short by the HSYNC, see `GaKind::SYNC_TICKS`)
+        let hsync = self.out.monitor >> V::SYNC_TICKS & 1 != 0 && self.out.hsync & 2 != 0;
+        (hsync, self.out.vsync)
+    }
+
+    /// The video RAM's strobe on the last tick: `Some` when /CAS fell for a video byte, with
+    /// the bit 0 of the byte's address (CCLK).
+    pub fn video_fetch(&self) -> Option<bool> {
+        self.out.fetch
+    }
+
+    /// The vertical blanking: black for 26 HSYNCs after the CRTC's VSYNC rose (U802).
+    fn lines_after_vsync(&self) -> bool {
+        self.vcount & 0b11100 != 0b11100
+    }
+
+    /// The byte on the data bus goes in the register its two top bits name (sheet 4).
+    fn write(&mut self, d: u8) {
+        let pen = self.selected_pen();
+        if let Some(plus) = self.plus.get_mut() {
+            // the CPC+'s palette takes the ink; with the lock open, RMR2 takes &A0-&BF
+            match d >> 6 {
+                1 => plus.video.set_ink_in(pen, d & 0x1f, PLUS_INK_TICKS),
+                2 if plus.video.unlocked && d & 0xe0 == 0xa0 => {
+                    plus.video.rmr2 = d & 0x1f;
+                    return;
+                }
+                _ => {}
+            }
+        }
+        match d >> 6 {
+            0 => self.pen = d & 0x1f,
+            1 if self.pen & 0x10 != 0 => self.border = d & 0x1f,
+            1 => self.inks[(self.pen & 0x0f) as usize] = d & 0x1f,
+            2 => {
+                self.upper_rom_off = d & 8 != 0;
+                self.lower_rom_off = d & 4 != 0;
+                self.mode = d & 3;
+                self.irq_reset = d & 0x10 != 0;
+            }
+            _ => {}
+        }
+    }
+
+    /// A register as a snapshot or a debugger sets it, by no pin: the byte an `OUT` would
+    /// have written. The mode is shown at once (no HSYNC to wait for), and the interrupt
+    /// counter is left alone (see [`Self::load_interrupt_count`]).
+    pub fn load_register(&mut self, d: u8) {
+        self.write(d);
+        self.irq_reset = false;
+        if d >> 6 == 2 {
+            self.shown_mode = self.mode;
+            self.pixel_mode = self.mode;
+        }
+        self.inks_late = self.inks;
+    }
+
+    /// The count of HSYNCs since the last interrupt (0-51), as a snapshot holds it.
+    pub fn load_interrupt_count(&mut self, count: u8) {
+        self.int_count = count & 0x3f;
+    }
+
+    /// The count of HSYNCs since the last interrupt (0-51).
+    pub fn interrupt_count(&self) -> u8 {
+        self.int_count
+    }
+
+    /// The pen the next ink write sets: 0-15, or 16 for the border.
+    pub fn selected_pen(&self) -> u8 {
+        if self.pen & 0x10 != 0 {
+            16
+        } else {
+            self.pen & 0x0f
+        }
+    }
+
+    /// The RMR as its latches hold it (`0x80` | interrupt reset | ROM disables | mode).
+    pub fn rmr(&self) -> u8 {
+        0x80 | u8::from(self.irq_reset) << 4
+            | u8::from(self.upper_rom_off) << 3
+            | u8::from(self.lower_rom_off) << 2
+            | self.mode
+    }
+
+    /// The mode the next line takes (the RMR's).
+    pub fn mode(&self) -> u8 {
+        self.mode
+    }
+
+    /// Clocks the chip alone until its sequencer is on `period` (a board built or reset: see
+    /// `ga::RESET_CLOCK`).
+    pub fn align(&mut self, period: u8) {
+        while self.period != period % 16 {
+            self.clock();
+        }
+    }
+
+    // ---- the pins move ----
+
+    /// The input pins as last given.
+    pub fn pins_given(&self) -> Pins {
+        self.p
+    }
+
+    /// The input pins as they are now: the parts of the chip no clock drives react at once.
+    pub fn pins(&mut self, pins: Pins) {
+        let old = std::mem::replace(&mut self.p, pins);
+        if old.hsync && !pins.hsync {
+            self.hsync_fell();
+        }
+        // U708 is clocked by the end of /MREQ, unless U707 holds it low
+        if !old.mreq_n && pins.mreq_n && (!pins.m1_n || self.m1_seen) {
+            self.not_refresh = true;
+        }
+        self.settle();
+    }
+
+    /// The fall of HSYNC clocks the interrupt counter and the count of lines after a VSYNC.
+    fn hsync_fell(&mut self) {
+        let held = self.int_clear_52 || self.vsync_clear() || self.irq_reset;
+        if !held {
+            self.count_interrupt_line();
+        }
+        // U809: bit 0, then each bit clocks the next; bit 2 counts the rises of bit 1
+        if self.lines_after_vsync() && toggle(&mut self.vcount, 0) {
+            let rose = !toggle(&mut self.vcount, 1);
+            if rose && toggle(&mut self.vcount, 2) && toggle(&mut self.vcount, 3) {
+                toggle(&mut self.vcount, 4);
+            }
+        }
+    }
+
+    fn count_interrupt_line(&mut self) {
+        let before = self.int_count;
+        self.int_count = (self.int_count + 1) & 0x3f;
+        if self.int_ack {
+            self.int_count &= 0x1f;
+        }
+        if before & 0x20 != 0 && self.int_count & 0x20 == 0 {
+            self.counter_interrupt();
+        }
+    }
+
+    /// Bit 5 of the counter fell: the interrupt, at once, or with the line's end on the CPC+
+    /// (see [`PLUS_LINE_END_INTERRUPT_PERIODS`]).
+    fn counter_interrupt(&mut self) {
+        // (not when the counter falls with an acknowledge or a reset: no interrupt then)
+        let given = !(self.irq_reset || self.int_ack);
+        if let Some(plus) = self.plus.get_mut().filter(|plus| given && plus.hsync_ends_with_line) {
+            plus.interrupt_wait = PLUS_LINE_END_INTERRUPT_PERIODS;
+        } else {
+            self.interrupt();
+        }
+    }
+
+    /// Bit 5 of the counter fell: this clocks the interrupt's flip-flop (U836).
+    fn interrupt(&mut self) {
+        // (the CPC+: not while PRI is set, its raster interrupt replaces it)
+        let off = self.plus.get().is_some_and(|plus| plus.video.pri_active);
+        if !(self.irq_reset || self.int_ack || off) {
+            self.int_n = false;
+            self.raster_interrupt = false;
+        }
+    }
+
+    /// The CPC+'s raster interrupt pulls /INT, and clears bit 5 of the counter ("Extra CPC Plus
+    /// Hardware Information": the next interrupt of the counter is 32 lines away at least).
+    pub fn raise_raster_interrupt(&mut self) {
+        self.int_count &= 0x1f;
+        self.int_n = false;
+        self.raster_interrupt = true;
+        self.settle();
+    }
+
+    /// PRI is set to a line on the CPC+: the counter's interrupt asked and not acknowledged is
+    /// cancelled, not the raster's ("Lorsqu'une interruption raster est mise, les interruptions
+    /// GA sont annulées", Asic: interruptions raster et DMA). Eerie Forest (Logon System, 2017)
+    /// keeps the interrupts disabled for 0.76 s with PRI at 0, then sets PRI to 1 and enables
+    /// them: it must get its first interrupt at line 1, not the counter's at once.
+    pub fn cancel_r52_interrupt(&mut self) {
+        if !self.raster_interrupt {
+            self.int_n = true;
+        }
+    }
+
+    /// The CPC+'s video, on its ASIC.
+    pub fn plus(&self) -> Option<&PlusVideo> {
+        self.plus.get()
+    }
+
+    pub fn plus_mut(&mut self) -> Option<&mut PlusVideo> {
+        self.plus.get_mut()
+    }
+
+    /// U817: from the rise of the monitor's VSYNC to the next fall of CCLK.
+    fn vsync_clear(&self) -> bool {
+        self.monitor_vsync() && !self.monitor_vsync_seen
+    }
+
+    /// Everything gates, latches and asynchronous resets do, until nothing moves any more.
+    ///
+    /// One pass goes down the chain of what depends on what. The only way back up is /INT, which
+    /// the acknowledge latch at the top of the pass reads: a second pass when it moved.
+    fn settle(&mut self) {
+        let int_n = self.int_n;
+        self.settle_once();
+        if self.int_n != int_n {
+            self.settle_once();
+        }
+    }
+
+    fn settle_once(&mut self) {
+        let p = self.p;
+
+        // sheet 8, U819/U823/U827: set by INT, IORQ and M1 low together, kept until M1 rises
+        self.int_ack = !p.m1_n && (self.int_ack || !(self.int_n || p.iorq_n));
+
+        // sheet 4: the registers are open latches while U401 is high
+        let selected =
+            p.m1_n && p.a14 && !p.a15 && !p.iorq_n && self.period == V::REGISTER_PERIOD;
+        self.irq_reset = false;
+        if selected {
+            self.write(p.d);
+        }
+
+        // sheet 7: U707 resets U708 between the rise of /M1 and the next rise of /PHI
+        if p.m1_n && !self.m1_seen {
+            self.not_refresh = false;
+        }
+        // U710: the Z80 asks for memory on period 13; U711/U712 keep /CAS high until then
+        let cpu_wants = self.not_refresh && !p.mreq_n && self.s(4) && !self.s(5);
+        self.cpu_cas_wait =
+            !cpu_wants && self.s(2) && (self.video_cas || self.cpu_cas_wait);
+        self.cas_n = self.cpu_cas_wait || self.video_cas || self.video_cas_late;
+
+        // sheet 9: the buffer takes the data bus and DISPEN when S3 | /CAS rises
+        let buffer_clock = self.s(3) || self.cas_n;
+        if buffer_clock && !self.buffer_clock {
+            self.video = p.d;
+            self.dispen = p.dispen;
+            if let Some(plus) = self.plus.get_mut() {
+                plus.buffered = plus.fetched;
+            }
+        }
+        self.buffer_clock = buffer_clock;
+
+        // sheet 8: the VSYNC's rise resets the count of lines, bit 0 apart (U810), until the
+        // next fall of CCLK; the count stops on its last state by holding bit 0 low (U805)
+        if p.vsync && !self.vsync_seen {
+            self.vcount &= 1;
+        }
+        if !self.lines_after_vsync() {
+            self.vcount &= !1;
+        }
+
+        // the interrupt counter's resets (U831, U833)
+        if p.hsync {
+            self.int_clear_52 = false;
+        } else if self.int_count & 0x34 == 0x34 {
+            self.int_clear_52 = true;
+        }
+        let clear = self.int_clear_52 || self.vsync_clear() || self.irq_reset;
+        if clear || self.int_ack {
+            let fell = self.int_count & 0x20 != 0;
+            self.int_count = if clear { 0 } else { self.int_count & 0x1f };
+            if fell {
+                self.counter_interrupt();
+            }
+        }
+        if self.irq_reset || self.int_ack {
+            self.int_n = true;
+            // (an interrupt waiting for the line's end on the CPC+ is cancelled with the rest)
+            if let Some(plus) = self.plus.get_mut() {
+                plus.interrupt_wait = 0;
+            }
+        }
+
+        // the count of CCLKs in an HSYNC: reset out of the HSYNC, its first three bits also
+        // once the fourth is set (U804)
+        if !p.hsync {
+            self.hcount = 0;
+        } else if self.hcount & 8 != 0 {
+            self.hcount = 8;
+        }
+        // sheet 10: the mode is taken when the monitor's HSYNC ends
+        // (FITTED, the ASICs: a CCLK later when the HSYNC still runs)
+        let late = V::MODE_TAKEN_LATE && self.hcount == 8 && !self.hcount_over;
+        let mode_sync = !self.monitor_hsync() && !late;
+        if mode_sync && !self.mode_sync {
+            self.shown_mode = self.mode;
+        }
+        self.mode_sync = mode_sync;
+
+        // sheet 18: the RGB flip-flops are held reset in the HSYNC and the vertical blanking
+        if p.hsync || self.lines_after_vsync() {
+            self.rgb = [0; 3];
+            self.shown_colour = None;
+        }
+    }
+
+    // ---- the clock ----
+
+    /// One period of the 16 MHz clock: its rising edge, then its falling edge.
+    pub fn clock(&mut self) {
+        let p = self.p;
+        // (the CPC+: an interrupt given with the line's end, see `PLUS_LINE_END_INTERRUPT_PERIODS`)
+        if let Some(plus) = self.plus.get_mut().filter(|plus| plus.interrupt_wait > 0) {
+            plus.interrupt_wait -= 1;
+            if plus.interrupt_wait == 0 {
+                self.interrupt();
+            }
+        }
+        let (s1, s3, s5, s6, s7) = (self.s(1), self.s(3), self.s(5), self.s(6), self.s(7));
+        let cclk = self.cclk();
+
+        // sheet 18: colour number to RGB (unless held reset)
+        self.loaded_colour = self.colour;
+        if !(p.hsync || self.lines_after_vsync()) {
+            self.rgb = rgb_of(self.colour);
+            self.shown_colour = Some(self.colour);
+        }
+
+        // sheet 13: the colour of the pixel
+        // (a period late on the 40007 and 40008, see `GaKind::MODE_LATE`)
+        let mode = if V::MODE_LATE { self.pixel_mode } else { self.shown_mode };
+        self.pixel_mode = self.shown_mode;
+        let (mode_0, mode_2) = (mode == 0, mode == 2);
+        let x = self.shifter;
+        let pen = (x >> 7 & 1)
+            | if mode_2 { 0 } else { (x >> 3 & 1) << 1 }
+            | if mode_0 { (x >> 5 & 1) << 2 | (x >> 1 & 1) << 3 } else { 0 };
+        // (those of a period before on the cost-down ASIC, see `GaKind::INKS_LATE`)
+        let inks = if V::INKS_LATE { &self.inks_late } else { &self.inks };
+        // (the CPC+: pens, which its video colours; 16 for the border)
+        let (ink, border) = if <V::Plus as PlusPart>::PLUS {
+            (pen, 16)
+        } else {
+            (inks[pen as usize], self.border)
+        };
+        self.colour = if self.colour_keep { self.colour } else { 0 }
+            | if self.border_sel { border } else { 0 }
+            | if self.ink_sel { ink } else { 0 };
+        if let Some(plus) = self.plus.get_mut() {
+            // (the screen's pen under the border too: the soft scroll delays it)
+            let now = if self.colour_keep {
+                (plus.now.0, plus.now.1)
+            } else {
+                (pen, self.ink_sel)
+            };
+            // (a sprite position per tick, a mode 2 pixel)
+            let (x, y) = plus.shifted;
+            let at = (x.wrapping_add(plus.shifted_ticks) & 0x3ff, y);
+            plus.shifted_ticks = plus.shifted_ticks.wrapping_add(1);
+            // FITTED, NOT FROM THE SCHEMATIC: the CPC+ shows mode 2 a tick later than the
+            // 40010, where its modes 0 and 1 are (the older automaton: (re)Wired's lines in
+            // mode 2 have its bar where the others do). Its sprites are a tick later in every
+            // mode: they do not depend on the screen's (Arnold 5's sprite tests, in mode 1,
+            // against ACE-DL, and Roudoudou's).
+            let taken = if mode_2 { plus.now } else { (now.0, now.1, plus.now.2) };
+            plus.now = (now.0, now.1, at);
+            (plus.pen, plus.display, plus.at) = taken;
+        }
+        if V::INKS_LATE {
+            self.inks_late = self.inks;
+        }
+
+        // sheet 11: the shift register
+        self.shifter = if self.shift { x << 1 | V::SHIFTED_IN } else { 0 }
+            | if self.load { self.video } else { 0 }
+            | if self.keep { x } else { 0 };
+        if self.load {
+            if let Some(plus) = self.plus.get_mut() {
+                plus.shifted = plus.buffered;
+                plus.shifted_ticks = 0;
+            }
+        }
+
+        // sheet 10: video control
+        let dispen = if self.load { self.dispen } else { self.dispen_loaded };
+        let advance = (mode_2 && self.shown_mode == 2)
+            || (mode == 1 && self.half_rate)
+            || (self.half_rate && self.phi_late);
+        let pixel = self.half_rate || mode_2;
+        // (later on the 40007, 40008 and the cost-down ASIC, see `GaKind::PIXELS_LATE`)
+        let load = self.s_pixels(5) ^ self.s_pixels(6);
+        self.colour_keep = !pixel;
+        self.ink_sel = pixel && dispen;
+        self.border_sel = pixel && !dispen;
+        self.shift = advance && !load;
+        self.keep = !advance;
+        self.half_rate = self.load || !self.half_rate;
+        self.dispen_loaded = dispen;
+        self.phi_late = !self.phi_pixels_n;
+        self.load = load;
+
+        // sheet 7
+        self.video_cas = (!self.s(4) && s5) || (!s3 && s1) || (s1 && s7);
+
+        // sheet 3
+        let phi_n = (s1 ^ s3) || (s5 ^ s7);
+        if phi_n && !self.phi_n {
+            self.m1_seen = p.m1_n;
+        }
+        self.phi_n = phi_n;
+        self.phi_pixels_n = if V::PIXELS_LATE == 0 {
+            phi_n
+        } else {
+            (self.s_pixels(1) ^ self.s_pixels(3)) || (self.s_pixels(5) ^ self.s_pixels(7))
+        };
+        self.ras_n = (s6 || !self.s(2)) && self.s(0);
+
+        // sheet 2
+        self.period = (self.period + 1) & 15;
+
+        // the fall of CCLK clocks the sync counters
+        if cclk && !self.cclk() {
+            self.vsync_seen = p.vsync;
+            self.monitor_vsync_seen = self.monitor_vsync();
+            self.hcount_over = p.hsync && self.hcount == 8;
+            if p.hsync && self.hcount & 8 == 0 && toggle(&mut self.hcount, 0) {
+                let rose = !toggle(&mut self.hcount, 1);
+                if rose && toggle(&mut self.hcount, 2) {
+                    toggle(&mut self.hcount, 3);
+                }
+            }
+        }
+        self.settle();
+
+        // the falling edge
+        self.casad_n = self.ras_n;
+        self.ready = (!self.ras_n && self.ready) || (self.s(3) && !self.s(6));
+        self.video_cas_late = self.video_cas;
+        self.settle();
+    }
+}
+
+/// Sheet 18: the three levels of each gun for a colour number.
+fn rgb_of(colour: u8) -> [u8; 3] {
+    let c = |bit: u8| colour & (1 << bit) != 0;
+    let level = |undriven: bool, high: bool| if undriven { 1 } else if high { 2 } else { 0 };
+    let none = !(c(1) || c(2) || c(3) || c(4));
+    [
+        level(none || (c(3) && c(4)), (c(0) && !c(4)) || c(3)),
+        level((c(1) && c(2)) || none, (!c(2) && c(0)) || c(1)),
+        level(!((c(1) || c(2)) && (c(3) || c(4))), c(0)),
+    ]
+}
+
+#[cfg(test)]
+#[path = "ga_conformance.rs"]
+mod conformance;
+

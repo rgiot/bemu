@@ -35,7 +35,7 @@ fn csl_load_chains_scripts_and_the_last_crtc_select_wins() {
     let mut runner = CslRunner::new(&dir);
     let report = runner.run_file(dir.join("first.csl")).unwrap();
 
-    assert_eq!(runner.motherboard().crtc().crtc_type(), CrtcType::Crtc4);
+    assert_eq!(runner.motherboard().crtc_type(), CrtcType::Crtc4);
     assert_eq!(
         report.ignored,
         vec!["tape_play: no tape inserted".to_owned()]
@@ -57,7 +57,7 @@ fn reset_rebuilds_the_machine_with_the_selected_crtc() {
     for crtc in CrtcType::ALL {
         let script = format!("crtc_select {}\nreset\nwait 100\n", crtc.label());
         runner.run_text(&script, ".").unwrap();
-        assert_eq!(runner.motherboard().crtc().crtc_type(), crtc);
+        assert_eq!(runner.motherboard().crtc_type(), crtc);
         // CRTC 3 is a CPC+'s, the others a CPC's (also coming back from the CPC+)
         assert_eq!(runner.motherboard().model().is_plus(), crtc == CrtcType::Crtc3);
     }

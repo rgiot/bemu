@@ -24,7 +24,7 @@ serde_json = "1"
 serde = { version = "1", features = ["derive"] }
 postcard = { version = "1", default-features = false, features = ["use-std"] }
 smallvec = "1.6.1"
-delegate = "0.5.1"
+delegate = "0.13"
 
 [features]
 # the extensions the motherboard wires itself (the others plug into its ports)

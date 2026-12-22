@@ -11,8 +11,9 @@ use itertools::Itertools;
 fn execute_instruction(load: u16, test: &[u8]) -> (Vec<(RgbLevels, Sync)>, Motherboard) {
     let mut motherboard = Motherboard::default();
 
-    assert_eq!(VideoMode::Mode0, motherboard.ga().active_video_mode());
-    assert_eq!(VideoMode::Mode0, motherboard.ga().next_video_mode());
+    // (the Gate Array's mode at power on: the schematic's chip presets mode 1)
+    assert_eq!(VideoMode::Mode1, VideoMode::from(motherboard.ga_mode()));
+    assert_eq!(VideoMode::Mode1, VideoMode::from(motherboard.ga_next_mode()));
 
     let res = execute_instruction_in(&mut motherboard, load, test);
     (res, motherboard)
@@ -464,10 +465,11 @@ fn timing_in_a_c_is_four_us() {
     );
 }
 
-/// Duration in T-states (CPC rounding) of a single instruction.
+/// Duration in T-states (CPC rounding) of a single instruction: the Z80 ends it on its last
+/// T-state, and the next opcode fetch waits for the Gate Array to the end of that microsecond.
 fn instruction_t_states(code: &[u8]) -> usize {
     let (_, motherboard) = execute_instruction(0x4000, code);
-    motherboard.t_state_counter().value()
+    motherboard.t_state_counter().value().div_ceil(4) * 4
 }
 
 #[test]

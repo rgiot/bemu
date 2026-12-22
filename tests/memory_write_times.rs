@@ -9,6 +9,13 @@
 //! tick, after every reader of the RAM, where the board now writes at the start of the next one,
 //! before every reader. No reader of the RAM comes between the two.
 //!
+//! Since the 40010 of the schematic is fitted (`Motherboard::fit_gate_array`) the table is that
+//! chip's: the RAM takes a write on the Gate Array's /MWE strobe only, period 14 of its
+//! sequencer. Against the older automaton's table every write keeps its address and its byte;
+//! 906 of the 1117 rows have a write 4 ticks sooner, 146 have one 8 ticks later (the writes
+//! the older automaton let in on its periods 2 and 6). The Shaker pictures this moves were
+//! judged on photos of a real CPC (A1 page A: all 21 rows as on the photo).
+//!
 //! To make the table again: `BEMU_WRITE_TIMES=/some/file cargo test --test memory_write_times`.
 
 use bemu::{

@@ -71,7 +71,7 @@ where
     /// This used to test `(1 << pos) != 0` alone - a tautology for any
     /// `pos < C` that never looked at `self.0` at all, so it always
     /// returned `true` regardless of what the counter actually held. The
-    /// only real caller (`GateArray`'s R52 interrupt counter, ACCC §27.3.2)
+    /// only real caller then (the older Gate Array's R52 interrupt counter, ACCC §27.3.2)
     /// was silently getting a constant `true` for "has R52 reached 32
     /// yet?", every single time.
     pub fn bit(&self, pos: usize) -> bool {

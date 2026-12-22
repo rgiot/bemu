@@ -16,7 +16,7 @@ fn main() {
     runner.run_text(&text, &base).expect("csl");
     let mb = runner.motherboard_mut();
     let mut frame = 0;
-    let mut was_vsync = mb.crtc().vsync();
+    let mut was_vsync = mb.crtc_vsync();
     while frame < frames {
         let pc = mb.pc();
         let (op, op2, op3) = (
@@ -55,7 +55,7 @@ fn main() {
             }
             _ => None,
         };
-        let c = mb.crtc().counters();
+        let c = mb.crtc_counters();
         // T-states since the start (4 a microsecond)
         let t = mb.t_state_counter().value();
         let _ = op3;
@@ -75,7 +75,7 @@ fn main() {
             }
         }
         mb.execute_next_opcode_no_video();
-        let vsync = mb.crtc().vsync();
+        let vsync = mb.crtc_vsync();
         if vsync && !was_vsync {
             frame += 1;
         }

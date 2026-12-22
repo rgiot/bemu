@@ -2,7 +2,7 @@
 //! into a running [`Motherboard`]: CPU registers, the base 64K of RAM, the
 //! CRTC's registers, the gate array's ink/mode/ROM-paging state and the
 //! PSG's registers - replayed through each chip's own real register-write
-//! path (see [`bemu_chips::ga::GateArray::write_register`]) rather than by
+//! path (the Gate Array's: a write on its port) rather than by
 //! reconstructing the resulting state by hand, wherever that path exists.
 //!
 //! The CRTC takes its registers as stored (not written: a write has side
@@ -214,15 +214,14 @@ fn snapshot_of(motherboard: &Motherboard, with_bemu: bool) -> Result<Snapshot, S
         },
     );
 
-    let ga = motherboard.ga();
-    for (pen, ink) in ga.palette().iter().enumerate() {
-        set(GA_PAL(Some(pen)), ink.hardware_number().into());
+    for (pen, colour) in motherboard.ga_palette().into_iter().enumerate() {
+        set(GA_PAL(Some(pen)), colour.into());
     }
-    set(GA_PEN, ga.selected_pen().into());
-    set(GA_ROMCFG, ga.rmr().into());
+    set(GA_PEN, motherboard.ga_selected_pen().into());
+    set(GA_ROMCFG, motherboard.ga_rmr().into());
     set(GA_RAMCFG, motherboard.mmr().into());
     set(ROM_UP, motherboard.upper_rom_number().into());
-    set(GA_ISC, ga.r52().into());
+    set(GA_ISC, motherboard.ga_r52().into());
 
     let ppi = motherboard.ppi();
     set(PPI_A, ppi.port_a_latch().into());
@@ -252,13 +251,12 @@ fn snapshot_of(motherboard: &Motherboard, with_bemu: bool) -> Result<Snapshot, S
     );
 
     // the CRTC as `load_crtc` reads it back
-    let crtc = motherboard.crtc();
-    for (register, value) in crtc.registers().iter().enumerate() {
+    for (register, value) in motherboard.crtc_registers().iter().enumerate() {
         set(CRTC_REG(Some(register)), (*value).into());
     }
-    set(CRTC_SEL, crtc.selected_register().into());
-    set(CRTC_TYPE, crtc.crtc_type().number().into());
-    let c = crtc.counters();
+    set(CRTC_SEL, motherboard.crtc_selected_register().into());
+    set(CRTC_TYPE, motherboard.crtc_type().number().into());
+    let c = motherboard.crtc_counters();
     set(CRTC_HCC, c.hcc.into());
     set(CRTC_CLC, c.vcc.into());
     set(CRTC_RLC, c.vlc.into());
@@ -458,16 +456,14 @@ fn load_crtc(
             in_vertical_adjust: flags & 0x80 != 0,
         }
     });
-    motherboard
-        .crtc_mut()
-        .restore(&regs, byte(CRTC_SEL), counters);
+    motherboard.crtc_restore(&regs, byte(CRTC_SEL), counters);
 }
 
 fn load_gate_array(motherboard: &mut Motherboard, byte: &impl Fn(SnapshotFlag) -> u8) {
     use bemu_chips::memory::RomConfig;
     use SnapshotFlag::*;
 
-    let ga = motherboard.ga_mut();
+    let ga = &mut *motherboard;
     // Replay the exact bytes through the gate array's own PENR/INKR
     // dispatch (see write_register's doc), rather than computing the
     // resulting Ink/VideoMode by hand: select pen i (0x00-0x0F) or the
@@ -475,16 +471,16 @@ fn load_gate_array(motherboard: &mut Motherboard, byte: &impl Fn(SnapshotFlag) -
     for pen in 0..=16u8 {
         let select = if pen == 16 { 0x10 } else { pen };
         let hardware_ink = byte(GA_PAL(Some(pen as usize))) & 0x1f;
-        ga.write_register(select);
-        ga.write_register(0x40 | hardware_ink);
+        ga.ga_load_register(select);
+        ga.ga_load_register(0x40 | hardware_ink);
     }
     // RMR: mode and ROM paging bits, forced into its address range (bit7
     // set, bit6 clear) the way real firmware always leaves it, per the
     // format's own documented convention.
-    ga.write_register(0x80 | (byte(GA_ROMCFG) & 0x1f));
+    ga.ga_load_register(0x80 | (byte(GA_ROMCFG) & 0x1f));
     // the pen selected, as it was (the palette's writes above changed it)
-    ga.write_register(byte(GA_PEN) & 0x1f);
-    ga.set_r52(byte(GA_ISC));
+    ga.ga_load_register(byte(GA_PEN) & 0x1f);
+    ga.ga_load_r52(byte(GA_ISC));
 
     // The upper ROM page number is a separate latch (the ROM select port),
     // not one of the GA's own registers - keep whatever enable/disable the
@@ -836,12 +832,11 @@ mod breakpoint_test {
             (CRTC_STATE, 1),
         ]);
         let motherboard = load_crtc_snapshot(SnapshotVersion::V3, &values);
-        let crtc = motherboard.crtc();
         for (r, v) in regs {
-            assert_eq!(crtc.regs_r(r), v as u8, "R{r}");
+            assert_eq!(motherboard.crtc_regs_r(r), v as u8, "R{r}");
         }
-        assert_eq!(crtc.selected_register(), 12);
-        let counters = crtc.counters();
+        assert_eq!(motherboard.crtc_selected_register(), 12);
+        let counters = motherboard.crtc_counters();
         assert_eq!(
             (counters.hcc, counters.vcc, counters.vlc, counters.vsc),
             (10, 7, 2, 3)
@@ -850,9 +845,9 @@ mod breakpoint_test {
 
         // version 2 has no counters: the top of a frame
         let motherboard = load_crtc_snapshot(SnapshotVersion::V2, &values);
-        let counters = motherboard.crtc().counters();
+        let counters = motherboard.crtc_counters();
         assert_eq!((counters.hcc, counters.vcc, counters.vlc), (0, 0, 0));
-        assert_eq!(motherboard.crtc().regs_r(4), 20);
+        assert_eq!(motherboard.crtc_regs_r(4), 20);
     }
 
     /// A snapshot saved as `version`, its CPC type and MMR set, loaded
@@ -1301,10 +1296,10 @@ mod breakpoint_test {
         }
         assert_eq!(copy.ram_dump(), machine.ram_dump());
         assert_eq!(copy.mmr(), machine.mmr());
-        assert_eq!(copy.ga().palette(), machine.ga().palette());
-        assert_eq!(copy.ga().rmr(), machine.ga().rmr());
-        assert_eq!(copy.crtc().registers(), machine.crtc().registers());
-        assert_eq!(copy.crtc().counters(), machine.crtc().counters());
+        assert_eq!(copy.ga_palette(), machine.ga_palette());
+        assert_eq!(copy.ga_rmr(), machine.ga_rmr());
+        assert_eq!(copy.crtc_registers(), machine.crtc_registers());
+        assert_eq!(copy.crtc_counters(), machine.crtc_counters());
         assert_eq!(copy.psg().register(8), 13);
         assert_eq!(copy.ppi().control_word(), machine.ppi().control_word());
         assert_eq!(

@@ -48,17 +48,17 @@ as `AMSPIRIT_<crtc>_<hex code>.png`/`.sna`.
 
 ## What's still needed to close the R52 question
 
-`examples/debug_r52_bit5.rs` (repo root) reproduces the exact R2=46/R3=8
+`examples/debug_r52_bit5.rs` (repo root, removed with the older Gate Array) reproduced the exact R2=46/R3=8
 CRTC0 setup in bemu and logs every R52 reset, split by which of the
 two reset paths fired (the unconditional "R52==52" path vs. the VSYNC-
 boundary bit-5-dependent path currently gated the *opposite* way from
-the ACCC's literal wording - see the code comment at `GateArray::
-manage_hsync_end`). It confirms the VSYNC-boundary path does fire
+the ACCC's literal wording - see the code comment that was at `GateArray::
+manage_hsync_end`, in the Gate Array since replaced by the chip of the schematic). It confirms the VSYNC-boundary path does fire
 (alternating bit5-set/bit5-clear roughly every other VSYNC in this
 setup), but doesn't yet measure inter-interrupt *timing* the way
 `BR_B_r52reset.png` does, so it can't yet say which polarity actually
 reproduces AMSpiriT's `(Exp:#0504)`-style numbers. That replication -
 matching `BR_B_r52reset.png`'s exact EI/NOP, EI/CP(HL), EI/EX(SP),HL
 measurement sequence and comparing against both polarities - is the
-concrete next step before touching `manage_hsync_end`'s `if self.r52.
-bit(5)` condition either way.
+concrete next step before changing the interrupt counter's clear on the
+VSYNC (now `ga40010.rs`) either way.

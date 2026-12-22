@@ -211,10 +211,9 @@ fn crtc_status(
     beam: Option<bemu_debug_server::debug_server::Beam>,
     links: &mut Vec<Link>,
 ) {
-    let crtc = mb.crtc();
-    let r = crtc.registers();
-    let c = crtc.counters();
-    let ma = crtc.vma();
+    let r = mb.crtc_registers();
+    let c = mb.crtc_counters();
+    let ma = mb.crtc_vma();
     // the byte the CRTC addresses: its page, its offset, the raster line's 2K block
     let address = ((ma >> 12) & 3) * 0x4000 + ((ma & 0x3ff) << 1) + u16::from(c.vlc & 7) * 0x800;
     let pair = |count: u8, register: u8| format!("&{count:02X} / &{register:02X}");
@@ -270,7 +269,7 @@ fn crtc_status(
                 }
             });
             ui.end_row();
-            let r52 = mb.ga().r52();
+            let r52 = mb.ga_r52();
             ui.label("IT (R52)");
             ui.monospace(format!("{r52} (&{r52:02X})"));
             ui.end_row();
@@ -435,8 +434,8 @@ pub(super) fn crtc(ui: &mut egui::Ui, cx: &mut Cx) {
     let mb = target.motherboard();
     ui.label(format!(
         "{} ({})",
-        mb.crtc().chip_name(),
-        mb.crtc().crtc_type()
+        mb.crtc_chip_name(),
+        mb.crtc_type()
     ));
     ui.horizontal_top(|ui| {
         ui.vertical(|ui| {

@@ -35,7 +35,7 @@ fn write_then_read_r12(crtc: CrtcType, value: u8) -> Motherboard {
 #[test]
 fn register_read_returns_the_register_not_the_floating_bus() {
     let motherboard = write_then_read_r12(CrtcType::Crtc0, 0x34);
-    assert_eq!(motherboard.crtc().r12(), 0x34);
+    assert_eq!(motherboard.crtc_regs_r(12), 0x34);
     assert_eq!(
         motherboard.read_byte(0x8000),
         0x34,

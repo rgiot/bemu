@@ -10,22 +10,35 @@ use bemu_chips::expansion_port::{
 };
 use bemu_chips::fdc::{Fdc, FdcDrive};
 use bemu_chips::ga::*;
+use bemu_chips::video::VideoChips;
 use bemu_chips::joystick_port::{JoystickPortDevice, Pointer};
 use bemu_chips::keyboard::KeyboardMatrix;
 use bemu_chips::memory::*;
 use bemu_chips::pal::*;
 use bemu_chips::ppi::*;
-use bemu_chips::psg::{AudioConfig, BusControl, Psg, REG_IO_PORT_A};
+use bemu_chips::psg::{AudioConfig, BusControl, Psg};
 use bemu_chips::z80::*;
 
 use std::fmt;
 
-/// Ticks from the start of an input cycle (the T1 of this model's Input M-cycle, which opens the
-/// microsecond of the real cycle's T3) to the Z80 latching the data bus, on the falling edge of
-/// that T3 (Zilog Z80 CPU User Manual, Input or Output Cycles: `IN A,(C)`'s T3 is the 3rd T-state
-/// of its 4th microsecond once stretched by /WAIT, ACCC 7.2). A signal read through a port, the
-/// VSYNC on PPI port B first, is seen as it is 10 ticks into that microsecond.
-const INPUT_LATCH_TICKS: u32 = 10;
+/// FITTED: the period of the Gate Array's sequencer on which the board answers a memory read
+/// of the Z80 (/MREQ and /RD low). The real RAM is strobed by the Gate Array's /CAS on a fixed
+/// period too, three later; this one is where the board always answered, when the Z80 of the
+/// emulator began every cycle with the microsecond.
+const MEMORY_READ_PERIOD: u8 = 10;
+
+/// The period READY rises on: an I/O cycle whose /IORQ is low by then gets its T3 next.
+const READY_RISES_PERIOD: u8 = 12;
+
+/// The period on which an input's byte is put on the bus: the falling edge of the Z80's clock in
+/// the T3 that follows READY, on which the Z80 latches it. (It was a tick later when the Z80 took
+/// the byte on the next T-state.)
+const INPUT_PERIOD: u8 = 3;
+
+/// FITTED: ticks from the Z80's /WR falling to the CPC+'s ASIC taking a write to its register
+/// page (the older board's for every write, fitted to the RAM; the RAM now takes the byte on the
+/// Gate Array's /MWE).
+const MEMORY_WRITE_TICKS: u8 = 4;
 
 /// The CPU lines [`Motherboard::sync_chips_pins`] copies to the other chips, or decides from
 const CPU_BUS_PINS: u64 = Z80Pin::A8 as u64
@@ -49,7 +62,10 @@ const CPU_BUS_PINS: u64 = Z80Pin::A8 as u64
     | Z80Pin::Neg_WR as u64
     | Z80Pin::Neg_M1 as u64;
 
+mod facade;
 mod state;
+pub use facade::{Fit, Motherboard};
+use bemu_chips::video::mounts::*;
 pub use state::STATE_VERSION;
 
 /// Motherboard of the AMstrad CPC
@@ -57,12 +73,13 @@ pub use state::STATE_VERSION;
 /// some others are partially emulated (GA/PAL) or totally ignored (RAM)
 /// http://www.cpcwiki.eu/index.php/Default_I/O_Port_Summary
 #[derive(serde::Serialize, serde::Deserialize)]
-pub struct Motherboard {
+#[serde(bound(serialize = "V: serde::Serialize", deserialize = "V: serde::de::DeserializeOwned"))]
+pub struct Board<V: VideoChips> {
     cpu: Z80,
-    crtc: Crtc,
-    ga: GateArray,
+    /// The CRTC and the Gate Array (see `bemu_chips::video`).
+    video: V,
     pal: Pal,
-    ppi: Ppi,
+    ppi: Ppi<V::PpiKind>,
     rom_selector: UpperRomSelector,
     #[serde(skip, default = "Memory::placeholder")]
     memory: Memory,
@@ -119,16 +136,25 @@ pub struct Motherboard {
     /// The memory write on the CPU's pins (/MREQ and /WR low) that already reached memory: a
     /// write is held for several ticks and counts once.
     memory_written: Option<(u16, u8)>,
-    /// Ticks the CPU's I/O cycle has been held by the ASIC (a DMA LOAD on the PSG), and whether
-    /// the PSG was seen held since.
-    io_hold_ticks: u32,
-    io_hold_seen_busy: bool,
+    /// The memory read on the CPU's pins was answered (see `MEMORY_READ_PERIOD`).
+    #[serde(default)]
+    memory_read_served: bool,
+    /// READY rose during the input cycle under way (see `READY_RISES_PERIOD`).
+    #[serde(default)]
+    input_granted: bool,
+    /// A memory write seen on the pins, on its way to the RAM: address, byte, ticks left (see
+    /// `MEMORY_WRITE_TICKS`).
+    #[serde(default)]
+    write_pending: Option<(u16, u8, u8)>,
+    /// The byte the RAM put out on the last video /CAS, which the Gate Array latches two or
+    /// three periods later.
+    video_read: u8,
     /// The byte latched onto the data bus for the currently active input
     /// cycle (see `io_read_serviced`) - held steady and reused across the
     /// cycle's repeated ticks instead of re-deriving it (which would
     /// re-invoke `Fdc::read_data` and advance its internal state each time).
     cached_input_byte: u8,
-    /// Ticks since the current input cycle began (see `INPUT_LATCH_TICKS`).
+    /// Ticks since the current input cycle began (0: its first tick).
     input_ticks: u32,
 
     psg: Psg,
@@ -154,6 +180,9 @@ pub struct Motherboard {
     model: CpcModel,
     /// The CRTC of the CPC before it became a CPC+ ([`Self::change_model`]).
     crtc_before_plus: CrtcType,
+    /// The Gate Array's family the machine was built with (the video part `V` holds the chip:
+    /// this is what it is called, kept on the ASIC boards for the CPC the machine goes back to).
+    ga_type: GateArrayType,
     /// The MMR banks RAM: a 6128, or a RAM expansion on a 464/664.
     ram_banking: bool,
     /// A disc interface (AMSDOS and the FDC ports): a 664/6128, or a
@@ -175,7 +204,7 @@ pub struct Motherboard {
     /// This machine, among those the host made (a script's, a snapshot's), and how many times the
     /// host changed what it is (another model, a ROM, a disc, a card...): a past kept for a step
     /// back is of one machine as it was ([`Motherboard::host_identity`]).
-    #[serde(skip, default = "Motherboard::new_id")]
+    #[serde(skip, default = "new_id")]
     host_id: u64,
     #[serde(skip)]
     host_changes: u64,
@@ -192,23 +221,21 @@ pub struct Motherboard {
 /// What runs at an instruction boundary chosen by its address: [`Motherboard::on_pc`].
 pub type PcTrigger = Box<dyn FnOnce(&mut Motherboard) + Send>;
 
-impl fmt::Debug for Motherboard {
+impl<V: VideoChips> fmt::Debug for Board<V> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Motherboard")
+        f.debug_struct("Board")
             .field("cpu", &self.cpu)
-            .field("crtc", &self.crtc)
-            .field("ga", &self.ga)
+            .field("video", &self.video)
             .field("pal", &self.pal)
             .finish()
     }
 }
 
-impl Default for Motherboard {
+impl<V: VideoChips> Default for Board<V> {
     fn default() -> Self {
-        let mut motherboard = Motherboard {
+        let mut motherboard = Board {
             cpu: Default::default(),
-            crtc: Default::default(),
-            ga: Default::default(),
+            video: Default::default(),
             pal: Default::default(),
             ppi: Default::default(),
             rom_selector: Default::default(),
@@ -246,9 +273,11 @@ impl Default for Motherboard {
             last_traced_pc: 0,
             io_read_serviced: false,
             floating_bus: 0xff,
-            io_hold_ticks: 0,
             memory_written: None,
-            io_hold_seen_busy: false,
+            memory_read_served: false,
+            input_granted: false,
+            write_pending: None,
+            video_read: 0xff,
             cached_input_byte: 0xff,
             input_ticks: 0,
             psg: Default::default(),
@@ -260,6 +289,7 @@ impl Default for Motherboard {
             sync_watch: None,
             model: CpcModel::default(),
             crtc_before_plus: CrtcType::Crtc0,
+            ga_type: GateArrayType::default(),
             ram_banking: true,
             disc_interface: true,
             keyboard_layout: Default::default(),
@@ -268,7 +298,7 @@ impl Default for Motherboard {
             nops_counter: Default::default(),
             pc_watch: None,
             pc_trigger: None,
-            host_id: Motherboard::new_id(),
+            host_id: new_id(),
             host_changes: 0,
             host_edits: 0,
             replaying: false,
@@ -279,6 +309,20 @@ impl Default for Motherboard {
 }
 
 pub use bemu_base::model::CpcModel;
+
+fn flag(on: bool) -> Flag {
+    if on {
+        Flag::Enable
+    } else {
+        Flag::Disable
+    }
+}
+
+/// A new machine's [`Motherboard::host_identity`].
+fn new_id() -> u64 {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
 
 /// NOPs between two VSYNC starts on a standard screen: 312 lines of 64 NOPs.
 pub const NOPS_PER_FRAME: usize = 312 * NOPS_PER_LINE;
@@ -582,14 +626,34 @@ impl MotherboardBuilder {
         self.ga_type.unwrap_or_default()
     }
 
-    pub fn build(self) -> Motherboard {
+    /// Whether such a CPC was made: its model, its CRTC and its Gate Array (the table of
+    /// `bemu_chips::video::mounts`). [`Self::build`] builds the nearest one that was.
+    pub fn check(&self) -> Result<(), String> {
+        Fit::of(self.model(), self.crtc(), self.gate_array_type()).map(drop)
+    }
+
+    pub fn build(mut self) -> Motherboard {
+        let model = self.model();
+        if let Err(e) = self.check() {
+            let (crtc_type, ga_type) = Fit::nearest(model, self.crtc(), self.gate_array_type());
+            eprintln!("{e}: a {crtc_type:?} and a {ga_type:?} are fitted");
+            self.crtc_type = Some(crtc_type);
+            self.ga_type = Some(ga_type);
+        }
+        let fit = Fit::of(model, self.crtc(), self.gate_array_type())
+            .expect("the nearest chips are of a CPC that was made");
+        facade::on_mount!(model, fit, M, V => facade::mount::<M, V>(self.build_board::<V>()))
+            .expect("Fit::of gives the boards a model is made with")
+    }
+
+    /// The board, built for the video part `V` (see [`Fit`]).
+    fn build_board<V: VideoChips>(self) -> Board<V> {
         let (model, crtc_type) = (self.model(), self.crtc());
 
-        let mut motherboard = Motherboard {
-            crtc: crtc_type.into(),
+        let mut motherboard = Board::<V> {
+            video: V::for_crtc(crtc_type),
             ..Default::default()
         };
-
         if self.model.is_some() || model.is_plus() {
             motherboard.set_model(model);
         }
@@ -640,7 +704,7 @@ impl MotherboardBuilder {
             motherboard.ppi.set_brand(brand);
         }
         if let Some(ga_type) = self.ga_type {
-            motherboard.ga.set_gate_array_type(ga_type);
+            motherboard.ga_type = ga_type;
         }
         motherboard.fit_crtc_chips(crtc_type);
 
@@ -669,7 +733,7 @@ impl MotherboardBuilder {
 }
 
 // Fields access
-impl Motherboard {
+impl<V: VideoChips> Board<V> {
     #[inline]
     pub fn cpu(&self) -> &Z80 {
         &self.cpu
@@ -680,34 +744,114 @@ impl Motherboard {
         &mut self.cpu
     }
 
+    /// The CRTC (the board's own type for it: the host asks the `crtc_*` methods).
     #[inline]
-    pub fn crtc(&self) -> &Crtc {
-        &self.crtc
+    pub fn crtc(&self) -> &Crtc<V::Crtc> {
+        self.video.crtc()
     }
 
-    pub fn crtc_mut(&mut self) -> &mut Crtc {
-        &mut self.crtc
+    pub fn crtc_mut(&mut self) -> &mut Crtc<V::Crtc> {
+        self.video.crtc_mut()
     }
 
     /// Generate the picture (the default), or not: frames nobody sees (a fast-forward) run faster
-    /// without it, with no other difference to the machine. See [`GateArray::set_video`].
+    /// without it, with no other difference to the machine.
     pub fn set_video(&mut self, on: bool) {
-        self.ga.set_video(on);
+        self.video.ga_set_video(on);
     }
 
-    pub fn ga(&self) -> &GateArray {
-        &self.ga
+    /// The Gate Array (the board's own type for it: the host asks the `ga_*` methods).
+    pub fn ga(&self) -> &V::Ga {
+        self.video.ga()
     }
 
-    pub fn ga_mut(&mut self) -> &mut GateArray {
-        &mut self.ga
+    pub fn ga_mut(&mut self) -> &mut V::Ga {
+        self.video.ga_mut()
     }
 
-    pub fn ppi(&self) -> &Ppi {
+    /// The video part (the board's own type for it).
+    pub fn video(&self) -> &V {
+        &self.video
+    }
+
+    pub fn video_mut(&mut self) -> &mut V {
+        &mut self.video
+    }
+
+    delegate::delegate! {
+        to self.video {
+            /// The CRTC's type.
+            pub fn crtc_type(&self) -> CrtcType;
+            pub fn crtc_chip_name(&self) -> &'static str;
+            /// R0 to R17 as written.
+            pub fn crtc_registers(&self) -> [u8; 18];
+            pub fn crtc_selected_register(&self) -> u8;
+            pub fn crtc_counters(&self) -> CrtcCounters;
+            /// The video memory address (MA) the CRTC counts.
+            pub fn crtc_vma(&self) -> u16;
+            /// CRTC register `r` as written.
+            pub fn crtc_regs_r(&self, r: usize) -> u8;
+            /// CRTC register `r` as the chip keeps it.
+            pub fn crtc_register_value(&self, r: u8) -> u8;
+            /// What a read of CRTC register `r` returns.
+            pub fn crtc_do_read_register(&self, r: u8) -> u8;
+            pub fn crtc_vsync(&self) -> bool;
+            pub fn crtc_hsync(&self) -> bool;
+            pub fn crtc_pin(&self, pin: CrtcPin) -> bool;
+            /// The CRTC's registers, selected register and counters, as a snapshot holds them.
+            pub fn crtc_restore(&mut self, regs: &[u8; 18], selected: u8, counters: Option<CrtcCounters>);
+            /// CRTC register `r` written with `v` by no pin (a test, a debugger).
+            pub fn crtc_write_register(&mut self, r: u8, v: u8);
+            /// Log the CRTC's register writes from now.
+            pub fn crtc_start_write_log(&mut self);
+            /// The CRTC's register writes logged since.
+            pub fn crtc_take_write_log(&mut self) -> Vec<(u8, u8, u8, u8, u8)>;
+            /// The pens' and the border's colours, as hardware colour numbers.
+            pub fn ga_palette(&self) -> [u8; 17];
+            /// The same, as inks.
+            pub fn ga_inks(&self) -> [Ink; 17];
+            /// The pen the next ink write sets: 0-15, or 16 for the border.
+            pub fn ga_selected_pen(&self) -> u8;
+            /// The RMR (`0x80` | interrupt reset | ROM disables | mode).
+            pub fn ga_rmr(&self) -> u8;
+            /// The count of HSYNCs since the last interrupt (R52).
+            pub fn ga_r52(&self) -> u8;
+            /// The mode the pixels are decoded in.
+            pub fn ga_mode(&self) -> u8;
+            /// The mode written, which the next line takes.
+            pub fn ga_next_mode(&self) -> u8;
+            /// A Gate Array register written by no pin (a snapshot, a debugger).
+            pub fn ga_load_register(&mut self, d: u8);
+            /// The interrupt counter as a snapshot holds it.
+            pub fn ga_load_r52(&mut self, count: u8);
+            /// Whether the lower and the upper ROMs are paged in.
+            pub fn ga_roms_paged(&self) -> (bool, bool);
+            /// The CPC+'s video.
+            pub fn ga_plus(&self) -> Option<&bemu_chips::asic::AsicVideo>;
+            pub fn ga_plus_mut(&mut self) -> Option<&mut bemu_chips::asic::AsicVideo>;
+            /// The Gate Array's sequencer (see `GaLike::ga_period`).
+            pub fn ga_period(&self) -> u8;
+        }
+    }
+
+    /// The Gate Array's family, as the machine's settings name it (kept on the ASIC boards,
+    /// whose Gate Array is in the ASIC, for the CPC the machine goes back to).
+    pub fn gate_array_type(&self) -> GateArrayType {
+        self.ga_type
+    }
+
+    /// The Gate Array's family as the settings name it; the board the machine is on changes
+    /// with it ([`Motherboard::set_gate_array_type`]).
+    pub(crate) fn set_gate_array_type(&mut self, ga_type: GateArrayType) {
+        self.ga_type = ga_type;
+    }
+
+    /// The PPI, whatever its kind (see [`bemu_chips::ppi::PpiKind`]).
+    pub fn ppi(&self) -> &dyn PpiState {
         &self.ppi
     }
 
-    pub fn ppi_mut(&mut self) -> &mut Ppi {
+    pub fn ppi_mut(&mut self) -> &mut dyn PpiState {
         &mut self.ppi
     }
 
@@ -796,13 +940,13 @@ impl Motherboard {
     }
 
     /// The cassette deck of `other` comes here, as it is (a reset machine keeps its deck).
-    pub(crate) fn take_tape_deck_from(&mut self, other: &mut Motherboard) {
+    pub(crate) fn take_tape_deck_from<W: VideoChips>(&mut self, other: &mut Board<W>) {
         self.tape = other.tape.take();
     }
 
     /// What goes on when another machine replaces `other`: its tape deck, its tape recording
     /// and whether its I/O writes are watched.
-    pub fn take_cassette_and_watches_from(&mut self, other: &mut Motherboard) {
+    pub fn take_cassette_and_watches_from<W: VideoChips>(&mut self, other: &mut Board<W>) {
         self.take_tape_deck_from(other);
         self.tape_recorder = other.tape_recorder.take();
         self.watch_io_writes(other.io_writes.is_some());
@@ -876,13 +1020,9 @@ impl Motherboard {
         if self.expansion_port.is_none() {
             return;
         }
-        // the gate array's /ROMEN and /RAMRD: a memory read, from a ROM or from the RAM
-        let memory_read = !self.cpu.get_pin(Z80Pin::Neg_MREQ) && !self.cpu.get_pin(Z80Pin::Neg_RD);
         let address = self.cpu.get_address_from_pins();
-        let rom = memory_read && {
-            let config = self.memory_config();
-            config.is_in_enabled_lower_rom(address) || config.is_in_enabled_upper_rom(address)
-        };
+        // the Gate Array's /ROMEN and /RAMRD: a memory read, from a ROM or from the RAM
+        let (romen, ramrd) = self.video.ga_memory_pins();
         let Some(port) = &mut self.expansion_port else {
             return;
         };
@@ -898,9 +1038,9 @@ impl Motherboard {
             wr: cpu.get_pin(Z80Pin::Neg_WR),
             halt: cpu.get_pin(Z80Pin::Neg_HALT),
             busak: cpu.get_pin(Z80Pin::Neg_BUSACK),
-            romen: !rom,
-            ramrd: !(memory_read && !rom),
-            cursor: self.crtc.cursor(),
+            romen,
+            ramrd,
+            cursor: self.video.crtc().cursor(),
             clk4: cpu.get_pin(Z80Pin::Neg_CLK),
         });
         // /NMI: the CPU latches its falling edge
@@ -986,7 +1126,7 @@ impl Motherboard {
     }
 }
 
-impl Motherboard {
+impl<V: VideoChips> Board<V> {
     /// Press the reset button: the chips are reset and the CPU restarts at
     /// 0, as at power on (RAM is kept). [`Self::reset`] alone leaves the
     /// CPU's /WAIT low: it never runs again.
@@ -1021,36 +1161,17 @@ impl Motherboard {
         self.restart();
     }
 
-    /// The CPC+ ASIC holds /WAIT on an I/O cycle to the PPI (A11 low) while a DMA LOAD has the
-    /// PSG, before the port sees it, in whole microseconds, until the LOAD lets the PSG go (see
-    /// [`bemu_chips::asic::Asic::psg_busy`]).
-    fn hold_io_for_the_asic(&mut self) {
-        let Some(asic) = &mut self.asic else {
-            return;
-        };
-        let held = self.io_hold_ticks != 0;
-        let hold = if held {
-            let busy = asic.psg_busy();
-            self.io_hold_seen_busy |= busy;
-            busy || !self.io_hold_seen_busy || !self.io_hold_ticks.is_multiple_of(4)
-        } else {
-            let hold = asic.psg_busy()
-                && self
-                    .cpu
-                    .io_cycle_starting()
-                    .is_some_and(|port| port & 0x0800 == 0);
-            if hold {
-                asic.psg_access_starts();
-            }
-            self.io_hold_seen_busy = asic.psg_busy();
-            hold
-        };
-        if hold {
-            self.io_hold_ticks += 1;
-            self.cpu.set_pin(Z80Pin::Neg_WAIT, false);
-        } else if held {
-            self.io_hold_ticks = 0;
-            self.cpu.set_pin(Z80Pin::Neg_WAIT, true);
+    /// The CPC+ ASIC watches the Z80's pins on each of its clocks, as the Z80 leaves them: it
+    /// pulls /WAIT (wired with the Gate Array's READY, see `sync_chips_pins`) on an I/O cycle to
+    /// the PPI while a DMA LOAD has the PSG, and does not select its PPI from the tick /IORQ
+    /// falls (see [`bemu_chips::asic::Asic::watch_io`]).
+    fn asic_watches_io(&mut self) {
+        if let Some(asic) = &mut self.asic {
+            asic.watch_io(
+                self.cpu.get_pin(Z80Pin::Neg_IORQ),
+                self.cpu.get_pin(Z80Pin::Neg_M1),
+                self.cpu.get_pin(Z80Pin::A11),
+            );
         }
     }
 
@@ -1058,7 +1179,7 @@ impl Motherboard {
     /// The CPU's memory write of `byte` at `addr` lands (in the CPC's memory unless a card
     /// `taken` it).
     fn write_memory_now(&mut self, addr: u16, byte: u8, taken: bool) {
-        if let Some(video) = self.ga.plus_mut() {
+        if let Some(video) = self.video.ga_plus_mut() {
             video.cpu_data_access(None);
         }
         // what the write replaces, for the debugger (only when it watches the bus)
@@ -1082,10 +1203,9 @@ impl Motherboard {
     fn stabilize_run(&mut self) {
         self.reset();
         while !self.cpu.is_activated() {
-            self.ga.manage_clocks();
+            self.video.ga_clock_alone();
             self.sync_chips_pins(); // just to get the front stuff
         }
-        self.cpu.set_pin(Z80Pin::Neg_WAIT, true); // delegate that to GA !!
     }
 
     /// Reset all the components of the motherboard
@@ -1096,8 +1216,8 @@ impl Motherboard {
     }
 
     pub fn reset(&mut self) {
-        self.crtc.reset();
-        self.ga.reset();
+        self.video.crtc_mut().reset();
+        self.video.ga_reset();
         if let Some(asic) = &mut self.asic {
             asic.reset();
         }
@@ -1124,7 +1244,7 @@ impl Motherboard {
     /// corresponding gate array information
     /// TODO check if it must be generated before or after
     pub fn tick(&mut self) -> (RgbLevels, Sync) {
-        // if self.crtc.is_activated() {dbg!(&self.cpu().next_state);}
+        // if self.video.crtc.is_activated() {dbg!(&self.cpu().next_state);}
 
         if self.expansion_port.is_some() {
             self.tick_expansion_port();
@@ -1142,8 +1262,9 @@ impl Motherboard {
         // left on the data bus. Access is idempotent for the duration of a
         // cycle (the data bus is stable), so servicing it on every tick is
         // safe.
-        if self.crtc.is_activated() {
-            self.crtc.set_phase_ticks(0);
+        // (the CRTC counts its phase inside the character from its own CCLK pin)
+        self.video.crtc_mut().clock_ticked();
+        if self.video.crtc().is_activated() {
             self.fdc.advance(1); // one character = one microsecond
             if self.sound_cards_fitted() {
                 self.psg.set_extra_sound(self.expansion_sound(), 0.5);
@@ -1182,34 +1303,33 @@ impl Motherboard {
             // is processed (an OUTI's I/O, from the start of its microsecond, counts for it) on the
             // chips that take the wrap back (CRTC 1); the others take it with the character
             // (see `CrtcChip::takes_edge_write_before_character`)
-            if self.crtc.takes_edge_write_before_character() && self.crtc.must_execute_tick() {
-                self.crtc.execute_tick();
+            {
+                let crtc = self.video.crtc_mut();
+                if crtc.takes_edge_write_before_character() && crtc.must_execute_tick() {
+                    crtc.execute_tick();
+                }
             }
-            if let Some(plus) = self.ga.plus() {
-                self.crtc.set_plus_vertical_scroll(plus.sscr >> 4);
+            if let Some(scroll) = self.video.ga_plus().map(|plus| plus.sscr >> 4) {
+                self.video.crtc_mut().set_plus_vertical_scroll(scroll);
             }
             if let Some(asic) = &self.asic {
-                self.crtc.set_plus_split(asic.split());
+                self.video.crtc_mut().set_plus_split(asic.split());
             }
-            self.crtc.tick(); // Virtually uses 16 cycles
+            self.video.crtc_mut().tick(); // Virtually uses 16 cycles
+            // the CPC+: raster interrupt, DMA, split (the DMA reads the base 64K)
             if let Some(asic) = &mut self.asic {
-                // the CPC+: raster interrupt, DMA, split (the DMA reads the base 64K)
-                let Motherboard {
-                    crtc,
-                    ga,
-                    psg,
-                    memory,
-                    ..
-                } = self;
-                asic.microsecond(crtc, ga, psg, |address| {
+                let (psg, memory) = (&mut self.psg, &self.memory);
+                let raster = asic.microsecond(self.video.crtc(), psg, |address| {
                     memory.read(address, &MemoryConfig::default(), None)
                 });
+                if raster {
+                    self.video.raise_raster_interrupt();
+                }
             }
         } else {
-            self.crtc
-                .set_phase_ticks(self.crtc.phase_ticks().saturating_add(1));
-            if self.crtc.must_execute_tick() {
-                self.crtc.execute_tick();
+            let crtc = self.video.crtc_mut();
+            if crtc.must_execute_tick() {
+                crtc.execute_tick();
             }
         }
         // The gate array blanks the pixels the very tick the CRTC drops
@@ -1219,9 +1339,8 @@ impl Motherboard {
         // byte leaked at the right edge of every line and the first pixel of
         // the line was lost.
         // (a wire: the CRTC moves DE itself within the characters of which one byte only is
-        // displayed, see `Crtc::drive_display`)
-        self.ga
-            .set_pin(GateArrayPin::DISPEN, self.crtc.get_pin(CrtcPin::DE));
+        // displayed, see `Crtc::drive_display`; the Gate Array takes it from the CRTC's pin when
+        // it is clocked)
         // Unlike the CRTC (whose is_activated() gates on CCLK - a genuinely
         // free-running clock unrelated to chip-select, since its internal
         // counters must advance regardless of CPU access), the PPI's
@@ -1237,33 +1356,11 @@ impl Motherboard {
         // unconditionally here and let that internal check decide.
         self.ppi.tick();
         self.sync_psg();
-        // The gate array owns the video bus: when its pixel pipeline is
-        // empty it fetches the byte at the address the CRTC currently
-        // exposes (MA/RA), whatever ROM is overlaid for the CPU.
-        // (no picture, no fetch: see `set_video`)
-        if self.ga.video() && self.ga.need_memory_byte() {
-            let address = self
-                .ga
-                .video_fetch_address(self.crtc.get_address_from_pins());
-            let byte = self.read_video_ram_byte(address);
-            self.ga.set_memory_byte(byte);
-            if self.asic.is_some() {
-                let counters = self.crtc.counters();
-                if let Some(plus) = self.ga.plus_mut() {
-                    plus.byte_fetched(counters.hcc, address & 1 != 0, counters.vcc, counters.vlc);
-                }
-            }
-        }
         if let Some(asic) = &mut self.asic {
             if self.cpu.get_pin(Z80Pin::Neg_M1) || self.cpu.get_pin(Z80Pin::Neg_IORQ) {
-                asic.note_ga_interrupt(!self.ga.get_pin(GateArrayPin::INTERRUPT));
+                asic.note_ga_interrupt(!self.video.ga_int_n());
             }
         }
-        // (inside the ASIC of a CRTC 3 or 4, where the CRTC and the Gate Array are the same
-        // chip: never with a CRTC 0, 1 or 2)
-        self.ga
-            .set_hsync_ends_with_line(self.crtc.hsync_ends_with_line());
-        self.ga.tick();
         if self.ram_banking {
             self.pal.tick();
         }
@@ -1282,25 +1379,53 @@ impl Motherboard {
 
         self.handle_read_access();
 
+        if self.cpu.is_downfront(Z80::clock_pin()) {
+            self.cpu.falling_edge();
+        }
         if self.cpu.is_activated() {
-            self.hold_io_for_the_asic();
             self.cpu.tick(); // Virtually uses 4 cycles
+            self.asic_watches_io();
             self.t_state_counter.inc();
 
-            // By definition it is a new opcode because the previous one has been executed
-            if self.t_state_counter.value().is_multiple_of(4) {
+            // a microsecond counts from its first T-state: an instruction that ends inside one
+            // has used it (the next one waits for the Gate Array there), so at an instruction
+            // boundary the count is the microseconds the instructions took on a CPC
+            if self.t_state_counter.value() % 4 == 1 {
                 self.nops_counter.inc();
             }
         }
 
-        let ga_output = (self.ga.rgb(), self.ga.sync());
+        let ga_output = (self.video.rgb_levels(), self.video.sync());
 
-        // Divides and distribute the 16Mhz clock for next round
-        self.ga.manage_clocks();
+        // the Gate Array
+        {
+            // the RAM puts a video byte out when the video /CAS falls (the address bit 0 is
+            // CCLK: low for the first byte of a character, high for the second); a write of the
+            // Z80 comes on its own /CAS (the Gate Array's /MWE, see `handle_write_access`), never
+            // between the two
+            if let Some(second) = self.video.video_fetch() {
+                let address = self.video.crtc().get_address_from_pins() & !1 | u16::from(second);
+                self.video_read = self.read_video_ram_byte(address);
+            }
+            let video = self.video_read;
+            let cpu = &self.cpu;
+            let pins = bemu_chips::ga40010::Pins {
+                m1_n: cpu.get_pin(Z80Pin::Neg_M1),
+                iorq_n: cpu.get_pin(Z80Pin::Neg_IORQ),
+                rd_n: cpu.get_pin(Z80Pin::Neg_RD),
+                mreq_n: cpu.get_pin(Z80Pin::Neg_MREQ),
+                a15: cpu.get_pin(Z80Pin::A15),
+                a14: cpu.get_pin(Z80Pin::A14),
+                d: cpu.get_data_from_pins(),
+                // (the CRTC's lines: from its pins, see `VideoChips::clock_ga`)
+                ..Default::default()
+            };
+            self.video.clock_ga(pins, video);
+        }
 
         // the INT wire, loaded by the cards: the Z80 sees the Gate Array pull it later
         if let Some(port) = &mut self.expansion_port {
-            port.interrupt_wire(!self.ga.get_pin(GateArrayPin::INTERRUPT));
+            port.interrupt_wire(!self.video.ga_int_n());
         }
 
         // make the synchro between the pins of the various chips
@@ -1312,6 +1437,20 @@ impl Motherboard {
 
     // Manage the operations where CPU requests a write
     pub(crate) fn handle_write_access(&mut self) {
+        if let Some((addr, byte, left)) = self.write_pending.take() {
+            if left == 0 {
+                let taken = self
+                    .expansion_port
+                    .as_ref()
+                    .is_some_and(|port| port.get_pin(ExpansionPin::RAMDIS));
+                self.write_memory_now(addr, byte, taken);
+                if let Some(asic) = &mut self.asic {
+                    asic.bus_cycle(None);
+                }
+            } else {
+                self.write_pending = Some((addr, byte, left - 1));
+            }
+        }
         if self.ga_request_read() {
             unimplemented!();
         } else if self.cpu_request_byte_write() {
@@ -1322,11 +1461,35 @@ impl Motherboard {
                 .expansion_port
                 .as_ref()
                 .is_some_and(|port| port.get_pin(ExpansionPin::RAMDIS));
-            // the write reaches memory when /WR goes active: the Z80 times it (see
-            // `Z80::show_late_write`) and holds it, so it counts once
+            // the Z80 holds /WR from its T2 until /WAIT lets the cycle end, and the write counts
+            // once: the Gate Array of the schematic strobes the RAM (/MWE) in the T-state READY
+            // is high on (the CPC+'s register page aside, below)
             if self.memory_written != Some((addr, byte)) {
-                self.write_memory_now(addr, byte, taken);
-                self.memory_written = Some((addr, byte));
+                // FITTED, NOT FROM THE SCHEMATIC: the CPC+'s register page is not RAM: the ASIC
+                // takes the write from the Z80's pins, [`MEMORY_WRITE_TICKS`] after /WR falls,
+                // not on the RAM's /MWE (a tick sooner): its palette and sprite registers then
+                // change on the pixels the older board changed them on (Roudoudou's tests
+                // against ACE-DL)
+                let mwe_n = if self.in_register_page(addr) {
+                    None
+                } else {
+                    Some(self.video.ga_mwe_n())
+                };
+                match mwe_n {
+                    Some(mwe_n) => {
+                        if !mwe_n {
+                            self.write_memory_now(addr, byte, taken);
+                            self.memory_written = Some((addr, byte));
+                            if let Some(asic) = &mut self.asic {
+                                asic.bus_cycle(None);
+                            }
+                        }
+                    }
+                    None => {
+                        self.write_pending = Some((addr, byte, MEMORY_WRITE_TICKS - 1));
+                        self.memory_written = Some((addr, byte));
+                    }
+                }
             }
             self.io_write_serviced = false;
         } else if self.cpu_request_byte_output() {
@@ -1341,6 +1504,9 @@ impl Motherboard {
                 let addr = self.cpu.get_address_from_pins();
                 let byte = self.cpu.get_data_from_pins();
                 self.log_bus(BusAccessKind::IoWrite, addr, byte);
+                if let Some(asic) = &mut self.asic {
+                    asic.bus_cycle(None);
+                }
                 if let Some(writes) = &mut self.io_writes {
                     writes.push((addr, byte));
                 }
@@ -1348,7 +1514,7 @@ impl Motherboard {
                     // the CRTC's select register: the CPC+'s lock listens to it
                     if let Some(asic) = &mut self.asic {
                         if asic.crtc_select_written(byte) {
-                            if let Some(video) = self.ga.plus_mut() {
+                            if let Some(video) = self.video.ga_plus_mut() {
                                 video.unlocked = asic.unlocked();
                             }
                         }
@@ -1408,6 +1574,13 @@ impl Motherboard {
         if self.ga_request_read() {
             unimplemented!();
         } else if self.cpu_request_byte_read() {
+            self.io_read_serviced = false;
+            // the Z80 holds /MREQ and /RD from its T1 until /WAIT lets its T2 end: the memory
+            // answers once, on its period
+            if self.memory_read_served || self.video.ga_period() != MEMORY_READ_PERIOD {
+                return;
+            }
+            self.memory_read_served = true;
             let addr = self.cpu.get_address_from_pins();
             let mut byte = self.read_byte(addr);
             if let Some(port) = &self.expansion_port {
@@ -1419,36 +1592,72 @@ impl Motherboard {
                     byte = port.driven_data().unwrap_or(self.floating_bus);
                 }
             }
+            if let Some(asic) = &mut self.asic {
+                // (the ASIC is on the bus: an opcode fetch has /M1 low)
+                asic.bus_cycle((!self.cpu.get_pin(Z80Pin::Neg_M1)).then_some(byte));
+            }
             if self.cpu.get_pin(Z80Pin::Neg_M1) {
                 self.log_bus(BusAccessKind::MemoryRead, addr, byte);
                 // a data read: the CPC+'s sprites are told (it can take the ASIC's read)
                 let sprite_read = self.sprite_pixels_at(addr);
-                if let Some(video) = self.ga.plus_mut() {
+                if let Some(video) = self.video.ga_plus_mut() {
                     video.cpu_data_access(sprite_read);
                 }
             }
             self.cpu.set_data_on_pins(byte);
-            self.cpu.set_pin(Z80Pin::Neg_RD, true); // TODO do the real stuff - but here I am sure to not play with the data bus ...
-            self.io_read_serviced = false;
         } else if self.cpu_request_byte_input() {
+            self.memory_read_served = false;
             // The request is held for the whole input cycle; `input_byte` (which can advance the
             // FDC's internal state) is called once, on the tick the Z80 latches the data bus: at
-            // the end of the cycle's T3 (`INPUT_LATCH_TICKS`), the first tick for an interrupt
-            // acknowledge. The byte is then held on the bus.
+            // the falling edge of the cycle's T3 (`INPUT_PERIOD`), the first tick for an
+            // interrupt acknowledge. The byte is then held on the bus.
             self.input_ticks = if self.io_read_serviced {
                 self.input_ticks + 1
             } else {
                 0
             };
             let acknowledge = !self.cpu.get_pin(Z80Pin::Neg_M1);
-            let latch = self.input_ticks == if acknowledge { 0 } else { INPUT_LATCH_TICKS };
-            if latch {
+            // an input: the Z80 goes on to its T3 once /WAIT has risen with /IORQ low, and
+            // latches the bus in it. /WAIT is wired: the Gate Array's READY, and on a CPC+ the
+            // ASIC holding the cycle (see `asic_watches_io`), its PPI not selected meanwhile.
+            let period = self.video.ga_period();
+            let asic_holds = self.asic.as_ref().is_some_and(|asic| asic.holds_io());
+            if self.input_ticks == 0 {
+                self.input_granted = false;
+            }
+            let latch = if acknowledge {
+                self.input_ticks == 0
+            } else {
+                self.input_granted && period == INPUT_PERIOD
+            };
+            if period == READY_RISES_PERIOD && !asic_holds {
+                self.input_granted = true;
+            }
+            if latch && acknowledge {
+                // an interrupt acknowledge (/RD stays high on a real Z80: no chip of the board
+                // answers): the bus carries the vector of the interrupt's source, the CPC+'s
+                // ASIC or a card, or floats. The Z80 reads it on its data pins. The ASIC sees
+                // the address bus (the Z80's PC) like everything else on it.
+                let addr = self.cpu.get_address_from_pins();
+                self.cached_input_byte = match &mut self.asic {
+                    Some(asic) => asic.acknowledge(addr),
+                    None => self
+                        .expansion_port
+                        .as_ref()
+                        .and_then(|port| port.driven_data())
+                        .unwrap_or(0xff),
+                };
+                self.log_bus(BusAccessKind::IoRead, addr, self.cached_input_byte);
+            } else if latch {
                 let addr = self.cpu.get_address_from_pins();
                 self.cached_input_byte = self.input_byte(addr);
+                if let Some(asic) = &mut self.asic {
+                    asic.bus_cycle(None);
+                }
                 if !acknowledge && addr & 0x4300 == 0 {
                     // an IN from the CRTC's select register: on a CPC+ the lock hears it too
                     if let (Some(asic), Some(video)) =
-                        (self.asic.as_deref_mut(), self.ga.plus_mut())
+                        (self.asic.as_deref_mut(), self.video.ga_plus_mut())
                     {
                         if asic.crtc_select_written(video.bus_value) {
                             video.unlocked = asic.unlocked();
@@ -1456,17 +1665,6 @@ impl Motherboard {
                     }
                 }
                 self.log_bus(BusAccessKind::IoRead, addr, self.cached_input_byte);
-                if !self.cpu.get_pin(Z80Pin::Neg_M1) {
-                    // an interrupt acknowledge: the IM 2 vector is what a card puts on the bus,
-                    // or the CPC+'s ASIC (the interrupt's source)
-                    if let Some(asic) = &mut self.asic {
-                        let spared = self.cpu.last_instruction_is_one_byte_without_memory_access();
-                        self.cpu
-                            .set_interrupt_vector(Some(asic.acknowledge(self.cpu.pc(), spared)));
-                    } else if let Some(port) = &self.expansion_port {
-                        self.cpu.set_interrupt_vector(port.driven_data());
-                    }
-                }
             }
             self.cpu.set_data_on_pins(self.cached_input_byte);
             if latch {
@@ -1475,6 +1673,7 @@ impl Motherboard {
             self.io_read_serviced = true;
         } else {
             self.io_read_serviced = false;
+            self.memory_read_served = false;
         }
     }
 
@@ -1520,7 +1719,7 @@ impl Motherboard {
         F: FnMut((RgbLevels, Sync)),
     {
         assert!(
-            self.cpu.next_state.is_new_opcode(),
+            self.cpu.at_instruction_start(),
             "We have to start by a new opcode"
         );
 
@@ -1531,14 +1730,14 @@ impl Motherboard {
         loop {
             on_tick(self.tick());
 
-            has_executed_first_state_counter |= !self.cpu.next_state.is_new_opcode();
+            has_executed_first_state_counter |= !self.cpu.at_instruction_start();
 
             if has_executed_first_state_counter && self.cpu.is_downfront(Z80::clock_pin()) {
                 has_finished_z80_execution = true;
             }
 
             if self.cpu.is_activated()
-                && self.cpu.next_state.is_new_opcode()
+                && self.cpu.at_instruction_start()
                 && has_executed_first_state_counter
                 && has_finished_z80_execution
             {
@@ -1552,12 +1751,20 @@ impl Motherboard {
         if let Some((address, hit)) = &mut self.pc_watch {
             *hit |= self.cpu.pc() == *address;
         }
-        if self.pc_trigger.as_ref().is_some_and(|(address, _)| *address == self.cpu.pc()) {
-            if let Some((_, action)) = self.pc_trigger.take() {
-                action(self);
-                self.host_edits += 1;
-            }
+        // (a trigger on the PC is fired by the `Motherboard`: it takes the whole machine, see
+        // `Board::due_pc_trigger`)
+    }
+
+    /// The trigger of [`Motherboard::on_pc`], when the instruction just executed ended on its
+    /// address (the machine not replaying): taken, and counted as an edit of the host.
+    pub(crate) fn due_pc_trigger(&mut self) -> Option<PcTrigger> {
+        if self.replaying
+            || !self.pc_trigger.as_ref().is_some_and(|(address, _)| *address == self.cpu.pc())
+        {
+            return None;
         }
+        self.host_edits += 1;
+        self.pc_trigger.take().map(|(_, action)| action)
     }
 
     /// Watch `address`: [`Self::pc_watch_hit`] tells whether an instruction there was reached since
@@ -1574,11 +1781,6 @@ impl Motherboard {
         self.pc_trigger = Some((address, action));
     }
 
-    /// A new machine's [`Self::host_identity`].
-    fn new_id() -> u64 {
-        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
-        NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-    }
 
     /// The host changed what the machine is (a model, a ROM, a disc, a card, a reset).
     pub fn host_changed(&mut self) {
@@ -1621,11 +1823,10 @@ impl Motherboard {
     }
 
     /// Run the trigger of [`Self::on_pc`] now (it did not fire: its address was never reached).
-    pub fn fire_pc_trigger(&mut self) {
-        if let Some((_, action)) = self.pc_trigger.take() {
-            action(self);
-            self.host_edits += 1;
-        }
+    pub(crate) fn take_pc_trigger(&mut self) -> Option<PcTrigger> {
+        let (_, action) = self.pc_trigger.take()?;
+        self.host_edits += 1;
+        Some(action)
     }
 
     /// Whether the watched address was reached (see [`Self::watch_pc`]).
@@ -1689,31 +1890,31 @@ impl Motherboard {
         // read back as a hardware fault and cold-reset on - reproduced via
         // HBL.DSK rebooting during its "amsdos leaving" sequence.
         if self.psg.port_a_is_input() {
+            // (asked first only to spare the keyboard's scan: the PSG decides what its pins do)
             let mut line = self.keyboard.line(row_select);
             if let (9, Some(device)) = (row_select, &self.joystick_port) {
                 line = device.line(line, self.t_state_counter().value() as u64);
             }
-            self.psg.set_register(REG_IO_PORT_A, line);
+            self.psg.drive_io_port_a(line);
         }
 
-        // The bus is shared: the PPI drives it when port A is an output (what the CPU wrote), the PSG
-        // drives it while it is read. Both together fight (we take the AND); the latch survives it, so
-        // the next PSG latch/write cycle still sees what the CPU wrote.
-        let a_out = self.ppi.port_a_is_output();
-        let latch = self.ppi.port_a_latch();
-        let data_bus = if a_out {
-            latch
-        } else {
-            self.ppi.get_data_a_from_pins()
-        };
+        // The bus is shared: the PPI's port A pins drive it while they are outputs (what the CPU
+        // wrote), the PSG drives it while it is read. Both together fight (we take the AND); the
+        // PPI keeps driving its byte through it, so the next PSG latch/write cycle still sees what
+        // the CPU wrote. Driven by neither, the PSG sees the level the wire had on the tick before
+        // (port A's pins took it; it floats high, below, a tick after nobody drives it).
+        let driven = self.ppi.port_a_driven();
+        let data_bus = driven.unwrap_or_else(|| self.ppi.get_data_a_from_pins());
+        if control == BusControl::LatchAddress {
+            if let Some(asic) = &mut self.asic {
+                // (the PPI of a CPC+ is inside the ASIC, which made this cycle)
+                asic.psg_address_latched(data_bus);
+            }
+        }
         if let Some(read_value) = self.psg.bus_cycle(control, data_bus) {
-            self.ppi.set_port_a_input(if a_out {
-                latch & read_value
-            } else {
-                read_value
-            });
-        } else if a_out {
-            self.ppi.set_port_a_input(latch);
+            self.ppi.set_port_a_input(driven.map_or(read_value, |byte| byte & read_value));
+        } else if let Some(byte) = driven {
+            self.ppi.set_port_a_input(byte);
         } else {
             // port A an input, the PSG not read: nothing drives the bus, it floats high (Kevin
             // Thacker's acid test "psg inactive; PPI port A input, write PPI port A and read back")
@@ -1723,7 +1924,7 @@ impl Motherboard {
         // The PSG's CLOCK pin is wired to the gate array's 1MHz output, the
         // same signal as the CRTC's CCLK: the chip advances on its rising
         // edges (once every 16 ticks).
-        self.psg.set_clock_pin(self.ga.get_pin(GateArrayPin::CCLK));
+        self.psg.set_clock_pin(self.video.ga_cclk());
     }
 
     /// Make the appropriate copy between some pins of some chips to other (we simulate the various buses here)
@@ -1759,12 +1960,15 @@ impl Motherboard {
         // ever changes, these gates would need revisiting.
         // Only the CPU's bus lines count (not CLK, which the GA toggles every 2 ticks, nor the
         // INT/WAIT/HALT lines): they are all the CPU-sourced block below copies or derives from
+        // (and the CPC+ ASIC's hold of an I/O cycle, which selects its PPI or not, see
+        // `asic_watches_io`)
         let cpu_changed = {
             let &PinsBuffer(previous, current) = self.cpu.pins_buffer();
             (previous ^ current) & CPU_BUS_PINS != 0
-        };
-        let ga_changed = self.ga.any_pin_changed();
-        let crtc_changed = self.crtc.any_pin_changed();
+        } || self.asic.as_ref().is_some_and(|asic| asic.io_hold_changed());
+        // (the Gate Array has no pins kept: its outputs are read each tick)
+        let ga_changed = true;
+        let crtc_changed = self.video.crtc().any_pin_changed();
 
         // Unlike `pal`/`rom_selector`/`ppi`/`large_ram_expansion` (pure
         // destinations, written only from `cpu`, so their saves stay
@@ -1784,18 +1988,17 @@ impl Motherboard {
         // below (the actual expensive ~125 pin operations) are safe to
         // skip per-source - the saves themselves are cheap (one `u64`
         // compare each) regardless.
-        self.ga.save_pins_state();
-        self.crtc.save_pins_state();
+        self.video.crtc_mut().save_pins_state();
         self.cpu.save_pins_state();
 
         // GA-sourced: its own clock/interrupt lines, to CPU and CRTC.
         if ga_changed {
-            sync_pins(
-                &self.ga,
-                &[GateArrayPin::NCPU, GateArrayPin::INTERRUPT],
-                &mut self.cpu,
-                &[Z80Pin::Neg_CLK, Z80Pin::Neg_INT],
-            );
+            self.cpu.set_pin(Z80Pin::Neg_CLK, self.video.ga_phi());
+            self.cpu.set_pin(Z80Pin::Neg_INT, self.video.ga_int_n());
+            // (/WAIT is wired: the CPC+ ASIC pulls it too, see `asic_watches_io`)
+            let asic_wait_n = !self.asic.as_ref().is_some_and(|asic| asic.holds_io());
+            self.cpu
+                .set_pin(Z80Pin::Neg_WAIT, asic_wait_n && self.video.ga_ready());
         }
         // /INT is wired-or: a card on the expansion port pulls it too, and the CPC+'s DMA
         // channels
@@ -1810,27 +2013,23 @@ impl Motherboard {
                 .expansion_port
                 .as_ref()
                 .is_some_and(|port| port.interrupt_is_late());
-            let ga = self.ga.get_pin(GateArrayPin::INTERRUPT) || late;
+            let ga = self.video.ga_int_n() || late;
             let line = ga && card && !dma;
             self.cpu.set_pin(Z80Pin::Neg_INT, line);
         }
         if ga_changed {
-            sync_pins(
-                &self.ga,
-                &[GateArrayPin::CCLK],
-                &mut self.crtc,
-                &[CrtcPin::CCLK],
-            );
+            let cclk = self.video.ga_cclk();
+            self.video.crtc_mut().set_pin(CrtcPin::CCLK, cclk);
         }
 
         // CRTC-sourced: video timing signals, to PPI (VSYNC -> port B bit
         // 0) and the gate array (VSYNC/HSYNC/DISPEN).
         if crtc_changed {
-            let vsync = self.crtc.get_pin(CrtcPin::VS);
+            let vsync = self.video.crtc().get_pin(CrtcPin::VS);
             if let Some(watch) = &mut self.sync_watch {
                 watch.update(
                     vsync,
-                    self.crtc.get_pin(CrtcPin::HS),
+                    self.video.crtc().get_pin(CrtcPin::HS),
                     self.t_state_counter.value(),
                 );
             }
@@ -1842,16 +2041,6 @@ impl Motherboard {
                 }
             }
             self.ppi.set_pin(PpiPin::B0, vsync);
-            sync_pins(
-                &self.crtc,
-                &[CrtcPin::VS, CrtcPin::HS, CrtcPin::DE],
-                &mut self.ga,
-                &[
-                    GateArrayPin::VSYNC,
-                    GateArrayPin::HSYNC,
-                    GateArrayPin::DISPEN,
-                ],
-            );
         }
 
         // CPU-sourced: the bulk of real bus traffic - address/data/control
@@ -1868,34 +2057,6 @@ impl Motherboard {
             if !neg_iord {
                 assert!(!self.cpu.get_pin(Z80Pin::Neg_IORQ));
             }
-
-            // CPU to GA
-            sync_pins(
-                &self.cpu,
-                Z80::pins_data(),
-                &mut self.ga,
-                GateArray::pins_data(),
-            );
-            sync_pins(
-                &self.cpu,
-                &[
-                    Z80Pin::A14,
-                    Z80Pin::A15,
-                    Z80Pin::Neg_IORQ,
-                    Z80Pin::Neg_RD,
-                    Z80Pin::Neg_M1,
-                    Z80Pin::Neg_MREQ,
-                ],
-                &mut self.ga,
-                &[
-                    GateArrayPin::A14,
-                    GateArrayPin::A15,
-                    GateArrayPin::Neg_IORQ,
-                    GateArrayPin::Neg_RD,
-                    GateArrayPin::Neg_M1,
-                    GateArrayPin::Neg_MREQ,
-                ],
-            );
 
             // CPU to PAL
             sync_pins(
@@ -1937,7 +2098,7 @@ impl Motherboard {
                 && self.cpu.get_pin(Z80Pin::A9)
                 && self.cpu.get_pin(Z80Pin::A8)
             {
-                if let Some(driven) = self.crtc.bus_value() {
+                if let Some(driven) = self.video.crtc_mut().bus_value() {
                     let pal_pins = [
                         PalPin::D0,
                         PalPin::D1,
@@ -1948,7 +2109,6 @@ impl Motherboard {
                     ];
                     for (bit, pal_pin) in pal_pins.into_iter().enumerate() {
                         if driven >> bit & 1 == 0 {
-                            self.ga.set_pin(GateArray::pins_data()[bit], false);
                             self.pal.set_pin(pal_pin, false);
                         }
                     }
@@ -2002,27 +2162,20 @@ impl Motherboard {
             // EN is active (low) during a real I/O cycle only: an interrupt
             // acknowledge also drives IORQ (together with M1) and must not
             // be seen as an access to whatever port the PC happens to spell.
-            self.crtc.set_pin(
-                CrtcPin::EN,
-                (neg_iord & neg_iowr) | !self.cpu.get_pin(Z80Pin::Neg_M1),
-            );
-
+            let en = (neg_iord & neg_iowr) | !self.cpu.get_pin(Z80Pin::Neg_M1);
+            let crtc = self.video.crtc_mut();
+            crtc.set_pin(CrtcPin::EN, en);
             sync_pins(
                 &self.cpu,
                 &[Z80Pin::A8, Z80Pin::A9, Z80Pin::A14],
-                &mut self.crtc,
+                crtc,
                 &[CrtcPin::RS, CrtcPin::RW, CrtcPin::CS],
             );
-            sync_pins(
-                &self.cpu,
-                Z80::pins_data(),
-                &mut self.crtc,
-                Crtc::pins_data(),
-            );
-            if let Some(plus) = self.ga.plus() {
+            sync_pins(&self.cpu, Z80::pins_data(), crtc, <Crtc>::pins_data());
+            if let Some(value) = self.video.ga_plus().map(|plus| plus.bus_value) {
                 // the CPC+: an IN from the CRTC's select or write port writes the ASIC's value
                 if !neg_iord && !self.cpu.get_pin(Z80Pin::A14) && !self.cpu.get_pin(Z80Pin::A9) {
-                    self.crtc.set_data_on_pins(plus.bus_value);
+                    self.video.crtc_mut().set_data_on_pins(value);
                 }
             }
             // CPU to rom selection
@@ -2045,7 +2198,7 @@ impl Motherboard {
 
             // CPU to ppi
             if !neg_iowr {
-                sync_pins(&self.cpu, Z80::pins_data(), &mut self.ppi, Ppi::pins_data());
+                sync_pins(&self.cpu, Z80::pins_data(), &mut self.ppi, <Ppi>::pins_data());
             }
             sync_pins(
                 &self.cpu,
@@ -2060,9 +2213,13 @@ impl Motherboard {
             // again once code executes from a page where A11 stays constant,
             // freezing every PPI port read/write (e.g. VSYNC polling on
             // port B) at whatever stale value it last captured.
+            //
+            // On a CPC+ the PPI is a part of the ASIC, which does not select it while it holds the
+            // cycle (see `asic_watches_io`): it takes the access when the hold ends.
+            let asic_holds = self.asic.as_ref().is_some_and(|asic| asic.holds_io());
             self.ppi.set_pin(
                 PpiPin::Neg_CS,
-                self.cpu.get_pin(Z80Pin::A11) || self.cpu.get_pin(Z80Pin::Neg_IORQ),
+                self.cpu.get_pin(Z80Pin::A11) || self.cpu.get_pin(Z80Pin::Neg_IORQ) || asic_holds,
             );
             self.ppi.set_pin(PpiPin::Neg_RD, neg_iord);
             self.ppi.set_pin(PpiPin::Neg_WR, neg_iowr);
@@ -2071,7 +2228,7 @@ impl Motherboard {
 }
 
 // Block for disassembling related functions
-impl Motherboard {
+impl<V: VideoChips> Board<V> {
     /// Return the opcode that will be executed
     pub fn disassemble_next_instruction(&self) -> DisassembledInstruction {
         self.disassemble_instruction_at(self.cpu.pc.value())
@@ -2183,7 +2340,7 @@ impl Motherboard {
 }
 
 // Block for the memory related functions
-impl Motherboard {
+impl<V: VideoChips> Board<V> {
     /// Provides the memory configuration for a proper access
     /// Fill the extra RAM page `page` (a 128K snapshot's second 64K, ...).
     pub fn load_extra_ram_page(&mut self, page: usize, data: &[u8]) {
@@ -2198,7 +2355,7 @@ impl Motherboard {
         }
         // RMR2 (CPC+): the lower ROM's cartridge page and where it is (bits 4-3 at 3: at &0000,
         // the register page at &4000)
-        let (lower_rom_page, lower_rom_quarter) = match self.ga.plus() {
+        let (lower_rom_page, lower_rom_quarter) = match self.video.ga_plus() {
             Some(plus) => (
                 plus.rmr2 & 7,
                 match plus.rmr2 >> 3 & 3 {
@@ -2210,8 +2367,8 @@ impl Motherboard {
         };
         MemoryConfig(
             RomConfig {
-                lower_rom: self.ga.lower_rom_pagging(),
-                upper_rom: self.ga.upper_rom_pagging(),
+                lower_rom: flag(self.video.ga_roms_paged().0),
+                upper_rom: flag(self.video.ga_roms_paged().1),
                 rom_number: self.rom_selector.upper_rom_number(),
                 lower_rom_page,
                 lower_rom_quarter,
@@ -2222,8 +2379,10 @@ impl Motherboard {
 
     /// Changes the rom configuration of the machine
     pub fn force_rom_config(&mut self, config: RomConfig) {
-        self.ga.force_lower_rom_pagging(config.lower_rom);
-        self.ga.force_upper_rom_pagging(config.upper_rom);
+        self.video.ga_load_roms_paged(
+            Some(config.lower_rom.is_enabled()),
+            Some(config.upper_rom.is_enabled()),
+        );
         self.rom_selector.force_upper_rom_number(config.rom_number);
     }
 
@@ -2238,20 +2397,11 @@ impl Motherboard {
             self.keyboard_layout = Default::default();
         }
         if model.is_plus() != self.asic.is_some() {
-            self.ga.set_plus(model.is_plus());
             self.asic = model.is_plus().then(Default::default);
         }
-        let fitted = self.crtc.crtc_type();
-        if model.is_plus() != (fitted == CrtcType::Crtc3) {
-            let crtc_type = if model.is_plus() {
-                self.crtc_before_plus = fitted;
-                CrtcType::Crtc3
-            } else {
-                self.crtc_before_plus
-            };
-            self.replace_crtc(crtc_type);
-        }
-        if let Some(plus) = self.ga.plus_mut() {
+        let crtc_type = self.crtc_for_model(model);
+        self.replace_crtc(crtc_type);
+        if let Some(plus) = self.video.ga_plus_mut() {
             plus.bus_value = if model == CpcModel::Cpc6128Plus {
                 0x79
             } else {
@@ -2264,25 +2414,29 @@ impl Motherboard {
         self.pal.reset();
     }
 
-    /// What goes with the CRTC fitted: the CPC+ (CRTC 3) has its PPI inside the ASIC, which keeps
-    /// its ports on a mode-set write, unlike a real 8255, and no cassette input; the ASICs' Gate
-    /// Array syncs (CRTC 3 and 4).
+    /// The CRTC the machine has as a `model`: CRTC 3 on a CPC+, the one it had before on a CPC
+    /// (the one fitted when it stays a CPC). Becoming a CPC+ remembers the CRTC it leaves.
+    pub(crate) fn crtc_for_model(&mut self, model: CpcModel) -> CrtcType {
+        let fitted = self.video.crtc_type();
+        if model.is_plus() == (fitted == CrtcType::Crtc3) {
+            fitted
+        } else if model.is_plus() {
+            self.crtc_before_plus = fitted;
+            CrtcType::Crtc3
+        } else {
+            self.crtc_before_plus
+        }
+    }
+
+    /// What goes with the CRTC fitted: the CPC+ (CRTC 3) has no cassette input. (Its PPI, inside
+    /// the ASIC, is the board's kind, see `VideoChips::PpiKind`.)
     fn fit_crtc_chips(&mut self, crtc_type: CrtcType) {
-        self.ppi
-            .set_clears_ports_on_mode_set(crtc_type != CrtcType::Crtc3);
+        // (the CPC+ has no 8255: its PPI is a part of the ASIC, with that circuit's behaviour,
+        // the board's `V::PpiKind`)
         self.cassette_idle = crtc_type == CrtcType::Crtc3;
         self.ppi.set_pin(PpiPin::B7, self.cassette_idle);
-        self.ga
-            .set_c_vsync_needs_crtc_vsync(matches!(crtc_type, CrtcType::Crtc3 | CrtcType::Crtc4));
-        self.ga.set_sync_black_lag_ticks(match crtc_type {
-            CrtcType::Crtc3 => bemu_chips::ga::CRTC3_SYNC_BLACK_LAG_TICKS,
-            CrtcType::Crtc4 => bemu_chips::ga::CRTC4_SYNC_BLACK_LAG_TICKS,
-            _ => bemu_chips::ga::SYNC_BLACK_LAG_TICKS,
-        });
-        self.ga.set_mode_latch_cap_ticks(match crtc_type {
-            CrtcType::Crtc3 | CrtcType::Crtc4 => bemu_chips::ga::ASIC_MODE_LATCH_CAP_TICKS,
-            _ => bemu_chips::ga::MODE_LATCH_CAP_TICKS,
-        });
+        // (a CRTC 3 or 4 is one chip with its Gate Array: the board's video part is built for
+        // its chips)
     }
 
     /// Fit a CRTC of another type while the machine runs: the registers (masked as the new
@@ -2290,6 +2444,14 @@ impl Motherboard {
     /// version 3 snapshot carries them, so the picture goes on where it was. CRTC 3 is inside the
     /// CPC+'s ASIC: a CPC+ takes no other, a CPC cannot take it (see [`Self::change_model`]).
     pub fn change_crtc(&mut self, crtc_type: CrtcType) -> Result<(), String> {
+        self.check_crtc(crtc_type)?;
+        self.host_changed();
+        self.replace_crtc(crtc_type);
+        Ok(())
+    }
+
+    /// Whether the machine can take a CRTC of `crtc_type` ([`Self::change_crtc`]).
+    pub(crate) fn check_crtc(&self, crtc_type: CrtcType) -> Result<(), String> {
         if self.model.is_plus() && crtc_type != CrtcType::Crtc3 {
             return Err(format!(
                 "the {} has its CRTC in its ASIC (CRTC 3)",
@@ -2302,30 +2464,158 @@ impl Motherboard {
                 self.model.name()
             ));
         }
-        self.host_changed();
-        self.replace_crtc(crtc_type);
         Ok(())
     }
 
     /// The chip swapped, whatever the model: [`Self::change_crtc`] and [`Self::set_model`]. A
     /// variant of the chip fitted (CRTC 1A and 1B) keeps all of its state.
+    ///
+    /// Another chip is another board: [`Motherboard`] moves the machine to it first
+    /// ([`Self::with_video`]), so the chip is already there.
     fn replace_crtc(&mut self, crtc_type: CrtcType) {
-        if self.crtc.crtc_type() == crtc_type {
+        if self.video.crtc_type() == crtc_type {
             return;
         }
-        if self.crtc.become_variant(crtc_type) {
+        if self.video.crtc_mut().become_variant(crtc_type) {
             self.fit_crtc_chips(crtc_type);
             return;
         }
-        let (registers, selected, counters) = (
-            self.crtc.registers(),
-            self.crtc.selected_register(),
-            self.crtc.counters(),
-        );
-        let mut crtc: Crtc = crtc_type.into();
-        crtc.restore(&registers, selected, Some(counters));
-        self.crtc = crtc;
-        self.fit_crtc_chips(crtc_type);
+        unreachable!("a {crtc_type:?} needs another board: the Motherboard moves to it first")
+    }
+
+    /// The machine moved to the video part `W` with a CRTC of `crtc_type` (another CRTC, or a
+    /// CPC that becomes a CPC+): what [`Motherboard`] does before [`Self::replace_crtc`], when
+    /// the board fitted cannot hold that chip. Everything but the video part moves as it is.
+    ///
+    /// The new chips start as the old ones stood, as far as their registers say: the CRTC's
+    /// registers (masked as the new chip stores them), selected register and counters, as a
+    /// version 3 snapshot carries them, and the Gate Array's inks, selected pen, RMR (mode and
+    /// ROMs), interrupt counter and sequencer period. What no register holds (a mode written
+    /// that the next line takes, the Gate Array's sync counters) starts afresh: the chips are
+    /// swapped on a running machine, the next frame is whole.
+    pub(crate) fn with_video<W: VideoChips>(self, crtc_type: CrtcType) -> Board<W> {
+        let Board {
+            video: old,
+            cpu,
+            pal,
+            ppi,
+            rom_selector,
+            memory,
+            asic,
+            large_ram_expansion,
+            fdc,
+            tape,
+            tape_recorder,
+            cassette_idle,
+            expansion_port,
+            printer_port,
+            joystick_port,
+            io_write_serviced,
+            us,
+            trace_pc_from,
+            trace_pc_to,
+            trace_pc_min,
+            last_traced_pc,
+            io_read_serviced,
+            floating_bus,
+            memory_written,
+            memory_read_served,
+            input_granted,
+            write_pending,
+            video_read,
+            cached_input_byte,
+            input_ticks,
+            psg,
+            keyboard,
+            bus_log,
+            disc_files,
+            saved_disc_files,
+            io_writes,
+            sync_watch,
+            model,
+            crtc_before_plus,
+            ga_type,
+            ram_banking,
+            disc_interface,
+            keyboard_layout,
+            t_state_counter,
+            nops_counter,
+            pc_watch,
+            pc_trigger,
+            host_id,
+            host_changes,
+            host_edits,
+            replaying,
+        } = self;
+        let mut video = W::for_crtc(crtc_type);
+        video.crtc_restore(&old.crtc_registers(), old.crtc_selected_register(), Some(old.crtc_counters()));
+        for (pen, colour) in old.ga_palette().into_iter().enumerate() {
+            let select = if pen == 16 { 0x10 } else { pen as u8 };
+            video.ga_load_register(select);
+            video.ga_load_register(0x40 | colour);
+        }
+        let pen = old.ga_selected_pen();
+        video.ga_load_register(if pen == 16 { 0x10 } else { pen });
+        // (the RMR without its interrupt reset: the counter is loaded next)
+        video.ga_load_register(old.ga_rmr() & !0x10);
+        video.ga_load_r52(old.ga_r52());
+        video.ga_align(old.ga_period());
+        video.ga_set_video(old.ga_video());
+        let mut board = Board {
+            video,
+            cpu,
+            pal,
+            ppi: ppi.into_kind(),
+            rom_selector,
+            memory,
+            asic,
+            large_ram_expansion,
+            fdc,
+            tape,
+            tape_recorder,
+            cassette_idle,
+            expansion_port,
+            printer_port,
+            joystick_port,
+            io_write_serviced,
+            us,
+            trace_pc_from,
+            trace_pc_to,
+            trace_pc_min,
+            last_traced_pc,
+            io_read_serviced,
+            floating_bus,
+            memory_written,
+            memory_read_served,
+            input_granted,
+            write_pending,
+            video_read,
+            cached_input_byte,
+            input_ticks,
+            psg,
+            keyboard,
+            bus_log,
+            disc_files,
+            saved_disc_files,
+            io_writes,
+            sync_watch,
+            model,
+            crtc_before_plus,
+            ga_type,
+            ram_banking,
+            disc_interface,
+            keyboard_layout,
+            t_state_counter,
+            nops_counter,
+            pc_watch,
+            pc_trigger,
+            host_id,
+            host_changes,
+            host_edits,
+            replaying,
+        };
+        board.fit_crtc_chips(crtc_type);
+        board
     }
 
     /// Become another model while running, as [`Self::set_model`] then the reset button: the
@@ -2496,7 +2786,7 @@ impl Motherboard {
     /// One byte of the CPC+'s register page (`address` in &4000-&7FFF), as the CPU reads it
     /// there: `None` where no register answers (the RAM then), or on a CPC.
     pub fn read_register_page(&self, address: u16) -> Option<u8> {
-        let (asic, video) = (self.asic.as_deref()?, self.ga.plus()?);
+        let (asic, video) = (self.asic.as_deref()?, self.video.ga_plus()?);
         asic.read(video, 0x4000 | (address & 0x3fff))
     }
 
@@ -2514,12 +2804,12 @@ impl Motherboard {
 
     /// The CPC+'s ASIC as a snapshot's "CPC+" chunk; `None` on a CPC.
     pub fn asic_snapshot_chunk(&self) -> Option<Vec<u8>> {
-        Some(self.asic.as_ref()?.snapshot_chunk(self.ga.plus()?))
+        Some(self.asic.as_ref()?.snapshot_chunk(self.video.ga_plus()?))
     }
 
     /// Restore the CPC+'s ASIC from a snapshot's "CPC+" chunk.
     pub fn restore_asic_snapshot_chunk(&mut self, chunk: &[u8]) -> Result<(), String> {
-        match (self.asic.as_deref_mut(), self.ga.plus_mut()) {
+        match (self.asic.as_deref_mut(), self.video.ga_plus_mut()) {
             (Some(asic), Some(video)) => asic.restore_snapshot_chunk(video, chunk),
             _ => Err("a CPC+ chunk in the snapshot of a CPC".to_owned()),
         }
@@ -2583,11 +2873,11 @@ impl Motherboard {
     }
 
     pub fn disable_lower_rom(&mut self) {
-        self.ga.force_lower_rom_pagging(Flag::Disable);
+        self.video.ga_load_roms_paged(Some(false), None);
     }
 
     pub fn disable_upper_rom(&mut self) {
-        self.ga.force_upper_rom_pagging(Flag::Disable);
+        self.video.ga_load_roms_paged(None, Some(false));
     }
 
     /// Change how many extra 64kb RAM pages are fitted, beyond the base
@@ -2670,7 +2960,7 @@ impl Motherboard {
     /// Write `byte` at `addr` of the memory mapped as `config` says (the RAM of the large RAM
     /// expansion included): the one place the write paths below reach the RAM.
     fn ram_write(&mut self, addr: u16, byte: u8, config: &MemoryConfig) {
-        let Motherboard {
+        let Board {
             memory,
             large_ram_expansion,
             ..
@@ -2703,17 +2993,17 @@ impl Motherboard {
     #[inline]
     fn in_register_page(&self, addr: u16) -> bool {
         (0x4000..0x8000).contains(&addr)
-            && self.ga.plus().is_some_and(|plus| plus.rmr2 & 0x18 == 0x18)
+            && self.video.ga_plus().is_some_and(|plus| plus.rmr2 & 0x18 == 0x18)
     }
 
     /// Write one memory byte according to the memory configuration
     #[inline]
     pub fn write_byte(&mut self, addr: u16, byte: u8) {
         if self.in_register_page(addr) {
-            if let (Some(asic), Some(video)) = (self.asic.as_deref_mut(), self.ga.plus_mut()) {
+            if let (Some(asic), Some(video)) = (self.asic.as_deref_mut(), self.video.ga_plus_mut()) {
                 asic.write(video, addr, byte);
                 if addr == 0x6800 && byte != 0 {
-                    self.ga.cancel_r52_interrupt();
+                    self.video.cancel_r52_interrupt();
                 }
             }
             return;
@@ -2733,7 +3023,7 @@ impl Motherboard {
     #[inline]
     pub fn read_byte(&self, addr: u16) -> u8 {
         if self.in_register_page(addr) {
-            if let (Some(asic), Some(video)) = (self.asic.as_deref(), self.ga.plus()) {
+            if let (Some(asic), Some(video)) = (self.asic.as_deref(), self.video.ga_plus()) {
                 if let Some(byte) = asic.read(video, addr) {
                     return byte;
                 }
@@ -2774,10 +3064,12 @@ impl Motherboard {
     }
 
     /// The I/O writes `(port, value)` since the last call (none when not watching).
-    pub fn take_io_writes(&mut self) -> impl Iterator<Item = (u16, u8)> + '_ {
+    pub fn take_io_writes(&mut self) -> std::vec::IntoIter<(u16, u8)> {
         self.io_writes
-            .iter_mut()
-            .flat_map(|writes| writes.drain(..))
+            .as_mut()
+            .map(std::mem::take)
+            .unwrap_or_default()
+            .into_iter()
     }
 
     /// Follow (`true`) or not (`false`, the default) when the CRTC's VSYNC and HSYNC start, for
@@ -2785,8 +3077,8 @@ impl Motherboard {
     /// the syncs seen before.
     pub fn watch_syncs(&mut self, watch: bool) {
         self.sync_watch = watch.then(|| SyncWatch {
-            vsync: self.crtc.get_pin(CrtcPin::VS),
-            hsync: self.crtc.hsync(),
+            vsync: self.video.crtc().get_pin(CrtcPin::VS),
+            hsync: self.video.crtc().hsync(),
             ..SyncWatch::default()
         });
     }
@@ -2956,11 +3248,11 @@ impl Motherboard {
     }
 }
 
-impl Motherboard {
+impl<V: VideoChips> Board<V> {
     /// Return the byte read from a chip
     /// TODO handle the case where there is a read conflict over several chips
     fn input_byte(&mut self, addr: u16) -> u8 {
-        if let Some(plus) = self.ga.plus() {
+        if let Some(plus) = self.video.ga_plus() {
             // the CPC+'s ASIC answers an IN from the Gate Array's port and the CRTC's select and
             // write ports (and takes it as an OUT, see `AsicVideo::bus_value`)
             if addr & 0xc000 == 0x4000 || addr & 0x4200 == 0 {
@@ -2970,8 +3262,8 @@ impl Motherboard {
         // The Gate Array is write-only: it has no data output driver, so an IN from its port
         // reads the floating bus (&FF), as Madram's CRTC detection (Amstrad Live, 05/2000)
         // expects of every CPC but the CPC+.
-        if self.ppi().must_execute_tick() {
-            self.ppi().get_data_from_pins()
+        if self.ppi.must_execute_tick() {
+            self.ppi.get_data_from_pins()
         } else if self.crtc().must_execute_tick() {
             self.crtc().get_data_from_pins()
         } else if self.disc_interface && Self::is_fdc_status_addr(addr) {
@@ -2990,7 +3282,7 @@ impl Motherboard {
     }
 }
 
-impl Motherboard {
+impl<V: VideoChips> Board<V> {
     delegate::delegate! {
         to self.cpu {
             pub fn pc(&self) -> u16;
@@ -3034,32 +3326,140 @@ impl Motherboard {
 #[cfg(test)]
 mod test {
     use super::*;
+    // (the board itself: these tests look at its parts)
+    type Motherboard = super::Board<bemu_chips::video::Discrete40010<bemu_chips::crtc::Crtc0>>;
+
+    /// The machine boots on the Gate Array: the firmware programs its palette (pen 0 blue, 1
+    /// bright yellow, the border blue) and mode 1, and its interrupts are served.
+    #[test]
+    fn the_firmware_boots_on_the_gate_array() {
+        let mut motherboard: Motherboard = MotherboardBuilder::default().build().into_board();
+        let (mut interrupts, mut int_n) = (0, true);
+        for _ in 0..16 * 64 * 312 * 60 {
+            motherboard.tick();
+            let now = motherboard.video.ga.int_n();
+            interrupts += usize::from(int_n && !now);
+            int_n = now;
+        }
+        let palette = motherboard.video.ga.palette();
+        assert_eq!((palette[0], palette[1], palette[16]), (0x04, 0x0a, 0x04));
+        assert_eq!(motherboard.video.ga.shown_mode(), 1);
+        // six interrupts per frame, all acknowledged
+        assert!((350..=360).contains(&interrupts), "{interrupts} interrupts");
+    }
+
+    /// Exploration: on which period of the schematic's sequencer each line of the
+    /// Z80 moves, and each output of the CRTC, as the Gate Array sees them.
+    #[test]
+    #[ignore]
+    fn periods_of_the_bus_edges() {
+        use std::collections::BTreeMap;
+        let mut motherboard: Motherboard = MotherboardBuilder::default().build().into_board();
+        let mut seen: BTreeMap<(&str, bool, u8), usize> = BTreeMap::new();
+        let mut before = [true; 7];
+        for tick in 0..16 * 64 * 312 * 40 {
+            motherboard.tick();
+            // the period that the clock edge at the end of this tick closes
+            let period = (motherboard.video.ga.period() + 15) % 16;
+            let cpu = &motherboard.cpu;
+            let now = [
+                cpu.get_pin(Z80Pin::Neg_M1),
+                cpu.get_pin(Z80Pin::Neg_IORQ),
+                cpu.get_pin(Z80Pin::Neg_MREQ),
+                cpu.get_pin(Z80Pin::Neg_RD),
+                cpu.get_pin(Z80Pin::Neg_WR),
+                motherboard.video.crtc.get_pin(CrtcPin::HS),
+                motherboard.video.crtc.get_pin(CrtcPin::DE),
+            ];
+            let names = ["/M1", "/IORQ", "/MREQ", "/RD", "/WR", "HS", "DE"];
+            if tick > 16 * 64 * 312 * 30 {
+                for i in 0..7 {
+                    if now[i] != before[i] {
+                        *seen.entry((names[i], now[i], period)).or_default() += 1;
+                    }
+                }
+            }
+            before = now;
+        }
+        for ((name, rises, period), count) in seen {
+            println!("{name:14} {} seen by the edge that ends period {period:2}: {count}", if rises { "rise" } else { "fall" });
+        }
+    }
+
+    /// With the Gate Array of the schematic the RAM is written on period 14 of its sequencer,
+    /// where it lowers /MWE, whichever T-state the write cycle began on: `LD (HL),A` (no wait
+    /// state), `LD (nn),HL` and `LD (HL),n` (one), `PUSH` (three for its first byte). Shaker A1
+    /// on a real CPC shows the first byte of a PUSH that late.
+    #[test]
+    fn the_ram_is_written_where_the_gate_array_strobes_it() {
+        let mut motherboard = MotherboardBuilder::default();
+        let mut motherboard: Motherboard = motherboard.disable_lower_rom().disable_upper_rom().build().into_board();
+        // DI; LD HL,&8000; LD SP,&9000; loop: LD (HL),A; NOP; LD (&8010),HL; NOP; PUSH DE;
+        // POP DE; LD (HL),&FF; NOP; JR loop
+        let program = [
+            0xf3, 0x21, 0x00, 0x80, 0x31, 0x00, 0x90, 0x77, 0x00, 0x22, 0x10, 0x80, 0x00, 0xd5,
+            0xd1, 0x36, 0xff, 0x00, 0x18, 0xf3,
+        ];
+        for (offset, byte) in program.iter().enumerate() {
+            motherboard.write_byte(0x4000 + offset as u16, *byte);
+        }
+        motherboard.cpu_mut().set_pc(0x4000);
+        let mut written_before = None;
+        let mut writes = 0;
+        for _ in 0..16 * 200 {
+            motherboard.tick();
+            // the period that the clock edge at the end of this tick closed
+            let period = (motherboard.video.ga.period() + 15) % 16;
+            if motherboard.memory_written != written_before {
+                if let Some((addr, _)) = motherboard.memory_written {
+                    assert_eq!(period, 14, "write at {addr:04x}");
+                    writes += 1;
+                }
+            }
+            written_before = motherboard.memory_written;
+        }
+        assert!(writes > 40, "{writes} writes");
+    }
+
+    /// The period of the 40010's sequencer in which CCLK is low again: the CRTC counts there,
+    /// and an HSYNC raised with the character clock reaches the Gate Array's pin in that period
+    /// plus the output delay of the chip.
+    const CCLK_FALL_PERIOD: u8 = 11;
+
+    /// The period of the 40010 that the clock edge at the end of the last tick closed.
+    fn closed_period<V: VideoChips>(motherboard: &Board<V>) -> u8 {
+        use bemu_chips::video::GaLike;
+        (motherboard.video.ga().ga_period() + 15) % 16
+    }
 
     /// The Gate Array reads how late an HSYNC is on its own clock (R2.JIT): an HSYNC raised
-    /// with the character clock reaches its pin on `HSYNC_RISE_CLOCK`.
+    /// with the character clock reaches its pin in `CCLK_FALL_PERIOD`.
     #[test]
     fn a_normal_hsync_reaches_the_gate_array_on_its_known_clock_step() {
-        // (ticks after `HSYNC_RISE_CLOCK`: each chip's output delay)
+        // (periods after `CCLK_FALL_PERIOD`: each chip's output delay)
         for (crtc_type, delay) in [(CrtcType::Crtc0, 1), (CrtcType::Crtc1A, 2), (CrtcType::Crtc2, 0)] {
             let mut builder = MotherboardBuilder::default();
             builder.set_crtc(crtc_type);
-            let mut motherboard = builder.build();
+            // (the Gate Array's HSYNC pin is the CRTC's: a wire)
+            facade::on_board!(builder.build(), motherboard => {
+            let mut motherboard = motherboard;
             let mut rises = 0;
             let mut before = false;
             for _ in 0..16 * 64 * 20 {
                 motherboard.tick();
-                let hsync = motherboard.ga.get_pin(GateArrayPin::HSYNC);
+                let hsync = motherboard.video.crtc.get_pin(CrtcPin::HS);
                 if hsync && !before {
                     rises += 1;
                     assert_eq!(
-                        motherboard.ga.clock,
-                        bemu_chips::ga::HSYNC_RISE_CLOCK + delay,
+                        closed_period(&motherboard),
+                        CCLK_FALL_PERIOD + delay,
                         "{crtc_type:?}"
                     );
                 }
                 before = hsync;
             }
             assert!(rises >= 15, "{crtc_type:?}: {rises} HSYNCs");
+            })
         }
     }
 
@@ -3070,13 +3470,14 @@ mod test {
     fn an_hsync_of_two_characters_as_the_gate_array_sees_it() {
         let expected = "################################";
         for (crtc_type, rise) in [
-            (CrtcType::Crtc0, bemu_chips::ga::HSYNC_RISE_CLOCK + 1),
-            (CrtcType::Crtc1A, bemu_chips::ga::HSYNC_RISE_CLOCK + 2),
-            (CrtcType::Crtc2, bemu_chips::ga::HSYNC_RISE_CLOCK),
+            (CrtcType::Crtc0, CCLK_FALL_PERIOD + 1),
+            (CrtcType::Crtc1A, CCLK_FALL_PERIOD + 2),
+            (CrtcType::Crtc2, CCLK_FALL_PERIOD),
         ] {
             let mut builder = MotherboardBuilder::default();
             builder.set_crtc(crtc_type);
-            let mut motherboard = builder.build();
+            facade::on_board!(builder.build(), motherboard => {
+            let mut motherboard = motherboard;
             // (the firmware sets the CRTC up as it starts, R3 included: the HSYNCs are looked at
             // once R3 has been ours for three lines, and from the start again if it is taken
             // back)
@@ -3088,21 +3489,21 @@ mod test {
                 if waves.len() == 20 {
                     break;
                 }
-                if motherboard.crtc.regs_r(3) & 0x0f != 2 {
-                    motherboard.crtc.do_write_register(3, 0x82);
+                if motherboard.video.crtc.regs_r(3) & 0x0f != 2 {
+                    motherboard.video.crtc.do_write_register(3, 0x82);
                     settled = 0;
                     waves.clear();
                     wave.clear();
                 }
                 motherboard.tick();
                 settled += 1;
-                let hsync = motherboard.ga.get_pin(GateArrayPin::HSYNC);
+                let hsync = motherboard.video.crtc.get_pin(CrtcPin::HS);
                 if settled < 16 * 64 * 3 || (wave.is_empty() && settled == 16 * 64 * 3 && hsync) {
                     settled = settled.min(16 * 64 * 3 - 1);
                     continue;
                 }
                 if hsync && wave.is_empty() {
-                    assert_eq!(motherboard.ga.clock, rise, "{crtc_type:?}");
+                    assert_eq!(closed_period(&motherboard), rise, "{crtc_type:?}");
                 }
                 if hsync {
                     wave.extend(std::iter::repeat_n('.', lows));
@@ -3121,6 +3522,7 @@ mod test {
             for wave in waves {
                 assert_eq!(wave, expected, "{crtc_type:?}");
             }
+            })
         }
     }
 
@@ -3149,17 +3551,19 @@ mod test {
     fn interrupt_steps(crtc_type: CrtcType, loaded: bool) -> (u8, u8) {
         let mut builder = MotherboardBuilder::default();
         builder.set_crtc(crtc_type);
-        let mut motherboard = builder.build();
+        facade::on_board!(builder.build(), motherboard => {
+        let mut motherboard = motherboard;
         if loaded {
             motherboard.plug_expansion(Box::new(Load));
         }
         let mut pulled_on = None;
         let mut pulled_before = false;
         for _ in 0..16 * 64 * 312 * 4 {
-            // (the Gate Array does this tick on step `step`)
-            let step = motherboard.ga.clock;
+            // (the Gate Array does this tick on step `step`: its periods counted from where the
+            // steps of the board's timings start, as `video::RESET_PERIOD` counts them)
+            let step = (motherboard.video.ga.period() + 15 - bemu_chips::ga::SCHEMATIC_PERIOD_AHEAD) % 16;
             motherboard.tick();
-            let pulled = !motherboard.ga.get_pin(GateArrayPin::INTERRUPT);
+            let pulled = !motherboard.video.ga.int_n();
             if pulled && !pulled_before {
                 pulled_on = Some(step);
             }
@@ -3172,6 +3576,7 @@ mod test {
                 }
             }
         }
+        });
         panic!("{crtc_type:?}: no interrupt");
     }
 
@@ -3179,21 +3584,24 @@ mod test {
     /// own delay: nothing else tells it which chip is fitted. The CRTC 2 and the CRTC 0 give
     /// the Z80 the same T-state, the CRTC 1 the next one. A card that loads the INT wire makes
     /// the CRTC 0's interrupt miss its T-state, not the CRTC 2's.
+    ///
+    /// (The Z80's steps are the ones measured on the older Gate Array, now gone; its /INT pin,
+    /// counted the same way, fell 4 steps after this chip's.)
     #[test]
     fn the_interrupt_step_comes_from_the_crtc_hs_pin() {
-        assert_eq!(interrupt_steps(CrtcType::Crtc2, false), (4, 6));
-        assert_eq!(interrupt_steps(CrtcType::Crtc0, false), (5, 6));
-        assert_eq!(interrupt_steps(CrtcType::Crtc1A, false), (6, 10));
-        assert_eq!(interrupt_steps(CrtcType::Crtc3, false), (5, 6));
-        assert_eq!(interrupt_steps(CrtcType::Crtc2, true), (4, 6));
-        assert_eq!(interrupt_steps(CrtcType::Crtc0, true), (5, 10));
-        assert_eq!(interrupt_steps(CrtcType::Crtc1A, true), (6, 10));
+        assert_eq!(interrupt_steps(CrtcType::Crtc2, false), (0, 6));
+        assert_eq!(interrupt_steps(CrtcType::Crtc0, false), (1, 6));
+        assert_eq!(interrupt_steps(CrtcType::Crtc1A, false), (2, 10));
+        assert_eq!(interrupt_steps(CrtcType::Crtc3, false), (1, 6));
+        assert_eq!(interrupt_steps(CrtcType::Crtc2, true), (0, 6));
+        assert_eq!(interrupt_steps(CrtcType::Crtc0, true), (1, 10));
+        assert_eq!(interrupt_steps(CrtcType::Crtc1A, true), (2, 10));
     }
 
-    /// The CRTC moves DE in the middle of a character by its own count of the ticks since the
-    /// character clock edge: that middle is where the Gate Array's CCLK pin changes level.
+    /// The CRTC counts its ticks from the falling edge of CCLK, the Gate Array's pin. On a
+    /// 40010 CCLK is high for five periods, and rises eleven ticks into the character.
     #[test]
-    fn the_crtc_half_character_is_the_other_edge_of_cclk() {
+    fn the_crtc_character_starts_where_cclk_falls() {
         for crtc_type in [
             CrtcType::Crtc0,
             CrtcType::Crtc1A,
@@ -3203,26 +3611,166 @@ mod test {
         ] {
             let mut builder = MotherboardBuilder::default();
             builder.set_crtc(crtc_type);
-            let mut motherboard = builder.build();
+            facade::on_board!(builder.build(), motherboard => {
+            let mut motherboard = motherboard;
+            let high_from = 11;
+            // (at power on the CRTC has not had its first clock edge yet)
+            for _ in 0..32 {
+                motherboard.tick();
+            }
             for _ in 0..16 * 64 * 4 {
                 motherboard.tick();
                 // (after a tick, the Gate Array's pins are those of the next one)
-                let next_phase = (motherboard.crtc.phase_ticks() + 1) % 16;
-                assert_eq!(
-                    motherboard.ga.get_pin(GateArrayPin::CCLK),
-                    next_phase >= 8,
-                    "{crtc_type:?}"
-                );
+                let next_phase = (motherboard.video.crtc.phase_ticks() + 1) % 16;
+                assert_eq!(motherboard.video.ga.cclk(), next_phase >= high_from, "{crtc_type:?}");
+            }
+            })
+        }
+    }
+
+    /// The Z80 takes its place in the microsecond from the Gate Array's READY pin alone: put one
+    /// to three T-states off, it waits on the T2 of its next opcode fetch, and its instructions
+    /// are whole microseconds apart again.
+    #[test]
+    fn the_z80_aligns_on_the_ready_pin() {
+        {
+            for off in 1..4 {
+                let mut motherboard = Motherboard::default();
+                // the Z80 misses `off` of its clocks
+                let mut missed = 0;
+                while missed < off {
+                    if motherboard.cpu.is_activated() {
+                        missed += 1;
+                    }
+                    motherboard.video.ga.clock();
+                    motherboard.sync_chips_pins();
+                }
+                // the ticks on which an opcode fetch gets through its T2
+                let mut fetched = Vec::new();
+                for tick in 0..2000u32 {
+                    let cpu = &motherboard.cpu;
+                    if cpu.is_activated()
+                        && cpu.get_pin(Z80Pin::Neg_WAIT)
+                        && matches!(
+                            cpu.next_state(),
+                            bemu_chips::z80::MCycle::FetchOpcode(
+                                bemu_chips::z80::TState::T2,
+                                0,
+                                _
+                            )
+                        )
+                    {
+                        fetched.push(tick);
+                    }
+                    motherboard.tick();
+                }
+                assert!(fetched.len() > 20);
+                for pair in fetched.windows(2) {
+                    assert_eq!(
+                        (pair[1] - pair[0]) % 16,
+                        0,
+                        "{off} off: {fetched:?}"
+                    );
+                }
             }
         }
     }
 
+    /// Every instruction on the whole board: the tick on which each of its memory and port
+    /// accesses is served, and the registers after it, against a recorded list
+    /// (`bus_services.txt`). What Shaker would see of a change to the Z80's cycles or to how the
+    /// board answers them, in seconds. `BEMU_BUS_SERVICES=write` records the list again.
     #[test]
-    fn test_pins_consistency() {
-        let mut motherboard = Motherboard::default();
-        motherboard.cpu.set_data_on_pins(0xfe);
-        motherboard.sync_chips_pins();
-        assert_eq!(motherboard.ga.get_data_from_pins(), 0xfe);
+    fn bus_services_are_where_they_were_recorded() {
+        use std::fmt::Write;
+        let mut now = String::new();
+        {
+            for op in 0..=255u8 {
+                let mut programs = vec![vec![0xcb, op], vec![0xed, op, 0x10, 0x80]];
+                if !matches!(op, 0xcb | 0xdd | 0xed | 0xfd | 0x76) {
+                    programs.push(vec![op, 0x10, 0x80]);
+                    programs.push(vec![0xdd, op, 0x05, 0x80]);
+                }
+                programs.push(vec![0xfd, 0xcb, 0x05, op]);
+                for program in programs {
+                    for variant in 0..2 {
+                        let mut board = Motherboard::default();
+                        let config = board.memory_config();
+                        for (i, byte) in program.iter().enumerate() {
+                            board.memory.write(0x4004 + i as u16, *byte, &config, None);
+                        }
+                        // four NOPs first: the instruction starts on a whole microsecond
+                        board.cpu.pc.set(0x4000);
+                        let mut guard = 0;
+                        while !(board.cpu.next_state.is_new_opcode()
+                            && board.cpu.pc.get() == 0x4004)
+                        {
+                            board.tick();
+                            guard += 1;
+                            assert!(guard < 400);
+                        }
+                        let (f, bc) = if variant == 0 { (0x00, 0xfe02) } else { (0xff, 0x0001) };
+                        board.cpu.set_af(0x1200 | f);
+                        board.cpu.bc.set(bc);
+                        board.cpu.sp.set(0x9000);
+                        board.cpu.hl.set(0x8000);
+                        board.cpu.de.set(0x8040);
+                        board.cpu.ix.set(0x8100);
+                        board.cpu.iy.set(0x8200);
+                        board.watch_bus(true);
+                        let name: String = program.iter().map(|b| format!("{b:02x}")).collect();
+                        let _ = write!(now, "{name} {variant}:");
+                        for tick in 0..16 * 14 {
+                            board.tick();
+                            for access in board.take_bus_accesses() {
+                                let kind = match access.kind {
+                                    BusAccessKind::MemoryRead => 'R',
+                                    BusAccessKind::MemoryWrite => 'W',
+                                    BusAccessKind::IoRead => 'I',
+                                    BusAccessKind::IoWrite => 'O',
+                                };
+                                let _ = write!(
+                                    now,
+                                    " {kind}{tick}:{:04x}={:02x}",
+                                    access.address, access.value
+                                );
+                            }
+                        }
+                        let c = &board.cpu;
+                        let _ = writeln!(
+                            now,
+                            " | {:04x} {:04x} {:04x} {:04x} {:04x} {:04x}",
+                            c.sp.get(),
+                            c.af.get(),
+                            c.bc.get(),
+                            c.de.get(),
+                            c.hl.get(),
+                            c.ix.get()
+                        );
+                    }
+                }
+            }
+        }
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/src/motherboard/bus_services.txt");
+        if std::env::var_os("BEMU_BUS_SERVICES").is_some_and(|v| v == "write") {
+            std::fs::write(path, &now).unwrap();
+            return;
+        }
+        if let Some(to) = std::env::var_os("BEMU_BUS_SERVICES_DUMP") {
+            std::fs::write(to, &now).unwrap();
+        }
+        let recorded = std::fs::read_to_string(path).unwrap();
+        let mut differing = 0;
+        for (a, b) in now.lines().zip(recorded.lines()) {
+            if a != b {
+                if differing < 20 {
+                    eprintln!("now      {a}\nrecorded {b}");
+                }
+                differing += 1;
+            }
+        }
+        assert_eq!(differing, 0, "instructions whose bus accesses moved");
+        assert_eq!(now.lines().count(), recorded.lines().count());
     }
 
     #[test]
@@ -3317,10 +3865,10 @@ mod test {
 
     #[test]
     fn test_motherboard_builder() {
-        let motherboard = MotherboardBuilder::default()
+        let motherboard: Motherboard = MotherboardBuilder::default()
             .disable_lower_rom()
             .disable_upper_rom()
-            .build();
+            .build().into_board();
         let memory_config = motherboard.memory_config();
         assert_eq!(memory_config.0.lower_rom, Flag::Disable);
         assert_eq!(memory_config.0.upper_rom, Flag::Disable);
@@ -3331,7 +3879,7 @@ mod test {
     #[test]
     fn a_prefix_after_a_prefix_gives_way_to_it() {
         let mut motherboard = MotherboardBuilder::default();
-        let mut motherboard = motherboard.disable_lower_rom().disable_upper_rom().build();
+        let mut motherboard: Motherboard = motherboard.disable_lower_rom().disable_upper_rom().build().into_board();
         // FD DD 21 34 12: LD IX,&1234; FD DD E5: PUSH IX; DD ED 44: NEG; DD FD 21 78 56: LD IY,&5678
         let program = [
             0xfd, 0xdd, 0x21, 0x34, 0x12, 0x3e, 0x05, 0xdd, 0xed, 0x44, 0xdd, 0xfd, 0x21, 0x78,
@@ -3382,7 +3930,10 @@ mod test {
             0x4003
         );
 
-        assert_eq!(video.len(), 4 * 3 * 4);
+        // 11 T-states: the opcode fetch, two reads of 3, and the wait state the Gate Array
+        // gives the second one (the instruction after starts in what is left of the third
+        // microsecond, and waits there)
+        assert_eq!(video.len(), 4 * 11);
     }
 
     #[test]
@@ -3398,18 +3949,18 @@ mod test {
             println!(
                 "true,{},{}",
                 motherboard.cpu.is_activated(),
-                motherboard.crtc.is_activated()
+                motherboard.video.crtc.is_activated()
             );
 
             if motherboard.cpu.is_activated() {
                 count_cpu += 1;
             }
 
-            if motherboard.crtc.is_activated() {
+            if motherboard.video.crtc.is_activated() {
                 count_crtc += 1;
             }
 
-            motherboard.ga.manage_clocks();
+            motherboard.video.ga.clock();
             motherboard.sync_chips_pins();
         }
 
@@ -3420,10 +3971,10 @@ mod test {
 
     #[test]
     fn motherboard_execute_step_nop() {
-        let mut motherboard = MotherboardBuilder::default()
+        let mut motherboard: Motherboard = MotherboardBuilder::default()
             .disable_lower_rom()
             .disable_upper_rom()
-            .build();
+            .build().into_board();
 
         // full of nop, no need to inject
         motherboard.set_pc(0x1000);
@@ -3439,10 +3990,10 @@ mod test {
 
     #[test]
     fn motherboard_execute_step_halt_no_inter() {
-        let mut motherboard = MotherboardBuilder::default()
+        let mut motherboard: Motherboard = MotherboardBuilder::default()
             .disable_lower_rom()
             .disable_upper_rom()
-            .build();
+            .build().into_board();
 
         motherboard.nops_counter_mut().reset();
         motherboard.set_pc(0x1000);
@@ -3457,11 +4008,11 @@ mod test {
 
     #[test]
     fn motherboard_execute_step_halt() {
-        let mut motherboard = MotherboardBuilder::default()
+        let mut motherboard: Motherboard = MotherboardBuilder::default()
             .disable_lower_rom()
             .disable_upper_rom()
             .enable_interruptions()
-            .build();
+            .build().into_board();
 
         motherboard.nops_counter_mut().reset();
         motherboard.set_pc(0x1000);
@@ -3480,13 +4031,15 @@ mod test {
 #[cfg(test)]
 mod model_test {
     use super::*;
+    // (the board itself: these tests look at its parts)
+    type Motherboard = super::Board<bemu_chips::video::Discrete40010<bemu_chips::crtc::Crtc0>>;
 
     /// Without the picture ([`Motherboard::set_video`]) the machine runs exactly as with it:
     /// the same CPU state and memory after 2 s from the boot, only no pixels made.
     #[test]
     fn a_machine_without_picture_runs_as_with_it() {
         let run = |video: bool| {
-            let mut mb = MotherboardBuilder::default().enable_interruptions().build();
+            let mut mb: Motherboard = MotherboardBuilder::default().enable_interruptions().build().into_board();
             mb.set_video(video);
             while mb.t_state_counter().value() < 8_000_000 {
                 mb.execute_next_opcode_no_video();
@@ -3514,7 +4067,7 @@ mod model_test {
         if let Some(pages) = extra_pages {
             builder.set_extra_ram_pages(pages);
         }
-        let mut mb = builder.build();
+        let mut mb: Motherboard = builder.build().into_board();
         // The code runs from &8000.
         mb.write_buffer(
             0x8000,
@@ -3552,7 +4105,7 @@ mod model_test {
             .set_model(CpcModel::Cpc6128)
             .disable_lower_rom()
             .disable_upper_rom();
-        let mut mb = builder.build();
+        let mut mb: Motherboard = builder.build().into_board();
         // LD BC,&01C4: OUT (C),C - A15=0 selects the RAM configuration even with A14=0.
         mb.write_buffer(
             0x8000,
@@ -3565,11 +4118,107 @@ mod model_test {
         assert_eq!(mb.read_bank_byte(4, 0), Some(0x42));
     }
 
+    /// Reads keyboard line 5 with the routine many games use, with or without `OUT &F6,&00`
+    /// between the PSG's "latch address" and the switch of port A to input.
+    fn read_keyboard_line<V: bemu_chips::video::VideoChips + 'static>(
+        model: CpcModel,
+        inactive_between: bool,
+    ) -> u8 {
+        let mut mb: Board<V> = MotherboardBuilder::default().set_model(model).build().into_board();
+        let mut lines = [0xff; bemu_chips::keyboard::NB_LINES];
+        lines[5] = 0x5a;
+        mb.keyboard_mut().set_lines(lines);
+        // LD BC,&F40E / OUT (C),C / LD BC,&F6C0 / OUT (C),C
+        let mut program = vec![0x01, 0x0e, 0xf4, 0xed, 0x49, 0x01, 0xc0, 0xf6, 0xed, 0x49];
+        if inactive_between {
+            // LD C,&00 / OUT (C),C
+            program.extend([0x0e, 0x00, 0xed, 0x49]);
+        }
+        // LD BC,&F792 / OUT (C),C / LD BC,&F645 / OUT (C),C / LD B,&F4 / IN A,(C)
+        // NOP / JR $ (the IN is over once the NOP is fetched)
+        program.extend([
+            0x01, 0x92, 0xf7, 0xed, 0x49, 0x01, 0x45, 0xf6, 0xed, 0x49, 0x06, 0xf4, 0xed, 0x78,
+            0x00, 0x18, 0xfe,
+        ]);
+        let end = 0x8000 + program.len() as u16 - 2;
+        mb.write_buffer(0x8000, &program);
+        mb.cpu_mut().reg16_mut(bemu_chips::z80::Reg16::Pc).set(0x8000);
+        for _ in 0..1_000_000 {
+            if mb.cpu.reg16(Reg16::Pc).value() == end {
+                break;
+            }
+            mb.tick();
+        }
+        assert_eq!(mb.cpu.reg16(Reg16::Pc).value(), end, "the routine ran");
+        (mb.cpu.reg16(Reg16::Af).value() >> 8) as u8
+    }
+
+    /// The CPC+'s PPI, in its ASIC, does not clear port C when port A is set to input (`PpiKind`):
+    /// the PSG stays in "latch address" while port A no longer drives the bus, takes &FF as the
+    /// register, and the read that follows gives no keyboard. Programs that skip `OUT &F6,&00`
+    /// before `OUT &F7,&92` freeze their keyboard on a Plus (Barbarian, Super Cycle, Tornado
+    /// Low Level); they work on a CPC, and with that OUT on both.
+    #[test]
+    fn a_plus_needs_the_psg_inactive_before_port_a_is_set_to_input() {
+        use bemu_chips::{crtc::Crtc0, video::{Discrete40010, PlusAsic}};
+        type Cpc = Discrete40010<Crtc0>;
+        assert_eq!(read_keyboard_line::<Cpc>(CpcModel::Cpc6128, false), 0x5a);
+        assert_eq!(read_keyboard_line::<Cpc>(CpcModel::Cpc6128, true), 0x5a);
+        assert_eq!(read_keyboard_line::<PlusAsic>(CpcModel::Cpc6128Plus, true), 0x5a);
+        assert_ne!(
+            read_keyboard_line::<PlusAsic>(CpcModel::Cpc6128Plus, false),
+            0x5a,
+            "the PSG latched &FF as its register: no keyboard"
+        );
+    }
+
+    /// An IN from the PPI that the CPC+'s ASIC holds (a DMA LOAD has the PSG) reads the PPI once
+    /// the hold ends, not the floating bus: a program reading port C in a loop, while LOADs run
+    /// on every line, reads the byte it wrote each time.
+    #[test]
+    fn a_plus_in_held_by_a_dma_load_reads_the_ppi() {
+        let mut mb: Board<bemu_chips::video::PlusAsic> = MotherboardBuilder::default()
+            .set_model(CpcModel::Cpc6128Plus)
+            .build()
+            .into_board();
+        // the ASIC unlocked, its register page mapped: DMA channel 0 runs the list at &0000 of
+        // the RAM (zeros: a LOAD of the PSG's register 0 on each line)
+        for byte in [
+            0xff, 0x00, 0xff, 0x77, 0xb3, 0x51, 0xa8, 0xd4, 0x62, 0x39, 0x9c, 0x46, 0x2b, 0x15,
+            0x8a, 0xcd, 0xee,
+        ] {
+            if mb.asic.as_mut().unwrap().crtc_select_written(byte) {
+                mb.video.ga.plus_mut().unwrap().video.unlocked = true;
+            }
+        }
+        mb.video.ga.load_register(0xb8);
+        mb.write_byte(0x6c00, 0x00);
+        mb.write_byte(0x6c01, 0x00);
+        mb.write_byte(0x6c0f, 0x01);
+        mb.video.ga.load_register(0xa0);
+        // LD BC,&F602 / OUT (C),C / IN A,(C) / LD (HL),A / INC HL / JR &8000
+        mb.write_buffer(0x8000, &[0x01, 0x02, 0xf6, 0xed, 0x49, 0xed, 0x78, 0x77, 0x23, 0x18, 0xf5]);
+        mb.cpu_mut().reg16_mut(bemu_chips::z80::Reg16::Hl).set(0x9000);
+        mb.cpu_mut().reg16_mut(bemu_chips::z80::Reg16::Pc).set(0x8000);
+        let mut holds = 0;
+        while mb.cpu.reg16(Reg16::Hl).value() < 0xa000 {
+            mb.tick();
+            holds += usize::from(mb.asic.as_ref().unwrap().holds_io());
+        }
+        assert!(holds > 0, "the ASIC held some of the INs");
+        let read: Vec<u8> = (0x9000..0xa000).map(|address| mb.read_byte(address)).collect();
+        assert!(
+            read.iter().all(|&byte| byte == 0x02),
+            "port C read back: {:?}",
+            read.iter().enumerate().find(|(_, &byte)| byte != 0x02)
+        );
+    }
+
     #[test]
     fn a_plus_maps_its_cartridge_and_its_register_page() {
-        let mut mb = MotherboardBuilder::default()
+        let mut mb: Board<bemu_chips::video::PlusAsic> = MotherboardBuilder::default()
             .set_model(CpcModel::Cpc6128Plus)
-            .build();
+            .build().into_board();
         assert_eq!(mb.crtc().crtc_type(), CrtcType::Crtc3, "the ASIC's CRTC");
         assert!(mb.has_disc_interface() && mb.has_ram_banking());
         let lower_rom: Vec<u8> = (0..0x4000).map(|address| mb.read_byte(address)).collect();
@@ -3580,7 +4229,7 @@ mod model_test {
         );
 
         // RMR2 does not exist while the lock is closed
-        mb.ga.write_register(0xb8);
+        mb.video.ga.load_register(0xb8);
         mb.write_byte(0x6402, 0x5a);
         assert_eq!(
             mb.read_bank_byte(1, 0x2402),
@@ -3592,10 +4241,10 @@ mod model_test {
             0x8a, 0xcd, 0xee,
         ] {
             if mb.asic.as_mut().unwrap().crtc_select_written(byte) {
-                mb.ga.plus_mut().unwrap().unlocked = true;
+                mb.video.ga.plus_mut().unwrap().video.unlocked = true;
             }
         }
-        mb.ga.write_register(0xb8);
+        mb.video.ga.load_register(0xb8);
         mb.write_byte(0x6402, 0x21);
         mb.write_byte(0x6403, 0xf7);
         assert_eq!(
@@ -3613,11 +4262,11 @@ mod model_test {
             mb.read_bank_byte(1, 0x3820).unwrap(),
             "where no register is: the RAM"
         );
-        mb.ga.write_register(0xa0);
+        mb.video.ga.load_register(0xa0);
         assert_eq!(mb.read_byte(0x6402), 0x5a, "the page unmapped");
 
         // the lower ROM at &4000 (RMR2 &A9: page 1, BASIC), the upper ROM from the cartridge
-        mb.ga.write_register(0xa9);
+        mb.video.ga.load_register(0xa9);
         let basic = mb.read_byte(0x4000);
         mb.force_rom_config(RomConfig {
             upper_rom: Flag::Enable,
@@ -3639,9 +4288,9 @@ mod model_test {
             "ROM 7 is AMSDOS (page 3), not BASIC"
         );
 
-        let gx = MotherboardBuilder::default()
+        let gx: Board<bemu_chips::video::PlusAsic> = MotherboardBuilder::default()
             .set_model(CpcModel::Gx4000)
-            .build();
+            .build().into_board();
         assert!(!gx.has_disc_interface() && !gx.has_ram_banking());
         assert_eq!("6128+".parse::<CpcModel>(), Ok(CpcModel::Cpc6128Plus));
         assert_eq!("GX4000".parse::<CpcModel>(), Ok(CpcModel::Gx4000));
@@ -3650,19 +4299,19 @@ mod model_test {
     #[test]
     fn the_fdc_answers_with_a_disc_interface_only() {
         let msr = |mb: &mut Motherboard| mb.input_byte(0xfb7e);
-        let mut mb = MotherboardBuilder::default()
+        let mut mb: Motherboard = MotherboardBuilder::default()
             .set_model(CpcModel::Cpc464)
-            .build();
+            .build().into_board();
         assert_eq!(msr(&mut mb), 0xff, "464: nothing on &FB7E");
         assert!(!mb.has_disc_interface());
-        let mut mb = MotherboardBuilder::default()
+        let mut mb: Motherboard = MotherboardBuilder::default()
             .set_model(CpcModel::Cpc464)
             .set_disc_interface(true)
-            .build();
+            .build().into_board();
         assert_eq!(msr(&mut mb), 0x80, "464 with a DDI-1");
-        let mut mb = MotherboardBuilder::default()
+        let mut mb: Motherboard = MotherboardBuilder::default()
             .set_model(CpcModel::Cpc664)
-            .build();
+            .build().into_board();
         assert_eq!(msr(&mut mb), 0x80);
         assert_eq!("cpc464".parse::<CpcModel>(), Ok(CpcModel::Cpc464));
         assert!("6129".parse::<CpcModel>().is_err());

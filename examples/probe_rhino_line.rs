@@ -19,7 +19,7 @@ fn main() {
     let mut monitor = Monitor::default();
     // two whole frames to settle, then trace the next
     let mut frames = 0;
-    let mut last_palette = *mb.ga().palette();
+    let mut last_palette = mb.ga_inks();
     let mut events = Vec::new();
     let mut runs: Vec<(usize, [u8; 3])> = Vec::new();
     let mut instruction_pc = mb.pc();
@@ -37,7 +37,7 @@ fn main() {
             let (crop_x, crop_y) = monitor.crop_origin();
             let y = beam_line as isize - crop_y as isize;
             if y == line as isize {
-                let palette = *mb.ga().palette();
+                let palette = mb.ga_inks();
                 for pen in 0..17 {
                     if palette[pen] != last_palette[pen] {
                         events.push((
@@ -63,13 +63,13 @@ fn main() {
                     runs.push((px as usize, color));
                 }
             }
-            last_palette = *mb.ga().palette();
+            last_palette = mb.ga_inks();
         }
         if monitor.take_frame().is_some() {
             frames += 1;
         }
         if frames < 2 {
-            last_palette = *mb.ga().palette();
+            last_palette = mb.ga_inks();
         }
     }
     println!("palette changes on picture line {line} (x in picture pixels; 16 per usec):");

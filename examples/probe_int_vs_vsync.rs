@@ -11,17 +11,17 @@ fn main() {
     let base = std::path::Path::new(&path).parent().unwrap().to_path_buf();
     runner.run_text(&text, &base).expect("csl");
     let mb = runner.motherboard_mut();
-    mb.crtc_mut().start_write_log();
+    mb.crtc_start_write_log();
     let mut t = 0u64; // 1/16 µs
-    let mut prev_vs = mb.crtc().vsync();
+    let mut prev_vs = mb.crtc_vsync();
     let mut prev_pc = mb.pc();
     let mut last_vs = 0u64;
     while t < ms * 16000 {
         mb.tick();
         t += 1;
-        let vs = mb.crtc().vsync();
+        let vs = mb.crtc_vsync();
         if vs && !prev_vs {
-            println!("{:9.1} VSYNC (C0={})", t as f64 / 16.0, mb.crtc().hcc);
+            println!("{:9.1} VSYNC (C0={})", t as f64 / 16.0, mb.crtc_counters().hcc);
             last_vs = t;
         }
         prev_vs = vs;
@@ -34,6 +34,6 @@ fn main() {
             );
         }
         prev_pc = pc;
-        let _ = mb.crtc_mut().take_write_log();
+        let _ = mb.crtc_take_write_log();
     }
 }

@@ -13,16 +13,16 @@ mod type1;
 mod type2;
 
 pub use self::core::Core;
+pub use asic::Asic;
+pub use type0::Crtc0;
+pub use type1::Crtc1;
+pub use type2::Crtc2;
 use model::PreviousRegisters;
 pub use model::{setting, CrtcChip, CrtcType, DisplaySkew, ReadContext, Registers, NB_REGISTERS};
 
 use std::ops::{Deref, DerefMut};
 
 use bemu_base::chip::*;
-
-/// Ticks (16 MHz) from the character clock edge the CRTC counts on to its other edge: the middle
-/// of the character, where the Gate Array goes from its first video byte to the second.
-const HALF_CHARACTER_TICKS: u8 = 8;
 
 #[allow(non_camel_case_types)]
 #[derive(Copy, Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -134,16 +134,19 @@ const R0_RAISE_TAKEN: u16 = 16;
 /// ([`CrtcChip`]: `type0.rs`, `type1.rs`, `type2.rs`, `asic.rs`) called wherever the chips
 /// differ. Reads through [`Core`] (counters, sync states) work on it directly.
 #[derive(Debug, serde::Serialize, serde::Deserialize)]
-pub struct Crtc {
+#[serde(bound(
+    serialize = "C: serde::Serialize",
+    deserialize = "C: serde::de::DeserializeOwned"
+))]
+pub struct Crtc<C: CrtcChip = Box<dyn CrtcChip>> {
     core: Core,
-    #[serde(with = "model::chip_state")]
-    chip: Box<dyn CrtcChip>,
+    chip: C,
     /// A write may be waiting in the chip (see [`CrtcChip::queue_write`]): its queue is only
     /// looked at then, not through a virtual call on every tick
     writes_queued: bool,
 }
 
-impl Deref for Crtc {
+impl<C: CrtcChip> Deref for Crtc<C> {
     type Target = Core;
 
     fn deref(&self) -> &Core {
@@ -151,7 +154,7 @@ impl Deref for Crtc {
     }
 }
 
-impl DerefMut for Crtc {
+impl<C: CrtcChip> DerefMut for Crtc<C> {
     fn deref_mut(&mut self) -> &mut Core {
         &mut self.core
     }
@@ -171,9 +174,16 @@ impl From<&CrtcType> for Crtc {
 
 impl From<CrtcType> for Crtc {
     fn from(from: CrtcType) -> Self {
+        Crtc::with_chip(from.new_chip())
+    }
+}
+
+impl<C: CrtcChip> Crtc<C> {
+    /// A CRTC with this chip, in its power-on state.
+    pub fn with_chip(chip: C) -> Self {
         let mut crtc = Crtc {
             core: Core::default(),
-            chip: from.new_chip(),
+            chip,
             writes_queued: false,
         };
         crtc.reset();
@@ -194,7 +204,7 @@ impl CrtcType {
     }
 }
 
-impl Crtc {
+impl<C: CrtcChip> Crtc<C> {
     pub fn r0(&self) -> u8 {
         self.regs[0]
     }
@@ -264,7 +274,7 @@ impl Crtc {
     }
 }
 
-impl Crtc {
+impl<C: CrtcChip> Crtc<C> {
     /// Execute the CRTC register selection
     pub(crate) fn select_crtc_register(&mut self) {
         let reg = self.get_data_from_pins();
@@ -276,7 +286,7 @@ impl Crtc {
         let val = self.get_data_from_pins();
         let r = self.core.ar;
         if self.is_register_writable(r) {
-            let fresh = self.core.write_held_ticks <= 1;
+            let fresh = self.core.write_held_ticks <= self.fresh_write_ticks();
             if self.chip.queue_write(r, val, fresh) {
                 self.writes_queued = true;
             } else {
@@ -379,7 +389,7 @@ impl Crtc {
         if r == 0 && self.chip.r0_lowered_on_c0_ends_line() {
             // An R0 written by an OUT (C),r8 (on the quarter of a microsecond after the character's
             // start) during the character C0=R0 itself ends the line there (Overflow's R0=110 -> 63
-            // on C0=110, 60 -> 63 on C0=60, 13 -> 24 on C0=13). Fitted on two demos against AMSpiriT
+            // on C0=110, 60 -> 63 on C0=60, 13 -> 24 on C0=13). FITTED on two demos against AMSpiriT
             // Lite and CPCSyntaxError, which do not take these writes on that character but one
             // later (the demo's code is about a microsecond off the CRTC here, the cause is not
             // found): lines of 5 characters or less are left alone (Madness' R0=4 -> 58 makes lines
@@ -489,13 +499,28 @@ impl Crtc {
             core.hsc = 0;
             core.start_hsync();
             core.hdc = 0;
-            // (the pin rises part-way through the character: the Gate Array reads how late on
-            // its own clock, see `GateArray::monitor_hsync_advance`)
+            // (the pin rises part-way through the character: the Gate Array samples it on its
+            // own clock, see `ga40010`)
         }
     }
 
-    /// The motherboard tells where in the character clock this tick falls (every tick).
-    pub fn set_phase_ticks(&mut self, phase: u8) {
+    /// One tick of the board's clock (every tick, before the chip runs): the chip counts the
+    /// ticks since its CCLK pin last fell (its character starts there, see `Activable`), its
+    /// phase inside the character. It has no pin telling
+    /// it more: the count is the time elapsed since its own clock edge, which a real chip lives
+    /// through (its write setup and hold, its HSYNC part-way through a character).
+    pub fn clock_ticked(&mut self) {
+        let phase = if self.is_activated() {
+            0
+        } else {
+            self.core.phase_ticks.saturating_add(1)
+        };
+        self.set_phase_ticks(phase);
+    }
+
+    /// Where in the character clock this tick falls: see [`Crtc::clock_ticked`] (tests set it
+    /// directly).
+    fn set_phase_ticks(&mut self, phase: u8) {
         self.core.phase_ticks = phase;
         self.core.next_tick();
         if self.get_pin(CrtcPin::CS) || self.get_pin(CrtcPin::EN) || self.get_pin(CrtcPin::RW) {
@@ -517,6 +542,31 @@ impl Crtc {
             }
         }
         self.drive_pins();
+    }
+
+    /// The ticks a register write must be held before the chip has it. On a real CPC the IORQ
+    /// of an OUTI falls 1 to 1.5 ticks before the character clock, and the write does not count
+    /// for that character on a CRTC 0 or 2 (it does on a CRTC 1, see
+    /// [`CrtcChip::takes_edge_write_before_character`]; Shaker A4, "OUTI ON C0vs=#3c:01" on a
+    /// real CRTC 0): they need more than that to take it.
+    ///
+    /// (The character clock comes from the Gate Array, whose CCLK falls where the real one
+    /// does: a tick and a half after the IORQ of an OUTI.)
+    fn write_setup_ticks(&self) -> u8 {
+        if !self.chip.takes_edge_write_before_character() {
+            2
+        } else {
+            0
+        }
+    }
+
+    /// The ticks a write may have been held and still count as begun on this edge (an `OUTI`'s
+    /// IORQ, see [`CrtcChip::queue_write`]), not up for most of the microsecond as an
+    /// `OUT (C),r`'s. The IORQ falls 1 to 1.5 ticks before CCLK (see
+    /// [`Crtc::write_setup_ticks`]): the ASIC (CRTC 4) takes such an `OUTI` held 2 ticks
+    /// (Shaker A4 and B6 A; the others are held 14).
+    fn fresh_write_ticks(&self) -> u8 {
+        2
     }
 
     /// See [`CrtcChip::takes_edge_write_before_character`].
@@ -597,7 +647,9 @@ impl Crtc {
     /// for the Gate Array. The chip now drives its pin itself, and the Gate Array's DISPEN is
     /// that pin and nothing else.
     fn drive_display(&mut self) {
-        let second_byte = self.core.phase_ticks >= HALF_CHARACTER_TICKS;
+        // (the level of the pin itself: the 40010 keeps CCLK low for 11 of the 16 periods of a
+        // character, not for half of them)
+        let second_byte = self.core.get_pin(CrtcPin::CCLK);
         let on = self.core.display
             && !(second_byte && self.second_byte_is_border())
             && !(!second_byte && self.r6_conflict_first_byte_is_border());
@@ -608,6 +660,7 @@ impl Crtc {
     fn drive_pins(&mut self) {
         self.drive_display();
         self.core.drive_hs(self.chip.hs_output_delay_ticks());
+        self.core.drive_vs(self.chip.vs_output_delay_ticks());
     }
 
     /// The CRTC 0 "last line of the frame" state (diagnostics).
@@ -699,7 +752,7 @@ impl Crtc {
                     core.vsc = (core.vsc + 1) & 0x0f;
                     if core.vsc == chip.vsync_width(core.regs[3]) & 0x0f {
                         core.vsync_running = false;
-                        core.off(CrtcPin::VS);
+                        core.set_vs(false);
                         core.vsync_ended_on_r7 = core.vcc == core.regs[7];
                     }
                 }
@@ -813,7 +866,7 @@ impl Crtc {
             let ghost = chip.ghost_vsync_during_hsync()
                 && core.regs[2] != 0
                 && (core.hsync() || hsync_before);
-            core.set_pin(CrtcPin::VS, !ghost);
+            core.set_vs(!ghost);
         }
         chip.after_vsync_check(core);
 
@@ -896,7 +949,7 @@ pub struct CrtcCounters {
     pub in_vertical_adjust: bool,
 }
 
-impl Crtc {
+impl<C: CrtcChip> Crtc<C> {
     /// Restores the CRTC from a snapshot: the registers as stored (no write side
     /// effect: they are not written in the middle of a frame), the selected
     /// register and, from a version 3 snapshot, the counters. Without counters
@@ -917,7 +970,7 @@ impl Crtc {
         core.vsc = c.vsc & 0x0f;
         core.in_vertical_adjust = c.in_vertical_adjust;
         core.vsync_running = c.vsync;
-        core.set_pin(CrtcPin::VS, c.vsync);
+        core.restore_vs(c.vsync);
         core.restore_hsync(c.hsync);
         self.chip.restored(&mut self.core);
         // VMA as the standard frame has it: the row starts R1 characters after the previous one
@@ -1002,7 +1055,7 @@ impl Crtc {
     }
 }
 
-impl Chip for Crtc {
+impl<C: CrtcChip> Chip for Crtc<C> {
     type PinType = CrtcPin;
 
     fn pins_buffer_mut(&mut self) -> &mut PinsBuffer {
@@ -1014,7 +1067,9 @@ impl Chip for Crtc {
 
     fn must_execute_tick(&self) -> bool {
         !self.get_pin(CrtcPin::CS) & !self.get_pin(CrtcPin::EN)
-            && (self.get_pin(CrtcPin::RW) || self.chip.samples_write_at(self.core.phase_ticks))
+            && (self.get_pin(CrtcPin::RW)
+                || (self.chip.samples_write_at(self.core.phase_ticks)
+                    && self.core.write_held_ticks >= self.write_setup_ticks()))
     }
 
     /// Execute the requested command from the CPU
@@ -1047,20 +1102,20 @@ impl Chip for Crtc {
     }
 }
 
-impl DataChip for Crtc {
+impl<C: CrtcChip> DataChip for Crtc<C> {
     fn pins_data() -> &'static [Self::PinType; 8] {
         &CRTC_PIN_DATA_BUS
     }
 }
-impl ReadDataChip for Crtc {}
-impl WriteDataChip for Crtc {}
+impl<C: CrtcChip> ReadDataChip for Crtc<C> {}
+impl<C: CrtcChip> WriteDataChip for Crtc<C> {}
 
-impl AddressChip for Crtc {
+impl<C: CrtcChip> AddressChip for Crtc<C> {
     fn pins_address() -> &'static [Self::PinType; 16] {
         &CRTC_PIN_ADDRESS_BUS
     }
 }
-impl ReadAddressChip for Crtc {
+impl<C: CrtcChip> ReadAddressChip for Crtc<C> {
     /// CCLK as to be negated
     fn get_address_from_pins(&self) -> u16 {
         let addr = self.get_value_from_pins(Self::pins_address());
@@ -1068,7 +1123,7 @@ impl ReadAddressChip for Crtc {
     }
 }
 // Does not implement the writable one because adress is generated
-impl Activable for Crtc {
+impl<C: CrtcChip> Activable for Crtc<C> {
     fn activated_at_up_front() -> bool {
         false
     }
@@ -1155,6 +1210,8 @@ mod test {
     #[test]
     fn test_standard_crtc() {
         let mut crtc = Crtc::default();
+        // (selected, its bus read: a write would need its setup ticks, see `write_setup_ticks`)
+        crtc.set_pin(CrtcPin::RW, true);
 
         for char_line in 0..=crtc.regs[4] {
             for scan_line in 0..=crtc.regs[9] {
@@ -1205,9 +1262,9 @@ mod test {
                     let vsync_start = (crtc.regs[7] as u16) * (crtc.regs[9] as u16 + 1);
                     let vsync_end = vsync_start + crtc.vsync_height() as u16;
                     if raster_line >= vsync_start && raster_line < vsync_end {
-                        assert!(crtc.get_pin(CrtcPin::VS));
+                        assert!(crtc.core.vs_on);
                     } else {
-                        assert!(!crtc.get_pin(CrtcPin::VS));
+                        assert!(!crtc.core.vs_on);
                     }
 
                     // test for address
@@ -1764,15 +1821,15 @@ mod test {
         assert_eq!(ran, 16);
         for _ in 0..100_000 {
             crtc.update_memory_address();
-            assert!(!crtc.get_pin(CrtcPin::VS));
+            assert!(!crtc.core.vs_on);
         }
         let mut crtc = crtc_with(CrtcType::Crtc2, &[(0, 31), (1, 20), (2, 0)]);
         step_while(&mut crtc, false);
-        assert!(crtc.get_pin(CrtcPin::VS));
+        assert!(crtc.core.vs_on);
         // the other chips have no ghost
         let mut crtc = crtc_with(CrtcType::Crtc0, &[(0, 31), (1, 20), (2, 24)]);
         step_while(&mut crtc, false);
-        assert!(crtc.get_pin(CrtcPin::VS));
+        assert!(crtc.core.vs_on);
     }
 
     /// Interlace sync (R8=1, and R8=3 on CRTC 2): VSYNC every 312.5 lines, the
@@ -2287,7 +2344,7 @@ mod test {
                 crtc.update_memory_address();
             }
             crtc.core.ar = 11;
-            crtc.chip.read_register(&Crtc::read_context(&mut crtc.core)) & 8
+            crtc.chip.read_register(&<Crtc>::read_context(&mut crtc.core)) & 8
         };
         // (C4 starts past R4: let it go round)
         for _ in 0..256 {
@@ -2307,7 +2364,7 @@ mod test {
             let mut crtc = crtc_with(crtc_type, &[(4, 10), (9, 3), (6, 127), (7, 127)]);
             let bit4 = |crtc: &mut Crtc| {
                 crtc.core.ar = 11;
-                crtc.chip.read_register(&Crtc::read_context(&mut crtc.core)) & 0x10
+                crtc.chip.read_register(&<Crtc>::read_context(&mut crtc.core)) & 0x10
             };
             assert_eq!(bit4(&mut crtc), 0x10, "{crtc_type:?} R5=0");
             crtc.do_write_register(5, 3);

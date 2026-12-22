@@ -269,20 +269,6 @@ impl ChipState {
     }
 }
 
-/// serde for a [`crate::crtc::Crtc`]'s chip, through its [`ChipState`].
-pub(crate) mod chip_state {
-    use super::*;
-
-    #[allow(clippy::borrowed_box)]
-    pub fn serialize<S: serde::Serializer>(chip: &Box<dyn CrtcChip>, s: S) -> Result<S::Ok, S::Error> {
-        serde::Serialize::serialize(&chip.state(), s)
-    }
-
-    pub fn deserialize<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Box<dyn CrtcChip>, D::Error> {
-        <ChipState as serde::Deserialize>::deserialize(d).map(ChipState::into_chip)
-    }
-}
-
 pub trait CrtcChip: Debug + Send {
     fn crtc_type(&self) -> CrtcType;
 
@@ -439,11 +425,21 @@ pub trait CrtcChip: Debug + Send {
     /// `LOADED_INTERRUPT_DELAY_TICKS`).
     ///
     /// (The picture does not show these delays here: the Gate Array takes its HSYNC pin in on
-    /// one tick in four, see `HSYNC_SAMPLE_CLOCK` in the Gate Array.)
+    /// one period in four, see `GaKind::HSYNC_SAMPLE_PERIOD`.)
     ///
     /// 1 is the CRTC 0's, and the ASICs' (ACCC 27.7.2: the CRTCs 2, 3 and 4 generally give the
     /// CRTC 0's results).
     fn hs_output_delay_ticks(&self) -> u8 {
+        1
+    }
+
+    /// The ticks (16 MHz) between the chip's VSYNC and its VS pin. One on the three chips of the
+    /// CPC: with it a CRTC 0, 1 and 2 under the 40010 of the schematic give the DT pictures of
+    /// Shaker as the older Gate Array did (with none, or the HS pin's delay, 16 of them were two
+    /// pixels off on the CRTC 1 and 2, see `Core::drive_vs`). FITTED: not measured on a real chip.
+    ///
+    /// The ASICs (CRTC 3 and 4) have none: their CRTC and Gate Array are one chip.
+    fn vs_output_delay_ticks(&self) -> u8 {
         1
     }
 
@@ -614,5 +610,327 @@ pub trait CrtcChip: Debug + Send {
     /// The CRTC 0 "last line of the frame" state (diagnostics).
     fn last_line(&self) -> bool {
         false
+    }
+}
+
+/// TRANSITION: a chip chosen while running, until the board is built for its CRTC (see
+/// `video.rs`): every call goes to the chip in the box.
+impl CrtcChip for Box<dyn CrtcChip> {
+    #[inline]
+    fn crtc_type(&self) -> CrtcType {
+        (**self).crtc_type()
+    }
+
+    #[inline]
+    fn state(&self) -> ChipState {
+        (**self).state()
+    }
+
+    #[inline]
+    fn become_variant(&mut self, variant: CrtcType) -> bool {
+        (**self).become_variant(variant)
+    }
+
+    #[inline]
+    fn name(&self) -> &'static str {
+        (**self).name()
+    }
+
+    #[inline]
+    fn write_mask(&self, reg: u8) -> u8 {
+        (**self).write_mask(reg)
+    }
+
+    #[inline]
+    fn read_register(&self, context: &ReadContext) -> u8 {
+        (**self).read_register(context)
+    }
+
+    #[inline]
+    fn read_status(&self, context: &ReadContext) -> u8 {
+        (**self).read_status(context)
+    }
+
+    #[inline]
+    fn hsync_width(&self, r3: u8) -> Option<u8> {
+        (**self).hsync_width(r3)
+    }
+
+    #[inline]
+    fn vsync_width(&self, r3: u8) -> u8 {
+        (**self).vsync_width(r3)
+    }
+
+    #[inline]
+    fn display_skew(&self, r8: u8) -> DisplaySkew {
+        (**self).display_skew(r8)
+    }
+
+    #[inline]
+    fn reset(&mut self, core: &mut Core) {
+        (**self).reset(core)
+    }
+
+    #[inline]
+    fn samples_write_at(&self, phase: u8) -> bool {
+        (**self).samples_write_at(phase)
+    }
+
+    #[inline]
+    fn takes_edge_write_before_character(&self) -> bool {
+        (**self).takes_edge_write_before_character()
+    }
+
+    #[inline]
+    fn supports_r2_jit(&self) -> bool {
+        (**self).supports_r2_jit()
+    }
+
+    #[inline]
+    fn queue_write(&mut self, r: u8, v: u8, fresh: bool) -> bool {
+        (**self).queue_write(r, v, fresh)
+    }
+
+    #[inline]
+    fn due_writes(&mut self) -> Option<Vec<(u8, u8, bool)>> {
+        (**self).due_writes()
+    }
+
+    #[inline]
+    fn accepts_write(&self, core: &Core, r: u8) -> bool {
+        (**self).accepts_write(core, r)
+    }
+
+    #[inline]
+    fn before_write(&mut self, core: &mut Core, r: u8, value: u8) {
+        (**self).before_write(core, r, value)
+    }
+
+    #[inline]
+    fn register_written(&mut self, core: &mut Core, r: u8, previous: PreviousRegisters) {
+        (**self).register_written(core, r, previous)
+    }
+
+    #[inline]
+    fn supports_r3_jit(&self) -> bool {
+        (**self).supports_r3_jit()
+    }
+
+    #[inline]
+    fn acknowledges_r1_zero_on_c0_zero(&self) -> bool {
+        (**self).acknowledges_r1_zero_on_c0_zero()
+    }
+
+    #[inline]
+    fn compares_r1_at_write(&self) -> bool {
+        (**self).compares_r1_at_write()
+    }
+
+    #[inline]
+    fn mid_vsync(&self, core: &Core) -> bool {
+        (**self).mid_vsync(core)
+    }
+
+    #[inline]
+    fn shows_r6_at_once(&self) -> bool {
+        (**self).shows_r6_at_once()
+    }
+
+    #[inline]
+    fn new_character(&mut self, core: &mut Core) {
+        (**self).new_character(core)
+    }
+
+    #[inline]
+    fn zero_r3_cancels_running_hsync(&self) -> bool {
+        (**self).zero_r3_cancels_running_hsync()
+    }
+
+    #[inline]
+    fn keeps_c3_when_hsync_chains(&self) -> bool {
+        (**self).keeps_c3_when_hsync_chains()
+    }
+
+    #[inline]
+    fn drops_hs_between_chained_hsyncs(&self) -> bool {
+        (**self).drops_hs_between_chained_hsyncs()
+    }
+
+    #[inline]
+    fn hs_output_delay_ticks(&self) -> u8 {
+        (**self).hs_output_delay_ticks()
+    }
+
+    #[inline]
+    fn vs_output_delay_ticks(&self) -> u8 {
+        (**self).vs_output_delay_ticks()
+    }
+
+    #[inline]
+    fn hsync_ended(&mut self, core: &mut Core) {
+        (**self).hsync_ended(core)
+    }
+
+    #[inline]
+    fn hsync_start_blocked(&self) -> bool {
+        (**self).hsync_start_blocked()
+    }
+
+    #[inline]
+    fn r3_write_restarts_hsync(&self, core: &Core) -> bool {
+        (**self).r3_write_restarts_hsync(core)
+    }
+
+    #[inline]
+    fn hsync_ends_with_line(&self, core: &Core) -> bool {
+        (**self).hsync_ends_with_line(core)
+    }
+
+    #[inline]
+    fn drives_bus_in_a_write(&self) -> bool {
+        (**self).drives_bus_in_a_write()
+    }
+
+    #[inline]
+    fn r0_lowered_on_c0_ends_line(&self) -> bool {
+        (**self).r0_lowered_on_c0_ends_line()
+    }
+
+    #[inline]
+    fn r0_on_its_end_edge_ends_line(&self) -> bool {
+        (**self).r0_on_its_end_edge_ends_line()
+    }
+
+    #[inline]
+    fn line_ends_past_r0(&self) -> bool {
+        (**self).line_ends_past_r0()
+    }
+
+    #[inline]
+    fn c0_wrap_enables_display(&self) -> bool {
+        (**self).c0_wrap_enables_display()
+    }
+
+    #[inline]
+    fn line_wraps(&mut self, core: &mut Core) {
+        (**self).line_wraps(core)
+    }
+
+    #[inline]
+    fn count_line(&mut self, core: &mut Core) -> bool {
+        (**self).count_line(core)
+    }
+
+    #[inline]
+    fn line_started(&mut self, core: &mut Core, new_frame: bool, c4_before: u8) {
+        (**self).line_started(core, new_frame, c4_before)
+    }
+
+    #[inline]
+    fn character_counted(&mut self, core: &mut Core) {
+        (**self).character_counted(core)
+    }
+
+    #[inline]
+    fn c9_is_last(&self, core: &Core) -> bool {
+        (**self).c9_is_last(core)
+    }
+
+    #[inline]
+    fn c9_vma(&self, core: &Core) -> u8 {
+        (**self).c9_vma(core)
+    }
+
+    #[inline]
+    fn border_r6(&mut self, core: &mut Core) -> bool {
+        (**self).border_r6(core)
+    }
+
+    #[inline]
+    fn anticipates_border_byte(&self) -> bool {
+        (**self).anticipates_border_byte()
+    }
+
+    #[inline]
+    fn has_r6_zero_conflict(&self) -> bool {
+        (**self).has_r6_zero_conflict()
+    }
+
+    #[inline]
+    fn before_vsync_check(&mut self, core: &mut Core) {
+        (**self).before_vsync_check(core)
+    }
+
+    #[inline]
+    fn vsync_may_start_here(&self, core: &Core) -> bool {
+        (**self).vsync_may_start_here(core)
+    }
+
+    #[inline]
+    fn vsync_blocked(&self) -> bool {
+        (**self).vsync_blocked()
+    }
+
+    #[inline]
+    fn vsync_refused(&self) -> bool {
+        (**self).vsync_refused()
+    }
+
+    #[inline]
+    fn vsync_counts_from_next_line(&self) -> bool {
+        (**self).vsync_counts_from_next_line()
+    }
+
+    #[inline]
+    fn vsync_counter_frozen_on_r0_zero(&self, core: &Core) -> bool {
+        (**self).vsync_counter_frozen_on_r0_zero(core)
+    }
+
+    #[inline]
+    fn ghost_vsync_during_hsync(&self) -> bool {
+        (**self).ghost_vsync_during_hsync()
+    }
+
+    #[inline]
+    fn after_vsync_check(&mut self, core: &mut Core) {
+        (**self).after_vsync_check(core)
+    }
+
+    #[inline]
+    fn r1_reached(&mut self, core: &mut Core) {
+        (**self).r1_reached(core)
+    }
+
+    #[inline]
+    fn reload_vma(&mut self, core: &mut Core) {
+        (**self).reload_vma(core)
+    }
+
+    #[inline]
+    fn after_vma_reload(&mut self, core: &mut Core) {
+        (**self).after_vma_reload(core)
+    }
+
+    #[inline]
+    fn restored(&mut self, core: &mut Core) {
+        (**self).restored(core)
+    }
+
+    #[inline]
+    fn last_line(&self) -> bool {
+        (**self).last_line()
+    }
+}
+
+/// The chip in a box is saved as its [`ChipState`].
+impl serde::Serialize for Box<dyn CrtcChip> {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        serde::Serialize::serialize(&self.state(), s)
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for Box<dyn CrtcChip> {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        <ChipState as serde::Deserialize>::deserialize(d).map(ChipState::into_chip)
     }
 }

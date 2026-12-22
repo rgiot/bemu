@@ -98,7 +98,7 @@ pub(crate) fn memory_map(ui: &mut egui::Ui, mb: &Motherboard) {
             if system { "the system one" } else { "inserted" },
             cartridge.page_count()
         ));
-        let lower = mb.ga().plus().map(|plus| plus.rmr2() & 7);
+        let lower = mb.ga_plus().map(|plus| plus.rmr2() & 7);
         let upper = mb.cartridge_page_of_upper_rom(mb.upper_rom_number());
         // the pages 8 a row, the lower and upper ROMs' lit; a page's name on hover
         egui::Grid::new("memmap-cartridge")

@@ -329,11 +329,11 @@ fn a_zero_width_hsync_is_never_started_on_crtc_0_and_1() {
             .disable_upper_rom()
             .set_crtc(crtc)
             .build();
-        motherboard.crtc_mut().do_write_register(3, 0x00);
+        motherboard.crtc_write_register(3, 0x00);
         for _ in 0..200_000 {
             motherboard.tick();
             assert!(
-                !motherboard.crtc().hsync(),
+                !motherboard.crtc_hsync(),
                 "{crtc:?} started an HSYNC with R3l=0"
             );
         }
@@ -347,7 +347,7 @@ fn crtc_3_and_the_cpc_plus_go_together() {
             let mut builder = MotherboardBuilder::default();
             let mut motherboard = builder.set_model(model).set_crtc(crtc).build();
             let check = |mb: &Motherboard| {
-                assert_eq!(mb.model().is_plus(), mb.crtc().crtc_type() == Crtc3);
+                assert_eq!(mb.model().is_plus(), mb.crtc_type() == Crtc3);
             };
             check(&motherboard);
             // nor by changing the machine afterwards (a snapshot sets the model like this)
@@ -428,7 +428,7 @@ fn rhino_routine_result(crtc: CrtcType) -> u8 {
         (7, 30),
         (9, 7),
     ] {
-        motherboard.crtc_mut().do_write_register(register, value);
+        motherboard.crtc_write_register(register, value);
     }
     motherboard.write_buffer(0x0170, body);
     // CALL &0195 ; JR $

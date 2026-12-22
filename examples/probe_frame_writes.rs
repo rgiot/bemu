@@ -12,26 +12,26 @@ fn main() {
     let base = std::path::Path::new(&path).parent().unwrap().to_path_buf();
     runner.run_text(&text, &base).expect("csl");
     let mb = runner.motherboard_mut();
-    let mut prev_vs = mb.crtc().vsync();
+    let mut prev_vs = mb.crtc_vsync();
     let mut seen = 0;
-    mb.crtc_mut().start_write_log();
+    mb.crtc_start_write_log();
     let mut line = 0usize;
     let mut last_hcc = 255u8;
     while seen <= frames {
         mb.tick();
-        let vs = mb.crtc().vsync();
+        let vs = mb.crtc_vsync();
         if vs && !prev_vs {
             seen += 1;
             line = 0;
             println!("--- VSYNC {seen}");
         }
         prev_vs = vs;
-        let hcc = mb.crtc().hcc;
+        let hcc = mb.crtc_counters().hcc;
         if hcc == 0 && last_hcc != 0 {
             line += 1;
         }
         last_hcc = hcc;
-        for (c0, c4, c9, r, v) in mb.crtc_mut().take_write_log() {
+        for (c0, c4, c9, r, v) in mb.crtc_take_write_log() {
             println!("line {line:3} C0={c0:2} C4={c4:2} C9={c9} R{r}={v}");
         }
     }

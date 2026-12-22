@@ -134,6 +134,11 @@ impl CrtcChip for Asic {
     /// 4 generally give the CRTC 0's results. AMSpiriT's 6128+ gives the CRTC 0's INTINST table
     /// but for DEC DE, one column earlier whatever the interrupt's tick: that one is the Z80's
     /// timing on the Plus, not the interrupt's.)
+    /// No pin between the CRTC and the Gate Array of an ASIC.
+    fn vs_output_delay_ticks(&self) -> u8 {
+        0
+    }
+
     fn hsync_ends_with_line(&self, core: &Core) -> bool {
         core.hcc == core.regs[0]
     }

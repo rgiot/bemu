@@ -8,12 +8,12 @@ use bemu_chips::expansion_port::DeviceState;
 
 /// The encoding of [`Motherboard::save_state`]: a state of another version is refused (the
 /// snapshot then loads from its standard chunks only).
-pub const STATE_VERSION: u32 = 3;
+pub const STATE_VERSION: u32 = 15;
 
 /// The tape deck's head, as saved: index, remaining, level, PLAY down.
-type SavedHead = Option<(u64, i64, bool, bool)>;
+pub(crate) type SavedHead = Option<(u64, i64, bool, bool)>;
 
-impl Motherboard {
+impl<V: VideoChips> Board<V> {
     /// The state of the chips and of the board, without the RAM, the media (discs, tape: but
     /// where the tape's head is), the cards' own state and the host's side (logs, watches, hooks).
     pub fn save_state(&self) -> Vec<u8> {
@@ -38,9 +38,13 @@ impl Motherboard {
         states.iter().try_for_each(|state| state.replayable())
     }
 
-    /// Back to a state of [`Motherboard::save_state`]. The RAM, the media, the ROMs and the host's
-    /// side are left as they are.
-    pub fn restore_state(&mut self, bytes: &[u8]) -> Result<(), String> {
+    /// The board and the tape's head a state of a board on the video part `W` holds, if this
+    /// machine can take it: what [`Self::restore_state`] restores, and what tells before a
+    /// restore on another board ([`Motherboard::restore_state`]) that it will be taken.
+    pub(crate) fn decode_state<W: VideoChips>(
+        &self,
+        bytes: &[u8],
+    ) -> Result<(Board<W>, SavedHead), String> {
         let (version, rest) = postcard::take_from_bytes::<u32>(bytes)
             .map_err(|e| format!("not a bemu state: {e}"))?;
         if version != STATE_VERSION {
@@ -48,7 +52,7 @@ impl Motherboard {
                 "a bemu state of version {version}, this bemu reads version {STATE_VERSION}"
             ));
         }
-        let (saved, rest): (Motherboard, _) = postcard::take_from_bytes(rest)
+        let (saved, rest): (Board<W>, _) = postcard::take_from_bytes(rest)
             .map_err(|e| format!("a damaged bemu state: {e}"))?;
         let head: SavedHead =
             postcard::from_bytes(rest).map_err(|e| format!("a damaged bemu state: {e}"))?;
@@ -63,12 +67,18 @@ impl Motherboard {
         if self.large_ram_expansion.is_some() != saved.large_ram_expansion.is_some() {
             return Err("the state is of a machine with another RAM expansion".to_owned());
         }
+        Ok((saved, head))
+    }
+
+    /// Back to a state of [`Motherboard::save_state`]. The RAM, the media, the ROMs and the host's
+    /// side are left as they are.
+    pub fn restore_state(&mut self, bytes: &[u8]) -> Result<(), String> {
+        let (saved, head) = self.decode_state::<V>(bytes)?;
         // Every field named: one added to the board has to be told here what a restore does
         // with it.
-        let Motherboard {
+        let Board {
             cpu,
-            crtc,
-            ga,
+            video,
             pal,
             ppi,
             rom_selector,
@@ -91,8 +101,9 @@ impl Motherboard {
             io_read_serviced,
             floating_bus,
             memory_written,
-            io_hold_ticks,
-            io_hold_seen_busy,
+            memory_read_served,
+            input_granted,
+            write_pending,
             cached_input_byte,
             input_ticks,
             psg,
@@ -104,6 +115,7 @@ impl Motherboard {
             sync_watch: _,
             model,
             crtc_before_plus,
+            ga_type,
             ram_banking,
             disc_interface,
             keyboard_layout,
@@ -115,6 +127,7 @@ impl Motherboard {
             host_changes: _,
             host_edits: _,
             replaying: _,
+            video_read,
         } = saved;
         if let (Some(deck), Some((index, remaining, high, playing))) = (&mut self.tape, head) {
             deck.set_head(bemu_media::tape::TapeHead {
@@ -125,11 +138,11 @@ impl Motherboard {
             });
         }
         self.cpu = cpu;
-        self.crtc = crtc;
+        self.video_read = video_read;
         // whether the pixels are made is the host's choice, not the machine's
-        let video = self.ga.video();
-        self.ga = ga;
-        self.ga.set_video(video);
+        let shown = self.video.ga_video();
+        self.video = video;
+        self.video.ga_set_video(shown);
         self.pal = pal;
         self.ppi = ppi;
         self.rom_selector = rom_selector;
@@ -150,14 +163,16 @@ impl Motherboard {
         self.io_read_serviced = io_read_serviced;
         self.floating_bus = floating_bus;
         self.memory_written = memory_written;
-        self.io_hold_ticks = io_hold_ticks;
-        self.io_hold_seen_busy = io_hold_seen_busy;
+        self.memory_read_served = memory_read_served;
+        self.input_granted = input_granted;
+        self.write_pending = write_pending;
         self.cached_input_byte = cached_input_byte;
         self.input_ticks = input_ticks;
         self.psg.restore(psg);
         self.keyboard = keyboard;
         self.model = model;
         self.crtc_before_plus = crtc_before_plus;
+        self.ga_type = ga_type;
         self.ram_banking = ram_banking;
         self.disc_interface = disc_interface;
         self.keyboard_layout = keyboard_layout;
@@ -171,8 +186,7 @@ impl Motherboard {
     pub fn state_parts(&self) -> Vec<(&'static str, Vec<u8>)> {
         vec![
             ("cpu", postcard::to_allocvec(&self.cpu).expect("encodes")),
-            ("crtc", postcard::to_allocvec(&self.crtc).expect("encodes")),
-            ("ga", postcard::to_allocvec(&self.ga).expect("encodes")),
+            ("video", postcard::to_allocvec(&self.video).expect("encodes")),
             ("pal", postcard::to_allocvec(&self.pal).expect("encodes")),
             ("ppi", postcard::to_allocvec(&self.ppi).expect("encodes")),
             ("rom_selector", postcard::to_allocvec(&self.rom_selector).expect("encodes")),
@@ -185,14 +199,19 @@ impl Motherboard {
             ("io_read_serviced", postcard::to_allocvec(&self.io_read_serviced).expect("encodes")),
             ("floating_bus", postcard::to_allocvec(&self.floating_bus).expect("encodes")),
             ("memory_written", postcard::to_allocvec(&self.memory_written).expect("encodes")),
-            ("io_hold_ticks", postcard::to_allocvec(&self.io_hold_ticks).expect("encodes")),
-            ("io_hold_seen_busy", postcard::to_allocvec(&self.io_hold_seen_busy).expect("encodes")),
+            (
+                "memory_read_served",
+                postcard::to_allocvec(&self.memory_read_served).expect("encodes"),
+            ),
+            ("input_granted", postcard::to_allocvec(&self.input_granted).expect("encodes")),
+            ("write_pending", postcard::to_allocvec(&self.write_pending).expect("encodes")),
             ("cached_input_byte", postcard::to_allocvec(&self.cached_input_byte).expect("encodes")),
             ("input_ticks", postcard::to_allocvec(&self.input_ticks).expect("encodes")),
             ("psg", postcard::to_allocvec(&self.psg).expect("encodes")),
             ("keyboard", postcard::to_allocvec(&self.keyboard).expect("encodes")),
             ("model", postcard::to_allocvec(&self.model).expect("encodes")),
             ("crtc_before_plus", postcard::to_allocvec(&self.crtc_before_plus).expect("encodes")),
+            ("ga_type", postcard::to_allocvec(&self.ga_type).expect("encodes")),
             ("ram_banking", postcard::to_allocvec(&self.ram_banking).expect("encodes")),
             ("disc_interface", postcard::to_allocvec(&self.disc_interface).expect("encodes")),
             ("keyboard_layout", postcard::to_allocvec(&self.keyboard_layout).expect("encodes")),
@@ -303,18 +322,20 @@ impl Motherboard {
 #[cfg(test)]
 mod test {
     use super::*;
+    // (the board itself: these tests look at its parts)
+    type Motherboard = super::Board<bemu_chips::video::Discrete40010<bemu_chips::crtc::Crtc0>>;
 
-    fn run(machine: &mut Motherboard, ticks: usize) {
+    fn run<V: VideoChips>(machine: &mut Board<V>, ticks: usize) {
         for _ in 0..ticks {
             machine.tick();
         }
     }
 
-    fn ram_of(machine: &Motherboard) -> Vec<[u8; 0x4000]> {
+    fn ram_of<V: VideoChips>(machine: &Board<V>) -> Vec<[u8; 0x4000]> {
         machine.ram_banks().into_iter().copied().collect()
     }
 
-    fn put_ram(machine: &mut Motherboard, ram: &[[u8; 0x4000]]) {
+    fn put_ram<V: VideoChips>(machine: &mut Board<V>, ram: &[[u8; 0x4000]]) {
         for (bank, saved) in machine.ram_banks_mut().into_iter().zip(ram) {
             *bank = *saved;
         }
@@ -332,11 +353,17 @@ mod test {
             without.execute_next_opcode_no_video();
         }
         without.set_video(true);
+        // (the video part holds the Gate Array: its CRTC is compared on its own)
         for ((name, a), (_, b)) in with.state_parts().iter().zip(without.state_parts()) {
-            if *name != "ga" {
+            if *name != "video" {
                 assert_eq!(*a, b, "{name} differs");
             }
         }
+        assert_eq!(with.crtc_registers(), without.crtc_registers());
+        assert_eq!(with.crtc_selected_register(), without.crtc_selected_register());
+        assert_eq!(format!("{:?}", with.crtc_counters()), format!("{:?}", without.crtc_counters()));
+        assert_eq!(with.ga_palette(), without.ga_palette());
+        assert_eq!((with.ga_rmr(), with.ga_period()), (without.ga_rmr(), without.ga_period()));
         assert_eq!(with.ram_banks(), without.ram_banks());
     }
 
@@ -344,7 +371,10 @@ mod test {
     /// machine left as it was.
     #[test]
     fn a_refused_state_changes_nothing() {
-        let mut plus = MotherboardBuilder::default().set_model(CpcModel::Cpc6128Plus).build();
+        let mut plus = MotherboardBuilder::default()
+            .set_model(CpcModel::Cpc6128Plus)
+            .build()
+            .into_board::<bemu_chips::video::PlusAsic>();
         run(&mut plus, 1_000_000);
         let mut machine = Motherboard::default();
         run(&mut machine, 1_234_567);
@@ -362,13 +392,16 @@ mod test {
     /// A CRTC changed, a disc flipped: the host changed the machine (a past kept starts again).
     #[test]
     fn a_host_change_is_another_machine() {
-        let mut machine = Motherboard::default();
+        // (a CRTC 1A, which becomes a 1B on its board)
+        let mut builder = MotherboardBuilder::default();
+        builder.set_crtc(CrtcType::Crtc1A);
+        let mut machine = builder.build().into_board::<bemu_chips::video::Discrete40010<bemu_chips::crtc::Crtc1>>();
         machine.insert_disc(FdcDrive::A, Some(bemu_media::disc_image::DiscImage::formatted_data()));
         let identity = machine.host_identity();
         machine.fdc_mut().flip_disc(FdcDrive::A).unwrap();
         assert_ne!(machine.host_identity(), identity, "flipped");
         let identity = machine.host_identity();
-        machine.change_crtc(CrtcType::Crtc1A).unwrap();
+        machine.change_crtc(CrtcType::Crtc1B).unwrap();
         assert_ne!(machine.host_identity(), identity, "another CRTC");
     }
 
@@ -416,10 +449,15 @@ mod test {
     /// The same on a 6128+: its ASIC (the cartridge's boot, the palette, the interrupts).
     #[test]
     fn a_restored_plus_runs_on_as_the_original() {
-        restored_runs_on(|| MotherboardBuilder::default().set_model(CpcModel::Cpc6128Plus).build());
+        restored_runs_on(|| {
+            MotherboardBuilder::default()
+                .set_model(CpcModel::Cpc6128Plus)
+                .build()
+                .into_board::<bemu_chips::video::PlusAsic>()
+        });
     }
 
-    fn restored_runs_on(new: impl Fn() -> Motherboard) {
+    fn restored_runs_on<V: VideoChips>(new: impl Fn() -> Board<V>) {
         let mut machine = new();
         run(&mut machine, 2_345_679);
         let (state, ram) = (machine.save_state(), ram_of(&machine));

@@ -298,7 +298,7 @@ pub fn fdc(mb: &Motherboard) -> Fdc {
 
 /// `GET /api/asic`: a CPC+'s ASIC (`None` on a CPC).
 pub fn asic(mb: &Motherboard) -> Option<Asic> {
-    let (asic, video) = (mb.asic()?, mb.ga().plus()?);
+    let (asic, video) = (mb.asic()?, mb.ga_plus()?);
     Some(Asic {
         unlocked: video.unlocked,
         palette: (0..32).map(|i| video.palette_entry(i)).collect(),

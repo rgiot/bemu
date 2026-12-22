@@ -62,9 +62,8 @@ pub(crate) fn status_bar(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mu
     let no_files: &[String] = &[];
     ui.horizontal(|ui| {
         // the machine: each part its menu
-        let crtc = mb.crtc();
         let ram = mb.total_ram_kb();
-        let ga = match (mb.ga().plus(), mb.ga().gate_array_type()) {
+        let ga = match (mb.ga_plus(), mb.gate_array_type()) {
             (Some(_), _) => "ASIC",
             (None, bemu_chips::ga::GateArrayType::Ga40010) => "GA 40010",
             _ => "GA 40007/8",
@@ -80,8 +79,8 @@ pub(crate) fn status_bar(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mu
             ui.menu_button("ROM language", |ui| items(ui, &["Machine", "ROM language"], target, bus));
         });
         dot(ui);
-        let crtc_part = part(ui, format!("CRTC {}", crtc.crtc_type()), false, 80.0)
-            .on_hover_text(format!("{}: a click for the CRTC types", crtc.chip_name()));
+        let crtc_part = part(ui, format!("CRTC {}", mb.crtc_type()), false, 80.0)
+            .on_hover_text(format!("{}: a click for the CRTC types", mb.crtc_chip_name()));
         part_menu(&crtc_part, |ui| items(ui, &["Machine", "CRTC"], target, bus));
         dot(ui);
         let ga_part = part(ui, ga, false, 100.0).on_hover_text("The Gate Array: a click for its versions");

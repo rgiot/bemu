@@ -59,10 +59,10 @@ fn number(text: &str) -> Option<u16> {
 }
 
 pub fn show(ui: &mut egui::Ui, mb: &Motherboard, state: &mut ScreenState) {
-    let crtc = mb.crtc().registers();
+    let crtc = mb.crtc_registers();
     let crtc_start = cpclib_dap::inspect::crtc_screen_start_address(crtc[12], crtc[13]) as u16;
     let (crtc_width, crtc_height) = cpclib_dap::inspect::crtc_screen_defaults(&crtc);
-    let ga_mode = mb.ga().active_video_mode() as u8;
+    let ga_mode = mb.ga_mode();
     ui.horizontal(|ui| {
         field(
             ui,
@@ -131,14 +131,12 @@ pub fn show(ui: &mut egui::Ui, mb: &Motherboard, state: &mut ScreenState) {
         .collect();
     // a CPC+: each pen a distinct ink, read back as the pen, then coloured by the ASIC's 12-bit
     // palette (the 27 inks cannot say its 4096 colours)
-    let plus = mb.ga().plus();
+    let plus = mb.ga_plus();
     let pens: Vec<u8> = match plus {
         Some(_) => (0..17)
             .map(|pen| cpclib::image::ga::Ink::INKS[pen].gate_array_value() & 0x1f)
             .collect(),
-        None => mb
-            .ga()
-            .palette()
+        None => mb.ga_inks()
             .iter()
             .map(|ink| ink.hardware_number() & 0x1f)
             .collect(),
@@ -248,8 +246,8 @@ pub fn show(ui: &mut egui::Ui, mb: &Motherboard, state: &mut ScreenState) {
 /// shows the 27 inks to pick from.
 fn pens(ui: &mut egui::Ui, mb: &Motherboard, state: &mut ScreenState) {
     use super::widgets::{colour_picker, ink_color, Picked};
-    let palette = mb.ga().palette();
-    let plus = mb.ga().plus();
+    let palette = mb.ga_inks();
+    let plus = mb.ga_plus();
     ui.horizontal(|ui| {
         ui.label("Pens");
         for pen in 0..16 {

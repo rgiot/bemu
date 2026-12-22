@@ -100,12 +100,11 @@ pub(crate) fn colour_picker(
 pub(crate) fn goto_buttons(ui: &mut egui::Ui, mb: &bemu_core::motherboard::Motherboard) -> Option<u16> {
     use bemu_chips::z80::{HasValue, Reg16};
     let cpu = mb.cpu();
-    let crtc = mb.crtc();
-    let registers = crtc.registers();
+    let registers = mb.crtc_registers();
     let video_base =
         cpclib_dap::inspect::crtc_screen_start_address(registers[12], registers[13]) as u16;
-    let ma = crtc.vma();
-    let raster = crtc.counters().vlc & 7;
+    let ma = mb.crtc_vma();
+    let raster = mb.crtc_counters().vlc & 7;
     let video_now = ((ma >> 12) & 3) * 0x4000 + ((ma & 0x3ff) << 1) + u16::from(raster) * 0x800;
     let mut chosen = None;
     let mut button = |ui: &mut egui::Ui, name: &str, value: u16| {

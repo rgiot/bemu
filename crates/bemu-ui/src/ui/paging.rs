@@ -81,7 +81,7 @@ pub fn show(ui: &mut egui::Ui, id: &str, mb: &Motherboard, paging: &mut Paging) 
                             ui.label("ASIC");
                             ui.horizontal(|ui| {
                                 ui.checkbox(&mut paging.registers, "registers at &4000-&7FFF");
-                                let unlocked = mb.ga().plus().is_some_and(|plus| plus.unlocked);
+                                let unlocked = mb.ga_plus().is_some_and(|plus| plus.unlocked);
                                 if unlocked {
                                     ui.weak("(unlocked)");
                                 } else {
@@ -196,12 +196,12 @@ pub fn map(ui: &mut egui::Ui, mb: &Motherboard, paging: &Paging) {
     }
     ui.weak(format!(
         "RMR &{:02X} · upper ROM &{:02X}",
-        mb.ga().rmr(),
+        mb.ga_rmr(),
         mb.upper_rom_number()
     ));
     // the CPC+'s secondary mapping: the lower ROM's cartridge page and where it is, or
     // the ASIC's registers at &4000
-    if let Some(plus) = mb.ga().plus() {
+    if let Some(plus) = mb.ga_plus() {
         let rmr2 = plus.rmr2;
         let place = match rmr2 >> 3 & 3 {
             0 => "lower ROM at &0000".to_owned(),

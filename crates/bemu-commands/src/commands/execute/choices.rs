@@ -99,9 +99,11 @@ fn machine_crtc_state(_: &str, rest: &str, cx: &StateCx) -> CommandState {
     let StateCx { mb, .. } = *cx;
     let crtc: CrtcType = rest.parse().unwrap_or_default();
     CommandState {
-        // CRTC 3 is a CPC+'s, which has no other
-        enabled: mb.model().is_plus() == (crtc == CrtcType::Crtc3),
-        checked: mb.crtc().crtc_type() == crtc,
+        // CRTC 3 is a CPC+'s, which has no other; no 664 was made on the cost-down board
+        // (CRTC 4, see `bemu_chips::video::mounts`)
+        enabled: mb.model().is_plus() == (crtc == CrtcType::Crtc3)
+            && !(mb.model() == CpcModel::Cpc664 && crtc == CrtcType::Crtc4),
+        checked: mb.crtc_type() == crtc,
     }
 }
 

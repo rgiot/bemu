@@ -21,15 +21,15 @@ fn main() {
         let (rgb, sync) = mb.tick();
         monitor.receive(rgb, sync);
         tick += 1;
-        let vs = mb.crtc().vsync();
+        let vs = mb.crtc_vsync();
         if vs && !vs_prev {
-            let regs: Vec<u8> = (0..10).map(|r| mb.crtc().regs_r(r)).collect();
+            let regs: Vec<u8> = (0..10).map(|r| mb.crtc_regs_r(r)).collect();
             println!(
                 "{:>10.1} us CRTC VSYNC   (+{:.1})  C4={:?} C9={} R0-R9={:?}",
                 tick as f64 / 16.0,
                 (tick - last_vs) as f64 / 16.0,
-                mb.crtc().vcc,
-                mb.crtc().vlc.value(),
+                mb.crtc_counters().vcc,
+                mb.crtc_counters().vlc,
                 regs
             );
             last_vs = tick;
