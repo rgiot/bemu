@@ -2058,6 +2058,31 @@ impl<V: VideoChips> Board<V> {
                 assert!(!self.cpu.get_pin(Z80Pin::Neg_IORQ));
             }
 
+            // CPU to CRTC
+            // EN is active (low) during a real I/O cycle only: an interrupt
+            // acknowledge also drives IORQ (together with M1) and must not
+            // be seen as an access to whatever port the PC happens to spell.
+            let en = (neg_iord & neg_iowr) | !self.cpu.get_pin(Z80Pin::Neg_M1);
+            let crtc = self.video.crtc_mut();
+            crtc.set_pin(CrtcPin::EN, en);
+            sync_pins(
+                &self.cpu,
+                &[Z80Pin::A8, Z80Pin::A9, Z80Pin::A14],
+                crtc,
+                &[CrtcPin::RS, CrtcPin::RW, CrtcPin::CS],
+            );
+            // (the Z80's byte on D0-D7 where the CRTC leaves them; its own outputs otherwise)
+            if !crtc.drives(CrtcPin::D0) {
+                sync_pins(&self.cpu, Z80::pins_data(), crtc, <Crtc>::pins_data());
+            }
+            if let Some(value) = self.video.ga_plus().map(|plus| plus.bus_value) {
+                // the CPC+: an IN from the CRTC's select or write port writes the ASIC's value
+                if !neg_iord && !self.cpu.get_pin(Z80Pin::A14) && !self.cpu.get_pin(Z80Pin::A9) {
+                    self.video.crtc_mut().set_data_on_pins(value);
+                }
+            }
+            self.video.crtc_mut().settle_data_pins();
+
             // CPU to PAL
             sync_pins(
                 &self.cpu,
@@ -2088,17 +2113,14 @@ impl<V: VideoChips> Board<V> {
                 self.cpu.get_pin(Z80Pin::D6) && self.cpu.get_pin(Z80Pin::D7),
             );
             self.pal.set_pin(PalPin::IOWR, !neg_iowr);
-            // An OUT to a port with A14=0 and A9=A8=1 is also a read of the CRTC, which drives the
-            // data bus against the Z80: a line is low if either pulls it (PALA14B on a real 6128:
+            // An OUT to a port with A14=0 and A9=1 is also a read of the CRTC, which drives the
+            // data bus against the Z80 (its pins say so, see `Crtc::settle_data_pins`): on the
+            // CRTC whose outputs win, a line is low if either pulls it (PALA14B on a real 6128:
             // OUT (C),&C4 to &3FC4 selects bank &C4 only if the selected register reads back &C4).
             // D6 and D7, which decide a Gate Array command, are not pulled (PALA14B's last line).
-            if !neg_iowr
-                && !V::IS_PLUS
-                && !self.cpu.get_pin(Z80Pin::A14)
-                && self.cpu.get_pin(Z80Pin::A9)
-                && self.cpu.get_pin(Z80Pin::A8)
-            {
-                if let Some(driven) = self.video.crtc_mut().bus_value() {
+            let crtc = self.video.crtc();
+            if !neg_iowr && !V::IS_PLUS && crtc.pulls_the_bus_against_the_z80() {
+                if let Some(driven) = crtc.driven_byte(CrtcPin::D0) {
                     let pal_pins = [
                         PalPin::D0,
                         PalPin::D1,
@@ -2158,26 +2180,6 @@ impl<V: VideoChips> Board<V> {
                 expansion.set_pin(LargeRamExpansionPin::IOWR, !neg_iowr);
             }
 
-            // CPU to CRTC
-            // EN is active (low) during a real I/O cycle only: an interrupt
-            // acknowledge also drives IORQ (together with M1) and must not
-            // be seen as an access to whatever port the PC happens to spell.
-            let en = (neg_iord & neg_iowr) | !self.cpu.get_pin(Z80Pin::Neg_M1);
-            let crtc = self.video.crtc_mut();
-            crtc.set_pin(CrtcPin::EN, en);
-            sync_pins(
-                &self.cpu,
-                &[Z80Pin::A8, Z80Pin::A9, Z80Pin::A14],
-                crtc,
-                &[CrtcPin::RS, CrtcPin::RW, CrtcPin::CS],
-            );
-            sync_pins(&self.cpu, Z80::pins_data(), crtc, <Crtc>::pins_data());
-            if let Some(value) = self.video.ga_plus().map(|plus| plus.bus_value) {
-                // the CPC+: an IN from the CRTC's select or write port writes the ASIC's value
-                if !neg_iord && !self.cpu.get_pin(Z80Pin::A14) && !self.cpu.get_pin(Z80Pin::A9) {
-                    self.video.crtc_mut().set_data_on_pins(value);
-                }
-            }
             // CPU to rom selection
             sync_pins(
                 &self.cpu,

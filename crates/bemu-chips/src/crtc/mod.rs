@@ -311,12 +311,28 @@ impl<C: CrtcChip> Crtc<C> {
         self.set_data_on_pins(data);
     }
 
-    /// What the CRTC drives on the data bus when it is read (a read of its selected register, as a
-    /// cycle with A14=0 and A9=A8=1 does), without the side effects of a real read.
-    pub fn bus_value(&mut self) -> Option<u8> {
-        self.chip
-            .drives_bus_in_a_write()
-            .then(|| self.chip.read_register(&Self::read_context(&mut self.core)))
+    /// The data outputs follow the pins at once (a 6845's are not clocked): while the chip is
+    /// selected for a read (see [`Chip::driven_pins`]), the selected register, or the status
+    /// with RS low. The board calls it once it has set the pins. A read's side effects (the
+    /// light pen's flag, the noise of a floating read) are the clock edge's, see
+    /// `execute_tick`: none here, the noise is taken as it is.
+    pub fn settle_data_pins(&mut self) {
+        if self.drives(CrtcPin::D0) {
+            let context = Self::context(&self.core);
+            let data = if self.get_pin(CrtcPin::RS) {
+                self.chip.read_register(&context)
+            } else {
+                self.chip.read_status(&context)
+            };
+            self.set_data_on_pins(data);
+        }
+    }
+
+    /// Whether the chip's data outputs win against the Z80's when both drive the bus (an OUT
+    /// to a port that also selects the chip for a read): the lines are then ANDed. A property
+    /// of the part's output stage (see `CrtcChip::drives_bus_in_a_write`).
+    pub fn pulls_the_bus_against_the_z80(&self) -> bool {
+        self.chip.drives_bus_in_a_write()
     }
 
     /// What a register read may depend on. Advances the noise source, as a
@@ -326,6 +342,11 @@ impl<C: CrtcChip> Crtc<C> {
         core.noise ^= core.noise << 13;
         core.noise ^= core.noise >> 17;
         core.noise ^= core.noise << 5;
+        Self::context(core)
+    }
+
+    /// What a register read may depend on, the noise as it is.
+    fn context(core: &Core) -> ReadContext<'_> {
         ReadContext {
             registers: &core.regs,
             selected: core.ar,
