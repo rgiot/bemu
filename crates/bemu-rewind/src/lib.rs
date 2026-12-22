@@ -21,7 +21,9 @@
 use std::collections::VecDeque;
 
 use bemu_chips::expansion_port::DeviceState;
+use bemu_chips::fdc::FdcDrive;
 use bemu_core::motherboard::Motherboard;
+use bemu_media::disc_image::DiscImage;
 
 /// A RAM bank: 16K.
 pub const BANK: usize = 0x4000;
@@ -325,7 +327,8 @@ struct DeviceHistory {
 struct Checkpoint {
     id: u64,
     t_state: usize,
-    /// The FDC's disc writes then (see [`Timeline::replay_note`]).
+    /// The FDC's changes to the discs then ([`bemu_chips::fdc::Fdc::disc_writes`]): the discs
+    /// kept with it are put back when the machine's differ.
     disc_writes: u64,
     /// The changes the cards had made to the host's files then
     /// ([`Motherboard::host_writes`]): a replay over one is refused.
@@ -350,6 +353,11 @@ pub struct Timeline {
     board: History,
     /// Each card's state ([`Motherboard::device_state_list`]).
     devices: Vec<DeviceHistory>,
+    /// Each drive's disc, as an extended DSK image (none: no disc, or an HFE one, whose cells
+    /// such an image leaves out), kept when the FDC changed the discs.
+    discs: [History; 2],
+    /// The FDC's changes to the discs when they were last kept.
+    discs_kept_at: Option<u64>,
     /// The machine the past is of ([`Motherboard::host_identity`]).
     identity: Option<(u64, u64)>,
     next_id: u64,
@@ -391,6 +399,8 @@ impl Timeline {
             banks: Vec::new(),
             board: History::new(),
             devices: Vec::new(),
+            discs: [History::new(), History::new()],
+            discs_kept_at: None,
             identity: None,
             next_id: 0,
             budget,
@@ -416,6 +426,8 @@ impl Timeline {
         self.banks.clear();
         self.board = History::new();
         self.devices.clear();
+        self.discs = [History::new(), History::new()];
+        self.discs_kept_at = None;
         self.identity = None;
         self.bytes = 0;
         self.run_end = None;
@@ -488,6 +500,7 @@ impl Timeline {
         self.banks
             .iter_mut()
             .chain(std::iter::once(&mut self.board))
+            .chain(self.discs.iter_mut())
             .chain(self.devices.iter_mut().flat_map(|device| {
                 std::iter::once(&mut device.registers).chain(device.memory.iter_mut())
             }))
@@ -525,6 +538,8 @@ impl Timeline {
                 let freed: isize = self.histories_mut().map(|h| h.truncate_after(last)).sum();
                 self.count(-freed);
                 self.thinned_until = self.thinned_until.min(t_state);
+                // the count the discs were kept at may come again with other discs
+                self.discs_kept_at = None;
             }
             Some(_) => {}
         }
@@ -554,6 +569,14 @@ impl Timeline {
                     added += history.store(id, bank);
                 }
             }
+        }
+        let writes = machine.fdc().disc_writes();
+        if self.discs_kept_at != Some(writes) {
+            for (history, drive) in self.discs.iter_mut().zip([FdcDrive::A, FdcDrive::B]) {
+                let image = machine.fdc().image(drive).filter(|image| !image.is_bitstream());
+                added += history.store(id, &image.map(|image| image.to_bytes()).unwrap_or_default());
+            }
+            self.discs_kept_at = Some(writes);
         }
         self.count(added);
         self.bytes += CHECKPOINT_BYTES;
@@ -650,6 +673,19 @@ impl Timeline {
                 }
             }
         }
+        // the discs as they were (a replay passing a checkpoint wrote them as then: kept)
+        let writes = self.checkpoints[index].disc_writes;
+        if machine.fdc().disc_writes() != writes {
+            for (history, drive) in self.discs.iter().zip([FdcDrive::A, FdcDrive::B]) {
+                let bytes = history.at(id);
+                if bytes.is_empty() {
+                    continue;
+                }
+                let image = DiscImage::from_bytes(&bytes)?;
+                machine.fdc_mut().put_back_disc(drive, image, writes);
+            }
+            machine.fdc_mut().set_disc_writes(writes);
+        }
         // a light checkpoint is passed by a replay: the RAM is the replay's
         if !self.checkpoints[index].light {
             for (history, bank) in self.banks.iter().zip(machine.ram_banks_mut()) {
@@ -708,12 +744,15 @@ impl Timeline {
         }
     }
 
-    /// What a seek to `t_state` cannot do as the machine did: the disc it reads was written
-    /// since (the discs are not kept with the past).
+    /// What a seek to `t_state` cannot do as the machine did: an HFE disc it reads was written
+    /// since (its cells are not kept with the past).
     pub fn replay_note(&self, machine: &Motherboard, t_state: usize) -> Option<String> {
         let start = &self.checkpoints[self.seek_start(t_state)?];
-        (start.disc_writes != machine.fdc().disc_writes()).then(|| {
-            "the disc was written since: a replay reads what is on it now".to_owned()
+        let hfe = [FdcDrive::A, FdcDrive::B]
+            .into_iter()
+            .any(|drive| machine.fdc().image(drive).is_some_and(|image| image.is_bitstream()));
+        (hfe && start.disc_writes != machine.fdc().disc_writes()).then(|| {
+            "the HFE disc was written since: a replay reads what is on it now".to_owned()
         })
     }
 

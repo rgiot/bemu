@@ -172,8 +172,9 @@ and back a line from there goes to `D=4`. The machine's windows say Raster line 
 their 64 NOPs: a line, there, is the program's.
 
 A checkpoint holds the chips, the cards and only the RAM banks written since the one before,
-compressed; beyond the last 10 seconds, the RAM is kept once a second at most, the checkpoints
-between keeping the chips' and the cards' state alone (a step back there replays a second at
+compressed, and the discs when the FDC or the disc editor changed them (only what changed): a
+step back over a save puts the disc back as it was, a step forward the file saved again.
+Beyond the last 10 seconds, the RAM is kept once a second at most, the checkpoints between keeping the chips' and the cards' state alone (a step back there replays a second at
 most). A checkpoint whose RAM the host changed (a poke, a program put in) keeps it, however old.
 Hours of a demo fit in the 256 MB the past may take, the oldest forgotten beyond. A step back
 restores the checkpoint before and runs the machine on from it to the instruction asked (the
@@ -185,8 +186,8 @@ model, another CRTC, a disc flipped, another drive kind or disc timing, or a res
 past. A step back over a file the M4 or the Albireo wrote, erased or renamed on the computer is
 refused: the replay would do it again. A replay may differ from what the machine did with a card
 that keeps no state of its own, a Booster whose serial link is plugged (a loopback, a socket), an
-M4 with files or sockets open, or an Albireo with a file open on its key; and the discs are not
-kept with the past, so a disc written since is read as it is now. The stop after a step back
+M4 with files or sockets open, or an Albireo with a file open on its key; and an HFE disc is
+not kept with the past, so one written since is read as it is now. The stop after a step back
 tells which, and so does `GET /api/rewind` (`replayable`). `POST /api/step_back?grain=breakpoint`
 runs back.
 

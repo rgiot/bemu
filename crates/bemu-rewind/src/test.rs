@@ -386,6 +386,7 @@ fn bytes_counted_are_kept(mut timeline: Timeline) {
         run_frame(&mut timeline, &mut machine);
         let kept: usize = timeline.banks.iter().map(History::bytes).sum::<usize>()
             + timeline.board.bytes()
+            + timeline.discs.iter().map(History::bytes).sum::<usize>()
             + timeline
                 .devices
                 .iter()
@@ -398,6 +399,7 @@ fn bytes_counted_are_kept(mut timeline: Timeline) {
             .banks
             .iter()
             .chain([&timeline.board])
+            .chain(&timeline.discs)
             .chain(
                 timeline
                     .devices
@@ -634,4 +636,66 @@ fn a_budget_on_an_empty_timeline() {
     let mut timeline = Timeline::default();
     timeline.set_budget(1);
     assert!(timeline.is_empty());
+}
+
+/// A DSK image comes back from its bytes the same: what the past keeps of a disc.
+#[test]
+fn a_disc_comes_back_from_its_bytes() {
+    let disc = DiscImage::formatted_data();
+    assert_eq!(DiscImage::from_bytes(&disc.to_bytes()).unwrap(), disc);
+}
+
+/// The disc as it was: a step back over a change to it puts it back, a seek forward again puts
+/// the change back; the checkpoints between take a few bytes, not a disc each.
+#[test]
+fn the_discs_are_kept_with_the_past() {
+    let mut machine = Motherboard::default();
+    machine.insert_disc(FdcDrive::A, Some(DiscImage::formatted_data()));
+    let mut timeline = Timeline::default();
+    let sector = |machine: &Motherboard| {
+        let track = machine.fdc().image(FdcDrive::A).unwrap().track(0, 3).unwrap();
+        track.sectors[0].read_copy(0, track.filler)
+    };
+    let original = sector(&machine);
+    for _ in 0..3 {
+        run_frame(&mut timeline, &mut machine);
+    }
+    let before = now(&machine);
+    let bytes_before = timeline.bytes();
+    machine
+        .fdc_mut()
+        .edit_image(FdcDrive::A, |disc| {
+            let track = disc.track_mut(0, 3).unwrap();
+            track.sectors[0].data.fill(0x42);
+            Ok(())
+        })
+        .unwrap()
+        .unwrap();
+    let written = sector(&machine);
+    assert_ne!(written, original);
+    for _ in 0..3 {
+        run_frame(&mut timeline, &mut machine);
+    }
+    let after = now(&machine);
+    assert!(
+        timeline.bytes() - bytes_before < 64 * 1024,
+        "{} bytes for a sector written",
+        timeline.bytes() - bytes_before
+    );
+    assert_eq!(timeline.replay_note(&machine, before - 100), None, "a DSK disc is kept");
+
+    timeline.seek(&mut machine, before - 100, &mut step).unwrap();
+    assert_eq!(sector(&machine), original, "the disc as it was before the change");
+    assert!(machine.fdc().is_modified(FdcDrive::A), "it differs from the one there was");
+    timeline.seek(&mut machine, after, &mut step).unwrap();
+    assert_eq!(sector(&machine), written, "and the change again");
+
+    // running on from before the change forgets it, the new future's discs kept again
+    timeline.seek(&mut machine, before - 100, &mut step).unwrap();
+    for _ in 0..2 {
+        run_frame(&mut timeline, &mut machine);
+    }
+    assert_eq!(sector(&machine), original);
+    timeline.seek(&mut machine, before - 100, &mut step).unwrap();
+    assert_eq!(sector(&machine), original);
 }

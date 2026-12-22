@@ -1023,6 +1023,7 @@ dependencies = [
  "bemu-chips",
  "bemu-core",
  "bemu-ext-dandanator",
+ "bemu-media",
  "lz4_flex",
 ]
 
