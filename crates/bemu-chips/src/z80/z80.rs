@@ -46,6 +46,42 @@ macro_rules! shift {
     }};
 }
 
+/// INC and DEC: a register and F by `alu`'s function; a pair of registers by itself, with no
+/// flag and one internal cycle; the byte read from (HL), (IX+d) or (IY+d), between its read and
+/// its write, on the data pins.
+macro_rules! inc_dec {
+    ($cpu:ident, $operand:expr, $operation:path, $step:ident) => {{
+        match $operand {
+            Arg::Reg8(register) => {
+                let (result, flags) = $operation($cpu.reg8(register).value(), $cpu.flags());
+                $cpu.reg8_mut(register).set(result);
+                $cpu.set_flags(flags);
+            }
+            Arg::Reg16(register) => {
+                $cpu.reg16_mut(register).$step();
+                $cpu.next_state = MCycle::new_fake(1);
+            }
+            Arg::MemReg16(_) | Arg::Indexed(_) => {
+                debug_assert_eq!(
+                    $cpu.opcode_information().unwrap().read_data,
+                    DataDestination::Pins
+                );
+                debug_assert_eq!(
+                    $cpu.opcode_information().unwrap().write_data,
+                    DataDestination::Pins
+                );
+                let (result, flags) = $operation($cpu.get_data_from_pins(), $cpu.flags());
+                $cpu.set_data_on_pins(result);
+                $cpu.set_flags(flags);
+                if matches!($operand, Arg::Indexed(_)) {
+                    $cpu.expect_additional_fake_cycle = 1;
+                }
+            }
+            _ => unreachable!(),
+        }
+    }};
+}
+
 // http://www.z80.info/zinout.htm#Z80CPU
 #[allow(non_camel_case_types)]
 #[derive(Copy, Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -616,26 +652,22 @@ impl Z80 {
             "We never call execute_state after fake timing"
         );
 
-        let write_follows;
-        {
-            // The instruction and its operands, decoded once for the table from the opcode bits
-            // (see `decoder.rs`), the DD/FD opcodes that execute as their unprefixed form and the
-            // undefined ED opcodes (e.g. those SSM repurposes as screenshot-request codes, see
-            // SSM-STANDARD-EN.pdf), which are NOPs, included. The operand bytes are in Z and W.
-            let info = self.opcode_information.unwrap();
-            debug_assert_eq!(info.opcode, self.ir.get(), "the entry is the one of the opcode");
-            let (mnemonic, arg1, arg2) = (info.mnemonic, info.arg1, info.arg2);
-            let before = self.memptr_inputs(mnemonic, arg1);
-            self.execute_opcode(mnemonic, arg1, arg2);
-            self.memptr_after(mnemonic, arg1, arg2, before);
-            self.copy_indexed_cb_result(info.prefix);
+        // The instruction and its operands, decoded once for the table from the opcode bits (see
+        // `decoder.rs`), the DD/FD opcodes that execute as their unprefixed form and the
+        // undefined ED opcodes (e.g. those SSM repurposes as screenshot-request codes, see
+        // SSM-STANDARD-EN.pdf), which are NOPs, included. The operand bytes are in Z and W.
+        let info = self.opcode_information.unwrap();
+        debug_assert_eq!(info.opcode, self.ir.get(), "the entry is the one of the opcode");
+        let (mnemonic, arg1, arg2) = (info.mnemonic, info.arg1, info.arg2);
+        let before = self.memptr_inputs(mnemonic, arg1);
+        self.execute_opcode(mnemonic, arg1, arg2);
+        self.memptr_after(mnemonic, arg1, arg2, before);
+        self.copy_indexed_cb_result(info.prefix);
 
-            // reset the various buffers
-            let in_middle = self.must_execute_instruction_in_middle();
-            write_follows = in_middle && self.opcode_information().unwrap().nb_bytes_to_write != 0;
-            if !in_middle {
-                self.opcode_information = None;
-            }
+        // reset the various buffers
+        let write_follows = info.execute_in_middle && info.nb_bytes_to_write != 0;
+        if !info.execute_in_middle {
+            self.opcode_information = None;
         }
 
         if write_follows {
@@ -928,32 +960,7 @@ impl Z80 {
 
             Mnemonic::Daa => accumulator!(self, alu::daa),
 
-            Mnemonic::Dec => {
-                match arg1 {
-                    Arg::Reg8(left) => {
-                        let (result, flags) = alu::dec8(self.reg8(left).value(), self.flags());
-                        self.reg8_mut(left).set(result);
-                        self.set_flags(flags);
-                    }
-                    // 16 bits: no flag at all
-                    Arg::Reg16(left) => {
-                        self.reg16_mut(left).dec();
-                    }
-                    Arg::MemReg16(_) | Arg::Indexed(_) => {
-                        // executed in the middle
-                        let (result, flags) = alu::dec8(self.get_data_from_pins(), self.flags());
-                        self.set_data_on_pins(result);
-                        self.set_flags(flags);
-                    }
-                    _ => unreachable!(),
-                }
-
-                if matches!(arg1, Arg::Indexed(_)) {
-                    self.expect_additional_fake_cycle = 1;
-                } else if matches!(arg1, Arg::Reg16(_)) {
-                    self.next_state = MCycle::new_fake(1);
-                }
-            }
+            Mnemonic::Dec => inc_dec!(self, arg1, alu::dec8, dec),
 
             Mnemonic::Di => {
                 self.iff1 = false;
@@ -1053,40 +1060,7 @@ impl Z80 {
                 }
             }
 
-            Mnemonic::Inc => {
-                match arg1 {
-                    Arg::MemReg16(_) | Arg::Indexed(_) => {
-                        // read and write directly in pins (should be launched before writing the results)
-                        debug_assert_eq!(
-                            self.opcode_information().unwrap().read_data,
-                            DataDestination::Pins
-                        );
-                        debug_assert_eq!(
-                            self.opcode_information().unwrap().write_data,
-                            DataDestination::Pins
-                        );
-                        let (result, flags) = alu::inc8(self.get_data_from_pins(), self.flags());
-                        self.set_data_on_pins(result);
-                        self.set_flags(flags);
-                    }
-                    Arg::Reg8(left) => {
-                        let (result, flags) = alu::inc8(self.reg8(left).value(), self.flags());
-                        self.reg8_mut(left).set(result);
-                        self.set_flags(flags);
-                    }
-                    // 16 bits: no flag at all
-                    Arg::Reg16(left) => {
-                        self.reg16_mut(left).inc();
-                    }
-                    _ => unimplemented!(),
-                }
-
-                if matches!(arg1, Arg::Indexed(_)) {
-                    self.expect_additional_fake_cycle = 1;
-                } else if matches!(arg1, Arg::Reg16(_)) {
-                    self.next_state = MCycle::new_fake(1);
-                }
-            }
+            Mnemonic::Inc => inc_dec!(self, arg1, alu::inc8, inc),
 
             Mnemonic::Jp => {
                 let do_jump = match arg1 {
@@ -1136,30 +1110,18 @@ impl Z80 {
 
             // HL only moves now (see post_read_action): the write
             // just completed used the address from before this move.
-            Mnemonic::Ind => {
-                self.inner_ind_flags();
-                self.hl.dec();
-            }
-            Mnemonic::Ini => {
-                self.inner_ini_flags();
-                self.hl.inc();
-            }
-            Mnemonic::Indr => {
-                self.inner_ind_flags();
-                self.hl.dec();
-                if self.b() != 0 {
-                    self.pc.dec();
-                    self.pc.dec();
-                    self.next_state = MCycle::new_fake(1);
+            Mnemonic::Ini | Mnemonic::Inir | Mnemonic::Ind | Mnemonic::Indr => {
+                let up = matches!(mnemonic, Mnemonic::Ini | Mnemonic::Inir);
+                let data = self.get_data_from_pins();
+                let c = self.reg8(Reg8::C).value();
+                self.inner_block_io_flags(data, if up { c.wrapping_add(1) } else { c.wrapping_sub(1) });
+                if up {
+                    self.hl.inc();
+                } else {
+                    self.hl.dec();
                 }
-            }
-            Mnemonic::Inir => {
-                self.inner_ini_flags();
-                self.hl.inc();
-                if self.b() != 0 {
-                    self.pc.dec();
-                    self.pc.dec();
-                    self.next_state = MCycle::new_fake(1);
+                if matches!(mnemonic, Mnemonic::Inir | Mnemonic::Indr) {
+                    self.block_io_repeat();
                 }
             }
 
@@ -1186,10 +1148,12 @@ impl Z80 {
                     match arg1 {
                         // (I and R included)
                         Arg::Reg8(reg) => {
-                            self.inner_ld_reg8_access(reg, arg2);
+                            let val = self.get_available_8bits_value(arg2);
+                            self.reg8_mut(reg).set(val);
                         }
                         Arg::Reg16(reg) => {
-                            self.inner_ld_reg16_access(reg, arg2);
+                            let val = self.get_available_16bits_value(arg2);
+                            self.reg16_mut(reg).set(val);
                         }
 
                         _ => unimplemented!("{:?}", arg1),
@@ -1209,23 +1173,30 @@ impl Z80 {
                 }
             }
 
-            Mnemonic::Ldd => {
-                self.inner_ldd();
-                self.next_state = MCycle::new_fake(1);
-            }
-            Mnemonic::Ldi => {
-                self.inner_ldi();
-                self.next_state = MCycle::new_fake(1);
-            }
-            Mnemonic::Lddr => {
-                self.inner_ldd();
-                let jmp = self.inner_bc_loop();
-                self.next_state = MCycle::new_fake(if jmp { 2 } else { 1 });
-            }
-            Mnemonic::Ldir => {
-                self.inner_ldi();
-                let jmp = self.inner_bc_loop();
-                self.next_state = MCycle::new_fake(if jmp { 2 } else { 1 });
+            Mnemonic::Ldi | Mnemonic::Ldir | Mnemonic::Ldd | Mnemonic::Lddr => {
+                if matches!(mnemonic, Mnemonic::Ldi | Mnemonic::Ldir) {
+                    self.hl.inc();
+                    self.de.inc();
+                } else {
+                    self.hl.dec();
+                    self.de.dec();
+                }
+                self.bc.dec();
+                let flags = alu::block_load(
+                    self.a(),
+                    self.get_data_from_pins(),
+                    self.bc() != 0,
+                    self.flags(),
+                );
+                self.set_flags(flags);
+
+                // LDIR and LDDR go round again while BC is not 0
+                let again = matches!(mnemonic, Mnemonic::Ldir | Mnemonic::Lddr) && self.bc() != 0;
+                if again {
+                    self.pc.dec();
+                    self.pc.dec();
+                }
+                self.next_state = MCycle::new_fake(if again { 2 } else { 1 });
             }
 
             Mnemonic::Neg => accumulator!(self, alu::neg),
@@ -1241,29 +1212,12 @@ impl Z80 {
             // OUTI/OUTD write the port on the 5th microsecond (an IoWait is
             // inserted before the output): nothing is idle afterwards, except
             // the extra microsecond of a repeating iteration
-            Mnemonic::Outi => {
-                self.inner_outi_flags();
-            }
-
-            Mnemonic::Otir => {
-                self.inner_outi_flags();
-                if self.b() != 0 {
-                    self.pc.dec();
-                    self.pc.dec();
-                    self.next_state = MCycle::new_fake(1);
-                }
-            }
-
-            Mnemonic::Outd => {
-                self.inner_outd_flags();
-            }
-
-            Mnemonic::Otdr => {
-                self.inner_outd_flags();
-                if self.b() != 0 {
-                    self.pc.dec();
-                    self.pc.dec();
-                    self.next_state = MCycle::new_fake(1);
+            Mnemonic::Outi | Mnemonic::Otir | Mnemonic::Outd | Mnemonic::Otdr => {
+                // registers modification already done (see post_read_action)
+                let data = self.get_data_from_pins();
+                self.inner_block_io_flags(data, self.reg8(Reg8::L).value());
+                if matches!(mnemonic, Mnemonic::Otir | Mnemonic::Otdr) {
+                    self.block_io_repeat();
                 }
             }
 
@@ -1288,9 +1242,9 @@ impl Z80 {
                 }
             }
 
-            Mnemonic::Ret => {
+            Mnemonic::Ret | Mnemonic::Reti | Mnemonic::Retn => {
                 self.pc = self.wz;
-                if self.im2_stage == 2 {
+                if mnemonic == Mnemonic::Ret && self.im2_stage == 2 {
                     // end of an IM 2 response: the vector is not on the stack
                     self.im2_stage = 0;
                 } else {
@@ -1298,24 +1252,13 @@ impl Z80 {
                     self.sp.inc();
                 }
 
-                // conditional ret is far slower
-                if arg1 != Arg::None {
-                    self.next_state = MCycle::new_fake(1);
+                match mnemonic {
+                    // conditional ret is far slower
+                    Mnemonic::Ret if arg1 != Arg::None => self.next_state = MCycle::new_fake(1),
+                    // the end of an NMI handler: interrupts as they were before it
+                    Mnemonic::Retn => self.iff1 = self.iff2,
+                    _ => {}
                 }
-            }
-
-            Mnemonic::Reti => {
-                self.pc = self.wz;
-                self.sp.inc();
-                self.sp.inc();
-            }
-
-            Mnemonic::Retn => {
-                self.pc = self.wz;
-                self.sp.inc();
-                self.sp.inc();
-                // the end of an NMI handler: interrupts as they were before it
-                self.iff1 = self.iff2;
             }
 
             Mnemonic::Rlc => shift!(self, arg1, alu::rlc),
@@ -1596,41 +1539,6 @@ impl Z80 {
 }
 
 impl Z80 {
-    fn inner_ld_reg8_access(&mut self, reg: Reg8, access: Arg) {
-        let val = self.get_available_8bits_value(access);
-        self.reg8_mut(reg).set(val);
-    }
-
-    fn inner_ld_reg16_access(&mut self, reg: Reg16, access: Arg) {
-        let val = self.get_available_16bits_value(access);
-        self.reg16_mut(reg).set(val);
-    }
-
-    /// Handle the registers for LDD/LDDR
-    fn inner_ldd(&mut self) {
-        self.reg16_mut(Reg16::Hl).dec();
-        self.reg16_mut(Reg16::De).dec();
-        self.reg16_mut(Reg16::Bc).dec();
-
-        self.inner_ldi_ldd_flags();
-    }
-
-    /// Handle the registers for LDI/LDIR
-    fn inner_ldi(&mut self) {
-        self.reg16_mut(Reg16::Hl).inc();
-        self.reg16_mut(Reg16::De).inc();
-        self.reg16_mut(Reg16::Bc).dec();
-
-        self.inner_ldi_ldd_flags();
-    }
-
-    fn inner_ldi_ldd_flags(&mut self) {
-        // (BC is already decremented)
-        let flags =
-            alu::block_load(self.a(), self.get_data_from_pins(), self.bc() != 0, self.flags());
-        self.set_flags(flags);
-    }
-
     /// Flags of the block I/O instructions (INI, IND, OUTI, OUTD and their
     /// repeating forms). `data` is the byte transferred, `counter` the value
     /// that is added to it to find the carry and half carry (C+1 for INI,
@@ -1653,37 +1561,13 @@ impl Z80 {
         self.set_flags(flags);
     }
 
-    fn inner_ini_flags(&mut self) {
-        let data = self.get_data_from_pins();
-        self.inner_block_io_flags(data, self.reg8(Reg8::C).value().wrapping_add(1));
-    }
-
-    fn inner_ind_flags(&mut self) {
-        let data = self.get_data_from_pins();
-        self.inner_block_io_flags(data, self.reg8(Reg8::C).value().wrapping_sub(1));
-    }
-
-    fn inner_outi_flags(&mut self) {
-        // registers modification already done
-        let data = self.get_data_from_pins();
-        self.inner_block_io_flags(data, self.reg8(Reg8::L).value());
-    }
-
-    fn inner_outd_flags(&mut self) {
-        // registers modification already done
-        let data = self.get_data_from_pins();
-        self.inner_block_io_flags(data, self.reg8(Reg8::L).value());
-    }
-
-    /// Handle the loop for LDDR/LDIR
-    /// Return true when pc is modified
-    fn inner_bc_loop(&mut self) -> bool {
-        if self.bc() != 0 {
-            self.reg16_mut(Reg16::Pc).dec();
-            self.reg16_mut(Reg16::Pc).dec();
-            true
-        } else {
-            false
+    /// INIR, INDR, OTIR and OTDR go round again while B is not 0: PC back on the instruction,
+    /// one more microsecond.
+    fn block_io_repeat(&mut self) {
+        if self.b() != 0 {
+            self.pc.dec();
+            self.pc.dec();
+            self.next_state = MCycle::new_fake(1);
         }
     }
 }
