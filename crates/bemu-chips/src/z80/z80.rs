@@ -2894,8 +2894,7 @@ impl Chip for Z80 {
     fn execute_tick(&mut self) {
         // the end of an I/O cycle's T3: this clock's edge
         if std::mem::take(&mut self.output_ending) {
-            self.set_pin(Z80Pin::Neg_IORQ, true);
-            self.set_pin(Z80Pin::Neg_WR, true);
+            bemu_base::set_pins!(self, Z80Pin; Neg_IORQ => true, Neg_WR => true);
         }
         // (a clock driven without its falling edge, as the unit tests do: the input ends here)
         if std::mem::take(&mut self.input_ending) {
@@ -2993,8 +2992,7 @@ impl Z80 {
                 }
                 // the operand bytes are ordinary reads: /M1 stays high (Z80 peripherals, such as
                 // a CTC watching for RETI, tell the opcodes by it)
-                self.set_pin(Z80Pin::Neg_M1, !is_m1);
-                self.set_pin(Z80Pin::Neg_RFSH, true);
+                bemu_base::set_pins!(self, Z80Pin; Neg_M1 => !is_m1, Neg_RFSH => true);
 
                 self.next_state.inc_state();
             }
@@ -3004,19 +3002,16 @@ impl Z80 {
                     // nothing drives it): the low byte of an IM 2 vector, an IM 0 instruction
                     self.interrupt_vector = Some(self.get_data_from_pins());
                 }
-                self.set_pin(Z80Pin::Neg_RD, true);
                 let request = self.m1_request_pin();
                 self.set_pin(request, true);
-                self.set_pin(Z80Pin::Neg_M1, true);
-                self.set_pin(Z80Pin::Neg_RFSH, false);
+                bemu_base::set_pins!(self, Z80Pin; Neg_RD => true, Neg_M1 => true, Neg_RFSH => false);
                 self.set_address_on_pins(self.refresh_addr);
                 self.next_state.inc_state();
             }
             // Second step / may be delayed if wait is activated
             MCycle::FetchOpcode(TState::T2, nb, _) => {
-                self.set_pin(Z80Pin::Neg_RD, true);
-                self.set_pin(self.next_state.read_pin_type().unwrap(), true);
-                self.set_pin(Z80Pin::Neg_M1, true);
+                // (an opcode fetch requests with /MREQ)
+                bemu_base::set_pins!(self, Z80Pin; Neg_RD => true, Neg_MREQ => true, Neg_M1 => true);
 
                 let byte = self.get_data_from_pins();
                 match nb {
@@ -3057,10 +3052,8 @@ impl Z80 {
             }
 
             MCycle::InterruptM1(TState::T4) => {
-                self.set_pin(Z80Pin::Neg_MREQ, true);
                 // /M1 is only low during T1-T2 (already released in T2)
-                self.set_pin(Z80Pin::Neg_M1, true);
-                self.set_pin(Z80Pin::Neg_RFSH, true);
+                bemu_base::set_pins!(self, Z80Pin; Neg_MREQ => true, Neg_M1 => true, Neg_RFSH => true);
                 match self.interrupt_vector {
                     // IM 0: the byte on the bus is an instruction, executed where the program
                     // is. One without operand nor memory access runs there (the CPC+'s ASIC
@@ -3092,12 +3085,10 @@ impl Z80 {
             }
 
             MCycle::FetchOpcode(TState::T4, nb, prefix) => {
-                self.set_pin(Z80Pin::Neg_MREQ, true);
                 // /M1 is only low during T1-T2 (already released in T2): it
                 // used to be driven low again here and stay low through the
                 // instruction's following memory/I-O cycles.
-                self.set_pin(Z80Pin::Neg_M1, true);
-                self.set_pin(Z80Pin::Neg_RFSH, true);
+                bemu_base::set_pins!(self, Z80Pin; Neg_MREQ => true, Neg_M1 => true, Neg_RFSH => true);
 
                 if (nb == 0 && !prefix.is_for_indexed_opcode())
                     || (nb == 1 && prefix.is_for_indexed_opcode())
@@ -3171,8 +3162,7 @@ impl Z80 {
 
                 // (an input: /IORQ and /RD on T2)
                 if !self.next_state.is_input() {
-                    self.off(self.next_state.read_pin_type().unwrap());
-                    self.off(Z80Pin::Neg_RD);
+                    bemu_base::set_pins!(self, Z80Pin; Neg_MREQ => false, Neg_RD => false);
                 }
                 self.next_state.inc_state();
             }
@@ -3181,14 +3171,12 @@ impl Z80 {
                 //  dbg!("DATA={:x}", byte);
                 self.store_currently_read_byte(byte, nb);
 
-                self.on(self.next_state.read_pin_type().unwrap());
-                self.on(Z80Pin::Neg_RD);
+                bemu_base::set_pins!(self, Z80Pin; Neg_MREQ => true, Neg_RD => true);
                 self.next_state.inc_state();
             }
             // an input holds IORQ and /RD until the data bus is latched, at the end of its T3
             MCycle::Input(TState::T2, _) => {
-                self.off(Z80Pin::Neg_IORQ);
-                self.off(Z80Pin::Neg_RD);
+                bemu_base::set_pins!(self, Z80Pin; Neg_IORQ => false, Neg_RD => false);
                 self.next_state.inc_state();
             }
             // the wait state of an I/O cycle (see `samples_wait`)
@@ -3215,8 +3203,7 @@ impl Z80 {
                 self.next_state.inc_state();
             }
             MCycle::Output(TState::T2, _nb) => {
-                self.off(Z80Pin::Neg_IORQ);
-                self.off(Z80Pin::Neg_WR);
+                bemu_base::set_pins!(self, Z80Pin; Neg_IORQ => false, Neg_WR => false);
                 self.next_state.inc_state();
             }
             // the wait state of an I/O cycle
@@ -3251,8 +3238,7 @@ impl Z80 {
                 if self.next_state.is_input() {
                     let byte = self.get_data_from_pins();
                     self.store_currently_read_byte(byte, nb);
-                    self.on(self.next_state.read_pin_type().unwrap());
-                    self.on(Z80Pin::Neg_RD);
+                    bemu_base::set_pins!(self, Z80Pin; Neg_IORQ => true, Neg_RD => true);
                 }
                 self.post_read_action();
 
@@ -3368,8 +3354,7 @@ impl Z80 {
         {
             {
                 if !self.next_state.is_output() {
-                    self.on(self.next_state.write_pin_type().unwrap());
-                    self.on(Z80Pin::Neg_WR);
+                    bemu_base::set_pins!(self, Z80Pin; Neg_MREQ => true, Neg_WR => true);
                 }
 
                 if nb == self.opcode_information.as_ref().unwrap().nb_bytes_to_write - 1 {
@@ -3434,12 +3419,10 @@ impl Z80 {
     fn reset_chip(&mut self) {
         self.pins = (0, 0).into();
 
-        self.set_pin(Z80Pin::Neg_MREQ, true);
-        self.set_pin(Z80Pin::Neg_IORQ, true);
-        self.set_pin(Z80Pin::Neg_WR, true);
-        self.set_pin(Z80Pin::Neg_RD, true);
-        self.set_pin(Z80Pin::Neg_M1, true);
-        self.set_pin(Z80Pin::Neg_RFSH, true);
+        bemu_base::set_pins!(self, Z80Pin;
+            Neg_MREQ => true, Neg_IORQ => true, Neg_WR => true,
+            Neg_RD => true, Neg_M1 => true, Neg_RFSH => true,
+        );
 
         self.next_state = MCycle::FetchOpcode(TState::T1, 0, OpcodePrefix::None);
         self.io_window = None;
