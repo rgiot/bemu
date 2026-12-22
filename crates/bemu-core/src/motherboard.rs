@@ -2353,6 +2353,11 @@ impl<V: VideoChips> Board<V> {
         if let Some(expansion) = &self.large_ram_expansion {
             ram_config = ram_config.with_expansion_high_bits(expansion.ram_bank_high_bits());
         }
+        MemoryConfig(self.rom_config(), ram_config)
+    }
+
+    /// The ROMs' configuration (see [`Self::memory_config`]).
+    fn rom_config(&self) -> RomConfig {
         // RMR2 (CPC+): the lower ROM's cartridge page and where it is (bits 4-3 at 3: at &0000,
         // the register page at &4000)
         let (lower_rom_page, lower_rom_quarter) = match self.video.ga_plus() {
@@ -2365,16 +2370,13 @@ impl<V: VideoChips> Board<V> {
             ),
             None => (0, 0),
         };
-        MemoryConfig(
-            RomConfig {
-                lower_rom: flag(self.video.ga_roms_paged().0),
-                upper_rom: flag(self.video.ga_roms_paged().1),
-                rom_number: self.rom_selector.upper_rom_number(),
-                lower_rom_page,
-                lower_rom_quarter,
-            },
-            ram_config,
-        )
+        RomConfig {
+            lower_rom: flag(self.video.ga_roms_paged().0),
+            upper_rom: flag(self.video.ga_roms_paged().1),
+            rom_number: self.rom_selector.upper_rom_number(),
+            lower_rom_page,
+            lower_rom_quarter,
+        }
     }
 
     /// Changes the rom configuration of the machine
@@ -3051,7 +3053,7 @@ impl<V: VideoChips> Board<V> {
     /// the RAM bank the PAL's pins select (no PAL on a 464: A15 and A14 go to the base 64K).
     /// Only `addr`'s quarter of the configuration is meant: the others are the registers'.
     fn cpu_memory_config(&self, addr: u16, rom: bool) -> MemoryConfig {
-        let MemoryConfig(roms, mut ram) = self.memory_config();
+        let roms = self.rom_config();
         let upper = addr >= 0xc000;
         let quarter = usize::from(addr >> 14);
         let mut bank = if self.ram_banking {
@@ -3066,8 +3068,13 @@ impl<V: VideoChips> Board<V> {
                 .with_expansion_high_bits(expansion.ram_bank_high_bits())
                 .0[0];
         }
-        debug_assert_eq!(bank, ram.0[quarter], "the PAL's pins and its MMR disagree at {addr:04X}");
-        ram.0[quarter] = bank;
+        debug_assert_eq!(
+            bank,
+            self.memory_config().1 .0[quarter],
+            "the PAL's pins and its MMR disagree at {addr:04X}"
+        );
+        // (the other quarters are not read)
+        let ram = RamConfig([bank; 4]);
         MemoryConfig(
             RomConfig {
                 lower_rom: flag(rom && !upper),
