@@ -82,6 +82,60 @@ macro_rules! inc_dec {
     }};
 }
 
+/// The register a `Reg16` names, as a reference or as a mutable one (`mut`): one list for both.
+macro_rules! reg16_select {
+    ($cpu:ident, $register:expr $(, $mutable:tt)?) => {
+        match $register {
+            Reg16::Af => &$($mutable)? $cpu.af,
+            Reg16::Hl => &$($mutable)? $cpu.hl,
+            Reg16::De => &$($mutable)? $cpu.de,
+            Reg16::Bc => &$($mutable)? $cpu.bc,
+            Reg16::Wz => &$($mutable)? $cpu.wz,
+
+            Reg16::Af2 => &$($mutable)? $cpu.af2,
+            Reg16::Hl2 => &$($mutable)? $cpu.hl2,
+            Reg16::De2 => &$($mutable)? $cpu.de2,
+            Reg16::Bc2 => &$($mutable)? $cpu.bc2,
+
+            Reg16::Ix => &$($mutable)? $cpu.ix,
+            Reg16::Iy => &$($mutable)? $cpu.iy,
+            Reg16::Pc => &$($mutable)? $cpu.pc,
+            Reg16::Sp => &$($mutable)? $cpu.sp,
+        }
+    };
+}
+
+/// The 16-bit registers by their name: for each, the method that reads it and, when one is
+/// given, the method that sets it.
+macro_rules! reg16_accessors {
+    ($($register:ident: $get:ident $(, $set:ident)?;)*) => {
+        impl Z80 {$(
+            #[inline]
+            pub fn $get(&self) -> u16 {
+                self.reg16(Reg16::$register).value()
+            }
+            $(
+                #[inline]
+                pub fn $set(&mut self, value: u16) {
+                    self.reg16_mut(Reg16::$register).set(value)
+                }
+            )?
+        )*}
+    };
+}
+
+/// The 8-bit registers by their name: the method that reads each.
+macro_rules! reg8_getters {
+    ($($register:ident: $get:ident;)*) => {
+        impl Z80 {$(
+            #[inline]
+            pub fn $get(&self) -> u8 {
+                self.reg8(Reg8::$register).value()
+            }
+        )*}
+    };
+}
+
 // http://www.z80.info/zinout.htm#Z80CPU
 #[allow(non_camel_case_types)]
 #[derive(Copy, Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -1432,43 +1486,11 @@ impl Z80 {
 
     /// Get the appropriate (inner) 16bits register in a mutable state
     pub fn reg16_mut(&mut self, reg: Reg16) -> &mut Register16 {
-        match reg {
-            Reg16::Af => &mut self.af,
-            Reg16::Hl => &mut self.hl,
-            Reg16::De => &mut self.de,
-            Reg16::Bc => &mut self.bc,
-            Reg16::Wz => &mut self.wz,
-
-            Reg16::Af2 => &mut self.af2,
-            Reg16::Hl2 => &mut self.hl2,
-            Reg16::De2 => &mut self.de2,
-            Reg16::Bc2 => &mut self.bc2,
-
-            Reg16::Ix => &mut self.ix,
-            Reg16::Iy => &mut self.iy,
-            Reg16::Pc => &mut self.pc,
-            Reg16::Sp => &mut self.sp,
-        }
+        reg16_select!(self, reg, mut)
     }
 
     pub fn reg16(&self, reg: Reg16) -> &Register16 {
-        match reg {
-            Reg16::Af => &self.af,
-            Reg16::Hl => &self.hl,
-            Reg16::De => &self.de,
-            Reg16::Bc => &self.bc,
-            Reg16::Wz => &self.wz,
-
-            Reg16::Af2 => &self.af2,
-            Reg16::Hl2 => &self.hl2,
-            Reg16::De2 => &self.de2,
-            Reg16::Bc2 => &self.bc2,
-
-            Reg16::Ix => &self.ix,
-            Reg16::Iy => &self.iy,
-            Reg16::Pc => &self.pc,
-            Reg16::Sp => &self.sp,
-        }
+        reg16_select!(self, reg)
     }
 
     pub fn reg8_mut(&mut self, reg: Reg8) -> &mut Register8 {
@@ -1829,69 +1851,6 @@ impl Z80 {
             && info.nb_bytes_to_write == 0
     }
 
-    pub fn pc(&self) -> u16 {
-        self.reg16(Reg16::Pc).value()
-    }
-    pub fn sp(&self) -> u16 {
-        self.reg16(Reg16::Sp).value()
-    }
-    pub fn af(&self) -> u16 {
-        self.reg16(Reg16::Af).value()
-    }
-    pub fn af2(&self) -> u16 {
-        self.reg16(Reg16::Af2).value()
-    }
-    pub fn bc(&self) -> u16 {
-        self.reg16(Reg16::Bc).value()
-    }
-    pub fn de(&self) -> u16 {
-        self.reg16(Reg16::De).value()
-    }
-    pub fn hl(&self) -> u16 {
-        self.reg16(Reg16::Hl).value()
-    }
-    pub fn ix(&self) -> u16 {
-        self.reg16(Reg16::Ix).value()
-    }
-    pub fn iy(&self) -> u16 {
-        self.reg16(Reg16::Iy).value()
-    }
-
-    pub fn a(&self) -> u8 {
-        self.reg8(Reg8::A).value()
-    }
-    pub fn b(&self) -> u8 {
-        self.reg8(Reg8::B).value()
-    }
-    pub fn d(&self) -> u8 {
-        self.reg8(Reg8::D).value()
-    }
-    pub fn h(&self) -> u8 {
-        self.reg8(Reg8::H).value()
-    }
-    pub fn ixh(&self) -> u8 {
-        self.reg8(Reg8::Ixh).value()
-    }
-    pub fn iyh(&self) -> u8 {
-        self.reg8(Reg8::Iyh).value()
-    }
-
-    pub fn c(&self) -> u8 {
-        self.reg8(Reg8::C).value()
-    }
-    pub fn e(&self) -> u8 {
-        self.reg8(Reg8::E).value()
-    }
-    pub fn l(&self) -> u8 {
-        self.reg8(Reg8::L).value()
-    }
-    pub fn x(&self) -> u8 {
-        self.reg8(Reg8::Ixl).value()
-    }
-    pub fn y(&self) -> u8 {
-        self.reg8(Reg8::Iyl).value()
-    }
-
     pub fn iff1(&self) -> bool {
         self.iff1
     }
@@ -2091,37 +2050,36 @@ impl MemptrInputs {
     }
 }
 
-/// Set registers value
-impl Z80 {
-    pub fn set_pc(&mut self, value: u16) {
-        self.reg16_mut(Reg16::Pc).set(value)
-    }
-    pub fn set_sp(&mut self, value: u16) {
-        self.reg16_mut(Reg16::Sp).set(value)
-    }
-    pub fn set_af(&mut self, value: u16) {
-        self.reg16_mut(Reg16::Af).set(value)
-    }
-    pub fn set_bc(&mut self, value: u16) {
-        self.reg16_mut(Reg16::Bc).set(value)
-    }
-    pub fn set_de(&mut self, value: u16) {
-        self.reg16_mut(Reg16::De).set(value)
-    }
-    pub fn set_hl(&mut self, value: u16) {
-        self.reg16_mut(Reg16::Hl).set(value)
-    }
-    pub fn set_ix(&mut self, value: u16) {
-        self.reg16_mut(Reg16::Ix).set(value)
-    }
-    pub fn set_iy(&mut self, value: u16) {
-        self.reg16_mut(Reg16::Iy).set(value)
-    }
+reg16_accessors! {
+    Pc: pc, set_pc;
+    Sp: sp, set_sp;
+    Af: af, set_af;
+    Af2: af2;
+    Bc: bc, set_bc;
+    De: de, set_de;
+    Hl: hl, set_hl;
+    Ix: ix, set_ix;
+    Iy: iy, set_iy;
+}
 
+reg8_getters! {
+    A: a;
+    B: b;
+    D: d;
+    H: h;
+    Ixh: ixh;
+    Iyh: iyh;
+    C: c;
+    E: e;
+    L: l;
+    Ixl: x;
+    Iyl: y;
+}
+
+impl Z80 {
     pub(crate) fn set_a(&mut self, value: u8) {
         self.reg16_mut(Reg16::Af).high_mut().set(value)
     }
-
 }
 
 impl AddressChip for Z80 {
