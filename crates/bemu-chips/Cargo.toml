@@ -36,6 +36,10 @@ cpclib = { path = "../../../rust.cpcdemotools/cpclib", default-features = false 
 cpclib-tokens = { path = "../../../rust.cpcdemotools/cpclib-tokens", default-features = false }
 cpclib-asm = { path = "../../../rust.cpcdemotools/cpclib-asm", default-features = false }
 
+# build.rs compiles the Z80's own plain data types (src/z80/opcodes.rs), which derive serde
+[build-dependencies]
+serde = { version = "1", features = ["derive"] }
+
 [dev-dependencies]
 # the fixtures of the Gate Array's conformance tests are gzipped
 flate2 = "1"

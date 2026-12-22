@@ -1,7 +1,7 @@
 //! This module contains all that can help to manage the variuous states of the CPU
 use lazy_static::lazy_static;
 //use cpclib_asm::preamble::*;
-use super::{Reg16, Reg8, Z80Pin};
+use super::{OpcodePrefix, Reg16, Reg8, Z80Pin};
 use cpclib_asm::preamble::{DataAccess, DataAccessElem, Expr, ListingElement, Mnemonic, Token};
 
 /// Provide all the information needed by the CPU to properly execute the instruction
@@ -441,22 +441,6 @@ pub enum TState {
     T4,
 }
 
-/// This enumeration aims at helping to treat the
-/// prefixed operations
-#[derive(Debug, PartialEq, Copy, Clone)]
-/// TODO modify for multiprefix opcodes
-#[derive(Default, serde::Serialize, serde::Deserialize)]
-pub enum OpcodePrefix {
-    #[default]
-    None,
-    Dd,
-    Fd,
-    Cb,
-    Ed,
-    DdCb,
-    FdCb,
-}
-
 /// serde for the opcode under way: its prefix and its byte, which find it again in the tables.
 pub(crate) mod opcode_key {
     use super::*;
@@ -617,24 +601,7 @@ impl OpcodeInformation {
     }
 }
 
-impl From<u8> for OpcodePrefix {
-    fn from(value: u8) -> Self {
-        match value {
-            0xcb => Self::Cb,
-            0xdd => Self::Dd,
-            0xed => Self::Ed,
-            0xfd => Self::Fd,
-            _ => Self::None,
-        }
-    }
-}
-
 impl OpcodePrefix {
-
-    /// Return true for 4 bytes opcode where penultimate byte is the index
-    pub(crate) fn is_for_indexed_opcode(&self) -> bool {
-        matches!(self, OpcodePrefix::DdCb | OpcodePrefix::FdCb)
-    }
     /// Get the opcode information from the LUT
     pub(crate) fn opcode_information(&self, opcode: u8) -> &'static OpcodeInformation {
         let table: &[OpcodeInformation; 256] = match self {

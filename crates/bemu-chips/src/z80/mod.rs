@@ -4,6 +4,8 @@ pub mod decoder;
 mod disassembled;
 pub use disassembled::DisassembledInstruction;
 mod registers;
+mod cycles;
+mod opcodes;
 mod registers_identifiers;
 mod states;
 mod tstates;
@@ -15,5 +17,6 @@ mod bench;
 
 pub use registers::*;
 pub use registers_identifiers::*;
+pub use opcodes::*;
 pub use states::*;
 pub use z80::*;

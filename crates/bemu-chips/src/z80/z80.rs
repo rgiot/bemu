@@ -9,6 +9,7 @@ use crate::z80::arithmetic::sl1;
 use crate::z80::arithmetic::sla;
 use crate::z80::arithmetic::sra;
 use crate::z80::arithmetic::srl;
+use crate::z80::opcodes::*;
 use crate::z80::registers::*;
 use crate::z80::registers_identifiers::*;
 use crate::z80::states::*;
