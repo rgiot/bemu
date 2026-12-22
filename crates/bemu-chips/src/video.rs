@@ -451,6 +451,34 @@ pub trait VideoChips:
     #[inline]
     fn cancel_r52_interrupt(&mut self) {}
 
+    // The CPC+'s ASIC on the board's wires: these do nothing on the other boards. Inside the
+    // ASIC, its parts (Gate Array, CRTC, PPI, DMA, register page) share what they know; from the
+    // outside it sees only pins: the Z80's, the PSG's it drives.
+
+    /// The ASIC samples the Z80's pins on each of the Z80's clocks (see
+    /// `asic::Asic::watch_io` and `asic::Asic::watch_bus`).
+    #[inline]
+    fn watch_z80_clock(&mut self, _cpu: &crate::z80::Z80) {}
+
+    /// The ASIC samples its Gate Array's interrupt request while the Z80 is not acknowledging
+    /// one (see `asic::Asic::note_ga_interrupt`).
+    #[inline]
+    fn watch_z80_acknowledge(&mut self, _cpu: &crate::z80::Z80) {}
+
+    /// The ASIC's PPI has driven the PSG's control and data pins: the ASIC keeps the address
+    /// latched, for its DMA (see `asic::Asic::psg_address_latched`).
+    #[inline]
+    fn watch_psg_pins(&mut self, _psg: &crate::psg::Psg) {}
+
+    /// Before the CRTC's character: inside the ASIC, its CRTC takes the vertical soft scroll and
+    /// the split from the registers.
+    #[inline]
+    fn wire_asic_crtc(&mut self) {}
+
+    /// The Z80 wrote `byte` at `addr` in the CPC+'s register page.
+    #[inline]
+    fn write_register_page(&mut self, _addr: u16, _byte: u8) {}
+
     /// What the monitor shows now.
     #[inline]
     fn rgb_levels(&self) -> RgbLevels {
@@ -724,6 +752,57 @@ impl VideoChips for PlusAsic {
     #[inline]
     fn cancel_r52_interrupt(&mut self) {
         self.ga.cancel_r52_interrupt();
+    }
+
+    #[inline]
+    fn watch_z80_clock(&mut self, cpu: &crate::z80::Z80) {
+        use crate::z80::Z80Pin;
+        self.asic.watch_io(
+            cpu.get_pin(Z80Pin::Neg_IORQ),
+            cpu.get_pin(Z80Pin::Neg_M1),
+            cpu.get_pin(Z80Pin::A11),
+        );
+        if let Some(plus) = self.ga.plus_mut() {
+            // (the lock opens the register page and RMR2 to the Gate Array of the ASIC)
+            if self.asic.watch_bus(cpu, plus.video.bus_value) {
+                plus.video.unlocked = self.asic.unlocked();
+            }
+        }
+    }
+
+    #[inline]
+    fn watch_z80_acknowledge(&mut self, cpu: &crate::z80::Z80) {
+        use crate::z80::Z80Pin;
+        if cpu.get_pin(Z80Pin::Neg_M1) || cpu.get_pin(Z80Pin::Neg_IORQ) {
+            self.asic.note_ga_interrupt(!self.ga.get_pin(GaPin::Neg_INT));
+        }
+    }
+
+    #[inline]
+    fn watch_psg_pins(&mut self, psg: &crate::psg::Psg) {
+        use crate::psg::PsgPin;
+        if psg.get_pin(PsgPin::BDIR) && psg.get_pin(PsgPin::BC1) {
+            self.asic.psg_address_latched(psg.byte_on_pins(PsgPin::DA0));
+        }
+    }
+
+    #[inline]
+    fn wire_asic_crtc(&mut self) {
+        if let Some(plus) = self.ga.plus() {
+            self.crtc.set_plus_vertical_scroll(plus.video.sscr >> 4);
+        }
+        self.crtc.set_plus_split(self.asic.split());
+    }
+
+    #[inline]
+    fn write_register_page(&mut self, addr: u16, byte: u8) {
+        if let Some(plus) = self.ga.plus_mut() {
+            self.asic.write(&mut plus.video, addr, byte);
+        }
+        // (a PRI set to a line cancels the Gate Array's pending interrupt: inside the ASIC)
+        if addr == 0x6800 && byte != 0 {
+            self.ga.cancel_r52_interrupt();
+        }
     }
 
     fn for_crtc(_crtc_type: CrtcType) -> Self {

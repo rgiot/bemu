@@ -9,7 +9,10 @@
 //! "Extra CPC Plus Hardware Information" (tests on a real 6128+), Quasar CPC's ASIC articles
 //! (OffseT, SNN, Zik).
 
+use bemu_base::chip::{Chip, ReadDataChip};
+
 use crate::memory::Bank;
+use crate::z80::{Z80Pin, Z80};
 
 /// A ROM cartridge: up to 32 pages of 16K (a 512K EPROM). A smaller EPROM leaves its upper
 /// address lines unconnected: its pages repeat.
@@ -285,6 +288,14 @@ pub struct Asic {
     /// on the Z80's pins.
     #[serde(default)]
     io_hold_changed: bool,
+    /// The Z80's control and address pins as the ASIC sampled them on the Z80's last clock
+    /// (see [`Self::watch_bus`]): all high until it first sees them.
+    #[serde(default = "idle_z80_bus")]
+    z80_bus: u64,
+    /// The interrupt vector the ASIC drives on the data bus during an acknowledge (see
+    /// [`Self::vector`]).
+    #[serde(default)]
+    vector: u8,
 }
 
 impl Default for Asic {
@@ -319,6 +330,8 @@ impl Default for Asic {
             iorq_seen: false,
             dma_us_latched: None,
             io_hold_changed: false,
+            z80_bus: idle_z80_bus(),
+            vector: 0,
         }
     }
 }
@@ -508,31 +521,71 @@ impl Asic {
         })
     }
 
+    /// The ASIC watches the Z80's pins after each of its clocks (it is wired to all of them on a
+    /// CPC+) and finds the Z80's bus cycles there itself, comparing them with its sample of the
+    /// clock before:
+    /// - a cycle ends when /MREQ or /IORQ rises: an opcode fetch (/M1 low, /RFSH high, its byte
+    ///   still on the data bus: the Z80 drives nothing there in the refresh that follows), a
+    ///   memory read or write, an I/O (see [`Self::bus_cycle`]). A refresh (/RFSH low) and an
+    ///   acknowledge (/IORQ with /M1) are not cycles to it;
+    /// - an acknowledge begins when /IORQ falls with /M1 low: the ASIC works out its vector
+    ///   then, from the address bus (the Z80's PC) and the cycles before, and drives it on the
+    ///   data bus (see [`Self::vector`]);
+    /// - an I/O to the CRTC's select register (A14, A9 and A8 low) ends: the lock hears the
+    ///   byte, the Z80's for an OUT, `bus_value` (what the ASIC itself puts on the bus, see
+    ///   `AsicVideo::bus_value`) for an IN.
+    ///
+    /// Returns whether the lock changed. (The board used to tell the ASIC each cycle as it
+    /// served it: the cycles come in the same order, a T-state or two later, which nothing of
+    /// the ASIC times.)
+    pub fn watch_bus(&mut self, cpu: &Z80, bus_value: u8) -> bool {
+        const MREQ: u64 = Z80Pin::Neg_MREQ as u64;
+        const IORQ: u64 = Z80Pin::Neg_IORQ as u64;
+        const M1: u64 = Z80Pin::Neg_M1 as u64;
+        const RFSH: u64 = Z80Pin::Neg_RFSH as u64;
+        const WR: u64 = Z80Pin::Neg_WR as u64;
+        const RD: u64 = Z80Pin::Neg_RD as u64;
+        const CRTC_SELECT: u64 = Z80Pin::A14 as u64 | Z80Pin::A9 as u64 | Z80Pin::A8 as u64;
+        let (before, now) = (self.z80_bus, cpu.pins_buffer().1);
+        self.z80_bus = now;
+        let rose = !before & now;
+        let fell = before & !now;
+        let mut lock_changed = false;
+        if fell & IORQ != 0 && now & M1 == 0 {
+            self.vector = self.acknowledge(now & Z80Pin::A13 as u64 != 0);
+        }
+        if rose & MREQ != 0 && before & RFSH != 0 {
+            let opcode = before & M1 == 0;
+            self.bus_cycle(opcode.then(|| cpu.get_data_from_pins()));
+        } else if rose & IORQ != 0 && before & M1 != 0 {
+            self.bus_cycle(None);
+            if before & CRTC_SELECT == 0 {
+                if before & WR == 0 {
+                    lock_changed = self.crtc_select_written(cpu.get_data_from_pins());
+                } else if before & RD == 0 {
+                    lock_changed = self.crtc_select_written(bus_value);
+                }
+            }
+        }
+        lock_changed
+    }
+
+    /// The vector the ASIC drives on the data bus during the acknowledge it last saw begin
+    /// (see [`Self::watch_bus`] and [`Self::acknowledge`]).
+    pub fn vector(&self) -> u8 {
+        self.vector
+    }
+
     /// The Gate Array's interrupt request, sampled outside the acknowledge cycles (the Gate
     /// Array drops it as soon as the acknowledge begins).
     pub fn note_ga_interrupt(&mut self, requested: bool) {
         self.ga_interrupt = requested;
     }
 
-    /// An interrupt acknowledge: the vector the ASIC puts on the bus (IVR's bits 7-3, then the
-    /// source: raster 6, DMA 0 4, DMA 1 2, DMA 2 0 - "Extra CPC Plus Hardware Information"), the
-    /// raster first, then DMA 2 down to 0. A DMA interrupt is cleared by it when IVR's bit 0 is
-    /// clear.
-    ///
-    /// The vectored interrupt bug (CPCWiki "Plus Vectored Interrupt Bug", gerald's logic analyser):
-    /// with the interrupted code where A13=0, the ASIC sees two acknowledges and the second one
-    /// gets DMA channel 0's vector (4) instead of the raster's; with A13=1 (`pc` bit 13 set) it
-    /// does not happen, nor after a one-byte instruction without a memory access, HALT included.
-    /// FlowLIB (the CRTC 3 demo) checks all three to tell a real Plus from an emulator.
-    /// Not modelled, from the same page: with IVR bit 0 clear it can hit DMA interrupts too.
-    ///
-    /// `pc` is the address bus during the acknowledge (the Z80 puts its PC there). The ASIC
-    /// knows the one-byte instruction from the bus alone: the cycle before the acknowledge was
-    /// an opcode fetch, not preceded by the fetch of a prefix (see [`Self::bus_cycle`]).
     /// A bus cycle of the Z80 as the ASIC sees it on its pins: `Some(byte)` for an opcode fetch
     /// (/M1, /MREQ and /RD low, the byte on the data bus), `None` for a memory read or write and
     /// for an I/O. The refresh and the acknowledge are not told.
-    pub fn bus_cycle(&mut self, fetched: Option<u8>) {
+    fn bus_cycle(&mut self, fetched: Option<u8>) {
         self.last_fetch = match fetched {
             Some(byte) => (
                 true,
@@ -543,11 +596,26 @@ impl Asic {
         };
     }
 
-    pub fn acknowledge(&mut self, pc: u16) -> u8 {
+    /// An interrupt acknowledge: the vector the ASIC puts on the bus (IVR's bits 7-3, then the
+    /// source: raster 6, DMA 0 4, DMA 1 2, DMA 2 0 - "Extra CPC Plus Hardware Information"), the
+    /// raster first, then DMA 2 down to 0. A DMA interrupt is cleared by it when IVR's bit 0 is
+    /// clear.
+    ///
+    /// The vectored interrupt bug (CPCWiki "Plus Vectored Interrupt Bug", gerald's logic analyser):
+    /// with the interrupted code where A13=0, the ASIC sees two acknowledges and the second one
+    /// gets DMA channel 0's vector (4) instead of the raster's; with A13=1 it
+    /// does not happen, nor after a one-byte instruction without a memory access, HALT included.
+    /// FlowLIB (the CRTC 3 demo) checks all three to tell a real Plus from an emulator.
+    /// Not modelled, from the same page: with IVR bit 0 clear it can hit DMA interrupts too.
+    ///
+    /// `a13` is the address bus's A13 during the acknowledge (the Z80 puts its PC there). The ASIC
+    /// knows the one-byte instruction from the bus alone: the cycle before the acknowledge was
+    /// an opcode fetch, not preceded by the fetch of a prefix (see [`Self::bus_cycle`]).
+    fn acknowledge(&mut self, a13: bool) -> u8 {
         let spared = self.last_fetch.0 && !self.last_fetch.2;
         let source = if self.ga_interrupt {
             self.raster_acknowledged = true;
-            if spared || pc & 0x2000 != 0 {
+            if spared || a13 {
                 6
             } else {
                 4
@@ -927,13 +995,15 @@ impl Asic {
         let dma = &mut self.dma[channel];
         let kind = (instruction >> 12) & 7;
         if kind == 0 {
-            // the ASIC drives the PSG's own bus: the register's address, the value, then the
-            // address the CPU had latched (its selection stays)
-            use crate::psg::BusControl;
-            psg.bus_cycle(BusControl::LatchAddress, (instruction >> 8) as u8 & 0x0f);
-            psg.bus_cycle(BusControl::Write, instruction as u8);
-            psg.bus_cycle(BusControl::LatchAddress, self.psg_address);
-            psg.bus_cycle(BusControl::Inactive, 0xff);
+            // the ASIC drives the PSG's pins (its PPI's, which the CPU's cycles go through too):
+            // the register's address, the value, then the address the CPU had latched (its
+            // selection stays), the bus left inactive. The four cycles take the PSG in the
+            // microsecond the instruction runs in: it acts on each as its pins move (the board
+            // drives the PPI's lines again on its next tick, see `Motherboard::sync_psg`).
+            drive_psg(psg, true, true, (instruction >> 8) as u8 & 0x0f);
+            drive_psg(psg, true, false, instruction as u8);
+            drive_psg(psg, true, true, self.psg_address);
+            drive_psg(psg, false, false, 0xff);
             return;
         }
         let argument = instruction & 0x0fff;
@@ -1588,7 +1658,7 @@ mod test {
         assert_eq!(psg.register(0), 0x42);
         assert_eq!(lines, 7, "LOAD, REPEAT, (LOAD, LOOP) twice, INT|STOP");
         assert!(asic.dma_interrupt());
-        assert_eq!(asic.acknowledge(0x2000) & 7, 4, "channel 0's vector");
+        assert_eq!(asic.acknowledge(true) & 7, 4, "channel 0's vector");
         assert!(
             !asic.dma_interrupt(),
             "cleared by the acknowledge, IVR bit 0 being clear"
@@ -1754,16 +1824,91 @@ mod test {
         asic.write(&mut video, 0x6805, 0x40);
         asic.note_ga_interrupt(true);
         asic.bus_cycle(None);
-        assert_eq!(asic.acknowledge(0x2345), 0x46);
-        assert_eq!(asic.acknowledge(0x1345), 0x44);
+        assert_eq!(asic.acknowledge(true), 0x46);
+        assert_eq!(asic.acknowledge(false), 0x44);
         asic.bus_cycle(Some(0x76));
-        assert_eq!(asic.acknowledge(0x1345), 0x46, "after a HALT");
+        assert_eq!(asic.acknowledge(false), 0x46, "after a HALT");
         asic.bus_cycle(Some(0xed));
         asic.bus_cycle(Some(0x44));
-        assert_eq!(asic.acknowledge(0x1345), 0x44, "after a NEG: two bytes");
+        assert_eq!(asic.acknowledge(false), 0x44, "after a NEG: two bytes");
         asic.bus_cycle(Some(0x3e));
         asic.bus_cycle(None);
-        assert_eq!(asic.acknowledge(0x1345), 0x44, "after a LD A,n: an operand read");
+        assert_eq!(asic.acknowledge(false), 0x44, "after a LD A,n: an operand read");
+    }
+
+    use bemu_base::chip::WriteDataChip;
+
+    /// One clock of the Z80 as the ASIC sees it: the control pins in `low` low (the others
+    /// high), `a` on the address bus's A8, A9, A13 and A14, `data` on the data bus.
+    fn z80_clock(asic: &mut Asic, cpu: &mut Z80, low: &[Z80Pin], a: u16, data: u8) -> bool {
+        use Z80Pin::*;
+        for pin in [Neg_MREQ, Neg_IORQ, Neg_M1, Neg_RFSH, Neg_RD, Neg_WR] {
+            cpu.set_pin(pin, !low.contains(&pin));
+        }
+        for (pin, bit) in [(A8, 8), (A9, 9), (A13, 13), (A14, 14)] {
+            cpu.set_pin(pin, a >> bit & 1 != 0);
+        }
+        cpu.set_data_on_pins(data);
+        asic.watch_bus(cpu, 0x79)
+    }
+
+    /// An opcode fetch and its refresh.
+    fn fetch(asic: &mut Asic, cpu: &mut Z80, opcode: u8) {
+        use Z80Pin::*;
+        z80_clock(asic, cpu, &[Neg_M1, Neg_MREQ, Neg_RD], 0, opcode);
+        z80_clock(asic, cpu, &[Neg_RFSH], 0, opcode);
+        z80_clock(asic, cpu, &[Neg_RFSH, Neg_MREQ], 0, opcode);
+        z80_clock(asic, cpu, &[], 0, opcode);
+    }
+
+    /// An interrupt acknowledge with `pc` on the address bus: the vector the ASIC drives.
+    fn acknowledge(asic: &mut Asic, cpu: &mut Z80, pc: u16) -> u8 {
+        use Z80Pin::*;
+        z80_clock(asic, cpu, &[Neg_M1], pc, 0xff);
+        z80_clock(asic, cpu, &[Neg_M1, Neg_IORQ], pc, 0xff);
+        z80_clock(asic, cpu, &[], pc, 0xff);
+        asic.vector()
+    }
+
+    #[test]
+    fn the_asic_finds_the_z80s_bus_cycles_on_its_pins() {
+        use Z80Pin::*;
+        let mut asic = Asic::default();
+        let mut video = AsicVideo::default();
+        let mut cpu = Z80::default();
+        asic.write(&mut video, 0x6805, 0x40);
+        asic.note_ga_interrupt(true);
+        // a memory read (LD A,(HL)'s): not an opcode fetch
+        z80_clock(&mut asic, &mut cpu, &[Neg_MREQ, Neg_RD], 0, 0x12);
+        z80_clock(&mut asic, &mut cpu, &[], 0, 0x12);
+        assert_eq!(acknowledge(&mut asic, &mut cpu, 0x2345), 0x46);
+        assert_eq!(acknowledge(&mut asic, &mut cpu, 0x1345), 0x44);
+        fetch(&mut asic, &mut cpu, 0x76);
+        assert_eq!(acknowledge(&mut asic, &mut cpu, 0x1345), 0x46, "after a HALT");
+        fetch(&mut asic, &mut cpu, 0xed);
+        fetch(&mut asic, &mut cpu, 0x44);
+        assert_eq!(acknowledge(&mut asic, &mut cpu, 0x1345), 0x44, "after a NEG: two bytes");
+        fetch(&mut asic, &mut cpu, 0x00);
+        // an OUT: an I/O cycle
+        z80_clock(&mut asic, &mut cpu, &[Neg_IORQ, Neg_WR], 0x7f00, 0x8d);
+        z80_clock(&mut asic, &mut cpu, &[], 0x7f00, 0x8d);
+        assert_eq!(acknowledge(&mut asic, &mut cpu, 0x1345), 0x44, "after an OUT");
+    }
+
+    #[test]
+    fn the_lock_hears_the_crtc_select_writes_on_the_z80s_pins() {
+        use Z80Pin::*;
+        let mut asic = Asic::default();
+        let mut cpu = Z80::default();
+        let mut changed = false;
+        for byte in [0x00, 0x55, 0x00].into_iter().chain(UNLOCK_SEQUENCE) {
+            // OUT (C),r to &BC00, then to the Gate Array (&7Fxx: A14 high), which it ignores
+            z80_clock(&mut asic, &mut cpu, &[Neg_IORQ, Neg_WR], 0xbc00, byte);
+            changed |= z80_clock(&mut asic, &mut cpu, &[], 0xbc00, byte);
+            z80_clock(&mut asic, &mut cpu, &[Neg_IORQ, Neg_WR], 0x7f00, 0);
+            z80_clock(&mut asic, &mut cpu, &[], 0x7f00, 0);
+        }
+        assert!(changed && asic.unlocked());
     }
 
     #[test]
@@ -1852,6 +1997,19 @@ mod test {
             "line 0's HSYNC ending on its last character still meets line 1: {hcc}"
         );
     }
+}
+
+/// One bus cycle of the PSG, by its pins: BDIR, BC1 and DA0-7, the PSG acting on them.
+fn drive_psg(psg: &mut crate::psg::Psg, bdir: bool, bc1: bool, data: u8) {
+    use crate::psg::PsgPin;
+    psg.set_pin(PsgPin::BDIR, bdir);
+    psg.set_pin(PsgPin::BC1, bc1);
+    psg.set_byte_on_pins(PsgPin::DA0, data);
+    psg.tick();
+}
+
+fn idle_z80_bus() -> u64 {
+    u64::MAX
 }
 
 fn no_psg_address() -> u8 {

@@ -17,7 +17,7 @@ use bemu_input::keyboard::KeyboardMatrix;
 use bemu_chips::memory::*;
 use bemu_chips::pal::*;
 use bemu_chips::ppi::*;
-use bemu_chips::psg::{AudioConfig, BusControl, Psg, PsgPin};
+use bemu_chips::psg::{AudioConfig, Psg, PsgPin};
 use bemu_chips::z80::*;
 
 use std::fmt;
@@ -1161,20 +1161,6 @@ impl<V: VideoChips> Board<V> {
         self.restart();
     }
 
-    /// The CPC+ ASIC watches the Z80's pins on each of its clocks, as the Z80 leaves them: it
-    /// pulls /WAIT (wired with the Gate Array's READY, see `sync_chips_pins`) on an I/O cycle to
-    /// the PPI while a DMA LOAD has the PSG, and does not select its PPI from the tick /IORQ
-    /// falls (see [`bemu_chips::asic::Asic::watch_io`]).
-    fn asic_watches_io(&mut self) {
-        if let Some(asic) = self.video.plus_asic_mut() {
-            asic.watch_io(
-                self.cpu.get_pin(Z80Pin::Neg_IORQ),
-                self.cpu.get_pin(Z80Pin::Neg_M1),
-                self.cpu.get_pin(Z80Pin::A11),
-            );
-        }
-    }
-
     /// A memory write of the CPU reaches memory (and the debugger's bus log).
     /// The CPU's memory write of `byte` at `addr` lands (in the CPC's memory unless a card
     /// `taken` it).
@@ -1307,12 +1293,7 @@ impl<V: VideoChips> Board<V> {
                     crtc.execute_tick();
                 }
             }
-            if let Some(scroll) = self.video.ga_plus().map(|plus| plus.sscr >> 4) {
-                self.video.crtc_mut().set_plus_vertical_scroll(scroll);
-            }
-            if let Some(split) = self.video.plus_asic().map(|asic| asic.split()) {
-                self.video.crtc_mut().set_plus_split(split);
-            }
+            self.video.wire_asic_crtc();
             self.video.crtc_mut().tick(); // Virtually uses 16 cycles
             // the CPC+: raster interrupt, DMA, split (the DMA reads the base 64K)
             if let Some((asic, crtc)) = self.video.plus_asic_and_crtc() {
@@ -1362,12 +1343,7 @@ impl<V: VideoChips> Board<V> {
             printer.set_pin(PrinterPin::CLK, clk);
             printer.tick();
         }
-        let int = !self.video.ga_int_n();
-        if let Some(asic) = self.video.plus_asic_mut() {
-            if self.cpu.get_pin(Z80Pin::Neg_M1) || self.cpu.get_pin(Z80Pin::Neg_IORQ) {
-                asic.note_ga_interrupt(int);
-            }
-        }
+        self.video.watch_z80_acknowledge(&self.cpu);
         if self.ram_banking {
             self.pal.tick();
         }
@@ -1391,7 +1367,10 @@ impl<V: VideoChips> Board<V> {
         }
         if self.cpu.is_activated() {
             self.cpu.tick(); // Virtually uses 4 cycles
-            self.asic_watches_io();
+            // the CPC+'s ASIC watches the Z80's pins on each of its clocks, as the Z80 leaves
+            // them: its bus cycles, its I/O cycles to the PPI it holds (/WAIT, wired with the
+            // Gate Array's READY, see `sync_chips_pins`) while a DMA LOAD has the PSG
+            self.video.watch_z80_clock(&self.cpu);
             self.t_state_counter.inc();
 
             // a microsecond counts from its first T-state: an instruction that ends inside one
@@ -1456,9 +1435,6 @@ impl<V: VideoChips> Board<V> {
                     .as_ref()
                     .is_some_and(|port| port.get_pin(ExpansionPin::RAMDIS));
                 self.write_memory_now(addr, byte, taken);
-                if let Some(asic) = self.video.plus_asic_mut() {
-                    asic.bus_cycle(None);
-                }
             } else {
                 self.write_pending = Some((addr, byte, left - 1));
             }
@@ -1490,9 +1466,6 @@ impl<V: VideoChips> Board<V> {
                         if !mwe_n {
                             self.write_memory_now(addr, byte, taken);
                             self.memory_written = Some((addr, byte));
-                            if let Some(asic) = self.video.plus_asic_mut() {
-                                asic.bus_cycle(None);
-                            }
                         }
                     }
                     None => {
@@ -1514,19 +1487,8 @@ impl<V: VideoChips> Board<V> {
                 let addr = self.cpu.get_address_from_pins();
                 let byte = self.cpu.get_data_from_pins();
                 self.log_bus(BusAccessKind::IoWrite, addr, byte);
-                if let Some(asic) = self.video.plus_asic_mut() {
-                    asic.bus_cycle(None);
-                }
                 if let Some(writes) = &mut self.io_writes {
                     writes.push((addr, byte));
-                }
-                if addr & 0x4300 == 0 {
-                    // the CRTC's select register: the CPC+'s lock listens to it
-                    if let Some((asic, video)) = self.video.plus_parts_mut() {
-                        if asic.crtc_select_written(byte) {
-                            video.unlocked = asic.unlocked();
-                        }
-                    }
                 }
                 if !self.disc_interface {
                     // Nothing on the disc ports.
@@ -1595,10 +1557,6 @@ impl<V: VideoChips> Board<V> {
                     byte = port.driven_byte(ExpansionPin::D0).unwrap_or(self.floating_bus);
                 }
             }
-            if let Some(asic) = self.video.plus_asic_mut() {
-                // (the ASIC is on the bus: an opcode fetch has /M1 low)
-                asic.bus_cycle((!self.cpu.get_pin(Z80Pin::Neg_M1)).then_some(byte));
-            }
             if self.cpu.get_pin(Z80Pin::Neg_M1) {
                 self.log_bus(BusAccessKind::MemoryRead, addr, byte);
                 // a data read: the CPC+'s sprites are told (it can take the ASIC's read)
@@ -1639,11 +1597,11 @@ impl<V: VideoChips> Board<V> {
             if latch && acknowledge {
                 // an interrupt acknowledge (/RD stays high on a real Z80: no chip of the board
                 // answers): the bus carries the vector of the interrupt's source, the CPC+'s
-                // ASIC or a card, or floats. The Z80 reads it on its data pins. The ASIC sees
-                // the address bus (the Z80's PC) like everything else on it.
+                // ASIC (it saw the acknowledge begin on the Z80's pins, see
+                // `Asic::watch_bus`) or a card, or floats. The Z80 reads it on its data pins.
                 let addr = self.cpu.get_address_from_pins();
-                self.cached_input_byte = match self.video.plus_asic_mut() {
-                    Some(asic) => asic.acknowledge(addr),
+                self.cached_input_byte = match self.video.plus_asic() {
+                    Some(asic) => asic.vector(),
                     None => self
                         .expansion_port
                         .as_ref()
@@ -1654,17 +1612,6 @@ impl<V: VideoChips> Board<V> {
             } else if latch {
                 let addr = self.cpu.get_address_from_pins();
                 self.cached_input_byte = self.input_byte(addr);
-                if let Some(asic) = self.video.plus_asic_mut() {
-                    asic.bus_cycle(None);
-                }
-                if !acknowledge && addr & 0x4300 == 0 {
-                    // an IN from the CRTC's select register: on a CPC+ the lock hears it too
-                    if let Some((asic, video)) = self.video.plus_parts_mut() {
-                        if asic.crtc_select_written(video.bus_value) {
-                            video.unlocked = asic.unlocked();
-                        }
-                    }
-                }
                 self.log_bus(BusAccessKind::IoRead, addr, self.cached_input_byte);
             }
             self.cpu.set_data_on_pins(self.cached_input_byte);
@@ -1865,7 +1812,6 @@ impl<V: VideoChips> Board<V> {
         let row_select = port_c & 0x0f;
         let bc1 = port_c & (1 << 6) != 0;
         let bdir = port_c & (1 << 7) != 0;
-        let control = BusControl::from_bdir_bc1(bdir, bc1);
 
         // Keep register 14 (I/O port A) in sync with whatever row is
         // currently selected before it's potentially read below - on real
@@ -1899,15 +1845,11 @@ impl<V: VideoChips> Board<V> {
         // (port A's pins took it; it floats high, below, a tick after nobody drives it).
         let driven = self.ppi.port_a_driven();
         let data_bus = driven.unwrap_or_else(|| self.ppi.get_data_a_from_pins());
-        if control == BusControl::LatchAddress {
-            if let Some(asic) = self.video.plus_asic_mut() {
-                // (the PPI of a CPC+ is inside the ASIC, which made this cycle)
-                asic.psg_address_latched(data_bus);
-            }
-        }
         self.psg.set_pin(PsgPin::BDIR, bdir);
         self.psg.set_pin(PsgPin::BC1, bc1);
         self.psg.set_byte_on_pins(PsgPin::DA0, data_bus);
+        // (on a CPC+ the PPI driving them is inside the ASIC)
+        self.video.watch_psg_pins(&self.psg);
         // The PSG's CLOCK pin is wired to the gate array's 1MHz output, the
         // same signal as the CRTC's CCLK: the chip advances on its rising
         // edges (once every 16 ticks).
@@ -3000,12 +2942,7 @@ impl<V: VideoChips> Board<V> {
     #[inline]
     pub fn write_byte(&mut self, addr: u16, byte: u8) {
         if self.in_register_page(addr) {
-            if let Some((asic, video)) = self.video.plus_parts_mut() {
-                asic.write(video, addr, byte);
-                if addr == 0x6800 && byte != 0 {
-                    self.video.cancel_r52_interrupt();
-                }
-            }
+            self.video.write_register_page(addr, byte);
             return;
         }
         let config = self.memory_config();
