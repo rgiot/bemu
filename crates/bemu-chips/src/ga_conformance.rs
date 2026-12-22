@@ -96,7 +96,7 @@ fn conforms(name: &str) {
     let mut first = None;
     let (mut interrupts, mut int_n) = (0, true);
     for (i, period) in periods.iter().enumerate() {
-        ga.pins(period.pins);
+        ga.give_inputs(period.pins);
         // (the RGB flip-flops of the simulation are unknown for one period)
         let differ = if i == 0 { 0 } else { outputs(&ga) ^ period.outputs };
         if differ != 0 {

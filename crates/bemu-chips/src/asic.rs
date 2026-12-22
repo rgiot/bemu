@@ -1825,7 +1825,7 @@ mod test {
             if asic.microsecond(&crtc, &mut psg, |_| 0) {
                 ga.raise_raster_interrupt();
             }
-            if !ga.int_pin_n() {
+            if !ga.get_pin(crate::ga40010::GaPin::Neg_INT) {
                 let c = crtc.counters();
                 return (c.vcc, c.vlc, c.hcc);
             }

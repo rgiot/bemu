@@ -2,7 +2,7 @@ use std::fmt;
 
 /// Previous and current state to be able to compute the front and decrease
 
-#[derive(Default, Copy, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Default, Copy, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct PinsBuffer(pub u64, pub u64);
 
 impl PinsBuffer {
@@ -193,6 +193,20 @@ pub trait Chip {
         }
 
         res
+    }
+
+    /// Puts `byte` on eight pins in a row: bit 0 on `low`, bit 7 on the seventh pin above it
+    /// (one mask, for a bus a chip takes in on every tick).
+    fn set_byte_on_pins(&mut self, low: Self::PinType, byte: u8) {
+        let shift = low.into().trailing_zeros();
+        debug_assert!(shift <= 56);
+        let buffer = &mut self.pins_buffer_mut().1;
+        *buffer = (*buffer & !(0xff << shift)) | (u64::from(byte) << shift);
+    }
+
+    /// The byte on eight pins in a row (see [`Self::set_byte_on_pins`]).
+    fn byte_on_pins(&self, low: Self::PinType) -> u8 {
+        (self.pins_buffer().1 >> low.into().trailing_zeros()) as u8
     }
 
     fn get_8bit_value_from_pins(&self, pins: &[Self::PinType]) -> u8 {

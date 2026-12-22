@@ -10,6 +10,7 @@ use bemu_chips::expansion_port::{
 };
 use bemu_chips::fdc::{Fdc, FdcDrive};
 use bemu_chips::ga::*;
+use bemu_chips::ga40010::GaPin;
 use bemu_chips::video::VideoChips;
 use bemu_input::joystick_port::{JoystickPortDevice, Pointer};
 use bemu_input::keyboard::KeyboardMatrix;
@@ -1402,18 +1403,23 @@ impl<V: VideoChips> Board<V> {
             }
             let video = self.video_read;
             let cpu = &self.cpu;
-            let pins = bemu_chips::ga40010::Pins {
-                m1_n: cpu.get_pin(Z80Pin::Neg_M1),
-                iorq_n: cpu.get_pin(Z80Pin::Neg_IORQ),
-                rd_n: cpu.get_pin(Z80Pin::Neg_RD),
-                mreq_n: cpu.get_pin(Z80Pin::Neg_MREQ),
-                a15: cpu.get_pin(Z80Pin::A15),
-                a14: cpu.get_pin(Z80Pin::A14),
-                d: cpu.get_data_from_pins(),
-                // (the CRTC's lines: from its pins, see `VideoChips::clock_ga`)
-                ..Default::default()
+            let ga = self.video.ga_mut();
+            ga.set_pin(GaPin::Neg_M1, cpu.get_pin(Z80Pin::Neg_M1));
+            ga.set_pin(GaPin::Neg_IORQ, cpu.get_pin(Z80Pin::Neg_IORQ));
+            ga.set_pin(GaPin::Neg_RD, cpu.get_pin(Z80Pin::Neg_RD));
+            ga.set_pin(GaPin::Neg_MREQ, cpu.get_pin(Z80Pin::Neg_MREQ));
+            ga.set_pin(GaPin::A15, cpu.get_pin(Z80Pin::A15));
+            ga.set_pin(GaPin::A14, cpu.get_pin(Z80Pin::A14));
+            // the 74LS244 puts the Z80's byte on the RAM's side of the bus while the Gate Array
+            // enables it; the RAM's (video) byte is there otherwise
+            let bus = if ga.get_pin(GaPin::Neg_244E) {
+                video
+            } else {
+                cpu.get_data_from_pins()
             };
-            self.video.clock_ga(pins, video);
+            ga.set_byte_on_pins(GaPin::D0, bus);
+            // (the CRTC's lines: from its pins, see `VideoChips::clock_ga`)
+            self.video.clock_ga();
         }
 
         // the INT wire, loaded by the cards: the Z80 sees the Gate Array pull it later
@@ -3314,7 +3320,7 @@ mod test {
         let (mut interrupts, mut int_n) = (0, true);
         for _ in 0..16 * 64 * 312 * 60 {
             motherboard.tick();
-            let now = motherboard.video.ga.int_n();
+            let now = motherboard.video.ga.get_pin(GaPin::Neg_INT);
             interrupts += usize::from(int_n && !now);
             int_n = now;
         }
@@ -3540,7 +3546,7 @@ mod test {
             // steps of the board's timings start, as `video::RESET_PERIOD` counts them)
             let step = (motherboard.video.ga.period() + 15 - bemu_chips::ga::SCHEMATIC_PERIOD_AHEAD) % 16;
             motherboard.tick();
-            let pulled = !motherboard.video.ga.int_n();
+            let pulled = !motherboard.video.ga.get_pin(GaPin::Neg_INT);
             if pulled && !pulled_before {
                 pulled_on = Some(step);
             }
@@ -3562,17 +3568,18 @@ mod test {
     /// the Z80 the same T-state, the CRTC 1 the next one. A card that loads the INT wire makes
     /// the CRTC 0's interrupt miss its T-state, not the CRTC 2's.
     ///
-    /// (The Z80's steps are the ones measured on the older Gate Array, now gone; its /INT pin,
-    /// counted the same way, fell 4 steps after this chip's.)
+    /// (The Z80's steps are the ones measured on the older Gate Array, now gone. The first
+    /// step is the chip's /INT pin's, which falls once the counter has rippled: see
+    /// `GaKind::INTERRUPT_RIPPLE_PERIODS`.)
     #[test]
     fn the_interrupt_step_comes_from_the_crtc_hs_pin() {
-        assert_eq!(interrupt_steps(CrtcType::Crtc2, false), (0, 6));
-        assert_eq!(interrupt_steps(CrtcType::Crtc0, false), (1, 6));
-        assert_eq!(interrupt_steps(CrtcType::Crtc1A, false), (2, 10));
-        assert_eq!(interrupt_steps(CrtcType::Crtc3, false), (1, 6));
-        assert_eq!(interrupt_steps(CrtcType::Crtc2, true), (0, 6));
-        assert_eq!(interrupt_steps(CrtcType::Crtc0, true), (1, 10));
-        assert_eq!(interrupt_steps(CrtcType::Crtc1A, true), (2, 10));
+        assert_eq!(interrupt_steps(CrtcType::Crtc2, false), (4, 6));
+        assert_eq!(interrupt_steps(CrtcType::Crtc0, false), (5, 6));
+        assert_eq!(interrupt_steps(CrtcType::Crtc1A, false), (6, 10));
+        assert_eq!(interrupt_steps(CrtcType::Crtc3, false), (5, 6));
+        assert_eq!(interrupt_steps(CrtcType::Crtc2, true), (4, 6));
+        assert_eq!(interrupt_steps(CrtcType::Crtc0, true), (5, 10));
+        assert_eq!(interrupt_steps(CrtcType::Crtc1A, true), (6, 10));
     }
 
     /// The CRTC counts its ticks from the falling edge of CCLK, the Gate Array's pin. On a
@@ -3599,7 +3606,7 @@ mod test {
                 motherboard.tick();
                 // (after a tick, the Gate Array's pins are those of the next one)
                 let next_phase = (motherboard.video.crtc.phase_ticks() + 1) % 16;
-                assert_eq!(motherboard.video.ga.cclk(), next_phase >= high_from, "{crtc_type:?}");
+                assert_eq!(motherboard.video.ga.get_pin(GaPin::CCLK), next_phase >= high_from, "{crtc_type:?}");
             }
             })
         }
@@ -3619,7 +3626,7 @@ mod test {
                     if motherboard.cpu.is_activated() {
                         missed += 1;
                     }
-                    motherboard.video.ga.clock();
+                    motherboard.video.ga.clock_alone();
                     motherboard.sync_chips_pins();
                 }
                 // the ticks on which an opcode fetch gets through its T2
@@ -3937,7 +3944,7 @@ mod test {
                 count_crtc += 1;
             }
 
-            motherboard.video.ga.clock();
+            motherboard.video.ga.clock_alone();
             motherboard.sync_chips_pins();
         }
 

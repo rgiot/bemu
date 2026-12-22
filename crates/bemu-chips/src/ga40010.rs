@@ -30,6 +30,7 @@
 //! where its value comes from. `Ga<K>` is built once per kind with them as constants.
 
 use crate::ga::RgbLevels;
+use bemu_base::chip::{Chip, PinsBuffer};
 use std::marker::PhantomData;
 
 /// What makes a Gate Array of the 40010 of the schematic: its delays and flags, as constants.
@@ -548,21 +549,68 @@ impl Default for Outputs {
     }
 }
 
-/// The pins the board takes from the chip after each period (see [`Ga::tick`]).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Clocked {
+/// The chip's pins (the board's side of them: the RGB outputs go to the monitor, see
+/// [`Ga::rgb_levels`]). `Neg_` pins are active low.
+///
+/// D0-D7 are on the RAM's side of the data bus: the 74LS244 of the board puts the Z80's byte
+/// there while /244E is low, the RAM's otherwise (the video byte).
+#[allow(non_camel_case_types)]
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+#[repr(u64)]
+pub enum GaPin {
+    // inputs
+    D0 = 1 << 0,
+    D1 = 1 << 1,
+    D2 = 1 << 2,
+    D3 = 1 << 3,
+    D4 = 1 << 4,
+    D5 = 1 << 5,
+    D6 = 1 << 6,
+    D7 = 1 << 7,
+    Neg_M1 = 1 << 8,
+    Neg_IORQ = 1 << 9,
+    Neg_RD = 1 << 10,
+    Neg_MREQ = 1 << 11,
+    A14 = 1 << 12,
+    A15 = 1 << 13,
+    /// The CRTC's HSYNC, VSYNC and DISPEN.
+    HSYNC = 1 << 14,
+    VSYNC = 1 << 15,
+    DISPEN = 1 << 16,
+
+    // outputs
     /// The CRTC's clock.
-    pub cclk: bool,
-    /// The Z80's clock.
-    pub phi: bool,
+    CCLK = 1 << 20,
+    /// The Z80's clock (the chip's pin carries its inverse to the board's inverter).
+    PHI = 1 << 21,
     /// The Z80's /WAIT.
-    pub ready: bool,
+    READY = 1 << 22,
     /// See [`Ga::int_pin_n`].
-    pub int_n: bool,
+    Neg_INT = 1 << 23,
+    /// The RAM's write strobe.
+    Neg_MWE = 1 << 24,
+    Neg_ROMEN = 1 << 25,
+    Neg_RAMRD = 1 << 26,
+    Neg_CAS = 1 << 27,
+    Neg_RAS = 1 << 28,
+    Neg_CASAD = 1 << 29,
+    /// Low while the Z80 owns the RAM's address.
+    Neg_CPU = 1 << 30,
+    /// Enables the 74LS244: the Z80's data on the RAM's side of the bus.
+    Neg_244E = 1 << 31,
+    /// The monitor's composite sync.
+    Neg_SYNC = 1 << 32,
 }
 
-/// The input pins. The control lines are levels: `true` is the high (inactive) level of an
-/// active-low line.
+impl From<GaPin> for u64 {
+    fn from(pin: GaPin) -> Self {
+        pin as u64
+    }
+}
+
+/// The input pins, as the chip takes them in on its clock (inside the chip: see [`GaPin`] for
+/// its pins). The control lines are levels: `true` is the high (inactive) level of an active-low
+/// line.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Pins {
     pub m1_n: bool,
@@ -606,7 +654,10 @@ pub const REGISTER_PERIOD: u8 = 0;
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(bound = "")]
 pub struct Ga<V: GaKind> {
-    /// The pins as last given.
+    /// The chip's pins (see [`GaPin`]).
+    #[serde(default)]
+    pins: PinsBuffer,
+    /// The input pins as the chip last took them in.
     p: Pins,
     /// The period of the sequencer: an index in [`SEQUENCE`].
     period: u8,
@@ -712,7 +763,8 @@ pub struct Ga<V: GaKind> {
 
 impl<V: GaKind> Default for Ga<V> {
     fn default() -> Self {
-        Self {
+        let mut ga = Self {
+            pins: PinsBuffer::default(),
             p: Pins::default(),
             period: 8,
             phi_n: false,
@@ -767,7 +819,11 @@ impl<V: GaKind> Default for Ga<V> {
             raster_interrupt: false,
             plus: Default::default(),
             kind: PhantomData,
-        }
+        };
+        ga.give_inputs(Pins::default());
+        ga.drive_outputs();
+        ga.save_pins_state();
+        ga
     }
 }
 
@@ -801,62 +857,62 @@ impl<V: GaKind> Ga<V> {
     }
 
     /// The Z80's clock (the pin carries its inverse to the inverter of the board).
-    pub fn phi(&self) -> bool {
+    pub(crate) fn phi(&self) -> bool {
         !self.phi_n
     }
 
     /// The CRTC's clock (U306).
-    pub fn cclk(&self) -> bool {
+    pub(crate) fn cclk(&self) -> bool {
         !(self.s(2) || self.s(5))
     }
 
     /// Low while the Z80 owns the RAM address (U305).
-    pub fn cpu_n(&self) -> bool {
+    pub(crate) fn cpu_n(&self) -> bool {
         !(self.s(1) && !self.s(7))
     }
 
-    pub fn ready(&self) -> bool {
+    pub(crate) fn ready(&self) -> bool {
         self.ready
     }
 
-    pub fn ras_n(&self) -> bool {
+    pub(crate) fn ras_n(&self) -> bool {
         self.ras_n
     }
 
-    pub fn cas_n(&self) -> bool {
+    pub(crate) fn cas_n(&self) -> bool {
         self.cas_n
     }
 
-    pub fn casad_n(&self) -> bool {
+    pub(crate) fn casad_n(&self) -> bool {
         self.casad_n
     }
 
     /// The RAM's write strobe (U307).
-    pub fn mwe_n(&self) -> bool {
+    pub(crate) fn mwe_n(&self) -> bool {
         !(self.s(0) && self.s(5) && self.p.rd_n)
     }
 
     /// Low when the 74LS244 puts the Z80's data on the RAM's side of the bus (U308).
-    pub fn e244_n(&self) -> bool {
+    pub(crate) fn e244_n(&self) -> bool {
         !(self.s(2) && self.s(3) && !self.p.iorq_n)
     }
 
-    pub fn int_n(&self) -> bool {
+    pub(crate) fn int_n(&self) -> bool {
         self.int_n
     }
 
     /// The monitor's HSYNC: from the 2nd to the 6th fall of CCLK in the CRTC's HSYNC.
-    pub fn monitor_hsync(&self) -> bool {
+    pub(crate) fn monitor_hsync(&self) -> bool {
         self.hcount & 4 != 0
     }
 
     /// The monitor's VSYNC: from the 2nd to the 6th HSYNC after the CRTC's VSYNC rose (U806).
-    pub fn monitor_vsync(&self) -> bool {
+    pub(crate) fn monitor_vsync(&self) -> bool {
         self.vcount & 0b11100 == 0b00100
     }
 
     /// The composite sync pin (U828/U822).
-    pub fn sync_n(&self) -> bool {
+    pub(crate) fn sync_n(&self) -> bool {
         !(self.monitor_vsync() ^ self.monitor_hsync())
     }
 
@@ -884,13 +940,14 @@ impl<V: GaKind> Ga<V> {
         if let Some(upper) = upper {
             self.upper_rom_off = !upper;
         }
+        self.drive_outputs();
     }
 
-    pub fn romen_n(&self) -> bool {
+    pub(crate) fn romen_n(&self) -> bool {
         !self.rom() || self.p.mreq_n || self.p.rd_n
     }
 
-    pub fn ramrd_n(&self) -> bool {
+    pub(crate) fn ramrd_n(&self) -> bool {
         self.rom() || self.p.mreq_n || self.p.rd_n
     }
 
@@ -922,21 +979,19 @@ impl<V: GaKind> Ga<V> {
 
     // ---- the board's tick: the chip and its outputs (FITTED, see `Outputs`) ----
 
-    /// One period on the board: `cpu` holds the lines of the Z80 and of the CRTC as they are
-    /// now (`d`: the Z80's data), `video` is the byte the video RAM presents (on the data bus
-    /// while the 74LS244 does not drive it with the Z80's).
-    pub fn tick(&mut self, mut cpu: Pins, video: u8) -> Clocked {
+    /// One period on the board, its input pins as they are now (see [`Chip::execute_tick`]).
+    fn clock_with(&mut self, mut cpu: Pins) {
         const { assert!(V::COLOUR_TICKS < COLOUR_RING && V::HSYNC_BLACK_TICKS < 32) };
-        if self.e244_n() {
-            cpu.d = video;
-        } else if let Some(plus) = self.plus.get() {
-            // the CPC+: the ASIC answers an IN from the Gate Array's port, and takes its value
-            // as a write (see `AsicVideo::bus_value`)
-            if !cpu.rd_n && cpu.a14 && !cpu.a15 {
-                cpu.d = plus.video.bus_value;
+        if !self.e244_n() {
+            if let Some(plus) = self.plus.get() {
+                // the CPC+: the ASIC answers an IN from the Gate Array's port, and takes its
+                // value as a write (see `AsicVideo::bus_value`): inside the chip
+                if !cpu.rd_n && cpu.a14 && !cpu.a15 {
+                    cpu.d = plus.video.bus_value;
+                }
             }
         }
-        self.pins(cpu);
+        self.give_inputs(cpu);
         self.clock();
         // /CAS falls for the video (the Z80 does not own the RAM address): the RAM puts a byte
         // out, at the address whose bit 0 is CCLK
@@ -999,11 +1054,44 @@ impl<V: GaKind> Ga<V> {
         if let Some(plus) = self.plus.get_mut() {
             plus.tick(black);
         }
-        Clocked {
-            cclk: self.cclk(),
-            phi: self.phi(),
-            ready: self.ready,
-            int_n: self.int_pin_n(),
+    }
+
+    /// The input pins, as the chip takes them in.
+    fn input_pins(&self) -> Pins {
+        Pins {
+            m1_n: self.get_pin(GaPin::Neg_M1),
+            iorq_n: self.get_pin(GaPin::Neg_IORQ),
+            rd_n: self.get_pin(GaPin::Neg_RD),
+            mreq_n: self.get_pin(GaPin::Neg_MREQ),
+            a15: self.get_pin(GaPin::A15),
+            a14: self.get_pin(GaPin::A14),
+            d: self.byte_on_pins(GaPin::D0),
+            hsync: self.get_pin(GaPin::HSYNC),
+            vsync: self.get_pin(GaPin::VSYNC),
+            dispen: self.get_pin(GaPin::DISPEN),
+        }
+    }
+
+    /// The output pins from the chip's state. Done after its clock, and after any change no
+    /// pin made (a snapshot, the debugger, the CPC+'s raster interrupt).
+    fn drive_outputs(&mut self) {
+        let levels = [
+            (GaPin::CCLK, self.cclk()),
+            (GaPin::PHI, self.phi()),
+            (GaPin::READY, self.ready()),
+            (GaPin::Neg_INT, self.int_pin_n()),
+            (GaPin::Neg_MWE, self.mwe_n()),
+            (GaPin::Neg_ROMEN, self.romen_n()),
+            (GaPin::Neg_RAMRD, self.ramrd_n()),
+            (GaPin::Neg_CAS, self.cas_n()),
+            (GaPin::Neg_RAS, self.ras_n()),
+            (GaPin::Neg_CASAD, self.casad_n()),
+            (GaPin::Neg_CPU, self.cpu_n()),
+            (GaPin::Neg_244E, self.e244_n()),
+            (GaPin::Neg_SYNC, self.sync_n()),
+        ];
+        for (pin, level) in levels {
+            self.set_pin(pin, level);
         }
     }
 
@@ -1013,7 +1101,7 @@ impl<V: GaKind> Ga<V> {
     /// FITTED, NOT FROM THE SCHEMATIC: the CPC+'s raster interrupt does not come through the
     /// counter, and pulls the pin at once, as the older automaton had it (its own delay is the
     /// ASIC's, `asic::RASTER_INTERRUPT_DELAY`).
-    pub fn int_pin_n(&self) -> bool {
+    pub(crate) fn int_pin_n(&self) -> bool {
         self.int_n
             || (!self.raster_interrupt && self.out.int >> V::INTERRUPT_RIPPLE_PERIODS & 1 != 0)
     }
@@ -1095,11 +1183,13 @@ impl<V: GaKind> Ga<V> {
             self.pixel_mode = self.mode;
         }
         self.inks_late = self.inks;
+        self.drive_outputs();
     }
 
     /// The count of HSYNCs since the last interrupt (0-51), as a snapshot holds it.
     pub fn load_interrupt_count(&mut self, count: u8) {
         self.int_count = count & 0x3f;
+        self.drive_outputs();
     }
 
     /// The count of HSYNCs since the last interrupt (0-51).
@@ -1135,17 +1225,13 @@ impl<V: GaKind> Ga<V> {
         while self.period != period % 16 {
             self.clock();
         }
+        self.drive_outputs();
     }
 
     // ---- the pins move ----
 
-    /// The input pins as last given.
-    pub fn pins_given(&self) -> Pins {
-        self.p
-    }
-
     /// The input pins as they are now: the parts of the chip no clock drives react at once.
-    pub fn pins(&mut self, pins: Pins) {
+    pub(crate) fn give_inputs(&mut self, pins: Pins) {
         let old = std::mem::replace(&mut self.p, pins);
         if old.hsync && !pins.hsync {
             self.hsync_fell();
@@ -1212,6 +1298,7 @@ impl<V: GaKind> Ga<V> {
         self.int_n = false;
         self.raster_interrupt = true;
         self.settle();
+        self.drive_outputs();
     }
 
     /// PRI is set to a line on the CPC+: the counter's interrupt asked and not acknowledged is
@@ -1223,6 +1310,7 @@ impl<V: GaKind> Ga<V> {
         if !self.raster_interrupt {
             self.int_n = true;
         }
+        self.drive_outputs();
     }
 
     /// The CPC+'s video, on its ASIC.
@@ -1342,8 +1430,16 @@ impl<V: GaKind> Ga<V> {
 
     // ---- the clock ----
 
-    /// One period of the 16 MHz clock: its rising edge, then its falling edge.
-    pub fn clock(&mut self) {
+    /// One period with the input pins as they are (the board stabilises the clocks this way
+    /// before the Z80 runs): the output pins follow.
+    pub fn clock_alone(&mut self) {
+        self.clock();
+        self.drive_outputs();
+    }
+
+    /// One period of the 16 MHz clock: its rising edge, then its falling edge. (The output
+    /// pins are not moved: see [`Self::clock_alone`].)
+    pub(crate) fn clock(&mut self) {
         let p = self.p;
         // (the CPC+: an interrupt given with the line's end, see `PLUS_LINE_END_INTERRUPT_PERIODS`)
         if let Some(plus) = self.plus.get_mut().filter(|plus| plus.interrupt_wait > 0) {
@@ -1492,3 +1588,33 @@ fn rgb_of(colour: u8) -> [u8; 3] {
 #[path = "ga_conformance.rs"]
 mod conformance;
 
+
+/// The chip on the board: its pins in, one period of its 16 MHz clock, its pins out.
+impl<V: GaKind> Chip for Ga<V> {
+    type PinType = GaPin;
+
+    fn must_execute_tick(&self) -> bool {
+        true
+    }
+
+    fn execute_tick(&mut self) {
+        let inputs = self.input_pins();
+        self.clock_with(inputs);
+        self.drive_outputs();
+        self.save_pins_state();
+    }
+
+    fn pins_buffer_mut(&mut self) -> &mut PinsBuffer {
+        &mut self.pins
+    }
+
+    fn pins_buffer(&self) -> &PinsBuffer {
+        &self.pins
+    }
+
+    /// The RESET line: the chip has no reset of its sequencer, the board clocks it alone to
+    /// its period (see `video::RESET_PERIOD`).
+    fn reset(&mut self) {
+        self.align(crate::video::RESET_PERIOD);
+    }
+}
