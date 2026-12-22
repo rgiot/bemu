@@ -17,7 +17,7 @@ use bemu_input::keyboard::KeyboardMatrix;
 use bemu_chips::memory::*;
 use bemu_chips::pal::*;
 use bemu_chips::ppi::*;
-use bemu_chips::psg::{AudioConfig, BusControl, Psg};
+use bemu_chips::psg::{AudioConfig, BusControl, Psg, PsgPin};
 use bemu_chips::z80::*;
 
 use std::fmt;
@@ -1874,14 +1874,13 @@ impl<V: VideoChips> Board<V> {
         // stale, which the firmware's own keyboard-checksum self-test then
         // read back as a hardware fault and cold-reset on - reproduced via
         // HBL.DSK rebooting during its "amsdos leaving" sequence.
-        if self.psg.port_a_is_input() {
-            // (asked first only to spare the keyboard's scan: the PSG decides what its pins do)
-            let mut line = self.keyboard.line(row_select);
-            if let (9, Some(device)) = (row_select, &self.joystick_port) {
-                line = device.line(line, self.t_state_counter().value() as u64);
-            }
-            self.psg.drive_io_port_a(line);
+        // The keyboard's line (and the joystick port's device on line 9) on I/O port A: the PSG
+        // takes it into register 14 while the port is an input.
+        let mut line = self.keyboard.line(row_select);
+        if let (9, Some(device)) = (row_select, &self.joystick_port) {
+            line = device.line(line, self.t_state_counter().value() as u64);
         }
+        self.psg.set_byte_on_pins(PsgPin::IOA0, line);
 
         // The bus is shared: the PPI's port A pins drive it while they are outputs (what the CPU
         // wrote), the PSG drives it while it is read. Both together fight (we take the AND); the
@@ -1896,7 +1895,16 @@ impl<V: VideoChips> Board<V> {
                 asic.psg_address_latched(data_bus);
             }
         }
-        if let Some(read_value) = self.psg.bus_cycle(control, data_bus) {
+        self.psg.set_pin(PsgPin::BDIR, bdir);
+        self.psg.set_pin(PsgPin::BC1, bc1);
+        self.psg.set_byte_on_pins(PsgPin::DA0, data_bus);
+        // The PSG's CLOCK pin is wired to the gate array's 1MHz output, the
+        // same signal as the CRTC's CCLK: the chip advances on its rising
+        // edges (once every 16 ticks).
+        self.psg.set_pin(PsgPin::CLOCK, self.video.ga_cclk());
+        self.psg.tick();
+
+        if let Some(read_value) = self.psg.data_driven() {
             self.ppi.set_port_a_input(driven.map_or(read_value, |byte| byte & read_value));
         } else if let Some(byte) = driven {
             self.ppi.set_port_a_input(byte);
@@ -1905,11 +1913,6 @@ impl<V: VideoChips> Board<V> {
             // Thacker's acid test "psg inactive; PPI port A input, write PPI port A and read back")
             self.ppi.set_port_a_input(0xff);
         }
-
-        // The PSG's CLOCK pin is wired to the gate array's 1MHz output, the
-        // same signal as the CRTC's CCLK: the chip advances on its rising
-        // edges (once every 16 ticks).
-        self.psg.set_clock_pin(self.video.ga_cclk());
     }
 
     /// The wires between the chips: each chip's output pins copied to the input pins they are

@@ -897,6 +897,9 @@ impl<V: GaKind> Ga<V> {
         !(self.s(2) && self.s(3) && !self.p.iorq_n)
     }
 
+    /// The interrupt latch, before the counter's ripple delays it to the pin (the schematic's
+    /// net, which the conformance vectors compare).
+    #[cfg(test)]
     pub(crate) fn int_n(&self) -> bool {
         self.int_n
     }

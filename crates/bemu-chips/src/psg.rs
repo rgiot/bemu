@@ -30,7 +30,7 @@
 //! [`Ym2149::compute_next_sample`] call is exactly one step of the chip's
 //! /8 prescaler and nothing is averaged inside the crate. The PSG's CLOCK
 //! pin is fed by the gate array's 1MHz output (the same signal as the
-//! CRTC's CCLK on the CPC) through [`Psg::set_clock_pin`], so every
+//! CRTC's CCLK on the CPC) through its CLOCK pin ([`PsgPin::CLOCK`]), so every
 //! period follows the datasheet formulas with fclock = 1MHz:
 //!
 //! - tone: f = fclock / (16 * TP), TP = 12 bits of R0-R5;
@@ -63,6 +63,7 @@
 //! AY's 16 levels of 16 * EP clocks each (the YM's odd steps do not exist
 //! on the AY).
 
+use bemu_base::chip::{Activable, Chip, PinsBuffer};
 use ym2149::{Ym2149, Ym2149Backend};
 
 /// The AY-3-8912's 16 output levels, 0.0 silent and 1.0 the loudest (volume 15, or the
@@ -450,8 +451,49 @@ impl AudioOutput {
     }
 }
 
+/// The pins of the AY-3-8912 the CPC wires (BC2 and A8 are tied high, A9 is not on the 8912).
+#[allow(non_camel_case_types)]
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+#[repr(u64)]
+pub enum PsgPin {
+    /// The data and address bus (to the PPI's port A on a CPC).
+    DA0 = 1 << 0,
+    DA1 = 1 << 1,
+    DA2 = 1 << 2,
+    DA3 = 1 << 3,
+    DA4 = 1 << 4,
+    DA5 = 1 << 5,
+    DA6 = 1 << 6,
+    DA7 = 1 << 7,
+    /// I/O port A (the keyboard's lines on a CPC).
+    IOA0 = 1 << 8,
+    IOA1 = 1 << 9,
+    IOA2 = 1 << 10,
+    IOA3 = 1 << 11,
+    IOA4 = 1 << 12,
+    IOA5 = 1 << 13,
+    IOA6 = 1 << 14,
+    IOA7 = 1 << 15,
+    BDIR = 1 << 16,
+    BC1 = 1 << 17,
+    /// The 1 MHz clock (the Gate Array's CCLK on a CPC).
+    CLOCK = 1 << 18,
+}
+
+impl From<PsgPin> for u64 {
+    fn from(pin: PsgPin) -> Self {
+        pin as u64
+    }
+}
+
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct Psg {
+    /// The chip's pins (see [`PsgPin`]).
+    #[serde(default)]
+    pins: PinsBuffer,
+    /// The byte the chip puts on DA0-DA7 in a read cycle (`None`: it leaves the bus alone).
+    #[serde(default)]
+    driven: Option<u8>,
     registers: [u8; NB_REGISTERS],
     selected_register: Option<u8>,
     /// The (register, value) already forwarded to the chip during the
@@ -461,7 +503,6 @@ pub struct Psg {
     /// not kept (the registers are given to them again, see [`Psg::restore`]).
     #[serde(skip, default = "Psg::new_chip")]
     chip: Ym2149,
-    clock_pin: bool,
     /// Input clocks since the last generator step (0..CLOCKS_PER_STEP).
     prescaler: u8,
     /// Output level of channels A, B, C (0.0..=1.0) after the last step.
@@ -497,12 +538,13 @@ struct FrameLog {
 impl Default for Psg {
     fn default() -> Self {
         let mut psg = Self {
+            pins: PinsBuffer::default(),
+            driven: None,
             registers: [0; NB_REGISTERS],
             selected_register: None,
             forwarded_write: None,
             // One "sample" per internal step: see the module doc comment.
             chip: Ym2149::with_clocks(PSG_CLOCK_HZ, STEP_RATE_HZ),
-            clock_pin: false,
             prescaler: 0,
             levels: [0.0; 3],
             dac: Dac::Ay,
@@ -628,13 +670,10 @@ impl Psg {
         }
     }
 
-    /// The levels on the eight pins of I/O port A (the keyboard's lines on a CPC): register 14
-    /// follows them while the port is an input (the datasheet: it "tracks the signals applied
-    /// to the I/O port").
-    pub fn drive_io_port_a(&mut self, levels: u8) {
-        if self.port_a_is_input() {
-            self.set_register(REG_IO_PORT_A, levels);
-        }
+    /// The byte the chip drives on DA0-DA7 now: in a read cycle, the selected register (see
+    /// [`Self::bus_cycle`]); `None` when it leaves the bus alone.
+    pub fn data_driven(&self) -> Option<u8> {
+        self.driven
     }
 
     pub fn selected_register(&self) -> Option<u8> {
@@ -644,7 +683,7 @@ impl Psg {
     /// Whether port A (register 14) is currently configured as an input
     /// (i.e. the keyboard can be read through it) - bit 6 of register 7,
     /// the mixer/IO-enable register (0 = input, per the datasheet's I/O
-    /// enable convention).
+    /// enable convention). For the host's views: the board only drives the port's pins.
     pub fn port_a_is_input(&self) -> bool {
         self.register(REG_MIXER) & (1 << 6) == 0
     }
@@ -682,15 +721,6 @@ impl Psg {
                 None
             }
             BusControl::Read => self.selected_register.map(|reg| self.register(reg)),
-        }
-    }
-
-    /// Drive the CLOCK pin: the chip advances on each rising edge.
-    pub fn set_clock_pin(&mut self, level: bool) {
-        let rising = level && !self.clock_pin;
-        self.clock_pin = level;
-        if rising {
-            self.clock();
         }
     }
 
@@ -898,13 +928,19 @@ mod test {
         }
     }
 
+    /// Put `level` on the CLOCK pin, the bus inactive, and tick the chip.
+    fn set_clock(psg: &mut Psg, level: bool) {
+        psg.set_pin(PsgPin::CLOCK, level);
+        psg.tick();
+    }
+
     /// Clock the PSG for `us` microseconds, through its CLOCK pin, keeping
     /// the levels seen after each microsecond.
     fn run(psg: &mut Psg, us: usize) -> Vec<[f32; 3]> {
         (0..us)
             .map(|_| {
-                psg.set_clock_pin(true);
-                psg.set_clock_pin(false);
+                set_clock(psg, true);
+                set_clock(psg, false);
                 psg.channel_levels()
             })
             .collect()
@@ -930,6 +966,32 @@ mod test {
         !(tones | (noises << 3)) & 0x3f
     }
 
+    /// Register 14 follows the I/O port's pins while the port is an input, not once it is an
+    /// output; a read cycle puts the selected register on DA0-DA7.
+    #[test]
+    fn register_14_follows_the_io_port_pins_while_an_input() {
+        let mut psg = Psg::default();
+        psg.set_byte_on_pins(PsgPin::IOA0, 0xbf);
+        psg.tick();
+        assert_eq!(psg.register(REG_IO_PORT_A), 0xbf);
+        // latch 14, then read it: the chip drives the bus
+        psg.set_pin(PsgPin::BDIR, true);
+        psg.set_pin(PsgPin::BC1, true);
+        psg.set_byte_on_pins(PsgPin::DA0, REG_IO_PORT_A);
+        psg.tick();
+        psg.set_pin(PsgPin::BDIR, false);
+        psg.tick();
+        assert_eq!(psg.data_driven(), Some(0xbf));
+        assert_eq!(psg.byte_on_pins(PsgPin::DA0), 0xbf);
+        // port A an output: register 14 keeps its value
+        psg.set_pin(PsgPin::BC1, false);
+        write(&mut psg, REG_MIXER, 1 << 6);
+        psg.set_byte_on_pins(PsgPin::IOA0, 0x12);
+        psg.tick();
+        assert_eq!(psg.register(REG_IO_PORT_A), 0xbf);
+        assert_eq!(psg.data_driven(), None);
+    }
+
     #[test]
     fn clock_pin_advances_on_rising_edges_only() {
         let mut psg = Psg::default();
@@ -940,9 +1002,9 @@ mod test {
         let mut toggles = 0;
         let mut previous = psg.channel_levels()[0];
         for _ in 0..16 * 10 {
-            psg.set_clock_pin(true);
-            psg.set_clock_pin(true); // still high: not an edge
-            psg.set_clock_pin(false);
+            set_clock(&mut psg, true);
+            set_clock(&mut psg, true); // still high: not an edge
+            set_clock(&mut psg, false);
             let level = psg.channel_levels()[0];
             toggles += (level != previous) as usize;
             previous = level;
@@ -1444,5 +1506,51 @@ mod test {
             let db = 20.0 * (level(rate) / reference).log10();
             assert!(db.abs() < 0.1, "{rate}Hz: {db:+.2}dB from 192kHz");
         }
+    }
+}
+
+/// The chip on the board: on each tick, register 14 follows I/O port A while the port is an
+/// input (the datasheet: it "tracks the signals applied to the I/O port"), the bus cycle BDIR
+/// and BC1 make is done with DA0-DA7, and a rise of CLOCK steps the generators.
+impl Chip for Psg {
+    type PinType = PsgPin;
+
+    fn must_execute_tick(&self) -> bool {
+        true
+    }
+
+    fn execute_tick(&mut self) {
+        if self.port_a_is_input() {
+            let levels = self.byte_on_pins(PsgPin::IOA0);
+            self.set_register(REG_IO_PORT_A, levels);
+        }
+        let control = BusControl::from_bdir_bc1(self.get_pin(PsgPin::BDIR), self.get_pin(PsgPin::BC1));
+        let data = self.byte_on_pins(PsgPin::DA0);
+        self.driven = self.bus_cycle(control, data);
+        if let Some(byte) = self.driven {
+            self.set_byte_on_pins(PsgPin::DA0, byte);
+        }
+        if self.is_activated() {
+            self.clock();
+        }
+        self.save_pins_state();
+    }
+
+    fn pins_buffer_mut(&mut self) -> &mut PinsBuffer {
+        &mut self.pins
+    }
+
+    fn pins_buffer(&self) -> &PinsBuffer {
+        &self.pins
+    }
+
+    fn reset(&mut self) {
+        Psg::reset(self);
+    }
+}
+
+impl Activable for Psg {
+    fn clock_pin() -> PsgPin {
+        PsgPin::CLOCK
     }
 }
