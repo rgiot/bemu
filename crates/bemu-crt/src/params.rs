@@ -281,6 +281,29 @@ pub(crate) fn gauss_taps(sigma: f32) -> Vec<f32> {
 /// What the real CTMs' photographs show of the edges, see [`CrtParams::vignette`].
 pub(crate) const VIGNETTE: f32 = 0.55;
 
+/// Krusty's white: a cold one, 9300 K as light of the sRGB primaries (0.70, 1, 1.17 of the
+/// green's, here with the luminance of a white kept). The camera, its white balance at 7300 K,
+/// sees that tube's white at 0.71, 1, 1.37, room lit or dark: colder still than 9300 K, which
+/// is 0.75, 1, 1.05 at that balance. But the camera makes its colours more vivid by an amount it
+/// does not tell, which widens such a gap, so the standard cold white of the tubes of that time
+/// is taken: what is measured is at least as cold.
+pub(crate) const KRUSTY_WHITE: [f32; 3] = [0.75, 1.07, 1.26];
+
+/// Krusty's fall towards the edges: its white screen is `1 - 0.27 r²` of the centre's light
+/// (0.26 with the room lit; 0.78 of the centre at 0.85 of the way to the sides, 0.6 to 0.7 near
+/// the corners), where the photographs behind [`VIGNETTE`] have 0.30: the same share of it. The
+/// camera's lens, wide open, takes a part of both.
+pub(crate) const KRUSTY_VIGNETTE: f32 = VIGNETTE * 0.27 / 0.30;
+
+/// Krusty's glow, of [`GLOW`]: in the dark, the black picture inside a white border is at less
+/// than 0.1 % of the white a twentieth of its width from the border (0.9 % at a hundredth, 0.6 %
+/// at a fiftieth: the camera's blur as much as the tube), and the black between the patches of
+/// the palette at 0.2 to 0.7 % of the white patches. The wide glow of [`GLOW_WIDE`] gives several
+/// percent there: it matches photographs taken in lit rooms, where the glass sends the room's
+/// light back (13 % of the white on Krusty with the lamp on). A tenth of it is kept, and the
+/// close part as it was ([`GLOW_HALO`] is divided by this).
+pub(crate) const KRUSTY_GLOW: f32 = 0.1;
+
 /// The luminance of a pixel's light: the green screen of the CPC shows the colours as the
 /// luminance they would have on a black and white television.
 pub const LUMA: [f32; 3] = [0.299, 0.587, 0.114];
@@ -313,13 +336,25 @@ impl CrtParams {
         match profile {
             // what TuxAPE measured on photographs of a CTM: a blue gun a fifth of a pixel off and
             // wider, a beam finer at low light, a cold white
-            // (Krusty's photographs so far tell its glass only, see `CrtProfile::curvature`: the
-            // tube is the CTM's until better ones tell its colours)
-            CrtProfile::Ctm644 | CrtProfile::CtmKrusty => Self {
+            CrtProfile::Ctm644 => Self {
                 blue_shift: 0.4,
                 blue_width: 1.5,
                 beam_thin: 0.73,
                 white: [0.95, 0.99, 1.05],
+                persistence: [8.0, 7.0, 6.0],
+                ..base
+            },
+            // The CTM's, with what bursts filmed of the calibration screens on Krusty's tell
+            // (validation/ctm_calibration: `measure_ctm.py krusty2`, its figures in
+            // `krusty2/measures.json`). Its exponent is the monitor's (`KRUSTY_EXPONENT`).
+            CrtProfile::CtmKrusty => Self {
+                blue_shift: 0.4,
+                blue_width: 1.5,
+                beam_thin: 0.73,
+                white: KRUSTY_WHITE,
+                vignette: KRUSTY_VIGNETTE,
+                glow: KRUSTY_GLOW,
+                glow_halo: GLOW_HALO / KRUSTY_GLOW,
                 persistence: [8.0, 7.0, 6.0],
                 ..base
             },

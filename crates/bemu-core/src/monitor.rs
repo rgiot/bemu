@@ -281,6 +281,15 @@ pub trait MonitorModel: Copy + Default + std::fmt::Debug + Send + 'static {
 
     /// The level a black ink is drawn at, with the black level knob at `knob`.
     fn black_level(knob: u8) -> u8;
+
+    /// What the tube makes of a gun's `level` (percent of the full level's voltage), as the
+    /// level to store in the picture, percent too. The picture holds the square root of the
+    /// light, so this is the level itself for a tube whose light is the square of its input,
+    /// which is the default. Worked out once for each colour (see `pixel`), not for each pixel.
+    #[inline]
+    fn response(level: f32) -> f32 {
+        level
+    }
 }
 
 /// The CTM 644 colour monitor (and what the validation suites are measured on): RGB with a
@@ -324,8 +333,18 @@ impl MonitorModel for Gt65 {
 /// 47.3 usec of a line (3.85 before the 40 of a standard screen, 3.55 after) and 284 lines (46
 /// above the 200 of a standard screen, 38 below), where the picture made here is 48 usec by 272
 /// lines, a standard screen in its middle: not applied, the frame's size is one for every model.
+///
+/// Its half level is darker than the square law gives: bursts filmed of the calibration screens
+/// (`krusty2`, read by `measure_ctm.py`) show the grey (colour 13, the three guns at half level,
+/// 0.42 of the full one's voltage) at 0.11 of the white's light, with the room lit as in the
+/// dark, and the half blue alone on the whole screen at 0.15 of the full blue: an exponent of
+/// 2.5 for the grey and 2.2 for the blue, where the square gives 0.18. The camera's tone curve
+/// is fitted (see the tool), which leaves the grey between 0.10 and 0.13: 2.35 to 2.65.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct CtmKrusty;
+
+/// The exponent of Krusty's tube, from a gun's level to its light: see [`CtmKrusty`].
+pub const KRUSTY_EXPONENT: f32 = 2.5;
 
 impl MonitorModel for CtmKrusty {
     const NAME: &'static str = "CTM 644 (Krusty)";
@@ -334,6 +353,11 @@ impl MonitorModel for CtmKrusty {
 
     fn black_level(knob: u8) -> u8 {
         Ctm644::black_level(knob)
+    }
+
+    /// The picture holds the light's square root.
+    fn response(level: f32) -> f32 {
+        100.0 * (level.max(0.0) / 100.0).powf(KRUSTY_EXPONENT / 2.0)
     }
 }
 
@@ -804,7 +828,7 @@ impl<M: MonitorModel, F: FullFrame> MonitorOf<M, F> {
         match self.last_levels {
             Some((last, pixel)) if last == bits => pixel,
             _ => {
-                let mut pixel = pixel_of(rgb, self.black_level);
+                let mut pixel = pixel_of::<M>(rgb, self.black_level);
                 if let Some(curve) = &self.brightness {
                     for channel in &mut pixel.0 {
                         *channel = curve[usize::from(*channel)];
@@ -1663,15 +1687,31 @@ pub const FULL_FRAME_WIDTH: u32 = RASTER_LINE_LENGTH as u32;
 pub const FULL_FRAME_HEIGHT: u32 = MONITOR_FREE_RUN_LINES as u32;
 
 /// RGB intensities (percent) to 8-bit pixels, 0% being drawn at `black`.
-fn pixel_of(rgb: RgbLevels, black: u8) -> Rgb<u8> {
+fn pixel_of<M: MonitorModel>(rgb: RgbLevels, black: u8) -> Rgb<u8> {
     let range = 255.0 - black as f32;
-    let to_u8 = |v: f32| -> u8 { (black as f32 + v * range / 100.0).min(255f32) as u8 };
+    let to_u8 = |v: f32| -> u8 { (black as f32 + M::response(v) * range / 100.0).min(255f32) as u8 };
     Rgb([to_u8(rgb.r()), to_u8(rgb.g()), to_u8(rgb.b())])
 }
 
 #[cfg(test)]
 mod test {
     use super::*;
+
+    #[test]
+    fn krustys_half_level_is_darker_than_the_square_laws() {
+        // the grey of its calibration screens: 0.11 of the white's light, where the CTM's is 0.18
+        let light = |pixel: Rgb<u8>| (f32::from(pixel.0[0]) / 255.0).powi(2);
+        let half = RgbLevels::from((42.0, 42.0, 42.0));
+        let (ctm, krusty) = (light(pixel_of::<Ctm644>(half, 0)), light(pixel_of::<CtmKrusty>(half, 0)));
+        assert!((ctm - 0.176).abs() < 0.005, "{ctm}");
+        assert!((krusty - 0.114).abs() < 0.005, "{krusty}");
+        // black and white are where they were, whatever the knob
+        for knob in [0, 40] {
+            assert_eq!(pixel_of::<CtmKrusty>(RgbLevels::BLACK, knob), pixel_of::<Ctm644>(RgbLevels::BLACK, knob));
+            let white = RgbLevels::from((100.0, 100.0, 100.0));
+            assert_eq!(pixel_of::<CtmKrusty>(white, knob), pixel_of::<Ctm644>(white, knob));
+        }
+    }
 
     #[test]
     fn a_pointers_units_are_the_pictures() {
@@ -1763,8 +1803,8 @@ mod test {
     /// A black ink is above the blanking and the sync pulses, which stay 0.
     #[test]
     fn a_black_level_lifts_ink_black_only() {
-        assert_eq!(pixel_of((0., 0., 0.).into(), 8), Rgb([8, 8, 8]));
-        assert_eq!(pixel_of((100., 100., 100.).into(), 8), Rgb([255, 255, 255]));
+        assert_eq!(pixel_of::<Ctm644>((0., 0., 0.).into(), 8), Rgb([8, 8, 8]));
+        assert_eq!(pixel_of::<Ctm644>((100., 100., 100.).into(), 8), Rgb([255, 255, 255]));
         let mut mon = Monitor::default().with_black_level(8);
         // lines of black ink, with an HSYNC pulse in each
         for _ in 0..(MONITOR_FIRST_LINE + 3) {
@@ -1804,8 +1844,8 @@ mod test {
 
     #[test]
     fn test_color() {
-        assert_eq!(pixel_of((0., 0., 0.).into(), 0), Rgb([0, 0, 0]));
-        assert_eq!(pixel_of((100., 100., 100.).into(), 0), Rgb([255, 255, 255]));
+        assert_eq!(pixel_of::<Ctm644>((0., 0., 0.).into(), 0), Rgb([0, 0, 0]));
+        assert_eq!(pixel_of::<Ctm644>((100., 100., 100.).into(), 0), Rgb([255, 255, 255]));
     }
 
     #[test]
@@ -2641,7 +2681,7 @@ mod lcd_test {
         // the two blacks are one for everything else
         assert_eq!(RgbLevels::BLANKED, RgbLevels::BLACK);
         assert!(RgbLevels::BLANKED.is_blanked() && !RgbLevels::BLACK.is_blanked());
-        assert_eq!(pixel_of(RgbLevels::BLANKED, 40), pixel_of(RgbLevels::BLACK, 40));
+        assert_eq!(pixel_of::<Ctm644>(RgbLevels::BLANKED, 40), pixel_of::<Ctm644>(RgbLevels::BLACK, 40));
     }
 
     #[test]
