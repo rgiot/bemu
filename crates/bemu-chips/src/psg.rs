@@ -1510,15 +1510,18 @@ mod test {
 impl Chip for Psg {
     type PinType = PsgPin;
 
+    /// Everything the chip does follows its pins: the clock's edges, the bus cycles (the same
+    /// cycle again does nothing more, see `bus_cycle`) and register 14 while the port is an
+    /// input. Pins as they were on the last tick: nothing to do, and no call (seven ticks in
+    /// eight on the board). (Register 14 may then lag a direction change, until the next pin
+    /// moves: a read of it moves BDIR/BC1.)
+    #[inline(always)]
     fn must_execute_tick(&self) -> bool {
-        true
+        self.any_pin_changed()
     }
 
     fn execute_tick(&mut self) {
-        // Everything the chip does follows its pins: the clock's edges, the bus cycles (the
-        // same cycle again does nothing more, see `bus_cycle`) and register 14 while the port
-        // is an input. Pins as they were on the last tick: nothing to do. (Register 14 may then
-        // lag a direction change, until the next pin moves: a read of it moves BDIR/BC1.)
+        // (called directly, it keeps the same rule)
         if !self.any_pin_changed() {
             return;
         }
