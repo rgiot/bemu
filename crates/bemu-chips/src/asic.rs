@@ -76,12 +76,14 @@ impl Cartridge {
     }
 
     /// The system cartridge of the 6128+ and 464+ (firmware, BASIC, AMSDOS, Burnin' Rubber),
-    /// French (AZERTY firmware) or English.
-    pub fn system(french: bool) -> Self {
-        let image: &[u8] = if french {
-            bemu_base::roms::PLUS_SYSTEM_FR
-        } else {
-            bemu_base::roms::PLUS_SYSTEM_UK
+    /// in the language of `layout`: English, French (AZERTY firmware) or Spanish (English for a
+    /// language Amstrad made no cartridge in).
+    pub fn system(layout: bemu_input::keyboard::KeyboardLayout) -> Self {
+        use bemu_input::keyboard::KeyboardLayout;
+        let image: &[u8] = match layout {
+            KeyboardLayout::French => bemu_base::roms::PLUS_SYSTEM_FR.get(),
+            KeyboardLayout::Spanish => bemu_base::roms::PLUS_SYSTEM_ES.get(),
+            KeyboardLayout::Uk | KeyboardLayout::Danish => bemu_base::roms::PLUS_SYSTEM_UK.get(),
         };
         Self::from_cpr(image).expect("the embedded system cartridge")
     }

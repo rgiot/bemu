@@ -124,6 +124,14 @@ fn level(
     buttons
 }
 
+/// The menu item of the command `id`, as its menu shows it (nothing for a command this build
+/// has not): for the status bar's menus.
+pub(crate) fn one(ui: &mut egui::Ui, id: &str, target: &dyn CommandTarget, bus: &mut CommandBus) {
+    if let Some(spec) = commands::spec(id).filter(|spec| !commands::absent(spec.id)) {
+        item(ui, spec, target, bus);
+    }
+}
+
 /// The items and submenus of the menu at `path` (`["Machine", "CRTC"]`), as the bar shows
 /// them: for the status bar's menus.
 pub(crate) fn items(ui: &mut egui::Ui, path: &[&str], target: &dyn CommandTarget, bus: &mut CommandBus) {

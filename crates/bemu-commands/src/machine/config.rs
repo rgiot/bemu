@@ -15,7 +15,8 @@ pub struct Config {
     /// The CRTC: 0-4 (1 is a 1A), "1A" or "1B" (none: the model's).
     #[serde(with = "bemu_chips::crtc::setting")]
     pub crtc: Option<bemu_chips::crtc::CrtcType>,
-    /// "en" or "fr" (the 6128's French ROMs and AZERTY keyboard).
+    /// The language of the ROMs and of their keyboard: "en", "fr" (AZERTY; 464, 6128, Plus), "es"
+    /// (6128, Plus) or "dk" (6128). One the model has no ROMs of is left as English.
     pub language: String,
     /// "ctm" (the CTM644 colour monitor), "krusty" (one CTM644 as measured), "gt65" (green), "mm12"
     /// (grey), "trinitron", "atari" or
@@ -119,12 +120,15 @@ impl Config {
             builder.set_crtc(crtc);
         }
         match self.language.as_str() {
-            "en" | "" => {}
-            "fr" if model == CpcModel::Cpc6128 => {
-                builder.set_keyboard_layout(bemu_input::keyboard::KeyboardLayout::French);
-            }
-            "fr" => {}
-            other => return Err(format!("language must be en or fr, not {other:?}")),
+            "" => {}
+            id => match bemu_input::keyboard::KeyboardLayout::from_id(id) {
+                Some(layout) if layout.fits(model) => {
+                    builder.set_keyboard_layout(layout);
+                }
+                // no ROMs of it for this model: the English ones
+                Some(_) => {}
+                None => return Err(format!("language must be en, fr, es or dk, not {id:?}")),
+            },
         }
         #[cfg(feature = "ext-playcity")]
         if self.playcity {

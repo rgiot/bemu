@@ -463,7 +463,8 @@ impl MotherboardBuilder {
         self
     }
 
-    /// The French ROMs (AZERTY keyboard), on a 6128 only, or the English ones.
+    /// The ROMs of a language and its keyboard (French: AZERTY), where there are some for the
+    /// model (see `KeyboardLayout::fits`), or the English ones.
     pub fn set_keyboard_layout(&mut self, layout: bemu_input::keyboard::KeyboardLayout) -> &mut Self {
         self.keyboard_layout = Some(layout);
         self
@@ -664,12 +665,12 @@ impl MotherboardBuilder {
             motherboard.plug_printer(Box::new(crate::sound_cards::Digiblaster::default()));
         }
         if self.dmp2000 {
-            let mut printer = bemu_ext_dmp2000::dmp2000::Dmp2000::with_os_rom(bemu_base::roms::OS6128);
+            let mut printer = bemu_ext_dmp2000::dmp2000::Dmp2000::with_os_rom(bemu_base::roms::OS6128.get());
             if let Some(prefix) = self.dmp2000_export {
                 printer.export_to(prefix);
             }
             // its own characters: the EPROM it has, or the one it is given
-            if let Err(e) = printer.load_font_rom(self.dmp2000_font.unwrap_or(bemu_base::roms::DMP2000))
+            if let Err(e) = printer.load_font_rom(self.dmp2000_font.unwrap_or(bemu_base::roms::DMP2000.get()))
             {
                 eprintln!("DMP2000's EPROM: {e}");
             }
@@ -2371,8 +2372,8 @@ impl<V: VideoChips> Board<V> {
     pub fn set_model(&mut self, model: CpcModel) {
         self.host_changed();
         self.model = model;
-        if !matches!(model, CpcModel::Cpc6128 | CpcModel::Cpc6128Plus) {
-            // French ROMs exist for the 6128 (and its system cartridge) only
+        if !self.keyboard_layout.fits(model) {
+            // no ROMs of this language for the model: the English ones
             self.keyboard_layout = Default::default();
         }
         let crtc_type = self.crtc_for_model(model);
@@ -2724,7 +2725,7 @@ impl<V: VideoChips> Board<V> {
     /// afterwards, as the cartridge is changed with the power off.
     pub fn insert_cartridge(&mut self, cartridge: Option<bemu_chips::asic::Cartridge>) {
         self.host_changed();
-        self.memory.insert_cartridge(cartridge);
+        self.memory.insert_cartridge(cartridge, self.keyboard_layout);
     }
 
     /// The cartridge in the slot of a CPC+ (`None`: its system cartridge, or a CPC).
@@ -2815,16 +2816,16 @@ impl<V: VideoChips> Board<V> {
         self.ram_banking
     }
 
-    /// Fit the French ROMs (AZERTY) or the English ones: the French ones exist for the 6128 only.
+    /// Fit the ROMs of a language (and the keys they type): refused when there are none of it
+    /// for the model (see `KeyboardLayout::fits`).
     pub fn set_keyboard_layout(
         &mut self,
         layout: bemu_input::keyboard::KeyboardLayout,
     ) -> Result<(), String> {
-        if layout == bemu_input::keyboard::KeyboardLayout::French
-            && !matches!(self.model, CpcModel::Cpc6128 | CpcModel::Cpc6128Plus)
-        {
+        if !layout.fits(self.model) {
             return Err(format!(
-                "there are French ROMs for the 6128 only, not the {}",
+                "there are no {} ROMs for the {}",
+                layout.language(),
                 self.model.name()
             ));
         }

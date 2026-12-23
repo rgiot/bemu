@@ -20,6 +20,8 @@ pub struct Typist {
     /// T-state at which the next press or release is due.
     next_at: usize,
     pressed: Option<Vec<CpcKey>>,
+    /// The modifiers of the next keys are down already, ahead of the others.
+    ahead: bool,
     /// [`Self::when_waiting_for_a_key`]: the typing waits for the firmware to wait for a key, or
     /// for this T-state at the latest.
     waiting_for_a_key: Option<usize>,
@@ -109,6 +111,7 @@ impl Typist {
             keys,
             next_at: (at_seconds * T_STATES_PER_SECOND as f64) as usize,
             pressed: None,
+            ahead: false,
             waiting_for_a_key: None,
             watched: None,
             inject: None,
@@ -243,7 +246,20 @@ impl Typist {
         let (keys, pressed) = match self.pressed.take() {
             Some(keys) => (keys, false),
             None => match self.keys.pop_front() {
-                Some(Step::Keys(keys)) => (keys, true),
+                // the modifiers first, a frame ahead (see `needs_modifier_ahead`)
+                Some(Step::Keys(keys)) if !self.ahead && needs_modifier_ahead(&keys) => {
+                    for &key in keys.iter().filter(|key| is_modifier(**key)) {
+                        motherboard.keyboard_mut().set_pressed(key, true);
+                    }
+                    self.keys.push_front(Step::Keys(keys));
+                    self.ahead = true;
+                    self.next_at = now + MODIFIER_AHEAD_T_STATES;
+                    return;
+                }
+                Some(Step::Keys(keys)) => {
+                    self.ahead = false;
+                    (keys, true)
+                }
                 Some(Step::Pause(t_states)) => {
                     self.next_at = now + t_states;
                     return;
@@ -261,6 +277,23 @@ impl Typist {
     }
 }
 
+/// SHIFT and CONTROL: what the firmware reads as a modifier of the other keys.
+pub fn is_modifier(key: CpcKey) -> bool {
+    matches!(key, CpcKey::Shift | CpcKey::Control)
+}
+
+/// Whether `keys`, typed together, are a key with its modifier: the modifier must then be down
+/// before the key. The firmware scans the keyboard a line at a time (33 usec each), the
+/// modifiers' line (2) before most of the others, and gives a key the modifiers of the scan that
+/// first sees it: pressed at the same instant, between the reads of line 2 and of the key's
+/// line, the key is taken without its SHIFT (`-` for `=`, `2` for `"`).
+pub fn needs_modifier_ahead(keys: &[CpcKey]) -> bool {
+    keys.iter().any(|key| is_modifier(*key)) && keys.iter().any(|key| !is_modifier(*key))
+}
+
+/// How long before its key a modifier is pressed: a frame, so a whole scan has it.
+pub const MODIFIER_AHEAD_T_STATES: usize = 4_000_000 / 50;
+
 impl Typist {
     /// Whether everything was typed (nothing pressed, nothing left).
     pub fn is_done(&self) -> bool {
@@ -272,7 +305,12 @@ impl Typist {
 
     /// The keys held now: a frontend that sets the whole matrix each frame keeps them pressed.
     pub fn held(&self) -> &[CpcKey] {
-        self.pressed.as_deref().unwrap_or(&[])
+        match (&self.pressed, self.keys.front()) {
+            (Some(keys), _) => keys,
+            // modifiers pressed ahead of their key
+            (None, Some(Step::Keys(keys))) if self.ahead => keys,
+            _ => &[],
+        }
     }
 }
 

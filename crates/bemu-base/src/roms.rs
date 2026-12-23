@@ -1,138 +1,233 @@
 //! The ROMs embedded in the executable, named, so one file is enough to run everything:
 //! `inner://NAME` stands for one of them wherever a ROM file is asked for.
+//!
+//! They are embedded packed (lz4, by `build.rs`: the 16K of a ROM are 9 to 12K packed, a system
+//! cartridge's 128K about 40K) and unpacked the first time each is used, once: a machine pays for
+//! the ROMs it fits, not for the forty the executable carries.
+
+use std::sync::OnceLock;
 
 /// A 16K ROM.
 pub(crate) type RomImage = [u8; 0x4000];
 
-pub static OS464: &RomImage = include_bytes!("../../../roms/os464.rom");
-pub static OS664: &RomImage = include_bytes!("../../../roms/os664.rom");
-pub static OS6128: &RomImage = include_bytes!("../../../roms/os6128.rom");
-pub static OS6128_AZERTY: &RomImage = include_bytes!("../../../roms/os6128_azerty.rom");
-pub static BASIC464: &RomImage = include_bytes!("../../../roms/basic464.rom");
-pub static BASIC664: &RomImage = include_bytes!("../../../roms/basic664.rom");
-pub static BASIC6128: &RomImage = include_bytes!("../../../roms/basic6128.rom");
-pub static BASIC6128_AZERTY: &RomImage = include_bytes!("../../../roms/basic6128_azerty.rom");
-pub static AMSDOS: &RomImage = include_bytes!("../../../roms/amsdos.rom");
+/// An embedded file, packed: its bytes are unpacked when first asked for. It reads as the bytes
+/// themselves (`ROM[at]`, `*ROM`, `ROM.len()`); [`Self::get`] gives them for as long as the
+/// program runs.
+pub struct Packed<T: ?Sized + 'static> {
+    packed: &'static [u8],
+    unpacked: OnceLock<&'static T>,
+    unpack: fn(Vec<u8>) -> &'static T,
+}
+
+/// An embedded 16K ROM.
+pub type PackedRom = Packed<RomImage>;
+/// An embedded file of any size (a cartridge).
+pub type PackedFile = Packed<[u8]>;
+
+impl<T: ?Sized> Packed<T> {
+    /// The bytes, unpacked now if they were not yet.
+    pub fn get(&self) -> &'static T {
+        self.unpacked.get_or_init(|| {
+            let bytes = lz4_flex::decompress_size_prepended(self.packed).expect("an embedded file, packed by build.rs");
+            (self.unpack)(bytes)
+        })
+    }
+}
+
+impl Packed<RomImage> {
+    const fn rom(packed: &'static [u8]) -> Self {
+        Self {
+            packed,
+            unpacked: OnceLock::new(),
+            unpack: |bytes| {
+                let rom: Box<RomImage> = bytes.into_boxed_slice().try_into().expect("a ROM is 16K");
+                Box::leak(rom)
+            },
+        }
+    }
+}
+
+impl Packed<[u8]> {
+    const fn file(packed: &'static [u8]) -> Self {
+        Self {
+            packed,
+            unpacked: OnceLock::new(),
+            unpack: |bytes| Box::leak(bytes.into_boxed_slice()),
+        }
+    }
+}
+
+impl<T: ?Sized> std::ops::Deref for Packed<T> {
+    type Target = T;
+
+    fn deref(&self) -> &T {
+        self.get()
+    }
+}
+
+/// An embedded 16K ROM of `roms/`.
+macro_rules! rom {
+    ($file:literal) => {
+        Packed::rom(include_bytes!(concat!(env!("OUT_DIR"), "/", $file, ".lz4")))
+    };
+}
+
+/// An embedded file of `roms/` of any size.
+macro_rules! file {
+    ($file:literal) => {
+        Packed::file(include_bytes!(concat!(env!("OUT_DIR"), "/", $file, ".lz4")))
+    };
+}
+
+pub static OS464: PackedRom = rom!("os464.rom");
+pub static OS664: PackedRom = rom!("os664.rom");
+pub static OS6128: PackedRom = rom!("os6128.rom");
+pub static OS6128_AZERTY: PackedRom = rom!("os6128_azerty.rom");
+/// The Spanish 6128's firmware (`s3`: QWERTY with ñ and Ñ, the peseta for the pound) and the
+/// Danish one's (æ, ø, å for `{`, `|`, `}`; Æ, Ø, Å for `[`, `\`, `]`): the English ROM with
+/// other key tables, a few characters redrawn and another start message.
+pub static OS6128_ES: PackedRom = rom!("os6128_es.rom");
+pub static OS6128_DK: PackedRom = rom!("os6128_dk.rom");
+/// The French 464's firmware (AZERTY).
+pub static OS464_FR: PackedRom = rom!("os464_fr.rom");
+pub static BASIC464: PackedRom = rom!("basic464.rom");
+pub static BASIC664: PackedRom = rom!("basic664.rom");
+pub static BASIC6128: PackedRom = rom!("basic6128.rom");
+pub static BASIC6128_AZERTY: PackedRom = rom!("basic6128_azerty.rom");
+/// The Spanish 6128's BASIC (two bytes from the English one; the Danish 6128 has the English
+/// BASIC itself) and the French 464's.
+pub static BASIC6128_ES: PackedRom = rom!("basic6128_es.rom");
+pub static BASIC464_FR: PackedRom = rom!("basic464_fr.rom");
+pub static AMSDOS: PackedRom = rom!("amsdos.rom");
 /// The system cartridge of the 6128+ and 464+ (firmware, BASIC, AMSDOS), with the English firmware,
 /// and with the French one (AZERTY). Its f1/f2 menu (Amstrad BASIC / Burnin' Rubber) is skipped:
 /// the routine at &CDD7 of its page 3 starts BASIC directly (`ld hl,0 : jp &BD16`, what f1 does).
 /// `plus_system_*.cpr` are the original cartridges, with the menu.
-pub static PLUS_SYSTEM_UK: &[u8] = include_bytes!("../../../roms/plus_basic_uk.cpr");
-pub static PLUS_SYSTEM_FR: &[u8] = include_bytes!("../../../roms/plus_basic_fr.cpr");
+pub static PLUS_SYSTEM_UK: PackedFile = file!("plus_basic_uk.cpr");
+pub static PLUS_SYSTEM_FR: PackedFile = file!("plus_basic_fr.cpr");
+/// The Spanish one (`Amstrad_s4`), its menu skipped by the same five bytes.
+pub static PLUS_SYSTEM_ES: PackedFile = file!("plus_basic_es.cpr");
 /// The EPROM of the Amstrad DMP2000 printer (the Spanish one, from CPCWiki): its characters.
-pub static DMP2000: &RomImage = include_bytes!("../../../roms/dmp2000.rom");
+pub static DMP2000: PackedRom = rom!("dmp2000.rom");
 /// The M4 board's ROM (Duke's M4ROM v2.0.8).
 #[cfg(feature = "ext-m4")]
-pub static M4: &RomImage = include_bytes!("../../../roms/m4rom.rom");
+pub static M4: PackedRom = rom!("m4rom.rom");
 /// RulezCharge 0.9b3m4 for the M4 (CPCrulez): browses the SD card and downloads software from
 /// cpcrulez.fr (its pages for the M4, m4.cpcrulez.fr), through the M4's WiFi. Started with |RZ.
 /// The file is 16383 bytes: one zero byte makes it the 16K of a ROM.
 #[cfg(feature = "ext-m4-wifi")]
-pub(crate) static RULEZCHARGE: &RomImage = include_bytes!("../../../roms/rulezcharge.rom");
+pub(crate) static RULEZCHARGE: PackedRom = rom!("rulezcharge.rom");
 /// UniDOS 1.51 (Futurs') and its DOS nodes.
 #[cfg(feature = "os-unidos")]
-pub(crate) static UNIDOS: &RomImage = include_bytes!("../../../roms/unidos.rom");
+pub(crate) static UNIDOS: PackedRom = rom!("unidos.rom");
 #[cfg(feature = "os-unidos")]
-pub(crate) static UNIDOS_NOVA: &RomImage = include_bytes!("../../../roms/unidos-nova.rom");
+pub(crate) static UNIDOS_NOVA: PackedRom = rom!("unidos-nova.rom");
 #[cfg(feature = "os-unidos")]
-pub(crate) static UNIDOS_ALBIREO: &RomImage = include_bytes!("../../../roms/unidos-albireo.rom");
+pub(crate) static UNIDOS_ALBIREO: PackedRom = rom!("unidos-albireo.rom");
 #[cfg(feature = "os-unidos")]
-pub(crate) static UNIDOS_M4: &RomImage = include_bytes!("../../../roms/unidos-m4.rom");
+pub(crate) static UNIDOS_M4: PackedRom = rom!("unidos-m4.rom");
 #[cfg(feature = "os-unidos")]
-pub(crate) static UNITOOLS: &RomImage = include_bytes!("../../../roms/unitools.rom");
+pub(crate) static UNITOOLS: PackedRom = rom!("unitools.rom");
 /// SymbOS 4.0 (Prodatron / SymbiosiS): its ROM A (a background ROM, in a slot 1-15: `|SYM` boots
 /// it) and its extension ROMs B, C and D, which A finds by their names wherever they are.
 #[cfg(feature = "os-symbos")]
-pub(crate) static SYMBOS_A: &RomImage = include_bytes!("../../../roms/symbos-a.rom");
+pub(crate) static SYMBOS_A: PackedRom = rom!("symbos-a.rom");
 #[cfg(feature = "os-symbos")]
-pub(crate) static SYMBOS_B: &RomImage = include_bytes!("../../../roms/symbos-b.rom");
+pub(crate) static SYMBOS_B: PackedRom = rom!("symbos-b.rom");
 #[cfg(feature = "os-symbos")]
-pub(crate) static SYMBOS_C: &RomImage = include_bytes!("../../../roms/symbos-c.rom");
+pub(crate) static SYMBOS_C: PackedRom = rom!("symbos-c.rom");
 #[cfg(feature = "os-symbos")]
-pub(crate) static SYMBOS_D: &RomImage = include_bytes!("../../../roms/symbos-d.rom");
+pub(crate) static SYMBOS_D: PackedRom = rom!("symbos-d.rom");
 /// SymbOS 4.0's cartridge for the CPC Plus.
 #[cfg(feature = "os-symbos")]
-pub static SYMBOS_PLUS: &[u8] = include_bytes!("../../../roms/symbos-plus.cpr");
+pub static SYMBOS_PLUS: PackedFile = file!("symbos-plus.cpr");
+/// The 8K ROM of the Multiface Two.
+pub static MULTIFACE2: PackedFile = file!("multiface2.rom");
 /// Orgams (BDC/Madram & co), the assembler and its tools, beta J (2025-12-28).
 #[cfg(feature = "app-orgams")]
-pub static ORGAMS: &RomImage = include_bytes!("../../../roms/orgams.rom");
+pub static ORGAMS: PackedRom = rom!("orgams.rom");
 #[cfg(feature = "app-orgams")]
-pub(crate) static ORGEXT: &RomImage = include_bytes!("../../../roms/orgext.rom");
+pub(crate) static ORGEXT: PackedRom = rom!("orgext.rom");
 #[cfg(feature = "app-orgams")]
-pub(crate) static MONOGAMS: &RomImage = include_bytes!("../../../roms/monogams.rom");
+pub(crate) static MONOGAMS: PackedRom = rom!("monogams.rom");
 #[cfg(feature = "app-orgams")]
-pub(crate) static BRICBRAC: &RomImage = include_bytes!("../../../roms/bricbrac.rom");
+pub(crate) static BRICBRAC: PackedRom = rom!("bricbrac.rom");
 #[cfg(feature = "app-orgams")]
-pub(crate) static ORGASS: &RomImage = include_bytes!("../../../roms/orgass.rom");
+pub(crate) static ORGASS: PackedRom = rom!("orgass.rom");
 
 /// An embedded ROM: its name, its bytes, what it is.
-pub type Embedded = (&'static str, &'static RomImage, &'static str);
+pub type Embedded = (&'static str, &'static PackedRom, &'static str);
 
 /// The embedded ROMs (those of the extensions built in).
 pub(crate) fn embedded_roms() -> Vec<Embedded> {
     #[allow(unused_mut)]
     let mut roms: Vec<Embedded> = vec![
-        ("os464", OS464, "CPC 464 firmware (lower ROM)"),
-        ("os664", OS664, "CPC 664 firmware (lower ROM)"),
-        ("os6128", OS6128, "CPC 6128 firmware (lower ROM)"),
+        ("os464", &OS464, "CPC 464 firmware (lower ROM)"),
+        ("os664", &OS664, "CPC 664 firmware (lower ROM)"),
+        ("os6128", &OS6128, "CPC 6128 firmware (lower ROM)"),
         (
             "os6128_azerty",
-            OS6128_AZERTY,
+            &OS6128_AZERTY,
             "CPC 6128 French firmware (lower ROM)",
         ),
-        ("basic464", BASIC464, "BASIC 1.0"),
-        ("basic664", BASIC664, "BASIC 1.1 (664)"),
-        ("basic6128", BASIC6128, "BASIC 1.1"),
-        ("basic6128_azerty", BASIC6128_AZERTY, "BASIC 1.1, French"),
-        ("amsdos", AMSDOS, "AMSDOS"),
+        ("basic464", &BASIC464, "BASIC 1.0"),
+        ("basic664", &BASIC664, "BASIC 1.1 (664)"),
+        ("basic6128", &BASIC6128, "BASIC 1.1"),
+        ("basic6128_azerty", &BASIC6128_AZERTY, "BASIC 1.1, French"),
+        ("os6128_es", &OS6128_ES, "CPC 6128 Spanish firmware (lower ROM)"),
+        ("basic6128_es", &BASIC6128_ES, "BASIC 1.1, Spanish"),
+        ("os6128_dk", &OS6128_DK, "CPC 6128 Danish firmware (lower ROM; its BASIC is basic6128)"),
+        ("os464_fr", &OS464_FR, "CPC 464 French firmware (lower ROM)"),
+        ("basic464_fr", &BASIC464_FR, "BASIC 1.0, French"),
+        ("amsdos", &AMSDOS, "AMSDOS"),
         (
             "dmp2000",
-            DMP2000,
+            &DMP2000,
             "the DMP2000 printer's EPROM (its characters)",
         ),
     ];
     #[cfg(feature = "ext-m4")]
-    roms.push(("m4", M4, "the M4 board's ROM v2.0.8"));
+    roms.push(("m4", &M4, "the M4 board's ROM v2.0.8"));
     #[cfg(feature = "ext-m4-wifi")]
     roms.push((
         "rulezcharge",
-        RULEZCHARGE,
+        &RULEZCHARGE,
         "RulezCharge 0.9b3m4, downloads from cpcrulez.fr (|RZ)",
     ));
     #[cfg(feature = "os-unidos")]
     roms.extend([
-        ("unidos", UNIDOS, "UniDOS 1.51"),
-        ("unidos-nova", UNIDOS_NOVA, "UniDOS node for the Nova"),
+        ("unidos", &UNIDOS, "UniDOS 1.51"),
+        ("unidos-nova", &UNIDOS_NOVA, "UniDOS node for the Nova"),
         (
             "unidos-albireo",
-            UNIDOS_ALBIREO,
+            &UNIDOS_ALBIREO,
             "UniDOS node for the Albireo",
         ),
-        ("unidos-m4", UNIDOS_M4, "UniDOS node for the M4"),
-        ("unitools", UNITOOLS, "UniDOS node UniTools"),
+        ("unidos-m4", &UNIDOS_M4, "UniDOS node for the M4"),
+        ("unitools", &UNITOOLS, "UniDOS node UniTools"),
     ]);
     #[cfg(feature = "os-symbos")]
     roms.extend([
-        ("symbos-a", SYMBOS_A, "SymbOS 4.0, its ROM A (a background ROM: slot 1-15, |SYM)"),
-        ("symbos-b", SYMBOS_B, "SymbOS 4.0, its ROM B"),
-        ("symbos-c", SYMBOS_C, "SymbOS 4.0, its ROM C"),
-        ("symbos-d", SYMBOS_D, "SymbOS 4.0, its ROM D"),
+        ("symbos-a", &SYMBOS_A, "SymbOS 4.0, its ROM A (a background ROM: slot 1-15, |SYM)"),
+        ("symbos-b", &SYMBOS_B, "SymbOS 4.0, its ROM B"),
+        ("symbos-c", &SYMBOS_C, "SymbOS 4.0, its ROM C"),
+        ("symbos-d", &SYMBOS_D, "SymbOS 4.0, its ROM D"),
     ]);
     #[cfg(feature = "app-orgams")]
     roms.extend([
         (
             "orgams",
-            ORGAMS,
+            &ORGAMS,
             "Orgams, its base (a background ROM: slot 1-15)",
         ),
-        ("orgext", ORGEXT, "Orgams, its extension"),
-        ("monogams", MONOGAMS, "Orgams, its monitor"),
+        ("orgext", &ORGEXT, "Orgams, its extension"),
+        ("monogams", &MONOGAMS, "Orgams, its monitor"),
         (
             "bricbrac",
-            BRICBRAC,
+            &BRICBRAC,
             "Orgams, BricBrac (|BURN when in slot 1-15)",
         ),
-        ("orgass", ORGASS, "Orgams, Orgass"),
+        ("orgass", &ORGASS, "Orgams, Orgass"),
     ]);
     roms
 }
@@ -148,7 +243,7 @@ pub fn embedded(name: &str) -> Option<&'static RomImage> {
     embedded_roms()
         .into_iter()
         .find(|(known, _, _)| known.eq_ignore_ascii_case(name))
-        .map(|(_, rom, _)| rom)
+        .map(|(_, rom, _)| rom.get())
 }
 
 /// The names, one per line, with what each is.
@@ -188,5 +283,32 @@ mod test {
         std::fs::write(&path, [1, 2, 3]).unwrap();
         assert_eq!(load_rom(path.to_str().unwrap()).unwrap(), vec![1, 2, 3]);
         let _ = std::fs::remove_file(path);
+    }
+}
+
+#[cfg(test)]
+mod packed_test {
+    /// What the executable unpacks is what `roms/` holds.
+    #[test]
+    fn the_embedded_roms_unpack_to_their_files() {
+        let roms = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../roms");
+        let files: [(&super::PackedRom, &str); 8] = [
+            (&super::OS464, "os464.rom"),
+            (&super::OS6128, "os6128.rom"),
+            (&super::OS6128_AZERTY, "os6128_azerty.rom"),
+            (&super::OS6128_ES, "os6128_es.rom"),
+            (&super::OS6128_DK, "os6128_dk.rom"),
+            (&super::OS464_FR, "os464_fr.rom"),
+            (&super::BASIC6128_ES, "basic6128_es.rom"),
+            (&super::BASIC464_FR, "basic464_fr.rom"),
+        ];
+        for (rom, file) in files {
+            let bytes = std::fs::read(roms.join(file)).unwrap();
+            assert_eq!(&rom.get()[..], &bytes[..], "{file}");
+        }
+        let multiface = std::fs::read(roms.join("multiface2.rom")).unwrap();
+        assert_eq!(super::MULTIFACE2.get(), &multiface[..]);
+        let cartridge = std::fs::read(roms.join("plus_basic_es.cpr")).unwrap();
+        assert_eq!(super::PLUS_SYSTEM_ES.get(), &cartridge[..]);
     }
 }

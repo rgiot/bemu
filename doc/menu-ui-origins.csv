@@ -67,6 +67,7 @@ speed-25,web setSpeed(factor),added,"ACE, RVM"
 speed-50,web setSpeed(factor),added,"ACE, RVM"
 speed-200,web setSpeed(factor),added,"ACE, RVM"
 speed-400,web setSpeed(factor),added,"ACE, RVM"
+speed-800,web setSpeed(factor),added,
 speed-max-toggle,F10,added,
 breakpoint-add,monitor b; /api/z80_bp,added,all debuggers
 breakpoint-toggle,new,added,all debuggers
@@ -165,6 +166,8 @@ rom-set-rulezcharge,--rom 5=inner://rulezcharge,added,
 rom-list,--list-roms,added,
 machine-language-en,default,filled,
 machine-language-fr,--french; web language:'fr',filled,
+machine-language-es,--language es; web language:'es',added,ACE
+machine-language-dk,--language dk; web language:'dk',added,ACE
 machine-brand-amstrad,web config brand,added,
 machine-brand-schneider,web config brand,added,
 machine-brand-awa,web config brand,added,

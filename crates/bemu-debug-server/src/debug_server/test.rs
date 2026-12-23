@@ -1018,7 +1018,7 @@ fn the_memory_map_of_another_paging() {
 #[test]
 fn media_cartridge_goes_in_a_cpc_plus() {
     let mut server = server();
-    let cpr = bemu_base::roms::PLUS_SYSTEM_UK;
+    let cpr = bemu_base::roms::PLUS_SYSTEM_UK.get();
     let mut cpc = machine();
     assert_eq!(upload(&mut server, &mut cpc, "", cpr).0, 400, "a CPC takes no cartridge");
     let mut plus = MotherboardBuilder::default()

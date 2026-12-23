@@ -2,7 +2,7 @@
 //!
 //! A picture is the frame the monitor drew, as it drew it: nothing is made again from the
 //! machine's state, so a demo's CRTC tricks and rasters are in it as they were seen. It is
-//! scaled down ([`PICTURE_WIDTH`] × [`PICTURE_HEIGHT`], a pixel of each 4 × 2), its colours
+//! scaled down ([`PICTURE_WIDTH`] × [`PICTURE_HEIGHT`], the mean of each 4 × 2), its colours
 //! indexed and packed (lz4), within [`PICTURES_BUDGET`]; one is kept every [`RECENT_EVERY`] T-states in the last
 //! [`RECENT_T_STATES`](crate::RECENT_T_STATES), every [`SPARSE_EVERY`] before (as the RAM).
 //! They go with the past: to a branch and back, and the oldest with the oldest checkpoints.
@@ -104,27 +104,43 @@ impl Pictures {
     }
 }
 
-/// `rgb` (`width` × `height`, 3 bytes a pixel) scaled down to a picture: a pixel of each block
-/// it covers (not their mean: the picture keeps the CPC's colours, which pack well).
+/// `rgb` (`width` × `height`, 3 bytes a pixel) scaled down to a picture: each of its pixels the
+/// mean of the block it covers (4 × 2 of the monitor's). One pixel taken from each block kept
+/// one column in four of a mode 2 text and half the lines: a text came out as noise, nothing
+/// like the screen. A mean of the few colours of a block is still one of a few values, so the
+/// colours pack as before for most screens (`encode` keeps the pixels as they are beyond 256).
 fn scale_down(rgb: &[u8], width: usize, height: usize) -> Vec<u8> {
     let mut out = vec![0u8; PICTURE_WIDTH * PICTURE_HEIGHT * 3];
     if width == 0 || height == 0 || rgb.len() < width * height * 3 {
         return out;
     }
     for y in 0..PICTURE_HEIGHT {
-        let row = (y * height + height / 2) / PICTURE_HEIGHT;
+        let rows = (y * height / PICTURE_HEIGHT)..((y + 1) * height / PICTURE_HEIGHT).clamp(y * height / PICTURE_HEIGHT + 1, height);
         for x in 0..PICTURE_WIDTH {
-            let column = (x * width + width / 2) / PICTURE_WIDTH;
-            let from = (row.min(height - 1) * width + column.min(width - 1)) * 3;
+            let first = x * width / PICTURE_WIDTH;
+            let columns = first..((x + 1) * width / PICTURE_WIDTH).clamp(first + 1, width);
+            let mut sum = [0usize; 3];
+            for row in rows.clone() {
+                for column in columns.clone() {
+                    let from = (row * width + column) * 3;
+                    for (total, &value) in sum.iter_mut().zip(&rgb[from..from + 3]) {
+                        *total += usize::from(value);
+                    }
+                }
+            }
+            let count = rows.len() * columns.len();
             let to = (y * PICTURE_WIDTH + x) * 3;
-            out[to..to + 3].copy_from_slice(&rgb[from..from + 3]);
+            for (pixel, total) in out[to..to + 3].iter_mut().zip(sum) {
+                *pixel = ((total + count / 2) / count) as u8;
+            }
         }
     }
     out
 }
 
 /// A picture's pixels packed: with 256 colours at most (a CPC shows 27), a byte a pixel and
-/// the colours (`1`, the count less one, the colours, the indices); else as they are (`0`).
+/// the colours (`1`, the count less one, the colours, the indices); else the same once their
+/// colours are brought down to 256.
 fn encode(pixels: &[u8]) -> Vec<u8> {
     let mut colours: Vec<[u8; 3]> = Vec::new();
     let mut indices = Vec::with_capacity(pixels.len() / 3);
@@ -137,9 +153,17 @@ fn encode(pixels: &[u8]) -> Vec<u8> {
                 colours.len() - 1
             }
             None => {
-                let mut raw = vec![0];
-                raw.extend_from_slice(pixels);
-                return lz4_flex::compress_prepend_size(&raw);
+                // more than 256 colours (the means of a busy screen): 8 levels of red and of
+                // green, 4 of blue, which is 256 colours at most and a byte a pixel again
+                let level = |value: u8, levels: u16| {
+                    let step = (u16::from(value) * (levels - 1) + 127) / 255;
+                    (step * 255 / (levels - 1)) as u8
+                };
+                let fewer: Vec<u8> = pixels
+                    .chunks_exact(3)
+                    .flat_map(|pixel| [level(pixel[0], 8), level(pixel[1], 8), level(pixel[2], 4)])
+                    .collect();
+                return encode(&fewer);
             }
         };
         indices.push(index as u8);

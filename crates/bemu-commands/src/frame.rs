@@ -189,14 +189,19 @@ pub fn step_back(
         timeline.keep_edit(motherboard);
     }
     let now = motherboard.t_state_counter().value();
+    // the last whole frame the replay draws: what the window shows under the beam
+    let last = std::cell::Cell::new(None);
+    // the picture is drawn from the time gone to: the monitor forgets the one it was at
+    monitor.resync();
     if let Back::Branch(id, at) = back {
         let result = match debugger.rewind_mut() {
             Some(timeline) => timeline.switch_to(id, motherboard, at, &mut |machine| {
-                step_instruction(machine, monitor);
+                keep(&last, step_instruction(machine, monitor));
             }),
             None => Err("the machine's past is not kept".to_owned()),
         };
         debugger.set_beam(Beam::of(monitor));
+        debugger.set_back_picture(last.take());
         debugger.stepped_back(motherboard, result);
         return true;
     }
@@ -235,7 +240,7 @@ pub fn step_back(
         (None, _) => Err("the machine's past is not kept (Debug > History > Keep the past)".to_owned()),
         (Some(timeline), Back::By(grain)) => {
             let mut step = |machine: &mut Motherboard| {
-                step_instruction(machine, monitor);
+                keep(&last, step_instruction(machine, monitor));
             };
             match previous {
                 Some(at) if timeline.oldest_t_state().is_some_and(|o| o <= at) => {
@@ -262,6 +267,7 @@ pub fn step_back(
                             &mut |_| true,
                             None,
                             NOT_KEPT,
+                            &last,
                         ),
                         None => Err(NOT_KEPT.to_owned()),
                     }
@@ -270,7 +276,7 @@ pub fn step_back(
         }
         (Some(timeline), Back::To(t_state)) => {
             let mut step = |machine: &mut Motherboard| {
-                step_instruction(machine, monitor);
+                keep(&last, step_instruction(machine, monitor));
             };
             let (oldest, newest) = (timeline.oldest_t_state(), timeline.newest_t_state());
             match oldest.zip(newest) {
@@ -294,6 +300,7 @@ pub fn step_back(
             },
             Some(&DebugServer::basic_stop_maps(motherboard)),
             "no BASIC statement ran in the past kept",
+            &last,
         ),
         (Some(timeline), Back::BasicLine) => {
             // a line's start: its first statement, or a statement of another line than the one
@@ -319,12 +326,22 @@ pub fn step_back(
                 },
                 Some(&DebugServer::basic_stop_maps(motherboard)),
                 "no BASIC line ran in the past kept",
+                &last,
             )
         }
     };
     debugger.set_beam(Beam::of(monitor));
+    debugger.set_back_picture(last.take());
     debugger.stepped_back(motherboard, result);
     true
+}
+
+/// The frame a replay's step ended, if it ended one, kept as the last.
+#[cfg(feature = "debug")]
+fn keep(last: &std::cell::Cell<Option<RgbImage>>, frame: Option<RgbImage>) {
+    if frame.is_some() {
+        last.set(frame);
+    }
 }
 
 /// The refusal of a step back past the oldest checkpoint.
@@ -348,6 +365,7 @@ fn back_where(
     test: &mut dyn FnMut(&Motherboard) -> bool,
     wanted: Option<&AccessMaps>,
     none: &str,
+    last: &std::cell::Cell<Option<RgbImage>>,
 ) -> Result<(), String> {
     let unseen = can_run_unseen(motherboard);
     let found = {
@@ -370,8 +388,10 @@ fn back_where(
         motherboard.set_video(true);
         found
     };
+    // the picture is drawn from the time gone to: the monitor forgets the one it was at
+    monitor.resync();
     let mut step = |machine: &mut Motherboard| {
-        step_instruction(machine, monitor);
+        keep(last, step_instruction(machine, monitor));
     };
     match found {
         Ok(Some(t_state)) => timeline.seek_or_back(motherboard, t_state, &mut step),
@@ -400,13 +420,15 @@ fn run_back_on(debugger: &mut DebugServer, motherboard: &mut Motherboard, monito
     // given up (Escape, the button), or the machine run again: back where it started
     let resume = !debugger.paused();
     let given_up = debugger.take_back_cancelled() || resume;
+    let last = std::cell::Cell::new(None);
     let result = {
         let Some(timeline) = debugger.rewind() else {
             debugger.stepped_back(motherboard, Err("the machine's past is no longer kept".to_owned()));
             return;
         };
+        monitor.resync();
         let mut drawn = |machine: &mut Motherboard| {
-            step_instruction(machine, monitor);
+            keep(&last, step_instruction(machine, monitor));
         };
         if given_up {
             timeline
@@ -426,7 +448,7 @@ fn run_back_on(debugger: &mut DebugServer, motherboard: &mut Motherboard, monito
                 _ => search_breakpoints(debugger, timeline, motherboard, monitor, &mut run.search),
             };
             let mut drawn = |machine: &mut Motherboard| {
-                step_instruction(machine, monitor);
+                keep(&last, step_instruction(machine, monitor));
             };
             match found {
                 // more to search: the next call
@@ -445,6 +467,7 @@ fn run_back_on(debugger: &mut DebugServer, motherboard: &mut Motherboard, monito
         }
     };
     debugger.set_beam(Beam::of(monitor));
+    debugger.set_back_picture(last.take());
     // (a BASIC run back stops as a BASIC stop: marked when asked, see `DebugServer::go_back`)
     debugger.stepped_back(motherboard, result);
     if resume {

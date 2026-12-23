@@ -740,7 +740,7 @@ impl Motherboard {
             pub fn has_disc_interface(&self) -> bool;
             /// Whether the MMR banks RAM (6128, or RAM expansion).
             pub fn has_ram_banking(&self) -> bool;
-            /// Fit the French ROMs (AZERTY) or the English ones: the French ones exist for the 6128 only.
+            /// Fit the ROMs of a language: refused when there are none of it for the model.
             pub fn set_keyboard_layout(&mut self, layout: bemu_input::keyboard::KeyboardLayout,) -> Result<(), String>;
             /// What the keys type, as the ROMs fitted say.
             pub fn keyboard_layout(&self) -> bemu_input::keyboard::KeyboardLayout;

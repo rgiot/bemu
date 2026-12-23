@@ -1,14 +1,16 @@
-//! The status bar: the machine, its speed, the drives' LEDs. A click on a part of it (the
-//! model, the CRTC, the Gate Array, the memory, the expansions, the tape, the cartridge, a
-//! drive) opens a menu of its choices: the menus' own items, the recent files first for a
+//! The status bar: the machine, its speed, the drives' LEDs, the tape and its keys, the monitor,
+//! the sound, the joysticks, what is recorded. A click on a part of it (the model, the CRTC, the
+//! Gate Array, the memory, the expansions, the tape, the cartridge, a drive, the speed, the
+//! monitor, the sound, the joysticks) opens a menu of its choices: the menus' own items, the recent files first for a
 //! medium.
 
 use super::*;
 use bemu_commands::commands::{Arg, Command, CommandBus, CommandTarget};
 
-/// A part of the bar that opens a menu: `text`, scrolling under the pointer beyond `max_width`.
+/// A part of the bar that opens a menu: `text`, scrolling all the time beyond `max_width` (a
+/// name longer than its place is read without the pointer on it).
 fn part(ui: &mut egui::Ui, text: impl Into<String>, strong: bool, max_width: f32) -> egui::Response {
-    let marquee = crate::ui::marquee::Marquee::new(text).button().max_width(max_width);
+    let marquee = crate::ui::marquee::Marquee::new(text).button().max_width(max_width).always(true);
     if strong { marquee.strong() } else { marquee }.show(ui)
 }
 
@@ -41,15 +43,49 @@ fn recent_files(ui: &mut egui::Ui, bus: &mut CommandBus, id: &str, files: &[Stri
     ui.separator();
 }
 
+/// The menu item of the command `id`, as its menu shows it.
+fn one(ui: &mut egui::Ui, id: &str, target: &dyn CommandTarget, bus: &mut CommandBus) {
+    crate::ui::menu::one(ui, id, target, bus);
+}
+
+/// The width of the widest of `samples`: a part that shows figures keeps it, so that it does not
+/// push its neighbours about when they change.
+fn widest(ui: &egui::Ui, samples: &[&str]) -> f32 {
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    samples
+        .iter()
+        .map(|sample| {
+            ui.painter()
+                .layout_no_wrap((*sample).to_owned(), font.clone(), egui::Color32::PLACEHOLDER)
+                .size()
+                .x
+        })
+        .fold(0.0, f32::max)
+        // the padding of a part (a Marquee as a button), and a point for the rounding
+        + 2.0 * 6.0
+        + 1.0
+}
+
+/// Minutes and seconds: `03:07`.
+fn clock(seconds: f64) -> String {
+    let seconds = seconds.max(0.0) as u64;
+    format!("{:02}:{:02}", seconds / 60, seconds % 60)
+}
+
 /// The items of the menu at `path` (`["Machine", "CRTC"]`), as the menu bar shows them.
 fn items(ui: &mut egui::Ui, path: &[&str], target: &dyn CommandTarget, bus: &mut CommandBus) {
     crate::ui::menu::items(ui, path, target, bus);
 }
 
-/// The file name of a path or a name given (`games.zip#side b.dsk` → `side b.dsk`).
-fn short_name(name: &str) -> &str {
-    let name = name.rsplit(['/', '\\']).next().unwrap_or(name);
-    name.rsplit('#').next().unwrap_or(name)
+/// The file name of a path or a name given, without its folders; a file of an archive keeps the
+/// archive's name before it (`/discs/games.zip#sides/side b.dsk` → `games.zip#side b.dsk`), so
+/// that two discs of the same name in two archives are told apart.
+fn short_name(name: &str) -> String {
+    let file = |path: &str| path.rsplit(['/', '\\']).next().unwrap_or(path).to_owned();
+    match name.split_once('#') {
+        Some((archive, entry)) => format!("{}#{}", file(archive), file(entry)),
+        None => file(name),
+    }
 }
 
 /// The status bar of the main window: the machine's configuration, then on the right the drives with their LED,
@@ -61,6 +97,121 @@ pub(crate) fn status_bar(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mu
     const RED: egui::Color32 = egui::Color32::from_rgb(230, 60, 60);
     let no_files: &[String] = &[];
     ui.horizontal(|ui| {
+        // The right side first (the media, the speed, the monitor: what changes while the machine
+        // runs), in the room it needs; the machine's description then takes what is left and is
+        // cut there, so that neither is ever drawn over the other.
+        let full = ui.available_rect_before_wrap();
+        // a window too narrow for everything: shorter names
+        let narrow = full.width() < 1500.0;
+        let mut right_ui = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(full)
+                .layout(egui::Layout::right_to_left(egui::Align::Center)),
+        );
+        {
+            let ui = &mut right_ui;
+            let motor = mb.ppi().get_data_c_from_pins() & 0x10 != 0;
+            if let Some(recorder) = mb.tape_recorder() {
+                ui.label(format!("REC {:.1} s", recorder.seconds()));
+                led(ui, motor, RED);
+            }
+            let deck = mb.tape_deck();
+            let text = match deck {
+                Some(deck) => {
+                    let name = settings
+                        .and_then(|s| s.media.tape.as_deref())
+                        .map(short_name)
+                        .unwrap_or_else(|| "tape".to_owned());
+                    // the counter, of a fixed width
+                    format!(
+                        "{name} {}/{}",
+                        clock(deck.position_seconds()),
+                        clock(deck.tape().duration_seconds())
+                    )
+                }
+                None => "tape: empty".to_owned(),
+            };
+            let tape = part(ui, text, false, if narrow { 150.0 } else { 240.0 })
+                .on_hover_text("The cassette deck and its counter: a click for its menu, and to wind the tape");
+            part_menu(&tape, |ui| {
+                if let Some(deck) = deck {
+                    // the counter: drag it to wind the tape
+                    let duration = deck.tape().duration_seconds();
+                    let mut position = deck.position_seconds();
+                    ui.spacing_mut().slider_width = 220.0;
+                    let slider = egui::Slider::new(&mut position, 0.0..=duration.max(0.1))
+                        .custom_formatter(|seconds, _| clock(seconds))
+                        .clamping(egui::SliderClamping::Always);
+                    if ui.add(slider).on_hover_text("Where the tape is: drag to wind it").changed() {
+                        if let Ok(command) = Command::with_arg("tape-seek", Arg::Text(format!("{position:.1}"))) {
+                            bus.push(command);
+                        }
+                    }
+                    ui.separator();
+                }
+                let recent = settings.map_or(no_files, |s| &s.media.recent_tapes);
+                recent_files(ui, bus, "tape-insert", recent, "tape");
+                items(ui, &["File", "Tape"], target, bus);
+            });
+            if let Some(deck) = deck {
+                // the deck's keys: rewind, and PLAY or STOP (right to left: the last is the first)
+                let playing = deck.playing();
+                let (icon, id, tip) = if playing {
+                    (crate::ui::widgets::Icon::Pause, "tape-stop", "STOP: the tape stops")
+                } else {
+                    (crate::ui::widgets::Icon::Run, "tape-play", "PLAY: the tape runs when the CPC starts the motor")
+                };
+                for (icon, id, tip) in [
+                    (icon, id, tip),
+                    (crate::ui::widgets::Icon::BackBreakpoint, "tape-rewind", "Rewind the tape to its start"),
+                ] {
+                    if key(ui, icon).on_hover_text(tip).clicked() {
+                        if let Ok(command) = Command::new(id) {
+                            bus.push(command);
+                        }
+                    }
+                }
+            }
+            led(ui, motor && deck.is_some_and(|deck| deck.playing()), GREEN)
+                .on_hover_text("lit while the tape runs: PLAY down and the motor on");
+            crate::ui::widgets::rule(ui);
+            drive_leds(ui, target, bus, narrow);
+            crate::ui::widgets::rule(ui);
+            speed_part(ui, target, bus);
+            // the past kept: said, never kept without the user knowing
+            #[cfg(feature = "rewind")]
+            if target.debugger().is_some_and(|d| d.rewind().is_some()) {
+                crate::ui::widgets::rule(ui);
+                past_indicator(ui, target, bus);
+            }
+            if let Some(settings) = settings {
+                crate::ui::widgets::rule(ui);
+                monitor_part(ui, settings, target, bus, narrow);
+                crate::ui::widgets::rule(ui);
+                sound_part(ui, settings, target, bus);
+                crate::ui::widgets::rule(ui);
+                joystick_part(ui, settings, target, bus, narrow);
+                skipped_part(ui, settings, target, bus);
+            }
+            recordings(ui, target, bus);
+            if let Some(port) = target.debugger().and_then(|d| d.listening_port()) {
+                crate::ui::widgets::rule(ui);
+                ui.label(format!("debug server :{port}"));
+            }
+        }
+        let right = right_ui.min_rect();
+        let left = egui::Rect::from_min_max(
+            full.min,
+            egui::pos2((right.left() - 8.0).max(full.left()), full.max.y),
+        );
+        let mut left_ui = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(left)
+                .layout(egui::Layout::left_to_right(egui::Align::Center)),
+        );
+        left_ui.shrink_clip_rect(left);
+        {
+            let ui = &mut left_ui;
         // the machine: each part its menu
         let ram = mb.total_ram_kb();
         let ga = match (mb.ga_plus(), mb.gate_array_type()) {
@@ -71,8 +222,9 @@ pub(crate) fn status_bar(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mu
         let dot = |ui: &mut egui::Ui| {
             ui.weak("·");
         };
-        let model = part(ui, format!("CPC {}", mb.model().name()), false, 160.0)
-            .on_hover_text("The machine: a click for the platforms");
+        let language = mb.keyboard_layout().code();
+        let model = part(ui, format!("CPC {} {language}", mb.model().name()), false, 180.0)
+            .on_hover_text("The machine and the language of its ROMs: a click for the platforms and the languages");
         part_menu(&model, |ui| {
             items(ui, &["Machine", "Platform"], target, bus);
             ui.separator();
@@ -145,20 +297,16 @@ pub(crate) fn status_bar(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mu
             cards.push("Digiblaster");
         }
         let cards_text = if cards.is_empty() { "no expansion".to_owned() } else { cards.join(", ") };
-        let cards_part = part(ui, cards_text, false, (ui.available_width() * 0.3).max(80.0))
-            .on_hover_text("The expansions and the joystick port: a click for their menus");
-        part_menu(&cards_part, |ui| {
-            items(ui, &["Machine", "Expansions"], target, bus);
-            ui.separator();
-            ui.menu_button("Joystick", |ui| items(ui, &["Machine", "Joystick"], target, bus));
-        });
+        let cards_part = part(ui, cards_text, false, ui.available_width().max(40.0))
+            .on_hover_text("The expansions: a click for their menu (the joysticks have their own part, on the right)");
+        part_menu(&cards_part, |ui| items(ui, &["Machine", "Expansions"], target, bus));
         // a CPC+: its cartridge
         if mb.model().is_plus() {
             crate::ui::widgets::rule(ui);
             let name = settings
                 .and_then(|s| s.media.cartridge.as_deref())
                 .map(short_name)
-                .unwrap_or("system cartridge");
+                .unwrap_or_else(|| "system cartridge".to_owned());
             let cartridge = part(ui, format!("cart: {name}"), false, 200.0)
                 .on_hover_text("The cartridge: a click for its menu");
             part_menu(&cartridge, |ui| {
@@ -167,85 +315,280 @@ pub(crate) fn status_bar(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mu
                 items(ui, &["File", "Cartridge"], target, bus);
             });
         }
-        // on the right, from the right edge: the recorder, the tape, the drives, then how it runs
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let motor = mb.ppi().get_data_c_from_pins() & 0x10 != 0;
-            if let Some(recorder) = mb.tape_recorder() {
-                ui.label(format!("REC {:.1} s", recorder.seconds()));
-                led(ui, motor, RED);
+        }
+        ui.allocate_rect(full, egui::Sense::hover());
+    });
+}
+
+/// Whether the machine runs and how fast, in a place of a fixed width (it must not push its
+/// neighbours about when the figures change): the speed measured, and the one asked for when it
+/// is not real time. A click for the speeds (Machine > Speed) and to pause or run.
+fn speed_part(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut CommandBus) {
+    use bemu_commands::commands::Speed;
+    let mb = target.motherboard();
+    let settings = target.settings();
+    let paused = target
+        .debugger()
+        .map_or(settings.is_some_and(|s| s.paused), |d| d.paused());
+    let measured = measured_speed(ui, mb, !paused);
+    let figure = |speed: Option<f64>| speed.map_or("… %".to_owned(), |speed| format!("{speed:.0} %"));
+    let text = if target.csl_running() {
+        "CSL script".to_owned()
+    } else if paused {
+        format!("paused &{:04X}", mb.pc())
+    } else {
+        match settings.map(|s| s.speed) {
+            Some(Speed::Max) => format!("{} (max)", figure(measured)),
+            Some(Speed::Factor(f)) if (f - 1.0).abs() > 1e-3 => format!("{} of {:.0} %", figure(measured), f * 100.0),
+            _ => figure(measured),
+        }
+    };
+    // as wide as the widest it shows
+    let width = widest(ui, &["8888 % of 800 %", "paused &8888", "88888 % (max)", "CSL script"]);
+    let slow = !paused && measured.is_some_and(|speed| {
+        let asked = match settings.map(|s| s.speed) {
+            Some(Speed::Factor(f)) => f * 100.0,
+            _ => 100.0,
+        };
+        !matches!(settings.map(|s| s.speed), Some(Speed::Max)) && speed < f64::from(asked) * 0.95
+    });
+    let mut marquee = crate::ui::marquee::Marquee::new(text).button().width(width).always(true);
+    if slow {
+        marquee = marquee.color(ui.visuals().warn_fg_color);
+    }
+    let response = marquee.show(ui).on_hover_text(
+        "How fast the machine runs: the share of a real CPC's time (4 MHz Z80) it emulates each \
+         second, and the speed asked for when it is not real time. In colour when the emulation \
+         does not keep up. A click for the speeds, and to pause or run.",
+    );
+    part_menu(&response, |ui| {
+        let (id, label) = if paused { ("debug-run", "Run") } else { ("debug-pause", "Pause") };
+        if ui.button(label).clicked() {
+            if let Ok(command) = Command::new(id) {
+                bus.push(command);
             }
-            let deck = mb.tape_deck();
-            let text = match deck {
-                Some(deck) => {
-                    let name = settings
-                        .and_then(|s| s.media.tape.as_deref())
-                        .map(short_name)
-                        .unwrap_or("tape");
-                    format!(
-                        "{name} {:.0}/{:.0} s",
-                        deck.position_seconds(),
-                        deck.tape().duration_seconds()
-                    )
-                }
-                None => "tape: none".to_owned(),
-            };
-            let tape = part(ui, text, false, 240.0).on_hover_text("The cassette deck: a click for its menu");
-            part_menu(&tape, |ui| {
-                let recent = settings.map_or(no_files, |s| &s.media.recent_tapes);
-                recent_files(ui, bus, "tape-insert", recent, "tape");
-                items(ui, &["File", "Tape"], target, bus);
-            });
-            led(ui, motor && deck.is_some_and(|deck| deck.playing()), GREEN);
-            crate::ui::widgets::rule(ui);
-            drive_leds(ui, target, bus);
-            crate::ui::widgets::rule(ui);
-            let paused = target
-                .debugger()
-                .map_or(settings.is_some_and(|s| s.paused), |d| d.paused());
-            let measured = measured_speed(ui, mb, !paused);
-            let state = if target.csl_running() {
-                "CSL script".to_owned()
-            } else if paused {
-                format!("paused at &{:04X}", mb.pc())
-            } else {
-                let mode = match settings.map(|s| s.speed) {
-                    Some(bemu_commands::commands::Speed::Max) => "full speed".to_owned(),
-                    Some(bemu_commands::commands::Speed::Factor(f)) if (f - 1.0).abs() > 1e-3 => {
-                        format!("target {:.0} %", f * 100.0)
-                    }
-                    _ => "running".to_owned(),
-                };
-                match measured {
-                    Some(speed) => format!("{mode} · {speed:.0} %"),
-                    None => mode,
-                }
-            };
-            let label = ui.label(state);
-            if measured.is_some() && !paused {
-                label.on_hover_text(
-                    "How fast the machine runs: the share of a real CPC's time (4 MHz Z80) it \
-                     emulates each second. Under 100 % the emulation does not keep up.",
-                );
+            ui.close();
+        }
+        ui.separator();
+        items(ui, &["Machine", "Speed"], target, bus);
+        ui.separator();
+        one(ui, "video-frame-skip-toggle", target, bus);
+    });
+}
+
+/// A key of the bar, as large as its text is high: `icon`, brighter under the pointer.
+fn key(ui: &mut egui::Ui, icon: crate::ui::widgets::Icon) -> egui::Response {
+    let side = ui.text_style_height(&egui::TextStyle::Body);
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(side, side), egui::Sense::click());
+    let color = if response.hovered() {
+        ui.visuals().strong_text_color()
+    } else {
+        ui.visuals().text_color()
+    };
+    crate::ui::widgets::paint_icon(ui.painter(), rect.shrink(2.0), icon, color);
+    response
+}
+
+/// The sound: its volume, or that it is muted (in the warning's colour), in a place of a fixed
+/// width. A click for the volume and the Audio menu.
+fn sound_part(
+    ui: &mut egui::Ui,
+    settings: &bemu_commands::commands::HostSettings,
+    target: &dyn CommandTarget,
+    bus: &mut CommandBus,
+) {
+    let text = if settings.muted { "muted".to_owned() } else { format!("vol {} %", settings.volume) };
+    let width = widest(ui, &["vol 100 %", "muted"]);
+    let mut marquee = crate::ui::marquee::Marquee::new(text).button().width(width).always(true);
+    if settings.muted {
+        marquee = marquee.color(ui.visuals().warn_fg_color);
+    }
+    let response = marquee
+        .show(ui)
+        .on_hover_text("The sound: a click for its volume, to mute it, and the Audio menu (its recordings too)");
+    part_menu(&response, |ui| {
+        let mut volume = settings.volume;
+        ui.spacing_mut().slider_width = 160.0;
+        let slider = egui::Slider::new(&mut volume, 0..=100).suffix(" %");
+        if ui.add(slider).on_hover_text("The volume").changed() {
+            if let Ok(command) = Command::with_arg("audio-volume-set", Arg::Number(i64::from(volume))) {
+                bus.push(command);
             }
-            // the past kept: said, never kept without the user knowing
-            #[cfg(feature = "rewind")]
-            if target.debugger().is_some_and(|d| d.rewind().is_some()) {
-                crate::ui::widgets::rule(ui);
-                past_indicator(ui, target, bus);
-            }
-            // what draws the CRT: said, so that nobody has to guess whether the GPU is used
-            if let Some(renderer) = settings.map(|s| s.crt_renderer.as_str()).filter(|r| !r.is_empty()) {
-                crate::ui::widgets::rule(ui);
-                ui.label(format!("CRT: {renderer}")).on_hover_text(
-                    "What draws the picture: the GPU, or the CPU when Video > GPU acceleration is \
-                     off (slower, the same picture on every machine).",
-                );
-            }
-            if let Some(port) = target.debugger().and_then(|d| d.listening_port()) {
-                crate::ui::widgets::rule(ui);
-                ui.label(format!("debug server :{port}"));
-            }
-        });
+        }
+        ui.separator();
+        items(ui, &["Audio"], target, bus);
+    });
+}
+
+/// The joysticks: where each comes from (the host's, the simulated one), and a light lit while
+/// a direction or a fire button is held, so that a joystick that does nothing is seen at once.
+/// A click for the Joystick menu.
+fn joystick_part(
+    ui: &mut egui::Ui,
+    settings: &bemu_commands::commands::HostSettings,
+    target: &dyn CommandTarget,
+    bus: &mut CommandBus,
+    narrow: bool,
+) {
+    use bemu_input::joystick::JoystickSource;
+    use bemu_input::keyboard::CpcKey;
+    const GREEN: egui::Color32 = egui::Color32::from_rgb(60, 220, 90);
+    let keyboard = target.motherboard().keyboard();
+    let source = |source: JoystickSource| match source {
+        JoystickSource::None => "–",
+        JoystickSource::Host => "host",
+        JoystickSource::Simulated => "sim",
+    };
+    let text = match (settings.joystick_1, settings.joystick_2) {
+        (JoystickSource::None, JoystickSource::None) => "joy: keys".to_owned(),
+        (first, JoystickSource::None) => format!("joy: {}", source(first)),
+        (first, second) => format!("joy: {}/{}", source(first), source(second)),
+    };
+    // joystick 1's line has no key of the keyboard; joystick 2's is shared with keys, so it is
+    // looked at only when a joystick is given to it
+    let mut held: Vec<&str> = [
+        (CpcKey::Joy0Up, "up"),
+        (CpcKey::Joy0Down, "down"),
+        (CpcKey::Joy0Left, "left"),
+        (CpcKey::Joy0Right, "right"),
+        (CpcKey::Joy0Fire1, "fire 1"),
+        (CpcKey::Joy0Fire2, "fire 2"),
+        (CpcKey::Joy0Fire3, "fire 3"),
+    ]
+    .into_iter()
+    .filter(|(key, _)| keyboard.is_pressed(*key))
+    .map(|(_, name)| name)
+    .collect();
+    if settings.joystick_2 != JoystickSource::None {
+        let second = [
+            (CpcKey::Joy1Up, "2: up"),
+            (CpcKey::Joy1Down, "2: down"),
+            (CpcKey::Joy1Left, "2: left"),
+            (CpcKey::Joy1Right, "2: right"),
+            (CpcKey::Joy1Fire1, "2: fire 1"),
+            (CpcKey::Joy1Fire2, "2: fire 2"),
+            (CpcKey::Joy1Fire3, "2: fire 3"),
+        ];
+        held.extend(second.into_iter().filter(|(key, _)| keyboard.is_pressed(*key)).map(|(_, name)| name));
+    }
+    // the light says enough in a narrow window: where they come from is under the pointer
+    let (text, width) = if narrow {
+        ("joy".to_owned(), widest(ui, &["joy"]))
+    } else {
+        (text.clone(), widest(ui, &["joy: host/host", "joy: keys"]))
+    };
+    let sources = match (settings.joystick_1, settings.joystick_2) {
+        (first, second) => format!("1: {}, 2: {}", source(first), source(second)),
+    };
+    let response = crate::ui::marquee::Marquee::new(text).button().width(width).always(true).show(ui).on_hover_text(format!(
+        "The joysticks (1, then 2 when there is one): the host's, the simulated one, or the \
+         keyboard's keys only ({sources}). Held now: {}. A click for the Joystick menu.",
+        if held.is_empty() { "nothing".to_owned() } else { held.join(", ") }
+    ));
+    part_menu(&response, |ui| items(ui, &["Machine", "Joystick"], target, bus));
+    led(ui, !held.is_empty(), GREEN).on_hover_text("lit while a direction or a fire button is held");
+}
+
+/// The frames whose picture was not made, a second, the machine too slow for real time (Video >
+/// Skip frames when too slow): said only while some are, in the warning's colour.
+fn skipped_part(
+    ui: &mut egui::Ui,
+    settings: &bemu_commands::commands::HostSettings,
+    target: &dyn CommandTarget,
+    bus: &mut CommandBus,
+) {
+    const WINDOW_S: f64 = 1.0;
+    let now = ui.input(|i| i.time);
+    let count = settings.pictures_skipped;
+    let id = egui::Id::unique("status-pictures-skipped");
+    let (mut t0, mut n0, mut rate): (f64, u64, u64) = ui.data(|d| d.get_temp(id)).unwrap_or((now, count, 0));
+    if count < n0 {
+        (t0, n0, rate) = (now, count, 0);
+    } else if now - t0 >= WINDOW_S {
+        rate = ((count - n0) as f64 / (now - t0)).round() as u64;
+        (t0, n0) = (now, count);
+    }
+    ui.data_mut(|d| d.insert_temp(id, (t0, n0, rate)));
+    if !settings.frame_skip {
+        return;
+    }
+    ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(WINDOW_S));
+    if rate == 0 {
+        return;
+    }
+    crate::ui::widgets::rule(ui);
+    let width = widest(ui, &["skip 88/s"]);
+    let response = crate::ui::marquee::Marquee::new(format!("skip {rate}/s"))
+        .button()
+        .width(width)
+        .color(ui.visuals().warn_fg_color)
+        .show(ui)
+        .on_hover_text(format!(
+            "The machine is too slow for real time: {rate} of the 50 pictures a second are not made, so that the \
+             program and the sound keep their speed (Video > Skip frames when too slow). {count} since the start."
+        ));
+    part_menu(&response, |ui| {
+        one(ui, "video-frame-skip-toggle", target, bus);
+        one(ui, "video-crt-gpu-toggle", target, bus);
+    });
+}
+
+/// What is being recorded (the sound in a WAV, the AY in a YM, a video, a series of screenshots):
+/// each said while it runs, with a red light; a click to stop it.
+fn recordings(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut CommandBus) {
+    use bemu_commands::commands::Recording;
+    const RED: egui::Color32 = egui::Color32::from_rgb(230, 60, 60);
+    for (recording, name, id) in [
+        (Recording::Wav, "WAV", "wav-start"),
+        (Recording::Ym, "YM", "ym-start"),
+        (Recording::Video, "VIDEO", "video-start"),
+        (Recording::ScreenshotSeries, "SHOTS", "screenshot-series-start"),
+    ] {
+        if !target.is_recording(recording) {
+            continue;
+        }
+        crate::ui::widgets::rule(ui);
+        let response = part(ui, format!("REC {name}"), true, 100.0)
+            .on_hover_text(format!("Recording ({name}): a click to stop it"));
+        part_menu(&response, |ui| one(ui, id, target, bus));
+        // blinking, once a second
+        let lit = ui.input(|i| i.time) % 1.0 < 0.6;
+        ui.ctx().request_repaint_after(std::time::Duration::from_millis(200));
+        led(ui, lit, RED);
+    }
+}
+
+/// The monitor shown and what draws it (the GPU or the CPU): a click for the monitors
+/// (Video > Monitor > Rendering).
+fn monitor_part(
+    ui: &mut egui::Ui,
+    settings: &bemu_commands::commands::HostSettings,
+    target: &dyn CommandTarget,
+    bus: &mut CommandBus,
+    narrow: bool,
+) {
+    let monitor = settings.display.label();
+    // "GPU · name of the card" is long: the kind here, the whole of it under the pointer
+    let drawn_by = settings.crt_renderer.split(['·', '(']).next().unwrap_or("").trim();
+    let text = if narrow || drawn_by.is_empty() || settings.display.is_raw() {
+        monitor.to_owned()
+    } else {
+        format!("{monitor} · {drawn_by}")
+    };
+    let mut tip = "The monitor shown: a click for the others (Video > Monitor > Rendering, F9 for the next).".to_owned();
+    if !settings.crt_renderer.is_empty() {
+        tip.push_str(&format!(
+            "\n\nDrawn by: {}. The CPU draws it when Video > GPU acceleration is off (slower, the \
+             same picture on every machine).",
+            settings.crt_renderer
+        ));
+    }
+    let response = part(ui, text, false, 160.0).on_hover_text(tip);
+    part_menu(&response, |ui| {
+        items(ui, &["Video", "Monitor", "Rendering"], target, bus);
+        ui.separator();
+        // the GPU, or the CPU in its place
+        one(ui, "video-crt-gpu-toggle", target, bus);
     });
 }
 
@@ -337,7 +680,8 @@ fn measured_speed(ui: &egui::Ui, mb: &bemu_core::motherboard::Motherboard, runni
 /// The drives, right to left (B at the edge): the LED lit while the motor turns for the drive
 /// addressed, blinking a moment when its head changes track; the disc's name (bold and `*` once
 /// written to).
-fn drive_leds(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut CommandBus) {
+fn drive_leds(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut CommandBus, narrow: bool) {
+    let name_width = if narrow { 130.0 } else { 260.0 };
     use bemu_chips::fdc::FdcDrive;
     const GREEN: egui::Color32 = egui::Color32::from_rgb(60, 220, 90);
     /// How long the LED blinks after a step.
@@ -372,16 +716,18 @@ fn drive_leds(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut CommandBu
             .and_then(|s| s.media.discs[unit].as_deref())
             .map(short_name);
         let text = match (fdc.has_disk(drive), disc) {
-            (true, Some(name)) => name.to_owned(),
+            (true, Some(name)) => name,
             (true, None) => "disc".to_owned(),
             (false, _) => "empty".to_owned(),
         };
-        let label = format!("{}: {text}", ["A", "B"][unit]);
+        // a disc turned over in a 3" drive: its other side is read
+        let reversed = fdc.has_disk(drive) && fdc.disc_side(drive) != 0;
+        let label = format!("{}: {text}{}", ["A", "B"][unit], if reversed { " [R]" } else { "" });
         // a long name scrolls under the pointer instead of pushing the bar's other items off
         let response = if fdc.is_modified(drive) {
-            part(ui, format!("{label} *"), true, 260.0)
+            part(ui, format!("{label} *"), true, name_width)
         } else {
-            part(ui, label, false, 260.0)
+            part(ui, label, false, name_width)
         };
         let letter = ["A", "B"][unit];
         part_menu(&response, |ui| {
@@ -391,16 +737,21 @@ fn drive_leds(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut CommandBu
             items(ui, &["File", &format!("Drive {letter}")], target, bus);
         });
         response.on_hover_text(format!(
-            "drive {}: {}, track {}{}",
+            "drive {}: {}, track {}{}{}",
             ["A", "B"][unit],
             fdc.drive_kind(drive).name(),
             track,
+            if reversed { ", the disc turned over [R]: its side B is read" } else { "" },
             if fdc.is_modified(drive) {
                 ", written to (not saved)"
             } else {
                 ""
             }
         ));
+        // the track under the head, as the drives' displays of other emulators: two digits, so
+        // that the bar does not move as the head does
+        ui.add(egui::Label::new(egui::RichText::new(format!("{track:02}")).monospace().weak()).selectable(false))
+            .on_hover_text("the track under the head");
         led(ui, lit, GREEN).on_hover_text(if stepping {
             "the head changes track"
         } else if motor {
@@ -413,4 +764,17 @@ fn drive_leds(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut CommandBu
         }
     }
     ui.data_mut(|d| d.insert_temp(id, tracks));
+}
+
+#[cfg(test)]
+mod name_test {
+    use super::short_name;
+
+    #[test]
+    fn a_file_of_an_archive_keeps_the_archives_name() {
+        assert_eq!(short_name("/discs/games.zip#sides/side b.dsk"), "games.zip#side b.dsk");
+        assert_eq!(short_name("C:\\discs\\games.zip#a.dsk"), "games.zip#a.dsk");
+        assert_eq!(short_name("/discs/alone.dsk"), "alone.dsk");
+        assert_eq!(short_name("alone.dsk"), "alone.dsk");
+    }
 }

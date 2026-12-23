@@ -135,6 +135,18 @@ pub fn running(motherboard: &Motherboard) -> bool {
         && firmware_up(motherboard)
 }
 
+/// Whether BASIC waits in direct mode (its `Ready` prompt, a line being typed, a command typed
+/// there running): no line of a program is the current one, the firmware is up, the BASIC ROM is
+/// the upper ROM chosen and the CPU is in a ROM's addresses (the firmware's or BASIC's own code,
+/// not a program's in RAM).
+pub fn direct_mode(motherboard: &Motherboard) -> bool {
+    let pc = motherboard.pc();
+    state(motherboard).line.is_none()
+        && firmware_up(motherboard)
+        && motherboard.upper_rom_number() == 0
+        && !(0x4000..0xc000).contains(&pc)
+}
+
 /// Whether the RAM's RST 7 at `&38` is the firmware's (see [`running`]).
 fn firmware_up(motherboard: &Motherboard) -> bool {
     (0x38..0x3b).all(|a| peek(motherboard, a) == motherboard.read_lower_rom_byte(a))

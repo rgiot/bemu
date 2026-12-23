@@ -153,7 +153,7 @@ pub(super) fn line_picker(
 
 /// The BASIC run controls: Run, Pause, the steps (of BASIC statements), run to a line.
 fn basic_controls(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut CommandBus) {
-    ui.horizontal_wrapped(|ui| {
+    let run = |ui: &mut egui::Ui, bus: &mut CommandBus| {
         let enabled = |id: &str| commands::state(id, target).enabled;
         if icon_button(ui, Icon::Run, "Run", enabled("debug-run"))
             .on_hover_text("Resume the emulation")
@@ -190,10 +190,15 @@ fn basic_controls(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut Comma
         {
             push(bus, "basic-run-to", None);
         }
-        // the past, as in the machine's windows, the steps back in the program's terms
-        #[cfg(feature = "rewind")]
-        super::views::past_controls(ui, target, bus, super::views::PastGrains::Basic);
+    };
+    // the past, as in the machine's windows, the steps back in the program's terms: beside the
+    // run controls, or under them when the window is too narrow for both
+    #[cfg(feature = "rewind")]
+    super::views::two_groups(ui, bus, "basic-run-controls", run, |ui, bus| {
+        super::views::past_controls(ui, target, bus, super::views::PastGrains::Basic)
     });
+    #[cfg(not(feature = "rewind"))]
+    ui.horizontal_wrapped(|ui| run(ui, bus));
     #[cfg(feature = "rewind")]
     if target.debugger().is_some_and(|d| d.rewind().is_some()) {
         super::views::past_bar(ui, target, bus);
@@ -255,6 +260,16 @@ impl ViewWindow for BasicWindow {
             }
         };
         let info = bemu_basic::basic_info::program_info(mb, &lines);
+        if state.line.is_none() {
+            // said plainly: the window is not broken, there is nothing to step through
+            let what = if lines.is_empty() {
+                "No BASIC program is running, and none is in memory: BASIC is in direct mode (its prompt)."
+            } else {
+                "No BASIC program is running: BASIC is in direct mode (its prompt). The program in memory is listed below; \
+                 a breakpoint or a step set here takes effect once it runs."
+            };
+            ui.colored_label(ui.visuals().warn_fg_color, what);
+        }
 
         // the summary
         ui.horizontal_wrapped(|ui| {
@@ -281,7 +296,7 @@ impl ViewWindow for BasicWindow {
                     ui.label(if paused { "(paused)" } else { "(running)" });
                 }
                 None => {
-                    ui.weak("direct mode (no program running)");
+                    ui.weak("direct mode");
                 }
             }
             if let Some(data) = data_line(&lines, &info) {

@@ -712,12 +712,12 @@ impl M4Board {
 
     /// The board with the M4 ROM v2.0.8, `sd` its SD card.
     pub fn with_bundled_rom(sd: impl Into<PathBuf>) -> Result<Self, String> {
-        Self::new(bemu_base::roms::M4, sd)
+        Self::new(bemu_base::roms::M4.get(), sd)
     }
 
     /// [`Self::with_memory_card`] with the M4 ROM v2.0.8.
     pub fn with_bundled_rom_in_memory(card: MemoryCard) -> Result<Self, String> {
-        Self::with_memory_card(bemu_base::roms::M4, card)
+        Self::with_memory_card(bemu_base::roms::M4.get(), card)
     }
 
     /// Its ROM in slot `slot` instead.

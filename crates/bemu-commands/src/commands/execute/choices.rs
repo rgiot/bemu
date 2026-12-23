@@ -391,7 +391,7 @@ fn symbos_run(target: &mut dyn CommandTarget) -> CommandResult {
         return media::insert_cartridge(
             target,
             SYMBOS_CARTRIDGE,
-            bemu_base::roms::SYMBOS_PLUS,
+            bemu_base::roms::SYMBOS_PLUS.get(),
             false,
         );
     }

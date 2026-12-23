@@ -743,6 +743,11 @@ impl Gui {
                     .get(ViewKey::of(View::Disassembly))
                     .go_to(String::new());
                 self.open_copy(View::Disassembly, 0);
+                // stopped while BASIC waits at its prompt: its window too, in front, which says
+                // that no program runs and shows the one typed
+                if bemu_basic::basic_program::direct_mode(target.motherboard()) {
+                    self.open_copy(View::Basic, 0);
+                }
             }
         }
         self.was_paused = paused;
@@ -1440,6 +1445,59 @@ mod tests {
         assert!(text_at(&output, "past 0 s").is_none());
     }
 
+    /// Whatever the window's width, no text of the status bar is drawn over another, nor out of
+    /// the window: the right side takes its room, the machine's description is cut where it starts.
+    #[test]
+    fn the_parts_of_the_status_bar_never_overlap() {
+        fn texts(shape: &egui::Shape, clip: egui::Rect, found: &mut Vec<(String, egui::Rect)>) {
+            match shape {
+                egui::Shape::Text(t) => {
+                    let seen = t.galley.rect.translate(t.pos.to_vec2()).intersect(clip);
+                    if seen.is_positive() {
+                        found.push((t.galley.text().to_owned(), seen));
+                    }
+                }
+                egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| texts(s, clip, found)),
+                _ => {}
+            }
+        }
+        for width in [700.0, 900.0, 1150.0, 1400.0, 1900.0] {
+            let mut settings = HostSettings::default();
+            settings.crt_renderer = "GPU · Some Graphics Card (Metal)".to_owned();
+            let target = Target(Motherboard::default(), bemu_commands::commands::debugger(), settings);
+            let mut bus = CommandBus::default();
+            let mut gui = Gui::new();
+            let mut output = None;
+            for frame in 0..3 {
+                let raw = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 756.0))),
+                    time: Some(0.02 * f64::from(frame)),
+                    focused: true,
+                    ..Default::default()
+                };
+                let mut out = gui.run(raw, &target, &mut bus);
+                out.textures_delta.clear();
+                output = Some(out);
+            }
+            let mut found = Vec::new();
+            for clipped in &output.unwrap().shapes {
+                texts(&clipped.shape, clipped.clip_rect, &mut found);
+            }
+            // the bar is the last row of the window
+            let bar: Vec<_> = found.into_iter().filter(|(_, rect)| rect.center().y > 756.0 - 30.0).collect();
+            assert!(bar.iter().any(|(text, _)| text.ends_with('%')), "{width}: the speed is shown: {bar:?}");
+            for (i, (text, rect)) in bar.iter().enumerate() {
+                assert!(rect.left() >= 0.0 && rect.right() <= width, "{width}: {text} at {rect:?}");
+                for (other, other_rect) in &bar[i + 1..] {
+                    assert!(
+                        !rect.shrink(0.5).intersects(other_rect.shrink(0.5)),
+                        "{width}: {text:?} ({rect:?}) over {other:?} ({other_rect:?})"
+                    );
+                }
+            }
+        }
+    }
+
     /// The status bar's parts open their menus: a click on the CRTC, then on another type, gives
     /// the machine that CRTC; a drive's menu lists its recent discs.
     #[test]
@@ -1491,5 +1549,22 @@ mod tests {
             reports.iter().any(|r| r.contains("game.dsk")),
             "the recent disc was asked for: {reports:?}"
         );
+        // the sound, the joysticks and the monitor have their menus too; the monitor's lets the
+        // GPU be left for the CPU, the speed's the frames be skipped
+        let volume = format!("vol {} %", target.2.volume);
+        for (part, item) in [
+            (volume.as_str(), "Mute"),
+            ("joy", "Open simulated window"),
+            ("CTM", "GPU acceleration"),
+        ] {
+            let output = step(&mut gui, &target, &mut bus, Vec::new());
+            let at = text_at(&output, part).unwrap_or_else(|| panic!("no {part} in the status bar"));
+            step(&mut gui, &target, &mut bus, click(at));
+            let output = step(&mut gui, &target, &mut bus, Vec::new());
+            assert!(text_at(&output, item).is_some(), "no {item} in the menu of {part}");
+            // closed again: a click away from it
+            step(&mut gui, &target, &mut bus, click(egui::pos2(700.0, 300.0)));
+            step(&mut gui, &target, &mut bus, Vec::new());
+        }
     }
 }
