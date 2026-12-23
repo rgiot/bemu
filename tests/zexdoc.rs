@@ -29,6 +29,7 @@ fn zexdoc() {
         rom_number: 0,
         lower_rom_page: 0,
         lower_rom_quarter: 0,
+        upper_rom_page: 1,
     });
 
     // let prg = include_bytes!("CPUTEST.COM");

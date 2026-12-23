@@ -310,6 +310,14 @@ pub struct Asic {
     /// it reads, if it reads some (see [`Self::data_read`]).
     #[serde(default)]
     data_read: Option<Option<usize>>,
+    /// The upper ROM's number, as the ASIC latched it from a write to &DFxx: its own copy (a
+    /// CPC has a latch on its board for it; a ROM board on the expansion port has another).
+    #[serde(default)]
+    rom_number: u8,
+    /// A strap of the board: the machine has a disc drive, and ROM 7 is the cartridge's AMSDOS
+    /// (see [`Self::cartridge_page_of_rom`]). Not a register: a reset keeps it.
+    #[serde(default)]
+    disc_rom: bool,
 }
 
 /// FITTED: the period of the Gate Array's sequencer on which a read of data by the Z80 counts
@@ -346,6 +354,19 @@ pub enum AsicPin {
     Neg_INT = 1 << 8,
     /// Low while the ASIC holds an I/O cycle to its PPI (wired with the Gate Array's READY).
     Neg_WAIT = 1 << 9,
+    /// The cartridge's five high address pins: which of its 32 pages of 16K the Z80 reads (the
+    /// cartridge has the Z80's A0-A13 for the rest). The ASIC drives them from the Z80's A15
+    /// and A14 and from its own registers:
+    /// - in the last quarter (A15 and A14 high), the page of the upper ROM, out of its own
+    ///   copy of the ROM number (see [`Asic::cartridge_page_of_rom`]);
+    /// - elsewhere, the page of the lower ROM: RMR2's bits 2-0.
+    ///
+    /// Whether a ROM is read at all is the Gate Array's /ROMEN, as on the other CPCs.
+    CART_A14 = 1 << 10,
+    CART_A15 = 1 << 11,
+    CART_A16 = 1 << 12,
+    CART_A17 = 1 << 13,
+    CART_A18 = 1 << 14,
 }
 
 impl From<AsicPin> for u64 {
@@ -354,6 +375,11 @@ impl From<AsicPin> for u64 {
         pin as u64
     }
 }
+
+/// The Z80 addresses the last quarter, the upper ROM's (A15 and A14 high).
+const UPPER_QUARTER: u64 = Z80Pin::A15 as u64 | Z80Pin::A14 as u64;
+/// Where CART_A14 is in the ASIC's pin word.
+const CART_SHIFT: u32 = (AsicPin::CART_A14 as u64).trailing_zeros();
 
 /// /INT and /WAIT high: nothing asked, nothing held.
 fn idle_pins() -> PinsBuffer {
@@ -433,6 +459,8 @@ impl Default for Asic {
             dcsr_driven: false,
             page_write: None,
             data_read: None,
+            rom_number: 0,
+            disc_rom: false,
         }
     }
 }
@@ -452,8 +480,80 @@ impl Asic {
     pub fn reset(&mut self) {
         *self = Self {
             ivr: self.ivr | 1,
+            disc_rom: self.disc_rom,
             ..Self::default()
         };
+    }
+
+    /// The cartridge page the ASIC gives upper ROM `number`: 128-159 are the cartridge's 32
+    /// pages, ROM 7 is AMSDOS (page 3) on a machine with a disc drive, any other number is
+    /// BASIC (page 1). (Arnold V 2.8. How the ASIC of a 6128 Plus knows it has a drive was
+    /// not traced: `disc_rom` stands for it.)
+    #[inline]
+    pub fn cartridge_page_of_rom(&self, number: u8) -> u8 {
+        match number {
+            0x80.. => number & 0x1f,
+            7 if self.disc_rom => 3,
+            _ => 1,
+        }
+    }
+
+    /// The upper ROM's number, as the ASIC latched it.
+    pub fn rom_number(&self) -> u8 {
+        self.rom_number
+    }
+
+    /// The upper ROM's number set by no write of the Z80 (a snapshot, a debugger). The
+    /// cartridge's address pins follow at once where the Z80 addresses the upper ROM.
+    pub fn load_rom_number(&mut self, number: u8) {
+        self.rom_number = number;
+        if self.z80_bus & UPPER_QUARTER == UPPER_QUARTER {
+            self.set_cartridge_page(self.cartridge_page_of_rom(number));
+        }
+    }
+
+    /// The board's strap: the machine has a disc drive (see [`Self::cartridge_page_of_rom`]).
+    pub fn set_disc_rom(&mut self, fitted: bool) {
+        self.disc_rom = fitted;
+    }
+
+    /// See [`Self::set_disc_rom`].
+    pub fn disc_rom(&self) -> bool {
+        self.disc_rom
+    }
+
+    /// The cartridge page on CART_A14-CART_A18.
+    #[inline(always)]
+    pub fn cartridge_page(&self) -> u8 {
+        (self.pins.1 >> CART_SHIFT) as u8 & 0x1f
+    }
+
+    #[inline(always)]
+    fn set_cartridge_page(&mut self, page: u8) {
+        self.pins.1 = (self.pins.1 & !(0x1f << CART_SHIFT)) | (u64::from(page & 0x1f) << CART_SHIFT);
+    }
+
+    /// The ROM number's latch and the cartridge's address pins, for the Z80's pins as just
+    /// sampled (see [`AsicPin::CART_A14`]).
+    ///
+    /// The latch is open while the Z80 writes to &DFxx (/IORQ and /WR low, /M1 high, A13
+    /// low), as the 74LS174 of a CPC's board or of a ROM board is. A ROM board keeps its own
+    /// latch and takes the read over from the cartridge with ROMDIS: the board's concern
+    /// (`Memory`), the ASIC drives its pins all the same.
+    #[inline(always)]
+    fn watch_rom_select(&mut self, cpu: &Z80, video: &AsicVideo) {
+        const WRITE: u64 =
+            Z80Pin::Neg_IORQ as u64 | Z80Pin::Neg_WR as u64 | Z80Pin::A13 as u64;
+        let now = self.z80_bus;
+        if now & WRITE == 0 && now & Z80Pin::Neg_M1 as u64 != 0 {
+            self.rom_number = cpu.get_data_from_pins();
+        }
+        let page = if now & UPPER_QUARTER == UPPER_QUARTER {
+            self.cartridge_page_of_rom(self.rom_number)
+        } else {
+            video.rmr2 & 7
+        };
+        self.set_cartridge_page(page);
     }
 
     /// The new features are unlocked (RMR2 exists).
@@ -697,6 +797,7 @@ impl Asic {
                 self.page_write = Some((address, cpu.get_data_from_pins(), PAGE_WRITE_CLOCKS));
             }
         }
+        self.watch_rom_select(cpu, video);
         self.drive_data(cpu, video);
         lock_changed
     }
@@ -2134,6 +2235,65 @@ mod test {
         assert_eq!(cycle(&mut asic, &video, &IN, 0xbf00), None, "the CRTC's own read port");
         assert_eq!(cycle(&mut asic, &video, &IN, 0xf400), None, "the PPI");
         assert_eq!(cycle(&mut asic, &video, &[Neg_IORQ, Neg_WR], 0x7f00), None, "an OUT");
+    }
+
+    /// The ASIC latches the ROM number from a write to &DFxx on the Z80's pins, and drives the
+    /// cartridge's address pins with the page of the ROM the Z80 addresses: the upper one's
+    /// in the last quarter, the lower one's (RMR2) elsewhere.
+    #[test]
+    fn the_asic_drives_the_cartridge_page_of_the_rom_addressed() {
+        use Z80Pin::*;
+        let mut asic = Asic::default();
+        let mut video = AsicVideo::default();
+        let mut cpu = Z80::default();
+        // one clock of the Z80 with `low` low, `address` and `data` on its buses: the page
+        // then on the ASIC's pins
+        let mut z80_clock =
+            |asic: &mut Asic, video: &AsicVideo, low: &[Z80Pin], address: u16, data: u8| {
+                for pin in [Neg_MREQ, Neg_IORQ, Neg_M1, Neg_RFSH, Neg_RD, Neg_WR] {
+                    cpu.set_pin(pin, !low.contains(&pin));
+                }
+                cpu.set_address_on_pins(address);
+                cpu.set_data_on_pins(data);
+                asic.watch_bus(&cpu, video);
+                asic.cartridge_page()
+            };
+        const READ: [Z80Pin; 2] = [Neg_MREQ, Neg_RD];
+        const OUT: [Z80Pin; 2] = [Neg_IORQ, Neg_WR];
+        // after a reset: ROM 0 is BASIC (page 1), the lower ROM is page 0
+        assert_eq!(z80_clock(&mut asic, &video, &READ, 0xc000, 0xff), 1);
+        assert_eq!(z80_clock(&mut asic, &video, &READ, 0x0000, 0xff), 0);
+        // RMR2's page, wherever the lower ROM is
+        video.rmr2 = 0x0d;
+        assert_eq!(z80_clock(&mut asic, &video, &READ, 0x4000, 0xff), 5);
+        assert_eq!(z80_clock(&mut asic, &video, &READ, 0xc000, 0xff), 1, "not the upper ROM's");
+        // &DFxx: 128-159 are the cartridge's pages
+        z80_clock(&mut asic, &video, &OUT, 0xdf00, 0x9f);
+        assert_eq!(asic.rom_number(), 0x9f);
+        assert_eq!(z80_clock(&mut asic, &video, &READ, 0xffff, 0xff), 31);
+        assert_eq!(z80_clock(&mut asic, &video, &READ, 0x8000, 0xff), 5, "the lower ROM's");
+        // what is not a write to &DFxx leaves the latch alone
+        z80_clock(&mut asic, &video, &OUT, 0x7f00, 0x84);
+        z80_clock(&mut asic, &video, &[Neg_IORQ, Neg_RD], 0xdf00, 0x01);
+        z80_clock(&mut asic, &video, &[Neg_IORQ, Neg_M1], 0xdf00, 0x02);
+        z80_clock(&mut asic, &video, &[Neg_MREQ, Neg_WR], 0xdf00, 0x03);
+        assert_eq!(asic.rom_number(), 0x9f);
+        // ROM 7 is BASIC without a disc drive, AMSDOS (page 3) with one; the strap outlives
+        // a reset, the number does not
+        z80_clock(&mut asic, &video, &OUT, 0xdf00, 7);
+        assert_eq!(z80_clock(&mut asic, &video, &READ, 0xc000, 0xff), 1);
+        asic.set_disc_rom(true);
+        assert_eq!(z80_clock(&mut asic, &video, &READ, 0xc000, 0xff), 3);
+        z80_clock(&mut asic, &video, &OUT, 0xdf00, 0x0c);
+        assert_eq!(z80_clock(&mut asic, &video, &READ, 0xc000, 0xff), 1, "any other: BASIC");
+        z80_clock(&mut asic, &video, &OUT, 0xdf00, 7);
+        asic.reset();
+        assert_eq!(asic.rom_number(), 0);
+        z80_clock(&mut asic, &video, &OUT, 0xdf00, 7);
+        assert_eq!(z80_clock(&mut asic, &video, &READ, 0xc000, 0xff), 3);
+        // a snapshot's number
+        asic.load_rom_number(0x82);
+        assert_eq!(asic.cartridge_page(), 2, "at once: the Z80 addresses the upper ROM");
     }
 
     /// The ASIC takes a write to its register page from the Z80's pins when /WR falls, and does
