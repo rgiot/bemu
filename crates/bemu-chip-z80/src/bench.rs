@@ -3,7 +3,7 @@
 //! falls are compared with a recorded list (`bus_events.txt`), so that a change to how the Z80
 //! sequences its cycles shows at once, without running the whole machine.
 //!
-//! `BEMU_Z80_EVENTS=write cargo test -p bemu-chips bus_events` records the list again.
+//! `BEMU_Z80_EVENTS=write cargo test -p bemu-chip-z80 bus_events` records the list again.
 
 use super::*;
 use bemu_base::chip::*;
@@ -223,7 +223,7 @@ fn comparable(line: &str) -> (String, Vec<(u32, String)>, String) {
 
 #[test]
 fn bus_events_are_where_they_were_recorded() {
-    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/src/z80/bus_events.txt");
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/src/bus_events.txt");
     let now = record();
     if std::env::var_os("BEMU_Z80_EVENTS").is_some_and(|v| v == "write") {
         std::fs::write(path, &now).unwrap();

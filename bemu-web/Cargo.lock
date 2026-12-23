@@ -302,12 +302,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "array-init"
-version = "2.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3d62b7694a562cdf5a74227903507c56ab2cc8bdd1f781ed5cb4cf9c9f810bfc"
-
-[[package]]
 name = "arrayref"
 version = "0.3.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -636,24 +630,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "bemu-chip-z80"
+version = "0.1.0"
+dependencies = [
+ "bemu-base",
+ "cpclib-asm",
+ "cpclib-tokens",
+ "num",
+ "serde",
+ "smallvec",
+]
+
+[[package]]
 name = "bemu-chips"
 version = "0.1.0"
 dependencies = [
- "array-init",
  "bemu-base",
+ "bemu-chip-z80",
  "bemu-input",
  "bemu-media",
  "cpclib",
- "cpclib-asm",
  "cpclib-cpr",
  "cpclib-disc",
- "cpclib-tokens",
  "delegate",
- "lazy_static",
- "num",
  "postcard",
  "serde",
- "smallvec",
  "ym2149",
 ]
 

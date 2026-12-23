@@ -10,31 +10,21 @@ publish = false
 
 [dependencies]
 bemu-base = { path = "../bemu-base" }
+# the Z80, re-exported as `bemu_chips::z80`
+bemu-chip-z80 = { path = "../bemu-chip-z80" }
 bemu-input = { path = "../bemu-input" }
 bemu-media = { path = "../bemu-media" }
-num = "0.4.0"
-lazy_static = "1.4.0"
-array-init = "2.0.0"
 delegate = "0.13"
 ym2149 = "0.9.1"
 # the chips' state, saved in a snapshot's BEMU chunk and in the rewind checkpoints
 serde = { version = "1", features = ["derive"] }
 postcard = { version = "1", default-features = false, features = ["use-std"] }
-smallvec = "1.6.1"
 # the CPC+ cartridges
 cpclib-cpr = { path = "../../../rust.cpcdemotools/cpclib-cpr" }
 cpclib-disc = { path = "../../../rust.cpcdemotools/cpclib-disc", default-features = false }
 
-# the Z80's instructions as cpclib's tokens (its disassembler)
-[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+# the Gate Array's inks
 cpclib = { path = "../../../rust.cpcdemotools/cpclib", default-features = false }
-cpclib-tokens = { path = "../../../rust.cpcdemotools/cpclib-tokens" }
-cpclib-asm = { path = "../../../rust.cpcdemotools/cpclib-asm", default-features = false, features = ["colored_errors", "hfe"] }
-
-[target.'cfg(target_arch = "wasm32")'.dependencies]
-cpclib = { path = "../../../rust.cpcdemotools/cpclib", default-features = false }
-cpclib-tokens = { path = "../../../rust.cpcdemotools/cpclib-tokens", default-features = false }
-cpclib-asm = { path = "../../../rust.cpcdemotools/cpclib-asm", default-features = false }
 
 [dev-dependencies]
 # the fixtures of the Gate Array's conformance tests are gzipped
