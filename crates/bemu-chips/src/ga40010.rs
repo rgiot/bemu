@@ -245,8 +245,8 @@ pub const PLUS_SPRITE_LEAD_TICKS: usize =
 /// the pixel it put it on (an ink written over and over along a line, in modes 1 and 2).
 pub const PLUS_INK_TICKS: u8 = 5;
 
-/// The pens kept for [`PLUS_PEN_TICKS`].
-const PLUS_RING: usize = PLUS_PEN_TICKS + 1;
+/// The pens kept for [`PLUS_PEN_TICKS`]: a ring, whose size is a power of two.
+const PLUS_RING: usize = (PLUS_PEN_TICKS + 1).next_power_of_two();
 
 /// The CPC+'s video, inside its ASIC beside the Gate Array: the soft scroll, the extended
 /// border, the sprites and the palette of 4096 colours (see [`AsicVideo`]) take the Gate Array's
@@ -271,8 +271,10 @@ pub struct PlusVideo {
     /// The pen, DISPEN and the sprite position of this tick, before mode 2's tick late.
     now: (u8, bool, (u16, u16)),
     /// The pens (0-15 the screen's, 16 the border, 17-31 a sprite's colour) on their way out,
-    /// newest first, with the sprite position of the screen's.
+    /// with the sprite position of the screen's: a ring, the older pens after the newest.
     ring: [(u8, Option<(u16, u16)>); PLUS_RING],
+    /// Where the newest pen is in the ring.
+    newest: u8,
     /// The palette entry on the RGB pins, `None` for black.
     shown: Option<u8>,
     /// The ASIC's CRTC ends its HSYNC on the line's last character (see
@@ -313,12 +315,15 @@ impl PlusVideo {
         let pen = video.scroll(self.pen);
         let extended = video.extended_border(self.display);
         let border = !self.display || extended;
-        self.ring.rotate_right(1);
-        self.ring[0] = if border { (16, None) } else { (pen, Some(self.at)) };
+        self.newest = self.newest.wrapping_sub(1) & (PLUS_RING - 1) as u8;
+        // (where the pen taken that many ticks ago is in the ring)
+        let newest = usize::from(self.newest);
+        let ago = |ticks: usize| (newest + ticks) & (PLUS_RING - 1);
+        self.ring[ago(0)] = if border { (16, None) } else { (pen, Some(self.at)) };
         video.pixel_tick();
         // a CPU access to the sprite RAM takes the ASIC's read of the sprite pixel it is
         // choosing (see `AsicVideo::sprite_read_lost`)
-        let lead = PLUS_PEN_TICKS - PLUS_SPRITE_LEAD_TICKS;
+        let lead = ago(PLUS_PEN_TICKS - PLUS_SPRITE_LEAD_TICKS);
         // (the ASIC reads the sprites on the beam's own position, a tick ahead of the one the
         // pixels carry, see `PlusVideo::at`)
         if let Some(written) = video.take_sprite_ram_accessed() {
@@ -335,7 +340,7 @@ impl PlusVideo {
                 }
             }
         }
-        self.shown = (!black).then_some(self.ring[PLUS_PEN_TICKS].0);
+        self.shown = (!black).then_some(self.ring[ago(PLUS_PEN_TICKS)].0);
     }
 }
 
@@ -478,8 +483,11 @@ impl GaKind for PlusAsicGa {
     const INKS: [RgbLevels; 32] = INKS_PLUS;
 }
 
-/// The colours kept for [`GaKind::COLOUR_TICKS`].
+/// The colours kept for [`GaKind::COLOUR_TICKS`]: a byte each of a 64-bit word.
 pub const COLOUR_RING: usize = 8;
+
+/// In [`Outputs::colours`]: the chip has not been clocked that long ago.
+const NO_COLOUR: u8 = 0xff;
 
 /// FITTED, NOT FROM THE SCHEMATIC: the next monitor's HSYNC goes out one tick sooner than
 /// [`GaKind::SYNC_TICKS`] says, both edges. Two events ask for it, both read on the pins, and
@@ -506,8 +514,9 @@ const EARLY_HSYNC_RUNS: u8 = 2;
 pub struct Outputs {
     /// /INT on the last periods, newest in bit 0 (see [`GaKind::INTERRUPT_RIPPLE_PERIODS`]).
     int: u8,
-    /// The colours on the last ticks, newest first (see [`GaKind::COLOUR_TICKS`]).
-    colours: [Option<u8>; COLOUR_RING],
+    /// The colour numbers of the last ticks, a byte each, newest in the low one (see
+    /// [`GaKind::COLOUR_TICKS`]); [`NO_COLOUR`] where the chip was not clocked yet.
+    colours: u64,
     /// The vertical blanking on the last ticks, newest in bit 0.
     vblank: u32,
     /// The HSYNC pin taken in on the last ticks, newest in bit 0 (see
@@ -535,7 +544,7 @@ impl Default for Outputs {
     fn default() -> Self {
         Self {
             int: 0xff,
-            colours: Default::default(),
+            colours: u64::from_ne_bytes([NO_COLOUR; COLOUR_RING]),
             vblank: 0,
             hsync: 0,
             monitor: 0,
@@ -769,9 +778,8 @@ pub struct Ga<V: GaKind> {
     // sheet 11: shift register; sheet 13: colour; sheet 18: RGB
     shifter: u8,
     colour: u8,
-    /// Red, green, blue: 0, 1 (the pin is not driven: half level) or 2.
-    rgb: [u8; 3],
-    /// The colour number the RGB flip-flops were loaded from; `None` while they are held reset.
+    /// The colour number the RGB flip-flops (sheet 18) were loaded from; `None` while they
+    /// are held reset. The pins' levels are made of it when asked (see [`Self::rgb`]).
     shown_colour: Option<u8>,
     /// The colour number the RGB flip-flops were clocked with, held reset or not.
     loaded_colour: u8,
@@ -838,7 +846,6 @@ impl<V: GaKind> Default for Ga<V> {
             keep: false,
             shifter: 0,
             colour: 0,
-            rgb: [0; 3],
             shown_colour: None,
             loaded_colour: 0,
             out: Outputs::default(),
@@ -1000,9 +1007,9 @@ impl<V: GaKind> Ga<V> {
         !(self.monitor_vsync() ^ self.monitor_hsync())
     }
 
-    /// Red, green, blue: 0, 1 (half level) or 2.
+    /// Red, green, blue: 0, 1 (the pin is not driven: half level) or 2.
     pub fn rgb(&self) -> [u8; 3] {
-        self.rgb
+        self.shown_colour.map_or([0; 3], rgb_of)
     }
 
     /// A ROM is paged at the Z80's address: the lower one in its quarter (the first, or on
@@ -1100,8 +1107,7 @@ impl<V: GaKind> Ga<V> {
         out.cas_n = cas_n;
         out.int = out.int << 1 | u8::from(self.int_n);
         // the colours (see `GaKind::COLOUR_TICKS`)
-        out.colours.rotate_right(1);
-        out.colours[0] = Some(self.loaded_colour);
+        out.colours = out.colours << 8 | u64::from(self.loaded_colour);
         out.vblank = out.vblank << 1 | u32::from(self.vcount & 0b11100 != 0b11100);
         // (the HSYNC taken in once per cycle of the Z80's clock, on the step the older automaton
         // took it on)
@@ -1145,11 +1151,8 @@ impl<V: GaKind> Ga<V> {
         // the black of the HSYNC and of the vertical blanking
         let black =
             out.hsync >> V::HSYNC_BLACK_TICKS & 1 != 0 || out.vblank >> V::VBLANK_BLACK_TICKS & 1 != 0;
-        out.shown = if black {
-            None
-        } else {
-            out.colours[V::COLOUR_TICKS]
-        };
+        let colour = (out.colours >> (8 * V::COLOUR_TICKS)) as u8;
+        out.shown = (!black && colour != NO_COLOUR).then_some(colour);
         if let Some(plus) = self.plus.get_mut() {
             plus.tick(black);
         }
@@ -1533,7 +1536,6 @@ impl<V: GaKind> Ga<V> {
 
         // sheet 18: the RGB flip-flops are held reset in the HSYNC and the vertical blanking
         if p.hsync() || self.lines_after_vsync() {
-            self.rgb = [0; 3];
             self.shown_colour = None;
         }
     }
@@ -1642,10 +1644,9 @@ impl<V: GaKind> Ga<V> {
         let (s1, s3, s5, s6, s7) = (self.s(1), self.s(3), self.s(5), self.s(6), self.s(7));
         let cclk = self.cclk();
 
-        // sheet 18: colour number to RGB (unless held reset)
+        // sheet 18: the RGB flip-flops take the colour number (unless held reset)
         self.loaded_colour = self.colour;
         if !(p.hsync() || self.lines_after_vsync()) {
-            self.rgb = rgb_of(self.colour);
             self.shown_colour = Some(self.colour);
         }
 
@@ -1764,7 +1765,7 @@ impl<V: GaKind> Ga<V> {
     }
 }
 
-/// Sheet 18: the three levels of each gun for a colour number.
+/// Sheet 18: the three levels of each gun for a colour number (0, 1 for a pin not driven, 2).
 fn rgb_of(colour: u8) -> [u8; 3] {
     let c = |bit: u8| colour & (1 << bit) != 0;
     let level = |undriven: bool, high: bool| if undriven { 1 } else if high { 2 } else { 0 };
