@@ -205,6 +205,60 @@ fn record() -> String {
     out
 }
 
+/// The last T-state on which /INT may fall and still be answered right after the first
+/// instruction of `program` (started on T-state 0), none other being run before.
+fn last_t_of_int(program: &[u8]) -> u32 {
+    // opcode fetches done before the acknowledge
+    let fetches = |from: u32| {
+        let mut bench = Bench::new(program);
+        bench.cpu.set_iffs(true, true);
+        bench.cpu.set_im(InterruptMode::Mode1);
+        bench.int_from = Some(from);
+        let events = bench.run(120);
+        let before = events.split(' ').take_while(|e| !e.starts_with('A'));
+        before.filter(|e| e.starts_with('F')).count()
+    };
+    let alone = fetches(0);
+    (0..40).take_while(|&from| fetches(from) == alone).last().unwrap()
+}
+
+/// Where each kind of instruction stops looking at /INT, as CLAUDESTRAD's INTPOS3 shows it on
+/// a real 6128 (see `Z80::late_int`): on its last T-state, and one T-state later when that
+/// last T-state is the T3 of a memory write.
+#[test]
+fn int_is_looked_at_one_t_state_more_after_a_write() {
+    // NOP: 4 T-states
+    assert_eq!(last_t_of_int(&[0x00]), 3);
+    // INC HL: 6
+    assert_eq!(last_t_of_int(&[0x23]), 5);
+    // LD A,R: 9
+    assert_eq!(last_t_of_int(&[0xed, 0x5f]), 8);
+    // LD A,(&8010): 13, and a wait state in each of its last two reads
+    assert_eq!(last_t_of_int(&[0x3a, 0x10, 0x80]), 14);
+    // LD (HL),A: 7, its write's T3 is T-state 6
+    assert_eq!(last_t_of_int(&[0x77]), 7);
+    // PUSH HL: 11, and wait states in its two writes (the second one's T3 is T-state 14)
+    assert_eq!(last_t_of_int(&[0xe5]), 15);
+    // LD (IX+5),A: 19
+    let stored = last_t_of_int(&[0xdd, 0x77, 0x05]);
+    // LD A,(IX+5): 19 as well, ending on a read
+    let loaded = last_t_of_int(&[0xdd, 0x7e, 0x05]);
+    assert_eq!(stored, loaded + 1);
+}
+
+/// The instruction after an EI is run whatever /INT does, a write's extra T-state included.
+#[test]
+fn no_late_int_right_after_ei() {
+    // EI; LD (HL),A; NOP...: /INT falls on the T-state after the write's T3
+    for from in 0..16 {
+        let mut bench = Bench::new(&[0xfb, 0x77]);
+        bench.int_from = Some(from);
+        let events = bench.run(120);
+        let before = events.split(' ').take_while(|e| !e.starts_with('A'));
+        assert!(before.filter(|e| e.starts_with('F')).count() >= 2, "{from}: {events}");
+    }
+}
+
 /// A recorded line without what may differ: the T-states instructions start on (`N`), and the
 /// events after the earlier of two runs' ends (compared by the caller on the common part).
 fn comparable(line: &str) -> (String, Vec<(u32, String)>, String) {

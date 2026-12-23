@@ -21,7 +21,10 @@ impl Z80 {
     /// The bus cycle under way is over: the states that stood for whole microseconds without
     /// a bus cycle are passed, and the internal T-states the real instruction has here are
     /// counted. The instruction ends on the last of them when it has asked to.
-    pub(super) fn cycle_done(&mut self) {
+    ///
+    /// True when the instruction ended with this very cycle and took no interrupt it could have
+    /// taken (see `finish_now`).
+    pub(super) fn cycle_done(&mut self) -> bool {
         self.bus_cycles += 1;
         loop {
             match self.next_state {
@@ -37,9 +40,7 @@ impl Z80 {
             }
         }
         self.idle_t = self.internal_after_cycle();
-        if self.idle_t == 0 && std::mem::take(&mut self.finish_pending) {
-            self.finish_now();
-        }
+        self.idle_t == 0 && std::mem::take(&mut self.finish_pending) && self.finish_now()
     }
 
     /// Internal T-states that follow the bus cycle just done.
@@ -75,8 +76,11 @@ impl Z80 {
         self.next_state.is_new_opcode() && self.idle_t == 0 && !self.finish_pending
     }
 
-    /// Handle interruption if any, on the last T-state of an instruction
-    pub(super) fn finish_now(&mut self) {
+    /// Handle interruption if any, on the last T-state of an instruction.
+    ///
+    /// True when no interrupt was taken though one could have been (no NMI, and not the
+    /// instruction that follows an EI): what `late_int` is made of.
+    pub(super) fn finish_now(&mut self) -> bool {
         if !self.next_state.is_interruption() {
             self.record_idle_tail();
         }
@@ -95,7 +99,7 @@ impl Z80 {
             self.iff1 = false;
             self.nmi_in_progress = true;
             self.next_state = MCycle::new_interruption(false);
-            return;
+            return false;
         }
         if self.interruption_received && self.iff1 && !shadowed
         /*
@@ -108,28 +112,8 @@ impl Z80 {
             if ld_a_ir {
                 self.set_flag_off(Z80Flags::P);
             }
-            self.iff1 = false;
-            self.iff2 = false;
-            self.interruption_received = false;
-
-            // In IM 0 the interrupting device puts an instruction on the
-            // bus; nothing does on a CPC (the gate array only pulls the
-            // interrupt line down), so the pull-ups give &FF, RST &38: the
-            // same thing as IM 1. IM 2's vector is read after the acknowledge
-            // (simulate_call_0x38_after_fetch).
-
-            // ACCC §27.3.1/§27.7.1: the acknowledge cycle (/M1 with /IORQ) follows the Z80A's
-            // own last T-state of the interrupted instruction. Here every instruction is padded
-            // to whole microseconds. One that ends with 2 idle T-states or more really ended
-            // inside its last microsecond: its acknowledge starts at once. The others end with
-            // the microsecond: theirs starts a microsecond later (SHAKER BR/A on a real CPC, and
-            // the same rule in CPCSyntaxError's timing).
-            //
-            // The Z80 does this wait itself, on its pins: the Gate Array only sees /M1 and /IORQ
-            // go down, it is not told how the instruction ended. The whole response keeps its
-            // length (see `simulate_call_0x38_after_fetch`).
-            self.next_state = MCycle::InterruptM1(TState::T1);
-        //      dbg!(&self.next_state);
+            self.take_interrupt();
+            false
         } else {
             self.next_state = Default::default();
             // /INT is a level, looked at again by every instruction: a request the gate array
@@ -138,7 +122,25 @@ impl Z80 {
             if !shadowed {
                 self.interruption_received = false;
             }
+            !shadowed
         }
+    }
+
+    /// The maskable interrupt is accepted: its acknowledge cycle comes next.
+    ///
+    /// In IM 0 the interrupting device puts an instruction on the bus; nothing does on a CPC
+    /// (the gate array only pulls the interrupt line down), so the pull-ups give &FF, RST &38:
+    /// the same thing as IM 1. IM 2's vector is read after the acknowledge
+    /// (`simulate_call_0x38_after_fetch`).
+    ///
+    /// ACCC 27.3.1 and 27.7.1: the acknowledge cycle (/M1 with /IORQ) follows the Z80A's own
+    /// last T-state of the interrupted instruction. The Z80 does it on its pins: the Gate Array
+    /// only sees /M1 and /IORQ go down, it is not told how the instruction ended.
+    pub(super) fn take_interrupt(&mut self) {
+        self.iff1 = false;
+        self.iff2 = false;
+        self.interruption_received = false;
+        self.next_state = MCycle::InterruptM1(TState::T1);
     }
 
     /// Work out how many T-states the instruction that just ended left idle

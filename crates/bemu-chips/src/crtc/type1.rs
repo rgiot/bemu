@@ -86,6 +86,21 @@ impl CrtcChip for Crtc1 {
         true
     }
 
+    /// FITTED to one photograph: an IN from the *write* port reads &7F on a real 6128 with this
+    /// chip (Shaker's "CRTC 1 - BE00 CHECK", BS_CRTC1_A: `IN A,(&BD1F)`, "READ VALUE=#7F").
+    /// The Z80 does not drive the bus in an IN and no other chip is selected: the bus is read
+    /// with D7 low while this chip is written. Why is not known; it is one of the two values
+    /// (127, 255) the ACCC observed when its undefined register 31 is read (`read_register`),
+    /// most likely the same undriven bus.
+    ///
+    /// The register selected is not taken to matter: Shaker had selected 31 (it calls the IN
+    /// "R31 READ"), but that register does not exist on the UM6845R (ACCC §21.4), and a chip
+    /// that is written has no register to put out. The select port (&BCxx) is left as on the
+    /// other CRTCs (the board's floating bus): nothing was measured there.
+    fn left_on_the_bus_when_written(&self) -> Option<u8> {
+        Some(0x7f)
+    }
+
     fn write_mask(&self, reg: u8) -> u8 {
         WRITE_MASK.get(usize::from(reg)).copied().unwrap_or(0)
     }
@@ -115,6 +130,13 @@ impl CrtcChip for Crtc1 {
     /// of the expansion port), so L is 1 from power on, which is what Madram's CRTC detection
     /// (Amstrad Live, 05/2000) expects of a CRTC 1 (`&40` once V is masked out), until R16 or
     /// R17 is read (Kevin Thacker's acid test "type 1 status (clear lpen)").
+    ///
+    /// Known difference, kept on purpose: the photograph of Shaker's "BE00 CHECK" on a real
+    /// 6128 (BS_CRTC1_A) prints `#20` and `#00` where this model prints `#60` and `#40`, L
+    /// being still 1 there. The same screen matches the photograph digit for digit once R17
+    /// has been read (`OUT &BC00,16:PRINT INP(&BF00)` before the test). What cleared L on
+    /// that machine before the photograph is not known; Madram's detection is the one trusted
+    /// for the power on value.
     fn read_status(&self, context: &ReadContext) -> u8 {
         (if context.light_pen_full { 1 << 6 } else { 0 })
             | if context.status_border_r6 { 1 << 5 } else { 0 }
@@ -205,6 +227,21 @@ impl CrtcChip for Crtc1 {
     /// CRTC 0's.
     fn hs_output_delay_ticks(&self) -> u8 {
         2
+    }
+
+    /// As slow as its HS pin, a tick more than the two other chips' VS pin.
+    ///
+    /// An HSYNC that ends on the character the VSYNC starts on (R2=50, R3=&8E, R0=63) is left
+    /// out of the Gate Array's count of lines after the VSYNC on a real 6128 with this chip:
+    /// CLAUDESTRAD's VSINT, photographed, sees the VSYNC 3165 us after the interrupt before it,
+    /// a microsecond less than with an HSYNC that ends a character sooner (3166), and not a
+    /// line more. The 40010 can only leave that fall out if the VSYNC is not on its pin before
+    /// it (see `Core::drive_vs`); with the one tick of the other chips, this one's VSYNC was
+    /// there a tick before its HSYNC fell, and VSINT read 3229.
+    ///
+    /// FITTED to that photograph: the pin itself was not measured.
+    fn vs_output_delay_ticks(&self) -> u8 {
+        self.hs_output_delay_ticks()
     }
 
     fn zero_r3_cancels_running_hsync(&self) -> bool {

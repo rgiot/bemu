@@ -342,6 +342,21 @@ impl<C: CrtcChip> Crtc<C> {
         }
     }
 
+    /// The byte the data bus reads while the chip's pins show its register file written
+    /// (selected, RS high, R/W low) and *nothing drives the bus*, if it is not the board's
+    /// floating one (`CrtcChip::left_on_the_bus_when_written`: the CRTC 1). The chip does not
+    /// drive its data pins then (see `driven_pins`): a Z80 that writes wins, and this byte only
+    /// shows in an IN from the write port, which the 6845 cannot tell from an OUT.
+    #[inline(always)]
+    pub fn bus_when_written(&self) -> Option<u8> {
+        (!self.get_pin(CrtcPin::CS)
+            && !self.get_pin(CrtcPin::EN)
+            && self.get_pin(CrtcPin::RS)
+            && !self.get_pin(CrtcPin::RW))
+        .then(|| self.chip.left_on_the_bus_when_written())
+        .flatten()
+    }
+
     /// Whether the chip's data outputs win against the Z80's when both drive the bus (an OUT
     /// to a port that also selects the chip for a read): the lines are then ANDed. A property
     /// of the part's output stage (see `CrtcChip::drives_bus_in_a_write`).
@@ -1805,6 +1820,39 @@ mod test {
         CrtcType::Crtc3,
         CrtcType::Crtc4,
     ];
+
+    /// A 6845 written releases its data pins (the Z80's byte stays on them); with a CRTC 1 an
+    /// undriven bus then reads &7F, whatever the register (Shaker BS_CRTC1_A on a real 6128,
+    /// see `Crtc1::left_on_the_bus_when_written`).
+    #[test]
+    fn only_the_crtc_1_leaves_a_byte_on_the_bus_when_its_registers_are_written() {
+        for kind in ALL_TYPES {
+            for selected in [31u8, 12] {
+                let mut crtc = crtc_with(kind, &[]);
+                crtc.core.ar = selected;
+                // the write port: selected, RS high, R/W low; the Z80's byte on the pins
+                crtc.set_pin(CrtcPin::CS, false);
+                crtc.set_pin(CrtcPin::EN, false);
+                crtc.set_pin(CrtcPin::RS, true);
+                crtc.set_pin(CrtcPin::RW, false);
+                crtc.set_data_on_pins(0x12);
+                crtc.settle_data_pins();
+                let expected = (kind == CrtcType::Crtc1A).then_some(0x7f);
+                assert_eq!(crtc.bus_when_written(), expected, "{kind:?} R{selected}");
+                assert_eq!(crtc.driven_byte(CrtcPin::D0), None, "{kind:?} R{selected}: not driven");
+                assert_eq!(crtc.get_data_from_pins(), 0x12, "{kind:?} R{selected}: the Z80's byte");
+                // the select port, a read, a chip not selected: nothing of the kind
+                crtc.set_pin(CrtcPin::RS, false);
+                assert_eq!(crtc.bus_when_written(), None, "{kind:?} R{selected}, select port");
+                crtc.set_pin(CrtcPin::RS, true);
+                crtc.set_pin(CrtcPin::RW, true);
+                assert_eq!(crtc.bus_when_written(), None, "{kind:?} R{selected}, read");
+                crtc.set_pin(CrtcPin::RW, false);
+                crtc.set_pin(CrtcPin::CS, true);
+                assert_eq!(crtc.bus_when_written(), None, "{kind:?} R{selected}, not selected");
+            }
+        }
+    }
 
     /// The CURSOR pin is high on the character R14:R15 points to, on the lines R10 to R11 of
     /// its row (R10's bits 6-5 at 00: no blink): once a line, 4 lines a frame here.
