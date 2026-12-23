@@ -1,5 +1,5 @@
 ; Gryzor (Ocean, 1987), played from its disc: the trainer's three questions (no), the loading picture, the menu, a game for one player.
-; Run side by side at the precisions ga and nop by tests/precision_games.rs.
+; Run side by side at the precisions ga and nop by tests/precision_scripts.rs.
 csl_version 1.0
 crtc_select 0
 reset

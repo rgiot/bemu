@@ -1,5 +1,5 @@
 ; Bubble Bobble (Firebird, 1987), played from its disc: the trainer's menu (a normal game, the first round, Bubble 1), the loading picture, the credits (fire, held: the page polls it slowly), a game for one player.
-; Run side by side at the precisions ga and nop by tests/precision_games.rs.
+; Run side by side at the precisions ga and nop by tests/precision_scripts.rs.
 csl_version 1.0
 crtc_select 0
 reset

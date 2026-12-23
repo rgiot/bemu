@@ -53,14 +53,20 @@ finely:
 
 `nop` runs the same program as `ga`: after every instruction the two machines have the same
 state, but for what only the Gate Array's pixels read, and gave the monitor the same syncs on the
-same ticks (`tests/precision.rs`, on the firmware and on the games of `validation/games`;
+same ticks (`tests/precision.rs` on the firmware; `tests/precision_scripts.rs` on the games of
+`validation/games`, and on the demos of `validation/demos` with
+`cargo test --test precision_scripts -- --ignored`;
 `cargo run --release --example shadow -- script.csl` for a whole script, which counts the frames
-whose picture differs and saves them). A pen still takes the ink of its own tick (a raster bar is
+whose picture differs and saves them, and with `--explain` names the first instruction they
+differ in). A pen still takes the ink of its own tick (a raster bar is
 where `ga` shows it), a byte written while it is shown is the byte seen, and each of the two
 bytes of a character has its own DISPEN (the half characters of a CRTC 0 or 2, as on the first
-line of a screen hidden with an R6 of 0). What `nop` does not follow is what the Gate Array's
-pixel clock alone tells: a mode taken while a byte is displayed (an HSYNC inside the display),
-a write to the CRTC that moves its DISPEN or its address in the middle of a character. In the
+line of a screen hidden with an R6 of 0), and a mode taken while a byte is displayed (an HSYNC
+that ends inside the display) is followed in modes 0, 1 and 3. What `nop` does not follow is
+what the Gate Array's pixel clock alone tells: a write to the CRTC that moves its DISPEN or
+its address in the middle of a character, a mode 2 taken or left inside a byte. Of the demos
+of `validation/demos`, 26 have the picture of `ga` on every frame; Horny Bytes Lovers, Scroll
+Factory and four of the Overflow parts do not. In the
 code, what only `nop` may use is named `shortcut_`.
 
 `auto` gives up its detail only because the host says so, and says it:

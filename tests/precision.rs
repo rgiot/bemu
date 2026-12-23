@@ -334,13 +334,13 @@ fn an_ink_written_anywhere_in_a_line_is_seen_where_the_ticks_show_it() {
         (CrtcType::Crtc2, 2),
     ];
     let mut failed = false;
-    for (crtc, mode) in screens {
+    for (crtc, mode, outi) in screens.into_iter().flat_map(|(crtc, mode)| [(crtc, mode, false), (crtc, mode, true)]) {
         let (mut reference, mut stepped) = pair_at_nop(|builder| {
             builder.set_model(CpcModel::Cpc6128);
             builder.set_crtc(crtc);
         });
         #[rustfmt::skip]
-        let program = [
+        let with_out: &[u8] = &[
             0xf3,                   // di
             0x01, 0x8c | mode, 0x7f, // ld bc,&7f8c+mode
             0xed, 0x49,             // out (c),c: the mode, no ROM
@@ -353,6 +353,24 @@ fn an_ink_written_anywhere_in_a_line_is_seen_where_the_ticks_show_it() {
             0x3e, 0x44, 0xed, 0x79, // blue
             0x18, 0xe6,             // jr loop
         ];
+        // (an OUTI writes on another T-state of the microsecond than an OUT (C),r)
+        #[rustfmt::skip]
+        let with_outi: &[u8] = &[
+            0xf3,                   // di
+            0x01, 0x8c | mode, 0x7f, // ld bc,&7f8c+mode
+            0xed, 0x49,             // out (c),c: the mode, no ROM
+            // loop: (49 µs)
+            0x01, 0x10, 0x7f, 0xed, 0x49, // the border
+            0x21, 0x40, 0x80,       // ld hl,colours
+            0x06, 0x80, 0xed, 0xa3, // ld b,&80: outi: white
+            0x06, 0x80, 0xed, 0xa3, // black
+            0x01, 0x00, 0x7f, 0xed, 0x49, // pen 0
+            0x06, 0x80, 0xed, 0xa3, // red
+            0x06, 0x80, 0xed, 0xa3, // blue
+            0x00,                   // nop
+            0x18, 0xe0,             // jr loop
+        ];
+        let program = if outi { with_outi } else { with_out };
         let mut pictures = Vec::new();
         for machine in [&mut reference, &mut stepped] {
             // (the firmware's screen first: its text is what the pens are read from)
@@ -362,6 +380,9 @@ fn an_ink_written_anywhere_in_a_line_is_seen_where_the_ticks_show_it() {
             }
             for (at, byte) in program.iter().enumerate() {
                 machine.write_byte(0x8000 + at as u16, *byte);
+            }
+            for (at, colour) in [0x4b, 0x54, 0x4c, 0x44].into_iter().enumerate() {
+                machine.write_byte(0x8040 + at as u16, colour);
             }
             machine.set_pc(0x8000);
             pictures.push(frame_after(machine, 6));
@@ -375,13 +396,13 @@ fn an_ink_written_anywhere_in_a_line_is_seen_where_the_ticks_show_it() {
             .collect();
         if !differing.is_empty() {
             eprintln!(
-                "{crtc:?}, mode {mode}: {} pixels differ, the first at {:?}",
+                "{crtc:?}, mode {mode}, OUTI {outi}: {} pixels differ, the first at {:?}",
                 differing.len(),
                 &differing[..differing.len().min(8)],
             );
             if let Ok(folder) = std::env::var("BEMU_PRECISION_SHOTS") {
-                let _ = expected.save(format!("{folder}/inks_{mode}_ga.png"));
-                let _ = got.save(format!("{folder}/inks_{mode}_nop.png"));
+                let _ = expected.save(format!("{folder}/inks_{mode}_{outi}_ga.png"));
+                let _ = got.save(format!("{folder}/inks_{mode}_{outi}_nop.png"));
             }
             failed = true;
         }

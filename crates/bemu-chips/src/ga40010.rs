@@ -919,6 +919,10 @@ const INK_TICKS: usize = 9;
 /// In [`Characters::pens`]: no pen (the chip was not given a character), the border, and the
 /// flag of a tick inside a pixel (the colour's flip-flops keep theirs: sheet 13).
 const NO_PEN: u8 = 0xff;
+/// The border's colour number when the chip is powered.
+const RESET_BORDER: u8 = 0x10;
+/// The ticks of a pixel in each mode, as a shift: the shift register moves once per pixel.
+const MODE_SHIFTS: [usize; 4] = [2, 1, 0, 2];
 const BORDER_PEN: u8 = 16;
 const SAME_PIXEL: u8 = 0x80;
 
@@ -927,21 +931,74 @@ const SAME_PIXEL: u8 = 0x80;
 /// the chip's own path has it: an ink written inside a character is seen where it is written),
 /// `colour` the one of the pixel, `colours` those on their [`INK_TICKS`] to the pins (a byte
 /// each, the last in the low one).
+///
+/// `given`: the last characters given, for a mode taken while their pens are on their way
+/// ([`Ga::shortcut_mode_taken`]); `next` the one the next character is kept in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Characters {
     pens: [u8; 64],
+    given: [Given; 4],
+    next: u8,
     at: u8,
     colour: u8,
     colours: u128,
+}
+
+/// A character given to [`Ga::shortcut_character`]: where its 16 pens start in
+/// [`Characters::pens`], its two bytes (`None`: the border) and the mode it was decoded in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+struct Given {
+    start: u8,
+    bytes: (Option<u8>, Option<u8>),
+    mode: u8,
+}
+
+impl Characters {
+    /// The pen at `index` decoded in `mode`, taken while its byte is in the shift register
+    /// (see [`Ga::shortcut_mode_taken`]). `changed_at`: the first tick of the byte whose shift
+    /// is at the new mode's rate, kept from a pen to the next of the same byte. The video
+    /// control decides a shift ahead (sheet 10): the register still moves at the old rate
+    /// under the first two pens decoded again.
+    fn decoded_again(&mut self, index: usize, mode: usize, changed_at: &mut Option<usize>) -> u8 {
+        // (the character the pen is of: one of the last four given)
+        let of = |given: &&Given| (index.wrapping_sub(usize::from(given.start)) & 63) < 16;
+        let Some(given) = self.given.iter().find(of) else {
+            return self.pens[index];
+        };
+        let place = index.wrapping_sub(usize::from(given.start)) & 63;
+        let tick = place & 7;
+        let (before, shift) = (MODE_SHIFTS[usize::from(given.mode & 3)], MODE_SHIFTS[mode]);
+        let changed = match *changed_at {
+            Some(changed) if tick != 0 => changed,
+            None => *changed_at.insert(tick + 2),
+            Some(changed) => *changed_at.insert(changed.saturating_sub(8)),
+        };
+        let same_pixel = if mode != 2 && tick & 1 != 0 { SAME_PIXEL } else { 0 };
+        let Some(byte) = (if place < 8 { given.bytes.0 } else { given.bytes.1 }) else {
+            return BORDER_PEN | same_pixel;
+        };
+        // (the shifts the byte had at its old rate, and since at the new one: a rate shifts on
+        // fixed ticks of the byte)
+        let shifts = if tick < changed {
+            tick >> before
+        } else {
+            (changed >> before) + (tick >> shift) - (changed >> shift)
+        };
+        PENS[mode][usize::from(if shifts < 8 { byte << shifts } else { 0 })] | same_pixel
+    }
 }
 
 impl Default for Characters {
     fn default() -> Self {
         Characters {
             pens: [NO_PEN; 64],
+            given: [Given::default(); 4],
+            next: 0,
             at: 0,
             colour: NO_COLOUR,
-            colours: u128::from_ne_bytes([NO_COLOUR; 16]),
+            // (a chip just powered shows its border after 8 ticks: the one of its reset, in
+            // the colour's two flip-flops while its sequencer is brought to its period)
+            colours: u128::from_ne_bytes([NO_COLOUR; 16]) << 16 | RESET_BORDER as u128 * 0x0101,
         }
     }
 }
@@ -1059,7 +1116,7 @@ impl<V: GaKind> Default for Ga<V> {
             cpu_cas_wait: false,
             cas_n: true,
             pen: 0,
-            border: 0x10,
+            border: RESET_BORDER,
             inks: [0; 16],
             upper_rom_off: false,
             lower_rom_off: false,
@@ -1411,7 +1468,9 @@ impl<V: GaKind> Ga<V> {
             characters.at = characters.at.wrapping_add(1);
             let pen = std::mem::replace(&mut characters.pens[at], NO_PEN);
             if pen == NO_PEN {
-                characters.colour = NO_COLOUR;
+                // (no character given for this tick: the chip was just powered, or its
+                // picture was made on the ticks until now)
+                characters.colour = self.border;
             } else if pen & SAME_PIXEL == 0 {
                 characters.colour = if pen == BORDER_PEN {
                     self.border
@@ -2121,7 +2180,14 @@ impl<V: GaKind> Ga<V> {
     /// SHORTCUT: only at the precision of a NOP, never on the ticks.
     pub fn shortcut_tick_without_pixels(&mut self, drive: bool) {
         debug_assert!(!<V::Plus as PlusPart>::PLUS, "the CPC+ makes its picture in its ASIC");
+        // (a mode taken inside the display: the only event of the chip's logic the characters
+        // given have to hear of. To be read where the monitor's HSYNC ends, once the chip is
+        // no longer clocked on every tick.)
+        let mode = self.shown_mode;
         self.clock_with::<false>();
+        if self.shown_mode != mode {
+            self.shortcut_mode_taken();
+        }
         if drive {
             self.drive_outputs();
         }
@@ -2168,8 +2234,10 @@ impl<V: GaKind> Ga<V> {
         let mode = usize::from(self.shown_mode & 3);
         // (a pixel lasts 4 ticks in modes 0 and 3, 2 in mode 1, 1 in mode 2: the shift register
         // moves once per pixel)
-        let shift = [2, 1, 0, 2][mode];
-        let inside = (1usize << shift) - 1;
+        let shift = MODE_SHIFTS[mode];
+        // (the colour's flip-flops take a pen every other tick in modes 0, 1 and 3: an ink
+        // written inside a pixel of mode 0 is seen on its second half)
+        let inside = usize::from(mode != 2);
         // (the chip's own path shows mode 2 a tick sooner than the others, its border too: the
         // video control reads the mode, see `CONTROL`)
         let start = usize::from(self.characters.at) + CHARACTER_TICKS - usize::from(mode == 2);
@@ -2187,6 +2255,53 @@ impl<V: GaKind> Ga<V> {
             };
             let same_pixel = if tick & inside != 0 { SAME_PIXEL } else { 0 };
             self.characters.pens[(start + tick) & 63] = pen | same_pixel;
+        }
+        // (kept for a mode taken while these pens are on their way)
+        let next = usize::from(self.characters.next);
+        self.characters.given[next & 3] = Given { start: (start & 63) as u8, bytes, mode: mode as u8 };
+        self.characters.next = self.characters.next.wrapping_add(1);
+    }
+
+    /// The mode was taken on this tick (an HSYNC has ended) while pens are on their way: an
+    /// HSYNC inside the display. The chip decodes its shift register in the mode it shows on
+    /// each tick, and shifts it at that mode's rate: the pens that have not taken their colour
+    /// are decoded again in the new mode, from where the register of their byte stands.
+    ///
+    /// Modes 0, 1 and 3. A mode 2 on either side is decoded as if the new mode had been there
+    /// from the byte's start (its pixels are a tick sooner: not followed).
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[cold]
+    fn shortcut_mode_taken(&mut self) {
+        let mode = usize::from(self.shown_mode & 3);
+        let at = usize::from(self.characters.at);
+        let mut changed_at = None;
+        // the pens that took their colour on the tick before and on this one: the chip's own
+        // path decodes them a tick later than they are taken here (see `INK_TICKS`), in the
+        // mode just taken (one pen less where the mode the pixels are decoded in is a period
+        // late, see `GaKind::MODE_LATE`). Their colours are on their way: made again.
+        let back = 2 - usize::from(V::MODE_LATE);
+        let mut colour = (self.characters.colours >> (8 * back)) as u8;
+        for back in (1..=back).rev() {
+            if (self.characters.colours >> (8 * (back - 1))) as u8 == NO_COLOUR {
+                changed_at = None;
+                continue;
+            }
+            let pen = self.characters.decoded_again((at + 64 - back) & 63, mode, &mut changed_at);
+            if pen & SAME_PIXEL == 0 || colour == NO_COLOUR {
+                colour = if pen & 0x7f == BORDER_PEN { self.border } else { self.inks[usize::from(pen & 15)] };
+            }
+            let place = 8 * (back - 1);
+            self.characters.colours =
+                self.characters.colours & !(0xff << place) | u128::from(colour) << place;
+            self.characters.colour = colour;
+        }
+        for index in at..at + 32 {
+            let index = index & 63;
+            if self.characters.pens[index] == NO_PEN {
+                break;
+            }
+            self.characters.pens[index] = self.characters.decoded_again(index, mode, &mut changed_at);
         }
     }
 }
