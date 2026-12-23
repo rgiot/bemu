@@ -86,6 +86,21 @@ impl CrtcChip for Crtc1 {
         true
     }
 
+    /// FITTED to one photograph: an IN from the *write* port reads &7F on a real 6128 with this
+    /// chip (Shaker's "CRTC 1 - BE00 CHECK", BS_CRTC1_A: `IN A,(&BD1F)`, "READ VALUE=#7F").
+    /// The Z80 does not drive the bus in an IN and no other chip is selected: the bus is read
+    /// with D7 low while this chip is written. Why is not known; it is one of the two values
+    /// (127, 255) the ACCC observed when its undefined register 31 is read (`read_register`),
+    /// most likely the same undriven bus.
+    ///
+    /// The register selected is not taken to matter: Shaker had selected 31 (it calls the IN
+    /// "R31 READ"), but that register does not exist on the UM6845R (ACCC §21.4), and a chip
+    /// that is written has no register to put out. The select port (&BCxx) is left as on the
+    /// other CRTCs (the board's floating bus): nothing was measured there.
+    fn left_on_the_bus_when_written(&self) -> Option<u8> {
+        Some(0x7f)
+    }
+
     fn write_mask(&self, reg: u8) -> u8 {
         WRITE_MASK.get(usize::from(reg)).copied().unwrap_or(0)
     }

@@ -471,6 +471,14 @@ pub trait CrtcChip: Debug + Send {
         false
     }
 
+    /// The byte read on the data bus while the chip's register file is *written* (RS high, R/W
+    /// low) and nothing drives the bus (an IN from the write port), if it is not the board's
+    /// floating one. `None` but for the CRTC 1. The chip's data pins stay inputs: see
+    /// `Crtc::bus_when_written`.
+    fn left_on_the_bus_when_written(&self) -> Option<u8> {
+        None
+    }
+
     // ---- lines and frames ----
 
     /// An R0 lowered, written during the character C0=R0 itself, still ends the line there
@@ -789,6 +797,11 @@ impl CrtcChip for Box<dyn CrtcChip> {
     #[inline]
     fn drives_bus_in_a_write(&self) -> bool {
         (**self).drives_bus_in_a_write()
+    }
+
+    #[inline]
+    fn left_on_the_bus_when_written(&self) -> Option<u8> {
+        (**self).left_on_the_bus_when_written()
     }
 
     #[inline]

@@ -3354,6 +3354,10 @@ impl<V: VideoChips> Board<V> {
             .and_then(|port| port.driven_byte(ExpansionPin::D0))
         {
             value
+        } else if let Some(byte) = self.crtc().bus_when_written() {
+            // no chip drives: an IN from the CRTC's write port, where the bus of a CRTC 1 does
+            // not read as the floating one (see `Crtc::bus_when_written`)
+            byte
         } else {
             self.floating_bus
         }
@@ -4232,32 +4236,38 @@ mod model_test {
         (mb.cpu.reg16(Reg16::Af).value() >> 8) as u8
     }
 
-    /// An IN from the CRTC's write port (&BDxx: A9 low is the 6845's R/W low) is a write for the
-    /// chip, which drives nothing: the Z80 reads the floating bus, and the chip takes that byte.
+    /// An IN from the CRTC's write ports (&BCxx, &BDxx: A9 low is the 6845's R/W low) is a write
+    /// for the chip, which releases its data pins: the Z80 reads the floating bus, and the chip
+    /// takes that byte. One exception is known: with a CRTC 1, the write port (&BDxx) reads
+    /// &7F (not a byte the chip drives: an OUT to that port writes the Z80's byte, as the
+    /// last lines check).
     ///
     /// Shaker's "CRTC 1 - BE00 CHECK" (BS_CRTC1_A) does it, as its "R31 READ": `LD BC,&BC1F:
     /// OUT (C),C: INC B: IN A,(C)`. A real 6128 with a CRTC 1 shows &7F there (the suite's own
-    /// photograph), a floating bus with D7 low. An older board gave the byte of the IN before
-    /// (&60, the status): it took the CRTC's data pins whenever the chip was selected, a write
-    /// included, and those pins still held the copy of the Z80's last input. Reading a chip's
-    /// inputs as its outputs went with `Chip::driven_pins`; two of Shaker's CRTC 1 pictures
-    /// changed with it (this one and BCTRL_CRTC1_A2), no other.
+    /// photograph): `Crtc1::left_on_the_bus_when_written`, FITTED to it. An older board gave
+    /// the byte of the IN before (&60, the status): it took the CRTC's data pins whenever the
+    /// chip was selected, a write included, and those pins still held the copy of the Z80's
+    /// last input. Reading a chip's inputs as its outputs went with `Chip::driven_pins`; two of
+    /// Shaker's CRTC 1 pictures changed with it (this one and BCTRL_CRTC1_A2), no other.
     #[test]
-    fn an_in_from_the_crtc_write_port_reads_the_floating_bus() {
+    fn an_in_from_the_crtc_write_ports_reads_the_floating_bus() {
         for crtc_type in [CrtcType::Crtc0, CrtcType::Crtc1A, CrtcType::Crtc2, CrtcType::Crtc4] {
-            for floating in [0xff, 0x7f] {
+            for floating in [0xff, 0x7f, 0x3f] {
                 let mut builder = MotherboardBuilder::default();
                 builder.set_crtc(crtc_type);
                 builder.disable_lower_rom().disable_upper_rom();
                 let mut mb = builder.build();
                 mb.set_floating_bus(floating);
-                // DI; LD BC,&BE00; IN D,(C); EXX; LD BC,&BC1F; OUT (C),C; EXX; IN E,(C); EXX;
-                // INC B; IN A,(C) [&BD1F]; LD (&8000),A; LD A,&55; LD B,&BC; IN A,(C) [&BC1F];
-                // LD (&8001),A; JR $
+                // DI; LD BC,&BC1F; OUT (C),C; INC B; IN A,(C) [&BD1F]; LD (&8000),A; DEC B;
+                // IN A,(C) [&BC1F: selects the bus's byte, 31 again]; LD (&8001),A;
+                // LD BC,&BC0C; OUT (C),C; INC B; IN A,(C) [&BD0C]; LD (&8002),A;
+                // LD BC,&BC0E; OUT (C),C; LD BC,&BD15; OUT (C),C [R14 = &15]; LD B,&BF;
+                // IN A,(C) [R14 read]; LD (&8003),A; JR $
                 let program = [
-                    0xf3, 0x01, 0x00, 0xbe, 0xed, 0x50, 0xd9, 0x01, 0x1f, 0xbc, 0xed, 0x49, 0xd9,
-                    0xed, 0x58, 0xd9, 0x04, 0xed, 0x78, 0x32, 0x00, 0x80, 0x3e, 0x55, 0x06, 0xbc,
-                    0xed, 0x78, 0x32, 0x01, 0x80, 0x18, 0xfe,
+                    0xf3, 0x01, 0x1f, 0xbc, 0xed, 0x49, 0x04, 0xed, 0x78, 0x32, 0x00, 0x80, 0x05,
+                    0xed, 0x78, 0x32, 0x01, 0x80, 0x01, 0x0c, 0xbc, 0xed, 0x49, 0x04, 0xed, 0x78,
+                    0x32, 0x02, 0x80, 0x01, 0x0e, 0xbc, 0xed, 0x49, 0x01, 0x15, 0xbd, 0xed, 0x49,
+                    0x06, 0xbf, 0xed, 0x78, 0x32, 0x03, 0x80, 0x18, 0xfe,
                 ];
                 for (offset, byte) in program.iter().enumerate() {
                     mb.write_byte(0x4000 + offset as u16, *byte);
@@ -4266,8 +4276,14 @@ mod model_test {
                 for _ in 0..16 * 200 {
                     mb.tick();
                 }
-                assert_eq!(mb.read_byte(0x8000), floating, "{crtc_type:?}: the write port");
+                let written = if crtc_type == CrtcType::Crtc1A { 0x7f } else { floating };
+                assert_eq!(mb.read_byte(0x8000), written, "{crtc_type:?}: &BD1F, 31 selected");
                 assert_eq!(mb.read_byte(0x8001), floating, "{crtc_type:?}: the select port");
+                assert_eq!(mb.read_byte(0x8002), written, "{crtc_type:?}: &BD0C, 12 selected");
+                // (R14, the cursor's high byte, reads back on the CRTC 0, 1 and 2)
+                if crtc_type != CrtcType::Crtc4 {
+                    assert_eq!(mb.read_byte(0x8003), 0x15, "{crtc_type:?}: an OUT writes its byte");
+                }
             }
         }
     }
