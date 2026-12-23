@@ -121,6 +121,17 @@ const CRTC_PIN_ADDRESS_BUS: [CrtcPin; 16] = [
     CrtcPin::CCLK,
 ];
 
+/// Where MA13-MA0 (fourteen pins in a row, MA13 the lowest) and RA0-RA4 (five, RA0 the lowest)
+/// are in the pin word: see [`Crtc::set_address_on_pins`].
+const MA13_SHIFT: u32 = (CrtcPin::MA13 as u64).trailing_zeros();
+const RA0_SHIFT: u32 = (CrtcPin::RA0 as u64).trailing_zeros();
+const ADDRESS_PINS: u64 = 0x3fff << MA13_SHIFT | 0x1f << RA0_SHIFT;
+const _: () = assert!(
+    CrtcPin::MA0 as u64 == 1 << (MA13_SHIFT + 13)
+        && CrtcPin::RA4 as u64 == 1 << (RA0_SHIFT + 4)
+        && CrtcPin::D7 as u64 == 0x80
+);
+
 /// R0 values up to this one do not end the line when written on C0=R0 (see `do_write_register`).
 const R0_SHORT_LINE: u8 = 4;
 /// A raise written on C0=R0 ends the line, whatever its size, up to this R0 (Overflow's Hi-Tech preview
@@ -910,37 +921,12 @@ impl<C: CrtcChip> Crtc<C> {
     /// should not be called outside of Crtc. Public only for test reasons
     #[inline]
     pub fn set_address_on_pins(&mut self) {
-        self.set_value_in_pins(
-            self.core.crtc_vma,
-            &[
-                CrtcPin::MA13,
-                CrtcPin::MA12,
-                CrtcPin::MA11,
-                CrtcPin::MA10,
-                CrtcPin::MA9,
-                CrtcPin::MA8,
-                CrtcPin::MA7,
-                CrtcPin::MA6,
-                CrtcPin::MA5,
-                CrtcPin::MA4,
-                CrtcPin::MA3,
-                CrtcPin::MA2,
-                CrtcPin::MA1,
-                CrtcPin::MA0,
-            ],
-        );
-
-        let c9 = self.chip.c9_vma(&self.core);
-        self.set_value_in_pins(
-            c9,
-            &[
-                CrtcPin::RA4,
-                CrtcPin::RA3,
-                CrtcPin::RA2,
-                CrtcPin::RA1,
-                CrtcPin::RA0,
-            ],
-        )
+        // MA13-MA0 are fourteen pins in a row, MA13 the lowest: the address mirrored; RA0-RA4
+        // follow them, RA0 the lowest. One write for the nineteen.
+        let ma = u64::from(self.core.crtc_vma.reverse_bits() >> 2);
+        let ra = u64::from(self.chip.c9_vma(&self.core) & 0x1f);
+        let pins = &mut self.pins_buffer_mut().1;
+        *pins = *pins & !ADDRESS_PINS | ma << MA13_SHIFT | ra << RA0_SHIFT;
     }
 
     /// Seed `crtc_vma`/`crtc_vma_prime` as if `row` whole character rows had
@@ -1146,8 +1132,18 @@ impl<C: CrtcChip> DataChip for Crtc<C> {
         &CRTC_PIN_DATA_BUS
     }
 }
-impl<C: CrtcChip> ReadDataChip for Crtc<C> {}
-impl<C: CrtcChip> WriteDataChip for Crtc<C> {}
+impl<C: CrtcChip> ReadDataChip for Crtc<C> {
+    #[inline(always)]
+    fn get_data_from_pins(&self) -> u8 {
+        self.byte_on_pins(CrtcPin::D0)
+    }
+}
+impl<C: CrtcChip> WriteDataChip for Crtc<C> {
+    #[inline(always)]
+    fn set_data_on_pins(&mut self, byte: u8) {
+        self.set_byte_on_pins(CrtcPin::D0, byte)
+    }
+}
 
 impl<C: CrtcChip> AddressChip for Crtc<C> {
     fn pins_address() -> &'static [Self::PinType; 16] {
@@ -1158,8 +1154,13 @@ impl<C: CrtcChip> ReadAddressChip for Crtc<C> {
     /// CCLK as to be negated
     #[inline]
     fn get_address_from_pins(&self) -> u16 {
-        let addr = self.get_value_from_pins(Self::pins_address());
-        addr ^ 1
+        // (the pins of `CRTC_PIN_ADDRESS_BUS`, read with shifts: the board asks for each video
+        // byte)
+        let pins = self.pins_buffer().1;
+        let ma = ((pins >> MA13_SHIFT) as u16 & 0x3fff).reverse_bits() >> 2;
+        let ra = (pins >> RA0_SHIFT) as u16 & 7;
+        let cclk = u16::from(pins & CrtcPin::CCLK as u64 != 0);
+        (ma & 0x3000) << 2 | ra << 11 | (ma & 0x03ff) << 1 | (cclk ^ 1)
     }
 }
 // Does not implement the writable one because adress is generated
@@ -1175,6 +1176,52 @@ impl<C: CrtcChip> Activable for Crtc<C> {
 #[cfg(test)]
 mod test {
     use super::*;
+
+    /// The address and data pins written and read in one operation are the pins the generic,
+    /// pin by pin helpers give: every MA, every RA, CCLK, every byte, the other pins kept.
+    #[test]
+    fn buses_in_one_operation() {
+        const MA: [CrtcPin; 14] = [
+            CrtcPin::MA13, CrtcPin::MA12, CrtcPin::MA11, CrtcPin::MA10, CrtcPin::MA9,
+            CrtcPin::MA8, CrtcPin::MA7, CrtcPin::MA6, CrtcPin::MA5, CrtcPin::MA4, CrtcPin::MA3,
+            CrtcPin::MA2, CrtcPin::MA1, CrtcPin::MA0,
+        ];
+        const RA: [CrtcPin; 5] =
+            [CrtcPin::RA4, CrtcPin::RA3, CrtcPin::RA2, CrtcPin::RA1, CrtcPin::RA0];
+        for others in [0, !0_u64] {
+            let mut crtc = Crtc::default();
+            let mut generic = Crtc::default();
+            for vma in 0..=u16::MAX {
+                crtc.core.crtc_vma = vma;
+                if vma % 517 == 0 {
+                    // (every line count, against every part of the address)
+                    crtc.core.vlc.inc();
+                }
+                crtc.pins_buffer_mut().1 = others;
+                crtc.set_pin(CrtcPin::CCLK, vma & 1 != 0);
+                generic.pins_buffer_mut().1 = crtc.pins_buffer().1;
+                crtc.set_address_on_pins();
+                let c9 = crtc.chip.c9_vma(&crtc.core);
+                generic.set_value_in_pins(vma, &MA);
+                generic.set_value_in_pins(c9, &RA);
+                assert_eq!(crtc.pins_buffer().1, generic.pins_buffer().1, "MA {vma:04x} RA {c9}");
+                assert_eq!(
+                    crtc.get_address_from_pins(),
+                    generic.get_value_from_pins(&CRTC_PIN_ADDRESS_BUS) ^ 1,
+                    "MA {vma:04x} RA {c9}"
+                );
+            }
+            for byte in 0..=u8::MAX {
+                crtc.pins_buffer_mut().1 = others;
+                generic.pins_buffer_mut().1 = others;
+                crtc.set_data_on_pins(byte);
+                generic.set_value_in_pins(byte, &CRTC_PIN_DATA_BUS);
+                assert_eq!(crtc.pins_buffer().1, generic.pins_buffer().1);
+                assert_eq!(crtc.get_data_from_pins(), byte);
+                assert_eq!(generic.get_8bit_value_from_pins(&CRTC_PIN_DATA_BUS), byte);
+            }
+        }
+    }
 
     //   #[test]
     //   fn test_chip_selection() {

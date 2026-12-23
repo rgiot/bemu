@@ -74,6 +74,7 @@ const PPI_PIN_DATA_BUS: [PpiPin; 8] = [
     PpiPin::D0,
 ];
 
+#[cfg(test)]
 const PPI_PIN_DATA_A_BUS: [PpiPin; 8] = [
     PpiPin::A7,
     PpiPin::A6,
@@ -85,6 +86,7 @@ const PPI_PIN_DATA_A_BUS: [PpiPin; 8] = [
     PpiPin::A0,
 ];
 
+#[cfg(test)]
 const PPI_PIN_DATA_B_BUS: [PpiPin; 8] = [
     PpiPin::B7,
     PpiPin::B6,
@@ -98,6 +100,7 @@ const PPI_PIN_DATA_B_BUS: [PpiPin; 8] = [
 
 const PPI_BRAND_PIN: [PpiPin; 3] = [PpiPin::B3, PpiPin::B2, PpiPin::B1];
 
+#[cfg(test)]
 const PPI_PIN_DATA_C_BUS: [PpiPin; 8] = [
     PpiPin::C7,
     PpiPin::C6,
@@ -489,22 +492,29 @@ impl<K: PpiKind> Ppi<K> {
 }
 
 impl<K: PpiKind> Ppi<K> {
+    // (a port's eight pins are in a row, as the data bus's: one mask each, the board reads ports
+    // A and C on every tick)
+    #[inline(always)]
     fn set_data_a_on_pins(&mut self, value: u8) {
-        self.set_value_in_pins(value, &PPI_PIN_DATA_A_BUS)
+        self.set_byte_on_pins(PpiPin::A0, value)
     }
+    #[inline(always)]
     pub fn get_data_a_from_pins(&self) -> u8 {
-        self.get_8bit_value_from_pins(&PPI_PIN_DATA_A_BUS)
+        self.byte_on_pins(PpiPin::A0)
     }
 
+    #[inline(always)]
     pub fn get_data_b_from_pins(&self) -> u8 {
-        self.get_8bit_value_from_pins(&PPI_PIN_DATA_B_BUS)
+        self.byte_on_pins(PpiPin::B0)
     }
 
+    #[inline(always)]
     fn set_data_c_on_pins(&mut self, value: u8) {
-        self.set_value_in_pins(value, &PPI_PIN_DATA_C_BUS)
+        self.set_byte_on_pins(PpiPin::C0, value)
     }
+    #[inline(always)]
     pub fn get_data_c_from_pins(&self) -> u8 {
-        self.get_8bit_value_from_pins(&PPI_PIN_DATA_C_BUS)
+        self.byte_on_pins(PpiPin::C0)
     }
 }
 
@@ -781,8 +791,18 @@ impl<K: PpiKind> DataChip for Ppi<K> {
     }
 }
 
-impl<K: PpiKind> ReadDataChip for Ppi<K> {}
-impl<K: PpiKind> WriteDataChip for Ppi<K> {}
+impl<K: PpiKind> ReadDataChip for Ppi<K> {
+    #[inline(always)]
+    fn get_data_from_pins(&self) -> u8 {
+        self.byte_on_pins(PpiPin::D0)
+    }
+}
+impl<K: PpiKind> WriteDataChip for Ppi<K> {
+    #[inline(always)]
+    fn set_data_on_pins(&mut self, byte: u8) {
+        self.set_byte_on_pins(PpiPin::D0, byte)
+    }
+}
 
 impl<K: PpiKind> Activable for Ppi<K> {
     fn clock_pin() -> Self::PinType {
@@ -839,5 +859,44 @@ impl<K: PpiKind> PpiState for Ppi<K> {
         self.on(PpiPin::Neg_RD);
         self.on(PpiPin::Neg_CS);
         byte
+    }
+}
+
+#[cfg(test)]
+mod test {
+    use super::*;
+
+    /// The ports and the data bus written and read in one operation are the pins the generic,
+    /// pin by pin helpers give, the other pins kept.
+    #[test]
+    fn ports_in_one_operation() {
+        const PORT_B: u64 = 0xff << 13;
+        for others in [0, !0_u64] {
+            let mut ppi = Ppi::<I8255>::default();
+            let mut generic = Ppi::<I8255>::default();
+            for byte in 0..=u8::MAX {
+                ppi.pins_buffer_mut().1 = others;
+                generic.pins_buffer_mut().1 = others;
+                ppi.set_data_a_on_pins(byte);
+                generic.set_value_in_pins(byte, &PPI_PIN_DATA_A_BUS);
+                ppi.set_data_c_on_pins(!byte);
+                generic.set_value_in_pins(!byte, &PPI_PIN_DATA_C_BUS);
+                ppi.set_data_on_pins(byte ^ 0x5a);
+                generic.set_value_in_pins(byte ^ 0x5a, &PPI_PIN_DATA_BUS);
+                // (port B is only read: the same pins on both)
+                generic.set_value_in_pins(byte ^ 0xc3, &PPI_PIN_DATA_B_BUS);
+                ppi.pins_buffer_mut().1 =
+                    ppi.pins_buffer().1 & !PORT_B | generic.pins_buffer().1 & PORT_B;
+                assert_eq!(ppi.pins_buffer().1, generic.pins_buffer().1);
+                assert_eq!(ppi.get_data_a_from_pins(), byte);
+                assert_eq!(ppi.get_data_b_from_pins(), byte ^ 0xc3);
+                assert_eq!(ppi.get_data_c_from_pins(), !byte);
+                assert_eq!(ppi.get_data_from_pins(), byte ^ 0x5a);
+                assert_eq!(generic.get_8bit_value_from_pins(&PPI_PIN_DATA_A_BUS), byte);
+                assert_eq!(generic.get_8bit_value_from_pins(&PPI_PIN_DATA_B_BUS), byte ^ 0xc3);
+                assert_eq!(generic.get_8bit_value_from_pins(&PPI_PIN_DATA_C_BUS), !byte);
+                assert_eq!(generic.get_8bit_value_from_pins(&PPI_PIN_DATA_BUS), byte ^ 0x5a);
+            }
+        }
     }
 }
