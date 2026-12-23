@@ -344,8 +344,8 @@ impl<V: VideoChips> Board<V> {
 
         // the T-state. (The Z80's clock pin is high, as the last T-state left it.)
         let (ready, int_n) = (self.video.ga_ready(permit), self.video.ga_int_n(permit));
-        bemu_base::set_pins!(&mut self.cpu, Z80Pin; Neg_WAIT => ready, Neg_INT => int_n);
-        self.z80_t_state();
+        self.cpu.shortcut_t_state(permit, ready, int_n);
+        self.z80_t_state_done();
         debug_assert!(self.cpu.get_pin(Z80Pin::Neg_IORQ), "no I/O cycle in a quiet quarter");
         let inside = !self.cpu.at_instruction_start();
 

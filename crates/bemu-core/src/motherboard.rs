@@ -1478,6 +1478,13 @@ impl<V: VideoChips> Board<V> {
     #[inline(always)]
     pub(super) fn z80_t_state(&mut self) {
         self.cpu.tick(); // Virtually uses 4 cycles
+        self.z80_t_state_done();
+    }
+
+    /// What the board does of a T-state the Z80 just had: the ASIC's look at its pins, the
+    /// counts.
+    #[inline(always)]
+    pub(super) fn z80_t_state_done(&mut self) {
         // the CPC+'s ASIC watches the Z80's pins on each of its clocks, as the Z80 leaves
         // them: its bus cycles, its I/O cycles to the PPI it holds (/WAIT, wired with the
         // Gate Array's READY, see `sync_chips_pins`) while a DMA LOAD has the PSG
