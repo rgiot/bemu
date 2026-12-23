@@ -33,11 +33,6 @@ const MEMORY_READ_PERIOD: u8 = 10;
 /// AY at its loudest is 1/3 of the mix): under the music, as the deck's preamplifier makes it.
 const TAPE_VOLUME: f32 = 0.06;
 
-/// FITTED: ticks from the Z80's /WR falling to the CPC+'s ASIC taking a write to its register
-/// page (the older board's for every write, fitted to the RAM; the RAM now takes the byte on the
-/// Gate Array's /MWE).
-const MEMORY_WRITE_TICKS: u8 = 4;
-
 /// The CPU lines [`Motherboard::sync_chips_pins`] copies to the other chips, or decides from
 const CPU_BUS_PINS: u64 = Z80Pin::A8 as u64
     | Z80Pin::A9 as u64
@@ -130,10 +125,11 @@ pub struct Board<V: VideoChips> {
     /// The memory read on the CPU's pins was answered (see `MEMORY_READ_PERIOD`).
     #[serde(default)]
     memory_read_served: bool,
-    /// A memory write seen on the pins, on its way to the RAM: address, byte, ticks left (see
-    /// `MEMORY_WRITE_TICKS`).
+    /// A memory write on the Z80's pins that no RAM has taken (the Gate Array's /MWE has not
+    /// fallen): address, byte. It is the debugger's: one left when the cycle ends is logged (the
+    /// CPC+'s register page, see `log_write_no_ram_took`).
     #[serde(default)]
-    write_pending: Option<(u16, u8, u8)>,
+    write_pending: Option<(u16, u8)>,
     /// The byte the RAM put out on the last video /CAS, which the Gate Array latches two or
     /// three periods later.
     video_read: u8,
@@ -1457,17 +1453,8 @@ impl<V: VideoChips> Board<V> {
 
     // Manage the operations where CPU requests a write
     pub(crate) fn handle_write_access(&mut self) {
-        if let Some((addr, byte, left)) = self.write_pending.take() {
-            if left == 0 {
-                let taken = self
-                    .expansion_port
-                    .as_ref()
-                    .is_some_and(|port| port.get_pin(ExpansionPin::RAMDIS));
-                self.write_memory_now(addr, byte, taken);
-            } else {
-                self.write_pending = Some((addr, byte, left - 1));
-            }
-        }
+        // the CPC+'s ASIC does the write to its register page it took from the Z80's pins
+        self.video.asic_clock();
         if self.cpu_request_byte_write() {
             let addr = self.cpu.get_address_from_pins();
             let byte = self.cpu.get_data_from_pins();
@@ -1478,29 +1465,17 @@ impl<V: VideoChips> Board<V> {
                 .is_some_and(|port| port.get_pin(ExpansionPin::RAMDIS));
             // the Z80 holds /WR from its T2 until /WAIT lets the cycle end, and the write counts
             // once: the Gate Array of the schematic strobes the RAM (/MWE) in the T-state READY
-            // is high on (the CPC+'s register page aside, below)
+            // is high on
             if self.memory_written != Some((addr, byte)) {
-                // FITTED, NOT FROM THE SCHEMATIC: the CPC+'s register page is not RAM: the ASIC
-                // takes the write from the Z80's pins, [`MEMORY_WRITE_TICKS`] after /WR falls,
-                // not on the RAM's /MWE (a tick sooner): its palette and sprite registers then
-                // change on the pixels the older board changed them on (Roudoudou's tests
-                // against ACE-DL)
-                let mwe_n = if self.in_register_page(addr) {
-                    None
-                } else {
-                    Some(self.video.ga_mwe_n())
-                };
-                match mwe_n {
-                    Some(mwe_n) => {
-                        if !mwe_n {
-                            self.write_memory_now(addr, byte, taken);
-                            self.memory_written = Some((addr, byte));
-                        }
-                    }
-                    None => {
-                        self.write_pending = Some((addr, byte, MEMORY_WRITE_TICKS - 1));
-                        self.memory_written = Some((addr, byte));
-                    }
+                if !self.video.ga_mwe_n() {
+                    self.write_memory_now(addr, byte, taken);
+                    self.memory_written = Some((addr, byte));
+                    self.write_pending = None;
+                } else if V::IS_PLUS {
+                    // the CPC+'s ASIC keeps /MWE high through a write to its register page,
+                    // which it takes from the Z80's pins itself (see `Asic::watch_bus`): no RAM
+                    // is written, and the write is logged as it ends (below)
+                    self.write_pending = Some((addr, byte));
                 }
             }
             self.io_write_serviced = false;
@@ -1518,9 +1493,22 @@ impl<V: VideoChips> Board<V> {
             }
             self.io_write_serviced = true;
             self.memory_written = None;
+            self.log_write_no_ram_took();
         } else {
             self.io_write_serviced = false;
             self.memory_written = None;
+            self.log_write_no_ram_took();
+        }
+    }
+
+    /// A memory write of the Z80 ended with /MWE high all along (the CPC+'s register page): it
+    /// goes to the debugger's bus log now.
+    #[inline(always)]
+    fn log_write_no_ram_took(&mut self) {
+        if V::IS_PLUS {
+            if let Some((addr, byte)) = self.write_pending.take() {
+                self.log_bus_write(addr, byte, byte);
+            }
         }
     }
 
@@ -3049,12 +3037,8 @@ impl<V: VideoChips> Board<V> {
         )
     }
 
-    /// A Z80 write: the CPC+'s register page, else the RAM bank the PAL's pins select.
+    /// A Z80 write the RAM takes (/MWE fell): to the RAM bank the PAL's pins select.
     fn cpu_write_byte(&mut self, addr: u16, byte: u8) {
-        if self.in_register_page(addr) {
-            self.write_byte(addr, byte);
-            return;
-        }
         let config = self.cpu_memory_config(addr, false);
         self.ram_write(addr, byte, &config);
     }

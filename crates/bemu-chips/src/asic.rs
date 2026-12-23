@@ -300,7 +300,18 @@ pub struct Asic {
     /// [`Self::microsecond`]).
     #[serde(default)]
     dcsr_driven: bool,
+    /// A write of the Z80 to the register page, taken from its pins and not done yet: the
+    /// address, the byte, the clocks left (see [`Self::clock`]).
+    #[serde(default)]
+    page_write: Option<(u16, u8, u8)>,
 }
+
+/// FITTED, NOT FROM A SCHEMATIC: the 16 MHz clocks between the Z80's clock on which the ASIC
+/// finds /WR low on a write to its register page and the register's change, which comes on the
+/// clock after them (5 clocks after that Z80 clock: a Z80 clock later, on the next 16 MHz clock).
+/// The RAM takes a write on /MWE, a clock sooner. With this the palette and sprite registers
+/// change on the pixels they change on in ACE-DL (Roudoudou's tests).
+const PAGE_WRITE_CLOCKS: u8 = 4;
 
 /// The ASIC's own outputs, as pins. (Its inputs are the Z80's pins, which it samples on each of
 /// the Z80's clocks: see [`Asic::watch_bus`] and [`Asic::watch_io`]. The Gate Array, the CRTC
@@ -409,6 +420,7 @@ impl Default for Asic {
             pins: idle_pins(),
             data_driven: false,
             dcsr_driven: false,
+            page_write: None,
         }
     }
 }
@@ -624,7 +636,11 @@ impl Asic {
     /// - an I/O to the CRTC's select register (A14, A9 and A8 low) ends: the lock hears the
     ///   byte, the Z80's for an OUT, `bus_value` (what the ASIC itself puts on the bus, see
     ///   `AsicVideo::bus_value`) for an IN;
-    /// - a read it answers is on the pins: it drives its D0-D7 (see [`Self::drive_data`]).
+    /// - a read it answers is on the pins: it drives its D0-D7 (see [`Self::drive_data`]);
+    /// - /WR falls on a memory write in the register page (mapped at &4000-&7FFF by RMR2's bits
+    ///   4-3): it latches the address and the byte, and does the write some clocks later (see
+    ///   [`Self::clock`]). The RAM below is not written: the chip keeps its /MWE high (see
+    ///   `ga40010::Ga::mwe_n`).
     ///
     /// `video` is the Gate Array's side of the same chip (the sprites, the palette, RMR2).
     ///
@@ -663,8 +679,35 @@ impl Asic {
                 }
             }
         }
+        if fell & WR != 0 && now & MREQ == 0 && video.rmr2 & 0x18 == 0x18 {
+            let address = cpu.get_address_from_pins();
+            if (0x4000..0x8000).contains(&address) {
+                self.page_write = Some((address, cpu.get_data_from_pins(), PAGE_WRITE_CLOCKS));
+            }
+        }
         self.drive_data(cpu, video);
         lock_changed
+    }
+
+    /// A write to the register page waits for its clock (see [`Self::clock`]).
+    #[inline(always)]
+    pub fn page_write_waits(&self) -> bool {
+        self.page_write.is_some()
+    }
+
+    /// One 16 MHz clock of the ASIC, before its Gate Array's: the write to the register page it
+    /// took from the Z80's pins (see [`Self::watch_bus`]) is done once its clocks have passed
+    /// (see [`PAGE_WRITE_CLOCKS`]). Returns the address and the byte of a write just done.
+    pub fn clock(&mut self, video: &mut AsicVideo) -> Option<(u16, u8)> {
+        let (address, byte, left) = self.page_write.take()?;
+        if left > 0 {
+            self.page_write = Some((address, byte, left - 1));
+            return None;
+        }
+        // (a write is an access of the Z80 that is not a read of a sprite's pixels)
+        video.cpu_data_access(None);
+        self.write(video, address, byte);
+        Some((address, byte))
     }
 
     /// The ASIC's D0-D7 for the Z80 cycle on its pins (`cpu`, as just sampled), driven while
@@ -2057,6 +2100,48 @@ mod test {
         assert_eq!(cycle(&mut asic, &video, &IN, 0xbf00), None, "the CRTC's own read port");
         assert_eq!(cycle(&mut asic, &video, &IN, 0xf400), None, "the PPI");
         assert_eq!(cycle(&mut asic, &video, &[Neg_IORQ, Neg_WR], 0x7f00), None, "an OUT");
+    }
+
+    /// The ASIC takes a write to its register page from the Z80's pins when /WR falls, and does
+    /// it on its fifth 16 MHz clock after that; a write elsewhere, or with the page not mapped,
+    /// is not its own.
+    #[test]
+    fn the_asic_takes_the_writes_to_its_register_page_from_the_pins() {
+        use Z80Pin::*;
+        let mut asic = Asic::default();
+        let mut video = AsicVideo::default();
+        let mut cpu = Z80::default();
+        // one clock of the Z80 with `low` low, `address` and `data` on its buses
+        let mut z80_clock =
+            |asic: &mut Asic, video: &AsicVideo, low: &[Z80Pin], address: u16, data: u8| {
+                for pin in [Neg_MREQ, Neg_IORQ, Neg_M1, Neg_RFSH, Neg_RD, Neg_WR] {
+                    cpu.set_pin(pin, !low.contains(&pin));
+                }
+                cpu.set_address_on_pins(address);
+                cpu.set_data_on_pins(data);
+                asic.watch_bus(&cpu, video);
+            };
+        // a write cycle: T1 (/MREQ), T2 (/WR)
+        let mut write = |asic: &mut Asic, video: &AsicVideo, address: u16, data: u8| {
+            z80_clock(asic, video, &[], address, data);
+            z80_clock(asic, video, &[Neg_MREQ], address, data);
+            z80_clock(asic, video, &[Neg_MREQ, Neg_WR], address, data);
+        };
+        // (pen 1's red and blue, at &6402)
+        write(&mut asic, &video, 0x6402, 0x5a);
+        assert!(!asic.page_write_waits(), "the page is not mapped");
+        video.rmr2 = 0x18;
+        write(&mut asic, &video, 0x2402, 0x5a);
+        assert!(!asic.page_write_waits(), "outside the page");
+        write(&mut asic, &video, 0x6402, 0x5a);
+        assert!(asic.page_write_waits());
+        for clock in 1..=4 {
+            assert_eq!(asic.clock(&mut video), None, "clock {clock}");
+            assert_ne!(asic.read(&video, 0x6402), Some(0x5a), "clock {clock}");
+        }
+        assert_eq!(asic.clock(&mut video), Some((0x6402, 0x5a)));
+        assert_eq!(asic.read(&video, 0x6402), Some(0x5a));
+        assert!(!asic.page_write_waits(), "done once");
     }
 
     #[test]

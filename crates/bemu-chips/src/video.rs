@@ -475,9 +475,15 @@ pub trait VideoChips:
     #[inline]
     fn wire_asic_crtc(&mut self) {}
 
-    /// The Z80 wrote `byte` at `addr` in the CPC+'s register page.
+    /// The host writes `byte` at `addr` in the CPC+'s register page (the Z80's writes, the ASIC
+    /// takes from its pins: see [`Self::asic_clock`]).
     #[inline]
     fn write_register_page(&mut self, _addr: u16, _byte: u8) {}
+
+    /// One 16 MHz clock of the CPC+'s ASIC, before its Gate Array's and its CRTC's: it does the
+    /// write to its register page it took from the Z80's pins (see `asic::Asic::clock`).
+    #[inline(always)]
+    fn asic_clock(&mut self) {}
 
     /// What the monitor shows now.
     #[inline]
@@ -801,6 +807,18 @@ impl VideoChips for PlusAsic {
         }
         // (a PRI set to a line cancels the Gate Array's pending interrupt: inside the ASIC)
         if addr == 0x6800 && byte != 0 {
+            self.ga.cancel_r52_interrupt();
+        }
+    }
+
+    #[inline(always)]
+    fn asic_clock(&mut self) {
+        if !self.asic.page_write_waits() {
+            return;
+        }
+        let written = self.ga.plus_mut().and_then(|plus| self.asic.clock(&mut plus.video));
+        // (a PRI set to a line cancels the Gate Array's pending interrupt: inside the ASIC)
+        if let Some((0x6800, 1..)) = written {
             self.ga.cancel_r52_interrupt();
         }
     }
