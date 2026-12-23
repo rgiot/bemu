@@ -130,6 +130,13 @@ impl CrtcChip for Crtc1 {
     /// of the expansion port), so L is 1 from power on, which is what Madram's CRTC detection
     /// (Amstrad Live, 05/2000) expects of a CRTC 1 (`&40` once V is masked out), until R16 or
     /// R17 is read (Kevin Thacker's acid test "type 1 status (clear lpen)").
+    ///
+    /// Known difference, kept on purpose: the photograph of Shaker's "BE00 CHECK" on a real
+    /// 6128 (BS_CRTC1_A) prints `#20` and `#00` where this model prints `#60` and `#40`, L
+    /// being still 1 there. The same screen matches the photograph digit for digit once R17
+    /// has been read (`OUT &BC00,16:PRINT INP(&BF00)` before the test). What cleared L on
+    /// that machine before the photograph is not known; Madram's detection is the one trusted
+    /// for the power on value.
     fn read_status(&self, context: &ReadContext) -> u8 {
         (if context.light_pen_full { 1 << 6 } else { 0 })
             | if context.status_border_r6 { 1 << 5 } else { 0 }
