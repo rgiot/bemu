@@ -1187,7 +1187,7 @@ impl<V: VideoChips> Board<V> {
         self.reset();
         while !self.cpu.is_activated() {
             self.video.ga_clock_alone();
-            self.sync_chips_pins(); // just to get the front stuff
+            self.sync_chips_pins_cold(); // just to get the front stuff
         }
     }
 
@@ -1222,8 +1222,15 @@ impl<V: VideoChips> Board<V> {
         self.cpu.reset();
 
         for _ in 0..2 {
-            self.sync_chips_pins();
+            self.sync_chips_pins_cold();
         }
+    }
+
+    /// [`Self::sync_chips_pins`] for a reset: one copy of it out of the tick's.
+    #[cold]
+    #[inline(never)]
+    fn sync_chips_pins_cold(&mut self) {
+        self.sync_chips_pins();
     }
 
     /// Execute one tick on all the components of the motherboard and returns the
@@ -1845,6 +1852,10 @@ impl<V: VideoChips> Board<V> {
     /// bus). The
     /// copies are grouped by the chip that drives them, and a group is skipped when its chip's
     /// pins did not change (see below).
+    ///
+    /// Inlined in the tick, its one hot caller (the frame loop measured 0.7 % slower with a call
+    /// here, cachegrind on `perf_smoke`); a reset goes through [`Self::sync_chips_pins_cold`].
+    #[inline(always)]
     fn sync_chips_pins(&mut self) {
         // This function only ever *reads* from `cpu`, `ga` and `crtc` (as
         // sources) - everything else it touches (`pal`, `rom_selector`,

@@ -178,6 +178,17 @@ const OUTPUT_PINS: u64 = PalPin::A15_OUT as u64
     | PalPin::PAGE1 as u64
     | PalPin::PAGE2 as u64;
 
+/// The inputs the outputs follow at once: the Z80's quarter, and the strobe of a write.
+const ADDRESS_AND_STROBE: u64 = PalPin::A15 as u64 | PalPin::A14 as u64 | PalPin::IOWR as u64;
+/// The data the latch takes during a write.
+const DATA_PINS: u64 = PalPin::D0 as u64
+    | PalPin::D1 as u64
+    | PalPin::D2 as u64
+    | PalPin::D3 as u64
+    | PalPin::D4 as u64
+    | PalPin::D5 as u64
+    | PalPin::D6_and_D7 as u64;
+
 impl DataChip for Pal {
     fn pins_data() -> &'static [Self::PinType; 8] {
         &PAL_PIN_DATA_BUS
@@ -188,12 +199,14 @@ impl ReadDataChip for Pal {}
 
 impl Default for Pal {
     fn default() -> Self {
-        Pal {
+        let mut pal = Pal {
             pins: (0, 0).into(),
             mmr: MMR(0xc0),
             outputs: [0; 4],
             outputs_of: 0,
-        }
+        };
+        pal.drive_outputs();
+        pal
     }
 }
 
@@ -209,12 +222,21 @@ impl Chip for Pal {
         &self.pins
     }
 
+    /// The PAL has no clock: it works when an input it depends on moved since it last did (the
+    /// Z80's quarter, the write strobe; the data bus during a write). Most ticks none did: the
+    /// Z80 keeps its address for a whole cycle, and runs in one quarter for long.
+    #[inline(always)]
     fn must_execute_tick(&self) -> bool {
-        true
+        let moved = self.pins.0 ^ self.pins.1;
+        moved & ADDRESS_AND_STROBE != 0
+            || (moved & DATA_PINS != 0 && self.pins.1 & PalPin::IOWR as u64 != 0)
     }
 
     /// Latch the MMR on an OUT to it, then drive the RAM's lines for the Z80's address.
     fn execute_tick(&mut self) {
+        // (these inputs are taken: see `must_execute_tick`)
+        const INPUTS: u64 = ADDRESS_AND_STROBE | DATA_PINS;
+        self.pins.0 = (self.pins.0 & !INPUTS) | (self.pins.1 & INPUTS);
         // The RAM configuration is decoded on A15=0 only (A14 is ignored), so
         // programs may write it through ports such as &01C4.
         if !self.get_pin(PalPin::A15) && self.get_pin(PalPin::IOWR) {
@@ -228,6 +250,7 @@ impl Chip for Pal {
 
     fn reset(&mut self) {
         self.mmr = MMR(0xc0);
+        self.drive_outputs();
     }
 }
 
@@ -290,6 +313,7 @@ impl Pal {
     /// Set the MMR (a snapshot's): bits 7-6 are forced to 11.
     pub fn force_mmr(&mut self, value: u8) {
         self.mmr.set(0xc0 | value);
+        self.drive_outputs();
     }
 
     delegate! {
@@ -306,6 +330,50 @@ mod test {
     #[test]
     fn test_activation() {
         let _pal = Pal::default();
+    }
+
+    /// The PAL works when an input moved, once: a write latches the MMR as its strobe rises,
+    /// or as the data moves under the strobe; the outputs follow the quarter.
+    #[test]
+    fn the_pal_works_when_an_input_moved() {
+        let mut pal = Pal::default();
+        assert!(!pal.must_execute_tick(), "nothing moved");
+        assert_eq!(pal.selected_bank(), BankConfig(PageNumber::Base, BankNumber::Bank0));
+        // OUT &7Fxx, &C2: A15 low, the strobe, the data
+        let write = |pal: &mut Pal, data: u8| {
+            pal.set_pin(PalPin::D6_and_D7, data & 0xc0 == 0xc0);
+            for (bit, pin) in [PalPin::D0, PalPin::D1, PalPin::D2, PalPin::D3, PalPin::D4, PalPin::D5]
+                .into_iter()
+                .enumerate()
+            {
+                pal.set_pin(pin, data >> bit & 1 != 0);
+            }
+        };
+        write(&mut pal, 0xc2);
+        assert!(!pal.must_execute_tick(), "the data bus alone, no write");
+        pal.set_pin(PalPin::IOWR, true);
+        assert!(pal.must_execute_tick());
+        pal.tick();
+        assert_eq!(pal.mmr(), 0xc2);
+        assert!(!pal.must_execute_tick(), "taken");
+        // (configuration 2: the extra page everywhere)
+        assert_eq!(pal.selected_bank(), BankConfig(PageNumber::Page(0), BankNumber::Bank0));
+        write(&mut pal, 0xc0);
+        assert!(pal.must_execute_tick(), "the data moved under the strobe");
+        pal.tick();
+        assert_eq!(pal.mmr(), 0xc0);
+        pal.set_pin(PalPin::IOWR, false);
+        pal.tick();
+        // the quarter
+        pal.set_pin(PalPin::A15, true);
+        assert!(pal.must_execute_tick());
+        pal.tick();
+        assert_eq!(pal.selected_bank(), BankConfig(PageNumber::Base, BankNumber::Bank2));
+        // a MMR forced (a snapshot) and a reset show on the pins without a tick
+        pal.force_mmr(0x02);
+        assert_eq!(pal.selected_bank(), BankConfig(PageNumber::Page(0), BankNumber::Bank2));
+        pal.reset();
+        assert_eq!(pal.selected_bank(), BankConfig(PageNumber::Base, BankNumber::Bank2));
     }
 
     #[test]
@@ -327,7 +395,7 @@ mod test {
         );
 
         // the pins: the quarter in, the bank out
-        pal.mmr.set(0xc7 | 2 << 3);
+        pal.force_mmr(0x07 | 2 << 3);
         for (quarter, expected) in [
             (0, BankConfig(PageNumber::Base, BankNumber::Bank0)),
             (1, BankConfig(PageNumber::Page(2), BankNumber::Bank3)),
