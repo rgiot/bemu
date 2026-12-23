@@ -263,3 +263,87 @@ fn a_steady_screen_is_the_same_picture_at_the_precision_of_a_nop() {
     }
     assert!(!failed, "the pictures differ (see above)");
 }
+
+/// The last of `frames` frames of `machine` from now on.
+fn frame_after(machine: &mut Motherboard, frames: usize) -> image::RgbImage {
+    let mut monitor = bemu::monitor::Monitor::default();
+    let mut last = None;
+    let mut seen = 0;
+    while seen < frames {
+        if let Some(frame) = machine.step_video(&mut monitor) {
+            last = Some(frame);
+            seen += 1;
+        }
+    }
+    last.expect("a frame")
+}
+
+/// A pen takes its colour from the inks of its own tick, at the precision of a NOP too: a
+/// program that writes the border's ink and pen 0's every few microseconds, 39 for its loop so
+/// that the writes fall on every place of a line, gives the picture of the ticks, pixel for
+/// pixel, in the three modes (a pixel keeps the colour it started with, as the Gate Array's
+/// flip-flops have it).
+#[test]
+fn an_ink_written_anywhere_in_a_line_is_seen_where_the_ticks_show_it() {
+    let screens = [
+        (CrtcType::Crtc0, 1),
+        (CrtcType::Crtc1A, 0),
+        (CrtcType::Crtc2, 2),
+    ];
+    let mut failed = false;
+    for (crtc, mode) in screens {
+        let (mut reference, mut stepped) = pair_at_nop(|builder| {
+            builder.set_model(CpcModel::Cpc6128);
+            builder.set_crtc(crtc);
+        });
+        #[rustfmt::skip]
+        let program = [
+            0xf3,                   // di
+            0x01, 0x8c | mode, 0x7f, // ld bc,&7f8c+mode
+            0xed, 0x49,             // out (c),c: the mode, no ROM
+            // loop: (39 µs)
+            0x0e, 0x10, 0xed, 0x49, // the border
+            0x3e, 0x4b, 0xed, 0x79, // white
+            0x3e, 0x54, 0xed, 0x79, // black
+            0x0e, 0x00, 0xed, 0x49, // pen 0
+            0x3e, 0x4c, 0xed, 0x79, // red
+            0x3e, 0x44, 0xed, 0x79, // blue
+            0x18, 0xe6,             // jr loop
+        ];
+        let mut pictures = Vec::new();
+        for machine in [&mut reference, &mut stepped] {
+            // (the firmware's screen first: its text is what the pens are read from)
+            let end = machine.t_state_counter().value() + 3_200_000;
+            while machine.t_state_counter().value() < end {
+                machine.execute_next_opcode();
+            }
+            for (at, byte) in program.iter().enumerate() {
+                machine.write_byte(0x8000 + at as u16, *byte);
+            }
+            machine.set_pc(0x8000);
+            pictures.push(frame_after(machine, 6));
+        }
+        let (expected, got) = (&pictures[0], &pictures[1]);
+        assert_eq!(expected.dimensions(), got.dimensions(), "{crtc:?}, mode {mode}");
+        let differing: Vec<(u32, u32)> = expected
+            .enumerate_pixels()
+            .filter(|(x, y, pixel)| got.get_pixel(*x, *y) != *pixel)
+            .map(|(x, y, _)| (x, y))
+            .collect();
+        if !differing.is_empty() {
+            eprintln!(
+                "{crtc:?}, mode {mode}: {} pixels differ, the first at {:?}",
+                differing.len(),
+                &differing[..differing.len().min(8)],
+            );
+            if let Ok(folder) = std::env::var("BEMU_PRECISION_SHOTS") {
+                let _ = expected.save(format!("{folder}/inks_{mode}_ga.png"));
+                let _ = got.save(format!("{folder}/inks_{mode}_nop.png"));
+            }
+            failed = true;
+        }
+        let colours: std::collections::HashSet<_> = expected.pixels().map(|pixel| pixel.0).collect();
+        assert!(colours.len() >= 4, "{crtc:?}, mode {mode}: {} colours", colours.len());
+    }
+    assert!(!failed, "the pictures differ (see above)");
+}

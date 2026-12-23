@@ -902,25 +902,47 @@ const PENS: [[u8; 256]; 4] = {
     table
 };
 
-/// The ticks between the character a board gives [`Ga::character`] (on the tick after the
-/// CRTC counted it) and its first pixel on the RGB pins: what the chip's own path takes, from
-/// the RAM's strobe through the buffer, the shift register and the colour's flip-flops (see
-/// `GaKind::COLOUR_TICKS`). Measured against that path on steady screens in the three modes
-/// (`tests/precision.rs`), so that a picture made a character at a time stands where the
-/// chip's does (mode 2 a tick sooner, see [`Ga::character`]).
-pub const CHARACTER_TICKS: usize = 22;
+/// The ticks between the character a board gives [`Ga::character`] and the tick its first
+/// pen takes its colour, [`INK_TICKS`] before it is on the RGB pins. Measured
+/// against the chip's own path (the RAM's strobe, the buffer, the shift register and the
+/// colour's flip-flops) on steady screens in the three modes and on inks written at every
+/// place of a line (`tests/precision.rs`), so that a picture made a character at a time
+/// stands where the chip's does (mode 2 a tick sooner, see [`Ga::character`]).
+pub const CHARACTER_TICKS: usize = 4;
 
-/// The colours of the characters a board gave [`Ga::character`], on their way to the RGB pins:
-/// one per tick, `at` the next to go out.
+/// The ticks between a pen taking its colour in [`Ga::tick_without_pixels`] and the colour on
+/// the RGB pins: those of the chip's own path, where the pen reads the inks before the period's
+/// write, then goes through the colour's two flip-flops and [`GaKind::COLOUR_TICKS`] (7 on
+/// the chips that make their picture this way).
+const INK_TICKS: usize = 9;
+
+/// In [`Characters::pens`]: no pen (the chip was not given a character), the border, and the
+/// flag of a tick inside a pixel (the colour's flip-flops keep theirs: sheet 13).
+const NO_PEN: u8 = 0xff;
+const BORDER_PEN: u8 = 16;
+const SAME_PIXEL: u8 = 0x80;
+
+/// The pens of the characters a board gave [`Ga::character`], on their way to the RGB pins:
+/// one per tick, `at` the next to take its colour (from the inks as they are on that tick, as
+/// the chip's own path has it: an ink written inside a character is seen where it is written),
+/// `colour` the one of the pixel, `colours` those on their [`INK_TICKS`] to the pins (a byte
+/// each, the last in the low one).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Characters {
-    colours: [u8; 64],
+    pens: [u8; 64],
     at: u8,
+    colour: u8,
+    colours: u128,
 }
 
 impl Default for Characters {
     fn default() -> Self {
-        Characters { colours: [NO_COLOUR; 64], at: 0 }
+        Characters {
+            pens: [NO_PEN; 64],
+            at: 0,
+            colour: NO_COLOUR,
+            colours: u128::from_ne_bytes([NO_COLOUR; 16]),
+        }
     }
 }
 
@@ -1375,11 +1397,23 @@ impl<V: GaKind> Ga<V> {
         let colour = if PIXELS {
             (out.colours >> (8 * V::COLOUR_TICKS)) as u8
         } else {
-            // the colour of this tick, of the characters given
+            // the pen of this tick, of the characters given, takes its colour: the inks of
+            // this tick, kept for the pixel, then the time the chip's own colours take
             let characters = &mut self.characters;
             let at = usize::from(characters.at & 63);
             characters.at = characters.at.wrapping_add(1);
-            std::mem::replace(&mut characters.colours[at], NO_COLOUR)
+            let pen = std::mem::replace(&mut characters.pens[at], NO_PEN);
+            if pen == NO_PEN {
+                characters.colour = NO_COLOUR;
+            } else if pen & SAME_PIXEL == 0 {
+                characters.colour = if pen == BORDER_PEN {
+                    self.border
+                } else {
+                    self.inks[usize::from(pen & 15)]
+                };
+            }
+            characters.colours = characters.colours << 8 | u128::from(characters.colour);
+            (characters.colours >> (8 * INK_TICKS)) as u8
         };
         out.shown = (!black && colour != NO_COLOUR).then_some(colour);
         if let Some(plus) = self.plus.get_mut() {
@@ -2065,9 +2099,9 @@ impl<V: GaKind> Ga<V> {
 /// buffer it clocks (sheets 7 and 9). None of it is read by what is kept.
 ///
 /// The picture is then made of the characters the board gives ([`Ga::character`]): the two
-/// bytes of a character with the mode and the inks of the moment, 16 ticks of colours at a
-/// time. A change of ink, of mode's effect or of DISPEN inside a character is seen at the
-/// next one.
+/// bytes of a character, 16 ticks of pens at a time, each given its colour by the inks of its
+/// own tick. What is seen a character late is then only what moves inside one but an ink: the
+/// CRTC's DISPEN (the half characters of a CRTC 0) and its address.
 impl<V: GaKind> Ga<V> {
     /// One period on the board without the pixels (see above): [`Chip::execute_tick`] for
     /// the rest of the chip.
@@ -2109,26 +2143,34 @@ impl<V: GaKind> Ga<V> {
     }
 
     /// A character of the picture for [`Self::tick_without_pixels`]: the two bytes the CRTC
-    /// addresses (`None`: its DISPEN is low, the border), in the mode the chip shows and with
-    /// its inks as they are now. Its 16 ticks of colours go out [`CHARACTER_TICKS`] later.
+    /// addresses (`None`: its DISPEN is low, the border), in the mode the chip shows. Its 16
+    /// ticks of pens take their colours from [`CHARACTER_TICKS`] later on.
     pub fn character(&mut self, bytes: Option<(u8, u8)>) {
         let mode = usize::from(self.shown_mode & 3);
         // (a pixel lasts 4 ticks in modes 0 and 3, 2 in mode 1, 1 in mode 2: the shift register
         // moves once per pixel)
         let shift = [2, 1, 0, 2][mode];
+        let inside = (1usize << shift) - 1;
         // (the chip's own path shows mode 2 a tick sooner than the others, its border too: the
         // video control reads the mode, see `CONTROL`)
         let start = usize::from(self.characters.at) + CHARACTER_TICKS - usize::from(mode == 2);
+        // (the tick mode 2 was sooner by, when the mode is another one now: the pixel before it
+        // lasts until this character)
+        let pens = &mut self.characters.pens;
+        let (before, last) = ((start + 63) & 63, (start + 62) & 63);
+        if pens[before] == NO_PEN && pens[last] != NO_PEN {
+            pens[before] = pens[last] | SAME_PIXEL;
+        }
         for tick in 0..16usize {
-            let colour = match bytes {
+            let pen = match bytes {
                 Some((first, second)) => {
                     let byte = if tick < 8 { first } else { second };
-                    let pen = PENS[mode][usize::from(byte << ((tick & 7) >> shift))];
-                    self.inks[usize::from(pen)]
+                    PENS[mode][usize::from(byte << ((tick & 7) >> shift))]
                 }
-                None => self.border,
+                None => BORDER_PEN,
             };
-            self.characters.colours[(start + tick) & 63] = colour;
+            let same_pixel = if tick & inside != 0 { SAME_PIXEL } else { 0 };
+            self.characters.pens[(start + tick) & 63] = pen | same_pixel;
         }
     }
 }

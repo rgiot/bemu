@@ -125,6 +125,7 @@ impl<V: VideoChips> Board<V> {
             host_edits: _,
             replaying: _,
             precision: _,
+            fallback: _,
             quarters_run: _,
             psg_bus: _,
             video_read,

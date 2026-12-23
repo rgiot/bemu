@@ -29,6 +29,12 @@ use std::fmt;
 /// emulator began every cycle with the microsecond.
 const MEMORY_READ_PERIOD: u8 = 10;
 
+/// The period of the Gate Array on which the stepper at the precision of a NOP gives it the
+/// character the CRTC counted (on period 11): between the Z80's write (period 14) and the two
+/// fetches the Gate Array itself would make (periods 0 to 9), so that a byte written while it
+/// is shown is the byte seen.
+const CHARACTER_PERIOD: u8 = 4;
+
 /// The tape heard on a 464's speaker: the head's level, a square wave of ± this (a channel of the
 /// AY at its loudest is 1/3 of the mix): under the music, as the deck's preamplifier makes it.
 const TAPE_VOLUME: f32 = 0.06;
@@ -59,7 +65,7 @@ mod facade;
 mod quarter;
 mod run;
 mod state;
-pub use quarter::Precision;
+pub use quarter::{Fallback, Precision};
 pub use facade::{Fit, Motherboard};
 pub use run::{IoWriteNotes, RunEnd};
 use bemu_chips::video::mounts::*;
@@ -203,6 +209,10 @@ pub struct Board<V: VideoChips> {
     /// the machine's state.
     #[serde(skip)]
     precision: Precision,
+    /// Why a board set to [`Precision::Auto`] gives up the detail of its picture for now, as
+    /// its host says (not machine state).
+    #[serde(skip)]
+    fallback: Fallback,
     /// Quarters of a microsecond stepped on the Z80's clock since the machine was built (see
     /// `quarter.rs`): the T-states that were not stepped on the ticks.
     #[serde(skip)]
@@ -294,6 +304,7 @@ impl<V: VideoChips> Default for Board<V> {
             host_edits: 0,
             replaying: false,
             precision: Precision::from_env(),
+            fallback: Fallback::None,
             quarters_run: 0,
             psg_bus: Default::default(),
         };
@@ -1319,15 +1330,6 @@ impl<V: VideoChips> Board<V> {
         self.video.crtc_mut().clock_ticked();
         if self.video.crtc().is_activated() {
             self.microsecond();
-            if CHARACTERS {
-                // the character the CRTC counted, for the picture
-                let crtc = self.video.crtc();
-                let bytes = crtc.get_pin(CrtcPin::DE).then(|| {
-                    let address = crtc.get_address_from_pins() & !1;
-                    (self.read_video_ram_byte(address), self.read_video_ram_byte(address | 1))
-                });
-                self.video.ga_character(bytes);
-            }
         } else {
             let crtc = self.video.crtc_mut();
             if crtc.must_execute_tick() {
@@ -1437,6 +1439,16 @@ impl<V: VideoChips> Board<V> {
 
         // the Gate Array. (The stepper: it has the Z80's control pins already but on the two
         // ticks the Z80 moves them on.)
+        if CHARACTERS && self.video.ga_period() == CHARACTER_PERIOD {
+            // the character the CRTC counted, for the picture: its two bytes as they are where
+            // the Gate Array would have fetched them (after the Z80's write of the microsecond)
+            let crtc = self.video.crtc();
+            let bytes = crtc.get_pin(CrtcPin::DE).then(|| {
+                let address = crtc.get_address_from_pins() & !1;
+                (self.read_video_ram_byte(address), self.read_video_ram_byte(address | 1))
+            });
+            self.video.ga_character(bytes);
+        }
         self.clock_gate_array::<CHARACTERS>(!stepped || AT == 0 || AT == 2);
 
         // the INT wire, loaded by the cards: the Z80 sees the Gate Array pull it later
@@ -2661,6 +2673,7 @@ impl<V: VideoChips> Board<V> {
             host_edits,
             replaying,
             precision,
+            fallback,
             quarters_run,
             psg_bus: _,
         } = self;
@@ -2727,6 +2740,7 @@ impl<V: VideoChips> Board<V> {
             host_edits,
             replaying,
             precision,
+            fallback,
             quarters_run,
             psg_bus: Default::default(),
         };

@@ -22,11 +22,27 @@ pub enum Precision {
     /// Every tick of the Gate Array (16 MHz): the reference.
     #[default]
     Ga,
-    /// On the Z80's clock, a quarter of a microsecond at a time; the picture is made a NOP's
-    /// worth at a time where ticks would show more.
+    /// On the Z80's clock, a quarter of a microsecond at a time, and the picture made a
+    /// character of the CRTC (a NOP's worth) at a time: the same program, a picture that is
+    /// late by a character where the CRTC moves inside one.
     Nop,
-    /// On the Z80's clock where that gives what the ticks give, on the ticks elsewhere.
+    /// On the Z80's clock with everything the ticks give: the same state and the same picture
+    /// as [`Self::Ga`]. As [`Self::Nop`] while the host says it cannot afford it (see
+    /// [`Fallback`]).
     Auto,
+}
+
+/// Why a board set to [`Precision::Auto`] runs as [`Precision::Nop`] for now: its host says so
+/// (the board does not know how fast its host is, nor what speed is asked of it).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Fallback {
+    /// It does not: auto gives what the ticks give.
+    #[default]
+    None,
+    /// The host runs the machine faster than a CPC.
+    Accelerated,
+    /// The host does not keep up with a CPC.
+    TooSlow,
 }
 
 impl Precision {
@@ -86,6 +102,44 @@ impl<V: VideoChips> Board<V> {
         self.precision = precision;
     }
 
+    /// Why a board set to [`Precision::Auto`] runs as [`Precision::Nop`] for now.
+    pub fn fallback(&self) -> Fallback {
+        self.fallback
+    }
+
+    /// The host says why auto has to give up the detail of its picture, or that it has not
+    /// (from the next instruction on; nothing of the machine's state changes).
+    pub fn set_fallback(&mut self, fallback: Fallback) {
+        self.fallback = fallback;
+    }
+
+    /// The precision the next instruction is stepped at: the one asked for, but
+    /// [`Precision::Ga`] where something forces the ticks ([`Self::ticks_forced_by`]),
+    /// [`Precision::Nop`] for an auto that falls back, and [`Precision::Auto`] for a
+    /// [`Precision::Nop`] on a board whose picture is not made a character at a time (the
+    /// ASICs: the cost-down CPCs and the CPC+).
+    pub fn precision_in_force(&self) -> Precision {
+        match self.precision {
+            _ if self.ticks_forced_by().is_some() => Precision::Ga,
+            Precision::Ga => Precision::Ga,
+            Precision::Nop if V::CHARACTERS => Precision::Nop,
+            Precision::Auto if V::CHARACTERS && self.fallback != Fallback::None => Precision::Nop,
+            Precision::Nop | Precision::Auto => Precision::Auto,
+        }
+    }
+
+    /// The precision as a host shows it: the one asked for; `ga (card)` where a card forces
+    /// the ticks on another; `auto, too slow` for an auto whose host does not keep up.
+    pub fn precision_shown(&self) -> &'static str {
+        match (self.precision, self.ticks_forced_by(), self.fallback) {
+            (Precision::Ga, ..) => "ga",
+            (_, Some(_), _) => "ga (card)",
+            (Precision::Nop, ..) => "nop",
+            (Precision::Auto, _, Fallback::TooSlow) => "auto, too slow",
+            (Precision::Auto, ..) => "auto",
+        }
+    }
+
     /// Why the board is stepped on the ticks whatever its precision says, if it is: a card on
     /// the expansion port (the cards are clocked on every tick).
     pub fn ticks_forced_by(&self) -> Option<&'static str> {
@@ -119,7 +173,12 @@ impl<V: VideoChips> Board<V> {
         F: FnMut((RgbLevels, Sync)),
     {
         self.psg_bus_as_the_host_left_it();
-        if self.precision == Precision::Nop && V::CHARACTERS {
+        let characters = match self.precision {
+            Precision::Nop => true,
+            Precision::Auto => self.fallback != Fallback::None,
+            Precision::Ga => false,
+        };
+        if characters && V::CHARACTERS {
             self.quarters_of_instruction::<true, F>(on_tick);
         } else {
             self.quarters_of_instruction::<false, F>(on_tick);

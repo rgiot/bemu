@@ -667,6 +667,16 @@ impl Motherboard {
             /// Step the board so from the next instruction on (the machine's state is the same
             /// under each).
             pub fn set_precision(&mut self, precision: Precision);
+            /// Why a board set to [`Precision::Auto`] runs as [`Precision::Nop`] for now.
+            pub fn fallback(&self) -> Fallback;
+            /// The host says why auto has to give up the detail of its picture, or that it has
+            /// not.
+            pub fn set_fallback(&mut self, fallback: Fallback);
+            /// The precision the next instruction is stepped at (see `Board`'s).
+            pub fn precision_in_force(&self) -> Precision;
+            /// The precision as a host shows it: `ga`, `nop`, `auto`, `auto, too slow`,
+            /// `ga (card)`.
+            pub fn precision_shown(&self) -> &'static str;
             /// Why the board is stepped on the ticks whatever its precision says, if it is.
             pub fn ticks_forced_by(&self) -> Option<&'static str>;
             /// T-states stepped on the Z80's clock since the machine was built: the others were
