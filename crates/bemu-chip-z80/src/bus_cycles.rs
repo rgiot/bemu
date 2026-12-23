@@ -575,7 +575,8 @@ impl Z80 {
             MCycle::Write(TState::T3, nb) => {
                 self.next_state.inc_state();
                 self.write_cycle_end(nb);
-                self.cycle_done();
+                // (see `late_int`: the instruction may end on this T3)
+                self.late_int = self.cycle_done();
             }
             // T3 of an output: /IORQ and /WR are let go when it ends (see `execute_tick`)
             MCycle::Output(TState::T4, nb) => {

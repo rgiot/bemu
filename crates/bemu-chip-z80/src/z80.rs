@@ -350,6 +350,34 @@ pub struct Z80 {
     /// T-states of an interrupt acknowledge done before /IORQ falls: its T1 and T2.
     #[serde(default)]
     ack_t: u8,
+    /// The instruction that just ended did so on the T3 of a memory write, and took no
+    /// interrupt: /INT is looked at once more, on the T-state that follows.
+    ///
+    /// FITTED, to the photographs of CLAUDESTRAD's INTPOS3 and INTREP on a real 6128. The Gate
+    /// Array's /INT falls on the same T-state of a microsecond every time, and what a loop of
+    /// one instruction does with it tells where that instruction looked at /INT:
+    ///
+    /// | instruction | its last T-state               | an /INT of its last microsecond |
+    /// |-------------|--------------------------------|---------------------------------|
+    /// | `NOP`       | T4 of the fetch (4th of the us)| taken                           |
+    /// | `LD A,(nn)` | T3 of a read (3rd)             | missed                          |
+    /// | `INC HL`    | 2nd internal T-state (2nd)     | missed                          |
+    /// | `LD A,R`    | the internal T-state (1st)     | missed                          |
+    /// | `LD (HL),A` | T3 of the write (3rd)          | taken                           |
+    ///
+    /// A read and a write end on the same T-state of the microsecond, and only the write takes
+    /// the interrupt. The data sheet's rule (/INT sampled on the rising edge of the last
+    /// T-state, whatever the cycle) gives `LD (HL),A` the answer of `LD A,(nn)`; why the real
+    /// Z80A differs is not known to us. So the rule here is the smallest one that gives the
+    /// five answers: after a memory write that ends an instruction, /INT is looked at one
+    /// T-state more, and an interrupt taken there starts its acknowledge on that T-state, as
+    /// one taken on the write's T3 does.
+    ///
+    /// The rule is applied to every instruction whose last T-state is a write's T3 (the
+    /// stores, PUSH, CALL, RST, INC and DEC (HL), the rotations, SET and RES on memory, RLD
+    /// and RRD, the indexed ones too). Only `LD (HL),A` was photographed.
+    #[serde(default)]
+    late_int: bool,
     /// An input's T3 has run: the data bus is latched and /IORQ let go when it ends, as the
     /// next T-state starts.
     #[serde(default)]
@@ -687,14 +715,18 @@ impl Chip for Z80 {
                 self.cycle_done();
             }
         }
+        // /INT is looked at on every T-state; the last one of the instruction decides
+        if !self.get_pin(Z80Pin::Neg_INT) && !self.next_state.is_interruption() {
+            self.interruption_received |= true;
+        }
+        // (FITTED: one T-state more after an instruction that ended on a write, see `late_int`)
+        if std::mem::take(&mut self.late_int) && self.interruption_received && self.iff1 {
+            self.take_interrupt();
+        }
         if self.idle_t == 0 && self.next_state.is_new_opcode() {
             self.interrupt_response = false;
             self.bus_cycles = 0;
             self.decoded = false;
-        }
-        // /INT is looked at on every T-state; the last one of the instruction decides
-        if !self.get_pin(Z80Pin::Neg_INT) && !self.next_state.is_interruption() {
-            self.interruption_received |= true;
         }
         if self.idle_t > 0 {
             self.idle_t -= 1;
@@ -726,6 +758,7 @@ impl Z80 {
         self.bus_cycles = 0;
         self.decoded = false;
         self.ack_t = 0;
+        self.late_int = false;
         self.input_ending = false;
         self.output_ending = false;
 
