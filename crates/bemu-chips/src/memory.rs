@@ -96,8 +96,6 @@ pub struct Memory {
     lower_rom: Rom,
     /// The CPC+'s cartridge, which replaces the lower ROM, BASIC and AMSDOS.
     cartridge: Option<crate::asic::Cartridge>,
-    /// ROM 7 selects the cartridge's AMSDOS page (a 6128+).
-    cartridge_disc_rom: bool,
     /// The cartridge is the system one (it follows the keyboard layout).
     system_cartridge: bool,
 }
@@ -259,6 +257,10 @@ pub struct RomConfig {
     /// quarter of the address space it is in (0: &0000, 1: &4000, 2: &8000).
     pub lower_rom_page: u8,
     pub lower_rom_quarter: u8,
+    /// With a cartridge: the cartridge page of the upper ROM (0-31), which the CPC+'s ASIC
+    /// works out of its own copy of the ROM number (`asic::Asic::cartridge_page_of_rom`). A
+    /// ROM board's ROM at `rom_number` is read in its place.
+    pub upper_rom_page: u8,
 }
 
 #[derive(PartialEq, Copy, Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -543,7 +545,6 @@ impl Memory {
             upper_roms: Vec::new(),
             lower_rom: Rom(Bank::default()),
             cartridge: None,
-            cartridge_disc_rom: false,
             system_cartridge: false,
         }
     }
@@ -561,7 +562,6 @@ impl Default for Memory {
             upper_roms: roms,
             lower_rom: Rom::os6128(),
             cartridge: None,
-            cartridge_disc_rom: false,
             system_cartridge: false,
         }
     }
@@ -576,6 +576,7 @@ impl Default for MemoryConfig {
                 rom_number: 7,
                 lower_rom_page: 0,
                 lower_rom_quarter: 0,
+                upper_rom_page: 1,
             },
             RamConfig([
                 BankConfig(PageNumber::Base, BankNumber::Bank0),
@@ -725,10 +726,9 @@ impl Memory {
 
     /// Fit AMSDOS as upper ROM 7 (a disc interface), or nothing there.
     pub fn set_amsdos(&mut self, fitted: bool) {
-        if self.cartridge.is_some() {
-            // the CPC+: AMSDOS is the cartridge's page 3
-            self.cartridge_disc_rom = fitted;
-        } else {
+        // (the CPC+: AMSDOS is the cartridge's page 3, which its ASIC selects for ROM 7: see
+        // `asic::Asic::set_disc_rom`)
+        if self.cartridge.is_none() {
             self.upper_roms[7] = fitted.then(Rom::amsdos);
         }
     }
@@ -804,7 +804,7 @@ impl Memory {
             self.lower_rom_bank(conf.0.lower_rom_page)
                 .read(MemoryConfig::relative_address_at(addr))
         } else if conf.is_in_enabled_upper_rom(addr) {
-            self.upper_rom_bank(conf.0.rom_number, expansion)
+            self.upper_rom_bank(conf.0.rom_number, conf.0.upper_rom_page, expansion)
                 .read(MemoryConfig::relative_address_at(addr))
         } else {
             self.ram_bank(conf.bank_at(addr), expansion)
@@ -830,49 +830,36 @@ impl Memory {
         bank.write(MemoryConfig::relative_address_at(addr), val);
     }
 
-    /// The cartridge page upper ROM `number` reads on a CPC+ (`None`: a ROM of its own, or a
-    /// CPC): 128-159 the cartridge's pages, the disc ROM's number its AMSDOS page, any other
-    /// BASIC (page 1) - as [`Self::upper_rom_bank`] picks it.
-    pub fn cartridge_page_of_upper_rom(&self, number: u8) -> Option<u8> {
-        self.cartridge.as_ref()?;
-        if let Some(Some(_)) = self.upper_roms.get(usize::from(number)) {
-            return None;
-        }
-        Some(match number {
-            0x80.. => number & 0x1f,
-            7 if self.cartridge_disc_rom => 3,
-            _ => 1,
-        })
-    }
-
+    /// The 16K the upper ROM's quarter reads: ROM `number` of the board or of a ROM board; with
+    /// a cartridge (a CPC+), its page `cartridge_page`, the one on the ASIC's address pins,
+    /// unless a ROM board has a ROM at `number` (Arnold V 2.8: the ROM board comes first; it
+    /// has its own latch for the number, and takes the read over with ROMDIS).
     /// TODO implement properly the behavior when a rom indice is wrong
-    fn upper_rom_bank<'a>(&'a self, number: u8, expansion: Option<&'a dyn Expansion>) -> &'a Bank {
+    fn upper_rom_bank<'a>(
+        &'a self,
+        number: u8,
+        cartridge_page: u8,
+        expansion: Option<&'a dyn Expansion>,
+    ) -> &'a Bank {
         if let Some(rom) = expansion.and_then(|e| e.upper_rom(number)) {
             return rom;
         }
         if let Some(cartridge) = &self.cartridge {
-            // Arnold V 2.8: a ROM board's ROM comes first; then 128-159 select the cartridge's
-            // pages, the disc ROM's number its AMSDOS page (3), any other number BASIC (page 1)
             if let Some(Some(rom)) = self.upper_roms.get(usize::from(number)) {
                 return &rom.0;
             }
-            let page = match number {
-                0x80.. => number & 0x1f,
-                7 if self.cartridge_disc_rom => 3,
-                _ => 1,
-            };
-            return cartridge.page(page);
+            return cartridge.page(cartridge_page);
         }
 
         let index = number as usize;
         if index >= self.upper_roms.len() {
-            self.upper_rom_bank(0, expansion)
+            self.upper_rom_bank(0, cartridge_page, expansion)
         } else {
             match &self.upper_roms[index] {
                 Some(r) => &r.0,
                 None => {
                     assert!(number != 0);
-                    self.upper_rom_bank(0, expansion)
+                    self.upper_rom_bank(0, cartridge_page, expansion)
                 }
             }
         }
@@ -1133,13 +1120,13 @@ mod test {
 
         let mem = Memory::default();
         assert_eq!(
-            mem.upper_rom_bank(7, Some(&card)).read(0),
+            mem.upper_rom_bank(7, 0, Some(&card)).read(0),
             0xAA,
             "Memory should reach the card's ROM for the slot it claims"
         );
         assert_eq!(
-            mem.upper_rom_bank(0, Some(&card)).read(0),
-            mem.upper_rom_bank(0, None).read(0),
+            mem.upper_rom_bank(0, 0, Some(&card)).read(0),
+            mem.upper_rom_bank(0, 0, None).read(0),
             "and fall through to its own BASIC ROM for a slot the card doesn't claim"
         );
 
