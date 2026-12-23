@@ -1543,12 +1543,38 @@ impl<V: VideoChips> Board<V> {
         (addr & 0xff80) == 0xfb00
     }
 
+    /// A card holds ROMDIS or RAMDIS for the memory read on the bus: the CPC's ROM or RAM is
+    /// off, the card's byte is read instead.
+    fn card_takes_memory_read(&self) -> bool {
+        self.expansion_port.as_ref().is_some_and(|port| {
+            let rom = !port.get_pin(ExpansionPin::Neg_ROMEN);
+            (rom && port.get_pin(ExpansionPin::ROMDIS))
+                || (!rom && port.get_pin(ExpansionPin::RAMDIS))
+        })
+    }
+
     /// Manage the operations where CPU requests a read
     pub(crate) fn handle_read_access(&mut self) {
         if self.cpu_request_byte_read() {
             // the Z80 holds /MREQ and /RD from its T1 until /WAIT lets its T2 end: the memory
             // answers once, on its period
-            if self.memory_read_served || self.video.ga_period() != MEMORY_READ_PERIOD {
+            if self.memory_read_served {
+                // The CPC+'s ASIC drives the register it answers with for as long as the cycle
+                // lasts, and the bus is a wire: the Z80 latches what is there in its T3. DCSR
+                // is the register that changes meanwhile (a DMA channel raises its flag, see
+                // `Asic::microsecond`): a real 6128+ reads the flag of the very microsecond
+                // (CLAUDESTRAD's PLUSDMA, photographed: 40 us after the raster interrupt).
+                // Answered once, a tick before the ASIC's microsecond, the read missed it.
+                if let Some(byte) =
+                    self.video.plus_asic().and_then(|asic| asic.driven_byte(AsicPin::D0))
+                {
+                    if !self.card_takes_memory_read() {
+                        self.cpu.set_data_on_pins(byte);
+                    }
+                }
+                return;
+            }
+            if self.video.ga_period() != MEMORY_READ_PERIOD {
                 return;
             }
             self.memory_read_served = true;
@@ -1557,14 +1583,13 @@ impl<V: VideoChips> Board<V> {
             let (romen, ramrd) = self.video.ga_memory_pins();
             debug_assert!(romen != ramrd, "a read selects a ROM or the RAM");
             let mut byte = self.cpu_read_byte(addr, !romen);
-            if let Some(port) = &self.expansion_port {
+            if self.card_takes_memory_read() {
                 // ROMDIS and RAMDIS take the CPC's ROM and RAM off the bus: a card's byte instead
-                let rom = !port.get_pin(ExpansionPin::Neg_ROMEN);
-                if (rom && port.get_pin(ExpansionPin::ROMDIS))
-                    || (!rom && port.get_pin(ExpansionPin::RAMDIS))
-                {
-                    byte = port.driven_byte(ExpansionPin::D0).unwrap_or(self.floating_bus);
-                }
+                byte = self
+                    .expansion_port
+                    .as_ref()
+                    .and_then(|port| port.driven_byte(ExpansionPin::D0))
+                    .unwrap_or(self.floating_bus);
             }
             if self.cpu.get_pin(Z80Pin::Neg_M1) {
                 // (a data read: the CPC+'s ASIC sees it on the Z80's pins, for its sprites)
@@ -4305,6 +4330,74 @@ mod model_test {
             0x5a,
             "the PSG latched &FF as its register: no keyboard"
         );
+    }
+
+    /// DCSR read while a DMA channel raises its flag: the ASIC drives the register for the
+    /// whole cycle, so the Z80 latches the flag raised in the microsecond of its read, also
+    /// when the board had put the byte on the bus a tick before (CLAUDESTRAD's PLUSDMA on a
+    /// real 6128+: the flag is read 40 us after the raster interrupt, not 41).
+    #[test]
+    fn a_plus_reads_the_dma_flag_raised_during_the_read() {
+        use bemu_chips::video::GaLike;
+        let mut mb: Board<bemu_chips::video::PlusAsic> = MotherboardBuilder::default()
+            .set_model(CpcModel::Cpc6128Plus)
+            .build()
+            .into_board();
+        // the ASIC unlocked, its register page mapped: DMA channel 0 runs a list of INTs
+        for byte in [
+            0xff, 0x00, 0xff, 0x77, 0xb3, 0x51, 0xa8, 0xd4, 0x62, 0x39, 0x9c, 0x46, 0x2b, 0x15,
+            0x8a, 0xcd, 0xee,
+        ] {
+            if mb.video.asic.crtc_select_written(byte) {
+                mb.video.ga.plus_mut().unwrap().video.unlocked = true;
+            }
+        }
+        mb.video.ga.load_register(0xb8);
+        for address in (0..0x400).step_by(2) {
+            mb.write_byte(address, 0x10);
+            mb.write_byte(address + 1, 0x40);
+        }
+        mb.write_byte(0x6c00, 0x00);
+        mb.write_byte(0x6c01, 0x00);
+        mb.write_byte(0x6c0f, 0x01);
+        // DI / loop: LD A,(&6C0F) / LD (DE),A / INC DE / LD A,&41 / LD (&6C0F),A / JR loop:
+        // 17 us a turn, which meets the 64 us of a line on every microsecond in turn; each
+        // turn keeps what it read and clears the flag
+        mb.write_buffer(
+            0x8000,
+            &[0xf3, 0x3a, 0x0f, 0x6c, 0x12, 0x13, 0x3e, 0x41, 0x32, 0x0f, 0x6c, 0x18, 0xf4],
+        );
+        mb.cpu_mut().reg16_mut(bemu_chips::z80::Reg16::De).set(0x9000);
+        mb.cpu_mut().reg16_mut(bemu_chips::z80::Reg16::Pc).set(0x8000);
+        let (mut flag, mut served) = (false, false);
+        let (mut t, mut answered) = (0u64, 0u64);
+        let mut reads = 0u16;
+        // the reads the board answered on the tick before the flag rose
+        let mut just_before = Vec::new();
+        while just_before.len() < 3 {
+            assert!(t < 16 * 64 * 312 * 4, "no read met the flag");
+            mb.tick();
+            t += 1;
+            let now_served = mb.memory_read_served;
+            if now_served && !served && mb.cpu.get_address_from_pins() == 0x6c0f {
+                answered = t;
+                reads += 1;
+            }
+            served = now_served;
+            let now = mb.video.asic.dma_interrupt();
+            if now && !flag && answered + 1 == t {
+                assert_eq!(mb.video.ga().ga_period(), (MEMORY_READ_PERIOD + 2) % 16);
+                just_before.push(reads - 1);
+            }
+            flag = now;
+        }
+        // (let the last one be stored)
+        for _ in 0..16 * 8 {
+            mb.tick();
+        }
+        for read in just_before {
+            assert_eq!(mb.read_byte(0x9000 + read) & 0x40, 0x40, "read {read}");
+        }
     }
 
     /// An IN from the PPI that the CPC+'s ASIC holds (a DMA LOAD has the PSG) reads the PPI once
