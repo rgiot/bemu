@@ -2254,7 +2254,7 @@ impl<V: GaKind> Ga<V> {
     /// VSYNC), there is no I/O request and no acknowledge, and the monitor's HSYNC stays as it
     /// is: out of an HSYNC, or in one whose next CCLK does not move it. Only the sequencer,
     /// what the Z80's memory cycles move, the count of CCLKs in the HSYNC and the colours then
-    /// change, which is what [`Self::shortcut_steady_half`] does.
+    /// change, which is what [`Self::shortcut_half`] then does in one step.
     ///
     /// SHORTCUT: only at the precision of a NOP, never on the ticks.
     #[inline(always)]
@@ -2285,29 +2285,35 @@ impl<V: GaKind> Ga<V> {
             & (out.vblank == if lines { u32::MAX } else { 0 })
     }
 
-    /// Two periods of a chip that [`Self::shortcut_is_steady`], the ones that follow a move
-    /// of the Z80's pins (which the board has put on the chip's): the `first` two of a quarter
-    /// of a microsecond, after the Z80's T-state, or its last two, after the fall of the Z80's
-    /// clock. It is what two [`Self::shortcut_tick_without_pixels`] do then:
+    /// Two periods of the chip, the ones that follow a move of the Z80's pins (which the board
+    /// has put on the chip's): the `first` two of a quarter of a microsecond, after the Z80's
+    /// T-state, or its last two, after the fall of the Z80's clock. The CRTC's HSYNC and VSYNC
+    /// are the ones on the chip's pins already, and no I/O request is on the Z80's. The
+    /// `character` the board gives is taken between the two (see [`Self::shortcut_character`]).
+    ///
+    /// Where the chip [`Self::shortcut_is_steady`] they are one step:
     ///
     /// - what the Z80's pins move at once ([`Self::inputs_moved`]);
     /// - the sequencer, two periods on, and its flip-flops, which are a function of the period
     ///   ([`Self::CLOCKS`]); /M1 taken at the rise of /PHI, which is in the first two; what
     ///   the fall of CCLK clocks, where it falls;
-    /// - the colour of each of the two periods, the `character` the board gives being taken
-    ///   between them (see [`Self::shortcut_character`]).
+    /// - the colour of each of the two periods.
     ///
-    /// The histories of the outputs are left alone: they are made of one level. The output
-    /// pins are not written (see [`Self::shortcut_drive`]). Given back: what the chip shows
-    /// before each of the two periods (a tick's output).
+    /// The histories of the outputs are left alone then: they are made of one level. Where a
+    /// sync is on its way through them, the two periods are two
+    /// [`Self::shortcut_tick_without_pixels`].
+    ///
+    /// The output pins are not written (see [`Self::shortcut_drive`]). Given back: what the
+    /// chip shows and the syncs it sends before each of the two periods (a tick's output), and
+    /// its /INT pin between the two.
     ///
     /// SHORTCUT: only at the precision of a NOP, never on the ticks.
     #[inline(always)]
-    pub fn shortcut_steady_half(
+    pub fn shortcut_half(
         &mut self,
         first: bool,
         character: Option<(Option<u8>, Option<u8>)>,
-    ) -> [RgbLevels; 2] {
+    ) -> ([(RgbLevels, (bool, bool)); 2], bool) {
         // (/PHI rises on the second period of a quarter; CCLK falls on period 10)
         const {
             let mut period = 0;
@@ -2320,13 +2326,23 @@ impl<V: GaKind> Ga<V> {
             }
         };
         debug_assert!(!<V::Plus as PlusPart>::PLUS && !self.settles_whole());
-        debug_assert!(self.shortcut_is_steady(self.inputs().hsync(), self.inputs().vsync()));
         debug_assert_eq!(self.period % 4, if first { 1 } else { 3 });
         debug_assert_eq!(self.clocks, Self::CLOCKS[usize::from(self.period)]);
+        let p = self.inputs();
+        if !self.shortcut_is_steady(p.hsync(), p.vsync()) {
+            let before = (self.rgb_levels(), self.monitor_sync());
+            self.shortcut_tick_without_pixels(false);
+            let between = (self.rgb_levels(), self.monitor_sync());
+            let int_n = self.int_pin_n();
+            if let Some(bytes) = character {
+                self.shortcut_character(bytes);
+            }
+            self.shortcut_tick_without_pixels(false);
+            return ([before, between], int_n);
+        }
         let mode = self.shown_mode;
         self.inputs_moved();
         self.pins.0 = self.pins.1;
-        let p = self.inputs();
         if first {
             self.m1_seen = p.m1_n();
             if self.period == 9 {
@@ -2343,16 +2359,17 @@ impl<V: GaKind> Ga<V> {
 
         let black = self.out.hsync >> V::HSYNC_BLACK_TICKS & 1 != 0
             || self.out.vblank >> V::VBLANK_BLACK_TICKS & 1 != 0;
-        let before = self.rgb_levels();
+        let sync = self.monitor_sync();
+        let before = (self.rgb_levels(), sync);
         let colour = self.shortcut_colour_of_period();
         self.out.shown = (!black && colour != NO_COLOUR).then_some(colour);
-        let between = self.rgb_levels();
+        let between = (self.rgb_levels(), sync);
         if let Some(bytes) = character {
             self.shortcut_character(bytes);
         }
         let colour = self.shortcut_colour_of_period();
         self.out.shown = (!black && colour != NO_COLOUR).then_some(colour);
-        [before, between]
+        ([before, between], self.int_pin_n())
     }
 
     /// The Z80's clock and READY as the period before this one had them (the board's wires:
@@ -2366,7 +2383,7 @@ impl<V: GaKind> Ga<V> {
     }
 
     /// The output pins written after periods that left them alone
-    /// ([`Self::shortcut_steady_half`]), the CRTC's lines being on the chip's pins: the chip
+    /// ([`Self::shortcut_half`]), the CRTC's lines being on the chip's pins: the chip
     /// is then as a period of [`Self::shortcut_tick_without_pixels`] leaves it.
     ///
     /// SHORTCUT: only at the precision of a NOP, never on the ticks.

@@ -14,15 +14,15 @@
 //! An instruction starts on any of the four T-states of a microsecond, so the quarter is the
 //! unit, not the microsecond.
 //!
-//! Most quarters are quiet: the Z80 is in a memory cycle or an internal one, and no sync is on
-//! its way through the Gate Array or the CRTC. Such a quarter is one step
+//! Most quarters are quiet: the Z80 is in a memory cycle or an internal one, and the CRTC moves
+//! neither of its sync pins. Such a quarter is one step
 //! ([`Board::shortcut_quiet_quarter`]), not four ticks: the Z80 has its T-state and the fall of
-//! its clock, its memory cycle is served, the Gate Array moves its sequencer by two periods
-//! after each, the CRTC counts and does its character once a microsecond, the PSG and the FDC
+//! its clock, its memory cycle is served, the Gate Array does its two periods after each
+//! (in one step where no sync is on its way through it), the CRTC counts and does its character once a microsecond, the PSG and the FDC
 //! are clocked where their clock moves. No pin is carried from chip to chip that nobody reads
 //! then: what the ticks would have left on them is put there when a whole tick comes, or when
 //! the instruction ends ([`Lazy`]). The other quarters (an I/O cycle, an interrupt
-//! acknowledge, the edges of an HSYNC or a VSYNC) are four ticks, as before.
+//! acknowledge, a sync pin of the CRTC that moves) are four ticks, as before.
 
 use super::*;
 
@@ -307,9 +307,6 @@ impl<V: VideoChips> Board<V> {
         debug_assert_eq!(period % 4, 1, "a quarter starts on a T-state");
         let character = period == CRTC_QUARTER;
         const { assert!(MEMORY_READ_PERIOD == CRTC_QUARTER + 1) };
-        // (the syncs the monitor gets: they do not move in a quiet quarter)
-        let sync = self.video.sync();
-
         // the T-state, and the two periods of the Gate Array that follow it
         self.cpu.tick();
         self.t_state_counter.inc();
@@ -319,7 +316,7 @@ impl<V: VideoChips> Board<V> {
         debug_assert!(self.cpu.get_pin(Z80Pin::Neg_IORQ), "no I/O cycle in a quiet quarter");
         let inside = !self.cpu.at_instruction_start();
         self.shortcut_z80_pins_to_ga();
-        let [first, second] = self.video.shortcut_ga_steady_half(true, None);
+        let ([first, second], int_n) = self.video.shortcut_ga_half(true, None);
         // the cycle the T-state left on the pins: the RAM written on the Gate Array's strobe,
         // a read answered on its period
         self.shortcut_serve_write();
@@ -344,14 +341,13 @@ impl<V: VideoChips> Board<V> {
                 // a sync on its way: the two ticks left as the ticks do them, the CRTC's part
                 // of the first being done
                 let (phi, ready) = self.video.shortcut_ga_clocks_a_period_ago();
-                let int_n = self.video.ga_int_n();
                 self.shortcut_wire_clock_pins((phi, ready, int_n));
                 self.cpu.save_pins_state();
                 let clock = self.shortcut_ga_clock_pins();
                 self.shortcut_wire_clock_pins(clock);
                 self.shortcut_lazy = Lazy { wires: true, ga: true, crtc_done: true };
-                on_tick((first, sync));
-                on_tick((second, sync));
+                on_tick(first);
+                on_tick(second);
                 on_tick(self.tick_at::<2, true>());
                 on_tick(self.tick_at::<3, true>());
                 *calm = self.shortcut_board_is_calm::<true>();
@@ -371,7 +367,7 @@ impl<V: VideoChips> Board<V> {
         self.shortcut_z80_pins_to_ga();
         const { assert!(CHARACTER_PERIOD == 4) };
         let given = (period == 1).then(|| self.shortcut_character_bytes());
-        let [third, fourth] = self.video.shortcut_ga_steady_half(false, given);
+        let ([third, fourth], int_n) = self.video.shortcut_ga_half(false, given);
 
         // the wires that carry a clock (see `sync_chips_pins`): the CRTC's, which is the
         // FDC's and the PSG's; the Z80's, with /WAIT and /INT, as the last two ticks left them
@@ -386,17 +382,16 @@ impl<V: VideoChips> Board<V> {
         }
         self.shortcut_sync_psg_when_due(false);
         let (phi, ready) = self.video.shortcut_ga_clocks_a_period_ago();
-        let int_n = self.video.ga_int_n();
         self.shortcut_wire_clock_pins((phi, ready, int_n));
         self.cpu.save_pins_state();
         let clock = self.shortcut_ga_clock_pins();
         self.shortcut_wire_clock_pins(clock);
         self.shortcut_lazy = Lazy { wires: true, ga: true, crtc_done: false };
 
-        on_tick((first, sync));
-        on_tick((second, sync));
-        on_tick((third, sync));
-        on_tick((fourth, sync));
+        on_tick(first);
+        on_tick(second);
+        on_tick(third);
+        on_tick(fourth);
         inside
     }
 

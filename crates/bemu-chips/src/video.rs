@@ -477,9 +477,9 @@ pub trait VideoChips:
         self.clock_ga();
     }
 
-    /// Whether a tick that is not the CRTC's character clock moves nothing of the two chips
-    /// but the Gate Array's sequencer and colours and the CRTC's count of ticks (see
-    /// `ga40010::Ga::shortcut_is_steady` and `Crtc::shortcut_is_quiet`).
+    /// Whether a tick that is not the CRTC's character clock moves no pin between the two
+    /// chips: the CRTC has no sync on its way to its pins (see `Crtc::shortcut_is_quiet`), and
+    /// the Gate Array has its HSYNC and its VSYNC on its own already.
     ///
     /// SHORTCUT: only at the precision of a NOP, never on the ticks.
     #[inline]
@@ -488,15 +488,16 @@ pub trait VideoChips:
     }
 
     /// Two periods of the Gate Array while [`Self::shortcut_chips_are_quiet`], the board
-    /// having put the Z80's pins on it (see `ga40010::Ga::shortcut_steady_half`).
+    /// having put the Z80's pins on it (see `ga40010::Ga::shortcut_half`): what the monitor
+    /// gets before each, and the chip's /INT between the two.
     ///
     /// SHORTCUT: only at the precision of a NOP, never on the ticks.
     #[inline]
-    fn shortcut_ga_steady_half(
+    fn shortcut_ga_half(
         &mut self,
         _first: bool,
         _character: Option<(Option<u8>, Option<u8>)>,
-    ) -> [RgbLevels; 2] {
+    ) -> ([(RgbLevels, Sync); 2], bool) {
         unreachable!("no board without characters is quiet")
     }
 
@@ -714,18 +715,20 @@ impl<K: GaKind, C: DiscreteCrtc> VideoChips for Discrete<K, C> {
 
     #[inline(always)]
     fn shortcut_chips_are_quiet(&self) -> bool {
-        let crtc = &self.crtc;
+        let (ga, crtc) = (&self.ga, &self.crtc);
         crtc.shortcut_is_quiet()
-            && self.ga.shortcut_is_steady(crtc.get_pin(CrtcPin::HS), crtc.get_pin(CrtcPin::VS))
+            && crtc.get_pin(CrtcPin::HS) == ga.get_pin(GaPin::HSYNC)
+            && crtc.get_pin(CrtcPin::VS) == ga.get_pin(GaPin::VSYNC)
     }
 
     #[inline(always)]
-    fn shortcut_ga_steady_half(
+    fn shortcut_ga_half(
         &mut self,
         first: bool,
         character: Option<(Option<u8>, Option<u8>)>,
-    ) -> [RgbLevels; 2] {
-        self.ga.shortcut_steady_half(first, character)
+    ) -> ([(RgbLevels, Sync); 2], bool) {
+        let (shown, int_n) = self.ga.shortcut_half(first, character);
+        (shown.map(|(levels, (hsync, vsync))| (levels, Sync { hsync, vsync })), int_n)
     }
 
     #[inline(always)]
