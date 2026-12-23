@@ -1356,7 +1356,14 @@ impl<V: VideoChips> Board<V> {
         // observe it change). `Chip::tick()` already gates on the correct,
         // level-based `must_execute_tick()` internally, so call it
         // unconditionally here and let that internal check decide.
-        self.ppi.tick();
+        //
+        // (Both the PPI and the ROM number's latch below act while the Z80's /IORQ is low only:
+        // their own select and strobe pins are made from it, see `sync_chips_pins`. Outside an
+        // I/O cycle, most ticks, one test of the Z80's pin stands for the two chips' own.)
+        let io_cycle = !self.cpu.get_pin(Z80Pin::Neg_IORQ);
+        if io_cycle {
+            self.ppi.tick();
+        }
         self.sync_psg();
         if let Some(printer) = &mut self.printer_port {
             // the 74LS273 on the Z80's data bus, clocked by /IORQ, /WR and A12 ORed
@@ -1381,7 +1388,10 @@ impl<V: VideoChips> Board<V> {
         // counters here (no `pre_tick()` override), so - like the PPI -
         // ticking it unconditionally and letting `must_execute_tick()`
         // gate `execute_tick()` is correct.
-        self.rom_selector.tick();
+        // (in an I/O cycle only, as the PPI above)
+        if io_cycle {
+            self.rom_selector.tick();
+        }
 
         self.handle_read_access();
 
