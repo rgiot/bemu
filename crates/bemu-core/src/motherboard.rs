@@ -1266,12 +1266,43 @@ impl<V: VideoChips> Board<V> {
     /// corresponding gate array information
     /// TODO check if it must be generated before or after
     pub fn tick(&mut self) -> (RgbLevels, Sync) {
-        // if self.video.crtc.is_activated() {dbg!(&self.cpu().next_state);}
+        self.tick_at::<{ quarter::ANY_TICK }, false>()
+    }
 
-        if self.expansion_port.is_some() {
+    /// One tick of the board, for the two ways of stepping it.
+    ///
+    /// `AT` is [`quarter::ANY_TICK`] for [`Self::tick`], the reference: everything is done, as
+    /// the pins say. For the stepper on the Z80's clock (`quarter.rs`) it is the place of the
+    /// tick in its quarter of a microsecond, 0 (the Z80's T-state) to 3: the same statements in
+    /// the same order, less what cannot happen on that tick or does nothing on it. Each thing
+    /// left out says why where it is.
+    ///
+    /// `CHARACTERS` (the stepper at the precision of a NOP): the Gate Array is clocked without
+    /// its pixels, and the picture is made of the characters the CRTC counts, each given to the
+    /// Gate Array on the tick the CRTC counted it (see `Ga::tick_without_pixels`). The rest of
+    /// the tick is the same: what the Z80 sees does not come from the pixels.
+    #[inline(always)]
+    pub(super) fn tick_at<const AT: u8, const CHARACTERS: bool>(&mut self) -> (RgbLevels, Sync) {
+        // if self.video.crtc.is_activated() {dbg!(&self.cpu().next_state);}
+        let stepped = AT != quarter::ANY_TICK;
+
+        // (the stepper runs no board with a card: see `quarters_fit`)
+        debug_assert!(!stepped || self.expansion_port.is_none());
+        if !stepped && self.expansion_port.is_some() {
             self.tick_expansion_port();
         }
-        self.handle_write_access();
+        // the CPC+'s ASIC does the write to its register page it took from the Z80's pins
+        self.video.asic_clock();
+        // A write of the Z80. (The stepper: with /WR high there is only what a write left to
+        // clear, and nothing was left on most ticks.)
+        if !stepped
+            || !self.cpu.get_pin(Z80Pin::Neg_WR)
+            || self.io_write_serviced
+            || self.memory_written.is_some()
+            || (V::IS_PLUS && self.write_pending.is_some())
+        {
+            self.serve_write();
+        }
 
         // Keep this order to avoid side effect mixing previous state and current state
         //
@@ -1288,6 +1319,15 @@ impl<V: VideoChips> Board<V> {
         self.video.crtc_mut().clock_ticked();
         if self.video.crtc().is_activated() {
             self.microsecond();
+            if CHARACTERS {
+                // the character the CRTC counted, for the picture
+                let crtc = self.video.crtc();
+                let bytes = crtc.get_pin(CrtcPin::DE).then(|| {
+                    let address = crtc.get_address_from_pins() & !1;
+                    (self.read_video_ram_byte(address), self.read_video_ram_byte(address | 1))
+                });
+                self.video.ga_character(bytes);
+            }
         } else {
             let crtc = self.video.crtc_mut();
             if crtc.must_execute_tick() {
@@ -1324,7 +1364,12 @@ impl<V: VideoChips> Board<V> {
         if io_cycle {
             self.ppi.tick();
         }
-        self.sync_psg();
+        if stepped {
+            // (only when one of its inputs moved)
+            self.sync_psg_when_due(io_cycle);
+        } else {
+            self.sync_psg();
+        }
         if let Some(printer) = &mut self.printer_port {
             // the 74LS273 on the Z80's data bus, clocked by /IORQ, /WR and A12 ORed
             let cpu = &self.cpu;
@@ -1353,15 +1398,23 @@ impl<V: VideoChips> Board<V> {
             self.rom_selector.tick();
         }
 
-        self.handle_read_access();
+        // A read of the Z80. (The stepper: with /RD and /IORQ high there is no memory read, no
+        // input and no acknowledge, only the read served to forget, if one was.)
+        if !stepped || io_cycle || !self.cpu.get_pin(Z80Pin::Neg_RD) || self.memory_read_served {
+            self.handle_read_access();
+        }
 
         // (the bus log takes an input or an acknowledge once, the byte the Z80 latched)
         let input = (self.bus_log.is_some() && self.cpu_reads_io())
             .then(|| (self.cpu.get_address_from_pins(), self.cpu.get_data_from_pins()));
-        if self.cpu.is_downfront(Z80::clock_pin()) {
+        // The Z80's clock is the Gate Array's. (The stepper: it falls before the third tick of
+        // a quarter and rises before the first, and at no other; the pin is not looked at.)
+        debug_assert!(!stepped || self.cpu.is_downfront(Z80::clock_pin()) == (AT == 2));
+        debug_assert!(!stepped || self.cpu.is_activated() == (AT == 0));
+        if if stepped { AT == 2 } else { self.cpu.is_downfront(Z80::clock_pin()) } {
             self.cpu.falling_edge();
         }
-        if self.cpu.is_activated() {
+        if if stepped { AT == 0 } else { self.cpu.is_activated() } {
             self.cpu.tick(); // Virtually uses 4 cycles
             // the CPC+'s ASIC watches the Z80's pins on each of its clocks, as the Z80 leaves
             // them: its bus cycles, its I/O cycles to the PPI it holds (/WAIT, wired with the
@@ -1382,12 +1435,15 @@ impl<V: VideoChips> Board<V> {
 
         let ga_output = (self.video.rgb_levels(), self.video.sync());
 
-        // the Gate Array
-        self.clock_gate_array(true);
+        // the Gate Array. (The stepper: it has the Z80's control pins already but on the two
+        // ticks the Z80 moves them on.)
+        self.clock_gate_array::<CHARACTERS>(!stepped || AT == 0 || AT == 2);
 
         // the INT wire, loaded by the cards: the Z80 sees the Gate Array pull it later
-        if let Some(port) = &mut self.expansion_port {
-            port.interrupt_wire(!self.video.ga_int_n());
+        if !stepped {
+            if let Some(port) = &mut self.expansion_port {
+                port.interrupt_wire(!self.video.ga_int_n());
+            }
         }
 
         // make the synchro between the pins of the various chips
@@ -1400,15 +1456,21 @@ impl<V: VideoChips> Board<V> {
     /// One period of the Gate Array: the video byte the RAM puts out, the Z80's pins and the
     /// bus on its own, its clock. `z80_moved`: the Z80's control pins may have moved since the
     /// period before (they do on a T-state and on the fall of its clock only).
+    ///
+    /// `CHARACTERS`: the picture is made a character at a time (see [`Self::tick_at`]). No
+    /// video byte is fetched, the bus on the Gate Array's side only carries the Z80's bytes
+    /// (what a register is written with), and the Gate Array is clocked without its pixels.
     #[inline(always)]
-    pub(super) fn clock_gate_array(&mut self, z80_moved: bool) {
+    pub(super) fn clock_gate_array<const CHARACTERS: bool>(&mut self, z80_moved: bool) {
         // the RAM puts a video byte out when the video /CAS falls (the address bit 0 is
         // CCLK: low for the first byte of a character, high for the second); a write of the
-        // Z80 comes on its own /CAS (the Gate Array's /MWE, see `handle_write_access`), never
+        // Z80 comes on its own /CAS (the Gate Array's /MWE, see `serve_write`), never
         // between the two
-        if let Some(second) = self.video.video_fetch() {
-            let address = self.video.crtc().get_address_from_pins() & !1 | u16::from(second);
-            self.video_read = self.read_video_ram_byte(address);
+        if !CHARACTERS {
+            if let Some(second) = self.video.video_fetch() {
+                let address = self.video.crtc().get_address_from_pins() & !1 | u16::from(second);
+                self.video_read = self.read_video_ram_byte(address);
+            }
         }
         let video = self.video_read;
         let cpu = &self.cpu;
@@ -1423,14 +1485,17 @@ impl<V: VideoChips> Board<V> {
         }
         // the 74LS244 puts the Z80's byte on the RAM's side of the bus while the Gate Array
         // enables it; the RAM's (video) byte is there otherwise
-        let bus = if ga.get_pin(GaPin::Neg_244E) {
-            video
-        } else {
-            cpu.get_data_from_pins()
-        };
-        ga.set_byte_on_pins(GaPin::D0, bus);
+        let z80_byte = !ga.get_pin(GaPin::Neg_244E);
+        if z80_byte || !CHARACTERS {
+            let bus = if z80_byte { cpu.get_data_from_pins() } else { video };
+            ga.set_byte_on_pins(GaPin::D0, bus);
+        }
         // (the CRTC's lines: from its pins, see `VideoChips::clock_ga`)
-        self.video.clock_ga();
+        if CHARACTERS {
+            self.video.clock_ga_without_pixels();
+        } else {
+            self.video.clock_ga();
+        }
     }
 
     /// What the board does once a microsecond, on the CRTC's character clock: the printer, the
@@ -1510,15 +1575,8 @@ impl<V: VideoChips> Board<V> {
         }
     }
 
-    // Manage the operations where CPU requests a write
-    #[inline(always)]
-    pub(crate) fn handle_write_access(&mut self) {
-        // the CPC+'s ASIC does the write to its register page it took from the Z80's pins
-        self.video.asic_clock();
-        self.serve_write();
-    }
-
-    /// The Z80's memory write or output on the bus, if any (see [`Self::handle_write_access`]).
+    /// Manage the operations where CPU requests a write: its memory write or its output on
+    /// the bus, if any.
     #[inline(always)]
     pub(super) fn serve_write(&mut self) {
         if self.cpu_request_byte_write() {

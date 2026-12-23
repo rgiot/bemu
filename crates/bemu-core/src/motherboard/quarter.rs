@@ -12,6 +12,10 @@
 
 use super::*;
 
+/// [`Board::tick_at`]'s place for a tick the stepper does not run: the reference, which leaves
+/// nothing out.
+pub(super) const ANY_TICK: u8 = 4;
+
 /// How finely the board is stepped.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Precision {
@@ -115,9 +119,23 @@ impl<V: VideoChips> Board<V> {
         F: FnMut((RgbLevels, Sync)),
     {
         self.psg_bus_as_the_host_left_it();
+        if self.precision == Precision::Nop && V::CHARACTERS {
+            self.quarters_of_instruction::<true, F>(on_tick);
+        } else {
+            self.quarters_of_instruction::<false, F>(on_tick);
+        }
+    }
+
+    /// The quarters of [`Self::instruction_in_quarters`]. `CHARACTERS`: the picture is made a
+    /// character at a time (see [`Board::tick_at`]).
+    #[inline(always)]
+    fn quarters_of_instruction<const CHARACTERS: bool, F>(&mut self, on_tick: &mut F)
+    where
+        F: FnMut((RgbLevels, Sync)),
+    {
         let mut started = false;
         loop {
-            started |= self.quarter(on_tick);
+            started |= self.quarter::<CHARACTERS, F>(on_tick);
             debug_assert!(self.cpu.is_activated(), "a quarter ends before a T-state");
             if started && self.cpu.at_instruction_start() {
                 break;
@@ -127,107 +145,18 @@ impl<V: VideoChips> Board<V> {
 
     /// A quarter of a microsecond: the T-state of the Z80 and the three ticks after it. True
     /// when the T-state left the Z80 inside an instruction.
-    #[inline]
-    fn quarter<F>(&mut self, on_tick: &mut F) -> bool
+    #[inline(always)]
+    fn quarter<const CHARACTERS: bool, F>(&mut self, on_tick: &mut F) -> bool
     where
         F: FnMut((RgbLevels, Sync)),
     {
         self.quarters_run += 1;
-        on_tick(self.tick_of_quarter::<0>());
+        on_tick(self.tick_at::<0, CHARACTERS>());
         let inside = !self.cpu.at_instruction_start();
-        on_tick(self.tick_of_quarter::<1>());
-        on_tick(self.tick_of_quarter::<2>());
-        on_tick(self.tick_of_quarter::<3>());
+        on_tick(self.tick_at::<1, CHARACTERS>());
+        on_tick(self.tick_at::<2, CHARACTERS>());
+        on_tick(self.tick_at::<3, CHARACTERS>());
         inside
-    }
-
-    /// The tick `AT` of a quarter (0: the Z80's T-state, 2: the fall of its clock): what
-    /// [`Board::tick`] does, in its order, less what cannot happen on that tick or does
-    /// nothing on it. Each thing left out says why below.
-    #[inline(always)]
-    fn tick_of_quarter<const AT: u8>(&mut self) -> (RgbLevels, Sync) {
-        // (no card: see `quarters_fit`)
-        debug_assert!(self.expansion_port.is_none());
-
-        // A write of the Z80: `serve_write` with /WR high only clears what a write left, and
-        // there is nothing to clear on most ticks.
-        self.video.asic_clock();
-        if !self.cpu.get_pin(Z80Pin::Neg_WR)
-            || self.io_write_serviced
-            || self.memory_written.is_some()
-            || (V::IS_PLUS && self.write_pending.is_some())
-        {
-            self.serve_write();
-        }
-
-        self.video.crtc_mut().clock_ticked();
-        if self.video.crtc().is_activated() {
-            self.microsecond();
-        } else {
-            let crtc = self.video.crtc_mut();
-            if crtc.must_execute_tick() {
-                crtc.execute_tick();
-            }
-        }
-        let io_cycle = !self.cpu.get_pin(Z80Pin::Neg_IORQ);
-        if io_cycle {
-            self.ppi.tick();
-        }
-        self.sync_psg_when_due(io_cycle);
-        if let Some(printer) = &mut self.printer_port {
-            let cpu = &self.cpu;
-            printer.set_byte_on_pins(PrinterPin::BUS_D0, cpu.get_data_from_pins());
-            let clk = cpu.get_pin(Z80Pin::Neg_IORQ) || cpu.get_pin(Z80Pin::Neg_WR) || cpu.get_pin(Z80Pin::A12);
-            printer.set_pin(PrinterPin::CLK, clk);
-            printer.tick();
-        }
-        self.video.watch_z80_acknowledge(&self.cpu);
-        if self.ram_banking {
-            self.pal.tick();
-        }
-        if let Some(expansion) = &mut self.large_ram_expansion {
-            expansion.tick();
-        }
-        if io_cycle {
-            self.rom_selector.tick();
-        }
-
-        // A read of the Z80: with /RD and /IORQ high there is no memory read, no input and no
-        // acknowledge, and `handle_read_access` only forgets the read it served, if any.
-        if io_cycle || !self.cpu.get_pin(Z80Pin::Neg_RD) || self.memory_read_served {
-            self.handle_read_access();
-        }
-
-        let input = (self.bus_log.is_some() && self.cpu_reads_io())
-            .then(|| (self.cpu.get_address_from_pins(), self.cpu.get_data_from_pins()));
-        // The Z80's clock is the Gate Array's: it falls before the third tick of a quarter and
-        // rises before the first, and at no other.
-        debug_assert_eq!(self.cpu.is_downfront(Z80::clock_pin()), AT == 2);
-        debug_assert_eq!(self.cpu.is_activated(), AT == 0);
-        if AT == 2 {
-            self.cpu.falling_edge();
-        }
-        if AT == 0 {
-            self.cpu.tick();
-            self.video.watch_z80_clock(&self.cpu);
-            self.t_state_counter.inc();
-            if self.t_state_counter.value() % 4 == 1 {
-                self.nops_counter.inc();
-            }
-        }
-        if let Some((addr, byte)) = input.filter(|_| !self.cpu_reads_io()) {
-            self.log_bus(BusAccessKind::IoRead, addr, byte);
-        }
-
-        let ga_output = (self.video.rgb_levels(), self.video.sync());
-
-        // The Gate Array has the Z80's control pins already but on the two ticks the Z80
-        // moves them on.
-        self.clock_gate_array(AT == 0 || AT == 2);
-
-        self.sync_chips_pins();
-
-        ga_output
     }
 
     /// What the PSG's bus is made of (see `sync_psg`): the PPI's port C, its port A when it
@@ -256,7 +185,7 @@ impl<V: VideoChips> Board<V> {
     /// starts from the pins as they are, see `psg_bus_as_the_host_left_it`). On a CPC+ the ASIC drives the
     /// PSG too, and a device on the joystick port answers by the time: the tick's way then.
     #[inline(always)]
-    fn sync_psg_when_due(&mut self, io_cycle: bool) {
+    pub(super) fn sync_psg_when_due(&mut self, io_cycle: bool) {
         if !V::IS_PLUS
             && !io_cycle
             && self.psg_bus.settled

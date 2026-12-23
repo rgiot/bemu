@@ -902,6 +902,28 @@ const PENS: [[u8; 256]; 4] = {
     table
 };
 
+/// The ticks between the character a board gives [`Ga::character`] (on the tick after the
+/// CRTC counted it) and its first pixel on the RGB pins: what the chip's own path takes, from
+/// the RAM's strobe through the buffer, the shift register and the colour's flip-flops (see
+/// `GaKind::COLOUR_TICKS`). Measured against that path on steady screens in the three modes
+/// (`tests/precision.rs`), so that a picture made a character at a time stands where the
+/// chip's does (mode 2 a tick sooner, see [`Ga::character`]).
+pub const CHARACTER_TICKS: usize = 22;
+
+/// The colours of the characters a board gave [`Ga::character`], on their way to the RGB pins:
+/// one per tick, `at` the next to go out.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Characters {
+    colours: [u8; 64],
+    at: u8,
+}
+
+impl Default for Characters {
+    fn default() -> Self {
+        Characters { colours: [NO_COLOUR; 64], at: 0 }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(bound = "")]
 pub struct Ga<V: GaKind> {
@@ -993,6 +1015,10 @@ pub struct Ga<V: GaKind> {
     plus: V::Plus,
     /// For the tests: the whole settle wherever a part of it is enough (see
     /// [`Self::settles_whole`]).
+    /// The picture made a character at a time (see [`Self::tick_without_pixels`]): not a part
+    /// of the chip.
+    #[serde(skip)]
+    characters: Characters,
     #[cfg(test)]
     #[serde(skip)]
     whole_settles: bool,
@@ -1044,6 +1070,7 @@ impl<V: GaKind> Default for Ga<V> {
             plus: Default::default(),
             #[cfg(test)]
             whole_settles: false,
+            characters: Characters::default(),
             kind: PhantomData,
         };
         ga.give_inputs(Pins::default());
@@ -1268,7 +1295,10 @@ impl<V: GaKind> Ga<V> {
     // ---- the board's tick: the chip and its outputs (FITTED, see `Outputs`) ----
 
     /// One period on the board, its input pins as they are now (see [`Chip::execute_tick`]).
-    fn clock_with(&mut self) {
+    /// `PIXELS`: with the chip's picture; without, the colour of the tick is the one of the
+    /// characters the board gave (see [`Self::tick_without_pixels`]).
+    #[inline(always)]
+    fn clock_with<const PIXELS: bool>(&mut self) {
         const { assert!(V::COLOUR_TICKS < COLOUR_RING && V::HSYNC_BLACK_TICKS < 32) };
         let cpu = self.inputs();
         // (/244E as driven with the last period: the 74LS244 the board put on the bus by it)
@@ -1283,16 +1313,22 @@ impl<V: GaKind> Ga<V> {
             }
         }
         self.inputs_moved();
-        self.clock();
+        self.clock_edges::<PIXELS>();
         // /CAS falls for the video (the Z80 does not own the RAM address): the RAM puts a byte
         // out, at the address whose bit 0 is CCLK
         let (cas_n, cpu_n, cclk) = (self.cas_n, self.cpu_n(), self.cclk());
         let out = &mut self.out;
-        out.fetch = (out.cas_n && !cas_n && cpu_n).then_some(cclk);
-        out.cas_n = cas_n;
+        if PIXELS {
+            out.fetch = (out.cas_n && !cas_n && cpu_n).then_some(cclk);
+            out.cas_n = cas_n;
+        } else {
+            out.fetch = None;
+        }
         out.int = out.int << 1 | u8::from(self.int_n);
         // the colours (see `GaKind::COLOUR_TICKS`)
-        out.colours = out.colours << 8 | u64::from(self.loaded_colour);
+        if PIXELS {
+            out.colours = out.colours << 8 | u64::from(self.loaded_colour);
+        }
         out.vblank = out.vblank << 1 | u32::from(self.vcount & 0b11100 != 0b11100);
         // (the HSYNC taken in once per cycle of the Z80's clock, on the step the older automaton
         // took it on)
@@ -1336,7 +1372,15 @@ impl<V: GaKind> Ga<V> {
         // the black of the HSYNC and of the vertical blanking
         let black =
             out.hsync >> V::HSYNC_BLACK_TICKS & 1 != 0 || out.vblank >> V::VBLANK_BLACK_TICKS & 1 != 0;
-        let colour = (out.colours >> (8 * V::COLOUR_TICKS)) as u8;
+        let colour = if PIXELS {
+            (out.colours >> (8 * V::COLOUR_TICKS)) as u8
+        } else {
+            // the colour of this tick, of the characters given
+            let characters = &mut self.characters;
+            let at = usize::from(characters.at & 63);
+            characters.at = characters.at.wrapping_add(1);
+            std::mem::replace(&mut characters.colours[at], NO_COLOUR)
+        };
         out.shown = (!black && colour != NO_COLOUR).then_some(colour);
         if let Some(plus) = self.plus.get_mut() {
             plus.tick(black);
@@ -1823,8 +1867,10 @@ impl<V: GaKind> Ga<V> {
     /// (`cclk_fell`), what that fall clocks (sheet 8): only /CAS with its buffer and the count
     /// of CCLKs with the mode read those. `given`: the edge gave an interrupt (the CPC+'s,
     /// late).
+    ///
+    /// Without `PIXELS`, /CAS and its buffer are left where they are.
     #[inline(always)]
-    fn settle_after_rise(&mut self, p: Inputs, cclk_fell: bool, given: bool) {
+    fn settle_after_rise<const PIXELS: bool>(&mut self, p: Inputs, cclk_fell: bool, given: bool) {
         // (a register written: its latches open with this period, and what it writes goes
         // down the whole chain)
         if given || self.register_written(p) || self.settles_whole() {
@@ -1832,7 +1878,9 @@ impl<V: GaKind> Ga<V> {
         }
         // (they closed with the period before)
         self.irq_reset = false;
-        self.settle_cas(p);
+        if PIXELS {
+            self.settle_cas(p);
+        }
         if cclk_fell {
             self.settle_hsync_count(p);
         }
@@ -1862,21 +1910,11 @@ impl<V: GaKind> Ga<V> {
         self.drive_outputs();
     }
 
-    /// One period of the 16 MHz clock: its rising edge, then its falling edge. (The output
-    /// pins are not moved: see [`Self::clock_alone`].)
-    pub(crate) fn clock(&mut self) {
-        let p = self.inputs();
-        // (the CPC+: an interrupt given with the line's end, see `PLUS_LINE_END_INTERRUPT_PERIODS`)
-        let mut given = false;
-        if let Some(plus) = self.plus.get_mut().filter(|plus| plus.interrupt_wait > 0) {
-            plus.interrupt_wait -= 1;
-            if plus.interrupt_wait == 0 {
-                self.interrupt();
-                given = true;
-            }
-        }
-        let edge = Self::EDGES[usize::from(self.period)];
-        let (was, control) = (self.clocks, self.control);
+    /// The rising edge for the pixels: sheets 10, 11, 13 and 18 (see [`Self::clock_edges`],
+    /// which gives the period's `edge` and the sequencer's flip-flops as they `was`).
+    #[inline(always)]
+    fn clock_pixels(&mut self, p: Inputs, edge: u16, was: u8) {
+        let control = self.control;
         // (a byte of ones where a flip-flop of the video control is set)
         let on = |bit: u8| if control & bit != 0 { 0xff } else { 0u8 };
 
@@ -1946,6 +1984,34 @@ impl<V: GaKind> Ga<V> {
             | usize::from(edge & EDGE_LOAD != 0) << 5
             | usize::from(mode) << 6
             | usize::from(self.shown_mode == 2) << 8];
+    }
+
+    /// One period of the 16 MHz clock: its rising edge, then its falling edge. (The output
+    /// pins are not moved: see [`Self::clock_alone`].)
+    pub(crate) fn clock(&mut self) {
+        self.clock_edges::<true>();
+    }
+
+    /// [`Self::clock`]. Without `PIXELS` (see [`Self::tick_without_pixels`]) what only the
+    /// pixels read is left where it is: the shift register and the video control, the colour,
+    /// /CAS and its buffer.
+    #[inline(always)]
+    fn clock_edges<const PIXELS: bool>(&mut self) {
+        let p = self.inputs();
+        // (the CPC+: an interrupt given with the line's end, see `PLUS_LINE_END_INTERRUPT_PERIODS`)
+        let mut given = false;
+        if let Some(plus) = self.plus.get_mut().filter(|plus| plus.interrupt_wait > 0) {
+            plus.interrupt_wait -= 1;
+            if plus.interrupt_wait == 0 {
+                self.interrupt();
+                given = true;
+            }
+        }
+        let edge = Self::EDGES[usize::from(self.period)];
+        let was = self.clocks;
+        if PIXELS {
+            self.clock_pixels(p, edge, was);
+        }
 
         // sheets 3 and 7: the flip-flops the sequencer drives, the late ones as they were
         let rise = edge as u8 & clocks::LOADED
@@ -1972,7 +2038,7 @@ impl<V: GaKind> Ga<V> {
                 }
             }
         }
-        self.settle_after_rise(p, cclk_fell, given);
+        self.settle_after_rise::<PIXELS>(p, cclk_fell, given);
 
         // the falling edge: /CASAD takes /RAS and U709 the video's /CAS; READY is set, or
         // kept while /RAS is low
@@ -1981,7 +2047,89 @@ impl<V: GaKind> Ga<V> {
         self.clocks = rise & !clocks::LATE
             | (rise & (clocks::RAS_N | clocks::VIDEO_CAS)) << 1
             | if ready { clocks::READY } else { 0 };
-        self.settle_after_fall();
+        if PIXELS {
+            self.settle_after_fall();
+        }
+    }
+}
+
+/// The chip without its picture: what a board runs when the picture is made a character at a
+/// time (the board stepped at the precision of a NOP, see `bemu_core`'s `Precision::Nop`).
+///
+/// Everything the Z80 can see and everything the monitor's sync is made of is the chip's own
+/// logic, period by period, in the functions the full chip uses: the sequencer and its
+/// clocks, the registers, the interrupt counter and its acknowledge, the counts of the HSYNC
+/// and of the lines after the VSYNC, the mode taken at the HSYNC's end, the black of the
+/// syncs. What is left out is what only the pixels read: the shift register and the video
+/// control (sheets 10 and 11), the colour's flip-flops (sheets 13 and 18), /CAS and the
+/// buffer it clocks (sheets 7 and 9). None of it is read by what is kept.
+///
+/// The picture is then made of the characters the board gives ([`Ga::character`]): the two
+/// bytes of a character with the mode and the inks of the moment, 16 ticks of colours at a
+/// time. A change of ink, of mode's effect or of DISPEN inside a character is seen at the
+/// next one.
+impl<V: GaKind> Ga<V> {
+    /// One period on the board without the pixels (see above): [`Chip::execute_tick`] for
+    /// the rest of the chip.
+    pub fn tick_without_pixels(&mut self) {
+        debug_assert!(!<V::Plus as PlusPart>::PLUS, "the CPC+ makes its picture in its ASIC");
+        self.clock_with::<false>();
+        self.drive_outputs();
+        self.save_pins_state();
+    }
+
+    /// The chip with what only its pixels read put to rest: two chips that ran the same
+    /// program, one with [`Self::tick_without_pixels`], are then equal (what the tests of
+    /// that function compare).
+    pub fn without_pixels(&self) -> Self {
+        let mut chip = self.clone();
+        // sheets 7 and 9: /CAS and the buffer; 10, 11, 13 and 18: the pixels
+        chip.cpu_cas_wait = false;
+        chip.cas_n = true;
+        chip.buffer_clock = false;
+        chip.video = 0;
+        chip.dispen = false;
+        chip.pixel_mode = 0;
+        chip.inks_late = [0; 16];
+        chip.control = 0;
+        chip.shifter = 0;
+        chip.colour = 0;
+        chip.shown_colour = None;
+        chip.loaded_colour = 0;
+        chip.out.colours = 0;
+        chip.out.cas_n = true;
+        chip.out.fetch = None;
+        chip.out.shown = None;
+        chip.characters = Characters::default();
+        // (the bus on the RAM's side, and the /CAS pin)
+        let pixels = 0xff * GaPin::D0 as u64 | GaPin::Neg_CAS as u64;
+        chip.pins.0 &= !pixels;
+        chip.pins.1 &= !pixels;
+        chip
+    }
+
+    /// A character of the picture for [`Self::tick_without_pixels`]: the two bytes the CRTC
+    /// addresses (`None`: its DISPEN is low, the border), in the mode the chip shows and with
+    /// its inks as they are now. Its 16 ticks of colours go out [`CHARACTER_TICKS`] later.
+    pub fn character(&mut self, bytes: Option<(u8, u8)>) {
+        let mode = usize::from(self.shown_mode & 3);
+        // (a pixel lasts 4 ticks in modes 0 and 3, 2 in mode 1, 1 in mode 2: the shift register
+        // moves once per pixel)
+        let shift = [2, 1, 0, 2][mode];
+        // (the chip's own path shows mode 2 a tick sooner than the others, its border too: the
+        // video control reads the mode, see `CONTROL`)
+        let start = usize::from(self.characters.at) + CHARACTER_TICKS - usize::from(mode == 2);
+        for tick in 0..16usize {
+            let colour = match bytes {
+                Some((first, second)) => {
+                    let byte = if tick < 8 { first } else { second };
+                    let pen = PENS[mode][usize::from(byte << ((tick & 7) >> shift))];
+                    self.inks[usize::from(pen)]
+                }
+                None => self.border,
+            };
+            self.characters.colours[(start + tick) & 63] = colour;
+        }
     }
 }
 
@@ -2011,7 +2159,7 @@ impl<V: GaKind> Chip for Ga<V> {
     }
 
     fn execute_tick(&mut self) {
-        self.clock_with();
+        self.clock_with::<true>();
         self.drive_outputs();
         self.save_pins_state();
     }

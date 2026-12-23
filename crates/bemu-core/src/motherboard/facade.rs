@@ -902,6 +902,9 @@ impl Motherboard {
             /// The state of [`Motherboard::save_state`] part by part, each named: what tells which chip
             /// two states differ by.
             pub fn state_parts(&self) -> Vec<(&'static str, Vec<u8>)>;
+            /// [`Self::state_parts`] less what only the picture reads: equal for two machines that
+            /// ran the same program, one of them at the precision of a NOP.
+            pub fn state_parts_without_pixels(&self) -> Vec<(&'static str, Vec<u8>)>;
             /// The devices that keep their state (the cards, the printer port's, the joystick port's),
             /// and the names of those that keep none.
             pub fn device_state_list(&self) -> (Vec<&dyn DeviceState>, Vec<&'static str>);

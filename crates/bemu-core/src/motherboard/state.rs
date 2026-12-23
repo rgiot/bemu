@@ -299,6 +299,19 @@ impl<V: VideoChips> Board<V> {
         banks
     }
 
+    /// [`Self::state_parts`] less what only the picture reads: the Gate Array's pixels and
+    /// the last video byte fetched. Equal for two machines that ran the same program, one of
+    /// them at the precision of a NOP (its picture made a character at a time).
+    pub fn state_parts_without_pixels(&self) -> Vec<(&'static str, Vec<u8>)> {
+        let mut parts = self.state_parts();
+        for (name, bytes) in &mut parts {
+            if *name == "video" {
+                *bytes = self.video.state_without_pixels();
+            }
+        }
+        parts
+    }
+
     /// A hash of the state and of the RAM: two machines with the same are in the same state, as
     /// far as what runs next.
     pub fn state_hash(&self) -> u64 {

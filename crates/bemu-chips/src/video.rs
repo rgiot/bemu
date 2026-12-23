@@ -451,6 +451,30 @@ pub trait VideoChips:
     /// bus (its CRTC pins are wired here, to the CRTC's).
     fn clock_ga(&mut self);
 
+    /// Whether the board can make the picture a character at a time and clock the Gate Array
+    /// without its pixels ([`Self::clock_ga_without_pixels`], [`Self::ga_character`]): the
+    /// CPCs with a Gate Array of their own. Not the ASICs, whose picture has more to it.
+    const CHARACTERS: bool = false;
+
+    /// [`Self::clock_ga`] for a picture made a character at a time (see
+    /// `ga40010::Ga::tick_without_pixels`).
+    #[inline]
+    fn clock_ga_without_pixels(&mut self) {
+        self.clock_ga();
+    }
+
+    /// The character the CRTC addresses now, for that picture: its two bytes (`None`: the
+    /// border). See `ga40010::Ga::character`.
+    #[inline]
+    fn ga_character(&mut self, _bytes: Option<(u8, u8)>) {}
+
+    /// The chips' state as `Board::save_state` encodes it, less what only the pixels read
+    /// (see `ga40010::Ga::without_pixels`): equal for two machines that ran the same program,
+    /// one of them making its picture a character at a time.
+    fn state_without_pixels(&self) -> Vec<u8> {
+        postcard::to_allocvec(self).expect("encodes")
+    }
+
     /// The CPC+'s ASIC raises its raster interrupt (see `asic::Asic::microsecond`).
     #[inline]
     fn raise_raster_interrupt(&mut self) {}
@@ -610,7 +634,26 @@ impl<K: GaKind, C: DiscreteCrtc> VideoChips for Discrete<K, C> {
     type Crtc = C;
     type PpiKind = crate::ppi::I8255;
     const IS_ASIC: bool = false;
+    const CHARACTERS: bool = true;
     parts!();
+
+    #[inline]
+    fn clock_ga_without_pixels(&mut self) {
+        let (ga, crtc) = (&mut self.ga, &self.crtc);
+        ga.set_pin(GaPin::HSYNC, crtc.get_pin(CrtcPin::HS));
+        ga.set_pin(GaPin::VSYNC, crtc.get_pin(CrtcPin::VS));
+        ga.set_pin(GaPin::DISPEN, crtc.get_pin(CrtcPin::DE));
+        ga.tick_without_pixels();
+    }
+
+    #[inline]
+    fn ga_character(&mut self, bytes: Option<(u8, u8)>) {
+        self.ga.character(bytes);
+    }
+
+    fn state_without_pixels(&self) -> Vec<u8> {
+        postcard::to_allocvec(&(self.ga.without_pixels(), &self.crtc)).expect("encodes")
+    }
 
     fn for_crtc(crtc_type: CrtcType) -> Self {
         Self::with_crtc(C::of_type(crtc_type))
