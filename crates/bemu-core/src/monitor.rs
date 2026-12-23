@@ -12,6 +12,7 @@
 //!    oscillator free-runs too;
 //!  - the beam is blanked while it flies back, and the tube shows a limited
 //!    number of pixels per line and lines per frame.
+use bemu_base::shortcut::Shortcuts;
 use bemu_chips::ga::{RgbLevels, Sync};
 use image::*;
 
@@ -690,6 +691,20 @@ impl<M: MonitorModel, F: FullFrame> Default for MonitorOf<M, F> {
     }
 }
 
+/// The board's picture on the monitor: each tick, or a row of them at the precision of a NOP.
+impl<M: MonitorModel, F: FullFrame> crate::video_out::VideoOut for MonitorOf<M, F> {
+    #[inline(always)]
+    fn tick(&mut self, (levels, sync): (RgbLevels, Sync)) {
+        self.receive(levels, sync);
+    }
+
+    // SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline(always)]
+    fn shortcut_row(&mut self, permit: Shortcuts, row: &[RgbLevels], sync: Sync) {
+        self.shortcut_receive_row(permit, row, sync);
+    }
+}
+
 impl<M: MonitorModel, F: FullFrame> MonitorOf<M, F> {
     fn with_colors(vsync_color: Rgb<u8>, hsync_color: Rgb<u8>) -> Self {
         MonitorOf {
@@ -993,6 +1008,46 @@ impl<M: MonitorModel, F: FullFrame> MonitorOf<M, F> {
     /// Handle the information sent from the CPC by the GA, one 16MHz tick.
     pub fn receive(&mut self, rgb: RgbLevels, sync: Sync) {
         self.receive_impl::<true>(rgb, sync);
+    }
+
+    /// Ticks in a row with the same syncs: [`Self::receive`] for each of them, done at once
+    /// where no sync runs and the row stays inside its line (the common interval between two
+    /// pulses, which changes no sync or oscillator state).
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline]
+    pub fn shortcut_receive_row(&mut self, _permit: Shortcuts, row: &[RgbLevels], sync: Sync) {
+        let Sync { vsync, hsync } = sync;
+        let quiet = hsync == vsync
+            && self.hsync_run == 0
+            && self.vsync_level == 0
+            && self.hold == 0
+            && self.x + row.len() <= self.line_length
+            && self.train_lines == 0
+            && !M::FLAT_PANEL
+            && !F::KEPT;
+        if !quiet {
+            for &levels in row {
+                self.receive(levels, sync);
+            }
+            return;
+        }
+        self.vsync_seen = false;
+        self.now += row.len() as u64;
+        let y = self.line.wrapping_sub(M::FIRST_LINE);
+        if y < M::HEIGHT {
+            let first = self.x as isize - M::FIRST_PIXEL as isize + self.shift as isize;
+            for (tick, &levels) in row.iter().enumerate() {
+                let px = (first + tick as isize) as usize;
+                if px < M::ACTIVE_PIXELS {
+                    let pixel = if vsync { self.vsync_color } else { self.pixel(levels) };
+                    let at = (y * M::ACTIVE_PIXELS + px) * 3;
+                    let texture: &mut [u8] = &mut self.texture;
+                    texture[at..at + 3].copy_from_slice(&pixel.0);
+                }
+            }
+        }
+        self.x += row.len();
     }
 
     #[inline(always)]

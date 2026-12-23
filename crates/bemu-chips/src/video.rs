@@ -525,6 +525,44 @@ pub trait VideoChips:
         unreachable!("no board without characters is quiet")
     }
 
+    /// Two periods of a steady Gate Array (see `Ga::shortcut_steady_half`).
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline]
+    fn shortcut_ga_steady_half(&mut self, _permit: Shortcuts, _first: bool) {
+        unreachable!("no board without characters is quiet")
+    }
+
+    /// Whether the Gate Array is steady (see `Ga::shortcut_is_steady`).
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline]
+    fn shortcut_ga_is_steady(&self, _permit: Shortcuts) -> bool {
+        false
+    }
+
+    /// What the Gate Array shows on `periods` ticks in a row, and the syncs it sends through
+    /// them (see `Ga::shortcut_row`).
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline]
+    fn shortcut_ga_row(
+        &mut self,
+        _permit: Shortcuts,
+        _periods: usize,
+        _row: &mut [RgbLevels; 16],
+    ) -> Sync {
+        unreachable!("no board without characters is quiet")
+    }
+
+    /// The Z80's pins are on the Gate Array's (see `Ga::shortcut_inputs_settled`).
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline]
+    fn shortcut_ga_inputs_settled(&mut self, _permit: Shortcuts) {
+        unreachable!("no board without characters is quiet")
+    }
+
     /// The Z80's clock and READY as the Gate Array had them a period ago (see
     /// `ga40010::Ga::shortcut_clocks_a_period_ago`).
     ///
@@ -761,6 +799,31 @@ impl<K: GaKind, C: DiscreteCrtc> VideoChips for Discrete<K, C> {
     #[inline(always)]
     fn shortcut_ga_clocks_a_period_ago(&self, permit: Shortcuts) -> (bool, bool) {
         self.ga.shortcut_clocks_a_period_ago(permit)
+    }
+
+    // SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline(always)]
+    fn shortcut_ga_steady_half(&mut self, permit: Shortcuts, first: bool) {
+        self.ga.shortcut_steady_half(permit, first);
+    }
+
+    // SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline(always)]
+    fn shortcut_ga_is_steady(&self, permit: Shortcuts) -> bool {
+        self.ga.shortcut_is_steady_now(permit)
+    }
+
+    // SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline(always)]
+    fn shortcut_ga_row(&mut self, permit: Shortcuts, periods: usize, row: &mut [RgbLevels; 16]) -> Sync {
+        let (hsync, vsync) = self.ga.shortcut_row(permit, periods, row);
+        Sync { hsync, vsync }
+    }
+
+    // SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline(always)]
+    fn shortcut_ga_inputs_settled(&mut self, permit: Shortcuts) {
+        self.ga.shortcut_inputs_settled(permit);
     }
 
     // SHORTCUT: only at the precision of a NOP, never on the ticks.

@@ -3,6 +3,7 @@
 
 pub mod motherboard;
 pub mod monitor;
+pub mod video_out;
 pub mod state;
 pub mod input;
 /// The CPC's pointing devices (a crate of their own) and the host's mouse they follow.

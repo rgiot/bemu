@@ -3,6 +3,7 @@ use smallvec::*;
 use bemu_base::chip::*;
 use bemu_base::counter::*;
 use bemu_base::shortcut::{OnTheTicks, Shortcuts, Stepping};
+use crate::video_out::VideoOut;
 use bemu_chips::asic::AsicPin;
 use bemu_chips::crtc::*;
 use bemu_chips::z80::DisassembledInstruction;
@@ -1848,14 +1849,19 @@ impl<V: VideoChips> Board<V> {
     where
         F: FnMut((RgbLevels, Sync)),
     {
-        self.execute_next_opcode_internal(on_tick);
+        let mut on_tick = on_tick;
+        self.execute_next_opcode_internal(&mut on_tick);
+    }
+
+    /// Completely execute an opcode, its picture going to `out` (a monitor: at the precision
+    /// of a NOP it is then given the ticks in rows, see [`VideoOut`]).
+    #[inline]
+    pub fn execute_next_opcode_into<O: VideoOut>(&mut self, out: &mut O) {
+        self.execute_next_opcode_internal(out);
     }
 
     #[inline]
-    fn execute_next_opcode_internal<F>(&mut self, mut on_tick: F)
-    where
-        F: FnMut((RgbLevels, Sync)),
-    {
+    fn execute_next_opcode_internal<O: VideoOut>(&mut self, out: &mut O) {
         assert!(
             self.cpu.at_instruction_start(),
             "We have to start by a new opcode"
@@ -1866,14 +1872,14 @@ impl<V: VideoChips> Board<V> {
 
         if let Some(permit) = self.shortcut_permit() {
             // on the Z80's clock (see `quarter.rs`)
-            self.shortcut_instruction_in_quarters(permit, &mut on_tick);
+            self.shortcut_instruction_in_quarters(permit, out);
         } else {
             let mut has_executed_first_state_counter = false;
             let mut has_finished_z80_execution = false;
 
             // execute the whole stuff as soon as it is necessary
             loop {
-                on_tick(self.tick());
+                out.tick(self.tick());
 
                 has_executed_first_state_counter |= !self.cpu.at_instruction_start();
 
@@ -1983,7 +1989,7 @@ impl<V: VideoChips> Board<V> {
     /// Completly execute an opcode and returns the set of video information associated
     pub fn execute_next_opcode(&mut self) -> Vec<(RgbLevels, Sync)> {
         let mut video = Vec::with_capacity(32);
-        self.execute_next_opcode_internal(|ga_output| video.push(ga_output));
+        self.execute_next_opcode_internal(&mut |ga_output: (RgbLevels, Sync)| video.push(ga_output));
         video
     }
 
@@ -1991,7 +1997,7 @@ impl<V: VideoChips> Board<V> {
     /// Useful for CPU-only test harnesses where frame data is not consumed.
     #[inline]
     pub fn execute_next_opcode_no_video(&mut self) {
-        self.execute_next_opcode_internal(|_| {});
+        self.execute_next_opcode_internal(&mut |_: (RgbLevels, Sync)| {});
     }
 
     /// Drive the PSG's bus protocol from PPI port A/C, exactly the way real

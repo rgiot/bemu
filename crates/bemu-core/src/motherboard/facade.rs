@@ -457,6 +457,14 @@ impl Motherboard {
         self.fire_due_pc_trigger();
     }
 
+    /// Completely execute an opcode, its picture going to `out`: a monitor (at the precision
+    /// of a NOP it is given the ticks in rows, see [`crate::video_out::VideoOut`]).
+    #[inline]
+    pub fn execute_next_opcode_into<O: crate::video_out::VideoOut>(&mut self, out: &mut O) {
+        on_board!(self, board => board.execute_next_opcode_into(out));
+        self.fire_due_pc_trigger();
+    }
+
     /// Completly execute an opcode and returns the set of video information associated
     pub fn execute_next_opcode(&mut self) -> Vec<(RgbLevels, Sync)> {
         let video = on_board!(self, board => board.execute_next_opcode());

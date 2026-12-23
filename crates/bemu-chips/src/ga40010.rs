@@ -2370,6 +2370,87 @@ impl<V: GaKind> Ga<V> {
         ([before, between], self.int_pin_n())
     }
 
+    /// Two periods of a chip that [`Self::shortcut_is_steady`], nothing of it looked at
+    /// meanwhile: the sequencer and its flip-flops, and what the fall of CCLK clocks where it
+    /// falls (the `first` two periods of the quarter that starts on period 9). The same two
+    /// periods as [`Self::shortcut_half`], less what the board then does once for all the
+    /// periods that passed: the Z80's pins ([`Self::shortcut_inputs_settled`]) and the colours
+    /// ([`Self::shortcut_row`]).
+    ///
+    /// A chip that is steady before a fall of CCLK stays so until the next one: only that
+    /// fall moves what the steadiness is made of.
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline(always)]
+    pub fn shortcut_steady_half(&mut self, permit: Shortcuts, first: bool) {
+        debug_assert!(!<V::Plus as PlusPart>::PLUS && !self.settles_whole());
+        debug_assert_eq!(self.period % 4, if first { 1 } else { 3 });
+        if first && self.period == 9 {
+            let p = self.inputs();
+            debug_assert!(self.shortcut_is_steady(permit, p.hsync(), p.vsync()));
+            let mode = self.shown_mode;
+            self.cclk_fell(p);
+            self.settle_hsync_count(p);
+            debug_assert_eq!(self.shown_mode, mode, "no mode is taken while the chip is steady");
+        }
+        self.period = (self.period + 2) & 15;
+        self.clocks = Self::CLOCKS[usize::from(self.period)];
+    }
+
+    /// Whether the chip is steady with the CRTC's lines it has on its pins (see
+    /// [`Self::shortcut_is_steady`]).
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline(always)]
+    pub fn shortcut_is_steady_now(&self, permit: Shortcuts) -> bool {
+        let p = self.inputs();
+        self.shortcut_is_steady(permit, p.hsync(), p.vsync())
+    }
+
+    /// What the chip shows on `periods` ticks in a row, the periods of
+    /// [`Self::shortcut_steady_half`] whose colours were left to do: the output of each tick
+    /// (what the chip showed before it), written in `row`, and the syncs it sends through them.
+    /// No sequencer and no pixel chain here: the pens of the characters given, each with its
+    /// ink, one after the other.
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline(always)]
+    pub fn shortcut_row(
+        &mut self,
+        permit: Shortcuts,
+        periods: usize,
+        row: &mut [RgbLevels; 16],
+    ) -> (bool, bool) {
+        // (the black of the HSYNC and of the vertical blanking: one level while the chip is
+        // steady)
+        let black = self.out.hsync >> V::HSYNC_BLACK_TICKS & 1 != 0
+            || self.out.vblank >> V::VBLANK_BLACK_TICKS & 1 != 0;
+        let mut shown = self.out.shown;
+        for levels in &mut row[..periods] {
+            *levels = match shown {
+                Some(colour) => V::INKS[usize::from(colour & 31)],
+                None => RgbLevels::BLANKED,
+            };
+            let colour = self.shortcut_colour_of_period(permit);
+            shown = (!black && colour != NO_COLOUR).then_some(colour);
+        }
+        self.out.shown = shown;
+        self.monitor_sync()
+    }
+
+    /// The Z80's pins the board has just put on the chip's, after periods of
+    /// [`Self::shortcut_steady_half`] that did not look at them: /M1 as the last rise of /PHI
+    /// took it (the Z80's pins move with its T-state, before that rise), and no pin left to
+    /// react to. (What these pins move for the pixels alone, /CAS and the refresh it leaves
+    /// out, is not followed: see [`Self::without_pixels`].)
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline(always)]
+    pub fn shortcut_inputs_settled(&mut self, _permit: Shortcuts) {
+        self.m1_seen = self.inputs().m1_n();
+        self.pins.0 = self.pins.1;
+    }
+
     /// The Z80's clock and READY as the period before this one had them (the board's wires:
     /// what the Z80's pins were given a tick ago).
     ///
@@ -2397,6 +2478,7 @@ impl<V: GaKind> Ga<V> {
         let mut chip = self.clone();
         // sheets 7 and 9: /CAS and the buffer; 10, 11, 13 and 18: the pixels
         chip.cpu_cas_wait = false;
+        chip.not_refresh = false;
         chip.cas_n = true;
         chip.buffer_clock = false;
         chip.video = 0;
