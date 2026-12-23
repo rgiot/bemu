@@ -1292,6 +1292,8 @@ impl<V: GaKind> Ga<V> {
     /// The count of HSYNCs since the last interrupt (0-51), as a snapshot holds it.
     pub fn load_interrupt_count(&mut self, count: u8) {
         self.int_count = count & 0x3f;
+        // (a count the chip cannot hold, 52 or with the counter held clear, goes at once)
+        self.settle();
         self.drive_outputs();
     }
 
@@ -1350,12 +1352,16 @@ impl<V: GaKind> Ga<V> {
         let (old, new) = (Inputs(self.pins.0), self.inputs());
         // The inputs as they were on the last period's settle, which reached the state the
         // gates and latches keep with them (the period has not moved since): nothing to do.
-        // Except on the period the registers are open latches: the CPC+'s palette restarts an
-        // ink's delay on each write the latch takes (`AsicVideo::set_ink_in`), and the write is
-        // taken again on this settle, a tick after the last (skipping it moved the CPC+'s
-        // picture a tick: a probe settling a copy of the chip found no other change, on any
-        // period or kind of chip).
-        if self.period != V::REGISTER_PERIOD && (old.0 ^ new.0) & INPUT_PINS == 0 {
+        // The same when only the data bus and DISPEN moved, which a clock takes (the buffer
+        // of sheet 9) and no gate follows. Except while the registers are open latches on a
+        // write: they follow the data bus, and the CPC+'s palette restarts an ink's delay on
+        // each write the latch takes (`AsicVideo::set_ink_in`); the write is taken again on
+        // this settle, a tick after the last (skipping it moved the CPC+'s picture a tick).
+        const TAKEN_BY_A_CLOCK: u64 = 0xff * GaPin::D0 as u64 | GaPin::DISPEN as u64;
+        if (old.0 ^ new.0) & INPUT_PINS & !TAKEN_BY_A_CLOCK == 0 {
+            if self.register_written(new) {
+                self.settle();
+            }
             return;
         }
         if old.hsync() && !new.hsync() {
@@ -1462,6 +1468,10 @@ impl<V: GaKind> Ga<V> {
     ///
     /// One pass goes down the chain of what depends on what. The only way back up is /INT, which
     /// the acknowledge latch at the top of the pass reads: a second pass when it moved.
+    ///
+    /// It leaves the chip where another settle would change nothing, as long as no pin and no
+    /// flip-flop moves: the clock's two edges, which move a few flip-flops, only settle what
+    /// reads them ([`Self::settle_after_rise`], [`Self::settle_after_fall`]).
     fn settle(&mut self) {
         let int_n = self.int_n;
         self.settle_once();
@@ -1477,10 +1487,8 @@ impl<V: GaKind> Ga<V> {
         self.int_ack = !p.m1_n() && (self.int_ack || !(self.int_n || p.iorq_n()));
 
         // sheet 4: the registers are open latches while U401 is high
-        let selected =
-            p.m1_n() && p.a14() && !p.a15() && !p.iorq_n() && self.period == V::REGISTER_PERIOD;
         self.irq_reset = false;
-        if selected {
+        if self.register_written(p) {
             self.write(p.d());
         }
 
@@ -1488,22 +1496,7 @@ impl<V: GaKind> Ga<V> {
         if p.m1_n() && !self.m1_seen {
             self.not_refresh = false;
         }
-        // U710: the Z80 asks for memory on period 13; U711/U712 keep /CAS high until then
-        let cpu_wants = self.not_refresh && !p.mreq_n() && self.s(4) && !self.s(5);
-        self.cpu_cas_wait =
-            !cpu_wants && self.s(2) && (self.video_cas || self.cpu_cas_wait);
-        self.cas_n = self.cpu_cas_wait || self.video_cas || self.video_cas_late;
-
-        // sheet 9: the buffer takes the data bus and DISPEN when S3 | /CAS rises
-        let buffer_clock = self.s(3) || self.cas_n;
-        if buffer_clock && !self.buffer_clock {
-            self.video = p.d();
-            self.dispen = p.dispen();
-            if let Some(plus) = self.plus.get_mut() {
-                plus.buffered = plus.fetched;
-            }
-        }
-        self.buffer_clock = buffer_clock;
+        self.settle_cas(p);
 
         // sheet 8: the VSYNC's rise resets the count of lines, bit 0 apart (U810), until the
         // next fall of CCLK; the count stops on its last state by holding bit 0 low (U805)
@@ -1536,8 +1529,52 @@ impl<V: GaKind> Ga<V> {
             }
         }
 
-        // the count of CCLKs in an HSYNC: reset out of the HSYNC, its first three bits also
-        // once the fourth is set (U804)
+        self.settle_hsync_count(p);
+
+        // sheet 18: the RGB flip-flops are held reset in the HSYNC and the vertical blanking
+        if p.hsync() || self.lines_after_vsync() {
+            self.rgb = [0; 3];
+            self.shown_colour = None;
+        }
+    }
+
+    /// Sheet 4, U401: the Z80 writes a register (an I/O request that is no interrupt
+    /// acknowledge, at the chip's address) and the sequencer opens the latches.
+    #[inline(always)]
+    fn register_written(&self, p: Inputs) -> bool {
+        self.period == V::REGISTER_PERIOD
+            && p.m1_n()
+            && p.a14()
+            && !p.a15()
+            && !p.iorq_n()
+    }
+
+    /// Sheet 7, /CAS, and sheet 9, the buffer it clocks.
+    #[inline(always)]
+    fn settle_cas(&mut self, p: Inputs) {
+        // U710: the Z80 asks for memory on period 13; U711/U712 keep /CAS high until then
+        let cpu_wants = self.not_refresh && !p.mreq_n() && self.s(4) && !self.s(5);
+        self.cpu_cas_wait =
+            !cpu_wants && self.s(2) && (self.video_cas || self.cpu_cas_wait);
+        self.cas_n = self.cpu_cas_wait || self.video_cas || self.video_cas_late;
+
+        // sheet 9: the buffer takes the data bus and DISPEN when S3 | /CAS rises
+        let buffer_clock = self.s(3) || self.cas_n;
+        if buffer_clock && !self.buffer_clock {
+            self.video = p.d();
+            self.dispen = p.dispen();
+            if let Some(plus) = self.plus.get_mut() {
+                plus.buffered = plus.fetched;
+            }
+        }
+        self.buffer_clock = buffer_clock;
+    }
+
+    /// Sheet 8, the count of CCLKs in an HSYNC, and sheet 10, the mode it has taken.
+    #[inline(always)]
+    fn settle_hsync_count(&mut self, p: Inputs) {
+        // the count is reset out of the HSYNC, its first three bits also once the fourth is
+        // set (U804)
         if !p.hsync() {
             self.hcount = 0;
         } else if self.hcount & 8 != 0 {
@@ -1551,12 +1588,33 @@ impl<V: GaKind> Ga<V> {
             self.shown_mode = self.mode;
         }
         self.mode_sync = mode_sync;
+    }
 
-        // sheet 18: the RGB flip-flops are held reset in the HSYNC and the vertical blanking
-        if p.hsync() || self.lines_after_vsync() {
-            self.rgb = [0; 3];
-            self.shown_colour = None;
+    /// [`Self::settle`] after the clock's rising edge, the pins as the last settle had them.
+    /// The edge moved the sequencer, the video's /CAS (sheet 7) and, when it made CCLK fall
+    /// (`cclk_fell`), what that fall clocks (sheet 8): only /CAS with its buffer and the count
+    /// of CCLKs with the mode read those. `given`: the edge gave an interrupt (the CPC+'s,
+    /// late).
+    #[inline(always)]
+    fn settle_after_rise(&mut self, p: Inputs, cclk_fell: bool, given: bool) {
+        // (a register written: its latches open with this period, and what it writes goes
+        // down the whole chain)
+        if given || self.register_written(p) {
+            return self.settle();
         }
+        // (they closed with the period before)
+        self.irq_reset = false;
+        self.settle_cas(p);
+        if cclk_fell {
+            self.settle_hsync_count(p);
+        }
+    }
+
+    /// [`Self::settle`] after the clock's falling edge: it moved the late copy of the video's
+    /// /CAS, which only /CAS reads.
+    #[inline(always)]
+    fn settle_after_fall(&mut self, p: Inputs) {
+        self.settle_cas(p);
     }
 
     // ---- the clock ----
@@ -1573,10 +1631,12 @@ impl<V: GaKind> Ga<V> {
     pub(crate) fn clock(&mut self) {
         let p = self.inputs();
         // (the CPC+: an interrupt given with the line's end, see `PLUS_LINE_END_INTERRUPT_PERIODS`)
+        let mut given = false;
         if let Some(plus) = self.plus.get_mut().filter(|plus| plus.interrupt_wait > 0) {
             plus.interrupt_wait -= 1;
             if plus.interrupt_wait == 0 {
                 self.interrupt();
+                given = true;
             }
         }
         let (s1, s3, s5, s6, s7) = (self.s(1), self.s(3), self.s(5), self.s(6), self.s(7));
@@ -1682,7 +1742,8 @@ impl<V: GaKind> Ga<V> {
         self.period = (self.period + 1) & 15;
 
         // the fall of CCLK clocks the sync counters
-        if cclk && !self.cclk() {
+        let cclk_fell = cclk && !self.cclk();
+        if cclk_fell {
             self.vsync_seen = p.vsync();
             self.monitor_vsync_seen = self.monitor_vsync();
             self.hcount_over = p.hsync() && self.hcount == 8;
@@ -1693,13 +1754,13 @@ impl<V: GaKind> Ga<V> {
                 }
             }
         }
-        self.settle();
+        self.settle_after_rise(p, cclk_fell, given);
 
         // the falling edge
         self.casad_n = self.ras_n;
         self.ready = (!self.ras_n && self.ready) || (self.s(3) && !self.s(6));
         self.video_cas_late = self.video_cas;
-        self.settle();
+        self.settle_after_fall(p);
     }
 }
 
