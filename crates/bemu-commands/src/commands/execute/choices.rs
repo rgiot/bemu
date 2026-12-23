@@ -241,17 +241,22 @@ fn speed_state(_: &str, rest: &str, cx: &StateCx) -> CommandState {
 
 // video-rendering-*
 fn video_rendering_run(id: &str, rest: &str, target: &mut dyn CommandTarget) -> CommandResult {
+    let panel = target.has_flat_panel();
     let settings = settings(target)?;
     settings.display = match rest {
-        "next" => settings.display.next(),
+        "lcd" if !panel => return Err(CommandError::Unsupported),
+        "next" => match settings.display.next() {
+            DisplayMode::Lcd if !panel => DisplayMode::Lcd.next(),
+            next => next,
+        },
         name => RENDERINGS
             .iter()
             .find(|(n, _)| *n == name)
             .map(|(_, mode)| *mode)
             .ok_or_else(|| CommandError::Unknown(id.into()))?,
     };
-    // a CRT is seen through its curved glass
-    if !settings.display.is_raw() {
+    // a CRT is seen through its curved glass (a flat panel has none)
+    if matches!(settings.display, DisplayMode::Crt(_)) {
         settings.curvature = 1.0;
     }
     done()
@@ -263,6 +268,7 @@ fn video_rendering_state(_: &str, rest: &str, cx: &StateCx) -> CommandState {
     } = *cx;
     match settings {
         Some(_) if rest == "next" => CommandState::enabled(!target.is_recording(Recording::Video)),
+        Some(_) if rest == "lcd" && !target.has_flat_panel() => CommandState::DISABLED,
         Some(s) => CommandState::checked(
             RENDERINGS
                 .iter()

@@ -229,8 +229,9 @@ impl Emulator {
 
     /// "raw", "ctm", "trinitron", "gt65", "gt64", "mm12" or "atari" (Canvas 2D shows them raw).
     pub fn set_display(&mut self, name: &str) -> Result<(), JsError> {
-        self.display = name.parse().map_err(|e: String| JsError::new(&e))?;
-        self.config.display = Some(name.to_owned());
+        let config = Config { display: Some(name.to_owned()), ..self.config.clone() };
+        self.display = config.display().map_err(|e| JsError::new(&e))?;
+        self.config = config;
         if let Some(ui) = &mut self.ui {
             ui.settings.display = self.display;
         }

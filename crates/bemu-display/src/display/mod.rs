@@ -41,6 +41,14 @@ pub const RAW_WIDTH: usize = 48 * 8 * 2; // 768
 /// for a roughly correct 4:3 aspect instead of a squashed one.
 pub const RAW_HEIGHT: usize = 272 * 2;
 
+/// Width of a flat panel's picture: the 52 usec it digitises of a line, sampled at the rate of
+/// the 625-line standard's square pixels (14.75 MHz), where the CPC's own clock gives 832 ticks:
+/// twelve samples for thirteen of the finest pixels of mode 2.
+pub const LCD_WIDTH: usize = 768;
+/// Height of a flat panel's picture: its 288 lines, each drawn twice. 768 by 576 is the standard's
+/// 4:3 picture.
+pub const LCD_HEIGHT: usize = 288 * 2;
+
 /// How large the picture is shown in its room.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum PictureSize {
@@ -73,12 +81,16 @@ pub enum DisplayMode {
     /// The monitor's ideal picture, scanlines doubled.
     #[default]
     Raw,
+    /// A flat panel behind a digitiser ([`bemu_core::monitor::Lcd`]): more of the frame than a
+    /// tube shows, flat, sampled by the panel's own clock, and black while the frames are not the
+    /// standard's.
+    Lcd,
     /// An approximation of a CRT, see [`crt`].
     Crt(CrtProfile),
 }
 
 impl DisplayMode {
-    pub const NAMES: &'static str = "raw|ctm|krusty|trinitron|gt65|mm12|atari";
+    pub const NAMES: &'static str = "raw|lcd|ctm|krusty|trinitron|gt65|mm12|atari";
 
     pub fn is_raw(self) -> bool {
         self == Self::Raw
@@ -88,6 +100,7 @@ impl DisplayMode {
     pub fn output_size(self) -> (usize, usize) {
         match self {
             Self::Raw => (RAW_WIDTH, RAW_HEIGHT),
+            Self::Lcd => (LCD_WIDTH, LCD_HEIGHT),
             Self::Crt(profile) => profile.params().output_size(),
         }
     }
@@ -98,8 +111,9 @@ impl DisplayMode {
     /// draws, shown without its tube. The model is chosen here, once: the monitor made is
     /// compiled for it.
     pub fn monitor(self) -> Box<dyn bemu_core::monitor::AnyMonitor> {
-        use bemu_core::monitor::{AtariColor, Ctm644, CtmKrusty, Gt65, Mm12, MonitorOf, Trinitron};
+        use bemu_core::monitor::{AtariColor, Ctm644, CtmKrusty, Gt65, Lcd, Mm12, MonitorOf, Trinitron};
         match self {
+            Self::Lcd => Box::new(MonitorOf::<Lcd>::default()),
             Self::Raw | Self::Crt(CrtProfile::Ctm644) => Box::new(MonitorOf::<Ctm644>::default()),
             Self::Crt(CrtProfile::CtmKrusty) => Box::new(MonitorOf::<CtmKrusty>::default()),
             Self::Crt(CrtProfile::Trinitron) => Box::new(MonitorOf::<Trinitron>::default()),
@@ -111,8 +125,9 @@ impl DisplayMode {
 
     /// The name of [`Self::monitor`]'s model: two displays of the same name share a monitor.
     pub fn monitor_name(self) -> &'static str {
-        use bemu_core::monitor::{AtariColor, Ctm644, CtmKrusty, Gt65, Mm12, MonitorModel, Trinitron};
+        use bemu_core::monitor::{AtariColor, Ctm644, CtmKrusty, Gt65, Lcd, Mm12, MonitorModel, Trinitron};
         match self {
+            Self::Lcd => Lcd::NAME,
             Self::Raw | Self::Crt(CrtProfile::Ctm644) => Ctm644::NAME,
             Self::Crt(CrtProfile::CtmKrusty) => CtmKrusty::NAME,
             Self::Crt(CrtProfile::Trinitron) => Trinitron::NAME,
@@ -125,7 +140,8 @@ impl DisplayMode {
     /// The next mode, cycling through all of them (what F9 does).
     pub fn next(self) -> Self {
         match self {
-            Self::Raw => Self::Crt(CrtProfile::Ctm644),
+            Self::Raw => Self::Lcd,
+            Self::Lcd => Self::Crt(CrtProfile::Ctm644),
             Self::Crt(CrtProfile::Ctm644) => Self::Crt(CrtProfile::CtmKrusty),
             Self::Crt(CrtProfile::CtmKrusty) => Self::Crt(CrtProfile::Trinitron),
             Self::Crt(CrtProfile::Trinitron) => Self::Crt(CrtProfile::Gt65),
@@ -174,6 +190,9 @@ impl DisplayMode {
             }
             return Box::new(RawFilter);
         }
+        if self == Self::Lcd {
+            return Box::new(LcdFilter::default());
+        }
         // raw: the doubled picture, never curved (see `warp`)
         Box::new(RawFilter)
     }
@@ -181,7 +200,7 @@ impl DisplayMode {
     /// The glass of this mode, curved `curvature` times its profile's bulge: flat for raw.
     pub fn warp(self, curvature: f32) -> Warp {
         match self {
-            Self::Raw => Warp::FLAT,
+            Self::Raw | Self::Lcd => Warp::FLAT,
             Self::Crt(profile) => Warp::of(profile, curvature),
         }
     }
@@ -193,6 +212,7 @@ impl FromStr for DisplayMode {
     fn from_str(s: &str) -> Result<Self, String> {
         match s {
             "raw" => Ok(Self::Raw),
+            "lcd" => Ok(Self::Lcd),
             other => other
                 .parse()
                 .map(Self::Crt)
@@ -281,9 +301,160 @@ impl DisplayFilter for RawFilter {
     }
 }
 
+/// What a flat panel's digitiser makes of the monitor's frame (one pixel a tick of the CPC's 16
+/// MHz): [`LCD_WIDTH`] samples a line, each the mean of what the line carries during it. A pixel
+/// of mode 2 is a little narrower than a sample, so thin vertical lines come out uneven and a
+/// pattern of them beats: what such a screen shows of the CPC's 80 columns.
+#[derive(Default)]
+pub struct LcdSampler {
+    /// For each sample, the first tick under it and the share (of `from`) of that tick and of
+    /// the next two, for frames `from` ticks wide.
+    taps: Vec<(usize, [u32; 3])>,
+    from: usize,
+}
+
+impl LcdSampler {
+    fn prepare(&mut self, from: usize) {
+        if self.from == from && !self.taps.is_empty() {
+            return;
+        }
+        self.from = from;
+        // in units of 1 / (from * LCD_WIDTH) of the line: a tick is LCD_WIDTH, a sample `from`
+        self.taps = (0..LCD_WIDTH)
+            .map(|sample| {
+                let (start, end) = (sample * from, (sample + 1) * from);
+                let first = start / LCD_WIDTH;
+                let mut shares = [0u32; 3];
+                for (tap, share) in shares.iter_mut().enumerate() {
+                    let (left, right) = ((first + tap) * LCD_WIDTH, (first + tap + 1) * LCD_WIDTH);
+                    *share = right.min(end).saturating_sub(left.max(start)) as u32;
+                }
+                (first, shares)
+            })
+            .collect();
+    }
+
+    /// The line `row` (RGB, any width from [`LCD_WIDTH`] to three times it) as [`LCD_WIDTH`]
+    /// samples, given to `put` with their place.
+    pub fn line(&mut self, row: &[u8], mut put: impl FnMut(usize, [u8; 3])) {
+        let from = row.len() / 3;
+        if !(LCD_WIDTH..=3 * LCD_WIDTH).contains(&from) {
+            // not a panel's frame (the display is being changed): as it is, cut or padded
+            for (x, pixel) in row.chunks_exact(3).take(LCD_WIDTH).enumerate() {
+                put(x, [pixel[0], pixel[1], pixel[2]]);
+            }
+            return;
+        }
+        self.prepare(from);
+        let total = from as u32;
+        for (x, (first, shares)) in self.taps.iter().enumerate() {
+            let mut sum = [0u32; 3];
+            for (tap, share) in shares.iter().enumerate() {
+                if *share != 0 {
+                    let pixel = &row[(first + tap) * 3..][..3];
+                    for (sum, level) in sum.iter_mut().zip(pixel) {
+                        *sum += share * u32::from(*level);
+                    }
+                }
+            }
+            put(x, sum.map(|sum| ((sum + total / 2) / total) as u8));
+        }
+    }
+
+    /// `src` as the panel's samples: [`LCD_WIDTH`] across, its lines as they are (RGB).
+    pub fn frame(&mut self, src: &RgbImage, out: &mut RgbImage) {
+        let (width, height) = (src.width() as usize, src.height());
+        if out.dimensions() != (LCD_WIDTH as u32, height) {
+            *out = RgbImage::new(LCD_WIDTH as u32, height);
+        }
+        if width == 0 {
+            return;
+        }
+        let out: &mut [u8] = out;
+        for (row, samples) in src.as_raw().chunks_exact(width * 3).zip(out.chunks_exact_mut(LCD_WIDTH * 3)) {
+            samples.fill(0);
+            self.line(row, |x, pixel| samples[x * 3..x * 3 + 3].copy_from_slice(&pixel));
+        }
+    }
+}
+
+/// A flat panel's picture ([`DisplayMode::Lcd`]): the frame sampled by the panel
+/// ([`LcdSampler`]), each line drawn twice.
+#[derive(Default)]
+pub struct LcdFilter {
+    sampler: LcdSampler,
+}
+
+impl DisplayFilter for LcdFilter {
+    fn output_size(&self) -> (usize, usize) {
+        (LCD_WIDTH, LCD_HEIGHT)
+    }
+
+    fn render(&mut self, src: &RgbImage, dst: &mut [u32]) {
+        dst.fill(0);
+        let width = src.width() as usize;
+        if width == 0 {
+            return;
+        }
+        let rows = src.as_raw().chunks_exact(width * 3).take(LCD_HEIGHT / 2);
+        for (row, lines) in rows.zip(dst.chunks_exact_mut(2 * LCD_WIDTH)) {
+            let (first, second) = lines.split_at_mut(LCD_WIDTH);
+            self.sampler.line(row, |x, [r, g, b]| {
+                first[x] = u32::from(r) << 16 | u32::from(g) << 8 | u32::from(b);
+            });
+            second.copy_from_slice(first);
+        }
+    }
+}
+
 #[cfg(test)]
 mod test {
     use super::*;
+
+    #[test]
+    fn a_flat_panel_samples_thirteen_ticks_in_twelve() {
+        // a flat colour stays what it is, to the edges
+        let mut filter = LcdFilter::default();
+        let flat = RgbImage::from_pixel(832, 288, image::Rgb([10, 200, 77]));
+        let picture = filter.render_to_image(&flat);
+        assert_eq!(picture.dimensions(), (LCD_WIDTH as u32, LCD_HEIGHT as u32));
+        assert!(picture.pixels().all(|pixel| pixel.0 == [10, 200, 77]));
+        // every tick weighs the same in the samples: the light of a line is kept
+        let mut ramp = RgbImage::new(832, 1);
+        for (x, pixel) in ramp.pixels_mut().enumerate() {
+            pixel.0 = [(x * 7 % 256) as u8, (x % 2 * 255) as u8, 0];
+        }
+        let (mut sampler, mut samples) = (LcdSampler::default(), RgbImage::new(1, 1));
+        sampler.frame(&ramp, &mut samples);
+        assert_eq!(samples.dimensions(), (LCD_WIDTH as u32, 1));
+        let light = |image: &RgbImage, channel: usize| -> f64 {
+            image.pixels().map(|pixel| f64::from(pixel.0[channel])).sum::<f64>() / f64::from(image.width())
+        };
+        for channel in 0..2 {
+            assert!((light(&ramp, channel) - light(&samples, channel)).abs() < 0.5, "channel {channel}");
+        }
+        // mode 2's finest stripes (a tick lit, a tick dark) are no longer two levels: they beat,
+        // a period of thirteen ticks in twelve samples
+        let greens: Vec<u8> = samples.pixels().map(|pixel| pixel.0[1]).collect();
+        let distinct: std::collections::BTreeSet<u8> = greens.iter().copied().collect();
+        assert!(distinct.len() > 4, "{distinct:?}");
+        assert_eq!(greens[..24], greens[24..48], "the beat comes back every 24 samples");
+        // each line twice
+        let mut lines = RgbImage::new(832, 2);
+        for x in 0..832 {
+            lines.put_pixel(x, 1, image::Rgb([255, 255, 255]));
+        }
+        let picture = filter.render_to_image(&lines);
+        assert_eq!(picture.get_pixel(5, 1).0, [0, 0, 0]);
+        assert_eq!(picture.get_pixel(5, 2).0, [255, 255, 255]);
+        assert_eq!(picture.get_pixel(5, 3).0, [255, 255, 255]);
+        assert_eq!(picture.get_pixel(5, 4).0, [0, 0, 0]);
+        // a frame of another monitor (the display is being changed) is shown as it is
+        let other = RgbImage::from_pixel(768, 272, image::Rgb([1, 2, 3]));
+        let picture = filter.render_to_image(&other);
+        assert_eq!(picture.get_pixel(767, 543).0, [1, 2, 3]);
+        assert_eq!(picture.get_pixel(767, 544).0, [0, 0, 0]);
+    }
 
     #[test]
     fn the_size_comes_from_the_two_switches() {
@@ -309,6 +480,7 @@ mod test {
     #[test]
     fn mode_parses() {
         assert_eq!("raw".parse::<DisplayMode>(), Ok(DisplayMode::Raw));
+        assert_eq!("lcd".parse::<DisplayMode>(), Ok(DisplayMode::Lcd));
         assert_eq!(
             "ctm".parse::<DisplayMode>(),
             Ok(DisplayMode::Crt(CrtProfile::Ctm644))
@@ -339,7 +511,9 @@ mod test {
             names.push(mode.monitor_name());
             mode = mode.next();
         }
-        assert_eq!(names.len(), 6);
+        // six tubes and the flat panel
+        assert_eq!(names.len(), 7);
+        assert!(names.contains(&"LCD"));
         assert_eq!(DisplayMode::Raw.monitor_name(), "CTM 644");
         assert_eq!(DisplayMode::Raw.monitor().model_name(), "CTM 644");
     }
@@ -354,7 +528,7 @@ mod test {
             seen.push(mode);
             mode = mode.next();
         }
-        assert_eq!(seen.len(), 7);
+        assert_eq!(seen.len(), 8);
     }
 
     #[test]

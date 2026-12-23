@@ -178,7 +178,11 @@ impl Config {
     }
 
     pub fn display(&self) -> Result<DisplayMode, String> {
-        self.display.as_deref().unwrap_or("ctm").parse()
+        match self.display.as_deref().unwrap_or("ctm").parse()? {
+            // the page's monitor is a tube's
+            DisplayMode::Lcd => Err("the lcd display is not available in a page".to_owned()),
+            mode => Ok(mode),
+        }
     }
 
     pub fn curvature(&self) -> Result<f32, String> {
@@ -262,6 +266,7 @@ mod test {
         assert!(config(r#"{"ramKb": 100}"#).unwrap().machine().is_err());
         assert!(config(r#"{"model": "6129"}"#).unwrap().machine().is_err());
         assert!(config(r#"{"display": "tv"}"#).unwrap().display().is_err());
+        assert!(config(r#"{"display": "lcd"}"#).unwrap().display().is_err());
         assert!(config(r#"{"colour": true}"#).is_err(), "unknown fields are refused");
         let french = config(r#"{"language": "fr"}"#).unwrap().machine().unwrap().build();
         assert_eq!(french.keyboard_layout(), bemu::keyboard::KeyboardLayout::French);

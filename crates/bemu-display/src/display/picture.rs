@@ -11,7 +11,7 @@ use image::RgbImage;
 use super::crt::{CrtParams, Warp, SRC_HEIGHT, SRC_WIDTH};
 use super::gpu::{Blit, FrameTexture, Resampler};
 use super::{CrtPass, GpuContext, GpuFrame};
-use super::{DisplayFilter, DisplayMode, PictureSize, RAW_HEIGHT, RAW_WIDTH};
+use super::{DisplayFilter, DisplayMode, LcdSampler, PictureSize, LCD_HEIGHT, LCD_WIDTH, RAW_HEIGHT, RAW_WIDTH};
 
 /// The most a CRT's picture is drawn larger than its profile's (a texture of 4320 x 3264).
 const MAX_CRT_LEVEL: usize = 3;
@@ -61,6 +61,13 @@ pub struct Picture {
     frame: FrameTexture,
     blit: Blit,
     raw_bind_group: wgpu::BindGroup,
+    /// A flat panel's picture ([`DisplayMode::Lcd`]), made when first shown: the frame as the
+    /// panel samples it, and what draws it.
+    lcd: Option<(FrameTexture, wgpu::BindGroup)>,
+    lcd_sampler: LcdSampler,
+    lcd_samples: RgbImage,
+    /// The last draw showed the flat panel (the raw frame's texture is then left alone).
+    lcd_shown: bool,
     crt: Option<CrtState>,
     /// CubeCL on the device (the CRT's kernel), if it can run compute shaders: without it a CRT
     /// display shows the raw picture.
@@ -123,6 +130,10 @@ impl Picture {
             frame,
             blit,
             raw_bind_group,
+            lcd: None,
+            lcd_sampler: LcdSampler::default(),
+            lcd_samples: RgbImage::new(1, 1),
+            lcd_shown: false,
             crt: None,
             gpu_frame,
             crt_dirty: false,
@@ -232,12 +243,15 @@ impl Picture {
             Some(last) => last.clone_from(frame),
             None => self.last_rgb = Some(frame.clone()),
         }
-        if self.crt_shown {
+        if self.crt_shown || self.lcd_shown {
             // the raw texture is not drawn: its conversion waits for the switch back
             self.raw_stale = true;
         } else {
             self.frame.upload(queue, frame);
             self.raw_stale = false;
+        }
+        if self.lcd_shown {
+            self.upload_lcd(queue, frame);
         }
         if !self.hardware && !self.software_unavailable && !cfg!(target_arch = "wasm32") {
             // the CPU makes the picture, from the frame as it is
@@ -251,11 +265,21 @@ impl Picture {
             }
         }
         if let Some(gpu_frame) = &mut self.gpu_frame {
-            if self.hardware || self.software_unavailable || self.software.is_none() {
+            // (a flat panel's frame is no tube's: the CRT's kernels are not given it)
+            let tube = frame.dimensions() == (SRC_WIDTH as u32, SRC_HEIGHT as u32);
+            if tube && (self.hardware || self.software_unavailable || self.software.is_none()) {
                 gpu_frame.upload(queue, frame);
                 self.crt_dirty = true;
                 self.crt_frames = self.crt_frames.saturating_add(1);
             }
+        }
+    }
+
+    /// `frame` as the flat panel samples it, in the panel's texture.
+    fn upload_lcd(&mut self, queue: &wgpu::Queue, frame: &RgbImage) {
+        if let Some((texture, _)) = &mut self.lcd {
+            self.lcd_sampler.frame(frame, &mut self.lcd_samples);
+            texture.upload(queue, &self.lcd_samples);
         }
     }
 
@@ -413,8 +437,22 @@ impl Picture {
             }
         }
         let crt_shown = gpu_crt || soft;
+        let lcd = mode == DisplayMode::Lcd;
+        if lcd && !self.lcd_shown {
+            // the flat panel comes on: its texture is made, and catches up with the last frame
+            if self.lcd.is_none() {
+                let texture = FrameTexture::sized(device, (LCD_WIDTH, LCD_HEIGHT / 2));
+                let bind_group = self.blit.bind_group(device, texture.view(), false, Warp::FLAT);
+                self.lcd = Some((texture, bind_group));
+            }
+            if let Some(last) = self.last_rgb.take() {
+                self.upload_lcd(queue, &last);
+                self.last_rgb = Some(last);
+            }
+        }
+        self.lcd_shown = lcd;
         // the raw picture comes back: its texture catches up with the last frame
-        if !crt_shown && self.raw_stale {
+        if !crt_shown && !lcd && self.raw_stale {
             if let Some(last) = &self.last_rgb {
                 self.frame.upload(queue, last);
             }
@@ -433,6 +471,8 @@ impl Picture {
         } else {
             None
         };
+        // the flat panel's: its texture has one row for two of the picture's
+        let panel = self.lcd.as_ref().filter(|_| lcd).map(|(texture, bind_group)| (texture.view().clone(), bind_group.clone()));
         self.renderer = if soft {
             "CPU (software rendering)".to_owned()
         } else if gpu_crt {
@@ -450,11 +490,14 @@ impl Picture {
             "raw picture (GPU acceleration is off)".to_owned()
         } else if matches!(mode, DisplayMode::Crt(_)) {
             "raw picture (the GPU cannot run the CRT)".to_owned()
+        } else if lcd {
+            "flat panel's picture".to_owned()
         } else {
             "raw picture".to_owned()
         };
         let (picture_w, picture_h) = match &shown {
             Some((_, _, size)) => *size,
+            None if panel.is_some() => (LCD_WIDTH, LCD_HEIGHT),
             None => (RAW_WIDTH, RAW_HEIGHT),
         };
         let scale = picture_scale(
@@ -472,9 +515,10 @@ impl Picture {
         let whole = scale >= 1.0 && (scale - scale.round()).abs() < 1e-4;
         let resampled = scale < 1.0 || (crt_shown && !whole);
         if resampled {
-            let (source, size) = match &shown {
-                Some((view, _, size)) => (view.clone(), (size.0 as u32, size.1 as u32)),
-                None => (
+            let (source, size) = match (&shown, &panel) {
+                (Some((view, _, size)), _) => (view.clone(), (size.0 as u32, size.1 as u32)),
+                (None, Some((view, _))) => (view.clone(), (LCD_WIDTH as u32, LCD_HEIGHT as u32 / 2)),
+                (None, None) => (
                     self.frame.view().clone(),
                     (SRC_WIDTH as u32, SRC_HEIGHT as u32),
                 ),
@@ -506,9 +550,10 @@ impl Picture {
         match (&self.resampler, resampled) {
             (Some(resampler), true) => resampler.draw(&mut pass),
             _ => {
-                let bind_group = match &shown {
-                    Some((_, bind_group, _)) => bind_group,
-                    None => &self.raw_bind_group,
+                let bind_group = match (&shown, &panel) {
+                    (Some((_, bind_group, _)), _) => bind_group,
+                    (None, Some((_, bind_group))) => bind_group,
+                    (None, None) => &self.raw_bind_group,
                 };
                 self.blit.draw(&mut pass, bind_group)
             }

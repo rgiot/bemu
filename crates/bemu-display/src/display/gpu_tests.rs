@@ -352,3 +352,105 @@ fn the_picture_fades_by_the_monitors_frames() {
     picture.upload(&queue, &black);
     assert!(draw(&mut picture).iter().all(|&p| p == 0));
 }
+
+/// The flat panel's picture drawn by the GPU is its filter's (the panel's samples, each line
+/// twice), from a frame of the panel's size; the raw picture and the panel's follow each other
+/// on the last frame, whichever was shown when it arrived.
+#[test]
+fn the_flat_panel_is_drawn_as_its_filter_makes_it() {
+    use super::picture::Picture;
+    use super::{DisplayFilter, DisplayMode, LcdFilter, RawFilter, LCD_HEIGHT, LCD_WIDTH, RAW_HEIGHT, RAW_WIDTH};
+    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+    let Ok(adapter) = wait_for(instance.request_adapter(&wgpu::RequestAdapterOptions::default())) else {
+        eprintln!("skipped: no GPU adapter");
+        return;
+    };
+    let (device, queue) = wait_for(adapter.request_device(&wgpu::DeviceDescriptor::default())).unwrap();
+    let format = wgpu::TextureFormat::Rgba8Unorm;
+    let mut picture = Picture::new(&device, format, None);
+    let draw = |picture: &mut Picture, mode: DisplayMode| -> Vec<u32> {
+        let (w, h) = mode.output_size();
+        let target = device.create_texture(&wgpu::TextureDescriptor {
+            label: None,
+            size: wgpu::Extent3d { width: w as u32, height: h as u32, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let view = target.create_view(&wgpu::TextureViewDescriptor::default());
+        let padded = (w * 4).div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT as usize) * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT as usize;
+        let staging = device.create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size: (padded * h) as u64,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        picture.draw(&device, &queue, &mut encoder, &view, (w as u32, h as u32), (0.0, 0.0), mode, Warp::FLAT, false);
+        encoder.copy_texture_to_buffer(
+            target.as_image_copy(),
+            wgpu::TexelCopyBufferInfo {
+                buffer: &staging,
+                layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(padded as u32), rows_per_image: None },
+            },
+            wgpu::Extent3d { width: w as u32, height: h as u32, depth_or_array_layers: 1 },
+        );
+        queue.submit([encoder.finish()]);
+        staging.slice(..).map_async(wgpu::MapMode::Read, |r| r.unwrap());
+        device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+        let data = staging.slice(..).get_mapped_range().unwrap();
+        (0..h)
+            .flat_map(|y| (0..w).map(move |x| (y, x)))
+            .map(|(y, x)| {
+                let p = &data[y * padded + x * 4..][..4];
+                (p[0] as u32) << 16 | (p[1] as u32) << 8 | p[2] as u32
+            })
+            .collect()
+    };
+    // a frame of the panel's: stripes a tick wide, a ramp, and a mark in its last corner
+    let panel_frame = |seed: u32| {
+        RgbImage::from_fn(832, 288, |x, y| {
+            if x >= 824 && y >= 280 {
+                image::Rgb([255, 255, 255])
+            } else {
+                image::Rgb([((x * 3 + seed) % 256) as u8, if x % 2 == 0 { 255 } else { 0 }, ((y + seed) % 256) as u8])
+            }
+        })
+    };
+    let filtered = |filter: &mut dyn DisplayFilter, frame: &RgbImage| {
+        let (w, h) = filter.output_size();
+        let mut want = vec![0; w * h];
+        filter.render(frame, &mut want);
+        want
+    };
+    let lcd = DisplayMode::Lcd;
+    assert_eq!(lcd.output_size(), (LCD_WIDTH, LCD_HEIGHT));
+
+    // the frame arrives while the raw picture is shown, then the panel comes on
+    let first = panel_frame(0);
+    picture.upload(&queue, &first);
+    let raw = draw(&mut picture, DisplayMode::Raw);
+    assert_eq!(raw.len(), RAW_WIDTH * RAW_HEIGHT);
+    let shown = draw(&mut picture, lcd);
+    assert_eq!(picture.renderer(), "flat panel's picture");
+    let (worst, off) = compare(&filtered(&mut LcdFilter::default(), &first), &shown);
+    assert!(worst <= 1, "the panel coming on: worst {worst}, {off} off");
+    // its last corner is in the picture
+    assert_eq!(shown[LCD_WIDTH * LCD_HEIGHT - 1], 0xFFFFFF);
+
+    // a frame arriving while the panel is shown
+    let second = panel_frame(91);
+    picture.upload(&queue, &second);
+    let shown = draw(&mut picture, lcd);
+    let (worst, off) = compare(&filtered(&mut LcdFilter::default(), &second), &shown);
+    assert!(worst <= 1, "the panel shown: worst {worst}, {off} off");
+
+    // back to the raw picture: the last frame, not the one it had when the panel came on
+    let raw = draw(&mut picture, DisplayMode::Raw);
+    assert_eq!(picture.renderer(), "raw picture");
+    let (worst, off) = compare(&filtered(&mut RawFilter, &second), &raw);
+    assert!(worst <= 1, "the raw picture back: worst {worst}, {off} off");
+}

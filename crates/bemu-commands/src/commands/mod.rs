@@ -382,6 +382,10 @@ pub trait CommandTarget {
     fn has_file_system(&self) -> bool {
         cfg!(not(target_arch = "wasm32"))
     }
+    /// The host's monitor can be a flat panel (the LCD rendering): a web page holds a tube's.
+    fn has_flat_panel(&self) -> bool {
+        cfg!(not(target_arch = "wasm32"))
+    }
     /// The CSL script running, if any.
     fn csl_running(&self) -> bool {
         false

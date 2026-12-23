@@ -396,6 +396,38 @@ stays right); the number of seconds missed is printed when the window closes.
 See `src/psg.rs` for the mixing (CPC stereo wiring), the resampling and the
 known differences with the AY-3-8912.
 
+## Flat panel
+
+`--display lcd` (Video > Monitor > Rendering > LCD, or F9) shows the picture as a flat panel
+does behind what digitises a 15 kHz signal for it (a television's SCART input, a converter to
+HDMI, a capture rig), not as a tube:
+
+- Nothing is bent and nothing is hidden. The panel takes the window of the 625-line standard, 52
+  µs of each line and 288 lines, where a tube's plastic leaves about 48 µs and 272 lines to see:
+  the whole of what the Gate Array does not blank is in it (50 µs, 287 lines), with a strip of
+  the blanking beside and above it. Border effects go further out than on a CTM.
+- It is sampled by the panel's clock, not the CPC's: 768 samples for 832 sixteenths of a
+  microsecond. The finest pixels of mode 2 are a little narrower than a sample, so thin vertical
+  lines come out uneven.
+- It goes black when a frame is not the standard's. A single frame of 311 or 313 lines (a demo
+  changing its screen) is followed by 2.4 s of black, then the picture is back at once; frames
+  that stay at another length (55 Hz, no VSYNC at all) keep it black. An interlaced picture's two
+  fields are the standard. It is black for its first 2.4 s too.
+- An HSYNC in the middle of the screen is the black of its blanking, with a thin dim line 2 µs
+  into it (where the Gate Array's pulse to the monitor starts, or would: an HSYNC of 2 µs gives
+  the monitor no pulse, and still has its line); the lines around it stay in place (a CTM is
+  pulled by a pulse there). Measured on the capture of *Horny Bytes Lovers* at Revision 2026.
+
+The black is fitted on the capture of *Can Robots Take Control?* at Revision 2026: what the demo
+does on a CRTC 1 gives the capture's black screens, to a few frames. Four single frames of 311
+lines that the capture shows through are black here too: the panel is stricter than that rig. The
+captures themselves are cropped to about 48 µs and 270 lines; the panel here shows what a screen
+would. Not in the web page nor in the Android application, whose monitor is a tube's.
+
+```sh
+cargo run --release -- --display lcd --dsk demo.dsk
+```
+
 ## Video capture
 
 `--record <file>` records a video with sound through `ffmpeg` (which must be

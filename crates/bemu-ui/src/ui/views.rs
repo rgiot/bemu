@@ -1547,6 +1547,7 @@ pub(super) fn preferences(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &m
             ui.horizontal(|ui| {
                 for (id, label) in [
                     ("video-rendering-raw", "Raw"),
+                    ("video-rendering-lcd", "LCD"),
                     ("video-rendering-ctm", "CTM"),
                     ("video-rendering-krusty", "CTM Krusty"),
                     ("video-rendering-gt65", "GT64/65"),

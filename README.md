@@ -76,7 +76,7 @@ Built into the executable:
 
 ### Comfort
 
-CRT monitors drawn by the GPU (colour, green, grey, with curvature and afterglow), a menu bar and a command palette (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd>), symbolic or positional keyboard, and your last session restored at start.
+CRT monitors drawn by the GPU (colour, green, grey, with curvature and afterglow), a flat panel that goes black when a demo leaves 50 Hz, a menu bar and a command palette (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd>), symbolic or positional keyboard, and your last session restored at start.
 
 ## Screenshots
 

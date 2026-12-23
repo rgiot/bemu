@@ -244,6 +244,7 @@ screenshot-series-start,--screenshot DIR --every --from,added,
 video-start,--record,filled,
 video-record-live-toggle,--record-live,added,
 video-rendering-raw,--display; web setDisplay,filled,"WinAPE (colour / green), ACE"
+video-rendering-lcd,--display,added,
 video-rendering-ctm,--display; web setDisplay,filled,"WinAPE (colour / green), ACE"
 video-rendering-krusty,--display,added,
 video-rendering-gt65,--display; web setDisplay,filled,"WinAPE (colour / green), ACE"

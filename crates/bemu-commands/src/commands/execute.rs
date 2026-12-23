@@ -44,8 +44,9 @@ const PLATFORMS: [(&str, CpcModel); 6] = [
     ("gx4000", CpcModel::Gx4000),
 ];
 
-const RENDERINGS: [(&str, DisplayMode); 7] = [
+const RENDERINGS: [(&str, DisplayMode); 8] = [
     ("raw", DisplayMode::Raw),
+    ("lcd", DisplayMode::Lcd),
     ("ctm", DisplayMode::Crt(CrtProfile::Ctm644)),
     ("krusty", DisplayMode::Crt(CrtProfile::CtmKrusty)),
     ("gt65", DisplayMode::Crt(CrtProfile::Gt65)),
@@ -936,6 +937,34 @@ mod archive_test {
         fn settings_mut(&mut self) -> Option<&mut HostSettings> {
             Some(&mut self.1)
         }
+    }
+
+    /// The flat panel is one of the renderings, between the raw picture and the tubes for F9;
+    /// it has no glass to curve.
+    #[test]
+    fn the_flat_panel_is_a_rendering() {
+        let mut host = Host(Mb::default(), HostSettings::default());
+        host.1.curvature = 0.0;
+        let run = |id: &str, host: &mut Host| Command::new(id).unwrap().execute(host).unwrap();
+        run("video-rendering-raw", &mut host);
+        assert!(!state("video-rendering-lcd", &host).checked);
+        run("video-rendering-next", &mut host);
+        assert_eq!(host.1.display, DisplayMode::Lcd);
+        assert!(state("video-rendering-lcd", &host).checked);
+        assert_eq!(host.1.curvature, 0.0);
+        run("video-rendering-next", &mut host);
+        assert_eq!(host.1.display, DisplayMode::Crt(CrtProfile::Ctm644));
+        run("video-rendering-lcd", &mut host);
+        assert_eq!(host.1.display, DisplayMode::Lcd);
+        assert_eq!(host.1.display.monitor().model_name(), "LCD");
+        // every rendering of the menu has its command, and F9 goes through them all
+        let mut mode = DisplayMode::Raw;
+        for _ in 0..RENDERINGS.len() {
+            let (name, _) = RENDERINGS.iter().find(|(_, m)| *m == mode).expect("a rendering");
+            assert!(crate::commands::spec(&format!("video-rendering-{name}")).is_some(), "{name}");
+            mode = mode.next();
+        }
+        assert_eq!(mode, DisplayMode::Raw);
     }
 
     /// A demo released as a zip of its 3.5" and 3" discs: the first one goes in, the menu lists
