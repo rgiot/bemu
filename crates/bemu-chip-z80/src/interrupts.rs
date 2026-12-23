@@ -3,7 +3,7 @@
 //! interrupt and its three modes, the NMI.
 
 use super::*;
-use crate::z80::tstates;
+use crate::tstates;
 
 /// Everything that is related to interruptions
 impl Z80 {

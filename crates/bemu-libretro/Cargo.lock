@@ -396,22 +396,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "bemu-chip-z80"
+version = "0.1.0"
+dependencies = [
+ "bemu-base",
+ "cpclib-asm",
+ "cpclib-tokens",
+ "num",
+ "serde",
+ "smallvec",
+]
+
+[[package]]
 name = "bemu-chips"
 version = "0.1.0"
 dependencies = [
  "bemu-base",
+ "bemu-chip-z80",
  "bemu-input",
  "bemu-media",
  "cpclib",
- "cpclib-asm",
  "cpclib-cpr",
  "cpclib-disc",
- "cpclib-tokens",
  "delegate",
- "num",
  "postcard",
  "serde",
- "smallvec",
  "ym2149",
 ]
 

@@ -67,8 +67,8 @@ fn the_buses_in_one_operation_are_the_pins_one_at_a_time() {
 
 #[test]
 fn test_registers() {
-    let mut a = crate::z80::Register8::default();
-    let mut b = crate::z80::Register8::default();
+    let mut a = crate::Register8::default();
+    let mut b = crate::Register8::default();
 
     a.set(1);
     b.set(2);
@@ -423,7 +423,7 @@ fn test_byte_FetchOpcode_prefix(cpu: &mut Z80, byte1: u8, byte2: u8) {
 
 #[test]
 fn registers_operation() {
-    let mut r16 = crate::z80::Register16::default();
+    let mut r16 = crate::Register16::default();
     assert_eq!(r16.value(), 0);
 
     r16.set(0xffff);

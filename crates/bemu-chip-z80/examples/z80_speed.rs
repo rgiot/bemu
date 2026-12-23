@@ -1,12 +1,12 @@
 //! Speed of the Z80 alone: a RAM and a /WAIT high one T-state in four (as the Gate Array's
 //! READY), running a loop that mixes the instruction families, for a number of T-states:
-//! `cargo run --release -p bemu-chips --example z80_speed -- [millions of T-states]`
+//! `cargo run --release -p bemu-chip-z80 --example z80_speed -- [millions of T-states]`
 //!
 //! It prints the nanoseconds per T-state and a hash of the registers and of the RAM at the end:
 //! the same run gives the same hash, whatever is done to make the core faster.
 
 use bemu_base::chip::*;
-use bemu_chips::z80::{Z80Pin, Z80};
+use bemu_chip_z80::{Z80Pin, Z80};
 use std::time::Instant;
 
 const PROGRAM: &str = "

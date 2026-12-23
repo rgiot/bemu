@@ -241,7 +241,7 @@ mod test {
     use cpclib_asm::preamble::{DataAccess, Expr, FlagTest, ListingElement, Mnemonic, Token};
 
     use super::*;
-    use crate::z80::{
+    use crate::{
         AddressSource, Arg, DataDestination, DataSource, MemptrOnRead, PostRead, Reg16, Reg8,
         StackDelta,
     };
@@ -277,7 +277,7 @@ mod test {
 
     /// The operand of cpclib's token that `arg` stands for, with these operand bytes.
     fn resolved(arg: Arg, bytes: [u8; 2]) -> Option<DataAccess> {
-        use crate::z80::decoder::{Bytes, Operands};
+        use crate::decoder::{Bytes, Operands};
         use cpclib_asm::preamble::{
             BinaryOperation, IndexRegister16, IndexRegister8, Register16, Register8,
         };
@@ -352,7 +352,7 @@ mod test {
                 for &low in &first_bytes {
                     for high in [0x00, 0x01, 0x7f, 0x80, 0xc3, 0xff] {
                         let bytes = [low, high];
-                        let token = crate::z80::decoder::with_operands(prefix, opcode, bytes);
+                        let token = crate::decoder::with_operands(prefix, opcode, bytes);
                         assert_eq!(
                             (
                                 Some(&info.mnemonic),
@@ -375,7 +375,7 @@ mod test {
         for prefix in OpcodePrefix::ALL {
             for opcode in 0..=255u8 {
                 let info = prefix.opcode_information(opcode);
-                let token = crate::z80::decoder::template(prefix, opcode);
+                let token = crate::decoder::template(prefix, opcode);
                 let context = format!("{prefix:?} {opcode:#04x} {token:?}");
                 assert_eq!((info.prefix, info.opcode), (prefix, opcode), "{context}");
 

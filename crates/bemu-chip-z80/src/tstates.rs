@@ -184,7 +184,7 @@ mod tests {
     /// The table `build.rs` writes is what the cycle lists give, for every instruction.
     #[test]
     fn the_generated_table_is_the_cycle_lists() {
-        use crate::z80::cycles;
+        use crate::cycles;
         for prefix in OpcodePrefix::ALL {
             for op in 0..=255u8 {
                 for (taken, repeat) in [(false, false), (true, false), (false, true), (true, true)] {

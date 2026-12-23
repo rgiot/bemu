@@ -1,0 +1,32 @@
+# The Z80 of a CPC, on its own: its pins on every T-state, its instructions (decoded from
+# cpclib's tokens into tables written at build time), its interrupts. bemu-chips re-exports it
+# as `bemu_chips::z80`, next to the other chips.
+[package]
+name = "bemu-chip-z80"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[dependencies]
+bemu-base = { path = "../bemu-base" }
+num = "0.4.0"
+# the chip's state, saved in a snapshot's BEMU chunk and in the rewind checkpoints
+serde = { version = "1", features = ["derive"] }
+# the bytes of a disassembled instruction
+smallvec = "1.6.1"
+
+# the Z80's instructions as cpclib's tokens (its disassembler)
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+cpclib-tokens = { path = "../../../rust.cpcdemotools/cpclib-tokens" }
+cpclib-asm = { path = "../../../rust.cpcdemotools/cpclib-asm", default-features = false, features = ["colored_errors", "hfe"] }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+cpclib-tokens = { path = "../../../rust.cpcdemotools/cpclib-tokens", default-features = false }
+cpclib-asm = { path = "../../../rust.cpcdemotools/cpclib-asm", default-features = false }
+
+# build.rs compiles the Z80's own description of its instructions (src/opcodes.rs, decoder.rs,
+# opcode_build.rs), made of cpclib's tokens, to write its tables as constants
+[build-dependencies]
+serde = { version = "1", features = ["derive"] }
+cpclib-tokens = { path = "../../../rust.cpcdemotools/cpclib-tokens" }

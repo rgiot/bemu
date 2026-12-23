@@ -6,11 +6,11 @@
 
 use bemu_base::chip::*;
 
-use crate::z80::arithmetic::set_bit;
-use crate::z80::opcodes::*;
-use crate::z80::registers::*;
-use crate::z80::registers_identifiers::*;
-use crate::z80::states::*;
+use crate::arithmetic::set_bit;
+use crate::opcodes::*;
+use crate::registers::*;
+use crate::registers_identifiers::*;
+use crate::states::*;
 
 use std::fmt::Debug;
 use std::ops::BitAnd;
@@ -281,7 +281,7 @@ pub struct Z80 {
     pub(crate) refresh_addr: u16,
 
     /// Information for the current opcode - Setup after fetching the very first byte
-    #[serde(with = "crate::z80::states::opcode_key")]
+    #[serde(with = "crate::states::opcode_key")]
     pub(crate) opcode_information: Option<&'static OpcodeInformation>,
 
     /// Some instruction using ix and read & write need to have a correction of timing
