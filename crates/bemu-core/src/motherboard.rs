@@ -2,6 +2,7 @@ use smallvec::*;
 
 use bemu_base::chip::*;
 use bemu_base::counter::*;
+use bemu_chips::asic::AsicPin;
 use bemu_chips::crtc::*;
 use bemu_chips::z80::DisassembledInstruction;
 use bemu_chips::expansion::{LargeRamExpansion, LargeRamExpansionPin, RamBankExpansion};
@@ -1578,14 +1579,16 @@ impl<V: VideoChips> Board<V> {
             // the bus carries the vector of the interrupt's source, the CPC+'s ASIC (it saw the
             // acknowledge begin on the Z80's pins, see `Asic::watch_bus`) or a card, or floats.
             // The Z80 reads it in its T2.
-            let byte = match self.video.plus_asic() {
-                Some(asic) => asic.vector(),
-                None => self
-                    .expansion_port
-                    .as_ref()
-                    .and_then(|port| port.driven_byte(ExpansionPin::D0))
-                    .unwrap_or(0xff),
-            };
+            let byte = self
+                .video
+                .plus_asic()
+                .and_then(|asic| asic.driven_byte(AsicPin::D0))
+                .or_else(|| {
+                    self.expansion_port
+                        .as_ref()
+                        .and_then(|port| port.driven_byte(ExpansionPin::D0))
+                })
+                .unwrap_or(0xff);
             self.cpu.set_data_on_pins(byte);
         } else if self.cpu_request_byte_input() {
             self.memory_read_served = false;
@@ -1930,21 +1933,28 @@ impl<V: VideoChips> Board<V> {
                 .expansion_port
                 .as_ref()
                 .is_none_or(|port| port.get_pin(ExpansionPin::Neg_INT));
-            let dma = self.video.plus_asic().is_some_and(|asic| asic.dma_interrupt());
+            // (the CPC+ ASIC's own /INT pin: its DMA channels)
+            let asic_int_n = self
+                .video
+                .plus_asic()
+                .is_none_or(|asic| asic.get_pin(AsicPin::Neg_INT));
             // (a card that loads the wire makes the Gate Array's pull late for the Z80)
             let late = self
                 .expansion_port
                 .as_ref()
                 .is_some_and(|port| port.interrupt_is_late());
             let ga = self.video.ga_int_n() || late;
-            Some(ga && card && !dma)
+            Some(ga && card && asic_int_n)
         } else {
             None
         };
         // GA-sourced: its own clock/interrupt lines, to CPU and CRTC.
         if ga_changed {
             // (/WAIT is wired: the CPC+ ASIC pulls it too, see `Asic::watch_io`)
-            let asic_wait_n = !self.video.plus_asic().is_some_and(|asic| asic.holds_io());
+            let asic_wait_n = self
+                .video
+                .plus_asic()
+                .is_none_or(|asic| asic.get_pin(AsicPin::Neg_WAIT));
             let (phi, ready) = (self.video.ga_phi(), self.video.ga_ready());
             let int_n = int_n.unwrap_or_else(|| self.video.ga_int_n());
             bemu_base::set_pins!(&mut self.cpu, Z80Pin;

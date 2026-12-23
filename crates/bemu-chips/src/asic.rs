@@ -9,7 +9,7 @@
 //! "Extra CPC Plus Hardware Information" (tests on a real 6128+), Quasar CPC's ASIC articles
 //! (OffseT, SNN, Zik).
 
-use bemu_base::chip::{Chip, ReadDataChip};
+use bemu_base::chip::{Chip, PinsBuffer, ReadDataChip};
 
 use crate::memory::Bank;
 use crate::z80::{Z80Pin, Z80};
@@ -284,18 +284,84 @@ pub struct Asic {
     /// [`Self::watch_io`]).
     #[serde(default)]
     dma_us_latched: Option<u8>,
-    /// The hold began or ended on the Z80's last clock: the PPI's select changes with no change
-    /// on the Z80's pins.
-    #[serde(default)]
-    io_hold_changed: bool,
     /// The Z80's control and address pins as the ASIC sampled them on the Z80's last clock
     /// (see [`Self::watch_bus`]): all high until it first sees them.
     #[serde(default = "idle_z80_bus")]
     z80_bus: u64,
-    /// The interrupt vector the ASIC drives on the data bus during an acknowledge (see
-    /// [`Self::vector`]).
-    #[serde(default)]
-    vector: u8,
+    /// Its own output pins (see [`AsicPin`]): the vector on D0-D7, /INT, /WAIT.
+    #[serde(default = "idle_pins")]
+    pins: PinsBuffer,
+}
+
+/// The ASIC's own outputs, as pins. (Its inputs are the Z80's pins, which it samples on each of
+/// the Z80's clocks: see [`Asic::watch_bus`] and [`Asic::watch_io`]. The Gate Array, the CRTC
+/// and the PPI of a CPC+ are inside the same chip and keep their own pin words.)
+#[allow(non_camel_case_types)]
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+#[repr(u64)]
+pub enum AsicPin {
+    /// D0-D7: driven during an interrupt acknowledge only (the vector).
+    D0 = 1 << 0,
+    D1 = 1 << 1,
+    D2 = 1 << 2,
+    D3 = 1 << 3,
+    D4 = 1 << 4,
+    D5 = 1 << 5,
+    D6 = 1 << 6,
+    D7 = 1 << 7,
+    /// Low while a DMA channel requests an interrupt (wired with the Gate Array's /INT).
+    Neg_INT = 1 << 8,
+    /// Low while the ASIC holds an I/O cycle to its PPI (wired with the Gate Array's READY).
+    Neg_WAIT = 1 << 9,
+}
+
+impl From<AsicPin> for u64 {
+    #[inline(always)]
+    fn from(pin: AsicPin) -> Self {
+        pin as u64
+    }
+}
+
+/// /INT and /WAIT high: nothing asked, nothing held.
+fn idle_pins() -> PinsBuffer {
+    const IDLE: u64 = AsicPin::Neg_INT as u64 | AsicPin::Neg_WAIT as u64;
+    PinsBuffer(IDLE, IDLE)
+}
+
+impl Chip for Asic {
+    type PinType = AsicPin;
+
+    #[inline(always)]
+    fn pins_buffer_mut(&mut self) -> &mut PinsBuffer {
+        &mut self.pins
+    }
+
+    #[inline(always)]
+    fn pins_buffer(&self) -> &PinsBuffer {
+        &self.pins
+    }
+
+    /// /INT and /WAIT always; D0-D7 during an interrupt acknowledge (/M1 and /IORQ low on the
+    /// Z80's pins as the ASIC last sampled them).
+    #[inline(always)]
+    fn driven_pins(&self) -> u64 {
+        const ACKNOWLEDGE: u64 = Z80Pin::Neg_M1 as u64 | Z80Pin::Neg_IORQ as u64;
+        const D: u64 = 0xff;
+        !D | if self.z80_bus & ACKNOWLEDGE == 0 { D } else { 0 }
+    }
+
+    /// The ASIC has no clock of its own on the board: it works on the Z80's clocks
+    /// ([`Asic::watch_bus`], [`Asic::watch_io`]) and on the CRTC's characters
+    /// ([`Asic::microsecond`]), which the chip it is a part of gives it.
+    fn must_execute_tick(&self) -> bool {
+        false
+    }
+
+    fn execute_tick(&mut self) {}
+
+    fn reset(&mut self) {
+        Asic::reset(self);
+    }
 }
 
 impl Default for Asic {
@@ -329,9 +395,8 @@ impl Default for Asic {
             io_hold_seen_busy: false,
             iorq_seen: false,
             dma_us_latched: None,
-            io_hold_changed: false,
             z80_bus: idle_z80_bus(),
-            vector: 0,
+            pins: idle_pins(),
         }
     }
 }
@@ -425,6 +490,8 @@ impl Asic {
     /// PSG go between the two clocks. Latched, each of dma's 32708 holds starts and ends on the
     /// clock it did when the board stopped the Z80 on that T1 (the cheat this replaces).
     pub fn watch_io(&mut self, iorq_n: bool, m1_n: bool, a11: bool) {
+        // (a clock of the Z80: the levels before it, for `io_hold_changed`)
+        self.save_pins_state();
         let starts = !iorq_n && !self.iorq_seen && m1_n && !a11;
         self.iorq_seen = !iorq_n;
         let us = self.dma_us_latched;
@@ -450,18 +517,28 @@ impl Asic {
         } else if held {
             self.io_hold_ticks = 0;
         }
-        self.io_hold_changed = hold != held;
+        self.set_pin(AsicPin::Neg_WAIT, !hold);
     }
 
-    /// The hold of an I/O cycle began or ended on the Z80's last clock (see [`Self::holds_io`]).
+    /// /WAIT moved on the Z80's last clock: the hold of an I/O cycle began or ended (see
+    /// [`Self::holds_io`]).
+    #[inline(always)]
     pub fn io_hold_changed(&self) -> bool {
-        self.io_hold_changed
+        (self.pins.0 ^ self.pins.1) & AsicPin::Neg_WAIT as u64 != 0
     }
 
-    /// The ASIC holds an I/O cycle to its PPI (/WAIT low): the PPI, a part of the ASIC on a
-    /// CPC+, is not selected until it lets the cycle go.
+    /// The ASIC holds an I/O cycle to its PPI (its /WAIT pin low): the PPI, a part of the ASIC
+    /// on a CPC+, is not selected until it lets the cycle go.
+    #[inline(always)]
     pub fn holds_io(&self) -> bool {
-        self.io_hold_ticks != 0
+        !self.get_pin(AsicPin::Neg_WAIT)
+    }
+
+    /// /INT follows the DMA channels' requests.
+    #[inline]
+    fn drive_int(&mut self) {
+        let requested = self.dma_interrupts != 0;
+        self.set_pin(AsicPin::Neg_INT, !requested);
     }
 
     /// A LOAD holds the PSG in this microsecond of the DMA's line or a later one.
@@ -486,9 +563,10 @@ impl Asic {
         self.dma_end += PSG_ACCESS_FIRST_US;
     }
 
-    /// A DMA channel requests an interrupt.
+    /// A DMA channel requests an interrupt (the /INT pin low).
+    #[inline(always)]
     pub fn dma_interrupt(&self) -> bool {
-        self.dma_interrupts != 0
+        !self.get_pin(AsicPin::Neg_INT)
     }
 
     /// PRI: the line of the programmable raster interrupt (0: none, the Gate Array's).
@@ -529,8 +607,8 @@ impl Asic {
     ///   memory read or write, an I/O (see [`Self::bus_cycle`]). A refresh (/RFSH low) and an
     ///   acknowledge (/IORQ with /M1) are not cycles to it;
     /// - an acknowledge begins when /IORQ falls with /M1 low: the ASIC works out its vector
-    ///   then, from the address bus (the Z80's PC) and the cycles before, and drives it on the
-    ///   data bus (see [`Self::vector`]);
+    ///   then, from the address bus (the Z80's PC) and the cycles before, and drives it on its
+    ///   D0-D7 until /IORQ rises (see [`AsicPin`] and [`Chip::driven_byte`]);
     /// - an I/O to the CRTC's select register (A14, A9 and A8 low) ends: the lock hears the
     ///   byte, the Z80's for an OUT, `bus_value` (what the ASIC itself puts on the bus, see
     ///   `AsicVideo::bus_value`) for an IN.
@@ -552,7 +630,9 @@ impl Asic {
         let fell = before & !now;
         let mut lock_changed = false;
         if fell & IORQ != 0 && now & M1 == 0 {
-            self.vector = self.acknowledge(now & Z80Pin::A13 as u64 != 0);
+            // (driven from now until /IORQ rises: see `driven_pins`)
+            let vector = self.acknowledge(now & Z80Pin::A13 as u64 != 0);
+            self.set_byte_on_pins(AsicPin::D0, vector);
         }
         if rose & MREQ != 0 && before & RFSH != 0 {
             let opcode = before & M1 == 0;
@@ -570,11 +650,6 @@ impl Asic {
         lock_changed
     }
 
-    /// The vector the ASIC drives on the data bus during the acknowledge it last saw begin
-    /// (see [`Self::watch_bus`] and [`Self::acknowledge`]).
-    pub fn vector(&self) -> u8 {
-        self.vector
-    }
 
     /// The Gate Array's interrupt request, sampled outside the acknowledge cycles (the Gate
     /// Array drops it as soon as the acknowledge begins).
@@ -635,6 +710,8 @@ impl Asic {
                 None => 6,
             }
         };
+        // (a DMA request the acknowledge cleared lets /INT go)
+        self.drive_int();
         (self.ivr & 0xf8) | source
     }
 
@@ -718,6 +795,7 @@ impl Asic {
                         self.dma_interrupts &= !(1 << channel);
                     }
                 }
+                self.drive_int();
             }
             _ => {}
         }
@@ -827,6 +905,7 @@ impl Asic {
                 self.dma_interrupts |= 1 << channel;
             }
         }
+        self.drive_int();
         self.dma_us = None;
         self.psg_busy = 0;
         self.psg_busy_first = 0;
@@ -1028,6 +1107,7 @@ impl Asic {
                 dma.enabled = false;
             }
         }
+        self.drive_int();
     }
 }
 
@@ -1865,9 +1945,12 @@ mod test {
     fn acknowledge(asic: &mut Asic, cpu: &mut Z80, pc: u16) -> u8 {
         use Z80Pin::*;
         z80_clock(asic, cpu, &[Neg_M1], pc, 0xff);
+        assert_eq!(asic.driven_byte(AsicPin::D0), None, "not before /IORQ");
         z80_clock(asic, cpu, &[Neg_M1, Neg_IORQ], pc, 0xff);
+        let vector = asic.driven_byte(AsicPin::D0).expect("the ASIC drives its vector");
         z80_clock(asic, cpu, &[], pc, 0xff);
-        asic.vector()
+        assert_eq!(asic.driven_byte(AsicPin::D0), None, "nor after it");
+        vector
     }
 
     #[test]
