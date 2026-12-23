@@ -224,7 +224,6 @@ impl Z80Flags {
     pub fn is_off(&self, byte: u8) -> bool {
         !self.is_on(byte)
     }
-
 }
 
 #[derive(Debug, PartialEq, Clone, Copy, Default, serde::Serialize, serde::Deserialize)]
@@ -264,7 +263,7 @@ pub struct Z80 {
     /// the X and Y flags of BIT n,(HL) (its high byte) and as the base CPI
     /// and CPD step. Kept apart from `wz`, which this core also uses to
     /// hold operands and data in the middle of an instruction; set by
-    /// `memptr_before` and `memptr_after` from the instruction executed.
+    /// `memptr_on_read` and `memptr_after` from the instruction executed (`memptr.rs`).
     memptr: u16,
 
     pub i: Register8,

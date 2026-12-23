@@ -576,8 +576,9 @@ mod test {
     #[test]
     fn the_shifts_are_their_flag_by_flag_chains() {
         type Shift = fn(u8, u8) -> (u8, u8);
+        type Reference = fn(&mut u8, bool) -> bool;
         // (the function, the shift `arithmetic.rs` had, given the value and the carry)
-        let shifts: [(&str, Shift, fn(&mut u8, bool) -> bool); 8] = [
+        let shifts: [(&str, Shift, Reference); 8] = [
             ("RLC", rlc, |v, _| flag_by_flag::rlc(v)),
             ("RRC", rrc, |v, _| flag_by_flag::rrc(v)),
             ("RL", rl, flag_by_flag::rla),
@@ -600,7 +601,7 @@ mod test {
         }
         // the accumulator's own: RLCA and RRCA through `Register8::rlc` and `rrc`, RLA and RRA
         // through the carry
-        let rotates: [(&str, Shift, fn(&mut u8, bool) -> bool); 4] = [
+        let rotates: [(&str, Shift, Reference); 4] = [
             ("RLCA", rlca, |v, _| flag_by_flag::rlc(v)),
             ("RLA", rla, flag_by_flag::rla),
             ("RRCA", rrca, |v, _| flag_by_flag::rrc(v)),

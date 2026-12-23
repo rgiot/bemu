@@ -155,7 +155,6 @@ impl MCycle {
             MCycle::InterruptM1(TState::T1)
         }
     }
-
 }
 
 impl MCycle {
