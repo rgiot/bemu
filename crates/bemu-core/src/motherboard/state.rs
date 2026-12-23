@@ -126,6 +126,7 @@ impl<V: VideoChips> Board<V> {
             replaying: _,
             precision: _,
             quarters_run: _,
+            psg_bus: _,
             video_read,
         } = saved;
         if let (Some(deck), Some((index, remaining, high, playing, spun, coasting))) =

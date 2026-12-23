@@ -207,6 +207,10 @@ pub struct Board<V: VideoChips> {
     /// `quarter.rs`): the T-states that were not stepped on the ticks.
     #[serde(skip)]
     quarters_run: u64,
+    /// What the PSG's bus was last settled on, for the stepper on the Z80's clock (see
+    /// `quarter::PsgBus`).
+    #[serde(skip)]
+    psg_bus: quarter::PsgBus,
 }
 
 /// What runs at an instruction boundary chosen by its address: [`Motherboard::on_pc`].
@@ -291,6 +295,7 @@ impl<V: VideoChips> Default for Board<V> {
             replaying: false,
             precision: Precision::from_env(),
             quarters_run: 0,
+            psg_bus: Default::default(),
         };
         motherboard.stabilize_run();
         motherboard
@@ -1282,76 +1287,7 @@ impl<V: VideoChips> Board<V> {
         // (the CRTC counts its phase inside the character from its own CCLK pin)
         self.video.crtc_mut().clock_ticked();
         if self.video.crtc().is_activated() {
-            let cards = self.sound_cards_fitted();
-            let mut extra = if cards {
-                self.expansion_sound()
-            } else {
-                [0.0; 2]
-            };
-            if let Some(printer) = &mut self.printer_port {
-                printer.advance_us();
-                self.ppi.set_pin(PpiPin::B6, printer.get_pin(PrinterPin::BUSY));
-            }
-            if let Some(tape) = &mut self.tape {
-                // the cassette motor relay is port C's bit 4, the head's level port B's bit 7
-                let motor = self.ppi.get_pin(PpiPin::C4);
-                tape.advance_us(motor);
-                self.ppi.set_pin(PpiPin::B7, tape.level());
-                // the deck of a 464 (or 464 Plus): what the head reads is heard on the speaker while it runs
-                if self.model.has_tape_on_speaker() && !self.tape_speaker_off {
-                    if tape.running() {
-                        let level = if tape.level() { TAPE_VOLUME } else { -TAPE_VOLUME };
-                        extra[0] += level;
-                        extra[1] += level;
-                    }
-                    self.psg.set_extra_sound(extra, if cards { 0.5 } else { 1.0 });
-                } else if cards {
-                    self.psg.set_extra_sound(extra, 0.5);
-                }
-            } else if cards {
-                self.psg.set_extra_sound(extra, 0.5);
-            }
-            if let Some(recorder) = self.tape_recorder.as_mut().filter(|_| !self.replaying) {
-                // the cassette write line is port C's bit 5
-                recorder.advance_us(self.ppi.get_pin(PpiPin::C4), self.ppi.get_pin(PpiPin::C5));
-            }
-            self.us += 1;
-            if let Some(from) = self.trace_pc_from {
-                if self.us >= from && self.us < self.trace_pc_to {
-                    let pc = self.cpu.pc();
-                    if (i32::from(pc) - i32::from(self.last_traced_pc)).abs() > self.trace_pc_min {
-                        eprintln!(
-                            "PC {} {:04X} sp={:04X}",
-                            self.us,
-                            pc,
-                            self.cpu.reg16(Reg16::Sp).value()
-                        );
-                    }
-                    self.last_traced_pc = pc;
-                }
-            }
-            // a register access present on the character clock edge is taken before the character
-            // is processed (an OUTI's I/O, from the start of its microsecond, counts for it) on the
-            // chips that take the wrap back (CRTC 1); the others take it with the character
-            // (see `CrtcChip::takes_edge_write_before_character`)
-            {
-                let crtc = self.video.crtc_mut();
-                if crtc.takes_edge_write_before_character() && crtc.must_execute_tick() {
-                    crtc.execute_tick();
-                }
-            }
-            self.video.wire_asic_crtc();
-            self.video.crtc_mut().tick(); // Virtually uses 16 cycles
-            // the CPC+: raster interrupt, DMA, split (the DMA reads the base 64K)
-            if let Some((asic, crtc)) = self.video.plus_asic_and_crtc() {
-                let (psg, memory) = (&mut self.psg, &self.memory);
-                let raster = asic.microsecond(crtc, psg, |address| {
-                    memory.read(address, &MemoryConfig::default(), None)
-                });
-                if raster {
-                    self.video.raise_raster_interrupt();
-                }
-            }
+            self.microsecond();
         } else {
             let crtc = self.video.crtc_mut();
             if crtc.must_execute_tick() {
@@ -1447,35 +1383,7 @@ impl<V: VideoChips> Board<V> {
         let ga_output = (self.video.rgb_levels(), self.video.sync());
 
         // the Gate Array
-        {
-            // the RAM puts a video byte out when the video /CAS falls (the address bit 0 is
-            // CCLK: low for the first byte of a character, high for the second); a write of the
-            // Z80 comes on its own /CAS (the Gate Array's /MWE, see `handle_write_access`), never
-            // between the two
-            if let Some(second) = self.video.video_fetch() {
-                let address = self.video.crtc().get_address_from_pins() & !1 | u16::from(second);
-                self.video_read = self.read_video_ram_byte(address);
-            }
-            let video = self.video_read;
-            let cpu = &self.cpu;
-            let ga = self.video.ga_mut();
-            sync_pins(
-                cpu,
-                &[Z80Pin::Neg_M1, Z80Pin::Neg_IORQ, Z80Pin::Neg_RD, Z80Pin::Neg_MREQ, Z80Pin::A15, Z80Pin::A14],
-                ga,
-                &[GaPin::Neg_M1, GaPin::Neg_IORQ, GaPin::Neg_RD, GaPin::Neg_MREQ, GaPin::A15, GaPin::A14],
-            );
-            // the 74LS244 puts the Z80's byte on the RAM's side of the bus while the Gate Array
-            // enables it; the RAM's (video) byte is there otherwise
-            let bus = if ga.get_pin(GaPin::Neg_244E) {
-                video
-            } else {
-                cpu.get_data_from_pins()
-            };
-            ga.set_byte_on_pins(GaPin::D0, bus);
-            // (the CRTC's lines: from its pins, see `VideoChips::clock_ga`)
-            self.video.clock_ga();
-        }
+        self.clock_gate_array(true);
 
         // the INT wire, loaded by the cards: the Z80 sees the Gate Array pull it later
         if let Some(port) = &mut self.expansion_port {
@@ -1489,10 +1397,130 @@ impl<V: VideoChips> Board<V> {
         ga_output
     }
 
+    /// One period of the Gate Array: the video byte the RAM puts out, the Z80's pins and the
+    /// bus on its own, its clock. `z80_moved`: the Z80's control pins may have moved since the
+    /// period before (they do on a T-state and on the fall of its clock only).
+    #[inline(always)]
+    pub(super) fn clock_gate_array(&mut self, z80_moved: bool) {
+        // the RAM puts a video byte out when the video /CAS falls (the address bit 0 is
+        // CCLK: low for the first byte of a character, high for the second); a write of the
+        // Z80 comes on its own /CAS (the Gate Array's /MWE, see `handle_write_access`), never
+        // between the two
+        if let Some(second) = self.video.video_fetch() {
+            let address = self.video.crtc().get_address_from_pins() & !1 | u16::from(second);
+            self.video_read = self.read_video_ram_byte(address);
+        }
+        let video = self.video_read;
+        let cpu = &self.cpu;
+        let ga = self.video.ga_mut();
+        if z80_moved {
+            sync_pins(
+                cpu,
+                &[Z80Pin::Neg_M1, Z80Pin::Neg_IORQ, Z80Pin::Neg_RD, Z80Pin::Neg_MREQ, Z80Pin::A15, Z80Pin::A14],
+                ga,
+                &[GaPin::Neg_M1, GaPin::Neg_IORQ, GaPin::Neg_RD, GaPin::Neg_MREQ, GaPin::A15, GaPin::A14],
+            );
+        }
+        // the 74LS244 puts the Z80's byte on the RAM's side of the bus while the Gate Array
+        // enables it; the RAM's (video) byte is there otherwise
+        let bus = if ga.get_pin(GaPin::Neg_244E) {
+            video
+        } else {
+            cpu.get_data_from_pins()
+        };
+        ga.set_byte_on_pins(GaPin::D0, bus);
+        // (the CRTC's lines: from its pins, see `VideoChips::clock_ga`)
+        self.video.clock_ga();
+    }
+
+    /// What the board does once a microsecond, on the CRTC's character clock: the printer, the
+    /// tape and its recorder advance, the CRTC does its character, the CPC+'s ASIC its
+    /// microsecond.
+    #[inline(always)]
+    pub(super) fn microsecond(&mut self) {
+        let cards = self.sound_cards_fitted();
+        let mut extra = if cards {
+            self.expansion_sound()
+        } else {
+            [0.0; 2]
+        };
+        if let Some(printer) = &mut self.printer_port {
+            printer.advance_us();
+            self.ppi.set_pin(PpiPin::B6, printer.get_pin(PrinterPin::BUSY));
+        }
+        if let Some(tape) = &mut self.tape {
+            // the cassette motor relay is port C's bit 4, the head's level port B's bit 7
+            let motor = self.ppi.get_pin(PpiPin::C4);
+            tape.advance_us(motor);
+            self.ppi.set_pin(PpiPin::B7, tape.level());
+            // the deck of a 464 (or 464 Plus): what the head reads is heard on the speaker while it runs
+            if self.model.has_tape_on_speaker() && !self.tape_speaker_off {
+                if tape.running() {
+                    let level = if tape.level() { TAPE_VOLUME } else { -TAPE_VOLUME };
+                    extra[0] += level;
+                    extra[1] += level;
+                }
+                self.psg.set_extra_sound(extra, if cards { 0.5 } else { 1.0 });
+            } else if cards {
+                self.psg.set_extra_sound(extra, 0.5);
+            }
+        } else if cards {
+            self.psg.set_extra_sound(extra, 0.5);
+        }
+        if let Some(recorder) = self.tape_recorder.as_mut().filter(|_| !self.replaying) {
+            // the cassette write line is port C's bit 5
+            recorder.advance_us(self.ppi.get_pin(PpiPin::C4), self.ppi.get_pin(PpiPin::C5));
+        }
+        self.us += 1;
+        if let Some(from) = self.trace_pc_from {
+            if self.us >= from && self.us < self.trace_pc_to {
+                let pc = self.cpu.pc();
+                if (i32::from(pc) - i32::from(self.last_traced_pc)).abs() > self.trace_pc_min {
+                    eprintln!(
+                        "PC {} {:04X} sp={:04X}",
+                        self.us,
+                        pc,
+                        self.cpu.reg16(Reg16::Sp).value()
+                    );
+                }
+                self.last_traced_pc = pc;
+            }
+        }
+        // a register access present on the character clock edge is taken before the character
+        // is processed (an OUTI's I/O, from the start of its microsecond, counts for it) on the
+        // chips that take the wrap back (CRTC 1); the others take it with the character
+        // (see `CrtcChip::takes_edge_write_before_character`)
+        {
+            let crtc = self.video.crtc_mut();
+            if crtc.takes_edge_write_before_character() && crtc.must_execute_tick() {
+                crtc.execute_tick();
+            }
+        }
+        self.video.wire_asic_crtc();
+        self.video.crtc_mut().tick(); // Virtually uses 16 cycles
+        // the CPC+: raster interrupt, DMA, split (the DMA reads the base 64K)
+        if let Some((asic, crtc)) = self.video.plus_asic_and_crtc() {
+            let (psg, memory) = (&mut self.psg, &self.memory);
+            let raster = asic.microsecond(crtc, psg, |address| {
+                memory.read(address, &MemoryConfig::default(), None)
+            });
+            if raster {
+                self.video.raise_raster_interrupt();
+            }
+        }
+    }
+
     // Manage the operations where CPU requests a write
+    #[inline(always)]
     pub(crate) fn handle_write_access(&mut self) {
         // the CPC+'s ASIC does the write to its register page it took from the Z80's pins
         self.video.asic_clock();
+        self.serve_write();
+    }
+
+    /// The Z80's memory write or output on the bus, if any (see [`Self::handle_write_access`]).
+    #[inline(always)]
+    pub(super) fn serve_write(&mut self) {
         if self.cpu_request_byte_write() {
             let addr = self.cpu.get_address_from_pins();
             let byte = self.cpu.get_data_from_pins();
@@ -1667,7 +1695,7 @@ impl<V: VideoChips> Board<V> {
 
     /// An input or an interrupt acknowledge under way: the Z80 is about to take the data bus.
     #[inline]
-    fn cpu_reads_io(&self) -> bool {
+    pub(super) fn cpu_reads_io(&self) -> bool {
         self.cpu_request_byte_input() || self.cpu_acknowledges()
     }
 
@@ -1839,7 +1867,7 @@ impl<V: VideoChips> Board<V> {
     /// hardware wires it: port A *is* the PSG's data bus (DA0-7), and port
     /// C bits 7/6 are BDIR/BC1 (bits 0-3 select the keyboard row read back
     /// through register 14 - see `psg.rs` and `keyboard.rs`).
-    fn sync_psg(&mut self) {
+    pub(super) fn sync_psg(&mut self) {
         // Deliberately unconditional (no dedup on port C's resulting byte
         // vs. last time): two genuinely separate writes/latches can use
         // the identical control byte while Port A's data differs between
@@ -1920,7 +1948,7 @@ impl<V: VideoChips> Board<V> {
     /// Inlined in the tick, its one hot caller (the frame loop measured 0.7 % slower with a call
     /// here, cachegrind on `perf_smoke`); a reset goes through [`Self::sync_chips_pins_cold`].
     #[inline(always)]
-    fn sync_chips_pins(&mut self) {
+    pub(super) fn sync_chips_pins(&mut self) {
         // This function only ever *reads* from `cpu`, `ga` and `crtc` (as
         // sources) - everything else it touches (`pal`, `rom_selector`,
         // `ppi`, `large_ram_expansion`) is a pure destination, driven
@@ -2576,6 +2604,7 @@ impl<V: VideoChips> Board<V> {
             replaying,
             precision,
             quarters_run,
+            psg_bus: _,
         } = self;
         let mut video = W::for_crtc(crtc_type);
         video.crtc_restore(&old.crtc_registers(), old.crtc_selected_register(), Some(old.crtc_counters()));
@@ -2641,6 +2670,7 @@ impl<V: VideoChips> Board<V> {
             replaying,
             precision,
             quarters_run,
+            psg_bus: Default::default(),
         };
         board.fit_crtc_chips();
         board
