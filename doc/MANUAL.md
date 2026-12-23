@@ -332,6 +332,21 @@ simulated one or the keys only) with a light lit while a direction or a fire but
 `REC WAV`, `REC YM`, `REC VIDEO` and `REC SHOTS` show, with a blinking red light, for as long as
 a recording runs (a click stops it), and `skip N/s` while frames are skipped.
 
+The tape also shows the block under the head among the tape's (`[3/12]`; its name under the
+pointer), and its menu winds to the previous or the next block. `typing NN %` shows while a text
+is typed on the CPC's keyboard (a paste, Tools > Auto-type); a click stops it. The model's menu
+also holds the Keyboard menu (symbolic or positional mapping, the host's layout).
+
+The wheel and the right button act at once on the part under the pointer:
+
+| Part | Wheel | Right button |
+|---|---|---|
+| speed | the next or the previous speed | pause or run |
+| monitor | the next rendering | the next rendering |
+| sound | louder or quieter | mute or give the sound back |
+| tape | wind, 5 s a notch | PLAY or STOP |
+| joysticks | | the simulated joystick's window |
+
 The minifb frontend (`--frontend minifb`) has no menu: its function keys run the same commands.
 
 ## CPC Booster+ and MiniBooster

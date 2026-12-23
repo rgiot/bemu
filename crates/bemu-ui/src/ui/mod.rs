@@ -1075,6 +1075,9 @@ mod tests {
         fn settings(&self) -> Option<&HostSettings> {
             Some(&self.2)
         }
+        fn settings_mut(&mut self) -> Option<&mut HostSettings> {
+            Some(&mut self.2)
+        }
         fn has_file_system(&self) -> bool {
             false
         }
@@ -1496,6 +1499,67 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// The wheel and the right button over a part of the status bar do its usual thing at once:
+    /// the volume and mute on the sound, the next speed and pause on the speed.
+    #[test]
+    fn the_wheel_and_the_right_button_act_on_a_part_of_the_status_bar() {
+        use bemu_commands::commands::Speed;
+        let mut target = Target(Motherboard::default(), bemu_commands::commands::debugger(), HostSettings::default());
+        let mut bus = CommandBus::default();
+        let mut gui = Gui::new();
+        let mut time = 0.0;
+        let mut step = |gui: &mut Gui, target: &Target, bus: &mut CommandBus, events: Vec<egui::Event>| {
+            time += 0.02;
+            let raw = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1400.0, 756.0))),
+                time: Some(time),
+                focused: true,
+                events,
+                ..Default::default()
+            };
+            let mut output = gui.run(raw, target, bus);
+            output.textures_delta.clear();
+            output
+        };
+        let right_click = |pos: egui::Pos2| {
+            let button = |pressed| egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Secondary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            };
+            vec![egui::Event::PointerMoved(pos), button(true), button(false)]
+        };
+        let wheel = |notches: f32| egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Line,
+            delta: egui::vec2(0.0, notches),
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Wheel,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let volume = target.2.volume;
+        let text = format!("vol {volume} %");
+        step(&mut gui, &target, &mut bus, Vec::new());
+        let output = step(&mut gui, &target, &mut bus, Vec::new());
+        let at = text_at(&output, &text).expect("the volume in the status bar");
+        // the pointer over it, then the wheel down a notch
+        step(&mut gui, &target, &mut bus, vec![egui::Event::PointerMoved(at)]);
+        step(&mut gui, &target, &mut bus, vec![wheel(-1.0)]);
+        bus.run(&mut target);
+        assert!(target.2.volume < volume, "quieter: {} from {volume}", target.2.volume);
+        step(&mut gui, &target, &mut bus, right_click(at));
+        step(&mut gui, &target, &mut bus, Vec::new());
+        bus.run(&mut target);
+        assert!(target.2.muted, "muted by the right button");
+        // the speed: a notch up is 200 %
+        let output = step(&mut gui, &target, &mut bus, Vec::new());
+        let at = text_at(&output, "… %").expect("the speed in the status bar");
+        step(&mut gui, &target, &mut bus, vec![egui::Event::PointerMoved(at)]);
+        step(&mut gui, &target, &mut bus, vec![wheel(1.0)]);
+        bus.run(&mut target);
+        assert_eq!(target.2.speed, Speed::Factor(2.0));
     }
 
     /// The status bar's parts open their menus: a click on the CRTC, then on another type, gives

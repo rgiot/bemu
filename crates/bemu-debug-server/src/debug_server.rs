@@ -1986,6 +1986,11 @@ impl DebugServer {
         self.key_gap_t_states = (after_key_us as usize * T_STATES_PER_NOP).max(1);
     }
 
+    /// How many key combinations are still to be typed (the one held down not counted).
+    pub fn typing_left(&self) -> usize {
+        self.typing.len()
+    }
+
     /// Whether typed keys are still to come.
     pub fn is_typing(&self) -> bool {
         !self.typing.is_empty()

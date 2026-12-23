@@ -94,6 +94,22 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             }
             done()
         }
+        "tape-block-previous" | "tape-block-next" => {
+            let deck = target
+                .motherboard_mut()
+                .tape_deck_mut()
+                .ok_or_else(|| CommandError::Unavailable("no tape inserted".into()))?;
+            let forward = id == "tape-block-next";
+            match deck.seek_block(forward) {
+                Some(block) => {
+                    let count = deck.tape().blocks().len();
+                    let label = &deck.tape().blocks()[block].label;
+                    said(format!("Tape at block {}/{count}: {label}", block + 1))
+                }
+                None if forward => Err(CommandError::Unavailable("no block after this one".into())),
+                None => Err(CommandError::Unavailable("the tape has no block".into())),
+            }
+        }
         "tape-seek" => {
             let Some(deck) = target.motherboard().tape_deck() else {
                 return Err(CommandError::Unavailable("no tape inserted".into()));
@@ -468,6 +484,9 @@ pub(super) fn state(id: &str, cx: &StateCx) -> Option<CommandState> {
         },
         "tape-insert" => CommandState::enabled(true),
         "tape-eject" | "tape-rewind" => CommandState::enabled(mb.tape_deck().is_some()),
+        "tape-block-previous" | "tape-block-next" => {
+            CommandState::enabled(mb.tape_deck().is_some_and(|deck| !deck.tape().blocks().is_empty()))
+        }
         "tape-record" => CommandState {
             enabled: true,
             checked: mb.tape_recorder().is_some(),

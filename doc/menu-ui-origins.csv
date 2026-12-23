@@ -29,6 +29,8 @@ tape-record,yes,filled,"WinAPE, ACE"
 tape-play,web tapeControl('play'),added,"WinAPE, ACE"
 tape-stop,web tapeControl('stop'),added,
 tape-rewind,web tapeControl('rewind'),added,"WinAPE, ACE"
+tape-block-previous,new,added,"ZX emulators' tape browsers"
+tape-block-next,new,added,"ZX emulators' tape browsers"
 albireo-select-path,--albireo,draft,
 albireo-eject,new,filled,
 m4-select-folder,--m4,filled,
@@ -270,6 +272,7 @@ video-fullscreen-toggle,F11; web fullscreen(),added,all
 autotype-text,--type; /api/keytype; web typeText,filled,
 autotype-paste,web typeText,filled,"WinAPE (Paste), ACE"
 autotype-file,new,added,
+autotype-cancel,new,added,
 autotype-delays,new,added,
 basic-load,--basic; POST /api/basic,added,ACE
 tools-disc-catalog,examples/disc_cat,filled,WinAPE
