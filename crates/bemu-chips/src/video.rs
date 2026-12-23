@@ -147,6 +147,9 @@ pub trait GaLike {
     fn ga_mwe_n(&self) -> bool;
     /// The /ROMEN and /RAMRD pins.
     fn ga_memory_pins(&self) -> (bool, bool);
+    /// The cartridge's page for the lower ROM, on the CPC+'s `GaPin::CART_A14`-`CART_A16`
+    /// (low on the other CPCs, which have one lower ROM).
+    fn ga_lower_rom_page(&self) -> u8;
     /// Whether the lower and the upper ROMs are paged in.
     fn ga_roms_paged(&self) -> (bool, bool);
     /// Pages the ROMs in or out with no write of the Z80 (a reset, a snapshot).
@@ -230,6 +233,10 @@ impl<K: GaKind> GaLike for Ga<K> {
     #[inline]
     fn ga_memory_pins(&self) -> (bool, bool) {
         (self.get_pin(GaPin::Neg_ROMEN), self.get_pin(GaPin::Neg_RAMRD))
+    }
+    #[inline]
+    fn ga_lower_rom_page(&self) -> u8 {
+        self.byte_on_pins(GaPin::CART_A14) & 7
     }
     #[inline]
     fn ga_roms_paged(&self) -> (bool, bool) {
@@ -352,6 +359,7 @@ macro_rules! forward_to_chips {
                     fn ga_int_n(&self) -> bool;
                     fn ga_mwe_n(&self) -> bool;
                     fn ga_memory_pins(&self) -> (bool, bool);
+                    fn ga_lower_rom_page(&self) -> u8;
                     fn ga_roms_paged(&self) -> (bool, bool);
                     fn ga_load_roms_paged(&mut self, lower: Option<bool>, upper: Option<bool>);
                     fn ga_rgb_levels(&self) -> RgbLevels;
@@ -475,9 +483,15 @@ pub trait VideoChips:
     #[inline]
     fn wire_asic_crtc(&mut self) {}
 
-    /// The Z80 wrote `byte` at `addr` in the CPC+'s register page.
+    /// The host writes `byte` at `addr` in the CPC+'s register page (the Z80's writes, the ASIC
+    /// takes from its pins: see [`Self::asic_clock`]).
     #[inline]
     fn write_register_page(&mut self, _addr: u16, _byte: u8) {}
+
+    /// One 16 MHz clock of the CPC+'s ASIC, before its Gate Array's and its CRTC's: it does the
+    /// write to its register page it took from the Z80's pins (see `asic::Asic::clock`).
+    #[inline(always)]
+    fn asic_clock(&mut self) {}
 
     /// What the monitor shows now.
     #[inline]
@@ -742,6 +756,13 @@ impl VideoChips for PlusAsic {
                 plus.fetched(AsicVideo::beam_position(c.hcc, second, c.vcc, c.vlc));
             }
         }
+        // (inside the ASIC: a read of data by the Z80 counts for the sprites on this period of
+        // the sequencer; a read held over several counts once, see `cpu_data_access`)
+        if self.ga.period() == crate::asic::DATA_READ_PERIOD {
+            if let (Some(sprite), Some(plus)) = (self.asic.data_read(), self.ga.plus_mut()) {
+                plus.video.cpu_data_access(sprite);
+            }
+        }
     }
 
     #[inline]
@@ -764,8 +785,12 @@ impl VideoChips for PlusAsic {
         );
         if let Some(plus) = self.ga.plus_mut() {
             // (the lock opens the register page and RMR2 to the Gate Array of the ASIC)
-            if self.asic.watch_bus(cpu, plus.video.bus_value) {
+            if self.asic.watch_bus(cpu, &plus.video) {
                 plus.video.unlocked = self.asic.unlocked();
+            }
+            // (inside the ASIC: a write of the Z80 is an access that reads no sprite's pixels)
+            if self.asic.z80_writes_memory() {
+                plus.video.cpu_data_access(None);
             }
         }
     }
@@ -801,6 +826,18 @@ impl VideoChips for PlusAsic {
         }
         // (a PRI set to a line cancels the Gate Array's pending interrupt: inside the ASIC)
         if addr == 0x6800 && byte != 0 {
+            self.ga.cancel_r52_interrupt();
+        }
+    }
+
+    #[inline(always)]
+    fn asic_clock(&mut self) {
+        if !self.asic.page_write_waits() {
+            return;
+        }
+        let written = self.ga.plus_mut().and_then(|plus| self.asic.clock(&mut plus.video));
+        // (a PRI set to a line cancels the Gate Array's pending interrupt: inside the ASIC)
+        if let Some((0x6800, 1..)) = written {
             self.ga.cancel_r52_interrupt();
         }
     }

@@ -9,7 +9,7 @@
 //! "Extra CPC Plus Hardware Information" (tests on a real 6128+), Quasar CPC's ASIC articles
 //! (OffseT, SNN, Zik).
 
-use bemu_base::chip::{Chip, ReadDataChip};
+use bemu_base::chip::{Chip, PinsBuffer, ReadAddressChip, ReadDataChip};
 
 use crate::memory::Bank;
 use crate::z80::{Z80Pin, Z80};
@@ -284,18 +284,114 @@ pub struct Asic {
     /// [`Self::watch_io`]).
     #[serde(default)]
     dma_us_latched: Option<u8>,
-    /// The hold began or ended on the Z80's last clock: the PPI's select changes with no change
-    /// on the Z80's pins.
-    #[serde(default)]
-    io_hold_changed: bool,
     /// The Z80's control and address pins as the ASIC sampled them on the Z80's last clock
     /// (see [`Self::watch_bus`]): all high until it first sees them.
     #[serde(default = "idle_z80_bus")]
     z80_bus: u64,
-    /// The interrupt vector the ASIC drives on the data bus during an acknowledge (see
-    /// [`Self::vector`]).
+    /// Its own output pins (see [`AsicPin`]): the byte it answers a read with on D0-D7, /INT,
+    /// /WAIT.
+    #[serde(default = "idle_pins")]
+    pins: PinsBuffer,
+    /// The ASIC drives D0-D7: the Z80 cycle on its pins is one it answers (see
+    /// [`Self::drive_data`]).
     #[serde(default)]
-    vector: u8,
+    data_driven: bool,
+    /// The byte it drives is DCSR, which the DMA changes without the Z80 (see
+    /// [`Self::microsecond`]).
+    #[serde(default)]
+    dcsr_driven: bool,
+    /// A write of the Z80 to the register page, taken from its pins and not done yet: the
+    /// address, the byte, the clocks left (see [`Self::clock`]).
+    #[serde(default)]
+    page_write: Option<(u16, u8, u8)>,
+    /// The Z80 cycle on its pins is a read of data (not of an opcode): the sprite whose pixels
+    /// it reads, if it reads some (see [`Self::data_read`]).
+    #[serde(default)]
+    data_read: Option<Option<usize>>,
+}
+
+/// FITTED: the period of the Gate Array's sequencer on which a read of data by the Z80 counts
+/// for the sprites (see `AsicVideo::cpu_data_access`): the one the board's memory answers the
+/// Z80 on (its `MEMORY_READ_PERIOD`), where the older board told the ASIC of the read.
+pub const DATA_READ_PERIOD: u8 = 10;
+
+/// FITTED, NOT FROM A SCHEMATIC: the 16 MHz clocks between the Z80's clock on which the ASIC
+/// finds /WR low on a write to its register page and the register's change, which comes on the
+/// clock after them (5 clocks after that Z80 clock: a Z80 clock later, on the next 16 MHz clock).
+/// The RAM takes a write on /MWE, a clock sooner. With this the palette and sprite registers
+/// change on the pixels they change on in ACE-DL (Roudoudou's tests).
+const PAGE_WRITE_CLOCKS: u8 = 4;
+
+/// The ASIC's own outputs, as pins. (Its inputs are the Z80's pins, which it samples on each of
+/// the Z80's clocks: see [`Asic::watch_bus`] and [`Asic::watch_io`]. The Gate Array, the CRTC
+/// and the PPI of a CPC+ are inside the same chip and keep their own pin words.)
+#[allow(non_camel_case_types)]
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+#[repr(u64)]
+pub enum AsicPin {
+    /// D0-D7: driven while the Z80 reads the ASIC (see [`Asic::drive_data`]): the vector of an
+    /// interrupt acknowledge, a register of its page, its answer to an IN from its Gate Array's
+    /// and CRTC's write-only ports.
+    D0 = 1 << 0,
+    D1 = 1 << 1,
+    D2 = 1 << 2,
+    D3 = 1 << 3,
+    D4 = 1 << 4,
+    D5 = 1 << 5,
+    D6 = 1 << 6,
+    D7 = 1 << 7,
+    /// Low while a DMA channel requests an interrupt (wired with the Gate Array's /INT).
+    Neg_INT = 1 << 8,
+    /// Low while the ASIC holds an I/O cycle to its PPI (wired with the Gate Array's READY).
+    Neg_WAIT = 1 << 9,
+}
+
+impl From<AsicPin> for u64 {
+    #[inline(always)]
+    fn from(pin: AsicPin) -> Self {
+        pin as u64
+    }
+}
+
+/// /INT and /WAIT high: nothing asked, nothing held.
+fn idle_pins() -> PinsBuffer {
+    const IDLE: u64 = AsicPin::Neg_INT as u64 | AsicPin::Neg_WAIT as u64;
+    PinsBuffer(IDLE, IDLE)
+}
+
+impl Chip for Asic {
+    type PinType = AsicPin;
+
+    #[inline(always)]
+    fn pins_buffer_mut(&mut self) -> &mut PinsBuffer {
+        &mut self.pins
+    }
+
+    #[inline(always)]
+    fn pins_buffer(&self) -> &PinsBuffer {
+        &self.pins
+    }
+
+    /// /INT and /WAIT always; D0-D7 while the Z80 cycle the ASIC last sampled is a read it
+    /// answers (see [`Asic::drive_data`]).
+    #[inline(always)]
+    fn driven_pins(&self) -> u64 {
+        const D: u64 = 0xff;
+        !D | if self.data_driven { D } else { 0 }
+    }
+
+    /// The ASIC has no clock of its own on the board: it works on the Z80's clocks
+    /// ([`Asic::watch_bus`], [`Asic::watch_io`]) and on the CRTC's characters
+    /// ([`Asic::microsecond`]), which the chip it is a part of gives it.
+    fn must_execute_tick(&self) -> bool {
+        false
+    }
+
+    fn execute_tick(&mut self) {}
+
+    fn reset(&mut self) {
+        Asic::reset(self);
+    }
 }
 
 impl Default for Asic {
@@ -329,9 +425,12 @@ impl Default for Asic {
             io_hold_seen_busy: false,
             iorq_seen: false,
             dma_us_latched: None,
-            io_hold_changed: false,
             z80_bus: idle_z80_bus(),
-            vector: 0,
+            pins: idle_pins(),
+            data_driven: false,
+            dcsr_driven: false,
+            page_write: None,
+            data_read: None,
         }
     }
 }
@@ -425,6 +524,8 @@ impl Asic {
     /// PSG go between the two clocks. Latched, each of dma's 32708 holds starts and ends on the
     /// clock it did when the board stopped the Z80 on that T1 (the cheat this replaces).
     pub fn watch_io(&mut self, iorq_n: bool, m1_n: bool, a11: bool) {
+        // (a clock of the Z80: the levels before it, for `io_hold_changed`)
+        self.save_pins_state();
         let starts = !iorq_n && !self.iorq_seen && m1_n && !a11;
         self.iorq_seen = !iorq_n;
         let us = self.dma_us_latched;
@@ -450,18 +551,28 @@ impl Asic {
         } else if held {
             self.io_hold_ticks = 0;
         }
-        self.io_hold_changed = hold != held;
+        self.set_pin(AsicPin::Neg_WAIT, !hold);
     }
 
-    /// The hold of an I/O cycle began or ended on the Z80's last clock (see [`Self::holds_io`]).
+    /// /WAIT moved on the Z80's last clock: the hold of an I/O cycle began or ended (see
+    /// [`Self::holds_io`]).
+    #[inline(always)]
     pub fn io_hold_changed(&self) -> bool {
-        self.io_hold_changed
+        (self.pins.0 ^ self.pins.1) & AsicPin::Neg_WAIT as u64 != 0
     }
 
-    /// The ASIC holds an I/O cycle to its PPI (/WAIT low): the PPI, a part of the ASIC on a
-    /// CPC+, is not selected until it lets the cycle go.
+    /// The ASIC holds an I/O cycle to its PPI (its /WAIT pin low): the PPI, a part of the ASIC
+    /// on a CPC+, is not selected until it lets the cycle go.
+    #[inline(always)]
     pub fn holds_io(&self) -> bool {
-        self.io_hold_ticks != 0
+        !self.get_pin(AsicPin::Neg_WAIT)
+    }
+
+    /// /INT follows the DMA channels' requests.
+    #[inline]
+    fn drive_int(&mut self) {
+        let requested = self.dma_interrupts != 0;
+        self.set_pin(AsicPin::Neg_INT, !requested);
     }
 
     /// A LOAD holds the PSG in this microsecond of the DMA's line or a later one.
@@ -486,9 +597,10 @@ impl Asic {
         self.dma_end += PSG_ACCESS_FIRST_US;
     }
 
-    /// A DMA channel requests an interrupt.
+    /// A DMA channel requests an interrupt (the /INT pin low).
+    #[inline(always)]
     pub fn dma_interrupt(&self) -> bool {
-        self.dma_interrupts != 0
+        !self.get_pin(AsicPin::Neg_INT)
     }
 
     /// PRI: the line of the programmable raster interrupt (0: none, the Gate Array's).
@@ -529,16 +641,24 @@ impl Asic {
     ///   memory read or write, an I/O (see [`Self::bus_cycle`]). A refresh (/RFSH low) and an
     ///   acknowledge (/IORQ with /M1) are not cycles to it;
     /// - an acknowledge begins when /IORQ falls with /M1 low: the ASIC works out its vector
-    ///   then, from the address bus (the Z80's PC) and the cycles before, and drives it on the
-    ///   data bus (see [`Self::vector`]);
+    ///   then, from the address bus (the Z80's PC) and the cycles before, and drives it on its
+    ///   D0-D7 until /IORQ rises (see [`AsicPin`] and [`Chip::driven_byte`]);
     /// - an I/O to the CRTC's select register (A14, A9 and A8 low) ends: the lock hears the
     ///   byte, the Z80's for an OUT, `bus_value` (what the ASIC itself puts on the bus, see
-    ///   `AsicVideo::bus_value`) for an IN.
+    ///   `AsicVideo::bus_value`) for an IN;
+    /// - a read it answers is on the pins: it drives its D0-D7 (see [`Self::drive_data`]);
+    /// - /WR falls on a memory write in the register page (mapped at &4000-&7FFF by RMR2's bits
+    ///   4-3): it latches the address and the byte, and does the write some clocks later (see
+    ///   [`Self::clock`]). The RAM below is not written: the chip keeps its /MWE high (see
+    ///   `ga40010::Ga::mwe_n`).
+    ///
+    /// `video` is the Gate Array's side of the same chip (the sprites, the palette, RMR2).
     ///
     /// Returns whether the lock changed. (The board used to tell the ASIC each cycle as it
     /// served it: the cycles come in the same order, a T-state or two later, which nothing of
     /// the ASIC times.)
-    pub fn watch_bus(&mut self, cpu: &Z80, bus_value: u8) -> bool {
+    pub fn watch_bus(&mut self, cpu: &Z80, video: &AsicVideo) -> bool {
+        let bus_value = video.bus_value;
         const MREQ: u64 = Z80Pin::Neg_MREQ as u64;
         const IORQ: u64 = Z80Pin::Neg_IORQ as u64;
         const M1: u64 = Z80Pin::Neg_M1 as u64;
@@ -552,7 +672,9 @@ impl Asic {
         let fell = before & !now;
         let mut lock_changed = false;
         if fell & IORQ != 0 && now & M1 == 0 {
-            self.vector = self.acknowledge(now & Z80Pin::A13 as u64 != 0);
+            // (driven from now until /IORQ rises: see `drive_data`)
+            let vector = self.acknowledge(now & Z80Pin::A13 as u64 != 0);
+            self.set_byte_on_pins(AsicPin::D0, vector);
         }
         if rose & MREQ != 0 && before & RFSH != 0 {
             let opcode = before & M1 == 0;
@@ -567,14 +689,101 @@ impl Asic {
                 }
             }
         }
+        if fell & WR != 0 && now & MREQ == 0 && video.rmr2 & 0x18 == 0x18 {
+            let address = cpu.get_address_from_pins();
+            if (0x4000..0x8000).contains(&address) {
+                self.page_write = Some((address, cpu.get_data_from_pins(), PAGE_WRITE_CLOCKS));
+            }
+        }
+        self.drive_data(cpu, video);
         lock_changed
     }
 
-    /// The vector the ASIC drives on the data bus during the acknowledge it last saw begin
-    /// (see [`Self::watch_bus`] and [`Self::acknowledge`]).
-    pub fn vector(&self) -> u8 {
-        self.vector
+    /// The Z80 writes memory, on its pins as last sampled.
+    #[inline(always)]
+    pub fn z80_writes_memory(&self) -> bool {
+        self.z80_bus & (Z80Pin::Neg_MREQ as u64 | Z80Pin::Neg_WR as u64) == 0
     }
+
+    /// The Z80 reads data (/MREQ and /RD low, /M1 high), on its pins as last sampled: the
+    /// sprite whose pixels it reads (&4000-&4FFF with the register page mapped), if any.
+    #[inline(always)]
+    pub fn data_read(&self) -> Option<Option<usize>> {
+        self.data_read
+    }
+
+    /// A write to the register page waits for its clock (see [`Self::clock`]).
+    #[inline(always)]
+    pub fn page_write_waits(&self) -> bool {
+        self.page_write.is_some()
+    }
+
+    /// One 16 MHz clock of the ASIC, before its Gate Array's: the write to the register page it
+    /// took from the Z80's pins (see [`Self::watch_bus`]) is done once its clocks have passed
+    /// (see [`PAGE_WRITE_CLOCKS`]). Returns the address and the byte of a write just done.
+    pub fn clock(&mut self, video: &mut AsicVideo) -> Option<(u16, u8)> {
+        let (address, byte, left) = self.page_write.take()?;
+        if left > 0 {
+            self.page_write = Some((address, byte, left - 1));
+            return None;
+        }
+        self.write(video, address, byte);
+        Some((address, byte))
+    }
+
+    /// The ASIC's D0-D7 for the Z80 cycle on its pins (`cpu`, as just sampled), driven while
+    /// the cycle is a read it answers:
+    /// - an interrupt acknowledge (/M1 and /IORQ low): the vector, put on the pins when the
+    ///   acknowledge began;
+    /// - an IN (/IORQ and /RD low) from the Gate Array's port (A15 low, A14 high) or from the
+    ///   CRTC's select and write ports (A14 and A9 low), which are write-only on the other
+    ///   CPCs: `AsicVideo::bus_value`;
+    /// - a memory read (/MREQ and /RD low) in the register page, mapped at &4000-&7FFF by
+    ///   RMR2's bits 4-3, where a register answers (see [`Self::read`]; elsewhere the RAM
+    ///   below does, and the ASIC leaves the bus).
+    ///
+    /// The board reads the byte with [`Chip::driven_byte`], a clock of the Z80 or more after
+    /// the cycle began. DCSR, the one register that changes meanwhile without a write of the
+    /// Z80, is put again on the pins after each microsecond of the DMA.
+    fn drive_data(&mut self, cpu: &Z80, video: &AsicVideo) {
+        const MREQ: u64 = Z80Pin::Neg_MREQ as u64;
+        const IORQ: u64 = Z80Pin::Neg_IORQ as u64;
+        const M1: u64 = Z80Pin::Neg_M1 as u64;
+        const RD: u64 = Z80Pin::Neg_RD as u64;
+        const A15: u64 = Z80Pin::A15 as u64;
+        const A14: u64 = Z80Pin::A14 as u64;
+        const A9: u64 = Z80Pin::A9 as u64;
+        let now = self.z80_bus;
+        self.dcsr_driven = false;
+        self.data_read = (now & (MREQ | RD) == 0 && now & M1 != 0).then(|| {
+            let address = cpu.get_address_from_pins();
+            (video.rmr2 & 0x18 == 0x18 && (0x4000..0x5000).contains(&address))
+                .then(|| usize::from(address >> 8 & 0x0f))
+        });
+        if now & (M1 | IORQ) == 0 {
+            self.data_driven = true;
+            return;
+        }
+        let byte = if now & (IORQ | RD) == 0 {
+            let ga_port = now & (A15 | A14) == A14;
+            let crtc_write_port = now & (A14 | A9) == 0;
+            (ga_port || crtc_write_port).then_some(video.bus_value)
+        } else if now & (MREQ | RD) == 0 && video.rmr2 & 0x18 == 0x18 {
+            let address = cpu.get_address_from_pins();
+            self.dcsr_driven = (0x6c00..=0x6c0f).contains(&address);
+            (0x4000..0x8000)
+                .contains(&address)
+                .then(|| self.read(video, address))
+                .flatten()
+        } else {
+            None
+        };
+        self.data_driven = byte.is_some();
+        if let Some(byte) = byte {
+            self.set_byte_on_pins(AsicPin::D0, byte);
+        }
+    }
+
 
     /// The Gate Array's interrupt request, sampled outside the acknowledge cycles (the Gate
     /// Array drops it as soon as the acknowledge begins).
@@ -635,6 +844,8 @@ impl Asic {
                 None => 6,
             }
         };
+        // (a DMA request the acknowledge cleared lets /INT go)
+        self.drive_int();
         (self.ivr & 0xf8) | source
     }
 
@@ -718,6 +929,7 @@ impl Asic {
                         self.dma_interrupts &= !(1 << channel);
                     }
                 }
+                self.drive_int();
             }
             _ => {}
         }
@@ -827,6 +1039,7 @@ impl Asic {
                 self.dma_interrupts |= 1 << channel;
             }
         }
+        self.drive_int();
         self.dma_us = None;
         self.psg_busy = 0;
         self.psg_busy_first = 0;
@@ -903,6 +1116,11 @@ impl Asic {
             let us = us + 1;
             self.dma_us = Some(us);
             self.dma_microsecond(us, psg, read_ram);
+            if self.dcsr_driven {
+                // (the Z80 is reading DCSR: the DMA's interrupt bits as they are now)
+                let dcsr = self.dcsr();
+                self.set_byte_on_pins(AsicPin::D0, dcsr);
+            }
         }
         raster
     }
@@ -1028,6 +1246,7 @@ impl Asic {
                 dma.enabled = false;
             }
         }
+        self.drive_int();
     }
 }
 
@@ -1383,7 +1602,8 @@ impl AsicVideo {
         self.sprite_ram_accessed.take()
     }
 
-    /// The CPU makes a data access to memory (a read or a write, not an opcode fetch):
+    /// The CPU makes a data access to memory (a read or a write, not an opcode fetch), which the
+    /// ASIC finds on the Z80's pins (see `Asic::data_read` and `Asic::z80_writes_memory`):
     /// `sprite_read` the sprite whose pixels it reads, if it reads sprite pixels (a write to them
     /// takes the ASIC's read itself, see `write_sprite_data`). A read of a sprite's pixels takes
     /// the ASIC's read of that sprite, unless the access before was already a read of that
@@ -1836,7 +2056,7 @@ mod test {
         assert_eq!(asic.acknowledge(false), 0x44, "after a LD A,n: an operand read");
     }
 
-    use bemu_base::chip::WriteDataChip;
+    use bemu_base::chip::{WriteAddressChip, WriteDataChip};
 
     /// One clock of the Z80 as the ASIC sees it: the control pins in `low` low (the others
     /// high), `a` on the address bus's A8, A9, A13 and A14, `data` on the data bus.
@@ -1849,7 +2069,7 @@ mod test {
             cpu.set_pin(pin, a >> bit & 1 != 0);
         }
         cpu.set_data_on_pins(data);
-        asic.watch_bus(cpu, 0x79)
+        asic.watch_bus(cpu, &AsicVideo::default())
     }
 
     /// An opcode fetch and its refresh.
@@ -1865,9 +2085,90 @@ mod test {
     fn acknowledge(asic: &mut Asic, cpu: &mut Z80, pc: u16) -> u8 {
         use Z80Pin::*;
         z80_clock(asic, cpu, &[Neg_M1], pc, 0xff);
+        assert_eq!(asic.driven_byte(AsicPin::D0), None, "not before /IORQ");
         z80_clock(asic, cpu, &[Neg_M1, Neg_IORQ], pc, 0xff);
+        let vector = asic.driven_byte(AsicPin::D0).expect("the ASIC drives its vector");
         z80_clock(asic, cpu, &[], pc, 0xff);
-        asic.vector()
+        assert_eq!(asic.driven_byte(AsicPin::D0), None, "nor after it");
+        vector
+    }
+
+    /// The ASIC drives its data pins for the reads it answers, and for those only: a register
+    /// of its page once RMR2 maps it, an IN from its Gate Array's port and from its CRTC's
+    /// write-only ports.
+    #[test]
+    fn the_asic_drives_its_data_pins_for_the_reads_it_answers() {
+        use Z80Pin::*;
+        let mut asic = Asic::default();
+        let mut video = AsicVideo::default();
+        let mut cpu = Z80::default();
+        let mut cycle = |asic: &mut Asic, video: &AsicVideo, low: &[Z80Pin], address: u16| {
+            for pin in [Neg_MREQ, Neg_IORQ, Neg_M1, Neg_RFSH, Neg_RD, Neg_WR] {
+                cpu.set_pin(pin, !low.contains(&pin));
+            }
+            cpu.set_address_on_pins(address);
+            asic.watch_bus(&cpu, video);
+            asic.driven_byte(AsicPin::D0)
+        };
+        // the ADC's channel 0 reads &3F; nothing answers at &7800 (the RAM below does)
+        const READ: [Z80Pin; 2] = [Neg_MREQ, Neg_RD];
+        assert_eq!(cycle(&mut asic, &video, &READ, 0x6808), None, "the page is not mapped");
+        video.rmr2 = 0x18;
+        assert_eq!(cycle(&mut asic, &video, &READ, 0x6808), Some(asic.adc[0]));
+        assert_eq!(cycle(&mut asic, &video, &READ, 0x7800), None, "no register there");
+        assert_eq!(cycle(&mut asic, &video, &READ, 0x2808), None, "outside the page");
+        assert_eq!(cycle(&mut asic, &video, &[Neg_MREQ, Neg_WR], 0x6808), None, "a write");
+        assert_eq!(cycle(&mut asic, &video, &[], 0x6808), None, "no cycle");
+        // the write-only ports of the other CPCs
+        const IN: [Z80Pin; 2] = [Neg_IORQ, Neg_RD];
+        assert_eq!(cycle(&mut asic, &video, &IN, 0x7f00), Some(video.bus_value), "Gate Array");
+        assert_eq!(cycle(&mut asic, &video, &IN, 0xbc00), Some(video.bus_value), "CRTC select");
+        assert_eq!(cycle(&mut asic, &video, &IN, 0xbd00), Some(video.bus_value), "CRTC write");
+        assert_eq!(cycle(&mut asic, &video, &IN, 0xbf00), None, "the CRTC's own read port");
+        assert_eq!(cycle(&mut asic, &video, &IN, 0xf400), None, "the PPI");
+        assert_eq!(cycle(&mut asic, &video, &[Neg_IORQ, Neg_WR], 0x7f00), None, "an OUT");
+    }
+
+    /// The ASIC takes a write to its register page from the Z80's pins when /WR falls, and does
+    /// it on its fifth 16 MHz clock after that; a write elsewhere, or with the page not mapped,
+    /// is not its own.
+    #[test]
+    fn the_asic_takes_the_writes_to_its_register_page_from_the_pins() {
+        use Z80Pin::*;
+        let mut asic = Asic::default();
+        let mut video = AsicVideo::default();
+        let mut cpu = Z80::default();
+        // one clock of the Z80 with `low` low, `address` and `data` on its buses
+        let mut z80_clock =
+            |asic: &mut Asic, video: &AsicVideo, low: &[Z80Pin], address: u16, data: u8| {
+                for pin in [Neg_MREQ, Neg_IORQ, Neg_M1, Neg_RFSH, Neg_RD, Neg_WR] {
+                    cpu.set_pin(pin, !low.contains(&pin));
+                }
+                cpu.set_address_on_pins(address);
+                cpu.set_data_on_pins(data);
+                asic.watch_bus(&cpu, video);
+            };
+        // a write cycle: T1 (/MREQ), T2 (/WR)
+        let mut write = |asic: &mut Asic, video: &AsicVideo, address: u16, data: u8| {
+            z80_clock(asic, video, &[], address, data);
+            z80_clock(asic, video, &[Neg_MREQ], address, data);
+            z80_clock(asic, video, &[Neg_MREQ, Neg_WR], address, data);
+        };
+        // (pen 1's red and blue, at &6402)
+        write(&mut asic, &video, 0x6402, 0x5a);
+        assert!(!asic.page_write_waits(), "the page is not mapped");
+        video.rmr2 = 0x18;
+        write(&mut asic, &video, 0x2402, 0x5a);
+        assert!(!asic.page_write_waits(), "outside the page");
+        write(&mut asic, &video, 0x6402, 0x5a);
+        assert!(asic.page_write_waits());
+        for clock in 1..=4 {
+            assert_eq!(asic.clock(&mut video), None, "clock {clock}");
+            assert_ne!(asic.read(&video, 0x6402), Some(0x5a), "clock {clock}");
+        }
+        assert_eq!(asic.clock(&mut video), Some((0x6402, 0x5a)));
+        assert_eq!(asic.read(&video, 0x6402), Some(0x5a));
+        assert!(!asic.page_write_waits(), "done once");
     }
 
     #[test]

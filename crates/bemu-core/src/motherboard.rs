@@ -2,6 +2,7 @@ use smallvec::*;
 
 use bemu_base::chip::*;
 use bemu_base::counter::*;
+use bemu_chips::asic::AsicPin;
 use bemu_chips::crtc::*;
 use bemu_chips::z80::DisassembledInstruction;
 use bemu_chips::expansion::{LargeRamExpansion, LargeRamExpansionPin, RamBankExpansion};
@@ -31,11 +32,6 @@ const MEMORY_READ_PERIOD: u8 = 10;
 /// The tape heard on a 464's speaker: the head's level, a square wave of ± this (a channel of the
 /// AY at its loudest is 1/3 of the mix): under the music, as the deck's preamplifier makes it.
 const TAPE_VOLUME: f32 = 0.06;
-
-/// FITTED: ticks from the Z80's /WR falling to the CPC+'s ASIC taking a write to its register
-/// page (the older board's for every write, fitted to the RAM; the RAM now takes the byte on the
-/// Gate Array's /MWE).
-const MEMORY_WRITE_TICKS: u8 = 4;
 
 /// The CPU lines [`Motherboard::sync_chips_pins`] copies to the other chips, or decides from
 const CPU_BUS_PINS: u64 = Z80Pin::A8 as u64
@@ -129,10 +125,11 @@ pub struct Board<V: VideoChips> {
     /// The memory read on the CPU's pins was answered (see `MEMORY_READ_PERIOD`).
     #[serde(default)]
     memory_read_served: bool,
-    /// A memory write seen on the pins, on its way to the RAM: address, byte, ticks left (see
-    /// `MEMORY_WRITE_TICKS`).
+    /// A memory write on the Z80's pins that no RAM has taken (the Gate Array's /MWE has not
+    /// fallen): address, byte. It is the debugger's: one left when the cycle ends is logged (the
+    /// CPC+'s register page, see `log_write_no_ram_took`).
     #[serde(default)]
-    write_pending: Option<(u16, u8, u8)>,
+    write_pending: Option<(u16, u8)>,
     /// The byte the RAM put out on the last video /CAS, which the Gate Array latches two or
     /// three periods later.
     video_read: u8,
@@ -1168,9 +1165,6 @@ impl<V: VideoChips> Board<V> {
     /// The CPU's memory write of `byte` at `addr` lands (in the CPC's memory unless a card
     /// `taken` it).
     fn write_memory_now(&mut self, addr: u16, byte: u8, taken: bool) {
-        if let Some(video) = self.video.ga_plus_mut() {
-            video.cpu_data_access(None);
-        }
         // what the write replaces, for the debugger (only when it watches the bus)
         let previous = if self.bus_log.is_some() {
             match self.physical_address_for_write(addr) {
@@ -1193,7 +1187,7 @@ impl<V: VideoChips> Board<V> {
         self.reset();
         while !self.cpu.is_activated() {
             self.video.ga_clock_alone();
-            self.sync_chips_pins(); // just to get the front stuff
+            self.sync_chips_pins_cold(); // just to get the front stuff
         }
     }
 
@@ -1228,8 +1222,15 @@ impl<V: VideoChips> Board<V> {
         self.cpu.reset();
 
         for _ in 0..2 {
-            self.sync_chips_pins();
+            self.sync_chips_pins_cold();
         }
+    }
+
+    /// [`Self::sync_chips_pins`] for a reset: one copy of it out of the tick's.
+    #[cold]
+    #[inline(never)]
+    fn sync_chips_pins_cold(&mut self) {
+        self.sync_chips_pins();
     }
 
     /// Execute one tick on all the components of the motherboard and returns the
@@ -1456,17 +1457,8 @@ impl<V: VideoChips> Board<V> {
 
     // Manage the operations where CPU requests a write
     pub(crate) fn handle_write_access(&mut self) {
-        if let Some((addr, byte, left)) = self.write_pending.take() {
-            if left == 0 {
-                let taken = self
-                    .expansion_port
-                    .as_ref()
-                    .is_some_and(|port| port.get_pin(ExpansionPin::RAMDIS));
-                self.write_memory_now(addr, byte, taken);
-            } else {
-                self.write_pending = Some((addr, byte, left - 1));
-            }
-        }
+        // the CPC+'s ASIC does the write to its register page it took from the Z80's pins
+        self.video.asic_clock();
         if self.cpu_request_byte_write() {
             let addr = self.cpu.get_address_from_pins();
             let byte = self.cpu.get_data_from_pins();
@@ -1477,29 +1469,17 @@ impl<V: VideoChips> Board<V> {
                 .is_some_and(|port| port.get_pin(ExpansionPin::RAMDIS));
             // the Z80 holds /WR from its T2 until /WAIT lets the cycle end, and the write counts
             // once: the Gate Array of the schematic strobes the RAM (/MWE) in the T-state READY
-            // is high on (the CPC+'s register page aside, below)
+            // is high on
             if self.memory_written != Some((addr, byte)) {
-                // FITTED, NOT FROM THE SCHEMATIC: the CPC+'s register page is not RAM: the ASIC
-                // takes the write from the Z80's pins, [`MEMORY_WRITE_TICKS`] after /WR falls,
-                // not on the RAM's /MWE (a tick sooner): its palette and sprite registers then
-                // change on the pixels the older board changed them on (Roudoudou's tests
-                // against ACE-DL)
-                let mwe_n = if self.in_register_page(addr) {
-                    None
-                } else {
-                    Some(self.video.ga_mwe_n())
-                };
-                match mwe_n {
-                    Some(mwe_n) => {
-                        if !mwe_n {
-                            self.write_memory_now(addr, byte, taken);
-                            self.memory_written = Some((addr, byte));
-                        }
-                    }
-                    None => {
-                        self.write_pending = Some((addr, byte, MEMORY_WRITE_TICKS - 1));
-                        self.memory_written = Some((addr, byte));
-                    }
+                if !self.video.ga_mwe_n() {
+                    self.write_memory_now(addr, byte, taken);
+                    self.memory_written = Some((addr, byte));
+                    self.write_pending = None;
+                } else if V::IS_PLUS {
+                    // the CPC+'s ASIC keeps /MWE high through a write to its register page,
+                    // which it takes from the Z80's pins itself (see `Asic::watch_bus`): no RAM
+                    // is written, and the write is logged as it ends (below)
+                    self.write_pending = Some((addr, byte));
                 }
             }
             self.io_write_serviced = false;
@@ -1517,9 +1497,22 @@ impl<V: VideoChips> Board<V> {
             }
             self.io_write_serviced = true;
             self.memory_written = None;
+            self.log_write_no_ram_took();
         } else {
             self.io_write_serviced = false;
             self.memory_written = None;
+            self.log_write_no_ram_took();
+        }
+    }
+
+    /// A memory write of the Z80 ended with /MWE high all along (the CPC+'s register page): it
+    /// goes to the debugger's bus log now.
+    #[inline(always)]
+    fn log_write_no_ram_took(&mut self) {
+        if V::IS_PLUS {
+            if let Some((addr, byte)) = self.write_pending.take() {
+                self.log_bus_write(addr, byte, byte);
+            }
         }
     }
 
@@ -1564,12 +1557,8 @@ impl<V: VideoChips> Board<V> {
                 }
             }
             if self.cpu.get_pin(Z80Pin::Neg_M1) {
+                // (a data read: the CPC+'s ASIC sees it on the Z80's pins, for its sprites)
                 self.log_bus(BusAccessKind::MemoryRead, addr, byte);
-                // a data read: the CPC+'s sprites are told (it can take the ASIC's read)
-                let sprite_read = self.sprite_pixels_at(addr);
-                if let Some(video) = self.video.ga_plus_mut() {
-                    video.cpu_data_access(sprite_read);
-                }
             }
             self.cpu.set_data_on_pins(byte);
         } else if self.cpu_acknowledges() {
@@ -1578,14 +1567,16 @@ impl<V: VideoChips> Board<V> {
             // the bus carries the vector of the interrupt's source, the CPC+'s ASIC (it saw the
             // acknowledge begin on the Z80's pins, see `Asic::watch_bus`) or a card, or floats.
             // The Z80 reads it in its T2.
-            let byte = match self.video.plus_asic() {
-                Some(asic) => asic.vector(),
-                None => self
-                    .expansion_port
-                    .as_ref()
-                    .and_then(|port| port.driven_byte(ExpansionPin::D0))
-                    .unwrap_or(0xff),
-            };
+            let byte = self
+                .video
+                .plus_asic()
+                .and_then(|asic| asic.driven_byte(AsicPin::D0))
+                .or_else(|| {
+                    self.expansion_port
+                        .as_ref()
+                        .and_then(|port| port.driven_byte(ExpansionPin::D0))
+                })
+                .unwrap_or(0xff);
             self.cpu.set_data_on_pins(byte);
         } else if self.cpu_request_byte_input() {
             self.memory_read_served = false;
@@ -1593,8 +1584,7 @@ impl<V: VideoChips> Board<V> {
             // from their pins; the Z80 latches it itself, on its clock's falling edge in T3 (its
             // /WAIT, the Gate Array's READY, says which T3), and ends the cycle (see
             // `Z80::falling_edge`).
-            let addr = self.cpu.get_address_from_pins();
-            let byte = self.input_byte(addr);
+            let byte = self.input_byte();
             self.cpu.set_data_on_pins(byte);
         } else {
             self.memory_read_served = false;
@@ -1862,6 +1852,10 @@ impl<V: VideoChips> Board<V> {
     /// bus). The
     /// copies are grouped by the chip that drives them, and a group is skipped when its chip's
     /// pins did not change (see below).
+    ///
+    /// Inlined in the tick, its one hot caller (the frame loop measured 0.7 % slower with a call
+    /// here, cachegrind on `perf_smoke`); a reset goes through [`Self::sync_chips_pins_cold`].
+    #[inline(always)]
     fn sync_chips_pins(&mut self) {
         // This function only ever *reads* from `cpu`, `ga` and `crtc` (as
         // sources) - everything else it touches (`pal`, `rom_selector`,
@@ -1930,21 +1924,28 @@ impl<V: VideoChips> Board<V> {
                 .expansion_port
                 .as_ref()
                 .is_none_or(|port| port.get_pin(ExpansionPin::Neg_INT));
-            let dma = self.video.plus_asic().is_some_and(|asic| asic.dma_interrupt());
+            // (the CPC+ ASIC's own /INT pin: its DMA channels)
+            let asic_int_n = self
+                .video
+                .plus_asic()
+                .is_none_or(|asic| asic.get_pin(AsicPin::Neg_INT));
             // (a card that loads the wire makes the Gate Array's pull late for the Z80)
             let late = self
                 .expansion_port
                 .as_ref()
                 .is_some_and(|port| port.interrupt_is_late());
             let ga = self.video.ga_int_n() || late;
-            Some(ga && card && !dma)
+            Some(ga && card && asic_int_n)
         } else {
             None
         };
         // GA-sourced: its own clock/interrupt lines, to CPU and CRTC.
         if ga_changed {
             // (/WAIT is wired: the CPC+ ASIC pulls it too, see `Asic::watch_io`)
-            let asic_wait_n = !self.video.plus_asic().is_some_and(|asic| asic.holds_io());
+            let asic_wait_n = self
+                .video
+                .plus_asic()
+                .is_none_or(|asic| asic.get_pin(AsicPin::Neg_WAIT));
             let (phi, ready) = (self.video.ga_phi(), self.video.ga_ready());
             let int_n = int_n.unwrap_or_else(|| self.video.ga_int_n());
             bemu_base::set_pins!(&mut self.cpu, Z80Pin;
@@ -2013,8 +2014,11 @@ impl<V: VideoChips> Board<V> {
             if !crtc.drives(CrtcPin::D0) {
                 sync_pins(&self.cpu, Z80::pins_data(), crtc, <Crtc>::pins_data());
             }
-            if let Some(value) = self.video.ga_plus().map(|plus| plus.bus_value) {
-                // the CPC+: an IN from the CRTC's select or write port writes the ASIC's value
+            if let Some(value) =
+                self.video.plus_asic().and_then(|asic| asic.driven_byte(AsicPin::D0))
+            {
+                // the CPC+: an IN from the CRTC's select or write port writes the value the
+                // ASIC drives then (inside the chip: the CRTC is a part of it)
                 if !neg_iord && !self.cpu.get_pin(Z80Pin::A14) && !self.cpu.get_pin(Z80Pin::A9) {
                     self.video.crtc_mut().set_data_on_pins(value);
                 }
@@ -2940,11 +2944,6 @@ impl<V: VideoChips> Board<V> {
         }
     }
 
-    /// The CPC+ sprite whose pixels are at `addr` (&4000-&4FFF with the ASIC's registers mapped).
-    fn sprite_pixels_at(&self, addr: u16) -> Option<usize> {
-        (self.in_register_page(addr) && addr < 0x5000).then(|| usize::from((addr >> 8) & 0x0f))
-    }
-
     /// The CPC+'s register page is mapped at `addr` (RMR2 bits 4-3 at 3): it hides the RAM and
     /// ROMs there, for reads and writes.
     #[inline]
@@ -2991,12 +2990,10 @@ impl<V: VideoChips> Board<V> {
     /// RAM; the CPC+'s register page first. ([`Self::read_byte`] is the host's view, which
     /// works the same decode out of the chips' registers.)
     fn cpu_read_byte(&self, addr: u16, rom: bool) -> u8 {
-        if self.in_register_page(addr) {
-            if let Some((asic, video)) = self.video.plus_parts() {
-                if let Some(byte) = asic.read(video, addr) {
-                    return byte;
-                }
-            }
+        // (the CPC+'s ASIC saw the read on the Z80's pins and drives a register of its page,
+        // where one answers: see `Asic::drive_data`)
+        if let Some(byte) = self.video.plus_asic().and_then(|asic| asic.driven_byte(AsicPin::D0)) {
+            return byte;
         }
         let config = self.cpu_memory_config(addr, rom);
         self.memory.read(addr, &config, self.expansion_ram_source())
@@ -3007,7 +3004,6 @@ impl<V: VideoChips> Board<V> {
     /// the RAM bank the PAL's pins select (no PAL on a 464: A15 and A14 go to the base 64K).
     /// Only `addr`'s quarter of the configuration is meant: the others are the registers'.
     fn cpu_memory_config(&self, addr: u16, rom: bool) -> MemoryConfig {
-        let roms = self.rom_config();
         let upper = addr >= 0xc000;
         let quarter = usize::from(addr >> 14);
         let mut bank = if self.ram_banking {
@@ -3029,22 +3025,42 @@ impl<V: VideoChips> Board<V> {
         );
         // (the other quarters are not read)
         let ram = RamConfig([bank; 4]);
+        #[cfg(debug_assertions)]
+        {
+            // the pins say what the registers say (the host's view, see `rom_config`)
+            let roms = self.rom_config();
+            debug_assert_eq!(
+                self.rom_selector.byte_on_pins(UpperRomSelectorPin::Q0),
+                roms.rom_number,
+                "the ROM selector's Q pins"
+            );
+            debug_assert_eq!(
+                self.video.ga_lower_rom_page(),
+                roms.lower_rom_page,
+                "the cartridge's page on the ASIC's pins"
+            );
+            debug_assert!(
+                !rom || upper || quarter as u8 == roms.lower_rom_quarter,
+                "/ROMEN low at {addr:04X}, where RMR2 has no ROM"
+            );
+        }
         MemoryConfig(
+            // the ROMs from the pins: /ROMEN low out of the last quarter is the lower ROM,
+            // wherever the CPC+ has it (the page of its cartridge on the ASIC's pins); in the
+            // last quarter, the upper ROM the selector's latch shows on its Q pins
             RomConfig {
                 lower_rom: flag(rom && !upper),
                 upper_rom: flag(rom && upper),
-                ..roms
+                rom_number: self.rom_selector.byte_on_pins(UpperRomSelectorPin::Q0),
+                lower_rom_page: self.video.ga_lower_rom_page(),
+                lower_rom_quarter: if upper { 0 } else { quarter as u8 },
             },
             ram,
         )
     }
 
-    /// A Z80 write: the CPC+'s register page, else the RAM bank the PAL's pins select.
+    /// A Z80 write the RAM takes (/MWE fell): to the RAM bank the PAL's pins select.
     fn cpu_write_byte(&mut self, addr: u16, byte: u8) {
-        if self.in_register_page(addr) {
-            self.write_byte(addr, byte);
-            return;
-        }
         let config = self.cpu_memory_config(addr, false);
         self.ram_write(addr, byte, &config);
     }
@@ -3305,13 +3321,12 @@ impl<V: VideoChips> Board<V> {
 impl<V: VideoChips> Board<V> {
     /// Return the byte read from a chip
     /// TODO handle the case where there is a read conflict over several chips
-    fn input_byte(&self, addr: u16) -> u8 {
-        if let Some(plus) = self.video.ga_plus() {
-            // the CPC+'s ASIC answers an IN from the Gate Array's port and the CRTC's select and
-            // write ports (and takes it as an OUT, see `AsicVideo::bus_value`)
-            if addr & 0xc000 == 0x4000 || addr & 0x4200 == 0 {
-                return plus.bus_value;
-            }
+    fn input_byte(&self) -> u8 {
+        // the CPC+'s ASIC answers an IN from the Gate Array's port and the CRTC's select and
+        // write ports (and takes it as an OUT, see `AsicVideo::bus_value`): it drives its data
+        // pins then (see `Asic::drive_data`)
+        if let Some(byte) = self.video.plus_asic().and_then(|asic| asic.driven_byte(AsicPin::D0)) {
+            return byte;
         }
         // The Gate Array is write-only: it has no data output driver, so an IN from its port
         // reads the floating bus (&FF), as Madram's CRTC detection (Amstrad Live, 05/2000)
@@ -4205,6 +4220,46 @@ mod model_test {
         }
         assert_eq!(mb.cpu.reg16(Reg16::Pc).value(), end, "the routine ran");
         (mb.cpu.reg16(Reg16::Af).value() >> 8) as u8
+    }
+
+    /// An IN from the CRTC's write port (&BDxx: A9 low is the 6845's R/W low) is a write for the
+    /// chip, which drives nothing: the Z80 reads the floating bus, and the chip takes that byte.
+    ///
+    /// Shaker's "CRTC 1 - BE00 CHECK" (BS_CRTC1_A) does it, as its "R31 READ": `LD BC,&BC1F:
+    /// OUT (C),C: INC B: IN A,(C)`. A real 6128 with a CRTC 1 shows &7F there (the suite's own
+    /// photograph), a floating bus with D7 low. An older board gave the byte of the IN before
+    /// (&60, the status): it took the CRTC's data pins whenever the chip was selected, a write
+    /// included, and those pins still held the copy of the Z80's last input. Reading a chip's
+    /// inputs as its outputs went with `Chip::driven_pins`; two of Shaker's CRTC 1 pictures
+    /// changed with it (this one and BCTRL_CRTC1_A2), no other.
+    #[test]
+    fn an_in_from_the_crtc_write_port_reads_the_floating_bus() {
+        for crtc_type in [CrtcType::Crtc0, CrtcType::Crtc1A, CrtcType::Crtc2, CrtcType::Crtc4] {
+            for floating in [0xff, 0x7f] {
+                let mut builder = MotherboardBuilder::default();
+                builder.set_crtc(crtc_type);
+                builder.disable_lower_rom().disable_upper_rom();
+                let mut mb = builder.build();
+                mb.set_floating_bus(floating);
+                // DI; LD BC,&BE00; IN D,(C); EXX; LD BC,&BC1F; OUT (C),C; EXX; IN E,(C); EXX;
+                // INC B; IN A,(C) [&BD1F]; LD (&8000),A; LD A,&55; LD B,&BC; IN A,(C) [&BC1F];
+                // LD (&8001),A; JR $
+                let program = [
+                    0xf3, 0x01, 0x00, 0xbe, 0xed, 0x50, 0xd9, 0x01, 0x1f, 0xbc, 0xed, 0x49, 0xd9,
+                    0xed, 0x58, 0xd9, 0x04, 0xed, 0x78, 0x32, 0x00, 0x80, 0x3e, 0x55, 0x06, 0xbc,
+                    0xed, 0x78, 0x32, 0x01, 0x80, 0x18, 0xfe,
+                ];
+                for (offset, byte) in program.iter().enumerate() {
+                    mb.write_byte(0x4000 + offset as u16, *byte);
+                }
+                mb.cpu_mut().set_pc(0x4000);
+                for _ in 0..16 * 200 {
+                    mb.tick();
+                }
+                assert_eq!(mb.read_byte(0x8000), floating, "{crtc_type:?}: the write port");
+                assert_eq!(mb.read_byte(0x8001), floating, "{crtc_type:?}: the select port");
+            }
+        }
     }
 
     /// The CPC+'s PPI, in its ASIC, does not clear port C when port A is set to input (`PpiKind`):

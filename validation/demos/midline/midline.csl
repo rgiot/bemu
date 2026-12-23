@@ -1,6 +1,7 @@
 ; Arkos, The Midline Process (2004, scene.org): the first CPC demo to read the disc while
 ; its music plays (raw sectors, no file but MP). A screenshot every 5 s; side A ends on
-; TURN DISC (from about 235 s after the RUN), disc B is inserted there.
+; TURN DISC (from about 235 s after the RUN): disc B is inserted there and SPACE pressed, and
+; the demo plays on to its end texts (from about 450 s).
 csl_version 1.4
 crtc_select 0
 key_delay 70000 70000 400000
@@ -152,8 +153,10 @@ screenshot
 wait 5000000
 screenshot_name 'midline_048'
 screenshot
-; TURN DISC
+; TURN DISC (the demo waits for a key once the disc is turned)
 disk_insert 'midline_process.zip#MidlineProcess-b.dsk'
+wait 1000000
+key_output ' '
 wait 5000000
 screenshot_name 'midline_049'
 screenshot

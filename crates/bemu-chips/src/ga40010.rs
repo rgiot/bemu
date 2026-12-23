@@ -600,6 +600,16 @@ pub enum GaPin {
     Neg_244E = 1 << 31,
     /// The monitor's composite sync.
     Neg_SYNC = 1 << 32,
+    /// The CPC+ only: the cartridge's page for the lower ROM (RMR2's bits 2-0), on the three
+    /// low address pins the ASIC gives the cartridge above the Z80's A13. They are the ROM's
+    /// address while the Z80 reads the lower ROM.
+    ///
+    /// CHEAT, NOT THE CHIP: while the Z80 reads the upper ROM, the real ASIC puts that ROM's
+    /// page there (and on two more pins) from its own copy of the ROM number; here the upper
+    /// ROM's page is `Memory`'s, from the board's ROM selector (`UpperRomSelectorPin::Q0`).
+    CART_A14 = 1 << 33,
+    CART_A15 = 1 << 34,
+    CART_A16 = 1 << 35,
 }
 
 impl From<GaPin> for u64 {
@@ -943,10 +953,20 @@ impl<V: GaKind> Ga<V> {
         self.casad_n
     }
 
-    /// The RAM's write strobe (U307).
+    /// The RAM's write strobe (U307). On the CPC+ it stays high where the ASIC's register page
+    /// is (see [`Self::register_page`]): the RAM below is not written.
     #[inline(always)]
     pub(crate) fn mwe_n(&self) -> bool {
-        !(self.s(0) && self.s(5) && self.inputs().rd_n())
+        !(self.s(0) && self.s(5) && self.inputs().rd_n() && !self.register_page())
+    }
+
+    /// The CPC+: the Z80's address is in the ASIC's register page (&4000-&7FFF: A15 low, A14
+    /// high) and RMR2's bits 4-3 map it there. Never on the other CPCs.
+    #[inline(always)]
+    fn register_page(&self) -> bool {
+        self.plus.get().is_some_and(|plus| plus.video.rmr2 & 0x18 == 0x18)
+            && !self.inputs().a15()
+            && self.inputs().a14()
     }
 
     /// Low when the 74LS244 puts the Z80's data on the RAM's side of the bus (U308).
@@ -1143,7 +1163,7 @@ impl<V: GaKind> Ga<V> {
         // opens their gate and the Z80 asks (/RD high: a write; /IORQ low)
         let p = self.inputs();
         let sequencer = SEQUENCER_OUTPUTS[self.period as usize];
-        let asks = (if p.rd_n() { GaPin::Neg_MWE as u64 } else { 0 })
+        let asks = (if p.rd_n() && !self.register_page() { GaPin::Neg_MWE as u64 } else { 0 })
             | (if p.iorq_n() { 0 } else { GaPin::Neg_244E as u64 });
         const GATES: u64 = GaPin::Neg_MWE as u64 | GaPin::Neg_244E as u64;
         let sequencer = (sequencer & !GATES) | (GATES & !(sequencer & asks));
@@ -1163,6 +1183,12 @@ impl<V: GaKind> Ga<V> {
         );
         let word = &mut self.pins.1;
         *word = (*word & !SEQUENCER) | sequencer;
+        if let Some(plus) = self.plus.get() {
+            // (the CPC+: the cartridge's page for the lower ROM)
+            const CART: u64 =
+                GaPin::CART_A14 as u64 | GaPin::CART_A15 as u64 | GaPin::CART_A16 as u64;
+            *word = (*word & !CART) | (u64::from(plus.video.rmr2 & 7) * GaPin::CART_A14 as u64);
+        }
         debug_assert!(
             self.get_pin(GaPin::CCLK) == self.cclk()
                 && self.get_pin(GaPin::Neg_CPU) == self.cpu_n()
@@ -1759,5 +1785,35 @@ mod test {
         let mut ga = Ga::<Ga40010>::default();
         ga.load_roms_paged(Some(true), Some(false));
         assert!(romen_low(&mut ga, 0x0000) && !romen_low(&mut ga, 0x4000));
+    }
+
+    /// The Z80 writes at `address`: whether /MWE falls in one of the sequencer's 16 periods.
+    fn mwe_falls<V: GaKind>(ga: &mut Ga<V>, address: u16) -> bool {
+        ga.give_inputs(Pins {
+            mreq_n: false,
+            a15: address & 0x8000 != 0,
+            a14: address & 0x4000 != 0,
+            ..Pins::default()
+        });
+        (0..16).any(|_| {
+            ga.clock();
+            ga.drive_outputs();
+            assert_eq!(ga.get_pin(GaPin::Neg_MWE), ga.mwe_n());
+            !ga.get_pin(GaPin::Neg_MWE)
+        })
+    }
+
+    /// The RAM is not written where the CPC+'s register page is mapped (RMR2's bits 4-3 at
+    /// 3, &4000-&7FFF): /MWE stays high there.
+    #[test]
+    fn mwe_stays_high_in_the_register_page() {
+        let mut ga = Ga::<PlusAsicGa>::default();
+        assert!(mwe_falls(&mut ga, 0x4000), "the page is not mapped");
+        ga.plus_mut().unwrap().video.rmr2 = 3 << 3;
+        assert!(!mwe_falls(&mut ga, 0x4000) && !mwe_falls(&mut ga, 0x7fff));
+        assert!(mwe_falls(&mut ga, 0x0000) && mwe_falls(&mut ga, 0x8000));
+        assert!(mwe_falls(&mut ga, 0xc000));
+        ga.plus_mut().unwrap().video.rmr2 = 1 << 3;
+        assert!(mwe_falls(&mut ga, 0x4000), "the lower ROM there, not the page");
     }
 }
