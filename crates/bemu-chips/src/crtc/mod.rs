@@ -898,7 +898,9 @@ impl<C: CrtcChip> Crtc<C> {
         let skew = chip.display_skew(core.regs[8]);
         let replaced_by_r0 = chip.anticipates_border_byte() && core.hcc == core.regs[0];
         let wrapped = core.hcc == 0 && !line_end;
-        core.border_history.rotate_right(1);
+        // (each entry a character older; the first is written below)
+        let [newest, older, _] = core.border_history;
+        core.border_history = [false, newest, older];
         // ACCC §17.3-§17.5: on every CRTC the BORDER R1 is a state set by the C0=R1 equality (or
         // R1=0), cleared when a line starts; raising R1 afterwards does not bring the display back
         // before the next line, and an R1 lowered under C0 does not set it (Shaker AO_H on CRTC
