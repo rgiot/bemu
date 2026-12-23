@@ -1596,8 +1596,7 @@ impl<V: VideoChips> Board<V> {
             // from their pins; the Z80 latches it itself, on its clock's falling edge in T3 (its
             // /WAIT, the Gate Array's READY, says which T3), and ends the cycle (see
             // `Z80::falling_edge`).
-            let addr = self.cpu.get_address_from_pins();
-            let byte = self.input_byte(addr);
+            let byte = self.input_byte();
             self.cpu.set_data_on_pins(byte);
         } else {
             self.memory_read_served = false;
@@ -2023,8 +2022,11 @@ impl<V: VideoChips> Board<V> {
             if !crtc.drives(CrtcPin::D0) {
                 sync_pins(&self.cpu, Z80::pins_data(), crtc, <Crtc>::pins_data());
             }
-            if let Some(value) = self.video.ga_plus().map(|plus| plus.bus_value) {
-                // the CPC+: an IN from the CRTC's select or write port writes the ASIC's value
+            if let Some(value) =
+                self.video.plus_asic().and_then(|asic| asic.driven_byte(AsicPin::D0))
+            {
+                // the CPC+: an IN from the CRTC's select or write port writes the value the
+                // ASIC drives then (inside the chip: the CRTC is a part of it)
                 if !neg_iord && !self.cpu.get_pin(Z80Pin::A14) && !self.cpu.get_pin(Z80Pin::A9) {
                     self.video.crtc_mut().set_data_on_pins(value);
                 }
@@ -3001,12 +3003,10 @@ impl<V: VideoChips> Board<V> {
     /// RAM; the CPC+'s register page first. ([`Self::read_byte`] is the host's view, which
     /// works the same decode out of the chips' registers.)
     fn cpu_read_byte(&self, addr: u16, rom: bool) -> u8 {
-        if self.in_register_page(addr) {
-            if let Some((asic, video)) = self.video.plus_parts() {
-                if let Some(byte) = asic.read(video, addr) {
-                    return byte;
-                }
-            }
+        // (the CPC+'s ASIC saw the read on the Z80's pins and drives a register of its page,
+        // where one answers: see `Asic::drive_data`)
+        if let Some(byte) = self.video.plus_asic().and_then(|asic| asic.driven_byte(AsicPin::D0)) {
+            return byte;
         }
         let config = self.cpu_memory_config(addr, rom);
         self.memory.read(addr, &config, self.expansion_ram_source())
@@ -3315,13 +3315,12 @@ impl<V: VideoChips> Board<V> {
 impl<V: VideoChips> Board<V> {
     /// Return the byte read from a chip
     /// TODO handle the case where there is a read conflict over several chips
-    fn input_byte(&self, addr: u16) -> u8 {
-        if let Some(plus) = self.video.ga_plus() {
-            // the CPC+'s ASIC answers an IN from the Gate Array's port and the CRTC's select and
-            // write ports (and takes it as an OUT, see `AsicVideo::bus_value`)
-            if addr & 0xc000 == 0x4000 || addr & 0x4200 == 0 {
-                return plus.bus_value;
-            }
+    fn input_byte(&self) -> u8 {
+        // the CPC+'s ASIC answers an IN from the Gate Array's port and the CRTC's select and
+        // write ports (and takes it as an OUT, see `AsicVideo::bus_value`): it drives its data
+        // pins then (see `Asic::drive_data`)
+        if let Some(byte) = self.video.plus_asic().and_then(|asic| asic.driven_byte(AsicPin::D0)) {
+            return byte;
         }
         // The Gate Array is write-only: it has no data output driver, so an IN from its port
         // reads the floating bus (&FF), as Madram's CRTC detection (Amstrad Live, 05/2000)

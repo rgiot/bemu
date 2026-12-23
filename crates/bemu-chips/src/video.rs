@@ -764,7 +764,7 @@ impl VideoChips for PlusAsic {
         );
         if let Some(plus) = self.ga.plus_mut() {
             // (the lock opens the register page and RMR2 to the Gate Array of the ASIC)
-            if self.asic.watch_bus(cpu, plus.video.bus_value) {
+            if self.asic.watch_bus(cpu, &plus.video) {
                 plus.video.unlocked = self.asic.unlocked();
             }
         }
