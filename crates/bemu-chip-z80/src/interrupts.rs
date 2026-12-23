@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::tstates;
+use bemu_base::shortcut::Shortcuts;
 
 /// Everything that is related to interruptions
 impl Z80 {
@@ -75,8 +76,11 @@ impl Z80 {
     /// and no interrupt acknowledge is under way or ending, so /IORQ stays high through it.
     /// (An interrupt taken with that T-state starts its acknowledge there: /IORQ only falls
     /// later in it.)
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks (the chip is asked what its
+    /// pins will say).
     #[inline]
-    pub fn no_io_in_next_t_state(&self) -> bool {
+    pub fn shortcut_no_io_in_next_t_state(&self, _permit: Shortcuts) -> bool {
         let state = &self.next_state;
         !(state.is_input()
             || state.is_output()

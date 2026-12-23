@@ -23,6 +23,7 @@ pub use model::{setting, CrtcChip, CrtcType, DisplaySkew, ReadContext, Registers
 use std::ops::{Deref, DerefMut};
 
 use bemu_base::chip::*;
+use bemu_base::shortcut::Shortcuts;
 
 #[allow(non_camel_case_types)]
 #[derive(Copy, Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -575,7 +576,7 @@ impl<C: CrtcChip> Crtc<C> {
     ///
     /// SHORTCUT: only at the precision of a NOP, never on the ticks.
     #[inline(always)]
-    pub fn shortcut_is_quiet(&self) -> bool {
+    pub fn shortcut_is_quiet(&self, _permit: Shortcuts) -> bool {
         let core = &self.core;
         !self.writes_queued
             && self.get_pin(CrtcPin::EN)
@@ -593,8 +594,8 @@ impl<C: CrtcChip> Crtc<C> {
     ///
     /// SHORTCUT: only at the precision of a NOP, never on the ticks.
     #[inline(always)]
-    pub fn shortcut_clock_ticked_quiet(&mut self, ticks: u8) {
-        debug_assert!(self.shortcut_is_quiet());
+    pub fn shortcut_clock_ticked_quiet(&mut self, permit: Shortcuts, ticks: u8) {
+        debug_assert!(self.shortcut_is_quiet(permit));
         self.core.phase_ticks = self.core.phase_ticks.saturating_add(ticks);
     }
 
@@ -717,7 +718,7 @@ impl<C: CrtcChip> Crtc<C> {
     ///
     /// SHORTCUT: only at the precision of a NOP, never on the ticks (they read the pin).
     #[inline]
-    pub fn shortcut_display_of_bytes(&self) -> (bool, bool) {
+    pub fn shortcut_display_of_bytes(&self, _permit: Shortcuts) -> (bool, bool) {
         let on = self.core.display;
         (
             on && !self.r6_conflict_first_byte_is_border(),

@@ -13,3 +13,4 @@ pub mod roms;
 pub mod audio_mix;
 pub mod symbols;
 pub mod model;
+pub mod shortcut;

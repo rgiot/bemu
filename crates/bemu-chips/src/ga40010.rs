@@ -36,6 +36,7 @@
 
 use crate::ga::RgbLevels;
 use bemu_base::chip::{Chip, PinsBuffer};
+use bemu_base::shortcut::{OnTheTicks, Shortcuts, Stepping};
 use std::marker::PhantomData;
 
 /// What makes a Gate Array of the 40010 of the schematic: its delays and flags, as constants.
@@ -1423,10 +1424,10 @@ impl<V: GaKind> Ga<V> {
     // ---- the board's tick: the chip and its outputs (FITTED, see `Outputs`) ----
 
     /// One period on the board, its input pins as they are now (see [`Chip::execute_tick`]).
-    /// `PIXELS`: with the chip's picture; without, the colour of the tick is the one of the
-    /// characters the board gave (see [`Self::shortcut_tick_without_pixels`]).
+    /// On the ticks, with the chip's picture; with the short cuts, the colour of the tick is the
+    /// one of the characters the board gave (see [`Self::shortcut_tick_without_pixels`]).
     #[inline(always)]
-    fn clock_with<const PIXELS: bool>(&mut self) {
+    fn clock_with<S: Stepping>(&mut self, stepping: S) {
         const { assert!(V::COLOUR_TICKS < COLOUR_RING && V::HSYNC_BLACK_TICKS < 32) };
         let cpu = self.inputs();
         // (/244E as driven with the last period: the 74LS244 the board put on the bus by it)
@@ -1441,12 +1442,12 @@ impl<V: GaKind> Ga<V> {
             }
         }
         self.inputs_moved();
-        self.clock_edges::<PIXELS>();
+        self.clock_edges(stepping);
         // /CAS falls for the video (the Z80 does not own the RAM address): the RAM puts a byte
         // out, at the address whose bit 0 is CCLK
         let (cas_n, cpu_n, cclk) = (self.cas_n, self.cpu_n(), self.cclk());
         let out = &mut self.out;
-        if PIXELS {
+        if !S::SHORTCUTS {
             out.fetch = (out.cas_n && !cas_n && cpu_n).then_some(cclk);
             out.cas_n = cas_n;
         } else {
@@ -1454,7 +1455,7 @@ impl<V: GaKind> Ga<V> {
         }
         out.int = out.int << 1 | u8::from(self.int_n);
         // the colours (see `GaKind::COLOUR_TICKS`)
-        if PIXELS {
+        if !S::SHORTCUTS {
             out.colours = out.colours << 8 | u64::from(self.loaded_colour);
         }
         out.vblank = out.vblank << 1 | u32::from(self.vcount & 0b11100 != 0b11100);
@@ -1500,10 +1501,9 @@ impl<V: GaKind> Ga<V> {
         // the black of the HSYNC and of the vertical blanking
         let black =
             out.hsync >> V::HSYNC_BLACK_TICKS & 1 != 0 || out.vblank >> V::VBLANK_BLACK_TICKS & 1 != 0;
-        let colour = if PIXELS {
-            (out.colours >> (8 * V::COLOUR_TICKS)) as u8
-        } else {
-            self.shortcut_colour_of_period()
+        let colour = match stepping.shortcuts() {
+            None => (out.colours >> (8 * V::COLOUR_TICKS)) as u8,
+            Some(permit) => self.shortcut_colour_of_period(permit),
         };
         self.out.shown = (!black && colour != NO_COLOUR).then_some(colour);
         if let Some(plus) = self.plus.get_mut() {
@@ -1991,9 +1991,9 @@ impl<V: GaKind> Ga<V> {
     /// of CCLKs with the mode read those. `given`: the edge gave an interrupt (the CPC+'s,
     /// late).
     ///
-    /// Without `PIXELS`, /CAS and its buffer are left where they are.
+    /// With the short cuts, /CAS and its buffer are left where they are.
     #[inline(always)]
-    fn settle_after_rise<const PIXELS: bool>(&mut self, p: Inputs, cclk_fell: bool, given: bool) {
+    fn settle_after_rise<S: Stepping>(&mut self, _stepping: S, p: Inputs, cclk_fell: bool, given: bool) {
         // (a register written: its latches open with this period, and what it writes goes
         // down the whole chain)
         if given || self.register_written(p) || self.settles_whole() {
@@ -2001,7 +2001,7 @@ impl<V: GaKind> Ga<V> {
         }
         // (they closed with the period before)
         self.irq_reset = false;
-        if PIXELS {
+        if !S::SHORTCUTS {
             self.settle_cas(p);
         }
         if cclk_fell {
@@ -2124,14 +2124,14 @@ impl<V: GaKind> Ga<V> {
     /// One period of the 16 MHz clock: its rising edge, then its falling edge. (The output
     /// pins are not moved: see [`Self::clock_alone`].)
     pub(crate) fn clock(&mut self) {
-        self.clock_edges::<true>();
+        self.clock_edges(OnTheTicks);
     }
 
-    /// [`Self::clock`]. Without `PIXELS` (see [`Self::shortcut_tick_without_pixels`]) what only the
+    /// [`Self::clock`]. With the short cuts (see [`Self::shortcut_tick_without_pixels`]) what only the
     /// pixels read is left where it is: the shift register and the video control, the colour,
     /// /CAS and its buffer.
     #[inline(always)]
-    fn clock_edges<const PIXELS: bool>(&mut self) {
+    fn clock_edges<S: Stepping>(&mut self, stepping: S) {
         let p = self.inputs();
         // (the CPC+: an interrupt given with the line's end, see `PLUS_LINE_END_INTERRUPT_PERIODS`)
         let mut given = false;
@@ -2144,7 +2144,7 @@ impl<V: GaKind> Ga<V> {
         }
         let edge = Self::EDGES[usize::from(self.period)];
         let was = self.clocks;
-        if PIXELS {
+        if !S::SHORTCUTS {
             self.clock_pixels(p, edge, was);
         }
 
@@ -2165,7 +2165,7 @@ impl<V: GaKind> Ga<V> {
         if cclk_fell {
             self.cclk_fell(p);
         }
-        self.settle_after_rise::<PIXELS>(p, cclk_fell, given);
+        self.settle_after_rise(stepping, p, cclk_fell, given);
 
         // the falling edge: /CASAD takes /RAS and U709 the video's /CAS; READY is set, or
         // kept while /RAS is low
@@ -2174,7 +2174,7 @@ impl<V: GaKind> Ga<V> {
         self.clocks = rise & !clocks::LATE
             | (rise & (clocks::RAS_N | clocks::VIDEO_CAS)) << 1
             | if ready { clocks::READY } else { 0 };
-        if PIXELS {
+        if !S::SHORTCUTS {
             self.settle_after_fall();
         }
     }
@@ -2206,15 +2206,15 @@ impl<V: GaKind> Ga<V> {
     /// of an instruction. A period that is not the last of one leaves them as they are.
     ///
     /// SHORTCUT: only at the precision of a NOP, never on the ticks.
-    pub fn shortcut_tick_without_pixels(&mut self, drive: bool) {
+    pub fn shortcut_tick_without_pixels(&mut self, permit: Shortcuts, drive: bool) {
         debug_assert!(!<V::Plus as PlusPart>::PLUS, "the CPC+ makes its picture in its ASIC");
         // (a mode taken inside the display: the only event of the chip's logic the characters
         // given have to hear of. To be read where the monitor's HSYNC ends, once the chip is
         // no longer clocked on every tick.)
         let mode = self.shown_mode;
-        self.clock_with::<false>();
+        self.clock_with(permit);
         if self.shown_mode != mode {
-            self.shortcut_mode_taken();
+            self.shortcut_mode_taken(permit);
         }
         if drive {
             self.drive_outputs();
@@ -2228,7 +2228,7 @@ impl<V: GaKind> Ga<V> {
     ///
     /// SHORTCUT: only at the precision of a NOP, never on the ticks.
     #[inline(always)]
-    fn shortcut_colour_of_period(&mut self) -> u8 {
+    fn shortcut_colour_of_period(&mut self, _permit: Shortcuts) -> u8 {
         let characters = &mut self.characters;
         let at = usize::from(characters.at & 63);
         characters.at = characters.at.wrapping_add(1);
@@ -2258,7 +2258,7 @@ impl<V: GaKind> Ga<V> {
     ///
     /// SHORTCUT: only at the precision of a NOP, never on the ticks.
     #[inline(always)]
-    pub fn shortcut_is_steady(&self, hsync: bool, vsync: bool) -> bool {
+    pub fn shortcut_is_steady(&self, _permit: Shortcuts, hsync: bool, vsync: bool) -> bool {
         let p = self.inputs();
         let out = &self.out;
         let lines = self.vcount & 0b11100 != 0b11100;
@@ -2309,9 +2309,7 @@ impl<V: GaKind> Ga<V> {
     ///
     /// SHORTCUT: only at the precision of a NOP, never on the ticks.
     #[inline(always)]
-    pub fn shortcut_half(
-        &mut self,
-        first: bool,
+    pub fn shortcut_half(&mut self, permit: Shortcuts, first: bool,
         character: Option<(Option<u8>, Option<u8>)>,
     ) -> ([(RgbLevels, (bool, bool)); 2], bool) {
         // (/PHI rises on the second period of a quarter; CCLK falls on period 10)
@@ -2329,15 +2327,15 @@ impl<V: GaKind> Ga<V> {
         debug_assert_eq!(self.period % 4, if first { 1 } else { 3 });
         debug_assert_eq!(self.clocks, Self::CLOCKS[usize::from(self.period)]);
         let p = self.inputs();
-        if !self.shortcut_is_steady(p.hsync(), p.vsync()) {
+        if !self.shortcut_is_steady(permit, p.hsync(), p.vsync()) {
             let before = (self.rgb_levels(), self.monitor_sync());
-            self.shortcut_tick_without_pixels(false);
+            self.shortcut_tick_without_pixels(permit, false);
             let between = (self.rgb_levels(), self.monitor_sync());
             let int_n = self.int_pin_n();
             if let Some(bytes) = character {
-                self.shortcut_character(bytes);
+                self.shortcut_character(permit, bytes);
             }
-            self.shortcut_tick_without_pixels(false);
+            self.shortcut_tick_without_pixels(permit, false);
             return ([before, between], int_n);
         }
         let mode = self.shown_mode;
@@ -2361,13 +2359,13 @@ impl<V: GaKind> Ga<V> {
             || self.out.vblank >> V::VBLANK_BLACK_TICKS & 1 != 0;
         let sync = self.monitor_sync();
         let before = (self.rgb_levels(), sync);
-        let colour = self.shortcut_colour_of_period();
+        let colour = self.shortcut_colour_of_period(permit);
         self.out.shown = (!black && colour != NO_COLOUR).then_some(colour);
         let between = (self.rgb_levels(), sync);
         if let Some(bytes) = character {
-            self.shortcut_character(bytes);
+            self.shortcut_character(permit, bytes);
         }
-        let colour = self.shortcut_colour_of_period();
+        let colour = self.shortcut_colour_of_period(permit);
         self.out.shown = (!black && colour != NO_COLOUR).then_some(colour);
         ([before, between], self.int_pin_n())
     }
@@ -2377,7 +2375,7 @@ impl<V: GaKind> Ga<V> {
     ///
     /// SHORTCUT: only at the precision of a NOP, never on the ticks.
     #[inline(always)]
-    pub fn shortcut_clocks_a_period_ago(&self) -> (bool, bool) {
+    pub fn shortcut_clocks_a_period_ago(&self, _permit: Shortcuts) -> (bool, bool) {
         let clocks = Self::CLOCKS[usize::from(self.period + 15) & 15];
         (clocks & clocks::PHI_N == 0, clocks & clocks::READY != 0)
     }
@@ -2387,7 +2385,7 @@ impl<V: GaKind> Ga<V> {
     /// is then as a period of [`Self::shortcut_tick_without_pixels`] leaves it.
     ///
     /// SHORTCUT: only at the precision of a NOP, never on the ticks.
-    pub fn shortcut_drive(&mut self) {
+    pub fn shortcut_drive(&mut self, _permit: Shortcuts) {
         self.drive_outputs();
         self.save_pins_state();
     }
@@ -2428,7 +2426,7 @@ impl<V: GaKind> Ga<V> {
     /// shows. Its 16 ticks of pens take their colours from [`CHARACTER_TICKS`] later on.
     ///
     /// SHORTCUT: only at the precision of a NOP, never on the ticks.
-    pub fn shortcut_character(&mut self, bytes: (Option<u8>, Option<u8>)) {
+    pub fn shortcut_character(&mut self, _permit: Shortcuts, bytes: (Option<u8>, Option<u8>)) {
         let mode = usize::from(self.shown_mode & 3);
         // (a pixel lasts 4 ticks in modes 0 and 3, 2 in mode 1, 1 in mode 2: the shift register
         // moves once per pixel)
@@ -2470,7 +2468,7 @@ impl<V: GaKind> Ga<V> {
     ///
     /// SHORTCUT: only at the precision of a NOP, never on the ticks.
     #[cold]
-    fn shortcut_mode_taken(&mut self) {
+    fn shortcut_mode_taken(&mut self, _permit: Shortcuts) {
         let mode = usize::from(self.shown_mode & 3);
         let at = usize::from(self.characters.at);
         let mut changed_at = None;
@@ -2530,7 +2528,7 @@ impl<V: GaKind> Chip for Ga<V> {
     }
 
     fn execute_tick(&mut self) {
-        self.clock_with::<true>();
+        self.clock_with(OnTheTicks);
         self.drive_outputs();
         self.save_pins_state();
     }

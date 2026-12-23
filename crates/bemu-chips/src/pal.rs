@@ -1,4 +1,5 @@
 use bemu_base::chip::*;
+use bemu_base::shortcut::Shortcuts;
 use crate::memory::*;
 use delegate::delegate;
 
@@ -312,8 +313,11 @@ impl Pal {
 
     /// The RAM bank of a `quarter` of the Z80's addresses, from the MMR: what
     /// [`Self::selected_bank`] reads on the output pins once the address is on the chip's.
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks (the register is asked what
+    /// the pins would say, and the address is not put on the chip's pins).
     #[inline]
-    pub fn bank_of_quarter(&self, quarter: usize) -> BankConfig {
+    pub fn shortcut_bank_of_quarter(&self, _permit: Shortcuts, quarter: usize) -> BankConfig {
         self.mmr.get_ram_configuration().0[quarter]
     }
 
