@@ -2485,27 +2485,30 @@ impl<V: GaKind> Ga<V> {
         const ONES: u128 = u128::from_ne_bytes([1; 16]);
         let characters = &mut self.characters;
         let at = usize::from(characters.at & 63);
-        // (the 16 pens from `at`, the first in the low byte: read at once where the ring does
-        // not wrap under them)
-        if at > 48 {
-            return None;
-        }
-        let ahead: [u8; 16] = characters.pens[at..at + 16].try_into().expect("16 pens");
+        // (the 16 pens from `at`, the first in the low byte; `head` of them before the ring
+        // wraps)
+        let head = (64 - at).min(16);
+        let mut ahead = [0; 16];
+        ahead[..head].copy_from_slice(&characters.pens[at..at + head]);
+        ahead[head..].copy_from_slice(&characters.pens[..16 - head]);
         let ahead = u128::from_le_bytes(ahead);
         let wanted = if periods == 16 { u128::MAX } else { (1 << (8 * periods)) - 1 };
         let first = ahead as u8;
-        // (a pen that takes its colour, then the same pen, in the same pixel or not; no pen
-        // missing: `NO_PEN` is no pen with a flag)
-        if first & SAME_PIXEL != 0
-            || (ahead ^ ONES * u128::from(first)) & (ONES * u128::from(!SAME_PIXEL)) & wanted != 0
-        {
+        // (one pen through them, in the same pixel or not; or no pen at all: `NO_PEN` is no pen
+        // with the flag)
+        if (ahead ^ ONES * u128::from(first)) & (ONES * u128::from(!SAME_PIXEL)) & wanted != 0 {
             return None;
         }
-        let colour = if first == BORDER_PEN {
+        let colour = if first == NO_PEN || first & !SAME_PIXEL == BORDER_PEN {
             self.border
         } else {
             self.inks[usize::from(first & 15)]
         };
+        // (a row that starts inside a pixel: the pixel keeps the colour it took, which has to
+        // be this one)
+        if first & SAME_PIXEL != 0 && first != NO_PEN && characters.colour != colour {
+            return None;
+        }
         // (the colours on their way to the pins: the same one)
         const ON_THEIR_WAY: u128 = (1 << (8 * INK_TICKS)) - 1;
         let one = ONES * u128::from(colour);
@@ -2513,7 +2516,8 @@ impl<V: GaKind> Ga<V> {
             return None;
         }
         let taken = (ahead | wanted).to_le_bytes();
-        characters.pens[at..at + 16].copy_from_slice(&taken);
+        characters.pens[at..at + head].copy_from_slice(&taken[..head]);
+        characters.pens[..16 - head].copy_from_slice(&taken[head..]);
         characters.at = characters.at.wrapping_add(periods as u8);
         characters.colour = colour;
         characters.colours = if periods == 16 {
