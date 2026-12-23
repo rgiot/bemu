@@ -223,6 +223,13 @@ fn a_card_keeps_the_board_on_the_ticks() {
     let machine = builder.build();
     assert_eq!(machine.ticks_forced_by(), None);
     assert_eq!((machine.precision_in_force(), machine.precision_shown()), (Precision::Nop, "nop"));
+    // (so is what a debugger watches on every tick, for as long as it does)
+    let mut machine = machine;
+    machine.watch_syncs(true);
+    assert_eq!(machine.ticks_forced_by(), Some("watch"));
+    assert_eq!((machine.precision_in_force(), machine.precision_shown()), (Precision::Ga, "ga (watch)"));
+    machine.watch_syncs(false);
+    assert_eq!(machine.precision_in_force(), Precision::Nop);
     builder.plug_kempston_mouse();
     let mut machine = builder.build();
     assert_eq!(machine.ticks_forced_by(), Some("card"));

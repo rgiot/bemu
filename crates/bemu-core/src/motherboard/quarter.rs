@@ -145,28 +145,44 @@ impl<V: VideoChips> Board<V> {
         V::CHARACTERS
     }
 
-    /// The precision as a host shows it: the one asked for; `ga (card)` or `ga (ASIC)` where a
-    /// card or the board's ASIC forces the ticks on another ([`Self::ticks_forced_by`]);
+    /// The precision as a host shows it: the one asked for; `ga (card)`, `ga (ASIC)` and the
+    /// like where something forces the ticks on another ([`Self::ticks_forced_by`]);
     /// `auto, too slow` for an auto whose host does not keep up.
     pub fn precision_shown(&self) -> &'static str {
         match (self.precision, self.ticks_forced_by(), self.fallback) {
             (Precision::Ga, ..) => "ga",
             (_, Some("card"), _) => "ga (card)",
-            (_, Some(_), _) => "ga (ASIC)",
+            (_, Some("ASIC"), _) => "ga (ASIC)",
+            (_, Some("RAM"), _) => "ga (RAM)",
+            (_, Some("printer"), _) => "ga (printer)",
+            (_, Some("device"), _) => "ga (device)",
+            (_, Some(_), _) => "ga (watch)",
             (Precision::Nop, ..) => "nop",
             (Precision::Auto, _, Fallback::TooSlow) => "auto, too slow",
             (Precision::Auto, ..) => "auto",
         }
     }
 
-    /// Why the board is stepped on the ticks whatever its precision says, if it is: a card on
-    /// the expansion port (the cards are clocked on every tick), or a picture made in an ASIC
-    /// (a cost-down CPC, a CPC+: it is made on every tick, and nothing is left to cut short).
+    /// Why the board is stepped on the ticks whatever its precision says, if it is:
+    ///
+    /// - a card on the expansion port, a RAM card, a device on the printer port or on the
+    ///   joystick port: each is clocked or looked at on every tick;
+    /// - a picture made in an ASIC (a cost-down CPC, a CPC+): it is made on every tick, and
+    ///   nothing is left to cut short;
+    /// - the syncs watched by a debugger ([`Motherboard::watch_syncs`]): each tick is noted.
     pub fn ticks_forced_by(&self) -> Option<&'static str> {
         if self.expansion_port.is_some() {
             Some("card")
         } else if !V::CHARACTERS {
             Some("ASIC")
+        } else if self.large_ram_expansion.is_some() {
+            Some("RAM")
+        } else if self.printer_port.is_some() {
+            Some("printer")
+        } else if self.joystick_port.is_some() {
+            Some("device")
+        } else if self.sync_watch.is_some() {
+            Some("watch")
         } else {
             None
         }
@@ -266,19 +282,16 @@ impl<V: VideoChips> Board<V> {
         }
     }
 
-    /// Whether the board and its two video chips let a quarter be quiet: no sync is on its way
-    /// in the Gate Array or the CRTC ([`VideoChips::shortcut_chips_are_quiet`]), and nothing is
-    /// plugged that a tick clocks or watches. Only a whole tick, the CRTC's character or the
-    /// host between two instructions changes the answer: it is asked again after each.
+    /// Whether the board's two video chips let a quarter be quiet: no sync is on its way in the
+    /// Gate Array or the CRTC ([`VideoChips::shortcut_chips_are_quiet`]). Only a whole tick or
+    /// the CRTC's character changes the answer: it is asked again after each.
     ///
     /// SHORTCUT: only at the precision of a NOP (see `shortcut_permit`), never on the ticks.
     #[inline(always)]
     fn shortcut_board_is_calm(&self, permit: Shortcuts) -> bool {
-        self.printer_port.is_none()
-            && self.joystick_port.is_none()
-            && self.large_ram_expansion.is_none()
-            && self.sync_watch.is_none()
-            && self.video.shortcut_chips_are_quiet(permit)
+        // (what a tick clocks or watches keeps the board on the ticks: `ticks_forced_by`)
+        debug_assert!(self.ticks_forced_by().is_none());
+        self.video.shortcut_chips_are_quiet(permit)
     }
 
     /// Whether the quarter that starts is quiet ([`Self::shortcut_quiet_quarter`]), on a board

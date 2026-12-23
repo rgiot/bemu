@@ -90,7 +90,9 @@ the library's `MotherboardBuilder` start at `ga` (`BEMU_PRECISION` changes that 
 test suites). A card on the expansion port is clocked on every tick: the machine is then stepped
 as `ga` whatever is chosen, and the status bar reads `ga (card)`. A CPC+ and a cost-down CPC make
 their picture in their ASIC, on every tick: they are stepped as `ga` too, and the status bar reads
-`ga (ASIC)`. The precision is not part of the
+`ga (ASIC)`. So is a machine with a RAM card beyond 512K (`ga (RAM)`), a device on the printer
+port (`ga (printer)`) or on the joystick port (`ga (device)`), and one whose syncs a debugger
+watches (`ga (watch)`). The precision is not part of the
 machine's state: a snapshot, a saved state or the past kept for a step back made under one runs
 under another. In the library: `MotherboardBuilder::set_precision`, `Motherboard::set_precision`,
 `set_fallback` (the host's word on its speed) and `precision_shown`.
@@ -382,8 +384,8 @@ under its head, the disc's name (`archive.zip#disc.dsk` for a disc of an archive
 turned over); the speed measured, in a place that keeps its width, in colour when the machine
 does not keep up, whose menu pauses, runs, sets the speed (up to 800 % and the maximum) and
 skips frames when too slow; the precision (`auto`, `ga` or `nop`; `auto, too slow` in colour
-while this computer does not keep up with the detail of the picture, `ga (card)` or `ga (ASIC)`
-where a card or the board's ASIC forces the ticks), whose menu is Machine > Precision; the monitor and what draws it, whose menu changes the monitor and
+while this computer does not keep up with the detail of the picture, `ga (card)`, `ga (ASIC)`
+and the like where something forces the ticks), whose menu is Machine > Precision; the monitor and what draws it, whose menu changes the monitor and
 turns the GPU acceleration off (the CPU then draws the picture: `--crt-gpu=false` at start); the
 volume, or `muted`, with a volume slider and the Audio menu; the joysticks (the host's, the
 simulated one or the keys only) with a light lit while a direction or a fire button is held.

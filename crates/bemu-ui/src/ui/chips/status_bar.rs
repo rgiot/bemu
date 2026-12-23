@@ -390,8 +390,8 @@ pub(crate) fn status_bar(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mu
 
 /// How finely the machine is stepped (Machine > Precision), in a place of a fixed width: `auto`,
 /// `ga` or `nop` as chosen, `auto, too slow` in the warning colour while this computer does not
-/// keep up with the detail of the picture, `ga (card)` or `ga (ASIC)` where a card or the
-/// board's ASIC forces the ticks. Nothing
+/// keep up with the detail of the picture, `ga (card)`, `ga (ASIC)` and the like where
+/// something forces the ticks. Nothing
 /// that changes within a frame is shown: the text stays. A click for the precisions, the wheel
 /// for the next one.
 fn precision_part(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut CommandBus) {
@@ -400,7 +400,7 @@ fn precision_part(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut Comma
     let shown = mb.precision_shown();
     let forced = mb.ticks_forced_by().is_some();
     let too_slow = !forced && mb.precision() == Precision::Auto && mb.fallback() == Fallback::TooSlow;
-    let width = widest(ui, &["auto, too slow", "ga (card)", "ga (ASIC)"]);
+    let width = widest(ui, &["auto, too slow", "ga (printer)", "ga (device)"]);
     let mut marquee = crate::ui::marquee::Marquee::new(shown).button().width(width).always(true);
     if too_slow {
         marquee = marquee.color(ui.visuals().warn_fg_color);

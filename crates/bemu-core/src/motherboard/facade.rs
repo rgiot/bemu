@@ -685,7 +685,7 @@ impl Motherboard {
             /// Whether the precision of a NOP makes this board's picture a character at a time.
             pub fn picture_by_characters(&self) -> bool;
             /// The precision as a host shows it: `ga`, `nop`, `auto`, `auto, too slow`,
-            /// `ga (card)`, `ga (ASIC)`.
+            /// `ga (card)`, `ga (ASIC)` and the like (see `ticks_forced_by`).
             pub fn precision_shown(&self) -> &'static str;
             /// Why the board is stepped on the ticks whatever its precision says, if it is.
             pub fn ticks_forced_by(&self) -> Option<&'static str>;
