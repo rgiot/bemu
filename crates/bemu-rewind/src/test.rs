@@ -1187,11 +1187,27 @@ fn the_pictures_of_the_past_are_kept_small() {
     let (at, pixels) = timeline.picture_at(now(&machine)).unwrap();
     assert!(at <= now(&machine));
     assert_eq!(pixels.len(), PICTURE_WIDTH * PICTURE_HEIGHT * 3);
-    // a pixel of the frame's, as it was
+    // a pixel is the mean of the block of the frame it covers (4 x 2), its colours brought down
+    // to 8 levels of red and green and 4 of blue on such a noise
     let (x, y) = (5, 7);
-    let from = ((y * height + height / 2) / PICTURE_HEIGHT * width + (x * width + width / 2) / PICTURE_WIDTH) * 3;
     let to = (y * PICTURE_WIDTH + x) * 3;
-    assert_eq!(pixels[to..to + 3], noise[from..from + 3]);
+    for (channel, tolerance) in [(0, 19), (1, 19), (2, 43)] {
+        let sum: usize = (0..2)
+            .flat_map(|row| (0..4).map(move |column| (row, column)))
+            .map(|(row, column)| usize::from(noise[((y * 2 + row) * width + x * 4 + column) * 3 + channel]))
+            .sum();
+        let mean = (sum + 4) / 8;
+        let shown = usize::from(pixels[to + channel]);
+        assert!(shown.abs_diff(mean) <= tolerance, "channel {channel}: {shown} for a mean of {mean}");
+    }
+    // a text's thin strokes are in the picture: a column in four lit is a quarter of the light
+    let stripes: Vec<u8> = (0..width * height).flat_map(|i| if i % width % 4 == 1 { [255; 3] } else { [0; 3] }).collect();
+    for _ in 0..5 {
+        run_frame_as_frontend(&mut timeline, &mut machine, &mut count);
+    }
+    timeline.keep_picture(now(&machine), &stripes, width, height);
+    let (_, pixels) = timeline.picture_at(now(&machine)).unwrap();
+    assert!(pixels.iter().all(|&value| value == 64), "{:?}", &pixels[..6]);
 }
 
 /// The writes between two times: the offsets a program wrote, as many times as stretches did.

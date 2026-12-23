@@ -650,13 +650,16 @@ pub fn key_at(index: usize) -> Option<CpcKey> {
     })
 }
 
-/// What the keys type: the key translation tables of the firmware (the lower ROM), so UK
-/// (QWERTY, the English ROMs) or French (AZERTY, the French 6128's ROMs).
+/// What the keys type: the key translation tables of the firmware (the lower ROM), so the
+/// language of the ROMs fitted. UK (QWERTY, the English ROMs), French (AZERTY), Spanish (QWERTY
+/// with ñ) or Danish (QWERTY with æ, ø, å).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum KeyboardLayout {
     #[default]
     Uk,
     French,
+    Spanish,
+    Danish,
 }
 
 /// Where the 6128's (and 664's) firmware keeps its key translation tables: 80 bytes without a
@@ -664,29 +667,98 @@ pub enum KeyboardLayout {
 const KEY_TABLES: usize = 0x1eef;
 
 impl KeyboardLayout {
-    /// The firmware's tables: normal, then Shift.
+    /// Every language there are ROMs for.
+    pub const ALL: [Self; 4] = [Self::Uk, Self::French, Self::Spanish, Self::Danish];
+
+    /// Two letters for it, as the status bar shows it.
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::Uk => "UK",
+            Self::French => "FR",
+            Self::Spanish => "ES",
+            Self::Danish => "DK",
+        }
+    }
+
+    /// Its name in a configuration, on the command line and in the commands' names
+    /// (`machine-language-es`).
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Uk => "en",
+            Self::French => "fr",
+            Self::Spanish => "es",
+            Self::Danish => "dk",
+        }
+    }
+
+    /// The layout of [`Self::id`] (`da` too for the Danish one).
+    pub fn from_id(id: &str) -> Option<Self> {
+        match id {
+            "da" => Some(Self::Danish),
+            "uk" => Some(Self::Uk),
+            _ => Self::ALL.into_iter().find(|layout| layout.id() == id),
+        }
+    }
+
+    /// The language, in English.
+    pub fn language(self) -> &'static str {
+        match self {
+            Self::Uk => "English",
+            Self::French => "French",
+            Self::Spanish => "Spanish",
+            Self::Danish => "Danish",
+        }
+    }
+
+    /// Whether there are ROMs of this language for `model`, among those embedded: English for
+    /// all; French for the 464, the 6128 and the Plus; Spanish for the 6128 and the Plus; Danish
+    /// for the 6128. (Amstrad also made a Spanish and a Danish 464, whose ROMs are not here; the
+    /// 664 was sold in English only.)
+    pub fn fits(self, model: bemu_base::model::CpcModel) -> bool {
+        use bemu_base::model::CpcModel;
+        match self {
+            Self::Uk => true,
+            Self::French => model != CpcModel::Cpc664,
+            Self::Spanish => model == CpcModel::Cpc6128 || model.is_plus(),
+            Self::Danish => model == CpcModel::Cpc6128,
+        }
+    }
+
+    /// The firmware's tables: normal, then Shift. Those of the 6128's ROM of the language (the
+    /// 464's and the Plus's have the same keys).
     fn tables(self) -> &'static [u8] {
         let rom: &'static [u8] = match self {
-            Self::Uk => bemu_base::roms::OS6128,
-            Self::French => bemu_base::roms::OS6128_AZERTY,
+            Self::Uk => bemu_base::roms::OS6128.get(),
+            Self::French => bemu_base::roms::OS6128_AZERTY.get(),
+            Self::Spanish => bemu_base::roms::OS6128_ES.get(),
+            Self::Danish => bemu_base::roms::OS6128_DK.get(),
         };
         &rom[KEY_TABLES..KEY_TABLES + 160]
     }
 
-    /// The code the firmware gives `c`: the French ROMs show ISO 646-FR, where é, è, à, ç, ù, §
-    /// and ° take the codes of `{`, `}`, `@`, `\`, `|`, `]` and `[`.
+    /// The characters a language's ROMs draw in place of others, with the code they take: the
+    /// French ROMs show ISO 646-FR, where é, è, à, ç, ù, § and ° take the codes of `{`, `}`, `@`,
+    /// `\`, `|`, `]` and `[`; the Danish ones ISO 646-DK (æ, ø, å for `{`, `|`, `}`; Æ, Ø, Å for
+    /// `[`, `\`, `]`); the Spanish ones redraw three characters above 127 (Ñ, the peseta, ñ).
+    fn redrawn(self) -> &'static [(char, u8)] {
+        match self {
+            Self::Uk => &[],
+            Self::French => {
+                &[('é', b'{'), ('è', b'}'), ('à', b'@'), ('ç', b'\\'), ('ù', b'|'), ('§', b']'), ('°', b'[')]
+            }
+            Self::Spanish => &[('Ñ', 0xa1), ('₧', 0xa3), ('ñ', 0xab)],
+            Self::Danish => &[('æ', b'{'), ('ø', b'|'), ('å', b'}'), ('Æ', b'['), ('Ø', b'\\'), ('Å', b']')],
+        }
+    }
+
+    /// The code the firmware gives `c`.
     fn code_of(self, c: char) -> Option<u8> {
-        let c = match (self, c) {
-            (_, '\n') => '\r',
-            (Self::French, 'é') => '{',
-            (Self::French, 'è') => '}',
-            (Self::French, 'à') => '@',
-            (Self::French, 'ç') => '\\',
-            (Self::French, 'ù') => '|',
-            (Self::French, '§') => ']',
-            (Self::French, '°') => '[',
-            (_, c) => c,
-        };
+        if c == '\n' {
+            return Some(b'\r');
+        }
+        if let Some(&(_, code)) = self.redrawn().iter().find(|&&(drawn, _)| drawn == c) {
+            return Some(code);
+        }
         u8::try_from(c).ok().filter(|code| code.is_ascii())
     }
 
@@ -712,7 +784,8 @@ impl KeyboardLayout {
     }
 
     /// What the key of the firmware's number `index` (line * 8 + bit) types, without and with
-    /// Shift, as its keycap shows it (the French ROMs' ISO 646-FR codes as é, è, à...); `None` for
+    /// Shift, as its keycap shows it (the French ROMs' ISO 646-FR codes as é, è, à...; see
+    /// `redrawn`); `None` for
     /// a key that types no printable character (RETURN, the cursor keys...).
     pub fn legend(self, index: usize) -> Option<(char, char)> {
         if index >= 80 {
@@ -720,19 +793,13 @@ impl KeyboardLayout {
         }
         let (normal, shifted) = self.tables().split_at(80);
         let char_of = |code: u8| -> Option<char> {
+            if let Some(&(drawn, _)) = self.redrawn().iter().find(|&&(_, redrawn)| redrawn == code) {
+                return Some(drawn);
+            }
             if !(0x20..0x7f).contains(&code) || code == b' ' {
                 return None;
             }
-            Some(match (self, code) {
-                (Self::French, b'{') => 'é',
-                (Self::French, b'}') => 'è',
-                (Self::French, b'@') => 'à',
-                (Self::French, b'\\') => 'ç',
-                (Self::French, b'|') => 'ù',
-                (Self::French, b']') => '§',
-                (Self::French, b'[') => '°',
-                (_, code) => char::from(code),
-            })
+            Some(char::from(code))
         };
         let normal = char_of(normal[index])?;
         Some((normal, char_of(shifted[index]).unwrap_or(normal)))

@@ -56,6 +56,15 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             done()
         }
         "autotype-paste" => host(target, HostRequest::PasteClipboard),
+        #[cfg(feature = "debug")]
+        "autotype-cancel" => {
+            let Some((debugger, mb)) = target.debugger_and_motherboard() else {
+                return Err(CommandError::Unavailable("nothing is being typed".into()));
+            };
+            let left = debugger.typing_left();
+            debugger.cancel_typing(mb);
+            said(format!("Typing stopped, {left} keys left untyped"))
+        }
         "view-memory-new" => host(target, HostRequest::OpenAnother(View::Memory)),
         "view-disassembly-new" => host(target, HostRequest::OpenAnother(View::Disassembly)),
         "ui-menu-toggle" => {
@@ -89,6 +98,8 @@ pub(super) fn state(id: &str, cx: &StateCx) -> Option<CommandState> {
         }
         "autotype-delays" => needs_settings,
         "autotype-paste" => host_can(target, HostRequest::PasteClipboard),
+        #[cfg(feature = "debug")]
+        "autotype-cancel" => CommandState::enabled(target.debugger().is_some_and(|d| d.is_typing())),
         "view-memory-new" => host_can(target, HostRequest::OpenAnother(View::Memory)),
         "view-disassembly-new" => host_can(target, HostRequest::OpenAnother(View::Disassembly)),
         "ui-menu-toggle" => toggle(settings.is_some_and(|s| s.menu_visible)),

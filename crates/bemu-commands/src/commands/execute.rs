@@ -55,13 +55,14 @@ const RENDERINGS: [(&str, DisplayMode); 8] = [
     ("atari", DisplayMode::Crt(CrtProfile::AtariColor)),
 ];
 
-const SPEEDS: [(&str, Speed); 6] = [
+const SPEEDS: [(&str, Speed); 7] = [
     ("normal", Speed::Factor(1.0)),
     ("max", Speed::Max),
     ("25", Speed::Factor(0.25)),
     ("50", Speed::Factor(0.5)),
     ("200", Speed::Factor(2.0)),
     ("400", Speed::Factor(4.0)),
+    ("800", Speed::Factor(8.0)),
 ];
 
 const PRINTER_CHARSETS: [&str; 9] = [
@@ -559,11 +560,11 @@ fn booster(
 }
 
 fn dmp2000(files: &super::DeviceFiles) -> bemu_ext_dmp2000::dmp2000::Dmp2000 {
-    let mut printer = bemu_ext_dmp2000::dmp2000::Dmp2000::with_os_rom(bemu_base::roms::OS6128);
+    let mut printer = bemu_ext_dmp2000::dmp2000::Dmp2000::with_os_rom(bemu_base::roms::OS6128.get());
     if let Some(prefix) = &files.dmp2000_prefix {
         printer.export_to(prefix);
     }
-    let rom = files.dmp2000_rom.as_deref().unwrap_or(bemu_base::roms::DMP2000);
+    let rom = files.dmp2000_rom.as_deref().unwrap_or(bemu_base::roms::DMP2000.get());
     if let Err(e) = printer.load_font_rom(rom) {
         eprintln!("DMP2000's EPROM: {e}");
     }
@@ -645,7 +646,7 @@ fn rom_set_everything(id: &str) -> Vec<(u8, &'static str)> {
 /// SymbOS's cartridge for the CPC Plus, and whether it is the one in the slot (its first page).
 #[cfg(feature = "os-symbos")]
 pub(super) fn symbos_cartridge() -> bemu_chips::asic::Cartridge {
-    bemu_chips::asic::Cartridge::from_bytes(bemu_base::roms::SYMBOS_PLUS, SYMBOS_CARTRIDGE, None)
+    bemu_chips::asic::Cartridge::from_bytes(bemu_base::roms::SYMBOS_PLUS.get(), SYMBOS_CARTRIDGE, None)
         .expect("the embedded SymbOS cartridge")
 }
 

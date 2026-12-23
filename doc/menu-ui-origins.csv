@@ -29,6 +29,8 @@ tape-record,yes,filled,"WinAPE, ACE"
 tape-play,web tapeControl('play'),added,"WinAPE, ACE"
 tape-stop,web tapeControl('stop'),added,
 tape-rewind,web tapeControl('rewind'),added,"WinAPE, ACE"
+tape-block-previous,new,added,"ZX emulators' tape browsers"
+tape-block-next,new,added,"ZX emulators' tape browsers"
 albireo-select-path,--albireo,draft,
 albireo-eject,new,filled,
 m4-select-folder,--m4,filled,
@@ -67,6 +69,7 @@ speed-25,web setSpeed(factor),added,"ACE, RVM"
 speed-50,web setSpeed(factor),added,"ACE, RVM"
 speed-200,web setSpeed(factor),added,"ACE, RVM"
 speed-400,web setSpeed(factor),added,"ACE, RVM"
+speed-800,web setSpeed(factor),added,
 speed-max-toggle,F10,added,
 breakpoint-add,monitor b; /api/z80_bp,added,all debuggers
 breakpoint-toggle,new,added,all debuggers
@@ -165,6 +168,8 @@ rom-set-rulezcharge,--rom 5=inner://rulezcharge,added,
 rom-list,--list-roms,added,
 machine-language-en,default,filled,
 machine-language-fr,--french; web language:'fr',filled,
+machine-language-es,--language es; web language:'es',added,ACE
+machine-language-dk,--language dk; web language:'dk',added,ACE
 machine-brand-amstrad,web config brand,added,
 machine-brand-schneider,web config brand,added,
 machine-brand-awa,web config brand,added,
@@ -267,6 +272,7 @@ video-fullscreen-toggle,F11; web fullscreen(),added,all
 autotype-text,--type; /api/keytype; web typeText,filled,
 autotype-paste,web typeText,filled,"WinAPE (Paste), ACE"
 autotype-file,new,added,
+autotype-cancel,new,added,
 autotype-delays,new,added,
 basic-load,--basic; POST /api/basic,added,ACE
 tools-disc-catalog,examples/disc_cat,filled,WinAPE

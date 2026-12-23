@@ -1449,6 +1449,17 @@ impl<M: MonitorModel, F: FullFrame> MonitorOf<M, F> {
         (fine * self.train_pull / 12 + line / 2).div_euclid(line)
     }
 
+    /// The machine it shows was put at another time (a step back in its past, a state loaded):
+    /// the frame oscillator forgets where it was, so that the next VSYNC starts a frame wherever
+    /// it comes, as when the monitor is switched on. Without it the oscillator holds the phase of
+    /// the time left: a VSYNC outside its window is not listened to and the picture rolls for
+    /// several frames.
+    pub fn resync(&mut self) {
+        self.synchronised = false;
+        self.vsync_level = 0;
+        self.vsync_seen = false;
+    }
+
     fn start_frame(&mut self) {
         if M::FLAT_PANEL {
             let standard = (LCD_STANDARD_FRAME_TICKS - LCD_FRAME_TOLERANCE_TICKS
@@ -1564,6 +1575,8 @@ pub trait AnyMonitor: Send {
     fn beam_at(&self, x: f32, y: f32) -> Option<(usize, usize)>;
     /// See [`MonitorOf::crop_origin`].
     fn crop_origin(&self) -> (isize, usize);
+    /// See [`MonitorOf::resync`].
+    fn resync(&mut self);
     /// See [`MonitorOf::holds`].
     fn holds(&self) -> (i8, i8);
     /// See [`MonitorOf::with_holds`].
@@ -1650,6 +1663,10 @@ impl<M: MonitorModel, F: FullFrame> AnyMonitor for MonitorOf<M, F> {
 
     fn holds(&self) -> (i8, i8) {
         MonitorOf::holds(self)
+    }
+
+    fn resync(&mut self) {
+        MonitorOf::resync(self)
     }
 
     fn set_holds(&mut self, hhold: i8, vhold: i8) {

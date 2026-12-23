@@ -172,7 +172,11 @@ impl Config {
                 builder.set_keyboard_layout(bemu::keyboard::KeyboardLayout::French);
             },
             Some("fr") => return Err("language fr: there are French ROMs for the 6128 only".to_owned()),
-            Some(other) => return Err(format!("language must be en or fr, not {other:?}"))
+            Some(id @ ("es" | "dk")) if self.model.as_deref().is_none_or(|model| model == "6128") => {
+                builder.set_keyboard_layout(bemu::keyboard::KeyboardLayout::from_id(id).unwrap_or_default());
+            },
+            Some("es" | "dk") => return Err("language es, dk: for the 6128 only here".to_owned()),
+            Some(other) => return Err(format!("language must be en, fr, es or dk, not {other:?}"))
         }
         Ok(builder)
     }

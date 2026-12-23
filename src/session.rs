@@ -39,8 +39,15 @@ use crate::{
 /// Frame skip: the most frames in a row made without a picture (a picture at least every third).
 const MAX_HIDDEN_FRAMES: usize = 2;
 
-/// Whether the next frame is made without a picture: `wanted` (frame skip is on, nothing needs the
-/// picture, the machine is behind) and fewer than [`MAX_HIDDEN_FRAMES`] came just before.
+/// How many frames run for one picture shown at `speed`: one up to real time, the factor rounded
+/// up beyond (2 at 200 %, 4 at 400 %); full speed has its own way (a picture every 20 ms).
+fn frames_per_picture(speed: Speed) -> usize {
+    match speed {
+        Speed::Factor(factor) if factor > 1.0 => factor.ceil() as usize,
+        _ => 1,
+    }
+}
+
 /// The window's monitor: exact for the debug server, else for a picture to look at with
 /// `settings`' knobs.
 fn window_monitor(exact: bool, settings: &HostSettings) -> Box<dyn AnyMonitor> {
@@ -54,6 +61,8 @@ fn window_monitor(exact: bool, settings: &HostSettings) -> Box<dyn AnyMonitor> {
     }
 }
 
+/// Whether the next frame is made without a picture: `wanted` (frame skip is on, nothing needs the
+/// picture, the machine is behind) and fewer than [`MAX_HIDDEN_FRAMES`] came just before.
 fn skip_picture(wanted: bool, hidden_run: usize) -> bool {
     wanted && hidden_run < MAX_HIDDEN_FRAMES
 }
@@ -238,6 +247,9 @@ struct Window {
     /// The function keys held, for their shortcuts on a press.
     keys_down: HashSet<HostKey>,
     paced_fps: usize,
+    /// Faster than real time, the frames not shown run without a picture, several to one shown
+    /// (see `frames_per_picture`): whether the machine allows it now.
+    batched: bool,
     quit: bool,
     #[cfg(feature = "gui")]
     gui: Option<bemu::ui::Gui>,
@@ -710,6 +722,10 @@ impl Window {
         match settings.speed {
             Speed::Max => 0,
             Speed::Factor(factor) if factor == 1.0 && !settings.muted => self.paced_fps,
+            // several frames to a picture: the pictures are paced, 50 a second for a whole factor
+            Speed::Factor(factor) if self.batched => {
+                (50.0 * factor / frames_per_picture(settings.speed) as f32).round().max(1.0) as usize
+            }
             Speed::Factor(factor) => (50.0 * factor).round().max(1.0) as usize,
         }
     }
@@ -919,6 +935,7 @@ pub fn run_window(
         buffer: vec![0; fw * fh],
         // the audio device's clock paces the emulation, if there is one
         paced_fps: if audio.is_some() { 0 } else { 50 },
+        batched: false,
         audio,
         recorder: None,
         encodings: Vec::new(),
@@ -1131,6 +1148,11 @@ pub fn run_window(
             .poll_with(core.motherboard, Some(&*window.monitor));
         // Debug > Step back: the machine run again from its checkpoint, drawn on the monitor
         bemu::frame::step_back(&mut core.debugger, core.motherboard, &mut *window.monitor);
+        // the screen as it was at the time gone to: the replay's last whole frame, not the one
+        // shown when the step back was asked (it is what the paused picture has under the beam)
+        if let Some(picture) = core.debugger.take_back_picture() {
+            window.last_frame = Some(picture);
+        }
         if core.debugger.quit_requested() {
             break;
         }
@@ -1156,6 +1178,30 @@ pub fn run_window(
         // time makes no picture for some frames, two in a row at most, so that the program keeps
         // its speed. The same emulation, the sound kept. A recording, the debugger, a script and
         // what draws on the picture see every frame.
+        // Faster than real time (200 %, 400 %): a picture for each frame would ask the screen for
+        // 100 or 200 pictures a second, and the window waits for the screen's refresh at each, so
+        // 400 % ran at the refresh rate (240 % of a 120 Hz screen at best). One picture is shown
+        // for several frames, the others run without one, as at full speed.
+        let fast = frames_per_picture(core.settings.speed);
+        let batched = fast > 1
+            && core.csl.is_none()
+            && window.recorder.is_none()
+            && window.series.is_none()
+            && !core.debugger.is_active()
+            && bemu::frame::can_run_unseen(core.motherboard);
+        if batched != window.batched {
+            window.batched = batched;
+            let fps = window.target_fps(&core.settings);
+            window.window.set_target_fps(fps);
+        }
+        if batched {
+            for _ in 1..fast {
+                core.debugger.before_running(core.motherboard);
+                bemu::frame::run_unseen(core.motherboard, FRAME_T_STATES);
+                core.debugger.after_running(core.motherboard);
+                core.motherboard.take_audio_samples();
+            }
+        }
         let last_turn = last_turn_at.elapsed();
         last_turn_at = std::time::Instant::now();
         let skipped = core.settings.frame_skip
@@ -1181,6 +1227,7 @@ pub fn run_window(
             core.debugger.after_running(core.motherboard);
         }
         if skipped {
+            core.settings.pictures_skipped += 1;
             let samples = core.motherboard_mut().take_audio_samples();
             export_samples(core.motherboard_mut(), &samples);
             window.play(&core.settings, &samples);

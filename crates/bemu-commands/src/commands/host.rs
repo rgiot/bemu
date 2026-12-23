@@ -204,6 +204,10 @@ pub struct HostSettings {
     /// What made the picture last shown, as the frontend says it ("GPU · name", "CPU (software
     /// rendering)"; empty: not known): not a choice, shown in the status bar.
     pub crt_renderer: String,
+    /// How many frames ran with no picture made since the start, the machine too slow for real
+    /// time (Video > Skip frames when too slow): not a choice, counted by the frontend for the
+    /// status bar.
+    pub pictures_skipped: u64,
     /// The picture as large as the window allows (Video > Maximal size): by default it is
     /// zoomed by a whole factor, every CPC pixel the same size.
     pub free_zoom: bool,
@@ -335,6 +339,7 @@ impl Default for HostSettings {
             ui_zoom: 1.0,
             crt_gpu: true,
             crt_renderer: String::new(),
+            pictures_skipped: 0,
             free_zoom: false,
             native_zoom: false,
             fullscreen: false,

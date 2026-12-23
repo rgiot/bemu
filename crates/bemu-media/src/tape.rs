@@ -28,6 +28,36 @@ pub struct Tape {
     segments: Vec<Segment>,
     /// What was skipped (blocks this player does not know, ...).
     pub notes: Vec<String>,
+    /// The blocks of data, in the order they are played.
+    blocks: Vec<TapeBlock>,
+}
+
+/// A block of data of a tape: where it starts and what it is.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TapeBlock {
+    /// Where its pilot tone starts, in seconds of tape.
+    pub start_seconds: f64,
+    /// What it holds: `GAME block 1` for a header of the firmware's format (its file name and
+    /// block number), else its size (`data 2048 bytes`).
+    pub label: String,
+}
+
+/// What a block of `data` is, for [`TapeBlock::label`]. A record of the firmware starts with a
+/// synchronisation byte: &2C for a header, whose first 16 bytes are the file's name and the 17th
+/// the block's number; &16 for the data that follows it.
+fn block_label(data: &[u8]) -> String {
+    if data.len() >= 18 && data[0] == 0x2c {
+        let name: String = data[1..17]
+            .iter()
+            .take_while(|byte| **byte != 0)
+            .map(|byte| char::from(*byte & 0x7f))
+            .filter(|c| !c.is_control())
+            .collect();
+        let name = name.trim();
+        let name = if name.is_empty() { "Unnamed file" } else { name };
+        return format!("{name} block {}", data[17]);
+    }
+    format!("data {} bytes", data.len())
 }
 
 /// Builds the signal: each pulse inverts the level.
@@ -35,6 +65,9 @@ pub struct Tape {
 struct Signal {
     segments: Vec<Segment>,
     high: bool,
+    /// How long the signal is so far, in [`Segment`] units.
+    length: u64,
+    blocks: Vec<TapeBlock>,
 }
 
 impl Signal {
@@ -48,6 +81,7 @@ impl Signal {
         if units == 0 {
             return;
         }
+        self.length += u64::from(units);
         match self.segments.last_mut() {
             Some(Segment::Level { high, units: last }) if *high == self.high => {
                 *last = last.saturating_add(units)
@@ -57,6 +91,14 @@ impl Signal {
                 units,
             }),
         }
+    }
+
+    /// A block of `data` starts here.
+    fn block(&mut self, data: &[u8]) {
+        self.blocks.push(TapeBlock {
+            start_seconds: self.length as f64 / (f64::from(UNITS_PER_MS) * 1000.0),
+            label: block_label(data),
+        });
     }
 
     fn data(&mut self, data: &[u8], used_bits: u8, zero: u32, one: u32) {
@@ -148,6 +190,7 @@ impl Tape {
                     } else {
                         3223
                     };
+                    signal.block(data);
                     for _ in 0..pilots {
                         signal.pulse(2168);
                     }
@@ -165,6 +208,7 @@ impl Tape {
                     let pause = reader.u16()?;
                     let length = reader.u24()?;
                     let data = reader.take(length)?;
+                    signal.block(data);
                     for _ in 0..pilots {
                         signal.pulse(pilot);
                     }
@@ -190,7 +234,9 @@ impl Tape {
                     let used_bits = reader.u8()?;
                     let pause = reader.u16()?;
                     let length = reader.u24()?;
-                    signal.data(reader.take(length)?, used_bits, zero, one);
+                    let data = reader.take(length)?;
+                    signal.block(data);
+                    signal.data(data, used_bits, zero, one);
                     signal.pause(pause);
                 }
                 0x15 => {
@@ -295,10 +341,16 @@ impl Tape {
         Ok(Tape {
             segments: signal.segments,
             notes,
+            blocks: signal.blocks,
         })
     }
 
     /// How long the whole tape plays, in seconds.
+    /// Its blocks of data, in the order they are played.
+    pub fn blocks(&self) -> &[TapeBlock] {
+        &self.blocks
+    }
+
     pub fn duration_seconds(&self) -> f64 {
         let units: u64 = self
             .segments
@@ -577,6 +629,30 @@ impl TapeDeck {
         self.playing = false;
     }
 
+    /// The block under the head: its number from 0, the last that starts at or before the head
+    /// (`None` before the first, and for a tape with no block of data).
+    pub fn block(&self) -> Option<usize> {
+        // winding stops a fraction of a millisecond short of a block's start
+        let at = self.position_seconds() + 0.002;
+        self.tape.blocks.iter().rposition(|block| block.start_seconds <= at)
+    }
+
+    /// Wind to the start of the next block (`forward`), or back to the start of the block under
+    /// the head, or of the one before when the head is within a second of it (as a player's
+    /// "previous" key). Returns the block reached, `None` when there is none that way.
+    pub fn seek_block(&mut self, forward: bool) -> Option<usize> {
+        let at = self.position_seconds();
+        let blocks = &self.tape.blocks;
+        let target = if forward {
+            blocks.iter().position(|block| block.start_seconds > at + 0.002)?
+        } else {
+            blocks.iter().rposition(|block| block.start_seconds < at - 1.0).or((!blocks.is_empty()).then_some(0))?
+        };
+        let start = blocks[target].start_seconds;
+        self.seek_seconds(start);
+        Some(target)
+    }
+
     /// Whether the head is past the tape's end.
     pub fn at_end(&self) -> bool {
         self.index >= self.tape.segments.len()
@@ -826,5 +902,34 @@ mod test {
     #[test]
     fn not_a_cdt() {
         assert!(Tape::from_cdt(b"MV - SNA").is_err());
+    }
+
+    /// A tape knows its blocks: a file of the firmware's format gives a header and its data for
+    /// each 2K, named; the deck says which is under the head and winds from one to the next.
+    #[test]
+    fn a_tape_lists_its_blocks_and_the_deck_winds_between_them() {
+        let cdt = cdt_of_binary("GAME", 0x4000, 0x4000, &[0x55; 3000], 1000);
+        let tape = Tape::from_cdt(&cdt).unwrap();
+        let labels: Vec<&str> = tape.blocks().iter().map(|block| block.label.as_str()).collect();
+        assert_eq!(labels.len(), 4, "{labels:?}");
+        assert_eq!(labels[0], "GAME block 1");
+        assert_eq!(labels[2], "GAME block 2");
+        assert!(labels[1].starts_with("data "), "{labels:?}");
+        let starts: Vec<f64> = tape.blocks().iter().map(|block| block.start_seconds).collect();
+        assert!(starts.windows(2).all(|pair| pair[0] < pair[1]), "{starts:?}");
+        let mut deck = TapeDeck::new(tape);
+        // blank tape first
+        assert_eq!(deck.block(), None);
+        assert_eq!(deck.seek_block(true), Some(0));
+        assert_eq!(deck.seek_block(true), Some(1));
+        assert!((deck.position_seconds() - starts[1]).abs() < 0.001);
+        assert_eq!(deck.block(), Some(1));
+        assert_eq!(deck.seek_block(true), Some(2));
+        // well inside a block: back to its start; at its start: to the one before
+        deck.seek_seconds(starts[2] + 2.0);
+        assert_eq!(deck.seek_block(false), Some(2));
+        assert_eq!(deck.seek_block(false), Some(1));
+        deck.seek_seconds(starts[3] + 0.5);
+        assert_eq!(deck.seek_block(true), None);
     }
 }

@@ -320,6 +320,33 @@ RAM, a card plugged in), and a click on the tape, the cartridge or a drive lists
 opened there, then its File menu. The latest discs, tapes and cartridges (10 each) are kept in
 `session.json` and come back at every start, with or without arguments.
 
+On its right, from the edge: the tape with its counter and two keys (rewind; PLAY or STOP), whose
+menu starts with the counter to drag to wind the tape; the drives, each with its LED, the track
+under its head, the disc's name (`archive.zip#disc.dsk` for a disc of an archive, `[R]` once
+turned over); the speed measured, in a place that keeps its width, in colour when the machine
+does not keep up, whose menu pauses, runs, sets the speed (up to 800 % and the maximum) and
+skips frames when too slow; the monitor and what draws it, whose menu changes the monitor and
+turns the GPU acceleration off (the CPU then draws the picture: `--crt-gpu=false` at start); the
+volume, or `muted`, with a volume slider and the Audio menu; the joysticks (the host's, the
+simulated one or the keys only) with a light lit while a direction or a fire button is held.
+`REC WAV`, `REC YM`, `REC VIDEO` and `REC SHOTS` show, with a blinking red light, for as long as
+a recording runs (a click stops it), and `skip N/s` while frames are skipped.
+
+The tape also shows the block under the head among the tape's (`[3/12]`; its name under the
+pointer), and its menu winds to the previous or the next block. `typing NN %` shows while a text
+is typed on the CPC's keyboard (a paste, Tools > Auto-type); a click stops it. The model's menu
+also holds the Keyboard menu (symbolic or positional mapping, the host's layout).
+
+The wheel and the right button act at once on the part under the pointer:
+
+| Part | Wheel | Right button |
+|---|---|---|
+| speed | the next or the previous speed | pause or run |
+| monitor | the next rendering | the next rendering |
+| sound | louder or quieter | mute or give the sound back |
+| tape | wind, 5 s a notch | PLAY or STOP |
+| joysticks | | the simulated joystick's window |
+
 The minifb frontend (`--frontend minifb`) has no menu: its function keys run the same commands.
 
 ## CPC Booster+ and MiniBooster

@@ -295,32 +295,82 @@ fn inspect(target: &dyn CommandTarget, what: &str) -> Value {
 /// (its switch, off until turned on), the steps back in it, and its timeline bar.
 pub(super) fn controls(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut CommandBus) {
     use super::widgets::Icon;
-    ui.horizontal_wrapped(|ui| {
+    let run = |ui: &mut egui::Ui, bus: &mut CommandBus| {
         for (id, icon, label) in [
-            ("debug-run", Some(Icon::Run), "Run"),
-            ("debug-pause", Some(Icon::Pause), "Pause"),
-            ("debug-step-in", Some(Icon::Step), "Step in"),
-            ("debug-step-over", Some(Icon::StepOver), "Step over"),
-            ("debug-step-out", Some(Icon::StepOut), "Step out"),
-            ("debug-step-frame", Some(Icon::Frame), "Frame"),
+            ("debug-run", Icon::Run, "Run"),
+            ("debug-pause", Icon::Pause, "Pause"),
+            ("debug-step-in", Icon::Step, "Step in"),
+            ("debug-step-over", Icon::StepOver, "Step over"),
+            ("debug-step-out", Icon::StepOut, "Step out"),
+            ("debug-step-frame", Icon::Frame, "Frame"),
         ] {
             let enabled = commands::state(id, target).enabled;
-            let clicked = match icon {
-                Some(icon) => super::widgets::icon_button(ui, icon, label, enabled).clicked(),
-                None => ui.add_enabled(enabled, egui::Button::new(label)).clicked(),
-            };
-            if clicked {
+            if super::widgets::icon_button(ui, icon, label, enabled).clicked() {
                 push(bus, id, None);
             }
         }
-        #[cfg(feature = "rewind")]
-        past_controls(ui, target, bus, PastGrains::Machine);
-    });
+    };
+    #[cfg(feature = "rewind")]
+    two_groups(ui, bus, "run-controls", run, |ui, bus| past_controls(ui, target, bus, PastGrains::Machine));
+    #[cfg(not(feature = "rewind"))]
+    ui.horizontal_wrapped(|ui| run(ui, bus));
     #[cfg(feature = "rewind")]
     if target.debugger().is_some_and(|d| d.rewind().is_some()) {
         past_bar(ui, target, bus);
     }
     super::widgets::rule(ui);
+}
+
+/// Two groups of controls: side by side, a rule between them, when the room allows both, else
+/// one under the other. A group is never cut: its buttons stay on one row. Their widths are the
+/// ones they had at the last frame (the second group's changes: its bookmarks, a run back's
+/// progress), which is what tells whether both fit.
+#[cfg(feature = "rewind")]
+pub(super) fn two_groups(
+    ui: &mut egui::Ui,
+    bus: &mut CommandBus,
+    salt: &str,
+    first: impl FnOnce(&mut egui::Ui, &mut CommandBus),
+    second: impl FnOnce(&mut egui::Ui, &mut CommandBus),
+) {
+    let id = ui.scope_id().with(salt);
+    let widths: Option<(f32, f32)> = ui.data(|d| d.get_temp(id));
+    let rule = ui.spacing().item_spacing.x * 2.0 + 6.0;
+    let room = ui.available_width();
+    let one_row = widths.is_none_or(|(a, b)| a + rule + b <= room);
+    // a group wider than the window by itself has to wrap: its width is then not the one it
+    // would like, the one known is kept
+    let group = |ui: &mut egui::Ui,
+                 bus: &mut CommandBus,
+                 known: Option<f32>,
+                 content: &mut dyn FnMut(&mut egui::Ui, &mut CommandBus)| {
+        match known.filter(|&width| !one_row && width > room) {
+            Some(width) => {
+                ui.horizontal_wrapped(|ui| content(ui, bus));
+                width
+            }
+            None => ui.horizontal(|ui| content(ui, bus)).response.rect.width(),
+        }
+    };
+    let (mut first, mut second) = (Some(first), Some(second));
+    let mut first = |ui: &mut egui::Ui, bus: &mut CommandBus| (first.take().expect("drawn once"))(ui, bus);
+    let mut second = |ui: &mut egui::Ui, bus: &mut CommandBus| (second.take().expect("drawn once"))(ui, bus);
+    let (known_a, known_b) = (widths.map(|w| w.0), widths.map(|w| w.1));
+    let measured = if one_row {
+        ui.horizontal(|ui| {
+            let a = group(ui, bus, known_a, &mut first);
+            ui.separator();
+            (a, group(ui, bus, known_b, &mut second))
+        })
+        .inner
+    } else {
+        (group(ui, bus, known_a, &mut first), group(ui, bus, known_b, &mut second))
+    };
+    if widths != Some(measured) {
+        ui.data_mut(|d| d.insert_temp(id, measured));
+        // the layout chosen was for other widths: draw again with these
+        ui.ctx().request_repaint();
+    }
 }
 
 /// The steps back a window offers: the machine's (an instruction, a raster line, a frame, a
@@ -345,7 +395,7 @@ pub(super) fn past_controls(
     use super::widgets::Icon;
     let keeping = target.debugger().is_some_and(|d| d.rewind().is_some());
     {
-        ui.separator();
+        // (the rule before the group is `two_groups`')
         let switch = commands::state("history-rewind-toggle", target);
         let tip = if keeping {
             "The machine's past is kept, to step back in it (a checkpoint each frame and each \

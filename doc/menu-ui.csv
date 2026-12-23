@@ -49,6 +49,8 @@ File,Tape,,,,,,,sep,,
 File,Tape,Play,,tape-play,,Press PLAY on the deck (the tape runs when the CPC starts the motor),Enable only when a tape is inserted,act,,
 File,Tape,Stop,,tape-stop,,Press STOP on the deck,,act,,
 File,Tape,Rewind,,tape-rewind,,Rewind the tape to its start,,act,,
+File,Tape,Previous block,,tape-block-previous,,"Wind the tape back to the start of the block under the head, or of the one before when the head is at its start","Enable only when the tape has blocks; PLAY stays as it is",act,,
+File,Tape,Next block,,tape-block-next,,Wind the tape to the start of the next block,"Enable only when the tape has blocks; PLAY stays as it is",act,,
 File,Tape,Wind to…,,tape-seek,,"Wind the tape to a position, in seconds from its start (Debug > Chips > Tape: drag its bar)","PLAY stays as it is; enable only when a tape is inserted",inp,,
 File,Tape,Heard on the 464's speaker,,tape-speaker-toggle,,"The tape's sound on the speaker while it runs, under the music: the 464's deck is wired to it through its preamplifier","Checkable; on by default, as on the real machine (it has no such switch); a 464 or a 464 Plus only (their deck is built in): the deck of a 664 or a 6128 is external, it is not heard",tog,,tapeSpeaker*
 File,Albireo,Select USB path,,albireo-select-path,,"Choose the USB key of the Albireo: a folder, or a FAT image (whole or partitioned)",Plugs the Albireo if it is not (see machine-expansion-albireo-toggle),inp,,
@@ -102,6 +104,7 @@ Machine,Speed,25 %,,speed-25,,Run at 25 % of the real speed,Radio; the web libra
 Machine,Speed,50 %,,speed-50,,Run at 50 % of the real speed,Radio; the web library accepts any factor,rad,,13:speed
 Machine,Speed,200 %,,speed-200,,Run at 200 % of the real speed,Radio; the web library accepts any factor,rad,,13:speed
 Machine,Speed,400 %,,speed-400,,Run at 400 % of the real speed,Radio; the web library accepts any factor,rad,,13:speed
+Machine,Speed,800 %,,speed-800,,Run at 800 % of the real speed,Radio; the web library accepts any factor,rad,,13:speed
 Machine,Speed,,,,,,,sep,,
 Machine,Speed,Maximum or normal,,speed-max-toggle,,Switch between the maximum speed and real time,Checked at the maximum speed,tog,F10,
 Machine,,,,,,,,sep,,
@@ -143,8 +146,10 @@ Machine,ROMs,RulezCharge,,rom-set-rulezcharge,,"Plug the RulezCharge ROM (slot 5
 Machine,ROMs,,,,,,,sep,,
 Machine,ROMs,List embedded ROMs,,rom-list,,Show the ROMs embedded in the executable,,act,,
 Machine,,,,,,,,sep,,
-Machine,ROM language,English,,machine-language-en,,UK ROMs and QWERTY keyboard,"Radio. Adapts to the platform: on a Plus it chooses the uk or fr cartridge, on a 6128 the 6128 or azerty ROM; disabled on 464 / 664 (no French ROM set shipped)",rad,,4:language*
+Machine,ROM language,English,,machine-language-en,,UK ROMs and QWERTY keyboard,"Radio. Adapts to the platform: on a Plus it chooses the system cartridge of the language, on a 464 or a 6128 its ROMs; a language is disabled on a model there are no ROMs of it for (French: 464, 6128, Plus; Spanish: 6128, Plus; Danish: 6128; the 664 is English only)",rad,,4:language*
 Machine,ROM language,French,,machine-language-fr,,French ROMs and AZERTY keyboard,Radio,rad,,4:language
+Machine,ROM language,Spanish,,machine-language-es,,"Spanish ROMs: QWERTY with ñ, the peseta for the pound","Radio; 6128 and Plus",rad,,4:language
+Machine,ROM language,Danish,,machine-language-dk,,"Danish ROMs: QWERTY with æ, ø, å","Radio; 6128 only",rad,,4:language
 Machine,Brand,Amstrad,,machine-brand-amstrad,,The name shown at start-up (Amstrad); the PPI's brand jumpers,Radio; Amstrad is the default,rad,,5:brand*
 Machine,Brand,Schneider,,machine-brand-schneider,,The name shown at start-up (Schneider); the PPI's brand jumpers,Radio; Amstrad is the default,rad,,5:brand
 Machine,Brand,Awa,,machine-brand-awa,,The name shown at start-up (Awa); the PPI's brand jumpers,Radio; Amstrad is the default,rad,,5:brand
@@ -367,6 +372,7 @@ Video,Fullscreen,,,video-fullscreen-toggle,,Toggle fullscreen,winit window only 
 Tools,Auto-type,Type text…,,autotype-text,,"Type text on the CPC keyboard (keys as CSL key_output: \n, \(RET), \(WAIT n)…)",Asks the text,inp,,
 Tools,Auto-type,Paste clipboard,,autotype-paste,,Type the clipboard on the CPC keyboard,,act,Ctrl+V,
 Tools,Auto-type,Type text from file…,,autotype-file,,Type the content of a text file,,inp,,
+Tools,Auto-type,Stop typing,,autotype-cancel,,"Stop what is being typed (a paste, a text, a file): the keys left are forgotten",Enable only while keys are being typed; the status bar shows how far the typing is,act,,
 Tools,Auto-type,Typing speed…,,autotype-delays,,"How long a typed key is held, the pause after it and after a whole text (µs)","CSL's key_delay: PRESS [AFTER_KEY [AFTER_TEXT]], 70000 70000 400000 by default",inp,,
 Tools,Disc tools,Catalogue of a disc…,,tools-disc-catalog,,Show the files of a disc image,,inp,,
 Tools,Disc tools,Convert disc image…,,tools-disc-convert,,Convert a DSK to HFE (and back),,inp,,

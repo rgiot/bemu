@@ -18,12 +18,8 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
                 .map_err(CommandError::Unavailable)?;
             done()
         }
-        "machine-language-en" | "machine-language-fr" => {
-            let layout = if id == "machine-language-fr" {
-                KeyboardLayout::French
-            } else {
-                KeyboardLayout::Uk
-            };
+        "machine-language-en" | "machine-language-fr" | "machine-language-es" | "machine-language-dk" => {
+            let layout = KeyboardLayout::from_id(&id["machine-language-".len()..]).unwrap_or_default();
             let mb = target.motherboard_mut();
             mb.set_keyboard_layout(layout)
                 .map_err(CommandError::Unavailable)?;
@@ -208,11 +204,13 @@ pub(super) fn state(id: &str, cx: &StateCx) -> Option<CommandState> {
         "machine-ga-40010" => {
             CommandState::checked(mb.gate_array_type() == GateArrayType::Ga40010)
         }
-        "machine-language-en" => CommandState::checked(mb.keyboard_layout() == KeyboardLayout::Uk),
-        "machine-language-fr" => CommandState {
-            enabled: matches!(mb.model(), CpcModel::Cpc6128 | CpcModel::Cpc6128Plus),
-            checked: mb.keyboard_layout() == KeyboardLayout::French,
-        },
+        "machine-language-en" | "machine-language-fr" | "machine-language-es" | "machine-language-dk" => {
+            let layout = KeyboardLayout::from_id(&id["machine-language-".len()..]).unwrap_or_default();
+            CommandState {
+                enabled: layout.fits(mb.model()),
+                checked: mb.keyboard_layout() == layout,
+            }
+        }
         "machine-disc-interface-default" => {
             CommandState::checked(mb.has_disc_interface() == mb.model().has_disc_interface())
         }

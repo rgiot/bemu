@@ -43,9 +43,15 @@ pub struct Args {
     #[arg(long, default_value = "6128", help_heading = MACHINE)]
     pub model: CpcModel,
 
-    /// The French ROMs of the 6128, with its AZERTY keyboard (typed text and keys follow it).
+    /// The French ROMs (464, 6128, Plus), with their AZERTY keyboard (typed text and keys follow
+    /// it): the same as `--language fr`.
     #[arg(long, help_heading = MACHINE)]
     pub french: bool,
+
+    /// The language of the ROMs and of their keyboard: en, fr (464, 6128, Plus), es (6128, Plus)
+    /// or dk (6128). Typed text and keys follow it.
+    #[arg(long, value_name = "en|fr|es|dk", help_heading = MACHINE)]
+    pub language: Option<String>,
 
     /// Total RAM in KB, the extension banked as a 6128's: 64, 128... 576.
     #[arg(long = "ram", value_name = "KB", value_parser = parse_ram, help_heading = MACHINE)]

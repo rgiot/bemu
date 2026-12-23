@@ -247,6 +247,11 @@ fn main() {
     if args.french {
         builder.set_keyboard_layout(bemu::keyboard::KeyboardLayout::French);
     }
+    if let Some(language) = &args.language {
+        let layout = bemu::keyboard::KeyboardLayout::from_id(language)
+            .unwrap_or_else(|| panic!("--language {language}: en, fr, es or dk"));
+        builder.set_keyboard_layout(layout);
+    }
     let mut motherboard = builder.build();
     #[cfg(not(feature = "ext-m4"))]
     if args.m4.is_some() {

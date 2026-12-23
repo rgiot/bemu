@@ -137,6 +137,20 @@ impl DisplayMode {
         }
     }
 
+    /// A short name for it, as the menu's (Video > Monitor > Rendering) and the status bar's.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Raw => "Raw",
+            Self::Lcd => "LCD",
+            Self::Crt(CrtProfile::Ctm644) => "CTM",
+            Self::Crt(CrtProfile::CtmKrusty) => "CTM Krusty",
+            Self::Crt(CrtProfile::Trinitron) => "Trinitron",
+            Self::Crt(CrtProfile::Gt65) => "GT65",
+            Self::Crt(CrtProfile::Mm12) => "MM12",
+            Self::Crt(CrtProfile::AtariColor) => "Atari",
+        }
+    }
+
     /// The next mode, cycling through all of them (what F9 does).
     pub fn next(self) -> Self {
         match self {

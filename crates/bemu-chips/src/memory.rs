@@ -385,6 +385,11 @@ impl Rom {
         Self(Bank(*bemu_base::roms::OS6128_AZERTY))
     }
 
+    /// One of the embedded ROMs.
+    fn of(rom: &bemu_base::roms::PackedRom) -> Self {
+        Self(Bank(**rom))
+    }
+
     fn os6128() -> Self {
         Self(Bank(*bemu_base::roms::OS6128))
     }
@@ -622,7 +627,8 @@ impl Page {
 
 impl Memory {
     /// Fit the ROMs of `model`: its OS (lower ROM) and its BASIC (upper
-    /// ROM 0), French ones for a 6128 with the French layout. AMSDOS comes with the disc interface
+    /// ROM 0), those of the language of `layout` when there are some for the model (see
+    /// `KeyboardLayout::fits`), else the English ones. AMSDOS comes with the disc interface
     /// ([`Self::set_amsdos`]).
     pub fn set_firmware(
         &mut self,
@@ -632,18 +638,24 @@ impl Memory {
         use bemu_input::keyboard::KeyboardLayout;
         use bemu_base::model::CpcModel;
         let (os, basic) = match (model, layout) {
+            (CpcModel::Cpc464, KeyboardLayout::French) => {
+                (Rom::of(&bemu_base::roms::OS464_FR), Rom::of(&bemu_base::roms::BASIC464_FR))
+            }
             (CpcModel::Cpc464, _) => (Rom::os464(), Rom::basic464()),
             (CpcModel::Cpc664, _) => (Rom::os664(), Rom::basic664()),
             (CpcModel::Cpc6128, KeyboardLayout::Uk) => (Rom::os6128(), Rom::basic_6128()),
             (CpcModel::Cpc6128, KeyboardLayout::French) => {
                 (Rom::os6128_azerty(), Rom::basic_6128_azerty())
             }
+            (CpcModel::Cpc6128, KeyboardLayout::Spanish) => {
+                (Rom::of(&bemu_base::roms::OS6128_ES), Rom::of(&bemu_base::roms::BASIC6128_ES))
+            }
+            // the Danish 6128's BASIC is the English one
+            (CpcModel::Cpc6128, KeyboardLayout::Danish) => (Rom::of(&bemu_base::roms::OS6128_DK), Rom::basic_6128()),
             (_, layout) => {
                 // a CPC+: the system cartridge, unless another one is in the slot
                 if self.cartridge.is_none() || self.system_cartridge {
-                    self.cartridge = Some(crate::asic::Cartridge::system(
-                        layout == KeyboardLayout::French,
-                    ));
+                    self.cartridge = Some(crate::asic::Cartridge::system(layout));
                     self.system_cartridge = true;
                 }
                 self.upper_roms[0] = None;
@@ -657,10 +669,15 @@ impl Memory {
         self.upper_roms[0] = Some(basic);
     }
 
-    /// Put `cartridge` in the slot of a CPC+ (`None`: the system cartridge back).
-    pub fn insert_cartridge(&mut self, cartridge: Option<crate::asic::Cartridge>) {
+    /// Put `cartridge` in the slot of a CPC+ (`None`: the system cartridge back, in the language
+    /// of `layout`).
+    pub fn insert_cartridge(
+        &mut self,
+        cartridge: Option<crate::asic::Cartridge>,
+        layout: bemu_input::keyboard::KeyboardLayout,
+    ) {
         self.system_cartridge = cartridge.is_none();
-        self.cartridge = Some(cartridge.unwrap_or_else(|| crate::asic::Cartridge::system(false)));
+        self.cartridge = Some(cartridge.unwrap_or_else(|| crate::asic::Cartridge::system(layout)));
     }
 
     pub fn cartridge(&self) -> Option<&crate::asic::Cartridge> {

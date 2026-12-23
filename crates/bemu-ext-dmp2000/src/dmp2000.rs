@@ -1392,7 +1392,7 @@ mod test {
     use super::*;
 
     fn printer() -> Dmp2000 {
-        Dmp2000::with_os_rom(bemu_base::roms::OS6128)
+        Dmp2000::with_os_rom(bemu_base::roms::OS6128.get())
     }
 
     fn send(printer: &mut Dmp2000, bytes: &[u8]) {
@@ -1469,7 +1469,7 @@ mod test {
         let mut printer = printer();
         send(&mut printer, &[ESC, b'K', 1, 0, 0x80]);
         let top = ink(&printer);
-        let mut other = Dmp2000::with_os_rom(bemu_base::roms::OS6128);
+        let mut other = Dmp2000::with_os_rom(bemu_base::roms::OS6128.get());
         send(&mut other, &[ESC, b'K', 1, 0, 0x01]);
         // the same dot, a needle (7/72 inch) lower: the same ink, not the same place
         assert!(top.abs_diff(ink(&other)) * 50 < top);
@@ -1577,11 +1577,11 @@ mod test {
         send(&mut printer, b"#{");
         assert_eq!(printer.text(), "#{\n");
         let usa = ink(&printer);
-        let mut uk = Dmp2000::with_os_rom(bemu_base::roms::OS6128);
+        let mut uk = Dmp2000::with_os_rom(bemu_base::roms::OS6128.get());
         send(&mut uk, &[ESC, b'R', 3]);
         send(&mut uk, b"#{");
         assert_eq!(uk.text(), "£{\n");
-        let mut france = Dmp2000::with_os_rom(bemu_base::roms::OS6128);
+        let mut france = Dmp2000::with_os_rom(bemu_base::roms::OS6128.get());
         send(&mut france, &[ESC, b'R', 1]);
         send(&mut france, b"#{");
         assert_eq!(france.text(), "#é\n");
@@ -1710,7 +1710,7 @@ mod test {
     #[test]
     fn the_embedded_eprom_is_the_printers() {
         let mut printer = printer();
-        printer.load_font_rom(bemu_base::roms::DMP2000).unwrap();
+        printer.load_font_rom(bemu_base::roms::DMP2000.get()).unwrap();
         assert_eq!(printer.glyph(b'A').columns.len(), 11);
         assert_eq!(printer.glyph(b'g').descent, 1, "g descends");
         assert_eq!(printer.glyph(b'A').descent, 0);

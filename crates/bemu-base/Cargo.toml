@@ -11,6 +11,11 @@ publish = false
 num = "0.4.0"
 # the chips' state, saved in a snapshot's BEMU chunk and in the rewind checkpoints
 serde = { version = "1", features = ["derive"] }
+# the embedded ROMs are packed (build.rs) and unpacked when first used
+lz4_flex = { version = "0.11", default-features = false, features = ["std", "checked-decode"] }
+
+[build-dependencies]
+lz4_flex = { version = "0.11", default-features = false, features = ["std"] }
 
 [features]
 # the embedded ROMs of the extensions

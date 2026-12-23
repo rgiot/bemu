@@ -419,6 +419,9 @@ pub struct DebugServer {
     fps_window: (Instant, u64),
     typing: VecDeque<Vec<CpcKey>>,
     typed_pressed: Option<Vec<CpcKey>>,
+    /// The modifiers of the next keys typed are down already, a frame ahead of the others (see
+    /// `type_due_keys`).
+    typed_ahead: bool,
     /// What starts a disc or a tape by itself (see [`Self::autorun`]): typed once BASIC is ready.
     autostart: Option<bemu_basic::typist::Typist>,
     typing_next_at: usize,
@@ -441,6 +444,8 @@ pub struct DebugServer {
     /// A step back asked, for the frontend to make (it replays the machine on its monitor, see
     /// [`Self::take_step_back`]).
     step_back: Option<Back>,
+    /// See [`Self::set_back_picture`].
+    back_picture: Option<image::RgbImage>,
     /// The step back under way is a BASIC one: its stop is a BASIC stop.
     basic_back: Option<Back>,
     /// A run back under way, searched a slice at a time by the frontend.
@@ -666,6 +671,7 @@ impl DebugServer {
             fps_window: (Instant::now(), 0),
             typing: VecDeque::new(),
             typed_pressed: None,
+            typed_ahead: false,
             autostart: None,
             typing_next_at: 0,
             last_stop: None,
@@ -676,6 +682,7 @@ impl DebugServer {
             rewind: None,
             host_edits_seen: 0,
             step_back: None,
+            back_picture: None,
             basic_back: None,
             back_run: None,
             back_cancelled: false,
@@ -1448,7 +1455,10 @@ impl DebugServer {
             self.future.clear();
             self.rewind = on.then(|| {
                 let mut timeline = crate::rewind::Timeline::default();
-                timeline.set_lead_in(crate::rewind::FRAME_T_STATES);
+                // two frames before the time gone to: the monitor takes the first VSYNC it meets
+                // as a frame's start (`AnyMonitor::resync`), so one whole frame is drawn before
+                // the one the machine stops in, which is what shows under the beam
+                timeline.set_lead_in(2 * crate::rewind::FRAME_T_STATES);
                 timeline
             });
         }
@@ -1705,6 +1715,17 @@ impl DebugServer {
         wanted
     }
 
+    /// The last whole frame a step back's replay drew, for the window: what was on the screen
+    /// under the beam at the time gone to (`None`: the replay ended no frame).
+    pub fn set_back_picture(&mut self, picture: Option<image::RgbImage>) {
+        self.back_picture = picture;
+    }
+
+    /// See [`Self::set_back_picture`]: taken, once.
+    pub fn take_back_picture(&mut self) -> Option<image::RgbImage> {
+        self.back_picture.take()
+    }
+
     /// The step back asked, for the frontend: it replays the machine with
     /// [`crate::rewind::Timeline::step_back`], then tells [`Self::stepped_back`].
     pub fn take_step_back(&mut self) -> Option<Back> {
@@ -1804,6 +1825,14 @@ impl DebugServer {
     /// Forget what was being typed (the keys queued, the keys held down, an autorun waiting for BASIC):
     /// a reset starts a machine that was not told to type any of it.
     pub fn cancel_typing(&mut self, motherboard: &mut Motherboard) {
+        // the modifiers pressed ahead of keys that will not be typed
+        if std::mem::take(&mut self.typed_ahead) {
+            for key in self.typing.front().into_iter().flatten() {
+                if bemu_basic::typist::is_modifier(*key) {
+                    motherboard.keyboard_mut().set_pressed(*key, false);
+                }
+            }
+        }
         self.typing.clear();
         if let Some(keys) = self.typed_pressed.take() {
             for key in keys {
@@ -1955,6 +1984,11 @@ impl DebugServer {
     pub fn set_key_delays(&mut self, press_us: u64, after_key_us: u64) {
         self.key_press_t_states = (press_us as usize * T_STATES_PER_NOP).max(1);
         self.key_gap_t_states = (after_key_us as usize * T_STATES_PER_NOP).max(1);
+    }
+
+    /// How many key combinations are still to be typed (the one held down not counted).
+    pub fn typing_left(&self) -> usize {
+        self.typing.len()
     }
 
     /// Whether typed keys are still to come.
@@ -3548,6 +3582,21 @@ impl DebugServer {
                 motherboard.keyboard_mut().set_pressed(key, false);
             }
         } else if let Some(keys) = self.typing.pop_front() {
+            // SHIFT (or CONTROL) goes down a frame before the key it modifies. The firmware scans
+            // the keyboard a line at a time, the modifiers' line (2) before most others, and takes
+            // the modifiers of the scan that first sees a key: all pressed at once, at an
+            // instruction that happened to be between its reads of line 2 and of the key's, the
+            // key was seen without its SHIFT (`-` typed for `=`).
+            if !self.typed_ahead && bemu_basic::typist::needs_modifier_ahead(&keys) {
+                for &key in keys.iter().filter(|key| bemu_basic::typist::is_modifier(**key)) {
+                    motherboard.keyboard_mut().set_pressed(key, true);
+                }
+                self.typing.push_front(keys);
+                self.typed_ahead = true;
+                self.typing_next_at = now + bemu_basic::typist::MODIFIER_AHEAD_T_STATES;
+                return;
+            }
+            self.typed_ahead = false;
             for &key in &keys {
                 motherboard.keyboard_mut().set_pressed(key, true);
             }
