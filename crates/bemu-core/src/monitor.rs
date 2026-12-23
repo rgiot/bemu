@@ -1060,36 +1060,50 @@ impl<M: MonitorModel, F: FullFrame> MonitorOf<M, F> {
         }
     }
 
-    /// The next `ticks` ticks, with `sync`, painted at once where they are an interval between
-    /// two pulses on a monitor that only paints them there ([`Self::receive`]'s quick way, and
-    /// no train of syncs, no flat panel, no full frame kept): the colour of each tick from
-    /// `levels`. False: nothing was done, the ticks are to be received one by one.
+    /// The next ticks, with `sync`, painted at once where they are an interval between two
+    /// pulses on a monitor that only paints them there ([`Self::receive`]'s quick way, and no
+    /// train of syncs, no flat panel, no full frame kept): one tick for each of `row`, or
+    /// `ticks` of them (16 at most) that all show `row[0]`. False: nothing was done, the ticks
+    /// are to be received one by one.
     ///
     /// SHORTCUT: only at the precision of a NOP, never on the ticks.
     #[inline(always)]
     fn shortcut_paint_between_pulses(
         &mut self,
         _permit: Shortcuts,
+        row: &[RgbLevels],
         ticks: usize,
         sync: Sync,
-        mut levels: impl FnMut(usize) -> RgbLevels,
     ) -> bool {
-        if !self.is_between_pulses(ticks, sync) || self.train_lines != 0 || M::FLAT_PANEL || F::KEPT {
+        if ticks > 16
+            || !self.is_between_pulses(ticks, sync)
+            || self.train_lines != 0
+            || M::FLAT_PANEL
+            || F::KEPT
+        {
             return false;
         }
         self.pass_between_pulses(ticks);
         let (y, first) = self.beam_pixel();
         self.x += ticks;
-        if y < M::HEIGHT {
-            let from = first.clamp(0, M::ACTIVE_PIXELS as isize);
-            let to = (first + ticks as isize).clamp(0, M::ACTIVE_PIXELS as isize);
-            for px in from..to {
-                let pixel = self.colour_painted(levels((px - first) as usize), sync.vsync, false, false);
-                let at = (y * M::ACTIVE_PIXELS + px as usize) * 3;
-                let texture: &mut [u8] = &mut self.texture;
-                texture[at..at + 3].copy_from_slice(&pixel.0);
+        let from = first.clamp(0, M::ACTIVE_PIXELS as isize);
+        let to = (first + ticks as isize).clamp(0, M::ACTIVE_PIXELS as isize);
+        if y >= M::HEIGHT || from >= to {
+            return true;
+        }
+        // (the colours first, then the texture once)
+        let (skipped, shown) = ((from - first) as usize, (to - from) as usize);
+        let mut colours = [[0u8; 3]; 16];
+        if row.len() == 1 {
+            colours[..shown].fill(self.colour_painted(row[0], sync.vsync, false, false).0);
+        } else {
+            for (colour, &levels) in colours[..shown].iter_mut().zip(&row[skipped..]) {
+                *colour = self.colour_painted(levels, sync.vsync, false, false).0;
             }
         }
+        let at = (y * M::ACTIVE_PIXELS + from as usize) * 3;
+        let texture: &mut [u8] = &mut self.texture;
+        texture[at..at + shown * 3].copy_from_slice(colours[..shown].as_flattened());
         true
     }
 
@@ -1098,7 +1112,7 @@ impl<M: MonitorModel, F: FullFrame> MonitorOf<M, F> {
     /// SHORTCUT: only at the precision of a NOP, never on the ticks.
     #[inline]
     pub fn shortcut_receive_row(&mut self, permit: Shortcuts, row: &[RgbLevels], sync: Sync) {
-        if !self.shortcut_paint_between_pulses(permit, row.len(), sync, |tick| row[tick]) {
+        if row.len() < 2 || !self.shortcut_paint_between_pulses(permit, row, row.len(), sync) {
             for &levels in row {
                 self.receive(levels, sync);
             }
@@ -1117,7 +1131,7 @@ impl<M: MonitorModel, F: FullFrame> MonitorOf<M, F> {
         ticks: usize,
         sync: Sync,
     ) {
-        if !self.shortcut_paint_between_pulses(permit, ticks, sync, |_| levels) {
+        if !self.shortcut_paint_between_pulses(permit, &[levels], ticks, sync) {
             for _ in 0..ticks {
                 self.receive(levels, sync);
             }

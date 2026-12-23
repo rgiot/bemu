@@ -48,7 +48,7 @@ finely:
 | Precision | How the machine is stepped | What it gives |
 |---|---|---|
 | `ga` | every tick of the Gate Array | the reference |
-| `nop` | by short cuts: on the Z80's clock, the chips' pins followed an instruction at a time, the Gate Array clocked without its pixels and the picture made a character of the CRTC (a NOP's worth, 16 ticks) at a time | the same program, the same sound and the same syncs; the picture of `ga` but where something moves inside a character of the CRTC |
+| `nop` | by short cuts: the Z80 a T-state at a time, the CRTC's character, the FDC and the PSG once per microsecond, the picture made a character of the CRTC (a NOP's worth, 16 ticks) at a time and sent to the monitor 16 ticks in a row, the chips' pins followed an instruction at a time; the ticks' own code during an I/O cycle and while a sync goes through the CRTC or the Gate Array | the same program, the same sound and the same syncs; the picture of `ga` but where something moves inside a character of the CRTC |
 | `auto` | as `ga`; as `nop` when the host says so | the reference where the host can afford it |
 
 `nop` runs the same program as `ga`: after every instruction the two machines have the same
@@ -66,8 +66,13 @@ that ends inside the display) is followed in modes 0, 1 and 3. What `nop` does n
 what the Gate Array's pixel clock alone tells: a write to the CRTC that moves its DISPEN or
 its address in the middle of a character, a mode 2 taken or left inside a byte. Of the demos
 of `validation/demos`, 26 have the picture of `ga` on every frame; Horny Bytes Lovers, Scroll
-Factory and four of the Overflow parts do not. In the
-code, what only `nop` may use is named `shortcut_`.
+Factory and four of the Overflow parts do not. A 6128 at the BASIC prompt takes 3.4 times fewer
+instructions of the host at `nop` than at `ga` (3.9 without the picture).
+
+In the code, what only `nop` may use is named `shortcut_`, says so in its comment, and takes a
+permit (`bemu_base::shortcut::Shortcuts`) that only the stepper of `nop` is given: the code of
+`ga` has none, so a short cut written into it does not compile. The code the two share is
+generic over the way of stepping (`Stepping`), and a test reads the sources for the rule.
 
 `auto` gives up its detail only because the host says so, and says it:
 
