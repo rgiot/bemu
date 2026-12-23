@@ -340,6 +340,7 @@ Video,Save Video,,,video-start,video-stop,Record a video with sound through ffmp
 Video,Encode while recording,,,video-record-live-toggle,,"The video is encoded while the machine runs (x264's veryfast preset), ready a few seconds after the recording ends; else it is encoded once the recording ends, with a progress bar","Checkable; off by default (--record-live); read when a recording starts. A machine too slow for the encoder slows the emulation down, the video's timing staying right",tog,,recordLive
 Video,,,,,,,,sep,,
 Video,Monitor,Rendering,Raw,video-rendering-raw,,The monitor's ideal picture,Radio,rad,,10:rendering
+Video,Monitor,Rendering,LCD,video-rendering-lcd,,"A flat panel behind a digitiser: more of the frame than a tube shows, flat, and black for 2.4 s when a frame is not 312 lines",Radio,rad,,10:rendering
 Video,Monitor,Rendering,CTM,video-rendering-ctm,,Amstrad CTM644 colour monitor tube,Radio,rad,,10:rendering*
 Video,Monitor,Rendering,CTM Krusty,video-rendering-krusty,,"One CTM644 in particular (Krusty's), as measured on photographs of it",Radio,rad,,10:rendering
 Video,Monitor,Rendering,GT65,video-rendering-gt65,,Amstrad GT64 / GT65 green monitor tube (also --display gt64),Radio,rad,,10:rendering

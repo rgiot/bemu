@@ -630,6 +630,9 @@ mod tests {
 
         let invalid_display = Config { display: "invalid".to_owned(), ..live.clone() };
         assert!(machine.configure(invalid_display).is_err());
+        // a flat panel's monitor is not this machine's
+        let panel = Config { display: "lcd".to_owned(), ..live.clone() };
+        assert!(machine.configure(panel).is_err());
         let invalid_hardware = Config { model: "invalid".to_owned(), ..live.clone() };
         assert!(machine.configure(invalid_hardware).is_err());
         assert_eq!(machine.config, live);

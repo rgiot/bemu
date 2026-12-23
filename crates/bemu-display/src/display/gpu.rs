@@ -161,20 +161,27 @@ impl Blit {
     }
 }
 
-/// The monitor's frame as a texture, padded with black to the monitor's size.
+/// The monitor's frame as a texture, padded with black to its size (a tube's picture unless
+/// made [`Self::sized`]).
 pub struct FrameTexture {
     texture: wgpu::Texture,
     view: wgpu::TextureView,
     rgba: Vec<u8>,
+    size: (usize, usize),
 }
 
 impl FrameTexture {
     pub fn new(device: &wgpu::Device) -> Self {
+        Self::sized(device, (SRC_WIDTH, SRC_HEIGHT))
+    }
+
+    /// A texture for frames of `size` (width, height).
+    pub fn sized(device: &wgpu::Device, size: (usize, usize)) -> Self {
         let texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("monitor frame"),
             size: wgpu::Extent3d {
-                width: SRC_WIDTH as u32,
-                height: SRC_HEIGHT as u32,
+                width: size.0 as u32,
+                height: size.1 as u32,
                 depth_or_array_layers: 1,
             },
             mip_level_count: 1,
@@ -188,7 +195,8 @@ impl FrameTexture {
         Self {
             texture,
             view,
-            rgba: vec![0; SRC_WIDTH * SRC_HEIGHT * 4],
+            rgba: vec![0; size.0 * size.1 * 4],
+            size,
         }
     }
 
@@ -196,17 +204,23 @@ impl FrameTexture {
         &self.view
     }
 
-    /// Upload `src` (any size up to the monitor's: the rest is black).
+    /// The size of its frames (width, height).
+    pub fn size(&self) -> (usize, usize) {
+        self.size
+    }
+
+    /// Upload `src` (any size: what is beyond the texture's is cut, the rest is black).
     pub fn upload(&mut self, queue: &wgpu::Queue, src: &RgbImage) {
+        let (width, height) = self.size;
         // black where the frame does not reach (it is the monitor's size or smaller)
         let (w, h) = (src.width() as usize, src.height() as usize);
-        if w < SRC_WIDTH || h < SRC_HEIGHT {
+        if w < width || h < height {
             self.rgba.fill(0);
         }
-        let width = w.min(SRC_WIDTH);
-        for y in 0..h.min(SRC_HEIGHT) {
-            let row = &src.as_raw()[y * w * 3..][..width * 3];
-            let out = &mut self.rgba[y * SRC_WIDTH * 4..][..width * 4];
+        let across = w.min(width);
+        for y in 0..h.min(height) {
+            let row = &src.as_raw()[y * w * 3..][..across * 3];
+            let out = &mut self.rgba[y * width * 4..][..across * 4];
             for (rgb, rgba) in row.chunks_exact(3).zip(out.chunks_exact_mut(4)) {
                 rgba[0] = rgb[0];
                 rgba[1] = rgb[1];
@@ -219,12 +233,12 @@ impl FrameTexture {
             &self.rgba,
             wgpu::TexelCopyBufferLayout {
                 offset: 0,
-                bytes_per_row: Some(SRC_WIDTH as u32 * 4),
+                bytes_per_row: Some(width as u32 * 4),
                 rows_per_image: None,
             },
             wgpu::Extent3d {
-                width: SRC_WIDTH as u32,
-                height: SRC_HEIGHT as u32,
+                width: width as u32,
+                height: height as u32,
                 depth_or_array_layers: 1,
             },
         );

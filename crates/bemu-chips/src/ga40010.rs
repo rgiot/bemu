@@ -1381,12 +1381,12 @@ impl<V: GaKind> Ga<V> {
         if let Some(plus) = self.plus.get() {
             return match plus.shown {
                 Some(entry) => plus.video.rgb(usize::from(entry)),
-                None => RgbLevels::BLACK,
+                None => RgbLevels::BLANKED,
             };
         }
         match self.out.shown {
             Some(colour) => V::INKS[usize::from(colour & 31)],
-            None => RgbLevels::BLACK,
+            None => RgbLevels::BLANKED,
         }
     }
 

@@ -30,6 +30,8 @@ const MONITOR_FIRST_PIXEL: usize = 8 * 16 - 2 + bemu_chips::ga::PALETTE_LOOKUP_L
 const MONITOR_ACTIVE_PIXELS: usize = 48 * 16;
 const MONITOR_HEIGHT: usize = 272;
 const MONITOR_FIRST_LINE: usize = 31;
+/// A frame of the standard: 312 lines of 64 usec, in ticks.
+const LCD_STANDARD_FRAME_TICKS: u64 = 312 * RASTER_LINE_LENGTH as u64;
 /// The row a line is drawn on is the time since the frame oscillator restarted, in lines, plus this
 /// (ticks): Shaker B0 (vertical sub-pixel scroll) and DT on AMSpiriT put the rows within 1536..2048.
 const MONITOR_ROW_PHASE_TICKS: u64 = 1792;
@@ -266,6 +268,17 @@ pub trait MonitorModel: Copy + Default + std::fmt::Debug + Send + 'static {
     /// with a separate sync only the pulses the line oscillator listens to do.
     const SYNC_ON_VIDEO: bool;
 
+    /// The picture it shows of a frame: its first tick after the line's start, how many ticks
+    /// across, its first line and how many lines. A tube's is the CTM 644's (see
+    /// [`MONITOR_FIRST_PIXEL`]): what its plastic leaves to see.
+    const FIRST_PIXEL: usize = MONITOR_FIRST_PIXEL;
+    const ACTIVE_PIXELS: usize = MONITOR_ACTIVE_PIXELS;
+    const FIRST_LINE: usize = MONITOR_FIRST_LINE;
+    const HEIGHT: usize = MONITOR_HEIGHT;
+    /// A flat panel behind a digitiser, not a tube: it measures the frames and shows nothing
+    /// while they are not the standard's (see [`Lcd`]).
+    const FLAT_PANEL: bool = false;
+
     /// The level a black ink is drawn at, with the black level knob at `knob`.
     fn black_level(knob: u8) -> u8;
 }
@@ -370,6 +383,74 @@ impl MonitorModel for AtariColor {
         knob
     }
 }
+
+/// A flat panel on the CPC's RGB output, through what digitises a 15 kHz picture for it (a
+/// television's SCART input, a converter to HDMI, a capture rig). Not a tube:
+///
+/// - It samples the window of the 625-line standard, 52 usec of each line and 288 lines of each
+///   frame, where a tube's plastic leaves 48 usec and 272 lines to see: the whole of what the
+///   Gate Array does not blank is in it (50 usec, 287 lines), with a strip of the blanking on the
+///   left, on the right and above. Nothing is bent and nothing is hidden.
+/// - It has no line oscillator the other sync pulses of a line could pull: an HSYNC in the
+///   middle of the screen is the black of its blanking, with a thin dim line 2 usec into it
+///   ([`LCD_SYNC_EDGE`]), and the lines around it stay where they are (the capture of Horny
+///   Bytes Lovers at Revision 2026).
+/// - It measures each frame and shows a black screen while they are not the standard's: see
+///   [`LCD_FRAME_TOLERANCE_TICKS`] and [`LCD_RELOCK_FRAMES`].
+///
+/// The line sync is followed as the tubes follow it (the CTM 644's phase detector), for want of
+/// a measure of a digitiser's.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Lcd;
+
+impl MonitorModel for Lcd {
+    const NAME: &'static str = "LCD";
+    const PULLED_BY_OTHER_SYNCS: bool = false;
+    const SYNC_ON_VIDEO: bool = false;
+    // the unblanked picture is 12 ticks left of the CTM's and 6 lines above (800 ticks from tick
+    // 135 of the line, 287 lines from line 25 of the frame, on the firmware's screen): the
+    // standard's window begins 1.5 usec before it, and here one line above
+    const FIRST_PIXEL: usize = MONITOR_FIRST_PIXEL - 36;
+    const ACTIVE_PIXELS: usize = 52 * 16;
+    const FIRST_LINE: usize = MONITOR_FIRST_LINE - 7;
+    const HEIGHT: usize = 288;
+    const FLAT_PANEL: bool = true;
+
+    fn black_level(knob: u8) -> u8 {
+        knob
+    }
+}
+
+/// A flat panel takes a frame for the standard's when it lasts 312 lines of 64 usec within this
+/// (ticks): a little more than half a line, which the two fields of an interlaced picture differ
+/// by. A frame of 311 or 313 lines is not.
+pub const LCD_FRAME_TOLERANCE_TICKS: u64 = 36 * 16;
+/// The frames a flat panel stays black once a frame was not the standard's: 2.4 s, then the
+/// picture is back at once, whole. Measured on the capture of *Can Robots Take Control?* at
+/// Revision 2026, on what the demo does on a CRTC 1: a single frame of 313 lines under a steady
+/// grey screen is 120 or 121 black frames in the capture (three times), and the black of the
+/// demo's own changes of screen is stretched to that. A frame that is not the standard's while
+/// the screen is black starts the count again. Stricter than that rig: four single frames of 311
+/// lines of the demo (emulated seconds 6.7, 178.3, 254.8 and 329.5 after `RUN"CRTC"`) leave the
+/// capture's picture on, and whether the rig lets them through or the real CRTC 1 makes them 312
+/// lines is not known.
+pub const LCD_RELOCK_FRAMES: u32 = 120;
+/// The frames a flat panel still shows after the one that was not the standard's, before it goes
+/// black (the same capture: the picture is cut two or three frames after the odd one).
+pub const LCD_MUTE_DELAY_FRAMES: u32 = 2;
+
+/// What a flat panel's digitiser shows of an HSYNC in the screen: a thin dim line 2 usec after
+/// the Gate Array began to blank the video for it, where the Gate Array's own pulse to the
+/// monitor starts, or would (an HSYNC of 2 usec is blanked and gives the monitor no pulse; the
+/// line is there all the same, just after its black). Measured on the capture of Horny Bytes
+/// Lovers at Revision 2026, whose HSYNCs in the screen are 2 usec: each is such a line, 32 ticks
+/// after its blanking begins, about two samples wide and of this colour, in a staircase down the
+/// still picture as the demo moves the pulse a microsecond at a time, and one at each end of the
+/// box around the "B". A blanking shorter than 2 usec has none. The line's own HSYNC has its
+/// own, left of the picture.
+const LCD_SYNC_EDGE: Rgb<u8> = Rgb([38, 44, 28]);
+const LCD_SYNC_EDGE_AT: u32 = 32;
+const LCD_SYNC_EDGE_TICKS: u32 = 2;
 
 /// What a monitor keeps of a frame besides its visible picture: a type too (see
 /// [`MonitorModel`]), so a monitor that keeps nothing more has no test of it at each pixel.
@@ -550,6 +631,12 @@ pub struct MonitorOf<M: MonitorModel, F: FullFrame = Cropped> {
     spare: Option<RgbImage>,
     /// Where each line started, for tools that look for beam jumps ([`Monitor::log_beam`]).
     beam_log: Option<Vec<BeamLine>>,
+    /// A flat panel's ([`MonitorModel::FLAT_PANEL`]): the frames still shown before it goes
+    /// black, and the frames it stays black. It starts black, as when its input is chosen.
+    mute_in: u32,
+    muted: u32,
+    /// A flat panel's: the ticks the video has been blanked in a row (see `LCD_SYNC_EDGE`).
+    blanked_ticks: u32,
 }
 
 /// One line of the beam log ([`Monitor::log_beam`]).
@@ -582,7 +669,7 @@ impl<M: MonitorModel, F: FullFrame> Default for MonitorOf<M, F> {
 impl<M: MonitorModel, F: FullFrame> MonitorOf<M, F> {
     fn with_colors(vsync_color: Rgb<u8>, hsync_color: Rgb<u8>) -> Self {
         MonitorOf {
-            texture: RgbImage::new(MONITOR_ACTIVE_PIXELS as u32, MONITOR_HEIGHT as u32),
+            texture: RgbImage::new(M::ACTIVE_PIXELS as u32, M::HEIGHT as u32),
             frame: None,
             full: F::default(),
             x: 0,
@@ -627,6 +714,9 @@ impl<M: MonitorModel, F: FullFrame> MonitorOf<M, F> {
             last_levels: None,
             spare: None,
             beam_log: None,
+            mute_in: 0,
+            muted: if M::FLAT_PANEL { LCD_RELOCK_FRAMES } else { 0 },
+            blanked_ticks: 0,
         }
     }
 
@@ -703,7 +793,7 @@ impl<M: MonitorModel, F: FullFrame> MonitorOf<M, F> {
     }
 
     pub fn recycle(&mut self, frame: RgbImage) {
-        if frame.dimensions() == (MONITOR_ACTIVE_PIXELS as u32, MONITOR_HEIGHT as u32) {
+        if frame.dimensions() == (M::ACTIVE_PIXELS as u32, M::HEIGHT as u32) {
             self.spare = Some(frame);
         }
     }
@@ -742,7 +832,7 @@ impl<M: MonitorModel, F: FullFrame> MonitorOf<M, F> {
     /// The picture's pixel (`x`, `y`) of the frame being drawn, if the beam drew it already
     /// (`None`: it is still to come in this frame, or out of the picture).
     pub fn drawn_pixel(&self, x: usize, y: usize) -> Option<image::Rgb<u8>> {
-        if x >= MONITOR_ACTIVE_PIXELS || y >= MONITOR_HEIGHT {
+        if x >= M::ACTIVE_PIXELS || y >= M::HEIGHT {
             return None;
         }
         let (crop_x, crop_y) = self.crop_origin();
@@ -760,8 +850,8 @@ impl<M: MonitorModel, F: FullFrame> MonitorOf<M, F> {
             return None;
         }
         let (crop_x, crop_y) = self.crop_origin();
-        let pixel_x = (x * MONITOR_ACTIVE_PIXELS as f32) as isize;
-        let pixel_y = (y * MONITOR_HEIGHT as f32) as usize;
+        let pixel_x = (x * M::ACTIVE_PIXELS as f32) as isize;
+        let pixel_y = (y * M::HEIGHT as f32) as usize;
         let tick = (pixel_x + crop_x).clamp(0, RASTER_LINE_LENGTH as isize - 1) as usize;
         Some((tick, pixel_y + crop_y))
     }
@@ -770,8 +860,8 @@ impl<M: MonitorModel, F: FullFrame> MonitorOf<M, F> {
     /// visible area: the image's (0, 0)).
     pub fn crop_origin(&self) -> (isize, usize) {
         (
-            MONITOR_FIRST_PIXEL as isize - self.shift as isize,
-            MONITOR_FIRST_LINE,
+            M::FIRST_PIXEL as isize - self.shift as isize,
+            M::FIRST_LINE,
         )
     }
 
@@ -1016,7 +1106,10 @@ impl<M: MonitorModel, F: FullFrame> MonitorOf<M, F> {
             self.line = ((self.now - self.frame_t0 + MONITOR_ROW_PHASE_TICKS)
                 / RASTER_LINE_LENGTH as u64) as usize;
             if self.line >= self.frame_lines {
-                // no VSYNC: the frame oscillator rolls the picture
+                // no VSYNC: the frame oscillator rolls the picture (a flat panel shows none)
+                if M::FLAT_PANEL {
+                    self.odd_frame();
+                }
                 self.end_frame();
                 self.synchronised = true;
             }
@@ -1051,15 +1144,28 @@ impl<M: MonitorModel, F: FullFrame> MonitorOf<M, F> {
             skipped = (shift - self.shift).max(0) as usize;
             self.shift = shift;
         }
-        let y = self.line.wrapping_sub(MONITOR_FIRST_LINE);
-        let px = (self.x as isize - MONITOR_FIRST_PIXEL as isize + self.shift as isize) as usize;
-        let visible = px < MONITOR_ACTIVE_PIXELS && y < MONITOR_HEIGHT;
+        // a flat panel: the ticks since the Gate Array began to blank the video, which go on
+        // through the line it shows 2 usec later (see `LCD_SYNC_EDGE`)
+        let edge = M::FLAT_PANEL && {
+            let line = LCD_SYNC_EDGE_AT..LCD_SYNC_EDGE_AT + LCD_SYNC_EDGE_TICKS;
+            if rgb.is_blanked() || line.contains(&self.blanked_ticks) {
+                self.blanked_ticks = self.blanked_ticks.saturating_add(1);
+            } else {
+                self.blanked_ticks = 0;
+            }
+            (LCD_SYNC_EDGE_AT + 1..=LCD_SYNC_EDGE_AT + LCD_SYNC_EDGE_TICKS).contains(&self.blanked_ticks)
+        };
+        let y = self.line.wrapping_sub(M::FIRST_LINE);
+        let px = (self.x as isize - M::FIRST_PIXEL as isize + self.shift as isize) as usize;
+        let visible = px < M::ACTIVE_PIXELS && y < M::HEIGHT;
         let in_full = F::KEPT
             && self.x < FULL_FRAME_WIDTH as usize
             && self.line < FULL_FRAME_HEIGHT as usize;
         if visible || in_full {
             let pixel = if vsync {
                 self.vsync_color
+            } else if edge {
+                LCD_SYNC_EDGE
             } else if hsync && (M::SYNC_ON_VIDEO || self.hsync_listened) {
                 // (a GT65's sync comes on its video: any pulse cuts the beam)
                 self.hsync_color
@@ -1068,7 +1174,7 @@ impl<M: MonitorModel, F: FullFrame> MonitorOf<M, F> {
             };
             if visible {
                 // `visible`: inside the texture
-                let at = (y * MONITOR_ACTIVE_PIXELS + px) * 3;
+                let at = (y * M::ACTIVE_PIXELS + px) * 3;
                 let texture: &mut [u8] = &mut self.texture;
                 texture[at..at + 3].copy_from_slice(&pixel.0);
                 for gap in 1..=skipped.min(px) {
@@ -1320,10 +1426,19 @@ impl<M: MonitorModel, F: FullFrame> MonitorOf<M, F> {
     }
 
     fn start_frame(&mut self) {
+        if M::FLAT_PANEL {
+            let standard = (LCD_STANDARD_FRAME_TICKS - LCD_FRAME_TOLERANCE_TICKS
+                ..=LCD_STANDARD_FRAME_TICKS + LCD_FRAME_TOLERANCE_TICKS)
+                .contains(&(self.now - self.frame_t0));
+            // (the first VSYNC ever ends no frame: the panel is black already)
+            if !standard && self.synchronised {
+                self.odd_frame();
+            }
+        }
         if self.synchronised {
             self.end_frame();
         } else {
-            self.texture = RgbImage::new(MONITOR_ACTIVE_PIXELS as u32, MONITOR_HEIGHT as u32);
+            self.texture = RgbImage::new(M::ACTIVE_PIXELS as u32, M::HEIGHT as u32);
             self.line = 0;
         }
         self.frame_t0 = self.now;
@@ -1336,12 +1451,45 @@ impl<M: MonitorModel, F: FullFrame> MonitorOf<M, F> {
                 spare.fill(0);
                 spare
             }
-            None => RgbImage::new(MONITOR_ACTIVE_PIXELS as u32, MONITOR_HEIGHT as u32),
+            None => RgbImage::new(M::ACTIVE_PIXELS as u32, M::HEIGHT as u32),
         };
         self.frame = Some(std::mem::replace(&mut self.texture, next));
+        if M::FLAT_PANEL {
+            self.mute();
+        }
         self.full.end();
         self.frame_t0 = self.now;
         self.line = 0;
+    }
+
+    /// A flat panel met a frame that is not the standard's: it goes black, shortly.
+    fn odd_frame(&mut self) {
+        if self.muted > 0 {
+            self.muted = LCD_RELOCK_FRAMES;
+        } else if self.mute_in == 0 {
+            self.mute_in = LCD_MUTE_DELAY_FRAMES;
+        }
+    }
+
+    /// A flat panel's frame ended: black if the panel shows nothing.
+    fn mute(&mut self) {
+        if self.muted > 0 {
+            self.muted -= 1;
+            if let Some(frame) = self.frame.as_mut() {
+                frame.fill(0);
+            }
+        } else if self.mute_in > 0 {
+            self.mute_in -= 1;
+            if self.mute_in == 0 {
+                self.muted = LCD_RELOCK_FRAMES;
+            }
+        }
+    }
+
+    /// Whether a flat panel shows nothing (its frames are not the standard's, or were not a
+    /// moment ago). Never for a tube.
+    pub fn is_muted(&self) -> bool {
+        self.muted > 0
     }
 }
 
@@ -2279,7 +2427,7 @@ mod test {
 /// What a light sensor (a light gun) sees: the picture as the beam draws it.
 impl<M: MonitorModel, F: FullFrame> bemu_input::joystick_port::Screen for MonitorOf<M, F> {
     fn size(&self) -> (usize, usize) {
-        (MONITOR_ACTIVE_PIXELS, MONITOR_HEIGHT)
+        (M::ACTIVE_PIXELS, M::HEIGHT)
     }
 
     fn drawn(&self, x: usize, y: usize) -> Option<[u8; 3]> {
@@ -2323,5 +2471,187 @@ mod paused_picture_test {
         let picture = monitor.paused_picture(Some(&previous));
         assert_eq!(picture.get_pixel(10, h - 1).0, [244, 0, 204]);
         assert_eq!(picture.get_pixel(5, h - 1).0, [200, 0, 0]);
+    }
+}
+
+#[cfg(test)]
+mod lcd_test {
+    use super::*;
+
+    /// A grey frame of `lines` lines and `extra` ticks, with its VSYNC or not: whether each frame
+    /// the monitor completed meanwhile shows something.
+    fn frame<M: MonitorModel>(monitor: &mut MonitorOf<M>, lines: usize, extra: usize, vsync: bool) -> Vec<bool> {
+        let grey = RgbLevels::from((50.0, 50.0, 50.0));
+        let mut shown = Vec::new();
+        for t in 0..lines * RASTER_LINE_LENGTH + extra {
+            let (line, x) = (t / RASTER_LINE_LENGTH, t % RASTER_LINE_LENGTH);
+            let sync = Sync { vsync: vsync && line < 4, hsync: (736..800).contains(&x) };
+            monitor.receive(grey, sync);
+            if let Some(frame) = monitor.take_frame() {
+                shown.push(frame.pixels().any(|pixel| pixel.0 != [0, 0, 0]));
+            }
+        }
+        shown
+    }
+
+    /// `count` frames of the standard.
+    fn standard<M: MonitorModel>(monitor: &mut MonitorOf<M>, count: usize) -> Vec<bool> {
+        (0..count).flat_map(|_| frame(monitor, 312, 0, true)).collect()
+    }
+
+    /// A panel that shows its picture: the frame being sent is still to come.
+    fn settled() -> MonitorOf<Lcd> {
+        let mut monitor = MonitorOf::<Lcd>::default();
+        standard(&mut monitor, LCD_RELOCK_FRAMES as usize + 2);
+        assert!(!monitor.is_muted());
+        monitor
+    }
+
+    #[test]
+    fn a_flat_panel_shows_more_of_the_frame_than_a_tube() {
+        let lcd = MonitorOf::<Lcd>::default();
+        let ctm = Monitor::default();
+        assert_eq!(lcd.image().dimensions(), (832, 288));
+        assert_eq!(ctm.image().dimensions(), (768, 272));
+        // the tube's picture is inside the panel's, more of the frame on every side
+        let ((lcd_x, lcd_y), (ctm_x, ctm_y)) = (lcd.crop_origin(), ctm.crop_origin());
+        assert!(lcd_x < ctm_x && lcd_y < ctm_y);
+        assert!(lcd_x + 832 > ctm_x + 768 && lcd_y + 288 > ctm_y + 272);
+        // a frame is 312 lines: the panel's last line is in it
+        assert!(lcd_y + 288 <= 312);
+    }
+
+    #[test]
+    fn a_flat_panel_is_black_until_it_has_measured_its_frames() {
+        let mut monitor = MonitorOf::<Lcd>::default();
+        // (the first VSYNC ends no frame)
+        let shown = standard(&mut monitor, LCD_RELOCK_FRAMES as usize + 4);
+        let black = LCD_RELOCK_FRAMES as usize;
+        assert_eq!(shown.len(), black + 3);
+        assert!(shown[..black].iter().all(|shown| !shown), "{shown:?}");
+        assert!(shown[black..].iter().all(|shown| *shown), "{shown:?}");
+    }
+
+    #[test]
+    fn one_frame_a_line_too_long_or_too_short_blacks_the_panel_for_a_while() {
+        for lines in [311, 313] {
+            let mut monitor = settled();
+            // the frame under way is the standard's; then the odd one, then the standard again
+            let mut shown = frame(&mut monitor, lines, 0, true);
+            shown.extend(standard(&mut monitor, LCD_RELOCK_FRAMES as usize + 6));
+            let delay = LCD_MUTE_DELAY_FRAMES as usize;
+            let black = LCD_RELOCK_FRAMES as usize;
+            // the frame before it, the odd frame and those of the delay are shown
+            assert!(shown[..1 + delay].iter().all(|shown| *shown), "{lines}: {shown:?}");
+            assert!(shown[1 + delay..1 + delay + black].iter().all(|shown| !shown), "{lines}: {shown:?}");
+            assert!(shown[1 + delay + black..].iter().all(|shown| *shown), "{lines}: {shown:?}");
+            assert!(shown.len() > 1 + delay + black);
+        }
+    }
+
+    #[test]
+    fn an_odd_frame_under_the_black_starts_the_wait_again() {
+        let mut monitor = settled();
+        frame(&mut monitor, 313, 0, true);
+        standard(&mut monitor, 60);
+        assert!(monitor.is_muted());
+        frame(&mut monitor, 311, 0, true);
+        // the odd frame is measured when the next one starts
+        let shown = standard(&mut monitor, LCD_RELOCK_FRAMES as usize + 3);
+        let black = LCD_RELOCK_FRAMES as usize;
+        assert!(shown[..black].iter().all(|shown| !shown), "{shown:?}");
+        assert!(shown[black..].iter().all(|shown| *shown), "{shown:?}");
+    }
+
+    #[test]
+    fn the_two_fields_of_an_interlaced_picture_are_the_standard() {
+        let mut monitor = settled();
+        for _ in 0..20 {
+            // half a line more, half a line less
+            assert_eq!(frame(&mut monitor, 312, 512, true), [true]);
+            assert_eq!(frame(&mut monitor, 311, 512, true), [true]);
+        }
+        assert!(!monitor.is_muted());
+    }
+
+    #[test]
+    fn frames_that_stay_odd_keep_the_panel_black() {
+        let mut monitor = settled();
+        // 281 lines: 55 Hz
+        let shown: Vec<bool> = (0..300).flat_map(|_| frame(&mut monitor, 281, 0, true)).collect();
+        assert!(shown[4..].iter().all(|shown| !shown), "{shown:?}");
+        // and without any VSYNC: no picture rolls
+        let mut monitor = settled();
+        let shown: Vec<bool> = (0..20).flat_map(|_| frame(&mut monitor, 312, 0, false)).collect();
+        assert!(shown.len() > 10);
+        assert!(shown[4..].iter().all(|shown| !shown), "{shown:?}");
+    }
+
+    #[test]
+    fn a_blanking_in_the_screen_is_a_thin_line_two_microseconds_in() {
+        /// The row 100 of a grey frame whose lines are blanked from tick 400 for `blanked` ticks.
+        fn row<M: MonitorModel>(mut monitor: MonitorOf<M>, blanked: usize) -> Vec<[u8; 3]> {
+            let grey = RgbLevels::from((50.0, 50.0, 50.0));
+            let mut last = None;
+            for t in 0..2 * 312 * RASTER_LINE_LENGTH + 8 * RASTER_LINE_LENGTH {
+                let (line, x) = (t / RASTER_LINE_LENGTH % 312, t % RASTER_LINE_LENGTH);
+                // the line's own HSYNC is blanked too, as the Gate Array does
+                let blank = (400..400 + blanked).contains(&x) || (704..928).contains(&x);
+                let rgb = if blank { RgbLevels::BLANKED } else { grey };
+                monitor.receive(rgb, Sync { vsync: line < 4, hsync: (736..800).contains(&x) });
+                last = monitor.take_frame().or(last);
+            }
+            let frame = last.expect("a frame");
+            (0..frame.width()).map(|x| frame.get_pixel(x, 100).0).collect()
+        }
+        let lit = |row: &[[u8; 3]]| -> Vec<usize> { (0..row.len()).filter(|x| row[*x] == LCD_SYNC_EDGE.0).collect() };
+        // the black pixels of `row` from `from` on, as long as they follow each other
+        let black = |row: &[[u8; 3]], from: usize| (from..row.len()).take_while(|x| row[*x] == [0, 0, 0]).count();
+        // 2 usec: its black, then the line on the two ticks after it
+        let panel = row(settled(), 32);
+        let edge = lit(&panel);
+        assert_eq!(edge.len(), 2, "{edge:?}");
+        assert_eq!(edge[1], edge[0] + 1);
+        assert_eq!(black(&panel, edge[0] - 32), 32);
+        assert_ne!(panel[edge[0] - 33], [0, 0, 0]);
+        assert_ne!(panel[edge[1] + 1], [0, 0, 0]);
+        // longer: the line at the same place, inside the black
+        let longer = row(settled(), 96);
+        assert_eq!(lit(&longer), edge);
+        assert_eq!(black(&longer, edge[0] - 32), 32);
+        assert_eq!(black(&longer, edge[1] + 1), 62);
+        // 1 usec: no line
+        assert!(lit(&row(settled(), 16)).is_empty());
+        // a black ink is no blanking
+        let mut monitor = settled();
+        let mut last = None;
+        for t in 0..2 * 312 * RASTER_LINE_LENGTH {
+            let (line, x) = (t / RASTER_LINE_LENGTH % 312, t % RASTER_LINE_LENGTH);
+            let rgb = if (400..432).contains(&x) { RgbLevels::BLACK } else { RgbLevels::from((50.0, 50.0, 50.0)) };
+            monitor.receive(rgb, Sync { vsync: line < 4, hsync: (736..800).contains(&x) });
+            last = monitor.take_frame().or(last);
+        }
+        assert!(last.unwrap().pixels().all(|pixel| pixel.0 != LCD_SYNC_EDGE.0));
+        // a tube shows the black alone
+        let mut tube = Monitor::default();
+        standard(&mut tube, 2);
+        let tube = row(tube, 32);
+        assert!(lit(&tube).is_empty());
+        assert!(tube.windows(34).any(|run| run[0] != [0, 0, 0] && run[33] != [0, 0, 0] && run[1..33].iter().all(|pixel| *pixel == [0, 0, 0])));
+        // the two blacks are one for everything else
+        assert_eq!(RgbLevels::BLANKED, RgbLevels::BLACK);
+        assert!(RgbLevels::BLANKED.is_blanked() && !RgbLevels::BLACK.is_blanked());
+        assert_eq!(pixel_of(RgbLevels::BLANKED, 40), pixel_of(RgbLevels::BLACK, 40));
+    }
+
+    #[test]
+    fn a_tube_shows_whatever_frames_it_is_sent() {
+        let mut monitor = Monitor::default();
+        let mut shown = standard(&mut monitor, 3);
+        for lines in [313, 311, 281, 312] {
+            shown.extend(frame(&mut monitor, lines, 0, true));
+        }
+        assert!(shown.len() >= 6 && shown.iter().all(|shown| *shown), "{shown:?}");
+        assert!(!monitor.is_muted());
     }
 }

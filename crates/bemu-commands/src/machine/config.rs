@@ -73,7 +73,11 @@ impl Config {
     }
 
     pub fn display(&self) -> Result<DisplayMode, String> {
-        self.display.parse()
+        match self.display.parse()? {
+            // this machine's monitor is a tube's (`Machine::monitor`)
+            DisplayMode::Lcd => Err("the lcd display is not available here".to_owned()),
+            mode => Ok(mode),
+        }
     }
 
     pub fn curvature(&self) -> f32 {
