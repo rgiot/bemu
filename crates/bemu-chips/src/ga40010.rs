@@ -2485,12 +2485,14 @@ impl<V: GaKind> Ga<V> {
         const ONES: u128 = u128::from_ne_bytes([1; 16]);
         let characters = &mut self.characters;
         let at = usize::from(characters.at & 63);
-        // (the 16 pens from `at`, the first in the low byte; `head` of them before the ring
-        // wraps)
-        let head = (64 - at).min(16);
-        let mut ahead = [0; 16];
-        ahead[..head].copy_from_slice(&characters.pens[at..at + head]);
-        ahead[head..].copy_from_slice(&characters.pens[..16 - head]);
+        // (the 16 pens from `at`, the first in the low byte: read at once where the ring does
+        // not wrap under them)
+        let wraps = at > 48;
+        let ahead: [u8; 16] = if wraps {
+            std::array::from_fn(|tick| characters.pens[(at + tick) & 63])
+        } else {
+            characters.pens[at..at + 16].try_into().expect("16 pens")
+        };
         let ahead = u128::from_le_bytes(ahead);
         let wanted = if periods == 16 { u128::MAX } else { (1 << (8 * periods)) - 1 };
         let first = ahead as u8;
@@ -2516,8 +2518,13 @@ impl<V: GaKind> Ga<V> {
             return None;
         }
         let taken = (ahead | wanted).to_le_bytes();
-        characters.pens[at..at + head].copy_from_slice(&taken[..head]);
-        characters.pens[..16 - head].copy_from_slice(&taken[head..]);
+        if wraps {
+            for (tick, pen) in taken.into_iter().enumerate() {
+                characters.pens[(at + tick) & 63] = pen;
+            }
+        } else {
+            characters.pens[at..at + 16].copy_from_slice(&taken);
+        }
         characters.at = characters.at.wrapping_add(periods as u8);
         characters.colour = colour;
         characters.colours = if periods == 16 {

@@ -1095,7 +1095,7 @@ impl<M: MonitorModel, F: FullFrame> MonitorOf<M, F> {
         let (skipped, shown) = ((from - first) as usize, (to - from) as usize);
         let mut colours = [[0u8; 3]; 16];
         if row.len() == 1 {
-            colours[..shown].fill(self.colour_painted(row[0], sync.vsync, false, false).0);
+            colours = [self.colour_painted(row[0], sync.vsync, false, false).0; 16];
         } else {
             for (colour, &levels) in colours[..shown].iter_mut().zip(&row[skipped..]) {
                 *colour = self.colour_painted(levels, sync.vsync, false, false).0;
@@ -1103,7 +1103,21 @@ impl<M: MonitorModel, F: FullFrame> MonitorOf<M, F> {
         }
         let at = (y * M::ACTIVE_PIXELS + from as usize) * 3;
         let texture: &mut [u8] = &mut self.texture;
-        texture[at..at + shown * 3].copy_from_slice(colours[..shown].as_flattened());
+        let texture = &mut texture[at..at + shown * 3];
+        // (a row is a whole microsecond, or the quarters of one an instruction ended in: each
+        // a copy of a known size)
+        #[inline(always)]
+        fn put<const PIXELS: usize>(texture: &mut [u8], colours: &[[u8; 3]; 16]) {
+            let colours: &[[u8; 3]; PIXELS] = colours[..PIXELS].try_into().expect("16 at most");
+            texture.copy_from_slice(colours.as_flattened());
+        }
+        match shown {
+            16 => put::<16>(texture, &colours),
+            12 => put::<12>(texture, &colours),
+            8 => put::<8>(texture, &colours),
+            4 => put::<4>(texture, &colours),
+            _ => texture.copy_from_slice(colours[..shown].as_flattened()),
+        }
         true
     }
 
