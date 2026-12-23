@@ -6,6 +6,11 @@
 ; HSYNC ends (ACCC 27.7.2). CLAUDESTRAD's INTPOS covers LD A,(nn), EX (SP),HL and NOP; this test adds
 ; the instructions of DI A and others.
 ;
+; The last six rows are for bemu's Z80, which lets an instruction that ends on a memory write look
+; at /INT one T-state more (CLAUDESTRAD's INTPOS3 on a real CRTC 1: LD (HL),A takes an interrupt
+; INC HL misses, both 2 us long). Only LD (HL),A was photographed: the rows tell whether the other
+; stores do the same, the indexed ones too, each next to a load of the same length.
+;
 ; For each instruction: synchronise on an interrupt (VSYNC, then two HALTs), wait so that the next
 ; interrupt, 52 lines later, falls in the middle of a run of copies of the instruction, shifted by
 ; 0 to 7 us (8 columns). The interrupt handler reads where it was taken: the number of copies run
@@ -92,6 +97,7 @@ measure:
         ld l,(iy+4) : ld h,(iy+5) : ld (delay+1),hl
         ld hl,isr_sync : ld (#39),hl
         push hl                         ; (a word for EX (SP),HL to play with)
+        ld (m_sp+1),sp                  ; (PUSH HL's run moves the stack)
         ld b,#f5
 m_out:  in a,(c) : rra : jr c,m_out
 m_in:   in a,(c) : rra : jr nc,m_in
@@ -118,6 +124,7 @@ no_int:
 isr_measure:
         pop hl                          ; where it was taken
 m_end:
+m_sp:   ld sp,0
         pop de                          ; (the word)
         ld e,(iy+0) : ld d,(iy+1)
         or a : sbc hl,de
@@ -170,6 +177,12 @@ tests:
         dw b_inac : db 2, 4 : dw TURNS : dw n_inac
         dw b_ldhl : db 3, 5 : dw TURNS : dw n_ldhl
         dw b_djnz : db 2, 4 : dw TURNS : dw n_djnz
+        dw b_ldhla : db 1, 2 : dw TURNS : dw n_ldhla
+        dw b_ldixa : db 3, 5 : dw TURNS : dw n_ldixa
+        dw b_ldaix : db 3, 5 : dw TURNS : dw n_ldaix
+        dw b_ldnna : db 3, 4 : dw TURNS : dw n_ldnna
+        dw b_push : db 1, 4 : dw TURNS : dw n_push
+        dw b_rld : db 2, 5 : dw TURNS : dw n_rld
         dw 0
 
 n_nop:   db "NOP         ",0
@@ -187,8 +200,15 @@ n_ldi:   db "LDI         ",0
 n_inac:  db "IN A,(C)    ",0
 n_ldhl:  db "LD HL,(nn)  ",0
 n_djnz:  db "DJNZ next   ",0
+n_ldhla: db "LD (HL),A   ",0
+n_ldixa: db "LD (IX+0),A ",0
+n_ldaix: db "LD A,(IX+0) ",0
+n_ldnna: db "LD (nn),A   ",0
+n_push:  db "PUSH HL     ",0
+n_rld:   db "RLD         ",0
 
-title:   db "INTINST: copies run before the interrupt",13,10
+; (the screen is cleared: 21 rows and the three other lines fill it)
+title:   db 12,"INTINST: copies run before the interrupt",13,10
          db "shift (us)    0  1  2  3  4  5  6  7",13,10,0
 txt_end: db "! = pass 2 differs. Any key.",13,10,0
 
@@ -226,8 +246,23 @@ b_inac:  repeat 52 : in a,(c) : rend : jp no_int
 b_ldhl:  repeat 42 : ld hl,(scratch) : rend : jp no_int
         align 256
 b_djnz:  repeat 52 : djnz $+2 : rend : jp no_int
+        align 256
+b_ldhla: repeat 105 : ld (hl),a : rend : jp no_int
+        align 256
+b_ldixa: repeat 42 : ld (ix+0),a : rend : jp no_int
+        align 256
+b_ldaix: repeat 42 : ld a,(ix+0) : rend : jp no_int
+        align 256
+b_ldnna: repeat 52 : ld (scratch+1),a : rend : jp no_int
+        align 256
+; (52 words under the stack, which `m_sp` puts back)
+b_push:  repeat 52 : push hl : rend : jp no_int
+        align 256
+b_rld:   repeat 42 : rld : rend : jp no_int
 
-results: defs 15*16
+results: defs 21*16
 prog_end:
         assert prog_end < scratch
         save "INTINST.BIN", start, prog_end-start, AMSDOS, "intinst.dsk"
+        ; (and beside the disc, for tests/intinst_probe.rs)
+        save "INTINST.BIN", start, prog_end-start, AMSDOS

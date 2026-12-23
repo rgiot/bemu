@@ -8,6 +8,8 @@ After which instruction of a run is the interrupt taken? This test is for Shaker
 - ACCC 27.7.2 explains why the column matters. If the HSYNC ends before the Gate Array's first 1/16 µs cycle under T3, the interrupt is taken at the end of the current instruction. If it ends later, it is taken after the next one. Which way an instruction falls depends on how its M-cycles sit against the Gate Array's WAIT pattern.
 - CLAUDESTRAD's INTPOS covers only LD A,(nn), EX (SP),HL and NOP. bemu passes it, and the one change that made DI A give #40 broke INTPOS. This test measures the instructions DI A uses, and a few others, on real hardware.
 
+**The second question, the late /INT of a store** (rows LD (HL),A to RLD): see "What a real CRTC 1 would tell" below.
+
 **What it does:** for each instruction, it:
 1. synchronises on an interrupt (the VSYNC, then two HALTs);
 2. waits so that the next interrupt, 52 lines later, falls in the middle of a run of copies of the instruction;
@@ -18,9 +20,11 @@ Each row is measured twice. A `!` at the end of a row means the second pass diff
 
 The value drops by one each time the shift adds an instruction's length. The column where it drops is the point to compare.
 
-**Build:** `basm intinst.asm` (writes INTINST.BIN on intinst.dsk). **Run:** `RUN"INTINST"`. In bemu: `bemu --csl intinst.csl`.
+**Build:** `basm intinst.asm` (or `bndbuild --direct -- basm intinst.asm`): it writes INTINST.BIN on intinst.dsk, which must not hold it yet (`bndbuild --direct -- dsk intinst.dsk format` makes an empty disc), and beside it, for `tests/intinst_probe.rs`. **Run:** `RUN"INTINST"`. In bemu: `bemu --csl intinst.csl`.
 
-bemu before e71ad8ec, CRTC 0 and CRTC 1 (identical; CRTC 1 still gives it):
+`tests/intinst_probe.rs` runs INTINST.BIN on a bare machine and holds bemu's two tables below.
+
+bemu, CRTC 1:
 ```
 shift (us)    0  1  2  3  4  5  6  7
 NOP          66 65 64 63 62 61 60 5F
@@ -35,12 +39,18 @@ ADD HL,DE    23 22 22 22 21 21 21 20
 INC (HL)     22 22 22 21 21 21 20 20
 RLC (HL)     1A 1A 19 19 19 19 18 18
 LDI          15 15 15 14 14 14 14 14
-IN A,(C)     1A 1A 19 19 19 19 18 18
+IN A,(C)     1A 1A 1A 19 19 19 19 18
 LD HL,(nn)   15 15 15 14 14 14 14 14
-DJNZ next    1A 1A 1A 19 19 19 19 18
+DJNZ next    1A 1A 19 19 19 19 18 18
+LD (HL),A    33 33 32 32 31 31 30 30
+LD (IX+0),A  15 15 15 14 14 14 14 14
+LD A,(IX+0)  15 15 15 14 14 14 14 14
+LD (nn),A    1A 1A 19 19 19 19 18 18
+PUSH HL      1A 1A 19 19 19 19 18 18
+RLD          15 15 15 14 14 14 14 14
 ```
 
-bemu, CRTC 2 (and CRTC 0 since e71ad8ec; AMSpiriT's CRTC 0 and 2):
+bemu, CRTC 0 and CRTC 2 (AMSpiriT's CRTC 0 and 2, for the rows it was run on):
 ```
 shift (us)    0  1  2  3  4  5  6  7
 NOP          66 65 64 63 62 61 60 5F
@@ -58,12 +68,57 @@ LDI          15 15 15 14 14 14 14 14
 IN A,(C)     1A 1A 19 19 19 19 18 18
 LD HL,(nn)   15 15 14 14 14 14 14 13
 DJNZ next    1A 1A 19 19 19 19 18 18
+LD (HL),A    33 33 32 32 31 31 30 30
+LD (IX+0),A  15 15 14 14 14 14 14 13
+LD A,(IX+0)  15 15 14 14 14 14 14 13
+LD (nn),A    1A 1A 19 19 19 19 18 18
+PUSH HL      1A 1A 19 19 19 19 18 18
+RLD          15 15 14 14 14 14 14 13
 ```
+
+## What a real CRTC 1 would tell
+
+CLAUDESTRAD's INTPOS3, photographed on a real 6128 with a CRTC 1, shows LD (HL),A taking an interrupt that
+INC HL, as long, misses. bemu's Z80 has a rule for it: an instruction that ends on a memory write looks at
+/INT one T-state more. The rule is FITTED, and so is its list: the instructions with an index register, and
+RLD, RRD, INI and IND, end on a write the same way and are left out, because Shaker's DI A and DI B6 pictures
+change with them (`looks_at_int_after_its_write` in crates/bemu-chip-z80/src/interrupts.rs). No photograph
+tells an indexed store from a plain one.
+
+The rule only shows on a CRTC 1, whose interrupt comes a tick later: on a CRTC 0 or 2 the three columns
+below are the same. On a CRTC 1, bemu gives, for the rows that move:
+
+| row | no rule at all | bemu (no index register) | every instruction ending on a write |
+|---|---|---|---|
+| SET 0,(IX+0) | 0F 0F 0F 0F 0F 0E 0E 0E | 0F 0F 0F 0F 0F 0E 0E 0E | 0F 0F 0F 0F 0E 0E 0E 0E |
+| LD (IX+0),n | 12 11 11 11 11 11 11 10 | 12 11 11 11 11 11 11 10 | 11 11 11 11 11 11 10 10 |
+| INC (HL) | 23 22 22 22 21 21 21 20 | 22 22 22 21 21 21 20 20 | 22 22 22 21 21 21 20 20 |
+| RLC (HL) | 1A 1A 1A 19 19 19 19 18 | 1A 1A 19 19 19 19 18 18 | 1A 1A 19 19 19 19 18 18 |
+| LD (HL),A | 34 33 33 32 32 31 31 30 | 33 33 32 32 31 31 30 30 | 33 33 32 32 31 31 30 30 |
+| LD (IX+0),A | 15 15 15 14 14 14 14 14 | 15 15 15 14 14 14 14 14 | 15 15 14 14 14 14 14 13 |
+| LD (nn),A | 1A 1A 1A 19 19 19 19 18 | 1A 1A 19 19 19 19 18 18 | 1A 1A 19 19 19 19 18 18 |
+| PUSH HL | 1A 1A 1A 19 19 19 19 18 | 1A 1A 19 19 19 19 18 18 | 1A 1A 19 19 19 19 18 18 |
+| RLD | 15 15 15 14 14 14 14 14 | 15 15 15 14 14 14 14 14 | 15 15 14 14 14 14 14 13 |
+
+So, **on a real CPC with a CRTC 1** (no M4 board plugged in: it delays the interrupt), `RUN"INTINST"` and a
+photograph of the screen tell:
+- INC (HL), RLC (HL), LD (HL),A, LD (nn),A and PUSH HL: whether the rule holds for the plain stores other
+  than LD (HL),A (the only one photographed so far);
+- SET 0,(IX+0), LD (IX+0),n and LD (IX+0),A: whether an indexed store takes the late interrupt too.
+  LD A,(IX+0), as long, is the row to compare LD (IX+0),A with: bemu gives them the same row;
+- RLD: the same for an ED instruction that ends on a write.
+
+The rows that do not move are the check that the photograph is of the expected machine: if LD A,(nn) reads
+1A 1A 19 19 19 19 18 18, it is the table of a CRTC 0 or 2.
 
 ## Other emulators
 
+These runs were made with the first 15 rows, and bemu's columns are the ones it gave then. Since then, on a
+CRTC 1, bemu's IN A,(C) and DJNZ rows have become AMSpiriT's CRTC 1 ones (1A 1A 1A 19 19 19 19 18 and
+1A 1A 19 19 19 19 18 18).
+
 All runs below are complete and stable: no `!`.
-- AMSpiriT Lite 1.18.3 on CRTC 0 and CRTC 2 gives exactly bemu's CRTC 2 table.
+- AMSpiriT Lite 1.18.3 on CRTC 0 and CRTC 2 gives exactly bemu's CRTC 2 table (above, its first 15 rows).
 - ACE-DL gives the same table on CRTC 0, 1 and 2.
 
 On CRTC 0, AMSpiriT and ACE agree with each other, against bemu, on 7 rows: LD A,(nn), SET, CP (IX+0), LD (IX+0),n, ADD HL,DE, LD HL,(nn) and DJNZ. In each, bemu takes the interrupt one instruction later. That fits DI A's "1-2/16 MHz too late". The two emulators disagree with each other on EX (SP),HL, DEC DE and LDI.
