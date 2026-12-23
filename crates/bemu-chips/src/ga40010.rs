@@ -22,6 +22,11 @@
 //! period ([`Ga::clock`]: the rising edge every flip-flop takes, then the falling edge that
 //! READY and /CASAD take half a period later).
 //!
+//! How it is made fast: the flip-flops that read the sequencer only, and those of the video
+//! control, are the bits of two bytes (`clocks`, `control`) that a clock loads from tables made
+//! of the sheets' equations (`edges`, `CONTROL`, `PENS`); the gates settle by parts, each where
+//! something it reads moved (`Ga::settle`). `examples/ga_speed.rs` times the chip alone.
+//!
 //! Not drawn here: the RESET pin (it only presets the border, the ROM bits and the mode).
 //!
 //! The schematic is the 40010's. The other Gate Arrays (the 40007 and 40008, and those inside
@@ -245,8 +250,8 @@ pub const PLUS_SPRITE_LEAD_TICKS: usize =
 /// the pixel it put it on (an ink written over and over along a line, in modes 1 and 2).
 pub const PLUS_INK_TICKS: u8 = 5;
 
-/// The pens kept for [`PLUS_PEN_TICKS`].
-const PLUS_RING: usize = PLUS_PEN_TICKS + 1;
+/// The pens kept for [`PLUS_PEN_TICKS`]: a ring, whose size is a power of two.
+const PLUS_RING: usize = (PLUS_PEN_TICKS + 1).next_power_of_two();
 
 /// The CPC+'s video, inside its ASIC beside the Gate Array: the soft scroll, the extended
 /// border, the sprites and the palette of 4096 colours (see [`AsicVideo`]) take the Gate Array's
@@ -271,8 +276,10 @@ pub struct PlusVideo {
     /// The pen, DISPEN and the sprite position of this tick, before mode 2's tick late.
     now: (u8, bool, (u16, u16)),
     /// The pens (0-15 the screen's, 16 the border, 17-31 a sprite's colour) on their way out,
-    /// newest first, with the sprite position of the screen's.
+    /// with the sprite position of the screen's: a ring, the older pens after the newest.
     ring: [(u8, Option<(u16, u16)>); PLUS_RING],
+    /// Where the newest pen is in the ring.
+    newest: u8,
     /// The palette entry on the RGB pins, `None` for black.
     shown: Option<u8>,
     /// The ASIC's CRTC ends its HSYNC on the line's last character (see
@@ -313,12 +320,15 @@ impl PlusVideo {
         let pen = video.scroll(self.pen);
         let extended = video.extended_border(self.display);
         let border = !self.display || extended;
-        self.ring.rotate_right(1);
-        self.ring[0] = if border { (16, None) } else { (pen, Some(self.at)) };
+        self.newest = self.newest.wrapping_sub(1) & (PLUS_RING - 1) as u8;
+        // (where the pen taken that many ticks ago is in the ring)
+        let newest = usize::from(self.newest);
+        let ago = |ticks: usize| (newest + ticks) & (PLUS_RING - 1);
+        self.ring[ago(0)] = if border { (16, None) } else { (pen, Some(self.at)) };
         video.pixel_tick();
         // a CPU access to the sprite RAM takes the ASIC's read of the sprite pixel it is
         // choosing (see `AsicVideo::sprite_read_lost`)
-        let lead = PLUS_PEN_TICKS - PLUS_SPRITE_LEAD_TICKS;
+        let lead = ago(PLUS_PEN_TICKS - PLUS_SPRITE_LEAD_TICKS);
         // (the ASIC reads the sprites on the beam's own position, a tick ahead of the one the
         // pixels carry, see `PlusVideo::at`)
         if let Some(written) = video.take_sprite_ram_accessed() {
@@ -335,7 +345,7 @@ impl PlusVideo {
                 }
             }
         }
-        self.shown = (!black).then_some(self.ring[PLUS_PEN_TICKS].0);
+        self.shown = (!black).then_some(self.ring[ago(PLUS_PEN_TICKS)].0);
     }
 }
 
@@ -478,8 +488,11 @@ impl GaKind for PlusAsicGa {
     const INKS: [RgbLevels; 32] = INKS_PLUS;
 }
 
-/// The colours kept for [`GaKind::COLOUR_TICKS`].
+/// The colours kept for [`GaKind::COLOUR_TICKS`]: a byte each of a 64-bit word.
 pub const COLOUR_RING: usize = 8;
+
+/// In [`Outputs::colours`]: the chip has not been clocked that long ago.
+const NO_COLOUR: u8 = 0xff;
 
 /// FITTED, NOT FROM THE SCHEMATIC: the next monitor's HSYNC goes out one tick sooner than
 /// [`GaKind::SYNC_TICKS`] says, both edges. Two events ask for it, both read on the pins, and
@@ -506,8 +519,9 @@ const EARLY_HSYNC_RUNS: u8 = 2;
 pub struct Outputs {
     /// /INT on the last periods, newest in bit 0 (see [`GaKind::INTERRUPT_RIPPLE_PERIODS`]).
     int: u8,
-    /// The colours on the last ticks, newest first (see [`GaKind::COLOUR_TICKS`]).
-    colours: [Option<u8>; COLOUR_RING],
+    /// The colour numbers of the last ticks, a byte each, newest in the low one (see
+    /// [`GaKind::COLOUR_TICKS`]); [`NO_COLOUR`] where the chip was not clocked yet.
+    colours: u64,
     /// The vertical blanking on the last ticks, newest in bit 0.
     vblank: u32,
     /// The HSYNC pin taken in on the last ticks, newest in bit 0 (see
@@ -535,7 +549,7 @@ impl Default for Outputs {
     fn default() -> Self {
         Self {
             int: 0xff,
-            colours: Default::default(),
+            colours: u64::from_ne_bytes([NO_COLOUR; COLOUR_RING]),
             vblank: 0,
             hsync: 0,
             monitor: 0,
@@ -680,6 +694,190 @@ const SEQUENCE: [u8; 16] = [
 /// register write on the bus.
 pub const REGISTER_PERIOD: u8 = 0;
 
+/// `S<bit>` of the sequencer on `period`. Past S7, the Johnson counter's next bits: what
+/// `S<bit - n>` was `n` periods before is `S<bit>`, inverted from 8 on.
+const fn sequencer(period: usize, bit: u8) -> bool {
+    if bit < 8 {
+        SEQUENCE[period] & (1 << bit) != 0
+    } else {
+        SEQUENCE[period] & (1 << (bit - 8)) == 0
+    }
+}
+
+/// The flip-flops that read the sequencer only, a bit each of [`Ga::clocks`]: the clock's
+/// rising edge loads them from a table ([`edges`]), its falling edge moves the late ones.
+mod clocks {
+    /// /PHI (sheet 3).
+    pub const PHI_N: u8 = 1 << 0;
+    /// /RAS (sheet 3), and /CASAD: /RAS as the falling edge takes it.
+    pub const RAS_N: u8 = 1 << 1;
+    pub const CASAD_N: u8 = RAS_N << 1;
+    /// The /CAS of the video accesses (U706, sheet 7), and the same as the falling edge takes
+    /// it (U709).
+    pub const VIDEO_CAS: u8 = 1 << 3;
+    pub const VIDEO_CAS_LATE: u8 = VIDEO_CAS << 1;
+    /// READY (sheet 3), which the falling edge sets and /RAS keeps.
+    pub const READY: u8 = 1 << 5;
+    /// /PHI on the pixels' periods (see [`super::GaKind::PIXELS_LATE`]), and PHI one period
+    /// late (U1007, sheet 10): the former, inverted, as the next rising edge takes it.
+    pub const PHI_PIXELS_N: u8 = 1 << 6;
+    pub const PHI_LATE: u8 = PHI_PIXELS_N << 1;
+
+    /// Those the rising edge loads from the sequencer.
+    pub const LOADED: u8 = PHI_N | RAS_N | VIDEO_CAS | PHI_PIXELS_N;
+    /// Those the falling edge moves.
+    pub const LATE: u8 = CASAD_N | VIDEO_CAS_LATE | READY;
+}
+
+/// In an entry of [`edges`], above the flip-flops of [`clocks`]: the load of the shift register
+/// (sheet 10: `control::LOAD` takes it); READY is set on the falling edge (sheet 3); CCLK
+/// falls.
+const EDGE_LOAD: u16 = 1 << 8;
+const EDGE_READY: u16 = 1 << 9;
+const EDGE_CCLK_FELL: u16 = 1 << 10;
+
+/// What a rising edge of the clock makes of the sequencer, for each period it finds it on:
+/// the flip-flops of [`clocks::LOADED`] as they come out of it, and the three bits above. The
+/// pixels' clocks are `pixels_late` periods late (see [`GaKind::PIXELS_LATE`]).
+const fn edges(pixels_late: u8) -> [u16; 16] {
+    let mut table = [0; 16];
+    let mut period = 0;
+    while period < 16 {
+        let (s0, s1, s2, s3) =
+            (sequencer(period, 0), sequencer(period, 1), sequencer(period, 2), sequencer(period, 3));
+        let (s4, s5, s6, s7) =
+            (sequencer(period, 4), sequencer(period, 5), sequencer(period, 6), sequencer(period, 7));
+        let mut word = 0;
+        // sheet 3
+        if (s1 ^ s3) || (s5 ^ s7) {
+            word |= clocks::PHI_N as u16;
+        }
+        if (s6 || !s2) && s0 {
+            word |= clocks::RAS_N as u16;
+        }
+        // sheet 7
+        if (!s4 && s5) || (!s3 && s1) || (s1 && s7) {
+            word |= clocks::VIDEO_CAS as u16;
+        }
+        // sheet 10 (later on the 40007, 40008 and the cost-down ASIC)
+        let late = pixels_late;
+        if (sequencer(period, 1 + late) ^ sequencer(period, 3 + late))
+            || (sequencer(period, 5 + late) ^ sequencer(period, 7 + late))
+        {
+            word |= clocks::PHI_PIXELS_N as u16;
+        }
+        if sequencer(period, 5 + late) ^ sequencer(period, 6 + late) {
+            word |= EDGE_LOAD;
+        }
+        // the period the edge leads to
+        let next = (period + 1) & 15;
+        if sequencer(next, 3) && !sequencer(next, 6) {
+            word |= EDGE_READY;
+        }
+        let cclk = !(s2 || s5);
+        let cclk_next = !(sequencer(next, 2) || sequencer(next, 5));
+        if cclk && !cclk_next {
+            word |= EDGE_CCLK_FELL;
+        }
+        table[period] = word;
+        period += 1;
+    }
+    table
+}
+
+/// The flip-flops of the video control (sheet 10), a bit each of [`Ga::control`]: a clock
+/// gives them all from a table ([`CONTROL`]).
+mod control {
+    /// What the colour's flip-flops take (sheet 13): themselves, the pen's ink, the border.
+    pub const COLOUR_KEEP: u8 = 1 << 0;
+    pub const INK_SEL: u8 = 1 << 1;
+    pub const BORDER_SEL: u8 = 1 << 2;
+    /// What the shift register takes (sheet 11): itself shifted, itself, or with
+    /// [`LOAD`] the video buffer.
+    pub const SHIFT: u8 = 1 << 3;
+    pub const KEEP: u8 = 1 << 4;
+    /// The 8 MHz clock aligned on the loads (U1013).
+    pub const HALF_RATE: u8 = 1 << 5;
+    /// DISPEN as the last load saw it (U1005/U1008).
+    pub const DISPEN_LOADED: u8 = 1 << 6;
+    pub const LOAD: u8 = 1 << 7;
+
+    /// Where the three a clock reads start (see [`super::CONTROL`]).
+    pub const READ_SHIFT: u8 = 5;
+    const _: () = assert!((HALF_RATE | DISPEN_LOADED | LOAD) >> READ_SHIFT == 0b111);
+}
+
+/// Sheet 10, the video control: what a clock gives the flip-flops of [`control`], for all it
+/// reads. The index, from bit 0: [`control::HALF_RATE`], [`control::DISPEN_LOADED`],
+/// [`control::LOAD`]; DISPEN in the video buffer; [`clocks::PHI_LATE`]; the next load
+/// ([`EDGE_LOAD`]); the mode the pixels are decoded in (2 bits); the mode taken is 2 (the
+/// rate of mode 2, see [`GaKind::MODE_LATE`]).
+const CONTROL: [u8; 512] = {
+    let mut table = [0; 512];
+    let mut index = 0;
+    while index < 512 {
+        let (half_rate, dispen_loaded, load) = (index & 1 != 0, index & 2 != 0, index & 4 != 0);
+        let (buffered_dispen, phi_late, next_load) =
+            (index & 8 != 0, index & 16 != 0, index & 32 != 0);
+        let mode = index >> 6 & 3;
+        let (mode_2, rate_2) = (mode == 2, index & 256 != 0);
+        let dispen = if load { buffered_dispen } else { dispen_loaded };
+        let advance = (mode_2 && rate_2) || (mode == 1 && half_rate) || (half_rate && phi_late);
+        let pixel = half_rate || mode_2;
+        let mut next = 0;
+        if !pixel {
+            next |= control::COLOUR_KEEP;
+        }
+        if pixel && dispen {
+            next |= control::INK_SEL;
+        }
+        if pixel && !dispen {
+            next |= control::BORDER_SEL;
+        }
+        if advance && !next_load {
+            next |= control::SHIFT;
+        }
+        if !advance {
+            next |= control::KEEP;
+        }
+        if load || !half_rate {
+            next |= control::HALF_RATE;
+        }
+        if dispen {
+            next |= control::DISPEN_LOADED;
+        }
+        if next_load {
+            next |= control::LOAD;
+        }
+        table[index] = next;
+        index += 1;
+    }
+    table
+};
+
+/// Sheet 13: the pen of the pixel at the left of the shift register, per mode. Mode 0 reads
+/// four of its bits, modes 1 and 3 two, mode 2 one.
+const PENS: [[u8; 256]; 4] = {
+    let mut table = [[0; 256]; 4];
+    let mut mode = 0;
+    while mode < 4 {
+        let mut x = 0;
+        while x < 256 {
+            let mut pen = x >> 7 & 1;
+            if mode != 2 {
+                pen |= (x >> 3 & 1) << 1;
+            }
+            if mode == 0 {
+                pen |= (x >> 5 & 1) << 2 | (x >> 1 & 1) << 3;
+            }
+            table[mode][x] = pen as u8;
+            x += 1;
+        }
+        mode += 1;
+    }
+    table
+};
+
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(bound = "")]
 pub struct Ga<V: GaKind> {
@@ -689,11 +887,8 @@ pub struct Ga<V: GaKind> {
     /// The period of the sequencer: an index in [`SEQUENCE`].
     period: u8,
 
-    // sheet 3: sequencer to output decoder
-    phi_n: bool,
-    ras_n: bool,
-    casad_n: bool,
-    ready: bool,
+    /// The flip-flops only the sequencer drives (sheets 3, 7 and 10): see [`clocks`].
+    clocks: u8,
 
     // sheet 7: CAS generation
     /// /M1 as the last rising edge of /PHI saw it (U705).
@@ -701,9 +896,6 @@ pub struct Ga<V: GaKind> {
     /// Low from the end of an opcode fetch to the end of its refresh /MREQ (U708): the refresh
     /// must not strobe the RAM.
     not_refresh: bool,
-    /// The /CAS of the video accesses (U706), and the same half a period later (U709).
-    video_cas: bool,
-    video_cas_late: bool,
     /// Keeps /CAS high until the Z80 asks for memory (U711/U712).
     cpu_cas_wait: bool,
     cas_n: bool,
@@ -752,26 +944,14 @@ pub struct Ga<V: GaKind> {
     /// [`GaKind::MODE_TAKEN_LATE`]).
     #[serde(default)]
     hcount_over: bool,
-    load: bool,
-    /// DISPEN as the last load saw it (U1005/U1008).
-    dispen_loaded: bool,
-    /// The 8 MHz clock aligned on the loads (U1013), and PHI one period late (U1007).
-    half_rate: bool,
-    phi_late: bool,
-    /// PHI on the pixels' periods (see [`GaKind::PIXELS_LATE`]).
-    phi_pixels_n: bool,
-    colour_keep: bool,
-    ink_sel: bool,
-    border_sel: bool,
-    shift: bool,
-    keep: bool,
+    /// The flip-flops that steer the pixels: see [`control`].
+    control: u8,
 
     // sheet 11: shift register; sheet 13: colour; sheet 18: RGB
     shifter: u8,
     colour: u8,
-    /// Red, green, blue: 0, 1 (the pin is not driven: half level) or 2.
-    rgb: [u8; 3],
-    /// The colour number the RGB flip-flops were loaded from; `None` while they are held reset.
+    /// The colour number the RGB flip-flops (sheet 18) were loaded from; `None` while they
+    /// are held reset. The pins' levels are made of it when asked (see [`Self::rgb`]).
     shown_colour: Option<u8>,
     /// The colour number the RGB flip-flops were clocked with, held reset or not.
     loaded_colour: u8,
@@ -784,6 +964,11 @@ pub struct Ga<V: GaKind> {
     /// The CPC+'s video (see [`GaKind::Plus`]).
     #[serde(default)]
     plus: V::Plus,
+    /// For the tests: the whole settle wherever a part of it is enough (see
+    /// [`Self::settles_whole`]).
+    #[cfg(test)]
+    #[serde(skip)]
+    whole_settles: bool,
     #[serde(skip)]
     kind: PhantomData<V>,
 }
@@ -793,14 +978,9 @@ impl<V: GaKind> Default for Ga<V> {
         let mut ga = Self {
             pins: PinsBuffer::default(),
             period: 8,
-            phi_n: false,
-            ras_n: true,
-            casad_n: true,
-            ready: false,
+            clocks: clocks::RAS_N | clocks::CASAD_N,
             m1_seen: true,
             not_refresh: true,
-            video_cas: false,
-            video_cas_late: false,
             cpu_cas_wait: false,
             cas_n: true,
             pen: 0,
@@ -826,24 +1006,16 @@ impl<V: GaKind> Default for Ga<V> {
             inks_late: [0; 16],
             mode_sync: true,
             hcount_over: false,
-            load: false,
-            dispen_loaded: false,
-            half_rate: false,
-            phi_late: false,
-            phi_pixels_n: false,
-            colour_keep: false,
-            ink_sel: false,
-            border_sel: false,
-            shift: false,
-            keep: false,
+            control: 0,
             shifter: 0,
             colour: 0,
-            rgb: [0; 3],
             shown_colour: None,
             loaded_colour: 0,
             out: Outputs::default(),
             raster_interrupt: false,
             plus: Default::default(),
+            #[cfg(test)]
+            whole_settles: false,
             kind: PhantomData,
         };
         ga.give_inputs(Pins::default());
@@ -892,16 +1064,8 @@ impl<V: GaKind> Ga<V> {
         SEQUENCE[self.period as usize] & (1 << bit) != 0
     }
 
-    /// `S<bit>` on the pixels' periods: what it was [`GaKind::PIXELS_LATE`] periods ago, which
-    /// the Johnson counter holds in its next bits (inverted past S7).
-    fn s_pixels(&self, bit: u8) -> bool {
-        let bit = bit + V::PIXELS_LATE;
-        if bit < 8 {
-            self.s(bit)
-        } else {
-            !self.s(bit - 8)
-        }
-    }
+    /// What the clock's rising edge makes of the sequencer on this kind of chip.
+    const EDGES: [u16; 16] = edges(V::PIXELS_LATE);
 
     // ---- outputs ----
 
@@ -914,7 +1078,7 @@ impl<V: GaKind> Ga<V> {
     /// (The nets the conformance vectors compare; the board reads the pins.)
     #[cfg(test)]
     pub(crate) fn phi(&self) -> bool {
-        !self.phi_n
+        self.clocks & clocks::PHI_N == 0
     }
 
     /// The CRTC's clock (U306).
@@ -932,13 +1096,13 @@ impl<V: GaKind> Ga<V> {
     /// (The nets the conformance vectors compare; the board reads the pins.)
     #[cfg(test)]
     pub(crate) fn ready(&self) -> bool {
-        self.ready
+        self.clocks & clocks::READY != 0
     }
 
     /// (The nets the conformance vectors compare; the board reads the pins.)
     #[cfg(test)]
     pub(crate) fn ras_n(&self) -> bool {
-        self.ras_n
+        self.clocks & clocks::RAS_N != 0
     }
 
     /// (The nets the conformance vectors compare; the board reads the pins.)
@@ -950,7 +1114,7 @@ impl<V: GaKind> Ga<V> {
     /// (The nets the conformance vectors compare; the board reads the pins.)
     #[cfg(test)]
     pub(crate) fn casad_n(&self) -> bool {
-        self.casad_n
+        self.clocks & clocks::CASAD_N != 0
     }
 
     /// The RAM's write strobe (U307). On the CPC+ it stays high where the ASIC's register page
@@ -1000,9 +1164,9 @@ impl<V: GaKind> Ga<V> {
         !(self.monitor_vsync() ^ self.monitor_hsync())
     }
 
-    /// Red, green, blue: 0, 1 (half level) or 2.
+    /// Red, green, blue: 0, 1 (the pin is not driven: half level) or 2.
     pub fn rgb(&self) -> [u8; 3] {
-        self.rgb
+        self.shown_colour.map_or([0; 3], rgb_of)
     }
 
     /// A ROM is paged at the Z80's address: the lower one in its quarter (the first, or on
@@ -1100,8 +1264,7 @@ impl<V: GaKind> Ga<V> {
         out.cas_n = cas_n;
         out.int = out.int << 1 | u8::from(self.int_n);
         // the colours (see `GaKind::COLOUR_TICKS`)
-        out.colours.rotate_right(1);
-        out.colours[0] = Some(self.loaded_colour);
+        out.colours = out.colours << 8 | u64::from(self.loaded_colour);
         out.vblank = out.vblank << 1 | u32::from(self.vcount & 0b11100 != 0b11100);
         // (the HSYNC taken in once per cycle of the Z80's clock, on the step the older automaton
         // took it on)
@@ -1145,11 +1308,8 @@ impl<V: GaKind> Ga<V> {
         // the black of the HSYNC and of the vertical blanking
         let black =
             out.hsync >> V::HSYNC_BLACK_TICKS & 1 != 0 || out.vblank >> V::VBLANK_BLACK_TICKS & 1 != 0;
-        out.shown = if black {
-            None
-        } else {
-            out.colours[V::COLOUR_TICKS]
-        };
+        let colour = (out.colours >> (8 * V::COLOUR_TICKS)) as u8;
+        out.shown = (!black && colour != NO_COLOUR).then_some(colour);
         if let Some(plus) = self.plus.get_mut() {
             plus.tick(black);
         }
@@ -1170,15 +1330,16 @@ impl<V: GaKind> Ga<V> {
         const SEQUENCER: u64 = GaPin::CCLK as u64 | GaPin::Neg_CPU as u64 | GATES;
         let memory = p.mreq_n() || p.rd_n();
         let rom = self.rom();
+        let clocks = self.clocks;
         bemu_base::set_pins!(self, GaPin;
-            PHI => !self.phi_n,
-            READY => self.ready,
+            PHI => clocks & clocks::PHI_N == 0,
+            READY => clocks & clocks::READY != 0,
             Neg_INT => self.int_pin_n(),
             Neg_ROMEN => !rom || memory,
             Neg_RAMRD => rom || memory,
             Neg_CAS => self.cas_n,
-            Neg_RAS => self.ras_n,
-            Neg_CASAD => self.casad_n,
+            Neg_RAS => clocks & clocks::RAS_N != 0,
+            Neg_CASAD => clocks & clocks::CASAD_N != 0,
             Neg_SYNC => self.sync_n(),
         );
         let word = &mut self.pins.1;
@@ -1292,6 +1453,8 @@ impl<V: GaKind> Ga<V> {
     /// The count of HSYNCs since the last interrupt (0-51), as a snapshot holds it.
     pub fn load_interrupt_count(&mut self, count: u8) {
         self.int_count = count & 0x3f;
+        // (a count the chip cannot hold, 52 or with the counter held clear, goes at once)
+        self.settle();
         self.drive_outputs();
     }
 
@@ -1348,24 +1511,55 @@ impl<V: GaKind> Ga<V> {
     /// previous state): the parts of the chip no clock drives react at once.
     fn inputs_moved(&mut self) {
         let (old, new) = (Inputs(self.pins.0), self.inputs());
+        let moved = (old.0 ^ new.0) & INPUT_PINS;
         // The inputs as they were on the last period's settle, which reached the state the
         // gates and latches keep with them (the period has not moved since): nothing to do.
-        // Except on the period the registers are open latches: the CPC+'s palette restarts an
-        // ink's delay on each write the latch takes (`AsicVideo::set_ink_in`), and the write is
-        // taken again on this settle, a tick after the last (skipping it moved the CPC+'s
-        // picture a tick: a probe settling a copy of the chip found no other change, on any
-        // period or kind of chip).
-        if self.period != V::REGISTER_PERIOD && (old.0 ^ new.0) & INPUT_PINS == 0 {
+        // The same for the pins no gate of the settle follows: the data bus and DISPEN, which
+        // a clock takes (the buffer of sheet 9), and /RD, which only the output gates read.
+        // With them, /MREQ is only read by /CAS (sheet 7), and the address by the registers'
+        // latches.
+        //
+        // Except while those latches are open on a write, or were: they follow the data bus,
+        // and the CPC+'s palette restarts an ink's delay on each write the latch takes
+        // (`AsicVideo::set_ink_in`); the write is taken again on this settle, a tick after
+        // the last (skipping it moved the CPC+'s picture a tick).
+        const NO_GATE: u64 =
+            (0xff * GaPin::D0 as u64) | GaPin::DISPEN as u64 | GaPin::Neg_RD as u64;
+        const CAS_ONLY: u64 =
+            NO_GATE | GaPin::Neg_MREQ as u64 | GaPin::A14 as u64 | GaPin::A15 as u64;
+        let registers = self.register_written(old) || self.register_written(new);
+        if moved == 0 && !registers {
+            return;
+        }
+        if moved & !CAS_ONLY == 0 && !registers && !self.settles_whole() {
+            if moved & GaPin::Neg_MREQ as u64 != 0 {
+                self.mreq_moved(old, new);
+                self.settle_refresh(new);
+                self.settle_cas(new);
+            }
             return;
         }
         if old.hsync() && !new.hsync() {
             self.hsync_fell();
         }
-        // U708 is clocked by the end of /MREQ, unless U707 holds it low
+        self.mreq_moved(old, new);
+        self.settle();
+    }
+
+    /// Sheet 7: U708 is clocked by the end of /MREQ, unless U707 holds it low.
+    #[inline(always)]
+    fn mreq_moved(&mut self, old: Inputs, new: Inputs) {
         if !old.mreq_n() && new.mreq_n() && (!new.m1_n() || self.m1_seen) {
             self.not_refresh = true;
         }
-        self.settle();
+    }
+
+    /// Sheet 7: U707 resets U708 between the rise of /M1 and the next rise of /PHI.
+    #[inline(always)]
+    fn settle_refresh(&mut self, p: Inputs) {
+        if p.m1_n() && !self.m1_seen {
+            self.not_refresh = false;
+        }
     }
 
     /// The input pins as they are now.
@@ -1462,12 +1656,26 @@ impl<V: GaKind> Ga<V> {
     ///
     /// One pass goes down the chain of what depends on what. The only way back up is /INT, which
     /// the acknowledge latch at the top of the pass reads: a second pass when it moved.
+    ///
+    /// It leaves the chip where another settle would change nothing, as long as no pin and no
+    /// flip-flop moves: the clock's two edges, which move a few flip-flops, only settle what
+    /// reads them ([`Self::settle_after_rise`], [`Self::settle_after_fall`]).
     fn settle(&mut self) {
         let int_n = self.int_n;
         self.settle_once();
         if self.int_n != int_n {
             self.settle_once();
         }
+    }
+
+    /// Never, but in the test that compares a chip with one that settles the whole chain
+    /// each time (`test::the_parts_of_the_settle_are_enough`).
+    #[inline(always)]
+    fn settles_whole(&self) -> bool {
+        #[cfg(test)]
+        return self.whole_settles;
+        #[cfg(not(test))]
+        false
     }
 
     fn settle_once(&mut self) {
@@ -1477,33 +1685,13 @@ impl<V: GaKind> Ga<V> {
         self.int_ack = !p.m1_n() && (self.int_ack || !(self.int_n || p.iorq_n()));
 
         // sheet 4: the registers are open latches while U401 is high
-        let selected =
-            p.m1_n() && p.a14() && !p.a15() && !p.iorq_n() && self.period == V::REGISTER_PERIOD;
         self.irq_reset = false;
-        if selected {
+        if self.register_written(p) {
             self.write(p.d());
         }
 
-        // sheet 7: U707 resets U708 between the rise of /M1 and the next rise of /PHI
-        if p.m1_n() && !self.m1_seen {
-            self.not_refresh = false;
-        }
-        // U710: the Z80 asks for memory on period 13; U711/U712 keep /CAS high until then
-        let cpu_wants = self.not_refresh && !p.mreq_n() && self.s(4) && !self.s(5);
-        self.cpu_cas_wait =
-            !cpu_wants && self.s(2) && (self.video_cas || self.cpu_cas_wait);
-        self.cas_n = self.cpu_cas_wait || self.video_cas || self.video_cas_late;
-
-        // sheet 9: the buffer takes the data bus and DISPEN when S3 | /CAS rises
-        let buffer_clock = self.s(3) || self.cas_n;
-        if buffer_clock && !self.buffer_clock {
-            self.video = p.d();
-            self.dispen = p.dispen();
-            if let Some(plus) = self.plus.get_mut() {
-                plus.buffered = plus.fetched;
-            }
-        }
-        self.buffer_clock = buffer_clock;
+        self.settle_refresh(p);
+        self.settle_cas(p);
 
         // sheet 8: the VSYNC's rise resets the count of lines, bit 0 apart (U810), until the
         // next fall of CCLK; the count stops on its last state by holding bit 0 low (U805)
@@ -1536,8 +1724,54 @@ impl<V: GaKind> Ga<V> {
             }
         }
 
-        // the count of CCLKs in an HSYNC: reset out of the HSYNC, its first three bits also
-        // once the fourth is set (U804)
+        self.settle_hsync_count(p);
+
+        // sheet 18: the RGB flip-flops are held reset in the HSYNC and the vertical blanking
+        if p.hsync() || self.lines_after_vsync() {
+            self.shown_colour = None;
+        }
+    }
+
+    /// Sheet 4, U401: the Z80 writes a register (an I/O request that is no interrupt
+    /// acknowledge, at the chip's address) and the sequencer opens the latches.
+    #[inline(always)]
+    fn register_written(&self, p: Inputs) -> bool {
+        self.period == V::REGISTER_PERIOD
+            && p.m1_n()
+            && p.a14()
+            && !p.a15()
+            && !p.iorq_n()
+    }
+
+    /// Sheet 7, /CAS, and sheet 9, the buffer it clocks.
+    #[inline(always)]
+    fn settle_cas(&mut self, p: Inputs) {
+        // (gates with no order between them: `&` and `|`, which make no branch)
+        let (s2, s3, s4, s5) = (self.s(2), self.s(3), self.s(4), self.s(5));
+        // U710: the Z80 asks for memory on period 13; U711/U712 keep /CAS high until then
+        let cpu_wants = self.not_refresh & !p.mreq_n() & s4 & !s5;
+        let video_cas = self.clocks & clocks::VIDEO_CAS != 0;
+        self.cpu_cas_wait = !cpu_wants & s2 & (video_cas | self.cpu_cas_wait);
+        self.cas_n =
+            self.cpu_cas_wait | video_cas | (self.clocks & clocks::VIDEO_CAS_LATE != 0);
+
+        // sheet 9: the buffer takes the data bus and DISPEN when S3 | /CAS rises
+        let buffer_clock = s3 | self.cas_n;
+        if buffer_clock & !self.buffer_clock {
+            self.video = p.d();
+            self.dispen = p.dispen();
+            if let Some(plus) = self.plus.get_mut() {
+                plus.buffered = plus.fetched;
+            }
+        }
+        self.buffer_clock = buffer_clock;
+    }
+
+    /// Sheet 8, the count of CCLKs in an HSYNC, and sheet 10, the mode it has taken.
+    #[inline(always)]
+    fn settle_hsync_count(&mut self, p: Inputs) {
+        // the count is reset out of the HSYNC, its first three bits also once the fourth is
+        // set (U804)
         if !p.hsync() {
             self.hcount = 0;
         } else if self.hcount & 8 != 0 {
@@ -1551,12 +1785,41 @@ impl<V: GaKind> Ga<V> {
             self.shown_mode = self.mode;
         }
         self.mode_sync = mode_sync;
+    }
 
-        // sheet 18: the RGB flip-flops are held reset in the HSYNC and the vertical blanking
-        if p.hsync() || self.lines_after_vsync() {
-            self.rgb = [0; 3];
-            self.shown_colour = None;
+    /// [`Self::settle`] after the clock's rising edge, the pins as the last settle had them.
+    /// The edge moved the sequencer, the video's /CAS (sheet 7) and, when it made CCLK fall
+    /// (`cclk_fell`), what that fall clocks (sheet 8): only /CAS with its buffer and the count
+    /// of CCLKs with the mode read those. `given`: the edge gave an interrupt (the CPC+'s,
+    /// late).
+    #[inline(always)]
+    fn settle_after_rise(&mut self, p: Inputs, cclk_fell: bool, given: bool) {
+        // (a register written: its latches open with this period, and what it writes goes
+        // down the whole chain)
+        if given || self.register_written(p) || self.settles_whole() {
+            return self.settle();
         }
+        // (they closed with the period before)
+        self.irq_reset = false;
+        self.settle_cas(p);
+        if cclk_fell {
+            self.settle_hsync_count(p);
+        }
+    }
+
+    /// [`Self::settle`] after the clock's falling edge: it moved the late copy of the video's
+    /// /CAS (U709), which only /CAS reads. That copy now is the video's /CAS itself: /CAS can
+    /// only fall, and the clock of its buffer with it, which takes nothing.
+    #[inline(always)]
+    fn settle_after_fall(&mut self) {
+        if self.settles_whole() {
+            return self.settle();
+        }
+        debug_assert!(
+            self.clocks & clocks::VIDEO_CAS_LATE != 0 || self.clocks & clocks::VIDEO_CAS == 0
+        );
+        self.cas_n = self.cpu_cas_wait | (self.clocks & clocks::VIDEO_CAS != 0);
+        self.buffer_clock = self.s(3) | self.cas_n;
     }
 
     // ---- the clock ----
@@ -1573,48 +1836,49 @@ impl<V: GaKind> Ga<V> {
     pub(crate) fn clock(&mut self) {
         let p = self.inputs();
         // (the CPC+: an interrupt given with the line's end, see `PLUS_LINE_END_INTERRUPT_PERIODS`)
+        let mut given = false;
         if let Some(plus) = self.plus.get_mut().filter(|plus| plus.interrupt_wait > 0) {
             plus.interrupt_wait -= 1;
             if plus.interrupt_wait == 0 {
                 self.interrupt();
+                given = true;
             }
         }
-        let (s1, s3, s5, s6, s7) = (self.s(1), self.s(3), self.s(5), self.s(6), self.s(7));
-        let cclk = self.cclk();
+        let edge = Self::EDGES[usize::from(self.period)];
+        let (was, control) = (self.clocks, self.control);
+        // (a byte of ones where a flip-flop of the video control is set)
+        let on = |bit: u8| if control & bit != 0 { 0xff } else { 0u8 };
 
-        // sheet 18: colour number to RGB (unless held reset)
+        // sheet 18: the RGB flip-flops take the colour number (unless held reset)
         self.loaded_colour = self.colour;
         if !(p.hsync() || self.lines_after_vsync()) {
-            self.rgb = rgb_of(self.colour);
             self.shown_colour = Some(self.colour);
         }
 
         // sheet 13: the colour of the pixel
         // (a period late on the 40007 and 40008, see `GaKind::MODE_LATE`)
-        let mode = if V::MODE_LATE { self.pixel_mode } else { self.shown_mode };
+        let mode = if V::MODE_LATE { self.pixel_mode } else { self.shown_mode } & 3;
         self.pixel_mode = self.shown_mode;
-        let (mode_0, mode_2) = (mode == 0, mode == 2);
+        let mode_2 = mode == 2;
         let x = self.shifter;
-        let pen = (x >> 7 & 1)
-            | if mode_2 { 0 } else { (x >> 3 & 1) << 1 }
-            | if mode_0 { (x >> 5 & 1) << 2 | (x >> 1 & 1) << 3 } else { 0 };
+        let pen = PENS[usize::from(mode)][usize::from(x)];
         // (those of a period before on the cost-down ASIC, see `GaKind::INKS_LATE`)
         let inks = if V::INKS_LATE { &self.inks_late } else { &self.inks };
         // (the CPC+: pens, which its video colours; 16 for the border)
         let (ink, border) = if <V::Plus as PlusPart>::PLUS {
             (pen, 16)
         } else {
-            (inks[pen as usize], self.border)
+            (inks[usize::from(pen)], self.border)
         };
-        self.colour = if self.colour_keep { self.colour } else { 0 }
-            | if self.border_sel { border } else { 0 }
-            | if self.ink_sel { ink } else { 0 };
+        self.colour = (self.colour & on(control::COLOUR_KEEP))
+            | (border & on(control::BORDER_SEL))
+            | (ink & on(control::INK_SEL));
         if let Some(plus) = self.plus.get_mut() {
             // (the screen's pen under the border too: the soft scroll delays it)
-            let now = if self.colour_keep {
+            let now = if control & control::COLOUR_KEEP != 0 {
                 (plus.now.0, plus.now.1)
             } else {
-                (pen, self.ink_sel)
+                (pen, control & control::INK_SEL != 0)
             };
             // (a sprite position per tick, a mode 2 pixel)
             let (x, y) = plus.shifted;
@@ -1634,55 +1898,39 @@ impl<V: GaKind> Ga<V> {
         }
 
         // sheet 11: the shift register
-        self.shifter = if self.shift { x << 1 | V::SHIFTED_IN } else { 0 }
-            | if self.load { self.video } else { 0 }
-            | if self.keep { x } else { 0 };
-        if self.load {
+        self.shifter = ((x << 1 | V::SHIFTED_IN) & on(control::SHIFT))
+            | (self.video & on(control::LOAD))
+            | (x & on(control::KEEP));
+        if control & control::LOAD != 0 {
             if let Some(plus) = self.plus.get_mut() {
                 plus.shifted = plus.buffered;
                 plus.shifted_ticks = 0;
             }
         }
 
-        // sheet 10: video control
-        let dispen = if self.load { self.dispen } else { self.dispen_loaded };
-        let advance = (mode_2 && self.shown_mode == 2)
-            || (mode == 1 && self.half_rate)
-            || (self.half_rate && self.phi_late);
-        let pixel = self.half_rate || mode_2;
-        // (later on the 40007, 40008 and the cost-down ASIC, see `GaKind::PIXELS_LATE`)
-        let load = self.s_pixels(5) ^ self.s_pixels(6);
-        self.colour_keep = !pixel;
-        self.ink_sel = pixel && dispen;
-        self.border_sel = pixel && !dispen;
-        self.shift = advance && !load;
-        self.keep = !advance;
-        self.half_rate = self.load || !self.half_rate;
-        self.dispen_loaded = dispen;
-        self.phi_late = !self.phi_pixels_n;
-        self.load = load;
+        // sheet 10: video control, from all it reads (see `CONTROL`)
+        self.control = CONTROL[usize::from(control >> control::READ_SHIFT)
+            | usize::from(self.dispen) << 3
+            | usize::from(was & clocks::PHI_LATE != 0) << 4
+            | usize::from(edge & EDGE_LOAD != 0) << 5
+            | usize::from(mode) << 6
+            | usize::from(self.shown_mode == 2) << 8];
 
-        // sheet 7
-        self.video_cas = (!self.s(4) && s5) || (!s3 && s1) || (s1 && s7);
-
-        // sheet 3
-        let phi_n = (s1 ^ s3) || (s5 ^ s7);
-        if phi_n && !self.phi_n {
+        // sheets 3 and 7: the flip-flops the sequencer drives, the late ones as they were
+        let rise = edge as u8 & clocks::LOADED
+            | was & clocks::LATE
+            | (!was & clocks::PHI_PIXELS_N) << 1;
+        if rise & !was & clocks::PHI_N != 0 {
             self.m1_seen = p.m1_n();
         }
-        self.phi_n = phi_n;
-        self.phi_pixels_n = if V::PIXELS_LATE == 0 {
-            phi_n
-        } else {
-            (self.s_pixels(1) ^ self.s_pixels(3)) || (self.s_pixels(5) ^ self.s_pixels(7))
-        };
-        self.ras_n = (s6 || !self.s(2)) && self.s(0);
+        self.clocks = rise;
 
         // sheet 2
         self.period = (self.period + 1) & 15;
 
         // the fall of CCLK clocks the sync counters
-        if cclk && !self.cclk() {
+        let cclk_fell = edge & EDGE_CCLK_FELL != 0;
+        if cclk_fell {
             self.vsync_seen = p.vsync();
             self.monitor_vsync_seen = self.monitor_vsync();
             self.hcount_over = p.hsync() && self.hcount == 8;
@@ -1693,17 +1941,20 @@ impl<V: GaKind> Ga<V> {
                 }
             }
         }
-        self.settle();
+        self.settle_after_rise(p, cclk_fell, given);
 
-        // the falling edge
-        self.casad_n = self.ras_n;
-        self.ready = (!self.ras_n && self.ready) || (self.s(3) && !self.s(6));
-        self.video_cas_late = self.video_cas;
-        self.settle();
+        // the falling edge: /CASAD takes /RAS and U709 the video's /CAS; READY is set, or
+        // kept while /RAS is low
+        let ready = edge & EDGE_READY != 0
+            || (rise & clocks::RAS_N == 0 && rise & clocks::READY != 0);
+        self.clocks = rise & !clocks::LATE
+            | (rise & (clocks::RAS_N | clocks::VIDEO_CAS)) << 1
+            | if ready { clocks::READY } else { 0 };
+        self.settle_after_fall();
     }
 }
 
-/// Sheet 18: the three levels of each gun for a colour number.
+/// Sheet 18: the three levels of each gun for a colour number (0, 1 for a pin not driven, 2).
 fn rgb_of(colour: u8) -> [u8; 3] {
     let c = |bit: u8| colour & (1 << bit) != 0;
     let level = |undriven: bool, high: bool| if undriven { 1 } else if high { 2 } else { 0 };
@@ -1785,6 +2036,66 @@ mod test {
         let mut ga = Ga::<Ga40010>::default();
         ga.load_roms_paged(Some(true), Some(false));
         assert!(romen_low(&mut ga, 0x0000) && !romen_low(&mut ga, 0x4000));
+    }
+
+    /// The pins of `ticks` periods: the control lines each moving now and then, each more or
+    /// less often by stretches (an HSYNC that counts lines needs the others to keep still),
+    /// the data bus at random.
+    fn noise(ticks: usize, mut tick: impl FnMut(u64)) {
+        let mut random = 0x9e37_79b9_7f4a_7c15u64;
+        let mut next = move || {
+            random ^= random >> 12;
+            random ^= random << 25;
+            random ^= random >> 27;
+            random.wrapping_mul(0x2545_f491_4f6c_dd1d) >> 16
+        };
+        let control = INPUT_PINS & !0xff;
+        let mut pins = control & !(GaPin::HSYNC as u64 | GaPin::VSYNC as u64);
+        let mut rates = [8; 17];
+        for t in 0..ticks {
+            if t % 4096 == 0 {
+                for rate in &mut rates[8..] {
+                    *rate = [2, 4, 16, 64, 256, 4096, 65536][(next() % 7) as usize];
+                }
+            }
+            for (bit, rate) in rates.iter().enumerate().skip(8) {
+                if next() % rate == 0 {
+                    pins ^= 1 << bit;
+                }
+            }
+            tick(pins & control | next() & 0xff);
+        }
+    }
+
+    /// The clock's edges and the pins that move only settle what reads them (see
+    /// [`Ga::settle`]): a chip that settles the whole chain each time is the same after every
+    /// period, to its last flip-flop. Whatever the pins do, on every kind of chip.
+    #[test]
+    fn the_parts_of_the_settle_are_enough() {
+        fn check<V: GaKind>() {
+            let mut ga = Ga::<V>::default();
+            let mut whole = Ga::<V> { whole_settles: true, ..Default::default() };
+            let mut ticks = 0u32;
+            noise(1_000_000, |pins| {
+                ticks += 1;
+                for ga in [&mut ga, &mut whole] {
+                    // (the CPC+: the interrupt given with the line's end, half of the time)
+                    if let Some(plus) = ga.plus_mut() {
+                        plus.hsync_ends_with_line = ticks & 0x8000 != 0;
+                    }
+                    let word = &mut ga.pins_buffer_mut().1;
+                    *word = *word & !INPUT_PINS | pins;
+                    ga.tick();
+                }
+                whole.whole_settles = false;
+                assert!(ga == whole, "{:?}, period {ticks}:\n{ga:?}\n{whole:?}", V::default());
+                whole.whole_settles = true;
+            });
+        }
+        check::<Ga40010>();
+        check::<Ga40007_8>();
+        check::<CostDownAsicGa>();
+        check::<PlusAsicGa>();
     }
 
     /// The Z80 writes at `address`: whether /MWE falls in one of the sequencer's 16 periods.

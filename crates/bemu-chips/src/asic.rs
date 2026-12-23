@@ -1329,8 +1329,9 @@ pub struct AsicVideo {
     #[serde(with = "bemu_base::serde_arrays::boxed")]
     line_pens: Box<[u8; 1024]>,
     line: Option<u16>,
-    /// The screen pens of the last ticks, newest first, for the horizontal soft scroll.
-    scroll_ring: [u8; 16],
+    /// The screen pens of the last 16 ticks, four bits each, newest in the low ones, for the
+    /// horizontal soft scroll.
+    scroll_ring: u64,
     /// Where the byte being displayed is: X of its first pixel, Y of its line.
     byte_x: u16,
     byte_y: u16,
@@ -1367,7 +1368,7 @@ impl Default for AsicVideo {
             bus_value: 0x79,
             line_pens: Box::new([0; 1024]),
             line: None,
-            scroll_ring: [0; 16],
+            scroll_ring: 0,
             byte_x: 0,
             byte_y: 0,
             displayed: 0,
@@ -1574,25 +1575,30 @@ impl AsicVideo {
             Some((sprite, due)) => self.sprite_read_due = Some((sprite, due - 1)),
             None => {}
         }
-        for index in 0..32 {
-            match self.palette_due[index] {
-                0 => {}
-                1 => {
-                    self.palette_due[index] = 0;
-                    self.shown_palette[index] = self.palette[index];
+        // (no write is on its way on most ticks: the countdowns are looked at as a whole first)
+        if self.palette_due != [0; 32] {
+            for index in 0..32 {
+                match self.palette_due[index] {
+                    0 => {}
+                    1 => {
+                        self.palette_due[index] = 0;
+                        self.shown_palette[index] = self.palette[index];
+                    }
+                    due => self.palette_due[index] = due - 1,
                 }
-                due => self.palette_due[index] = due - 1,
             }
         }
-        for sprite in 0..16 {
-            match self.magnification_due[sprite] {
-                0 => {}
-                1 => {
-                    self.magnification_due[sprite] = 0;
-                    self.shown_magnification[sprite] = self.sprite_magnification[sprite];
-                    self.line = None;
+        if self.magnification_due != [0; 16] {
+            for sprite in 0..16 {
+                match self.magnification_due[sprite] {
+                    0 => {}
+                    1 => {
+                        self.magnification_due[sprite] = 0;
+                        self.shown_magnification[sprite] = self.sprite_magnification[sprite];
+                        self.line = None;
+                    }
+                    due => self.magnification_due[sprite] = due - 1,
                 }
-                due => self.magnification_due[sprite] = due - 1,
             }
         }
     }
@@ -1661,9 +1667,8 @@ impl AsicVideo {
     /// The horizontal soft scroll (SSCR bits 3-0): the screen pens come that many mode 2 pixels
     /// late. `pen` is the screen pen of this tick; the one to show is returned.
     pub fn scroll(&mut self, pen: u8) -> u8 {
-        self.scroll_ring.copy_within(0..15, 1);
-        self.scroll_ring[0] = pen;
-        self.scroll_ring[usize::from(self.sscr & 0x0f)]
+        self.scroll_ring = self.scroll_ring << 4 | u64::from(pen & 0x0f);
+        (self.scroll_ring >> (4 * (self.sscr & 0x0f))) as u8 & 0x0f
     }
 
     /// SSCR bit 7: the border covers the first 2 bytes (16 mode 2 pixels) of each line, counted
