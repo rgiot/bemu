@@ -266,13 +266,20 @@ fn test_z80_vsync_full_frame() {
 
 /// Microseconds from the CRTC's VSYNC rising to the Gate Array's C-VSYNC rising, with R0=63 and an
 /// HSYNC from C0=`r2` 14 characters wide (R3=&8E), in the second frame.
-fn c_vsync_delay_us(model: bemu::motherboard::CpcModel, r2: u8) -> u64 {
+fn c_vsync_delay_us(
+    model: bemu::motherboard::CpcModel,
+    crtc: Option<bemu::crtc::CrtcType>,
+    r2: u8,
+) -> u64 {
     use bemu::z80::{HasValue, Reg16, Reg8};
     let mut builder = MotherboardBuilder::default();
     builder
         .set_model(model)
         .disable_lower_rom()
         .disable_upper_rom();
+    if let Some(crtc) = crtc {
+        builder.set_crtc(crtc);
+    }
     let mut motherboard = builder.build();
     motherboard.write_buffer(0x0000, &[0; 0x8000]);
     let program = cpclib_macros::assemble!(
@@ -287,7 +294,10 @@ fn c_vsync_delay_us(model: bemu::motherboard::CpcModel, r2: u8) -> u64 {
     let mut since_vsync = None;
     let mut vsync_before = motherboard.crtc_vsync();
     let mut c_vsync_before = false;
+    let mut ticks = 0u32;
     while delays.len() < 2 {
+        ticks += 1;
+        assert!(ticks < 4 * 19968 * 16, "no C-VSYNC in 4 frames");
         let (_, sync) = motherboard.tick();
         let vsync = motherboard.crtc_vsync();
         if vsync && !vsync_before {
@@ -315,8 +325,24 @@ fn c_vsync_delay_us(model: bemu::motherboard::CpcModel, r2: u8) -> u64 {
 fn a_plus_counts_an_hsync_ending_as_the_vsync_rises() {
     use bemu::motherboard::CpcModel;
     for (model, change) in [(CpcModel::Cpc6128, 4i64), (CpcModel::Cpc6128Plus, -60)] {
-        let early = c_vsync_delay_us(model, 46) as i64;
-        let late = c_vsync_delay_us(model, 50) as i64;
+        let early = c_vsync_delay_us(model, None, 46) as i64;
+        let late = c_vsync_delay_us(model, None, 50) as i64;
         assert_eq!(late - early, change, "{model:?}: {early} us then {late} us");
+    }
+}
+
+/// The same HSYNC end with a CRTC 0 and a CRTC 1: the 40010 leaves it out whatever the chip.
+/// CLAUDESTRAD's VSINT on a real 6128 with a CRTC 1 (photographed) sees the VSYNC a microsecond
+/// sooner after its interrupt than with an HSYNC ending a character before (3165 against 3166),
+/// and not a line later, which is what counting that end gives. (No CRTC 2 here: an HSYNC that
+/// runs over the start of its VSYNC leaves it without one.)
+#[test]
+fn a_40010_leaves_out_an_hsync_ending_as_the_vsync_rises_whatever_the_crtc() {
+    use bemu::crtc::CrtcType;
+    use bemu::motherboard::CpcModel;
+    for crtc in [CrtcType::Crtc0, CrtcType::Crtc1A, CrtcType::Crtc1B] {
+        let early = c_vsync_delay_us(CpcModel::Cpc6128, Some(crtc), 46) as i64;
+        let late = c_vsync_delay_us(CpcModel::Cpc6128, Some(crtc), 50) as i64;
+        assert_eq!(late - early, 4, "{crtc:?}: {early} us then {late} us");
     }
 }
