@@ -1504,28 +1504,52 @@ impl<V: GaKind> Ga<V> {
     /// previous state): the parts of the chip no clock drives react at once.
     fn inputs_moved(&mut self) {
         let (old, new) = (Inputs(self.pins.0), self.inputs());
+        let moved = (old.0 ^ new.0) & INPUT_PINS;
         // The inputs as they were on the last period's settle, which reached the state the
         // gates and latches keep with them (the period has not moved since): nothing to do.
-        // The same when only the data bus and DISPEN moved, which a clock takes (the buffer
-        // of sheet 9) and no gate follows. Except while the registers are open latches on a
-        // write: they follow the data bus, and the CPC+'s palette restarts an ink's delay on
-        // each write the latch takes (`AsicVideo::set_ink_in`); the write is taken again on
-        // this settle, a tick after the last (skipping it moved the CPC+'s picture a tick).
-        const TAKEN_BY_A_CLOCK: u64 = 0xff * GaPin::D0 as u64 | GaPin::DISPEN as u64;
-        if (old.0 ^ new.0) & INPUT_PINS & !TAKEN_BY_A_CLOCK == 0 {
-            if self.register_written(new) {
-                self.settle();
+        // The same for the pins no gate of the settle follows: the data bus and DISPEN, which
+        // a clock takes (the buffer of sheet 9), and /RD, which only the output gates read.
+        // With them, /MREQ is only read by /CAS (sheet 7), and the address by the registers'
+        // latches.
+        //
+        // Except while those latches are open on a write, or were: they follow the data bus,
+        // and the CPC+'s palette restarts an ink's delay on each write the latch takes
+        // (`AsicVideo::set_ink_in`); the write is taken again on this settle, a tick after
+        // the last (skipping it moved the CPC+'s picture a tick).
+        const NO_GATE: u64 =
+            (0xff * GaPin::D0 as u64) | GaPin::DISPEN as u64 | GaPin::Neg_RD as u64;
+        const CAS_ONLY: u64 =
+            NO_GATE | GaPin::Neg_MREQ as u64 | GaPin::A14 as u64 | GaPin::A15 as u64;
+        if moved & !CAS_ONLY == 0 && !(self.register_written(old) || self.register_written(new))
+        {
+            if moved & GaPin::Neg_MREQ as u64 != 0 {
+                self.mreq_moved(old, new);
+                self.settle_refresh(new);
+                self.settle_cas(new);
             }
             return;
         }
         if old.hsync() && !new.hsync() {
             self.hsync_fell();
         }
-        // U708 is clocked by the end of /MREQ, unless U707 holds it low
+        self.mreq_moved(old, new);
+        self.settle();
+    }
+
+    /// Sheet 7: U708 is clocked by the end of /MREQ, unless U707 holds it low.
+    #[inline(always)]
+    fn mreq_moved(&mut self, old: Inputs, new: Inputs) {
         if !old.mreq_n() && new.mreq_n() && (!new.m1_n() || self.m1_seen) {
             self.not_refresh = true;
         }
-        self.settle();
+    }
+
+    /// Sheet 7: U707 resets U708 between the rise of /M1 and the next rise of /PHI.
+    #[inline(always)]
+    fn settle_refresh(&mut self, p: Inputs) {
+        if p.m1_n() && !self.m1_seen {
+            self.not_refresh = false;
+        }
     }
 
     /// The input pins as they are now.
@@ -1646,10 +1670,7 @@ impl<V: GaKind> Ga<V> {
             self.write(p.d());
         }
 
-        // sheet 7: U707 resets U708 between the rise of /M1 and the next rise of /PHI
-        if p.m1_n() && !self.m1_seen {
-            self.not_refresh = false;
-        }
+        self.settle_refresh(p);
         self.settle_cas(p);
 
         // sheet 8: the VSYNC's rise resets the count of lines, bit 0 apart (U810), until the
