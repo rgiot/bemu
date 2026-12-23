@@ -662,6 +662,16 @@ impl Motherboard {
             pub fn has_pc_trigger(&self) -> bool;
             /// The machine runs again what it ran (`true`): its writes to the host are left out.
             pub fn set_replaying(&mut self, replaying: bool);
+            /// How finely the board is stepped.
+            pub fn precision(&self) -> Precision;
+            /// Step the board so from the next instruction on (the machine's state is the same
+            /// under each).
+            pub fn set_precision(&mut self, precision: Precision);
+            /// Why the board is stepped on the ticks whatever its precision says, if it is.
+            pub fn ticks_forced_by(&self) -> Option<&'static str>;
+            /// T-states stepped on the Z80's clock since the machine was built: the others were
+            /// stepped on the ticks.
+            pub fn quarters_run(&self) -> u64;
             /// Whether the watched address was reached (see [`Self::watch_pc`]).
             pub fn pc_watch_hit(&self) -> bool;
             /// Return the opcode that will be executed

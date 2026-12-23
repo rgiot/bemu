@@ -56,8 +56,10 @@ const CPU_BUS_PINS: u64 = Z80Pin::A8 as u64
     | Z80Pin::Neg_M1 as u64;
 
 mod facade;
+mod quarter;
 mod run;
 mod state;
+pub use quarter::Precision;
 pub use facade::{Fit, Motherboard};
 pub use run::{IoWriteNotes, RunEnd};
 use bemu_chips::video::mounts::*;
@@ -197,6 +199,14 @@ pub struct Board<V: VideoChips> {
     /// recorded, the sound export's frames) is written already.
     #[serde(skip)]
     replaying: bool,
+    /// How finely the board is stepped (see [`Precision`]): the host's choice, not a part of
+    /// the machine's state.
+    #[serde(skip)]
+    precision: Precision,
+    /// Quarters of a microsecond stepped on the Z80's clock since the machine was built (see
+    /// `quarter.rs`): the T-states that were not stepped on the ticks.
+    #[serde(skip)]
+    quarters_run: u64,
 }
 
 /// What runs at an instruction boundary chosen by its address: [`Motherboard::on_pc`].
@@ -279,6 +289,8 @@ impl<V: VideoChips> Default for Board<V> {
             host_changes: 0,
             host_edits: 0,
             replaying: false,
+            precision: Precision::from_env(),
+            quarters_run: 0,
         };
         motherboard.stabilize_run();
         motherboard
@@ -393,6 +405,8 @@ pub enum BusAccessKind {
 /// TODO add the other kinds of varitions
 #[derive(Default, Clone, Copy)]
 pub struct MotherboardBuilder {
+    /// How finely the board is stepped (`None`: as `BEMU_PRECISION` says, the ticks without it)
+    precision: Option<Precision>,
     /// The type of CRTC in the motherboard
     crtc_type: Option<CrtcType>,
     /// Which of the two classic Gate Array chip families is fitted - see
@@ -435,6 +449,12 @@ pub struct MotherboardBuilder {
 }
 
 impl MotherboardBuilder {
+    /// How finely the board is stepped (see [`Precision`]).
+    pub fn set_precision(&mut self, precision: Precision) -> &mut Self {
+        self.precision = Some(precision);
+        self
+    }
+
     /// CRTC 3 makes the machine a CPC+ (its ASIC holds that CRTC), and a CPC+ has no other.
     pub fn set_crtc(&mut self, crtc_type: CrtcType) -> &mut Self {
         self.crtc_type = Some(crtc_type);
@@ -632,6 +652,9 @@ impl MotherboardBuilder {
             video: V::for_crtc(crtc_type),
             ..Default::default()
         };
+        if let Some(precision) = self.precision {
+            motherboard.set_precision(precision);
+        }
         if self.model.is_some() || model.is_plus() {
             motherboard.set_model(model);
         }
@@ -1682,25 +1705,30 @@ impl<V: VideoChips> Board<V> {
             maps.executed.set(self.cpu.pc());
         }
 
-        let mut has_executed_first_state_counter = false;
-        let mut has_finished_z80_execution = false;
+        if self.quarters_fit() {
+            // on the Z80's clock (see `quarter.rs`)
+            self.instruction_in_quarters(&mut on_tick);
+        } else {
+            let mut has_executed_first_state_counter = false;
+            let mut has_finished_z80_execution = false;
 
-        // execute the whole stuff as soon as it is necessary
-        loop {
-            on_tick(self.tick());
+            // execute the whole stuff as soon as it is necessary
+            loop {
+                on_tick(self.tick());
 
-            has_executed_first_state_counter |= !self.cpu.at_instruction_start();
+                has_executed_first_state_counter |= !self.cpu.at_instruction_start();
 
-            if has_executed_first_state_counter && self.cpu.is_downfront(Z80::clock_pin()) {
-                has_finished_z80_execution = true;
-            }
+                if has_executed_first_state_counter && self.cpu.is_downfront(Z80::clock_pin()) {
+                    has_finished_z80_execution = true;
+                }
 
-            if self.cpu.is_activated()
-                && self.cpu.at_instruction_start()
-                && has_executed_first_state_counter
-                && has_finished_z80_execution
-            {
-                break;
+                if self.cpu.is_activated()
+                    && self.cpu.at_instruction_start()
+                    && has_executed_first_state_counter
+                    && has_finished_z80_execution
+                {
+                    break;
+                }
             }
         }
         // A replay runs again what the triggers did: the edits are in the checkpoints.
@@ -2546,6 +2574,8 @@ impl<V: VideoChips> Board<V> {
             host_changes,
             host_edits,
             replaying,
+            precision,
+            quarters_run,
         } = self;
         let mut video = W::for_crtc(crtc_type);
         video.crtc_restore(&old.crtc_registers(), old.crtc_selected_register(), Some(old.crtc_counters()));
@@ -2609,6 +2639,8 @@ impl<V: VideoChips> Board<V> {
             host_changes,
             host_edits,
             replaying,
+            precision,
+            quarters_run,
         };
         board.fit_crtc_chips();
         board
