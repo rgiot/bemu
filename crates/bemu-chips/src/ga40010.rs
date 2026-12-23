@@ -964,6 +964,11 @@ pub struct Ga<V: GaKind> {
     /// The CPC+'s video (see [`GaKind::Plus`]).
     #[serde(default)]
     plus: V::Plus,
+    /// For the tests: the whole settle wherever a part of it is enough (see
+    /// [`Self::settles_whole`]).
+    #[cfg(test)]
+    #[serde(skip)]
+    whole_settles: bool,
     #[serde(skip)]
     kind: PhantomData<V>,
 }
@@ -1009,6 +1014,8 @@ impl<V: GaKind> Default for Ga<V> {
             out: Outputs::default(),
             raster_interrupt: false,
             plus: Default::default(),
+            #[cfg(test)]
+            whole_settles: false,
             kind: PhantomData,
         };
         ga.give_inputs(Pins::default());
@@ -1520,8 +1527,11 @@ impl<V: GaKind> Ga<V> {
             (0xff * GaPin::D0 as u64) | GaPin::DISPEN as u64 | GaPin::Neg_RD as u64;
         const CAS_ONLY: u64 =
             NO_GATE | GaPin::Neg_MREQ as u64 | GaPin::A14 as u64 | GaPin::A15 as u64;
-        if moved & !CAS_ONLY == 0 && !(self.register_written(old) || self.register_written(new))
-        {
+        let registers = self.register_written(old) || self.register_written(new);
+        if moved == 0 && !registers {
+            return;
+        }
+        if moved & !CAS_ONLY == 0 && !registers && !self.settles_whole() {
             if moved & GaPin::Neg_MREQ as u64 != 0 {
                 self.mreq_moved(old, new);
                 self.settle_refresh(new);
@@ -1658,6 +1668,16 @@ impl<V: GaKind> Ga<V> {
         }
     }
 
+    /// Never, but in the test that compares a chip with one that settles the whole chain
+    /// each time (`test::the_parts_of_the_settle_are_enough`).
+    #[inline(always)]
+    fn settles_whole(&self) -> bool {
+        #[cfg(test)]
+        return self.whole_settles;
+        #[cfg(not(test))]
+        false
+    }
+
     fn settle_once(&mut self) {
         let p = self.inputs();
 
@@ -1776,7 +1796,7 @@ impl<V: GaKind> Ga<V> {
     fn settle_after_rise(&mut self, p: Inputs, cclk_fell: bool, given: bool) {
         // (a register written: its latches open with this period, and what it writes goes
         // down the whole chain)
-        if given || self.register_written(p) {
+        if given || self.register_written(p) || self.settles_whole() {
             return self.settle();
         }
         // (they closed with the period before)
@@ -1792,6 +1812,9 @@ impl<V: GaKind> Ga<V> {
     /// only fall, and the clock of its buffer with it, which takes nothing.
     #[inline(always)]
     fn settle_after_fall(&mut self) {
+        if self.settles_whole() {
+            return self.settle();
+        }
         debug_assert!(
             self.clocks & clocks::VIDEO_CAS_LATE != 0 || self.clocks & clocks::VIDEO_CAS == 0
         );
@@ -2013,6 +2036,66 @@ mod test {
         let mut ga = Ga::<Ga40010>::default();
         ga.load_roms_paged(Some(true), Some(false));
         assert!(romen_low(&mut ga, 0x0000) && !romen_low(&mut ga, 0x4000));
+    }
+
+    /// The pins of `ticks` periods: the control lines each moving now and then, each more or
+    /// less often by stretches (an HSYNC that counts lines needs the others to keep still),
+    /// the data bus at random.
+    fn noise(ticks: usize, mut tick: impl FnMut(u64)) {
+        let mut random = 0x9e37_79b9_7f4a_7c15u64;
+        let mut next = move || {
+            random ^= random >> 12;
+            random ^= random << 25;
+            random ^= random >> 27;
+            random.wrapping_mul(0x2545_f491_4f6c_dd1d) >> 16
+        };
+        let control = INPUT_PINS & !0xff;
+        let mut pins = control & !(GaPin::HSYNC as u64 | GaPin::VSYNC as u64);
+        let mut rates = [8; 17];
+        for t in 0..ticks {
+            if t % 4096 == 0 {
+                for rate in &mut rates[8..] {
+                    *rate = [2, 4, 16, 64, 256, 4096, 65536][(next() % 7) as usize];
+                }
+            }
+            for (bit, rate) in rates.iter().enumerate().skip(8) {
+                if next() % rate == 0 {
+                    pins ^= 1 << bit;
+                }
+            }
+            tick(pins & control | next() & 0xff);
+        }
+    }
+
+    /// The clock's edges and the pins that move only settle what reads them (see
+    /// [`Ga::settle`]): a chip that settles the whole chain each time is the same after every
+    /// period, to its last flip-flop. Whatever the pins do, on every kind of chip.
+    #[test]
+    fn the_parts_of_the_settle_are_enough() {
+        fn check<V: GaKind>() {
+            let mut ga = Ga::<V>::default();
+            let mut whole = Ga::<V> { whole_settles: true, ..Default::default() };
+            let mut ticks = 0u32;
+            noise(1_000_000, |pins| {
+                ticks += 1;
+                for ga in [&mut ga, &mut whole] {
+                    // (the CPC+: the interrupt given with the line's end, half of the time)
+                    if let Some(plus) = ga.plus_mut() {
+                        plus.hsync_ends_with_line = ticks & 0x8000 != 0;
+                    }
+                    let word = &mut ga.pins_buffer_mut().1;
+                    *word = *word & !INPUT_PINS | pins;
+                    ga.tick();
+                }
+                whole.whole_settles = false;
+                assert!(ga == whole, "{:?}, period {ticks}:\n{ga:?}\n{whole:?}", V::default());
+                whole.whole_settles = true;
+            });
+        }
+        check::<Ga40010>();
+        check::<Ga40007_8>();
+        check::<CostDownAsicGa>();
+        check::<PlusAsicGa>();
     }
 
     /// The Z80 writes at `address`: whether /MWE falls in one of the sequencer's 16 periods.
