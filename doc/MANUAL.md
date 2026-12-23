@@ -66,8 +66,9 @@ that ends inside the display) is followed in modes 0, 1 and 3. What `nop` does n
 what the Gate Array's pixel clock alone tells: a write to the CRTC that moves its DISPEN or
 its address in the middle of a character, a mode 2 taken or left inside a byte. Of the demos
 of `validation/demos`, 26 have the picture of `ga` on every frame; Horny Bytes Lovers, Scroll
-Factory and four of the Overflow parts do not. A 6128 at the BASIC prompt takes 3.4 times fewer
-instructions of the host at `nop` than at `ga` (3.9 without the picture).
+Factory and four of the Overflow parts do not. A 6128 at the BASIC prompt takes 3.6 times fewer
+instructions of the host at `nop` than at `ga`; inside the four games of `validation/games`
+(pictures of many colours, sound, sprites) `nop` takes 2.6 to 2.9 times less time.
 
 In the code, what only `nop` may use is named `shortcut_`, says so in its comment, and takes a
 permit (`bemu_base::shortcut::Shortcuts`) that only the stepper of `nop` is given: the code of
@@ -88,7 +89,8 @@ The window starts at `auto`, as do the web page, the Android app and the libretr
 the library's `MotherboardBuilder` start at `ga` (`BEMU_PRECISION` changes that default, for the
 test suites). A card on the expansion port is clocked on every tick: the machine is then stepped
 as `ga` whatever is chosen, and the status bar reads `ga (card)`. A CPC+ and a cost-down CPC make
-their picture in their ASIC: `nop` gives them the picture of `ga`. The precision is not part of the
+their picture in their ASIC, on every tick: they are stepped as `ga` too, and the status bar reads
+`ga (ASIC)`. The precision is not part of the
 machine's state: a snapshot, a saved state or the past kept for a step back made under one runs
 under another. In the library: `MotherboardBuilder::set_precision`, `Motherboard::set_precision`,
 `set_fallback` (the host's word on its speed) and `precision_shown`.
@@ -380,8 +382,8 @@ under its head, the disc's name (`archive.zip#disc.dsk` for a disc of an archive
 turned over); the speed measured, in a place that keeps its width, in colour when the machine
 does not keep up, whose menu pauses, runs, sets the speed (up to 800 % and the maximum) and
 skips frames when too slow; the precision (`auto`, `ga` or `nop`; `auto, too slow` in colour
-while this computer does not keep up with the detail of the picture, `ga (card)` where a card
-forces the ticks), whose menu is Machine > Precision; the monitor and what draws it, whose menu changes the monitor and
+while this computer does not keep up with the detail of the picture, `ga (card)` or `ga (ASIC)`
+where a card or the board's ASIC forces the ticks), whose menu is Machine > Precision; the monitor and what draws it, whose menu changes the monitor and
 turns the GPU acceleration off (the CPU then draws the picture: `--crt-gpu=false` at start); the
 volume, or `muted`, with a volume slider and the Audio menu; the joysticks (the host's, the
 simulated one or the keys only) with a light lit while a direction or a fire button is held.

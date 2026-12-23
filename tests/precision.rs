@@ -132,14 +132,13 @@ fn same_program(name: &str, reference: &mut Motherboard, stepped: &mut Motherboa
 }
 
 /// At the precision of a NOP the firmware starts as on the ticks, on the boards whose picture
-/// is then made a character at a time (a CPC with its Gate Array) and on the others.
+/// is then made a character at a time (a CPC with its Gate Array).
 #[test]
 fn the_firmware_runs_the_same_program_at_the_precision_of_a_nop() {
-    let boards: [(&str, CpcModel, Option<CrtcType>); 5] = [
+    let boards: [(&str, CpcModel, Option<CrtcType>); 4] = [
         ("6128, CRTC 0", CpcModel::Cpc6128, Some(CrtcType::Crtc0)),
         ("6128, CRTC 1", CpcModel::Cpc6128, Some(CrtcType::Crtc1A)),
         ("6128, CRTC 2", CpcModel::Cpc6128, Some(CrtcType::Crtc2)),
-        ("6128, CRTC 4", CpcModel::Cpc6128, Some(CrtcType::Crtc4)),
         ("464", CpcModel::Cpc464, None),
     ];
     for (name, model, crtc) in boards {
@@ -152,19 +151,15 @@ fn the_firmware_runs_the_same_program_at_the_precision_of_a_nop() {
         same_program(name, &mut reference, &mut stepped, 2_800_000);
         // (the comparison says nothing if the short cuts were not taken)
         assert!(shortcut_share(&stepped) > 0.99, "{name}: {}", shortcut_share(&stepped));
-        // (and, on a board with a discrete Gate Array, most of them in one step off the ticks)
+        // (and most of them in one step, off the ticks)
         let quiet = stepped.quiet_quarters_run() as f64 / stepped.t_state_counter().value() as f64;
-        if stepped.picture_by_characters() {
-            assert!(quiet > 0.8, "{name}: {quiet} of the T-states in quiet quarters");
-        } else {
-            assert_eq!(stepped.quiet_quarters_run(), 0, "{name}: an ASIC is clocked on every tick");
-        }
+        assert!(quiet > 0.8, "{name}: {quiet} of the T-states in quiet quarters");
     }
 }
 
-/// A board that makes its picture in its ASIC (a cost-down CPC, a CPC+) keeps it whole at the
-/// precision of a NOP: it is the machine of the ticks, state and picture, after every
-/// instruction, and nearly all of its T-states took the short cuts.
+/// A board that makes its picture in its ASIC (a cost-down CPC, a CPC+) stays on the ticks at
+/// the precision of a NOP, and says so: it is the machine of the ticks, state and picture,
+/// after every instruction.
 #[test]
 fn a_board_with_an_asic_is_the_machine_of_the_ticks_at_the_precision_of_a_nop() {
     let boards: [(&str, CpcModel, Option<CrtcType>); 2] = [
@@ -180,7 +175,13 @@ fn a_board_with_an_asic_is_the_machine_of_the_ticks_at_the_precision_of_a_nop() 
         });
         // (0.7 s: the banner is up, the cursor waits)
         side_by_side(name, &mut reference, &mut stepped, 2_800_000);
-        assert!(shortcut_share(&stepped) > 0.99, "{name}: {}", shortcut_share(&stepped));
+        assert_eq!(stepped.ticks_forced_by(), Some("ASIC"), "{name}");
+        assert_eq!(
+            (stepped.precision_in_force(), stepped.precision_shown()),
+            (Precision::Ga, "ga (ASIC)"),
+            "{name}"
+        );
+        assert_eq!(stepped.quarters_run(), 0, "{name}: on the ticks");
     }
 }
 

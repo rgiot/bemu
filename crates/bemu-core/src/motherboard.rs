@@ -1288,7 +1288,7 @@ impl<V: VideoChips> Board<V> {
     /// corresponding gate array information
     /// TODO check if it must be generated before or after
     pub fn tick(&mut self) -> (RgbLevels, Sync) {
-        self.tick_at::<OnTheTicks, { quarter::ANY_TICK }, false>(OnTheTicks)
+        self.tick_at::<OnTheTicks, { quarter::ANY_TICK }>(OnTheTicks)
     }
 
     /// One tick of the board, for the two ways of stepping it.
@@ -1299,20 +1299,20 @@ impl<V: VideoChips> Board<V> {
     /// the same order, less what cannot happen on that tick or does nothing on it. Each thing
     /// left out says why where it is.
     ///
-    /// `CHARACTERS` (the stepper at the precision of a NOP): the Gate Array is clocked without
-    /// its pixels, and the picture is made of the characters the CRTC counts, each given to the
-    /// Gate Array on the tick the CRTC counted it (see `Ga::shortcut_tick_without_pixels`). The rest of
-    /// the tick is the same: what the Z80 sees does not come from the pixels.
+    /// With the permit of the short cuts (the stepper at the precision of a NOP, which only
+    /// runs the boards with a Gate Array of their own): the Gate Array is clocked without its
+    /// pixels, and the picture is made of the characters the CRTC counts, each given to the
+    /// Gate Array on the tick the CRTC counted it (see `Ga::shortcut_tick_without_pixels`). The
+    /// rest of the tick is the same: what the Z80 sees does not come from the pixels.
     #[inline(always)]
-    pub(super) fn tick_at<S: Stepping, const AT: u8, const CHARACTERS: bool>(
+    pub(super) fn tick_at<S: Stepping, const AT: u8>(
         &mut self,
         stepping: S,
     ) -> (RgbLevels, Sync) {
-        // (a place in the quarter and the characters are the stepper's: they come with the
-        // permit of the short cuts, which the ticks do not have)
+        // (a place in the quarter is the stepper's: it comes with the permit of the short
+        // cuts, which the ticks do not have)
         const {
             assert!(S::SHORTCUTS == (AT != quarter::ANY_TICK));
-            assert!(S::SHORTCUTS || !CHARACTERS);
         }
         let stepped = S::SHORTCUTS;
 
@@ -1451,13 +1451,13 @@ impl<V: VideoChips> Board<V> {
         // the Gate Array. (The stepper: it has the Z80's control pins already but on the two
         // ticks the Z80 moves them on.)
         if let Some(permit) = stepping.shortcuts() {
-            if CHARACTERS && self.video.ga_period() == CHARACTER_PERIOD {
+            if self.video.ga_period() == CHARACTER_PERIOD {
                 self.shortcut_give_character(permit);
             }
         }
         // (the last tick of an instruction: of a quarter the Z80 leaves at a boundary)
         let last = AT == 3 && self.cpu.at_instruction_start();
-        self.clock_gate_array::<S, CHARACTERS>(stepping, !stepped || AT == 0 || AT == 2, last);
+        self.clock_gate_array(stepping, !stepped || AT == 0 || AT == 2, last);
 
         // the INT wire, loaded by the cards: the Z80 sees the Gate Array pull it later
         if !stepped {
@@ -1533,11 +1533,12 @@ impl<V: VideoChips> Board<V> {
     /// bus on its own, its clock. `z80_moved`: the Z80's control pins may have moved since the
     /// period before (they do on a T-state and on the fall of its clock only).
     ///
-    /// `CHARACTERS`: the picture is made a character at a time (see [`Self::tick_at`]). No
-    /// video byte is fetched, the bus on the Gate Array's side only carries the Z80's bytes
-    /// (what a register is written with), and the Gate Array is clocked without its pixels.
+    /// With the permit of the short cuts, the picture is made a character at a time (see
+    /// [`Self::tick_at`]): no video byte is fetched, the bus on the Gate Array's side only
+    /// carries the Z80's bytes (what a register is written with), and the Gate Array is
+    /// clocked without its pixels.
     #[inline(always)]
-    pub(super) fn clock_gate_array<S: Stepping, const CHARACTERS: bool>(
+    pub(super) fn clock_gate_array<S: Stepping>(
         &mut self,
         stepping: S,
         z80_moved: bool,
@@ -1547,7 +1548,7 @@ impl<V: VideoChips> Board<V> {
         // CCLK: low for the first byte of a character, high for the second); a write of the
         // Z80 comes on its own /CAS (the Gate Array's /MWE, see `serve_write`), never
         // between the two
-        if !CHARACTERS {
+        if !S::SHORTCUTS {
             if let Some(second) = self.video.video_fetch() {
                 let address = self.video.crtc().get_address_from_pins() & !1 | u16::from(second);
                 self.video_read = self.read_video_ram_byte(address);
@@ -1567,7 +1568,7 @@ impl<V: VideoChips> Board<V> {
                 &[GaPin::Neg_M1, GaPin::Neg_IORQ, GaPin::Neg_RD, GaPin::Neg_MREQ, GaPin::A15, GaPin::A14],
             );
         }
-        if z80_byte || !CHARACTERS {
+        if z80_byte || !S::SHORTCUTS {
             let bus = if z80_byte { cpu.get_data_from_pins() } else { video };
             ga.set_byte_on_pins(GaPin::D0, bus);
         }
@@ -1575,8 +1576,8 @@ impl<V: VideoChips> Board<V> {
         match stepping.shortcuts() {
             // (its output pins: written where the instruction ends, see
             // `Ga::shortcut_tick_without_pixels`)
-            Some(permit) if CHARACTERS => self.video.shortcut_clock_ga_without_pixels(permit, last),
-            _ => self.video.clock_ga(),
+            Some(permit) => self.video.shortcut_clock_ga_without_pixels(permit, last),
+            None => self.video.clock_ga(),
         }
     }
 
@@ -1877,6 +1878,34 @@ impl<V: VideoChips> Board<V> {
         self.execute_next_opcode_internal(out);
     }
 
+    /// One instruction on the ticks, the reference: a tick at a time until the Z80 is at the
+    /// start of the next one. (A function of its own, so that what the other way of stepping
+    /// becomes does not move the code made of this loop.)
+    #[inline(never)]
+    fn instruction_on_the_ticks<O: VideoOut>(&mut self, out: &mut O) {
+        let mut has_executed_first_state_counter = false;
+        let mut has_finished_z80_execution = false;
+
+        // execute the whole stuff as soon as it is necessary
+        loop {
+            out.tick(self.tick());
+
+            has_executed_first_state_counter |= !self.cpu.at_instruction_start();
+
+            if has_executed_first_state_counter && self.cpu.is_downfront(Z80::clock_pin()) {
+                has_finished_z80_execution = true;
+            }
+
+            if self.cpu.is_activated()
+                && self.cpu.at_instruction_start()
+                && has_executed_first_state_counter
+                && has_finished_z80_execution
+            {
+                break;
+            }
+        }
+    }
+
     #[inline]
     fn execute_next_opcode_internal<O: VideoOut>(&mut self, out: &mut O) {
         assert!(
@@ -1891,27 +1920,7 @@ impl<V: VideoChips> Board<V> {
             // on the Z80's clock (see `quarter.rs`)
             self.shortcut_instruction_in_quarters(permit, out);
         } else {
-            let mut has_executed_first_state_counter = false;
-            let mut has_finished_z80_execution = false;
-
-            // execute the whole stuff as soon as it is necessary
-            loop {
-                out.tick(self.tick());
-
-                has_executed_first_state_counter |= !self.cpu.at_instruction_start();
-
-                if has_executed_first_state_counter && self.cpu.is_downfront(Z80::clock_pin()) {
-                    has_finished_z80_execution = true;
-                }
-
-                if self.cpu.is_activated()
-                    && self.cpu.at_instruction_start()
-                    && has_executed_first_state_counter
-                    && has_finished_z80_execution
-                {
-                    break;
-                }
-            }
+            self.instruction_on_the_ticks(out);
         }
         // A replay runs again what the triggers did: the edits are in the checkpoints.
         if self.replaying {

@@ -140,17 +140,19 @@ impl<V: VideoChips> Board<V> {
 
     /// Whether the precision of a NOP makes this board's picture a character of the CRTC at a
     /// time (the CPCs with a Gate Array of their own). The others (the ASICs: the cost-down
-    /// CPCs and the CPC+) keep their whole picture at that precision.
+    /// CPCs and the CPC+) stay on the ticks ([`Self::ticks_forced_by`]).
     pub fn picture_by_characters(&self) -> bool {
         V::CHARACTERS
     }
 
-    /// The precision as a host shows it: the one asked for; `ga (card)` where a card forces
-    /// the ticks on another; `auto, too slow` for an auto whose host does not keep up.
+    /// The precision as a host shows it: the one asked for; `ga (card)` or `ga (ASIC)` where a
+    /// card or the board's ASIC forces the ticks on another ([`Self::ticks_forced_by`]);
+    /// `auto, too slow` for an auto whose host does not keep up.
     pub fn precision_shown(&self) -> &'static str {
         match (self.precision, self.ticks_forced_by(), self.fallback) {
             (Precision::Ga, ..) => "ga",
-            (_, Some(_), _) => "ga (card)",
+            (_, Some("card"), _) => "ga (card)",
+            (_, Some(_), _) => "ga (ASIC)",
             (Precision::Nop, ..) => "nop",
             (Precision::Auto, _, Fallback::TooSlow) => "auto, too slow",
             (Precision::Auto, ..) => "auto",
@@ -158,9 +160,16 @@ impl<V: VideoChips> Board<V> {
     }
 
     /// Why the board is stepped on the ticks whatever its precision says, if it is: a card on
-    /// the expansion port (the cards are clocked on every tick).
+    /// the expansion port (the cards are clocked on every tick), or a picture made in an ASIC
+    /// (a cost-down CPC, a CPC+: it is made on every tick, and nothing is left to cut short).
     pub fn ticks_forced_by(&self) -> Option<&'static str> {
-        self.expansion_port.is_some().then_some("card")
+        if self.expansion_port.is_some() {
+            Some("card")
+        } else if !V::CHARACTERS {
+            Some("ASIC")
+        } else {
+            None
+        }
     }
 
     /// T-states stepped on the Z80's clock since the machine was built: the others were stepped
@@ -198,39 +207,22 @@ impl<V: VideoChips> Board<V> {
     pub(super) fn shortcut_instruction_in_quarters<O: VideoOut>(&mut self, permit: Shortcuts, out: &mut O) {
         self.shortcut_psg_bus_as_the_host_left_it(permit);
         debug_assert_eq!(self.precision_in_force(), Precision::Nop);
-        if V::CHARACTERS {
-            self.shortcut_quarters_of_instruction::<true, O>(permit, out);
-        } else {
-            self.shortcut_quarters_of_instruction::<false, O>(permit, out);
-        }
-    }
-
-    /// The quarters of [`Self::shortcut_instruction_in_quarters`]. `CHARACTERS`: the picture is made a
-    /// character at a time (see [`Board::tick_at`]).
-    ///
-    /// SHORTCUT: only at the precision of a NOP (see `shortcut_permit`), never on the ticks.
-    #[inline(always)]
-    fn shortcut_quarters_of_instruction<const CHARACTERS: bool, O: VideoOut>(
-        &mut self,
-        permit: Shortcuts,
-        out: &mut O,
-    ) {
+        // (a board that makes its picture in an ASIC is on the ticks: `ticks_forced_by`)
+        debug_assert!(V::CHARACTERS);
         let mut started = false;
         // (the board and the two video chips: looked at again after whatever can move them)
-        let mut calm = self.shortcut_board_is_calm::<CHARACTERS>(permit);
+        let mut calm = self.shortcut_board_is_calm(permit);
         // (the Gate Array: looked at again where it was not steady, and after each fall of its
         // CCLK)
         let mut steady = calm && self.video.shortcut_ga_is_steady(permit);
         loop {
-            started |= self.shortcut_quarter::<CHARACTERS, O>(permit, &mut calm, &mut steady, out);
+            started |= self.shortcut_quarter(permit, &mut calm, &mut steady, out);
             if started && self.cpu.at_instruction_start() {
                 break;
             }
         }
         // the machine as the ticks leave it where the instruction ends
-        if CHARACTERS {
-            self.shortcut_settle(permit, out);
-        }
+        self.shortcut_settle(permit, out);
         debug_assert!(self.cpu.is_activated(), "an instruction ends before a T-state");
     }
 
@@ -281,9 +273,8 @@ impl<V: VideoChips> Board<V> {
     ///
     /// SHORTCUT: only at the precision of a NOP (see `shortcut_permit`), never on the ticks.
     #[inline(always)]
-    fn shortcut_board_is_calm<const CHARACTERS: bool>(&self, permit: Shortcuts) -> bool {
-        CHARACTERS
-            && self.printer_port.is_none()
+    fn shortcut_board_is_calm(&self, permit: Shortcuts) -> bool {
+        self.printer_port.is_none()
             && self.joystick_port.is_none()
             && self.large_ram_expansion.is_none()
             && self.sync_watch.is_none()
@@ -394,9 +385,9 @@ impl<V: VideoChips> Board<V> {
                 self.fdc_acts();
                 self.shortcut_wire_clocks_to_z80(permit, int_n_before);
                 self.shortcut_lazy = Lazy { wires: true, ga: true, crtc_done: true, ..Lazy::default() };
-                out.tick(self.tick_at::<Shortcuts, 2, true>(permit));
-                out.tick(self.tick_at::<Shortcuts, 3, true>(permit));
-                *calm = self.shortcut_board_is_calm::<true>(permit);
+                out.tick(self.tick_at::<Shortcuts, 2>(permit));
+                out.tick(self.tick_at::<Shortcuts, 3>(permit));
+                *calm = self.shortcut_board_is_calm(permit);
                 *steady = false;
                 return inside;
             }
@@ -517,7 +508,7 @@ impl<V: VideoChips> Board<V> {
     ///
     /// SHORTCUT: only at the precision of a NOP (see `shortcut_permit`), never on the ticks.
     #[inline(always)]
-    fn shortcut_quarter<const CHARACTERS: bool, O: VideoOut>(
+    fn shortcut_quarter<O: VideoOut>(
         &mut self,
         permit: Shortcuts,
         calm: &mut bool,
@@ -532,12 +523,12 @@ impl<V: VideoChips> Board<V> {
         // (what the quiet quarters before this one left to do, first)
         self.shortcut_catch_up(permit, out);
         *steady = false;
-        out.tick(self.tick_at::<Shortcuts, 0, CHARACTERS>(permit));
+        out.tick(self.tick_at::<Shortcuts, 0>(permit));
         let inside = !self.cpu.at_instruction_start();
-        out.tick(self.tick_at::<Shortcuts, 1, CHARACTERS>(permit));
-        out.tick(self.tick_at::<Shortcuts, 2, CHARACTERS>(permit));
-        out.tick(self.tick_at::<Shortcuts, 3, CHARACTERS>(permit));
-        *calm = self.shortcut_board_is_calm::<CHARACTERS>(permit);
+        out.tick(self.tick_at::<Shortcuts, 1>(permit));
+        out.tick(self.tick_at::<Shortcuts, 2>(permit));
+        out.tick(self.tick_at::<Shortcuts, 3>(permit));
+        *calm = self.shortcut_board_is_calm(permit);
         inside
     }
 
