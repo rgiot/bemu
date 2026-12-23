@@ -756,6 +756,13 @@ impl VideoChips for PlusAsic {
                 plus.fetched(AsicVideo::beam_position(c.hcc, second, c.vcc, c.vlc));
             }
         }
+        // (inside the ASIC: a read of data by the Z80 counts for the sprites on this period of
+        // the sequencer; a read held over several counts once, see `cpu_data_access`)
+        if self.ga.period() == crate::asic::DATA_READ_PERIOD {
+            if let (Some(sprite), Some(plus)) = (self.asic.data_read(), self.ga.plus_mut()) {
+                plus.video.cpu_data_access(sprite);
+            }
+        }
     }
 
     #[inline]
@@ -780,6 +787,10 @@ impl VideoChips for PlusAsic {
             // (the lock opens the register page and RMR2 to the Gate Array of the ASIC)
             if self.asic.watch_bus(cpu, &plus.video) {
                 plus.video.unlocked = self.asic.unlocked();
+            }
+            // (inside the ASIC: a write of the Z80 is an access that reads no sprite's pixels)
+            if self.asic.z80_writes_memory() {
+                plus.video.cpu_data_access(None);
             }
         }
     }

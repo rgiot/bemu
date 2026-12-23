@@ -1165,9 +1165,6 @@ impl<V: VideoChips> Board<V> {
     /// The CPU's memory write of `byte` at `addr` lands (in the CPC's memory unless a card
     /// `taken` it).
     fn write_memory_now(&mut self, addr: u16, byte: u8, taken: bool) {
-        if let Some(video) = self.video.ga_plus_mut() {
-            video.cpu_data_access(None);
-        }
         // what the write replaces, for the debugger (only when it watches the bus)
         let previous = if self.bus_log.is_some() {
             match self.physical_address_for_write(addr) {
@@ -1553,12 +1550,8 @@ impl<V: VideoChips> Board<V> {
                 }
             }
             if self.cpu.get_pin(Z80Pin::Neg_M1) {
+                // (a data read: the CPC+'s ASIC sees it on the Z80's pins, for its sprites)
                 self.log_bus(BusAccessKind::MemoryRead, addr, byte);
-                // a data read: the CPC+'s sprites are told (it can take the ASIC's read)
-                let sprite_read = self.sprite_pixels_at(addr);
-                if let Some(video) = self.video.ga_plus_mut() {
-                    video.cpu_data_access(sprite_read);
-                }
             }
             self.cpu.set_data_on_pins(byte);
         } else if self.cpu_acknowledges() {
@@ -2938,11 +2931,6 @@ impl<V: VideoChips> Board<V> {
             self.write_byte(addr, byte);
             addr = addr.wrapping_add(1);
         }
-    }
-
-    /// The CPC+ sprite whose pixels are at `addr` (&4000-&4FFF with the ASIC's registers mapped).
-    fn sprite_pixels_at(&self, addr: u16) -> Option<usize> {
-        (self.in_register_page(addr) && addr < 0x5000).then(|| usize::from((addr >> 8) & 0x0f))
     }
 
     /// The CPC+'s register page is mapped at `addr` (RMR2 bits 4-3 at 3): it hides the RAM and

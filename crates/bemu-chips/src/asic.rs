@@ -304,7 +304,16 @@ pub struct Asic {
     /// address, the byte, the clocks left (see [`Self::clock`]).
     #[serde(default)]
     page_write: Option<(u16, u8, u8)>,
+    /// The Z80 cycle on its pins is a read of data (not of an opcode): the sprite whose pixels
+    /// it reads, if it reads some (see [`Self::data_read`]).
+    #[serde(default)]
+    data_read: Option<Option<usize>>,
 }
+
+/// FITTED: the period of the Gate Array's sequencer on which a read of data by the Z80 counts
+/// for the sprites (see `AsicVideo::cpu_data_access`): the one the board's memory answers the
+/// Z80 on (its `MEMORY_READ_PERIOD`), where the older board told the ASIC of the read.
+pub const DATA_READ_PERIOD: u8 = 10;
 
 /// FITTED, NOT FROM A SCHEMATIC: the 16 MHz clocks between the Z80's clock on which the ASIC
 /// finds /WR low on a write to its register page and the register's change, which comes on the
@@ -421,6 +430,7 @@ impl Default for Asic {
             data_driven: false,
             dcsr_driven: false,
             page_write: None,
+            data_read: None,
         }
     }
 }
@@ -689,6 +699,19 @@ impl Asic {
         lock_changed
     }
 
+    /// The Z80 writes memory, on its pins as last sampled.
+    #[inline(always)]
+    pub fn z80_writes_memory(&self) -> bool {
+        self.z80_bus & (Z80Pin::Neg_MREQ as u64 | Z80Pin::Neg_WR as u64) == 0
+    }
+
+    /// The Z80 reads data (/MREQ and /RD low, /M1 high), on its pins as last sampled: the
+    /// sprite whose pixels it reads (&4000-&4FFF with the register page mapped), if any.
+    #[inline(always)]
+    pub fn data_read(&self) -> Option<Option<usize>> {
+        self.data_read
+    }
+
     /// A write to the register page waits for its clock (see [`Self::clock`]).
     #[inline(always)]
     pub fn page_write_waits(&self) -> bool {
@@ -704,8 +727,6 @@ impl Asic {
             self.page_write = Some((address, byte, left - 1));
             return None;
         }
-        // (a write is an access of the Z80 that is not a read of a sprite's pixels)
-        video.cpu_data_access(None);
         self.write(video, address, byte);
         Some((address, byte))
     }
@@ -734,6 +755,11 @@ impl Asic {
         const A9: u64 = Z80Pin::A9 as u64;
         let now = self.z80_bus;
         self.dcsr_driven = false;
+        self.data_read = (now & (MREQ | RD) == 0 && now & M1 != 0).then(|| {
+            let address = cpu.get_address_from_pins();
+            (video.rmr2 & 0x18 == 0x18 && (0x4000..0x5000).contains(&address))
+                .then(|| usize::from(address >> 8 & 0x0f))
+        });
         if now & (M1 | IORQ) == 0 {
             self.data_driven = true;
             return;
@@ -1576,7 +1602,8 @@ impl AsicVideo {
         self.sprite_ram_accessed.take()
     }
 
-    /// The CPU makes a data access to memory (a read or a write, not an opcode fetch):
+    /// The CPU makes a data access to memory (a read or a write, not an opcode fetch), which the
+    /// ASIC finds on the Z80's pins (see `Asic::data_read` and `Asic::z80_writes_memory`):
     /// `sprite_read` the sprite whose pixels it reads, if it reads sprite pixels (a write to them
     /// takes the ASIC's read itself, see `write_sprite_data`). A read of a sprite's pixels takes
     /// the ASIC's read of that sprite, unless the access before was already a read of that
