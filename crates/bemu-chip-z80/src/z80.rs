@@ -373,9 +373,9 @@ pub struct Z80 {
     /// T-state more, and an interrupt taken there starts its acknowledge on that T-state, as
     /// one taken on the write's T3 does.
     ///
-    /// The rule is applied to every instruction whose last T-state is a write's T3 (the
-    /// stores, PUSH, CALL, RST, INC and DEC (HL), the rotations, SET and RES on memory, RLD
-    /// and RRD, the indexed ones too). Only `LD (HL),A` was photographed.
+    /// Only `LD (HL),A` was photographed. The rule is applied to the instructions without an
+    /// index register that end on a write's T3, as the Z80 of whole microseconds did, and not
+    /// to the others (see `Z80::looks_at_int_after_its_write`).
     #[serde(default)]
     late_int: bool,
     /// An input's T3 has run: the data bus is latched and /IORQ let go when it ends, as the

@@ -229,21 +229,6 @@ impl CrtcChip for Crtc1 {
         2
     }
 
-    /// As slow as its HS pin, a tick more than the two other chips' VS pin.
-    ///
-    /// An HSYNC that ends on the character the VSYNC starts on (R2=50, R3=&8E, R0=63) is left
-    /// out of the Gate Array's count of lines after the VSYNC on a real 6128 with this chip:
-    /// CLAUDESTRAD's VSINT, photographed, sees the VSYNC 3165 us after the interrupt before it,
-    /// a microsecond less than with an HSYNC that ends a character sooner (3166), and not a
-    /// line more. The 40010 can only leave that fall out if the VSYNC is not on its pin before
-    /// it (see `Core::drive_vs`); with the one tick of the other chips, this one's VSYNC was
-    /// there a tick before its HSYNC fell, and VSINT read 3229.
-    ///
-    /// FITTED to that photograph: the pin itself was not measured.
-    fn vs_output_delay_ticks(&self) -> u8 {
-        self.hs_output_delay_ticks()
-    }
-
     fn zero_r3_cancels_running_hsync(&self) -> bool {
         true
     }

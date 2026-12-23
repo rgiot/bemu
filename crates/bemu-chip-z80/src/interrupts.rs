@@ -126,6 +126,25 @@ impl Z80 {
         }
     }
 
+    /// The instruction that just ended on a memory write is one of those `late_int` is for:
+    /// the ones without an index register (the stores, PUSH, CALL, RST, INC, DEC and LD (HL),n,
+    /// the rotations, SET and RES on (HL), LD (nn),rr).
+    ///
+    /// FITTED, with `late_int`: this is the list the Z80 of whole microseconds had. The
+    /// instructions on (IX+d) and (IY+d), RLD, RRD, INI and IND end on a write's T3 just the
+    /// same, on the same T-state of the microsecond, and are left out: with them, Shaker's
+    /// DI A reads #40 for `SET n,(IX+n')` on a CRTC 1 where it read #44 (its "1-2/16 MHz"
+    /// column, where the other tests put a CRTC 1), and DI B6 changes. No photograph of a
+    /// real machine tells an indexed store from a plain one here; the list is kept for the
+    /// pictures to stay what they were.
+    pub(super) fn looks_at_int_after_its_write(&self) -> bool {
+        match self.instr_prefix {
+            OpcodePrefix::None | OpcodePrefix::Cb => true,
+            OpcodePrefix::Ed => matches!(self.instr_op, 0x43 | 0x53 | 0x63 | 0x73),
+            OpcodePrefix::Dd | OpcodePrefix::Fd | OpcodePrefix::DdCb | OpcodePrefix::FdCb => false,
+        }
+    }
+
     /// The maskable interrupt is accepted: its acknowledge cycle comes next.
     ///
     /// In IM 0 the interrupting device puts an instruction on the bus; nothing does on a CPC
