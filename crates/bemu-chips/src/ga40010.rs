@@ -112,6 +112,28 @@ pub trait GaKind:
     /// CRTC 4, its first line, a tick sooner otherwise).
     const VBLANK_BLACK_TICKS: usize = 7;
 
+    /// FITTED, NOT FROM THE SCHEMATIC: an HSYNC that falls on the period after the one the
+    /// VSYNC rose on is not counted among the lines after the VSYNC.
+    ///
+    /// The count's first bit is held low while the count is stopped (U805), and the VSYNC's
+    /// rise starts the count again through three gates (U810 resets the other bits, U802
+    /// decodes them, U805 lets go). The logic here has no propagation time: the bit is free
+    /// on the very period of the rise, and an HSYNC falling on the next one is counted. On a
+    /// real 6128 with a CRTC 1 it is not: with an HSYNC that ends on the character the VSYNC
+    /// starts on (R2=50, R3=&8E, R0=63), CLAUDESTRAD's VSINT, photographed, sees the VSYNC
+    /// 3165 us after the interrupt before it, a microsecond less than with an HSYNC ending a
+    /// character sooner, and not a line more. The CRTC 1's HS pin moves a tick after its VS
+    /// pin here (`CrtcChip::hs_output_delay_ticks`, `vs_output_delay_ticks`); with the CRTC 0
+    /// the two move together and with the CRTC 2 the HSYNC falls first, which the logic
+    /// already leaves out.
+    ///
+    /// One period (62.5 ns) for the three gates is the fitted part: nothing measures them.
+    ///
+    /// Not in the ASICs: the CPC+'s counts that HSYNC (ACE-DL and AMSpiriT Lite, Sappy's
+    /// pictures, see `tests/vsync.rs`), its CRTC and Gate Array being one chip; the cost-down
+    /// one is left as it was.
+    const VSYNC_COUNT_SETTLES: bool = true;
+
     /// FITTED: the periods of the chip (one in [`crate::ga::HSYNC_SAMPLE_PERIOD`], numbered
     /// after the clock edge) on which its HSYNC pin is taken in for the black and the monitor's
     /// HSYNC, once per cycle of the Z80's clock. No measurement gives the period, nor shows that
@@ -461,6 +483,7 @@ impl GaKind for Ga40007_8 {
 pub struct CostDownAsicGa;
 impl GaKind for CostDownAsicGa {
     type Plus = ();
+    const VSYNC_COUNT_SETTLES: bool = false;
     const INKS_LATE: bool = true;
     const HSYNC_BLACK_TICKS: usize = Ga40010::HSYNC_BLACK_TICKS
         + (crate::ga::CRTC4_SYNC_BLACK_LAG_TICKS - crate::ga::SYNC_BLACK_LAG_TICKS);
@@ -481,6 +504,7 @@ impl GaKind for CostDownAsicGa {
 pub struct PlusAsicGa;
 impl GaKind for PlusAsicGa {
     type Plus = PlusVideo;
+    const VSYNC_COUNT_SETTLES: bool = false;
     const HSYNC_BLACK_TICKS: usize = Ga40010::HSYNC_BLACK_TICKS
         + (crate::ga::CRTC3_SYNC_BLACK_LAG_TICKS - crate::ga::SYNC_BLACK_LAG_TICKS);
     const VBLANK_BLACK_TICKS: usize = Self::HSYNC_BLACK_TICKS;
@@ -921,6 +945,9 @@ pub struct Ga<V: GaKind> {
     hcount: u8,
     /// VSYNC as the last fall of CCLK saw it (U803).
     vsync_seen: bool,
+    /// The VS pin rose on the last period (see [`GaKind::VSYNC_COUNT_SETTLES`]).
+    #[serde(default)]
+    vsync_rose: bool,
     /// The monitor's VSYNC as the last fall of CCLK saw it (U812).
     monitor_vsync_seen: bool,
     /// The Z80 acknowledges the interrupt (U819/U823/U827).
@@ -995,6 +1022,7 @@ impl<V: GaKind> Default for Ga<V> {
             vcount: 0b11100,
             hcount: 0,
             vsync_seen: false,
+            vsync_rose: false,
             monitor_vsync_seen: false,
             int_ack: false,
             int_n: true,
@@ -1512,6 +1540,7 @@ impl<V: GaKind> Ga<V> {
     fn inputs_moved(&mut self) {
         let (old, new) = (Inputs(self.pins.0), self.inputs());
         let moved = (old.0 ^ new.0) & INPUT_PINS;
+        let vsync_rose = std::mem::replace(&mut self.vsync_rose, new.vsync() && !old.vsync());
         // The inputs as they were on the last period's settle, which reached the state the
         // gates and latches keep with them (the period has not moved since): nothing to do.
         // The same for the pins no gate of the settle follows: the data bus and DISPEN, which
@@ -1540,7 +1569,7 @@ impl<V: GaKind> Ga<V> {
             return;
         }
         if old.hsync() && !new.hsync() {
-            self.hsync_fell();
+            self.hsync_fell(V::VSYNC_COUNT_SETTLES && vsync_rose);
         }
         self.mreq_moved(old, new);
         self.settle();
@@ -1568,14 +1597,16 @@ impl<V: GaKind> Ga<V> {
         Inputs(self.pins.1)
     }
 
-    /// The fall of HSYNC clocks the interrupt counter and the count of lines after a VSYNC.
-    fn hsync_fell(&mut self) {
+    /// The fall of HSYNC clocks the interrupt counter and the count of lines after a VSYNC
+    /// (not that one with `vsync_settling`: the VSYNC rose a period ago, and the count's first
+    /// bit is not free yet, see [`GaKind::VSYNC_COUNT_SETTLES`]).
+    fn hsync_fell(&mut self, vsync_settling: bool) {
         let held = self.int_clear_52 || self.vsync_clear() || self.irq_reset;
         if !held {
             self.count_interrupt_line();
         }
         // U809: bit 0, then each bit clocks the next; bit 2 counts the rises of bit 1
-        if self.lines_after_vsync() && toggle(&mut self.vcount, 0) {
+        if self.lines_after_vsync() && !vsync_settling && toggle(&mut self.vcount, 0) {
             let rose = !toggle(&mut self.vcount, 1);
             if rose && toggle(&mut self.vcount, 2) && toggle(&mut self.vcount, 3) {
                 toggle(&mut self.vcount, 4);
