@@ -3005,7 +3005,6 @@ impl<V: VideoChips> Board<V> {
     /// the RAM bank the PAL's pins select (no PAL on a 464: A15 and A14 go to the base 64K).
     /// Only `addr`'s quarter of the configuration is meant: the others are the registers'.
     fn cpu_memory_config(&self, addr: u16, rom: bool) -> MemoryConfig {
-        let roms = self.rom_config();
         let upper = addr >= 0xc000;
         let quarter = usize::from(addr >> 14);
         let mut bank = if self.ram_banking {
@@ -3027,11 +3026,35 @@ impl<V: VideoChips> Board<V> {
         );
         // (the other quarters are not read)
         let ram = RamConfig([bank; 4]);
+        #[cfg(debug_assertions)]
+        {
+            // the pins say what the registers say (the host's view, see `rom_config`)
+            let roms = self.rom_config();
+            debug_assert_eq!(
+                self.rom_selector.byte_on_pins(UpperRomSelectorPin::Q0),
+                roms.rom_number,
+                "the ROM selector's Q pins"
+            );
+            debug_assert_eq!(
+                self.video.ga_lower_rom_page(),
+                roms.lower_rom_page,
+                "the cartridge's page on the ASIC's pins"
+            );
+            debug_assert!(
+                !rom || upper || quarter as u8 == roms.lower_rom_quarter,
+                "/ROMEN low at {addr:04X}, where RMR2 has no ROM"
+            );
+        }
         MemoryConfig(
+            // the ROMs from the pins: /ROMEN low out of the last quarter is the lower ROM,
+            // wherever the CPC+ has it (the page of its cartridge on the ASIC's pins); in the
+            // last quarter, the upper ROM the selector's latch shows on its Q pins
             RomConfig {
                 lower_rom: flag(rom && !upper),
                 upper_rom: flag(rom && upper),
-                ..roms
+                rom_number: self.rom_selector.byte_on_pins(UpperRomSelectorPin::Q0),
+                lower_rom_page: self.video.ga_lower_rom_page(),
+                lower_rom_quarter: if upper { 0 } else { quarter as u8 },
             },
             ram,
         )

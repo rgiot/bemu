@@ -280,6 +280,17 @@ pub enum UpperRomSelectorPin {
     A13 = 1 << 8,
     IORQ = 1 << 9,
     WR = 1 << 10,
+
+    /// Q0-Q7, outputs: the number latched, which picks the upper ROM (on a CPC the ROM boards
+    /// each compare it with their own number; the 6128's board picks AMSDOS on 7).
+    Q0 = 1 << 11,
+    Q1 = 1 << 12,
+    Q2 = 1 << 13,
+    Q3 = 1 << 14,
+    Q4 = 1 << 15,
+    Q5 = 1 << 16,
+    Q6 = 1 << 17,
+    Q7 = 1 << 18,
 }
 
 impl From<UpperRomSelectorPin> for u64 {
@@ -462,11 +473,12 @@ impl Chip for UpperRomSelector {
     }
 
     fn execute_tick(&mut self) {
-        self.rom_number = self.get_data_from_pins();
+        let number = self.get_data_from_pins();
+        self.latch(number);
     }
 
     fn reset(&mut self) {
-        self.rom_number = 0;
+        self.latch(0);
     }
 }
 
@@ -476,7 +488,43 @@ impl UpperRomSelector {
     }
 
     pub fn force_upper_rom_number(&mut self, nb: u8) {
-        self.rom_number = nb;
+        self.latch(nb);
+    }
+
+    /// The latch takes `number` and shows it on Q0-Q7.
+    #[inline(always)]
+    fn latch(&mut self, number: u8) {
+        self.rom_number = number;
+        self.set_byte_on_pins(UpperRomSelectorPin::Q0, number);
+    }
+}
+
+#[cfg(test)]
+mod selector_test {
+    use super::*;
+
+    /// A write to &DFxx (A13, /IORQ and /WR low) latches the data bus, which stays on Q0-Q7.
+    #[test]
+    fn the_number_latched_is_on_the_q_pins() {
+        use UpperRomSelectorPin::*;
+        let mut selector = UpperRomSelector::default();
+        assert_eq!(selector.byte_on_pins(Q0), 0);
+        let cycle = |selector: &mut UpperRomSelector, a13: bool, write: bool, data: u8| {
+            selector.set_pin(A13, a13);
+            selector.set_pin(IORQ, !write);
+            selector.set_pin(WR, !write);
+            selector.set_byte_on_pins(D0, data);
+            selector.tick();
+            selector.byte_on_pins(Q0)
+        };
+        assert_eq!(cycle(&mut selector, false, true, 7), 7);
+        assert_eq!(cycle(&mut selector, true, true, 3), 7, "another port");
+        assert_eq!(cycle(&mut selector, false, false, 3), 7, "no write");
+        assert_eq!(selector.upper_rom_number(), 7);
+        selector.force_upper_rom_number(0x85);
+        assert_eq!(selector.byte_on_pins(Q0), 0x85);
+        selector.reset();
+        assert_eq!(selector.byte_on_pins(Q0), 0);
     }
 }
 
