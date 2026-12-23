@@ -1,0 +1,26 @@
+# file series screen: Krusty's CTM 644, 23 December 2025, Panasonic DC-FZ82 in "4K photo" burst
+# (30 frames a second, 1/125 s, f/3.8, ISO 80, white balance "shade" 7300 K, manual focus)
+# lit: the room's light on; dark: off
+P1000832.MP4 lit boot          # the CPC's start screen, not a calibration screen
+P1000833.MP4 lit instructions
+P1000834.MP4 lit palette1
+P1000835.MP4 lit palette2
+P1000836.MP4 lit stripes
+P1000837.MP4 lit pairs
+P1000838.MP4 lit grid
+P1000839.MP4 lit colour6
+P1000840.MP4 lit colour18
+P1000841.MP4 lit colour26
+P1000842.MP4 lit colour2
+P1010001.MP4 dark instructions
+P1010002.MP4 dark palette1
+P1010003.MP4 dark palette2
+P1010004.MP4 dark stripes
+P1010005.MP4 dark pairs
+P1010006.MP4 dark grid
+P1010007.MP4 dark border
+P1010008.MP4 dark colour1          # its label reads 08: the half blue, not the black
+P1010009.MP4 dark colour2
+P1010010.MP4 dark colour6
+P1010011.MP4 dark colour18
+P1010012.MP4 dark colour26
