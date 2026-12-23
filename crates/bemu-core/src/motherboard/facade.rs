@@ -692,6 +692,8 @@ impl Motherboard {
             /// T-states stepped on the Z80's clock since the machine was built: the others were
             /// stepped on the ticks.
             pub fn quarters_run(&self) -> u64;
+            /// Those of them that were quiet, each one step off the ticks.
+            pub fn quiet_quarters_run(&self) -> u64;
             /// Whether the watched address was reached (see [`Self::watch_pc`]).
             pub fn pc_watch_hit(&self) -> bool;
             /// Return the opcode that will be executed

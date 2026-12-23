@@ -169,6 +169,12 @@ impl<V: VideoChips> Board<V> {
         self.quarters_run
     }
 
+    /// Those of [`Self::quarters_run`] that were quiet, each one step: the T-states that were
+    /// really off the ticks (a board whose picture is made in an ASIC has none).
+    pub fn quiet_quarters_run(&self) -> u64 {
+        self.quiet_quarters_run
+    }
+
     /// The permit to take the short cuts of the precision of a NOP (every function named
     /// `shortcut_` asks for it), when the instruction that starts may take them: that precision
     /// is in force, and the next tick is a T-state of the Z80 (it is at every instruction
@@ -520,6 +526,7 @@ impl<V: VideoChips> Board<V> {
     ) -> bool {
         self.quarters_run += 1;
         if self.shortcut_quarter_is_quiet(permit, *calm) {
+            self.quiet_quarters_run += 1;
             return self.shortcut_quiet_quarter(permit, calm, steady, out);
         }
         // (what the quiet quarters before this one left to do, first)

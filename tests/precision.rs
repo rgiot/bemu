@@ -152,6 +152,13 @@ fn the_firmware_runs_the_same_program_at_the_precision_of_a_nop() {
         same_program(name, &mut reference, &mut stepped, 2_800_000);
         // (the comparison says nothing if the short cuts were not taken)
         assert!(shortcut_share(&stepped) > 0.99, "{name}: {}", shortcut_share(&stepped));
+        // (and, on a board with a discrete Gate Array, most of them in one step off the ticks)
+        let quiet = stepped.quiet_quarters_run() as f64 / stepped.t_state_counter().value() as f64;
+        if stepped.picture_by_characters() {
+            assert!(quiet > 0.8, "{name}: {quiet} of the T-states in quiet quarters");
+        } else {
+            assert_eq!(stepped.quiet_quarters_run(), 0, "{name}: an ASIC is clocked on every tick");
+        }
     }
 }
 

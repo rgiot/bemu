@@ -219,6 +219,9 @@ pub struct Board<V: VideoChips> {
     /// `quarter.rs`): the T-states that were not stepped on the ticks.
     #[serde(skip)]
     quarters_run: u64,
+    /// Those of them that were quiet: one step, off the ticks (`Board::shortcut_quiet_quarter`).
+    #[serde(skip)]
+    quiet_quarters_run: u64,
     /// What the PSG's bus was last settled on, for the stepper on the Z80's clock (see
     /// `quarter::PsgBus`).
     #[serde(skip)]
@@ -311,6 +314,7 @@ impl<V: VideoChips> Default for Board<V> {
             precision: Precision::from_env(),
             fallback: Fallback::None,
             quarters_run: 0,
+            quiet_quarters_run: 0,
             psg_bus: Default::default(),
             shortcut_lazy: Default::default(),
         };
@@ -2780,6 +2784,7 @@ impl<V: VideoChips> Board<V> {
             precision,
             fallback,
             quarters_run,
+            quiet_quarters_run,
             psg_bus: _,
             shortcut_lazy: _,
         } = self;
@@ -2848,6 +2853,7 @@ impl<V: VideoChips> Board<V> {
             precision,
             fallback,
             quarters_run,
+            quiet_quarters_run,
             psg_bus: Default::default(),
             shortcut_lazy: Default::default(),
         };

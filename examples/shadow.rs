@@ -186,8 +186,9 @@ fn main() {
     let board = stepped.motherboard();
     println!(
         "{name}: alike for {emulated:.1} s ({frames} frames, {chunks} comparisons; {ended}); \
-         {:.1} % of the T-states by the short cuts; {:.0} s",
+         {:.1} % of the T-states by the short cuts, {:.1} % in quiet quarters; {:.0} s",
         100.0 * board.quarters_run() as f64 / board.t_state_counter().value().max(1) as f64,
+        100.0 * board.quiet_quarters_run() as f64 / board.t_state_counter().value().max(1) as f64,
         started.elapsed().as_secs_f64(),
     );
     if !same_picture_asked {

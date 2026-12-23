@@ -127,6 +127,7 @@ impl<V: VideoChips> Board<V> {
             precision: _,
             fallback: _,
             quarters_run: _,
+            quiet_quarters_run: _,
             psg_bus: _,
             shortcut_lazy: _,
             video_read,
