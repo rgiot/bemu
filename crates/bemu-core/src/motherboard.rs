@@ -1290,14 +1290,14 @@ impl<V: VideoChips> Board<V> {
     ///
     /// `CHARACTERS` (the stepper at the precision of a NOP): the Gate Array is clocked without
     /// its pixels, and the picture is made of the characters the CRTC counts, each given to the
-    /// Gate Array on the tick the CRTC counted it (see `Ga::tick_without_pixels`). The rest of
+    /// Gate Array on the tick the CRTC counted it (see `Ga::shortcut_tick_without_pixels`). The rest of
     /// the tick is the same: what the Z80 sees does not come from the pixels.
     #[inline(always)]
     pub(super) fn tick_at<const AT: u8, const CHARACTERS: bool>(&mut self) -> (RgbLevels, Sync) {
         // if self.video.crtc.is_activated() {dbg!(&self.cpu().next_state);}
         let stepped = AT != quarter::ANY_TICK;
 
-        // (the stepper runs no board with a card: see `quarters_fit`)
+        // (the stepper runs no board with a card: see `shortcut_fits`)
         debug_assert!(!stepped || self.expansion_port.is_none());
         if !stepped && self.expansion_port.is_some() {
             self.tick_expansion_port();
@@ -1368,7 +1368,7 @@ impl<V: VideoChips> Board<V> {
         }
         if stepped {
             // (only when one of its inputs moved)
-            self.sync_psg_when_due(io_cycle);
+            self.shortcut_sync_psg_when_due(io_cycle);
         } else {
             self.sync_psg();
         }
@@ -1441,15 +1441,20 @@ impl<V: VideoChips> Board<V> {
         // ticks the Z80 moves them on.)
         if CHARACTERS && self.video.ga_period() == CHARACTER_PERIOD {
             // the character the CRTC counted, for the picture: its two bytes as they are where
-            // the Gate Array would have fetched them (after the Z80's write of the microsecond)
+            // the Gate Array would have fetched them (after the Z80's write of the microsecond),
+            // each with the DISPEN of its half of the character
             let crtc = self.video.crtc();
-            let bytes = crtc.get_pin(CrtcPin::DE).then(|| {
-                let address = crtc.get_address_from_pins() & !1;
-                (self.read_video_ram_byte(address), self.read_video_ram_byte(address | 1))
-            });
-            self.video.ga_character(bytes);
+            let (first, second) = crtc.shortcut_display_of_bytes();
+            let address = crtc.get_address_from_pins() & !1;
+            let bytes = (
+                first.then(|| self.read_video_ram_byte(address)),
+                second.then(|| self.read_video_ram_byte(address | 1)),
+            );
+            self.video.shortcut_ga_character(bytes);
         }
-        self.clock_gate_array::<CHARACTERS>(!stepped || AT == 0 || AT == 2);
+        // (the last tick of an instruction: of a quarter the Z80 leaves at a boundary)
+        let last = AT == 3 && self.cpu.at_instruction_start();
+        self.clock_gate_array::<CHARACTERS>(!stepped || AT == 0 || AT == 2, last);
 
         // the INT wire, loaded by the cards: the Z80 sees the Gate Array pull it later
         if !stepped {
@@ -1473,7 +1478,7 @@ impl<V: VideoChips> Board<V> {
     /// video byte is fetched, the bus on the Gate Array's side only carries the Z80's bytes
     /// (what a register is written with), and the Gate Array is clocked without its pixels.
     #[inline(always)]
-    pub(super) fn clock_gate_array<const CHARACTERS: bool>(&mut self, z80_moved: bool) {
+    pub(super) fn clock_gate_array<const CHARACTERS: bool>(&mut self, z80_moved: bool, last: bool) {
         // the RAM puts a video byte out when the video /CAS falls (the address bit 0 is
         // CCLK: low for the first byte of a character, high for the second); a write of the
         // Z80 comes on its own /CAS (the Gate Array's /MWE, see `serve_write`), never
@@ -1486,6 +1491,9 @@ impl<V: VideoChips> Board<V> {
         }
         let video = self.video_read;
         let cpu = &self.cpu;
+        // the 74LS244 puts the Z80's byte on the RAM's side of the bus while the Gate Array
+        // enables it (as it did with its last period); the RAM's (video) byte is there otherwise
+        let z80_byte = !self.video.ga_e244_n();
         let ga = self.video.ga_mut();
         if z80_moved {
             sync_pins(
@@ -1495,16 +1503,15 @@ impl<V: VideoChips> Board<V> {
                 &[GaPin::Neg_M1, GaPin::Neg_IORQ, GaPin::Neg_RD, GaPin::Neg_MREQ, GaPin::A15, GaPin::A14],
             );
         }
-        // the 74LS244 puts the Z80's byte on the RAM's side of the bus while the Gate Array
-        // enables it; the RAM's (video) byte is there otherwise
-        let z80_byte = !ga.get_pin(GaPin::Neg_244E);
         if z80_byte || !CHARACTERS {
             let bus = if z80_byte { cpu.get_data_from_pins() } else { video };
             ga.set_byte_on_pins(GaPin::D0, bus);
         }
         // (the CRTC's lines: from its pins, see `VideoChips::clock_ga`)
         if CHARACTERS {
-            self.video.clock_ga_without_pixels();
+            // (its output pins: written where the instruction ends, see
+            // `Ga::shortcut_tick_without_pixels`)
+            self.video.shortcut_clock_ga_without_pixels(last);
         } else {
             self.video.clock_ga();
         }
@@ -1803,9 +1810,9 @@ impl<V: VideoChips> Board<V> {
             maps.executed.set(self.cpu.pc());
         }
 
-        if self.quarters_fit() {
+        if self.shortcut_fits() {
             // on the Z80's clock (see `quarter.rs`)
-            self.instruction_in_quarters(&mut on_tick);
+            self.shortcut_instruction_in_quarters(&mut on_tick);
         } else {
             let mut has_executed_first_state_counter = false;
             let mut has_finished_z80_execution = false;

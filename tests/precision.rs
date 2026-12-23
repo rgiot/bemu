@@ -1,17 +1,20 @@
-//! The board stepped on the Z80's clock (`Precision::Auto`) against the board stepped on the
-//! Gate Array's ticks (`Precision::Ga`, the reference), side by side: after every instruction
-//! the two machines have the same state, and gave the same picture and syncs on every tick of
-//! it. The RAM is compared now and then, and at the end.
+//! The board at the precision of a NOP (`Precision::Nop`, the short cuts: every function named
+//! `shortcut_`) against the board stepped on the Gate Array's ticks (`Precision::Ga`, the
+//! reference), side by side. After every instruction the two machines have the same state but
+//! for what only the Gate Array's pixels read, and gave the monitor the same syncs on every
+//! tick; where the board keeps its whole picture (an ASIC), the same state and the same
+//! picture. The RAM is compared now and then, and at the end.
 //!
-//! This is the oracle of the faster stepper: it has nothing to rebuild when the board goes
-//! from one to the other, a state saved under one runs under the other, and what it shows is
-//! what the ticks show. `examples/shadow.rs` runs the same comparison over a CSL script (a
-//! demo, a Shaker module), in a release build.
+//! This is the oracle of the short cuts: a machine has nothing to rebuild when it goes from one
+//! precision to the other, and a state saved under one runs under the other.
+//! `examples/shadow.rs` runs the same comparison over a CSL script (a game, a demo), in a
+//! release build.
 
 use bemu::crtc::CrtcType;
-use bemu::motherboard::{CpcModel, Motherboard, MotherboardBuilder, Precision};
+use bemu::motherboard::{CpcModel, Fallback, Motherboard, MotherboardBuilder, Precision};
 
-/// A machine at each precision, built alike.
+/// A machine on the ticks and one at the auto precision (the ticks too, until its host says
+/// otherwise), built alike.
 fn pair(configure: impl Fn(&mut MotherboardBuilder)) -> (Motherboard, Motherboard) {
     let build = |precision| {
         let mut builder = MotherboardBuilder::default();
@@ -27,7 +30,6 @@ fn pair(configure: impl Fn(&mut MotherboardBuilder)) -> (Motherboard, Motherboar
 /// difference: the instruction, and what differs.
 fn side_by_side(name: &str, reference: &mut Motherboard, stepped: &mut Motherboard, t_states: usize) {
     assert_eq!(reference.precision(), Precision::Ga);
-    assert_eq!(stepped.precision(), Precision::Auto);
     let end = reference.t_state_counter().value() + t_states;
     let mut instructions = 0u64;
     while reference.t_state_counter().value() < end {
@@ -64,10 +66,12 @@ fn side_by_side(name: &str, reference: &mut Motherboard, stepped: &mut Motherboa
         }
     }
     assert_eq!(reference.state_hash(), stepped.state_hash(), "{name}: the RAM at the end");
-    // (the comparison says nothing if the stepper did not run)
     assert_eq!(reference.quarters_run(), 0, "{name}: the reference is on the ticks");
-    let share = stepped.quarters_run() as f64 / stepped.t_state_counter().value() as f64;
-    assert!(share > 0.99, "{name}: {:.1} % of the T-states on the Z80's clock", share * 100.0);
+}
+
+/// The share of `machine`'s T-states that took the short cuts.
+fn shortcut_share(machine: &Motherboard) -> f64 {
+    machine.quarters_run() as f64 / machine.t_state_counter().value() as f64
 }
 
 /// A machine on the ticks and one at the precision of a NOP, built alike.
@@ -82,7 +86,6 @@ fn pair_at_nop(configure: impl Fn(&mut MotherboardBuilder)) -> (Motherboard, Mot
 /// the same state but for what only the picture reads, and gave the monitor the same syncs on
 /// every tick; the RAM is compared now and then.
 fn same_program(name: &str, reference: &mut Motherboard, stepped: &mut Motherboard, t_states: usize) {
-    assert_eq!(stepped.precision(), Precision::Nop);
     let end = reference.t_state_counter().value() + t_states;
     let mut instructions = 0u64;
     let ram = |machine: &Motherboard| -> Vec<[u8; 0x4000]> {
@@ -138,23 +141,22 @@ fn the_firmware_runs_the_same_program_at_the_precision_of_a_nop() {
             }
         });
         same_program(name, &mut reference, &mut stepped, 2_800_000);
+        // (the comparison says nothing if the short cuts were not taken)
+        assert!(shortcut_share(&stepped) > 0.99, "{name}: {}", shortcut_share(&stepped));
     }
 }
 
-/// The firmware's start (the RAM test, the banner, the keyboard scanned under interrupts) on
-/// each board bemu has.
+/// A board that makes its picture in its ASIC (a cost-down CPC, a CPC+) keeps it whole at the
+/// precision of a NOP: it is the machine of the ticks, state and picture, after every
+/// instruction, and nearly all of its T-states took the short cuts.
 #[test]
-fn the_firmware_starts_alike_on_every_board() {
-    let boards: [(&str, CpcModel, Option<CrtcType>); 6] = [
-        ("6128, CRTC 0", CpcModel::Cpc6128, Some(CrtcType::Crtc0)),
-        ("6128, CRTC 1", CpcModel::Cpc6128, Some(CrtcType::Crtc1A)),
-        ("6128, CRTC 2", CpcModel::Cpc6128, Some(CrtcType::Crtc2)),
+fn a_board_with_an_asic_is_the_machine_of_the_ticks_at_the_precision_of_a_nop() {
+    let boards: [(&str, CpcModel, Option<CrtcType>); 2] = [
         ("6128, CRTC 4", CpcModel::Cpc6128, Some(CrtcType::Crtc4)),
-        ("464", CpcModel::Cpc464, None),
         ("6128 Plus", CpcModel::Cpc6128Plus, None),
     ];
     for (name, model, crtc) in boards {
-        let (mut reference, mut stepped) = pair(|builder| {
+        let (mut reference, mut stepped) = pair_at_nop(|builder| {
             builder.set_model(model);
             if let Some(crtc) = crtc {
                 builder.set_crtc(crtc);
@@ -162,29 +164,36 @@ fn the_firmware_starts_alike_on_every_board() {
         });
         // (0.7 s: the banner is up, the cursor waits)
         side_by_side(name, &mut reference, &mut stepped, 2_800_000);
+        assert!(shortcut_share(&stepped) > 0.99, "{name}: {}", shortcut_share(&stepped));
     }
 }
 
-/// The precision is the host's choice, not a part of the machine: a state saved under one runs
-/// under the other, and changing it changes no byte of the state.
+/// The precision is a setting, not a part of the machine: changing it edits nothing, and a
+/// state saved at one runs at the other. What only the Gate Array's pixels read comes back
+/// with the ticks, within a frame.
 #[test]
 fn the_precision_is_not_in_the_state() {
-    let (mut reference, mut stepped) = pair(|builder| {
+    let (mut reference, mut stepped) = pair_at_nop(|builder| {
         builder.set_model(CpcModel::Cpc6128);
     });
-    side_by_side("before", &mut reference, &mut stepped, 400_000);
+    same_program("before", &mut reference, &mut stepped, 400_000);
     let saved = stepped.save_state();
     stepped.set_precision(Precision::Ga);
     assert_eq!(stepped.save_state(), saved, "a change of precision is not an edit");
-    stepped.set_precision(Precision::Auto);
+    stepped.set_precision(Precision::Nop);
 
-    // the state of the stepper put in the reference, and back: the two go on alike
-    let from_stepper = stepped.save_state();
-    reference.restore_state(&from_stepper).unwrap();
+    // the state of each put in the other: the two go on with the same program
+    let from_shortcuts = stepped.save_state();
+    reference.restore_state(&from_shortcuts).unwrap();
     let from_ticks = reference.save_state();
     stepped.restore_state(&from_ticks).unwrap();
     assert_eq!(reference.precision(), Precision::Ga);
-    assert_eq!(stepped.precision(), Precision::Auto);
+    assert_eq!(stepped.precision(), Precision::Nop);
+    same_program("exchanged", &mut reference, &mut stepped, 400_000);
+
+    // on the ticks again, the two are one machine after a frame
+    stepped.set_precision(Precision::Ga);
+    same_program("a frame", &mut reference, &mut stepped, 312 * 64 * 4);
     side_by_side("after", &mut reference, &mut stepped, 400_000);
 }
 
@@ -193,10 +202,18 @@ fn the_precision_is_not_in_the_state() {
 #[test]
 fn a_card_keeps_the_board_on_the_ticks() {
     let mut builder = MotherboardBuilder::default();
-    builder.set_precision(Precision::Auto);
-    assert_eq!(builder.build().ticks_forced_by(), None);
+    builder.set_precision(Precision::Nop);
+    let machine = builder.build();
+    assert_eq!(machine.ticks_forced_by(), None);
+    assert_eq!((machine.precision_in_force(), machine.precision_shown()), (Precision::Nop, "nop"));
     builder.plug_kempston_mouse();
-    assert_eq!(builder.build().ticks_forced_by(), Some("card"));
+    let mut machine = builder.build();
+    assert_eq!(machine.ticks_forced_by(), Some("card"));
+    assert_eq!((machine.precision_in_force(), machine.precision_shown()), (Precision::Ga, "ga (card)"));
+    for _ in 0..1000 {
+        machine.execute_next_opcode();
+    }
+    assert_eq!(machine.quarters_run(), 0);
 }
 
 /// The last frame of `machine` once it started, typed `text` and ran 7 s in all.
@@ -262,6 +279,32 @@ fn a_steady_screen_is_the_same_picture_at_the_precision_of_a_nop() {
         assert!(colours.len() >= 3, "{crtc:?}, mode {mode}: {} colours", colours.len());
     }
     assert!(!failed, "the pictures differ (see above)");
+}
+
+/// A CRTC 0 or 2 whose R6 is 0 still shows the first line of its frame, a byte of border and
+/// a byte of video in each character (ACCC 18.3.2): the DISPEN of a character is the one of
+/// each of its bytes. Games hide their screen this way while they draw it (Bomb Jack, Gryzor).
+#[test]
+fn a_dispen_that_moves_inside_a_character_is_followed_at_the_precision_of_a_nop() {
+    for crtc in [CrtcType::Crtc0, CrtcType::Crtc2] {
+        let (mut reference, mut stepped) = pair_at_nop(|builder| {
+            builder.set_model(CpcModel::Cpc6128);
+            builder.set_crtc(crtc);
+        });
+        // (a first line of the screen with pixels in it, then no line displayed)
+        let text = "MODE 1:PAPER 3:CLS:OUT &BC00,6:OUT &BD00,0\\(RET)";
+        let expected = frame_after_typing(&mut reference, text);
+        let got = frame_after_typing(&mut stepped, text);
+        assert_eq!(reference.crtc_registers()[6], 0, "{crtc:?}: R6");
+        // (the line is there: the paper's colour on some pixels of one line only)
+        let paper = *expected.get_pixel(expected.width() / 2, expected.height() / 2);
+        let lines: Vec<u32> = (0..expected.height())
+            .filter(|&y| (0..expected.width()).any(|x| *expected.get_pixel(x, y) != paper))
+            .collect();
+        assert_eq!(lines.len(), 1, "{crtc:?}: the lines with something displayed, {lines:?}");
+        let differing = expected.pixels().zip(got.pixels()).filter(|(a, b)| a != b).count();
+        assert_eq!(differing, 0, "{crtc:?}: pixels that differ");
+    }
 }
 
 /// The last of `frames` frames of `machine` from now on.
@@ -346,4 +389,34 @@ fn an_ink_written_anywhere_in_a_line_is_seen_where_the_ticks_show_it() {
         assert!(colours.len() >= 4, "{crtc:?}, mode {mode}: {} colours", colours.len());
     }
     assert!(!failed, "the pictures differ (see above)");
+}
+
+/// An auto whose host says it is too slow runs as at the precision of a NOP, and says so. Told
+/// that it may have its detail back, it is the machine of the ticks again within a frame, with
+/// everything the picture reads: nothing is left as the coarser path found it.
+#[test]
+fn an_auto_gives_up_its_detail_and_takes_it_back_whole() {
+    for crtc in [CrtcType::Crtc0, CrtcType::Crtc1A] {
+        let name = format!("{crtc:?}");
+        let (mut reference, mut stepped) = pair(|builder| {
+            builder.set_model(CpcModel::Cpc6128);
+            builder.set_crtc(crtc);
+        });
+        side_by_side(&name, &mut reference, &mut stepped, 1_200_000);
+        assert_eq!(stepped.precision_shown(), "auto");
+        assert_eq!(stepped.precision_in_force(), Precision::Ga);
+        assert_eq!(stepped.quarters_run(), 0, "an auto with nothing to give up is on the ticks");
+
+        stepped.set_fallback(Fallback::TooSlow);
+        assert_eq!(stepped.precision_shown(), "auto, too slow");
+        assert_eq!(stepped.precision_in_force(), Precision::Nop);
+        same_program(&name, &mut reference, &mut stepped, 500_000);
+
+        stepped.set_fallback(Fallback::None);
+        assert_eq!(stepped.precision_shown(), "auto");
+        assert_eq!(stepped.precision_in_force(), Precision::Ga);
+        // (a frame for the Gate Array's pixels to be those of the ticks again)
+        same_program(&name, &mut reference, &mut stepped, 312 * 64 * 4);
+        side_by_side(&name, &mut reference, &mut stepped, 1_000_000);
+    }
 }

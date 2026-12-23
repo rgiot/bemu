@@ -1,11 +1,15 @@
-//! The board stepped on the Z80's clock.
+//! The board at the precision of a NOP: the short cuts.
 //!
 //! [`Board::tick`] steps the whole machine at 16 MHz, a period of the Gate Array's sequencer at
-//! a time: it is the reference. The stepper of this file runs the same chips, wired by the same
-//! pins, a quarter of a microsecond at a time: the four ticks that start with a T-state of the
-//! Z80. It must leave the board and its chips in the state the four ticks leave them in (see
-//! `tests/precision.rs`, which runs the two side by side): what it saves is the work a tick
-//! does to find out that nothing happens on it.
+//! a time: it is the reference, and the only stepper of [`Precision::Ga`]. The stepper of this
+//! file runs the same chips a quarter of a microsecond at a time (the four ticks that start
+//! with a T-state of the Z80) and leaves out what a program cannot tell: the pins nobody reads
+//! inside an instruction, the Gate Array's pixels. After every instruction the board and its
+//! chips are in the state the ticks leave them in, but for what only the pixels read (see
+//! `tests/precision.rs`, which runs the two side by side).
+//!
+//! Everything here and in the chips that only this stepper may use is named `shortcut_`: it
+//! must never be called at the precision of the ticks.
 //!
 //! An instruction starts on any of the four T-states of a microsecond, so the quarter is the
 //! unit, not the microsecond.
@@ -26,9 +30,8 @@ pub enum Precision {
     /// character of the CRTC (a NOP's worth) at a time: the same program, a picture that is
     /// late by a character where the CRTC moves inside one.
     Nop,
-    /// On the Z80's clock with everything the ticks give: the same state and the same picture
-    /// as [`Self::Ga`]. As [`Self::Nop`] while the host says it cannot afford it (see
-    /// [`Fallback`]).
+    /// [`Self::Ga`], and [`Self::Nop`] while the host says it cannot afford the ticks (see
+    /// [`Fallback`]). (To come: [`Self::Nop`] wherever it gives what the ticks give.)
     Auto,
 }
 
@@ -113,19 +116,23 @@ impl<V: VideoChips> Board<V> {
         self.fallback = fallback;
     }
 
-    /// The precision the next instruction is stepped at: the one asked for, but
-    /// [`Precision::Ga`] where something forces the ticks ([`Self::ticks_forced_by`]),
-    /// [`Precision::Nop`] for an auto that falls back, and [`Precision::Auto`] for a
-    /// [`Precision::Nop`] on a board whose picture is not made a character at a time (the
-    /// ASICs: the cost-down CPCs and the CPC+).
+    /// The precision the next instruction is stepped at, [`Precision::Ga`] or
+    /// [`Precision::Nop`]: the one asked for, but the ticks where something forces them
+    /// ([`Self::ticks_forced_by`]) and for an auto that does not fall back.
     pub fn precision_in_force(&self) -> Precision {
         match self.precision {
             _ if self.ticks_forced_by().is_some() => Precision::Ga,
-            Precision::Ga => Precision::Ga,
-            Precision::Nop if V::CHARACTERS => Precision::Nop,
-            Precision::Auto if V::CHARACTERS && self.fallback != Fallback::None => Precision::Nop,
-            Precision::Nop | Precision::Auto => Precision::Auto,
+            Precision::Nop => Precision::Nop,
+            Precision::Auto if self.fallback != Fallback::None => Precision::Nop,
+            Precision::Ga | Precision::Auto => Precision::Ga,
         }
+    }
+
+    /// Whether the precision of a NOP makes this board's picture a character of the CRTC at a
+    /// time (the CPCs with a Gate Array of their own). The others (the ASICs: the cost-down
+    /// CPCs and the CPC+) keep their whole picture at that precision.
+    pub fn picture_by_characters(&self) -> bool {
+        V::CHARACTERS
     }
 
     /// The precision as a host shows it: the one asked for; `ga (card)` where a card forces
@@ -152,14 +159,14 @@ impl<V: VideoChips> Board<V> {
         self.quarters_run
     }
 
-    /// Whether the instruction that starts is stepped on the Z80's clock: the precision asks
-    /// for it, nothing forces the ticks, and the next tick is a T-state of the Z80 (it is at
-    /// every instruction boundary but the first one after a reset).
+    /// Whether the instruction that starts takes the short cuts of the precision of a NOP
+    /// (every function named `shortcut_`): that precision is in force, and the next tick is a
+    /// T-state of the Z80 (it is at every instruction boundary but the first one after a
+    /// reset). Nothing named `shortcut_` runs otherwise: the ticks ([`Precision::Ga`]) are the
+    /// reference and take none.
     #[inline]
-    pub(super) fn quarters_fit(&self) -> bool {
-        self.precision != Precision::Ga
-            && self.expansion_port.is_none()
-            && self.cpu.is_activated()
+    pub(super) fn shortcut_fits(&self) -> bool {
+        self.precision_in_force() == Precision::Nop && self.cpu.is_activated()
     }
 
     /// One instruction, a quarter of a microsecond at a time: what the loop of ticks of
@@ -167,34 +174,34 @@ impl<V: VideoChips> Board<V> {
     /// tick. Only a T-state and the fall of the Z80's clock move the Z80, the first and the
     /// third tick of a quarter, and an instruction ends where the next tick is a T-state: the
     /// end is looked for once per quarter.
+    ///
+    /// SHORTCUT: only at the precision of a NOP (see `shortcut_fits`), never on the ticks.
     #[inline]
-    pub(super) fn instruction_in_quarters<F>(&mut self, on_tick: &mut F)
+    pub(super) fn shortcut_instruction_in_quarters<F>(&mut self, on_tick: &mut F)
     where
         F: FnMut((RgbLevels, Sync)),
     {
-        self.psg_bus_as_the_host_left_it();
-        let characters = match self.precision {
-            Precision::Nop => true,
-            Precision::Auto => self.fallback != Fallback::None,
-            Precision::Ga => false,
-        };
-        if characters && V::CHARACTERS {
-            self.quarters_of_instruction::<true, F>(on_tick);
+        self.shortcut_psg_bus_as_the_host_left_it();
+        debug_assert_eq!(self.precision_in_force(), Precision::Nop);
+        if V::CHARACTERS {
+            self.shortcut_quarters_of_instruction::<true, F>(on_tick);
         } else {
-            self.quarters_of_instruction::<false, F>(on_tick);
+            self.shortcut_quarters_of_instruction::<false, F>(on_tick);
         }
     }
 
-    /// The quarters of [`Self::instruction_in_quarters`]. `CHARACTERS`: the picture is made a
+    /// The quarters of [`Self::shortcut_instruction_in_quarters`]. `CHARACTERS`: the picture is made a
     /// character at a time (see [`Board::tick_at`]).
+    ///
+    /// SHORTCUT: only at the precision of a NOP (see `shortcut_fits`), never on the ticks.
     #[inline(always)]
-    fn quarters_of_instruction<const CHARACTERS: bool, F>(&mut self, on_tick: &mut F)
+    fn shortcut_quarters_of_instruction<const CHARACTERS: bool, F>(&mut self, on_tick: &mut F)
     where
         F: FnMut((RgbLevels, Sync)),
     {
         let mut started = false;
         loop {
-            started |= self.quarter::<CHARACTERS, F>(on_tick);
+            started |= self.shortcut_quarter::<CHARACTERS, F>(on_tick);
             debug_assert!(self.cpu.is_activated(), "a quarter ends before a T-state");
             if started && self.cpu.at_instruction_start() {
                 break;
@@ -204,8 +211,10 @@ impl<V: VideoChips> Board<V> {
 
     /// A quarter of a microsecond: the T-state of the Z80 and the three ticks after it. True
     /// when the T-state left the Z80 inside an instruction.
+    ///
+    /// SHORTCUT: only at the precision of a NOP (see `shortcut_fits`), never on the ticks.
     #[inline(always)]
-    fn quarter<const CHARACTERS: bool, F>(&mut self, on_tick: &mut F) -> bool
+    fn shortcut_quarter<const CHARACTERS: bool, F>(&mut self, on_tick: &mut F) -> bool
     where
         F: FnMut((RgbLevels, Sync)),
     {
@@ -241,10 +250,12 @@ impl<V: VideoChips> Board<V> {
     ///
     /// The inputs move with an I/O cycle (the PPI is written or read), with the clock, and
     /// from the host between two instructions (a key, a state restored: each instruction
-    /// starts from the pins as they are, see `psg_bus_as_the_host_left_it`). On a CPC+ the ASIC drives the
+    /// starts from the pins as they are, see `shortcut_psg_bus_as_the_host_left_it`). On a CPC+ the ASIC drives the
     /// PSG too, and a device on the joystick port answers by the time: the tick's way then.
+    ///
+    /// SHORTCUT: only at the precision of a NOP (see `shortcut_fits`), never on the ticks.
     #[inline(always)]
-    pub(super) fn sync_psg_when_due(&mut self, io_cycle: bool) {
+    pub(super) fn shortcut_sync_psg_when_due(&mut self, io_cycle: bool) {
         if !V::IS_PLUS
             && !io_cycle
             && self.psg_bus.settled
@@ -268,8 +279,10 @@ impl<V: VideoChips> Board<V> {
     /// port A, BDIR, BC1 and the clock, the bus on DA0-DA7), no pin of the PSG waits to be
     /// acted on, and the PPI's port A has what the bus gives it. While the PSG drives the bus
     /// (a register is being read) the answer is no: the tick's way, until it settles.
+    ///
+    /// SHORTCUT: only at the precision of a NOP (see `shortcut_fits`), never on the ticks.
     #[inline]
-    fn psg_bus_as_the_host_left_it(&mut self) {
+    fn shortcut_psg_bus_as_the_host_left_it(&mut self) {
         let inputs = self.psg_bus_inputs();
         let (port_c, driven, bus, line) = inputs;
         let psg = &self.psg;

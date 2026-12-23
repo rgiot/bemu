@@ -1,18 +1,19 @@
 //! A CSL script run on two machines side by side, one stepped on the Gate Array's ticks (the
-//! reference), one on the Z80's clock, and compared as they go: their state every `--chunk`
-//! T-states, their RAM and their picture at every frame. Stops on the first difference, and
-//! says what differs.
+//! reference), one at the precision of a NOP (the short cuts), and compared as they go: their
+//! state every `--chunk` T-states, their RAM and their picture at every frame. Stops on the
+//! first difference in the program, and says what differs.
 //!
 //! ```text
 //! cargo run --release --example shadow -- <script.csl> [--crtc 0-4] [--model 6128plus]
-//!     [--seconds N] [--chunk T-states] [--precision auto|nop] [--shots dir]
+//!     [--seconds N] [--chunk T-states] [--shots dir]
 //! ```
 //!
-//! With `--precision nop` the picture is made a character at a time: the two machines must
-//! run the same program (the same state but for what only the picture reads, the same RAM),
-//! and the frames whose picture differs are counted, not refused. `--shots dir` saves them,
-//! the reference's and the other's side by side in one PNG, one per run of such frames: the
-//! screens that need more than the precision of a NOP.
+//! Where the picture is made a character at a time (a discrete Gate Array), the two machines
+//! must run the same program (the same state but for what only the picture reads, the same
+//! RAM), and the frames whose picture differs are counted, not refused. `--shots dir` saves
+//! them, the reference's and the other's side by side in one PNG, one per run of such frames:
+//! the screens that need more than the precision of a NOP. A board that keeps its whole picture
+//! (an ASIC) must give the same state and the same picture.
 //!
 //! `--seconds` bounds the emulated time (the whole script without it). `--chunk` is 4000 (a
 //! millisecond) by default; run again with `--chunk 1` and `--from <seconds>` printed by a
@@ -32,7 +33,7 @@ fn main() {
     let mut seconds: Option<f64> = None;
     let mut from = 0.0f64;
     let mut chunk = 4000usize;
-    let mut precision = Precision::Auto;
+    let precision = Precision::Nop;
     let mut shots: Option<std::path::PathBuf> = None;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
@@ -43,7 +44,6 @@ fn main() {
             "--seconds" => seconds = Some(value("a number").parse().expect("seconds")),
             "--from" => from = value("a number").parse().expect("seconds"),
             "--chunk" => chunk = value("T-states").parse().expect("T-states"),
-            "--precision" => precision = value("auto or nop").parse().expect("a precision"),
             "--shots" => shots = Some(value("a directory").into()),
             _ => script = Some(arg),
         }
@@ -76,7 +76,7 @@ fn main() {
     let (mut chunks, mut frames) = (0u64, 0u64);
     // (at the precision of a NOP: the frames whose picture differs, and the runs of them)
     let (mut other_pictures, mut runs, mut in_a_run) = (0u64, 0u64, false);
-    let same_picture_asked = precision != Precision::Nop;
+    let mut same_picture_asked = false;
     if let Some(dir) = &shots {
         std::fs::create_dir_all(dir).expect("the directory of the shots");
     }
@@ -103,6 +103,7 @@ fn main() {
         }
         if at >= from {
             let (a, b) = (reference.motherboard(), stepped.motherboard());
+            same_picture_asked = !b.picture_by_characters();
             let same_state = if same_picture_asked {
                 a.save_state() == b.save_state()
             } else {
@@ -165,7 +166,7 @@ fn main() {
     let board = stepped.motherboard();
     println!(
         "{name}: alike for {emulated:.1} s ({frames} frames, {chunks} comparisons; {ended}); \
-         {:.1} % of the T-states on the Z80's clock; {:.0} s",
+         {:.1} % of the T-states by the short cuts; {:.0} s",
         100.0 * board.quarters_run() as f64 / board.t_state_counter().value().max(1) as f64,
         started.elapsed().as_secs_f64(),
     );

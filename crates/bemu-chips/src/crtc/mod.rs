@@ -682,6 +682,19 @@ impl<C: CrtcChip> Crtc<C> {
             && self.core.display
     }
 
+    /// The display enable of each of the two bytes of the character the chip stands on: what
+    /// [`Self::drive_display`] puts on the DE pin in each half of the character clock.
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks (they read the pin).
+    #[inline]
+    pub fn shortcut_display_of_bytes(&self) -> (bool, bool) {
+        let on = self.core.display;
+        (
+            on && !self.r6_conflict_first_byte_is_border(),
+            on && !self.second_byte_is_border(),
+        )
+    }
+
     /// Puts the display enable on the DE pin for this tick.
     ///
     /// A character is two video bytes: the Gate Array fetches one in each half of the character

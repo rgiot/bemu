@@ -207,11 +207,10 @@ pub struct Args {
     pub turbo: bool,
 
     /// How finely the machine is stepped. ga: every tick of the Gate Array (16 MHz), the
-    /// reference. auto: on the Z80's clock, the same state and the same picture as ga, faster;
-    /// the window gives up the detail of the picture (as nop) above 100 % and while the host
-    /// does not keep up. nop: on the Z80's clock, the picture made a character of the CRTC at a
-    /// time (the same program; a CPC+ and a cost-down CPC keep their whole picture). The
-    /// window starts at auto, everything else at ga.
+    /// reference. nop: by short cuts, the picture made a character of the CRTC at a time (the
+    /// same program, faster; a CPC+ and a cost-down CPC keep their whole picture). auto: as ga;
+    /// the window runs it as nop above 100 % and while the host does not keep up. The window
+    /// starts at auto, everything else at ga.
     #[arg(long, value_name = "auto|ga|nop", value_parser = parse_precision, help_heading = RUN)]
     pub precision: Option<bemu::motherboard::Precision>,
 

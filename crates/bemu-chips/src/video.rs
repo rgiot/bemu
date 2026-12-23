@@ -145,6 +145,8 @@ pub trait GaLike {
     fn ga_int_n(&self) -> bool;
     /// The /MWE pin, which strobes a Z80 write in the RAM.
     fn ga_mwe_n(&self) -> bool;
+    /// The /244E pin: low while the 74LS244 puts the Z80's byte on the RAM's side of the bus.
+    fn ga_e244_n(&self) -> bool;
     /// The /ROMEN and /RAMRD pins.
     fn ga_memory_pins(&self) -> (bool, bool);
     /// The cartridge's page for the lower ROM, on the CPC+'s `GaPin::CART_A14`-`CART_A16`
@@ -210,29 +212,36 @@ impl<K: GaKind> GaLike for Ga<K> {
     fn ga_period(&self) -> u8 {
         self.period()
     }
+    // (The outputs from the chip's state, which is what its pins are driven from once it was
+    // clocked, `Ga::drive_outputs` checks it: the board at the precision of a NOP does not
+    // have the pins written on every period.)
     #[inline]
     fn ga_cclk(&self) -> bool {
-        self.get_pin(GaPin::CCLK)
+        self.cclk()
     }
     #[inline]
     fn ga_phi(&self) -> bool {
-        self.get_pin(GaPin::PHI)
+        self.phi()
     }
     #[inline]
     fn ga_ready(&self) -> bool {
-        self.get_pin(GaPin::READY)
+        self.ready()
     }
     #[inline]
     fn ga_int_n(&self) -> bool {
-        self.get_pin(GaPin::Neg_INT)
+        self.int_pin_n()
     }
     #[inline]
     fn ga_mwe_n(&self) -> bool {
-        self.get_pin(GaPin::Neg_MWE)
+        self.mwe_n()
+    }
+    #[inline]
+    fn ga_e244_n(&self) -> bool {
+        self.e244_n()
     }
     #[inline]
     fn ga_memory_pins(&self) -> (bool, bool) {
-        (self.get_pin(GaPin::Neg_ROMEN), self.get_pin(GaPin::Neg_RAMRD))
+        self.memory_pins()
     }
     #[inline]
     fn ga_lower_rom_page(&self) -> u8 {
@@ -358,6 +367,7 @@ macro_rules! forward_to_chips {
                     fn ga_ready(&self) -> bool;
                     fn ga_int_n(&self) -> bool;
                     fn ga_mwe_n(&self) -> bool;
+                    fn ga_e244_n(&self) -> bool;
                     fn ga_memory_pins(&self) -> (bool, bool);
                     fn ga_lower_rom_page(&self) -> u8;
                     fn ga_roms_paged(&self) -> (bool, bool);
@@ -452,21 +462,27 @@ pub trait VideoChips:
     fn clock_ga(&mut self);
 
     /// Whether the board can make the picture a character at a time and clock the Gate Array
-    /// without its pixels ([`Self::clock_ga_without_pixels`], [`Self::ga_character`]): the
+    /// without its pixels ([`Self::shortcut_clock_ga_without_pixels`], [`Self::shortcut_ga_character`]): the
     /// CPCs with a Gate Array of their own. Not the ASICs, whose picture has more to it.
     const CHARACTERS: bool = false;
 
     /// [`Self::clock_ga`] for a picture made a character at a time (see
-    /// `ga40010::Ga::tick_without_pixels`).
+    /// `ga40010::Ga::shortcut_tick_without_pixels`).
+    /// `drive`: the Gate Array's output pins are written (the last period of an instruction).
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
     #[inline]
-    fn clock_ga_without_pixels(&mut self) {
+    fn shortcut_clock_ga_without_pixels(&mut self, drive: bool) {
+        let _ = drive;
         self.clock_ga();
     }
 
     /// The character the CRTC addresses now, for that picture: its two bytes (`None`: the
-    /// border). See `ga40010::Ga::character`.
+    /// border). See `ga40010::Ga::shortcut_character`.
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
     #[inline]
-    fn ga_character(&mut self, _bytes: Option<(u8, u8)>) {}
+    fn shortcut_ga_character(&mut self, _bytes: (Option<u8>, Option<u8>)) {}
 
     /// The chips' state as `Board::save_state` encodes it, less what only the pixels read
     /// (see `ga40010::Ga::without_pixels`): equal for two machines that ran the same program,
@@ -638,17 +654,17 @@ impl<K: GaKind, C: DiscreteCrtc> VideoChips for Discrete<K, C> {
     parts!();
 
     #[inline]
-    fn clock_ga_without_pixels(&mut self) {
+    fn shortcut_clock_ga_without_pixels(&mut self, drive: bool) {
         let (ga, crtc) = (&mut self.ga, &self.crtc);
         ga.set_pin(GaPin::HSYNC, crtc.get_pin(CrtcPin::HS));
         ga.set_pin(GaPin::VSYNC, crtc.get_pin(CrtcPin::VS));
         ga.set_pin(GaPin::DISPEN, crtc.get_pin(CrtcPin::DE));
-        ga.tick_without_pixels();
+        ga.shortcut_tick_without_pixels(drive);
     }
 
     #[inline]
-    fn ga_character(&mut self, bytes: Option<(u8, u8)>) {
-        self.ga.character(bytes);
+    fn shortcut_ga_character(&mut self, bytes: (Option<u8>, Option<u8>)) {
+        self.ga.shortcut_character(bytes);
     }
 
     fn state_without_pixels(&self) -> Vec<u8> {

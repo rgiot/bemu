@@ -1199,8 +1199,14 @@ pub fn run_window(
         if !real_time {
             auto_precision.reset();
         }
-        core.motherboard
-            .set_fallback(auto_precision.fallback(turbo || fast > 1));
+        // (a recording and the debugger see the picture of the ticks, as they see every frame)
+        let watched =
+            window.recorder.is_some() || window.series.is_some() || core.debugger.is_active();
+        core.motherboard.set_fallback(if watched {
+            bemu::motherboard::Fallback::None
+        } else {
+            auto_precision.fallback(turbo || fast > 1)
+        });
         let batched = fast > 1
             && core.csl.is_none()
             && window.recorder.is_none()

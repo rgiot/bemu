@@ -672,8 +672,10 @@ impl Motherboard {
             /// The host says why auto has to give up the detail of its picture, or that it has
             /// not.
             pub fn set_fallback(&mut self, fallback: Fallback);
-            /// The precision the next instruction is stepped at (see `Board`'s).
+            /// The precision the next instruction is stepped at, `Ga` or `Nop` (see `Board`'s).
             pub fn precision_in_force(&self) -> Precision;
+            /// Whether the precision of a NOP makes this board's picture a character at a time.
+            pub fn picture_by_characters(&self) -> bool;
             /// The precision as a host shows it: `ga`, `nop`, `auto`, `auto, too slow`,
             /// `ga (card)`.
             pub fn precision_shown(&self) -> &'static str;

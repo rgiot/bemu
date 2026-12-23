@@ -48,29 +48,36 @@ finely:
 | Precision | How the machine is stepped | What it gives |
 |---|---|---|
 | `ga` | every tick of the Gate Array | the reference |
-| `auto` | on the Z80's clock, a quarter of a microsecond at a time, without the work a tick does to find out that nothing happens on it | the state and the picture of `ga`, tick for tick, about 15 % faster |
-| `nop` | as `auto`, the Gate Array clocked without its pixels and the picture made a character of the CRTC (a NOP's worth, 16 ticks) at a time | the same program, the same sound and the same syncs; a picture late by a character where the CRTC moves inside one; about 30 % faster |
+| `nop` | by short cuts: on the Z80's clock, the chips' pins followed an instruction at a time, the Gate Array clocked without its pixels and the picture made a character of the CRTC (a NOP's worth, 16 ticks) at a time | the same program, the same sound and the same syncs; the picture of `ga` but where something moves inside a character of the CRTC |
+| `auto` | as `ga`; as `nop` when the host says so | the reference where the host can afford it |
 
-`auto` never guesses where the detail is needed: it runs the same chips as `ga`, the Gate Array's
-pixels included, and is checked against it by state (`tests/precision.rs`, and
-`cargo run --release --example shadow -- demo.csl` for a whole script). What it gives up, it gives
-up because the host says so, and says it:
+`nop` runs the same program as `ga`: after every instruction the two machines have the same
+state, but for what only the Gate Array's pixels read, and gave the monitor the same syncs on the
+same ticks (`tests/precision.rs`, on the firmware and on the games of `validation/games`;
+`cargo run --release --example shadow -- script.csl` for a whole script, which counts the frames
+whose picture differs and saves them). A pen still takes the ink of its own tick (a raster bar is
+where `ga` shows it), a byte written while it is shown is the byte seen, and each of the two
+bytes of a character has its own DISPEN (the half characters of a CRTC 0 or 2, as on the first
+line of a screen hidden with an R6 of 0). What `nop` does not follow is what the Gate Array's
+pixel clock alone tells: a mode taken while a byte is displayed (an HSYNC inside the display),
+a write to the CRTC that moves its DISPEN or its address in the middle of a character. In the
+code, what only `nop` may use is named `shortcut_`.
 
-- faster than a CPC (Machine > Speed above 100 %, the maximum), `auto` runs as `nop`;
+`auto` gives up its detail only because the host says so, and says it:
+
+- faster than a CPC (Machine > Speed above 100 %, the maximum), `auto` runs as `nop`; a video
+  or a series of pictures being recorded, and the debugger, keep the picture of the ticks;
 - on a host that does not keep up with real time for half a second, `auto` runs as `nop` until an
   estimate of what the detail costs fits a frame again; the status bar then reads
   `auto, too slow`. The detail of the picture is the first thing a slow host gives up, before the
-  CRT's rendering (Android) and the picture of some frames (Video > Skip frames when too slow);
-- with `nop`, a pen still takes the ink of its own tick (a raster bar is where `ga` shows it) and a
-  byte written while it is shown is the byte seen: what is late is what moves inside a character
-  of the CRTC (its DISPEN on a CRTC 0's half characters, an address changed there).
+  CRT's rendering (Android) and the picture of some frames (Video > Skip frames when too slow).
 
 The window starts at `auto`, as do the web page, the Android app and the libretro core
 (`precision` in their settings); a script, a screenshot, a recording made without the window and
 the library's `MotherboardBuilder` start at `ga` (`BEMU_PRECISION` changes that default, for the
 test suites). A card on the expansion port is clocked on every tick: the machine is then stepped
 as `ga` whatever is chosen, and the status bar reads `ga (card)`. A CPC+ and a cost-down CPC make
-their picture in their ASIC: `nop` gives them what `auto` does. The precision is not part of the
+their picture in their ASIC: `nop` gives them the picture of `ga`. The precision is not part of the
 machine's state: a snapshot, a saved state or the past kept for a step back made under one runs
 under another. In the library: `MotherboardBuilder::set_precision`, `Motherboard::set_precision`,
 `set_fallback` (the host's word on its speed) and `precision_shown`.

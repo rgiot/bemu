@@ -419,7 +419,7 @@ fn precision_part(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut Comma
             run(bus, PRECISIONS[to].0);
         }
     }
-    let whole_picture = mb.precision_in_force() != Precision::Nop;
+    let whole_picture = !mb.picture_by_characters();
     let detail = match (mb.precision(), mb.fallback()) {
         _ if forced && mb.precision() != Precision::Ga => {
             "A card on the expansion port is clocked on every tick of the Gate Array: so is the \
@@ -427,10 +427,10 @@ fn precision_part(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut Comma
         }
         (Precision::Ga, _) => "Every tick of the Gate Array (16 MHz): the reference.",
         (Precision::Nop, _) if whole_picture => {
-            "On the Z80's clock. This machine's ASIC makes its whole picture: what the ticks give."
+            "By short cuts. This machine's ASIC makes its whole picture: what the ticks give."
         }
         (Precision::Nop, _) => {
-            "On the Z80's clock, the picture made a character of the CRTC at a time: the same \
+            "By short cuts, the picture made a character of the CRTC at a time: the same \
              program, a picture late by a character where the CRTC moves inside one."
         }
         (Precision::Auto, Fallback::TooSlow) if !whole_picture => {
@@ -445,7 +445,8 @@ fn precision_part(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut Comma
             "Faster than a CPC: the picture is made a character of the CRTC at a time (as nop)."
         }
         (Precision::Auto, _) => {
-            "What the Gate Array's ticks give, state and picture, stepped on the Z80's clock."
+            "Every tick of the Gate Array, as ga; as nop above 100 % and while this computer \
+             does not keep up."
         }
     };
     let response = response.on_hover_text(format!(

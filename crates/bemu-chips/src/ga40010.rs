@@ -902,15 +902,15 @@ const PENS: [[u8; 256]; 4] = {
     table
 };
 
-/// The ticks between the character a board gives [`Ga::character`] and the tick its first
+/// The ticks between the character a board gives [`Ga::shortcut_character`] and the tick its first
 /// pen takes its colour, [`INK_TICKS`] before it is on the RGB pins. Measured
 /// against the chip's own path (the RAM's strobe, the buffer, the shift register and the
 /// colour's flip-flops) on steady screens in the three modes and on inks written at every
 /// place of a line (`tests/precision.rs`), so that a picture made a character at a time
-/// stands where the chip's does (mode 2 a tick sooner, see [`Ga::character`]).
+/// stands where the chip's does (mode 2 a tick sooner, see [`Ga::shortcut_character`]).
 pub const CHARACTER_TICKS: usize = 4;
 
-/// The ticks between a pen taking its colour in [`Ga::tick_without_pixels`] and the colour on
+/// The ticks between a pen taking its colour in [`Ga::shortcut_tick_without_pixels`] and the colour on
 /// the RGB pins: those of the chip's own path, where the pen reads the inks before the period's
 /// write, then goes through the colour's two flip-flops and [`GaKind::COLOUR_TICKS`] (7 on
 /// the chips that make their picture this way).
@@ -922,7 +922,7 @@ const NO_PEN: u8 = 0xff;
 const BORDER_PEN: u8 = 16;
 const SAME_PIXEL: u8 = 0x80;
 
-/// The pens of the characters a board gave [`Ga::character`], on their way to the RGB pins:
+/// The pens of the characters a board gave [`Ga::shortcut_character`], on their way to the RGB pins:
 /// one per tick, `at` the next to take its colour (from the inks as they are on that tick, as
 /// the chip's own path has it: an ink written inside a character is seen where it is written),
 /// `colour` the one of the pixel, `colours` those on their [`INK_TICKS`] to the pins (a byte
@@ -1037,7 +1037,7 @@ pub struct Ga<V: GaKind> {
     plus: V::Plus,
     /// For the tests: the whole settle wherever a part of it is enough (see
     /// [`Self::settles_whole`]).
-    /// The picture made a character at a time (see [`Self::tick_without_pixels`]): not a part
+    /// The picture made a character at a time (see [`Self::shortcut_tick_without_pixels`]): not a part
     /// of the chip.
     #[serde(skip)]
     characters: Characters,
@@ -1152,8 +1152,7 @@ impl<V: GaKind> Ga<V> {
     }
 
     /// The Z80's clock (the pin carries its inverse to the inverter of the board).
-    /// (The nets the conformance vectors compare; the board reads the pins.)
-    #[cfg(test)]
+    #[inline(always)]
     pub(crate) fn phi(&self) -> bool {
         self.clocks & clocks::PHI_N == 0
     }
@@ -1170,8 +1169,8 @@ impl<V: GaKind> Ga<V> {
         !(self.s(1) && !self.s(7))
     }
 
-    /// (The nets the conformance vectors compare; the board reads the pins.)
-    #[cfg(test)]
+    /// READY, the Z80's /WAIT.
+    #[inline(always)]
     pub(crate) fn ready(&self) -> bool {
         self.clocks & clocks::READY != 0
     }
@@ -1214,6 +1213,14 @@ impl<V: GaKind> Ga<V> {
     #[inline(always)]
     pub(crate) fn e244_n(&self) -> bool {
         !(self.s(2) && self.s(3) && !self.inputs().iorq_n())
+    }
+
+    /// /ROMEN and /RAMRD: a ROM or the RAM answers the Z80's read (both high out of one).
+    #[inline(always)]
+    pub(crate) fn memory_pins(&self) -> (bool, bool) {
+        let p = self.inputs();
+        let (memory, rom) = (p.mreq_n() || p.rd_n(), self.rom());
+        (!rom || memory, rom || memory)
     }
 
     /// The interrupt latch, before the counter's ripple delays it to the pin (the schematic's
@@ -1318,7 +1325,7 @@ impl<V: GaKind> Ga<V> {
 
     /// One period on the board, its input pins as they are now (see [`Chip::execute_tick`]).
     /// `PIXELS`: with the chip's picture; without, the colour of the tick is the one of the
-    /// characters the board gave (see [`Self::tick_without_pixels`]).
+    /// characters the board gave (see [`Self::shortcut_tick_without_pixels`]).
     #[inline(always)]
     fn clock_with<const PIXELS: bool>(&mut self) {
         const { assert!(V::COLOUR_TICKS < COLOUR_RING && V::HSYNC_BLACK_TICKS < 32) };
@@ -1434,15 +1441,14 @@ impl<V: GaKind> Ga<V> {
         const GATES: u64 = GaPin::Neg_MWE as u64 | GaPin::Neg_244E as u64;
         let sequencer = (sequencer & !GATES) | (GATES & !(sequencer & asks));
         const SEQUENCER: u64 = GaPin::CCLK as u64 | GaPin::Neg_CPU as u64 | GATES;
-        let memory = p.mreq_n() || p.rd_n();
-        let rom = self.rom();
+        let (romen_n, ramrd_n) = self.memory_pins();
         let clocks = self.clocks;
         bemu_base::set_pins!(self, GaPin;
-            PHI => clocks & clocks::PHI_N == 0,
-            READY => clocks & clocks::READY != 0,
+            PHI => self.phi(),
+            READY => self.ready(),
             Neg_INT => self.int_pin_n(),
-            Neg_ROMEN => !rom || memory,
-            Neg_RAMRD => rom || memory,
+            Neg_ROMEN => romen_n,
+            Neg_RAMRD => ramrd_n,
             Neg_CAS => self.cas_n,
             Neg_RAS => clocks & clocks::RAS_N != 0,
             Neg_CASAD => clocks & clocks::CASAD_N != 0,
@@ -2026,7 +2032,7 @@ impl<V: GaKind> Ga<V> {
         self.clock_edges::<true>();
     }
 
-    /// [`Self::clock`]. Without `PIXELS` (see [`Self::tick_without_pixels`]) what only the
+    /// [`Self::clock`]. Without `PIXELS` (see [`Self::shortcut_tick_without_pixels`]) what only the
     /// pixels read is left where it is: the shift register and the video control, the colour,
     /// /CAS and its buffer.
     #[inline(always)]
@@ -2098,22 +2104,32 @@ impl<V: GaKind> Ga<V> {
 /// control (sheets 10 and 11), the colour's flip-flops (sheets 13 and 18), /CAS and the
 /// buffer it clocks (sheets 7 and 9). None of it is read by what is kept.
 ///
-/// The picture is then made of the characters the board gives ([`Ga::character`]): the two
+/// The picture is then made of the characters the board gives ([`Ga::shortcut_character`]): the two
 /// bytes of a character, 16 ticks of pens at a time, each given its colour by the inks of its
-/// own tick. What is seen a character late is then only what moves inside one but an ink: the
-/// CRTC's DISPEN (the half characters of a CRTC 0) and its address.
+/// own tick, each byte with the DISPEN of its half of the character. What is not followed is
+/// then what moves inside a character otherwise: a mode taken while a byte is displayed, a
+/// write to the CRTC that moves its DISPEN or its address there.
 impl<V: GaKind> Ga<V> {
     /// One period on the board without the pixels (see above): [`Chip::execute_tick`] for
     /// the rest of the chip.
-    pub fn tick_without_pixels(&mut self) {
+    ///
+    /// `drive`: the output pins are written. The board reads the chip's outputs from its state
+    /// (`GaLike`'s `ga_cclk` and the others, which are what [`Self::drive_outputs`] writes): the
+    /// pins themselves only have to be right where the machine's state is looked at, at the end
+    /// of an instruction. A period that is not the last of one leaves them as they are.
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    pub fn shortcut_tick_without_pixels(&mut self, drive: bool) {
         debug_assert!(!<V::Plus as PlusPart>::PLUS, "the CPC+ makes its picture in its ASIC");
         self.clock_with::<false>();
-        self.drive_outputs();
+        if drive {
+            self.drive_outputs();
+        }
         self.save_pins_state();
     }
 
     /// The chip with what only its pixels read put to rest: two chips that ran the same
-    /// program, one with [`Self::tick_without_pixels`], are then equal (what the tests of
+    /// program, one with [`Self::shortcut_tick_without_pixels`], are then equal (what the tests of
     /// that function compare).
     pub fn without_pixels(&self) -> Self {
         let mut chip = self.clone();
@@ -2142,10 +2158,13 @@ impl<V: GaKind> Ga<V> {
         chip
     }
 
-    /// A character of the picture for [`Self::tick_without_pixels`]: the two bytes the CRTC
-    /// addresses (`None`: its DISPEN is low, the border), in the mode the chip shows. Its 16
-    /// ticks of pens take their colours from [`CHARACTER_TICKS`] later on.
-    pub fn character(&mut self, bytes: Option<(u8, u8)>) {
+    /// A character of the picture for [`Self::shortcut_tick_without_pixels`]: the two bytes the CRTC
+    /// addresses, each `None` where the CRTC's DISPEN is low as it is fetched (the border: a
+    /// CRTC 0 or 2 lowers it for one byte of a character on some lines), in the mode the chip
+    /// shows. Its 16 ticks of pens take their colours from [`CHARACTER_TICKS`] later on.
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    pub fn shortcut_character(&mut self, bytes: (Option<u8>, Option<u8>)) {
         let mode = usize::from(self.shown_mode & 3);
         // (a pixel lasts 4 ticks in modes 0 and 3, 2 in mode 1, 1 in mode 2: the shift register
         // moves once per pixel)
@@ -2162,11 +2181,8 @@ impl<V: GaKind> Ga<V> {
             pens[before] = pens[last] | SAME_PIXEL;
         }
         for tick in 0..16usize {
-            let pen = match bytes {
-                Some((first, second)) => {
-                    let byte = if tick < 8 { first } else { second };
-                    PENS[mode][usize::from(byte << ((tick & 7) >> shift))]
-                }
+            let pen = match if tick < 8 { bytes.0 } else { bytes.1 } {
+                Some(byte) => PENS[mode][usize::from(byte << ((tick & 7) >> shift))],
                 None => BORDER_PEN,
             };
             let same_pixel = if tick & inside != 0 { SAME_PIXEL } else { 0 };
