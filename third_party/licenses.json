@@ -9438,7 +9438,8 @@
    "url": "https://github.com/pseitz/lz4_flex",
    "builds": [
     "desktop",
-    "web"
+    "web",
+    "android"
    ],
    "texts": [
     {
