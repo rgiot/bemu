@@ -301,20 +301,24 @@ impl<V: VideoChips> Board<V> {
     /// of [`Board::tick_at`] do, each thing once and where it happens. True when the T-state
     /// left the Z80 inside an instruction.
     ///
-    /// - The Z80 has its T-state, then the fall of its clock; after each, the memory cycle on
-    ///   its pins is served (the read answered or the RAM written on the Gate Array's period
-    ///   for it).
-    /// - The Gate Array is given the Z80's pins after each of the two, and its four periods
-    ///   (the sequencer, and the colour of each tick).
-    /// - The CRTC counts four ticks. In the quarter its character clock falls in, it does its
-    ///   character (with the tape and the rest of [`Board::microsecond`]); if that starts a
-    ///   sync, the quarter is finished on the ticks.
-    /// - The PSG and the FDC are clocked where the 1 MHz clock moved.
-    /// - The wires are done once: the Z80's clock, /WAIT and /INT, the CRTC's clock.
+    /// - The Z80 has its T-state, with the /WAIT and the /INT the Gate Array gives it there. A
+    ///   write it holds is done on the Gate Array's strobe, a read answered on its period.
+    /// - The Gate Array has its four periods. `steady` (`Ga::shortcut_is_steady`, no sync on
+    ///   its way through it): the sequencer alone, in two steps; the picture waits. Otherwise
+    ///   two steps that each follow the Z80's pins and show two ticks (`Ga::shortcut_half`).
+    /// - Once per microsecond, in the quarter its clock falls in, the CRTC does its character
+    ///   (with the tape and the rest of [`Board::microsecond`]). If that starts a sync, the
+    ///   quarter is finished on the ticks.
+    /// - Once per microsecond, in the quarter the Gate Array takes it, the character the CRTC
+    ///   counted is given to the Gate Array; when it is steady, after the 16 ticks of picture
+    ///   before it went to `out` in a row.
+    /// - Once per microsecond, in the quarter the 1 MHz clock rises in, the FDC and the PSG
+    ///   have their microsecond.
     ///
-    /// What it leaves for later ([`Lazy`]): the wires from the Z80's bus to the chips that only
-    /// read them in an I/O cycle, and the Gate Array's output pins. A whole tick, or the end
-    /// of the instruction, does them.
+    /// Everything else waits ([`Lazy`]) for [`Self::shortcut_catch_up`], where the instruction
+    /// ends or before a whole tick: the pins that carry a clock, the CRTC's count of ticks, the
+    /// wires from the Z80's bus, the Gate Array's output pins; and, of a steady Gate Array, the
+    /// Z80's pins on its own and the picture since the last row.
     ///
     /// SHORTCUT: only at the precision of a NOP (see `shortcut_permit`), never on the ticks.
     #[inline(always)]
@@ -322,6 +326,7 @@ impl<V: VideoChips> Board<V> {
         &mut self,
         permit: Shortcuts,
         calm: &mut bool,
+        steady: &mut bool,
         out: &mut O,
     ) -> bool {
         // (the T-states are on the periods 1, 5, 9 and 13 of the Gate Array; the memory answers
@@ -330,92 +335,139 @@ impl<V: VideoChips> Board<V> {
         debug_assert_eq!(period % 4, 1, "a quarter starts on a T-state");
         let character = period == CRTC_QUARTER;
         const { assert!(MEMORY_READ_PERIOD == CRTC_QUARTER + 1) };
-        // the T-state, and the two periods of the Gate Array that follow it
-        self.cpu.tick();
-        self.t_state_counter.inc();
-        if self.t_state_counter.value() % 4 == 1 {
-            self.nops_counter.inc();
+        if !*steady {
+            *steady = self.video.shortcut_ga_is_steady(permit);
         }
+        // (the Gate Array is stepped one way through the quarter; what its CCLK's fall makes
+        // of it is for the next)
+        let was_steady = *steady;
+
+        // the T-state. (The Z80's clock pin is high, as the last T-state left it.)
+        let (ready, int_n) = (self.video.ga_ready(permit), self.video.ga_int_n(permit));
+        bemu_base::set_pins!(&mut self.cpu, Z80Pin; Neg_WAIT => ready, Neg_INT => int_n);
+        self.z80_t_state();
         debug_assert!(self.cpu.get_pin(Z80Pin::Neg_IORQ), "no I/O cycle in a quiet quarter");
         let inside = !self.cpu.at_instruction_start();
-        self.shortcut_z80_pins_to_ga(permit);
-        let ([first, second], int_n) = self.video.shortcut_ga_half(permit, true, None);
+
+        // the two periods of the Gate Array that follow it
+        let mut int_n_before = int_n;
+        if was_steady {
+            self.video.shortcut_ga_steady_half(permit, true);
+            self.shortcut_lazy.ga_inputs = true;
+        } else {
+            self.shortcut_z80_pins_to_ga(permit);
+            let (shown, int_n) = self.video.shortcut_ga_half(permit, true, None);
+            int_n_before = int_n;
+            out.tick(shown[0]);
+            out.tick(shown[1]);
+        }
         // the cycle the T-state left on the pins: the RAM written on the Gate Array's strobe,
         // a read answered on its period
-        self.shortcut_serve_write(permit);
-        if !self.cpu_request_byte_read() {
-            self.memory_read_served = false;
-        } else if character && !self.memory_read_served {
-            self.answer_memory_read(permit);
-        }
+        self.shortcut_memory_cycle(permit, character);
 
         if character {
-            // the CRTC's character clock fell with the second period: its character
+            // the CRTC's character clock fell with the second period: the ticks it had to
+            // count, then its character
+            let ticks = std::mem::take(&mut self.shortcut_lazy.crtc_ticks) + 2;
             let crtc = self.video.crtc_mut();
-            debug_assert!(crtc.get_pin(CrtcPin::CCLK), "the CRTC's clock falls in this quarter");
-            crtc.shortcut_clock_ticked_quiet(permit, 2);
+            crtc.shortcut_clock_ticked_quiet(permit, ticks);
+            crtc.set_pin(CrtcPin::CCLK, true);
+            crtc.save_pins_state();
             crtc.set_pin(CrtcPin::CCLK, false);
             crtc.clock_ticked();
             self.microsecond();
-            self.fdc.set_pin(FdcPin::CLK, false);
-            self.fdc_acts();
             *calm = self.video.shortcut_chips_are_quiet(permit);
             if !*calm {
-                // a sync on its way: the two ticks left as the ticks do them, the CRTC's part
-                // of the first being done
-                let (phi, ready) = self.video.shortcut_ga_clocks_a_period_ago(permit);
-                self.shortcut_wire_clock_pins(permit, (phi, ready, int_n));
-                self.cpu.save_pins_state();
-                let clock = self.shortcut_ga_clock_pins(permit);
-                self.shortcut_wire_clock_pins(permit, clock);
+                // a sync on its way: what was left to do, then the two ticks left as the ticks
+                // do them, the CRTC's part of the first being done
+                if was_steady {
+                    self.shortcut_lazy.pixels += 2;
+                }
+                self.shortcut_ga_catch_up(permit, out);
+                self.fdc.set_pin(FdcPin::CLK, false);
+                self.fdc_acts();
+                self.shortcut_wire_clocks_to_z80(permit, int_n_before);
                 self.shortcut_lazy = Lazy { wires: true, ga: true, crtc_done: true, ..Lazy::default() };
-                out.tick(first);
-                out.tick(second);
                 out.tick(self.tick_at::<Shortcuts, 2, true>(permit));
                 out.tick(self.tick_at::<Shortcuts, 3, true>(permit));
                 *calm = self.shortcut_board_is_calm::<true>(permit);
+                *steady = false;
                 return inside;
             }
-            self.shortcut_sync_psg_when_due(permit, false);
+            // (the fall of CCLK is what moves the Gate Array's steadiness)
+            *steady = self.video.shortcut_ga_is_steady(permit);
         }
 
-        // the fall of the Z80's clock, and the two periods left; the character the CRTC
+        // the fall of the Z80's clock (which ends nothing in a quiet quarter: no input is
+        // under way, and its pins stay), and the two periods left; the character the CRTC
         // counted is given to the Gate Array between them, on its period
         self.cpu.falling_edge();
-        debug_assert!(self.cpu.get_pin(Z80Pin::Neg_IORQ), "no I/O cycle in a quiet quarter");
-        self.shortcut_serve_write(permit);
-        if !self.cpu_request_byte_read() {
+        const { assert!(CHARACTER_PERIOD == 4) };
+        if was_steady {
+            self.video.shortcut_ga_steady_half(permit, false);
+            if period == 1 {
+                // (the picture up to the character goes out first: 16 ticks of it in a steady
+                // microsecond)
+                self.shortcut_lazy.pixels += 3;
+                self.shortcut_row_out(permit, out);
+                let bytes = self.shortcut_character_bytes(permit);
+                self.video.shortcut_ga_character(permit, bytes);
+                self.shortcut_lazy.pixels = 1;
+            } else {
+                self.shortcut_lazy.pixels += 4;
+            }
+        } else {
+            let given = (period == 1).then(|| self.shortcut_character_bytes(permit));
+            let (shown, int_n) = self.video.shortcut_ga_half(permit, false, given);
+            int_n_before = int_n;
+            out.tick(shown[0]);
+            out.tick(shown[1]);
+        }
+        if period == 5 {
+            // the 1 MHz clock rose: the FDC's microsecond, and the PSG's (which takes it from
+            // its pin, as a tick gives it: the fall, then the rise)
+            self.fdc.shortcut_microsecond(permit);
+            self.psg.set_pin(PsgPin::CLOCK, false);
+            self.psg.save_pins_state();
+            self.psg.set_pin(PsgPin::CLOCK, true);
+            self.psg.tick();
+        }
+        let lazy = &mut self.shortcut_lazy;
+        lazy.crtc_ticks += if character { 1 } else { 4 };
+        lazy.int_n_before = int_n_before;
+        (lazy.wires, lazy.ga, lazy.clocks) = (true, true, true);
+        if was_steady && !*steady {
+            // (the quarters to come follow the Z80's pins and show their ticks themselves)
+            self.shortcut_ga_catch_up(permit, out);
+        }
+        inside
+    }
+
+    /// The memory cycle the Z80's T-state left on its pins, served as the ticks of the quarter
+    /// serve it: the RAM written on the Gate Array's strobe (or what a write that ended left to
+    /// forget), a read answered when `answers` (the quarter of the Gate Array's period for
+    /// it). The Gate Array is given the Z80's pins for these, if it has not got them.
+    ///
+    /// SHORTCUT: only at the precision of a NOP (see `shortcut_permit`), never on the ticks.
+    #[inline(always)]
+    fn shortcut_memory_cycle(&mut self, permit: Shortcuts, answers: bool) {
+        let write = !self.cpu.get_pin(Z80Pin::Neg_WR) || self.memory_written.is_some();
+        let asked = self.cpu_request_byte_read();
+        if !asked {
             self.memory_read_served = false;
         }
-        self.shortcut_z80_pins_to_ga(permit);
-        const { assert!(CHARACTER_PERIOD == 4) };
-        let given = (period == 1).then(|| self.shortcut_character_bytes(permit));
-        let ([third, fourth], int_n) = self.video.shortcut_ga_half(permit, false, given);
-
-        // the wires that carry a clock (see `sync_chips_pins`): the CRTC's, which is the
-        // FDC's and the PSG's; the Z80's, with /WAIT and /INT, as the last two ticks left them
-        let cclk = self.video.ga_cclk(permit);
-        let crtc = self.video.crtc_mut();
-        crtc.shortcut_clock_ticked_quiet(permit, if character { 1 } else { 4 });
-        crtc.set_pin(CrtcPin::CCLK, cclk);
-        crtc.save_pins_state();
-        if self.fdc.get_pin(FdcPin::CLK) != cclk {
-            self.fdc.set_pin(FdcPin::CLK, cclk);
-            self.fdc_acts();
+        let read = asked && answers && !self.memory_read_served;
+        if write || read {
+            if self.shortcut_lazy.ga_inputs {
+                self.shortcut_z80_pins_to_ga(permit);
+            }
+            if write {
+                self.serve_write(permit);
+            }
+            if read {
+                self.answer_memory_read(permit);
+            }
         }
-        self.shortcut_sync_psg_when_due(permit, false);
-        let (phi, ready) = self.video.shortcut_ga_clocks_a_period_ago(permit);
-        self.shortcut_wire_clock_pins(permit, (phi, ready, int_n));
-        self.cpu.save_pins_state();
-        let clock = self.shortcut_ga_clock_pins(permit);
-        self.shortcut_wire_clock_pins(permit, clock);
-        self.shortcut_lazy = Lazy { wires: true, ga: true, ..Lazy::default() };
-
-        out.tick(first);
-        out.tick(second);
-        out.tick(third);
-        out.tick(fourth);
-        inside
     }
 
     /// The Z80's pins the Gate Array reads, put on its pins.
@@ -454,17 +506,6 @@ impl<V: VideoChips> Board<V> {
         );
     }
 
-    /// A write of the Z80 as a tick serves it: on the Gate Array's strobe, or what a write
-    /// that ended left to forget.
-    ///
-    /// SHORTCUT: only at the precision of a NOP (see `shortcut_permit`), never on the ticks.
-    #[inline(always)]
-    fn shortcut_serve_write(&mut self, permit: Shortcuts) {
-        if !self.cpu.get_pin(Z80Pin::Neg_WR) || self.memory_written.is_some() {
-            self.serve_write(permit);
-        }
-    }
-
     /// A quarter of a microsecond: the T-state of the Z80 and the three ticks after it. True
     /// when the T-state left the Z80 inside an instruction.
     ///
@@ -479,15 +520,9 @@ impl<V: VideoChips> Board<V> {
     ) -> bool {
         self.quarters_run += 1;
         if self.shortcut_quarter_is_quiet(permit, *calm) {
-            if !*steady {
-                *steady = self.video.shortcut_ga_is_steady(permit);
-            }
-            if *steady {
-                return self.shortcut_steady_quarter(permit, calm, steady, out);
-            }
-            return self.shortcut_quiet_quarter(permit, calm, out);
+            return self.shortcut_quiet_quarter(permit, calm, steady, out);
         }
-        // (what the steady quarters before this one left to do, first)
+        // (what the quiet quarters before this one left to do, first)
         self.shortcut_catch_up(permit, out);
         *steady = false;
         out.tick(self.tick_at::<Shortcuts, 0, CHARACTERS>(permit));
@@ -499,136 +534,6 @@ impl<V: VideoChips> Board<V> {
         inside
     }
 
-    /// A quiet quarter ([`Self::shortcut_quarter_is_quiet`]) while the Gate Array is steady
-    /// (`Ga::shortcut_is_steady`): the T-state of the Z80 and its memory cycle, and nothing
-    /// else but what falls in this quarter of the microsecond. True when the T-state left the
-    /// Z80 inside an instruction.
-    ///
-    /// - The Z80 has its T-state, with the /WAIT the Gate Array's sequencer gives it there. A
-    ///   write it holds is done on the Gate Array's strobe, a read answered on its period.
-    /// - Once per microsecond, in the quarter its clock falls in, the CRTC does its character
-    ///   (with the tape and the rest of [`Board::microsecond`]). If that starts a sync, the
-    ///   quarter is finished on the ticks.
-    /// - Once per microsecond, in the quarter the Gate Array takes it, the character the CRTC
-    ///   counted is given to the Gate Array, after the 16 ticks of picture before it went to
-    ///   `out` in a row.
-    /// - Once per microsecond, in the quarter the 1 MHz clock rises in, the FDC and the PSG
-    ///   have their microsecond.
-    ///
-    /// Everything else waits ([`Lazy`]) for [`Self::shortcut_catch_up`]: the pins that carry
-    /// a clock, the Z80's pins on the Gate Array's, the CRTC's count of ticks, the picture
-    /// since the last row.
-    ///
-    /// SHORTCUT: only at the precision of a NOP (see `shortcut_permit`), never on the ticks.
-    #[inline(always)]
-    fn shortcut_steady_quarter<O: VideoOut>(
-        &mut self,
-        permit: Shortcuts,
-        calm: &mut bool,
-        steady: &mut bool,
-        out: &mut O,
-    ) -> bool {
-        let period = self.video.ga_period();
-        debug_assert_eq!(period % 4, 1, "a quarter starts on a T-state");
-        let character = period == CRTC_QUARTER;
-        // the T-state. (The Z80's clock pin is high, as the last T-state left it, and its /INT
-        // as the steady Gate Array holds it.)
-        let ready = self.video.ga_ready(permit);
-        self.cpu.set_pin(Z80Pin::Neg_WAIT, ready);
-        self.cpu.tick();
-        self.t_state_counter.inc();
-        if self.t_state_counter.value() % 4 == 1 {
-            self.nops_counter.inc();
-        }
-        debug_assert!(self.cpu.get_pin(Z80Pin::Neg_IORQ), "no I/O cycle in a quiet quarter");
-        let inside = !self.cpu.at_instruction_start();
-        self.video.shortcut_ga_steady_half(permit, true);
-
-        // the cycle the T-state left on the pins: the RAM written on the Gate Array's strobe,
-        // a read answered on its period (the Gate Array is given the Z80's pins for these)
-        let write = !self.cpu.get_pin(Z80Pin::Neg_WR) || self.memory_written.is_some();
-        let asked = self.cpu_request_byte_read();
-        if !asked {
-            self.memory_read_served = false;
-        }
-        let read = asked && character && !self.memory_read_served;
-        if write || read {
-            self.shortcut_z80_pins_to_ga(permit);
-            if write {
-                self.serve_write(permit);
-            }
-            if read {
-                self.answer_memory_read(permit);
-            }
-        }
-
-        if character {
-            // the CRTC's character clock fell: the ticks it had to count, then its character
-            let ticks = std::mem::take(&mut self.shortcut_lazy.crtc_ticks) + 2;
-            let crtc = self.video.crtc_mut();
-            crtc.shortcut_clock_ticked_quiet(permit, ticks);
-            crtc.set_pin(CrtcPin::CCLK, true);
-            crtc.save_pins_state();
-            crtc.set_pin(CrtcPin::CCLK, false);
-            crtc.clock_ticked();
-            self.microsecond();
-            *calm = self.video.shortcut_chips_are_quiet(permit);
-            if !*calm {
-                // a sync on its way: what was left to do, then the two ticks left as the ticks
-                // do them, the CRTC's part of the first being done
-                self.shortcut_lazy.pixels += 2;
-                self.shortcut_row_out(permit, out);
-                self.fdc.set_pin(FdcPin::CLK, false);
-                self.fdc_acts();
-                self.shortcut_z80_pins_to_ga(permit);
-                self.video.shortcut_ga_inputs_settled(permit);
-                self.shortcut_wire_clocks_to_z80(permit);
-                self.shortcut_lazy = Lazy { wires: true, ga: true, crtc_done: true, ..Lazy::default() };
-                out.tick(self.tick_at::<Shortcuts, 2, true>(permit));
-                out.tick(self.tick_at::<Shortcuts, 3, true>(permit));
-                *calm = self.shortcut_board_is_calm::<true>(permit);
-                *steady = false;
-                return inside;
-            }
-            // (the fall of CCLK is what moves the Gate Array's steadiness)
-            *steady = self.video.shortcut_ga_is_steady(permit);
-        }
-
-        // (the fall of the Z80's clock ends nothing in a quiet quarter: no input is under way)
-        self.cpu.falling_edge();
-        self.video.shortcut_ga_steady_half(permit, false);
-        const { assert!(CHARACTER_PERIOD == 4) };
-        if period == 1 {
-            // the Gate Array takes the character the CRTC counted on the last period of this
-            // quarter: the picture up to there goes out, 16 ticks of it in a steady
-            // microsecond
-            self.shortcut_lazy.pixels += 3;
-            self.shortcut_row_out(permit, out);
-            let bytes = self.shortcut_character_bytes(permit);
-            self.video.shortcut_ga_character(permit, bytes);
-            self.shortcut_lazy.pixels = 1;
-        } else {
-            self.shortcut_lazy.pixels += 4;
-        }
-        if period == 5 {
-            // the 1 MHz clock rose: the FDC's microsecond, and the PSG's (which takes it from
-            // its pin, as a tick gives it: the fall, then the rise)
-            self.fdc.shortcut_microsecond(permit);
-            self.psg.set_pin(PsgPin::CLOCK, false);
-            self.psg.save_pins_state();
-            self.psg.set_pin(PsgPin::CLOCK, true);
-            self.psg.tick();
-        }
-        let lazy = &mut self.shortcut_lazy;
-        lazy.crtc_ticks += if character { 1 } else { 4 };
-        (lazy.wires, lazy.ga, lazy.clocks) = (true, true, true);
-        if !*steady {
-            // (the quarters to come are not this kind)
-            self.shortcut_catch_up(permit, out);
-        }
-        inside
-    }
-
     /// The picture of the periods the steady quarters left to show, to `out` in a row.
     ///
     /// SHORTCUT: only at the precision of a NOP (see `shortcut_permit`), never on the ticks.
@@ -637,19 +542,35 @@ impl<V: VideoChips> Board<V> {
         let periods = usize::from(std::mem::take(&mut self.shortcut_lazy.pixels));
         if periods > 0 {
             let mut row = [RgbLevels::BLACK; 16];
-            let sync = self.video.shortcut_ga_row(permit, periods, &mut row);
-            out.shortcut_row(permit, &row[..periods], sync);
+            let (one, sync) = self.video.shortcut_ga_row(permit, periods, &mut row);
+            if one {
+                out.shortcut_run(permit, row[0], periods, sync);
+            } else {
+                out.shortcut_row(permit, &row[..periods], sync);
+            }
         }
     }
 
-    /// What the steady quarters left to do ([`Self::shortcut_steady_quarter`]), done where a
-    /// quarter ends: the board is then as the other quiet quarters leave it
-    /// ([`Self::shortcut_quiet_quarter`]).
+    /// What the steady quarters left to do of the Gate Array: the picture since the last row,
+    /// and the Z80's pins on its own. It is then as the quarters that follow the Z80's pins
+    /// leave it (`Ga::shortcut_half`).
     ///
-    /// - the picture since the last row;
+    /// SHORTCUT: only at the precision of a NOP (see `shortcut_permit`), never on the ticks.
+    #[inline(always)]
+    fn shortcut_ga_catch_up<O: VideoOut>(&mut self, permit: Shortcuts, out: &mut O) {
+        self.shortcut_row_out(permit, out);
+        if std::mem::take(&mut self.shortcut_lazy.ga_inputs) {
+            self.shortcut_z80_pins_to_ga(permit);
+            self.video.shortcut_ga_inputs_settled(permit);
+        }
+    }
+
+    /// What the quiet quarters left to do ([`Self::shortcut_quiet_quarter`]) that a whole tick
+    /// needs done, where a quarter ends:
+    ///
+    /// - of the Gate Array, [`Self::shortcut_ga_catch_up`];
     /// - the ticks the CRTC had to count;
     /// - the 1 MHz clock on the pins of the CRTC, the FDC and the PSG;
-    /// - the Z80's pins on the Gate Array's;
     /// - the Z80's clock, /WAIT and /INT.
     ///
     /// SHORTCUT: only at the precision of a NOP (see `shortcut_permit`), never on the ticks.
@@ -658,7 +579,7 @@ impl<V: VideoChips> Board<V> {
         if !std::mem::take(&mut self.shortcut_lazy.clocks) {
             return;
         }
-        self.shortcut_row_out(permit, out);
+        self.shortcut_ga_catch_up(permit, out);
         let cclk = self.video.ga_cclk(permit);
         let ticks = std::mem::take(&mut self.shortcut_lazy.crtc_ticks);
         let crtc = self.video.crtc_mut();
@@ -669,20 +590,18 @@ impl<V: VideoChips> Board<V> {
         self.fdc.save_pins_state();
         self.psg.set_pin(PsgPin::CLOCK, cclk);
         self.psg.save_pins_state();
-        self.shortcut_z80_pins_to_ga(permit);
-        self.video.shortcut_ga_inputs_settled(permit);
-        self.shortcut_wire_clocks_to_z80(permit);
+        let int_n_before = self.shortcut_lazy.int_n_before;
+        self.shortcut_wire_clocks_to_z80(permit, int_n_before);
     }
 
     /// The Z80's clock, /WAIT and /INT pins as the last two ticks of a quarter leave them: the
-    /// Gate Array's of the period before, then of this one.
+    /// Gate Array's of the period before (its /INT then: `int_n_before`), then of this one.
     ///
     /// SHORTCUT: only at the precision of a NOP (see `shortcut_permit`), never on the ticks.
     #[inline(always)]
-    fn shortcut_wire_clocks_to_z80(&mut self, permit: Shortcuts) {
+    fn shortcut_wire_clocks_to_z80(&mut self, permit: Shortcuts, int_n_before: bool) {
         let (phi, ready) = self.video.shortcut_ga_clocks_a_period_ago(permit);
-        let int_n = self.video.ga_int_n(permit);
-        self.shortcut_wire_clock_pins(permit, (phi, ready, int_n));
+        self.shortcut_wire_clock_pins(permit, (phi, ready, int_n_before));
         self.cpu.save_pins_state();
         let clock = self.shortcut_ga_clock_pins(permit);
         self.shortcut_wire_clock_pins(permit, clock);
@@ -773,11 +692,15 @@ pub(super) struct Lazy {
     /// The CRTC has done its part of the tick to come (its count of ticks, its character):
     /// that tick leaves it out.
     crtc_done: bool,
-    /// The steady quarters left the pins that carry a clock as they were: the 1 MHz clock on
-    /// the CRTC, the FDC and the PSG, the Z80's clock, /WAIT and /INT; and the Z80's pins are
-    /// not on the Gate Array's.
+    /// The quiet quarters left the pins that carry a clock as they were: the 1 MHz clock on
+    /// the CRTC, the FDC and the PSG, the Z80's clock, /WAIT and /INT.
     clocks: bool,
-    /// The periods of the Gate Array whose picture has not gone out.
+    /// The Z80's pins are not on the pins of the (steady) Gate Array.
+    ga_inputs: bool,
+    /// The Gate Array's /INT a period before the end of the last quiet quarter: what the Z80's
+    /// pin had on the tick before.
+    int_n_before: bool,
+    /// The periods of the (steady) Gate Array whose picture has not gone out.
     pixels: u8,
     /// The ticks the CRTC has not counted.
     crtc_ticks: u8,

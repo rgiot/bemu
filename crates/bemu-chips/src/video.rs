@@ -541,8 +541,8 @@ pub trait VideoChips:
         false
     }
 
-    /// What the Gate Array shows on `periods` ticks in a row, and the syncs it sends through
-    /// them (see `Ga::shortcut_row`).
+    /// What the Gate Array shows on `periods` ticks in a row, whether it is one thing through
+    /// them (only `row[0]` is written then), and the syncs it sends (see `Ga::shortcut_row`).
     ///
     /// SHORTCUT: only at the precision of a NOP, never on the ticks.
     #[inline]
@@ -551,7 +551,7 @@ pub trait VideoChips:
         _permit: Shortcuts,
         _periods: usize,
         _row: &mut [RgbLevels; 16],
-    ) -> Sync {
+    ) -> (bool, Sync) {
         unreachable!("no board without characters is quiet")
     }
 
@@ -815,9 +815,14 @@ impl<K: GaKind, C: DiscreteCrtc> VideoChips for Discrete<K, C> {
 
     // SHORTCUT: only at the precision of a NOP, never on the ticks.
     #[inline(always)]
-    fn shortcut_ga_row(&mut self, permit: Shortcuts, periods: usize, row: &mut [RgbLevels; 16]) -> Sync {
-        let (hsync, vsync) = self.ga.shortcut_row(permit, periods, row);
-        Sync { hsync, vsync }
+    fn shortcut_ga_row(
+        &mut self,
+        permit: Shortcuts,
+        periods: usize,
+        row: &mut [RgbLevels; 16],
+    ) -> (bool, Sync) {
+        let (one, (hsync, vsync)) = self.ga.shortcut_row(permit, periods, row);
+        (one, Sync { hsync, vsync })
     }
 
     // SHORTCUT: only at the precision of a NOP, never on the ticks.

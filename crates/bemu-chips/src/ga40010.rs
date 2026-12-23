@@ -1231,6 +1231,14 @@ const SEQUENCER_OUTPUTS: [u64; 16] = {
     table
 };
 
+impl Outputs {
+    /// The black of the HSYNC and of the vertical blanking: the video is blanked on this tick.
+    #[inline(always)]
+    fn is_black<V: GaKind>(&self) -> bool {
+        self.hsync >> V::HSYNC_BLACK_TICKS & 1 != 0 || self.vblank >> V::VBLANK_BLACK_TICKS & 1 != 0
+    }
+}
+
 impl<V: GaKind> Ga<V> {
     #[inline(always)]
     fn s(&self, bit: u8) -> bool {
@@ -1498,14 +1506,12 @@ impl<V: GaKind> Ga<V> {
         if out.hsync >> 1 & 3 == 0b10 {
             out.vsync = self.vcount & 0b11100 == 0b00100;
         }
-        // the black of the HSYNC and of the vertical blanking
-        let black =
-            out.hsync >> V::HSYNC_BLACK_TICKS & 1 != 0 || out.vblank >> V::VBLANK_BLACK_TICKS & 1 != 0;
+        let black = out.is_black::<V>();
         let colour = match stepping.shortcuts() {
             None => (out.colours >> (8 * V::COLOUR_TICKS)) as u8,
             Some(permit) => self.shortcut_colour_of_period(permit),
         };
-        self.out.shown = (!black && colour != NO_COLOUR).then_some(colour);
+        self.out.shown = Self::shown_of(colour, black);
         if let Some(plus) = self.plus.get_mut() {
             plus.tick(black);
         }
@@ -1579,7 +1585,26 @@ impl<V: GaKind> Ga<V> {
                 None => RgbLevels::BLANKED,
             };
         }
-        match self.out.shown {
+        Self::levels_of(self.out.shown)
+    }
+
+    /// The black of the HSYNC and of the vertical blanking: the video is blanked on this tick.
+    #[inline(always)]
+    fn is_black(&self) -> bool {
+        self.out.is_black::<V>()
+    }
+
+    /// What goes out for a `colour` number (`None`: nothing, the video is blanked or the chip
+    /// has not been clocked long enough to have one).
+    #[inline(always)]
+    fn shown_of(colour: u8, black: bool) -> Option<u8> {
+        (!black && colour != NO_COLOUR).then_some(colour)
+    }
+
+    /// The levels on the RGB pins for what goes out (see [`GaKind::INKS`]).
+    #[inline(always)]
+    fn levels_of(shown: Option<u8>) -> RgbLevels {
+        match shown {
             Some(colour) => V::INKS[usize::from(colour & 31)],
             None => RgbLevels::BLANKED,
         }
@@ -2355,18 +2380,17 @@ impl<V: GaKind> Ga<V> {
         self.clocks = Self::CLOCKS[usize::from(self.period)];
         debug_assert_eq!(self.shown_mode, mode, "no mode is taken while the chip is steady");
 
-        let black = self.out.hsync >> V::HSYNC_BLACK_TICKS & 1 != 0
-            || self.out.vblank >> V::VBLANK_BLACK_TICKS & 1 != 0;
+        let black = self.is_black();
         let sync = self.monitor_sync();
         let before = (self.rgb_levels(), sync);
         let colour = self.shortcut_colour_of_period(permit);
-        self.out.shown = (!black && colour != NO_COLOUR).then_some(colour);
+        self.out.shown = Self::shown_of(colour, black);
         let between = (self.rgb_levels(), sync);
         if let Some(bytes) = character {
             self.shortcut_character(permit, bytes);
         }
         let colour = self.shortcut_colour_of_period(permit);
-        self.out.shown = (!black && colour != NO_COLOUR).then_some(colour);
+        self.out.shown = Self::shown_of(colour, black);
         ([before, between], self.int_pin_n())
     }
 
@@ -2413,6 +2437,10 @@ impl<V: GaKind> Ga<V> {
     /// No sequencer and no pixel chain here: the pens of the characters given, each with its
     /// ink, one after the other.
     ///
+    /// True when the ticks all show the same thing (`row[0]`, the only one written then): the
+    /// border, the black of a blanking, the paper of a text screen. It is found without going
+    /// through the pens one by one, see [`Self::shortcut_one_colour`].
+    ///
     /// SHORTCUT: only at the precision of a NOP, never on the ticks.
     #[inline(always)]
     pub fn shortcut_row(
@@ -2420,22 +2448,80 @@ impl<V: GaKind> Ga<V> {
         permit: Shortcuts,
         periods: usize,
         row: &mut [RgbLevels; 16],
-    ) -> (bool, bool) {
-        // (the black of the HSYNC and of the vertical blanking: one level while the chip is
-        // steady)
-        let black = self.out.hsync >> V::HSYNC_BLACK_TICKS & 1 != 0
-            || self.out.vblank >> V::VBLANK_BLACK_TICKS & 1 != 0;
+    ) -> (bool, (bool, bool)) {
+        debug_assert!((1..=16).contains(&periods));
+        // (one level while the chip is steady)
+        let black = self.is_black();
         let mut shown = self.out.shown;
-        for levels in &mut row[..periods] {
-            *levels = match shown {
-                Some(colour) => V::INKS[usize::from(colour & 31)],
-                None => RgbLevels::BLANKED,
-            };
+        if let Some(colour) = self.shortcut_one_colour(permit, periods) {
+            let now = Self::shown_of(colour, black);
+            self.out.shown = now;
+            if now == shown {
+                row[0] = Self::levels_of(now);
+                return (true, self.monitor_sync());
+            }
+            row[0] = Self::levels_of(shown);
+            row[1..periods].fill(Self::levels_of(now));
+            return (false, self.monitor_sync());
+        }
+        for slot in &mut row[..periods] {
+            *slot = Self::levels_of(shown);
             let colour = self.shortcut_colour_of_period(permit);
-            shown = (!black && colour != NO_COLOUR).then_some(colour);
+            shown = Self::shown_of(colour, black);
         }
         self.out.shown = shown;
-        self.monitor_sync()
+        (false, self.monitor_sync())
+    }
+
+    /// The colour of the next `periods` ticks of the characters given, when it is one colour
+    /// through them and through the ticks its predecessors still take to the pins: their pens
+    /// are one pen (or the border), with a colour that is already the one on its way out. The
+    /// characters are then as [`Self::shortcut_colour_of_period`] leaves them after as many
+    /// calls, each of which gives this colour. `None`: nothing was done.
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline(always)]
+    fn shortcut_one_colour(&mut self, _permit: Shortcuts, periods: usize) -> Option<u8> {
+        const ONES: u128 = u128::from_ne_bytes([1; 16]);
+        let characters = &mut self.characters;
+        let at = usize::from(characters.at & 63);
+        // (the 16 pens from `at`, the first in the low byte: read at once where the ring does
+        // not wrap under them)
+        if at > 48 {
+            return None;
+        }
+        let ahead: [u8; 16] = characters.pens[at..at + 16].try_into().expect("16 pens");
+        let ahead = u128::from_le_bytes(ahead);
+        let wanted = if periods == 16 { u128::MAX } else { (1 << (8 * periods)) - 1 };
+        let first = ahead as u8;
+        // (a pen that takes its colour, then the same pen, in the same pixel or not; no pen
+        // missing: `NO_PEN` is no pen with a flag)
+        if first & SAME_PIXEL != 0
+            || (ahead ^ ONES * u128::from(first)) & (ONES * u128::from(!SAME_PIXEL)) & wanted != 0
+        {
+            return None;
+        }
+        let colour = if first == BORDER_PEN {
+            self.border
+        } else {
+            self.inks[usize::from(first & 15)]
+        };
+        // (the colours on their way to the pins: the same one)
+        const ON_THEIR_WAY: u128 = (1 << (8 * INK_TICKS)) - 1;
+        let one = ONES * u128::from(colour);
+        if (characters.colours ^ one) & ON_THEIR_WAY != 0 {
+            return None;
+        }
+        let taken = (ahead | wanted).to_le_bytes();
+        characters.pens[at..at + 16].copy_from_slice(&taken);
+        characters.at = characters.at.wrapping_add(periods as u8);
+        characters.colour = colour;
+        characters.colours = if periods == 16 {
+            one
+        } else {
+            characters.colours << (8 * periods) | one & wanted
+        };
+        Some(colour)
     }
 
     /// The Z80's pins the board has just put on the chip's, after periods of

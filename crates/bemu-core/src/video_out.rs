@@ -19,6 +19,17 @@ pub trait VideoOut {
             self.tick((levels, sync));
         }
     }
+
+    /// `ticks` ticks in a row that all show `levels`, with the same syncs: the border, a
+    /// blanking, a plain background. A monitor fills them at once.
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline(always)]
+    fn shortcut_run(&mut self, _permit: Shortcuts, levels: RgbLevels, ticks: usize, sync: Sync) {
+        for _ in 0..ticks {
+            self.tick((levels, sync));
+        }
+    }
 }
 
 impl<F: FnMut((RgbLevels, Sync))> VideoOut for F {

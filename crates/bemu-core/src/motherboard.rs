@@ -1436,19 +1436,7 @@ impl<V: VideoChips> Board<V> {
             self.cpu.falling_edge();
         }
         if if stepped { AT == 0 } else { self.cpu.is_activated() } {
-            self.cpu.tick(); // Virtually uses 4 cycles
-            // the CPC+'s ASIC watches the Z80's pins on each of its clocks, as the Z80 leaves
-            // them: its bus cycles, its I/O cycles to the PPI it holds (/WAIT, wired with the
-            // Gate Array's READY, see `sync_chips_pins`) while a DMA LOAD has the PSG
-            self.video.watch_z80_clock(&self.cpu);
-            self.t_state_counter.inc();
-
-            // a microsecond counts from its first T-state: an instruction that ends inside one
-            // has used it (the next one waits for the Gate Array there), so at an instruction
-            // boundary the count is the microseconds the instructions took on a CPC
-            if self.t_state_counter.value() % 4 == 1 {
-                self.nops_counter.inc();
-            }
+            self.z80_t_state();
         }
         if let Some((addr, byte)) = input.filter(|_| !self.cpu_reads_io()) {
             self.log_bus(BusAccessKind::IoRead, addr, byte);
@@ -1484,6 +1472,24 @@ impl<V: VideoChips> Board<V> {
         }
 
         ga_output
+    }
+
+    /// A T-state of the Z80, counted.
+    #[inline(always)]
+    pub(super) fn z80_t_state(&mut self) {
+        self.cpu.tick(); // Virtually uses 4 cycles
+        // the CPC+'s ASIC watches the Z80's pins on each of its clocks, as the Z80 leaves
+        // them: its bus cycles, its I/O cycles to the PPI it holds (/WAIT, wired with the
+        // Gate Array's READY, see `sync_chips_pins`) while a DMA LOAD has the PSG
+        self.video.watch_z80_clock(&self.cpu);
+        self.t_state_counter.inc();
+
+        // a microsecond counts from its first T-state: an instruction that ends inside one
+        // has used it (the next one waits for the Gate Array there), so at an instruction
+        // boundary the count is the microseconds the instructions took on a CPC
+        if self.t_state_counter.value() % 4 == 1 {
+            self.nops_counter.inc();
+        }
     }
 
     /// The character the CRTC counted, given to the Gate Array for the picture: its two bytes
