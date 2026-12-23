@@ -718,6 +718,31 @@ const SEQUENCE: [u8; 16] = [
 /// register write on the bus.
 pub const REGISTER_PERIOD: u8 = 0;
 
+/// The flip-flops the sequencer drives ([`clocks`]) as each period finds them, once the
+/// sequencer has gone round: what [`Ga::clock_edges`] makes of them, edge after edge (`edges`:
+/// see [`edges`]).
+const fn clocks_by_period(edges: &[u16; 16]) -> [u8; 16] {
+    let mut table = [0; 16];
+    let mut was = clocks::RAS_N | clocks::CASAD_N;
+    let mut period = 8;
+    let mut done = 0;
+    while done < 64 {
+        table[period] = was;
+        let edge = edges[period];
+        let rise = edge as u8 & clocks::LOADED
+            | was & clocks::LATE
+            | (!was & clocks::PHI_PIXELS_N) << 1;
+        let ready = edge & EDGE_READY != 0
+            || (rise & clocks::RAS_N == 0 && rise & clocks::READY != 0);
+        was = rise & !clocks::LATE
+            | (rise & (clocks::RAS_N | clocks::VIDEO_CAS)) << 1
+            | if ready { clocks::READY } else { 0 };
+        period = (period + 1) & 15;
+        done += 1;
+    }
+    table
+}
+
 /// `S<bit>` of the sequencer on `period`. Past S7, the Johnson counter's next bits: what
 /// `S<bit - n>` was `n` periods before is `S<bit>`, inverted from 8 on.
 const fn sequencer(period: usize, bit: u8) -> bool {
@@ -1159,6 +1184,19 @@ impl<V: GaKind> Default for Ga<V> {
     }
 }
 
+/// The count of CCLKs in an HSYNC (U808..U824, four ripple bits) a CCLK later: bit 0 toggles,
+/// its fall toggles bit 1, whose rise toggles bit 2, whose fall sets bit 3, which stops it.
+#[inline(always)]
+fn hcount_after_cclk(mut hcount: u8) -> u8 {
+    if hcount & 8 == 0 && toggle(&mut hcount, 0) {
+        let rose = !toggle(&mut hcount, 1);
+        if rose && toggle(&mut hcount, 2) {
+            toggle(&mut hcount, 3);
+        }
+    }
+    hcount
+}
+
 /// One bit of a ripple counter toggles; says whether it fell.
 fn toggle(bits: &mut u8, bit: u8) -> bool {
     *bits ^= 1 << bit;
@@ -1200,6 +1238,10 @@ impl<V: GaKind> Ga<V> {
 
     /// What the clock's rising edge makes of the sequencer on this kind of chip.
     const EDGES: [u16; 16] = edges(V::PIXELS_LATE);
+
+    /// [`Self::clocks`] as each period finds it: the sequencer goes round, and the flip-flops
+    /// it drives with it (see `clocks_by_period`).
+    const CLOCKS: [u8; 16] = clocks_by_period(&Self::EDGES);
 
     // ---- outputs ----
 
@@ -1461,27 +1503,9 @@ impl<V: GaKind> Ga<V> {
         let colour = if PIXELS {
             (out.colours >> (8 * V::COLOUR_TICKS)) as u8
         } else {
-            // the pen of this tick, of the characters given, takes its colour: the inks of
-            // this tick, kept for the pixel, then the time the chip's own colours take
-            let characters = &mut self.characters;
-            let at = usize::from(characters.at & 63);
-            characters.at = characters.at.wrapping_add(1);
-            let pen = std::mem::replace(&mut characters.pens[at], NO_PEN);
-            if pen == NO_PEN {
-                // (no character given for this tick: the chip was just powered, or its
-                // picture was made on the ticks until now)
-                characters.colour = self.border;
-            } else if pen & SAME_PIXEL == 0 {
-                characters.colour = if pen == BORDER_PEN {
-                    self.border
-                } else {
-                    self.inks[usize::from(pen & 15)]
-                };
-            }
-            characters.colours = characters.colours << 8 | u128::from(characters.colour);
-            (characters.colours >> (8 * INK_TICKS)) as u8
+            self.shortcut_colour_of_period()
         };
-        out.shown = (!black && colour != NO_COLOUR).then_some(colour);
+        self.out.shown = (!black && colour != NO_COLOUR).then_some(colour);
         if let Some(plus) = self.plus.get_mut() {
             plus.tick(black);
         }
@@ -2085,6 +2109,18 @@ impl<V: GaKind> Ga<V> {
             | usize::from(self.shown_mode == 2) << 8];
     }
 
+    /// The fall of CCLK clocks the flip-flops that take the VSYNC in, and the count of CCLKs in
+    /// an HSYNC (sheet 8).
+    #[inline(always)]
+    fn cclk_fell(&mut self, p: Inputs) {
+        self.vsync_seen = p.vsync();
+        self.monitor_vsync_seen = self.monitor_vsync();
+        self.hcount_over = p.hsync() && self.hcount == 8;
+        if p.hsync() {
+            self.hcount = hcount_after_cclk(self.hcount);
+        }
+    }
+
     /// One period of the 16 MHz clock: its rising edge, then its falling edge. (The output
     /// pins are not moved: see [`Self::clock_alone`].)
     pub(crate) fn clock(&mut self) {
@@ -2127,15 +2163,7 @@ impl<V: GaKind> Ga<V> {
         // the fall of CCLK clocks the sync counters
         let cclk_fell = edge & EDGE_CCLK_FELL != 0;
         if cclk_fell {
-            self.vsync_seen = p.vsync();
-            self.monitor_vsync_seen = self.monitor_vsync();
-            self.hcount_over = p.hsync() && self.hcount == 8;
-            if p.hsync() && self.hcount & 8 == 0 && toggle(&mut self.hcount, 0) {
-                let rose = !toggle(&mut self.hcount, 1);
-                if rose && toggle(&mut self.hcount, 2) {
-                    toggle(&mut self.hcount, 3);
-                }
-            }
+            self.cclk_fell(p);
         }
         self.settle_after_rise::<PIXELS>(p, cclk_fell, given);
 
@@ -2191,6 +2219,159 @@ impl<V: GaKind> Ga<V> {
         if drive {
             self.drive_outputs();
         }
+        self.save_pins_state();
+    }
+
+    /// The colour of this period, of the characters given: the pen of the period takes its
+    /// colour from the inks as they are now, kept for the pixel, then the time the chip's own
+    /// colours take.
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline(always)]
+    fn shortcut_colour_of_period(&mut self) -> u8 {
+        let characters = &mut self.characters;
+        let at = usize::from(characters.at & 63);
+        characters.at = characters.at.wrapping_add(1);
+        let pen = std::mem::replace(&mut characters.pens[at], NO_PEN);
+        if pen == NO_PEN {
+            // (no character given for this period: the chip was just powered, or its picture
+            // was made on the ticks until now)
+            characters.colour = self.border;
+        } else if pen & SAME_PIXEL == 0 {
+            characters.colour = if pen == BORDER_PEN {
+                self.border
+            } else {
+                self.inks[usize::from(pen & 15)]
+            };
+        }
+        characters.colours = characters.colours << 8 | u128::from(characters.colour);
+        (characters.colours >> (8 * INK_TICKS)) as u8
+    }
+
+    /// Whether a period leaves the chip's sync and interrupt outputs as they are, with `hsync`
+    /// and `vsync` on its pins: the two are the levels it had, each has gone through the
+    /// histories of [`Outputs`] (as the level of /INT and the black of the lines after a
+    /// VSYNC), there is no I/O request and no acknowledge, and the monitor's HSYNC stays as it
+    /// is: out of an HSYNC, or in one whose next CCLK does not move it. Only the sequencer,
+    /// what the Z80's memory cycles move, the count of CCLKs in the HSYNC and the colours then
+    /// change, which is what [`Self::shortcut_steady_half`] does.
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline(always)]
+    pub fn shortcut_is_steady(&self, hsync: bool, vsync: bool) -> bool {
+        let p = self.inputs();
+        let out = &self.out;
+        let lines = self.vcount & 0b11100 != 0b11100;
+        let monitor = self.hcount & 4 != 0;
+        // (the monitor's HSYNC is the third bit of the count, and the fourth ends it)
+        let count_keeps_it = if hsync {
+            (hcount_after_cclk(self.hcount) ^ self.hcount) & 0b1100 == 0
+        } else {
+            self.hcount == 0
+        };
+        (hsync == p.hsync())
+            & (vsync == p.vsync())
+            & p.iorq_n()
+            & !self.int_ack
+            & !self.irq_reset
+            & !self.vsync_rose
+            & count_keeps_it
+            & (self.mode_sync != monitor)
+            & (out.hsync == if hsync { u32::MAX } else { 0 })
+            & (out.monitor == if monitor { 0xff } else { 0 })
+            & (out.early == 0)
+            & (out.pins == u8::from(hsync) * 0b011 | u8::from(vsync) << 2)
+            & (out.int == if self.int_n { 0xff } else { 0 })
+            & (out.vblank == if lines { u32::MAX } else { 0 })
+    }
+
+    /// Two periods of a chip that [`Self::shortcut_is_steady`], the ones that follow a move
+    /// of the Z80's pins (which the board has put on the chip's): the `first` two of a quarter
+    /// of a microsecond, after the Z80's T-state, or its last two, after the fall of the Z80's
+    /// clock. It is what two [`Self::shortcut_tick_without_pixels`] do then:
+    ///
+    /// - what the Z80's pins move at once ([`Self::inputs_moved`]);
+    /// - the sequencer, two periods on, and its flip-flops, which are a function of the period
+    ///   ([`Self::CLOCKS`]); /M1 taken at the rise of /PHI, which is in the first two; what
+    ///   the fall of CCLK clocks, where it falls;
+    /// - the colour of each of the two periods, the `character` the board gives being taken
+    ///   between them (see [`Self::shortcut_character`]).
+    ///
+    /// The histories of the outputs are left alone: they are made of one level. The output
+    /// pins are not written (see [`Self::shortcut_drive`]). Given back: what the chip shows
+    /// before each of the two periods (a tick's output).
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline(always)]
+    pub fn shortcut_steady_half(
+        &mut self,
+        first: bool,
+        character: Option<(Option<u8>, Option<u8>)>,
+    ) -> [RgbLevels; 2] {
+        // (/PHI rises on the second period of a quarter; CCLK falls on period 10)
+        const {
+            let mut period = 0;
+            while period < 16 {
+                let rises = Self::CLOCKS[(period + 1) & 15] & clocks::PHI_N != 0
+                    && Self::CLOCKS[period] & clocks::PHI_N == 0;
+                assert!(rises == (period % 4 == 2));
+                assert!((Self::EDGES[period] & EDGE_CCLK_FELL != 0) == (period == 10));
+                period += 1;
+            }
+        };
+        debug_assert!(!<V::Plus as PlusPart>::PLUS && !self.settles_whole());
+        debug_assert!(self.shortcut_is_steady(self.inputs().hsync(), self.inputs().vsync()));
+        debug_assert_eq!(self.period % 4, if first { 1 } else { 3 });
+        debug_assert_eq!(self.clocks, Self::CLOCKS[usize::from(self.period)]);
+        let mode = self.shown_mode;
+        self.inputs_moved();
+        self.pins.0 = self.pins.1;
+        let p = self.inputs();
+        if first {
+            self.m1_seen = p.m1_n();
+            if self.period == 9 {
+                // the fall of CCLK (see `clock_edges`): a CCLK more in an HSYNC, which leaves
+                // the monitor's HSYNC where it is (see `shortcut_is_steady`)
+                self.cclk_fell(p);
+                self.settle_hsync_count(p);
+            }
+        }
+        self.irq_reset = false;
+        self.period = (self.period + 2) & 15;
+        self.clocks = Self::CLOCKS[usize::from(self.period)];
+        debug_assert_eq!(self.shown_mode, mode, "no mode is taken while the chip is steady");
+
+        let black = self.out.hsync >> V::HSYNC_BLACK_TICKS & 1 != 0
+            || self.out.vblank >> V::VBLANK_BLACK_TICKS & 1 != 0;
+        let before = self.rgb_levels();
+        let colour = self.shortcut_colour_of_period();
+        self.out.shown = (!black && colour != NO_COLOUR).then_some(colour);
+        let between = self.rgb_levels();
+        if let Some(bytes) = character {
+            self.shortcut_character(bytes);
+        }
+        let colour = self.shortcut_colour_of_period();
+        self.out.shown = (!black && colour != NO_COLOUR).then_some(colour);
+        [before, between]
+    }
+
+    /// The Z80's clock and READY as the period before this one had them (the board's wires:
+    /// what the Z80's pins were given a tick ago).
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline(always)]
+    pub fn shortcut_clocks_a_period_ago(&self) -> (bool, bool) {
+        let clocks = Self::CLOCKS[usize::from(self.period + 15) & 15];
+        (clocks & clocks::PHI_N == 0, clocks & clocks::READY != 0)
+    }
+
+    /// The output pins written after periods that left them alone
+    /// ([`Self::shortcut_steady_half`]), the CRTC's lines being on the chip's pins: the chip
+    /// is then as a period of [`Self::shortcut_tick_without_pixels`] leaves it.
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    pub fn shortcut_drive(&mut self) {
+        self.drive_outputs();
         self.save_pins_state();
     }
 

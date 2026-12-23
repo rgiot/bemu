@@ -917,6 +917,8 @@ impl Motherboard {
             /// [`Self::state_parts`] less what only the picture reads: equal for two machines that
             /// ran the same program, one of them at the precision of a NOP.
             pub fn state_parts_without_pixels(&self) -> Vec<(&'static str, Vec<u8>)>;
+            /// The video chips of [`Self::state_parts_without_pixels`], a field per line.
+            pub fn video_described_without_pixels(&self) -> String;
             /// The devices that keep their state (the cards, the printer port's, the joystick port's),
             /// and the names of those that keep none.
             pub fn device_state_list(&self) -> (Vec<&dyn DeviceState>, Vec<&'static str>);

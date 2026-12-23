@@ -477,6 +477,45 @@ pub trait VideoChips:
         self.clock_ga();
     }
 
+    /// Whether a tick that is not the CRTC's character clock moves nothing of the two chips
+    /// but the Gate Array's sequencer and colours and the CRTC's count of ticks (see
+    /// `ga40010::Ga::shortcut_is_steady` and `Crtc::shortcut_is_quiet`).
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline]
+    fn shortcut_chips_are_quiet(&self) -> bool {
+        false
+    }
+
+    /// Two periods of the Gate Array while [`Self::shortcut_chips_are_quiet`], the board
+    /// having put the Z80's pins on it (see `ga40010::Ga::shortcut_steady_half`).
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline]
+    fn shortcut_ga_steady_half(
+        &mut self,
+        _first: bool,
+        _character: Option<(Option<u8>, Option<u8>)>,
+    ) -> [RgbLevels; 2] {
+        unreachable!("no board without characters is quiet")
+    }
+
+    /// The Z80's clock and READY as the Gate Array had them a period ago (see
+    /// `ga40010::Ga::shortcut_clocks_a_period_ago`).
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline]
+    fn shortcut_ga_clocks_a_period_ago(&self) -> (bool, bool) {
+        unreachable!("no board without characters is quiet")
+    }
+
+    /// The Gate Array's pins as [`Self::shortcut_clock_ga_without_pixels`] leaves them, after
+    /// periods of [`Self::shortcut_ga_steady_period`].
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline]
+    fn shortcut_ga_drive(&mut self) {}
+
     /// The character the CRTC addresses now, for that picture: its two bytes (`None`: the
     /// border). See `ga40010::Ga::shortcut_character`.
     ///
@@ -489,6 +528,12 @@ pub trait VideoChips:
     /// one of them making its picture a character at a time.
     fn state_without_pixels(&self) -> Vec<u8> {
         postcard::to_allocvec(self).expect("encodes")
+    }
+
+    /// What [`Self::state_without_pixels`] encodes, to read: a field per line (the tests that
+    /// compare two machines name the lines that differ).
+    fn described_without_pixels(&self) -> String {
+        String::new()
     }
 
     /// The CPC+'s ASIC raises its raster interrupt (see `asic::Asic::microsecond`).
@@ -667,8 +712,42 @@ impl<K: GaKind, C: DiscreteCrtc> VideoChips for Discrete<K, C> {
         self.ga.shortcut_character(bytes);
     }
 
+    #[inline(always)]
+    fn shortcut_chips_are_quiet(&self) -> bool {
+        let crtc = &self.crtc;
+        crtc.shortcut_is_quiet()
+            && self.ga.shortcut_is_steady(crtc.get_pin(CrtcPin::HS), crtc.get_pin(CrtcPin::VS))
+    }
+
+    #[inline(always)]
+    fn shortcut_ga_steady_half(
+        &mut self,
+        first: bool,
+        character: Option<(Option<u8>, Option<u8>)>,
+    ) -> [RgbLevels; 2] {
+        self.ga.shortcut_steady_half(first, character)
+    }
+
+    #[inline(always)]
+    fn shortcut_ga_clocks_a_period_ago(&self) -> (bool, bool) {
+        self.ga.shortcut_clocks_a_period_ago()
+    }
+
+    #[inline]
+    fn shortcut_ga_drive(&mut self) {
+        let (ga, crtc) = (&mut self.ga, &self.crtc);
+        ga.set_pin(GaPin::HSYNC, crtc.get_pin(CrtcPin::HS));
+        ga.set_pin(GaPin::VSYNC, crtc.get_pin(CrtcPin::VS));
+        ga.set_pin(GaPin::DISPEN, crtc.get_pin(CrtcPin::DE));
+        ga.shortcut_drive();
+    }
+
     fn state_without_pixels(&self) -> Vec<u8> {
         postcard::to_allocvec(&(self.ga.without_pixels(), &self.crtc)).expect("encodes")
+    }
+
+    fn described_without_pixels(&self) -> String {
+        format!("{:#?}\n{:#?}", self.ga.without_pixels(), self.crtc)
     }
 
     fn for_crtc(crtc_type: CrtcType) -> Self {

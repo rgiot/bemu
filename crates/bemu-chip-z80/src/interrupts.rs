@@ -71,6 +71,20 @@ impl Z80 {
         }
     }
 
+    /// Whether the T-state to come is one of a memory cycle or an internal one: no I/O cycle
+    /// and no interrupt acknowledge is under way or ending, so /IORQ stays high through it.
+    /// (An interrupt taken with that T-state starts its acknowledge there: /IORQ only falls
+    /// later in it.)
+    #[inline]
+    pub fn no_io_in_next_t_state(&self) -> bool {
+        let state = &self.next_state;
+        !(state.is_input()
+            || state.is_output()
+            || state.is_interruption()
+            || self.output_ending
+            || self.input_ending)
+    }
+
     /// Whether the Z80 is about to start an instruction (its opcode fetch's T1 comes next).
     pub fn at_instruction_start(&self) -> bool {
         self.next_state.is_new_opcode() && self.idle_t == 0 && !self.finish_pending

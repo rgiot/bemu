@@ -128,6 +128,7 @@ impl<V: VideoChips> Board<V> {
             fallback: _,
             quarters_run: _,
             psg_bus: _,
+            shortcut_lazy: _,
             video_read,
         } = saved;
         if let (Some(deck), Some((index, remaining, high, playing, spun, coasting))) =
@@ -311,6 +312,12 @@ impl<V: VideoChips> Board<V> {
             }
         }
         parts
+    }
+
+    /// The video chips of [`Self::state_parts_without_pixels`], a field per line: what a test
+    /// that finds two machines apart there shows.
+    pub fn video_described_without_pixels(&self) -> String {
+        self.video.described_without_pixels()
     }
 
     /// A hash of the state and of the RAM: two machines with the same are in the same state, as

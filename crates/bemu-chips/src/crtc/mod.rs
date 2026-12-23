@@ -568,6 +568,36 @@ impl<C: CrtcChip> Crtc<C> {
         self.set_phase_ticks(phase);
     }
 
+    /// Whether a tick that is not the chip's character clock leaves it as it is but for its
+    /// count of ticks ([`Self::clock_ticked`] then only counts): no register access and none
+    /// queued, each of its two sync pins at the level the chip decided and nothing on its way
+    /// to them, and a DE that does not move with the half of the character.
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline(always)]
+    pub fn shortcut_is_quiet(&self) -> bool {
+        let core = &self.core;
+        !self.writes_queued
+            && self.get_pin(CrtcPin::EN)
+            && core.write_held_ticks == 0
+            && !core.write_taken
+            && !core.hs_glitch
+            && core.hs_line == if core.hsync_on { 0xff } else { 0 }
+            && core.vs_line == if core.vs_on { 0xff } else { 0 }
+            && !(core.display
+                && (self.second_byte_is_border() || self.r6_conflict_first_byte_is_border()))
+    }
+
+    /// [`Self::clock_ticked`] for a chip that [`Self::shortcut_is_quiet`], on `ticks` ticks
+    /// none of which is its character clock: so many more ticks in the character.
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline(always)]
+    pub fn shortcut_clock_ticked_quiet(&mut self, ticks: u8) {
+        debug_assert!(self.shortcut_is_quiet());
+        self.core.phase_ticks = self.core.phase_ticks.saturating_add(ticks);
+    }
+
     /// Where in the character clock this tick falls: see [`Crtc::clock_ticked`] (tests set it
     /// directly).
     fn set_phase_ticks(&mut self, phase: u8) {

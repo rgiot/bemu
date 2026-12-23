@@ -109,9 +109,18 @@ fn same_program(name: &str, reference: &mut Motherboard, stepped: &mut Motherboa
         if a != b {
             let differing: Vec<&str> =
                 a.iter().zip(&b).filter(|(a, b)| a != b).map(|((part, _), _)| *part).collect();
+            // (the video chips field by field: the lines that differ)
+            let (ours, theirs) =
+                (reference.video_described_without_pixels(), stepped.video_described_without_pixels());
+            let lines: Vec<String> = ours
+                .lines()
+                .zip(theirs.lines())
+                .filter(|(a, b)| a != b)
+                .map(|(a, b)| format!("{} (for {})", b.trim(), a.trim()))
+                .collect();
             panic!(
                 "{name}: after the instruction at &{pc:04X} (T-state {at}, {ticks} ticks) the \
-                 state differs in {differing:?}"
+                 state differs in {differing:?} {lines:#?}"
             );
         }
         instructions += 1;
