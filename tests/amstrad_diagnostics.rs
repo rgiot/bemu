@@ -10,7 +10,13 @@
 //! disc image, fixed typed input, no wall-clock/RNG involved), so a
 //! byte-for-byte pixel match is a meaningful, low-maintenance check: if it
 //! ever legitimately needs to change (a real rendering fix), regenerate the
-//! fixture and eyeball the new picture rather than adjust pixel assertions.
+//! fixture and eyeball the new picture rather than adjust pixel assertions:
+//! `BEMU_UPDATE_GOLDENS=1 cargo test --release --test amstrad_diagnostics --
+//! --include-ignored --test-threads=1` rewrites them with what the emulator
+//! shows (one thread: two tests share `keyboard_test_blank.png`).
+//!
+//! The pictures are CSL screenshots with one row per line: 768 x 272, the
+//! part of the monitor's frame a CSL screenshot keeps.
 //!
 //! The tool also correctly detects a full 4MB `LargeRamExpansion` (see
 //! `src/expansion.rs`) plugged into the expansion port - `upper_ram_test_detects_a_4mb_expansion`
@@ -30,6 +36,9 @@ use std::path::Path;
 
 const DISC_DIR: &str = "validation/AmstradDiag";
 const FIXTURES: &str = "tests/fixtures/amstrad_diagnostics";
+
+/// Where the tool prints `TOTAL UPPER RAM: 4096KB`, in a screenshot with one row per line.
+const UPPER_RAM_SIZE_REGION: (u32, u32, u32, u32) = (63, 55, 280, 9);
 
 /// Boots `AmstradDiag.dsk` on the given CRTC type and types `RUN"DIAG.BIN"`,
 /// driving it further with `extra_keys` (each element typed, then waited on
@@ -83,11 +92,27 @@ fn run_diag(crtc: u8, extra_keys: &[(&str, u64)]) -> Vec<RgbImage> {
         .collect()
 }
 
+/// With `BEMU_UPDATE_GOLDENS` set, writes `picture` as the golden at `path` and says so: the
+/// goldens are then rewritten, not compared with (see this file's module doc).
+fn golden_updated(picture: &RgbImage, path: &Path) -> bool {
+    if std::env::var_os("BEMU_UPDATE_GOLDENS").is_none() {
+        return false;
+    }
+    picture
+        .save(path)
+        .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    eprintln!("golden rewritten: {}", path.display());
+    true
+}
+
 /// Compares against a golden PNG under `tests/fixtures/amstrad_diagnostics/`,
 /// pixel for pixel (not by file bytes, so PNG re-encoding never matters).
 #[track_caller]
 fn assert_matches_golden(actual: &RgbImage, golden_name: &str) {
     let path = Path::new(FIXTURES).join(golden_name);
+    if golden_updated(actual, &path) {
+        return;
+    }
     let golden = image::open(&path)
         .unwrap_or_else(|e| {
             panic!(
@@ -124,6 +149,9 @@ fn assert_region_matches_golden(
     let (x, y, w, h) = region;
     let cropped = actual.view(x, y, w, h).to_image();
     let path = Path::new(FIXTURES).join(golden_name);
+    if golden_updated(&cropped, &path) {
+        return;
+    }
     let golden = image::open(&path)
         .unwrap_or_else(|e| {
             panic!(
@@ -231,10 +259,12 @@ fn upper_ram_test_detects_a_4mb_expansion() {
         report.ignored
     );
 
-    let frame = image::open(&report.screenshots[0].path)
-        .unwrap()
-        .into_rgb8();
-    assert_region_matches_golden(&frame, (190, 63, 280, 9), "upper_ram_size_4096kb.png");
+    let frame = one_row_per_line(
+        &image::open(&report.screenshots[0].path)
+            .unwrap()
+            .into_rgb8(),
+    );
+    assert_region_matches_golden(&frame, UPPER_RAM_SIZE_REGION, "upper_ram_size_4096kb.png");
 }
 
 /// The keyboard test draws the full key matrix and highlights whichever
