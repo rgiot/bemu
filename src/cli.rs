@@ -206,6 +206,15 @@ pub struct Args {
     #[arg(long, help_heading = RUN)]
     pub turbo: bool,
 
+    /// How finely the machine is stepped. ga: every tick of the Gate Array (16 MHz), the
+    /// reference. auto: on the Z80's clock, the same state and the same picture as ga, faster;
+    /// the window gives up the detail of the picture (as nop) above 100 % and while the host
+    /// does not keep up. nop: on the Z80's clock, the picture made a character of the CRTC at a
+    /// time (the same program; a CPC+ and a cost-down CPC keep their whole picture). The
+    /// window starts at auto, everything else at ga.
+    #[arg(long, value_name = "auto|ga|nop", value_parser = parse_precision, help_heading = RUN)]
+    pub precision: Option<bemu::motherboard::Precision>,
+
     /// How the host's keys press the CPC's, as VICE's mappings (F12 switches them in the
     /// window): symbolic, a key types the character it types on the host (whatever the host's
     /// and the CPC's languages), for typing; positional, a key presses the CPC key at its place
@@ -620,6 +629,10 @@ fn parse_charset(value: &str) -> Result<u8, String> {
 }
 
 /// `0`-`4`, `1A` or `1B` (`1` is a 1A).
+fn parse_precision(value: &str) -> Result<bemu::motherboard::Precision, String> {
+    value.parse()
+}
+
 fn parse_crtc(value: &str) -> Result<CrtcType, String> {
     value.parse()
 }

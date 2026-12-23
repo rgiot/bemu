@@ -252,6 +252,9 @@ fn main() {
             .unwrap_or_else(|| panic!("--language {language}: en, fr, es or dk"));
         builder.set_keyboard_layout(layout);
     }
+    if let Some(precision) = args.precision {
+        builder.set_precision(precision);
+    }
     let mut motherboard = builder.build();
     #[cfg(not(feature = "ext-m4"))]
     if args.m4.is_some() {

@@ -122,6 +122,9 @@ Machine,CRTC,CRTC 3,,machine-crtc-3,,CRTC type 3,Radio,rad,,2:crtc
 Machine,CRTC,CRTC 4,,machine-crtc-4,,CRTC type 4 (draft stopped at 3; the code accepts 0-4),Radio,rad,,2:crtc
 Machine,Gate Array,40007 / 40008,,machine-ga-40007,,Early Gate Array: palette writes are one pixel ahead,Radio; the code makes the 40007 and 40008 one type,rad,,3:gateArray
 Machine,Gate Array,40010,,machine-ga-40010,,Gate Array 40010 (default),Radio,rad,,3:gateArray*
+Machine,Precision,Auto,,machine-precision-auto,,"What the Gate Array's ticks give, stepped on the Z80's clock (faster); as NOP while the host does not keep up, or runs the machine above 100 %","Radio; default. The status bar says 'auto, too slow' while the host does not keep up",rad,,16:precision*
+Machine,Precision,Gate Array,,machine-precision-ga,,Every tick of the Gate Array (16 MHz): the reference,"Radio; what a card on the expansion port needs, whatever is chosen",rad,,16:precision
+Machine,Precision,NOP,,machine-precision-nop,,"On the Z80's clock, the picture made a character of the CRTC at a time: faster, the same program","Radio; the picture is late by a character where the CRTC moves inside one. A CPC+ and a cost-down CPC keep their whole picture",rad,,16:precision
 Machine,Memory expansion,None,,machine-ram-default,,"Model's own RAM (64K on 464 / 664, 128K on 6128)",Radio; default,rad,,7:ram*
 Machine,Memory expansion,64K total,,machine-ram-64,,"64K of RAM, the extension banked as a 6128's","Radio; the draft had two '???' here, the code accepts 64 … 576 in 64K steps. 4 MB exists in the web library only",rad,,7:ram
 Machine,Memory expansion,128K total,,machine-ram-128,,"128K of RAM, the extension banked as a 6128's",Radio,rad,,7:ram

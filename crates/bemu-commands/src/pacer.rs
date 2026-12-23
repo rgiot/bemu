@@ -40,6 +40,13 @@ pub trait Env {
     fn take_audio(&mut self) -> Vec<f32>;
     /// Show the last frame.
     fn draw(&mut self) -> Result<(), String>;
+    /// Whether the machine is at the auto precision: it then has the detail of its picture to
+    /// give up before the picture of some frames (see [`crate::precision`]).
+    fn at_auto_precision(&self) -> bool {
+        false
+    }
+    /// The machine is told why it gives up the detail of its picture, or that it does not.
+    fn set_fallback(&mut self, _fallback: bemu_core::motherboard::Fallback) {}
 }
 
 /// The sound feed: what the worklet last reported, and what was sent since.
@@ -106,6 +113,8 @@ pub struct Pacer {
     speed: f64,
     counters: Counters,
     hidden_run: u32,
+    /// Whether the host keeps up with the detail of the picture (the auto precision).
+    auto: crate::precision::AutoPrecision,
     frame_skip: bool,
     /// The sound made since the page last took it, to send to the worklet.
     outgoing: Vec<f32>,
@@ -132,6 +141,7 @@ impl Pacer {
             speed: 1.0,
             counters: Counters::default(),
             hidden_run: 0,
+            auto: Default::default(),
             frame_skip: true,
             outgoing: Vec::new(),
         }
@@ -281,8 +291,22 @@ impl Pacer {
     /// (frame skip 'auto' only): the sound has less than half its target queued (without sound:
     /// more than a frame owed). A frame is shown at least every `MAX_HIDDEN_FRAMES + 1`.
     fn hide_when_behind<E: Env>(&mut self, env: &mut E) -> bool {
-        // how far behind: 0 = not, 1 = a little, 2 = a lot
-        let level = if !self.frame_skip || self.speed != 1.0 {
+        // (a machine at the auto precision gives up the detail of its picture first)
+        let detail_first = env.at_auto_precision() && !self.auto.too_slow();
+        let level = if !self.frame_skip || detail_first { 0 } else { self.behind(env) };
+        let allowed = if level == 2 { MAX_HIDDEN_FRAMES } else { 1 };
+        if level > 0 && self.hidden_run < allowed {
+            self.hidden_run += 1;
+            return true;
+        }
+        self.hidden_run = 0;
+        false
+    }
+
+    /// How far behind real time the machine is, at the real speed: 0 = not, 1 = a little, 2 = a
+    /// lot.
+    fn behind<E: Env>(&mut self, env: &mut E) -> u8 {
+        if self.speed != 1.0 {
             0
         } else {
             match &self.audio {
@@ -300,22 +324,24 @@ impl Pacer {
                 None if self.owed >= 2.0 * FRAME_MS => 1,
                 None => 0,
             }
-        };
-        let allowed = if level == 2 { MAX_HIDDEN_FRAMES } else { 1 };
-        if level > 0 && self.hidden_run < allowed {
-            self.hidden_run += 1;
-            return true;
         }
-        self.hidden_run = 0;
-        false
     }
 
     /// A frame emulated, not drawn; its sound queued at real time, dropped otherwise. `unseen`: no
     /// picture is made.
     fn run_frame<E: Env>(&mut self, env: &mut E, unseen: bool) -> Result<(), String> {
+        // the auto precision: faster than a CPC, or behind real time for a while, the machine
+        // gives up the detail of its picture
+        let behind = self.behind(env) > 0;
+        env.set_fallback(self.auto.fallback(self.speed > 1.0));
         let start = env.now();
         env.run_frame(unseen)?;
         let frame_ms = env.now() - start;
+        if self.speed == 1.0 {
+            self.auto.frame(frame_ms, behind);
+        } else {
+            self.auto.reset();
+        }
         self.counters.frame_ms += frame_ms;
         self.counters.max_frame_ms = self.counters.max_frame_ms.max(frame_ms);
         if !unseen {

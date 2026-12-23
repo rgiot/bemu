@@ -37,7 +37,7 @@ fn dump_after(dir: &std::path::Path, name: &str, gui: &mut Gui, view: View, targ
     gui.set_native_views(true);
     gui.handle(&HostRequest::Open(view));
     let key = ViewKey::of(view);
-    let mut textures: BTreeMap<u64, (usize, usize, Vec<u8>)> = BTreeMap::new();
+    let mut textures = Textures::new();
     let mut last = None;
     for frame in 0..4 {
         if frame == 2 {
@@ -51,30 +51,42 @@ fn dump_after(dir: &std::path::Path, name: &str, gui: &mut Gui, view: View, targ
             ..Default::default()
         };
         let (mut output, _) = gui.run_view(key.0, raw, target, &mut bus).expect("open");
-        for (id, deltas) in &output.textures_delta.set {
-            let egui::TextureId::Managed(id) = id else { continue };
-            for delta in deltas.iter() {
-            let egui::ImageData::Color(image) = &delta.image;
-            let [w, h] = image.size;
-            let entry = textures.entry(*id).or_insert_with(|| (w, h, vec![0; w * h * 4]));
-            let [x0, y0] = delta.pos.unwrap_or([0, 0]);
-            if delta.pos.is_none() {
-                *entry = (w, h, vec![0; w * h * 4]);
-            }
-            for y in 0..h {
-                for x in 0..w {
-                    let c = image.pixels[y * w + x];
-                    let at = ((y0 + y) * entry.0 + x0 + x) * 4;
-                    entry.2[at..at + 4].copy_from_slice(&c.to_array());
-                }
-            }
-            }
-        }
-        output.textures_delta.clear();
+        keep_textures(&mut textures, &mut output);
         last = Some(output);
     }
     let output = last.unwrap();
     let ctx = gui.view_contexts.get(&key).unwrap().clone();
+    write(dir, name, &ctx, output, &textures, size);
+}
+
+type Textures = BTreeMap<u64, (usize, usize, Vec<u8>)>;
+
+/// The textures `output` sets or changes, kept as whole pictures (and taken off `output`).
+fn keep_textures(textures: &mut Textures, output: &mut egui::FullOutput) {
+    for (id, deltas) in &output.textures_delta.set {
+        let egui::TextureId::Managed(id) = id else { continue };
+        for delta in deltas.iter() {
+        let egui::ImageData::Color(image) = &delta.image;
+        let [w, h] = image.size;
+        let entry = textures.entry(*id).or_insert_with(|| (w, h, vec![0; w * h * 4]));
+        let [x0, y0] = delta.pos.unwrap_or([0, 0]);
+        if delta.pos.is_none() {
+            *entry = (w, h, vec![0; w * h * 4]);
+        }
+        for y in 0..h {
+            for x in 0..w {
+                let c = image.pixels[y * w + x];
+                let at = ((y0 + y) * entry.0 + x0 + x) * 4;
+                entry.2[at..at + 4].copy_from_slice(&c.to_array());
+            }
+        }
+        }
+    }
+    output.textures_delta.clear();
+}
+
+/// The meshes of `output` and the textures they use, in `dir/name`.
+fn write(dir: &std::path::Path, name: &str, ctx: &egui::Context, output: egui::FullOutput, textures: &Textures, size: [f32; 2]) {
     let primitives = ctx.tessellate(output.shapes, output.pixels_per_point);
     let mut meshes = Vec::new();
     for primitive in primitives {
@@ -91,7 +103,7 @@ fn dump_after(dir: &std::path::Path, name: &str, gui: &mut Gui, view: View, targ
     }
     let out = dir.join(name);
     std::fs::create_dir_all(&out).unwrap();
-    for (id, (w, h, rgba)) in &textures {
+    for (id, (w, h, rgba)) in textures {
         let mut file = std::fs::File::create(out.join(format!("tex{id}_{w}x{h}.rgba"))).unwrap();
         file.write_all(rgba).unwrap();
     }
@@ -100,6 +112,54 @@ fn dump_after(dir: &std::path::Path, name: &str, gui: &mut Gui, view: View, targ
         serde_json::json!({"size": size, "meshes": meshes}).to_string(),
     )
     .unwrap();
+}
+
+/// The status bar alone, for a machine as `prepare` leaves it: `BEMU_UI_DUMP=/tmp/ui cargo test
+/// -p bemu-ui --lib status_bar_dump -- --ignored`, then `tools/render_ui_dump.py`.
+#[test]
+#[ignore]
+fn status_bar_dump() {
+    std::thread::Builder::new().stack_size(64 << 20).spawn(status_bar_dump_on).unwrap().join().unwrap();
+}
+
+fn status_bar_dump_on() {
+    use bemu_core::motherboard::{Fallback, MotherboardBuilder, Precision};
+    let Ok(dir) = std::env::var("BEMU_UI_DUMP") else { return };
+    let dir = std::path::PathBuf::from(dir);
+    let size = [1700.0, 40.0];
+    let machines: [(&str, fn(&mut MotherboardBuilder), Precision, Fallback); 5] = [
+        ("status_auto", |_| {}, Precision::Auto, Fallback::None),
+        ("status_auto_too_slow", |_| {}, Precision::Auto, Fallback::TooSlow),
+        ("status_ga", |_| {}, Precision::Ga, Fallback::None),
+        ("status_nop", |_| {}, Precision::Nop, Fallback::None),
+        ("status_card", |builder| drop(builder.plug_kempston_mouse()), Precision::Auto, Fallback::None),
+    ];
+    for (name, configure, precision, fallback) in machines {
+        let mut builder = MotherboardBuilder::default();
+        configure(&mut builder);
+        let mut mb = builder.build();
+        mb.set_precision(precision);
+        mb.set_fallback(fallback);
+        let target = Target(mb, bemu_commands::commands::debugger(), HostSettings::default());
+        let ctx = new_context();
+        let mut bus = CommandBus::default();
+        let mut textures = Textures::new();
+        let mut last = None;
+        for frame in 0..3 {
+            let raw = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(size[0], size[1]))),
+                time: Some(0.3 * f64::from(frame)),
+                focused: true,
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(raw, |ui| {
+                egui::Panel::bottom("status").show(ui, |ui| chips::status_bar(ui, &target, &mut bus));
+            });
+            keep_textures(&mut textures, &mut output);
+            last = Some(output);
+        }
+        write(&dir, name, &ctx, last.unwrap(), &textures, size);
+    }
 }
 
 #[test]

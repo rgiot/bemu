@@ -238,6 +238,8 @@ pub(crate) fn status_bar(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mu
             drive_leds(ui, target, bus, narrow);
             crate::ui::widgets::rule(ui);
             speed_part(ui, target, bus);
+            crate::ui::widgets::rule(ui);
+            precision_part(ui, target, bus);
             // the past kept: said, never kept without the user knowing
             #[cfg(feature = "rewind")]
             if target.debugger().is_some_and(|d| d.rewind().is_some()) {
@@ -384,6 +386,73 @@ pub(crate) fn status_bar(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mu
         }
         ui.allocate_rect(full, egui::Sense::hover());
     });
+}
+
+/// How finely the machine is stepped (Machine > Precision), in a place of a fixed width: `auto`,
+/// `ga` or `nop` as chosen, `auto, too slow` in the warning colour while this computer does not
+/// keep up with the detail of the picture, `ga (card)` where a card forces the ticks. Nothing
+/// that changes within a frame is shown: the text stays. A click for the precisions, the wheel
+/// for the next one.
+fn precision_part(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut CommandBus) {
+    use bemu_core::motherboard::{Fallback, Precision};
+    let mb = target.motherboard();
+    let shown = mb.precision_shown();
+    let forced = mb.ticks_forced_by().is_some();
+    let too_slow = !forced && mb.precision() == Precision::Auto && mb.fallback() == Fallback::TooSlow;
+    let width = widest(ui, &["auto, too slow", "ga (card)"]);
+    let mut marquee = crate::ui::marquee::Marquee::new(shown).button().width(width).always(true);
+    if too_slow {
+        marquee = marquee.color(ui.visuals().warn_fg_color);
+    }
+    let response = marquee.show(ui);
+    // (the wheel: up for more of the picture)
+    const PRECISIONS: [(&str, Precision); 3] = [
+        ("machine-precision-nop", Precision::Nop),
+        ("machine-precision-auto", Precision::Auto),
+        ("machine-precision-ga", Precision::Ga),
+    ];
+    let notches = wheel(ui, &response);
+    if notches != 0 {
+        let at = PRECISIONS.iter().position(|(_, precision)| *precision == mb.precision()).unwrap_or(0);
+        let to = (at as i32 + notches).clamp(0, PRECISIONS.len() as i32 - 1) as usize;
+        if to != at {
+            run(bus, PRECISIONS[to].0);
+        }
+    }
+    let whole_picture = mb.precision_in_force() != Precision::Nop;
+    let detail = match (mb.precision(), mb.fallback()) {
+        _ if forced && mb.precision() != Precision::Ga => {
+            "A card on the expansion port is clocked on every tick of the Gate Array: so is the \
+             machine, whatever is chosen."
+        }
+        (Precision::Ga, _) => "Every tick of the Gate Array (16 MHz): the reference.",
+        (Precision::Nop, _) if whole_picture => {
+            "On the Z80's clock. This machine's ASIC makes its whole picture: what the ticks give."
+        }
+        (Precision::Nop, _) => {
+            "On the Z80's clock, the picture made a character of the CRTC at a time: the same \
+             program, a picture late by a character where the CRTC moves inside one."
+        }
+        (Precision::Auto, Fallback::TooSlow) if !whole_picture => {
+            "This computer does not keep up with the ticks' picture: it is made a character of \
+             the CRTC at a time (as nop) until it does. The program and the sound are the same."
+        }
+        (Precision::Auto, Fallback::TooSlow) => {
+            "This computer does not keep up. This machine's ASIC makes its whole picture: there \
+             is no detail to give up."
+        }
+        (Precision::Auto, Fallback::Accelerated) if !whole_picture => {
+            "Faster than a CPC: the picture is made a character of the CRTC at a time (as nop)."
+        }
+        (Precision::Auto, _) => {
+            "What the Gate Array's ticks give, state and picture, stepped on the Z80's clock."
+        }
+    };
+    let response = response.on_hover_text(format!(
+        "How finely the machine is stepped. {detail}\nA click for the precisions, the wheel for \
+         the next one."
+    ));
+    part_menu(&response, |ui| items(ui, &["Machine", "Precision"], target, bus));
 }
 
 /// Whether the machine runs and how fast, in a place of a fixed width (it must not push its

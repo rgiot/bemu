@@ -210,10 +210,13 @@ impl Machine {
     /// Apply live settings without disturbing the machine; hardware changes restart it.
     pub fn configure(&mut self, config: Config) -> Result<(), String> {
         config.display()?;
+        let precision = config.precision()?;
         if !self.config.requires_restart(&config) {
             if config.mouse != self.config.mouse {
                 config.plug_mouse(&mut self.motherboard)?;
             }
+            // (the state is the same under each precision: nothing to restart)
+            self.motherboard.set_precision(precision);
             self.config = config;
             return Ok(());
         }

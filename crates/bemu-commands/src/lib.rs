@@ -8,6 +8,7 @@ pub mod csl_runner;
 pub mod catart;
 pub mod frame;
 pub mod pacer;
+pub mod precision;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod machine;
 #[cfg(not(target_arch = "wasm32"))]

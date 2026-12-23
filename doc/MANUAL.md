@@ -39,6 +39,42 @@ as an expansion on a 464/664. In the library:
 cargo run --release -- --model 464 --ram 128 --ddi --dsk game.dsk
 ```
 
+### Precision
+
+The machine is stepped at 16 MHz, a tick of the Gate Array at a time, every chip wired to the
+others by its pins. `--precision auto|ga|nop` (Machine > Precision, and the status bar) says how
+finely:
+
+| Precision | How the machine is stepped | What it gives |
+|---|---|---|
+| `ga` | every tick of the Gate Array | the reference |
+| `auto` | on the Z80's clock, a quarter of a microsecond at a time, without the work a tick does to find out that nothing happens on it | the state and the picture of `ga`, tick for tick, about 15 % faster |
+| `nop` | as `auto`, the Gate Array clocked without its pixels and the picture made a character of the CRTC (a NOP's worth, 16 ticks) at a time | the same program, the same sound and the same syncs; a picture late by a character where the CRTC moves inside one; about 30 % faster |
+
+`auto` never guesses where the detail is needed: it runs the same chips as `ga`, the Gate Array's
+pixels included, and is checked against it by state (`tests/precision.rs`, and
+`cargo run --release --example shadow -- demo.csl` for a whole script). What it gives up, it gives
+up because the host says so, and says it:
+
+- faster than a CPC (Machine > Speed above 100 %, the maximum), `auto` runs as `nop`;
+- on a host that does not keep up with real time for half a second, `auto` runs as `nop` until an
+  estimate of what the detail costs fits a frame again; the status bar then reads
+  `auto, too slow`. The detail of the picture is the first thing a slow host gives up, before the
+  CRT's rendering (Android) and the picture of some frames (Video > Skip frames when too slow);
+- with `nop`, a pen still takes the ink of its own tick (a raster bar is where `ga` shows it) and a
+  byte written while it is shown is the byte seen: what is late is what moves inside a character
+  of the CRTC (its DISPEN on a CRTC 0's half characters, an address changed there).
+
+The window starts at `auto`, as do the web page, the Android app and the libretro core
+(`precision` in their settings); a script, a screenshot, a recording made without the window and
+the library's `MotherboardBuilder` start at `ga` (`BEMU_PRECISION` changes that default, for the
+test suites). A card on the expansion port is clocked on every tick: the machine is then stepped
+as `ga` whatever is chosen, and the status bar reads `ga (card)`. A CPC+ and a cost-down CPC make
+their picture in their ASIC: `nop` gives them what `auto` does. The precision is not part of the
+machine's state: a snapshot, a saved state or the past kept for a step back made under one runs
+under another. In the library: `MotherboardBuilder::set_precision`, `Motherboard::set_precision`,
+`set_fallback` (the host's word on its speed) and `precision_shown`.
+
 ### CPC+ and GX4000
 
 `--model 6128plus|464plus|gx4000` is a CPC+: its ASIC (`src/asic.rs`) replaces the CRTC
@@ -325,7 +361,9 @@ menu starts with the counter to drag to wind the tape; the drives, each with its
 under its head, the disc's name (`archive.zip#disc.dsk` for a disc of an archive, `[R]` once
 turned over); the speed measured, in a place that keeps its width, in colour when the machine
 does not keep up, whose menu pauses, runs, sets the speed (up to 800 % and the maximum) and
-skips frames when too slow; the monitor and what draws it, whose menu changes the monitor and
+skips frames when too slow; the precision (`auto`, `ga` or `nop`; `auto, too slow` in colour
+while this computer does not keep up with the detail of the picture, `ga (card)` where a card
+forces the ticks), whose menu is Machine > Precision; the monitor and what draws it, whose menu changes the monitor and
 turns the GPU acceleration off (the CPU then draws the picture: `--crt-gpu=false` at start); the
 volume, or `muted`, with a volume slider and the Audio menu; the joysticks (the host's, the
 simulated one or the keys only) with a light lit while a direction or a fire button is held.
@@ -342,6 +380,7 @@ The wheel and the right button act at once on the part under the pointer:
 | Part | Wheel | Right button |
 |---|---|---|
 | speed | the next or the previous speed | pause or run |
+| precision | more of the picture (`nop`, `auto`, `ga`) or less | |
 | monitor | the next rendering | the next rendering |
 | sound | louder or quieter | mute or give the sound back |
 | tape | wind, 5 s a notch | PLAY or STOP |

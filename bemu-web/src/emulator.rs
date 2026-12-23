@@ -1379,6 +1379,14 @@ fn js_message(error: JsError) -> String {
 }
 
 impl Env for Emulator {
+    fn at_auto_precision(&self) -> bool {
+        self.motherboard.precision() == bemu::motherboard::Precision::Auto
+    }
+
+    fn set_fallback(&mut self, fallback: bemu::motherboard::Fallback) {
+        self.motherboard.set_fallback(fallback);
+    }
+
     fn now(&mut self) -> f64 {
         self.clock
             .as_ref()

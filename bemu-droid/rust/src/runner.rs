@@ -308,8 +308,22 @@ impl Runner {
         if let Some(hint) = &self.hint {
             hint.report(start.elapsed());
         }
-        let changed = match self.governor.frame(start.elapsed(), crt) {
+        // (the detail of the picture: what a machine at the auto precision gives up first)
+        let motherboard = &mut self.machine.motherboard;
+        let detail = motherboard.precision() == bemu::motherboard::Precision::Auto
+            && motherboard.ticks_forced_by().is_none();
+        let decision = self.governor.frame(start.elapsed(), crt, detail);
+        motherboard.set_fallback(if self.governor.detail_dropped() {
+            bemu::motherboard::Fallback::TooSlow
+        } else {
+            bemu::motherboard::Fallback::None
+        });
+        let changed = match decision {
             Decision::Keep => false,
+            Decision::Detail(kept) => {
+                log::warn!("{:?} a frame: the detail of the picture kept: {kept}", self.governor.average());
+                true
+            }
             Decision::DropCrt => {
                 log::warn!("{:?} a frame with the CRT: the picture raw", self.governor.average());
                 self.machine.config.display = "raw".to_owned();
