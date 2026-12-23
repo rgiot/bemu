@@ -239,11 +239,18 @@ fn int_is_looked_at_one_t_state_more_after_a_write() {
     assert_eq!(last_t_of_int(&[0x77]), 7);
     // PUSH HL: 11, and wait states in its two writes (the second one's T3 is T-state 14)
     assert_eq!(last_t_of_int(&[0xe5]), 15);
-    // LD (IX+5),A: 19
+    // LD (nn),HL through ED: 20, and a wait state in three of its cycles: its second write's
+    // T3 is T-state 22
+    assert_eq!(last_t_of_int(&[0xed, 0x63, 0x10, 0x80]), 23);
+    // LD (IX+5),A and LD A,(IX+5): 19 both, a write and a read ending on the same T-state.
+    // The indexed instructions are left out of the rule (Shaker DI A on a CRTC 1)
     let stored = last_t_of_int(&[0xdd, 0x77, 0x05]);
-    // LD A,(IX+5): 19 as well, ending on a read
     let loaded = last_t_of_int(&[0xdd, 0x7e, 0x05]);
-    assert_eq!(stored, loaded + 1);
+    assert_eq!(stored, loaded);
+    // SET 0,(IX+5): 23, left out too
+    assert_eq!(last_t_of_int(&[0xdd, 0xcb, 0x05, 0xc6]), 26);
+    // SET 0,(HL): 15, its write's T3 is T-state 14
+    assert_eq!(last_t_of_int(&[0xcb, 0xc6]), 15);
 }
 
 /// The instruction after an EI is run whatever /INT does, a write's extra T-state included.
