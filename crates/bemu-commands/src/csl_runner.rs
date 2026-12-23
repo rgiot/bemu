@@ -1372,10 +1372,8 @@ impl CslRunner {
     /// One instruction, then whatever it made happen: due key events and SSM
     /// requests. Returns the SSM codes it raised.
     fn step(&mut self) -> Vec<u16> {
-        let monitor = &mut self.monitor;
-        self.motherboard
-            .execute_next_opcode_with_video(|(rgb, sync)| monitor.receive(rgb, sync));
-        if let Some(frame) = self.monitor.take_frame() {
+        // (the instruction runs in the monitor's own code: no call per tick through `dyn`)
+        if let Some(frame) = self.monitor.step(&mut self.motherboard) {
             self.last_frame = Some(frame);
             self.new_frame = true;
         }
