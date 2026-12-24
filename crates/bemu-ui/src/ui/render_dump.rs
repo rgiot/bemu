@@ -55,7 +55,7 @@ fn dump_after(dir: &std::path::Path, name: &str, gui: &mut Gui, view: View, targ
             let egui::TextureId::Managed(id) = id else { continue };
             for delta in deltas.iter() {
             let egui::ImageData::Color(image) = &delta.image;
-            let [w, h] = image.size;
+            let [w, h] = image.resolution();
             let entry = textures.entry(*id).or_insert_with(|| (w, h, vec![0; w * h * 4]));
             let [x0, y0] = delta.pos.unwrap_or([0, 0]);
             if delta.pos.is_none() {
@@ -63,7 +63,7 @@ fn dump_after(dir: &std::path::Path, name: &str, gui: &mut Gui, view: View, targ
             }
             for y in 0..h {
                 for x in 0..w {
-                    let c = image.pixels[y * w + x];
+                    let c = image.pixels()[y * w + x];
                     let at = ((y0 + y) * entry.0 + x0 + x) * 4;
                     entry.2[at..at + 4].copy_from_slice(&c.to_array());
                 }

@@ -1044,7 +1044,7 @@ mod tests {
     use bemu_debug_server::debug_server::DebugServer;
     use bemu_core::motherboard::Motherboard;
 
-    /// egui 0.37 has no fonts unless `default_fonts` is on: every character of the interface was a
+    /// egui (since 0.37) has no fonts unless `default_fonts` is on: every character of the interface was a
     /// square.
     #[test]
     fn the_interface_has_its_fonts() {

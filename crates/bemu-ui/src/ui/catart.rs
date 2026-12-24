@@ -91,7 +91,7 @@ impl CatArt {
             }
             Some(Ok(texture)) => {
                 // a row of the picture is a scanline: twice as tall as a pixel is wide
-                let size = texture.size_vec2() * egui::vec2(1.0, 2.0);
+                let size = texture.resolution_vec2() * egui::vec2(1.0, 2.0);
                 let scale = (ui.available_width() / size.x)
                     .min(ui.available_height() / size.y)
                     .max(0.1);

@@ -29,8 +29,8 @@ bemu-ext-multiface = { path = "../bemu-ext-multiface", optional = true }
 bemu-ext-booster = { path = "../bemu-ext-booster", optional = true }
 bemu-ext-dandanator = { path = "../bemu-ext-dandanator", optional = true }
 bemu-ext-willy = { path = "../bemu-ext-willy", optional = true }
-egui = { version = "0.37", features = ["default_fonts"] }
-egui-wgpu = { version = "0.37", default-features = false }
+egui = { version = "0.38.1", features = ["default_fonts"] }
+egui-wgpu = { version = "0.38.1", default-features = false }
 # the debugger's views: disassembly with NOP costs, the call stack, the CRTC's checks (without its
 # debug adapter: the views only)
 cpclib-dap = { path = "../../../rust.cpcdemotools/cpclib-dap", default-features = false }

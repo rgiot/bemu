@@ -324,7 +324,7 @@ fn picture(disc: &DiscImage, side: u8) -> egui::ColorImage {
                     }
                 }
             };
-            image.pixels[y * PICTURE + x] = colour;
+            image.pixels_mut()[y * PICTURE + x] = colour;
         }
     }
     // the index hole, by the hub at the start of the tracks
@@ -333,7 +333,7 @@ fn picture(disc: &DiscImage, side: u8) -> egui::ColorImage {
         for x in 0..PICTURE {
             let (dx, dy) = (x as f32 - hole.0, y as f32 - hole.1);
             if dx * dx + dy * dy < (0.035 * centre).powi(2) {
-                image.pixels[y * PICTURE + x] = egui::Color32::TRANSPARENT;
+                image.pixels_mut()[y * PICTURE + x] = egui::Color32::TRANSPARENT;
             }
         }
     }

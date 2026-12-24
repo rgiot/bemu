@@ -514,7 +514,7 @@ impl CatalogueView {
             if let Some(texture) = self.screenshot_texture(ctx, &screens) {
                 // the picture's size, enlarged by a whole factor while it fits the pane (a CPC
                 // picture is under 400 points wide), shrunk to the pane when it does not
-                let size = texture.size_vec2();
+                let size = texture.resolution_vec2();
                 let room = ui.available_width();
                 let scale = if room >= size.x { (room / size.x).floor().min(4.0) } else { room / size.x };
                 ui.add(egui::Image::new(&texture).fit_to_exact_size(size * scale));
@@ -642,7 +642,7 @@ impl CatalogueView {
                 }
             };
             if let Some(texture) = texture {
-                ui.add(egui::Image::new(&texture).fit_to_exact_size(texture.size_vec2()));
+                ui.add(egui::Image::new(&texture).fit_to_exact_size(texture.resolution_vec2()));
             }
             let mut submit = false;
             ui.horizontal(|ui| {

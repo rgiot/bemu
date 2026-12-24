@@ -61,7 +61,7 @@ bemu-ext-willy = { path = "crates/bemu-ext-willy", optional = true }
 # the tests build zip archives
 zip = { version = "2", default-features = false, features = ["deflate"] }
 # the menus, the command palette and the debugger's windows (`gui`), in the window and the page
-egui = { version = "0.37", optional = true, features = ["default_fonts"] }
+egui = { version = "0.38.1", optional = true, features = ["default_fonts"] }
 
 # The desktop: terminal monitor, debug server, windows, sound, and cpclib with its defaults.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
@@ -80,7 +80,7 @@ gilrs = { version = "0.11", optional = true }
 wgpu = { version = "30", optional = true, default-features = false, features = ["wgsl", "vulkan"] }
 # `--frontend winit`: a window drawn by the GPU, see src/frontend/winit_gpu.rs
 winit = { version = "0.30", optional = true }
-egui-winit = { version = "0.37", optional = true, default-features = false, features = ["clipboard", "links", "wayland", "x11"] }
+egui-winit = { version = "0.38.1", optional = true, default-features = false, features = ["clipboard", "links", "wayland", "x11"] }
 
 # The minifb window of the desktop binary (no Android backend: bemu-droid draws with wgpu).
 [target.'cfg(not(any(target_arch = "wasm32", target_os = "android")))'.dependencies]
