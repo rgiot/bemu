@@ -765,7 +765,7 @@ mod devices;
 mod disc_editor;
 mod machine;
 mod media;
-pub(crate) use media::SOURCES;
+pub(crate) use media::{PROJECTS, SOURCES};
 mod memory;
 mod sound_video;
 mod tools;

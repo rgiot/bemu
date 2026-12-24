@@ -234,17 +234,28 @@ fn render_dump_on() {
     dump(&dir, "screen", &mut gui, View::Screen, &target, [700.0, 640.0]);
     #[cfg(feature = "assembler")]
     {
-        gui.handle(&HostRequest::OpenSource {
+        gui.handle(&HostRequest::OpenSource { view: View::Assembler, line: None,
             file: "hello.asm".into(),
             text: "\torg &4000\nstart\n\tld a,'!'\n\tcall &BB5A\n\tret\n\n\tjp nowhere\n".into(),
         });
         gui.windows.assembler().assemble_now(&gui.ctx.clone());
         dump_after(&dir, "assembler", &mut gui, View::Assembler, &target, [760.0, 620.0], std::time::Duration::from_secs(3));
+        // a project, one of its targets built
+        let folder = dir.join("project");
+        std::fs::create_dir_all(&folder).unwrap();
+        let project = "- tgt: hello.o\n  dep: hello.asm\n  help: The program\n  cmd: basm hello.asm --header -o $@\n- tgt: wrong.o\n  dep: wrong.asm\n  cmd: basm wrong.asm -o $@\n";
+        std::fs::write(folder.join("bndbuild.yml"), project).unwrap();
+        std::fs::write(folder.join("wrong.asm"), " org &4000\n ld a,\n").unwrap();
+        gui.handle(&HostRequest::OpenSource {
+            view: View::Build, line: None, file: folder.join("bndbuild.yml"), text: project.into(),
+        });
+        gui.handle(&HostRequest::Build { target: "wrong.o".into(), open: false });
+        dump_after(&dir, "build", &mut gui, View::Build, &target, [760.0, 620.0], std::time::Duration::from_secs(3));
         // with cpclib-lsp on the PATH: coloured, its errors underlined
         for theme in [commands::Theme::Dark, commands::Theme::Light] {
             target.2.theme = theme;
             let mut gui = Gui::new();
-            gui.handle(&HostRequest::OpenSource {
+            gui.handle(&HostRequest::OpenSource { view: View::Assembler, line: None,
                 file: "typed.asm".into(),
                 text: "; prints a text\n\torg &4000\nTXT_OUTPUT equ &BB5A\n\nstart\n\tld hl,message\n.loop\n\tld a,(hl)\n\tor a : ret z\n\tcall TXT_OUTPUT\n\tinc hl\n\tjr .loop\n\tld a,\nmessage db \"Hello\",0\n".into(),
             });

@@ -18,6 +18,10 @@ mod chips;
 mod code_views;
 #[cfg(all(feature = "assembler", not(target_arch = "wasm32")))]
 mod assembler;
+#[cfg(all(feature = "assembler", not(target_arch = "wasm32")))]
+mod build;
+#[cfg(all(feature = "assembler", not(target_arch = "wasm32")))]
+mod source_editor;
 mod compare;
 mod find;
 mod csl_log;
@@ -618,14 +622,32 @@ impl Gui {
                 true
             }
             #[cfg(all(feature = "assembler", not(target_arch = "wasm32")))]
-            HostRequest::OpenSource { file, text } => {
-                self.open(ViewKey::of(View::Assembler));
-                self.windows.assembler().set_file(file, text.clone());
+            HostRequest::OpenSource { view, file, text, line } => {
+                self.open(ViewKey::of(*view));
+                if *view == View::Build {
+                    self.windows.build().set_file(file, text.clone(), *line);
+                } else {
+                    self.windows.assembler().set_file(file, text.clone(), *line);
+                }
+                true
+            }
+            #[cfg(all(feature = "assembler", not(target_arch = "wasm32")))]
+            HostRequest::Build { target, open } => {
+                let key = ViewKey::of(View::Build);
+                self.open(key);
+                // the source being typed is part of what is built
+                if self.windows.assembler().source.save_now() {
+                    let ctx = self.view_contexts.get(&key).unwrap_or(&self.ctx).clone();
+                    self.windows.build().build(&ctx, target, *open);
+                } else {
+                    self.notify("The Assembler window's source could not be saved: nothing is built", true);
+                }
                 true
             }
             #[cfg(all(feature = "assembler", not(target_arch = "wasm32")))]
             HostRequest::LanguageServer(program) => {
-                self.windows.assembler().set_server(program);
+                self.windows.assembler().source.set_server(program);
+                self.windows.build().source.set_server(program);
                 true
             }
             HostRequest::SaveFrom { view, id, file } => {
@@ -650,7 +672,7 @@ impl Gui {
                 | HostRequest::Compare { .. }
                 | HostRequest::SaveFrom { .. }
         ) || cfg!(all(feature = "assembler", not(target_arch = "wasm32")))
-            && matches!(request, HostRequest::OpenSource { .. } | HostRequest::LanguageServer(_))
+            && matches!(request, HostRequest::OpenSource { .. } | HostRequest::LanguageServer(_) | HostRequest::Build { .. })
     }
 
     /// The simulated joystick window's current state (stick + fire buttons).
@@ -1717,7 +1739,7 @@ mod tests {
         let mut gui = Gui::new();
         let key = ViewKey::of(View::Assembler);
         let text = " org &8000\nhere\n ld a,&12\n ret\n";
-        gui.handle(&HostRequest::OpenSource { file: "a.asm".into(), text: text.into() });
+        gui.handle(&HostRequest::OpenSource { view: View::Assembler, file: "a.asm".into(), text: text.into(), line: None });
         frame(&mut gui, &target, &mut bus, 0.0);
         gui.windows.assembler().assemble_now(&gui.ctx);
         let mut time = 0.1;

@@ -1,5 +1,5 @@
-//! cpclib-lsp, the CPC sources' language server, as the Assembler window uses it: what each piece
-//! of the source is, and basm's errors while it is typed. The server is the user's own, the
+//! cpclib-lsp, the CPC sources' language server, as the Assembler and Build windows use it: what
+//! each piece of the source is, and basm's or bndbuild's errors while it is typed. The server is the user's own, the
 //! `cpclib-lsp` chosen or of the `PATH`: nothing is downloaded, and without it the source is plain
 //! text.
 
@@ -10,10 +10,25 @@ use std::sync::mpsc::{channel, Receiver, Sender, TryRecvError};
 
 use serde_json::{json, Value};
 
-const PROGRAM: &str = if cfg!(windows) { "cpclib-lsp.exe" } else { "cpclib-lsp" };
-
 /// The longest message read (a server gone wrong).
 const LONGEST: usize = 64 << 20;
+
+/// What the source is written in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Language {
+    Basm,
+    Bndbuild,
+}
+
+impl Language {
+    /// Its name in the protocol, and the address of a source with no file.
+    fn names(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Basm => ("basm", "untitled:source.asm"),
+            Self::Bndbuild => ("bndbuild", "untitled:bndbuild.yml"),
+        }
+    }
+}
 
 /// What a piece of the source is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -75,6 +90,7 @@ struct Line {
 /// The server at work on one source.
 pub struct Server {
     child: Child,
+    language: Language,
     to: Sender<Value>,
     from: Receiver<Value>,
     /// The types of the tokens, once the server is ready.
@@ -94,21 +110,26 @@ pub struct Server {
     pub changes: u64,
 }
 
-/// The server of the `PATH`, in its folders only, never the current one; or where `cargo install`
-/// puts it, which a program started from a desktop may not have in its `PATH`.
-pub fn find() -> Option<PathBuf> {
+/// The program `name` of the `PATH`, in its folders only, never the current one; or where `cargo
+/// install` puts it, which a program started from a desktop may not have in its `PATH`.
+pub(crate) fn in_path(name: &str) -> Option<PathBuf> {
     let path = std::env::var_os("PATH").unwrap_or_default();
     let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" });
     std::env::split_paths(&path)
         .chain(home.map(|home| Path::new(&home).join(".cargo").join("bin")))
         .filter(|folder| folder.is_absolute())
-        .map(|folder| folder.join(PROGRAM))
+        .map(|folder| folder.join(format!("{name}{}", std::env::consts::EXE_SUFFIX)))
         .find(|program| program.is_file())
+}
+
+/// The server of the `PATH` (see [`in_path`]).
+pub fn find() -> Option<PathBuf> {
+    in_path("cpclib-lsp")
 }
 
 impl Server {
     /// Start `program`; `wake` is called when it said something.
-    pub fn start(program: &Path, wake: impl Fn() + Send + 'static) -> std::io::Result<Self> {
+    pub fn start(program: &Path, language: Language, wake: impl Fn() + Send + 'static) -> std::io::Result<Self> {
         let mut command = Command::new(program);
         command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
         #[cfg(windows)]
@@ -145,6 +166,7 @@ impl Server {
         });
         let mut server = Self {
             child,
+            language,
             to,
             from,
             legend: None,
@@ -189,9 +211,10 @@ impl Server {
         if self.legend.is_none() {
             return true;
         }
+        let (id, unsaved) = self.language.names();
         let same_file = |uri: &str| match file {
             Some(file) => uri == file_uri(file),
-            None => uri == UNSAVED,
+            None => uri == unsaved,
         };
         match &self.source {
             Some((uri, given)) if same_file(uri) => {
@@ -217,12 +240,12 @@ impl Server {
                     self.problems.clear();
                     self.changes += 1;
                 }
-                let uri = file.map_or_else(|| UNSAVED.to_owned(), file_uri);
+                let uri = file.map_or_else(|| unsaved.to_owned(), file_uri);
                 self.version += 1;
                 self.notify(
                     "textDocument/didOpen",
                     json!({ "textDocument": {
-                        "uri": uri, "languageId": "basm", "version": self.version, "text": text,
+                        "uri": uri, "languageId": id, "version": self.version, "text": text,
                     }}),
                 );
                 self.source = Some((uri, text.to_owned()));
@@ -347,9 +370,6 @@ impl Drop for Server {
         let _ = self.child.wait();
     }
 }
-
-/// The address of a source with no file.
-const UNSAVED: &str = "untitled:source.asm";
 
 fn file_uri(file: &Path) -> String {
     use std::fmt::Write;
@@ -524,7 +544,7 @@ mod test {
     #[ignore = "needs cpclib-lsp on the PATH"]
     fn the_server_reads_a_source() {
         let (woken, wake) = channel();
-        let mut server = Server::start(&find().expect("cpclib-lsp"), move || {
+        let mut server = Server::start(&find().expect("cpclib-lsp"), Language::Basm, move || {
             let _ = woken.send(());
         })
         .unwrap();

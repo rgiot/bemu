@@ -26,7 +26,7 @@ impl Output {
 }
 
 /// `text` without the terminal's colours (`ESC [ ... letter`).
-fn plain(text: &str) -> String {
+pub(crate) fn plain(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut chars = text.chars();
     while let Some(c) = chars.next() {

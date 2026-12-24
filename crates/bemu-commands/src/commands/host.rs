@@ -500,6 +500,8 @@ pub enum View {
     Assembler,
     /// Bytes searched in the memory, and the block the commands work on.
     Find,
+    /// A bndbuild project, its targets built.
+    Build,
 }
 
 /// What a [`View`] is: everything the menus, the interface and the hosts need to know of it.
@@ -550,7 +552,7 @@ impl ViewInfo {
 
 impl View {
     /// Every view, in the order of the Window menu.
-    pub const ALL: [View; 40] = [
+    pub const ALL: [View; 41] = [
         View::Z80,
         View::Stack,
         View::Crtc,
@@ -591,6 +593,7 @@ impl View {
         View::Compare,
         View::Assembler,
         View::Find,
+        View::Build,
     ];
 
     pub const fn info(self) -> ViewInfo {
@@ -624,6 +627,7 @@ impl View {
             View::Asic => I::debugger("view-asic", "ASIC (CPC+)"),
             View::Screen => I::debugger("view-screen", "Screen memory").resizable(700.0, 640.0),
             View::Compare => I::debugger("view-compare", "Compare states").resizable(760.0, 600.0),
+            View::Build => I::debugger("view-build", "Build").resizable(760.0, 620.0),
             View::Find => I::debugger("view-find", "Find and blocks").resizable(760.0, 520.0),
             View::Assembler => I::debugger("view-assembler", "Assembler").resizable(760.0, 620.0),
             View::Palette => I::debugger("palette-open", "").not_debugger(),
@@ -746,7 +750,9 @@ pub enum HostRequest {
         sna: Vec<u8>,
     },
     /// Open a source (the text of a file) in the Assembler window.
-    OpenSource { file: PathBuf, text: String },
+    OpenSource { view: View, file: PathBuf, text: String, line: Option<usize> },
+    /// Build that target in the Build window (empty: the one chosen there), and open what it makes.
+    Build { target: String, open: bool },
     /// The language server of the Assembler window is that program.
     LanguageServer(PathBuf),
     /// Write to `file` what the command `id` saves of a window: the window gives it.

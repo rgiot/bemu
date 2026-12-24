@@ -190,6 +190,11 @@ fn run_csl(args: &Args, script: &str) {
 }
 
 fn main() {
+    // started by the Build window: this process is bndbuild
+    #[cfg(feature = "assembler")]
+    if let Some(code) = bemu::builder::asked() {
+        std::process::exit(code);
+    }
     let args = parse_args();
     if let Some(script) = &args.csl {
         return run_csl(&args, script);

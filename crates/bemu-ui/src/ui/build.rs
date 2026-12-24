@@ -1,0 +1,275 @@
+//! The Build window: a bndbuild project ([`bemu_commands::builder`]) edited, its targets built, what
+//! one makes opened in the machine. A click on a line that names a place of a source goes to it: in
+//! the Assembler window, or here for the project's own file.
+
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
+
+use bemu_commands::builder::{place, Bndbuild, Job, List, Target};
+use bemu_commands::commands::{Arg, CommandBus, CommandTarget};
+use bemu_commands::language_server::Language;
+
+use super::source_editor::{self, SourceEditor};
+use super::widgets;
+use super::window::{Cx, ViewWindow, VirtualInput};
+
+const EXAMPLE: &str = "- tgt: main.o
+  dep: main.asm
+  help: The program, an AMSDOS binary
+  cmd: basm main.asm --header -o $@
+";
+
+/// The part of the window the source takes; what bndbuild says has the rest.
+const SOURCE: f32 = 0.55;
+
+/// A build asked, or running.
+struct Building {
+    job: Job,
+    target: Option<String>,
+    /// Open what it makes once it is made.
+    open: bool,
+}
+
+pub(super) struct BuildWindow {
+    pub(super) source: SourceEditor,
+    targets: Vec<Target>,
+    list: Option<List>,
+    /// The project whose targets were asked last.
+    listed: Option<(PathBuf, Option<SystemTime>)>,
+    /// The target chosen (empty: the project's default one).
+    target: String,
+    building: Option<Building>,
+    said: Vec<String>,
+    result: Option<Result<String, String>>,
+}
+
+impl Default for BuildWindow {
+    fn default() -> Self {
+        Self {
+            source: SourceEditor::new(Language::Bndbuild, EXAMPLE),
+            targets: Vec::new(),
+            list: None,
+            listed: None,
+            target: String::new(),
+            building: None,
+            said: Vec::new(),
+            result: None,
+        }
+    }
+}
+
+impl BuildWindow {
+    pub(super) fn set_file(&mut self, file: &Path, text: String, line: Option<usize>) {
+        self.source.set_file(file, text);
+        self.source.go = line;
+        self.targets.clear();
+        self.listed = None;
+        self.said.clear();
+        self.result = None;
+    }
+
+    /// Build `target` (empty: the one chosen in the window).
+    pub(super) fn build(&mut self, ctx: &egui::Context, target: &str, open: bool) {
+        if self.building.is_some() {
+            return;
+        }
+        self.said.clear();
+        self.result = None;
+        if !target.is_empty() {
+            target.clone_into(&mut self.target);
+        }
+        let Some(file) = self.source.file.clone() else {
+            self.result = Some(Err("Save the project first: it is built in its folder".into()));
+            return;
+        };
+        if !self.source.save_now() {
+            return;
+        }
+        let target = Some(self.target.clone()).filter(|target| !target.is_empty());
+        let ctx = ctx.clone();
+        let started = Bndbuild::find(self.source.server_program())
+            .and_then(|bndbuild| Job::start(&bndbuild, &file, target.as_deref(), move || ctx.request_repaint()));
+        match started {
+            Ok(job) => self.building = Some(Building { job, target, open }),
+            Err(e) => self.result = Some(Err(e)),
+        }
+    }
+
+    /// Ask the project's targets again when it changed.
+    fn list(&mut self, ctx: &egui::Context) {
+        if let Some(listed) = self.list.as_ref().and_then(List::poll) {
+            self.list = None;
+            match listed {
+                Ok(targets) => self.targets = targets,
+                Err(e) => {
+                    self.targets.clear();
+                    self.said = e.lines().map(str::to_owned).collect();
+                    self.result = Some(Err("The project's targets are not known".into()));
+                }
+            }
+        }
+        let version = self.source.version();
+        if version == self.listed || self.list.is_some() || self.building.is_some() {
+            return;
+        }
+        self.listed = version;
+        if let Some(file) = &self.source.file {
+            let ctx = ctx.clone();
+            self.list = Bndbuild::find(self.source.server_program())
+                .and_then(|bndbuild| List::start(&bndbuild, file, move || ctx.request_repaint()))
+                .ok();
+        }
+    }
+
+    /// Take what the build said, and what it made once it is over.
+    fn follow(&mut self, bus: &mut CommandBus) {
+        let Some(building) = &mut self.building else { return };
+        let end = building.job.poll();
+        self.said.append(&mut building.job.lines);
+        let Some(end) = end else { return };
+        let Building { target, open, .. } = self.building.take().expect("building");
+        let name = target.as_deref().unwrap_or("The default target");
+        self.result = Some(match end {
+            Ok(()) => Ok(format!("{name} is built")),
+            Err(why) => Err(format!("{name} is not built ({why})")),
+        });
+        if open && matches!(self.result, Some(Ok(_))) {
+            let made = self.folder().zip(target.as_deref()).map(|(folder, target)| folder.join(target));
+            match made.filter(|made| made.is_file()) {
+                Some(made) => bus.push_with("file-open", Some(Arg::Text(made.display().to_string()))),
+                None => self.result = Some(Err(format!("{name} is built, but is not a file to open: choose one that is"))),
+            }
+        }
+    }
+
+    fn folder(&self) -> Option<&Path> {
+        self.source.file.as_deref()?.parent()
+    }
+
+    fn bar(&mut self, ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut CommandBus) {
+        ui.horizontal_wrapped(|ui| {
+            widgets::command_button(ui, target, bus, "build-project-open", "Open…");
+            if ui
+                .add_enabled(self.source.file.is_some() && self.source.changed, egui::Button::new("Save"))
+                .on_hover_text("Write the project to its file")
+                .clicked()
+            {
+                self.source.write();
+            }
+            widgets::command_button(ui, target, bus, "build-project-save", "Save as…");
+            ui.separator();
+            ui.label("Target");
+            let shown = if self.target.is_empty() { "Default" } else { &self.target };
+            egui::ComboBox::from_id_salt("build-target").selected_text(shown).show_ui(ui, |ui| {
+                ui.selectable_value(&mut self.target, String::new(), "Default")
+                    .on_hover_text("The project's own choice: its first target");
+                for target in &self.targets {
+                    let mut told = target.help.clone();
+                    if !target.from.is_empty() {
+                        told.push_str(&format!("{}From {}", if told.is_empty() { "" } else { "\n" }, target.from));
+                    }
+                    let choice = ui.selectable_value(&mut self.target, target.name.clone(), &target.name);
+                    if !told.is_empty() {
+                        choice.on_hover_text(told);
+                    }
+                }
+            });
+            let ready = self.building.is_none() && self.source.file.is_some();
+            for (id, label, ready) in [
+                ("build-target", "Build", ready),
+                ("build-target-open", "Build and open", ready && !self.target.is_empty()),
+            ] {
+                let button = ui
+                    .add_enabled(ready, egui::Button::new(label))
+                    .on_hover_text(widgets::command_hover(ui.ctx(), id));
+                let button = if self.source.file.is_none() {
+                    button.on_disabled_hover_text("Save the project first: it is built in its folder")
+                } else {
+                    button.on_disabled_hover_text("Choose the target to open")
+                };
+                if button.clicked() {
+                    bus.push_with(id, Some(Arg::Text(self.target.clone())));
+                }
+            }
+            if let Some(building) = &self.building {
+                if ui.button("Stop").on_hover_text("Stop the build, and what it started").clicked() {
+                    building.job.stop();
+                }
+                ui.spinner();
+            }
+        });
+    }
+
+    fn output(&mut self, ui: &mut egui::Ui, bus: &mut CommandBus) {
+        match &self.result {
+            Some(Ok(told)) => {
+                ui.label(told);
+            }
+            Some(Err(why)) => {
+                widgets::error(ui, why);
+            }
+            None => {
+                let bndbuild = Bndbuild::find(self.source.server_program());
+                ui.weak(bndbuild.map_or_else(|e| e, |bndbuild| format!("Built by {}", bndbuild.told())));
+            }
+        }
+        let lines = self.said.iter().map(|text| {
+            let place = place(text).map(|(file, line)| {
+                let name = format!("{}, line {line}", file.display());
+                ((file, line), name)
+            });
+            (text.as_str(), place)
+        });
+        let Some((file, line)) = source_editor::said(ui, lines) else { return };
+        let file = self.folder().map_or(file.clone(), |folder| folder.join(&file));
+        if self.source.file.as_deref() == Some(&*file) {
+            self.source.go = Some(line);
+        } else {
+            bus.push_with("assembler-open", Some(Arg::Text(format!("{}:{line}", file.display()))));
+        }
+    }
+}
+
+impl ViewWindow for BuildWindow {
+    fn ui(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {
+        let (target, bus, _) = cx.parts();
+        self.follow(bus);
+        self.list(ui.ctx());
+        self.bar(ui, target, bus);
+        self.source.file_row(ui, target, bus);
+        let height = (ui.available_height() * SOURCE).max(80.0);
+        let file = self.source.file.as_deref().and_then(Path::file_name);
+        let lit = self
+            .said
+            .iter()
+            .filter(|_| matches!(self.result, Some(Err(_))))
+            .filter_map(|text| place(text))
+            .filter(|(at, _)| file.is_some() && at.file_name() == file)
+            .map(|(_, line)| line)
+            .collect();
+        ui.allocate_ui(egui::vec2(ui.available_width(), height), |ui| self.source.show(ui, &lit));
+        widgets::rule(ui);
+        self.output(ui, bus);
+    }
+
+    fn file(&mut self, _id: &str, file: &Path) -> Option<Vec<u8>> {
+        Some(self.source.save_as(file))
+    }
+
+    fn closed(&mut self, _input: &mut VirtualInput) {
+        self.source.closed();
+        // a build whose window is closed is over
+        self.building = None;
+    }
+
+    fn save(&self) -> serde_json::Value {
+        let mut saved = serde_json::json!({ "target": self.target });
+        self.source.save(&mut saved);
+        saved
+    }
+
+    fn load(&mut self, saved: &serde_json::Value) {
+        self.source.load(saved);
+        self.target = saved["target"].as_str().unwrap_or_default().to_owned();
+    }
+}

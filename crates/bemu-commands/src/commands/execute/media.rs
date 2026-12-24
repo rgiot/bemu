@@ -190,13 +190,20 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
         }
         "assembler-open" => {
             let arg = arg!(command, "A source to assemble", ArgKind::OpenFile(SOURCES));
-            let (name, bytes) = arg.bytes()?;
-            let file = match &arg {
-                Arg::Path(path) => path.clone(),
-                _ => name.into(),
-            };
-            let text = String::from_utf8_lossy(&bytes).into_owned();
-            host(target, HostRequest::OpenSource { file, text })
+            open_source(target, View::Assembler, arg)
+        }
+        "build-project-open" => {
+            let arg = arg!(command, "A bndbuild project", ArgKind::OpenFile(PROJECTS));
+            open_source(target, View::Build, arg)
+        }
+        "build-project-save" => {
+            let arg = arg!(command, "Save the project", ArgKind::SaveFile(PROJECTS, "bndbuild.yml"));
+            save_from(target, View::Build, "build-project-save", &arg)
+        }
+        "build-target" | "build-target-open" => {
+            let arg = arg!(command, "The target to build (empty: the one chosen in the Build window)", ArgKind::Text);
+            let open = command.id == "build-target-open";
+            host(target, HostRequest::Build { target: arg.text().trim().to_owned(), open })
         }
         "assembler-save" => {
             let arg = arg!(command, "Save the source", ArgKind::SaveFile(SOURCES, "source.asm"));
@@ -513,6 +520,29 @@ pub(super) fn start_program(
     )
 }
 
+/// The files of bndbuild's projects.
+pub(crate) const PROJECTS: &[&str] = &["yml", "yaml", "bnd", "build"];
+
+/// A source or a project shown in `view`: a file, `file:12` at its line 12.
+fn open_source(target: &mut dyn CommandTarget, view: View, arg: Arg) -> CommandResult {
+    let (mut arg, mut line) = (arg, None);
+    if let Arg::Text(text) = &arg {
+        let at = text.rsplit_once(':').and_then(|(file, line)| Some((file, line.parse().ok().filter(|line| *line > 0)?)));
+        if let Some((file, number)) = at.filter(|_| !std::path::Path::new(text).exists()) {
+            line = Some(number);
+            arg = Arg::Text(file.to_owned());
+        }
+    }
+    let (name, bytes) = arg.bytes()?;
+    let file = match &arg {
+        Arg::Path(path) => path.clone(),
+        Arg::Text(path) => path.into(),
+        _ => name.into(),
+    };
+    let text = String::from_utf8_lossy(&bytes).into_owned();
+    host(target, HostRequest::OpenSource { view, file, text, line })
+}
+
 /// What the command `id` saves of a window, written to the file asked.
 fn save_from(target: &mut dyn CommandTarget, view: View, id: &'static str, arg: &Arg) -> CommandResult {
     host(target, HostRequest::SaveFrom { view, id, file: arg.text().into() })
@@ -602,14 +632,20 @@ pub(super) fn state(id: &str, cx: &StateCx) -> Option<CommandState> {
         ),
         "tools-disc-catalog" => CommandState::enabled(true),
         "tools-disc-convert" => CommandState::enabled(true),
-        "assembler-open" => CommandState::enabled(target.can(&HostRequest::OpenSource {
+        "assembler-open" | "build-project-open" => CommandState::enabled(target.can(&HostRequest::OpenSource {
+            view: View::Assembler,
             file: PathBuf::new(),
             text: String::new(),
+            line: None,
+        })),
+        "build-target" | "build-target-open" => CommandState::enabled(target.can(&HostRequest::Build {
+            target: String::new(),
+            open: false,
         })),
         "assembler-language-server" => {
             CommandState::enabled(target.can(&HostRequest::LanguageServer(PathBuf::new())))
         }
-        "assembler-save" | "screen-save-picture" | "screen-save-bytes" => {
+        "assembler-save" | "build-project-save" | "screen-save-picture" | "screen-save-bytes" => {
             CommandState::enabled(target.can(&HostRequest::SaveFrom {
                 view: View::Screen,
                 id: "",

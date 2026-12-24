@@ -139,6 +139,7 @@ pub fn file_picker(id: &str) -> Option<&'static [&'static str]> {
     const DISCS: &[&str] = &["dsk", "hfe", "zip", "7z", "rar", "gz"];
     const ROMS: &[&str] = &["rom", "bin"];
     const SOURCES: &[&str] = execute::SOURCES;
+    const PROJECTS: &[&str] = execute::PROJECTS;
     Some(match id {
         "drive-a-select-disc" | "drive-a-insert-no-autorun" | "drive-b-select-disc" | "tools-disc-catalog" => DISCS,
         "tools-disc-convert" => &["dsk", "hfe"],
@@ -151,6 +152,7 @@ pub fn file_picker(id: &str) -> Option<&'static [&'static str]> {
         "config-load" => &["json"],
         "csl-load" => &["csl"],
         "assembler-open" => SOURCES,
+        "build-project-open" => PROJECTS,
         "symbols-load" => &["sym", "lst", "txt", "asm"],
         "printer-select-rom" | "m4-select-rom" => ROMS,
         "willy-s2p-select-soundfont" => &["sf2"],
@@ -163,7 +165,8 @@ pub fn file_picker(id: &str) -> Option<&'static [&'static str]> {
 /// Whether the command `id` does not exist in this build, so that no menu, nor the palette, shows it
 /// (the online catalogues and the assemblers are not on the web, nor without their feature).
 pub fn absent(id: &str) -> bool {
-    if matches!(id, "view-assembler" | "assembler-open" | "assembler-save" | "assembler-language-server") {
+    if matches!(id, "view-assembler" | "assembler-open" | "assembler-save" | "assembler-language-server"
+        | "view-build" | "build-project-open" | "build-project-save" | "build-target" | "build-target-open") {
         return !cfg!(all(feature = "assembler", not(target_arch = "wasm32")));
     }
     matches!(id, "demozoo-open" | "pouet-open" | "cpc-power-open" | "cpc-rulez-open")

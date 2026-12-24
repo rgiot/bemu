@@ -448,6 +448,16 @@ With cpclib-lsp (cpclib's language server, installed apart) on the `PATH`, in `~
 where "Choose cpclib-lsp" says, the source is in colours, and basm's errors and warnings are
 underlined while it is typed, told when the line is hovered.
 
+The Build window (Debug > Code and memory > Build, desktop only) has a bndbuild project
+(`bndbuild.yml`, `*.bnd`, `*.build`): its text, with cpclib-lsp's colours and errors as in the
+Assembler window, and its targets, each with the help its rule gives. "Build" makes the target chosen,
+or the project's default one, in the project's folder, once what was changed in the Build and Assembler
+windows is saved; "Build and open" then opens the file it made in the machine, as File > Open file does: a
+disc, a snapshot, a cartridge, an AMSDOS file. "Stop" ends the build and what it started. A message that
+names a line of a source opens it in the Assembler window when clicked. The build runs in a program of
+its own: the `bndbuild` of the `PATH` or of `~/.cargo/bin`, else cpclib-lsp, else bemu itself. A file
+another program writes is read again, unless it was changed here too: only "Save" then writes over it.
+
 The Find and blocks window (Debug > Code and memory > Find and blocks) looks for bytes in the 64K as a
 paging shows them: `3E ?? CD`, `??` being any byte; a word after `&`, its low byte first (`&BB5A`);
 a text between quotes, in any case or whatever its bit 7. Each place found opens in the Memory or

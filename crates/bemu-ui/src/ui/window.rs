@@ -201,6 +201,8 @@ pub(crate) fn new_window(view: View, copy: u8) -> Box<dyn ViewWindow> {
         View::Find => Box::<super::find::FindWindow>::default(),
         #[cfg(all(feature = "assembler", not(target_arch = "wasm32")))]
         View::Assembler => Box::<super::assembler::AssemblerWindow>::default(),
+        #[cfg(all(feature = "assembler", not(target_arch = "wasm32")))]
+        View::Build => Box::<super::build::BuildWindow>::default(),
         View::Disassembly => Box::new(Disassembly {
             id: format!("disassembly-{copy}"),
             window: DisassemblyWindow::default(),
@@ -281,6 +283,13 @@ impl Windows {
     pub(super) fn assembler(&mut self) -> &mut super::assembler::AssemblerWindow {
         let window: &mut dyn Any = self.get(ViewKey::of(View::Assembler));
         window.downcast_mut().expect("the Assembler window")
+    }
+
+    /// The Build window (made when it first opens).
+    #[cfg(all(feature = "assembler", not(target_arch = "wasm32")))]
+    pub(super) fn build(&mut self) -> &mut super::build::BuildWindow {
+        let window: &mut dyn Any = self.get(ViewKey::of(View::Build));
+        window.downcast_mut().expect("the Build window")
     }
 
     /// The settings of the windows made so far (open or closed since), for a workspace.
