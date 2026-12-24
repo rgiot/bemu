@@ -685,6 +685,10 @@ impl Memory {
         self.cartridge.as_ref()
     }
 
+    pub fn cartridge_mut(&mut self) -> Option<&mut crate::asic::Cartridge> {
+        self.cartridge.as_mut()
+    }
+
     /// The cartridge in the slot, not the system one.
     pub fn inserted_cartridge(&self) -> Option<&crate::asic::Cartridge> {
         self.cartridge.as_ref().filter(|_| !self.system_cartridge)

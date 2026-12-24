@@ -57,6 +57,9 @@ async function scriptOf(item, crtc) {
   return { text: `${lines.join('\n')}\n`, dir: '' };
 }
 
+/** What keeps the note on the precision up to date while the tab is shown. */
+let noteTimer;
+
 export async function enter(panel) {
   const select = panel.querySelector('#validation-item');
   const crtcLabel = panel.querySelector('#validation-crtc-label');
@@ -97,15 +100,22 @@ export async function enter(panel) {
 
   const picked = () => items[Number(select.value)] ?? null;
 
-  /** Says so when the machine is not at the 4 MHz asked for: what is plugged in it needs every tick. */
+  /**
+   * Says so when the machine is not stepped as the menu reads: what is plugged in it needs every
+   * tick, or `auto` gave up the picture's detail to keep up.
+   */
   function showPrecision() {
-    const emu = currentEmulator();
-    const kept = precision.value === 'nop' ? /^ga \((.+)\)$/.exec(emu?.precision ?? '') : null;
+    const shown = currentEmulator()?.precision ?? '';
+    const kept = /^ga \((.+)\)$/.exec(shown);
     const what = { card: 'expansion card', RAM: '4 MB RAM card', printer: 'printer', device: 'joystick port device' };
-    precisionNote.hidden = !kept;
-    precisionNote.textContent = kept
-      ? `This machine stays at 16 MHz: its ${what[kept[1]] ?? kept[1]} is stepped on every tick.`
-      : '';
+    let note = '';
+    if (precision.value !== 'ga' && kept) {
+      note = `This machine stays at 16 MHz: its ${what[kept[1]] ?? kept[1]} is stepped on every tick.`;
+    } else if (shown === 'auto, too slow') {
+      note = 'This computer does not keep up with every detail of the picture: the machine is stepped at 4 MHz for now.';
+    }
+    precisionNote.hidden = !note;
+    if (precisionNote.textContent !== note) precisionNote.textContent = note;
   }
 
   function describe(item) {
@@ -180,7 +190,7 @@ export async function enter(panel) {
   panel.querySelector('#validation-restart').onclick = () => { unlockAudio(); run(); };
   panel.querySelector('#validation-fullscreen').onclick = () => currentEmulator()?.fullscreen();
   display.onchange = () => currentEmulator()?.setDisplay(display.value);
-  // 16 MHz or 4 MHz: the machine runs on, stepped the other way from its next instruction
+  // 16 MHz, 4 MHz or auto: the machine runs on, stepped the other way from its next instruction
   precision.onchange = async () => {
     await currentEmulator()?.setPrecision(precision.value);
     showPrecision();
@@ -193,6 +203,9 @@ export async function enter(panel) {
   if (picked()) await run();
   else describe(null);
   showPrecision();
+  // (auto falls back, and comes back, as the machine runs)
+  clearInterval(noteTimer);
+  noteTimer = setInterval(showPrecision, 1000);
 }
 
-export function leave() {}
+export function leave() { clearInterval(noteTimer); }

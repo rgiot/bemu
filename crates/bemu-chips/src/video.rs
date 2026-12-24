@@ -579,6 +579,21 @@ pub trait VideoChips:
     #[inline]
     fn shortcut_ga_character(&mut self, _permit: Shortcuts, _bytes: (Option<u8>, Option<u8>)) {}
 
+    /// Whether pixels under the border may be shown (the soft scroll of an ASIC), so that
+    /// [`Self::shortcut_ga_under_border`] is to be told of them.
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline(always)]
+    fn shortcut_shows_under_border(&self, _permit: Shortcuts) -> bool {
+        false
+    }
+
+    /// The two bytes under the character given last, all of it border (see
+    /// `ga40010::Ga::shortcut_under_border`).
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    fn shortcut_ga_under_border(&mut self, _permit: Shortcuts, _bytes: (u8, u8)) {}
+
     /// The halves of that character whose DISPEN moved before the Gate Array took their byte,
     /// given again. See `ga40010::Ga::shortcut_bytes_again`.
     ///
@@ -596,14 +611,6 @@ pub trait VideoChips:
     /// inside the chip (the ASICs, see `asic_sync`): it then moves with the CRTC's character,
     /// before any clock of the Gate Array.
     const VSYNC_GATED_BY_CRTC: bool = false;
-
-    /// Whether that picture, its detail kept ([`Self::keep_picture_detail`]), is the one of
-    /// the ticks on this part: a board set to follow the ticks wherever its short cuts do
-    /// not (`bemu_core`'s `Precision::Auto`) then takes them. Said of a part once its
-    /// pictures were compared with the ticks' (the scripts of `validation`, Shaker's modules
-    /// on each CRTC, `tests/precision.rs`): not of the CPC+, where a mode taken inside the
-    /// display and a soft scroll written inside a line are not followed.
-    const SHORTCUTS_WITH_DETAIL_ARE_THE_TICKS: bool = false;
 
     /// See `ga40010::Ga::keep_detail`.
     #[inline]
@@ -629,6 +636,15 @@ pub trait VideoChips:
     #[inline(always)]
     fn shortcut_asic_is_idle(&self, _permit: Shortcuts) -> bool {
         true
+    }
+
+    /// Whether the DMA of the CPC+'s ASIC drives the PSG in the microsecond that comes (see
+    /// `asic::Asic::shortcut_dma_loads_next`). The other boards have no such thing.
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline(always)]
+    fn shortcut_asic_dma_loads_next(&self, _permit: Shortcuts) -> bool {
+        false
     }
 
     /// The CPC+'s ASIC counts the read of data the Z80 has on its pins, if any, as its Gate
@@ -676,6 +692,13 @@ pub trait VideoChips:
     /// `asic::Asic::watch_io` and `asic::Asic::watch_bus`).
     #[inline]
     fn watch_z80_clock(&mut self, _cpu: &crate::z80::Z80) {}
+
+    /// [`Self::watch_z80_clock`] on a Z80's clock of a quiet quarter of a microsecond (see
+    /// `asic::Asic::shortcut_watch_memory`).
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline(always)]
+    fn shortcut_watch_z80_clock(&mut self, _permit: Shortcuts, _cpu: &crate::z80::Z80) {}
 
     /// The ASIC samples its Gate Array's interrupt request while the Z80 is not acknowledging
     /// one (see `asic::Asic::note_ga_interrupt`).
@@ -807,7 +830,8 @@ macro_rules! picture_by_characters {
             last: Option<(Option<u8>, Option<u8>)>,
             until_given: usize,
         ) {
-            self.ga.shortcut_take_over(permit, last, until_given);
+            let beam = $beam(&self.crtc);
+            self.ga.shortcut_take_over(permit, last, beam, until_given);
         }
 
         // SHORTCUT: only at the precision of a NOP, never on the ticks.
@@ -1014,7 +1038,6 @@ impl<K: GaKind, C: DiscreteCrtc> VideoChips for Discrete<K, C> {
     const IS_ASIC: bool = false;
     parts!();
 
-    const SHORTCUTS_WITH_DETAIL_ARE_THE_TICKS: bool = true;
     picture_by_characters!(discrete_sync, no_wire_inside, no_beam, shortcut_no_data_read);
 
     fn state_without_pixels(&self) -> Vec<u8> {
@@ -1063,7 +1086,6 @@ impl VideoChips for CostDownAsic {
     type PpiKind = crate::ppi::I8255;
     const IS_ASIC: bool = true;
     parts!();
-    const SHORTCUTS_WITH_DETAIL_ARE_THE_TICKS: bool = true;
     const VSYNC_GATED_BY_CRTC: bool = true;
 
     picture_by_characters!(gated_sync, no_wire_inside, no_beam, shortcut_no_data_read);
@@ -1173,6 +1195,12 @@ impl VideoChips for PlusAsic {
 
     // SHORTCUT: only at the precision of a NOP, never on the ticks.
     #[inline(always)]
+    fn shortcut_asic_dma_loads_next(&self, permit: Shortcuts) -> bool {
+        self.asic.shortcut_dma_loads_next(permit)
+    }
+
+    // SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline(always)]
     fn shortcut_watch_ga_interrupt(&mut self, _permit: Shortcuts, int_n: bool) {
         self.asic.note_ga_interrupt(!int_n);
     }
@@ -1234,6 +1262,32 @@ impl VideoChips for PlusAsic {
             if self.asic.z80_writes_memory() {
                 plus.video.cpu_data_access(None);
             }
+        }
+    }
+
+    // SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline(always)]
+    fn shortcut_shows_under_border(&self, permit: Shortcuts) -> bool {
+        self.ga.plus().is_some_and(|plus| plus.shortcut_scrolls(permit))
+    }
+
+    // SHORTCUT: only at the precision of a NOP, never on the ticks.
+    fn shortcut_ga_under_border(&mut self, permit: Shortcuts, bytes: (u8, u8)) {
+        self.ga.shortcut_under_border(permit, bytes);
+    }
+
+    // SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline(always)]
+    fn shortcut_watch_z80_clock(&mut self, permit: Shortcuts, cpu: &crate::z80::Z80) {
+        let Some(plus) = self.ga.plus_mut() else {
+            return;
+        };
+        if self.asic.shortcut_watch_memory(permit, cpu, &plus.video) {
+            if self.asic.z80_writes_memory() {
+                plus.video.cpu_data_access(None);
+            }
+        } else {
+            self.watch_z80_clock(cpu);
         }
     }
 

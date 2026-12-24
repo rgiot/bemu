@@ -476,6 +476,22 @@ pub struct Args {
     #[arg(long, value_name = "ADDR", requires = "willy_s2p", help_heading = EXPANSIONS)]
     pub willy_s2p_at: Option<String>,
 
+    /// A C4CPC in the cartridge slot (the machine is a 6128+ unless --model names another CPC+):
+    /// the folder is its micro SD card, its cartridges in _C4CPC/0 to _C4CPC/F.
+    #[arg(long, value_name = "FOLDER", conflicts_with = "cart", help_heading = EXPANSIONS)]
+    pub c4cpc: Option<String>,
+
+    /// The slot the C4CPC's four switches choose, 0 to F (F, where its menu is, or else the first
+    /// slot filled).
+    #[arg(long, value_name = "SLOT", requires = "c4cpc", value_parser = parse_slot, help_heading = EXPANSIONS)]
+    pub c4cpc_switches: Option<u8>,
+
+    /// A PicoGX in the cartridge slot (the machine is a 6128+ unless --model names another CPC+):
+    /// the folder is its micro SD card. Its firmware, which has the menu, is
+    /// downloaded there when no .uf2 file is.
+    #[arg(long, value_name = "FOLDER", conflicts_with_all = ["cart", "c4cpc"], help_heading = EXPANSIONS)]
+    pub picogx: Option<String>,
+
     /// A CPC Dandanator Mini (512K of flash: its romset boots in place of the firmware). Its USB
     /// serial port is not emulated.
     #[arg(long, value_name = "ROMSET", help_heading = EXPANSIONS)]
@@ -660,11 +676,18 @@ pub fn parse_args() -> Args {
     if args.crtc == CrtcType::Crtc3 {
         args.model = args.model.for_crtc(3);
     }
-    if args.cart.is_some() && !args.model.is_plus() {
+    if (args.cart.is_some() || args.c4cpc.is_some() || args.picogx.is_some()) && !args.model.is_plus() {
         // a cartridge needs a CPC+
         args.model = CpcModel::Cpc6128Plus;
     }
     args
+}
+
+fn parse_slot(value: &str) -> Result<u8, String> {
+    u8::from_str_radix(value, 16)
+        .ok()
+        .filter(|slot| *slot < 16)
+        .ok_or_else(|| "a slot from 0 to F".to_owned())
 }
 
 fn parse_ram(value: &str) -> Result<usize, String> {

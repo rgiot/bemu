@@ -1,0 +1,6 @@
+; Logon System, Eerie Forest (2017), CPC+ cartridge: its first 150 seconds.
+csl_version 1.4
+cpc_model 4
+rom_config C 0 '../eerie_forest_logon_system_2017_.zip'
+reset
+wait 153000000

@@ -850,6 +850,9 @@ fn settings_of(args: &Args, sound: bool) -> HostSettings {
     devices.m4_slot = args.m4_slot.unwrap_or(devices.m4_slot);
     devices.m4_wifi = !args.m4_no_wifi;
     devices.albireo = args.albireo.as_ref().map(PathBuf::from);
+    devices.c4cpc = args.c4cpc.as_ref().map(PathBuf::from);
+    devices.c4cpc_switches = args.c4cpc_switches;
+    devices.picogx = args.picogx.as_ref().map(PathBuf::from);
     devices.nova = args.nova.as_ref().map(PathBuf::from);
     devices.dmp2000_prefix = args.dmp2000.clone();
     devices.booster_uart = args.booster_uart.clone();

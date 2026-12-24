@@ -29,6 +29,8 @@ bemu-ext-nova = { path = "../bemu-ext-nova", optional = true }
 bemu-ext-multiface = { path = "../bemu-ext-multiface", optional = true }
 bemu-ext-booster = { path = "../bemu-ext-booster", optional = true }
 bemu-ext-dandanator = { path = "../bemu-ext-dandanator", optional = true }
+bemu-ext-c4cpc = { path = "../bemu-ext-c4cpc", optional = true }
+bemu-ext-picogx = { path = "../bemu-ext-picogx", optional = true }
 bemu-ext-willy = { path = "../bemu-ext-willy", optional = true }
 cpclib = { path = "../../../rust.cpcdemotools/cpclib", default-features = false }
 cpclib-csl = { path = "../../../rust.cpcdemotools/cpclib-csl" }
@@ -74,6 +76,8 @@ ext-nova = ["dep:bemu-ext-nova"]
 ext-multiface = ["dep:bemu-ext-multiface"]
 ext-booster = ["dep:bemu-ext-booster"]
 ext-dandanator = ["dep:bemu-ext-dandanator"]
+ext-c4cpc = ["dep:bemu-ext-c4cpc"]
+ext-picogx = ["dep:bemu-ext-picogx"]
 # the ROMs embedded
 os-unidos = ["bemu-base/os-unidos"]
 os-symbos = ["bemu-base/os-symbos", "dep:zip", "dep:ureq"]

@@ -166,6 +166,15 @@ fn save_devices(target: &dyn CommandTarget) -> serde_json::Map<String, Value> {
             json!({ "romset": romset, "writable": files.dandanator_writable }),
         );
     }
+    if let (true, Some(card)) = (plugged("expansion-c4cpc-toggle"), &files.c4cpc) {
+        devices.insert(
+            "c4cpc".to_owned(),
+            json!({ "folder": path(card), "switches": files.c4cpc_switches }),
+        );
+    }
+    if let (true, Some(card)) = (plugged("expansion-picogx-toggle"), &files.picogx) {
+        devices.insert("picogx".to_owned(), json!(path(card)));
+    }
     if let (true, Some((rom, _))) = (plugged("expansion-multiface-toggle"), &files.multiface) {
         devices.insert("multifaceRom".to_owned(), json!(rom));
     }
@@ -193,7 +202,7 @@ fn save_devices(target: &dyn CommandTarget) -> serde_json::Map<String, Value> {
 /// The jumpers and the files of the cards that `devices` names, before the cards are plugged
 /// by their radio items and switches (which plug them with what the settings say): the
 /// Booster's link and files, Willy's bases, the M4's ROM, slot and WiFi, the Dandanator
-/// writable or not. Left out: as by default.
+/// writable or not, the C4CPC's switches. Left out: as by default.
 fn load_device_settings(target: &mut dyn CommandTarget, devices: &Value, notes: &mut Vec<String>) {
     let Some(now) = target.settings().map(|s| s.devices.clone()) else {
         return;
@@ -207,6 +216,7 @@ fn load_device_settings(target: &mut dyn CommandTarget, devices: &Value, notes: 
         m4_slot: m4["slot"].as_u64().and_then(|slot| u8::try_from(slot).ok()).unwrap_or(defaults.m4_slot),
         m4_wifi: m4["wifi"].as_bool().unwrap_or(defaults.m4_wifi),
         dandanator_writable: devices["dandanator"]["writable"].as_bool().unwrap_or(false),
+        c4cpc_switches: devices["c4cpc"]["switches"].as_u64().and_then(|slot| u8::try_from(slot).ok()),
         booster_uart: text(&booster["uart"]),
         booster_eeprom: file(&booster["eeprom"]),
         booster_flash: file(&booster["flash"]),
@@ -300,6 +310,7 @@ fn load_devices(target: &mut dyn CommandTarget, devices: &Value, notes: &mut Vec
     let (albireo, m4, nova) = (file("albireo"), devices["m4"]["folder"].as_str(), file("nova"));
     let printer = devices["dmp2000"]["prefix"].as_str();
     let romset = devices["dandanator"]["romset"].as_str();
+    let (c4cpc, picogx) = (devices["c4cpc"]["folder"].as_str(), file("picogx"));
     let soundfont = devices["willy"]["s2pSoundfont"].as_str();
     let printer_now = target.settings().and_then(|s| s.devices.dmp2000_prefix.clone());
     // what is left out is unplugged first: the M4 and the Albireo decode the same ports
@@ -310,6 +321,8 @@ fn load_devices(target: &mut dyn CommandTarget, devices: &Value, notes: &mut Vec
         // another prefix: the printer is plugged again with it
         ("expansion-dmp2000-toggle", "expansion-dmp2000-toggle", printer != printer_now.as_deref()),
         ("expansion-dandanator-toggle", "dandanator-eject", romset.is_none()),
+        ("expansion-c4cpc-toggle", "c4cpc-remove", c4cpc.is_none()),
+        ("expansion-picogx-toggle", "picogx-remove", picogx.is_none()),
         ("willy-s2p-toggle", "willy-s2p-toggle", soundfont.is_none()),
     ];
     for (card, unplug, left_out) in unplugged {
@@ -344,6 +357,11 @@ fn load_devices(target: &mut dyn CommandTarget, devices: &Value, notes: &mut Vec
     }
     if let Some(romset) = romset.filter(|romset| found(romset, notes)) {
         run(target, "dandanator-select-romset", Some(Arg::Path(romset.into())), romset, notes);
+    }
+    for (id, card) in [("c4cpc-select-folder", c4cpc), ("picogx-select-folder", picogx)] {
+        if let Some(card) = card.filter(|card| found(card, notes)) {
+            run(target, id, Some(Arg::Path(card.into())), card, notes);
+        }
     }
     if let Some(soundfont) = soundfont.filter(|soundfont| found(soundfont, notes)) {
         let arg = Some(Arg::Path(soundfont.into()));
@@ -919,6 +937,40 @@ mod tests {
         assert!(state("booster-none", &fresh).checked);
     }
 
+    /// The cartridges with an SD card come back in the slot, with their folder and switches.
+    #[cfg(all(feature = "ext-c4cpc", feature = "ext-picogx"))]
+    #[test]
+    fn the_cartridges_with_a_card_come_back() {
+        let card = std::env::temp_dir().join(format!("bemu-cartridge-cards-{}", std::process::id()));
+        for slot in ["0", "3"] {
+            let folder = card.join("_C4CPC").join(slot);
+            std::fs::create_dir_all(&folder).unwrap();
+            std::fs::write(folder.join("top.bin"), [0x18, 0xfe]).unwrap();
+        }
+        // (a firmware there: none is downloaded)
+        std::fs::write(card.join("firmware.uf2"), b"").unwrap();
+        let mut host = Host::new();
+        let insert = |host: &mut Host, id| {
+            Command::with_arg(id, Arg::Path(card.clone())).unwrap().execute(host).unwrap_or_else(|e| panic!("{id}: {e}"))
+        };
+        insert(&mut host, "c4cpc-select-folder");
+        Command::with_arg("c4cpc-set-switches", Arg::Text("3".into())).unwrap().execute(&mut host).unwrap();
+        let (notes, mut fresh) = round_trip(&mut host);
+        assert_eq!(notes, Vec::<String>::new());
+        let c4cpc = fresh.motherboard().cartridge_device::<bemu_ext_c4cpc::c4cpc::C4Cpc>().unwrap();
+        assert_eq!((c4cpc.card(), c4cpc.switches()), (card.as_path(), 3));
+        // the other one, in its place
+        insert(&mut host, "picogx-select-folder");
+        let (notes, picogx) = round_trip(&mut host);
+        assert_eq!(notes, Vec::<String>::new());
+        assert!(state("expansion-picogx-toggle", &picogx).checked);
+        assert!(!state("expansion-c4cpc-toggle", &picogx).checked);
+        // the defaults: taken out
+        load_part(&mut fresh, &json!({}), Part::Machine).unwrap();
+        assert!(!state("expansion-c4cpc-toggle", &fresh).checked);
+        std::fs::remove_dir_all(&card).unwrap();
+    }
+
     /// A configuration file is the machine and the display: it leaves the host's own
     /// preferences as they are (the sound, the interface, the debug server).
     #[test]
@@ -953,6 +1005,8 @@ mod tests {
         "printer-realtime-toggle",
         "expansion-dandanator-toggle",
         "dandanator-writable-toggle",
+        "expansion-c4cpc-toggle",
+        "expansion-picogx-toggle",
         "willy-s2p-toggle",
         "rom-set-orgams",
         "rom-set-unidos",

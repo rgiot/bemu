@@ -165,8 +165,9 @@ fn status_bar_dump_on() {
     let Ok(dir) = std::env::var("BEMU_UI_DUMP") else { return };
     let dir = std::path::PathBuf::from(dir);
     let size = [1700.0, 40.0];
-    let machines: [(&str, fn(&mut MotherboardBuilder), Precision, Fallback); 5] = [
+    let machines: [(&str, fn(&mut MotherboardBuilder), Precision, Fallback); 6] = [
         ("status_auto", |_| {}, Precision::Auto, Fallback::None),
+        ("status_auto_plus", |builder| drop(builder.set_model(bemu_core::motherboard::CpcModel::Cpc6128Plus)), Precision::Auto, Fallback::None),
         ("status_auto_too_slow", |_| {}, Precision::Auto, Fallback::TooSlow),
         ("status_ga", |_| {}, Precision::Ga, Fallback::None),
         ("status_nop", |_| {}, Precision::Nop, Fallback::None),
@@ -178,15 +179,20 @@ fn status_bar_dump_on() {
         let mut mb = builder.build();
         mb.set_precision(precision);
         mb.set_fallback(fallback);
-        let target = Target(mb, bemu_commands::commands::debugger(), HostSettings::default());
+        let mut target = Target(mb, bemu_commands::commands::debugger(), HostSettings::default());
         let ctx = new_context();
         let mut bus = CommandBus::default();
         let mut textures = Textures::new();
         let mut last = None;
-        for frame in 0..3 {
+        for frame in 0..100 {
+            // (the machine boots meanwhile: the precision part shows how it is stepped)
+            let until = target.0.t_state_counter().value() + 80_000;
+            while target.0.t_state_counter().value() < until {
+                target.0.execute_next_opcode_no_video();
+            }
             let raw = egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(size[0], size[1]))),
-                time: Some(0.3 * f64::from(frame)),
+                time: Some(0.02 * f64::from(frame)),
                 focused: true,
                 ..Default::default()
             };
@@ -814,4 +820,36 @@ fn gallery_on() {
     frames(&mut mb, &mut debugger, 200);
     let target = Target(mb, debugger, HostSettings::default());
     shoot(&mut gui, View::Asic, "asic", &target);
+}
+
+/// The C4CPC's window, with the card `BEMU_C4CPC_CARD` (a folder with `_C4CPC/0` to `F`).
+#[cfg(feature = "ext-c4cpc")]
+#[test]
+#[ignore]
+fn c4cpc_dump() {
+    let (Ok(dir), Ok(card)) = (std::env::var("BEMU_UI_DUMP"), std::env::var("BEMU_C4CPC_CARD")) else {
+        return;
+    };
+    let mut mb = Motherboard::default();
+    mb.change_model("6128plus".parse().unwrap());
+    let c4cpc = bemu_ext_c4cpc::c4cpc::C4Cpc::open(std::path::Path::new(&card)).unwrap();
+    mb.plug_cartridge_device(Box::new(c4cpc)).unwrap();
+    let target = Target(mb, bemu_commands::commands::debugger(), HostSettings::default());
+    dump(dir.as_ref(), "c4cpc", &mut Gui::new(), View::C4Cpc, &target, [400.0, 460.0]);
+}
+
+/// The PicoGX's window, with the card `BEMU_PICOGX_CARD` (a folder).
+#[cfg(feature = "ext-picogx")]
+#[test]
+#[ignore = "writes files: BEMU_UI_DUMP and BEMU_PICOGX_CARD"]
+fn picogx_dump() {
+    let (Ok(dir), Ok(card)) = (std::env::var("BEMU_UI_DUMP"), std::env::var("BEMU_PICOGX_CARD")) else {
+        return;
+    };
+    let mut mb = Motherboard::default();
+    mb.change_model("6128plus".parse().unwrap());
+    let picogx = bemu_ext_picogx::picogx::PicoGx::open(std::path::Path::new(&card)).unwrap();
+    mb.plug_cartridge_device(Box::new(picogx)).unwrap();
+    let target = Target(mb, bemu_commands::commands::debugger(), HostSettings::default());
+    dump(dir.as_ref(), "picogx", &mut Gui::new(), View::PicoGx, &target, [400.0, 460.0]);
 }

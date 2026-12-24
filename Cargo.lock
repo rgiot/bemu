@@ -681,11 +681,13 @@ dependencies = [
  "bemu-display",
  "bemu-ext-albireo",
  "bemu-ext-booster",
+ "bemu-ext-c4cpc",
  "bemu-ext-dandanator",
  "bemu-ext-dmp2000",
  "bemu-ext-m4",
  "bemu-ext-multiface",
  "bemu-ext-nova",
+ "bemu-ext-picogx",
  "bemu-ext-willy",
  "bemu-firmware",
  "bemu-input",
@@ -787,11 +789,13 @@ dependencies = [
  "bemu-display",
  "bemu-ext-albireo",
  "bemu-ext-booster",
+ "bemu-ext-c4cpc",
  "bemu-ext-dandanator",
  "bemu-ext-dmp2000",
  "bemu-ext-m4",
  "bemu-ext-multiface",
  "bemu-ext-nova",
+ "bemu-ext-picogx",
  "bemu-ext-willy",
  "bemu-firmware",
  "bemu-input",
@@ -918,6 +922,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "bemu-ext-c4cpc"
+version = "0.1.0"
+dependencies = [
+ "bemu-chips",
+ "bemu-media",
+]
+
+[[package]]
 name = "bemu-ext-dandanator"
 version = "0.1.0"
 dependencies = [
@@ -984,6 +996,15 @@ dependencies = [
  "bemu-chips",
  "serde",
  "web-time",
+]
+
+[[package]]
+name = "bemu-ext-picogx"
+version = "0.1.0"
+dependencies = [
+ "bemu-chips",
+ "bemu-media",
+ "ureq 2.12.1",
 ]
 
 [[package]]
@@ -1076,11 +1097,13 @@ dependencies = [
  "bemu-debug-server",
  "bemu-ext-albireo",
  "bemu-ext-booster",
+ "bemu-ext-c4cpc",
  "bemu-ext-dandanator",
  "bemu-ext-dmp2000",
  "bemu-ext-m4",
  "bemu-ext-multiface",
  "bemu-ext-nova",
+ "bemu-ext-picogx",
  "bemu-ext-willy",
  "bemu-input",
  "bemu-media",

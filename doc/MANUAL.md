@@ -49,11 +49,11 @@ finely:
 |---|---|---|
 | `ga` | every tick of the Gate Array | the reference |
 | `nop` | by short cuts: the Z80 a T-state at a time, the CRTC's character, the FDC and the PSG once per microsecond, the picture made a character of the CRTC (a NOP's worth, 16 ticks) at a time and sent to the monitor 16 ticks in a row, the chips' pins followed an instruction at a time; the ticks' own code during an I/O cycle and while a sync goes through the CRTC or the Gate Array | the same program, the same sound and the same syncs; the picture of `ga` but where something moves inside a character of the CRTC |
-| `auto` | on a CPC, by the short cuts of `nop`, with the Gate Array's own pixel logic run at 16 MHz for the few ticks a character at a time does not give; on a CPC+, every tick; as `nop` when the host says so | the picture of `ga`; that of `nop` where the host cannot afford more |
+| `auto` | by the short cuts of `nop`, with the Gate Array's own pixel logic run at 16 MHz for the few ticks a character at a time does not give; as `nop` when the host says so | the picture of `ga`; that of `nop` where the host cannot afford more |
 
 `nop` runs the same program as `ga`: after every instruction the two machines have the same
 state, but for what only the Gate Array's pixels read, and gave the monitor the same syncs on the
-same ticks (`tests/precision.rs` on the firmware; `tests/precision_scripts.rs` on the games of
+same ticks, and their sound samples are equal to the bit (`tests/precision.rs` on the firmware; `tests/precision_scripts.rs` on the games of
 `validation/games`, and on the demos of `validation/demos` with
 `cargo test --test precision_scripts -- --ignored`;
 `cargo run --release --example shadow -- script.csl` for a whole script, which counts the frames
@@ -69,16 +69,21 @@ more often than once per microsecond: what it does not follow is what the Gate A
 clock alone tells, the pixel or two where the chip's video control is between two shift
 rates after such a mode, a mode 2 taken or left inside a pixel, a write to the CRTC that
 moves its address in the middle of a character. On a CPC+ the
-ASIC is given the pens of a character at once: its soft scroll and its extended border are
-those of the moment the character is given, and each pen takes the sprite in front of it, its
+ASIC is given the pens of a character at once, and those still on their way are scrolled again
+when a write moves the soft scroll or the extended border inside a line (the pixels the scroll
+brings out from under the left border included); each pen takes the sprite in front of it, its
 palette's colour and the pixels a CPU access to a sprite loses on the tick `ga` does (Roudoudou's
-seven test cartridges have the picture of `ga` on every frame). Of the demos
-of `validation/demos`, 29 scripts have the picture of `ga` on every frame, those of the
-Onescreen Colonies of Vanity among them; Horny Bytes Lovers has it on all but 992 of its 6642 frames and Scroll Factory
-on all but 988 of 7922 (a pixel, or a column of one, on a few lines), and on a 6128 Plus the
-CRTC 3 demo on all but 10 of its 15023 frames (a few pixels of one line), (re)Wired on a fifth
-of its frames only. A 6128 at the BASIC prompt takes 3.7 times fewer
-instructions of the host at `nop` than at `ga`, a 6128 Plus 3.4 times; over the first 50 seconds
+seven test cartridges have the picture of `ga` on every frame). The sound DMA runs in the ASIC's
+microsecond: only a LOAD, which takes the PSG's pins, needs the ticks' own code. Barbar, Eerie
+Forest, (re)Wired, the CRTC 3 demo, Sonic and Prehistorik II have the picture and the sound of
+`ga` throughout their scripts; 108 frames of 8541 of Shaker's module A on a CRTC 3 differ, and
+do not at `auto`. Of the demos
+of `validation/demos`, 31 scripts have the picture of `ga` on every frame, those of the
+Onescreen Colonies of Vanity and (re)Wired on a 6128 Plus among them; Horny Bytes Lovers has it
+on all but 992 of its 6642 frames and Scroll Factory on all but 988 of 7922 (a pixel, or a
+column of one, on a few lines). A 6128 at the BASIC prompt takes 3.7 times fewer
+instructions of the host at `nop` than at `ga`, a 6128 Plus 3.7 times (3.0 to 3.2 times in
+Sonic, the CRTC 3 demo and the test cartridges of the sprites and of the DMA); over the first 50 seconds
 of the four games of `validation/games` (their loading, then pictures of many colours, sound,
 sprites), 3.3 to 3.5 times fewer. What `nop` still does on the ticks' own code is what costs it
 most: the T-states of an I/O cycle from the fall of /IORQ, an interrupt's acknowledge, and the
@@ -97,18 +102,25 @@ in forbid unsafe code, which could make a permit out of nothing. On a 6128 at th
 prompt `ga` takes 9 % fewer instructions of the host than before `nop` existed, with the same
 picture, sound and RAM.
 
-`auto` is `nop` with the detail of the picture kept. On a CPC and on a cost-down CPC it takes
-the same short cuts, and where a mode is taken inside the display it runs the Gate Array's own
+`auto` is `nop` with the detail of the picture kept. It takes the same short cuts, on a CPC, a
+cost-down CPC and a CPC+, and where a mode is taken inside the display it runs the Gate Array's own
 video control and shift register, off the chip, at 16 MHz over the bytes on their way: a few
 ticks, where they are needed. It costs what `nop` costs (a 6128 at the BASIC prompt takes 3.7
-times fewer instructions of the host than at `ga`), and it showed the picture of `ga` on every
+times fewer instructions of the host than at `ga`): even in Horny Bytes Lovers, which needs those
+ticks in 992 of its 6642 frames, they add 0.1 %. It showed the picture of `ga` on every
 frame of the 160 scripts it was compared on: the demos, the games, the test programs and
-Shaker's five modules on each CRTC, 1.3 million frames (those of a CPC+ on the ticks, see below)
-(`cargo run --release --example shadow -- script.csl --precision auto`). On a CPC+ `auto` is
-`ga`: the ASIC's short cuts follow neither a mode taken inside the display nor a soft scroll
-written inside a line. A machine that goes from the short cuts back to the ticks (a card plugged
+Shaker's five modules on each CRTC, 1.3 million frames, 260,000 of them a CPC+'s
+(`cargo run --release --example shadow -- script.csl --precision auto`). A machine that goes from the short cuts back to the ticks (a card plugged
 in, a watch set by a debugger) has the pixels of its next character or two as the ticks last
 left them.
+
+The status bar says how much of an `auto` is `nop`: `auto, 94 % nop` is the share of the Z80's
+T-states, over the last second, that were one step instead of four ticks of the Gate Array. The
+curve beside it is the rest, on the ticks: a column of a pixel for each of the last 100 frames,
+as high as the frame's share. Its top is 25 %, most programs of a CPC needing 1 to 15 %, or 100 %
+once a frame shown is above (the text under the pointer says which). An I/O cycle, a sync edge or an interrupt puts a T-state on the ticks,
+and on a CPC+ a LOAD of the sound DMA. (The ticks its pixels alone are given where a mode is taken inside
+the display are not counted.)
 
 `auto` gives up its detail only because the host says so, and says it:
 
@@ -122,7 +134,7 @@ left them.
 The window starts at `auto`, as do the web page, the Android app and the libretro core
 (`precision` in their settings; a web page changes it on the running machine with
 `setPrecision()`, and the site's validation and light tabs have a menu for it: 16 MHz is `ga`,
-4 MHz is `nop`); a script, a screenshot, a recording made without the window and
+4 MHz is `nop`, and `auto`); a script, a screenshot, a recording made without the window and
 the library's `MotherboardBuilder` start at `ga` (`BEMU_PRECISION` changes that default, for the
 test suites). A CSL script is played at the precision of its host, whatever machine it asks for:
 `--csl` with `--precision` on the command line; in the window and on a web page, the precision
@@ -259,7 +271,8 @@ The cards: the AMX mouse, the Gunstick, the Kempston mouse, the Digiblaster, the
 Multiface II (and its ROM), Willy's OPL3LPT and S2P (their bases, the SoundFont), the Booster
 (its UART and files), the Albireo's USB key, the M4 (its folder, ROM, slot and WiFi), the Nova's
 NVRAM file, the DMP2000 (its printout's prefix, character set and real-time printing), the
-Dandanator (its romset, writable or not), and the upper ROMs fitted by name (Machine > ROMs: a
+Dandanator (its romset, writable or not), the C4CPC (its folder and switches) and the PicoGX (its
+folder), and the upper ROMs fitted by name (Machine > ROMs: a
 file or an embedded one, the sets included). A card is plugged again through its menu command;
 a file that is gone is said in a notification, and the rest comes back.
 
@@ -543,7 +556,9 @@ menu starts with the counter to drag to wind the tape; the drives, each with its
 under its head, the disc's name (`archive.zip#disc.dsk` for a disc of an archive, `[R]` once
 turned over); the speed measured, in a place that keeps its width, in colour when the machine
 does not keep up, whose menu pauses, runs, sets the speed (up to 800 % and the maximum) and
-skips frames when too slow; the precision (`auto`, `ga` or `nop`; `auto, too slow` in colour
+skips frames when too slow; the precision (`ga`, `nop`, or `auto` with how much of the machine
+the short cuts step, `auto, 94 % nop`, and a curve of the rest, see "Precision";
+`auto, too slow` in colour
 while this computer does not keep up with the detail of the picture, `ga (card)`, `ga (RAM)`
 and the like where something forces the ticks), whose menu is Machine > Precision; the monitor and what draws it, whose menu changes the monitor and
 turns the GPU acceleration off (the CPU then draws the picture: `--crt-gpu=false` at start); the
@@ -801,6 +816,52 @@ curl -s http://127.0.0.1:6128/api/z80                          # registers once 
 curl -s -X POST http://127.0.0.1:6128/api/step                 # one instruction
 curl -s -X POST http://127.0.0.1:6128/api/config -d '{"paused":false}'
 ```
+
+## C4CPC
+
+gerald's C4CPC is a cartridge for the 464+, the 6128+ and the GX4000 with 512K of RAM, filled from
+a micro SD card. Here the card is a folder of the computer: `--c4cpc FOLDER`, or File > C4CPC >
+Select SD card folder. A CPC becomes a 6128+.
+
+The card has sixteen slots, its folders `_C4CPC/0` to `_C4CPC/F`, each with files and folders. The
+four switches choose the slot: the cartridge at the top of its folder (a `.cpr`, or else a `.bin`) is
+loaded at power on, or with the cartridge's reset button. `--c4cpc-switches 3` sets them. Without a
+choice it is slot F, where the card it is sold with has its menu, CprSelect, or else the first slot
+that starts something.
+
+File > C4CPC > Window has the four switches, the reset button and a browser of the card, which opens
+on the switches' slot: a click enters a folder or starts a cartridge, without a menu on the card.
+
+Taken out (Machine > Expansions > C4CPC > Plugged) and put back, the C4CPC keeps its card and its
+switches; another cartridge inserted takes its place.
+
+CprSelect works as on the C4CPC: it browses the card, shows the texts and starts any cartridge. It
+talks to the cartridge's microcontroller through the addresses it reads; bemu answers as the
+firmware 1.00.07, for the commands CprSelect uses. bemu comes with neither CprSelect nor any
+other cartridge: they are on the card the C4CPC is sold with, and on CPCWiki.
+
+Snapshots do not keep which cartridge the C4CPC holds, and Debug > Step back does not work with it.
+
+## PicoGX
+
+Rodrik Studio's PicoGX (<https://github.com/Neo2003/PicoGX>) is another cartridge for the 464+, the
+6128+ and the GX4000 filled from a micro SD card, here a folder of the computer: `--picogx FOLDER`,
+or File > PicoGX > Select SD card folder. A CPC becomes a 6128+. The card's folders are as you like.
+
+Its menu is in its firmware, which bemu does not come with: when there is no `.uf2` file at the top
+of the folder, bemu downloads `PicoGX_1.2.3.uf2` there from the project's releases. The cartridge
+starts with the menu, as the real one, and File > PicoGX > Menu goes back to it. Without the
+firmware (no network, a folder that cannot be written), choose a cartridge in
+File > PicoGX > Window, a browser of the card, which works in both cases.
+
+The menu shows the last cartridge started first (until bemu is closed or the PicoGX taken out), and
+with P the text beside a cartridge (`Game.txt` for `Game.cpr`). `PicoGX.cfg` sets its colours, and
+with `AutoFlash` the cartridge started in its place. The cartridges are `.cpr`, `.bin` and `.xpr`
+files, up to 1.5 MB, a program choosing its block of 512K. What a program saves is in the folder
+`saves`, in a file with the cartridge's name.
+
+Not emulated: the `.dsk` and `.cro` files, which are not listed, and the return to the menu when the
+machine is reset. Snapshots and Debug > Step back are as with the C4CPC.
 
 ## Multiface II
 

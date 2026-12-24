@@ -4,6 +4,7 @@
 //! monitor, the sound, the joysticks) opens a menu of its choices: the menus' own items, the recent files first for a
 //! medium.
 
+use super::step_share::StepShare;
 use super::*;
 use bemu_commands::commands::{Arg, CommandBus, CommandTarget};
 
@@ -321,6 +322,14 @@ pub(crate) fn status_bar(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mu
         if mb.has_expansion::<bemu_ext_nova::nova::Nova>() {
             cards.push("Nova");
         }
+        #[cfg(feature = "ext-c4cpc")]
+        if mb.cartridge_device::<bemu_ext_c4cpc::c4cpc::C4Cpc>().is_some() {
+            cards.push("C4CPC");
+        }
+        #[cfg(feature = "ext-picogx")]
+        if mb.cartridge_device::<bemu_ext_picogx::picogx::PicoGx>().is_some() {
+            cards.push("PicoGX");
+        }
         #[cfg(feature = "ext-dandanator")]
         if mb.has_expansion::<bemu_ext_dandanator::dandanator::Dandanator>() {
             cards.push("Dandanator");
@@ -375,21 +384,34 @@ pub(crate) fn status_bar(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mu
 /// How finely the machine is stepped (Machine > Precision), in a place of a fixed width: `auto`,
 /// `ga` or `nop` as chosen, `auto, too slow` in the warning colour while this computer does not
 /// keep up with the detail of the picture, `ga (card)`, `ga (RAM)` and the like where
-/// something forces the ticks. Nothing
-/// that changes within a frame is shown: the text stays. A click for the precisions, the wheel
-/// for the next one.
+/// something forces the ticks. An
+/// auto says how much of the machine the short cuts step (`auto, 94 % nop`, the last second),
+/// with a sparkline of the rest, on the ticks ([`StepShare`]). A click for the precisions, the
+/// wheel for the next one.
 fn precision_part(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut CommandBus) {
     use bemu_core::motherboard::{Fallback, Precision};
     let mb = target.motherboard();
     let shown = mb.precision_shown();
     let forced = mb.ticks_forced_by().is_some();
     let too_slow = !forced && mb.precision() == Precision::Auto && mb.fallback() == Fallback::TooSlow;
-    let width = widest(ui, &["auto, too slow", "ga (printer)", "ga (device)"]);
-    let mut marquee = crate::ui::marquee::Marquee::new(shown).button().width(width).always(true);
+    let share = StepShare::follow(ui, mb);
+    let mixed = !forced && mb.precision() == Precision::Auto;
+    let short_cuts = share.short_cuts_percent().filter(|_| mixed);
+    // (right to left: the sparkline is on the right of the text)
+    let line = mixed.then(|| share.sparkline(ui));
+    let text = match short_cuts {
+        Some(percent) if !too_slow => format!("{shown}, {percent} % nop"),
+        _ => shown.to_owned(),
+    };
+    let width = widest(ui, &["auto, too slow", "auto, 100 % nop", "ga (printer)", "ga (device)"]);
+    let mut marquee = crate::ui::marquee::Marquee::new(text).button().width(width).always(true);
     if too_slow {
         marquee = marquee.color(ui.visuals().warn_fg_color);
     }
-    let response = marquee.show(ui);
+    let mut response = marquee.show(ui);
+    if let Some(line) = line {
+        response = response.union(line);
+    }
     // (the wheel: up for more of the picture)
     const PRECISIONS: [(&str, Precision); 3] = [
         ("machine-precision-nop", Precision::Nop),
@@ -422,12 +444,21 @@ fn precision_part(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut Comma
             "Faster than a CPC: the picture is made a character of the CRTC at a time (as nop)."
         }
         (Precision::Auto, _) => {
-            "The picture of ga, by the short cuts of nop wherever they give it (a CPC+ runs \
-             every tick); as nop above 100 % and while this computer does not keep up."
+            "The picture of ga, by the short cuts of nop and 16 MHz pixels where they are \
+             needed; as nop above 100 % and while this computer does not keep up."
         }
     };
+    let shares = short_cuts.map_or(String::new(), |percent| {
+        format!(
+            "\nOver the last second, {percent} % of the machine's time by the short cuts (nop), {} % \
+             on the 16 MHz ticks (ga). The curve: the ticks' share in each frame, a column a \
+             frame; its top is {} %.",
+            100 - percent,
+            share.top_percent()
+        )
+    });
     let response = response.on_hover_text(format!(
-        "How finely the machine is stepped. {detail}\nA click for the precisions, the wheel for \
+        "How finely the machine is stepped. {detail}{shares}\nA click for the precisions, the wheel for \
          the next one."
     ));
     part_menu(&response, |ui| items(ui, &["Machine", "Precision"], target, bus));

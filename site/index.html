@@ -34,7 +34,8 @@
         down to what the CRTC and the Gate Array do at each microsecond, so that demos relying on the
         hardware's corners show what a real CPC shows. That costs computing power: in a browser it keeps
         up only on a powerful computer. A slower one can step the machine at 4 MHz instead of 16: the
-        same program about three times faster, with a picture that differs only in the hardest effects.
+        same program about three times faster, with a picture that differs only in the hardest effects;
+        <code>auto</code> goes back to 16 MHz for those.
         Elsewhere, and for everyday use, the
         <a href="#native">native version</a> is faster and does more (debugger, expansions, files on your disc).</p>
       <div class="cta">
@@ -192,7 +193,7 @@ emu.start();</code></pre>
       <label class="block">Speed
         <select name="speed"><option value="0.5">half</option><option value="1" selected>real time</option><option value="2">2×</option><option value="max">full</option></select></label>
       <label class="block">Emulation
-        <select name="precision"><option value="ga" selected>16 MHz: every Gate Array tick</option><option value="nop">4 MHz: the Z80's clock (faster)</option></select></label>
+        <select name="precision"><option value="ga" selected>16 MHz: every Gate Array tick</option><option value="auto">auto: 4 MHz, 16 where the picture needs it</option><option value="nop">4 MHz: the Z80's clock (faster)</option></select></label>
 
       <h3>Media</h3>
       <label class="block">Disc, tape, snapshot or cartridge
@@ -227,7 +228,7 @@ pauseButton.onclick = () =&gt; emu.pause();
 fileInput.onchange = () =&gt; emu.insertDisc('A', fileInput.files[0]);
 typeButton.onclick = () =&gt; emu.typeText(textInput.value + '\n');
 volume.oninput = () =&gt; emu.setVolume(Number(volume.value));
-precision.onchange = () =&gt; emu.setPrecision(precision.value);  // 'ga' (16 MHz) or 'nop' (4 MHz)
+precision.onchange = () =&gt; emu.setPrecision(precision.value);  // 'ga' (16 MHz), 'nop' (4 MHz) or 'auto'
 applyButton.onclick = () =&gt; emu.configure({ model: model.value, crtc: crtc.value });</code></pre>
 </section>
 
@@ -246,7 +247,7 @@ applyButton.onclick = () =&gt; emu.configure({ model: model.value, crtc: crtc.va
       <label class="block">Content <select id="validation-item"><option value="">Choose…</option></select></label>
       <label class="block" id="validation-crtc-label" hidden>CRTC <select id="validation-crtc"></select></label>
       <label class="block">Emulation
-        <select id="validation-precision"><option value="ga" selected>16 MHz: every Gate Array tick</option><option value="nop">4 MHz: the Z80's clock (faster)</option></select></label>
+        <select id="validation-precision"><option value="ga" selected>16 MHz: every Gate Array tick</option><option value="auto">auto: 4 MHz, 16 where the picture needs it</option><option value="nop">4 MHz: the Z80's clock (faster)</option></select></label>
       <p class="precision-note" id="validation-precision-note" hidden></p>
       <div class="item-info" id="validation-info"></div>
       <div class="row">
