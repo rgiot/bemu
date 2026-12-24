@@ -200,10 +200,10 @@ by what follows, after two decisions:
 - **`Emu` is needed only where the keys are the CPC's**: when the keyboard focus is on the
   emulation's picture (the main window, or the Screen pane once windows are docked in it). In
   a window or a pane that does not show the picture (Disassembly, Memory, Breakpoints...), the
-  keys are not the CPC's, so the same chords work without `Emu`: F5 runs, F10 steps over, F9
-  toggles a breakpoint, P opens the palette is *not* meant though: only the chords whose key
-  is not a character lose their modifier (F-keys, Enter), since letters and digits are typed
-  in the fields of these windows. With `Emu` they work everywhere.
+  keys are not the CPC's, so the chords work without `Emu`: F5 runs, F10 steps over, F9
+  toggles a breakpoint. Only the chords whose key is not a character lose their modifier
+  (F-keys, Enter): letters and digits are typed in the fields of these windows, so `Emu+P`
+  stays `Emu+P`. With `Emu`, every chord works everywhere.
 
 The debugger keeps the IDE family's keys: bare in the debugger's windows, behind `Emu` on the
 picture.
