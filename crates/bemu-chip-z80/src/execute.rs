@@ -245,8 +245,7 @@ impl Z80 {
                     && flags & alu::Z == 0;
                 if repeat {
                     self.next_state = MCycle::new_fake(2);
-                    self.pc.dec();
-                    self.pc.dec();
+                    self.go_round_again();
                 } else {
                     self.next_state = MCycle::new_fake(1);
                 }
@@ -417,7 +416,7 @@ impl Z80 {
                     self.hl.dec();
                 }
                 if matches!(mnemonic, Mnemonic::Inir | Mnemonic::Indr) {
-                    self.block_io_repeat();
+                    self.block_io_repeat(data);
                 }
             }
 
@@ -489,8 +488,7 @@ impl Z80 {
                 // LDIR and LDDR go round again while BC is not 0
                 let again = matches!(mnemonic, Mnemonic::Ldir | Mnemonic::Lddr) && self.bc() != 0;
                 if again {
-                    self.pc.dec();
-                    self.pc.dec();
+                    self.go_round_again();
                 }
                 self.next_state = MCycle::new_fake(if again { 2 } else { 1 });
             }
@@ -513,7 +511,7 @@ impl Z80 {
                 let data = self.get_data_from_pins();
                 self.inner_block_io_flags(data, self.reg8(Reg8::L).value());
                 if matches!(mnemonic, Mnemonic::Otir | Mnemonic::Otdr) {
-                    self.block_io_repeat();
+                    self.block_io_repeat(data);
                 }
             }
 
@@ -551,8 +549,10 @@ impl Z80 {
                 match mnemonic {
                     // conditional ret is far slower
                     Mnemonic::Ret if arg1 != Arg::None => self.next_state = MCycle::new_fake(1),
-                    // the end of an NMI handler: interrupts as they were before it
-                    Mnemonic::Retn => self.iff1 = self.iff2,
+                    // the end of an NMI handler: interrupts as they were before it. RETI does it
+                    // too: to the Z80 the two only differ for the peripherals that read the
+                    // opcode ("The Undocumented Z80 Documented", 5.3)
+                    Mnemonic::Retn | Mnemonic::Reti => self.iff1 = self.iff2,
                     _ => {}
                 }
             }
@@ -781,14 +781,45 @@ impl Z80 {
         self.set_flags(flags);
     }
 
-    /// INIR, INDR, OTIR and OTDR go round again while B is not 0: PC back on the instruction,
-    /// one more microsecond.
-    fn block_io_repeat(&mut self) {
-        if self.b() != 0 {
-            self.pc.dec();
-            self.pc.dec();
-            self.next_state = MCycle::new_fake(1);
+    /// A repeating block instruction goes round again: PC back on it, X and Y then PC's bits 11
+    /// and 13 (David Banks's measurements of the undocumented flags on real Z80s). Only an
+    /// interrupt taken between two iterations lets a program see them.
+    fn go_round_again(&mut self) {
+        self.pc.dec();
+        self.pc.dec();
+        let xy = alu::X | alu::Y;
+        self.set_flags((self.flags() & !xy) | ((self.pc.value() >> 8) as u8 & xy));
+    }
+
+    /// INIR, INDR, OTIR and OTDR go round again while B is not 0, a microsecond longer. That
+    /// microsecond goes over the flags once more (the same measurements): H and P/V follow B
+    /// counted down, up or left alone, by the carry and the sign of the byte transferred.
+    fn block_io_repeat(&mut self, data: u8) {
+        let b = self.b();
+        if b == 0 {
+            return;
         }
+        self.go_round_again();
+        let mut flags = self.flags();
+        let counted = if flags & alu::C == 0 {
+            b
+        } else {
+            let (counted, borrow_or_carry) = if data & 0x80 != 0 {
+                (b.wrapping_sub(1), b & 0x0f == 0)
+            } else {
+                (b.wrapping_add(1), b & 0x0f == 0x0f)
+            };
+            flags &= !alu::H;
+            if borrow_or_carry {
+                flags |= alu::H;
+            }
+            counted
+        };
+        if (counted & 7).count_ones() % 2 != 0 {
+            flags ^= alu::PV;
+        }
+        self.set_flags(flags);
+        self.next_state = MCycle::new_fake(1);
     }
 
     /// DD CB d op / FD CB d op with op & 7 != 6, BIT apart: the undocumented

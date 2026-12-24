@@ -91,3 +91,6 @@ use or are not stated. bemu uses cpclib without their features (`Cargo.toml`).
 The tests build their own data (a Dandanator romset, a SoundFont, cpcrulez.fr's replies, Z80
 programs, discs). Besides the discs of `validation/`, no third-party romset, disc or tape is bundled
 for them.
+
+`tests/z80_single_step/vectors.txt` is a sample of [SingleStepTests/z80](https://github.com/SingleStepTests/z80),
+under the MIT licence ([its text](tests/z80_single_step/LICENSE)).
