@@ -110,6 +110,14 @@ written inside a line. A machine that goes from the short cuts back to the ticks
 in, a watch set by a debugger) has the pixels of its next character or two as the ticks last
 left them.
 
+The status bar says how much of an `auto` is `nop`: `auto, 94 % nop` is the share of the Z80's
+T-states, over the last second, that were one step instead of four ticks of the Gate Array. The
+curve beside it is the rest, on the ticks, over the last 12 seconds: its height is the square
+root of the share (a quarter of the ticks is half the height), so that the 1 to 15 % most programs
+of a CPC need are seen. An I/O cycle, a sync edge or an interrupt puts a T-state on the ticks;
+a CPC+ reads `auto, 0 % nop`. (The ticks its pixels alone are given where a mode is taken inside
+the display are not counted.)
+
 `auto` gives up its detail only because the host says so, and says it:
 
 - faster than a CPC (Machine > Speed above 100 %, the maximum), `auto` runs as `nop`; a video
@@ -424,7 +432,9 @@ menu starts with the counter to drag to wind the tape; the drives, each with its
 under its head, the disc's name (`archive.zip#disc.dsk` for a disc of an archive, `[R]` once
 turned over); the speed measured, in a place that keeps its width, in colour when the machine
 does not keep up, whose menu pauses, runs, sets the speed (up to 800 % and the maximum) and
-skips frames when too slow; the precision (`auto`, `ga` or `nop`; `auto, too slow` in colour
+skips frames when too slow; the precision (`ga`, `nop`, or `auto` with how much of the machine
+the short cuts step, `auto, 94 % nop`, and a curve of the rest, see "Precision";
+`auto, too slow` in colour
 while this computer does not keep up with the detail of the picture, `ga (card)`, `ga (RAM)`
 and the like where something forces the ticks), whose menu is Machine > Precision; the monitor and what draws it, whose menu changes the monitor and
 turns the GPU acceleration off (the CPU then draws the picture: `--crt-gpu=false` at start); the

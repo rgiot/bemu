@@ -86,6 +86,7 @@ mod memory_map;
 mod ppi;
 mod sector_rows;
 mod status_bar;
+mod step_share;
 mod tape;
 mod z80;
 
