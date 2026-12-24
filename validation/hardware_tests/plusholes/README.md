@@ -1,27 +1,32 @@
-# The holes of the CPC+'s register page
+# PLUSHOLES: the holes of the CPC+'s register page
 
-With the ASIC's registers mapped at &4000-&7FFF, what does a read give where no register is?
-Two sources contradict each other:
+With the ASIC's registers mapped at &4000-&7FFF, what does a read give where no register is? Two
+sources contradict each other:
 
-- Kevin Thacker's acid tests (`asicfloat`, `asicrom`), run on a real 6128+: the last byte the bus
-  carried (`LD A,(HL)` gives &7E, its opcode; `LDI` would give &A0);
-- BarBar (Benediction, 2016) copies its balls from a table at &7800 to the sprites with `LDI`, the page
-  mapped, and they are balls: the RAM below.
+- Kevin Thacker's acid tests (`asicfloat`, `asicrom`), checked on a real 6128+: the last byte the bus
+  carried. `LD A,(HL)` gives &7E, its opcode; `LDI` would give &A0.
+- BarBar (Benediction, 2016) copies its balls to the sprites with `LDI`, from a table at &7800, with
+  the page mapped, and they are balls: the RAM below the page.
 
-bemu shows the RAM. ACE-DL gives noise (&B0-&BE) to this program, and still draws BarBar's balls:
-what makes the difference there was not found. (The ROMs, the place of the code, the screen's address
-and the sprites shown were tried.)
+`plusholes.cpr` is a cartridge for a 6128+, a 464+ or a GX4000. It fills the RAM at &7800 and &5000
+with 00 01 02... 0F, maps the page, reads 16 bytes in four ways, first with both ROMs off (as BarBar),
+then with the lower ROM on (as Kevin's tests), and prints them:
 
-`plusholes.dsk`, `RUN"PLUSHOLE` on a 6128+, prints three lines of 16 bytes read from &7800, where the
-RAM holds 00 01 02... 0F:
-
-1. copied by `LDI` to a sprite, as BarBar does (4 bits of each);
-2. copied by `LDI` to the RAM;
-3. read by `LD A,(HL)`.
-
-| Lines 1, 2 and 3 | Meaning |
+| Line | What it shows |
 |---|---|
-| `00 01 02...`, `00 01 02...`, `00 01 02...` | the RAM below, as bemu |
-| `00 00 00...`, `A0 A0 A0...`, `7E 7E 7E...` | the last byte of the bus, as Kevin's tests |
+| `LDI (7800) SPRITE` | copied to a sprite by `LDI`, as BarBar does (a sprite keeps 4 bits of each) |
+| `LDI (7800) RAM` | copied to the RAM by `LDI` |
+| `LD A,(HL) 7800` | read by `LD A,(HL)` |
+| `LD A,(HL) 5000` | the same, at &5000 |
 
-A run on a real 6128+, and BarBar on the same machine, would settle it.
+| | The RAM below | The last byte of the bus |
+|---|---|---|
+| `LDI (7800) SPRITE` | 00 01 02... 0F | 00 00 00... |
+| `LDI (7800) RAM` | 00 01 02... 0F | A0 A0 A0... |
+| `LD A,(HL)` | 00 01 02... 0F | 7E 7E 7E... |
+
+bemu shows the RAM on every line (`bemu.png`). ACE-DL gives changing bytes, &B0-&BE, on every line
+(`acedl.png`), and still draws BarBar's balls; why was not found.
+
+`make_cartridge.py` builds the cartridge from `plusholes.asm` (with bndbuild's basm); `plusholes.csl`
+runs it in bemu.
