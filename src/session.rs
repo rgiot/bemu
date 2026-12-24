@@ -867,6 +867,17 @@ fn settings_of(args: &Args, sound: bool) -> HostSettings {
     devices.albireo = args.albireo.as_ref().map(PathBuf::from);
     devices.nova = args.nova.as_ref().map(PathBuf::from);
     devices.dmp2000_prefix = args.dmp2000.clone();
+    devices.booster_uart = args.booster_uart.clone();
+    devices.booster_eeprom = args.booster_eeprom.as_ref().map(PathBuf::from);
+    devices.booster_flash = args.booster_flash.as_ref().map(PathBuf::from);
+    devices.booster_adc = args.booster_adc.as_ref().map(PathBuf::from);
+    // the files main plugged, read as the menus read them (Dandanator > Writable needs its
+    // romset)
+    let named = |file: &String| Some((file.clone(), std::fs::read(file).ok()?.into()));
+    devices.dandanator = args.dandanator.as_ref().and_then(named);
+    devices.dandanator_writable = args.dandanator_writable;
+    devices.multiface = args.multiface2.as_ref().filter(|rom| !rom.is_empty()).and_then(named);
+    devices.roms = args.roms.iter().cloned().collect();
     settings
 }
 

@@ -72,13 +72,26 @@ pub struct CommandSpec {
     pub note: &'static str,
 }
 
+/// What a key of the saved configuration is of (its prefix in the `Config` column of
+/// `doc/menu-ui.csv`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Scope {
+    /// The machine (`machine.key`): kept with the session, as its media are, and in a
+    /// configuration file.
+    Machine,
+    /// A preference of the host that a configuration file holds too: the display, the keyboard.
+    Display,
+    /// A preference of the host alone (`host.key`): the sound, the interface, the debugger's
+    /// options. Loading a configuration file leaves it as it is.
+    Host,
+}
+
 /// A radio group of the saved configuration (the `Config` column of `doc/menu-ui.csv`).
 #[derive(Debug)]
 pub(crate) struct ConfigGroup {
     /// Its key in the JSON.
     pub key: &'static str,
-    /// Of the machine (kept with the session), not a preference of the host.
-    pub machine: bool,
+    pub scope: Scope,
     /// The commands of its items.
     pub items: &'static [&'static str],
     /// The item a configuration without the key (or File > Machine > Restore) goes back to.
@@ -91,8 +104,7 @@ pub(crate) struct ConfigGroup {
 pub(crate) struct ConfigValue {
     /// Its key in the JSON.
     pub key: &'static str,
-    /// Of the machine (kept with the session), not a preference of the host.
-    pub machine: bool,
+    pub scope: Scope,
     /// The input command that sets it.
     pub id: &'static str,
 }

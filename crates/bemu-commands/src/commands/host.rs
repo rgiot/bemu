@@ -295,6 +295,27 @@ pub struct DeviceFiles {
     pub dandanator_writable: bool,
     /// The Multiface II's ROM (Romantic Robot's program).
     pub multiface: Option<(String, Arc<[u8]>)>,
+    /// The upper ROMs fitted by name (Machine > ROMs: a file, or `inner://NAME`), by slot: what
+    /// a session keeps of the slots, as long as each still holds its ROM.
+    pub roms: std::collections::BTreeMap<u8, String>,
+}
+
+impl DeviceFiles {
+    /// Willy's jumpers: the OPL3LPT's base and the S2P's (`None`: a build without Willy).
+    pub(crate) fn willy_bases(&self) -> Option<(u16, u16)> {
+        #[cfg(feature = "ext-willy")]
+        return Some((self.opl3_base, self.s2p_base));
+        #[cfg(not(feature = "ext-willy"))]
+        None
+    }
+
+    /// The file of the S2P's SoundFont.
+    pub(crate) fn willy_soundfont(&self) -> Option<&str> {
+        #[cfg(feature = "ext-willy")]
+        return self.s2p_soundfont.as_ref().map(|(name, _)| name.as_str());
+        #[cfg(not(feature = "ext-willy"))]
+        None
+    }
 }
 
 impl Default for DeviceFiles {
@@ -321,6 +342,7 @@ impl Default for DeviceFiles {
             dandanator: None,
             dandanator_writable: false,
             multiface: None,
+            roms: Default::default(),
         }
     }
 }

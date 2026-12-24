@@ -39,7 +39,7 @@ File,Drive B,Kind,"3""",drive-b-original,,"Drive B is an original CPC 3"" drive"
 File,Drive B,Kind,"3""5",drive-b-pc,,"Drive B is a double-sided 3.5"" PC drive (80 tracks, FDC side select)",Radio,rad,,9:machine.driveB
 File,Drive B,Kind,gotek,drive-b-gotek,,Drive B is a Gotek (USB floppy emulator),"Radio. Double sided, 84 tracks, instant seek (no head to move or settle)",rad,,9:machine.driveB
 File,Swap disc A and B,,,drives-swap,,Exchange the discs of drive A and drive B,Enabled when at least one drive holds a disc,act,,
-File,Write modified discs back automatically,,,discs-save-automatically-toggle,,"Write a disc back to its file when the drive motor stops, when it is replaced and at exit",Checkable; off by default,tog,,
+File,Write modified discs back automatically,,,discs-save-automatically-toggle,,"Write a disc back to its file when the drive motor stops, when it is replaced and at exit",Checkable; off by default,tog,,host.writeDiscs
 File,,,,,,,,sep,,
 File,Tape,Insert,,tape-insert,,Insert a CDT/TZX tape in the cassette deck (open a file browser if no file is provided),"Available only for a machine with a tape (CPC 464 and 464+ built in; on a 664/6128 the deck is the external one, so keep it enabled but note |TAPE)",inp,,
 File,Tape,Eject,,tape-eject,,Remove the tape from the deck,Enable only when a tape is inserted,act,,
@@ -80,8 +80,8 @@ File,Snapshot,Quick snapshot,,snapshot-quick-save,,Save the state at once in bem
 File,Snapshot,,,,,,,sep,,
 File,Snapshot,Save snapshot when the emulator exits,,snapshot-save-on-exit-toggle,,Save the state in a chosen file when the run ends,Checkable; asks the file,tog,,
 File,Snapshot,,,,,,,sep,,
-File,Snapshot,Version,Version 2,snapshot-version-2,,"Write version 2 snapshots (for older emulators: no CRTC counters, no CPC+ state)",Radio; CSL's snapshot_version,rad,,
-File,Snapshot,Version,Version 3,snapshot-version-3,,Write version 3 snapshots (the CRTC counters and the CPC+ state included),Radio; default,rad,,
+File,Snapshot,Version,Version 2,snapshot-version-2,,"Write version 2 snapshots (for older emulators: no CRTC counters, no CPC+ state)",Radio; CSL's snapshot_version,rad,,16:host.snapshotVersion
+File,Snapshot,Version,Version 3,snapshot-version-3,,Write version 3 snapshots (the CRTC counters and the CPC+ state included),Radio; default,rad,,16:host.snapshotVersion*
 File,Machine,Load configuration,,config-load,,"Load a machine configuration (model, CRTC, RAM, ROMs, expansions, display)",Open a file browser if no file is provided,inp,,
 File,Machine,Save configuration,,config-save,,Save the current machine configuration to a file,Same file format as the command line (one option per line) is a possibility,inp,,
 File,Machine,,,,,,,sep,,
@@ -92,7 +92,7 @@ File,Stop CSL,,,csl-stop,,Stop the running CSL script; the machine goes on,Enabl
 File,Save the CSL log,,,csl-log-save,,"Save the log of the CSL script played: its instructions, their times, their screenshots' files",Enable once a script played,inp,,
 File,Show the CSL log,,,view-csl-log,,"Open the CSL log: the instructions of the script playing (or the last one), hover a screenshot to see it",,act,,
 File,,,,,,,,sep,,
-File,Watch files for changes,,,files-watch-toggle,,"Load again the snapshot, discs and tape when their files change on the host",Checkable. Edit / assemble / see loop,tog,,
+File,Watch files for changes,,,files-watch-toggle,,"Load again the snapshot, discs and tape when their files change on the host",Checkable. Edit / assemble / see loop,tog,,host.watchFiles
 File,,,,,,,,sep,,
 File,Exit,,,exit,,Close the emulator,,act,F4 (window close),
 Machine,Reset,,,machine-reset-soft,,"Reset button: reset the CPU / chips, RAM kept",,act,,
@@ -169,17 +169,17 @@ Machine,Keyboard,Host layout: azerty,,keyboard-host-layout-azerty,,Host keyboard
 Machine,Keyboard,Host layout: qwertz,,keyboard-host-layout-qwertz,,Host keyboard layout: qwertz,Radio. Needed for the positional mapping on Linux with minifb only; hidden elsewhere,rad,,12:hostLayout
 Machine,Keyboard,,,,,,,sep,,
 Machine,Keyboard,Open keyboard window,,keyboard-view,,Open the virtual keyboard window (CPC keys lit when pressed),,act,,
-Machine,Joystick,Joystick 1,None,joystick-1-none,,Joystick 1: no joystick,Radio,rad,,
-Machine,Joystick,Joystick 1,Host,joystick-1-host,,Joystick 1: use a host-connected joystick,Radio,rad,,
-Machine,Joystick,Joystick 1,Simulated,joystick-1-simulated,,Joystick 1: use the simulated joystick window,Radio,rad,,
-Machine,Joystick,Joystick 2,None,joystick-2-none,,Joystick 2: no joystick,Radio,rad,,
-Machine,Joystick,Joystick 2,Host,joystick-2-host,,Joystick 2: use a host-connected joystick,Radio,rad,,
-Machine,Joystick,Joystick 2,Simulated,joystick-2-simulated,,Joystick 2: use the simulated joystick window,Radio,rad,,
+Machine,Joystick,Joystick 1,None,joystick-1-none,,Joystick 1: no joystick,Radio,rad,,17:host.joystick1
+Machine,Joystick,Joystick 1,Host,joystick-1-host,,Joystick 1: use a host-connected joystick,Radio,rad,,17:host.joystick1*
+Machine,Joystick,Joystick 1,Simulated,joystick-1-simulated,,Joystick 1: use the simulated joystick window,Radio,rad,,17:host.joystick1
+Machine,Joystick,Joystick 2,None,joystick-2-none,,Joystick 2: no joystick,Radio,rad,,18:host.joystick2
+Machine,Joystick,Joystick 2,Host,joystick-2-host,,Joystick 2: use a host-connected joystick,Radio,rad,,18:host.joystick2*
+Machine,Joystick,Joystick 2,Simulated,joystick-2-simulated,,Joystick 2: use the simulated joystick window,Radio,rad,,18:host.joystick2
 Machine,Joystick,,,,,,,sep,,
 Machine,Joystick,Open simulated window,,joystick-simulated-window,,Open the simulated joystick window (stick + 3 fire buttons),,act,,
 Machine,Joystick,,,,,,,sep,,
-Machine,Joystick,AMX mouse,,joystick-amx-mouse-toggle,,"An AMX mouse on the joystick port, in place of joystick 1, moved by the host's mouse over the CPC's screen",Checkable,tog,,
-Machine,Joystick,Gunstick,,joystick-gunstick-toggle,,"A Gunstick (light gun) on the joystick port, in place of joystick 1: it aims where the host's mouse points on the CPC's screen, the left button its trigger",Checkable,tog,,
+Machine,Joystick,AMX mouse,,joystick-amx-mouse-toggle,,"An AMX mouse on the joystick port, in place of joystick 1, moved by the host's mouse over the CPC's screen",Checkable,tog,,machine.amxMouse
+Machine,Joystick,Gunstick,,joystick-gunstick-toggle,,"A Gunstick (light gun) on the joystick port, in place of joystick 1: it aims where the host's mouse points on the CPC's screen, the left button its trigger",Checkable,tog,,machine.gunstick
 Machine,,,,,,,,sep,,
 Machine,Expansions,Albireo,Plugged,expansion-albireo-toggle,,Plug / unplug the Albireo (CH376 at &FE80),Checkable; plugging asks the USB path (albireo-select-path),tog,,
 Machine,Expansions,Nova,Plugged,expansion-nova-toggle,,"Plug / unplug the Nova (32K NVRAM, a clock)",Checkable; plugging asks the NVRAM file,tog,,
@@ -201,10 +201,10 @@ Machine,Expansions,Printer,Real-time printing,printer-realtime-toggle,,"105 char
 Machine,Expansions,Printer,Alternate EPROM…,printer-select-rom,,Another 16K EPROM for the printer's characters,,inp,,
 Machine,Expansions,Printer,,,,,,sep,,
 Machine,Expansions,Printer,Save printout now,printer-save-printout,,"Write what was printed (text, bytes, sheets) without waiting for the end",Enable only when printed,act,,
-Machine,Expansions,Digiblaster,Plugged,expansion-digiblaster-toggle,,DAC on the printer port (&EFxx),Checkable,tog,,
-Machine,Expansions,PlayCity,Plugged,expansion-playcity-toggle,,Two more AYs and a CTC on the expansion port,Checkable,tog,,
-Machine,Expansions,Kempston mouse,Plugged,expansion-kempston-mouse-toggle,,"A Kempston mouse on the expansion port (&FBEE, &FBEF, &FAEF), moved by the host's mouse over the CPC's screen",Checkable,tog,,
-Machine,Expansions,Willy,OPL3LPT,willy-opl3-toggle,,Plug / unplug Willy's OPL3LPT (OPL3 at &FEBC …),Checkable,tog,,
+Machine,Expansions,Digiblaster,Plugged,expansion-digiblaster-toggle,,DAC on the printer port (&EFxx),Checkable,tog,,machine.digiblaster
+Machine,Expansions,PlayCity,Plugged,expansion-playcity-toggle,,Two more AYs and a CTC on the expansion port,Checkable,tog,,machine.playCity
+Machine,Expansions,Kempston mouse,Plugged,expansion-kempston-mouse-toggle,,"A Kempston mouse on the expansion port (&FBEE, &FBEF, &FAEF), moved by the host's mouse over the CPC's screen",Checkable,tog,,machine.kempstonMouse
+Machine,Expansions,Willy,OPL3LPT,willy-opl3-toggle,,Plug / unplug Willy's OPL3LPT (OPL3 at &FEBC …),Checkable,tog,,machine.willyOpl3
 Machine,Expansions,Willy,OPL3LPT base address…,willy-opl3-set-address,,"Willy's jumper: &FEBC, &FEAC, &FEA4, &FE9C, &FE94, &FE8C, &FE84",Radio list of the 7 values (single command with an argument),inp,,
 Machine,Expansions,Willy,,,,,,sep,,
 Machine,Expansions,Willy,S2P (General MIDI),willy-s2p-toggle,,Plug / unplug Willy's S2P,Checkable; plugging asks the SoundFont,tog,,
@@ -215,9 +215,9 @@ Machine,Expansions,M4,WiFi,m4-wifi-toggle,,The M4's WiFi on / off (the host's ne
 Machine,Expansions,M4,,,,,,sep,,
 Machine,Expansions,M4,ROM…,m4-select-rom,,Another ROM than the bundled v2.0.8,,inp,,
 Machine,Expansions,M4,ROM slot…,m4-set-slot,,The slot of the M4's ROM (6 by default),,inp,,
-Machine,Expansions,Booster,None,booster-none,,No CPC Booster,Radio; default,rad,,
-Machine,Expansions,Booster,Booster+,booster-plus,,CPC Booster+ at &FF00-&FF27,Radio,rad,,
-Machine,Expansions,Booster,MiniBooster,booster-mini,,The Booster+'s variant (&FF01 reads 238),Radio,rad,,
+Machine,Expansions,Booster,None,booster-none,,No CPC Booster,Radio; default,rad,,19:machine.booster*
+Machine,Expansions,Booster,Booster+,booster-plus,,CPC Booster+ at &FF00-&FF27,Radio,rad,,19:machine.booster
+Machine,Expansions,Booster,MiniBooster,booster-mini,,The Booster+'s variant (&FF01 reads 238),Radio,rad,,19:machine.booster
 Machine,Expansions,Booster,,,,,,sep,,
 Machine,Expansions,Booster,UART…,booster-set-uart,,"Loopback, or a TCP null modem (listen:ADDR, connect:ADDR)",Enable only with a Booster,inp,,
 Machine,Expansions,Booster,EEPROM file…,booster-select-eeprom,,File that keeps the 512 bytes of EEPROM,Enable only with a Booster,inp,,
@@ -225,7 +225,7 @@ Machine,Expansions,Booster,Program memory file…,booster-select-flash,,File of 
 Machine,Expansions,Booster,ADC input file…,booster-select-adc,,"What the ADC samples (WAV or raw bytes), looped",Enable only with a Booster,inp,,
 Machine,Expansions,Dandanator,Writable,dandanator-writable-toggle,,What the CPC programs into the flash goes back to the romset file,Checkable; enable only with a romset,tog,,
 Machine,Expansions,Dandanator,Plugged,expansion-dandanator-toggle,,Plug / unplug the Dandanator,Same as dandanator-select-romset / -eject,tog,,
-Machine,Expansions,Multiface II,Plugged,expansion-multiface-toggle,,"Plug / unplug Romantic Robot's Multiface II (its 8K ROM, 8K RAM, stop button)",Checkable; the ROM bemu comes with unless another was chosen (multiface-select-rom),tog,,
+Machine,Expansions,Multiface II,Plugged,expansion-multiface-toggle,,"Plug / unplug Romantic Robot's Multiface II (its 8K ROM, 8K RAM, stop button)",Checkable; the ROM bemu comes with unless another was chosen (multiface-select-rom),tog,,machine.multiface
 Machine,Expansions,Multiface II,ROM…,multiface-select-rom,,Another ROM for the Multiface II: a dump of Romantic Robot's 8K program (with or without an AMSDOS header),Plugs it,inp,,
 Machine,Expansions,Multiface II,,,,,,sep,,
 Machine,Expansions,Multiface II,Window,multiface-window,,"Open the Multiface II: its Stop and Reset buttons, and whether it is hidden, paged in, a program stopped",,act,,
@@ -278,8 +278,8 @@ Debug,Breakpoints,Remove breakpoint…,,breakpoint-remove,,Remove an execution b
 Debug,Breakpoints,,,,,,,sep,,
 Debug,Breakpoints,Add memory / I/O breakpoint…,,breakpoint-add-advanced,,"Stop, watch or count on a memory or I/O access, with mask / value / condition",Dialog,inp,,
 Debug,Breakpoints,Add raster breakpoint…,,breakpoint-add-raster,,Stop when the beam reaches a position,"Click on the picture where (a CRT's curve undone), or type LINE,NOP; the breakpoint's form tweaks it after",inp,,
-Debug,Breakpoints,Stop on a bad VSYNC,,breakpoint-bad-vsync-toggle,,"Stop when a VSYNC does not start 312 lines (19968 NOPs) after the previous one",Checkable; ACE's BadVBL; the stop tells how far it was,tog,,
-Debug,Breakpoints,Stop on a bad HSYNC,,breakpoint-bad-hsync-toggle,,"Stop when an HSYNC does not start 64 NOPs after the previous one",Checkable; ACE's BadHBL; the stop tells how far it was,tog,,
+Debug,Breakpoints,Stop on a bad VSYNC,,breakpoint-bad-vsync-toggle,,"Stop when a VSYNC does not start 312 lines (19968 NOPs) after the previous one",Checkable; ACE's BadVBL; the stop tells how far it was,tog,,host.stopOnBadVsync
+Debug,Breakpoints,Stop on a bad HSYNC,,breakpoint-bad-hsync-toggle,,"Stop when an HSYNC does not start 64 NOPs after the previous one",Checkable; ACE's BadHBL; the stop tells how far it was,tog,,host.stopOnBadHsync
 Debug,Breakpoints,,,,,,,sep,,
 Debug,Breakpoints,Show breakpoints,,view-breakpoints,,"Open the list of all breakpoints (remove one, enable, disable)",,act,,
 Debug,Breakpoints,Remove all,,breakpoints-clear,,Remove every breakpoint,monitor 'clear ADDR' removes one,act,,
@@ -290,8 +290,8 @@ Debug,Counters,Delete counters,,counter-delete,,"Delete a counter, or all",,inp,
 Debug,Counters,,,,,,,sep,,
 Debug,Counters,Show counters,,view-counters,,"Open the counters: their NOPs, start / stop, reset, delete",,act,,
 Debug,History,Show history,,view-history,,Open the last instructions run,,act,,
-Debug,History,Record the history,,history-record-toggle,,"Keep the last instructions run, even with no breakpoint set",Checkable; off by default: the emulation then runs through the debugger,tog,,
-Debug,History,Set history size…,,history-set-size,,Number of instructions kept (1-100000),,inp,,
+Debug,History,Record the history,,history-record-toggle,,"Keep the last instructions run, even with no breakpoint set",Checkable; off by default: the emulation then runs through the debugger,tog,,host.historyRecord
+Debug,History,Set history size…,,history-set-size,,Number of instructions kept (1-100000),,inp,,host.historySize
 Debug,History,Keep the past,,history-rewind-toggle,,"Keep a checkpoint of the machine at every frame and every step, to step back (Debug > Step back)","Checkable; off by default, never turned on by itself (by hand, or a configuration saved with it on); the status bar shows it on; 256 MB at most, the past older than 10 s keeping its RAM once a second, the oldest forgotten beyond; running on from the past keeps the future left as a branch",tog,,keepPast,rewind
 Debug,History,Compare states,,view-compare,,"Open Compare states: two states of the machine side by side (now, a bookmark of its past, a snapshot file), the chips' fields and the RAM bytes that differ","A bank of RAM drawn a pixel a byte; Who wrote it? runs back to the last write to a byte",act,,
 Debug,,,,,,,,sep,,
@@ -325,16 +325,16 @@ Debug,Change,Set screen mode…,,ga-set-mode,,"Change the Gate Array's screen mo
 Debug,Change,Keyboard matrix…,,keyboard-write,,Set the keyboard matrix (the 10 rows the PPI scans),"CSL's keyboard_write: 10 hexadecimal rows, a bit at 0 is a key down",inp,,
 Debug,Change,Joystick state…,,joystick-write,,"Hold down directions and fire buttons of joystick 0 or 1, until the next change","CSL's joystick (v1.6): 0 or 1, then any of up down left right fire1 fire2 fire3; the number alone releases it",inp,,
 Debug,,,,,,,,sep,,
-Debug,Debug server,Enable,,debug-server-toggle,,Serve the AMSpiriT-Lite compatible API on 127.0.0.1,Checkable,tog,,
-Debug,Debug server,Port…,,debug-server-set-port,,Port of the debug server,Asks the port,inp,,
+Debug,Debug server,Enable,,debug-server-toggle,,Serve the AMSpiriT-Lite compatible API on 127.0.0.1,Checkable,tog,,host.debugServer
+Debug,Debug server,Port…,,debug-server-set-port,,Port of the debug server,Asks the port,inp,,host.debugPort
 Debug,Debug server,Open API documentation,,debug-server-open-doc,,Open GET /api/doc in the browser,Enable only when the server runs,act,,
 Audio,Stereo,,,audio-stereo,,Stereo output (default),Radio; selected by default,rad,,14:audio*
 Audio,Mono,,,audio-mono,,Mono output (channels mixed),Radio,rad,,14:audio
 Audio,,,,,,,,sep,,
-Audio,Mute,,,audio-mute-toggle,,Silence the sound,Checkable,tog,,
+Audio,Mute,,,audio-mute-toggle,,Silence the sound,Checkable,tog,,host.mute
 Audio,Volume,Up,,audio-volume-up,,Louder,,act,,
 Audio,Volume,Down,,audio-volume-down,,Quieter,,act,,
-Audio,Volume,Set…,,audio-volume-set,,Volume 0-100 %,,inp,,
+Audio,Volume,Set…,,audio-volume-set,,Volume 0-100 %,,inp,,host.volume
 Audio,,,,,,,,sep,,
 Audio,Save WAV,,,wav-start,wav-stop,Record the sound in a WAV file (asks the file),Checkable: selected when running; another click stops the capture. The sound of full speed is not kept,ss,,
 Audio,Save YM,,,ym-start,ym-stop,Record the AY registers (once a frame) in a YM6 file,Checkable: selected when running; another click stops the capture,ss,,
@@ -358,13 +358,14 @@ Video,Monitor,Afterglow…,,video-afterglow-set,,"How long the CRT phosphors glo
 Video,Monitor,Brightness…,,video-brightness-set,,"Everything brighter or darker, -100 to 100 (0: as is): blacks stay black, the range is kept moderate",Slider / asks the value,inp,,brightness
 Video,Monitor,H-hold…,,video-hhold-set,,"Monitor H-hold knob, -100 to 100 (0: steady): the picture slides sideways, and tears near the ends",Slider / asks the value,inp,,hHold
 Video,Monitor,V-hold…,,video-vhold-set,,"Monitor V-hold knob, -100 to 100 (0: steady): the picture rolls below about -60 and above about 60",Slider / asks the value,inp,,vHold
-Video,Overlay,Show CRTC / Gate Array writes,,overlay-toggle,,Draw where the CPU wrote to the CRTC / GA (screen and screenshots),Checkable. Also in the Video menu? Keep it here: it is a debug aid,tog,F6,
-Video,GPU acceleration,,,video-crt-gpu-toggle,,"Make the CRT picture with the GPU (checked) or on the CPU (unchecked: slower, the same picture on every machine); the status bar says which one draws it; a web page has no CPU renderer and shows the raw picture instead",Checkable; on by default; hidden if the build lacks the feature; the CPU rendering needs a build with CubeCL's CPU backend (else the GPU keeps drawing),tog,,
+Video,Overlay,Show CRTC / Gate Array writes,,overlay-toggle,,Draw where the CPU wrote to the CRTC / GA (screen and screenshots),Checkable. Also in the Video menu? Keep it here: it is a debug aid,tog,F6,host.overlay
+Video,GPU acceleration,,,video-crt-gpu-toggle,,"Make the CRT picture with the GPU (checked) or on the CPU (unchecked: slower, the same picture on every machine); the status bar says which one draws it; a web page has no CPU renderer and shows the raw picture instead",Checkable; on by default; hidden if the build lacks the feature; the CPU rendering needs a build with CubeCL's CPU backend (else the GPU keeps drawing),tog,,host.gpu*
 Video,Skip frames when too slow,,,video-frame-skip-toggle,,"A machine too slow for real time makes the picture of some frames only (at most two in a row), so that the program keeps its speed","Checkable; off by default: every picture is made, however slow (what a video recording wants). The window and a web page apply it; a video, WAV or YM recording, the debugger and a CSL script always see every frame; the sound and the program are the same either way",tog,,frameSkip
 Video,,,,,,,,sep,,
 Video,Interface zoom,Zoom in,,ui-zoom-in,,Zoom the emulator window's menus and bars in (its picture keeps its size),"Steps of 10 %, 25 % above 200 %. The debugger's windows of the system keep their own size; on the web, the windows inside the page zoom with it",act,,
 Video,Interface zoom,Zoom out,,ui-zoom-out,,Zoom the emulator window's menus and bars out,Down to 50 %,act,,
 Video,Interface zoom,Actual size,,ui-zoom-reset,,Back to the interface's own size (100 %),,act,,
+,,,,ui-zoom-set,,Set the interface's zoom,"No menu item: what a configuration keeps of the interface's zoom; asks a percentage, 50 to 300",inp,,host.interfaceZoom
 Video,Interface zoom,Maximal size,,video-free-zoom-toggle,,"The picture as large as the window allows, its aspect ratio kept: a CRT is drawn at the finest resolution that fits, then resized without moiré","Checkable; off by default: the picture is zoomed by a whole factor (x1, x2...)",tog,,maximalSize
 Video,Interface zoom,Maximal integer size,,video-native-zoom-toggle,,"The picture at the largest whole factor that fits: a CRT is drawn directly at that resolution (its slots and scanlines finer), nothing resized",Checkable; off by default (the picture is then enlarged from the CRT's own resolution). Maximal size comes first when both are on,tog,,maximalIntegerSize
 Video,,,,,,,,sep,,
@@ -386,7 +387,7 @@ Tools,CPC-Power,,,cpc-power-open,,Open the CPC-Power database,Browse all product
 Tools,CPC-Rulez,,,cpc-rulez-open,,Open the CPC-Rulez DSK database,Search DSK images by name,act,,
 Tools,,,,,,,,sep,,
 Tools,Command palette,,,palette-open,,Search and run any command by name,The point of the command column,act,Ctrl+Shift+P,
-Tools,Show menu bar,,,ui-menu-toggle,,Show or hide the menu bar (the command palette stays on its shortcut),Checkable; the window and the page can start without it (--no-menu / config menu:false),tog,,
+Tools,Show menu bar,,,ui-menu-toggle,,Show or hide the menu bar (the command palette stays on its shortcut),Checkable; the window and the page can start without it (--no-menu / config menu:false),tog,,host.menuBar*
 Tools,,,,,,,,sep,,
 Tools,Preferences…,,,preferences-open,,"Defaults: display, mapping, volume, recent files, paths",,act,,
 Help,Keyboard shortcuts,,,help-shortcuts,,List the F-keys and other shortcuts,,act,,

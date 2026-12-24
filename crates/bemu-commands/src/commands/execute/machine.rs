@@ -62,6 +62,12 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
                 .motherboard_mut()
                 .set_upper_rom(slot, Some(&rom))
                 .map_err(failed)?;
+            // a ROM given by name is kept with the session
+            let name = match &arg {
+                Arg::Bytes { .. } => None,
+                _ => Some(rom_name(target, file.trim())),
+            };
+            note_rom(target, slot, name);
             said(format!("{}: upper ROM {slot}", file.trim()))
         }
         "rom-remove" => {
@@ -80,6 +86,7 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
                 .motherboard_mut()
                 .set_upper_rom(slot, None)
                 .map_err(failed)?;
+            note_rom(target, slot, None);
             done()
         }
         "rom-list" => host(

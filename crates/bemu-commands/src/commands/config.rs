@@ -3,13 +3,15 @@
 
 use serde_json::{json, Value};
 
+use super::execute::slot_holds;
 use super::{
-    state, Arg, ArgKind, Command, CommandError, CommandTarget, ConfigGroup, Outcome, CONFIG_GROUPS,
-    CONFIG_TOGGLES, CONFIG_TOGGLES_ON, CONFIG_VALUES,
+    state, Arg, ArgKind, Command, CommandError, CommandTarget, ConfigGroup, Outcome, Scope,
+    CONFIG_GROUPS, CONFIG_TOGGLES, CONFIG_TOGGLES_ON, CONFIG_VALUES,
 };
 
 /// What a configuration is of: the machine (kept with the session, as its media are), the
-/// host's preferences (kept whatever the start), or both (a file of File > Machine).
+/// host's preferences (kept whatever the start), or a file of File > Machine (the machine and
+/// the preferences of the display and the keyboard: not the host's own, as the sound's).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Part {
     All,
@@ -18,12 +20,12 @@ pub enum Part {
 }
 
 impl Part {
-    /// Whether a key of the machine (or of the host) is of this part.
-    fn holds(self, machine: bool) -> bool {
+    /// Whether a key of `scope` is of this part.
+    fn holds(self, scope: Scope) -> bool {
         match self {
-            Part::All => true,
-            Part::Preferences => !machine,
-            Part::Machine => machine,
+            Part::All => scope != Scope::Host,
+            Part::Preferences => scope != Scope::Machine,
+            Part::Machine => scope == Scope::Machine,
         }
     }
 }
@@ -36,20 +38,315 @@ pub fn save(target: &mut dyn CommandTarget) -> String {
 /// The `part` of the configuration of `target`.
 pub fn save_part(target: &mut dyn CommandTarget, part: Part) -> Value {
     let mut config = serde_json::Map::new();
-    for group in CONFIG_GROUPS.iter().filter(|group| part.holds(group.machine)) {
+    for group in CONFIG_GROUPS.iter().filter(|group| part.holds(group.scope)) {
         if let Some(id) = group.items.iter().find(|id| state(id, target).checked) {
             config.insert(group.key.to_owned(), json!(id));
         }
     }
-    for value in CONFIG_VALUES.iter().filter(|value| part.holds(value.machine)) {
+    for value in CONFIG_VALUES.iter().filter(|value| part.holds(value.scope)) {
         if let Some(current) = current_value(target, value.id) {
             config.insert(value.key.to_owned(), current);
         }
     }
-    for toggle in CONFIG_TOGGLES.iter().filter(|toggle| part.holds(toggle.machine)) {
+    for toggle in CONFIG_TOGGLES.iter().filter(|toggle| part.holds(toggle.scope)) {
         config.insert(toggle.key.to_owned(), json!(state(toggle.id, target).checked));
     }
+    if part.holds(Scope::Machine) {
+        let devices = save_devices(target);
+        if !devices.is_empty() {
+            config.insert(DEVICES.to_owned(), Value::Object(devices));
+        }
+    }
     Value::Object(config)
+}
+
+/// The key of the cards' files in the machine's part.
+const DEVICES: &str = "devices";
+
+const PRINTER_CHARSET: &str = "printer-charset-";
+
+/// What the cards that need a file are plugged with, and the upper ROMs fitted by name: the
+/// files' paths, the jumpers. A card that is not plugged is left out.
+fn save_devices(target: &dyn CommandTarget) -> serde_json::Map<String, Value> {
+    let mut devices = serde_json::Map::new();
+    let Some(files) = target.settings().map(|s| s.devices.clone()) else {
+        return devices;
+    };
+    let host_files = target.has_file_system();
+    let plugged = |id: &str| state(id, target).checked;
+    let path = |path: &std::path::Path| path.display().to_string();
+    // a slot is kept while it holds the ROM noted for it (another model, a card, a snapshot
+    // may have changed it since); in a page, the embedded ones only
+    let roms: serde_json::Map<String, Value> = files
+        .roms
+        .iter()
+        .filter(|(_, name)| host_files || name.starts_with("inner://"))
+        .filter(|(slot, name)| slot_holds(target.motherboard(), **slot, name))
+        .map(|(slot, name)| (slot.to_string(), json!(name)))
+        .collect();
+    if !roms.is_empty() {
+        devices.insert("roms".to_owned(), Value::Object(roms));
+    }
+    if let Some((opl3, s2p)) = files.willy_bases() {
+        let defaults = super::DeviceFiles::default().willy_bases();
+        let mut willy = serde_json::Map::new();
+        if Some(opl3) != defaults.map(|(opl3, _)| opl3) {
+            willy.insert("opl3Base".to_owned(), json!(format!("&{opl3:04X}")));
+        }
+        if Some(s2p) != defaults.map(|(_, s2p)| s2p) {
+            willy.insert("s2pBase".to_owned(), json!(format!("&{s2p:04X}")));
+        }
+        if let (true, true, Some(soundfont)) =
+            (host_files, plugged("willy-s2p-toggle"), files.willy_soundfont())
+        {
+            willy.insert("s2pSoundfont".to_owned(), json!(soundfont));
+        }
+        if !willy.is_empty() {
+            devices.insert("willy".to_owned(), Value::Object(willy));
+        }
+    }
+    // the files of a page are uploads: nothing a next visit finds again
+    if !host_files {
+        return devices;
+    }
+    if let (true, Some(usb)) = (plugged("expansion-albireo-toggle"), &files.albireo) {
+        devices.insert("albireo".to_owned(), json!(path(usb)));
+    }
+    if let (true, Some(sd)) = (plugged("expansion-m4-toggle"), &files.m4_sd) {
+        devices.insert(
+            "m4".to_owned(),
+            json!({
+                "folder": path(sd), "rom": files.m4_rom, "slot": files.m4_slot,
+                "wifi": files.m4_wifi,
+            }),
+        );
+    }
+    if let (true, Some(nvram)) = (plugged("expansion-nova-toggle"), &files.nova) {
+        devices.insert("nova".to_owned(), json!(path(nvram)));
+    }
+    if let (true, Some(prefix)) = (plugged("expansion-dmp2000-toggle"), &files.dmp2000_prefix) {
+        let charset = super::COMMANDS
+            .iter()
+            .filter_map(|spec| spec.id.strip_prefix(PRINTER_CHARSET).map(|name| (spec.id, name)))
+            .find(|(id, _)| plugged(id))
+            .map(|(_, name)| name);
+        devices.insert(
+            "dmp2000".to_owned(),
+            json!({
+                "prefix": prefix, "charset": charset,
+                "realtime": plugged("printer-realtime-toggle"),
+            }),
+        );
+    }
+    if let (true, Some((romset, _))) = (plugged("expansion-dandanator-toggle"), &files.dandanator) {
+        devices.insert(
+            "dandanator".to_owned(),
+            json!({ "romset": romset, "writable": files.dandanator_writable }),
+        );
+    }
+    if let (true, Some((rom, _))) = (plugged("expansion-multiface-toggle"), &files.multiface) {
+        devices.insert("multifaceRom".to_owned(), json!(rom));
+    }
+    if !plugged("booster-none") {
+        let mut booster = serde_json::Map::new();
+        if let Some(uart) = &files.booster_uart {
+            booster.insert("uart".to_owned(), json!(uart));
+        }
+        for (key, file) in [
+            ("eeprom", &files.booster_eeprom),
+            ("flash", &files.booster_flash),
+            ("adc", &files.booster_adc),
+        ] {
+            if let Some(file) = file {
+                booster.insert(key.to_owned(), json!(path(file)));
+            }
+        }
+        if !booster.is_empty() {
+            devices.insert("booster".to_owned(), Value::Object(booster));
+        }
+    }
+    devices
+}
+
+/// The jumpers and the files of the cards that `devices` names, before the cards are plugged
+/// by their radio items and switches (which plug them with what the settings say): the
+/// Booster's link and files, Willy's bases, the M4's ROM, slot and WiFi, the Dandanator
+/// writable or not. Left out: as by default.
+fn load_device_settings(target: &mut dyn CommandTarget, devices: &Value, notes: &mut Vec<String>) {
+    let Some(now) = target.settings().map(|s| s.devices.clone()) else {
+        return;
+    };
+    let defaults = super::DeviceFiles::default();
+    let text = |value: &Value| value.as_str().map(str::to_owned);
+    let file = |value: &Value| value.as_str().map(std::path::PathBuf::from);
+    let (m4, booster) = (&devices["m4"], &devices["booster"]);
+    let wanted = super::DeviceFiles {
+        m4_rom: text(&m4["rom"]),
+        m4_slot: m4["slot"].as_u64().and_then(|slot| u8::try_from(slot).ok()).unwrap_or(defaults.m4_slot),
+        m4_wifi: m4["wifi"].as_bool().unwrap_or(defaults.m4_wifi),
+        dandanator_writable: devices["dandanator"]["writable"].as_bool().unwrap_or(false),
+        booster_uart: text(&booster["uart"]),
+        booster_eeprom: file(&booster["eeprom"]),
+        booster_flash: file(&booster["flash"]),
+        booster_adc: file(&booster["adc"]),
+        ..now.clone()
+    };
+    if let Some(settings) = target.settings_mut() {
+        settings.devices = wanted;
+    }
+    // Willy's jumpers through their commands: the card plugged moves with them
+    let bases = [("willy-opl3-set-address", "opl3Base"), ("willy-s2p-set-address", "s2pBase")];
+    for (at, (id, key)) in bases.into_iter().enumerate() {
+        let base = |files: &super::DeviceFiles| {
+            files.willy_bases().map(|(opl3, s2p)| if at == 0 { opl3 } else { s2p })
+        };
+        let (Some(current), Some(default)) = (base(&now), base(&defaults)) else {
+            continue;
+        };
+        let wanted = devices["willy"][key].as_str().map_or(format!("&{default:04X}"), str::to_owned);
+        if wanted != format!("&{current:04X}") {
+            run(target, id, Some(Arg::Text(wanted)), key, notes);
+        }
+    }
+}
+
+/// Run the command `id` for the configuration: what it refuses is a note about `what`.
+fn run(
+    target: &mut dyn CommandTarget,
+    id: &str,
+    arg: Option<Arg>,
+    what: &str,
+    notes: &mut Vec<String>,
+) {
+    let command = match arg {
+        Some(arg) => Command::with_arg(id, arg),
+        None => Command::new(id),
+    };
+    match command.and_then(|command| command.execute(target)) {
+        Ok(_) | Err(CommandError::Unsupported) => {}
+        Err(error) => notes.push(format!("{what}: {error}")),
+    }
+}
+
+/// Plug the cards `devices` names with their files and fit its ROMs, through their commands;
+/// unplug the cards with a file that it leaves out. A file that is gone is a note, and its card
+/// is left out.
+fn load_devices(target: &mut dyn CommandTarget, devices: &Value, notes: &mut Vec<String>) {
+    let plugged = |target: &dyn CommandTarget, id: &str| state(id, target).checked;
+    // a file of the host that is still there
+    let found = |file: &str, notes: &mut Vec<String>| {
+        let found = std::path::Path::new(file).exists();
+        if !found {
+            notes.push(format!("{file}: not found"));
+        }
+        found
+    };
+    // the ROMs first: the M4 is plugged beside UniDOS where UniDOS starts it
+    let wanted: std::collections::BTreeMap<u8, &str> = devices["roms"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter_map(|(slot, name)| Some((slot.parse().ok()?, name.as_str()?)))
+        .collect();
+    let noted = target.settings().map(|s| s.devices.roms.clone()).unwrap_or_default();
+    let mut amsdos_gone = false;
+    for (slot, name) in noted {
+        if wanted.get(&slot) != Some(&name.as_str()) && slot_holds(target.motherboard(), slot, &name) {
+            run(target, "rom-remove", Some(Arg::Number(slot.into())), "roms", notes);
+            amsdos_gone |= slot == 7 && !wanted.contains_key(&7);
+        }
+    }
+    if amsdos_gone {
+        // slot 7 was another DOS: AMSDOS again (when the machine has a disc interface)
+        let mb = target.motherboard_mut();
+        let fitted = mb.has_disc_interface();
+        mb.set_disc_interface(fitted);
+    }
+    for (slot, name) in wanted {
+        if slot_holds(target.motherboard(), slot, name) {
+            continue;
+        }
+        if name.starts_with("inner://") || found(name, notes) {
+            run(target, "rom-load", Some(Arg::Text(format!("{slot}={name}"))), name, notes);
+        }
+    }
+    // the files of a page are uploads: its cards stay as they are
+    if !target.has_file_system() {
+        return;
+    }
+    let file = |key: &str| devices[key].as_str().filter(|file| !file.is_empty());
+    let (albireo, m4, nova) = (file("albireo"), devices["m4"]["folder"].as_str(), file("nova"));
+    let printer = devices["dmp2000"]["prefix"].as_str();
+    let romset = devices["dandanator"]["romset"].as_str();
+    let soundfont = devices["willy"]["s2pSoundfont"].as_str();
+    let printer_now = target.settings().and_then(|s| s.devices.dmp2000_prefix.clone());
+    // what is left out is unplugged first: the M4 and the Albireo decode the same ports
+    let unplugged = [
+        ("expansion-albireo-toggle", "expansion-albireo-toggle", albireo.is_none()),
+        ("expansion-m4-toggle", "m4-eject", m4.is_none()),
+        ("expansion-nova-toggle", "expansion-nova-toggle", nova.is_none()),
+        // another prefix: the printer is plugged again with it
+        ("expansion-dmp2000-toggle", "expansion-dmp2000-toggle", printer != printer_now.as_deref()),
+        ("expansion-dandanator-toggle", "dandanator-eject", romset.is_none()),
+        ("willy-s2p-toggle", "willy-s2p-toggle", soundfont.is_none()),
+    ];
+    for (card, unplug, left_out) in unplugged {
+        if left_out && plugged(target, card) {
+            run(target, unplug, None, card, notes);
+        }
+    }
+    if let Some(usb) = albireo.filter(|usb| found(usb, notes)) {
+        run(target, "albireo-select-path", Some(Arg::Path(usb.into())), usb, notes);
+    }
+    if let Some(sd) = m4.filter(|sd| found(sd, notes)) {
+        run(target, "m4-select-folder", Some(Arg::Path(sd.into())), sd, notes);
+    }
+    if let Some(nvram) = nova {
+        run(target, "nova-select-file", Some(Arg::Path(nvram.into())), nvram, notes);
+    }
+    if let Some(prefix) = printer {
+        let (what, card) = ("dmp2000", "expansion-dmp2000-toggle");
+        if !plugged(target, card) {
+            run(target, card, Some(Arg::Text(prefix.to_owned())), what, notes);
+        }
+        // only one of the printer's character sets: a configuration runs no other command
+        let charset = devices["dmp2000"]["charset"].as_str().unwrap_or("usa");
+        let charset = format!("{PRINTER_CHARSET}{charset}");
+        if super::COMMANDS.iter().any(|spec| spec.id == charset) && !plugged(target, &charset) {
+            run(target, &charset, None, what, notes);
+        }
+        let realtime = devices["dmp2000"]["realtime"].as_bool().unwrap_or(false);
+        if plugged(target, "printer-realtime-toggle") != realtime {
+            run(target, "printer-realtime-toggle", None, what, notes);
+        }
+    }
+    if let Some(romset) = romset.filter(|romset| found(romset, notes)) {
+        run(target, "dandanator-select-romset", Some(Arg::Path(romset.into())), romset, notes);
+    }
+    if let Some(soundfont) = soundfont.filter(|soundfont| found(soundfont, notes)) {
+        let arg = Some(Arg::Path(soundfont.into()));
+        run(target, "willy-s2p-select-soundfont", arg, soundfont, notes);
+    }
+    // the Multiface II is plugged by its switch, with the ROM bemu comes with: its own ROM
+    let multiface = "expansion-multiface-toggle";
+    let own = target.settings().is_some_and(|s| s.devices.multiface.is_some());
+    match file("multifaceRom") {
+        Some(rom) if plugged(target, multiface) => {
+            if found(rom, notes) {
+                run(target, "multiface-select-rom", Some(Arg::Path(rom.into())), rom, notes);
+            }
+        }
+        _ if own => {
+            if let Some(settings) = target.settings_mut() {
+                settings.devices.multiface = None;
+            }
+            if plugged(target, multiface) {
+                run(target, multiface, None, multiface, notes);
+                run(target, multiface, None, multiface, notes);
+            }
+        }
+        _ => {}
+    }
 }
 
 /// Apply the configuration `text` (what it leaves out goes back to the defaults). Only the
@@ -69,10 +366,14 @@ pub fn load_part(
     part: Part,
 ) -> Result<Vec<String>, CommandError> {
     let mut notes = Vec::new();
+    let devices = part.holds(Scope::Machine).then(|| &config[DEVICES]);
+    if let Some(devices) = devices {
+        load_device_settings(target, devices, &mut notes);
+    }
     // in the order of the specification's `Config` column: the platform first, it sets the CRTC
     // of a CPC+ and the language back
     for ConfigGroup { key, items, default, .. } in
-        CONFIG_GROUPS.iter().filter(|group| part.holds(group.machine))
+        CONFIG_GROUPS.iter().filter(|group| part.holds(group.scope))
     {
         let id = match config.get(*key).and_then(Value::as_str) {
             Some(id) if items.contains(&id) => id,
@@ -91,7 +392,7 @@ pub fn load_part(
             Err(error) => notes.push(format!("{key}: {error}")),
         }
     }
-    for value in CONFIG_VALUES.iter().filter(|value| part.holds(value.machine)) {
+    for value in CONFIG_VALUES.iter().filter(|value| part.holds(value.scope)) {
         let Some(number) = config.get(value.key).and_then(Value::as_f64) else {
             continue;
         };
@@ -109,7 +410,7 @@ pub fn load_part(
         }
     }
     // the switches: left out, as they are by default; flipped when they are not as the file says
-    for toggle in CONFIG_TOGGLES.iter().filter(|toggle| part.holds(toggle.machine)) {
+    for toggle in CONFIG_TOGGLES.iter().filter(|toggle| part.holds(toggle.scope)) {
         let wanted = config
             .get(toggle.key)
             .and_then(Value::as_bool)
@@ -122,6 +423,9 @@ pub fn load_part(
             Ok(_) | Err(CommandError::Unsupported) => {}
             Err(error) => notes.push(format!("{}: {error}", toggle.key)),
         }
+    }
+    if let Some(devices) = devices {
+        load_devices(target, devices, &mut notes);
     }
     Ok(notes)
 }
@@ -252,9 +556,11 @@ mod tests {
 
     #[test]
     fn every_group_and_value_of_the_specification_is_saved() {
-        let mut target = target();
-        let saved: Value = serde_json::from_str(&save(&mut target)).unwrap();
+        let mut host = Host::new();
+        let preferences = save_part(&mut host, Part::Preferences);
+        let machine = save_part(&mut host, Part::Machine);
         for value in CONFIG_VALUES {
+            let saved = if value.scope == Scope::Machine { &machine } else { &preferences };
             assert!(saved.get(value.key).is_some(), "{} is not saved", value.key);
         }
         for group in CONFIG_GROUPS {
@@ -288,6 +594,228 @@ mod tests {
         let saved: Value = serde_json::from_str(&save(&mut target)).unwrap();
         assert_eq!(saved["recordLive"], true);
         assert!(state("video-record-live-toggle", &target).checked);
+    }
+
+    /// A host with a debugger, as the window is.
+    struct Host {
+        motherboard: Motherboard,
+        settings: HostSettings,
+        debugger: crate::debugger::DebugServer,
+    }
+
+    impl Host {
+        fn new() -> Self {
+            Self {
+                motherboard: Motherboard::default(),
+                settings: HostSettings::default(),
+                debugger: crate::commands::debugger(),
+            }
+        }
+    }
+
+    impl CommandTarget for Host {
+        fn motherboard(&self) -> &Motherboard {
+            &self.motherboard
+        }
+        fn motherboard_mut(&mut self) -> &mut Motherboard {
+            &mut self.motherboard
+        }
+        fn debugger(&self) -> Option<&crate::debugger::DebugServer> {
+            Some(&self.debugger)
+        }
+        fn debugger_mut(&mut self) -> Option<&mut crate::debugger::DebugServer> {
+            Some(&mut self.debugger)
+        }
+        fn debugger_and_motherboard(
+            &mut self,
+        ) -> Option<(&mut crate::debugger::DebugServer, &mut Motherboard)> {
+            Some((&mut self.debugger, &mut self.motherboard))
+        }
+        fn settings(&self) -> Option<&HostSettings> {
+            Some(&self.settings)
+        }
+        fn settings_mut(&mut self) -> Option<&mut HostSettings> {
+            Some(&mut self.settings)
+        }
+        fn has_file_system(&self) -> bool {
+            true
+        }
+    }
+
+    /// An input's question proposes the value now: that is what a configuration keeps.
+    #[test]
+    fn the_inputs_kept_propose_their_value() {
+        let mut host = Host::new();
+        for (id, value) in [("debug-server-set-port", 7001), ("history-set-size", 500), ("ui-zoom-set", 150)] {
+            Command::with_arg(id, Arg::Number(value)).unwrap().execute(&mut host).unwrap();
+            assert_eq!(current_value(&mut host, id), Some(json!(value)), "{id}");
+        }
+        assert_eq!(host.settings.debug_port, 7001);
+        assert_eq!(host.debugger.history_size(), 500);
+        assert_eq!(host.settings.ui_zoom, 1.5);
+    }
+
+    /// Both parts of `host`, loaded in a new host: its notes and it.
+    fn round_trip(host: &mut Host) -> (Vec<String>, Host) {
+        let preferences = save_part(host, Part::Preferences);
+        let machine = save_part(host, Part::Machine);
+        let mut fresh = Host::new();
+        let mut notes = load_part(&mut fresh, &preferences, Part::Preferences).unwrap();
+        notes.extend(load_part(&mut fresh, &machine, Part::Machine).unwrap());
+        assert_eq!(save_part(&mut fresh, Part::Preferences), preferences);
+        assert_eq!(save_part(&mut fresh, Part::Machine), machine);
+        (notes, fresh)
+    }
+
+    /// Some of each kind, by name: what the new host is like, not only what it saves.
+    #[test]
+    fn the_choices_of_a_session_come_back() {
+        let dir = std::env::temp_dir().join(format!("bemu-config-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let rom = dir.join("some.rom");
+        std::fs::write(&rom, [0x5a; 0x4000]).unwrap();
+        let prefix = dir.join("printout").display().to_string();
+        let mut host = Host::new();
+        for id in [
+            "machine-platform-cpc464",
+            "machine-crtc-1",
+            "speed-200",
+            "keyboard-mapping-positional",
+            "keyboard-host-layout-azerty",
+            "joystick-1-none",
+            "joystick-2-simulated",
+            "snapshot-version-2",
+            "audio-mono",
+            "audio-mute-toggle",
+            "overlay-toggle",
+            "ui-menu-toggle",
+            "discs-save-automatically-toggle",
+            "files-watch-toggle",
+            "joystick-gunstick-toggle",
+            "expansion-kempston-mouse-toggle",
+            "breakpoint-bad-vsync-toggle",
+            "history-record-toggle",
+        ] {
+            Command::new(id).unwrap().execute(&mut host).unwrap_or_else(|e| panic!("{id}: {e}"));
+        }
+        for (id, arg) in [
+            ("audio-volume-set", Arg::Number(40)),
+            ("ui-zoom-set", Arg::Number(150)),
+            ("debug-server-set-port", Arg::Number(7001)),
+            ("history-set-size", Arg::Number(500)),
+            ("rom-load", Arg::Text(format!("9={}", rom.display()))),
+            ("expansion-dmp2000-toggle", Arg::Text(prefix.clone())),
+        ] {
+            Command::with_arg(id, arg).unwrap().execute(&mut host).unwrap_or_else(|e| panic!("{id}: {e}"));
+        }
+        Command::new("printer-charset-france").unwrap().execute(&mut host).unwrap();
+        Command::new("printer-realtime-toggle").unwrap().execute(&mut host).unwrap();
+        let (notes, mut fresh) = round_trip(&mut host);
+        assert_eq!(notes, Vec::<String>::new());
+        let settings = &fresh.settings;
+        assert_eq!(fresh.motherboard.model(), bemu_core::motherboard::CpcModel::Cpc464);
+        assert_eq!(settings.speed, crate::commands::Speed::Factor(2.0));
+        assert_eq!(settings.host_layout, Some(bemu_core::input::HostLayout::Azerty));
+        assert_eq!(settings.joystick_1, bemu_input::joystick::JoystickSource::None);
+        assert_eq!(settings.joystick_2, bemu_input::joystick::JoystickSource::Simulated);
+        assert_eq!((settings.snapshot_version, settings.stereo, settings.muted), (2, false, true));
+        assert!(settings.overlay && !settings.menu_visible && settings.save_discs && settings.watch_files);
+        assert_eq!((settings.volume, settings.ui_zoom, settings.debug_port), (40, 1.5, 7001));
+        assert!(fresh.motherboard.has_joystick_port::<bemu_core::mice::Gunstick>());
+        assert!(fresh.motherboard.has_expansion::<bemu_core::mice::KempstonMouse>());
+        assert!(fresh.debugger.breaks_on_bad_vsync() && fresh.debugger.records_history());
+        assert_eq!(fresh.debugger.history_size(), 500);
+        assert_eq!(fresh.motherboard.upper_rom(9).map(|rom| rom[0]), Some(0x5a));
+        assert_eq!(settings.devices.dmp2000_prefix, Some(prefix));
+        assert!(state("printer-charset-france", &fresh).checked);
+        assert!(state("printer-realtime-toggle", &fresh).checked);
+        // the defaults again: the printer unplugged, the slot emptied
+        load_part(&mut fresh, &json!({}), Part::Machine).unwrap();
+        assert!(!state("expansion-dmp2000-toggle", &fresh).checked);
+        assert!(fresh.motherboard.upper_rom(9).is_none());
+        assert!(fresh.settings.muted, "the preferences are not the machine's");
+        // a file gone since: a note, the rest as kept
+        let machine = save_part(&mut host, Part::Machine);
+        std::fs::remove_file(&rom).unwrap();
+        let mut later = Host::new();
+        let notes = load_part(&mut later, &machine, Part::Machine).unwrap();
+        assert_eq!(notes.len(), 1, "{notes:?}");
+        assert!(notes[0].contains("some.rom") && notes[0].contains("not found"), "{notes:?}");
+        assert!(state("printer-charset-france", &later).checked);
+    }
+
+    /// The cards plugged with a file come back with it, through their commands.
+    #[cfg(all(
+        feature = "ext-m4",
+        feature = "ext-nova",
+        feature = "ext-booster",
+        feature = "ext-multiface",
+        feature = "ext-playcity",
+        feature = "ext-willy"
+    ))]
+    #[test]
+    fn the_cards_come_back_with_their_files() {
+        let dir = std::env::temp_dir().join(format!("bemu-cards-{}", std::process::id()));
+        let sd = dir.join("sd");
+        std::fs::create_dir_all(&sd).unwrap();
+        let mut host = Host::new();
+        for (id, arg) in [
+            ("m4-select-folder", Arg::Path(sd.clone())),
+            ("m4-set-slot", Arg::Number(9)),
+            ("nova-select-file", Arg::Path(dir.join("nova.nvram"))),
+            ("willy-opl3-set-address", Arg::Text("&FEA4".into())),
+        ] {
+            Command::with_arg(id, arg).unwrap().execute(&mut host).unwrap_or_else(|e| panic!("{id}: {e}"));
+        }
+        for id in ["booster-mini", "expansion-playcity-toggle", "expansion-multiface-toggle", "willy-opl3-toggle"] {
+            Command::new(id).unwrap().execute(&mut host).unwrap_or_else(|e| panic!("{id}: {e}"));
+        }
+        let eeprom = Arg::Path(dir.join("eeprom.bin"));
+        Command::with_arg("booster-select-eeprom", eeprom).unwrap().execute(&mut host).unwrap();
+        let (notes, mut fresh) = round_trip(&mut host);
+        assert_eq!(notes, Vec::<String>::new());
+        for id in [
+            "expansion-m4-toggle",
+            "expansion-nova-toggle",
+            "booster-mini",
+            "expansion-playcity-toggle",
+            "expansion-multiface-toggle",
+            "willy-opl3-toggle",
+        ] {
+            assert!(state(id, &fresh).checked, "{id}");
+        }
+        let devices = &fresh.settings.devices;
+        assert_eq!((devices.m4_sd.as_ref(), devices.m4_slot), (Some(&sd), 9));
+        assert_eq!(devices.booster_eeprom, Some(dir.join("eeprom.bin")));
+        assert_eq!(devices.willy_bases().map(|(opl3, _)| opl3), Some(0xfea4));
+        // the SD card's folder gone: a note, the M4 left out, the others plugged
+        let machine = save_part(&mut host, Part::Machine);
+        std::fs::remove_dir_all(&sd).unwrap();
+        let mut later = Host::new();
+        let notes = load_part(&mut later, &machine, Part::Machine).unwrap();
+        assert_eq!(notes.len(), 1, "{notes:?}");
+        assert!(!state("expansion-m4-toggle", &later).checked);
+        assert!(state("expansion-nova-toggle", &later).checked);
+        // the defaults: the cards with a file unplugged as the others are
+        load_part(&mut fresh, &json!({}), Part::Machine).unwrap();
+        for id in ["expansion-m4-toggle", "expansion-nova-toggle", "expansion-playcity-toggle"] {
+            assert!(!state(id, &fresh).checked, "{id}");
+        }
+        assert!(state("booster-none", &fresh).checked);
+    }
+
+    /// A configuration file is the machine and the display: it leaves the host's own
+    /// preferences as they are (the sound, the interface, the debug server).
+    #[test]
+    fn a_configuration_file_leaves_the_host_alone() {
+        let mut host = Host::new();
+        Command::new("audio-mute-toggle").unwrap().execute(&mut host).unwrap();
+        Command::new("ui-menu-toggle").unwrap().execute(&mut host).unwrap();
+        let saved: Value = serde_json::from_str(&save(&mut host)).unwrap();
+        assert!(saved.get("mute").is_none() && saved.get("menuBar").is_none(), "{saved:#}");
+        assert!(saved.get("platform").is_some() && saved.get("rendering").is_some());
+        load(&mut host, "{}").unwrap();
+        assert!(host.settings.muted && !host.settings.menu_visible);
     }
 
     /// File > Autorun is on by default, in a configuration that leaves it out too.

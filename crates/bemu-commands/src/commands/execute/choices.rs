@@ -335,18 +335,22 @@ fn rom_set_run(id: &str, _: &str, target: &mut dyn CommandTarget) -> CommandResu
     }
     let mb = target.motherboard_mut();
     let fitted = rom_set_fitted(id, mb);
+    // the slots changed, for the session to keep them
+    let mut slots: Vec<(u8, Option<String>)> = Vec::new();
     if fitted {
         // every ROM of the set that is in a slot goes, whatever the expansions are now: the set
         // was fitted for the ones that were plugged then
         for (slot, name) in rom_set_everything(id) {
             if slot_holds(mb, slot, name) {
                 mb.set_upper_rom(slot, None).map_err(failed)?;
+                slots.push((slot, None));
             }
         }
     } else {
         for (slot, name) in rom_set(id, mb) {
             let rom = bemu_base::roms::load_rom(name).map_err(failed)?;
             mb.set_upper_rom(slot, Some(&rom)).map_err(failed)?;
+            slots.push((slot, Some(name.to_owned())));
         }
     }
     // slot 7 was UniDOS: AMSDOS again (when the machine has a disc interface)
@@ -365,6 +369,9 @@ fn rom_set_run(id: &str, _: &str, target: &mut dyn CommandTarget) -> CommandResu
     }
     if id == "rom-set-orgams" && !fitted && total_ram_kb(mb) < 576 {
         mb.set_total_ram_kb(Some(576)).map_err(failed)?;
+    }
+    for (slot, name) in slots {
+        note_rom(target, slot, name);
     }
     said(if fitted {
         "ROMs removed"
@@ -396,17 +403,24 @@ fn symbos_run(target: &mut dyn CommandTarget) -> CommandResult {
         );
     }
     let id = "rom-set-symbos";
+    let set = rom_set(id, mb);
     if rom_set_fitted(id, mb) {
-        for (slot, name) in rom_set(id, mb) {
-            if slot_holds(mb, slot, name) {
-                mb.set_upper_rom(slot, None).map_err(failed)?;
+        for (slot, name) in &set {
+            if slot_holds(mb, *slot, name) {
+                mb.set_upper_rom(*slot, None).map_err(failed)?;
             }
+        }
+        for (slot, _) in set {
+            note_rom(target, slot, None);
         }
         return said("SymbOS removed");
     }
-    for (slot, name) in rom_set(id, mb) {
+    for (slot, name) in &set {
         let rom = bemu_base::roms::load_rom(name).map_err(failed)?;
-        mb.set_upper_rom(slot, Some(&rom)).map_err(failed)?;
+        mb.set_upper_rom(*slot, Some(&rom)).map_err(failed)?;
+    }
+    for (slot, name) in set {
+        note_rom(target, slot, Some(name.to_owned()));
     }
     let mut notes = vec!["SymbOS fitted: reset, then |SYM".to_owned()];
     notes.extend(symbos_install(target));

@@ -23,6 +23,17 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             };
             done()
         }
+        "ui-zoom-set" => {
+            let default = target.settings().map_or(100, |s| (s.ui_zoom * 100.0).round() as i64);
+            let (min, max) = ((UI_ZOOM_MIN * 100.0) as i64, (UI_ZOOM_MAX * 100.0) as i64);
+            let arg = arg!(
+                command,
+                "Interface zoom (%)",
+                ArgKind::Number { min, max, default }
+            );
+            settings(target)?.ui_zoom = arg.number()?.clamp(min, max) as f32 / 100.0;
+            done()
+        }
         "autotype-text" | "autotype-file" => {
             let text = if id == "autotype-text" {
                 // `\n` typed in a field is RETURN, as the prompt says (a CSL string has already
@@ -96,7 +107,7 @@ pub(super) fn state(id: &str, cx: &StateCx) -> Option<CommandState> {
         "ui-zoom-reset" => {
             CommandState::enabled(settings.is_some_and(|s| (s.ui_zoom - 1.0).abs() > 1e-3))
         }
-        "autotype-delays" => needs_settings,
+        "ui-zoom-set" | "autotype-delays" => needs_settings,
         "autotype-paste" => host_can(target, HostRequest::PasteClipboard),
         #[cfg(feature = "debug")]
         "autotype-cancel" => CommandState::enabled(target.debugger().is_some_and(|d| d.is_typing())),

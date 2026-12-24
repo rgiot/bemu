@@ -137,11 +137,31 @@ Windows. Delete the file to start from no window.
 
 What is chosen in the menus is kept in `session.json` of the same configuration folder, in two
 parts. The preferences are the host's: the display (rendering, curvature, afterglow, brightness,
-holds, zooms, frame skip), the sound, the keyboard mapping and the host's layout, File > Autorun,
-File > Start with the last session. They come back at every start, with or without arguments; an
+holds, picture zooms, frame skip, GPU acceleration, the overlay), the sound (stereo or mono,
+mute, volume), the interface (its zoom, the menu bar), the keyboard mapping and the host's
+layout, where each joystick comes from, File > Autorun, Write modified discs back, Watch files
+for changes, the snapshot version, File > Start with the last session, and the debugger's
+options (the debug server and its port, Record the history and its size, Keep the past, the
+stops on a bad VSYNC or HSYNC). They come back at every start, with or without arguments; an
 option given on the command line wins over the one kept (`--display raw` shows the raw picture
 whatever was chosen last, and nothing else changes). The session is the machine (platform, CRTC,
-Gate Array, RAM, disc interface, drives, ROM language, brand, speed) and its media.
+Gate Array, RAM, disc interface, drives, ROM language, brand, speed), its cards and its media.
+The cards: the AMX mouse, the Gunstick, the Kempston mouse, the Digiblaster, the PlayCity, the
+Multiface II (and its ROM), Willy's OPL3LPT and S2P (their bases, the SoundFont), the Booster
+(its UART and files), the Albireo's USB key, the M4 (its folder, ROM, slot and WiFi), the Nova's
+NVRAM file, the DMP2000 (its printout's prefix, character set and real-time printing), the
+Dandanator (its romset, writable or not), and the upper ROMs fitted by name (Machine > ROMs: a
+file or an embedded one, the sets included). A card is plugged again through its menu command;
+a file that is gone is said in a notification, and the rest comes back.
+
+Not kept: fullscreen (asked at each start: F11), Save snapshot when the emulator exits (it
+names the file of one run), the typing speed, an alternate EPROM of the DMP2000, the debugger's
+breakpoints, and the main window's size and place. The debugger's windows are kept apart, in
+`workspace.json` (above).
+
+File > Machine > Save configuration writes the machine, its cards and the display and keyboard
+preferences; Load configuration applies them and leaves the host's own (the sound, the
+interface, the debugger's options) as they are.
 
 Started with no argument, the emulator brings back the last session (File > Start with the last
 session): the machine and the media (disc A and B, tape, cartridge) put back, nothing started
@@ -163,7 +183,11 @@ Each row of `doc/menu-ui.csv` is a menu item: its menu path, its id (`area-verb`
 palette, CSL, the configurations and the web API use), its type (`act`, `tog`, `rad`, `inp`,
 `ss` start/stop, `sub`, or `sep` for a line in the menu), its aim and note (the tooltips: the note
 also says why an item is greyed) and its shortcut, one command a key (F8 pauses or resumes, F10
-switches between the maximum speed and real time). Where each command came from (the options
+switches between the maximum speed and real time). Its `Config` column is the key it is kept
+under in `session.json` and the configuration files (`order:key` for the items of a radio group,
+a `*` after the default; `machine.key` for the machine's, `host.key` for a preference no
+configuration file holds): a radio item or a switch without one must be listed, with the reason,
+in the test that guards them (`crates/bemu-commands/src/commands/config.rs`). Where each command came from (the options
 and API routes it replaced, the emulators that have it) is kept in `doc/menu-ui-origins.csv`.
 
 The machine changes while it runs: another CRTC takes over the registers and counters of the

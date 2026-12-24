@@ -662,11 +662,31 @@ pub(super) fn symbos_cartridge_in(mb: &Mb) -> bool {
 }
 
 /// Whether the slot `slot` holds the ROM `name`.
-fn slot_holds(mb: &Mb, slot: u8, name: &str) -> bool {
+pub(super) fn slot_holds(mb: &Mb, slot: u8, name: &str) -> bool {
     match (mb.upper_rom(slot), bemu_base::roms::load_rom(name)) {
         (Some(fitted), Ok(rom)) => fitted == &rom[..rom.len().min(0x4000)],
         _ => false,
     }
+}
+
+/// Note the ROM fitted by name in `slot` (`None`: the slot emptied, or its ROM given as bytes),
+/// for the session to keep it.
+fn note_rom(target: &mut dyn CommandTarget, slot: u8, name: Option<String>) {
+    if let Some(settings) = target.settings_mut() {
+        match name {
+            Some(name) => settings.devices.roms.insert(slot, name),
+            None => settings.devices.roms.remove(&slot),
+        };
+    }
+}
+
+/// The name a ROM is kept under: a file's whole path, the next session not starting in the
+/// same folder.
+fn rom_name(target: &dyn CommandTarget, file: &str) -> String {
+    if file.starts_with("inner://") || !target.has_file_system() {
+        return file.to_owned();
+    }
+    std::path::absolute(file).map_or_else(|_| file.to_owned(), |path| path.display().to_string())
 }
 
 /// Whether the set is in: its first ROM is in its slot (UniDOS in 7, Orgams in 10, RulezCharge in
