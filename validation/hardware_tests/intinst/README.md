@@ -111,7 +111,44 @@ photograph of the screen tell:
 The rows that do not move are the check that the photograph is of the expected machine: if LD A,(nn) reads
 1A 1A 19 19 19 19 18 18, it is the table of a CRTC 0 or 2.
 
-## Other emulators
+## The 21 rows on AMSpiriT Lite and ACE (24 December 2026)
+
+AMSpiriT Lite 1.18.3 (Linux AppImage) and ACE-DL (build of 9 December 2026, Ubuntu 24.04 package), the disc
+run through BASIC on CRTC 0, 1 and 2. No `!` anywhere.
+
+- **CRTC 0 and 2.** AMSpiriT gives bemu's table on the 21 rows. ACE gives it but for EX (SP),HL
+  (11 11 11 11 11 11 10 10), DEC DE (33 33 32 32 31 31 30 30) and LDI (15 15 14 14 14 14 14 13), as before:
+  the six new rows are the same in the three emulators.
+- **CRTC 1, ACE.** The same table as on CRTC 0 and 2: ACE does not time the interrupt by CRTC type.
+- **CRTC 1, AMSpiriT.** bemu's table but for the five plain stores, where it has the "no rule at all" column:
+
+| row | bemu CRTC 1 | AMSpiriT CRTC 1 | ACE (any CRTC) |
+|---|---|---|---|
+| INC (HL) | 22 22 22 21 21 21 20 20 | 23 22 22 22 21 21 21 20 | 22 22 22 21 21 21 20 20 |
+| RLC (HL) | 1A 1A 19 19 19 19 18 18 | 1A 1A 1A 19 19 19 19 18 | 1A 1A 19 19 19 19 18 18 |
+| LD (HL),A | 33 33 32 32 31 31 30 30 | 34 33 33 32 32 31 31 30 | 33 33 32 32 31 31 30 30 |
+| LD (nn),A | 1A 1A 19 19 19 19 18 18 | 1A 1A 1A 19 19 19 19 18 | 1A 1A 19 19 19 19 18 18 |
+| PUSH HL | 1A 1A 19 19 19 19 18 18 | 1A 1A 1A 19 19 19 19 18 | 1A 1A 19 19 19 19 18 18 |
+
+  On the indexed stores and RLD, AMSpiriT and bemu agree (no late interrupt); ACE's rows are a tick early
+  like all its rows, LD A,(IX+0) included, and tell nothing about stores.
+
+**This agreement settles nothing**, because neither emulator gives what the real 6128 gave. INTPOS3 on
+CRTC 1, against the photograph (tests/fixtures/claudestrad/truth/INTPOS3_crtc1.txt):
+
+| row | real 6128, CRTC 1 | AMSpiriT CRTC 1 | ACE CRTC 1 |
+|---|---|---|---|
+| LD A,(nn) | 3264 3265 3266 3267 (twice) | the same | 3264 3265 3266 3263 (twice) |
+| INC HL | 3264 3265 (four times) | the same | 3264 3263 (four times) |
+| LD (HL),A | 3264 3263 (four times) | 3264 3265 (four times) | the same as the real one |
+| LD A,R | 3264 3265 3266 3264 3265 3266 3264 3265 | the same | 3264 3265 3263 3264 3265 3263 3264 3265 |
+| NOP | 3263 (eight times) | the same | the same |
+
+AMSpiriT misses exactly the row the rule is for (it has no late interrupt for any store, so its indexed rows
+say nothing), and ACE gives LD (HL),A and INC HL the same row where the real machine tells them apart.
+bemu gives the five rows of the photograph. The photograph of INTINST on a real CRTC 1 is still what tells.
+
+## Other emulators (the first 15 rows, earlier versions)
 
 These runs were made with the first 15 rows, and bemu's columns are the ones it gave then. Since then, on a
 CRTC 1, bemu's IN A,(C) and DJNZ rows have become AMSpiriT's CRTC 1 ones (1A 1A 1A 19 19 19 19 18 and
