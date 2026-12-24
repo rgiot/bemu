@@ -143,6 +143,7 @@ export class Engine {
     }
     stopCsl() { this.#core.stop_csl(); }
     typeText(text) { this.#core.type_text(text); }
+    uiPaste(text) { this.#core.ui_paste(text); }
     keyDown(code, key, ctrlOrMeta) { this.#core.key_down(code, key, ctrlOrMeta); }
     /** A key with its modifiers: the menus take it when they have the focus. */
     keyEvent(code, key, pressed, ctrl, shift, alt, meta) {

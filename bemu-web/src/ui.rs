@@ -52,6 +52,17 @@ pub enum PageRequest {
     },
     /// Type the page's clipboard on the CPC keyboard.
     Paste,
+    /// Put `text` in the page's clipboard (a field's Copy or Cut, a window's Copy button).
+    CopyText {
+        text: String,
+    },
+    /// Read the page's clipboard for the field that has the keyboard: the page answers with
+    /// `uiPaste`.
+    ReadClipboard,
+    /// The pointer's shape over the interface, as CSS names it.
+    Cursor {
+        css: &'static str,
+    },
     /// The last frame to the clipboard.
     CopyScreenshot,
     OpenUrl {
@@ -97,6 +108,9 @@ pub struct WebUi {
     /// Function keys pressed, their commands chosen at the next frame (with the machine).
     chords: Vec<(bool, &'static str)>,
     requests: Vec<HostRequest>,
+    /// The keys held (a key pressed again is a repeat), and the pointer's shape the page has.
+    held: std::collections::HashSet<egui::Key>,
+    cursor: &'static str,
     pub page: Vec<PageRequest>,
     /// The file target the page was last told of.
     file_target: Option<FileTarget>,
@@ -235,6 +249,8 @@ impl WebUi {
             chords: Vec::new(),
             settings,
             requests: Vec::new(),
+            held: Default::default(),
+            cursor: "default",
             page: Vec::new(),
             file_target: None,
             events: Vec::new(),
@@ -292,6 +308,14 @@ impl WebUi {
         });
     }
 
+    /// The page's clipboard, read for the field that has the keyboard (a `readClipboard`
+    /// request).
+    pub fn paste(&mut self, text: &str) {
+        if !text.is_empty() {
+            self.events.push(egui::Event::Paste(text.to_owned()));
+        }
+    }
+
     /// A key of the page: whether the interface takes it (else it is the CPC's).
     #[allow(clippy::too_many_arguments)]
     pub fn key(&mut self, code: &str, key: &str, pressed: bool, ctrl: bool, shift: bool, alt: bool, meta: bool) -> bool {
@@ -308,6 +332,24 @@ impl WebUi {
             }
         }
         let taken = self.gui.wants_keyboard();
+        // a field has the keyboard: Ctrl+C, X and V are its own (the page's clipboard)
+        if taken && (ctrl || meta) && !shift && !alt {
+            let clipboard = match key.to_ascii_lowercase().as_str() {
+                "c" => Some(Some(egui::Event::Copy)),
+                "x" => Some(Some(egui::Event::Cut)),
+                "v" => Some(None),
+                _ => None,
+            };
+            if let Some(event) = clipboard {
+                if pressed {
+                    match event {
+                        Some(event) => self.events.push(event),
+                        None => self.page.push(PageRequest::ReadClipboard),
+                    }
+                }
+                return true;
+            }
+        }
         // the function keys of the commands (F8 pauses...), not the CPC's
         if !taken && !(ctrl || alt || meta) {
             if let Some(name) = FUNCTION_KEYS.iter().find(|name| **name == key) {
@@ -318,11 +360,18 @@ impl WebUi {
             }
         }
         if let Some(egui_key) = egui::Key::from_name(key).or_else(|| egui::Key::from_name(code.trim_start_matches("Key"))) {
+            // a key held is pressed again by the browser: a repeat (a field's arrows, Backspace)
+            let repeat = pressed && self.held.contains(&egui_key);
+            if pressed {
+                self.held.insert(egui_key);
+            } else {
+                self.held.remove(&egui_key);
+            }
             self.events.push(egui::Event::Key {
                 key: egui_key,
                 physical_key: None,
                 pressed,
-                repeat: false,
+                repeat,
                 modifiers: self.modifiers
             });
         }
@@ -391,6 +440,19 @@ impl WebUi {
             ..Default::default()
         };
         let mut output = self.gui.run(raw, &target, &mut self.bus);
+        // what egui asks its host: the clipboard and the pointer's shape are the page's
+        for command in std::mem::take(&mut output.platform_output.commands) {
+            match command {
+                egui::OutputCommand::CopyText(text) => self.page.push(PageRequest::CopyText { text }),
+                egui::OutputCommand::OpenUrl(open) => self.page.push(PageRequest::OpenUrl { url: open.url }),
+                _ => {}
+            }
+        }
+        let cursor = cursor_css(output.platform_output.cursor_icon);
+        if cursor != self.cursor {
+            self.cursor = cursor;
+            self.page.push(PageRequest::Cursor { css: cursor });
+        }
         if !self.pending_textures.is_empty() {
             let mut textures = std::mem::take(&mut self.pending_textures);
             textures.append(std::mem::take(&mut output.textures_delta));
@@ -600,5 +662,28 @@ mod test {
         assert_eq!(file.len(), 44 + 8);
         assert_eq!(u32::from_le_bytes(file[24..28].try_into().unwrap()), 48_000);
         assert_eq!(i16::from_le_bytes([file[46], file[47]]), 32767);
+    }
+}
+
+/// The pointer's shape, as CSS names it (the ones the interface uses; the others the arrow).
+fn cursor_css(icon: egui::CursorIcon) -> &'static str {
+    use egui::CursorIcon::*;
+    match icon {
+        PointingHand => "pointer",
+        Text => "text",
+        Crosshair => "crosshair",
+        Grab => "grab",
+        Grabbing => "grabbing",
+        Move => "move",
+        NotAllowed | NoDrop => "not-allowed",
+        ResizeHorizontal | ResizeColumn | ResizeEast | ResizeWest => "ew-resize",
+        ResizeVertical | ResizeRow | ResizeNorth | ResizeSouth => "ns-resize",
+        ResizeNeSw | ResizeNorthEast | ResizeSouthWest => "nesw-resize",
+        ResizeNwSe | ResizeNorthWest | ResizeSouthEast => "nwse-resize",
+        Help => "help",
+        Wait => "wait",
+        Progress => "progress",
+        None => "none",
+        _ => "default",
     }
 }

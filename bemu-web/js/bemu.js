@@ -933,6 +933,19 @@ export class Bemu {
                     .then((text) => text && this.typeText(text))
                     .catch((error) => this.#emit('error', error));
                 break;
+            case 'copyText':
+                navigator.clipboard?.writeText(request.text)
+                    .catch((error) => this.#emit('error', error));
+                break;
+            case 'readClipboard':
+                // for a field of the interface (Ctrl+V while it has the keyboard)
+                navigator.clipboard?.readText()
+                    .then((text) => text && this.#transport.call('uiPaste', [text]))
+                    .catch((error) => this.#emit('error', error));
+                break;
+            case 'cursor':
+                if (this.#canvas) this.#canvas.style.cursor = request.css;
+                break;
             case 'copyImage':
                 if (typeof ClipboardItem !== 'undefined' && navigator.clipboard?.write) {
                     navigator.clipboard

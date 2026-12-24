@@ -745,6 +745,14 @@ impl Emulator {
         serde_wasm_bindgen::to_value(&requests).map_err(|e| JsError::new(&e.to_string()))
     }
 
+    /// The page's clipboard, for the field of the interface that has the keyboard (the answer
+    /// to a `readClipboard` request).
+    pub fn ui_paste(&mut self, text: &str) {
+        if let Some(ui) = &mut self.ui {
+            ui.paste(text);
+        }
+    }
+
     /// The file the page picked for the command `id` (a `pickFile` request).
     pub fn answer_file(&mut self, id: &str, name: String, bytes: Vec<u8>) {
         if let Some(ui) = &mut self.ui {
