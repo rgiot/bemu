@@ -55,6 +55,10 @@ fn dump_window(
         if frame == 2 {
             std::thread::sleep(wait);
         }
+        // what the frame after the wait asked
+        if frame == 3 {
+            std::thread::sleep(wait.min(std::time::Duration::from_millis(500)));
+        }
         let _ = gui.native_views();
         let raw = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(size[0], size[1]))),
@@ -153,7 +157,7 @@ fn render_dump_on() {
     debugger.add_symbols(&symbols);
     mb.set_pc(0x4005);
     debugger.set_paused(true);
-    let target = Target(mb, debugger, HostSettings::default());
+    let mut target = Target(mb, debugger, HostSettings::default());
     let size = std::env::var("BEMU_UI_SIZE")
         .ok()
         .and_then(|s| s.split_once('x').map(|(w, h)| [w.parse().unwrap(), h.parse().unwrap()]))
@@ -176,9 +180,19 @@ fn render_dump_on() {
         });
         gui.windows.assembler().assemble_now(&gui.ctx.clone());
         dump_after(&dir, "assembler", &mut gui, View::Assembler, &target, [760.0, 620.0], std::time::Duration::from_secs(3));
+        // with cpclib-lsp on the PATH: coloured, its errors underlined
+        for theme in [commands::Theme::Dark, commands::Theme::Light] {
+            target.2.theme = theme;
+            let mut gui = Gui::new();
+            gui.handle(&HostRequest::OpenSource {
+                file: "typed.asm".into(),
+                text: "; prints a text\n\torg &4000\nTXT_OUTPUT equ &BB5A\n\nstart\n\tld hl,message\n.loop\n\tld a,(hl)\n\tor a : ret z\n\tcall TXT_OUTPUT\n\tinc hl\n\tjr .loop\n\tld a,\nmessage db \"Hello\",0\n".into(),
+            });
+            dump_after(&dir, &format!("typed-{theme:?}"), &mut gui, View::Assembler, &target, [560.0, 480.0], std::time::Duration::from_secs(2));
+        }
+        target.2.theme = commands::Theme::Dark;
     }
     // windows docked: two groups of tabs, one above the other, beside the picture
-    let mut target = target;
     for theme in [commands::Theme::Dark, commands::Theme::Light] {
         target.2.theme = theme;
         let mut gui = Gui::new();

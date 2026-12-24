@@ -1,16 +1,19 @@
 //! The Assembler window: a Z80 source typed here or read from a file, assembled by any of the
 //! assemblers cpclib-bndbuild knows ([`bemu_commands::assembler`]) and put in the machine's
 //! memory, started or not, its symbols given to the debugger. A click on a line the assembler
-//! printed goes to the line of the source it is about.
+//! printed goes to the line of the source it is about. With cpclib-lsp on the `PATH`, the source
+//! is in colours, and basm's errors are underlined while it is typed.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use bemu_commands::assembler::{flavours, Job, Outcome, Program, Said, Source};
+use bemu_commands::language_server::{self, Problem, Server};
 use bemu_commands::commands::{Arg, CommandBus, CommandTarget};
 
+use super::theme;
 use super::widgets::{self, fmt};
-use super::window::{Cx, ViewWindow};
+use super::window::{Cx, ViewWindow, VirtualInput};
 
 /// The longest source kept with the windows (a longer one is in a file).
 const KEPT: usize = 256 * 1024;
@@ -45,6 +48,21 @@ pub(super) struct AssemblerWindow {
     go: Option<usize>,
     /// What could not be read.
     trouble: Option<String>,
+    /// The language server chosen (`None`: the one of the `PATH`).
+    program: Option<PathBuf>,
+    server: Language,
+    /// The source in colours, and what it was made of.
+    colours: Option<(u64, egui::text::LayoutJob)>,
+}
+
+/// The language server, looked for when the window is first drawn.
+#[derive(Default)]
+enum Language {
+    #[default]
+    Unasked,
+    Running(Box<Server>),
+    /// The source is plain text, and why.
+    None(String),
 }
 
 impl Default for AssemblerWindow {
@@ -62,6 +80,9 @@ impl Default for AssemblerWindow {
             result: None,
             go: None,
             trouble: None,
+            program: None,
+            server: Language::Unasked,
+            colours: None,
         }
     }
 }
@@ -105,6 +126,12 @@ impl AssemblerWindow {
         if let Some(Err(_)) = &self.result {
             self.go = self.said.iter().find_map(|said| said.line);
         }
+    }
+
+    /// The language server is `program` from now on.
+    pub(super) fn set_server(&mut self, program: &Path) {
+        self.program = Some(program.to_owned());
+        self.server = Language::Unasked;
     }
 
     fn put(&self, program: Program, then: Then, bus: &mut CommandBus) -> String {
@@ -188,7 +215,23 @@ impl AssemblerWindow {
                 .on_hover_text("Give the program's symbols to the debugger's windows");
         });
         let name = self.file.as_ref().map_or("No file".to_owned(), |file| file.display().to_string());
-        ui.weak(format!("{name}{}", if self.changed { " (changed)" } else { "" }));
+        ui.horizontal_wrapped(|ui| {
+            ui.weak(format!("{name}{}", if self.changed { " (changed)" } else { "" }));
+            if let Language::None(why) = &self.server {
+                ui.separator();
+                ui.weak(format!("No colours: {why}"));
+                widgets::command_button(ui, target, bus, "assembler-language-server", "Choose cpclib-lsp…");
+                if ui.button("Try again").on_hover_text("Start it again, or look for it on the PATH").clicked() {
+                    self.server = Language::Unasked;
+                }
+                if self.program.is_some()
+                    && ui.button("Use the PATH's").on_hover_text("Forget the program chosen").clicked()
+                {
+                    self.program = None;
+                    self.server = Language::Unasked;
+                }
+            }
+        });
         if let Some(trouble) = &self.trouble {
             widgets::error(ui, trouble);
         }
@@ -232,6 +275,34 @@ impl AssemblerWindow {
             });
     }
 
+    /// Give the source to the language server, take what it said.
+    fn ask_server(&mut self, ctx: &egui::Context) {
+        if matches!(self.server, Language::Unasked) {
+            let ctx = ctx.clone();
+            self.server = match self.program.clone().or_else(language_server::find) {
+                None => Language::None("cpclib-lsp is not on the PATH".into()),
+                Some(program) => match Server::start(&program, move || ctx.request_repaint()) {
+                    Ok(server) => Language::Running(Box::new(server)),
+                    Err(e) => Language::None(format!("{}: {e}", program.display())),
+                },
+            };
+        }
+        if let Language::Running(server) = &mut self.server {
+            if !server.update(self.file.as_deref(), &self.text) {
+                self.server = Language::None("cpclib-lsp stopped".into());
+            }
+        }
+    }
+
+    /// What basm says of line `number`, from 0: its errors are for its own sources only.
+    fn problems<'a>(&'a self, number: usize, line: &'a str) -> impl Iterator<Item = &'a Problem> {
+        let server = match &self.server {
+            Language::Running(server) if self.flavour == "basm" => Some(server),
+            _ => None,
+        };
+        server.into_iter().flat_map(move |server| server.problems(number, line))
+    }
+
     /// The source, its lines numbered; those the assembler complains about lit.
     fn editor(&mut self, ui: &mut egui::Ui) {
         let failed = matches!(self.result, Some(Err(_)));
@@ -242,6 +313,40 @@ impl AssemblerWindow {
         let glyph = ui.fonts_mut(|fonts| fonts.glyph_width(&font, '0'));
         let gutter = glyph * digits as f32 + 10.0;
         let go = self.go.take();
+        self.ask_server(ui.ctx());
+        // the lines in error, from 1, with what is said of them
+        let wrong: BTreeMap<usize, (bool, String)> = self
+            .text
+            .split('\n')
+            .enumerate()
+            .filter_map(|(number, line)| {
+                let mut error = false;
+                let said: Vec<&str> = self
+                    .problems(number, line)
+                    .inspect(|problem| error |= problem.error)
+                    .map(|problem| problem.message.as_str())
+                    .collect();
+                (!said.is_empty()).then(|| (number + 1, (error, said.join("\n"))))
+            })
+            .collect();
+        let (mut server, none) = match std::mem::take(&mut self.server) {
+            Language::Running(server) => (Some(server), Language::Unasked),
+            other => (None, other),
+        };
+        let mut colours = self.colours.take();
+        let basm = self.flavour == "basm";
+        let paint = font.clone();
+        let mut layouter = |ui: &egui::Ui, text: &dyn egui::TextBuffer, width: f32| {
+            let text = text.as_str();
+            let key = key(text, server.as_ref().map_or(0, |server| server.changes), ui.visuals().dark_mode, basm, paint.size);
+            let (_, job) = match colours.take() {
+                Some(made) if made.0 == key => colours.insert(made),
+                _ => colours.insert((key, coloured(ui.visuals(), &paint, text, server.as_deref_mut(), basm))),
+            };
+            let mut job = job.clone();
+            job.wrap.max_width = width;
+            ui.fonts_mut(|fonts| fonts.layout_job(job))
+        };
         let id = ui.make_persistent_id("assembler-source");
         if let Some(line) = go {
             // the cursor at the start of the line
@@ -261,6 +366,7 @@ impl AssemblerWindow {
                     let output = egui::TextEdit::multiline(&mut self.text)
                         .id(id)
                         .code_editor()
+                        .layouter(&mut layouter)
                         .desired_width(f32::INFINITY)
                         .desired_rows(8)
                         .show(ui);
@@ -275,11 +381,18 @@ impl AssemblerWindow {
                         let rect = row.rect().translate(output.galley_pos.to_vec2());
                         if starts {
                             if rect.bottom() >= clip.top() && rect.top() <= clip.bottom() {
-                                let color = if lit.contains(&number) {
+                                let said = wrong.get(&number);
+                                let color = if lit.contains(&number) || said.is_some_and(|(error, _)| *error) {
                                     ui.visuals().error_fg_color
+                                } else if said.is_some() {
+                                    ui.visuals().warn_fg_color
                                 } else {
                                     ui.visuals().weak_text_color()
                                 };
+                                if let Some((_, said)) = said {
+                                    let line = egui::Rect::from_x_y_ranges(left - gutter..=clip.right(), rect.y_range());
+                                    ui.interact(line, id.with(number), egui::Sense::hover()).on_hover_text_at_pointer(said);
+                                }
                                 ui.painter().text(
                                     egui::pos2(left, rect.center().y),
                                     egui::Align2::RIGHT_CENTER,
@@ -297,7 +410,74 @@ impl AssemblerWindow {
                     }
                 });
             });
+        self.server = server.map_or(none, Language::Running);
+        self.colours = colours;
     }
+}
+
+/// What the source in colours is made of.
+fn key(text: &str, said: u64, dark: bool, basm: bool, size: f32) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::hash::DefaultHasher::new();
+    (text, said, dark, basm, size.to_bits()).hash(&mut hasher);
+    hasher.finish()
+}
+
+/// `text` with the colours of what the server knows of it, the errors underlined.
+fn coloured(
+    visuals: &egui::Visuals,
+    font: &egui::FontId,
+    text: &str,
+    mut server: Option<&mut Server>,
+    basm: bool,
+) -> egui::text::LayoutJob {
+    let plain = egui::TextFormat::simple(font.clone(), visuals.text_color());
+    if let Some(server) = &mut server {
+        server.follow(text);
+    }
+    let mut job = egui::text::LayoutJob::default();
+    let mut lines = text.split('\n').enumerate().peekable();
+    while let Some((number, line)) = lines.next() {
+        let (tokens, problems) = match &server {
+            Some(server) => (
+                server.tokens(number, line),
+                server.problems(number, line).filter(|_| basm).map(|p| (seen(line, p), p.error)).collect(),
+            ),
+            None => (Vec::new(), Vec::new()),
+        };
+        // the line cut where a colour or an underline starts or ends
+        let mut cuts: BTreeSet<usize> = [0, line.len()].into();
+        cuts.extend(tokens.iter().flat_map(|token| [token.start, token.end]));
+        cuts.extend(problems.iter().flat_map(|((start, end), _)| [*start, *end]));
+        let cuts: Vec<usize> = cuts.into_iter().collect();
+        for cut in cuts.windows(2) {
+            let mut format = plain.clone();
+            let kind = tokens.iter().find(|token| token.start <= cut[0] && cut[1] <= token.end);
+            if let Some(colour) = kind.and_then(|token| theme::source(visuals, token.kind)) {
+                format.color = colour;
+            }
+            let mut over = problems.iter().filter(|((start, end), _)| *start <= cut[0] && cut[1] <= *end);
+            if let Some((_, first)) = over.next() {
+                let error = *first || over.any(|(_, error)| *error);
+                let colour = if error { visuals.error_fg_color } else { visuals.warn_fg_color };
+                format.underline = egui::Stroke::new(1.5, colour);
+            }
+            job.append(&line[cut[0]..cut[1]], 0.0, format);
+        }
+        if lines.peek().is_some() {
+            job.append("\n", 0.0, plain.clone());
+        }
+    }
+    job
+}
+
+/// Where a problem is underlined in `line`: a place alone is not seen, its line is.
+fn seen(line: &str, problem: &Problem) -> (usize, usize) {
+    if problem.start < problem.end {
+        return (problem.start, problem.end);
+    }
+    let start = line.len() - line.trim_start().len();
+    (start, line.trim_end().len().max(start))
 }
 
 impl ViewWindow for AssemblerWindow {
@@ -320,6 +500,10 @@ impl ViewWindow for AssemblerWindow {
         Some(self.text.clone().into_bytes())
     }
 
+    fn closed(&mut self, _input: &mut VirtualInput) {
+        self.server = Language::Unasked;
+    }
+
     fn save(&self) -> serde_json::Value {
         // the text of a file unchanged is read from it again
         let text = (self.changed || self.file.is_none()).then_some(&self.text);
@@ -330,6 +514,7 @@ impl ViewWindow for AssemblerWindow {
             "address": self.address,
             "reset": self.reset,
             "symbols": self.symbols,
+            "languageServer": self.program,
         })
     }
 
@@ -350,8 +535,76 @@ impl ViewWindow for AssemblerWindow {
         if let Some(flavour) = saved["flavour"].as_str().filter(|f| flavours().iter().any(|known| known == f)) {
             self.flavour = flavour.to_owned();
         }
+        self.program = saved["languageServer"].as_str().map(PathBuf::from);
+        self.server = Language::Unasked;
         self.address = saved["address"].as_str().unwrap_or_default().to_owned();
         self.reset = saved["reset"].as_bool().unwrap_or(self.reset);
         self.symbols = saved["symbols"].as_bool().unwrap_or(self.symbols);
+    }
+}
+
+#[cfg(test)]
+mod test {
+    use super::*;
+
+    /// The window's source drawn as it is typed, `turns` times at random.
+    fn typed(program: Option<&Path>, turns: u32) -> AssemblerWindow {
+        let ctx = egui::Context::default();
+        let mut window = AssemblerWindow::default();
+        match program {
+            Some(program) => window.set_server(program),
+            None => window.server = Language::Unasked,
+        }
+        let pieces = ["\n", "\r\n", "\tld a,", "é", "€𝄞", "\"", " ; ", "&40", "\n\n\n", "label ", "(", "\t"];
+        let mut random = 12345u32;
+        let mut next = move |below: usize| {
+            random = random.wrapping_mul(1_103_515_245).wrapping_add(12345);
+            (random >> 16) as usize % below
+        };
+        for turn in 0..turns {
+            match next(8) {
+                0 => window.text.clear(),
+                1 | 2 => {
+                    let at = |n: usize, text: &str| text.char_indices().nth(n).map_or(text.len(), |(at, _)| at);
+                    let count = window.text.chars().count() + 1;
+                    let (a, b) = (at(next(count), &window.text), at(next(count), &window.text));
+                    window.text.replace_range(a.min(b)..a.max(b), "");
+                }
+                3 => window.text = EXAMPLE.repeat(1 + next(3)),
+                _ => {
+                    let count = window.text.chars().count() + 1;
+                    let at = window.text.char_indices().nth(next(count)).map_or(window.text.len(), |(at, _)| at);
+                    window.text.insert_str(at, pieces[next(pieces.len())]);
+                }
+            }
+            let input = egui::RawInput {
+                time: Some(f64::from(turn) * 0.02),
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(600.0, 400.0))),
+                ..Default::default()
+            };
+            ctx.run_ui(input, |ui| window.editor(ui)).textures_delta.clear();
+            std::thread::sleep(std::time::Duration::from_millis(next(12) as u64));
+        }
+        window
+    }
+
+    #[test]
+    fn what_is_not_a_server_leaves_a_plain_source() {
+        let window = typed(Some(Path::new("/no/such/cpclib-lsp")), 20);
+        assert!(matches!(&window.server, Language::None(why) if why.contains("no/such")));
+        assert_eq!(window.save()["languageServer"], "/no/such/cpclib-lsp");
+        // programs that end at once, that say anything, that give back what they are told
+        #[cfg(unix)]
+        for program in ["/bin/true", "/bin/ls", "/bin/cat"] {
+            typed(Some(Path::new(program)), 60);
+        }
+    }
+
+    /// `cpclib-lsp` itself, on the `PATH`.
+    #[test]
+    #[ignore = "needs cpclib-lsp on the PATH"]
+    fn a_source_is_typed_with_the_server() {
+        let window = typed(None, 1500);
+        assert!(matches!(window.server, Language::Running(_)));
     }
 }

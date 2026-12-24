@@ -623,6 +623,11 @@ impl Gui {
                 self.windows.assembler().set_file(file, text.clone());
                 true
             }
+            #[cfg(all(feature = "assembler", not(target_arch = "wasm32")))]
+            HostRequest::LanguageServer(program) => {
+                self.windows.assembler().set_server(program);
+                true
+            }
             HostRequest::SaveFrom { view, id, file } => {
                 match self.windows.get(ViewKey::of(*view)).file(id, file) {
                     Some(data) => self.files.push((file.display().to_string(), data)),
@@ -645,7 +650,7 @@ impl Gui {
                 | HostRequest::Compare { .. }
                 | HostRequest::SaveFrom { .. }
         ) || cfg!(all(feature = "assembler", not(target_arch = "wasm32")))
-            && matches!(request, HostRequest::OpenSource { .. })
+            && matches!(request, HostRequest::OpenSource { .. } | HostRequest::LanguageServer(_))
     }
 
     /// The simulated joystick window's current state (stick + fire buttons).

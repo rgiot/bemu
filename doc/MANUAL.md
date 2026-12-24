@@ -345,6 +345,9 @@ built in, the others (rasm, sjasmplus, vasm...) are downloaded the first time, a
 its `RUN` address or its first byte, "Reset first" on a machine that has just booted. "Symbols" gives
 its labels to the debugger. A message that names a line leads to it when clicked. The text comes back
 at the next session, saved in a file or not. Orgams sources are not assembled here.
+With cpclib-lsp (cpclib's language server, installed apart) on the `PATH`, in `~/.cargo/bin` or
+where "Choose cpclib-lsp" says, the source is in colours, and basm's errors and warnings are
+underlined while it is typed, told when the line is hovered.
 
 The Find and blocks window (Debug > Code and memory > Find and blocks) looks for bytes in the 64K as a
 paging shows them: `3E ?? CD`, `??` being any byte; a word after `&`, its low byte first (`&BB5A`);

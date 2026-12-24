@@ -389,6 +389,7 @@ Tools,Disc tools,Catalogue of a disc…,,tools-disc-catalog,,Show the files of a
 Tools,Disc tools,Convert disc image…,,tools-disc-convert,,Convert a DSK to HFE (and back),,inp,,
 ,,,,assembler-open,,Open a source in the Assembler window,No menu item: a button of the window; asks the file,inp,,
 ,,,,assembler-save,,Save the Assembler window's source to a file,No menu item: a button of the window; asks the file,inp,,
+,,,,assembler-language-server,,"Choose the cpclib-lsp program that colours the Assembler window's source and says basm's errors while it is typed","No menu item: a button of the window; without a choice, the one of the PATH",inp,,
 ,,,,screen-save-picture,,"Save what the Screen memory window shows (its selection, or all of it) as a PNG",No menu item: a button of the window; asks the file,inp,,
 ,,,,screen-save-bytes,,"Save the bytes the Screen memory window shows (its selection, or all of it), line by line",No menu item: a button of the window; asks the file,inp,,
 ,,,,file-write,,Write the bytes a window gives to a file,For the interface: the bytes are its argument,inp,,

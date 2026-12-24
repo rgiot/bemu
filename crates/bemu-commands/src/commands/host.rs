@@ -747,6 +747,8 @@ pub enum HostRequest {
     },
     /// Open a source (the text of a file) in the Assembler window.
     OpenSource { file: PathBuf, text: String },
+    /// The language server of the Assembler window is that program.
+    LanguageServer(PathBuf),
     /// Write to `file` what the command `id` saves of a window: the window gives it.
     SaveFrom {
         view: View,

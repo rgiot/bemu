@@ -202,6 +202,10 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             let arg = arg!(command, "Save the source", ArgKind::SaveFile(SOURCES, "source.asm"));
             save_from(target, View::Assembler, "assembler-save", &arg)
         }
+        "assembler-language-server" => {
+            let arg = arg!(command, "The cpclib-lsp program", ArgKind::OpenFile(&[]));
+            host(target, HostRequest::LanguageServer(arg.path()?))
+        }
         "screen-save-picture" => {
             let arg = arg!(command, "Save the picture of the Screen memory window", ArgKind::SaveFile(&["png"], "screen.png"));
             save_from(target, View::Screen, "screen-save-picture", &arg)
@@ -602,6 +606,9 @@ pub(super) fn state(id: &str, cx: &StateCx) -> Option<CommandState> {
             file: PathBuf::new(),
             text: String::new(),
         })),
+        "assembler-language-server" => {
+            CommandState::enabled(target.can(&HostRequest::LanguageServer(PathBuf::new())))
+        }
         "assembler-save" | "screen-save-picture" | "screen-save-bytes" => {
             CommandState::enabled(target.can(&HostRequest::SaveFrom {
                 view: View::Screen,

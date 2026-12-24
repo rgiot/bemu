@@ -168,6 +168,7 @@ impl CommandTarget for Core<'_> {
             | HostRequest::ShowText { .. }
             | HostRequest::Compare { .. }
             | HostRequest::OpenSource { .. }
+            | HostRequest::LanguageServer(_)
             | HostRequest::SaveFrom { .. }
             | HostRequest::OpenUrl(_)
             | HostRequest::CopyScreenshot

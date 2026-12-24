@@ -21,6 +21,8 @@ pub mod symbos;
 pub mod music;
 #[cfg(all(feature = "assembler", not(target_arch = "wasm32")))]
 pub mod assembler;
+#[cfg(all(feature = "assembler", not(target_arch = "wasm32")))]
+pub mod language_server;
 #[cfg(all(feature = "bndbuild", not(target_arch = "wasm32")))]
 mod tool_output;
 pub mod memory_search;
