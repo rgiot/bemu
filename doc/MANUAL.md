@@ -49,7 +49,7 @@ finely:
 |---|---|---|
 | `ga` | every tick of the Gate Array | the reference |
 | `nop` | by short cuts: the Z80 a T-state at a time, the CRTC's character, the FDC and the PSG once per microsecond, the picture made a character of the CRTC (a NOP's worth, 16 ticks) at a time and sent to the monitor 16 ticks in a row, the chips' pins followed an instruction at a time; the ticks' own code during an I/O cycle and while a sync goes through the CRTC or the Gate Array | the same program, the same sound and the same syncs; the picture of `ga` but where something moves inside a character of the CRTC |
-| `auto` | as `ga`; as `nop` when the host says so | the reference where the host can afford it |
+| `auto` | on a CPC, by the short cuts of `nop`, with the Gate Array's own pixel logic run at 16 MHz for the few ticks a character at a time does not give; on a CPC+, every tick; as `nop` when the host says so | the picture of `ga`; that of `nop` where the host cannot afford more |
 
 `nop` runs the same program as `ga`: after every instruction the two machines have the same
 state, but for what only the Gate Array's pixels read, and gave the monitor the same syncs on the
@@ -61,17 +61,23 @@ whose picture differs and saves them, and with `--explain` names the first instr
 differ in). A pen still takes the ink of its own tick (a raster bar is
 where `ga` shows it), a byte written while it is shown is the byte seen, and each of the two
 bytes of a character has its own DISPEN (the half characters of a CRTC 0 or 2, as on the first
-line of a screen hidden with an R6 of 0), and a mode taken while a byte is displayed (an HSYNC
-that ends inside the display) is followed in modes 0, 1 and 3. What `nop` does not follow is
-what the Gate Array's pixel clock alone tells: a write to the CRTC that moves its DISPEN or
-its address in the middle of a character, a mode 2 taken or left inside a byte. On a CPC+ the
+line of a screen hidden with an R6 of 0), the one a write to the CRTC leaves it with if it comes
+before the Gate Array takes the byte, and a mode taken while a byte is displayed (an HSYNC
+that ends inside the display) is followed: each pen on its way is looked up again in the new
+mode, its byte shifted at the old rate and then at the new one. Nothing in `nop` is stepped
+more often than once per microsecond: what it does not follow is what the Gate Array's pixel
+clock alone tells, the pixel or two where the chip's video control is between two shift
+rates after such a mode, a mode 2 taken or left inside a pixel, a write to the CRTC that
+moves its address in the middle of a character. On a CPC+ the
 ASIC is given the pens of a character at once: its soft scroll and its extended border are
 those of the moment the character is given, and each pen takes the sprite in front of it, its
 palette's colour and the pixels a CPU access to a sprite loses on the tick `ga` does (Roudoudou's
 seven test cartridges have the picture of `ga` on every frame). Of the demos
-of `validation/demos`, 25 have the picture of `ga` on every frame; Horny Bytes Lovers, Scroll
-Factory and four of the Overflow parts do not, and the CRTC 3 demo on a 6128 Plus on all but 10
-of its 15023 frames (a few pixels of one line). A 6128 at the BASIC prompt takes 3.7 times fewer
+of `validation/demos`, 29 scripts have the picture of `ga` on every frame, those of the
+Onescreen Colonies of Vanity among them; Horny Bytes Lovers has it on all but 992 of its 6642 frames and Scroll Factory
+on all but 988 of 7922 (a pixel, or a column of one, on a few lines), and on a 6128 Plus the
+CRTC 3 demo on all but 10 of its 15023 frames (a few pixels of one line), (re)Wired on a fifth
+of its frames only. A 6128 at the BASIC prompt takes 3.7 times fewer
 instructions of the host at `nop` than at `ga`, a 6128 Plus 3.4 times; over the first 50 seconds
 of the four games of `validation/games` (their loading, then pictures of many colours, sound,
 sprites), 3.3 to 3.5 times fewer. What `nop` still does on the ticks' own code is what costs it
@@ -91,6 +97,19 @@ in forbid unsafe code, which could make a permit out of nothing. On a 6128 at th
 prompt `ga` takes 9 % fewer instructions of the host than before `nop` existed, with the same
 picture, sound and RAM.
 
+`auto` is `nop` with the detail of the picture kept. On a CPC and on a cost-down CPC it takes
+the same short cuts, and where a mode is taken inside the display it runs the Gate Array's own
+video control and shift register, off the chip, at 16 MHz over the bytes on their way: a few
+ticks, where they are needed. It costs what `nop` costs (a 6128 at the BASIC prompt takes 3.7
+times fewer instructions of the host than at `ga`), and it showed the picture of `ga` on every
+frame of the 160 scripts it was compared on: the demos, the games, the test programs and
+Shaker's five modules on each CRTC, 1.3 million frames (those of a CPC+ on the ticks, see below)
+(`cargo run --release --example shadow -- script.csl --precision auto`). On a CPC+ `auto` is
+`ga`: the ASIC's short cuts follow neither a mode taken inside the display nor a soft scroll
+written inside a line. A machine that goes from the short cuts back to the ticks (a card plugged
+in, a watch set by a debugger) has the pixels of its next character or two as the ticks last
+left them.
+
 `auto` gives up its detail only because the host says so, and says it:
 
 - faster than a CPC (Machine > Speed above 100 %, the maximum), `auto` runs as `nop`; a video
@@ -105,7 +124,12 @@ The window starts at `auto`, as do the web page, the Android app and the libretr
 `setPrecision()`, and the site's validation and light tabs have a menu for it: 16 MHz is `ga`,
 4 MHz is `nop`); a script, a screenshot, a recording made without the window and
 the library's `MotherboardBuilder` start at `ga` (`BEMU_PRECISION` changes that default, for the
-test suites). A card on the expansion port is clocked on every tick: the machine is then stepped
+test suites). A CSL script is played at the precision of its host, whatever machine it asks for:
+`--csl` with `--precision` on the command line; in the window and on a web page, the precision
+of the machine that runs when the script starts, and the one chosen since (Machine > Precision,
+`setPrecision()`) while it plays. The script's `reset`, which builds its machine again (another
+CRTC, a CPC+), keeps it, and so does the machine left when the script ends. A card on the
+expansion port is clocked on every tick: the machine is then stepped
 as `ga` whatever is chosen, and the status bar reads `ga (card)`. So is a machine with a RAM
 card beyond 512K (`ga (RAM)`), a device on the printer
 port (`ga (printer)`) or on the joystick port (`ga (device)`), and one whose syncs a debugger
@@ -564,7 +588,9 @@ Ctrl+C stops a recording early; the file is still finished properly.
 ## Screenshots of a CSL script
 
 `--csl script.csl` plays a CSL script headless: the machine, the discs, the keys typed and the
-waits it says, then the pictures it asks for with `screenshot` (or SSM codes). They are rendered as
+waits it says, then the pictures it asks for with `screenshot` (or SSM codes). The machine is
+stepped as `--precision` says (`ga` without it) from the first instruction to the last, through
+every `reset` and `csl_load` of the script. They are rendered as
 `--display`, `--curvature` and `--black-level` say, so a CRT's look is kept (`--display gt64` or
 `gt65` is the green monitor, `mm12` the grey one; `--brightness` is `--black-level`, and `--hhold` and
 `--vhold`, -100 to 100, are the hold knobs of the monitor: 0 is steady, the picture slides, tears or

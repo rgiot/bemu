@@ -86,9 +86,7 @@ fn side_by_side(script: Script, auto: bool) -> Option<Shown> {
     let mut automatic = if auto { Some(started(script, Precision::Auto)?) } else { None };
     let mut shown = Shown { frames: 0, other_pictures: Vec::new(), colours: 0 };
     loop {
-        // (the script builds its machine: the precision is the host's)
-        reference.motherboard_mut().set_precision(Precision::Ga);
-        shortcuts.motherboard_mut().set_precision(Precision::Nop);
+        // (the script builds its machine again: the runner keeps its precision)
         let expected = reference.advance(CHUNK).expect("the reference runs");
         let got = shortcuts.advance(CHUNK).expect("the machine of the short cuts runs");
         let at = reference.elapsed_us() as f64 / 1e6;
@@ -109,7 +107,6 @@ fn side_by_side(script: Script, auto: bool) -> Option<Shown> {
             }
         }
         if let Some(automatic) = &mut automatic {
-            automatic.motherboard_mut().set_precision(Precision::Auto);
             let got = automatic.advance(CHUNK).expect("the machine at the auto precision runs");
             assert_eq!(std::mem::discriminant(&expected), std::mem::discriminant(&got), "{name}, {at:.3} s");
             // (on the ticks, a CPC+: their whole machine; with the short cuts, their program)
@@ -232,8 +229,6 @@ demos_shown_alike! {
     /// line: the mode is taken in the middle of a displayed byte (`Ga::shortcut_mode_taken`).
     camembert_meeting_4_is_shown_alike: "camenbert4" in "camenbert4" from "camenbert4.dsk";
     checkmate_is_shown_alike: "checkmate" in "checkmate" from "checkmate.dsk";
-    /// A CPC+: its ASIC is given the pens a character at a time (soft scroll, sprites, split).
-    the_crtc_3_demo_is_shown_alike: "crtc3" in "crtc3" from "crtc3.cpr";
     dream_end_is_shown_alike: "dreamend" in "dreamend" from "dreamend.dsk";
     /// Two modes on a line: an HSYNC in the middle of the display takes the second one.
     dsc_4_is_shown_alike: "dsc4" in "dsc4" from "dsc4.dsk";
@@ -242,13 +237,20 @@ demos_shown_alike! {
     from_scratch_is_shown_alike: "fromscratch" in "fromscratch" from "fromscratch.dsk";
     ghost_nop_is_shown_alike: "ghostnop" in "ghostnop" from "ghostnop.dsk";
     madness_is_shown_alike: "madness" in "madness" from "madness.dsk";
-    midline_process_is_shown_alike: "midline" in "midline" from "midline.dsk";
+    midline_process_is_shown_alike: "midline" in "midline" from "midline_process.zip";
+    /// An ink written by an OUTI right after its pen is selected (the colour's two flip-flops,
+    /// see `ga40010::COLOUR_FLIP_FLOP_TICKS`).
+    onescreen_colonies_0_is_shown_alike: "oc0" in "oc0" from "oc0.dsk";
+    /// A 40007's ones shifted in behind a byte whose mode changes (`Characters::decoded_again`).
+    onescreen_colonies_1_is_shown_alike: "oc1" in "oc1" from "oc1.dsk";
     onescreen_colonies_2_is_shown_alike_on_a_crtc_0: "oc2" in "oc2" from "oc2.dsk";
+    onescreen_colonies_2_is_shown_alike_on_a_crtc_1: "oc2_crtc1" in "oc2" from "oc2.dsk";
+    onescreen_colonies_3_is_shown_alike: "oc3" in "oc3" from "oc3.dsk";
     onescreen_colonies_4_is_shown_alike: "oc4" in "oc4" from "oc4.dsk";
     /// Four parts, the machine reset before each: a chip just powered shows its border after
     /// the same ticks at both precisions.
     overflow_preview_is_shown_alike: "ovfprev" in "ovfprev" from "ovfprev.dsk";
-    rhino_is_shown_alike: "rhino" in "rhino" from "rhino.dsk";
+    rhino_is_shown_alike: "rhino" in "rhino" from "../../rhino_mdr.dsk";
     skoh_is_shown_alike: "skoh" in "skoh" from "skoh.dsk";
     sp97_is_shown_alike: "sp97" in "sp97" from "sp97.dsk";
     still_one_is_shown_alike: "stillone" in "stillone" from "stillone.dsk";
@@ -272,17 +274,13 @@ macro_rules! demos_shown_alike_by_auto {
 }
 
 demos_shown_alike_by_auto! {
-    /// A column of one pixel on a few lines of two of its parts (992 frames of 6642).
+    /// A pixel on a few lines of two of its parts, where the chip is between two shift rates
+    /// after a mode taken inside the display (992 frames of 6642).
     hbl_is_shown_alike_by_auto: "hbl" in "hbl" from "hbl.dsk";
-    /// An ink written by an OUTI right after its pen is selected, seen a pixel of mode 1
-    /// late on one line (2790 frames of 3401).
-    onescreen_colonies_0_is_shown_alike_by_auto: "oc0" in "oc0" from "oc0.dsk";
-    /// Two pixels on one line, then four on eight (1258 frames of 3415).
-    onescreen_colonies_1_is_shown_alike_by_auto: "oc1" in "oc1" from "oc1.dsk";
-    /// Columns of one pixel on 69 lines, on a CRTC 1 (2531 frames of 3401).
-    onescreen_colonies_2_is_shown_alike_by_auto_on_a_crtc_1: "oc2_crtc1" in "oc2" from "oc2.dsk";
-    /// Two pixels on a few lines (1455 frames of 3396).
-    onescreen_colonies_3_is_shown_alike_by_auto: "oc3" in "oc3" from "oc3.dsk";
     /// A column of one pixel on a few lines of its last part (988 frames of 7922).
-    scroll_factory_is_shown_alike_by_auto: "scrollfactory" in "scrollfactory" from "scrollfactory.dsk";
+    scroll_factory_is_shown_alike_by_auto: "scrollfactory" in "scrollfactory" from "scrollf.dsk";
+    /// A CPC+: its ASIC is given the pens a character at a time (soft scroll, sprites, split),
+    /// which shows all but a few pixels of one line in 10 frames of 15023. Its auto is on the
+    /// ticks.
+    the_crtc_3_demo_is_shown_alike_by_auto: "crtc3" in "crtc3" from "crtc3.cpr";
 }
