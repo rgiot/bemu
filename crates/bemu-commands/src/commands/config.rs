@@ -818,6 +818,129 @@ mod tests {
         assert!(host.settings.muted && !host.settings.menu_visible);
     }
 
+    /// The cards' own radio items and switches kept in `devices`, with the card (they have no
+    /// `Config` key of their own: without the card they mean nothing).
+    const DEVICE_ITEMS: &[&str] = &[
+        "expansion-albireo-toggle",
+        "expansion-m4-toggle",
+        "m4-wifi-toggle",
+        "expansion-nova-toggle",
+        "expansion-dmp2000-toggle",
+        "printer-charset-usa",
+        "printer-charset-france",
+        "printer-charset-germany",
+        "printer-charset-uk",
+        "printer-charset-denmark",
+        "printer-charset-sweden",
+        "printer-charset-italy",
+        "printer-charset-spain",
+        "printer-charset-japan",
+        "printer-realtime-toggle",
+        "expansion-dandanator-toggle",
+        "dandanator-writable-toggle",
+        "willy-s2p-toggle",
+        "rom-set-orgams",
+        "rom-set-unidos",
+        "rom-set-symbos",
+        "rom-set-rulezcharge",
+    ];
+
+    /// The radio items and switches that no session keeps, and why.
+    const NOT_KEPT: &[(&str, &str)] = &[
+        ("speed-max-toggle", "F10: between two items of Machine > Speed, which `speed` keeps"),
+        ("debug-pause-toggle", "where the run is, not a choice"),
+        ("video-fullscreen-toggle", "the window's state: a start in fullscreen is asked, not kept"),
+        ("snapshot-save-on-exit-toggle", "names the file of this run's end"),
+    ];
+
+    /// Whether a configuration keeps the command `id` by a `Config` key.
+    fn has_key(id: &str) -> bool {
+        CONFIG_GROUPS.iter().any(|group| group.items.contains(&id))
+            || CONFIG_TOGGLES.iter().any(|toggle| toggle.id == id)
+    }
+
+    /// The guard of "every parameter of the menus is kept": a radio item or a switch added to
+    /// `doc/menu-ui.csv` has a `Config` key, is kept with its card, or is listed as not kept
+    /// with the reason why.
+    #[test]
+    fn every_choice_of_the_menus_is_kept_or_said_not_to_be() {
+        use crate::commands::{Kind, COMMANDS};
+        for spec in COMMANDS.iter().filter(|spec| matches!(spec.kind, Kind::Toggle | Kind::Radio)) {
+            let listed = DEVICE_ITEMS.contains(&spec.id) || NOT_KEPT.iter().any(|(id, _)| *id == spec.id);
+            assert!(
+                has_key(spec.id) || listed,
+                "{}: no Config in doc/menu-ui.csv (and neither a card's item nor in NOT_KEPT)",
+                spec.id
+            );
+            assert!(!(has_key(spec.id) && listed), "{}: kept, and listed as not", spec.id);
+        }
+        for (id, why) in NOT_KEPT {
+            assert!(!why.is_empty(), "{id}");
+        }
+        // an order is one group's (the build checks it too), each group has its default
+        for group in CONFIG_GROUPS {
+            assert!(group.items.contains(&group.default), "{}", group.key);
+        }
+        // and no key twice, whatever its kind
+        let mut keys: Vec<&str> = CONFIG_GROUPS
+            .iter()
+            .map(|group| group.key)
+            .chain(CONFIG_VALUES.iter().chain(CONFIG_TOGGLES).map(|value| value.key))
+            .collect();
+        keys.push(DEVICES);
+        let count = keys.len();
+        keys.sort_unstable();
+        keys.dedup();
+        assert_eq!(keys.len(), count);
+    }
+
+    /// Every group on another item than its default, every value at an end of its range, every
+    /// switch flipped: all of it comes back in a new host.
+    #[test]
+    fn everything_set_away_from_its_default_comes_back() {
+        let mut host = Host::new();
+        let defaults = (save_part(&mut host, Part::Preferences), save_part(&mut host, Part::Machine));
+        let mut changed = 0;
+        for group in CONFIG_GROUPS {
+            let other = group.items.iter().rev().find(|id| {
+                let state = state(id, &host);
+                **id != group.default && state.enabled && !state.checked
+            });
+            if let Some(id) = other {
+                changed += usize::from(Command::new(id).unwrap().execute(&mut host).is_ok());
+            }
+        }
+        for value in CONFIG_VALUES {
+            let arg = match current_kind(&mut host, value.id) {
+                Some(ArgKind::Number { min, max, default }) => {
+                    Arg::Number(if default == max { min } else { max })
+                }
+                Some(ArgKind::Decimal { min, max, default }) => {
+                    Arg::Text(if default == max { min } else { max }.to_string())
+                }
+                other => panic!("{}: {other:?}", value.id),
+            };
+            Command::with_arg(value.id, arg).unwrap().execute(&mut host).unwrap();
+            changed += 1;
+        }
+        for toggle in CONFIG_TOGGLES {
+            if state(toggle.id, &host).enabled {
+                let flipped = Command::new(toggle.id).unwrap().execute(&mut host);
+                changed += usize::from(matches!(flipped, Ok(Outcome::Done(_))));
+            }
+        }
+        assert!(changed > 30, "{changed}");
+        let saved = (save_part(&mut host, Part::Preferences), save_part(&mut host, Part::Machine));
+        let differ = |a: &Value, b: &Value| {
+            let b = b.as_object().unwrap();
+            a.as_object().unwrap().iter().filter(|(key, value)| b.get(*key) != Some(value)).count()
+        };
+        assert!(differ(&saved.0, &defaults.0) > 20, "{:#}", saved.0);
+        assert!(differ(&saved.1, &defaults.1) > 5, "{:#}", saved.1);
+        let (notes, _) = round_trip(&mut host);
+        assert_eq!(notes, Vec::<String>::new());
+    }
+
     /// File > Autorun is on by default, in a configuration that leaves it out too.
     #[test]
     fn autorun_is_saved_and_on_without_its_key() {
