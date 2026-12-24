@@ -215,6 +215,11 @@ pub struct Board<V: VideoChips> {
     /// its host says (not machine state).
     #[serde(skip)]
     fallback: Fallback,
+    /// The last instruction took the short cuts: the picture is in the characters given to
+    /// the Gate Array, not in its own pixels (see `Board::shortcut_take_over`). Not machine
+    /// state: a machine just built or loaded has its picture in the chip's pixels.
+    #[serde(skip)]
+    short_cuts_ran: bool,
     /// Quarters of a microsecond stepped on the Z80's clock since the machine was built (see
     /// `quarter.rs`): the T-states that were not stepped on the ticks.
     #[serde(skip)]
@@ -313,6 +318,7 @@ impl<V: VideoChips> Default for Board<V> {
             replaying: false,
             precision: Precision::from_env(),
             fallback: Fallback::None,
+            short_cuts_ran: false,
             quarters_run: 0,
             quiet_quarters_run: 0,
             psg_bus: Default::default(),
@@ -1924,8 +1930,12 @@ impl<V: VideoChips> Board<V> {
 
         if let Some(permit) = self.shortcut_permit() {
             // on the Z80's clock (see `quarter.rs`)
+            if !self.short_cuts_ran {
+                self.shortcut_take_over(permit);
+            }
             self.shortcut_instruction_in_quarters(permit, out);
         } else {
+            self.short_cuts_ran = false;
             self.instruction_on_the_ticks(out);
         }
         // A replay runs again what the triggers did: the edits are in the checkpoints.
@@ -2809,6 +2819,7 @@ impl<V: VideoChips> Board<V> {
             replaying,
             precision,
             fallback,
+            short_cuts_ran: _,
             quarters_run,
             quiet_quarters_run,
             psg_bus: _,
@@ -2878,6 +2889,7 @@ impl<V: VideoChips> Board<V> {
             replaying,
             precision,
             fallback,
+            short_cuts_ran: false,
             quarters_run,
             quiet_quarters_run,
             psg_bus: Default::default(),

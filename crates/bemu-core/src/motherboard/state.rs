@@ -126,6 +126,7 @@ impl<V: VideoChips> Board<V> {
             replaying: _,
             precision: _,
             fallback: _,
+            short_cuts_ran: _,
             quarters_run: _,
             quiet_quarters_run: _,
             psg_bus: _,
@@ -150,6 +151,8 @@ impl<V: VideoChips> Board<V> {
         let shown = self.video.ga_video();
         self.video = video;
         self.video.ga_set_video(shown);
+        // (the picture is in the chips' own pixels: the short cuts take it over from there)
+        self.short_cuts_ran = false;
         self.pal = pal;
         self.ppi = ppi;
         self.rom_selector = rom_selector;

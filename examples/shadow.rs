@@ -6,7 +6,11 @@
 //! ```text
 //! cargo run --release --example shadow -- <script.csl> [--crtc 0-4] [--model 6128plus]
 //!     [--seconds N] [--chunk T-states] [--shots dir] [--explain] [--explain-at seconds]
+//!     [--locate seconds] [--precision nop|auto]
 //! ```
+//!
+//! `--precision auto` compares the auto precision instead, which owes the picture of the
+//! ticks in every frame.
 //!
 //! The picture of the second is made a character at a time: the two machines
 //! must run the same program (the same state but for what only the picture reads, the same
@@ -38,10 +42,11 @@ fn main() {
     let mut seconds: Option<f64> = None;
     let mut from = 0.0f64;
     let mut chunk = 4000usize;
-    let precision = Precision::Nop;
+    let mut precision = Precision::Nop;
     let mut shots: Option<std::path::PathBuf> = None;
     let mut explain = false;
     let mut explain_at: Option<f64> = None;
+    let mut locate: Option<f64> = None;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         let mut value = |what: &str| args.next().unwrap_or_else(|| panic!("{arg} needs {what}"));
@@ -54,6 +59,8 @@ fn main() {
             "--shots" => shots = Some(value("a directory").into()),
             "--explain" => explain = true,
             "--explain-at" => explain_at = Some(value("a number").parse().expect("seconds")),
+            "--precision" => precision = value("nop or auto").parse().expect("a precision"),
+            "--locate" => locate = Some(value("a number").parse().expect("seconds")),
             _ => script = Some(arg),
         }
     }
@@ -93,6 +100,41 @@ fn main() {
         reference.motherboard_mut().set_precision(Precision::Ga);
         stepped.motherboard_mut().set_precision(precision);
         let at = reference.elapsed_us() as f64 / 1e6;
+        if locate.is_some_and(|from| at >= from) {
+            // the script goes on, an instruction at a time, until the two monitors have
+            // another picture in progress: the instruction that painted it
+            for _ in 0..2_000_000 {
+                let (before, pc) = (reference.motherboard().crtc_counters(), reference.motherboard().cpu().pc());
+                let opcode: String = (0..4)
+                    .map(|at| format!("{:02X}", reference.motherboard().read_byte(pc.wrapping_add(at))))
+                    .collect();
+                reference.advance(1).expect("the reference runs");
+                stepped.advance(1).expect("the stepped machine runs");
+                let (a, b) = (reference.monitor_mut().image_in_progress().clone(), stepped.monitor_mut().image_in_progress().clone());
+                if a != b {
+                    let first = a.enumerate_pixels().find(|(x, y, pixel)| b.get_pixel(*x, *y) != *pixel);
+                    println!(
+                        "{name}: at {:.6} s, after pc &{pc:04X} ({opcode}) at C4 {} C9 {} C0 {}: the monitors differ, first at {:?}; \
+                         R {:?}; then pc &{:04X} / &{:04X}, T-state {} / {}, precision {} / {}",
+                        reference.elapsed_us() as f64 / 1e6,
+                        before.vcc,
+                        before.vlc,
+                        before.hcc,
+                        first.map(|(x, y, _)| (x, y)),
+                        &reference.motherboard().crtc_registers()[..10],
+                        reference.motherboard().cpu().pc(),
+                        stepped.motherboard().cpu().pc(),
+                        reference.motherboard().t_state_counter().value(),
+                        stepped.motherboard().t_state_counter().value(),
+                        reference.motherboard().precision_shown(),
+                        stepped.motherboard().precision_shown(),
+                    );
+                    return;
+                }
+            }
+            println!("{name}: the monitors stay alike");
+            return;
+        }
         if explain_at.is_some_and(|from| at >= from) {
             println!("{name}: from {at:.3} s:");
             explained(reference.motherboard_mut(), stepped.motherboard_mut());
@@ -188,17 +230,23 @@ fn main() {
 /// before them.
 fn explained(reference: &mut bemu::motherboard::Motherboard, other: &mut bemu::motherboard::Motherboard) {
     reference.watch_io_writes(true);
-    let mut recent: std::collections::VecDeque<String> = Default::default();
+    let mut recent: std::collections::VecDeque<(bool, String)> = Default::default();
     let (mut shown, mut differing_instructions) = (0, 0u32);
-    let end = reference.t_state_counter().value() + 312 * 64 * 4;
+    let frames = std::env::var("FRAMES").ok().and_then(|frames| frames.parse().ok()).unwrap_or(1);
+    let end = reference.t_state_counter().value() + frames * 312 * 64 * 4;
     while reference.t_state_counter().value() < end {
         let (before, pc) = (reference.crtc_counters(), reference.cpu().pc());
         let (mode, asked) = (reference.ga_mode(), reference.ga_next_mode());
         let palette = reference.ga_palette();
+        // (the instruction's bytes, as its memory is before it runs)
+        let opcode: String = (0..4).map(|at| format!("{:02X}", reference.read_byte(pc.wrapping_add(at)))).collect();
         let expected = reference.execute_next_opcode();
         let got = other.execute_next_opcode();
+        if expected.len() != got.len() {
+            println!("  pc &{pc:04X}: {} ticks on the ticks, {} with the short cuts", expected.len(), got.len());
+        }
         let differing: Vec<usize> =
-            (0..expected.len().min(got.len())).filter(|&tick| expected[tick].0 != got[tick].0).collect();
+            (0..expected.len().min(got.len())).filter(|&tick| expected[tick] != got[tick]).collect();
         let writes: Vec<String> = reference
             .take_io_writes()
             .filter(|(port, _)| port & 0x8000 == 0 || port & 0x4000 == 0)
@@ -206,11 +254,12 @@ fn explained(reference: &mut bemu::motherboard::Motherboard, other: &mut bemu::m
             .collect();
         let registers = reference.crtc_registers();
         let line = format!(
-            "  C4 {:2} C9 {:2} C0 {:2} pc &{pc:04X} {:2} ticks, mode {mode} (asked {asked}), R0 {} R1 {} R2 {} R3 {} \
-             R6 {} R8 {}: {}",
+            "  C4 {:2} C9 {:2} C0 {:2} pc &{pc:04X} ({}) {:2} ticks, mode {mode} (asked {asked}), R0 {} R1 {} R2 {} \
+             R3 {} R6 {} R8 {}: {}",
             before.vcc,
             before.vlc,
             before.hcc,
+            opcode,
             expected.len(),
             registers[0],
             registers[1],
@@ -221,18 +270,19 @@ fn explained(reference: &mut bemu::motherboard::Motherboard, other: &mut bemu::m
             writes.join(" "),
         );
         if differing.is_empty() {
-            if !writes.is_empty() {
-                recent.push_back(line);
-                if recent.len() > 5 {
-                    recent.pop_front();
-                }
+            // (the last instructions, and the last that wrote to a port before them)
+            let wrote = !writes.is_empty();
+            recent.push_back((wrote, line));
+            while recent.len() > 9 {
+                let oldest = recent.iter().position(|(wrote, _)| !wrote).unwrap_or(0);
+                recent.remove(oldest.min(recent.len() - 4));
             }
             continue;
         }
         differing_instructions += 1;
         if shown < 24 {
             shown += 1;
-            for line in recent.drain(..) {
+            for (_, line) in recent.drain(..) {
                 println!("{line}");
             }
             let inks: Vec<String> = palette
@@ -242,12 +292,49 @@ fn explained(reference: &mut bemu::motherboard::Motherboard, other: &mut bemu::m
                 .filter(|(_, (before, after))| **before != *after)
                 .map(|(pen, (before, after))| format!("pen {pen}: &{before:02X}->&{after:02X}"))
                 .collect();
-            let colours = |ticks: &[(RgbLevels, Sync)]| -> String {
-                (0..ticks.len().min(24)).map(|tick| format!("{:?}", ticks[tick].0)).collect::<Vec<_>>().join(" ")
+            // the ticks around those that differ, a letter per colour, and under
+            // them the syncs the reference sent (`h`, `v`, `b` for both)
+            let from = differing[0].saturating_sub(12);
+            let to = (differing[differing.len() - 1] + 13).min(expected.len().min(got.len()));
+            let mut letters: Vec<RgbLevels> = Vec::new();
+            let mut colours = |ticks: &[(RgbLevels, Sync)]| -> String {
+                (from..to)
+                    .map(|tick| {
+                        let levels = ticks[tick].0;
+                        let at = letters.iter().position(|known| *known == levels).unwrap_or_else(|| {
+                            letters.push(levels);
+                            letters.len() - 1
+                        });
+                        (b'A' + at as u8 % 26) as char
+                    })
+                    .collect()
             };
+            let (ga, nop) = (colours(&expected), colours(&got));
+            let syncs = |ticks: &[(RgbLevels, Sync)]| -> String {
+                (from..to)
+                    .map(|tick| match ticks[tick].1 {
+                        Sync { hsync: true, vsync: true } => 'b',
+                        Sync { hsync: true, .. } => 'h',
+                        Sync { vsync: true, .. } => 'v',
+                        _ => ' ',
+                    })
+                    .collect()
+            };
+            let (ga_syncs, nop_syncs) = (syncs(&expected), syncs(&got));
             println!("{line}  <<< ticks {differing:?} {inks:?}");
-            println!("      ga  {}", colours(&expected));
-            println!("      nop {}", colours(&got));
+            println!("      from tick {from}:");
+            println!("      ga   {ga}");
+            println!("      nop  {nop}");
+            println!("      sync {ga_syncs}");
+            if nop_syncs != ga_syncs {
+                println!("      nop  {nop_syncs}");
+            }
+            let legend: Vec<String> = letters
+                .iter()
+                .enumerate()
+                .map(|(at, levels)| format!("{} {levels:?}", (b'A' + at as u8 % 26) as char))
+                .collect();
+            println!("      {}; inks {:02X?}", legend.join(", "), reference.ga_palette());
         }
     }
     println!("  {differing_instructions} instructions of the frame with another colour");

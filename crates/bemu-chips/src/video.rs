@@ -579,6 +579,31 @@ pub trait VideoChips:
     #[inline]
     fn shortcut_ga_character(&mut self, _permit: Shortcuts, _bytes: (Option<u8>, Option<u8>)) {}
 
+    /// Whether that picture, its detail kept ([`Self::keep_picture_detail`]), is the one of
+    /// the ticks on this part: a board set to follow the ticks wherever its short cuts do
+    /// not (`bemu_core`'s `Precision::Auto`) then takes them. Said of a part once its
+    /// pictures were compared with the ticks' (the scripts of `validation`, Shaker's modules
+    /// on each CRTC, `tests/precision.rs`): not of the CPC+, where a mode taken inside the
+    /// display and a soft scroll written inside a line are not followed.
+    const SHORTCUTS_WITH_DETAIL_ARE_THE_TICKS: bool = false;
+
+    /// See `ga40010::Ga::keep_detail`.
+    #[inline]
+    fn keep_picture_detail(&mut self, _detail: bool) {}
+
+    /// The Gate Array was clocked with its pixels until now: see
+    /// `ga40010::Ga::shortcut_take_over`.
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline]
+    fn shortcut_ga_takes_over(
+        &mut self,
+        _permit: Shortcuts,
+        _last: Option<(Option<u8>, Option<u8>)>,
+        _until_given: usize,
+    ) {
+    }
+
     /// Whether the rest of the CPC+'s ASIC leaves a quarter of a microsecond to the short cuts
     /// (see `asic::Asic::shortcut_is_idle`). The other boards have no such thing.
     ///
@@ -738,6 +763,22 @@ macro_rules! picture_by_characters {
         fn shortcut_ga_character(&mut self, permit: Shortcuts, bytes: (Option<u8>, Option<u8>)) {
             let beam = $beam(&self.crtc);
             self.ga.shortcut_character(permit, bytes, beam);
+        }
+
+        #[inline]
+        fn keep_picture_detail(&mut self, detail: bool) {
+            self.ga.keep_detail(detail);
+        }
+
+        // SHORTCUT: only at the precision of a NOP, never on the ticks.
+        #[inline]
+        fn shortcut_ga_takes_over(
+            &mut self,
+            permit: Shortcuts,
+            last: Option<(Option<u8>, Option<u8>)>,
+            until_given: usize,
+        ) {
+            self.ga.shortcut_take_over(permit, last, until_given);
         }
 
         // SHORTCUT: only at the precision of a NOP, never on the ticks.
@@ -944,6 +985,7 @@ impl<K: GaKind, C: DiscreteCrtc> VideoChips for Discrete<K, C> {
     const IS_ASIC: bool = false;
     parts!();
 
+    const SHORTCUTS_WITH_DETAIL_ARE_THE_TICKS: bool = true;
     picture_by_characters!(discrete_sync, no_wire_inside, no_beam, shortcut_no_data_read);
 
     fn state_without_pixels(&self) -> Vec<u8> {
@@ -992,6 +1034,7 @@ impl VideoChips for CostDownAsic {
     type PpiKind = crate::ppi::I8255;
     const IS_ASIC: bool = true;
     parts!();
+    const SHORTCUTS_WITH_DETAIL_ARE_THE_TICKS: bool = true;
     picture_by_characters!(gated_sync, no_wire_inside, no_beam, shortcut_no_data_read);
 
     fn state_without_pixels(&self) -> Vec<u8> {

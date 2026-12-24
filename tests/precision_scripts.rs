@@ -12,7 +12,7 @@
 //!   of the short cuts, never a detail given up;
 //! - the demos of [`shown_alike_by_auto`] need the Gate Array's pixel clock for a pixel or
 //!   two of some lines (see each): the precision of a NOP may show them otherwise, the auto
-//!   precision must show them as the ticks do, with the state of the ticks.
+//!   precision must show them as the ticks do.
 //!
 //! The games are run with the suite (some six minutes). A demo's script lasts from one to ten
 //! minutes of a CPC, at two or three precisions: they are run on purpose,
@@ -76,8 +76,9 @@ fn differing(a: &[(&'static str, Vec<u8>)], b: &[(&'static str, Vec<u8>)]) -> Ve
 
 /// The script played to its end on the ticks and at the precision of a NOP: the same program
 /// all along (panics otherwise), and what the pictures were. With `auto`, a third machine at
-/// the auto precision, which must be the machine of the ticks: its state every millisecond,
-/// its picture in every frame. `None` without the disc.
+/// the auto precision, which must show what the ticks show: their program every millisecond
+/// (their whole state where it is on the ticks), their picture in every frame. `None` without
+/// the disc.
 fn side_by_side(script: Script, auto: bool) -> Option<Shown> {
     let name = script.name;
     let mut reference = started(script, Precision::Ga)?;
@@ -111,7 +112,13 @@ fn side_by_side(script: Script, auto: bool) -> Option<Shown> {
             automatic.motherboard_mut().set_precision(Precision::Auto);
             let got = automatic.advance(CHUNK).expect("the machine at the auto precision runs");
             assert_eq!(std::mem::discriminant(&expected), std::mem::discriminant(&got), "{name}, {at:.3} s");
-            let parts = differing(&a.state_parts(), &automatic.motherboard().state_parts());
+            // (on the ticks, a CPC+: their whole machine; with the short cuts, their program)
+            let c = automatic.motherboard();
+            let parts = if c.quarters_run() == 0 {
+                differing(&a.state_parts(), &c.state_parts())
+            } else {
+                differing(&a.state_parts_without_pixels(), &c.state_parts_without_pixels())
+            };
             assert!(parts.is_empty(), "{name}, {at:.3} s: auto is not the ticks' machine in {parts:?}");
             if frame {
                 assert!(

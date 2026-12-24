@@ -42,8 +42,14 @@ pub enum Precision {
     /// cost-down ones and the CPC+, whose ASIC then gets the pens of a character at once
     /// (soft scroll, sprites, palette and split included).
     Nop,
-    /// [`Self::Ga`], and [`Self::Nop`] while the host says it cannot afford the ticks (see
-    /// [`Fallback`]). (To come: [`Self::Nop`] wherever it gives what the ticks give.)
+    /// What [`Self::Ga`] shows, with the short cuts of [`Self::Nop`] wherever they give it:
+    /// the ticks' 16 MHz are then only run where the picture needs them, by the chip that
+    /// needs them (a mode taken inside the display: the Gate Array's pixels for the bytes in
+    /// flight, see `bemu_chips::ga40010::Ga::keep_detail`). On the boards where that was
+    /// compared with the ticks (`VideoChips::SHORTCUTS_WITH_DETAIL_ARE_THE_TICKS`: the CPCs
+    /// and the cost-down ones); the ticks on the others (the CPC+).
+    ///
+    /// And [`Self::Nop`] while the host says it cannot afford more (see [`Fallback`]).
     Auto,
 }
 
@@ -115,6 +121,33 @@ impl<V: VideoChips> Board<V> {
     /// each: nothing of it changes here.
     pub fn set_precision(&mut self, precision: Precision) {
         self.precision = precision;
+        self.video.keep_picture_detail(self.detail_kept());
+    }
+
+    /// Whether the short cuts keep the detail of the ticks: an auto that does not fall back
+    /// (see [`Precision::Auto`]).
+    fn detail_kept(&self) -> bool {
+        self.precision == Precision::Auto && self.fallback == Fallback::None
+    }
+
+    /// The first instruction on the short cuts after others on the ticks (or after the
+    /// machine was built or loaded): the picture goes on from what the Gate Array's own
+    /// pixels hold (see `bemu_chips::ga40010::Ga::shortcut_take_over`), with the character
+    /// the short cuts would have given it last where it has not fetched it whole.
+    ///
+    /// SHORTCUT: only at the precision of a NOP (see `shortcut_permit`), never on the ticks.
+    #[cold]
+    pub(super) fn shortcut_take_over(&mut self, permit: Shortcuts) {
+        /// The period of the Gate Array on which the CRTC counts a character (see
+        /// `CHARACTER_PERIOD`): it stands on the character given last until then.
+        const CRTC_COUNTS_PERIOD: u8 = 11;
+        self.short_cuts_ran = true;
+        self.video.keep_picture_detail(self.detail_kept());
+        let period = self.video.ga_period();
+        let last = (CHARACTER_PERIOD < period && period <= CRTC_COUNTS_PERIOD)
+            .then(|| self.shortcut_character_bytes(permit));
+        let until_given = usize::from(CHARACTER_PERIOD.wrapping_sub(period) & 15);
+        self.video.shortcut_ga_takes_over(permit, last, until_given);
     }
 
     /// Why a board set to [`Precision::Auto`] runs as [`Precision::Nop`] for now.
@@ -126,6 +159,7 @@ impl<V: VideoChips> Board<V> {
     /// (from the next instruction on; nothing of the machine's state changes).
     pub fn set_fallback(&mut self, fallback: Fallback) {
         self.fallback = fallback;
+        self.video.keep_picture_detail(self.detail_kept());
     }
 
     /// The precision the next instruction is stepped at, [`Precision::Ga`] or
@@ -136,7 +170,9 @@ impl<V: VideoChips> Board<V> {
         let short_cuts = match self.precision {
             Precision::Ga => false,
             Precision::Nop => true,
-            Precision::Auto => self.fallback != Fallback::None,
+            Precision::Auto => {
+                V::SHORTCUTS_WITH_DETAIL_ARE_THE_TICKS || self.fallback != Fallback::None
+            }
         };
         if short_cuts && self.ticks_forced_by().is_none() {
             Precision::Nop
