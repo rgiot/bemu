@@ -41,7 +41,7 @@ File,Drive B,Kind,gotek,drive-b-gotek,,Drive B is a Gotek (USB floppy emulator),
 File,Swap disc A and B,,,drives-swap,,Exchange the discs of drive A and drive B,Enabled when at least one drive holds a disc,act,,
 File,Write modified discs back automatically,,,discs-save-automatically-toggle,,"Write a disc back to its file when the drive motor stops, when it is replaced and at exit",Checkable; off by default,tog,,host.writeDiscs
 File,,,,,,,,sep,,
-File,Tape,Insert,,tape-insert,,Insert a CDT/TZX tape in the cassette deck (open a file browser if no file is provided),"Available only for a machine with a tape (CPC 464 and 464+ built in; on a 664/6128 the deck is the external one, so keep it enabled but note |TAPE)",inp,,
+File,Tape,Insert,,tape-insert,,"Insert a tape (CDT/TZX, or a cassette's sound: WAV, VOC) in the cassette deck (open a file browser if no file is provided)","Available only for a machine with a tape (CPC 464 and 464+ built in; on a 664/6128 the deck is the external one, so keep it enabled but note |TAPE)",inp,,
 File,Tape,Eject,,tape-eject,,Remove the tape from the deck,Enable only when a tape is inserted,act,,
 File,Tape,,,,,,,sep,,
 File,Tape,Record,,tape-record,tape-record-stop,Record what the CPC writes to the cassette port in a new CDT,"Toggle: starts / stops the recording; stop asks where to save the CDT (direct recording blocks, 2 µs samples; downloaded on the web)",ss,,

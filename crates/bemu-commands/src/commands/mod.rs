@@ -143,7 +143,7 @@ pub fn file_picker(id: &str) -> Option<&'static [&'static str]> {
     Some(match id {
         "drive-a-select-disc" | "drive-a-insert-no-autorun" | "drive-b-select-disc" | "tools-disc-catalog" => DISCS,
         "tools-disc-convert" => &["dsk", "hfe"],
-        "tape-insert" => &["cdt", "tzx"],
+        "tape-insert" => bemu_media::tape::EXTENSIONS,
         "albireo-select-path" => &["img", "ima", "bin", "fat"],
         "snapshot-load" | "compare-file-a" | "compare-file-b" => &["sna"],
         // any file: the header tells whether it is one

@@ -126,7 +126,7 @@ pub struct Args {
     #[arg(long, value_name = "3|3.5", default_value = "3", help_heading = MEDIA)]
     pub drive_b: bemu::fdc::DriveKind,
 
-    /// A tape (CDT/TZX) in the cassette deck, PLAY down: it plays when the CPC starts the motor
+    /// A tape (CDT/TZX, or a recording of a cassette, WAV/VOC) in the cassette deck, PLAY down: it plays when the CPC starts the motor
     /// (RUN" on a 464, |TAPE first on a 664/6128).
     #[arg(long, value_name = "PATH", help_heading = MEDIA)]
     pub cdt: Option<String>,

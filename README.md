@@ -30,7 +30,7 @@
 - **Discs**: DSK, extended DSK and HFE (including protections and weak bits).
 - **Drives**: 3", 3.5" and Gotek.
 - **Cartridges** (CPR) and **snapshots** (SNA).
-- **Tapes** (CDT/TZX).
+- **Tapes** (CDT/TZX, or the sound of a cassette: WAV, VOC).
 - **AMSDOS files**: load or run a BASIC or binary file directly, or copy it onto a disc.
 - Open any of these straight from an archive. `--autorun` finds the program on the disc and starts it.
 

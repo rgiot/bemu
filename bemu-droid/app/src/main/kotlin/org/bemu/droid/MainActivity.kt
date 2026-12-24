@@ -366,7 +366,7 @@ class MainActivity : ComponentActivity(), Controls {
     private fun isCompatible(name: String): Boolean {
         val l = name.lowercase()
         return l.endsWith(".dsk") || l.endsWith(".zip") || l.endsWith(".sna") || l.endsWith(".cpr") ||
-            l.endsWith(".cdt") || l.endsWith(".tzx") || l.endsWith(".hfe") || l.endsWith(".7z") ||
+            l.endsWith(".cdt") || l.endsWith(".tzx") || l.endsWith(".wav") || l.endsWith(".voc") || l.endsWith(".hfe") || l.endsWith(".7z") ||
             l.endsWith(".rar") || l.endsWith(".gz") || l.endsWith(".tgz") || l.endsWith(".ym")
     }
 

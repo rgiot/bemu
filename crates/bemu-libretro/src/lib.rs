@@ -181,7 +181,7 @@ pub unsafe extern "C" fn retro_get_system_info(info: *mut SystemInfo) {
     *info = SystemInfo {
         library_name: c"bemu".as_ptr(),
         library_version: c"0.1".as_ptr(),
-        valid_extensions: c"dsk|hfe|cdt|tzx|cpr|sna|zip|7z|bin|bas".as_ptr(),
+        valid_extensions: c"dsk|hfe|cdt|tzx|wav|voc|cpr|sna|zip|7z|bin|bas".as_ptr(),
         need_fullpath: false,
         block_extract: false,
     };

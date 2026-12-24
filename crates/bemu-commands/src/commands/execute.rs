@@ -21,6 +21,7 @@ pub const MACHINE_RAM_SIZES: [usize; 9] = [64, 128, 192, 256, 320, 384, 448, 512
 
 const DISC_FILES: &[&str] = &["dsk", "hfe", "zip", "7z", "rar", "gz"];
 const SNAPSHOT_FILES: &[&str] = &["sna"];
+/// What a recording is saved as.
 const TAPE_FILES: &[&str] = &["cdt", "tzx"];
 const TEXT_FILES: &[&str] = &["txt", "bas", "asc"];
 

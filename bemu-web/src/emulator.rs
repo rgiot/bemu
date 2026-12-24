@@ -307,7 +307,7 @@ impl Emulator {
     /// A CDT (or TZX) tape in the cassette deck, rewound, PLAY down: it plays when the CPC starts
     /// the motor. Returns what was skipped of it.
     pub fn insert_tape(&mut self, bytes: &[u8]) -> Result<Vec<String>, JsError> {
-        let tape = bemu::tape::Tape::from_cdt(bytes).map_err(|e| JsError::new(&e))?;
+        let tape = bemu::tape::Tape::from_bytes(bytes).map_err(|e| JsError::new(&e))?;
         let notes = tape.notes.clone();
         self.machine().insert_tape(Some(tape));
         Ok(notes)

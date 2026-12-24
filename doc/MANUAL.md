@@ -214,7 +214,7 @@ cargo run --release -- --dsk validation/Benediction/bnd4_package.dsk --autorun
 
 ### Tapes
 
-`--cdt` (or File > Tape > Insert) puts a CDT/TZX tape in the deck, rewound, PLAY down: it runs
+`--cdt` (or File > Tape > Insert) puts a tape (CDT/TZX, or WAV/VOC) in the deck, rewound, PLAY down: it runs
 when the CPC starts the motor. Debug > Chips > Tape is the deck. Its keys are rewind, PLAY, STOP,
 eject and record. PLAY stays lit while it is down: a stop block or the tape's end pops it up, as on
 the real deck. The line under the keys says what the deck does (PLAY down and the motor on: the
@@ -224,6 +224,11 @@ Wind to… asks for the seconds); PLAY stays as it was.
 The deck's motor takes 1.5 s, once the CPC closes its relay, to move the tape, which stays still
 until then. The 464's firmware starts the motor and waits some 2.6 s before it listens, so a tape
 with little silence before its first block (Sugarlumps) loads all the same.
+
+A real cassette can be loaded from a recording of its sound: a WAV file (PCM, any rate, mono or
+stereo) or a VOC file. Record at 44.1 kHz or more, loud but not clipped, and save it uncompressed:
+an MP3 moves the edges a loader measures. Of two channels, the one with the most sound is read. Its
+"blocks", for the Previous and Next block keys, are the sounds between two silences.
 
 On a 464 or a 464 Plus the tape is heard on the speaker while it runs, under the music: its deck's
 preamplifier is wired to it, so a loader that plays music (Breaking Baud) is heard with the tape.

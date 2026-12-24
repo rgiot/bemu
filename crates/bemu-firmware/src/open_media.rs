@@ -14,7 +14,7 @@ pub enum Kind {
     Cartridge,
     /// A snapshot (SNA).
     Snapshot,
-    /// A tape (CDT, TZX).
+    /// A tape (CDT, TZX, or its sound: WAV, VOC).
     Tape,
     /// An AMSDOS file, header included: put in memory.
     Amsdos,
@@ -77,7 +77,7 @@ pub fn classify(name: &str, bytes: &[u8]) -> Result<Kind, Unknown> {
     if starts(b"MV - CPC") || starts(b"EXTENDED") || starts(b"HXCPICFE") || starts(b"HXCHFEV3") {
         return Ok(Kind::Disc);
     }
-    if starts(b"ZXTape!") {
+    if bemu_media::tape::Tape::is_tape(bytes) {
         return Ok(Kind::Tape);
     }
     if starts(b"MV - SNA") {
@@ -92,7 +92,7 @@ pub fn classify(name: &str, bytes: &[u8]) -> Result<Kind, Unknown> {
     let lower = name.to_ascii_lowercase();
     match lower.rsplit_once('.').map_or("", |(_, ext)| ext) {
         "dsk" | "hfe" => return Ok(Kind::Disc),
-        "cdt" | "tzx" => return Ok(Kind::Tape),
+        "cdt" | "tzx" | "wav" | "voc" => return Ok(Kind::Tape),
         "cpr" => return Ok(Kind::Cartridge),
         "sna" => return Ok(Kind::Snapshot),
         "csl" => return Ok(Kind::Script),
@@ -229,6 +229,8 @@ mod tests {
         assert_eq!(classify("x", b"MV - SNA..."), Ok(Kind::Snapshot));
         assert_eq!(classify("x.CDT", b"..."), Ok(Kind::Tape));
         assert_eq!(classify("x", b"ZXTape!\x1a"), Ok(Kind::Tape));
+        assert_eq!(classify("side a", b"RIFF\0\0\0\0WAVEfmt "), Ok(Kind::Tape));
+        assert_eq!(classify("side a", b"Creative Voice File\x1a"), Ok(Kind::Tape));
         assert_eq!(classify("demo.CSL", b"csl_version 1.1"), Ok(Kind::Script));
         assert_eq!(classify("x.txt", b"hello"), Err(Unknown::Unrecognised));
     }

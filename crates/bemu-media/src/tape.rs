@@ -1,13 +1,19 @@
-//! Cassette tapes: CDT files (the TZX format, used for the CPC under that name) and the deck that
-//! plays them.
+//! Cassette tapes: CDT files (the TZX format, used for the CPC under that name), recordings of
+//! their sound (WAV, VOC: see [`sound`]) and the deck that plays them.
 //!
-//! A [`Tape`] is the signal of a CDT file: the levels the deck's head reads and how long each
+//! A [`Tape`] is the signal of the file: the levels the deck's head reads and how long each
 //! lasts, built once when the file is loaded. The [`TapeDeck`] plays it while its PLAY key is
 //! down and the CPC's cassette motor (PPI port C, bit 4) runs; the level goes to PPI port B,
 //! bit 7.
 //!
 //! Durations are kept in the file's own unit, the T-states of a 3.5 MHz ZX Spectrum, doubled so
 //! that one CPC microsecond (3.5 of them) is a whole number: 7.
+
+#[path = "tape_sound.rs"]
+mod sound;
+
+/// The extensions of the files [`Tape::from_bytes`] reads.
+pub const EXTENSIONS: &[&str] = &["cdt", "tzx", "wav", "voc"];
 
 /// One microsecond of the CPC, in [`Segment`] units (half T-states at 3.5 MHz).
 const UNITS_PER_US: i64 = 7;
@@ -93,6 +99,15 @@ impl Signal {
         }
     }
 
+    /// The current level, for a time that may be longer than a [`Segment`] says.
+    fn hold_long(&mut self, mut units: u64) {
+        while units > 0 {
+            let part = units.min(u64::from(u32::MAX / 2)) as u32;
+            self.hold(part);
+            units -= u64::from(part);
+        }
+    }
+
     /// A block of `data` starts here.
     fn block(&mut self, data: &[u8]) {
         self.blocks.push(TapeBlock {
@@ -168,6 +183,23 @@ impl<'a> Reader<'a> {
 }
 
 impl Tape {
+    /// The tape of a file: a CDT, or a recording of a cassette's sound (WAV or VOC), told by its
+    /// first bytes.
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, String> {
+        if sound::is_wav(bytes) {
+            sound::from_wav(bytes)
+        } else if sound::is_voc(bytes) {
+            sound::from_voc(bytes)
+        } else {
+            Self::from_cdt(bytes)
+        }
+    }
+
+    /// Whether `bytes` start as a tape does.
+    pub fn is_tape(bytes: &[u8]) -> bool {
+        bytes.starts_with(b"ZXTape!") || sound::is_wav(bytes) || sound::is_voc(bytes)
+    }
+
     /// The tape of a CDT (or TZX) file.
     pub fn from_cdt(bytes: &[u8]) -> Result<Self, String> {
         if bytes.len() < 10 || &bytes[..8] != b"ZXTape!\x1a" {
@@ -345,12 +377,12 @@ impl Tape {
         })
     }
 
-    /// How long the whole tape plays, in seconds.
     /// Its blocks of data, in the order they are played.
     pub fn blocks(&self) -> &[TapeBlock] {
         &self.blocks
     }
 
+    /// How long the whole tape plays, in seconds.
     pub fn duration_seconds(&self) -> f64 {
         let units: u64 = self
             .segments

@@ -38,9 +38,9 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             done()
         }
         "tape-insert" => {
-            let arg = arg!(command, "Insert a tape", ArgKind::OpenFile(TAPE_FILES));
+            let arg = arg!(command, "Insert a tape", ArgKind::OpenFile(bemu_media::tape::EXTENSIONS));
             let (name, bytes) = arg.bytes()?;
-            let tape = bemu_media::tape::Tape::from_cdt(&bytes).map_err(failed)?;
+            let tape = bemu_media::tape::Tape::from_bytes(&bytes).map_err(failed)?;
             target.motherboard_mut().insert_tape(Some(tape));
             let autorun = target.settings().is_some_and(|s| s.autorun);
             // a file of the host: a page's files are given as bytes, named only

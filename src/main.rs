@@ -502,7 +502,7 @@ fn main() {
     }
     if let Some(path) = &args.cdt {
         let bytes = std::fs::read(path).unwrap_or_else(|e| panic!("{path}: {e}"));
-        let tape = bemu::tape::Tape::from_cdt(&bytes).unwrap_or_else(|e| panic!("{path}: {e}"));
+        let tape = bemu::tape::Tape::from_bytes(&bytes).unwrap_or_else(|e| panic!("{path}: {e}"));
         for note in &tape.notes {
             eprintln!("{path}: {note}");
         }
@@ -961,7 +961,7 @@ impl Reloader {
                 watch::Kind::Cdt => {
                     let tape = std::fs::read(path)
                         .map_err(|e| e.to_string())
-                        .and_then(|bytes| bemu::tape::Tape::from_cdt(&bytes));
+                        .and_then(|bytes| bemu::tape::Tape::from_bytes(&bytes));
                     match tape {
                         Ok(tape) => {
                             motherboard.insert_tape(Some(tape));
