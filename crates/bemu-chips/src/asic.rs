@@ -579,13 +579,15 @@ impl Asic {
             _ => LockSequence::NonZero,
         };
         self.lock = match self.lock {
-            // the EOK byte, any value, ends the sequence
+            // the EOK byte, any value, ends the sequence: the lock opens with it, not before
+            // (Kevin Thacker's acid test "asic RMR2 lock")
             LockSequence::Matched(n) if n + 1 == UNLOCK_SEQUENCE.len() => {
                 restart(value, self.last_select)
             }
             // the STATE byte: &CD opens the lock, anything else closes it
+                self.unlocked |= self.last_select == UNLOCK_SEQUENCE[n - 1];
             LockSequence::Matched(n) if n + 2 == UNLOCK_SEQUENCE.len() => {
-                self.unlocked = value == UNLOCK_SEQUENCE[n];
+                self.unlocked &= value == UNLOCK_SEQUENCE[n];
                 LockSequence::Matched(n + 1)
             }
             LockSequence::Matched(n) if value == UNLOCK_SEQUENCE[n] => LockSequence::Matched(n + 1),
@@ -1983,7 +1985,7 @@ mod test {
             ],
         );
         assert!(!asic.unlocked());
-        // any EOK byte (Roudoudou's atboot: &87): the lock is open from the STATE byte on
+        // any EOK byte (Roudoudou's atboot: &87), but there must be one: the lock opens with it
         write_sequence(
             &mut asic,
             &[
@@ -1991,7 +1993,7 @@ mod test {
                 0x8a, 0xcd,
             ],
         );
-        assert!(asic.unlocked());
+        assert!(!asic.unlocked());
         write_sequence(&mut asic, &[0x87]);
         assert!(asic.unlocked());
         write_sequence(
