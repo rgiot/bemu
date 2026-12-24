@@ -202,10 +202,10 @@ impl RomFont {
     }
 
     /// `text` from `left_center` with the ROM's glyphs (each character its byte, as the CPC
-    /// prints it), a glyph `height` high and half as wide (mode 2's pixels are tall; 16: a pixel
-    /// a point wide, two high): the right edge.
+    /// prints it), a glyph `height` high and as wide (mode 1's square pixels; 16: a pixel two
+    /// points each way): the right edge.
     pub(super) fn paint(&self, painter: &egui::Painter, left_center: egui::Pos2, text: &str, height: f32, color: egui::Color32) -> f32 {
-        let size = egui::vec2(height / 2.0, height);
+        let size = egui::vec2(height, height);
         let mut x = left_center.x;
         for c in text.chars() {
             let code = (c as u32 & 0xff) as usize;

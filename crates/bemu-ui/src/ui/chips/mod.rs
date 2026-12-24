@@ -54,9 +54,7 @@ fn bits(value: u8, names: [&str; 8]) -> String {
 }
 
 fn run(bus: &mut CommandBus, id: &str, arg: Arg) {
-    if let Ok(command) = Command::with_arg(id, arg) {
-        bus.push(command);
-    }
+    bus.push_with(id, Some(arg));
 }
 
 /// A LED: lit (green, or red for a recording) or off.

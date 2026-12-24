@@ -173,6 +173,10 @@ impl WatchWindow {
     fn add(&mut self, target: &dyn CommandTarget) {
         let symbols = target.debugger().map(|d| d.symbols());
         match parse(&self.entry, symbols) {
+            // one watch a text: its breakpoints go by its name
+            Ok(_) if self.watches.iter().any(|w| w.text == self.entry.trim()) => {
+                self.error = Some(format!("{} is watched already", self.entry.trim()));
+            }
             Ok(_) => {
                 self.watches.push(Watch {
                     text: self.entry.trim().to_owned(),
@@ -220,12 +224,14 @@ impl ViewWindow for WatchWindow {
             .iter()
             .map(|w| parse(&w.text, symbols))
             .collect();
-        let values: Vec<u32> = self
+        // as they are (an expression's can be negative), and as the heat compares them
+        let shown: Vec<i64> = self
             .watches
             .iter()
             .zip(&subjects)
-            .map(|(w, s)| s.as_ref().map_or(0, |s| value(s, w.size, mb) as u32))
+            .map(|(w, s)| s.as_ref().map_or(0, |s| value(s, w.size, mb)))
             .collect();
+        let values: Vec<u32> = shown.iter().map(|value| *value as u32).collect();
         // another list, other values: none lit
         let key = {
             use std::hash::{Hash, Hasher};
@@ -247,8 +253,10 @@ impl ViewWindow for WatchWindow {
             for (index, watch) in self.watches.iter_mut().enumerate() {
                 ui.monospace(&watch.text);
                 let heat = self.heat.heat(index);
-                let value = i64::from(values[index]);
+                let value = shown[index];
                 let shown = match (&subjects[index], watch.size) {
+                    // a negative value: the word it is on a Z80, and itself
+                    _ if value < 0 => format!("&{:04X}  {value:>5}", value as u16),
                     (Ok(Subject::Address(_)), Size::Byte) | (Ok(Subject::Expression(_)), _)
                         if value < 256 =>
                     {
@@ -269,12 +277,21 @@ impl ViewWindow for WatchWindow {
                             .on_hover_text(format!("The word at &{address:04X}, not the byte"))
                             .changed()
                         {
-                            // its breakpoints go with the old size
+                            // its stop goes with the new size: the second byte's breakpoint
+                            // added, or removed (the first byte's stays: what is queued here
+                            // runs after the frame, the machine still has the old ones)
                             let subject = Subject::Address(*address);
                             let stopped = Self::stops(target, watch, &subject);
-                            Self::set_stop(bus, target, watch, &subject, false);
+                            if stopped && !word {
+                                let second = target
+                                    .debugger()
+                                    .and_then(|d| d.advanced_named(&breakpoint_name(watch, 1)));
+                                if let Some(index) = second {
+                                    push(bus, "breakpoint-remove", Some(Arg::Text(format!("#{index}"))));
+                                }
+                            }
                             watch.size = if word { Size::Word } else { Size::Byte };
-                            if stopped {
+                            if stopped && word {
                                 Self::set_stop(bus, target, watch, &subject, true);
                             }
                         }
@@ -336,6 +353,28 @@ impl ViewWindow for WatchWindow {
 mod tests {
     use super::*;
     use bemu_core::motherboard::Motherboard;
+
+    /// The same text is watched once: its breakpoints go by its name.
+    #[test]
+    fn a_text_is_watched_once() {
+        struct Target(Motherboard);
+        impl CommandTarget for Target {
+            fn motherboard(&self) -> &Motherboard {
+                &self.0
+            }
+            fn motherboard_mut(&mut self) -> &mut Motherboard {
+                &mut self.0
+            }
+        }
+        let target = Target(Motherboard::default());
+        let mut window = WatchWindow::default();
+        window.entry = "&BE00".into();
+        window.add(&target);
+        window.entry = " &BE00 ".into();
+        window.add(&target);
+        assert_eq!(window.watches.len(), 1);
+        assert!(window.error.is_some());
+    }
 
     /// A number is an address, a symbol is its address, the rest an expression.
     #[test]

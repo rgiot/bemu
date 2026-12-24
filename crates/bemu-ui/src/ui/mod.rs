@@ -1356,6 +1356,18 @@ mod tests {
         assert_eq!(gui.simulated_joysticks(), Joysticks::default());
     }
 
+    /// The virtual keyboard closed lets its keys go: a Shift latched does not stay held.
+    #[test]
+    fn closing_the_keyboard_window_releases_its_keys() {
+        let mut gui = Gui::new();
+        gui.handle(&HostRequest::Open(View::Keyboard));
+        gui.windows.input.keys_held.push(CpcKey::Shift);
+        gui.windows.input.ctrl_click = true;
+        gui.close_view(ViewKey::of(View::Keyboard).0);
+        assert!(gui.virtual_keys_held().is_empty());
+        assert!(!gui.virtual_keyboard_ctrl_click());
+    }
+
     #[test]
     fn every_window_draws_on_a_cpc_and_a_cpc_plus() {
         for model in [

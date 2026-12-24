@@ -523,6 +523,22 @@ impl CommandBus {
         }
     }
 
+    /// Queue the command named `id` with its argument, if it has one (an unknown name is
+    /// reported, as by [`Self::push_id`]).
+    pub fn push_with(&mut self, id: &str, arg: Option<Arg>) {
+        let command = match arg {
+            Some(arg) => Command::with_arg(id, arg),
+            None => Command::new(id),
+        };
+        match command {
+            Ok(command) => self.push(command),
+            Err(error) => self.reports.push_back(Report {
+                id: "",
+                result: Err(error),
+            }),
+        }
+    }
+
     /// Run the queued commands. A command that needs an argument leaves its prompt for the
     /// host to ask.
     pub fn run(&mut self, target: &mut dyn CommandTarget) {

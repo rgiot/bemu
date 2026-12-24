@@ -122,14 +122,15 @@ pub(crate) struct DiscWindow {
 }
 
 const ROW: f32 = 18.0;
-const NAME: f32 = 120.0;
+/// A name in mode 1 glyphs: its user and 12 characters ("10:FILENAME.EXT" is clipped a little).
+const NAME: f32 = 14.0 * NAME_GLYPH;
 const SIZE: f32 = 48.0;
 const KIND: f32 = 150.0;
 const ADDRESS: f32 = 52.0;
 const ATTR: f32 = 36.0;
 const BYTES_PER_ROW: usize = 16;
-/// The height of a character of a name: the ROM's 8×8, a mode 2 pixel a point wide and two
-/// high (whole points: no column of the glyph lost).
+/// The height (and the width) of a character of a name: the ROM's 8×8 as mode 1 shows it, a
+/// pixel two points each way (whole points: no column of the glyph lost).
 const NAME_GLYPH: f32 = 16.0;
 
 fn drive_of(index: usize) -> FdcDrive {

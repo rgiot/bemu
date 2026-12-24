@@ -321,6 +321,7 @@ impl ViewWindow for CompareWindow {
         let comparison = comparison.clone();
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             egui::CollapsingHeader::new(format!("Chips ({})", comparison.chip_differences()))
+                .id_salt("compare-chips")
                 .default_open(true)
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
@@ -356,6 +357,7 @@ impl ViewWindow for CompareWindow {
                     }
                 });
             egui::CollapsingHeader::new(format!("RAM ({})", count(comparison.ram_differences(), "byte")))
+                .id_salt("compare-ram")
                 .default_open(true)
                 .show(ui, |ui| {
                     let (Some(a), Some(b)) = (self.sides[0].state(now), self.sides[1].state(now)) else {

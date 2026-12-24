@@ -6,18 +6,12 @@ use serde_json::Value;
 
 use super::code_views::Link;
 use super::window::{Cx, ViewWindow, VirtualInput};
-use bemu_commands::commands::{self, Arg, Command, CommandBus, CommandTarget, View};
+use bemu_commands::commands::{self, Arg, CommandBus, CommandTarget, View};
 use bemu_input::joystick::{JoystickState, Joysticks};
 use bemu_input::keyboard::CpcKey;
 
 pub(super) fn push(bus: &mut CommandBus, id: &str, arg: Option<Arg>) {
-    let command = match arg {
-        Some(arg) => Command::with_arg(id, arg),
-        None => Command::new(id),
-    };
-    if let Ok(command) = command {
-        bus.push(command);
-    }
+    bus.push_with(id, arg);
 }
 
 /// A JSON value as the windows print it: numbers in hexadecimal.
@@ -1895,7 +1889,7 @@ fn simulated_joystick(ui: &mut egui::Ui, target: &dyn CommandTarget, input: &mut
     let joy0_sim = settings.joystick_1 == JoystickSource::Simulated || !joy1_sim;
 
     ui.heading("Simulated joystick");
-    ui.label("Click or drag the stick. Right-click while holding it for Fire 1.");
+    ui.label("Click or drag the stick. Right-click while holding it for Fire 2.");
     super::widgets::rule(ui);
 
     input.joysticks = simulated_joystick_controls(ui, [joy0_sim, joy1_sim]);
@@ -2249,6 +2243,12 @@ impl ViewWindow for Keyboard {
     fn ui(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {
         keyboard_view(ui, cx.target, cx.input, &mut self.shift_latched);
     }
+    /// Its keys are let go (a Shift latched would stay held on the CPC).
+    fn closed(&mut self, input: &mut VirtualInput) {
+        input.keys_held.clear();
+        input.ctrl_click = false;
+        self.shift_latched = false;
+    }
 }
 
 #[cfg(test)]
@@ -2309,7 +2309,7 @@ mod joystick_tests {
                     .show(ui, |ui| {
                         ui.heading("Simulated joystick");
                         ui.label(
-                            "Click or drag the stick. Right-click while holding it for Fire 1.",
+                            "Click or drag the stick. Right-click while holding it for Fire 2.",
                         );
                         crate::ui::widgets::rule(ui);
                         sticks = simulated_joystick_controls(ui, enabled);

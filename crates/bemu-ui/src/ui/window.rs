@@ -316,12 +316,16 @@ impl Windows {
             window = window.default_size(egui::vec2(width, height));
         }
         window.show(ctx, |ui| {
-            let max = info.resizable.unwrap_or([760.0, 560.0]);
-            egui::ScrollArea::both()
-                .auto_shrink([true, true])
-                .max_width(max[0])
-                .max_height(max[1])
-                .show(ui, |ui| self.contents(key, ui, target, bus));
+            // sized by the user: its content has the window's size, whatever it becomes;
+            // else as large as its content, a long one scrolled
+            let area = match info.resizable {
+                Some(_) => egui::ScrollArea::both().auto_shrink([false, false]),
+                None => egui::ScrollArea::both()
+                    .auto_shrink([true, true])
+                    .max_width(760.0)
+                    .max_height(560.0),
+            };
+            area.show(ui, |ui| self.contents(key, ui, target, bus));
         });
     }
 }
