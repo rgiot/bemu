@@ -4,6 +4,7 @@
 //! instruction and the interrupts (`interrupts.rs`), MEMPTR (`memptr.rs`). What an instruction
 //! is made of comes from tables written at build time (`opcodes.rs`, `states.rs`, `tstates.rs`).
 
+use bemu_base::shortcut::Shortcuts;
 use bemu_base::chip::*;
 
 use crate::arithmetic::set_bit;
@@ -692,14 +693,8 @@ impl Chip for Z80 {
     }
 
     fn tick(&mut self) {
-        if self.must_execute_tick() {
-            self.execute_tick();
-        } else if self.get_pin(Z80Pin::Neg_CLK)
-            && matches!(self.next_state, MCycle::Write(TState::T2, _))
-        {
-            // a write's T2 with /WAIT low: /WR goes down all the same, the cycle only goes on
-            // to its T3 when /WAIT lets it
-            self.off(Z80Pin::Neg_WR);
+        if self.get_pin(Z80Pin::Neg_CLK) {
+            self.t_state(self.get_pin(Z80Pin::Neg_WAIT));
         }
     }
 
@@ -744,6 +739,30 @@ impl Chip for Z80 {
 }
 
 impl Z80 {
+    /// A T-state, the clock high, with the level of /WAIT: the one the bus cycle has next, or
+    /// the wait state it stays on while /WAIT is low where it looks at it.
+    #[inline(always)]
+    fn t_state(&mut self, wait_n: bool) {
+        if wait_n || !self.samples_wait() {
+            self.execute_tick();
+        } else if matches!(self.next_state, MCycle::Write(TState::T2, _)) {
+            // a write's T2 with /WAIT low: /WR goes down all the same, the cycle only goes on
+            // to its T3 when /WAIT lets it
+            self.off(Z80Pin::Neg_WR);
+        }
+    }
+
+    /// A T-state with /WAIT and /INT as given, put on the pins: what [`Chip::tick`] does with
+    /// the clock pin high, which a board that steps the Z80 by its T-states does not move.
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline(always)]
+    pub fn shortcut_t_state(&mut self, _permit: Shortcuts, wait_n: bool, int_n: bool) {
+        debug_assert!(self.get_pin(Z80Pin::Neg_CLK), "the clock pin is high");
+        bemu_base::set_pins!(self, Z80Pin; Neg_WAIT => wait_n, Neg_INT => int_n);
+        self.t_state(wait_n);
+    }
+
     fn reset_chip(&mut self) {
         self.pins = (0, 0).into();
 

@@ -24,6 +24,7 @@
 use std::collections::BTreeMap;
 
 use bemu_base::chip::{Activable, Chip, PinsBuffer};
+use bemu_base::shortcut::Shortcuts;
 
 use bemu_media::disc_image::{flag, size_from_code, DiscImage, Sector, Track};
 use cpclib_disc::AnyDisc;
@@ -762,6 +763,15 @@ impl Fdc {
     /// Microseconds since the machine started (0 without drive timing).
     pub fn time_us(&self) -> u64 {
         self.now_us
+    }
+
+    /// A microsecond of the chip's clock, its pins as they were: what a tick does on the rise
+    /// of CLK when no other pin moved ([`Chip::execute_tick`]), without the pin.
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline]
+    pub fn shortcut_microsecond(&mut self, _permit: Shortcuts) {
+        self.advance(1);
     }
 
     /// Let `us` microseconds pass.

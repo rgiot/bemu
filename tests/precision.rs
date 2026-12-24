@@ -1,0 +1,919 @@
+//! The board at the precision of a NOP (`Precision::Nop`, the short cuts: every function named
+//! `shortcut_`) against the board stepped on the Gate Array's ticks (`Precision::Ga`, the
+//! reference), side by side. After every instruction the two machines have the same state but
+//! for what only the Gate Array's pixels read, and gave the monitor the same syncs on every
+//! tick. The RAM is compared now and then, and at the end.
+//!
+//! This is the oracle of the short cuts: a machine has nothing to rebuild when it goes from one
+//! precision to the other, and a state saved under one runs under the other.
+//!
+//! `Precision::Auto` must show more: the colour of the ticks on every tick (`same_picture`),
+//! with the short cuts where a board has them proven (a CPC, a cost-down one) and on the ticks
+//! elsewhere (a CPC+, the whole state then: `side_by_side`).
+//! `examples/shadow.rs` runs the same comparison over a CSL script (a game, a demo), in a
+//! release build.
+
+use bemu::crtc::CrtcType;
+use bemu::ga::GateArrayType;
+use bemu::motherboard::{CpcModel, Fallback, Motherboard, MotherboardBuilder, Precision};
+
+/// A machine on the ticks and one at the auto precision, built alike.
+fn pair(configure: impl Fn(&mut MotherboardBuilder)) -> (Motherboard, Motherboard) {
+    let build = |precision| {
+        let mut builder = MotherboardBuilder::default();
+        builder.enable_interruptions();
+        configure(&mut builder);
+        builder.set_precision(precision);
+        builder.build()
+    };
+    (build(Precision::Ga), build(Precision::Auto))
+}
+
+/// Run the two machines for `t_states`, an instruction at a time, and stop on the first
+/// difference: the instruction, and what differs.
+fn side_by_side(name: &str, reference: &mut Motherboard, stepped: &mut Motherboard, t_states: usize) {
+    assert_eq!(reference.precision(), Precision::Ga);
+    let end = reference.t_state_counter().value() + t_states;
+    let mut instructions = 0u64;
+    while reference.t_state_counter().value() < end {
+        let pc = reference.cpu().pc();
+        let at = reference.t_state_counter().value();
+        let expected = reference.execute_next_opcode();
+        let got = stepped.execute_next_opcode();
+        let ticks = expected.len();
+        if let Some(tick) = (0..ticks.max(got.len())).find(|&i| expected.get(i) != got.get(i)) {
+            panic!(
+                "{name}: the instruction at &{pc:04X} (T-state {at}) gives another picture on \
+                 its tick {tick} of {ticks} ({} with the stepper): {:?} for {:?}",
+                got.len(),
+                got.get(tick),
+                expected.get(tick),
+            );
+        }
+        if reference.save_state() != stepped.save_state() {
+            let differing: Vec<&str> = reference
+                .state_parts()
+                .iter()
+                .zip(stepped.state_parts())
+                .filter(|((_, a), (_, b))| a != b)
+                .map(|((part, _), _)| *part)
+                .collect();
+            panic!(
+                "{name}: after the instruction at &{pc:04X} (T-state {at}, {ticks} ticks) the \
+                 state differs in {differing:?}"
+            );
+        }
+        instructions += 1;
+        if instructions % 50_000 == 0 {
+            assert_eq!(reference.state_hash(), stepped.state_hash(), "{name}: the RAM, by T-state {at}");
+        }
+    }
+    assert_eq!(reference.state_hash(), stepped.state_hash(), "{name}: the RAM at the end");
+    assert_eq!(reference.quarters_run(), 0, "{name}: the reference is on the ticks");
+}
+
+/// The share of `machine`'s T-states that took the short cuts.
+fn shortcut_share(machine: &Motherboard) -> f64 {
+    machine.quarters_run() as f64 / machine.t_state_counter().value() as f64
+}
+
+/// A machine on the ticks and one at the precision of a NOP, built alike.
+fn pair_at_nop(configure: impl Fn(&mut MotherboardBuilder)) -> (Motherboard, Motherboard) {
+    let (reference, mut stepped) = pair(configure);
+    stepped.set_precision(Precision::Nop);
+    (reference, stepped)
+}
+
+/// Run the two machines for `t_states`, an instruction at a time: the machine at the precision
+/// of a NOP must run the same program as the reference. After every instruction the two have
+/// the same state but for what only the picture reads, and gave the monitor the same syncs on
+/// every tick; the RAM is compared now and then.
+fn same_program(name: &str, reference: &mut Motherboard, stepped: &mut Motherboard, t_states: usize) {
+    compared(name, reference, stepped, t_states, false);
+}
+
+/// [`same_program`], and the same colour on every tick: what the auto precision owes.
+fn same_picture(name: &str, reference: &mut Motherboard, stepped: &mut Motherboard, t_states: usize) {
+    compared(name, reference, stepped, t_states, true);
+}
+
+fn compared(name: &str, reference: &mut Motherboard, stepped: &mut Motherboard, t_states: usize, colours: bool) {
+    let end = reference.t_state_counter().value() + t_states;
+    let mut instructions = 0u64;
+    let ram = |machine: &Motherboard| -> Vec<[u8; 0x4000]> {
+        machine.ram_banks().into_iter().copied().collect()
+    };
+    while reference.t_state_counter().value() < end {
+        let pc = reference.cpu().pc();
+        let at = reference.t_state_counter().value();
+        let expected = reference.execute_next_opcode();
+        let got = stepped.execute_next_opcode();
+        let ticks = expected.len();
+        assert_eq!(got.len(), ticks, "{name}: the instruction at &{pc:04X} (T-state {at})");
+        if let Some(tick) = (0..ticks).find(|&i| expected[i].1 != got[i].1) {
+            panic!(
+                "{name}: the instruction at &{pc:04X} (T-state {at}) gives another sync on its \
+                 tick {tick} of {ticks}: {:?} for {:?}",
+                got[tick].1, expected[tick].1,
+            );
+        }
+        if let Some(tick) = (0..ticks).find(|&i| colours && expected[i].0 != got[i].0) {
+            panic!(
+                "{name}: the instruction at &{pc:04X} (T-state {at}) gives another colour on its \
+                 tick {tick} of {ticks}: {:?} for {:?}",
+                got[tick].0, expected[tick].0,
+            );
+        }
+        let (a, b) = (reference.state_parts_without_pixels(), stepped.state_parts_without_pixels());
+        if a != b {
+            let differing: Vec<&str> =
+                a.iter().zip(&b).filter(|(a, b)| a != b).map(|((part, _), _)| *part).collect();
+            // (the video chips field by field: the lines that differ)
+            let (ours, theirs) =
+                (reference.video_described_without_pixels(), stepped.video_described_without_pixels());
+            let lines: Vec<String> = ours
+                .lines()
+                .zip(theirs.lines())
+                .filter(|(a, b)| a != b)
+                .map(|(a, b)| format!("{} (for {})", b.trim(), a.trim()))
+                .collect();
+            panic!(
+                "{name}: after the instruction at &{pc:04X} (T-state {at}, {ticks} ticks) the \
+                 state differs in {differing:?} {lines:#?}"
+            );
+        }
+        instructions += 1;
+        if instructions % 50_000 == 0 {
+            assert!(ram(reference) == ram(stepped), "{name}: the RAM, by T-state {at}");
+        }
+    }
+    assert!(ram(reference) == ram(stepped), "{name}: the RAM at the end");
+}
+
+/// At the precision of a NOP the firmware starts as on the ticks, on the boards whose picture
+/// is then made a character at a time (a CPC with its Gate Array, a cost-down CPC).
+#[test]
+fn the_firmware_runs_the_same_program_at_the_precision_of_a_nop() {
+    let boards: [(&str, CpcModel, Option<CrtcType>); 6] = [
+        ("6128, CRTC 0", CpcModel::Cpc6128, Some(CrtcType::Crtc0)),
+        ("6128, CRTC 1", CpcModel::Cpc6128, Some(CrtcType::Crtc1A)),
+        ("6128, CRTC 2", CpcModel::Cpc6128, Some(CrtcType::Crtc2)),
+        ("6128, CRTC 4", CpcModel::Cpc6128, Some(CrtcType::Crtc4)),
+        ("464", CpcModel::Cpc464, None),
+        ("6128 Plus", CpcModel::Cpc6128Plus, None),
+    ];
+    for (name, model, crtc) in boards {
+        let (mut reference, mut stepped) = pair_at_nop(|builder| {
+            builder.set_model(model);
+            if let Some(crtc) = crtc {
+                builder.set_crtc(crtc);
+            }
+        });
+        same_program(name, &mut reference, &mut stepped, 2_800_000);
+        // (the comparison says nothing if the short cuts were not taken)
+        assert!(shortcut_share(&stepped) > 0.99, "{name}: {}", shortcut_share(&stepped));
+        // (and most of them in one step, off the ticks)
+        let quiet = stepped.quiet_quarters_run() as f64 / stepped.t_state_counter().value() as f64;
+        assert!(quiet > 0.8, "{name}: {quiet} of the T-states in quiet quarters");
+    }
+}
+
+/// At the auto precision the firmware starts with the colours of the ticks on every tick, from
+/// the reset on: by the short cuts on the boards that have them proven, on the ticks on a
+/// CPC+ (the whole state of the ticks, then).
+#[test]
+fn the_firmware_is_shown_by_auto_as_by_the_ticks() {
+    let boards: [(&str, CpcModel, Option<CrtcType>, bool); 7] = [
+        ("6128, CRTC 0", CpcModel::Cpc6128, Some(CrtcType::Crtc0), false),
+        ("6128, CRTC 1", CpcModel::Cpc6128, Some(CrtcType::Crtc1A), false),
+        ("6128, CRTC 2", CpcModel::Cpc6128, Some(CrtcType::Crtc2), false),
+        ("6128, CRTC 4", CpcModel::Cpc6128, Some(CrtcType::Crtc4), false),
+        ("6128, CRTC 0, 40007", CpcModel::Cpc6128, Some(CrtcType::Crtc0), true),
+        ("464", CpcModel::Cpc464, None, false),
+        ("6128 Plus", CpcModel::Cpc6128Plus, None, false),
+    ];
+    for (name, model, crtc, older) in boards {
+        let (mut reference, mut stepped) = pair(|builder| {
+            builder.set_model(model);
+            if let Some(crtc) = crtc {
+                builder.set_crtc(crtc);
+            }
+            if older {
+                builder.set_gate_array_type(GateArrayType::Ga40007_8);
+            }
+        });
+        assert_eq!(stepped.precision_shown(), "auto");
+        if model == CpcModel::Cpc6128Plus {
+            side_by_side(name, &mut reference, &mut stepped, 2_800_000);
+            assert_eq!(stepped.quarters_run(), 0, "{name}: on the ticks");
+        } else {
+            same_picture(name, &mut reference, &mut stepped, 2_800_000);
+            assert!(shortcut_share(&stepped) > 0.99, "{name}: {}", shortcut_share(&stepped));
+        }
+    }
+}
+
+/// The precision is a setting, not a part of the machine: changing it edits nothing, and a
+/// state saved at one runs at the other. What only the Gate Array's pixels read comes back
+/// with the ticks, within a frame.
+#[test]
+fn the_precision_is_not_in_the_state() {
+    let (mut reference, mut stepped) = pair_at_nop(|builder| {
+        builder.set_model(CpcModel::Cpc6128);
+    });
+    same_program("before", &mut reference, &mut stepped, 400_000);
+    let saved = stepped.save_state();
+    stepped.set_precision(Precision::Ga);
+    assert_eq!(stepped.save_state(), saved, "a change of precision is not an edit");
+    stepped.set_precision(Precision::Nop);
+
+    // the state of each put in the other: the two go on with the same program
+    let from_shortcuts = stepped.save_state();
+    reference.restore_state(&from_shortcuts).unwrap();
+    let from_ticks = reference.save_state();
+    stepped.restore_state(&from_ticks).unwrap();
+    assert_eq!(reference.precision(), Precision::Ga);
+    assert_eq!(stepped.precision(), Precision::Nop);
+    same_program("exchanged", &mut reference, &mut stepped, 400_000);
+
+    // on the ticks again, the two are one machine after a frame
+    stepped.set_precision(Precision::Ga);
+    same_program("a frame", &mut reference, &mut stepped, 312 * 64 * 4);
+    side_by_side("after", &mut reference, &mut stepped, 400_000);
+}
+
+/// A card on the expansion port is clocked on every tick: the board says so, and stays on the
+/// ticks whatever precision is asked.
+#[test]
+fn a_card_keeps_the_board_on_the_ticks() {
+    let mut builder = MotherboardBuilder::default();
+    builder.set_precision(Precision::Nop);
+    let machine = builder.build();
+    assert_eq!(machine.ticks_forced_by(), None);
+    assert_eq!((machine.precision_in_force(), machine.precision_shown()), (Precision::Nop, "nop"));
+    // (so is what a debugger watches on every tick, for as long as it does)
+    let mut machine = machine;
+    machine.watch_syncs(true);
+    assert_eq!(machine.ticks_forced_by(), Some("watch"));
+    assert_eq!((machine.precision_in_force(), machine.precision_shown()), (Precision::Ga, "ga (watch)"));
+    machine.watch_syncs(false);
+    assert_eq!(machine.precision_in_force(), Precision::Nop);
+    builder.plug_kempston_mouse();
+    let mut machine = builder.build();
+    assert_eq!(machine.ticks_forced_by(), Some("card"));
+    assert_eq!((machine.precision_in_force(), machine.precision_shown()), (Precision::Ga, "ga (card)"));
+    for _ in 0..1000 {
+        machine.execute_next_opcode();
+    }
+    assert_eq!(machine.quarters_run(), 0);
+}
+
+/// The 6128 a CRTC is found in: a 6128 Plus for the CRTC 3 of its ASIC.
+fn model_with(crtc: CrtcType) -> CpcModel {
+    if crtc == CrtcType::Crtc3 { CpcModel::Cpc6128Plus } else { CpcModel::Cpc6128 }
+}
+
+/// The last frame of `machine` once it started, typed `text` and ran 7 s in all.
+fn frame_after_typing(machine: &mut Motherboard, text: &str) -> image::RgbImage {
+    let mut monitor = bemu::monitor::Monitor::default();
+    let mut typist = bemu::autorun::typist(text, machine);
+    let end = machine.t_state_counter().value() + 28_000_000;
+    let mut last = None;
+    while machine.t_state_counter().value() < end {
+        typist.update(machine);
+        if let Some(frame) = machine.step_video(&mut monitor) {
+            last = Some(frame);
+        }
+    }
+    last.expect("a frame")
+}
+
+/// At the precision of a NOP the picture is made a character at a time. On a screen nothing
+/// changes inside a character of (a text of the firmware, in each of its modes) it is the
+/// picture of the ticks, pixel for pixel: the characters stand where the Gate Array's own path
+/// puts them (`ga40010::CHARACTER_TICKS`), and a pixel lasts what it lasts in each mode.
+#[test]
+fn a_steady_screen_is_the_same_picture_at_the_precision_of_a_nop() {
+    let screens = [
+        (CrtcType::Crtc0, 1, false),
+        (CrtcType::Crtc1A, 0, false),
+        (CrtcType::Crtc2, 2, false),
+        (CrtcType::Crtc4, 1, false),
+        (CrtcType::Crtc4, 0, false),
+        (CrtcType::Crtc4, 2, false),
+        (CrtcType::Crtc3, 1, false),
+        (CrtcType::Crtc3, 0, false),
+        (CrtcType::Crtc3, 2, false),
+        // (the 40007 and 40008, whose pixels run a period late)
+        (CrtcType::Crtc0, 1, true),
+        (CrtcType::Crtc1A, 0, true),
+        (CrtcType::Crtc2, 2, true),
+    ];
+    let mut failed = false;
+    for (crtc, mode, older) in screens {
+        let (mut reference, mut stepped) = pair_at_nop(|builder| {
+            builder.set_model(model_with(crtc));
+            builder.set_crtc(crtc);
+            if older {
+                builder.set_gate_array_type(GateArrayType::Ga40007_8);
+            }
+        });
+        let text = format!("MODE {mode}:BORDER 13:PEN 3:?\"Fox 0123\"\\(RET)");
+        let expected = frame_after_typing(&mut reference, &text);
+        let got = frame_after_typing(&mut stepped, &text);
+        assert_eq!(expected.dimensions(), got.dimensions(), "{crtc:?}, mode {mode}");
+        if expected != got {
+            // where the picture of the characters stands against the other, to say it
+            let (width, height) = expected.dimensions();
+            let differing = |dx: i64| {
+                let mut count = 0u64;
+                for y in (0..height).step_by(3) {
+                    for x in 32..width.saturating_sub(32) {
+                        let other = (i64::from(x) + dx) as u32;
+                        count += u64::from(expected.get_pixel(x, y) != got.get_pixel(other, y));
+                    }
+                }
+                count
+            };
+            let best = (-24..=24).min_by_key(|&dx| differing(dx)).unwrap();
+            eprintln!(
+                "{crtc:?}, mode {mode}, 40007 {older}: {} pixels differ; the least ({}) with the picture moved \
+                 by {best}",
+                differing(0),
+                differing(best),
+            );
+            failed = true;
+        }
+        // (the screen is not an empty one: the border, the paper, the text)
+        let colours: std::collections::HashSet<_> = expected.pixels().map(|pixel| pixel.0).collect();
+        assert!(colours.len() >= 3, "{crtc:?}, mode {mode}: {} colours", colours.len());
+    }
+    assert!(!failed, "the pictures differ (see above)");
+}
+
+/// A CRTC 0 or 2 whose R6 is 0 still shows the first line of its frame, a byte of border and
+/// a byte of video in each character (ACCC 18.3.2): the DISPEN of a character is the one of
+/// each of its bytes. Games hide their screen this way while they draw it (Bomb Jack, Gryzor).
+#[test]
+fn a_dispen_that_moves_inside_a_character_is_followed_at_the_precision_of_a_nop() {
+    for crtc in [CrtcType::Crtc0, CrtcType::Crtc2] {
+        let (mut reference, mut stepped) = pair_at_nop(|builder| {
+            builder.set_model(CpcModel::Cpc6128);
+            builder.set_crtc(crtc);
+        });
+        // (a first line of the screen with pixels in it, then no line displayed)
+        let text = "MODE 1:PAPER 3:CLS:OUT &BC00,6:OUT &BD00,0\\(RET)";
+        let expected = frame_after_typing(&mut reference, text);
+        let got = frame_after_typing(&mut stepped, text);
+        assert_eq!(reference.crtc_registers()[6], 0, "{crtc:?}: R6");
+        // (the line is there: the paper's colour on some pixels of one line only)
+        let paper = *expected.get_pixel(expected.width() / 2, expected.height() / 2);
+        let lines: Vec<u32> = (0..expected.height())
+            .filter(|&y| (0..expected.width()).any(|x| *expected.get_pixel(x, y) != paper))
+            .collect();
+        assert_eq!(lines.len(), 1, "{crtc:?}: the lines with something displayed, {lines:?}");
+        let differing = expected.pixels().zip(got.pixels()).filter(|(a, b)| a != b).count();
+        assert_eq!(differing, 0, "{crtc:?}: pixels that differ");
+    }
+}
+
+/// A write to the CRTC that moves its DISPEN after a character was counted is seen by the Gate
+/// Array on the bytes it has not taken yet: the chip's video buffer takes each byte of a
+/// character with the DISPEN of that moment, later than the CRTC's count. A program in step
+/// with an interrupt writes R0 inside the display of a line, with a character of that line (a
+/// CRTC 0 or 2 lowers DISPEN for the second byte of the character R0 names), and writes 63
+/// back a few microseconds later, by an `OUT (C),A` or by an OUTI, whose writes do not fall on
+/// the same tick of a character. The value goes down by one at each interrupt, through 16
+/// characters around the ones the two writes fall in: the write that names the character the
+/// CRTC stands on, the write back that falls in the very character R0 names (Shaker's module
+/// B does it on a CRTC 2), and the lines R0 ends early. The same with R1, and with R6 written
+/// with 0 and back (a CRTC 1 hides its screen at once; the first line of a frame of a CRTC 0
+/// or 2 then shows one byte of two).
+///
+/// The colour of the ticks on every tick, at the auto precision and at the precision of a NOP
+/// (nothing here needs the chip's own pixels: the mode does not change).
+#[test]
+fn a_dispen_moved_by_a_write_is_seen_on_the_bytes_the_gate_array_has_not_taken() {
+    let boards = [
+        (CrtcType::Crtc0, false),
+        (CrtcType::Crtc1A, false),
+        (CrtcType::Crtc2, false),
+        (CrtcType::Crtc4, false),
+        // (the 40007 and 40008)
+        (CrtcType::Crtc1A, true),
+        (CrtcType::Crtc2, true),
+    ];
+    // (the register, the value written back, whether the value written first is a character
+    // of the line)
+    let writes = [(0u8, 63u8, true), (1, 40, true), (6, 25, false)];
+    let mut failed = Vec::new();
+    for (crtc, older) in boards {
+        for precision in [Precision::Auto, Precision::Nop] {
+            let (mut reference, mut stepped) = pair(|builder| {
+                builder.set_model(model_with(crtc));
+                builder.set_crtc(crtc);
+                if older {
+                    builder.set_gate_array_type(GateArrayType::Ga40007_8);
+                }
+            });
+            stepped.set_precision(precision);
+            for machine in [&mut reference, &mut stepped] {
+                let end = machine.t_state_counter().value() + 3_200_000;
+                while machine.t_state_counter().value() < end {
+                    machine.execute_next_opcode();
+                }
+            }
+            for (register, back, follows) in writes {
+                // out (c),e, or out (c),0
+                let first = if follows { 0x59 } else { 0x71 };
+                #[rustfmt::skip]
+                let program = [
+                    0xf3,                                                       // di
+                    0x01, 0x8d, 0x7f, 0xed, 0x49,                               // mode 1, no ROM
+                    0x01, 0x00, 0xbc, 0xed, 0x49, 0x01, 0x3f, 0xbd, 0xed, 0x49, // R0 63
+                    0x01, 0x01, 0xbc, 0xed, 0x49, 0x01, 0x28, 0xbd, 0xed, 0x49, // R1 40
+                    0x01, 0x06, 0xbc, 0xed, 0x49, 0x01, 0x19, 0xbd, 0xed, 0x49, // R6 25
+                    0x01, register, 0xbc, 0xed, 0x49,                           // the register
+                    0x21, 0x00, 0x90,                                           // ld hl,&9000
+                    0x16, 0x00,                                                 // ld d,0
+                    // the loop, at &802E
+                    0xfb, 0x76,                               // ei: halt: character 7 of a line
+                    0x06, 0x01, 0x10, 0xfe,                   // ld b,1: djnz
+                    0x7a, 0x2f, 0xe6, 0x0f, 0xc6, 20, 0x5f,   // ld a,d: cpl: and 15: add a,20: ld e,a
+                    0x14,                                     // inc d
+                    0x06, 0xbd,                               // ld b,&bd
+                    0xcb, 0x62, 0x20, 0x09,                   // bit 4,d: jr nz to the OUTI
+                    0xed, first,                              // the write, at character 23
+                    0x00, 0x3e, back, 0xed, 0x79,             // nop: ld a,back: out (c),a
+                    0x18, 0xe3,                               // jr to the loop
+                    0xed, first,                              // the write
+                    0x04, 0xed, 0xa3, 0x2b,                   // inc b: outi: dec hl
+                    0x18, 0xdb,                               // jr to the loop
+                ];
+                assert_eq!((program[0x2e], program[0x4b], program.len()), (0xfb, 0xed, 0x53));
+                for machine in [&mut reference, &mut stepped] {
+                    for (at, byte) in program.iter().enumerate() {
+                        machine.write_byte(0x8000 + at as u16, *byte);
+                    }
+                    machine.write_byte(0x9000, back);
+                    // (the interrupt's routine)
+                    machine.write_byte(0x0038, 0xc9);
+                    // (the screen: bytes of every kind)
+                    for at in 0xc000..=0xffffu16 {
+                        let [low, high] = at.to_le_bytes();
+                        machine.write_byte(at, low.wrapping_add(high).rotate_left(1) ^ low.wrapping_mul(37));
+                    }
+                    machine.set_pc(0x8000);
+                }
+                let name = format!("{crtc:?}, 40007 {older}, {precision:?}, R{register}");
+                // (three times the 32 interrupts of the two kinds of write back: each value
+                // on a line of the display)
+                let compared = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    same_picture(&name, &mut reference, &mut stepped, 1_300_000);
+                }));
+                if compared.is_err() {
+                    // (the two machines are no longer at the same place: the next board)
+                    failed.push(name);
+                    break;
+                }
+                assert!(shortcut_share(&stepped) > 0.99, "{name}: {}", shortcut_share(&stepped));
+            }
+        }
+    }
+    assert!(failed.is_empty(), "another picture than the ticks' (see above): {failed:#?}");
+}
+
+/// The CRTC's registers written with no care for the screen: R0, R1 or R6 written with a
+/// value that follows no line (R0 under the character the CRTC stands on makes it count to
+/// 255, a line of 256 characters), and written back a few microseconds later, by an
+/// `OUT (C),A` and by an OUTI, in a loop of 44 µs that is in step with nothing. Lines of every
+/// length, HSYNCs and VSYNCs cut short or started anywhere: the syncs of the ticks on every
+/// tick, their state after every instruction and their colour on every tick, at the auto
+/// precision and at the precision of a NOP. (An ASIC gates the VSYNC it sends the monitor by
+/// its CRTC's: with HSYNCs missing, the Gate Array's is still on when the CRTC's ends, on the
+/// tick of a character.)
+#[test]
+fn registers_written_with_no_care_for_the_screen_give_the_syncs_and_the_picture_of_the_ticks() {
+    let boards = [
+        (CrtcType::Crtc0, false),
+        (CrtcType::Crtc1A, false),
+        (CrtcType::Crtc2, false),
+        (CrtcType::Crtc4, false),
+        (CrtcType::Crtc0, true),
+        // (a CPC+: its program and its syncs, at the precision of a NOP)
+        (CrtcType::Crtc3, false),
+    ];
+    // (the register, the value written back, whether the value written first changes)
+    let writes = [(0u8, 63u8, true), (1, 40, true), (6, 25, false)];
+    let mut failed = Vec::new();
+    for (crtc, older) in boards {
+        let plus = crtc == CrtcType::Crtc3;
+        for precision in [Precision::Auto, Precision::Nop] {
+            if plus && precision == Precision::Auto {
+                continue;
+            }
+            let (mut reference, mut stepped) = pair(|builder| {
+                builder.set_model(model_with(crtc));
+                builder.set_crtc(crtc);
+                if older {
+                    builder.set_gate_array_type(GateArrayType::Ga40007_8);
+                }
+            });
+            stepped.set_precision(precision);
+            for machine in [&mut reference, &mut stepped] {
+                let end = machine.t_state_counter().value() + 3_200_000;
+                while machine.t_state_counter().value() < end {
+                    machine.execute_next_opcode();
+                }
+            }
+            for (register, back, changes) in writes {
+                // out (c),e and out (c),a, or out (c),0
+                let (first, second) = if changes { (0x59, 0x79) } else { (0x71, 0x71) };
+                #[rustfmt::skip]
+                let program = [
+                    0xf3,                                                       // di
+                    0x01, 0x8d, 0x7f, 0xed, 0x49,                               // mode 1, no ROM
+                    0x01, 0x00, 0xbc, 0xed, 0x49, 0x01, 0x3f, 0xbd, 0xed, 0x49, // R0 63
+                    0x01, 0x01, 0xbc, 0xed, 0x49, 0x01, 0x28, 0xbd, 0xed, 0x49, // R1 40
+                    0x01, 0x06, 0xbc, 0xed, 0x49, 0x01, 0x19, 0xbd, 0xed, 0x49, // R6 25
+                    0x01, register, 0xbc, 0xed, 0x49,                           // the register
+                    0x06, 0xbd,                                                 // ld b,&bd
+                    0x21, 0x00, 0x90,                                           // ld hl,&9000
+                    0x11, 0x00, 0x00,                                           // ld de,0
+                    // the loop, at &8031: 44 µs
+                    0x7b, 0xc6, 44, 0xe6, 0x3f, 0x5f,       // ld a,e: add a,44: and 63: ld e,a
+                    0x7a, 0xc6, 0x08, 0x57,                 // ld a,d: add a,8: ld d,a
+                    0x30, 0x01, 0x1d,                       // jr nc,+1: dec e (3 µs either way)
+                    0xed, first,                            // the write
+                    0x00,                                   // nop
+                    0x3e, back, 0xed, 0x79,                 // ld a,back: out (c),a
+                    0x7b, 0xc6, 16, 0xe6, 0x3f,             // ld a,e: add a,16: and 63
+                    0xed, second,                           // the write, 16 µs after the first
+                    0x04, 0xed, 0xa3, 0x2b,                 // inc b: outi: dec hl
+                    0xc3, 0x31, 0x80,                       // jp to the loop
+                ];
+                assert_eq!(program[0x31], 0x7b);
+                for machine in [&mut reference, &mut stepped] {
+                    for (at, byte) in program.iter().enumerate() {
+                        machine.write_byte(0x8000 + at as u16, *byte);
+                    }
+                    machine.write_byte(0x9000, back);
+                    // (the screen: bytes of every kind)
+                    for at in 0xc000..=0xffffu16 {
+                        let [low, high] = at.to_le_bytes();
+                        machine.write_byte(at, low.wrapping_add(high).rotate_left(1) ^ low.wrapping_mul(37));
+                    }
+                    machine.set_pc(0x8000);
+                }
+                let name = format!("{crtc:?}, 40007 {older}, {precision:?}, R{register}");
+                let compared = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    compared(&name, &mut reference, &mut stepped, 1_200_000, !plus);
+                }));
+                if compared.is_err() {
+                    // (the two machines are no longer at the same place: the next board)
+                    failed.push(name);
+                    break;
+                }
+                assert!(shortcut_share(&stepped) > 0.99, "{name}: {}", shortcut_share(&stepped));
+            }
+        }
+    }
+    assert!(failed.is_empty(), "not the machine of the ticks (see above): {failed:#?}");
+}
+
+/// The last of `frames` frames of `machine` from now on.
+fn frame_after(machine: &mut Motherboard, frames: usize) -> image::RgbImage {
+    frames_after(machine, frames).pop().expect("a frame")
+}
+
+/// The `frames` frames of `machine` from now on.
+fn frames_after(machine: &mut Motherboard, frames: usize) -> Vec<image::RgbImage> {
+    let mut monitor = bemu::monitor::Monitor::default();
+    let mut seen = Vec::new();
+    while seen.len() < frames {
+        seen.extend(machine.step_video(&mut monitor));
+    }
+    seen
+}
+
+/// A pen takes its colour from the inks of its own tick, at the precision of a NOP too: a
+/// program that writes the border's ink and pen 0's every few microseconds, 39 for its loop so
+/// that the writes fall on every place of a line, gives the picture of the ticks, pixel for
+/// pixel, in the three modes (a pixel keeps the colour it started with, as the Gate Array's
+/// flip-flops have it).
+#[test]
+fn an_ink_written_anywhere_in_a_line_is_seen_where_the_ticks_show_it() {
+    let screens = [
+        (CrtcType::Crtc0, 1, false),
+        (CrtcType::Crtc1A, 0, false),
+        (CrtcType::Crtc2, 2, false),
+        (CrtcType::Crtc4, 1, false),
+        (CrtcType::Crtc4, 0, false),
+        (CrtcType::Crtc4, 2, false),
+        (CrtcType::Crtc3, 1, false),
+        (CrtcType::Crtc3, 0, false),
+        (CrtcType::Crtc3, 2, false),
+        // (the 40007 and 40008, whose pixels run a period late)
+        (CrtcType::Crtc0, 1, true),
+        (CrtcType::Crtc1A, 0, true),
+        (CrtcType::Crtc2, 2, true),
+    ];
+    let mut failed = false;
+    let screens = screens
+        .into_iter()
+        .flat_map(|(crtc, mode, older)| [(crtc, mode, older, false), (crtc, mode, older, true)]);
+    for (crtc, mode, older, outi) in screens {
+        let (mut reference, mut stepped) = pair_at_nop(|builder| {
+            builder.set_model(model_with(crtc));
+            builder.set_crtc(crtc);
+            if older {
+                builder.set_gate_array_type(GateArrayType::Ga40007_8);
+            }
+        });
+        #[rustfmt::skip]
+        let with_out: &[u8] = &[
+            0xf3,                   // di
+            0x01, 0x8c | mode, 0x7f, // ld bc,&7f8c+mode
+            0xed, 0x49,             // out (c),c: the mode, no ROM
+            // loop: (39 µs)
+            0x0e, 0x10, 0xed, 0x49, // the border
+            0x3e, 0x4b, 0xed, 0x79, // white
+            0x3e, 0x54, 0xed, 0x79, // black
+            0x0e, 0x00, 0xed, 0x49, // pen 0
+            0x3e, 0x4c, 0xed, 0x79, // red
+            0x3e, 0x44, 0xed, 0x79, // blue
+            0x18, 0xe6,             // jr loop
+        ];
+        // (an OUTI writes on another T-state of the microsecond than an OUT (C),r)
+        #[rustfmt::skip]
+        let with_outi: &[u8] = &[
+            0xf3,                   // di
+            0x01, 0x8c | mode, 0x7f, // ld bc,&7f8c+mode
+            0xed, 0x49,             // out (c),c: the mode, no ROM
+            // loop: (49 µs)
+            0x01, 0x10, 0x7f, 0xed, 0x49, // the border
+            0x21, 0x40, 0x80,       // ld hl,colours
+            0x06, 0x80, 0xed, 0xa3, // ld b,&80: outi: white
+            0x06, 0x80, 0xed, 0xa3, // black
+            0x01, 0x00, 0x7f, 0xed, 0x49, // pen 0
+            0x06, 0x80, 0xed, 0xa3, // red
+            0x06, 0x80, 0xed, 0xa3, // blue
+            0x00,                   // nop
+            0x18, 0xe0,             // jr loop
+        ];
+        let program = if outi { with_outi } else { with_out };
+        let mut pictures = Vec::new();
+        for machine in [&mut reference, &mut stepped] {
+            // (the firmware's screen first: its text is what the pens are read from)
+            let end = machine.t_state_counter().value() + 3_200_000;
+            while machine.t_state_counter().value() < end {
+                machine.execute_next_opcode();
+            }
+            for (at, byte) in program.iter().enumerate() {
+                machine.write_byte(0x8000 + at as u16, *byte);
+            }
+            for (at, colour) in [0x4b, 0x54, 0x4c, 0x44].into_iter().enumerate() {
+                machine.write_byte(0x8040 + at as u16, colour);
+            }
+            machine.set_pc(0x8000);
+            pictures.push(frame_after(machine, 6));
+        }
+        let (expected, got) = (&pictures[0], &pictures[1]);
+        assert_eq!(expected.dimensions(), got.dimensions(), "{crtc:?}, mode {mode}");
+        let differing: Vec<(u32, u32)> = expected
+            .enumerate_pixels()
+            .filter(|(x, y, pixel)| got.get_pixel(*x, *y) != *pixel)
+            .map(|(x, y, _)| (x, y))
+            .collect();
+        if !differing.is_empty() {
+            eprintln!(
+                "{crtc:?}, mode {mode}, 40007 {older}, OUTI {outi}: {} pixels differ, the first at {:?}",
+                differing.len(),
+                &differing[..differing.len().min(8)],
+            );
+            if let Ok(folder) = std::env::var("BEMU_PRECISION_SHOTS") {
+                let _ = expected.save(format!("{folder}/inks_{mode}_{outi}_ga.png"));
+                let _ = got.save(format!("{folder}/inks_{mode}_{outi}_nop.png"));
+            }
+            failed = true;
+        }
+        let colours: std::collections::HashSet<_> = expected.pixels().map(|pixel| pixel.0).collect();
+        assert!(colours.len() >= 4, "{crtc:?}, mode {mode}: {} colours", colours.len());
+    }
+    assert!(!failed, "the pictures differ (see above)");
+}
+
+/// A mode is taken where the monitor's HSYNC ends: inside the display when the program makes
+/// an HSYNC there, the byte in the shift register then decoded in another mode than the one it
+/// started in, and shifted at another rate (Horny Bytes Lovers, the Onescreen Colonies,
+/// Shaker). A program in step with the lines, which has an HSYNC of its own at character 20
+/// of each (R2 written twice a line, R3 too: the line's own HSYNC keeps its width) and asks
+/// for another mode on every line, the twelve changes from a mode to another in turn, over a
+/// screen of bytes of every kind: the picture of the ticks, pixel for pixel, whatever the
+/// width of that HSYNC (the monitor's is cut short under 6 characters, and there is none
+/// under 3).
+///
+/// At the auto precision: the Gate Array's own pixels are run for the bytes on their way
+/// (`Ga::keep_detail`). The precision of a NOP takes the mode with its next character.
+#[test]
+fn a_mode_taken_inside_the_display_is_seen_by_auto_where_the_ticks_show_it() {
+    let boards = [
+        (CrtcType::Crtc0, false),
+        (CrtcType::Crtc1A, false),
+        (CrtcType::Crtc4, false),
+        (CrtcType::Crtc3, false),
+        // (the 40007 and 40008: pens decoded a period late, ones shifted in)
+        (CrtcType::Crtc0, true),
+        (CrtcType::Crtc1A, true),
+    ];
+    #[rustfmt::skip]
+    let mut program: Vec<u8> = vec![
+        0xf3,                         // di
+        0x01, 0x8d, 0x7f, 0xed, 0x49, // no ROM: the interrupt's routine is the RET at &0038
+        0x01, 0x03, 0xbc, 0xed, 0x49, // R3
+        0xfb, 0x76,                   // ei: halt: in step with the line from here on
+        0x1e, 0x09, 0x1d, 0x20, 0xfd, // ld e,9: dec e: jr nz
+        0x00, 0x00,                   // nop: nop
+    ];
+    let start = program.len();
+    // (R3's places in the program)
+    let mut widths = Vec::new();
+    // (every change from a mode to another, once)
+    let modes = [0u8, 1, 2, 3, 0, 2, 1, 3, 2, 0, 3, 1];
+    for (at, mode) in modes.into_iter().enumerate() {
+        widths.push(program.len() + 6);
+        // a line: 64 µs
+        #[rustfmt::skip]
+        program.extend([
+            0x01, 0x8c | mode, 0x7f, 0xed, 0x49, // the mode, once the line's own HSYNC is over
+            0x01, 0x02, 0xbd, 0xed, 0x49,        // R3: the width of the HSYNC to come
+            0x01, 0x02, 0xbc, 0xed, 0x49,        // R2
+            0x01, 0x14, 0xbd, 0xed, 0x49,        // 20: an HSYNC inside the display
+            0x1e, 0x02, 0x1d, 0x20, 0xfd,        // ld e,2: dec e: jr nz
+            0x00, 0x00, 0x00,                    // nop: nop: nop
+            0x01, 0x2e, 0xbd, 0xed, 0x49,        // R2 46: the line's own HSYNC
+            0x01, 0x03, 0xbc, 0xed, 0x49,        // R3
+            0x01, 0x0e, 0xbd, 0xed, 0x49,        // 14: its width
+        ]);
+        if at + 1 < modes.len() {
+            program.extend([0x18, 0x00]); // jr to the next line
+        } else {
+            let [low, high] = (0x8000 + start as u16).to_le_bytes();
+            program.extend([0xc3, low, high]); // jp to the first line
+        }
+    }
+    let mut failed = false;
+    for (crtc, older) in boards {
+        let (mut reference, mut stepped) = pair(|builder| {
+            builder.set_model(model_with(crtc));
+            builder.set_crtc(crtc);
+            if older {
+                builder.set_gate_array_type(GateArrayType::Ga40007_8);
+            }
+        });
+        for machine in [&mut reference, &mut stepped] {
+            let end = machine.t_state_counter().value() + 3_200_000;
+            while machine.t_state_counter().value() < end {
+                machine.execute_next_opcode();
+            }
+        }
+        for width in [6u8, 4, 3, 2] {
+            for at in &widths {
+                assert_eq!(program[*at] & 0xf0, 0);
+                program[*at] = width;
+            }
+            let mut pictures = Vec::new();
+            for machine in [&mut reference, &mut stepped] {
+                for (at, byte) in program.iter().enumerate() {
+                    machine.write_byte(0x8000 + at as u16, *byte);
+                }
+                // (the screen: bytes of every kind)
+                for at in 0xc000..=0xffffu16 {
+                    let [low, high] = at.to_le_bytes();
+                    machine.write_byte(at, low.wrapping_add(high).rotate_left(1) ^ low.wrapping_mul(37));
+                }
+                machine.write_byte(0x0038, 0xc9);
+                machine.set_pc(0x8000);
+                pictures.push(frames_after(machine, 5).split_off(3));
+            }
+            let colours: std::collections::HashSet<_> =
+                pictures[0].iter().flat_map(|frame| frame.pixels()).map(|pixel| pixel.0).collect();
+            assert!(colours.len() >= 4, "{crtc:?}, 40007 {older}, R3 {width}: {} colours", colours.len());
+            for (frame, (expected, got)) in pictures[0].iter().zip(&pictures[1]).enumerate() {
+                assert_eq!(expected.dimensions(), got.dimensions(), "{crtc:?}, R3 {width}");
+                let differing: Vec<(u32, u32)> = expected
+                    .enumerate_pixels()
+                    .filter(|(x, y, pixel)| got.get_pixel(*x, *y) != *pixel)
+                    .map(|(x, y, _)| (x, y))
+                    .collect();
+                if differing.is_empty() {
+                    continue;
+                }
+                eprintln!(
+                    "{crtc:?}, 40007 {older}, R3 {width}, frame {frame}: {} pixels differ, the first at {:?}",
+                    differing.len(),
+                    &differing[..differing.len().min(8)],
+                );
+                if let Ok(folder) = std::env::var("BEMU_PRECISION_SHOTS") {
+                    let name = format!("{folder}/modes_{crtc:?}_{older}_{width}_{frame}");
+                    let _ = expected.save(format!("{name}_ga.png"));
+                    let _ = got.save(format!("{name}_nop.png"));
+                }
+                failed = true;
+            }
+        }
+    }
+    assert!(!failed, "the pictures differ (see above)");
+}
+
+/// An auto whose host says it is too slow runs as at the precision of a NOP, and says so. Told
+/// that it may have its detail back, it shows the colours of the ticks again within a frame,
+/// on every tick. (A CPC+, whose auto is on the ticks, is their whole machine until it gives
+/// its detail up; back on the ticks, the ring of pens of its video stands elsewhere, the
+/// same pens in it: its quiet ticks were not counted.)
+#[test]
+fn an_auto_gives_up_its_detail_and_takes_it_back_whole() {
+    for (model, crtc) in [
+        (CpcModel::Cpc6128, CrtcType::Crtc0),
+        (CpcModel::Cpc6128, CrtcType::Crtc1A),
+        (CpcModel::Cpc6128Plus, CrtcType::Crtc3),
+    ] {
+        let name = format!("{crtc:?}");
+        let on_the_ticks = model == CpcModel::Cpc6128Plus;
+        let (mut reference, mut stepped) = pair(|builder| {
+            builder.set_model(model);
+            builder.set_crtc(crtc);
+        });
+        if on_the_ticks {
+            side_by_side(&name, &mut reference, &mut stepped, 1_200_000);
+        } else {
+            same_picture(&name, &mut reference, &mut stepped, 1_200_000);
+        }
+        assert_eq!(stepped.precision_shown(), "auto");
+        let in_force = if on_the_ticks { Precision::Ga } else { Precision::Nop };
+        assert_eq!(stepped.precision_in_force(), in_force);
+        assert_eq!(stepped.quarters_run() == 0, on_the_ticks, "{name}");
+
+        stepped.set_fallback(Fallback::TooSlow);
+        assert_eq!(stepped.precision_shown(), "auto, too slow");
+        assert_eq!(stepped.precision_in_force(), Precision::Nop);
+        same_program(&name, &mut reference, &mut stepped, 500_000);
+
+        stepped.set_fallback(Fallback::None);
+        assert_eq!(stepped.precision_shown(), "auto");
+        assert_eq!(stepped.precision_in_force(), in_force);
+        // (a frame for the Gate Array's pixels to be those of the ticks again)
+        same_program(&name, &mut reference, &mut stepped, 312 * 64 * 4);
+        same_picture(&name, &mut reference, &mut stepped, 1_000_000);
+    }
+}
+
+/// A board that leaves the ticks for the short cuts anywhere (its host's doing: a watch
+/// lifted, a card unplugged, a precision chosen, a state of the ticks loaded) goes on with the
+/// picture the Gate Array's own pixels were making: the bytes in its shift register and in
+/// its buffer, the colours in its flip-flops. On a screen of text over bytes of every kind, an
+/// auto given the state of the machine of the ticks again and again, at every place of a
+/// character an instruction ends on: the colours of the ticks on every tick from there.
+#[test]
+fn an_auto_takes_the_picture_over_from_the_ticks_anywhere() {
+    for (crtc, older, mode) in [
+        (CrtcType::Crtc0, false, 1u8),
+        (CrtcType::Crtc1A, false, 2),
+        (CrtcType::Crtc2, false, 0),
+        (CrtcType::Crtc4, false, 1),
+        (CrtcType::Crtc1A, true, 1),
+        (CrtcType::Crtc0, true, 2),
+    ] {
+        let name = format!("{crtc:?}, 40007 {older}, mode {mode}");
+        let (mut reference, mut stepped) = pair(|builder| {
+            builder.set_model(model_with(crtc));
+            builder.set_crtc(crtc);
+            if older {
+                builder.set_gate_array_type(GateArrayType::Ga40007_8);
+            }
+        });
+        frame_after_typing(&mut reference, &format!("MODE {mode}:BORDER 13:PEN 3\\(RET)"));
+        assert_eq!(reference.ga_mode(), mode, "{name}: the mode typed");
+        // (bytes of every kind under the text)
+        for at in 0xc000..=0xffffu16 {
+            let [low, high] = at.to_le_bytes();
+            reference.write_byte(at, low.wrapping_add(high).rotate_left(1) ^ low.wrapping_mul(37));
+        }
+        let mut handed_over = [0u32; 16];
+        for round in 0..400 {
+            for _ in 0..1 + round % 5 {
+                reference.execute_next_opcode();
+            }
+            stepped.restore_state(&reference.save_state()).expect("the state of the same machine");
+            for (mine, theirs) in stepped.ram_banks_mut().into_iter().zip(reference.ram_banks()) {
+                *mine = *theirs;
+            }
+            handed_over[usize::from(stepped.ga_period() & 15)] += 1;
+            // (two characters and more of the ticks' own pixels to go out, then the rest)
+            same_picture(&name, &mut reference, &mut stepped, 4 * (40 + 7 * (round % 23)));
+            assert!(stepped.quarters_run() > 0, "{name}: on the short cuts");
+        }
+        let places = handed_over.iter().filter(|&&times| times > 0).count();
+        assert!(places >= 3, "{name}: handed over on {places} places of a character only");
+    }
+}

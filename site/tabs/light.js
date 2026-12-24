@@ -10,7 +10,8 @@ export async function enter(panel) {
   const value = (name) => form.elements[name].value;
   // the CRTC as the select says it: 0, '1A', '1B', 2, 3 or 4
   const crtc = () => (/^\d$/.test(value('crtc')) ? Number(value('crtc')) : value('crtc'));
-  const machine = () => ({ model: value('model'), crtc: crtc() });
+  // (the precision is not part of the machine, but a new machine is given it again)
+  const machine = () => ({ model: value('model'), crtc: crtc(), precision: value('precision') });
 
   const emu = await mountEmulator(panel.querySelector('#light-screen'), {
     ...machine(),
@@ -68,6 +69,8 @@ export async function enter(panel) {
   };
   form.elements.model.onchange();
   form.elements.speed.onchange =() => emu.setSpeed(value('speed'));
+  // 16 MHz or 4 MHz, the machine running on
+  form.elements.precision.onchange = () => emu.setPrecision(value('precision'));
   form.elements.display.onchange = () => emu.setDisplay(value('display'));
   form.elements.keyboard.onchange = () => emu.setKeyboard(value('keyboard'));
   form.elements.volume.oninput = () => emu.setVolume(Number(value('volume')));

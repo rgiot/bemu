@@ -15,6 +15,11 @@ pub struct Config {
     /// The CRTC: 0-4 (1 is a 1A), "1A" or "1B" (none: the model's).
     #[serde(with = "bemu_chips::crtc::setting")]
     pub crtc: Option<bemu_chips::crtc::CrtcType>,
+    /// How finely the machine is stepped: "auto" (every tick of the Gate Array; as nop while
+    /// the host does not keep up, or runs the machine faster than a CPC), "ga" (every tick of
+    /// the Gate Array) or "nop" (by short cuts, the picture made a character of the CRTC at a
+    /// time).
+    pub precision: String,
     /// The language of the ROMs and of their keyboard: "en", "fr" (AZERTY; 464, 6128, Plus), "es"
     /// (6128, Plus) or "dk" (6128). One the model has no ROMs of is left as English.
     pub language: String,
@@ -49,6 +54,7 @@ impl Default for Config {
         Self {
             model: "6128".to_owned(),
             crtc: None,
+            precision: "auto".to_owned(),
             language: "en".to_owned(),
             display: "ctm".to_owned(),
             curvature: 1.0,
@@ -94,6 +100,11 @@ impl Config {
         })
     }
 
+    /// The precision asked for.
+    pub fn precision(&self) -> Result<bemu_core::motherboard::Precision, String> {
+        self.precision.parse()
+    }
+
     /// Settings that determine the motherboard, its ROMs and expansions.
     pub(crate) fn requires_restart(&self, other: &Self) -> bool {
         self.model != other.model
@@ -119,6 +130,7 @@ impl Config {
         if let Some(crtc) = self.crtc {
             builder.set_crtc(crtc);
         }
+        builder.set_precision(self.precision()?);
         match self.language.as_str() {
             "" => {}
             id => match bemu_input::keyboard::KeyboardLayout::from_id(id) {

@@ -69,6 +69,7 @@ export class Engine {
             tape: tape ? { position: tape[0], duration: tape[1], playing: tape[2] !== 0 } : null,
             driveActive: this.#core.drive_active?.() ?? false,
             driveTransfers: this.#core.drive_transfers?.() ?? 0,
+            precision: this.#core.precision_shown?.() ?? 'ga',
             pointerLock: this.#core.wants_pointer_lock?.() ?? false
         };
     }
@@ -86,6 +87,8 @@ export class Engine {
         this.#redrawIfPaused();
     }
     setKeyboard(mapping) { this.#core.set_keyboard(mapping); }
+    /** 'ga' (16 MHz: every tick of the Gate Array), 'nop' (4 MHz: the Z80's clock) or 'auto'. */
+    setPrecision(precision) { this.#core.set_precision(precision); }
     /** 'auto': a machine too slow for real time makes no picture for some frames; 'off': every picture. */
     setFrameSkip(mode) {
         const on = mode === 'auto';

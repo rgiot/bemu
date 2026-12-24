@@ -23,6 +23,7 @@ pub use model::{setting, CrtcChip, CrtcType, DisplaySkew, ReadContext, Registers
 use std::ops::{Deref, DerefMut};
 
 use bemu_base::chip::*;
+use bemu_base::shortcut::Shortcuts;
 
 #[allow(non_camel_case_types)]
 #[derive(Copy, Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -568,6 +569,44 @@ impl<C: CrtcChip> Crtc<C> {
         self.set_phase_ticks(phase);
     }
 
+    /// Whether a tick that is not the chip's character clock leaves it as it is but for its
+    /// count of ticks and the levels behind its sync pins ([`Self::clock_ticked`] then only
+    /// counts, and [`Self::drive_pins`] moves no pin): no register access and none queued,
+    /// each of its two sync pins at the level the chip decided and nothing on its way to them
+    /// (the level has been there for as many ticks as the pin is late, see
+    /// `CrtcChip::hs_output_delay_ticks`: the older steps of the lines are read by nothing),
+    /// and a DE that does not move with the half of the character.
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline(always)]
+    pub fn shortcut_is_quiet(&self, _permit: Shortcuts) -> bool {
+        let core = &self.core;
+        // (the steps of each line a tick still reads: the newest, to the one on the pin)
+        let hs_way = (2u8 << self.chip.hs_output_delay_ticks()) - 1;
+        let vs_way = (2u8 << self.chip.vs_output_delay_ticks()) - 1;
+        !self.writes_queued
+            && self.get_pin(CrtcPin::EN)
+            && core.write_held_ticks == 0
+            && !core.write_taken
+            && !core.hs_glitch
+            && core.hs_line & hs_way == if core.hsync_on { hs_way } else { 0 }
+            && core.vs_line & vs_way == if core.vs_on { vs_way } else { 0 }
+            && !(core.display
+                && (self.second_byte_is_border() || self.r6_conflict_first_byte_is_border()))
+    }
+
+    /// [`Self::clock_ticked`] for a chip that [`Self::shortcut_is_quiet`], on `ticks` ticks
+    /// none of which is its character clock: so many more ticks in the character, and as
+    /// many more steps of the levels behind its sync pins.
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline(always)]
+    pub fn shortcut_clock_ticked_quiet(&mut self, permit: Shortcuts, ticks: u8) {
+        debug_assert!(self.shortcut_is_quiet(permit));
+        self.core.phase_ticks = self.core.phase_ticks.saturating_add(ticks);
+        self.core.shortcut_sync_lines_ticked(permit, ticks);
+    }
+
     /// Where in the character clock this tick falls: see [`Crtc::clock_ticked`] (tests set it
     /// directly).
     fn set_phase_ticks(&mut self, phase: u8) {
@@ -680,6 +719,30 @@ impl<C: CrtcChip> Crtc<C> {
             && self.vlc == 0
             && self.regs[6] == 0
             && self.core.display
+    }
+
+    /// The display enable of each of the two bytes of the character the chip stands on: what
+    /// [`Self::drive_display`] puts on the DE pin in each half of the character clock.
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks (they read the pin).
+    #[inline]
+    pub fn shortcut_display_of_bytes(&self, _permit: Shortcuts) -> (bool, bool) {
+        let on = self.core.display;
+        (
+            on && !self.r6_conflict_first_byte_is_border(),
+            on && !self.second_byte_is_border(),
+        )
+    }
+
+    /// [`Self::shortcut_display_of_bytes`] where this tick may move it otherwise than by the
+    /// chip's count: a write of the Z80 is on the pins, or one the chip took is still due.
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks (they read the pin).
+    #[inline(always)]
+    pub fn shortcut_display_a_write_may_move(&self, permit: Shortcuts) -> Option<(bool, bool)> {
+        let written =
+            !self.get_pin(CrtcPin::CS) && !self.get_pin(CrtcPin::EN) && !self.get_pin(CrtcPin::RW);
+        (written || self.writes_queued).then(|| self.shortcut_display_of_bytes(permit))
     }
 
     /// Puts the display enable on the DE pin for this tick.
@@ -854,7 +917,9 @@ impl<C: CrtcChip> Crtc<C> {
         let skew = chip.display_skew(core.regs[8]);
         let replaced_by_r0 = chip.anticipates_border_byte() && core.hcc == core.regs[0];
         let wrapped = core.hcc == 0 && !line_end;
-        core.border_history.rotate_right(1);
+        // (each entry a character older; the first is written below)
+        let [newest, older, _] = core.border_history;
+        core.border_history = [false, newest, older];
         // ACCC §17.3-§17.5: on every CRTC the BORDER R1 is a state set by the C0=R1 equality (or
         // R1=0), cleared when a line starts; raising R1 afterwards does not bring the display back
         // before the next line, and an R1 lowered under C0 does not set it (Shaker AO_H on CRTC

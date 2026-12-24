@@ -582,6 +582,15 @@ impl CslRunner {
         }
     }
 
+    /// How finely the script's machine is stepped, from its next instruction on. Nothing of
+    /// the machine's state changes. The precision is the host's, not the script's: the machine
+    /// a `reset` rebuilds has the precision of the one it replaces (see [`Self::rebuild`]),
+    /// whether it was set here or on the machine itself ([`Self::motherboard_mut`]).
+    pub fn set_precision(&mut self, precision: bemu_core::motherboard::Precision) {
+        self.base.set_precision(precision);
+        self.motherboard.set_precision(precision);
+    }
+
     /// The machine (model, CRTC, Gate Array, memory, brand...) the script starts with and
     /// `reset` rebuilds; the script's `crtc_select`, `gate_array` and `memory_exp` change it at
     /// its next `reset`. The machine is rebuilt now.
@@ -1326,6 +1335,12 @@ impl CslRunner {
         }
         let mut motherboard = builder.build();
         let previous = &mut self.motherboard;
+        // how finely the machine is stepped is its host's choice (the command line's, the
+        // window's menu, a page's `setPrecision`), and what its host said of its own speed:
+        // the script's reset changes neither
+        motherboard.set_precision(previous.precision());
+        motherboard.set_fallback(previous.fallback());
+        self.base.set_precision(previous.precision());
         // what the reset could not keep, for the report
         let mut lost = Vec::new();
         if motherboard.total_ram_kb() != previous.total_ram_kb() {
@@ -1372,10 +1387,8 @@ impl CslRunner {
     /// One instruction, then whatever it made happen: due key events and SSM
     /// requests. Returns the SSM codes it raised.
     fn step(&mut self) -> Vec<u16> {
-        let monitor = &mut self.monitor;
-        self.motherboard
-            .execute_next_opcode_with_video(|(rgb, sync)| monitor.receive(rgb, sync));
-        if let Some(frame) = self.monitor.take_frame() {
+        // (the instruction runs in the monitor's own code: no call per tick through `dyn`)
+        if let Some(frame) = self.monitor.step(&mut self.motherboard) {
             self.last_frame = Some(frame);
             self.new_frame = true;
         }

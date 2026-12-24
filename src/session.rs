@@ -949,6 +949,12 @@ pub fn run_window(
         gui,
     };
     core.motherboard.watch_io_writes(args.overlay);
+    // the window's own precision when none was asked for: what the ticks give, faster (a
+    // session restored below has its own)
+    if args.precision.is_none() && std::env::var_os("BEMU_PRECISION").is_none() {
+        core.motherboard
+            .set_precision(bemu::motherboard::Precision::Auto);
+    }
     // the preferences of the last run (the display, the sound, the keyboard, the interface...),
     // but what the command line says itself
     let config_dir = bemu::session_store::config_dir();
@@ -1015,6 +1021,8 @@ pub fn run_window(
     // frame skip: the frames in a row made without a picture, and when the loop last turned
     let mut hidden_run = 0_usize;
     let mut last_turn_at = std::time::Instant::now();
+    // the auto precision: whether this host keeps up with the detail of the picture
+    let mut auto_precision = bemu::precision::AutoPrecision::default();
 
     // the host's pointer captured for a mouse plugged (a click on the picture captures it)
     let mut pointer_captured = false;
@@ -1208,6 +1216,24 @@ pub fn run_window(
         // 400 % ran at the refresh rate (240 % of a 120 Hz screen at best). One picture is shown
         // for several frames, the others run without one, as at full speed.
         let fast = frames_per_picture(core.settings.speed);
+        // The auto precision (Machine > Precision) gives what the Gate Array's ticks give at the
+        // real speed, on a host that keeps up. Faster than a CPC, and on a host that is behind,
+        // the machine is told to give up the detail of its picture: the first thing given up,
+        // before the picture of some frames (below).
+        let real_time = core.settings.speed == Speed::Factor(1.0);
+        if !real_time {
+            auto_precision.reset();
+        }
+        // (a recording and the debugger see the picture of the ticks, as they see every frame)
+        let watched =
+            window.recorder.is_some() || window.series.is_some() || core.debugger.is_active();
+        // (the machine that runs: a script's while one plays)
+        let fallback = if watched {
+            bemu::motherboard::Fallback::None
+        } else {
+            auto_precision.fallback(turbo || fast > 1)
+        };
+        CommandTarget::motherboard_mut(&mut core).set_fallback(fallback);
         let batched = fast > 1
             && core.csl.is_none()
             && window.recorder.is_none()
@@ -1229,6 +1255,8 @@ pub fn run_window(
         }
         let last_turn = last_turn_at.elapsed();
         last_turn_at = std::time::Instant::now();
+        let behind = window.behind(&core.settings, last_turn);
+        let emulation_starts = std::time::Instant::now();
         let skipped = core.settings.frame_skip
             && !turbo
             && core.settings.speed == Speed::Factor(1.0)
@@ -1241,7 +1269,8 @@ pub fn run_window(
             && window.overlay.is_none()
             && !core.debugger.is_active()
             && bemu::frame::can_run_unseen(core.motherboard)
-            && window.behind(&core.settings, last_turn);
+            && behind
+            && auto_precision.may_give_up_more(CommandTarget::motherboard(&core));
         let skipped = skip_picture(skipped, hidden_run);
         hidden_run = if skipped { hidden_run + 1 } else { 0 };
         if skipped || unseen {
@@ -1252,6 +1281,7 @@ pub fn run_window(
             core.debugger.after_running(core.motherboard);
         }
         if skipped {
+            auto_precision.frame(emulation_starts.elapsed().as_secs_f64() * 1e3, behind);
             core.settings.pictures_skipped += 1;
             let samples = core.motherboard_mut().take_audio_samples();
             export_samples(core.motherboard_mut(), &samples);
@@ -1272,6 +1302,9 @@ pub fn run_window(
                 window.overlay.as_mut(),
                 2 * FRAME_T_STATES,
             );
+            if real_time {
+                auto_precision.frame(emulation_starts.elapsed().as_secs_f64() * 1e3, behind);
+            }
             if let Some(pc) = core.debugger.take_stop() {
                 eprintln!("debugger: stopped at {pc:#06x}");
             }

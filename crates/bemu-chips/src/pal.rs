@@ -1,4 +1,5 @@
 use bemu_base::chip::*;
+use bemu_base::shortcut::Shortcuts;
 use crate::memory::*;
 use delegate::delegate;
 
@@ -234,9 +235,14 @@ impl Chip for Pal {
 
     /// Latch the MMR on an OUT to it, then drive the RAM's lines for the Z80's address.
     fn execute_tick(&mut self) {
-        // (these inputs are taken: see `must_execute_tick`)
-        const INPUTS: u64 = ADDRESS_AND_STROBE | DATA_PINS;
-        self.pins.0 = (self.pins.0 & !INPUTS) | (self.pins.1 & INPUTS);
+        // (these inputs are taken, see `must_execute_tick`: the data only during a write, so
+        // that what the chip remembers of its pins is what it read of them)
+        let inputs = if self.pins.1 & PalPin::IOWR as u64 != 0 {
+            ADDRESS_AND_STROBE | DATA_PINS
+        } else {
+            ADDRESS_AND_STROBE
+        };
+        self.pins.0 = (self.pins.0 & !inputs) | (self.pins.1 & inputs);
         // The RAM configuration is decoded on A15=0 only (A14 is ignored), so
         // programs may write it through ports such as &01C4.
         if !self.get_pin(PalPin::A15) && self.get_pin(PalPin::IOWR) {
@@ -303,6 +309,16 @@ impl Pal {
             )
         };
         BankConfig(page, bank.into())
+    }
+
+    /// The RAM bank of a `quarter` of the Z80's addresses, from the MMR: what
+    /// [`Self::selected_bank`] reads on the output pins once the address is on the chip's.
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks (the register is asked what
+    /// the pins would say, and the address is not put on the chip's pins).
+    #[inline]
+    pub fn shortcut_bank_of_quarter(&self, _permit: Shortcuts, quarter: usize) -> BankConfig {
+        self.mmr.get_ram_configuration().0[quarter]
     }
 
     /// The MMR as last written (`0xC0` | page bits | configuration).

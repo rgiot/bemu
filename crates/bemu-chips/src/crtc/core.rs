@@ -6,6 +6,7 @@ use super::model::{DisplaySkew, Registers};
 use super::CrtcPin;
 use bemu_base::bits::*;
 use bemu_base::chip::PinsBuffer;
+use bemu_base::shortcut::Shortcuts;
 
 /// A register write in the CRTC's log: (C0, C4, C9, register, value).
 pub(crate) type RegisterWrite = (u8, u8, u8, u8, u8);
@@ -247,6 +248,26 @@ impl Core {
         self.hs_line <<= 1;
         self.vs_line <<= 1;
         self.hs_glitch = false;
+    }
+
+    /// `ticks` ticks of [`Self::next_tick`] and of the two `drive_` below while the chip keeps
+    /// the levels it decided: each line takes as many steps of its level. (No pin moves: the
+    /// steps a pin reads had that level already, see `Crtc::shortcut_is_quiet`.)
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline(always)]
+    pub(super) fn shortcut_sync_lines_ticked(&mut self, _permit: Shortcuts, ticks: u8) {
+        #[inline(always)]
+        fn stepped(line: u8, level: bool, ticks: u8) -> u8 {
+            let whole = if level { 0xff } else { 0 };
+            if line == whole || ticks >= 8 {
+                whole
+            } else {
+                line << ticks | (whole & ((1 << ticks) - 1))
+            }
+        }
+        self.hs_line = stepped(self.hs_line, self.hsync_on, ticks);
+        self.vs_line = stepped(self.vs_line, self.vs_on, ticks);
     }
 
     /// Puts the HSYNC on the HS pin, `delay` ticks after the chip decided it. It may be called

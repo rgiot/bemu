@@ -12,6 +12,7 @@
 //!    oscillator free-runs too;
 //!  - the beam is blanked while it flies back, and the tube shows a limited
 //!    number of pixels per line and lines per frame.
+use bemu_base::shortcut::Shortcuts;
 use bemu_chips::ga::{RgbLevels, Sync};
 use image::*;
 
@@ -690,6 +691,28 @@ impl<M: MonitorModel, F: FullFrame> Default for MonitorOf<M, F> {
     }
 }
 
+/// The board's picture on the monitor: each tick, or a row of them at the precision of a NOP.
+impl<M: MonitorModel, F: FullFrame> crate::video_out::sealed::Sealed for MonitorOf<M, F> {}
+
+impl<M: MonitorModel, F: FullFrame> crate::video_out::VideoOut for MonitorOf<M, F> {
+    #[inline(always)]
+    fn tick(&mut self, (levels, sync): (RgbLevels, Sync)) {
+        self.receive(levels, sync);
+    }
+
+    // SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline(always)]
+    fn shortcut_row(&mut self, permit: Shortcuts, row: &[RgbLevels], sync: Sync) {
+        self.shortcut_receive_row(permit, row, sync);
+    }
+
+    // SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline(always)]
+    fn shortcut_run(&mut self, permit: Shortcuts, levels: RgbLevels, ticks: usize, sync: Sync) {
+        self.shortcut_receive_run(permit, levels, ticks, sync);
+    }
+}
+
 impl<M: MonitorModel, F: FullFrame> MonitorOf<M, F> {
     fn with_colors(vsync_color: Rgb<u8>, hsync_color: Rgb<u8>) -> Self {
         MonitorOf {
@@ -995,6 +1018,162 @@ impl<M: MonitorModel, F: FullFrame> MonitorOf<M, F> {
         self.receive_impl::<true>(rgb, sync);
     }
 
+    /// Whether the next tick, with `sync`, is in the common interval between two pulses, inside
+    /// its line: it changes no sync or oscillator state.
+    #[inline(always)]
+    fn is_between_pulses(&self, sync: Sync) -> bool {
+        sync.hsync == sync.vsync
+            && self.hsync_run == 0
+            && self.vsync_level == 0
+            && self.x < self.line_length
+            && self.hold == 0
+    }
+
+    /// The time of a tick between two pulses (the beam is moved by what paints it).
+    #[inline(always)]
+    fn pass_between_pulses(&mut self) {
+        self.vsync_seen = false;
+        self.now += 1;
+    }
+
+    /// Where the beam is in the texture: its line and its pixel in the line, either of which
+    /// may be off the picture (the pixel on its left too).
+    #[inline(always)]
+    fn beam_pixel(&self) -> (usize, isize) {
+        (
+            self.line.wrapping_sub(M::FIRST_LINE),
+            self.x as isize - M::FIRST_PIXEL as isize + self.shift as isize,
+        )
+    }
+
+    /// The colour a tick paints: the picture's, or the one a sync is shown with (`edge`: a
+    /// flat panel's, see `LCD_SYNC_EDGE`).
+    #[inline(always)]
+    fn colour_painted(&mut self, rgb: RgbLevels, vsync: bool, edge: bool, hsync: bool) -> Rgb<u8> {
+        if vsync {
+            self.vsync_color
+        } else if edge {
+            LCD_SYNC_EDGE
+        } else if hsync && (M::SYNC_ON_VIDEO || self.hsync_listened) {
+            // (a GT65's sync comes on its video: any pulse cuts the beam)
+            self.hsync_color
+        } else {
+            self.pixel(rgb)
+        }
+    }
+
+    /// The next ticks, with `sync`, painted at once where each of them only moves the beam and
+    /// the counts of the sync ([`Self::receive`]'s own way otherwise), on a monitor that only
+    /// paints them there (no train of syncs, no flat panel, no full frame kept): one tick for
+    /// each of `row`, or `ticks` of them (16 at most) that all show `row[0]`. False: nothing
+    /// was done, the ticks are to be received one by one.
+    ///
+    /// Such ticks are inside their line, the oscillator not held, and either:
+    ///
+    /// - between two pulses, the last one's end seen (what is left of its level for the frame
+    ///   oscillator runs down);
+    /// - inside a pulse that has started, and that starts no frame in them.
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline(always)]
+    fn shortcut_paint_between_pulses(
+        &mut self,
+        _permit: Shortcuts,
+        row: &[RgbLevels],
+        ticks: usize,
+        sync: Sync,
+    ) -> bool {
+        // (the composite sync, see `receive_impl`)
+        let pulse = sync.hsync != sync.vsync;
+        if ticks > 16
+            || self.hold != 0
+            || self.x + ticks > self.line_length
+            || (self.hsync_run == 0) == pulse
+            || !(self.vsync_seen || self.vsync_level + ticks <= MONITOR_MIN_VSYNC_TICKS)
+            || self.train_lines != 0
+            || M::FLAT_PANEL
+            || F::KEPT
+        {
+            return false;
+        }
+        if pulse {
+            self.hsync_run += ticks;
+            self.vsync_level += ticks;
+        } else {
+            self.vsync_level = self.vsync_level.saturating_sub(ticks);
+            if self.vsync_level == 0 {
+                self.vsync_seen = false;
+            }
+        }
+        self.now += ticks as u64;
+        let (y, first) = self.beam_pixel();
+        self.x += ticks;
+        let from = first.clamp(0, M::ACTIVE_PIXELS as isize);
+        let to = (first + ticks as isize).clamp(0, M::ACTIVE_PIXELS as isize);
+        if y >= M::HEIGHT || from >= to {
+            return true;
+        }
+        // (the colours first, then the texture once)
+        let (skipped, shown) = ((from - first) as usize, (to - from) as usize);
+        let mut colours = [[0u8; 3]; 16];
+        if row.len() == 1 {
+            colours = [self.colour_painted(row[0], sync.vsync, false, pulse).0; 16];
+        } else {
+            for (colour, &levels) in colours[..shown].iter_mut().zip(&row[skipped..]) {
+                *colour = self.colour_painted(levels, sync.vsync, false, pulse).0;
+            }
+        }
+        let at = (y * M::ACTIVE_PIXELS + from as usize) * 3;
+        let texture: &mut [u8] = &mut self.texture;
+        let texture = &mut texture[at..at + shown * 3];
+        // (a row is a whole microsecond, or the quarters of one an instruction ended in: each
+        // a copy of a known size)
+        #[inline(always)]
+        fn put<const PIXELS: usize>(texture: &mut [u8], colours: &[[u8; 3]; 16]) {
+            let colours: &[[u8; 3]; PIXELS] = colours[..PIXELS].try_into().expect("16 at most");
+            texture.copy_from_slice(colours.as_flattened());
+        }
+        match shown {
+            16 => put::<16>(texture, &colours),
+            12 => put::<12>(texture, &colours),
+            8 => put::<8>(texture, &colours),
+            4 => put::<4>(texture, &colours),
+            _ => texture.copy_from_slice(colours[..shown].as_flattened()),
+        }
+        true
+    }
+
+    /// Ticks in a row with the same syncs: [`Self::receive`] for each of them.
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline]
+    pub fn shortcut_receive_row(&mut self, permit: Shortcuts, row: &[RgbLevels], sync: Sync) {
+        if row.len() < 2 || !self.shortcut_paint_between_pulses(permit, row, row.len(), sync) {
+            for &levels in row {
+                self.receive(levels, sync);
+            }
+        }
+    }
+
+    /// `ticks` ticks in a row that show the same `levels`, with the same syncs:
+    /// [`Self::receive`] for each of them.
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline]
+    pub fn shortcut_receive_run(
+        &mut self,
+        permit: Shortcuts,
+        levels: RgbLevels,
+        ticks: usize,
+        sync: Sync,
+    ) {
+        if !self.shortcut_paint_between_pulses(permit, &[levels], ticks, sync) {
+            for _ in 0..ticks {
+                self.receive(levels, sync);
+            }
+        }
+    }
+
     #[inline(always)]
     fn receive_impl<const FAST: bool>(&mut self, rgb: RgbLevels, Sync { vsync, hsync }: Sync) {
         // The Gate Array sends one composite signal, C-SYNC = C-HSYNC XNOR C-VSYNC (ACCC 16.2.2): the
@@ -1003,15 +1182,8 @@ impl<M: MonitorModel, F: FullFrame> MonitorOf<M, F> {
         // C-VSYNC begins right where a C-HSYNC ends (R3l <= 6), the two make one pulse.
         let sync = hsync != vsync;
         // The common interval between pulses changes no sync or oscillator state.
-        if FAST
-            && !sync
-            && self.hsync_run == 0
-            && self.vsync_level == 0
-            && self.x < self.line_length
-            && self.hold == 0
-        {
-            self.vsync_seen = false;
-            self.now += 1;
+        if FAST && self.is_between_pulses(Sync { vsync, hsync }) {
+            self.pass_between_pulses();
             self.paint(rgb, vsync, false);
             return;
         }
@@ -1179,23 +1351,14 @@ impl<M: MonitorModel, F: FullFrame> MonitorOf<M, F> {
             }
             (LCD_SYNC_EDGE_AT + 1..=LCD_SYNC_EDGE_AT + LCD_SYNC_EDGE_TICKS).contains(&self.blanked_ticks)
         };
-        let y = self.line.wrapping_sub(M::FIRST_LINE);
-        let px = (self.x as isize - M::FIRST_PIXEL as isize + self.shift as isize) as usize;
+        let (y, px) = self.beam_pixel();
+        let px = px as usize;
         let visible = px < M::ACTIVE_PIXELS && y < M::HEIGHT;
         let in_full = F::KEPT
             && self.x < FULL_FRAME_WIDTH as usize
             && self.line < FULL_FRAME_HEIGHT as usize;
         if visible || in_full {
-            let pixel = if vsync {
-                self.vsync_color
-            } else if edge {
-                LCD_SYNC_EDGE
-            } else if hsync && (M::SYNC_ON_VIDEO || self.hsync_listened) {
-                // (a GT65's sync comes on its video: any pulse cuts the beam)
-                self.hsync_color
-            } else {
-                self.pixel(rgb)
-            };
+            let pixel = self.colour_painted(rgb, vsync, edge, hsync);
             if visible {
                 // `visible`: inside the texture
                 let at = (y * M::ACTIVE_PIXELS + px) * 3;

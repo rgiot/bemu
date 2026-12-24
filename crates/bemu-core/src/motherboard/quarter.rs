@@ -1,0 +1,1139 @@
+//! The board at the precision of a NOP: the short cuts.
+//!
+//! [`Board::tick`] steps the whole machine at 16 MHz, a period of the Gate Array's sequencer at
+//! a time: it is the reference, and the only stepper of [`Precision::Ga`]. The stepper of this
+//! file runs the same chips a quarter of a microsecond at a time (the four ticks that start
+//! with a T-state of the Z80) and leaves out what a program cannot tell: the pins nobody reads
+//! inside an instruction, the Gate Array's pixels. After every instruction the board and its
+//! chips are in the state the ticks leave them in, but for what only the pixels read (see
+//! `tests/precision.rs`, which runs the two side by side).
+//!
+//! Everything here and in the chips that only this stepper may use is named `shortcut_`: it
+//! must never be called at the precision of the ticks.
+//!
+//! An instruction starts on any of the four T-states of a microsecond, so the quarter is the
+//! unit, not the microsecond.
+//!
+//! Most quarters are quiet: the Z80 is in a memory cycle or an internal one, and the CRTC moves
+//! neither of its sync pins. Such a quarter is one step
+//! ([`Board::shortcut_quiet_quarter`]), not four ticks: the Z80 has its T-state and the fall of
+//! its clock, its memory cycle is served, the Gate Array does its two periods after each
+//! (in one step where no sync is on its way through it), the CRTC counts and does its character once a microsecond, the PSG and the FDC
+//! are clocked where their clock moves. No pin is carried from chip to chip that nobody reads
+//! then: what the ticks would have left on them is put there when a whole tick comes, or when
+//! the instruction ends ([`Lazy`]). The other quarters (an I/O cycle, an interrupt
+//! acknowledge, a sync pin of the CRTC that moves) are four ticks, as before.
+
+use super::*;
+
+/// [`Board::tick_at`]'s place for a tick the stepper does not run: the reference, which leaves
+/// nothing out.
+pub(super) const ANY_TICK: u8 = 4;
+
+/// How finely the board is stepped.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Precision {
+    /// Every tick of the Gate Array (16 MHz): the reference.
+    #[default]
+    Ga,
+    /// On the Z80's clock, a quarter of a microsecond at a time, and the picture made a
+    /// character of the CRTC (a NOP's worth) at a time: the same program, a picture that is
+    /// late by a character where the CRTC moves inside one. Every machine: the CPCs, the
+    /// cost-down ones and the CPC+, whose ASIC then gets the pens of a character at once
+    /// (soft scroll, sprites, palette and split included).
+    Nop,
+    /// What [`Self::Ga`] shows, with the short cuts of [`Self::Nop`] wherever they give it:
+    /// the ticks' 16 MHz are then only run where the picture needs them, by the chip that
+    /// needs them (a mode taken inside the display: the Gate Array's pixels for the bytes in
+    /// flight, see `bemu_chips::ga40010::Ga::keep_detail`). On the boards where that was
+    /// compared with the ticks (`VideoChips::SHORTCUTS_WITH_DETAIL_ARE_THE_TICKS`: the CPCs
+    /// and the cost-down ones); the ticks on the others (the CPC+).
+    ///
+    /// And [`Self::Nop`] while the host says it cannot afford more (see [`Fallback`]).
+    Auto,
+}
+
+/// Why a board set to [`Precision::Auto`] runs as [`Precision::Nop`] for now: its host says so
+/// (the board does not know how fast its host is, nor what speed is asked of it).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Fallback {
+    /// It does not: auto gives what the ticks give.
+    #[default]
+    None,
+    /// The host runs the machine faster than a CPC.
+    Accelerated,
+    /// The host does not keep up with a CPC.
+    TooSlow,
+}
+
+impl Precision {
+    /// The three, in the order a host lists them.
+    pub const ALL: [Self; 3] = [Self::Auto, Self::Ga, Self::Nop];
+
+    /// The name a host shows and reads (`--precision`, the status bar).
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Ga => "ga",
+            Self::Nop => "nop",
+            Self::Auto => "auto",
+        }
+    }
+
+    /// `BEMU_PRECISION`, for a machine the host gave no precision to (the test suites run so
+    /// under each): read once.
+    pub fn from_env() -> Self {
+        static FROM_ENV: std::sync::OnceLock<Precision> = std::sync::OnceLock::new();
+        *FROM_ENV.get_or_init(|| {
+            std::env::var("BEMU_PRECISION").ok().map_or(Precision::default(), |name| {
+                name.parse().unwrap_or_else(|e| {
+                    eprintln!("BEMU_PRECISION: {e}");
+                    Precision::default()
+                })
+            })
+        })
+    }
+}
+
+impl std::str::FromStr for Precision {
+    type Err = String;
+
+    fn from_str(name: &str) -> Result<Self, String> {
+        Self::ALL
+            .into_iter()
+            .find(|precision| precision.name() == name)
+            .ok_or_else(|| format!("no precision {name:?} (ga, nop or auto)"))
+    }
+}
+
+impl std::fmt::Display for Precision {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.name())
+    }
+}
+
+impl<V: VideoChips> Board<V> {
+    /// How finely the board is stepped.
+    pub fn precision(&self) -> Precision {
+        self.precision
+    }
+
+    /// Step the board so from the next instruction on. The machine's state is the same under
+    /// each: nothing of it changes here.
+    pub fn set_precision(&mut self, precision: Precision) {
+        self.precision = precision;
+        self.video.keep_picture_detail(self.detail_kept());
+    }
+
+    /// Whether the short cuts keep the detail of the ticks: an auto that does not fall back
+    /// (see [`Precision::Auto`]).
+    fn detail_kept(&self) -> bool {
+        self.precision == Precision::Auto && self.fallback == Fallback::None
+    }
+
+    /// The first instruction on the short cuts after others on the ticks (or after the
+    /// machine was built or loaded): the picture goes on from what the Gate Array's own
+    /// pixels hold (see `bemu_chips::ga40010::Ga::shortcut_take_over`), with the character
+    /// the short cuts would have given it last where it has not fetched it whole.
+    ///
+    /// SHORTCUT: only at the precision of a NOP (see `shortcut_permit`), never on the ticks.
+    #[cold]
+    pub(super) fn shortcut_take_over(&mut self, permit: Shortcuts) {
+        /// The period of the Gate Array on which the CRTC counts a character (see
+        /// `CHARACTER_PERIOD`): it stands on the character given last until then.
+        const CRTC_COUNTS_PERIOD: u8 = 11;
+        self.short_cuts_ran = true;
+        self.video.keep_picture_detail(self.detail_kept());
+        let period = self.video.ga_period();
+        let last = (CHARACTER_PERIOD < period && period <= CRTC_COUNTS_PERIOD)
+            .then(|| self.shortcut_character_bytes(permit));
+        let until_given = usize::from(CHARACTER_PERIOD.wrapping_sub(period) & 15);
+        self.video.shortcut_ga_takes_over(permit, last, until_given);
+    }
+
+    /// Why a board set to [`Precision::Auto`] runs as [`Precision::Nop`] for now.
+    pub fn fallback(&self) -> Fallback {
+        self.fallback
+    }
+
+    /// The host says why auto has to give up the detail of its picture, or that it has not
+    /// (from the next instruction on; nothing of the machine's state changes).
+    pub fn set_fallback(&mut self, fallback: Fallback) {
+        self.fallback = fallback;
+        self.video.keep_picture_detail(self.detail_kept());
+    }
+
+    /// How the next instruction is stepped, on the ticks ([`Precision::Ga`]) or by the short
+    /// cuts ([`Precision::Nop`]): as asked for, but the ticks where something forces them
+    /// ([`Self::ticks_forced_by`]). An auto is on the short cuts where it falls back, and
+    /// where they show what the ticks show with their detail kept (see [`Precision::Auto`]).
+    pub fn precision_in_force(&self) -> Precision {
+        // (the ticks asked for: nothing else is looked at)
+        let short_cuts = match self.precision {
+            Precision::Ga => false,
+            Precision::Nop => true,
+            Precision::Auto => {
+                V::SHORTCUTS_WITH_DETAIL_ARE_THE_TICKS || self.fallback != Fallback::None
+            }
+        };
+        if short_cuts && self.ticks_forced_by().is_none() {
+            Precision::Nop
+        } else {
+            Precision::Ga
+        }
+    }
+
+    /// The precision as a host shows it: the one asked for; `ga (card)`, `ga (RAM)` and the
+    /// like where something forces the ticks on another ([`Self::ticks_forced_by`]);
+    /// `auto, too slow` for an auto whose host does not keep up.
+    pub fn precision_shown(&self) -> &'static str {
+        match (self.precision, self.ticks_forced_by(), self.fallback) {
+            (Precision::Ga, ..) => "ga",
+            (_, Some("card"), _) => "ga (card)",
+            (_, Some("RAM"), _) => "ga (RAM)",
+            (_, Some("printer"), _) => "ga (printer)",
+            (_, Some("device"), _) => "ga (device)",
+            (_, Some(_), _) => "ga (watch)",
+            (Precision::Nop, ..) => "nop",
+            (Precision::Auto, _, Fallback::TooSlow) => "auto, too slow",
+            (Precision::Auto, ..) => "auto",
+        }
+    }
+
+    /// Why the board is stepped on the ticks whatever its precision says, if it is:
+    ///
+    /// - a card on the expansion port, a RAM card, a device on the printer port or on the
+    ///   joystick port: each is clocked or looked at on every tick;
+    /// - the syncs watched by a debugger ([`Motherboard::watch_syncs`]): each tick is noted.
+    pub fn ticks_forced_by(&self) -> Option<&'static str> {
+        if self.expansion_port.is_some() {
+            Some("card")
+        } else if self.large_ram_expansion.is_some() {
+            Some("RAM")
+        } else if self.printer_port.is_some() {
+            Some("printer")
+        } else if self.joystick_port.is_some() {
+            Some("device")
+        } else if self.sync_watch.is_some() {
+            Some("watch")
+        } else {
+            None
+        }
+    }
+
+    /// T-states stepped on the Z80's clock since the machine was built: the others were stepped
+    /// on the ticks.
+    pub fn quarters_run(&self) -> u64 {
+        self.quarters_run
+    }
+
+    /// Those of [`Self::quarters_run`] that were quiet, each one step: the T-states that were
+    /// really off the ticks.
+    pub fn quiet_quarters_run(&self) -> u64 {
+        self.quiet_quarters_run
+    }
+
+    /// The permit to take the short cuts of the precision of a NOP (every function named
+    /// `shortcut_` asks for it), when the instruction that starts may take them: that precision
+    /// is in force, and the next tick is a T-state of the Z80 (it is at every instruction
+    /// boundary but the first one after a reset). This is the only place of the board that
+    /// makes one: the ticks ([`Precision::Ga`]) are the reference, get none, and so can call
+    /// nothing named `shortcut_`.
+    #[inline]
+    pub(super) fn shortcut_permit(&self) -> Option<Shortcuts> {
+        (self.precision_in_force() == Precision::Nop && self.cpu.is_activated())
+            .then(Shortcuts::at_the_precision_of_a_nop)
+    }
+
+    /// One instruction, a quarter of a microsecond at a time: what the loop of ticks of
+    /// `execute_next_opcode_internal` does, which looks for the instruction's end after each
+    /// tick. Only a T-state and the fall of the Z80's clock move the Z80, the first and the
+    /// third tick of a quarter, and an instruction ends where the next tick is a T-state: the
+    /// end is looked for once per quarter.
+    ///
+    /// SHORTCUT: only at the precision of a NOP (see `shortcut_permit`), never on the ticks.
+    #[inline]
+    pub(super) fn shortcut_instruction_in_quarters<O: VideoOut>(&mut self, permit: Shortcuts, out: &mut O) {
+        self.shortcut_psg_bus_as_the_host_left_it(permit);
+        debug_assert_eq!(self.precision_in_force(), Precision::Nop);
+        let mut started = false;
+        // (the board and the two video chips: looked at again after whatever can move them)
+        let mut calm = self.shortcut_board_is_calm(permit);
+        // (the Gate Array: looked at again where it was not steady, and after each fall of its
+        // CCLK)
+        let mut steady = calm && self.video.shortcut_ga_is_steady(permit);
+        loop {
+            started |= self.shortcut_quarter(permit, &mut calm, &mut steady, out);
+            if started && self.cpu.at_instruction_start() {
+                break;
+            }
+        }
+        // the machine as the ticks leave it where the instruction ends
+        self.shortcut_settle(permit, out);
+        debug_assert!(self.cpu.is_activated(), "an instruction ends before a T-state");
+    }
+
+    /// The wires between the chips after a whole tick of the stepper: those from the Z80 the
+    /// quiet quarters before it left as they were ([`Lazy`]) are copied whether its pins moved
+    /// on this tick or not. (The Gate Array's pins are written by the tick if it is the last
+    /// of its instruction.)
+    ///
+    /// SHORTCUT: only at the precision of a NOP (see `shortcut_permit`), never on the ticks.
+    #[inline(always)]
+    pub(super) fn shortcut_wires_after_tick(&mut self, permit: Shortcuts) {
+        let lazy = self.shortcut_lazy.shortcut_take(permit);
+        self.sync_chips_pins_with(permit, lazy.wires);
+        if lazy.wires && self.ram_banking {
+            // (the PAL acts on the address a tick after the wires gave it: it has been there
+            // for longer)
+            self.pal.tick();
+        }
+    }
+
+    /// What the quiet ticks left to do ([`Lazy`]), done: the board and its chips are as the
+    /// ticks leave them.
+    ///
+    /// SHORTCUT: only at the precision of a NOP (see `shortcut_permit`), never on the ticks.
+    #[inline(always)]
+    fn shortcut_settle<O: VideoOut>(&mut self, permit: Shortcuts, out: &mut O) {
+        self.shortcut_catch_up(permit, out);
+        let lazy = self.shortcut_lazy.shortcut_take(permit);
+        if lazy.wires {
+            self.wires_from_cpu();
+            self.fdc_acts();
+            if self.ram_banking {
+                self.pal.tick();
+            }
+            // (the Z80's bus last moved a tick or more ago: the CRTC had these pins on the
+            // tick before too)
+            self.video.crtc_mut().save_pins_state();
+        }
+        if lazy.ga {
+            self.video.shortcut_ga_drive(permit);
+        }
+    }
+
+    /// Whether the board's two video chips let a quarter be quiet: no sync is on its way in the
+    /// Gate Array or the CRTC ([`VideoChips::shortcut_chips_are_quiet`]). Only a whole tick or
+    /// the CRTC's character changes the answer: it is asked again after each.
+    ///
+    /// SHORTCUT: only at the precision of a NOP (see `shortcut_permit`), never on the ticks.
+    #[inline(always)]
+    fn shortcut_board_is_calm(&self, permit: Shortcuts) -> bool {
+        // (what a tick clocks or watches keeps the board on the ticks: `ticks_forced_by`)
+        debug_assert!(self.ticks_forced_by().is_none());
+        self.video.shortcut_chips_are_quiet(permit)
+    }
+
+    /// Whether the quarter that starts is quiet ([`Self::shortcut_quiet_quarter`]), on a board
+    /// that is `calm` ([`Self::shortcut_board_is_calm`]): the Z80 is in a memory cycle or an
+    /// internal one, nothing of an I/O cycle is left to clear, the PSG's bus is settled.
+    ///
+    /// SHORTCUT: only at the precision of a NOP (see `shortcut_permit`), never on the ticks.
+    #[inline(always)]
+    fn shortcut_quarter_is_quiet(&self, permit: Shortcuts, calm: bool) -> bool {
+        calm && self.cpu.get_pin(Z80Pin::Neg_IORQ)
+            && self.cpu.shortcut_no_io_in_next_t_state(permit)
+            && !self.io_write_serviced
+            && self.psg_bus.settled
+            && self.video.shortcut_asic_is_idle(permit)
+    }
+
+    /// A quiet quarter ([`Self::shortcut_quarter_is_quiet`]) as one step: what its four ticks
+    /// of [`Board::tick_at`] do, each thing once and where it happens. True when the T-state
+    /// left the Z80 inside an instruction.
+    ///
+    /// - The Z80 has its T-state, with the /WAIT and the /INT the Gate Array gives it there. A
+    ///   write it holds is done on the Gate Array's strobe, a read answered on its period.
+    /// - The Gate Array has its four periods. `steady` (`Ga::shortcut_is_steady`, no sync on
+    ///   its way through it): the sequencer alone, in two steps; the picture waits. Otherwise
+    ///   two steps that each follow the Z80's pins and show two ticks (`Ga::shortcut_half`).
+    /// - Once per microsecond, in the quarter its clock falls in, the CRTC does its character
+    ///   (with the tape and the rest of [`Board::microsecond`]). If that starts a sync, the
+    ///   quarter is finished on the ticks.
+    /// - Once per microsecond, in the quarter the Gate Array takes it, the character the CRTC
+    ///   counted is given to the Gate Array; when it is steady, after the 16 ticks of picture
+    ///   before it went to `out` in a row.
+    /// - Once per microsecond, in the quarter the 1 MHz clock rises in, the FDC and the PSG
+    ///   have their microsecond.
+    ///
+    /// Everything else waits ([`Lazy`]) for [`Self::shortcut_catch_up`], where the instruction
+    /// ends or before a whole tick: the pins that carry a clock, the CRTC's count of ticks, the
+    /// wires from the Z80's bus, the Gate Array's output pins; and, of a steady Gate Array, the
+    /// Z80's pins on its own and the picture since the last row.
+    ///
+    /// SHORTCUT: only at the precision of a NOP (see `shortcut_permit`), never on the ticks.
+    #[inline(always)]
+    fn shortcut_quiet_quarter<O: VideoOut>(
+        &mut self,
+        permit: Shortcuts,
+        calm: &mut bool,
+        steady: &mut bool,
+        out: &mut O,
+    ) -> bool {
+        // (the T-states are on the periods 1, 5, 9 and 13 of the Gate Array; the memory answers
+        // a read on period 10, and the CRTC's clock falls with it)
+        let period = self.video.ga_period();
+        debug_assert_eq!(period % 4, 1, "a quarter starts on a T-state");
+        let character = period == CRTC_QUARTER;
+        const { assert!(MEMORY_READ_PERIOD == CRTC_QUARTER + 1) };
+        if !*steady {
+            *steady = self.video.shortcut_ga_is_steady(permit);
+        }
+        // (the Gate Array is stepped one way through the quarter; what its CCLK's fall makes
+        // of it is for the next)
+        let was_steady = *steady;
+
+        // the T-state. (The Z80's clock pin is high, as the last T-state left it.)
+        let int_n = self.video.ga_int_n(permit);
+        let (_, ready, int_n_wired) = self.clocks_as_wired((true, self.video.ga_ready(permit), int_n));
+        self.cpu.shortcut_t_state(permit, ready, int_n_wired);
+        self.z80_t_state_done();
+        debug_assert!(self.cpu.get_pin(Z80Pin::Neg_IORQ), "no I/O cycle in a quiet quarter");
+        let inside = !self.cpu.at_instruction_start();
+        // (the CPC+: a write to its register page the ASIC just took from the Z80's pins waits
+        // for its clocks; those of the three ticks left)
+        if V::IS_PLUS {
+            for _ in 0..3 {
+                self.video.asic_clock();
+            }
+            // (and it counts a read of data on the period that comes, after the ticks of its
+            // video left to make and that period's)
+            const { assert!(bemu_chips::asic::DATA_READ_PERIOD == CRTC_QUARTER + 1) };
+            if character {
+                let sooner = 1 + self.shortcut_lazy.pixels;
+                self.video.shortcut_asic_data_read(permit, sooner);
+            }
+        }
+
+        // the two periods of the Gate Array that follow it
+        let mut int_n_before = int_n;
+        if was_steady {
+            self.video.shortcut_ga_steady_half(permit, true);
+            self.shortcut_lazy.ga_inputs = true;
+        } else {
+            self.shortcut_z80_pins_to_ga(permit);
+            let (shown, int_n) = self.video.shortcut_ga_half(permit, true, None);
+            int_n_before = int_n;
+            out.tick(shown[0]);
+            out.tick(shown[1]);
+        }
+        // the cycle the T-state left on the pins: the RAM written on the Gate Array's strobe,
+        // a read answered on its period
+        self.shortcut_memory_cycle(permit, character);
+
+        // (an ASIC sends the monitor its Gate Array's VSYNC gated by its CRTC's, a wire inside
+        // the chip: while the Gate Array's is on, the ticks of picture a steady one left to
+        // show go out before the character that may move the CRTC's)
+        let shown_early =
+            V::VSYNC_GATED_BY_CRTC && character && was_steady && self.video.ga_monitor_sync().1;
+        if shown_early {
+            self.shortcut_lazy.pixels += 2;
+            self.shortcut_row_out(permit, out);
+        }
+        if character {
+            // the CRTC's character clock fell with the second period: the ticks it had to
+            // count, then its character
+            let ticks = std::mem::take(&mut self.shortcut_lazy.crtc_ticks) + 2;
+            let crtc = self.video.crtc_mut();
+            crtc.shortcut_clock_ticked_quiet(permit, ticks);
+            crtc.set_pin(CrtcPin::CCLK, true);
+            crtc.save_pins_state();
+            crtc.set_pin(CrtcPin::CCLK, false);
+            crtc.clock_ticked();
+            // (the CPC+'s ASIC may raise its interrupt on its Gate Array, which then looks at
+            // the Z80's pins)
+            if V::IS_PLUS && self.shortcut_lazy.ga_inputs {
+                self.shortcut_z80_pins_to_ga(permit);
+            }
+            let raised = self.microsecond();
+            // (and the register it answers a read with may have changed: see
+            // `handle_read_access`)
+            if V::IS_PLUS && self.memory_read_served {
+                self.shortcut_asic_byte_to_z80(permit);
+            }
+            *calm = !raised && self.video.shortcut_chips_are_quiet(permit);
+            if !*calm {
+                // a sync on its way: what was left to do, then the two ticks left as the ticks
+                // do them, the CRTC's part of the first being done
+                if was_steady && !shown_early {
+                    self.shortcut_lazy.pixels += 2;
+                }
+                self.shortcut_ga_catch_up(permit, out);
+                self.fdc.set_pin(FdcPin::CLK, false);
+                self.fdc_acts();
+                self.shortcut_wire_clocks_to_z80(permit, int_n_before);
+                self.shortcut_lazy = Lazy { wires: true, ga: true, crtc_done: true, ..Lazy::default() };
+                out.tick(self.tick_at::<Shortcuts, 2>(permit));
+                out.tick(self.tick_at::<Shortcuts, 3>(permit));
+                *calm = self.shortcut_board_is_calm(permit);
+                *steady = false;
+                return inside;
+            }
+            // (the fall of CCLK is what moves the Gate Array's steadiness)
+            *steady = self.video.shortcut_ga_is_steady(permit);
+        }
+
+        // the fall of the Z80's clock (which ends nothing in a quiet quarter: no input is
+        // under way, and its pins stay), and the two periods left; the character the CRTC
+        // counted is given to the Gate Array between them, on its period
+        self.cpu.falling_edge();
+        const { assert!(CHARACTER_PERIOD == 4) };
+        if was_steady {
+            self.video.shortcut_ga_steady_half(permit, false);
+            if period == 1 {
+                // (the picture up to the character goes out first: 16 ticks of it in a steady
+                // microsecond)
+                self.shortcut_lazy.pixels += 3;
+                self.shortcut_row_out(permit, out);
+                let bytes = self.shortcut_character_bytes(permit);
+                self.video.shortcut_ga_character(permit, bytes);
+                self.shortcut_lazy.pixels = 1;
+            } else {
+                self.shortcut_lazy.pixels += if shown_early { 2 } else { 4 };
+            }
+        } else {
+            let given = (period == 1).then(|| self.shortcut_character_bytes(permit));
+            let (shown, int_n) = self.video.shortcut_ga_half(permit, false, given);
+            int_n_before = int_n;
+            out.tick(shown[0]);
+            out.tick(shown[1]);
+        }
+        if period == 5 {
+            // the 1 MHz clock rose: the FDC's microsecond, and the PSG's (which takes it from
+            // its pin, as a tick gives it: the fall, then the rise)
+            self.fdc.shortcut_microsecond(permit);
+            self.psg.set_pin(PsgPin::CLOCK, false);
+            self.psg.save_pins_state();
+            self.psg.set_pin(PsgPin::CLOCK, true);
+            self.psg.tick();
+        }
+        // (the CPC+'s ASIC looks at its Gate Array's request on every tick: the last of the
+        // quarter sees the one of the period before)
+        self.video.shortcut_watch_ga_interrupt(permit, int_n_before);
+        let lazy = &mut self.shortcut_lazy;
+        lazy.crtc_ticks += if character { 1 } else { 4 };
+        lazy.int_n_before = int_n_before;
+        (lazy.wires, lazy.ga, lazy.clocks) = (true, true, true);
+        if was_steady && !*steady {
+            // (the quarters to come follow the Z80's pins and show their ticks themselves)
+            self.shortcut_ga_catch_up(permit, out);
+        }
+        inside
+    }
+
+    /// The memory cycle the Z80's T-state left on its pins, served as the ticks of the quarter
+    /// serve it: the RAM written on the Gate Array's strobe (or what a write that ended left to
+    /// forget), a read answered when `answers` (the quarter of the Gate Array's period for
+    /// it). The Gate Array is given the Z80's pins for these, if it has not got them.
+    ///
+    /// SHORTCUT: only at the precision of a NOP (see `shortcut_permit`), never on the ticks.
+    #[inline(always)]
+    fn shortcut_memory_cycle(&mut self, permit: Shortcuts, answers: bool) {
+        let write = !self.cpu.get_pin(Z80Pin::Neg_WR)
+            || self.memory_written.is_some()
+            || (V::IS_PLUS && self.write_pending.is_some());
+        let asked = self.cpu_request_byte_read();
+        if !asked {
+            self.memory_read_served = false;
+        }
+        let read = asked && answers && !self.memory_read_served;
+        if write || read {
+            if self.shortcut_lazy.ga_inputs {
+                self.shortcut_z80_pins_to_ga(permit);
+            }
+            if write {
+                self.serve_write(permit);
+            }
+            if read {
+                self.answer_memory_read(permit);
+            }
+        }
+    }
+
+    /// The Z80's pins the Gate Array reads, put on its pins.
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline(always)]
+    fn shortcut_z80_pins_to_ga(&mut self, _permit: Shortcuts) {
+        let cpu = &self.cpu;
+        bemu_base::set_pins!(self.video.ga_mut(), GaPin;
+            Neg_M1 => cpu.get_pin(Z80Pin::Neg_M1),
+            Neg_IORQ => cpu.get_pin(Z80Pin::Neg_IORQ),
+            Neg_RD => cpu.get_pin(Z80Pin::Neg_RD),
+            Neg_MREQ => cpu.get_pin(Z80Pin::Neg_MREQ),
+            A15 => cpu.get_pin(Z80Pin::A15),
+            A14 => cpu.get_pin(Z80Pin::A14),
+        );
+    }
+
+    /// The Gate Array's clock for the Z80, its READY and its /INT, as its state has them.
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline(always)]
+    fn shortcut_ga_clock_pins(&self, permit: Shortcuts) -> (bool, bool, bool) {
+        (self.video.ga_phi(permit), self.video.ga_ready(permit), self.video.ga_int_n(permit))
+    }
+
+    /// The Z80's clock, /WAIT and /INT pins (see `sync_chips_pins`), from the Gate Array's.
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline(always)]
+    fn shortcut_wire_clock_pins(&mut self, _permit: Shortcuts, clocks: (bool, bool, bool)) {
+        let (phi, ready, int_n) = self.clocks_as_wired(clocks);
+        bemu_base::set_pins!(&mut self.cpu, Z80Pin;
+            Neg_CLK => phi,
+            Neg_INT => int_n,
+            Neg_WAIT => ready,
+        );
+    }
+
+    /// The Gate Array's clock, READY and /INT as the Z80's pins get them: /WAIT and /INT are
+    /// wired, and the CPC+'s ASIC pulls them too (see `sync_chips_pins`).
+    #[inline(always)]
+    fn clocks_as_wired(&self, (phi, ready, int_n): (bool, bool, bool)) -> (bool, bool, bool) {
+        match self.video.plus_asic() {
+            Some(asic) => (
+                phi,
+                ready && asic.get_pin(AsicPin::Neg_WAIT),
+                int_n && asic.get_pin(AsicPin::Neg_INT),
+            ),
+            None => (phi, ready, int_n),
+        }
+    }
+
+    /// The register the CPC+'s ASIC answers the Z80's read with, on the Z80's data pins: it
+    /// drives it for as long as the read lasts (see `handle_read_access`).
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline(always)]
+    fn shortcut_asic_byte_to_z80(&mut self, _permit: Shortcuts) {
+        if let Some(byte) = self.video.plus_asic().and_then(|asic| asic.driven_byte(AsicPin::D0)) {
+            self.cpu.set_data_on_pins(byte);
+        }
+    }
+
+    /// A quarter of a microsecond: the T-state of the Z80 and the three ticks after it. True
+    /// when the T-state left the Z80 inside an instruction.
+    ///
+    /// SHORTCUT: only at the precision of a NOP (see `shortcut_permit`), never on the ticks.
+    #[inline(always)]
+    fn shortcut_quarter<O: VideoOut>(
+        &mut self,
+        permit: Shortcuts,
+        calm: &mut bool,
+        steady: &mut bool,
+        out: &mut O,
+    ) -> bool {
+        self.quarters_run += 1;
+        if self.shortcut_quarter_is_quiet(permit, *calm) {
+            self.quiet_quarters_run += 1;
+            return self.shortcut_quiet_quarter(permit, calm, steady, out);
+        }
+        // (what the quiet quarters before this one left to do, first)
+        self.shortcut_catch_up(permit, out);
+        *steady = false;
+        out.tick(self.tick_at::<Shortcuts, 0>(permit));
+        let inside = !self.cpu.at_instruction_start();
+        out.tick(self.tick_at::<Shortcuts, 1>(permit));
+        out.tick(self.tick_at::<Shortcuts, 2>(permit));
+        out.tick(self.tick_at::<Shortcuts, 3>(permit));
+        *calm = self.shortcut_board_is_calm(permit);
+        inside
+    }
+
+    /// The picture of the periods the steady quarters left to show, to `out` in a row.
+    ///
+    /// SHORTCUT: only at the precision of a NOP (see `shortcut_permit`), never on the ticks.
+    #[inline(always)]
+    fn shortcut_row_out<O: VideoOut>(&mut self, permit: Shortcuts, out: &mut O) {
+        let periods = usize::from(std::mem::take(&mut self.shortcut_lazy.pixels));
+        if periods > 0 {
+            let mut row = [RgbLevels::BLACK; 16];
+            let (one, sync) = self.video.shortcut_ga_row(permit, periods, &mut row);
+            if one {
+                out.shortcut_run(permit, row[0], periods, sync);
+            } else {
+                out.shortcut_row(permit, &row[..periods], sync);
+            }
+        }
+    }
+
+    /// What the steady quarters left to do of the Gate Array: the picture since the last row,
+    /// and the Z80's pins on its own. It is then as the quarters that follow the Z80's pins
+    /// leave it (`Ga::shortcut_half`).
+    ///
+    /// SHORTCUT: only at the precision of a NOP (see `shortcut_permit`), never on the ticks.
+    #[inline(always)]
+    fn shortcut_ga_catch_up<O: VideoOut>(&mut self, permit: Shortcuts, out: &mut O) {
+        self.shortcut_row_out(permit, out);
+        if std::mem::take(&mut self.shortcut_lazy.ga_inputs) {
+            self.shortcut_z80_pins_to_ga(permit);
+            self.video.shortcut_ga_inputs_settled(permit);
+        }
+    }
+
+    /// What the quiet quarters left to do ([`Self::shortcut_quiet_quarter`]) that a whole tick
+    /// needs done, where a quarter ends:
+    ///
+    /// - of the Gate Array, [`Self::shortcut_ga_catch_up`];
+    /// - the ticks the CRTC had to count;
+    /// - the 1 MHz clock on the pins of the CRTC, the FDC and the PSG;
+    /// - the Z80's clock, /WAIT and /INT.
+    ///
+    /// SHORTCUT: only at the precision of a NOP (see `shortcut_permit`), never on the ticks.
+    #[inline(always)]
+    fn shortcut_catch_up<O: VideoOut>(&mut self, permit: Shortcuts, out: &mut O) {
+        if !std::mem::take(&mut self.shortcut_lazy.clocks) {
+            return;
+        }
+        self.shortcut_ga_catch_up(permit, out);
+        let cclk = self.video.ga_cclk(permit);
+        let ticks = std::mem::take(&mut self.shortcut_lazy.crtc_ticks);
+        let crtc = self.video.crtc_mut();
+        crtc.shortcut_clock_ticked_quiet(permit, ticks);
+        crtc.set_pin(CrtcPin::CCLK, cclk);
+        crtc.save_pins_state();
+        self.fdc.set_pin(FdcPin::CLK, cclk);
+        self.fdc.save_pins_state();
+        self.psg.set_pin(PsgPin::CLOCK, cclk);
+        self.psg.save_pins_state();
+        let int_n_before = self.shortcut_lazy.int_n_before;
+        self.shortcut_wire_clocks_to_z80(permit, int_n_before);
+    }
+
+    /// The Z80's clock, /WAIT and /INT pins as the last two ticks of a quarter leave them: the
+    /// Gate Array's of the period before (its /INT then: `int_n_before`), then of this one.
+    ///
+    /// SHORTCUT: only at the precision of a NOP (see `shortcut_permit`), never on the ticks.
+    #[inline(always)]
+    fn shortcut_wire_clocks_to_z80(&mut self, permit: Shortcuts, int_n_before: bool) {
+        let (phi, ready) = self.video.shortcut_ga_clocks_a_period_ago(permit);
+        self.shortcut_wire_clock_pins(permit, (phi, ready, int_n_before));
+        self.cpu.save_pins_state();
+        let clock = self.shortcut_ga_clock_pins(permit);
+        self.shortcut_wire_clock_pins(permit, clock);
+    }
+
+    /// What the PSG's bus is made of (see `sync_psg`): the PPI's port C, its port A when it
+    /// drives it, the level on port A's pins, the keyboard's line.
+    #[inline]
+    fn psg_bus_inputs(&self) -> (u8, Option<u8>, u8, u8) {
+        let port_c = self.ppi.get_data_c_from_pins();
+        (
+            port_c,
+            self.ppi.port_a_driven(),
+            self.ppi.get_data_a_from_pins(),
+            self.keyboard.line(port_c & 0x0f),
+        )
+    }
+
+    /// [`Board::sync_psg`] on the ticks it can do something on.
+    ///
+    /// The tick does it every time. It reads the PPI's ports A and C, the keyboard's line and
+    /// the Gate Array's 1 MHz clock, puts them on the PSG's pins, lets the PSG act if a pin
+    /// moved, and gives port A what is on the bus. With the same inputs as the time before,
+    /// and that time having left them as it found them, it sets every pin to the level it has:
+    /// nothing moves, and the PSG, which acts on a pin that moved, does not act.
+    ///
+    /// The inputs move with an I/O cycle (the PPI is written or read), with the clock, and
+    /// from the host between two instructions (a key, a state restored: each instruction
+    /// starts from the pins as they are, see `shortcut_psg_bus_as_the_host_left_it`). On a CPC+ the ASIC drives the
+    /// PSG too, and a device on the joystick port answers by the time: the tick's way then.
+    ///
+    /// SHORTCUT: only at the precision of a NOP (see `shortcut_permit`), never on the ticks.
+    #[inline(always)]
+    pub(super) fn shortcut_sync_psg_when_due(&mut self, permit: Shortcuts, io_cycle: bool) {
+        if !V::IS_PLUS
+            && !io_cycle
+            && self.psg_bus.settled
+            && self.joystick_port.is_none()
+            && self.video.ga_cclk(permit) == self.psg.get_pin(PsgPin::CLOCK)
+        {
+            debug_assert_eq!(self.psg_bus.inputs, self.psg_bus_inputs(), "the PSG's bus moved");
+            return;
+        }
+        self.sync_psg(permit);
+        let inputs = self.psg_bus_inputs();
+        self.psg_bus.settled = !io_cycle && inputs == self.psg_bus.inputs;
+        self.psg_bus.inputs = inputs;
+    }
+
+    /// As an instruction starts: whether `sync_psg` would leave the machine as it is, worked
+    /// out from the pins themselves and not from what the stepper remembers (the host may have
+    /// pressed a key, restored a state, written a register since the last instruction).
+    ///
+    /// It would when every pin it sets has its level already (the keyboard's line on the PSG's
+    /// port A, BDIR, BC1 and the clock, the bus on DA0-DA7), no pin of the PSG waits to be
+    /// acted on, and the PPI's port A has what the bus gives it. While the PSG drives the bus
+    /// (a register is being read) the answer is no: the tick's way, until it settles.
+    ///
+    /// SHORTCUT: only at the precision of a NOP (see `shortcut_permit`), never on the ticks.
+    #[inline]
+    fn shortcut_psg_bus_as_the_host_left_it(&mut self, _permit: Shortcuts) {
+        let inputs = self.psg_bus_inputs();
+        let (port_c, driven, bus, line) = inputs;
+        let psg = &self.psg;
+        self.psg_bus.inputs = inputs;
+        self.psg_bus.settled = !psg.any_pin_changed()
+            && psg.driven_byte(PsgPin::DA0).is_none()
+            && psg.byte_on_pins(PsgPin::IOA0) == line
+            && psg.get_pin(PsgPin::BDIR) == (port_c & 1 << 7 != 0)
+            && psg.get_pin(PsgPin::BC1) == (port_c & 1 << 6 != 0)
+            && psg.byte_on_pins(PsgPin::DA0) == driven.unwrap_or(bus)
+            && bus == driven.unwrap_or(0xff);
+    }
+}
+
+/// What the stepper's quiet quarters left to do (see `Board::shortcut_quiet_quarter`), which a
+/// whole tick or the end of the instruction does (`Board::shortcut_settle`).
+///
+/// Its fields are this module's own: the board's tick reads them through the `shortcut_`
+/// methods below, with the permit of the short cuts, so the ticks cannot.
+#[derive(Debug, Clone, Copy, Default)]
+pub(super) struct Lazy {
+    /// The Z80's bus moved and its wires to the chips that only read them in an I/O cycle
+    /// were not copied.
+    wires: bool,
+    /// The Gate Array's output pins were not written, nor its CRTC lines put on its pins.
+    ga: bool,
+    /// The CRTC has done its part of the tick to come (its count of ticks, its character):
+    /// that tick leaves it out.
+    crtc_done: bool,
+    /// The quiet quarters left the pins that carry a clock as they were: the 1 MHz clock on
+    /// the CRTC, the FDC and the PSG, the Z80's clock, /WAIT and /INT.
+    clocks: bool,
+    /// The Z80's pins are not on the pins of the (steady) Gate Array.
+    ga_inputs: bool,
+    /// The Gate Array's /INT a period before the end of the last quiet quarter: what the Z80's
+    /// pin had on the tick before.
+    int_n_before: bool,
+    /// The periods of the (steady) Gate Array whose picture has not gone out.
+    pixels: u8,
+    /// The ticks the CRTC has not counted.
+    crtc_ticks: u8,
+}
+
+impl Lazy {
+    /// Whether the CRTC has done its part of the tick that starts (forgotten: the tick after
+    /// has its own).
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline(always)]
+    pub(super) fn shortcut_crtc_done(&mut self, _permit: Shortcuts) -> bool {
+        std::mem::take(&mut self.crtc_done)
+    }
+
+    /// What was left to do, taken: whoever asks does it.
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline(always)]
+    fn shortcut_take(&mut self, _permit: Shortcuts) -> Lazy {
+        std::mem::take(self)
+    }
+}
+
+/// The period of the Gate Array a quarter starts on when the CRTC's character clock falls in
+/// it (on the tick after the next one).
+const CRTC_QUARTER: u8 = 9;
+
+/// The inputs of the PSG's bus the last time `sync_psg` ran under the stepper, and whether it
+/// left them as it found them (it then does nothing until one moves).
+#[derive(Debug, Clone, Copy, Default)]
+pub(super) struct PsgBus {
+    inputs: (u8, Option<u8>, u8, u8),
+    settled: bool,
+}
+
+/// The rule of the short cuts, read in the sources: the precision of a NOP may cheat, the ticks
+/// never, and a cheat says that it is one.
+#[cfg(test)]
+mod shortcut_rules {
+    use std::collections::BTreeSet;
+    use std::path::{Path, PathBuf};
+
+    /// The Rust sources under `dir`, but build folders and hidden ones.
+    fn walk(dir: &Path, found: &mut Vec<(PathBuf, String)>) {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries {
+            let path = entry.unwrap().path();
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            if path.is_dir() {
+                if !name.starts_with('.') && !["target", "build", "node_modules"].contains(&name.as_str()) {
+                    walk(&path, found);
+                }
+            } else if name.ends_with(".rs") {
+                found.push((path.clone(), std::fs::read_to_string(&path).unwrap()));
+            }
+        }
+    }
+
+    fn repository() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().parent().unwrap().to_owned()
+    }
+
+    /// The sources of the crates the board is stepped in.
+    fn sources() -> Vec<(PathBuf, String)> {
+        let mut found = Vec::new();
+        for name in ["bemu-base", "bemu-chips", "bemu-chip-z80", "bemu-core"] {
+            walk(&repository().join("crates").join(name).join("src"), &mut found);
+        }
+        assert!(found.len() > 20, "the sources were not found");
+        found
+    }
+
+    /// Every Rust source of the repository: the crates, the hosts, the tests, the examples.
+    fn every_source() -> Vec<(PathBuf, String)> {
+        let mut found = Vec::new();
+        for name in ["crates", "src", "tests", "examples", "benches", "bemu-web", "bemu-droid", "tools"] {
+            walk(&repository().join(name), &mut found);
+        }
+        assert!(found.len() > 200, "the sources were not found");
+        found
+    }
+
+    /// A line without its comment (a `//` inside a string is rare enough in these sources to
+    /// be read as one: the line is then only read short).
+    fn code(line: &str) -> &str {
+        line.split("//").next().unwrap()
+    }
+
+    /// Whether `text` has the word `word` (not as a part of a longer name).
+    fn has_word(text: &str, word: &str) -> bool {
+        let name = |c: char| c.is_alphanumeric() || c == '_';
+        text.match_indices(word).any(|(at, _)| {
+            !text[..at].chars().next_back().is_some_and(name)
+                && !text[at + word.len()..].chars().next().is_some_and(name)
+        })
+    }
+
+    /// A function of a source.
+    struct Function {
+        name: String,
+        /// Its signature, to its body.
+        signature: String,
+        /// The comment and the attributes right above it.
+        above: String,
+        /// Its first line, and the last one of its signature.
+        lines: (usize, usize),
+    }
+
+    /// The functions of a source, in its order.
+    fn functions(text: &str) -> Vec<Function> {
+        let lines: Vec<&str> = text.lines().collect();
+        let mut found = Vec::new();
+        for (at, line) in lines.iter().enumerate() {
+            let Some((before, rest)) = code(line).split_once("fn ") else {
+                continue;
+            };
+            // (what may stand before `fn`: a visibility, `const`, `unsafe`, `async`, `extern`
+            // and its ABI, an attribute)
+            let leads = before.split_whitespace().all(|word| {
+                word.starts_with("pub")
+                    || word.starts_with("#[")
+                    || word.starts_with('"')
+                    || ["const", "unsafe", "async", "extern"].contains(&word)
+            });
+            if !leads {
+                continue;
+            }
+            let name: String =
+                rest.chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
+            // (the signature: to the `{` or the `;` after its parameters have closed)
+            let mut signature = String::new();
+            let (mut depth, mut opened, mut end) = (0i32, false, at);
+            'signature: for (offset, line) in lines[at..].iter().enumerate() {
+                end = at + offset;
+                let line = code(line);
+                signature.push_str(line);
+                signature.push('\n');
+                for c in line.chars() {
+                    match c {
+                        '(' => {
+                            depth += 1;
+                            opened = true;
+                        },
+                        ')' => depth -= 1,
+                        '{' | ';' if opened && depth == 0 => break 'signature,
+                        _ => {},
+                    }
+                }
+            }
+            let above: Vec<&str> = lines[..at]
+                .iter()
+                .rev()
+                .take_while(|line| {
+                    let line = line.trim_start();
+                    line.starts_with("//") || line.starts_with("#[")
+                })
+                .copied()
+                .collect();
+            found.push(Function { name, signature, above: above.join("\n"), lines: (at, end) });
+        }
+        found
+    }
+
+    /// A function named `shortcut_` takes the permit of the short cuts and says in its comment
+    /// that it is one; a function whose signature has the permit's type, under any name and in
+    /// any wrapping, is named `shortcut_`. So the ticks, which have no permit, call none of
+    /// them: it would not compile.
+    #[test]
+    fn a_short_cut_is_named_says_so_and_takes_the_permit() {
+        let mut seen = 0;
+        for (path, text) in sources() {
+            if path.ends_with("bemu-base/src/shortcut.rs") {
+                // (the permit's own file: what makes one, and what a way of stepping has)
+                continue;
+            }
+            for Function { name, signature, above, .. } in functions(&text) {
+                if name == "shortcut_permit" {
+                    // (the one that gives the permit)
+                    continue;
+                }
+                if name.starts_with("shortcut_") {
+                    seen += 1;
+                    assert!(
+                        signature.contains("permit: Shortcuts"),
+                        "{}: `{name}` takes no permit",
+                        path.display()
+                    );
+                    assert!(
+                        above.contains("SHORTCUT:"),
+                        "{}: the comment of `{name}` does not say SHORTCUT:",
+                        path.display()
+                    );
+                } else {
+                    assert!(
+                        !has_word(&signature, "Shortcuts"),
+                        "{}: `{name}` has the permit in its signature and is not named `shortcut_`",
+                        path.display()
+                    );
+                }
+            }
+        }
+        assert!(seen > 40, "only {seen} short cuts were found");
+    }
+
+    /// The permit is in the signatures of the functions and nowhere else: no field, no static
+    /// and no closure keeps one for later, when the board may be back on the ticks.
+    #[test]
+    fn the_permit_is_kept_nowhere() {
+        let maker = ["at_the_precision", "_of_a_nop"].concat();
+        for (path, text) in sources() {
+            if path.ends_with("bemu-base/src/shortcut.rs") {
+                continue;
+            }
+            // (not these tests, which name what they look for)
+            let text = text.split(&["mod shortcut", "_rules"].concat()).next().unwrap();
+            let signatures: Vec<(usize, usize)> =
+                functions(text).into_iter().map(|function| function.lines).collect();
+            for (at, line) in text.lines().enumerate() {
+                let line = code(line);
+                // (an import names the type and keeps nothing; the one place that makes a
+                // permit is `the_permit_is_made_in_one_place`'s)
+                let typed = !line.trim_start().starts_with("use ")
+                    && !line.contains(&maker)
+                    && [": Shortcuts", ":Shortcuts", "<Shortcuts>", "&Shortcuts", "(Shortcuts"]
+                        .iter()
+                        .any(|form| line.contains(form));
+                let in_signature = signatures.iter().any(|&(from, to)| (from..=to).contains(&at));
+                assert!(
+                    !typed || in_signature,
+                    "{}:{}: a permit out of a function's signature",
+                    path.display(),
+                    at + 1
+                );
+            }
+        }
+    }
+
+    /// The code the two precisions share asks its way of stepping whether the short cuts are
+    /// taken (`S::SHORTCUTS`, `stepping.shortcuts()`) in the functions listed here, each read
+    /// against the ticks' own code, and in no other: a new place has to be added to the list.
+    #[test]
+    fn the_shared_code_asks_its_way_of_stepping_in_known_places() {
+        let known: BTreeSet<&str> = [
+            // the board
+            "tick_at",
+            "clock_gate_array",
+            "sync_chips_pins_with",
+            "cpu_memory_config",
+            // the Gate Array
+            "clock_with",
+            "clock_edges",
+            "settle_after_rise",
+            // its output pins, read on the pins or worked out of its state
+            "ga_cclk",
+            "ga_phi",
+            "ga_ready",
+            "ga_int_n",
+            "ga_mwe_n",
+            "ga_e244_n",
+            "ga_memory_pins",
+        ]
+        .into();
+        // (written in two parts each: this file is read too)
+        let (constant, method) = (["S::SHORT", "CUTS"].concat(), [".short", "cuts()"].concat());
+        let mut found = BTreeSet::new();
+        for (path, text) in sources() {
+            if path.ends_with("bemu-base/src/shortcut.rs") {
+                continue;
+            }
+            let functions = functions(&text);
+            for (at, line) in text.lines().enumerate() {
+                let line = code(line);
+                if !(line.contains(&constant) || line.contains(&method)) {
+                    continue;
+                }
+                let inside = functions.iter().rev().find(|function| function.lines.0 <= at);
+                let name = inside.map_or("no function", |function| function.name.as_str());
+                assert!(known.contains(name), "{}:{}: in `{name}`", path.display(), at + 1);
+                found.insert(name.to_owned());
+            }
+        }
+        let found: BTreeSet<&str> = found.iter().map(String::as_str).collect();
+        assert_eq!(found, known, "a place of the list asks nothing any more");
+    }
+
+    /// The permit is made in one place of the whole repository: where the board has checked
+    /// that the precision of a NOP is in force (`Board::shortcut_permit`). And a way of
+    /// stepping is one of the two of `bemu_base::shortcut`, in no other file.
+    #[test]
+    fn the_permit_is_made_in_one_place() {
+        let maker = ["at_the_precision", "_of_a_nop"].concat();
+        let stepping = ["Stepping", " for "].concat();
+        let (mut makers, mut steppings) = (Vec::new(), Vec::new());
+        for (path, text) in every_source() {
+            let own = path.ends_with("bemu-base/src/shortcut.rs");
+            for (at, line) in text.lines().enumerate() {
+                let line = code(line);
+                let place = format!("{}:{}", path.display(), at + 1);
+                if !own && has_word(line, &maker) {
+                    makers.push(place.clone());
+                }
+                if line.contains(&stepping) {
+                    steppings.push(place);
+                }
+            }
+        }
+        assert_eq!(makers.len(), 1, "{makers:?}");
+        assert!(makers[0].contains("motherboard/quarter.rs"), "{makers:?}");
+        assert_eq!(steppings.len(), 2, "{steppings:?}");
+        assert!(steppings.iter().all(|place| place.contains("bemu-base/src/shortcut.rs")), "{steppings:?}");
+    }
+
+    /// The permit's own file makes it in one function, and gives it no other way in: no
+    /// `Default`, nothing read from a saved state.
+    #[test]
+    fn the_permit_has_one_way_in() {
+        let text = std::fs::read_to_string(repository().join("crates/bemu-base/src/shortcut.rs")).unwrap();
+        let field = ["_made_by_the_stepper", "_at_the_precision_of_a_nop: ()"].concat();
+        let made = text.lines().map(code).filter(|line| line.contains(&field)).count();
+        // (the field's declaration, and the one place that fills it)
+        assert_eq!(made, 2, "the permit is made in {} places of its file", made - 1);
+        for line in text.lines().map(code) {
+            assert!(!line.contains("Default") && !line.contains("Deserialize"), "{line}");
+        }
+    }
+}

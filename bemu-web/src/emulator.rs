@@ -238,6 +238,28 @@ impl Emulator {
         Ok(())
     }
 
+    /// How finely the machine is stepped from the next instruction on: "ga" (every tick of the
+    /// Gate Array, 16 MHz), "nop" (on the Z80's clock, 4 MHz, by short cuts) or "auto". The
+    /// machine runs on, a script's too: its state is the same under each. A later `reset()`
+    /// (the page's, or a script's) keeps it.
+    pub fn set_precision(&mut self, precision: &str) -> Result<(), JsError> {
+        let asked: bemu::motherboard::Precision = precision.parse().map_err(|e: String| JsError::new(&e))?;
+        self.motherboard.set_precision(asked);
+        if let Some(runner) = &mut self.csl {
+            runner.set_precision(asked);
+        }
+        self.config.precision = Some(asked.name().to_owned());
+        Ok(())
+    }
+
+    /// The precision the machine is stepped at, as the status bar says it: "ga", "nop", "auto",
+    /// "auto, too slow", or "ga (card)" and its like where something keeps the machine on the
+    /// Gate Array's ticks whatever was asked.
+    pub fn precision_shown(&self) -> String {
+        let machine = self.csl.as_ref().map_or(&self.motherboard, CslRunner::motherboard);
+        machine.precision_shown().to_owned()
+    }
+
     /// How curved a CRT's glass is, times its profile's bulge: 0 (flat) to 4 (WebGPU only).
     pub fn set_curvature(&mut self, curvature: f32) -> Result<(), JsError> {
         let config = Config { curvature: Some(curvature), ..self.config.clone() };
@@ -1408,6 +1430,19 @@ fn js_message(error: JsError) -> String {
 }
 
 impl Env for Emulator {
+    // (the machine that runs: a script's while one plays)
+    fn at_auto_precision(&self) -> bool {
+        let machine = self.csl.as_ref().map_or(&self.motherboard, CslRunner::motherboard);
+        machine.precision() == bemu::motherboard::Precision::Auto
+    }
+
+    fn set_fallback(&mut self, fallback: bemu::motherboard::Fallback) {
+        self.motherboard.set_fallback(fallback);
+        if let Some(runner) = &mut self.csl {
+            runner.motherboard_mut().set_fallback(fallback);
+        }
+    }
+
     fn now(&mut self) -> f64 {
         self.clock
             .as_ref()

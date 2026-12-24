@@ -18,6 +18,11 @@ pub struct Config {
     /// 0 to 4 (1 is a 1A), "1A" or "1B".
     #[serde(deserialize_with = "bemu::crtc::setting::deserialize")]
     pub crtc: Option<CrtcType>,
+    /// How finely the machine is stepped: "auto" (the default: what the Gate Array's ticks
+    /// give, stepped on the Z80's clock; the detail of the picture is given up above 100 % and
+    /// while the page does not keep up), "ga" (every tick of the Gate Array) or "nop" (the
+    /// picture made a character of the CRTC at a time).
+    pub precision: Option<String>,
     /// "40007", "40008" or "40010".
     pub gate_array: Option<String>,
     /// All the RAM, in KB: 64 to 576 by 64 (the standard extra banks), or 4160 (a 4MB expansion).
@@ -108,6 +113,10 @@ impl Config {
         if let Some(crtc) = self.crtc {
             builder.set_crtc(crtc);
         }
+        builder.set_precision(match &self.precision {
+            Some(precision) => precision.parse()?,
+            None => bemu::motherboard::Precision::Auto,
+        });
         if let Some(ga) = &self.gate_array {
             builder.set_gate_array_type(match ga.as_str() {
                 "40010" => GateArrayType::Ga40010,

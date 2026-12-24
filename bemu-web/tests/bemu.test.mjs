@@ -169,6 +169,21 @@ try {
         await assert.rejects(async () => emu.configure({ frameSkip: 3 }), /frameSkip must be/);
     });
 
+    await test('setPrecision reaches the core, and the precision in force is the page\'s to read', async () => {
+        const { emu, core } = machine();
+        const asked = [];
+        core.set_precision = (precision) => asked.push(precision);
+        core.precision_shown = () => (asked.at(-1) === 'nop' ? 'ga (card)' : asked.at(-1) ?? 'auto');
+        await emu.setPrecision('ga');
+        assert.equal(emu.precision, 'ga');
+        // (a card keeps the machine on the ticks: the page is told what is in force)
+        await emu.setPrecision('nop');
+        assert.deepEqual(asked, ['ga', 'nop']);
+        assert.equal(emu.precision, 'ga (card)');
+        core.set_precision = () => { throw new Error('no precision "fast" (ga, nop or auto)'); };
+        await assert.rejects(async () => emu.setPrecision('fast'), /no precision/);
+    });
+
     await test('unavailable AudioWorklet reports a useful error, closes, and can retry', async () => {
         const saved = globalThis.AudioContext;
         const cancel = globalThis.cancelAnimationFrame;

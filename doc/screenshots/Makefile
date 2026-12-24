@@ -14,6 +14,7 @@ V    := $(ROOT)/validation
 D    := $(V)/demos
 TMP  := $(ROOT)/target/screenshots
 FFMPEG := ffmpeg -y -loglevel error
+comma := ,
 VERSION_NOW := $(shell sed -n 's/^version *= *"\(.*\)"/\1/p' $(ROOT)/Cargo.toml | head -1)
 
 BATMAN := --dsk "$(D)/batman/batman_forever.zip\#Batman Forever (One disk version).dsk" \
@@ -41,10 +42,15 @@ UNIDOS := --nova $(TMP)/nova.bin --albireo $(TMP)/usb --rom 1=inner://unidos-nov
           --rom 7=inner://unidos --rom 14=inner://unitools --rom 15=inner://amsdos \
           --rom 27=inner://unidos-albireo --type 'cat\n' --type-at 8
 
+# one picture of HBL in three renderings, another at the three precisions (see below)
+RENDERINGS := hbl-raw.png hbl-lcd.png hbl-ctm.png
+PRECISIONS := precision-ga.png precision-nop.png precision-auto.png
+
 SHOTS := hbl.webp amazing.jpg dsc4.jpg oc4-last.jpg ghostnop.jpg batman-dots.jpg stillrising.jpg \
          fromscratch.jpg camembert4.jpg madness.jpg rhino.jpg skoh.jpg dtc.jpg wcw.jpg \
          sp97-eliot.jpg sp97-rainbird.jpg eerie.jpg rewired.jpg batman-movie.jpg sonic.jpg crtc3.jpg \
-         symbos.jpg unidos.jpg orgams.jpg crt-green.jpg overlay.jpg
+         symbos.jpg unidos.jpg orgams.jpg crt-green.jpg overlay.jpg \
+         $(RENDERINGS) $(PRECISIONS)
 
 # $(call run,options,first picture at (s),end (s),how often,display,folder of the frames)
 run = mkdir -p $(6) && \
@@ -54,8 +60,8 @@ run = mkdir -p $(6) && \
 shot = $(call run,$(1),$(2),$$(($(2)+1)),5,$(or $(3),ctm),$(TMP)/$@) && \
        $(FFMPEG) -i $(TMP)/$@/frame_0000.png -vf scale=800:-2:flags=lanczos -q:v 3 $@
 
-.PHONY: all force FORCE
-all: $(SHOTS)
+.PHONY: all force precisions-checked FORCE
+all: $(SHOTS) precisions-checked
 
 force:
 	rm -f $(SHOTS) $(TMP)/.built
@@ -81,6 +87,32 @@ hbl.webp:
 	mkdir -p $(HBL)-small
 	$(FFMPEG) -pattern_type glob -i '$(HBL)/*.png' -vf scale=768:-2:flags=lanczos $(HBL)-small/%05d.png
 	img2webp -loop 0 -lossy -q 70 -d 40 $(HBL)-small/*.png -o $@ > /dev/null
+
+# HBL's three letters in a row, 59.2 s after RUN"HBL", in three renderings: the band of the
+# letters, lossless (the flat panel's grey line in the HSYNC's black is one sample wide). A
+# picture every 16 frames from 56 s, the eleventh kept: a flat panel is black for its first
+# 2.4 s, which it counts on the pictures it is given.
+HBLRUN := --dsk $(D)/hbl/HBL.DSK --type 'RUN"HBL"\n'
+# $(call band,rendering,crop and scale)
+band = $(call run,$(HBLRUN),56,60,16f,$(1),$(TMP)/$@) && \
+       $(FFMPEG) -i $(TMP)/$@/frame_0010.png -vf $(2) $@
+hbl-raw.png:
+	$(call band,raw,crop=768:100:0:70$(comma)scale=768:200:flags=neighbor)
+hbl-lcd.png:
+	$(call band,lcd,crop=768:200:0:190)
+hbl-ctm.png:
+	$(call band,ctm,crop=1440:380:0:340$(comma)scale=768:-2:flags=lanczos)
+
+# The same intro at 74 s, stepped at each precision (doc/MANUAL.md, Precision): a detail of its
+# picture, where the mode is taken while a byte is in the Gate Array's shift register. Raw
+# pixels, fifteen times their size.
+precision-%.png:
+	$(call run,$(HBLRUN) --precision $*,74,75,5,raw,$(TMP)/$@)
+	$(FFMPEG) -i $(TMP)/$@/frame_0000.png -vf crop=36:24:494:85,scale=540:720:flags=neighbor $@
+# What the README says of them: auto shows the picture of ga, nop another one.
+precisions-checked: $(PRECISIONS)
+	cmp precision-ga.png precision-auto.png
+	! cmp -s precision-ga.png precision-nop.png
 
 amazing.jpg:
 	$(call shot,--dsk $(D)/amazing/amazing.dsk --type 'RUN"AMAZING"\n',48)
