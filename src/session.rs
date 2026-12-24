@@ -19,7 +19,6 @@ use bemu::debug_server::{Beam, DebugServer};
 use bemu::display::DisplayMode;
 use bemu::frame::ScriptStep;
 use bemu::input::{HostInput, HostKey, HostKeyboard, KeyboardMapping};
-#[cfg(feature = "gui")]
 use bemu::monitor::AnyMonitor;
 use bemu::motherboard::{Motherboard, MotherboardBuilder};
 use bemu::overlay::Overlay;
@@ -979,9 +978,9 @@ pub fn run_window(
     // the preferences of the last run (the display, the sound, the keyboard, the interface...),
     // but what the command line says itself
     let config_dir = bemu::session_store::config_dir();
+    let given = args.given_preferences();
     let mut notes = Vec::new();
     if let Some(dir) = &config_dir {
-        let given = args.given_preferences();
         notes.extend(bemu::session_store::restore_preferences(&mut core, dir, &given));
         // the recent files of the last session, under those of the command line
         bemu::session_store::restore_recent(&mut core, dir);
@@ -991,14 +990,24 @@ pub fn run_window(
     if let (true, Some(dir)) = (no_argument, &config_dir) {
         notes.extend(bemu::session_store::restore(&mut core, dir));
     }
-    for note in notes {
+    // what could not be brought back is said in the window, not only in the terminal: a few
+    // notifications at most, the others counted
+    const SHOWN: usize = 3;
+    for note in notes.iter().take(SHOWN) {
+        window.notify(format!("last session: {note}"), true);
+    }
+    for note in notes.iter().skip(SHOWN) {
         eprintln!("last session: {note}");
     }
+    if notes.len() > SHOWN {
+        let more = notes.len() - SHOWN;
+        window.notify(format!("last session: {more} more not brought back (see the terminal)"), true);
+    }
     // a start with arguments is not the session the next one brings back: its preferences only
-    // are kept
+    // are kept, but the ones its options set, which are for this run
     let mut keeper = config_dir
         .as_deref()
-        .map(|dir| bemu::session_store::Keeper::new(dir, no_argument));
+        .map(|dir| bemu::session_store::Keeper::new(&mut core, dir, no_argument, &given));
     let mut unkept = false;
     let mut kept_at = std::time::Instant::now();
     #[cfg(feature = "gui")]

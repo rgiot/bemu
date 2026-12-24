@@ -53,19 +53,29 @@ pub struct Keeper {
     dir: PathBuf,
     /// The machine and the media of the file, which this run leaves as they are.
     kept: Option<Value>,
+    /// The preferences the command line set for this run: the key, its value at the start, the
+    /// one kept in the file. An option is for its run: while the run leaves it as the command
+    /// line set it, the file's stays.
+    given: Vec<(String, Value, Value)>,
     /// The text last written.
     written: Option<String>,
 }
 
 impl Keeper {
-    /// `session`: whether the machine and the media of this run are kept. A start with arguments
-    /// is not the session the next start with none brings back: the file's are left as they are.
-    pub fn new(dir: &Path, session: bool) -> Self {
-        let kept = (!session).then(|| {
-            let file = read(dir).unwrap_or(Value::Null);
-            json!({ "config": file["config"], "media": file["media"] })
-        });
-        Self { dir: dir.to_owned(), kept, written: None }
+    /// The keeper of the run of `target`, once started. `session`: whether its machine and its
+    /// media are kept (a start with arguments is not the session the next start with none brings
+    /// back: the file's are left as they are). `given`: the keys of the preferences the command
+    /// line set.
+    pub fn new(target: &mut dyn CommandTarget, dir: &Path, session: bool, given: &[&str]) -> Self {
+        let file = read(dir).unwrap_or(Value::Null);
+        let kept = (!session).then(|| json!({ "config": file["config"], "media": file["media"] }));
+        let now = config::save_part(target, Part::Preferences);
+        let before = preferences_of(&file);
+        let given = given
+            .iter()
+            .map(|key| ((*key).to_owned(), now[*key].clone(), before[*key].clone()))
+            .collect();
+        Self { dir: dir.to_owned(), kept, given, written: None }
     }
 
     /// The session of `target`, as the file holds it.
@@ -73,7 +83,16 @@ impl Keeper {
         let Some(media) = target.settings().map(|s| s.media.clone()) else {
             return Ok(None);
         };
-        let preferences = config::save_part(target, Part::Preferences);
+        let mut preferences = config::save_part(target, Part::Preferences);
+        for (key, at_start, before) in &self.given {
+            if preferences[key] != *at_start {
+                continue;
+            }
+            match (before, preferences.as_object_mut()) {
+                (Value::Null, Some(preferences)) => drop(preferences.remove(key)),
+                _ => preferences[key] = before.clone(),
+            }
+        }
         let (machine, discs) = match &self.kept {
             Some(kept) => (kept["config"].clone(), kept["media"].clone()),
             None => (
@@ -124,7 +143,16 @@ impl Keeper {
 
 /// Keep the session of `target` in `dir`.
 pub fn save(target: &mut dyn CommandTarget, dir: &Path) -> Result<(), String> {
-    Keeper::new(dir, true).finish(target)
+    Keeper::new(target, dir, true, &[]).finish(target)
+}
+
+/// The preferences of the session `file` (a session of before they had their own object held
+/// them with the machine).
+fn preferences_of(file: &Value) -> &Value {
+    match &file["preferences"] {
+        Value::Object(_) => &file["preferences"],
+        _ => &file["config"],
+    }
 }
 
 /// The file of a medium, if it is still there (`archive.zip#disc.dsk`: the archive).
@@ -160,11 +188,7 @@ pub fn restore_recent(target: &mut dyn CommandTarget, dir: &Path) {
 /// the command line set, which stay as it set them.
 pub fn restore_preferences(target: &mut dyn CommandTarget, dir: &Path, given: &[&str]) -> Vec<String> {
     let Some(session) = read(dir) else { return Vec::new() };
-    // a session of before the preferences had their own object held them with the machine
-    let mut preferences = match &session["preferences"] {
-        Value::Object(_) => session["preferences"].clone(),
-        _ => session["config"].clone(),
-    };
+    let mut preferences = preferences_of(&session).clone();
     if !preferences.is_object() {
         return Vec::new();
     }
@@ -354,7 +378,7 @@ mod tests {
         let mut with_arguments = target();
         with_arguments.1.media.disc_inserted(0, Some("argument.dsk".into()));
         run(&mut with_arguments, "video-rendering-raw");
-        Keeper::new(&dir, false).finish(&mut with_arguments).unwrap();
+        Keeper::new(&mut with_arguments, &dir, false, &[]).finish(&mut with_arguments).unwrap();
         let kept = read(&dir).unwrap();
         assert_eq!(kept["config"]["platform"], "machine-platform-cpc464");
         assert_eq!(kept["media"]["driveA"], "session.dsk");
@@ -362,11 +386,39 @@ mod tests {
         assert_eq!(kept["recent"]["driveA"][0], "argument.dsk");
     }
 
+    /// `bemu --mute game.dsk` is silent for that run: the next start is not, unless the run
+    /// chose it in the menus too.
+    #[test]
+    fn an_option_of_the_command_line_is_for_its_run() {
+        let dir = folder("option");
+        let mut before = target();
+        run(&mut before, "audio-mono");
+        save(&mut before, &dir).unwrap();
+        // --mute --display raw: as the command line set them, after the preferences
+        let mut with_options = target();
+        let given = ["mute", "rendering"];
+        with_options.1.muted = true;
+        with_options.1.display = bemu_display::display::DisplayMode::Raw;
+        restore_preferences(&mut with_options, &dir, &given);
+        assert!(with_options.1.muted && !with_options.1.stereo);
+        let mut keeper = Keeper::new(&mut with_options, &dir, false, &given);
+        keeper.finish(&mut with_options).unwrap();
+        let kept = read(&dir).unwrap();
+        assert_eq!(kept["preferences"]["mute"], false);
+        assert_eq!(kept["preferences"]["rendering"], "video-rendering-ctm");
+        // chosen in the menus during the run: kept
+        run(&mut with_options, "video-rendering-lcd");
+        keeper.finish(&mut with_options).unwrap();
+        let kept = read(&dir).unwrap();
+        assert_eq!(kept["preferences"]["rendering"], "video-rendering-lcd");
+        assert_eq!(kept["preferences"]["mute"], false);
+    }
+
     #[test]
     fn the_session_is_written_when_it_changed_only() {
         let dir = folder("changes");
         let mut target = target();
-        let mut keeper = Keeper::new(&dir, true);
+        let mut keeper = Keeper::new(&mut target, &dir, true, &[]);
         assert!(keeper.save(&mut target).unwrap());
         assert!(!keeper.save(&mut target).unwrap());
         run(&mut target, "audio-mono");

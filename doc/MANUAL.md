@@ -143,8 +143,10 @@ layout, where each joystick comes from, File > Autorun, Write modified discs bac
 for changes, the snapshot version, File > Start with the last session, and the debugger's
 options (the debug server and its port, Record the history and its size, Keep the past, the
 stops on a bad VSYNC or HSYNC). They come back at every start, with or without arguments; an
-option given on the command line wins over the one kept (`--display raw` shows the raw picture
-whatever was chosen last, and nothing else changes). The session is the machine (platform, CRTC,
+option given on the command line wins over the one kept, for that run (`--display raw` shows
+the raw picture whatever was chosen last, nothing else changes, and the next start without it
+shows what was chosen: an option is not kept, unless the menus change the same choice during
+the run). The session is the machine (platform, CRTC,
 Gate Array, RAM, disc interface, drives, ROM language, brand, speed), its cards and its media.
 The cards: the AMX mouse, the Gunstick, the Kempston mouse, the Digiblaster, the PlayCity, the
 Multiface II (and its ROM), Willy's OPL3LPT and S2P (their bases, the SoundFont), the Booster
