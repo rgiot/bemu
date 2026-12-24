@@ -273,6 +273,124 @@ fn a_card_keeps_the_board_on_the_ticks() {
     assert_eq!(machine.quarters_run(), 0);
 }
 
+/// `program` at &8000 on the two machines once their firmware has started, on a screen of bytes
+/// of every kind.
+fn program_on_both(machines: [&mut Motherboard; 2], program: &[u8]) {
+    for machine in machines {
+        let end = machine.t_state_counter().value() + 3_200_000;
+        while machine.t_state_counter().value() < end {
+            machine.execute_next_opcode();
+        }
+        for at in 0xc000..=0xffffu16 {
+            let [low, high] = at.to_le_bytes();
+            machine.write_byte(at, low.wrapping_add(high).rotate_left(1) ^ low.wrapping_mul(37));
+        }
+        for (at, byte) in program.iter().enumerate() {
+            machine.write_byte(0x8000 + at as u16, *byte);
+        }
+        machine.set_pc(0x8000);
+    }
+}
+
+/// A RAM card beyond 512K watches the Z80's outputs (the bank's high bits are on A8-A10 of the
+/// port) and gives its RAM to its reads and writes: it does not need the ticks. A program that
+/// selects any bank of the 4M, writes, reads and runs code there, beside the 512K the machine
+/// has inside: the same program, the same RAM and, by an auto, the same picture as the ticks.
+#[test]
+fn a_large_ram_card_does_not_need_the_ticks() {
+    #[rustfmt::skip]
+    let mut program = vec![
+        0xf3, 0x31, 0x00, 0xbf,       // di: ld sp,&bf00
+        0x01, 0x8d, 0x7f, 0xed, 0x49, // mode 1, no ROM
+        0x21, 0x34, 0x12,             // ld hl,&1234
+    ];
+    let [low, high] = (0x8000 + program.len() as u16).to_le_bytes();
+    #[rustfmt::skip]
+    program.extend([
+        0x54, 0x5d, 0x29, 0x29, 0x19, 0x23,             // hl = 5 hl + 1: any value after any other
+        0x7c, 0xe6, 0x07, 0xf6, 0x78, 0x47,             // b: &78 to &7f, the 512K
+        0x7d, 0xf6, 0xc4, 0xed, 0x79,                   // out (c),l or &c4: a bank at &4000
+        0x22, 0x10, 0x40, 0xed, 0x5b, 0x10, 0x40,       // ld (&4010),hl: ld de,(&4010)
+        0x3e, 0xc9, 0x32, 0x00, 0x40, 0xcd, 0x00, 0x40, // a RET there, called
+        0x7d, 0xe6, 0x07, 0xf6, 0x78, 0x47,             // another 512K
+        0x7c, 0xe6, 0x3a, 0xf6, 0xc1, 0xed, 0x79,       // its bank at &c000 (&c1 and &c3)
+        0x7d, 0x32, 0x34, 0xc0, 0x3a, 0x34, 0xc0,       // ld (&c034),a: ld a,(&c034)
+        0x01, 0xc0, 0x7f, 0xed, 0x49,                   // the base 64K
+        0x22, 0x00, 0xc1,                               // ld (&c100),hl: on the screen
+        0xc3, low, high,
+    ]);
+    for (model, banks) in [(CpcModel::Cpc6128, 64), (CpcModel::Cpc6128, 9), (CpcModel::Cpc6128Plus, 64)] {
+        for precision in [Precision::Nop, Precision::Auto] {
+            let name = format!("{model:?}, {banks} banks, {precision:?}");
+            let (mut reference, mut stepped) = pair(|builder| {
+                builder.set_model(model);
+                builder.plug_large_ram_expansion(banks);
+            });
+            stepped.set_precision(precision);
+            assert_eq!((stepped.ticks_forced_by(), stepped.precision_in_force()), (None, Precision::Nop), "{name}");
+            program_on_both([&mut reference, &mut stepped], &program);
+            compared(&name, &mut reference, &mut stepped, 1_200_000, precision == Precision::Auto);
+            assert!(shortcut_share(&stepped) > 0.99, "{name}: {}", shortcut_share(&stepped));
+            let used = reference.ram_banks().iter().filter(|bank| bank[0] == 0xc9).count();
+            assert!(used > banks.min(32), "{name}: {used} banks written");
+        }
+    }
+}
+
+/// The printer port's latch takes the bus as an output of the Z80 ends, and what is plugged there
+/// has its microseconds: neither needs the ticks. A program that writes any byte there at any
+/// time and looks at BUSY: the same program (which has read BUSY), the same sound (a
+/// Digiblaster), the same picture by an auto and the same printer as the ticks.
+#[test]
+fn a_device_on_the_printer_port_does_not_need_the_ticks() {
+    #[rustfmt::skip]
+    let mut program = vec![
+        0xf3, 0x31, 0x00, 0xbf,       // di: ld sp,&bf00
+        0x01, 0x8d, 0x7f, 0xed, 0x49, // mode 1, no ROM
+        0x21, 0x34, 0x12,             // ld hl,&1234
+    ];
+    let [low, high] = (0x8000 + program.len() as u16).to_le_bytes();
+    #[rustfmt::skip]
+    program.extend([
+        0x54, 0x5d, 0x29, 0x29, 0x19, 0x23,             // hl = 5 hl + 1: any value after any other
+        0x7c, 0x06, 0xef, 0xed, 0x79,                   // a byte
+        0x7d, 0xe6, 0x1f, 0x3c, 0x47, 0x10, 0xfe,       // djnz: 1 to 32 times
+        0x7c, 0xee, 0x80, 0x06, 0xef, 0xed, 0x79,       // /STROBE the other way
+        0x06, 0xf5, 0xed, 0x78,                         // in a,(&f5xx): BUSY
+        0x01, 0x20, 0x00, 0x09, 0x32, 0x34, 0xc0,       // ld (&c034),a
+        0xd3, 0xff,                                     // out (&ff),a: A12 as in A
+        0xc3, low, high,
+    ]);
+    type Plug = fn(&mut MotherboardBuilder);
+    let devices: [(&str, Plug); 3] = [
+        ("Digiblaster", |builder| drop(builder.plug_digiblaster())),
+        ("DMP2000", |builder| drop(builder.plug_dmp2000())),
+        ("DMP2000 in its real time", |builder| drop(builder.plug_dmp2000().set_dmp2000(0, true))),
+    ];
+    for (device, plug) in devices {
+        for (model, precision) in [
+            (CpcModel::Cpc6128, Precision::Nop),
+            (CpcModel::Cpc6128, Precision::Auto),
+            (CpcModel::Cpc6128Plus, Precision::Auto),
+        ] {
+            let name = format!("{device}, {model:?}, {precision:?}");
+            let (mut reference, mut stepped) = pair(|builder| {
+                builder.set_model(model);
+                plug(builder);
+            });
+            stepped.set_precision(precision);
+            assert_eq!((stepped.ticks_forced_by(), stepped.precision_in_force()), (None, Precision::Nop), "{name}");
+            program_on_both([&mut reference, &mut stepped], &program);
+            let before = reference.device_states();
+            let heard = compared(&name, &mut reference, &mut stepped, 1_200_000, precision == Precision::Auto);
+            assert_eq!(heard, device == "Digiblaster", "{name}: something is heard");
+            assert!(shortcut_share(&stepped) > 0.99, "{name}: {}", shortcut_share(&stepped));
+            assert!(reference.device_states() != before, "{name}: the device was given something");
+            assert!(reference.device_states() == stepped.device_states(), "{name}: the device");
+        }
+    }
+}
+
 /// The 6128 a CRTC is found in: a 6128 Plus for the CRTC 3 of its ASIC.
 fn model_with(crtc: CrtcType) -> CpcModel {
     if crtc == CrtcType::Crtc3 { CpcModel::Cpc6128Plus } else { CpcModel::Cpc6128 }

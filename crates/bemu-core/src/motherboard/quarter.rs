@@ -173,15 +173,13 @@ impl<V: VideoChips> Board<V> {
         }
     }
 
-    /// The precision as a host shows it: the one asked for; `ga (card)`, `ga (RAM)` and the
-    /// like where something forces the ticks on another ([`Self::ticks_forced_by`]);
+    /// The precision as a host shows it: the one asked for; `ga (card)` and the like
+    /// where something forces the ticks on another ([`Self::ticks_forced_by`]);
     /// `auto, too slow` for an auto whose host does not keep up.
     pub fn precision_shown(&self) -> &'static str {
         match (self.precision, self.ticks_forced_by(), self.fallback) {
             (Precision::Ga, ..) => "ga",
             (_, Some("card"), _) => "ga (card)",
-            (_, Some("RAM"), _) => "ga (RAM)",
-            (_, Some("printer"), _) => "ga (printer)",
             (_, Some("device"), _) => "ga (device)",
             (_, Some(_), _) => "ga (watch)",
             (Precision::Nop, ..) => "nop",
@@ -192,16 +190,14 @@ impl<V: VideoChips> Board<V> {
 
     /// Why the board is stepped on the ticks whatever its precision says, if it is:
     ///
-    /// - a card on the expansion port, a RAM card, a device on the printer port or on the
-    ///   joystick port: each is clocked or looked at on every tick;
+    /// - a card on the expansion port or a device on the joystick port: each is clocked or
+    ///   looked at on every tick (a large RAM card and the printer port's latch only act on an
+    ///   output of the Z80, which is stepped on whole ticks, and the printer port's device once
+    ///   a microsecond: they are not among them);
     /// - the syncs watched by a debugger ([`Motherboard::watch_syncs`]): each tick is noted.
     pub fn ticks_forced_by(&self) -> Option<&'static str> {
         if self.expansion_port.is_some() {
             Some("card")
-        } else if self.large_ram_expansion.is_some() {
-            Some("RAM")
-        } else if self.printer_port.is_some() {
-            Some("printer")
         } else if self.joystick_port.is_some() {
             Some("device")
         } else if self.sync_watch.is_some() {
@@ -294,6 +290,9 @@ impl<V: VideoChips> Board<V> {
             if self.ram_banking {
                 self.pal.tick();
             }
+            // (its inputs only: there was no output for it to take. The large RAM card has its
+            // own from the wires, and acts on an output too.)
+            self.printer_latch();
             // (the Z80's bus last moved a tick or more ago: the CRTC had these pins on the
             // tick before too)
             self.video.crtc_mut().save_pins_state();

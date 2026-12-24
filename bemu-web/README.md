@@ -183,7 +183,7 @@ have the focus, to the CPC otherwise.
 - `refreshesPerFrame`: then how many refreshes show a CPC frame (1 at 50 Hz, 2 at 100 Hz…), else `0`.
 - `speed`: `1`, another factor, or `Infinity` (full speed).
 - `precision`: how the machine is stepped now: `'ga'`, `'nop'`, `'auto'`, `'auto, too slow'` (the
-  page does not keep up: `'auto'` runs as `'nop'`), or `'ga (card)'`, `'ga (RAM)'`, `'ga (printer)'`,
+  page does not keep up: `'auto'` runs as `'nop'`), or `'ga (card)'`,
   `'ga (device)'` where something plugged keeps the machine at 16 MHz whatever was asked.
 - `muted`.
 - `tape`: `{ position, duration, playing }` (seconds), or `undefined` without a tape.

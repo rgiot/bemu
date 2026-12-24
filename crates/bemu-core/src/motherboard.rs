@@ -1423,14 +1423,7 @@ impl<V: VideoChips> Board<V> {
             Some(permit) => self.shortcut_sync_psg_when_due(permit, io_cycle),
             None => self.sync_psg(OnTheTicks),
         }
-        if let Some(printer) = &mut self.printer_port {
-            // the 74LS273 on the Z80's data bus, clocked by /IORQ, /WR and A12 ORed
-            let cpu = &self.cpu;
-            printer.set_byte_on_pins(PrinterPin::BUS_D0, cpu.get_data_from_pins());
-            let clk = cpu.get_pin(Z80Pin::Neg_IORQ) || cpu.get_pin(Z80Pin::Neg_WR) || cpu.get_pin(Z80Pin::A12);
-            printer.set_pin(PrinterPin::CLK, clk);
-            printer.tick();
-        }
+        self.printer_latch();
         self.video.watch_z80_acknowledge(stepping, &self.cpu);
         if self.ram_banking {
             self.pal.tick();
@@ -1504,6 +1497,19 @@ impl<V: VideoChips> Board<V> {
         }
 
         ga_output
+    }
+
+    /// The printer port's latch, if a device is plugged there: the 74LS273 on the Z80's data
+    /// bus, clocked by /IORQ, /WR and A12 ORed.
+    #[inline(always)]
+    pub(super) fn printer_latch(&mut self) {
+        if let Some(printer) = &mut self.printer_port {
+            let cpu = &self.cpu;
+            printer.set_byte_on_pins(PrinterPin::BUS_D0, cpu.get_data_from_pins());
+            let clk = cpu.get_pin(Z80Pin::Neg_IORQ) || cpu.get_pin(Z80Pin::Neg_WR) || cpu.get_pin(Z80Pin::A12);
+            printer.set_pin(PrinterPin::CLK, clk);
+            printer.tick();
+        }
     }
 
     /// A T-state of the Z80, counted.
@@ -2375,10 +2381,6 @@ impl<V: VideoChips> Board<V> {
     pub(super) fn wires_from_cpu(&mut self) {
         {
             // (the PAL keeps what it read of its pins itself: see `Pal::execute_tick`)
-            if let Some(expansion) = &mut self.large_ram_expansion {
-                expansion.save_pins_state();
-            }
-
             let neg_iowr = self.cpu.get_pin(Z80Pin::Neg_WR) || self.cpu.get_pin(Z80Pin::Neg_IORQ);
             let neg_iord = self.cpu.get_pin(Z80Pin::Neg_RD) || self.cpu.get_pin(Z80Pin::Neg_IORQ);
 
@@ -2506,6 +2508,8 @@ impl<V: VideoChips> Board<V> {
                     ],
                 );
                 expansion.set_pin(LargeRamExpansionPin::IOWR, !neg_iowr);
+                // (the card looks at levels only: what its pins had before is nothing to it)
+                expansion.save_pins_state();
             }
 
             // CPU to rom selection
