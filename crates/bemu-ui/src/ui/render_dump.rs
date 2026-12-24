@@ -146,15 +146,15 @@ fn status_bar_dump_on() {
         let mut bus = CommandBus::default();
         let mut textures = Textures::new();
         let mut last = None;
-        for frame in 0..20 {
+        for frame in 0..100 {
             // (the machine boots meanwhile: the precision part shows how it is stepped)
-            let until = target.0.t_state_counter().value() + 1_200_000;
+            let until = target.0.t_state_counter().value() + 80_000;
             while target.0.t_state_counter().value() < until {
                 target.0.execute_next_opcode_no_video();
             }
             let raw = egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(size[0], size[1]))),
-                time: Some(0.3 * f64::from(frame)),
+                time: Some(0.02 * f64::from(frame)),
                 focused: true,
                 ..Default::default()
             };

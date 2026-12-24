@@ -112,9 +112,9 @@ left them.
 
 The status bar says how much of an `auto` is `nop`: `auto, 94 % nop` is the share of the Z80's
 T-states, over the last second, that were one step instead of four ticks of the Gate Array. The
-curve beside it is the rest, on the ticks, over the last 12 seconds: its height is the square
-root of the share (a quarter of the ticks is half the height), so that the 1 to 15 % most programs
-of a CPC need are seen. An I/O cycle, a sync edge or an interrupt puts a T-state on the ticks;
+curve beside it is the rest, on the ticks: a column of a pixel for each of the last 100 frames,
+as high as the frame's share. Its top is 25 %, most programs of a CPC needing 1 to 15 %, or 100 %
+once a frame shown is above (the text under the pointer says which). An I/O cycle, a sync edge or an interrupt puts a T-state on the ticks;
 a CPC+ reads `auto, 0 % nop`. (The ticks its pixels alone are given where a mode is taken inside
 the display are not counted.)
 
