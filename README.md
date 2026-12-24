@@ -12,7 +12,7 @@
 
 *The HBL intro by Benediction*
 
-**[Try it in your browser](https://rgiot.github.io/bemu/)** · [Features](#features) · [Screenshots](#screenshots) · [Accuracy](#accuracy) · [Download](#download) · [Quick start](#quick-start) · [Manual](doc/MANUAL.md)
+**[Try it in your browser](https://rgiot.github.io/bemu/)** · [Features](#features) · [Interface](#the-interface) · [Screenshots](#screenshots) · [Accuracy](#accuracy) · [Download](#download) · [Quick start](#quick-start) · [Manual](doc/MANUAL.md)
 
 </div>
 
@@ -63,13 +63,17 @@ Built into the executable:
 
 ### For developers
 
-> **bemu does not edit source code.** Write and build with the tools made for it: [cpclib](https://github.com/cpcsdk/rust.cpclib)'s VS Code extension (cpclib-vscode) and `bndbuild`, or any other cross-development workflow. bemu runs and debugs what they produce.
+> bemu runs and debugs what your tools produce: [cpclib](https://github.com/cpcsdk/rust.cpclib)'s VS Code extension (cpclib-vscode), `bndbuild`, or any other cross-development workflow. For a quick change it also has an assembler window and runs `bndbuild` projects, both with the colours and the errors of cpclib-lsp.
 
 - **Debugger windows**: registers, disassembly with the cost of each instruction in NOPs, memory, watches, call stack, CRTC, Gate Array, PSG and FDC.
 - **A disc viewer** that draws each track and sector as the drive turns.
 - **Breakpoints** on code, memory, I/O and raster position, with conditions in ACE's language, and NOP counters between two points.
 - **A BASIC debugger**: step by statement, stop at a line.
 - **An HTTP debug API** compatible with AMSpiriT Lite, documented by the emulator itself (OpenAPI).
+- **An assembler and `bndbuild`** in the emulator: edit, assemble into the memory, build a target and run it.
+- **An access map and a profiler**: what runs, reads and writes where, the time of each routine and who calls it.
+- **The events of a frame**: every I/O access and interrupt on a plan of the frame.
+- **Memory tools**: find, fill, copy, compare, and a graphics explorer.
 - **A beam overlay** showing where on screen the CPU wrote to the CRTC and Gate Array.
 - **Edit, assemble, see**: `--watch` reloads your disc or snapshot when the file changes.
 - **Automation**: headless runs, CSL scripts, screenshots, and recording to video, WAV or YM.
@@ -77,6 +81,95 @@ Built into the executable:
 ### Comfort
 
 CRT monitors drawn by the GPU (colour, green, grey, with curvature and afterglow), a flat panel that goes black when a demo leaves 50 Hz, a menu bar and a command palette (right <kbd>Alt</kbd>+<kbd>P</kbd>), symbolic or positional keyboard, and your last session restored at start.
+
+Every window can be docked beside the picture, and every shortcut chosen. Saved states with their pictures, input recordings, pokes and a poke finder, autofire, a media browser. [See the windows](#the-interface).
+
+## The interface
+
+<img src="doc/screenshots/ui/main.webp" width="820" alt="bemu with its debugger docked beside the picture">
+
+*Any window can be docked beside the picture, split and stacked, or left on its own. In dark or light.*
+
+<details open><summary><b>Debugging and history</b></summary>
+
+| | |
+|:---:|:---:|
+| <img src="doc/screenshots/ui/past.webp" width="400"><br>*The Z80, the past kept: a timeline, a bookmark, a branch left behind* | <img src="doc/screenshots/ui/history.webp" width="400"><br>*The instructions run, each a click away* |
+| <img src="doc/screenshots/ui/disassembly.webp" width="400"><br>*Disassembly: jumps, labels, the cost in NOPs* | <img src="doc/screenshots/ui/breakpoints.webp" width="400"><br>*Breakpoints on code, memory, ports and raster* |
+| <img src="doc/screenshots/ui/memory.webp" width="400"><br>*Memory, through any paging* | <img src="doc/screenshots/ui/stack.webp" width="274"><br>*Calls and stack* |
+| <img src="doc/screenshots/ui/watch.webp" width="400"><br>*Watches: bytes, words, expressions* | <img src="doc/screenshots/ui/symbols.webp" width="279"><br>*Symbols* |
+| <img src="doc/screenshots/ui/counters.webp" width="346"><br>*NOP counters* | <img src="doc/screenshots/ui/compare.webp" width="400"><br>*Two states compared* |
+
+</details>
+
+<details><summary><b>Performance</b></summary>
+
+| | |
+|:---:|:---:|
+| <img src="doc/screenshots/ui/profile.webp" width="400"><br>*What runs, reads and writes in the 64K* | <img src="doc/screenshots/ui/profile-routines.webp" width="400"><br>*The time of each routine* |
+| <img src="doc/screenshots/ui/events.webp" width="400"><br>*Every I/O access and interrupt of a frame* | <img src="doc/screenshots/ui/beam.webp" width="400"><br>*Where the beam is* |
+
+</details>
+
+<details><summary><b>BASIC</b></summary>
+
+| | |
+|:---:|:---:|
+| <img src="doc/screenshots/ui/basic.webp" width="400"><br>*The BASIC debugger: step by statement or line, forward and back* | <img src="doc/screenshots/ui/basic-variables.webp" width="400"><br>*The variables* |
+
+</details>
+
+<details><summary><b>Writing code</b></summary>
+
+| | |
+|:---:|:---:|
+| <img src="doc/screenshots/ui/assembler.webp" width="400"><br>*The assembler, its colours and errors from cpclib-lsp* | <img src="doc/screenshots/ui/build.webp" width="400"><br>*A bndbuild project: its targets, built and run* |
+| <img src="doc/screenshots/ui/find.webp" width="400"><br>*Find, fill, copy, compare* | <img src="doc/screenshots/ui/screen.webp" width="400"><br>*The graphics explorer* |
+
+</details>
+
+<details><summary><b>Chips</b></summary>
+
+| | |
+|:---:|:---:|
+| <img src="doc/screenshots/ui/crtc.webp" width="400"><br>*CRTC* | <img src="doc/screenshots/ui/ga.webp" width="400"><br>*Gate Array* |
+| <img src="doc/screenshots/ui/asic.webp" width="400"><br>*The ASIC of the CPC+* | <img src="doc/screenshots/ui/psg.webp" width="400"><br>*PSG* |
+| <img src="doc/screenshots/ui/ppi.webp" width="400"><br>*PPI and keyboard matrix* | <img src="doc/screenshots/ui/fdc.webp" width="400"><br>*The disc as the drive turns it* |
+| <img src="doc/screenshots/ui/memmap.webp" width="284"><br>*Memory map* | <img src="doc/screenshots/ui/playcity.webp" width="400"><br>*PlayCity* |
+
+</details>
+
+<details><summary><b>Discs, tapes and printer</b></summary>
+
+| | |
+|:---:|:---:|
+| <img src="doc/screenshots/ui/disc.webp" width="400"><br>*The disc editor* | <img src="doc/screenshots/ui/media.webp" width="400"><br>*The media browser* |
+| <img src="doc/screenshots/ui/tape.webp" width="400"><br>*The tape deck* | <img src="doc/screenshots/ui/printer.webp" width="400"><br>*The printout as text* |
+| <img src="doc/screenshots/ui/printer-paper.webp" width="400"><br>*The printout on the DMP2000's paper* |  |
+
+</details>
+
+<details><summary><b>Online catalogues</b></summary>
+
+| | |
+|:---:|:---:|
+| <img src="doc/screenshots/ui/demozoo.webp" width="400"><br>*Demozoo* | <img src="doc/screenshots/ui/pouet.webp" width="400"><br>*Pouët* |
+| <img src="doc/screenshots/ui/cpc-power.webp" width="400"><br>*CPC-Power* | <img src="doc/screenshots/ui/cpc-rulez.webp" width="400"><br>*CPCRulez* |
+
+</details>
+
+<details><summary><b>Playing and settings</b></summary>
+
+| | |
+|:---:|:---:|
+| <img src="doc/screenshots/ui/states.webp" width="400"><br>*Saved states* | <img src="doc/screenshots/ui/pokes.webp" width="400"><br>*Pokes, and their finder* |
+| <img src="doc/screenshots/ui/keyboard-view.webp" width="400"><br>*The CPC's keyboard* | <img src="doc/screenshots/ui/joystick-simulated-window.webp" width="400"><br>*A joystick for the mouse* |
+| <img src="doc/screenshots/ui/machine.webp" width="400"><br>*Machine settings* | <img src="doc/screenshots/ui/machine-roms.webp" width="400"><br>*The ROM of each slot* |
+| <img src="doc/screenshots/ui/preferences.webp" width="340"><br>*Preferences* | <img src="doc/screenshots/ui/help-shortcuts.webp" width="400"><br>*Every shortcut can be changed* |
+| <img src="doc/screenshots/ui/log.webp" width="400"><br>*Messages, and a line for commands* | <img src="doc/screenshots/ui/help-licences.webp" width="400"><br>*Licences* |
+| <img src="doc/screenshots/ui/help-about.webp" width="340"><br>*About* |  |
+
+</details>
 
 ## Screenshots
 
