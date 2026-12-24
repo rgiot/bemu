@@ -36,6 +36,7 @@
   <label>Display <select name="display"><option>raw</option><option>ctm</option><option>trinitron</option><option>gt65</option><option>mm12</option><option>atari</option></select></label>
   <label>Curvature <input name="curvature" type="range" min="0" max="2" step="0.25" value="1"></label>
   <label>Keyboard <select name="keyboard"><option>symbolic</option><option>positional</option></select></label>
+  <label title="auto: as ga, as nop when the page does not keep up; ga: every tick of the Gate Array (16 MHz); nop: the Z80's clock (4 MHz), faster">Precision <select name="precision"><option>auto</option><option value="ga">ga (16 MHz)</option><option value="nop">nop (4 MHz)</option></select></label>
   <label title="off: every picture is made, however slow the machine (to record a video); auto: a machine too slow for real time makes no picture for some frames">Frame skip <select name="frameSkip"><option>auto</option><option>off</option></select></label>
   <button type="submit">Apply (resets)</button>
 </form>
@@ -75,7 +76,7 @@ const status = (text) => document.querySelector('#status').textContent = text;
 // the configuration: the form, set from the URL (?model=464&crtc=1&ga=40010&display=ctm...)
 for (const [key, name] of [['model', 'model'], ['crtc', 'crtc'], ['ga', 'gateArray'], ['ram', 'ramKb'],
                            ['ddi', 'discInterface'], ['lang', 'language'], ['brand', 'brand'], ['display', 'display'], ['curvature', 'curvature'],
-                           ['keyboard', 'keyboard'], ['frameskip', 'frameSkip']]) {
+                           ['keyboard', 'keyboard'], ['frameskip', 'frameSkip'], ['precision', 'precision']]) {
   if (params.has(key)) form.elements[name].value = params.get(key);
 }
 function config() {
@@ -123,6 +124,7 @@ form.elements.display.addEventListener('change', () => emu.setDisplay(form.eleme
 form.elements.curvature.addEventListener('input', () => emu.setCurvature(Number(form.elements.curvature.value)));
 form.elements.keyboard.addEventListener('change', () => emu.setKeyboard(form.elements.keyboard.value));
 form.elements.frameSkip.addEventListener('change', () => emu.setFrameSkip(form.elements.frameSkip.value));
+form.elements.precision.addEventListener('change', () => emu.setPrecision(form.elements.precision.value));
 // the menu bar's Video > Skip frames when too slow moves the page's menu too
 emu.on('ui-request', (request) => { if (request.type === 'frameSkip') form.elements.frameSkip.value = request.on ? 'auto' : 'off'; });
 document.querySelector('#start').onclick = () => emu.start();

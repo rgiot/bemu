@@ -33,7 +33,9 @@
       <p class="note"><strong>Accuracy first, speed second.</strong> bemu emulates the machine cycle by cycle,
         down to what the CRTC and the Gate Array do at each microsecond, so that demos relying on the
         hardware's corners show what a real CPC shows. That costs computing power: in a browser it keeps
-        up only on a powerful computer. Elsewhere, and for everyday use, the
+        up only on a powerful computer. A slower one can step the machine at 4 MHz instead of 16: the
+        same program about three times faster, with a picture that differs only in the hardest effects.
+        Elsewhere, and for everyday use, the
         <a href="#native">native version</a> is faster and does more (debugger, expansions, files on your disc).</p>
       <div class="cta">
         <a class="primary" href="#full">Try it now</a>
@@ -106,6 +108,7 @@
     <tr><td><code>ramKb</code></td><td><code>64</code>, <code>128</code>, … <code>576</code> (the standard extra banks), or <code>4160</code> (a 4 MB expansion); the model's by default</td></tr>
     <tr><td><code>playcity</code>, <code>digiblaster</code>, <code>dmp2000</code></td><td><code>true</code> plugs the card or the printer</td></tr>
     <tr><td><code>mouse</code></td><td><code>'kempston'</code>, <code>'amx'</code> or <code>'gunstick'</code> (the light gun)</td></tr>
+    <tr><td><code>precision</code></td><td><code>'ga'</code> (16 MHz: every tick of the Gate Array, the reference), <code>'nop'</code> (4 MHz: the Z80's clock, about three times faster) or <code>'auto'</code> (default)</td></tr>
     <tr><td><code>display</code></td><td><code>'raw'</code> (the pixels), or a CRT drawn on the GPU: <code>'ctm'</code>, <code>'trinitron'</code>, <code>'gt65'</code>, <code>'mm12'</code>, <code>'atari'</code></td></tr>
     <tr><td><code>menu</code></td><td><code>false</code> hides the menu bar, the command palette and the debugger windows</td></tr>
     <tr><td><code>keyboard</code></td><td><code>'symbolic'</code> (for typing) or <code>'positional'</code> (for games)</td></tr>
@@ -116,8 +119,8 @@
     with every command of the desktop version (media, cards, video, the debugger). Nothing more to write.</p>
   <p><strong><a href="#light">Light embedding</a></strong>: <code>menu: false</code>, and your page drives the
     emulator with its own controls through methods such as <code>start()</code>, <code>pause()</code>,
-    <code>reset()</code>, <code>configure()</code>, <code>insertDisc()</code>, <code>loadSnapshot()</code>,
-    <code>typeText()</code>, <code>setVolume()</code> and <code>screenshot()</code>.</p>
+    <code>reset()</code>, <code>configure()</code>, <code>setPrecision()</code>, <code>insertDisc()</code>,
+    <code>loadSnapshot()</code>, <code>typeText()</code>, <code>setVolume()</code> and <code>screenshot()</code>.</p>
   <p>The complete API, with the events, CSL scripts and the debug API, is described in the
     <a href="https://github.com/rgiot/bemu/blob/master/bemu-web/README.md">bemu-web README</a>.</p>
 
@@ -188,6 +191,8 @@ emu.start();</code></pre>
       </div>
       <label class="block">Speed
         <select name="speed"><option value="0.5">half</option><option value="1" selected>real time</option><option value="2">2×</option><option value="max">full</option></select></label>
+      <label class="block">Emulation
+        <select name="precision"><option value="ga" selected>16 MHz: every Gate Array tick</option><option value="nop">4 MHz: the Z80's clock (faster)</option></select></label>
 
       <h3>Media</h3>
       <label class="block">Disc, tape, snapshot or cartridge
@@ -214,7 +219,7 @@ emu.start();</code></pre>
     </form>
   </div>
   <h2>The code of this tab</h2>
-  <pre><code>const emu = await Bemu.create(element, { model: '6128', crtc: 1, display: 'raw', menu: false });
+  <pre><code>const emu = await Bemu.create(element, { model: '6128', crtc: 1, precision: 'ga', display: 'raw', menu: false });
 emu.start();
 
 runButton.onclick = () =&gt; emu.start();
@@ -222,6 +227,7 @@ pauseButton.onclick = () =&gt; emu.pause();
 fileInput.onchange = () =&gt; emu.insertDisc('A', fileInput.files[0]);
 typeButton.onclick = () =&gt; emu.typeText(textInput.value + '\n');
 volume.oninput = () =&gt; emu.setVolume(Number(volume.value));
+precision.onchange = () =&gt; emu.setPrecision(precision.value);  // 'ga' (16 MHz) or 'nop' (4 MHz)
 applyButton.onclick = () =&gt; emu.configure({ model: model.value, crtc: crtc.value });</code></pre>
 </section>
 
@@ -239,6 +245,9 @@ applyButton.onclick = () =&gt; emu.configure({ model: model.value, crtc: crtc.va
     <div class="controls picker">
       <label class="block">Content <select id="validation-item"><option value="">Choose…</option></select></label>
       <label class="block" id="validation-crtc-label" hidden>CRTC <select id="validation-crtc"></select></label>
+      <label class="block">Emulation
+        <select id="validation-precision"><option value="ga" selected>16 MHz: every Gate Array tick</option><option value="nop">4 MHz: the Z80's clock (faster)</option></select></label>
+      <p class="precision-note" id="validation-precision-note" hidden></p>
       <div class="item-info" id="validation-info"></div>
       <div class="row">
         <button type="button" id="validation-restart">Run again</button>

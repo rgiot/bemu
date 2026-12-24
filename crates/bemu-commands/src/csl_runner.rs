@@ -582,6 +582,13 @@ impl CslRunner {
         }
     }
 
+    /// How finely the script's machine is stepped, from its next instruction on and after the
+    /// script's next `reset`. Nothing of the machine's state changes.
+    pub fn set_precision(&mut self, precision: bemu_core::motherboard::Precision) {
+        self.base.set_precision(precision);
+        self.motherboard.set_precision(precision);
+    }
+
     /// The machine (model, CRTC, Gate Array, memory, brand...) the script starts with and
     /// `reset` rebuilds; the script's `crtc_select`, `gate_array` and `memory_exp` change it at
     /// its next `reset`. The machine is rebuilt now.

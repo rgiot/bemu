@@ -93,7 +93,9 @@ generic over the way of stepping (`Stepping`), and a test reads the sources for 
   CRT's rendering (Android) and the picture of some frames (Video > Skip frames when too slow).
 
 The window starts at `auto`, as do the web page, the Android app and the libretro core
-(`precision` in their settings); a script, a screenshot, a recording made without the window and
+(`precision` in their settings; a web page changes it on the running machine with
+`setPrecision()`, and the site's validation and light tabs have a menu for it: 16 MHz is `ga`,
+4 MHz is `nop`); a script, a screenshot, a recording made without the window and
 the library's `MotherboardBuilder` start at `ga` (`BEMU_PRECISION` changes that default, for the
 test suites). A card on the expansion port is clocked on every tick: the machine is then stepped
 as `ga` whatever is chosen, and the status bar reads `ga (card)`. So is a machine with a RAM
