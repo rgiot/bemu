@@ -366,8 +366,8 @@ pub(crate) struct DiscView {
     /// another) and the disc it shows.
     textures: [Option<(egui::Context, egui::TextureHandle, u64)>; 2],
     /// The signature of each side's disc, and what it was taken at (the FDC's count of commands,
-    /// its count of writes, the disc's shape).
-    signatures: [Option<((u32, u64, usize), u64)>; 2],
+    /// its counts of writes and of discs put in).
+    signatures: [Option<((u32, u64, u64), u64)>; 2],
     /// The turn drawn (fraction), and when.
     turned: f32,
     at: Option<f64>,
@@ -435,8 +435,8 @@ fn recent_accesses(mb: &Motherboard, unit: usize) -> Vec<(u8, u8, u8)> {
 }
 
 /// The signature of the disc in drive `unit`, the side the head reads: its bytes are hashed
-/// when the FDC has run a command since, the disc was written (the disc editor too), or a
-/// disc of another shape was put in.
+/// when the FDC has run a command since, the disc was written (the disc editor too), or
+/// another disc was put in.
 pub(super) fn signature_of(view: &mut DiscView, mb: &Motherboard, unit: usize) -> u64 {
     let drive = if unit == 0 { FdcDrive::A } else { FdcDrive::B };
     let fdc = mb.fdc();
@@ -446,12 +446,8 @@ pub(super) fn signature_of(view: &mut DiscView, mb: &Motherboard, unit: usize) -
     let side = fdc.side_read(unit).min(disc.nb_heads().saturating_sub(1));
     let cached = &mut view.signatures[usize::from(side & 1)];
     // (the image is kept in the drive: its place does not tell another disc; what tells is a
-    // command run, a write (the disc editor's are no command) or another shape)
-    let key = (
-        fdc.executions(),
-        fdc.disc_writes(),
-        usize::from(disc.nb_tracks()) << 8 | usize::from(disc.nb_heads()),
-    );
+    // command run, a write (the disc editor's are no command) or another disc put in)
+    let key = (fdc.executions(), fdc.disc_writes(), fdc.disc_swaps());
     match *cached {
         Some((at, hash)) if at == key => hash,
         _ => {

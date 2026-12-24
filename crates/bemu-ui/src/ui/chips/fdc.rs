@@ -103,6 +103,9 @@ fn catalogue(ui: &mut egui::Ui, disc: &bemu_core::state::Disc, unit: usize) {
                             ui.end_row();
                         }
                     });
+                if disc.catalogue.len() > 64 {
+                    ui.weak(format!("{} more", disc.catalogue.len() - 64));
+                }
             },
         );
     }

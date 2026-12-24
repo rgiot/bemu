@@ -159,7 +159,7 @@ pub fn show_chip(
         });
         ui.add_space(12.0);
         ui.vertical(|ui| {
-            ui.weak("Levels, the last 3 seconds");
+            ui.weak(format!("Levels, the last {HISTORY} frames"));
             level_strip(ui, &memory.levels);
         });
     });

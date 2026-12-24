@@ -22,12 +22,16 @@ pub(crate) struct ScreenState {
     own_paging: bool,
     paging: super::paging::Paging,
     texture: Option<egui::TextureHandle>,
+    /// What the picture was made of (a hash of its bytes, its shape and its colours) and its
+    /// size: the same, it is not made again.
+    drawn: Option<(u64, [usize; 2])>,
 }
 
 impl ScreenState {
     /// The picture is made again (in another context).
     pub(crate) fn forget_texture(&mut self) {
         self.texture = None;
+        self.drawn = None;
     }
 
     #[cfg(test)]
@@ -51,11 +55,17 @@ pub(crate) fn byte_address(start: u16, width: u16, row_height: u16, line: u16, c
 
 fn field(ui: &mut egui::Ui, label: &str, text: &mut String, hint: String) {
     ui.label(label);
-    ui.add(
+    // what is no number is said so (the CRTC's value, the hint, is used meanwhile)
+    let wrong = !text.trim().is_empty() && number(text).is_none();
+    let response = ui.add(
         egui::TextEdit::singleline(text)
             .hint_text(hint)
-            .desired_width(56.0),
+            .desired_width(56.0)
+            .text_color_opt(wrong.then(|| ui.visuals().error_fg_color)),
     );
+    if wrong {
+        response.on_hover_text("Not a number: the CRTC's value is used");
+    }
 }
 
 fn number(text: &str) -> Option<u16> {
@@ -153,6 +163,20 @@ pub fn show(ui: &mut egui::Ui, mb: &Motherboard, state: &mut ScreenState) {
             .map(|ink| ink.hardware_number() & 0x1f)
             .collect(),
     };
+    // made again only when what it shows changed (a machine paused: the same picture)
+    let key = {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        (&memory, &pens, start, width, lines, row_height, mode, state.linear, state.overrides)
+            .hash(&mut hasher);
+        if let Some(video) = plus {
+            for pen in 0..17 {
+                super::chips::rgb_color(video.rgb(pen)).to_array().hash(&mut hasher);
+            }
+        }
+        hasher.finish()
+    };
+    if state.texture.is_none() || state.drawn.map(|(drawn, _)| drawn) != Some(key) {
     let palette =
         cpclib_dap::inspect::palette_from_raw_ga(&pens.try_into().expect("16 pens and the border"));
     let encoding = if state.linear {
@@ -183,6 +207,7 @@ pub fn show(ui: &mut egui::Ui, mb: &Motherboard, state: &mut ScreenState) {
         Ok(matrix) => matrix,
         Err(error) => {
             ui.colored_label(ui.visuals().error_fg_color, error);
+            state.drawn = None;
             return;
         }
     };
@@ -211,18 +236,17 @@ pub fn show(ui: &mut egui::Ui, mb: &Motherboard, state: &mut ScreenState) {
     }
     let (w, h) = (picture.width() as usize, picture.height() as usize);
     let image = egui::ColorImage::from_rgb([w, h], picture.as_raw());
-    let texture = match &mut state.texture {
-        Some(texture) => {
-            texture.set(image, egui::TextureOptions::NEAREST);
-            texture.clone()
-        }
+    match &mut state.texture {
+        Some(texture) => texture.set(image, egui::TextureOptions::NEAREST),
         None => {
-            let texture =
-                ui.ctx()
-                    .load_texture("screen-memory", image, egui::TextureOptions::NEAREST);
-            state.texture = Some(texture.clone());
-            texture
+            state.texture =
+                Some(ui.ctx().load_texture("screen-memory", image, egui::TextureOptions::NEAREST));
         }
+    }
+    state.drawn = Some((key, [w, h]));
+    }
+    let (Some(texture), Some((_, [w, h]))) = (state.texture.clone(), state.drawn) else {
+        return;
     };
     let response = ui.add(egui::Image::new(&texture).sense(egui::Sense::hover()));
     // the byte under the pointer

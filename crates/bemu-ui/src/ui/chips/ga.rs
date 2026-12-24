@@ -66,7 +66,8 @@ fn ga_inks(ui: &mut egui::Ui, mb: &Motherboard, bus: &mut CommandBus) {
                         heat.heat(index),
                     ));
                     let tooltip = format!(
-                        "pen {index}: ink {} (hardware &{:02X})",
+                        "{}: ink {} (hardware &{:02X})",
+                        if index == 16 { "border".to_owned() } else { format!("pen {index}") },
                         ink.number(),
                         ink.hardware_number()
                     );

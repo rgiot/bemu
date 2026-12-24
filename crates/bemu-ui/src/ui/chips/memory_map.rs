@@ -130,21 +130,27 @@ pub(crate) fn memory_map(ui: &mut egui::Ui, mb: &Motherboard) {
                             egui::Color32::WHITE
                         },
                     );
-                    let bytes: Vec<u8> = (0..0x400u16)
-                        .filter_map(|offset| mb.read_cartridge_byte(page, offset))
-                        .collect();
-                    let name = rom_name(&bytes)
-                        .unwrap_or_else(|| crate::ui::paging::cartridge_page_name(mb, page));
-                    response.on_hover_text(if role.is_empty() {
-                        format!("page {page}: {name}")
-                    } else {
-                        format!("page {page}: {name} ({role})")
+                    // (its name is read when it is asked: not 32 pages a frame)
+                    response.on_hover_ui(|ui| {
+                        let bytes: Vec<u8> = (0..0x400u16)
+                            .filter_map(|offset| mb.read_cartridge_byte(page, offset))
+                            .collect();
+                        let name = rom_name(&bytes)
+                            .unwrap_or_else(|| crate::ui::paging::cartridge_page_name(mb, page));
+                        ui.label(if role.is_empty() {
+                            format!("page {page}: {name}")
+                        } else {
+                            format!("page {page}: {name} ({role})")
+                        });
                     });
                     if page % 8 == 7 {
                         ui.end_row();
                     }
                 }
             });
+        if cartridge.page_count() > 32 {
+            ui.weak(format!("{} more pages", cartridge.page_count() - 32));
+        }
     }
     ui.strong("ROMs");
     egui::Grid::new("memmap-roms").striped(true).show(ui, |ui| {
