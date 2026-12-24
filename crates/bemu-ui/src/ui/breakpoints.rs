@@ -216,22 +216,50 @@ impl Manager {
     fn apply(&mut self, preset: &Preset) {
         self.clear();
         for (key, value) in preset.1 {
-            let value = (*value).to_owned();
-            match *key {
-                "address" => self.address = value,
-                "mask" => self.mask = value,
-                "size" => self.size = value,
-                "value" => self.value = value,
-                "valmask" => self.valmask = value,
-                "condition" => self.condition = value,
-                "name" => self.name = value,
-                "line" => self.line = value,
-                "nop" => self.nop = value,
-                "access" => {
-                    self.access = ACCESSES.iter().position(|(a, _)| *a == value).unwrap_or(0)
-                }
-                _ => {}
+            self.set(key, value);
+        }
+    }
+
+    /// The form being filled, for a workspace: what [`Manager::form`] gives the manager.
+    pub(crate) fn save(&self) -> Value {
+        self.form()
+    }
+
+    /// The form from a workspace.
+    pub(crate) fn load(&mut self, saved: &Value) {
+        let Some(fields) = saved.as_object() else { return };
+        let kind = saved["kind"].as_str();
+        let Some((tab, _)) = Tab::ALL.into_iter().find(|(tab, _)| Some(tab.kind()) == kind) else {
+            return;
+        };
+        self.tab = tab;
+        self.clear();
+        for (key, value) in fields {
+            if let Some(value) = value.as_str() {
+                self.set(key, value);
             }
+        }
+    }
+
+    /// A field of the form by its name in [`Manager::form`].
+    fn set(&mut self, key: &str, value: &str) {
+        let value = value.to_owned();
+        match key {
+            "address" => self.address = value,
+            "mask" => self.mask = value,
+            "size" => self.size = value,
+            "value" => self.value = value,
+            "valmask" => self.valmask = value,
+            "condition" => self.condition = value,
+            "name" => self.name = value,
+            "line" => self.line = value,
+            "nop" => self.nop = value,
+            "access" => {
+                self.access = ACCESSES.iter().position(|(a, _)| *a == value).unwrap_or(0)
+            }
+            "step" => self.step = value,
+            "mode" => self.watch = value == "watch",
+            _ => {}
         }
     }
 
@@ -483,6 +511,14 @@ mod test {
                 &json!("w")
             )
         );
+
+        // the form filled comes back from a workspace as it was
+        let mut restored = Manager::default();
+        restored.load(&manager.save());
+        assert!(restored.tab == Tab::Io);
+        assert_eq!(restored.form(), manager.form());
+        restored.load(&json!("not a form"));
+        assert_eq!(restored.form(), manager.form());
 
         manager.tab = Tab::Raster;
         manager.apply(&RASTER[1]);

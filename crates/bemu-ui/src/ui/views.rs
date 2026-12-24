@@ -1182,7 +1182,34 @@ pub(super) fn beam(ui: &mut egui::Ui, cx: &mut Cx) {
     super::widgets::raw_section(ui, target, &["beam", "state"]);
 }
 
-pub(super) fn history(ui: &mut egui::Ui, cx: &mut Cx) {
+/// The instructions run: the loops opened by a click (by their first T-state), and where the
+/// machine was when "the machine is here" was last brought into view.
+#[derive(Default)]
+pub(super) struct History {
+    opened: std::collections::BTreeSet<usize>,
+    here: Option<usize>,
+}
+
+impl ViewWindow for History {
+    fn save(&self) -> serde_json::Value {
+        serde_json::json!({ "opened": self.opened })
+    }
+    fn load(&mut self, saved: &serde_json::Value) {
+        if let Some(opened) = saved["opened"].as_array() {
+            self.opened = opened.iter().filter_map(|t| t.as_u64()).map(|t| t as usize).collect();
+        }
+    }
+    fn ui(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {
+        history(ui, cx, &mut self.opened, &mut self.here);
+    }
+}
+
+fn history(
+    ui: &mut egui::Ui,
+    cx: &mut Cx,
+    opened: &mut std::collections::BTreeSet<usize>,
+    here_seen: &mut Option<usize>,
+) {
     let (target, bus, links) = cx.parts();
     let Some(debugger) = target.debugger() else {
         ui.label("No debugger");
@@ -1269,9 +1296,6 @@ pub(super) fn history(ui: &mut egui::Ui, cx: &mut Cx) {
         .stick_to_bottom(future.is_empty())
         .show(ui, |ui| {
             // the loops folded, those opened by a click kept open (by their first T-state)
-            let opened_id = ui.scope_id().with("history-loops-open");
-            let mut opened: std::collections::BTreeSet<usize> =
-                ui.ctx().data(|data| data.get_temp(opened_id)).unwrap_or_default();
             let mut rows = |ui: &mut egui::Ui, entries: &[bemu_commands::debugger::RanInstruction], ahead: bool, links: &mut Vec<_>, bus: &mut CommandBus| {
                 let pcs: Vec<u16> = entries.iter().map(|entry| entry.pc).collect();
                 let mut loops = super::loops::find(&pcs).into_iter().peekable();
@@ -1324,16 +1348,17 @@ pub(super) fn history(ui: &mut egui::Ui, cx: &mut Cx) {
                 if !future.is_empty() {
                     let here = ui.strong("— the machine is here —");
                     // brought into view when the machine moved, not each frame (it scrolls)
-                    let seen = ui.scope_id().with("history-here");
-                    if ui.ctx().data(|data| data.get_temp::<usize>(seen)) != Some(now) {
+                    if *here_seen != Some(now) {
                         here.scroll_to_me(Some(egui::Align::Center));
-                        ui.ctx().data_mut(|data| data.insert_temp(seen, now));
+                        *here_seen = Some(now);
                     }
                     ui.end_row();
                     rows(ui, &future, true, links, bus);
                 }
             });
-            ui.ctx().data_mut(|data| data.insert_temp(opened_id, opened));
+            // (a loop that left the history is forgotten)
+            let oldest = history.first().or(future.first()).map_or(usize::MAX, |entry| entry.start);
+            opened.retain(|start| *start >= oldest);
         });
 }
 
@@ -1463,6 +1488,12 @@ pub(super) struct Breakpoints {
 }
 
 impl ViewWindow for Breakpoints {
+    fn save(&self) -> serde_json::Value {
+        self.manager.save()
+    }
+    fn load(&mut self, saved: &serde_json::Value) {
+        self.manager.load(saved);
+    }
     fn ui(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {
         let (target, bus, _) = cx.parts();
         let mb = target.motherboard();

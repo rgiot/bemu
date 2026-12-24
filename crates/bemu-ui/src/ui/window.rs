@@ -140,7 +140,7 @@ pub(crate) fn new_window(view: View, copy: u8) -> Box<dyn ViewWindow> {
         View::Fdc => Box::<views::Fdc>::default(),
         View::MemoryMap => plain(views::memory_map),
         View::Beam => plain(views::beam),
-        View::History => plain(views::history),
+        View::History => Box::<views::History>::default(),
         View::Shortcuts => plain(views::shortcuts),
         View::About => plain(views::about),
         View::Licences => Box::<super::licences::Licences>::default(),

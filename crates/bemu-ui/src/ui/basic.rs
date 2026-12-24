@@ -225,6 +225,8 @@ pub(super) struct BasicWindow {
     bytes_open: std::collections::HashSet<u16>,
     /// The statement under the pointer (its address), its bytes lit.
     hovered: Option<u16>,
+    /// The line to go to comes from a workspace: it is looked for in the program now in memory.
+    find_restored: bool,
     /// No arrows for the jumps and loops.
     no_arrows: bool,
     /// The loops' returns, the current statement and the recent assignments not shown.
@@ -240,6 +242,28 @@ const BYTES_FOLDED: usize = 6;
 const BYTES_SHOWN: u16 = 256;
 
 impl ViewWindow for BasicWindow {
+    fn save(&self) -> serde_json::Value {
+        serde_json::json!({
+            "details": self.details,
+            "find": self.find,
+            "no_bytes": self.no_bytes,
+            "no_arrows": self.no_arrows,
+            "no_returns": self.no_returns,
+        })
+    }
+    fn load(&mut self, saved: &serde_json::Value) {
+        let switch = |key: &str, now: bool| saved[key].as_bool().unwrap_or(now);
+        self.details = switch("details", self.details);
+        self.no_bytes = switch("no_bytes", self.no_bytes);
+        self.no_arrows = switch("no_arrows", self.no_arrows);
+        self.no_returns = switch("no_returns", self.no_returns);
+        if let Some(find) = saved["find"].as_str() {
+            self.find = find.to_owned();
+            // (its line is found again in the program then in memory)
+            self.find_line = None;
+            self.find_restored = true;
+        }
+    }
     fn ui(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {
         let (target, bus, _) = cx.parts();
         if !self.no_returns {
@@ -365,7 +389,7 @@ impl ViewWindow for BasicWindow {
                 valid,
                 "Not a line number, or no line of the program from it on",
             );
-            if field.changed() {
+            if field.changed() || std::mem::take(&mut self.find_restored) {
                 self.find_line = found(&self.find);
             }
             let lines_bp = debugger.basic_line_breakpoints();
@@ -1055,6 +1079,15 @@ fn defaults_text(defaults: &str) -> String {
 }
 
 impl ViewWindow for BasicVariablesWindow {
+    fn save(&self) -> serde_json::Value {
+        serde_json::json!({ "filter": self.filter, "no_heat": self.no_heat })
+    }
+    fn load(&mut self, saved: &serde_json::Value) {
+        if let Some(filter) = saved["filter"].as_str() {
+            self.filter = filter.to_owned();
+        }
+        self.no_heat = saved["no_heat"].as_bool().unwrap_or(self.no_heat);
+    }
     fn ui(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {
         let mb = cx.target.motherboard();
         let vars = bemu_basic::basic_vars::all(mb, ELEMENTS_SHOWN);
@@ -1157,6 +1190,30 @@ impl ViewWindow for BasicVariablesWindow {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The options of the BASIC windows come back from a workspace; what it does not hold
+    /// stays as it is.
+    #[test]
+    fn the_options_come_back_from_a_workspace() {
+        let window = BasicWindow {
+            details: true,
+            find: "100".to_owned(),
+            no_bytes: true,
+            no_returns: true,
+            ..Default::default()
+        };
+        let mut restored = BasicWindow::default();
+        restored.load(&window.save());
+        assert!(restored.details && restored.no_bytes && restored.no_returns && !restored.no_arrows);
+        assert_eq!(restored.find, "100");
+        restored.load(&serde_json::Value::Null);
+        assert!(restored.details && restored.no_bytes);
+
+        let variables = BasicVariablesWindow { filter: "a$".to_owned(), no_heat: true, ..Default::default() };
+        let mut restored = BasicVariablesWindow::default();
+        restored.load(&variables.save());
+        assert_eq!((restored.filter.as_str(), restored.no_heat), ("a$", true));
+    }
 
     #[test]
     fn defaults_are_written_as_ranges() {

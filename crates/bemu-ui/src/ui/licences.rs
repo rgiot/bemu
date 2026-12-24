@@ -119,6 +119,14 @@ pub struct Licences {
 }
 
 impl ViewWindow for Licences {
+    fn save(&self) -> serde_json::Value {
+        serde_json::Value::String(self.filter.clone())
+    }
+    fn load(&mut self, saved: &serde_json::Value) {
+        if let Some(filter) = saved.as_str() {
+            self.filter = filter.to_owned();
+        }
+    }
     fn ui(&mut self, ui: &mut egui::Ui, _: &mut Cx) {
         ui.label(BUILD_LICENCE);
         ui.horizontal(|ui| {

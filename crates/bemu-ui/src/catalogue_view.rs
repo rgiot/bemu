@@ -788,6 +788,25 @@ fn finish(shared: &Mutex<Shared>, id: u64, result: Result<Resolved, String>) {
 }
 
 impl ViewWindow for CatalogueView {
+    fn save(&self) -> serde_json::Value {
+        serde_json::json!({ "text": self.query.text, "fields": self.query.fields })
+    }
+    fn load(&mut self, saved: &serde_json::Value) {
+        if let Some(text) = saved["text"].as_str() {
+            self.query.text = text.to_owned();
+        }
+        // (the fields the catalogue has now: a choice it no longer offers is left as it is)
+        for field in &self.fields {
+            let Some(value) = saved["fields"][field.key].as_str() else { continue };
+            let offered = match &field.kind {
+                FieldKind::Choice(values) => values.iter().any(|(known, _)| *known == value),
+                _ => true,
+            };
+            if offered {
+                self.query.fields.insert(field.key.to_owned(), value.to_owned());
+            }
+        }
+    }
     fn ui(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {
         let ctx = ui.ctx().clone();
         self.autorun = cx.target.settings().is_none_or(|settings| settings.autorun);
