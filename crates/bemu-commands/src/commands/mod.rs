@@ -138,6 +138,7 @@ impl CommandSpec {
 pub fn file_picker(id: &str) -> Option<&'static [&'static str]> {
     const DISCS: &[&str] = &["dsk", "hfe", "zip", "7z", "rar", "gz"];
     const ROMS: &[&str] = &["rom", "bin"];
+    const SOURCES: &[&str] = execute::SOURCES;
     Some(match id {
         "drive-a-select-disc" | "drive-a-insert-no-autorun" | "drive-b-select-disc" | "tools-disc-catalog" => DISCS,
         "tools-disc-convert" => &["dsk", "hfe"],
@@ -145,10 +146,11 @@ pub fn file_picker(id: &str) -> Option<&'static [&'static str]> {
         "albireo-select-path" => &["img", "ima", "bin", "fat"],
         "snapshot-load" | "compare-file-a" | "compare-file-b" => &["sna"],
         // any file: the header tells whether it is one
-        "load-file" | "run-file" | "file-open" | "drive-a-import-file" | "drive-b-import-file" => &[],
+        "load-file" | "run-file" | "program-put" | "program-start" | "memory-block-load" | "file-open" | "drive-a-import-file" | "drive-b-import-file" => &[],
         "music-open" => execute::open::SONGS,
         "config-load" => &["json"],
         "csl-load" => &["csl"],
+        "assembler-open" => SOURCES,
         "symbols-load" => &["sym", "lst", "txt", "asm"],
         "printer-select-rom" | "m4-select-rom" => ROMS,
         "willy-s2p-select-soundfont" => &["sf2"],
@@ -159,8 +161,11 @@ pub fn file_picker(id: &str) -> Option<&'static [&'static str]> {
 }
 
 /// Whether the command `id` does not exist in this build, so that no menu, nor the palette, shows it
-/// (the online catalogues are not on the web, nor without the `databases` feature).
+/// (the online catalogues and the assemblers are not on the web, nor without their feature).
 pub fn absent(id: &str) -> bool {
+    if matches!(id, "view-assembler" | "assembler-open" | "assembler-save") {
+        return !cfg!(all(feature = "assembler", not(target_arch = "wasm32")));
+    }
     matches!(id, "demozoo-open" | "pouet-open" | "cpc-power-open" | "cpc-rulez-open")
         && !cfg!(all(feature = "databases", feature = "gui", not(target_arch = "wasm32")))
 }

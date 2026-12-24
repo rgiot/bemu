@@ -3,12 +3,13 @@
 //! CHIPNSFX and YM tools are downloaded the first time they are needed), which is put in memory and
 //! started. The program kills the firmware: it runs whatever the machine was doing.
 
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use camino::Utf8PathBuf;
-use cpclib_bndbuild::event::{BndBuilderEvent, BndBuilderObserver};
 use cpclib_bndbuild::pipeline::music_run::{build_music, MusicOptions};
 use cpclib_bndbuild::pipeline::{song_metadata, SongMetadata};
+
+use crate::tool_output::Output;
 
 /// The songs' extensions, lower case (cpclib-bndbuild's): Arkos Tracker's (`aks`, and the formats it
 /// imports: `sks`, `128`, `vt2`, `wyz`), CHIPNSFX's `chp`, YM's `ym`.
@@ -95,40 +96,6 @@ fn camino_tempfile_dir() -> Result<Utf8PathBuf, String> {
     ));
     std::fs::create_dir_all(&base).map_err(|e| format!("{}: {e}", base.display()))?;
     Utf8PathBuf::from_path_buf(base).map_err(|base| format!("{}: not a UTF-8 path", base.display()))
-}
-
-/// What the tools print, kept to say why a song could not be made.
-#[derive(Debug, Default)]
-struct Output(Mutex<Vec<String>>);
-
-impl Output {
-    fn lines(&self) -> Vec<String> {
-        self.0.lock().map(|lines| lines.clone()).unwrap_or_default()
-    }
-
-    fn push(&self, text: &str) {
-        if let Ok(mut lines) = self.0.lock() {
-            lines.extend(
-                text.lines()
-                    .filter(|l| !l.trim().is_empty())
-                    .map(str::to_owned),
-            );
-        }
-    }
-}
-
-impl cpclib_bndbuild::cpclib_common::event::EventObserver for Output {
-    fn emit_stdout(&self, s: &str) {
-        self.push(s);
-    }
-
-    fn emit_stderr(&self, s: &str) {
-        self.push(s);
-    }
-}
-
-impl BndBuilderObserver for Output {
-    fn update(&self, _event: BndBuilderEvent) {}
 }
 
 #[cfg(test)]

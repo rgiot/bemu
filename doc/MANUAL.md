@@ -338,6 +338,27 @@ or a word, lit when it changed lately. "Stop" on an address stops the machine wh
 changes: a write breakpoint whose condition is `VALUE <> OLDVALUE` (`OLDVALUE`, the byte a write
 replaced, is bemu's addition to ACE's language). The watches come back at the next session.
 
+The Assembler window (Debug > Code and memory > Assembler, desktop only) puts a source typed or
+read from a file in the machine's memory. The assembler is chosen among those of bndbuild: basm is
+built in, the others (rasm, sjasmplus, vasm...) are downloaded the first time, and compiled for some.
+"Assemble" writes the program at its first `ORG`, or at the address given; "Run" starts it too, at
+its `RUN` address or its first byte, "Reset first" on a machine that has just booted. "Symbols" gives
+its labels to the debugger. A message that names a line leads to it when clicked. The text comes back
+at the next session, saved in a file or not. Orgams sources are not assembled here.
+
+The Find and blocks window (Debug > Code and memory > Find and blocks) looks for bytes in the 64K as a
+paging shows them: `3E ?? CD`, `??` being any byte; a word after `&`, its low byte first (`&BB5A`);
+a text between quotes, in any case or whatever its bit 7. Each place found opens in the Memory or
+Disassembly window. The same window has the block of memory of Debug > Memory block: its bounds
+(`&4000 &7FFF`, or `&4000 +&100`), then fill, copy, compare, load, save, or save as a source with
+the known symbols as labels. A block is read as the CPU reads it, ROMs included, and written in the RAM.
+
+The Screen memory window (Debug > Code and memory > Screen memory) draws the memory as graphics: the screen by default, following the
+CRTC and the Gate Array, or any address, width, mode, paging and order of the bytes (the CRTC's, by
+lines, zig-zag, by columns) for the sprites. The picture fits the window or is zoomed, with a grid of
+its bytes and character rows. A rectangle dragged on it is what "Save picture" (PNG), "Save bytes"
+and "Copy as db" take; without one, all of it.
+
 The FDC window draws each disc as the drive turns it, the way C64 tools draw a 1541 disc: its
 tracks as rings (track 0 outside), each sector an arc where it lies on its track (from an HFE's
 timings, else from MFM's layout), its ID field in cyan then its data coloured by what it is

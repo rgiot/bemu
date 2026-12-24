@@ -3,6 +3,9 @@
 
 use super::*;
 
+/// The sources the Assembler window reads.
+pub(crate) const SOURCES: &[&str] = &["asm", "z80", "s", "a80", "txt", "i"];
+
 /// Run `command` if it is one of this area's ([`elsewhere`] otherwise).
 pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandResult {
     let id = command.id;
@@ -184,6 +187,52 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
                 .map_or(name.clone(), |file| file.to_string_lossy().into_owned());
             let side = u8::from(id == "compare-file-b");
             host(target, HostRequest::Compare { side, name, sna })
+        }
+        "assembler-open" => {
+            let arg = arg!(command, "A source to assemble", ArgKind::OpenFile(SOURCES));
+            let (name, bytes) = arg.bytes()?;
+            let file = match &arg {
+                Arg::Path(path) => path.clone(),
+                _ => name.into(),
+            };
+            let text = String::from_utf8_lossy(&bytes).into_owned();
+            host(target, HostRequest::OpenSource { file, text })
+        }
+        "assembler-save" => {
+            let arg = arg!(command, "Save the source", ArgKind::SaveFile(SOURCES, "source.asm"));
+            save_from(target, View::Assembler, "assembler-save", &arg)
+        }
+        "screen-save-picture" => {
+            let arg = arg!(command, "Save the picture of the Screen memory window", ArgKind::SaveFile(&["png"], "screen.png"));
+            save_from(target, View::Screen, "screen-save-picture", &arg)
+        }
+        "screen-save-bytes" => {
+            let arg = arg!(command, "Save the bytes of the Screen memory window", ArgKind::SaveFile(&["bin"], "screen.bin"));
+            save_from(target, View::Screen, "screen-save-bytes", &arg)
+        }
+        "file-write" => match &command.arg {
+            Some(Arg::Bytes { name, data }) => {
+                let (name, data) = (name.clone(), data.clone());
+                target.request(HostRequest::SaveFile { name, data })?;
+                Ok(Outcome::Done(None))
+            }
+            _ => Err(CommandError::Invalid("the bytes to write are missing".into())),
+        },
+        "program-put" | "program-start" => {
+            let arg = arg!(command, "An AMSDOS binary to put in memory", ArgKind::OpenFile(&[]));
+            let (name, bytes) = arg.bytes()?;
+            let program = bemu_firmware::amsdos_file::parse(&bytes).map_err(|e| failed(format!("{name}: {e}")))?;
+            if id == "program-start" {
+                start_program(target, program, true)?;
+            } else {
+                program.check(target.motherboard()).map_err(CommandError::Invalid)?;
+                program.load(target.motherboard_mut()).map_err(failed)?;
+            }
+            said(if id == "program-start" {
+                format!("{name}: started")
+            } else {
+                format!("{name}: in memory")
+            })
         }
         "snapshot-load" => {
             let arg = arg!(
@@ -460,6 +509,11 @@ pub(super) fn start_program(
     )
 }
 
+/// What the command `id` saves of a window, written to the file asked.
+fn save_from(target: &mut dyn CommandTarget, view: View, id: &'static str, arg: &Arg) -> CommandResult {
+    host(target, HostRequest::SaveFrom { view, id, file: arg.text().into() })
+}
+
 /// How `id` shows, if it is one of this area's.
 #[allow(unused_variables)]
 pub(super) fn state(id: &str, cx: &StateCx) -> Option<CommandState> {
@@ -544,6 +598,22 @@ pub(super) fn state(id: &str, cx: &StateCx) -> Option<CommandState> {
         ),
         "tools-disc-catalog" => CommandState::enabled(true),
         "tools-disc-convert" => CommandState::enabled(true),
+        "assembler-open" => CommandState::enabled(target.can(&HostRequest::OpenSource {
+            file: PathBuf::new(),
+            text: String::new(),
+        })),
+        "assembler-save" | "screen-save-picture" | "screen-save-bytes" => {
+            CommandState::enabled(target.can(&HostRequest::SaveFrom {
+                view: View::Screen,
+                id: "",
+                file: PathBuf::new(),
+            }))
+        }
+        "file-write" => CommandState::enabled(target.can(&HostRequest::SaveFile {
+            name: String::new(),
+            data: Vec::new(),
+        })),
+        "program-put" | "program-start" => CommandState::enabled(true),
         "compare-file-a" | "compare-file-b" => CommandState::enabled(target.can(&HostRequest::Compare {
             side: 0,
             name: String::new(),

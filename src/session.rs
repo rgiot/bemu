@@ -167,6 +167,8 @@ impl CommandTarget for Core<'_> {
             | HostRequest::OpenAt(..)
             | HostRequest::ShowText { .. }
             | HostRequest::Compare { .. }
+            | HostRequest::OpenSource { .. }
+            | HostRequest::SaveFrom { .. }
             | HostRequest::OpenUrl(_)
             | HostRequest::CopyScreenshot
             | HostRequest::PasteClipboard => self.gui,

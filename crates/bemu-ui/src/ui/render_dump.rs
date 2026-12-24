@@ -160,6 +160,23 @@ fn render_dump_on() {
         .unwrap_or([900.0, 760.0]);
     let mut gui = Gui::new();
     dump(&dir, "disassembly", &mut gui, View::Disassembly, &target, size);
+    // the memory looked at: a search, the picture with some of it chosen, a source assembled
+    gui.windows.get(ViewKey::of(View::Find)).load(&serde_json::json!({
+        "pattern": "\"basic\"", "options": { "any_case": true, "any_bit7": true },
+    }));
+    gui.handle(&HostRequest::OpenAt(View::Find, "\"basic\"".into()));
+    dump(&dir, "find", &mut gui, View::Find, &target, [760.0, 520.0]);
+    gui.windows.get(ViewKey::of(View::Screen)).load(&serde_json::json!({ "grid": true }));
+    dump(&dir, "screen", &mut gui, View::Screen, &target, [700.0, 640.0]);
+    #[cfg(feature = "assembler")]
+    {
+        gui.handle(&HostRequest::OpenSource {
+            file: "hello.asm".into(),
+            text: "\torg &4000\nstart\n\tld a,'!'\n\tcall &BB5A\n\tret\n\n\tjp nowhere\n".into(),
+        });
+        gui.windows.assembler().assemble_now(&gui.ctx.clone());
+        dump_after(&dir, "assembler", &mut gui, View::Assembler, &target, [760.0, 620.0], std::time::Duration::from_secs(3));
+    }
     // windows docked: two groups of tabs, one above the other, beside the picture
     let mut target = target;
     for theme in [commands::Theme::Dark, commands::Theme::Light] {

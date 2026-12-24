@@ -45,8 +45,10 @@ ureq = { version = "2.12", default-features = false, features = ["tls", "native-
 # lossless WebP, still or animated (the CSL screenshots), through libwebp
 webp-animation = "0.10"
 # songs (Arkos Tracker, CHIPNSFX, YM) made into a player program, as cpclib-vscode plays them
-# (music)
-cpclib-bndbuild = { path = "../../../rust.cpcdemotools/cpclib-bndbuild", default-features = false, features = ["fap"], optional = true }
+# (music), and the assemblers it drives (assembler)
+cpclib-bndbuild = { path = "../../../rust.cpcdemotools/cpclib-bndbuild", default-features = false, features = ["fap", "vasm"], optional = true }
+# the trait its runners are driven by
+cpclib-runner = { path = "../../../rust.cpcdemotools/cpclib-runner", default-features = false, optional = true }
 camino = { version = "1", optional = true }
 
 [dev-dependencies]
@@ -75,7 +77,12 @@ os-symbos = ["bemu-base/os-symbos", "dep:zip", "dep:ureq"]
 app-orgams = ["bemu-base/app-orgams"]
 # the songs a player program is made of (cpclib-bndbuild: Arkos Tracker 3, CHIPNSFX, the YM
 # players, downloaded the first time they are needed); not in a web page
-music = ["dep:cpclib-bndbuild", "dep:camino"]
+music = ["bndbuild"]
+# the Assembler window: any assembler cpclib-bndbuild drives (basm in the program, the others
+# downloaded the first time they are used); not in a web page
+assembler = ["bndbuild", "dep:cpclib-runner", "gui"]
+# cpclib-bndbuild, for the two above
+bndbuild = ["dep:cpclib-bndbuild", "dep:camino"]
 # what the program is built with, which some commands depend on: the CRT on the GPU, the
 # interface, the online catalogues
 crt-gpu = ["bemu-display/crt-gpu"]

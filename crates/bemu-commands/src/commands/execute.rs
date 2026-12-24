@@ -765,6 +765,8 @@ mod devices;
 mod disc_editor;
 mod machine;
 mod media;
+pub(crate) use media::SOURCES;
+mod memory;
 mod sound_video;
 mod tools;
 mod demozoo;
@@ -775,6 +777,7 @@ type AreaState = fn(&str, &StateCx) -> Option<CommandState>;
 
 const AREA_RUNS: &[AreaRun] = &[
     media::run,
+    memory::run,
     disc_editor::run,
     #[cfg(feature = "debug")]
     debug::run,
@@ -788,6 +791,7 @@ const AREA_RUNS: &[AreaRun] = &[
 
 const AREA_STATES: &[AreaState] = &[
     media::state,
+    memory::state,
     disc_editor::state,
     #[cfg(feature = "debug")]
     debug::state,

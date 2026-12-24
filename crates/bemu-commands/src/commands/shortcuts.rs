@@ -426,7 +426,7 @@ mod tests {
         assert_eq!(modifier.take(pressed("Q", Some('@')), &shortcuts), Taken::Character('@'));
         // a character the CPC has not leaves its key to the shortcut, and is typed without one
         assert_eq!(modifier.take(pressed("P", Some('π')), &shortcuts), Taken::Chord(chord("Emu+P")));
-        assert_eq!(modifier.take(pressed("E", Some('€')), &shortcuts), Taken::Character('€'));
+        assert_eq!(modifier.take(pressed("J", Some('€')), &shortcuts), Taken::Character('€'));
         assert_eq!(modifier.take(pressed("X", Some('x')), &shortcuts), Taken::Dropped);
         assert!(!modifier.release(), "not alone");
         modifier.press();

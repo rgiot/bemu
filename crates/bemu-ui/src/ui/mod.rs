@@ -16,7 +16,10 @@ mod basic_changes;
 mod breakpoints;
 mod chips;
 mod code_views;
+#[cfg(all(feature = "assembler", not(target_arch = "wasm32")))]
+mod assembler;
 mod compare;
+mod find;
 mod csl_log;
 mod catart;
 mod disc;
@@ -150,6 +153,8 @@ pub struct Gui {
     /// (line, NOP), from the host ([`Gui::beam_hovered`], [`Gui::beam_picked`]).
     beam_hovered: Option<(usize, usize)>,
     beam_picked: Option<(usize, usize)>,
+    /// What the windows save (the file, its bytes), written by the host.
+    files: Vec<(String, Vec<u8>)>,
     /// The pointer's button that picked a beam position is still held: not the CPC's.
     pick_held: bool,
 }
@@ -302,6 +307,7 @@ impl Gui {
             drag_out: None,
             beam_hovered: None,
             beam_picked: None,
+            files: Vec::new(),
             pick_held: false,
         }
     }
@@ -611,6 +617,19 @@ impl Gui {
                 self.windows.compare().set_file(*side, name, sna);
                 true
             }
+            #[cfg(all(feature = "assembler", not(target_arch = "wasm32")))]
+            HostRequest::OpenSource { file, text } => {
+                self.open(ViewKey::of(View::Assembler));
+                self.windows.assembler().set_file(file, text.clone());
+                true
+            }
+            HostRequest::SaveFrom { view, id, file } => {
+                match self.windows.get(ViewKey::of(*view)).file(id, file) {
+                    Some(data) => self.files.push((file.display().to_string(), data)),
+                    None => self.notify("Nothing to save: open the window first", true),
+                }
+                true
+            }
             _ => false,
         }
     }
@@ -624,7 +643,9 @@ impl Gui {
                 | HostRequest::Arrange(_)
                 | HostRequest::ShowText { .. }
                 | HostRequest::Compare { .. }
-        )
+                | HostRequest::SaveFrom { .. }
+        ) || cfg!(all(feature = "assembler", not(target_arch = "wasm32")))
+            && matches!(request, HostRequest::OpenSource { .. })
     }
 
     /// The simulated joystick window's current state (stick + fire buttons).
@@ -791,6 +812,9 @@ impl Gui {
         apply_theme(&ctx, target);
         apply_shortcuts(&ctx, target);
         menu_keys::take(&ctx, &mut raw);
+        for (name, data) in self.files.drain(..) {
+            bus.push_with("file-write", Some(Arg::Bytes { name, data }));
+        }
         ctx.data_mut(|data| {
             data.remove::<FileTarget>(egui::Id::unique(HOVERED_FILE));
             data.remove::<FileTarget>(egui::Id::unique(SELECTED_FILE));
@@ -1673,6 +1697,35 @@ mod tests {
         gui.press(commands::Press::Modifier, &target, &mut bus);
         keys(&mut gui, &target, &mut bus, &[]);
         assert!(!gui.wants_keyboard());
+    }
+
+    /// The Assembler window: its source assembled, put in the machine, its symbols known.
+    #[cfg(feature = "assembler")]
+    #[test]
+    fn a_source_is_assembled_into_the_machine() {
+        let mut target = Target(
+            Motherboard::default(),
+            bemu_commands::commands::debugger(),
+            HostSettings::default(),
+        );
+        let mut bus = CommandBus::default();
+        let mut gui = Gui::new();
+        let key = ViewKey::of(View::Assembler);
+        let text = " org &8000\nhere\n ld a,&12\n ret\n";
+        gui.handle(&HostRequest::OpenSource { file: "a.asm".into(), text: text.into() });
+        frame(&mut gui, &target, &mut bus, 0.0);
+        gui.windows.assembler().assemble_now(&gui.ctx);
+        let mut time = 0.1;
+        while target.0.read_byte(0x8001) != 0x12 && time < 30.0 {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            time += 0.02;
+            frame(&mut gui, &target, &mut bus, time);
+            bus.run(&mut target);
+        }
+        assert_eq!([0x8000, 0x8001, 0x8002].map(|at| target.0.read_byte(at)), [0x3e, 0x12, 0xc9]);
+        assert_eq!(target.1.symbols().address_of("here"), Some(0x8000));
+        let saved = gui.windows.get(key).save();
+        assert_eq!((saved["file"].as_str(), saved["text"].as_str()), (Some("a.asm"), None));
     }
 
     /// The Keyboard shortcuts window takes the next chord, whatever command has it.

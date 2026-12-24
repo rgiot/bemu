@@ -77,3 +77,5 @@ ext-willy = ["dep:bemu-ext-willy", "bemu-core/ext-willy"]
 native-dialogs = ["dep:rfd"]
 # the windows of the online catalogues
 databases = ["dep:cpclib-amstrad-database", "bemu-commands/databases"]
+# the Assembler window (not in a web page)
+assembler = ["bemu-commands/assembler"]

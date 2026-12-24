@@ -58,6 +58,10 @@ pub trait ViewWindow: Any {
     fn save(&self) -> serde_json::Value {
         serde_json::Value::Null
     }
+    /// What the command `id` saves of it (`None`: nothing to save), to be written to `file`.
+    fn file(&mut self, _id: &str, _file: &std::path::Path) -> Option<Vec<u8>> {
+        None
+    }
     /// Its settings from a workspace.
     fn load(&mut self, _saved: &serde_json::Value) {}
 }
@@ -123,7 +127,18 @@ impl ViewWindow for super::printer::PrinterWindow {
 
 impl ViewWindow for super::screen::ScreenState {
     fn ui(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {
-        super::screen::show(ui, cx.target.motherboard(), self);
+        super::screen::show(ui, cx.target, cx.bus, self);
+    }
+    fn file(&mut self, id: &str, _file: &std::path::Path) -> Option<Vec<u8>> {
+        super::screen::ScreenState::file(self, id)
+    }
+    fn save(&self) -> serde_json::Value {
+        serde_json::to_value(self).unwrap_or_default()
+    }
+    fn load(&mut self, saved: &serde_json::Value) {
+        if let Ok(saved) = serde::Deserialize::deserialize(saved) {
+            *self = saved;
+        }
     }
     fn forget_textures(&mut self) {
         self.forget_texture();
@@ -183,6 +198,9 @@ pub(crate) fn new_window(view: View, copy: u8) -> Box<dyn ViewWindow> {
         View::BasicVariables => Box::<super::basic::BasicVariablesWindow>::default(),
         View::Disc => Box::<super::disc::DiscWindow>::default(),
         View::Compare => Box::<super::compare::CompareWindow>::default(),
+        View::Find => Box::<super::find::FindWindow>::default(),
+        #[cfg(all(feature = "assembler", not(target_arch = "wasm32")))]
+        View::Assembler => Box::<super::assembler::AssemblerWindow>::default(),
         View::Disassembly => Box::new(Disassembly {
             id: format!("disassembly-{copy}"),
             window: DisassemblyWindow::default(),
@@ -256,6 +274,13 @@ impl Windows {
             .or_insert_with(|| new_window(View::Compare, 0))
             .as_mut();
         window.downcast_mut().expect("the Compare states window")
+    }
+
+    /// The Assembler window (made when it first opens).
+    #[cfg(all(feature = "assembler", not(target_arch = "wasm32")))]
+    pub(super) fn assembler(&mut self) -> &mut super::assembler::AssemblerWindow {
+        let window: &mut dyn Any = self.get(ViewKey::of(View::Assembler));
+        window.downcast_mut().expect("the Assembler window")
     }
 
     /// The settings of the windows made so far (open or closed since), for a workspace.

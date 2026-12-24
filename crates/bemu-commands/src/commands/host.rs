@@ -182,6 +182,34 @@ impl std::str::FromStr for TypingDelays {
 }
 
 /// What the host shows and plays, changed by the commands and applied by the host.
+/// A block of memory, its bounds in it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Block {
+    pub start: u16,
+    pub end: u16,
+}
+
+impl Block {
+    /// Its bytes (a block has one at least).
+    #[allow(clippy::len_without_is_empty)]
+    pub fn len(self) -> usize {
+        usize::from(self.end - self.start) + 1
+    }
+}
+
+impl Default for Block {
+    /// The screen.
+    fn default() -> Self {
+        Self { start: 0xc000, end: 0xffff }
+    }
+}
+
+impl std::fmt::Display for Block {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "&{:04X}-&{:04X}", self.start, self.end)
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct HostSettings {
     /// Paused, when there is no debugger to say it.
@@ -249,6 +277,8 @@ pub struct HostSettings {
     pub theme: Theme,
     /// The keyboard shortcuts of the commands.
     pub shortcuts: Shortcuts,
+    /// The block of memory the Debug > Memory block commands work on.
+    pub block: Block,
     /// The modified discs written back to their files.
     pub save_discs: bool,
     /// The files reloaded when they change.
@@ -366,6 +396,7 @@ impl Default for HostSettings {
             vhold: 0,
             ui_zoom: 1.0,
             theme: Theme::default(),
+            block: Block::default(),
             shortcuts: Shortcuts::default(),
             crt_gpu: true,
             crt_renderer: String::new(),
@@ -465,6 +496,10 @@ pub enum View {
     CpcRulez,
     /// Two states of the machine compared (now, a bookmark of its past, a snapshot file).
     Compare,
+    /// A source assembled into the machine's memory.
+    Assembler,
+    /// Bytes searched in the memory, and the block the commands work on.
+    Find,
 }
 
 /// What a [`View`] is: everything the menus, the interface and the hosts need to know of it.
@@ -515,7 +550,7 @@ impl ViewInfo {
 
 impl View {
     /// Every view, in the order of the Window menu.
-    pub const ALL: [View; 38] = [
+    pub const ALL: [View; 40] = [
         View::Z80,
         View::Stack,
         View::Crtc,
@@ -554,6 +589,8 @@ impl View {
         View::CpcPower,
         View::CpcRulez,
         View::Compare,
+        View::Assembler,
+        View::Find,
     ];
 
     pub const fn info(self) -> ViewInfo {
@@ -585,8 +622,10 @@ impl View {
             View::CslLog => I::debugger("view-csl-log", "CSL log"),
             View::Watch => I::debugger("view-watch", "Watch"),
             View::Asic => I::debugger("view-asic", "ASIC (CPC+)"),
-            View::Screen => I::debugger("view-screen", "Screen memory"),
+            View::Screen => I::debugger("view-screen", "Screen memory").resizable(700.0, 640.0),
             View::Compare => I::debugger("view-compare", "Compare states").resizable(760.0, 600.0),
+            View::Find => I::debugger("view-find", "Find and blocks").resizable(760.0, 520.0),
+            View::Assembler => I::debugger("view-assembler", "Assembler").resizable(760.0, 620.0),
             View::Palette => I::debugger("palette-open", "").not_debugger(),
             View::Preferences => I::debugger("preferences-open", "Preferences").not_debugger(),
             View::Shortcuts => I::debugger("help-shortcuts", "Keyboard shortcuts")
@@ -705,6 +744,14 @@ pub enum HostRequest {
         side: u8,
         name: String,
         sna: Vec<u8>,
+    },
+    /// Open a source (the text of a file) in the Assembler window.
+    OpenSource { file: PathBuf, text: String },
+    /// Write to `file` what the command `id` saves of a window: the window gives it.
+    SaveFrom {
+        view: View,
+        id: &'static str,
+        file: PathBuf,
     },
 }
 
