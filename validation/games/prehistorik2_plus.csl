@@ -1,0 +1,28 @@
+; Prehistorik II (Titus, 1993) on a CPC+: the disc's directory is protected, only DISC is listed.
+; RUN"DISC" loads it; its first screen asks to centre the picture (space), the second picks
+; the colour version (space: standard), the third the machine (down to the CPC+ version, space).
+csl_version 1.4
+cpc_model 4
+key_delay 70000 70000 400000
+reset
+wait 3000000
+disk_insert 'Prehistorik II (UK,F,G) (1993) [CPC CPC+] [Original].dsk'
+key_output 'RUN"DISC"\(RET)'
+wait 15000000
+screenshot_name 'prehistorik2_01_centre'
+screenshot
+key_output ' '
+wait 10000000
+screenshot_name 'prehistorik2_02_version'
+screenshot
+key_output ' '
+wait 15000000
+screenshot_name 'prehistorik2_03_machine'
+screenshot
+key_output '\(ARD) '
+wait 20000000
+screenshot_name 'prehistorik2_04'
+screenshot
+wait 20000000
+screenshot_name 'prehistorik2_05'
+screenshot

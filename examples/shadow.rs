@@ -1,7 +1,7 @@
 //! A CSL script run on two machines side by side, one stepped on the Gate Array's ticks (the
 //! reference), one at the precision of a NOP (the short cuts), and compared as they go: their
-//! state every `--chunk` T-states, their RAM and their picture at every frame. Stops on the
-//! first difference in the program, and says what differs.
+//! state every `--chunk` T-states, their RAM, their sound samples and their picture at every
+//! frame. Stops on the first difference in the program, and says what differs.
 //!
 //! ```text
 //! cargo run --release --example shadow -- <script.csl> [--crtc 0-4] [--model 6128plus]
@@ -33,6 +33,7 @@ use bemu::crtc::CrtcType;
 use bemu::csl_runner::{CslRunner, Progress};
 use bemu::motherboard::{CpcModel, MotherboardBuilder, Precision};
 use bemu::ga::{RgbLevels, Sync};
+use bemu::psg::AudioConfig;
 use std::time::Instant;
 
 fn main() {
@@ -83,6 +84,8 @@ fn main() {
         builder.set_precision(precision);
         runner.set_machine(builder);
         runner.start_file(&script).expect("the script starts");
+        // (it goes to the machines the script builds after this one)
+        runner.motherboard_mut().set_audio_output(Some(AudioConfig::stereo(44_100)));
         runner
     };
     let mut reference = runner(Precision::Ga, "ga");
@@ -92,6 +95,7 @@ fn main() {
     let (mut chunks, mut frames) = (0u64, 0u64);
     // (at the precision of a NOP: the frames whose picture differs, and the runs of them)
     let (mut other_pictures, mut runs, mut in_a_run) = (0u64, 0u64, false);
+    let (mut samples, mut loud) = (0usize, 0usize);
     if let Some(dir) = &shots {
         std::fs::create_dir_all(dir).expect("the directory of the shots");
     }
@@ -143,6 +147,11 @@ fn main() {
         chunks += 1;
         let frame = matches!(expected, Progress::Frame);
         frames += u64::from(frame);
+        let [sound, other_sound] = if frame {
+            [&mut reference, &mut stepped].map(|runner| runner.motherboard_mut().take_audio_samples())
+        } else {
+            Default::default()
+        };
         let fail = |what: String| -> ! {
             eprintln!(
                 "{name}: DIFFERENT between {at:.6} s and {:.6} s ({chunks} chunks of {chunk} \
@@ -176,6 +185,12 @@ fn main() {
                 if a.ram_banks() != b.ram_banks() {
                     fail("the RAM".to_string());
                 }
+                // (every sample, to the bit)
+                if sound != other_sound {
+                    fail("the sound".to_string());
+                }
+                samples += sound.len();
+                loud += sound.windows(3).filter(|window| window[0] != window[2]).count();
                 let same = reference.last_frame() == stepped.last_frame();
                 if !same && explain {
                     println!("{name}: another picture at {at:.2} s (frame {frames}); the next frame:");
@@ -217,8 +232,9 @@ fn main() {
         started.elapsed().as_secs_f64(),
     );
     println!(
-        "{name}: the same program; {other_pictures} frames of {frames} with another picture \
-         ({:.1} %), in {runs} runs",
+        "{name}: the same program, the same sound ({samples} samples, {:.0} % of them \
+         moving); {other_pictures} frames of {frames} with another picture ({:.1} %), in {runs} runs",
+        100.0 * loud as f64 / samples.max(1) as f64,
         100.0 * other_pictures as f64 / frames.max(1) as f64,
     );
 }

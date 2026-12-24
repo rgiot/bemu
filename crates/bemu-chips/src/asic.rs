@@ -852,10 +852,10 @@ impl Asic {
         if before & now & IORQ == 0 {
             return false;
         }
-        // (`watch_io`: the DMA's microsecond latched is the last of a line at most)
+        // (`watch_io`)
         self.save_pins_state();
         self.iorq_seen = false;
-        let latched = self.dma_us_latched.take();
+        let latched = std::mem::replace(&mut self.dma_us_latched, self.dma_us);
         self.io_hold_seen_busy = self.psg_busy_in(latched);
         // (`watch_bus`)
         self.z80_bus = now;
@@ -894,26 +894,32 @@ impl Asic {
 
     /// Whether the ASIC leaves the board alone but on the Z80's clocks and on its own
     /// microsecond: no write to its register page waits for its clocks, it holds no I/O cycle
-    /// and has just let none go, and no DMA channel is at work on the line (which may take the
-    /// PSG, see [`Self::microsecond`]).
+    /// and has just let none go, and its DMA does not load the PSG in it.
     ///
     /// SHORTCUT: only at the precision of a NOP, never on the ticks.
     #[inline(always)]
-    pub fn shortcut_is_idle(&self, _permit: Shortcuts) -> bool {
+    pub fn shortcut_is_idle(&self, permit: Shortcuts) -> bool {
         self.page_write.is_none()
             && self.io_hold_ticks == 0
             && !self.holds_io()
             && !self.io_hold_changed()
-            && self.dma_us.is_none()
+            && !self.shortcut_dma_loads_next(permit)
     }
 
-    /// Whether the ASIC leaves the PSG's pins to its PPI on this tick: no DMA channel is at
-    /// work on the line (a LOAD drives them, see [`Self::execute_dma`]).
+    /// Whether the DMA drives the PSG's pins in the microsecond that comes: a LOAD is due. Its
+    /// fetches, its waits, its pauses and its loops stay inside the ASIC, and an interrupt it
+    /// asks for is on /INT, wired to the Z80 before each T-state.
     ///
     /// SHORTCUT: only at the precision of a NOP, never on the ticks.
     #[inline(always)]
-    pub fn shortcut_leaves_the_psg(&self, _permit: Shortcuts) -> bool {
-        self.dma_us.is_none()
+    pub fn shortcut_dma_loads_next(&self, _permit: Shortcuts) -> bool {
+        let Some(us) = self.dma_us else {
+            return false;
+        };
+        self.dma.iter().any(|dma| {
+            dma.execute_at == us + 1
+                && dma.fetched.is_some_and(|instruction| instruction & 0x7000 == 0)
+        })
     }
 
     /// A write to the register page waits for its clock (see [`Self::clock`]).
@@ -2000,12 +2006,23 @@ impl AsicVideo {
         Some(std::array::from_fn(|tick| (shown >> (60 - 4 * tick)) as u8 & 0x0f))
     }
 
-    /// The screen's `pens` of a character that is border, which the soft scroll brings into the
-    /// next one: [`Self::shortcut_scroll_character`] left pen 0 for them.
+    /// What [`Self::shortcut_scrolled_to`] leaves: the screen's last 16 pens, the last one at
+    /// the end, and how many pixels were displayed since the border ended.
     ///
     /// SHORTCUT: only at the precision of a NOP, never on the ticks.
-    pub(crate) fn shortcut_pens_under_border(&mut self, _permit: Shortcuts, pens: [u8; 16]) {
+    pub(crate) fn shortcut_scrolled(&self, _permit: Shortcuts) -> ([u8; 16], u16) {
+        let pens = std::array::from_fn(|tick| (self.scroll_ring >> (60 - 4 * tick)) as u8 & 0x0f);
+        (pens, self.displayed)
+    }
+
+    /// What the next pixel finds in the soft scroll and the extended border: the `pens` of
+    /// the last 16 ones (the screen's, under the border too) and how many were `displayed`
+    /// since the border ended.
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    pub(crate) fn shortcut_scrolled_to(&mut self, _permit: Shortcuts, pens: [u8; 16], displayed: u16) {
         self.scroll_ring = pens.iter().fold(0, |ring, pen| ring << 4 | u64::from(pen & 0x0f));
+        self.displayed = displayed;
     }
 
     /// The sprite pens of `pixels` pixels in a row from position (`x`, `y`), the first ones of

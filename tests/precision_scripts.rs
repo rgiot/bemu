@@ -3,7 +3,8 @@
 //! (`Precision::Nop`, the short cuts), and for some one at `Precision::Auto`.
 //!
 //! At the precision of a NOP every program must run as on the ticks: the same state every
-//! millisecond, but for what only the Gate Array's pixels read, and the same RAM. Then:
+//! millisecond, but for what only the Gate Array's pixels read, the same RAM and the same sound
+//! samples. Then:
 //!
 //! - the programs of [`shown_alike`] must also show, strictly, the picture of the ticks in
 //!   every frame. Four games (`validation/games/<game>/<game>.csl`: the cracker's questions
@@ -12,7 +13,9 @@
 //!   of the short cuts, never a detail given up;
 //! - the demos of [`shown_alike_by_auto`] need the Gate Array's pixel clock for a pixel or
 //!   two of some lines (see each): the precision of a NOP may show them otherwise, the auto
-//!   precision must show them as the ticks do.
+//!   precision must show them as the ticks do;
+//! - the programs of a CPC+ are all compared that way: the precision of a NOP owes their
+//!   program, the auto precision their picture.
 //!
 //! The games are run with the suite (some six minutes). A demo's script lasts from one to ten
 //! minutes of a CPC, at two or three precisions: they are run on purpose,
@@ -27,6 +30,7 @@
 
 use bemu::csl_runner::{CslRunner, Progress};
 use bemu::motherboard::{MotherboardBuilder, Precision};
+use bemu::psg::AudioConfig;
 
 /// T-states between two comparisons of the state: a millisecond.
 const CHUNK: usize = 4000;
@@ -56,6 +60,8 @@ fn started(script: Script, precision: Precision) -> Option<CslRunner> {
     builder.set_precision(precision);
     runner.set_machine(builder);
     runner.start_file(format!("{dir}/{name}.csl")).expect("the script starts");
+    // (it goes to the machines the script builds after this one)
+    runner.motherboard_mut().set_audio_output(Some(AudioConfig::stereo(44_100)));
     Some(runner)
 }
 
@@ -67,6 +73,8 @@ struct Shown {
     other_pictures: Vec<f64>,
     /// How many colours the last frame shows.
     colours: usize,
+    /// Something was heard.
+    heard: bool,
 }
 
 /// The state's parts that differ between two machines.
@@ -76,15 +84,14 @@ fn differing(a: &[(&'static str, Vec<u8>)], b: &[(&'static str, Vec<u8>)]) -> Ve
 
 /// The script played to its end on the ticks and at the precision of a NOP: the same program
 /// all along (panics otherwise), and what the pictures were. With `auto`, a third machine at
-/// the auto precision, which must show what the ticks show: their program every millisecond
-/// (their whole state where it is on the ticks), their picture in every frame. `None` without
-/// the disc.
+/// the auto precision, by the short cuts too, which must show what the ticks show: their
+/// program every millisecond, their picture in every frame. `None` without the disc.
 fn side_by_side(script: Script, auto: bool) -> Option<Shown> {
     let name = script.name;
     let mut reference = started(script, Precision::Ga)?;
     let mut shortcuts = started(script, Precision::Nop)?;
     let mut automatic = if auto { Some(started(script, Precision::Auto)?) } else { None };
-    let mut shown = Shown { frames: 0, other_pictures: Vec::new(), colours: 0 };
+    let mut shown = Shown { frames: 0, other_pictures: Vec::new(), colours: 0, heard: false };
     loop {
         // (the script builds its machine again: the runner keeps its precision)
         let expected = reference.advance(CHUNK).expect("the reference runs");
@@ -106,18 +113,20 @@ fn side_by_side(script: Script, auto: bool) -> Option<Shown> {
                 shown.other_pictures.push(at);
             }
         }
+        // (what was heard during the frame, to the bit)
+        let sound = if frame { reference.motherboard_mut().take_audio_samples() } else { Vec::new() };
+        if frame {
+            assert!(sound == shortcuts.motherboard_mut().take_audio_samples(), "{name}, {at:.3} s: the sound");
+            shown.heard |= sound.windows(3).any(|samples| samples[0] != samples[2]);
+        }
         if let Some(automatic) = &mut automatic {
             let got = automatic.advance(CHUNK).expect("the machine at the auto precision runs");
             assert_eq!(std::mem::discriminant(&expected), std::mem::discriminant(&got), "{name}, {at:.3} s");
-            // (on the ticks, a CPC+: their whole machine; with the short cuts, their program)
-            let c = automatic.motherboard();
-            let parts = if c.quarters_run() == 0 {
-                differing(&a.state_parts(), &c.state_parts())
-            } else {
-                differing(&a.state_parts_without_pixels(), &c.state_parts_without_pixels())
-            };
+            let (a, c) = (reference.motherboard(), automatic.motherboard());
+            let parts = differing(&a.state_parts_without_pixels(), &c.state_parts_without_pixels());
             assert!(parts.is_empty(), "{name}, {at:.3} s: auto is not the ticks' machine in {parts:?}");
             if frame {
+                assert!(sound == automatic.motherboard_mut().take_audio_samples(), "{name}, {at:.3} s: auto's sound");
                 assert!(
                     reference.last_frame() == automatic.last_frame(),
                     "{name}, {at:.3} s (frame {}): auto does not show the picture of the ticks",
@@ -132,6 +141,9 @@ fn side_by_side(script: Script, auto: bool) -> Option<Shown> {
     let board = shortcuts.motherboard();
     let share = board.quarters_run() as f64 / board.t_state_counter().value() as f64;
     assert!(share > 0.99, "{name}: {share} of the T-states took the short cuts");
+    if let Some(automatic) = &automatic {
+        assert!(automatic.motherboard().quarters_run() > 0, "{name}: auto is on the ticks");
+    }
     assert_eq!(reference.motherboard().quarters_run(), 0, "{name}: the reference is on the ticks");
     let last = shortcuts.last_frame().expect("a picture");
     shown.colours = last.pixels().collect::<std::collections::HashSet<_>>().len();
@@ -156,20 +168,26 @@ fn shown_alike(script: Script, colours: usize) {
     assert!(shown.colours >= colours, "{name}: {} colours on the screen at the end", shown.colours);
 }
 
+/// A program of a CPC+, which must be heard: [`shown_alike_by_auto`].
+fn plus_shown_alike_by_auto(script: Script) {
+    if let Some(shown) = shown_alike_by_auto(script) {
+        assert!(shown.heard, "{}: nothing was heard", script.name);
+    }
+}
+
 /// The script at the precision of a NOP (the same program) and at the auto precision: the
 /// machine of the ticks and their picture. The precision of a NOP is known not to show it
 /// whole (how many frames is printed): the day it does, the script belongs to
 /// [`shown_alike`].
-fn shown_alike_by_auto(script: Script) {
-    let Some(shown) = side_by_side(script, true) else {
-        return;
-    };
+fn shown_alike_by_auto(script: Script) -> Option<Shown> {
+    let shown = side_by_side(script, true)?;
     eprintln!(
         "{}: at the precision of a NOP, {} frames of {} are not the picture of the ticks",
         script.name,
         shown.other_pictures.len(),
         shown.frames,
     );
+    Some(shown)
 }
 
 const fn game(name: &'static str, dir: &'static str, media: &'static str) -> Script {
@@ -279,8 +297,35 @@ demos_shown_alike_by_auto! {
     hbl_is_shown_alike_by_auto: "hbl" in "hbl" from "hbl.dsk";
     /// A column of one pixel on a few lines of its last part (988 frames of 7922).
     scroll_factory_is_shown_alike_by_auto: "scrollfactory" in "scrollfactory" from "scrollf.dsk";
-    /// A CPC+: its ASIC is given the pens a character at a time (soft scroll, sprites, split),
-    /// which shows all but a few pixels of one line in 10 frames of 15023. Its auto is on the
-    /// ticks.
-    the_crtc_3_demo_is_shown_alike_by_auto: "crtc3" in "crtc3" from "crtc3.cpr";
+}
+
+// ---- the programs of a CPC+: the auto precision ----
+
+/// A test per program of a CPC+ (its cartridge, or a disc that uses its ASIC): its sprites, its
+/// soft scroll, its split, its palette and its DMA, by the short cuts.
+macro_rules! plus_programs {
+    ($($(#[$note:meta])* $test:ident: $name:literal in $dir:literal from $media:literal;)*) => {$(
+        $(#[$note])*
+        #[test]
+        #[ignore = "slow: a whole program at three precisions"]
+        fn $test() {
+            plus_shown_alike_by_auto(demo($name, concat!("validation/", $dir), $media));
+        }
+    )*};
+}
+
+plus_programs! {
+    barbar_is_shown_alike_by_auto: "barbar" in "demos/barbar" from "barbar.dsk";
+    the_crtc_3_demo_is_shown_alike_by_auto: "crtc3" in "demos/crtc3" from "crtc3.cpr";
+    eerie_forest_is_shown_alike_by_auto:
+        "eerie" in "demos/eerie" from "../eerie_forest_logon_system_2017_.zip";
+    prehistorik_2_is_shown_alike_by_auto: "prehistorik2_plus" in "games"
+        from "Prehistorik II (UK,F,G) (1993) [CPC CPC+] [Original].dsk";
+    /// The soft scroll written inside the lines.
+    rewired_is_shown_alike_by_auto: "rewired" in "demos/rewired" from "RE-WIRED.zip";
+    sonic_is_shown_alike_by_auto: "sonic" in "games/sonic"
+        from "Sonic the Hedgehog (UK) (64K) (2025) [Original].cpr";
+    /// The rings lost on the spikes: sprites used several times in a frame.
+    sonic_s_rings_are_shown_alike_by_auto: "rings" in "games/sonic"
+        from "Sonic the Hedgehog (UK) (64K) (2025) [Original].cpr";
 }

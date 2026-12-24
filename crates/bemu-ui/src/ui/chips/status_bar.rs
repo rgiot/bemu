@@ -460,8 +460,8 @@ fn precision_part(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut Comma
             "Faster than a CPC: the picture is made a character of the CRTC at a time (as nop)."
         }
         (Precision::Auto, _) => {
-            "The picture of ga, by the short cuts of nop wherever they give it (a CPC+ runs \
-             every tick); as nop above 100 % and while this computer does not keep up."
+            "The picture of ga, by the short cuts of nop and 16 MHz pixels where they are \
+             needed; as nop above 100 % and while this computer does not keep up."
         }
     };
     let shares = short_cuts.map_or(String::new(), |percent| {
