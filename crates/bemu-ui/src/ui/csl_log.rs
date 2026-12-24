@@ -141,8 +141,8 @@ impl ViewWindow for CslLogWindow {
         // the line kept: its instruction, its time, its picture
         if let Some(line) = self
             .selected
+            .filter(|(of, line)| *of == log.id() && *line < entries.len())
             .map(|(_, line)| line)
-            .filter(|l| *l < entries.len())
         {
             super::widgets::rule(ui);
             let entry = &entries[line];

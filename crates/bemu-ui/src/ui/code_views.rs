@@ -196,7 +196,13 @@ pub fn memory(
             .on_hover_text("A memory window of its own (another address, another paging)")
             .clicked()
         {
-            let address = number(&window.address).unwrap_or(0);
+            // where this one is (a symbol's address too)
+            let address = number(&window.address)
+                .or_else(|| {
+                    let symbols = target.debugger().map(|d| d.symbols());
+                    symbols.and_then(|s| s.resolve(&window.address))
+                })
+                .unwrap_or(0);
             links.push(Link {
                 view: View::Memory,
                 address,
@@ -485,7 +491,7 @@ pub fn disassembly(
                 window.go_to(format!("&{value:04X}"));
             }
         }
-        let mut follow = window.address.is_empty();
+        let mut follow = window.address.trim().is_empty();
         if ui.checkbox(&mut follow, "Follow PC").changed() {
             window.go_to(if follow {
                 String::new()
@@ -495,15 +501,14 @@ pub fn disassembly(
         }
         ui.checkbox(&mut window.no_labels, "Numbers, no labels");
     });
-    let symbols = target
-        .debugger()
-        .map(|d| d.symbols())
-        .filter(|_| !window.no_labels);
+    // a symbol typed is an address whatever is shown: "no labels" is about the listing
+    let all_symbols = target.debugger().map(|d| d.symbols());
+    let symbols = all_symbols.filter(|_| !window.no_labels);
     let following = window.address.trim().is_empty();
     let anchor = match window.address.trim() {
         "" => pc,
         text => number(text)
-            .or_else(|| symbols.and_then(|s| s.resolve(text)))
+            .or_else(|| all_symbols.and_then(|s| s.resolve(text)))
             .unwrap_or(pc),
     };
     // the addresses remembered: a click goes there, + remembers this one

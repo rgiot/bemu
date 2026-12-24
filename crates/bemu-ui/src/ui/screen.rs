@@ -239,9 +239,13 @@ pub fn show(ui: &mut egui::Ui, mb: &Motherboard, state: &mut ScreenState) {
             } else {
                 byte_address(start, width, row_height, line, column)
             };
-            let byte = mb
-                .read_bank_byte(address / 0x4000, address & 0x3fff)
-                .unwrap_or(0);
+            // the byte the picture is made of: through the window's paging when it has one
+            let byte = if state.own_paging {
+                state.paging.read(mb, address)
+            } else {
+                mb.read_bank_byte(address / 0x4000, address & 0x3fff)
+                    .unwrap_or(0)
+            };
             response.on_hover_text(format!(
                 "&{address:04X}: &{byte:02X} {byte:#010b} (line {line}, byte {column})"
             ));
