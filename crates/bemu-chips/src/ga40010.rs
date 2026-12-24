@@ -596,7 +596,7 @@ impl GaKind for CostDownAsicGa {
 /// beside it ([`PlusVideo`]).
 ///
 /// FITTED, NOT FROM THE SCHEMATIC (only the 40010 was drawn):
-/// - an `IN` from its port writes the value the ASIC puts on the bus (`AsicVideo::bus_value`);
+/// - an `IN` from its port writes the byte left on the bus (see `asic::Asic::drive_data`);
 /// - with the lock open, `&A0`-`&BF` is RMR2, not the RMR;
 /// - its pixels are pens, coloured by the CPC+'s video ([`PLUS_PEN_TICKS`]);
 /// - the R52 interrupts are off while PRI is set, and the raster interrupt (asked by the
@@ -1601,21 +1601,6 @@ impl<V: GaKind> Ga<V> {
     fn clock_with<S: Stepping>(&mut self, stepping: S) {
         const { assert!(V::COLOUR_TICKS < COLOUR_RING && V::HSYNC_BLACK_TICKS < 32) };
         let cpu = self.inputs();
-        // (/244E as driven with the last period: the 74LS244 the board put on the bus by it)
-        let e244 = match stepping.shortcuts() {
-            None => !self.get_pin(GaPin::Neg_244E),
-            Some(permit) => self.shortcut_e244_of_last_period(permit),
-        };
-        if e244 {
-            if let Some(plus) = self.plus.get() {
-                // the CPC+: the ASIC answers an IN from the Gate Array's port, and takes its
-                // value as a write (see `AsicVideo::bus_value`): inside the chip
-                if !cpu.rd_n() && cpu.a14() && !cpu.a15() {
-                    let value = plus.video.bus_value;
-                    self.set_byte_on_pins(GaPin::D0, value);
-                }
-            }
-        }
         self.inputs_moved();
         self.clock_edges(stepping);
         // /CAS falls for the video (the Z80 does not own the RAM address): the RAM puts a byte
@@ -2912,15 +2897,6 @@ impl<V: GaKind> Ga<V> {
     #[inline(always)]
     pub(crate) fn shortcut_memory_pins(&self, _permit: Shortcuts) -> (bool, bool) {
         self.memory_pins()
-    }
-
-    /// /244E as the period before this one would have driven it: the 74LS244 the board has
-    /// on the bus by it. (The ticks read the pin, written on every period.)
-    ///
-    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
-    #[inline(always)]
-    fn shortcut_e244_of_last_period(&self, _permit: Shortcuts) -> bool {
-        self.s(2) && self.s(3) && !Inputs(self.pins.0).iorq_n()
     }
 
     /// The output pins written after periods that left them alone

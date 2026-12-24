@@ -585,10 +585,10 @@ impl Asic {
             // the EOK byte, any value, ends the sequence: the lock opens with it, not before
             // (Kevin Thacker's acid test "asic RMR2 lock")
             LockSequence::Matched(n) if n + 1 == UNLOCK_SEQUENCE.len() => {
+                self.unlocked |= self.last_select == UNLOCK_SEQUENCE[n - 1];
                 restart(value, self.last_select)
             }
-            // the STATE byte: &CD opens the lock, anything else closes it
-                self.unlocked |= self.last_select == UNLOCK_SEQUENCE[n - 1];
+            // the STATE byte: &CD will open the lock, anything else closes it at once
             LockSequence::Matched(n) if n + 2 == UNLOCK_SEQUENCE.len() => {
                 self.unlocked &= value == UNLOCK_SEQUENCE[n];
                 LockSequence::Matched(n + 1)
@@ -759,8 +759,7 @@ impl Asic {
     ///   then, from the address bus (the Z80's PC) and the cycles before, and drives it on its
     ///   D0-D7 until /IORQ rises (see [`AsicPin`] and [`Chip::driven_byte`]);
     /// - an I/O to the CRTC's select register (A14, A9 and A8 low) ends: the lock hears the
-    ///   byte, the Z80's for an OUT, `bus_value` (what the ASIC itself puts on the bus, see
-    ///   `AsicVideo::bus_value`) for an IN;
+    ///   byte, the Z80's for an OUT, what is on the bus for an IN (see [`Self::drive_data`]);
     /// - a read it answers is on the pins: it drives its D0-D7 (see [`Self::drive_data`]);
     /// - /WR falls on a memory write in the register page (mapped at &4000-&7FFF by RMR2's bits
     ///   4-3): it latches the address and the byte, and does the write some clocks later (see
@@ -773,7 +772,6 @@ impl Asic {
     /// served it: the cycles come in the same order, a T-state or two later, which nothing of
     /// the ASIC times.)
     pub fn watch_bus(&mut self, cpu: &Z80, video: &AsicVideo) -> bool {
-        let bus_value = video.bus_value;
         const MREQ: u64 = Z80Pin::Neg_MREQ as u64;
         const IORQ: u64 = Z80Pin::Neg_IORQ as u64;
         const M1: u64 = Z80Pin::Neg_M1 as u64;
@@ -797,10 +795,8 @@ impl Asic {
         } else if rose & IORQ != 0 && before & M1 != 0 {
             self.bus_cycle(None);
             if before & CRTC_SELECT == 0 {
-                if before & WR == 0 {
+                if before & WR == 0 || before & RD == 0 {
                     lock_changed = self.crtc_select_written(cpu.get_data_from_pins());
-                } else if before & RD == 0 {
-                    lock_changed = self.crtc_select_written(bus_value);
                 }
             }
         }
@@ -918,8 +914,10 @@ impl Asic {
     /// - an interrupt acknowledge (/M1 and /IORQ low): the vector, put on the pins when the
     ///   acknowledge began;
     /// - an IN (/IORQ and /RD low) from the Gate Array's port (A15 low, A14 high) or from the
-    ///   CRTC's select and write ports (A14 and A9 low), which are write-only on the other
-    ///   CPCs: `AsicVideo::bus_value`;
+    ///   CRTC's select and write ports (A14 and A9 low), which are write-only: nothing answers,
+    ///   and the bus keeps the last byte it carried, the last one of the instruction (Kevin
+    ///   Thacker's acid test "IN set colour": the operand of IN A,(n), the second byte of
+    ///   IN r,(C)). The register written takes it, as from an OUT;
     /// - a memory read (/MREQ and /RD low) in the register page, mapped at &4000-&7FFF by
     ///   RMR2's bits 4-3, where a register answers (see [`Self::read`]; elsewhere the RAM
     ///   below does, and the ASIC leaves the bus).
@@ -934,6 +932,7 @@ impl Asic {
         const RD: u64 = Z80Pin::Neg_RD as u64;
         const A15: u64 = Z80Pin::A15 as u64;
         const A14: u64 = Z80Pin::A14 as u64;
+        const A11: u64 = Z80Pin::A11 as u64;
         const A9: u64 = Z80Pin::A9 as u64;
         let now = self.z80_bus;
         self.dcsr_driven = false;
@@ -949,7 +948,9 @@ impl Asic {
         let byte = if now & (IORQ | RD) == 0 {
             let ga_port = now & (A15 | A14) == A14;
             let crtc_write_port = now & (A14 | A9) == 0;
-            (ga_port || crtc_write_port).then_some(video.bus_value)
+            // (the PPI answers where it is addressed too)
+            let ppi = now & A11 == 0;
+            ((ga_port || crtc_write_port) && !ppi).then(|| cpu.get_data_from_pins())
         } else if now & (MREQ | RD) == 0 && video.rmr2 & 0x18 == 0x18 {
             let address = cpu.get_address_from_pins();
             self.dcsr_driven = (0x6c00..=0x6c0f).contains(&address);
@@ -1516,10 +1517,6 @@ pub struct AsicVideo {
     pub sscr: u8,
     /// PRI is not 0: the R52 interrupts are off.
     pub(crate) pri_active: bool,
-    /// What an `IN` from the Gate Array's or the CRTC's ports reads, and writes to them as an
-    /// `OUT` would: &79 on a 6128+, &78 on a 464+ ("Extra CPC Plus Hardware Information": Into
-    /// the Eagle's Nest's border).
-    pub bus_value: u8,
     /// The sprite pens of the line being drawn (0: none), by X (10 bits), and that line.
     #[serde(with = "bemu_base::serde_arrays::boxed")]
     line_pens: Box<[u8; 1024]>,
@@ -1560,7 +1557,6 @@ impl Default for AsicVideo {
             magnification_due: [0; 16],
             sscr: 0,
             pri_active: false,
-            bus_value: 0x79,
             line_pens: Box::new([0; 1024]),
             line: None,
             scroll_ring: 0,
@@ -2358,6 +2354,9 @@ mod test {
         let mut asic = Asic::default();
         let mut video = AsicVideo::default();
         let mut cpu = Z80::default();
+        // the last byte the bus carried
+        const LAST: u8 = 0x78;
+        cpu.set_data_on_pins(LAST);
         let mut cycle = |asic: &mut Asic, video: &AsicVideo, low: &[Z80Pin], address: u16| {
             for pin in [Neg_MREQ, Neg_IORQ, Neg_M1, Neg_RFSH, Neg_RD, Neg_WR] {
                 cpu.set_pin(pin, !low.contains(&pin));
@@ -2375,11 +2374,12 @@ mod test {
         assert_eq!(cycle(&mut asic, &video, &READ, 0x2808), None, "outside the page");
         assert_eq!(cycle(&mut asic, &video, &[Neg_MREQ, Neg_WR], 0x6808), None, "a write");
         assert_eq!(cycle(&mut asic, &video, &[], 0x6808), None, "no cycle");
-        // the write-only ports of the other CPCs
+        // the write-only ports: the bus keeps what it carried
         const IN: [Z80Pin; 2] = [Neg_IORQ, Neg_RD];
-        assert_eq!(cycle(&mut asic, &video, &IN, 0x7f00), Some(video.bus_value), "Gate Array");
-        assert_eq!(cycle(&mut asic, &video, &IN, 0xbc00), Some(video.bus_value), "CRTC select");
-        assert_eq!(cycle(&mut asic, &video, &IN, 0xbd00), Some(video.bus_value), "CRTC write");
+        assert_eq!(cycle(&mut asic, &video, &IN, 0x7f00), Some(LAST), "Gate Array");
+        assert_eq!(cycle(&mut asic, &video, &IN, 0xbc00), Some(LAST), "CRTC select");
+        assert_eq!(cycle(&mut asic, &video, &IN, 0xbd00), Some(LAST), "CRTC write");
+        assert_eq!(cycle(&mut asic, &video, &IN, 0x7500), None, "the PPI answers there");
         assert_eq!(cycle(&mut asic, &video, &IN, 0xbf00), None, "the CRTC's own read port");
         assert_eq!(cycle(&mut asic, &video, &IN, 0xf400), None, "the PPI");
         assert_eq!(cycle(&mut asic, &video, &[Neg_IORQ, Neg_WR], 0x7f00), None, "an OUT");
@@ -2527,11 +2527,6 @@ mod test {
         assert!(changed && asic.unlocked());
     }
 
-    #[test]
-    fn repeat_0_ends_the_loop_and_a_prescaler_write_restarts_the_pause_unit() {
-        let mut asic = Asic::default();
-        let mut video = AsicVideo::default();
-        let mut psg = crate::psg::Psg::default();
     /// Kevin Thacker's acid test "dma pause (force stop)": a channel stopped in a pause goes on
     /// with it once it is enabled again.
     #[test]
@@ -2550,6 +2545,11 @@ mod test {
         assert_eq!(asic.dma[0].pause, 3);
     }
 
+    #[test]
+    fn repeat_0_ends_the_loop_and_a_prescaler_write_restarts_the_pause_unit() {
+        let mut asic = Asic::default();
+        let mut video = AsicVideo::default();
+        let mut psg = crate::psg::Psg::default();
         asic.write(&mut video, 0x6c0f, 0x01);
         asic.dma[0].address = 0x0102;
         asic.execute_dma(0, 0x2003, &mut psg); // REPEAT 3
