@@ -24,6 +24,18 @@ pub(crate) struct ScreenState {
     texture: Option<egui::TextureHandle>,
 }
 
+impl ScreenState {
+    /// The picture is made again (in another context).
+    pub(crate) fn forget_texture(&mut self) {
+        self.texture = None;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn has_texture(&self) -> bool {
+        self.texture.is_some()
+    }
+}
+
 /// Where the byte `column` of picture line `line` is: the CRTC's addressing (each character row
 /// `width` bytes on, each of its lines &800 further, within the 16K page of `start`).
 pub(crate) fn byte_address(start: u16, width: u16, row_height: u16, line: u16, column: u16) -> u16 {

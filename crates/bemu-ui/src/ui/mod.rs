@@ -1356,6 +1356,37 @@ mod tests {
         assert_eq!(gui.simulated_joysticks(), Joysticks::default());
     }
 
+    /// A window of the system closed loses its context: the pictures kept in its state were
+    /// of it, and are made again when it opens (they were drawn blank).
+    #[test]
+    fn a_window_closed_forgets_its_pictures() {
+        let target = Target(
+            Motherboard::default(),
+            bemu_commands::commands::debugger(),
+            HostSettings::default(),
+        );
+        let mut bus = CommandBus::default();
+        let mut gui = Gui::new();
+        gui.set_native_views(true);
+        let key = ViewKey::of(View::Screen);
+        let mut draw = |gui: &mut Gui| {
+            gui.handle(&HostRequest::Open(View::Screen));
+            let _ = gui.native_views();
+            let raw = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(900.0, 700.0))),
+                ..Default::default()
+            };
+            let (mut output, _) = gui.run_view(key.0, raw, &target, &mut bus).expect("open");
+            output.textures_delta.clear();
+        };
+        draw(&mut gui);
+        assert!(gui.windows.state::<screen::ScreenState>(key).unwrap().has_texture());
+        gui.close_view(key.0);
+        assert!(!gui.windows.state::<screen::ScreenState>(key).unwrap().has_texture());
+        draw(&mut gui);
+        assert!(gui.windows.state::<screen::ScreenState>(key).unwrap().has_texture());
+    }
+
     /// The virtual keyboard closed lets its keys go: a Shift latched does not stay held.
     #[test]
     fn closing_the_keyboard_window_releases_its_keys() {

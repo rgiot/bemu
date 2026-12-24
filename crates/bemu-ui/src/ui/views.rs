@@ -1182,6 +1182,11 @@ pub(super) struct Fdc {
 }
 
 impl ViewWindow for Fdc {
+    fn forget_textures(&mut self) {
+        for disc in &mut self.discs {
+            disc.forget_textures();
+        }
+    }
     fn ui(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {
         let target = cx.target;
         super::chips::fdc(ui, target.motherboard(), &mut self.discs);

@@ -175,6 +175,10 @@ fn hex(text: &str) -> Option<u16> {
 }
 
 impl ViewWindow for DiscWindow {
+    fn forget_textures(&mut self) {
+        self.font = None;
+        self.catart.forget_texture();
+    }
     fn ui(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {
         let (target, bus, _) = cx.parts();
         if !self.prepared {

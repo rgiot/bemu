@@ -103,6 +103,12 @@ impl CatArt {
         }
     }
 
+    /// The picture is made again (in another context).
+    pub(super) fn forget_texture(&mut self) {
+        self.picture = None;
+        self.made_for = None;
+    }
+
     /// Whether a picture is being made.
     fn running(&self) -> bool {
         #[cfg(not(target_arch = "wasm32"))]

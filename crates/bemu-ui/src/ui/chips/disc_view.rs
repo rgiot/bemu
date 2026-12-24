@@ -349,6 +349,14 @@ pub enum Tab {
 }
 
 /// A drive's disc drawing: its picture and how far it has turned.
+impl DiscView {
+    /// Its pictures are made again (in another context), the one they were of let go.
+    pub(crate) fn forget_textures(&mut self) {
+        self.textures = [None, None];
+        self.rows = Default::default();
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct DiscView {
     pub tab: Tab,

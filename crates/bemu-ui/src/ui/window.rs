@@ -47,6 +47,9 @@ pub trait ViewWindow: Any {
     fn go_to(&mut self, _address: String) {}
     /// It is closed: what it gave the machine is taken back.
     fn closed(&mut self, _input: &mut VirtualInput) {}
+    /// Its pictures are of a context it leaves (a window of the system closed: its context
+    /// goes with it, the state stays): they are made again where it draws next.
+    fn forget_textures(&mut self) {}
     /// Its own settings, for a workspace (see [`super::workspace`]).
     fn save(&self) -> serde_json::Value {
         serde_json::Value::Null
@@ -109,11 +112,17 @@ impl ViewWindow for super::printer::PrinterWindow {
     fn ui(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {
         super::printer::show(ui, cx.target.motherboard(), self, cx.bus);
     }
+    fn forget_textures(&mut self) {
+        self.forget_textures();
+    }
 }
 
 impl ViewWindow for super::screen::ScreenState {
     fn ui(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {
         super::screen::show(ui, cx.target.motherboard(), self);
+    }
+    fn forget_textures(&mut self) {
+        self.forget_texture();
     }
 }
 
@@ -264,6 +273,7 @@ impl Windows {
             .entry(key)
             .or_insert_with(|| new_window(key.view(), key.copy_number()));
         window.closed(&mut self.input);
+        window.forget_textures();
     }
 
     /// The state of the window of `key`, as its type (for the tests).

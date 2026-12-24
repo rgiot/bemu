@@ -281,6 +281,9 @@ fn bank_name(bank: usize) -> String {
 }
 
 impl ViewWindow for CompareWindow {
+    fn forget_textures(&mut self) {
+        self.textures.clear();
+    }
     fn ui(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {
         let (target, bus, _) = cx.parts();
         let now = target.motherboard();

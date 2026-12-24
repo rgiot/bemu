@@ -48,6 +48,16 @@ pub(crate) struct PrinterWindow {
     sheets: Vec<(usize, egui::TextureHandle)>,
 }
 
+impl PrinterWindow {
+    /// The text's and the sheets' pictures are drawn again (in another context).
+    pub(crate) fn forget_textures(&mut self) {
+        self.chunks.clear();
+        self.sheets.clear();
+        self.sheets_seen = usize::MAX;
+        self.sheets_at = f64::NEG_INFINITY;
+    }
+}
+
 impl Default for PrinterWindow {
     fn default() -> Self {
         Self {
