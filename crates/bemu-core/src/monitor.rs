@@ -1060,11 +1060,17 @@ impl<M: MonitorModel, F: FullFrame> MonitorOf<M, F> {
         }
     }
 
-    /// The next ticks, with `sync`, painted at once where they are an interval between two
-    /// pulses on a monitor that only paints them there ([`Self::receive`]'s quick way, and no
-    /// train of syncs, no flat panel, no full frame kept): one tick for each of `row`, or
-    /// `ticks` of them (16 at most) that all show `row[0]`. False: nothing was done, the ticks
-    /// are to be received one by one.
+    /// The next ticks, with `sync`, painted at once where each of them only moves the beam and
+    /// the counts of the sync ([`Self::receive`]'s own way otherwise), on a monitor that only
+    /// paints them there (no train of syncs, no flat panel, no full frame kept): one tick for
+    /// each of `row`, or `ticks` of them (16 at most) that all show `row[0]`. False: nothing
+    /// was done, the ticks are to be received one by one.
+    ///
+    /// Such ticks are inside their line, the oscillator not held, and either:
+    ///
+    /// - between two pulses, the last one's end seen (what is left of its level for the frame
+    ///   oscillator runs down);
+    /// - inside a pulse that has started, and that starts no frame in them.
     ///
     /// SHORTCUT: only at the precision of a NOP, never on the ticks.
     #[inline(always)]
@@ -1075,15 +1081,29 @@ impl<M: MonitorModel, F: FullFrame> MonitorOf<M, F> {
         ticks: usize,
         sync: Sync,
     ) -> bool {
+        // (the composite sync, see `receive_impl`)
+        let pulse = sync.hsync != sync.vsync;
         if ticks > 16
-            || !self.is_between_pulses(ticks, sync)
+            || self.hold != 0
+            || self.x + ticks > self.line_length
+            || (self.hsync_run == 0) == pulse
+            || !(self.vsync_seen || self.vsync_level + ticks <= MONITOR_MIN_VSYNC_TICKS)
             || self.train_lines != 0
             || M::FLAT_PANEL
             || F::KEPT
         {
             return false;
         }
-        self.pass_between_pulses(ticks);
+        if pulse {
+            self.hsync_run += ticks;
+            self.vsync_level += ticks;
+        } else {
+            self.vsync_level = self.vsync_level.saturating_sub(ticks);
+            if self.vsync_level == 0 {
+                self.vsync_seen = false;
+            }
+        }
+        self.now += ticks as u64;
         let (y, first) = self.beam_pixel();
         self.x += ticks;
         let from = first.clamp(0, M::ACTIVE_PIXELS as isize);
@@ -1095,10 +1115,10 @@ impl<M: MonitorModel, F: FullFrame> MonitorOf<M, F> {
         let (skipped, shown) = ((from - first) as usize, (to - from) as usize);
         let mut colours = [[0u8; 3]; 16];
         if row.len() == 1 {
-            colours = [self.colour_painted(row[0], sync.vsync, false, false).0; 16];
+            colours = [self.colour_painted(row[0], sync.vsync, false, pulse).0; 16];
         } else {
             for (colour, &levels) in colours[..shown].iter_mut().zip(&row[skipped..]) {
-                *colour = self.colour_painted(levels, sync.vsync, false, false).0;
+                *colour = self.colour_painted(levels, sync.vsync, false, pulse).0;
             }
         }
         let at = (y * M::ACTIVE_PIXELS + from as usize) * 3;
