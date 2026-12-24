@@ -725,9 +725,10 @@ Rodrik Studio's PicoGX (<https://github.com/Neo2003/PicoGX>) is another cartridg
 6128+ and the GX4000 filled from a micro SD card, here a folder of the computer: `--picogx FOLDER`,
 or File > PicoGX > Select SD card folder. A CPC becomes a 6128+. The card's folders are as you like.
 
-Its menu is in its firmware, which bemu does not come with: download `PicoGX_1.2.3.uf2` from the
-project's releases and put it at the top of the folder. The cartridge then starts with the menu, as
-the real one, and File > PicoGX > Menu goes back to it. Without the firmware, choose a cartridge in
+Its menu is in its firmware, which bemu does not come with: when there is no `.uf2` file at the top
+of the folder, bemu downloads `PicoGX_1.2.3.uf2` there from the project's releases. The cartridge
+starts with the menu, as the real one, and File > PicoGX > Menu goes back to it. Without the
+firmware (no network, a folder that cannot be written), choose a cartridge in
 File > PicoGX > Window, a browser of the card, which works in both cases.
 
 The menu shows the last cartridge started first (until bemu is closed or the PicoGX taken out), and

@@ -393,6 +393,11 @@ fn main() {
         let picogx = bemu::picogx::PicoGx::open(std::path::Path::new(card))
             .unwrap_or_else(|e| panic!("--picogx {e}"));
         eprintln!("the PicoGX: {card}");
+        match picogx.fetch_firmware() {
+            Ok(Some(file)) => eprintln!("the PicoGX's firmware {file} downloaded to its card"),
+            Ok(None) => {}
+            Err(e) => eprintln!("the PicoGX has no menu, its firmware was not downloaded: {e}"),
+        }
         motherboard
             .plug_cartridge_device(Box::new(picogx))
             .unwrap_or_else(|e| panic!("--picogx: {e}"));

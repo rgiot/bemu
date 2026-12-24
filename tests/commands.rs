@@ -180,13 +180,15 @@ fn the_picogx_goes_in_the_cartridge_slot() {
     let card = std::env::temp_dir().join(format!("bemu_commands_picogx_{}", std::process::id()));
     std::fs::create_dir_all(card.join("Games")).unwrap();
     std::fs::write(card.join("Games/one.bin"), [1]).unwrap();
+    // (a firmware is there, so none is downloaded, but it has no menu)
+    std::fs::write(card.join("none.uf2"), []).unwrap();
     let first_byte = |host: &Host| host.motherboard.read_cartridge_byte(0, 0);
     let mut host = Host::new();
     assert!(!state("picogx-start", &host).enabled);
     host.run_with("picogx-select-folder", Arg::Path(card.clone())).unwrap();
     assert!(host.motherboard.model().is_plus());
     assert!(state("expansion-picogx-toggle", &host).checked);
-    assert_eq!(first_byte(&host), Some(0xff), "no firmware, no menu");
+    assert_eq!(first_byte(&host), Some(0xff), "no menu");
     host.run_with("picogx-start", Arg::Text("Games/one.bin".into())).unwrap();
     assert_eq!(first_byte(&host), Some(1));
     host.run("picogx-menu").unwrap();

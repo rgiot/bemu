@@ -3,8 +3,9 @@
 //!
 //! - At power on it shows its menu, which browses the card. The menu is in the firmware, which bemu
 //!   does not come with: it is taken from the firmware's file (`PicoGX_1.2.3.uf2`, the releases of
-//!   <https://github.com/Neo2003/PicoGX>) at the top of the card. Without it, as without a card, the
-//!   last cartridge started is there.
+//!   <https://github.com/Neo2003/PicoGX>) at the top of the card, downloaded there when it has none
+//!   ([`PicoGx::fetch_firmware`]). Without it, as without a card, the last cartridge started is
+//!   there.
 //! - A program speaks to it by reading, the cartridge port having no write line: the addresses
 //!   &133C, &25C4 then the command's number, one after the other, in the cartridge's page 0. That,
 //!   the 16K a cartridge can save and the cartridges of more than 512K are in its `Programming.md`.
@@ -83,6 +84,10 @@ const TEXT_SIGN: u8 = 0x81;
 const SAVE_SIZE: usize = PAGE;
 const SAVES_FOLDER: &str = "saves";
 const SETTINGS: &str = "PicoGX.cfg";
+
+/// The firmware downloaded: the version whose commands these are.
+const FIRMWARE: &str = "PicoGX_1.2.3.uf2";
+const FIRMWARE_URL: &str = "https://github.com/Neo2003/PicoGX/releases/download/1.2.3/PicoGX_1.2.3.uf2";
 
 /// A line of the menu: what it shows, and what it is on the card.
 struct Line {
@@ -199,6 +204,40 @@ impl PicoGx {
 
     pub fn card(&self) -> &Path {
         &self.card
+    }
+
+    /// The firmware's files at the top of the card, the last by name (the latest version) first.
+    fn firmwares(&self) -> Vec<PathBuf> {
+        let is_firmware = |entry: &Entry| !entry.folder && has_extension(&entry.name, &["uf2"]);
+        let entries = list(&self.card).into_iter().rev().filter(is_firmware);
+        entries.map(|entry| self.card.join(entry.name)).collect()
+    }
+
+    /// Download the firmware, for its menu, to the top of a card that has none; its name when it
+    /// was. To call before the cartridge is switched on.
+    pub fn fetch_firmware(&self) -> Result<Option<&'static str>, String> {
+        use std::io::Read;
+        if !self.firmwares().is_empty() {
+            return Ok(None);
+        }
+        let error = |e: &dyn std::fmt::Display| format!("{FIRMWARE_URL}: {e}");
+        let agent = ureq::AgentBuilder::new().timeout(std::time::Duration::from_secs(20)).build();
+        let response = agent.get(FIRMWARE_URL).call().map_err(|e| error(&e))?;
+        let mut bytes = Vec::new();
+        let most = 16 << 20;
+        response.into_reader().take(most).read_to_end(&mut bytes).map_err(|e| error(&e))?;
+        if menu_of_firmware(&bytes).is_none() {
+            return Err(error(&"not the PicoGX's firmware"));
+        }
+        // (whole or not at all: a part of it would pass for the firmware the next time)
+        let (file, part) = (self.card.join(FIRMWARE), self.card.join(format!("{FIRMWARE}.part")));
+        std::fs::write(&part, &bytes)
+            .and_then(|()| std::fs::rename(&part, &file))
+            .map_err(|e| {
+                let _ = std::fs::remove_file(&part);
+                format!("{}: {e}", file.display())
+            })?;
+        Ok(Some(FIRMWARE))
     }
 
     /// The firmware's menu was on the card at power on.
@@ -706,12 +745,8 @@ impl CartridgeDevice for PicoGx {
                 return Ok(cartridge);
             }
         }
-        // (the last by name: the latest version)
-        self.menu_rom = list(&self.card)
-            .iter()
-            .rev()
-            .filter(|entry| !entry.folder && has_extension(&entry.name, &["uf2"]))
-            .find_map(|entry| menu_of_firmware(&std::fs::read(self.card.join(&entry.name)).ok()?));
+        self.menu_rom = (self.firmwares().iter())
+            .find_map(|file| menu_of_firmware(&std::fs::read(file).ok()?));
         if let Some(page) = self.menu_page() {
             self.menu = Some(Menu::default());
             return Ok(Cartridge::from_rom(&page)?.in_ram());
@@ -877,6 +912,18 @@ mod tests {
         assert_eq!(port.memory.page(0).read(menu_page::LAST_IS_FIRST as u16), 1);
         port.command(&[command::PARENT, 0]);
         assert_eq!(port.memory.page(0).read(menu_page::CHANGED as u16), 0, "nothing above");
+    }
+
+    #[test]
+    #[ignore = "downloads the firmware"]
+    fn a_card_without_a_firmware_is_given_one() {
+        let card = Card::new("fetch", &[("a.bin", &[1])]);
+        let mut picogx = PicoGx::open(&card.0).unwrap();
+        assert_eq!(picogx.fetch_firmware(), Ok(Some(FIRMWARE)));
+        assert_eq!(picogx.fetch_firmware(), Ok(None), "it has one now");
+        picogx.power_on().unwrap();
+        assert!(picogx.has_menu());
+        assert!(!card.0.join(format!("{FIRMWARE}.part")).exists());
     }
 
     #[test]

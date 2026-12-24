@@ -486,7 +486,8 @@ pub struct Args {
     pub c4cpc_switches: Option<u8>,
 
     /// A PicoGX in the cartridge slot (the machine is a 6128+ unless --model names another CPC+):
-    /// the folder is its micro SD card. Its firmware (PicoGX_1.2.3.uf2), put there, gives the menu.
+    /// the folder is its micro SD card. Its firmware, which has the menu, is
+    /// downloaded there when no .uf2 file is.
     #[arg(long, value_name = "FOLDER", conflicts_with_all = ["cart", "c4cpc"], help_heading = EXPANSIONS)]
     pub picogx: Option<String>,
 

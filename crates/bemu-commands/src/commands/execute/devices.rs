@@ -795,9 +795,10 @@ fn picogx(command: &Command, target: &mut dyn CommandTarget) -> CommandResult {
         "picogx-remove" | "picogx-menu" | "picogx-start" if !plugged => Err(absent()),
         "picogx-menu" => {
             let mb = target.motherboard_mut();
+            let fetched = mb.cartridge_device::<PicoGx>().ok_or_else(absent)?.fetch_firmware();
             mb.power_on_cartridge_device().map_err(failed)?;
             mb.restart();
-            said(picogx_holds(mb))
+            said(picogx_holds(mb, fetched))
         }
         "picogx-start" => {
             let title = "A cartridge of the PicoGX's card, from its root (Games/game.cpr)";
@@ -807,7 +808,7 @@ fn picogx(command: &Command, target: &mut dyn CommandTarget) -> CommandResult {
             let cartridge = picogx.start(&file).map_err(failed)?;
             mb.fill_cartridge_device(cartridge);
             mb.restart();
-            said(picogx_holds(mb))
+            said(picogx_holds(mb, Ok(None)))
         }
         "picogx-remove" | "expansion-picogx-toggle" if plugged => {
             let mb = target.motherboard_mut();
@@ -822,13 +823,14 @@ fn picogx(command: &Command, target: &mut dyn CommandTarget) -> CommandResult {
                 _ => arg!(command, "The PicoGX's micro SD card, a folder", ArgKind::Folder).path()?,
             };
             let picogx = PicoGx::open(&card).map_err(failed)?;
+            let fetched = picogx.fetch_firmware();
             let mb = target.motherboard_mut();
             if !mb.model().is_plus() {
                 mb.change_model(CpcModel::Cpc6128Plus);
             }
             mb.plug_cartridge_device(Box::new(picogx)).map_err(failed)?;
             mb.restart();
-            let holds = picogx_holds(mb);
+            let holds = picogx_holds(mb, fetched);
             let settings = settings(target)?;
             settings.devices.picogx = Some(card);
             // (it takes the place of the cartridge that was there)
@@ -838,14 +840,20 @@ fn picogx(command: &Command, target: &mut dyn CommandTarget) -> CommandResult {
     }
 }
 
+/// What is in the PicoGX, and what became of the download of its firmware.
 #[cfg(feature = "ext-picogx")]
-fn picogx_holds(mb: &Motherboard) -> String {
+fn picogx_holds(mb: &Motherboard, fetched: Result<Option<&str>, String>) -> String {
     let picogx = mb.cartridge_device::<bemu_ext_picogx::picogx::PicoGx>();
     let file = picogx.and_then(|picogx| picogx.last()).and_then(|file| file.file_name());
-    match file {
+    let holds = match file {
         _ if picogx.is_some_and(|picogx| picogx.in_menu()) => "the PicoGX: its menu".to_owned(),
         Some(file) => format!("the PicoGX: {}", file.to_string_lossy()),
-        None => "the PicoGX: no menu (put its firmware, PicoGX_1.2.3.uf2, on the card), choose a cartridge in File > PicoGX > Window"
+        None => "the PicoGX: no menu without its firmware on the card, choose a cartridge in File > PicoGX > Window"
             .to_owned(),
+    };
+    match fetched {
+        Ok(None) => holds,
+        Ok(Some(file)) => format!("{holds} ({file} downloaded to its card)"),
+        Err(e) => format!("{holds} (its firmware was not downloaded: {e})"),
     }
 }

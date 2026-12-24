@@ -65,7 +65,7 @@ File,C4CPC,Reset button,,c4cpc-button,,The cartridge's reset button: load the sl
 File,C4CPC,Start a cartridge of the card…,,c4cpc-start,,"Load a cartridge of the card, wherever it is, and restart, as the card's menu does",Enable only with a C4CPC; File > C4CPC > Window browses the card,inp,,
 File,C4CPC,Window,,c4cpc-window,,"Open the C4CPC: its DIP switches, its reset button, and a browser of its card",,act,,
 File,C4CPC,Remove C4CPC,,c4cpc-remove,,Take it out: the system cartridge is back,Enable only with a C4CPC,act,,
-File,PicoGX,Select SD card folder,,picogx-select-folder,,"Put a PicoGX in the cartridge slot: the folder that is its micro SD card, its cartridges anywhere in it","The machine becomes a CPC+ if it is not and restarts; the PicoGX's firmware (.uf2), at the top of the folder, gives its menu",inp,,
+File,PicoGX,Select SD card folder,,picogx-select-folder,,"Put a PicoGX in the cartridge slot: the folder that is its micro SD card, its cartridges anywhere in it","The machine becomes a CPC+ if it is not and restarts; its firmware, which has its menu, is downloaded there when no .uf2 file is",inp,,
 File,PicoGX,Menu,,picogx-menu,,"Switch the cartridge off and on: its menu, or without its firmware the last cartridge",Enable only with a PicoGX,act,,
 File,PicoGX,Start a cartridge of the card…,,picogx-start,,"Load a cartridge of the card, wherever it is, and restart, as the menu does",Enable only with a PicoGX; File > PicoGX > Window browses the card,inp,,
 File,PicoGX,Window,,picogx-window,,"Open the PicoGX: a browser of its card, and its menu",,act,,
