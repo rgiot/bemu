@@ -1103,9 +1103,8 @@ impl Asic {
                 for channel in 0..3 {
                     let enable = value & (1 << channel) != 0;
                     let dma = &mut self.dma[channel];
-                    if enable && !dma.enabled {
-                        dma.pause = 0;
-                    }
+                    // (the pause of a channel stopped goes on when it is enabled again: Kevin
+                    // Thacker's acid test "dma pause (force stop)", which ACE-DL passes)
                     if !enable {
                         // a channel disabled between its fetch and its execution does not execute
                         dma.fetched = None;
@@ -1416,15 +1415,19 @@ impl Asic {
             dma.pause = argument;
             dma.pause_hsyncs = dma.prescaler;
         }
-        // REPEAT 0, as PAUSE 0, has no effect (Arnold V 2.6)
-        if kind & 2 != 0 && argument != 0 {
+        // REPEAT n goes through what follows n times in all, the first one included, and REPEAT 0
+        // ends the loop in progress (Kevin Thacker's acid tests "dma repeat" and "dma repeat (with
+        // repeat 0 in inner loop)", which ACE-DL passes; Arnold V 2.6 makes it a NOP)
+        if kind & 2 != 0 {
             dma.loop_count = argument;
             dma.loop_address = dma.address;
         }
         if kind & 4 != 0 {
-            if instruction & 0x0001 != 0 && dma.loop_count != 0 {
-                dma.loop_count -= 1;
-                dma.address = dma.loop_address;
+            if instruction & 0x0001 != 0 {
+                dma.loop_count = dma.loop_count.saturating_sub(1);
+                if dma.loop_count != 0 {
+                    dma.address = dma.loop_address;
+                }
             }
             if instruction & 0x0010 != 0 {
                 self.dma_interrupts |= 1 << channel;
@@ -2104,8 +2107,8 @@ mod test {
         let mut asic = Asic::default();
         let mut video = AsicVideo::default();
         let mut psg = crate::psg::Psg::default();
-        // LOAD R8,&0F; REPEAT 1; LOAD R0,n; LOOP; INT|STOP
-        let program: [u16; 5] = [0x080f, 0x2001, 0x0042, 0x4001, 0x4030];
+        // LOAD R8,&0F; REPEAT 2; LOAD R0,n; LOOP; INT|STOP
+        let program: [u16; 5] = [0x080f, 0x2002, 0x0042, 0x4001, 0x4030];
         let ram: Vec<u8> = program.iter().flat_map(|w| w.to_le_bytes()).collect();
         let read = |address: u16| ram.get(usize::from(address) - 0x100).copied().unwrap_or(0);
         asic.write(&mut video, 0x6805, 0x00);
@@ -2520,10 +2523,28 @@ mod test {
     }
 
     #[test]
-    fn repeat_0_does_nothing_and_a_prescaler_write_restarts_the_pause_unit() {
+    fn repeat_0_ends_the_loop_and_a_prescaler_write_restarts_the_pause_unit() {
         let mut asic = Asic::default();
         let mut video = AsicVideo::default();
         let mut psg = crate::psg::Psg::default();
+    /// Kevin Thacker's acid test "dma pause (force stop)": a channel stopped in a pause goes on
+    /// with it once it is enabled again.
+    #[test]
+    fn a_pause_outlives_a_stop_of_its_channel() {
+        let mut asic = Asic::default();
+        let mut video = AsicVideo::default();
+        let mut psg = crate::psg::Psg::default();
+        asic.write(&mut video, 0x6c0f, 0x01);
+        asic.execute_dma(0, 0x1005, &mut psg); // PAUSE 5
+        asic.start_dma_line();
+        asic.write(&mut video, 0x6c0f, 0x00);
+        asic.start_dma_line();
+        assert_eq!(asic.dma[0].pause, 4, "it waits while the channel is stopped");
+        asic.write(&mut video, 0x6c0f, 0x01);
+        asic.start_dma_line();
+        assert_eq!(asic.dma[0].pause, 3);
+    }
+
         asic.write(&mut video, 0x6c0f, 0x01);
         asic.dma[0].address = 0x0102;
         asic.execute_dma(0, 0x2003, &mut psg); // REPEAT 3
@@ -2531,8 +2552,8 @@ mod test {
         asic.execute_dma(0, 0x2000, &mut psg); // REPEAT 0
         assert_eq!(
             (asic.dma[0].loop_count, asic.dma[0].loop_address),
-            (3, 0x0102),
-            "REPEAT 0 is a NOP"
+            (0, 0x0200),
+            "REPEAT 0 ends the loop in progress"
         );
 
         asic.write(&mut video, 0x6c02, 5);
