@@ -179,6 +179,15 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             #[cfg(not(feature = "ext-dandanator"))]
             Err(CommandError::Unsupported)
         }
+        "c4cpc-select-folder" | "expansion-c4cpc-toggle" | "c4cpc-remove" | "c4cpc-set-switches"
+        | "c4cpc-button" | "c4cpc-start" => {
+            #[cfg(feature = "ext-c4cpc")]
+            {
+                c4cpc(command, target)
+            }
+            #[cfg(not(feature = "ext-c4cpc"))]
+            Err(CommandError::Unsupported)
+        }
         "expansion-multiface-toggle" | "multiface-select-rom" | "multiface-stop" => {
             #[cfg(feature = "ext-multiface")]
             {
@@ -548,6 +557,17 @@ pub(super) fn state(id: &str, cx: &StateCx) -> Option<CommandState> {
                 && settings.is_some_and(|s| s.devices.dandanator.is_some()),
             checked: settings.is_some_and(|s| s.devices.dandanator_writable),
         },
+        #[cfg(feature = "ext-c4cpc")]
+        "c4cpc-select-folder" => CommandState::enabled(files && has_settings),
+        #[cfg(feature = "ext-c4cpc")]
+        "expansion-c4cpc-toggle" => CommandState {
+            enabled: files && has_settings,
+            checked: mb.cartridge_device::<bemu_ext_c4cpc::c4cpc::C4Cpc>().is_some(),
+        },
+        #[cfg(feature = "ext-c4cpc")]
+        "c4cpc-remove" | "c4cpc-set-switches" | "c4cpc-button" | "c4cpc-start" => CommandState::enabled(
+            mb.cartridge_device::<bemu_ext_c4cpc::c4cpc::C4Cpc>().is_some(),
+        ),
         #[cfg(feature = "ext-multiface")]
         "expansion-multiface-toggle" => CommandState::checked(
             mb.has_expansion::<bemu_ext_multiface::multiface::Multiface2>(),
@@ -628,4 +648,118 @@ pub(super) fn state(id: &str, cx: &StateCx) -> Option<CommandState> {
         ),
         _ => return None,
     })
+}
+
+/// The slots the C4CPC's four switches choose.
+#[cfg(feature = "ext-c4cpc")]
+const C4CPC_SLOTS: &[(&str, &str)] = &[
+    ("0", "0: all off"),
+    ("1", "1: switch 1"),
+    ("2", "2: switch 2"),
+    ("3", "3: switches 1, 2"),
+    ("4", "4: switch 3"),
+    ("5", "5: switches 1, 3"),
+    ("6", "6: switches 2, 3"),
+    ("7", "7: switches 1, 2, 3"),
+    ("8", "8: switch 4"),
+    ("9", "9: switches 1, 4"),
+    ("A", "A: switches 2, 4"),
+    ("B", "B: switches 1, 2, 4"),
+    ("C", "C: switches 3, 4"),
+    ("D", "D: switches 1, 3, 4"),
+    ("E", "E: switches 2, 3, 4"),
+    ("F", "F: all on, the menu on the card it is sold with"),
+];
+
+/// The C4CPC, in the cartridge slot: put in with its card, taken out, its switches, its button.
+#[cfg(feature = "ext-c4cpc")]
+fn c4cpc(command: &Command, target: &mut dyn CommandTarget) -> CommandResult {
+    use bemu_ext_c4cpc::c4cpc::C4Cpc;
+    let id = command.id;
+    let absent = || CommandError::Unavailable("no C4CPC in the cartridge slot".into());
+    let plugged = target.motherboard().cartridge_device::<C4Cpc>().is_some();
+    match id {
+        "c4cpc-set-switches" => {
+            let arg = arg!(command, "The C4CPC's switches", ArgKind::Choice(C4CPC_SLOTS));
+            let text = arg.text();
+            let slot = u8::from_str_radix(text.trim(), 16)
+                .ok()
+                .filter(|slot| *slot < 16)
+                .ok_or_else(|| CommandError::Invalid("a slot from 0 to F".into()))?;
+            let mb = target.motherboard_mut();
+            mb.cartridge_device_mut::<C4Cpc>().ok_or_else(absent)?.set_switches(slot);
+            settings(target)?.devices.c4cpc_switches = Some(slot);
+            said(format!("the C4CPC's switches on slot {slot:X}: its reset button loads it"))
+        }
+        "c4cpc-button" => {
+            if !plugged {
+                return Err(absent());
+            }
+            let mb = target.motherboard_mut();
+            mb.power_on_cartridge_device().map_err(failed)?;
+            mb.restart();
+            said(c4cpc_holds(mb))
+        }
+        "c4cpc-start" => {
+            if !plugged {
+                return Err(absent());
+            }
+            let title = "A cartridge of the C4CPC's card, from its root (/_C4CPC/F/Games/game.cpr)";
+            let file = arg!(command, title, ArgKind::Text).text();
+            let mb = target.motherboard_mut();
+            let c4cpc = mb.cartridge_device_mut::<C4Cpc>().ok_or_else(absent)?;
+            let cartridge = c4cpc.start(&file).map_err(failed)?;
+            mb.fill_cartridge_device(cartridge);
+            mb.restart();
+            said(c4cpc_holds(mb))
+        }
+        "c4cpc-remove" | "expansion-c4cpc-toggle" if plugged => {
+            let mb = target.motherboard_mut();
+            mb.insert_cartridge(None);
+            mb.restart();
+            said("the C4CPC is taken out")
+        }
+        "c4cpc-remove" => Err(absent()),
+        _ => {
+            // (plugged back in: the card and the switches it had)
+            let known = devices(target)?;
+            let card = match known.c4cpc {
+                Some(card) if id == "expansion-c4cpc-toggle" && command.arg.is_none() => card,
+                _ => {
+                    let title = "The C4CPC's micro SD card, a folder";
+                    arg!(command, title, ArgKind::Folder).path()?
+                }
+            };
+            let mut c4cpc = C4Cpc::open(&card).map_err(failed)?;
+            if let Some(slot) = known.c4cpc_switches {
+                // (another card may have nothing there: then the slot found on it)
+                if c4cpc.slots()[usize::from(slot & 0x0f)].is_some() {
+                    c4cpc.set_switches(slot);
+                }
+            }
+            let mb = target.motherboard_mut();
+            if !mb.model().is_plus() {
+                mb.change_model(CpcModel::Cpc6128Plus);
+            }
+            mb.plug_cartridge_device(Box::new(c4cpc)).map_err(failed)?;
+            mb.restart();
+            let holds = c4cpc_holds(mb);
+            let settings = settings(target)?;
+            settings.devices.c4cpc = Some(card);
+            // (it takes the place of the cartridge that was there)
+            settings.media.cartridge = None;
+            said(holds)
+        }
+    }
+}
+
+#[cfg(feature = "ext-c4cpc")]
+fn c4cpc_holds(mb: &Motherboard) -> String {
+    let c4cpc = mb.cartridge_device::<bemu_ext_c4cpc::c4cpc::C4Cpc>();
+    let file = c4cpc.and_then(|c4cpc| c4cpc.loaded()).and_then(|file| file.file_name());
+    match file {
+        Some(file) => format!("the C4CPC: {}", file.to_string_lossy()),
+        None => "the C4CPC: nothing to start at the top of its slot, choose a cartridge in File > C4CPC > Window"
+            .to_owned(),
+    }
 }

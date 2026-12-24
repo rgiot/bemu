@@ -150,6 +150,7 @@ pub(crate) fn new_window(view: View, copy: u8) -> Box<dyn ViewWindow> {
         View::Breakpoints => Box::<views::Breakpoints>::default(),
         View::Joystick => Box::<views::Joystick>::default(),
         View::Keyboard => Box::<views::Keyboard>::default(),
+        View::C4Cpc => plain(|ui, cx| super::c4cpc::show(ui, cx.target.motherboard(), cx.bus)),
         View::Multiface => plain(|ui, cx| super::multiface::show(ui, cx.target.motherboard(), cx.bus)),
         #[cfg(all(feature = "databases", not(target_arch = "wasm32")))]
         View::Demozoo => crate::catalogue_view::demozoo(),

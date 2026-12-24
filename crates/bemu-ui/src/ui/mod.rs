@@ -31,6 +31,7 @@ mod menu;
 mod paging;
 mod paint;
 mod palette;
+mod c4cpc;
 mod multiface;
 mod playcity;
 mod printer;
@@ -1499,6 +1500,76 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// The C4CPC's window: its slots open on their folders and files, a click on a
+    /// cartridge starts it, the switches are read by the reset button.
+    #[cfg(feature = "ext-c4cpc")]
+    #[test]
+    fn the_c4cpcs_window_sets_its_switches_and_resets_it() {
+        use bemu_ext_c4cpc::c4cpc::C4Cpc;
+        let card = std::env::temp_dir().join(format!("bemu_ui_c4cpc_{}", std::process::id()));
+        for (slot, name) in [("3/Games", "three.bin"), ("3", "top.bin"), ("F", "menu.bin")] {
+            let folder = card.join("_C4CPC").join(slot);
+            std::fs::create_dir_all(&folder).unwrap();
+            std::fs::write(folder.join(name), [0x18, 0xfe]).unwrap();
+        }
+        let mut mb = Motherboard::default();
+        mb.change_model("6128plus".parse().unwrap());
+        mb.plug_cartridge_device(Box::new(C4Cpc::open(&card).unwrap())).unwrap();
+        let mut target = Target(mb, bemu_commands::commands::debugger(), HostSettings::default());
+        let mut bus = CommandBus::default();
+        let ctx = egui::Context::default();
+        let mut time = 0.0;
+        let mut step = |target: &Target, bus: &mut CommandBus, events: Vec<egui::Event>| {
+            time += 0.02;
+            let raw = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(700.0, 700.0))),
+                time: Some(time),
+                focused: true,
+                events,
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(raw, |ui| super::c4cpc::show(ui, &target.0, bus));
+            output.textures_delta.clear();
+            output
+        };
+        let click = |pos: egui::Pos2| {
+            let button = |pressed| egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            };
+            vec![egui::Event::PointerMoved(pos), button(true), button(false)]
+        };
+        step(&target, &mut bus, Vec::new());
+        let output = step(&target, &mut bus, Vec::new());
+        assert!(text_at(&output, "slot F").is_some() && text_at(&output, "menu.bin").is_some());
+        assert!(text_at(&output, "three.bin").is_none(), "its folders are closed");
+        let c4cpc = |target: &Target| {
+            let c4cpc = target.0.cartridge_device::<C4Cpc>().unwrap();
+            (c4cpc.switches(), c4cpc.loaded().unwrap().file_name().unwrap().to_owned())
+        };
+        // a click on what is written `text`, then the time a folder takes to open
+        let mut click_on = |target: &mut Target, bus: &mut CommandBus, text: &str| {
+            let output = step(target, bus, Vec::new());
+            let at = text_at(&output, text).unwrap_or_else(|| panic!("no {text}"));
+            step(target, bus, click(at));
+            for _ in 0..20 {
+                step(target, bus, Vec::new());
+            }
+            bus.run(target);
+        };
+        click_on(&mut target, &mut bus, "Slot 3: top.bin");
+        click_on(&mut target, &mut bus, "Games/");
+        click_on(&mut target, &mut bus, "three.bin");
+        assert_eq!(c4cpc(&target), (15, "three.bin".into()), "started from the slot's folder");
+        click_on(&mut target, &mut bus, "Set the switches on it");
+        assert_eq!(c4cpc(&target), (3, "three.bin".into()), "read by the reset button only");
+        click_on(&mut target, &mut bus, "RESET");
+        assert_eq!(c4cpc(&target), (3, "top.bin".into()));
+        std::fs::remove_dir_all(&card).unwrap();
     }
 
     /// The wheel and the right button over a part of the status bar do its usual thing at once:

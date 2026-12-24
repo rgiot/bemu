@@ -694,6 +694,32 @@ curl -s -X POST http://127.0.0.1:6128/api/step                 # one instruction
 curl -s -X POST http://127.0.0.1:6128/api/config -d '{"paused":false}'
 ```
 
+## C4CPC
+
+gerald's C4CPC is a cartridge for the 464+, the 6128+ and the GX4000 with 512K of RAM, filled from
+a micro SD card. Here the card is a folder of the computer: `--c4cpc FOLDER`, or File > C4CPC >
+Select SD card folder. A CPC becomes a 6128+.
+
+The card has sixteen slots, its folders `_C4CPC/0` to `_C4CPC/F`, each with files and folders. The
+four switches choose the slot: the cartridge at the top of its folder (a `.cpr`, or else a `.bin`) is
+loaded at power on, or with the cartridge's reset button. `--c4cpc-switches 3` sets them. Without a
+choice it is slot F, where the card it is sold with has its menu, CprSelect, or else the first slot
+that starts something.
+
+File > C4CPC > Window shows the switches, the reset button and the card: each slot opens on its
+folders and files, then the rest of the card, and a click on a cartridge starts it, whichever folder
+it is in, without a menu on the card.
+
+Taken out (Machine > Expansions > C4CPC > Plugged) and put back, the C4CPC keeps its card and its
+switches; another cartridge inserted takes its place.
+
+CprSelect browses the card and starts any cartridge of it: it talks to the cartridge's
+microcontroller through the addresses it reads. bemu answers it as
+[TuxAPE](https://github.com/thomas-bressel/tux-ape) does, no other description having been found; it has not
+been tried with CprSelect itself yet. bemu comes with neither CprSelect nor any other cartridge.
+
+Snapshots do not keep which cartridge the C4CPC holds, and Debug > Step back does not work with it.
+
 ## Multiface II
 
 Romantic Robot's Multiface II comes with its 1986 ROM: `--multiface2`, or Machine > Expansions >

@@ -367,6 +367,23 @@ fn main() {
         motherboard.plug_expansion(Box::new(booster));
         eprintln!("the CPC Booster ({model:?}) is plugged");
     }
+    #[cfg(not(feature = "ext-c4cpc"))]
+    if args.c4cpc.is_some() {
+        without_feature("--c4cpc", "c4cpc");
+    }
+    #[cfg(feature = "ext-c4cpc")]
+    if let Some(card) = &args.c4cpc {
+        let mut c4cpc = bemu::c4cpc::C4Cpc::open(std::path::Path::new(card))
+            .unwrap_or_else(|e| panic!("--c4cpc {e}"));
+        if let Some(slot) = args.c4cpc_switches {
+            c4cpc.set_switches(slot);
+        }
+        eprintln!("the C4CPC: {card}, slot {:X}", c4cpc.switches());
+        motherboard
+            .plug_cartridge_device(Box::new(c4cpc))
+            .unwrap_or_else(|e| panic!("--c4cpc: {e}"));
+        motherboard.restart();
+    }
     #[cfg(not(feature = "ext-dandanator"))]
     if args.dandanator.is_some() {
         without_feature("--dandanator", "dandanator");

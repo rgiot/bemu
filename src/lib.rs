@@ -17,6 +17,8 @@ pub use bemu_ext_booster::booster;
 pub use bemu_ext_albireo::ch376;
 pub use bemu_chips::crtc;
 pub use bemu_commands::csl_runner;
+#[cfg(feature = "ext-c4cpc")]
+pub use bemu_ext_c4cpc::c4cpc;
 #[cfg(feature = "ext-dandanator")]
 pub use bemu_ext_dandanator::dandanator;
 pub use bemu_media::disc_image;

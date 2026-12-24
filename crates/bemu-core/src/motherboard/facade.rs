@@ -487,6 +487,10 @@ impl Motherboard {
         if let Some(action) = on_board!(self, board => board.due_pc_trigger()) {
             action(self);
         }
+        // (a cartridge's processor resets the machine on another cartridge)
+        if on_board!(self, board => board.take_cartridge_load()) {
+            self.restart();
+        }
     }
 
     /// Run the trigger of [`Self::on_pc`] now (it did not fire: its address was never reached).
@@ -738,6 +742,18 @@ impl Motherboard {
             /// Put `cartridge` in the slot of a CPC+ (`None`: its system cartridge). Restart it
             /// afterwards, as the cartridge is changed with the power off.
             pub fn insert_cartridge(&mut self, cartridge: Option<bemu_chips::asic::Cartridge>);
+            /// Put in the slot of a CPC+ a cartridge with a processor of its own (a C4CPC), whose
+            /// memory is what it holds at power on. Restart the machine afterwards.
+            pub fn plug_cartridge_device(&mut self, device: Box<dyn CartridgeDevice>) -> Result<(), String>;
+            /// The cartridge in the slot, if it is a `T`.
+            pub fn cartridge_device<T: CartridgeDevice>(&self) -> Option<&T>;
+            pub fn cartridge_device_mut<T: CartridgeDevice>(&mut self) -> Option<&mut T>;
+            /// The cartridge with a processor of its own is switched off and on (its button): its
+            /// memory is filled again. Restart the machine afterwards.
+            pub fn power_on_cartridge_device(&mut self) -> Result<(), String>;
+            /// The memory of the cartridge with a processor of its own holds `cartridge` now.
+            /// Restart the machine afterwards.
+            pub fn fill_cartridge_device(&mut self, cartridge: bemu_chips::asic::Cartridge);
             /// The cartridge in the slot of a CPC+ (`None`: its system cartridge, or a CPC).
             pub fn cartridge(&self) -> Option<&bemu_chips::asic::Cartridge>;
             /// The cartridge of a CPC+, the system one included (`None`: a CPC).

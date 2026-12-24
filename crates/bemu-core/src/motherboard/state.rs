@@ -91,6 +91,8 @@ impl<V: VideoChips> Board<V> {
             expansion_port,
             printer_port,
             joystick_port: _,
+            cartridge_device: _,
+            cartridge_load: _,
             io_write_serviced,
             us,
             trace_pc_from: _,
@@ -238,6 +240,10 @@ impl<V: VideoChips> Board<V> {
         }
         if let Some(device) = &self.joystick_port {
             add(device.device_state(), device.name());
+        }
+        if let Some(device) = &self.cartridge_device {
+            // (its memory is another cartridge from one moment to the next)
+            add(None, device.name());
         }
         (states, missing)
     }

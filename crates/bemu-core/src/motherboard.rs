@@ -15,6 +15,7 @@ use bemu_chips::fdc::{Fdc, FdcDrive, FdcPin};
 use bemu_chips::ga::*;
 use bemu_chips::ga40010::{GaPin, BUFFER_TICKS};
 use bemu_chips::video::VideoChips;
+use bemu_chips::cartridge_port::{CartridgeAnswer, CartridgeDevice};
 use bemu_input::joystick_port::{JoystickPortDevice, Pointer};
 use bemu_input::keyboard::KeyboardMatrix;
 use bemu_chips::memory::*;
@@ -113,6 +114,12 @@ pub struct Board<V: VideoChips> {
     /// answers matrix line 9.
     #[serde(skip)]
     joystick_port: Option<Box<dyn JoystickPortDevice>>,
+    /// The processor of a cartridge that has one (a C4CPC), and the cartridge it has put in
+    /// the slot's memory, for the reset it then does: see [`Motherboard::plug_cartridge_device`].
+    #[serde(skip)]
+    cartridge_device: Option<Box<dyn CartridgeDevice>>,
+    #[serde(skip)]
+    cartridge_load: Option<Box<bemu_chips::asic::Cartridge>>,
     /// The output cycle under way was already logged: a Z80 `OUT`'s request
     /// (`cpu_request_byte_output`) stays true for several ticks, the bus log and the I/O
     /// writes watched take it once, on its first tick (the chips act on their pins' edges).
@@ -274,6 +281,8 @@ impl<V: VideoChips> Default for Board<V> {
             expansion_port: None,
             printer_port: None,
             joystick_port: None,
+            cartridge_device: None,
+            cartridge_load: None,
             io_write_serviced: false,
             us: 0,
             trace_pc_from: std::env::var("BEMU_TRACE_PC")
@@ -1214,6 +1223,8 @@ impl<V: VideoChips> Board<V> {
                 self.write_bank_byte(bank, offset, 0);
             }
         }
+        // (a C4CPC loads its slot again; a card it can no longer read leaves its memory as it is)
+        let _ = self.power_on_cartridge_device();
         self.restart();
     }
 
@@ -1885,11 +1896,38 @@ impl<V: VideoChips> Board<V> {
                 .and_then(|port| port.driven_byte(ExpansionPin::D0))
                 .unwrap_or(self.floating_bus);
         }
+        if !romen && self.cartridge_device.is_some() {
+            self.cartridge_was_read(stepping, addr);
+        }
         if self.cpu.get_pin(Z80Pin::Neg_M1) {
             // (a data read: the CPC+'s ASIC sees it on the Z80's pins, for its sprites)
             self.log_bus(BusAccessKind::MemoryRead, addr, byte);
         }
         self.cpu.set_data_on_pins(byte);
+    }
+
+    /// The cartridge's own processor sees the ROM read at `addr` on the cartridge's address pins.
+    #[cold]
+    fn cartridge_was_read<S: Stepping>(&mut self, stepping: S, addr: u16) {
+        let config = self.cpu_memory_config(stepping, addr, true);
+        let page = if addr >= 0xc000 {
+            config.0.upper_rom_page
+        } else {
+            config.0.lower_rom_page & 7
+        };
+        let Some(device) = &mut self.cartridge_device else {
+            return;
+        };
+        match device.read(page, addr & 0x3fff) {
+            CartridgeAnswer::Nothing => {}
+            CartridgeAnswer::Page(page, bytes) => {
+                if let Some(cartridge) = self.memory.cartridge_mut() {
+                    cartridge.set_page(page, &bytes);
+                }
+            }
+            // (between two instructions: see `Motherboard::fire_due_pc_trigger`)
+            CartridgeAnswer::Load(cartridge) => self.cartridge_load = Some(cartridge),
+        }
     }
 
     #[inline]
@@ -2733,6 +2771,10 @@ impl<V: VideoChips> Board<V> {
                 0x78
             };
         }
+        if !model.is_plus() {
+            self.cartridge_device = None;
+            self.cartridge_load = None;
+        }
         self.memory.set_firmware(model, self.keyboard_layout);
         self.ram_banking = model.has_ram_banking();
         self.set_disc_interface(model.has_disc_interface());
@@ -2836,6 +2878,8 @@ impl<V: VideoChips> Board<V> {
             expansion_port,
             printer_port,
             joystick_port,
+            cartridge_device,
+            cartridge_load,
             io_write_serviced,
             us,
             trace_pc_from,
@@ -2906,6 +2950,8 @@ impl<V: VideoChips> Board<V> {
             expansion_port,
             printer_port,
             joystick_port,
+            cartridge_device,
+            cartridge_load,
             io_write_serviced,
             us,
             trace_pc_from,
@@ -3087,7 +3133,56 @@ impl<V: VideoChips> Board<V> {
     /// afterwards, as the cartridge is changed with the power off.
     pub fn insert_cartridge(&mut self, cartridge: Option<bemu_chips::asic::Cartridge>) {
         self.host_changed();
+        self.cartridge_device = None;
+        self.cartridge_load = None;
         self.memory.insert_cartridge(cartridge, self.keyboard_layout);
+    }
+
+    /// Put in the slot of a CPC+ a cartridge with a processor of its own (a C4CPC), whose memory
+    /// is what it holds at power on. Restart the machine afterwards.
+    pub fn plug_cartridge_device(&mut self, mut device: Box<dyn CartridgeDevice>) -> Result<(), String> {
+        let cartridge = device.power_on()?;
+        self.insert_cartridge(Some(cartridge));
+        self.cartridge_device = Some(device);
+        Ok(())
+    }
+
+    /// The cartridge in the slot is a `T`.
+    pub fn cartridge_device<T: CartridgeDevice>(&self) -> Option<&T> {
+        self.cartridge_device.as_ref()?.as_any().downcast_ref()
+    }
+
+    pub fn cartridge_device_mut<T: CartridgeDevice>(&mut self) -> Option<&mut T> {
+        self.cartridge_device.as_mut()?.as_any_mut().downcast_mut()
+    }
+
+    /// The cartridge with a processor of its own is switched off and on (its button): its memory
+    /// is filled again. Restart the machine afterwards.
+    pub fn power_on_cartridge_device(&mut self) -> Result<(), String> {
+        let Some(device) = &mut self.cartridge_device else {
+            return Ok(());
+        };
+        let cartridge = device.power_on()?;
+        self.fill_cartridge_device(cartridge);
+        Ok(())
+    }
+
+    /// The memory of the cartridge with a processor of its own holds `cartridge` now. Restart the
+    /// machine afterwards.
+    pub fn fill_cartridge_device(&mut self, cartridge: bemu_chips::asic::Cartridge) {
+        self.host_changed();
+        self.cartridge_load = None;
+        self.memory.insert_cartridge(Some(cartridge), self.keyboard_layout);
+    }
+
+    /// The cartridge's processor has put another cartridge in its memory: in the slot now, for
+    /// the reset it asks for.
+    pub(crate) fn take_cartridge_load(&mut self) -> bool {
+        let Some(cartridge) = self.cartridge_load.take() else {
+            return false;
+        };
+        self.memory.insert_cartridge(Some(*cartridge), self.keyboard_layout);
+        true
     }
 
     /// The cartridge in the slot of a CPC+ (`None`: its system cartridge, or a CPC).

@@ -678,6 +678,7 @@ dependencies = [
  "bemu-display",
  "bemu-ext-albireo",
  "bemu-ext-booster",
+ "bemu-ext-c4cpc",
  "bemu-ext-dandanator",
  "bemu-ext-dmp2000",
  "bemu-ext-m4",
@@ -784,6 +785,7 @@ dependencies = [
  "bemu-display",
  "bemu-ext-albireo",
  "bemu-ext-booster",
+ "bemu-ext-c4cpc",
  "bemu-ext-dandanator",
  "bemu-ext-dmp2000",
  "bemu-ext-m4",
@@ -910,6 +912,13 @@ dependencies = [
  "bemu-base",
  "bemu-chips",
  "serde",
+]
+
+[[package]]
+name = "bemu-ext-c4cpc"
+version = "0.1.0"
+dependencies = [
+ "bemu-chips",
 ]
 
 [[package]]
@@ -1071,6 +1080,7 @@ dependencies = [
  "bemu-debug-server",
  "bemu-ext-albireo",
  "bemu-ext-booster",
+ "bemu-ext-c4cpc",
  "bemu-ext-dandanator",
  "bemu-ext-dmp2000",
  "bemu-ext-m4",
