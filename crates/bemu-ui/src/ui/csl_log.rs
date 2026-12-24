@@ -42,7 +42,7 @@ impl ViewWindow for CslLogWindow {
                     bemu_commands::commands::state("csl-log-save", target).enabled,
                     egui::Button::new("Save…"),
                 )
-                .on_hover_text(super::widgets::with_chord(
+                .on_hover_text(super::widgets::with_chord(ui.ctx(), 
                     "csl-log-save",
                     "The log as text: time, instruction, screenshot file",
                 ))

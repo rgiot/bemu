@@ -158,13 +158,13 @@ fn basic_controls(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut Comma
     let run = |ui: &mut egui::Ui, bus: &mut CommandBus| {
         let enabled = |id: &str| commands::state(id, target).enabled;
         if icon_button(ui, Icon::Run, "Run", enabled("debug-run"))
-            .on_hover_text(with_chord("debug-run", "Resume the emulation"))
+            .on_hover_text(with_chord(ui.ctx(), "debug-run", "Resume the emulation"))
             .clicked()
         {
             bus.push_id("debug-run");
         }
         if icon_button(ui, Icon::Pause, "Pause", enabled("basic-pause"))
-            .on_hover_text(with_chord("basic-pause", "Stop the BASIC program at its next statement"))
+            .on_hover_text(with_chord(ui.ctx(), "basic-pause", "Stop the BASIC program at its next statement"))
             .clicked()
         {
             bus.push_id("basic-pause");
@@ -179,7 +179,7 @@ fn basic_controls(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut Comma
                 Some(icon) => icon_button(ui, icon, label, enabled(id)),
                 None => ui.add_enabled(enabled(id), egui::Button::new(label)),
             }
-            .on_hover_text(with_chord(id, help))
+            .on_hover_text(with_chord(ui.ctx(), id, help))
             .clicked();
             if clicked {
                 bus.push_id(id);
@@ -187,7 +187,7 @@ fn basic_controls(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut Comma
         }
         if ui
             .add_enabled(enabled("basic-run-to"), egui::Button::new("Run to line…"))
-            .on_hover_text(with_chord("basic-run-to", "Run to a line of the program, once"))
+            .on_hover_text(with_chord(ui.ctx(), "basic-run-to", "Run to a line of the program, once"))
             .clicked()
         {
             bus.push_id("basic-run-to");

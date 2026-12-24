@@ -80,8 +80,8 @@ motor stops, when another disc replaces it and at the end. An HFE is saved as HF
 extended DSK, a disc taken from a zip archive replaces its entry (the other files are kept).
 
 Drives are 3" ones by default, as on a 664/6128 and the DDI-1's FD-1: one head, so the FDC's side
-select is ignored and the side read is the side put up; F5 in the window turns the disc of drive A
-over (Shift+F5: drive B), which reads the other side of a double-sided image. `--drive-a 3.5`
+select is ignored and the side read is the side put up; right Alt+F1 in the window turns the disc of drive A
+over (right Alt+Shift+F1: drive B), which reads the other side of a double-sided image. `--drive-a 3.5`
 (`--drive-b 3.5`) makes it a double-sided 3.5" drive: the FDC selects the side, multi-track
 commands go on with side 1, Sense Drive Status reports two sides, and the head reaches track 82
 (42 on a 3" drive). The debug server's `POST /api/drive?drive=0&kind=3.5` and `&flip=1` do the
@@ -123,7 +123,7 @@ machine has no such switch. The deck of a 664 or a 6128 is external, so nothing 
 
 The window (the default, with the winit frontend) has a menu bar with every command of the
 emulator, from `doc/menu-ui.csv` (the menu specification, compiled into the binary by
-`build.rs`): media, debugger, machine, sound, video, tools. Ctrl+Shift+P opens the command
+`build.rs`): media, debugger, machine, sound, video, tools. Right Alt+P opens the command
 palette: type a few letters of a command (`crtc 1`, `flip b`, `snapshot`), Enter runs it. A
 command that needs something asks it (an address, a value, a file in the system's own file dialog: a build without the `native-dialogs` feature has a small file browser instead). Files dropped on the window open as File > Open file does.
 `--no-menu` hides the menu bar (Tools > Show menu bar, or the palette, shows it again).
@@ -166,7 +166,7 @@ a file that is gone is said in a notification, and the rest comes back.
 In a web page the preferences and the windows are kept by the browser (`localStorage`, see
 `bemu-web/README.md`), the machine and its media are the page's.
 
-Not kept: fullscreen (asked at each start: F11), Save snapshot when the emulator exits (it
+Not kept: fullscreen (asked at each start: right Alt+Enter), Save snapshot when the emulator exits (it
 names the file of one run), the typing speed, an alternate EPROM of the DMP2000, the debugger's
 breakpoints, and the main window's size and place. The debugger's windows are kept apart, in
 `workspace.json` (above).
@@ -194,8 +194,9 @@ it asked for, and when it took a size as the user's.
 Each row of `doc/menu-ui.csv` is a menu item: its menu path, its id (`area-verb`, the name the
 palette, CSL, the configurations and the web API use), its type (`act`, `tog`, `rad`, `inp`,
 `ss` start/stop, `sub`, or `sep` for a line in the menu), its aim and note (the tooltips: the note
-also says why an item is greyed) and its shortcut, one command a key (F8 pauses or resumes, F10
-switches between the maximum speed and real time). Its `Config` column is the key it is kept
+also says why an item is greyed) and its shortcuts by default (`Emu`: right Alt), a chord being
+of one command (right Alt+F8 pauses or resumes, right Alt+F4 switches between the maximum speed and
+real time). Its `Config` column is the key it is kept
 under in `session.json` and the configuration files (`order:key` for the items of a radio group,
 a `*` after the default; `machine.key` for the machine's, `host.key` for a preference no
 configuration file holds): a radio item or a switch without one must be listed, with the reason,
@@ -221,8 +222,8 @@ by a configuration saved with it on (the `keepPast` key); while it is on, the st
 the past icon (a clock with an arrow turning back) and how far back the machine can go, and a
 click there gives the steps back and Stop keeping the past. Then Debug > Step back, and the Back
 buttons of the debugger's windows (shown greyed out while the past is not kept), go back an
-instruction (Ctrl+Shift+B, Cmd+Shift+B on a Mac), a raster line (64 NOPs) or a frame (19968
-NOPs). Run back (Debug > Step back > To the previous breakpoint, Ctrl+Shift+R) runs backwards: it
+instruction (right Alt+B), a raster line (64 NOPs) or a frame (19968
+NOPs). Run back (Debug > Step back > To the previous breakpoint, right Alt+Shift+B) runs backwards: it
 goes back to where a breakpoint last stopped the machine, an execution, memory or I/O one, where
 a run forwards would have stopped (a memory breakpoint just after its access); their conditions
 hold, their pass counts and counters are left out, watches are not stops. A run back searches
@@ -473,7 +474,7 @@ known differences with the AY-3-8912.
 
 ## Flat panel
 
-`--display lcd` (Video > Monitor > Rendering > LCD, or F9) shows the picture as a flat panel
+`--display lcd` (Video > Monitor > Rendering > LCD, or right Alt+F2) shows the picture as a flat panel
 does behind what digitises a 15 kHz signal for it (a television's SCART input, a converter to
 HDMI, a capture rig), not as a tube:
 
@@ -638,7 +639,7 @@ Machine > Expansions > Multiface II > Window shows the card with its two buttons
 one) and Reset (the CPC's), and what the card is doing: hidden or not, paged in or not, a program
 stopped or not.
 
-Its stop button is also Machine > Expansions > Multiface II > Stop button, or Shift+F8: the program
+Its stop button is also Machine > Expansions > Multiface II > Stop button, or right Alt+Shift+F8: the program
 stops and the Multiface's menu takes over. The button does nothing more until the menu gives
 the program back. Then, as the real card does, the Multiface hides itself: OUT &FEE8 (page in)
 and &FEEA (page out) only work after a reset or a stop, so the program it gave back can't find
@@ -653,8 +654,9 @@ its program to save and restore the machine.
 
 The host's keys press the CPC's: the letters, digits and punctuation, RETURN (Enter), the
 keypad's ENTER, DEL (Backspace), CLR (Delete), ESC, TAB, CAPS LOCK, SHIFT, CONTROL (Ctrl),
-COPY (Alt) and the cursor keys; the keypad's digits and dot are the CPC's f0-f9 and f.
-`--keyboard` picks how (F12 switches it in the window), as VICE's mappings:
+COPY (left Alt) and the cursor keys; the keypad's digits and dot are the CPC's f0-f9 and f., and
+F1 to F10 are f1 to f9 and f0. Right Alt is none of them: it is the shortcuts' (below).
+`--keyboard` picks how (right Alt+K switches it in the window), as VICE's mappings:
 - **symbolic** (the default): a key types the character it types on your keyboard, whatever
   its language and the CPC's (`--french`: the French 6128, AZERTY);
 - **positional**: a key presses the CPC key at its place, for games (on Linux, in the default
@@ -662,9 +664,27 @@ COPY (Alt) and the cursor keys; the keypad's digits and dot are the CPC's f0-f9 
 
 On the CPC, the cursor keys alone move only inside the line being typed: at `Ready` they move
 nothing. To edit a line already on the screen, hold SHIFT with the cursor keys to move the copy
-cursor to it, then press COPY (Alt) to copy its characters into the line being typed, as on a
+cursor to it, then press COPY (left Alt) to copy its characters into the line being typed, as on a
 real CPC. That is also how a character the CPC has no key for is typed: the `~` of an M4's 8.3
 name (`COLUMN~1.DSK`, as `CAT` shows it) is copied from the screen, or written `CHR$(126)`.
+
+## Shortcuts
+
+The emulator's shortcuts have right Alt with them (right Option on a Mac), a key the CPC does not
+have: right Alt+F5 runs and pauses, F10 with it steps over, F11 steps in, F9 toggles a breakpoint, F7
+saves a snapshot, F4 toggles the maximum speed, Enter the fullscreen, P opens the command palette,
+O a file, Q quits. The menus and the buttons say each command's; Help > Keyboard shortcuts lists
+them all and changes them (kept with the preferences).
+
+- The keys are the CPC's while its picture has the keyboard. In a debugger's window, or a window
+  docked beside the picture once it was clicked, they are not: the function keys and Enter do
+  without right Alt there (F5, F10...). Beside docked windows, the picture has a frame while it has
+  the keyboard; a click on it gives it back.
+- Right Alt pressed alone goes to the menu bar: then the underlined letters, the arrows, Enter and
+  Escape.
+- Right Alt is AltGr on many keyboards. A character it types that the CPC has (`|`, `#`, `@`...)
+  is typed: the key is then not a shortcut (on an AZERTY keyboard, most of right Alt+2 to 9, which
+  open the debugger's windows elsewhere: give them other keys if you use them).
 
 ## Mouse
 
@@ -683,7 +703,7 @@ are bits 4 (left), 5 (right) and 6 (middle), low when held; bit 7 stays the keyb
 
 With either mouse plugged, a click on the CPC's screen captures the host's pointer: it is
 hidden and held in the window, and the mouse's own moves go to the CPC's, however far it goes
-(the click itself is not the CPC's). Ctrl+Alt gives the pointer back, as does leaving the
+(the click itself is not the CPC's). Ctrl+left Alt gives the pointer back, as does leaving the
 window or unplugging the mouse. The Gunstick aims where the pointer is: it does not capture it.
 
 A Gunstick, MHT's light gun (`--gunstick`, or Machine > Joystick > Gunstick), also takes

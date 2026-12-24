@@ -109,7 +109,7 @@ pub fn show(ui: &mut egui::Ui, mb: &Motherboard, state: &mut PrinterWindow, bus:
         ui.weak(format!("{received} bytes"));
         if ui
             .button("Save printout…")
-            .on_hover_text(super::widgets::with_chord(
+            .on_hover_text(super::widgets::with_chord(ui.ctx(), 
                 "printer-save-printout",
                 "The text, the bytes the CPC sent and a PNG for each sheet",
             ))

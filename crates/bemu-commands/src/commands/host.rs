@@ -4,6 +4,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use super::Shortcuts;
 use bemu_display::display::DisplayMode;
 use bemu_core::input::{HostLayout, KeyboardMapping};
 use bemu_input::joystick::{JoystickSource, Joysticks};
@@ -246,6 +247,8 @@ pub struct HostSettings {
     pub ui_zoom: f32,
     /// The colours of the interface.
     pub theme: Theme,
+    /// The keyboard shortcuts of the commands.
+    pub shortcuts: Shortcuts,
     /// The modified discs written back to their files.
     pub save_discs: bool,
     /// The files reloaded when they change.
@@ -363,6 +366,7 @@ impl Default for HostSettings {
             vhold: 0,
             ui_zoom: 1.0,
             theme: Theme::default(),
+            shortcuts: Shortcuts::default(),
             crt_gpu: true,
             crt_renderer: String::new(),
             pictures_skipped: 0,
@@ -585,7 +589,9 @@ impl View {
             View::Compare => I::debugger("view-compare", "Compare states").resizable(760.0, 600.0),
             View::Palette => I::debugger("palette-open", "").not_debugger(),
             View::Preferences => I::debugger("preferences-open", "Preferences").not_debugger(),
-            View::Shortcuts => I::debugger("help-shortcuts", "Keyboard shortcuts").not_debugger(),
+            View::Shortcuts => I::debugger("help-shortcuts", "Keyboard shortcuts")
+                .resizable(760.0, 480.0)
+                .not_debugger(),
             View::About => I::debugger("help-about", "About bemu").not_debugger(),
             View::Licences => I::debugger("help-licences", "Third-party licences")
                 .not_debugger()

@@ -16,7 +16,8 @@ for f in glob.glob(os.path.join(d, 'tex*.rgba')):
     i, w, h = map(int, m.groups())
     tex[i] = np.frombuffer(open(f, 'rb').read(), np.uint8).reshape(h, w, 4).astype(np.float32) / 255
 img = np.zeros((H, W, 3), np.float32)
-img[:] = (0.1, 0.1, 0.1)
+# what the host clears the window to: the picture's place has nothing drawn over it
+img[:] = np.array(data['surround'], np.float32) / 255
 for mesh in data['meshes']:
     t = tex.get(mesh['texture'])
     v = np.array(mesh['vertices'], np.float32).reshape(-1, 8)

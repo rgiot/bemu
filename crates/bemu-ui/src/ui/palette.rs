@@ -77,7 +77,7 @@ fn row(
     let body = egui::TextStyle::Body.resolve(ui.style());
     let small = egui::FontId::proportional(body.size * 0.9);
     let mono = egui::FontId::monospace(body.size * 0.85);
-    let mark = if state.checked { "✔ " } else { "" };
+    let mark = if state.checked { "• " } else { "" };
     job.append(
         &format!("{mark}{name}"),
         0.0,
@@ -392,7 +392,7 @@ impl Palette {
                                 index == self.selected,
                                 state,
                                 &name,
-                                entry.shortcut(),
+                                entry.command().and_then(|id| super::widgets::chord(ui.ctx(), id)).as_deref(),
                                 entry.id(),
                                 entry.aim(),
                             );
@@ -482,7 +482,7 @@ impl Palette {
                         index == self.selected,
                         state,
                         spec.label(),
-                        spec.shortcut,
+                        super::widgets::chord(ui.ctx(), spec.id).as_deref(),
                         spec.id,
                         spec.aim,
                     );

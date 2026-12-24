@@ -211,7 +211,7 @@ pub(crate) fn status_bar(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mu
                     (icon, id, tip),
                     (crate::ui::widgets::Icon::BackBreakpoint, "tape-rewind", "Rewind the tape to its start"),
                 ] {
-                    if key(ui, icon).on_hover_text(crate::ui::widgets::with_chord(id, tip)).clicked() {
+                    if key(ui, icon).on_hover_text(crate::ui::widgets::with_chord(ui.ctx(), id, tip)).clicked() {
                         bus.push_id(id);
                     }
                 }
@@ -695,7 +695,7 @@ fn monitor_part(
             settings.crt_renderer
         ));
     }
-    tip.push_str(&crate::ui::widgets::with_chord(
+    tip.push_str(&crate::ui::widgets::with_chord(ui.ctx(), 
         "video-rendering-next",
         "\n\nThe right button or the wheel: the next rendering",
     ));
@@ -758,7 +758,7 @@ fn past_indicator(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut Comma
             ui.separator();
             if ui
                 .button("Stop keeping the past")
-                .on_hover_text(crate::ui::widgets::with_chord(
+                .on_hover_text(crate::ui::widgets::with_chord(ui.ctx(), 
                     "history-rewind-toggle",
                     "Forget the machine's past (Debug > History > Keep the past)",
                 ))

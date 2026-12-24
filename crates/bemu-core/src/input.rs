@@ -58,6 +58,7 @@ pub enum HostKey {
     LeftCtrl,
     RightCtrl,
     LeftAlt,
+    /// The emulator's modifier (its shortcuts): not a key of the CPC.
     RightAlt,
     CapsLock,
     Tab,
@@ -93,22 +94,17 @@ pub enum HostKey {
     NumPadEnter,
     /// The ISO keyboards' key left of Z (`<>` or `\|`).
     IntlBackslash,
-    /// F1-F3 press the CPC's keypad 1-3 (f1-f3), for hosts without a keypad.
+    /// The CPC's numeric keys f1 to f9, and f0 (F10), as the keypad presses them.
     F1,
     F2,
     F3,
-    /// Not CPC keys: the emulator's own (F7 saves a snapshot, F8 pauses and resumes, F9 cycles
-    /// the display, F10 toggles full speed).
+    F4,
+    F5,
+    F6,
     F7,
     F8,
     F9,
     F10,
-    /// F6 shows or hides the timing overlay.
-    F6,
-    /// F5 turns the disc of drive A over (Shift+F5: drive B), in a 3" drive.
-    F5,
-    /// F12 switches between the symbolic and the positional keyboard mappings.
-    F12,
 }
 
 /// How the host's keys press the CPC's, as VICE's keyboard mappings.
@@ -331,7 +327,7 @@ impl HostKeyboard {
     /// the CPC's own ~50Hz rather than per-event.
     ///
     /// Several host keys map to the same [`CpcKey`] (both Shift keys, both
-    /// Ctrl keys, both Alt keys), so each `CpcKey` is OR-combined across
+    /// Ctrl keys), so each `CpcKey` is OR-combined across
     /// every host key mapped to it: a naive "one `set_pressed` per table
     /// entry" lets the last entry for a key cancel an earlier one that was
     /// held (holding only the left Shift got cancelled by the unheld right
@@ -823,7 +819,6 @@ pub(crate) const HOST_KEY_MAP: &[(HostKey, CpcKey)] = {
         (Hk::LeftCtrl, Control),
         (Hk::RightCtrl, Control),
         (Hk::LeftAlt, Copy),
-        (Hk::RightAlt, Copy),
         (Hk::CapsLock, CapsLock),
         (Hk::Tab, Tab),
         (Hk::Escape, Esc),
@@ -859,6 +854,13 @@ pub(crate) const HOST_KEY_MAP: &[(HostKey, CpcKey)] = {
         (Hk::F1, Keypad1),
         (Hk::F2, Keypad2),
         (Hk::F3, Keypad3),
+        (Hk::F4, Keypad4),
+        (Hk::F5, Keypad5),
+        (Hk::F6, Keypad6),
+        (Hk::F7, Keypad7),
+        (Hk::F8, Keypad8),
+        (Hk::F9, Keypad9),
+        (Hk::F10, Keypad0),
     ]
 };
 
@@ -931,7 +933,6 @@ pub(crate) const POSITIONAL_MAP: &[(HostKey, CpcKey)] = {
         (Hk::LeftCtrl, Control),
         (Hk::RightCtrl, Control),
         (Hk::LeftAlt, Copy),
-        (Hk::RightAlt, Copy),
         (Hk::Space, Space),
         (Hk::Up, CursorUp),
         (Hk::Down, CursorDown),
@@ -952,6 +953,13 @@ pub(crate) const POSITIONAL_MAP: &[(HostKey, CpcKey)] = {
         (Hk::F1, Keypad1),
         (Hk::F2, Keypad2),
         (Hk::F3, Keypad3),
+        (Hk::F4, Keypad4),
+        (Hk::F5, Keypad5),
+        (Hk::F6, Keypad6),
+        (Hk::F7, Keypad7),
+        (Hk::F8, Keypad8),
+        (Hk::F9, Keypad9),
+        (Hk::F10, Keypad0),
     ]
 };
 
@@ -987,11 +995,23 @@ mod test {
         );
     }
 
-    /// Both Alt keys act as the CPC's own COPY key.
+    /// Left Alt is the CPC's COPY; right Alt, the emulator's modifier, is none of its keys.
     #[test]
-    fn alt_is_mapped_to_copy() {
-        assert!(HOST_KEY_MAP.contains(&(HostKey::LeftAlt, CpcKey::Copy)));
-        assert!(HOST_KEY_MAP.contains(&(HostKey::RightAlt, CpcKey::Copy)));
+    fn left_alt_is_copy_and_right_alt_nothing() {
+        for map in [HOST_KEY_MAP, POSITIONAL_MAP] {
+            assert!(map.contains(&(HostKey::LeftAlt, CpcKey::Copy)));
+            assert!(!map.iter().any(|(host, _)| *host == HostKey::RightAlt));
+        }
+    }
+
+    /// F1 to F10 are the CPC's f1 to f0.
+    #[test]
+    fn the_function_keys_are_the_numeric_ones() {
+        for map in [HOST_KEY_MAP, POSITIONAL_MAP] {
+            assert!(map.contains(&(HostKey::F1, CpcKey::Keypad1)));
+            assert!(map.contains(&(HostKey::F9, CpcKey::Keypad9)));
+            assert!(map.contains(&(HostKey::F10, CpcKey::Keypad0)));
+        }
     }
 
     /// `"` is Shift+2 on a real CPC keyboard: the host keys that should
@@ -1501,7 +1521,7 @@ mod test {
             motherboard.keyboard().is_pressed(CpcKey::At)
                 && !motherboard.keyboard().is_pressed(CpcKey::Shift)
         );
-        // AltGr reported as Right Alt (COPY) or Ctrl+Alt: the character alone
+        // AltGr reported as Right Alt or Ctrl+Alt: the character alone
         let mut keyboard = HostKeyboard::new(KeyboardMapping::Symbolic);
         let altgr = vec![HostKey::LeftCtrl, HostKey::RightAlt];
         keyboard.apply(

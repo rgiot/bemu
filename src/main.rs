@@ -300,7 +300,7 @@ fn main() {
             bemu::multiface::Multiface2::new(&rom).unwrap_or_else(|e| panic!("--multiface2: {file}: {e}"))
         };
         motherboard.plug_expansion(Box::new(card));
-        eprintln!("the Multiface II is plugged (Shift+F8: its stop button)");
+        eprintln!("the Multiface II is plugged (right Alt+Shift+F8: its stop button)");
     }
     #[cfg(not(feature = "ext-nova"))]
     if args.nova.is_some() {

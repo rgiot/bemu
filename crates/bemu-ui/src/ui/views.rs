@@ -375,7 +375,7 @@ pub(super) fn past_controls(
              past). Off until turned on."
         };
         if super::widgets::icon_toggle(ui, Icon::Past, "Keep the past", switch.enabled, keeping)
-            .on_hover_text(super::widgets::with_chord("history-rewind-toggle", tip))
+            .on_hover_text(super::widgets::with_chord(ui.ctx(), "history-rewind-toggle", tip))
             .clicked()
         {
             bus.push_id("history-rewind-toggle");
@@ -417,7 +417,7 @@ pub(super) fn past_controls(
         for &(id, icon, label, tip) in steps {
             let enabled = commands::state(id, target).enabled;
             // the shortcut of its command, as every button says it
-            let tip = super::widgets::with_chord(id, tip);
+            let tip = super::widgets::with_chord(ui.ctx(), id, tip);
             let tip = if keeping {
                 tip
             } else {
@@ -454,7 +454,7 @@ fn past_bookmarks(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut Comma
     let pin = commands::state("history-bookmark-add", target).enabled;
     if ui
         .add_enabled(pin, egui::Button::new("Pin"))
-        .on_hover_text(super::widgets::with_chord(
+        .on_hover_text(super::widgets::with_chord(ui.ctx(), 
             "history-bookmark-add",
             "Pin where the machine is, to come back to it (a flag on the timeline bar)",
         ))
@@ -1233,7 +1233,7 @@ fn history(
     let mut recording = debugger.records_history();
     if ui
         .checkbox(&mut recording, "Record")
-        .on_hover_text(widgets::with_chord(
+        .on_hover_text(widgets::with_chord(ui.ctx(), 
             "history-record-toggle",
             "Keep the instructions run even with no breakpoint (Debug > History > Record the history)",
         ))
@@ -1362,19 +1362,6 @@ fn history(
         });
 }
 
-pub(super) fn shortcuts(ui: &mut egui::Ui, _: &mut Cx) {
-    widgets::table("shortcuts").show(ui, |ui| {
-        for spec in commands::all().iter().filter(|s| s.shortcut.is_some()) {
-            ui.monospace(spec.shortcut.unwrap_or_default());
-            ui.label(format!("{} ({})", spec.label(), spec.menus().join(" › ")));
-            ui.end_row();
-        }
-        ui.monospace("F1-F3");
-        ui.label("Keypad 1-3, for the hosts without a keypad");
-        ui.end_row();
-    });
-}
-
 pub(super) fn about(ui: &mut egui::Ui, cx: &mut Cx) {
     ui.heading(format!("bemu {}", env!("CARGO_PKG_VERSION")));
     ui.label("An Amstrad CPC, CPC+ and GX4000 emulator.");
@@ -1456,7 +1443,7 @@ impl ViewWindow for Counters {
             let entered = widgets::submitted(&ui.text_edit_singleline(&mut self.name));
             let new = ui
                 .button("New")
-                .on_hover_text(widgets::command_hover("counter-new"))
+                .on_hover_text(widgets::command_hover(ui.ctx(), "counter-new"))
                 .clicked();
             if (new || entered) && !self.name.is_empty() {
                 bus.push_with("counter-new", Some(Arg::Text(self.name.clone())));

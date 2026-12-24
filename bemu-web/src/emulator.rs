@@ -23,7 +23,7 @@ use wasm_bindgen::prelude::*;
 use crate::config::Config;
 use crate::gfx::{Canvas, Gfx};
 use crate::keys;
-use crate::ui::WebUi;
+use crate::ui::{KeyOf, WebUi};
 
 /// T-states after which a frame is given up (a machine that never synchronises): two frames.
 const MAX_FRAME_T_STATES: usize = 2 * FRAME_T_STATES;
@@ -624,7 +624,12 @@ impl Emulator {
     #[allow(clippy::too_many_arguments)]
     pub fn key_event(&mut self, code: &str, key: &str, pressed: bool, ctrl: bool, shift: bool, alt: bool, meta: bool) -> bool {
         if let Some(ui) = &mut self.ui {
-            if ui.key(code, key, pressed, ctrl, shift, alt, meta) {
+            let whose = ui.key(code, key, pressed, ctrl, shift, alt, meta);
+            if whose == KeyOf::CpcCharacter {
+                self.typed.extend(keys::typed_char(key, false));
+                return true;
+            }
+            if whose == KeyOf::Interface {
                 // a key released while the menus have the keyboard is released on the CPC too
                 // (pressed before they took it: Ctrl and Shift of Ctrl+Shift+P)
                 if !pressed {
@@ -793,6 +798,9 @@ impl Emulator {
     pub fn release_keys(&mut self) {
         self.held.clear();
         self.placed.clear();
+        if let Some(ui) = &mut self.ui {
+            ui.release_keys();
+        }
     }
 
     /// "symbolic" (a key types its character) or "positional" (a key presses the CPC key at

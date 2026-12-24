@@ -23,6 +23,23 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             };
             done()
         }
+        "shortcut-set" => {
+            let arg = arg!(command, "Shortcuts of a command (exit=Emu+Q)", ArgKind::Text);
+            let text = arg.text();
+            let wrong = || CommandError::Invalid(format!("{text}: command=chords (exit=Emu+Q)"));
+            let (command, chords) = text.split_once('=').ok_or_else(wrong)?;
+            let of = spec(command.trim()).ok_or_else(wrong)?.id;
+            let shortcuts = &mut settings(target)?.shortcuts;
+            match chords.trim() {
+                "default" => shortcuts.reset(of),
+                chords => shortcuts.set(of, parse_chords(chords).ok_or_else(wrong)?),
+            }
+            done()
+        }
+        "shortcuts-reset" => {
+            settings(target)?.shortcuts = Shortcuts::default();
+            done()
+        }
         "ui-zoom-set" => {
             let default = target.settings().map_or(100, |s| (s.ui_zoom * 100.0).round() as i64);
             let (min, max) = ((UI_ZOOM_MIN * 100.0) as i64, (UI_ZOOM_MAX * 100.0) as i64);
@@ -109,7 +126,8 @@ pub(super) fn state(id: &str, cx: &StateCx) -> Option<CommandState> {
         "ui-zoom-reset" => {
             CommandState::enabled(settings.is_some_and(|s| (s.ui_zoom - 1.0).abs() > 1e-3))
         }
-        "ui-zoom-set" | "autotype-delays" => needs_settings,
+        "ui-zoom-set" | "autotype-delays" | "shortcut-set" => needs_settings,
+        "shortcuts-reset" => CommandState::enabled(settings.is_some_and(|s| s.shortcuts != Shortcuts::default())),
         "autotype-paste" => host_can(target, HostRequest::PasteClipboard),
         #[cfg(feature = "debug")]
         "autotype-cancel" => CommandState::enabled(target.debugger().is_some_and(|d| d.is_typing())),

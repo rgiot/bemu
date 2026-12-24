@@ -29,6 +29,7 @@ mod loops;
 mod native_dialog;
 pub(crate) mod marquee;
 mod menu;
+mod menu_keys;
 mod paging;
 mod paint;
 mod palette;
@@ -38,6 +39,7 @@ mod printer;
 mod prompt;
 mod psg;
 mod screen;
+mod shortcuts;
 mod theme;
 mod views;
 mod watch;
@@ -117,6 +119,9 @@ pub struct Gui {
     dock: dock::Dock,
     /// The picture has the whole screen.
     fullscreen: bool,
+    /// The last click was on the picture, not in a window docked beside it or over it: the
+    /// keys are the CPC's.
+    keys_on_picture: bool,
     /// Where the CPC's picture goes, in points (`None`: hidden behind a docked window).
     picture: Option<egui::Rect>,
     /// The machine was paused at the last frame: a pause (the button, F8, a breakpoint) shows
@@ -178,6 +183,14 @@ const NATIVE_VIEW: &str = "native-view";
 const CLAIMED_DROPS: &str = "claimed-drops";
 const DRAG_OUT: &str = "drag-out";
 const PICTURE: &str = "picture-rect";
+const SHORTCUTS: &str = "shortcuts";
+const KEYS_ON_PICTURE: &str = "keys-on-picture";
+
+/// Whether the keyboard is on the CPC's picture in the window of `ctx`: the function keys are
+/// the CPC's there, the commands' elsewhere.
+pub fn keys_on_picture(ctx: &egui::Context) -> bool {
+    ctx.data(|data| data.get_temp(egui::Id::unique(KEYS_ON_PICTURE))).unwrap_or(false)
+}
 
 /// The place of the picture in the target's pixels (x, y, width, height), nothing when it is
 /// hidden: see [`Gui::picture_rect`].
@@ -276,6 +289,7 @@ impl Gui {
             file_requests: Vec::new(),
             dock: dock::Dock::default(),
             fullscreen: false,
+            keys_on_picture: true,
             picture: None,
             pointer_seen: 0.0,
             was_paused: false,
@@ -479,6 +493,7 @@ impl Gui {
         let ctx = self.view_contexts.get(&key)?.clone();
         ctx.data_mut(|data| data.insert_temp(egui::Id::unique(NATIVE_VIEW), true));
         apply_theme(&ctx, target);
+        apply_shortcuts(&ctx, target);
         let windows = &mut self.windows;
         let mut wanted = egui::Vec2::ZERO;
         let mut dock = false;
@@ -669,6 +684,7 @@ impl Gui {
     pub fn wants_keyboard(&self) -> bool {
         // (a field of a debugger's own window takes the keys of that window only)
         self.ctx.egui_wants_keyboard_input()
+            || !self.keys_on_picture
             || self.palette.is_some()
             || self.prompt.is_some()
             || self.ctx.any_popup_open()
@@ -747,7 +763,10 @@ impl Gui {
         if !target.settings().is_some_and(|s| s.fullscreen) {
             return true;
         }
-        let busy = egui::Popup::is_any_open(ctx) || self.palette.is_some() || self.prompt.is_some();
+        let busy = egui::Popup::is_any_open(ctx)
+            || menu_keys::active(ctx)
+            || self.palette.is_some()
+            || self.prompt.is_some();
         let shown = busy || now - self.pointer_seen < BARS_HIDE_S;
         if shown {
             // to hide them on time even without events
@@ -763,13 +782,15 @@ impl Gui {
     /// Lay out one frame of the interface. Its commands are queued on `bus`.
     pub fn run(
         &mut self,
-        raw: egui::RawInput,
+        mut raw: egui::RawInput,
         target: &dyn CommandTarget,
         bus: &mut CommandBus,
     ) -> egui::FullOutput {
         let ctx = self.ctx.clone();
         apply_zoom(&ctx, target);
         apply_theme(&ctx, target);
+        apply_shortcuts(&ctx, target);
+        menu_keys::take(&ctx, &mut raw);
         ctx.data_mut(|data| {
             data.remove::<FileTarget>(egui::Id::unique(HOVERED_FILE));
             data.remove::<FileTarget>(egui::Id::unique(SELECTED_FILE));
@@ -795,7 +816,8 @@ impl Gui {
 
     fn ui(&mut self, ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut CommandBus) {
         let ctx = &ui.ctx().clone();
-        self.shortcuts(ctx, target, bus);
+        #[cfg(target_os = "macos")]
+        paste(ctx, bus);
         // stopped (Pause, F8, a breakpoint, a step done): the code where it stopped is what one
         // looks at, the first Disassembly window back on the PC, in front
         let paused = target.debugger().is_some_and(|d| d.paused());
@@ -889,6 +911,9 @@ impl Gui {
                 None => {}
             }
         }
+        if !visible {
+            menu_keys::hidden(ctx);
+        }
         // the status bar, with the menus (shown and hidden together)
         if visible {
             egui::Panel::bottom("status").show(ui, |ui| chips::status_bar(ui, target, bus));
@@ -897,10 +922,10 @@ impl Gui {
         // the bars
         self.fullscreen = fullscreen;
         let mut asked = dock::Asked::default();
+        let rect = ui.available_rect_before_wrap();
         self.picture = if fullscreen {
             Some(screen)
         } else {
-            let rect = ui.available_rect_before_wrap();
             let views = &self.views;
             self.dock
                 .show(ui, rect, |key| views.contains(&key), &mut self.windows, target, bus, &mut asked)
@@ -911,6 +936,7 @@ impl Gui {
         for key in asked.undock {
             self.undock(key);
         }
+        self.note_keys(ctx, rect);
         ctx.data_mut(|data| data.insert_temp(egui::Id::unique(PICTURE), self.picture));
         // a beam position asked, clicked on the picture: the command runs with it
         if let Some((line, nop)) = self.beam_picked.take() {
@@ -1020,52 +1046,62 @@ impl Gui {
         self.toasts(ctx);
     }
 
-    /// The chords with Ctrl or Alt (the palette's Ctrl+Shift+P, Ctrl+V): the host runs the
-    /// function keys itself, the window having no keyboard focus for them.
-    fn shortcuts(&mut self, ctx: &egui::Context, target: &dyn CommandTarget, bus: &mut CommandBus) {
-        // Ctrl+V comes as a paste (egui reads the clipboard): typed on the CPC, unless a field
-        // of the interface has the keyboard
-        if !ctx.egui_wants_keyboard_input() {
-            let pasted = ctx.input_mut(|i| {
-                let mut pasted = None;
-                i.events.retain(|event| match event {
-                    egui::Event::Paste(text) => {
-                        pasted = Some(text.clone());
-                        false
+    /// Where the keyboard is after this frame's clicks, said by a frame around the picture when
+    /// there is something else to type in. `area`: the picture's and the docked windows'.
+    fn note_keys(&mut self, ctx: &egui::Context, area: egui::Rect) {
+        let native = self.native_views;
+        let others = self
+            .views
+            .iter()
+            .any(|key| self.dock.has(*key) || !(native && key.view().info().debugger));
+        if self.fullscreen || !others {
+            self.keys_on_picture = true;
+        } else if self.picture.is_none() {
+            self.keys_on_picture = false;
+        } else if self.palette.is_none() && self.prompt.is_none() {
+            let pressed = ctx.input(|i| i.pointer.any_pressed().then(|| i.pointer.interact_pos()).flatten());
+            if let (Some(pos), Some(picture)) = (pressed, self.picture) {
+                match ctx.layer_id_at(pos).map(|layer| layer.order) {
+                    None | Some(egui::Order::Background) => {
+                        if picture.contains(pos) {
+                            self.keys_on_picture = true;
+                        } else if area.contains(pos) {
+                            // (the bars are not a place to type)
+                            self.keys_on_picture = false;
+                        }
                     }
-                    _ => true,
-                });
-                pasted
-            });
-            if let Some(text) = pasted.filter(|text| !text.is_empty()) {
-                if let Ok(command) = commands::Command::with_arg("autotype-text", Arg::Text(text)) {
-                    bus.push(command);
+                    Some(egui::Order::Middle) => self.keys_on_picture = false,
+                    _ => {}
                 }
             }
         }
-        for spec in commands::all() {
-            let Some(chord) = spec.shortcut.and_then(commands::Chord::parse) else {
-                continue;
-            };
-            if !(chord.ctrl || chord.alt) || chord.key.len() != 1 {
-                continue;
+        ctx.data_mut(|data| data.insert_temp(egui::Id::unique(KEYS_ON_PICTURE), self.keys_on_picture));
+        if let (true, true, Some(picture)) = (others && !self.fullscreen, self.keys_on_picture, self.picture) {
+            let stroke = egui::Stroke::new(1.0, ctx.global_style().visuals.selection.bg_fill);
+            ctx.layer_painter(egui::LayerId::background()).rect_stroke(
+                picture,
+                0.0,
+                stroke,
+                egui::StrokeKind::Inside,
+            );
+        }
+    }
+
+    /// Whether the Keyboard shortcuts window waits for a chord: the host gives the next one
+    /// pressed, whatever command has it ([`Self::press`]).
+    pub fn asks_chord(&self) -> bool {
+        self.windows.input.asked_chord.is_some()
+    }
+
+    /// The keys of a shortcut were pressed, or the emulator's modifier alone.
+    pub fn press(&mut self, press: commands::Press, target: &dyn CommandTarget, bus: &mut CommandBus) {
+        match press {
+            commands::Press::Chord { chord, .. } if self.asks_chord() => {
+                self.windows.input.chord = Some(chord);
+                self.ctx.request_repaint();
             }
-            let Some(key) = egui::Key::from_name(chord.key) else {
-                continue;
-            };
-            // Ctrl, or Cmd on macOS
-            let modifiers = egui::Modifiers {
-                alt: chord.alt,
-                ctrl: false,
-                shift: chord.shift,
-                command: chord.ctrl,
-                mac_cmd: false,
-            };
-            if ctx.input_mut(|i| i.consume_key(modifiers, key)) {
-                if let Some(id) = commands::shortcut_command(chord, target) {
-                    bus.push_id(id);
-                }
-            }
+            commands::Press::Chord { .. } => bus.press(press, target),
+            commands::Press::Modifier => menu_keys::toggle(&self.ctx),
         }
     }
 
@@ -1116,6 +1152,30 @@ fn apply_theme(ctx: &egui::Context, target: &dyn CommandTarget) {
     };
     if ctx.options(|o| o.theme_preference) != wanted {
         ctx.set_theme(wanted);
+    }
+}
+
+/// The shortcuts the commands have, for the menus and the buttons of `ctx` to say them.
+fn apply_shortcuts(ctx: &egui::Context, target: &dyn CommandTarget) {
+    let shortcuts = target.settings().map(|s| s.shortcuts.clone()).unwrap_or_default();
+    ctx.data_mut(|data| data.insert_temp(egui::Id::unique(SHORTCUTS), shortcuts));
+}
+
+/// Cmd+V comes as a paste: typed on the CPC, unless a field of the interface has the keyboard.
+#[cfg(target_os = "macos")]
+fn paste(ctx: &egui::Context, bus: &mut CommandBus) {
+    if ctx.egui_wants_keyboard_input() {
+        return;
+    }
+    let text = ctx.input_mut(|i| {
+        let at = i.events.iter().position(|event| matches!(event, egui::Event::Paste(_)))?;
+        match i.events.remove(at) {
+            egui::Event::Paste(text) => Some(text),
+            _ => None,
+        }
+    });
+    if let Some(text) = text.filter(|text| !text.is_empty()) {
+        bus.push_with("autotype-text", Some(Arg::Text(text)));
     }
 }
 
@@ -1497,6 +1557,144 @@ mod tests {
         target.2.fullscreen = true;
         frame(&mut gui, &target, &mut bus, 0.04);
         assert_eq!(gui.surround(), [0; 3], "fullscreen: black");
+    }
+
+    /// The keys are the CPC's until a click in a docked window, and again after one on the
+    /// picture; the buttons say the modifier only where it is needed.
+    #[test]
+    fn the_keyboard_follows_the_clicks() {
+        let mut target = Target(
+            Motherboard::default(),
+            bemu_commands::commands::debugger(),
+            HostSettings::default(),
+        );
+        let mut bus = CommandBus::default();
+        let mut gui = Gui::new();
+        gui.dock(ViewKey::of(View::Z80));
+        gui.handle(&HostRequest::Open(View::Z80));
+        frame(&mut gui, &target, &mut bus, 0.0);
+        frame(&mut gui, &target, &mut bus, 0.1);
+        assert!(!gui.wants_keyboard() && keys_on_picture(&gui.ctx));
+        assert!(widgets::chord(&gui.ctx, "debug-step-over").unwrap().ends_with("+F10"));
+        let picture = gui.picture_rect().expect("shown");
+        let click = |gui: &mut Gui, target: &Target, bus: &mut CommandBus, pos: egui::Pos2, time: f64| {
+            for (n, pressed) in [true, false].into_iter().enumerate() {
+                let raw = egui::RawInput {
+                    time: Some(time + 0.02 * n as f64),
+                    screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 800.0))),
+                    events: vec![
+                        egui::Event::PointerMoved(pos),
+                        egui::Event::PointerButton {
+                            pos,
+                            button: egui::PointerButton::Primary,
+                            pressed,
+                            modifiers: Default::default(),
+                        },
+                    ],
+                    ..Default::default()
+                };
+                gui.run(raw, target, bus).textures_delta.clear();
+            }
+        };
+        click(&mut gui, &target, &mut bus, picture.center(), 0.15);
+        let picture = gui.picture_rect().expect("shown");
+        let docked = egui::pos2(picture.right() + 60.0, picture.bottom() - 10.0);
+        click(&mut gui, &target, &mut bus, docked, 0.2);
+        assert!(gui.wants_keyboard() && !keys_on_picture(&gui.ctx));
+        assert_eq!(widgets::chord(&gui.ctx, "debug-step-over").as_deref(), Some("F10"));
+        click(&mut gui, &target, &mut bus, picture.center(), 0.4);
+        assert!(!gui.wants_keyboard());
+        // the last window closed: the CPC's
+        click(&mut gui, &target, &mut bus, docked, 0.6);
+        gui.close(ViewKey::of(View::Z80));
+        frame(&mut gui, &target, &mut bus, 0.8);
+        assert!(!gui.wants_keyboard());
+        target.2.fullscreen = true;
+        frame(&mut gui, &target, &mut bus, 0.9);
+        assert!(!gui.wants_keyboard());
+    }
+
+    /// The menus from the keyboard: the modifier alone, then letters and arrows; an item runs.
+    #[test]
+    fn the_menus_are_used_from_the_keyboard() {
+        let mut target = Target(
+            Motherboard::default(),
+            bemu_commands::commands::debugger(),
+            HostSettings::default(),
+        );
+        let mut bus = CommandBus::default();
+        let mut gui = Gui::new();
+        let mut time = 0.0;
+        let mut keys = |gui: &mut Gui, target: &Target, bus: &mut CommandBus, keys: &[egui::Key]| {
+            for key in keys.iter().map(Some).chain([None, None, None, None]) {
+                time += 0.05;
+                let events = key.map(|key| egui::Event::Key {
+                    key: *key,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: Default::default(),
+                });
+                let raw = egui::RawInput {
+                    time: Some(time),
+                    screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 800.0))),
+                    events: events.into_iter().collect(),
+                    ..Default::default()
+                };
+                gui.run(raw, target, bus).textures_delta.clear();
+            }
+        };
+        use egui::Key;
+        keys(&mut gui, &target, &mut bus, &[]);
+        assert!(!gui.wants_keyboard());
+        gui.press(commands::Press::Modifier, &target, &mut bus);
+        keys(&mut gui, &target, &mut bus, &[]);
+        assert!(gui.wants_keyboard(), "on the bar");
+        // Tools, its Theme submenu, Light: by their letters
+        keys(&mut gui, &target, &mut bus, &[Key::T]);
+        assert!(egui::Popup::is_any_open(&gui.ctx), "Tools is open");
+        let theme = menu_keys::letter_of(&gui.ctx, 1, "Theme").expect("a letter");
+        keys(&mut gui, &target, &mut bus, &[Key::from_name(&theme.to_string()).unwrap()]);
+        let light = menu_keys::letter_of(&gui.ctx, 2, "Light").expect("the submenu is open");
+        keys(&mut gui, &target, &mut bus, &[Key::from_name(&light.to_string()).unwrap()]);
+        bus.run(&mut target);
+        assert_eq!(target.2.theme, commands::Theme::Light);
+        keys(&mut gui, &target, &mut bus, &[]);
+        assert!(!gui.wants_keyboard(), "the item run, the keys are the CPC's again");
+        // the arrows: the second menu, down to its first item, and Enter
+        gui.press(commands::Press::Modifier, &target, &mut bus);
+        keys(&mut gui, &target, &mut bus, &[]);
+        keys(&mut gui, &target, &mut bus, &[Key::ArrowRight]);
+        keys(&mut gui, &target, &mut bus, &[Key::ArrowDown]);
+        assert_eq!(menu_keys::focused_label(&gui.ctx).as_deref(), Some("Reset"));
+        // to the next menu, and back out
+        keys(&mut gui, &target, &mut bus, &[Key::ArrowRight]);
+        assert!(menu_keys::focused_label(&gui.ctx).is_some_and(|label| label != "Reset"));
+        gui.press(commands::Press::Modifier, &target, &mut bus);
+        keys(&mut gui, &target, &mut bus, &[]);
+        assert!(!gui.wants_keyboard());
+    }
+
+    /// The Keyboard shortcuts window takes the next chord, whatever command has it.
+    #[test]
+    fn a_chord_asked_is_not_run() {
+        let target = Target(
+            Motherboard::default(),
+            bemu_commands::commands::debugger(),
+            HostSettings::default(),
+        );
+        let mut bus = CommandBus::default();
+        let mut gui = Gui::new();
+        gui.handle(&HostRequest::Open(View::Shortcuts));
+        frame(&mut gui, &target, &mut bus, 0.0);
+        let chord = commands::Chord::parse("Emu+O").unwrap();
+        let press = commands::Press::Chord { chord, on_picture: true };
+        gui.windows.input.asked_chord = Some("exit");
+        gui.press(press, &target, &mut bus);
+        assert_eq!(gui.windows.input.chord, Some(chord));
+        frame(&mut gui, &target, &mut bus, 0.1);
+        gui.close(ViewKey::of(View::Shortcuts));
+        assert!(!gui.asks_chord());
     }
 
     /// Every window draws docked, all in one place.

@@ -9,6 +9,7 @@ mod minifb_frontend;
 #[cfg(feature = "gpu-window")]
 mod winit_gpu;
 
+use bemu::commands::{Press, Shortcuts};
 pub use minifb_frontend::MinifbFrontend;
 #[cfg(feature = "gpu-window")]
 pub use winit_gpu::WinitGpuFrontend;
@@ -33,6 +34,17 @@ pub trait Frontend {
 
     /// The host keyboard state since the previous poll.
     fn poll_input(&mut self) -> HostInput;
+
+    /// The shortcuts of the commands, and whether the next chord is asked whatever it runs (the
+    /// Keyboard shortcuts window): what the keys pressed from now on are compared with.
+    fn set_shortcuts(&mut self, shortcuts: &Shortcuts, asked: bool) {
+        let _ = (shortcuts, asked);
+    }
+
+    /// The shortcuts pressed since the last call; their keys are not in [`HostInput`].
+    fn take_presses(&mut self) -> Vec<Press> {
+        Vec::new()
+    }
 
     /// The files dropped on the window since the last call (opened as File > Open file does).
     fn take_dropped(&mut self) -> Vec<std::path::PathBuf> {
@@ -172,7 +184,7 @@ pub trait Frontend {
         let _ = on;
     }
 
-    /// Whether the window is fullscreen (F11 also switches it).
+    /// Whether the window is fullscreen (the window's own control switches it too).
     fn fullscreen(&self) -> bool {
         false
     }

@@ -89,7 +89,7 @@ slower.
   | `blackLevel` | `0` to `255`: the grey a black ink is drawn at (the monitor's brightness knob) | `8` |
   | `brightness` | `-100` to `100`: the picture brighter or darker (a bounded gamma curve; darker also lowers the full levels). `0` leaves it as it is | `0` |
   | `hHold`, `vHold` | `-100` to `100`: the monitor's hold knobs. `0` is steady; H-hold slides the picture sideways and tears it near the ends, V-hold rolls it below about -60 and above about 60 | `0` |
-  | `menu` | `false` hides the menu bar, the command palette (Ctrl+Shift+P) and the debugger's windows drawn over the picture (WebGPU / WebGL only) | `true` |
+  | `menu` | `false` hides the menu bar, the command palette (right Alt+P) and the debugger's windows drawn over the picture (WebGPU / WebGL only) | `true` |
   | `frameSkip` | `'off'`: every frame's picture is made, however slow the machine (what a video recording wants: nothing is skipped); `'auto'`: a machine too slow for real time makes no picture for some frames, see "A machine too slow". Not part of the machine: `configure()` keeps the current value when it is not given | `'auto'` |
   | `keyboard` | `'symbolic'`: a key types the character it types on your keyboard (whatever its language and the CPC's), for typing; `'positional'`: a key presses the CPC key at its place (`KeyboardEvent.code`), for games | `'symbolic'` |
 
@@ -104,7 +104,8 @@ slower.
   - `fullscreenKey` (default `'F11'`, or `null` for none).
   - `keep` (default `'bemu'`): the `localStorage` key where the menus' preferences and the windows are
     kept from one load to the next; `false` keeps nothing. What `config` sets goes before them.
-  - `turboKey` (default `'F10'`, or `null` for none): toggles full speed, see "Speed".
+  - `turboKey` (default `null`, none): a key that toggles full speed (`'Pause'`), for a page without the
+    menus, whose shortcut is right Alt+F4; see "Speed".
   - `autoStart` (default `false`).
 
 **Picture size.** The picture is the largest whole factor of the CRT's resolution that fits the
@@ -113,7 +114,7 @@ canvas. Video > Interface zoom > *Maximal integer size* draws the CRT directly a
 factor, resized without moiré. It is the code of the desktop window, whose menus have the same items.
 
 **Menus.** On WebGPU / WebGL the page shows the emulator's menu bar over the picture, with
-every command of the desktop window (see the top README), the command palette (Ctrl+Shift+P:
+every command of the desktop window (see the top README), the command palette (right Alt+P:
 type a few letters of a command, Enter runs it) and the debugger's windows. The menus change the
 running machine (CRTC, RAM, cards...) without resetting it. What only the page can do comes
 back as an `ui-request` event that `Bemu` handles: `pickFile` opens a file chooser, `download`
@@ -253,7 +254,7 @@ await emu.runCsl('https://example.org/SHAKER-A-0.CSL', { files: { 'shaker27.dsk'
 
 ### Speed
 
-`setSpeed(speed)`, or the `turboKey` (F10) on the emulator, which toggles full speed:
+`setSpeed(speed)`, or right Alt+F4 (or the `turboKey`) on the emulator, which toggles full speed:
 - **`1`**: real time, paced as described in "Timing". The only speed with sound.
 - **another factor** (`2`, `4`, `0.5`…): that many times real time, by the browser's clock.
 - **`'max'`**: as fast as the computer can. The page gives most of each display refresh to
@@ -280,8 +281,10 @@ setTimeout(() => emu.setSpeed(1), 10000); // back to real time once it has loade
   - The emulator takes the keys while its canvas has the focus (a click gives it).
   - Keys follow the host layout, as in the desktop windows: a key typing `a` is the CPC's `A`.
     Typed characters (`é`, `@`…) go through the CPC's own key combinations.
-  - Function keys and Ctrl/Meta shortcuts are left to the browser, except the emulator's own:
-    `F10` (full speed) and `F11` (fullscreen), which the options can change or turn off.
+  - `F1` to `F10` are the CPC's f1 to f9 and f0. Ctrl/Meta shortcuts and `F12` are left to the
+    browser; `F11` is the fullscreen, which `fullscreenKey` changes or turns off.
+  - Right Alt is the emulator's: its shortcuts have it, as in the desktop window (Help >
+    Keyboard shortcuts), and alone it goes to the menus.
 - **Sound:** browsers only allow it after a click or a key, so it starts with the first click or
   key in the emulator, or as soon as it runs when the page passed an `audioContext` made in a click. AudioWorklet also needs HTTPS or localhost; errors are reported through
   `'audio-error'` and in the console.

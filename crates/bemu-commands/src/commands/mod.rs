@@ -24,12 +24,14 @@ mod execute;
 pub(crate) use execute::crtc_choice;
 mod host;
 pub mod palette;
+mod shortcuts;
 
 pub use execute::{state, MACHINE_RAM_SIZES};
 pub use host::{
     Arrange, DeviceFiles, HostRequest, HostSettings, MediaPaths, Recording, RestoreMode, Speed, Theme, TypingDelays, View,
     DEFAULT_DEBUG_PORT, RECENT_DISCS,
 };
+pub use shortcuts::{parse_chords, Chord, ChordKey, KeyPressed, Modifier, Press, Shortcuts, Taken};
 
 use std::collections::VecDeque;
 use std::path::PathBuf;
@@ -64,7 +66,7 @@ pub struct CommandSpec {
     pub kind: Kind,
     /// The command that stops what this one started.
     pub stop_id: Option<&'static str>,
-    /// Its key chord, as written in the menu (`F5`, `Shift+F5`, `Ctrl+Shift+P`).
+    /// Its chords by default (`Emu+F5, Emu+F8`): see [`Shortcuts`] for the ones it has.
     pub shortcut: Option<&'static str>,
     /// What it is for.
     pub aim: &'static str,
@@ -589,6 +591,16 @@ impl CommandBus {
         self.basic_assignments = true;
     }
 
+    /// The keys of a shortcut were pressed: its command, when it can run.
+    pub fn press(&mut self, press: Press, target: &dyn CommandTarget) {
+        let Press::Chord { chord, on_picture } = press else { return };
+        let shortcuts = target.settings().map(|s| s.shortcuts.clone()).unwrap_or_default();
+        let id = shortcuts.command(chord, on_picture);
+        if let Some(id) = id.filter(|id| state(id, target).enabled) {
+            self.push_id(id);
+        }
+    }
+
     /// The argument to ask, if a command needs one.
     pub fn prompt(&self) -> Option<&ArgPrompt> {
         self.prompt.as_ref()
@@ -617,47 +629,6 @@ impl CommandBus {
         self.reports.drain(..)
     }
 
-}
-
-/// A key chord of a shortcut: modifiers and a key name (`F1`-`F12`, `A`-`Z`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct Chord<'a> {
-    pub ctrl: bool,
-    pub shift: bool,
-    pub alt: bool,
-    pub key: &'a str,
-}
-
-impl<'a> Chord<'a> {
-    pub fn parse(text: &'a str) -> Option<Self> {
-        let mut chord = Chord {
-            ctrl: false,
-            shift: false,
-            alt: false,
-            key: "",
-        };
-        for part in text.split('+') {
-            match part {
-                "Ctrl" => chord.ctrl = true,
-                "Shift" => chord.shift = true,
-                "Alt" => chord.alt = true,
-                key => chord.key = key,
-            }
-        }
-        (!chord.key.is_empty()).then_some(chord)
-    }
-}
-
-/// The command a key chord runs now: of the commands sharing the chord (F8 runs and pauses,
-/// F10 switches between the normal and the full speed), the first one enabled and not already
-/// checked.
-pub fn shortcut_command(chord: Chord, target: &dyn CommandTarget) -> Option<&'static str> {
-    // one command a chord (see the test `a_shortcut_is_one_command`)
-    COMMANDS
-        .iter()
-        .find(|spec| spec.shortcut.and_then(Chord::parse) == Some(chord))
-        .filter(|spec| state(spec.id, target).enabled)
-        .map(|spec| spec.id)
 }
 
 #[cfg(feature = "debug")]
@@ -747,27 +718,12 @@ mod tests {
         assert_eq!(crtc1.kind, Kind::Radio);
         assert_eq!(
             spec("drive-b-flip-disc").unwrap().shortcut,
-            Some("Shift+F5")
+            Some("Emu+Shift+F1")
         );
-        assert_eq!(spec("exit").unwrap().shortcut, Some("F4"));
+        assert_eq!(spec("exit").unwrap().shortcut, Some("Emu+Q"));
         // a note is not a shortcut
         assert_eq!(spec("video-rendering-raw").unwrap().shortcut, None);
         assert_eq!(spec("wav-stop").unwrap().id, "wav-start");
-    }
-
-    /// A chord runs one command: a pair (run and pause, normal and maximum speed) is a toggle.
-    #[test]
-    fn a_shortcut_is_one_command() {
-        let mut seen = std::collections::HashMap::new();
-        for spec in COMMANDS {
-            if let Some(chord) = spec.shortcut.and_then(Chord::parse) {
-                if let Some(other) = seen.insert(chord, spec.id) {
-                    panic!("{:?}: {other} and {}", spec.shortcut, spec.id);
-                }
-            }
-        }
-        // Ctrl+Shift+B and Ctrl+Shift+R step back
-        assert_eq!(seen.len(), 13 + 2 * usize::from(cfg!(feature = "rewind")), "{seen:?}");
     }
 
     /// Code is not left behind for a command that left the menu specification: every id an arm

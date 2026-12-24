@@ -112,7 +112,7 @@ fn dump_window(
     }
     std::fs::write(
         out.join("meshes.json"),
-        serde_json::json!({"size": size, "meshes": meshes}).to_string(),
+        serde_json::json!({"size": size, "surround": gui.surround(), "meshes": meshes}).to_string(),
     )
     .unwrap();
 }

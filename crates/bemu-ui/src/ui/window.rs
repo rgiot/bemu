@@ -21,6 +21,10 @@ pub struct VirtualInput {
     pub(crate) keys_held: Vec<CpcKey>,
     /// Ctrl is a mouse modifier while Ctrl-clicking a virtual Shift key, not CPC input.
     pub(crate) ctrl_click: bool,
+    /// The Keyboard shortcuts window waits for the chord of this command.
+    pub(crate) asked_chord: Option<&'static str>,
+    /// The chord pressed.
+    pub(crate) chord: Option<bemu_commands::commands::Chord>,
 }
 
 /// What a window's content works with.
@@ -141,7 +145,7 @@ pub(crate) fn new_window(view: View, copy: u8) -> Box<dyn ViewWindow> {
         View::MemoryMap => plain(views::memory_map),
         View::Beam => plain(views::beam),
         View::History => Box::<views::History>::default(),
-        View::Shortcuts => plain(views::shortcuts),
+        View::Shortcuts => Box::<super::shortcuts::ShortcutsWindow>::default(),
         View::About => plain(views::about),
         View::Licences => Box::<super::licences::Licences>::default(),
         View::Ppi => plain(|ui, cx| super::chips::ppi(ui, cx.target.motherboard())),

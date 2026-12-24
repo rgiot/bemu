@@ -9,9 +9,9 @@ Conventions:
 - `(unverified)`: written from memory, not read in a source during this survey.
 - `Mod`: Ctrl on Windows, Linux and the web; Cmd on macOS.
 
-## 1. bemu today
+## 1. bemu before
 
-From `doc/menu-ui.csv` (column "Shortcut"):
+What bemu had when the survey was made; section 5 is what it has now. From `doc/menu-ui.csv` (column "Shortcut"):
 
 | Key | Command | Function |
 |-----|---------|----------|
@@ -177,7 +177,7 @@ Summary: the CPC emulators agree with each other only on Alt+Enter (fullscreen),
 (screenshot), F5 (reset) and F11 (paste). The debugger keys of Sugarbox and MAME are already the
 IDE family (F5, F9, F10, F11, Shift+F11).
 
-## 5. Proposal for bemu
+## 5. bemu's shortcuts
 
 Section 5 of the first survey proposed bare F-keys (F5 run, F10 step over...). It is replaced
 by what follows, after two decisions:
@@ -192,9 +192,10 @@ by what follows, after two decisions:
 - On a layout where right Alt is AltGr (AZERTY, QWERTZ...), the characters typed with AltGr
   are still sent as text to the fields of the interface; for the CPC, the "as typed" keyboard
   mapping keeps reading the character the system gives, so AltGr characters still reach it.
-  Only the chords below are taken.
-- Ctrl and left Alt chords are no longer used for the emulator (Ctrl+V and Ctrl+Shift+P pressed
-  CONTROL on the CPC first): everything goes through `Emu`. The host's own conventions that
+  Only the chords below are taken, and not where the layout types a character the CPC has (any
+  ASCII one, and the pound sign) with that key: the character wins (AltGr+6 is the `|` of an
+  AZERTY keyboard).
+- Ctrl and left Alt chords are not used for the emulator (they press CONTROL and COPY on the CPC): everything goes through `Emu`. The host's own conventions that
   cannot be moved stay as they are (Alt+F4 on Windows, Cmd+Q on macOS).
 
 - **`Emu` is needed only where the keys are the CPC's**: when the keyboard focus is on the
@@ -240,16 +241,17 @@ picture.
 | Menus from the keyboard | (the menu bar) | Emu alone, then letters and arrows | The Alt convention of Windows and Linux, on the key that is free |
 | Command palette | `palette-open` | Emu+P | |
 | Paste as typing | `autotype-paste` | Emu+V | |
-| Debugger views | `view-disassembly`... | Emu+1 to Emu+9 | In the order of the Debug menu |
+| Debugger views | `view-disassembly`... | Emu+1 to Emu+9 | Disassembly, Memory, Z80, Breakpoints, Watch, Stack, Screen memory, Symbols, History; most are characters on an AZERTY keyboard |
 | Quit | `exit` | Emu+Q | Plus the system's own (Alt+F4, Cmd+Q) |
 
-Not bound by default (palette, rebindable): hard reset, insert disc, swap drives, tape play,
+Every one can be changed in Help > Keyboard shortcuts (kept as `shortcuts` in the preferences,
+the ones changed only). Not bound by default: hard reset, insert disc, swap drives, tape play,
 quick load and a joystick toggle (the last two have no command yet).
 
 In a window without the picture, read every `Emu+F-key` and `Emu+Enter` of the table as the
 key alone too (F5, F8, F10, F11, Shift+F11, F9, F7, F4...).
 
 Every chord is the same on Windows, Linux, macOS and the web: `Emu` chords are neither the
-browser's nor the system's. To check on each platform before they are bound: that right Alt
-is told apart from left Alt (winit gives `AltRight`; the page gives `event.code`), and that a
-window manager does not take right Alt for itself.
+browser's nor the system's. Right Alt
+is told apart from left Alt by its place (winit's `AltRight`, the page's `event.code`). Still to
+check by hand on Windows, macOS and Wayland: that nothing takes right Alt before the window.

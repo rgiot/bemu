@@ -96,7 +96,7 @@ pub struct Args {
     list_roms: bool,
 
     /// A disc in drive A: a DSK or HFE image, a zip archive (its first DSK/HFE) or
-    /// `archive.zip#name.dsk` (that file of the archive). It goes in side A up; F5 flips it in a
+    /// `archive.zip#name.dsk` (that file of the archive). It goes in side A up; right Alt+F1 flips it in a
     /// 3" drive.
     #[arg(long = "dsk", value_name = "PATH", help_heading = MEDIA)]
     pub dsk_a: Option<String>,
@@ -107,7 +107,7 @@ pub struct Args {
     #[arg(long, value_name = "PATH", help_heading = MEDIA)]
     pub cart: Option<String>,
 
-    /// A disc in drive B (as --dsk; Shift+F5 flips it).
+    /// A disc in drive B (as --dsk; right Alt+Shift+F1 flips it).
     #[arg(long, value_name = "PATH", help_heading = MEDIA)]
     pub dsk_b: Option<String>,
 
@@ -117,7 +117,7 @@ pub struct Args {
     #[arg(long, help_heading = MEDIA)]
     pub save_discs: bool,
 
-    /// Drive A: 3 (a 3" drive, one head: the side read is the side put up, F5 turns the disc
+    /// Drive A: 3 (a 3" drive, one head: the side read is the side put up, right Alt+F1 turns the disc
     /// over) or 3.5 (a double-sided 3.5" drive: the FDC selects the side, 80 tracks).
     #[arg(long, value_name = "3|3.5", default_value = "3", help_heading = MEDIA)]
     pub drive_a: bemu::fdc::DriveKind,
@@ -203,11 +203,11 @@ pub struct Args {
     #[arg(long, help_heading = RUN)]
     pub mute: bool,
 
-    /// The window starts at full speed (F10 toggles it).
+    /// The window starts at full speed (right Alt+F4 toggles it).
     #[arg(long, help_heading = RUN)]
     pub turbo: bool,
 
-    /// How the host's keys press the CPC's, as VICE's mappings (F12 switches them in the
+    /// How the host's keys press the CPC's, as VICE's mappings (right Alt+K switches them in the
     /// window): symbolic, a key types the character it types on the host (whatever the host's
     /// and the CPC's languages), for typing; positional, a key presses the CPC key at its place
     /// (the CPC's own rows: = is ^, [ is @, ' is ;), for games.
@@ -222,7 +222,7 @@ pub struct Args {
     pub host_keyboard_layout: Option<HostLayout>,
 
     /// The window's backend: winit is a window the GPU draws, the CRT included, with nothing read
-    /// back (the default build; --no-default-features drops it); F11 (or Ctrl+Cmd+F) toggles its
+    /// back (the default build; --no-default-features drops it); right Alt+Enter (or Ctrl+Cmd+F) toggles its
     /// fullscreen, which minifb has none of.
     #[arg(long, value_enum, default_value_t = DEFAULT_FRONTEND, help_heading = RUN)]
     pub frontend: FrontendKind,
@@ -286,7 +286,7 @@ pub struct Args {
     pub symbols: Vec<String>,
 
     /// How the picture is rendered, in the window, the recording and the screenshots (raw: the
-    /// monitor's ideal picture; the others CRT approximations). F9 cycles them in the window.
+    /// monitor's ideal picture; the others CRT approximations). right Alt+F2 cycles them in the window.
     /// The window shows a ctm by default, the headless runs the raw picture.
     #[arg(long, value_name = DisplayMode::NAMES, help_heading = DISPLAY)]
     display: Option<DisplayMode>,
@@ -324,7 +324,7 @@ pub struct Args {
     pub vhold: i8,
 
     /// Draws where the CPU wrote to the CRTC and the Gate Array, on the screenshots and in the
-    /// window (F6 shows or hides it there).
+    /// window (right Alt+F6 shows or hides it there).
     ///
     /// A short bar where the beam was: CRTC R0-R9 cyan, R12/R13 orange, other registers white,
     /// register selects grey, inks yellow (pen selects dark yellow), mode/ROMs magenta, RAM green.
@@ -332,7 +332,7 @@ pub struct Args {
     pub overlay: bool,
 
     /// The window without its menu bar (Tools > Show menu bar, or the command palette,
-    /// Ctrl+Shift+P, shows it again).
+    /// right Alt+P, shows it again).
     #[arg(long, help_heading = DISPLAY)]
     pub no_menu: bool,
 
@@ -413,7 +413,7 @@ pub struct Args {
     pub albireo: Option<String>,
 
     /// Romantic Robot's Multiface II: with the ROM bemu comes with, or FILE.rom (a dump of its 8K
-    /// program). Its buttons: Machine > Expansions > Multiface II > Window (Stop: Shift+F8).
+    /// program). Its buttons: Machine > Expansions > Multiface II > Window (Stop: right Alt+Shift+F8).
     #[arg(long, value_name = "FILE.rom", num_args = 0..=1, default_missing_value = "", help_heading = EXPANSIONS)]
     pub multiface2: Option<String>,
 
@@ -509,15 +509,17 @@ With --console (and no --screenshot, --record or --debug-server), drops into the
 monitor once everything is loaded ('h' at its prompt lists its commands). Without it, a live
 window opens.
 
-In the window: F10 toggles full speed (the emulation as fast as it can, silent, the picture shown
-50 times a second), F8 pauses and resumes (through the debug server when it runs, its clients
-told), F7 saves the machine's state in bemu_0000.sna (then 0001...) in the current directory,
-F9 cycles the displays (not while recording), F6 shows or hides the overlay, F5 turns the disc
-of drive A over (Shift+F5: drive B; 3\" drives), F12 switches the keyboard
-mapping, F4 closes it.
+In the window, F1 to F10 are the CPC's f1 to f9 and f0, left Alt its COPY. The shortcuts have right
+Alt with them: F5 or F8 pauses and resumes (through the debug server when it runs, its clients
+told), F4 toggles full speed (the emulation as fast as it can, silent, the picture shown 50 times
+a second), F7 saves the machine's state in bemu_0000.sna (then 0001...) in the current directory,
+F2 cycles the displays (not while recording), F6 shows or hides the overlay, F1 turns the disc of
+drive A over (Shift+F1: drive B; 3\" drives), K switches the keyboard mapping, Enter the
+fullscreen, Q closes it. Right Alt alone goes to the menus; Help > Keyboard shortcuts lists the
+others and changes them.
 
 The window (--frontend winit) has a menu bar with every command (--no-menu hides it) and a
-command palette, Ctrl+Shift+P: type a few letters of a command, Enter runs it. The machine is
+command palette, right Alt+P: type a few letters of a command, Enter runs it. The machine is
 changed while it runs (Machine > CRTC, Memory expansion, Expansions...): it keeps its state.";
 
 /// `--every`: seconds apart, or frames apart.

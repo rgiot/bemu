@@ -342,7 +342,7 @@ pub fn memory(
         // looks through
         let write = ui
             .add_enabled(window.paging.follow, egui::Button::new("Write"))
-            .on_hover_text(super::widgets::command_hover("memory-poke"))
+            .on_hover_text(super::widgets::command_hover(ui.ctx(), "memory-poke"))
             .on_disabled_hover_text(POKE_ELSEWHERE);
         if write.clicked() || entered {
             bus.push_with("memory-poke", Some(Arg::Text(window.poke.clone())));

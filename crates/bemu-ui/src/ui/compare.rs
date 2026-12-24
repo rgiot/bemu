@@ -453,7 +453,7 @@ fn who_wrote(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut CommandBus
     let enabled = b_is_now && bemu_commands::commands::state("history-who-wrote", target).enabled;
     if ui
         .add_enabled(enabled, egui::Button::new("Who wrote it?"))
-        .on_hover_text(super::widgets::with_chord(
+        .on_hover_text(super::widgets::with_chord(ui.ctx(), 
             "history-who-wrote",
             "Run back to the last write to this byte (the machine stops on the instruction after it)",
         ))

@@ -11,7 +11,7 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 
 use bemu::commands::{
-    self, Chord, CommandBus, CommandError, CommandTarget, HostRequest, HostSettings, Recording,
+    self, CommandBus, CommandError, CommandTarget, HostRequest, HostSettings, Recording,
     Speed,
 };
 use bemu::csl_runner::{CslReport, CslRunner};
@@ -243,8 +243,6 @@ struct Window {
     exact_monitor: bool,
     /// The files the reloader watches.
     watched: [Option<String>; 4],
-    /// The function keys held, for their shortcuts on a press.
-    keys_down: HashSet<HostKey>,
     paced_fps: usize,
     /// Faster than real time, the frames not shown run without a picture, several to one shown
     /// (see `frames_per_picture`): whether the machine allows it now.
@@ -253,16 +251,6 @@ struct Window {
     #[cfg(feature = "gui")]
     gui: Option<bemu::ui::Gui>,
 }
-
-const FUNCTION_KEYS: [(HostKey, &str); 7] = [
-    (HostKey::F5, "F5"),
-    (HostKey::F6, "F6"),
-    (HostKey::F7, "F7"),
-    (HostKey::F8, "F8"),
-    (HostKey::F9, "F9"),
-    (HostKey::F10, "F10"),
-    (HostKey::F12, "F12"),
-];
 
 impl Window {
     fn notify(&mut self, text: String, error: bool) {
@@ -352,38 +340,21 @@ impl Window {
         }
     }
 
-    /// The function keys pressed since the last frame: their commands.
-    fn shortcuts(&mut self, input: &HostInput, core: &Core, bus: &mut CommandBus) {
-        let shift =
-            input.down.contains(&HostKey::LeftShift) || input.down.contains(&HostKey::RightShift);
-        for (key, name) in FUNCTION_KEYS {
-            let down = input.down.contains(&key);
-            if down && !self.keys_down.contains(&key) {
-                let chord = Chord {
-                    ctrl: false,
-                    shift,
-                    alt: false,
-                    key: name,
-                };
-                let found = commands::shortcut_command(chord, core).or_else(|| {
-                    commands::shortcut_command(
-                        Chord {
-                            shift: false,
-                            ..chord
-                        },
-                        core,
-                    )
-                });
-                if let Some(id) = found {
-                    bus.push_id(id);
-                }
+    /// The shortcuts pressed since the last frame: their commands.
+    fn shortcuts(&mut self, core: &Core, bus: &mut CommandBus) {
+        for press in self.window.take_presses() {
+            #[cfg(feature = "gui")]
+            if let Some(gui) = &mut self.gui {
+                gui.press(press, core, bus);
+                continue;
             }
-            if down {
-                self.keys_down.insert(key);
-            } else {
-                self.keys_down.remove(&key);
-            }
+            bus.press(press, core);
         }
+        #[cfg(feature = "gui")]
+        let asked = self.gui.as_ref().is_some_and(|gui| gui.asks_chord());
+        #[cfg(not(feature = "gui"))]
+        let asked = false;
+        self.window.set_shortcuts(&core.settings.shortcuts, asked);
     }
 
     /// Do what only the window can do.
@@ -700,7 +671,7 @@ impl Window {
         }
         self.watched = watched;
         self.applied = core.settings.clone();
-        // F11 and the window's own control switch fullscreen too
+        // the window's own control switches fullscreen too
         let fullscreen = self.window.fullscreen();
         core.settings.fullscreen = fullscreen;
         self.applied.fullscreen = fullscreen;
@@ -962,7 +933,6 @@ pub fn run_window(
         monitor,
         applied: core.settings.clone(),
         last_frame: None,
-        keys_down: HashSet::new(),
         exact_monitor: has_server,
         // what main's reloader (--watch) already watches
         watched: [
@@ -1025,7 +995,7 @@ pub fn run_window(
     let fps = window.target_fps(&core.settings);
     window.window.set_target_fps(fps);
     if args.turbo {
-        eprintln!("speed: full (F10 for real time)");
+        eprintln!("speed: full (right Alt+F4 for real time)");
     }
     if let Some(path) = record {
         window.start_recording(Recording::Video, Some(PathBuf::from(path)), &mut core);
@@ -1085,7 +1055,7 @@ pub fn run_window(
         #[cfg(not(feature = "gui"))]
         let simulated = Default::default();
         input.joysticks = core.settings.joysticks(input.joysticks, simulated);
-        window.shortcuts(&input, &core, &mut bus);
+        window.shortcuts(&core, &mut bus);
         // files dropped on the window: File > Open file (unless a window of the interface took
         // them: the disc editor)
         #[cfg(feature = "gui")]
@@ -1209,7 +1179,7 @@ pub fn run_window(
             break;
         }
         if core.debugger.paused() {
-            // stopped (F8, a breakpoint, the debugger): the window and its menus stay alive
+            // stopped (paused, a breakpoint, the debugger): the window and its menus stay alive
             // the beam where the monitor stopped: for the windows (CRTC, Beam)
             core.debugger.set_beam(Beam::of(&*window.monitor));
             window.show_paused(&core.settings);

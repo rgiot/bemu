@@ -169,11 +169,22 @@ pub(crate) fn nothing_matches(ui: &mut egui::Ui) {
     ui.weak("Nothing matches the filter");
 }
 
+/// The shortcut of command `id` as its keys are pressed now: without the modifier where the
+/// keys are not the CPC's.
+pub(crate) fn chord(ctx: &egui::Context, id: &str) -> Option<String> {
+    let bare = !super::keys_on_picture(ctx);
+    ctx.data(|data| data.get_temp::<commands::Shortcuts>(egui::Id::unique(super::SHORTCUTS)))
+        .unwrap_or_default()
+        .of(id)
+        .first()
+        .map(|chord| chord.shown(bare))
+}
+
 /// `text` with the shortcut of command `id` after it, as the menu shows it: a button says the
 /// chord of its action.
-pub(crate) fn with_chord(id: &str, text: &str) -> String {
-    match commands::spec(id).and_then(|spec| spec.shortcut) {
-        Some(chord) if text.is_empty() => chord.to_owned(),
+pub(crate) fn with_chord(ctx: &egui::Context, id: &str, text: &str) -> String {
+    match chord(ctx, id) {
+        Some(chord) if text.is_empty() => chord,
         Some(chord) => format!("{text} ({chord})"),
         None => text.to_owned(),
     }
@@ -181,11 +192,11 @@ pub(crate) fn with_chord(id: &str, text: &str) -> String {
 
 /// What the pointer reads on a control of command `id`: what it is for and when (the menu's
 /// words), and its shortcut.
-pub(crate) fn command_hover(id: &str) -> String {
+pub(crate) fn command_hover(ctx: &egui::Context, id: &str) -> String {
     let Some(spec) = commands::spec(id) else {
         return String::new();
     };
-    let mut text = with_chord(id, spec.aim);
+    let mut text = with_chord(ctx, id, spec.aim);
     if !spec.note.is_empty() {
         text.push_str("\n\n");
         text.push_str(spec.note);
@@ -217,8 +228,8 @@ pub(crate) fn command_button_with(
     let enabled = commands::state(id, target).enabled;
     let response = ui
         .add_enabled(enabled, egui::Button::new(label))
-        .on_hover_text(command_hover(id))
-        .on_disabled_hover_text(command_hover(id));
+        .on_hover_text(command_hover(ui.ctx(), id))
+        .on_disabled_hover_text(command_hover(ui.ctx(), id));
     if response.clicked() {
         bus.push_with(id, arg);
     }
@@ -235,7 +246,7 @@ pub(crate) fn command_icon_button(
     label: &str,
 ) -> egui::Response {
     let enabled = commands::state(id, target).enabled;
-    let response = icon_button(ui, icon, label, enabled).on_hover_text(command_hover(id));
+    let response = icon_button(ui, icon, label, enabled).on_hover_text(command_hover(ui.ctx(), id));
     if response.clicked() {
         bus.push_id(id);
     }
@@ -255,8 +266,8 @@ pub(crate) fn command_checkbox(
     let mut checked = state.checked;
     let response = ui
         .add_enabled(state.enabled, egui::Checkbox::new(&mut checked, label))
-        .on_hover_text(command_hover(id))
-        .on_disabled_hover_text(command_hover(id));
+        .on_hover_text(command_hover(ui.ctx(), id))
+        .on_disabled_hover_text(command_hover(ui.ctx(), id));
     if response.changed() {
         let spec = commands::spec(id);
         let stop = spec
@@ -279,8 +290,8 @@ pub(crate) fn command_radio(
     let state = commands::state(id, target);
     let response = ui
         .add_enabled(state.enabled, egui::RadioButton::new(state.checked, label))
-        .on_hover_text(command_hover(id))
-        .on_disabled_hover_text(command_hover(id));
+        .on_hover_text(command_hover(ui.ctx(), id))
+        .on_disabled_hover_text(command_hover(ui.ctx(), id));
     if response.clicked() {
         bus.push_id(id);
     }
@@ -849,25 +860,28 @@ mod tests {
         assert!(matches(&needle("  "), "anything"));
     }
 
-    /// A button says the shortcut of its action, as the menu writes it; a command without one
-    /// says what it is for.
+    /// A button says the shortcut of its action, the one it has now, with the modifier only
+    /// where the keys are the CPC's; a command without one says what it is for.
     #[test]
     fn a_command_s_button_says_its_shortcut() {
-        let mut with = 0;
+        let ctx = egui::Context::default();
+        let mut shortcuts = commands::Shortcuts::default();
         for spec in commands::all() {
-            let hover = command_hover(spec.id);
+            let hover = command_hover(&ctx, spec.id);
             assert!(hover.starts_with(spec.aim), "{}", spec.id);
-            match spec.shortcut {
-                Some(chord) => {
-                    assert!(hover.contains(&format!("({chord})")), "{}: {hover}", spec.id);
-                    assert_eq!(with_chord(spec.id, "Run"), format!("Run ({chord})"));
-                    with += 1;
-                }
-                None => assert_eq!(with_chord(spec.id, "Run"), "Run"),
+            match shortcuts.of(spec.id).first() {
+                Some(chord) => assert!(hover.contains(&chord.shown(true)), "{}: {hover}", spec.id),
+                None => assert_eq!(with_chord(&ctx, spec.id, "Run"), "Run"),
             }
         }
-        assert!(with > 0, "no command of the registry has a shortcut");
-        assert_eq!(command_hover("no-such-command"), "");
+        assert_eq!(with_chord(&ctx, "debug-step-over", "Step"), "Step (F10)");
+        shortcuts.set("debug-step-over", commands::parse_chords("Emu+T").unwrap());
+        let set = |ctx: &egui::Context, shortcuts: commands::Shortcuts| {
+            ctx.data_mut(|data| data.insert_temp(egui::Id::unique(crate::ui::SHORTCUTS), shortcuts));
+        };
+        set(&ctx, shortcuts);
+        assert!(with_chord(&ctx, "debug-step-over", "Step").ends_with("+T)"));
+        assert_eq!(command_hover(&ctx, "no-such-command"), "");
     }
 
     /// A rule goes across the window from its own column, and stays in a column that is

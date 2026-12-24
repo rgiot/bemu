@@ -36,17 +36,10 @@ fn parse_csv(text: &str) -> Vec<Vec<String>> {
     rows
 }
 
-/// A shortcut cell is used only when it is a plain key chord ("F5", "Shift+F5",
-/// "Ctrl+Shift+P", "F4 (window close)"); notes such as "F9 cycles" are not shortcuts.
+/// A shortcut cell: chords, one or several ("Emu+F5, Emu+F8"), of `Emu` (the emulator's
+/// modifier), `Shift` and a key (its names: `commands/shortcuts.rs`, whose test reads them all).
 fn shortcut(cell: &str) -> Option<String> {
-    let chord = cell.split(" (").next()?.trim();
-    let mut parts = chord.split('+').collect::<Vec<_>>();
-    let key = parts.pop()?;
-    let modifiers_ok = parts.iter().all(|m| matches!(*m, "Ctrl" | "Shift" | "Alt"));
-    let key_ok =
-        (key.len() >= 2 && key.starts_with('F') && key[1..].chars().all(|c| c.is_ascii_digit()))
-            || (key.len() == 1 && key.chars().all(|c| c.is_ascii_uppercase()));
-    (modifiers_ok && key_ok).then(|| chord.to_owned())
+    (!cell.is_empty()).then(|| cell.to_owned())
 }
 
 /// A `Config` key and what it is of (a `Scope`): `machine.key`, the machine (kept with the

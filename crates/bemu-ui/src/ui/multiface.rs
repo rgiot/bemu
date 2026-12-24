@@ -33,7 +33,7 @@ fn card_ui(ui: &mut egui::Ui, card: &bemu_ext_multiface::multiface::Multiface2, 
             .min_size(egui::vec2(72.0, 40.0));
         let stop = ui
             .add_enabled(!card.is_stopped(), stop)
-            .on_hover_text(super::widgets::with_chord(
+            .on_hover_text(super::widgets::with_chord(ui.ctx(), 
                 "multiface-stop",
                 "Stop the program: the Multiface's menu takes over",
             ))
@@ -43,7 +43,7 @@ fn card_ui(ui: &mut egui::Ui, card: &bemu_ext_multiface::multiface::Multiface2, 
         }
         let reset = ui
             .add(egui::Button::new("RESET").min_size(egui::vec2(72.0, 40.0)))
-            .on_hover_text(super::widgets::with_chord(
+            .on_hover_text(super::widgets::with_chord(ui.ctx(), 
                 "machine-reset-soft",
                 "Reset the CPC: the Multiface shows itself again",
             ));

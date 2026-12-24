@@ -242,7 +242,9 @@ export class Bemu {
     #muted = false;
     /** Times real time: 1, more, or Infinity (as fast as possible). */
     #speed = 1;
-    /** The speed F10 goes back to from full speed. */
+    /** Right Alt is held. */
+    #rightAlt = false;
+    /** The speed the turbo key goes back to from full speed. */
     #lastSpeed = 1;
     #state;
     /** The canvas's drawing buffer in physical pixels (a worker's canvas cannot be read). */
@@ -260,7 +262,7 @@ export class Bemu {
         this.#transport = transport;
         this.#size = size;
         this.#state = transport.state;
-        this.#options = { fullscreenKey: 'F11', turboKey: 'F10', keep: 'bemu', ...options };
+        this.#options = { fullscreenKey: 'F11', turboKey: null, keep: 'bemu', ...options };
         this.#preparedAudioContext = options.audioContext ?? null;
         transport.onEvent = (event, detail) => this.#onEvent(event, detail);
         transport.onState = (state) => {
@@ -275,7 +277,8 @@ export class Bemu {
         this.#listen(canvas, 'keydown', (event) => this.#keyDown(event));
         this.#listen(canvas, 'keyup', (event) => {
             this.#send('keyEvent', event.code, event.key, false, event.ctrlKey, event.shiftKey, event.altKey, event.metaKey);
-            if (this.#isCpcKey(event)) event.preventDefault();
+            if (this.#isCpcKey(event) || this.#rightAlt) event.preventDefault();
+            if (event.code === 'AltRight') this.#rightAlt = false;
         });
         // the menus, the command palette and the debugger's windows (config `menu`)
         const pointer = (kind) => (event) => {
@@ -294,7 +297,10 @@ export class Bemu {
                 this.#send('uiFullscreen', document.fullscreenElement === canvas));
         }
         this.#listen(canvas, 'wheel', (event) => this.#send('uiWheel', event.deltaX, event.deltaY));
-        this.#listen(canvas, 'blur', () => this.#send('releaseKeys'));
+        this.#listen(canvas, 'blur', () => {
+            this.#rightAlt = false;
+            this.#send('releaseKeys');
+        });
         this.#listen(canvas, 'pointerdown', () => {
             canvas.focus();
             this.#startAudio();
@@ -547,7 +553,7 @@ export class Bemu {
     /**
      * How fast the emulation runs: 1 (real time, the default), another factor (2: twice as
      * fast...), or 'max' / Infinity (as fast as the computer can, the picture shown at the
-     * display's rate). The sound only plays at real time. The `turboKey` (F10) toggles full speed.
+     * display's rate). The sound only plays at real time. The `turboKey` option names a key that toggles full speed.
      */
     setSpeed(speed) {
         const value = speed === 'max' ? Infinity : Number(speed);
@@ -769,7 +775,7 @@ export class Bemu {
                     if (!event.repeat) choose();
                     this.#send('keyEvent', event.code, event.key, true, ...modifiers(event));
                 } else {
-                    // as the canvas does (the turbo and fullscreen keys, the palette's chord, the
+                    // as the canvas does (the turbo and fullscreen keys, the shortcuts, the
                     // keys of the CPC kept from the page); Space is a CPC key: it opens nothing
                     this.#keyDown(event);
                 }
@@ -1049,17 +1055,17 @@ export class Bemu {
     }
 
     #isCpcKey(event) {
-        return !event.ctrlKey && !event.metaKey && !/^F\d+$/.test(event.key);
+        return !event.ctrlKey && !event.metaKey && !/^F1[12]$/.test(event.key);
     }
 
     #keyDown(event) {
         this.#startAudio();
-        if (this.#options.fullscreenKey && event.key === this.#options.fullscreenKey) {
+        if (!this.#rightAlt && this.#options.fullscreenKey && event.key === this.#options.fullscreenKey) {
             event.preventDefault();
             if (!event.repeat) this.fullscreen();
             return;
         }
-        if (this.#options.turboKey && event.key === this.#options.turboKey) {
+        if (!this.#rightAlt && this.#options.turboKey && event.key === this.#options.turboKey) {
             event.preventDefault();
             if (!event.repeat) {
                 if (this.#speed === Infinity) this.setSpeed(this.#lastSpeed);
@@ -1071,10 +1077,10 @@ export class Bemu {
             return;
         }
         this.#send('keyEvent', event.code, event.key, true, event.ctrlKey, event.shiftKey, event.altKey, event.metaKey);
-        // the page does not scroll or move the focus on the CPC's keys, nor print on the palette's
-        if (this.#isCpcKey(event) || (event.ctrlKey && event.shiftKey && event.key.toLowerCase() === 'p')) {
-            event.preventDefault();
-        }
+        // the page does not scroll or move the focus on the CPC's keys, nor does the browser take
+        // what is pressed with right Alt, the shortcuts' modifier
+        if (event.code === 'AltRight') this.#rightAlt = true;
+        if (this.#isCpcKey(event) || this.#rightAlt) event.preventDefault();
     }
 
     async #startAudio() {

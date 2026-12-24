@@ -53,7 +53,7 @@ pub fn tape(ui: &mut egui::Ui, mb: &Motherboard, bus: &mut CommandBus) {
                 },
             ),
         ] {
-            let hover = crate::ui::widgets::with_chord(id, hover);
+            let hover = crate::ui::widgets::with_chord(ui.ctx(), id, hover);
             if deck_key(ui, key, enabled, down).on_hover_text(hover).clicked() {
                 bus.push_id(id);
             }

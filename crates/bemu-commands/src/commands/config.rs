@@ -5,7 +5,7 @@ use serde_json::{json, Value};
 
 use super::execute::slot_holds;
 use super::{
-    state, Arg, ArgKind, Command, CommandError, CommandTarget, ConfigGroup, Outcome, Scope,
+    state, Arg, ArgKind, Command, CommandError, CommandTarget, ConfigGroup, Outcome, Scope, Shortcuts,
     CONFIG_GROUPS, CONFIG_TOGGLES, CONFIG_TOGGLES_ON, CONFIG_VALUES,
 };
 
@@ -57,8 +57,17 @@ pub fn save_part(target: &mut dyn CommandTarget, part: Part) -> Value {
             config.insert(DEVICES.to_owned(), Value::Object(devices));
         }
     }
+    // no configuration file has the host's own
+    if part == Part::Preferences {
+        if let Some(settings) = target.settings() {
+            config.insert(SHORTCUTS.to_owned(), settings.shortcuts.save());
+        }
+    }
     Value::Object(config)
 }
+
+/// The key of the shortcuts changed, in the preferences.
+const SHORTCUTS: &str = "shortcuts";
 
 /// The key of the cards' files in the machine's part.
 const DEVICES: &str = "devices";
@@ -426,6 +435,12 @@ pub fn load_part(
     }
     if let Some(devices) = devices {
         load_devices(target, devices, &mut notes);
+    }
+    if part == Part::Preferences {
+        let shortcuts = Shortcuts::load(config.get(SHORTCUTS).unwrap_or(&Value::Null), &mut notes);
+        if let Some(settings) = target.settings_mut() {
+            settings.shortcuts = shortcuts;
+        }
     }
     Ok(notes)
 }

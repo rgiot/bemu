@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use super::{
     Arg, ArgKind, ArgPrompt, Command, CommandError, CommandResult, CommandState, CommandTarget,
-    Arrange, HostRequest, Outcome, Recording, Speed, Theme, View,
+    parse_chords, spec, Arrange, HostRequest, Outcome, Recording, Shortcuts, Speed, Theme, View,
 };
 use bemu_chips::crtc::CrtcType;
 use bemu_display::display::{crt::CrtProfile, DisplayMode};
