@@ -49,7 +49,7 @@ The JavaScript scheduling and audio-startup regression tests run with `node --te
 **Trying it:**
 
 ```sh
-cd web && python3 -m http.server 8000
+cd bemu-web && python3 -m http.server 8000
 ```
 
 then open <http://localhost:8000/demo/index.html>. The page has to be served over HTTP: ES modules

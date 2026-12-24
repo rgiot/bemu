@@ -152,6 +152,7 @@ impl Frontend for MinifbFrontend {
         HostInput {
             down,
             typed,
+            repeated: Vec::new(),
             placed,
             joysticks: Joysticks::default(),
             mouse: Default::default(),

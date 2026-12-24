@@ -288,7 +288,10 @@ impl egui_tiles::Behavior<Pane> for Behavior<'_> {
             Pane::View(key) => {
                 ui.painter().rect_filled(ui.max_rect(), 0.0, ui.visuals().panel_fill);
                 egui::Frame::new().inner_margin(6).show(ui, |ui| {
-                    ui.push_id(key.0, |ui| {
+                    let docked = egui::UiBuilder::new()
+                        .id_salt(key.0)
+                        .ui_stack_info(egui::UiStackInfo::default().with_tag(super::widgets::PANE));
+                    ui.scope_builder(docked, |ui| {
                         egui::ScrollArea::both().auto_shrink([false, false]).show(ui, |ui| {
                             // a window sized to its content keeps its lines whole (scrolled);
                             // one the user sizes has the pane's width

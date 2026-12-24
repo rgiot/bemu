@@ -33,6 +33,9 @@ pub struct MemoryWindow {
     follow: bool,
     #[serde(skip)]
     poke: String,
+    /// The height of what is under the bytes, as last drawn.
+    #[serde(skip)]
+    below: f32,
 }
 
 /// A Disassembly window's own settings (a workspace keeps the ones serialised).
@@ -238,9 +241,15 @@ pub fn memory(
         return;
     }
     let start = resolve(&window.address).unwrap_or(0) & 0xfff0;
-    const ROWS: u16 = 32;
-    let bytes: Vec<u8> = (0..ROWS * 16)
-        .map(|i| paging.read(mb, start.wrapping_add(i)))
+    // docked, the bytes fill the pane; else a window of 512 bytes
+    let row_height = ui.text_style_height(&egui::TextStyle::Monospace).max(ui.spacing().interact_size.y);
+    let shown = if super::widgets::in_pane(ui) {
+        super::widgets::rows_in_pane(ui, row_height, window.below, MIN_ROWS..=256) as u16
+    } else {
+        32
+    };
+    let bytes: Vec<u8> = (0..usize::from(shown) * 16)
+        .map(|i| paging.read(mb, start.wrapping_add(i as u16)))
         .collect();
     // the bytes changed lately, lit (and their characters)
     let values: Vec<u32> = bytes.iter().map(|&b| u32::from(b)).collect();
@@ -266,12 +275,12 @@ pub fn memory(
         .spacing([6.0, 0.0])
         .min_col_width(0.0)
         .show(ui, |ui| {
-            for row in 0..ROWS {
+            for row in 0..shown {
                 let at = start.wrapping_add(row * 16);
                 ui.monospace(format!("{at:04X}"));
                 let mut ascii = egui::text::LayoutJob::default();
                 for column in 0..16u16 {
-                    let index = usize::from(row * 16 + column);
+                    let index = usize::from(row) * 16 + usize::from(column);
                     let byte = bytes[index];
                     let heat = heats[index];
                     let mut text = super::heat::text(
@@ -327,6 +336,7 @@ pub fn memory(
                 ui.end_row();
             }
         });
+    let under = ui.cursor().top();
     // the byte clicked: its address, and the disassembly from it
     if let Some(address) = window.selected {
         ui.horizontal(|ui| {
@@ -359,6 +369,7 @@ pub fn memory(
             bus.push_with("memory-poke", Some(Arg::Text(window.poke.clone())));
         }
     });
+    window.below = ui.cursor().top() - under + ui.spacing().item_spacing.y;
 }
 
 /// The list's heights, in rows.
@@ -575,10 +586,13 @@ pub fn disassembly(
     });
     let paging = window.paging.clone();
     let read = |address: u16| paging.read(mb, address);
+    let docked = super::widgets::in_pane(ui);
     ui.horizontal(|ui| {
-        ui.label("Rows");
-        ui.add(egui::DragValue::new(&mut window.rows).range(MIN_ROWS..=MAX_ROWS))
-            .on_hover_text("The height of the list (the wheel scrolls it)");
+        if !docked {
+            ui.label("Rows");
+            ui.add(egui::DragValue::new(&mut window.rows).range(MIN_ROWS..=MAX_ROWS))
+                .on_hover_text("The height of the list (the wheel scrolls it)");
+        }
         if window.top.is_some()
             && ui
                 .small_button(if following { "Back to the PC" } else { "Back to the start" })
@@ -595,7 +609,13 @@ pub fn disassembly(
         window.top = None;
     }
     window.placed_for = Some(pc);
-    let rows = window.rows;
+    // docked, the list fills the pane, the line of its address kept under it
+    let rows = if docked {
+        let below = ui.spacing().interact_size.y + 2.0 * ui.spacing().item_spacing.y;
+        super::widgets::rows_in_pane(ui, ROW, below, MIN_ROWS..=MAX_ROWS)
+    } else {
+        window.rows
+    };
     let lead = if following { rows / 3 } else { 0 };
     let placed = || moved(anchor, -(lead as i32), read);
     let top = window.top.unwrap_or_else(placed);

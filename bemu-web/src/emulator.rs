@@ -84,6 +84,8 @@ pub struct Emulator {
     /// The same keys by their place (the positional keyboard's).
     placed: HashMap<String, HostKey>,
     typed: Vec<char>,
+    /// Those of the keys' auto-repeat.
+    repeated: Vec<char>,
     /// Avoid repeating the same browser gamepad access error on every frame.
     gamepad_error_reported: bool,
     /// Frames completed, see [`Self::frame_count`].
@@ -155,6 +157,7 @@ impl Emulator {
             held: HashMap::new(),
             placed: HashMap::new(),
             typed: Vec::new(),
+            repeated: Vec::new(),
             gamepad_error_reported: false,
             frames: 0,
             pacer: Pacer::new(),
@@ -800,14 +803,16 @@ impl Emulator {
     }
 
     fn cpc_key_down(&mut self, code: &str, key: &str, ctrl_or_meta: bool) {
+        // a key held is pressed again by the browser: a repeat
+        let mut repeat = false;
         if let Some(host_key) = keys::host_key(code, key) {
-            self.held.insert(code.to_owned(), host_key);
+            repeat = self.held.insert(code.to_owned(), host_key).is_some();
         }
         if let Some(placed) = keys::placed_key(code) {
-            self.placed.insert(code.to_owned(), placed);
+            repeat |= self.placed.insert(code.to_owned(), placed).is_some();
         }
         if let Some(c) = keys::typed_char(key, ctrl_or_meta) {
-            self.typed.push(c);
+            if repeat { &mut self.repeated } else { &mut self.typed }.push(c);
         }
     }
 
@@ -1265,6 +1270,7 @@ impl Emulator {
         let mut input = HostInput {
             down: self.held.values().copied().collect(),
             typed: std::mem::take(&mut self.typed),
+            repeated: std::mem::take(&mut self.repeated),
             placed: self.placed.values().copied().collect(),
             joysticks: bemu::joystick::Joysticks::default(),
             mouse: Default::default(),

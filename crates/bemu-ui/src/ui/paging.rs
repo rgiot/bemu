@@ -6,15 +6,26 @@ pub use bemu_debug::paging::{bank_name, Paging};
 use bemu_core::motherboard::Motherboard;
 use bemu_debug::paging::Source;
 
+/// The width the form and its map take side by side.
+const FORM_AND_MAP: f32 = 720.0;
+
 /// The form: follow or not, the paging chosen, its map and the registers.
 pub fn show(ui: &mut egui::Ui, id: &str, mb: &Motherboard, paging: &mut Paging) {
     // following, the form shows the emulator's paging (greyed), ready to be changed from there
     if paging.follow {
         paging.synchronise(mb);
     }
-    ui.horizontal_top(|ui| {
+    // docked in a narrow pane, the map goes under the form
+    let narrow = super::widgets::in_pane(ui) && ui.available_width() < FORM_AND_MAP;
+    let layout = if narrow {
+        egui::Layout::top_down(egui::Align::LEFT)
+    } else {
+        egui::Layout::left_to_right(egui::Align::TOP)
+    };
+    let size = egui::vec2(ui.available_width(), 0.0);
+    ui.allocate_ui_with_layout(size, layout, |ui| {
         ui.vertical(|ui| {
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 super::widgets::tabs(
                     ui,
                     &mut paging.writes,
@@ -116,7 +127,7 @@ pub fn show(ui: &mut egui::Ui, id: &str, mb: &Motherboard, paging: &mut Paging) 
             });
         });
         // (a separator here would stretch to the whole scroll area's height)
-        ui.add_space(16.0);
+        ui.add_space(if narrow { 4.0 } else { 16.0 });
         ui.vertical(|ui| map(ui, mb, paging));
     });
 }

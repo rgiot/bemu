@@ -6,6 +6,19 @@
 use bemu_base::symbols::SymbolTable;
 use bemu_commands::commands::{self, Arg, CommandBus, CommandTarget, Kind};
 
+/// The tag of a docked window's `Ui`.
+pub(super) const PANE: &str = "bemu-pane";
+
+/// Whether `ui` is in a docked window: it has the room of its pane, whatever its content.
+pub(super) fn in_pane(ui: &egui::Ui) -> bool {
+    ui.stack().iter().any(|stack| stack.tags().contains(PANE))
+}
+
+/// How many rows of `row` points fit in the rest of a pane, `below` points kept under them.
+pub(super) fn rows_in_pane(ui: &egui::Ui, row: f32, below: f32, range: std::ops::RangeInclusive<usize>) -> usize {
+    (((ui.available_height() - below) / row).max(0.0) as usize).clamp(*range.start(), *range.end())
+}
+
 /// How the windows write numbers: one way each.
 pub(crate) mod fmt {
     /// An address: `&C000`.
@@ -897,5 +910,25 @@ mod tests {
         assert_eq!(rule_span(clip, range(8.0, 180.0)), range(0.0, 180.0));
         // a column out of what is shown: nothing backwards
         assert_eq!(rule_span(clip, range(500.0, 300.0)), range(500.0, 500.0));
+    }
+
+    /// The rows are those of the height left in a pane, and a pane only is one.
+    #[test]
+    fn rows_fill_a_pane() {
+        let ctx = egui::Context::default();
+        let mut output = ctx.run_ui(Default::default(), |ui| {
+            assert!(!in_pane(ui));
+            let tagged = egui::UiBuilder::new()
+                .max_rect(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(300.0, 400.0)))
+                .ui_stack_info(egui::UiStackInfo::default().with_tag(PANE));
+            ui.scope_builder(tagged, |ui| {
+                egui::ScrollArea::both().auto_shrink([false, false]).show(ui, |ui| {
+                    assert!(in_pane(ui));
+                    assert_eq!(rows_in_pane(ui, 18.0, 40.0, 8..=200), 20);
+                    assert_eq!(rows_in_pane(ui, 18.0, 380.0, 8..=200), 8);
+                });
+            });
+        });
+        output.textures_delta.clear();
     }
 }

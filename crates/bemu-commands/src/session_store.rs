@@ -209,6 +209,14 @@ pub fn restore(target: &mut dyn CommandTarget, dir: &Path) -> Vec<String> {
     let autorun = target.settings().is_some_and(|s| s.autorun);
     let last = steps.len().saturating_sub(1);
     for (i, (id, file)) in steps.into_iter().enumerate() {
+        #[cfg(feature = "os-symbos")]
+        if id == "cartridge-insert" && file == crate::symbos::CARTRIDGE {
+            // embedded: no file to read
+            if let Err(e) = Command::new("rom-set-symbos").and_then(|c| c.execute(target)) {
+                notes.push(format!("{file}: {e}"));
+            }
+            continue;
+        }
         if !present(&file) {
             notes.push(format!("{file}: not found"));
             continue;
@@ -431,6 +439,21 @@ mod tests {
         assert_eq!(after.1.media.recent_discs[0], ["old.dsk", "new.dsk", "last.dsk"]);
         assert_eq!(after.1.media.recent_tapes, ["game.cdt"]);
         assert_eq!(after.1.media.recent_cartridges, ["game.cpr"]);
+    }
+
+    /// SymbOS's cartridge is embedded: it comes back with no file of its name.
+    #[cfg(feature = "os-symbos")]
+    #[test]
+    fn the_embedded_cartridge_comes_back() {
+        let dir = folder("symbos");
+        let mut before = target();
+        Command::new("machine-platform-cpc6128plus").unwrap().execute(&mut before).unwrap();
+        before.1.restore = RestoreMode::Media;
+        Command::new("rom-set-symbos").unwrap().execute(&mut before).unwrap();
+        save(&mut before, &dir).unwrap();
+        let mut after = target();
+        assert_eq!(start(&mut after, &dir), Vec::<String>::new());
+        assert!(after.0.cartridge().is_some());
     }
 
     #[test]

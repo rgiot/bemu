@@ -159,6 +159,10 @@ pub struct HostInput {
     /// Characters typed since the previous poll, resolved by the OS under
     /// the active layout and modifiers (so independent of `down`).
     pub typed: Vec<char>,
+    /// The characters of the auto-repeat of the keys held: the CPC repeats by itself a key that
+    /// is held, they are typed only when nothing else presses it. Empty when the frontend can't
+    /// tell (minifb): they are in `typed`.
+    pub repeated: Vec<char>,
     /// The keys held named by their place on a US keyboard (the physical keys), for the
     /// positional mapping: on an AZERTY host the key labelled A is [`HostKey::Q`] here. Empty
     /// when the frontend can't tell (minifb): `down` stands in.
@@ -177,6 +181,10 @@ pub(crate) struct TypedChars(VecDeque<char>);
 impl TypedChars {
     pub fn push(&mut self, c: char) {
         self.0.push_back(c);
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
     }
 
     /// The next queued character, if any.
@@ -249,6 +257,11 @@ impl TypedCombo {
         } else {
             &[]
         }
+    }
+
+    /// Whether nothing is typed: neither a character nor the pause after one.
+    pub(crate) fn is_idle(&self) -> bool {
+        self.frames_left == 0
     }
 
     /// Whether a character started at the last advance (once: the next call says false).
@@ -414,9 +427,19 @@ impl HostKeyboard {
         for &c in &input.typed {
             self.typed.push(c);
         }
+        // The host repeats a key faster than the CPC reads characters: queued, they were typed
+        // long after the key was up. A key held down on the CPC needs none of them.
+        let shift = is_shift_down(&input.down);
+        let held = input.down.iter().any(|&key| {
+            is_printable(key) && !matches!(self.pressing(key, shift), Pressing::Learned(None))
+        });
+        if !held && self.typed.is_empty() && self.combo.is_idle() {
+            if let Some(&c) = input.repeated.last() {
+                self.typed.push(c);
+            }
+        }
         let mut combo = self.combo.advance_on(&mut self.typed, layout).to_vec();
         let started = self.combo.take_started();
-        let shift = is_shift_down(&input.down);
 
         // every key a host key can press starts up, then the ones held go down
         let mut pressed: Vec<(CpcKey, bool)> = Vec::new();
@@ -1169,6 +1192,39 @@ mod test {
         assert!(!machine.keyboard_mut().is_pressed(CpcKey::M));
     }
 
+    /// A key held repeats on the host faster than the CPC types: once it is up, nothing is left
+    /// to type.
+    #[test]
+    fn a_key_held_long_is_up_when_released() {
+        let mut machine = crate::motherboard::MotherboardBuilder::default().build();
+        let mut keyboard = HostKeyboard::default();
+        let input = |typed: &str, repeated: &str| HostInput {
+            down: vec![HostKey::H],
+            typed: typed.chars().collect(),
+            repeated: repeated.chars().collect(),
+            ..Default::default()
+        };
+        keyboard.apply(&mut machine, &input("h", ""));
+        for _ in 0..100 {
+            keyboard.apply(&mut machine, &input("", "h"));
+            assert!(machine.keyboard().is_pressed(CpcKey::H));
+        }
+        keyboard.apply(&mut machine, &HostInput::default());
+        assert!(!machine.keyboard().is_pressed(CpcKey::H));
+
+        // the character alone types it (an AZERTY host's digit is not where the CPC has it):
+        // it repeats, one at a time
+        let input = |typed: &str, repeated: &str| HostInput { down: vec![], ..input(typed, repeated) };
+        keyboard.apply(&mut machine, &input("1", ""));
+        for _ in 0..100 {
+            keyboard.apply(&mut machine, &input("", "1"));
+        }
+        for _ in 0..TypedCombo::HOLD_FRAMES + TypedCombo::RELEASE_FRAMES {
+            keyboard.apply(&mut machine, &HostInput::default());
+        }
+        assert!(!machine.keyboard().is_pressed(CpcKey::Digit1));
+    }
+
     /// Polls a keyboard as a frontend does: the host keys down and the characters typed.
     fn poll(
         keyboard: &mut HostKeyboard,
@@ -1302,8 +1358,7 @@ mod test {
             down: down.to_vec(),
             placed: placed.to_vec(),
             typed: typed.chars().collect(),
-            joysticks: Joysticks::default(),
-            mouse: Default::default(),
+            ..HostInput::default()
         };
         keyboard.apply(&mut motherboard, &input(&[HostKey::A], &[HostKey::Q], "a"));
         assert!(motherboard.keyboard().is_pressed(CpcKey::Q));
@@ -1687,8 +1742,7 @@ mod test {
                 down,
                 typed,
                 placed,
-                joysticks: Joysticks::default(),
-                mouse: Default::default(),
+                ..HostInput::default()
             },
         );
         for (key, pressed) in [

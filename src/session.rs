@@ -751,6 +751,15 @@ impl Window {
         false
     }
 
+    /// The workspace as it is, for the next session (`None`: no interface).
+    #[cfg(feature = "gui")]
+    fn workspace(&mut self) -> Option<bemu::ui::workspace::Workspace> {
+        let mut workspace = self.gui.as_ref()?.workspace();
+        workspace.main = self.window.main_geometry();
+        workspace.folder = bemu::ui::last_folder();
+        Some(workspace)
+    }
+
     /// The interface's frame: what it asks queued on `bus`, what it draws handed to the window.
     /// Whether it keeps the keyboard.
     fn interface(&mut self, core: &Core, bus: &mut CommandBus) -> bool {
@@ -873,6 +882,9 @@ pub fn run_window(
     let (width, height) = mode.output_size();
     #[cfg(feature = "gui")]
     let gui = (args.frontend == FrontendKind::Winit).then(bemu::ui::Gui::new);
+    // the windows of the last session
+    #[cfg(feature = "gui")]
+    let workspace = gui.as_ref().and_then(|_| bemu::ui::workspace::load());
     let mut window: Box<dyn Frontend> = match args.frontend {
         FrontendKind::Minifb => Box::new(
             MinifbFrontend::open("bemu", width, height, args.host_keyboard_layout)
@@ -884,6 +896,8 @@ pub fn run_window(
                 (width, height),
                 args.curvature(),
                 gui.as_ref().map(|gui| gui.context().clone()),
+                #[cfg(feature = "gui")]
+                workspace.as_ref().and_then(|kept| kept.main),
             )
             .unwrap_or_else(|e| panic!("{e}")),
         ),
@@ -998,9 +1012,11 @@ pub fn run_window(
     #[cfg(feature = "gui")]
     if let Some(gui) = &mut window.gui {
         gui.set_native_views(window.window.has_view_windows());
-        // the windows of the last session, where they were
-        if let Some(saved) = bemu::ui::workspace::load() {
-            gui.restore(&saved);
+        if let Some(saved) = &workspace {
+            gui.restore(saved);
+            if let Some(folder) = &saved.folder {
+                bemu::ui::set_last_folder(folder);
+            }
         }
     }
     let fps = window.target_fps(&core.settings);
@@ -1128,8 +1144,7 @@ pub fn run_window(
             }
             // the windows move without a command
             #[cfg(feature = "gui")]
-            if let Some(gui) = &window.gui {
-                let workspace = gui.workspace();
+            if let Some(workspace) = window.workspace() {
                 if workspace_kept.as_ref() != Some(&workspace) {
                     if let Err(e) = bemu::ui::workspace::save(&workspace) {
                         eprintln!("cannot keep the windows for the next session: {e}");
@@ -1393,8 +1408,8 @@ pub fn run_window(
     window.wait_encodings();
     // the windows as they are, for the next session
     #[cfg(feature = "gui")]
-    if let Some(gui) = &window.gui {
-        if let Err(e) = bemu::ui::workspace::save(&gui.workspace()) {
+    if let Some(workspace) = window.workspace() {
+        if let Err(e) = bemu::ui::workspace::save(&workspace) {
             eprintln!("cannot keep the windows for the next session: {e}");
         }
     }

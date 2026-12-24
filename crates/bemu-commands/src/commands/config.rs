@@ -61,6 +61,9 @@ pub fn save_part(target: &mut dyn CommandTarget, part: Part) -> Value {
     if part == Part::Preferences {
         if let Some(settings) = target.settings() {
             config.insert(SHORTCUTS.to_owned(), settings.shortcuts.save());
+            if let Some(delays) = settings.typing {
+                config.insert(TYPING.to_owned(), json!(delays.to_string()));
+            }
             if !settings.chosen_keys.is_empty() {
                 let keys: Vec<String> = settings.chosen_keys.iter().map(super::key_choice).collect();
                 config.insert(KEYS.to_owned(), json!(keys));
@@ -75,6 +78,9 @@ const SHORTCUTS: &str = "shortcuts";
 
 /// The key of the CPC keys chosen for the host's, in the preferences.
 const KEYS: &str = "chosenKeys";
+
+/// The key of the typing speed set (as `autotype-delays` takes it), in the preferences.
+const TYPING: &str = "typingDelays";
 
 /// The key of the cards' files in the machine's part.
 const DEVICES: &str = "devices";
@@ -449,6 +455,12 @@ pub fn load_part(
             settings.shortcuts = shortcuts;
             settings.chosen_keys.clear();
         }
+        if let Some(delays) = config.get(TYPING).and_then(Value::as_str) {
+            match Command::with_arg("autotype-delays", Arg::Text(delays.to_owned()))?.execute(target) {
+                Ok(_) | Err(CommandError::Unsupported) => {}
+                Err(error) => notes.push(format!("{TYPING}: {error}")),
+            }
+        }
         for choice in config.get(KEYS).and_then(Value::as_array).into_iter().flatten() {
             let choice = Arg::Text(choice.as_str().unwrap_or_default().to_owned());
             match Command::with_arg("keyboard-key-choose", choice)?.execute(target) {
@@ -799,6 +811,7 @@ mod tests {
             ("ui-zoom-set", Arg::Number(150)),
             ("joystick-autofire-set-rate", Arg::Number(5)),
             ("keyboard-key-choose", Arg::Text("Q=Joy0Up".into())),
+            ("autotype-delays", Arg::Text("20000 30000".into())),
             ("debug-server-set-port", Arg::Number(7001)),
             ("history-set-size", Arg::Number(500)),
             ("rom-load", Arg::Text(format!("9={}", rom.display()))),
@@ -821,6 +834,7 @@ mod tests {
         assert_eq!((settings.autofire, settings.autofire_frames), ([false, true], 5));
         let chosen = (bemu_core::input::HostKey::Q, bemu_input::keyboard::CpcKey::Joy0Up);
         assert_eq!(settings.chosen_keys, [chosen]);
+        assert_eq!(settings.typing.map(|delays| delays.to_string()).as_deref(), Some("20000 30000 20000"));
         assert_eq!((settings.volume, settings.ui_zoom, settings.debug_port), (40, 1.5, 7001));
         assert!(fresh.motherboard.has_joystick_port::<bemu_core::mice::Gunstick>());
         assert!(fresh.motherboard.has_expansion::<bemu_core::mice::KempstonMouse>());

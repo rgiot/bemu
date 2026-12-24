@@ -113,6 +113,13 @@ pub trait Frontend {
         None
     }
 
+    /// Where the emulator's window is (for the workspace); in fullscreen or maximised, where it
+    /// was before.
+    #[cfg(feature = "gui")]
+    fn main_geometry(&mut self) -> Option<bemu::ui::workspace::Geometry> {
+        None
+    }
+
     /// Whether `pos` (points, in the window of view `key`, maybe out of it) is on the
     /// emulator's window: what is dragged out of a debugger's window and let go there is
     /// loaded. `false` where the system does not say where windows are (Wayland).

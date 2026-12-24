@@ -157,6 +157,13 @@ impl Default for TypingDelays {
     }
 }
 
+impl std::fmt::Display for TypingDelays {
+    /// As [`std::str::FromStr`] reads them.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} {} {}", self.press_us, self.after_key_us, self.after_text_us)
+    }
+}
+
 impl std::str::FromStr for TypingDelays {
     type Err = String;
 

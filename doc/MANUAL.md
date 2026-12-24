@@ -224,7 +224,7 @@ The window (the default, with the winit frontend) has a menu bar with every comm
 emulator, from `doc/menu-ui.csv` (the menu specification, compiled into the binary by
 `build.rs`): media, debugger, machine, sound, video, tools. Right Alt+P opens the command
 palette: type a few letters of a command (`crtc 1`, `flip b`, `snapshot`), Enter runs it. A
-command that needs something asks it (an address, a value, a file in the system's own file dialog: a build without the `native-dialogs` feature has a small file browser instead). Files dropped on the window open as File > Open file does.
+command that needs something asks it (an address, a value, a file in the system's own file dialog: a system without one, or a build without the `native-dialogs` feature, has a small file browser instead). Files dropped on the window open as File > Open file does.
 `--no-menu` hides the menu bar (Tools > Show menu bar, or the palette, shows it again).
 
 Each window is one of the system's own (in the page: drawn over the picture). Its Dock button puts
@@ -236,7 +236,8 @@ place, by whatever opens it. In fullscreen the picture is alone.
 
 The windows come back at the next session as they were left: open, docked or where they were
 (and as large, when sized by hand), each with its own settings (a Memory window's address and
-paging, a Disassembly window's bookmarks, its Registers section folded or not). They are kept in
+paging, a Disassembly window's bookmarks, its Registers section folded or not), and so does the
+emulator's own window, with the folder last browsed to open or save a file. They are kept in
 `workspace.json` of the configuration folder: `$BEMU_CONFIG_DIR`, else `~/.config/bemu`
 (`$XDG_CONFIG_HOME/bemu`), `~/Library/Application Support/bemu` on macOS, `%APPDATA%\bemu` on
 Windows. Delete the file to start from no window.
@@ -245,7 +246,7 @@ What is chosen in the menus is kept in `session.json` of the same configuration 
 parts. The preferences are the host's: the display (rendering, curvature, afterglow, brightness,
 holds, picture zooms, frame skip, GPU acceleration, the overlay), the sound (stereo or mono,
 mute, volume), the interface (its zoom, its theme, the menu bar), the keyboard mapping and the host's
-layout, where each joystick comes from, File > Autorun, Write modified discs back, Watch files
+layout, the typing speed, where each joystick comes from, File > Autorun, Write modified discs back, Watch files
 for changes, the snapshot version, File > Start with the last session, and the debugger's
 options (the debug server and its port, Record the history and its size, Keep the past, the
 stops on a bad VSYNC or HSYNC). They come back at every start, with or without arguments; an
@@ -266,9 +267,8 @@ In a web page the preferences and the windows are kept by the browser (`localSto
 `bemu-web/README.md`), the machine and its media are the page's.
 
 Not kept: fullscreen (asked at each start: right Alt+Enter), Save snapshot when the emulator exits (it
-names the file of one run), the typing speed, an alternate EPROM of the DMP2000, the debugger's
-breakpoints, and the main window's size and place. The debugger's windows are kept apart, in
-`workspace.json` (above).
+names the file of one run), an alternate EPROM of the DMP2000 and the debugger's breakpoints. The
+windows are kept apart, in `workspace.json` (above).
 
 File > Machine > Save configuration writes the machine, its cards and the display and keyboard
 preferences; Load configuration applies them and leaves the host's own (the sound, the

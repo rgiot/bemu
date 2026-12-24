@@ -41,6 +41,12 @@ pub struct Workspace {
     pub windows: Vec<SavedWindow>,
     /// How the docked windows are arranged (null: none is docked).
     pub dock: serde_json::Value,
+    /// Where the emulator's own window is.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub main: Option<Geometry>,
+    /// The folder last browsed to open or save a file.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub folder: Option<PathBuf>,
 }
 
 pub(crate) use bemu_commands::session_store::config_dir;

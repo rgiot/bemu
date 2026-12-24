@@ -52,6 +52,26 @@ use winit::window::{CursorGrabMode, Fullscreen, Window, WindowId};
 /// The window's initial width, in logical pixels.
 const INITIAL_WIDTH: f64 = 1152.0;
 
+/// `attributes` where `geometry` says, if that is still on a screen (one may have been unplugged
+/// since).
+#[cfg(feature = "gui")]
+fn placed(
+    attributes: winit::window::WindowAttributes,
+    geometry: bemu::ui::workspace::Geometry,
+    event_loop: &ActiveEventLoop,
+) -> winit::window::WindowAttributes {
+    let [x, y] = geometry.position;
+    let on_a_screen = event_loop.available_monitors().any(|monitor| {
+        let (at, size) = (monitor.position(), monitor.size());
+        (at.x..at.x + size.width as i32).contains(&x) && (at.y..at.y + size.height as i32).contains(&y)
+    });
+    if on_a_screen {
+        attributes.with_position(winit::dpi::PhysicalPosition::new(x, y))
+    } else {
+        attributes
+    }
+}
+
 /// The user interface (egui) of the window: its input, and the last frame to draw.
 struct UiLayer {
     ctx: egui::Context,
@@ -198,17 +218,9 @@ impl ViewWindow {
         let mut attributes = Window::default_attributes()
             .with_title(format!("bemu: {title}"))
             .with_inner_size(initial_size);
-        // where it was, if that is still on a screen (one may have been unplugged since)
+        // where it was
         if let Some(geometry) = view.geometry {
-            let [x, y] = geometry.position;
-            let on_a_screen = event_loop.available_monitors().any(|monitor| {
-                let (at, size) = (monitor.position(), monitor.size());
-                (at.x..at.x + size.width as i32).contains(&x)
-                    && (at.y..at.y + size.height as i32).contains(&y)
-            });
-            if on_a_screen {
-                attributes = attributes.with_position(winit::dpi::PhysicalPosition::new(x, y));
-            }
+            attributes = placed(attributes, geometry, event_loop);
         }
         let window = Arc::new(
             event_loop
@@ -839,6 +851,9 @@ fn host_key(event: &KeyEvent) -> Option<HostKey> {
 struct App {
     /// Logical size of the window to open.
     size: (f64, f64),
+    /// Where the window was last seen, neither fullscreen nor maximised.
+    #[cfg(feature = "gui")]
+    main: Option<bemu::ui::workspace::Geometry>,
     /// See `Gfx::curvature`.
     curvature: f32,
     /// See `Picture::set_afterglow`: given to the picture once the window is made.
@@ -855,6 +870,8 @@ struct App {
     /// The physical keys held, by their place (the positional mapping's).
     placed: HashMap<PhysicalKey, HostKey>,
     typed: Vec<char>,
+    /// Those of the keys' auto-repeat.
+    repeated: Vec<char>,
     /// Right Alt, the emulator's modifier.
     modifier: Modifier,
     shortcuts: Shortcuts,
@@ -1192,9 +1209,17 @@ impl ApplicationHandler for App {
         if self.window.is_some() {
             return;
         }
-        let attributes = Window::default_attributes()
-            .with_title("bemu")
-            .with_inner_size(LogicalSize::new(self.size.0, self.size.1));
+        let mut attributes = Window::default_attributes().with_title("bemu");
+        // where it was, as large as it was
+        let (mut width, mut height) = self.size;
+        #[cfg(feature = "gui")]
+        if let Some(geometry) = self.main {
+            if let Some([w, h]) = geometry.size {
+                (width, height) = (f64::from(w), f64::from(h));
+            }
+            attributes = placed(attributes, geometry, event_loop);
+        }
+        attributes = attributes.with_inner_size(LogicalSize::new(width, height));
         match event_loop.create_window(attributes) {
             Ok(window) => {
                 let window = Arc::new(window);
@@ -1335,7 +1360,8 @@ impl ApplicationHandler for App {
                         }
                         // what the layout makes of the key and the modifiers
                         if let Some(text) = &event.text {
-                            self.typed.extend(text.chars().filter(|c| !c.is_control()));
+                            let typed = if event.repeat { &mut self.repeated } else { &mut self.typed };
+                            typed.extend(text.chars().filter(|c| !c.is_control()));
                         }
                     }
                     ElementState::Released => {
@@ -1549,6 +1575,7 @@ impl WinitGpuFrontend {
         picture: (usize, usize),
         curvature: f32,
         ui: Option<egui::Context>,
+        #[cfg(feature = "gui")] main: Option<bemu::ui::workspace::Geometry>,
     ) -> Result<Self, String> {
         let event_loop =
             EventLoop::new().map_err(|e| format!("cannot start the event loop: {e}"))?;
@@ -1558,6 +1585,8 @@ impl WinitGpuFrontend {
             event_loop,
             app: App {
                 size,
+                #[cfg(feature = "gui")]
+                main,
                 curvature,
                 afterglow: 1.0,
                 picture_size: bemu::display::PictureSize::default(),
@@ -1567,6 +1596,7 @@ impl WinitGpuFrontend {
                 held: HashMap::new(),
                 placed: HashMap::new(),
                 typed: Vec::new(),
+                repeated: Vec::new(),
                 modifier: Modifier::default(),
                 shortcuts: Shortcuts::default(),
                 chord_asked: false,
@@ -1826,6 +1856,7 @@ impl Frontend for WinitGpuFrontend {
         HostInput {
             down,
             typed: std::mem::take(&mut self.app.typed),
+            repeated: std::mem::take(&mut self.app.repeated),
             placed: self.app.placed.values().copied().collect(),
             joysticks: self.app.joysticks,
             mouse: self
@@ -1933,6 +1964,26 @@ impl Frontend for WinitGpuFrontend {
 
     fn view_geometry(&self, key: bemu::ui::ViewId) -> Option<bemu::ui::workspace::Geometry> {
         self.app.views.get(&key)?.geometry
+    }
+
+    fn main_geometry(&mut self) -> Option<bemu::ui::workspace::Geometry> {
+        let app = &mut self.app;
+        if let Some(window) = &app.window {
+            let as_it_is = !app.fullscreen
+                && window.fullscreen().is_none()
+                && !window.is_maximized()
+                && !window.is_minimized().unwrap_or(false);
+            let size = window.inner_size().to_logical::<f32>(window.scale_factor());
+            // (Wayland does not say where a window is: its size alone is kept, from the corner)
+            let position = window.outer_position().map_or([0, 0], |at| [at.x, at.y]);
+            if as_it_is && size.width >= 1.0 && size.height >= 1.0 {
+                app.main = Some(bemu::ui::workspace::Geometry {
+                    position,
+                    size: Some([size.width, size.height]),
+                });
+            }
+        }
+        app.main
     }
 
     fn view_point_on_main(&self, key: bemu::ui::ViewId, pos: egui::Pos2) -> bool {

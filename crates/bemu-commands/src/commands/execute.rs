@@ -646,12 +646,9 @@ fn rom_set_everything(id: &str) -> Vec<(u8, &'static str)> {
 /// SymbOS's cartridge for the CPC Plus, and whether it is the one in the slot (its first page).
 #[cfg(feature = "os-symbos")]
 pub(super) fn symbos_cartridge() -> bemu_chips::asic::Cartridge {
-    bemu_chips::asic::Cartridge::from_bytes(bemu_base::roms::SYMBOS_PLUS.get(), SYMBOS_CARTRIDGE, None)
+    bemu_chips::asic::Cartridge::from_bytes(bemu_base::roms::SYMBOS_PLUS.get(), crate::symbos::CARTRIDGE, None)
         .expect("the embedded SymbOS cartridge")
 }
-
-#[cfg(feature = "os-symbos")]
-pub(super) const SYMBOS_CARTRIDGE: &str = "symbos-plus.cpr";
 
 #[cfg(feature = "os-symbos")]
 pub(super) fn symbos_cartridge_in(mb: &Mb) -> bool {
