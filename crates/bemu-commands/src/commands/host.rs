@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use bemu_display::display::DisplayMode;
 use bemu_core::input::{HostLayout, KeyboardMapping};
-use bemu_input::joystick::JoystickSource;
+use bemu_input::joystick::{JoystickSource, Joysticks};
 
 /// The debug server's port (AMSpiriT's).
 pub const DEFAULT_DEBUG_PORT: u16 = crate::debugger::DEFAULT_PORT;
@@ -231,7 +231,8 @@ pub struct HostSettings {
     pub keyboard: KeyboardMapping,
     /// The host keyboard's layout, for the positional mapping (`None`: automatic).
     pub host_layout: Option<HostLayout>,
-    /// Where joystick 1's state comes from (none / host / simulated window).
+    /// Where joystick 1's state comes from (none / host / simulated window): the host's by
+    /// default.
     pub joystick_1: JoystickSource,
     /// Where joystick 2's state comes from (none / host / simulated window).
     pub joystick_2: JoystickSource,
@@ -350,8 +351,8 @@ impl Default for HostSettings {
             overlay: false,
             keyboard: KeyboardMapping::default(),
             host_layout: None,
-            joystick_1: JoystickSource::default(),
-            joystick_2: JoystickSource::default(),
+            joystick_1: JoystickSource::Host,
+            joystick_2: JoystickSource::Host,
             stereo: true,
             muted: false,
             volume: 100,
@@ -365,6 +366,30 @@ impl Default for HostSettings {
             snapshot_version: 3,
             devices: DeviceFiles::default(),
         }
+    }
+}
+
+impl HostSettings {
+    /// What the CPC's joysticks read, each from its source (Machine > Joystick): `host`, the
+    /// host's joysticks; `simulated`, the simulated joystick window's.
+    pub fn joysticks(&self, host: Joysticks, simulated: Joysticks) -> Joysticks {
+        let from = |source, host, simulated| match source {
+            JoystickSource::None => Default::default(),
+            JoystickSource::Host => host,
+            JoystickSource::Simulated => simulated,
+        };
+        let mut joysticks = Joysticks {
+            joy0: from(self.joystick_1, host.joy0, simulated.joy0),
+            joy1: from(self.joystick_2, host.joy1, simulated.joy1),
+        };
+        // with no joystick set to Simulated, the window still drives joystick 1 (the host's)
+        // while it is used
+        if (self.joystick_1, self.joystick_2 == JoystickSource::Simulated) == (JoystickSource::Host, false)
+            && simulated.joy0 != Default::default()
+        {
+            joysticks.joy0 = simulated.joy0;
+        }
+        joysticks
     }
 }
 
@@ -631,4 +656,30 @@ pub enum HostRequest {
         name: String,
         sna: Vec<u8>,
     },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bemu_input::joystick::JoystickState;
+
+    /// Machine > Joystick > None is no joystick: not the host's, as it was.
+    #[test]
+    fn each_joystick_reads_its_source() {
+        let pressed = |fire| JoystickState { fire: [fire, false, false], ..JoystickState::default() };
+        let host = Joysticks { joy0: pressed(true), joy1: pressed(true) };
+        let idle = Joysticks::default();
+        let mut settings = HostSettings::default();
+        assert_eq!(settings.joysticks(host, idle), host, "the host's by default");
+        settings.joystick_1 = JoystickSource::None;
+        assert_eq!(settings.joysticks(host, idle), Joysticks { joy0: pressed(false), ..host });
+        // not the simulated window's either
+        assert_eq!(settings.joysticks(idle, host), idle);
+        settings.joystick_2 = JoystickSource::Simulated;
+        assert_eq!(settings.joysticks(idle, host), Joysticks { joy1: pressed(true), ..idle });
+        // the host's joystick 1: the window drives it while it is used, none set to Simulated
+        let settings = HostSettings::default();
+        assert_eq!(settings.joysticks(idle, host).joy0, pressed(true));
+        assert_eq!(settings.joysticks(idle, host).joy1, pressed(false));
+    }
 }

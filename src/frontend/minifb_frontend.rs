@@ -74,6 +74,10 @@ impl Frontend for MinifbFrontend {
         !NAMES_BY_LAYOUT || self.places.is_some()
     }
 
+    fn set_host_layout(&mut self, layout: Option<HostLayout>) {
+        self.places = layout.map(HostPlaces::new);
+    }
+
     fn poll_input(&mut self) -> HostInput {
         if self.window.is_key_pressed(Key::F11, minifb::KeyRepeat::No) {
             eprintln!("fullscreen: this window has none, --frontend winit has (F11 or Ctrl+Cmd+F)");

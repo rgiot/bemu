@@ -20,7 +20,6 @@ use bemu::display::DisplayMode;
 use bemu::frame::ScriptStep;
 use bemu::input::{HostInput, HostKey, HostKeyboard, KeyboardMapping};
 #[cfg(feature = "gui")]
-use bemu::joystick::JoystickSource;
 use bemu::monitor::AnyMonitor;
 use bemu::motherboard::{Motherboard, MotherboardBuilder};
 use bemu::overlay::Overlay;
@@ -661,6 +660,9 @@ impl Window {
                 );
             }
         }
+        if wanted.host_layout != applied.host_layout {
+            self.window.set_host_layout(wanted.host_layout);
+        }
         // the debug server's pictures are exact (no lifted black, whole frames)
         let exact = core.debugger.listening_port().is_some();
         if wanted.black_level != applied.black_level
@@ -1047,7 +1049,6 @@ pub fn run_window(
                 ..HostInput::default()
             };
         }
-        // the simulated joystick window drives the joysticks set to Simulated
         #[cfg(feature = "gui")]
         if let Some(gui) = &window.gui {
             if gui.virtual_keyboard_ctrl_click() {
@@ -1055,25 +1056,14 @@ pub fn run_window(
                     .down
                     .retain(|host| !matches!(host, HostKey::LeftCtrl | HostKey::RightCtrl));
             }
-            let sim = gui.simulated_joysticks();
-            // (with no joystick set to Simulated, the window still drives joystick 1 while it is used)
-            let sim_unset = core.settings().is_some_and(|s| {
-                s.joystick_1 != JoystickSource::Simulated && s.joystick_2 != JoystickSource::Simulated
-            });
-            if core
-                .settings()
-                .is_some_and(|s| s.joystick_1 == JoystickSource::Simulated)
-                || (sim_unset && sim.joy0 != Default::default())
-            {
-                input.joysticks.joy0 = sim.joy0;
-            }
-            if core
-                .settings()
-                .is_some_and(|s| s.joystick_2 == JoystickSource::Simulated)
-            {
-                input.joysticks.joy1 = sim.joy1;
-            }
         }
+        // each joystick from its source (Machine > Joystick): none, the host's, or the simulated
+        // joystick window
+        #[cfg(feature = "gui")]
+        let simulated = window.gui.as_ref().map(|gui| gui.simulated_joysticks()).unwrap_or_default();
+        #[cfg(not(feature = "gui"))]
+        let simulated = Default::default();
+        input.joysticks = core.settings.joysticks(input.joysticks, simulated);
         window.shortcuts(&input, &core, &mut bus);
         // files dropped on the window: File > Open file (unless a window of the interface took
         // them: the disc editor)

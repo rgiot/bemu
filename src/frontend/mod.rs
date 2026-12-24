@@ -45,6 +45,12 @@ pub trait Frontend {
         false
     }
 
+    /// The host keyboard's layout (Machine > Keyboard > Host layout; `None`: not said), for a
+    /// frontend that names the keys after it and finds their places back from it.
+    fn set_host_layout(&mut self, layout: Option<bemu::input::HostLayout>) {
+        let _ = layout;
+    }
+
     /// Show `pixels`: 0RGB, `width * height` of them. The size may change
     /// from one call to the other (the window then scales the picture).
     fn present(&mut self, pixels: &[u32], size: (usize, usize)) -> Result<(), String>;
