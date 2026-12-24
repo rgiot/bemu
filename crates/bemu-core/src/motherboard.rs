@@ -2621,12 +2621,19 @@ impl<V: VideoChips> Board<V> {
             ),
             None => (0, 0),
         };
+        let rom_number = self.rom_selector.upper_rom_number();
         RomConfig {
             lower_rom: flag(self.video.ga_roms_paged().0),
             upper_rom: flag(self.video.ga_roms_paged().1),
-            rom_number: self.rom_selector.upper_rom_number(),
+            rom_number,
             lower_rom_page,
             lower_rom_quarter,
+            // (the CPC+: the page its ASIC gives that ROM number; its own copy of the number
+            // is the selector's, both latched from the same write)
+            upper_rom_page: self
+                .video
+                .plus_asic()
+                .map_or(1, |asic| asic.cartridge_page_of_rom(rom_number)),
         }
     }
 
@@ -2637,6 +2644,10 @@ impl<V: VideoChips> Board<V> {
             Some(config.upper_rom.is_enabled()),
         );
         self.rom_selector.force_upper_rom_number(config.rom_number);
+        // (the CPC+'s ASIC has its own copy of the number)
+        if let Some(asic) = self.video.plus_asic_mut() {
+            asic.load_rom_number(config.rom_number);
+        }
     }
 
     /// Become a `model`: its ROMs, and RAM banking only on a 6128 (the
@@ -3031,7 +3042,11 @@ impl<V: VideoChips> Board<V> {
 
     /// The cartridge page upper ROM `number` reads (a CPC+; `None`: a ROM of its own, a CPC).
     pub fn cartridge_page_of_upper_rom(&self, number: u8) -> Option<u8> {
-        self.memory.cartridge_page_of_upper_rom(number)
+        self.memory.cartridge()?;
+        if self.memory.upper_rom(number).is_some() {
+            return None;
+        }
+        Some(self.video.plus_asic()?.cartridge_page_of_rom(number))
     }
 
     /// The CPC+'s register page is at &4000-&7FFF now (RMR2 bits 4-3 at 3).
@@ -3090,6 +3105,10 @@ impl<V: VideoChips> Board<V> {
         self.host_changed();
         self.disc_interface = fitted;
         self.memory.set_amsdos(fitted);
+        // (the CPC+: AMSDOS is a page of the cartridge, which the ASIC selects for ROM 7)
+        if let Some(asic) = self.video.plus_asic_mut() {
+            asic.set_disc_rom(fitted);
+        }
     }
 
     pub fn has_disc_interface(&self) -> bool {
@@ -3340,11 +3359,17 @@ impl<V: VideoChips> Board<V> {
                 roms.rom_number,
                 "the ROM selector's Q pins"
             );
-            debug_assert_eq!(
-                self.video.ga_lower_rom_page(),
-                roms.lower_rom_page,
-                "the cartridge's page on the ASIC's pins"
-            );
+            if rom && self.video.plus_asic().is_some() {
+                debug_assert_eq!(
+                    self.video.cartridge_page(),
+                    if upper {
+                        roms.upper_rom_page
+                    } else {
+                        roms.lower_rom_page
+                    },
+                    "the cartridge's page on the ASIC's pins"
+                );
+            }
             debug_assert!(
                 !rom || upper || quarter as u8 == roms.lower_rom_quarter,
                 "/ROMEN low at {addr:04X}, where RMR2 has no ROM"
@@ -3352,14 +3377,17 @@ impl<V: VideoChips> Board<V> {
         }
         MemoryConfig(
             // the ROMs from the pins: /ROMEN low out of the last quarter is the lower ROM,
-            // wherever the CPC+ has it (the page of its cartridge on the ASIC's pins); in the
-            // last quarter, the upper ROM the selector's latch shows on its Q pins
+            // wherever the CPC+ has it; in the last quarter, the upper ROM the selector's
+            // latch shows on its Q pins. On a CPC+ both are a page of the cartridge, the one
+            // on the ASIC's address pins for the quarter the Z80 addresses (the selector is
+            // then a ROM board's latch, for a ROM fitted over the cartridge's)
             RomConfig {
                 lower_rom: flag(rom && !upper),
                 upper_rom: flag(rom && upper),
                 rom_number: self.rom_selector.byte_on_pins(UpperRomSelectorPin::Q0),
-                lower_rom_page: self.video.ga_lower_rom_page(),
+                lower_rom_page: self.video.cartridge_page(),
                 lower_rom_quarter: if upper { 0 } else { quarter as u8 },
+                upper_rom_page: self.video.cartridge_page(),
             },
             ram,
         )
@@ -4602,6 +4630,48 @@ mod model_test {
             0x5a,
             "the PSG latched &FF as its register: no keyboard"
         );
+    }
+
+    /// A Z80 program on a 6128 Plus selects upper ROMs with OUTs to &DFxx and reads them: each
+    /// read gets the cartridge page the ASIC puts on its address pins, out of its own copy of
+    /// the ROM number (the debug build also checks, on each read, that the pins agree with
+    /// the registers).
+    #[test]
+    fn a_plus_reads_the_upper_rom_from_the_cartridge_page_on_the_asics_pins() {
+        let mut mb: Board<bemu_chips::video::PlusAsic> = MotherboardBuilder::default()
+            .set_model(CpcModel::Cpc6128Plus)
+            .build()
+            .into_board();
+        // DI / LD BC,&7F84 / OUT (C),C (the lower ROM out, the upper ROM in), then for each
+        // ROM number: LD BC,&DFnn / OUT (C),C / LD A,(&C006) / LD (DE),A / INC DE; HALT
+        let numbers = [0x83, 0x00, 0x07, 0x9f, 0x0c, 0x80];
+        let mut program = vec![0xf3, 0x01, 0x84, 0x7f, 0xed, 0x49];
+        for number in numbers {
+            program.extend([0x01, number, 0xdf, 0xed, 0x49, 0x3a, 0x06, 0xc0, 0x12, 0x13]);
+        }
+        program.push(0x76);
+        mb.write_buffer(0x8000, &program);
+        mb.cpu_mut().reg16_mut(bemu_chips::z80::Reg16::De).set(0x9000);
+        mb.cpu_mut().reg16_mut(bemu_chips::z80::Reg16::Pc).set(0x8000);
+        let mut pages_on_pins = Vec::new();
+        for _ in 0..16 * 4 * 400 {
+            let read = mb.memory_read_served;
+            mb.tick();
+            // the page on the pins as the board answers a read of &C006
+            if mb.memory_read_served && !read && mb.cpu().get_address_from_pins() == 0xc006 {
+                pages_on_pins.push(mb.video.cartridge_page());
+            }
+        }
+        assert_eq!(pages_on_pins, [3, 1, 3, 31, 1, 0], "AMSDOS is page 3, BASIC page 1");
+        for (i, page) in pages_on_pins.into_iter().enumerate() {
+            assert_eq!(
+                mb.read_byte(0x9000 + i as u16),
+                mb.read_cartridge_byte(page, 6).unwrap(),
+                "ROM &{:02X}",
+                numbers[i]
+            );
+        }
+        assert_eq!(mb.video.asic.rom_number(), 0x80, "the ASIC's own copy of the number");
     }
 
     /// DCSR read while a DMA channel raises its flag: the ASIC drives the register for the

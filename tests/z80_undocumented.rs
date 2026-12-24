@@ -23,6 +23,7 @@ fn memptr_after(code: &[u8], flags: u8) -> u16 {
         rom_number: 0,
         lower_rom_page: 0,
         lower_rom_quarter: 0,
+        upper_rom_page: 1,
     });
     m.write_buffer(CODE, code);
     // a return address and data on the stack
@@ -146,6 +147,7 @@ fn indexed_cb_copies_its_result_into_the_register() {
                 rom_number: 0,
                 lower_rom_page: 0,
                 lower_rom_quarter: 0,
+                upper_rom_page: 1,
             });
             m.write_buffer(0x1000, &[prefix, 0xcb, 0x05, op]);
             m.write_byte(0x4005, 0x81);

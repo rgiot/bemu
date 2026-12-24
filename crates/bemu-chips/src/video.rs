@@ -153,9 +153,6 @@ pub trait GaLike {
     fn ga_e244_n<S: Stepping>(&self, stepping: S) -> bool;
     /// The /ROMEN and /RAMRD pins.
     fn ga_memory_pins<S: Stepping>(&self, stepping: S) -> (bool, bool);
-    /// The cartridge's page for the lower ROM, on the CPC+'s `GaPin::CART_A14`-`CART_A16`
-    /// (low on the other CPCs, which have one lower ROM).
-    fn ga_lower_rom_page(&self) -> u8;
     /// Whether the lower and the upper ROMs are paged in.
     fn ga_roms_paged(&self) -> (bool, bool);
     /// Pages the ROMs in or out with no write of the Z80 (a reset, a snapshot).
@@ -268,10 +265,6 @@ impl<K: GaKind> GaLike for Ga<K> {
             None => (self.get_pin(GaPin::Neg_ROMEN), self.get_pin(GaPin::Neg_RAMRD)),
             Some(_) => self.memory_pins(),
         }
-    }
-    #[inline]
-    fn ga_lower_rom_page(&self) -> u8 {
-        self.byte_on_pins(GaPin::CART_A14) & 7
     }
     #[inline]
     fn ga_roms_paged(&self) -> (bool, bool) {
@@ -395,7 +388,6 @@ macro_rules! forward_to_chips {
                     fn ga_mwe_n<S: Stepping>(&self, stepping: S) -> bool;
                     fn ga_e244_n<S: Stepping>(&self, stepping: S) -> bool;
                     fn ga_memory_pins<S: Stepping>(&self, stepping: S) -> (bool, bool);
-                    fn ga_lower_rom_page(&self) -> u8;
                     fn ga_roms_paged(&self) -> (bool, bool);
                     fn ga_load_roms_paged(&mut self, lower: Option<bool>, upper: Option<bool>);
                     fn ga_rgb_levels(&self) -> RgbLevels;
@@ -449,6 +441,12 @@ pub trait VideoChips:
     #[inline]
     fn plus_asic(&self) -> Option<&crate::asic::Asic> {
         None
+    }
+    /// The cartridge page on the CPC+ ASIC's `AsicPin::CART_A14`-`CART_A18`, for the ROM the
+    /// Z80 addresses (0 on the other CPCs, which have no cartridge).
+    #[inline]
+    fn cartridge_page(&self) -> u8 {
+        self.plus_asic().map_or(0, |asic| asic.cartridge_page())
     }
     /// See [`Self::plus_asic`].
     #[inline]

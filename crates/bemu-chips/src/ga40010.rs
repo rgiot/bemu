@@ -729,16 +729,6 @@ pub enum GaPin {
     Neg_244E = 1 << 31,
     /// The monitor's composite sync.
     Neg_SYNC = 1 << 32,
-    /// The CPC+ only: the cartridge's page for the lower ROM (RMR2's bits 2-0), on the three
-    /// low address pins the ASIC gives the cartridge above the Z80's A13. They are the ROM's
-    /// address while the Z80 reads the lower ROM.
-    ///
-    /// CHEAT, NOT THE CHIP: while the Z80 reads the upper ROM, the real ASIC puts that ROM's
-    /// page there (and on two more pins) from its own copy of the ROM number; here the upper
-    /// ROM's page is `Memory`'s, from the board's ROM selector (`UpperRomSelectorPin::Q0`).
-    CART_A14 = 1 << 33,
-    CART_A15 = 1 << 34,
-    CART_A16 = 1 << 35,
 }
 
 impl From<GaPin> for u64 {
@@ -1650,12 +1640,6 @@ impl<V: GaKind> Ga<V> {
         );
         let word = &mut self.pins.1;
         *word = (*word & !SEQUENCER) | sequencer;
-        if let Some(plus) = self.plus.get() {
-            // (the CPC+: the cartridge's page for the lower ROM)
-            const CART: u64 =
-                GaPin::CART_A14 as u64 | GaPin::CART_A15 as u64 | GaPin::CART_A16 as u64;
-            *word = (*word & !CART) | (u64::from(plus.video.rmr2 & 7) * GaPin::CART_A14 as u64);
-        }
         debug_assert!(
             self.get_pin(GaPin::CCLK) == self.cclk()
                 && self.get_pin(GaPin::Neg_CPU) == self.cpu_n()
