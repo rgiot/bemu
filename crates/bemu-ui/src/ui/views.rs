@@ -493,7 +493,7 @@ fn past_bookmarks(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut Comma
                     ui.close();
                 }
                 ui.weak(place);
-                if ui.small_button("×").on_hover_text("Forget it").clicked() {
+                if ui.small_button("×").on_hover_text("Remove the bookmark").clicked() {
                     bus.push_with("history-bookmark-forget", Some(Arg::Number(bookmark.index as i64)));
                 }
             });
@@ -1472,7 +1472,7 @@ impl ViewWindow for Counters {
                 if ui.button("Reset").clicked() {
                     bus.push_with("counter-reset", Some(Arg::Text(name.clone())));
                 }
-                if ui.button("Delete").clicked() {
+                if ui.button("Remove").clicked() {
                     bus.push_with("counter-delete", Some(Arg::Text(name)));
                 }
                 ui.end_row();

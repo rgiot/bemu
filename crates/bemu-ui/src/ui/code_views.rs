@@ -483,7 +483,7 @@ pub fn disassembly(
     let all_symbols = target.debugger().map(|d| d.symbols());
     let resolve = |text: &str| resolve_address(text, all_symbols);
     ui.horizontal(|ui| {
-        ui.label("From");
+        ui.label("Go to");
         let (field, _) = address_field(
             ui,
             &mut window.address,
@@ -661,11 +661,14 @@ pub fn disassembly(
         } else if index % 2 == 1 {
             ui_list.painter().rect_filled(row, 0.0, visuals.faint_bg_color);
         }
-        // a column of the row, as a Ui of its own
+        // a column of the row, as a Ui of its own, named by its place in the list: a row with
+        // more in it (a branch's button) does not rename those below, whose menu may be open
         let cell = |ui: &mut egui::Ui, column: usize| {
             let (x, w) = columns[column];
+            let id = ui.scope_id().with(("cell", index, column));
             ui.new_child(
                 egui::UiBuilder::new()
+                    .scope_id(id)
                     .max_rect(egui::Rect::from_min_size(
                         row.min + egui::vec2(x, 0.0),
                         egui::vec2(w, ROW),
@@ -1083,6 +1086,45 @@ mod test {
         }
         bus.run(&mut target);
         assert_eq!(target.0.pc(), 0x8003);
+    }
+
+    /// A row that gets a branch's button (its bytes changed) leaves the menu open on a row
+    /// below it as it is.
+    #[test]
+    fn a_row_with_more_in_it_keeps_the_menus_below() {
+        let mut target = target();
+        for address in 0x7f00..0x8100 {
+            target.0.write_byte(address, 0);
+        }
+        target.0.set_pc(0x8000);
+        target.1.set_paused(true);
+        let mut bus = CommandBus::default();
+        let mut window = DisassemblyWindow::default();
+        window.restore_registers = Some(false);
+        let ctx = egui::Context::default();
+        let mut links = Vec::new();
+        macro_rules! draw {
+            ($events:expr) => {
+                frame(&ctx, $events, |ui| {
+                    disassembly(ui, &target, &mut bus, &mut window, &mut links, "d")
+                })
+            };
+        }
+        for _ in 0..40 {
+            draw!(Vec::new());
+        }
+        let output = draw!(Vec::new());
+        let row = texts(&output, "8006")[0].0;
+        for events in click(row, egui::PointerButton::Secondary) {
+            draw!(events);
+        }
+        assert!(!texts(&draw!(Vec::new()), "Set the PC here").is_empty());
+        // JP &8020 above it: a row with a button (three NOPs less, but the same row stays below)
+        for (address, byte) in [(0x7ffd, 0xc3), (0x7ffe, 0x20), (0x7fff, 0x80)] {
+            target.0.write_byte(address, byte);
+        }
+        draw!(Vec::new());
+        assert!(!texts(&draw!(Vec::new()), "Set the PC here").is_empty(), "the menu closed");
     }
 
     /// Following the PC, the list starts a fixed number of instructions before it: one
