@@ -162,9 +162,10 @@ impl<V: VideoChips> Board<V> {
         self.video.keep_picture_detail(self.detail_kept());
     }
 
-    /// The precision the next instruction is stepped at, [`Precision::Ga`] or
-    /// [`Precision::Nop`]: the one asked for, but the ticks where something forces them
-    /// ([`Self::ticks_forced_by`]) and for an auto that does not fall back.
+    /// How the next instruction is stepped, on the ticks ([`Precision::Ga`]) or by the short
+    /// cuts ([`Precision::Nop`]): as asked for, but the ticks where something forces them
+    /// ([`Self::ticks_forced_by`]). An auto is on the short cuts where it falls back, and
+    /// where they show what the ticks show with their detail kept (see [`Precision::Auto`]).
     pub fn precision_in_force(&self) -> Precision {
         // (the ticks asked for: nothing else is looked at)
         let short_cuts = match self.precision {
