@@ -115,6 +115,8 @@ pub struct Gui {
     file_requests: Vec<FileRequest>,
     /// The windows docked around the picture.
     dock: dock::Dock,
+    /// The picture has the whole screen.
+    fullscreen: bool,
     /// Where the CPC's picture goes, in points (`None`: hidden behind a docked window).
     picture: Option<egui::Rect>,
     /// The machine was paused at the last frame: a pause (the button, F8, a breakpoint) shows
@@ -273,6 +275,7 @@ impl Gui {
             progress: None,
             file_requests: Vec::new(),
             dock: dock::Dock::default(),
+            fullscreen: false,
             picture: None,
             pointer_seen: 0.0,
             was_paused: false,
@@ -475,6 +478,7 @@ impl Gui {
         // the interface zoom is the emulator window's: the debugger's windows keep their size
         let ctx = self.view_contexts.get(&key)?.clone();
         ctx.data_mut(|data| data.insert_temp(egui::Id::unique(NATIVE_VIEW), true));
+        apply_theme(&ctx, target);
         let windows = &mut self.windows;
         let mut wanted = egui::Vec2::ZERO;
         let mut dock = false;
@@ -715,6 +719,17 @@ impl Gui {
         self.wants_beam_position() || self.pick_held
     }
 
+    /// The colour around the CPC's picture, where the host draws it: the light theme's own, as
+    /// the bars and the windows; black with the dark one, and in fullscreen.
+    pub fn surround(&self) -> [u8; 3] {
+        let visuals = &self.ctx.global_style().visuals;
+        if visuals.dark_mode || self.fullscreen {
+            return [0; 3];
+        }
+        let [r, g, b, _] = visuals.panel_fill.to_array();
+        [r, g, b]
+    }
+
     /// Whether the menu and status bars are shown: always in a window; in fullscreen while the
     /// pointer is used, and [`BARS_HIDE_S`] after, or while a menu, the palette or a question is
     /// open. Hidden, the pointer is too.
@@ -754,6 +769,7 @@ impl Gui {
     ) -> egui::FullOutput {
         let ctx = self.ctx.clone();
         apply_zoom(&ctx, target);
+        apply_theme(&ctx, target);
         ctx.data_mut(|data| {
             data.remove::<FileTarget>(egui::Id::unique(HOVERED_FILE));
             data.remove::<FileTarget>(egui::Id::unique(SELECTED_FILE));
@@ -879,6 +895,7 @@ impl Gui {
         }
         // the picture and the windows docked around it; in fullscreen the picture alone, under
         // the bars
+        self.fullscreen = fullscreen;
         let mut asked = dock::Asked::default();
         self.picture = if fullscreen {
             Some(screen)
@@ -1089,6 +1106,18 @@ impl Gui {
 
 /// In fullscreen, the bars hide this many seconds after the pointer was last used.
 const BARS_HIDE_S: f64 = 3.0;
+
+/// The colours chosen (Tools > Theme), on a context before its pass: every window follows.
+fn apply_theme(ctx: &egui::Context, target: &dyn CommandTarget) {
+    let wanted = match target.settings().map(|s| s.theme).unwrap_or_default() {
+        commands::Theme::Dark => egui::ThemePreference::Dark,
+        commands::Theme::Light => egui::ThemePreference::Light,
+        commands::Theme::System => egui::ThemePreference::System,
+    };
+    if ctx.options(|o| o.theme_preference) != wanted {
+        ctx.set_theme(wanted);
+    }
+}
 
 /// The interface's zoom (Video > Interface zoom), on a context before its pass: the menus and
 /// every window follow it at once. egui's own Ctrl +/- zoom is off: the setting is the one zoom.
@@ -1438,6 +1467,36 @@ mod tests {
         assert_eq!(again.native_views().len(), 1, "a window of the system again");
         again.handle(&HostRequest::Open(View::Z80));
         assert_eq!(again.native_views().len(), 2, "undocked while closed");
+    }
+
+    /// The light theme: the bars, the windows and what is around the picture, of one colour.
+    #[test]
+    fn the_light_theme_is_light_around_the_picture() {
+        let mut target = Target(
+            Motherboard::default(),
+            bemu_commands::commands::debugger(),
+            HostSettings::default(),
+        );
+        let mut bus = CommandBus::default();
+        let mut gui = Gui::new();
+        frame(&mut gui, &target, &mut bus, 0.0);
+        assert_eq!(gui.surround(), [0; 3], "dark: black");
+        bus.push_id("ui-theme-light");
+        bus.run(&mut target);
+        frame(&mut gui, &target, &mut bus, 0.02);
+        let panel = gui.ctx.global_style().visuals.panel_fill;
+        assert_eq!(gui.surround(), [panel.r(), panel.g(), panel.b()]);
+        assert!(panel.r() > 200, "{panel:?}");
+        // a window of the system too
+        gui.set_native_views(true);
+        gui.handle(&HostRequest::Open(View::Z80));
+        let view = gui.native_views().remove(0);
+        let (mut output, _) = gui.run_view(view.key, egui::RawInput::default(), &target, &mut bus).expect("open");
+        output.textures_delta.clear();
+        assert!(!view.ctx.global_style().visuals.dark_mode);
+        target.2.fullscreen = true;
+        frame(&mut gui, &target, &mut bus, 0.04);
+        assert_eq!(gui.surround(), [0; 3], "fullscreen: black");
     }
 
     /// Every window draws docked, all in one place.

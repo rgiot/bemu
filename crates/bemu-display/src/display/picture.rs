@@ -93,6 +93,8 @@ pub struct Picture {
     resampler: Option<Resampler>,
     format: wgpu::TextureFormat,
     pub size: PictureSize,
+    /// The colour around the picture, in its area and behind the interface.
+    pub surround: [u8; 3],
     /// Hardware acceleration: the CRT is made by the GPU (default). Off, it is made on the CPU
     /// (CubeCL's CPU backend, where the build has one), slower but the same on every machine.
     pub hardware: bool,
@@ -146,6 +148,7 @@ impl Picture {
             resampler: None,
             format,
             size: PictureSize::default(),
+            surround: [0; 3],
             hardware: true,
             adapter: String::new(),
             software: None,
@@ -361,7 +364,7 @@ impl Picture {
         true
     }
 
-    /// Draw `mode`'s picture of the frame uploaded, over `view` (cleared to black) in `area` (x, y,
+    /// Draw `mode`'s picture of the frame uploaded, over `view` (cleared to [`Self::surround`]) in `area` (x, y,
     /// width, height in pixels: what the interface leaves it), through the glass `warp`; an empty
     /// area (the picture is behind a window) only clears.
     /// `again`: the same frame shown on one more refresh, the CRT's picture of it already drawn.
@@ -529,6 +532,9 @@ impl Picture {
                 .get_or_insert_with(|| Resampler::new(device, format))
                 .prepare(device, queue, encoder, &source, size, (w as u32, h as u32));
         }
+        // (the targets are not sRGB ones: the values as they are)
+        let [r, g, b] = self.surround.map(|level| f64::from(level) / 255.0);
+        let surround = wgpu::Color { r, g, b, a: 1.0 };
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("picture"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -536,7 +542,7 @@ impl Picture {
                 depth_slice: None,
                 resolve_target: None,
                 ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                    load: wgpu::LoadOp::Clear(surround),
                     store: wgpu::StoreOp::Store,
                 },
             })],

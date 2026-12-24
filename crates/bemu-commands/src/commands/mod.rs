@@ -27,7 +27,7 @@ pub mod palette;
 
 pub use execute::{state, MACHINE_RAM_SIZES};
 pub use host::{
-    Arrange, DeviceFiles, HostRequest, HostSettings, MediaPaths, Recording, RestoreMode, Speed, TypingDelays, View,
+    Arrange, DeviceFiles, HostRequest, HostSettings, MediaPaths, Recording, RestoreMode, Speed, Theme, TypingDelays, View,
     DEFAULT_DEBUG_PORT, RECENT_DISCS,
 };
 

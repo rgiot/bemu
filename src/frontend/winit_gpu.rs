@@ -1785,6 +1785,7 @@ impl Frontend for WinitGpuFrontend {
         &mut self,
         mut output: egui::FullOutput,
         picture: Option<egui::Rect>,
+        surround: [u8; 3],
     ) {
         let (Some(ui), Some(window)) = (self.app.ui.as_mut(), self.app.window.as_ref()) else {
             return;
@@ -1793,6 +1794,9 @@ impl Frontend for WinitGpuFrontend {
             state.handle_platform_output(window, std::mem::take(&mut output.platform_output));
         }
         ui.picture = picture;
+        if let Some(gfx) = self.app.gfx.as_mut() {
+            gfx.picture.surround = surround;
+        }
         // textures not drawn yet are kept for the next draw
         if let Some(previous) = ui.output.take() {
             let mut textures = previous.textures_delta;

@@ -64,6 +64,11 @@ pub(super) static FAMILIES: &[Family] = &[
         state: keyboard_host_layout_state,
     },
     Family {
+        prefix: "ui-theme-",
+        run: ui_theme_run,
+        state: ui_theme_state,
+    },
+    Family {
         prefix: "restore-",
         run: restore_run,
         state: restore_state,
@@ -323,6 +328,28 @@ fn keyboard_host_layout_state(_: &str, rest: &str, cx: &StateCx) -> CommandState
                 | ("azerty", Some(HostLayout::Azerty))
                 | ("qwertz", Some(HostLayout::Qwertz))
         )),
+        None => CommandState::DISABLED,
+    }
+}
+
+// ui-theme-*
+fn theme(rest: &str) -> Option<Theme> {
+    match rest {
+        "dark" => Some(Theme::Dark),
+        "light" => Some(Theme::Light),
+        "system" => Some(Theme::System),
+        _ => None,
+    }
+}
+
+fn ui_theme_run(id: &str, rest: &str, target: &mut dyn CommandTarget) -> CommandResult {
+    settings(target)?.theme = theme(rest).ok_or_else(|| CommandError::Unknown(id.into()))?;
+    done()
+}
+
+fn ui_theme_state(_: &str, rest: &str, cx: &StateCx) -> CommandState {
+    match cx.settings {
+        Some(s) => CommandState::checked(theme(rest) == Some(s.theme)),
         None => CommandState::DISABLED,
     }
 }

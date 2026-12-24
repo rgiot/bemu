@@ -349,6 +349,7 @@ impl Gpu {
             Some((gui, output)) => bemu::ui::pixels(gui.picture_rect(), output.pixels_per_point),
             None => [0.0, 0.0, self.config.width as f32, self.config.height as f32]
         };
+        self.picture.surround = ui.as_ref().map_or([0; 3], |(gui, _)| gui.surround());
         self.picture.draw(
             &self.device,
             &self.queue,

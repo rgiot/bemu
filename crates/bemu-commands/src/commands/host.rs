@@ -244,6 +244,8 @@ pub struct HostSettings {
     pub menu_visible: bool,
     /// The interface's zoom (menus, windows), 0.5-3: the emulator's picture keeps its size.
     pub ui_zoom: f32,
+    /// The colours of the interface.
+    pub theme: Theme,
     /// The modified discs written back to their files.
     pub save_discs: bool,
     /// The files reloaded when they change.
@@ -360,6 +362,7 @@ impl Default for HostSettings {
             hhold: 0,
             vhold: 0,
             ui_zoom: 1.0,
+            theme: Theme::default(),
             crt_gpu: true,
             crt_renderer: String::new(),
             pictures_skipped: 0,
@@ -627,6 +630,16 @@ pub enum Recording {
     Ym,
     Video,
     ScreenshotSeries,
+}
+
+/// The colours of the interface (Tools > Theme).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Theme {
+    #[default]
+    Dark,
+    Light,
+    /// As the system is (dark when it does not say).
+    System,
 }
 
 /// How the windows are placed (the Window menu).

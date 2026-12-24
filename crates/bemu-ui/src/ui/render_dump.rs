@@ -161,15 +161,17 @@ fn render_dump_on() {
     let mut gui = Gui::new();
     dump(&dir, "disassembly", &mut gui, View::Disassembly, &target, size);
     // windows docked: two groups of tabs, one above the other, beside the picture
-    for theme in [egui::Theme::Dark, egui::Theme::Light] {
+    let mut target = target;
+    for theme in [commands::Theme::Dark, commands::Theme::Light] {
+        target.2.theme = theme;
         let mut gui = Gui::new();
-        gui.ctx.set_theme(theme);
         for view in [View::Z80, View::Crtc, View::Memory, View::Disassembly] {
             gui.handle(&HostRequest::Open(view));
         }
         gui.handle(&HostRequest::Arrange(Arrange::DockAll));
         dump_window(&dir, &format!("docked-{theme:?}"), &mut gui, None, &target, [1400.0, 860.0], std::time::Duration::ZERO);
     }
+    target.2.theme = commands::Theme::Dark;
 
     // a BASIC program, its line 20 hidden by line 10's length
     let Target(mut mb, mut debugger, settings) = target;

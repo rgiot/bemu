@@ -145,7 +145,7 @@ Windows. Delete the file to start from no window.
 What is chosen in the menus is kept in `session.json` of the same configuration folder, in two
 parts. The preferences are the host's: the display (rendering, curvature, afterglow, brightness,
 holds, picture zooms, frame skip, GPU acceleration, the overlay), the sound (stereo or mono,
-mute, volume), the interface (its zoom, the menu bar), the keyboard mapping and the host's
+mute, volume), the interface (its zoom, its theme, the menu bar), the keyboard mapping and the host's
 layout, where each joystick comes from, File > Autorun, Write modified discs back, Watch files
 for changes, the snapshot version, File > Start with the last session, and the debugger's
 options (the debug server and its port, Record the history and its size, Keep the past, the

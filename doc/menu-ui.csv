@@ -388,6 +388,9 @@ Tools,CPC-Rulez,,,cpc-rulez-open,,Open the CPC-Rulez DSK database,Search DSK ima
 Tools,,,,,,,,sep,,
 Tools,Command palette,,,palette-open,,Search and run any command by name,The point of the command column,act,Ctrl+Shift+P,
 Tools,Show menu bar,,,ui-menu-toggle,,Show or hide the menu bar (the command palette stays on its shortcut),Checkable; the window and the page can start without it (--no-menu / config menu:false),tog,,host.menuBar*
+Tools,Theme,Dark,,ui-theme-dark,,Dark menus and windows,,rad,,20:host.theme*
+Tools,Theme,Light,,ui-theme-light,,"Light menus and windows, and as light around the CPC's picture",,rad,,20:host.theme
+Tools,Theme,As the system,,ui-theme-system,,"Dark or light as the system (or the browser) is",,rad,,20:host.theme
 Tools,,,,,,,,sep,,
 Tools,Preferences…,,,preferences-open,,"Defaults: display, mapping, volume, recent files, paths",,act,,
 Window,Dock all windows,,,window-dock-all,,"Put the windows open beside the CPC's picture, in the main window",Drag a tab to arrange them; a docked window opens again where it was,act,,

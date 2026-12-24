@@ -783,7 +783,7 @@ impl Window {
             if let Some(raw) = self.window.ui_input() {
                 let output = gui.run(raw, core, bus);
                 self.window
-                    .set_ui_output(output, gui.picture_rect());
+                    .set_ui_output(output, gui.picture_rect(), gui.surround());
             }
             // the debugger's windows, windows of the system
             let views = gui.native_views();

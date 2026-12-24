@@ -74,10 +74,10 @@ pub trait Frontend {
     }
 
     /// What the user interface draws over the next picture: `picture` is where
-    /// the CPC's picture goes, in points (`None`: hidden).
+    /// the CPC's picture goes, in points (`None`: hidden), `surround` the colour around it.
     #[cfg(feature = "gui")]
-    fn set_ui_output(&mut self, output: egui::FullOutput, picture: Option<egui::Rect>) {
-        let _ = (output, picture);
+    fn set_ui_output(&mut self, output: egui::FullOutput, picture: Option<egui::Rect>, surround: [u8; 3]) {
+        let _ = (output, picture, surround);
     }
 
     /// Whether this frontend opens the debugger's windows as windows of the system.
