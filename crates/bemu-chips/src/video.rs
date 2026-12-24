@@ -221,49 +221,49 @@ impl<K: GaKind> GaLike for Ga<K> {
     fn ga_cclk<S: Stepping>(&self, stepping: S) -> bool {
         match stepping.shortcuts() {
             None => self.get_pin(GaPin::CCLK),
-            Some(_) => self.cclk(),
+            Some(permit) => self.shortcut_cclk(permit),
         }
     }
     #[inline]
     fn ga_phi<S: Stepping>(&self, stepping: S) -> bool {
         match stepping.shortcuts() {
             None => self.get_pin(GaPin::PHI),
-            Some(_) => self.phi(),
+            Some(permit) => self.shortcut_phi(permit),
         }
     }
     #[inline]
     fn ga_ready<S: Stepping>(&self, stepping: S) -> bool {
         match stepping.shortcuts() {
             None => self.get_pin(GaPin::READY),
-            Some(_) => self.ready(),
+            Some(permit) => self.shortcut_ready(permit),
         }
     }
     #[inline]
     fn ga_int_n<S: Stepping>(&self, stepping: S) -> bool {
         match stepping.shortcuts() {
             None => self.get_pin(GaPin::Neg_INT),
-            Some(_) => self.int_pin_n(),
+            Some(permit) => self.shortcut_int_pin_n(permit),
         }
     }
     #[inline]
     fn ga_mwe_n<S: Stepping>(&self, stepping: S) -> bool {
         match stepping.shortcuts() {
             None => self.get_pin(GaPin::Neg_MWE),
-            Some(_) => self.mwe_n(),
+            Some(permit) => self.shortcut_mwe_n(permit),
         }
     }
     #[inline]
     fn ga_e244_n<S: Stepping>(&self, stepping: S) -> bool {
         match stepping.shortcuts() {
             None => self.get_pin(GaPin::Neg_244E),
-            Some(_) => self.e244_n(),
+            Some(permit) => self.shortcut_e244_n(permit),
         }
     }
     #[inline]
     fn ga_memory_pins<S: Stepping>(&self, stepping: S) -> (bool, bool) {
         match stepping.shortcuts() {
             None => (self.get_pin(GaPin::Neg_ROMEN), self.get_pin(GaPin::Neg_RAMRD)),
-            Some(_) => self.memory_pins(),
+            Some(permit) => self.shortcut_memory_pins(permit),
         }
     }
     #[inline]

@@ -1,6 +1,10 @@
 //! The machine: the motherboard that wires the chips and the extensions together, the monitor
 //! that shows its picture, its state, and the host's input (keyboard, joysticks, mouse).
 
+// (the permit of the short cuts, `bemu_base::shortcut::Shortcuts`, is a type with nothing in
+// it: unsafe code could make one out of thin air)
+#![forbid(unsafe_code)]
+
 pub mod motherboard;
 pub mod monitor;
 pub mod video_out;

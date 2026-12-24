@@ -132,11 +132,16 @@ impl<V: VideoChips> Board<V> {
     /// [`Precision::Nop`]: the one asked for, but the ticks where something forces them
     /// ([`Self::ticks_forced_by`]) and for an auto that does not fall back.
     pub fn precision_in_force(&self) -> Precision {
-        match self.precision {
-            _ if self.ticks_forced_by().is_some() => Precision::Ga,
-            Precision::Nop => Precision::Nop,
-            Precision::Auto if self.fallback != Fallback::None => Precision::Nop,
-            Precision::Ga | Precision::Auto => Precision::Ga,
+        // (the ticks asked for: nothing else is looked at)
+        let short_cuts = match self.precision {
+            Precision::Ga => false,
+            Precision::Nop => true,
+            Precision::Auto => self.fallback != Fallback::None,
+        };
+        if short_cuts && self.ticks_forced_by().is_none() {
+            Precision::Nop
+        } else {
+            Precision::Ga
         }
     }
 
@@ -797,54 +802,116 @@ pub(super) struct PsgBus {
 /// never, and a cheat says that it is one.
 #[cfg(test)]
 mod shortcut_rules {
+    use std::collections::BTreeSet;
     use std::path::{Path, PathBuf};
+
+    /// The Rust sources under `dir`, but build folders and hidden ones.
+    fn walk(dir: &Path, found: &mut Vec<(PathBuf, String)>) {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries {
+            let path = entry.unwrap().path();
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            if path.is_dir() {
+                if !name.starts_with('.') && !["target", "build", "node_modules"].contains(&name.as_str()) {
+                    walk(&path, found);
+                }
+            } else if name.ends_with(".rs") {
+                found.push((path.clone(), std::fs::read_to_string(&path).unwrap()));
+            }
+        }
+    }
+
+    fn repository() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().parent().unwrap().to_owned()
+    }
 
     /// The sources of the crates the board is stepped in.
     fn sources() -> Vec<(PathBuf, String)> {
-        fn walk(dir: &Path, found: &mut Vec<(PathBuf, String)>) {
-            for entry in std::fs::read_dir(dir).unwrap() {
-                let path = entry.unwrap().path();
-                if path.is_dir() {
-                    walk(&path, found);
-                } else if path.extension().is_some_and(|e| e == "rs") {
-                    let text = std::fs::read_to_string(&path).unwrap();
-                    found.push((path, text));
-                }
-            }
-        }
-        let crates = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
         let mut found = Vec::new();
         for name in ["bemu-base", "bemu-chips", "bemu-chip-z80", "bemu-core"] {
-            walk(&crates.join(name).join("src"), &mut found);
+            walk(&repository().join("crates").join(name).join("src"), &mut found);
         }
         assert!(found.len() > 20, "the sources were not found");
         found
     }
 
-    /// Each function of a source: its name, its signature (to its body), and the comment and
-    /// the attributes right above it.
-    fn functions(text: &str) -> Vec<(String, String, String)> {
+    /// Every Rust source of the repository: the crates, the hosts, the tests, the examples.
+    fn every_source() -> Vec<(PathBuf, String)> {
+        let mut found = Vec::new();
+        for name in ["crates", "src", "tests", "examples", "benches", "bemu-web", "bemu-droid", "tools"] {
+            walk(&repository().join(name), &mut found);
+        }
+        assert!(found.len() > 200, "the sources were not found");
+        found
+    }
+
+    /// A line without its comment (a `//` inside a string is rare enough in these sources to
+    /// be read as one: the line is then only read short).
+    fn code(line: &str) -> &str {
+        line.split("//").next().unwrap()
+    }
+
+    /// Whether `text` has the word `word` (not as a part of a longer name).
+    fn has_word(text: &str, word: &str) -> bool {
+        let name = |c: char| c.is_alphanumeric() || c == '_';
+        text.match_indices(word).any(|(at, _)| {
+            !text[..at].chars().next_back().is_some_and(name)
+                && !text[at + word.len()..].chars().next().is_some_and(name)
+        })
+    }
+
+    /// A function of a source.
+    struct Function {
+        name: String,
+        /// Its signature, to its body.
+        signature: String,
+        /// The comment and the attributes right above it.
+        above: String,
+        /// Its first line, and the last one of its signature.
+        lines: (usize, usize),
+    }
+
+    /// The functions of a source, in its order.
+    fn functions(text: &str) -> Vec<Function> {
         let lines: Vec<&str> = text.lines().collect();
         let mut found = Vec::new();
         for (at, line) in lines.iter().enumerate() {
-            let code = line.trim_start();
-            if code.starts_with("//") {
-                continue;
-            }
-            let Some(rest) = code.split_once("fn ").filter(|(before, _)| {
-                before.split_whitespace().all(|word| {
-                    word.starts_with("pub") || ["const", "unsafe", "async"].contains(&word)
-                })
-            }) else {
+            let Some((before, rest)) = code(line).split_once("fn ") else {
                 continue;
             };
+            // (what may stand before `fn`: a visibility, `const`, `unsafe`, `async`, `extern`
+            // and its ABI, an attribute)
+            let leads = before.split_whitespace().all(|word| {
+                word.starts_with("pub")
+                    || word.starts_with("#[")
+                    || word.starts_with('"')
+                    || ["const", "unsafe", "async", "extern"].contains(&word)
+            });
+            if !leads {
+                continue;
+            }
             let name: String =
-                rest.1.chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
+                rest.chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
+            // (the signature: to the `{` or the `;` after its parameters have closed)
             let mut signature = String::new();
-            for line in &lines[at..] {
+            let (mut depth, mut opened, mut end) = (0i32, false, at);
+            'signature: for (offset, line) in lines[at..].iter().enumerate() {
+                end = at + offset;
+                let line = code(line);
                 signature.push_str(line);
-                if line.contains('{') || line.trim_end().ends_with(';') {
-                    break;
+                signature.push('\n');
+                for c in line.chars() {
+                    match c {
+                        '(' => {
+                            depth += 1;
+                            opened = true;
+                        },
+                        ')' => depth -= 1,
+                        '{' | ';' if opened && depth == 0 => break 'signature,
+                        _ => {},
+                    }
                 }
             }
             let above: Vec<&str> = lines[..at]
@@ -856,61 +923,171 @@ mod shortcut_rules {
                 })
                 .copied()
                 .collect();
-            found.push((name, signature, above.join("\n")));
+            found.push(Function { name, signature, above: above.join("\n"), lines: (at, end) });
         }
         found
     }
 
     /// A function named `shortcut_` takes the permit of the short cuts and says in its comment
-    /// that it is one; a function that takes the permit is named `shortcut_`. So the ticks, which
-    /// have no permit, call none of them: it would not compile.
+    /// that it is one; a function whose signature has the permit's type, under any name and in
+    /// any wrapping, is named `shortcut_`. So the ticks, which have no permit, call none of
+    /// them: it would not compile.
     #[test]
     fn a_short_cut_is_named_says_so_and_takes_the_permit() {
         let mut seen = 0;
         for (path, text) in sources() {
-            for (name, signature, above) in functions(&text) {
-                let takes_permit = signature.contains("permit: Shortcuts");
+            if path.ends_with("bemu-base/src/shortcut.rs") {
+                // (the permit's own file: what makes one, and what a way of stepping has)
+                continue;
+            }
+            for Function { name, signature, above, .. } in functions(&text) {
                 if name == "shortcut_permit" {
                     // (the one that gives the permit)
                     continue;
                 }
                 if name.starts_with("shortcut_") {
                     seen += 1;
-                    assert!(takes_permit, "{}: `{name}` takes no permit", path.display());
                     assert!(
-                        above.contains("SHORTCUT"),
-                        "{}: the comment of `{name}` does not say SHORTCUT",
+                        signature.contains("permit: Shortcuts"),
+                        "{}: `{name}` takes no permit",
+                        path.display()
+                    );
+                    assert!(
+                        above.contains("SHORTCUT:"),
+                        "{}: the comment of `{name}` does not say SHORTCUT:",
                         path.display()
                     );
                 } else {
                     assert!(
-                        !takes_permit,
-                        "{}: `{name}` takes the permit and is not named `shortcut_`",
+                        !has_word(&signature, "Shortcuts"),
+                        "{}: `{name}` has the permit in its signature and is not named `shortcut_`",
                         path.display()
                     );
                 }
             }
         }
-        assert!(seen > 30, "only {seen} short cuts were found");
+        assert!(seen > 40, "only {seen} short cuts were found");
     }
 
-    /// The permit is made in one place: where the board has checked that the precision of a
-    /// NOP is in force (`Board::shortcut_permit`).
+    /// The permit is in the signatures of the functions and nowhere else: no field, no static
+    /// and no closure keeps one for later, when the board may be back on the ticks.
     #[test]
-    fn the_permit_is_made_in_one_place() {
-        let maker = ["Shortcuts::at_the_precision", "_of_a_nop"].concat();
-        let mut makers = Vec::new();
+    fn the_permit_is_kept_nowhere() {
+        let maker = ["at_the_precision", "_of_a_nop"].concat();
         for (path, text) in sources() {
             if path.ends_with("bemu-base/src/shortcut.rs") {
                 continue;
             }
+            // (not these tests, which name what they look for)
+            let text = text.split(&["mod shortcut", "_rules"].concat()).next().unwrap();
+            let signatures: Vec<(usize, usize)> =
+                functions(text).into_iter().map(|function| function.lines).collect();
             for (at, line) in text.lines().enumerate() {
-                if line.contains(&maker) {
-                    makers.push(format!("{}:{}", path.display(), at + 1));
+                let line = code(line);
+                // (an import names the type and keeps nothing; the one place that makes a
+                // permit is `the_permit_is_made_in_one_place`'s)
+                let typed = !line.trim_start().starts_with("use ")
+                    && !line.contains(&maker)
+                    && [": Shortcuts", ":Shortcuts", "<Shortcuts>", "&Shortcuts", "(Shortcuts"]
+                        .iter()
+                        .any(|form| line.contains(form));
+                let in_signature = signatures.iter().any(|&(from, to)| (from..=to).contains(&at));
+                assert!(
+                    !typed || in_signature,
+                    "{}:{}: a permit out of a function's signature",
+                    path.display(),
+                    at + 1
+                );
+            }
+        }
+    }
+
+    /// The code the two precisions share asks its way of stepping whether the short cuts are
+    /// taken (`S::SHORTCUTS`, `stepping.shortcuts()`) in the functions listed here, each read
+    /// against the ticks' own code, and in no other: a new place has to be added to the list.
+    #[test]
+    fn the_shared_code_asks_its_way_of_stepping_in_known_places() {
+        let known: BTreeSet<&str> = [
+            // the board
+            "tick_at",
+            "clock_gate_array",
+            "sync_chips_pins_with",
+            "cpu_memory_config",
+            // the Gate Array
+            "clock_with",
+            "clock_edges",
+            "settle_after_rise",
+            // its output pins, read on the pins or worked out of its state
+            "ga_cclk",
+            "ga_phi",
+            "ga_ready",
+            "ga_int_n",
+            "ga_mwe_n",
+            "ga_e244_n",
+            "ga_memory_pins",
+        ]
+        .into();
+        // (written in two parts each: this file is read too)
+        let (constant, method) = (["S::SHORT", "CUTS"].concat(), [".short", "cuts()"].concat());
+        let mut found = BTreeSet::new();
+        for (path, text) in sources() {
+            if path.ends_with("bemu-base/src/shortcut.rs") {
+                continue;
+            }
+            let functions = functions(&text);
+            for (at, line) in text.lines().enumerate() {
+                let line = code(line);
+                if !(line.contains(&constant) || line.contains(&method)) {
+                    continue;
+                }
+                let inside = functions.iter().rev().find(|function| function.lines.0 <= at);
+                let name = inside.map_or("no function", |function| function.name.as_str());
+                assert!(known.contains(name), "{}:{}: in `{name}`", path.display(), at + 1);
+                found.insert(name.to_owned());
+            }
+        }
+        let found: BTreeSet<&str> = found.iter().map(String::as_str).collect();
+        assert_eq!(found, known, "a place of the list asks nothing any more");
+    }
+
+    /// The permit is made in one place of the whole repository: where the board has checked
+    /// that the precision of a NOP is in force (`Board::shortcut_permit`). And a way of
+    /// stepping is one of the two of `bemu_base::shortcut`, in no other file.
+    #[test]
+    fn the_permit_is_made_in_one_place() {
+        let maker = ["at_the_precision", "_of_a_nop"].concat();
+        let stepping = ["Stepping", " for "].concat();
+        let (mut makers, mut steppings) = (Vec::new(), Vec::new());
+        for (path, text) in every_source() {
+            let own = path.ends_with("bemu-base/src/shortcut.rs");
+            for (at, line) in text.lines().enumerate() {
+                let line = code(line);
+                let place = format!("{}:{}", path.display(), at + 1);
+                if !own && has_word(line, &maker) {
+                    makers.push(place.clone());
+                }
+                if line.contains(&stepping) {
+                    steppings.push(place);
                 }
             }
         }
         assert_eq!(makers.len(), 1, "{makers:?}");
         assert!(makers[0].contains("motherboard/quarter.rs"), "{makers:?}");
+        assert_eq!(steppings.len(), 2, "{steppings:?}");
+        assert!(steppings.iter().all(|place| place.contains("bemu-base/src/shortcut.rs")), "{steppings:?}");
+    }
+
+    /// The permit's own file makes it in one function, and gives it no other way in: no
+    /// `Default`, nothing read from a saved state.
+    #[test]
+    fn the_permit_has_one_way_in() {
+        let text = std::fs::read_to_string(repository().join("crates/bemu-base/src/shortcut.rs")).unwrap();
+        let field = ["_made_by_the_stepper", "_at_the_precision_of_a_nop: ()"].concat();
+        let made = text.lines().map(code).filter(|line| line.contains(&field)).count();
+        // (the field's declaration, and the one place that fills it)
+        assert_eq!(made, 2, "the permit is made in {} places of its file", made - 1);
+        for line in text.lines().map(code) {
+            assert!(!line.contains("Default") && !line.contains("Deserialize"), "{line}");
+        }
     }
 }

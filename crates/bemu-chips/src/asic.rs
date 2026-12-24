@@ -1775,7 +1775,10 @@ impl AsicVideo {
     /// the last read, 6 us after the first: that needs to know the next access, which the ASIC
     /// cannot (nor bemu, the pixel being out by then), so the first one takes it here.
     pub fn cpu_data_access(&mut self, sprite_read: Option<usize>) {
-        self.data_access(sprite_read, 0);
+        if let Some(sprite) = sprite_read.filter(|&s| self.cpu_reading_sprite != Some(s)) {
+            self.sprite_read_due = Some((sprite, SPRITE_READ_TAKEN_DELAY_TICKS + 1));
+        }
+        self.cpu_reading_sprite = sprite_read;
     }
 
     /// [`Self::cpu_data_access`], told `sooner` ticks of the video ([`Self::pixel_tick`])
@@ -1790,15 +1793,11 @@ impl AsicVideo {
         sprite_read: Option<usize>,
         sooner: u8,
     ) {
-        self.data_access(sprite_read, sooner);
-    }
-
-    #[inline(always)]
-    fn data_access(&mut self, sprite_read: Option<usize>, sooner: u8) {
-        if let Some(sprite) = sprite_read.filter(|&s| self.cpu_reading_sprite != Some(s)) {
-            self.sprite_read_due = Some((sprite, SPRITE_READ_TAKEN_DELAY_TICKS + 1 + sooner));
+        let takes = sprite_read.is_some_and(|sprite| self.cpu_reading_sprite != Some(sprite));
+        self.cpu_data_access(sprite_read);
+        if let Some((_, due)) = self.sprite_read_due.as_mut().filter(|_| takes) {
+            *due += sooner;
         }
-        self.cpu_reading_sprite = sprite_read;
     }
 
     /// The ASIC's sprite read for position (`x`, `y`) is lost to a CPU access to the pixels of

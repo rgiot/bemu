@@ -692,6 +692,8 @@ impl<M: MonitorModel, F: FullFrame> Default for MonitorOf<M, F> {
 }
 
 /// The board's picture on the monitor: each tick, or a row of them at the precision of a NOP.
+impl<M: MonitorModel, F: FullFrame> crate::video_out::sealed::Sealed for MonitorOf<M, F> {}
+
 impl<M: MonitorModel, F: FullFrame> crate::video_out::VideoOut for MonitorOf<M, F> {
     #[inline(always)]
     fn tick(&mut self, (levels, sync): (RgbLevels, Sync)) {
@@ -1016,22 +1018,22 @@ impl<M: MonitorModel, F: FullFrame> MonitorOf<M, F> {
         self.receive_impl::<true>(rgb, sync);
     }
 
-    /// Whether the next `ticks` ticks, with `sync`, are the common interval between two pulses,
-    /// inside their line: it changes no sync or oscillator state.
+    /// Whether the next tick, with `sync`, is in the common interval between two pulses, inside
+    /// its line: it changes no sync or oscillator state.
     #[inline(always)]
-    fn is_between_pulses(&self, ticks: usize, sync: Sync) -> bool {
+    fn is_between_pulses(&self, sync: Sync) -> bool {
         sync.hsync == sync.vsync
             && self.hsync_run == 0
             && self.vsync_level == 0
-            && self.x + ticks <= self.line_length
+            && self.x < self.line_length
             && self.hold == 0
     }
 
-    /// The time of `ticks` ticks between two pulses (the beam is moved by what paints them).
+    /// The time of a tick between two pulses (the beam is moved by what paints it).
     #[inline(always)]
-    fn pass_between_pulses(&mut self, ticks: usize) {
+    fn pass_between_pulses(&mut self) {
         self.vsync_seen = false;
-        self.now += ticks as u64;
+        self.now += 1;
     }
 
     /// Where the beam is in the texture: its line and its pixel in the line, either of which
@@ -1180,8 +1182,8 @@ impl<M: MonitorModel, F: FullFrame> MonitorOf<M, F> {
         // C-VSYNC begins right where a C-HSYNC ends (R3l <= 6), the two make one pulse.
         let sync = hsync != vsync;
         // The common interval between pulses changes no sync or oscillator state.
-        if FAST && self.is_between_pulses(1, Sync { vsync, hsync }) {
-            self.pass_between_pulses(1);
+        if FAST && self.is_between_pulses(Sync { vsync, hsync }) {
+            self.pass_between_pulses();
             self.paint(rgb, vsync, false);
             return;
         }

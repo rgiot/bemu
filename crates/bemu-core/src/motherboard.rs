@@ -1560,7 +1560,9 @@ impl<V: VideoChips> Board<V> {
         // enables it (as it did with its last period); the RAM's (video) byte is there otherwise
         let z80_byte = !self.video.ga_e244_n(stepping);
         let ga = self.video.ga_mut();
-        if z80_moved {
+        // (the ticks copy them on every tick, whatever they are told: leaving a copy out is
+        // a short cut)
+        if z80_moved || !S::SHORTCUTS {
             sync_pins(
                 cpu,
                 &[Z80Pin::Neg_M1, Z80Pin::Neg_IORQ, Z80Pin::Neg_RD, Z80Pin::Neg_MREQ, Z80Pin::A15, Z80Pin::A14],

@@ -408,6 +408,16 @@ impl PlusVideo {
         self.video.pixel_tick();
     }
 
+    /// What the period shows, for a video whose tick was made before the period's colour was
+    /// taken ([`Self::shortcut_tick`], see `Ga::shortcut_colour_of_period`): the ticks make
+    /// the two at once (`Self::tick`).
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline(always)]
+    fn shortcut_shown(&mut self, _permit: Shortcuts, shown: Option<u8>) {
+        self.shown = shown;
+    }
+
     /// The 16 pens of a character (`BORDER_PEN` where its byte is border) as the ASIC takes
     /// them: the screen's pen through the soft scroll, or the border (the extended one too),
     /// with the registers of now for the whole character (a scroll written while a line is
@@ -1345,13 +1355,13 @@ impl<V: GaKind> Ga<V> {
 
     /// The Z80's clock (the pin carries its inverse to the inverter of the board).
     #[inline(always)]
-    pub(crate) fn phi(&self) -> bool {
+    fn phi(&self) -> bool {
         self.clocks & clocks::PHI_N == 0
     }
 
     /// The CRTC's clock (U306).
     #[inline(always)]
-    pub(crate) fn cclk(&self) -> bool {
+    fn cclk(&self) -> bool {
         !(self.s(2) || self.s(5))
     }
 
@@ -1363,7 +1373,7 @@ impl<V: GaKind> Ga<V> {
 
     /// READY, the Z80's /WAIT.
     #[inline(always)]
-    pub(crate) fn ready(&self) -> bool {
+    fn ready(&self) -> bool {
         self.clocks & clocks::READY != 0
     }
 
@@ -1388,7 +1398,7 @@ impl<V: GaKind> Ga<V> {
     /// The RAM's write strobe (U307). On the CPC+ it stays high where the ASIC's register page
     /// is (see [`Self::register_page`]): the RAM below is not written.
     #[inline(always)]
-    pub(crate) fn mwe_n(&self) -> bool {
+    fn mwe_n(&self) -> bool {
         !(self.s(0) && self.s(5) && self.inputs().rd_n() && !self.register_page())
     }
 
@@ -1403,13 +1413,13 @@ impl<V: GaKind> Ga<V> {
 
     /// Low when the 74LS244 puts the Z80's data on the RAM's side of the bus (U308).
     #[inline(always)]
-    pub(crate) fn e244_n(&self) -> bool {
+    fn e244_n(&self) -> bool {
         !(self.s(2) && self.s(3) && !self.inputs().iorq_n())
     }
 
     /// /ROMEN and /RAMRD: a ROM or the RAM answers the Z80's read (both high out of one).
     #[inline(always)]
-    pub(crate) fn memory_pins(&self) -> (bool, bool) {
+    fn memory_pins(&self) -> (bool, bool) {
         let p = self.inputs();
         let (memory, rom) = (p.mreq_n() || p.rd_n(), self.rom());
         (!rom || memory, rom || memory)
@@ -1522,12 +1532,10 @@ impl<V: GaKind> Ga<V> {
     fn clock_with<S: Stepping>(&mut self, stepping: S) {
         const { assert!(V::COLOUR_TICKS < COLOUR_RING && V::HSYNC_BLACK_TICKS < 32) };
         let cpu = self.inputs();
-        // (/244E as driven with the last period: the 74LS244 the board put on the bus by it;
-        // with the short cuts, which do not write the pin on every period, as that period
-        // would have driven it)
+        // (/244E as driven with the last period: the 74LS244 the board put on the bus by it)
         let e244 = match stepping.shortcuts() {
             None => !self.get_pin(GaPin::Neg_244E),
-            Some(_) => self.s(2) && self.s(3) && !Inputs(self.pins.0).iorq_n(),
+            Some(permit) => self.shortcut_e244_of_last_period(permit),
         };
         if e244 {
             if let Some(plus) = self.plus.get() {
@@ -1606,8 +1614,7 @@ impl<V: GaKind> Ga<V> {
         if let Some(plus) = self.plus.get_mut() {
             match stepping.shortcuts() {
                 None => plus.tick(black),
-                // (its tick was made before the colour, see `shortcut_colour_of_period`)
-                Some(_) => plus.shown = shown,
+                Some(permit) => plus.shortcut_shown(permit, shown),
             }
         }
     }
@@ -1655,7 +1662,7 @@ impl<V: GaKind> Ga<V> {
     /// counter, and pulls the pin at once, as the older automaton had it (its own delay is the
     /// ASIC's, `asic::RASTER_INTERRUPT_DELAY`).
     #[inline(always)]
-    pub(crate) fn int_pin_n(&self) -> bool {
+    fn int_pin_n(&self) -> bool {
         self.int_n
             || (!self.raster_interrupt && self.out.int >> V::INTERRUPT_RIPPLE_PERIODS & 1 != 0)
     }
@@ -2716,6 +2723,75 @@ impl<V: GaKind> Ga<V> {
     pub fn shortcut_clocks_a_period_ago(&self, _permit: Shortcuts) -> (bool, bool) {
         let clocks = Self::CLOCKS[usize::from(self.period + 15) & 15];
         (clocks & clocks::PHI_N == 0, clocks & clocks::READY != 0)
+    }
+
+    // An output pin worked out of the chip's state, which is what the pin is driven from once
+    // the chip was clocked (`Self::drive_outputs` checks it): for the board that does not have
+    // the pins written on every period. The ticks read the pins, and cannot ask these.
+
+    /// The CCLK pin (see above).
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline(always)]
+    pub(crate) fn shortcut_cclk(&self, _permit: Shortcuts) -> bool {
+        self.cclk()
+    }
+
+    /// The PHI pin (see above).
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline(always)]
+    pub(crate) fn shortcut_phi(&self, _permit: Shortcuts) -> bool {
+        self.phi()
+    }
+
+    /// The READY pin (see above).
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline(always)]
+    pub(crate) fn shortcut_ready(&self, _permit: Shortcuts) -> bool {
+        self.ready()
+    }
+
+    /// The /INT pin (see above).
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline(always)]
+    pub(crate) fn shortcut_int_pin_n(&self, _permit: Shortcuts) -> bool {
+        self.int_pin_n()
+    }
+
+    /// The /MWE pin (see above).
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline(always)]
+    pub(crate) fn shortcut_mwe_n(&self, _permit: Shortcuts) -> bool {
+        self.mwe_n()
+    }
+
+    /// The /244E pin (see above).
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline(always)]
+    pub(crate) fn shortcut_e244_n(&self, _permit: Shortcuts) -> bool {
+        self.e244_n()
+    }
+
+    /// The /ROMEN and /RAMRD pins (see above).
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline(always)]
+    pub(crate) fn shortcut_memory_pins(&self, _permit: Shortcuts) -> (bool, bool) {
+        self.memory_pins()
+    }
+
+    /// /244E as the period before this one would have driven it: the 74LS244 the board has
+    /// on the bus by it. (The ticks read the pin, written on every period.)
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline(always)]
+    fn shortcut_e244_of_last_period(&self, _permit: Shortcuts) -> bool {
+        self.s(2) && self.s(3) && !Inputs(self.pins.0).iorq_n()
     }
 
     /// The output pins written after periods that left them alone

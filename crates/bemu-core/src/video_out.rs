@@ -5,7 +5,10 @@ use bemu_chips::ga::{RgbLevels, Sync};
 
 /// What takes the board's picture as an instruction runs: a monitor, or whatever a host does
 /// with each tick (any `FnMut((RgbLevels, Sync))` is one).
-pub trait VideoOut {
+///
+/// Sealed: the two short cuts below are given the permit, which must not leave the stepper. A
+/// monitor uses it at once and a closure never sees it; no other type can be one.
+pub trait VideoOut: sealed::Sealed {
     /// One tick of the Gate Array: what it shows, and the syncs it sends.
     fn tick(&mut self, shown: (RgbLevels, Sync));
 
@@ -30,6 +33,12 @@ pub trait VideoOut {
             self.tick((levels, sync));
         }
     }
+}
+
+pub(crate) mod sealed {
+    /// What keeps [`super::VideoOut`] to the monitor and the closures.
+    pub trait Sealed {}
+    impl<F: FnMut((super::RgbLevels, super::Sync))> Sealed for F {}
 }
 
 impl<F: FnMut((RgbLevels, Sync))> VideoOut for F {

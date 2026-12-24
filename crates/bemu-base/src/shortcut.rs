@@ -20,8 +20,9 @@ pub struct Shortcuts {
 
 impl Shortcuts {
     /// The permit. To be called by the board's stepper at the precision of a NOP only, where it
-    /// has checked that this precision is in force (`Board::shortcut_permit` in `bemu_core`),
-    /// and by the tests of the `shortcut_` functions.
+    /// has checked that this precision is in force (`Board::shortcut_permit` in `bemu_core`):
+    /// a test reads the whole repository for any other call. A test of a `shortcut_` function
+    /// goes through the board.
     #[inline(always)]
     pub fn at_the_precision_of_a_nop() -> Self {
         Self { _made_by_the_stepper_at_the_precision_of_a_nop: () }
@@ -34,12 +35,23 @@ impl Shortcuts {
 /// It is a type and not a flag: a shared function is compiled once for each, tests nothing when
 /// it runs, and where it takes a short cut it needs the permit that [`Stepping::shortcuts`] only
 /// gives to the precision of a NOP.
-pub trait Stepping: Copy {
+///
+/// The trait is sealed: these two are the only ways of stepping. No other type can say
+/// `SHORTCUTS` without being the permit, so where a shared function leaves out work of the
+/// ticks under `S::SHORTCUTS`, a permit was made for it.
+pub trait Stepping: Copy + sealed::Sealed {
     /// Whether the short cuts are taken.
     const SHORTCUTS: bool;
 
     /// The permit, when the short cuts are taken.
     fn shortcuts(self) -> Option<Shortcuts>;
+}
+
+mod sealed {
+    /// What keeps [`super::Stepping`] to its two types.
+    pub trait Sealed {}
+    impl Sealed for super::OnTheTicks {}
+    impl Sealed for super::Shortcuts {}
 }
 
 /// The reference: every tick of the Gate Array, every chip through its pins. No short cut.
