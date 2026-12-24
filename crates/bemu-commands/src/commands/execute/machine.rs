@@ -44,7 +44,12 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
                 "Upper ROM: SLOT=FILE (7=amsdos.rom, 5=inner://rulezcharge)",
                 ArgKind::Text
             );
-            let text = arg.text();
+            // the file chosen for the slot asked (`5=`, below)
+            let asked = target.settings_mut().and_then(|settings| settings.rom_slot.take());
+            let text = match asked.filter(|_| !matches!(arg, Arg::Text(_))) {
+                Some(slot) => format!("{slot}={}", arg.text()),
+                None => arg.text(),
+            };
             let (slot, file) = text
                 .split_once('=')
                 .ok_or_else(|| CommandError::Invalid("SLOT=FILE".into()))?;
@@ -52,6 +57,10 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
                 .trim()
                 .parse()
                 .map_err(|_| CommandError::Invalid(format!("{slot}: a slot from 0 to 255")))?;
+            if file.trim().is_empty() {
+                settings(target)?.rom_slot = Some(slot);
+                return ask(command.id, "ROM file", ArgKind::OpenFile(&["rom", "bin"]));
+            }
             // a ROM given as bytes (a page, a CSL script's `rom_config` there), else a file or an
             // embedded ROM
             let rom = match &arg {

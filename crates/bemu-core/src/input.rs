@@ -152,7 +152,7 @@ impl std::str::FromStr for KeyboardMapping {
 }
 
 /// What a frontend reports on each poll.
-#[derive(Default, Debug)]
+#[derive(Clone, Default, Debug)]
 pub struct HostInput {
     /// Host keys currently held down.
     pub down: Vec<HostKey>,
@@ -288,6 +288,21 @@ pub struct HostKeyboard {
     /// What a printable key types here, with (true) or without Shift: its CPC key, or `None`
     /// when the typed character does it alone.
     learned: Vec<((HostKey, bool), Option<CpcKey>)>,
+    /// The keys the user gave another CPC key, whatever the mapping.
+    chosen: Vec<(HostKey, CpcKey)>,
+    /// Those of them down at the previous poll.
+    chosen_held: Vec<HostKey>,
+}
+
+/// The host keys that press something on the CPC: those another CPC key can be chosen for.
+pub fn mapped_host_keys() -> Vec<HostKey> {
+    let mut keys: Vec<HostKey> = Vec::new();
+    for (host, _) in HOST_KEY_MAP.iter().chain(POSITIONAL_MAP) {
+        if !keys.contains(host) {
+            keys.push(*host);
+        }
+    }
+    keys
 }
 
 /// What a host key down presses.
@@ -319,8 +334,17 @@ impl HostKeyboard {
     pub fn set_mapping(&mut self, mapping: KeyboardMapping) {
         *self = Self {
             switched: true,
+            chosen: std::mem::take(&mut self.chosen),
             ..Self::new(mapping)
         };
+    }
+
+    /// The CPC keys these host keys press, in place of the mapping's.
+    pub fn set_chosen(&mut self, chosen: &[(HostKey, CpcKey)]) {
+        if self.chosen != chosen {
+            self.chosen = chosen.to_vec();
+            self.switched = true;
+        }
     }
 
     /// Set every mapped [`CpcKey`]'s pressed state from `input` - polled at
@@ -336,6 +360,29 @@ impl HostKeyboard {
         if std::mem::take(&mut self.switched) {
             motherboard.keyboard_mut().release_all();
         }
+        let mut chosen = Vec::new();
+        let mut others = None;
+        if !self.chosen.is_empty() {
+            let is_chosen = |key: &HostKey| self.chosen.iter().any(|(host, _)| host == key);
+            let mut left = input.clone();
+            let places = if left.placed.is_empty() { &left.down } else { &left.placed };
+            let held: Vec<HostKey> = places.iter().copied().filter(is_chosen).collect();
+            left.down.retain(|key| !is_chosen(key));
+            left.placed.retain(|key| !is_chosen(key));
+            // the character one of them types is not typed
+            if held.iter().any(|key| !self.chosen_held.contains(key)) {
+                left.typed.clear();
+            }
+            for (host, key) in &self.chosen {
+                motherboard.keyboard_mut().set_pressed(*key, false);
+                if held.contains(host) {
+                    chosen.push(*key);
+                }
+            }
+            self.chosen_held = held;
+            others = Some(left);
+        }
+        let input = others.as_ref().unwrap_or(input);
         match self.mapping {
             KeyboardMapping::Symbolic => self.apply_symbolic(motherboard, input),
             KeyboardMapping::Positional => apply_positional(motherboard, input),
@@ -348,6 +395,9 @@ impl HostKeyboard {
         let mut lines = matrix.lines();
         lines[6] &= keyboard_line;
         matrix.set_lines(lines);
+        for key in chosen {
+            matrix.set_pressed(key, true);
+        }
     }
 
     /// Press CPC keys from the virtual keyboard after translating physical host input.

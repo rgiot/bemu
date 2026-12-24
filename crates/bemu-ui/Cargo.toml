@@ -79,3 +79,7 @@ native-dialogs = ["dep:rfd"]
 databases = ["dep:cpclib-amstrad-database", "bemu-commands/databases"]
 # the Assembler window (not in a web page)
 assembler = ["bemu-commands/assembler"]
+
+[dev-dependencies]
+# the certificates of the system for the online gallery (as the program: the root crate's features)
+ureq = { version = "2.12", default-features = false, features = ["tls", "native-certs"] }

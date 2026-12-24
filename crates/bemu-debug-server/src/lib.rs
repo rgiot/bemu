@@ -2,6 +2,7 @@
 //! of the debug API (served over HTTP on the desktop). The commands of the menus some requests run
 //! are given to it (`DebugServer::with_command_runner`): they are above it.
 
+pub mod activity;
 pub mod debug_server;
 
 /// Going back in time (Debug > Step back): `bemu-rewind`, with the `rewind` feature. Without it,

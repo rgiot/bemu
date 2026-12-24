@@ -448,6 +448,8 @@ With cpclib-lsp (cpclib's language server), the source is in colours, and basm's
 are underlined while it is typed, told when the line is hovered. It is the one "Choose cpclib-lsp"
 says, else the one of the `PATH` or of `~/.cargo/bin`, else bemu downloads it from cpclib's release on
 GitHub (about 35 MB, in the `tools` folder of its settings), and looks for a newer one once a day.
+The listing of the BASIC window has its colours too; the instructions of the Disassembly and History
+windows have theirs without it.
 Tools > cpclib's tools > Download when needed turns this off, for cpclib-lsp and bndbuild; "Download
 now" does it at once. The release has them for Windows, Linux and macOS (cpclib-lsp only), not for
 Linux on ARM.
@@ -469,6 +471,35 @@ a text between quotes, in any case or whatever its bit 7. Each place found opens
 Disassembly window. The same window has the block of memory of Debug > Memory block: its bounds
 (`&4000 &7FFF`, or `&4000 +&100`), then fill, copy, compare, load, save, or save as a source with
 the known symbols as labels. A block is read as the CPU reads it, ROMs included, and written in the RAM.
+
+The Access map and profile window (Debug > Code and memory) shows what the program does with the
+64K the CPU sees: the addresses run, read and written, the routines called with their time, their
+longest call and their callers, the instructions that take the most time. Nothing is followed
+until the window is open, and the emulation is slower while it is. Meanwhile the Disassembly
+window marks the code that ran, and the Memory window says which instruction wrote a byte last.
+
+The Events window (Debug > Code and memory > Events) lists the I/O accesses and the interrupts of
+the last frame, or of the one the machine is stopped in, with the beam's line and NOP, and marks
+them on a plan of the frame. A click on one runs the machine to that place.
+
+The Machine settings window (Machine > Settings) holds the Machine menu in pages, with the ROM of
+each slot and the CPC key each key of the host presses. A key chosen there presses that key, or
+that direction or button of a joystick, in both mappings. "Load", beside a slot, puts there a ROM file
+or one of the ROMs bemu has (BASIC, AMSDOS, M4...). Machine > Joystick > Autofire presses
+fire buttons 1 and 2 again and again while they are held.
+
+The Pokes window (Tools > Pokes) holds bytes of the RAM at a value, reads and writes `.pok` files
+(the text ones: `N` a name, `M` and `Z` a byte), and finds the byte to change: start, play until
+the number of lives changes, keep the bytes that changed as it did, and so on until few are left.
+
+The Saved states window (File > Snapshot > Saved states, desktop only) keeps the machine's state
+under a name, with its picture, in the `states` folder of the configuration. File > Record inputs
+writes the machine's state and what is then done on the keyboard and the joysticks; File > Replay
+inputs plays it again. The mice, the light guns and the discs are not in the file.
+
+The Media browser (File > Media browser, desktop only) shows the discs, tapes, snapshots and
+cartridges of a folder and the files on a disc. The Messages window (Tools > Messages) keeps what
+the emulator said, and runs a command by its name: `poke-add &4000 9`.
 
 The Screen memory window (Debug > Code and memory > Screen memory) draws the memory as graphics: the screen by default, following the
 CRTC and the Gate Array, or any address, width, mode, paging and order of the bytes (the CRTC's, by

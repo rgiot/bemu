@@ -61,6 +61,10 @@ pub fn save_part(target: &mut dyn CommandTarget, part: Part) -> Value {
     if part == Part::Preferences {
         if let Some(settings) = target.settings() {
             config.insert(SHORTCUTS.to_owned(), settings.shortcuts.save());
+            if !settings.chosen_keys.is_empty() {
+                let keys: Vec<String> = settings.chosen_keys.iter().map(super::key_choice).collect();
+                config.insert(KEYS.to_owned(), json!(keys));
+            }
         }
     }
     Value::Object(config)
@@ -68,6 +72,9 @@ pub fn save_part(target: &mut dyn CommandTarget, part: Part) -> Value {
 
 /// The key of the shortcuts changed, in the preferences.
 const SHORTCUTS: &str = "shortcuts";
+
+/// The key of the CPC keys chosen for the host's, in the preferences.
+const KEYS: &str = "chosenKeys";
 
 /// The key of the cards' files in the machine's part.
 const DEVICES: &str = "devices";
@@ -440,6 +447,14 @@ pub fn load_part(
         let shortcuts = Shortcuts::load(config.get(SHORTCUTS).unwrap_or(&Value::Null), &mut notes);
         if let Some(settings) = target.settings_mut() {
             settings.shortcuts = shortcuts;
+            settings.chosen_keys.clear();
+        }
+        for choice in config.get(KEYS).and_then(Value::as_array).into_iter().flatten() {
+            let choice = Arg::Text(choice.as_str().unwrap_or_default().to_owned());
+            match Command::with_arg("keyboard-key-choose", choice)?.execute(target) {
+                Ok(_) | Err(CommandError::Unsupported) => {}
+                Err(error) => notes.push(format!("{KEYS}: {error}")),
+            }
         }
     }
     Ok(notes)
@@ -749,6 +764,7 @@ mod tests {
             "discs-save-automatically-toggle",
             "files-watch-toggle",
             "cpclib-tools-automatically-toggle",
+            "joystick-2-autofire-toggle",
             "joystick-gunstick-toggle",
             "expansion-kempston-mouse-toggle",
             "breakpoint-bad-vsync-toggle",
@@ -759,6 +775,8 @@ mod tests {
         for (id, arg) in [
             ("audio-volume-set", Arg::Number(40)),
             ("ui-zoom-set", Arg::Number(150)),
+            ("joystick-autofire-set-rate", Arg::Number(5)),
+            ("keyboard-key-choose", Arg::Text("Q=Joy0Up".into())),
             ("debug-server-set-port", Arg::Number(7001)),
             ("history-set-size", Arg::Number(500)),
             ("rom-load", Arg::Text(format!("9={}", rom.display()))),
@@ -778,6 +796,9 @@ mod tests {
         assert_eq!(settings.joystick_2, bemu_input::joystick::JoystickSource::Simulated);
         assert_eq!((settings.snapshot_version, settings.stereo, settings.muted), (2, false, true));
         assert!(settings.overlay && !settings.menu_visible && settings.save_discs && settings.watch_files);
+        assert_eq!((settings.autofire, settings.autofire_frames), ([false, true], 5));
+        let chosen = (bemu_core::input::HostKey::Q, bemu_input::keyboard::CpcKey::Joy0Up);
+        assert_eq!(settings.chosen_keys, [chosen]);
         assert_eq!((settings.volume, settings.ui_zoom, settings.debug_port), (40, 1.5, 7001));
         assert!(fresh.motherboard.has_joystick_port::<bemu_core::mice::Gunstick>());
         assert!(fresh.motherboard.has_expansion::<bemu_core::mice::KempstonMouse>());

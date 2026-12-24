@@ -1283,8 +1283,13 @@ fn history(
         }
         // each address in a disassembly window of its own
         address_link_to(ui, format!("{:04X}", entry.pc), entry.pc, links, bus, true);
-        let code = egui::RichText::new(code).monospace();
-        ui.label(if ahead { code.weak() } else { code });
+        if ahead {
+            ui.label(egui::RichText::new(code).monospace().weak());
+        } else {
+            let font = egui::TextStyle::Monospace.resolve(ui.style());
+            let pieces = super::listing::instruction(ui.visuals(), &code);
+            ui.label(super::listing::job(&code, font, ui.visuals().text_color(), &pieces));
+        }
         ui.weak(egui::RichText::new(cost).monospace())
             .on_hover_text("NOPs");
         ui.end_row();
@@ -1549,18 +1554,23 @@ pub(super) fn preferences(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &m
         .num_columns(2)
         .show(ui, |ui| {
             ui.label("Rendering");
-            ui.horizontal(|ui| {
-                for (id, label) in [
-                    ("video-rendering-raw", "Raw"),
-                    ("video-rendering-lcd", "LCD"),
-                    ("video-rendering-ctm", "CTM"),
-                    ("video-rendering-krusty", "CTM Krusty"),
-                    ("video-rendering-gt65", "GT64/65"),
-                    ("video-rendering-mm12", "MM12"),
-                    ("video-rendering-trinitron", "Trinitron"),
-                    ("video-rendering-atari", "Atari"),
-                ] {
-                    super::widgets::command_radio(ui, target, bus, id, label);
+            let renderings = [
+                ("video-rendering-raw", "Raw"),
+                ("video-rendering-lcd", "LCD"),
+                ("video-rendering-ctm", "CTM"),
+                ("video-rendering-krusty", "CTM Krusty"),
+                ("video-rendering-gt65", "GT64/65"),
+                ("video-rendering-mm12", "MM12"),
+                ("video-rendering-trinitron", "Trinitron"),
+                ("video-rendering-atari", "Atari"),
+            ];
+            ui.vertical(|ui| {
+                for row in renderings.chunks(3) {
+                    ui.horizontal(|ui| {
+                        for (id, label) in row {
+                            super::widgets::command_radio(ui, target, bus, id, label);
+                        }
+                    });
                 }
             });
             ui.end_row();

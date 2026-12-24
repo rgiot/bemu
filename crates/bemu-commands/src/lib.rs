@@ -30,4 +30,7 @@ pub mod cpclib_tools;
 pub mod language_server;
 #[cfg(all(feature = "bndbuild", not(target_arch = "wasm32")))]
 mod tool_output;
+pub mod input_log;
 pub mod memory_search;
+pub mod pokes;
+pub mod states;

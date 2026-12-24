@@ -226,6 +226,47 @@ impl CatalogueView {
         self.search_of(ctx, self.query.clone(), page);
     }
 
+    /// The window, on `catalogue` from now on.
+    #[cfg(test)]
+    pub(crate) fn set_catalogue(&mut self, catalogue: Arc<dyn Catalogue>) {
+        self.catalogue = catalogue;
+    }
+
+    /// Search `text` and open the production titled `title` (else the first one), its picture
+    /// come: for a picture of the window.
+    #[cfg(test)]
+    pub(crate) fn prepare(&mut self, text: &str, title: &str) -> Result<(), String> {
+        let ctx = egui::Context::default();
+        let start = std::time::Instant::now();
+        let wait = || {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            start.elapsed() < std::time::Duration::from_secs(60)
+        };
+        self.query.text = text.to_owned();
+        self.search(&ctx, 0);
+        while self.lock().search.is_loading() && wait() {}
+        let entry = match &self.lock().search {
+            Job::Done(page) => page
+                .entries
+                .iter()
+                .find(|entry| entry.title.eq_ignore_ascii_case(title))
+                .or(page.entries.first())
+                .cloned()
+                .ok_or("nothing found")?,
+            Job::Failed(error) => return Err(error.clone()),
+            _ => return Err("no answer".into()),
+        };
+        self.select(&ctx, &entry);
+        while self.lock().sheet.is_loading() && wait() {}
+        let pictures = match &self.lock().sheet {
+            Job::Done((_, sheet)) => sheet.screenshot.is_some(),
+            Job::Failed(error) => return Err(error.clone()),
+            _ => return Err("no answer".into()),
+        };
+        while pictures && self.lock().screens.is_empty() && wait() {}
+        Ok(())
+    }
+
     /// Another page of the search already made (the form may have been edited since).
     fn search_page(&mut self, ctx: &egui::Context, page: usize) {
         let query = self.searched.clone().unwrap_or_else(|| self.query.clone());

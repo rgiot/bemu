@@ -69,9 +69,10 @@ impl ViewWindow for ShortcutsWindow {
             height,
             rows.len(),
             |ui, range| {
+                // (once: a row too wide would widen the next ones)
+                let width = ui.available_width();
                 for (spec, place, chords) in &rows[range] {
                     ui.horizontal(|ui| {
-                        let width = ui.available_width();
                         let cell = |ui: &mut egui::Ui, width: f32, text: egui::RichText| {
                             ui.allocate_ui_with_layout(
                                 egui::vec2(width, height),
@@ -83,7 +84,7 @@ impl ViewWindow for ShortcutsWindow {
                             )
                             .inner
                         };
-                        cell(ui, (width - 420.0).max(160.0), place.as_str().into()).on_hover_text(spec.aim);
+                        cell(ui, (width - 450.0).max(160.0), place.as_str().into()).on_hover_text(spec.aim);
                         cell(ui, 210.0, egui::RichText::new(chords).monospace());
                         if ui.small_button("Change…").on_hover_text("Press its keys").clicked() {
                             cx.input.asked_chord = Some(spec.id);

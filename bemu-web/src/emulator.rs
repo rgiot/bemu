@@ -1072,6 +1072,7 @@ impl Emulator {
                 let settings = &ui.settings;
                 self.display = settings.display;
                 self.curvature = settings.curvature;
+                self.keyboard.set_chosen(&settings.chosen_keys);
                 if self.keyboard.mapping() != settings.keyboard {
                     self.keyboard.set_mapping(settings.keyboard);
                 }
@@ -1269,6 +1270,12 @@ impl Emulator {
             mouse: Default::default(),
         };
         self.apply_gamepads(&mut input);
+        // each joystick from its source, with its autofire (Machine > Joystick)
+        if let Some(ui) = &self.ui {
+            let now = self.motherboard.t_state_counter().value();
+            let joysticks = ui.settings.joysticks(input.joysticks, ui.gui.simulated_joysticks());
+            input.joysticks = ui.settings.autofire(joysticks, now);
+        }
         let mut pointer = self.mouse.take(self.gfx.placed());
         // a beam position asked (Add raster breakpoint): a click on the picture gives it, not
         // the CPC's mouse or gun
@@ -1292,6 +1299,10 @@ impl Emulator {
             return;
         }
         self.keyboard.apply(&mut self.motherboard, &input);
+        if let Some(ui) = &self.ui {
+            self.keyboard.apply_virtual_keys(&mut self.motherboard, &ui.gui.virtual_keys_held());
+            ui.settings.log_inputs(&mut self.motherboard);
+        }
     }
 
     /// The browser's gamepads (`navigator.getGamepads()`) to `input`'s joysticks, once a frame.

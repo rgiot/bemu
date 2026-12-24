@@ -87,20 +87,38 @@ pub(crate) fn asic(visuals: &Visuals) -> Color32 {
     pick(visuals, [130, 80, 190], [120, 70, 180])
 }
 
+/// What a piece of code is, wherever it is written.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Code {
+    Instruction,
+    Register,
+    Number,
+    Label,
+}
+
+pub(crate) fn code(visuals: &Visuals, code: Code) -> Color32 {
+    match code {
+        Code::Instruction => pick(visuals, [110, 170, 240], [0, 70, 170]),
+        Code::Register => pick(visuals, [150, 210, 240], [0, 95, 125]),
+        Code::Number => pick(visuals, [170, 210, 150], [30, 110, 40]),
+        Code::Label => pick(visuals, [80, 200, 170], [0, 115, 90]),
+    }
+}
+
 /// A piece of a source, by what it is (`None`: the text's own colour).
 #[cfg(all(feature = "assembler", not(target_arch = "wasm32")))]
 pub(crate) fn source(visuals: &Visuals, kind: bemu_commands::language_server::Kind) -> Option<Color32> {
     use bemu_commands::language_server::Kind;
     Some(match kind {
-        Kind::Instruction => pick(visuals, [110, 170, 240], [0, 70, 170]),
+        Kind::Instruction => code(visuals, Code::Instruction),
         Kind::Directive => pick(visuals, [205, 140, 220], [135, 30, 150]),
         Kind::Macro => pick(visuals, [220, 210, 140], [115, 85, 0]),
-        Kind::Register => pick(visuals, [150, 210, 240], [0, 95, 125]),
-        Kind::Number => pick(visuals, [170, 210, 150], [30, 110, 40]),
+        Kind::Register => code(visuals, Code::Register),
+        Kind::Number => code(visuals, Code::Number),
         Kind::Text => pick(visuals, [225, 155, 120], [160, 60, 20]),
         Kind::Comment => pick(visuals, [120, 150, 110], [90, 115, 85]),
         Kind::Constant => pick(visuals, [90, 200, 220], [0, 105, 130]),
-        Kind::Label => pick(visuals, [80, 200, 170], [0, 115, 90]),
+        Kind::Label => code(visuals, Code::Label),
         Kind::Other => return None,
     })
 }

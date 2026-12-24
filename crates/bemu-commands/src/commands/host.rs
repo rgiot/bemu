@@ -279,6 +279,18 @@ pub struct HostSettings {
     pub shortcuts: Shortcuts,
     /// The block of memory the Debug > Memory block commands work on.
     pub block: Block,
+    /// The cheats (Tools > Pokes).
+    pub pokes: Vec<crate::pokes::Poke>,
+    /// The keys and the joysticks recorded, or played again (shared by the settings' copies).
+    pub inputs: Arc<std::sync::Mutex<crate::input_log::InputLog>>,
+    /// The CPC keys chosen for some keys of the host.
+    pub chosen_keys: Vec<(bemu_core::input::HostKey, bemu_input::keyboard::CpcKey)>,
+    /// The slot a ROM file is being chosen for (Machine settings).
+    pub rom_slot: Option<u8>,
+    /// The fire buttons 1 and 2 of each joystick, held, pressed again and again, and the frames
+    /// they are down then up.
+    pub autofire: [bool; 2],
+    pub autofire_frames: u8,
     /// The modified discs written back to their files.
     pub save_discs: bool,
     /// The files reloaded when they change.
@@ -419,6 +431,12 @@ impl Default for HostSettings {
             muted: false,
             volume: 100,
             menu_visible: true,
+            pokes: Vec::new(),
+            inputs: Arc::default(),
+            chosen_keys: Vec::new(),
+            rom_slot: None,
+            autofire: [false; 2],
+            autofire_frames: 3,
             save_discs: false,
             watch_files: false,
             download_tools: true,
@@ -451,6 +469,29 @@ impl HostSettings {
             && simulated.joy0 != Default::default()
         {
             joysticks.joy0 = simulated.joy0;
+        }
+        joysticks
+    }
+
+    /// Before each frame, the host's keys being down: they are recorded, or replaced by a
+    /// recording's (File > Record inputs, Replay inputs).
+    pub fn log_inputs(&self, motherboard: &mut bemu_core::motherboard::Motherboard) {
+        self.inputs.lock().unwrap_or_else(|broken| broken.into_inner()).frame(motherboard);
+    }
+
+    /// Whether the inputs are recorded or replayed: each frame is then run whole, as it was.
+    pub fn logs_inputs(&self) -> bool {
+        !matches!(*self.inputs.lock().unwrap_or_else(|broken| broken.into_inner()), crate::input_log::InputLog::Idle)
+    }
+
+    /// `joysticks` with the autofire, at the machine's `t_states`.
+    pub fn autofire(&self, mut joysticks: Joysticks, t_states: usize) -> Joysticks {
+        const FRAME: usize = 19_968 * 4;
+        let up = (t_states / FRAME / usize::from(self.autofire_frames.max(1))) % 2 == 1;
+        for (joystick, on) in [&mut joysticks.joy0, &mut joysticks.joy1].into_iter().zip(self.autofire) {
+            for button in &mut joystick.fire[..2] {
+                *button &= !(on && up);
+            }
         }
         joysticks
     }
@@ -505,6 +546,13 @@ pub enum View {
     Find,
     /// A bndbuild project, its targets built.
     Build,
+    Profile,
+    Events,
+    Pokes,
+    Machine,
+    States,
+    Log,
+    Media,
 }
 
 /// What a [`View`] is: everything the menus, the interface and the hosts need to know of it.
@@ -555,7 +603,7 @@ impl ViewInfo {
 
 impl View {
     /// Every view, in the order of the Window menu.
-    pub const ALL: [View; 41] = [
+    pub const ALL: [View; 48] = [
         View::Z80,
         View::Stack,
         View::Crtc,
@@ -597,6 +645,13 @@ impl View {
         View::Assembler,
         View::Find,
         View::Build,
+        View::Profile,
+        View::Events,
+        View::Pokes,
+        View::Machine,
+        View::States,
+        View::Log,
+        View::Media,
     ];
 
     pub const fn info(self) -> ViewInfo {
@@ -631,6 +686,13 @@ impl View {
             View::Screen => I::debugger("view-screen", "Screen memory").resizable(700.0, 640.0),
             View::Compare => I::debugger("view-compare", "Compare states").resizable(760.0, 600.0),
             View::Build => I::debugger("view-build", "Build").resizable(760.0, 620.0),
+            View::Profile => I::debugger("view-profile", "Access map and profile").resizable(760.0, 660.0),
+            View::Events => I::debugger("view-events", "Events").resizable(960.0, 460.0),
+            View::Pokes => I::debugger("view-pokes", "Pokes").resizable(520.0, 520.0),
+            View::Machine => I::debugger("view-machine", "Machine settings").not_debugger().resizable(720.0, 520.0),
+            View::States => I::debugger("view-states", "Saved states").resizable(660.0, 480.0),
+            View::Log => I::debugger("view-log", "Messages").resizable(640.0, 360.0),
+            View::Media => I::debugger("view-media", "Media browser").resizable(760.0, 480.0),
             View::Find => I::debugger("view-find", "Find and blocks").resizable(760.0, 520.0),
             View::Assembler => I::debugger("view-assembler", "Assembler").resizable(760.0, 620.0),
             View::Palette => I::debugger("palette-open", "").not_debugger(),
@@ -772,6 +834,17 @@ mod tests {
     use bemu_input::joystick::JoystickState;
 
     /// Machine > Joystick > None is no joystick: not the host's, as it was.
+    #[test]
+    fn autofire_presses_again_what_is_held() {
+        let held = JoystickState { fire: [true, true, true], ..JoystickState::default() };
+        let both = Joysticks { joy0: held, joy1: held };
+        let settings = HostSettings { autofire: [true, false], autofire_frames: 2, ..Default::default() };
+        let fires: Vec<bool> = (0..6).map(|frame| settings.autofire(both, frame * 79_872).joy0.fire[0]).collect();
+        assert_eq!(fires, [true, true, false, false, true, true]);
+        let up = settings.autofire(both, 2 * 79_872);
+        assert_eq!((up.joy0.fire, up.joy1), ([false, false, true], held));
+    }
+
     #[test]
     fn each_joystick_reads_its_source() {
         let pressed = |fire| JoystickState { fire: [fire, false, false], ..JoystickState::default() };

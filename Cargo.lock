@@ -1097,6 +1097,7 @@ dependencies = [
  "rfd",
  "serde",
  "serde_json",
+ "ureq 2.12.1",
  "wgpu",
 ]
 

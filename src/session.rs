@@ -626,6 +626,7 @@ impl Window {
             self.overlay = wanted.overlay.then(Overlay::default);
             core.motherboard.watch_io_writes(wanted.overlay);
         }
+        self.host_keyboard.set_chosen(&wanted.chosen_keys);
         if wanted.keyboard != applied.keyboard {
             self.host_keyboard.set_mapping(wanted.keyboard);
             if wanted.keyboard == KeyboardMapping::Positional && !self.window.knows_key_places() {
@@ -1067,6 +1068,8 @@ pub fn run_window(
         #[cfg(not(feature = "gui"))]
         let simulated = Default::default();
         input.joysticks = core.settings.joysticks(input.joysticks, simulated);
+        let now = core.motherboard.t_state_counter().value();
+        input.joysticks = core.settings.autofire(input.joysticks, now);
         window.shortcuts(&core, &mut bus);
         // files dropped on the window: File > Open file (unless a window of the interface took
         // them: the disc editor)
@@ -1201,7 +1204,10 @@ pub fn run_window(
         // At full speed the frames not shown run without any picture (a quarter faster): one
         // frame's time, then the next loop. A recording and the debug server see every frame.
         let turbo = core.settings.speed.is_max();
+        core.settings.log_inputs(core.motherboard);
+        let inputs_logged = core.settings.logs_inputs();
         let unseen = turbo
+            && !inputs_logged
             && core.csl.is_none()
             && window.recorder.is_none()
             && window.series.is_none()
@@ -1236,6 +1242,7 @@ pub fn run_window(
         };
         CommandTarget::motherboard_mut(&mut core).set_fallback(fallback);
         let batched = fast > 1
+            && !inputs_logged
             && core.csl.is_none()
             && window.recorder.is_none()
             && window.series.is_none()
@@ -1259,6 +1266,7 @@ pub fn run_window(
         let behind = window.behind(&core.settings, last_turn);
         let emulation_starts = std::time::Instant::now();
         let skipped = core.settings.frame_skip
+            && !inputs_logged
             && !turbo
             && core.settings.speed == Speed::Factor(1.0)
             && core.csl.is_none()

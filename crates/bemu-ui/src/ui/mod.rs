@@ -28,10 +28,16 @@ mod csl_log;
 mod catart;
 mod disc;
 mod dock;
+mod events;
 mod files;
 mod heat;
 mod licences;
+mod listing;
+mod log;
 mod loops;
+mod machine;
+#[cfg(not(target_arch = "wasm32"))]
+mod media;
 #[cfg(feature = "native-dialogs")]
 mod native_dialog;
 pub(crate) mod marquee;
@@ -43,10 +49,14 @@ mod palette;
 mod multiface;
 mod playcity;
 mod printer;
+mod pokes;
+mod profile;
 mod prompt;
 mod psg;
 mod screen;
 mod shortcuts;
+#[cfg(not(target_arch = "wasm32"))]
+mod states;
 mod theme;
 mod views;
 mod watch;
@@ -648,6 +658,7 @@ impl Gui {
             HostRequest::LanguageServer(program) => {
                 self.windows.assembler().source.set_server(program);
                 self.windows.build().source.set_server(program);
+                self.windows.basic().colours.set_server(program);
                 true
             }
             HostRequest::SaveFrom { view, id, file } => {
@@ -693,8 +704,14 @@ impl Gui {
     /// Show a message for a few seconds.
     pub fn notify(&mut self, text: impl Into<String>, error: bool) {
         let now = self.ctx.input(|i| i.time);
+        let text = text.into();
+        let messages = &mut self.windows.messages;
+        if messages.len() == window::MESSAGES {
+            messages.pop_front();
+        }
+        messages.push_back(window::Message { text: text.clone(), error, at: now });
         self.toasts.push_back(Toast {
-            text: text.into(),
+            text,
             error,
             until: now + if error { 6.0 } else { 3.0 },
         });

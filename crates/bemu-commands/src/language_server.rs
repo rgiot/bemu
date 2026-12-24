@@ -17,6 +17,7 @@ const LONGEST: usize = 64 << 20;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Language {
     Basm,
+    Basic,
     Bndbuild,
 }
 
@@ -25,6 +26,7 @@ impl Language {
     fn names(self) -> (&'static str, &'static str) {
         match self {
             Self::Basm => ("basm", "untitled:source.asm"),
+            Self::Basic => ("locomotive-basic", "untitled:listing.bas"),
             Self::Bndbuild => ("bndbuild", "untitled:bndbuild.yml"),
         }
     }

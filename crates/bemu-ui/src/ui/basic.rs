@@ -23,6 +23,8 @@ use super::window::{Cx, ViewWindow};
 struct Program {
     hash: Option<u64>,
     lines: Result<Vec<ListedLine>, String>,
+    /// Its lines as LIST writes them.
+    texts: Vec<String>,
     /// Its jumps and loops, as written.
     arrows: Arrows,
 }
@@ -32,6 +34,7 @@ impl Default for Program {
         Self {
             hash: None,
             lines: Ok(Vec::new()),
+            texts: Vec::new(),
             arrows: Arrows::default(),
         }
     }
@@ -50,6 +53,15 @@ impl Program {
         if self.hash != Some(hash) {
             self.hash = Some(hash);
             self.lines = basic_program::listing(mb);
+            self.texts = self
+                .lines
+                .iter()
+                .flatten()
+                .map(|line| {
+                    let statements: Vec<&str> = line.statements.iter().map(|s| s.text.as_str()).collect();
+                    format!("{} {}", line.number, statements.join(":"))
+                })
+                .collect();
             self.arrows = Arrows::new(
                 self.lines
                     .as_ref()
@@ -212,6 +224,8 @@ fn basic_controls(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut Comma
 #[derive(Default)]
 pub(super) struct BasicWindow {
     program: Program,
+    #[cfg(all(feature = "assembler", not(target_arch = "wasm32")))]
+    pub(super) colours: super::listing::BasicColours,
     /// The statement shown as run, to scroll to it when it changes.
     shown: Option<u16>,
     /// The interpreter's areas and stack shown.
@@ -242,6 +256,11 @@ const BYTES_FOLDED: usize = 6;
 const BYTES_SHOWN: u16 = 256;
 
 impl ViewWindow for BasicWindow {
+    #[cfg(all(feature = "assembler", not(target_arch = "wasm32")))]
+    fn closed(&mut self, _input: &mut super::window::VirtualInput) {
+        self.colours.closed();
+    }
+
     fn save(&self) -> serde_json::Value {
         serde_json::json!({
             "details": self.details,
@@ -471,6 +490,15 @@ impl ViewWindow for BasicWindow {
         let line_bps = debugger.basic_line_breakpoints().clone();
         let statement_bps = debugger.basic_statement_breakpoints().clone();
         let find_line = self.find_line.take();
+        #[cfg(all(feature = "assembler", not(target_arch = "wasm32")))]
+        self.colours.update(ui.ctx(), &self.program.texts.join("\n"));
+        #[cfg(all(feature = "assembler", not(target_arch = "wasm32")))]
+        let pieces = {
+            let (colours, texts, visuals) = (&self.colours, &self.program.texts, ui.visuals().clone());
+            move |number: usize, range| colours.pieces(&visuals, number, &texts[number], range)
+        };
+        #[cfg(not(all(feature = "assembler", not(target_arch = "wasm32"))))]
+        let pieces = |_: usize, _: std::ops::Range<usize>| super::listing::Pieces::new();
         let bytes_open = &mut self.bytes_open;
         let hovered_before = self.hovered;
         let mut hovered_now = None;
@@ -622,6 +650,8 @@ impl ViewWindow for BasicWindow {
                         ui.spacing_mut().item_spacing.x = 0.0;
                         let mut current_rect = None;
                         let mut rects = Vec::with_capacity(line.statements.len());
+                        // where the statement starts in the line's text
+                        let mut column = line.number.to_string().len() + 1;
                         for (index, statement) in line.statements.iter().enumerate() {
                             if index > 0 {
                                 ui.label(egui::RichText::new(":").monospace().weak());
@@ -629,16 +659,26 @@ impl ViewWindow for BasicWindow {
                             let is_current = current == Some(statement.addr);
                             let has_bp = statement_bps.contains(&statement.addr);
                             let mut text = egui::RichText::new(&statement.text).monospace();
+                            let place = column..column + statement.text.len();
+                            column = place.end + 1;
+                            let pieces = pieces(line_index, place);
                             if line.hidden.is_some() {
                                 text = text.italics();
                             }
                             // run or with a breakpoint (the pointer lights the bytes only)
-                            if let Some(light) = statement_light(is_current, has_bp, false) {
+                            let light = statement_light(is_current, has_bp, false);
+                            if let Some(light) = light {
                                 let (background, color) = light.colors(ui.visuals());
                                 text = text.background_color(background).color(color);
                             }
+                            let shown: egui::WidgetText = if light.is_none() && line.hidden.is_none() && !pieces.is_empty() {
+                                let font = egui::TextStyle::Monospace.resolve(ui.style());
+                                super::listing::job(&statement.text, font, ui.visuals().text_color(), &pieces).into()
+                            } else {
+                                text.into()
+                            };
                             let response = ui
-                                .add(egui::Label::new(text).sense(egui::Sense::click()))
+                                .add(egui::Label::new(shown).sense(egui::Sense::click()))
                                 .on_hover_text(format!(
                                     "Statement {} at &{:04X}{}. Double-click: a breakpoint on it; right click: more",
                                     index + 1,

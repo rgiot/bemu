@@ -766,11 +766,13 @@ mod disc_editor;
 mod machine;
 mod media;
 pub(crate) use media::{PROJECTS, SOURCES};
+pub(crate) use play::{INPUTS, POKES};
 mod memory;
 mod sound_video;
 mod tools;
 mod demozoo;
 pub(crate) mod open;
+mod play;
 
 type AreaRun = fn(&Command, &mut dyn CommandTarget) -> CommandResult;
 type AreaState = fn(&str, &StateCx) -> Option<CommandState>;
@@ -787,6 +789,7 @@ const AREA_RUNS: &[AreaRun] = &[
     tools::run,
     demozoo::run,
     open::run,
+    play::run,
 ];
 
 const AREA_STATES: &[AreaState] = &[
@@ -801,6 +804,7 @@ const AREA_STATES: &[AreaState] = &[
     tools::state,
     demozoo::state,
     open::state,
+    play::state,
 ];
 
 /// Whether `id` has a behaviour (every command of the registry must).

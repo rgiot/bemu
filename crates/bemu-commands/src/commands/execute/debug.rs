@@ -410,6 +410,10 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
                 }
             ))
         }
+        "profile-reset" => {
+            debugger(target)?.0.reset_activity();
+            done()
+        }
         "memory-poke" => {
             let arg = arg!(
                 command,
@@ -781,6 +785,7 @@ pub(super) fn state(id: &str, cx: &StateCx) -> Option<CommandState> {
         | "basic-load"
         | "autotype-text"
         | "autotype-file" => needs_debugger,
+        "profile-reset" => CommandState::enabled(debugger.is_some_and(|d| d.activity().is_some())),
         "debug-step-frame" => CommandState::enabled(debugger.is_some() && paused),
         #[cfg(feature = "rewind")]
         "debug-back-instruction" | "debug-back-line" | "debug-back-frame" | "debug-back-to" => {

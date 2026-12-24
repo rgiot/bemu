@@ -256,6 +256,12 @@ pub fn memory(
         (0..values.len()).map(|i| heat.heat(i)).collect()
     };
     let normal = ui.visuals().text_color();
+    // who wrote each byte last, while the Access map and profile window follows the program
+    let writers = target
+        .debugger()
+        .and_then(|debugger| debugger.activity())
+        // (the addresses are the CPU's)
+        .filter(|_| paging == super::paging::Paging::default());
     egui::Grid::new((id, "bytes"))
         .spacing([6.0, 0.0])
         .min_col_width(0.0)
@@ -282,6 +288,11 @@ pub fn memory(
                     let tooltip = match label {
                         Some(label) => format!("{label}: &{address:04X}: {} ({})", fmt::value(byte), fmt::bin8(byte)),
                         None => format!("&{address:04X}: {} ({})", fmt::value(byte), fmt::bin8(byte)),
+                    };
+                    let writer = writers.and_then(|activity| activity.writer(address));
+                    let tooltip = match writer {
+                        Some(pc) => format!("{tooltip}\nlast written by the instruction at &{pc:04X}"),
+                        None => tooltip,
                     };
                     // a click: that address in the poke field
                     if ui
@@ -641,6 +652,7 @@ pub fn disassembly(
     let ui_list = &mut list_ui;
     // (stopped, nothing moves: the PC's label scrolls under the pointer, as the others)
     let paused = target.debugger().is_some_and(|d| d.paused());
+    let activity = target.debugger().and_then(|debugger| debugger.activity());
     let mut new_address = None;
     let mut menu_at = window.menu_at;
     for (index, instruction) in instructions.iter().enumerate() {
@@ -660,6 +672,15 @@ pub fn disassembly(
             );
         } else if index % 2 == 1 {
             ui_list.painter().rect_filled(row, 0.0, visuals.faint_bg_color);
+        }
+        // run since the program is followed (the Access map and profile window)
+        let times = activity.map_or(0, |activity| activity.executed(at));
+        if times > 0 && !here {
+            ui_list.painter().rect_filled(
+                egui::Rect::from_min_size(row.min, egui::vec2(2.0, ROW)),
+                0.0,
+                super::theme::active(&visuals),
+            );
         }
         // a column of the row, as a Ui of its own, named by its place in the list: a row with
         // more in it (a branch's button) does not rename those below, whose menu may be open
@@ -810,7 +831,10 @@ pub fn disassembly(
                 text.push_str(if taken { "  (taken)" } else { "  (not taken)" });
             }
         }
+        // (the row of the PC in one colour, on its own background)
+        let pieces = if here { Vec::new() } else { super::listing::instruction(&visuals, &text) };
         super::marquee::Marquee::new(text)
+            .pieces(pieces)
             .monospace()
             .color(if here {
                 visuals.strong_text_color()
@@ -827,7 +851,11 @@ pub fn disassembly(
                 })
                 .color(visuals.weak_text_color()),
             ),
-        );
+        )
+        .on_hover_text(match times {
+            0 => "Not seen run (Debug > Code and memory > Access map and profile)".to_owned(),
+            _ => format!("Run {}", fmt::plural(times as usize, "time")),
+        });
         // ACE's "» &1F25": the disassembly from where it goes
         if let Some(destination) = branch.and_then(|(target, _)| target) {
             if cell(ui_list, 7)

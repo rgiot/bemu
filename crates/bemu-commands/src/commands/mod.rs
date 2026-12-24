@@ -154,6 +154,8 @@ pub fn file_picker(id: &str) -> Option<&'static [&'static str]> {
         "assembler-open" => SOURCES,
         "build-project-open" => PROJECTS,
         "symbols-load" => &["sym", "lst", "txt", "asm"],
+        "pokes-load" => execute::POKES,
+        "input-replay" => execute::INPUTS,
         "printer-select-rom" | "m4-select-rom" => ROMS,
         "willy-s2p-select-soundfont" => &["sf2"],
         "autotype-file" | "basic-load" => &["txt", "bas", "asc"],
@@ -170,8 +172,16 @@ pub fn absent(id: &str) -> bool {
         | "cpclib-tools-download" | "cpclib-tools-automatically-toggle") {
         return !cfg!(all(feature = "assembler", not(target_arch = "wasm32")));
     }
+    if matches!(id, "view-states" | "state-keep" | "state-delete" | "view-media") {
+        return cfg!(target_arch = "wasm32");
+    }
     matches!(id, "demozoo-open" | "pouet-open" | "cpc-power-open" | "cpc-rulez-open")
         && !cfg!(all(feature = "databases", feature = "gui", not(target_arch = "wasm32")))
+}
+
+/// A host key and the CPC key chosen for it, as the command `keyboard-key-choose` takes them.
+pub fn key_choice(choice: &(bemu_core::input::HostKey, bemu_input::keyboard::CpcKey)) -> String {
+    format!("{:?}={:?}", choice.0, choice.1)
 }
 
 /// Every command, in menu order.
@@ -529,6 +539,8 @@ pub struct CommandBus {
     reports: VecDeque<Report>,
     /// A window shows the BASIC assignments: they are followed (see [`Self::follow_basic_assignments`]).
     basic_assignments: bool,
+    /// A window shows what the program does: it is followed (see [`Self::follow_activity`]).
+    activity: bool,
 }
 
 /// How many commands the palette remembers.
@@ -574,6 +586,19 @@ impl CommandBus {
                 debugger.watch_basic_assignments(motherboard);
             }
         }
+        if std::mem::take(&mut self.activity) {
+            if let Some((debugger, motherboard)) = target.debugger_and_motherboard() {
+                debugger.watch_activity(motherboard);
+            }
+        }
+        // the held pokes, whatever the program wrote meanwhile
+        let held: Vec<_> = target
+            .settings()
+            .map(|settings| settings.pokes.iter().filter(|poke| poke.held).cloned().collect())
+            .unwrap_or_default();
+        for poke in held {
+            poke.apply(target.motherboard_mut());
+        }
         while let Some(command) = self.queue.pop_front() {
             let id = command.id;
             let result = command.execute(target);
@@ -592,6 +617,12 @@ impl CommandBus {
                 }),
             }
         }
+    }
+
+    /// A window shows what the program does: the debugger follows it a while longer (asked again
+    /// each time it is drawn), from the next [`Self::run`].
+    pub fn follow_activity(&mut self) {
+        self.activity = true;
     }
 
     /// A window shows the BASIC program's assignments: the debugger follows them a while

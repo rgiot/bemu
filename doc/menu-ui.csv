@@ -77,6 +77,9 @@ File,Snapshot,,,,,,,sep,,
 File,Snapshot,Save snapshot,,snapshot-save,,Save the machine state in an SNA v3 file (open a file browser if no file is provided),,inp,,
 File,Snapshot,Update snapshot,,snapshot-update,,Save the machine state again in the last snapshot file,Enable only after a snapshot was loaded or saved,act,,
 File,Snapshot,Quick snapshot,,snapshot-quick-save,,Save the state at once in bemu_NNNN.sna of the current directory,No dialog,act,Emu+F7,
+File,Snapshot,Saved states,,view-states,,"Open the saved states: kept under a name with their picture, loaded again, deleted",,act,Emu+Shift+S,
+File,Snapshot,Keep a state…,,state-keep,,"Keep the machine's state under a name, with its picture",,inp,,
+File,Snapshot,Delete a saved state…,,state-delete,,"Delete the state kept under a name",,inp,,
 File,Snapshot,,,,,,,sep,,
 File,Snapshot,Save snapshot when the emulator exits,,snapshot-save-on-exit-toggle,,Save the state in a chosen file when the run ends,Checkable; asks the file,tog,,
 File,Snapshot,,,,,,,sep,,
@@ -91,10 +94,15 @@ File,Load CSL,,,csl-load,,Play a CSL script (open a file browser if no file is p
 File,Stop CSL,,,csl-stop,,Stop the running CSL script; the machine goes on,Enable only while a script plays,act,,
 File,Save the CSL log,,,csl-log-save,,"Save the log of the CSL script played: its instructions, their times, their screenshots' files",Enable once a script played,inp,,
 File,Show the CSL log,,,view-csl-log,,"Open the CSL log: the instructions of the script playing (or the last one), hover a screenshot to see it",,act,,
+File,Media browser,,,view-media,,"Open the media browser: a folder's discs, tapes, snapshots and cartridges, the files on each disc, inserted or run by a click",,act,Emu+Shift+O,
+File,Record inputs…,,,input-record-start,input-record-stop,"Record the keyboard and the joysticks from the machine's state now, to play them again; the mice, the light guns and the discs are not recorded",,ss,,
+File,Replay inputs…,,,input-replay,,"Play again the keys and the joysticks recorded, from the state they were recorded from",,inp,,
+File,Stop the replay,,,input-replay-stop,,"Give the keyboard back before the end of the replay",,act,,
 File,,,,,,,,sep,,
 File,Watch files for changes,,,files-watch-toggle,,"Load again the snapshot, discs and tape when their files change on the host",Checkable. Edit / assemble / see loop,tog,,host.watchFiles
 File,,,,,,,,sep,,
 File,Exit,,,exit,,Close the emulator,,act,Emu+Q,
+Machine,Settings,,,view-machine,,"Open the machine settings: the platform, the chips, the memory, the ROMs of each slot, the cards, the keys and the joysticks in one window",,act,Emu+Shift+M,
 Machine,Reset,,,machine-reset-soft,,"Reset button: reset the CPU / chips, RAM kept",,act,Emu+Shift+F5,
 Machine,Power cycle,,,machine-reset-hard,,Switch the machine off and on (RAM cleared),,act,,
 Machine,Speed,Normal,,speed-normal,,"Real time (100 %, 50 Hz)",Radio; default,rad,,13:machine.speed*
@@ -171,6 +179,9 @@ Machine,Keyboard,Host layout: qwerty,,keyboard-host-layout-qwerty,,Host keyboard
 Machine,Keyboard,Host layout: azerty,,keyboard-host-layout-azerty,,Host keyboard layout: azerty,Radio. Needed for the positional mapping on Linux with minifb only; hidden elsewhere,rad,,12:hostLayout
 Machine,Keyboard,Host layout: qwertz,,keyboard-host-layout-qwertz,,Host keyboard layout: qwertz,Radio. Needed for the positional mapping on Linux with minifb only; hidden elsewhere,rad,,12:hostLayout
 Machine,Keyboard,,,,,,,sep,,
+Machine,Keyboard,Choose a key…,,keyboard-key-choose,,"The CPC key, or the joystick's direction or button, a key of the host presses, whatever the mapping: Q=Joy0Up; Q=default gives it back","The Machine settings window lists them",inp,,
+Machine,Keyboard,Forget the keys chosen,,keyboard-keys-reset,,"Every key of the host as the mapping has it",,act,,
+Machine,Keyboard,,,,,,,sep,,
 Machine,Keyboard,Open keyboard window,,keyboard-view,,Open the virtual keyboard window (CPC keys lit when pressed),,act,,
 Machine,Joystick,Joystick 1,None,joystick-1-none,,Joystick 1: no joystick,Radio,rad,,17:host.joystick1
 Machine,Joystick,Joystick 1,Host,joystick-1-host,,Joystick 1: use a host-connected joystick,Radio,rad,,17:host.joystick1*
@@ -180,6 +191,10 @@ Machine,Joystick,Joystick 2,Host,joystick-2-host,,Joystick 2: use a host-connect
 Machine,Joystick,Joystick 2,Simulated,joystick-2-simulated,,Joystick 2: use the simulated joystick window,Radio,rad,,18:host.joystick2
 Machine,Joystick,,,,,,,sep,,
 Machine,Joystick,Open simulated window,,joystick-simulated-window,,Open the simulated joystick window (stick + 3 fire buttons),,act,,
+Machine,Joystick,,,,,,,sep,,
+Machine,Joystick,Joystick 1 autofire,,joystick-1-autofire-toggle,,"Joystick 1: a fire button held is pressed again and again",,tog,,host.autofire1
+Machine,Joystick,Joystick 2 autofire,,joystick-2-autofire-toggle,,"Joystick 2: a fire button held is pressed again and again",,tog,,host.autofire2
+Machine,Joystick,Autofire rate…,,joystick-autofire-set-rate,,"The frames a button is down, then up: 1 (25 shots a second) to 25",,inp,,host.autofireFrames
 Machine,Joystick,,,,,,,sep,,
 Machine,Joystick,AMX mouse,,joystick-amx-mouse-toggle,,"An AMX mouse on the joystick port, in place of joystick 1, moved by the host's mouse over the CPC's screen",Checkable,tog,,machine.amxMouse
 Machine,Joystick,Gunstick,,joystick-gunstick-toggle,,"A Gunstick (light gun) on the joystick port, in place of joystick 1: it aims where the host's mouse points on the CPC's screen, the left button its trigger",Checkable,tog,,machine.gunstick
@@ -312,6 +327,9 @@ Debug,Code and memory,Assembler,,view-assembler,,"Open the assembler: a source t
 Debug,Code and memory,Build,,view-build,,"Open the build window: a bndbuild project edited, its targets built, what they make opened in the machine","bndbuild, or cpclib-lsp, of the PATH if there is one; else bemu's own",act,Emu+Shift+E,
 Debug,Code and memory,Find and blocks,,view-find,,"Open the search of the memory: bytes, words, texts, looked for through any paging; and the block of memory to fill, copy, compare, load, save",,act,Emu+F,
 Debug,Code and memory,Watch,,view-watch,,"Open the watch window: addresses, symbols and expressions (HL, peek(HL), deek(&BE00)+1) with their values, lit when they change; stop when one changes",,act,Emu+5,
+Debug,Code and memory,Access map and profile,,view-profile,,"Open the access map and the profile: the addresses run, read and written, the routines called with their time and their callers",,act,Emu+0,
+Debug,Code and memory,Events,,view-events,,"Open the events: the I/O accesses and the interrupts of a frame, where the beam was; a click runs to one",,act,Emu+Shift+I,
+Debug,Code and memory,Start the profile again,,profile-reset,,"Forget the accesses, the times and the events seen until now",,act,,
 Debug,Code and memory,Symbols,,view-symbols,,Open the known symbols (snapshot chunks and symbol files),,act,Emu+8,
 Debug,Chips,CRTC,,view-crtc,,Open the CRTC registers and counters,,act,,
 Debug,Chips,Beam position,,view-beam,,Show the beam position and the CPU / CRTC counters,,act,,
@@ -384,6 +402,14 @@ Video,Interface zoom,Maximal size,,video-free-zoom-toggle,,"The picture as large
 Video,Interface zoom,Maximal integer size,,video-native-zoom-toggle,,"The picture at the largest whole factor that fits: a CRT is drawn directly at that resolution (its slots and scanlines finer), nothing resized",Checkable; off by default (the picture is then enlarged from the CRT's own resolution). Maximal size comes first when both are on,tog,,maximalIntegerSize
 Video,,,,,,,,sep,,
 Video,Fullscreen,,,video-fullscreen-toggle,,Toggle fullscreen,winit window only (not minifb),tog,Emu+Enter,
+Tools,Pokes,Pokes and finder,,view-pokes,,"Open the pokes: the cheats held, the finder of the byte that counts the lives",,act,Emu+Shift+P,
+Tools,Pokes,Add a poke…,,poke-add,,"Hold a byte of the RAM: ADDRESS VALUE [NAME] (&4000 9 Lives; 4:&1234 for a bank of the extension)",,inp,,
+Tools,Pokes,Load a .pok file…,,pokes-load,,"Add the pokes of a .pok file, held once they are checked",,inp,,
+Tools,Pokes,Save as a .pok file…,,pokes-save,,"Write the pokes in a .pok file",,inp,,
+Tools,Pokes,Hold or free a poke…,,poke-toggle,,"Hold the poke of that number, or put back what was there",,inp,,
+Tools,Pokes,Remove a poke…,,poke-remove,,"Take the poke of that number off the list, what was there put back",,inp,,
+Tools,Pokes,Remove every poke,,pokes-clear,,"Every poke off the list, what was there put back",,act,,
+Tools,Messages,,,view-log,,"Open the messages: what the emulator said and the errors, and a line to run a command",,act,Emu+Shift+L,
 Tools,Auto-type,Type text…,,autotype-text,,"Type text on the CPC keyboard (keys as CSL key_output: \n, \(RET), \(WAIT n)…)",Asks the text,inp,,
 Tools,Auto-type,Paste clipboard,,autotype-paste,,Type the clipboard on the CPC keyboard,,act,Emu+V,
 Tools,Auto-type,Type text from file…,,autotype-file,,Type the content of a text file,,inp,,

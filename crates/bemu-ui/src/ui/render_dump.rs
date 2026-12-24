@@ -21,8 +21,17 @@ impl CommandTarget for Target {
     fn debugger(&self) -> Option<&DebugServer> {
         Some(&self.1)
     }
+    fn debugger_mut(&mut self) -> Option<&mut DebugServer> {
+        Some(&mut self.1)
+    }
     fn settings(&self) -> Option<&HostSettings> {
         Some(&self.2)
+    }
+    fn debugger_and_motherboard(&mut self) -> Option<(&mut DebugServer, &mut Motherboard)> {
+        Some((&mut self.1, &mut self.0))
+    }
+    fn settings_mut(&mut self) -> Option<&mut HostSettings> {
+        Some(&mut self.2)
     }
 }
 
@@ -35,7 +44,16 @@ fn dump(dir: &std::path::Path, name: &str, gui: &mut Gui, view: View, target: &T
 fn dump_after(dir: &std::path::Path, name: &str, gui: &mut Gui, view: View, target: &Target, size: [f32; 2], wait: std::time::Duration) {
     gui.set_native_views(true);
     gui.handle(&HostRequest::Open(view));
-    dump_window(dir, name, gui, Some(ViewKey::of(view)), target, size, wait);
+    let key = ViewKey::of(view);
+    dump_window(dir, name, gui, Some(key), target, size, wait);
+    // drawn again, in a context of its own again: its textures are then whole in its first frames
+    gui.windows.get(key).forget_textures();
+    gui.view_contexts.remove(&key);
+}
+
+/// The pixels of a point (`BEMU_UI_SCALE`, 1): 2 for a picture people look at.
+fn scale() -> f32 {
+    std::env::var("BEMU_UI_SCALE").ok().and_then(|scale| scale.parse().ok()).unwrap_or(1.0)
 }
 
 /// The window of `key`, or the main one: its bars, its docked windows (the picture is the host's).
@@ -60,12 +78,13 @@ fn dump_window(
             std::thread::sleep(wait.min(std::time::Duration::from_millis(500)));
         }
         let _ = gui.native_views();
-        let raw = egui::RawInput {
+        let mut raw = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(size[0], size[1]))),
             time: Some(0.3 * f64::from(frame)),
             focused: true,
             ..Default::default()
         };
+        raw.viewports.values_mut().for_each(|viewport| viewport.native_pixels_per_point = Some(scale()));
         let mut output = match key {
             Some(key) => gui.run_view(key.0, raw, target, &mut bus).expect("open").0,
             None => gui.run(raw, target, &mut bus),
@@ -128,7 +147,7 @@ fn write(dir: &std::path::Path, name: &str, ctx: &egui::Context, output: egui::F
     }
     std::fs::write(
         out.join("meshes.json"),
-        serde_json::json!({"size": size, "surround": surround, "meshes": meshes}).to_string(),
+        serde_json::json!({"size": size, "scale": output.pixels_per_point, "surround": surround, "meshes": meshes}).to_string(),
     )
     .unwrap();
 }
@@ -224,6 +243,47 @@ fn render_dump_on() {
         .unwrap_or([900.0, 760.0]);
     let mut gui = Gui::new();
     dump(&dir, "disassembly", &mut gui, View::Disassembly, &target, size);
+    // BASIC followed for some frames; the windows of who plays
+    {
+        use bemu_commands::commands::{Arg, Command};
+        let mut mb = Motherboard::default();
+        let mut monitor = bemu_core::monitor::Monitor::default();
+        let mut debugger = bemu_commands::commands::debugger();
+        let mut frames = |mb: &mut Motherboard, debugger: &mut _, count: usize| {
+            for _ in 0..count {
+                bemu_commands::frame::run_frame(mb, &mut monitor, Some(debugger), None, 160_000);
+            }
+        };
+        frames(&mut mb, &mut debugger, 130);
+        debugger.watch_activity(&mut mb);
+        frames(&mut mb, &mut debugger, 60);
+        let mut target = Target(mb, debugger, HostSettings::default());
+        let rom = Arg::Text("5=inner://amsdos".into());
+        Command::with_arg("rom-load", rom).unwrap().execute(&mut target).unwrap();
+        let poke = bemu_commands::pokes::Poke::parse("&4000 9 Infinite lives").unwrap();
+        target.2.pokes.push(poke);
+        target.2.chosen_keys.push((bemu_core::input::HostKey::Q, bemu_input::keyboard::CpcKey::Joy0Up));
+        let play = |gui: &mut Gui, name: &str, view, size| dump(&dir, name, gui, view, &target, size);
+        play(&mut gui, "profile-map", View::Profile, [640.0, 660.0]);
+        gui.windows.get(ViewKey::of(View::Profile)).load(&serde_json::json!({ "tab": "Routines" }));
+        play(&mut gui, "profile-routines", View::Profile, [800.0, 660.0]);
+        gui.windows.get(ViewKey::of(View::Profile)).load(&serde_json::json!({ "tab": "Instructions" }));
+        play(&mut gui, "profile-instructions", View::Profile, [640.0, 660.0]);
+        play(&mut gui, "events", View::Events, [960.0, 460.0]);
+        play(&mut gui, "pokes", View::Pokes, [520.0, 520.0]);
+        for page in 0..5 {
+            gui.windows.get(ViewKey::of(View::Machine)).load(&serde_json::json!({ "page": page }));
+            play(&mut gui, &format!("machine-{page}"), View::Machine, [720.0, 520.0]);
+        }
+        gui.notify("poke-add: &4000: held", false);
+        gui.notify("rom-load: no such file", true);
+        play(&mut gui, "log", View::Log, [640.0, 360.0]);
+        play(&mut gui, "states", View::States, [660.0, 480.0]);
+        play(&mut gui, "media", View::Media, [760.0, 480.0]);
+    }
+    if std::env::var_os("BEMU_UI_DUMP_PLAY").is_some() {
+        return;
+    }
     // the memory looked at: a search, the picture with some of it chosen, a source assembled
     gui.windows.get(ViewKey::of(View::Find)).load(&serde_json::json!({
         "pattern": "\"basic\"", "options": { "any_case": true, "any_bit7": true },
@@ -435,4 +495,323 @@ fn dump_past(dir: &std::path::Path, size: [f32; 2]) {
     let mut gui = Gui::new();
     gui.set_native_views(true);
     dump(dir, "history", &mut gui, View::History, &target, [size[0], 520.0]);
+}
+
+/// What CPCRulez answered to a search one day, for the days it does not answer.
+#[cfg(feature = "databases")]
+struct Recorded;
+
+#[cfg(feature = "databases")]
+mod recorded {
+    use cpclib_amstrad_database::catalogue::{Catalogue, Entry, Link, Page, Query, Resolved, Sheet};
+    use cpclib_amstrad_database::rulez::{api_download_url, parse_api, DskRecord};
+
+    fn records() -> Vec<DskRecord> {
+        parse_api(include_str!("cpcrulez_answer.txt"))
+    }
+
+    fn title(record: &DskRecord) -> String {
+        record.file.trim_end_matches(".zip").to_owned()
+    }
+
+    impl Catalogue for super::Recorded {
+        fn name(&self) -> &'static str {
+            "CPCRulez"
+        }
+
+        fn search(&self, _: &Query, _: usize) -> Result<Page, String> {
+            let entry = |r: DskRecord| Entry {
+                id: r.code.clone(),
+                title: title(&r),
+                kind: r.info,
+                date: r.stamp,
+                ..Default::default()
+            };
+            let entries: Vec<_> = records().into_iter().map(entry).collect();
+            Ok(Page { total: Some(entries.len()), entries, ..Default::default() })
+        }
+
+        fn sheet(&self, id: &str) -> Result<Sheet, String> {
+            let r = records().into_iter().find(|r| r.code == id).ok_or("no such file")?;
+            Ok(Sheet {
+                title: title(&r),
+                date: r.stamp,
+                description: format!("{}\n\n{} downloads", r.info, r.downloads),
+                platforms: vec!["Amstrad CPC".to_owned()],
+                links: vec![Link { url: api_download_url(&r.code), label: r.file }],
+                ..Default::default()
+            })
+        }
+
+        fn resolve(&self, link: &Link) -> Result<Resolved, String> {
+            Ok(Resolved::Page { url: link.url.clone() })
+        }
+
+        fn image(&self, _: &str) -> Result<Vec<u8>, String> {
+            Err("no picture".into())
+        }
+    }
+}
+
+/// The windows of the sites' catalogues for the README's gallery, as [`gallery`] with the feature
+/// `databases`: it asks the four sites (Demozoo with the key of `DEMOZOO_API_KEY`).
+#[test]
+#[ignore]
+#[cfg(feature = "databases")]
+fn online_gallery() {
+    use bemu_core::motherboard::{CpcModel, MotherboardBuilder};
+    let Some(dir) = std::env::var_os("BEMU_UI_DUMP") else { return };
+    let dir = std::path::PathBuf::from(dir);
+    let target = Target(
+        MotherboardBuilder::default().set_model(CpcModel::Cpc6128).build(),
+        bemu_commands::commands::debugger(),
+        HostSettings::default(),
+    );
+    let mut gui = Gui::new();
+    for (view, name, text, title) in [
+        (View::Demozoo, "demozoo", "batman", "Batman Forever"),
+        (View::Pouet, "pouet", "batman", "Batman Forever"),
+        (View::CpcPower, "cpc-power", "sorcery", "Sorcery"),
+        (View::CpcRulez, "cpc-rulez", "horny", "Horny_Bytes_Lovers"),
+    ] {
+        let window: &mut dyn std::any::Any = gui.windows.get(ViewKey::of(view));
+        let window: &mut crate::catalogue_view::CatalogueView = window.downcast_mut().expect("a catalogue");
+        let mut done = window.prepare(text, title);
+        if view == View::CpcRulez {
+            if let Err(error) = &done {
+                println!("{name}: {error}: its recorded answer is shown");
+                window.set_catalogue(std::sync::Arc::new(Recorded));
+                done = window.prepare(text, title);
+            }
+        }
+        match done {
+            Ok(()) => dump(&dir, name, &mut gui, view, &target, [900.0, 620.0]),
+            Err(error) => println!("{name}: {error}"),
+        }
+    }
+}
+
+/// Every window for the README's gallery, on a machine at work: `BEMU_UI_SCALE=2
+/// BEMU_UI_DUMP=/tmp/ui cargo test -p bemu-ui --lib --features assembler gallery -- --ignored`,
+/// then `tools/render_ui_dump.py` for each.
+#[test]
+#[ignore]
+fn gallery() {
+    std::thread::Builder::new().stack_size(64 << 20).spawn(gallery_on).unwrap().join().unwrap();
+}
+
+/// A page printed, a picture, then a tune, for ever.
+const GALLERY_BASIC: &str = "10 REM bemu's gallery\n\
+20 MODE 1:INK 0,1:INK 1,24:INK 2,20:INK 3,6:BORDER 1\n\
+30 PRINT #8,CHR$(14);\"bemu on a DMP2000\"\n\
+40 PRINT #8,\"\"\n\
+50 FOR i=1 TO 8:PRINT #8,i;\"squared is\";i*i;\"and cubed\";i*i*i:NEXT i\n\
+60 p=1\n\
+70 FOR i=0 TO 390 STEP 10\n\
+80 PLOT 0,i,p:DRAW i*1.6,0:PLOT 639,399-i:DRAW 639-i*1.6,399\n\
+90 p=p+1:IF p>3 THEN p=1\n\
+100 NEXT i\n\
+110 LOCATE 13,12:PEN 1:PRINT \" bemu gallery \"\n\
+120 SOUND 1,239,30,12:SOUND 2,478,30,10:SOUND 4,119,30,8\n\
+130 SOUND 1,190,30,12:SOUND 2,379,30,10:SOUND 4,95,30,8\n\
+140 SOUND 1,159,30,12:SOUND 2,319,30,10:SOUND 4,80,30,8\n\
+150 GOTO 120\n";
+
+fn gallery_disc() -> bemu_media::disc_image::DiscImage {
+    use bemu_media::{amsdos, disc_image};
+    let mut disc = disc_image::DiscImage::new(40, 1);
+    for track in 0..40 {
+        let sectors = [0xc1, 0xc6, 0xc2, 0xc7, 0xc3, 0xc8, 0xc4, 0xc9, 0xc5]
+            .iter()
+            .map(|&r| disc_image::Sector::new(track, 0, r, 2, 0xe5))
+            .collect();
+        disc.set_track(0, track, disc_image::Track { track, head: 0, gap3: 0x4e, filler: 0xe5, sectors }).unwrap();
+    }
+    for (name, size, load) in [("GALLERY.BAS", 700, 0x170), ("DEMO.BIN", 9000, 0x4000), ("MUSIC.BIN", 3200, 0x8000), ("TITLE.SCR", 16384, 0xc000)] {
+        amsdos::add_file(&mut disc, name, &vec![0x3e; size], true).unwrap();
+        let kind = if load == 0x170 { 0 } else { 2 };
+        amsdos::set_header(&mut disc, name, kind, load, if kind == 2 { load } else { 0 }).unwrap();
+    }
+    disc
+}
+
+fn gallery_on() {
+    use bemu_commands::commands::{Arg, Command};
+    use bemu_core::motherboard::{CpcModel, MotherboardBuilder};
+    use serde_json::json;
+    let Ok(dir) = std::env::var("BEMU_UI_DUMP") else { return };
+    let dir = std::path::PathBuf::from(dir);
+    let monitor = std::cell::RefCell::new(bemu_core::monitor::Monitor::default());
+    let frames = |mb: &mut Motherboard, debugger: &mut DebugServer, count: usize| {
+        let mut picture = None;
+        for _ in 0..count {
+            picture = bemu_commands::frame::run_frame(mb, &mut *monitor.borrow_mut(), Some(debugger), None, 2 * bemu_commands::frame::FRAME_T_STATES).or(picture);
+        }
+        picture.map(|picture| image::DynamicImage::ImageRgb8(picture).resize_exact(768, 544, image::imageops::FilterType::Nearest))
+    };
+    let mut mb = MotherboardBuilder::default().plug_dmp2000().build();
+    let mut debugger = bemu_commands::commands::debugger();
+    let mut symbols = bemu_base::symbols::SymbolTable::default();
+    for (name, at) in [("TXT_OUTPUT", 0xbb5au16), ("KM_WAIT_KEY", 0xbb18), ("SCR_SET_MODE", 0xbc0e),
+        ("SOUND_QUEUE", 0xbcaa), ("MC_WAIT_FLYBACK", 0xbd19), ("INTERRUPT", 0x0038)] {
+        symbols.insert(name, at);
+    }
+    debugger.add_symbols(&symbols);
+    // (the fast one: nobody looks at the picture)
+    mb.set_precision(bemu_core::motherboard::Precision::Nop);
+    let ready = frames(&mut mb, &mut debugger, 130);
+    mb.fdc_mut().insert_image(bemu_chips::fdc::FdcDrive::A, Some(gallery_disc()));
+    let before = bemu_snapshot::snapshot::save_sna_bytes(&mb).unwrap();
+    bemu_basic::basic_program::load(&mut mb, GALLERY_BASIC).unwrap();
+    let _ = debugger.type_text("LIST #8\r", mb.keyboard_layout());
+    frames(&mut mb, &mut debugger, 150);
+    let _ = debugger.type_text("RUN\r", mb.keyboard_layout());
+    let drawn = frames(&mut mb, &mut debugger, 750);
+    debugger.set_recording_history(true);
+    debugger.set_history_size(30_000);
+    debugger.set_rewind(true);
+    let mut settings = HostSettings::default();
+    settings.media.discs[0] = Some("gallery.dsk".into());
+    // two states kept, with their pictures
+    if let Some(folder) = bemu_commands::states::folder() {
+        for (name, sna) in [("Ready", &before), ("The gallery", &bemu_snapshot::snapshot::save_sna_bytes(&mb).unwrap())] {
+            let file = bemu_commands::states::keep(&folder, name, sna).unwrap();
+            let picture = if name == "Ready" { &ready } else { &drawn };
+            picture.as_ref().unwrap().save(file.with_extension("png")).unwrap();
+        }
+    }
+    let mut target = Target(mb, debugger, settings);
+    // (a build with the card)
+    let _ = Command::new("expansion-playcity-toggle").unwrap().execute(&mut target);
+    for (id, arg) in [("breakpoint-add", "TXT_OUTPUT"), ("breakpoint-add", "&4000"), ("counter-new", "frame"),
+        ("counter-new", "music"), ("counter-toggle", "music"), ("breakpoint-add-basic", "120")] {
+        if let Err(e) = Command::with_arg(id, Arg::Text(arg.into())).unwrap().execute(&mut target) {
+            eprintln!("{id} {arg}: {e:?}");
+        }
+    }
+    {
+        let Target(mb, debugger, settings) = &mut target;
+        debugger.remove_exec_breakpoint(0x4000, mb);
+        for (poke, held) in [("&4000 9 Infinite lives", true), ("&4123 &C9 No collision", false)] {
+            let mut poke = bemu_commands::pokes::Poke::parse(poke).unwrap();
+            poke.held = held;
+            settings.pokes.push(poke);
+        }
+        settings.chosen_keys.push((bemu_core::input::HostKey::Q, bemu_input::keyboard::CpcKey::Joy0Up));
+        // followed for the profile, while it plays
+        debugger.watch_activity(mb);
+        for _ in 0..30 {
+            debugger.set_paused(false);
+            frames(mb, debugger, 1);
+        }
+        debugger.set_paused(true);
+    }
+
+    let mut gui = Gui::new();
+    for (text, error) in [("bemu 6128, CRTC 0", false), ("gallery.dsk in drive A", false), ("missing.rom: no such file", true)] {
+        gui.notify(text, error);
+    }
+    gui.handle(&HostRequest::Compare { side: 0, name: "before.sna".into(), sna: before });
+    std::fs::create_dir_all(&dir).unwrap();
+    // (the paths shown are short ones)
+    std::env::set_current_dir(&dir).unwrap();
+    let folder = std::path::PathBuf::from("demo");
+    std::fs::create_dir_all(&folder).unwrap();
+    let source = "; a line of text, by the firmware\nTXT_OUTPUT equ &BB5A\n\n\torg &4000\nstart\n\tld hl, message\nloop\n\tld a, (hl)\n\tor a\n\tret z\n\tcall TXT_OUTPUT\n\tinc hl\n\tjr loop\n\nmessage\n\tdefb \"Hello from bemu\", 13, 10, 0\n";
+    std::fs::write(folder.join("hello.asm"), source).unwrap();
+    let project = "{# the demo #}\n{% set name = \"hello\" %}\n- tgt: {{ name }}.bin\n  dep: {{ name }}.asm\n  help: The program\n  cmd: basm $< --header -o $@ # an AMSDOS file\n\n- tgt: {{ name }}.dsk\n  dep: {{ name }}.bin\n  help: The disc\n  cmd:\n    - disc $@ format --format data42\n    - disc $@ add $<\n\n- tgt: clean\n  phony: true\n  cmd: -rm {{ name }}.bin\n";
+    std::fs::write(folder.join("bndbuild.yml"), project).unwrap();
+    for name in ["Megademo.dsk", "Game (1987).cdt", "Title.sna", "Cartridge.cpr"] {
+        std::fs::write(folder.join(name), b"").unwrap();
+    }
+    std::fs::write(folder.join("gallery.dsk"), gallery_disc().to_bytes()).unwrap();
+    #[cfg(feature = "assembler")]
+    {
+        gui.handle(&HostRequest::OpenSource { view: View::Assembler, line: None, file: folder.join("hello.asm"), text: source.into() });
+        gui.windows.assembler().assemble_now(&gui.ctx.clone());
+        gui.handle(&HostRequest::OpenSource { view: View::Build, line: None, file: folder.join("bndbuild.yml"), text: project.into() });
+        gui.handle(&HostRequest::Build { target: "hello.bin".into(), open: false });
+    }
+    for (view, saved) in [
+        (View::Watch, json!([{ "text": "TXT_OUTPUT" }, { "text": "&AE68" }, { "text": "hl" }, { "text": "peek(sp)" }])),
+        (View::Find, json!({ "pattern": "CD ?? 07" })),
+        (View::Media, json!({ "folder": folder, "chosen": folder.join("gallery.dsk") })),
+        (View::Screen, json!({ "grid": true })),
+    ] {
+        gui.windows.get(ViewKey::of(view)).load(&saved);
+    }
+    gui.handle(&HostRequest::OpenAt(View::Find, "CD ?? 07".into()));
+    gui.set_native_views(true);
+    let wanted = std::env::var("BEMU_UI_VIEWS").ok();
+    let shoot = |gui: &mut Gui, view: View, name: &str, target: &Target| {
+        if wanted.as_ref().is_some_and(|wanted| !wanted.split(',').any(|wanted| name.starts_with(wanted))) {
+            return;
+        }
+        let slow = matches!(view, View::Assembler | View::Build | View::Basic | View::Disc | View::Printer);
+        let wait = std::time::Duration::from_secs(if slow { 4 } else { 0 });
+        let info = view.info();
+        if !info.debugger {
+            // a window of the main one's, in an interface of its own: cut out of it
+            let mut own = Gui::new();
+            // (a pause seen opens the Disassembly window: not in this picture)
+            own.was_paused = true;
+            own.windows.get(ViewKey::of(view)).load(&gui.windows.get(ViewKey::of(view)).save());
+            own.handle(&HostRequest::Open(view));
+            dump_window(&dir, name, &mut own, None, target, [1300.0, 1400.0], wait);
+            let area = egui::Id::unique(ViewKey::of(view).title());
+            if let Some(area) = own.ctx.memory(|memory| memory.area_rect(area)) {
+                let crop = [area.min.x, area.min.y, area.max.x, area.max.y];
+                std::fs::write(dir.join(name).join("crop.json"), json!(crop).to_string()).unwrap();
+            }
+            return;
+        }
+        gui.handle(&HostRequest::Open(view));
+        let size = match info.resizable {
+            Some(size) => size.into(),
+            // as big as its contents, as the host makes it
+            None => {
+                dump(&dir, name, gui, view, target, [1000.0, 900.0]);
+                let fitted = gui.fitted.get(&ViewKey::of(view)).copied();
+                fitted.map_or([900.0, 700.0], |size| [size[0] as f32, size[1] as f32])
+            }
+        };
+        dump_after(&dir, name, gui, view, target, size, wait);
+    };
+    // the windows of another machine, and the sites' catalogues (they ask the network)
+    let apart = [View::Palette, View::Asic, View::Tape, View::Multiface, View::CslLog,
+        View::Demozoo, View::Pouet, View::CpcPower, View::CpcRulez];
+    for view in View::ALL {
+        if !apart.contains(&view) {
+            shoot(&mut gui, view, &view.info().command.replace("-open", "").replace("view-", ""), &target);
+        }
+    }
+    gui.windows.get(ViewKey::of(View::Printer)).load(&json!({ "paper": true, "fit_width": true, "cpc_font": true }));
+    shoot(&mut gui, View::Printer, "printer-paper", &target);
+    gui.windows.get(ViewKey::of(View::Profile)).load(&json!({ "tab": "Routines" }));
+    shoot(&mut gui, View::Profile, "profile-routines", &target);
+    gui.windows.get(ViewKey::of(View::Machine)).load(&json!({ "page": 2 }));
+    shoot(&mut gui, View::Machine, "machine-roms", &target);
+
+    // the past kept, its timeline, a branch left, a byte followed
+    #[cfg(feature = "rewind")]
+    if std::env::var_os("BEMU_UI_VIEWS").is_none() {
+        dump_past(&dir, [900.0, 560.0]);
+    }
+
+    // the tape deck of a 464, a tape wound
+    let mut mb = MotherboardBuilder::default().set_model(CpcModel::Cpc464).build();
+    let mut cdt = b"ZXTape!\x1a\x01\x14\x12".to_vec();
+    cdt.extend_from_slice(&1750u16.to_le_bytes());
+    cdt.extend_from_slice(&60000u16.to_le_bytes());
+    mb.insert_tape(Some(bemu_media::tape::Tape::from_cdt(&cdt).unwrap()));
+    mb.tape_deck_mut().unwrap().seek_seconds(10.0);
+    let target = Target(mb, bemu_commands::commands::debugger(), HostSettings::default());
+    shoot(&mut gui, View::Tape, "tape", &target);
+
+    // the ASIC of a 6128+
+    let mut mb = MotherboardBuilder::default().set_model(CpcModel::Cpc6128Plus).build();
+    let mut debugger = bemu_commands::commands::debugger();
+    frames(&mut mb, &mut debugger, 200);
+    let target = Target(mb, debugger, HostSettings::default());
+    shoot(&mut gui, View::Asic, "asic", &target);
 }

@@ -4,7 +4,7 @@
 //! copies, sizing).
 
 use std::any::Any;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 
 use super::code_views::{DisassemblyWindow, Link, MemoryWindow};
 use super::views;
@@ -35,7 +35,21 @@ pub struct Cx<'a> {
     /// follows them after the frame.
     pub links: &'a mut Vec<Link>,
     pub input: &'a mut VirtualInput,
+    /// What was said since the start, the oldest first.
+    pub messages: &'a VecDeque<Message>,
 }
+
+/// Something the emulator said (the messages shown on the picture for a few seconds).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Message {
+    pub text: String,
+    pub error: bool,
+    /// The seconds since the interface started.
+    pub at: f64,
+}
+
+/// The messages kept.
+pub(crate) const MESSAGES: usize = 1000;
 
 impl<'a> Cx<'a> {
     /// The parts most windows need, borrowed apart.
@@ -123,6 +137,14 @@ impl ViewWindow for super::printer::PrinterWindow {
     fn forget_textures(&mut self) {
         self.forget_textures();
     }
+
+    fn save(&self) -> serde_json::Value {
+        super::printer::PrinterWindow::save(self)
+    }
+
+    fn load(&mut self, saved: &serde_json::Value) {
+        super::printer::PrinterWindow::load(self, saved);
+    }
 }
 
 impl ViewWindow for super::screen::ScreenState {
@@ -199,6 +221,15 @@ pub(crate) fn new_window(view: View, copy: u8) -> Box<dyn ViewWindow> {
         View::Disc => Box::<super::disc::DiscWindow>::default(),
         View::Compare => Box::<super::compare::CompareWindow>::default(),
         View::Find => Box::<super::find::FindWindow>::default(),
+        View::Profile => Box::<super::profile::ProfileWindow>::default(),
+        View::Pokes => Box::<super::pokes::PokesWindow>::default(),
+        View::Machine => Box::<super::machine::MachineWindow>::default(),
+        View::Log => Box::<super::log::LogWindow>::default(),
+        #[cfg(not(target_arch = "wasm32"))]
+        View::States => Box::<super::states::StatesWindow>::default(),
+        #[cfg(not(target_arch = "wasm32"))]
+        View::Media => Box::<super::media::MediaWindow>::default(),
+        View::Events => Box::<super::events::EventsWindow>::default(),
         #[cfg(all(feature = "assembler", not(target_arch = "wasm32")))]
         View::Assembler => Box::<super::assembler::AssemblerWindow>::default(),
         #[cfg(all(feature = "assembler", not(target_arch = "wasm32")))]
@@ -257,6 +288,7 @@ pub struct Windows {
     windows: BTreeMap<ViewKey, Box<dyn ViewWindow>>,
     pub links: Vec<Link>,
     pub input: VirtualInput,
+    pub messages: VecDeque<Message>,
 }
 
 impl Windows {
@@ -290,6 +322,13 @@ impl Windows {
     pub(super) fn build(&mut self) -> &mut super::build::BuildWindow {
         let window: &mut dyn Any = self.get(ViewKey::of(View::Build));
         window.downcast_mut().expect("the Build window")
+    }
+
+    /// The BASIC window (made when it first opens).
+    #[cfg(all(feature = "assembler", not(target_arch = "wasm32")))]
+    pub(super) fn basic(&mut self) -> &mut super::basic::BasicWindow {
+        let window: &mut dyn Any = self.get(ViewKey::of(View::Basic));
+        window.downcast_mut().expect("the BASIC window")
     }
 
     /// The settings of the windows made so far (open or closed since), for a workspace.
@@ -354,6 +393,7 @@ impl Windows {
             bus,
             links: &mut self.links,
             input: &mut self.input,
+            messages: &self.messages,
         };
         window.ui(ui, &mut cx);
     }
@@ -374,6 +414,8 @@ impl Windows {
         }
         let title = key.title();
         let mut window = egui::Window::new(title.as_str())
+            // (the one `Gui` brings to the front, and knows the place of)
+            .id(egui::Id::unique(title.as_str()))
             .open(open)
             .resizable(info.resizable.is_some());
         if let Some([width, height]) = info.resizable {

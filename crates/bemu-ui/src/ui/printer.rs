@@ -56,6 +56,20 @@ impl PrinterWindow {
         self.sheets_seen = usize::MAX;
         self.sheets_at = f64::NEG_INFINITY;
     }
+
+    /// How the printout is shown, kept with the window.
+    pub(crate) fn save(&self) -> serde_json::Value {
+        serde_json::json!({
+            "paper": self.tab == Tab::Paper, "fit_width": self.fit_width, "cpc_font": self.cpc_font,
+        })
+    }
+
+    pub(crate) fn load(&mut self, saved: &serde_json::Value) {
+        let kept = |name: &str, now: bool| saved[name].as_bool().unwrap_or(now);
+        self.tab = if kept("paper", self.tab == Tab::Paper) { Tab::Paper } else { Tab::Text };
+        self.fit_width = kept("fit_width", self.fit_width);
+        self.cpc_font = kept("cpc_font", self.cpc_font);
+    }
 }
 
 impl Default for PrinterWindow {
