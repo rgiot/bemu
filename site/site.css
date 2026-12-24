@@ -155,6 +155,7 @@ kbd { font-family: inherit; font-size: 12px; border: 1px solid var(--line); bord
 .picker { display: grid; gap: 8px; }
 .item-info { font-size: 14px; }
 .item-info .meta { color: var(--muted); font-size: 13px; }
+.precision-note { margin: 0; color: var(--muted); font-size: 13px; }
 
 @media (max-width: 860px) {
   .hero, .emu-layout { grid-template-columns: minmax(0, 1fr); }

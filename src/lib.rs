@@ -40,6 +40,7 @@ pub use bemu_chips::pal;
 pub use bemu_chips::ppi;
 pub use bemu_base::audio_mix;
 pub use bemu_commands::pacer;
+pub use bemu_commands::precision;
 pub use bemu_chips::psg;
 pub use bemu_base::roms;
 pub use bemu_commands::shakerland;

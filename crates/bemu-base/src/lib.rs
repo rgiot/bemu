@@ -2,6 +2,10 @@
 //! counters, the CPC models, the ROMs embedded in the executable, the symbols of a program, the
 //! mixing of audio streams.
 
+// (the permit of the short cuts, `bemu_base::shortcut::Shortcuts`, is a type with nothing in
+// it: unsafe code could make one out of thin air)
+#![forbid(unsafe_code)]
+
 pub mod chip;
 pub mod device;
 pub mod serde_arrays;
@@ -13,3 +17,4 @@ pub mod roms;
 pub mod audio_mix;
 pub mod symbols;
 pub mod model;
+pub mod shortcut;

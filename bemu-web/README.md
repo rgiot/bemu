@@ -75,6 +75,7 @@ slower.
   | `model` | `'464'`, `'664'`, `'6128'`, or a CPC+: `'464plus'`, `'6128plus'`, `'gx4000'` | `'6128'` |
   | `crtc` | `0` to `4` (`1` is a 1A), `'1A'` or `'1B'` | `0` |
   | `gateArray` | `'40007'`, `'40008'`, `'40010'` | `'40010'` |
+  | `precision` | how finely the machine is stepped: `'ga'` (16 MHz: every tick of the Gate Array, the reference), `'nop'` (4 MHz: on the Z80's clock, by short cuts; the same program about three times faster, with a picture that may differ where something moves inside a character of the CRTC) or `'auto'` (as `'ga'`; as `'nop'` above real time and while the page does not keep up). Not part of the machine's state: `setPrecision()` changes it while the machine runs. Something plugged that needs every tick (a card on the expansion port, a 4 MB RAM, a printer, a mouse or a light gun) keeps the machine at 16 MHz | `'auto'` |
   | `ramKb` | `64`, `128`, … `576` (standard extra banks), or `4160` (a 4 MB expansion) | the model's |
   | `discInterface` | `true` / `false` | the model's |
   | `driveA`, `driveB` | `'3'` (a CPC's own drive: one head, a double-sided disc turned by hand), `'3.5'` (double sided, the FDC chooses the side: every disc image reads) or `'gotek'` | `'3.5'` |
@@ -134,6 +135,7 @@ have the focus, to the CPC otherwise.
 | `setCurvature(c)` | how curved a CRT's glass is, as the `curvature` configuration |
 | `setFrameSkip(mode)` | `'off'` or `'auto'`, as the `frameSkip` configuration |
 | `setKeyboard(mapping)` | `'symbolic'` or `'positional'`, as the `keyboard` configuration |
+| `setPrecision(precision)` | `'ga'` (16 MHz), `'nop'` (4 MHz) or `'auto'`, as the `precision` configuration: the machine runs on (a script's too), stepped so from its next instruction; `reset()` keeps it |
 | `insertDisc(drive, source)`, `eject(drive)` | a DSK image in drive `'A'` or `'B'` |
 | `swapDisc(drive, source, entry)` | changes the disc of the running machine: the new disc is in the drive at once |
 | `insertTape(source)`, `ejectTape()` | a CDT tape in the cassette deck, PLAY down: it plays when the CPC starts the motor (`RUN"` on a 464, `\|TAPE` first on a 664/6128); returns what was skipped of it |
@@ -177,6 +179,9 @@ have the focus, to the CPC otherwise.
 - `vsyncPaced`: whether frames follow the display's refresh (50 Hz, or 100, 150, 200), see "Timing".
 - `refreshesPerFrame`: then how many refreshes show a CPC frame (1 at 50 Hz, 2 at 100 Hz…), else `0`.
 - `speed`: `1`, another factor, or `Infinity` (full speed).
+- `precision`: how the machine is stepped now: `'ga'`, `'nop'`, `'auto'`, `'auto, too slow'` (the
+  page does not keep up: `'auto'` runs as `'nop'`), or `'ga (card)'`, `'ga (RAM)'`, `'ga (printer)'`,
+  `'ga (device)'` where something plugged keeps the machine at 16 MHz whatever was asked.
 - `muted`.
 - `tape`: `{ position, duration, playing }` (seconds), or `undefined` without a tape.
 

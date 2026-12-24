@@ -4,6 +4,10 @@
 //! (`opcodes.rs`, `states.rs`, `tstates.rs`). bemu-chips re-exports this crate as
 //! `bemu_chips::z80`.
 
+// (the permit of the short cuts, `bemu_base::shortcut::Shortcuts`, is a type with nothing in
+// it: unsafe code could make one out of thin air)
+#![forbid(unsafe_code)]
+
 pub(crate) mod alu;
 mod arithmetic;
 pub mod decoder;

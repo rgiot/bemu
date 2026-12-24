@@ -2,6 +2,7 @@
 //! what its choice does and when a choice is available or chosen, side by side.
 
 use super::*;
+use bemu_core::motherboard::Precision;
 
 /// A family: its id prefix, what a choice (the id's rest) does, how a choice shows.
 pub(super) struct Family {
@@ -27,6 +28,11 @@ pub(super) static FAMILIES: &[Family] = &[
         prefix: "machine-crtc-",
         run: machine_crtc_run,
         state: machine_crtc_state,
+    },
+    Family {
+        prefix: "machine-precision-",
+        run: machine_precision_run,
+        state: machine_precision_state,
     },
     Family {
         prefix: "machine-platform-",
@@ -105,6 +111,20 @@ fn machine_crtc_state(_: &str, rest: &str, cx: &StateCx) -> CommandState {
             && !(mb.model() == CpcModel::Cpc664 && crtc == CrtcType::Crtc4),
         checked: mb.crtc_type() == crtc,
     }
+}
+
+// machine-precision-*
+
+fn machine_precision_run(id: &str, rest: &str, target: &mut dyn CommandTarget) -> CommandResult {
+    let precision: Precision = rest.parse().map_err(|_| CommandError::Unknown(id.into()))?;
+    let motherboard = target.motherboard_mut();
+    motherboard.set_precision(precision);
+    said(format!("Precision: {}", motherboard.precision_shown()))
+}
+
+fn machine_precision_state(_: &str, rest: &str, cx: &StateCx) -> CommandState {
+    let StateCx { mb, .. } = *cx;
+    CommandState::checked(rest.parse() == Ok(mb.precision()))
 }
 
 // machine-platform-*

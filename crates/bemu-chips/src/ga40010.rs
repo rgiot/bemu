@@ -36,6 +36,7 @@
 
 use crate::ga::RgbLevels;
 use bemu_base::chip::{Chip, PinsBuffer};
+use bemu_base::shortcut::{OnTheTicks, Shortcuts, Stepping};
 use std::marker::PhantomData;
 
 /// What makes a Gate Array of the 40010 of the schematic: its delays and flags, as constants.
@@ -225,6 +226,8 @@ pub trait PlusPart:
     const PLUS: bool;
     fn get(&self) -> Option<&PlusVideo>;
     fn get_mut(&mut self) -> Option<&mut PlusVideo>;
+    /// What only the pixels read, put to rest (see [`Ga::without_pixels`]).
+    fn without_pixels(&mut self) {}
 }
 
 impl PlusPart for () {
@@ -248,6 +251,14 @@ impl PlusPart for PlusVideo {
     #[inline]
     fn get_mut(&mut self) -> Option<&mut PlusVideo> {
         Some(self)
+    }
+    fn without_pixels(&mut self) {
+        *self = PlusVideo {
+            video: self.video.without_pixels(),
+            hsync_ends_with_line: self.hsync_ends_with_line,
+            interrupt_wait: self.interrupt_wait,
+            ..PlusVideo::default()
+        };
     }
 }
 
@@ -312,6 +323,21 @@ pub struct PlusVideo {
     /// [`PLUS_LINE_END_INTERRUPT_PERIODS`]).
     #[serde(default)]
     interrupt_wait: u8,
+    /// Where each pen of the characters given is for the sprites (see
+    /// [`Ga::shortcut_character`]): beside `Characters::pens`, for a picture made a character
+    /// at a time.
+    #[serde(skip)]
+    beams: Beams,
+}
+
+/// The sprite position of each pen of `Characters::pens`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Beams([(u16, u16); 64]);
+
+impl Default for Beams {
+    fn default() -> Self {
+        Beams([(0, 0); 64])
+    }
 }
 
 /// FITTED, NOT FROM THE SCHEMATIC: on the CPC+ an HSYNC that ends on the line's last character
@@ -368,6 +394,81 @@ impl PlusVideo {
             }
         }
         self.shown = (!black).then_some(self.ring[ago(PLUS_PEN_TICKS)].0);
+    }
+
+    /// The start of [`Self::tick`] for a picture made a character at a time, before the
+    /// period's pen takes its colour ([`Self::shortcut_entry`]): the writes on their way to
+    /// the palette and to the sprites' magnifications, and a CPU access on its way to the
+    /// ASIC's sprite read, are a tick nearer. The pens were through the soft scroll and the
+    /// extended border as their character was given ([`Self::shortcut_character`]).
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline(always)]
+    fn shortcut_tick(&mut self, _permit: Shortcuts) {
+        self.video.pixel_tick();
+    }
+
+    /// What the period shows, for a video whose tick was made before the period's colour was
+    /// taken ([`Self::shortcut_tick`], see `Ga::shortcut_colour_of_period`): the ticks make
+    /// the two at once (`Self::tick`).
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline(always)]
+    fn shortcut_shown(&mut self, _permit: Shortcuts, shown: Option<u8>) {
+        self.shown = shown;
+    }
+
+    /// The 16 pens of a character (`BORDER_PEN` where its byte is border) as the ASIC takes
+    /// them: the screen's pen through the soft scroll, or the border (the extended one too),
+    /// with the registers of now for the whole character (a scroll written while a line is
+    /// displayed is seen from the next character given on). `at`: the sprite position of the
+    /// first one, kept for each in `beams` from the place `start` of the pens' ring.
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline]
+    fn shortcut_character(
+        &mut self,
+        _permit: Shortcuts,
+        pens: &mut [u8; 16],
+        start: usize,
+        at: (u16, u16),
+    ) {
+        let video = &mut self.video;
+        let (x, y) = at;
+        for (tick, pen) in pens.iter_mut().enumerate() {
+            let display = *pen & !SAME_PIXEL != BORDER_PEN;
+            // (the screen's pen under the border too: the soft scroll delays it)
+            let screen = video.scroll(if display { *pen & 15 } else { 0 });
+            let extended = video.extended_border(display);
+            *pen = if !display || extended { BORDER_PEN } else { screen };
+            self.beams.0[(start + tick) & 63] = (x.wrapping_add(tick as u16) & 0x3ff, y);
+        }
+    }
+
+    /// The palette entry of a `pen` of the characters given (a screen's pen or `BORDER_PEN`)
+    /// as it is taken, from the place `at` of the pens' ring: the sprite in front of a screen's
+    /// pixel, with the sprites as they are now, on the tick the ASIC chooses it on
+    /// ([`PLUS_SPRITE_LEAD_TICKS`] before the colour goes out). A sprite written just before
+    /// loses the pixels the ASIC was reading, as in [`Self::tick`].
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline(always)]
+    fn shortcut_entry(&mut self, _permit: Shortcuts, pen: u8, at: usize) -> u8 {
+        let video = &mut self.video;
+        let (x, y) = self.beams.0[at & 63];
+        let screen = pen != NO_PEN && pen & 31 != BORDER_PEN;
+        if let Some(written) = video.take_sprite_ram_accessed() {
+            if screen {
+                video.sprite_read_lost(written, x.wrapping_add(1) & 0x3ff, y);
+            }
+        }
+        if !screen {
+            return BORDER_PEN;
+        }
+        match video.sprite_pen_at(x, y) {
+            0 => pen & 15,
+            sprite => 16 + sprite,
+        }
     }
 }
 
@@ -708,6 +809,31 @@ const SEQUENCE: [u8; 16] = [
 /// register write on the bus.
 pub const REGISTER_PERIOD: u8 = 0;
 
+/// The flip-flops the sequencer drives ([`clocks`]) as each period finds them, once the
+/// sequencer has gone round: what [`Ga::clock_edges`] makes of them, edge after edge (`edges`:
+/// see [`edges`]).
+const fn clocks_by_period(edges: &[u16; 16]) -> [u8; 16] {
+    let mut table = [0; 16];
+    let mut was = clocks::RAS_N | clocks::CASAD_N;
+    let mut period = 8;
+    let mut done = 0;
+    while done < 64 {
+        table[period] = was;
+        let edge = edges[period];
+        let rise = edge as u8 & clocks::LOADED
+            | was & clocks::LATE
+            | (!was & clocks::PHI_PIXELS_N) << 1;
+        let ready = edge & EDGE_READY != 0
+            || (rise & clocks::RAS_N == 0 && rise & clocks::READY != 0);
+        was = rise & !clocks::LATE
+            | (rise & (clocks::RAS_N | clocks::VIDEO_CAS)) << 1
+            | if ready { clocks::READY } else { 0 };
+        period = (period + 1) & 15;
+        done += 1;
+    }
+    table
+}
+
 /// `S<bit>` of the sequencer on `period`. Past S7, the Johnson counter's next bits: what
 /// `S<bit - n>` was `n` periods before is `S<bit>`, inverted from 8 on.
 const fn sequencer(period: usize, bit: u8) -> bool {
@@ -892,6 +1018,180 @@ const PENS: [[u8; 256]; 4] = {
     table
 };
 
+/// The ticks between the character a board gives [`Ga::shortcut_character`] and the tick its first
+/// pen takes its colour, [`INK_TICKS`] before it is on the RGB pins. Measured
+/// against the chip's own path (the RAM's strobe, the buffer, the shift register and the
+/// colour's flip-flops) on steady screens in the three modes and on inks written at every
+/// place of a line (`tests/precision.rs`), so that a picture made a character at a time
+/// stands where the chip's does (mode 2 a tick sooner, see [`Ga::shortcut_character`]).
+pub const CHARACTER_TICKS: usize = 4;
+
+/// How many ticks after the board gives a character of the picture the chip's video buffer
+/// takes its first byte, and its second one, each with the DISPEN of that tick (sheet 9, see
+/// `Ga::settle_cas`): a DISPEN that moves until then is the one the byte is shown with (see
+/// [`Ga::shortcut_bytes_again`]).
+pub const BUFFER_TICKS: (usize, usize) = (1, 6);
+
+/// The ticks between a pen taking its colour in [`Ga::shortcut_tick_without_pixels`] and the colour on
+/// the RGB pins, on the 40010: those of the chip's own path, where the pen reads the inks
+/// before the period's write, then goes through the colour's two flip-flops
+/// ([`COLOUR_FLIP_FLOP_TICKS`]) and [`GaKind::COLOUR_TICKS`] (7 on the 40010). A chip whose
+/// pixels run late has its colours out as many ticks sooner (`Ga::SHORTCUT_INK_TICKS`), its
+/// characters given as many ticks later: a steady picture stands where the 40010's does, and
+/// an ink written reaches pixels that many ticks sooner.
+const INK_TICKS: usize = Ga40010::COLOUR_TICKS + COLOUR_FLIP_FLOP_TICKS;
+/// See [`INK_TICKS`].
+const COLOUR_FLIP_FLOP_TICKS: usize = 2;
+
+/// In [`Characters::pens`]: no pen (the chip was not given a character), the border, and the
+/// flag of a tick inside a pixel (the colour's flip-flops keep theirs: sheet 13).
+const NO_PEN: u8 = 0xff;
+/// The border's colour number when the chip is powered.
+const RESET_BORDER: u8 = 0x10;
+/// The ticks of a pixel in each mode, as a shift: the shift register moves once per pixel.
+const MODE_SHIFTS: [usize; 4] = [2, 1, 0, 2];
+const BORDER_PEN: u8 = 16;
+const SAME_PIXEL: u8 = 0x80;
+/// FITTED, to the picture of the ticks: the ticks the CPC+'s characters are given sooner than
+/// [`CHARACTER_TICKS`] says, in every mode (its pixels are a tick sooner than the 40010's, and
+/// its mode 2 where its other modes are: see [`PLUS_PEN_TICKS`] and `Ga::clock_pixels`).
+const PLUS_CHARACTER_SOONER: usize = 1;
+
+/// The pens of the characters a board gave [`Ga::shortcut_character`], on their way to the RGB pins:
+/// one per tick, `at` the next to take its colour (from the inks as they are on that tick, as
+/// the chip's own path has it: an ink written inside a character is seen where it is written),
+/// `colour` the one of the pixel, `colours` those on their [`INK_TICKS`] to the pins (a byte
+/// each, the last in the low one).
+///
+/// `given`: the last characters given, for a mode taken while their pens are on their way
+/// ([`Ga::shortcut_mode_taken`]); `next` the one the next character is kept in.
+///
+/// `detail`: the board wants the picture of the ticks where a character at a time does not
+/// give it ([`Ga::keep_detail`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Characters {
+    pens: [u8; 64],
+    given: [Given; 4],
+    next: u8,
+    at: u8,
+    colour: u8,
+    colours: u128,
+    detail: bool,
+}
+
+/// A character given to [`Ga::shortcut_character`]: where its 16 pens start in
+/// [`Characters::pens`] as modes 0, 1 and 3 place them (mode 2 has them a tick sooner), its
+/// two bytes (`None`: the border) and the mode it was decoded in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Given {
+    start: u8,
+    bytes: (Option<u8>, Option<u8>),
+    mode: u8,
+}
+
+/// The pen of the tick `tick` of the 8 of a byte given in `mode` (`None`: the border), as the
+/// short cuts first make it ([`Ga::shortcut_character`]).
+#[inline(always)]
+fn given_pen(byte: Option<u8>, mode: usize, tick: usize) -> u8 {
+    let pen = match byte {
+        // (a pixel lasts 4 ticks in modes 0 and 3, 2 in mode 1, 1 in mode 2: the shift
+        // register moves once per pixel)
+        Some(byte) => PENS[mode][usize::from(byte << (tick >> MODE_SHIFTS[mode]))],
+        None => BORDER_PEN,
+    };
+    // (the colour's flip-flops take a pen every other tick in modes 0, 1 and 3: an ink
+    // written inside a pixel of mode 0 is seen on its second half)
+    let inside = usize::from(mode != 2);
+    pen | if tick & inside != 0 { SAME_PIXEL } else { 0 }
+}
+
+impl Given {
+    /// No character was given: no pen starts there.
+    const NONE: Self = Given { start: u8::MAX, bytes: (None, None), mode: 0 };
+
+    /// Where the pen at `index` of [`Characters::pens`] is among the 16 of this character,
+    /// if it is one of them.
+    fn place_of(&self, index: usize) -> Option<usize> {
+        // (mode 2 has its pens a tick sooner)
+        let start = usize::from(self.start).wrapping_sub(usize::from(self.mode == 2));
+        let place = index.wrapping_sub(start) & 63;
+        (self.start < 64 && place < 16).then_some(place)
+    }
+}
+
+impl Characters {
+    /// The pen at `index`, decoded again from the byte of its character in the `mode` just
+    /// taken: what a table gives, once per pen, where the chip's own path would be clocked
+    /// (see [`Ga::shortcut_mode_taken`]). The byte was shifted at its old mode's rate until
+    /// `changed_at` (a tick of the byte, set by the first pen decoded again: two ticks after
+    /// it, the time the chip's shift register takes to follow the mode), and at the new
+    /// one's since: a rate shifts on fixed ticks of the byte. `shifted_in`: what the chip
+    /// shifts in ([`GaKind::SHIFTED_IN`]).
+    fn decoded_again(
+        &self,
+        index: usize,
+        mode: usize,
+        shifted_in: u8,
+        changed_at: &mut Option<usize>,
+    ) -> u8 {
+        let Some((given, place)) =
+            self.given.iter().find_map(|given| Some((given, given.place_of(index)?)))
+        else {
+            return self.pens[index];
+        };
+        let tick = place & 7;
+        let (before, shift) = (MODE_SHIFTS[usize::from(given.mode & 3)], MODE_SHIFTS[mode]);
+        let changed = match *changed_at {
+            Some(changed) if tick != 0 => changed,
+            None => *changed_at.insert(tick + 2),
+            Some(changed) => *changed_at.insert(changed.saturating_sub(8)),
+        };
+        let same_pixel = if mode != 2 && tick & 1 != 0 { SAME_PIXEL } else { 0 };
+        let Some(byte) = (if place < 8 { given.bytes.0 } else { given.bytes.1 }) else {
+            return BORDER_PEN | same_pixel;
+        };
+        let shifts = if tick < changed {
+            tick >> before
+        } else {
+            (changed >> before) + (tick >> shift) - (changed >> shift)
+        };
+        let filled = if shifted_in != 0 { 0xffu16 } else { 0 };
+        let shifted = (u16::from(byte) << 8 | filled) << shifts.min(8) >> 8;
+        PENS[mode][usize::from(shifted as u8)] | same_pixel
+    }
+
+    /// The byte of the characters given whose first pen is at `index` (see [`Given`]), as
+    /// the video buffer has it when the shift register takes it: the byte, and the DISPEN it
+    /// was fetched with. `None` for a byte that was not given.
+    fn buffered_for(&self, index: usize) -> Option<(u8, bool)> {
+        for given in self.given.iter().filter(|given| given.start < 64) {
+            let byte = match index.wrapping_sub(usize::from(given.start)) & 63 {
+                0 => given.bytes.0,
+                8 => given.bytes.1,
+                _ => continue,
+            };
+            return Some(byte.map_or((0, false), |byte| (byte, true)));
+        }
+        None
+    }
+}
+
+impl Default for Characters {
+    fn default() -> Self {
+        Characters {
+            pens: [NO_PEN; 64],
+            given: [Given::NONE; 4],
+            next: 0,
+            at: 0,
+            colour: NO_COLOUR,
+            // (a chip just powered shows its border after 8 ticks: the one of its reset, in
+            // the colour's two flip-flops while its sequencer is brought to its period)
+            colours: u128::from_ne_bytes([NO_COLOUR; 16]) << 16 | RESET_BORDER as u128 * 0x0101,
+            detail: false,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(bound = "")]
 pub struct Ga<V: GaKind> {
@@ -983,6 +1283,10 @@ pub struct Ga<V: GaKind> {
     plus: V::Plus,
     /// For the tests: the whole settle wherever a part of it is enough (see
     /// [`Self::settles_whole`]).
+    /// The picture made a character at a time (see [`Self::shortcut_tick_without_pixels`]): not a part
+    /// of the chip.
+    #[serde(skip)]
+    characters: Characters,
     #[cfg(test)]
     #[serde(skip)]
     whole_settles: bool,
@@ -1001,7 +1305,7 @@ impl<V: GaKind> Default for Ga<V> {
             cpu_cas_wait: false,
             cas_n: true,
             pen: 0,
-            border: 0x10,
+            border: RESET_BORDER,
             inks: [0; 16],
             upper_rom_off: false,
             lower_rom_off: false,
@@ -1034,6 +1338,7 @@ impl<V: GaKind> Default for Ga<V> {
             plus: Default::default(),
             #[cfg(test)]
             whole_settles: false,
+            characters: Characters::default(),
             kind: PhantomData,
         };
         ga.give_inputs(Pins::default());
@@ -1041,6 +1346,19 @@ impl<V: GaKind> Default for Ga<V> {
         ga.save_pins_state();
         ga
     }
+}
+
+/// The count of CCLKs in an HSYNC (U808..U824, four ripple bits) a CCLK later: bit 0 toggles,
+/// its fall toggles bit 1, whose rise toggles bit 2, whose fall sets bit 3, which stops it.
+#[inline(always)]
+fn hcount_after_cclk(mut hcount: u8) -> u8 {
+    if hcount & 8 == 0 && toggle(&mut hcount, 0) {
+        let rose = !toggle(&mut hcount, 1);
+        if rose && toggle(&mut hcount, 2) {
+            toggle(&mut hcount, 3);
+        }
+    }
+    hcount
 }
 
 /// One bit of a ripple counter toggles; says whether it fell.
@@ -1076,6 +1394,14 @@ const SEQUENCER_OUTPUTS: [u64; 16] = {
     table
 };
 
+impl Outputs {
+    /// The black of the HSYNC and of the vertical blanking: the video is blanked on this tick.
+    #[inline(always)]
+    fn is_black<V: GaKind>(&self) -> bool {
+        self.hsync >> V::HSYNC_BLACK_TICKS & 1 != 0 || self.vblank >> V::VBLANK_BLACK_TICKS & 1 != 0
+    }
+}
+
 impl<V: GaKind> Ga<V> {
     #[inline(always)]
     fn s(&self, bit: u8) -> bool {
@@ -1085,6 +1411,10 @@ impl<V: GaKind> Ga<V> {
     /// What the clock's rising edge makes of the sequencer on this kind of chip.
     const EDGES: [u16; 16] = edges(V::PIXELS_LATE);
 
+    /// [`Self::clocks`] as each period finds it: the sequencer goes round, and the flip-flops
+    /// it drives with it (see `clocks_by_period`).
+    const CLOCKS: [u8; 16] = clocks_by_period(&Self::EDGES);
+
     // ---- outputs ----
 
     /// The period of the sequencer, on the scale of the module's table.
@@ -1093,15 +1423,14 @@ impl<V: GaKind> Ga<V> {
     }
 
     /// The Z80's clock (the pin carries its inverse to the inverter of the board).
-    /// (The nets the conformance vectors compare; the board reads the pins.)
-    #[cfg(test)]
-    pub(crate) fn phi(&self) -> bool {
+    #[inline(always)]
+    fn phi(&self) -> bool {
         self.clocks & clocks::PHI_N == 0
     }
 
     /// The CRTC's clock (U306).
     #[inline(always)]
-    pub(crate) fn cclk(&self) -> bool {
+    fn cclk(&self) -> bool {
         !(self.s(2) || self.s(5))
     }
 
@@ -1111,9 +1440,9 @@ impl<V: GaKind> Ga<V> {
         !(self.s(1) && !self.s(7))
     }
 
-    /// (The nets the conformance vectors compare; the board reads the pins.)
-    #[cfg(test)]
-    pub(crate) fn ready(&self) -> bool {
+    /// READY, the Z80's /WAIT.
+    #[inline(always)]
+    fn ready(&self) -> bool {
         self.clocks & clocks::READY != 0
     }
 
@@ -1138,7 +1467,7 @@ impl<V: GaKind> Ga<V> {
     /// The RAM's write strobe (U307). On the CPC+ it stays high where the ASIC's register page
     /// is (see [`Self::register_page`]): the RAM below is not written.
     #[inline(always)]
-    pub(crate) fn mwe_n(&self) -> bool {
+    fn mwe_n(&self) -> bool {
         !(self.s(0) && self.s(5) && self.inputs().rd_n() && !self.register_page())
     }
 
@@ -1153,8 +1482,16 @@ impl<V: GaKind> Ga<V> {
 
     /// Low when the 74LS244 puts the Z80's data on the RAM's side of the bus (U308).
     #[inline(always)]
-    pub(crate) fn e244_n(&self) -> bool {
+    fn e244_n(&self) -> bool {
         !(self.s(2) && self.s(3) && !self.inputs().iorq_n())
+    }
+
+    /// /ROMEN and /RAMRD: a ROM or the RAM answers the Z80's read (both high out of one).
+    #[inline(always)]
+    fn memory_pins(&self) -> (bool, bool) {
+        let p = self.inputs();
+        let (memory, rom) = (p.mreq_n() || p.rd_n(), self.rom());
+        (!rom || memory, rom || memory)
     }
 
     /// The interrupt latch, before the counter's ripple delays it to the pin (the schematic's
@@ -1258,11 +1595,18 @@ impl<V: GaKind> Ga<V> {
     // ---- the board's tick: the chip and its outputs (FITTED, see `Outputs`) ----
 
     /// One period on the board, its input pins as they are now (see [`Chip::execute_tick`]).
-    fn clock_with(&mut self) {
+    /// On the ticks, with the chip's picture; with the short cuts, the colour of the tick is the
+    /// one of the characters the board gave (see [`Self::shortcut_tick_without_pixels`]).
+    #[inline(always)]
+    fn clock_with<S: Stepping>(&mut self, stepping: S) {
         const { assert!(V::COLOUR_TICKS < COLOUR_RING && V::HSYNC_BLACK_TICKS < 32) };
         let cpu = self.inputs();
         // (/244E as driven with the last period: the 74LS244 the board put on the bus by it)
-        if !self.get_pin(GaPin::Neg_244E) {
+        let e244 = match stepping.shortcuts() {
+            None => !self.get_pin(GaPin::Neg_244E),
+            Some(permit) => self.shortcut_e244_of_last_period(permit),
+        };
+        if e244 {
             if let Some(plus) = self.plus.get() {
                 // the CPC+: the ASIC answers an IN from the Gate Array's port, and takes its
                 // value as a write (see `AsicVideo::bus_value`): inside the chip
@@ -1273,16 +1617,22 @@ impl<V: GaKind> Ga<V> {
             }
         }
         self.inputs_moved();
-        self.clock();
+        self.clock_edges(stepping);
         // /CAS falls for the video (the Z80 does not own the RAM address): the RAM puts a byte
         // out, at the address whose bit 0 is CCLK
         let (cas_n, cpu_n, cclk) = (self.cas_n, self.cpu_n(), self.cclk());
         let out = &mut self.out;
-        out.fetch = (out.cas_n && !cas_n && cpu_n).then_some(cclk);
-        out.cas_n = cas_n;
+        if !S::SHORTCUTS {
+            out.fetch = (out.cas_n && !cas_n && cpu_n).then_some(cclk);
+            out.cas_n = cas_n;
+        } else {
+            out.fetch = None;
+        }
         out.int = out.int << 1 | u8::from(self.int_n);
         // the colours (see `GaKind::COLOUR_TICKS`)
-        out.colours = out.colours << 8 | u64::from(self.loaded_colour);
+        if !S::SHORTCUTS {
+            out.colours = out.colours << 8 | u64::from(self.loaded_colour);
+        }
         out.vblank = out.vblank << 1 | u32::from(self.vcount & 0b11100 != 0b11100);
         // (the HSYNC taken in once per cycle of the Z80's clock, on the step the older automaton
         // took it on)
@@ -1323,13 +1673,18 @@ impl<V: GaKind> Ga<V> {
         if out.hsync >> 1 & 3 == 0b10 {
             out.vsync = self.vcount & 0b11100 == 0b00100;
         }
-        // the black of the HSYNC and of the vertical blanking
-        let black =
-            out.hsync >> V::HSYNC_BLACK_TICKS & 1 != 0 || out.vblank >> V::VBLANK_BLACK_TICKS & 1 != 0;
-        let colour = (out.colours >> (8 * V::COLOUR_TICKS)) as u8;
-        out.shown = (!black && colour != NO_COLOUR).then_some(colour);
+        let black = out.is_black::<V>();
+        let colour = match stepping.shortcuts() {
+            None => (out.colours >> (8 * V::COLOUR_TICKS)) as u8,
+            Some(permit) => self.shortcut_colour_of_period(permit, true),
+        };
+        let shown = Self::shown_of(colour, black);
+        self.out.shown = shown;
         if let Some(plus) = self.plus.get_mut() {
-            plus.tick(black);
+            match stepping.shortcuts() {
+                None => plus.tick(black),
+                Some(permit) => plus.shortcut_shown(permit, shown),
+            }
         }
     }
 
@@ -1346,15 +1701,14 @@ impl<V: GaKind> Ga<V> {
         const GATES: u64 = GaPin::Neg_MWE as u64 | GaPin::Neg_244E as u64;
         let sequencer = (sequencer & !GATES) | (GATES & !(sequencer & asks));
         const SEQUENCER: u64 = GaPin::CCLK as u64 | GaPin::Neg_CPU as u64 | GATES;
-        let memory = p.mreq_n() || p.rd_n();
-        let rom = self.rom();
+        let (romen_n, ramrd_n) = self.memory_pins();
         let clocks = self.clocks;
         bemu_base::set_pins!(self, GaPin;
-            PHI => clocks & clocks::PHI_N == 0,
-            READY => clocks & clocks::READY != 0,
+            PHI => self.phi(),
+            READY => self.ready(),
             Neg_INT => self.int_pin_n(),
-            Neg_ROMEN => !rom || memory,
-            Neg_RAMRD => rom || memory,
+            Neg_ROMEN => romen_n,
+            Neg_RAMRD => ramrd_n,
             Neg_CAS => self.cas_n,
             Neg_RAS => clocks & clocks::RAS_N != 0,
             Neg_CASAD => clocks & clocks::CASAD_N != 0,
@@ -1377,7 +1731,7 @@ impl<V: GaKind> Ga<V> {
     /// counter, and pulls the pin at once, as the older automaton had it (its own delay is the
     /// ASIC's, `asic::RASTER_INTERRUPT_DELAY`).
     #[inline(always)]
-    pub(crate) fn int_pin_n(&self) -> bool {
+    fn int_pin_n(&self) -> bool {
         self.int_n
             || (!self.raster_interrupt && self.out.int >> V::INTERRUPT_RIPPLE_PERIODS & 1 != 0)
     }
@@ -1396,7 +1750,26 @@ impl<V: GaKind> Ga<V> {
                 None => RgbLevels::BLANKED,
             };
         }
-        match self.out.shown {
+        Self::levels_of(self.out.shown)
+    }
+
+    /// The black of the HSYNC and of the vertical blanking: the video is blanked on this tick.
+    #[inline(always)]
+    fn is_black(&self) -> bool {
+        self.out.is_black::<V>()
+    }
+
+    /// What goes out for a `colour` number (`None`: nothing, the video is blanked or the chip
+    /// has not been clocked long enough to have one).
+    #[inline(always)]
+    fn shown_of(colour: u8, black: bool) -> Option<u8> {
+        (!black && colour != NO_COLOUR).then_some(colour)
+    }
+
+    /// The levels on the RGB pins for what goes out (see [`GaKind::INKS`]).
+    #[inline(always)]
+    fn levels_of(shown: Option<u8>) -> RgbLevels {
+        match shown {
             Some(colour) => V::INKS[usize::from(colour & 31)],
             None => RgbLevels::BLANKED,
         }
@@ -1807,8 +2180,10 @@ impl<V: GaKind> Ga<V> {
     /// (`cclk_fell`), what that fall clocks (sheet 8): only /CAS with its buffer and the count
     /// of CCLKs with the mode read those. `given`: the edge gave an interrupt (the CPC+'s,
     /// late).
+    ///
+    /// With the short cuts, /CAS and its buffer are left where they are.
     #[inline(always)]
-    fn settle_after_rise(&mut self, p: Inputs, cclk_fell: bool, given: bool) {
+    fn settle_after_rise<S: Stepping>(&mut self, _stepping: S, p: Inputs, cclk_fell: bool, given: bool) {
         // (a register written: its latches open with this period, and what it writes goes
         // down the whole chain)
         if given || self.register_written(p) || self.settles_whole() {
@@ -1816,7 +2191,9 @@ impl<V: GaKind> Ga<V> {
         }
         // (they closed with the period before)
         self.irq_reset = false;
-        self.settle_cas(p);
+        if !S::SHORTCUTS {
+            self.settle_cas(p);
+        }
         if cclk_fell {
             self.settle_hsync_count(p);
         }
@@ -1846,21 +2223,11 @@ impl<V: GaKind> Ga<V> {
         self.drive_outputs();
     }
 
-    /// One period of the 16 MHz clock: its rising edge, then its falling edge. (The output
-    /// pins are not moved: see [`Self::clock_alone`].)
-    pub(crate) fn clock(&mut self) {
-        let p = self.inputs();
-        // (the CPC+: an interrupt given with the line's end, see `PLUS_LINE_END_INTERRUPT_PERIODS`)
-        let mut given = false;
-        if let Some(plus) = self.plus.get_mut().filter(|plus| plus.interrupt_wait > 0) {
-            plus.interrupt_wait -= 1;
-            if plus.interrupt_wait == 0 {
-                self.interrupt();
-                given = true;
-            }
-        }
-        let edge = Self::EDGES[usize::from(self.period)];
-        let (was, control) = (self.clocks, self.control);
+    /// The rising edge for the pixels: sheets 10, 11, 13 and 18 (see [`Self::clock_edges`],
+    /// which gives the period's `edge` and the sequencer's flip-flops as they `was`).
+    #[inline(always)]
+    fn clock_pixels(&mut self, p: Inputs, edge: u16, was: u8) {
+        let control = self.control;
         // (a byte of ones where a flip-flop of the video control is set)
         let on = |bit: u8| if control & bit != 0 { 0xff } else { 0u8 };
 
@@ -1913,9 +2280,7 @@ impl<V: GaKind> Ga<V> {
         }
 
         // sheet 11: the shift register
-        self.shifter = ((x << 1 | V::SHIFTED_IN) & on(control::SHIFT))
-            | (self.video & on(control::LOAD))
-            | (x & on(control::KEEP));
+        self.shifter = Self::shifted(control, x, self.video);
         if control & control::LOAD != 0 {
             if let Some(plus) = self.plus.get_mut() {
                 plus.shifted = plus.buffered;
@@ -1923,13 +2288,110 @@ impl<V: GaKind> Ga<V> {
             }
         }
 
-        // sheet 10: video control, from all it reads (see `CONTROL`)
-        self.control = CONTROL[usize::from(control >> control::READ_SHIFT)
-            | usize::from(self.dispen) << 3
+        // sheet 10: video control
+        self.control = Self::control_after(control, self.dispen, was, edge, mode, self.shown_mode);
+    }
+
+    /// Sheet 11: the shift register after a clock, from what the video control (`control`,
+    /// see [`control`]) has it take: itself shifted, the video buffer, or itself.
+    #[inline(always)]
+    fn shifted(control: u8, x: u8, video: u8) -> u8 {
+        // (a byte of ones where a flip-flop of the video control is set)
+        let on = |bit: u8| if control & bit != 0 { 0xff } else { 0u8 };
+        ((x << 1 | V::SHIFTED_IN) & on(control::SHIFT))
+            | (video & on(control::LOAD))
+            | (x & on(control::KEEP))
+    }
+
+    /// Sheet 10: the video control after a clock, from all it reads (see [`CONTROL`]): itself,
+    /// DISPEN in the video buffer, the sequencer's clocks as the edge finds them (`was`) and
+    /// what it makes of them (`edge`), the mode the pixels are decoded in and the mode shown.
+    #[inline(always)]
+    fn control_after(control: u8, dispen: bool, was: u8, edge: u16, mode: u8, shown_mode: u8) -> u8 {
+        CONTROL[usize::from(control >> control::READ_SHIFT)
+            | usize::from(dispen) << 3
             | usize::from(was & clocks::PHI_LATE != 0) << 4
             | usize::from(edge & EDGE_LOAD != 0) << 5
             | usize::from(mode) << 6
-            | usize::from(self.shown_mode == 2) << 8];
+            | usize::from(shown_mode == 2) << 8]
+    }
+
+    /// One clock of the pixels off the chip, for the pens of the bytes on their way where a
+    /// character at a time does not give them (a mode taken inside the display, a board that
+    /// leaves the ticks): the video control, the shift register and the pen decoded
+    /// (`pixels`) as [`Self::clock_pixels`] clocks them on `period`, the pixels decoded in
+    /// `mode` while the chip shows `shown`. `buffer`: the video buffer (its byte, its DISPEN)
+    /// when the shift register takes it.
+    ///
+    /// Gives what the colour's flip-flops take, as [`Characters::pens`] has it: a pen, the
+    /// border, or with [`SAME_PIXEL`] the colour they hold.
+    #[inline(always)]
+    fn pixels_clocked(
+        pixels: &mut (u8, u8, u8),
+        period: usize,
+        mode: u8,
+        shown: u8,
+        buffer: impl FnOnce() -> (u8, bool),
+    ) -> u8 {
+        let (control, shifter, pen) = pixels;
+        // sheet 13: what the colour's flip-flops take
+        let taken = if *control & control::INK_SEL != 0 {
+            *pen = PENS[usize::from(mode)][usize::from(*shifter)];
+            *pen
+        } else if *control & control::BORDER_SEL != 0 {
+            *pen = BORDER_PEN;
+            *pen
+        } else {
+            *pen | SAME_PIXEL
+        };
+        // (DISPEN is read with the byte, see `CONTROL`)
+        let (video, dispen) =
+            if *control & control::LOAD != 0 { buffer() } else { (0, false) };
+        let was = *control;
+        *shifter = Self::shifted(was, *shifter, video);
+        *control =
+            Self::control_after(was, dispen, Self::CLOCKS[period], Self::EDGES[period], mode, shown);
+        taken
+    }
+
+    /// The fall of CCLK clocks the flip-flops that take the VSYNC in, and the count of CCLKs in
+    /// an HSYNC (sheet 8).
+    #[inline(always)]
+    fn cclk_fell(&mut self, p: Inputs) {
+        self.vsync_seen = p.vsync();
+        self.monitor_vsync_seen = self.monitor_vsync();
+        self.hcount_over = p.hsync() && self.hcount == 8;
+        if p.hsync() {
+            self.hcount = hcount_after_cclk(self.hcount);
+        }
+    }
+
+    /// One period of the 16 MHz clock: its rising edge, then its falling edge. (The output
+    /// pins are not moved: see [`Self::clock_alone`].)
+    pub(crate) fn clock(&mut self) {
+        self.clock_edges(OnTheTicks);
+    }
+
+    /// [`Self::clock`]. With the short cuts (see [`Self::shortcut_tick_without_pixels`]) what only the
+    /// pixels read is left where it is: the shift register and the video control, the colour,
+    /// /CAS and its buffer.
+    #[inline(always)]
+    fn clock_edges<S: Stepping>(&mut self, stepping: S) {
+        let p = self.inputs();
+        // (the CPC+: an interrupt given with the line's end, see `PLUS_LINE_END_INTERRUPT_PERIODS`)
+        let mut given = false;
+        if let Some(plus) = self.plus.get_mut().filter(|plus| plus.interrupt_wait > 0) {
+            plus.interrupt_wait -= 1;
+            if plus.interrupt_wait == 0 {
+                self.interrupt();
+                given = true;
+            }
+        }
+        let edge = Self::EDGES[usize::from(self.period)];
+        let was = self.clocks;
+        if !S::SHORTCUTS {
+            self.clock_pixels(p, edge, was);
+        }
 
         // sheets 3 and 7: the flip-flops the sequencer drives, the late ones as they were
         let rise = edge as u8 & clocks::LOADED
@@ -1946,17 +2408,9 @@ impl<V: GaKind> Ga<V> {
         // the fall of CCLK clocks the sync counters
         let cclk_fell = edge & EDGE_CCLK_FELL != 0;
         if cclk_fell {
-            self.vsync_seen = p.vsync();
-            self.monitor_vsync_seen = self.monitor_vsync();
-            self.hcount_over = p.hsync() && self.hcount == 8;
-            if p.hsync() && self.hcount & 8 == 0 && toggle(&mut self.hcount, 0) {
-                let rose = !toggle(&mut self.hcount, 1);
-                if rose && toggle(&mut self.hcount, 2) {
-                    toggle(&mut self.hcount, 3);
-                }
-            }
+            self.cclk_fell(p);
         }
-        self.settle_after_rise(p, cclk_fell, given);
+        self.settle_after_rise(stepping, p, cclk_fell, given);
 
         // the falling edge: /CASAD takes /RAS and U709 the video's /CAS; READY is set, or
         // kept while /RAS is low
@@ -1965,7 +2419,857 @@ impl<V: GaKind> Ga<V> {
         self.clocks = rise & !clocks::LATE
             | (rise & (clocks::RAS_N | clocks::VIDEO_CAS)) << 1
             | if ready { clocks::READY } else { 0 };
-        self.settle_after_fall();
+        if !S::SHORTCUTS {
+            self.settle_after_fall();
+        }
+    }
+}
+
+/// The chip without its picture: what a board runs when the picture is made a character at a
+/// time (the board stepped at the precision of a NOP, see `bemu_core`'s `Precision::Nop`).
+///
+/// Everything the Z80 can see and everything the monitor's sync is made of is the chip's own
+/// logic, period by period, in the functions the full chip uses: the sequencer and its
+/// clocks, the registers, the interrupt counter and its acknowledge, the counts of the HSYNC
+/// and of the lines after the VSYNC, the mode taken at the HSYNC's end, the black of the
+/// syncs. What is left out is what only the pixels read: the shift register and the video
+/// control (sheets 10 and 11), the colour's flip-flops (sheets 13 and 18), /CAS and the
+/// buffer it clocks (sheets 7 and 9). None of it is read by what is kept.
+///
+/// The picture is then made of the characters the board gives ([`Ga::shortcut_character`]): the two
+/// bytes of a character, 16 ticks of pens at a time, each given its colour by the inks of its
+/// own tick, each byte with the DISPEN of its half of the character (the one a write to the
+/// CRTC leaves it with before the chip takes the byte: [`Ga::shortcut_bytes_again`]). A mode
+/// taken while a byte is displayed is another matter ([`Ga::shortcut_mode_taken`]); what is
+/// not followed is a write to the CRTC that moves its address inside a character.
+impl<V: GaKind> Ga<V> {
+    /// One period on the board without the pixels (see above): [`Chip::execute_tick`] for
+    /// the rest of the chip.
+    ///
+    /// `drive`: the output pins are written. The board reads the chip's outputs from its state
+    /// (`GaLike`'s `ga_cclk` and the others, which are what [`Self::drive_outputs`] writes): the
+    /// pins themselves only have to be right where the machine's state is looked at, at the end
+    /// of an instruction. A period that is not the last of one leaves them as they are.
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    pub fn shortcut_tick_without_pixels(&mut self, permit: Shortcuts, drive: bool) {
+        // (a mode taken inside the display: the only event of the chip's logic the characters
+        // given have to hear of. To be read where the monitor's HSYNC ends, once the chip is
+        // no longer clocked on every tick.)
+        let mode = self.shown_mode;
+        self.clock_with(permit);
+        if self.shown_mode != mode {
+            self.shortcut_mode_taken(permit, mode);
+        }
+        if drive {
+            self.drive_outputs();
+        }
+        self.save_pins_state();
+    }
+
+    /// The colour of this period, of the characters given: the pen of the period takes its
+    /// colour from the inks as they are now, kept for the pixel, then the time the chip's own
+    /// colours take.
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline(always)]
+    fn shortcut_colour_of_period(&mut self, permit: Shortcuts, plus_tick: bool) -> u8 {
+        // (the CPC+: its video's tick first, as on the ticks; `plus_tick` false where nothing
+        // is on its way in it, see `AsicVideo::on_its_way`)
+        if plus_tick {
+            if let Some(plus) = self.plus.get_mut() {
+                plus.shortcut_tick(permit);
+            }
+        }
+        let characters = &mut self.characters;
+        let at = usize::from(characters.at & 63);
+        characters.at = characters.at.wrapping_add(1);
+        let pen = std::mem::replace(&mut characters.pens[at], NO_PEN);
+        if let Some(plus) = self.plus.get_mut() {
+            // (the CPC+: a palette entry, which its video colours as it goes out)
+            characters.colour = plus.shortcut_entry(permit, pen, at);
+        } else if pen == NO_PEN {
+            // (no character given for this period: the chip was just powered, or its picture
+            // was made on the ticks until now)
+            characters.colour = self.border;
+        } else if pen & SAME_PIXEL == 0 {
+            characters.colour = if pen == BORDER_PEN {
+                self.border
+            } else if V::INKS_LATE {
+                // (those of a period before, see `GaKind::INKS_LATE`)
+                self.inks_late[usize::from(pen & 15)]
+            } else {
+                self.inks[usize::from(pen & 15)]
+            };
+        }
+        if V::INKS_LATE {
+            self.inks_late = self.inks;
+        }
+        characters.colours = characters.colours << 8 | u128::from(characters.colour);
+        (characters.colours >> (8 * Self::SHORTCUT_INK_TICKS)) as u8
+    }
+
+    /// The ticks from a pen of the characters given taking its colour to that colour on the
+    /// RGB pins: the chip's own (see [`INK_TICKS`]: 9 on the 40010, 8 on the 40007 and 40008,
+    /// whose pixels run a period late); on the CPC+, whose pens take the sprite in front of
+    /// them then, [`PLUS_SPRITE_LEAD_TICKS`]. The characters are given as many ticks later
+    /// than [`INK_TICKS`] says, see [`Self::shortcut_character`].
+    const SHORTCUT_INK_TICKS: usize = if <V::Plus as PlusPart>::PLUS {
+        PLUS_SPRITE_LEAD_TICKS
+    } else {
+        V::COLOUR_TICKS + COLOUR_FLIP_FLOP_TICKS
+    };
+
+    /// Whether a period leaves the chip's sync and interrupt outputs as they are, with `hsync`
+    /// and `vsync` on its pins: the two are the levels it had, each has gone through the
+    /// histories of [`Outputs`] (as the level of /INT and the black of the lines after a
+    /// VSYNC), there is no I/O request and no acknowledge, and the monitor's HSYNC stays as it
+    /// is: out of an HSYNC, or in one whose next CCLK does not move it. Only the sequencer,
+    /// what the Z80's memory cycles move, the count of CCLKs in the HSYNC and the colours then
+    /// change, which is what [`Self::shortcut_half`] then does in one step.
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline(always)]
+    pub fn shortcut_is_steady(&self, _permit: Shortcuts, hsync: bool, vsync: bool) -> bool {
+        let p = self.inputs();
+        let out = &self.out;
+        let lines = self.vcount & 0b11100 != 0b11100;
+        let monitor = self.hcount & 4 != 0;
+        // (the monitor's HSYNC is the third bit of the count, and the fourth ends it)
+        let count_keeps_it = if hsync {
+            (hcount_after_cclk(self.hcount) ^ self.hcount) & 0b1100 == 0
+        } else {
+            self.hcount == 0
+        };
+        // (the CPC+: no interrupt waits for its line's end)
+        let waits = self.plus.get().is_some_and(|plus| plus.interrupt_wait > 0);
+        (hsync == p.hsync())
+            & (vsync == p.vsync())
+            & p.iorq_n()
+            & !waits
+            & !self.int_ack
+            & !self.irq_reset
+            & !self.vsync_rose
+            & count_keeps_it
+            & (self.mode_sync != monitor)
+            & (out.hsync == if hsync { u32::MAX } else { 0 })
+            & (out.monitor == if monitor { 0xff } else { 0 })
+            & (out.early == 0)
+            & (out.pins == u8::from(hsync) * 0b011 | u8::from(vsync) << 2)
+            & (out.int == if self.int_n { 0xff } else { 0 })
+            & (out.vblank == if lines { u32::MAX } else { 0 })
+    }
+
+    /// Two periods of the chip, the ones that follow a move of the Z80's pins (which the board
+    /// has put on the chip's): the `first` two of a quarter of a microsecond, after the Z80's
+    /// T-state, or its last two, after the fall of the Z80's clock. The CRTC's HSYNC and VSYNC
+    /// are the ones on the chip's pins already, and no I/O request is on the Z80's. The
+    /// `character` the board gives is taken between the two (see [`Self::shortcut_character`]).
+    ///
+    /// Where the chip [`Self::shortcut_is_steady`] they are one step:
+    ///
+    /// - what the Z80's pins move at once ([`Self::inputs_moved`]);
+    /// - the sequencer, two periods on, and its flip-flops, which are a function of the period
+    ///   ([`Self::CLOCKS`]); /M1 taken at the rise of /PHI, which is in the first two; what
+    ///   the fall of CCLK clocks, where it falls;
+    /// - the colour of each of the two periods.
+    ///
+    /// The histories of the outputs are left alone then: they are made of one level. Where a
+    /// sync is on its way through them, the two periods are two
+    /// [`Self::shortcut_tick_without_pixels`].
+    ///
+    /// The output pins are not written (see [`Self::shortcut_drive`]). Given back: what the
+    /// chip shows and the syncs it sends before each of the two periods (a tick's output), and
+    /// its /INT pin between the two.
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline(always)]
+    pub fn shortcut_half(&mut self, permit: Shortcuts, first: bool,
+        character: Option<((Option<u8>, Option<u8>), (u16, u16))>,
+    ) -> ([(RgbLevels, (bool, bool)); 2], bool) {
+        // (/PHI rises on the second period of a quarter; CCLK falls on period 10)
+        const {
+            let mut period = 0;
+            while period < 16 {
+                let rises = Self::CLOCKS[(period + 1) & 15] & clocks::PHI_N != 0
+                    && Self::CLOCKS[period] & clocks::PHI_N == 0;
+                assert!(rises == (period % 4 == 2));
+                assert!((Self::EDGES[period] & EDGE_CCLK_FELL != 0) == (period == 10));
+                period += 1;
+            }
+        };
+        debug_assert!(!self.settles_whole());
+        debug_assert_eq!(self.period % 4, if first { 1 } else { 3 });
+        debug_assert_eq!(self.clocks, Self::CLOCKS[usize::from(self.period)]);
+        let p = self.inputs();
+        if !self.shortcut_is_steady(permit, p.hsync(), p.vsync()) {
+            let before = (self.rgb_levels(), self.monitor_sync());
+            self.shortcut_tick_without_pixels(permit, false);
+            let between = (self.rgb_levels(), self.monitor_sync());
+            let int_n = self.int_pin_n();
+            if let Some((bytes, beam)) = character {
+                self.shortcut_character(permit, bytes, beam);
+            }
+            self.shortcut_tick_without_pixels(permit, false);
+            return ([before, between], int_n);
+        }
+        let mode = self.shown_mode;
+        self.inputs_moved();
+        self.pins.0 = self.pins.1;
+        if first {
+            self.m1_seen = p.m1_n();
+            if self.period == 9 {
+                // the fall of CCLK (see `clock_edges`): a CCLK more in an HSYNC, which leaves
+                // the monitor's HSYNC where it is (see `shortcut_is_steady`)
+                self.cclk_fell(p);
+                self.settle_hsync_count(p);
+            }
+        }
+        self.irq_reset = false;
+        self.period = (self.period + 2) & 15;
+        self.clocks = Self::CLOCKS[usize::from(self.period)];
+        debug_assert_eq!(self.shown_mode, mode, "no mode is taken while the chip is steady");
+
+        let black = self.is_black();
+        let sync = self.monitor_sync();
+        let before = (self.rgb_levels(), sync);
+        let colour = self.shortcut_colour_of_period(permit, true);
+        self.shortcut_show(permit, Self::shown_of(colour, black));
+        let between = (self.rgb_levels(), sync);
+        if let Some((bytes, beam)) = character {
+            self.shortcut_character(permit, bytes, beam);
+        }
+        let colour = self.shortcut_colour_of_period(permit, true);
+        self.shortcut_show(permit, Self::shown_of(colour, black));
+        ([before, between], self.int_pin_n())
+    }
+
+    /// What goes out from this period on (`None`: black), the period's colour once made. The
+    /// CPC+: a palette entry.
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline(always)]
+    fn shortcut_show(&mut self, _permit: Shortcuts, shown: Option<u8>) {
+        self.out.shown = shown;
+        if let Some(plus) = self.plus.get_mut() {
+            plus.shown = shown;
+        }
+    }
+
+    /// The levels on the RGB pins for what goes out: [`Self::levels_of`], and on the CPC+ the
+    /// colour its palette shows the entry with now.
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline(always)]
+    fn shortcut_levels(&self, _permit: Shortcuts, shown: Option<u8>) -> RgbLevels {
+        match (shown, self.plus.get()) {
+            (Some(entry), Some(plus)) => plus.video.rgb(usize::from(entry & 31)),
+            _ => Self::levels_of(shown),
+        }
+    }
+
+    /// Two periods of a chip that [`Self::shortcut_is_steady`], nothing of it looked at
+    /// meanwhile: the sequencer and its flip-flops, and what the fall of CCLK clocks where it
+    /// falls (the `first` two periods of the quarter that starts on period 9). The same two
+    /// periods as [`Self::shortcut_half`], less what the board then does once for all the
+    /// periods that passed: the Z80's pins ([`Self::shortcut_inputs_settled`]) and the colours
+    /// ([`Self::shortcut_row`]).
+    ///
+    /// A chip that is steady before a fall of CCLK stays so until the next one: only that
+    /// fall moves what the steadiness is made of.
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline(always)]
+    pub fn shortcut_steady_half(&mut self, permit: Shortcuts, first: bool) {
+        debug_assert!(!self.settles_whole());
+        debug_assert_eq!(self.period % 4, if first { 1 } else { 3 });
+        if first && self.period == 9 {
+            let p = self.inputs();
+            debug_assert!(self.shortcut_is_steady(permit, p.hsync(), p.vsync()));
+            let mode = self.shown_mode;
+            self.cclk_fell(p);
+            self.settle_hsync_count(p);
+            debug_assert_eq!(self.shown_mode, mode, "no mode is taken while the chip is steady");
+        }
+        self.period = (self.period + 2) & 15;
+        self.clocks = Self::CLOCKS[usize::from(self.period)];
+    }
+
+    /// Whether the chip is steady with the CRTC's lines it has on its pins (see
+    /// [`Self::shortcut_is_steady`]).
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline(always)]
+    pub fn shortcut_is_steady_now(&self, permit: Shortcuts) -> bool {
+        let p = self.inputs();
+        self.shortcut_is_steady(permit, p.hsync(), p.vsync())
+    }
+
+    /// What the chip shows on `periods` ticks in a row, the periods of
+    /// [`Self::shortcut_steady_half`] whose colours were left to do: the output of each tick
+    /// (what the chip showed before it), written in `row`, and the syncs it sends through them.
+    /// No sequencer and no pixel chain here: the pens of the characters given, each with its
+    /// ink, one after the other.
+    ///
+    /// True when the ticks all show the same thing (`row[0]`, the only one written then): the
+    /// border, the black of a blanking, the paper of a text screen. It is found without going
+    /// through the pens one by one, see [`Self::shortcut_one_colour`].
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline(always)]
+    pub fn shortcut_row(
+        &mut self,
+        permit: Shortcuts,
+        periods: usize,
+        row: &mut [RgbLevels; 16],
+    ) -> (bool, (bool, bool)) {
+        debug_assert!((1..=16).contains(&periods));
+        // (one level while the chip is steady)
+        let black = self.is_black();
+        let mut shown = self.out.shown;
+        // (the CPC+: a write on its way to the palette, or a CPU access to the ASIC's sprite
+        // read, lands on one of these ticks)
+        let lands = self.plus.get().is_some_and(|plus| plus.video.on_its_way());
+        if lands {
+            for slot in &mut row[..periods] {
+                *slot = self.shortcut_levels(permit, shown);
+                let colour = self.shortcut_colour_of_period(permit, true);
+                shown = Self::shown_of(colour, black);
+                self.shortcut_show(permit, shown);
+            }
+            return (false, self.monitor_sync());
+        }
+        if let Some(colour) = self.shortcut_one_colour(permit, periods) {
+            let now = Self::shown_of(colour, black);
+            self.shortcut_show(permit, now);
+            if now == shown {
+                row[0] = self.shortcut_levels(permit, now);
+                return (true, self.monitor_sync());
+            }
+            row[0] = self.shortcut_levels(permit, shown);
+            row[1..periods].fill(self.shortcut_levels(permit, now));
+            return (false, self.monitor_sync());
+        }
+        for slot in &mut row[..periods] {
+            *slot = self.shortcut_levels(permit, shown);
+            let colour = self.shortcut_colour_of_period(permit, false);
+            shown = Self::shown_of(colour, black);
+        }
+        self.shortcut_show(permit, shown);
+        (false, self.monitor_sync())
+    }
+
+    /// The colour of the next `periods` ticks of the characters given, when it is one colour
+    /// through them and through the ticks its predecessors still take to the pins: their pens
+    /// are one pen (or the border), with a colour that is already the one on its way out. The
+    /// characters are then as [`Self::shortcut_colour_of_period`] leaves them after as many
+    /// calls, each of which gives this colour. `None`: nothing was done.
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline(always)]
+    fn shortcut_one_colour(&mut self, _permit: Shortcuts, periods: usize) -> Option<u8> {
+        const ONES: u128 = u128::from_ne_bytes([1; 16]);
+        // (an ink written a period ago has not reached the colours: a period at a time)
+        if V::INKS_LATE && self.inks_late != self.inks {
+            return None;
+        }
+        // (the CPC+: a sprite may be in front of any of them)
+        if self.plus.get().is_some_and(|plus| plus.video.sprites_shown()) {
+            return None;
+        }
+        let characters = &mut self.characters;
+        let at = usize::from(characters.at & 63);
+        // (the 16 pens from `at`, the first in the low byte: read at once where the ring does
+        // not wrap under them)
+        let wraps = at > 48;
+        let ahead: [u8; 16] = if wraps {
+            std::array::from_fn(|tick| characters.pens[(at + tick) & 63])
+        } else {
+            characters.pens[at..at + 16].try_into().expect("16 pens")
+        };
+        let ahead = u128::from_le_bytes(ahead);
+        let wanted = if periods == 16 { u128::MAX } else { (1 << (8 * periods)) - 1 };
+        let first = ahead as u8;
+        // (one pen through them, in the same pixel or not; or no pen at all: `NO_PEN` is no pen
+        // with the flag)
+        if (ahead ^ ONES * u128::from(first)) & (ONES * u128::from(!SAME_PIXEL)) & wanted != 0 {
+            return None;
+        }
+        let colour = if <V::Plus as PlusPart>::PLUS {
+            if first == NO_PEN { BORDER_PEN } else { first & 31 }
+        } else if first == NO_PEN || first & !SAME_PIXEL == BORDER_PEN {
+            self.border
+        } else {
+            self.inks[usize::from(first & 15)]
+        };
+        // (a row that starts inside a pixel: the pixel keeps the colour it took, which has to
+        // be this one)
+        if first & SAME_PIXEL != 0 && first != NO_PEN && characters.colour != colour {
+            return None;
+        }
+        // (the colours on their way to the pins: the same one)
+        let on_their_way = (1u128 << (8 * Self::SHORTCUT_INK_TICKS)) - 1;
+        let one = ONES * u128::from(colour);
+        if (characters.colours ^ one) & on_their_way != 0 {
+            return None;
+        }
+        let taken = (ahead | wanted).to_le_bytes();
+        if wraps {
+            for (tick, pen) in taken.into_iter().enumerate() {
+                characters.pens[(at + tick) & 63] = pen;
+            }
+        } else {
+            characters.pens[at..at + 16].copy_from_slice(&taken);
+        }
+        characters.at = characters.at.wrapping_add(periods as u8);
+        characters.colour = colour;
+        characters.colours = if periods == 16 {
+            one
+        } else {
+            characters.colours << (8 * periods) | one & wanted
+        };
+        Some(colour)
+    }
+
+    /// The Z80's pins the board has just put on the chip's, after periods of
+    /// [`Self::shortcut_steady_half`] that did not look at them: /M1 as the last rise of /PHI
+    /// took it (the Z80's pins move with its T-state, before that rise), and no pin left to
+    /// react to. (What these pins move for the pixels alone, /CAS and the refresh it leaves
+    /// out, is not followed: see [`Self::without_pixels`].)
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline(always)]
+    pub fn shortcut_inputs_settled(&mut self, _permit: Shortcuts) {
+        self.m1_seen = self.inputs().m1_n();
+        self.pins.0 = self.pins.1;
+    }
+
+    /// The Z80's clock and READY as the period before this one had them (the board's wires:
+    /// what the Z80's pins were given a tick ago).
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline(always)]
+    pub fn shortcut_clocks_a_period_ago(&self, _permit: Shortcuts) -> (bool, bool) {
+        let clocks = Self::CLOCKS[usize::from(self.period + 15) & 15];
+        (clocks & clocks::PHI_N == 0, clocks & clocks::READY != 0)
+    }
+
+    // An output pin worked out of the chip's state, which is what the pin is driven from once
+    // the chip was clocked (`Self::drive_outputs` checks it): for the board that does not have
+    // the pins written on every period. The ticks read the pins, and cannot ask these.
+
+    /// The CCLK pin (see above).
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline(always)]
+    pub(crate) fn shortcut_cclk(&self, _permit: Shortcuts) -> bool {
+        self.cclk()
+    }
+
+    /// The PHI pin (see above).
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline(always)]
+    pub(crate) fn shortcut_phi(&self, _permit: Shortcuts) -> bool {
+        self.phi()
+    }
+
+    /// The READY pin (see above).
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline(always)]
+    pub(crate) fn shortcut_ready(&self, _permit: Shortcuts) -> bool {
+        self.ready()
+    }
+
+    /// The /INT pin (see above).
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline(always)]
+    pub(crate) fn shortcut_int_pin_n(&self, _permit: Shortcuts) -> bool {
+        self.int_pin_n()
+    }
+
+    /// The /MWE pin (see above).
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline(always)]
+    pub(crate) fn shortcut_mwe_n(&self, _permit: Shortcuts) -> bool {
+        self.mwe_n()
+    }
+
+    /// The /244E pin (see above).
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline(always)]
+    pub(crate) fn shortcut_e244_n(&self, _permit: Shortcuts) -> bool {
+        self.e244_n()
+    }
+
+    /// The /ROMEN and /RAMRD pins (see above).
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline(always)]
+    pub(crate) fn shortcut_memory_pins(&self, _permit: Shortcuts) -> (bool, bool) {
+        self.memory_pins()
+    }
+
+    /// /244E as the period before this one would have driven it: the 74LS244 the board has
+    /// on the bus by it. (The ticks read the pin, written on every period.)
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline(always)]
+    fn shortcut_e244_of_last_period(&self, _permit: Shortcuts) -> bool {
+        self.s(2) && self.s(3) && !Inputs(self.pins.0).iorq_n()
+    }
+
+    /// The output pins written after periods that left them alone
+    /// ([`Self::shortcut_half`]), the CRTC's lines being on the chip's pins: the chip
+    /// is then as a period of [`Self::shortcut_tick_without_pixels`] leaves it.
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    pub fn shortcut_drive(&mut self, _permit: Shortcuts) {
+        self.drive_outputs();
+        self.save_pins_state();
+    }
+
+    /// The chip with what only its pixels read put to rest: two chips that ran the same
+    /// program, one with [`Self::shortcut_tick_without_pixels`], are then equal (what the tests of
+    /// that function compare).
+    pub fn without_pixels(&self) -> Self {
+        let mut chip = self.clone();
+        // sheets 7 and 9: /CAS and the buffer; 10, 11, 13 and 18: the pixels
+        chip.cpu_cas_wait = false;
+        chip.not_refresh = false;
+        chip.cas_n = true;
+        chip.buffer_clock = false;
+        chip.video = 0;
+        chip.dispen = false;
+        chip.pixel_mode = 0;
+        chip.inks_late = [0; 16];
+        chip.control = 0;
+        chip.shifter = 0;
+        chip.colour = 0;
+        chip.shown_colour = None;
+        chip.loaded_colour = 0;
+        chip.out.colours = 0;
+        chip.out.cas_n = true;
+        chip.out.fetch = None;
+        chip.out.shown = None;
+        chip.characters = Characters::default();
+        chip.plus.without_pixels();
+        // (the bus on the RAM's side, and the /CAS pin)
+        let pixels = 0xff * GaPin::D0 as u64 | GaPin::Neg_CAS as u64;
+        chip.pins.0 &= !pixels;
+        chip.pins.1 &= !pixels;
+        chip
+    }
+
+    /// Whether the picture made a character at a time keeps the detail of the ticks where a
+    /// character at a time does not give it: the 16 MHz of the chip's own pixels then run
+    /// for the ticks that need them, and only there (a mode taken inside the display, see
+    /// [`Self::shortcut_mode_taken`]). What a board set to follow the ticks wherever its
+    /// short cuts do not asks for; one stepped at the precision of a NOP does not.
+    pub fn keep_detail(&mut self, detail: bool) {
+        self.characters.detail = detail;
+    }
+
+    /// The chip was clocked with its pixels until now (a machine just built, the first
+    /// instruction after a reset, a board that was on the ticks), and is given its picture a
+    /// character at a time from the next tick on: what is on its way in it goes out as it
+    /// would have.
+    ///
+    /// - The colours in its flip-flops, on the ticks they would be on the RGB pins: the
+    ///   colour decoded on a period goes out [`GaKind::COLOUR_TICKS`] and one after it; a pen
+    ///   taken here, a period sooner (see [`INK_TICKS`]).
+    /// - The bytes it holds, as pens: its video control and its shift register (sheets 10, 11
+    ///   and 13: [`Self::pixels_clocked`]) are run from where they stand until the next
+    ///   character given starts (`until_given` ticks from now, then as
+    ///   [`Self::shortcut_character`] places it). A load takes the video buffer, or a byte of
+    ///   `last`: the character the board would have given last, where the CRTC still stands
+    ///   on it and the chip has not fetched it whole (`None` once the CRTC has counted: the
+    ///   chip then holds all of it).
+    ///
+    /// (The CPC+: palette entries, on their way through its video's own ring; its picture is
+    /// the border until the next character given.)
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    pub fn shortcut_take_over(
+        &mut self,
+        _permit: Shortcuts,
+        last: Option<(Option<u8>, Option<u8>)>,
+        until_given: usize,
+    ) {
+        let at = usize::from(self.characters.at & 63);
+        self.characters =
+            Characters { at: at as u8, detail: self.characters.detail, ..Characters::default() };
+        if <V::Plus as PlusPart>::PLUS {
+            return;
+        }
+        let next = at + until_given + CHARACTER_TICKS + (INK_TICKS - Self::SHORTCUT_INK_TICKS);
+        if let Some(bytes) = last {
+            // (given a character before the next one)
+            let start = ((next + 48) & 63) as u8;
+            self.characters.given[0] = Given { start, bytes, mode: self.shown_mode & 3 };
+            self.characters.next = 1;
+        }
+        let mut colours = u128::from_ne_bytes([NO_COLOUR; 16]) << (8 * (V::COLOUR_TICKS + 2));
+        colours |= (u128::from(self.out.colours) & ((1 << (8 * V::COLOUR_TICKS)) - 1)) << 16;
+        colours |= u128::from(self.colour) << 8;
+        let shown = self.shown_mode & 3;
+        let mut pixels = (self.control, self.shifter, BORDER_PEN);
+        // (the clock of a period decodes the pen that takes its colour here a tick sooner)
+        for clock in 0..=next - at {
+            let period = (usize::from(self.period) + clock) & 15;
+            // (a period late on the 40007 and 40008, see `GaKind::MODE_LATE`)
+            let mode = if V::MODE_LATE && clock == 0 { self.pixel_mode & 3 } else { shown };
+            let (characters, buffer) = (&self.characters, (self.video, self.dispen));
+            let taken = Self::pixels_clocked(&mut pixels, period, mode, shown, || {
+                characters.buffered_for((at + clock + 1) & 63).unwrap_or(buffer)
+            });
+            match clock.checked_sub(1) {
+                // (this period's: the colour it makes, sheet 13)
+                None => {
+                    let inks = if V::INKS_LATE { &self.inks_late } else { &self.inks };
+                    let decoded = if taken & SAME_PIXEL != 0 {
+                        self.colour
+                    } else if taken == BORDER_PEN {
+                        self.border
+                    } else {
+                        inks[usize::from(taken & 15)]
+                    };
+                    self.characters.colours = colours | u128::from(decoded);
+                    self.characters.colour = decoded;
+                }
+                Some(tick) => self.characters.pens[(at + tick) & 63] = taken,
+            }
+        }
+    }
+
+    /// A character of the picture for [`Self::shortcut_tick_without_pixels`]: the two bytes the CRTC
+    /// addresses, each `None` where the CRTC's DISPEN is low as it is fetched (the border: a
+    /// CRTC 0 or 2 lowers it for one byte of a character on some lines), in the mode the chip
+    /// shows. Its 16 ticks of pens take their colours from [`CHARACTER_TICKS`] later on.
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    ///
+    /// `beam`: where the character's first pixel is for the CPC+'s sprites (see
+    /// `AsicVideo::beam_position`); its pens are then the palette entries its video shows (see
+    /// [`PlusVideo::shortcut_character`]).
+    pub fn shortcut_character(
+        &mut self,
+        permit: Shortcuts,
+        bytes: (Option<u8>, Option<u8>),
+        beam: (u16, u16),
+    ) {
+        let mode = usize::from(self.shown_mode & 3);
+        // (the chip's own path shows mode 2 a tick sooner than the others, its border too: the
+        // video control reads the mode, see `CONTROL`)
+        let sooner = if <V::Plus as PlusPart>::PLUS { PLUS_CHARACTER_SOONER } else { usize::from(mode == 2) };
+        let start = usize::from(self.characters.at) + CHARACTER_TICKS - sooner
+            // (the pens take their colour as many ticks later as it takes less to go out)
+            + (INK_TICKS - Self::SHORTCUT_INK_TICKS);
+        // (the tick mode 2 was sooner by, when the mode is another one now: the pixel before it
+        // lasts until this character)
+        let pens = &mut self.characters.pens;
+        let (before, last) = ((start + 63) & 63, (start + 62) & 63);
+        if pens[before] == NO_PEN && pens[last] != NO_PEN {
+            pens[before] = pens[last] | SAME_PIXEL;
+        }
+        let mut given = [0; 16];
+        for (tick, slot) in given.iter_mut().enumerate() {
+            *slot = given_pen(if tick < 8 { bytes.0 } else { bytes.1 }, mode, tick & 7);
+        }
+        if let Some(plus) = self.plus.get_mut() {
+            plus.shortcut_character(permit, &mut given, start, beam);
+        }
+        for (tick, pen) in given.into_iter().enumerate() {
+            self.characters.pens[(start + tick) & 63] = pen;
+        }
+        // (kept for a mode taken while these pens are on their way)
+        let next = usize::from(self.characters.next);
+        let start = ((start + sooner) & 63) as u8;
+        self.characters.given[next & 3] = Given { start, bytes, mode: mode as u8 };
+        self.characters.next = self.characters.next.wrapping_add(1);
+    }
+
+    /// The CRTC's DISPEN moved after the last character was given, before the chip's video
+    /// buffer took the byte of one of its halves or of both (`halves`; see [`BUFFER_TICKS`]):
+    /// a write of the Z80 to the CRTC does it, as an R0 that no longer names the character
+    /// the chip stands on. These halves are given again, `bytes` as they are now. Their pens
+    /// have not taken their colour.
+    ///
+    /// (Not on the CPC+, whose pens are what its video made of them.)
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[cold]
+    pub fn shortcut_bytes_again(
+        &mut self,
+        _permit: Shortcuts,
+        bytes: (Option<u8>, Option<u8>),
+        halves: (bool, bool),
+    ) {
+        if <V::Plus as PlusPart>::PLUS {
+            return;
+        }
+        let last = usize::from(self.characters.next.wrapping_sub(1)) & 3;
+        let given = &mut self.characters.given[last];
+        if given.start >= 64 {
+            return;
+        }
+        if halves.0 {
+            given.bytes.0 = bytes.0;
+        }
+        if halves.1 {
+            given.bytes.1 = bytes.1;
+        }
+        let (bytes, mode) = (given.bytes, usize::from(given.mode & 3));
+        // (mode 2 has its pens a tick sooner)
+        let start = usize::from(given.start) + 64 - usize::from(mode == 2);
+        for tick in 0..16 {
+            let (byte, again) = if tick < 8 { (bytes.0, halves.0) } else { (bytes.1, halves.1) };
+            if again {
+                self.characters.pens[(start + tick) & 63] = given_pen(byte, mode, tick & 7);
+            }
+        }
+    }
+
+    /// The mode was taken on this tick (an HSYNC has ended) while pens are on their way: an
+    /// HSYNC inside the display. The chip decodes its shift register in the mode it shows on
+    /// each tick, and shifts it at that mode's rate: the pens that have not gone out are made
+    /// again, from the mode shown until now (`old`).
+    ///
+    /// - A character at a time ([`Self::pens_decoded_again`]): each pen looked up again in
+    ///   the new mode, its byte shifted at the old rate, then at the new one. Nothing is
+    ///   clocked. What Camembert Meeting 4, DSC 4 or Madness need; not the pixel or two
+    ///   where the chip's video control is between two rates (Horny Bytes Lovers, Scroll
+    ///   Factory), nor a mode 2 taken or left inside a pixel.
+    /// - With the detail kept ([`Self::keep_detail`]): by the chip's own video control and
+    ///   shift register, clocked over the bytes on their way
+    ///   ([`Self::pens_through_a_mode_taken`]). The picture of the ticks.
+    ///
+    /// (Not on the CPC+, whose pens are what its video made of them: the mode is the next
+    /// character's.)
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[cold]
+    fn shortcut_mode_taken(&mut self, _permit: Shortcuts, old: u8) {
+        if <V::Plus as PlusPart>::PLUS {
+            return;
+        }
+        if !self.characters.detail {
+            self.pens_decoded_again();
+            return;
+        }
+        // (the HSYNC's fall ends the monitor's HSYNC as the inputs settle, before the pixels'
+        // clock; the count of CCLKs ends it after it, see `clock_edges`)
+        let first = usize::from(self.inputs().hsync());
+        let last = self.pens_through_a_mode_taken(old, first);
+        // the pens that took their colour on the tick before and on this one are decoded by
+        // the chip's own path a tick later than they are taken here (see `INK_TICKS`): in the
+        // mode just taken, where it was by then. Their colours are on their way: made again.
+        let decoded_from = first + usize::from(V::MODE_LATE);
+        for (tick, pen) in last.into_iter().enumerate().skip(decoded_from) {
+            let place = 8 * (1 - tick);
+            let colours = self.characters.colours;
+            let before = (colours >> (place + 8)) as u8;
+            if (colours >> place) as u8 == NO_COLOUR {
+                continue;
+            }
+            let colour = if pen & SAME_PIXEL != 0 && before != NO_COLOUR {
+                before
+            } else if pen & 0x7f == BORDER_PEN {
+                self.border
+            } else {
+                self.inks[usize::from(pen & 15)]
+            };
+            self.characters.colours = colours & !(0xff << place) | u128::from(colour) << place;
+        }
+        self.characters.colour = self.characters.colours as u8;
+    }
+
+    /// The pens of the characters given that have not gone out, each decoded again in the mode
+    /// the chip shows now ([`Characters::decoded_again`]): no clock of the chip is run.
+    ///
+    /// The pens that took their colour on the tick before and on this one are decoded by the
+    /// chip's own path a tick later than they are taken here (see [`INK_TICKS`]), in the mode
+    /// just taken (one pen less where the mode the pixels are decoded in is a period late,
+    /// see [`GaKind::MODE_LATE`]). Their colours are on their way: made again.
+    fn pens_decoded_again(&mut self) {
+        let mode = usize::from(self.shown_mode & 3);
+        let at = usize::from(self.characters.at);
+        let mut changed_at = None;
+        let back = 2 - usize::from(V::MODE_LATE);
+        let mut colour = (self.characters.colours >> (8 * back)) as u8;
+        for back in (1..=back).rev() {
+            if (self.characters.colours >> (8 * (back - 1))) as u8 == NO_COLOUR {
+                changed_at = None;
+                continue;
+            }
+            let index = (at + 64 - back) & 63;
+            let pen = self.characters.decoded_again(index, mode, V::SHIFTED_IN, &mut changed_at);
+            if pen & SAME_PIXEL == 0 || colour == NO_COLOUR {
+                colour = if pen & 0x7f == BORDER_PEN {
+                    self.border
+                } else {
+                    self.inks[usize::from(pen & 15)]
+                };
+            }
+            let place = 8 * (back - 1);
+            self.characters.colours =
+                self.characters.colours & !(0xff << place) | u128::from(colour) << place;
+            self.characters.colour = colour;
+        }
+        for index in at..at + 32 {
+            let index = index & 63;
+            if self.characters.pens[index] == NO_PEN {
+                break;
+            }
+            self.characters.pens[index] =
+                self.characters.decoded_again(index, mode, V::SHIFTED_IN, &mut changed_at);
+        }
+    }
+
+    /// The pens of the characters given that have not gone out, made again as the chip makes
+    /// them when the mode it shows goes from `old` to the one it shows now: its video control
+    /// and its shift register (sheets 10, 11 and 13, the functions [`Self::clock_pixels`]
+    /// uses), clocked over the bytes given from two characters back, a load bringing them to
+    /// what the chip's own would be. The byte in the register is then decoded in the new
+    /// mode from where it stands, and shifted at the new rate from where the control says.
+    ///
+    /// `first`: the first of the pixels' clocks that finds the new mode, 0 for this period's,
+    /// 1 for the next. The chip decodes a pen a tick after it takes its colour here (see
+    /// [`INK_TICKS`]), two ticks after the clock that loads its byte in modes 0, 1 and 3.
+    ///
+    /// The pens still to take their colour are written; those of the tick before and of this
+    /// one, which have taken theirs, are returned.
+    fn pens_through_a_mode_taken(&mut self, old: u8, first: usize) -> [u8; 2] {
+        // (the clocks before this period's: two characters)
+        const BACK: usize = 32;
+        const { assert!(BACK % 16 == 0) };
+        let new = self.shown_mode & 3;
+        let at = usize::from(self.characters.at);
+        let pens = &self.characters.pens;
+        let ahead = (0..32).take_while(|ahead| pens[(at + ahead) & 63] != NO_PEN).count();
+        let mut pixels = (0, 0, BORDER_PEN);
+        let mut last = [NO_PEN; 2];
+        for clock in 0..BACK + 2 + ahead {
+            // (the sequencer is on the period after this one's; BACK is whole characters)
+            let period = (usize::from(self.period) + 15 + clock) & 15;
+            let shown = if clock < BACK + first { old } else { new };
+            // (a period late on the 40007 and 40008, see `GaKind::MODE_LATE`)
+            let mode = if V::MODE_LATE && clock == BACK + first { old } else { shown } & 3;
+            let characters = &self.characters;
+            let taken = Self::pixels_clocked(&mut pixels, period, mode, shown, || {
+                characters.buffered_for((at + 64 + clock - BACK) & 63).unwrap_or((0, false))
+            });
+            match clock.checked_sub(BACK) {
+                None => {}
+                Some(tick @ 0..2) => last[tick] = taken,
+                Some(tick) => self.characters.pens[(at + tick - 2) & 63] = taken,
+            }
+        }
+        last
     }
 }
 
@@ -1995,7 +3299,7 @@ impl<V: GaKind> Chip for Ga<V> {
     }
 
     fn execute_tick(&mut self) {
-        self.clock_with();
+        self.clock_with(OnTheTicks);
         self.drive_outputs();
         self.save_pins_state();
     }

@@ -1,0 +1,35 @@
+; Bubble Bobble (Firebird, 1987), played from its disc: the trainer's menu (a normal game, the first round, Bubble 1), the loading picture, the credits (fire, held: the page polls it slowly), a game for one player.
+; Run side by side at the precisions ga and nop by tests/precision_scripts.rs.
+csl_version 1.0
+crtc_select 0
+reset
+wait 3000000
+disk_insert 'bubbbobb.dsk'
+key_delay 70000 70000 400000
+key_output 'RUN"BUBBLE"\(RET)'
+wait 12000000
+key_output '1'
+wait 2000000
+key_output '\(RET)'
+wait 6000000
+key_output 'A'
+wait 32000000
+key_delay 500000 200000 400000
+key_output ' '
+wait 3000000
+key_output ' '
+wait 3000000
+key_output '1'
+wait 4000000
+key_output '1'
+wait 8000000
+key_output ' '
+wait 3000000
+key_output 'X'
+wait 3000000
+key_output ' '
+wait 3000000
+key_output 'Z'
+wait 3000000
+key_output ' '
+wait 5000000

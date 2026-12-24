@@ -428,6 +428,18 @@ export class Bemu {
     setKeyboard(mapping) { return this.#transport.call('setKeyboard', [mapping]); }
 
     /**
+     * How finely the machine is stepped, from now on and without restarting it: 'ga' (16 MHz: every
+     * tick of the Gate Array, the reference), 'nop' (4 MHz: the Z80's clock, about three times
+     * faster, the same program with a picture that may differ in the hardest effects) or 'auto'.
+     */
+    setPrecision(precision) { return this.#transport.call('setPrecision', [precision]); }
+    /**
+     * The precision the machine is stepped at: 'ga', 'nop', 'auto', 'auto, too slow', or
+     * 'ga (card)' and its like where something plugged keeps the machine at 16 MHz whatever was asked.
+     */
+    get precision() { return this.#state.precision; }
+
+    /**
      * A DSK image in drive 'A' or 'B', from a URL, a File/Blob or bytes: a zip, 7z or tar.gz
      * archive gives its first DSK, or the one named `entry`.
      */

@@ -608,9 +608,12 @@ pub fn play_frame(runner: &mut CslRunner) -> ScriptStep {
     ScriptStep::Running
 }
 
-/// A script about to play on `runner` takes over from `machine`: the same drives, and the
-/// sound goes on through the runner's machine (given back with [`end_script`]).
+/// A script about to play on `runner` takes over from `machine`: the same drives, the same
+/// precision (the one chosen on the running machine, which the script's `reset` keeps), and
+/// the sound goes on through the runner's machine (given back with [`end_script`]).
 pub fn start_script(runner: &mut CslRunner, machine: &mut Motherboard) {
+    runner.set_precision(machine.precision());
+    runner.motherboard_mut().set_fallback(machine.fallback());
     for unit in 0..2 {
         let drive = if unit == 0 {
             bemu_chips::fdc::FdcDrive::A

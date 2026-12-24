@@ -2,6 +2,10 @@
 //! Gate Array and the ASIC, the PSG, the PPI, the FDC, the memory and its paging (the PAL, the RAM
 //! expansions), the expansion port's bus.
 
+// (the permit of the short cuts, `bemu_base::shortcut::Shortcuts`, is a type with nothing in
+// it: unsafe code could make one out of thin air)
+#![forbid(unsafe_code)]
+
 /// The Z80, in its own crate (bemu-chip-z80), under the path it always had.
 pub use bemu_chip_z80 as z80;
 pub mod crtc;

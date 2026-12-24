@@ -64,6 +64,8 @@ export async function enter(panel) {
   const info = panel.querySelector('#validation-info');
   const status = panel.querySelector('#validation-status');
   const display = panel.querySelector('#validation-display');
+  const precision = panel.querySelector('#validation-precision');
+  const precisionNote = panel.querySelector('#validation-precision-note');
   const screen = panel.querySelector('#validation-screen');
   const say = (text) => { status.textContent = text; };
 
@@ -94,6 +96,17 @@ export async function enter(panel) {
   }
 
   const picked = () => items[Number(select.value)] ?? null;
+
+  /** Says so when the machine is not at the 4 MHz asked for: what is plugged in it needs every tick. */
+  function showPrecision() {
+    const emu = currentEmulator();
+    const kept = precision.value === 'nop' ? /^ga \((.+)\)$/.exec(emu?.precision ?? '') : null;
+    const what = { card: 'expansion card', RAM: '4 MB RAM card', printer: 'printer', device: 'joystick port device' };
+    precisionNote.hidden = !kept;
+    precisionNote.textContent = kept
+      ? `This machine stays at 16 MHz: its ${what[kept[1]] ?? kept[1]} is stepped on every tick.`
+      : '';
+  }
 
   function describe(item) {
     info.replaceChildren();
@@ -132,7 +145,7 @@ export async function enter(panel) {
     describe(item);
     if (!item) return;
     const crtc = item.crtcs ? Number(crtcSelect.value) : item.config?.crtc;
-    const config = { ...item.config, display: display.value, menu: false };
+    const config = { ...item.config, precision: precision.value, display: display.value, menu: false };
     if (crtc !== undefined) config.crtc = crtc;
     say(`loading ${item.title}…`);
     try {
@@ -153,6 +166,7 @@ export async function enter(panel) {
         await emu.runCsl(script.text, { files });
       }
       if (currentEmulator() === emu) {
+        showPrecision();
         say(`${item.title}: running`);
         emu.canvas.focus({ preventScroll: true });
       }
@@ -166,6 +180,11 @@ export async function enter(panel) {
   panel.querySelector('#validation-restart').onclick = () => { unlockAudio(); run(); };
   panel.querySelector('#validation-fullscreen').onclick = () => currentEmulator()?.fullscreen();
   display.onchange = () => currentEmulator()?.setDisplay(display.value);
+  // 16 MHz or 4 MHz: the machine runs on, stepped the other way from its next instruction
+  precision.onchange = async () => {
+    await currentEmulator()?.setPrecision(precision.value);
+    showPrecision();
+  };
 
   // ?run=<id> (or the item kept selected from an earlier visit of the tab) starts at once
   const wanted = new URLSearchParams(location.search).get('run');
@@ -173,6 +192,7 @@ export async function enter(panel) {
   if (index >= 0 && select.value === '') select.value = String(index);
   if (picked()) await run();
   else describe(null);
+  showPrecision();
 }
 
 export function leave() {}

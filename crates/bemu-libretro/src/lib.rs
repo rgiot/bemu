@@ -76,12 +76,13 @@ static DESCRIPTORS: Declared<[InputDescriptor; 8]> = {
 };
 
 /// The core options: (key, description and values) of ENVIRONMENT_SET_VARIABLES.
-const OPTIONS: [(&CStr, &CStr); 5] = [
+const OPTIONS: [(&CStr, &CStr); 6] = [
     (c"bemu_model", c"Model; 6128|464|664|6128plus|464plus|gx4000"),
     (c"bemu_crtc", c"CRTC (1 is a 1A); auto|0|1|1B|2|3|4"),
     (c"bemu_language", c"Language (ROMs and keyboard); en|fr"),
     (c"bemu_autorun", c"Autorun the disc or tape; enabled|disabled"),
     (c"bemu_mouse", c"Mouse (Kempston: expansion port; AMX, Gunstick: joystick port); none|kempston|amx|gunstick"),
+    (c"bemu_precision", c"Precision (auto: what ga gives, faster; ga: every tick of the Gate Array; nop: the picture a character at a time); auto|ga|nop"),
 ];
 
 /// The settings the frontend holds, over the defaults; a mouse or the light gun plugged in port 1
@@ -98,6 +99,7 @@ fn settings(env: Option<EnvironmentFn>, device: c_uint) -> Config {
     config.crtc = get(OPTIONS[1].0).and_then(|crtc| crtc.parse().ok());
     config.language = get(OPTIONS[2].0).unwrap_or(config.language);
     config.autorun = get(OPTIONS[3].0).is_none_or(|v| v == "enabled");
+    config.precision = get(OPTIONS[5].0).unwrap_or(config.precision);
     config.mouse = match device {
         KEMPSTON | DEVICE_MOUSE => "kempston".into(),
         AMX => "amx".into(),

@@ -105,6 +105,30 @@ CRT monitors drawn by the GPU (colour, green, grey, with curvature and afterglow
 |:---:|:---:|
 | <img src="doc/screenshots/crt-green.jpg" width="400"><br>*GT65 green monitor* | <img src="doc/screenshots/overlay.jpg" width="400"><br>*Beam overlay of the hardware writes* |
 
+### One picture, three renderings
+
+*Horny Bytes Lovers* when its three letters line up, 59 seconds after `RUN"HBL"`. The black around the B is an HSYNC the demo makes in the middle of the screen.
+
+| |
+|:---:|
+| <img src="doc/screenshots/hbl-raw.png" width="768"><br>*`--display raw`: the pixels as the Gate Array sends them* |
+| <img src="doc/screenshots/hbl-lcd.png" width="768"><br>*`--display lcd`: a flat panel shows more of the border, and a thin grey line in the black of the HSYNC, as on the capture of the demo at Revision 2026* |
+| <img src="doc/screenshots/hbl-ctm.png" width="768"><br>*`--display ctm`: the CTM colour monitor* |
+
+What that frame costs the host at the `ga` precision: 229 million instructions to emulate its 20 ms of CPC, and with the picture rendered and written, 285 million raw, 334 million for the flat panel, 597 million for the CTM.
+
+### Three precisions
+
+bemu steps the machine at 16 MHz, one tick of the Gate Array at a time (`--precision ga`). `nop` takes short cuts and makes the picture a character of the CRTC at a time: the same program and the same sound for about three times fewer instructions of the host, but not always the same picture. `auto`, the default in the window, takes the same short cuts on a CPC and runs the Gate Array's own pixel logic only for the few ticks that need it. A CPC+ at `auto` is stepped on every tick.
+
+The same demo 15 seconds later, a detail of its picture enlarged 15 times:
+
+| | | |
+|:---:|:---:|:---:|
+| <img src="doc/screenshots/precision-ga.png" width="270"><br>*`ga`: the reference<br>235 million instructions* | <img src="doc/screenshots/precision-nop.png" width="270"><br>*`nop`: two blocks are a pixel wider on their left (the second from the top, the last but one)<br>80 million* | <img src="doc/screenshots/precision-auto.png" width="270"><br>*`auto`: the picture of `ga`<br>81 million* |
+
+The demo changes the screen mode where an HSYNC ends, while a byte is going through the Gate Array's shift register: for a pixel the chip is between two shift rates, which `nop` does not follow. The instructions are the host's to emulate that one frame (with its raw picture rendered and written: 299, 124 and 124 million); over the 75 seconds of the demo up to it, 865, 255 and 255 billion. `make -C doc/screenshots` retakes these pictures with the others, and fails if the picture of `auto` is not, byte for byte, the picture of `ga` ([what each precision does, and how it is checked](doc/MANUAL.md#precision)).
+
 ## Accuracy
 
 Bemu targets demo emulation, not gaming pleasure. It is checked against test suites, real machines and other emulators:

@@ -457,6 +457,14 @@ impl Motherboard {
         self.fire_due_pc_trigger();
     }
 
+    /// Completely execute an opcode, its picture going to `out`: a monitor (at the precision
+    /// of a NOP it is given the ticks in rows, see [`crate::video_out::VideoOut`]).
+    #[inline]
+    pub fn execute_next_opcode_into<O: crate::video_out::VideoOut>(&mut self, out: &mut O) {
+        on_board!(self, board => board.execute_next_opcode_into(out));
+        self.fire_due_pc_trigger();
+    }
+
     /// Completly execute an opcode and returns the set of video information associated
     pub fn execute_next_opcode(&mut self) -> Vec<(RgbLevels, Sync)> {
         let video = on_board!(self, board => board.execute_next_opcode());
@@ -662,6 +670,28 @@ impl Motherboard {
             pub fn has_pc_trigger(&self) -> bool;
             /// The machine runs again what it ran (`true`): its writes to the host are left out.
             pub fn set_replaying(&mut self, replaying: bool);
+            /// How finely the board is stepped.
+            pub fn precision(&self) -> Precision;
+            /// Step the board so from the next instruction on (the machine's state is the same
+            /// under each).
+            pub fn set_precision(&mut self, precision: Precision);
+            /// Why a board set to [`Precision::Auto`] runs as [`Precision::Nop`] for now.
+            pub fn fallback(&self) -> Fallback;
+            /// The host says why auto has to give up the detail of its picture, or that it has
+            /// not.
+            pub fn set_fallback(&mut self, fallback: Fallback);
+            /// The precision the next instruction is stepped at, `Ga` or `Nop` (see `Board`'s).
+            pub fn precision_in_force(&self) -> Precision;
+            /// The precision as a host shows it: `ga`, `nop`, `auto`, `auto, too slow`,
+            /// `ga (card)`, `ga (RAM)` and the like (see `ticks_forced_by`).
+            pub fn precision_shown(&self) -> &'static str;
+            /// Why the board is stepped on the ticks whatever its precision says, if it is.
+            pub fn ticks_forced_by(&self) -> Option<&'static str>;
+            /// T-states stepped on the Z80's clock since the machine was built: the others were
+            /// stepped on the ticks.
+            pub fn quarters_run(&self) -> u64;
+            /// Those of them that were quiet, each one step off the ticks.
+            pub fn quiet_quarters_run(&self) -> u64;
             /// Whether the watched address was reached (see [`Self::watch_pc`]).
             pub fn pc_watch_hit(&self) -> bool;
             /// Return the opcode that will be executed
@@ -892,6 +922,11 @@ impl Motherboard {
             /// The state of [`Motherboard::save_state`] part by part, each named: what tells which chip
             /// two states differ by.
             pub fn state_parts(&self) -> Vec<(&'static str, Vec<u8>)>;
+            /// [`Self::state_parts`] less what only the picture reads: equal for two machines that
+            /// ran the same program, one of them at the precision of a NOP.
+            pub fn state_parts_without_pixels(&self) -> Vec<(&'static str, Vec<u8>)>;
+            /// The video chips of [`Self::state_parts_without_pixels`], a field per line.
+            pub fn video_described_without_pixels(&self) -> String;
             /// The devices that keep their state (the cards, the printer port's, the joystick port's),
             /// and the names of those that keep none.
             pub fn device_state_list(&self) -> (Vec<&dyn DeviceState>, Vec<&'static str>);

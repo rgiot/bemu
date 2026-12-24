@@ -124,6 +124,13 @@ impl<V: VideoChips> Board<V> {
             host_changes: _,
             host_edits: _,
             replaying: _,
+            precision: _,
+            fallback: _,
+            short_cuts_ran: _,
+            quarters_run: _,
+            quiet_quarters_run: _,
+            psg_bus: _,
+            shortcut_lazy: _,
             video_read,
         } = saved;
         if let (Some(deck), Some((index, remaining, high, playing, spun, coasting))) =
@@ -144,6 +151,8 @@ impl<V: VideoChips> Board<V> {
         let shown = self.video.ga_video();
         self.video = video;
         self.video.ga_set_video(shown);
+        // (the picture is in the chips' own pixels: the short cuts take it over from there)
+        self.short_cuts_ran = false;
         self.pal = pal;
         self.ppi = ppi;
         self.rom_selector = rom_selector;
@@ -294,6 +303,25 @@ impl<V: VideoChips> Board<V> {
             banks.extend(card.ram_banks_mut());
         }
         banks
+    }
+
+    /// [`Self::state_parts`] less what only the picture reads: the Gate Array's pixels and
+    /// the last video byte fetched. Equal for two machines that ran the same program, one of
+    /// them at the precision of a NOP (its picture made a character at a time).
+    pub fn state_parts_without_pixels(&self) -> Vec<(&'static str, Vec<u8>)> {
+        let mut parts = self.state_parts();
+        for (name, bytes) in &mut parts {
+            if *name == "video" {
+                *bytes = self.video.state_without_pixels();
+            }
+        }
+        parts
+    }
+
+    /// The video chips of [`Self::state_parts_without_pixels`], a field per line: what a test
+    /// that finds two machines apart there shows.
+    pub fn video_described_without_pixels(&self) -> String {
+        self.video.described_without_pixels()
     }
 
     /// A hash of the state and of the RAM: two machines with the same are in the same state, as

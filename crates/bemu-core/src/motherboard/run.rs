@@ -40,7 +40,7 @@ impl<V: VideoChips> Board<V> {
         &mut self,
         monitor: &mut MonitorOf<M, F>,
     ) -> Option<RgbImage> {
-        self.execute_next_opcode_with_video(|(rgb, sync)| monitor.receive(rgb, sync));
+        self.execute_next_opcode_into(monitor);
         // (taken once the instruction is over, not looked for at each tick)
         monitor.take_frame()
     }

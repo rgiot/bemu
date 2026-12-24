@@ -104,8 +104,9 @@ fn main() {
                 motherboard.set_video(false);
                 motherboard.execute_next_opcode_no_video();
             } else {
-            motherboard.execute_next_opcode_with_video(|(rgb, sync)| {
-                monitor.receive(rgb, sync);
+            // (the frame an instruction completed is taken once it is over)
+            motherboard.execute_next_opcode_into(&mut monitor);
+            {
                 if let Some(frame) = monitor.take_frame() {
                     frames += 1;
                     if hashing {
@@ -120,7 +121,7 @@ fn main() {
                         monitor.recycle(old);
                     }
                 }
-            });
+            }
             }
             if motherboard.psg().pending_samples() > 4096 {
                 let samples = motherboard.take_audio_samples();
