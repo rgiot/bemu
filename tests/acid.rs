@@ -50,8 +50,9 @@ fn return_with(motherboard: &mut Motherboard, a: u8, carry: bool) {
     motherboard.set_pc(pc);
 }
 
-/// Runs `bin` (an AMSDOS binary) on a 6128 with `crtc`, or a 6128+ for CRTC 3: what it printed,
-/// up to "Done." or `seconds` of emulated time. The key waits get `answers`, then `n`.
+/// Runs `bin` (an AMSDOS binary) on a 6128 with `crtc`, or a 6128+ for CRTC 3 (a 464+ for
+/// `crtctest`): what it printed, up to "Done." or `seconds` of emulated time. The key waits get
+/// `answers`, then `n`.
 fn printed(bin: &str, crtc: CrtcType, seconds: usize, answers: &[u8]) -> String {
     let mut answers = answers.iter().copied();
     let file = std::fs::read(format!("{FIXTURES}/{bin}")).unwrap_or_else(|e| panic!("{bin}: {e}"));
@@ -61,7 +62,14 @@ fn printed(bin: &str, crtc: CrtcType, seconds: usize, answers: &[u8]) -> String 
 
     let mut builder = MotherboardBuilder::default();
     if crtc == CrtcType::Crtc3 {
-        builder.set_model("6128plus".parse::<CpcModel>().unwrap());
+        // (crtctest writes &FF to every port, &0000 included: on a machine with 128K that puts
+        // another bank in place of its own code)
+        let model = if bin == "crtctest.bin" {
+            "464plus"
+        } else {
+            "6128plus"
+        };
+        builder.set_model(model.parse::<CpcModel>().unwrap());
     }
     builder.set_crtc(crtc);
     let mut motherboard = builder.build();
@@ -233,4 +241,108 @@ fn crtc1_status() {
 fn rom_decoding() {
     // it asks the machine: 3, a 6128
     check("romtest.bin", CrtcType::Crtc0, 300, b"3", 1, &[]);
+}
+
+/// The CPC+'s tests, on a 6128+.
+fn check_plus(bin: &str, seconds: usize, expected: usize, known_failures: &[&str]) {
+    check(bin, CrtcType::Crtc3, seconds, &[], expected, known_failures);
+}
+
+#[test]
+#[ignore = "slow: minutes of emulated time"]
+fn asic_lock() {
+    check_plus("asiclock.bin", 300, 1, &[]);
+}
+
+#[test]
+#[ignore = "slow: minutes of emulated time"]
+fn asic_rom_mapping() {
+    check_plus(
+        "asicrom.bin",
+        300,
+        3,
+        &[
+            // one check reads &5000 with the register page mapped, where no register is, and
+            // expects the last byte of the bus: bemu shows the RAM below, which Barbar needs
+            // (see validation/hardware_tests/plusholes)
+            "RMR2 configs (bit 3,4)",
+        ],
+    );
+}
+
+#[test]
+#[ignore = "slow: minutes of emulated time"]
+fn asic_registers() {
+    check_plus(
+        "asictest.bin",
+        900,
+        22,
+        &[
+            // its 8K of results run over the firmware's variables from &B600, which change once
+            // the interrupts are back
+            "sprite ram mask",
+        ],
+    );
+}
+
+#[test]
+#[ignore = "slow: minutes of emulated time"]
+fn asic_ppi() {
+    check_plus("asicppi.bin", 900, 21, &[]);
+}
+
+#[test]
+#[ignore = "slow: minutes of emulated time"]
+fn asic_sound_dma() {
+    check_plus(
+        "dmatest.bin",
+        900,
+        25,
+        &[
+            // open: it expects channel 1's flag in the handler, then none for channel 2 (its source:
+            // "gx4000 shows 0 here!?"). bemu serves the raster interrupt left pending since line
+            // 100 first, before the DMA's line, for both; ACE-DL shows both flags
+            "dma int request test (dcsr bits)",
+            // with R0=0 the ASIC still does one round of the DMA; bemu, as ACE-DL, does none
+            "CRTC R0 length and dma",
+            // luck: once the ASIC is locked again they write &A0 to the Gate Array, the lower ROM
+            // comes on over their results at &2000, and the verdict reads it unless one of the
+            // firmware's interrupts has turned it off before (it then prints "got 20 - OK" under
+            // its FAIL)
+            "dma ay write all",
+            "dma restore ay",
+        ],
+    );
+}
+
+#[test]
+#[ignore = "slow: minutes of emulated time"]
+fn asic_raster_interrupt() {
+    check_plus(
+        "pritest.bin",
+        1600,
+        20,
+        &[
+            // unfinished: it compares the count the test before it left with 4
+            "PRI (enable norm during pri int handler)",
+            // it expects vector 6; Kevin's note beside it says that his machine gave 4 or 6, the
+            // vectored interrupt bug (see `Asic::acknowledge`)
+            "im2 vector (pri)",
+            // the same, and one R52 interrupt a frame where there are six
+            "im2 vector (norm)",
+        ],
+    );
+}
+
+#[test]
+#[ignore = "slow: minutes of emulated time"]
+fn z80_interrupted_instructions() {
+    check("itest.bin", CrtcType::Crtc0, 900, &[], 490, &[]);
+}
+
+/// Whatever key is pressed, as shipped, it tests the ASIC's CRTC.
+#[test]
+#[ignore = "very slow: over three hours of emulated time"]
+fn asic_crtc() {
+    check_plus("crtctest.bin", 14_000, 22, &[]);
 }
