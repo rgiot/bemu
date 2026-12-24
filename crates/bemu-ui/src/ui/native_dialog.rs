@@ -30,7 +30,12 @@ pub(super) fn ask(question: &ArgPrompt) -> Option<PathBuf> {
         ArgKind::Folder => dialog.pick_folder(),
         _ => None,
     }?;
-    remember_folder_of(&chosen);
+    if question.kind == ArgKind::Folder {
+        // the folder itself next time, as `pick_folder` and the egui browser keep it
+        remember_folder_of(&chosen.join("file"));
+    } else {
+        remember_folder_of(&chosen);
+    }
     Some(chosen)
 }
 
