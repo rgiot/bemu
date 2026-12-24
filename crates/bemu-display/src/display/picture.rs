@@ -361,8 +361,9 @@ impl Picture {
         true
     }
 
-    /// Draw `mode`'s picture of the frame uploaded, over `view` (`target` pixels) between the bars
-    /// (`bars`: the pixels the interface keeps above and below it), through the glass `warp`.
+    /// Draw `mode`'s picture of the frame uploaded, over `view` (cleared to black) in `area` (x, y,
+    /// width, height in pixels: what the interface leaves it), through the glass `warp`; an empty
+    /// area (the picture is behind a window) only clears.
     /// `again`: the same frame shown on one more refresh, the CRT's picture of it already drawn.
     #[allow(clippy::too_many_arguments)]
     pub fn draw(
@@ -371,14 +372,14 @@ impl Picture {
         queue: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder,
         view: &wgpu::TextureView,
-        target: (u32, u32),
-        bars: (f32, f32),
+        area: [f32; 4],
         mode: DisplayMode,
         warp: Warp,
         again: bool,
     ) {
-        let (top, bottom) = bars;
-        let (window_w, window_h) = (target.0 as f32, (target.1 as f32 - top - bottom).max(1.0));
+        let [area_x, area_y, area_w, area_h] = area;
+        let hidden = area_w < 1.0 || area_h < 1.0;
+        let (window_w, window_h) = (area_w.max(1.0), area_h.max(1.0));
         let level = self.level(mode, (window_w, window_h));
         let _ = again; // what changed is tracked here (`crt_dirty`), whoever calls
         // the GPU takes over again: the frame it was not given while the CPU drew
@@ -507,8 +508,8 @@ impl Picture {
         );
         // whole pixels: the picture's pixels fall on the target's
         let (w, h) = (
-            (picture_w as f32 * scale).round(),
-            (picture_h as f32 * scale).round(),
+            (picture_w as f32 * scale).round().max(1.0),
+            (picture_h as f32 * scale).round().max(1.0),
         );
         // shrunk, or a CRT's scanlines and mask at a fractional zoom: the website's resampling
         // (the mask's period below a pixel beats into stripes otherwise)
@@ -544,7 +545,14 @@ impl Picture {
             occlusion_query_set: None,
             multiview_mask: None,
         });
-        let (left, top) = (((window_w - w) / 2.0).floor(), (top + (window_h - h) / 2.0).floor());
+        if hidden {
+            self.placed = None;
+            return;
+        }
+        let (left, top) = (
+            (area_x + (window_w - w) / 2.0).floor(),
+            (area_y + (window_h - h) / 2.0).floor(),
+        );
         self.placed = Some([left, top, w, h]);
         pass.set_viewport(left, top, w, h, 0.0, 1.0);
         match (&self.resampler, resampled) {

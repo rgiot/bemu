@@ -76,6 +76,8 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             debugger.cancel_typing(mb);
             said(format!("Typing stopped, {left} keys left untyped"))
         }
+        "window-dock-all" => host(target, HostRequest::Arrange(Arrange::DockAll)),
+        "window-undock-all" => host(target, HostRequest::Arrange(Arrange::UndockAll)),
         "view-memory-new" => host(target, HostRequest::OpenAnother(View::Memory)),
         "view-disassembly-new" => host(target, HostRequest::OpenAnother(View::Disassembly)),
         "ui-menu-toggle" => {
@@ -111,6 +113,8 @@ pub(super) fn state(id: &str, cx: &StateCx) -> Option<CommandState> {
         "autotype-paste" => host_can(target, HostRequest::PasteClipboard),
         #[cfg(feature = "debug")]
         "autotype-cancel" => CommandState::enabled(target.debugger().is_some_and(|d| d.is_typing())),
+        "window-dock-all" => host_can(target, HostRequest::Arrange(Arrange::DockAll)),
+        "window-undock-all" => host_can(target, HostRequest::Arrange(Arrange::UndockAll)),
         "view-memory-new" => host_can(target, HostRequest::OpenAnother(View::Memory)),
         "view-disassembly-new" => host_can(target, HostRequest::OpenAnother(View::Disassembly)),
         "ui-menu-toggle" => toggle(settings.is_some_and(|s| s.menu_visible)),

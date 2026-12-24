@@ -40,6 +40,8 @@ cpclib-amstrad-database = { path = "../../../rust.cpcdemotools/cpclib-amstrad-da
 image = "0.23.14"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# the windows docked beside the picture: tabs, rows and columns, dragged by the user
+egui_tiles = "0.19"
 # Help > Third-party licences: the inventory, gzipped by build.rs
 flate2 = "1"
 

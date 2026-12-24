@@ -163,6 +163,7 @@ impl CommandTarget for Core<'_> {
             HostRequest::StartRecording(..) => true,
             HostRequest::Open(_)
             | HostRequest::OpenAnother(_)
+            | HostRequest::Arrange(_)
             | HostRequest::OpenAt(..)
             | HostRequest::ShowText { .. }
             | HostRequest::Compare { .. }
@@ -782,7 +783,7 @@ impl Window {
             if let Some(raw) = self.window.ui_input() {
                 let output = gui.run(raw, core, bus);
                 self.window
-                    .set_ui_output(output, (gui.menu_height(), gui.status_height()));
+                    .set_ui_output(output, gui.picture_rect());
             }
             // the debugger's windows, windows of the system
             let views = gui.native_views();

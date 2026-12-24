@@ -205,7 +205,7 @@ fn the_picture_is_made_on_the_cpu_when_the_acceleration_is_off() {
     let draw = |picture: &mut Picture| -> Vec<u32> {
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         picture.draw(
-            &device, &queue, &mut encoder, &view, (w as u32, h as u32), (0.0, 0.0),
+            &device, &queue, &mut encoder, &view, [0.0, 0.0, w as f32, h as f32],
             DisplayMode::Crt(profile), Warp::FLAT, false,
         );
         encoder.copy_texture_to_buffer(
@@ -304,7 +304,7 @@ fn the_picture_fades_by_the_monitors_frames() {
     let draw = |picture: &mut Picture| -> Vec<u32> {
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         picture.draw(
-            &device, &queue, &mut encoder, &view, (w as u32, h as u32), (0.0, 0.0),
+            &device, &queue, &mut encoder, &view, [0.0, 0.0, w as f32, h as f32],
             DisplayMode::Crt(profile), Warp::FLAT, false,
         );
         encoder.copy_texture_to_buffer(
@@ -389,7 +389,7 @@ fn the_flat_panel_is_drawn_as_its_filter_makes_it() {
             mapped_at_creation: false,
         });
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-        picture.draw(&device, &queue, &mut encoder, &view, (w as u32, h as u32), (0.0, 0.0), mode, Warp::FLAT, false);
+        picture.draw(&device, &queue, &mut encoder, &view, [0.0, 0.0, w as f32, h as f32], mode, Warp::FLAT, false);
         encoder.copy_texture_to_buffer(
             target.as_image_copy(),
             wgpu::TexelCopyBufferInfo {

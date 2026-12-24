@@ -128,7 +128,14 @@ palette: type a few letters of a command (`crtc 1`, `flip b`, `snapshot`), Enter
 command that needs something asks it (an address, a value, a file in the system's own file dialog: a build without the `native-dialogs` feature has a small file browser instead). Files dropped on the window open as File > Open file does.
 `--no-menu` hides the menu bar (Tools > Show menu bar, or the palette, shows it again).
 
-The debugger's windows come back at the next session as they were left: open, where they were
+Each window is one of the system's own (in the page: drawn over the picture). Its Dock button puts
+it in the main window instead, beside the CPC's picture: a tab, to drag onto the edge of another
+for a row or a column, or onto its tabs to join them; the lines between them are dragged to size
+them. Its tab closes it or gives it its own window again (Undock); Window > Dock all windows and
+Undock all windows do it for all. A window that was docked when it closed opens docked, at its
+place, by whatever opens it. In fullscreen the picture is alone.
+
+The windows come back at the next session as they were left: open, docked or where they were
 (and as large, when sized by hand), each with its own settings (a Memory window's address and
 paging, a Disassembly window's bookmarks, its Registers section folded or not). They are kept in
 `workspace.json` of the configuration folder: `$BEMU_CONFIG_DIR`, else `~/.config/bemu`
@@ -155,6 +162,9 @@ NVRAM file, the DMP2000 (its printout's prefix, character set and real-time prin
 Dandanator (its romset, writable or not), and the upper ROMs fitted by name (Machine > ROMs: a
 file or an embedded one, the sets included). A card is plugged again through its menu command;
 a file that is gone is said in a notification, and the rest comes back.
+
+In a web page the preferences and the windows are kept by the browser (`localStorage`, see
+`bemu-web/README.md`), the machine and its media are the page's.
 
 Not kept: fullscreen (asked at each start: F11), Save snapshot when the emulator exits (it
 names the file of one run), the typing speed, an alternate EPROM of the DMP2000, the debugger's

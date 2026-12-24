@@ -279,6 +279,19 @@ impl Windows {
         window.forget_textures();
     }
 
+    /// The window of `key` draws in another context from now on (docked, undocked).
+    pub fn moved(&mut self, key: ViewKey) {
+        if let Some(window) = self.windows.get_mut(&key) {
+            window.forget_textures();
+        }
+    }
+
+    /// The window of `key` was made (for the tests).
+    #[cfg(test)]
+    pub fn has(&self, key: ViewKey) -> bool {
+        self.windows.contains_key(&key)
+    }
+
     /// The state of the window of `key`, as its type (for the tests).
     #[cfg(test)]
     pub fn state<T: ViewWindow>(&mut self, key: ViewKey) -> Option<&T> {
@@ -308,7 +321,7 @@ impl Windows {
     }
 
     /// The window of `key` inside the main one (the web page; the preferences...): as large
-    /// as its content, a long one scrolled, unless the user sizes it.
+    /// as its content, a long one scrolled, unless the user sizes it. Whether it is to be docked.
     pub fn show(
         &mut self,
         key: ViewKey,
@@ -316,10 +329,10 @@ impl Windows {
         ctx: &egui::Context,
         target: &dyn CommandTarget,
         bus: &mut CommandBus,
-    ) {
+    ) -> bool {
         let info = key.view().info();
         if info.title.is_empty() {
-            return;
+            return false;
         }
         let title = key.title();
         let mut window = egui::Window::new(title.as_str())
@@ -328,7 +341,9 @@ impl Windows {
         if let Some([width, height]) = info.resizable {
             window = window.default_size(egui::vec2(width, height));
         }
+        let mut dock = false;
         window.show(ctx, |ui| {
+            dock = dock_button(ui);
             // sized by the user: its content has the window's size, whatever it becomes;
             // else as large as its content, a long one scrolled
             let area = match info.resizable {
@@ -340,5 +355,13 @@ impl Windows {
             };
             area.show(ui, |ui| self.contents(key, ui, target, bus));
         });
+        dock
     }
+}
+
+/// The button at the top of a window out of the main one's arrangement: clicked, it is docked.
+pub(crate) fn dock_button(ui: &mut egui::Ui) -> bool {
+    ui.small_button("Dock")
+        .on_hover_text("Put this window beside the CPC's picture; drag its tab to arrange it")
+        .clicked()
 }

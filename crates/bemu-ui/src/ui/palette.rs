@@ -252,7 +252,7 @@ impl Palette {
         if self.frames > 2
             && self.asks_beam().is_none()
             && ctx.input(|i| i.pointer.any_click())
-            && !ctx.is_pointer_over_egui()
+            && !super::over_window(ctx)
         {
             return false;
         }

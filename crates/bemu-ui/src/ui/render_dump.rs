@@ -33,10 +33,22 @@ fn dump(dir: &std::path::Path, name: &str, gui: &mut Gui, view: View, target: &T
 /// As [`dump`], `wait` given to the window's work in the background (a CatArt picture) after
 /// its first frames.
 fn dump_after(dir: &std::path::Path, name: &str, gui: &mut Gui, view: View, target: &Target, size: [f32; 2], wait: std::time::Duration) {
-    let mut bus = CommandBus::default();
     gui.set_native_views(true);
     gui.handle(&HostRequest::Open(view));
-    let key = ViewKey::of(view);
+    dump_window(dir, name, gui, Some(ViewKey::of(view)), target, size, wait);
+}
+
+/// The window of `key`, or the main one: its bars, its docked windows (the picture is the host's).
+fn dump_window(
+    dir: &std::path::Path,
+    name: &str,
+    gui: &mut Gui,
+    key: Option<ViewKey>,
+    target: &Target,
+    size: [f32; 2],
+    wait: std::time::Duration,
+) {
+    let mut bus = CommandBus::default();
     let mut textures: BTreeMap<u64, (usize, usize, Vec<u8>)> = BTreeMap::new();
     let mut last = None;
     for frame in 0..4 {
@@ -50,7 +62,10 @@ fn dump_after(dir: &std::path::Path, name: &str, gui: &mut Gui, view: View, targ
             focused: true,
             ..Default::default()
         };
-        let (mut output, _) = gui.run_view(key.0, raw, target, &mut bus).expect("open");
+        let mut output = match key {
+            Some(key) => gui.run_view(key.0, raw, target, &mut bus).expect("open").0,
+            None => gui.run(raw, target, &mut bus),
+        };
         for (id, deltas) in &output.textures_delta.set {
             let egui::TextureId::Managed(id) = id else { continue };
             for delta in deltas.iter() {
@@ -74,7 +89,7 @@ fn dump_after(dir: &std::path::Path, name: &str, gui: &mut Gui, view: View, targ
         last = Some(output);
     }
     let output = last.unwrap();
-    let ctx = gui.view_contexts.get(&key).unwrap().clone();
+    let ctx = key.map_or(&gui.ctx, |key| &gui.view_contexts[&key]).clone();
     let primitives = ctx.tessellate(output.shapes, output.pixels_per_point);
     let mut meshes = Vec::new();
     for primitive in primitives {
@@ -145,6 +160,16 @@ fn render_dump_on() {
         .unwrap_or([900.0, 760.0]);
     let mut gui = Gui::new();
     dump(&dir, "disassembly", &mut gui, View::Disassembly, &target, size);
+    // windows docked: two groups of tabs, one above the other, beside the picture
+    for theme in [egui::Theme::Dark, egui::Theme::Light] {
+        let mut gui = Gui::new();
+        gui.ctx.set_theme(theme);
+        for view in [View::Z80, View::Crtc, View::Memory, View::Disassembly] {
+            gui.handle(&HostRequest::Open(view));
+        }
+        gui.handle(&HostRequest::Arrange(Arrange::DockAll));
+        dump_window(&dir, &format!("docked-{theme:?}"), &mut gui, None, &target, [1400.0, 860.0], std::time::Duration::ZERO);
+    }
 
     // a BASIC program, its line 20 hidden by line 10's length
     let Target(mut mb, mut debugger, settings) = target;

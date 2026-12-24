@@ -60,10 +60,8 @@ struct UiLayer {
     /// The last frame's shapes, drawn again on the extra refreshes of a 100-200 Hz fullscreen.
     shapes: Vec<egui::epaint::ClippedShape>,
     pixels_per_point: f32,
-    /// The menu bar's height in pixels: the picture goes below.
-    top_pixels: f32,
-    /// The status bar's height in pixels: the picture goes above.
-    bottom_pixels: f32,
+    /// Where the CPC's picture goes, in points (`None`: hidden behind a docked window).
+    picture: Option<egui::Rect>,
 }
 
 impl Drop for UiLayer {
@@ -537,15 +535,20 @@ impl Gfx {
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
 
-        // the picture, as large as the window allows between the bars, centred
-        let bars = ui.as_ref().map_or((0.0, 0.0), |ui| (ui.top_pixels, ui.bottom_pixels));
+        // the picture, as large as the interface allows, centred
+        let window = [0.0, 0.0, self.config.width as f32, self.config.height as f32];
+        let area = match &ui {
+            // no frame of the interface yet
+            Some(ui) if ui.output.is_none() && ui.shapes.is_empty() => window,
+            Some(ui) => bemu::ui::pixels(ui.picture, ui.ctx.pixels_per_point()),
+            None => window,
+        };
         self.picture.draw(
             &self.device,
             &self.queue,
             &mut encoder,
             &view,
-            (self.config.width, self.config.height),
-            bars,
+            area,
             mode,
             mode.warp(self.curvature),
             again,
@@ -1214,7 +1217,7 @@ impl ApplicationHandler for App {
         let over_ui = self
             .ui
             .as_ref()
-            .is_some_and(|ui| ui.ctx.is_pointer_over_egui() || ui.ctx.egui_is_using_pointer());
+            .is_some_and(|ui| bemu::ui::over_interface(&ui.ctx) || ui.ctx.egui_is_using_pointer());
         if let (Some(ui), Some(window)) = (&mut self.ui, &self.window) {
             if let Some(state) = &mut ui.state {
                 // TAB is the CPC's unless a field takes the keys: egui-winit counts every Tab as
@@ -1492,8 +1495,7 @@ impl WinitGpuFrontend {
                     output: None,
                     shapes: Vec::new(),
                     pixels_per_point: 1.0,
-                    top_pixels: 0.0,
-                    bottom_pixels: 0.0,
+                    picture: None,
                 }),
             },
             frame_time: None,
@@ -1782,7 +1784,7 @@ impl Frontend for WinitGpuFrontend {
     fn set_ui_output(
         &mut self,
         mut output: egui::FullOutput,
-        (menu_height, status_height): (f32, f32),
+        picture: Option<egui::Rect>,
     ) {
         let (Some(ui), Some(window)) = (self.app.ui.as_mut(), self.app.window.as_ref()) else {
             return;
@@ -1790,8 +1792,7 @@ impl Frontend for WinitGpuFrontend {
         if let Some(state) = &mut ui.state {
             state.handle_platform_output(window, std::mem::take(&mut output.platform_output));
         }
-        ui.top_pixels = menu_height * output.pixels_per_point;
-        ui.bottom_pixels = status_height * output.pixels_per_point;
+        ui.picture = picture;
         // textures not drawn yet are kept for the next draw
         if let Some(previous) = ui.output.take() {
             let mut textures = previous.textures_delta;

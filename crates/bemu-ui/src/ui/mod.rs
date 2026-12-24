@@ -20,6 +20,7 @@ mod compare;
 mod csl_log;
 mod catart;
 mod disc;
+mod dock;
 mod files;
 mod heat;
 mod licences;
@@ -49,7 +50,7 @@ pub use paint::Painter;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use bemu_commands::commands::{
-    self, Arg, ArgKind, CommandBus, CommandError, CommandTarget, HostRequest, Report, View,
+    self, Arg, ArgKind, Arrange, CommandBus, CommandError, CommandTarget, HostRequest, Report, View,
 };
 use bemu_input::joystick::Joysticks;
 use bemu_input::keyboard::CpcKey;
@@ -112,17 +113,16 @@ pub struct Gui {
     /// A long task's progress (a video being encoded): its text and how far it is, from 0 to 1.
     progress: Option<(String, f32)>,
     file_requests: Vec<FileRequest>,
-    menu_height: f32,
-    /// In fullscreen the bars are drawn over the picture, which keeps the whole screen.
-    bars_over_picture: bool,
+    /// The windows docked around the picture.
+    dock: dock::Dock,
+    /// Where the CPC's picture goes, in points (`None`: hidden behind a docked window).
+    picture: Option<egui::Rect>,
     /// The machine was paused at the last frame: a pause (the button, F8, a breakpoint) shows
     /// the Disassembly window.
     was_paused: bool,
     /// When the pointer was last used (moved, clicked, scrolled): in fullscreen the bars hide
     /// [`BARS_HIDE_S`] after it.
     pointer_seen: f64,
-    /// The status bar's height, in points (0 without it): the picture goes above.
-    status_height: f32,
     /// The debugger's windows are windows of the system (the desktop), each with its own
     /// context, not windows drawn inside the main one (the web page).
     native_views: bool,
@@ -175,6 +175,32 @@ fn load_commands(files: &[(String, Vec<u8>)]) -> Vec<commands::Command> {
 const NATIVE_VIEW: &str = "native-view";
 const CLAIMED_DROPS: &str = "claimed-drops";
 const DRAG_OUT: &str = "drag-out";
+const PICTURE: &str = "picture-rect";
+
+/// The place of the picture in the target's pixels (x, y, width, height), nothing when it is
+/// hidden: see [`Gui::picture_rect`].
+pub fn pixels(picture: Option<egui::Rect>, pixels_per_point: f32) -> [f32; 4] {
+    picture.map_or([0.0; 4], |rect| {
+        [rect.min.x, rect.min.y, rect.width(), rect.height()].map(|points| points * pixels_per_point)
+    })
+}
+
+/// Whether the pointer is over a window drawn over the picture and the docked ones.
+fn over_window(ctx: &egui::Context) -> bool {
+    ctx.input(|i| i.pointer.interact_pos())
+        .and_then(|pos| ctx.layer_id_at(pos))
+        .is_some_and(|layer| layer.order != egui::Order::Background)
+}
+
+/// Whether the pointer is over the interface (a bar, a window, a docked one), not the CPC's
+/// picture nor out of the window.
+pub fn over_interface(ctx: &egui::Context) -> bool {
+    let Some(pos) = ctx.input(|i| i.pointer.interact_pos()) else {
+        return false;
+    };
+    let picture = ctx.data(|data| data.get_temp::<Option<egui::Rect>>(egui::Id::unique(PICTURE)));
+    over_window(ctx) || !picture.flatten().is_some_and(|picture| picture.contains(pos))
+}
 
 type DraggedFiles = (Vec<(String, Vec<u8>)>, Option<egui::Pos2>);
 
@@ -246,11 +272,10 @@ impl Gui {
             toasts: VecDeque::new(),
             progress: None,
             file_requests: Vec::new(),
-            menu_height: 0.0,
-            bars_over_picture: false,
+            dock: dock::Dock::default(),
+            picture: None,
             pointer_seen: 0.0,
             was_paused: false,
-            status_height: 0.0,
             native_views: false,
             view_contexts: BTreeMap::new(),
             focus: Vec::new(),
@@ -289,11 +314,12 @@ impl Gui {
                 settings,
             })
             .collect();
-        workspace::Workspace { windows }
+        workspace::Workspace { windows, dock: self.dock.save() }
     }
 
     /// Back to a workspace: its windows opened again where they were, as they were.
     pub fn restore(&mut self, saved: &workspace::Workspace) {
+        self.dock = dock::Dock::load(&saved.dock);
         for window in &saved.windows {
             let Some(view) = View::opened_by(&window.view) else {
                 continue;
@@ -332,7 +358,7 @@ impl Gui {
             .views
             .iter()
             .copied()
-            .filter(|key| key.view().info().debugger)
+            .filter(|key| key.view().info().debugger && !self.dock.has(*key))
             .collect();
         self.view_contexts.retain(|key, _| open.contains(key));
         open.into_iter()
@@ -381,10 +407,43 @@ impl Gui {
 
     /// Window `copy` of `view` open, and in front.
     fn open_copy(&mut self, view: View, copy: u8) {
-        let key = ViewKey::copy(view, copy);
-        if !self.views.insert(key) {
+        self.open(ViewKey::copy(view, copy));
+    }
+
+    /// The window of `key` open (docked, if it was when it closed), and in front.
+    fn open(&mut self, key: ViewKey) {
+        let opened = self.views.insert(key);
+        if self.dock.has(key) {
+            self.dock.activate(key);
+        } else if !opened {
             self.focus.push(key);
         }
+    }
+
+    /// Close the window of `key`; docked, its place is kept.
+    fn close(&mut self, key: ViewKey) {
+        self.windows.closed(key);
+        self.views.remove(&key);
+        self.view_contexts.remove(&key);
+    }
+
+    /// Dock the window of `key` in the main one: it leaves its window of the system.
+    fn dock(&mut self, key: ViewKey) {
+        self.windows.moved(key);
+        self.view_contexts.remove(&key);
+        self.dock.add(key);
+    }
+
+    /// The window of `key` in a window of its own again.
+    fn undock(&mut self, key: ViewKey) {
+        self.windows.moved(key);
+        self.dock.remove(key);
+    }
+
+    /// Where the CPC's picture goes, in points: between the bars, beside the docked windows, the
+    /// whole screen in fullscreen. `None`: it is behind a docked window, or no frame was laid out.
+    pub fn picture_rect(&self) -> Option<egui::Rect> {
+        self.picture
     }
 
     /// The windows of the system to bring to the front (the Window menu, a view opened again).
@@ -392,21 +451,15 @@ impl Gui {
         if !self.native_views {
             return Vec::new();
         }
-        let keys: Vec<ViewId> = self
-            .focus
-            .iter()
-            .filter(|key| key.view().info().debugger)
-            .map(|key| key.0)
-            .collect();
-        self.focus.retain(|key| !key.view().info().debugger);
+        let system = |key: &ViewKey| key.view().info().debugger && !self.dock.has(*key);
+        let keys: Vec<ViewId> = self.focus.iter().filter(|key| system(key)).map(|key| key.0).collect();
+        self.focus.retain(|key| !system(key));
         keys
     }
 
     /// The window of the system of view `key` was closed.
     pub fn close_view(&mut self, key: ViewId) {
-        self.windows.closed(ViewKey(key));
-        self.views.remove(&ViewKey(key));
-        self.view_contexts.remove(&ViewKey(key));
+        self.close(ViewKey(key));
     }
 
     /// Lay out one frame of the debugger's window `key` (a window of the system), and the size
@@ -424,9 +477,13 @@ impl Gui {
         ctx.data_mut(|data| data.insert_temp(egui::Id::unique(NATIVE_VIEW), true));
         let windows = &mut self.windows;
         let mut wanted = egui::Vec2::ZERO;
+        let mut dock = false;
         let output = ctx.run_ui(raw, |ui| {
             let ctx = ui.ctx().clone();
             let panel = egui::CentralPanel::default().show(ui, |ui| {
+                let top = ui.cursor().top();
+                dock = window::dock_button(ui);
+                let bar = egui::vec2(0.0, ui.cursor().top() - top);
                 // both ways: the lines keep their length (no wrapping to the window's width),
                 // so the content says how wide the window is to be
                 egui::ScrollArea::both()
@@ -438,6 +495,7 @@ impl Gui {
                         windows.contents(key, ui, target, bus);
                     })
                     .content_size
+                    + bar
             });
             // with the panel's margins
             wanted = panel.inner
@@ -445,6 +503,9 @@ impl Gui {
                     .total_margin()
                     .sum();
         });
+        if dock {
+            self.dock(key);
+        }
         self.follow_links();
         self.claimed_drops
             .extend(take_temp::<Vec<std::path::PathBuf>>(&ctx, CLAIMED_DROPS).unwrap_or_default());
@@ -494,17 +555,31 @@ impl Gui {
             HostRequest::Open(view) => {
                 // open, or brought to the front when it is already
                 let key = ViewKey::of(*view);
-                if !self.views.insert(key) {
-                    self.focus.push(key);
-                }
+                self.open(key);
                 true
             }
             HostRequest::OpenAt(view, what) => {
                 let key = ViewKey::of(*view);
-                if !self.views.insert(key) {
-                    self.focus.push(key);
-                }
+                self.open(key);
                 self.windows.get(key).go_to(what.clone());
+                true
+            }
+            HostRequest::Arrange(arrange) => {
+                match arrange {
+                    Arrange::DockAll => {
+                        for key in self.views.clone() {
+                            if !self.dock.has(key) {
+                                self.dock(key);
+                            }
+                        }
+                    }
+                    // those closed too: they open in their own windows from now on
+                    Arrange::UndockAll => {
+                        for key in self.dock.keys().collect::<Vec<_>>() {
+                            self.undock(key);
+                        }
+                    }
+                }
                 true
             }
             HostRequest::ShowText { title, text } => {
@@ -513,9 +588,7 @@ impl Gui {
             }
             HostRequest::Compare { side, name, sna } => {
                 let key = ViewKey::of(View::Compare);
-                if !self.views.insert(key) {
-                    self.focus.push(key);
-                }
+                self.open(key);
                 self.windows.compare().set_file(*side, name, sna);
                 true
             }
@@ -527,7 +600,11 @@ impl Gui {
     pub fn can(request: &HostRequest) -> bool {
         matches!(
             request,
-            HostRequest::Open(_) | HostRequest::OpenAt(..) | HostRequest::ShowText { .. } | HostRequest::Compare { .. }
+            HostRequest::Open(_)
+                | HostRequest::OpenAt(..)
+                | HostRequest::Arrange(_)
+                | HostRequest::ShowText { .. }
+                | HostRequest::Compare { .. }
         )
     }
 
@@ -607,7 +684,8 @@ impl Gui {
 
     /// Whether the pointer is over the interface.
     pub fn wants_pointer(&self) -> bool {
-        self.ctx.egui_wants_pointer_input()
+        self.ctx.egui_is_using_pointer()
+            || (over_interface(&self.ctx) && !self.ctx.input(|i| i.pointer.any_down()))
     }
 
     /// Whether a beam position is asked (Add raster breakpoint, Run to the beam): the host
@@ -635,16 +713,6 @@ impl Gui {
     pub fn takes_pointer_buttons(&mut self, held: bool) -> bool {
         self.pick_held &= held;
         self.wants_beam_position() || self.pick_held
-    }
-
-    /// The height of the menu bar, in points (0 without it, and in fullscreen, where it is drawn
-    /// over the picture): the picture goes below.
-    pub fn menu_height(&self) -> f32 {
-        if self.bars_over_picture {
-            0.0
-        } else {
-            self.menu_height
-        }
     }
 
     /// Whether the menu and status bars are shown: always in a window; in fullscreen while the
@@ -677,16 +745,6 @@ impl Gui {
         shown
     }
 
-    /// The height of the status bar, in points (0 without it, and in fullscreen): the picture goes
-    /// above.
-    pub fn status_height(&self) -> f32 {
-        if self.bars_over_picture {
-            0.0
-        } else {
-            self.status_height
-        }
-    }
-
     /// Lay out one frame of the interface. Its commands are queued on `bus`.
     pub fn run(
         &mut self,
@@ -706,15 +764,8 @@ impl Gui {
             .extend(take_temp::<Vec<std::path::PathBuf>>(&ctx, CLAIMED_DROPS).unwrap_or_default());
         // let go on the picture (no window of the interface under it): loaded
         if let Some((files, pos)) = take_temp::<DraggedFiles>(&ctx, DRAG_OUT) {
-            // the picture: below the menu bar, above the status bar, no window over it (the
-            // bars are panels: of the background too)
-            let screen = ctx.content_rect();
-            let picture = egui::Rect::from_min_max(
-                egui::pos2(screen.min.x, screen.min.y + self.menu_height()),
-                egui::pos2(screen.max.x, screen.max.y - self.status_height()),
-            );
             let on_picture = pos.is_some_and(|pos| {
-                picture.contains(pos)
+                self.picture.is_some_and(|picture| picture.contains(pos))
                     && ctx.layer_id_at(pos).is_none_or(|layer| layer.order == egui::Order::Background)
             });
             if on_picture {
@@ -803,38 +854,47 @@ impl Gui {
                 }
             }
         }
-        self.bars_over_picture = target.settings().is_some_and(|s| s.fullscreen);
+        let screen = ui.max_rect();
+        let fullscreen = target.settings().is_some_and(|s| s.fullscreen);
         let visible =
             target.settings().is_none_or(|s| s.menu_visible) && self.bars_shown(ctx, target);
-        self.menu_height = if visible {
+        if visible {
             let windows: Vec<(ViewId, String)> =
                 self.views.iter().map(|key| (key.0, key.title())).collect();
             let panel = egui::Panel::top("menu")
                 .show(ui, |ui| menu::bar(ui, target, bus, &windows));
             match panel.inner {
-                Some(menu::WindowAction::Focus(key)) => self.focus.push(ViewKey(key)),
+                Some(menu::WindowAction::Focus(key)) => self.open(ViewKey(key)),
                 Some(menu::WindowAction::CloseAll) => {
-                    for key in std::mem::take(&mut self.views) {
-                        self.windows.closed(key);
+                    for key in self.views.clone() {
+                        self.close(key);
                     }
-                    self.view_contexts.clear();
                 }
                 None => {}
             }
-            panel.response.rect.height()
-        } else {
-            0.0
-        };
+        }
         // the status bar, with the menus (shown and hidden together)
-        self.status_height = if visible {
-            egui::Panel::bottom("status")
-                .show(ui, |ui| chips::status_bar(ui, target, bus))
-                .response
-                .rect
-                .height()
+        if visible {
+            egui::Panel::bottom("status").show(ui, |ui| chips::status_bar(ui, target, bus));
+        }
+        // the picture and the windows docked around it; in fullscreen the picture alone, under
+        // the bars
+        let mut asked = dock::Asked::default();
+        self.picture = if fullscreen {
+            Some(screen)
         } else {
-            0.0
+            let rect = ui.available_rect_before_wrap();
+            let views = &self.views;
+            self.dock
+                .show(ui, rect, |key| views.contains(&key), &mut self.windows, target, bus, &mut asked)
         };
+        for key in asked.close {
+            self.close(key);
+        }
+        for key in asked.undock {
+            self.undock(key);
+        }
+        ctx.data_mut(|data| data.insert_temp(egui::Id::unique(PICTURE), self.picture));
         // a beam position asked, clicked on the picture: the command runs with it
         if let Some((line, nop)) = self.beam_picked.take() {
             let asking = match (&self.prompt, &self.palette) {
@@ -852,7 +912,7 @@ impl Gui {
             }
         }
         if self.wants_beam_position() {
-            if self.beam_hovered.is_some() && !ctx.is_pointer_over_egui() {
+            if self.beam_hovered.is_some() && !over_interface(ctx) {
                 ctx.set_cursor_icon(egui::CursorIcon::Crosshair);
             }
             if let Some(prompt) = &mut self.prompt {
@@ -888,30 +948,35 @@ impl Gui {
             }
         }
         let mut closed = Vec::new();
-        let embedded = if self.native_views {
-            // the palette, the preferences... stay inside: they are not the debugger's
-            self.views
-                .iter()
-                .copied()
-                .filter(|key| !key.view().info().debugger)
-                .collect()
-        } else {
-            self.views.clone()
-        };
+        // the palette, the preferences... stay inside: they are not the debugger's
+        let embedded: Vec<ViewKey> = self
+            .views
+            .iter()
+            .copied()
+            .filter(|key| !self.dock.has(*key) && !(self.native_views && key.view().info().debugger))
+            .collect();
+        let mut docked = Vec::new();
         for key in embedded {
             let mut open = true;
-            self.windows.show(key, &mut open, ctx, target, bus);
+            if self.windows.show(key, &mut open, ctx, target, bus) {
+                docked.push(key);
+            }
             if !open {
                 closed.push(key);
             }
         }
         for key in closed {
-            self.windows.closed(key);
-            self.views.remove(&key);
+            self.close(key);
+        }
+        for key in docked {
+            self.dock(key);
         }
         // the embedded windows asked for: in front (the system's ones: the host's)
         let native = self.native_views;
         self.focus.retain(|key| {
+            if self.dock.has(*key) {
+                return false;
+            }
             if native && key.view().info().debugger {
                 return true;
             }
@@ -1296,6 +1361,103 @@ mod tests {
             again.geometries.get(&ViewKey::of(View::Crtc)),
             Some(&geometry)
         );
+    }
+
+    /// The windows docked leave the picture its place, the pointer is the CPC's there only; one
+    /// closed opens docked again where it was, after a restart too.
+    #[test]
+    fn a_docked_window_is_beside_the_picture_and_comes_back_there() {
+        let mut target = Target(
+            Motherboard::default(),
+            bemu_commands::commands::debugger(),
+            HostSettings::default(),
+        );
+        let mut bus = CommandBus::default();
+        let mut gui = Gui::new();
+        gui.set_native_views(true);
+        let (z80, crtc) = (ViewKey::of(View::Z80), ViewKey::of(View::Crtc));
+        gui.handle(&HostRequest::Open(View::Z80));
+        gui.handle(&HostRequest::Open(View::Crtc));
+        frame(&mut gui, &target, &mut bus, 0.0);
+        let whole = gui.picture_rect().unwrap();
+        assert_eq!(whole.width(), 1068.0, "nothing docked: between the bars");
+        assert!(whole.top() > 0.0 && whole.bottom() < 756.0);
+        assert_eq!(gui.native_views().len(), 2);
+        assert_eq!(gui.workspace().dock, serde_json::Value::Null);
+
+        gui.handle(&HostRequest::Arrange(Arrange::DockAll));
+        assert!(gui.native_views().is_empty(), "no windows of the system");
+        for n in 1..4 {
+            frame(&mut gui, &target, &mut bus, f64::from(n) * 0.02);
+        }
+        let beside = gui.picture_rect().unwrap();
+        assert_eq!((beside.top(), beside.bottom()), (whole.top(), whole.bottom()));
+        assert!(beside.width() < 0.7 * whole.width() && beside.width() > 0.5 * whole.width());
+        // the pointer
+        let at = |gui: &mut Gui, x: f32| {
+            let raw = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1068.0, 756.0))),
+                events: vec![egui::Event::PointerMoved(egui::pos2(x, 400.0))],
+                ..Default::default()
+            };
+            gui.run(raw, &target, &mut CommandBus::default()).textures_delta.clear();
+            gui.wants_pointer()
+        };
+        assert!(!at(&mut gui, 200.0), "on the picture");
+        assert!(at(&mut gui, 1000.0), "on a docked window");
+
+        // closed, then the same place; the other one still there
+        gui.close(crtc);
+        frame(&mut gui, &target, &mut bus, 0.2);
+        assert_eq!(gui.picture_rect(), Some(beside));
+        gui.close(z80);
+        frame(&mut gui, &target, &mut bus, 0.22);
+        assert_eq!(gui.picture_rect(), Some(whole), "none open: the whole place");
+        gui.handle(&HostRequest::Open(View::Crtc));
+        assert!(gui.native_views().is_empty());
+        frame(&mut gui, &target, &mut bus, 0.24);
+        assert_eq!(gui.picture_rect(), Some(beside));
+
+        let text = serde_json::to_string(&gui.workspace()).unwrap();
+        let mut again = Gui::new();
+        again.set_native_views(true);
+        again.restore(&serde_json::from_str(&text).unwrap());
+        frame(&mut again, &target, &mut bus, 0.0);
+        assert_eq!(again.picture_rect(), Some(beside));
+        assert_eq!(again.views, BTreeSet::from([crtc]));
+
+        // fullscreen: the picture alone
+        target.2.fullscreen = true;
+        frame(&mut again, &target, &mut bus, 0.1);
+        assert_eq!(again.picture_rect().unwrap().size(), egui::vec2(1068.0, 756.0));
+        target.2.fullscreen = false;
+
+        again.handle(&HostRequest::Arrange(Arrange::UndockAll));
+        frame(&mut again, &target, &mut bus, 0.2);
+        assert_eq!(again.picture_rect(), Some(whole));
+        assert_eq!(again.native_views().len(), 1, "a window of the system again");
+        again.handle(&HostRequest::Open(View::Z80));
+        assert_eq!(again.native_views().len(), 2, "undocked while closed");
+    }
+
+    /// Every window draws docked, all in one place.
+    #[test]
+    fn every_window_draws_docked() {
+        let target = Target(
+            Motherboard::default(),
+            bemu_commands::commands::debugger(),
+            HostSettings::default(),
+        );
+        let mut bus = CommandBus::default();
+        let mut gui = Gui::new();
+        for view in View::ALL.into_iter().filter(|view| *view != View::Palette) {
+            gui.handle(&HostRequest::Open(view));
+            gui.handle(&HostRequest::Arrange(Arrange::DockAll));
+            frame(&mut gui, &target, &mut bus, 0.0);
+            frame(&mut gui, &target, &mut bus, 0.02);
+            assert!(gui.windows.has(ViewKey::of(view)), "{view:?} is the tab shown");
+        }
+        assert!(gui.picture_rect().is_some());
     }
 
     /// The address Memory window `copy` shows.

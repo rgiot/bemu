@@ -39,6 +39,8 @@ pub struct SavedWindow {
 #[serde(default)]
 pub struct Workspace {
     pub windows: Vec<SavedWindow>,
+    /// How the docked windows are arranged (null: none is docked).
+    pub dock: serde_json::Value,
 }
 
 pub(crate) use bemu_commands::session_store::config_dir;

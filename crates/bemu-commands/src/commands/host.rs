@@ -629,6 +629,13 @@ pub enum Recording {
     ScreenshotSeries,
 }
 
+/// How the windows are placed (the Window menu).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Arrange {
+    DockAll,
+    UndockAll,
+}
+
 /// What only the host can do.
 #[derive(Clone, Debug, PartialEq)]
 pub enum HostRequest {
@@ -638,6 +645,8 @@ pub enum HostRequest {
     Open(View),
     /// Open another window of a view that can have several (Memory, Disassembly).
     OpenAnother(View),
+    /// Dock the windows open in the main one, or give each its own again.
+    Arrange(Arrange),
     /// Open a window (or bring it to the front) on something to show: an address, a drive.
     OpenAt(View, String),
     /// Show a text (the embedded ROMs, a disc's catalogue).

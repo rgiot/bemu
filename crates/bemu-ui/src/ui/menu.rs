@@ -3,7 +3,9 @@
 
 use bemu_commands::commands::{self, state, Arg, CommandBus, CommandSpec, CommandTarget, Kind};
 
-/// The menu bar.
+/// The menu of the windows open, and of the commands that arrange them.
+const WINDOW: &str = "Window";
+
 /// What the Window menu asks.
 pub(crate) enum WindowAction {
     Focus(super::window::ViewId),
@@ -20,36 +22,59 @@ pub fn bar(
 ) -> Option<WindowAction> {
     let mut action = None;
     egui::MenuBar::new().ui(ui, |ui| {
-        let mut tops = level(ui, &[], target, bus);
-        let window = ui.menu_button("Window", |ui| {
-            if windows.is_empty() {
-                ui.weak("No window open");
+        let mut tops = Vec::new();
+        let mut names: Vec<&str> = Vec::new();
+        for spec in commands::all().iter().filter(|spec| !commands::absent(spec.id)) {
+            // (some commands are only in the palette)
+            let Some(&name) = spec.path.first() else { continue };
+            if names.contains(&name) {
+                continue;
             }
-            for (key, title) in windows {
-                if ui
-                    .add(egui::Button::new((indent(ui), title.as_str())))
-                    .on_hover_text("Bring it to the front (shown again if minimised)")
-                    .clicked()
-                {
-                    action = Some(WindowAction::Focus(*key));
-                    ui.close();
+            names.push(name);
+            let menu = ui.menu_button((indent(ui), name), |ui| {
+                if name == WINDOW {
+                    action = window_menu(ui, target, bus, windows);
+                } else {
+                    level(ui, &spec.path[..1], target, bus);
                 }
-            }
-            ui.separator();
-            if ui
-                .add_enabled(
-                    !windows.is_empty(),
-                    egui::Button::new((indent(ui), "Close all windows")),
-                )
-                .clicked()
-            {
-                action = Some(WindowAction::CloseAll);
-                ui.close();
-            }
-        });
-        tops.push(window.response);
+            });
+            tops.push(menu.response);
+        }
         switch_on_hover(ui.ctx(), &tops);
     });
+    action
+}
+
+/// The Window menu: the windows open, then the commands that arrange them.
+fn window_menu(
+    ui: &mut egui::Ui,
+    target: &dyn CommandTarget,
+    bus: &mut CommandBus,
+    windows: &[(super::window::ViewId, String)],
+) -> Option<WindowAction> {
+    let mut action = None;
+    if windows.is_empty() {
+        ui.weak("No window open");
+    }
+    for (key, title) in windows {
+        if ui
+            .add(egui::Button::new((indent(ui), title.as_str())))
+            .on_hover_text("Bring it to the front (shown again if minimised)")
+            .clicked()
+        {
+            action = Some(WindowAction::Focus(*key));
+            ui.close();
+        }
+    }
+    ui.separator();
+    level(ui, &[WINDOW], target, bus);
+    if ui
+        .add_enabled(!windows.is_empty(), egui::Button::new((indent(ui), "Close all windows")))
+        .clicked()
+    {
+        action = Some(WindowAction::CloseAll);
+        ui.close();
+    }
     action
 }
 

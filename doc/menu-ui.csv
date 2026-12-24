@@ -390,6 +390,8 @@ Tools,Command palette,,,palette-open,,Search and run any command by name,The poi
 Tools,Show menu bar,,,ui-menu-toggle,,Show or hide the menu bar (the command palette stays on its shortcut),Checkable; the window and the page can start without it (--no-menu / config menu:false),tog,,host.menuBar*
 Tools,,,,,,,,sep,,
 Tools,Preferences…,,,preferences-open,,"Defaults: display, mapping, volume, recent files, paths",,act,,
+Window,Dock all windows,,,window-dock-all,,"Put the windows open beside the CPC's picture, in the main window",Drag a tab to arrange them; a docked window opens again where it was,act,,
+Window,Undock all windows,,,window-undock-all,,"Give each docked window its own again",,act,,
 Help,Keyboard shortcuts,,,help-shortcuts,,List the F-keys and other shortcuts,,act,,
 Help,Debug API documentation,,,help-api-doc,,Open the debug server's documentation,Same as debug-server-open-doc,act,,
 Help,,,,,,,,sep,,
