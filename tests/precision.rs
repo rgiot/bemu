@@ -917,3 +917,97 @@ fn an_auto_takes_the_picture_over_from_the_ticks_anywhere() {
         assert!(places >= 3, "{name}: handed over on {places} places of a character only");
     }
 }
+
+/// The CPC+'s own pixels at the precision of a NOP: its 16 sprites (one of them across the
+/// left edge, some across each other, in the three magnifications), the soft scroll and the
+/// border extended over it. The PSG is left on a read of its register 14 that the PPI fights,
+/// as Sonic leaves it. Then the same with the Z80 writing a sprite's pixels and reading
+/// another's as they are displayed.
+///
+/// The colour of the ticks on every tick, their state after every instruction.
+#[test]
+fn the_sprites_and_the_soft_scroll_of_a_plus_are_the_ticks() {
+    // `ld a,value: ld (address),a`
+    let write = |address: u16, value: u8| {
+        let [low, high] = address.to_le_bytes();
+        [0x3e, value, 0x32, low, high]
+    };
+    // `ld bc,(port, value): out (c),c`
+    let out = |port: u8, value: u8| [0x01, value, port, 0xed, 0x49];
+    for sscr in [0x00, 0x05, 0x80, 0x8f] {
+        for busy in [false, true] {
+            let mut program = vec![0xf3]; // di
+            for byte in [0xff, 0x00, 0xff, 0x77, 0xb3, 0x51, 0xa8, 0xd4, 0x62, 0x39, 0x9c, 0x46, 0x2b, 0x15, 0x8a, 0xcd, 0xee] {
+                program.extend(out(0xbc, byte)); // the ASIC's lock
+            }
+            program.extend(out(0x7f, 0x8c)); // mode 0, no ROM
+            program.extend(out(0x7f, 0xb8)); // the register page at &4000
+            #[rustfmt::skip]
+            program.extend([
+                0x21, 0x00, 0x40, // ld hl,&4000: the sprites' pixels, some of them pen 0
+                0x7d, 0xac, 0x77, // ld a,l: xor h: ld (hl),a
+                0x23, 0x7c,       // inc hl: ld a,h
+                0xfe, 0x50,       // cp &50
+                0x20, 0xf7,       // jr nz
+            ]);
+            for sprite in 0..16u16 {
+                let at = 0x6000 + 8 * sprite;
+                let x = if sprite == 0 { 0x3f9 } else { 37 * sprite };
+                let [x_low, x_high] = x.to_le_bytes();
+                for (offset, value) in [x_low, x_high, (sprite * 11) as u8, 0].into_iter().enumerate() {
+                    program.extend(write(at + offset as u16, value));
+                }
+                let zoom = 1 + (sprite % 3) as u8;
+                program.extend(write(at + 4, zoom << 2 | (3 - (sprite % 3) as u8)));
+            }
+            for colour in 0..15u16 {
+                program.extend(write(0x6422 + 2 * colour, 0x11 * colour as u8));
+                program.extend(write(0x6423 + 2 * colour, 15 - colour as u8));
+            }
+            program.extend(write(0x6804, sscr));
+            // the PPI's port A an output, register 14 selected, then read
+            for (port, value) in [(0xf7, 0x82), (0xf4, 0x0e), (0xf6, 0xc0), (0xf6, 0x00), (0xf6, 0x4a)] {
+                program.extend(out(port, value));
+            }
+            if busy {
+                #[rustfmt::skip]
+                program.extend([
+                    0x21, 0x00, 0x43, // ld hl,&4300
+                    0x34, 0x2c,       // inc (hl): inc l, 21 microseconds that follow no line
+                    0x3a, 0x40, 0x45, // ld a,(&4540)
+                    0xdd, 0x7e, 0x00, // ld a,(ix+0)
+                    0x18, 0xf6,       // jr to the inc
+                ]);
+            } else {
+                program.extend([0x18, 0xfe]); // jr $
+            }
+            let (mut reference, mut stepped) = pair_at_nop(|builder| {
+                builder.set_model(CpcModel::Cpc6128Plus);
+            });
+            for machine in [&mut reference, &mut stepped] {
+                let end = machine.t_state_counter().value() + 3_200_000;
+                while machine.t_state_counter().value() < end {
+                    machine.execute_next_opcode();
+                }
+                for at in 0xc000..=0xffffu16 {
+                    let [low, high] = at.to_le_bytes();
+                    machine.write_byte(at, low.wrapping_add(high).rotate_left(1) ^ low.wrapping_mul(37));
+                }
+                for (at, byte) in program.iter().enumerate() {
+                    machine.write_byte(0x8000 + at as u16, *byte);
+                }
+                machine.set_pc(0x8000);
+            }
+            let name = format!("SSCR &{sscr:02X}, busy {busy}");
+            // (four frames to set all up: the scroll written inside a line is seen a character late)
+            same_program(&name, &mut reference, &mut stepped, 320_000);
+            let quiet = stepped.quiet_quarters_run();
+            same_picture(&name, &mut reference, &mut stepped, 160_000);
+            assert!(shortcut_share(&stepped) > 0.99, "{name}: {}", shortcut_share(&stepped));
+            if !busy {
+                let share = (stepped.quiet_quarters_run() - quiet) as f64 / 160_000.0;
+                assert!(share > 0.98, "{name}: {share} of the T-states in quiet quarters");
+            }
+        }
+    }
+}

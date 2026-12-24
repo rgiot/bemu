@@ -1532,6 +1532,20 @@ impl<V: VideoChips> Board<V> {
     pub(super) fn shortcut_give_character(&mut self, permit: Shortcuts) {
         let bytes = self.shortcut_character_bytes(permit);
         self.video.shortcut_ga_character(permit, bytes);
+        self.shortcut_give_under_border(permit, bytes);
+    }
+
+    /// After a character was given: the bytes under it where it is all border and an ASIC's
+    /// soft scroll may show them. (The next character is the first to read them.)
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline(always)]
+    pub(super) fn shortcut_give_under_border(&mut self, permit: Shortcuts, given: (Option<u8>, Option<u8>)) {
+        if given == (None, None) && self.video.shortcut_shows_under_border(permit) {
+            let address = self.video.crtc().get_address_from_pins() & !1;
+            let bytes = (self.read_video_ram_byte(address), self.read_video_ram_byte(address | 1));
+            self.video.shortcut_ga_under_border(permit, bytes);
+        }
     }
 
     /// The two bytes of the character the CRTC counted (see [`Self::shortcut_give_character`]),

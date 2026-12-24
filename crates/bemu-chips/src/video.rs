@@ -579,6 +579,21 @@ pub trait VideoChips:
     #[inline]
     fn shortcut_ga_character(&mut self, _permit: Shortcuts, _bytes: (Option<u8>, Option<u8>)) {}
 
+    /// Whether pixels under the border may be shown (the soft scroll of an ASIC), so that
+    /// [`Self::shortcut_ga_under_border`] is to be told of them.
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline(always)]
+    fn shortcut_shows_under_border(&self, _permit: Shortcuts) -> bool {
+        false
+    }
+
+    /// The two bytes under the character given last, all of it border (see
+    /// `ga40010::Ga::shortcut_under_border`).
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    fn shortcut_ga_under_border(&mut self, _permit: Shortcuts, _bytes: (u8, u8)) {}
+
     /// The halves of that character whose DISPEN moved before the Gate Array took their byte,
     /// given again. See `ga40010::Ga::shortcut_bytes_again`.
     ///
@@ -1257,6 +1272,17 @@ impl VideoChips for PlusAsic {
                 plus.video.cpu_data_access(None);
             }
         }
+    }
+
+    // SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline(always)]
+    fn shortcut_shows_under_border(&self, _permit: Shortcuts) -> bool {
+        self.ga.plus().is_some_and(|plus| plus.video.sscr & 0x0f != 0)
+    }
+
+    // SHORTCUT: only at the precision of a NOP, never on the ticks.
+    fn shortcut_ga_under_border(&mut self, permit: Shortcuts, bytes: (u8, u8)) {
+        self.ga.shortcut_under_border(permit, bytes);
     }
 
     // SHORTCUT: only at the precision of a NOP, never on the ticks.

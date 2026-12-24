@@ -486,8 +486,7 @@ impl<V: VideoChips> Board<V> {
                 // microsecond)
                 self.shortcut_lazy.pixels += 3;
                 self.shortcut_row_out(permit, out);
-                let bytes = self.shortcut_character_bytes(permit);
-                self.video.shortcut_ga_character(permit, bytes);
+                self.shortcut_give_character(permit);
                 self.shortcut_lazy.pixels = 1;
             } else {
                 self.shortcut_lazy.pixels += if shown_early { 2 } else { 4 };
@@ -495,6 +494,9 @@ impl<V: VideoChips> Board<V> {
         } else {
             let given = (period == 1).then(|| self.shortcut_character_bytes(permit));
             let (shown, int_n) = self.video.shortcut_ga_half(permit, false, given);
+            if let Some(given) = given {
+                self.shortcut_give_under_border(permit, given);
+            }
             int_n_before = int_n;
             out.tick(shown[0]);
             out.tick(shown[1]);

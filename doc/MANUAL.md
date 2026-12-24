@@ -70,15 +70,16 @@ clock alone tells, the pixel or two where the chip's video control is between tw
 rates after such a mode, a mode 2 taken or left inside a pixel, a write to the CRTC that
 moves its address in the middle of a character. On a CPC+ the
 ASIC is given the pens of a character at once: its soft scroll and its extended border are
-those of the moment the character is given, and each pen takes the sprite in front of it, its
+those of the moment the character is given (the pixels the scroll brings out from under the left
+border included), and each pen takes the sprite in front of it, its
 palette's colour and the pixels a CPU access to a sprite loses on the tick `ga` does (Roudoudou's
 seven test cartridges have the picture of `ga` on every frame). Of the demos
-of `validation/demos`, 29 scripts have the picture of `ga` on every frame, those of the
+of `validation/demos`, 30 scripts have the picture of `ga` on every frame, those of the
 Onescreen Colonies of Vanity among them; Horny Bytes Lovers has it on all but 992 of its 6642 frames and Scroll Factory
-on all but 988 of 7922 (a pixel, or a column of one, on a few lines), and on a 6128 Plus the
-CRTC 3 demo on all but 10 of its 15023 frames (a few pixels of one line), (re)Wired on a fifth
-of its frames only. A 6128 at the BASIC prompt takes 3.7 times fewer
-instructions of the host at `nop` than at `ga`, a 6128 Plus 3.4 times; over the first 50 seconds
+on all but 988 of 7922 (a pixel, or a column of one, on a few lines), and on a 6128 Plus
+(re)Wired on a fifth of its frames only. A 6128 at the BASIC prompt takes 3.7 times fewer
+instructions of the host at `nop` than at `ga`, a 6128 Plus 3.8 times (2.9 to 3.2 times in
+Sonic, the CRTC 3 demo and the test cartridges of the sprites and of the DMA); over the first 50 seconds
 of the four games of `validation/games` (their loading, then pictures of many colours, sound,
 sprites), 3.3 to 3.5 times fewer. What `nop` still does on the ticks' own code is what costs it
 most: the T-states of an I/O cycle from the fall of /IORQ, an interrupt's acknowledge, and the
