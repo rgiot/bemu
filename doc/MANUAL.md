@@ -130,7 +130,7 @@ the display are not counted.)
 The window starts at `auto`, as do the web page, the Android app and the libretro core
 (`precision` in their settings; a web page changes it on the running machine with
 `setPrecision()`, and the site's validation and light tabs have a menu for it: 16 MHz is `ga`,
-4 MHz is `nop`); a script, a screenshot, a recording made without the window and
+4 MHz is `nop`, and `auto`); a script, a screenshot, a recording made without the window and
 the library's `MotherboardBuilder` start at `ga` (`BEMU_PRECISION` changes that default, for the
 test suites). A CSL script is played at the precision of its host, whatever machine it asks for:
 `--csl` with `--precision` on the command line; in the window and on a web page, the precision
