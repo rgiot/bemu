@@ -734,6 +734,17 @@ impl<C: CrtcChip> Crtc<C> {
         )
     }
 
+    /// [`Self::shortcut_display_of_bytes`] where this tick may move it otherwise than by the
+    /// chip's count: a write of the Z80 is on the pins, or one the chip took is still due.
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks (they read the pin).
+    #[inline(always)]
+    pub fn shortcut_display_a_write_may_move(&self, permit: Shortcuts) -> Option<(bool, bool)> {
+        let written =
+            !self.get_pin(CrtcPin::CS) && !self.get_pin(CrtcPin::EN) && !self.get_pin(CrtcPin::RW);
+        (written || self.writes_queued).then(|| self.shortcut_display_of_bytes(permit))
+    }
+
     /// Puts the display enable on the DE pin for this tick.
     ///
     /// A character is two video bytes: the Gate Array fetches one in each half of the character

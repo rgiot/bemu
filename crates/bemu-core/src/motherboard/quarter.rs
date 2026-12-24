@@ -421,6 +421,15 @@ impl<V: VideoChips> Board<V> {
         // a read answered on its period
         self.shortcut_memory_cycle(permit, character);
 
+        // (an ASIC sends the monitor its Gate Array's VSYNC gated by its CRTC's, a wire inside
+        // the chip: while the Gate Array's is on, the ticks of picture a steady one left to
+        // show go out before the character that may move the CRTC's)
+        let shown_early =
+            V::VSYNC_GATED_BY_CRTC && character && was_steady && self.video.ga_monitor_sync().1;
+        if shown_early {
+            self.shortcut_lazy.pixels += 2;
+            self.shortcut_row_out(permit, out);
+        }
         if character {
             // the CRTC's character clock fell with the second period: the ticks it had to
             // count, then its character
@@ -446,7 +455,7 @@ impl<V: VideoChips> Board<V> {
             if !*calm {
                 // a sync on its way: what was left to do, then the two ticks left as the ticks
                 // do them, the CRTC's part of the first being done
-                if was_steady {
+                if was_steady && !shown_early {
                     self.shortcut_lazy.pixels += 2;
                 }
                 self.shortcut_ga_catch_up(permit, out);
@@ -480,7 +489,7 @@ impl<V: VideoChips> Board<V> {
                 self.video.shortcut_ga_character(permit, bytes);
                 self.shortcut_lazy.pixels = 1;
             } else {
-                self.shortcut_lazy.pixels += 4;
+                self.shortcut_lazy.pixels += if shown_early { 2 } else { 4 };
             }
         } else {
             let given = (period == 1).then(|| self.shortcut_character_bytes(permit));

@@ -1026,6 +1026,12 @@ const PENS: [[u8; 256]; 4] = {
 /// stands where the chip's does (mode 2 a tick sooner, see [`Ga::shortcut_character`]).
 pub const CHARACTER_TICKS: usize = 4;
 
+/// How many ticks after the board gives a character of the picture the chip's video buffer
+/// takes its first byte, and its second one, each with the DISPEN of that tick (sheet 9, see
+/// `Ga::settle_cas`): a DISPEN that moves until then is the one the byte is shown with (see
+/// [`Ga::shortcut_bytes_again`]).
+pub const BUFFER_TICKS: (usize, usize) = (1, 6);
+
 /// The ticks between a pen taking its colour in [`Ga::shortcut_tick_without_pixels`] and the colour on
 /// the RGB pins, on the 40010: those of the chip's own path, where the pen reads the inks
 /// before the period's write, then goes through the colour's two flip-flops
@@ -1081,6 +1087,22 @@ struct Given {
     start: u8,
     bytes: (Option<u8>, Option<u8>),
     mode: u8,
+}
+
+/// The pen of the tick `tick` of the 8 of a byte given in `mode` (`None`: the border), as the
+/// short cuts first make it ([`Ga::shortcut_character`]).
+#[inline(always)]
+fn given_pen(byte: Option<u8>, mode: usize, tick: usize) -> u8 {
+    let pen = match byte {
+        // (a pixel lasts 4 ticks in modes 0 and 3, 2 in mode 1, 1 in mode 2: the shift
+        // register moves once per pixel)
+        Some(byte) => PENS[mode][usize::from(byte << (tick >> MODE_SHIFTS[mode]))],
+        None => BORDER_PEN,
+    };
+    // (the colour's flip-flops take a pen every other tick in modes 0, 1 and 3: an ink
+    // written inside a pixel of mode 0 is seen on its second half)
+    let inside = usize::from(mode != 2);
+    pen | if tick & inside != 0 { SAME_PIXEL } else { 0 }
 }
 
 impl Given {
@@ -2416,9 +2438,10 @@ impl<V: GaKind> Ga<V> {
 ///
 /// The picture is then made of the characters the board gives ([`Ga::shortcut_character`]): the two
 /// bytes of a character, 16 ticks of pens at a time, each given its colour by the inks of its
-/// own tick, each byte with the DISPEN of its half of the character. What is not followed is
-/// then what moves inside a character otherwise: a mode taken while a byte is displayed, a
-/// write to the CRTC that moves its DISPEN or its address there.
+/// own tick, each byte with the DISPEN of its half of the character (the one a write to the
+/// CRTC leaves it with before the chip takes the byte: [`Ga::shortcut_bytes_again`]). A mode
+/// taken while a byte is displayed is another matter ([`Ga::shortcut_mode_taken`]); what is
+/// not followed is a write to the CRTC that moves its address inside a character.
 impl<V: GaKind> Ga<V> {
     /// One period on the board without the pixels (see above): [`Chip::execute_tick`] for
     /// the rest of the chip.
@@ -3040,12 +3063,6 @@ impl<V: GaKind> Ga<V> {
         beam: (u16, u16),
     ) {
         let mode = usize::from(self.shown_mode & 3);
-        // (a pixel lasts 4 ticks in modes 0 and 3, 2 in mode 1, 1 in mode 2: the shift register
-        // moves once per pixel)
-        let shift = MODE_SHIFTS[mode];
-        // (the colour's flip-flops take a pen every other tick in modes 0, 1 and 3: an ink
-        // written inside a pixel of mode 0 is seen on its second half)
-        let inside = usize::from(mode != 2);
         // (the chip's own path shows mode 2 a tick sooner than the others, its border too: the
         // video control reads the mode, see `CONTROL`)
         let sooner = if <V::Plus as PlusPart>::PLUS { PLUS_CHARACTER_SOONER } else { usize::from(mode == 2) };
@@ -3061,12 +3078,7 @@ impl<V: GaKind> Ga<V> {
         }
         let mut given = [0; 16];
         for (tick, slot) in given.iter_mut().enumerate() {
-            let pen = match if tick < 8 { bytes.0 } else { bytes.1 } {
-                Some(byte) => PENS[mode][usize::from(byte << ((tick & 7) >> shift))],
-                None => BORDER_PEN,
-            };
-            let same_pixel = if tick & inside != 0 { SAME_PIXEL } else { 0 };
-            *slot = pen | same_pixel;
+            *slot = given_pen(if tick < 8 { bytes.0 } else { bytes.1 }, mode, tick & 7);
         }
         if let Some(plus) = self.plus.get_mut() {
             plus.shortcut_character(permit, &mut given, start, beam);
@@ -3079,6 +3091,47 @@ impl<V: GaKind> Ga<V> {
         let start = ((start + sooner) & 63) as u8;
         self.characters.given[next & 3] = Given { start, bytes, mode: mode as u8 };
         self.characters.next = self.characters.next.wrapping_add(1);
+    }
+
+    /// The CRTC's DISPEN moved after the last character was given, before the chip's video
+    /// buffer took the byte of one of its halves or of both (`halves`; see [`BUFFER_TICKS`]):
+    /// a write of the Z80 to the CRTC does it, as an R0 that no longer names the character
+    /// the chip stands on. These halves are given again, `bytes` as they are now. Their pens
+    /// have not taken their colour.
+    ///
+    /// (Not on the CPC+, whose pens are what its video made of them.)
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[cold]
+    pub fn shortcut_bytes_again(
+        &mut self,
+        _permit: Shortcuts,
+        bytes: (Option<u8>, Option<u8>),
+        halves: (bool, bool),
+    ) {
+        if <V::Plus as PlusPart>::PLUS {
+            return;
+        }
+        let last = usize::from(self.characters.next.wrapping_sub(1)) & 3;
+        let given = &mut self.characters.given[last];
+        if given.start >= 64 {
+            return;
+        }
+        if halves.0 {
+            given.bytes.0 = bytes.0;
+        }
+        if halves.1 {
+            given.bytes.1 = bytes.1;
+        }
+        let (bytes, mode) = (given.bytes, usize::from(given.mode & 3));
+        // (mode 2 has its pens a tick sooner)
+        let start = usize::from(given.start) + 64 - usize::from(mode == 2);
+        for tick in 0..16 {
+            let (byte, again) = if tick < 8 { (bytes.0, halves.0) } else { (bytes.1, halves.1) };
+            if again {
+                self.characters.pens[(start + tick) & 63] = given_pen(byte, mode, tick & 7);
+            }
+        }
     }
 
     /// The mode was taken on this tick (an HSYNC has ended) while pens are on their way: an

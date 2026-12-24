@@ -13,7 +13,7 @@ use bemu_chips::expansion_port::{
 };
 use bemu_chips::fdc::{Fdc, FdcDrive, FdcPin};
 use bemu_chips::ga::*;
-use bemu_chips::ga40010::GaPin;
+use bemu_chips::ga40010::{GaPin, BUFFER_TICKS};
 use bemu_chips::video::VideoChips;
 use bemu_input::joystick_port::{JoystickPortDevice, Pointer};
 use bemu_input::keyboard::KeyboardMatrix;
@@ -1356,6 +1356,11 @@ impl<V: VideoChips> Board<V> {
         let crtc_done =
             stepping.shortcuts().is_some_and(|permit| self.shortcut_lazy.shortcut_crtc_done(permit));
         if !crtc_done {
+            // (the stepper gave the Gate Array the character the CRTC stands on: a write that
+            // moves its DISPEN before the chip takes its bytes is theirs)
+            let shown = stepping
+                .shortcuts()
+                .and_then(|permit| self.video.crtc().shortcut_display_a_write_may_move(permit));
             self.video.crtc_mut().clock_ticked();
             if self.video.crtc().is_activated() {
                 self.microsecond();
@@ -1363,6 +1368,9 @@ impl<V: VideoChips> Board<V> {
                 let crtc = self.video.crtc_mut();
                 if crtc.must_execute_tick() {
                     crtc.execute_tick();
+                }
+                if let (Some(permit), Some(shown)) = (stepping.shortcuts(), shown) {
+                    self.shortcut_display_moved(permit, shown);
                 }
             }
         }
@@ -1533,6 +1541,30 @@ impl<V: VideoChips> Board<V> {
             first.then(|| self.read_video_ram_byte(address)),
             second.then(|| self.read_video_ram_byte(address | 1)),
         )
+    }
+
+    /// The CRTC went through a tick a write of the Z80 could move its DISPEN on, otherwise
+    /// than by counting a character (`shown`: the DISPEN of the two bytes of its character
+    /// before the tick). The halves it moved for, of the character given last, that the Gate
+    /// Array has not taken (`ga40010::BUFFER_TICKS`; on the tick the character is given, it
+    /// is given after this), are given again.
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline(always)]
+    pub(super) fn shortcut_display_moved(&mut self, permit: Shortcuts, shown: (bool, bool)) {
+        let now = self.video.crtc().shortcut_display_of_bytes(permit);
+        if now == shown {
+            return;
+        }
+        let since = usize::from(self.video.ga_period().wrapping_sub(CHARACTER_PERIOD) & 15);
+        let halves = (
+            now.0 != shown.0 && (1..=BUFFER_TICKS.0).contains(&since),
+            now.1 != shown.1 && (1..=BUFFER_TICKS.1).contains(&since),
+        );
+        if halves.0 || halves.1 {
+            let bytes = self.shortcut_character_bytes(permit);
+            self.video.shortcut_ga_bytes_again(permit, bytes, halves);
+        }
     }
 
     /// One period of the Gate Array: the video byte the RAM puts out, the Z80's pins and the

@@ -579,6 +579,24 @@ pub trait VideoChips:
     #[inline]
     fn shortcut_ga_character(&mut self, _permit: Shortcuts, _bytes: (Option<u8>, Option<u8>)) {}
 
+    /// The halves of that character whose DISPEN moved before the Gate Array took their byte,
+    /// given again. See `ga40010::Ga::shortcut_bytes_again`.
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline]
+    fn shortcut_ga_bytes_again(
+        &mut self,
+        _permit: Shortcuts,
+        _bytes: (Option<u8>, Option<u8>),
+        _halves: (bool, bool),
+    ) {
+    }
+
+    /// Whether the VSYNC the monitor gets is the Gate Array's gated by the CRTC's, a wire
+    /// inside the chip (the ASICs, see `asic_sync`): it then moves with the CRTC's character,
+    /// before any clock of the Gate Array.
+    const VSYNC_GATED_BY_CRTC: bool = false;
+
     /// Whether that picture, its detail kept ([`Self::keep_picture_detail`]), is the one of
     /// the ticks on this part: a board set to follow the ticks wherever its short cuts do
     /// not (`bemu_core`'s `Precision::Auto`) then takes them. Said of a part once its
@@ -763,6 +781,17 @@ macro_rules! picture_by_characters {
         fn shortcut_ga_character(&mut self, permit: Shortcuts, bytes: (Option<u8>, Option<u8>)) {
             let beam = $beam(&self.crtc);
             self.ga.shortcut_character(permit, bytes, beam);
+        }
+
+        // SHORTCUT: only at the precision of a NOP, never on the ticks.
+        #[inline]
+        fn shortcut_ga_bytes_again(
+            &mut self,
+            permit: Shortcuts,
+            bytes: (Option<u8>, Option<u8>),
+            halves: (bool, bool),
+        ) {
+            self.ga.shortcut_bytes_again(permit, bytes, halves);
         }
 
         #[inline]
@@ -1035,6 +1064,8 @@ impl VideoChips for CostDownAsic {
     const IS_ASIC: bool = true;
     parts!();
     const SHORTCUTS_WITH_DETAIL_ARE_THE_TICKS: bool = true;
+    const VSYNC_GATED_BY_CRTC: bool = true;
+
     picture_by_characters!(gated_sync, no_wire_inside, no_beam, shortcut_no_data_read);
 
     fn state_without_pixels(&self) -> Vec<u8> {
@@ -1129,6 +1160,8 @@ impl VideoChips for PlusAsic {
     fn video_fetch(&self) -> Option<bool> {
         self.ga.video_fetch()
     }
+
+    const VSYNC_GATED_BY_CRTC: bool = true;
 
     picture_by_characters!(gated_sync, wire_plus_inside, plus_beam, shortcut_plus_data_read);
 
