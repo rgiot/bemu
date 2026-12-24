@@ -205,6 +205,13 @@ by what follows, after two decisions:
   (F-keys, Enter): letters and digits are typed in the fields of these windows, so `Emu+P`
   stays `Emu+P`. With `Emu`, every chord works everywhere.
 
+- **A button shows the shortcut of its action**: every button, icon or checkbox of a window
+  that runs a command (Step over in the Z80 window, Run / pause in Disassembly, the tape's
+  keys...) says the command's chord in its hover text, as the menu item of the same command
+  does. One helper draws these buttons (`widgets::command_button`), so the chord shown is
+  always the one bound, rebinding included; in a window without the picture it shows the bare
+  key.
+
 The debugger keeps the IDE family's keys: bare in the debugger's windows, behind `Emu` on the
 picture.
 
