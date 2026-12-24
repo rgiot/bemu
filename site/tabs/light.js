@@ -69,7 +69,7 @@ export async function enter(panel) {
   };
   form.elements.model.onchange();
   form.elements.speed.onchange =() => emu.setSpeed(value('speed'));
-  // 16 MHz or 4 MHz, the machine running on
+  // 16 MHz, 4 MHz or auto, the machine running on
   form.elements.precision.onchange = () => emu.setPrecision(value('precision'));
   form.elements.display.onchange = () => emu.setDisplay(value('display'));
   form.elements.keyboard.onchange = () => emu.setKeyboard(value('keyboard'));

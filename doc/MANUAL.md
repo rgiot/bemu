@@ -70,15 +70,16 @@ clock alone tells, the pixel or two where the chip's video control is between tw
 rates after such a mode, a mode 2 taken or left inside a pixel, a write to the CRTC that
 moves its address in the middle of a character. On a CPC+ the
 ASIC is given the pens of a character at once: its soft scroll and its extended border are
-those of the moment the character is given, and each pen takes the sprite in front of it, its
+those of the moment the character is given (the pixels the scroll brings out from under the left
+border included), and each pen takes the sprite in front of it, its
 palette's colour and the pixels a CPU access to a sprite loses on the tick `ga` does (Roudoudou's
 seven test cartridges have the picture of `ga` on every frame). Of the demos
-of `validation/demos`, 29 scripts have the picture of `ga` on every frame, those of the
+of `validation/demos`, 30 scripts have the picture of `ga` on every frame, those of the
 Onescreen Colonies of Vanity among them; Horny Bytes Lovers has it on all but 992 of its 6642 frames and Scroll Factory
-on all but 988 of 7922 (a pixel, or a column of one, on a few lines), and on a 6128 Plus the
-CRTC 3 demo on all but 10 of its 15023 frames (a few pixels of one line), (re)Wired on a fifth
-of its frames only. A 6128 at the BASIC prompt takes 3.7 times fewer
-instructions of the host at `nop` than at `ga`, a 6128 Plus 3.4 times; over the first 50 seconds
+on all but 988 of 7922 (a pixel, or a column of one, on a few lines), and on a 6128 Plus
+(re)Wired on a fifth of its frames only. A 6128 at the BASIC prompt takes 3.7 times fewer
+instructions of the host at `nop` than at `ga`, a 6128 Plus 3.8 times (2.9 to 3.2 times in
+Sonic, the CRTC 3 demo and the test cartridges of the sprites and of the DMA); over the first 50 seconds
 of the four games of `validation/games` (their loading, then pictures of many colours, sound,
 sprites), 3.3 to 3.5 times fewer. What `nop` still does on the ticks' own code is what costs it
 most: the T-states of an I/O cycle from the fall of /IORQ, an interrupt's acknowledge, and the
@@ -110,6 +111,14 @@ written inside a line. A machine that goes from the short cuts back to the ticks
 in, a watch set by a debugger) has the pixels of its next character or two as the ticks last
 left them.
 
+The status bar says how much of an `auto` is `nop`: `auto, 94 % nop` is the share of the Z80's
+T-states, over the last second, that were one step instead of four ticks of the Gate Array. The
+curve beside it is the rest, on the ticks: a column of a pixel for each of the last 100 frames,
+as high as the frame's share. Its top is 25 %, most programs of a CPC needing 1 to 15 %, or 100 %
+once a frame shown is above (the text under the pointer says which). An I/O cycle, a sync edge or an interrupt puts a T-state on the ticks;
+a CPC+ reads `auto, 0 % nop`. (The ticks its pixels alone are given where a mode is taken inside
+the display are not counted.)
+
 `auto` gives up its detail only because the host says so, and says it:
 
 - faster than a CPC (Machine > Speed above 100 %, the maximum), `auto` runs as `nop`; a video
@@ -122,7 +131,7 @@ left them.
 The window starts at `auto`, as do the web page, the Android app and the libretro core
 (`precision` in their settings; a web page changes it on the running machine with
 `setPrecision()`, and the site's validation and light tabs have a menu for it: 16 MHz is `ga`,
-4 MHz is `nop`); a script, a screenshot, a recording made without the window and
+4 MHz is `nop`, and `auto`); a script, a screenshot, a recording made without the window and
 the library's `MotherboardBuilder` start at `ga` (`BEMU_PRECISION` changes that default, for the
 test suites). A CSL script is played at the precision of its host, whatever machine it asks for:
 `--csl` with `--precision` on the command line; in the window and on a web page, the precision
@@ -424,7 +433,9 @@ menu starts with the counter to drag to wind the tape; the drives, each with its
 under its head, the disc's name (`archive.zip#disc.dsk` for a disc of an archive, `[R]` once
 turned over); the speed measured, in a place that keeps its width, in colour when the machine
 does not keep up, whose menu pauses, runs, sets the speed (up to 800 % and the maximum) and
-skips frames when too slow; the precision (`auto`, `ga` or `nop`; `auto, too slow` in colour
+skips frames when too slow; the precision (`ga`, `nop`, or `auto` with how much of the machine
+the short cuts step, `auto, 94 % nop`, and a curve of the rest, see "Precision";
+`auto, too slow` in colour
 while this computer does not keep up with the detail of the picture, `ga (card)`, `ga (RAM)`
 and the like where something forces the ticks), whose menu is Machine > Precision; the monitor and what draws it, whose menu changes the monitor and
 turns the GPU acceleration off (the CPU then draws the picture: `--crt-gpu=false` at start); the

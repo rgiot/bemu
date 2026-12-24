@@ -579,6 +579,21 @@ pub trait VideoChips:
     #[inline]
     fn shortcut_ga_character(&mut self, _permit: Shortcuts, _bytes: (Option<u8>, Option<u8>)) {}
 
+    /// Whether pixels under the border may be shown (the soft scroll of an ASIC), so that
+    /// [`Self::shortcut_ga_under_border`] is to be told of them.
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline(always)]
+    fn shortcut_shows_under_border(&self, _permit: Shortcuts) -> bool {
+        false
+    }
+
+    /// The two bytes under the character given last, all of it border (see
+    /// `ga40010::Ga::shortcut_under_border`).
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    fn shortcut_ga_under_border(&mut self, _permit: Shortcuts, _bytes: (u8, u8)) {}
+
     /// The halves of that character whose DISPEN moved before the Gate Array took their byte,
     /// given again. See `ga40010::Ga::shortcut_bytes_again`.
     ///
@@ -631,6 +646,15 @@ pub trait VideoChips:
         true
     }
 
+    /// Whether the CPC+'s ASIC leaves the PSG's pins to its PPI (see
+    /// `asic::Asic::shortcut_leaves_the_psg`). The other boards have no such thing.
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline(always)]
+    fn shortcut_asic_leaves_the_psg(&self, _permit: Shortcuts) -> bool {
+        true
+    }
+
     /// The CPC+'s ASIC counts the read of data the Z80 has on its pins, if any, as its Gate
     /// Array's period for it comes (`asic::DATA_READ_PERIOD`, the first of the quarter that
     /// starts): `sooner` ticks of its video before the tick that counts it on the ticks. The
@@ -676,6 +700,13 @@ pub trait VideoChips:
     /// `asic::Asic::watch_io` and `asic::Asic::watch_bus`).
     #[inline]
     fn watch_z80_clock(&mut self, _cpu: &crate::z80::Z80) {}
+
+    /// [`Self::watch_z80_clock`] on a Z80's clock of a quiet quarter of a microsecond (see
+    /// `asic::Asic::shortcut_watch_memory`).
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline(always)]
+    fn shortcut_watch_z80_clock(&mut self, _permit: Shortcuts, _cpu: &crate::z80::Z80) {}
 
     /// The ASIC samples its Gate Array's interrupt request while the Z80 is not acknowledging
     /// one (see `asic::Asic::note_ga_interrupt`).
@@ -1173,6 +1204,12 @@ impl VideoChips for PlusAsic {
 
     // SHORTCUT: only at the precision of a NOP, never on the ticks.
     #[inline(always)]
+    fn shortcut_asic_leaves_the_psg(&self, permit: Shortcuts) -> bool {
+        self.asic.shortcut_leaves_the_psg(permit)
+    }
+
+    // SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline(always)]
     fn shortcut_watch_ga_interrupt(&mut self, _permit: Shortcuts, int_n: bool) {
         self.asic.note_ga_interrupt(!int_n);
     }
@@ -1234,6 +1271,32 @@ impl VideoChips for PlusAsic {
             if self.asic.z80_writes_memory() {
                 plus.video.cpu_data_access(None);
             }
+        }
+    }
+
+    // SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline(always)]
+    fn shortcut_shows_under_border(&self, _permit: Shortcuts) -> bool {
+        self.ga.plus().is_some_and(|plus| plus.video.sscr & 0x0f != 0)
+    }
+
+    // SHORTCUT: only at the precision of a NOP, never on the ticks.
+    fn shortcut_ga_under_border(&mut self, permit: Shortcuts, bytes: (u8, u8)) {
+        self.ga.shortcut_under_border(permit, bytes);
+    }
+
+    // SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline(always)]
+    fn shortcut_watch_z80_clock(&mut self, permit: Shortcuts, cpu: &crate::z80::Z80) {
+        let Some(plus) = self.ga.plus_mut() else {
+            return;
+        };
+        if self.asic.shortcut_watch_memory(permit, cpu, &plus.video) {
+            if self.asic.z80_writes_memory() {
+                plus.video.cpu_data_access(None);
+            }
+        } else {
+            self.watch_z80_clock(cpu);
         }
     }
 
