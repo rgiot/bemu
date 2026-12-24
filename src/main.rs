@@ -156,6 +156,10 @@ fn run_csl(args: &Args, script: &str) {
     runner.set_holds(args.hhold, args.vhold);
     runner.set_drive_kind(0, args.drive_a);
     runner.set_drive_kind(1, args.drive_b);
+    // (ga without it, as every run without the window)
+    if let Some(precision) = args.precision {
+        runner.set_precision(precision);
+    }
     runner.set_verbose(true);
     match runner.run_file(script) {
         Ok(report) => {

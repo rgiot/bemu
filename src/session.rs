@@ -1202,11 +1202,13 @@ pub fn run_window(
         // (a recording and the debugger see the picture of the ticks, as they see every frame)
         let watched =
             window.recorder.is_some() || window.series.is_some() || core.debugger.is_active();
-        core.motherboard.set_fallback(if watched {
+        // (the machine that runs: a script's while one plays)
+        let fallback = if watched {
             bemu::motherboard::Fallback::None
         } else {
             auto_precision.fallback(turbo || fast > 1)
-        });
+        };
+        CommandTarget::motherboard_mut(&mut core).set_fallback(fallback);
         let batched = fast > 1
             && core.csl.is_none()
             && window.recorder.is_none()
@@ -1243,7 +1245,7 @@ pub fn run_window(
             && !core.debugger.is_active()
             && bemu::frame::can_run_unseen(core.motherboard)
             && behind
-            && auto_precision.may_give_up_more(core.motherboard);
+            && auto_precision.may_give_up_more(CommandTarget::motherboard(&core));
         let skipped = skip_picture(skipped, hidden_run);
         hidden_run = if skipped { hidden_run + 1 } else { 0 };
         if skipped || unseen {

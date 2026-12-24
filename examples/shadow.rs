@@ -96,9 +96,7 @@ fn main() {
         std::fs::create_dir_all(dir).expect("the directory of the shots");
     }
     let ended = loop {
-        // (a script may build its machine again: the precision is the host's)
-        reference.motherboard_mut().set_precision(Precision::Ga);
-        stepped.motherboard_mut().set_precision(precision);
+        // (a script may build its machine again: the runner keeps its precision)
         let at = reference.elapsed_us() as f64 / 1e6;
         if locate.is_some_and(|from| at >= from) {
             // the script goes on, an instruction at a time, until the two monitors have

@@ -1401,12 +1401,17 @@ fn js_message(error: JsError) -> String {
 }
 
 impl Env for Emulator {
+    // (the machine that runs: a script's while one plays)
     fn at_auto_precision(&self) -> bool {
-        self.motherboard.precision() == bemu::motherboard::Precision::Auto
+        let machine = self.csl.as_ref().map_or(&self.motherboard, CslRunner::motherboard);
+        machine.precision() == bemu::motherboard::Precision::Auto
     }
 
     fn set_fallback(&mut self, fallback: bemu::motherboard::Fallback) {
         self.motherboard.set_fallback(fallback);
+        if let Some(runner) = &mut self.csl {
+            runner.motherboard_mut().set_fallback(fallback);
+        }
     }
 
     fn now(&mut self) -> f64 {

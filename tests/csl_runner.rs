@@ -63,6 +63,62 @@ fn reset_rebuilds_the_machine_with_the_selected_crtc() {
     }
 }
 
+/// How finely the machine is stepped is its host's choice, not the script's: the machine a
+/// `reset` builds (another CRTC, a CPC+) is stepped as the one it replaces, whether the host
+/// gave the precision to the runner (the command line's `--precision`) or to the machine that
+/// runs (Machine > Precision while a script plays), and it keeps what the host said of its
+/// own speed.
+#[test]
+fn reset_keeps_the_precision_of_the_host() {
+    use bemu::motherboard::{Fallback, Precision};
+    let all = [Precision::Ga, Precision::Nop, Precision::Auto];
+    for (precision, later) in all.into_iter().zip([Precision::Auto, Precision::Ga, Precision::Nop]) {
+        let mut runner = CslRunner::new(scratch_dir("precision"));
+        runner.set_precision(precision);
+        for crtc in CrtcType::ALL {
+            let script = format!("crtc_select {}\nreset\nwait 100\n", crtc.label());
+            runner.run_text(&script, ".").unwrap();
+            let machine = runner.motherboard();
+            assert_eq!(machine.crtc_type(), crtc);
+            assert_eq!(machine.precision(), precision, "after a reset to CRTC {}", crtc.label());
+            // (nothing forces the ticks on a bare machine: it is stepped as asked)
+            assert_eq!(machine.precision_shown(), precision.name());
+        }
+        runner.motherboard_mut().set_precision(later);
+        runner.motherboard_mut().set_fallback(Fallback::TooSlow);
+        runner.run_text("crtc_select 1\nreset\nwait 100\ncrtc_select 0\nreset\nwait 100\n", ".").unwrap();
+        assert_eq!(runner.motherboard().precision(), later, "chosen on the machine, from {precision:?}");
+        assert_eq!(runner.motherboard().fallback(), Fallback::TooSlow);
+    }
+}
+
+/// A script played from the window or a page takes over from the machine that runs: it is
+/// stepped at the precision chosen on that machine (not the one the machine was built with),
+/// through the script's `reset` too, and the machine handed back at its end keeps it.
+#[test]
+fn a_script_takes_the_precision_of_the_machine_it_takes_over_from() {
+    use bemu::motherboard::{Fallback, MotherboardBuilder, Precision};
+    for chosen in [Precision::Ga, Precision::Nop, Precision::Auto] {
+        let mut builder = MotherboardBuilder::default();
+        builder.enable_interruptions();
+        builder.set_precision(if chosen == Precision::Ga { Precision::Auto } else { Precision::Ga });
+        let mut machine = builder.build();
+        machine.set_precision(chosen);
+        machine.set_fallback(Fallback::Accelerated);
+
+        let mut runner = CslRunner::new(scratch_dir("taken_over"));
+        runner.set_machine(builder);
+        bemu::frame::start_script(&mut runner, &mut machine);
+        assert_eq!(runner.motherboard().precision(), chosen);
+        assert_eq!(runner.motherboard().fallback(), Fallback::Accelerated);
+        runner.run_text("wait 100\ncrtc_select 1\nreset\nwait 100\n", ".").unwrap();
+        assert_eq!(runner.motherboard().crtc_type(), CrtcType::Crtc1A);
+        assert_eq!(runner.motherboard().precision(), chosen);
+        assert_eq!(runner.motherboard().fallback(), Fallback::Accelerated);
+        assert_eq!(bemu::frame::end_script(&mut runner).precision(), chosen);
+    }
+}
+
 #[test]
 fn unknown_scripts_and_discs_are_errors_not_panics() {
     let mut runner = CslRunner::new(scratch_dir("missing"));

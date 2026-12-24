@@ -582,8 +582,10 @@ impl CslRunner {
         }
     }
 
-    /// How finely the script's machine is stepped, from its next instruction on and after the
-    /// script's next `reset`. Nothing of the machine's state changes.
+    /// How finely the script's machine is stepped, from its next instruction on. Nothing of
+    /// the machine's state changes. The precision is the host's, not the script's: the machine
+    /// a `reset` rebuilds has the precision of the one it replaces (see [`Self::rebuild`]),
+    /// whether it was set here or on the machine itself ([`Self::motherboard_mut`]).
     pub fn set_precision(&mut self, precision: bemu_core::motherboard::Precision) {
         self.base.set_precision(precision);
         self.motherboard.set_precision(precision);
@@ -1333,6 +1335,12 @@ impl CslRunner {
         }
         let mut motherboard = builder.build();
         let previous = &mut self.motherboard;
+        // how finely the machine is stepped is its host's choice (the command line's, the
+        // window's menu, a page's `setPrecision`), and what its host said of its own speed:
+        // the script's reset changes neither
+        motherboard.set_precision(previous.precision());
+        motherboard.set_fallback(previous.fallback());
+        self.base.set_precision(previous.precision());
         // what the reset could not keep, for the report
         let mut lost = Vec::new();
         if motherboard.total_ram_kb() != previous.total_ram_kb() {
