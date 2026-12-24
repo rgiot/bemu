@@ -145,17 +145,27 @@ pub(crate) fn goto_buttons(ui: &mut egui::Ui, mb: &bemu_core::motherboard::Mothe
 
 /// A separator that takes no width: in a column, a line across what is shown of the window
 /// (the window is sized to its content: a `ui.separator()` would take the window's whole width
-/// and keep it from ever getting narrower); in a row, the usual one.
+/// and keep it from ever getting narrower); in a row, the usual one. In a column narrower than
+/// the window (a cell of a grid, a column beside another), the line stays in the column.
 pub fn rule(ui: &mut egui::Ui) {
     if ui.layout().main_dir().is_horizontal() {
         ui.separator();
         return;
     }
     let (rect, _) = ui.allocate_exact_size(egui::vec2(0.0, 6.0), egui::Sense::hover());
-    let clip = ui.clip_rect();
+    let span = rule_span(ui.clip_rect().x_range(), ui.max_rect().x_range());
     let stroke = ui.visuals().widgets.noninteractive.bg_stroke;
-    ui.painter()
-        .hline(clip.left()..=clip.right(), rect.center().y, stroke);
+    ui.painter().hline(span, rect.center().y, stroke);
+}
+
+/// Where a [`rule`] is drawn: across `clip` (what is shown of the window, its margins too), or
+/// from and to the edges of `column` (the room of the rule's own column) that are well inside.
+fn rule_span(clip: egui::Rangef, column: egui::Rangef) -> egui::Rangef {
+    // (a window's own column is its margin inside the clip: the line still goes edge to edge)
+    const MARGIN: f32 = 16.0;
+    let min = if column.min > clip.min + MARGIN { column.min } else { clip.min };
+    let max = if column.max < clip.max - MARGIN { column.max } else { clip.max };
+    egui::Rangef::new(min, max.max(min))
 }
 
 /// The icons the debugger's buttons draw (the fonts have no such glyphs).
@@ -399,4 +409,24 @@ pub(crate) fn icon_toggle(
         );
     }
     response
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A rule goes across the window from its own column, and stays in a column that is
+    /// narrower (a cell of a grid: it does not cross the cells beside).
+    #[test]
+    fn a_rule_stays_in_its_column() {
+        let range = egui::Rangef::new;
+        let clip = range(0.0, 400.0);
+        // the window's own column, its margin inside the clip: edge to edge
+        assert_eq!(rule_span(clip, range(8.0, 392.0)), clip);
+        // a cell at the right, a column at the left
+        assert_eq!(rule_span(clip, range(120.0, 392.0)), range(120.0, 400.0));
+        assert_eq!(rule_span(clip, range(8.0, 180.0)), range(0.0, 180.0));
+        // a column out of what is shown: nothing backwards
+        assert_eq!(rule_span(clip, range(500.0, 300.0)), range(500.0, 500.0));
+    }
 }

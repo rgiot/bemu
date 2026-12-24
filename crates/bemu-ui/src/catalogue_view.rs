@@ -194,6 +194,33 @@ impl CatalogueView {
         self.shared.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    /// Whether the form asks nothing: no text, no field typed (a choice always has a value).
+    fn form_is_empty(&self) -> bool {
+        self.query.text.trim().is_empty()
+            && self.fields.iter().all(|field| {
+                matches!(field.kind, FieldKind::Choice(_)) || self.query.field(field.key).trim().is_empty()
+            })
+    }
+
+    /// What is asked of the network and not answered yet is no more waited for: its answer is
+    /// dropped when it comes (the request itself cannot be stopped).
+    fn stop_waiting(&mut self) {
+        let mut shared = self.lock();
+        shared.search_id += 1;
+        shared.sheet_id += 1;
+        shared.run_id += 1;
+        if shared.search.is_loading() {
+            shared.search = Job::Idle;
+        }
+        if shared.sheet.is_loading() {
+            shared.sheet = Job::Idle;
+        }
+        if matches!(shared.run, Run::Downloading(_)) {
+            shared.run = Run::Idle;
+        }
+        shared.opened = None;
+    }
+
     /// Ask the catalogue for page `page` of what the form says.
     fn search(&mut self, ctx: &egui::Context, page: usize) {
         self.search_of(ctx, self.query.clone(), page);
@@ -384,6 +411,7 @@ impl CatalogueView {
     /// The form of the secret (an API key) the catalogue needs and does not have yet.
     fn key_form(&mut self, ui: &mut egui::Ui) {
         let Some(need) = self.catalogue.secret() else { return };
+        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
         ui.heading(format!("{} needs {}", self.catalogue.name(), need.what));
         ui.horizontal_wrapped(|ui| {
             ui.label("Create one on");
@@ -439,7 +467,7 @@ impl CatalogueView {
                 ui.spinner();
             }
         });
-        ui.separator();
+        crate::ui::widgets::rule(ui);
         // a fixed height: a text too long for its row scrolls (the hovered and the selected row)
         // or ends with an ellipsis, it does not make the row taller
         let row_height =
@@ -465,8 +493,12 @@ impl CatalogueView {
         if let Some(entry) = clicked {
             self.select(ctx, &entry);
         }
-        if entries.is_empty() && !loading && failed.is_none() && self.searched.is_some() {
-            ui.weak("Nothing found.");
+        if entries.is_empty() && !loading && failed.is_none() {
+            ui.weak(if self.searched.is_some() {
+                "Nothing found."
+            } else {
+                "Type a title or a group, or Search for all of them."
+            });
         }
     }
 
@@ -497,6 +529,9 @@ impl CatalogueView {
             return;
         };
         let area = egui::ScrollArea::vertical().id_salt("catalogue-sheet").auto_shrink([false, false]).show(ui, |ui| {
+            // the texts wrap in the pane, whatever the window says (a window of the system does
+            // not wrap: its width is its content's)
+            ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
             ui.heading(&sheet.title);
             if !sheet.authors.is_empty() {
                 ui.label(sheet.authors.join(", "));
@@ -523,7 +558,7 @@ impl CatalogueView {
                 ui.add_space(4.0);
                 ui.label(&sheet.description);
             }
-            ui.separator();
+            crate::ui::widgets::rule(ui);
             self.run_ui(ui, ctx, &sheet);
         });
         self.sheet_content = area.content_size;
@@ -624,7 +659,7 @@ impl CatalogueView {
             _ => None,
         };
         if let Some(captcha) = captcha {
-            ui.separator();
+            crate::ui::widgets::rule(ui);
             ui.label("The site wants a captcha answered before the download:");
             // by what the picture holds: a new captcha of the same size is another picture
             let hash = {
@@ -768,14 +803,25 @@ impl ViewWindow for CatalogueView {
             self.key_form(ui);
             return;
         }
-        if self.searched.is_none() {
+        // nothing is asked of the network before the user asks: a window opened searches only
+        // what its form already says
+        if self.searched.is_none() && !self.form_is_empty() {
             self.search(&ctx, 0);
         }
         if self.form(ui) {
             self.search(&ctx, 0);
         }
-        ui.separator();
+        crate::ui::widgets::rule(ui);
         self.panes(ui, &ctx);
+    }
+
+    fn closed(&mut self, _input: &mut crate::ui::window::VirtualInput) {
+        self.stop_waiting();
+    }
+
+    fn forget_textures(&mut self) {
+        self.textures.clear();
+        self.captcha_texture = None;
     }
 }
 
@@ -960,6 +1006,29 @@ mod tests {
             Job::Done((id, sheet)) => assert_eq!((id.as_str(), sheet.title.as_str()), ("two", "TWO")),
             _ => unreachable!(),
         }
+    }
+
+    /// A window opened asks nothing of the network: its form says nothing yet.
+    #[test]
+    fn an_empty_form_is_not_searched_unasked() {
+        let mut view = CatalogueView::new(Arc::new(Fake));
+        assert!(view.form_is_empty());
+        view.query.text = " batman ".into();
+        assert!(!view.form_is_empty());
+    }
+
+    /// A window closed waits for nothing: the sheet that comes after is dropped.
+    #[test]
+    fn a_window_closed_drops_what_comes_after() {
+        let ctx = egui::Context::default();
+        let mut view = CatalogueView::new(Arc::new(Fake));
+        view.select(&ctx, &Entry { id: "slow".into(), ..Default::default() });
+        view.search(&ctx, 0);
+        view.stop_waiting();
+        std::thread::sleep(Duration::from_millis(500));
+        let shared = view.lock();
+        assert!(matches!(shared.sheet, Job::Idle));
+        assert!(matches!(shared.search, Job::Idle));
     }
 
     #[test]

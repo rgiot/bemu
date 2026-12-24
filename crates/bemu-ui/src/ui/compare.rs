@@ -298,7 +298,7 @@ impl ViewWindow for CompareWindow {
             self.side_choice(ui, target, bus, 1);
         });
         self.update(ui, target);
-        ui.separator();
+        super::widgets::rule(ui);
         let Some(comparison) = &self.comparison else {
             ui.weak(
                 "Choose the two states: the machine now, a bookmark of its past (Pin, in the \
@@ -420,7 +420,7 @@ fn picked_rows(
     difference: Option<&bemu_snapshot::compare::BankDifference>,
 ) {
     let row = offset & !0xf;
-    ui.separator();
+    super::widgets::rule(ui);
     ui.label(format!("B{bank:02X}:{offset:04X}"));
     egui::Grid::new("compare-picked").show(ui, |ui| {
         for (name, machine) in [("A", a), ("B", b)] {

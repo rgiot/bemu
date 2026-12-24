@@ -123,13 +123,17 @@ pub fn watch(ui: &egui::Ui, id: impl Hash + std::fmt::Debug, key: u64, mb: &Moth
     heat
 }
 
+/// How often a fading change is drawn again: 20 times a second is smooth enough for a fade,
+/// and leaves the interface idle between two.
+pub(super) const FADE_FRAME: std::time::Duration = std::time::Duration::from_millis(50);
+
 /// [`Heat::observe`] with the machine's clock and the window's time; a change fading out asks
-/// for the next frame.
+/// for another frame (see [`FADE_FRAME`]).
 pub fn observe(ui: &egui::Ui, heat: &mut Heat, key: u64, mb: &Motherboard, values: &[u32]) {
     let now = ui.input(|i| i.time);
     heat.observe(key, mb.t_state_counter().value() as u64, now, values);
     if heat.fading() {
-        ui.ctx().request_repaint();
+        ui.ctx().request_repaint_after(FADE_FRAME);
     }
 }
 
