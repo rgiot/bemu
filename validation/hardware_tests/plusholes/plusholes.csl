@@ -1,0 +1,7 @@
+csl_version 1.4
+cpc_model 4
+rom_config C 0 'plusholes.cpr'
+reset
+wait 3000000
+screenshot_name 'plusholes'
+screenshot
