@@ -459,8 +459,12 @@ impl Default for Asic {
             pri: 0,
             splt: 0,
             ssa: 0,
-            // "undefined at reset except that bit 0 will be set to 1"
-            ivr: 0x01,
+            // Arnold V has it "undefined at reset except that bit 0 will be set to 1", but ACE-DL
+            // starts with that bit clear (&F0), and Kevin Thacker noted &FE on the bus after a
+            // reset ("pritest"). Its other bits are left at 0: in interrupt mode 0 the vector is an
+            // instruction, and the Z80 here does not run the ones with an operand (OR n, CP n) in
+            // the program's place; it takes them for a RST &38, which Roudoudou's atboot sees.
+            ivr: 0x00,
             dma: Default::default(),
             dma_interrupts: 0,
             raster_acknowledged: false,
@@ -507,7 +511,6 @@ impl Asic {
     /// V appendix I), the DMA channels stop.
     pub fn reset(&mut self) {
         *self = Self {
-            ivr: self.ivr | 1,
             disc_rom: self.disc_rom,
             ..Self::default()
         };
@@ -606,13 +609,15 @@ impl Asic {
             _ => LockSequence::NonZero,
         };
         self.lock = match self.lock {
-            // the EOK byte, any value, ends the sequence
+            // the EOK byte, any value, ends the sequence: the lock opens with it, not before
+            // (Kevin Thacker's acid test "asic RMR2 lock")
             LockSequence::Matched(n) if n + 1 == UNLOCK_SEQUENCE.len() => {
+                self.unlocked |= self.last_select == UNLOCK_SEQUENCE[n - 1];
                 restart(value, self.last_select)
             }
-            // the STATE byte: &CD opens the lock, anything else closes it
+            // the STATE byte: &CD will open the lock, anything else closes it at once
             LockSequence::Matched(n) if n + 2 == UNLOCK_SEQUENCE.len() => {
-                self.unlocked = value == UNLOCK_SEQUENCE[n];
+                self.unlocked &= value == UNLOCK_SEQUENCE[n];
                 LockSequence::Matched(n + 1)
             }
             LockSequence::Matched(n) if value == UNLOCK_SEQUENCE[n] => LockSequence::Matched(n + 1),
@@ -781,8 +786,7 @@ impl Asic {
     ///   then, from the address bus (the Z80's PC) and the cycles before, and drives it on its
     ///   D0-D7 until /IORQ rises (see [`AsicPin`] and [`Chip::driven_byte`]);
     /// - an I/O to the CRTC's select register (A14, A9 and A8 low) ends: the lock hears the
-    ///   byte, the Z80's for an OUT, `bus_value` (what the ASIC itself puts on the bus, see
-    ///   `AsicVideo::bus_value`) for an IN;
+    ///   byte, the Z80's for an OUT, what is on the bus for an IN (see [`Self::drive_data`]);
     /// - a read it answers is on the pins: it drives its D0-D7 (see [`Self::drive_data`]);
     /// - /WR falls on a memory write in the register page (mapped at &4000-&7FFF by RMR2's bits
     ///   4-3): it latches the address and the byte, and does the write some clocks later (see
@@ -795,7 +799,6 @@ impl Asic {
     /// served it: the cycles come in the same order, a T-state or two later, which nothing of
     /// the ASIC times.)
     pub fn watch_bus(&mut self, cpu: &Z80, video: &AsicVideo) -> bool {
-        let bus_value = video.bus_value;
         const MREQ: u64 = Z80Pin::Neg_MREQ as u64;
         const IORQ: u64 = Z80Pin::Neg_IORQ as u64;
         const M1: u64 = Z80Pin::Neg_M1 as u64;
@@ -819,10 +822,8 @@ impl Asic {
         } else if rose & IORQ != 0 && before & M1 != 0 {
             self.bus_cycle(None);
             if before & CRTC_SELECT == 0 {
-                if before & WR == 0 {
+                if before & WR == 0 || before & RD == 0 {
                     lock_changed = self.crtc_select_written(cpu.get_data_from_pins());
-                } else if before & RD == 0 {
-                    lock_changed = self.crtc_select_written(bus_value);
                 }
             }
         }
@@ -946,8 +947,10 @@ impl Asic {
     /// - an interrupt acknowledge (/M1 and /IORQ low): the vector, put on the pins when the
     ///   acknowledge began;
     /// - an IN (/IORQ and /RD low) from the Gate Array's port (A15 low, A14 high) or from the
-    ///   CRTC's select and write ports (A14 and A9 low), which are write-only on the other
-    ///   CPCs: `AsicVideo::bus_value`;
+    ///   CRTC's select and write ports (A14 and A9 low), which are write-only: nothing answers,
+    ///   and the bus keeps the last byte it carried, the last one of the instruction (Kevin
+    ///   Thacker's acid test "IN set colour": the operand of IN A,(n), the second byte of
+    ///   IN r,(C)). The register written takes it, as from an OUT;
     /// - a memory read (/MREQ and /RD low) in the register page, mapped at &4000-&7FFF by
     ///   RMR2's bits 4-3, where a register answers (see [`Self::read`]; elsewhere the RAM
     ///   below does, and the ASIC leaves the bus).
@@ -962,6 +965,7 @@ impl Asic {
         const RD: u64 = Z80Pin::Neg_RD as u64;
         const A15: u64 = Z80Pin::A15 as u64;
         const A14: u64 = Z80Pin::A14 as u64;
+        const A11: u64 = Z80Pin::A11 as u64;
         const A9: u64 = Z80Pin::A9 as u64;
         let now = self.z80_bus;
         self.dcsr_driven = false;
@@ -977,7 +981,9 @@ impl Asic {
         let byte = if now & (IORQ | RD) == 0 {
             let ga_port = now & (A15 | A14) == A14;
             let crtc_write_port = now & (A14 | A9) == 0;
-            (ga_port || crtc_write_port).then_some(video.bus_value)
+            // (the PPI answers where it is addressed too)
+            let ppi = now & A11 == 0;
+            ((ga_port || crtc_write_port) && !ppi).then(|| cpu.get_data_from_pins())
         } else if now & (MREQ | RD) == 0 && video.rmr2 & 0x18 == 0x18 {
             let address = cpu.get_address_from_pins();
             self.dcsr_driven = (0x6c00..=0x6c0f).contains(&address);
@@ -1136,9 +1142,8 @@ impl Asic {
                 for channel in 0..3 {
                     let enable = value & (1 << channel) != 0;
                     let dma = &mut self.dma[channel];
-                    if enable && !dma.enabled {
-                        dma.pause = 0;
-                    }
+                    // (the pause of a channel stopped goes on when it is enabled again: Kevin
+                    // Thacker's acid test "dma pause (force stop)", which ACE-DL passes)
                     if !enable {
                         // a channel disabled between its fetch and its execution does not execute
                         dma.fetched = None;
@@ -1449,15 +1454,19 @@ impl Asic {
             dma.pause = argument;
             dma.pause_hsyncs = dma.prescaler;
         }
-        // REPEAT 0, as PAUSE 0, has no effect (Arnold V 2.6)
-        if kind & 2 != 0 && argument != 0 {
+        // REPEAT n goes through what follows n times in all, the first one included, and REPEAT 0
+        // ends the loop in progress (Kevin Thacker's acid tests "dma repeat" and "dma repeat (with
+        // repeat 0 in inner loop)", which ACE-DL passes; Arnold V 2.6 makes it a NOP)
+        if kind & 2 != 0 {
             dma.loop_count = argument;
             dma.loop_address = dma.address;
         }
         if kind & 4 != 0 {
-            if instruction & 0x0001 != 0 && dma.loop_count != 0 {
-                dma.loop_count -= 1;
-                dma.address = dma.loop_address;
+            if instruction & 0x0001 != 0 {
+                dma.loop_count = dma.loop_count.saturating_sub(1);
+                if dma.loop_count != 0 {
+                    dma.address = dma.loop_address;
+                }
             }
             if instruction & 0x0010 != 0 {
                 self.dma_interrupts |= 1 << channel;
@@ -1541,10 +1550,6 @@ pub struct AsicVideo {
     pub sscr: u8,
     /// PRI is not 0: the R52 interrupts are off.
     pub(crate) pri_active: bool,
-    /// What an `IN` from the Gate Array's or the CRTC's ports reads, and writes to them as an
-    /// `OUT` would: &79 on a 6128+, &78 on a 464+ ("Extra CPC Plus Hardware Information": Into
-    /// the Eagle's Nest's border).
-    pub bus_value: u8,
     /// The sprite pens of the line being drawn (0: none), by X (10 bits), and that line.
     #[serde(with = "bemu_base::serde_arrays::boxed")]
     line_pens: Box<[u8; 1024]>,
@@ -1585,7 +1590,6 @@ impl Default for AsicVideo {
             magnification_due: [0; 16],
             sscr: 0,
             pri_active: false,
-            bus_value: 0x79,
             line_pens: Box::new([0; 1024]),
             line: None,
             scroll_ring: 0,
@@ -2108,7 +2112,7 @@ mod test {
             ],
         );
         assert!(!asic.unlocked());
-        // any EOK byte (Roudoudou's atboot: &87): the lock is open from the STATE byte on
+        // any EOK byte (Roudoudou's atboot: &87), but there must be one: the lock opens with it
         write_sequence(
             &mut asic,
             &[
@@ -2116,7 +2120,7 @@ mod test {
                 0x8a, 0xcd,
             ],
         );
-        assert!(asic.unlocked());
+        assert!(!asic.unlocked());
         write_sequence(&mut asic, &[0x87]);
         assert!(asic.unlocked());
         write_sequence(
@@ -2232,8 +2236,8 @@ mod test {
         let mut asic = Asic::default();
         let mut video = AsicVideo::default();
         let mut psg = crate::psg::Psg::default();
-        // LOAD R8,&0F; REPEAT 1; LOAD R0,n; LOOP; INT|STOP
-        let program: [u16; 5] = [0x080f, 0x2001, 0x0042, 0x4001, 0x4030];
+        // LOAD R8,&0F; REPEAT 2; LOAD R0,n; LOOP; INT|STOP
+        let program: [u16; 5] = [0x080f, 0x2002, 0x0042, 0x4001, 0x4030];
         let ram: Vec<u8> = program.iter().flat_map(|w| w.to_le_bytes()).collect();
         let read = |address: u16| ram.get(usize::from(address) - 0x100).copied().unwrap_or(0);
         asic.write(&mut video, 0x6805, 0x00);
@@ -2478,6 +2482,9 @@ mod test {
         let mut asic = Asic::default();
         let mut video = AsicVideo::default();
         let mut cpu = Z80::default();
+        // the last byte the bus carried
+        const LAST: u8 = 0x78;
+        cpu.set_data_on_pins(LAST);
         let mut cycle = |asic: &mut Asic, video: &AsicVideo, low: &[Z80Pin], address: u16| {
             for pin in [Neg_MREQ, Neg_IORQ, Neg_M1, Neg_RFSH, Neg_RD, Neg_WR] {
                 cpu.set_pin(pin, !low.contains(&pin));
@@ -2495,11 +2502,12 @@ mod test {
         assert_eq!(cycle(&mut asic, &video, &READ, 0x2808), None, "outside the page");
         assert_eq!(cycle(&mut asic, &video, &[Neg_MREQ, Neg_WR], 0x6808), None, "a write");
         assert_eq!(cycle(&mut asic, &video, &[], 0x6808), None, "no cycle");
-        // the write-only ports of the other CPCs
+        // the write-only ports: the bus keeps what it carried
         const IN: [Z80Pin; 2] = [Neg_IORQ, Neg_RD];
-        assert_eq!(cycle(&mut asic, &video, &IN, 0x7f00), Some(video.bus_value), "Gate Array");
-        assert_eq!(cycle(&mut asic, &video, &IN, 0xbc00), Some(video.bus_value), "CRTC select");
-        assert_eq!(cycle(&mut asic, &video, &IN, 0xbd00), Some(video.bus_value), "CRTC write");
+        assert_eq!(cycle(&mut asic, &video, &IN, 0x7f00), Some(LAST), "Gate Array");
+        assert_eq!(cycle(&mut asic, &video, &IN, 0xbc00), Some(LAST), "CRTC select");
+        assert_eq!(cycle(&mut asic, &video, &IN, 0xbd00), Some(LAST), "CRTC write");
+        assert_eq!(cycle(&mut asic, &video, &IN, 0x7500), None, "the PPI answers there");
         assert_eq!(cycle(&mut asic, &video, &IN, 0xbf00), None, "the CRTC's own read port");
         assert_eq!(cycle(&mut asic, &video, &IN, 0xf400), None, "the PPI");
         assert_eq!(cycle(&mut asic, &video, &[Neg_IORQ, Neg_WR], 0x7f00), None, "an OUT");
@@ -2647,8 +2655,26 @@ mod test {
         assert!(changed && asic.unlocked());
     }
 
+    /// Kevin Thacker's acid test "dma pause (force stop)": a channel stopped in a pause goes on
+    /// with it once it is enabled again.
     #[test]
-    fn repeat_0_does_nothing_and_a_prescaler_write_restarts_the_pause_unit() {
+    fn a_pause_outlives_a_stop_of_its_channel() {
+        let mut asic = Asic::default();
+        let mut video = AsicVideo::default();
+        let mut psg = crate::psg::Psg::default();
+        asic.write(&mut video, 0x6c0f, 0x01);
+        asic.execute_dma(0, 0x1005, &mut psg); // PAUSE 5
+        asic.start_dma_line();
+        asic.write(&mut video, 0x6c0f, 0x00);
+        asic.start_dma_line();
+        assert_eq!(asic.dma[0].pause, 4, "it waits while the channel is stopped");
+        asic.write(&mut video, 0x6c0f, 0x01);
+        asic.start_dma_line();
+        assert_eq!(asic.dma[0].pause, 3);
+    }
+
+    #[test]
+    fn repeat_0_ends_the_loop_and_a_prescaler_write_restarts_the_pause_unit() {
         let mut asic = Asic::default();
         let mut video = AsicVideo::default();
         let mut psg = crate::psg::Psg::default();
@@ -2659,8 +2685,8 @@ mod test {
         asic.execute_dma(0, 0x2000, &mut psg); // REPEAT 0
         assert_eq!(
             (asic.dma[0].loop_count, asic.dma[0].loop_address),
-            (3, 0x0102),
-            "REPEAT 0 is a NOP"
+            (0, 0x0200),
+            "REPEAT 0 ends the loop in progress"
         );
 
         asic.write(&mut video, 0x6c02, 5);

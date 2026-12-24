@@ -182,9 +182,9 @@ pub trait PpiKind: 'static {
     /// A read of port B set as an output gives its output latch, as on an 8255 (OffseT's
     /// TestCRTC writes a value to it and reads it back). The ASIC's clone reads its inputs.
     const READS_PORT_B_LATCH: bool;
-    /// What a read of the control register puts on the bus, `last` being the last byte written
-    /// to it. An 8255 leaves the bus alone ("illegal").
-    fn control_read(last: u8) -> Option<u8>;
+    /// What a read of the control register puts on the bus. An 8255 leaves the bus alone
+    /// ("illegal").
+    fn control_read(port_a_is_output: bool) -> Option<u8>;
 }
 
 /// The CPC's PPI: an Intel 8255 (or a second source).
@@ -196,7 +196,7 @@ impl PpiKind for I8255 {
     const MODE_SET_CLEARS_LATCHES: bool = true;
     const PORT_C_FOLLOWS_MODES: bool = true;
     const READS_PORT_B_LATCH: bool = true;
-    fn control_read(_last: u8) -> Option<u8> {
+    fn control_read(_port_a_is_output: bool) -> Option<u8> {
         None
     }
 }
@@ -211,10 +211,12 @@ impl PpiKind for AsicPpi {
     const MODE_SET_CLEARS_LATCHES: bool = false;
     const PORT_C_FOLLOWS_MODES: bool = false;
     const READS_PORT_B_LATCH: bool = false;
-    /// &00 after a mode set whose bit 4 (port A an input) is clear, &FF after anything else
-    /// ("Extra CPC Plus Hardware Information").
-    fn control_read(last: u8) -> Option<u8> {
-        Some(if last & 0x90 == 0x80 { 0x00 } else { 0xff })
+    /// &00 while port A is an output, &FF while it is an input, whatever was written to the
+    /// control register since (Kevin Thacker's acid test "ppi control r/w": the bit set/resets
+    /// that follow a mode set leave what it reads as it was. His older "Extra CPC Plus Hardware
+    /// Information" gives &FF after them, without saying how port A was).
+    fn control_read(port_a_is_output: bool) -> Option<u8> {
+        Some(if port_a_is_output { 0x00 } else { 0xff })
     }
 }
 
@@ -264,8 +266,6 @@ pub struct Ppi<K: PpiKind = I8255> {
     direction_c_lower: PpiDirection,
     direction_c_upper: PpiDirection,
 
-    /// The last byte written to the control register (what the ASIC's PPI reads back).
-    last_control: u8,
     #[serde(skip)]
     kind: PhantomData<K>,
 }
@@ -289,7 +289,6 @@ impl<K: PpiKind> Default for Ppi<K> {
             port_b_latch: 0,
             direction_c_lower: Default::default(),
             direction_c_upper: Default::default(),
-            last_control: 0,
             kind: PhantomData,
         };
         ppi.reset();
@@ -316,7 +315,6 @@ impl<K: PpiKind> Ppi<K> {
             port_b_latch,
             direction_c_lower,
             direction_c_upper,
-            last_control,
             kind: _,
         } = self;
         Ppi {
@@ -334,7 +332,6 @@ impl<K: PpiKind> Ppi<K> {
             port_b_latch,
             direction_c_lower,
             direction_c_upper,
-            last_control,
             kind: PhantomData,
         }
     }
@@ -707,7 +704,7 @@ impl<K: PpiKind> Chip for Ppi<K> {
         } else if self.is_control_addressed() && !self.get_pin(PpiPin::Neg_RD) {
             // Reading the control register: "illegal" on an 8255, which leaves the bus alone (see
             // `PpiKind::control_read`)
-            if let Some(byte) = K::control_read(self.last_control) {
+            if let Some(byte) = K::control_read(self.port_a_is_output()) {
                 self.set_data_on_pins(byte);
             }
         } else if self.is_control_addressed() {
@@ -720,7 +717,6 @@ impl<K: PpiKind> Chip for Ppi<K> {
             // nothing to do with which mode Port C's own address write
             // dispatch above is in.
             let byte = self.get_data_from_pins();
-            self.last_control = byte;
             if byte & (1 << 7) != 0 {
                 self.set_control_configuration(byte);
 

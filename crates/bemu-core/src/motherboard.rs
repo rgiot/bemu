@@ -2770,13 +2770,6 @@ impl<V: VideoChips> Board<V> {
         }
         let crtc_type = self.crtc_for_model(model);
         self.replace_crtc(crtc_type);
-        if let Some(plus) = self.video.ga_plus_mut() {
-            plus.bus_value = if model == CpcModel::Cpc6128Plus {
-                0x79
-            } else {
-                0x78
-            };
-        }
         self.memory.set_firmware(model, self.keyboard_layout);
         self.ram_banking = model.has_ram_banking();
         self.set_disc_interface(model.has_disc_interface());
@@ -3810,7 +3803,7 @@ impl<V: VideoChips> Board<V> {
     /// TODO handle the case where there is a read conflict over several chips
     fn input_byte(&self) -> u8 {
         // the CPC+'s ASIC answers an IN from the Gate Array's port and the CRTC's select and
-        // write ports (and takes it as an OUT, see `AsicVideo::bus_value`): it drives its data
+        // write ports (and takes it as an OUT, see `Asic::drive_data`): it drives its data
         // pins then (see `Asic::drive_data`)
         if let Some(byte) = self.video.plus_asic().and_then(|asic| asic.driven_byte(AsicPin::D0)) {
             return byte;
