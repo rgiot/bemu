@@ -2265,9 +2265,15 @@ impl<V: GaKind> Ga<V> {
         } else if pen & SAME_PIXEL == 0 {
             characters.colour = if pen == BORDER_PEN {
                 self.border
+            } else if V::INKS_LATE {
+                // (those of a period before, see `GaKind::INKS_LATE`)
+                self.inks_late[usize::from(pen & 15)]
             } else {
                 self.inks[usize::from(pen & 15)]
             };
+        }
+        if V::INKS_LATE {
+            self.inks_late = self.inks;
         }
         characters.colours = characters.colours << 8 | u128::from(characters.colour);
         (characters.colours >> (8 * INK_TICKS)) as u8
@@ -2483,6 +2489,10 @@ impl<V: GaKind> Ga<V> {
     #[inline(always)]
     fn shortcut_one_colour(&mut self, _permit: Shortcuts, periods: usize) -> Option<u8> {
         const ONES: u128 = u128::from_ne_bytes([1; 16]);
+        // (an ink written a period ago has not reached the colours: a period at a time)
+        if V::INKS_LATE && self.inks_late != self.inks {
+            return None;
+        }
         let characters = &mut self.characters;
         let at = usize::from(characters.at & 63);
         // (the 16 pens from `at`, the first in the low byte: read at once where the ring does

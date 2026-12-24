@@ -88,9 +88,8 @@ The window starts at `auto`, as do the web page, the Android app and the libretr
 (`precision` in their settings); a script, a screenshot, a recording made without the window and
 the library's `MotherboardBuilder` start at `ga` (`BEMU_PRECISION` changes that default, for the
 test suites). A card on the expansion port is clocked on every tick: the machine is then stepped
-as `ga` whatever is chosen, and the status bar reads `ga (card)`. A CPC+ and a cost-down CPC make
-their picture in their ASIC, on every tick: they are stepped as `ga` too, and the status bar reads
-`ga (ASIC)`. So is a machine with a RAM card beyond 512K (`ga (RAM)`), a device on the printer
+as `ga` whatever is chosen, and the status bar reads `ga (card)`. A CPC+ makes its picture in
+its ASIC, on every tick: it is stepped as `ga` too, and the status bar reads `ga (ASIC)`. So is a machine with a RAM card beyond 512K (`ga (RAM)`), a device on the printer
 port (`ga (printer)`) or on the joystick port (`ga (device)`), and one whose syncs a debugger
 watches (`ga (watch)`). The precision is not part of the
 machine's state: a snapshot, a saved state or the past kept for a step back made under one runs

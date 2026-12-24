@@ -132,13 +132,14 @@ fn same_program(name: &str, reference: &mut Motherboard, stepped: &mut Motherboa
 }
 
 /// At the precision of a NOP the firmware starts as on the ticks, on the boards whose picture
-/// is then made a character at a time (a CPC with its Gate Array).
+/// is then made a character at a time (a CPC with its Gate Array, a cost-down CPC).
 #[test]
 fn the_firmware_runs_the_same_program_at_the_precision_of_a_nop() {
-    let boards: [(&str, CpcModel, Option<CrtcType>); 4] = [
+    let boards: [(&str, CpcModel, Option<CrtcType>); 5] = [
         ("6128, CRTC 0", CpcModel::Cpc6128, Some(CrtcType::Crtc0)),
         ("6128, CRTC 1", CpcModel::Cpc6128, Some(CrtcType::Crtc1A)),
         ("6128, CRTC 2", CpcModel::Cpc6128, Some(CrtcType::Crtc2)),
+        ("6128, CRTC 4", CpcModel::Cpc6128, Some(CrtcType::Crtc4)),
         ("464", CpcModel::Cpc464, None),
     ];
     for (name, model, crtc) in boards {
@@ -157,13 +158,11 @@ fn the_firmware_runs_the_same_program_at_the_precision_of_a_nop() {
     }
 }
 
-/// A board that makes its picture in its ASIC (a cost-down CPC, a CPC+) stays on the ticks at
-/// the precision of a NOP, and says so: it is the machine of the ticks, state and picture,
-/// after every instruction.
+/// A CPC+, which makes its picture in its ASIC, stays on the ticks at the precision of a NOP,
+/// and says so: it is the machine of the ticks, state and picture, after every instruction.
 #[test]
 fn a_board_with_an_asic_is_the_machine_of_the_ticks_at_the_precision_of_a_nop() {
-    let boards: [(&str, CpcModel, Option<CrtcType>); 2] = [
-        ("6128, CRTC 4", CpcModel::Cpc6128, Some(CrtcType::Crtc4)),
+    let boards: [(&str, CpcModel, Option<CrtcType>); 1] = [
         ("6128 Plus", CpcModel::Cpc6128Plus, None),
     ];
     for (name, model, crtc) in boards {
@@ -265,6 +264,9 @@ fn a_steady_screen_is_the_same_picture_at_the_precision_of_a_nop() {
         (CrtcType::Crtc0, 1),
         (CrtcType::Crtc1A, 0),
         (CrtcType::Crtc2, 2),
+        (CrtcType::Crtc4, 1),
+        (CrtcType::Crtc4, 0),
+        (CrtcType::Crtc4, 2),
     ];
     let mut failed = false;
     for (crtc, mode) in screens {
@@ -356,6 +358,9 @@ fn an_ink_written_anywhere_in_a_line_is_seen_where_the_ticks_show_it() {
         (CrtcType::Crtc0, 1),
         (CrtcType::Crtc1A, 0),
         (CrtcType::Crtc2, 2),
+        (CrtcType::Crtc4, 1),
+        (CrtcType::Crtc4, 0),
+        (CrtcType::Crtc4, 2),
     ];
     let mut failed = false;
     for (crtc, mode, outi) in screens.into_iter().flat_map(|(crtc, mode)| [(crtc, mode, false), (crtc, mode, true)]) {

@@ -139,8 +139,8 @@ impl<V: VideoChips> Board<V> {
     }
 
     /// Whether the precision of a NOP makes this board's picture a character of the CRTC at a
-    /// time (the CPCs with a Gate Array of their own). The others (the ASICs: the cost-down
-    /// CPCs and the CPC+) stay on the ticks ([`Self::ticks_forced_by`]).
+    /// time (the CPCs with a Gate Array of their own, and the cost-down CPCs). The CPC+ stays
+    /// on the ticks ([`Self::ticks_forced_by`]).
     pub fn picture_by_characters(&self) -> bool {
         V::CHARACTERS
     }
@@ -167,8 +167,7 @@ impl<V: VideoChips> Board<V> {
     ///
     /// - a card on the expansion port, a RAM card, a device on the printer port or on the
     ///   joystick port: each is clocked or looked at on every tick;
-    /// - a picture made in an ASIC (a cost-down CPC, a CPC+): it is made on every tick, and
-    ///   nothing is left to cut short;
+    /// - the picture of a CPC+, made in its ASIC on every tick;
     /// - the syncs watched by a debugger ([`Motherboard::watch_syncs`]): each tick is noted.
     pub fn ticks_forced_by(&self) -> Option<&'static str> {
         if self.expansion_port.is_some() {
@@ -223,7 +222,7 @@ impl<V: VideoChips> Board<V> {
     pub(super) fn shortcut_instruction_in_quarters<O: VideoOut>(&mut self, permit: Shortcuts, out: &mut O) {
         self.shortcut_psg_bus_as_the_host_left_it(permit);
         debug_assert_eq!(self.precision_in_force(), Precision::Nop);
-        // (a board that makes its picture in an ASIC is on the ticks: `ticks_forced_by`)
+        // (a CPC+ is on the ticks: `ticks_forced_by`)
         debug_assert!(V::CHARACTERS);
         let mut started = false;
         // (the board and the two video chips: looked at again after whatever can move them)
