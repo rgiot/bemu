@@ -38,6 +38,7 @@
 
 - Albireo
 - CPC Booster+
+- C4CPC and PicoGX (CPC+ flash cartridges, their SD card a folder)
 - Dandanator Mini
 - Digiblaster
 - DMP2000 printer, which prints to PNG pages

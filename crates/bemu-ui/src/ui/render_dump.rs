@@ -373,3 +373,35 @@ fn dump_past(dir: &std::path::Path, size: [f32; 2]) {
     gui.set_native_views(true);
     dump(dir, "history", &mut gui, View::History, &target, [size[0], 520.0]);
 }
+
+/// The C4CPC's window, with the card `BEMU_C4CPC_CARD` (a folder with `_C4CPC/0` to `F`).
+#[cfg(feature = "ext-c4cpc")]
+#[test]
+#[ignore]
+fn c4cpc_dump() {
+    let (Ok(dir), Ok(card)) = (std::env::var("BEMU_UI_DUMP"), std::env::var("BEMU_C4CPC_CARD")) else {
+        return;
+    };
+    let mut mb = Motherboard::default();
+    mb.change_model("6128plus".parse().unwrap());
+    let c4cpc = bemu_ext_c4cpc::c4cpc::C4Cpc::open(std::path::Path::new(&card)).unwrap();
+    mb.plug_cartridge_device(Box::new(c4cpc)).unwrap();
+    let target = Target(mb, bemu_commands::commands::debugger(), HostSettings::default());
+    dump(dir.as_ref(), "c4cpc", &mut Gui::new(), View::C4Cpc, &target, [400.0, 460.0]);
+}
+
+/// The PicoGX's window, with the card `BEMU_PICOGX_CARD` (a folder).
+#[cfg(feature = "ext-picogx")]
+#[test]
+#[ignore = "writes files: BEMU_UI_DUMP and BEMU_PICOGX_CARD"]
+fn picogx_dump() {
+    let (Ok(dir), Ok(card)) = (std::env::var("BEMU_UI_DUMP"), std::env::var("BEMU_PICOGX_CARD")) else {
+        return;
+    };
+    let mut mb = Motherboard::default();
+    mb.change_model("6128plus".parse().unwrap());
+    let picogx = bemu_ext_picogx::picogx::PicoGx::open(std::path::Path::new(&card)).unwrap();
+    mb.plug_cartridge_device(Box::new(picogx)).unwrap();
+    let target = Target(mb, bemu_commands::commands::debugger(), HostSettings::default());
+    dump(dir.as_ref(), "picogx", &mut Gui::new(), View::PicoGx, &target, [400.0, 460.0]);
+}

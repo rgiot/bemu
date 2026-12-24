@@ -697,6 +697,52 @@ curl -s -X POST http://127.0.0.1:6128/api/step                 # one instruction
 curl -s -X POST http://127.0.0.1:6128/api/config -d '{"paused":false}'
 ```
 
+## C4CPC
+
+gerald's C4CPC is a cartridge for the 464+, the 6128+ and the GX4000 with 512K of RAM, filled from
+a micro SD card. Here the card is a folder of the computer: `--c4cpc FOLDER`, or File > C4CPC >
+Select SD card folder. A CPC becomes a 6128+.
+
+The card has sixteen slots, its folders `_C4CPC/0` to `_C4CPC/F`, each with files and folders. The
+four switches choose the slot: the cartridge at the top of its folder (a `.cpr`, or else a `.bin`) is
+loaded at power on, or with the cartridge's reset button. `--c4cpc-switches 3` sets them. Without a
+choice it is slot F, where the card it is sold with has its menu, CprSelect, or else the first slot
+that starts something.
+
+File > C4CPC > Window has the four switches, the reset button and a browser of the card, which opens
+on the switches' slot: a click enters a folder or starts a cartridge, without a menu on the card.
+
+Taken out (Machine > Expansions > C4CPC > Plugged) and put back, the C4CPC keeps its card and its
+switches; another cartridge inserted takes its place.
+
+CprSelect works as on the C4CPC: it browses the card, shows the texts and starts any cartridge. It
+talks to the cartridge's microcontroller through the addresses it reads; bemu answers as the
+firmware 1.00.07, for the commands CprSelect uses. bemu comes with neither CprSelect nor any
+other cartridge: they are on the card the C4CPC is sold with, and on CPCWiki.
+
+Snapshots do not keep which cartridge the C4CPC holds, and Debug > Step back does not work with it.
+
+## PicoGX
+
+Rodrik Studio's PicoGX (<https://github.com/Neo2003/PicoGX>) is another cartridge for the 464+, the
+6128+ and the GX4000 filled from a micro SD card, here a folder of the computer: `--picogx FOLDER`,
+or File > PicoGX > Select SD card folder. A CPC becomes a 6128+. The card's folders are as you like.
+
+Its menu is in its firmware, which bemu does not come with: when there is no `.uf2` file at the top
+of the folder, bemu downloads `PicoGX_1.2.3.uf2` there from the project's releases. The cartridge
+starts with the menu, as the real one, and File > PicoGX > Menu goes back to it. Without the
+firmware (no network, a folder that cannot be written), choose a cartridge in
+File > PicoGX > Window, a browser of the card, which works in both cases.
+
+The menu shows the last cartridge started first (until bemu is closed or the PicoGX taken out), and
+with P the text beside a cartridge (`Game.txt` for `Game.cpr`). `PicoGX.cfg` sets its colours, and
+with `AutoFlash` the cartridge started in its place. The cartridges are `.cpr`, `.bin` and `.xpr`
+files, up to 1.5 MB, a program choosing its block of 512K. What a program saves is in the folder
+`saves`, in a file with the cartridge's name.
+
+Not emulated: the `.dsk` and `.cro` files, which are not listed, and the return to the menu when the
+machine is reset. Snapshots and Debug > Step back are as with the C4CPC.
+
 ## Multiface II
 
 Romantic Robot's Multiface II comes with its 1986 ROM: `--multiface2`, or Machine > Expansions >
