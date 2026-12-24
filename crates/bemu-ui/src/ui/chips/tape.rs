@@ -23,11 +23,7 @@ pub fn tape(ui: &mut egui::Ui, mb: &Motherboard, bus: &mut CommandBus) {
         Some(deck) => {
             let duration = deck.tape().duration_seconds();
             if let Some(seconds) = position_bar(ui, deck.position_seconds(), duration) {
-                if let Ok(command) =
-                    Command::with_arg("tape-seek", Arg::Text(format!("{seconds:.3}")))
-                {
-                    bus.push(command);
-                }
+                bus.push_with("tape-seek", Some(Arg::Text(format!("{seconds:.3}"))));
             }
         }
         None => {

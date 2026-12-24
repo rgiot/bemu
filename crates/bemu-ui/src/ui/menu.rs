@@ -1,7 +1,7 @@
 //! The menu bar: the command registry's menu paths, as nested menus, in the order of the
 //! specification.
 
-use bemu_commands::commands::{self, state, Arg, Command, CommandBus, CommandSpec, CommandTarget, Kind};
+use bemu_commands::commands::{self, state, Arg, CommandBus, CommandSpec, CommandTarget, Kind};
 
 /// The menu bar.
 /// What the Window menu asks.
@@ -156,6 +156,17 @@ fn hover(spec: &CommandSpec) -> String {
     text
 }
 
+/// The label of a check box or a radio button of a menu, its shortcut at the right as a plain
+/// item's is.
+fn with_shortcut(spec: &'static CommandSpec) -> egui::Atoms<'static> {
+    let mut atoms = egui::Atoms::new(spec.label());
+    if let Some(shortcut) = spec.shortcut {
+        atoms.push_right(egui::Atom::grow());
+        atoms.push_right(egui::RichText::new(shortcut).weak());
+    }
+    atoms
+}
+
 fn item(
     ui: &mut egui::Ui,
     spec: &'static CommandSpec,
@@ -211,6 +222,13 @@ fn item(
             .unwrap_or_default();
         let response = ui.add_enabled_ui(state.enabled, |ui| {
             ui.menu_button((indent(ui), label), |ui| {
+                if entries.is_empty() {
+                    ui.weak(if of_archive {
+                        "No disc image in the archive"
+                    } else {
+                        "No recent disc"
+                    });
+                }
                 for (shown, arg, current) in entries {
                     // a long path scrolls under the pointer instead of widening the menu
                     let shown = if of_archive {
@@ -224,9 +242,7 @@ fn item(
                         .show(ui)
                         .clicked();
                     if clicked {
-                        if let Ok(command) = Command::with_arg(spec.id, Arg::Text(arg)) {
-                            bus.push(command);
-                        }
+                        bus.push_with(spec.id, Some(Arg::Text(arg)));
                         ui.close();
                     }
                 }
@@ -247,12 +263,12 @@ fn item(
             let mut checked = state.checked;
             ui.add_enabled(
                 state.enabled,
-                egui::Checkbox::new(&mut checked, spec.label()),
+                egui::Checkbox::new(&mut checked, with_shortcut(spec)),
             )
         }
         Kind::Radio => ui.add_enabled(
             state.enabled,
-            egui::RadioButton::new(state.checked, spec.label()),
+            egui::RadioButton::new(state.checked, with_shortcut(spec)),
         ),
         _ => ui.add_enabled(state.enabled, button),
     };
@@ -303,6 +319,22 @@ mod tests {
         .textures_delta
         .clear();
         tops
+    }
+
+    /// A check box and a radio button of a menu show their shortcut, as a plain item does.
+    #[test]
+    fn a_toggle_and_a_radio_show_their_shortcut() {
+        let mut seen = 0;
+        for spec in commands::all() {
+            let toggles = matches!(spec.kind, Kind::Toggle | Kind::StartStop | Kind::Radio);
+            if let (true, Some(shortcut)) = (toggles, spec.shortcut) {
+                let text = with_shortcut(spec).text().unwrap_or_default().into_owned();
+                assert!(text.starts_with(spec.label()), "{text}");
+                assert!(text.ends_with(shortcut), "{text}");
+                seen += 1;
+            }
+        }
+        assert!(seen > 0, "no toggle of the registry has a shortcut");
     }
 
     #[test]

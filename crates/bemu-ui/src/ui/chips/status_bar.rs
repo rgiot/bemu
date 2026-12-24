@@ -5,7 +5,7 @@
 //! medium.
 
 use super::*;
-use bemu_commands::commands::{Arg, Command, CommandBus, CommandTarget};
+use bemu_commands::commands::{Arg, CommandBus, CommandTarget};
 
 /// A part of the bar that opens a menu: `text`, scrolling all the time beyond `max_width` (a
 /// name longer than its place is read without the pointer on it).
@@ -34,9 +34,7 @@ fn recent_files(ui: &mut egui::Ui, bus: &mut CommandBus, id: &str, files: &[Stri
             .on_hover_text(file.as_str())
             .clicked();
         if clicked {
-            if let Ok(command) = Command::with_arg(id, Arg::Path(file.into())) {
-                bus.push(command);
-            }
+            bus.push_with(id, Some(Arg::Path(file.into())));
             ui.close();
         }
     }
@@ -177,9 +175,7 @@ pub(crate) fn status_bar(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mu
                 let notches = wheel(ui, &tape);
                 if notches != 0 {
                     let to = (deck.position_seconds() - 5.0 * f64::from(notches)).max(0.0);
-                    if let Ok(command) = Command::with_arg("tape-seek", Arg::Text(format!("{to:.1}"))) {
-                        bus.push(command);
-                    }
+                    bus.push_with("tape-seek", Some(Arg::Text(format!("{to:.1}"))));
                 }
                 if tape.secondary_clicked() {
                     run(bus, if deck.playing() { "tape-stop" } else { "tape-play" });
@@ -203,9 +199,7 @@ pub(crate) fn status_bar(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mu
                         .custom_formatter(|seconds, _| clock(seconds))
                         .clamping(egui::SliderClamping::Always);
                     if ui.add(slider).on_hover_text("Where the tape is: drag to wind it").changed() {
-                        if let Ok(command) = Command::with_arg("tape-seek", Arg::Text(format!("{position:.1}"))) {
-                            bus.push(command);
-                        }
+                        bus.push_with("tape-seek", Some(Arg::Text(format!("{position:.1}"))));
                     }
                     ui.separator();
                 }
@@ -515,9 +509,7 @@ fn sound_part(
         ui.spacing_mut().slider_width = 160.0;
         let slider = egui::Slider::new(&mut volume, 0..=100).suffix(" %");
         if ui.add(slider).on_hover_text("The volume").changed() {
-            if let Ok(command) = Command::with_arg("audio-volume-set", Arg::Number(i64::from(volume))) {
-                bus.push(command);
-            }
+            bus.push_with("audio-volume-set", Some(Arg::Number(i64::from(volume))));
         }
         ui.separator();
         items(ui, &["Audio"], target, bus);
