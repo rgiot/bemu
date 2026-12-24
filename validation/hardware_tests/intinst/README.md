@@ -133,6 +133,48 @@ So Shaker's DI A, run on the CLAUDESTRAD 6128 itself, is a second photograph wor
   widened to them; CP (IX+n) writes nothing);
 - #40 and #C2,#C2: the early column, which that machine's INTPOS3 says it is not in.
 
+## Shaker's DI B tables on its real CRTC 1
+
+DI B1 to B6 ("INT Z80A SIGNAL"), read from the test's code in memory: a run of one instruction from &0100,
+and at &38 `DEC B : JP Z,end : IN A,(#FF) : EI : JP (HL)`, HL = &0100. Each interrupt restarts the run, 48
+times, and a table shows the 48 addresses the interrupts were taken at: how many copies ran in the 3328 us
+between two interrupts. B1 NOP, B2 DEC DE, B3 CP (HL), B4 ADD HL,DE, B5 CP (IX+d), B6 SET d,(IX+d').
+
+In bemu, a tick more on the CRTC's HS pin moves B2 (its first value), B4, B5 and B6 by one copy: those four
+instructions look at /INT on the same T-state of the microsecond, the one the interrupt arrives on. Read off
+the photographs of the Shaker site:
+
+| table | real CRTC 0, 2, 3, 4 | real CRTC 1 | bemu, HS pin at 1 tick (its CRTC 0) | bemu, HS pin at 2 ticks (its CRTC 1) |
+|---|---|---|---|---|
+| B2 DEC DE, #00 | #0758 | #0759 | #0758 | #0759 |
+| B4 ADD HL,DE | #0550 at 2, 5, 8... | #0550 at 3, 5, 9, 11, 15, 17... | 2, 5, 8... | 3, 6, 9... |
+| B5 CP (IX+d) | | #08C2 at 3, 8, 13... | 3, 8, 13... | 4, 9, 14... |
+| B6 SET d,(IX+d') | | #0840, #0868, #0864... | the same | #0844, #0864, #0864... |
+| A: SET, CP | #40, #C2/#C2 (CRTC 0) | #40, #C2/#C2 | #40, #C2/#C2 | #44, #C5/#C5 |
+
+(B1 and B3 are the same everywhere. The other CRTCs' photographs were read on their first eight rows.)
+
+So that real CRTC 1 is neither: DEC DE misses the interrupt as with the later pin, CP (IX+d) and
+SET d,(IX+d') take it as with the sooner one, and ADD HL,DE takes it on one of the two interrupts of a frame
+that test it and misses it on the other (its table has a period of 6, a frame's interrupts, where bemu's has
+3 with either pin). Its HSYNC ends between the two ticks, where the instructions no longer agree: a whole
+tick on the pin cannot give it, and neither can a tick more during the VSYNC (tried: B2 then shows #0778 and
+#077A, which the photograph does not have).
+
+With the CLAUDESTRAD 6128 (INTPOS3: INC HL, LD A,R and LD A,(nn) miss the interrupt, LD (HL),A takes it) the
+two machines put the instructions in one order, by what they end on:
+
+| ends on | Shaker's CRTC 1 | CLAUDESTRAD's CRTC 1 |
+|---|---|---|
+| a T-state of its own (DEC DE, INC HL, LD A,R) | misses | misses |
+| (ADD HL,DE) | misses or takes | not measured |
+| a memory read (LD A,(nn), CP (IX+d)) | takes | misses |
+| a memory write (LD (HL),A, SET d,(IX+d')) | takes | takes (LD (HL),A; the indexed ones not measured) |
+
+Read so, bemu's "late /INT after a write" is the last step of that order, and an indexed store would take
+the late interrupt like a plain one. It is two machines and nine instructions: INTINST's 21 rows on the
+CLAUDESTRAD 6128 are what would confirm it or not.
+
 ## The 21 rows on AMSpiriT Lite and ACE (24 December 2026)
 
 AMSpiriT Lite 1.18.3 (Linux AppImage) and ACE-DL (build of 9 December 2026, Ubuntu 24.04 package), the disc

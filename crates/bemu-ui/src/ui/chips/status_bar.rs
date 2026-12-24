@@ -452,19 +452,19 @@ fn precision_part(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut Comma
             "Faster than a CPC: the picture is made a character of the CRTC at a time (as nop)."
         }
         (Precision::Auto, _) => {
-            "The picture of ga, by the short cuts of nop wherever they give it (a CPC+ runs \
-             every tick); as nop above 100 % and while this computer does not keep up."
+            "The picture of ga, by the short cuts of nop and 16 MHz pixels where they are \
+             needed; as nop above 100 % and while this computer does not keep up."
         }
     };
-    let shares = match (short_cuts, share.most_ticks_percent()) {
-        (Some(percent), Some(most)) => format!(
+    let shares = short_cuts.map_or(String::new(), |percent| {
+        format!(
             "\nOver the last second, {percent} % of the machine's time by the short cuts (nop), {} % \
-             on the 16 MHz ticks (ga). The curve: the ticks' share over the last 12 seconds, {most} % \
-             at most.",
-            100 - percent
-        ),
-        _ => String::new(),
-    };
+             on the 16 MHz ticks (ga). The curve: the ticks' share in each frame, a column a \
+             frame; its top is {} %.",
+            100 - percent,
+            share.top_percent()
+        )
+    });
     let response = response.on_hover_text(format!(
         "How finely the machine is stepped. {detail}{shares}\nA click for the precisions, the wheel for \
          the next one."

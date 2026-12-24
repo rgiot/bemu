@@ -45,9 +45,7 @@ pub enum Precision {
     /// What [`Self::Ga`] shows, with the short cuts of [`Self::Nop`] wherever they give it:
     /// the ticks' 16 MHz are then only run where the picture needs them, by the chip that
     /// needs them (a mode taken inside the display: the Gate Array's pixels for the bytes in
-    /// flight, see `bemu_chips::ga40010::Ga::keep_detail`). On the boards where that was
-    /// compared with the ticks (`VideoChips::SHORTCUTS_WITH_DETAIL_ARE_THE_TICKS`: the CPCs
-    /// and the cost-down ones); the ticks on the others (the CPC+).
+    /// flight, see `bemu_chips::ga40010::Ga::keep_detail`).
     ///
     /// And [`Self::Nop`] while the host says it cannot afford more (see [`Fallback`]).
     Auto,
@@ -164,18 +162,11 @@ impl<V: VideoChips> Board<V> {
 
     /// How the next instruction is stepped, on the ticks ([`Precision::Ga`]) or by the short
     /// cuts ([`Precision::Nop`]): as asked for, but the ticks where something forces them
-    /// ([`Self::ticks_forced_by`]). An auto is on the short cuts where it falls back, and
-    /// where they show what the ticks show with their detail kept (see [`Precision::Auto`]).
+    /// ([`Self::ticks_forced_by`]). An auto is on the short cuts, which keep the detail of
+    /// the picture unless it falls back (see [`Precision::Auto`]).
     pub fn precision_in_force(&self) -> Precision {
         // (the ticks asked for: nothing else is looked at)
-        let short_cuts = match self.precision {
-            Precision::Ga => false,
-            Precision::Nop => true,
-            Precision::Auto => {
-                V::SHORTCUTS_WITH_DETAIL_ARE_THE_TICKS || self.fallback != Fallback::None
-            }
-        };
-        if short_cuts && self.ticks_forced_by().is_none() {
+        if self.precision != Precision::Ga && self.ticks_forced_by().is_none() {
             Precision::Nop
         } else {
             Precision::Ga
@@ -486,8 +477,7 @@ impl<V: VideoChips> Board<V> {
                 // microsecond)
                 self.shortcut_lazy.pixels += 3;
                 self.shortcut_row_out(permit, out);
-                let bytes = self.shortcut_character_bytes(permit);
-                self.video.shortcut_ga_character(permit, bytes);
+                self.shortcut_give_character(permit);
                 self.shortcut_lazy.pixels = 1;
             } else {
                 self.shortcut_lazy.pixels += if shown_early { 2 } else { 4 };
@@ -495,6 +485,9 @@ impl<V: VideoChips> Board<V> {
         } else {
             let given = (period == 1).then(|| self.shortcut_character_bytes(permit));
             let (shown, int_n) = self.video.shortcut_ga_half(permit, false, given);
+            if let Some(given) = given {
+                self.shortcut_give_under_border(permit, given);
+            }
             int_n_before = int_n;
             out.tick(shown[0]);
             out.tick(shown[1]);
@@ -739,15 +732,14 @@ impl<V: VideoChips> Board<V> {
     /// The inputs move with an I/O cycle (the PPI is written or read), with the clock, and
     /// from the host between two instructions (a key, a state restored: each instruction
     /// starts from the pins as they are, see `shortcut_psg_bus_as_the_host_left_it`). A
-    /// device on the joystick port answers by the time, and the ASIC of a CPC+ drives the PSG
-    /// too while its DMA works: the tick's way then.
+    /// device on the joystick port answers by the time: the tick's way then. The ASIC of a
+    /// CPC+ drives the PSG too, on a LOAD of its DMA: see `shortcut_psg_bus_taken`.
     ///
     /// SHORTCUT: only at the precision of a NOP (see `shortcut_permit`), never on the ticks.
     #[inline(always)]
     pub(super) fn shortcut_sync_psg_when_due(&mut self, permit: Shortcuts, io_cycle: bool) {
         if !io_cycle
             && self.psg_bus.settled
-            && self.video.shortcut_asic_leaves_the_psg(permit)
             && self.joystick_port.is_none()
             && self.video.ga_cclk(permit) == self.psg.get_pin(PsgPin::CLOCK)
         {
@@ -758,6 +750,19 @@ impl<V: VideoChips> Board<V> {
         let inputs = self.psg_bus_inputs();
         self.psg_bus.settled = !io_cycle && inputs == self.psg_bus.inputs;
         self.psg_bus.inputs = inputs;
+    }
+
+    /// Before the board's microsecond: a LOAD of the CPC+'s DMA about to drive the PSG's pins
+    /// makes the next `sync_psg` put them back, two of them at least (these inputs are none
+    /// the bus can have, so that the first does not find it settled).
+    ///
+    /// SHORTCUT: only at the precision of a NOP (see `shortcut_permit`), never on the ticks.
+    #[inline(always)]
+    pub(super) fn shortcut_psg_bus_taken(&mut self, permit: Shortcuts) {
+        if self.video.shortcut_asic_dma_loads_next(permit) {
+            self.psg_bus.settled = false;
+            self.psg_bus.inputs.0 = !self.psg_bus_inputs().0;
+        }
     }
 
     /// As an instruction starts: whether `sync_psg` would leave the machine as it is, worked

@@ -49,11 +49,11 @@ finely:
 |---|---|---|
 | `ga` | every tick of the Gate Array | the reference |
 | `nop` | by short cuts: the Z80 a T-state at a time, the CRTC's character, the FDC and the PSG once per microsecond, the picture made a character of the CRTC (a NOP's worth, 16 ticks) at a time and sent to the monitor 16 ticks in a row, the chips' pins followed an instruction at a time; the ticks' own code during an I/O cycle and while a sync goes through the CRTC or the Gate Array | the same program, the same sound and the same syncs; the picture of `ga` but where something moves inside a character of the CRTC |
-| `auto` | on a CPC, by the short cuts of `nop`, with the Gate Array's own pixel logic run at 16 MHz for the few ticks a character at a time does not give; on a CPC+, every tick; as `nop` when the host says so | the picture of `ga`; that of `nop` where the host cannot afford more |
+| `auto` | by the short cuts of `nop`, with the Gate Array's own pixel logic run at 16 MHz for the few ticks a character at a time does not give; as `nop` when the host says so | the picture of `ga`; that of `nop` where the host cannot afford more |
 
 `nop` runs the same program as `ga`: after every instruction the two machines have the same
 state, but for what only the Gate Array's pixels read, and gave the monitor the same syncs on the
-same ticks (`tests/precision.rs` on the firmware; `tests/precision_scripts.rs` on the games of
+same ticks, and their sound samples are equal to the bit (`tests/precision.rs` on the firmware; `tests/precision_scripts.rs` on the games of
 `validation/games`, and on the demos of `validation/demos` with
 `cargo test --test precision_scripts -- --ignored`;
 `cargo run --release --example shadow -- script.csl` for a whole script, which counts the frames
@@ -69,16 +69,21 @@ more often than once per microsecond: what it does not follow is what the Gate A
 clock alone tells, the pixel or two where the chip's video control is between two shift
 rates after such a mode, a mode 2 taken or left inside a pixel, a write to the CRTC that
 moves its address in the middle of a character. On a CPC+ the
-ASIC is given the pens of a character at once: its soft scroll and its extended border are
-those of the moment the character is given, and each pen takes the sprite in front of it, its
+ASIC is given the pens of a character at once, and those still on their way are scrolled again
+when a write moves the soft scroll or the extended border inside a line (the pixels the scroll
+brings out from under the left border included); each pen takes the sprite in front of it, its
 palette's colour and the pixels a CPU access to a sprite loses on the tick `ga` does (Roudoudou's
-seven test cartridges have the picture of `ga` on every frame). Of the demos
-of `validation/demos`, 29 scripts have the picture of `ga` on every frame, those of the
-Onescreen Colonies of Vanity among them; Horny Bytes Lovers has it on all but 992 of its 6642 frames and Scroll Factory
-on all but 988 of 7922 (a pixel, or a column of one, on a few lines), and on a 6128 Plus the
-CRTC 3 demo on all but 10 of its 15023 frames (a few pixels of one line), (re)Wired on a fifth
-of its frames only. A 6128 at the BASIC prompt takes 3.7 times fewer
-instructions of the host at `nop` than at `ga`, a 6128 Plus 3.4 times; over the first 50 seconds
+seven test cartridges have the picture of `ga` on every frame). The sound DMA runs in the ASIC's
+microsecond: only a LOAD, which takes the PSG's pins, needs the ticks' own code. Barbar, Eerie
+Forest, (re)Wired, the CRTC 3 demo, Sonic and Prehistorik II have the picture and the sound of
+`ga` throughout their scripts; 108 frames of 8541 of Shaker's module A on a CRTC 3 differ, and
+do not at `auto`. Of the demos
+of `validation/demos`, 31 scripts have the picture of `ga` on every frame, those of the
+Onescreen Colonies of Vanity and (re)Wired on a 6128 Plus among them; Horny Bytes Lovers has it
+on all but 992 of its 6642 frames and Scroll Factory on all but 988 of 7922 (a pixel, or a
+column of one, on a few lines). A 6128 at the BASIC prompt takes 3.7 times fewer
+instructions of the host at `nop` than at `ga`, a 6128 Plus 3.7 times (3.0 to 3.2 times in
+Sonic, the CRTC 3 demo and the test cartridges of the sprites and of the DMA); over the first 50 seconds
 of the four games of `validation/games` (their loading, then pictures of many colours, sound,
 sprites), 3.3 to 3.5 times fewer. What `nop` still does on the ticks' own code is what costs it
 most: the T-states of an I/O cycle from the fall of /IORQ, an interrupt's acknowledge, and the
@@ -97,25 +102,24 @@ in forbid unsafe code, which could make a permit out of nothing. On a 6128 at th
 prompt `ga` takes 9 % fewer instructions of the host than before `nop` existed, with the same
 picture, sound and RAM.
 
-`auto` is `nop` with the detail of the picture kept. On a CPC and on a cost-down CPC it takes
-the same short cuts, and where a mode is taken inside the display it runs the Gate Array's own
+`auto` is `nop` with the detail of the picture kept. It takes the same short cuts, on a CPC, a
+cost-down CPC and a CPC+, and where a mode is taken inside the display it runs the Gate Array's own
 video control and shift register, off the chip, at 16 MHz over the bytes on their way: a few
 ticks, where they are needed. It costs what `nop` costs (a 6128 at the BASIC prompt takes 3.7
-times fewer instructions of the host than at `ga`), and it showed the picture of `ga` on every
+times fewer instructions of the host than at `ga`): even in Horny Bytes Lovers, which needs those
+ticks in 992 of its 6642 frames, they add 0.1 %. It showed the picture of `ga` on every
 frame of the 160 scripts it was compared on: the demos, the games, the test programs and
-Shaker's five modules on each CRTC, 1.3 million frames (those of a CPC+ on the ticks, see below)
-(`cargo run --release --example shadow -- script.csl --precision auto`). On a CPC+ `auto` is
-`ga`: the ASIC's short cuts follow neither a mode taken inside the display nor a soft scroll
-written inside a line. A machine that goes from the short cuts back to the ticks (a card plugged
+Shaker's five modules on each CRTC, 1.3 million frames, 260,000 of them a CPC+'s
+(`cargo run --release --example shadow -- script.csl --precision auto`). A machine that goes from the short cuts back to the ticks (a card plugged
 in, a watch set by a debugger) has the pixels of its next character or two as the ticks last
 left them.
 
 The status bar says how much of an `auto` is `nop`: `auto, 94 % nop` is the share of the Z80's
 T-states, over the last second, that were one step instead of four ticks of the Gate Array. The
-curve beside it is the rest, on the ticks, over the last 12 seconds: its height is the square
-root of the share (a quarter of the ticks is half the height), so that the 1 to 15 % most programs
-of a CPC need are seen. An I/O cycle, a sync edge or an interrupt puts a T-state on the ticks;
-a CPC+ reads `auto, 0 % nop`. (The ticks its pixels alone are given where a mode is taken inside
+curve beside it is the rest, on the ticks: a column of a pixel for each of the last 100 frames,
+as high as the frame's share. Its top is 25 %, most programs of a CPC needing 1 to 15 %, or 100 %
+once a frame shown is above (the text under the pointer says which). An I/O cycle, a sync edge or an interrupt puts a T-state on the ticks,
+and on a CPC+ a LOAD of the sound DMA. (The ticks its pixels alone are given where a mode is taken inside
 the display are not counted.)
 
 `auto` gives up its detail only because the host says so, and says it:
