@@ -73,10 +73,15 @@ impl Cartridge {
         self
     }
 
-    /// Page `number` holds `bytes` now (a cartridge whose memory is RAM).
-    pub fn set_page(&mut self, number: u8, bytes: &[u8; 0x4000]) {
-        let count = self.pages.len();
-        *self.pages[usize::from(number) % count] = Bank::from_bytes(bytes);
+    /// `bytes` written from `address` (page * &4000 + offset) of a cartridge whose memory is RAM;
+    /// what goes past its end is lost.
+    pub fn write(&mut self, address: u32, bytes: &[u8]) {
+        use crate::memory::Writeable;
+        for (address, &byte) in (address as usize..).zip(bytes) {
+            if let Some(page) = self.pages.get_mut(address >> 14) {
+                page.write((address & 0x3fff) as u16, byte);
+            }
+        }
     }
 
     /// A cartridge image, or the first one (or `entry`) of a zip archive.

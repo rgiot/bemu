@@ -8,14 +8,16 @@
 //!   As sold, slot 0 holds the BASIC cartridge and slot F a menu, CprSelect, which browses the card
 //!   and starts what is chosen: `/_C4CPC/F/Cart` and its folders, on the wiki's picture of it.
 //!   (<https://www.cpcwiki.eu/index.php/C4CPC>)
-//! - The menu speaks to the microcontroller by reading, the cartridge port having no write line:
+//! - A program speaks to the microcontroller by reading, the cartridge port having no write line:
 //!   a byte is the low half of an address in &3F00-&3FFF read in the pages &15, &0A, &15 and
-//!   &0A in turn. The microcontroller answers in the page &1F, its status last (&3FFF).
+//!   &0A in turn. It is a command, then its parameters, one status after each. The status is read
+//!   at &3FFF of the page &1F, until the command &40 gives that byte back to the cartridge.
 //!
-//! No documentation of that dialogue was found. What is here follows what TuxAPE
-//! (<https://github.com/thomas-bressel/tux-ape>, Thomas Bressel) does, whose author worked it out by
-//! running CprSelect V1.2: the bytes and the addresses come from there, the code does not. It
-//! has not been tried with CprSelect itself in bemu, nor against a real C4CPC.
+//! The commands, their parameters and their answers are those of the firmware 1.00.07 (its
+//! table of commands, read from its program) and of CprSelect 1.02, the menu that comes with it.
+//! Those the menu does not use are refused, as the firmware refuses a command it does not know. The
+//! pages and the first commands were found by Thomas Bressel for TuxAPE
+//! (<https://github.com/thomas-bressel/tux-ape>).
 
 use bemu_chips::asic::Cartridge;
 use bemu_chips::cartridge_port::{CartridgeAnswer, CartridgeDevice};
@@ -23,42 +25,52 @@ use std::path::{Path, PathBuf};
 
 /// The pages a byte is read in, one after the other.
 const KNOCK_PAGES: [u8; 4] = [0x15, 0x0a, 0x15, 0x0a];
-/// The page the microcontroller answers in, and where its status is.
-const ANSWER_PAGE: u8 = 0x1f;
-const STATUS: usize = 0x3fff;
+/// The page of the status and of the listings; the answers are there too until told otherwise.
+const ANSWER_PAGE: u32 = 0x1f << 14;
+const STATUS: u32 = ANSWER_PAGE + 0x3fff;
 
 /// The statuses.
 const DONE: u8 = 0x80;
-const RESTARTING: u8 = 0x81;
+const LOADED: u8 = 0x81;
 const WANTS_A_BYTE: u8 = 0x8c;
-const FAILED: u8 = 0x8f;
+const FAILED: u8 = 0x8e;
+const UNKNOWN: u8 = 0x8f;
 
-/// The firmware's version, as it tells it.
-const VERSION: &str = "1_00_03";
+/// The firmware's version, as it tells it. (The menu shows the texts from 1_00_04 on.)
+const VERSION: &str = "1_00_07";
 
-/// A folder is given in blocks of up to `BLOCK_ENTRIES`, each `BLOCK_STEP` further than the one
-/// before (a few entries are in both).
-const BLOCK_ENTRIES: usize = 250;
-const BLOCK_STEP: usize = 247;
-/// An entry of a block: its size, and in it the FAT attributes and the name.
+/// A listing: up to 250 entries, each the start of the file on the card (what opens it), its
+/// size, its FAT attributes and its name.
+const BLOCK_MOST: u8 = 250;
 const ENTRY_SIZE: usize = 64;
+const ENTRY_LENGTH: usize = 4;
 const ENTRY_ATTRIBUTES: usize = 8;
 const ENTRY_NAME: usize = 9;
-/// After the entries: the order to show them in, what is before, after and above the block, how
+/// After the entries: the order to show them in, what is after, before and above the block, how
 /// many entries it has, and how many the folder has (two bytes).
 const BLOCK_ORDER: usize = 0x3e80;
 const BLOCK_AROUND: usize = 0x3f7a;
 const BLOCK_COUNT: usize = 0x3f7b;
 const FOLDER_COUNT: usize = 0x3f7c;
+const BLOCK_END: usize = 0x3f7e;
 const MORE_AFTER: u8 = 1 << 0;
 const MORE_BEFORE: u8 = 1 << 1;
 const HAS_PARENT: u8 = 1 << 2;
 
-/// A cartridge or a folder of the card.
+/// A file or a folder of the card.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Entry {
     pub name: String,
     pub folder: bool,
+    /// Its size in bytes (0 for a folder).
+    pub size: u32,
+}
+
+impl Entry {
+    /// A cartridge, by its name.
+    pub fn is_cartridge(&self) -> bool {
+        !self.folder && has_extension(&self.name, &["cpr", "bin"])
+    }
 }
 
 /// The card's folder with the slots.
@@ -92,15 +104,61 @@ impl Knock {
     }
 }
 
-/// A command whose parameter is being received.
-#[derive(Debug, Clone, PartialEq)]
-enum Waiting {
-    /// The folder to browse: its path, ended by a zero.
-    Path(Vec<u8>),
-    /// What to list. (What its values mean is not known: everything is listed.)
-    Filter,
-    /// The entry of the block to open.
-    Entry,
+/// The commands, by the parameters they take: a number of bytes, or a text ended by a zero.
+mod command {
+    /// Is there a card.
+    pub const CARD: u8 = 0x00;
+    /// The folder's first block, the next one, the one before.
+    pub const FIRST: u8 = 0x01;
+    pub const NEXT: u8 = 0x02;
+    pub const PREVIOUS: u8 = 0x03;
+    /// How many entries a block has at most.
+    pub const BLOCK: u8 = 0x07;
+    pub const VERSION: u8 = 0x08;
+    /// The folder above.
+    pub const PARENT: u8 = 0x09;
+    /// The slot's folder.
+    pub const SLOT: u8 = 0x0a;
+    /// The status is read no more.
+    pub const END: u8 = 0x40;
+    /// The program goes on in the cartridge's memory. (Nothing to do here.)
+    pub const KEEP: u8 = 0x4e;
+    /// An entry of the block: a folder entered, a cartridge loaded.
+    pub const OPEN: u8 = 0x81;
+    /// Where the answers go: an address of the cartridge's memory.
+    pub const ANSWERS_AT: u8 = 0x82;
+    /// A file: opened from its entry, closed, read, its place set.
+    pub const FILE_OPEN: u8 = 0x88;
+    pub const FILE_CLOSE: u8 = 0x89;
+    pub const FILE_READ: u8 = 0x90;
+    pub const FILE_SEEK: u8 = 0x92;
+    /// The folder to browse, by its path.
+    pub const FOLDER: u8 = 0x97;
+
+    pub enum Parameters {
+        Bytes(usize),
+        Text,
+    }
+
+    /// What `command` takes; `None`: unknown.
+    pub fn parameters(command: u8) -> Option<Parameters> {
+        Some(Parameters::Bytes(match command {
+            CARD | FIRST | NEXT | PREVIOUS | VERSION | PARENT | SLOT | KEEP => 0,
+            BLOCK | OPEN => 1,
+            FILE_CLOSE => 2,
+            ANSWERS_AT => 3,
+            FILE_SEEK => 7,
+            FILE_OPEN | FILE_READ => 10,
+            FOLDER => return Some(Parameters::Text),
+            _ => return None,
+        }))
+    }
+}
+
+/// A file the program has open.
+struct Open {
+    bytes: Vec<u8>,
+    at: usize,
 }
 
 pub struct C4Cpc {
@@ -109,13 +167,20 @@ pub struct C4Cpc {
     /// The four switches: the slot, 0 to 15.
     switches: u8,
     knock: Knock,
-    waiting: Option<Waiting>,
+    /// The command being received, and its parameters so far.
+    receiving: Option<(u8, Vec<u8>)>,
     /// The folder being browsed, from the card's root, what it holds and the block given.
     folder: Vec<String>,
     entries: Vec<Entry>,
     block: usize,
-    /// The page &1F as last given.
-    answer: Box<[u8; 0x4000]>,
+    block_most: u8,
+    /// Where the answers go, in the cartridge's memory.
+    answers_at: u32,
+    /// The files listed, a file's place on the card being its number here; those open.
+    listed: Vec<PathBuf>,
+    open: [Option<Open>; 4],
+    /// The cartridge's own byte under the status.
+    under_status: u8,
     /// The file in its memory.
     loaded: Option<PathBuf>,
     /// What each slot held when the card was last looked at (see [`Self::slots`]).
@@ -132,11 +197,15 @@ impl C4Cpc {
             card: card.to_owned(),
             switches: 0x0f,
             knock: Knock::default(),
-            waiting: None,
+            receiving: None,
             folder: Vec::new(),
             entries: Vec::new(),
             block: 0,
-            answer: Box::new([0; 0x4000]),
+            block_most: BLOCK_MOST,
+            answers_at: ANSWER_PAGE,
+            listed: Vec::new(),
+            open: Default::default(),
+            under_status: 0xff,
             loaded: None,
             slots: Default::default(),
         };
@@ -208,7 +277,7 @@ impl C4Cpc {
     }
 
     /// What a folder of the card holds, given from the card's root (`/_C4CPC/F/Games`): its
-    /// folders, then its cartridges.
+    /// folders, then its files.
     pub fn folder(&self, folder: &str) -> Vec<Entry> {
         list(&self.path(&components(folder)))
     }
@@ -218,8 +287,7 @@ impl C4Cpc {
         let mut folder = components(file);
         let path = self.path(&folder);
         let cartridge = self.load(&path)?;
-        self.knock = Knock::default();
-        self.waiting = None;
+        self.forget();
         folder.pop();
         self.browse(folder);
         Ok(cartridge)
@@ -235,126 +303,209 @@ impl C4Cpc {
             Cartridge::from_bytes(&bytes, &name, None)?
         };
         self.loaded = Some(file.to_owned());
-        Ok(cartridge.in_ram())
+        let cartridge = cartridge.in_ram();
+        use bemu_chips::memory::Readable;
+        self.under_status = cartridge.page(0x1f).read(0x3fff);
+        Ok(cartridge)
     }
 
-    fn browse(&mut self, folder: Vec<String>) {
-        self.entries = list(&self.path(&folder));
+    /// The dialogue starts again.
+    fn forget(&mut self) {
+        self.knock = Knock::default();
+        self.receiving = None;
+        self.block_most = BLOCK_MOST;
+        self.answers_at = ANSWER_PAGE;
+        self.listed.clear();
+        self.open = Default::default();
+    }
+
+    /// Whether `folder` is there.
+    fn browse(&mut self, folder: Vec<String>) -> bool {
+        let path = self.path(&folder);
+        if !path.is_dir() {
+            return false;
+        }
+        self.entries = list(&path);
         self.folder = folder;
         self.block = 0;
+        true
     }
 
-    /// A byte from the program: a command, or the parameter of one.
+    /// A byte from the program: a command, or a parameter of one.
     fn receive(&mut self, byte: u8) -> CartridgeAnswer {
-        let status = match self.waiting.take() {
-            None => self.command(byte),
-            Some(Waiting::Path(mut path)) if byte != 0 => {
-                path.push(byte);
-                self.waiting = Some(Waiting::Path(path));
-                WANTS_A_BYTE
+        use command::Parameters;
+        let (command, mut given) = match self.receiving.take() {
+            Some((command, mut given)) => {
+                given.push(byte);
+                (command, given)
             }
-            Some(Waiting::Path(path)) => {
-                self.browse(components(&String::from_utf8_lossy(&path)));
-                DONE
+            None if byte == command::END => {
+                return CartridgeAnswer::Write(vec![(STATUS, vec![self.under_status])]);
             }
-            Some(Waiting::Filter) => DONE,
-            Some(Waiting::Entry) => match self.entry(byte) {
-                Some(entry) if entry.folder => {
-                    let mut folder = self.folder.clone();
-                    folder.push(entry.name);
-                    self.browse(folder);
-                    DONE
-                }
-                Some(entry) => match self.load(&self.path(&self.folder).join(entry.name)) {
-                    Ok(cartridge) => {
-                        self.answer[STATUS] = RESTARTING;
-                        return CartridgeAnswer::Load(Box::new(cartridge));
-                    }
-                    Err(_) => FAILED,
-                },
-                None => FAILED,
-            },
+            None => (byte, Vec::new()),
         };
-        self.answer[STATUS] = status;
-        self.answer[STATUS - 1] = 0;
-        CartridgeAnswer::Page(ANSWER_PAGE, self.answer.clone())
+        let complete = match command::parameters(command) {
+            None => return status(UNKNOWN),
+            Some(Parameters::Bytes(count)) => given.len() == count,
+            Some(Parameters::Text) => given.last() == Some(&0),
+        };
+        if !complete {
+            self.receiving = Some((command, given));
+            return status(WANTS_A_BYTE);
+        }
+        if matches!(command::parameters(command), Some(Parameters::Text)) {
+            given.pop();
+        }
+        if command == command::OPEN {
+            if let Some(cartridge) = self.start_entry(given[0]) {
+                return cartridge;
+            }
+        }
+        match self.execute(command, &given) {
+            Some(mut runs) => {
+                runs.push((STATUS, vec![DONE]));
+                CartridgeAnswer::Write(runs)
+            }
+            None => status(FAILED),
+        }
     }
 
     /// Entry `index` of the block given.
-    fn entry(&self, index: u8) -> Option<Entry> {
+    fn entry(&self, index: u8) -> Option<&Entry> {
         self.entries
-            .get(self.block * BLOCK_STEP + usize::from(index))
-            .cloned()
+            .get(self.block * usize::from(self.block_most) + usize::from(index))
     }
 
-    fn command(&mut self, command: u8) -> u8 {
-        let wait = |waiting| (Some(waiting), WANTS_A_BYTE);
-        let (waiting, status) = match command {
-            // is there a card
-            0x00 => (None, DONE),
-            // the folder's first block, the next one, the one before
-            0x01 => {
-                self.browse(self.folder.clone());
-                self.give_block();
-                (None, DONE)
+    /// Load entry `index` when it is a file; the program then starts it.
+    fn start_entry(&mut self, index: u8) -> Option<CartridgeAnswer> {
+        let entry = self.entry(index).filter(|entry| !entry.folder)?;
+        let path = self.path(&self.folder).join(&entry.name);
+        Some(match self.load(&path) {
+            Ok(mut cartridge) => {
+                cartridge.write(STATUS, &[LOADED]);
+                CartridgeAnswer::Load(Box::new(cartridge))
             }
-            0x02 if (self.block + 1) * BLOCK_STEP < self.entries.len() => {
+            Err(_) => status(FAILED),
+        })
+    }
+
+    /// What a command writes in the cartridge's memory; `None`: it failed.
+    fn execute(&mut self, command: u8, given: &[u8]) -> Option<Vec<(u32, Vec<u8>)>> {
+        let word = |at: usize| u16::from_le_bytes([given[at], given[at + 1]]);
+        let long = |at: usize| u32::from_le_bytes(given[at..at + 4].try_into().unwrap());
+        let answer = |bytes: &[u8]| Some(vec![(self.answers_at, bytes.to_vec())]);
+        match command {
+            command::CARD | command::KEEP => Some(Vec::new()),
+            command::FIRST => {
+                self.browse(self.folder.clone()).then_some(())?;
+                Some(vec![self.listing()])
+            }
+            command::NEXT => {
+                let next = (self.block + 1) * usize::from(self.block_most);
+                (next < self.entries.len()).then_some(())?;
                 self.block += 1;
-                self.give_block();
-                (None, DONE)
+                Some(vec![self.listing()])
             }
-            0x03 if self.block > 0 => {
-                self.block -= 1;
-                self.give_block();
-                (None, DONE)
+            command::PREVIOUS => {
+                self.block = self.block.checked_sub(1)?;
+                Some(vec![self.listing()])
             }
-            0x02 | 0x03 => (None, FAILED),
-            0x07 => wait(Waiting::Filter),
-            0x08 => {
-                self.give_text(VERSION);
-                (None, DONE)
+            command::BLOCK => {
+                let asked = (1..=BLOCK_MOST).contains(&given[0]);
+                self.block_most = if asked { given[0] } else { BLOCK_MOST };
+                asked.then(Vec::new)
             }
-            // the folder above
-            0x09 => {
+            command::VERSION => answer(format!("{VERSION}\0").as_bytes()),
+            command::PARENT => {
                 let mut folder = self.folder.clone();
-                folder.pop();
-                self.browse(folder);
-                (None, DONE)
+                folder.pop()?;
+                self.browse(folder).then(Vec::new)
             }
-            0x0a => {
-                self.give_text(&format!("/{}", self.folder.join("/")));
-                (None, DONE)
+            command::SLOT => {
+                answer(format!("/{}\0", Self::slot_folder(self.switches).join("/")).as_bytes())
             }
-            0x81 => wait(Waiting::Entry),
-            0x97 => wait(Waiting::Path(Vec::new())),
-            // (&40 ends a command; the others are not known)
-            _ => (None, DONE),
-        };
-        self.waiting = waiting;
-        status
+            command::OPEN => {
+                let mut folder = self.folder.clone();
+                folder.push(self.entry(given[0])?.name.clone());
+                self.browse(folder).then(Vec::new)
+            }
+            command::ANSWERS_AT => {
+                self.answers_at = u32::from_le_bytes([given[0], given[1], given[2], 0]) & 0x7ffff;
+                Some(Vec::new())
+            }
+            command::FILE_OPEN => {
+                // (its answer is the file's number, 0 when it cannot be opened)
+                let number = self.open.iter().position(Option::is_none).and_then(|free| {
+                    let path = self.listed.get((long(0) as usize).checked_sub(1)?)?;
+                    let bytes = std::fs::read(path).ok()?;
+                    self.open[free] = Some(Open { bytes, at: 0 });
+                    Some(free as u16 + 1)
+                });
+                let number = number.unwrap_or(0).to_le_bytes();
+                Some(vec![(self.answers_at, number.to_vec())])
+            }
+            command::FILE_CLOSE => {
+                if let Some(open) = usize::from(word(0)).checked_sub(1).and_then(|n| self.open.get_mut(n)) {
+                    *open = None;
+                }
+                Some(Vec::new())
+            }
+            command::FILE_READ => {
+                let answers_at = self.answers_at;
+                let to = long(2) & 0x7ffff;
+                let file = self.file(word(0))?;
+                let from = file.at.min(file.bytes.len());
+                let count = (long(6) as usize).min(file.bytes.len() - from).min(0x80000);
+                let bytes = file.bytes[from..from + count].to_vec();
+                file.at = from + count;
+                Some(vec![(to, bytes), (answers_at, (count as u32).to_le_bytes().to_vec())])
+            }
+            command::FILE_SEEK => {
+                let (offset, origin) = (long(2) as i32, given[6]);
+                let file = self.file(word(0))?;
+                let from = match origin {
+                    0 => 0,
+                    1 => file.at,
+                    2 => file.bytes.len(),
+                    _ => return None,
+                };
+                let at = from.checked_add_signed(offset as isize)?;
+                (at <= file.bytes.len()).then_some(())?;
+                file.at = at;
+                Some(Vec::new())
+            }
+            command::FOLDER => self
+                .browse(components(&String::from_utf8_lossy(given)))
+                .then(Vec::new),
+            _ => None,
+        }
     }
 
-    fn give_text(&mut self, text: &str) {
-        let text = &text.as_bytes()[..text.len().min(0xff)];
-        self.answer[..0x100].fill(0);
-        self.answer[..text.len()].copy_from_slice(text);
+    fn file(&mut self, number: u16) -> Option<&mut Open> {
+        self.open.get_mut(usize::from(number).checked_sub(1)?)?.as_mut()
     }
 
-    fn give_block(&mut self) {
-        let first = self.block * BLOCK_STEP;
-        let block = &self.entries[first.min(self.entries.len())..];
-        let shown = &block[..block.len().min(BLOCK_ENTRIES)];
-        let page = &mut self.answer;
-        page.fill(0);
-        for (index, (entry, slot)) in shown.iter().zip(page.chunks_mut(ENTRY_SIZE)).enumerate() {
-            debug_assert!(index < BLOCK_ENTRIES);
+    /// The block of the folder, in the page of the listings.
+    fn listing(&mut self) -> (u32, Vec<u8>) {
+        let most = usize::from(self.block_most);
+        let folder = self.path(&self.folder);
+        let block = &self.entries[(self.block * most).min(self.entries.len())..];
+        let shown = &block[..block.len().min(most)];
+        let mut page = vec![0; BLOCK_END];
+        for (index, entry) in shown.iter().enumerate() {
+            let path = folder.join(&entry.name);
+            let place = self.listed.iter().position(|listed| *listed == path).unwrap_or_else(|| {
+                self.listed.push(path);
+                self.listed.len() - 1
+            }) as u32
+                + 1;
+            let slot = &mut page[index * ENTRY_SIZE..][..ENTRY_SIZE];
+            slot[..ENTRY_LENGTH].copy_from_slice(&place.to_le_bytes());
+            slot[ENTRY_LENGTH..ENTRY_ATTRIBUTES].copy_from_slice(&entry.size.to_le_bytes());
             slot[ENTRY_ATTRIBUTES] = if entry.folder { 0x10 } else { 0x20 };
-            // (a zero ends the name)
-            for (to, byte) in slot[ENTRY_NAME..ENTRY_SIZE - 1].iter_mut().zip(shown_name(&entry.name)) {
+            for (to, byte) in slot[ENTRY_NAME..].iter_mut().zip(shown_name(&entry.name)) {
                 *to = byte;
             }
-        }
-        for index in 0..shown.len() {
             page[BLOCK_ORDER + index] = index as u8;
         }
         let around = [
@@ -365,8 +516,14 @@ impl C4Cpc {
         page[BLOCK_AROUND] = around.iter().filter(|(is, _)| *is).map(|(_, bit)| bit).sum();
         page[BLOCK_COUNT] = shown.len() as u8;
         let total = u16::try_from(self.entries.len()).unwrap_or(u16::MAX);
-        page[FOLDER_COUNT..FOLDER_COUNT + 2].copy_from_slice(&total.to_le_bytes());
+        page[FOLDER_COUNT..].copy_from_slice(&total.to_le_bytes());
+        (ANSWER_PAGE, page)
     }
+}
+
+/// An answer with nothing but its status.
+fn status(status: u8) -> CartridgeAnswer {
+    CartridgeAnswer::Write(vec![(STATUS, vec![status])])
 }
 
 impl CartridgeDevice for C4Cpc {
@@ -378,13 +535,13 @@ impl CartridgeDevice for C4Cpc {
     }
 
     fn power_on(&mut self) -> Result<Cartridge, String> {
-        self.knock = Knock::default();
-        self.waiting = None;
-        self.answer.fill(0);
+        self.forget();
         self.look_at_the_slots();
         // the menu starts in the folder it comes from
         let folder = Self::slot_folder(self.switches);
-        self.browse(folder.to_vec());
+        if !self.browse(folder.to_vec()) {
+            self.browse(Vec::new());
+        }
         match self.slot_file(self.switches) {
             Some(file) => self.load(&file),
             // nothing at the top of the slot: the memory stays erased
@@ -430,8 +587,8 @@ fn components(path: &str) -> Vec<String> {
     parts
 }
 
-/// The folders, then the cartridges of a folder, each by name. What the host hides, and names
-/// that are not Unicode, are left out.
+/// The folders, then the files of a folder, each by name. What the host hides, and names that are
+/// not Unicode, are left out.
 fn list(folder: &Path) -> Vec<Entry> {
     let mut entries: Vec<Entry> = std::fs::read_dir(folder)
         .into_iter()
@@ -439,9 +596,11 @@ fn list(folder: &Path) -> Vec<Entry> {
         .flatten()
         .filter_map(|entry| {
             let name = entry.file_name().into_string().ok()?;
-            let folder = entry.path().is_dir();
-            (!name.starts_with('.') && (folder || has_extension(&name, &["cpr", "bin"])))
-                .then_some(Entry { name, folder })
+            // (what a link leads to)
+            let about = std::fs::metadata(entry.path()).ok()?;
+            let folder = about.is_dir();
+            let size = if folder { 0 } else { u32::try_from(about.len()).unwrap_or(u32::MAX) };
+            (!name.starts_with('.')).then_some(Entry { name, folder, size })
         })
         .collect();
     entries.sort_by_key(|entry| (!entry.folder, entry.name.to_lowercase(), entry.name.clone()));
@@ -480,35 +639,52 @@ mod tests {
         }
     }
 
-    fn send(c4cpc: &mut C4Cpc, byte: u8) -> CartridgeAnswer {
+    /// The cartridge's memory, as the program sees it.
+    fn send(c4cpc: &mut C4Cpc, memory: &mut Cartridge, byte: u8) -> u8 {
         let offset = 0x3f00 | u16::from(byte);
-        for page in &KNOCK_PAGES[..3] {
-            assert!(matches!(c4cpc.read(*page, offset), CartridgeAnswer::Nothing));
-        }
-        c4cpc.read(KNOCK_PAGES[3], offset)
-    }
-
-    /// The page the bytes of a command get at the end.
-    fn page(c4cpc: &mut C4Cpc, bytes: &[u8]) -> Box<[u8; 0x4000]> {
-        let mut last = None;
-        for &byte in bytes {
-            match send(c4cpc, byte) {
-                CartridgeAnswer::Page(ANSWER_PAGE, page) => last = Some(page),
-                _ => panic!("no answer to {byte:02x}"),
+        for page in KNOCK_PAGES {
+            match c4cpc.read(page, offset) {
+                CartridgeAnswer::Nothing => {}
+                CartridgeAnswer::Write(runs) => {
+                    for (address, bytes) in runs {
+                        memory.write(address, &bytes);
+                    }
+                }
+                CartridgeAnswer::Load(cartridge) => *memory = *cartridge,
             }
         }
-        last.unwrap()
+        read(memory, STATUS)
     }
 
-    fn text(page: &[u8]) -> String {
-        page.iter().take_while(|&&b| b != 0).map(|&b| b as char).collect()
+    fn read(memory: &Cartridge, address: u32) -> u8 {
+        use bemu_chips::memory::Readable;
+        memory.page((address >> 14) as u8).read((address & 0x3fff) as u16)
     }
 
-    fn names(page: &[u8; 0x4000]) -> Vec<String> {
-        (0..usize::from(page[BLOCK_COUNT]))
-            .map(|i| usize::from(page[BLOCK_ORDER + i]) * ENTRY_SIZE)
-            .map(|at| text(&page[at + ENTRY_NAME..at + ENTRY_SIZE]))
+    /// A command and its parameters: the last status, then the end of the command.
+    fn run(c4cpc: &mut C4Cpc, memory: &mut Cartridge, bytes: &[u8]) -> u8 {
+        let mut status = 0;
+        for (index, &byte) in bytes.iter().enumerate() {
+            status = send(c4cpc, memory, byte);
+            assert!(index + 1 == bytes.len() || status == WANTS_A_BYTE, "{bytes:02x?} at {index}");
+        }
+        send(c4cpc, memory, command::END);
+        status
+    }
+
+    fn text(memory: &Cartridge, address: u32) -> String {
+        (address..).map(|a| read(memory, a)).take_while(|&b| b != 0).map(char::from).collect()
+    }
+
+    fn names(memory: &Cartridge) -> Vec<String> {
+        (0..u32::from(read(memory, ANSWER_PAGE + BLOCK_COUNT as u32)))
+            .map(|i| u32::from(read(memory, ANSWER_PAGE + BLOCK_ORDER as u32 + i)))
+            .map(|entry| text(memory, ANSWER_PAGE + entry * ENTRY_SIZE as u32 + ENTRY_NAME as u32))
             .collect()
+    }
+
+    fn around(memory: &Cartridge) -> u8 {
+        read(memory, ANSWER_PAGE + BLOCK_AROUND as u32)
     }
 
     #[test]
@@ -586,56 +762,87 @@ mod tests {
                 ("readme.txt", &[5]),
             ],
         );
-        let mut c4cpc = C4Cpc::open(&card.0).unwrap();
-        c4cpc.power_on().unwrap();
-        assert_eq!(c4cpc.switches(), 15);
-        assert_eq!(page(&mut c4cpc, &[0x00])[STATUS], DONE);
-        assert_eq!(text(&page(&mut c4cpc, &[0x08])[..]), VERSION);
-        assert_eq!(text(&page(&mut c4cpc, &[0x0a])[..]), "/_C4CPC/F");
-        // to the root
-        assert_eq!(page(&mut c4cpc, &[0x97])[STATUS], WANTS_A_BYTE);
-        assert_eq!(page(&mut c4cpc, b"/")[STATUS], WANTS_A_BYTE);
-        assert_eq!(page(&mut c4cpc, &[0])[STATUS], DONE);
-        let root = page(&mut c4cpc, &[0x01]);
-        assert_eq!(names(&root), ["_C4CPC", "Games", "demo.bin"]);
-        assert_eq!(root[BLOCK_AROUND], 0);
+        let mut c = C4Cpc::open(&card.0).unwrap();
+        let mut m = c.power_on().unwrap();
+        assert_eq!(c.switches(), 15);
+        assert_eq!(run(&mut c, &mut m, &[command::CARD]), DONE);
+        assert_eq!(read(&m, STATUS), 0xff, "the cartridge's own byte once the command ends");
+        assert_eq!(run(&mut c, &mut m, &[command::VERSION]), DONE);
+        assert_eq!(text(&m, ANSWER_PAGE), VERSION);
+        run(&mut c, &mut m, &[command::SLOT]);
+        assert_eq!(text(&m, ANSWER_PAGE), "/_C4CPC/F");
+        // the root: every file is there, a text too
+        assert_eq!(run(&mut c, &mut m, b"\x97/\0"), DONE);
+        assert_eq!(run(&mut c, &mut m, &[command::FIRST]), DONE);
+        assert_eq!(names(&m), ["_C4CPC", "Games", "demo.bin", "readme.txt"]);
+        assert_eq!(around(&m), 0);
+        assert_eq!(run(&mut c, &mut m, &[command::PARENT]), FAILED, "nothing above");
         // into Games, and up
-        let games = names(&root).iter().position(|name| name == "Games").unwrap() as u8;
-        assert_eq!(page(&mut c4cpc, &[0x81, games])[STATUS], DONE);
-        let games = page(&mut c4cpc, &[0x01]);
-        assert_eq!(names(&games), ["More", "Klax.bin"]);
-        assert_eq!((games[ENTRY_ATTRIBUTES], games[ENTRY_SIZE + ENTRY_ATTRIBUTES]), (0x10, 0x20));
-        assert_eq!(games[BLOCK_AROUND], HAS_PARENT);
-        page(&mut c4cpc, &[0x09]);
-        assert_eq!(text(&page(&mut c4cpc, &[0x0a])[..]), "/");
-        // an entry that is not there, then Klax
-        assert_eq!(page(&mut c4cpc, &[0x81, 200])[STATUS], FAILED);
-        page(&mut c4cpc, b"\x97Games\0");
-        page(&mut c4cpc, &[0x81]);
-        let CartridgeAnswer::Load(cartridge) = send(&mut c4cpc, 1) else {
-            panic!("Klax does not start");
-        };
-        use bemu_chips::memory::Readable;
-        assert_eq!(cartridge.page(0).read(0), 2);
-        assert!(c4cpc.loaded().unwrap().ends_with("Games/Klax.bin"));
+        assert_eq!(run(&mut c, &mut m, &[command::OPEN, 1]), DONE);
+        run(&mut c, &mut m, &[command::FIRST]);
+        assert_eq!(names(&m), ["More", "Klax.bin"]);
+        assert_eq!(around(&m), HAS_PARENT);
+        assert_eq!(read(&m, ANSWER_PAGE + ENTRY_ATTRIBUTES as u32), 0x10);
+        assert_eq!(run(&mut c, &mut m, &[command::PARENT]), DONE);
+        // what is not there
+        assert_eq!(run(&mut c, &mut m, &[command::OPEN, 200]), FAILED);
+        assert_eq!(run(&mut c, &mut m, b"\x97/None\0"), FAILED);
+        assert_eq!(run(&mut c, &mut m, &[0x55]), UNKNOWN);
+        assert_eq!(run(&mut c, &mut m, b"\x97Games\0"), DONE);
+        assert_eq!(run(&mut c, &mut m, &[command::OPEN, 1]), LOADED);
+        assert_eq!(read(&m, 0), 2);
+        assert_eq!(read(&m, STATUS), 0xff);
+        assert!(c.loaded().unwrap().ends_with("Games/Klax.bin"));
     }
 
     #[test]
-    fn a_large_folder_comes_in_blocks() {
-        let names_of: Vec<String> = (0..300).map(|i| format!("_C4CPC/F/{i:03}.bin")).collect();
-        let files: Vec<(&str, &[u8])> = names_of.iter().map(|n| (n.as_str(), [0u8].as_slice())).collect();
+    fn a_large_folder_comes_in_blocks_that_follow_one_another() {
+        let files: Vec<String> = (0..300).map(|i| format!("_C4CPC/F/{i:03}.bin")).collect();
+        let files: Vec<(&str, &[u8])> = files.iter().map(|n| (n.as_str(), [0u8].as_slice())).collect();
         let card = Card::new("blocks", &files);
-        let mut c4cpc = C4Cpc::open(&card.0).unwrap();
-        c4cpc.power_on().unwrap();
-        let first = page(&mut c4cpc, &[0x01]);
-        assert_eq!(names(&first).len(), BLOCK_ENTRIES);
-        assert_eq!(first[BLOCK_AROUND], HAS_PARENT | MORE_AFTER);
-        assert_eq!(first[FOLDER_COUNT..FOLDER_COUNT + 2], 300u16.to_le_bytes());
-        assert_eq!(page(&mut c4cpc, &[0x03])[STATUS], FAILED);
-        let second = page(&mut c4cpc, &[0x02]);
-        assert_eq!(names(&second)[0], "247.bin");
-        assert_eq!(second[BLOCK_AROUND], HAS_PARENT | MORE_BEFORE);
-        assert_eq!(page(&mut c4cpc, &[0x02])[STATUS], FAILED);
+        let mut c = C4Cpc::open(&card.0).unwrap();
+        let mut m = c.power_on().unwrap();
+        assert_eq!(run(&mut c, &mut m, &[command::BLOCK, 247]), DONE);
+        assert_eq!(run(&mut c, &mut m, &[command::FIRST]), DONE);
+        assert_eq!(names(&m).len(), 247);
+        assert_eq!(around(&m), HAS_PARENT | MORE_AFTER);
+        assert_eq!(run(&mut c, &mut m, &[command::PREVIOUS]), FAILED);
+        assert_eq!(run(&mut c, &mut m, &[command::NEXT]), DONE);
+        assert_eq!((names(&m)[0].as_str(), names(&m).len()), ("247.bin", 53));
+        assert_eq!(around(&m), HAS_PARENT | MORE_BEFORE);
+        assert_eq!(run(&mut c, &mut m, &[command::NEXT]), FAILED);
+        assert_eq!(run(&mut c, &mut m, &[command::BLOCK, 0]), FAILED, "250 then");
+        assert_eq!(c.block_most, 250);
+    }
+
+    /// As the menu's text viewer does: the entry of the listing opens the file, which is read
+    /// by pieces into pages of the cartridge's memory.
+    #[test]
+    fn a_program_reads_a_file() {
+        let text: Vec<u8> = (0..0x5000u32).map(|i| (i % 251) as u8).collect();
+        let card = Card::new("read", &[("_C4CPC/F/notes.txt", &text)]);
+        let mut c = C4Cpc::open(&card.0).unwrap();
+        let mut m = c.power_on().unwrap();
+        run(&mut c, &mut m, &[command::FIRST]);
+        let entry: Vec<u8> = (0..9).map(|i| read(&m, ANSWER_PAGE + i)).collect();
+        assert_eq!(entry[4..8], 0x5000u32.to_le_bytes(), "its size");
+        // the answers at the start of the page &0F
+        assert_eq!(run(&mut c, &mut m, &[command::ANSWERS_AT, 0, 0xc0, 0x03]), DONE);
+        let answers = 0x0f << 14;
+        assert_eq!(run(&mut c, &mut m, &[&[command::FILE_OPEN], &entry[..], &[0]].concat()), DONE);
+        let file = [read(&m, answers), read(&m, answers + 1)];
+        assert_ne!(file, [0, 0]);
+        // from &4000, 16K asked for in the page &10 (&90 as the menu says it)
+        let seek = [&[command::FILE_SEEK], &file[..], &0x4000u32.to_le_bytes(), &[0]].concat();
+        assert_eq!(run(&mut c, &mut m, &seek), DONE);
+        let to = 0x90u32 << 14;
+        let ask = [&[command::FILE_READ], &file[..], &to.to_le_bytes(), &0x4000u32.to_le_bytes()].concat();
+        assert_eq!(run(&mut c, &mut m, &ask), DONE);
+        assert_eq!((read(&m, answers), read(&m, answers + 1)), (0x00, 0x10), "the &1000 left");
+        assert_eq!(read(&m, 0x10 << 14), text[0x4000]);
+        assert_eq!(read(&m, (0x10 << 14) + 0xfff), text[0x4fff]);
+        assert_eq!(run(&mut c, &mut m, &[command::FILE_CLOSE, file[0], file[1]]), DONE);
+        assert_eq!(run(&mut c, &mut m, &ask), FAILED, "closed");
     }
 
     #[test]

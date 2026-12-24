@@ -9,9 +9,11 @@ use std::any::Any;
 pub enum CartridgeAnswer {
     /// Nothing the Z80 sees.
     Nothing,
-    /// The page `.0` of the cartridge's memory now holds this, from the next read on.
-    Page(u8, Box<[u8; 0x4000]>),
-    /// Its memory holds another cartridge, and it resets the machine.
+    /// It has written these bytes in the cartridge's memory, each run from an address of it
+    /// (page * &4000 + offset): they are there from the next read on.
+    Write(Vec<(u32, Vec<u8>)>),
+    /// The cartridge's memory holds another cartridge, from the next read on. (The program that
+    /// asked for it starts it: the port has no reset line.)
     Load(Box<Cartridge>),
 }
 

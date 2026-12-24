@@ -114,12 +114,10 @@ pub struct Board<V: VideoChips> {
     /// answers matrix line 9.
     #[serde(skip)]
     joystick_port: Option<Box<dyn JoystickPortDevice>>,
-    /// The processor of a cartridge that has one (a C4CPC), and the cartridge it has put in
-    /// the slot's memory, for the reset it then does: see [`Motherboard::plug_cartridge_device`].
+    /// The processor of a cartridge that has one (a C4CPC): see
+    /// [`Motherboard::plug_cartridge_device`].
     #[serde(skip)]
     cartridge_device: Option<Box<dyn CartridgeDevice>>,
-    #[serde(skip)]
-    cartridge_load: Option<Box<bemu_chips::asic::Cartridge>>,
     /// The output cycle under way was already logged: a Z80 `OUT`'s request
     /// (`cpu_request_byte_output`) stays true for several ticks, the bus log and the I/O
     /// writes watched take it once, on its first tick (the chips act on their pins' edges).
@@ -282,7 +280,6 @@ impl<V: VideoChips> Default for Board<V> {
             printer_port: None,
             joystick_port: None,
             cartridge_device: None,
-            cartridge_load: None,
             io_write_serviced: false,
             us: 0,
             trace_pc_from: std::env::var("BEMU_TRACE_PC")
@@ -1920,13 +1917,16 @@ impl<V: VideoChips> Board<V> {
         };
         match device.read(page, addr & 0x3fff) {
             CartridgeAnswer::Nothing => {}
-            CartridgeAnswer::Page(page, bytes) => {
+            CartridgeAnswer::Write(runs) => {
                 if let Some(cartridge) = self.memory.cartridge_mut() {
-                    cartridge.set_page(page, &bytes);
+                    for (address, bytes) in runs {
+                        cartridge.write(address, &bytes);
+                    }
                 }
             }
-            // (between two instructions: see `Motherboard::fire_due_pc_trigger`)
-            CartridgeAnswer::Load(cartridge) => self.cartridge_load = Some(cartridge),
+            CartridgeAnswer::Load(cartridge) => {
+                self.memory.insert_cartridge(Some(*cartridge), self.keyboard_layout);
+            }
         }
     }
 
@@ -2773,8 +2773,7 @@ impl<V: VideoChips> Board<V> {
         }
         if !model.is_plus() {
             self.cartridge_device = None;
-            self.cartridge_load = None;
-        }
+            }
         self.memory.set_firmware(model, self.keyboard_layout);
         self.ram_banking = model.has_ram_banking();
         self.set_disc_interface(model.has_disc_interface());
@@ -2879,7 +2878,6 @@ impl<V: VideoChips> Board<V> {
             printer_port,
             joystick_port,
             cartridge_device,
-            cartridge_load,
             io_write_serviced,
             us,
             trace_pc_from,
@@ -2951,7 +2949,6 @@ impl<V: VideoChips> Board<V> {
             printer_port,
             joystick_port,
             cartridge_device,
-            cartridge_load,
             io_write_serviced,
             us,
             trace_pc_from,
@@ -3134,7 +3131,6 @@ impl<V: VideoChips> Board<V> {
     pub fn insert_cartridge(&mut self, cartridge: Option<bemu_chips::asic::Cartridge>) {
         self.host_changed();
         self.cartridge_device = None;
-        self.cartridge_load = None;
         self.memory.insert_cartridge(cartridge, self.keyboard_layout);
     }
 
@@ -3171,18 +3167,7 @@ impl<V: VideoChips> Board<V> {
     /// machine afterwards.
     pub fn fill_cartridge_device(&mut self, cartridge: bemu_chips::asic::Cartridge) {
         self.host_changed();
-        self.cartridge_load = None;
         self.memory.insert_cartridge(Some(cartridge), self.keyboard_layout);
-    }
-
-    /// The cartridge's processor has put another cartridge in its memory: in the slot now, for
-    /// the reset it asks for.
-    pub(crate) fn take_cartridge_load(&mut self) -> bool {
-        let Some(cartridge) = self.cartridge_load.take() else {
-            return false;
-        };
-        self.memory.insert_cartridge(Some(*cartridge), self.keyboard_layout);
-        true
     }
 
     /// The cartridge in the slot of a CPC+ (`None`: its system cartridge, or a CPC).

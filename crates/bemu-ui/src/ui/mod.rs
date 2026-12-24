@@ -1502,8 +1502,8 @@ mod tests {
         }
     }
 
-    /// The C4CPC's window: its slots open on their folders and files, a click on a
-    /// cartridge starts it, the switches are read by the reset button.
+    /// The C4CPC's window: its browser follows the switches and enters folders, a
+    /// click on a cartridge starts it, the switches are read by the reset button.
     #[cfg(feature = "ext-c4cpc")]
     #[test]
     fn the_c4cpcs_window_sets_its_switches_and_resets_it() {
@@ -1545,29 +1545,28 @@ mod tests {
         };
         step(&target, &mut bus, Vec::new());
         let output = step(&target, &mut bus, Vec::new());
-        assert!(text_at(&output, "slot F").is_some() && text_at(&output, "menu.bin").is_some());
-        assert!(text_at(&output, "three.bin").is_none(), "its folders are closed");
+        assert!(text_at(&output, "/_C4CPC/F/").is_none() && text_at(&output, "menu.bin").is_some());
         let c4cpc = |target: &Target| {
             let c4cpc = target.0.cartridge_device::<C4Cpc>().unwrap();
             (c4cpc.switches(), c4cpc.loaded().unwrap().file_name().unwrap().to_owned())
         };
-        // a click on what is written `text`, then the time a folder takes to open
         let mut click_on = |target: &mut Target, bus: &mut CommandBus, text: &str| {
             let output = step(target, bus, Vec::new());
             let at = text_at(&output, text).unwrap_or_else(|| panic!("no {text}"));
             step(target, bus, click(at));
-            for _ in 0..20 {
-                step(target, bus, Vec::new());
-            }
             bus.run(target);
         };
-        click_on(&mut target, &mut bus, "Slot 3: top.bin");
+        // from F to 3: the switches 3 and 4 off
+        click_on(&mut target, &mut bus, "3");
+        click_on(&mut target, &mut bus, "4");
+        assert_eq!(c4cpc(&target), (3, "menu.bin".into()), "read by the reset button only");
+        click_on(&mut target, &mut bus, "RESET");
+        assert_eq!(c4cpc(&target), (3, "top.bin".into()));
         click_on(&mut target, &mut bus, "Games/");
         click_on(&mut target, &mut bus, "three.bin");
-        assert_eq!(c4cpc(&target), (15, "three.bin".into()), "started from the slot's folder");
-        click_on(&mut target, &mut bus, "Set the switches on it");
-        assert_eq!(c4cpc(&target), (3, "three.bin".into()), "read by the reset button only");
-        click_on(&mut target, &mut bus, "RESET");
+        assert_eq!(c4cpc(&target), (3, "three.bin".into()), "started from the slot's folder");
+        click_on(&mut target, &mut bus, "Up");
+        click_on(&mut target, &mut bus, "top.bin");
         assert_eq!(c4cpc(&target), (3, "top.bin".into()));
         std::fs::remove_dir_all(&card).unwrap();
     }

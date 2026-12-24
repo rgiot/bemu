@@ -387,5 +387,5 @@ fn c4cpc_dump() {
     let c4cpc = bemu_ext_c4cpc::c4cpc::C4Cpc::open(std::path::Path::new(&card)).unwrap();
     mb.plug_cartridge_device(Box::new(c4cpc)).unwrap();
     let target = Target(mb, bemu_commands::commands::debugger(), HostSettings::default());
-    dump(dir.as_ref(), "c4cpc", &mut Gui::new(), View::C4Cpc, &target, [420.0, 520.0]);
+    dump(dir.as_ref(), "c4cpc", &mut Gui::new(), View::C4Cpc, &target, [400.0, 460.0]);
 }

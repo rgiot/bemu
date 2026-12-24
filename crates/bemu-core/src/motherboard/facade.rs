@@ -487,10 +487,6 @@ impl Motherboard {
         if let Some(action) = on_board!(self, board => board.due_pc_trigger()) {
             action(self);
         }
-        // (a cartridge's processor resets the machine on another cartridge)
-        if on_board!(self, board => board.take_cartridge_load()) {
-            self.restart();
-        }
     }
 
     /// Run the trigger of [`Self::on_pc`] now (it did not fire: its address was never reached).

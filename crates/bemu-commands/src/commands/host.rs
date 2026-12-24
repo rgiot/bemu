@@ -552,7 +552,7 @@ impl View {
             View::Joystick => I::debugger("joystick-simulated-window", "Joystick"),
             View::Keyboard => I::debugger("keyboard-view", "Keyboard").resizable(820.0, 300.0),
             View::Multiface => I::debugger("multiface-window", "Multiface II"),
-            View::C4Cpc => I::debugger("c4cpc-window", "C4CPC"),
+            View::C4Cpc => I::debugger("c4cpc-window", "C4CPC").resizable(400.0, 460.0),
             View::Demozoo => I::debugger("demozoo-open", "Demozoo")
                 .copies()
                 .resizable(1000.0, 700.0),

@@ -706,17 +706,16 @@ loaded at power on, or with the cartridge's reset button. `--c4cpc-switches 3` s
 choice it is slot F, where the card it is sold with has its menu, CprSelect, or else the first slot
 that starts something.
 
-File > C4CPC > Window shows the switches, the reset button and the card: each slot opens on its
-folders and files, then the rest of the card, and a click on a cartridge starts it, whichever folder
-it is in, without a menu on the card.
+File > C4CPC > Window has the four switches, the reset button and a browser of the card, which opens
+on the switches' slot: a click enters a folder or starts a cartridge, without a menu on the card.
 
 Taken out (Machine > Expansions > C4CPC > Plugged) and put back, the C4CPC keeps its card and its
 switches; another cartridge inserted takes its place.
 
-CprSelect browses the card and starts any cartridge of it: it talks to the cartridge's
-microcontroller through the addresses it reads. bemu answers it as
-[TuxAPE](https://github.com/thomas-bressel/tux-ape) does, no other description having been found; it has not
-been tried with CprSelect itself yet. bemu comes with neither CprSelect nor any other cartridge.
+CprSelect works as on the C4CPC: it browses the card, shows the texts and starts any cartridge. It
+talks to the cartridge's microcontroller through the addresses it reads; bemu answers as the
+firmware 1.00.07, for the commands CprSelect uses. bemu comes with neither CprSelect nor any
+other cartridge: they are on the card the C4CPC is sold with, and on CPCWiki.
 
 Snapshots do not keep which cartridge the C4CPC holds, and Debug > Step back does not work with it.
 

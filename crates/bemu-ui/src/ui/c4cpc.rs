@@ -1,6 +1,5 @@
-//! File > C4CPC > Window: the cartridge as one holds it, its card, its four switches and its
-//! reset button, and the folders and files of its
-//! sixteen slots.
+//! File > C4CPC > Window: the cartridge's DIP switches and reset button, as on its board, and one
+//! browser of its card, which opens on the switches' slot.
 
 use bemu_commands::commands::CommandBus;
 use bemu_core::motherboard::Motherboard;
@@ -35,124 +34,132 @@ pub fn show(ui: &mut egui::Ui, mb: &Motherboard, bus: &mut CommandBus) {
 #[cfg(feature = "ext-c4cpc")]
 fn cartridge_ui(ui: &mut egui::Ui, c4cpc: &C4Cpc, bus: &mut CommandBus) {
     use bemu_commands::commands::{Arg, Command};
-    let name = |file: &std::path::Path| {
-        file.file_name()
-            .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_default()
-    };
-    // the slot asked for, the cartridge to start
-    let (mut wanted, mut start) = (None, None);
-    let switches = c4cpc.switches();
-    ui.horizontal(|ui| {
-        ui.label("Switches");
-        for bit in 0..4u8 {
-            let mut on = switches & (1 << bit) != 0;
-            let switch = ui
-                .checkbox(&mut on, format!("{}", bit + 1))
-                .on_hover_text(format!("Switch {}: {} to the slot's number", bit + 1, 1 << bit));
-            if switch.changed() {
-                wanted = Some(switches ^ (1 << bit));
-            }
-        }
-        ui.strong(format!("slot {switches:X}"));
-    });
-    ui.weak("Read at power on and by the reset button, as on the cartridge.");
-    ui.horizontal(|ui| {
-        ui.label("In its memory");
-        match c4cpc.loaded() {
-            Some(file) => ui.monospace(name(file)),
-            None => ui.weak("nothing"),
-        };
-    });
-    ui.horizontal(|ui| {
-        let filled = c4cpc.slots()[usize::from(switches)].is_some();
-        let button = ui
-            .add_enabled(filled, egui::Button::new("RESET").min_size(egui::vec2(72.0, 32.0)))
-            .on_hover_text("Its reset button: load the slot of the switches, the machine starts again")
-            .on_disabled_hover_text("Nothing to start at the top of the slot of the switches");
-        if button.clicked() {
-            bus.push_id("c4cpc-button");
-        }
-        if ui.button("Another card…").clicked() {
-            bus.push_id("c4cpc-select-folder");
-        }
-        if ui.button("Take it out").clicked() {
-            bus.push_id("c4cpc-remove");
-        }
-    });
-    ui.separator();
-    ui.horizontal(|ui| {
-        ui.label("Card");
-        ui.monospace(name(c4cpc.card())).on_hover_text(c4cpc.card().display().to_string());
-    });
-    egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-        // the slots: their folders and files, and what the switches would start
-        for (slot, file) in c4cpc.slots().iter().enumerate() {
-            let slot = slot as u8;
-            let folder = format!("/{SLOTS_FOLDER}/{slot:X}");
-            let entries = entries(ui, c4cpc, &folder);
-            if entries.is_empty() {
-                continue;
-            }
-            let title = match file {
-                Some(file) => format!("Slot {slot:X}: {}", name(file)),
-                None => format!("Slot {slot:X}"),
-            };
-            let title = match slot == switches {
-                true => egui::RichText::new(title).strong(),
-                false => egui::RichText::new(title),
-            };
-            egui::CollapsingHeader::new(title)
-                .id_salt(&folder)
-                .default_open(slot == switches)
-                .show(ui, |ui| {
-                    if slot != switches && ui.small_button("Set the switches on it").clicked() {
-                        wanted = Some(slot);
-                    }
-                    folder_ui(ui, c4cpc, &folder, &entries, &mut start);
-                });
-        }
-        let rest = entries(ui, c4cpc, "/");
-        let rest: Vec<Entry> = rest.iter().filter(|entry| entry.name != SLOTS_FOLDER).cloned().collect();
-        if !rest.is_empty() {
-            ui.separator();
-            folder_ui(ui, c4cpc, "", &rest, &mut start);
-        }
-    });
-    let slot = wanted.map(|slot: u8| ("c4cpc-set-switches", format!("{slot:X}")));
-    for (id, text) in slot.into_iter().chain(start.map(|file| ("c4cpc-start", file))) {
+    let mut run = |id: &str, text: String| {
         if let Ok(command) = Command::with_arg(id, Arg::Text(text)) {
             bus.push(command);
         }
+    };
+    let switches = c4cpc.switches();
+    // the folder shown: the slot's, until one goes elsewhere or moves the switches
+    let shown = egui::Id::new(("c4cpc shown", c4cpc.card()));
+    let slot_folder = |slot: u8| format!("/{SLOTS_FOLDER}/{slot:X}");
+    let mut folder = match ui.data(|data| data.get_temp::<(u8, String)>(shown)) {
+        Some((of, folder)) if of == switches => folder,
+        _ => slot_folder(switches),
+    };
+    let mut reset = false;
+    ui.horizontal(|ui| {
+        if let Some(slot) = dip_switches(ui, switches) {
+            run("c4cpc-set-switches", format!("{slot:X}"));
+        }
+        ui.vertical(|ui| {
+            ui.strong(slot_folder(switches));
+            let start = c4cpc.slots()[usize::from(switches)].as_deref();
+            let button = ui
+                .add_enabled(start.is_some(), egui::Button::new("RESET"))
+                .on_hover_text(format!("Load {} and restart", start.map(file_name).unwrap_or_default()))
+                .on_disabled_hover_text("No cartridge at the top of this slot");
+            reset = button.clicked();
+        });
+    });
+    ui.separator();
+    ui.horizontal(|ui| {
+        let up = ui.add_enabled(folder != "/", egui::Button::new("Up"));
+        if up.on_hover_text("The folder above").clicked() {
+            let above = folder.rfind('/').unwrap_or(0);
+            folder.truncate(above.max(1));
+        }
+        ui.monospace(&folder);
+    });
+    let entries = entries(ui, c4cpc, &folder);
+    let mut enter = None;
+    egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+        if entries.is_empty() {
+            ui.weak("Empty folder");
+        }
+        let base = if folder == "/" { "" } else { folder.as_str() };
+        for entry in entries.iter() {
+            let path = format!("{base}/{}", entry.name);
+            if entry.folder {
+                let line = egui::RichText::new(format!("{}/", entry.name)).strong();
+                if ui.selectable_label(false, line).clicked() {
+                    enter = Some(path);
+                }
+            } else if entry.is_cartridge() {
+                let loaded = c4cpc.loaded().is_some_and(|file| {
+                    file.strip_prefix(c4cpc.card())
+                        .is_ok_and(|file| file == std::path::Path::new(&path[1..]))
+                });
+                let line = ui
+                    .selectable_label(loaded, &entry.name)
+                    .on_hover_text("Start this cartridge");
+                if line.clicked() {
+                    run("c4cpc-start", path);
+                }
+            } else {
+                ui.weak(&entry.name);
+            }
+        }
+    });
+    if let Some(entered) = enter {
+        folder = entered;
+    }
+    ui.data_mut(|data| data.insert_temp(shown, (switches, folder)));
+    if reset {
+        bus.push_id("c4cpc-button");
     }
 }
 
-/// The folders of `folder` (from the card's root), each opening on its own, then its cartridges:
-/// a click on one is told in `start`.
+/// The red block of four switches, up being ON: the slot asked for when one is clicked.
 #[cfg(feature = "ext-c4cpc")]
-fn folder_ui(ui: &mut egui::Ui, c4cpc: &C4Cpc, folder: &str, held: &[Entry], start: &mut Option<String>) {
-    for entry in held {
-        let path = format!("{folder}/{}", entry.name);
-        if entry.folder {
-            egui::CollapsingHeader::new(format!("{}/", entry.name)).id_salt(&path).show(ui, |ui| {
-                let inside = entries(ui, c4cpc, &path);
-                if inside.is_empty() {
-                    ui.weak("no cartridge");
-                }
-                folder_ui(ui, c4cpc, &path, &inside, start);
-            });
-        } else {
-            let loaded = c4cpc.loaded().is_some_and(|file| {
-                file.strip_prefix(c4cpc.card()).is_ok_and(|file| file == std::path::Path::new(&path[1..]))
-            });
-            let file = ui
-                .selectable_label(loaded, &entry.name)
-                .on_hover_text("Start this cartridge: the machine restarts on it");
-            if file.clicked() {
-                *start = Some(path);
-            }
+fn dip_switches(ui: &mut egui::Ui, switches: u8) -> Option<u8> {
+    use egui::{pos2, vec2, Align2, Color32, FontId, Rect, Sense};
+    const RED: Color32 = Color32::from_rgb(0xd8, 0x20, 0x30);
+    const GROOVE: Color32 = Color32::from_rgb(0x6a, 0x10, 0x18);
+    const PITCH: f32 = 26.0;
+    let (block, _) = ui.allocate_exact_size(vec2(4.0 * PITCH + 12.0, 72.0), Sense::hover());
+    let painter = ui.painter().clone();
+    let font = FontId::proportional(12.0);
+    painter.rect_filled(block, 4.0, RED);
+    painter.text(block.left_top() + vec2(8.0, 3.0), Align2::LEFT_TOP, "ON", font.clone(), Color32::WHITE);
+    painter.text(block.right_top() + vec2(-8.0, 3.0), Align2::RIGHT_TOP, "DIP", font.clone(), Color32::WHITE);
+    let mut asked = None;
+    for bit in 0..4u8 {
+        let on = switches & (1 << bit) != 0;
+        let x = block.left() + 6.0 + PITCH * (f32::from(bit) + 0.5);
+        let groove = Rect::from_center_size(pos2(x, block.top() + 37.0), vec2(14.0, 32.0));
+        let half = if on { groove.top() } else { groove.center().y };
+        painter.rect_filled(groove, 2.0, GROOVE);
+        painter.rect_filled(
+            Rect::from_min_size(pos2(groove.left(), half), vec2(14.0, 16.0)).shrink(1.0),
+            2.0,
+            Color32::WHITE,
+        );
+        painter.text(pos2(x, block.bottom() - 2.0), Align2::CENTER_BOTTOM, bit + 1, font.clone(), Color32::WHITE);
+        let area = Rect::from_center_size(pos2(x, block.center().y), vec2(PITCH, block.height()));
+        let switch = ui
+            .interact(area, ui.scope_id().with(("switch", bit)), Sense::click())
+            .on_hover_text(format!(
+                "Switch {} is {}: {} to the slot's number. Read at power on and by RESET.",
+                bit + 1,
+                if on { "ON" } else { "off" },
+                1 << bit
+            ));
+        switch.widget_info(|| {
+            egui::WidgetInfo::selected(egui::WidgetType::CheckBox, true, on, format!("Switch {}", bit + 1))
+        });
+        if switch.clicked() {
+            asked = Some(switches ^ (1 << bit));
         }
     }
+    asked
+}
+
+#[cfg(feature = "ext-c4cpc")]
+fn file_name(file: &std::path::Path) -> String {
+    file.file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default()
 }
 
 /// What a folder of the card holds, read again from the host every two seconds only.

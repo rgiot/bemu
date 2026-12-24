@@ -92,7 +92,6 @@ impl<V: VideoChips> Board<V> {
             printer_port,
             joystick_port: _,
             cartridge_device: _,
-            cartridge_load: _,
             io_write_serviced,
             us,
             trace_pc_from: _,
