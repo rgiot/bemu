@@ -52,7 +52,7 @@ export async function insertFile(emu, file, drive = 'A') {
   const name = file.name.toLowerCase();
   if (name.endsWith('.sna')) return emu.loadSnapshot(file);
   if (/\.(cdt|tzx|wav|voc)$/.test(name)) return emu.insertTape(file);
-  if (name.endsWith('.cpr')) return emu.insertCartridge(file);
+  if (name.endsWith('.cpr') || name.endsWith('.xpr')) return emu.insertCartridge(file);
   try {
     return await emu.insertDisc(drive, file);
   } catch (error) {

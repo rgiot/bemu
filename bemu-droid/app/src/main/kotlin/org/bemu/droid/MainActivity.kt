@@ -365,7 +365,7 @@ class MainActivity : ComponentActivity(), Controls {
     /** The compatible extensions the Open dialog offers. */
     private fun isCompatible(name: String): Boolean {
         val l = name.lowercase()
-        return l.endsWith(".dsk") || l.endsWith(".zip") || l.endsWith(".sna") || l.endsWith(".cpr") ||
+        return l.endsWith(".dsk") || l.endsWith(".zip") || l.endsWith(".sna") || l.endsWith(".cpr") || l.endsWith(".xpr") ||
             l.endsWith(".cdt") || l.endsWith(".tzx") || l.endsWith(".wav") || l.endsWith(".voc") || l.endsWith(".hfe") || l.endsWith(".7z") ||
             l.endsWith(".rar") || l.endsWith(".gz") || l.endsWith(".tgz") || l.endsWith(".ym")
     }

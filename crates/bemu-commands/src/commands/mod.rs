@@ -159,7 +159,7 @@ pub fn file_picker(id: &str) -> Option<&'static [&'static str]> {
         "printer-select-rom" | "m4-select-rom" => ROMS,
         "willy-s2p-select-soundfont" => &["sf2"],
         "autotype-file" | "basic-load" => &["txt", "bas", "asc"],
-        "cartridge-insert" => &["cpr", "zip"],
+        "cartridge-insert" => &["cpr", "xpr", "zip"],
         _ => return None,
     })
 }

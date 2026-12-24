@@ -3510,7 +3510,7 @@ impl DebugServer {
             if !breakpoints.ignored.is_empty() {
                 loaded.warnings = Some(breakpoints.ignored.iter().map(ToString::to_string).collect());
             }
-        } else if bytes.get(8..12) == Some(b"AMS!".as_slice())
+        } else if matches!(bytes.get(8..12), Some(b"AMS!" | b"CXME"))
             || bemu_media::disc_image::split_disc_spec(name)
                 .0
                 .to_ascii_lowercase()

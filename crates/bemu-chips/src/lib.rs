@@ -18,6 +18,7 @@ pub mod ppi;
 pub mod fdc;
 pub mod memory;
 pub mod expansion_port;
+pub mod cartridge;
 pub mod cartridge_port;
 pub mod pal;
 pub mod expansion;

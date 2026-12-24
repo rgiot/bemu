@@ -10,7 +10,7 @@ use bemu_media::disc_image::{archive_files, is_archive};
 pub enum Kind {
     /// A DSK, EDSK or HFE image: drive A.
     Disc,
-    /// A CPC+ cartridge (CPR): the machine becomes a CPC+.
+    /// A CPC+ cartridge (CPR, XPR): the machine becomes a CPC+.
     Cartridge,
     /// A snapshot (SNA).
     Snapshot,
@@ -83,7 +83,7 @@ pub fn classify(name: &str, bytes: &[u8]) -> Result<Kind, Unknown> {
     if starts(b"MV - SNA") {
         return Ok(Kind::Snapshot);
     }
-    if starts(b"RIFF") && bytes.get(8..12) == Some(b"AMS!") {
+    if starts(b"RIFF") && matches!(bytes.get(8..12), Some(b"AMS!" | b"CXME")) {
         return Ok(Kind::Cartridge);
     }
     if is_web_page(bytes) {
@@ -93,7 +93,7 @@ pub fn classify(name: &str, bytes: &[u8]) -> Result<Kind, Unknown> {
     match lower.rsplit_once('.').map_or("", |(_, ext)| ext) {
         "dsk" | "hfe" => return Ok(Kind::Disc),
         "cdt" | "tzx" | "wav" | "voc" => return Ok(Kind::Tape),
-        "cpr" => return Ok(Kind::Cartridge),
+        "cpr" | "xpr" => return Ok(Kind::Cartridge),
         "sna" => return Ok(Kind::Snapshot),
         "csl" => return Ok(Kind::Script),
         _ => {}

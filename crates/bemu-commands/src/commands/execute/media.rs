@@ -154,7 +154,7 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             let arg = arg!(
                 command,
                 "Insert a cartridge",
-                ArgKind::OpenFile(&["cpr", "zip"])
+                ArgKind::OpenFile(&["cpr", "xpr", "zip"])
             );
             let (name, data) = arg.bytes()?;
             insert_cartridge(target, &name, &data, false)

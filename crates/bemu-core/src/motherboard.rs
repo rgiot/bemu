@@ -1204,6 +1204,10 @@ impl<V: VideoChips> Board<V> {
         roms.upper_rom = Flag::Enable;
         roms.rom_number = 0;
         self.force_rom_config(roms);
+        // (a large cartridge: its program starts in its first slot)
+        if let Some(cartridge) = self.memory.cartridge_mut() {
+            cartridge.set_slot(0);
+        }
         // twice: where the Gate Array's sequencer stands when the Z80 leaves reset depends on what
         // the machine was doing (a reset of a machine that had run a while left it 2 ticks away
         // from a fresh machine's, which a demo as Logon System's Red Pill notices); a reset of a
@@ -1902,6 +1906,9 @@ impl<V: VideoChips> Board<V> {
         if !romen && self.cartridge_device.is_some() {
             self.cartridge_was_read(stepping, addr);
         }
+        if !romen && self.memory.reads_choose_slot(addr) {
+            self.cartridge_slot_was_read(stepping, addr);
+        }
         if self.cpu.get_pin(Z80Pin::Neg_M1) {
             // (a data read: the CPC+'s ASIC sees it on the Z80's pins, for its sprites)
             self.log_bus(BusAccessKind::MemoryRead, addr, byte);
@@ -1909,15 +1916,29 @@ impl<V: VideoChips> Board<V> {
         self.cpu.set_data_on_pins(byte);
     }
 
-    /// The cartridge's own processor sees the ROM read at `addr` on the cartridge's address pins.
-    #[cold]
-    fn cartridge_was_read<S: Stepping>(&mut self, stepping: S, addr: u16) {
+    /// The page on the cartridge's address pins for a ROM read at `addr`.
+    fn cartridge_page_read<S: Stepping>(&self, stepping: S, addr: u16) -> u8 {
         let config = self.cpu_memory_config(stepping, addr, true);
-        let page = if addr >= 0xc000 {
+        if addr >= 0xc000 {
             config.0.upper_rom_page
         } else {
             config.0.lower_rom_page & 7
-        };
+        }
+    }
+
+    /// The last bytes of a page of a cartridge in slots were read: another slot, maybe.
+    #[cold]
+    fn cartridge_slot_was_read<S: Stepping>(&mut self, stepping: S, addr: u16) {
+        let page = self.cartridge_page_read(stepping, addr);
+        if let Some(cartridge) = self.memory.cartridge_mut() {
+            cartridge.was_read(page, addr & 0x3fff);
+        }
+    }
+
+    /// The cartridge's own processor sees the ROM read at `addr` on the cartridge's address pins.
+    #[cold]
+    fn cartridge_was_read<S: Stepping>(&mut self, stepping: S, addr: u16) {
+        let page = self.cartridge_page_read(stepping, addr);
         let Some(device) = &mut self.cartridge_device else {
             return;
         };

@@ -302,7 +302,8 @@ pub fn read_space(mb: &Motherboard, space: bemu_api::Space, offset: u32) -> Opti
                 .and_then(|rom| rom.get(usize::from(in_16k)).copied()),
         },
         Space::Cartridge(page) => {
-            let pages = mb.any_cartridge()?.page_count();
+            // (of the slot that is there)
+            let pages = mb.any_cartridge()?.page_count().min(bemu_chips::cartridge::SLOT_PAGES);
             if usize::from(page) >= pages {
                 return None;
             }

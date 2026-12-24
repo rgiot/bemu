@@ -165,6 +165,11 @@ cargo run --release -- --cart sonic.cpr
 cargo run --release -- --model 6128plus --dsk demo.dsk   # f1 for BASIC, then RUN"
 ```
 
+A cartridge of more than 512K, which no Amstrad machine knows, works as in ACE-DL: it is in slots of
+512K, and reading one of the last bytes of page 0 (`&3FFF` for the first slot, `&3FFE` for the
+second, and so on) puts another slot there, with its own page 0. A `.cpr` holds 100 pages (1.6 MB);
+an `.xpr`, ACE-DL's extended format, more. A reset goes back to the first slot.
+
 What the ASIC adds is emulated: the lock (the sequence on `&BCxx`), RMR2 (`&7Fxx`, `&A0-&BF`:
 the cartridge page of the lower ROM, where it is, the register page at `&4000`), the cartridge
 pages at `&C000` (`&DFxx`, `&80-&9F`), the 32 colours of 4096, the 16 sprites, the soft scroll

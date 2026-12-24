@@ -73,7 +73,7 @@ pub fn media_kind(name: &str, bytes: &[u8]) -> Option<MediaKind> {
     if starts(b"MV - SNA") {
         return Some(MediaKind::Snapshot);
     }
-    if starts(b"RIFF") && bytes.get(8..12) == Some(b"AMS!") {
+    if starts(b"RIFF") && matches!(bytes.get(8..12), Some(b"AMS!" | b"CXME")) {
         return Some(MediaKind::Cartridge);
     }
     let lower = name.to_ascii_lowercase();
@@ -81,7 +81,7 @@ pub fn media_kind(name: &str, bytes: &[u8]) -> Option<MediaKind> {
     match extension {
         "dsk" | "hfe" => Some(MediaKind::Disc),
         "cdt" | "tzx" | "wav" | "voc" => Some(MediaKind::Tape),
-        "cpr" => Some(MediaKind::Cartridge),
+        "cpr" | "xpr" => Some(MediaKind::Cartridge),
         "sna" => Some(MediaKind::Snapshot),
         // an archive: its disc, else its cartridge
         "zip" | "7z" | "rar" | "gz" | "tgz" => {

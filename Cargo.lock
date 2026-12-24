@@ -767,7 +767,6 @@ dependencies = [
  "bemu-input",
  "bemu-media",
  "cpclib",
- "cpclib-cpr",
  "cpclib-disc",
  "delegate",
  "flate2",

@@ -1,6 +1,6 @@
 display_name = "Amstrad CPC (bemu)"
 authors = "Romain Giot"
-supported_extensions = "dsk|hfe|cdt|tzx|wav|voc|cpr|sna|zip|7z|bin|bas"
+supported_extensions = "dsk|hfe|cdt|tzx|wav|voc|cpr|xpr|sna|zip|7z|bin|bas"
 corename = "bemu"
 categories = "Emulator"
 manufacturer = "Amstrad"

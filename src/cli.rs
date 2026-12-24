@@ -101,7 +101,7 @@ pub struct Args {
     #[arg(long = "dsk", value_name = "PATH", help_heading = MEDIA)]
     pub dsk_a: Option<String>,
 
-    /// A CPC+ cartridge: a .cpr, a zip archive (its first .cpr) or `archive.zip#name.cpr`,
+    /// A CPC+ cartridge: a .cpr or an .xpr, a zip archive (its first .cpr) or `archive.zip#name.cpr`,
     /// instead of the system cartridge (firmware, BASIC, AMSDOS). The machine is a 6128+ unless
     /// --model names another CPC+.
     #[arg(long, value_name = "PATH", help_heading = MEDIA)]
