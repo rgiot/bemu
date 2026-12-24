@@ -9,7 +9,6 @@ use bemu_commands::commands::{CommandBus, CommandTarget};
 use bemu_core::motherboard::Motherboard;
 use bemu_snapshot::compare::{compare, machine_of_sna, Comparison, BANK};
 
-use super::views::push;
 use super::window::{Cx, ViewWindow};
 
 /// Where a side's state comes from.
@@ -166,7 +165,7 @@ impl CompareWindow {
                     }
                 }
                 if ui.button("Snapshot file…").clicked() {
-                    push(bus, if index == 0 { "compare-file-a" } else { "compare-file-b" }, None);
+                    bus.push_id(if index == 0 { "compare-file-a" } else { "compare-file-b" });
                     ui.close();
                 }
             });
@@ -263,15 +262,6 @@ fn texture(
     Some(texture)
 }
 
-/// `n` things: "1 byte", "3 bytes".
-fn count(n: usize, thing: &str) -> String {
-    if n == 1 {
-        format!("1 {thing}")
-    } else {
-        format!("{n} {thing}s")
-    }
-}
-
 /// A bank's name: `B03`, and where the base 64K's banks are at power on.
 fn bank_name(bank: usize) -> String {
     if bank < 4 {
@@ -313,9 +303,9 @@ impl ViewWindow for CompareWindow {
         }
         ui.label(format!(
             "{} of the chips, {} of RAM in {} differ{}.",
-            count(comparison.chip_differences(), "field"),
-            count(comparison.ram_differences(), "byte"),
-            count(comparison.banks.len(), "bank"),
+            super::widgets::fmt::plural(comparison.chip_differences(), "field"),
+            super::widgets::fmt::plural(comparison.ram_differences(), "byte"),
+            super::widgets::fmt::plural(comparison.banks.len(), "bank"),
             if comparison.bank_counts.0 == comparison.bank_counts.1 {
                 String::new()
             } else {
@@ -328,27 +318,27 @@ impl ViewWindow for CompareWindow {
                 .id_salt("compare-chips")
                 .default_open(true)
                 .show(ui, |ui| {
+                    let mut filter = String::new();
                     ui.horizontal(|ui| {
                         ui.label("Filter");
-                        ui.text_edit_singleline(&mut self.filter);
+                        filter = super::widgets::filter_field(ui, &mut self.filter, "a part of a field's name");
                     });
+                    let mut any = false;
                     for (chip, differences) in &comparison.chips {
                         let shown: Vec<_> = differences
                             .iter()
-                            .filter(|d| self.filter.is_empty() || d.path.contains(self.filter.as_str()))
+                            .filter(|d| super::widgets::matches(&filter, &d.path))
                             .collect();
                         if shown.is_empty() {
                             continue;
                         }
+                        any = true;
                         egui::CollapsingHeader::new(format!("{chip} ({})", shown.len()))
                             .id_salt(("compare-chip", chip))
                             .default_open(shown.len() <= 24)
                             .show(ui, |ui| {
-                                egui::Grid::new(("compare-grid", chip)).striped(true).show(ui, |ui| {
-                                    ui.weak("field");
-                                    ui.weak("A");
-                                    ui.weak("B");
-                                    ui.end_row();
+                                super::widgets::table(("compare-grid", chip)).show(ui, |ui| {
+                                    super::widgets::table_header(ui, &["field", "A", "B"]);
                                     for difference in shown {
                                         let path = difference.path.strip_prefix(chip.as_str()).unwrap_or(&difference.path);
                                         ui.monospace(path.trim_start_matches('.'));
@@ -359,8 +349,11 @@ impl ViewWindow for CompareWindow {
                                 });
                             });
                     }
+                    if !any && comparison.chip_differences() > 0 {
+                        super::widgets::nothing_matches(ui);
+                    }
                 });
-            egui::CollapsingHeader::new(format!("RAM ({})", count(comparison.ram_differences(), "byte")))
+            egui::CollapsingHeader::new(format!("RAM ({})", super::widgets::fmt::plural(comparison.ram_differences(), "byte")))
                 .id_salt("compare-ram")
                 .default_open(true)
                 .show(ui, |ui| {
@@ -371,7 +364,7 @@ impl ViewWindow for CompareWindow {
                         for difference in &comparison.banks {
                             let Some(texture) = texture(&mut self.textures, difference, ui.ctx(), b, self.writes.as_deref()) else { continue };
                             ui.vertical(|ui| {
-                                ui.label(format!("{}: {}", bank_name(difference.bank), count(difference.changed, "byte")));
+                                ui.label(format!("{}: {}", bank_name(difference.bank), super::widgets::fmt::plural(difference.changed, "byte")));
                                 let response = ui.add(
                                     egui::Image::new(&texture)
                                         .fit_to_exact_size(egui::vec2(256.0, 256.0))
@@ -452,11 +445,14 @@ fn who_wrote(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut CommandBus
     let enabled = b_is_now && bemu_commands::commands::state("history-who-wrote", target).enabled;
     if ui
         .add_enabled(enabled, egui::Button::new("Who wrote it?"))
-        .on_hover_text("Run back to the last write to this byte (the machine stops on the instruction after it)")
+        .on_hover_text(super::widgets::with_chord(
+            "history-who-wrote",
+            "Run back to the last write to this byte (the machine stops on the instruction after it)",
+        ))
         .on_disabled_hover_text("B must be the machine now, its past kept")
         .clicked()
     {
-        push(bus, "history-who-wrote", Some(bemu_commands::commands::Arg::Text(format!("B{bank:02X}:{offset:04X}"))));
+        bus.push_with("history-who-wrote", Some(bemu_commands::commands::Arg::Text(super::widgets::fmt::bank_address(bank, offset))));
     }
 }
 

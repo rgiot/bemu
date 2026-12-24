@@ -4,7 +4,6 @@
 //! word (`peek(HL)`, `deek(&BE00)`), arithmetic on them. An address can also stop the machine
 //! when its value changes: a write breakpoint whose condition is `VALUE != OLDVALUE`.
 
-use super::views::{number, push};
 use super::window::{Cx, ViewWindow};
 use bemu_debug::breakpoints::Condition;
 use bemu_commands::commands::{Arg, CommandBus, CommandTarget};
@@ -50,10 +49,7 @@ pub fn parse(text: &str, symbols: Option<&SymbolTable>) -> Result<Subject, Strin
     if text.is_empty() {
         return Err("nothing to watch".to_owned());
     }
-    if let Some(address) = number(text) {
-        return Ok(Subject::Address(address));
-    }
-    if let Some(address) = symbols.and_then(|s| s.resolve(text)) {
+    if let Some(address) = super::widgets::resolve_address(text, symbols) {
         return Ok(Subject::Address(address));
     }
     Condition::parse(text).map(Subject::Expression)
@@ -142,8 +138,7 @@ impl WatchWindow {
         if on {
             for i in 0..watch.size.bytes() {
                 if Self::breakpoints(target, watch, subject)[usize::from(i)].is_none() {
-                    push(
-                        bus,
+                    bus.push_with(
                         "breakpoint-add-advanced",
                         Some(Arg::Text(breakpoint_text(
                             watch,
@@ -161,11 +156,7 @@ impl WatchWindow {
                 .collect();
             found.sort_unstable();
             for index in found.into_iter().rev() {
-                push(
-                    bus,
-                    "breakpoint-remove",
-                    Some(Arg::Text(format!("#{index}"))),
-                );
+                bus.push_with("breakpoint-remove", Some(Arg::Text(format!("#{index}"))));
             }
         }
     }
@@ -203,7 +194,7 @@ impl ViewWindow for WatchWindow {
             if std::mem::take(&mut self.focus_entry) {
                 field.request_focus();
             }
-            let enter = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            let enter = super::widgets::submitted(&field);
             if ui.button("Watch").clicked() || enter {
                 self.add(target);
                 // the next one can be typed at once
@@ -245,11 +236,8 @@ impl ViewWindow for WatchWindow {
         };
         super::heat::observe(ui, &mut self.heat, key, mb, &values);
         let mut remove = None;
-        egui::Grid::new("watches").striped(true).show(ui, |ui| {
-            for heading in ["Watch", "Value", "Size", "Stop on change", ""] {
-                ui.weak(heading);
-            }
-            ui.end_row();
+        super::widgets::table("watches").show(ui, |ui| {
+            super::widgets::table_header(ui, &["Watch", "Value", "Size", "Stop on change", ""]);
             for (index, watch) in self.watches.iter_mut().enumerate() {
                 ui.monospace(&watch.text);
                 let heat = self.heat.heat(index);
@@ -288,7 +276,7 @@ impl ViewWindow for WatchWindow {
                                     .debugger()
                                     .and_then(|d| d.advanced_named(&breakpoint_name(watch, 1)));
                                 if let Some(index) = second {
-                                    push(bus, "breakpoint-remove", Some(Arg::Text(format!("#{index}"))));
+                                    bus.push_with("breakpoint-remove", Some(Arg::Text(format!("#{index}"))));
                                 }
                             }
                             watch.size = if word { Size::Word } else { Size::Byte };

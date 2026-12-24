@@ -27,7 +27,9 @@ pub fn tape(ui: &mut egui::Ui, mb: &Motherboard, bus: &mut CommandBus) {
             }
         }
         None => {
-            ui.weak("no tape in the deck");
+            if crate::ui::widgets::missing(ui, "No tape in the deck", Some("Insert a tape…")) {
+                bus.push_id("tape-insert");
+            }
         }
     }
     let playing = deck.is_some_and(|deck| deck.playing());
@@ -51,6 +53,7 @@ pub fn tape(ui: &mut egui::Ui, mb: &Motherboard, bus: &mut CommandBus) {
                 },
             ),
         ] {
+            let hover = crate::ui::widgets::with_chord(id, hover);
             if deck_key(ui, key, enabled, down).on_hover_text(hover).clicked() {
                 bus.push_id(id);
             }
@@ -59,12 +62,12 @@ pub fn tape(ui: &mut egui::Ui, mb: &Motherboard, bus: &mut CommandBus) {
     // what the deck does: PLAY down and the CPC's motor relay closed, the tape runs
     let (play_down, record) = (theme::active(ui.visuals()), theme::record(ui.visuals()));
     let (text, colour) = match deck {
-        None => (format!("motor {}", if motor { "on" } else { "off" }), None),
+        None => (format!("motor {}", crate::ui::widgets::fmt::on_off(motor)), None),
         Some(deck) if deck.at_end() => ("at the end of the tape".to_owned(), None),
         Some(deck) if deck.running() => ("PLAY down · motor on: the tape runs".to_owned(), Some(play_down)),
         Some(_) if playing && motor => ("PLAY down · motor on: getting up to speed".to_owned(), Some(play_down)),
         Some(_) if playing => ("PLAY down · motor off: waiting for the CPC".to_owned(), Some(play_down)),
-        Some(_) => (format!("PLAY up · motor {}", if motor { "on" } else { "off" }), None),
+        Some(_) => (format!("PLAY up · motor {}", crate::ui::widgets::fmt::on_off(motor)), None),
     };
     ui.horizontal(|ui| {
         match colour {

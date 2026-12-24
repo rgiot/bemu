@@ -369,7 +369,7 @@ impl Gui {
             } else {
                 self.windows.get(key)
             };
-            window.go_to(format!("&{:04X}", link.address));
+            window.go_to(widgets::fmt::address(link.address));
             self.open_copy(link.view, copy);
         }
     }

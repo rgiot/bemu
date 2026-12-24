@@ -34,15 +34,18 @@ impl ViewWindow for CslLogWindow {
             } else {
                 "No script is playing."
             });
-            if running && ui.button("Stop").clicked() {
-                bus.push_id("csl-stop");
+            if running {
+                super::widgets::command_button(ui, target, bus, "csl-stop", "Stop");
             }
             if ui
                 .add_enabled(
                     bemu_commands::commands::state("csl-log-save", target).enabled,
                     egui::Button::new("Save…"),
                 )
-                .on_hover_text("The log as text: time, instruction, screenshot file")
+                .on_hover_text(super::widgets::with_chord(
+                    "csl-log-save",
+                    "The log as text: time, instruction, screenshot file",
+                ))
                 .clicked()
             {
                 bus.push_id("csl-log-save");
@@ -55,8 +58,9 @@ impl ViewWindow for CslLogWindow {
         let entries = log.entries();
         let shots = entries.iter().filter(|e| e.picture.is_some()).count();
         ui.weak(format!(
-            "{} instruction(s), {shots} screenshot(s). Hover a screenshot to see it, click a line to keep it.",
-            entries.len()
+            "{}, {}. Hover a screenshot to see it, click a line to keep it.",
+            super::widgets::fmt::plural(entries.len(), "instruction"),
+            super::widgets::fmt::plural(shots, "screenshot")
         ));
         super::widgets::rule(ui);
 

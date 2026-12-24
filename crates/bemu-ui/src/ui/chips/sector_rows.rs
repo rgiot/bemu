@@ -234,9 +234,9 @@ pub fn show(ui: &mut egui::Ui, mb: &Motherboard, unit: usize, view: &mut RowsVie
     let picture = kept.as_ref().expect("drawn");
     ui.weak(format!(
         "Side {} read: a row a sector (a row a copy of a weak one), its ID field then its data; \
-         {} byte(s) a pixel.",
+         {} a pixel.",
         ["A", "B"][usize::from(side & 1)],
-        picture.bytes_per_pixel
+        crate::ui::widgets::fmt::plural(picture.bytes_per_pixel, "byte")
     ));
     ui.weak(
         "The bytes the FDC decodes, not the raw MFM bits: a dropout or a protection that lives \
@@ -346,7 +346,9 @@ fn hover(sector: &Sector, row: Row, x: usize, bytes_per_pixel: usize) -> String 
         .copied()
         .unwrap_or(0);
     format!(
-        "{head}\nbyte {offset} (&{offset:03X}) = &{byte:02X} ({byte:#010b}){}",
+        "{head}\nbyte {offset} (&{offset:03X}) = {} ({}){}",
+        crate::ui::widgets::fmt::value(byte),
+        crate::ui::widgets::fmt::bin8(byte),
         if kind == Kind::CrcError {
             "\nthe data has a CRC error"
         } else {

@@ -47,7 +47,7 @@ pub(crate) fn memory_map(ui: &mut egui::Ui, mb: &Motherboard) {
                 let at = |addresses: &[u16]| {
                     addresses
                         .iter()
-                        .map(|a| format!("&{a:04X}"))
+                        .map(|address| crate::ui::widgets::fmt::address(*address))
                         .collect::<Vec<_>>()
                         .join(" ")
                 };
@@ -153,7 +153,7 @@ pub(crate) fn memory_map(ui: &mut egui::Ui, mb: &Motherboard) {
         }
     }
     ui.strong("ROMs");
-    egui::Grid::new("memmap-roms").striped(true).show(ui, |ui| {
+    crate::ui::widgets::table("memmap-roms").show(ui, |ui| {
         let selected = mb.upper_rom_number();
         for slot in 0..=255u8 {
             let Some(rom) = mb.upper_rom(slot) else {

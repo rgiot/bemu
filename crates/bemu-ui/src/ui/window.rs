@@ -136,7 +136,7 @@ pub(crate) fn new_window(view: View, copy: u8) -> Box<dyn ViewWindow> {
         View::Crtc => plain(views::crtc),
         View::GateArray => plain(views::gate_array),
         View::Psg => plain(views::psg),
-        View::PlayCity => plain(|ui, cx| super::playcity::show(ui, cx.target.motherboard())),
+        View::PlayCity => plain(|ui, cx| super::playcity::show(ui, cx.target.motherboard(), cx.bus)),
         View::Fdc => Box::<views::Fdc>::default(),
         View::MemoryMap => plain(views::memory_map),
         View::Beam => plain(views::beam),
@@ -146,7 +146,10 @@ pub(crate) fn new_window(view: View, copy: u8) -> Box<dyn ViewWindow> {
         View::Licences => Box::<super::licences::Licences>::default(),
         View::Ppi => plain(|ui, cx| super::chips::ppi(ui, cx.target.motherboard())),
         View::Tape => plain(|ui, cx| super::chips::tape(ui, cx.target.motherboard(), cx.bus)),
-        View::Asic => plain(|ui, cx| super::chips::asic(ui, cx.target.motherboard(), cx.bus)),
+        View::Asic => plain(|ui, cx| {
+            super::chips::asic(ui, cx.target.motherboard(), cx.bus);
+            super::widgets::raw_section(ui, cx.target, &["asic"]);
+        }),
         View::Printer => Box::<super::printer::PrinterWindow>::default(),
         View::CslLog => Box::<super::csl_log::CslLogWindow>::default(),
         View::Watch => Box::<super::watch::WatchWindow>::default(),

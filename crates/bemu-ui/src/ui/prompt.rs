@@ -223,7 +223,7 @@ impl Prompt {
                             }
                         }
                         let entered =
-                            field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                            super::widgets::submitted(&field);
                         if ui.button("OK").clicked() || entered {
                             answer = Answer::Given(id, Arg::Text(self.text.clone()));
                         }

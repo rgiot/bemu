@@ -16,8 +16,7 @@ use bemu_core::motherboard::Motherboard;
 use super::basic_arrows::Arrows;
 use super::basic_changes::{element_name, Changes};
 use bemu_basic::basic_assign::Assignment;
-use super::views::push;
-use super::widgets::{icon_button, Icon};
+use super::widgets::{icon_button, with_chord, Icon};
 use super::window::{Cx, ViewWindow};
 
 /// The program decoded, kept while its bytes do not change.
@@ -159,16 +158,16 @@ fn basic_controls(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut Comma
     let run = |ui: &mut egui::Ui, bus: &mut CommandBus| {
         let enabled = |id: &str| commands::state(id, target).enabled;
         if icon_button(ui, Icon::Run, "Run", enabled("debug-run"))
-            .on_hover_text("Resume the emulation")
+            .on_hover_text(with_chord("debug-run", "Resume the emulation"))
             .clicked()
         {
-            push(bus, "debug-run", None);
+            bus.push_id("debug-run");
         }
         if icon_button(ui, Icon::Pause, "Pause", enabled("basic-pause"))
-            .on_hover_text("Stop the BASIC program at its next statement")
+            .on_hover_text(with_chord("basic-pause", "Stop the BASIC program at its next statement"))
             .clicked()
         {
-            push(bus, "basic-pause", None);
+            bus.push_id("basic-pause");
         }
         for (id, icon, label, help) in [
             ("basic-step", Some(Icon::Step), "Statement", "Run to the next statement"),
@@ -180,18 +179,18 @@ fn basic_controls(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut Comma
                 Some(icon) => icon_button(ui, icon, label, enabled(id)),
                 None => ui.add_enabled(enabled(id), egui::Button::new(label)),
             }
-            .on_hover_text(help)
+            .on_hover_text(with_chord(id, help))
             .clicked();
             if clicked {
-                push(bus, id, None);
+                bus.push_id(id);
             }
         }
         if ui
             .add_enabled(enabled("basic-run-to"), egui::Button::new("Run to line…"))
-            .on_hover_text("Run to a line of the program, once")
+            .on_hover_text(with_chord("basic-run-to", "Run to a line of the program, once"))
             .clicked()
         {
-            push(bus, "basic-run-to", None);
+            bus.push_id("basic-run-to");
         }
     };
     // the past, as in the machine's windows, the steps back in the program's terms: beside the
@@ -358,7 +357,7 @@ impl ViewWindow for BasicWindow {
                 lines.iter().find(|l| l.number >= number).map(|l| l.number)
             };
             let valid = self.find.trim().is_empty() || found(&self.find).is_some();
-            let field = super::views::checked_field(
+            let field = super::widgets::checked_field(
                 ui,
                 &mut self.find,
                 "",
@@ -479,7 +478,7 @@ impl ViewWindow for BasicWindow {
                             .on_hover_text("Breakpoint on the line (its first statement)")
                             .clicked()
                         {
-                            push(bus, "breakpoint-toggle-basic", Some(Arg::Text(line.number.to_string())));
+                            bus.push_with("breakpoint-toggle-basic", Some(Arg::Text(line.number.to_string())));
                         }
                         // a hidden line: in italics, its number as its content
                         let number = egui::RichText::new(format!("{:>5}", line.number)).monospace().strong();
@@ -627,11 +626,7 @@ impl ViewWindow for BasicWindow {
                                     }
                                 ));
                             let toggle = |bus: &mut CommandBus| {
-                                push(
-                                    bus,
-                                    "breakpoint-toggle-basic",
-                                    Some(Arg::Text(format!("&{:04X}", statement.addr))),
-                                )
+                                bus.push_with("breakpoint-toggle-basic", Some(Arg::Text(super::widgets::fmt::address(statement.addr))))
                             };
                             if response.double_clicked() {
                                 toggle(bus);
@@ -656,15 +651,11 @@ impl ViewWindow for BasicWindow {
                                     })
                                     .clicked()
                                 {
-                                    push(
-                                        bus,
-                                        "breakpoint-toggle-basic",
-                                        Some(Arg::Text(line.number.to_string())),
-                                    );
+                                    bus.push_with("breakpoint-toggle-basic", Some(Arg::Text(line.number.to_string())));
                                     ui.close();
                                 }
                                 if ui.button("Run to this line").clicked() {
-                                    push(bus, "basic-run-to", Some(Arg::Number(i64::from(line.number))));
+                                    bus.push_with("basic-run-to", Some(Arg::Number(i64::from(line.number))));
                                     ui.close();
                                 }
                             });
@@ -856,7 +847,7 @@ fn current_statement_ui(ui: &mut egui::Ui, mb: &Motherboard, lines: &[ListedLine
     let variables = bemu_basic::basic_vars::variables(mb);
     let arrays = bemu_basic::basic_vars::arrays(mb, 0);
     let defaults: Vec<char> = bemu_basic::basic_vars::defaults(mb).chars().collect();
-    egui::Grid::new("statement-vars").striped(true).show(ui, |ui| {
+    super::widgets::table("statement-vars").show(ui, |ui| {
         let mut seen = std::collections::HashSet::new();
         for name in &statement.vars {
             if !seen.insert(name.to_lowercase()) {
@@ -944,7 +935,7 @@ fn same_name(stored: &str, written: &str, defaults: &[char]) -> bool {
 
 /// The interpreter's areas and pointers, and its stack.
 fn interpreter(ui: &mut egui::Ui, info: &bemu_api::BasicProgramInfo) {
-    egui::Grid::new("basic-areas").striped(true).show(ui, |ui| {
+    super::widgets::table("basic-areas").show(ui, |ui| {
         ui.strong("Area / pointer");
         ui.strong("Address");
         ui.strong("Size");
@@ -952,9 +943,9 @@ fn interpreter(ui: &mut egui::Ui, info: &bemu_api::BasicProgramInfo) {
         ui.end_row();
         for area in &info.areas {
             ui.label(&area.name);
-            ui.monospace(format!("&{:04X}", area.addr));
+            ui.monospace(super::widgets::fmt::address(area.addr));
             ui.monospace(area.size.map(|s| s.to_string()).unwrap_or_default());
-            ui.monospace(area.pointer.map(|p| format!("&{p:04X}")).unwrap_or_default());
+            ui.monospace(area.pointer.map(super::widgets::fmt::address).unwrap_or_default());
             ui.end_row();
         }
     });
@@ -964,7 +955,7 @@ fn interpreter(ui: &mut egui::Ui, info: &bemu_api::BasicProgramInfo) {
         return;
     }
     ui.strong("GOSUB / FOR / WHILE stack (innermost first)");
-    egui::Grid::new("basic-stack").striped(true).show(ui, |ui| {
+    super::widgets::table("basic-stack").show(ui, |ui| {
         for entry in &info.stack {
             ui.monospace(match entry.kind {
                 BasicStackKind::Gosub => "GOSUB",
@@ -1077,9 +1068,10 @@ impl ViewWindow for BasicVariablesWindow {
                 ui.monospace(defaults);
             }
         });
+        let mut filter = String::new();
         ui.horizontal(|ui| {
             ui.label("Filter");
-            ui.add(egui::TextEdit::singleline(&mut self.filter).desired_width(140.0));
+            filter = super::widgets::filter_field(ui, &mut self.filter, "a part of a name");
             ui.separator();
             let mut heat = !self.no_heat;
             if ui
@@ -1104,15 +1096,16 @@ impl ViewWindow for BasicVariablesWindow {
             super::heat::text(&visuals, if heat > 0.0 { text.strong() } else { text }, heat)
         };
         super::widgets::rule(ui);
-        let filter = self.filter.trim().to_lowercase();
-        let shown = |name: &str| filter.is_empty() || name.to_lowercase().contains(&filter);
+        let shown = |name: &str| super::widgets::matches(&filter, name);
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 if vars.variables.is_empty() && vars.arrays.is_empty() {
                     ui.weak("No variable (they appear as the program runs)");
+                } else if !vars.variables.iter().any(|v| shown(&v.name)) && !vars.arrays.iter().any(|a| shown(&a.name)) {
+                    super::widgets::nothing_matches(ui);
                 }
-                egui::Grid::new("basic-vars").striped(true).show(ui, |ui| {
+                super::widgets::table("basic-vars").show(ui, |ui| {
                     for variable in vars.variables.iter().filter(|v| shown(&v.name)) {
                         let heat = heat(&variable.name);
                         ui.label(lit(variable.name.clone(), heat));
@@ -1121,7 +1114,7 @@ impl ViewWindow for BasicVariablesWindow {
                             Some(value) => ui.label(lit(value_text(value), heat)),
                             None => ui.weak(format!("defined at &{:04X}", variable.addr)),
                         };
-                        ui.weak(format!("&{:04X}", variable.addr));
+                        ui.weak(super::widgets::fmt::address(variable.addr));
                         ui.end_row();
                     }
                 });
@@ -1142,8 +1135,7 @@ impl ViewWindow for BasicVariablesWindow {
                     ))
                     .id_salt(("basic-array", &array.name))
                     .show(ui, |ui| {
-                        egui::Grid::new(("basic-array-grid", &array.name))
-                            .striped(true)
+                        super::widgets::table(("basic-array-grid", &array.name))
                             .show(ui, |ui| {
                                 for (n, value) in array.values.iter().enumerate() {
                                     let name = element_name(&array.name, &array.dims, n);

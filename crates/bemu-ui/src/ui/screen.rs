@@ -56,28 +56,11 @@ pub(crate) fn byte_address(start: u16, width: u16, row_height: u16, line: u16, c
 fn field(ui: &mut egui::Ui, label: &str, text: &mut String, hint: String) {
     ui.label(label);
     // what is no number is said so (the CRTC's value, the hint, is used meanwhile)
-    let wrong = !text.trim().is_empty() && number(text).is_none();
-    let response = ui.add(
-        egui::TextEdit::singleline(text)
-            .hint_text(hint)
-            .desired_width(56.0)
-            .text_color_opt(wrong.then(|| ui.visuals().error_fg_color)),
-    );
-    if wrong {
-        response.on_hover_text("Not a number: the CRTC's value is used");
-    }
+    super::widgets::number_field(ui, text, &hint, 56.0, 10, "Not a number: the CRTC's value is used");
 }
 
 fn number(text: &str) -> Option<u16> {
-    let text = text.trim();
-    match text
-        .strip_prefix('&')
-        .or_else(|| text.strip_prefix('#'))
-        .or_else(|| text.strip_prefix("0x"))
-    {
-        Some(hex) => u16::from_str_radix(hex, 16).ok(),
-        None => text.parse().ok(),
-    }
+    super::widgets::parse_number(text, 10).and_then(|n| u16::try_from(n).ok())
 }
 
 pub fn show(ui: &mut egui::Ui, mb: &Motherboard, state: &mut ScreenState) {
@@ -90,7 +73,7 @@ pub fn show(ui: &mut egui::Ui, mb: &Motherboard, state: &mut ScreenState) {
             ui,
             "Address",
             &mut state.address,
-            format!("&{crtc_start:04X}"),
+            super::widgets::fmt::address(crtc_start),
         );
         field(ui, "Width", &mut state.width, format!("{crtc_width}"));
         field(
@@ -271,7 +254,9 @@ pub fn show(ui: &mut egui::Ui, mb: &Motherboard, state: &mut ScreenState) {
                     .unwrap_or(0)
             };
             response.on_hover_text(format!(
-                "&{address:04X}: &{byte:02X} {byte:#010b} (line {line}, byte {column})"
+                "&{address:04X}: {} ({}) (line {line}, byte {column})",
+                super::widgets::fmt::value(byte),
+                super::widgets::fmt::bin8(byte)
             ));
         }
     }

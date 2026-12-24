@@ -20,7 +20,7 @@ use serde_json::{json, Value};
 use super::catart::{CatArt, RomFont};
 use super::files::FileBrowser;
 use super::theme;
-use super::views::push;
+use super::widgets::tabs;
 use super::window::{Cx, ViewWindow};
 
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
@@ -161,7 +161,7 @@ fn letter(index: usize) -> &'static str {
 }
 
 fn edit(bus: &mut CommandBus, change: Value) {
-    push(bus, "disc-edit", Some(Arg::Text(change.to_string())));
+    bus.push_with("disc-edit", Some(Arg::Text(change.to_string())));
 }
 
 /// The text of `file`: an ASCII file's (to its end, &1A), a BASIC program's listing; none for
@@ -183,10 +183,14 @@ fn file_text(disc: &DiscImage, file: &FileInfo) -> Option<String> {
     }
 }
 
+/// A field that is all hexadecimal (an address of a file's header).
 fn hex(text: &str) -> Option<u16> {
-    let t = text.trim().trim_start_matches(['&', '#', '$']);
-    let t = t.strip_prefix("0x").unwrap_or(t);
-    u16::from_str_radix(t, 16).ok()
+    super::widgets::parse_number(text, 16).and_then(|n| u16::try_from(n).ok())
+}
+
+/// A byte of a sector's ID, in hexadecimal.
+fn hex_byte(text: &str) -> Option<u8> {
+    super::widgets::parse_number(text, 16).and_then(|n| u8::try_from(n).ok())
 }
 
 impl ViewWindow for DiscWindow {
@@ -201,21 +205,24 @@ impl ViewWindow for DiscWindow {
             CatArt::prepare();
         }
         ui.horizontal(|ui| {
-            for index in 0..2 {
-                ui.selectable_value(&mut self.drive, index, format!("Drive {}", ["A", "B"][index]));
-            }
+            tabs(ui, &mut self.drive, &[(0, "Drive A", ""), (1, "Drive B", "")]);
             ui.separator();
-            ui.selectable_value(&mut self.tab, Tab::Files, "File system");
-            ui.selectable_value(&mut self.tab, Tab::Sectors, "Sector editor");
-            ui.selectable_value(&mut self.tab, Tab::CatArt, "CatArt")
-                .on_hover_text("What CAT shows of the disc on a CPC");
+            tabs(
+                ui,
+                &mut self.tab,
+                &[
+                    (Tab::Files, "File system", ""),
+                    (Tab::Sectors, "Sector editor", ""),
+                    (Tab::CatArt, "CatArt", "What CAT shows of the disc on a CPC"),
+                ],
+            );
         });
         let drive = drive_of(self.drive);
         let fdc = target.motherboard().fdc();
         self.cached.now = (self.drive, fdc.disc_writes(), fdc.disc_swaps());
         let Some(disc) = fdc.image(drive) else {
             ui.separator();
-            ui.weak(format!("No disc in drive {}", ["A", "B"][self.drive]));
+            ui.weak(format!("No disc in drive {}", super::widgets::drive_letter(self.drive)));
             return;
         };
         if let Some(file) = target
@@ -331,7 +338,7 @@ impl DiscWindow {
                         self.browser = Some((Browse::Import, FileBrowser::open(&[])));
                     }
                 } else {
-                    push(bus, &format!("drive-{}-import-file", letter(self.drive)), None);
+                    bus.push_id(&format!("drive-{}-import-file", letter(self.drive)));
                 }
             }
             let some = !selection.is_empty();
@@ -339,7 +346,7 @@ impl DiscWindow {
                 self.export_asking(bus, &selection);
             }
             if ui
-                .add_enabled(some && other_has_disc, egui::Button::new(format!("Copy to {}", ["A", "B"][other])))
+                .add_enabled(some && other_has_disc, egui::Button::new(format!("Copy to {}", super::widgets::drive_letter(other))))
                 .on_hover_text("Copy the files selected to the disc of the other drive")
                 .clicked()
             {
@@ -448,8 +455,7 @@ impl DiscWindow {
 
     /// Put the file `path` of the host on the disc (a header added as the window says).
     fn import(&self, bus: &mut CommandBus, path: &std::path::Path) {
-        push(
-            bus,
+        bus.push_with(
             &format!("drive-{}-import-file", letter(self.drive)),
             Some(Arg::Text(json!({ "path": path, "header": self.headers }).to_string())),
         );
@@ -660,8 +666,8 @@ impl DiscWindow {
                         },
                         format!("{}K", file.kilobytes),
                         header.map_or("ASCII (no header)".to_owned(), |h| h.type_name.clone()),
-                        header.map_or(String::new(), |h| format!("&{:04X}", h.load)),
-                        header.map_or(String::new(), |h| format!("&{:04X}", h.exec)),
+                        header.map_or(String::new(), |h| super::widgets::fmt::address(h.load)),
+                        header.map_or(String::new(), |h| super::widgets::fmt::address(h.exec)),
                         format!("{}{}", if file.read_only { "R" } else { "" }, if file.system { "S" } else { "" }),
                     ];
                     let editing = self.renaming.as_ref().is_some_and(|(k, _)| *k == key);
@@ -770,7 +776,7 @@ impl DiscWindow {
                             ui.close();
                         }
                         if let Some(other) = other {
-                            if ui.button(format!("Copy to drive {}", ["A", "B"][other])).clicked() {
+                            if ui.button(format!("Copy to drive {}", super::widgets::drive_letter(other))).clicked() {
                                 edit(bus, json!({ "op": "copy", "drive": letter(self.drive), "files": selection, "to": letter(other) }));
                                 ui.close();
                             }
@@ -986,7 +992,7 @@ impl DiscWindow {
                     let id: Vec<u8> = details
                         .id
                         .iter()
-                        .map(|t| u8::from_str_radix(t.trim(), 16).unwrap_or(0))
+                        .map(|t| hex_byte(t).unwrap_or(0))
                         .collect();
                     let e = &details.edit;
                     edit(bus, json!({
@@ -1384,7 +1390,7 @@ impl Details {
                     ui.label("Sector ID (C H R N):");
                     ui.horizontal(|ui| {
                         for field in &mut self.id {
-                            let wrong = u8::from_str_radix(field.trim(), 16).is_err().then(|| ui.visuals().error_fg_color);
+                            let wrong = hex_byte(field).is_none().then(|| ui.visuals().error_fg_color);
                             ui.add(
                                 egui::TextEdit::singleline(field)
                                     .desired_width(22.0)
@@ -1421,7 +1427,7 @@ impl Details {
             }
             ui.horizontal(|ui| {
                 // an ID that is no number is not written as 0
-                let valid = self.id.iter().all(|field| u8::from_str_radix(field.trim(), 16).is_ok());
+                let valid = self.id.iter().all(|field| hex_byte(field).is_some());
                 let ok = ui.add_enabled(!bitstream && valid, egui::Button::new("OK"));
                 if ok.on_disabled_hover_text("C, H, R and N are hexadecimal bytes (00 to FF)").clicked() {
                     answer = Some(true);

@@ -329,14 +329,16 @@ pub fn summary(breakpoint: &Value) -> String {
     text
 }
 
-fn field(ui: &mut egui::Ui, label: &str, text: &mut String, hint: &str) {
+/// A field of the form, on its row. Whether Enter was typed in it.
+fn field(ui: &mut egui::Ui, label: &str, text: &mut String, hint: &str) -> bool {
     ui.label(label);
-    ui.add(
+    let response = ui.add(
         egui::TextEdit::singleline(text)
             .hint_text(hint)
             .desired_width(150.0),
     );
     ui.end_row();
+    super::widgets::submitted(&response)
 }
 
 /// The manager: the kind's tab, its predefined ones, the form, Add.
@@ -347,11 +349,9 @@ pub fn show(
     resolve: &dyn Fn(&str) -> Option<u16>,
 ) {
     ui.horizontal(|ui| {
-        for (tab, label) in Tab::ALL {
-            if ui.selectable_label(manager.tab == tab, label).clicked() && manager.tab != tab {
-                manager.tab = tab;
-                manager.clear();
-            }
+        let items = Tab::ALL.map(|(tab, label)| (tab, label, ""));
+        if super::widgets::tabs(ui, &mut manager.tab, &items) {
+            manager.clear();
         }
     });
     let presets = match manager.tab {
@@ -360,6 +360,8 @@ pub fn show(
         Tab::Io => IO,
         Tab::Raster => RASTER,
     };
+    // Enter in a field of the form adds it, as the button does
+    let mut entered = false;
     egui::Grid::new("manager")
         .num_columns(2)
         .spacing([8.0, 4.0])
@@ -377,17 +379,17 @@ pub fn show(
                 });
             ui.end_row();
             if manager.tab == Tab::Raster {
-                field(ui, "Line", &mut manager.line, "0-311");
-                field(ui, "NOP", &mut manager.nop, "0-63");
+                entered |= field(ui, "Line", &mut manager.line, "0-311");
+                entered |= field(ui, "NOP", &mut manager.nop, "0-63");
             } else {
                 let address = if manager.tab == Tab::Io {
                     "Port"
                 } else {
                     "Address"
                 };
-                field(ui, address, &mut manager.address, "&C03C or a label");
+                entered |= field(ui, address, &mut manager.address, "&C03C or a label");
                 if manager.tab != Tab::Exec {
-                    field(ui, "Mask", &mut manager.mask, "&FFFF");
+                    entered |= field(ui, "Mask", &mut manager.mask, "&FFFF");
                     ui.label("Access");
                     egui::ComboBox::from_id_salt("access").show_index(
                         ui,
@@ -398,26 +400,26 @@ pub fn show(
                     ui.end_row();
                 }
                 if manager.tab == Tab::Memory {
-                    field(ui, "Size", &mut manager.size, "1");
+                    entered |= field(ui, "Size", &mut manager.size, "1");
                 }
                 if manager.tab != Tab::Exec {
-                    field(ui, "Value", &mut manager.value, "&00");
-                    field(ui, "Value mask", &mut manager.valmask, "&00 (any)");
+                    entered |= field(ui, "Value", &mut manager.value, "&00");
+                    entered |= field(ui, "Value mask", &mut manager.valmask, "&00 (any)");
                 }
-                field(ui, "Condition", &mut manager.condition, "BC=7 AND FlagC");
+                entered |= field(ui, "Condition", &mut manager.condition, "BC=7 AND FlagC");
                 ui.label("Mode");
                 ui.horizontal(|ui| {
                     ui.radio_value(&mut manager.watch, false, "Stop");
                     ui.radio_value(&mut manager.watch, true, "Watch (report, go on)");
                 });
                 ui.end_row();
-                field(ui, "Pass", &mut manager.step, "0: at once");
+                entered |= field(ui, "Pass", &mut manager.step, "0: at once");
                 // (a raster breakpoint has no name: its command takes a line and a NOP)
-                field(ui, "Name", &mut manager.name, "");
+                entered |= field(ui, "Name", &mut manager.name, "");
             }
         });
     ui.horizontal(|ui| {
-        if ui.button("Add").clicked() {
+        if ui.button("Add").clicked() || entered {
             manager.message = Some(match manager.command(resolve) {
                 Ok(command) => {
                     bus.push(command);

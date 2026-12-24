@@ -97,18 +97,22 @@ pub fn show(ui: &mut egui::Ui, mb: &Motherboard, state: &mut PrinterWindow, bus:
         .printer_port()
         .and_then(|port| port.device_as::<Dmp2000>())
     else {
-        ui.weak("No printer: plug the DMP2000 (Expansions > DMP2000).");
+        if super::widgets::missing(ui, "No printer", Some("Plug the DMP2000")) {
+            bus.push_id("expansion-dmp2000-toggle");
+        }
         return;
     };
     let received = printer.raw().len();
     ui.horizontal(|ui| {
-        ui.selectable_value(&mut state.tab, Tab::Text, "Text");
-        ui.selectable_value(&mut state.tab, Tab::Paper, "Paper");
+        super::widgets::tabs(ui, &mut state.tab, &[(Tab::Text, "Text", ""), (Tab::Paper, "Paper", "")]);
         ui.separator();
         ui.weak(format!("{received} bytes"));
         if ui
             .button("Save printout…")
-            .on_hover_text("The text, the bytes the CPC sent and a PNG for each sheet")
+            .on_hover_text(super::widgets::with_chord(
+                "printer-save-printout",
+                "The text, the bytes the CPC sent and a PNG for each sheet",
+            ))
             .clicked()
         {
             bus.push_id("printer-save-printout");

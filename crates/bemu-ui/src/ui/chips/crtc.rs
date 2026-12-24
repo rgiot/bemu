@@ -18,48 +18,40 @@ pub fn crtc(ui: &mut egui::Ui, mb: &Motherboard) {
     let page = (ma >> 12) & 3;
     let size_32k = (ma >> 10) & 3 == 3;
     let start = 0x4000 * page + ((ma & 0x3ff) << 1);
-    egui::Grid::new("crtc-decoded").striped(true).show(ui, |ui| {
-        ui.label("Flags");
-        ui.monospace(format!(
-            "HSYNC {} (HSC {}), VSYNC {} (VSC {}), adjust {}",
-            yes(counters.hsync),
-            counters.hsc,
-            yes(counters.vsync),
-            counters.vsc,
-            yes(counters.in_vertical_adjust)
-        ));
-        ui.end_row();
-        ui.label("Line");
-        ui.monospace(format!(
-            "{line_us} µs, {} characters shown, HSYNC at {} for {} µs",
-            r[1],
-            r[2],
-            r[3] & 0x0f
-        ));
-        ui.end_row();
-        ui.label("Frame");
-        ui.monospace(format!(
-            "{frame_lines} lines ({:.2} Hz), {} character rows of {char_lines} lines shown, VSYNC at row {} for {vsync} lines",
-            1_000_000.0 / f64::from(frame_us.max(1)),
-            r[6],
-            r[7]
-        ));
-        ui.end_row();
-        ui.label("Screen");
-        ui.monospace(format!(
-            "&{start:04X} ({}K, page &{:04X}, offset &{:03X})",
-            if size_32k { 32 } else { 16 },
-            0x4000 * page,
-            (ma & 0x3ff) << 1
-        ));
-        ui.end_row();
-        ui.label("Cursor (R14-R15)");
-        ui.monospace(format!("&{:02X}{:02X}", r[14], r[15]));
-        ui.end_row();
-        ui.label("Light pen (R16-R17)");
-        ui.monospace(format!("&{:02X}{:02X}", r[16], r[17]));
-        ui.end_row();
-    });
+    crate::ui::widgets::kv_grid(
+        ui,
+        "crtc-decoded",
+        [
+            ("Flags", format!(
+                "HSYNC {} (HSC {}), VSYNC {} (VSC {}), adjust {}",
+                yes(counters.hsync),
+                counters.hsc,
+                yes(counters.vsync),
+                counters.vsc,
+                yes(counters.in_vertical_adjust)
+            )),
+            ("Line", format!(
+                "{line_us} µs, {} characters shown, HSYNC at {} for {} µs",
+                r[1],
+                r[2],
+                r[3] & 0x0f
+            )),
+            ("Frame", format!(
+                "{frame_lines} lines ({:.2} Hz), {} character rows of {char_lines} lines shown, VSYNC at row {} for {vsync} lines",
+                1_000_000.0 / f64::from(frame_us.max(1)),
+                r[6],
+                r[7]
+            )),
+            ("Screen", format!(
+                "&{start:04X} ({}K, page &{:04X}, offset &{:03X})",
+                if size_32k { 32 } else { 16 },
+                0x4000 * page,
+                (ma & 0x3ff) << 1
+            )),
+            ("Cursor (R14-R15)", format!("&{:02X}{:02X}", r[14], r[15])),
+            ("Light pen (R16-R17)", format!("&{:02X}{:02X}", r[16], r[17])),
+        ],
+    );
 }
 
 /// The CRTC's registers as boxes (cpclib's VS Code CRTC view): the name over the value, the
@@ -165,7 +157,7 @@ pub(crate) fn follow_registers(
     for (name, value) in registers {
         ui.horizontal(|ui| {
             ui.strong(name);
-            ui.monospace(format!("&{value:04X}"));
+            ui.monospace(crate::ui::widgets::fmt::address(value));
             if let Some(symbol) = describe(value) {
                 ui.weak(symbol);
             }

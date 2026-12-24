@@ -5,21 +5,18 @@
 use serde_json::Value;
 
 use super::code_views::Link;
+use super::widgets;
 use super::window::{Cx, ViewWindow, VirtualInput};
 use bemu_commands::commands::{self, Arg, CommandBus, CommandTarget, View};
 use bemu_input::joystick::{JoystickState, Joysticks};
 use bemu_input::keyboard::CpcKey;
 
-pub(super) fn push(bus: &mut CommandBus, id: &str, arg: Option<Arg>) {
-    bus.push_with(id, arg);
-}
-
 /// A JSON value as the windows print it: numbers in hexadecimal.
 fn text_of(value: &Value) -> String {
     match value {
         Value::Number(n) => match n.as_u64() {
-            Some(n) if n < 0x100 => format!("&{n:02X}  {n}"),
-            Some(n) if n < 0x10000 => format!("&{n:04X}  {n}"),
+            Some(n) if n < 0x100 => widgets::fmt::value(n as u8),
+            Some(n) if n < 0x10000 => widgets::fmt::value(n as u16),
             _ => n.to_string(),
         },
         Value::String(s) => s.clone(),
@@ -30,11 +27,10 @@ fn text_of(value: &Value) -> String {
 }
 
 /// An object as a grid of its fields; arrays and objects in it unfold.
-fn json_grid(ui: &mut egui::Ui, id: &str, value: &Value) {
+pub(super) fn json_grid(ui: &mut egui::Ui, id: &str, value: &Value) {
     match value {
         Value::Object(fields) => {
-            egui::Grid::new(id)
-                .striped(true)
+            widgets::table(id)
                 .num_columns(2)
                 .show(ui, |ui| {
                     for (key, value) in fields {
@@ -85,37 +81,6 @@ fn json_grid(ui: &mut egui::Ui, id: &str, value: &Value) {
         other => {
             ui.monospace(text_of(other));
         }
-    }
-}
-
-pub(super) fn number(text: &str) -> Option<u16> {
-    Arg::Text(text.to_owned())
-        .number()
-        .ok()
-        .and_then(|n| u16::try_from(n).ok())
-}
-
-/// A field for an address, a number or a name: what is typed in the error colour, with `why`
-/// under the pointer, when it is not `valid` (the window then shows what it falls back to).
-pub(super) fn checked_field(
-    ui: &mut egui::Ui,
-    text: &mut String,
-    hint: &str,
-    width: f32,
-    valid: bool,
-    why: &str,
-) -> egui::Response {
-    let mut field = egui::TextEdit::singleline(text)
-        .hint_text(hint)
-        .desired_width(width);
-    if !valid {
-        field = field.text_color(ui.visuals().error_fg_color);
-    }
-    let response = ui.add(field);
-    if valid {
-        response
-    } else {
-        response.on_hover_text(why)
     }
 }
 
@@ -202,19 +167,11 @@ fn address_link_to(
             ui.close();
         }
         if ui.button("Toggle a breakpoint").clicked() {
-            push(
-                bus,
-                "breakpoint-toggle",
-                Some(Arg::Number(i64::from(address))),
-            );
+            bus.push_with("breakpoint-toggle", Some(Arg::Number(i64::from(address))));
             ui.close();
         }
         if ui.button("Run to here").clicked() {
-            push(
-                bus,
-                "debug-run-to-address",
-                Some(Arg::Number(i64::from(address))),
-            );
+            bus.push_with("debug-run-to-address", Some(Arg::Number(i64::from(address))));
             ui.close();
         }
     });
@@ -235,9 +192,7 @@ fn crtc_status(
     // the byte the CRTC addresses: its page, its offset, the raster line's 2K block
     let address = ((ma >> 12) & 3) * 0x4000 + ((ma & 0x3ff) << 1) + u16::from(c.vlc & 7) * 0x800;
     let pair = |count: u8, register: u8| format!("&{count:02X} / &{register:02X}");
-    egui::Grid::new("crtc-status")
-        .striped(true)
-        .spacing([10.0, 3.0])
+    widgets::table("crtc-status")
         .show(ui, |ui| {
             ui.label("Beam");
             match beam {
@@ -272,7 +227,7 @@ fn crtc_status(
             ui.end_row();
             ui.label("Memory (VMA)");
             ui.horizontal(|ui| {
-                ui.monospace(format!("&{address:04X}"))
+                ui.monospace(widgets::fmt::address(address))
                     .on_hover_text(format!("MA &{ma:04X}, RA {}", c.vlc & 7));
                 if ui
                     .small_button("›MEM")
@@ -303,7 +258,7 @@ fn crtc_status(
         });
 }
 
-fn inspect(target: &dyn CommandTarget, what: &str) -> Value {
+pub(super) fn inspect(target: &dyn CommandTarget, what: &str) -> Value {
     target.debugger().map_or(Value::Null, |debugger| {
         debugger.inspect(what, target.motherboard())
     })
@@ -322,10 +277,7 @@ pub(super) fn controls(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut 
             ("debug-step-out", Icon::StepOut, "Step out"),
             ("debug-step-frame", Icon::Frame, "Frame"),
         ] {
-            let enabled = commands::state(id, target).enabled;
-            if super::widgets::icon_button(ui, icon, label, enabled).clicked() {
-                push(bus, id, None);
-            }
+            super::widgets::command_icon_button(ui, target, bus, id, icon, label);
         }
     };
     #[cfg(feature = "rewind")]
@@ -423,10 +375,10 @@ pub(super) fn past_controls(
              past). Off until turned on."
         };
         if super::widgets::icon_toggle(ui, Icon::Past, "Keep the past", switch.enabled, keeping)
-            .on_hover_text(tip)
+            .on_hover_text(super::widgets::with_chord("history-rewind-toggle", tip))
             .clicked()
         {
-            push(bus, "history-rewind-toggle", None);
+            bus.push_id("history-rewind-toggle");
         }
         let steps: &[(&str, Icon, &str, &str)] = match grains {
             PastGrains::Machine => &[
@@ -434,7 +386,7 @@ pub(super) fn past_controls(
                     "debug-back-instruction",
                     Icon::Back,
                     "Back",
-                    "Back to the instruction before (Ctrl+Shift+B, Cmd+Shift+B on a Mac)",
+                    "Back to the instruction before",
                 ),
                 ("debug-back-line", Icon::BackLine, "Raster line", "Back a raster line (64 NOPs)"),
                 ("debug-back-frame", Icon::BackFrame, "Frame", "Back a frame (19968 NOPs)"),
@@ -442,8 +394,7 @@ pub(super) fn past_controls(
                     "debug-back-breakpoint",
                     Icon::BackBreakpoint,
                     "Run back",
-                    "Run backwards, to where a breakpoint last stopped the machine (Ctrl+Shift+R, \
-                     Cmd+Shift+R on a Mac)",
+                    "Run backwards, to where a breakpoint last stopped the machine",
                 ),
             ],
             PastGrains::Basic => &[
@@ -465,8 +416,10 @@ pub(super) fn past_controls(
         };
         for &(id, icon, label, tip) in steps {
             let enabled = commands::state(id, target).enabled;
+            // the shortcut of its command, as every button says it
+            let tip = super::widgets::with_chord(id, tip);
             let tip = if keeping {
-                tip.to_owned()
+                tip
             } else {
                 format!("{tip}: the past must be kept first (Keep the past)")
             };
@@ -474,7 +427,7 @@ pub(super) fn past_controls(
                 .on_hover_text(tip)
                 .clicked()
             {
-                push(bus, id, None);
+                bus.push_id(id);
             }
         }
         past_bookmarks(ui, target, bus, keeping);
@@ -489,13 +442,7 @@ pub(super) fn past_controls(
                 "The past is searched for the last stop, the newest first; the stretches where no \
                  breakpoint's address was used are left out",
             );
-            if ui
-                .button("Give up")
-                .on_hover_text("Give up the run back: the machine goes back where it was (Run too)")
-                .clicked()
-            {
-                push(bus, "debug-back-cancel", None);
-            }
+            super::widgets::command_button(ui, target, bus, "debug-back-cancel", "Give up");
         }
     }
 }
@@ -507,7 +454,10 @@ fn past_bookmarks(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut Comma
     let pin = commands::state("history-bookmark-add", target).enabled;
     if ui
         .add_enabled(pin, egui::Button::new("Pin"))
-        .on_hover_text("Pin where the machine is, to come back to it (a flag on the timeline bar)")
+        .on_hover_text(super::widgets::with_chord(
+            "history-bookmark-add",
+            "Pin where the machine is, to come back to it (a flag on the timeline bar)",
+        ))
         .on_disabled_hover_text(if keeping {
             "Pin where the machine is: from its first checkpoint on"
         } else {
@@ -515,7 +465,7 @@ fn past_bookmarks(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut Comma
         })
         .clicked()
     {
-        push(bus, "history-bookmark-add", None);
+        bus.push_id("history-bookmark-add");
     }
     let bookmarks = target
         .debugger()
@@ -539,12 +489,12 @@ fn past_bookmarks(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut Comma
                     .on_hover_text(format!("Go there: {place}"))
                     .clicked()
                 {
-                    push(bus, "history-bookmark-go", Some(Arg::Number(bookmark.index as i64)));
+                    bus.push_with("history-bookmark-go", Some(Arg::Number(bookmark.index as i64)));
                     ui.close();
                 }
                 ui.weak(place);
                 if ui.small_button("×").on_hover_text("Forget it").clicked() {
-                    push(bus, "history-bookmark-forget", Some(Arg::Number(bookmark.index as i64)));
+                    bus.push_with("history-bookmark-forget", Some(Arg::Number(bookmark.index as i64)));
                 }
             });
         }
@@ -688,7 +638,7 @@ pub(super) fn past_bar(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut 
         }
         if response.clicked() || response.drag_stopped() {
             if let Some(pos) = response.interact_pointer_pos() {
-                push(bus, "debug-back-to", Some(Arg::Number(t_of(pos.x) as i64)));
+                bus.push_with("debug-back-to", Some(Arg::Number(t_of(pos.x) as i64)));
             }
         }
         ui.weak(info).on_hover_text(format!(
@@ -721,19 +671,21 @@ pub(super) struct Followed {
     pub(super) values: std::sync::Arc<Vec<(usize, u16)>>,
 }
 
-/// The RAM byte `text` names: Bnn:hhhh, or a CPU address (where a write to it goes now).
+/// The RAM byte `text` names: Bnn:hhhh (hexadecimal, as [`fmt::bank_address`] writes it), or a
+/// CPU address as every field reads one, a symbol too (where a write to it goes now).
 #[cfg(feature = "rewind")]
-fn ram_byte(text: &str, machine: &bemu_core::motherboard::Motherboard) -> Option<(usize, usize)> {
-    let hex = |text: &str| {
-        let text = text.trim();
-        let text = text.strip_prefix("0x").or_else(|| text.strip_prefix(['&', '#', '$'])).unwrap_or(text);
-        u16::from_str_radix(text, 16).ok()
-    };
+fn ram_byte(
+    text: &str,
+    machine: &bemu_core::motherboard::Motherboard,
+    symbols: Option<&bemu_base::symbols::SymbolTable>,
+) -> Option<(usize, usize)> {
+    use super::widgets::{parse_number, resolve_address};
+    let hex = |text: &str| parse_number(text, 16).and_then(|n| u16::try_from(n).ok()).map(usize::from);
     let text = text.trim();
     if let Some((bank, offset)) = text.strip_prefix(['B', 'b']).and_then(|rest| rest.split_once(':')) {
-        return Some((usize::from(hex(bank)?), usize::from(hex(offset)?).min(0x3fff)));
+        return Some((hex(bank)?, hex(offset)?.min(0x3fff)));
     }
-    match machine.physical_address_for_write(hex(text)?) {
+    match machine.physical_address_for_write(resolve_address(text, symbols)?) {
         bemu_chips::memory::PhysicalAddress::Ram { bank, offset } => Some((usize::from(bank), usize::from(offset))),
         _ => None,
     }
@@ -755,24 +707,25 @@ fn past_values(
     let id = egui::Id::unique("past-values");
     let mut followed: Followed = ui.ctx().data(|data| data.get_temp(id)).unwrap_or_default();
     let machine = target.motherboard();
+    let symbols = target.debugger().map(|d| d.symbols());
     ui.horizontal(|ui| {
         ui.weak("Follow");
-        let valid = followed.text.trim().is_empty() || ram_byte(&followed.text, machine).is_some();
-        checked_field(
+        let valid = followed.text.trim().is_empty() || ram_byte(&followed.text, machine, symbols).is_some();
+        super::widgets::checked_field(
             ui,
             &mut followed.text,
-            "&C000, B01:0010",
+            "&C000, a symbol, B01:0010",
             90.0,
             valid,
             "Not a RAM byte: nothing is followed",
         )
         .on_hover_text(
-            "A RAM byte to follow over the past: an address (the RAM a write there reaches now) or \
-             Bnn:hhhh",
+            "A RAM byte to follow over the past: an address or a symbol (the RAM a write there \
+             reaches now) or Bnn:hhhh",
         );
         ui.checkbox(&mut followed.word, "word").on_hover_text("The word there (little-endian)");
     });
-    let Some((bank, offset)) = ram_byte(&followed.text, machine) else {
+    let Some((bank, offset)) = ram_byte(&followed.text, machine, symbols) else {
         ui.ctx().data_mut(|data| data.insert_temp(id, followed));
         return;
     };
@@ -857,7 +810,7 @@ fn past_values(
     };
     if response.clicked() {
         if let Some(pos) = response.interact_pointer_pos() {
-            push(bus, "debug-back-to", Some(Arg::Number(t_of(pos.x) as i64)));
+            bus.push_with("debug-back-to", Some(Arg::Number(t_of(pos.x) as i64)));
         }
     }
 }
@@ -1033,7 +986,7 @@ fn past_tree(
     };
     if response.clicked() {
         if let Some((branch, at)) = response.interact_pointer_pos().and_then(under) {
-            push(bus, "history-branch-go", Some(Arg::Text(format!("{}@{at}", branch.id))));
+            bus.push_with("history-branch-go", Some(Arg::Text(format!("{}@{at}", branch.id))));
         }
     }
     let menu_id = response.id.with("branch");
@@ -1046,7 +999,7 @@ fn past_tree(
         match branch.and_then(|id| branches.iter().find(|b| b.id == id)) {
             Some(branch) if !branch.on_path => {
                 if ui.button(format!("Forget branch {}", branch.id)).clicked() {
-                    push(bus, "history-branch-forget", Some(Arg::Number(i64::from(branch.id))));
+                    bus.push_with("history-branch-forget", Some(Arg::Number(i64::from(branch.id))));
                     ui.close();
                 }
             }
@@ -1083,9 +1036,7 @@ impl ViewWindow for Z80 {
         ));
         super::widgets::rule(ui);
         super::chips::z80(ui, mb, &z80);
-        ui.collapsing("Raw (as /api/z80)", |ui| {
-            json_grid(ui, "z80", &inspect(target, "z80"))
-        });
+        super::widgets::raw_section(ui, target, &["z80"]);
     }
 }
 
@@ -1097,7 +1048,7 @@ pub(super) fn stack(ui: &mut egui::Ui, cx: &mut Cx) {
     let name = |address: u16| {
         symbols
             .and_then(|s| s.describe(address))
-            .unwrap_or_else(|| format!("&{address:04X}"))
+            .unwrap_or_else(|| widgets::fmt::address(address))
     };
     // the calls the stack holds (cpclib-dap's walk: the return addresses after a CALL)
     let stack: Vec<u8> = (0..256u16)
@@ -1108,14 +1059,14 @@ pub(super) fn stack(ui: &mut egui::Ui, cx: &mut Cx) {
     if frames.is_empty() {
         ui.weak("no CALL found on the stack");
     }
-    egui::Grid::new("calls").striped(true).show(ui, |ui| {
+    widgets::table("calls").show(ui, |ui| {
         for frame in &frames {
             address_link(ui, name(frame.called), frame.called, links, bus);
             ui.horizontal(|ui| {
                 ui.weak("called at");
                 address_link(
                     ui,
-                    format!("&{:04X}", frame.call_site),
+                    widgets::fmt::address(frame.call_site),
                     frame.call_site,
                     links,
                     bus,
@@ -1123,7 +1074,7 @@ pub(super) fn stack(ui: &mut egui::Ui, cx: &mut Cx) {
                 ui.weak("returns to");
                 address_link(
                     ui,
-                    format!("&{:04X}", frame.return_address),
+                    widgets::fmt::address(frame.return_address),
                     frame.return_address,
                     links,
                     bus,
@@ -1139,16 +1090,16 @@ pub(super) fn stack(ui: &mut egui::Ui, cx: &mut Cx) {
         .map(|i| u32::from(mb.read_word(sp.wrapping_add(i * 2))))
         .collect();
     let heat = super::heat::watch(ui, "stack-words", u64::from(sp), mb, &values);
-    egui::Grid::new("stack").striped(true).show(ui, |ui| {
+    widgets::table("stack").show(ui, |ui| {
         for i in 0..16u16 {
             let at = sp.wrapping_add(i * 2);
             let word = mb.read_word(at);
             ui.label(super::heat::text(
                 ui.visuals(),
-                egui::RichText::new(format!("&{at:04X}")).monospace(),
+                egui::RichText::new(widgets::fmt::address(at)).monospace(),
                 heat.heat(usize::from(i)),
             ));
-            address_link(ui, format!("&{word:04X}"), word, links, bus);
+            address_link(ui, widgets::fmt::address(word), word, links, bus);
             ui.weak(symbols.and_then(|s| s.describe(word)).unwrap_or_default());
             ui.end_row();
         }
@@ -1176,9 +1127,7 @@ pub(super) fn crtc(ui: &mut egui::Ui, cx: &mut Cx) {
     });
     super::widgets::rule(ui);
     super::chips::crtc(ui, mb);
-    ui.collapsing("Raw (as /api/crtc)", |ui| {
-        json_grid(ui, "crtc", &inspect(target, "crtc"))
-    });
+    super::widgets::raw_section(ui, target, &["crtc"]);
 }
 
 pub(super) fn gate_array(ui: &mut egui::Ui, cx: &mut Cx) {
@@ -1190,18 +1139,14 @@ pub(super) fn gate_array(ui: &mut egui::Ui, cx: &mut Cx) {
     } else {
         super::chips::gate_array(ui, mb, bus);
     }
-    ui.collapsing("Raw (as /api/ga)", |ui| {
-        json_grid(ui, "ga", &inspect(target, "ga"))
-    });
+    super::widgets::raw_section(ui, target, &["ga"]);
 }
 
 pub(super) fn psg(ui: &mut egui::Ui, cx: &mut Cx) {
     let target = cx.target;
     let mb = target.motherboard();
     super::psg::show(ui, mb);
-    ui.collapsing("Raw (as /api/psg)", |ui| {
-        json_grid(ui, "psg", &inspect(target, "psg"))
-    });
+    super::widgets::raw_section(ui, target, &["psg"]);
 }
 
 /// The FDC, and its drives' discs turning.
@@ -1219,9 +1164,7 @@ impl ViewWindow for Fdc {
     fn ui(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {
         let target = cx.target;
         super::chips::fdc(ui, target.motherboard(), &mut self.discs);
-        ui.collapsing("Raw (as /api/fdc)", |ui| {
-            json_grid(ui, "fdc", &inspect(target, "fdc"))
-        });
+        super::widgets::raw_section(ui, target, &["fdc"]);
     }
 }
 
@@ -1229,20 +1172,14 @@ pub(super) fn memory_map(ui: &mut egui::Ui, cx: &mut Cx) {
     let target = cx.target;
     let mb = target.motherboard();
     super::chips::memory_map(ui, mb);
-    ui.collapsing("Raw (as /api/memmap)", |ui| {
-        json_grid(ui, "memmap", &inspect(target, "memmap"))
-    });
+    super::widgets::raw_section(ui, target, &["memmap"]);
 }
 
 pub(super) fn beam(ui: &mut egui::Ui, cx: &mut Cx) {
     let target = cx.target;
     let mb = target.motherboard();
     super::chips::beam_map(ui, mb);
-    ui.collapsing("Raw (as /api/beam and /api/state)", |ui| {
-        json_grid(ui, "beam", &inspect(target, "beam"));
-        super::widgets::rule(ui);
-        json_grid(ui, "state", &inspect(target, "state"));
-    });
+    super::widgets::raw_section(ui, target, &["beam", "state"]);
 }
 
 pub(super) fn history(ui: &mut egui::Ui, cx: &mut Cx) {
@@ -1269,12 +1206,13 @@ pub(super) fn history(ui: &mut egui::Ui, cx: &mut Cx) {
     let mut recording = debugger.records_history();
     if ui
         .checkbox(&mut recording, "Record")
-        .on_hover_text(
+        .on_hover_text(widgets::with_chord(
+            "history-record-toggle",
             "Keep the instructions run even with no breakpoint (Debug > History > Record the history)",
-        )
+        ))
         .changed()
     {
-        push(bus, "history-record-toggle", None);
+        bus.push_id("history-record-toggle");
     }
     ui.label(format!(
         "The last {} instructions, the newest at the bottom: {total} NOPs (Debug > History > Set history size){}",
@@ -1314,7 +1252,7 @@ pub(super) fn history(ui: &mut egui::Ui, cx: &mut Cx) {
             .on_disabled_hover_text("NOPs from where the machine is (the past kept, a click goes there)")
             .clicked()
         {
-            push(bus, "debug-back-to", Some(Arg::Number(entry.start as i64)));
+            bus.push_with("debug-back-to", Some(Arg::Number(entry.start as i64)));
         }
         // each address in a disassembly window of its own
         address_link_to(ui, format!("{:04X}", entry.pc), entry.pc, links, bus, true);
@@ -1381,7 +1319,7 @@ pub(super) fn history(ui: &mut egui::Ui, cx: &mut Cx) {
                     at = end;
                 }
             };
-            egui::Grid::new("history").striped(true).show(ui, |ui| {
+            widgets::table("history").show(ui, |ui| {
                 rows(ui, &history, false, links, bus);
                 if !future.is_empty() {
                     let here = ui.strong("— the machine is here —");
@@ -1400,7 +1338,7 @@ pub(super) fn history(ui: &mut egui::Ui, cx: &mut Cx) {
 }
 
 pub(super) fn shortcuts(ui: &mut egui::Ui, _: &mut Cx) {
-    egui::Grid::new("shortcuts").striped(true).show(ui, |ui| {
+    widgets::table("shortcuts").show(ui, |ui| {
         for spec in commands::all().iter().filter(|s| s.shortcut.is_some()) {
             ui.monospace(spec.shortcut.unwrap_or_default());
             ui.label(format!("{} ({})", spec.label(), spec.menus().join(" › ")));
@@ -1417,9 +1355,7 @@ pub(super) fn about(ui: &mut egui::Ui, cx: &mut Cx) {
     ui.label("An Amstrad CPC, CPC+ and GX4000 emulator.");
     ui.label(env!("CARGO_PKG_AUTHORS"));
     ui.label(super::licences::BUILD_LICENCE);
-    if ui.button("Third-party licences…").clicked() {
-        cx.bus.push_id("help-licences");
-    }
+    widgets::command_button(ui, cx.target, cx.bus, "help-licences", "Third-party licences");
 }
 
 /// The symbols, filtered by name.
@@ -1443,26 +1379,29 @@ impl ViewWindow for Symbols {
             ui.label("No debugger");
             return;
         };
+        let mut needle = String::new();
         ui.horizontal(|ui| {
             ui.label("Filter");
-            ui.text_edit_singleline(&mut self.filter);
-            if ui.button("Load…").clicked() {
-                push(bus, "symbols-load", None);
-            }
+            needle = widgets::filter_field(ui, &mut self.filter, "a part of a name");
+            widgets::command_button(ui, target, bus, "symbols-load", "Load…");
         });
-        let filter = self.filter.to_lowercase();
-        egui::Grid::new("symbols").striped(true).show(ui, |ui| {
+        let mut any = false;
+        widgets::table("symbols").show(ui, |ui| {
             for (name, address) in debugger
                 .symbols()
                 .iter()
-                .filter(|(name, _)| name.to_lowercase().contains(&filter))
+                .filter(|(name, _)| widgets::matches(&needle, name))
                 .take(500)
             {
-                address_link(ui, format!("&{address:04X}"), address, links, bus);
+                any = true;
+                address_link(ui, widgets::fmt::address(address), address, links, bus);
                 ui.label(name);
                 ui.end_row();
             }
         });
+        if !any && !debugger.symbols().is_empty() {
+            widgets::nothing_matches(ui);
+        }
     }
 }
 
@@ -1488,23 +1427,28 @@ impl ViewWindow for Counters {
             return;
         };
         ui.horizontal(|ui| {
-            ui.text_edit_singleline(&mut self.name);
-            if ui.button("New").clicked() && !self.name.is_empty() {
-                push(bus, "counter-new", Some(Arg::Text(self.name.clone())));
+            // Enter in the field, or the button
+            let entered = widgets::submitted(&ui.text_edit_singleline(&mut self.name));
+            let new = ui
+                .button("New")
+                .on_hover_text(widgets::command_hover("counter-new"))
+                .clicked();
+            if (new || entered) && !self.name.is_empty() {
+                bus.push_with("counter-new", Some(Arg::Text(self.name.clone())));
             }
         });
-        egui::Grid::new("counters").striped(true).show(ui, |ui| {
+        widgets::table("counters").show(ui, |ui| {
             for (name, nops, running) in debugger.counters() {
                 ui.label(&name);
                 ui.monospace(format!("{nops} NOPs"));
                 if ui.button(if running { "Stop" } else { "Start" }).clicked() {
-                    push(bus, "counter-toggle", Some(Arg::Text(name.clone())));
+                    bus.push_with("counter-toggle", Some(Arg::Text(name.clone())));
                 }
                 if ui.button("Reset").clicked() {
-                    push(bus, "counter-reset", Some(Arg::Text(name.clone())));
+                    bus.push_with("counter-reset", Some(Arg::Text(name.clone())));
                 }
                 if ui.button("Delete").clicked() {
-                    push(bus, "counter-delete", Some(Arg::Text(name)));
+                    bus.push_with("counter-delete", Some(Arg::Text(name)));
                 }
                 ui.end_row();
             }
@@ -1529,43 +1473,23 @@ impl ViewWindow for Breakpoints {
         super::breakpoints::show(ui, &mut self.manager, bus, &resolve);
         super::widgets::rule(ui);
         // ACE's BadVBL and BadHBL
-        for (id, label, hint) in [
-            (
-                "breakpoint-bad-vsync-toggle",
-                "Stop on a bad VSYNC",
-                "Stop when a VSYNC does not start 312 lines (19968 NOPs) after the previous one",
-            ),
-            (
-                "breakpoint-bad-hsync-toggle",
-                "Stop on a bad HSYNC",
-                "Stop when an HSYNC does not start 64 NOPs after the previous one",
-            ),
+        for (id, label) in [
+            ("breakpoint-bad-vsync-toggle", "Stop on a bad VSYNC"),
+            ("breakpoint-bad-hsync-toggle", "Stop on a bad HSYNC"),
         ] {
-            let state = commands::state(id, target);
-            let mut checked = state.checked;
-            if ui
-                .add_enabled(state.enabled, egui::Checkbox::new(&mut checked, label))
-                .on_hover_text(hint)
-                .changed()
-            {
-                push(bus, id, None);
-            }
+            super::widgets::command_checkbox(ui, target, bus, id, label);
         }
         super::widgets::rule(ui);
         if let Some(debugger) = target.debugger() {
             let symbols = debugger.symbols();
             ui.strong("Execution");
             let mapped = debugger.exec_breakpoints_mapped(mb);
-            egui::Grid::new("exec-bp").striped(true).show(ui, |ui| {
+            widgets::table("exec-bp").show(ui, |ui| {
                 for address in &mapped {
-                    ui.monospace(format!("&{address:04X}"));
+                    ui.monospace(widgets::fmt::address(*address));
                     ui.weak(symbols.describe(*address).unwrap_or_default());
                     if ui.small_button("Remove").clicked() {
-                        push(
-                            bus,
-                            "breakpoint-remove",
-                            Some(Arg::Number(i64::from(*address))),
-                        );
+                        bus.push_with("breakpoint-remove", Some(Arg::Number(i64::from(*address))));
                     }
                     ui.end_row();
                 }
@@ -1580,36 +1504,21 @@ impl ViewWindow for Breakpoints {
             let advanced = inspect(target, "breakpoints");
             if let Some(list) = advanced["advanced"].as_array().filter(|l| !l.is_empty()) {
                 ui.strong("Memory / I/O");
-                egui::Grid::new("advanced-bp").striped(true).show(ui, |ui| {
+                widgets::table("advanced-bp").show(ui, |ui| {
                     for (index, breakpoint) in list.iter().enumerate() {
                         ui.monospace(format!("#{index}"));
                         ui.monospace(super::breakpoints::summary(breakpoint))
                             .on_hover_text(breakpoint.to_string());
                         if ui.small_button("Remove").clicked() {
-                            push(
-                                bus,
-                                "breakpoint-remove",
-                                Some(Arg::Text(format!("#{index}"))),
-                            );
+                            bus.push_with("breakpoint-remove", Some(Arg::Text(format!("#{index}"))));
                         }
                         ui.end_row();
                     }
                 });
             }
         }
-        ui.collapsing("Raw (as /api/breakpoints, /api/raster_bp)", |ui| {
-            json_grid(ui, "breakpoints", &inspect(target, "breakpoints"));
-            json_grid(ui, "raster", &inspect(target, "raster_bp"));
-        });
-        if ui
-            .add_enabled(
-                commands::state("breakpoints-clear", target).enabled,
-                egui::Button::new("Remove all"),
-            )
-            .clicked()
-        {
-            push(bus, "breakpoints-clear", None);
-        }
+        super::widgets::command_button(ui, target, bus, "breakpoints-clear", "Remove all");
+        super::widgets::raw_section(ui, target, &["breakpoints", "raster_bp"]);
     }
 }
 
@@ -1633,12 +1542,7 @@ pub(super) fn preferences(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &m
                     ("video-rendering-trinitron", "Trinitron"),
                     ("video-rendering-atari", "Atari"),
                 ] {
-                    if ui
-                        .radio(commands::state(id, target).checked, label)
-                        .clicked()
-                    {
-                        push(bus, id, None);
-                    }
+                    super::widgets::command_radio(ui, target, bus, id, label);
                 }
             });
             ui.end_row();
@@ -1648,11 +1552,7 @@ pub(super) fn preferences(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &m
                 .add(egui::Slider::new(&mut curvature, 0.0..=4.0))
                 .changed()
             {
-                push(
-                    bus,
-                    "video-curvature-set",
-                    Some(Arg::Text(curvature.to_string())),
-                );
+                bus.push_with("video-curvature-set", Some(Arg::Text(curvature.to_string())));
             }
             ui.end_row();
             ui.label("Afterglow");
@@ -1662,21 +1562,13 @@ pub(super) fn preferences(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &m
                 .on_hover_text("How long the phosphors glow once the beam has gone: 0 none, 1 the tube's")
                 .changed()
             {
-                push(
-                    bus,
-                    "video-afterglow-set",
-                    Some(Arg::Text(afterglow.to_string())),
-                );
+                bus.push_with("video-afterglow-set", Some(Arg::Text(afterglow.to_string())));
             }
             ui.end_row();
             ui.label("Brightness");
             let mut level = settings.brightness;
             if ui.add(egui::Slider::new(&mut level, -100..=100)).changed() {
-                push(
-                    bus,
-                    "video-brightness-set",
-                    Some(Arg::Number(i64::from(level))),
-                );
+                bus.push_with("video-brightness-set", Some(Arg::Number(i64::from(level))));
             }
             ui.end_row();
             for (label, id, hold) in [
@@ -1686,7 +1578,7 @@ pub(super) fn preferences(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &m
                 ui.label(label);
                 let mut hold = hold;
                 if ui.add(egui::Slider::new(&mut hold, -100..=100)).changed() {
-                    push(bus, id, Some(Arg::Number(i64::from(hold))));
+                    bus.push_with(id, Some(Arg::Number(i64::from(hold))));
                 }
                 ui.end_row();
             }
@@ -1696,11 +1588,7 @@ pub(super) fn preferences(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &m
                 .add(egui::Slider::new(&mut volume, 0..=100).suffix(" %"))
                 .changed()
             {
-                push(
-                    bus,
-                    "audio-volume-set",
-                    Some(Arg::Number(i64::from(volume))),
-                );
+                bus.push_with("audio-volume-set", Some(Arg::Number(i64::from(volume))));
             }
             ui.end_row();
             ui.label("Keyboard");
@@ -1709,12 +1597,7 @@ pub(super) fn preferences(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &m
                     ("keyboard-mapping-symbolic", "Symbolic"),
                     ("keyboard-mapping-positional", "Positional"),
                 ] {
-                    if ui
-                        .radio(commands::state(id, target).checked, label)
-                        .clicked()
-                    {
-                        push(bus, id, None);
-                    }
+                    super::widgets::command_radio(ui, target, bus, id, label);
                 }
             });
             ui.end_row();
@@ -1724,15 +1607,8 @@ pub(super) fn preferences(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &m
                 ("discs-save-automatically-toggle", "Write discs back"),
                 ("overlay-toggle", "CRTC / GA overlay"),
             ] {
-                let state = commands::state(id, target);
-                let mut checked = state.checked;
                 ui.label("");
-                if ui
-                    .add_enabled(state.enabled, egui::Checkbox::new(&mut checked, label))
-                    .clicked()
-                {
-                    push(bus, id, None);
-                }
+                super::widgets::command_checkbox(ui, target, bus, id, label);
                 ui.end_row();
             }
         });

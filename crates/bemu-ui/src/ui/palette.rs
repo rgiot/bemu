@@ -510,8 +510,8 @@ impl Palette {
                     let values: Vec<_> = choices
                         .iter()
                         .filter(|(value, label)| {
-                            let q = self.query.to_lowercase();
-                            value.to_lowercase().contains(&q) || label.to_lowercase().contains(&q)
+                            let needle = super::widgets::needle(&self.query);
+                            super::widgets::matches(&needle, value) || super::widgets::matches(&needle, label)
                         })
                         .collect();
                     self.select(keys, values.len());

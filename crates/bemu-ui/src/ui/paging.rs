@@ -15,10 +15,14 @@ pub fn show(ui: &mut egui::Ui, id: &str, mb: &Motherboard, paging: &mut Paging) 
     ui.horizontal_top(|ui| {
         ui.vertical(|ui| {
             ui.horizontal(|ui| {
-                ui.selectable_value(&mut paging.writes, false, "Read")
-                    .on_hover_text("What the CPU reads: the ROMs where they are paged");
-                ui.selectable_value(&mut paging.writes, true, "Write")
-                    .on_hover_text("What a write reaches: the RAM, under the ROMs too");
+                super::widgets::tabs(
+                    ui,
+                    &mut paging.writes,
+                    &[
+                        (false, "Read", "What the CPU reads: the ROMs where they are paged"),
+                        (true, "Write", "What a write reaches: the RAM, under the ROMs too"),
+                    ],
+                );
                 super::widgets::rule(ui);
                 ui.checkbox(&mut paging.follow, "Follow the emulator's paging");
                 if ui
@@ -161,7 +165,7 @@ pub fn map(ui: &mut egui::Ui, mb: &Motherboard, paging: &Paging) {
     for block in 0..4u16 {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = GAP;
-            ui.monospace(format!("&{:04X}", block * 0x4000));
+            ui.monospace(super::widgets::fmt::address(block * 0x4000));
             let source = paging.source(mb, block);
             match source {
                 Source::Ram(bank) => cell(ui, bank_name(bank), ram, 2.0 * CELL + GAP),

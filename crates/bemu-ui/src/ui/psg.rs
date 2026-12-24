@@ -102,13 +102,9 @@ pub fn show_chip(
     // the same values as /api/psg
     let state = bemu_core::state::psg_of(psg, clock_hz);
     let notes: [Option<i32>; 3] = std::array::from_fn(|c| state.channels[c].sounding());
-    egui::Grid::new((salt, "psg-channels"))
-        .striped(true)
+    super::widgets::table((salt, "psg-channels"))
         .show(ui, |ui| {
-            for heading in ["", "Period", "Frequency", "Note", "Tone", "Noise", "Volume"] {
-                ui.strong(heading);
-            }
-            ui.end_row();
+            super::widgets::table_header(ui, &["", "Period", "Frequency", "Note", "Tone", "Noise", "Volume"]);
             for (index, channel) in state.channels.iter().enumerate() {
                 let period = channel.period;
                 ui.colored_label(
@@ -121,8 +117,8 @@ pub fn show_chip(
                     (Some(note), Some(cents)) => ui.monospace(format!("{note} {cents:+}¢")),
                     _ => ui.monospace("-"),
                 };
-                ui.monospace(if channel.tone { "on" } else { "off" });
-                ui.monospace(if channel.noise { "on" } else { "off" });
+                ui.monospace(super::widgets::fmt::on_off(channel.tone));
+                ui.monospace(super::widgets::fmt::on_off(channel.noise));
                 ui.monospace(if channel.envelope {
                     "envelope".to_owned()
                 } else {
@@ -232,8 +228,10 @@ fn registers(ui: &mut egui::Ui, psg: &bemu_chips::psg::Psg, memory: &Memory) {
                         },
                     );
                     response.on_hover_text(format!(
-                        "R{r}: {} = {value} ({value:#010b})",
-                        ROLES[usize::from(r)]
+                        "R{r}: {} = {} ({})",
+                        ROLES[usize::from(r)],
+                        super::widgets::fmt::value(value),
+                        super::widgets::fmt::bin8(value)
                     ));
                 }
             });

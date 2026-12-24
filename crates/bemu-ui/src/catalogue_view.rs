@@ -371,7 +371,7 @@ impl CatalogueView {
                     .hint_text("title, group…")
                     .desired_width(220.0),
             );
-            if text.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+            if crate::ui::widgets::submitted(&text) {
                 go = true;
             }
             for field in &self.fields {
@@ -396,7 +396,7 @@ impl CatalogueView {
                     let value = self.query.fields.entry(field.key.to_owned()).or_default();
                     ui.label(field.label);
                     let edit = ui.add(egui::TextEdit::singleline(value).desired_width(120.0));
-                    if edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                    if crate::ui::widgets::submitted(&edit) {
                         go = true;
                     }
                 }
@@ -682,7 +682,7 @@ impl CatalogueView {
             let mut submit = false;
             ui.horizontal(|ui| {
                 let answer = ui.add(egui::TextEdit::singleline(&mut self.captcha_answer).desired_width(160.0));
-                if answer.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                if crate::ui::widgets::submitted(&answer) {
                     submit = true;
                 }
                 if ui.button("Send").clicked() {

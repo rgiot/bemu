@@ -2,7 +2,7 @@
 //! over the raw values `DebugServer::inspect` serves the API. A file a window (and the status
 //! bar's); the helpers they share here.
 
-use bemu_commands::commands::{Arg, Command, CommandBus};
+use bemu_commands::commands::{Arg, CommandBus};
 use bemu_chips::ga::RgbLevels;
 use bemu_core::motherboard::Motherboard;
 use crate::ui::theme;
@@ -52,10 +52,6 @@ fn bits(value: u8, names: [&str; 8]) -> String {
     } else {
         set.join(" ")
     }
-}
-
-fn run(bus: &mut CommandBus, id: &str, arg: Arg) {
-    bus.push_with(id, Some(arg));
 }
 
 /// A LED: lit (green, or red for a recording) or off.

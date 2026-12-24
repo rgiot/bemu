@@ -6,7 +6,8 @@
 use bemu_commands::commands::{Arg, CommandBus, CommandTarget, View};
 use serde::Deserialize as _;
 
-use super::views::{breakpoint_dot, checked_field, controls, number, push};
+use super::views::{breakpoint_dot, controls};
+use super::widgets::{address_field, fmt, resolve_address};
 
 /// A window asked to show `address` in a window of `view`: a new one (`new`), or the first.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -193,16 +194,15 @@ pub fn memory(
     super::widgets::rule(ui);
     let symbols = target.debugger().map(|d| d.symbols());
     // where it is (a symbol's address too): `None`, what is typed is neither
-    let resolve = |text: &str| number(text).or_else(|| symbols.and_then(|s| s.resolve(text)));
+    let resolve = |text: &str| resolve_address(text, symbols);
     ui.horizontal(|ui| {
         ui.label("Go to");
-        let valid = window.address.trim().is_empty() || resolve(&window.address).is_some();
-        checked_field(
+        address_field(
             ui,
             &mut window.address,
             "&C000 or a symbol",
             110.0,
-            valid,
+            symbols,
             "Not an address nor a symbol: the memory is shown from &0000",
         );
         ui.checkbox(&mut window.follow, "Follow the registers")
@@ -223,7 +223,7 @@ pub fn memory(
     ui.horizontal(|ui| {
         ui.label("Pointed by");
         if let Some(address) = super::widgets::goto_buttons(ui, mb) {
-            window.address = format!("&{address:04X}");
+            window.address = fmt::address(address);
             window.follow = false;
         }
     });
@@ -280,8 +280,8 @@ pub fn memory(
                         text = text.underline().strong();
                     }
                     let tooltip = match label {
-                        Some(label) => format!("{label}: &{address:04X}: {byte} ({byte:#010b})"),
-                        None => format!("&{address:04X}: {byte} ({byte:#010b})"),
+                        Some(label) => format!("{label}: &{address:04X}: {} ({})", fmt::value(byte), fmt::bin8(byte)),
+                        None => format!("&{address:04X}: {} ({})", fmt::value(byte), fmt::bin8(byte)),
                     };
                     // a click: that address in the poke field
                     if ui
@@ -331,18 +331,21 @@ pub fn memory(
     }
     ui.horizontal(|ui| {
         ui.label("Poke");
-        ui.add(
+        let field = ui.add(
             egui::TextEdit::singleline(&mut window.poke)
                 .hint_text("&4000 3E 01 C9")
                 .desired_width(200.0),
         );
+        // Enter in the field writes, as the button does
+        let entered = window.paging.follow && super::widgets::submitted(&field);
         // the poke is the CPU's write: through the emulator's paging, not another the window
         // looks through
         let write = ui
             .add_enabled(window.paging.follow, egui::Button::new("Write"))
+            .on_hover_text(super::widgets::command_hover("memory-poke"))
             .on_disabled_hover_text(POKE_ELSEWHERE);
-        if write.clicked() {
-            push(bus, "memory-poke", Some(Arg::Text(window.poke.clone())));
+        if write.clicked() || entered {
+            bus.push_with("memory-poke", Some(Arg::Text(window.poke.clone())));
         }
     });
 }
@@ -478,45 +481,35 @@ pub fn disassembly(
     let pc = mb.pc();
     // a symbol typed is an address whatever is shown: "no labels" is about the listing
     let all_symbols = target.debugger().map(|d| d.symbols());
-    let resolve = |text: &str| number(text).or_else(|| all_symbols.and_then(|s| s.resolve(text)));
+    let resolve = |text: &str| resolve_address(text, all_symbols);
     ui.horizontal(|ui| {
         ui.label("From");
-        let valid = window.address.trim().is_empty() || resolve(window.address.trim()).is_some();
-        let field = checked_field(
+        let (field, _) = address_field(
             ui,
             &mut window.address,
             "PC",
             90.0,
-            valid,
+            all_symbols,
             "Not an address nor a symbol: the list is the PC's",
         );
         if field.changed() {
             window.top = None;
-        }
-        ui.label("Set to");
-        for (name, value) in [
-            ("PC", pc),
-            ("HL", mb.hl()),
-            ("IX", mb.ix()),
-            ("IY", mb.iy()),
-        ] {
-            if ui
-                .small_button(name)
-                .on_hover_text(format!("&{value:04X}"))
-                .clicked()
-            {
-                window.go_to(format!("&{value:04X}"));
-            }
         }
         let mut follow = window.address.trim().is_empty();
         if ui.checkbox(&mut follow, "Follow PC").changed() {
             window.go_to(if follow {
                 String::new()
             } else {
-                format!("&{pc:04X}")
+                fmt::address(pc)
             });
         }
         ui.checkbox(&mut window.no_labels, "Numbers, no labels");
+    });
+    ui.horizontal(|ui| {
+        ui.label("Pointed by");
+        if let Some(address) = super::widgets::goto_buttons(ui, mb) {
+            window.go_to(fmt::address(address));
+        }
     });
     let symbols = all_symbols.filter(|_| !window.no_labels);
     let following = window.address.trim().is_empty();
@@ -531,7 +524,7 @@ pub fn disassembly(
         let mut go = None;
         for (index, address) in window.bookmarks.iter().enumerate() {
             let response = ui
-                .small_button(format!("&{address:04X}"))
+                .small_button(fmt::address(*address))
                 .on_hover_text("Go there (right click: forget it)");
             if response.clicked() {
                 go = Some(*address);
@@ -541,7 +534,7 @@ pub fn disassembly(
             }
         }
         if let Some(address) = go {
-            window.go_to(format!("&{address:04X}"));
+            window.go_to(fmt::address(address));
         }
         if let Some(index) = forget {
             window.bookmarks.remove(index);
@@ -692,7 +685,7 @@ pub fn disassembly(
             })
             .clicked()
         {
-            push(bus, "breakpoint-toggle", Some(Arg::Number(i64::from(at))));
+            bus.push_with("breakpoint-toggle", Some(Arg::Number(i64::from(at))));
         }
         // (the address the menu was opened on, not this row's of this frame)
         let mut menu = |ui: &mut egui::Ui,
@@ -703,11 +696,11 @@ pub fn disassembly(
                 .debugger()
                 .is_some_and(|d| d.has_exec_breakpoint(at, mb));
             if ui.button("Run to here").clicked() {
-                push(bus, "debug-run-to-address", Some(Arg::Number(i64::from(at))));
+                bus.push_with("debug-run-to-address", Some(Arg::Number(i64::from(at))));
                 ui.close();
             }
             if ui.button("Set the PC here").clicked() {
-                push(bus, "debug-set-pc", Some(Arg::Number(i64::from(at))));
+                bus.push_with("debug-set-pc", Some(Arg::Number(i64::from(at))));
                 ui.close();
             }
             if ui
@@ -718,7 +711,7 @@ pub fn disassembly(
                 })
                 .clicked()
             {
-                push(bus, "breakpoint-toggle", Some(Arg::Number(i64::from(at))));
+                bus.push_with("breakpoint-toggle", Some(Arg::Number(i64::from(at))));
                 ui.close();
             }
             if ui.button("Disassemble from here").clicked() {
@@ -826,7 +819,7 @@ pub fn disassembly(
         cell(ui_list, 6).add(
             egui::Label::new(
                 egui::RichText::new(match instruction.cost {
-                    Some(nops) => format!("{nops} NOP{}", if nops == 1 { "" } else { "s" }),
+                    Some(nops) => fmt::plural(nops as usize, "NOP"),
                     None => String::new(),
                 })
                 .color(visuals.weak_text_color()),
@@ -848,7 +841,7 @@ pub fn disassembly(
         super::chips::paint_arcs(ui.painter(), gutter, &rows_y, &arcs, pc_row);
     }
     if let Some(address) = new_address {
-        window.go_to(format!("&{address:04X}"));
+        window.go_to(fmt::address(address));
     }
     // the wheel over the list scrolls it, not the window
     let mut scroll_rows = 0;
