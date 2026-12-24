@@ -1979,12 +1979,23 @@ impl AsicVideo {
         Some(std::array::from_fn(|tick| (shown >> (60 - 4 * tick)) as u8 & 0x0f))
     }
 
-    /// The screen's `pens` of a character that is border, which the soft scroll brings into the
-    /// next one: [`Self::shortcut_scroll_character`] left pen 0 for them.
+    /// What [`Self::shortcut_scrolled_to`] leaves: the screen's last 16 pens, the last one at
+    /// the end, and how many pixels were displayed since the border ended.
     ///
     /// SHORTCUT: only at the precision of a NOP, never on the ticks.
-    pub(crate) fn shortcut_pens_under_border(&mut self, _permit: Shortcuts, pens: [u8; 16]) {
+    pub(crate) fn shortcut_scrolled(&self, _permit: Shortcuts) -> ([u8; 16], u16) {
+        let pens = std::array::from_fn(|tick| (self.scroll_ring >> (60 - 4 * tick)) as u8 & 0x0f);
+        (pens, self.displayed)
+    }
+
+    /// What the next pixel finds in the soft scroll and the extended border: the `pens` of
+    /// the last 16 ones (the screen's, under the border too) and how many were `displayed`
+    /// since the border ended.
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    pub(crate) fn shortcut_scrolled_to(&mut self, _permit: Shortcuts, pens: [u8; 16], displayed: u16) {
         self.scroll_ring = pens.iter().fold(0, |ring, pen| ring << 4 | u64::from(pen & 0x0f));
+        self.displayed = displayed;
     }
 
     /// The sprite pens of `pixels` pixels in a row from position (`x`, `y`), the first ones of

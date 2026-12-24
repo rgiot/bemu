@@ -45,9 +45,7 @@ pub enum Precision {
     /// What [`Self::Ga`] shows, with the short cuts of [`Self::Nop`] wherever they give it:
     /// the ticks' 16 MHz are then only run where the picture needs them, by the chip that
     /// needs them (a mode taken inside the display: the Gate Array's pixels for the bytes in
-    /// flight, see `bemu_chips::ga40010::Ga::keep_detail`). On the boards where that was
-    /// compared with the ticks (`VideoChips::SHORTCUTS_WITH_DETAIL_ARE_THE_TICKS`: the CPCs
-    /// and the cost-down ones); the ticks on the others (the CPC+).
+    /// flight, see `bemu_chips::ga40010::Ga::keep_detail`).
     ///
     /// And [`Self::Nop`] while the host says it cannot afford more (see [`Fallback`]).
     Auto,
@@ -164,18 +162,11 @@ impl<V: VideoChips> Board<V> {
 
     /// How the next instruction is stepped, on the ticks ([`Precision::Ga`]) or by the short
     /// cuts ([`Precision::Nop`]): as asked for, but the ticks where something forces them
-    /// ([`Self::ticks_forced_by`]). An auto is on the short cuts where it falls back, and
-    /// where they show what the ticks show with their detail kept (see [`Precision::Auto`]).
+    /// ([`Self::ticks_forced_by`]). An auto is on the short cuts, which keep the detail of
+    /// the picture unless it falls back (see [`Precision::Auto`]).
     pub fn precision_in_force(&self) -> Precision {
         // (the ticks asked for: nothing else is looked at)
-        let short_cuts = match self.precision {
-            Precision::Ga => false,
-            Precision::Nop => true,
-            Precision::Auto => {
-                V::SHORTCUTS_WITH_DETAIL_ARE_THE_TICKS || self.fallback != Fallback::None
-            }
-        };
-        if short_cuts && self.ticks_forced_by().is_none() {
+        if self.precision != Precision::Ga && self.ticks_forced_by().is_none() {
             Precision::Nop
         } else {
             Precision::Ga

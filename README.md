@@ -119,7 +119,7 @@ What that frame costs the host at the `ga` precision: 229 million instructions t
 
 ### Three precisions
 
-bemu steps the machine at 16 MHz, one tick of the Gate Array at a time (`--precision ga`). `nop` takes short cuts and makes the picture a character of the CRTC at a time: the same program and the same sound for about three times fewer instructions of the host, but not always the same picture. `auto`, the default in the window, takes the same short cuts on a CPC and runs the Gate Array's own pixel logic only for the few ticks that need it. A CPC+ at `auto` is stepped on every tick.
+bemu steps the machine at 16 MHz, one tick of the Gate Array at a time (`--precision ga`). `nop` takes short cuts and makes the picture a character of the CRTC at a time: the same program and the same sound for about three times fewer instructions of the host, but not always the same picture. `auto`, the default in the window, takes the same short cuts and runs the Gate Array's own pixel logic only for the few ticks that need it.
 
 The same demo 15 seconds later, a detail of its picture enlarged 15 times:
 

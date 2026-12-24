@@ -612,14 +612,6 @@ pub trait VideoChips:
     /// before any clock of the Gate Array.
     const VSYNC_GATED_BY_CRTC: bool = false;
 
-    /// Whether that picture, its detail kept ([`Self::keep_picture_detail`]), is the one of
-    /// the ticks on this part: a board set to follow the ticks wherever its short cuts do
-    /// not (`bemu_core`'s `Precision::Auto`) then takes them. Said of a part once its
-    /// pictures were compared with the ticks' (the scripts of `validation`, Shaker's modules
-    /// on each CRTC, `tests/precision.rs`): not of the CPC+, where a mode taken inside the
-    /// display and a soft scroll written inside a line are not followed.
-    const SHORTCUTS_WITH_DETAIL_ARE_THE_TICKS: bool = false;
-
     /// See `ga40010::Ga::keep_detail`.
     #[inline]
     fn keep_picture_detail(&mut self, _detail: bool) {}
@@ -838,7 +830,8 @@ macro_rules! picture_by_characters {
             last: Option<(Option<u8>, Option<u8>)>,
             until_given: usize,
         ) {
-            self.ga.shortcut_take_over(permit, last, until_given);
+            let beam = $beam(&self.crtc);
+            self.ga.shortcut_take_over(permit, last, beam, until_given);
         }
 
         // SHORTCUT: only at the precision of a NOP, never on the ticks.
@@ -1045,7 +1038,6 @@ impl<K: GaKind, C: DiscreteCrtc> VideoChips for Discrete<K, C> {
     const IS_ASIC: bool = false;
     parts!();
 
-    const SHORTCUTS_WITH_DETAIL_ARE_THE_TICKS: bool = true;
     picture_by_characters!(discrete_sync, no_wire_inside, no_beam, shortcut_no_data_read);
 
     fn state_without_pixels(&self) -> Vec<u8> {
@@ -1094,7 +1086,6 @@ impl VideoChips for CostDownAsic {
     type PpiKind = crate::ppi::I8255;
     const IS_ASIC: bool = true;
     parts!();
-    const SHORTCUTS_WITH_DETAIL_ARE_THE_TICKS: bool = true;
     const VSYNC_GATED_BY_CRTC: bool = true;
 
     picture_by_characters!(gated_sync, no_wire_inside, no_beam, shortcut_no_data_read);
@@ -1276,8 +1267,8 @@ impl VideoChips for PlusAsic {
 
     // SHORTCUT: only at the precision of a NOP, never on the ticks.
     #[inline(always)]
-    fn shortcut_shows_under_border(&self, _permit: Shortcuts) -> bool {
-        self.ga.plus().is_some_and(|plus| plus.video.sscr & 0x0f != 0)
+    fn shortcut_shows_under_border(&self, permit: Shortcuts) -> bool {
+        self.ga.plus().is_some_and(|plus| plus.shortcut_scrolls(permit))
     }
 
     // SHORTCUT: only at the precision of a NOP, never on the ticks.

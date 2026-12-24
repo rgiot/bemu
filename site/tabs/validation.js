@@ -102,7 +102,7 @@ export async function enter(panel) {
 
   /**
    * Says so when the machine is not stepped as the menu reads: what is plugged in it needs every
-   * tick, `auto` has no short cuts on a CPC+, or it gave up the picture's detail to keep up.
+   * tick, or `auto` gave up the picture's detail to keep up.
    */
   function showPrecision() {
     const shown = currentEmulator()?.precision ?? '';
@@ -113,8 +113,6 @@ export async function enter(panel) {
       note = `This machine stays at 16 MHz: its ${what[kept[1]] ?? kept[1]} is stepped on every tick.`;
     } else if (shown === 'auto, too slow') {
       note = 'This computer does not keep up with every detail of the picture: the machine is stepped at 4 MHz for now.';
-    } else if (shown === 'auto' && /plus|gx4000/.test(picked()?.config?.model ?? '')) {
-      note = 'On a CPC+, auto steps every tick (16 MHz): 4 MHz is faster.';
     }
     precisionNote.hidden = !note;
     if (precisionNote.textContent !== note) precisionNote.textContent = note;
