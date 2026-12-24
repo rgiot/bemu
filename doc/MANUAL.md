@@ -135,13 +135,25 @@ paging, a Disassembly window's bookmarks, its Registers section folded or not). 
 (`$XDG_CONFIG_HOME/bemu`), `~/Library/Application Support/bemu` on macOS, `%APPDATA%\bemu` on
 Windows. Delete the file to start from no window.
 
+What is chosen in the menus is kept in `session.json` of the same configuration folder, in two
+parts. The preferences are the host's: the display (rendering, curvature, afterglow, brightness,
+holds, zooms, frame skip), the sound, the keyboard mapping and the host's layout, File > Autorun,
+File > Start with the last session. They come back at every start, with or without arguments; an
+option given on the command line wins over the one kept (`--display raw` shows the raw picture
+whatever was chosen last, and nothing else changes). The session is the machine (platform, CRTC,
+Gate Array, RAM, disc interface, drives, ROM language, brand, speed) and its media.
+
 Started with no argument, the emulator brings back the last session (File > Start with the last
-session; the choice is part of the saved configuration): the machine and display configuration
-and the media (disc A and B, tape, cartridge) put back, nothing started ("Media", the default); the
-disc or the tape started as File > Open file does ("Media and autorun"); or the machine as it was,
-a snapshot kept when the emulator ends ("Whole machine"); or nothing ("Nothing"). The session is
-kept in `session.json` (and `session.sna`) of the same configuration folder; with any argument on
-the command line, the command line alone decides.
+session): the machine and the media (disc A and B, tape, cartridge) put back, nothing started
+("Media", the default); the disc or the tape started as File > Open file does ("Media and
+autorun"); or the machine as it was, a snapshot kept when the emulator ends (`session.sna`, "Whole
+machine"); or nothing ("Nothing": the next starts are a plain 6128 until another choice is made).
+With any argument on the command line, the command line alone decides of the machine and the
+media, and that run does not replace the session kept: `bemu game.dsk` between two sessions
+leaves the second as the first ended.
+
+Both are written as they change (a second after a command at most), not only when the emulator
+ends, each file written aside and renamed: a crash loses neither the choices nor the windows.
 
 Each debugger window is as large as its content until it is resized by hand. If one opens at a
 wrong size, run with `BEMU_FIT_DEBUG=1`: each window prints what its content measured, the size

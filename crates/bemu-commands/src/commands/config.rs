@@ -8,23 +8,48 @@ use super::{
     CONFIG_TOGGLES, CONFIG_TOGGLES_ON, CONFIG_VALUES,
 };
 
+/// What a configuration is of: the machine (kept with the session, as its media are), the
+/// host's preferences (kept whatever the start), or both (a file of File > Machine).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Part {
+    All,
+    Preferences,
+    Machine,
+}
+
+impl Part {
+    /// Whether a key of the machine (or of the host) is of this part.
+    fn holds(self, machine: bool) -> bool {
+        match self {
+            Part::All => true,
+            Part::Preferences => !machine,
+            Part::Machine => machine,
+        }
+    }
+}
+
 /// The configuration of `target`, as JSON.
 pub fn save(target: &mut dyn CommandTarget) -> String {
+    serde_json::to_string_pretty(&save_part(target, Part::All)).unwrap()
+}
+
+/// The `part` of the configuration of `target`.
+pub fn save_part(target: &mut dyn CommandTarget, part: Part) -> Value {
     let mut config = serde_json::Map::new();
-    for group in CONFIG_GROUPS {
+    for group in CONFIG_GROUPS.iter().filter(|group| part.holds(group.machine)) {
         if let Some(id) = group.items.iter().find(|id| state(id, target).checked) {
             config.insert(group.key.to_owned(), json!(id));
         }
     }
-    for value in CONFIG_VALUES {
+    for value in CONFIG_VALUES.iter().filter(|value| part.holds(value.machine)) {
         if let Some(current) = current_value(target, value.id) {
             config.insert(value.key.to_owned(), current);
         }
     }
-    for toggle in CONFIG_TOGGLES {
+    for toggle in CONFIG_TOGGLES.iter().filter(|toggle| part.holds(toggle.machine)) {
         config.insert(toggle.key.to_owned(), json!(state(toggle.id, target).checked));
     }
-    serde_json::to_string_pretty(&Value::Object(config)).unwrap()
+    Value::Object(config)
 }
 
 /// Apply the configuration `text` (what it leaves out goes back to the defaults). Only the
@@ -33,10 +58,22 @@ pub fn save(target: &mut dyn CommandTarget) -> String {
 pub fn load(target: &mut dyn CommandTarget, text: &str) -> Result<Vec<String>, CommandError> {
     let config: Value = serde_json::from_str(text)
         .map_err(|e| CommandError::Invalid(format!("configuration: {e}")))?;
+    load_part(target, &config, Part::All)
+}
+
+/// Apply the `part` of `config`, as [`load`] does: the keys of the other part are left as they
+/// are.
+pub fn load_part(
+    target: &mut dyn CommandTarget,
+    config: &Value,
+    part: Part,
+) -> Result<Vec<String>, CommandError> {
     let mut notes = Vec::new();
     // in the order of the specification's `Config` column: the platform first, it sets the CRTC
     // of a CPC+ and the language back
-    for ConfigGroup { key, items, default } in CONFIG_GROUPS {
+    for ConfigGroup { key, items, default, .. } in
+        CONFIG_GROUPS.iter().filter(|group| part.holds(group.machine))
+    {
         let id = match config.get(*key).and_then(Value::as_str) {
             Some(id) if items.contains(&id) => id,
             Some(other) => {
@@ -54,7 +91,7 @@ pub fn load(target: &mut dyn CommandTarget, text: &str) -> Result<Vec<String>, C
             Err(error) => notes.push(format!("{key}: {error}")),
         }
     }
-    for value in CONFIG_VALUES {
+    for value in CONFIG_VALUES.iter().filter(|value| part.holds(value.machine)) {
         let Some(number) = config.get(value.key).and_then(Value::as_f64) else {
             continue;
         };
@@ -72,7 +109,7 @@ pub fn load(target: &mut dyn CommandTarget, text: &str) -> Result<Vec<String>, C
         }
     }
     // the switches: left out, as they are by default; flipped when they are not as the file says
-    for toggle in CONFIG_TOGGLES {
+    for toggle in CONFIG_TOGGLES.iter().filter(|toggle| part.holds(toggle.machine)) {
         let wanted = config
             .get(toggle.key)
             .and_then(Value::as_bool)

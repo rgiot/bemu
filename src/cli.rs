@@ -4,7 +4,8 @@ use bemu::crtc::CrtcType;
 use bemu::display::DisplayMode;
 use bemu::input::{HostLayout, KeyboardMapping};
 use bemu::motherboard::CpcModel;
-use clap::{Parser, ValueEnum};
+use clap::parser::ValueSource;
+use clap::{CommandFactory, FromArgMatches, Parser, ValueEnum};
 
 /// The window backend, `--frontend`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
@@ -474,7 +475,34 @@ pub struct Args {
     /// What the CPC programs into the Dandanator's flash goes back to the file.
     #[arg(long, requires = "dandanator", help_heading = EXPANSIONS)]
     pub dandanator_writable: bool,
+
+    /// The options the command line gave (the others have their default value).
+    #[arg(skip)]
+    given: Vec<String>,
 }
+
+/// The options that set a preference kept from one run to the next, and its key (the `Config`
+/// column of `doc/menu-ui.csv`).
+const PREFERENCES: &[(&str, &str)] = &[
+    ("display", "rendering"),
+    ("curvature", "curvature"),
+    ("afterglow", "afterglow"),
+    ("hhold", "hHold"),
+    ("vhold", "vHold"),
+    ("gpu", "gpu"),
+    ("overlay", "overlay"),
+    ("no_menu", "menuBar"),
+    ("keyboard", "keyboard"),
+    ("host_keyboard_layout", "hostLayout"),
+    ("mute", "mute"),
+    ("save_discs", "writeDiscs"),
+    ("watch", "watchFiles"),
+    ("record_live", "recordLive"),
+    ("debug_server", "debugServer"),
+    ("debug_paused", "debugServer"),
+    ("debug_port", "debugServer"),
+    ("debug_port", "debugPort"),
+];
 
 const AFTER_HELP: &str = "\
 With --console (and no --screenshot, --record or --debug-server), drops into the interactive
@@ -580,8 +608,37 @@ impl Args {
     }
 }
 
+impl Args {
+    /// The command line `line`, and which of its options were given.
+    fn parsed<I, T>(line: I) -> Result<Self, clap::Error>
+    where
+        I: IntoIterator<Item = T>,
+        T: Into<std::ffi::OsString> + Clone,
+    {
+        let matches = Self::command().try_get_matches_from(line)?;
+        let mut args = Self::from_arg_matches(&matches)?;
+        args.given = matches
+            .ids()
+            .map(|id| id.as_str())
+            .filter(|id| matches.value_source(id) == Some(ValueSource::CommandLine))
+            .map(str::to_owned)
+            .collect();
+        Ok(args)
+    }
+
+    /// The keys of the preferences the command line set: the ones kept from the last run do
+    /// not replace them.
+    pub fn given_preferences(&self) -> Vec<&'static str> {
+        PREFERENCES
+            .iter()
+            .filter(|(option, _)| self.given.iter().any(|given| given == option))
+            .map(|(_, key)| *key)
+            .collect()
+    }
+}
+
 pub fn parse_args() -> Args {
-    let mut args = Args::parse();
+    let mut args = Args::parsed(std::env::args_os()).unwrap_or_else(|e| e.exit());
     if args.list_roms {
         print!("{}", bemu::roms::listing());
         std::process::exit(0);
@@ -720,5 +777,25 @@ mod tests {
         assert_eq!(args.willy_opl3().as_deref(), Some("&FEBC"));
         assert!(Args::try_parse_from(["bemu", "--ddi", "--no-disc"]).is_err());
         assert!(Args::try_parse_from(["bemu", "--ram", "100"]).is_err());
+    }
+
+    /// Only the options given replace the preferences kept: one left to its default does not.
+    #[test]
+    fn the_preferences_given_are_known() {
+        let args = Args::parsed(["bemu", "--dsk", "game.dsk"]).unwrap();
+        assert!(args.given_preferences().is_empty());
+        let args = Args::parsed(["bemu", "--display", "raw", "--hhold", "0", "--mute"]).unwrap();
+        assert_eq!(args.given_preferences(), ["rendering", "hHold", "mute"]);
+        let args = Args::parsed(["bemu", "--debug-port", "7000", "--crt-gpu=false"]).unwrap();
+        assert_eq!(args.given_preferences(), ["gpu", "debugServer", "debugPort"]);
+    }
+
+    /// Every option named as a preference is one of the command line.
+    #[test]
+    fn the_preferences_name_options() {
+        let command = Args::command();
+        for (option, _) in super::PREFERENCES {
+            assert!(command.get_arguments().any(|arg| arg.get_id() == option), "{option}");
+        }
     }
 }

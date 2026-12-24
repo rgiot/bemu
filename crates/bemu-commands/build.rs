@@ -49,6 +49,15 @@ fn shortcut(cell: &str) -> Option<String> {
     (modifiers_ok && key_ok).then(|| chord.to_owned())
 }
 
+/// A `Config` key and whether it is of the machine (`machine.key`: kept with the session, as
+/// the media are) rather than of the host (a preference, kept whatever the start).
+fn machine_key(key: &str) -> (&str, bool) {
+    match key.strip_prefix("machine.") {
+        Some(key) => (key, true),
+        None => (key, false),
+    }
+}
+
 fn main() {
     println!("cargo:rerun-if-changed=../../doc/menu-ui.csv");
     println!("cargo:rerun-if-changed=build.rs");
@@ -62,12 +71,13 @@ fn main() {
     // a `sep` row: a line in its menu before the next item there (the menu's depth: its path)
     let mut separators: Vec<(String, usize)> = Vec::new();
     let mut pending_separator: Option<usize> = None;
-    // the configuration's radio groups (column `Config`: `order:key`, `*` after the default)
-    let mut config_groups: Vec<(usize, String, Vec<String>, Option<String>)> = Vec::new();
+    // the configuration's radio groups (column `Config`: `order:key`, `*` after the default); a
+    // key written `machine.key` is of the machine, the others of the host (see `machine_key`)
+    let mut config_groups: Vec<(usize, String, bool, Vec<String>, Option<String>)> = Vec::new();
     // the configuration's values (an input's `key`)
-    let mut config_values: Vec<(String, String)> = Vec::new();
+    let mut config_values: Vec<(String, bool, String)> = Vec::new();
     // the configuration's switches (a toggle's `key`)
-    let mut config_toggles: Vec<(String, String)> = Vec::new();
+    let mut config_toggles: Vec<(String, bool, String)> = Vec::new();
     // the switches that are on in a configuration that leaves them out (`key*`)
     let mut toggles_on: Vec<String> = Vec::new();
     for row in rows.iter().skip(1) {
@@ -105,7 +115,8 @@ fn main() {
         };
         let config = cell(10);
         if !config.is_empty() && kind == "Kind::Input" {
-            config_values.push((config.to_owned(), id.to_owned()));
+            let (key, machine) = machine_key(config);
+            config_values.push((key.to_owned(), machine, id.to_owned()));
         } else if !config.is_empty() && kind == "Kind::Toggle" {
             let key = match config.strip_suffix('*') {
                 Some(key) => {
@@ -114,7 +125,8 @@ fn main() {
                 }
                 None => config,
             };
-            config_toggles.push((key.to_owned(), id.to_owned()));
+            let (key, machine) = machine_key(key);
+            config_toggles.push((key.to_owned(), machine, id.to_owned()));
         } else if !config.is_empty() {
             assert_eq!(kind, "Kind::Radio", "doc/menu-ui.csv: {id}: only a radio item, an input or a toggle has a Config");
             let (order, key) = config
@@ -127,18 +139,24 @@ fn main() {
                 Some(key) => (key, true),
                 None => (key, false),
             };
+            let (key, machine) = machine_key(key);
             let at = match config_groups.iter().position(|g| g.1 == key) {
                 Some(at) => at,
                 None => {
-                    config_groups.push((order, key.to_owned(), Vec::new(), None));
+                    assert!(
+                        config_groups.iter().all(|g| g.0 != order),
+                        "doc/menu-ui.csv: {id}: the order {order} of {key} is another group's"
+                    );
+                    config_groups.push((order, key.to_owned(), machine, Vec::new(), None));
                     config_groups.len() - 1
                 }
             };
             let group = &mut config_groups[at];
             assert_eq!(group.0, order, "doc/menu-ui.csv: {id}: the order of {key} changes");
-            group.2.push(id.to_owned());
+            assert_eq!(group.2, machine, "doc/menu-ui.csv: {id}: {key} is of the machine or not");
+            group.3.push(id.to_owned());
             if is_default {
-                assert!(group.3.replace(id.to_owned()).is_none(), "doc/menu-ui.csv: {key} has two defaults");
+                assert!(group.4.replace(id.to_owned()).is_none(), "doc/menu-ui.csv: {key} has two defaults");
             }
         }
         let stop = cell(5);
@@ -174,13 +192,13 @@ fn main() {
          pub(crate) static CONFIG_GROUPS: &[ConfigGroup] = &[\n",
     );
     config_groups.sort_by_key(|group| group.0);
-    for (_, key, items, default) in &config_groups {
+    for (_, key, machine, items, default) in &config_groups {
         let default = default
             .as_deref()
             .unwrap_or_else(|| panic!("doc/menu-ui.csv: {key} has no default (a * in Config)"));
         let _ = writeln!(
             out,
-            "    ConfigGroup {{ key: {key:?}, items: &{items:?}, default: {default:?} }},"
+            "    ConfigGroup {{ key: {key:?}, machine: {machine}, items: &{items:?}, default: {default:?} }},"
         );
     }
     out.push_str("];\n");
@@ -188,16 +206,16 @@ fn main() {
         "/// The values a configuration keeps, each set by an input command (its argument).\n\
          pub(crate) static CONFIG_VALUES: &[ConfigValue] = &[\n",
     );
-    for (key, id) in &config_values {
-        let _ = writeln!(out, "    ConfigValue {{ key: {key:?}, id: {id:?} }},");
+    for (key, machine, id) in &config_values {
+        let _ = writeln!(out, "    ConfigValue {{ key: {key:?}, machine: {machine}, id: {id:?} }},");
     }
     out.push_str("];\n");
     out.push_str(
         "/// The switches a configuration keeps, each flipped by a toggle command.\n\
          pub(crate) static CONFIG_TOGGLES: &[ConfigValue] = &[\n",
     );
-    for (key, id) in &config_toggles {
-        let _ = writeln!(out, "    ConfigValue {{ key: {key:?}, id: {id:?} }},");
+    for (key, machine, id) in &config_toggles {
+        let _ = writeln!(out, "    ConfigValue {{ key: {key:?}, machine: {machine}, id: {id:?} }},");
     }
     out.push_str("];\n");
     out.push_str(

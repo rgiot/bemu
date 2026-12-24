@@ -822,6 +822,9 @@ impl Window {
     }
 }
 
+/// How often what changed in the session is written to its file, at most.
+const KEPT_EVERY: std::time::Duration = std::time::Duration::from_secs(1);
+
 /// The settings the command line starts the window with.
 fn settings_of(args: &Args, sound: bool) -> HostSettings {
     let mut settings = HostSettings {
@@ -960,18 +963,33 @@ pub fn run_window(
         gui,
     };
     core.motherboard.watch_io_writes(args.overlay);
-    // the recent files of the last session, under those of the command line
-    if let Some(dir) = bemu::session_store::config_dir() {
-        bemu::session_store::restore_recent(&mut core, &dir);
+    // the preferences of the last run (the display, the sound, the keyboard, the interface...),
+    // but what the command line says itself
+    let config_dir = bemu::session_store::config_dir();
+    let mut notes = Vec::new();
+    if let Some(dir) = &config_dir {
+        let given = args.given_preferences();
+        notes.extend(bemu::session_store::restore_preferences(&mut core, dir, &given));
+        // the recent files of the last session, under those of the command line
+        bemu::session_store::restore_recent(&mut core, dir);
     }
     // no argument: the last session (File > Start with the last session)
-    if std::env::args_os().len() == 1 {
-        if let Some(dir) = bemu::session_store::config_dir() {
-            for note in bemu::session_store::restore(&mut core, &dir) {
-                eprintln!("last session: {note}");
-            }
-        }
+    let no_argument = std::env::args_os().len() == 1;
+    if let (true, Some(dir)) = (no_argument, &config_dir) {
+        notes.extend(bemu::session_store::restore(&mut core, dir));
     }
+    for note in notes {
+        eprintln!("last session: {note}");
+    }
+    // a start with arguments is not the session the next one brings back: its preferences only
+    // are kept
+    let mut keeper = config_dir
+        .as_deref()
+        .map(|dir| bemu::session_store::Keeper::new(dir, no_argument));
+    let mut unkept = false;
+    let mut kept_at = std::time::Instant::now();
+    #[cfg(feature = "gui")]
+    let mut workspace_kept = None;
     // the debugger's windows are windows of the system where the frontend opens several
     #[cfg(feature = "gui")]
     if let Some(gui) = &mut window.gui {
@@ -1085,6 +1103,7 @@ pub fn run_window(
             window.request(request, &mut core, &mut bus);
         }
         let reports: Vec<_> = bus.take_reports().collect();
+        unkept |= !reports.is_empty();
         #[cfg(feature = "gui")]
         let reports = match &mut window.gui {
             Some(gui) => {
@@ -1101,6 +1120,28 @@ pub fn run_window(
             }
         }
         window.apply(&mut core, reloader, args);
+        // what the commands changed is kept as the session goes, not only at its end: a crash
+        // loses a second of it at most
+        if kept_at.elapsed() >= KEPT_EVERY {
+            kept_at = std::time::Instant::now();
+            if std::mem::take(&mut unkept) {
+                if let Some(Err(e)) = keeper.as_mut().map(|keeper| keeper.save(&mut core)) {
+                    eprintln!("cannot keep the session for the next start: {e}");
+                    keeper = None;
+                }
+            }
+            // the windows move without a command
+            #[cfg(feature = "gui")]
+            if let Some(gui) = &window.gui {
+                let workspace = gui.workspace();
+                if workspace_kept.as_ref() != Some(&workspace) {
+                    if let Err(e) = bemu::ui::workspace::save(&workspace) {
+                        eprintln!("cannot keep the windows for the next session: {e}");
+                    }
+                    workspace_kept = Some(workspace);
+                }
+            }
+        }
 
         if let Some(reloader) = reloader {
             reloader.poll(core.motherboard, typist);
@@ -1331,9 +1372,9 @@ pub fn run_window(
             eprintln!("cannot keep the windows for the next session: {e}");
         }
     }
-    // the machine, the display and the media, for the next start with no argument
-    if let Some(dir) = bemu::session_store::config_dir() {
-        if let Err(e) = bemu::session_store::save(&mut core, &dir) {
+    // the preferences, and the machine and the media for the next start with no argument
+    if let Some(keeper) = &mut keeper {
+        if let Err(e) = keeper.finish(&mut core) {
             eprintln!("cannot keep the session for the next start: {e}");
         }
     }

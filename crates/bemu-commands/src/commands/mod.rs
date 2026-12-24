@@ -77,6 +77,8 @@ pub struct CommandSpec {
 pub(crate) struct ConfigGroup {
     /// Its key in the JSON.
     pub key: &'static str,
+    /// Of the machine (kept with the session), not a preference of the host.
+    pub machine: bool,
     /// The commands of its items.
     pub items: &'static [&'static str],
     /// The item a configuration without the key (or File > Machine > Restore) goes back to.
@@ -89,6 +91,8 @@ pub(crate) struct ConfigGroup {
 pub(crate) struct ConfigValue {
     /// Its key in the JSON.
     pub key: &'static str,
+    /// Of the machine (kept with the session), not a preference of the host.
+    pub machine: bool,
     /// The input command that sets it.
     pub id: &'static str,
 }

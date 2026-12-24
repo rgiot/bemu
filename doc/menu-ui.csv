@@ -18,9 +18,9 @@ File,Drive A,,,,,,,sep,,
 File,Drive A,Insert recent disc,,drive-a-insert-recent,,Submenu of the last discs used in drive A,Dynamic list stored in the preferences; one entry = drive-x-select-disc with that path,sub,,
 File,Drive A,Disc of the archive,,drive-a-insert-from-archive,,"Submenu of the disc images in the archive (zip, 7z, tar.gz) the disc of drive A came from, to insert another one","Enabled when the archive holds several disc images (a 3"" and a 3.5"" version, the sides of a game); one entry = drive-a-select-disc with archive#entry",sub,,
 File,Drive A,,,,,,,sep,,
-File,Drive A,Kind,"3""",drive-a-original,,"Drive A is an original CPC 3"" drive",Radio. Default for 664/6128 (drive A),rad,,8:driveA*
-File,Drive A,Kind,"3""5",drive-a-pc,,"Drive A is a double-sided 3.5"" PC drive (80 tracks, FDC side select)",Radio,rad,,8:driveA
-File,Drive A,Kind,gotek,drive-a-gotek,,Drive A is a Gotek (USB floppy emulator),"Radio. Double sided, 84 tracks, instant seek (no head to move or settle)",rad,,8:driveA
+File,Drive A,Kind,"3""",drive-a-original,,"Drive A is an original CPC 3"" drive",Radio. Default for 664/6128 (drive A),rad,,8:machine.driveA*
+File,Drive A,Kind,"3""5",drive-a-pc,,"Drive A is a double-sided 3.5"" PC drive (80 tracks, FDC side select)",Radio,rad,,8:machine.driveA
+File,Drive A,Kind,gotek,drive-a-gotek,,Drive A is a Gotek (USB floppy emulator),"Radio. Double sided, 84 tracks, instant seek (no head to move or settle)",rad,,8:machine.driveA
 File,Drive B,Insert disc image,,drive-b-select-disc,,Select a disc to insert in drive B (open a file browser if no file is provided),"DSK, HFE, zip, or archive.zip#name.dsk. Opens the browser unless a path is given",inp,,
 File,Drive B,New blank disc,,drive-b-new-disc,,Create a new disc in drive B (open a file browser if no file is provided),"Ask for the file to create and the format (DSK / HFE; data 178K, system, 40/80 tracks)",inp,,
 File,Drive B,,,,,,,sep,,
@@ -35,9 +35,9 @@ File,Drive B,,,,,,,sep,,
 File,Drive B,Insert recent disc,,drive-b-insert-recent,,Submenu of the last discs used in drive B,Dynamic list stored in the preferences; one entry = drive-x-select-disc with that path,sub,,
 File,Drive B,Disc of the archive,,drive-b-insert-from-archive,,"Submenu of the disc images in the archive (zip, 7z, tar.gz) the disc of drive B came from, to insert another one","Enabled when the archive holds several disc images (a 3"" and a 3.5"" version, the sides of a game); one entry = drive-b-select-disc with archive#entry",sub,,
 File,Drive B,,,,,,,sep,,
-File,Drive B,Kind,"3""",drive-b-original,,"Drive B is an original CPC 3"" drive",Radio. Default for 664/6128 (drive A),rad,,9:driveB*
-File,Drive B,Kind,"3""5",drive-b-pc,,"Drive B is a double-sided 3.5"" PC drive (80 tracks, FDC side select)",Radio,rad,,9:driveB
-File,Drive B,Kind,gotek,drive-b-gotek,,Drive B is a Gotek (USB floppy emulator),"Radio. Double sided, 84 tracks, instant seek (no head to move or settle)",rad,,9:driveB
+File,Drive B,Kind,"3""",drive-b-original,,"Drive B is an original CPC 3"" drive",Radio. Default for 664/6128 (drive A),rad,,9:machine.driveB*
+File,Drive B,Kind,"3""5",drive-b-pc,,"Drive B is a double-sided 3.5"" PC drive (80 tracks, FDC side select)",Radio,rad,,9:machine.driveB
+File,Drive B,Kind,gotek,drive-b-gotek,,Drive B is a Gotek (USB floppy emulator),"Radio. Double sided, 84 tracks, instant seek (no head to move or settle)",rad,,9:machine.driveB
 File,Swap disc A and B,,,drives-swap,,Exchange the discs of drive A and drive B,Enabled when at least one drive holds a disc,act,,
 File,Write modified discs back automatically,,,discs-save-automatically-toggle,,"Write a disc back to its file when the drive motor stops, when it is replaced and at exit",Checkable; off by default,tog,,
 File,,,,,,,,sep,,
@@ -52,7 +52,7 @@ File,Tape,Rewind,,tape-rewind,,Rewind the tape to its start,,act,,
 File,Tape,Previous block,,tape-block-previous,,"Wind the tape back to the start of the block under the head, or of the one before when the head is at its start","Enable only when the tape has blocks; PLAY stays as it is",act,,
 File,Tape,Next block,,tape-block-next,,Wind the tape to the start of the next block,"Enable only when the tape has blocks; PLAY stays as it is",act,,
 File,Tape,Wind to…,,tape-seek,,"Wind the tape to a position, in seconds from its start (Debug > Chips > Tape: drag its bar)","PLAY stays as it is; enable only when a tape is inserted",inp,,
-File,Tape,Heard on the 464's speaker,,tape-speaker-toggle,,"The tape's sound on the speaker while it runs, under the music: the 464's deck is wired to it through its preamplifier","Checkable; on by default, as on the real machine (it has no such switch); a 464 or a 464 Plus only (their deck is built in): the deck of a 664 or a 6128 is external, it is not heard",tog,,tapeSpeaker*
+File,Tape,Heard on the 464's speaker,,tape-speaker-toggle,,"The tape's sound on the speaker while it runs, under the music: the 464's deck is wired to it through its preamplifier","Checkable; on by default, as on the real machine (it has no such switch); a 464 or a 464 Plus only (their deck is built in): the deck of a 664 or a 6128 is external, it is not heard",tog,,machine.tapeSpeaker*
 File,Albireo,Select USB path,,albireo-select-path,,"Choose the USB key of the Albireo: a folder, or a FAT image (whole or partitioned)",Plugs the Albireo if it is not (see machine-expansion-albireo-toggle),inp,,
 File,Albireo,Eject USB key,,albireo-eject,,"Remove the USB key (the Albireo stays plugged, with no key)",Enable only when a key is selected,act,,
 File,M4,Select SD card folder,,m4-select-folder,,Choose the folder that is the M4's SD card,Plugs the M4 if it is not,inp,,
@@ -97,45 +97,45 @@ File,,,,,,,,sep,,
 File,Exit,,,exit,,Close the emulator,,act,F4 (window close),
 Machine,Reset,,,machine-reset-soft,,"Reset button: reset the CPU / chips, RAM kept",,act,,
 Machine,Power cycle,,,machine-reset-hard,,Switch the machine off and on (RAM cleared),,act,,
-Machine,Speed,Normal,,speed-normal,,"Real time (100 %, 50 Hz)",Radio; default,rad,,13:speed*
-Machine,Speed,Maximum,,speed-max,,"Full speed: as fast as the host can, silent",Radio; F10 toggles between normal and maximum,rad,,13:speed
+Machine,Speed,Normal,,speed-normal,,"Real time (100 %, 50 Hz)",Radio; default,rad,,13:machine.speed*
+Machine,Speed,Maximum,,speed-max,,"Full speed: as fast as the host can, silent",Radio; F10 toggles between normal and maximum,rad,,13:machine.speed
 Machine,Speed,,,,,,,sep,,
-Machine,Speed,25 %,,speed-25,,Run at 25 % of the real speed,Radio; the web library accepts any factor,rad,,13:speed
-Machine,Speed,50 %,,speed-50,,Run at 50 % of the real speed,Radio; the web library accepts any factor,rad,,13:speed
-Machine,Speed,200 %,,speed-200,,Run at 200 % of the real speed,Radio; the web library accepts any factor,rad,,13:speed
-Machine,Speed,400 %,,speed-400,,Run at 400 % of the real speed,Radio; the web library accepts any factor,rad,,13:speed
-Machine,Speed,800 %,,speed-800,,Run at 800 % of the real speed,Radio; the web library accepts any factor,rad,,13:speed
+Machine,Speed,25 %,,speed-25,,Run at 25 % of the real speed,Radio; the web library accepts any factor,rad,,13:machine.speed
+Machine,Speed,50 %,,speed-50,,Run at 50 % of the real speed,Radio; the web library accepts any factor,rad,,13:machine.speed
+Machine,Speed,200 %,,speed-200,,Run at 200 % of the real speed,Radio; the web library accepts any factor,rad,,13:machine.speed
+Machine,Speed,400 %,,speed-400,,Run at 400 % of the real speed,Radio; the web library accepts any factor,rad,,13:machine.speed
+Machine,Speed,800 %,,speed-800,,Run at 800 % of the real speed,Radio; the web library accepts any factor,rad,,13:machine.speed
 Machine,Speed,,,,,,,sep,,
 Machine,Speed,Maximum or normal,,speed-max-toggle,,Switch between the maximum speed and real time,Checked at the maximum speed,tog,F10,
 Machine,,,,,,,,sep,,
-Machine,Platform,Amstrad CPC 464,,machine-platform-cpc464,,Switch to a Amstrad CPC 464,"Radio; the machine restarts, discs / tape stay in, expansions compatible with the model stay plugged. Plus models force CRTC 3 (ASIC)",rad,,1:platform
-Machine,Platform,Amstrad CPC 664,,machine-platform-cpc664,,Switch to a Amstrad CPC 664,Radio,rad,,1:platform
-Machine,Platform,Amstrad CPC 6128,,machine-platform-cpc6128,,Switch to a Amstrad CPC 6128,Radio,rad,,1:platform*
-Machine,Platform,Amstrad 464 Plus,,machine-platform-cpc464plus,,Switch to a Amstrad 464 Plus,Radio,rad,,1:platform
-Machine,Platform,Amstrad 6128 Plus,,machine-platform-cpc6128plus,,Switch to a Amstrad 6128 Plus,Radio,rad,,1:platform
-Machine,Platform,GX4000,,machine-platform-gx4000,,Switch to a GX4000,Radio,rad,,1:platform
-Machine,CRTC,CRTC 0,,machine-crtc-0,,CRTC type 0,Radio; applied without losing the state,rad,,2:crtc*
-Machine,CRTC,CRTC 1A,,machine-crtc-1,,CRTC type 1A (UM6845R),Radio,rad,,2:crtc
-Machine,CRTC,CRTC 1B,,machine-crtc-1b,,"CRTC type 1B (UM6845R that takes R5=#10 in a rupture for dummies as no parity in the C9=R9 test)",Radio,rad,,2:crtc
-Machine,CRTC,CRTC 2,,machine-crtc-2,,CRTC type 2,Radio,rad,,2:crtc
-Machine,CRTC,CRTC 3,,machine-crtc-3,,CRTC type 3,Radio,rad,,2:crtc
-Machine,CRTC,CRTC 4,,machine-crtc-4,,CRTC type 4 (draft stopped at 3; the code accepts 0-4),Radio,rad,,2:crtc
-Machine,Gate Array,40007 / 40008,,machine-ga-40007,,Early Gate Array: palette writes are one pixel ahead,Radio; the code makes the 40007 and 40008 one type,rad,,3:gateArray
-Machine,Gate Array,40010,,machine-ga-40010,,Gate Array 40010 (default),Radio,rad,,3:gateArray*
-Machine,Memory expansion,None,,machine-ram-default,,"Model's own RAM (64K on 464 / 664, 128K on 6128)",Radio; default,rad,,7:ram*
-Machine,Memory expansion,64K total,,machine-ram-64,,"64K of RAM, the extension banked as a 6128's","Radio; the draft had two '???' here, the code accepts 64 … 576 in 64K steps. 4 MB exists in the web library only",rad,,7:ram
-Machine,Memory expansion,128K total,,machine-ram-128,,"128K of RAM, the extension banked as a 6128's",Radio,rad,,7:ram
-Machine,Memory expansion,192K total,,machine-ram-192,,"192K of RAM, the extension banked as a 6128's",Radio,rad,,7:ram
-Machine,Memory expansion,256K total,,machine-ram-256,,"256K of RAM, the extension banked as a 6128's",Radio,rad,,7:ram
-Machine,Memory expansion,320K total,,machine-ram-320,,"320K of RAM, the extension banked as a 6128's",Radio,rad,,7:ram
-Machine,Memory expansion,384K total,,machine-ram-384,,"384K of RAM, the extension banked as a 6128's",Radio,rad,,7:ram
-Machine,Memory expansion,448K total,,machine-ram-448,,"448K of RAM, the extension banked as a 6128's",Radio,rad,,7:ram
-Machine,Memory expansion,512K total,,machine-ram-512,,"512K of RAM, the extension banked as a 6128's",Radio,rad,,7:ram
-Machine,Memory expansion,576K total,,machine-ram-576,,"576K of RAM, the extension banked as a 6128's",Radio,rad,,7:ram
-Machine,Memory expansion,4160K total (4M card),,machine-ram-4160,,"A 4M RAM card (Yarek, RAM7, CPC4MB): 64 banks of 64K on the expansion port",Radio; CSL's memory_exp 4MB,rad,,7:ram
-Machine,Disc interface,Model default,,machine-disc-interface-default,,"Built in on 664 / 6128, none on 464",Radio,rad,,6:discInterface*
-Machine,Disc interface,DDI-1 (AMSDOS),,machine-disc-interface-ddi1,,Add a DDI-1 to a 464,Radio; 464 only,rad,,6:discInterface
-Machine,Disc interface,None,,machine-disc-interface-none,,Remove the disc interface,Radio,rad,,6:discInterface
+Machine,Platform,Amstrad CPC 464,,machine-platform-cpc464,,Switch to a Amstrad CPC 464,"Radio; the machine restarts, discs / tape stay in, expansions compatible with the model stay plugged. Plus models force CRTC 3 (ASIC)",rad,,1:machine.platform
+Machine,Platform,Amstrad CPC 664,,machine-platform-cpc664,,Switch to a Amstrad CPC 664,Radio,rad,,1:machine.platform
+Machine,Platform,Amstrad CPC 6128,,machine-platform-cpc6128,,Switch to a Amstrad CPC 6128,Radio,rad,,1:machine.platform*
+Machine,Platform,Amstrad 464 Plus,,machine-platform-cpc464plus,,Switch to a Amstrad 464 Plus,Radio,rad,,1:machine.platform
+Machine,Platform,Amstrad 6128 Plus,,machine-platform-cpc6128plus,,Switch to a Amstrad 6128 Plus,Radio,rad,,1:machine.platform
+Machine,Platform,GX4000,,machine-platform-gx4000,,Switch to a GX4000,Radio,rad,,1:machine.platform
+Machine,CRTC,CRTC 0,,machine-crtc-0,,CRTC type 0,Radio; applied without losing the state,rad,,2:machine.crtc*
+Machine,CRTC,CRTC 1A,,machine-crtc-1,,CRTC type 1A (UM6845R),Radio,rad,,2:machine.crtc
+Machine,CRTC,CRTC 1B,,machine-crtc-1b,,"CRTC type 1B (UM6845R that takes R5=#10 in a rupture for dummies as no parity in the C9=R9 test)",Radio,rad,,2:machine.crtc
+Machine,CRTC,CRTC 2,,machine-crtc-2,,CRTC type 2,Radio,rad,,2:machine.crtc
+Machine,CRTC,CRTC 3,,machine-crtc-3,,CRTC type 3,Radio,rad,,2:machine.crtc
+Machine,CRTC,CRTC 4,,machine-crtc-4,,CRTC type 4 (draft stopped at 3; the code accepts 0-4),Radio,rad,,2:machine.crtc
+Machine,Gate Array,40007 / 40008,,machine-ga-40007,,Early Gate Array: palette writes are one pixel ahead,Radio; the code makes the 40007 and 40008 one type,rad,,3:machine.gateArray
+Machine,Gate Array,40010,,machine-ga-40010,,Gate Array 40010 (default),Radio,rad,,3:machine.gateArray*
+Machine,Memory expansion,None,,machine-ram-default,,"Model's own RAM (64K on 464 / 664, 128K on 6128)",Radio; default,rad,,7:machine.ram*
+Machine,Memory expansion,64K total,,machine-ram-64,,"64K of RAM, the extension banked as a 6128's","Radio; the draft had two '???' here, the code accepts 64 … 576 in 64K steps. 4 MB exists in the web library only",rad,,7:machine.ram
+Machine,Memory expansion,128K total,,machine-ram-128,,"128K of RAM, the extension banked as a 6128's",Radio,rad,,7:machine.ram
+Machine,Memory expansion,192K total,,machine-ram-192,,"192K of RAM, the extension banked as a 6128's",Radio,rad,,7:machine.ram
+Machine,Memory expansion,256K total,,machine-ram-256,,"256K of RAM, the extension banked as a 6128's",Radio,rad,,7:machine.ram
+Machine,Memory expansion,320K total,,machine-ram-320,,"320K of RAM, the extension banked as a 6128's",Radio,rad,,7:machine.ram
+Machine,Memory expansion,384K total,,machine-ram-384,,"384K of RAM, the extension banked as a 6128's",Radio,rad,,7:machine.ram
+Machine,Memory expansion,448K total,,machine-ram-448,,"448K of RAM, the extension banked as a 6128's",Radio,rad,,7:machine.ram
+Machine,Memory expansion,512K total,,machine-ram-512,,"512K of RAM, the extension banked as a 6128's",Radio,rad,,7:machine.ram
+Machine,Memory expansion,576K total,,machine-ram-576,,"576K of RAM, the extension banked as a 6128's",Radio,rad,,7:machine.ram
+Machine,Memory expansion,4160K total (4M card),,machine-ram-4160,,"A 4M RAM card (Yarek, RAM7, CPC4MB): 64 banks of 64K on the expansion port",Radio; CSL's memory_exp 4MB,rad,,7:machine.ram
+Machine,Disc interface,Model default,,machine-disc-interface-default,,"Built in on 664 / 6128, none on 464",Radio,rad,,6:machine.discInterface*
+Machine,Disc interface,DDI-1 (AMSDOS),,machine-disc-interface-ddi1,,Add a DDI-1 to a 464,Radio; 464 only,rad,,6:machine.discInterface
+Machine,Disc interface,None,,machine-disc-interface-none,,Remove the disc interface,Radio,rad,,6:machine.discInterface
 Machine,ROMs,Load upper ROM in slot…,,rom-load,,Put a 16K ROM file (or an embedded one) in an upper ROM slot 0-255,Asks slot and file,inp,,
 Machine,ROMs,Remove ROM from slot…,,rom-remove,,Empty an upper ROM slot,Asks the slot,inp,,
 Machine,ROMs,,,,,,,sep,,
@@ -146,18 +146,18 @@ Machine,ROMs,RulezCharge,,rom-set-rulezcharge,,"Plug the RulezCharge ROM (slot 5
 Machine,ROMs,,,,,,,sep,,
 Machine,ROMs,List embedded ROMs,,rom-list,,Show the ROMs embedded in the executable,,act,,
 Machine,,,,,,,,sep,,
-Machine,ROM language,English,,machine-language-en,,UK ROMs and QWERTY keyboard,"Radio. Adapts to the platform: on a Plus it chooses the system cartridge of the language, on a 464 or a 6128 its ROMs; a language is disabled on a model there are no ROMs of it for (French: 464, 6128, Plus; Spanish: 6128, Plus; Danish: 6128; the 664 is English only)",rad,,4:language*
-Machine,ROM language,French,,machine-language-fr,,French ROMs and AZERTY keyboard,Radio,rad,,4:language
-Machine,ROM language,Spanish,,machine-language-es,,"Spanish ROMs: QWERTY with ñ, the peseta for the pound","Radio; 6128 and Plus",rad,,4:language
-Machine,ROM language,Danish,,machine-language-dk,,"Danish ROMs: QWERTY with æ, ø, å","Radio; 6128 only",rad,,4:language
-Machine,Brand,Amstrad,,machine-brand-amstrad,,The name shown at start-up (Amstrad); the PPI's brand jumpers,Radio; Amstrad is the default,rad,,5:brand*
-Machine,Brand,Schneider,,machine-brand-schneider,,The name shown at start-up (Schneider); the PPI's brand jumpers,Radio; Amstrad is the default,rad,,5:brand
-Machine,Brand,Awa,,machine-brand-awa,,The name shown at start-up (Awa); the PPI's brand jumpers,Radio; Amstrad is the default,rad,,5:brand
-Machine,Brand,Orion,,machine-brand-orion,,The name shown at start-up (Orion); the PPI's brand jumpers,Radio; Amstrad is the default,rad,,5:brand
-Machine,Brand,Saisho,,machine-brand-saisho,,The name shown at start-up (Saisho); the PPI's brand jumpers,Radio; Amstrad is the default,rad,,5:brand
-Machine,Brand,Solavox,,machine-brand-solavox,,The name shown at start-up (Solavox); the PPI's brand jumpers,Radio; Amstrad is the default,rad,,5:brand
-Machine,Brand,Triumph,,machine-brand-triumph,,The name shown at start-up (Triumph); the PPI's brand jumpers,Radio; Amstrad is the default,rad,,5:brand
-Machine,Brand,ISP,,machine-brand-lsp,,The name shown at start-up (ISP); the PPI's brand jumpers,Radio; Amstrad is the default,rad,,5:brand
+Machine,ROM language,English,,machine-language-en,,UK ROMs and QWERTY keyboard,"Radio. Adapts to the platform: on a Plus it chooses the system cartridge of the language, on a 464 or a 6128 its ROMs; a language is disabled on a model there are no ROMs of it for (French: 464, 6128, Plus; Spanish: 6128, Plus; Danish: 6128; the 664 is English only)",rad,,4:machine.language*
+Machine,ROM language,French,,machine-language-fr,,French ROMs and AZERTY keyboard,Radio,rad,,4:machine.language
+Machine,ROM language,Spanish,,machine-language-es,,"Spanish ROMs: QWERTY with ñ, the peseta for the pound","Radio; 6128 and Plus",rad,,4:machine.language
+Machine,ROM language,Danish,,machine-language-dk,,"Danish ROMs: QWERTY with æ, ø, å","Radio; 6128 only",rad,,4:machine.language
+Machine,Brand,Amstrad,,machine-brand-amstrad,,The name shown at start-up (Amstrad); the PPI's brand jumpers,Radio; Amstrad is the default,rad,,5:machine.brand*
+Machine,Brand,Schneider,,machine-brand-schneider,,The name shown at start-up (Schneider); the PPI's brand jumpers,Radio; Amstrad is the default,rad,,5:machine.brand
+Machine,Brand,Awa,,machine-brand-awa,,The name shown at start-up (Awa); the PPI's brand jumpers,Radio; Amstrad is the default,rad,,5:machine.brand
+Machine,Brand,Orion,,machine-brand-orion,,The name shown at start-up (Orion); the PPI's brand jumpers,Radio; Amstrad is the default,rad,,5:machine.brand
+Machine,Brand,Saisho,,machine-brand-saisho,,The name shown at start-up (Saisho); the PPI's brand jumpers,Radio; Amstrad is the default,rad,,5:machine.brand
+Machine,Brand,Solavox,,machine-brand-solavox,,The name shown at start-up (Solavox); the PPI's brand jumpers,Radio; Amstrad is the default,rad,,5:machine.brand
+Machine,Brand,Triumph,,machine-brand-triumph,,The name shown at start-up (Triumph); the PPI's brand jumpers,Radio; Amstrad is the default,rad,,5:machine.brand
+Machine,Brand,ISP,,machine-brand-lsp,,The name shown at start-up (ISP); the PPI's brand jumpers,Radio; Amstrad is the default,rad,,5:machine.brand
 Machine,Keyboard,Symbolic (types what the host key types),,keyboard-mapping-symbolic,,"A key types the same character on the CPC, whatever the languages",Radio; default,rad,,11:keyboard*
 Machine,Keyboard,Positional (key at the same place),,keyboard-mapping-positional,,"A key presses the CPC key at its place, for games",Radio,rad,,11:keyboard
 Machine,Keyboard,,,,,,,sep,,

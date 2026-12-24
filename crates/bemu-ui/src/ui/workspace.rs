@@ -43,8 +43,10 @@ pub struct Workspace {
 
 pub(crate) use bemu_commands::session_store::config_dir;
 
+const FILE: &str = "workspace.json";
+
 fn path() -> Option<PathBuf> {
-    config_dir().map(|dir| dir.join("workspace.json"))
+    config_dir().map(|dir| dir.join(FILE))
 }
 
 /// The workspace of the last session (`None`: none, or unreadable).
@@ -55,10 +57,9 @@ pub fn load() -> Option<Workspace> {
 
 /// Keep `workspace` for the next session.
 pub fn save(workspace: &Workspace) -> Result<(), String> {
-    let path = path().ok_or("no configuration folder")?;
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    }
+    let dir = config_dir().ok_or("no configuration folder")?;
+    std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let text = serde_json::to_string_pretty(workspace).map_err(|e| e.to_string())?;
-    std::fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))
+    // written aside and renamed, as the session is: a crash never leaves it half written
+    bemu_commands::session_store::write(&dir, FILE, text.as_bytes())
 }
