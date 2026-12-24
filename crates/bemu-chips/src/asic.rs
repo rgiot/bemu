@@ -432,8 +432,12 @@ impl Default for Asic {
             pri: 0,
             splt: 0,
             ssa: 0,
-            // "undefined at reset except that bit 0 will be set to 1"
-            ivr: 0x01,
+            // Arnold V has it "undefined at reset except that bit 0 will be set to 1", but ACE-DL
+            // starts with that bit clear (&F0), and Kevin Thacker noted &FE on the bus after a
+            // reset ("pritest"). Its other bits are left at 0: in interrupt mode 0 the vector is an
+            // instruction, and the Z80 here does not run the ones with an operand (OR n, CP n) in
+            // the program's place; it takes them for a RST &38, which Roudoudou's atboot sees.
+            ivr: 0x00,
             dma: Default::default(),
             dma_interrupts: 0,
             raster_acknowledged: false,
@@ -480,7 +484,6 @@ impl Asic {
     /// V appendix I), the DMA channels stop.
     pub fn reset(&mut self) {
         *self = Self {
-            ivr: self.ivr | 1,
             disc_rom: self.disc_rom,
             ..Self::default()
         };
