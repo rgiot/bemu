@@ -29,8 +29,8 @@ pub fn show(ui: &mut egui::Ui, mb: &Motherboard, bus: &mut CommandBus) {
 fn card_ui(ui: &mut egui::Ui, card: &bemu_ext_multiface::multiface::Multiface2, bus: &mut CommandBus) {
     ui.horizontal(|ui| {
         // the red button
-        let stop = egui::Button::new(egui::RichText::new("STOP").strong().color(egui::Color32::WHITE))
-            .fill(egui::Color32::from_rgb(0xc0, 0x20, 0x20))
+        let stop = egui::Button::new(egui::RichText::new("STOP").strong().color(super::theme::on_fill()))
+            .fill(super::theme::record(ui.visuals()))
             .min_size(egui::vec2(72.0, 40.0));
         let stop = ui
             .add_enabled(!card.is_stopped(), stop)

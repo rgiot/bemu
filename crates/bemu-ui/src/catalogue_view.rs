@@ -432,7 +432,7 @@ impl CatalogueView {
             }
         });
         if !self.key_error.is_empty() {
-            ui.colored_label(ui.visuals().error_fg_color, &self.key_error);
+            crate::ui::widgets::error(ui, &self.key_error);
         }
     }
 
@@ -450,7 +450,7 @@ impl CatalogueView {
             }
         };
         if let Some(error) = &failed {
-            ui.colored_label(ui.visuals().error_fg_color, error);
+            crate::ui::widgets::error(ui, error);
         }
         ui.horizontal(|ui| {
             if ui.add_enabled(number > 0 && !loading, egui::Button::new("Previous")).clicked() {
@@ -520,7 +520,7 @@ impl CatalogueView {
             ui.spinner();
         }
         if let Some(error) = error {
-            ui.colored_label(ui.visuals().error_fg_color, error);
+            crate::ui::widgets::error(ui, error);
         }
         let Some(sheet) = sheet else {
             if !loading && self.selected.is_none() {
@@ -642,7 +642,7 @@ impl CatalogueView {
         if let Some(status) = status {
             let failed = matches!(self.lock().run, Run::Failed(_));
             if failed {
-                ui.colored_label(ui.visuals().error_fg_color, status);
+                crate::ui::widgets::error(ui, status);
             } else {
                 ui.label(status);
             }

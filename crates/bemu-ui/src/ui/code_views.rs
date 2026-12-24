@@ -269,6 +269,7 @@ pub fn memory(
                     let byte = bytes[index];
                     let heat = heats[index];
                     let mut text = super::heat::text(
+                        ui.visuals(),
                         egui::RichText::new(format!("{byte:02X}")).monospace(),
                         heat,
                     );
@@ -303,7 +304,7 @@ pub fn memory(
                             font_id: egui::FontId::monospace(12.0),
                             color: normal,
                             background: if heat > 0.0 {
-                                super::heat::fill(heat)
+                                super::heat::fill(ui.visuals(), heat)
                             } else {
                                 egui::Color32::TRANSPARENT
                             },
@@ -613,12 +614,8 @@ pub fn disassembly(
     let f = bemu_chips::z80::HasValue::value(mb.cpu().reg8(bemu_chips::z80::Reg8::F));
     let visuals = ui.visuals().clone();
     // the PC's row: plain to see (a background, a bar at the left, strong text)
-    let pc_fill = if visuals.dark_mode {
-        egui::Color32::from_rgb(92, 76, 20)
-    } else {
-        egui::Color32::from_rgb(255, 236, 150)
-    };
-    let pc_bar = egui::Color32::from_rgb(240, 180, 0);
+    let pc_fill = super::theme::current_line(&visuals);
+    let pc_bar = super::theme::current_line_bar(&visuals);
     // the list takes the window's width: the instruction column what is left
     let fixed = GUTTER + DOT + ADDRESS + LABEL + BYTES + COST + BRANCH + 7.0 * GAP;
     let width = (ui.available_width() - BAR - GAP).max(fixed + TEXT);
@@ -776,7 +773,7 @@ pub fn disassembly(
         let label_color = if here {
             visuals.strong_text_color()
         } else {
-            egui::Color32::from_rgb(90, 160, 230)
+            super::theme::symbol(&visuals)
         };
         let label = super::marquee::Marquee::new(if labels.is_empty() {
             String::new()

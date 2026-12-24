@@ -171,7 +171,7 @@ impl CompareWindow {
                 }
             });
         if let Some(error) = &self.sides[index].error {
-            ui.colored_label(ui.visuals().error_fg_color, error);
+            super::widgets::error(ui, error);
         }
     }
 
@@ -243,13 +243,14 @@ fn texture(
     let heat = |offset: usize| {
         writes.map(|w| ((1 + w[offset]) as f32).ln() / ((1 + most) as f32).ln())
     };
+    let visuals = ctx.global_style().visuals.clone();
     let pixels: Vec<egui::Color32> = (0..BANK)
         .map(|offset| {
             let written = writes.is_some_and(|w| w[offset] > 0);
             if difference.differs(offset) {
-                super::heat::fill(heat(offset).map_or(1.0, |h| 0.5 + 0.5 * h))
+                super::heat::fill(&visuals, heat(offset).map_or(1.0, |h| 0.5 + 0.5 * h))
             } else if written {
-                super::heat::fill(0.0).gamma_multiply(0.6)
+                super::heat::fill(&visuals, 0.0).gamma_multiply(0.6)
             } else {
                 let shade = 24 + bytes[offset] / 6;
                 egui::Color32::from_gray(shade)
@@ -432,7 +433,7 @@ fn picked_rows(
                 let text = banks.get(bank).map_or("--".to_owned(), |bytes| format!("{:02X}", bytes[at]));
                 let mut text = egui::RichText::new(text).monospace();
                 if difference.is_some_and(|d| d.differs(at)) {
-                    text = text.color(egui::Color32::from_rgb(0xf0, 0x60, 0x50));
+                    text = text.color(super::theme::differs(ui.visuals()));
                 }
                 if at == offset {
                     text = text.underline();

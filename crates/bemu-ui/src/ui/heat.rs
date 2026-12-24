@@ -14,8 +14,8 @@ pub(crate) const MOVES: u64 = 4;
 pub(crate) const LIT_S: f64 = 1.0;
 
 /// The colour of a change, its strength `heat` (1: just changed).
-pub fn fill(heat: f32) -> egui::Color32 {
-    egui::Color32::from_rgb(200, 140, 30).gamma_multiply(0.25 + 0.6 * heat.clamp(0.0, 1.0))
+pub fn fill(visuals: &egui::Visuals, heat: f32) -> egui::Color32 {
+    super::theme::changed(visuals).gamma_multiply(0.25 + 0.6 * heat.clamp(0.0, 1.0))
 }
 
 /// Values watched, and when each last changed.
@@ -143,7 +143,7 @@ pub fn field<R>(ui: &mut egui::Ui, heat: f32, add: impl FnOnce(&mut egui::Ui) ->
     if heat <= 0.0 {
         return add(ui);
     }
-    let fill = fill(heat);
+    let fill = fill(ui.visuals(), heat);
     ui.scope(|ui| {
         let widgets = &mut ui.visuals_mut().widgets;
         widgets.inactive.weak_bg_fill = fill;
@@ -154,9 +154,9 @@ pub fn field<R>(ui: &mut egui::Ui, heat: f32, add: impl FnOnce(&mut egui::Ui) ->
 }
 
 /// A text lit by its heat.
-pub fn text(text: egui::RichText, heat: f32) -> egui::RichText {
+pub fn text(visuals: &egui::Visuals, text: egui::RichText, heat: f32) -> egui::RichText {
     if heat > 0.0 {
-        text.background_color(fill(heat))
+        text.background_color(fill(visuals, heat))
     } else {
         text
     }

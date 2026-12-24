@@ -37,6 +37,7 @@ mod printer;
 mod prompt;
 mod psg;
 mod screen;
+mod theme;
 mod views;
 mod watch;
 pub(crate) mod widgets;

@@ -126,10 +126,10 @@ pub(crate) fn breakpoint_dot(ui: &mut egui::Ui, marked: bool) -> egui::Response 
     let center = rect.center();
     let painter = ui.painter();
     if marked {
-        painter.circle_filled(center, 5.0, egui::Color32::from_rgb(220, 50, 50));
+        painter.circle_filled(center, 5.0, super::theme::breakpoint(ui.visuals()));
     } else {
         let color = if response.hovered() {
-            egui::Color32::from_rgb(220, 50, 50)
+            super::theme::breakpoint(ui.visuals())
         } else {
             ui.visuals().weak_text_color()
         };
@@ -635,18 +635,18 @@ pub(super) fn past_bar(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut 
                 continue;
             }
             drawn = (x, mark.kinds);
-            draw_mark(painter, rect, x, mark.kinds);
+            draw_mark(painter, ui.visuals(), rect, x, mark.kinds);
         }
         for bookmark in &bookmarks {
             let x = x_of(bookmark.t_state);
             painter.add(egui::Shape::convex_polygon(
                 vec![egui::pos2(x, rect.top()), egui::pos2(x + 6.0, rect.top() + 3.0), egui::pos2(x, rect.top() + 6.0)],
-                BOOKMARK_COLOUR,
+                super::theme::bookmark(ui.visuals()),
                 egui::Stroke::NONE,
             ));
             painter.line_segment(
                 [egui::pos2(x, rect.top()), egui::pos2(x, rect.bottom())],
-                egui::Stroke::new(1.0, BOOKMARK_COLOUR),
+                egui::Stroke::new(1.0, super::theme::bookmark(ui.visuals())),
             );
         }
         let pointer = response.hover_pos().or(response.interact_pointer_pos());
@@ -880,9 +880,9 @@ fn picture_texture(ctx: &egui::Context, at: usize, pixels: Vec<u8>) -> egui::Tex
     texture
 }
 
-/// A bookmark's flag on the timeline bar.
+/// A disc written, on the timeline bar.
 #[cfg(feature = "rewind")]
-const BOOKMARK_COLOUR: egui::Color32 = egui::Color32::from_rgb(0xf2, 0xc2, 0x2e);
+const DISC_MARK: egui::Color32 = egui::Color32::from_rgb(0x40, 0x90, 0xf0);
 
 /// The marks, as the timeline bar's tooltip tells them.
 #[cfg(feature = "rewind")]
@@ -898,24 +898,24 @@ const MARK_TEXTS: [(u8, &str); 3] = {
 /// A mark on the timeline bar at `x`: a red line for a stop, an orange tick under for a change,
 /// a blue one over for a disc written.
 #[cfg(feature = "rewind")]
-fn draw_mark(painter: &egui::Painter, rect: egui::Rect, x: f32, kinds: u8) {
+fn draw_mark(painter: &egui::Painter, visuals: &egui::Visuals, rect: egui::Rect, x: f32, kinds: u8) {
     use bemu_commands::debugger::rewind::marks::{DISC, EDIT, STOP};
     if kinds & STOP != 0 {
         painter.line_segment(
             [egui::pos2(x, rect.top()), egui::pos2(x, rect.bottom())],
-            egui::Stroke::new(1.5, egui::Color32::from_rgb(0xe0, 0x40, 0x40)),
+            egui::Stroke::new(1.5, super::theme::breakpoint(visuals)),
         );
     }
     if kinds & EDIT != 0 {
         painter.line_segment(
             [egui::pos2(x, rect.bottom() - 4.0), egui::pos2(x, rect.bottom())],
-            egui::Stroke::new(2.0, egui::Color32::from_rgb(0xf0, 0x90, 0x30)),
+            egui::Stroke::new(2.0, super::theme::changed(visuals)),
         );
     }
     if kinds & DISC != 0 {
         painter.line_segment(
             [egui::pos2(x, rect.top()), egui::pos2(x, rect.top() + 4.0)],
-            egui::Stroke::new(2.0, egui::Color32::from_rgb(0x40, 0x90, 0xf0)),
+            egui::Stroke::new(2.0, DISC_MARK),
         );
     }
 }
@@ -1144,6 +1144,7 @@ pub(super) fn stack(ui: &mut egui::Ui, cx: &mut Cx) {
             let at = sp.wrapping_add(i * 2);
             let word = mb.read_word(at);
             ui.label(super::heat::text(
+                ui.visuals(),
                 egui::RichText::new(format!("&{at:04X}")).monospace(),
                 heat.heat(usize::from(i)),
             ));
@@ -1737,6 +1738,35 @@ pub(super) fn preferences(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &m
         });
 }
 
+/// The drawn joystick's colours: its own (it pictures an object), whatever the visuals.
+mod stick_colours {
+    use egui::Color32;
+
+    pub(super) const CASE: Color32 = Color32::from_rgb(39, 38, 45);
+    pub(super) const RIM: Color32 = Color32::from_rgb(94, 92, 102);
+    /// A direction held, the knob while it is moved, a fire button down.
+    pub(super) const ACCENT: Color32 = Color32::from_rgb(255, 202, 79);
+    pub(super) const KNOB: Color32 = Color32::from_gray(180);
+    pub(super) const SHADOW: Color32 = Color32::BLACK;
+    pub(super) const FIRE: Color32 = Color32::from_rgb(135, 49, 48);
+    pub(super) const FIRE_HOVERED: Color32 = Color32::from_rgb(170, 72, 67);
+    pub(super) const FIRE_TEXT: Color32 = Color32::WHITE;
+}
+
+/// The drawn keyboard's colours, the website's: a dark case, pale keys with a raised edge, a
+/// key held lit.
+mod key_colours {
+    use egui::Color32;
+
+    pub(super) const CASE: Color32 = Color32::from_rgb(32, 22, 36);
+    pub(super) const KEY: Color32 = Color32::from_rgb(207, 205, 199);
+    pub(super) const EDGE: Color32 = Color32::from_rgb(141, 139, 134);
+    pub(super) const RIM: Color32 = Color32::from_rgb(242, 240, 234);
+    pub(super) const TEXT: Color32 = Color32::from_rgb(38, 38, 38);
+    pub(super) const LIT: Color32 = Color32::from_rgb(255, 242, 122);
+    pub(super) const HOVERED: Color32 = Color32::from_rgb(224, 222, 216);
+}
+
 fn joystick_direction(offset: egui::Vec2, dead_zone: f32) -> (i8, i8) {
     if offset.length() <= dead_zone {
         return (0, 0);
@@ -1804,9 +1834,7 @@ fn joystick_controls(ui: &mut egui::Ui, capture_id: egui::Id) -> JoystickState {
         stick.fire[1] = active && secondary_down;
 
         let painter = ui.painter();
-        let case = egui::Color32::from_rgb(39, 38, 45);
-        let rim = egui::Color32::from_rgb(94, 92, 102);
-        let accent = egui::Color32::from_rgb(255, 202, 79);
+        let (case, rim, accent) = (stick_colours::CASE, stick_colours::RIM, stick_colours::ACCENT);
         painter.circle_filled(center, radius, case);
         painter.circle_stroke(center, radius, egui::Stroke::new(3.0_f32, rim));
         painter.circle_stroke(center, dead_zone, egui::Stroke::new(1.0_f32, rim));
@@ -1831,14 +1859,14 @@ fn joystick_controls(ui: &mut egui::Ui, capture_id: egui::Id) -> JoystickState {
             offset
         };
         let knob = center + knob_offset;
-        painter.circle_filled(knob + egui::vec2(0.0, 3.0), 24.0, egui::Color32::BLACK);
+        painter.circle_filled(knob + egui::vec2(0.0, 3.0), 24.0, stick_colours::SHADOW);
         painter.circle_filled(
             knob,
             24.0,
             if active {
                 accent
             } else {
-                egui::Color32::from_gray(180)
+                stick_colours::KNOB
             },
         );
         painter.circle_stroke(knob, 24.0, egui::Stroke::new(2.0_f32, rim));
@@ -1865,9 +1893,9 @@ fn joystick_controls(ui: &mut egui::Ui, capture_id: egui::Id) -> JoystickState {
                     if *pressed {
                         accent
                     } else if response.hovered() {
-                        egui::Color32::from_rgb(170, 72, 67)
+                        stick_colours::FIRE_HOVERED
                     } else {
-                        egui::Color32::from_rgb(135, 49, 48)
+                        stick_colours::FIRE
                     },
                 );
                 painter.text(
@@ -1875,7 +1903,7 @@ fn joystick_controls(ui: &mut egui::Ui, capture_id: egui::Id) -> JoystickState {
                     egui::Align2::CENTER_CENTER,
                     format!("FIRE {}", index + 1),
                     egui::FontId::proportional(15.0),
-                    if *pressed { case } else { egui::Color32::WHITE },
+                    if *pressed { case } else { stick_colours::FIRE_TEXT },
                 );
             }
         });
@@ -2068,13 +2096,7 @@ fn keyboard_view(
     let (rect, _response) = ui.allocate_exact_size(board_size, egui::Sense::hover());
     let painter = ui.painter();
 
-    // Match the website's dark case, pale keys, raised key edges and active-key colour.
-    let case = egui::Color32::from_rgb(32, 22, 36);
-    let key_bg = egui::Color32::from_rgb(207, 205, 199);
-    let key_edge = egui::Color32::from_rgb(141, 139, 134);
-    let key_text = egui::Color32::from_rgb(38, 38, 38);
-    let key_lit = egui::Color32::from_rgb(255, 242, 122);
-    let key_hover = egui::Color32::from_rgb(224, 222, 216);
+    use key_colours::{CASE as case, EDGE as key_edge, HOVERED as key_hover, KEY as key_bg, LIT as key_lit, TEXT as key_text};
     painter.rect_filled(rect, egui::CornerRadius::same(8), case);
 
     if *shift_latched {
@@ -2105,7 +2127,7 @@ fn keyboard_view(
             painter.rect_stroke(
                 key_rect,
                 egui::CornerRadius::same(3),
-                egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(242, 240, 234)),
+                egui::Stroke::new(1.0_f32, key_colours::RIM),
                 egui::epaint::StrokeKind::Inside,
             );
 
@@ -2367,9 +2389,9 @@ mod joystick_tests {
             .iter()
             .filter_map(|shape| match &shape.shape {
                 egui::Shape::Rect(rect)
-                    if rect.fill == egui::Color32::from_rgb(135, 49, 48)
-                        || rect.fill == egui::Color32::from_rgb(170, 72, 67)
-                        || rect.fill == egui::Color32::from_rgb(255, 202, 79) =>
+                    if rect.fill == stick_colours::FIRE
+                        || rect.fill == stick_colours::FIRE_HOVERED
+                        || rect.fill == stick_colours::ACCENT =>
                 {
                     assert!(shape.clip_rect.contains(rect.rect.min));
                     assert!(shape.clip_rect.contains(rect.rect.max));

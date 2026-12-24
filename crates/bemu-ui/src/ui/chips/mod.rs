@@ -5,6 +5,7 @@
 use bemu_commands::commands::{Arg, Command, CommandBus};
 use bemu_chips::ga::RgbLevels;
 use bemu_core::motherboard::Motherboard;
+use crate::ui::theme;
 
 /// A colour of the CPC's levels (0-100 each).
 pub(crate) fn rgb_color(levels: RgbLevels) -> egui::Color32 {

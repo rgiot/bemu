@@ -10,6 +10,7 @@
 use std::hash::{Hash, Hasher};
 
 use super::*;
+use crate::ui::theme::sector;
 use bemu_media::disc_image::{flag, DiscImage, Sector, Track};
 use bemu_chips::fdc::FdcDrive;
 
@@ -64,18 +65,16 @@ impl Kind {
         }
     }
 
-    /// The colours are Okabe and Ito's, told apart by the colour-blind: no red against green.
+    /// Its colour, the disc editor's too (see [`sector`]).
     pub(super) fn colour(self) -> egui::Color32 {
-        use egui::Color32 as C;
         match self {
-            Self::Data => C::from_rgb(0, 158, 115),
-            Self::Deleted => C::from_rgb(204, 121, 167),
-            Self::IdCrcError => C::from_rgb(240, 228, 66),
-            Self::CrcError => C::from_rgb(230, 159, 0),
-            Self::Weak => C::from_rgb(213, 94, 0),
-            // a missing part is pale, as the holes in Steil's block view are white
-            Self::NoData => C::from_rgb(205, 205, 205),
-            Self::OtherTrack => C::from_rgb(0, 114, 178),
+            Self::Data => sector::DATA,
+            Self::Deleted => sector::DELETED,
+            Self::IdCrcError => sector::ID_ERROR,
+            Self::CrcError => sector::DATA_ERROR,
+            Self::Weak => sector::WEAK,
+            Self::NoData => sector::NO_DATA,
+            Self::OtherTrack => sector::OTHER_TRACK,
         }
     }
 
@@ -92,7 +91,7 @@ impl Kind {
     }
 }
 
-pub(super) const ID_COLOUR: egui::Color32 = egui::Color32::from_rgb(86, 180, 233);
+pub(super) const ID_COLOUR: egui::Color32 = sector::ID;
 const SURFACE: egui::Color32 = egui::Color32::from_rgb(38, 34, 30);
 const UNFORMATTED: egui::Color32 = egui::Color32::from_rgb(24, 22, 20);
 

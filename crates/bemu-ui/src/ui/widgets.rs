@@ -143,6 +143,16 @@ pub(crate) fn goto_buttons(ui: &mut egui::Ui, mb: &bemu_core::motherboard::Mothe
     chosen
 }
 
+/// What went wrong, in the error colour.
+pub(crate) fn error(ui: &mut egui::Ui, text: impl Into<egui::RichText>) -> egui::Response {
+    ui.colored_label(ui.visuals().error_fg_color, text)
+}
+
+/// What to mind, in the warning colour.
+pub(crate) fn warning(ui: &mut egui::Ui, text: impl Into<egui::RichText>) -> egui::Response {
+    ui.colored_label(ui.visuals().warn_fg_color, text)
+}
+
 /// A separator that takes no width: in a column, a line across what is shown of the window
 /// (the window is sized to its content: a `ui.separator()` would take the window's whole width
 /// and keep it from ever getting narrower); in a row, the usual one. In a column narrower than

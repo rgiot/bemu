@@ -124,8 +124,7 @@ fn short_name(name: &str) -> String {
 pub(crate) fn status_bar(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut CommandBus) {
     let mb = target.motherboard();
     let settings = target.settings();
-    const GREEN: egui::Color32 = egui::Color32::from_rgb(60, 220, 90);
-    const RED: egui::Color32 = egui::Color32::from_rgb(230, 60, 60);
+    let (green, red) = (theme::led_on(ui.visuals()), theme::led_rec(ui.visuals()));
     let no_files: &[String] = &[];
     ui.horizontal(|ui| {
         // The right side first (the media, the speed, the monitor: what changes while the machine
@@ -144,7 +143,7 @@ pub(crate) fn status_bar(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mu
             let motor = mb.ppi().get_data_c_from_pins() & 0x10 != 0;
             if let Some(recorder) = mb.tape_recorder() {
                 ui.label(format!("REC {:.1} s", recorder.seconds()));
-                led(ui, motor, RED);
+                led(ui, motor, red);
             }
             let deck = mb.tape_deck();
             let text = match deck {
@@ -226,7 +225,7 @@ pub(crate) fn status_bar(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mu
                     }
                 }
             }
-            led(ui, motor && deck.is_some_and(|deck| deck.playing()), GREEN)
+            led(ui, motor && deck.is_some_and(|deck| deck.playing()), green)
                 .on_hover_text("lit while the tape runs: PLAY down and the motor on");
             crate::ui::widgets::rule(ui);
             drive_leds(ui, target, bus, narrow);
@@ -528,7 +527,7 @@ fn joystick_part(
 ) {
     use bemu_input::joystick::JoystickSource;
     use bemu_input::keyboard::CpcKey;
-    const GREEN: egui::Color32 = egui::Color32::from_rgb(60, 220, 90);
+    let green = theme::led_on(ui.visuals());
     let keyboard = target.motherboard().keyboard();
     let source = |source: JoystickSource| match source {
         JoystickSource::None => "–",
@@ -585,7 +584,7 @@ fn joystick_part(
         run(bus, "joystick-simulated-window");
     }
     part_menu(&response, |ui| items(ui, &["Machine", "Joystick"], target, bus));
-    led(ui, !held.is_empty(), GREEN).on_hover_text("lit while a direction or a fire button is held");
+    led(ui, !held.is_empty(), green).on_hover_text("lit while a direction or a fire button is held");
 }
 
 /// The frames whose picture was not made, a second, the machine too slow for real time (Video >
@@ -662,7 +661,7 @@ fn typing_part(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut CommandB
 /// each said while it runs, with a red light; a click to stop it.
 fn recordings(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut CommandBus) {
     use bemu_commands::commands::Recording;
-    const RED: egui::Color32 = egui::Color32::from_rgb(230, 60, 60);
+    let red = theme::led_rec(ui.visuals());
     for (recording, name, id) in [
         (Recording::Wav, "WAV", "wav-start"),
         (Recording::Ym, "YM", "ym-start"),
@@ -679,7 +678,7 @@ fn recordings(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut CommandBu
         // blinking, once a second
         let lit = ui.input(|i| i.time) % 1.0 < 0.6;
         ui.ctx().request_repaint_after(std::time::Duration::from_millis(200));
-        led(ui, lit, RED);
+        led(ui, lit, red);
     }
 }
 
@@ -726,7 +725,7 @@ fn monitor_part(
 /// back the machine can go; a click for the steps back, and to stop keeping it.
 #[cfg(feature = "rewind")]
 fn past_indicator(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut CommandBus) {
-    const AMBER: egui::Color32 = egui::Color32::from_rgb(240, 170, 40);
+    let amber = theme::bookmark(ui.visuals());
     let Some(timeline) = target.debugger().and_then(|d| d.rewind()) else { return };
     let now = target.motherboard().t_state_counter().value();
     let back = timeline.oldest_t_state().map_or(0, |oldest| now.saturating_sub(oldest));
@@ -741,7 +740,7 @@ fn past_indicator(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut Comma
     let text = part(ui, state, false, 160.0);
     let side = ui.text_style_height(&egui::TextStyle::Body);
     let (rect, icon) = ui.allocate_exact_size(egui::vec2(side, side), egui::Sense::click());
-    crate::ui::widgets::paint_icon(ui.painter(), rect.shrink(1.0), crate::ui::widgets::Icon::Past, AMBER);
+    crate::ui::widgets::paint_icon(ui.painter(), rect.shrink(1.0), crate::ui::widgets::Icon::Past, amber);
     let replaying = if timeline.replays() {
         " The machine is in its past: a run replays the future kept (the keys as they were \
          pressed), until it reaches the present; a change made to the machine starts another \
@@ -813,7 +812,7 @@ fn measured_speed(ui: &egui::Ui, mb: &bemu_core::motherboard::Motherboard, runni
 fn drive_leds(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut CommandBus, narrow: bool) {
     let name_width = if narrow { 130.0 } else { 260.0 };
     use bemu_chips::fdc::FdcDrive;
-    const GREEN: egui::Color32 = egui::Color32::from_rgb(60, 220, 90);
+    let green = theme::led_on(ui.visuals());
     /// How long the LED blinks after a step.
     const BLINK_S: f64 = 0.25;
     let mb = target.motherboard();
@@ -882,7 +881,7 @@ fn drive_leds(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut CommandBu
         // that the bar does not move as the head does
         ui.add(egui::Label::new(egui::RichText::new(format!("{track:02}")).monospace().weak()).selectable(false))
             .on_hover_text("the track under the head");
-        led(ui, lit, GREEN).on_hover_text(if stepping {
+        led(ui, lit, green).on_hover_text(if stepping {
             "the head changes track"
         } else if motor {
             "the motor turns"

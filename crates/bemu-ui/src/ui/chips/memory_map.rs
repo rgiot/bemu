@@ -38,9 +38,9 @@ pub(crate) fn memory_map(ui: &mut egui::Ui, mb: &Motherboard) {
                 let bank = bank as u16;
                 let paged = !read.is_empty() || !written.is_empty();
                 let fill = if !read.is_empty() {
-                    egui::Color32::from_rgb(60, 150, 70)
+                    theme::ram(ui.visuals())
                 } else if !written.is_empty() {
-                    egui::Color32::from_rgb(40, 90, 50)
+                    theme::ram_written(ui.visuals())
                 } else {
                     ui.visuals().extreme_bg_color
                 };
@@ -67,7 +67,7 @@ pub(crate) fn memory_map(ui: &mut egui::Ui, mb: &Motherboard) {
                     crate::ui::paging::bank_name(bank),
                     egui::FontId::proportional(12.0),
                     if paged {
-                        egui::Color32::WHITE
+                        theme::on_fill()
                     } else {
                         ui.visuals().weak_text_color()
                     },
@@ -78,7 +78,7 @@ pub(crate) fn memory_map(ui: &mut egui::Ui, mb: &Motherboard) {
                         egui::Align2::CENTER_BOTTOM,
                         at(if read.is_empty() { written } else { read }),
                         egui::FontId::monospace(10.0),
-                        egui::Color32::WHITE,
+                        theme::on_fill(),
                     );
                 }
                 response
@@ -114,7 +114,7 @@ pub(crate) fn memory_map(ui: &mut egui::Ui, mb: &Motherboard) {
                     let fill = if role.is_empty() {
                         ui.visuals().extreme_bg_color
                     } else {
-                        egui::Color32::from_rgb(200, 70, 50)
+                        theme::rom(ui.visuals())
                     };
                     let (rect, response) =
                         ui.allocate_exact_size(egui::vec2(34.0, 20.0), egui::Sense::hover());
@@ -127,7 +127,7 @@ pub(crate) fn memory_map(ui: &mut egui::Ui, mb: &Motherboard) {
                         if role.is_empty() {
                             ui.visuals().weak_text_color()
                         } else {
-                            egui::Color32::WHITE
+                            theme::on_fill()
                         },
                     );
                     // (its name is read when it is asked: not 32 pages a frame)

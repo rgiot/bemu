@@ -59,6 +59,7 @@ fn ga_inks(ui: &mut egui::Ui, mb: &Motherboard, bus: &mut CommandBus) {
                     };
                     // the pen number lit when its ink changed lately
                     ui.label(crate::ui::heat::text(
+                        ui.visuals(),
                         egui::RichText::new(label).small(),
                         heat.heat(index),
                     ));

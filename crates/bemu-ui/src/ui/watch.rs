@@ -211,7 +211,7 @@ impl ViewWindow for WatchWindow {
             }
         });
         if let Some(error) = &self.error {
-            ui.colored_label(ui.visuals().error_fg_color, error);
+            super::widgets::error(ui, error);
         }
         if self.watches.is_empty() {
             ui.weak("Nothing watched: add an address, a symbol or an expression.");
@@ -265,6 +265,7 @@ impl ViewWindow for WatchWindow {
                     _ => format!("&{value:04X}  {value:>5}"),
                 };
                 ui.label(super::heat::text(
+                    ui.visuals(),
                     egui::RichText::new(shown).monospace(),
                     heat,
                 ));
@@ -315,7 +316,7 @@ impl ViewWindow for WatchWindow {
                         ui.weak("");
                     }
                     Err(e) => {
-                        ui.colored_label(ui.visuals().error_fg_color, e);
+                        super::widgets::error(ui, e);
                         ui.weak("");
                     }
                 }

@@ -199,7 +199,7 @@ fn registers(ui: &mut egui::Ui, psg: &bemu_chips::psg::Psg, memory: &Memory) {
                     let lit = heat > 0.0;
                     let visuals = ui.visuals().clone();
                     let fill = if lit {
-                        super::heat::fill(heat)
+                        super::heat::fill(&visuals, heat)
                     } else {
                         visuals.extreme_bg_color
                     };

@@ -431,7 +431,7 @@ pub fn show(
         }
         if let Some((error, text)) = &manager.message {
             if *error {
-                ui.colored_label(ui.visuals().error_fg_color, text);
+                super::widgets::error(ui, text);
             } else {
                 ui.weak(text);
             }

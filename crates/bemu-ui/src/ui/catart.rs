@@ -87,7 +87,7 @@ impl CatArt {
         match &self.picture {
             None => {}
             Some(Err(error)) => {
-                ui.colored_label(ui.visuals().error_fg_color, error);
+                super::widgets::error(ui, error);
             }
             Some(Ok(texture)) => {
                 // a row of the picture is a scanline: twice as tall as a pixel is wide

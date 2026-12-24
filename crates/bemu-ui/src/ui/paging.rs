@@ -133,9 +133,9 @@ pub(crate) fn cartridge_page_name(mb: &Motherboard, page: u8) -> String {
 /// The map of a paging: what each 16K block reads (ROM red, RAM green) and, under a ROM, the RAM
 /// a write reaches; the RAM's value and the registers under it.
 pub fn map(ui: &mut egui::Ui, mb: &Motherboard, paging: &Paging) {
-    const ROM: egui::Color32 = egui::Color32::from_rgb(200, 70, 50);
-    const RAM: egui::Color32 = egui::Color32::from_rgb(60, 150, 70);
-    const REGISTERS: egui::Color32 = egui::Color32::from_rgb(130, 80, 190);
+    let rom = super::theme::rom(ui.visuals());
+    let ram = super::theme::ram(ui.visuals());
+    let registers = super::theme::asic(ui.visuals());
     // the map: what each block reads (ROM red, RAM green) and, when they differ, where
     // writes go (a second cell); a block that reads and writes the same RAM has one cell
     // as wide as both
@@ -149,7 +149,7 @@ pub fn map(ui: &mut egui::Ui, mb: &Motherboard, paging: &Paging) {
             egui::Align2::LEFT_CENTER,
             text,
             egui::FontId::proportional(13.0),
-            egui::Color32::WHITE,
+            super::theme::on_fill(),
         );
     };
     ui.horizontal(|ui| {
@@ -164,19 +164,19 @@ pub fn map(ui: &mut egui::Ui, mb: &Motherboard, paging: &Paging) {
             ui.monospace(format!("&{:04X}", block * 0x4000));
             let source = paging.source(mb, block);
             match source {
-                Source::Ram(bank) => cell(ui, bank_name(bank), RAM, 2.0 * CELL + GAP),
+                Source::Ram(bank) => cell(ui, bank_name(bank), ram, 2.0 * CELL + GAP),
                 // reads and writes the registers (the RAM where none answers)
-                Source::Registers => cell(ui, "ASIC regs".to_owned(), REGISTERS, 2.0 * CELL + GAP),
+                Source::Registers => cell(ui, "ASIC regs".to_owned(), registers, 2.0 * CELL + GAP),
                 _ => {
                     let text = match source {
                         Source::UpperRom(slot) => format!("ROM {slot}"),
                         Source::Cartridge(page) => cartridge_page_name(mb, page),
                         _ => "Firmware".to_owned(),
                     };
-                    cell(ui, text, ROM, CELL);
+                    cell(ui, text, rom, CELL);
                     // under a ROM, writes go to RAM
                     let bank = paging.write_bank(mb, block);
-                    cell(ui, bank_name(bank), RAM, CELL);
+                    cell(ui, bank_name(bank), ram, CELL);
                 }
             }
         });

@@ -29,6 +29,7 @@ pub fn asic(ui: &mut egui::Ui, mb: &Motherboard, bus: &mut CommandBus) {
                     };
                     // lit when its colour changed lately
                     ui.label(crate::ui::heat::text(
+                        ui.visuals(),
                         egui::RichText::new(label).small(),
                         heat.heat(index),
                     ));

@@ -19,6 +19,7 @@ use serde_json::{json, Value};
 
 use super::catart::{CatArt, RomFont};
 use super::files::FileBrowser;
+use super::theme;
 use super::views::push;
 use super::window::{Cx, ViewWindow};
 
@@ -1011,13 +1012,13 @@ impl DiscWindow {
             let flags = SectorEdit::of(s);
             ui.horizontal(|ui| {
                 if flags.deleted {
-                    ui.colored_label(egui::Color32::from_rgb(230, 160, 40), "Deleted data");
+                    ui.colored_label(theme::legible(ui.visuals(), theme::sector::DELETED), "Deleted data");
                 }
                 if flags.id_error {
-                    ui.colored_label(egui::Color32::from_rgb(230, 80, 60), "Data error in ID");
+                    ui.colored_label(theme::legible(ui.visuals(), theme::sector::ID_ERROR), "Data error in ID");
                 }
                 if flags.data_error {
-                    ui.colored_label(egui::Color32::from_rgb(230, 80, 60), "Data error in data");
+                    ui.colored_label(theme::legible(ui.visuals(), theme::sector::DATA_ERROR), "Data error in data");
                 }
             });
         }

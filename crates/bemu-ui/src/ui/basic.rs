@@ -258,7 +258,7 @@ impl ViewWindow for BasicWindow {
         let lines = match self.program.refresh(mb) {
             Ok(lines) => lines.clone(),
             Err(error) => {
-                ui.colored_label(ui.visuals().error_fg_color, format!("The program cannot be read: {error}"));
+                super::widgets::error(ui, format!("The program cannot be read: {error}"));
                 return;
             }
         };
@@ -271,7 +271,7 @@ impl ViewWindow for BasicWindow {
                 "No BASIC program is running: BASIC is in direct mode (its prompt). The program in memory is listed below; \
                  a breakpoint or a step set here takes effect once it runs."
             };
-            ui.colored_label(ui.visuals().warn_fg_color, what);
+            super::widgets::warning(ui, what);
         }
 
         // the summary
@@ -536,7 +536,7 @@ impl ViewWindow for BasicWindow {
                                             ..Default::default()
                                         };
                                         if let Some(light) = light {
-                                            let (background, color) = light.colors(ui.visuals().dark_mode);
+                                            let (background, color) = light.colors(ui.visuals());
                                             format.background = background;
                                             format.color = color;
                                         }
@@ -611,7 +611,7 @@ impl ViewWindow for BasicWindow {
                             }
                             // run or with a breakpoint (the pointer lights the bytes only)
                             if let Some(light) = statement_light(is_current, has_bp, false) {
-                                let (background, color) = light.colors(ui.visuals().dark_mode);
+                                let (background, color) = light.colors(ui.visuals());
                                 text = text.background_color(background).color(color);
                             }
                             let response = ui
@@ -735,12 +735,12 @@ fn statement_light(current: bool, breakpoint: bool, hovered: bool) -> Option<Sta
 
 impl StatementLight {
     /// Its background and text colours.
-    fn colors(self, dark: bool) -> (egui::Color32, egui::Color32) {
+    fn colors(self, visuals: &egui::Visuals) -> (egui::Color32, egui::Color32) {
+        use super::theme;
         match self {
-            Self::Current => (egui::Color32::from_rgb(250, 220, 90), egui::Color32::BLACK),
-            Self::Breakpoint => (egui::Color32::from_rgb(220, 50, 50), egui::Color32::WHITE),
-            Self::Hovered if dark => (egui::Color32::from_gray(80), egui::Color32::WHITE),
-            Self::Hovered => (egui::Color32::from_gray(200), egui::Color32::BLACK),
+            Self::Current => (theme::current_line(visuals), visuals.strong_text_color()),
+            Self::Breakpoint => (theme::breakpoint(visuals), theme::on_fill()),
+            Self::Hovered => (visuals.widgets.hovered.weak_bg_fill, visuals.strong_text_color()),
         }
     }
 }
@@ -1098,9 +1098,10 @@ impl ViewWindow for BasicVariablesWindow {
         let no_heat = self.no_heat;
         let heat = |name: &str| if no_heat { 0.0 } else { changes.heat(name) };
         // lit: in the strong colour, to be read on the fill
+        let visuals = ui.visuals().clone();
         let lit = |text: String, heat: f32| {
             let text = egui::RichText::new(text).monospace();
-            super::heat::text(if heat > 0.0 { text.strong() } else { text }, heat)
+            super::heat::text(&visuals, if heat > 0.0 { text.strong() } else { text }, heat)
         };
         super::widgets::rule(ui);
         let filter = self.filter.trim().to_lowercase();

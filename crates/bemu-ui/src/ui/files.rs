@@ -180,7 +180,7 @@ impl FileBrowser {
             }
         });
         if let Some(error) = &self.error {
-            ui.colored_label(ui.visuals().error_fg_color, error);
+            super::widgets::error(ui, error);
         }
         let mut enter = None;
         let mut picked = None;
@@ -261,7 +261,7 @@ impl FileBrowser {
         if let Some(path) = self.replace.clone() {
             ui.horizontal(|ui| {
                 let name = path.file_name().unwrap_or_default().to_string_lossy();
-                ui.colored_label(ui.visuals().warn_fg_color, format!("Replace {name}?"));
+                super::widgets::warning(ui, format!("Replace {name}?"));
                 if ui.button("Replace").clicked() {
                     chosen = Some(path.clone());
                     self.replace = None;

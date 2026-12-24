@@ -206,7 +206,7 @@ pub fn show(ui: &mut egui::Ui, mb: &Motherboard, state: &mut ScreenState) {
     ) {
         Ok(matrix) => matrix,
         Err(error) => {
-            ui.colored_label(ui.visuals().error_fg_color, error);
+            super::widgets::error(ui, error);
             state.drawn = None;
             return;
         }
