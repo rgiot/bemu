@@ -21,6 +21,8 @@
 
 use bemu_chips::asic::Cartridge;
 use bemu_chips::cartridge_port::{CartridgeAnswer, CartridgeDevice};
+use bemu_media::card_folder::{components, has_extension, list, path_of};
+pub use bemu_media::card_folder::Entry;
 use std::path::{Path, PathBuf};
 
 /// The pages a byte is read in, one after the other.
@@ -57,21 +59,8 @@ const MORE_AFTER: u8 = 1 << 0;
 const MORE_BEFORE: u8 = 1 << 1;
 const HAS_PARENT: u8 = 1 << 2;
 
-/// A file or a folder of the card.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Entry {
-    pub name: String,
-    pub folder: bool,
-    /// Its size in bytes (0 for a folder).
-    pub size: u32,
-}
-
-impl Entry {
-    /// A cartridge, by its name.
-    pub fn is_cartridge(&self) -> bool {
-        !self.folder && has_extension(&self.name, &["cpr", "bin"])
-    }
-}
+/// The files the cartridge loads.
+pub const CARTRIDGES: &[&str] = &["cpr", "bin"];
 
 /// The card's folder with the slots.
 pub const SLOTS_FOLDER: &str = "_C4CPC";
@@ -271,9 +260,7 @@ impl C4Cpc {
     }
 
     fn path(&self, folder: &[String]) -> PathBuf {
-        folder
-            .iter()
-            .fold(self.card.clone(), |path, name| path.join(name))
+        path_of(&self.card, folder)
     }
 
     /// What a folder of the card holds, given from the card's root (`/_C4CPC/F/Games`): its
@@ -563,48 +550,6 @@ impl CartridgeDevice for C4Cpc {
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
     }
-}
-
-fn has_extension(name: &str, extensions: &[&str]) -> bool {
-    Path::new(name)
-        .extension()
-        .and_then(|extension| extension.to_str())
-        .is_some_and(|extension| extensions.iter().any(|e| extension.eq_ignore_ascii_case(e)))
-}
-
-/// The parts of a path of the card. (`..` goes up, not above the card.)
-fn components(path: &str) -> Vec<String> {
-    let mut parts: Vec<String> = Vec::new();
-    for part in path.split(['/', '\\']) {
-        match part {
-            "" | "." => {}
-            ".." => {
-                parts.pop();
-            }
-            part => parts.push(part.to_owned()),
-        }
-    }
-    parts
-}
-
-/// The folders, then the files of a folder, each by name. What the host hides, and names that are
-/// not Unicode, are left out.
-fn list(folder: &Path) -> Vec<Entry> {
-    let mut entries: Vec<Entry> = std::fs::read_dir(folder)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter_map(|entry| {
-            let name = entry.file_name().into_string().ok()?;
-            // (what a link leads to)
-            let about = std::fs::metadata(entry.path()).ok()?;
-            let folder = about.is_dir();
-            let size = if folder { 0 } else { u32::try_from(about.len()).unwrap_or(u32::MAX) };
-            (!name.starts_with('.')).then_some(Entry { name, folder, size })
-        })
-        .collect();
-    entries.sort_by_key(|entry| (!entry.folder, entry.name.to_lowercase(), entry.name.clone()));
-    entries
 }
 
 /// A name in the CPC's characters.

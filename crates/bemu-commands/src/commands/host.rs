@@ -296,6 +296,8 @@ pub struct DeviceFiles {
     /// of the cartridge slot.
     pub c4cpc: Option<PathBuf>,
     pub c4cpc_switches: Option<u8>,
+    /// The PicoGX's micro SD card, a folder, kept in the same way.
+    pub picogx: Option<PathBuf>,
     /// The Multiface II's ROM (Romantic Robot's program).
     pub multiface: Option<(String, Arc<[u8]>)>,
 }
@@ -325,6 +327,7 @@ impl Default for DeviceFiles {
             dandanator_writable: false,
             c4cpc: None,
             c4cpc_switches: None,
+            picogx: None,
             multiface: None,
         }
     }
@@ -413,6 +416,8 @@ pub enum View {
     Multiface,
     /// The C4CPC: its card, its switches, its button.
     C4Cpc,
+    /// The PicoGX: its card, its menu.
+    PicoGx,
     Demozoo,
     Pouet,
     CpcPower,
@@ -469,7 +474,7 @@ impl ViewInfo {
 
 impl View {
     /// Every view, in the order of the Window menu.
-    pub const ALL: [View; 39] = [
+    pub const ALL: [View; 40] = [
         View::Z80,
         View::Stack,
         View::Crtc,
@@ -504,6 +509,7 @@ impl View {
         View::Keyboard,
         View::Multiface,
         View::C4Cpc,
+        View::PicoGx,
         View::Demozoo,
         View::Pouet,
         View::CpcPower,
@@ -553,6 +559,7 @@ impl View {
             View::Keyboard => I::debugger("keyboard-view", "Keyboard").resizable(820.0, 300.0),
             View::Multiface => I::debugger("multiface-window", "Multiface II"),
             View::C4Cpc => I::debugger("c4cpc-window", "C4CPC").resizable(400.0, 460.0),
+            View::PicoGx => I::debugger("picogx-window", "PicoGX").resizable(400.0, 460.0),
             View::Demozoo => I::debugger("demozoo-open", "Demozoo")
                 .copies()
                 .resizable(1000.0, 700.0),

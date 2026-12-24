@@ -862,6 +862,7 @@ fn settings_of(args: &Args, sound: bool) -> HostSettings {
     devices.albireo = args.albireo.as_ref().map(PathBuf::from);
     devices.c4cpc = args.c4cpc.as_ref().map(PathBuf::from);
     devices.c4cpc_switches = args.c4cpc_switches;
+    devices.picogx = args.picogx.as_ref().map(PathBuf::from);
     devices.nova = args.nova.as_ref().map(PathBuf::from);
     devices.dmp2000_prefix = args.dmp2000.clone();
     settings

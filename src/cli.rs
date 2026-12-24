@@ -485,6 +485,11 @@ pub struct Args {
     #[arg(long, value_name = "SLOT", requires = "c4cpc", value_parser = parse_slot, help_heading = EXPANSIONS)]
     pub c4cpc_switches: Option<u8>,
 
+    /// A PicoGX in the cartridge slot (the machine is a 6128+ unless --model names another CPC+):
+    /// the folder is its micro SD card. Its firmware (PicoGX_1.2.3.uf2), put there, gives the menu.
+    #[arg(long, value_name = "FOLDER", conflicts_with_all = ["cart", "c4cpc"], help_heading = EXPANSIONS)]
+    pub picogx: Option<String>,
+
     /// A CPC Dandanator Mini (512K of flash: its romset boots in place of the firmware). Its USB
     /// serial port is not emulated.
     #[arg(long, value_name = "ROMSET", help_heading = EXPANSIONS)]
@@ -611,7 +616,7 @@ pub fn parse_args() -> Args {
     if args.crtc == CrtcType::Crtc3 {
         args.model = args.model.for_crtc(3);
     }
-    if (args.cart.is_some() || args.c4cpc.is_some()) && !args.model.is_plus() {
+    if (args.cart.is_some() || args.c4cpc.is_some() || args.picogx.is_some()) && !args.model.is_plus() {
         // a cartridge needs a CPC+
         args.model = CpcModel::Cpc6128Plus;
     }

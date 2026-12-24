@@ -4,7 +4,9 @@
 use bemu_commands::commands::CommandBus;
 use bemu_core::motherboard::Motherboard;
 #[cfg(feature = "ext-c4cpc")]
-use bemu_ext_c4cpc::c4cpc::{C4Cpc, Entry, SLOTS_FOLDER};
+use super::card_browser::Browser;
+#[cfg(feature = "ext-c4cpc")]
+use bemu_ext_c4cpc::c4cpc::{C4Cpc, CARTRIDGES, SLOTS_FOLDER};
 
 /// The window: the cartridge when it is in the slot, a button to put it in otherwise.
 pub fn show(ui: &mut egui::Ui, mb: &Motherboard, bus: &mut CommandBus) {
@@ -40,13 +42,7 @@ fn cartridge_ui(ui: &mut egui::Ui, c4cpc: &C4Cpc, bus: &mut CommandBus) {
         }
     };
     let switches = c4cpc.switches();
-    // the folder shown: the slot's, until one goes elsewhere or moves the switches
-    let shown = egui::Id::new(("c4cpc shown", c4cpc.card()));
     let slot_folder = |slot: u8| format!("/{SLOTS_FOLDER}/{slot:X}");
-    let mut folder = match ui.data(|data| data.get_temp::<(u8, String)>(shown)) {
-        Some((of, folder)) if of == switches => folder,
-        _ => slot_folder(switches),
-    };
     let mut reset = false;
     ui.horizontal(|ui| {
         if let Some(slot) = dip_switches(ui, switches) {
@@ -63,48 +59,15 @@ fn cartridge_ui(ui: &mut egui::Ui, c4cpc: &C4Cpc, bus: &mut CommandBus) {
         });
     });
     ui.separator();
-    ui.horizontal(|ui| {
-        let up = ui.add_enabled(folder != "/", egui::Button::new("Up"));
-        if up.on_hover_text("The folder above").clicked() {
-            let above = folder.rfind('/').unwrap_or(0);
-            folder.truncate(above.max(1));
-        }
-        ui.monospace(&folder);
-    });
-    let entries = entries(ui, c4cpc, &folder);
-    let mut enter = None;
-    egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-        if entries.is_empty() {
-            ui.weak("Empty folder");
-        }
-        let base = if folder == "/" { "" } else { folder.as_str() };
-        for entry in entries.iter() {
-            let path = format!("{base}/{}", entry.name);
-            if entry.folder {
-                let line = egui::RichText::new(format!("{}/", entry.name)).strong();
-                if ui.selectable_label(false, line).clicked() {
-                    enter = Some(path);
-                }
-            } else if entry.is_cartridge() {
-                let loaded = c4cpc.loaded().is_some_and(|file| {
-                    file.strip_prefix(c4cpc.card())
-                        .is_ok_and(|file| file == std::path::Path::new(&path[1..]))
-                });
-                let line = ui
-                    .selectable_label(loaded, &entry.name)
-                    .on_hover_text("Start this cartridge");
-                if line.clicked() {
-                    run("c4cpc-start", path);
-                }
-            } else {
-                ui.weak(&entry.name);
-            }
-        }
-    });
-    if let Some(entered) = enter {
-        folder = entered;
+    let browser = Browser {
+        card: c4cpc.card(),
+        home: slot_folder(switches),
+        started: c4cpc.loaded(),
+        cartridges: CARTRIDGES,
+    };
+    if let Some(cartridge) = browser.show(ui) {
+        run("c4cpc-start", cartridge);
     }
-    ui.data_mut(|data| data.insert_temp(shown, (switches, folder)));
     if reset {
         bus.push_id("c4cpc-button");
     }
@@ -146,7 +109,7 @@ fn dip_switches(ui: &mut egui::Ui, switches: u8) -> Option<u8> {
                 1 << bit
             ));
         switch.widget_info(|| {
-            egui::WidgetInfo::selected(egui::WidgetType::CheckBox, true, on, format!("Switch {}", bit + 1))
+            egui::WidgetInfo::selected(egui::Role::CheckBox, true, on, format!("Switch {}", bit + 1))
         });
         if switch.clicked() {
             asked = Some(switches ^ (1 << bit));
@@ -160,20 +123,4 @@ fn file_name(file: &std::path::Path) -> String {
     file.file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_default()
-}
-
-/// What a folder of the card holds, read again from the host every two seconds only.
-#[cfg(feature = "ext-c4cpc")]
-fn entries(ui: &egui::Ui, c4cpc: &C4Cpc, folder: &str) -> std::sync::Arc<Vec<Entry>> {
-    type Read = (f64, std::sync::Arc<Vec<Entry>>);
-    let id = egui::Id::new(("c4cpc", c4cpc.card(), folder));
-    let now = ui.input(|input| input.time);
-    if let Some((at, entries)) = ui.data(|data| data.get_temp::<Read>(id)) {
-        if now - at < 2.0 {
-            return entries;
-        }
-    }
-    let entries = std::sync::Arc::new(c4cpc.folder(folder));
-    ui.data_mut(|data| data.insert_temp(id, (now, entries.clone())));
-    entries
 }

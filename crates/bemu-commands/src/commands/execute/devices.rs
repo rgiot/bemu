@@ -188,6 +188,15 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             #[cfg(not(feature = "ext-c4cpc"))]
             Err(CommandError::Unsupported)
         }
+        "picogx-select-folder" | "expansion-picogx-toggle" | "picogx-remove" | "picogx-menu"
+        | "picogx-start" => {
+            #[cfg(feature = "ext-picogx")]
+            {
+                picogx(command, target)
+            }
+            #[cfg(not(feature = "ext-picogx"))]
+            Err(CommandError::Unsupported)
+        }
         "expansion-multiface-toggle" | "multiface-select-rom" | "multiface-stop" => {
             #[cfg(feature = "ext-multiface")]
             {
@@ -568,6 +577,17 @@ pub(super) fn state(id: &str, cx: &StateCx) -> Option<CommandState> {
         "c4cpc-remove" | "c4cpc-set-switches" | "c4cpc-button" | "c4cpc-start" => CommandState::enabled(
             mb.cartridge_device::<bemu_ext_c4cpc::c4cpc::C4Cpc>().is_some(),
         ),
+        #[cfg(feature = "ext-picogx")]
+        "picogx-select-folder" => CommandState::enabled(files && has_settings),
+        #[cfg(feature = "ext-picogx")]
+        "expansion-picogx-toggle" => CommandState {
+            enabled: files && has_settings,
+            checked: mb.cartridge_device::<bemu_ext_picogx::picogx::PicoGx>().is_some(),
+        },
+        #[cfg(feature = "ext-picogx")]
+        "picogx-remove" | "picogx-menu" | "picogx-start" => CommandState::enabled(
+            mb.cartridge_device::<bemu_ext_picogx::picogx::PicoGx>().is_some(),
+        ),
         #[cfg(feature = "ext-multiface")]
         "expansion-multiface-toggle" => CommandState::checked(
             mb.has_expansion::<bemu_ext_multiface::multiface::Multiface2>(),
@@ -760,6 +780,72 @@ fn c4cpc_holds(mb: &Motherboard) -> String {
     match file {
         Some(file) => format!("the C4CPC: {}", file.to_string_lossy()),
         None => "the C4CPC: nothing to start at the top of its slot, choose a cartridge in File > C4CPC > Window"
+            .to_owned(),
+    }
+}
+
+/// The PicoGX, in the cartridge slot: put in with its card, taken out, its menu, a cartridge.
+#[cfg(feature = "ext-picogx")]
+fn picogx(command: &Command, target: &mut dyn CommandTarget) -> CommandResult {
+    use bemu_ext_picogx::picogx::PicoGx;
+    let id = command.id;
+    let absent = || CommandError::Unavailable("no PicoGX in the cartridge slot".into());
+    let plugged = target.motherboard().cartridge_device::<PicoGx>().is_some();
+    match id {
+        "picogx-remove" | "picogx-menu" | "picogx-start" if !plugged => Err(absent()),
+        "picogx-menu" => {
+            let mb = target.motherboard_mut();
+            mb.power_on_cartridge_device().map_err(failed)?;
+            mb.restart();
+            said(picogx_holds(mb))
+        }
+        "picogx-start" => {
+            let title = "A cartridge of the PicoGX's card, from its root (Games/game.cpr)";
+            let file = arg!(command, title, ArgKind::Text).text();
+            let mb = target.motherboard_mut();
+            let picogx = mb.cartridge_device_mut::<PicoGx>().ok_or_else(absent)?;
+            let cartridge = picogx.start(&file).map_err(failed)?;
+            mb.fill_cartridge_device(cartridge);
+            mb.restart();
+            said(picogx_holds(mb))
+        }
+        "picogx-remove" | "expansion-picogx-toggle" if plugged => {
+            let mb = target.motherboard_mut();
+            mb.insert_cartridge(None);
+            mb.restart();
+            said("the PicoGX is taken out")
+        }
+        _ => {
+            // (plugged back in: the card it had)
+            let card = match devices(target)?.picogx {
+                Some(card) if id == "expansion-picogx-toggle" && command.arg.is_none() => card,
+                _ => arg!(command, "The PicoGX's micro SD card, a folder", ArgKind::Folder).path()?,
+            };
+            let picogx = PicoGx::open(&card).map_err(failed)?;
+            let mb = target.motherboard_mut();
+            if !mb.model().is_plus() {
+                mb.change_model(CpcModel::Cpc6128Plus);
+            }
+            mb.plug_cartridge_device(Box::new(picogx)).map_err(failed)?;
+            mb.restart();
+            let holds = picogx_holds(mb);
+            let settings = settings(target)?;
+            settings.devices.picogx = Some(card);
+            // (it takes the place of the cartridge that was there)
+            settings.media.cartridge = None;
+            said(holds)
+        }
+    }
+}
+
+#[cfg(feature = "ext-picogx")]
+fn picogx_holds(mb: &Motherboard) -> String {
+    let picogx = mb.cartridge_device::<bemu_ext_picogx::picogx::PicoGx>();
+    let file = picogx.and_then(|picogx| picogx.last()).and_then(|file| file.file_name());
+    match file {
+        _ if picogx.is_some_and(|picogx| picogx.in_menu()) => "the PicoGX: its menu".to_owned(),
+        Some(file) => format!("the PicoGX: {}", file.to_string_lossy()),
+        None => "the PicoGX: no menu (put its firmware, PicoGX_1.2.3.uf2, on the card), choose a cartridge in File > PicoGX > Window"
             .to_owned(),
     }
 }

@@ -384,6 +384,20 @@ fn main() {
             .unwrap_or_else(|e| panic!("--c4cpc: {e}"));
         motherboard.restart();
     }
+    #[cfg(not(feature = "ext-picogx"))]
+    if args.picogx.is_some() {
+        without_feature("--picogx", "picogx");
+    }
+    #[cfg(feature = "ext-picogx")]
+    if let Some(card) = &args.picogx {
+        let picogx = bemu::picogx::PicoGx::open(std::path::Path::new(card))
+            .unwrap_or_else(|e| panic!("--picogx {e}"));
+        eprintln!("the PicoGX: {card}");
+        motherboard
+            .plug_cartridge_device(Box::new(picogx))
+            .unwrap_or_else(|e| panic!("--picogx: {e}"));
+        motherboard.restart();
+    }
     #[cfg(not(feature = "ext-dandanator"))]
     if args.dandanator.is_some() {
         without_feature("--dandanator", "dandanator");

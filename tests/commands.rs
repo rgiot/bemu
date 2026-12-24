@@ -172,6 +172,32 @@ fn the_c4cpc_goes_in_the_cartridge_slot() {
     std::fs::remove_dir_all(&card).unwrap();
 }
 
+/// The PicoGX: put in a CPC, which becomes a CPC+, a cartridge of its card started, taken out.
+#[cfg(feature = "ext-picogx")]
+#[test]
+fn the_picogx_goes_in_the_cartridge_slot() {
+    use bemu::picogx::PicoGx;
+    let card = std::env::temp_dir().join(format!("bemu_commands_picogx_{}", std::process::id()));
+    std::fs::create_dir_all(card.join("Games")).unwrap();
+    std::fs::write(card.join("Games/one.bin"), [1]).unwrap();
+    let first_byte = |host: &Host| host.motherboard.read_cartridge_byte(0, 0);
+    let mut host = Host::new();
+    assert!(!state("picogx-start", &host).enabled);
+    host.run_with("picogx-select-folder", Arg::Path(card.clone())).unwrap();
+    assert!(host.motherboard.model().is_plus());
+    assert!(state("expansion-picogx-toggle", &host).checked);
+    assert_eq!(first_byte(&host), Some(0xff), "no firmware, no menu");
+    host.run_with("picogx-start", Arg::Text("Games/one.bin".into())).unwrap();
+    assert_eq!(first_byte(&host), Some(1));
+    host.run("picogx-menu").unwrap();
+    assert_eq!(first_byte(&host), Some(1), "without a menu, the last cartridge");
+    host.run("picogx-remove").unwrap();
+    assert!(host.motherboard.cartridge_device::<PicoGx>().is_none());
+    host.run("expansion-picogx-toggle").unwrap();
+    assert!(host.motherboard.cartridge_device::<PicoGx>().is_some(), "back in with its card");
+    std::fs::remove_dir_all(&card).unwrap();
+}
+
 /// The Multiface II comes with its ROM: plugged without asking a file, its stop button works.
 #[cfg(feature = "ext-multiface")]
 #[test]

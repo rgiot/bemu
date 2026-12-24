@@ -19,6 +19,8 @@ pub use bemu_chips::crtc;
 pub use bemu_commands::csl_runner;
 #[cfg(feature = "ext-c4cpc")]
 pub use bemu_ext_c4cpc::c4cpc;
+#[cfg(feature = "ext-picogx")]
+pub use bemu_ext_picogx::picogx;
 #[cfg(feature = "ext-dandanator")]
 pub use bemu_ext_dandanator::dandanator;
 pub use bemu_media::disc_image;

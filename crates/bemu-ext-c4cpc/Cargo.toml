@@ -8,3 +8,4 @@ publish = false
 
 [dependencies]
 bemu-chips = { path = "../bemu-chips" }
+bemu-media = { path = "../bemu-media" }
