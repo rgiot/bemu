@@ -330,6 +330,10 @@ pub(crate) fn status_bar(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mu
         if mb.cartridge_device::<bemu_ext_picogx::picogx::PicoGx>().is_some() {
             cards.push("PicoGX");
         }
+        #[cfg(feature = "ext-gotek")]
+        if bemu_ext_gotek::gotek::drive_of(mb.fdc()).is_some() {
+            cards.push("Gotek");
+        }
         #[cfg(feature = "ext-dandanator")]
         if mb.has_expansion::<bemu_ext_dandanator::dandanator::Dandanator>() {
             cards.push("Dandanator");

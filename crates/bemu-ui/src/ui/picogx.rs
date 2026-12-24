@@ -53,6 +53,7 @@ fn cartridge_ui(ui: &mut egui::Ui, picogx: &bemu_ext_picogx::picogx::PicoGx, bus
         home: "/".to_owned(),
         started,
         cartridges: bemu_ext_picogx::picogx::CARTRIDGES,
+        does: "Start this cartridge",
     };
     if let Some(cartridge) = browser.show(ui) {
         if let Ok(command) = Command::with_arg("picogx-start", Arg::Text(cartridge)) {

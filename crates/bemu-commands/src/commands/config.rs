@@ -175,6 +175,9 @@ fn save_devices(target: &dyn CommandTarget) -> serde_json::Map<String, Value> {
     if let (true, Some(card)) = (plugged("expansion-picogx-toggle"), &files.picogx) {
         devices.insert("picogx".to_owned(), json!(path(card)));
     }
+    if let (true, Some(key)) = (plugged("expansion-gotek-toggle"), &files.gotek) {
+        devices.insert("gotek".to_owned(), json!({ "folder": path(key), "driveB": files.gotek_b }));
+    }
     if let (true, Some((rom, _))) = (plugged("expansion-multiface-toggle"), &files.multiface) {
         devices.insert("multifaceRom".to_owned(), json!(rom));
     }
@@ -311,6 +314,7 @@ fn load_devices(target: &mut dyn CommandTarget, devices: &Value, notes: &mut Vec
     let printer = devices["dmp2000"]["prefix"].as_str();
     let romset = devices["dandanator"]["romset"].as_str();
     let (c4cpc, picogx) = (devices["c4cpc"]["folder"].as_str(), file("picogx"));
+    let gotek = devices["gotek"]["folder"].as_str();
     let soundfont = devices["willy"]["s2pSoundfont"].as_str();
     let printer_now = target.settings().and_then(|s| s.devices.dmp2000_prefix.clone());
     // what is left out is unplugged first: the M4 and the Albireo decode the same ports
@@ -323,6 +327,7 @@ fn load_devices(target: &mut dyn CommandTarget, devices: &Value, notes: &mut Vec
         ("expansion-dandanator-toggle", "dandanator-eject", romset.is_none()),
         ("expansion-c4cpc-toggle", "c4cpc-remove", c4cpc.is_none()),
         ("expansion-picogx-toggle", "picogx-remove", picogx.is_none()),
+        ("expansion-gotek-toggle", "gotek-remove", gotek.is_none()),
         ("willy-s2p-toggle", "willy-s2p-toggle", soundfont.is_none()),
     ];
     for (card, unplug, left_out) in unplugged {
@@ -362,6 +367,16 @@ fn load_devices(target: &mut dyn CommandTarget, devices: &Value, notes: &mut Vec
         if let Some(card) = card.filter(|card| found(card, notes)) {
             run(target, id, Some(Arg::Path(card.into())), card, notes);
         }
+    }
+    if let Some(key) = gotek.filter(|key| found(key, notes)) {
+        let drive_b = devices["gotek"]["driveB"].as_bool().unwrap_or(false);
+        if plugged(target, "expansion-gotek-toggle") && plugged(target, "gotek-drive-b-toggle") != drive_b {
+            run(target, "gotek-remove", None, key, notes);
+        }
+        if let Some(settings) = target.settings_mut() {
+            settings.devices.gotek_b = drive_b;
+        }
+        run(target, "gotek-select-folder", Some(Arg::Path(key.into())), key, notes);
     }
     if let Some(soundfont) = soundfont.filter(|soundfont| found(soundfont, notes)) {
         let arg = Some(Arg::Path(soundfont.into()));
@@ -971,6 +986,34 @@ mod tests {
         std::fs::remove_dir_all(&card).unwrap();
     }
 
+    /// The Gotek comes back in its drive, with its key.
+    #[cfg(feature = "ext-gotek")]
+    #[test]
+    fn the_gotek_comes_back() {
+        use bemu_chips::fdc::FdcDrive;
+        use bemu_ext_gotek::gotek::Gotek;
+        let key = std::env::temp_dir().join(format!("bemu-gotek-key-{}", std::process::id()));
+        std::fs::create_dir_all(&key).unwrap();
+        for name in ["one.dsk", "two.dsk"] {
+            std::fs::write(key.join(name), bemu_media::disc_image::DiscImage::formatted_data().to_bytes()).unwrap();
+        }
+        let mut host = Host::new();
+        Command::with_arg("gotek-select-folder", Arg::Path(key.clone())).unwrap().execute(&mut host).unwrap();
+        for id in ["gotek-next", "gotek-drive-b-toggle"] {
+            Command::new(id).unwrap().execute(&mut host).unwrap_or_else(|e| panic!("{id}: {e}"));
+        }
+        let (notes, mut fresh) = round_trip(&mut host);
+        assert_eq!(notes, Vec::<String>::new());
+        let fdc = fresh.motherboard().fdc();
+        assert!(fdc.device::<Gotek>(FdcDrive::A).is_none() && fdc.has_disk(FdcDrive::B));
+        assert_eq!(fdc.device::<Gotek>(FdcDrive::B).unwrap().key(), key);
+        // the defaults: taken out
+        load_part(&mut fresh, &json!({}), Part::Machine).unwrap();
+        assert!(!state("expansion-gotek-toggle", &fresh).checked);
+        assert!(!fresh.motherboard().fdc().has_disk(FdcDrive::B));
+        std::fs::remove_dir_all(&key).unwrap();
+    }
+
     /// A configuration file is the machine and the display: it leaves the host's own
     /// preferences as they are (the sound, the interface, the debug server).
     #[test]
@@ -1007,6 +1050,8 @@ mod tests {
         "dandanator-writable-toggle",
         "expansion-c4cpc-toggle",
         "expansion-picogx-toggle",
+        "expansion-gotek-toggle",
+        "gotek-drive-b-toggle",
         "willy-s2p-toggle",
         "rom-set-orgams",
         "rom-set-unidos",

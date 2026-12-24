@@ -934,6 +934,10 @@ impl<V: VideoChips> Board<V> {
     }
 
     fn save_disc(&mut self, drive: FdcDrive) {
+        // (a Gotek's disc is a file of its key)
+        if self.fdc.store_device_disc(drive) {
+            return;
+        }
         let Some(file) = self.disc_files[drive as usize].clone() else {
             return;
         };
@@ -1226,6 +1230,7 @@ impl<V: VideoChips> Board<V> {
         }
         // (a C4CPC loads its slot again; a card it can no longer read leaves its memory as it is)
         let _ = self.power_on_cartridge_device();
+        self.fdc.power_on_devices();
         self.restart();
     }
 

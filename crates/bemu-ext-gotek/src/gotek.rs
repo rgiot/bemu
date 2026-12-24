@@ -1,0 +1,919 @@
+//! A Gotek with the HxC firmware (or FlashFloppy in its HxC mode): a floppy drive emulator in place
+//! of one of the CPC's drives. A USB key, here a folder of the host's, has the disc images (DSK,
+//! HFE); the drive shows one of them, its three digits say which, two buttons choose another.
+//!
+//! - With `HXCSDFE.CFG` on the key, the images are those of its slots, the slot 0 `AUTOBOOT.HFE`:
+//!   the HxC manager, a program of the CPC that fills the slots. Two versions of the file are
+//!   read, HxC's 1 (which the CPC's manager writes) and 2. The slot chosen is kept in it.
+//! - Without it, or when it says so, the images are `DSKA0000*` to `DSKA0999*` (the "indexed
+//!   mode"); without those, the images at the top of the key, by name.
+//! - With the head on the cylinder 255, the drive shows a track of its own: the "direct access",
+//!   by which a program of the CPC reads and writes the sectors of the key. The sector 0 takes
+//!   commands and gives the drive's state, the others are sectors of the key from the one a command
+//!   gave. The manager reads the key's FAT32 and writes `HXCSDFE.CFG` that way.
+//!
+//! The key's sectors are made up from the folder ([`fat_volume`]): what is written in a file goes to
+//! the host's file, which does not grow; what is written elsewhere (the FAT, a directory) is kept
+//! until the head leaves, not carried to the folder.
+//!
+//! The protocol and the file's format are FlashFloppy's (`da.c`, `hxc.h`, `main.c`: public
+//! domain), checked with the CPC's HxC manager 3.5; TuxAPE's notes gave the lead.
+
+use bemu_chips::drive_port::DriveDevice;
+use bemu_chips::fdc::{Fdc, FdcDrive};
+use bemu_media::card_folder::{has_extension, list, path_of};
+use bemu_media::disc_image::{load_disc_file, save_disc_file, DiscImage, Sector, Track};
+use bemu_media::fat_volume::{File, Image, Node};
+use std::any::Any;
+use std::collections::HashMap;
+use std::io::{Read, Seek, SeekFrom, Write};
+use std::path::{Path, PathBuf};
+
+/// The images the drive shows.
+pub const IMAGES: &[&str] = &["dsk", "hfe"];
+
+const SECTOR: usize = 512;
+/// The cylinder of the direct access.
+const DIRECT_CYLINDER: u8 = 255;
+/// The first bytes of its sector 0, read or written.
+const SIGNATURE: &[u8; 8] = b"HxCFEDA\0";
+/// The version the drive says it has: the manager looks at it to list the DSK files.
+const FIRMWARE: &[u8] = b"v3.1.0.4a";
+/// The sectors of the key the direct access shows, unless a command says another number.
+const DIRECT_SECTORS: u8 = 8;
+/// The files and folders a key has at most, and its folders one in the other: a folder with
+/// more is not one made to be a key.
+const MOST_ENTRIES: usize = 20_000;
+const DEEPEST: usize = 8;
+
+/// The commands of the direct access.
+mod command {
+    pub const NOTHING: u8 = 0;
+    pub const SET_SECTOR: u8 = 1;
+    pub const SET_CYLINDER: u8 = 2;
+    pub const SET_SPEED: u8 = 3;
+    pub const SELECT_IMAGE: u8 = 4;
+}
+
+/// `HXCSDFE.CFG`: where what is read of it is.
+mod config {
+    pub const SIGNATURE: &[u8] = b"HXCFECFGV";
+    pub const VERSION: usize = 9;
+    pub const SLOTS: usize = 0x16;
+    pub const SLOT: usize = 0x17;
+    pub const UPDATES: usize = 0x18;
+    pub const LOAD_LAST: usize = 0x1a;
+    pub const STARTUP: usize = 0x1d;
+    pub const INDEXED: usize = 0x1f;
+    /// Version 2: 32 bits each.
+    pub const MAP_SECTOR: usize = 0x40;
+    pub const MOST_SLOTS: usize = 0x44;
+    pub const SLOTS_SECTOR: usize = 0x48;
+    pub const DRIVES: usize = 0x4c;
+    pub const CURRENT: usize = 0x50;
+    pub const HEAD: usize = 0x58;
+    /// Startup bits: the slot 0, no disc.
+    pub const START_AT_0: u8 = 0x04;
+    pub const START_EJECTED: u8 = 0x10;
+}
+
+/// How the images are numbered.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Mode {
+    /// The slots of `HXCSDFE.CFG`.
+    Slots,
+    /// `DSKA0000*`...
+    Indexed,
+    /// The images at the top of the key.
+    #[default]
+    Names,
+}
+
+/// Where the disc in the drive comes from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+enum From {
+    /// The slot (none, when it has no image).
+    #[default]
+    Slot,
+    /// A file of the key chosen by the host.
+    File,
+    /// The host put it in the drive: it is no file of the key.
+    Host,
+}
+
+/// The direct access: its track while the head is there, and what it was told.
+#[derive(Default)]
+struct Direct {
+    track: Option<Track>,
+    /// The key's sector the sector 1 is.
+    base: u32,
+    writable: bool,
+    commands: u8,
+    reads: u8,
+    writes: u8,
+    failed: bool,
+    /// What was written out of the files.
+    written: HashMap<u32, [u8; SECTOR]>,
+}
+
+pub struct Gotek {
+    /// The drive it is in place of.
+    drive: FdcDrive,
+    key: PathBuf,
+    volume: Image,
+    /// The configuration's file, when there is one, and its content.
+    config: Option<(PathBuf, Vec<u8>)>,
+    mode: Mode,
+    /// The image of each slot.
+    slots: Vec<Option<PathBuf>>,
+    slot: usize,
+    /// The file of the disc in the drive.
+    shown: Option<PathBuf>,
+    from: From,
+    /// The disc the FDC is to take.
+    change: Option<Option<DiscImage>>,
+    cylinder: Option<u8>,
+    direct: Direct,
+    /// What went wrong last.
+    error: Option<String>,
+}
+
+/// The drive a Gotek is in place of.
+pub fn drive_of(fdc: &Fdc) -> Option<FdcDrive> {
+    [FdcDrive::A, FdcDrive::B].into_iter().find(|drive| fdc.device::<Gotek>(*drive).is_some())
+}
+
+impl Gotek {
+    /// The Gotek to put in place of `drive`, with `key`, a folder, in its port, just switched on.
+    pub fn open(key: &Path, drive: FdcDrive) -> Result<Self, String> {
+        std::fs::read_dir(key).map_err(|e| format!("{}: {e}", key.display()))?;
+        let mut gotek = Self {
+            drive,
+            key: key.to_owned(),
+            volume: Image::new("GOTEK", Vec::new()),
+            config: None,
+            mode: Mode::default(),
+            slots: Vec::new(),
+            slot: 0,
+            shown: None,
+            from: From::default(),
+            change: None,
+            cylinder: None,
+            direct: Direct::default(),
+            error: None,
+        };
+        gotek.power_on();
+        Ok(gotek)
+    }
+
+    pub fn key(&self) -> &Path {
+        &self.key
+    }
+
+    pub fn mode(&self) -> Mode {
+        self.mode
+    }
+
+    /// The image of each slot; the number is what the digits show.
+    pub fn slots(&self) -> &[Option<PathBuf>] {
+        &self.slots
+    }
+
+    pub fn slot(&self) -> usize {
+        self.slot
+    }
+
+    /// The image shown: the slot's, or one chosen in the key ([`Self::show_file`]).
+    pub fn shown(&self) -> Option<&Path> {
+        self.shown.as_deref()
+    }
+
+    pub fn error(&self) -> Option<&str> {
+        self.error.as_deref()
+    }
+
+    /// What the three digits show.
+    pub fn display(&self) -> String {
+        match self.direct.track {
+            Some(_) => "d-A".to_owned(),
+            None => format!("{:03}", self.slot % 1000),
+        }
+    }
+
+    /// The button of the next slot (`forward`) or of the previous one: the next with an image,
+    /// round the ends.
+    pub fn step(&mut self, forward: bool) {
+        let count = self.slots.len();
+        let slot = (1..=count)
+            .map(|n| (self.slot + if forward { n } else { count - n }) % count)
+            .find(|&slot| self.slots[slot].is_some());
+        if let Some(slot) = slot {
+            self.select(slot);
+        }
+    }
+
+    /// Slot `slot` chosen (the two buttons together: 0), and kept for the next start.
+    pub fn select(&mut self, slot: usize) {
+        if slot < self.slots.len() {
+            self.slot = slot;
+            self.show(self.slots[slot].clone());
+            self.keep_slot();
+        }
+    }
+
+    /// Any image of the key, given from its top, shown until a slot is chosen.
+    pub fn show_file(&mut self, file: &str) -> Result<(), String> {
+        let path = path_of(&self.key, &bemu_media::card_folder::components(file));
+        let disc = load(&path)?;
+        self.error = None;
+        self.shown = Some(path);
+        self.from = From::File;
+        self.change = Some(Some(disc));
+        Ok(())
+    }
+
+    fn show(&mut self, path: Option<PathBuf>) {
+        self.error = None;
+        let disc = path.as_deref().and_then(|path| self.noted(load(path)));
+        self.shown = path.filter(|_| disc.is_some());
+        self.from = From::Slot;
+        self.change = Some(disc);
+    }
+
+    /// The error of `result` kept for the window.
+    fn noted<T>(&mut self, result: Result<T, String>) -> Option<T> {
+        result.map_err(|e| self.error = Some(e)).ok()
+    }
+
+    /// The key looked at again: its files, its configuration, its slots.
+    fn read_key(&mut self) {
+        let mut entries = 0;
+        self.volume = Image::new("GOTEK", tree(&self.key, 0, &mut entries));
+        let top = |name: &str| {
+            list(&self.key)
+                .into_iter()
+                .find(|entry| !entry.folder && entry.name.eq_ignore_ascii_case(name))
+                .map(|entry| self.key.join(entry.name))
+        };
+        self.config = top("HXCSDFE.CFG").and_then(|path| {
+            let bytes = std::fs::read(&path).ok()?;
+            let known = bytes.len() >= config::HEAD
+                && bytes.starts_with(config::SIGNATURE)
+                && matches!(bytes[config::VERSION], b'1' | b'2');
+            known.then_some((path, bytes))
+        });
+        let slots = self.config.as_ref().filter(|(_, bytes)| bytes[config::INDEXED] == 0).map(|(_, bytes)| {
+            let mut slots = self.config_slots(bytes);
+            slots[0] = top("AUTOBOOT.HFE");
+            slots
+        });
+        let images = || list(&self.key).into_iter().filter(|e| !e.folder && has_extension(&e.name, IMAGES));
+        (self.mode, self.slots) = if let Some(slots) = slots {
+            (Mode::Slots, slots)
+        } else {
+            let mut indexed = Vec::new();
+            for entry in images() {
+                if let Some(number) = index_of(&entry.name) {
+                    indexed.resize(indexed.len().max(number + 1), None);
+                    // (of two with one number, the first)
+                    indexed[number].get_or_insert(self.key.join(entry.name));
+                }
+            }
+            match indexed.is_empty() {
+                false => (Mode::Indexed, indexed),
+                true => (Mode::Names, images().map(|entry| Some(self.key.join(entry.name))).collect()),
+            }
+        };
+    }
+
+    /// The images of the slots of a configuration; at least one slot.
+    fn config_slots(&self, bytes: &[u8]) -> Vec<Option<PathBuf>> {
+        let long = |at: usize| le32(bytes, at) as usize;
+        let two = bytes[config::VERSION] == b'2';
+        let count = if two { long(config::MOST_SLOTS).min(1000) } else { usize::from(bytes[config::SLOTS]) };
+        let mut slots: Vec<Option<PathBuf>> = (0..count.max(1))
+            .map(|slot| {
+                let (entry, name) = if two {
+                    // a bit a slot says which are used
+                    let map = bytes.get(long(config::MAP_SECTOR).checked_mul(SECTOR)? + slot / 8)?;
+                    if map & (0x80 >> (slot % 8)) == 0 {
+                        return None;
+                    }
+                    let size = 64 * long(config::DRIVES).clamp(1, 2);
+                    let at = long(config::SLOTS_SECTOR).checked_mul(SECTOR)? + slot * size;
+                    let entry = bytes.get(at..at + 64)?;
+                    (&entry[4..12], &entry[12..64])
+                } else {
+                    let at = 0x400 + slot * 128;
+                    let entry = bytes.get(at..at + 38)?;
+                    (&entry[13..21], &entry[21..38])
+                };
+                let name = String::from_utf8_lossy(name.split(|&byte| byte == 0).next()?).into_owned();
+                let (cluster, size) = (le32(entry, 0), u64::from(le32(entry, 4)));
+                self.find(cluster, size, &name).map(|file| file.path.clone())
+            })
+            .collect();
+        // (the last ones empty: the buttons do not stop there)
+        while slots.len() > 1 && slots.last().is_some_and(Option::is_none) {
+            slots.pop();
+        }
+        slots
+    }
+
+    /// The image a slot is of: it starts at `cluster`, unless the folder has changed since; then it
+    /// has the slot's size and name (which the file cuts short).
+    fn find(&self, cluster: u32, size: u64, name: &str) -> Option<&File> {
+        let named = |file: &&File| {
+            let start = file.name.get(..name.len().min(file.name.len()));
+            !name.is_empty() && start.is_some_and(|start| name.to_lowercase().starts_with(&start.to_lowercase()))
+        };
+        let images = || self.volume.files().iter().filter(|file| has_extension(&file.name, IMAGES));
+        images()
+            .find(|file| cluster != 0 && file.first_cluster == cluster && file.len == size && (name.is_empty() || named(file)))
+            .or_else(|| images().find(|file| file.len == size && named(file)))
+            .or_else(|| images().find(named))
+    }
+
+    /// The slot chosen written in the configuration, for the next start.
+    fn keep_slot(&mut self) {
+        let slot = self.slot as u32;
+        let Some((path, bytes)) = &mut self.config else {
+            return;
+        };
+        if bytes[config::VERSION] == b'2' {
+            bytes[config::CURRENT..config::CURRENT + 4].copy_from_slice(&slot.to_le_bytes());
+        } else {
+            bytes[config::SLOT] = slot.min(255) as u8;
+        }
+        let updates = u16::from_le_bytes([bytes[config::UPDATES], bytes[config::UPDATES + 1]]).wrapping_add(1);
+        bytes[config::UPDATES..config::UPDATES + 2].copy_from_slice(&updates.to_le_bytes());
+        let written = write_at(path, 0, &bytes[..config::HEAD]);
+        self.noted(written);
+    }
+
+    /// Sector `sector` of the key.
+    fn read_key_sector(&self, sector: u32) -> [u8; SECTOR] {
+        if let Some(written) = self.direct.written.get(&sector) {
+            return *written;
+        }
+        self.volume.sector(u64::from(sector), &mut |path, offset, to| {
+            // (what cannot be read is zeros, as past the end of the file)
+            if let Ok(mut file) = std::fs::File::open(path) {
+                if file.seek(SeekFrom::Start(offset)).is_ok() {
+                    let mut read = 0;
+                    while let Ok(n @ 1..) = file.read(&mut to[read..]) {
+                        read += n;
+                    }
+                }
+            }
+        })
+    }
+
+    fn write_key_sector(&mut self, sector: u32, data: &[u8; SECTOR]) -> Result<(), String> {
+        if u64::from(sector) >= self.volume.sectors() {
+            return Err(format!("a write out of the key, at its sector {sector}"));
+        }
+        let Some((file, offset)) = self.volume.place(u64::from(sector)) else {
+            self.direct.written.insert(sector, *data);
+            return Ok(());
+        };
+        let left = file.len.saturating_sub(offset).min(SECTOR as u64) as usize;
+        if left == 0 {
+            // past its end, in its last cluster
+            self.direct.written.insert(sector, *data);
+            return Ok(());
+        }
+        write_at(&file.path, offset, &data[..left])
+    }
+
+    /// The sector 0 of the direct access: the drive's state.
+    fn status(&mut self) -> [u8; SECTOR] {
+        let mut state = [0; SECTOR];
+        state[..8].copy_from_slice(SIGNATURE);
+        state[8..8 + FIRMWARE.len()].copy_from_slice(FIRMWARE);
+        state[20..24].copy_from_slice(&self.direct.base.to_le_bytes());
+        self.direct.reads = self.direct.reads.wrapping_add(1);
+        state[24] = self.direct.commands;
+        state[25] = self.direct.reads;
+        state[26] = self.direct.writes;
+        state[27] = u8::from(self.direct.failed);
+        state[28] = u8::from(!self.direct.writable);
+        // 29: the buttons; 30, 31: the key works, is not write protected
+        state[32] = 1;
+        state[33] = self.direct.track.as_ref().map_or(0, |track| track.sectors.len() as u8 - 1);
+        state[34..36].copy_from_slice(&(self.slot as u16).to_le_bytes());
+        state
+    }
+
+    fn run(&mut self, sector: &[u8; SECTOR]) -> Result<(), String> {
+        if &sector[..8] != SIGNATURE {
+            return Err("a command of the direct access without its signature".to_owned());
+        }
+        let parameters = &sector[9..17];
+        match sector[8] {
+            command::NOTHING | command::SET_SPEED => {}
+            command::SET_SECTOR => {
+                self.direct.base = le32(parameters, 0);
+                self.direct.writable = matches!(parameters[4], 0xa5 | 0x5a);
+                let count = match parameters[5] {
+                    0 => DIRECT_SECTORS,
+                    // (ten sectors of 512 bytes fill a track)
+                    count => count.min(9),
+                };
+                self.direct.track = Some(direct_track(count));
+            }
+            // (the drive A's, then the drive B's)
+            command::SET_CYLINDER => self.cylinder = Some(parameters[usize::from(self.drive == FdcDrive::B)]),
+            command::SELECT_IMAGE => {
+                let slot = usize::from(u16::from_le_bytes([parameters[0], parameters[1]]));
+                if slot >= self.slots.len() {
+                    return Err(format!("no slot {slot}"));
+                }
+                self.select(slot);
+            }
+            other => return Err(format!("an unknown command of the direct access, {other}")),
+        }
+        Ok(())
+    }
+}
+
+impl DriveDevice for Gotek {
+    fn name(&self) -> &'static str {
+        "the Gotek"
+    }
+
+    fn ready(&self) -> bool {
+        true
+    }
+
+    fn take_change(&mut self) -> Option<Option<DiscImage>> {
+        self.change.take()
+    }
+
+    fn keeps_disc(&self) -> bool {
+        self.from != From::Host
+    }
+
+    fn store(&mut self, disc: &DiscImage) -> Result<(), String> {
+        let Some(path) = &self.shown else {
+            return Ok(());
+        };
+        let stored = save_disc_file(&path.to_string_lossy(), disc);
+        if let Err(e) = &stored {
+            eprintln!("the Gotek cannot keep its disc: {e}");
+            self.error = Some(e.clone());
+        }
+        stored
+    }
+
+    fn disc_replaced(&mut self) {
+        self.shown = None;
+        self.from = From::Host;
+        self.change = None;
+    }
+
+    fn power_on(&mut self) {
+        self.direct = Direct::default();
+        self.read_key();
+        self.slot = 0;
+        let mut ejected = false;
+        if let Some((_, bytes)) = &self.config {
+            let startup = bytes[config::STARTUP];
+            ejected = startup & config::START_EJECTED != 0;
+            if startup & config::START_AT_0 == 0 && bytes[config::LOAD_LAST] != 0xff {
+                self.slot = match bytes[config::VERSION] {
+                    b'2' => le32(bytes, config::CURRENT) as usize,
+                    _ => usize::from(bytes[config::SLOT]),
+                };
+            }
+        }
+        if !matches!(self.slots.get(self.slot), Some(Some(_))) {
+            self.slot = self.slots.iter().position(Option::is_some).unwrap_or(0);
+        }
+        let image = self.slots.get(self.slot).cloned().flatten();
+        self.show(image.filter(|_| !ejected));
+    }
+
+    fn head_moved(&mut self, cylinder: u8) {
+        if cylinder == DIRECT_CYLINDER {
+            if self.direct.track.is_none() {
+                // the key as it is now
+                self.read_key();
+                self.direct = Direct { track: Some(direct_track(DIRECT_SECTORS)), ..Direct::default() };
+            }
+        } else if self.direct.track.is_some() {
+            self.direct = Direct::default();
+            // the slots may be others, and the image's file written
+            self.read_key();
+            self.slot = self.slot.min(self.slots.len().saturating_sub(1));
+            match (self.from, self.shown.clone()) {
+                (From::Slot, _) => self.show(self.slots.get(self.slot).cloned().flatten()),
+                (From::File, Some(file)) => {
+                    self.show(Some(file));
+                    self.from = From::File;
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn own_track(&self, head: u8) -> Option<&Track> {
+        self.direct.track.as_ref().filter(|_| head == 0)
+    }
+
+    fn reading(&mut self, index: usize) {
+        let data = match index {
+            0 => self.status(),
+            _ => self.read_key_sector(self.direct.base.wrapping_add(index as u32 - 1)),
+        };
+        if let Some(sector) = self.direct.track.as_mut().and_then(|track| track.sectors.get_mut(index)) {
+            sector.data.clear();
+            sector.data.extend_from_slice(&data);
+        }
+    }
+
+    fn written(&mut self, index: usize, data: &[u8]) {
+        let Ok(data) = <&[u8; SECTOR]>::try_from(data) else {
+            return;
+        };
+        if index == 0 {
+            self.direct.commands = self.direct.commands.wrapping_add(1);
+            let ran = self.run(data);
+            self.direct.failed = self.noted(ran).is_none();
+        } else if self.direct.writable {
+            let written = self.write_key_sector(self.direct.base.wrapping_add(index as u32 - 1), data);
+            if self.noted(written).is_some() {
+                self.direct.writes = self.direct.writes.wrapping_add(1);
+            }
+        }
+    }
+
+    fn take_cylinder(&mut self) -> Option<u8> {
+        self.cylinder.take()
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+
+    fn as_any_mut(&mut self) -> &mut dyn Any {
+        self
+    }
+}
+
+fn load(path: &Path) -> Result<DiscImage, String> {
+    load_disc_file(&path.to_string_lossy())
+}
+
+/// The track of the direct access: the sector 0, then `sectors` of the key.
+fn direct_track(sectors: u8) -> Track {
+    Track {
+        track: DIRECT_CYLINDER,
+        head: 0,
+        gap3: if sectors <= DIRECT_SECTORS { 84 } else { 32 },
+        filler: 0,
+        sectors: (0..=sectors).map(|r| Sector::new(DIRECT_CYLINDER, 0, r, 2, 0)).collect(),
+    }
+}
+
+/// The files and folders of `folder`, for the key's directories.
+fn tree(folder: &Path, depth: usize, entries: &mut usize) -> Vec<Node> {
+    let mut nodes = Vec::new();
+    for entry in list(folder) {
+        if *entries >= MOST_ENTRIES {
+            break;
+        }
+        *entries += 1;
+        let path = folder.join(&entry.name);
+        if entry.folder {
+            let children = if depth < DEEPEST { tree(&path, depth + 1, entries) } else { Vec::new() };
+            nodes.push(Node::Dir { name: entry.name, children });
+        } else if entry.size < u32::MAX {
+            nodes.push(Node::File { name: entry.name, len: u64::from(entry.size), path });
+        }
+    }
+    nodes
+}
+
+/// The number in a name of the indexed mode, `DSKA0012.HFE`, `DSKA0012_game.dsk`.
+fn index_of(name: &str) -> Option<usize> {
+    let digits = name.get(4..8).filter(|_| name[..4].eq_ignore_ascii_case("DSKA"))?;
+    let number = digits.bytes().all(|byte| byte.is_ascii_digit()).then(|| digits.parse().ok())?;
+    number.filter(|number| *number < 1000)
+}
+
+fn le32(bytes: &[u8], at: usize) -> u32 {
+    u32::from_le_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]])
+}
+
+/// `bytes` written in the file `path`, from `offset`, over what is there.
+fn write_at(path: &Path, offset: u64, bytes: &[u8]) -> Result<(), String> {
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(path)
+        .and_then(|mut file| {
+            file.seek(SeekFrom::Start(offset))?;
+            file.write_all(bytes)
+        })
+        .map_err(|e| format!("{}: {e}", path.display()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A folder of its own for a test, gone with it.
+    struct Key(PathBuf);
+
+    impl Key {
+        fn new(name: &str) -> Self {
+            let path = std::env::temp_dir().join(format!("bemu_gotek_{name}_{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&path);
+            std::fs::create_dir_all(&path).unwrap();
+            Self(path)
+        }
+
+        /// An image whose first sector is full of `mark`.
+        fn image(&self, name: &str, mark: u8) {
+            let mut disc = DiscImage::formatted_data();
+            disc.track_mut(0, 0).unwrap().sectors[0].data.fill(mark);
+            std::fs::create_dir_all(self.0.join(name).parent().unwrap()).unwrap();
+            std::fs::write(self.0.join(name), disc.to_bytes()).unwrap();
+        }
+
+        fn write(&self, name: &str, bytes: &[u8]) {
+            std::fs::write(self.0.join(name), bytes).unwrap();
+        }
+    }
+
+    impl Drop for Key {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn plugged(key: &Key) -> Fdc {
+        let mut fdc = Fdc::default();
+        fdc.set_motor(true);
+        fdc.plug_device(FdcDrive::A, Box::new(Gotek::open(&key.0, FdcDrive::A).unwrap()));
+        fdc
+    }
+
+    fn gotek(fdc: &Fdc) -> &Gotek {
+        fdc.device(FdcDrive::A).unwrap()
+    }
+
+    fn act<R>(fdc: &mut Fdc, act: impl FnOnce(&mut Gotek) -> R) -> R {
+        fdc.with_device(FdcDrive::A, act).unwrap()
+    }
+
+    /// The mark of the image in the drive.
+    fn mark(fdc: &Fdc) -> Option<u8> {
+        Some(fdc.image(FdcDrive::A)?.track(0, 0)?.sectors[0].data[0])
+    }
+
+    fn command(fdc: &mut Fdc, bytes: &[u8]) {
+        bytes.iter().for_each(|&byte| fdc.write_data(byte));
+    }
+
+    fn result(fdc: &mut Fdc) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        while fdc.read_status() & 0x10 != 0 {
+            bytes.push(fdc.read_data());
+        }
+        bytes
+    }
+
+    fn seek(fdc: &mut Fdc, cylinder: u8) {
+        command(fdc, &[0x0f, 0, cylinder]);
+        command(fdc, &[0x08]);
+        assert_eq!(result(fdc), [0x20, cylinder]);
+    }
+
+    fn read(fdc: &mut Fdc, c: u8, r: u8) -> Vec<u8> {
+        command(fdc, &[0x46, 0, c, 0, r, 2, r, 42, 255]);
+        let data = (0..512).map(|_| fdc.read_data()).collect();
+        assert_eq!(result(fdc)[..3], [0x40, 0x80, 0], "sector {r}");
+        data
+    }
+
+    fn write(fdc: &mut Fdc, c: u8, r: u8, data: &[u8]) {
+        command(fdc, &[0x45, 0, c, 0, r, 2, r, 42, 255]);
+        command(fdc, data);
+        assert_eq!(result(fdc)[..3], [0x40, 0x80, 0], "sector {r}");
+    }
+
+    /// A command of the direct access; whether it was done.
+    fn direct(fdc: &mut Fdc, code: u8, parameters: &[u8]) -> bool {
+        let mut sector = SIGNATURE.to_vec();
+        sector.push(code);
+        sector.extend_from_slice(parameters);
+        sector.resize(512, 0);
+        write(fdc, 255, 0, &sector);
+        read(fdc, 255, 0)[27] == 0
+    }
+
+    fn key_sector(fdc: &mut Fdc, sector: u32) -> Vec<u8> {
+        assert!(direct(fdc, command::SET_SECTOR, &[&sector.to_le_bytes()[..], &[0xa5, 0]].concat()));
+        read(fdc, 255, 1)
+    }
+
+    /// A configuration of version 1 with these slots: the first cluster, the size, the name.
+    fn config_1(slots: &[(u32, u32, &str)]) -> Vec<u8> {
+        let mut bytes = vec![0; 8192];
+        bytes[..12].copy_from_slice(b"HXCFECFGV1.0");
+        bytes[config::SLOTS] = slots.len() as u8 + 1;
+        for (slot, (cluster, size, name)) in (1..).zip(slots) {
+            let entry = &mut bytes[0x400 + slot * 128..];
+            entry[13..17].copy_from_slice(&cluster.to_le_bytes());
+            entry[17..21].copy_from_slice(&size.to_le_bytes());
+            entry[21..21 + name.len().min(16)].copy_from_slice(&name.as_bytes()[..name.len().min(16)]);
+        }
+        bytes
+    }
+
+    #[test]
+    fn without_a_configuration_the_images_are_by_number_or_by_name() {
+        let key = Key::new("names");
+        key.image("b.dsk", 2);
+        key.image("A.DSK", 1);
+        key.image("folder/c.dsk", 3);
+        key.write("notes.txt", b"no image");
+        let mut fdc = plugged(&key);
+        assert_eq!((gotek(&fdc).mode(), gotek(&fdc).slots().len(), mark(&fdc)), (Mode::Names, 2, Some(1)));
+        act(&mut fdc, |g| g.step(true));
+        assert_eq!((gotek(&fdc).display().as_str(), mark(&fdc)), ("001", Some(2)));
+        act(&mut fdc, |g| g.step(true));
+        assert_eq!(mark(&fdc), Some(1), "round");
+        act(&mut fdc, |g| g.step(false));
+        assert_eq!(mark(&fdc), Some(2));
+        act(&mut fdc, |g| g.show_file("folder/c.dsk")).unwrap();
+        assert_eq!(mark(&fdc), Some(3));
+        assert!(act(&mut fdc, |g| g.show_file("notes.txt")).is_err());
+        assert_eq!(mark(&fdc), Some(3));
+
+        key.image("DSKA0003_game.dsk", 9);
+        key.image("dska0001.dsk", 8);
+        fdc.power_on_devices();
+        assert_eq!((gotek(&fdc).mode(), gotek(&fdc).slots().len()), (Mode::Indexed, 4));
+        assert_eq!((gotek(&fdc).slot(), mark(&fdc)), (1, Some(8)));
+        act(&mut fdc, |g| g.step(true));
+        assert_eq!((gotek(&fdc).slot(), mark(&fdc)), (3, Some(9)));
+    }
+
+    #[test]
+    fn an_empty_key_is_a_drive_with_no_disc() {
+        let key = Key::new("empty");
+        let mut fdc = plugged(&key);
+        assert_eq!(mark(&fdc), None);
+        act(&mut fdc, |g| g.step(true));
+        act(&mut fdc, |g| g.step(false));
+        act(&mut fdc, |g| g.select(0));
+        // READ ID: nothing on the track
+        command(&mut fdc, &[0x4a, 0]);
+        assert_eq!(result(&mut fdc)[..2], [0x40, 0x05]);
+        assert!(Gotek::open(&key.0.join("none"), FdcDrive::A).is_err());
+    }
+
+    #[test]
+    fn what_is_written_goes_to_the_image_on_the_key() {
+        let key = Key::new("written");
+        key.image("a.dsk", 1);
+        key.image("b.dsk", 2);
+        let mut fdc = plugged(&key);
+        write(&mut fdc, 0, 0xc1, &[0x77; 512]);
+        act(&mut fdc, |g| g.step(true));
+        assert_eq!(mark(&fdc), Some(2));
+        act(&mut fdc, |g| g.step(true));
+        assert_eq!(mark(&fdc), Some(0x77), "read again from the key");
+        // a disc of the host's in the drive is not written over the key's
+        fdc.insert_image(FdcDrive::A, Some(DiscImage::formatted_data()));
+        write(&mut fdc, 0, 0xc1, &[0x11; 512]);
+        act(&mut fdc, |g| g.step(true));
+        act(&mut fdc, |g| g.step(true));
+        assert_eq!(mark(&fdc), Some(0x77));
+        // taken out: an empty Gotek
+        write(&mut fdc, 0, 0xc1, &[0x78; 512]);
+        assert!(fdc.unplug_device(FdcDrive::A).is_some());
+        assert_eq!(mark(&fdc), None);
+        assert_eq!(mark(&plugged(&key)), Some(0x78));
+    }
+
+    #[test]
+    fn the_slots_are_the_configurations() {
+        let key = Key::new("slots");
+        key.image("AUTOBOOT.HFE", 1);
+        key.image("games/A long name of a game.dsk", 2);
+        key.image("other.dsk", 3);
+        let size = std::fs::metadata(key.0.join("other.dsk")).unwrap().len() as u32;
+        // the slot 2 is known by its name only: the folder has changed
+        let slots = [(3, size, "other.dsk"), (999, 7, "A long name of a game.dsk"), (0, 0, "")];
+        key.write("HXCSDFE.CFG", &config_1(&slots));
+        let mut fdc = plugged(&key);
+        let files: Vec<_> = gotek(&fdc).slots().iter().flatten().map(|p| p.file_name().unwrap().to_owned()).collect();
+        assert_eq!(gotek(&fdc).mode(), Mode::Slots);
+        assert_eq!(files, ["AUTOBOOT.HFE", "other.dsk", "A long name of a game.dsk"]);
+        act(&mut fdc, |g| g.select(2));
+        assert_eq!(mark(&fdc), Some(2));
+        // kept for the next start
+        assert_eq!(gotek(&plugged(&key)).slot(), 2);
+        // unless it is to start on the slot 0
+        let mut bytes = std::fs::read(key.0.join("HXCSDFE.CFG")).unwrap();
+        assert_eq!((bytes.len(), bytes[config::SLOT]), (8192, 2));
+        bytes[config::STARTUP] = config::START_AT_0;
+        key.write("HXCSDFE.CFG", &bytes);
+        assert_eq!(gotek(&plugged(&key)).slot(), 0);
+    }
+
+    #[test]
+    fn a_configuration_of_version_2() {
+        let key = Key::new("version2");
+        key.image("one.dsk", 1);
+        key.image("two.dsk", 2);
+        let size = std::fs::metadata(key.0.join("one.dsk")).unwrap().len() as u32;
+        let mut bytes = vec![0; 65536];
+        bytes[..12].copy_from_slice(b"HXCFECFGV2.0");
+        for (at, value) in [(config::MAP_SECTOR, 2u32), (config::MOST_SLOTS, 1000), (config::SLOTS_SECTOR, 3), (config::DRIVES, 1), (config::CURRENT, 12)] {
+            bytes[at..at + 4].copy_from_slice(&value.to_le_bytes());
+        }
+        for (slot, name) in [(5usize, "one"), (12, "two")] {
+            bytes[1024 + slot / 8] |= 0x80 >> (slot % 8);
+            let entry = &mut bytes[1536 + slot * 64..];
+            entry[..3].copy_from_slice(b"dsk");
+            entry[8..12].copy_from_slice(&size.to_le_bytes());
+            entry[12..12 + name.len()].copy_from_slice(name.as_bytes());
+        }
+        key.write("HXCSDFE.CFG", &bytes);
+        let mut fdc = plugged(&key);
+        assert_eq!((gotek(&fdc).slot(), mark(&fdc)), (12, Some(2)));
+        act(&mut fdc, |g| g.step(true));
+        assert_eq!((gotek(&fdc).slot(), mark(&fdc)), (5, Some(1)));
+        assert_eq!(gotek(&plugged(&key)).slot(), 5);
+        // damaged ones are read as far as they go
+        for length in [0, 16, config::HEAD - 1, config::HEAD, 1025, 1600] {
+            key.write("HXCSDFE.CFG", &bytes[..length]);
+            plugged(&key);
+        }
+        for at in config::MAP_SECTOR..config::HEAD {
+            let mut damaged = bytes.clone();
+            damaged[at] = 0xff;
+            key.write("HXCSDFE.CFG", &damaged);
+            plugged(&key);
+        }
+    }
+
+    /// What the HxC manager does: it finds the key's FAT32 and writes the configuration.
+    #[test]
+    fn a_program_reads_and_writes_the_key_by_the_direct_access() {
+        let key = Key::new("direct");
+        key.image("AUTOBOOT.HFE", 1);
+        key.image("game.dsk", 2);
+        key.write("HXCSDFE.CFG", &config_1(&[]));
+        let mut fdc = plugged(&key);
+        write(&mut fdc, 0, 0xc1, &[0x55; 512]);
+        seek(&mut fdc, 255);
+        assert_eq!(gotek(&fdc).display(), "d-A");
+        let state = read(&mut fdc, 255, 0);
+        assert_eq!(&state[..8], SIGNATURE);
+        assert_eq!((state[28], state[33], state[34]), (1, 8, 0));
+        let table = key_sector(&mut fdc, 0);
+        assert_eq!((table[0x1c2], &table[510..]), (0x0c, &[0x55, 0xaa][..]));
+        let start = le32(&table, 0x1c6);
+        let boot = key_sector(&mut fdc, start);
+        assert_eq!(&boot[82..87], b"FAT32");
+        let data = start + u32::from(boot[14]) + 2 * le32(&boot, 36);
+        let top = key_sector(&mut fdc, data);
+        let entry = |name: &[u8; 11]| top.chunks(32).find(|entry| &entry[..11] == name).unwrap();
+        let cluster = |entry: &[u8]| u32::from(entry[26]) | u32::from(entry[27]) << 8;
+        let sector = |entry: &[u8]| data + (cluster(entry) - 2) * u32::from(boot[13]);
+        let game = entry(b"GAME    DSK");
+        let file = std::fs::read(key.0.join("game.dsk")).unwrap();
+        assert_eq!(key_sector(&mut fdc, sector(game)), file[..512]);
+        // eight sectors in a row
+        assert_eq!(read(&mut fdc, 255, 8), file[7 * 512..8 * 512]);
+        // the slot 1, written in the configuration as the manager does
+        let slots = config_1(&[(cluster(game), le32(game, 28), "game.dsk")]);
+        let at = sector(entry(b"HXCSDFE CFG"));
+        assert!(direct(&mut fdc, command::SET_SECTOR, &[&at.to_le_bytes()[..], &[0xa5, 0]].concat()));
+        write(&mut fdc, 255, 1, &slots[..512]);
+        write(&mut fdc, 255, 3, &slots[1024..1536]);
+        assert_eq!(read(&mut fdc, 255, 0)[26], 2, "two writes");
+        // not allowed without the byte that says so
+        assert!(direct(&mut fdc, command::SET_SECTOR, &[&at.to_le_bytes()[..], &[0, 0]].concat()));
+        write(&mut fdc, 255, 1, &[0; 512]);
+        assert!(!direct(&mut fdc, 200, &[]) && !direct(&mut fdc, command::SELECT_IMAGE, &[9, 0]));
+        // the head leaves: the slots are read again, the disc is back
+        seek(&mut fdc, 0);
+        assert_eq!((gotek(&fdc).slots().len(), mark(&fdc)), (2, Some(0x55)));
+        assert_eq!(std::fs::metadata(key.0.join("HXCSDFE.CFG")).unwrap().len(), 8192);
+        act(&mut fdc, |g| g.step(true));
+        assert_eq!(mark(&fdc), Some(2));
+        // the drive's own command for that
+        seek(&mut fdc, 255);
+        assert!(direct(&mut fdc, command::SELECT_IMAGE, &[0, 0]));
+        let mut sector = [SIGNATURE, &[command::SET_CYLINDER, 0, 0][..]].concat();
+        sector.resize(512, 0);
+        write(&mut fdc, 255, 0, &sector);
+        assert_eq!((fdc.track(0), mark(&fdc), gotek(&fdc).slot()), (0, Some(0x55), 0));
+    }
+}

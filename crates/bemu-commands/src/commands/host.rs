@@ -355,6 +355,9 @@ pub struct DeviceFiles {
     pub c4cpc_switches: Option<u8>,
     /// The PicoGX's micro SD card, a folder, kept in the same way.
     pub picogx: Option<PathBuf>,
+    /// The Gotek's USB key, a folder, and whether it is in place of drive B: kept while it is out.
+    pub gotek: Option<PathBuf>,
+    pub gotek_b: bool,
     /// The Multiface II's ROM (Romantic Robot's program).
     pub multiface: Option<(String, Arc<[u8]>)>,
     /// The upper ROMs fitted by name (Machine > ROMs: a file, or `inner://NAME`), by slot: what
@@ -406,6 +409,8 @@ impl Default for DeviceFiles {
             c4cpc: None,
             c4cpc_switches: None,
             picogx: None,
+            gotek: None,
+            gotek_b: false,
             multiface: None,
             roms: Default::default(),
         }
@@ -554,6 +559,8 @@ pub enum View {
     C4Cpc,
     /// The PicoGX: its card, its menu.
     PicoGx,
+    /// The Gotek: its digits, its buttons, its key.
+    Gotek,
     Demozoo,
     Pouet,
     CpcPower,
@@ -623,7 +630,7 @@ impl ViewInfo {
 
 impl View {
     /// Every view, in the order of the Window menu.
-    pub const ALL: [View; 50] = [
+    pub const ALL: [View; 51] = [
         View::Z80,
         View::Stack,
         View::Crtc,
@@ -659,6 +666,7 @@ impl View {
         View::Multiface,
         View::C4Cpc,
         View::PicoGx,
+        View::Gotek,
         View::Demozoo,
         View::Pouet,
         View::CpcPower,
@@ -730,6 +738,7 @@ impl View {
             View::Keyboard => I::debugger("keyboard-view", "Keyboard").resizable(820.0, 300.0),
             View::Multiface => I::debugger("multiface-window", "Multiface II"),
             View::C4Cpc => I::debugger("c4cpc-window", "C4CPC").resizable(400.0, 460.0),
+            View::Gotek => I::debugger("gotek-window", "Gotek").resizable(400.0, 480.0),
             View::PicoGx => I::debugger("picogx-window", "PicoGX").resizable(400.0, 460.0),
             View::Demozoo => I::debugger("demozoo-open", "Demozoo")
                 .copies()

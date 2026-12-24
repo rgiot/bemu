@@ -1,5 +1,5 @@
-//! A browser of the memory card of a cartridge (a C4CPC, a PicoGX): its folders to enter, its
-//! cartridges to start.
+//! A browser of the memory card of a cartridge (a C4CPC, a PicoGX) or of a Gotek's USB key: its
+//! folders to enter, its cartridges to start, its discs to show.
 
 use bemu_media::card_folder::{components, has_extension, list, path_of, Entry};
 use std::path::Path;
@@ -14,6 +14,8 @@ pub struct Browser<'a> {
     pub started: Option<&'a Path>,
     /// The extensions of the files it can start.
     pub cartridges: &'a [&'a str],
+    /// What a click on one does.
+    pub does: &'a str,
 }
 
 impl Browser<'_> {
@@ -52,7 +54,7 @@ impl Browser<'_> {
                     });
                     let line = ui
                         .selectable_label(started, &entry.name)
-                        .on_hover_text("Start this cartridge");
+                        .on_hover_text(self.does);
                     if line.clicked() {
                         start = Some(path);
                     }

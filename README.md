@@ -28,7 +28,7 @@
 ### Media
 
 - **Discs**: DSK, extended DSK and HFE (including protections and weak bits).
-- **Drives**: 3", 3.5" and Gotek.
+- **Drives**: 3", 3.5" and Gotek (a USB key of disc images, a folder; the HxC manager runs).
 - **Cartridges** (CPR, and XPR; over 512K too, with the slots of ACE-DL) and **snapshots** (SNA).
 - **Tapes** (CDT/TZX, or the sound of a cassette: WAV, VOC).
 - **AMSDOS files**: load or run a BASIC or binary file directly, or copy it onto a disc.

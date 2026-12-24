@@ -252,6 +252,10 @@ impl<V: VideoChips> Board<V> {
             // (its memory is another cartridge from one moment to the next)
             add(None, device.name());
         }
+        // (a Gotek: its key is the host's files)
+        for name in self.fdc.device_names() {
+            add(None, name);
+        }
         (states, missing)
     }
 

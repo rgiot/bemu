@@ -853,3 +853,19 @@ fn picogx_dump() {
     let target = Target(mb, bemu_commands::commands::debugger(), HostSettings::default());
     dump(dir.as_ref(), "picogx", &mut Gui::new(), View::PicoGx, &target, [400.0, 460.0]);
 }
+
+/// The Gotek's window, with the key `BEMU_GOTEK_KEY` (a folder).
+#[cfg(feature = "ext-gotek")]
+#[test]
+#[ignore = "writes files: BEMU_UI_DUMP and BEMU_GOTEK_KEY"]
+fn gotek_dump() {
+    let (Ok(dir), Ok(key)) = (std::env::var("BEMU_UI_DUMP"), std::env::var("BEMU_GOTEK_KEY")) else {
+        return;
+    };
+    let mut mb = Motherboard::default();
+    let drive = bemu_chips::fdc::FdcDrive::A;
+    let gotek = bemu_ext_gotek::gotek::Gotek::open(std::path::Path::new(&key), drive).unwrap();
+    mb.fdc_mut().plug_device(drive, Box::new(gotek));
+    let target = Target(mb, bemu_commands::commands::debugger(), HostSettings::default());
+    dump(dir.as_ref(), "gotek", &mut Gui::new(), View::Gotek, &target, [400.0, 480.0]);
+}

@@ -492,6 +492,15 @@ pub struct Args {
     #[arg(long, value_name = "FOLDER", conflicts_with_all = ["cart", "c4cpc"], help_heading = EXPANSIONS)]
     pub picogx: Option<String>,
 
+    /// A Gotek with the HxC firmware in place of a disc drive: the folder is its USB key, with the
+    /// disc images (and HXCSDFE.CFG and AUTOBOOT.HFE, for the HxC manager).
+    #[arg(long, value_name = "FOLDER", help_heading = EXPANSIONS)]
+    pub gotek: Option<String>,
+
+    /// The Gotek in place of drive B, not of drive A.
+    #[arg(long, requires = "gotek", help_heading = EXPANSIONS)]
+    pub gotek_b: bool,
+
     /// A CPC Dandanator Mini (512K of flash: its romset boots in place of the firmware). Its USB
     /// serial port is not emulated.
     #[arg(long, value_name = "ROMSET", help_heading = EXPANSIONS)]

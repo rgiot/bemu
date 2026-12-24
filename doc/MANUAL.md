@@ -873,6 +873,33 @@ files, up to 1.5 MB, a program choosing its block of 512K. What a program saves 
 Not emulated: the `.dsk` and `.cro` files, which are not listed, and the return to the menu when the
 machine is reset. Snapshots and Debug > Step back are as with the C4CPC.
 
+## Gotek
+
+A Gotek is a floppy drive emulator that fits in place of a disc drive and reads disc images from a
+USB key. `--gotek FOLDER`, or File > Gotek > Select USB key folder, puts one in place of drive A
+(`--gotek-b`, or File > Gotek > In place of drive B, for drive B): the folder is its key. It works as
+one with the HxC firmware:
+
+- Next disc and Previous disc are its two buttons, First slot is both together. File > Gotek > Window
+  has them, the three digits, and a browser of the key: a click shows any image of it.
+- With `HXCSDFE.CFG` on the key, the images are those of its slots, and the slot 0 is `AUTOBOOT.HFE`:
+  the HxC manager. `RUN"HXC` starts it on the CPC; it browses the key, puts images in slots and saves
+  them. Both files are in the folder `Amstrad_CPC` of HxC's
+  [SDCard_HxC_Floppy_Emulator_Manager.zip](https://github.com/jfdelnero/HXCFE_file_selector/releases);
+  bemu does not come with them. The slot chosen last is shown again at the next start.
+- Without it, the images are the files `DSKA0000*` to `DSKA0999*`, or else the DSK and HFE at the top of
+  the key, by name.
+
+What the CPC writes on a disc goes to its image on the key, whatever "Save discs automatically" says:
+when the motor stops, and before another disc is shown. A disc inserted in that drive by File > Drive
+takes the place of the Gotek's until a button is pressed, and is not written on the key.
+
+A program of the CPC reads the sectors of the key itself by the firmware's "direct access" (the
+cylinder 255), as the manager does. What it writes in a file goes to the file, which cannot grow; what
+it writes in the FAT or a folder lasts until it leaves the direct access. Snapshots do not keep which
+disc the Gotek shows, and Debug > Step back does not work with it. Not emulated: FlashFloppy's own
+browsing of folders with the buttons, and its files `FF.CFG` and `IMG.CFG`.
+
 ## Multiface II
 
 Romantic Robot's Multiface II comes with its 1986 ROM: `--multiface2`, or Machine > Expansions >

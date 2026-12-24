@@ -15,6 +15,7 @@ pub mod video;
 pub mod asic;
 pub mod psg;
 pub mod ppi;
+pub mod drive_port;
 pub mod fdc;
 pub mod memory;
 pub mod expansion_port;

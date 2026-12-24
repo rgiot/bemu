@@ -853,6 +853,8 @@ fn settings_of(args: &Args, sound: bool) -> HostSettings {
     devices.c4cpc = args.c4cpc.as_ref().map(PathBuf::from);
     devices.c4cpc_switches = args.c4cpc_switches;
     devices.picogx = args.picogx.as_ref().map(PathBuf::from);
+    devices.gotek = args.gotek.as_ref().map(PathBuf::from);
+    devices.gotek_b = args.gotek_b;
     devices.nova = args.nova.as_ref().map(PathBuf::from);
     devices.dmp2000_prefix = args.dmp2000.clone();
     devices.booster_uart = args.booster_uart.clone();

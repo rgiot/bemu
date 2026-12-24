@@ -64,6 +64,7 @@ fn cartridge_ui(ui: &mut egui::Ui, c4cpc: &C4Cpc, bus: &mut CommandBus) {
         home: slot_folder(switches),
         started: c4cpc.loaded(),
         cartridges: CARTRIDGES,
+        does: "Start this cartridge",
     };
     if let Some(cartridge) = browser.show(ui) {
         run("c4cpc-start", cartridge);
