@@ -179,59 +179,58 @@ IDE family (F5, F9, F10, F11, Shift+F11).
 
 ## 5. Proposal for bemu
 
-Rules:
+Section 5 of the first survey proposed bare F-keys (F5 run, F10 step over...). It is replaced
+by what follows, after two decisions:
 
-- Debugger keys are the IDE family on desktop. F8 stays a second key for run/pause (Chrome
-  DevTools, and bemu's current key), so the web keeps a key when F5 is the browser's.
-- Bare keys only on F4-F12. F1-F3 stay CPC keys.
-- A function that loses its F-key keeps it with Shift when that chord is free (rendering:
-  Shift+F9, keyboard mapping: Shift+F12).
-- No Ctrl+Alt chords (AltGr is Ctrl+Alt on Windows).
+- **Host F1 to F10 are the CPC's numeric keys** (F1-F9: f1-f9, F10: f0). A bare F1-F10 is never
+  a shortcut. Only F11 and F12 are free bare.
+- **Right Alt is the emulator's modifier**, written `Emu` below: a key the CPC does not have.
+  Left Alt stays the CPC's COPY, both Ctrl keys its CONTROL. On macOS `Emu` is right Option;
+  the web page sees right Alt as `AltRight` (`AltGraph` on some layouts) and treats it the same.
+  Right Alt is taken from the CPC keyboard entirely: it is no longer COPY, and it presses no
+  CPC key.
+- On a layout where right Alt is AltGr (AZERTY, QWERTZ...), the characters typed with AltGr
+  are still sent as text to the fields of the interface; for the CPC, the "as typed" keyboard
+  mapping keeps reading the character the system gives, so AltGr characters still reach it.
+  Only the chords below are taken.
+- Ctrl and left Alt chords are no longer used for the emulator (Ctrl+V and Ctrl+Shift+P pressed
+  CONTROL on the CPC first): everything goes through `Emu`. The host's own conventions that
+  cannot be moved stay as they are (Alt+F4 on Windows, Cmd+Q on macOS).
 
-| Function | Command | Default (Windows / Linux) | macOS | Web | Reason |
-|---|---|---|---|---|---|
-| Run / pause | `debug-pause-toggle` | F5, F8 | F5, F8 | F8 | F5: IDE family, Sugarbox, MAME; F8: Chrome DevTools and current key; F5 reloads the page |
-| Step over | `debug-step-over` | F10 | F10 | F10 | IDE family, Sugarbox, MAME |
-| Step into | `debug-step-in` | F11 | Cmd+`;` | Alt+F11 | IDE family; macOS: Chrome DevTools' second key (F11 = Show Desktop); web: VS Code's key in a browser |
-| Step out | `debug-step-out` | Shift+F11 | Cmd+Shift+`;` | Shift+F11 | IDE family; macOS: Chrome DevTools' second key |
-| Toggle breakpoint | `breakpoint-toggle` | F9 | F9 | F9 | IDE family, Sugarbox, MAME |
-| Run to cursor | `debug-run-to-address` (asks an address; no "cursor" command yet) | Ctrl+F10 | Cmd+F10 | Ctrl+F10 | Visual Studio |
-| Step back one instruction | `debug-back-instruction` | Ctrl+Shift+B | Cmd+Shift+B | Ctrl+Shift+F8 | No convention; current key kept; web: next to F8 |
-| Step back to the previous breakpoint | `debug-back-breakpoint` | Ctrl+Shift+R | Cmd+Shift+R | Ctrl+F8 | No convention; current key kept; Ctrl+Shift+R reloads the page; web: F8 run, Ctrl+F8 run backwards |
-| Soft reset | `machine-reset-soft` | Ctrl+Shift+F5 | Cmd+Shift+F5 | none (palette) | F5 family of the CPC emulators, "restart" of VS Code and Visual Studio; never a bare key |
-| Hard reset | `machine-reset-hard` | none (palette) | none | none | Destructive, no consensus |
-| Open file | `file-open` | Ctrl+O | Cmd+O | Ctrl+O | Host convention; the emulators have no common key |
-| Insert disc in drive A | `drive-a-select-disc` | none (Ctrl+O) | none | none | `file-open` takes discs; no consensus |
-| Quick save state | `snapshot-quick-save` | F7 | F7 | F7 | Current key; no consensus |
-| Quick load state | no command yet | Shift+F7 | Shift+F7 | Shift+F7 | Pair of F7; MAME loads on Shift+F7 |
-| Screenshot | `screenshot-save` | F12 | F12 | Ctrl+F7 | F12: CPCEC, Sugarbox, MAME; web: F12 is the browser's, Ctrl+F7 is WinAPE's |
-| Fullscreen | `video-fullscreen-toggle` | Alt+Enter | Ctrl+Cmd+F | Alt+Enter | CPCEC, JavaCPC, Sugarbox, MAME; frees F11 |
-| Turbo / max speed | `speed-max-toggle` | F4 | F4 | F4 | No consensus (F6, F9, F10); F4 is freed by Mod+Q and no browser uses it bare |
-| Flip disc A | `drive-a-flip-disc` | Shift+F4 | Shift+F4 | Shift+F4 | No consensus; WinAPE's Shift+F1 is a CPC chord, Caprice32's Shift+F5 is a reload on the web |
-| Flip disc B | `drive-b-flip-disc` | Ctrl+Shift+F4 | Cmd+Shift+F4 | none (palette) | Pair of Shift+F4 |
-| Swap discs A and B | `drives-swap` | none (palette) | none | none | Only WinAPE has a key (Ctrl+Shift+F3) |
-| Tape play | `tape-play` | none (palette) | none | none | No consensus (F4, F2, F8) |
-| Joystick emulation toggle | no command yet (`joystick-1-simulated` is a radio) | none | none | none | No consensus (F7, Ctrl+F4) |
-| Show / hide the menu bar | `ui-menu-toggle` | Shift+F10 | Shift+F10 | Shift+F10 | F1 and F10 (the emulators' menu keys) are taken; Shift+F10 is the host's menu chord |
-| Open debugger | `view-disassembly` | Ctrl+Shift+D | Cmd+Shift+D | none (palette) | No consensus; F5 already pauses |
-| Command palette | `palette-open` | Ctrl+Shift+P | Cmd+Shift+P | Ctrl+Shift+P, Alt+Shift+P | VS Code, Chrome DevTools; second chord for Firefox |
-| Paste as typing | `autotype-paste` | Ctrl+V | Cmd+V | Ctrl+V | Host convention; the emulators' F11 goes to the debugger |
-| Quit | `exit` | Ctrl+Q, Alt+F4 (Windows) | Cmd+Q | none (close the tab) | Host convention; the emulators' F10 goes to the debugger |
-| Next rendering | `video-rendering-next` | Shift+F9 | Shift+F9 | Shift+F9 | Loses F9 to the debugger; no consensus |
-| Overlay | `overlay-toggle` | F6 | F6 | F6 | Unchanged |
-| Keyboard mapping | `keyboard-mapping-toggle` | Shift+F12 | Shift+F12 | none (palette) | Loses F12 to the screenshot; F12 is the browser's |
-| Multiface stop | `multiface-stop` | Shift+F8 | Shift+F8 | Shift+F8 | Unchanged |
+The debugger keeps the IDE family's keys, behind `Emu`.
 
-F-row after the change (desktop): F4 speed, F5 run/pause, F6 overlay, F7 quick snapshot,
-F8 run/pause, F9 breakpoint, F10 step over, F11 step into, F12 screenshot.
+| Function | Command | Default (all platforms) | Notes |
+|---|---|---|---|
+| Run / pause | `debug-pause-toggle` | Emu+F5, Emu+F8 | IDE family; F8 is the key bemu had |
+| Step over | `debug-step-over` | Emu+F10 | IDE family |
+| Step into | `debug-step-in` | Emu+F11, F11 | IDE family; bare F11 where the system leaves it (not macOS, not the web) |
+| Step out | `debug-step-out` | Emu+Shift+F11 | IDE family |
+| Toggle breakpoint | `breakpoint-toggle` | Emu+F9 | IDE family |
+| Run to cursor | `debug-run-to-address` | Emu+Shift+F10 | Asks an address until a "cursor" command exists |
+| Step back one instruction | `debug-back-instruction` | Emu+B | |
+| Step back to the previous breakpoint | `debug-back-breakpoint` | Emu+Shift+B | |
+| Soft reset | `machine-reset-soft` | Emu+Shift+F5 | "Restart" of the IDEs; never a bare key |
+| Open file | `file-open` | Emu+O | |
+| Quick save state | `snapshot-quick-save` | Emu+F7 | |
+| Screenshot | `screenshot-save` | F12, Emu+F12 | F12: CPCEC, Sugarbox, MAME; the web has Emu+F12 only |
+| Fullscreen | `video-fullscreen-toggle` | Emu+Enter | Alt+Enter of the emulators, with the modifier that is not a CPC key |
+| Turbo / max speed | `speed-max-toggle` | Emu+F4 | |
+| Flip disc A / B | `drive-a-flip-disc`, `drive-b-flip-disc` | Emu+F1, Emu+Shift+F1 | WinAPE's F1 family |
+| Overlay | `overlay-toggle` | Emu+F6 | Key bemu had |
+| Next rendering | `video-rendering-next` | Emu+F2 | |
+| Keyboard mapping | `keyboard-mapping-toggle` | Emu+K | |
+| Multiface stop | `multiface-stop` | Emu+Shift+F8 | Key bemu had |
+| Show / hide the menu bar | `ui-menu-toggle` | Emu+M | |
+| Menus from the keyboard | (the menu bar) | Emu alone, then letters and arrows | The Alt convention of Windows and Linux, on the key that is free |
+| Command palette | `palette-open` | Emu+P | |
+| Paste as typing | `autotype-paste` | Emu+V | |
+| Debugger views | `view-disassembly`... | Emu+1 to Emu+9 | In the order of the Debug menu |
+| Quit | `exit` | Emu+Q | Plus the system's own (Alt+F4, Cmd+Q) |
 
-Open points:
+Not bound by default (palette, rebindable): hard reset, insert disc, swap drives, tape play,
+quick load and a joystick toggle (the last two have no command yet).
 
-- The web chords (Alt+F11, Shift+F10, Ctrl+F7, Ctrl+F8, Ctrl+Shift+F8, Shift+F4, Alt+Shift+P,
-  Ctrl+O) are not known to be reserved by a browser but were not tested (unverified); F6 moves
-  the focus to the address bar in some browsers (unverified).
-- On macOS the F-keys need Fn unless the system is set to use them as standard function keys
-  (unverified).
-- A chord with Ctrl or Alt must not reach the CPC as CONTROL or COPY (see section 1).
-- Commands to add: quick load of the last quick snapshot, a joystick emulation toggle, run to
-  the cursor of the disassembly.
+Every chord is the same on Windows, Linux, macOS and the web: `Emu` chords are neither the
+browser's nor the system's. To check on each platform before they are bound: that right Alt
+is told apart from left Alt (winit gives `AltRight`; the page gives `event.code`), and that a
+window manager does not take right Alt for itself.
