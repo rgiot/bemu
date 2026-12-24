@@ -44,7 +44,14 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
                 "Upper ROM: SLOT=FILE (7=amsdos.rom, 5=inner://rulezcharge)",
                 ArgKind::Text
             );
+            // the file chosen for the slot asked (`5=`, below)
+            let asked = target.settings_mut().and_then(|settings| settings.rom_slot.take());
             let text = arg.text();
+            let names_its_slot = text.split_once('=').is_some_and(|(slot, _)| slot.trim().parse::<u8>().is_ok());
+            let text = match asked.filter(|_| !names_its_slot) {
+                Some(slot) => format!("{slot}={text}"),
+                None => text,
+            };
             let (slot, file) = text
                 .split_once('=')
                 .ok_or_else(|| CommandError::Invalid("SLOT=FILE".into()))?;
@@ -52,6 +59,10 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
                 .trim()
                 .parse()
                 .map_err(|_| CommandError::Invalid(format!("{slot}: a slot from 0 to 255")))?;
+            if file.trim().is_empty() {
+                settings(target)?.rom_slot = Some(slot);
+                return ask(command.id, "ROM file", ArgKind::OpenFile(&["rom", "bin"]));
+            }
             // a ROM given as bytes (a page, a CSL script's `rom_config` there), else a file or an
             // embedded ROM
             let rom = match &arg {
@@ -62,6 +73,12 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
                 .motherboard_mut()
                 .set_upper_rom(slot, Some(&rom))
                 .map_err(failed)?;
+            // a ROM given by name is kept with the session
+            let name = match &arg {
+                Arg::Bytes { .. } => None,
+                _ => Some(rom_name(target, file.trim())),
+            };
+            note_rom(target, slot, name);
             said(format!("{}: upper ROM {slot}", file.trim()))
         }
         "rom-remove" => {
@@ -80,6 +97,7 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
                 .motherboard_mut()
                 .set_upper_rom(slot, None)
                 .map_err(failed)?;
+            note_rom(target, slot, None);
             done()
         }
         "rom-list" => host(

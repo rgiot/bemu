@@ -1,9 +1,12 @@
 //! The menu bar: the command registry's menu paths, as nested menus, in the order of the
 //! specification.
 
-use bemu_commands::commands::{self, state, Arg, Command, CommandBus, CommandSpec, CommandTarget, Kind};
+use super::menu_keys;
+use bemu_commands::commands::{self, state, Arg, CommandBus, CommandSpec, CommandTarget, Kind};
 
-/// The menu bar.
+/// The menu of the windows open, and of the commands that arrange them.
+const WINDOW: &str = "Window";
+
 /// What the Window menu asks.
 pub(crate) enum WindowAction {
     Focus(super::window::ViewId),
@@ -19,37 +22,64 @@ pub fn bar(
     windows: &[(super::window::ViewId, String)],
 ) -> Option<WindowAction> {
     let mut action = None;
+    menu_keys::begin(ui.ctx());
     egui::MenuBar::new().ui(ui, |ui| {
-        let mut tops = level(ui, &[], target, bus);
-        let window = ui.menu_button("Window", |ui| {
-            if windows.is_empty() {
-                ui.weak("No window open");
+        let mut tops = Vec::new();
+        let mut names: Vec<&str> = Vec::new();
+        for spec in commands::all().iter().filter(|spec| !commands::absent(spec.id)) {
+            // (some commands are only in the palette)
+            let Some(&name) = spec.path.first() else { continue };
+            if names.contains(&name) {
+                continue;
             }
-            for (key, title) in windows {
-                if ui
-                    .add(egui::Button::new((indent(ui), title.as_str())))
-                    .on_hover_text("Bring it to the front (shown again if minimised)")
-                    .clicked()
-                {
-                    action = Some(WindowAction::Focus(*key));
-                    ui.close();
+            names.push(name);
+            let menu = ui.menu_button((indent(ui), menu_keys::label(ui, 0, name)), |ui| {
+                if name == WINDOW {
+                    action = window_menu(ui, target, bus, windows);
+                } else {
+                    level(ui, &spec.path[..1], target, bus);
                 }
-            }
-            ui.separator();
-            if ui
-                .add_enabled(
-                    !windows.is_empty(),
-                    egui::Button::new((indent(ui), "Close all windows")),
-                )
-                .clicked()
-            {
-                action = Some(WindowAction::CloseAll);
-                ui.close();
-            }
-        });
-        tops.push(window.response);
+            });
+            menu_keys::note(&menu.response, 0, name, true);
+            tops.push(menu.response);
+        }
         switch_on_hover(ui.ctx(), &tops);
     });
+    menu_keys::end(ui.ctx());
+    action
+}
+
+/// The Window menu: the windows open, then the commands that arrange them.
+fn window_menu(
+    ui: &mut egui::Ui,
+    target: &dyn CommandTarget,
+    bus: &mut CommandBus,
+    windows: &[(super::window::ViewId, String)],
+) -> Option<WindowAction> {
+    let mut action = None;
+    if windows.is_empty() {
+        ui.weak("No window open");
+    }
+    for (key, title) in windows {
+        let window = ui
+            .add(egui::Button::new((indent(ui), menu_keys::label(ui, 1, title))))
+            .on_hover_text("Bring it to the front (shown again if minimised)");
+        menu_keys::note(&window, 1, title, false);
+        if window.clicked() {
+            action = Some(WindowAction::Focus(*key));
+            ui.close();
+        }
+    }
+    ui.separator();
+    level(ui, &[WINDOW], target, bus);
+    let close = "Close all windows";
+    let button = egui::Button::new((indent(ui), menu_keys::label(ui, 1, close)));
+    let button = ui.add_enabled(!windows.is_empty(), button);
+    menu_keys::note(&button, 1, close, false);
+    if button.clicked() {
+        action = Some(WindowAction::CloseAll);
+        ui.close();
+    }
     action
 }
 
@@ -114,9 +144,10 @@ fn level(
             }
             submenus.push(name);
             previous_group = None;
-            let menu = ui.menu_button((indent(ui), name), |ui| {
+            let menu = ui.menu_button((indent(ui), menu_keys::label(ui, depth, name)), |ui| {
                 level(ui, &spec.path[..=depth], target, bus);
             });
+            menu_keys::note(&menu.response, depth, name, true);
             buttons.push(menu.response);
             after_line = false;
         }
@@ -156,6 +187,17 @@ fn hover(spec: &CommandSpec) -> String {
     text
 }
 
+/// The label of a check box or a radio button of a menu, its shortcut at the right as a plain
+/// item's is.
+fn with_shortcut(label: egui::WidgetText, shortcut: Option<String>) -> egui::Atoms<'static> {
+    let mut atoms = egui::Atoms::new(label);
+    if let Some(shortcut) = shortcut {
+        atoms.push_right(egui::Atom::grow());
+        atoms.push_right(egui::RichText::new(shortcut).weak());
+    }
+    atoms
+}
+
 fn item(
     ui: &mut egui::Ui,
     spec: &'static CommandSpec,
@@ -167,6 +209,8 @@ fn item(
         Kind::Input => format!("{}…", spec.label().trim_end_matches('…')),
         _ => spec.label().to_owned(),
     };
+    let depth = spec.path.len().saturating_sub(1);
+    let text = menu_keys::label(ui, depth, &label);
     let why_not = format!("Not available now\n\n{}", spec.note);
     if spec.kind == Kind::Submenu {
         // the recent discs of a drive, or the disc images of the archive its disc came from:
@@ -210,7 +254,14 @@ fn item(
             })
             .unwrap_or_default();
         let response = ui.add_enabled_ui(state.enabled, |ui| {
-            ui.menu_button((indent(ui), label), |ui| {
+            ui.menu_button((indent(ui), text), |ui| {
+                if entries.is_empty() {
+                    ui.weak(if of_archive {
+                        "No disc image in the archive"
+                    } else {
+                        "No recent disc"
+                    });
+                }
                 for (shown, arg, current) in entries {
                     // a long path scrolls under the pointer instead of widening the menu
                     let shown = if of_archive {
@@ -224,38 +275,42 @@ fn item(
                         .show(ui)
                         .clicked();
                     if clicked {
-                        if let Ok(command) = Command::with_arg(spec.id, Arg::Text(arg)) {
-                            bus.push(command);
-                        }
+                        bus.push_with(spec.id, Some(Arg::Text(arg)));
                         ui.close();
                     }
                 }
-            });
+            })
+            .response
         });
+        menu_keys::note(&response.inner, depth, &label, true);
         response
             .response
             .on_hover_text(hover(spec))
             .on_disabled_hover_text(why_not);
         return;
     }
-    let mut button = egui::Button::new((indent(ui), label));
-    if let Some(shortcut) = spec.shortcut {
-        button = button.shortcut_text(shortcut);
-    }
+    let shortcut = super::widgets::chord(ui.ctx(), spec.id);
     let response = match spec.kind {
         Kind::Toggle | Kind::StartStop => {
             let mut checked = state.checked;
             ui.add_enabled(
                 state.enabled,
-                egui::Checkbox::new(&mut checked, spec.label()),
+                egui::Checkbox::new(&mut checked, with_shortcut(text, shortcut)),
             )
         }
         Kind::Radio => ui.add_enabled(
             state.enabled,
-            egui::RadioButton::new(state.checked, spec.label()),
+            egui::RadioButton::new(state.checked, with_shortcut(text, shortcut)),
         ),
-        _ => ui.add_enabled(state.enabled, button),
+        _ => {
+            let mut button = egui::Button::new((indent(ui), text));
+            if let Some(shortcut) = shortcut {
+                button = button.shortcut_text(shortcut);
+            }
+            ui.add_enabled(state.enabled, button)
+        }
     };
+    menu_keys::note(&response, depth, &label, false);
     let clicked = response.clicked();
     if spec.kind == Kind::Input && state.enabled && response.hovered() {
         if let Some(extensions) = commands::file_picker(spec.id) {
@@ -303,6 +358,14 @@ mod tests {
         .textures_delta
         .clear();
         tops
+    }
+
+    /// A check box and a radio button of a menu show their shortcut, as a plain item does.
+    #[test]
+    fn a_toggle_and_a_radio_show_their_shortcut() {
+        let text = with_shortcut("Fullscreen".into(), Some("F5".to_owned()));
+        assert_eq!(text.text().unwrap_or_default(), "Fullscreen F5");
+        assert_eq!(with_shortcut("Fullscreen".into(), None).text().unwrap_or_default(), "Fullscreen");
     }
 
     #[test]

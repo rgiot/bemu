@@ -38,18 +38,23 @@ cpclib-disc = { path = "../../../rust.cpcdemotools/cpclib-disc", default-feature
 image = "0.23.14"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-# the archives of SymbOS's installation (os-symbos)
+# the archives of SymbOS's installation (os-symbos), and the one with cpclib-lsp (assembler)
 zip = { version = "2", default-features = false, features = ["deflate"], optional = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-# SymbOS's installation on a mass storage, downloaded from symbos.de (os-symbos)
+# SymbOS's installation on a mass storage, downloaded from symbos.de (os-symbos), and cpclib's
+# tools (assembler)
 ureq = { version = "2.12", default-features = false, features = ["tls", "native-certs", "proxy-from-env"], optional = true }
 # lossless WebP, still or animated (the CSL screenshots), through libwebp
 webp-animation = "0.10"
 # songs (Arkos Tracker, CHIPNSFX, YM) made into a player program, as cpclib-vscode plays them
-# (music)
-cpclib-bndbuild = { path = "../../../rust.cpcdemotools/cpclib-bndbuild", default-features = false, features = ["fap"], optional = true }
+# (music), and the assemblers it drives (assembler)
+cpclib-bndbuild = { path = "../../../rust.cpcdemotools/cpclib-bndbuild", default-features = false, features = ["fap", "vasm"], optional = true }
+# the trait its runners are driven by
+cpclib-runner = { path = "../../../rust.cpcdemotools/cpclib-runner", default-features = false, optional = true }
 camino = { version = "1", optional = true }
+# the digests of the tools downloaded
+sha2 = { version = "0.10", optional = true }
 
 [dev-dependencies]
 zip = { version = "2", default-features = false, features = ["deflate"] }
@@ -79,7 +84,12 @@ os-symbos = ["bemu-base/os-symbos", "dep:zip", "dep:ureq"]
 app-orgams = ["bemu-base/app-orgams"]
 # the songs a player program is made of (cpclib-bndbuild: Arkos Tracker 3, CHIPNSFX, the YM
 # players, downloaded the first time they are needed); not in a web page
-music = ["dep:cpclib-bndbuild", "dep:camino"]
+music = ["bndbuild"]
+# the Assembler window: any assembler cpclib-bndbuild drives (basm in the program, the others
+# downloaded the first time they are used); not in a web page
+assembler = ["bndbuild", "dep:cpclib-runner", "dep:sha2", "dep:ureq", "dep:zip", "gui"]
+# cpclib-bndbuild, for the two above
+bndbuild = ["dep:cpclib-bndbuild", "dep:camino"]
 # what the program is built with, which some commands depend on: the CRT on the GPU, the
 # interface, the online catalogues
 crt-gpu = ["bemu-display/crt-gpu"]

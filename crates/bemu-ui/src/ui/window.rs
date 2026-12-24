@@ -4,7 +4,7 @@
 //! copies, sizing).
 
 use std::any::Any;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 
 use super::code_views::{DisassemblyWindow, Link, MemoryWindow};
 use super::views;
@@ -21,6 +21,10 @@ pub struct VirtualInput {
     pub(crate) keys_held: Vec<CpcKey>,
     /// Ctrl is a mouse modifier while Ctrl-clicking a virtual Shift key, not CPC input.
     pub(crate) ctrl_click: bool,
+    /// The Keyboard shortcuts window waits for the chord of this command.
+    pub(crate) asked_chord: Option<&'static str>,
+    /// The chord pressed.
+    pub(crate) chord: Option<bemu_commands::commands::Chord>,
 }
 
 /// What a window's content works with.
@@ -31,7 +35,21 @@ pub struct Cx<'a> {
     /// follows them after the frame.
     pub links: &'a mut Vec<Link>,
     pub input: &'a mut VirtualInput,
+    /// What was said since the start, the oldest first.
+    pub messages: &'a VecDeque<Message>,
 }
+
+/// Something the emulator said (the messages shown on the picture for a few seconds).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Message {
+    pub text: String,
+    pub error: bool,
+    /// The seconds since the interface started.
+    pub at: f64,
+}
+
+/// The messages kept.
+pub(crate) const MESSAGES: usize = 1000;
 
 impl<'a> Cx<'a> {
     /// The parts most windows need, borrowed apart.
@@ -47,9 +65,16 @@ pub trait ViewWindow: Any {
     fn go_to(&mut self, _address: String) {}
     /// It is closed: what it gave the machine is taken back.
     fn closed(&mut self, _input: &mut VirtualInput) {}
+    /// Its pictures are of a context it leaves (a window of the system closed: its context
+    /// goes with it, the state stays): they are made again where it draws next.
+    fn forget_textures(&mut self) {}
     /// Its own settings, for a workspace (see [`super::workspace`]).
     fn save(&self) -> serde_json::Value {
         serde_json::Value::Null
+    }
+    /// What the command `id` saves of it (`None`: nothing to save), to be written to `file`.
+    fn file(&mut self, _id: &str, _file: &std::path::Path) -> Option<Vec<u8>> {
+        None
     }
     /// Its settings from a workspace.
     fn load(&mut self, _saved: &serde_json::Value) {}
@@ -109,11 +134,36 @@ impl ViewWindow for super::printer::PrinterWindow {
     fn ui(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {
         super::printer::show(ui, cx.target.motherboard(), self, cx.bus);
     }
+    fn forget_textures(&mut self) {
+        self.forget_textures();
+    }
+
+    fn save(&self) -> serde_json::Value {
+        super::printer::PrinterWindow::save(self)
+    }
+
+    fn load(&mut self, saved: &serde_json::Value) {
+        super::printer::PrinterWindow::load(self, saved);
+    }
 }
 
 impl ViewWindow for super::screen::ScreenState {
     fn ui(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {
-        super::screen::show(ui, cx.target.motherboard(), self);
+        super::screen::show(ui, cx.target, cx.bus, self);
+    }
+    fn file(&mut self, id: &str, _file: &std::path::Path) -> Option<Vec<u8>> {
+        super::screen::ScreenState::file(self, id)
+    }
+    fn save(&self) -> serde_json::Value {
+        serde_json::to_value(self).unwrap_or_default()
+    }
+    fn load(&mut self, saved: &serde_json::Value) {
+        if let Ok(saved) = serde::Deserialize::deserialize(saved) {
+            *self = saved;
+        }
+    }
+    fn forget_textures(&mut self) {
+        self.forget_texture();
     }
 }
 
@@ -127,17 +177,20 @@ pub(crate) fn new_window(view: View, copy: u8) -> Box<dyn ViewWindow> {
         View::Crtc => plain(views::crtc),
         View::GateArray => plain(views::gate_array),
         View::Psg => plain(views::psg),
-        View::PlayCity => plain(|ui, cx| super::playcity::show(ui, cx.target.motherboard())),
+        View::PlayCity => plain(|ui, cx| super::playcity::show(ui, cx.target.motherboard(), cx.bus)),
         View::Fdc => Box::<views::Fdc>::default(),
         View::MemoryMap => plain(views::memory_map),
         View::Beam => plain(views::beam),
-        View::History => plain(views::history),
-        View::Shortcuts => plain(views::shortcuts),
+        View::History => Box::<views::History>::default(),
+        View::Shortcuts => Box::<super::shortcuts::ShortcutsWindow>::default(),
         View::About => plain(views::about),
         View::Licences => Box::<super::licences::Licences>::default(),
         View::Ppi => plain(|ui, cx| super::chips::ppi(ui, cx.target.motherboard())),
         View::Tape => plain(|ui, cx| super::chips::tape(ui, cx.target.motherboard(), cx.bus)),
-        View::Asic => plain(|ui, cx| super::chips::asic(ui, cx.target.motherboard(), cx.bus)),
+        View::Asic => plain(|ui, cx| {
+            super::chips::asic(ui, cx.target.motherboard(), cx.bus);
+            super::widgets::raw_section(ui, cx.target, &["asic"]);
+        }),
         View::Printer => Box::<super::printer::PrinterWindow>::default(),
         View::CslLog => Box::<super::csl_log::CslLogWindow>::default(),
         View::Watch => Box::<super::watch::WatchWindow>::default(),
@@ -169,6 +222,20 @@ pub(crate) fn new_window(view: View, copy: u8) -> Box<dyn ViewWindow> {
         View::BasicVariables => Box::<super::basic::BasicVariablesWindow>::default(),
         View::Disc => Box::<super::disc::DiscWindow>::default(),
         View::Compare => Box::<super::compare::CompareWindow>::default(),
+        View::Find => Box::<super::find::FindWindow>::default(),
+        View::Profile => Box::<super::profile::ProfileWindow>::default(),
+        View::Pokes => Box::<super::pokes::PokesWindow>::default(),
+        View::Machine => Box::<super::machine::MachineWindow>::default(),
+        View::Log => Box::<super::log::LogWindow>::default(),
+        #[cfg(not(target_arch = "wasm32"))]
+        View::States => Box::<super::states::StatesWindow>::default(),
+        #[cfg(not(target_arch = "wasm32"))]
+        View::Media => Box::<super::media::MediaWindow>::default(),
+        View::Events => Box::<super::events::EventsWindow>::default(),
+        #[cfg(all(feature = "assembler", not(target_arch = "wasm32")))]
+        View::Assembler => Box::<super::assembler::AssemblerWindow>::default(),
+        #[cfg(all(feature = "assembler", not(target_arch = "wasm32")))]
+        View::Build => Box::<super::build::BuildWindow>::default(),
         View::Disassembly => Box::new(Disassembly {
             id: format!("disassembly-{copy}"),
             window: DisassemblyWindow::default(),
@@ -223,6 +290,7 @@ pub struct Windows {
     windows: BTreeMap<ViewKey, Box<dyn ViewWindow>>,
     pub links: Vec<Link>,
     pub input: VirtualInput,
+    pub messages: VecDeque<Message>,
 }
 
 impl Windows {
@@ -242,6 +310,27 @@ impl Windows {
             .or_insert_with(|| new_window(View::Compare, 0))
             .as_mut();
         window.downcast_mut().expect("the Compare states window")
+    }
+
+    /// The Assembler window (made when it first opens).
+    #[cfg(all(feature = "assembler", not(target_arch = "wasm32")))]
+    pub(super) fn assembler(&mut self) -> &mut super::assembler::AssemblerWindow {
+        let window: &mut dyn Any = self.get(ViewKey::of(View::Assembler));
+        window.downcast_mut().expect("the Assembler window")
+    }
+
+    /// The Build window (made when it first opens).
+    #[cfg(all(feature = "assembler", not(target_arch = "wasm32")))]
+    pub(super) fn build(&mut self) -> &mut super::build::BuildWindow {
+        let window: &mut dyn Any = self.get(ViewKey::of(View::Build));
+        window.downcast_mut().expect("the Build window")
+    }
+
+    /// The BASIC window (made when it first opens).
+    #[cfg(all(feature = "assembler", not(target_arch = "wasm32")))]
+    pub(super) fn basic(&mut self) -> &mut super::basic::BasicWindow {
+        let window: &mut dyn Any = self.get(ViewKey::of(View::Basic));
+        window.downcast_mut().expect("the BASIC window")
     }
 
     /// The settings of the windows made so far (open or closed since), for a workspace.
@@ -266,6 +355,20 @@ impl Windows {
             .entry(key)
             .or_insert_with(|| new_window(key.view(), key.copy_number()));
         window.closed(&mut self.input);
+        window.forget_textures();
+    }
+
+    /// The window of `key` draws in another context from now on (docked, undocked).
+    pub fn moved(&mut self, key: ViewKey) {
+        if let Some(window) = self.windows.get_mut(&key) {
+            window.forget_textures();
+        }
+    }
+
+    /// The window of `key` was made (for the tests).
+    #[cfg(test)]
+    pub fn has(&self, key: ViewKey) -> bool {
+        self.windows.contains_key(&key)
     }
 
     /// The state of the window of `key`, as its type (for the tests).
@@ -292,12 +395,13 @@ impl Windows {
             bus,
             links: &mut self.links,
             input: &mut self.input,
+            messages: &self.messages,
         };
         window.ui(ui, &mut cx);
     }
 
     /// The window of `key` inside the main one (the web page; the preferences...): as large
-    /// as its content, a long one scrolled, unless the user sizes it.
+    /// as its content, a long one scrolled, unless the user sizes it. Whether it is to be docked.
     pub fn show(
         &mut self,
         key: ViewKey,
@@ -305,25 +409,41 @@ impl Windows {
         ctx: &egui::Context,
         target: &dyn CommandTarget,
         bus: &mut CommandBus,
-    ) {
+    ) -> bool {
         let info = key.view().info();
         if info.title.is_empty() {
-            return;
+            return false;
         }
         let title = key.title();
         let mut window = egui::Window::new(title.as_str())
+            // (the one `Gui` brings to the front, and knows the place of)
+            .id(egui::Id::unique(title.as_str()))
             .open(open)
             .resizable(info.resizable.is_some());
         if let Some([width, height]) = info.resizable {
             window = window.default_size(egui::vec2(width, height));
         }
+        let mut dock = false;
         window.show(ctx, |ui| {
-            let max = info.resizable.unwrap_or([760.0, 560.0]);
-            egui::ScrollArea::both()
-                .auto_shrink([true, true])
-                .max_width(max[0])
-                .max_height(max[1])
-                .show(ui, |ui| self.contents(key, ui, target, bus));
+            dock = dock_button(ui);
+            // sized by the user: its content has the window's size, whatever it becomes;
+            // else as large as its content, a long one scrolled
+            let area = match info.resizable {
+                Some(_) => egui::ScrollArea::both().auto_shrink([false, false]),
+                None => egui::ScrollArea::both()
+                    .auto_shrink([true, true])
+                    .max_width(760.0)
+                    .max_height(560.0),
+            };
+            area.show(ui, |ui| self.contents(key, ui, target, bus));
         });
+        dock
     }
+}
+
+/// The button at the top of a window out of the main one's arrangement: clicked, it is docked.
+pub(crate) fn dock_button(ui: &mut egui::Ui) -> bool {
+    ui.small_button("Dock")
+        .on_hover_text("Put this window beside the CPC's picture; drag its tab to arrange it")
+        .clicked()
 }

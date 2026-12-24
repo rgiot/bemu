@@ -86,6 +86,12 @@ mod stand_in {
         pub fn type_keys(&mut self, _: Vec<Vec<bemu_input::keyboard::CpcKey>>) {
             match *self {}
         }
+        pub fn watch_activity(&mut self, _: &mut Motherboard) {
+            match *self {}
+        }
+        pub fn reset_activity(&mut self) {
+            match *self {}
+        }
         pub fn watch_basic_assignments(&mut self, _: &mut Motherboard) {
             match *self {}
         }

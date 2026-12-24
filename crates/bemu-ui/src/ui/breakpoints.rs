@@ -216,22 +216,50 @@ impl Manager {
     fn apply(&mut self, preset: &Preset) {
         self.clear();
         for (key, value) in preset.1 {
-            let value = (*value).to_owned();
-            match *key {
-                "address" => self.address = value,
-                "mask" => self.mask = value,
-                "size" => self.size = value,
-                "value" => self.value = value,
-                "valmask" => self.valmask = value,
-                "condition" => self.condition = value,
-                "name" => self.name = value,
-                "line" => self.line = value,
-                "nop" => self.nop = value,
-                "access" => {
-                    self.access = ACCESSES.iter().position(|(a, _)| *a == value).unwrap_or(0)
-                }
-                _ => {}
+            self.set(key, value);
+        }
+    }
+
+    /// The form being filled, for a workspace: what [`Manager::form`] gives the manager.
+    pub(crate) fn save(&self) -> Value {
+        self.form()
+    }
+
+    /// The form from a workspace.
+    pub(crate) fn load(&mut self, saved: &Value) {
+        let Some(fields) = saved.as_object() else { return };
+        let kind = saved["kind"].as_str();
+        let Some((tab, _)) = Tab::ALL.into_iter().find(|(tab, _)| Some(tab.kind()) == kind) else {
+            return;
+        };
+        self.tab = tab;
+        self.clear();
+        for (key, value) in fields {
+            if let Some(value) = value.as_str() {
+                self.set(key, value);
             }
+        }
+    }
+
+    /// A field of the form by its name in [`Manager::form`].
+    fn set(&mut self, key: &str, value: &str) {
+        let value = value.to_owned();
+        match key {
+            "address" => self.address = value,
+            "mask" => self.mask = value,
+            "size" => self.size = value,
+            "value" => self.value = value,
+            "valmask" => self.valmask = value,
+            "condition" => self.condition = value,
+            "name" => self.name = value,
+            "line" => self.line = value,
+            "nop" => self.nop = value,
+            "access" => {
+                self.access = ACCESSES.iter().position(|(a, _)| *a == value).unwrap_or(0)
+            }
+            "step" => self.step = value,
+            "mode" => self.watch = value == "watch",
+            _ => {}
         }
     }
 
@@ -273,8 +301,8 @@ impl Manager {
                 "breakpoint-add-raster",
                 Arg::Text(format!("{},{}", breakpoint.address, breakpoint.nop)),
             ),
-            // a plain execution one: the PC breakpoint
-            Tab::Exec if breakpoint.is_plain_exec() => {
+            // a plain execution one: the PC breakpoint (which holds no name)
+            Tab::Exec if breakpoint.is_plain_exec() && self.name.trim().is_empty() => {
                 Command::with_arg("breakpoint-add", Arg::Number(i64::from(breakpoint.address)))
             }
             _ => {
@@ -329,14 +357,16 @@ pub fn summary(breakpoint: &Value) -> String {
     text
 }
 
-fn field(ui: &mut egui::Ui, label: &str, text: &mut String, hint: &str) {
+/// A field of the form, on its row. Whether Enter was typed in it.
+fn field(ui: &mut egui::Ui, label: &str, text: &mut String, hint: &str) -> bool {
     ui.label(label);
-    ui.add(
+    let response = ui.add(
         egui::TextEdit::singleline(text)
             .hint_text(hint)
             .desired_width(150.0),
     );
     ui.end_row();
+    super::widgets::submitted(&response)
 }
 
 /// The manager: the kind's tab, its predefined ones, the form, Add.
@@ -347,11 +377,9 @@ pub fn show(
     resolve: &dyn Fn(&str) -> Option<u16>,
 ) {
     ui.horizontal(|ui| {
-        for (tab, label) in Tab::ALL {
-            if ui.selectable_label(manager.tab == tab, label).clicked() && manager.tab != tab {
-                manager.tab = tab;
-                manager.clear();
-            }
+        let items = Tab::ALL.map(|(tab, label)| (tab, label, ""));
+        if super::widgets::tabs(ui, &mut manager.tab, &items) {
+            manager.clear();
         }
     });
     let presets = match manager.tab {
@@ -360,6 +388,8 @@ pub fn show(
         Tab::Io => IO,
         Tab::Raster => RASTER,
     };
+    // Enter in a field of the form adds it, as the button does
+    let mut entered = false;
     egui::Grid::new("manager")
         .num_columns(2)
         .spacing([8.0, 4.0])
@@ -377,17 +407,17 @@ pub fn show(
                 });
             ui.end_row();
             if manager.tab == Tab::Raster {
-                field(ui, "Line", &mut manager.line, "0-311");
-                field(ui, "NOP", &mut manager.nop, "0-63");
+                entered |= field(ui, "Line", &mut manager.line, "0-311");
+                entered |= field(ui, "NOP", &mut manager.nop, "0-63");
             } else {
                 let address = if manager.tab == Tab::Io {
                     "Port"
                 } else {
                     "Address"
                 };
-                field(ui, address, &mut manager.address, "&C03C or a label");
+                entered |= field(ui, address, &mut manager.address, "&C03C or a label");
                 if manager.tab != Tab::Exec {
-                    field(ui, "Mask", &mut manager.mask, "&FFFF");
+                    entered |= field(ui, "Mask", &mut manager.mask, "&FFFF");
                     ui.label("Access");
                     egui::ComboBox::from_id_salt("access").show_index(
                         ui,
@@ -398,25 +428,26 @@ pub fn show(
                     ui.end_row();
                 }
                 if manager.tab == Tab::Memory {
-                    field(ui, "Size", &mut manager.size, "1");
+                    entered |= field(ui, "Size", &mut manager.size, "1");
                 }
                 if manager.tab != Tab::Exec {
-                    field(ui, "Value", &mut manager.value, "&00");
-                    field(ui, "Value mask", &mut manager.valmask, "&00 (any)");
+                    entered |= field(ui, "Value", &mut manager.value, "&00");
+                    entered |= field(ui, "Value mask", &mut manager.valmask, "&00 (any)");
                 }
-                field(ui, "Condition", &mut manager.condition, "BC=7 AND FlagC");
+                entered |= field(ui, "Condition", &mut manager.condition, "BC=7 AND FlagC");
                 ui.label("Mode");
                 ui.horizontal(|ui| {
                     ui.radio_value(&mut manager.watch, false, "Stop");
                     ui.radio_value(&mut manager.watch, true, "Watch (report, go on)");
                 });
                 ui.end_row();
-                field(ui, "Pass", &mut manager.step, "0: at once");
+                entered |= field(ui, "Pass", &mut manager.step, "0: at once");
+                // (a raster breakpoint has no name: its command takes a line and a NOP)
+                entered |= field(ui, "Name", &mut manager.name, "");
             }
-            field(ui, "Name", &mut manager.name, "");
         });
     ui.horizontal(|ui| {
-        if ui.button("Add").clicked() {
+        if ui.button("Add").clicked() || entered {
             manager.message = Some(match manager.command(resolve) {
                 Ok(command) => {
                     bus.push(command);
@@ -430,7 +461,7 @@ pub fn show(
         }
         if let Some((error, text)) = &manager.message {
             if *error {
-                ui.colored_label(ui.visuals().error_fg_color, text);
+                super::widgets::error(ui, text);
             } else {
                 ui.weak(text);
             }
@@ -456,6 +487,17 @@ mod test {
             ("breakpoint-add", Some(Arg::Number(0x4000)))
         );
 
+        // named, it is one of those that hold a name
+        manager.name = "start".into();
+        let command = manager.command(&resolve).unwrap();
+        assert_eq!(command.id, "breakpoint-add-advanced");
+        let Some(Arg::Text(body)) = command.arg else {
+            panic!()
+        };
+        let body: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!((&body["kind"], &body["name"]), (&json!("exec"), &json!("start")));
+        manager.name.clear();
+
         manager.tab = Tab::Io;
         manager.apply(&IO[2]);
         let command = manager.command(&resolve).unwrap();
@@ -480,6 +522,14 @@ mod test {
                 &json!("w")
             )
         );
+
+        // the form filled comes back from a workspace as it was
+        let mut restored = Manager::default();
+        restored.load(&manager.save());
+        assert!(restored.tab == Tab::Io);
+        assert_eq!(restored.form(), manager.form());
+        restored.load(&json!("not a form"));
+        assert_eq!(restored.form(), manager.form());
 
         manager.tab = Tab::Raster;
         manager.apply(&RASTER[1]);

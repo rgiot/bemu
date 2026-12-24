@@ -642,6 +642,11 @@ pub(crate) const ALL_KEYS: &[CpcKey] = {
     ]
 };
 
+/// Every key of the matrix, the joysticks' included.
+pub fn all_keys() -> &'static [CpcKey] {
+    ALL_KEYS
+}
+
 /// The key at `line * 8 + bit` of the matrix (the firmware's key number).
 pub fn key_at(index: usize) -> Option<CpcKey> {
     ALL_KEYS.iter().copied().find(|key| {

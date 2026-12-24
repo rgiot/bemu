@@ -6,19 +6,34 @@ pub use bemu_debug::paging::{bank_name, Paging};
 use bemu_core::motherboard::Motherboard;
 use bemu_debug::paging::Source;
 
+/// The width the form and its map take side by side.
+const FORM_AND_MAP: f32 = 720.0;
+
 /// The form: follow or not, the paging chosen, its map and the registers.
 pub fn show(ui: &mut egui::Ui, id: &str, mb: &Motherboard, paging: &mut Paging) {
     // following, the form shows the emulator's paging (greyed), ready to be changed from there
     if paging.follow {
         paging.synchronise(mb);
     }
-    ui.horizontal_top(|ui| {
+    // docked in a narrow pane, the map goes under the form
+    let narrow = super::widgets::in_pane(ui) && ui.available_width() < FORM_AND_MAP;
+    let layout = if narrow {
+        egui::Layout::top_down(egui::Align::LEFT)
+    } else {
+        egui::Layout::left_to_right(egui::Align::TOP)
+    };
+    let size = egui::vec2(ui.available_width(), 0.0);
+    ui.allocate_ui_with_layout(size, layout, |ui| {
         ui.vertical(|ui| {
-            ui.horizontal(|ui| {
-                ui.selectable_value(&mut paging.writes, false, "Read")
-                    .on_hover_text("What the CPU reads: the ROMs where they are paged");
-                ui.selectable_value(&mut paging.writes, true, "Write")
-                    .on_hover_text("What a write reaches: the RAM, under the ROMs too");
+            ui.horizontal_wrapped(|ui| {
+                super::widgets::tabs(
+                    ui,
+                    &mut paging.writes,
+                    &[
+                        (false, "Read", "What the CPU reads: the ROMs where they are paged"),
+                        (true, "Write", "What a write reaches: the RAM, under the ROMs too"),
+                    ],
+                );
                 super::widgets::rule(ui);
                 ui.checkbox(&mut paging.follow, "Follow the emulator's paging");
                 if ui
@@ -112,7 +127,7 @@ pub fn show(ui: &mut egui::Ui, id: &str, mb: &Motherboard, paging: &mut Paging) 
             });
         });
         // (a separator here would stretch to the whole scroll area's height)
-        ui.add_space(16.0);
+        ui.add_space(if narrow { 4.0 } else { 16.0 });
         ui.vertical(|ui| map(ui, mb, paging));
     });
 }
@@ -133,9 +148,9 @@ pub(crate) fn cartridge_page_name(mb: &Motherboard, page: u8) -> String {
 /// The map of a paging: what each 16K block reads (ROM red, RAM green) and, under a ROM, the RAM
 /// a write reaches; the RAM's value and the registers under it.
 pub fn map(ui: &mut egui::Ui, mb: &Motherboard, paging: &Paging) {
-    const ROM: egui::Color32 = egui::Color32::from_rgb(200, 70, 50);
-    const RAM: egui::Color32 = egui::Color32::from_rgb(60, 150, 70);
-    const REGISTERS: egui::Color32 = egui::Color32::from_rgb(130, 80, 190);
+    let rom = super::theme::rom(ui.visuals());
+    let ram = super::theme::ram(ui.visuals());
+    let registers = super::theme::asic(ui.visuals());
     // the map: what each block reads (ROM red, RAM green) and, when they differ, where
     // writes go (a second cell); a block that reads and writes the same RAM has one cell
     // as wide as both
@@ -149,7 +164,7 @@ pub fn map(ui: &mut egui::Ui, mb: &Motherboard, paging: &Paging) {
             egui::Align2::LEFT_CENTER,
             text,
             egui::FontId::proportional(13.0),
-            egui::Color32::WHITE,
+            super::theme::on_fill(),
         );
     };
     ui.horizontal(|ui| {
@@ -161,22 +176,22 @@ pub fn map(ui: &mut egui::Ui, mb: &Motherboard, paging: &Paging) {
     for block in 0..4u16 {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = GAP;
-            ui.monospace(format!("&{:04X}", block * 0x4000));
+            ui.monospace(super::widgets::fmt::address(block * 0x4000));
             let source = paging.source(mb, block);
             match source {
-                Source::Ram(bank) => cell(ui, bank_name(bank), RAM, 2.0 * CELL + GAP),
+                Source::Ram(bank) => cell(ui, bank_name(bank), ram, 2.0 * CELL + GAP),
                 // reads and writes the registers (the RAM where none answers)
-                Source::Registers => cell(ui, "ASIC regs".to_owned(), REGISTERS, 2.0 * CELL + GAP),
+                Source::Registers => cell(ui, "ASIC regs".to_owned(), registers, 2.0 * CELL + GAP),
                 _ => {
                     let text = match source {
                         Source::UpperRom(slot) => format!("ROM {slot}"),
                         Source::Cartridge(page) => cartridge_page_name(mb, page),
                         _ => "Firmware".to_owned(),
                     };
-                    cell(ui, text, ROM, CELL);
+                    cell(ui, text, rom, CELL);
                     // under a ROM, writes go to RAM
                     let bank = paging.write_bank(mb, block);
-                    cell(ui, bank_name(bank), RAM, CELL);
+                    cell(ui, bank_name(bank), ram, CELL);
                 }
             }
         });

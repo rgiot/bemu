@@ -191,8 +191,8 @@ motor stops, when another disc replaces it and at the end. An HFE is saved as HF
 extended DSK, a disc taken from a zip archive replaces its entry (the other files are kept).
 
 Drives are 3" ones by default, as on a 664/6128 and the DDI-1's FD-1: one head, so the FDC's side
-select is ignored and the side read is the side put up; F5 in the window turns the disc of drive A
-over (Shift+F5: drive B), which reads the other side of a double-sided image. `--drive-a 3.5`
+select is ignored and the side read is the side put up; right Alt+F1 in the window turns the disc of drive A
+over (right Alt+Shift+F1: drive B), which reads the other side of a double-sided image. `--drive-a 3.5`
 (`--drive-b 3.5`) makes it a double-sided 3.5" drive: the FDC selects the side, multi-track
 commands go on with side 1, Sense Drive Status reports two sides, and the head reaches track 82
 (42 on a 3" drive). The debug server's `POST /api/drive?drive=0&kind=3.5` and `&flip=1` do the
@@ -234,25 +234,70 @@ machine has no such switch. The deck of a 664 or a 6128 is external, so nothing 
 
 The window (the default, with the winit frontend) has a menu bar with every command of the
 emulator, from `doc/menu-ui.csv` (the menu specification, compiled into the binary by
-`build.rs`): media, debugger, machine, sound, video, tools. Ctrl+Shift+P opens the command
+`build.rs`): media, debugger, machine, sound, video, tools. Right Alt+P opens the command
 palette: type a few letters of a command (`crtc 1`, `flip b`, `snapshot`), Enter runs it. A
-command that needs something asks it (an address, a value, a file in the system's own file dialog: a build without the `native-dialogs` feature has a small file browser instead). Files dropped on the window open as File > Open file does.
+command that needs something asks it (an address, a value, a file in the system's own file dialog: a system without one, or a build without the `native-dialogs` feature, has a small file browser instead). Files dropped on the window open as File > Open file does.
 `--no-menu` hides the menu bar (Tools > Show menu bar, or the palette, shows it again).
 
-The debugger's windows come back at the next session as they were left: open, where they were
+Each window is one of the system's own (in the page: drawn over the picture). Its Dock button puts
+it in the main window instead, beside the CPC's picture: a tab, to drag onto the edge of another
+for a row or a column, or onto its tabs to join them; the lines between them are dragged to size
+them. Its tab closes it or gives it its own window again (Undock); Window > Dock all windows and
+Undock all windows do it for all. A window that was docked when it closed opens docked, at its
+place, by whatever opens it. In fullscreen the picture is alone.
+
+The windows come back at the next session as they were left: open, docked or where they were
 (and as large, when sized by hand), each with its own settings (a Memory window's address and
-paging, a Disassembly window's bookmarks, its Registers section folded or not). They are kept in
+paging, a Disassembly window's bookmarks, its Registers section folded or not), and so does the
+emulator's own window, with the folder last browsed to open or save a file. They are kept in
 `workspace.json` of the configuration folder: `$BEMU_CONFIG_DIR`, else `~/.config/bemu`
 (`$XDG_CONFIG_HOME/bemu`), `~/Library/Application Support/bemu` on macOS, `%APPDATA%\bemu` on
 Windows. Delete the file to start from no window.
 
+What is chosen in the menus is kept in `session.json` of the same configuration folder, in two
+parts. The preferences are the host's: the display (rendering, curvature, afterglow, brightness,
+holds, picture zooms, frame skip, GPU acceleration, the overlay), the sound (stereo or mono,
+mute, volume), the interface (its zoom, its theme, the menu bar), the keyboard mapping and the host's
+layout, the typing speed, where each joystick comes from, File > Autorun, Write modified discs back, Watch files
+for changes, the snapshot version, File > Start with the last session, and the debugger's
+options (the debug server and its port, Record the history and its size, Keep the past, the
+stops on a bad VSYNC or HSYNC). They come back at every start, with or without arguments; an
+option given on the command line wins over the one kept, for that run (`--display raw` shows
+the raw picture whatever was chosen last, nothing else changes, and the next start without it
+shows what was chosen: an option is not kept, unless the menus change the same choice during
+the run). The session is the machine (platform, CRTC,
+Gate Array, RAM, disc interface, drives, ROM language, brand, speed), its cards and its media.
+The cards: the AMX mouse, the Gunstick, the Kempston mouse, the Digiblaster, the PlayCity, the
+Multiface II (and its ROM), Willy's OPL3LPT and S2P (their bases, the SoundFont), the Booster
+(its UART and files), the Albireo's USB key, the M4 (its folder, ROM, slot and WiFi), the Nova's
+NVRAM file, the DMP2000 (its printout's prefix, character set and real-time printing), the
+Dandanator (its romset, writable or not), the C4CPC (its folder and switches) and the PicoGX (its
+folder), and the upper ROMs fitted by name (Machine > ROMs: a
+file or an embedded one, the sets included). A card is plugged again through its menu command;
+a file that is gone is said in a notification, and the rest comes back.
+
+In a web page the preferences and the windows are kept by the browser (`localStorage`, see
+`bemu-web/README.md`), the machine and its media are the page's.
+
+Not kept: fullscreen (asked at each start: right Alt+Enter), Save snapshot when the emulator exits (it
+names the file of one run), an alternate EPROM of the DMP2000 and the debugger's breakpoints. The
+windows are kept apart, in `workspace.json` (above).
+
+File > Machine > Save configuration writes the machine, its cards and the display and keyboard
+preferences; Load configuration applies them and leaves the host's own (the sound, the
+interface, the debugger's options) as they are.
+
 Started with no argument, the emulator brings back the last session (File > Start with the last
-session; the choice is part of the saved configuration): the machine and display configuration
-and the media (disc A and B, tape, cartridge) put back, nothing started ("Media", the default); the
-disc or the tape started as File > Open file does ("Media and autorun"); or the machine as it was,
-a snapshot kept when the emulator ends ("Whole machine"); or nothing ("Nothing"). The session is
-kept in `session.json` (and `session.sna`) of the same configuration folder; with any argument on
-the command line, the command line alone decides.
+session): the machine and the media (disc A and B, tape, cartridge) put back, nothing started
+("Media", the default); the disc or the tape started as File > Open file does ("Media and
+autorun"); or the machine as it was, a snapshot kept when the emulator ends (`session.sna`, "Whole
+machine"); or nothing ("Nothing": the next starts are a plain 6128 until another choice is made).
+With any argument on the command line, the command line alone decides of the machine and the
+media, and that run does not replace the session kept: `bemu game.dsk` between two sessions
+leaves the second as the first ended.
+
+Both are written as they change (a second after a command at most), not only when the emulator
+ends, each file written aside and renamed: a crash loses neither the choices nor the windows.
 
 Each debugger window is as large as its content until it is resized by hand. If one opens at a
 wrong size, run with `BEMU_FIT_DEBUG=1`: each window prints what its content measured, the size
@@ -261,8 +306,13 @@ it asked for, and when it took a size as the user's.
 Each row of `doc/menu-ui.csv` is a menu item: its menu path, its id (`area-verb`, the name the
 palette, CSL, the configurations and the web API use), its type (`act`, `tog`, `rad`, `inp`,
 `ss` start/stop, `sub`, or `sep` for a line in the menu), its aim and note (the tooltips: the note
-also says why an item is greyed) and its shortcut, one command a key (F8 pauses or resumes, F10
-switches between the maximum speed and real time). Where each command came from (the options
+also says why an item is greyed) and its shortcuts by default (`Emu`: right Alt), a chord being
+of one command (right Alt+F8 pauses or resumes, right Alt+F4 switches between the maximum speed and
+real time). Its `Config` column is the key it is kept
+under in `session.json` and the configuration files (`order:key` for the items of a radio group,
+a `*` after the default; `machine.key` for the machine's, `host.key` for a preference no
+configuration file holds): a radio item or a switch without one must be listed, with the reason,
+in the test that guards them (`crates/bemu-commands/src/commands/config.rs`). Where each command came from (the options
 and API routes it replaced, the emulators that have it) is kept in `doc/menu-ui-origins.csv`.
 
 The machine changes while it runs: another CRTC takes over the registers and counters of the
@@ -284,8 +334,8 @@ by a configuration saved with it on (the `keepPast` key); while it is on, the st
 the past icon (a clock with an arrow turning back) and how far back the machine can go, and a
 click there gives the steps back and Stop keeping the past. Then Debug > Step back, and the Back
 buttons of the debugger's windows (shown greyed out while the past is not kept), go back an
-instruction (Ctrl+Shift+B, Cmd+Shift+B on a Mac), a raster line (64 NOPs) or a frame (19968
-NOPs). Run back (Debug > Step back > To the previous breakpoint, Ctrl+Shift+R) runs backwards: it
+instruction (right Alt+B), a raster line (64 NOPs) or a frame (19968
+NOPs). Run back (Debug > Step back > To the previous breakpoint, right Alt+Shift+B) runs backwards: it
 goes back to where a breakpoint last stopped the machine, an execution, memory or I/O one, where
 a run forwards would have stopped (a memory breakpoint just after its access); their conditions
 hold, their pass counts and counters are left out, watches are not stops. A run back searches
@@ -399,6 +449,76 @@ The Watch window (Debug > Code and memory > Watch) shows what is typed in it, li
 or a word, lit when it changed lately. "Stop" on an address stops the machine when its value
 changes: a write breakpoint whose condition is `VALUE <> OLDVALUE` (`OLDVALUE`, the byte a write
 replaced, is bemu's addition to ACE's language). The watches come back at the next session.
+
+The Assembler window (Debug > Code and memory > Assembler, desktop only) puts a source typed or
+read from a file in the machine's memory. The assembler is chosen among those of bndbuild: basm is
+built in, the others (rasm, sjasmplus, vasm...) are downloaded the first time, and compiled for some.
+"Assemble" writes the program at its first `ORG`, or at the address given; "Run" starts it too, at
+its `RUN` address or its first byte, "Reset first" on a machine that has just booted. "Symbols" gives
+its labels to the debugger. A message that names a line leads to it when clicked. The text comes back
+at the next session, saved in a file or not. Orgams sources are not assembled here.
+With cpclib-lsp (cpclib's language server), the source is in colours, and basm's errors and warnings
+are underlined while it is typed, told when the line is hovered. It is the one "Choose cpclib-lsp"
+says, else the one of the `PATH` or of `~/.cargo/bin`, else bemu downloads it from cpclib's release on
+GitHub (about 35 MB, in the `tools` folder of its settings), and looks for a newer one once a day.
+The listing of the BASIC window has its colours too; the instructions of the Disassembly and History
+windows have theirs without it.
+Tools > cpclib's tools > Download when needed turns this off, for cpclib-lsp and bndbuild; "Download
+now" does it at once. The release has them for Windows, Linux and macOS (cpclib-lsp only), not for
+Linux on ARM.
+
+The Build window (Debug > Code and memory > Build, desktop only) has a bndbuild project
+(`bndbuild.yml`, `*.bnd`, `*.build`): its text, with cpclib-lsp's colours and errors as in the
+Assembler window, and its targets, each with the help its rule gives. "Build" makes the target chosen,
+or the project's default one, in the project's folder, once what was changed in the Build and Assembler
+windows is saved; "Build and open" then opens the file it made in the machine, as File > Open file does: a
+disc, a snapshot, a cartridge, an AMSDOS file. "Stop" ends the build and what it started. A message that
+names a line of a source opens it in the Assembler window when clicked. The build runs in a program of
+its own: the `bndbuild` of the `PATH` or of `~/.cargo/bin`, else the one downloaded,
+else cpclib-lsp, else bemu itself. A file
+another program writes is read again, unless it was changed here too: only "Save" then writes over it.
+
+The Find and blocks window (Debug > Code and memory > Find and blocks) looks for bytes in the 64K as a
+paging shows them: `3E ?? CD`, `??` being any byte; a word after `&`, its low byte first (`&BB5A`);
+a text between quotes, in any case or whatever its bit 7. Each place found opens in the Memory or
+Disassembly window. The same window has the block of memory of Debug > Memory block: its bounds
+(`&4000 &7FFF`, or `&4000 +&100`), then fill, copy, compare, load, save, or save as a source with
+the known symbols as labels. A block is read as the CPU reads it, ROMs included, and written in the RAM.
+
+The Access map and profile window (Debug > Code and memory) shows what the program does with the
+64K the CPU sees: the addresses run, read and written, the routines called with their time, their
+longest call and their callers, the instructions that take the most time. Nothing is followed
+until the window is open, and the emulation is slower while it is. Meanwhile the Disassembly
+window marks the code that ran, and the Memory window says which instruction wrote a byte last.
+
+The Events window (Debug > Code and memory > Events) lists the I/O accesses and the interrupts of
+the last frame, or of the one the machine is stopped in, with the beam's line and NOP, and marks
+them on a plan of the frame. A click on one runs the machine to that place.
+
+The Machine settings window (Machine > Settings) holds the Machine menu in pages, with the ROM of
+each slot and the CPC key each key of the host presses. A key chosen there presses that key, or
+that direction or button of a joystick, in both mappings. "Load", beside a slot, puts there a ROM file
+or one of the ROMs bemu has (BASIC, AMSDOS, M4...). Machine > Joystick > Autofire presses
+fire buttons 1 and 2 again and again while they are held.
+
+The Pokes window (Tools > Pokes) holds bytes of the RAM at a value, reads and writes `.pok` files
+(the text ones: `N` a name, `M` and `Z` a byte), and finds the byte to change: start, play until
+the number of lives changes, keep the bytes that changed as it did, and so on until few are left.
+
+The Saved states window (File > Snapshot > Saved states, desktop only) keeps the machine's state
+under a name, with its picture, in the `states` folder of the configuration. File > Record inputs
+writes the machine's state and what is then done on the keyboard and the joysticks; File > Replay
+inputs plays it again. The mice, the light guns and the discs are not in the file.
+
+The Media browser (File > Media browser, desktop only) shows the discs, tapes, snapshots and
+cartridges of a folder and the files on a disc. The Messages window (Tools > Messages) keeps what
+the emulator said, and runs a command by its name: `poke-add &4000 9`.
+
+The Screen memory window (Debug > Code and memory > Screen memory) draws the memory as graphics: the screen by default, following the
+CRTC and the Gate Array, or any address, width, mode, paging and order of the bytes (the CRTC's, by
+lines, zig-zag, by columns) for the sprites. The picture fits the window or is zoomed, with a grid of
+its bytes and character rows. A rectangle dragged on it is what "Save picture" (PNG), "Save bytes"
+and "Copy as db" take; without one, all of it.
 
 The FDC window draws each disc as the drive turns it, the way C64 tools draw a 1541 disc: its
 tracks as rings (track 0 outside), each sector an arc where it lies on its track (from an HFE's
@@ -541,7 +661,7 @@ known differences with the AY-3-8912.
 
 ## Flat panel
 
-`--display lcd` (Video > Monitor > Rendering > LCD, or F9) shows the picture as a flat panel
+`--display lcd` (Video > Monitor > Rendering > LCD, or right Alt+F2) shows the picture as a flat panel
 does behind what digitises a 15 kHz signal for it (a television's SCART input, a converter to
 HDMI, a capture rig), not as a tube:
 
@@ -754,7 +874,7 @@ Machine > Expansions > Multiface II > Window shows the card with its two buttons
 one) and Reset (the CPC's), and what the card is doing: hidden or not, paged in or not, a program
 stopped or not.
 
-Its stop button is also Machine > Expansions > Multiface II > Stop button, or Shift+F8: the program
+Its stop button is also Machine > Expansions > Multiface II > Stop button, or right Alt+Shift+F8: the program
 stops and the Multiface's menu takes over. The button does nothing more until the menu gives
 the program back. Then, as the real card does, the Multiface hides itself: OUT &FEE8 (page in)
 and &FEEA (page out) only work after a reset or a stop, so the program it gave back can't find
@@ -769,8 +889,9 @@ its program to save and restore the machine.
 
 The host's keys press the CPC's: the letters, digits and punctuation, RETURN (Enter), the
 keypad's ENTER, DEL (Backspace), CLR (Delete), ESC, TAB, CAPS LOCK, SHIFT, CONTROL (Ctrl),
-COPY (Alt) and the cursor keys; the keypad's digits and dot are the CPC's f0-f9 and f.
-`--keyboard` picks how (F12 switches it in the window), as VICE's mappings:
+COPY (left Alt) and the cursor keys; the keypad's digits and dot are the CPC's f0-f9 and f., and
+F1 to F10 are f1 to f9 and f0. Right Alt is none of them: it is the shortcuts' (below).
+`--keyboard` picks how (right Alt+K switches it in the window), as VICE's mappings:
 - **symbolic** (the default): a key types the character it types on your keyboard, whatever
   its language and the CPC's (`--french`: the French 6128, AZERTY);
 - **positional**: a key presses the CPC key at its place, for games (on Linux, in the default
@@ -778,9 +899,27 @@ COPY (Alt) and the cursor keys; the keypad's digits and dot are the CPC's f0-f9 
 
 On the CPC, the cursor keys alone move only inside the line being typed: at `Ready` they move
 nothing. To edit a line already on the screen, hold SHIFT with the cursor keys to move the copy
-cursor to it, then press COPY (Alt) to copy its characters into the line being typed, as on a
+cursor to it, then press COPY (left Alt) to copy its characters into the line being typed, as on a
 real CPC. That is also how a character the CPC has no key for is typed: the `~` of an M4's 8.3
 name (`COLUMN~1.DSK`, as `CAT` shows it) is copied from the screen, or written `CHR$(126)`.
+
+## Shortcuts
+
+The emulator's shortcuts have right Alt with them (right Option on a Mac), a key the CPC does not
+have: right Alt+F5 runs and pauses, F10 with it steps over, F11 steps in, F9 toggles a breakpoint, F7
+saves a snapshot, F4 toggles the maximum speed, Enter the fullscreen, P opens the command palette,
+O a file, Q quits. The menus and the buttons say each command's; Help > Keyboard shortcuts lists
+them all and changes them (kept with the preferences).
+
+- The keys are the CPC's while its picture has the keyboard. In a debugger's window, or a window
+  docked beside the picture once it was clicked, they are not: the function keys and Enter do
+  without right Alt there (F5, F10...). Beside docked windows, the picture has a frame while it has
+  the keyboard; a click on it gives it back.
+- Right Alt pressed alone goes to the menu bar: then the underlined letters, the arrows, Enter and
+  Escape.
+- Right Alt is AltGr on many keyboards. A character it types that the CPC has (`|`, `#`, `@`...)
+  is typed: the key is then not a shortcut (on an AZERTY keyboard, most of right Alt+2 to 9, which
+  open the debugger's windows elsewhere: give them other keys if you use them).
 
 ## Mouse
 
@@ -799,7 +938,7 @@ are bits 4 (left), 5 (right) and 6 (middle), low when held; bit 7 stays the keyb
 
 With either mouse plugged, a click on the CPC's screen captures the host's pointer: it is
 hidden and held in the window, and the mouse's own moves go to the CPC's, however far it goes
-(the click itself is not the CPC's). Ctrl+Alt gives the pointer back, as does leaving the
+(the click itself is not the CPC's). Ctrl+left Alt gives the pointer back, as does leaving the
 window or unplugging the mouse. The Gunstick aims where the pointer is: it does not capture it.
 
 A Gunstick, MHT's light gun (`--gunstick`, or Machine > Joystick > Gunstick), also takes

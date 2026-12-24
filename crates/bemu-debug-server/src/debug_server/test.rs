@@ -690,6 +690,54 @@ fn basic_hidden_lines_are_listed_and_run() {
     }
 }
 
+/// What the firmware does while BASIC waits for a key: its interrupts, a routine they call and
+/// its caller, the ports it reads the keyboard through, who wrote a byte.
+#[test]
+fn the_activity_of_the_program_is_followed() {
+    use crate::activity::EventKind;
+    let (mut server, mut mb) = (server(), booted_model(bemu_core::motherboard::CpcModel::Cpc6128));
+    assert!(server.activity().is_none());
+    server.watch_activity(&mut mb);
+    // OUT (C),C to the border and a write, in a routine called once
+    // (what the first two instructions were called from is not known)
+    let code = [0, 0, 0xcd, 0x10, 0x40, 0x18, 0xfe];
+    let routine = [0x01, 0x54, 0x7f, 0xed, 0x49, 0x32, 0x00, 0x50, 0xc9];
+    mb.write_buffer(0x4000, &code);
+    mb.write_buffer(0x4010, &routine);
+    mb.set_pc(0x4000);
+    let start = mb.t_state_counter().value();
+    run(&mut server, &mut mb, 66_000);
+    let ran = (mb.t_state_counter().value() - start) as u64 / 4;
+    let activity = server.activity().unwrap();
+    assert!(activity.nops().abs_diff(ran) < 20, "{} of {ran}", activity.nops());
+    let called = &activity.routines()[&0x4010];
+    assert_eq!((called.calls, called.callers.get(&Some(0x4002))), (1, Some(&1)));
+    // LD BC (3), OUT (4), LD (nn),A (4), RET (3)
+    assert_eq!((called.own, called.total), (14, 14));
+    assert_eq!((activity.executed(0x4010), activity.written(0x5000)), (1, 1));
+    assert_eq!(activity.writer(0x5000), Some(0x4015));
+    assert!(activity.executed(0x4005) > 1000);
+    let events = activity.events();
+    let border = events.iter().find(|event| event.pc == 0x4013).unwrap();
+    assert_eq!((border.kind, border.port, border.value), (EventKind::Write, 0x7f54, 0x54));
+    let interrupts = events.iter().filter(|event| event.kind == EventKind::Interrupt).count();
+    // 300 a second, for 0.2 s
+    assert!((55..=65).contains(&interrupts), "{interrupts}");
+    let handler = &activity.routines()[&0x38];
+    assert_eq!((handler.calls as usize, handler.callers.len()), (interrupts, 1));
+    // the lease over, it is no longer followed
+    run(&mut server, &mut mb, 1_500_000);
+    let nops = activity_nops(&server);
+    run(&mut server, &mut mb, 400_000);
+    assert_eq!(activity_nops(&server), nops);
+    server.reset_activity();
+    assert!(server.activity().is_none());
+}
+
+fn activity_nops(server: &DebugServer) -> u64 {
+    server.activity().unwrap().nops()
+}
+
 /// Every assignment is told, with its line, the same value again too; what moves values
 /// without assigning them (DIM clearing an array, a variable created moving the arrays) is
 /// not.

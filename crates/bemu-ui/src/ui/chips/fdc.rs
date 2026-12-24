@@ -11,7 +11,7 @@ fn disc_details(ui: &mut egui::Ui, mb: &Motherboard, unit: usize, view: &mut Dis
     };
     ui.strong(format!(
         "Drive {}: {} {}, {} tracks, {}, side {} read",
-        ["A", "B"][unit],
+        crate::ui::widgets::drive_letter(unit),
         disc.image,
         disc.format,
         disc.tracks,
@@ -24,10 +24,15 @@ fn disc_details(ui: &mut egui::Ui, mb: &Motherboard, unit: usize, view: &mut Dis
     ));
     // the disc turning, or sector by sector
     ui.horizontal(|ui| {
-        ui.selectable_value(&mut view.tab, super::disc_view::Tab::Disc, "Disc")
-            .on_hover_text("The disc as the drive turns it: rings of tracks, arcs of sectors");
-        ui.selectable_value(&mut view.tab, super::disc_view::Tab::Sectors, "Sectors")
-            .on_hover_text("A row a sector, its bytes from left to right: the read errors show");
+        use super::disc_view::Tab;
+        crate::ui::widgets::tabs(
+            ui,
+            &mut view.tab,
+            &[
+                (Tab::Disc, "Disc", "The disc as the drive turns it: rings of tracks, arcs of sectors"),
+                (Tab::Sectors, "Sectors", "A row a sector, its bytes from left to right: the read errors show"),
+            ],
+        );
     });
     match view.tab {
         super::disc_view::Tab::Disc => {
@@ -55,13 +60,9 @@ fn sectors_under_head(ui: &mut egui::Ui, disc: &bemu_core::state::Disc, unit: us
     if disc.sectors.is_empty() {
         ui.weak(format!("track {head_track}: unformatted"));
     } else {
-        egui::Grid::new(("fdc-sectors", unit))
-            .striped(true)
+        crate::ui::widgets::table(("fdc-sectors", unit))
             .show(ui, |ui| {
-                for heading in ["", "C", "H", "R", "N", "Size", "Data", "Notes"] {
-                    ui.weak(heading);
-                }
-                ui.end_row();
+                crate::ui::widgets::table_header(ui, &["", "C", "H", "R", "N", "Size", "Data", "Notes"]);
                 for (index, sector) in disc.sectors.iter().enumerate() {
                     let next = disc.next_sector == Some(index);
                     ui.monospace(if next { "▶" } else { " " })
@@ -89,8 +90,7 @@ fn catalogue(ui: &mut egui::Ui, disc: &bemu_core::state::Disc, unit: usize) {
         ui.collapsing(
             format!("Catalogue ({} entries)", disc.catalogue.len()),
             |ui| {
-                egui::Grid::new(("fdc-catalogue", unit))
-                    .striped(true)
+                crate::ui::widgets::table(("fdc-catalogue", unit))
                     .show(ui, |ui| {
                         for entry in disc.catalogue.iter().take(64) {
                             ui.monospace(&entry.name);
@@ -103,6 +103,9 @@ fn catalogue(ui: &mut egui::Ui, disc: &bemu_core::state::Disc, unit: usize) {
                             ui.end_row();
                         }
                     });
+                if disc.catalogue.len() > 64 {
+                    ui.weak(format!("{} more", disc.catalogue.len() - 64));
+                }
             },
         );
     }
@@ -120,48 +123,37 @@ pub fn fdc(ui: &mut egui::Ui, mb: &Motherboard, discs: &mut [DiscView; 2]) {
         2 => "invalid command",
         _ => "drive not ready",
     };
-    egui::Grid::new("fdc-status").striped(true).show(ui, |ui| {
-        ui.label("Phase");
-        ui.monospace(format!("{} ({})", fdc.phase_name(), fdc.command_name()));
-        ui.end_row();
-        ui.label("MSR");
-        ui.monospace(format!(
-            "&{msr:02X}: {}",
-            bits(msr, ["RQM", "DIO", "EXM", "CB", "D3B", "D2B", "D1B", "D0B"])
-        ));
-        ui.end_row();
-        ui.label("ST0");
-        ui.monospace(format!(
-            "&{st0:02X}: {interrupt}, {}, head {}, unit {}",
-            bits(st0 & 0x38, ["", "", "SE", "EC", "NR", "", "", ""]),
-            (st0 >> 2) & 1,
-            st0 & 3
-        ));
-        ui.end_row();
-        ui.label("ST1");
-        ui.monospace(format!(
-            "&{st1:02X}: {}",
-            bits(st1, ["EN", "", "DE", "OR", "", "ND", "NW", "MA"])
-        ));
-        ui.end_row();
-        ui.label("ST2");
-        ui.monospace(format!(
-            "&{st2:02X}: {}",
-            bits(st2, ["", "CM", "DD", "WC", "SH", "SN", "BC", "MD"])
-        ));
-        ui.end_row();
-        ui.label("Motor");
-        ui.monospace(if fdc.motor() { "on" } else { "off" });
-        ui.end_row();
-    });
+    crate::ui::widgets::kv_grid(
+        ui,
+        "fdc-status",
+        [
+            ("Phase", format!("{} ({})", fdc.phase_name(), fdc.command_name())),
+            ("MSR", format!(
+                "&{msr:02X}: {}",
+                bits(msr, ["RQM", "DIO", "EXM", "CB", "D3B", "D2B", "D1B", "D0B"])
+            )),
+            ("ST0", format!(
+                "&{st0:02X}: {interrupt}, {}, head {}, unit {}",
+                bits(st0 & 0x38, ["", "", "SE", "EC", "NR", "", "", ""]),
+                (st0 >> 2) & 1,
+                st0 & 3
+            )),
+            ("ST1", format!(
+                "&{st1:02X}: {}",
+                bits(st1, ["EN", "", "DE", "OR", "", "ND", "NW", "MA"])
+            )),
+            ("ST2", format!(
+                "&{st2:02X}: {}",
+                bits(st2, ["", "CM", "DD", "WC", "SH", "SN", "BC", "MD"])
+            )),
+            ("Motor", String::from(crate::ui::widgets::fmt::on_off(fdc.motor()))),
+        ],
+    );
     crate::ui::widgets::rule(ui);
-    egui::Grid::new("fdc-drives").striped(true).show(ui, |ui| {
-        for heading in ["Drive", "Kind", "Disc", "Track", "Side up", "Modified"] {
-            ui.strong(heading);
-        }
-        ui.end_row();
+    crate::ui::widgets::table("fdc-drives").show(ui, |ui| {
+        crate::ui::widgets::table_header(ui, &["Drive", "Kind", "Disc", "Track", "Side up", "Modified"]);
         for (unit, drive) in [FdcDrive::A, FdcDrive::B].into_iter().enumerate() {
-            ui.monospace(["A", "B"][unit]);
+            ui.monospace(crate::ui::widgets::drive_letter(unit));
             ui.monospace(fdc.drive_kind(drive).name());
             ui.monospace(yes(fdc.has_disk(drive)));
             ui.monospace(fdc.track(unit).to_string());
@@ -186,8 +178,7 @@ pub fn fdc(ui: &mut egui::Ui, mb: &Motherboard, discs: &mut [DiscView; 2]) {
             .collect::<Vec<_>>()
             .join(" ")
     };
-    egui::Grid::new("fdc-commands")
-        .striped(true)
+    crate::ui::widgets::table("fdc-commands")
         .show(ui, |ui| {
             let mut any = false;
             for record in fdc.recent_commands().rev() {

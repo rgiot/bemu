@@ -10,7 +10,7 @@
 //! winit 0.30 wants to own the event loop; `pump_app_events` lets the
 //! emulator keep its own loop, polling the events once per frame.
 //!
-//! F11, or Ctrl+Cmd+F (macOS's own, where F11 shows the desktop), toggles fullscreen. On
+//! The fullscreen command, or Ctrl+Cmd+F (macOS's own), toggles fullscreen. On
 //! Windows and X11, when the monitor offers a video mode at a multiple of 50 Hz (the CPC's
 //! rate: 50, 100, 150 or 200 Hz), that mode is taken (exclusive fullscreen), at the monitor's
 //! own size and the lowest rate first: the presents then follow the screen's vertical sync
@@ -19,14 +19,15 @@
 //! nothing shown) and Wayland (which has none), the window goes borderless fullscreen at the
 //! desktop's rate, paced the same way when it is a multiple of 50 Hz, by the clock when it
 //! is not; the toggle again goes back to the
-//! window, as does the window's own control (macOS's green button). F4 closes the emulator.
-//! None of them is a CPC key.
+//! window, as does the window's own control (macOS's green button).
 //!
 //! Keyboard: the keys held are the *logical* ones (what the layout says the
 //! key is), as the minifb frontend reports them, with the characters typed:
-//! see `bemu::input` for how the two are combined.
+//! see `bemu::input` for how the two are combined. Right Alt is the shortcuts'
+//! (`bemu::commands::Modifier`): neither it nor the keys pressed with it are the CPC's.
 
 use super::Frontend;
+use bemu::commands::{ChordKey, KeyPressed, Modifier, Press, Shortcuts, Taken};
 use bemu::display::{
     gpu_backends, wait_for, DisplayMode, GpuContext, Picture,
 };
@@ -51,6 +52,26 @@ use winit::window::{CursorGrabMode, Fullscreen, Window, WindowId};
 /// The window's initial width, in logical pixels.
 const INITIAL_WIDTH: f64 = 1152.0;
 
+/// `attributes` where `geometry` says, if that is still on a screen (one may have been unplugged
+/// since).
+#[cfg(feature = "gui")]
+fn placed(
+    attributes: winit::window::WindowAttributes,
+    geometry: bemu::ui::workspace::Geometry,
+    event_loop: &ActiveEventLoop,
+) -> winit::window::WindowAttributes {
+    let [x, y] = geometry.position;
+    let on_a_screen = event_loop.available_monitors().any(|monitor| {
+        let (at, size) = (monitor.position(), monitor.size());
+        (at.x..at.x + size.width as i32).contains(&x) && (at.y..at.y + size.height as i32).contains(&y)
+    });
+    if on_a_screen {
+        attributes.with_position(winit::dpi::PhysicalPosition::new(x, y))
+    } else {
+        attributes
+    }
+}
+
 /// The user interface (egui) of the window: its input, and the last frame to draw.
 struct UiLayer {
     ctx: egui::Context,
@@ -60,10 +81,8 @@ struct UiLayer {
     /// The last frame's shapes, drawn again on the extra refreshes of a 100-200 Hz fullscreen.
     shapes: Vec<egui::epaint::ClippedShape>,
     pixels_per_point: f32,
-    /// The menu bar's height in pixels: the picture goes below.
-    top_pixels: f32,
-    /// The status bar's height in pixels: the picture goes above.
-    bottom_pixels: f32,
+    /// Where the CPC's picture goes, in points (`None`: hidden behind a docked window).
+    picture: Option<egui::Rect>,
 }
 
 impl Drop for UiLayer {
@@ -199,17 +218,9 @@ impl ViewWindow {
         let mut attributes = Window::default_attributes()
             .with_title(format!("bemu: {title}"))
             .with_inner_size(initial_size);
-        // where it was, if that is still on a screen (one may have been unplugged since)
+        // where it was
         if let Some(geometry) = view.geometry {
-            let [x, y] = geometry.position;
-            let on_a_screen = event_loop.available_monitors().any(|monitor| {
-                let (at, size) = (monitor.position(), monitor.size());
-                (at.x..at.x + size.width as i32).contains(&x)
-                    && (at.y..at.y + size.height as i32).contains(&y)
-            });
-            if on_a_screen {
-                attributes = attributes.with_position(winit::dpi::PhysicalPosition::new(x, y));
-            }
+            attributes = placed(attributes, geometry, event_loop);
         }
         let window = Arc::new(
             event_loop
@@ -537,15 +548,20 @@ impl Gfx {
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
 
-        // the picture, as large as the window allows between the bars, centred
-        let bars = ui.as_ref().map_or((0.0, 0.0), |ui| (ui.top_pixels, ui.bottom_pixels));
+        // the picture, as large as the interface allows, centred
+        let window = [0.0, 0.0, self.config.width as f32, self.config.height as f32];
+        let area = match &ui {
+            // no frame of the interface yet
+            Some(ui) if ui.output.is_none() && ui.shapes.is_empty() => window,
+            Some(ui) => bemu::ui::pixels(ui.picture, ui.ctx.pixels_per_point()),
+            None => window,
+        };
         self.picture.draw(
             &self.device,
             &self.queue,
             &mut encoder,
             &view,
-            (self.config.width, self.config.height),
-            bars,
+            area,
             mode,
             mode.warp(self.curvature),
             again,
@@ -583,38 +599,38 @@ impl Gfx {
     }
 }
 
-/// Whether `event` is the chord of a command with Ctrl or Alt (Ctrl+Shift+P, the palette):
-/// the interface runs it, the CPC does not get the key.
-fn is_ui_shortcut(event: &KeyEvent, modifiers: ModifiersState) -> bool {
-    let (ctrl, alt, shift) = (
-        modifiers.control_key() || modifiers.super_key(),
-        modifiers.alt_key(),
-        modifiers.shift_key(),
-    );
-    if !(ctrl || alt) {
-        return false;
+/// The key of a shortcut: a letter as the layout has it, a digit by its place.
+fn chord_key(event: &KeyEvent) -> Option<ChordKey> {
+    if let PhysicalKey::Code(code) = event.physical_key {
+        let digits = [
+            KeyCode::Digit0,
+            KeyCode::Digit1,
+            KeyCode::Digit2,
+            KeyCode::Digit3,
+            KeyCode::Digit4,
+            KeyCode::Digit5,
+            KeyCode::Digit6,
+            KeyCode::Digit7,
+            KeyCode::Digit8,
+            KeyCode::Digit9,
+        ];
+        if let Some(digit) = digits.iter().position(|key| *key == code) {
+            return ChordKey::named(&digit.to_string());
+        }
     }
-    let Key::Character(text) = event.key_without_modifiers() else {
-        return false;
-    };
-    bemu::commands::all().iter().any(|spec| {
-        spec.shortcut
-            .and_then(bemu::commands::Chord::parse)
-            .is_some_and(|chord| {
-                chord.ctrl == ctrl
-                    && chord.alt == alt
-                    && chord.shift == shift
-                    && chord.key.eq_ignore_ascii_case(text.as_str())
-            })
-    })
+    match event.key_without_modifiers() {
+        Key::Character(text) => ChordKey::named(&text),
+        // (the names are the same: F5, Enter, PageUp...)
+        Key::Named(named) => ChordKey::named(&format!("{named:?}")),
+        _ => None,
+    }
 }
 
-/// F11, or Ctrl+Cmd+F (macOS's fullscreen shortcut: F11 shows its desktop there).
+/// Ctrl+Cmd+F: macOS's own fullscreen shortcut.
 fn is_fullscreen_toggle(event: &KeyEvent, modifiers: ModifiersState) -> bool {
-    event.logical_key == Key::Named(NamedKey::F11)
-        || (modifiers.control_key()
-            && modifiers.super_key()
-            && event.physical_key == PhysicalKey::Code(KeyCode::KeyF))
+    modifiers.control_key()
+        && modifiers.super_key()
+        && event.physical_key == PhysicalKey::Code(KeyCode::KeyF)
 }
 
 /// The physical key, by its place on a US keyboard (`HostInput::placed`), whatever the layout.
@@ -701,6 +717,16 @@ fn placed_key(key: PhysicalKey) -> Option<HostKey> {
         KeyCode::Numpad9 => H::NumPad9,
         KeyCode::NumpadDecimal => H::NumPadDot,
         KeyCode::NumpadEnter => H::NumPadEnter,
+        KeyCode::F1 => H::F1,
+        KeyCode::F2 => H::F2,
+        KeyCode::F3 => H::F3,
+        KeyCode::F4 => H::F4,
+        KeyCode::F5 => H::F5,
+        KeyCode::F6 => H::F6,
+        KeyCode::F7 => H::F7,
+        KeyCode::F8 => H::F8,
+        KeyCode::F9 => H::F9,
+        KeyCode::F10 => H::F10,
         _ => return None,
     })
 }
@@ -718,8 +744,7 @@ fn host_key(event: &KeyEvent) -> Option<HostKey> {
             NamedKey::Shift => H::LeftShift,
             NamedKey::Control if event.location == KeyLocation::Right => H::RightCtrl,
             NamedKey::Control => H::LeftCtrl,
-            // AltGr is not Alt: it types characters (see the typed ones)
-            NamedKey::Alt if event.location == KeyLocation::Right => H::RightAlt,
+            // (right Alt is the shortcuts', taken before)
             NamedKey::Alt => H::LeftAlt,
             NamedKey::CapsLock => H::CapsLock,
             NamedKey::Tab => H::Tab,
@@ -733,13 +758,13 @@ fn host_key(event: &KeyEvent) -> Option<HostKey> {
             NamedKey::F1 => H::F1,
             NamedKey::F2 => H::F2,
             NamedKey::F3 => H::F3,
+            NamedKey::F4 => H::F4,
+            NamedKey::F5 => H::F5,
+            NamedKey::F6 => H::F6,
             NamedKey::F7 => H::F7,
             NamedKey::F8 => H::F8,
             NamedKey::F9 => H::F9,
-            NamedKey::F6 => H::F6,
-            NamedKey::F5 => H::F5,
             NamedKey::F10 => H::F10,
-            NamedKey::F12 => H::F12,
             _ => return None,
         }),
         Key::Character(text) => {
@@ -826,6 +851,9 @@ fn host_key(event: &KeyEvent) -> Option<HostKey> {
 struct App {
     /// Logical size of the window to open.
     size: (f64, f64),
+    /// Where the window was last seen, neither fullscreen nor maximised.
+    #[cfg(feature = "gui")]
+    main: Option<bemu::ui::workspace::Geometry>,
     /// See `Gfx::curvature`.
     curvature: f32,
     /// See `Picture::set_afterglow`: given to the picture once the window is made.
@@ -842,6 +870,15 @@ struct App {
     /// The physical keys held, by their place (the positional mapping's).
     placed: HashMap<PhysicalKey, HostKey>,
     typed: Vec<char>,
+    /// Those of the keys' auto-repeat.
+    repeated: Vec<char>,
+    /// Right Alt, the emulator's modifier.
+    modifier: Modifier,
+    shortcuts: Shortcuts,
+    /// The next chord is asked, whatever it runs.
+    chord_asked: bool,
+    /// The shortcuts pressed since the last call.
+    presses: Vec<Press>,
     /// The files dropped on the window, not yet taken.
     dropped: Vec<std::path::PathBuf>,
     /// The keys pressed since the last poll, held or not by then (a press and its release
@@ -864,7 +901,7 @@ struct App {
     dpad: [[bool; 4]; 2],
     closed: bool,
     error: Option<String>,
-    /// F11 asked for fullscreen (kept here: the window manager may refuse it).
+    /// Fullscreen was asked for (kept here: the window manager may refuse it).
     fullscreen: bool,
     /// The modifiers held, for Ctrl+Cmd+F.
     modifiers: ModifiersState,
@@ -873,7 +910,7 @@ struct App {
     /// clock paces it.
     refreshes_per_frame: Option<u32>,
     ui: Option<UiLayer>,
-    /// Fullscreen asked by a command (F11 is the window's): done on the next events.
+    /// Fullscreen asked by a command: done on the next events.
     wanted_fullscreen: Option<bool>,
     /// The debugger's windows open, by view, and the ones to have (opened in the event loop).
     views: HashMap<bemu::ui::ViewId, ViewWindow>,
@@ -909,7 +946,7 @@ fn paced_mode(window: &Window) -> Option<(VideoModeHandle, u32)> {
 }
 
 impl App {
-    /// F11: fullscreen in a 50 Hz mode when there is one (and the system has an exclusive
+    /// Fullscreen in a 50 Hz mode when there is one (and the system has an exclusive
     /// mode that shows us), borderless otherwise; back to the window.
     fn toggle_fullscreen(&mut self, event_loop: &ActiveEventLoop) {
         let Some(window) = self.window.clone() else {
@@ -1077,30 +1114,33 @@ impl App {
         let Some((&key, view)) = self.views.iter_mut().find(|(_, v)| v.window.id() == id) else {
             return false;
         };
-        let response = view.state.on_window_event(&view.window, event);
+        // the shortcuts: their function keys work there without the modifier
         match event {
-            // the debugger's function keys (F7 step, F8 pause...) work there too, unless a
-            // field takes the key
-            WindowEvent::KeyboardInput { event: key, .. }
-                if key.state == ElementState::Pressed
-                    && !key.repeat
-                    && !response.consumed
-                    && matches!(
-                        key.logical_key,
-                        Key::Named(
-                            NamedKey::F5
-                                | NamedKey::F6
-                                | NamedKey::F7
-                                | NamedKey::F8
-                                | NamedKey::F9
-                                | NamedKey::F12
-                        )
-                    ) =>
-            {
-                if let Some(host) = host_key(key) {
-                    self.pressed.push(host);
+            WindowEvent::ModifiersChanged(modifiers) => self.modifiers = modifiers.state(),
+            WindowEvent::Focused(false) => self.modifier.reset(),
+            WindowEvent::MouseInput { .. } => self.modifier.used(),
+            WindowEvent::KeyboardInput { event: pressed, .. } => {
+                let in_field = view.ctx.egui_wants_keyboard_input();
+                let taken = shortcut(
+                    pressed,
+                    self.modifiers,
+                    (false, in_field, self.chord_asked),
+                    &mut self.modifier,
+                    &self.shortcuts,
+                );
+                match taken {
+                    Shortcut::Pressed(press @ Press::Chord { .. }) => {
+                        self.presses.push(press);
+                        return true;
+                    }
+                    Shortcut::Pressed(Press::Modifier) | Shortcut::Dropped => return true,
+                    Shortcut::Character(_) | Shortcut::No => {}
                 }
             }
+            _ => {}
+        }
+        let _ = view.state.on_window_event(&view.window, event);
+        match event {
             WindowEvent::CloseRequested | WindowEvent::Destroyed => {
                 self.views.remove(&key);
                 self.wanted_views.retain(|wanted| wanted.key != key);
@@ -1169,9 +1209,17 @@ impl ApplicationHandler for App {
         if self.window.is_some() {
             return;
         }
-        let attributes = Window::default_attributes()
-            .with_title("bemu")
-            .with_inner_size(LogicalSize::new(self.size.0, self.size.1));
+        let mut attributes = Window::default_attributes().with_title("bemu");
+        // where it was, as large as it was
+        let (mut width, mut height) = self.size;
+        #[cfg(feature = "gui")]
+        if let Some(geometry) = self.main {
+            if let Some([w, h]) = geometry.size {
+                (width, height) = (f64::from(w), f64::from(h));
+            }
+            attributes = placed(attributes, geometry, event_loop);
+        }
+        attributes = attributes.with_inner_size(LogicalSize::new(width, height));
         match event_loop.create_window(attributes) {
             Ok(window) => {
                 let window = Arc::new(window);
@@ -1210,16 +1258,47 @@ impl ApplicationHandler for App {
         if self.view_event(id, &event) {
             return;
         }
+        // the shortcuts first: their keys are neither a field's nor the CPC's
+        let (on_picture, in_field) = self.ui.as_ref().map_or((true, false), |ui| {
+            (bemu::ui::keys_on_picture(&ui.ctx), ui.ctx.egui_wants_keyboard_input() || ui.ctx.any_popup_open())
+        });
+        if let WindowEvent::MouseInput { .. } = &event {
+            self.modifier.used();
+        }
+        if let WindowEvent::KeyboardInput { event: key, .. } = &event {
+            let taken = shortcut(
+                key,
+                self.modifiers,
+                (on_picture, in_field, self.chord_asked),
+                &mut self.modifier,
+                &self.shortcuts,
+            );
+            match taken {
+                Shortcut::No => {}
+                Shortcut::Dropped => {
+                    // Windows makes AltGr a Control key too: it is not the CPC's CONTROL
+                    if cfg!(target_os = "windows") && self.modifier.held() {
+                        self.held.remove(&PhysicalKey::Code(KeyCode::ControlLeft));
+                        self.placed.remove(&PhysicalKey::Code(KeyCode::ControlLeft));
+                    }
+                    return;
+                }
+                Shortcut::Pressed(press) => return self.presses.push(press),
+                // a field takes it from the system as any other character
+                Shortcut::Character(_) if in_field => {}
+                Shortcut::Character(c) => return self.typed.push(c),
+            }
+        }
         // the interface first: what it takes (a click on a menu, a key in a field) is not the CPC's
         let over_ui = self
             .ui
             .as_ref()
-            .is_some_and(|ui| ui.ctx.is_pointer_over_egui() || ui.ctx.egui_is_using_pointer());
+            .is_some_and(|ui| bemu::ui::over_interface(&ui.ctx) || ui.ctx.egui_is_using_pointer());
         if let (Some(ui), Some(window)) = (&mut self.ui, &self.window) {
             if let Some(state) = &mut ui.state {
                 // TAB is the CPC's unless a field takes the keys: egui-winit counts every Tab as
                 // consumed (egui would focus its first widget with it, which then takes every key)
-                let typing = ui.ctx.egui_wants_keyboard_input() || ui.ctx.any_popup_open();
+                let typing = in_field || !on_picture;
                 let cpc_tab = !typing
                     && matches!(&event, WindowEvent::KeyboardInput { event: key, .. }
                         if key.logical_key == Key::Named(NamedKey::Tab));
@@ -1234,7 +1313,7 @@ impl ApplicationHandler for App {
                 let typing = ui.ctx.egui_wants_keyboard_input() || ui.ctx.any_popup_open();
                 if let WindowEvent::KeyboardInput { event: key, .. } = &event {
                     if key.state == ElementState::Pressed
-                        && (response.consumed || typing || is_ui_shortcut(key, self.modifiers))
+                        && (response.consumed || typing)
                     {
                         return;
                     }
@@ -1262,10 +1341,6 @@ impl ApplicationHandler for App {
             WindowEvent::ModifiersChanged(modifiers) => self.modifiers = modifiers.state(),
             WindowEvent::KeyboardInput { event, .. } => {
                 match event.state {
-                    // F4 closes the emulator
-                    ElementState::Pressed if event.logical_key == Key::Named(NamedKey::F4) => {
-                        self.closed = true
-                    }
                     ElementState::Pressed if is_fullscreen_toggle(&event, self.modifiers) => {
                         if !event.repeat {
                             self.toggle_fullscreen(event_loop);
@@ -1285,7 +1360,8 @@ impl ApplicationHandler for App {
                         }
                         // what the layout makes of the key and the modifiers
                         if let Some(text) = &event.text {
-                            self.typed.extend(text.chars().filter(|c| !c.is_control()));
+                            let typed = if event.repeat { &mut self.repeated } else { &mut self.typed };
+                            typed.extend(text.chars().filter(|c| !c.is_control()));
                         }
                     }
                     ElementState::Released => {
@@ -1313,6 +1389,7 @@ impl ApplicationHandler for App {
             WindowEvent::Focused(false) => {
                 self.held.clear();
                 self.placed.clear();
+                self.modifier.reset();
                 self.joysticks = Joysticks::default();
                 self.release_pointer();
                 self.mouse.left();
@@ -1322,13 +1399,63 @@ impl ApplicationHandler for App {
     }
 }
 
+/// What the shortcuts make of a key.
+enum Shortcut {
+    No,
+    Dropped,
+    Character(char),
+    Pressed(Press),
+}
+
+/// `event`, pressed or released: a shortcut's, or not. `on_picture`, `in_field`, `asked`: see
+/// [`KeyPressed`].
+fn shortcut(
+    event: &KeyEvent,
+    modifiers: ModifiersState,
+    (on_picture, in_field, asked): (bool, bool, bool),
+    modifier: &mut Modifier,
+    shortcuts: &Shortcuts,
+) -> Shortcut {
+    if event.physical_key == PhysicalKey::Code(KeyCode::AltRight) {
+        if event.state == ElementState::Pressed {
+            modifier.press();
+        } else if modifier.release() {
+            return Shortcut::Pressed(Press::Modifier);
+        }
+        return Shortcut::Dropped;
+    }
+    // the others of the modifiers go with it (Shift, and Windows' Control of AltGr)
+    let modifies = matches!(event.logical_key, Key::Named(NamedKey::Shift | NamedKey::Control));
+    if event.state == ElementState::Released || modifies {
+        return Shortcut::No;
+    }
+    let taken = modifier.take(
+        KeyPressed {
+            key: chord_key(event),
+            shift: modifiers.shift_key(),
+            typed: event.text.as_ref().and_then(|text| text.chars().next()),
+            on_picture,
+            in_field,
+            asked,
+        },
+        shortcuts,
+    );
+    match taken {
+        Taken::No => Shortcut::No,
+        Taken::Character(c) => Shortcut::Character(c),
+        // once a press
+        Taken::Chord(chord) if !event.repeat => Shortcut::Pressed(Press::Chord { chord, on_picture }),
+        Taken::Dropped | Taken::Chord(_) => Shortcut::Dropped,
+    }
+}
+
 /// A Control key and an Alt key are held (both sides count).
 fn ctrl_and_alt_held<'a>(keys: impl IntoIterator<Item = &'a PhysicalKey>) -> bool {
     let (mut ctrl, mut alt) = (false, false);
     for key in keys {
         match key {
             PhysicalKey::Code(KeyCode::ControlLeft | KeyCode::ControlRight) => ctrl = true,
-            PhysicalKey::Code(KeyCode::AltLeft | KeyCode::AltRight) => alt = true,
+            PhysicalKey::Code(KeyCode::AltLeft) => alt = true,
             _ => {}
         }
     }
@@ -1448,6 +1575,7 @@ impl WinitGpuFrontend {
         picture: (usize, usize),
         curvature: f32,
         ui: Option<egui::Context>,
+        #[cfg(feature = "gui")] main: Option<bemu::ui::workspace::Geometry>,
     ) -> Result<Self, String> {
         let event_loop =
             EventLoop::new().map_err(|e| format!("cannot start the event loop: {e}"))?;
@@ -1457,6 +1585,8 @@ impl WinitGpuFrontend {
             event_loop,
             app: App {
                 size,
+                #[cfg(feature = "gui")]
+                main,
                 curvature,
                 afterglow: 1.0,
                 picture_size: bemu::display::PictureSize::default(),
@@ -1466,6 +1596,11 @@ impl WinitGpuFrontend {
                 held: HashMap::new(),
                 placed: HashMap::new(),
                 typed: Vec::new(),
+                repeated: Vec::new(),
+                modifier: Modifier::default(),
+                shortcuts: Shortcuts::default(),
+                chord_asked: false,
+                presses: Vec::new(),
                 dropped: Vec::new(),
                 pressed: Vec::new(),
                 joysticks: Joysticks::default(),
@@ -1492,8 +1627,7 @@ impl WinitGpuFrontend {
                     output: None,
                     shapes: Vec::new(),
                     pixels_per_point: 1.0,
-                    top_pixels: 0.0,
-                    bottom_pixels: 0.0,
+                    picture: None,
                 }),
             },
             frame_time: None,
@@ -1556,6 +1690,15 @@ impl WinitGpuFrontend {
 }
 
 impl Frontend for WinitGpuFrontend {
+    fn set_shortcuts(&mut self, shortcuts: &Shortcuts, asked: bool) {
+        self.app.shortcuts = shortcuts.clone();
+        self.app.chord_asked = asked;
+    }
+
+    fn take_presses(&mut self) -> Vec<Press> {
+        std::mem::take(&mut self.app.presses)
+    }
+
     fn is_open(&self) -> bool {
         !self.app.closed
     }
@@ -1713,6 +1856,7 @@ impl Frontend for WinitGpuFrontend {
         HostInput {
             down,
             typed: std::mem::take(&mut self.app.typed),
+            repeated: std::mem::take(&mut self.app.repeated),
             placed: self.app.placed.values().copied().collect(),
             joysticks: self.app.joysticks,
             mouse: self
@@ -1782,7 +1926,8 @@ impl Frontend for WinitGpuFrontend {
     fn set_ui_output(
         &mut self,
         mut output: egui::FullOutput,
-        (menu_height, status_height): (f32, f32),
+        picture: Option<egui::Rect>,
+        surround: [u8; 3],
     ) {
         let (Some(ui), Some(window)) = (self.app.ui.as_mut(), self.app.window.as_ref()) else {
             return;
@@ -1790,8 +1935,10 @@ impl Frontend for WinitGpuFrontend {
         if let Some(state) = &mut ui.state {
             state.handle_platform_output(window, std::mem::take(&mut output.platform_output));
         }
-        ui.top_pixels = menu_height * output.pixels_per_point;
-        ui.bottom_pixels = status_height * output.pixels_per_point;
+        ui.picture = picture;
+        if let Some(gfx) = self.app.gfx.as_mut() {
+            gfx.picture.surround = surround;
+        }
         // textures not drawn yet are kept for the next draw
         if let Some(previous) = ui.output.take() {
             let mut textures = previous.textures_delta;
@@ -1817,6 +1964,26 @@ impl Frontend for WinitGpuFrontend {
 
     fn view_geometry(&self, key: bemu::ui::ViewId) -> Option<bemu::ui::workspace::Geometry> {
         self.app.views.get(&key)?.geometry
+    }
+
+    fn main_geometry(&mut self) -> Option<bemu::ui::workspace::Geometry> {
+        let app = &mut self.app;
+        if let Some(window) = &app.window {
+            let as_it_is = !app.fullscreen
+                && window.fullscreen().is_none()
+                && !window.is_maximized()
+                && !window.is_minimized().unwrap_or(false);
+            let size = window.inner_size().to_logical::<f32>(window.scale_factor());
+            // (Wayland does not say where a window is: its size alone is kept, from the corner)
+            let position = window.outer_position().map_or([0, 0], |at| [at.x, at.y]);
+            if as_it_is && size.width >= 1.0 && size.height >= 1.0 {
+                app.main = Some(bemu::ui::workspace::Geometry {
+                    position,
+                    size: Some([size.width, size.height]),
+                });
+            }
+        }
+        app.main
     }
 
     fn view_point_on_main(&self, key: bemu::ui::ViewId, pos: egui::Pos2) -> bool {

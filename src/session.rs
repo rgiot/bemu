@@ -11,7 +11,7 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 
 use bemu::commands::{
-    self, Chord, CommandBus, CommandError, CommandTarget, HostRequest, HostSettings, Recording,
+    self, CommandBus, CommandError, CommandTarget, HostRequest, HostSettings, Recording,
     Speed,
 };
 use bemu::csl_runner::{CslReport, CslRunner};
@@ -19,8 +19,6 @@ use bemu::debug_server::{Beam, DebugServer};
 use bemu::display::DisplayMode;
 use bemu::frame::ScriptStep;
 use bemu::input::{HostInput, HostKey, HostKeyboard, KeyboardMapping};
-#[cfg(feature = "gui")]
-use bemu::joystick::JoystickSource;
 use bemu::monitor::AnyMonitor;
 use bemu::motherboard::{Motherboard, MotherboardBuilder};
 use bemu::overlay::Overlay;
@@ -165,9 +163,14 @@ impl CommandTarget for Core<'_> {
             HostRequest::StartRecording(..) => true,
             HostRequest::Open(_)
             | HostRequest::OpenAnother(_)
+            | HostRequest::Arrange(_)
             | HostRequest::OpenAt(..)
             | HostRequest::ShowText { .. }
             | HostRequest::Compare { .. }
+            | HostRequest::OpenSource { .. }
+            | HostRequest::LanguageServer(_)
+            | HostRequest::Build { .. }
+            | HostRequest::SaveFrom { .. }
             | HostRequest::OpenUrl(_)
             | HostRequest::CopyScreenshot
             | HostRequest::PasteClipboard => self.gui,
@@ -244,8 +247,6 @@ struct Window {
     exact_monitor: bool,
     /// The files the reloader watches.
     watched: [Option<String>; 4],
-    /// The function keys held, for their shortcuts on a press.
-    keys_down: HashSet<HostKey>,
     paced_fps: usize,
     /// Faster than real time, the frames not shown run without a picture, several to one shown
     /// (see `frames_per_picture`): whether the machine allows it now.
@@ -254,16 +255,6 @@ struct Window {
     #[cfg(feature = "gui")]
     gui: Option<bemu::ui::Gui>,
 }
-
-const FUNCTION_KEYS: [(HostKey, &str); 7] = [
-    (HostKey::F5, "F5"),
-    (HostKey::F6, "F6"),
-    (HostKey::F7, "F7"),
-    (HostKey::F8, "F8"),
-    (HostKey::F9, "F9"),
-    (HostKey::F10, "F10"),
-    (HostKey::F12, "F12"),
-];
 
 impl Window {
     fn notify(&mut self, text: String, error: bool) {
@@ -353,38 +344,21 @@ impl Window {
         }
     }
 
-    /// The function keys pressed since the last frame: their commands.
-    fn shortcuts(&mut self, input: &HostInput, core: &Core, bus: &mut CommandBus) {
-        let shift =
-            input.down.contains(&HostKey::LeftShift) || input.down.contains(&HostKey::RightShift);
-        for (key, name) in FUNCTION_KEYS {
-            let down = input.down.contains(&key);
-            if down && !self.keys_down.contains(&key) {
-                let chord = Chord {
-                    ctrl: false,
-                    shift,
-                    alt: false,
-                    key: name,
-                };
-                let found = commands::shortcut_command(chord, core).or_else(|| {
-                    commands::shortcut_command(
-                        Chord {
-                            shift: false,
-                            ..chord
-                        },
-                        core,
-                    )
-                });
-                if let Some(id) = found {
-                    bus.push_id(id);
-                }
+    /// The shortcuts pressed since the last frame: their commands.
+    fn shortcuts(&mut self, core: &Core, bus: &mut CommandBus) {
+        for press in self.window.take_presses() {
+            #[cfg(feature = "gui")]
+            if let Some(gui) = &mut self.gui {
+                gui.press(press, core, bus);
+                continue;
             }
-            if down {
-                self.keys_down.insert(key);
-            } else {
-                self.keys_down.remove(&key);
-            }
+            bus.press(press, core);
         }
+        #[cfg(feature = "gui")]
+        let asked = self.gui.as_ref().is_some_and(|gui| gui.asks_chord());
+        #[cfg(not(feature = "gui"))]
+        let asked = false;
+        self.window.set_shortcuts(&core.settings.shortcuts, asked);
     }
 
     /// Do what only the window can do.
@@ -652,6 +626,7 @@ impl Window {
             self.overlay = wanted.overlay.then(Overlay::default);
             core.motherboard.watch_io_writes(wanted.overlay);
         }
+        self.host_keyboard.set_chosen(&wanted.chosen_keys);
         if wanted.keyboard != applied.keyboard {
             self.host_keyboard.set_mapping(wanted.keyboard);
             if wanted.keyboard == KeyboardMapping::Positional && !self.window.knows_key_places() {
@@ -660,6 +635,9 @@ impl Window {
                     false,
                 );
             }
+        }
+        if wanted.host_layout != applied.host_layout {
+            self.window.set_host_layout(wanted.host_layout);
         }
         // the debug server's pictures are exact (no lifted black, whole frames)
         let exact = core.debugger.listening_port().is_some();
@@ -698,7 +676,7 @@ impl Window {
         }
         self.watched = watched;
         self.applied = core.settings.clone();
-        // F11 and the window's own control switch fullscreen too
+        // the window's own control switches fullscreen too
         let fullscreen = self.window.fullscreen();
         core.settings.fullscreen = fullscreen;
         self.applied.fullscreen = fullscreen;
@@ -773,6 +751,15 @@ impl Window {
         false
     }
 
+    /// The workspace as it is, for the next session (`None`: no interface).
+    #[cfg(feature = "gui")]
+    fn workspace(&mut self) -> Option<bemu::ui::workspace::Workspace> {
+        let mut workspace = self.gui.as_ref()?.workspace();
+        workspace.main = self.window.main_geometry();
+        workspace.folder = bemu::ui::last_folder();
+        Some(workspace)
+    }
+
     /// The interface's frame: what it asks queued on `bus`, what it draws handed to the window.
     /// Whether it keeps the keyboard.
     fn interface(&mut self, core: &Core, bus: &mut CommandBus) -> bool {
@@ -781,7 +768,7 @@ impl Window {
             if let Some(raw) = self.window.ui_input() {
                 let output = gui.run(raw, core, bus);
                 self.window
-                    .set_ui_output(output, (gui.menu_height(), gui.status_height()));
+                    .set_ui_output(output, gui.picture_rect(), gui.surround());
             }
             // the debugger's windows, windows of the system
             let views = gui.native_views();
@@ -821,6 +808,9 @@ impl Window {
         shown.unwrap_or_else(|e| panic!("{e}"));
     }
 }
+
+/// How often what changed in the session is written to its file, at most.
+const KEPT_EVERY: std::time::Duration = std::time::Duration::from_secs(1);
 
 /// The settings the command line starts the window with.
 fn settings_of(args: &Args, sound: bool) -> HostSettings {
@@ -865,6 +855,17 @@ fn settings_of(args: &Args, sound: bool) -> HostSettings {
     devices.picogx = args.picogx.as_ref().map(PathBuf::from);
     devices.nova = args.nova.as_ref().map(PathBuf::from);
     devices.dmp2000_prefix = args.dmp2000.clone();
+    devices.booster_uart = args.booster_uart.clone();
+    devices.booster_eeprom = args.booster_eeprom.as_ref().map(PathBuf::from);
+    devices.booster_flash = args.booster_flash.as_ref().map(PathBuf::from);
+    devices.booster_adc = args.booster_adc.as_ref().map(PathBuf::from);
+    // the files main plugged, read as the menus read them (Dandanator > Writable needs its
+    // romset)
+    let named = |file: &String| Some((file.clone(), std::fs::read(file).ok()?.into()));
+    devices.dandanator = args.dandanator.as_ref().and_then(named);
+    devices.dandanator_writable = args.dandanator_writable;
+    devices.multiface = args.multiface2.as_ref().filter(|rom| !rom.is_empty()).and_then(named);
+    devices.roms = args.roms.iter().cloned().collect();
     settings
 }
 
@@ -884,6 +885,9 @@ pub fn run_window(
     let (width, height) = mode.output_size();
     #[cfg(feature = "gui")]
     let gui = (args.frontend == FrontendKind::Winit).then(bemu::ui::Gui::new);
+    // the windows of the last session
+    #[cfg(feature = "gui")]
+    let workspace = gui.as_ref().and_then(|_| bemu::ui::workspace::load());
     let mut window: Box<dyn Frontend> = match args.frontend {
         FrontendKind::Minifb => Box::new(
             MinifbFrontend::open("bemu", width, height, args.host_keyboard_layout)
@@ -895,6 +899,8 @@ pub fn run_window(
                 (width, height),
                 args.curvature(),
                 gui.as_ref().map(|gui| gui.context().clone()),
+                #[cfg(feature = "gui")]
+                workspace.as_ref().and_then(|kept| kept.main),
             )
             .unwrap_or_else(|e| panic!("{e}")),
         ),
@@ -949,7 +955,6 @@ pub fn run_window(
         monitor,
         applied: core.settings.clone(),
         last_frame: None,
-        keys_down: HashSet::new(),
         exact_monitor: has_server,
         // what main's reloader (--watch) already watches
         watched: [
@@ -969,31 +974,58 @@ pub fn run_window(
         core.motherboard
             .set_precision(bemu::motherboard::Precision::Auto);
     }
-    // the recent files of the last session, under those of the command line
-    if let Some(dir) = bemu::session_store::config_dir() {
-        bemu::session_store::restore_recent(&mut core, &dir);
+    // the preferences of the last run (the display, the sound, the keyboard, the interface...),
+    // but what the command line says itself
+    let config_dir = bemu::session_store::config_dir();
+    let given = args.given_preferences();
+    let mut notes = Vec::new();
+    if let Some(dir) = &config_dir {
+        notes.extend(bemu::session_store::restore_preferences(&mut core, dir, &given));
+        // the recent files of the last session, under those of the command line
+        bemu::session_store::restore_recent(&mut core, dir);
     }
     // no argument: the last session (File > Start with the last session)
-    if std::env::args_os().len() == 1 {
-        if let Some(dir) = bemu::session_store::config_dir() {
-            for note in bemu::session_store::restore(&mut core, &dir) {
-                eprintln!("last session: {note}");
-            }
-        }
+    let no_argument = std::env::args_os().len() == 1;
+    if let (true, Some(dir)) = (no_argument, &config_dir) {
+        notes.extend(bemu::session_store::restore(&mut core, dir));
     }
+    // what could not be brought back is said in the window, not only in the terminal: a few
+    // notifications at most, the others counted
+    const SHOWN: usize = 3;
+    for note in notes.iter().take(SHOWN) {
+        window.notify(format!("last session: {note}"), true);
+    }
+    for note in notes.iter().skip(SHOWN) {
+        eprintln!("last session: {note}");
+    }
+    if notes.len() > SHOWN {
+        let more = notes.len() - SHOWN;
+        window.notify(format!("last session: {more} more not brought back (see the terminal)"), true);
+    }
+    // a start with arguments is not the session the next one brings back: its preferences only
+    // are kept, but the ones its options set, which are for this run
+    let mut keeper = config_dir
+        .as_deref()
+        .map(|dir| bemu::session_store::Keeper::new(&mut core, dir, no_argument, &given));
+    let mut unkept = false;
+    let mut kept_at = std::time::Instant::now();
+    #[cfg(feature = "gui")]
+    let mut workspace_kept = None;
     // the debugger's windows are windows of the system where the frontend opens several
     #[cfg(feature = "gui")]
     if let Some(gui) = &mut window.gui {
         gui.set_native_views(window.window.has_view_windows());
-        // the windows of the last session, where they were
-        if let Some(saved) = bemu::ui::workspace::load() {
-            gui.restore(&saved);
+        if let Some(saved) = &workspace {
+            gui.restore(saved);
+            if let Some(folder) = &saved.folder {
+                bemu::ui::set_last_folder(folder);
+            }
         }
     }
     let fps = window.target_fps(&core.settings);
     window.window.set_target_fps(fps);
     if args.turbo {
-        eprintln!("speed: full (F10 for real time)");
+        eprintln!("speed: full (right Alt+F4 for real time)");
     }
     if let Some(path) = record {
         window.start_recording(Recording::Video, Some(PathBuf::from(path)), &mut core);
@@ -1040,7 +1072,6 @@ pub fn run_window(
                 ..HostInput::default()
             };
         }
-        // the simulated joystick window drives the joysticks set to Simulated
         #[cfg(feature = "gui")]
         if let Some(gui) = &window.gui {
             if gui.virtual_keyboard_ctrl_click() {
@@ -1048,26 +1079,17 @@ pub fn run_window(
                     .down
                     .retain(|host| !matches!(host, HostKey::LeftCtrl | HostKey::RightCtrl));
             }
-            let sim = gui.simulated_joysticks();
-            // (with no joystick set to Simulated, the window still drives joystick 1 while it is used)
-            let sim_unset = core.settings().is_some_and(|s| {
-                s.joystick_1 != JoystickSource::Simulated && s.joystick_2 != JoystickSource::Simulated
-            });
-            if core
-                .settings()
-                .is_some_and(|s| s.joystick_1 == JoystickSource::Simulated)
-                || (sim_unset && sim.joy0 != Default::default())
-            {
-                input.joysticks.joy0 = sim.joy0;
-            }
-            if core
-                .settings()
-                .is_some_and(|s| s.joystick_2 == JoystickSource::Simulated)
-            {
-                input.joysticks.joy1 = sim.joy1;
-            }
         }
-        window.shortcuts(&input, &core, &mut bus);
+        // each joystick from its source (Machine > Joystick): none, the host's, or the simulated
+        // joystick window
+        #[cfg(feature = "gui")]
+        let simulated = window.gui.as_ref().map(|gui| gui.simulated_joysticks()).unwrap_or_default();
+        #[cfg(not(feature = "gui"))]
+        let simulated = Default::default();
+        input.joysticks = core.settings.joysticks(input.joysticks, simulated);
+        let now = core.motherboard.t_state_counter().value();
+        input.joysticks = core.settings.autofire(input.joysticks, now);
+        window.shortcuts(&core, &mut bus);
         // files dropped on the window: File > Open file (unless a window of the interface took
         // them: the disc editor)
         #[cfg(feature = "gui")]
@@ -1096,6 +1118,7 @@ pub fn run_window(
             window.request(request, &mut core, &mut bus);
         }
         let reports: Vec<_> = bus.take_reports().collect();
+        unkept |= !reports.is_empty();
         #[cfg(feature = "gui")]
         let reports = match &mut window.gui {
             Some(gui) => {
@@ -1112,6 +1135,27 @@ pub fn run_window(
             }
         }
         window.apply(&mut core, reloader, args);
+        // what the commands changed is kept as the session goes, not only at its end: a crash
+        // loses a second of it at most
+        if kept_at.elapsed() >= KEPT_EVERY {
+            kept_at = std::time::Instant::now();
+            if std::mem::take(&mut unkept) {
+                if let Some(Err(e)) = keeper.as_mut().map(|keeper| keeper.save(&mut core)) {
+                    eprintln!("cannot keep the session for the next start: {e}");
+                    keeper = None;
+                }
+            }
+            // the windows move without a command
+            #[cfg(feature = "gui")]
+            if let Some(workspace) = window.workspace() {
+                if workspace_kept.as_ref() != Some(&workspace) {
+                    if let Err(e) = bemu::ui::workspace::save(&workspace) {
+                        eprintln!("cannot keep the windows for the next session: {e}");
+                    }
+                    workspace_kept = Some(workspace);
+                }
+            }
+        }
 
         if let Some(reloader) = reloader {
             reloader.poll(core.motherboard, typist);
@@ -1168,7 +1212,7 @@ pub fn run_window(
             break;
         }
         if core.debugger.paused() {
-            // stopped (F8, a breakpoint, the debugger): the window and its menus stay alive
+            // stopped (paused, a breakpoint, the debugger): the window and its menus stay alive
             // the beam where the monitor stopped: for the windows (CRTC, Beam)
             core.debugger.set_beam(Beam::of(&*window.monitor));
             window.show_paused(&core.settings);
@@ -1178,7 +1222,10 @@ pub fn run_window(
         // At full speed the frames not shown run without any picture (a quarter faster): one
         // frame's time, then the next loop. A recording and the debug server see every frame.
         let turbo = core.settings.speed.is_max();
+        core.settings.log_inputs(core.motherboard);
+        let inputs_logged = core.settings.logs_inputs();
         let unseen = turbo
+            && !inputs_logged
             && core.csl.is_none()
             && window.recorder.is_none()
             && window.series.is_none()
@@ -1213,6 +1260,7 @@ pub fn run_window(
         };
         CommandTarget::motherboard_mut(&mut core).set_fallback(fallback);
         let batched = fast > 1
+            && !inputs_logged
             && core.csl.is_none()
             && window.recorder.is_none()
             && window.series.is_none()
@@ -1236,6 +1284,7 @@ pub fn run_window(
         let behind = window.behind(&core.settings, last_turn);
         let emulation_starts = std::time::Instant::now();
         let skipped = core.settings.frame_skip
+            && !inputs_logged
             && !turbo
             && core.settings.speed == Speed::Factor(1.0)
             && core.csl.is_none()
@@ -1362,14 +1411,14 @@ pub fn run_window(
     window.wait_encodings();
     // the windows as they are, for the next session
     #[cfg(feature = "gui")]
-    if let Some(gui) = &window.gui {
-        if let Err(e) = bemu::ui::workspace::save(&gui.workspace()) {
+    if let Some(workspace) = window.workspace() {
+        if let Err(e) = bemu::ui::workspace::save(&workspace) {
             eprintln!("cannot keep the windows for the next session: {e}");
         }
     }
-    // the machine, the display and the media, for the next start with no argument
-    if let Some(dir) = bemu::session_store::config_dir() {
-        if let Err(e) = bemu::session_store::save(&mut core, &dir) {
+    // the preferences, and the machine and the media for the next start with no argument
+    if let Some(keeper) = &mut keeper {
+        if let Err(e) = keeper.finish(&mut core) {
             eprintln!("cannot keep the session for the next start: {e}");
         }
     }

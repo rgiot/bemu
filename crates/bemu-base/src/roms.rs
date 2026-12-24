@@ -246,6 +246,14 @@ pub fn embedded(name: &str) -> Option<&'static RomImage> {
         .map(|(_, rom, _)| rom.get())
 }
 
+/// The embedded ROMs that go in an upper slot: how [`load_rom`] is given each, and what it is.
+pub fn upper_roms() -> impl Iterator<Item = (String, &'static str)> {
+    embedded_roms()
+        .into_iter()
+        .filter(|(name, _, _)| !name.starts_with("os") && *name != "dmp2000")
+        .map(|(name, _, what)| (format!("{SCHEME}{name}"), what))
+}
+
 /// The names, one per line, with what each is.
 pub fn listing() -> String {
     embedded_roms()

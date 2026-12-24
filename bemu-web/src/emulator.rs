@@ -23,7 +23,7 @@ use wasm_bindgen::prelude::*;
 use crate::config::Config;
 use crate::gfx::{Canvas, Gfx};
 use crate::keys;
-use crate::ui::WebUi;
+use crate::ui::{KeyOf, WebUi};
 
 /// T-states after which a frame is given up (a machine that never synchronises): two frames.
 const MAX_FRAME_T_STATES: usize = 2 * FRAME_T_STATES;
@@ -84,6 +84,8 @@ pub struct Emulator {
     /// The same keys by their place (the positional keyboard's).
     placed: HashMap<String, HostKey>,
     typed: Vec<char>,
+    /// Those of the keys' auto-repeat.
+    repeated: Vec<char>,
     /// Avoid repeating the same browser gamepad access error on every frame.
     gamepad_error_reported: bool,
     /// Frames completed, see [`Self::frame_count`].
@@ -155,6 +157,7 @@ impl Emulator {
             held: HashMap::new(),
             placed: HashMap::new(),
             typed: Vec::new(),
+            repeated: Vec::new(),
             gamepad_error_reported: false,
             frames: 0,
             pacer: Pacer::new(),
@@ -646,7 +649,12 @@ impl Emulator {
     #[allow(clippy::too_many_arguments)]
     pub fn key_event(&mut self, code: &str, key: &str, pressed: bool, ctrl: bool, shift: bool, alt: bool, meta: bool) -> bool {
         if let Some(ui) = &mut self.ui {
-            if ui.key(code, key, pressed, ctrl, shift, alt, meta) {
+            let whose = ui.key(code, key, pressed, ctrl, shift, alt, meta);
+            if whose == KeyOf::CpcCharacter {
+                self.typed.extend(keys::typed_char(key, false));
+                return true;
+            }
+            if whose == KeyOf::Interface {
                 // a key released while the menus have the keyboard is released on the CPC too
                 // (pressed before they took it: Ctrl and Shift of Ctrl+Shift+P)
                 if !pressed {
@@ -767,6 +775,26 @@ impl Emulator {
         serde_wasm_bindgen::to_value(&requests).map_err(|e| JsError::new(&e.to_string()))
     }
 
+    /// The preferences and the windows the page kept (the text of the last `keep` request), at
+    /// its start; what its configuration sets stays as it is.
+    pub fn ui_restore(&mut self, text: &str, frame_skip_given: bool) {
+        if let Some(ui) = &mut self.ui {
+            let mut given = self.config.preferences_given();
+            if frame_skip_given {
+                given.push("frameSkip");
+            }
+            ui.restore(text, &given, &mut self.motherboard);
+        }
+    }
+
+    /// The page's clipboard, for the field of the interface that has the keyboard (the answer
+    /// to a `readClipboard` request).
+    pub fn ui_paste(&mut self, text: &str) {
+        if let Some(ui) = &mut self.ui {
+            ui.paste(text);
+        }
+    }
+
     /// The file the page picked for the command `id` (a `pickFile` request).
     pub fn answer_file(&mut self, id: &str, name: String, bytes: Vec<u8>) {
         if let Some(ui) = &mut self.ui {
@@ -775,14 +803,16 @@ impl Emulator {
     }
 
     fn cpc_key_down(&mut self, code: &str, key: &str, ctrl_or_meta: bool) {
+        // a key held is pressed again by the browser: a repeat
+        let mut repeat = false;
         if let Some(host_key) = keys::host_key(code, key) {
-            self.held.insert(code.to_owned(), host_key);
+            repeat = self.held.insert(code.to_owned(), host_key).is_some();
         }
         if let Some(placed) = keys::placed_key(code) {
-            self.placed.insert(code.to_owned(), placed);
+            repeat |= self.placed.insert(code.to_owned(), placed).is_some();
         }
         if let Some(c) = keys::typed_char(key, ctrl_or_meta) {
-            self.typed.push(c);
+            if repeat { &mut self.repeated } else { &mut self.typed }.push(c);
         }
     }
 
@@ -795,6 +825,9 @@ impl Emulator {
     pub fn release_keys(&mut self) {
         self.held.clear();
         self.placed.clear();
+        if let Some(ui) = &mut self.ui {
+            ui.release_keys();
+        }
     }
 
     /// "symbolic" (a key types its character) or "positional" (a key presses the CPC key at
@@ -1044,6 +1077,7 @@ impl Emulator {
                 let settings = &ui.settings;
                 self.display = settings.display;
                 self.curvature = settings.curvature;
+                self.keyboard.set_chosen(&settings.chosen_keys);
                 if self.keyboard.mapping() != settings.keyboard {
                     self.keyboard.set_mapping(settings.keyboard);
                 }
@@ -1076,6 +1110,7 @@ impl Emulator {
             (Some(frame), Some((mut ui, output))) => {
                 self.gfx.set_picture_size(PictureSize::of(ui.settings.free_zoom, ui.settings.native_zoom));
                 self.gfx.set_hardware(ui.settings.crt_gpu);
+                self.gfx.set_afterglow(ui.settings.afterglow);
                 let shown = self.gfx.show_with_ui(frame, self.display, self.curvature, Some((&ui.gui, output)));
                 let shown = shown.map(|undrawn| {
                     if let Some(output) = undrawn {
@@ -1235,11 +1270,18 @@ impl Emulator {
         let mut input = HostInput {
             down: self.held.values().copied().collect(),
             typed: std::mem::take(&mut self.typed),
+            repeated: std::mem::take(&mut self.repeated),
             placed: self.placed.values().copied().collect(),
             joysticks: bemu::joystick::Joysticks::default(),
             mouse: Default::default(),
         };
         self.apply_gamepads(&mut input);
+        // each joystick from its source, with its autofire (Machine > Joystick)
+        if let Some(ui) = &self.ui {
+            let now = self.motherboard.t_state_counter().value();
+            let joysticks = ui.settings.joysticks(input.joysticks, ui.gui.simulated_joysticks());
+            input.joysticks = ui.settings.autofire(joysticks, now);
+        }
         let mut pointer = self.mouse.take(self.gfx.placed());
         // a beam position asked (Add raster breakpoint): a click on the picture gives it, not
         // the CPC's mouse or gun
@@ -1263,6 +1305,10 @@ impl Emulator {
             return;
         }
         self.keyboard.apply(&mut self.motherboard, &input);
+        if let Some(ui) = &self.ui {
+            self.keyboard.apply_virtual_keys(&mut self.motherboard, &ui.gui.virtual_keys_held());
+            ui.settings.log_inputs(&mut self.motherboard);
+        }
     }
 
     /// The browser's gamepads (`navigator.getGamepads()`) to `input`'s joysticks, once a frame.

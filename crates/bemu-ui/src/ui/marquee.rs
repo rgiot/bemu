@@ -31,6 +31,7 @@ pub fn offset(time: f64, overflow: f32) -> f32 {
 /// Draw `text` on one line at the top of `area` (clipped to it): the whole text, scrolling, when
 /// `moving` and it does not fit; else cut at the end with an ellipsis. Returns the line's height,
 /// and whether it scrolls (the caller then asks for a repaint).
+#[cfg_attr(not(feature = "databases"), allow(dead_code))]
 pub(crate) fn paint_line(
     painter: &egui::Painter,
     area: egui::Rect,
@@ -40,11 +41,24 @@ pub(crate) fn paint_line(
     moving: bool,
     time: f64,
 ) -> (f32, bool) {
+    let job = egui::text::LayoutJob::simple_singleline(text.to_owned(), font, color);
+    paint_job(painter, area, job, color, moving, time)
+}
+
+/// As [`paint_line`], a line in several colours.
+fn paint_job(
+    painter: &egui::Painter,
+    area: egui::Rect,
+    mut job: egui::text::LayoutJob,
+    color: egui::Color32,
+    moving: bool,
+    time: f64,
+) -> (f32, bool) {
     let painter = painter.with_clip_rect(area.intersect(painter.clip_rect()));
     let galley = if moving {
-        painter.layout_no_wrap(text.to_owned(), font, color)
+        job.wrap.max_width = f32::INFINITY;
+        painter.layout_job(job)
     } else {
-        let mut job = egui::text::LayoutJob::simple_singleline(text.to_owned(), font, color);
         job.wrap.max_width = area.width();
         job.wrap.max_rows = 1;
         job.wrap.break_anywhere = true;
@@ -66,6 +80,8 @@ pub(crate) struct Marquee {
     style: egui::TextStyle,
     strong: bool,
     color: Option<egui::Color32>,
+    /// The pieces of it in a colour of their own.
+    pieces: super::listing::Pieces,
     max_width: Option<f32>,
     /// Exactly this wide, however short the text (a column).
     width: Option<f32>,
@@ -81,6 +97,7 @@ impl Marquee {
             style: egui::TextStyle::Body,
             strong: false,
             color: None,
+            pieces: Vec::new(),
             max_width: None,
             width: None,
             button: false,
@@ -126,6 +143,12 @@ impl Marquee {
         self
     }
 
+    /// Its `pieces` in their colours.
+    pub fn pieces(mut self, pieces: super::listing::Pieces) -> Self {
+        self.pieces = pieces;
+        self
+    }
+
     /// Clickable, as a menu item (a button's padding and hover highlight).
     pub fn button(mut self) -> Self {
         self.button = true;
@@ -163,11 +186,12 @@ impl Marquee {
                 ui.painter().rect_filled(rect, 3.0, ui.visuals().widgets.hovered.weak_bg_fill);
             }
             let time = ui.input(|i| i.time);
-            let (_, scrolling) = paint_line(
+            let mut job = super::listing::job(&self.text, font, color, &self.pieces);
+            job.break_on_newline = false;
+            let (_, scrolling) = paint_job(
                 ui.painter(),
                 rect.shrink2(pad),
-                &self.text,
-                font,
+                job,
                 color,
                 self.always || response.hovered() || self.selected,
                 time,

@@ -1,0 +1,249 @@
+//! The Assembler window: a Z80 source typed here or read from a file, assembled by any of the
+//! assemblers cpclib-bndbuild knows ([`bemu_commands::assembler`]) and put in the machine's
+//! memory, started or not, its symbols given to the debugger. A click on a line the assembler
+//! printed goes to the line of the source it is about. With cpclib-lsp on the `PATH`, the source
+//! is in colours, and basm's errors are underlined while it is typed.
+
+use std::path::Path;
+
+use bemu_commands::assembler::{flavours, Job, Outcome, Program, Said, Source};
+use bemu_commands::language_server::Language;
+use bemu_commands::commands::{Arg, CommandBus, CommandTarget};
+
+use super::source_editor::{self, SourceEditor};
+use super::widgets::{self, fmt};
+use super::window::{Cx, ViewWindow, VirtualInput};
+
+/// The height of what the assembler printed, in lines.
+const SAID_LINES: f32 = 7.0;
+
+const EXAMPLE: &str = "\torg &4000\n\n\tld a,65\n\tcall &bb5a\t; the firmware prints an A\n\tret\n";
+
+/// What is done with the program once it is assembled.
+#[derive(Clone, Copy, PartialEq)]
+enum Then {
+    Load,
+    Run,
+}
+
+pub(super) struct AssemblerWindow {
+    pub(super) source: SourceEditor,
+    flavour: String,
+    /// Where the program goes (empty: where its source says).
+    address: String,
+    reset: bool,
+    symbols: bool,
+    job: Option<(Job, Then)>,
+    said: Vec<Said>,
+    /// How the last run ended.
+    result: Option<Result<String, String>>,
+}
+
+impl Default for AssemblerWindow {
+    fn default() -> Self {
+        Self {
+            source: SourceEditor::new(Language::Basm, EXAMPLE),
+            flavour: "basm".into(),
+            address: String::new(),
+            reset: false,
+            symbols: true,
+            job: None,
+            said: Vec::new(),
+            result: None,
+        }
+    }
+}
+
+impl AssemblerWindow {
+    /// The source `text` of `file` in place of this one, at `line`.
+    pub(super) fn set_file(&mut self, file: &Path, text: String, line: Option<usize>) {
+        self.source.set_file(file, text);
+        self.source.go = line;
+        self.said.clear();
+        self.result = None;
+    }
+
+    #[cfg(test)]
+    pub(super) fn assemble_now(&mut self, ctx: &egui::Context) {
+        self.assemble(ctx, None, Then::Load);
+    }
+
+    fn assemble(&mut self, ctx: &egui::Context, address: Option<u16>, then: Then) {
+        let source = Source {
+            text: self.source.text.clone(),
+            file: self.source.file.clone(),
+            flavour: self.flavour.clone(),
+            address,
+        };
+        self.said.clear();
+        self.result = None;
+        let ctx = ctx.clone();
+        match Job::start(source, move || ctx.request_repaint()) {
+            Ok(job) => self.job = Some((job, then)),
+            Err(e) => self.result = Some(Err(e)),
+        }
+    }
+
+    /// The run is over: its program goes in the machine.
+    fn finished(&mut self, outcome: Outcome, then: Then, bus: &mut CommandBus) {
+        self.said = outcome.said;
+        self.result = Some(outcome.program.map(|program| self.put(program, then, bus)));
+        if let Some(Err(_)) = &self.result {
+            self.source.go = self.said.iter().find_map(|said| said.line);
+        }
+    }
+
+    fn put(&self, program: Program, then: Then, bus: &mut CommandBus) -> String {
+        let data = program.amsdos();
+        let Program { bytes, address, start, symbols, symbol_count } = program;
+        let end = usize::from(address) + bytes.len().saturating_sub(1);
+        let mut told = format!(
+            "{} at {}-{}",
+            fmt::plural(bytes.len(), "byte"),
+            fmt::address(address),
+            fmt::address(end as u16)
+        );
+        if self.symbols && symbol_count > 0 {
+            told.push_str(&format!(", {}", fmt::plural(symbol_count, "symbol")));
+            let arg = Arg::Bytes { name: "assembler".into(), data: symbols };
+            bus.push_with("symbols-load", Some(arg));
+        }
+        let id = match then {
+            Then::Load => "program-put",
+            Then::Run => "program-start",
+        };
+        if then == Then::Run {
+            told.push_str(&format!(", started at {}", fmt::address(start)));
+            if self.reset {
+                bus.push_id("machine-reset-soft");
+            }
+        }
+        bus.push_with(id, Some(Arg::Bytes { name: "assembler".into(), data }));
+        told
+    }
+
+    fn bar(&mut self, ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut CommandBus) {
+        ui.horizontal_wrapped(|ui| {
+            widgets::command_button(ui, target, bus, "assembler-open", "Open…");
+            if ui
+                .add_enabled(self.source.file.is_some() && self.source.changed, egui::Button::new("Save"))
+                .on_hover_text("Write the source to its file")
+                .clicked()
+            {
+                self.source.write();
+            }
+            widgets::command_button(ui, target, bus, "assembler-save", "Save as…");
+            ui.separator();
+            egui::ComboBox::from_id_salt("assembler-flavour")
+                .selected_text(&self.flavour)
+                .show_ui(ui, |ui| {
+                    for flavour in flavours() {
+                        ui.selectable_value(&mut self.flavour, flavour.clone(), flavour);
+                    }
+                })
+                .response
+                .on_hover_text(
+                    "The assembler. basm is in bemu, the others are downloaded the first time they are used",
+                );
+            ui.label("At");
+            let symbols = target.debugger().map(|d| d.symbols());
+            let why = "Not an address: &4000, 16384 or a symbol";
+            let (field, address) =
+                widgets::address_field(ui, &mut self.address, "ORG", 60.0, symbols, why);
+            field.on_hover_text("Where the program goes: empty, where its source says (ORG)");
+            let valid = self.address.trim().is_empty() || address.is_some();
+            let ready = self.job.is_none() && valid && !self.source.text.trim().is_empty();
+            let load = ui
+                .add_enabled(ready, egui::Button::new("Assemble"))
+                .on_hover_text("Assemble the source and put its program in memory");
+            if load.clicked() {
+                self.assemble(ui.ctx(), address, Then::Load);
+            }
+            let run = ui.add_enabled(ready, egui::Button::new("Run")).on_hover_text(
+                "Assemble the source, put its program in memory and start it, once the firmware waits for a key",
+            );
+            if run.clicked() {
+                self.assemble(ui.ctx(), address, Then::Run);
+            }
+            ui.checkbox(&mut self.reset, "Reset first")
+                .on_hover_text("Reset the machine before Run: a program that never came back is over");
+            ui.checkbox(&mut self.symbols, "Symbols")
+                .on_hover_text("Give the program's symbols to the debugger's windows");
+        });
+    }
+
+    /// What the assembler said, under the source.
+    fn output(&mut self, ui: &mut egui::Ui) {
+        if self.job.is_some() {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label(format!("{} assembles…", self.flavour));
+            });
+        }
+        match &self.result {
+            Some(Ok(told)) => {
+                ui.label(told);
+            }
+            Some(Err(why)) => {
+                widgets::error(ui, why);
+            }
+            None => {}
+        }
+        let lines = self
+            .said
+            .iter()
+            .map(|said| (said.text.as_str(), said.line.map(|line| (line, format!("line {line}")))));
+        if let Some(line) = source_editor::said(ui, lines) {
+            self.source.go = Some(line);
+        }
+    }
+}
+
+impl ViewWindow for AssemblerWindow {
+    fn ui(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {
+        let (target, bus, _) = cx.parts();
+        if let Some(outcome) = self.job.as_ref().and_then(|(job, _)| job.poll()) {
+            let (_, then) = self.job.take().expect("a job");
+            self.finished(outcome, then, bus);
+        }
+        self.bar(ui, target, bus);
+        self.source.file_row(ui, target, bus);
+        let said = ui.text_style_height(&egui::TextStyle::Monospace) * (SAID_LINES + 2.0);
+        let source = (ui.available_height() - said).max(80.0);
+        // the lines the assembler complained about
+        let failed = matches!(self.result, Some(Err(_)));
+        let lit = self.said.iter().filter(|_| failed).filter_map(|said| said.line).collect();
+        self.source.checked = self.flavour == "basm";
+        ui.allocate_ui(egui::vec2(ui.available_width(), source), |ui| self.source.show(ui, &lit));
+        self.output(ui);
+    }
+
+    fn file(&mut self, _id: &str, file: &Path) -> Option<Vec<u8>> {
+        Some(self.source.save_as(file))
+    }
+
+    fn closed(&mut self, _input: &mut VirtualInput) {
+        self.source.closed();
+    }
+
+    fn save(&self) -> serde_json::Value {
+        let mut saved = serde_json::json!({
+            "flavour": self.flavour,
+            "address": self.address,
+            "reset": self.reset,
+            "symbols": self.symbols,
+        });
+        self.source.save(&mut saved);
+        saved
+    }
+
+    fn load(&mut self, saved: &serde_json::Value) {
+        self.source.load(saved);
+        if let Some(flavour) = saved["flavour"].as_str().filter(|f| flavours().iter().any(|known| known == f)) {
+            self.flavour = flavour.to_owned();
+        }
+        self.address = saved["address"].as_str().unwrap_or_default().to_owned();
+        self.reset = saved["reset"].as_bool().unwrap_or(self.reset);
+        self.symbols = saved["symbols"].as_bool().unwrap_or(self.symbols);
+    }
+}

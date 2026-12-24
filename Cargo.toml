@@ -63,7 +63,7 @@ bemu-ext-willy = { path = "crates/bemu-ext-willy", optional = true }
 # the tests build zip archives
 zip = { version = "2", default-features = false, features = ["deflate"] }
 # the menus, the command palette and the debugger's windows (`gui`), in the window and the page
-egui = { version = "0.37", optional = true, features = ["default_fonts"] }
+egui = { version = "0.38.1", optional = true, features = ["default_fonts"] }
 
 # The desktop: terminal monitor, debug server, windows, sound, and cpclib with its defaults.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
@@ -82,7 +82,7 @@ gilrs = { version = "0.11", optional = true }
 wgpu = { version = "30", optional = true, default-features = false, features = ["wgsl", "vulkan"] }
 # `--frontend winit`: a window drawn by the GPU, see src/frontend/winit_gpu.rs
 winit = { version = "0.30", optional = true }
-egui-winit = { version = "0.37", optional = true, default-features = false, features = ["clipboard", "links", "wayland", "x11"] }
+egui-winit = { version = "0.38.1", optional = true, default-features = false, features = ["clipboard", "links", "wayland", "x11"] }
 
 # The minifb window of the desktop binary (no Android backend: bemu-droid draws with wgpu).
 [target.'cfg(not(any(target_arch = "wasm32", target_os = "android")))'.dependencies]
@@ -149,7 +149,7 @@ itertools = "0.10.0"
 zstd = "0.13"
 
 [features]
-default = ["native-dialogs", "audio", "databases", "ext-all", "os-all", "app-all", "gpu-window", "music", "debug", "rewind"]
+default = ["native-dialogs", "audio", "databases", "ext-all", "os-all", "app-all", "gpu-window", "music", "assembler", "debug", "rewind"]
 # The debugger: breakpoints, steps, history, counters, the debug API and its server (the `bemu`
 # program needs it). Left out of the Android app.
 debug = ["dep:bemu-debug-server", "bemu-commands/debug"]
@@ -190,6 +190,8 @@ os-symbos = ["bemu-base/os-symbos", "bemu-commands/os-symbos"]
 # songs (Arkos Tracker, CHIPNSFX, YM) played: made into a player program by cpclib-bndbuild, whose
 # tools are downloaded the first time (not in a web page)
 music = ["bemu-commands/music"]
+# the Assembler window: a source assembled by basm, rasm, sjasmplus, vasm... into the machine
+assembler = ["bemu-commands/assembler", "bemu-ui?/assembler"]
 # the Orgams ROMs, embedded (inner://orgams...)
 app-orgams = ["bemu-base/app-orgams", "bemu-commands/app-orgams"]
 # the Demozoo.org catalogue of Amstrad CPC / Amstrad Plus productions (needs ureq for HTTPS)

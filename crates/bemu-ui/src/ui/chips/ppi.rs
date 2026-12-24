@@ -13,41 +13,37 @@ pub fn ppi(ui: &mut egui::Ui, mb: &Motherboard) {
         2 => "write",
         _ => "select register",
     };
-    egui::Grid::new("ppi-ports").striped(true).show(ui, |ui| {
-        ui.label("Control");
-        ui.monospace(format!(
-            "&{:02X} (port A {})",
-            ppi.control_word(),
-            if ppi.port_a_is_output() {
-                "output"
-            } else {
-                "input"
-            }
-        ));
-        ui.end_row();
-        ui.label("Port A");
-        ui.monospace(format!("&{:02X}", ppi.port_a_latch()));
-        ui.end_row();
-        ui.label("Port B");
-        ui.monospace(format!(
-            "&{b:02X}: VSYNC {}, brand {:?}, {} Hz, /EXP {}, printer busy {}, cassette in {}",
-            yes(b & 1 != 0),
-            ppi.brand(),
-            if b & 0x10 != 0 { 50 } else { 60 },
-            if b & 0x20 != 0 { "high" } else { "low" },
-            yes(b & 0x40 != 0),
-            u8::from(b & 0x80 != 0)
-        ));
-        ui.end_row();
-        ui.label("Port C");
-        ui.monospace(format!(
-            "&{c:02X}: keyboard row {}, motor {}, cassette out {}, PSG {psg_function}",
-            c & 0x0f,
-            if c & 0x10 != 0 { "on" } else { "off" },
-            u8::from(c & 0x20 != 0)
-        ));
-        ui.end_row();
-    });
+    crate::ui::widgets::kv_grid(
+        ui,
+        "ppi-ports",
+        [
+            ("Control", format!(
+                "&{:02X} (port A {})",
+                ppi.control_word(),
+                if ppi.port_a_is_output() {
+                    "output"
+                } else {
+                    "input"
+                }
+            )),
+            ("Port A", format!("&{:02X}", ppi.port_a_latch())),
+            ("Port B", format!(
+                "&{b:02X}: VSYNC {}, brand {:?}, {} Hz, /EXP {}, printer busy {}, cassette in {}",
+                yes(b & 1 != 0),
+                ppi.brand(),
+                if b & 0x10 != 0 { 50 } else { 60 },
+                if b & 0x20 != 0 { "high" } else { "low" },
+                yes(b & 0x40 != 0),
+                u8::from(b & 0x80 != 0)
+            )),
+            ("Port C", format!(
+                "&{c:02X}: keyboard row {}, motor {}, cassette out {}, PSG {psg_function}",
+                c & 0x0f,
+                crate::ui::widgets::fmt::on_off(c & 0x10 != 0),
+                u8::from(c & 0x20 != 0)
+            )),
+        ],
+    );
     crate::ui::widgets::rule(ui);
     ui.strong("Keyboard matrix (X: key down)");
     let lines = mb.keyboard().lines();

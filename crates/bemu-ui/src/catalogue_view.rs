@@ -194,9 +194,77 @@ impl CatalogueView {
         self.shared.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    /// Whether the form asks nothing: no text, no field typed (a choice always has a value).
+    fn form_is_empty(&self) -> bool {
+        self.query.text.trim().is_empty()
+            && self.fields.iter().all(|field| {
+                matches!(field.kind, FieldKind::Choice(_)) || self.query.field(field.key).trim().is_empty()
+            })
+    }
+
+    /// What is asked of the network and not answered yet is no more waited for: its answer is
+    /// dropped when it comes (the request itself cannot be stopped).
+    fn stop_waiting(&mut self) {
+        let mut shared = self.lock();
+        shared.search_id += 1;
+        shared.sheet_id += 1;
+        shared.run_id += 1;
+        if shared.search.is_loading() {
+            shared.search = Job::Idle;
+        }
+        if shared.sheet.is_loading() {
+            shared.sheet = Job::Idle;
+        }
+        if matches!(shared.run, Run::Downloading(_)) {
+            shared.run = Run::Idle;
+        }
+        shared.opened = None;
+    }
+
     /// Ask the catalogue for page `page` of what the form says.
     fn search(&mut self, ctx: &egui::Context, page: usize) {
         self.search_of(ctx, self.query.clone(), page);
+    }
+
+    /// The window, on `catalogue` from now on.
+    #[cfg(test)]
+    pub(crate) fn set_catalogue(&mut self, catalogue: Arc<dyn Catalogue>) {
+        self.catalogue = catalogue;
+    }
+
+    /// Search `text` and open the production titled `title` (else the first one), its picture
+    /// come: for a picture of the window.
+    #[cfg(test)]
+    pub(crate) fn prepare(&mut self, text: &str, title: &str) -> Result<(), String> {
+        let ctx = egui::Context::default();
+        let start = std::time::Instant::now();
+        let wait = || {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            start.elapsed() < std::time::Duration::from_secs(60)
+        };
+        self.query.text = text.to_owned();
+        self.search(&ctx, 0);
+        while self.lock().search.is_loading() && wait() {}
+        let entry = match &self.lock().search {
+            Job::Done(page) => page
+                .entries
+                .iter()
+                .find(|entry| entry.title.eq_ignore_ascii_case(title))
+                .or(page.entries.first())
+                .cloned()
+                .ok_or("nothing found")?,
+            Job::Failed(error) => return Err(error.clone()),
+            _ => return Err("no answer".into()),
+        };
+        self.select(&ctx, &entry);
+        while self.lock().sheet.is_loading() && wait() {}
+        let pictures = match &self.lock().sheet {
+            Job::Done((_, sheet)) => sheet.screenshot.is_some(),
+            Job::Failed(error) => return Err(error.clone()),
+            _ => return Err("no answer".into()),
+        };
+        while pictures && self.lock().screens.is_empty() && wait() {}
+        Ok(())
     }
 
     /// Another page of the search already made (the form may have been edited since).
@@ -344,7 +412,7 @@ impl CatalogueView {
                     .hint_text("title, group…")
                     .desired_width(220.0),
             );
-            if text.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+            if crate::ui::widgets::submitted(&text) {
                 go = true;
             }
             for field in &self.fields {
@@ -369,7 +437,7 @@ impl CatalogueView {
                     let value = self.query.fields.entry(field.key.to_owned()).or_default();
                     ui.label(field.label);
                     let edit = ui.add(egui::TextEdit::singleline(value).desired_width(120.0));
-                    if edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                    if crate::ui::widgets::submitted(&edit) {
                         go = true;
                     }
                 }
@@ -384,6 +452,7 @@ impl CatalogueView {
     /// The form of the secret (an API key) the catalogue needs and does not have yet.
     fn key_form(&mut self, ui: &mut egui::Ui) {
         let Some(need) = self.catalogue.secret() else { return };
+        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
         ui.heading(format!("{} needs {}", self.catalogue.name(), need.what));
         ui.horizontal_wrapped(|ui| {
             ui.label("Create one on");
@@ -404,7 +473,7 @@ impl CatalogueView {
             }
         });
         if !self.key_error.is_empty() {
-            ui.colored_label(ui.visuals().error_fg_color, &self.key_error);
+            crate::ui::widgets::error(ui, &self.key_error);
         }
     }
 
@@ -422,7 +491,7 @@ impl CatalogueView {
             }
         };
         if let Some(error) = &failed {
-            ui.colored_label(ui.visuals().error_fg_color, error);
+            crate::ui::widgets::error(ui, error);
         }
         ui.horizontal(|ui| {
             if ui.add_enabled(number > 0 && !loading, egui::Button::new("Previous")).clicked() {
@@ -439,7 +508,7 @@ impl CatalogueView {
                 ui.spinner();
             }
         });
-        ui.separator();
+        crate::ui::widgets::rule(ui);
         // a fixed height: a text too long for its row scrolls (the hovered and the selected row)
         // or ends with an ellipsis, it does not make the row taller
         let row_height =
@@ -465,8 +534,12 @@ impl CatalogueView {
         if let Some(entry) = clicked {
             self.select(ctx, &entry);
         }
-        if entries.is_empty() && !loading && failed.is_none() && self.searched.is_some() {
-            ui.weak("Nothing found.");
+        if entries.is_empty() && !loading && failed.is_none() {
+            ui.weak(if self.searched.is_some() {
+                "Nothing found."
+            } else {
+                "Type a title or a group, or Search for all of them."
+            });
         }
     }
 
@@ -488,7 +561,7 @@ impl CatalogueView {
             ui.spinner();
         }
         if let Some(error) = error {
-            ui.colored_label(ui.visuals().error_fg_color, error);
+            crate::ui::widgets::error(ui, error);
         }
         let Some(sheet) = sheet else {
             if !loading && self.selected.is_none() {
@@ -497,6 +570,9 @@ impl CatalogueView {
             return;
         };
         let area = egui::ScrollArea::vertical().id_salt("catalogue-sheet").auto_shrink([false, false]).show(ui, |ui| {
+            // the texts wrap in the pane, whatever the window says (a window of the system does
+            // not wrap: its width is its content's)
+            ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
             ui.heading(&sheet.title);
             if !sheet.authors.is_empty() {
                 ui.label(sheet.authors.join(", "));
@@ -514,7 +590,7 @@ impl CatalogueView {
             if let Some(texture) = self.screenshot_texture(ctx, &screens) {
                 // the picture's size, enlarged by a whole factor while it fits the pane (a CPC
                 // picture is under 400 points wide), shrunk to the pane when it does not
-                let size = texture.size_vec2();
+                let size = texture.resolution_vec2();
                 let room = ui.available_width();
                 let scale = if room >= size.x { (room / size.x).floor().min(4.0) } else { room / size.x };
                 ui.add(egui::Image::new(&texture).fit_to_exact_size(size * scale));
@@ -523,7 +599,7 @@ impl CatalogueView {
                 ui.add_space(4.0);
                 ui.label(&sheet.description);
             }
-            ui.separator();
+            crate::ui::widgets::rule(ui);
             self.run_ui(ui, ctx, &sheet);
         });
         self.sheet_content = area.content_size;
@@ -607,7 +683,7 @@ impl CatalogueView {
         if let Some(status) = status {
             let failed = matches!(self.lock().run, Run::Failed(_));
             if failed {
-                ui.colored_label(ui.visuals().error_fg_color, status);
+                crate::ui::widgets::error(ui, status);
             } else {
                 ui.label(status);
             }
@@ -624,7 +700,7 @@ impl CatalogueView {
             _ => None,
         };
         if let Some(captcha) = captcha {
-            ui.separator();
+            crate::ui::widgets::rule(ui);
             ui.label("The site wants a captcha answered before the download:");
             // by what the picture holds: a new captcha of the same size is another picture
             let hash = {
@@ -642,12 +718,12 @@ impl CatalogueView {
                 }
             };
             if let Some(texture) = texture {
-                ui.add(egui::Image::new(&texture).fit_to_exact_size(texture.size_vec2()));
+                ui.add(egui::Image::new(&texture).fit_to_exact_size(texture.resolution_vec2()));
             }
             let mut submit = false;
             ui.horizontal(|ui| {
                 let answer = ui.add(egui::TextEdit::singleline(&mut self.captcha_answer).desired_width(160.0));
-                if answer.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                if crate::ui::widgets::submitted(&answer) {
                     submit = true;
                 }
                 if ui.button("Send").clicked() {
@@ -753,6 +829,25 @@ fn finish(shared: &Mutex<Shared>, id: u64, result: Result<Resolved, String>) {
 }
 
 impl ViewWindow for CatalogueView {
+    fn save(&self) -> serde_json::Value {
+        serde_json::json!({ "text": self.query.text, "fields": self.query.fields })
+    }
+    fn load(&mut self, saved: &serde_json::Value) {
+        if let Some(text) = saved["text"].as_str() {
+            self.query.text = text.to_owned();
+        }
+        // (the fields the catalogue has now: a choice it no longer offers is left as it is)
+        for field in &self.fields {
+            let Some(value) = saved["fields"][field.key].as_str() else { continue };
+            let offered = match &field.kind {
+                FieldKind::Choice(values) => values.iter().any(|(known, _)| *known == value),
+                _ => true,
+            };
+            if offered {
+                self.query.fields.insert(field.key.to_owned(), value.to_owned());
+            }
+        }
+    }
     fn ui(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {
         let ctx = ui.ctx().clone();
         self.autorun = cx.target.settings().is_none_or(|settings| settings.autorun);
@@ -768,14 +863,25 @@ impl ViewWindow for CatalogueView {
             self.key_form(ui);
             return;
         }
-        if self.searched.is_none() {
+        // nothing is asked of the network before the user asks: a window opened searches only
+        // what its form already says
+        if self.searched.is_none() && !self.form_is_empty() {
             self.search(&ctx, 0);
         }
         if self.form(ui) {
             self.search(&ctx, 0);
         }
-        ui.separator();
+        crate::ui::widgets::rule(ui);
         self.panes(ui, &ctx);
+    }
+
+    fn closed(&mut self, _input: &mut crate::ui::window::VirtualInput) {
+        self.stop_waiting();
+    }
+
+    fn forget_textures(&mut self) {
+        self.textures.clear();
+        self.captcha_texture = None;
     }
 }
 
@@ -960,6 +1066,29 @@ mod tests {
             Job::Done((id, sheet)) => assert_eq!((id.as_str(), sheet.title.as_str()), ("two", "TWO")),
             _ => unreachable!(),
         }
+    }
+
+    /// A window opened asks nothing of the network: its form says nothing yet.
+    #[test]
+    fn an_empty_form_is_not_searched_unasked() {
+        let mut view = CatalogueView::new(Arc::new(Fake));
+        assert!(view.form_is_empty());
+        view.query.text = " batman ".into();
+        assert!(!view.form_is_empty());
+    }
+
+    /// A window closed waits for nothing: the sheet that comes after is dropped.
+    #[test]
+    fn a_window_closed_drops_what_comes_after() {
+        let ctx = egui::Context::default();
+        let mut view = CatalogueView::new(Arc::new(Fake));
+        view.select(&ctx, &Entry { id: "slow".into(), ..Default::default() });
+        view.search(&ctx, 0);
+        view.stop_waiting();
+        std::thread::sleep(Duration::from_millis(500));
+        let shared = view.lock();
+        assert!(matches!(shared.sheet, Job::Idle));
+        assert!(matches!(shared.search, Job::Idle));
     }
 
     #[test]

@@ -4,9 +4,10 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use super::Shortcuts;
 use bemu_display::display::DisplayMode;
 use bemu_core::input::{HostLayout, KeyboardMapping};
-use bemu_input::joystick::JoystickSource;
+use bemu_input::joystick::{JoystickSource, Joysticks};
 
 /// The debug server's port (AMSpiriT's).
 pub const DEFAULT_DEBUG_PORT: u16 = crate::debugger::DEFAULT_PORT;
@@ -156,6 +157,13 @@ impl Default for TypingDelays {
     }
 }
 
+impl std::fmt::Display for TypingDelays {
+    /// As [`std::str::FromStr`] reads them.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} {} {}", self.press_us, self.after_key_us, self.after_text_us)
+    }
+}
+
 impl std::str::FromStr for TypingDelays {
     type Err = String;
 
@@ -181,6 +189,34 @@ impl std::str::FromStr for TypingDelays {
 }
 
 /// What the host shows and plays, changed by the commands and applied by the host.
+/// A block of memory, its bounds in it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Block {
+    pub start: u16,
+    pub end: u16,
+}
+
+impl Block {
+    /// Its bytes (a block has one at least).
+    #[allow(clippy::len_without_is_empty)]
+    pub fn len(self) -> usize {
+        usize::from(self.end - self.start) + 1
+    }
+}
+
+impl Default for Block {
+    /// The screen.
+    fn default() -> Self {
+        Self { start: 0xc000, end: 0xffff }
+    }
+}
+
+impl std::fmt::Display for Block {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "&{:04X}-&{:04X}", self.start, self.end)
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct HostSettings {
     /// Paused, when there is no debugger to say it.
@@ -231,7 +267,8 @@ pub struct HostSettings {
     pub keyboard: KeyboardMapping,
     /// The host keyboard's layout, for the positional mapping (`None`: automatic).
     pub host_layout: Option<HostLayout>,
-    /// Where joystick 1's state comes from (none / host / simulated window).
+    /// Where joystick 1's state comes from (none / host / simulated window): the host's by
+    /// default.
     pub joystick_1: JoystickSource,
     /// Where joystick 2's state comes from (none / host / simulated window).
     pub joystick_2: JoystickSource,
@@ -243,10 +280,30 @@ pub struct HostSettings {
     pub menu_visible: bool,
     /// The interface's zoom (menus, windows), 0.5-3: the emulator's picture keeps its size.
     pub ui_zoom: f32,
+    /// The colours of the interface.
+    pub theme: Theme,
+    /// The keyboard shortcuts of the commands.
+    pub shortcuts: Shortcuts,
+    /// The block of memory the Debug > Memory block commands work on.
+    pub block: Block,
+    /// The cheats (Tools > Pokes).
+    pub pokes: Vec<crate::pokes::Poke>,
+    /// The keys and the joysticks recorded, or played again (shared by the settings' copies).
+    pub inputs: Arc<std::sync::Mutex<crate::input_log::InputLog>>,
+    /// The CPC keys chosen for some keys of the host.
+    pub chosen_keys: Vec<(bemu_core::input::HostKey, bemu_input::keyboard::CpcKey)>,
+    /// The slot a ROM file is being chosen for (Machine settings).
+    pub rom_slot: Option<u8>,
+    /// The fire buttons 1 and 2 of each joystick, held, pressed again and again, and the frames
+    /// they are down then up.
+    pub autofire: [bool; 2],
+    pub autofire_frames: u8,
     /// The modified discs written back to their files.
     pub save_discs: bool,
     /// The files reloaded when they change.
     pub watch_files: bool,
+    /// cpclib-lsp and bndbuild downloaded when they are needed and not there.
+    pub download_tools: bool,
     /// The snapshot saved when the emulator exits.
     pub save_snapshot_on_exit: Option<PathBuf>,
     /// The debug server's port.
@@ -300,6 +357,27 @@ pub struct DeviceFiles {
     pub picogx: Option<PathBuf>,
     /// The Multiface II's ROM (Romantic Robot's program).
     pub multiface: Option<(String, Arc<[u8]>)>,
+    /// The upper ROMs fitted by name (Machine > ROMs: a file, or `inner://NAME`), by slot: what
+    /// a session keeps of the slots, as long as each still holds its ROM.
+    pub roms: std::collections::BTreeMap<u8, String>,
+}
+
+impl DeviceFiles {
+    /// Willy's jumpers: the OPL3LPT's base and the S2P's (`None`: a build without Willy).
+    pub(crate) fn willy_bases(&self) -> Option<(u16, u16)> {
+        #[cfg(feature = "ext-willy")]
+        return Some((self.opl3_base, self.s2p_base));
+        #[cfg(not(feature = "ext-willy"))]
+        None
+    }
+
+    /// The file of the S2P's SoundFont.
+    pub(crate) fn willy_soundfont(&self) -> Option<&str> {
+        #[cfg(feature = "ext-willy")]
+        return self.s2p_soundfont.as_ref().map(|(name, _)| name.as_str());
+        #[cfg(not(feature = "ext-willy"))]
+        None
+    }
 }
 
 impl Default for DeviceFiles {
@@ -329,6 +407,7 @@ impl Default for DeviceFiles {
             c4cpc_switches: None,
             picogx: None,
             multiface: None,
+            roms: Default::default(),
         }
     }
 }
@@ -346,6 +425,9 @@ impl Default for HostSettings {
             hhold: 0,
             vhold: 0,
             ui_zoom: 1.0,
+            theme: Theme::default(),
+            block: Block::default(),
+            shortcuts: Shortcuts::default(),
             crt_gpu: true,
             crt_renderer: String::new(),
             pictures_skipped: 0,
@@ -359,14 +441,21 @@ impl Default for HostSettings {
             overlay: false,
             keyboard: KeyboardMapping::default(),
             host_layout: None,
-            joystick_1: JoystickSource::default(),
-            joystick_2: JoystickSource::default(),
+            joystick_1: JoystickSource::Host,
+            joystick_2: JoystickSource::Host,
             stereo: true,
             muted: false,
             volume: 100,
             menu_visible: true,
+            pokes: Vec::new(),
+            inputs: Arc::default(),
+            chosen_keys: Vec::new(),
+            rom_slot: None,
+            autofire: [false; 2],
+            autofire_frames: 3,
             save_discs: false,
             watch_files: false,
+            download_tools: true,
             save_snapshot_on_exit: None,
             debug_port: DEFAULT_DEBUG_PORT,
             media: MediaPaths::default(),
@@ -374,6 +463,53 @@ impl Default for HostSettings {
             snapshot_version: 3,
             devices: DeviceFiles::default(),
         }
+    }
+}
+
+impl HostSettings {
+    /// What the CPC's joysticks read, each from its source (Machine > Joystick): `host`, the
+    /// host's joysticks; `simulated`, the simulated joystick window's.
+    pub fn joysticks(&self, host: Joysticks, simulated: Joysticks) -> Joysticks {
+        let from = |source, host, simulated| match source {
+            JoystickSource::None => Default::default(),
+            JoystickSource::Host => host,
+            JoystickSource::Simulated => simulated,
+        };
+        let mut joysticks = Joysticks {
+            joy0: from(self.joystick_1, host.joy0, simulated.joy0),
+            joy1: from(self.joystick_2, host.joy1, simulated.joy1),
+        };
+        // with no joystick set to Simulated, the window still drives joystick 1 (the host's)
+        // while it is used
+        if (self.joystick_1, self.joystick_2 == JoystickSource::Simulated) == (JoystickSource::Host, false)
+            && simulated.joy0 != Default::default()
+        {
+            joysticks.joy0 = simulated.joy0;
+        }
+        joysticks
+    }
+
+    /// Before each frame, the host's keys being down: they are recorded, or replaced by a
+    /// recording's (File > Record inputs, Replay inputs).
+    pub fn log_inputs(&self, motherboard: &mut bemu_core::motherboard::Motherboard) {
+        self.inputs.lock().unwrap_or_else(|broken| broken.into_inner()).frame(motherboard);
+    }
+
+    /// Whether the inputs are recorded or replayed: each frame is then run whole, as it was.
+    pub fn logs_inputs(&self) -> bool {
+        !matches!(*self.inputs.lock().unwrap_or_else(|broken| broken.into_inner()), crate::input_log::InputLog::Idle)
+    }
+
+    /// `joysticks` with the autofire, at the machine's `t_states`.
+    pub fn autofire(&self, mut joysticks: Joysticks, t_states: usize) -> Joysticks {
+        const FRAME: usize = 19_968 * 4;
+        let up = (t_states / FRAME / usize::from(self.autofire_frames.max(1))) % 2 == 1;
+        for (joystick, on) in [&mut joysticks.joy0, &mut joysticks.joy1].into_iter().zip(self.autofire) {
+            for button in &mut joystick.fire[..2] {
+                *button &= !(on && up);
+            }
+        }
+        joysticks
     }
 }
 
@@ -424,6 +560,19 @@ pub enum View {
     CpcRulez,
     /// Two states of the machine compared (now, a bookmark of its past, a snapshot file).
     Compare,
+    /// A source assembled into the machine's memory.
+    Assembler,
+    /// Bytes searched in the memory, and the block the commands work on.
+    Find,
+    /// A bndbuild project, its targets built.
+    Build,
+    Profile,
+    Events,
+    Pokes,
+    Machine,
+    States,
+    Log,
+    Media,
 }
 
 /// What a [`View`] is: everything the menus, the interface and the hosts need to know of it.
@@ -474,7 +623,7 @@ impl ViewInfo {
 
 impl View {
     /// Every view, in the order of the Window menu.
-    pub const ALL: [View; 40] = [
+    pub const ALL: [View; 50] = [
         View::Z80,
         View::Stack,
         View::Crtc,
@@ -515,6 +664,16 @@ impl View {
         View::CpcPower,
         View::CpcRulez,
         View::Compare,
+        View::Assembler,
+        View::Find,
+        View::Build,
+        View::Profile,
+        View::Events,
+        View::Pokes,
+        View::Machine,
+        View::States,
+        View::Log,
+        View::Media,
     ];
 
     pub const fn info(self) -> ViewInfo {
@@ -546,11 +705,23 @@ impl View {
             View::CslLog => I::debugger("view-csl-log", "CSL log"),
             View::Watch => I::debugger("view-watch", "Watch"),
             View::Asic => I::debugger("view-asic", "ASIC (CPC+)"),
-            View::Screen => I::debugger("view-screen", "Screen memory"),
+            View::Screen => I::debugger("view-screen", "Screen memory").resizable(700.0, 640.0),
             View::Compare => I::debugger("view-compare", "Compare states").resizable(760.0, 600.0),
+            View::Build => I::debugger("view-build", "Build").resizable(760.0, 620.0),
+            View::Profile => I::debugger("view-profile", "Access map and profile").resizable(760.0, 660.0),
+            View::Events => I::debugger("view-events", "Events").resizable(960.0, 460.0),
+            View::Pokes => I::debugger("view-pokes", "Pokes").resizable(520.0, 520.0),
+            View::Machine => I::debugger("view-machine", "Machine settings").not_debugger().resizable(720.0, 520.0),
+            View::States => I::debugger("view-states", "Saved states").resizable(660.0, 480.0),
+            View::Log => I::debugger("view-log", "Messages").resizable(640.0, 360.0),
+            View::Media => I::debugger("view-media", "Media browser").resizable(760.0, 480.0),
+            View::Find => I::debugger("view-find", "Find and blocks").resizable(760.0, 520.0),
+            View::Assembler => I::debugger("view-assembler", "Assembler").resizable(760.0, 620.0),
             View::Palette => I::debugger("palette-open", "").not_debugger(),
             View::Preferences => I::debugger("preferences-open", "Preferences").not_debugger(),
-            View::Shortcuts => I::debugger("help-shortcuts", "Keyboard shortcuts").not_debugger(),
+            View::Shortcuts => I::debugger("help-shortcuts", "Keyboard shortcuts")
+                .resizable(760.0, 480.0)
+                .not_debugger(),
             View::About => I::debugger("help-about", "About bemu").not_debugger(),
             View::Licences => I::debugger("help-licences", "Third-party licences")
                 .not_debugger()
@@ -599,6 +770,23 @@ pub enum Recording {
     ScreenshotSeries,
 }
 
+/// The colours of the interface (Tools > Theme).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Theme {
+    #[default]
+    Dark,
+    Light,
+    /// As the system is (dark when it does not say).
+    System,
+}
+
+/// How the windows are placed (the Window menu).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Arrange {
+    DockAll,
+    UndockAll,
+}
+
 /// What only the host can do.
 #[derive(Clone, Debug, PartialEq)]
 pub enum HostRequest {
@@ -608,6 +796,8 @@ pub enum HostRequest {
     Open(View),
     /// Open another window of a view that can have several (Memory, Disassembly).
     OpenAnother(View),
+    /// Dock the windows open in the main one, or give each its own again.
+    Arrange(Arrange),
     /// Open a window (or bring it to the front) on something to show: an address, a drive.
     OpenAt(View, String),
     /// Show a text (the embedded ROMs, a disc's catalogue).
@@ -648,4 +838,53 @@ pub enum HostRequest {
         name: String,
         sna: Vec<u8>,
     },
+    /// Open a source (the text of a file) in the Assembler window.
+    OpenSource { view: View, file: PathBuf, text: String, line: Option<usize> },
+    /// Build that target in the Build window (empty: the one chosen there), and open what it makes.
+    Build { target: String, open: bool },
+    /// The language server of the Assembler window is that program.
+    LanguageServer(PathBuf),
+    /// Write to `file` what the command `id` saves of a window: the window gives it.
+    SaveFrom {
+        view: View,
+        id: &'static str,
+        file: PathBuf,
+    },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bemu_input::joystick::JoystickState;
+
+    /// Machine > Joystick > None is no joystick: not the host's, as it was.
+    #[test]
+    fn autofire_presses_again_what_is_held() {
+        let held = JoystickState { fire: [true, true, true], ..JoystickState::default() };
+        let both = Joysticks { joy0: held, joy1: held };
+        let settings = HostSettings { autofire: [true, false], autofire_frames: 2, ..Default::default() };
+        let fires: Vec<bool> = (0..6).map(|frame| settings.autofire(both, frame * 79_872).joy0.fire[0]).collect();
+        assert_eq!(fires, [true, true, false, false, true, true]);
+        let up = settings.autofire(both, 2 * 79_872);
+        assert_eq!((up.joy0.fire, up.joy1), ([false, false, true], held));
+    }
+
+    #[test]
+    fn each_joystick_reads_its_source() {
+        let pressed = |fire| JoystickState { fire: [fire, false, false], ..JoystickState::default() };
+        let host = Joysticks { joy0: pressed(true), joy1: pressed(true) };
+        let idle = Joysticks::default();
+        let mut settings = HostSettings::default();
+        assert_eq!(settings.joysticks(host, idle), host, "the host's by default");
+        settings.joystick_1 = JoystickSource::None;
+        assert_eq!(settings.joysticks(host, idle), Joysticks { joy0: pressed(false), ..host });
+        // not the simulated window's either
+        assert_eq!(settings.joysticks(idle, host), idle);
+        settings.joystick_2 = JoystickSource::Simulated;
+        assert_eq!(settings.joysticks(idle, host), Joysticks { joy1: pressed(true), ..idle });
+        // the host's joystick 1: the window drives it while it is used, none set to Simulated
+        let settings = HostSettings::default();
+        assert_eq!(settings.joysticks(idle, host).joy0, pressed(true));
+        assert_eq!(settings.joysticks(idle, host).joy1, pressed(false));
+    }
 }

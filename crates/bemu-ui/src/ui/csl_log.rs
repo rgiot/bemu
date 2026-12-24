@@ -1,6 +1,7 @@
 //! The CSL log window: the instructions of the script playing (or of the last one), in the
 //! order they were played. A screenshot shows when its line is hovered; a click on a line
-//! keeps it selected, its picture shown under the list. The log can be saved as text.
+//! keeps it selected, its picture shown under the list. The log can be saved as text. Only
+//! the pictures shown are given to the GPU: the hovered line's and the selected one's.
 
 use std::collections::HashMap;
 
@@ -13,6 +14,9 @@ struct Textures {
     log: usize,
     by_line: HashMap<usize, egui::TextureHandle>,
 }
+
+/// The widest a hovered line's picture is shown, in points (smaller, with its proportions).
+const PREVIEW_WIDTH: f32 = 480.0;
 
 /// The window: the line selected (of the log it was selected in).
 #[derive(Default)]
@@ -30,15 +34,18 @@ impl ViewWindow for CslLogWindow {
             } else {
                 "No script is playing."
             });
-            if running && ui.button("Stop").clicked() {
-                bus.push_id("csl-stop");
+            if running {
+                super::widgets::command_button(ui, target, bus, "csl-stop", "Stop");
             }
             if ui
                 .add_enabled(
                     bemu_commands::commands::state("csl-log-save", target).enabled,
                     egui::Button::new("Save…"),
                 )
-                .on_hover_text("The log as text: time, instruction, screenshot file")
+                .on_hover_text(super::widgets::with_chord(ui.ctx(), 
+                    "csl-log-save",
+                    "The log as text: time, instruction, screenshot file",
+                ))
                 .clicked()
             {
                 bus.push_id("csl-log-save");
@@ -51,8 +58,9 @@ impl ViewWindow for CslLogWindow {
         let entries = log.entries();
         let shots = entries.iter().filter(|e| e.picture.is_some()).count();
         ui.weak(format!(
-            "{} instruction(s), {shots} screenshot(s). Hover a screenshot to see it, click a line to keep it.",
-            entries.len()
+            "{}, {}. Hover a screenshot to see it, click a line to keep it.",
+            super::widgets::fmt::plural(entries.len(), "instruction"),
+            super::widgets::fmt::plural(shots, "screenshot")
         ));
         super::widgets::rule(ui);
 
@@ -69,8 +77,11 @@ impl ViewWindow for CslLogWindow {
             .selected
             .filter(|(of, line)| *of == log.id() && *line < entries.len())
             .map(|(_, line)| line);
+        // the lines whose picture this frame shows: the others' textures are let go
+        let mut shown = Vec::new();
         let mut texture_of = |ui: &egui::Ui, line: usize| {
             let (_, picture) = entries[line].picture.as_ref()?;
+            shown.push(line);
             Some(
                 textures
                     .by_line
@@ -117,15 +128,20 @@ impl ViewWindow for CslLogWindow {
                                 egui::Label::new(egui::RichText::new("[screenshot]").weak())
                                     .sense(egui::Sense::click()),
                             );
-                            if let Some(texture) = texture_of(ui, line) {
-                                let show = |ui: &mut egui::Ui| {
-                                    ui.add(egui::Image::new(&texture).fit_to_original_size(1.0));
-                                    ui.weak(path.display().to_string());
-                                };
-                                response = response.on_hover_ui(show);
-                                if shot.on_hover_ui(show).clicked() {
-                                    clicked = Some(line);
+                            // (the picture is made when the pointer is on the line, not before)
+                            let mut show = |ui: &mut egui::Ui| {
+                                if let Some(texture) = texture_of(ui, line) {
+                                    ui.add(
+                                        egui::Image::new(&texture)
+                                            .fit_to_original_size(1.0)
+                                            .max_width(PREVIEW_WIDTH),
+                                    );
                                 }
+                                ui.weak(path.display().to_string());
+                            };
+                            response = response.on_hover_ui(&mut show);
+                            if shot.on_hover_ui(&mut show).clicked() {
+                                clicked = Some(line);
                             }
                         }
                         if response.clicked() {
@@ -141,8 +157,8 @@ impl ViewWindow for CslLogWindow {
         // the line kept: its instruction, its time, its picture
         if let Some(line) = self
             .selected
+            .filter(|(of, line)| *of == log.id() && *line < entries.len())
             .map(|(_, line)| line)
-            .filter(|l| *l < entries.len())
         {
             super::widgets::rule(ui);
             let entry = &entries[line];
@@ -161,6 +177,7 @@ impl ViewWindow for CslLogWindow {
                 }
             }
         }
+        textures.by_line.retain(|line, _| shown.contains(line));
         drop(entries);
         ui.ctx().data_mut(|d| d.insert_temp(id, textures));
     }

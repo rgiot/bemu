@@ -3,6 +3,9 @@
 
 use super::*;
 
+/// The sources the Assembler window reads.
+pub(crate) const SOURCES: &[&str] = &["asm", "z80", "s", "a80", "txt", "i"];
+
 /// Run `command` if it is one of this area's ([`elsewhere`] otherwise).
 pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandResult {
     let id = command.id;
@@ -185,6 +188,63 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             let side = u8::from(id == "compare-file-b");
             host(target, HostRequest::Compare { side, name, sna })
         }
+        "assembler-open" => {
+            let arg = arg!(command, "A source to assemble", ArgKind::OpenFile(SOURCES));
+            open_source(target, View::Assembler, arg)
+        }
+        "build-project-open" => {
+            let arg = arg!(command, "A bndbuild project", ArgKind::OpenFile(PROJECTS));
+            open_source(target, View::Build, arg)
+        }
+        "build-project-save" => {
+            let arg = arg!(command, "Save the project", ArgKind::SaveFile(PROJECTS, "bndbuild.yml"));
+            save_from(target, View::Build, "build-project-save", &arg)
+        }
+        "build-target" | "build-target-open" => {
+            let arg = arg!(command, "The target to build (empty: the one chosen in the Build window)", ArgKind::Text);
+            let open = command.id == "build-target-open";
+            host(target, HostRequest::Build { target: arg.text().trim().to_owned(), open })
+        }
+        "assembler-save" => {
+            let arg = arg!(command, "Save the source", ArgKind::SaveFile(SOURCES, "source.asm"));
+            save_from(target, View::Assembler, "assembler-save", &arg)
+        }
+        "assembler-language-server" => {
+            let arg = arg!(command, "The cpclib-lsp program", ArgKind::OpenFile(&[]));
+            host(target, HostRequest::LanguageServer(arg.path()?))
+        }
+        "screen-save-picture" => {
+            let arg = arg!(command, "Save the picture of the Screen memory window", ArgKind::SaveFile(&["png"], "screen.png"));
+            save_from(target, View::Screen, "screen-save-picture", &arg)
+        }
+        "screen-save-bytes" => {
+            let arg = arg!(command, "Save the bytes of the Screen memory window", ArgKind::SaveFile(&["bin"], "screen.bin"));
+            save_from(target, View::Screen, "screen-save-bytes", &arg)
+        }
+        "file-write" => match &command.arg {
+            Some(Arg::Bytes { name, data }) => {
+                let (name, data) = (name.clone(), data.clone());
+                target.request(HostRequest::SaveFile { name, data })?;
+                Ok(Outcome::Done(None))
+            }
+            _ => Err(CommandError::Invalid("the bytes to write are missing".into())),
+        },
+        "program-put" | "program-start" => {
+            let arg = arg!(command, "An AMSDOS binary to put in memory", ArgKind::OpenFile(&[]));
+            let (name, bytes) = arg.bytes()?;
+            let program = bemu_firmware::amsdos_file::parse(&bytes).map_err(|e| failed(format!("{name}: {e}")))?;
+            if id == "program-start" {
+                start_program(target, program, true)?;
+            } else {
+                program.check(target.motherboard()).map_err(CommandError::Invalid)?;
+                program.load(target.motherboard_mut()).map_err(failed)?;
+            }
+            said(if id == "program-start" {
+                format!("{name}: started")
+            } else {
+                format!("{name}: in memory")
+            })
+        }
         "snapshot-load" => {
             let arg = arg!(
                 command,
@@ -324,6 +384,18 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             settings.watch_files = !settings.watch_files;
             done()
         }
+        "cpclib-tools-automatically-toggle" => {
+            let settings = settings(target)?;
+            settings.download_tools = !settings.download_tools;
+            done()
+        }
+        #[cfg(all(feature = "assembler", not(target_arch = "wasm32")))]
+        "cpclib-tools-download" => {
+            use crate::cpclib_tools::Tool;
+            Tool::Lsp.download();
+            Tool::Bndbuild.download();
+            said("cpclib-lsp and bndbuild are being downloaded")
+        }
         "snapshot-version-2" | "snapshot-version-3" => {
             settings(target)?.snapshot_version = if id.ends_with('2') { 2 } else { 3 };
             done()
@@ -460,6 +532,34 @@ pub(super) fn start_program(
     )
 }
 
+/// The files of bndbuild's projects.
+pub(crate) const PROJECTS: &[&str] = &["yml", "yaml", "bnd", "build"];
+
+/// A source or a project shown in `view`: a file, `file:12` at its line 12.
+fn open_source(target: &mut dyn CommandTarget, view: View, arg: Arg) -> CommandResult {
+    let (mut arg, mut line) = (arg, None);
+    if let Arg::Text(text) = &arg {
+        let at = text.rsplit_once(':').and_then(|(file, line)| Some((file, line.parse().ok().filter(|line| *line > 0)?)));
+        if let Some((file, number)) = at.filter(|_| !std::path::Path::new(text).exists()) {
+            line = Some(number);
+            arg = Arg::Text(file.to_owned());
+        }
+    }
+    let (name, bytes) = arg.bytes()?;
+    let file = match &arg {
+        Arg::Path(path) => path.clone(),
+        Arg::Text(path) => path.into(),
+        _ => name.into(),
+    };
+    let text = String::from_utf8_lossy(&bytes).into_owned();
+    host(target, HostRequest::OpenSource { view, file, text, line })
+}
+
+/// What the command `id` saves of a window, written to the file asked.
+fn save_from(target: &mut dyn CommandTarget, view: View, id: &'static str, arg: &Arg) -> CommandResult {
+    host(target, HostRequest::SaveFrom { view, id, file: arg.text().into() })
+}
+
 /// How `id` shows, if it is one of this area's.
 #[allow(unused_variables)]
 pub(super) fn state(id: &str, cx: &StateCx) -> Option<CommandState> {
@@ -535,6 +635,8 @@ pub(super) fn state(id: &str, cx: &StateCx) -> Option<CommandState> {
                 .csl_log()
                 .is_some_and(|log| !log.entries().is_empty()),
         ),
+        "cpclib-tools-automatically-toggle" => toggle(settings.is_some_and(|s| s.download_tools)),
+        "cpclib-tools-download" => CommandState::enabled(cfg!(all(feature = "assembler", not(target_arch = "wasm32")))),
         "files-watch-toggle" => CommandState {
             enabled: has_settings && files,
             checked: settings.is_some_and(|s| s.watch_files),
@@ -544,6 +646,31 @@ pub(super) fn state(id: &str, cx: &StateCx) -> Option<CommandState> {
         ),
         "tools-disc-catalog" => CommandState::enabled(true),
         "tools-disc-convert" => CommandState::enabled(true),
+        "assembler-open" | "build-project-open" => CommandState::enabled(target.can(&HostRequest::OpenSource {
+            view: View::Assembler,
+            file: PathBuf::new(),
+            text: String::new(),
+            line: None,
+        })),
+        "build-target" | "build-target-open" => CommandState::enabled(target.can(&HostRequest::Build {
+            target: String::new(),
+            open: false,
+        })),
+        "assembler-language-server" => {
+            CommandState::enabled(target.can(&HostRequest::LanguageServer(PathBuf::new())))
+        }
+        "assembler-save" | "build-project-save" | "screen-save-picture" | "screen-save-bytes" => {
+            CommandState::enabled(target.can(&HostRequest::SaveFrom {
+                view: View::Screen,
+                id: "",
+                file: PathBuf::new(),
+            }))
+        }
+        "file-write" => CommandState::enabled(target.can(&HostRequest::SaveFile {
+            name: String::new(),
+            data: Vec::new(),
+        })),
+        "program-put" | "program-start" => CommandState::enabled(true),
         "compare-file-a" | "compare-file-b" => CommandState::enabled(target.can(&HostRequest::Compare {
             side: 0,
             name: String::new(),

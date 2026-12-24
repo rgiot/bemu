@@ -87,11 +87,11 @@ impl CatArt {
         match &self.picture {
             None => {}
             Some(Err(error)) => {
-                ui.colored_label(ui.visuals().error_fg_color, error);
+                super::widgets::error(ui, error);
             }
             Some(Ok(texture)) => {
                 // a row of the picture is a scanline: twice as tall as a pixel is wide
-                let size = texture.size_vec2() * egui::vec2(1.0, 2.0);
+                let size = texture.resolution_vec2() * egui::vec2(1.0, 2.0);
                 let scale = (ui.available_width() / size.x)
                     .min(ui.available_height() / size.y)
                     .max(0.1);
@@ -101,6 +101,12 @@ impl CatArt {
                 });
             }
         }
+    }
+
+    /// The picture is made again (in another context).
+    pub(super) fn forget_texture(&mut self) {
+        self.picture = None;
+        self.made_for = None;
     }
 
     /// Whether a picture is being made.
@@ -202,10 +208,10 @@ impl RomFont {
     }
 
     /// `text` from `left_center` with the ROM's glyphs (each character its byte, as the CPC
-    /// prints it), a glyph `height` high and half as wide (mode 2's pixels are tall; 16: a pixel
-    /// a point wide, two high): the right edge.
+    /// prints it), a glyph `height` high and as wide (mode 1's square pixels; 16: a pixel two
+    /// points each way): the right edge.
     pub(super) fn paint(&self, painter: &egui::Painter, left_center: egui::Pos2, text: &str, height: f32, color: egui::Color32) -> f32 {
-        let size = egui::vec2(height / 2.0, height);
+        let size = egui::vec2(height, height);
         let mut x = left_center.x;
         for c in text.chars() {
             let code = (c as u32 & 0xff) as usize;
