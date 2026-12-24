@@ -240,7 +240,8 @@ fn install(bytes: &[u8], program: &Path) -> Result<Option<String>, String> {
 /// Why `program` does not start.
 fn refused(program: &Path) -> Option<String> {
     let mut command = std::process::Command::new(program);
-    command.arg("--version").stdin(std::process::Stdio::null());
+    // (cpclib-lsp has no `--version`)
+    command.arg("--help").stdin(std::process::Stdio::null());
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
