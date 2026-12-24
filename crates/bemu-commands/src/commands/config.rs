@@ -727,6 +727,28 @@ mod tests {
         assert_eq!(host.settings.ui_zoom, 1.5);
     }
 
+    /// Machine settings asks the file of a slot: the answer goes in it, and a question left
+    /// without an answer does not move the ROM of another command.
+    #[test]
+    fn a_rom_goes_in_the_slot_asked() {
+        let mut host = Host::new();
+        let run = |host: &mut Host, arg: Arg| Command::with_arg("rom-load", arg).unwrap().execute(host).unwrap();
+        let rom = |name: &str| Arg::Bytes { name: name.to_owned(), data: vec![1; 0x4000] };
+        let asked = run(&mut host, Arg::Text("5=".into()));
+        assert!(matches!(asked, crate::commands::Outcome::NeedsArg(_)));
+        run(&mut host, rom("tool.rom"));
+        assert_eq!(host.motherboard.upper_rom(5).map(|rom| rom[0]), Some(1));
+
+        run(&mut host, Arg::Text("6=".into()));
+        run(&mut host, rom("9=tool.rom"));
+        assert_eq!(host.motherboard.upper_rom(9).map(|rom| rom[0]), Some(1));
+        assert!(host.motherboard.upper_rom(6).is_none());
+
+        run(&mut host, Arg::Text("3=inner://amsdos".into()));
+        assert!(host.motherboard.upper_rom(3).is_some());
+        assert_eq!(host.settings.devices.roms.get(&3).map(String::as_str), Some("inner://amsdos"));
+    }
+
     /// Both parts of `host`, loaded in a new host: its notes and it.
     fn round_trip(host: &mut Host) -> (Vec<String>, Host) {
         let preferences = save_part(host, Part::Preferences);

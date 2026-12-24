@@ -46,9 +46,11 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             );
             // the file chosen for the slot asked (`5=`, below)
             let asked = target.settings_mut().and_then(|settings| settings.rom_slot.take());
-            let text = match asked.filter(|_| !matches!(arg, Arg::Text(_))) {
-                Some(slot) => format!("{slot}={}", arg.text()),
-                None => arg.text(),
+            let text = arg.text();
+            let names_its_slot = text.split_once('=').is_some_and(|(slot, _)| slot.trim().parse::<u8>().is_ok());
+            let text = match asked.filter(|_| !names_its_slot) {
+                Some(slot) => format!("{slot}={text}"),
+                None => text,
             };
             let (slot, file) = text
                 .split_once('=')
