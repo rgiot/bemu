@@ -1507,6 +1507,12 @@ impl<V: VideoChips> Board<V> {
         // them: its bus cycles, its I/O cycles to the PPI it holds (/WAIT, wired with the
         // Gate Array's READY, see `sync_chips_pins`) while a DMA LOAD has the PSG
         self.video.watch_z80_clock(&self.cpu);
+        self.t_state_counted();
+    }
+
+    /// The board's counts of a T-state the Z80 just had.
+    #[inline(always)]
+    pub(super) fn t_state_counted(&mut self) {
         self.t_state_counter.inc();
 
         // a microsecond counts from its first T-state: an instruction that ends inside one

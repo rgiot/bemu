@@ -549,7 +549,14 @@ impl Asic {
         if now & WRITE == 0 && now & Z80Pin::Neg_M1 as u64 != 0 {
             self.rom_number = cpu.get_data_from_pins();
         }
-        let page = if now & UPPER_QUARTER == UPPER_QUARTER {
+        self.follow_cartridge_page(video);
+    }
+
+    /// The cartridge's address pins for the quarter of its memory the Z80 addresses, on its
+    /// pins as just sampled (see [`AsicPin::CART_A14`]).
+    #[inline(always)]
+    fn follow_cartridge_page(&mut self, video: &AsicVideo) {
+        let page = if self.z80_bus & UPPER_QUARTER == UPPER_QUARTER {
             self.cartridge_page_of_rom(self.rom_number)
         } else {
             video.rmr2 & 7
@@ -793,14 +800,56 @@ impl Asic {
             }
         }
         if fell & WR != 0 && now & MREQ == 0 && video.rmr2 & 0x18 == 0x18 {
-            let address = cpu.get_address_from_pins();
-            if (0x4000..0x8000).contains(&address) {
-                self.page_write = Some((address, cpu.get_data_from_pins(), PAGE_WRITE_CLOCKS));
-            }
+            self.page_written(cpu);
         }
         self.watch_rom_select(cpu, video);
         self.drive_data(cpu, video);
         lock_changed
+    }
+
+    /// [`Self::watch_io`] and [`Self::watch_bus`] on a Z80's clock with no I/O cycle on its
+    /// pins, nor on the clock before (`false`, and nothing done, if there was one), of an ASIC
+    /// that [`Self::shortcut_is_idle`]: what is left of them is the memory's. No cycle is held
+    /// nor starts to be, no acknowledge begins, the lock hears nothing, the ROM's latch is shut.
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline(always)]
+    pub fn shortcut_watch_memory(&mut self, _permit: Shortcuts, cpu: &Z80, video: &AsicVideo) -> bool {
+        const IORQ: u64 = Z80Pin::Neg_IORQ as u64;
+        const MREQ: u64 = Z80Pin::Neg_MREQ as u64;
+        const M1: u64 = Z80Pin::Neg_M1 as u64;
+        const RFSH: u64 = Z80Pin::Neg_RFSH as u64;
+        const WR: u64 = Z80Pin::Neg_WR as u64;
+        const RD: u64 = Z80Pin::Neg_RD as u64;
+        let (before, now) = (self.z80_bus, cpu.pins_buffer().1);
+        if before & now & IORQ == 0 {
+            return false;
+        }
+        // (`watch_io`: the DMA's microsecond latched is the last of a line at most)
+        self.save_pins_state();
+        self.iorq_seen = false;
+        let latched = self.dma_us_latched.take();
+        self.io_hold_seen_busy = self.psg_busy_in(latched);
+        // (`watch_bus`)
+        self.z80_bus = now;
+        if !before & now & MREQ != 0 && before & RFSH != 0 {
+            let opcode = before & M1 == 0;
+            self.bus_cycle(opcode.then(|| cpu.get_data_from_pins()));
+        }
+        let page_mapped = video.rmr2 & 0x18 == 0x18;
+        if page_mapped && now & (MREQ | RD) == 0 {
+            self.drive_data(cpu, video);
+        } else {
+            // (a read of the memory at most, which the ASIC does not answer)
+            self.data_driven = false;
+            self.dcsr_driven = false;
+            self.data_read = (now & (MREQ | RD) == 0 && now & M1 != 0).then_some(None);
+            if page_mapped && before & !now & WR != 0 && now & MREQ == 0 {
+                self.page_written(cpu);
+            }
+        }
+        self.follow_cartridge_page(video);
+        true
     }
 
     /// The Z80 writes memory, on its pins as last sampled.
@@ -829,6 +878,15 @@ impl Asic {
             && !self.holds_io()
             && !self.io_hold_changed()
             && self.dma_us.is_none()
+    }
+
+    /// Whether the ASIC leaves the PSG's pins to its PPI on this tick: no DMA channel is at
+    /// work on the line (a LOAD drives them, see [`Self::execute_dma`]).
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline(always)]
+    pub fn shortcut_leaves_the_psg(&self, _permit: Shortcuts) -> bool {
+        self.dma_us.is_none()
     }
 
     /// A write to the register page waits for its clock (see [`Self::clock`]).
@@ -903,6 +961,16 @@ impl Asic {
         }
     }
 
+
+    /// /WR fell on a memory write with the register page mapped: the ASIC latches the address
+    /// and the byte, if they are the page's (see [`Self::clock`]).
+    #[inline(always)]
+    fn page_written(&mut self, cpu: &Z80) {
+        let address = cpu.get_address_from_pins();
+        if (0x4000..0x8000).contains(&address) {
+            self.page_write = Some((address, cpu.get_data_from_pins(), PAGE_WRITE_CLOCKS));
+        }
+    }
 
     /// The Gate Array's interrupt request, sampled outside the acknowledge cycles (the Gate
     /// Array drops it as soon as the acknowledge begins).
