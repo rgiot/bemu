@@ -243,7 +243,7 @@ fn render_dump_on() {
         // a project, one of its targets built
         let folder = dir.join("project");
         std::fs::create_dir_all(&folder).unwrap();
-        let project = "- tgt: hello.o\n  dep: hello.asm\n  help: The program\n  cmd: basm hello.asm --header -o $@\n- tgt: wrong.o\n  dep: wrong.asm\n  cmd: basm wrong.asm -o $@\n";
+        let project = "{# the demo #}\n{% set name = \"hello\" %}\n- tgt: {{ name }}.o\n  dep: {{ name }}.asm\n  help: The program, isn't it\n  cmd: basm $< --header -o $@ # an AMSDOS file\n- tgt: wrong.o\n  dep: wrong.asm\n  phony: false\n  cmd:\n    - echo \"building\" $@\n    - basm $< -DDEBUG=1 -o $@\n";
         std::fs::write(folder.join("bndbuild.yml"), project).unwrap();
         std::fs::write(folder.join("wrong.asm"), " org &4000\n ld a,\n").unwrap();
         gui.handle(&HostRequest::OpenSource {

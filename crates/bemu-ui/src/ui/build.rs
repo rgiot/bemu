@@ -7,6 +7,7 @@ use std::time::SystemTime;
 
 use bemu_commands::builder::{place, Bndbuild, Job, List, Target};
 use bemu_commands::commands::{Arg, CommandBus, CommandTarget};
+use bemu_commands::cpclib_tools::Tool;
 use bemu_commands::language_server::Language;
 
 use super::source_editor::{self, SourceEditor};
@@ -40,6 +41,8 @@ pub(super) struct BuildWindow {
     target: String,
     building: Option<Building>,
     said: Vec<String>,
+    /// No bndbuild is on the `PATH`: one is downloaded.
+    ours: bool,
     result: Option<Result<String, String>>,
 }
 
@@ -53,6 +56,7 @@ impl Default for BuildWindow {
             target: String::new(),
             building: None,
             said: Vec::new(),
+            ours: !Bndbuild::on_path(),
             result: None,
         }
     }
@@ -200,7 +204,10 @@ impl BuildWindow {
         });
     }
 
-    fn output(&mut self, ui: &mut egui::Ui, bus: &mut CommandBus) {
+    fn output(&mut self, ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut CommandBus) {
+        // built meanwhile by cpclib-lsp, or by bemu
+        let missing = Tool::Bndbuild.downloaded().is_none();
+        source_editor::follow(ui, target, Tool::Bndbuild, self.ours, self.ours && missing);
         match &self.result {
             Some(Ok(told)) => {
                 ui.label(told);
@@ -249,7 +256,7 @@ impl ViewWindow for BuildWindow {
             .collect();
         ui.allocate_ui(egui::vec2(ui.available_width(), height), |ui| self.source.show(ui, &lit));
         widgets::rule(ui);
-        self.output(ui, bus);
+        self.output(ui, target, bus);
     }
 
     fn file(&mut self, _id: &str, file: &Path) -> Option<Vec<u8>> {

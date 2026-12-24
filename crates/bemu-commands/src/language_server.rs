@@ -122,9 +122,9 @@ pub(crate) fn in_path(name: &str) -> Option<PathBuf> {
         .find(|program| program.is_file())
 }
 
-/// The server of the `PATH` (see [`in_path`]).
+/// The server of the `PATH` (see [`in_path`]), else the one downloaded.
 pub fn find() -> Option<PathBuf> {
-    in_path("cpclib-lsp")
+    in_path("cpclib-lsp").or_else(|| crate::cpclib_tools::Tool::Lsp.downloaded())
 }
 
 impl Server {

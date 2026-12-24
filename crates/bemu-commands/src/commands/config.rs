@@ -748,6 +748,7 @@ mod tests {
             "ui-menu-toggle",
             "discs-save-automatically-toggle",
             "files-watch-toggle",
+            "cpclib-tools-automatically-toggle",
             "joystick-gunstick-toggle",
             "expansion-kempston-mouse-toggle",
             "breakpoint-bad-vsync-toggle",

@@ -166,7 +166,8 @@ pub fn file_picker(id: &str) -> Option<&'static [&'static str]> {
 /// (the online catalogues and the assemblers are not on the web, nor without their feature).
 pub fn absent(id: &str) -> bool {
     if matches!(id, "view-assembler" | "assembler-open" | "assembler-save" | "assembler-language-server"
-        | "view-build" | "build-project-open" | "build-project-save" | "build-target" | "build-target-open") {
+        | "view-build" | "build-project-open" | "build-project-save" | "build-target" | "build-target-open"
+        | "cpclib-tools-download" | "cpclib-tools-automatically-toggle") {
         return !cfg!(all(feature = "assembler", not(target_arch = "wasm32")));
     }
     matches!(id, "demozoo-open" | "pouet-open" | "cpc-power-open" | "cpc-rulez-open")

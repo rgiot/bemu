@@ -405,6 +405,8 @@ Tools,Disc tools,Convert disc image…,,tools-disc-convert,,Convert a DSK to HFE
 ,,,,program-start,,"Put an AMSDOS binary in memory and start it, once the firmware waits for a key",No menu item: the Assembler window's Run,inp,,
 ,,,,compare-file-b,,"Compare a snapshot as B in the Compare states window",No menu item: the B side of the Compare states window; asks the file,inp,,
 Tools,Disc tools,Disc editor,,view-disc,,"Open the disc editor: the files of the disc of a drive (import, export, copy, rename, delete, attributes, header) and its sectors (bytes, IDs, flags, copies)",,act,,
+Tools,cpclib's tools,Download now,,cpclib-tools-download,,"Download cpclib-lsp (the colours and errors of the sources) and bndbuild from cpclib's release, or what replaced them since",Kept in bemu's folder; those of the PATH are used first,act,,
+Tools,cpclib's tools,Download when needed,,cpclib-tools-automatically-toggle,,"Download cpclib-lsp and bndbuild when the Assembler or the Build window needs one that is not on this machine, then look for a newer one once a day","Checkable; on by default",tog,,host.downloadTools*
 Tools,Compare snapshots…,,,compare-file-a,,"Compare a snapshot with the machine now, or with another snapshot or a bookmark of its past: the chips' fields and the RAM bytes that differ","Opens the Compare states window, the snapshot as A; asks the file",inp,,
 ,,,,disc-edit,,"Change the disc of a drive: JSON {op, drive, ...} (write, sector, add-copy, remove-copy, delete, rename, attributes, header, copy, export)","No menu item: the disc editor's changes, for the palette and the debug API too",inp,,
 Tools,Demozoo,,,demozoo-open,,Open the Demozoo catalogue (Amstrad CPC & Plus),Browse demos by name or kind; play one to insert it in drive A,act,,

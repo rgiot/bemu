@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use bemu_commands::commands::{CommandBus, CommandTarget};
+use bemu_commands::cpclib_tools::{self, Tool};
 use bemu_commands::language_server::{self, Language, Problem, Server};
 
 use super::theme;
@@ -47,6 +48,8 @@ enum Colours {
     #[default]
     Unasked,
     Running(Box<Server>),
+    /// The source is plain text: there is no server.
+    Missing,
     /// The source is plain text, and why.
     None(String),
 }
@@ -165,9 +168,25 @@ impl SourceEditor {
         let name = self.file.as_ref().map_or("No file".to_owned(), |file| file.display().to_string());
         ui.horizontal_wrapped(|ui| {
             ui.weak(format!("{name}{}", if self.changed { " (changed)" } else { "" }));
-            if let Colours::None(why) = &self.server {
+            let missing = matches!(self.server, Colours::Missing);
+            // the one of the PATH, or chosen, is the user's own to replace
+            let ours = self.program.is_none()
+                && (missing || Tool::Lsp.downloaded().is_some_and(|ours| language_server::find() == Some(ours)));
+            let download = follow(ui, target, Tool::Lsp, ours, missing);
+            if missing && download == cpclib_tools::State::Done && language_server::find().is_some() {
+                self.server = Colours::Unasked;
+            }
+            let why = match &self.server {
+                Colours::Missing => Some("cpclib-lsp is not on this machine"),
+                Colours::None(why) => Some(why.as_str()),
+                _ => None,
+            };
+            if let Some(why) = why {
                 ui.separator();
                 ui.weak(format!("No colours: {why}"));
+                if missing && !matches!(download, cpclib_tools::State::Running(..)) {
+                    widgets::command_button(ui, target, bus, "cpclib-tools-download", "Download it");
+                }
                 widgets::command_button(ui, target, bus, "assembler-language-server", "Choose cpclib-lsp…");
                 if ui.button("Try again").on_hover_text("Start it again, or look for it on the PATH").clicked() {
                     self.server = Colours::Unasked;
@@ -190,7 +209,7 @@ impl SourceEditor {
         if matches!(self.server, Colours::Unasked) {
             let ctx = ctx.clone();
             self.server = match self.program.clone().or_else(language_server::find) {
-                None => Colours::None("cpclib-lsp is not on the PATH".into()),
+                None => Colours::Missing,
                 Some(program) => match Server::start(&program, self.language, move || ctx.request_repaint()) {
                     Ok(server) => Colours::Running(Box::new(server)),
                     Err(e) => Colours::None(format!("{}: {e}", program.display())),
@@ -373,6 +392,39 @@ fn modified(file: &Path) -> Option<SystemTime> {
 
 fn millis(time: SystemTime) -> Option<u64> {
     time.duration_since(SystemTime::UNIX_EPOCH).ok()?.as_millis().try_into().ok()
+}
+
+/// Download `tool` if that is wanted: `ours` (none is the user's own), and `missing` or not looked at
+/// for a day. Draws where the download is.
+pub(super) fn follow(
+    ui: &mut egui::Ui,
+    target: &dyn CommandTarget,
+    tool: Tool,
+    ours: bool,
+    missing: bool,
+) -> cpclib_tools::State {
+    let state = cpclib_tools::state(tool);
+    let wanted = target.settings().is_some_and(|settings| settings.download_tools);
+    // the tests download nothing
+    if ours && wanted && !cfg!(test) && state == cpclib_tools::State::Idle && (missing || tool.due()) {
+        tool.download();
+    }
+    match &state {
+        cpclib_tools::State::Running(had, of) => {
+            ui.ctx().request_repaint_after(Duration::from_millis(200));
+            if missing {
+                let megabytes = |bytes: &u64| format!("{:.1} MB", *bytes as f64 / 1e6);
+                let had = if *of == 0 { String::new() } else { format!(": {} of {}", megabytes(had), megabytes(of)) };
+                ui.weak(format!("Downloading {}{had}", tool.name()));
+            }
+        }
+        // a newer one that cannot be had is not missed
+        cpclib_tools::State::Failed(why) if missing => {
+            widgets::error(ui, format!("{} is not downloaded: {why}", tool.name()));
+        }
+        _ => {}
+    }
+    state
 }
 
 /// What a tool said, line by line: the line clicked that leads somewhere.

@@ -384,6 +384,18 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             settings.watch_files = !settings.watch_files;
             done()
         }
+        "cpclib-tools-automatically-toggle" => {
+            let settings = settings(target)?;
+            settings.download_tools = !settings.download_tools;
+            done()
+        }
+        #[cfg(all(feature = "assembler", not(target_arch = "wasm32")))]
+        "cpclib-tools-download" => {
+            use crate::cpclib_tools::Tool;
+            Tool::Lsp.download();
+            Tool::Bndbuild.download();
+            said("cpclib-lsp and bndbuild are being downloaded")
+        }
         "snapshot-version-2" | "snapshot-version-3" => {
             settings(target)?.snapshot_version = if id.ends_with('2') { 2 } else { 3 };
             done()
@@ -623,6 +635,8 @@ pub(super) fn state(id: &str, cx: &StateCx) -> Option<CommandState> {
                 .csl_log()
                 .is_some_and(|log| !log.entries().is_empty()),
         ),
+        "cpclib-tools-automatically-toggle" => toggle(settings.is_some_and(|s| s.download_tools)),
+        "cpclib-tools-download" => CommandState::enabled(cfg!(all(feature = "assembler", not(target_arch = "wasm32")))),
         "files-watch-toggle" => CommandState {
             enabled: has_settings && files,
             checked: settings.is_some_and(|s| s.watch_files),

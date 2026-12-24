@@ -10,6 +10,7 @@ use std::sync::mpsc::{channel, Receiver, Sender, TryRecvError};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use crate::cpclib_tools::Tool;
 use crate::language_server::in_path;
 use crate::tool_output::plain;
 
@@ -57,9 +58,9 @@ pub struct Bndbuild {
 }
 
 impl Bndbuild {
-    /// The `bndbuild` of the `PATH`, else `server` or the `cpclib-lsp` of the `PATH`, else bemu.
+    /// The `bndbuild` of the `PATH`, else the one downloaded, else `server` or the `cpclib-lsp` of the `PATH`, else bemu.
     pub fn find(server: Option<&Path>) -> Result<Self, String> {
-        if let Some(program) = in_path("bndbuild") {
+        if let Some(program) = in_path("bndbuild").or_else(|| Tool::Bndbuild.downloaded()) {
             return Ok(Self { program, first: None });
         }
         if let Some(program) = server.map(Path::to_owned).or_else(crate::language_server::find) {
@@ -68,6 +69,11 @@ impl Bndbuild {
         std::env::current_exe()
             .map(|program| Self { program, first: Some(ASKED) })
             .map_err(|e| e.to_string())
+    }
+
+    /// Whether there is one of its own on this machine: not downloaded, nor a program that has it.
+    pub fn on_path() -> bool {
+        in_path("bndbuild").is_some()
     }
 
     /// Where it comes from, for the user.

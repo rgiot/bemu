@@ -283,6 +283,8 @@ pub struct HostSettings {
     pub save_discs: bool,
     /// The files reloaded when they change.
     pub watch_files: bool,
+    /// cpclib-lsp and bndbuild downloaded when they are needed and not there.
+    pub download_tools: bool,
     /// The snapshot saved when the emulator exits.
     pub save_snapshot_on_exit: Option<PathBuf>,
     /// The debug server's port.
@@ -419,6 +421,7 @@ impl Default for HostSettings {
             menu_visible: true,
             save_discs: false,
             watch_files: false,
+            download_tools: true,
             save_snapshot_on_exit: None,
             debug_port: DEFAULT_DEBUG_PORT,
             media: MediaPaths::default(),
