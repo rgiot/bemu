@@ -570,33 +570,41 @@ impl<C: CrtcChip> Crtc<C> {
     }
 
     /// Whether a tick that is not the chip's character clock leaves it as it is but for its
-    /// count of ticks ([`Self::clock_ticked`] then only counts): no register access and none
-    /// queued, each of its two sync pins at the level the chip decided and nothing on its way
-    /// to them, and a DE that does not move with the half of the character.
+    /// count of ticks and the levels behind its sync pins ([`Self::clock_ticked`] then only
+    /// counts, and [`Self::drive_pins`] moves no pin): no register access and none queued,
+    /// each of its two sync pins at the level the chip decided and nothing on its way to them
+    /// (the level has been there for as many ticks as the pin is late, see
+    /// `CrtcChip::hs_output_delay_ticks`: the older steps of the lines are read by nothing),
+    /// and a DE that does not move with the half of the character.
     ///
     /// SHORTCUT: only at the precision of a NOP, never on the ticks.
     #[inline(always)]
     pub fn shortcut_is_quiet(&self, _permit: Shortcuts) -> bool {
         let core = &self.core;
+        // (the steps of each line a tick still reads: the newest, to the one on the pin)
+        let hs_way = (2u8 << self.chip.hs_output_delay_ticks()) - 1;
+        let vs_way = (2u8 << self.chip.vs_output_delay_ticks()) - 1;
         !self.writes_queued
             && self.get_pin(CrtcPin::EN)
             && core.write_held_ticks == 0
             && !core.write_taken
             && !core.hs_glitch
-            && core.hs_line == if core.hsync_on { 0xff } else { 0 }
-            && core.vs_line == if core.vs_on { 0xff } else { 0 }
+            && core.hs_line & hs_way == if core.hsync_on { hs_way } else { 0 }
+            && core.vs_line & vs_way == if core.vs_on { vs_way } else { 0 }
             && !(core.display
                 && (self.second_byte_is_border() || self.r6_conflict_first_byte_is_border()))
     }
 
     /// [`Self::clock_ticked`] for a chip that [`Self::shortcut_is_quiet`], on `ticks` ticks
-    /// none of which is its character clock: so many more ticks in the character.
+    /// none of which is its character clock: so many more ticks in the character, and as
+    /// many more steps of the levels behind its sync pins.
     ///
     /// SHORTCUT: only at the precision of a NOP, never on the ticks.
     #[inline(always)]
     pub fn shortcut_clock_ticked_quiet(&mut self, permit: Shortcuts, ticks: u8) {
         debug_assert!(self.shortcut_is_quiet(permit));
         self.core.phase_ticks = self.core.phase_ticks.saturating_add(ticks);
+        self.core.shortcut_sync_lines_ticked(permit, ticks);
     }
 
     /// Where in the character clock this tick falls: see [`Crtc::clock_ticked`] (tests set it
