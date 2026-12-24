@@ -38,7 +38,9 @@ pub enum Precision {
     Ga,
     /// On the Z80's clock, a quarter of a microsecond at a time, and the picture made a
     /// character of the CRTC (a NOP's worth) at a time: the same program, a picture that is
-    /// late by a character where the CRTC moves inside one.
+    /// late by a character where the CRTC moves inside one. Every machine: the CPCs, the
+    /// cost-down ones and the CPC+, whose ASIC then gets the pens of a character at once
+    /// (soft scroll, sprites, palette and split included).
     Nop,
     /// [`Self::Ga`], and [`Self::Nop`] while the host says it cannot afford the ticks (see
     /// [`Fallback`]). (To come: [`Self::Nop`] wherever it gives what the ticks give.)
@@ -138,21 +140,13 @@ impl<V: VideoChips> Board<V> {
         }
     }
 
-    /// Whether the precision of a NOP makes this board's picture a character of the CRTC at a
-    /// time (the CPCs with a Gate Array of their own, and the cost-down CPCs). The CPC+ stays
-    /// on the ticks ([`Self::ticks_forced_by`]).
-    pub fn picture_by_characters(&self) -> bool {
-        V::CHARACTERS
-    }
-
-    /// The precision as a host shows it: the one asked for; `ga (card)`, `ga (ASIC)` and the
+    /// The precision as a host shows it: the one asked for; `ga (card)`, `ga (RAM)` and the
     /// like where something forces the ticks on another ([`Self::ticks_forced_by`]);
     /// `auto, too slow` for an auto whose host does not keep up.
     pub fn precision_shown(&self) -> &'static str {
         match (self.precision, self.ticks_forced_by(), self.fallback) {
             (Precision::Ga, ..) => "ga",
             (_, Some("card"), _) => "ga (card)",
-            (_, Some("ASIC"), _) => "ga (ASIC)",
             (_, Some("RAM"), _) => "ga (RAM)",
             (_, Some("printer"), _) => "ga (printer)",
             (_, Some("device"), _) => "ga (device)",
@@ -167,13 +161,10 @@ impl<V: VideoChips> Board<V> {
     ///
     /// - a card on the expansion port, a RAM card, a device on the printer port or on the
     ///   joystick port: each is clocked or looked at on every tick;
-    /// - the picture of a CPC+, made in its ASIC on every tick;
     /// - the syncs watched by a debugger ([`Motherboard::watch_syncs`]): each tick is noted.
     pub fn ticks_forced_by(&self) -> Option<&'static str> {
         if self.expansion_port.is_some() {
             Some("card")
-        } else if !V::CHARACTERS {
-            Some("ASIC")
         } else if self.large_ram_expansion.is_some() {
             Some("RAM")
         } else if self.printer_port.is_some() {
@@ -194,7 +185,7 @@ impl<V: VideoChips> Board<V> {
     }
 
     /// Those of [`Self::quarters_run`] that were quiet, each one step: the T-states that were
-    /// really off the ticks (a board whose picture is made in an ASIC has none).
+    /// really off the ticks.
     pub fn quiet_quarters_run(&self) -> u64 {
         self.quiet_quarters_run
     }
@@ -222,8 +213,6 @@ impl<V: VideoChips> Board<V> {
     pub(super) fn shortcut_instruction_in_quarters<O: VideoOut>(&mut self, permit: Shortcuts, out: &mut O) {
         self.shortcut_psg_bus_as_the_host_left_it(permit);
         debug_assert_eq!(self.precision_in_force(), Precision::Nop);
-        // (a CPC+ is on the ticks: `ticks_forced_by`)
-        debug_assert!(V::CHARACTERS);
         let mut started = false;
         // (the board and the two video chips: looked at again after whatever can move them)
         let mut calm = self.shortcut_board_is_calm(permit);
@@ -304,6 +293,7 @@ impl<V: VideoChips> Board<V> {
             && self.cpu.shortcut_no_io_in_next_t_state(permit)
             && !self.io_write_serviced
             && self.psg_bus.settled
+            && self.video.shortcut_asic_is_idle(permit)
     }
 
     /// A quiet quarter ([`Self::shortcut_quarter_is_quiet`]) as one step: what its four ticks
@@ -352,11 +342,26 @@ impl<V: VideoChips> Board<V> {
         let was_steady = *steady;
 
         // the T-state. (The Z80's clock pin is high, as the last T-state left it.)
-        let (ready, int_n) = (self.video.ga_ready(permit), self.video.ga_int_n(permit));
-        self.cpu.shortcut_t_state(permit, ready, int_n);
+        let int_n = self.video.ga_int_n(permit);
+        let (_, ready, int_n_wired) = self.clocks_as_wired((true, self.video.ga_ready(permit), int_n));
+        self.cpu.shortcut_t_state(permit, ready, int_n_wired);
         self.z80_t_state_done();
         debug_assert!(self.cpu.get_pin(Z80Pin::Neg_IORQ), "no I/O cycle in a quiet quarter");
         let inside = !self.cpu.at_instruction_start();
+        // (the CPC+: a write to its register page the ASIC just took from the Z80's pins waits
+        // for its clocks; those of the three ticks left)
+        if V::IS_PLUS {
+            for _ in 0..3 {
+                self.video.asic_clock();
+            }
+            // (and it counts a read of data on the period that comes, after the ticks of its
+            // video left to make and that period's)
+            const { assert!(bemu_chips::asic::DATA_READ_PERIOD == CRTC_QUARTER + 1) };
+            if character {
+                let sooner = 1 + self.shortcut_lazy.pixels;
+                self.video.shortcut_asic_data_read(permit, sooner);
+            }
+        }
 
         // the two periods of the Gate Array that follow it
         let mut int_n_before = int_n;
@@ -384,8 +389,18 @@ impl<V: VideoChips> Board<V> {
             crtc.save_pins_state();
             crtc.set_pin(CrtcPin::CCLK, false);
             crtc.clock_ticked();
-            self.microsecond();
-            *calm = self.video.shortcut_chips_are_quiet(permit);
+            // (the CPC+'s ASIC may raise its interrupt on its Gate Array, which then looks at
+            // the Z80's pins)
+            if V::IS_PLUS && self.shortcut_lazy.ga_inputs {
+                self.shortcut_z80_pins_to_ga(permit);
+            }
+            let raised = self.microsecond();
+            // (and the register it answers a read with may have changed: see
+            // `handle_read_access`)
+            if V::IS_PLUS && self.memory_read_served {
+                self.shortcut_asic_byte_to_z80(permit);
+            }
+            *calm = !raised && self.video.shortcut_chips_are_quiet(permit);
             if !*calm {
                 // a sync on its way: what was left to do, then the two ticks left as the ticks
                 // do them, the CRTC's part of the first being done
@@ -441,6 +456,9 @@ impl<V: VideoChips> Board<V> {
             self.psg.set_pin(PsgPin::CLOCK, true);
             self.psg.tick();
         }
+        // (the CPC+'s ASIC looks at its Gate Array's request on every tick: the last of the
+        // quarter sees the one of the period before)
+        self.video.shortcut_watch_ga_interrupt(permit, int_n_before);
         let lazy = &mut self.shortcut_lazy;
         lazy.crtc_ticks += if character { 1 } else { 4 };
         lazy.int_n_before = int_n_before;
@@ -460,7 +478,9 @@ impl<V: VideoChips> Board<V> {
     /// SHORTCUT: only at the precision of a NOP (see `shortcut_permit`), never on the ticks.
     #[inline(always)]
     fn shortcut_memory_cycle(&mut self, permit: Shortcuts, answers: bool) {
-        let write = !self.cpu.get_pin(Z80Pin::Neg_WR) || self.memory_written.is_some();
+        let write = !self.cpu.get_pin(Z80Pin::Neg_WR)
+            || self.memory_written.is_some()
+            || (V::IS_PLUS && self.write_pending.is_some());
         let asked = self.cpu_request_byte_read();
         if !asked {
             self.memory_read_served = false;
@@ -503,16 +523,42 @@ impl<V: VideoChips> Board<V> {
         (self.video.ga_phi(permit), self.video.ga_ready(permit), self.video.ga_int_n(permit))
     }
 
-    /// The Z80's clock, /WAIT and /INT pins (see `sync_chips_pins`).
+    /// The Z80's clock, /WAIT and /INT pins (see `sync_chips_pins`), from the Gate Array's.
     ///
     /// SHORTCUT: only at the precision of a NOP, never on the ticks.
     #[inline(always)]
-    fn shortcut_wire_clock_pins(&mut self, _permit: Shortcuts, (phi, ready, int_n): (bool, bool, bool)) {
+    fn shortcut_wire_clock_pins(&mut self, _permit: Shortcuts, clocks: (bool, bool, bool)) {
+        let (phi, ready, int_n) = self.clocks_as_wired(clocks);
         bemu_base::set_pins!(&mut self.cpu, Z80Pin;
             Neg_CLK => phi,
             Neg_INT => int_n,
             Neg_WAIT => ready,
         );
+    }
+
+    /// The Gate Array's clock, READY and /INT as the Z80's pins get them: /WAIT and /INT are
+    /// wired, and the CPC+'s ASIC pulls them too (see `sync_chips_pins`).
+    #[inline(always)]
+    fn clocks_as_wired(&self, (phi, ready, int_n): (bool, bool, bool)) -> (bool, bool, bool) {
+        match self.video.plus_asic() {
+            Some(asic) => (
+                phi,
+                ready && asic.get_pin(AsicPin::Neg_WAIT),
+                int_n && asic.get_pin(AsicPin::Neg_INT),
+            ),
+            None => (phi, ready, int_n),
+        }
+    }
+
+    /// The register the CPC+'s ASIC answers the Z80's read with, on the Z80's data pins: it
+    /// drives it for as long as the read lasts (see `handle_read_access`).
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline(always)]
+    fn shortcut_asic_byte_to_z80(&mut self, _permit: Shortcuts) {
+        if let Some(byte) = self.video.plus_asic().and_then(|asic| asic.driven_byte(AsicPin::D0)) {
+            self.cpu.set_data_on_pins(byte);
+        }
     }
 
     /// A quarter of a microsecond: the T-state of the Z80 and the three ticks after it. True

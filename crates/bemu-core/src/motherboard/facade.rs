@@ -682,10 +682,8 @@ impl Motherboard {
             pub fn set_fallback(&mut self, fallback: Fallback);
             /// The precision the next instruction is stepped at, `Ga` or `Nop` (see `Board`'s).
             pub fn precision_in_force(&self) -> Precision;
-            /// Whether the precision of a NOP makes this board's picture a character at a time.
-            pub fn picture_by_characters(&self) -> bool;
             /// The precision as a host shows it: `ga`, `nop`, `auto`, `auto, too slow`,
-            /// `ga (card)`, `ga (ASIC)` and the like (see `ticks_forced_by`).
+            /// `ga (card)`, `ga (RAM)` and the like (see `ticks_forced_by`).
             pub fn precision_shown(&self) -> &'static str;
             /// Why the board is stepped on the ticks whatever its precision says, if it is.
             pub fn ticks_forced_by(&self) -> Option<&'static str>;

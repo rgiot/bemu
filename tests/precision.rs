@@ -2,8 +2,7 @@
 //! `shortcut_`) against the board stepped on the Gate Array's ticks (`Precision::Ga`, the
 //! reference), side by side. After every instruction the two machines have the same state but
 //! for what only the Gate Array's pixels read, and gave the monitor the same syncs on every
-//! tick; where the board keeps its whole picture (an ASIC), the same state and the same
-//! picture. The RAM is compared now and then, and at the end.
+//! tick. The RAM is compared now and then, and at the end.
 //!
 //! This is the oracle of the short cuts: a machine has nothing to rebuild when it goes from one
 //! precision to the other, and a state saved under one runs under the other.
@@ -135,12 +134,13 @@ fn same_program(name: &str, reference: &mut Motherboard, stepped: &mut Motherboa
 /// is then made a character at a time (a CPC with its Gate Array, a cost-down CPC).
 #[test]
 fn the_firmware_runs_the_same_program_at_the_precision_of_a_nop() {
-    let boards: [(&str, CpcModel, Option<CrtcType>); 5] = [
+    let boards: [(&str, CpcModel, Option<CrtcType>); 6] = [
         ("6128, CRTC 0", CpcModel::Cpc6128, Some(CrtcType::Crtc0)),
         ("6128, CRTC 1", CpcModel::Cpc6128, Some(CrtcType::Crtc1A)),
         ("6128, CRTC 2", CpcModel::Cpc6128, Some(CrtcType::Crtc2)),
         ("6128, CRTC 4", CpcModel::Cpc6128, Some(CrtcType::Crtc4)),
         ("464", CpcModel::Cpc464, None),
+        ("6128 Plus", CpcModel::Cpc6128Plus, None),
     ];
     for (name, model, crtc) in boards {
         let (mut reference, mut stepped) = pair_at_nop(|builder| {
@@ -155,32 +155,6 @@ fn the_firmware_runs_the_same_program_at_the_precision_of_a_nop() {
         // (and most of them in one step, off the ticks)
         let quiet = stepped.quiet_quarters_run() as f64 / stepped.t_state_counter().value() as f64;
         assert!(quiet > 0.8, "{name}: {quiet} of the T-states in quiet quarters");
-    }
-}
-
-/// A CPC+, which makes its picture in its ASIC, stays on the ticks at the precision of a NOP,
-/// and says so: it is the machine of the ticks, state and picture, after every instruction.
-#[test]
-fn a_board_with_an_asic_is_the_machine_of_the_ticks_at_the_precision_of_a_nop() {
-    let boards: [(&str, CpcModel, Option<CrtcType>); 1] = [
-        ("6128 Plus", CpcModel::Cpc6128Plus, None),
-    ];
-    for (name, model, crtc) in boards {
-        let (mut reference, mut stepped) = pair_at_nop(|builder| {
-            builder.set_model(model);
-            if let Some(crtc) = crtc {
-                builder.set_crtc(crtc);
-            }
-        });
-        // (0.7 s: the banner is up, the cursor waits)
-        side_by_side(name, &mut reference, &mut stepped, 2_800_000);
-        assert_eq!(stepped.ticks_forced_by(), Some("ASIC"), "{name}");
-        assert_eq!(
-            (stepped.precision_in_force(), stepped.precision_shown()),
-            (Precision::Ga, "ga (ASIC)"),
-            "{name}"
-        );
-        assert_eq!(stepped.quarters_run(), 0, "{name}: on the ticks");
     }
 }
 
@@ -239,6 +213,11 @@ fn a_card_keeps_the_board_on_the_ticks() {
     assert_eq!(machine.quarters_run(), 0);
 }
 
+/// The 6128 a CRTC is found in: a 6128 Plus for the CRTC 3 of its ASIC.
+fn model_with(crtc: CrtcType) -> CpcModel {
+    if crtc == CrtcType::Crtc3 { CpcModel::Cpc6128Plus } else { CpcModel::Cpc6128 }
+}
+
 /// The last frame of `machine` once it started, typed `text` and ran 7 s in all.
 fn frame_after_typing(machine: &mut Motherboard, text: &str) -> image::RgbImage {
     let mut monitor = bemu::monitor::Monitor::default();
@@ -267,11 +246,14 @@ fn a_steady_screen_is_the_same_picture_at_the_precision_of_a_nop() {
         (CrtcType::Crtc4, 1),
         (CrtcType::Crtc4, 0),
         (CrtcType::Crtc4, 2),
+        (CrtcType::Crtc3, 1),
+        (CrtcType::Crtc3, 0),
+        (CrtcType::Crtc3, 2),
     ];
     let mut failed = false;
     for (crtc, mode) in screens {
         let (mut reference, mut stepped) = pair_at_nop(|builder| {
-            builder.set_model(CpcModel::Cpc6128);
+            builder.set_model(model_with(crtc));
             builder.set_crtc(crtc);
         });
         let text = format!("MODE {mode}:BORDER 13:PEN 3:?\"Fox 0123\"\\(RET)");
@@ -361,11 +343,14 @@ fn an_ink_written_anywhere_in_a_line_is_seen_where_the_ticks_show_it() {
         (CrtcType::Crtc4, 1),
         (CrtcType::Crtc4, 0),
         (CrtcType::Crtc4, 2),
+        (CrtcType::Crtc3, 1),
+        (CrtcType::Crtc3, 0),
+        (CrtcType::Crtc3, 2),
     ];
     let mut failed = false;
     for (crtc, mode, outi) in screens.into_iter().flat_map(|(crtc, mode)| [(crtc, mode, false), (crtc, mode, true)]) {
         let (mut reference, mut stepped) = pair_at_nop(|builder| {
-            builder.set_model(CpcModel::Cpc6128);
+            builder.set_model(model_with(crtc));
             builder.set_crtc(crtc);
         });
         #[rustfmt::skip]

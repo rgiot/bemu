@@ -1403,7 +1403,7 @@ impl<V: VideoChips> Board<V> {
             printer.set_pin(PrinterPin::CLK, clk);
             printer.tick();
         }
-        self.video.watch_z80_acknowledge(&self.cpu);
+        self.video.watch_z80_acknowledge(stepping, &self.cpu);
         if self.ram_banking {
             self.pal.tick();
         }
@@ -1584,8 +1584,10 @@ impl<V: VideoChips> Board<V> {
     /// What the board does once a microsecond, on the CRTC's character clock: the printer, the
     /// tape and its recorder advance, the CRTC does its character, the CPC+'s ASIC its
     /// microsecond.
+    ///
+    /// True when the CPC+'s ASIC raised its raster interrupt on its Gate Array.
     #[inline(always)]
-    pub(super) fn microsecond(&mut self) {
+    pub(super) fn microsecond(&mut self) -> bool {
         let cards = self.sound_cards_fitted();
         let mut extra = if cards {
             self.expansion_sound()
@@ -1655,7 +1657,9 @@ impl<V: VideoChips> Board<V> {
             if raster {
                 self.video.raise_raster_interrupt();
             }
+            return raster;
         }
+        false
     }
 
     /// Manage the operations where CPU requests a write: its memory write or its output on

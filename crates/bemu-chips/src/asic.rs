@@ -10,6 +10,7 @@
 //! (OffseT, SNN, Zik).
 
 use bemu_base::chip::{Chip, PinsBuffer, ReadAddressChip, ReadDataChip};
+use bemu_base::shortcut::Shortcuts;
 
 use crate::memory::Bank;
 use crate::z80::{Z80Pin, Z80};
@@ -712,6 +713,21 @@ impl Asic {
     #[inline(always)]
     pub fn data_read(&self) -> Option<Option<usize>> {
         self.data_read
+    }
+
+    /// Whether the ASIC leaves the board alone but on the Z80's clocks and on its own
+    /// microsecond: no write to its register page waits for its clocks, it holds no I/O cycle
+    /// and has just let none go, and no DMA channel is at work on the line (which may take the
+    /// PSG, see [`Self::microsecond`]).
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline(always)]
+    pub fn shortcut_is_idle(&self, _permit: Shortcuts) -> bool {
+        self.page_write.is_none()
+            && self.io_hold_ticks == 0
+            && !self.holds_io()
+            && !self.io_hold_changed()
+            && self.dma_us.is_none()
     }
 
     /// A write to the register page waits for its clock (see [`Self::clock`]).
@@ -1605,6 +1621,43 @@ impl AsicVideo {
         }
     }
 
+    /// Whether a sprite is shown, or was written or read by the CPU (which may take the pixels
+    /// the ASIC reads): a pen of the screen may then have one in front of it.
+    #[inline(always)]
+    pub(crate) fn sprites_shown(&self) -> bool {
+        self.shown_magnification != [0; 16] || self.sprite_ram_accessed.is_some()
+    }
+
+    /// Whether something [`Self::pixel_tick`] counts is on its way: a write to the palette
+    /// shown or to a sprite's magnification, a CPU read of a sprite's pixels to the ASIC's own
+    /// read. False: a tick of the video changes nothing.
+    #[inline(always)]
+    pub(crate) fn on_its_way(&self) -> bool {
+        self.palette_due != [0; 32]
+            || self.magnification_due != [0; 16]
+            || self.sprite_read_due.is_some()
+    }
+
+    /// The registers without what only the pixels on their way read: the sprites' line as
+    /// drawn, the soft scroll's pens, the place of the byte displayed, the sprite reads the
+    /// CPU takes. (Two machines that ran the same program, one of which makes its picture a
+    /// character at a time, are then equal: see `ga40010::Ga::without_pixels`.)
+    pub(crate) fn without_pixels(&self) -> Self {
+        Self {
+            line_pens: Box::new([0; 1024]),
+            line: None,
+            scroll_ring: 0,
+            byte_x: 0,
+            byte_y: 0,
+            displayed: 0,
+            sprite_ram_accessed: None,
+            cpu_reading_sprite: None,
+            sprite_read_due: None,
+            lost: None,
+            ..self.clone()
+        }
+    }
+
     /// The sprite whose pixels the CPU accessed since the last call (then forgotten).
     pub(crate) fn take_sprite_ram_accessed(&mut self) -> Option<usize> {
         self.sprite_ram_accessed.take()
@@ -1621,8 +1674,28 @@ impl AsicVideo {
     /// the last read, 6 us after the first: that needs to know the next access, which the ASIC
     /// cannot (nor bemu, the pixel being out by then), so the first one takes it here.
     pub fn cpu_data_access(&mut self, sprite_read: Option<usize>) {
+        self.data_access(sprite_read, 0);
+    }
+
+    /// [`Self::cpu_data_access`], told `sooner` ticks of the video ([`Self::pixel_tick`])
+    /// before the one it follows on the ticks: by a board whose quiet quarters count the
+    /// access where they start, and may have left ticks of the picture to make.
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline(always)]
+    pub fn shortcut_cpu_data_access(
+        &mut self,
+        _permit: Shortcuts,
+        sprite_read: Option<usize>,
+        sooner: u8,
+    ) {
+        self.data_access(sprite_read, sooner);
+    }
+
+    #[inline(always)]
+    fn data_access(&mut self, sprite_read: Option<usize>, sooner: u8) {
         if let Some(sprite) = sprite_read.filter(|&s| self.cpu_reading_sprite != Some(s)) {
-            self.sprite_read_due = Some((sprite, SPRITE_READ_TAKEN_DELAY_TICKS + 1));
+            self.sprite_read_due = Some((sprite, SPRITE_READ_TAKEN_DELAY_TICKS + 1 + sooner));
         }
         self.cpu_reading_sprite = sprite_read;
     }

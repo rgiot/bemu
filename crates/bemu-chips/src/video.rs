@@ -487,11 +487,6 @@ pub trait VideoChips:
     /// bus (its CRTC pins are wired here, to the CRTC's).
     fn clock_ga(&mut self);
 
-    /// Whether the board can make the picture a character at a time and clock the Gate Array
-    /// without its pixels ([`Self::shortcut_clock_ga_without_pixels`], [`Self::shortcut_ga_character`]): the
-    /// CPCs with a Gate Array of their own. Not the ASICs, whose picture has more to it.
-    const CHARACTERS: bool = false;
-
     /// [`Self::clock_ga`] for a picture made a character at a time (see
     /// `ga40010::Ga::shortcut_tick_without_pixels`).
     /// `drive`: the Gate Array's output pins are written (the last period of an instruction).
@@ -586,6 +581,31 @@ pub trait VideoChips:
     #[inline]
     fn shortcut_ga_character(&mut self, _permit: Shortcuts, _bytes: (Option<u8>, Option<u8>)) {}
 
+    /// Whether the rest of the CPC+'s ASIC leaves a quarter of a microsecond to the short cuts
+    /// (see `asic::Asic::shortcut_is_idle`). The other boards have no such thing.
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline(always)]
+    fn shortcut_asic_is_idle(&self, _permit: Shortcuts) -> bool {
+        true
+    }
+
+    /// The CPC+'s ASIC counts the read of data the Z80 has on its pins, if any, as its Gate
+    /// Array's period for it comes (`asic::DATA_READ_PERIOD`, the first of the quarter that
+    /// starts): `sooner` ticks of its video before the tick that counts it on the ticks. The
+    /// other boards count none.
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline(always)]
+    fn shortcut_asic_data_read(&mut self, _permit: Shortcuts, _sooner: u8) {}
+
+    /// The CPC+'s ASIC looks at its Gate Array's interrupt request, `int_n` (see
+    /// [`Self::watch_z80_acknowledge`]), no acknowledge being under way.
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline(always)]
+    fn shortcut_watch_ga_interrupt(&mut self, _permit: Shortcuts, _int_n: bool) {}
+
     /// The chips' state as `Board::save_state` encodes it, less what only the pixels read
     /// (see `ga40010::Ga::without_pixels`): equal for two machines that ran the same program,
     /// one of them making its picture a character at a time.
@@ -619,7 +639,7 @@ pub trait VideoChips:
     /// The ASIC samples its Gate Array's interrupt request while the Z80 is not acknowledging
     /// one (see `asic::Asic::note_ga_interrupt`).
     #[inline]
-    fn watch_z80_acknowledge(&mut self, _cpu: &crate::z80::Z80) {}
+    fn watch_z80_acknowledge<S: Stepping>(&mut self, _stepping: S, _cpu: &crate::z80::Z80) {}
 
     /// The ASIC's PPI has driven the PSG's control and data pins: the ASIC keeps the address
     /// latched, for its DMA (see `asic::Asic::psg_address_latched`).
@@ -684,16 +704,16 @@ macro_rules! parts {
     };
 }
 
-/// The short cuts of a part whose picture is made a character at a time
-/// ([`VideoChips::CHARACTERS`]): its Gate Array's, with the CRTC's lines from the CRTC's pins.
+/// The short cuts of a part, whose picture is then made a character at a time: its Gate
+/// Array's, with the CRTC's lines from the CRTC's pins.
 ///
 /// `$sync`: the syncs the monitor gets, from the Gate Array's (an ASIC gates its VSYNC, see
 /// [`asic_sync`]). `$wire`: the wires inside the chip that a period of its Gate Array reads (the
-/// CPC+'s, see [`PlusAsic::wire_inside`]).
+/// CPC+'s, see [`wire_plus_inside`]). `$beam`: where the character the CRTC counted is for the
+/// CPC+'s sprites. `$read`: what the chip makes of a read of data by the Z80 (the CPC+'s, see
+/// [`shortcut_plus_data_read`]).
 macro_rules! picture_by_characters {
-    ($sync:ident, $wire:ident) => {
-        const CHARACTERS: bool = true;
-
+    ($sync:ident, $wire:ident, $beam:ident, $read:ident) => {
         // SHORTCUT: only at the precision of a NOP, never on the ticks.
         #[inline]
         fn shortcut_clock_ga_without_pixels(&mut self, permit: Shortcuts, drive: bool) {
@@ -703,12 +723,23 @@ macro_rules! picture_by_characters {
             ga.set_pin(GaPin::VSYNC, crtc.get_pin(CrtcPin::VS));
             ga.set_pin(GaPin::DISPEN, crtc.get_pin(CrtcPin::DE));
             ga.shortcut_tick_without_pixels(permit, drive);
+            // (as `clock_ga` on the ticks)
+            if self.ga.period() == crate::asic::DATA_READ_PERIOD {
+                $read(self, permit, 0);
+            }
+        }
+
+        // SHORTCUT: only at the precision of a NOP, never on the ticks.
+        #[inline(always)]
+        fn shortcut_asic_data_read(&mut self, permit: Shortcuts, sooner: u8) {
+            $read(self, permit, sooner);
         }
 
         // SHORTCUT: only at the precision of a NOP, never on the ticks.
         #[inline]
         fn shortcut_ga_character(&mut self, permit: Shortcuts, bytes: (Option<u8>, Option<u8>)) {
-            self.ga.shortcut_character(permit, bytes);
+            let beam = $beam(&self.crtc);
+            self.ga.shortcut_character(permit, bytes, beam);
         }
 
         // SHORTCUT: only at the precision of a NOP, never on the ticks.
@@ -726,6 +757,7 @@ macro_rules! picture_by_characters {
             character: Option<(Option<u8>, Option<u8>)>,
         ) -> ([(RgbLevels, Sync); 2], bool) {
             $wire(self);
+            let character = character.map(|bytes| (bytes, $beam(&self.crtc)));
             let (shown, int_n) = self.ga.shortcut_half(permit, first, character);
             (shown.map(|(levels, sync)| (levels, $sync(&self.crtc, sync))), int_n)
         }
@@ -795,6 +827,48 @@ fn gated_sync(crtc: &Crtc<Asic>, (hsync, vsync): (bool, bool)) -> Sync {
 /// No wire inside the chip that a period of the Gate Array reads.
 #[inline(always)]
 fn no_wire_inside<P>(_part: &mut P) {}
+
+/// Inside the CPC+'s ASIC: whether the CRTC's HSYNC ends with the line, for the Gate Array's
+/// interrupt (see `ga40010::PLUS_LINE_END_INTERRUPT_PERIODS`).
+#[inline(always)]
+fn wire_plus_inside(part: &mut PlusAsic) {
+    let with_line = part.crtc.hsync_ends_with_line();
+    if let Some(plus) = part.ga.plus_mut() {
+        plus.hsync_ends_with_line = with_line;
+    }
+}
+
+/// No chip of the board counts the Z80's reads of data.
+///
+/// SHORTCUT: only at the precision of a NOP, never on the ticks.
+#[inline(always)]
+fn shortcut_no_data_read<P>(_part: &mut P, _permit: Shortcuts, _sooner: u8) {}
+
+/// Inside the CPC+'s ASIC: a read of data by the Z80, on its pins as the ASIC last saw them,
+/// counts for the sprites (see `AsicVideo::cpu_data_access`), `sooner` ticks of its video
+/// before the tick that counts it on the ticks ([`VideoChips::clock_ga`]).
+///
+/// SHORTCUT: only at the precision of a NOP, never on the ticks.
+#[inline(always)]
+fn shortcut_plus_data_read(part: &mut PlusAsic, permit: Shortcuts, sooner: u8) {
+    if let (Some(sprite), Some(plus)) = (part.asic.data_read(), part.ga.plus_mut()) {
+        plus.video.shortcut_cpu_data_access(permit, sprite, sooner);
+    }
+}
+
+/// No sprite on the board: its characters are nowhere for them.
+#[inline(always)]
+fn no_beam<C: CrtcChip>(_crtc: &Crtc<C>) -> (u16, u16) {
+    (0, 0)
+}
+
+/// Where the character the CPC+'s CRTC counted is for the sprites: they are placed on its
+/// counters (see `AsicVideo::beam_position`).
+#[inline(always)]
+fn plus_beam(crtc: &Crtc<Asic>) -> (u16, u16) {
+    let c = crtc.counters();
+    AsicVideo::beam_position(c.hcc, false, c.vcc, c.vlc)
+}
 
 /// One period of a Gate Array of the schematic, its CRTC lines from the CRTC's pins.
 #[inline]
@@ -872,7 +946,7 @@ impl<K: GaKind, C: DiscreteCrtc> VideoChips for Discrete<K, C> {
     const IS_ASIC: bool = false;
     parts!();
 
-    picture_by_characters!(discrete_sync, no_wire_inside);
+    picture_by_characters!(discrete_sync, no_wire_inside, no_beam, shortcut_no_data_read);
 
     fn state_without_pixels(&self) -> Vec<u8> {
         postcard::to_allocvec(&(self.ga.without_pixels(), &self.crtc)).expect("encodes")
@@ -920,7 +994,7 @@ impl VideoChips for CostDownAsic {
     type PpiKind = crate::ppi::I8255;
     const IS_ASIC: bool = true;
     parts!();
-    picture_by_characters!(gated_sync, no_wire_inside);
+    picture_by_characters!(gated_sync, no_wire_inside, no_beam, shortcut_no_data_read);
 
     fn state_without_pixels(&self) -> Vec<u8> {
         postcard::to_allocvec(&(self.ga.without_pixels(), &self.crtc)).expect("encodes")
@@ -1015,13 +1089,32 @@ impl VideoChips for PlusAsic {
         self.ga.video_fetch()
     }
 
+    picture_by_characters!(gated_sync, wire_plus_inside, plus_beam, shortcut_plus_data_read);
+
+    // SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline(always)]
+    fn shortcut_asic_is_idle(&self, permit: Shortcuts) -> bool {
+        self.asic.shortcut_is_idle(permit)
+    }
+
+    // SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline(always)]
+    fn shortcut_watch_ga_interrupt(&mut self, _permit: Shortcuts, int_n: bool) {
+        self.asic.note_ga_interrupt(!int_n);
+    }
+
+    fn state_without_pixels(&self) -> Vec<u8> {
+        postcard::to_allocvec(&(self.ga.without_pixels(), &self.crtc, &self.asic)).expect("encodes")
+    }
+
+    fn described_without_pixels(&self) -> String {
+        format!("{:#?}\n{:#?}\n{:#?}", self.ga.without_pixels(), self.crtc, self.asic)
+    }
+
     #[inline]
     fn clock_ga(&mut self) {
         // (inside the ASIC: whether the CRTC's HSYNC ends with the line, for the interrupt)
-        let with_line = self.crtc.hsync_ends_with_line();
-        if let Some(plus) = self.ga.plus_mut() {
-            plus.hsync_ends_with_line = with_line;
-        }
+        wire_plus_inside(self);
         tick_ga(&mut self.ga, &self.crtc);
         // (inside the ASIC: the sprites are placed on the CRTC's counters, "Extra CPC Plus
         // Hardware Information")
@@ -1071,10 +1164,11 @@ impl VideoChips for PlusAsic {
     }
 
     #[inline]
-    fn watch_z80_acknowledge(&mut self, cpu: &crate::z80::Z80) {
+    fn watch_z80_acknowledge<S: Stepping>(&mut self, stepping: S, cpu: &crate::z80::Z80) {
         use crate::z80::Z80Pin;
         if cpu.get_pin(Z80Pin::Neg_M1) || cpu.get_pin(Z80Pin::Neg_IORQ) {
-            self.asic.note_ga_interrupt(!self.ga.get_pin(GaPin::Neg_INT));
+            // (the pin on the ticks; what it is driven from with the short cuts)
+            self.asic.note_ga_interrupt(!self.ga.ga_int_n(stepping));
         }
     }
 

@@ -226,6 +226,8 @@ pub trait PlusPart:
     const PLUS: bool;
     fn get(&self) -> Option<&PlusVideo>;
     fn get_mut(&mut self) -> Option<&mut PlusVideo>;
+    /// What only the pixels read, put to rest (see [`Ga::without_pixels`]).
+    fn without_pixels(&mut self) {}
 }
 
 impl PlusPart for () {
@@ -249,6 +251,14 @@ impl PlusPart for PlusVideo {
     #[inline]
     fn get_mut(&mut self) -> Option<&mut PlusVideo> {
         Some(self)
+    }
+    fn without_pixels(&mut self) {
+        *self = PlusVideo {
+            video: self.video.without_pixels(),
+            hsync_ends_with_line: self.hsync_ends_with_line,
+            interrupt_wait: self.interrupt_wait,
+            ..PlusVideo::default()
+        };
     }
 }
 
@@ -313,6 +323,21 @@ pub struct PlusVideo {
     /// [`PLUS_LINE_END_INTERRUPT_PERIODS`]).
     #[serde(default)]
     interrupt_wait: u8,
+    /// Where each pen of the characters given is for the sprites (see
+    /// [`Ga::shortcut_character`]): beside `Characters::pens`, for a picture made a character
+    /// at a time.
+    #[serde(skip)]
+    beams: Beams,
+}
+
+/// The sprite position of each pen of `Characters::pens`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Beams([(u16, u16); 64]);
+
+impl Default for Beams {
+    fn default() -> Self {
+        Beams([(0, 0); 64])
+    }
 }
 
 /// FITTED, NOT FROM THE SCHEMATIC: on the CPC+ an HSYNC that ends on the line's last character
@@ -369,6 +394,71 @@ impl PlusVideo {
             }
         }
         self.shown = (!black).then_some(self.ring[ago(PLUS_PEN_TICKS)].0);
+    }
+
+    /// The start of [`Self::tick`] for a picture made a character at a time, before the
+    /// period's pen takes its colour ([`Self::shortcut_entry`]): the writes on their way to
+    /// the palette and to the sprites' magnifications, and a CPU access on its way to the
+    /// ASIC's sprite read, are a tick nearer. The pens were through the soft scroll and the
+    /// extended border as their character was given ([`Self::shortcut_character`]).
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline(always)]
+    fn shortcut_tick(&mut self, _permit: Shortcuts) {
+        self.video.pixel_tick();
+    }
+
+    /// The 16 pens of a character (`BORDER_PEN` where its byte is border) as the ASIC takes
+    /// them: the screen's pen through the soft scroll, or the border (the extended one too),
+    /// with the registers of now for the whole character (a scroll written while a line is
+    /// displayed is seen from the next character given on). `at`: the sprite position of the
+    /// first one, kept for each in `beams` from the place `start` of the pens' ring.
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline]
+    fn shortcut_character(
+        &mut self,
+        _permit: Shortcuts,
+        pens: &mut [u8; 16],
+        start: usize,
+        at: (u16, u16),
+    ) {
+        let video = &mut self.video;
+        let (x, y) = at;
+        for (tick, pen) in pens.iter_mut().enumerate() {
+            let display = *pen & !SAME_PIXEL != BORDER_PEN;
+            // (the screen's pen under the border too: the soft scroll delays it)
+            let screen = video.scroll(if display { *pen & 15 } else { 0 });
+            let extended = video.extended_border(display);
+            *pen = if !display || extended { BORDER_PEN } else { screen };
+            self.beams.0[(start + tick) & 63] = (x.wrapping_add(tick as u16) & 0x3ff, y);
+        }
+    }
+
+    /// The palette entry of a `pen` of the characters given (a screen's pen or `BORDER_PEN`)
+    /// as it is taken, from the place `at` of the pens' ring: the sprite in front of a screen's
+    /// pixel, with the sprites as they are now, on the tick the ASIC chooses it on
+    /// ([`PLUS_SPRITE_LEAD_TICKS`] before the colour goes out). A sprite written just before
+    /// loses the pixels the ASIC was reading, as in [`Self::tick`].
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline(always)]
+    fn shortcut_entry(&mut self, _permit: Shortcuts, pen: u8, at: usize) -> u8 {
+        let video = &mut self.video;
+        let (x, y) = self.beams.0[at & 63];
+        let screen = pen != NO_PEN && pen & 31 != BORDER_PEN;
+        if let Some(written) = video.take_sprite_ram_accessed() {
+            if screen {
+                video.sprite_read_lost(written, x.wrapping_add(1) & 0x3ff, y);
+            }
+        }
+        if !screen {
+            return BORDER_PEN;
+        }
+        match video.sprite_pen_at(x, y) {
+            0 => pen & 15,
+            sprite => 16 + sprite,
+        }
     }
 }
 
@@ -951,6 +1041,10 @@ const RESET_BORDER: u8 = 0x10;
 const MODE_SHIFTS: [usize; 4] = [2, 1, 0, 2];
 const BORDER_PEN: u8 = 16;
 const SAME_PIXEL: u8 = 0x80;
+/// FITTED, to the picture of the ticks: the ticks the CPC+'s characters are given sooner than
+/// [`CHARACTER_TICKS`] says, in every mode (its pixels are a tick sooner than the 40010's, and
+/// its mode 2 where its other modes are: see [`PLUS_PEN_TICKS`] and `Ga::clock_pixels`).
+const PLUS_CHARACTER_SOONER: usize = 1;
 
 /// The pens of the characters a board gave [`Ga::shortcut_character`], on their way to the RGB pins:
 /// one per tick, `at` the next to take its colour (from the inks as they are on that tick, as
@@ -1438,8 +1532,14 @@ impl<V: GaKind> Ga<V> {
     fn clock_with<S: Stepping>(&mut self, stepping: S) {
         const { assert!(V::COLOUR_TICKS < COLOUR_RING && V::HSYNC_BLACK_TICKS < 32) };
         let cpu = self.inputs();
-        // (/244E as driven with the last period: the 74LS244 the board put on the bus by it)
-        if !self.get_pin(GaPin::Neg_244E) {
+        // (/244E as driven with the last period: the 74LS244 the board put on the bus by it;
+        // with the short cuts, which do not write the pin on every period, as that period
+        // would have driven it)
+        let e244 = match stepping.shortcuts() {
+            None => !self.get_pin(GaPin::Neg_244E),
+            Some(_) => self.s(2) && self.s(3) && !Inputs(self.pins.0).iorq_n(),
+        };
+        if e244 {
             if let Some(plus) = self.plus.get() {
                 // the CPC+: the ASIC answers an IN from the Gate Array's port, and takes its
                 // value as a write (see `AsicVideo::bus_value`): inside the chip
@@ -1509,11 +1609,16 @@ impl<V: GaKind> Ga<V> {
         let black = out.is_black::<V>();
         let colour = match stepping.shortcuts() {
             None => (out.colours >> (8 * V::COLOUR_TICKS)) as u8,
-            Some(permit) => self.shortcut_colour_of_period(permit),
+            Some(permit) => self.shortcut_colour_of_period(permit, true),
         };
-        self.out.shown = Self::shown_of(colour, black);
+        let shown = Self::shown_of(colour, black);
+        self.out.shown = shown;
         if let Some(plus) = self.plus.get_mut() {
-            plus.tick(black);
+            match stepping.shortcuts() {
+                None => plus.tick(black),
+                // (its tick was made before the colour, see `shortcut_colour_of_period`)
+                Some(_) => plus.shown = shown,
+            }
         }
     }
 
@@ -2232,7 +2337,6 @@ impl<V: GaKind> Ga<V> {
     ///
     /// SHORTCUT: only at the precision of a NOP, never on the ticks.
     pub fn shortcut_tick_without_pixels(&mut self, permit: Shortcuts, drive: bool) {
-        debug_assert!(!<V::Plus as PlusPart>::PLUS, "the CPC+ makes its picture in its ASIC");
         // (a mode taken inside the display: the only event of the chip's logic the characters
         // given have to hear of. To be read where the monitor's HSYNC ends, once the chip is
         // no longer clocked on every tick.)
@@ -2253,12 +2357,22 @@ impl<V: GaKind> Ga<V> {
     ///
     /// SHORTCUT: only at the precision of a NOP, never on the ticks.
     #[inline(always)]
-    fn shortcut_colour_of_period(&mut self, _permit: Shortcuts) -> u8 {
+    fn shortcut_colour_of_period(&mut self, permit: Shortcuts, plus_tick: bool) -> u8 {
+        // (the CPC+: its video's tick first, as on the ticks; `plus_tick` false where nothing
+        // is on its way in it, see `AsicVideo::on_its_way`)
+        if plus_tick {
+            if let Some(plus) = self.plus.get_mut() {
+                plus.shortcut_tick(permit);
+            }
+        }
         let characters = &mut self.characters;
         let at = usize::from(characters.at & 63);
         characters.at = characters.at.wrapping_add(1);
         let pen = std::mem::replace(&mut characters.pens[at], NO_PEN);
-        if pen == NO_PEN {
+        if let Some(plus) = self.plus.get_mut() {
+            // (the CPC+: a palette entry, which its video colours as it goes out)
+            characters.colour = plus.shortcut_entry(permit, pen, at);
+        } else if pen == NO_PEN {
             // (no character given for this period: the chip was just powered, or its picture
             // was made on the ticks until now)
             characters.colour = self.border;
@@ -2276,8 +2390,15 @@ impl<V: GaKind> Ga<V> {
             self.inks_late = self.inks;
         }
         characters.colours = characters.colours << 8 | u128::from(characters.colour);
-        (characters.colours >> (8 * INK_TICKS)) as u8
+        (characters.colours >> (8 * Self::SHORTCUT_INK_TICKS)) as u8
     }
+
+    /// The ticks from a pen of the characters given taking its colour to that colour on the
+    /// RGB pins: [`INK_TICKS`]; on the CPC+, whose pens take the sprite in front of them then,
+    /// [`PLUS_SPRITE_LEAD_TICKS`] (its characters are given as many ticks later, see
+    /// [`Self::shortcut_character`]).
+    const SHORTCUT_INK_TICKS: usize =
+        if <V::Plus as PlusPart>::PLUS { PLUS_SPRITE_LEAD_TICKS } else { INK_TICKS };
 
     /// Whether a period leaves the chip's sync and interrupt outputs as they are, with `hsync`
     /// and `vsync` on its pins: the two are the levels it had, each has gone through the
@@ -2300,9 +2421,12 @@ impl<V: GaKind> Ga<V> {
         } else {
             self.hcount == 0
         };
+        // (the CPC+: no interrupt waits for its line's end)
+        let waits = self.plus.get().is_some_and(|plus| plus.interrupt_wait > 0);
         (hsync == p.hsync())
             & (vsync == p.vsync())
             & p.iorq_n()
+            & !waits
             & !self.int_ack
             & !self.irq_reset
             & !self.vsync_rose
@@ -2341,7 +2465,7 @@ impl<V: GaKind> Ga<V> {
     /// SHORTCUT: only at the precision of a NOP, never on the ticks.
     #[inline(always)]
     pub fn shortcut_half(&mut self, permit: Shortcuts, first: bool,
-        character: Option<(Option<u8>, Option<u8>)>,
+        character: Option<((Option<u8>, Option<u8>), (u16, u16))>,
     ) -> ([(RgbLevels, (bool, bool)); 2], bool) {
         // (/PHI rises on the second period of a quarter; CCLK falls on period 10)
         const {
@@ -2354,7 +2478,7 @@ impl<V: GaKind> Ga<V> {
                 period += 1;
             }
         };
-        debug_assert!(!<V::Plus as PlusPart>::PLUS && !self.settles_whole());
+        debug_assert!(!self.settles_whole());
         debug_assert_eq!(self.period % 4, if first { 1 } else { 3 });
         debug_assert_eq!(self.clocks, Self::CLOCKS[usize::from(self.period)]);
         let p = self.inputs();
@@ -2363,8 +2487,8 @@ impl<V: GaKind> Ga<V> {
             self.shortcut_tick_without_pixels(permit, false);
             let between = (self.rgb_levels(), self.monitor_sync());
             let int_n = self.int_pin_n();
-            if let Some(bytes) = character {
-                self.shortcut_character(permit, bytes);
+            if let Some((bytes, beam)) = character {
+                self.shortcut_character(permit, bytes, beam);
             }
             self.shortcut_tick_without_pixels(permit, false);
             return ([before, between], int_n);
@@ -2389,15 +2513,39 @@ impl<V: GaKind> Ga<V> {
         let black = self.is_black();
         let sync = self.monitor_sync();
         let before = (self.rgb_levels(), sync);
-        let colour = self.shortcut_colour_of_period(permit);
-        self.out.shown = Self::shown_of(colour, black);
+        let colour = self.shortcut_colour_of_period(permit, true);
+        self.shortcut_show(permit, Self::shown_of(colour, black));
         let between = (self.rgb_levels(), sync);
-        if let Some(bytes) = character {
-            self.shortcut_character(permit, bytes);
+        if let Some((bytes, beam)) = character {
+            self.shortcut_character(permit, bytes, beam);
         }
-        let colour = self.shortcut_colour_of_period(permit);
-        self.out.shown = Self::shown_of(colour, black);
+        let colour = self.shortcut_colour_of_period(permit, true);
+        self.shortcut_show(permit, Self::shown_of(colour, black));
         ([before, between], self.int_pin_n())
+    }
+
+    /// What goes out from this period on (`None`: black), the period's colour once made. The
+    /// CPC+: a palette entry.
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline(always)]
+    fn shortcut_show(&mut self, _permit: Shortcuts, shown: Option<u8>) {
+        self.out.shown = shown;
+        if let Some(plus) = self.plus.get_mut() {
+            plus.shown = shown;
+        }
+    }
+
+    /// The levels on the RGB pins for what goes out: [`Self::levels_of`], and on the CPC+ the
+    /// colour its palette shows the entry with now.
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline(always)]
+    fn shortcut_levels(&self, _permit: Shortcuts, shown: Option<u8>) -> RgbLevels {
+        match (shown, self.plus.get()) {
+            (Some(entry), Some(plus)) => plus.video.rgb(usize::from(entry & 31)),
+            _ => Self::levels_of(shown),
+        }
     }
 
     /// Two periods of a chip that [`Self::shortcut_is_steady`], nothing of it looked at
@@ -2413,7 +2561,7 @@ impl<V: GaKind> Ga<V> {
     /// SHORTCUT: only at the precision of a NOP, never on the ticks.
     #[inline(always)]
     pub fn shortcut_steady_half(&mut self, permit: Shortcuts, first: bool) {
-        debug_assert!(!<V::Plus as PlusPart>::PLUS && !self.settles_whole());
+        debug_assert!(!self.settles_whole());
         debug_assert_eq!(self.period % 4, if first { 1 } else { 3 });
         if first && self.period == 9 {
             let p = self.inputs();
@@ -2459,23 +2607,35 @@ impl<V: GaKind> Ga<V> {
         // (one level while the chip is steady)
         let black = self.is_black();
         let mut shown = self.out.shown;
+        // (the CPC+: a write on its way to the palette, or a CPU access to the ASIC's sprite
+        // read, lands on one of these ticks)
+        let lands = self.plus.get().is_some_and(|plus| plus.video.on_its_way());
+        if lands {
+            for slot in &mut row[..periods] {
+                *slot = self.shortcut_levels(permit, shown);
+                let colour = self.shortcut_colour_of_period(permit, true);
+                shown = Self::shown_of(colour, black);
+                self.shortcut_show(permit, shown);
+            }
+            return (false, self.monitor_sync());
+        }
         if let Some(colour) = self.shortcut_one_colour(permit, periods) {
             let now = Self::shown_of(colour, black);
-            self.out.shown = now;
+            self.shortcut_show(permit, now);
             if now == shown {
-                row[0] = Self::levels_of(now);
+                row[0] = self.shortcut_levels(permit, now);
                 return (true, self.monitor_sync());
             }
-            row[0] = Self::levels_of(shown);
-            row[1..periods].fill(Self::levels_of(now));
+            row[0] = self.shortcut_levels(permit, shown);
+            row[1..periods].fill(self.shortcut_levels(permit, now));
             return (false, self.monitor_sync());
         }
         for slot in &mut row[..periods] {
-            *slot = Self::levels_of(shown);
-            let colour = self.shortcut_colour_of_period(permit);
+            *slot = self.shortcut_levels(permit, shown);
+            let colour = self.shortcut_colour_of_period(permit, false);
             shown = Self::shown_of(colour, black);
         }
-        self.out.shown = shown;
+        self.shortcut_show(permit, shown);
         (false, self.monitor_sync())
     }
 
@@ -2491,6 +2651,10 @@ impl<V: GaKind> Ga<V> {
         const ONES: u128 = u128::from_ne_bytes([1; 16]);
         // (an ink written a period ago has not reached the colours: a period at a time)
         if V::INKS_LATE && self.inks_late != self.inks {
+            return None;
+        }
+        // (the CPC+: a sprite may be in front of any of them)
+        if self.plus.get().is_some_and(|plus| plus.video.sprites_shown()) {
             return None;
         }
         let characters = &mut self.characters;
@@ -2511,7 +2675,9 @@ impl<V: GaKind> Ga<V> {
         if (ahead ^ ONES * u128::from(first)) & (ONES * u128::from(!SAME_PIXEL)) & wanted != 0 {
             return None;
         }
-        let colour = if first == NO_PEN || first & !SAME_PIXEL == BORDER_PEN {
+        let colour = if <V::Plus as PlusPart>::PLUS {
+            if first == NO_PEN { BORDER_PEN } else { first & 31 }
+        } else if first == NO_PEN || first & !SAME_PIXEL == BORDER_PEN {
             self.border
         } else {
             self.inks[usize::from(first & 15)]
@@ -2522,9 +2688,9 @@ impl<V: GaKind> Ga<V> {
             return None;
         }
         // (the colours on their way to the pins: the same one)
-        const ON_THEIR_WAY: u128 = (1 << (8 * INK_TICKS)) - 1;
+        let on_their_way = (1u128 << (8 * Self::SHORTCUT_INK_TICKS)) - 1;
         let one = ONES * u128::from(colour);
-        if (characters.colours ^ one) & ON_THEIR_WAY != 0 {
+        if (characters.colours ^ one) & on_their_way != 0 {
             return None;
         }
         let taken = (ahead | wanted).to_le_bytes();
@@ -2602,6 +2768,7 @@ impl<V: GaKind> Ga<V> {
         chip.out.fetch = None;
         chip.out.shown = None;
         chip.characters = Characters::default();
+        chip.plus.without_pixels();
         // (the bus on the RAM's side, and the /CAS pin)
         let pixels = 0xff * GaPin::D0 as u64 | GaPin::Neg_CAS as u64;
         chip.pins.0 &= !pixels;
@@ -2615,7 +2782,16 @@ impl<V: GaKind> Ga<V> {
     /// shows. Its 16 ticks of pens take their colours from [`CHARACTER_TICKS`] later on.
     ///
     /// SHORTCUT: only at the precision of a NOP, never on the ticks.
-    pub fn shortcut_character(&mut self, _permit: Shortcuts, bytes: (Option<u8>, Option<u8>)) {
+    ///
+    /// `beam`: where the character's first pixel is for the CPC+'s sprites (see
+    /// `AsicVideo::beam_position`); its pens are then the palette entries its video shows (see
+    /// [`PlusVideo::shortcut_character`]).
+    pub fn shortcut_character(
+        &mut self,
+        permit: Shortcuts,
+        bytes: (Option<u8>, Option<u8>),
+        beam: (u16, u16),
+    ) {
         let mode = usize::from(self.shown_mode & 3);
         // (a pixel lasts 4 ticks in modes 0 and 3, 2 in mode 1, 1 in mode 2: the shift register
         // moves once per pixel)
@@ -2625,7 +2801,14 @@ impl<V: GaKind> Ga<V> {
         let inside = usize::from(mode != 2);
         // (the chip's own path shows mode 2 a tick sooner than the others, its border too: the
         // video control reads the mode, see `CONTROL`)
-        let start = usize::from(self.characters.at) + CHARACTER_TICKS - usize::from(mode == 2);
+        let start = usize::from(self.characters.at) + CHARACTER_TICKS
+            - if <V::Plus as PlusPart>::PLUS {
+                PLUS_CHARACTER_SOONER
+            } else {
+                usize::from(mode == 2)
+            }
+            // (the pens take their colour as many ticks later as it takes less to go out)
+            + (INK_TICKS - Self::SHORTCUT_INK_TICKS);
         // (the tick mode 2 was sooner by, when the mode is another one now: the pixel before it
         // lasts until this character)
         let pens = &mut self.characters.pens;
@@ -2633,13 +2816,20 @@ impl<V: GaKind> Ga<V> {
         if pens[before] == NO_PEN && pens[last] != NO_PEN {
             pens[before] = pens[last] | SAME_PIXEL;
         }
-        for tick in 0..16usize {
+        let mut given = [0; 16];
+        for (tick, slot) in given.iter_mut().enumerate() {
             let pen = match if tick < 8 { bytes.0 } else { bytes.1 } {
                 Some(byte) => PENS[mode][usize::from(byte << ((tick & 7) >> shift))],
                 None => BORDER_PEN,
             };
             let same_pixel = if tick & inside != 0 { SAME_PIXEL } else { 0 };
-            self.characters.pens[(start + tick) & 63] = pen | same_pixel;
+            *slot = pen | same_pixel;
+        }
+        if let Some(plus) = self.plus.get_mut() {
+            plus.shortcut_character(permit, &mut given, start, beam);
+        }
+        for (tick, pen) in given.into_iter().enumerate() {
+            self.characters.pens[(start + tick) & 63] = pen;
         }
         // (kept for a mode taken while these pens are on their way)
         let next = usize::from(self.characters.next);
@@ -2658,6 +2848,11 @@ impl<V: GaKind> Ga<V> {
     /// SHORTCUT: only at the precision of a NOP, never on the ticks.
     #[cold]
     fn shortcut_mode_taken(&mut self, _permit: Shortcuts) {
+        if <V::Plus as PlusPart>::PLUS {
+            // (the CPC+'s pens are what its video made of them: the mode is the next
+            // character's)
+            return;
+        }
         let mode = usize::from(self.shown_mode & 3);
         let at = usize::from(self.characters.at);
         let mut changed_at = None;

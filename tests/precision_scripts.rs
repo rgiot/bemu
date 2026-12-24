@@ -126,12 +126,8 @@ fn side_by_side(script: Script, auto: bool) -> Option<Shown> {
         }
     }
     let board = shortcuts.motherboard();
-    if board.picture_by_characters() {
-        let share = board.quarters_run() as f64 / board.t_state_counter().value() as f64;
-        assert!(share > 0.99, "{name}: {share} of the T-states took the short cuts");
-    } else {
-        assert_eq!(board.quarters_run(), 0, "{name}: an ASIC keeps the board on the ticks");
-    }
+    let share = board.quarters_run() as f64 / board.t_state_counter().value() as f64;
+    assert!(share > 0.99, "{name}: {share} of the T-states took the short cuts");
     assert_eq!(reference.motherboard().quarters_run(), 0, "{name}: the reference is on the ticks");
     let last = shortcuts.last_frame().expect("a picture");
     shown.colours = last.pixels().collect::<std::collections::HashSet<_>>().len();
@@ -229,8 +225,7 @@ demos_shown_alike! {
     /// line: the mode is taken in the middle of a displayed byte (`Ga::shortcut_mode_taken`).
     camembert_meeting_4_is_shown_alike: "camenbert4" in "camenbert4" from "camenbert4.dsk";
     checkmate_is_shown_alike: "checkmate" in "checkmate" from "checkmate.dsk";
-    /// A CPC+: its ASIC makes the whole picture on every tick, and the board stays on the
-    /// ticks at every precision.
+    /// A CPC+: its ASIC is given the pens a character at a time (soft scroll, sprites, split).
     the_crtc_3_demo_is_shown_alike: "crtc3" in "crtc3" from "crtc3.cpr";
     dream_end_is_shown_alike: "dreamend" in "dreamend" from "dreamend.dsk";
     /// Two modes on a line: an HSYNC in the middle of the display takes the second one.
