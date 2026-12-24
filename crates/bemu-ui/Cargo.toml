@@ -28,9 +28,11 @@ bemu-ext-nova = { path = "../bemu-ext-nova", optional = true }
 bemu-ext-multiface = { path = "../bemu-ext-multiface", optional = true }
 bemu-ext-booster = { path = "../bemu-ext-booster", optional = true }
 bemu-ext-dandanator = { path = "../bemu-ext-dandanator", optional = true }
+bemu-ext-c4cpc = { path = "../bemu-ext-c4cpc", optional = true }
+bemu-ext-picogx = { path = "../bemu-ext-picogx", optional = true }
 bemu-ext-willy = { path = "../bemu-ext-willy", optional = true }
-egui = { version = "0.37", features = ["default_fonts"] }
-egui-wgpu = { version = "0.37", default-features = false }
+egui = { version = "0.38.1", features = ["default_fonts"] }
+egui-wgpu = { version = "0.38.1", default-features = false }
 # the debugger's views: disassembly with NOP costs, the call stack, the CRTC's checks (without its
 # debug adapter: the views only)
 cpclib-dap = { path = "../../../rust.cpcdemotools/cpclib-dap", default-features = false }
@@ -40,6 +42,8 @@ cpclib-amstrad-database = { path = "../../../rust.cpcdemotools/cpclib-amstrad-da
 image = "0.23.14"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# the windows docked beside the picture: tabs, rows and columns, dragged by the user
+egui_tiles = "0.19"
 # Help > Third-party licences: the inventory, gzipped by build.rs
 flate2 = "1"
 
@@ -70,8 +74,16 @@ ext-nova = ["dep:bemu-ext-nova"]
 ext-multiface = ["dep:bemu-ext-multiface"]
 ext-booster = ["dep:bemu-ext-booster"]
 ext-dandanator = ["dep:bemu-ext-dandanator"]
+ext-c4cpc = ["dep:bemu-ext-c4cpc", "bemu-commands/ext-c4cpc"]
+ext-picogx = ["dep:bemu-ext-picogx", "bemu-commands/ext-picogx"]
 ext-willy = ["dep:bemu-ext-willy", "bemu-core/ext-willy"]
 # open / save / folder questions asked by the system's file dialogs (rfd), not the egui browser
 native-dialogs = ["dep:rfd"]
 # the windows of the online catalogues
 databases = ["dep:cpclib-amstrad-database", "bemu-commands/databases"]
+# the Assembler window (not in a web page)
+assembler = ["bemu-commands/assembler"]
+
+[dev-dependencies]
+# the certificates of the system for the online gallery (as the program: the root crate's features)
+ureq = { version = "2.12", default-features = false, features = ["tls", "native-certs"] }

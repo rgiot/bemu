@@ -57,6 +57,33 @@ impl Cartridge {
         Ok(Self { pages, chunks })
     }
 
+    /// A cartridge as the bytes of its ROM, page after page (`.bin`).
+    pub fn from_rom(bytes: &[u8]) -> Result<Self, String> {
+        if bytes.is_empty() {
+            return Err("an empty cartridge".to_owned());
+        }
+        let pages = bytes.chunks(0x4000).map(|page| Box::new(Bank::from_bytes(page))).collect();
+        Ok(Self { pages, chunks: Vec::new() })
+    }
+
+    /// The cartridge copied to a cartridge of 512K of RAM: what it leaves of it is erased, where
+    /// a smaller EPROM would show its pages again.
+    pub fn in_ram(mut self) -> Self {
+        self.pages.resize_with(32, || Box::new(Bank::from_bytes(&[])));
+        self
+    }
+
+    /// `bytes` written from `address` (page * &4000 + offset) of a cartridge whose memory is RAM;
+    /// what goes past its end is lost.
+    pub fn write(&mut self, address: u32, bytes: &[u8]) {
+        use crate::memory::Writeable;
+        for (address, &byte) in (address as usize..).zip(bytes) {
+            if let Some(page) = self.pages.get_mut(address >> 14) {
+                page.write((address & 0x3fff) as u16, byte);
+            }
+        }
+    }
+
     /// A cartridge image, or the first one (or `entry`) of a zip archive.
     pub fn from_bytes(bytes: &[u8], name: &str, entry: Option<&str>) -> Result<Self, String> {
         if bytes.starts_with(b"PK\x03\x04") {

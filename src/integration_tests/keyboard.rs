@@ -15,9 +15,9 @@ fn the_french_roms_are_fitted_on_a_6128() {
     assert_eq!(rom(&machine), b'a', "the French OS: the UK Q key types a");
     assert!(machine.set_keyboard_layout(KeyboardLayout::Uk).is_ok());
     assert_eq!(rom(&machine), b'q');
-    // (sold in English only)
-    machine.set_model(CpcModel::Cpc664);
-    assert!(machine.set_keyboard_layout(KeyboardLayout::French).is_err());
+    machine.set_model(CpcModel::Cpc464);
+    // (there are French ROMs of a 464, no Spanish ones)
+    assert!(machine.set_keyboard_layout(KeyboardLayout::Spanish).is_err());
     assert_eq!(machine.keyboard_layout(), KeyboardLayout::Uk);
 }
 

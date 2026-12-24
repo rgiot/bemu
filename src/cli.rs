@@ -4,7 +4,8 @@ use bemu::crtc::CrtcType;
 use bemu::display::DisplayMode;
 use bemu::input::{HostLayout, KeyboardMapping};
 use bemu::motherboard::CpcModel;
-use clap::{Parser, ValueEnum};
+use clap::parser::ValueSource;
+use clap::{CommandFactory, FromArgMatches, Parser, ValueEnum};
 
 /// The window backend, `--frontend`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
@@ -95,7 +96,7 @@ pub struct Args {
     list_roms: bool,
 
     /// A disc in drive A: a DSK or HFE image, a zip archive (its first DSK/HFE) or
-    /// `archive.zip#name.dsk` (that file of the archive). It goes in side A up; F5 flips it in a
+    /// `archive.zip#name.dsk` (that file of the archive). It goes in side A up; right Alt+F1 flips it in a
     /// 3" drive.
     #[arg(long = "dsk", value_name = "PATH", help_heading = MEDIA)]
     pub dsk_a: Option<String>,
@@ -106,7 +107,7 @@ pub struct Args {
     #[arg(long, value_name = "PATH", help_heading = MEDIA)]
     pub cart: Option<String>,
 
-    /// A disc in drive B (as --dsk; Shift+F5 flips it).
+    /// A disc in drive B (as --dsk; right Alt+Shift+F1 flips it).
     #[arg(long, value_name = "PATH", help_heading = MEDIA)]
     pub dsk_b: Option<String>,
 
@@ -116,7 +117,7 @@ pub struct Args {
     #[arg(long, help_heading = MEDIA)]
     pub save_discs: bool,
 
-    /// Drive A: 3 (a 3" drive, one head: the side read is the side put up, F5 turns the disc
+    /// Drive A: 3 (a 3" drive, one head: the side read is the side put up, right Alt+F1 turns the disc
     /// over) or 3.5 (a double-sided 3.5" drive: the FDC selects the side, 80 tracks).
     #[arg(long, value_name = "3|3.5", default_value = "3", help_heading = MEDIA)]
     pub drive_a: bemu::fdc::DriveKind,
@@ -202,7 +203,7 @@ pub struct Args {
     #[arg(long, help_heading = RUN)]
     pub mute: bool,
 
-    /// The window starts at full speed (F10 toggles it).
+    /// The window starts at full speed (right Alt+F4 toggles it).
     #[arg(long, help_heading = RUN)]
     pub turbo: bool,
 
@@ -215,7 +216,7 @@ pub struct Args {
     #[arg(long, value_name = "auto|ga|nop", value_parser = parse_precision, help_heading = RUN)]
     pub precision: Option<bemu::motherboard::Precision>,
 
-    /// How the host's keys press the CPC's, as VICE's mappings (F12 switches them in the
+    /// How the host's keys press the CPC's, as VICE's mappings (right Alt+K switches them in the
     /// window): symbolic, a key types the character it types on the host (whatever the host's
     /// and the CPC's languages), for typing; positional, a key presses the CPC key at its place
     /// (the CPC's own rows: = is ^, [ is @, ' is ;), for games.
@@ -230,7 +231,7 @@ pub struct Args {
     pub host_keyboard_layout: Option<HostLayout>,
 
     /// The window's backend: winit is a window the GPU draws, the CRT included, with nothing read
-    /// back (the default build; --no-default-features drops it); F11 (or Ctrl+Cmd+F) toggles its
+    /// back (the default build; --no-default-features drops it); right Alt+Enter (or Ctrl+Cmd+F) toggles its
     /// fullscreen, which minifb has none of.
     #[arg(long, value_enum, default_value_t = DEFAULT_FRONTEND, help_heading = RUN)]
     pub frontend: FrontendKind,
@@ -294,7 +295,7 @@ pub struct Args {
     pub symbols: Vec<String>,
 
     /// How the picture is rendered, in the window, the recording and the screenshots (raw: the
-    /// monitor's ideal picture; the others CRT approximations). F9 cycles them in the window.
+    /// monitor's ideal picture; the others CRT approximations). right Alt+F2 cycles them in the window.
     /// The window shows a ctm by default, the headless runs the raw picture.
     #[arg(long, value_name = DisplayMode::NAMES, help_heading = DISPLAY)]
     display: Option<DisplayMode>,
@@ -332,7 +333,7 @@ pub struct Args {
     pub vhold: i8,
 
     /// Draws where the CPU wrote to the CRTC and the Gate Array, on the screenshots and in the
-    /// window (F6 shows or hides it there).
+    /// window (right Alt+F6 shows or hides it there).
     ///
     /// A short bar where the beam was: CRTC R0-R9 cyan, R12/R13 orange, other registers white,
     /// register selects grey, inks yellow (pen selects dark yellow), mode/ROMs magenta, RAM green.
@@ -340,7 +341,7 @@ pub struct Args {
     pub overlay: bool,
 
     /// The window without its menu bar (Tools > Show menu bar, or the command palette,
-    /// Ctrl+Shift+P, shows it again).
+    /// right Alt+P, shows it again).
     #[arg(long, help_heading = DISPLAY)]
     pub no_menu: bool,
 
@@ -421,7 +422,7 @@ pub struct Args {
     pub albireo: Option<String>,
 
     /// Romantic Robot's Multiface II: with the ROM bemu comes with, or FILE.rom (a dump of its 8K
-    /// program). Its buttons: Machine > Expansions > Multiface II > Window (Stop: Shift+F8).
+    /// program). Its buttons: Machine > Expansions > Multiface II > Window (Stop: right Alt+Shift+F8).
     #[arg(long, value_name = "FILE.rom", num_args = 0..=1, default_missing_value = "", help_heading = EXPANSIONS)]
     pub multiface2: Option<String>,
 
@@ -475,6 +476,22 @@ pub struct Args {
     #[arg(long, value_name = "ADDR", requires = "willy_s2p", help_heading = EXPANSIONS)]
     pub willy_s2p_at: Option<String>,
 
+    /// A C4CPC in the cartridge slot (the machine is a 6128+ unless --model names another CPC+):
+    /// the folder is its micro SD card, its cartridges in _C4CPC/0 to _C4CPC/F.
+    #[arg(long, value_name = "FOLDER", conflicts_with = "cart", help_heading = EXPANSIONS)]
+    pub c4cpc: Option<String>,
+
+    /// The slot the C4CPC's four switches choose, 0 to F (F, where its menu is, or else the first
+    /// slot filled).
+    #[arg(long, value_name = "SLOT", requires = "c4cpc", value_parser = parse_slot, help_heading = EXPANSIONS)]
+    pub c4cpc_switches: Option<u8>,
+
+    /// A PicoGX in the cartridge slot (the machine is a 6128+ unless --model names another CPC+):
+    /// the folder is its micro SD card. Its firmware, which has the menu, is
+    /// downloaded there when no .uf2 file is.
+    #[arg(long, value_name = "FOLDER", conflicts_with_all = ["cart", "c4cpc"], help_heading = EXPANSIONS)]
+    pub picogx: Option<String>,
+
     /// A CPC Dandanator Mini (512K of flash: its romset boots in place of the firmware). Its USB
     /// serial port is not emulated.
     #[arg(long, value_name = "ROMSET", help_heading = EXPANSIONS)]
@@ -483,22 +500,51 @@ pub struct Args {
     /// What the CPC programs into the Dandanator's flash goes back to the file.
     #[arg(long, requires = "dandanator", help_heading = EXPANSIONS)]
     pub dandanator_writable: bool,
+
+    /// The options the command line gave (the others have their default value).
+    #[arg(skip)]
+    given: Vec<String>,
 }
+
+/// The options that set a preference kept from one run to the next, and its key (the `Config`
+/// column of `doc/menu-ui.csv`).
+const PREFERENCES: &[(&str, &str)] = &[
+    ("display", "rendering"),
+    ("curvature", "curvature"),
+    ("afterglow", "afterglow"),
+    ("hhold", "hHold"),
+    ("vhold", "vHold"),
+    ("gpu", "gpu"),
+    ("overlay", "overlay"),
+    ("no_menu", "menuBar"),
+    ("keyboard", "keyboard"),
+    ("host_keyboard_layout", "hostLayout"),
+    ("mute", "mute"),
+    ("save_discs", "writeDiscs"),
+    ("watch", "watchFiles"),
+    ("record_live", "recordLive"),
+    ("debug_server", "debugServer"),
+    ("debug_paused", "debugServer"),
+    ("debug_port", "debugServer"),
+    ("debug_port", "debugPort"),
+];
 
 const AFTER_HELP: &str = "\
 With --console (and no --screenshot, --record or --debug-server), drops into the interactive
 monitor once everything is loaded ('h' at its prompt lists its commands). Without it, a live
 window opens.
 
-In the window: F10 toggles full speed (the emulation as fast as it can, silent, the picture shown
-50 times a second), F8 pauses and resumes (through the debug server when it runs, its clients
-told), F7 saves the machine's state in bemu_0000.sna (then 0001...) in the current directory,
-F9 cycles the displays (not while recording), F6 shows or hides the overlay, F5 turns the disc
-of drive A over (Shift+F5: drive B; 3\" drives), F12 switches the keyboard
-mapping, F4 closes it.
+In the window, F1 to F10 are the CPC's f1 to f9 and f0, left Alt its COPY. The shortcuts have right
+Alt with them: F5 or F8 pauses and resumes (through the debug server when it runs, its clients
+told), F4 toggles full speed (the emulation as fast as it can, silent, the picture shown 50 times
+a second), F7 saves the machine's state in bemu_0000.sna (then 0001...) in the current directory,
+F2 cycles the displays (not while recording), F6 shows or hides the overlay, F1 turns the disc of
+drive A over (Shift+F1: drive B; 3\" drives), K switches the keyboard mapping, Enter the
+fullscreen, Q closes it. Right Alt alone goes to the menus; Help > Keyboard shortcuts lists the
+others and changes them.
 
 The window (--frontend winit) has a menu bar with every command (--no-menu hides it) and a
-command palette, Ctrl+Shift+P: type a few letters of a command, Enter runs it. The machine is
+command palette, right Alt+P: type a few letters of a command, Enter runs it. The machine is
 changed while it runs (Machine > CRTC, Memory expansion, Expansions...): it keeps its state.";
 
 /// `--every`: seconds apart, or frames apart.
@@ -589,8 +635,37 @@ impl Args {
     }
 }
 
+impl Args {
+    /// The command line `line`, and which of its options were given.
+    fn parsed<I, T>(line: I) -> Result<Self, clap::Error>
+    where
+        I: IntoIterator<Item = T>,
+        T: Into<std::ffi::OsString> + Clone,
+    {
+        let matches = Self::command().try_get_matches_from(line)?;
+        let mut args = Self::from_arg_matches(&matches)?;
+        args.given = matches
+            .ids()
+            .map(|id| id.as_str())
+            .filter(|id| matches.value_source(id) == Some(ValueSource::CommandLine))
+            .map(str::to_owned)
+            .collect();
+        Ok(args)
+    }
+
+    /// The keys of the preferences the command line set: the ones kept from the last run do
+    /// not replace them.
+    pub fn given_preferences(&self) -> Vec<&'static str> {
+        PREFERENCES
+            .iter()
+            .filter(|(option, _)| self.given.iter().any(|given| given == option))
+            .map(|(_, key)| *key)
+            .collect()
+    }
+}
+
 pub fn parse_args() -> Args {
-    let mut args = Args::parse();
+    let mut args = Args::parsed(std::env::args_os()).unwrap_or_else(|e| e.exit());
     if args.list_roms {
         print!("{}", bemu::roms::listing());
         std::process::exit(0);
@@ -601,11 +676,18 @@ pub fn parse_args() -> Args {
     if args.crtc == CrtcType::Crtc3 {
         args.model = args.model.for_crtc(3);
     }
-    if args.cart.is_some() && !args.model.is_plus() {
+    if (args.cart.is_some() || args.c4cpc.is_some() || args.picogx.is_some()) && !args.model.is_plus() {
         // a cartridge needs a CPC+
         args.model = CpcModel::Cpc6128Plus;
     }
     args
+}
+
+fn parse_slot(value: &str) -> Result<u8, String> {
+    u8::from_str_radix(value, 16)
+        .ok()
+        .filter(|slot| *slot < 16)
+        .ok_or_else(|| "a slot from 0 to F".to_owned())
 }
 
 fn parse_ram(value: &str) -> Result<usize, String> {
@@ -733,5 +815,25 @@ mod tests {
         assert_eq!(args.willy_opl3().as_deref(), Some("&FEBC"));
         assert!(Args::try_parse_from(["bemu", "--ddi", "--no-disc"]).is_err());
         assert!(Args::try_parse_from(["bemu", "--ram", "100"]).is_err());
+    }
+
+    /// Only the options given replace the preferences kept: one left to its default does not.
+    #[test]
+    fn the_preferences_given_are_known() {
+        let args = Args::parsed(["bemu", "--dsk", "game.dsk"]).unwrap();
+        assert!(args.given_preferences().is_empty());
+        let args = Args::parsed(["bemu", "--display", "raw", "--hhold", "0", "--mute"]).unwrap();
+        assert_eq!(args.given_preferences(), ["rendering", "hHold", "mute"]);
+        let args = Args::parsed(["bemu", "--debug-port", "7000", "--crt-gpu=false"]).unwrap();
+        assert_eq!(args.given_preferences(), ["gpu", "debugServer", "debugPort"]);
+    }
+
+    /// Every option named as a preference is one of the command line.
+    #[test]
+    fn the_preferences_name_options() {
+        let command = Args::command();
+        for (option, _) in super::PREFERENCES {
+            assert!(command.get_arguments().any(|arg| arg.get_id() == option), "{option}");
+        }
     }
 }

@@ -19,7 +19,8 @@ use serde_json::{json, Value};
 
 use super::catart::{CatArt, RomFont};
 use super::files::FileBrowser;
-use super::views::push;
+use super::theme;
+use super::widgets::tabs;
 use super::window::{Cx, ViewWindow};
 
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
@@ -46,6 +47,8 @@ struct Properties {
     system: bool,
     /// Type, load and execution addresses (hexadecimal), when the file has a header.
     header: Option<(u8, String, String)>,
+    /// The attributes and the header as they were: what is the same is not written again.
+    was: (bool, bool, Option<(u8, String, String)>),
 }
 
 /// The ID and flags of a sector being changed.
@@ -62,10 +65,18 @@ struct Details {
 struct Cached {
     hash: Option<u64>,
     catalogue: Option<Result<Catalogue, String>>,
+    /// What the disc is now (its drive, the FDC's counts of writes and of discs put in), and
+    /// what it was when it was read: the same, the same disc, not read again.
+    now: (usize, u64, u64),
+    read_at: Option<(usize, u64, u64)>,
 }
 
 impl Cached {
     fn of(&mut self, disc: &DiscImage) -> &Result<Catalogue, String> {
+        if self.read_at == Some(self.now) && self.catalogue.is_some() {
+            return self.catalogue.as_ref().expect("tested");
+        }
+        self.read_at = Some(self.now);
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         for track in 0..disc.nb_tracks() {
             if let Some(t) = disc.track(0, track) {
@@ -97,6 +108,10 @@ pub(crate) struct DiscWindow {
     selected_at: f64,
     renaming: Option<(String, String)>,
     properties: Option<Properties>,
+    /// The files to delete, once confirmed.
+    deleting: Option<Vec<String>>,
+    /// The question's Delete button takes the keyboard when it appears (Enter confirms).
+    focus_delete: bool,
     browser: Option<(Browse, FileBrowser)>,
     cached: Cached,
     // the sector editor
@@ -122,14 +137,15 @@ pub(crate) struct DiscWindow {
 }
 
 const ROW: f32 = 18.0;
-const NAME: f32 = 120.0;
+/// A name in mode 1 glyphs: its user and 12 characters ("10:FILENAME.EXT" is clipped a little).
+const NAME: f32 = 14.0 * NAME_GLYPH;
 const SIZE: f32 = 48.0;
 const KIND: f32 = 150.0;
 const ADDRESS: f32 = 52.0;
 const ATTR: f32 = 36.0;
 const BYTES_PER_ROW: usize = 16;
-/// The height of a character of a name: the ROM's 8×8, a mode 2 pixel a point wide and two
-/// high (whole points: no column of the glyph lost).
+/// The height (and the width) of a character of a name: the ROM's 8×8 as mode 1 shows it, a
+/// pixel two points each way (whole points: no column of the glyph lost).
 const NAME_GLYPH: f32 = 16.0;
 
 fn drive_of(index: usize) -> FdcDrive {
@@ -145,7 +161,7 @@ fn letter(index: usize) -> &'static str {
 }
 
 fn edit(bus: &mut CommandBus, change: Value) {
-    push(bus, "disc-edit", Some(Arg::Text(change.to_string())));
+    bus.push_with("disc-edit", Some(Arg::Text(change.to_string())));
 }
 
 /// The text of `file`: an ASCII file's (to its end, &1A), a BASIC program's listing; none for
@@ -167,13 +183,21 @@ fn file_text(disc: &DiscImage, file: &FileInfo) -> Option<String> {
     }
 }
 
+/// A field that is all hexadecimal (an address of a file's header).
 fn hex(text: &str) -> Option<u16> {
-    let t = text.trim().trim_start_matches(['&', '#', '$']);
-    let t = t.strip_prefix("0x").unwrap_or(t);
-    u16::from_str_radix(t, 16).ok()
+    super::widgets::parse_number(text, 16).and_then(|n| u16::try_from(n).ok())
+}
+
+/// A byte of a sector's ID, in hexadecimal.
+fn hex_byte(text: &str) -> Option<u8> {
+    super::widgets::parse_number(text, 16).and_then(|n| u8::try_from(n).ok())
 }
 
 impl ViewWindow for DiscWindow {
+    fn forget_textures(&mut self) {
+        self.font = None;
+        self.catart.forget_texture();
+    }
     fn ui(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {
         let (target, bus, _) = cx.parts();
         if !self.prepared {
@@ -181,19 +205,24 @@ impl ViewWindow for DiscWindow {
             CatArt::prepare();
         }
         ui.horizontal(|ui| {
-            for index in 0..2 {
-                ui.selectable_value(&mut self.drive, index, format!("Drive {}", ["A", "B"][index]));
-            }
+            tabs(ui, &mut self.drive, &[(0, "Drive A", ""), (1, "Drive B", "")]);
             ui.separator();
-            ui.selectable_value(&mut self.tab, Tab::Files, "File system");
-            ui.selectable_value(&mut self.tab, Tab::Sectors, "Sector editor");
-            ui.selectable_value(&mut self.tab, Tab::CatArt, "CatArt")
-                .on_hover_text("What CAT shows of the disc on a CPC");
+            tabs(
+                ui,
+                &mut self.tab,
+                &[
+                    (Tab::Files, "File system", ""),
+                    (Tab::Sectors, "Sector editor", ""),
+                    (Tab::CatArt, "CatArt", "What CAT shows of the disc on a CPC"),
+                ],
+            );
         });
         let drive = drive_of(self.drive);
-        let Some(disc) = target.motherboard().fdc().image(drive) else {
+        let fdc = target.motherboard().fdc();
+        self.cached.now = (self.drive, fdc.disc_writes(), fdc.disc_swaps());
+        let Some(disc) = fdc.image(drive) else {
             ui.separator();
-            ui.weak(format!("No disc in drive {}", ["A", "B"][self.drive]));
+            ui.weak(format!("No disc in drive {}", super::widgets::drive_letter(self.drive)));
             return;
         };
         if let Some(file) = target
@@ -205,11 +234,15 @@ impl ViewWindow for DiscWindow {
         ui.separator();
         match self.tab {
             Tab::Files => self.files(ui, target, bus, disc),
-            Tab::Sectors => self.sectors(ui, bus, disc),
+            Tab::Sectors => {
+                self.sectors(ui, bus, disc);
+                self.drops(ui, bus);
+            }
             Tab::CatArt => {
                 self.cached.of(disc);
                 let hash = self.cached.hash.unwrap_or_default();
                 self.catart.show(ui, disc, hash);
+                self.drops(ui, bus);
             }
         }
     }
@@ -297,15 +330,23 @@ impl DiscWindow {
                 if files_here {
                     // the system's dialog where there is one (cancelled: nothing), else bemu's own
                     #[cfg(feature = "native-dialogs")]
-                    for path in super::native_dialog::pick_files("Put files on the disc") {
-                        self.import(bus, &path);
+                    match super::native_dialog::pick_files("Put files on the disc") {
+                        super::native_dialog::Answer::Chosen(paths) => {
+                            for path in paths {
+                                self.import(bus, &path);
+                            }
+                        }
+                        super::native_dialog::Answer::Cancelled => {}
+                        super::native_dialog::Answer::Unavailable => {
+                            self.browser = Some((Browse::Import, FileBrowser::open(&[])));
+                        }
                     }
                     #[cfg(not(feature = "native-dialogs"))]
                     {
                         self.browser = Some((Browse::Import, FileBrowser::open(&[])));
                     }
                 } else {
-                    push(bus, &format!("drive-{}-import-file", letter(self.drive)), None);
+                    bus.push_id(&format!("drive-{}-import-file", letter(self.drive)));
                 }
             }
             let some = !selection.is_empty();
@@ -313,7 +354,7 @@ impl DiscWindow {
                 self.export_asking(bus, &selection);
             }
             if ui
-                .add_enabled(some && other_has_disc, egui::Button::new(format!("Copy to {}", ["A", "B"][other])))
+                .add_enabled(some && other_has_disc, egui::Button::new(format!("Copy to {}", super::widgets::drive_letter(other))))
                 .on_hover_text("Copy the files selected to the disc of the other drive")
                 .clicked()
             {
@@ -323,7 +364,7 @@ impl DiscWindow {
                 self.start_renaming(&selection[0]);
             }
             if ui.add_enabled(some, egui::Button::new("Delete")).clicked() {
-                self.delete(bus, &selection);
+                self.deleting = Some(selection.clone());
             }
             if ui.add_enabled(selection.len() == 1, egui::Button::new("Properties")).clicked() {
                 if let Some(file) = catalogue.files.iter().find(|f| f.key() == selection[0]) {
@@ -332,29 +373,7 @@ impl DiscWindow {
             }
         });
 
-        // files of the host dropped on the window: put on the disc (a page has its own drop
-        // zone, which opens what is dropped)
-        let (hovering, dropped) = ui.input(|i| {
-            #[cfg(not(target_arch = "wasm32"))]
-            let dropped: Vec<std::path::PathBuf> =
-                i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).collect();
-            #[cfg(target_arch = "wasm32")]
-            let dropped: Vec<std::path::PathBuf> = Vec::new();
-            (!i.raw.hovered_files.is_empty(), dropped)
-        });
-        let over = super::in_native_view(ui.ctx())
-            || ui
-                .input(|i| i.pointer.latest_pos())
-                .is_some_and(|pos| ui.clip_rect().contains(pos));
-        if hovering && over {
-            ui.colored_label(ui.visuals().hyperlink_color, "Let go to put the files on the disc");
-        }
-        if over {
-            for path in dropped {
-                self.import(bus, &path);
-                super::claim_drop(ui.ctx(), path);
-            }
-        }
+        self.drops(ui, bus);
 
         if let Some((browse, mut browser)) = self.browser.take() {
             ui.separator();
@@ -373,6 +392,37 @@ impl DiscWindow {
                 self.browser = Some((browse, browser));
             }
             return;
+        }
+
+        if let Some(files) = self.deleting.take() {
+            // a file deleted is not brought back: asked first
+            let mut answer = None;
+            egui::Frame::group(ui.style()).show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(match files.as_slice() {
+                        [file] => format!("Delete {file} from the disc?"),
+                        files => format!("Delete {} files from the disc?", files.len()),
+                    });
+                    let delete = ui.button("Delete");
+                    if std::mem::take(&mut self.focus_delete) {
+                        delete.request_focus();
+                    }
+                    if delete.clicked() {
+                        answer = Some(true);
+                    }
+                    if ui.button("Cancel").clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                        answer = Some(false);
+                    }
+                });
+            });
+            match answer {
+                Some(true) => self.delete(bus, &files),
+                Some(false) => {}
+                None => self.deleting = Some(files),
+            }
+            ui.separator();
+        } else {
+            self.focus_delete = true;
         }
 
         if let Some(properties) = &mut self.properties {
@@ -413,8 +463,7 @@ impl DiscWindow {
 
     /// Put the file `path` of the host on the disc (a header added as the window says).
     fn import(&self, bus: &mut CommandBus, path: &std::path::Path) {
-        push(
-            bus,
+        bus.push_with(
             &format!("drive-{}-import-file", letter(self.drive)),
             Some(Arg::Text(json!({ "path": path, "header": self.headers }).to_string())),
         );
@@ -428,8 +477,14 @@ impl DiscWindow {
             return;
         }
         #[cfg(feature = "native-dialogs")]
-        if let Some(folder) = super::native_dialog::pick_folder("The folder to write the files in") {
-            self.export(bus, files, Some(folder.display().to_string()));
+        match super::native_dialog::pick_folder("The folder to write the files in") {
+            super::native_dialog::Answer::Chosen(folder) => {
+                self.export(bus, files, Some(folder.display().to_string()));
+            }
+            super::native_dialog::Answer::Cancelled => {}
+            super::native_dialog::Answer::Unavailable => {
+                self.browser = Some((Browse::Export(files.to_vec()), FileBrowser::folder()));
+            }
         }
         #[cfg(not(feature = "native-dialogs"))]
         {
@@ -440,6 +495,32 @@ impl DiscWindow {
     fn start_renaming(&mut self, key: &str) {
         let name = key.split_once(':').map_or(key, |(_, n)| n).to_owned();
         self.renaming = Some((key.to_owned(), name));
+    }
+
+    /// The files of the host dropped on the window are put on the disc, whatever its tab shows
+    /// (a page has its own drop zone, which opens what is dropped).
+    fn drops(&mut self, ui: &mut egui::Ui, bus: &mut CommandBus) {
+        let (hovering, dropped) = ui.input(|i| {
+            #[cfg(not(target_arch = "wasm32"))]
+            let dropped: Vec<std::path::PathBuf> =
+                i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).collect();
+            #[cfg(target_arch = "wasm32")]
+            let dropped: Vec<std::path::PathBuf> = Vec::new();
+            (!i.raw.hovered_files.is_empty(), dropped)
+        });
+        let over = super::in_native_view(ui.ctx())
+            || ui
+                .input(|i| i.pointer.latest_pos())
+                .is_some_and(|pos| ui.clip_rect().contains(pos));
+        if hovering && over {
+            ui.colored_label(ui.visuals().hyperlink_color, "Let go to put the files on the disc");
+        }
+        if over {
+            for path in dropped {
+                self.import(bus, &path);
+                super::claim_drop(ui.ctx(), path);
+            }
+        }
     }
 
     fn delete(&mut self, bus: &mut CommandBus, files: &[String]) {
@@ -599,8 +680,8 @@ impl DiscWindow {
                         },
                         format!("{}K", file.kilobytes),
                         header.map_or("ASCII (no header)".to_owned(), |h| h.type_name.clone()),
-                        header.map_or(String::new(), |h| format!("&{:04X}", h.load)),
-                        header.map_or(String::new(), |h| format!("&{:04X}", h.exec)),
+                        header.map_or(String::new(), |h| super::widgets::fmt::address(h.load)),
+                        header.map_or(String::new(), |h| super::widgets::fmt::address(h.exec)),
                         format!("{}{}", if file.read_only { "R" } else { "" }, if file.system { "S" } else { "" }),
                     ];
                     let editing = self.renaming.as_ref().is_some_and(|(k, _)| *k == key);
@@ -640,7 +721,7 @@ impl DiscWindow {
                                 name_rect,
                                 egui::TextEdit::singleline(name)
                                     .font(egui::TextStyle::Monospace)
-                                    .char_limit(14),
+                                    .char_limit(12),
                             );
                             if !field.has_focus() && !field.lost_focus() {
                                 field.request_focus();
@@ -705,11 +786,11 @@ impl DiscWindow {
                             ui.close();
                         }
                         if ui.button("Delete").clicked() {
-                            self.delete(bus, &selection);
+                            self.deleting = Some(selection.clone());
                             ui.close();
                         }
                         if let Some(other) = other {
-                            if ui.button(format!("Copy to drive {}", ["A", "B"][other])).clicked() {
+                            if ui.button(format!("Copy to drive {}", super::widgets::drive_letter(other))).clicked() {
                                 edit(bus, json!({ "op": "copy", "drive": letter(self.drive), "files": selection, "to": letter(other) }));
                                 ui.close();
                             }
@@ -772,7 +853,7 @@ impl DiscWindow {
                         .filter(|k| self.selected.contains(k))
                         .collect();
                     if delete && !selection.is_empty() {
-                        self.delete(bus, &selection);
+                        self.deleting = Some(selection.clone());
                     }
                     if all {
                         self.selected = shown.iter().map(|f| f.key()).collect();
@@ -925,7 +1006,7 @@ impl DiscWindow {
                     let id: Vec<u8> = details
                         .id
                         .iter()
-                        .map(|t| u8::from_str_radix(t.trim(), 16).unwrap_or(0))
+                        .map(|t| hex_byte(t).unwrap_or(0))
                         .collect();
                     let e = &details.edit;
                     edit(bus, json!({
@@ -951,13 +1032,13 @@ impl DiscWindow {
             let flags = SectorEdit::of(s);
             ui.horizontal(|ui| {
                 if flags.deleted {
-                    ui.colored_label(egui::Color32::from_rgb(230, 160, 40), "Deleted data");
+                    ui.colored_label(theme::legible(ui.visuals(), theme::sector::DELETED), "Deleted data");
                 }
                 if flags.id_error {
-                    ui.colored_label(egui::Color32::from_rgb(230, 80, 60), "Data error in ID");
+                    ui.colored_label(theme::legible(ui.visuals(), theme::sector::ID_ERROR), "Data error in ID");
                 }
                 if flags.data_error {
-                    ui.colored_label(egui::Color32::from_rgb(230, 80, 60), "Data error in data");
+                    ui.colored_label(theme::legible(ui.visuals(), theme::sector::DATA_ERROR), "Data error in data");
                 }
             });
         }
@@ -1148,9 +1229,10 @@ impl DiscWindow {
                                         edit(bus, json!({
                                             "op": "write", "drive": letter(self.drive), "side": self.side,
                                             "track": self.track, "sector": self.sector, "copy": self.copy,
-                                            "offset": self.cursor, "bytes": [high << 4 | digit],
+                                            "offset": cursor.clamp(0, data.len() as isize - 1), "bytes": [high << 4 | digit],
                                         }));
-                                        cursor = (self.cursor + 1) as isize;
+                                        // (several digits of one frame: each its byte)
+                                        cursor += 1;
                                     }
                                 }
                             }
@@ -1196,10 +1278,27 @@ impl Properties {
             user: file.user,
             read_only: file.read_only,
             system: file.system,
-            header: file
-                .header
-                .as_ref()
-                .map(|h| (h.file_type, format!("{:04X}", h.load), format!("{:04X}", h.exec))),
+            header: Self::header_of(file),
+            was: (file.read_only, file.system, Self::header_of(file)),
+        }
+    }
+
+    fn header_of(file: &FileInfo) -> Option<(u8, String, String)> {
+        file.header
+            .as_ref()
+            .map(|h| (h.file_type, format!("{:04X}", h.load), format!("{:04X}", h.exec)))
+    }
+
+    /// What stops OK: a name of nothing, an address that is not one.
+    fn problem(&self) -> Option<&'static str> {
+        if self.name.trim().is_empty() {
+            return Some("A file has a name");
+        }
+        match &self.header {
+            Some((_, load, exec)) if hex(load).is_none() || hex(exec).is_none() => {
+                Some("The addresses are hexadecimal numbers (0 to FFFF)")
+            }
+            _ => None,
         }
     }
 
@@ -1231,20 +1330,27 @@ impl Properties {
                             }
                         });
                     ui.end_row();
-                    ui.label("Load address: &");
-                    ui.add(egui::TextEdit::singleline(load).desired_width(48.0).char_limit(4));
-                    ui.end_row();
-                    ui.label("Execution address: &");
-                    ui.add(egui::TextEdit::singleline(exec).desired_width(48.0).char_limit(4));
-                    ui.end_row();
+                    for (label, text) in [("Load address: &", load), ("Execution address: &", exec)] {
+                        ui.label(label);
+                        let wrong = hex(text).is_none().then(|| ui.visuals().error_fg_color);
+                        ui.add(
+                            egui::TextEdit::singleline(text)
+                                .desired_width(48.0)
+                                .char_limit(4)
+                                .text_color_opt(wrong),
+                        );
+                        ui.end_row();
+                    }
                 } else {
                     ui.label("Header:");
                     ui.weak("none (an ASCII file)");
                     ui.end_row();
                 }
             });
+            let problem = self.problem();
             ui.horizontal(|ui| {
-                if ui.button("OK").clicked() {
+                let ok = ui.add_enabled(problem.is_none(), egui::Button::new("OK"));
+                if ok.on_disabled_hover_text(problem.unwrap_or_default()).clicked() {
                     answer = Some(Some(self.changes()));
                 }
                 if ui.button("Cancel").clicked() {
@@ -1258,12 +1364,15 @@ impl Properties {
     /// The changes, the header and attributes first (on the file as it is named), the name last.
     fn changes(&self) -> Vec<Value> {
         let mut changes = Vec::new();
-        if let Some((file_type, load, exec)) = &self.header {
+        // (only what changed: a disc is modified by what is written on it)
+        if let Some((file_type, load, exec)) = self.header.as_ref().filter(|_| self.header != self.was.2) {
             if let (Some(load), Some(exec)) = (hex(load), hex(exec)) {
                 changes.push(json!({ "op": "header", "file": self.key, "type": file_type, "load": load, "exec": exec }));
             }
         }
-        changes.push(json!({ "op": "attributes", "file": self.key, "read_only": self.read_only, "system": self.system }));
+        if (self.read_only, self.system) != (self.was.0, self.was.1) {
+            changes.push(json!({ "op": "attributes", "file": self.key, "read_only": self.read_only, "system": self.system }));
+        }
         let to = format!("{}:{}", self.user, self.name.trim().to_ascii_uppercase());
         if to != self.key {
             changes.push(json!({ "op": "rename", "file": self.key, "to": to }));
@@ -1295,7 +1404,14 @@ impl Details {
                     ui.label("Sector ID (C H R N):");
                     ui.horizontal(|ui| {
                         for field in &mut self.id {
-                            ui.add(egui::TextEdit::singleline(field).desired_width(22.0).char_limit(2).font(egui::TextStyle::Monospace));
+                            let wrong = hex_byte(field).is_none().then(|| ui.visuals().error_fg_color);
+                            ui.add(
+                                egui::TextEdit::singleline(field)
+                                    .desired_width(22.0)
+                                    .char_limit(2)
+                                    .font(egui::TextStyle::Monospace)
+                                    .text_color_opt(wrong),
+                            );
                         }
                     });
                     ui.end_row();
@@ -1324,7 +1440,10 @@ impl Details {
                 ui.weak("An HFE disc: its IDs and flags are cells of its bitstream (convert it to a DSK to change them)");
             }
             ui.horizontal(|ui| {
-                if ui.add_enabled(!bitstream, egui::Button::new("OK")).clicked() {
+                // an ID that is no number is not written as 0
+                let valid = self.id.iter().all(|field| hex_byte(field).is_some());
+                let ok = ui.add_enabled(!bitstream && valid, egui::Button::new("OK"));
+                if ok.on_disabled_hover_text("C, H, R and N are hexadecimal bytes (00 to FF)").clicked() {
                     answer = Some(true);
                 }
                 if ui.button("Cancel").clicked() {
@@ -1339,6 +1458,29 @@ impl Details {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Properties left as they are write nothing (the disc is not modified); an address that
+    /// is none, or no name, stops OK.
+    #[test]
+    fn properties_write_what_changed() {
+        let mut disc = DiscImage::formatted_data();
+        amsdos::add_file(&mut disc, "0:CODE.BIN", &[0xc9; 10], true).unwrap();
+        let catalogue = amsdos::catalogue(&disc).unwrap();
+        let mut properties = Properties::of(&catalogue.files[0]);
+        assert!(properties.changes().is_empty());
+        assert_eq!(properties.problem(), None);
+        properties.read_only = true;
+        let changes = properties.changes();
+        assert_eq!(changes.len(), 1);
+        assert_eq!(changes[0]["op"], "attributes");
+        if let Some((_, load, _)) = &mut properties.header {
+            *load = "XYZ".into();
+        }
+        assert!(properties.problem().is_some());
+        properties = Properties::of(&catalogue.files[0]);
+        properties.name = "  ".into();
+        assert!(properties.problem().is_some());
+    }
 
     /// Copy as text: an ASCII file's text to its end (&1A), without its CRs; a BASIC program's
     /// listing; nothing of a binary file.

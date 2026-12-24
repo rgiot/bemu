@@ -588,6 +588,10 @@ pub struct Fdc {
     /// [`Fdc::put_back_disc`]).
     #[serde(skip)]
     disc_writes: u64,
+    /// The discs put in the drives so far (another one, or one of the past put back): with
+    /// `disc_writes`, what a picture of a disc is kept by.
+    #[serde(skip)]
+    disc_swaps: u64,
     /// The host changed the drives (a kind, a disc flipped, the timing): a past kept is of
     /// other drives (see `Motherboard::host_identity`).
     #[serde(skip)]
@@ -643,6 +647,7 @@ impl Default for Fdc {
             command_log: None,
             recent: std::collections::VecDeque::new(),
             disc_writes: 0,
+            disc_swaps: 0,
             config_changes: 0,
             timing: false,
             now_us: 0,
@@ -665,6 +670,12 @@ impl Fdc {
         self.disc_writes
     }
 
+    /// The discs put in the drives so far (see `disc_swaps`): the same count and the same
+    /// [`Self::disc_writes`], the same discs.
+    pub fn disc_swaps(&self) -> u64 {
+        self.disc_swaps
+    }
+
     /// How many times the host changed the drives (see `config_changes`).
     pub fn config_changes(&self) -> u64 {
         self.config_changes
@@ -682,6 +693,7 @@ impl Fdc {
         saved.command_log = self.command_log.take();
         saved.recent = std::mem::take(&mut self.recent);
         saved.disc_writes = self.disc_writes;
+        saved.disc_swaps = self.disc_swaps;
         *self = saved;
         // (a state from before the chip had pins: its motor line as its motor)
         let motor = if self.motor { FdcPin::MOTOR as u64 } else { 0 };
@@ -880,6 +892,7 @@ impl Fdc {
     /// interrupt to the next Sense Interrupt Status.
     pub fn insert_image(&mut self, drive: FdcDrive, image: Option<DiscImage>) {
         let unit = drive.index();
+        self.disc_swaps += 1;
         self.drives[unit].disc = image;
         self.drives[unit].flipped = false;
         self.drives[unit].modified = false;
@@ -998,6 +1011,7 @@ impl Fdc {
             slot.disc = Some(image);
             slot.modified = true;
         }
+        self.disc_swaps += 1;
         self.disc_writes = writes;
     }
 

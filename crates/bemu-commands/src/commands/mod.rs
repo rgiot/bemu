@@ -24,12 +24,14 @@ mod execute;
 pub(crate) use execute::crtc_choice;
 mod host;
 pub mod palette;
+mod shortcuts;
 
 pub use execute::{state, MACHINE_RAM_SIZES};
 pub use host::{
-    DeviceFiles, HostRequest, HostSettings, MediaPaths, Recording, RestoreMode, Speed, TypingDelays, View,
+    Arrange, DeviceFiles, HostRequest, HostSettings, MediaPaths, Recording, RestoreMode, Speed, Theme, TypingDelays, View,
     DEFAULT_DEBUG_PORT, RECENT_DISCS,
 };
+pub use shortcuts::{parse_chords, Chord, ChordKey, KeyPressed, Modifier, Press, Shortcuts, Taken};
 
 use std::collections::VecDeque;
 use std::path::PathBuf;
@@ -64,7 +66,7 @@ pub struct CommandSpec {
     pub kind: Kind,
     /// The command that stops what this one started.
     pub stop_id: Option<&'static str>,
-    /// Its key chord, as written in the menu (`F5`, `Shift+F5`, `Ctrl+Shift+P`).
+    /// Its chords by default (`Emu+F5, Emu+F8`): see [`Shortcuts`] for the ones it has.
     pub shortcut: Option<&'static str>,
     /// What it is for.
     pub aim: &'static str,
@@ -72,11 +74,26 @@ pub struct CommandSpec {
     pub note: &'static str,
 }
 
+/// What a key of the saved configuration is of (its prefix in the `Config` column of
+/// `doc/menu-ui.csv`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Scope {
+    /// The machine (`machine.key`): kept with the session, as its media are, and in a
+    /// configuration file.
+    Machine,
+    /// A preference of the host that a configuration file holds too: the display, the keyboard.
+    Display,
+    /// A preference of the host alone (`host.key`): the sound, the interface, the debugger's
+    /// options. Loading a configuration file leaves it as it is.
+    Host,
+}
+
 /// A radio group of the saved configuration (the `Config` column of `doc/menu-ui.csv`).
 #[derive(Debug)]
 pub(crate) struct ConfigGroup {
     /// Its key in the JSON.
     pub key: &'static str,
+    pub scope: Scope,
     /// The commands of its items.
     pub items: &'static [&'static str],
     /// The item a configuration without the key (or File > Machine > Restore) goes back to.
@@ -89,6 +106,7 @@ pub(crate) struct ConfigGroup {
 pub(crate) struct ConfigValue {
     /// Its key in the JSON.
     pub key: &'static str,
+    pub scope: Scope,
     /// The input command that sets it.
     pub id: &'static str,
 }
@@ -120,6 +138,8 @@ impl CommandSpec {
 pub fn file_picker(id: &str) -> Option<&'static [&'static str]> {
     const DISCS: &[&str] = &["dsk", "hfe", "zip", "7z", "rar", "gz"];
     const ROMS: &[&str] = &["rom", "bin"];
+    const SOURCES: &[&str] = execute::SOURCES;
+    const PROJECTS: &[&str] = execute::PROJECTS;
     Some(match id {
         "drive-a-select-disc" | "drive-a-insert-no-autorun" | "drive-b-select-disc" | "tools-disc-catalog" => DISCS,
         "tools-disc-convert" => &["dsk", "hfe"],
@@ -127,11 +147,15 @@ pub fn file_picker(id: &str) -> Option<&'static [&'static str]> {
         "albireo-select-path" => &["img", "ima", "bin", "fat"],
         "snapshot-load" | "compare-file-a" | "compare-file-b" => &["sna"],
         // any file: the header tells whether it is one
-        "load-file" | "run-file" | "file-open" | "drive-a-import-file" | "drive-b-import-file" => &[],
+        "load-file" | "run-file" | "program-put" | "program-start" | "memory-block-load" | "assembler-language-server" | "file-open" | "drive-a-import-file" | "drive-b-import-file" => &[],
         "music-open" => execute::open::SONGS,
         "config-load" => &["json"],
         "csl-load" => &["csl"],
+        "assembler-open" => SOURCES,
+        "build-project-open" => PROJECTS,
         "symbols-load" => &["sym", "lst", "txt", "asm"],
+        "pokes-load" => execute::POKES,
+        "input-replay" => execute::INPUTS,
         "printer-select-rom" | "m4-select-rom" => ROMS,
         "willy-s2p-select-soundfont" => &["sf2"],
         "autotype-file" | "basic-load" => &["txt", "bas", "asc"],
@@ -141,10 +165,23 @@ pub fn file_picker(id: &str) -> Option<&'static [&'static str]> {
 }
 
 /// Whether the command `id` does not exist in this build, so that no menu, nor the palette, shows it
-/// (the online catalogues are not on the web, nor without the `databases` feature).
+/// (the online catalogues and the assemblers are not on the web, nor without their feature).
 pub fn absent(id: &str) -> bool {
+    if matches!(id, "view-assembler" | "assembler-open" | "assembler-save" | "assembler-language-server"
+        | "view-build" | "build-project-open" | "build-project-save" | "build-target" | "build-target-open"
+        | "cpclib-tools-download" | "cpclib-tools-automatically-toggle") {
+        return !cfg!(all(feature = "assembler", not(target_arch = "wasm32")));
+    }
+    if matches!(id, "view-states" | "state-keep" | "state-delete" | "view-media") {
+        return cfg!(target_arch = "wasm32");
+    }
     matches!(id, "demozoo-open" | "pouet-open" | "cpc-power-open" | "cpc-rulez-open")
         && !cfg!(all(feature = "databases", feature = "gui", not(target_arch = "wasm32")))
+}
+
+/// A host key and the CPC key chosen for it, as the command `keyboard-key-choose` takes them.
+pub fn key_choice(choice: &(bemu_core::input::HostKey, bemu_input::keyboard::CpcKey)) -> String {
+    format!("{:?}={:?}", choice.0, choice.1)
 }
 
 /// Every command, in menu order.
@@ -502,6 +539,8 @@ pub struct CommandBus {
     reports: VecDeque<Report>,
     /// A window shows the BASIC assignments: they are followed (see [`Self::follow_basic_assignments`]).
     basic_assignments: bool,
+    /// A window shows what the program does: it is followed (see [`Self::follow_activity`]).
+    activity: bool,
 }
 
 /// How many commands the palette remembers.
@@ -523,6 +562,22 @@ impl CommandBus {
         }
     }
 
+    /// Queue the command named `id` with its argument, if it has one (an unknown name is
+    /// reported, as by [`Self::push_id`]).
+    pub fn push_with(&mut self, id: &str, arg: Option<Arg>) {
+        let command = match arg {
+            Some(arg) => Command::with_arg(id, arg),
+            None => Command::new(id),
+        };
+        match command {
+            Ok(command) => self.push(command),
+            Err(error) => self.reports.push_back(Report {
+                id: "",
+                result: Err(error),
+            }),
+        }
+    }
+
     /// Run the queued commands. A command that needs an argument leaves its prompt for the
     /// host to ask.
     pub fn run(&mut self, target: &mut dyn CommandTarget) {
@@ -530,6 +585,19 @@ impl CommandBus {
             if let Some((debugger, motherboard)) = target.debugger_and_motherboard() {
                 debugger.watch_basic_assignments(motherboard);
             }
+        }
+        if std::mem::take(&mut self.activity) {
+            if let Some((debugger, motherboard)) = target.debugger_and_motherboard() {
+                debugger.watch_activity(motherboard);
+            }
+        }
+        // the held pokes, whatever the program wrote meanwhile
+        let held: Vec<_> = target
+            .settings()
+            .map(|settings| settings.pokes.iter().filter(|poke| poke.held).cloned().collect())
+            .unwrap_or_default();
+        for poke in held {
+            poke.apply(target.motherboard_mut());
         }
         while let Some(command) = self.queue.pop_front() {
             let id = command.id;
@@ -551,10 +619,26 @@ impl CommandBus {
         }
     }
 
+    /// A window shows what the program does: the debugger follows it a while longer (asked again
+    /// each time it is drawn), from the next [`Self::run`].
+    pub fn follow_activity(&mut self) {
+        self.activity = true;
+    }
+
     /// A window shows the BASIC program's assignments: the debugger follows them a while
     /// longer (asked again each time it is drawn), from the next [`Self::run`].
     pub fn follow_basic_assignments(&mut self) {
         self.basic_assignments = true;
+    }
+
+    /// The keys of a shortcut were pressed: its command, when it can run.
+    pub fn press(&mut self, press: Press, target: &dyn CommandTarget) {
+        let Press::Chord { chord, on_picture } = press else { return };
+        let shortcuts = target.settings().map(|s| s.shortcuts.clone()).unwrap_or_default();
+        let id = shortcuts.command(chord, on_picture);
+        if let Some(id) = id.filter(|id| state(id, target).enabled) {
+            self.push_id(id);
+        }
     }
 
     /// The argument to ask, if a command needs one.
@@ -585,47 +669,6 @@ impl CommandBus {
         self.reports.drain(..)
     }
 
-}
-
-/// A key chord of a shortcut: modifiers and a key name (`F1`-`F12`, `A`-`Z`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct Chord<'a> {
-    pub ctrl: bool,
-    pub shift: bool,
-    pub alt: bool,
-    pub key: &'a str,
-}
-
-impl<'a> Chord<'a> {
-    pub fn parse(text: &'a str) -> Option<Self> {
-        let mut chord = Chord {
-            ctrl: false,
-            shift: false,
-            alt: false,
-            key: "",
-        };
-        for part in text.split('+') {
-            match part {
-                "Ctrl" => chord.ctrl = true,
-                "Shift" => chord.shift = true,
-                "Alt" => chord.alt = true,
-                key => chord.key = key,
-            }
-        }
-        (!chord.key.is_empty()).then_some(chord)
-    }
-}
-
-/// The command a key chord runs now: of the commands sharing the chord (F8 runs and pauses,
-/// F10 switches between the normal and the full speed), the first one enabled and not already
-/// checked.
-pub fn shortcut_command(chord: Chord, target: &dyn CommandTarget) -> Option<&'static str> {
-    // one command a chord (see the test `a_shortcut_is_one_command`)
-    COMMANDS
-        .iter()
-        .find(|spec| spec.shortcut.and_then(Chord::parse) == Some(chord))
-        .filter(|spec| state(spec.id, target).enabled)
-        .map(|spec| spec.id)
 }
 
 #[cfg(feature = "debug")]
@@ -715,27 +758,12 @@ mod tests {
         assert_eq!(crtc1.kind, Kind::Radio);
         assert_eq!(
             spec("drive-b-flip-disc").unwrap().shortcut,
-            Some("Shift+F5")
+            Some("Emu+Shift+F1")
         );
-        assert_eq!(spec("exit").unwrap().shortcut, Some("F4"));
+        assert_eq!(spec("exit").unwrap().shortcut, Some("Emu+Q"));
         // a note is not a shortcut
         assert_eq!(spec("video-rendering-raw").unwrap().shortcut, None);
         assert_eq!(spec("wav-stop").unwrap().id, "wav-start");
-    }
-
-    /// A chord runs one command: a pair (run and pause, normal and maximum speed) is a toggle.
-    #[test]
-    fn a_shortcut_is_one_command() {
-        let mut seen = std::collections::HashMap::new();
-        for spec in COMMANDS {
-            if let Some(chord) = spec.shortcut.and_then(Chord::parse) {
-                if let Some(other) = seen.insert(chord, spec.id) {
-                    panic!("{:?}: {other} and {}", spec.shortcut, spec.id);
-                }
-            }
-        }
-        // Ctrl+Shift+B and Ctrl+Shift+R step back
-        assert_eq!(seen.len(), 13 + 2 * usize::from(cfg!(feature = "rewind")), "{seen:?}");
     }
 
     /// Code is not left behind for a command that left the menu specification: every id an arm

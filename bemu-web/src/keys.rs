@@ -16,8 +16,8 @@ pub fn host_key(code: &str, key: &str) -> Option<HostKey> {
         "Shift" => H::LeftShift,
         "Control" if right => H::RightCtrl,
         "Control" => H::LeftCtrl,
-        // AltGr is not Alt: it types characters
-        "Alt" if right => H::RightAlt,
+        // (right Alt is the shortcuts': not a key of the CPC)
+        "Alt" if right => return None,
         "Alt" => H::LeftAlt,
         "CapsLock" => H::CapsLock,
         "Tab" => H::Tab,
@@ -28,6 +28,16 @@ pub fn host_key(code: &str, key: &str) -> Option<HostKey> {
         "ArrowDown" => H::Down,
         "ArrowLeft" => H::Left,
         "ArrowRight" => H::Right,
+        "F1" => H::F1,
+        "F2" => H::F2,
+        "F3" => H::F3,
+        "F4" => H::F4,
+        "F5" => H::F5,
+        "F6" => H::F6,
+        "F7" => H::F7,
+        "F8" => H::F8,
+        "F9" => H::F9,
+        "F10" => H::F10,
         _ => {
             let mut chars = key.chars();
             let (Some(c), None) = (chars.next(), chars.next())
@@ -117,13 +127,22 @@ pub fn placed_key(code: &str) -> Option<HostKey> {
         "ControlLeft" => H::LeftCtrl,
         "ControlRight" => H::RightCtrl,
         "AltLeft" => H::LeftAlt,
-        "AltRight" => H::RightAlt,
         "ArrowUp" => H::Up,
         "ArrowDown" => H::Down,
         "ArrowLeft" => H::Left,
         "ArrowRight" => H::Right,
         "NumpadDecimal" => H::NumPadDot,
         "NumpadEnter" => H::NumPadEnter,
+        "F1" => H::F1,
+        "F2" => H::F2,
+        "F3" => H::F3,
+        "F4" => H::F4,
+        "F5" => H::F5,
+        "F6" => H::F6,
+        "F7" => H::F7,
+        "F8" => H::F8,
+        "F9" => H::F9,
+        "F10" => H::F10,
         _ => return None
     })
 }
@@ -147,7 +166,9 @@ mod test {
         assert_eq!(host_key("Numpad7", "7"), Some(HostKey::NumPad7));
         assert_eq!(host_key("Digit7", "7"), Some(HostKey::Key7));
         assert_eq!(host_key("ShiftRight", "Shift"), Some(HostKey::RightShift));
+        assert_eq!(host_key("F5", "F5"), Some(HostKey::F5), "the CPC's f5");
         assert_eq!(host_key("F11", "F11"), None);
+        assert_eq!((host_key("AltRight", "Alt"), placed_key("AltRight")), (None, None));
         // the places: AZERTY's A key is KeyQ's
         assert_eq!(placed_key("KeyQ"), Some(HostKey::Q));
         assert_eq!(placed_key("Digit7"), Some(HostKey::Key7));

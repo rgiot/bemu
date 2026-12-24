@@ -10,6 +10,7 @@
 use std::hash::{Hash, Hasher};
 
 use super::*;
+use crate::ui::theme::sector;
 use bemu_media::disc_image::{flag, DiscImage, Sector, Track};
 use bemu_chips::fdc::FdcDrive;
 
@@ -64,18 +65,16 @@ impl Kind {
         }
     }
 
-    /// The colours are Okabe and Ito's, told apart by the colour-blind: no red against green.
+    /// Its colour, the disc editor's too (see [`sector`]).
     pub(super) fn colour(self) -> egui::Color32 {
-        use egui::Color32 as C;
         match self {
-            Self::Data => C::from_rgb(0, 158, 115),
-            Self::Deleted => C::from_rgb(204, 121, 167),
-            Self::IdCrcError => C::from_rgb(240, 228, 66),
-            Self::CrcError => C::from_rgb(230, 159, 0),
-            Self::Weak => C::from_rgb(213, 94, 0),
-            // a missing part is pale, as the holes in Steil's block view are white
-            Self::NoData => C::from_rgb(205, 205, 205),
-            Self::OtherTrack => C::from_rgb(0, 114, 178),
+            Self::Data => sector::DATA,
+            Self::Deleted => sector::DELETED,
+            Self::IdCrcError => sector::ID_ERROR,
+            Self::CrcError => sector::DATA_ERROR,
+            Self::Weak => sector::WEAK,
+            Self::NoData => sector::NO_DATA,
+            Self::OtherTrack => sector::OTHER_TRACK,
         }
     }
 
@@ -92,7 +91,7 @@ impl Kind {
     }
 }
 
-pub(super) const ID_COLOUR: egui::Color32 = egui::Color32::from_rgb(86, 180, 233);
+pub(super) const ID_COLOUR: egui::Color32 = sector::ID;
 const SURFACE: egui::Color32 = egui::Color32::from_rgb(38, 34, 30);
 const UNFORMATTED: egui::Color32 = egui::Color32::from_rgb(24, 22, 20);
 
@@ -324,7 +323,7 @@ fn picture(disc: &DiscImage, side: u8) -> egui::ColorImage {
                     }
                 }
             };
-            image.pixels[y * PICTURE + x] = colour;
+            image.pixels_mut()[y * PICTURE + x] = colour;
         }
     }
     // the index hole, by the hub at the start of the tracks
@@ -333,7 +332,7 @@ fn picture(disc: &DiscImage, side: u8) -> egui::ColorImage {
         for x in 0..PICTURE {
             let (dx, dy) = (x as f32 - hole.0, y as f32 - hole.1);
             if dx * dx + dy * dy < (0.035 * centre).powi(2) {
-                image.pixels[y * PICTURE + x] = egui::Color32::TRANSPARENT;
+                image.pixels_mut()[y * PICTURE + x] = egui::Color32::TRANSPARENT;
             }
         }
     }
@@ -349,6 +348,14 @@ pub enum Tab {
 }
 
 /// A drive's disc drawing: its picture and how far it has turned.
+impl DiscView {
+    /// Its pictures are made again (in another context), the one they were of let go.
+    pub(crate) fn forget_textures(&mut self) {
+        self.textures = [None, None];
+        self.rows = Default::default();
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct DiscView {
     pub tab: Tab,
@@ -358,8 +365,8 @@ pub(crate) struct DiscView {
     /// another) and the disc it shows.
     textures: [Option<(egui::Context, egui::TextureHandle, u64)>; 2],
     /// The signature of each side's disc, and what it was taken at (the FDC's count of commands,
-    /// the disc's place).
-    signatures: [Option<((u32, usize), u64)>; 2],
+    /// its counts of writes and of discs put in).
+    signatures: [Option<((u32, u64, u64), u64)>; 2],
     /// The turn drawn (fraction), and when.
     turned: f32,
     at: Option<f64>,
@@ -427,8 +434,8 @@ fn recent_accesses(mb: &Motherboard, unit: usize) -> Vec<(u8, u8, u8)> {
 }
 
 /// The signature of the disc in drive `unit`, the side the head reads: its bytes are hashed
-/// when the FDC has run a command since (a write is one), or another disc was put in (its
-/// place in memory tells).
+/// when the FDC has run a command since, the disc was written (the disc editor too), or
+/// another disc was put in.
 pub(super) fn signature_of(view: &mut DiscView, mb: &Motherboard, unit: usize) -> u64 {
     let drive = if unit == 0 { FdcDrive::A } else { FdcDrive::B };
     let fdc = mb.fdc();
@@ -437,7 +444,9 @@ pub(super) fn signature_of(view: &mut DiscView, mb: &Motherboard, unit: usize) -
     };
     let side = fdc.side_read(unit).min(disc.nb_heads().saturating_sub(1));
     let cached = &mut view.signatures[usize::from(side & 1)];
-    let key = (fdc.executions(), std::ptr::from_ref(disc) as usize);
+    // (the image is kept in the drive: its place does not tell another disc; what tells is a
+    // command run, a write (the disc editor's are no command) or another disc put in)
+    let key = (fdc.executions(), fdc.disc_writes(), fdc.disc_swaps());
     match *cached {
         Some((at, hash)) if at == key => hash,
         _ => {

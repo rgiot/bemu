@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use super::{
     Arg, ArgKind, ArgPrompt, Command, CommandError, CommandResult, CommandState, CommandTarget,
-    HostRequest, Outcome, Recording, Speed, View,
+    parse_chords, spec, Arrange, HostRequest, Outcome, Recording, Shortcuts, Speed, Theme, View,
 };
 use bemu_chips::crtc::CrtcType;
 use bemu_display::display::{crt::CrtProfile, DisplayMode};
@@ -646,12 +646,9 @@ fn rom_set_everything(id: &str) -> Vec<(u8, &'static str)> {
 /// SymbOS's cartridge for the CPC Plus, and whether it is the one in the slot (its first page).
 #[cfg(feature = "os-symbos")]
 pub(super) fn symbos_cartridge() -> bemu_chips::asic::Cartridge {
-    bemu_chips::asic::Cartridge::from_bytes(bemu_base::roms::SYMBOS_PLUS.get(), SYMBOS_CARTRIDGE, None)
+    bemu_chips::asic::Cartridge::from_bytes(bemu_base::roms::SYMBOS_PLUS.get(), crate::symbos::CARTRIDGE, None)
         .expect("the embedded SymbOS cartridge")
 }
-
-#[cfg(feature = "os-symbos")]
-pub(super) const SYMBOS_CARTRIDGE: &str = "symbos-plus.cpr";
 
 #[cfg(feature = "os-symbos")]
 pub(super) fn symbos_cartridge_in(mb: &Mb) -> bool {
@@ -662,11 +659,31 @@ pub(super) fn symbos_cartridge_in(mb: &Mb) -> bool {
 }
 
 /// Whether the slot `slot` holds the ROM `name`.
-fn slot_holds(mb: &Mb, slot: u8, name: &str) -> bool {
+pub(super) fn slot_holds(mb: &Mb, slot: u8, name: &str) -> bool {
     match (mb.upper_rom(slot), bemu_base::roms::load_rom(name)) {
         (Some(fitted), Ok(rom)) => fitted == &rom[..rom.len().min(0x4000)],
         _ => false,
     }
+}
+
+/// Note the ROM fitted by name in `slot` (`None`: the slot emptied, or its ROM given as bytes),
+/// for the session to keep it.
+fn note_rom(target: &mut dyn CommandTarget, slot: u8, name: Option<String>) {
+    if let Some(settings) = target.settings_mut() {
+        match name {
+            Some(name) => settings.devices.roms.insert(slot, name),
+            None => settings.devices.roms.remove(&slot),
+        };
+    }
+}
+
+/// The name a ROM is kept under: a file's whole path, the next session not starting in the
+/// same folder.
+fn rom_name(target: &dyn CommandTarget, file: &str) -> String {
+    if file.starts_with("inner://") || !target.has_file_system() {
+        return file.to_owned();
+    }
+    std::path::absolute(file).map_or_else(|_| file.to_owned(), |path| path.display().to_string())
 }
 
 /// Whether the set is in: its first ROM is in its slot (UniDOS in 7, Orgams in 10, RulezCharge in
@@ -745,16 +762,21 @@ mod devices;
 mod disc_editor;
 mod machine;
 mod media;
+pub(crate) use media::{PROJECTS, SOURCES};
+pub(crate) use play::{INPUTS, POKES};
+mod memory;
 mod sound_video;
 mod tools;
 mod demozoo;
 pub(crate) mod open;
+mod play;
 
 type AreaRun = fn(&Command, &mut dyn CommandTarget) -> CommandResult;
 type AreaState = fn(&str, &StateCx) -> Option<CommandState>;
 
 const AREA_RUNS: &[AreaRun] = &[
     media::run,
+    memory::run,
     disc_editor::run,
     #[cfg(feature = "debug")]
     debug::run,
@@ -764,10 +786,12 @@ const AREA_RUNS: &[AreaRun] = &[
     tools::run,
     demozoo::run,
     open::run,
+    play::run,
 ];
 
 const AREA_STATES: &[AreaState] = &[
     media::state,
+    memory::state,
     disc_editor::state,
     #[cfg(feature = "debug")]
     debug::state,
@@ -777,6 +801,7 @@ const AREA_STATES: &[AreaState] = &[
     tools::state,
     demozoo::state,
     open::state,
+    play::state,
 ];
 
 /// Whether `id` has a behaviour (every command of the registry must).

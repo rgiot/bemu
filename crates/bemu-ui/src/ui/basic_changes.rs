@@ -34,12 +34,12 @@ pub(super) fn element_name(array: &str, dims: &[u16], n: usize) -> String {
 
 impl Changes {
     /// [`Changes::observe`] with the machine's clock and the window's time; a change fading
-    /// out asks for the next frame.
+    /// out asks for another frame (see [`super::heat::FADE_FRAME`]).
     pub fn watch(&mut self, ui: &egui::Ui, mb: &Motherboard, vars: &BasicVariables) {
         let now = ui.input(|i| i.time);
         self.observe(mb.t_state_counter().value() as u64, now, vars);
         if self.fading() {
-            ui.ctx().request_repaint();
+            ui.ctx().request_repaint_after(super::heat::FADE_FRAME);
         }
     }
 

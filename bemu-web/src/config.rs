@@ -87,6 +87,22 @@ impl Config {
         serde_wasm_bindgen::from_value(value).map_err(|e| format!("configuration: {e}"))
     }
 
+    /// The preferences the configuration sets (their keys: the `Config` column of
+    /// `doc/menu-ui.csv`), over those the page kept.
+    pub fn preferences_given(&self) -> Vec<&'static str> {
+        [
+            (self.display.is_some(), "rendering"),
+            (self.curvature.is_some(), "curvature"),
+            (self.brightness.is_some(), "brightness"),
+            (self.h_hold.is_some(), "hHold"),
+            (self.v_hold.is_some(), "vHold"),
+            (self.keyboard.is_some(), "keyboard"),
+        ]
+        .into_iter()
+        .filter_map(|(given, key)| given.then_some(key))
+        .collect()
+    }
+
     /// The machine (interrupts enabled, as the firmware expects).
     pub fn machine(&self) -> Result<MotherboardBuilder, String> {
         let mut builder = MotherboardBuilder::default();

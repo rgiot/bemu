@@ -7,7 +7,7 @@ pub fn z80(ui: &mut egui::Ui, mb: &Motherboard, state: &bemu_core::state::Z80Reg
     use bemu_chips::z80::{HasValue, Reg16};
     let cpu = mb.cpu();
     let r16 = |reg: Reg16| cpu.reg16(reg).value();
-    egui::Grid::new("z80-more").striped(true).show(ui, |ui| {
+    crate::ui::widgets::table("z80-more").show(ui, |ui| {
         ui.label("State");
         ui.monospace(if state.halted {
             "HALT, waiting for an interrupt"
@@ -16,7 +16,7 @@ pub fn z80(ui: &mut egui::Ui, mb: &Motherboard, state: &bemu_core::state::Z80Reg
         });
         ui.end_row();
         ui.label("WZ (MEMPTR)");
-        ui.monospace(format!("&{:04X}", state.WZ));
+        ui.monospace(crate::ui::widgets::fmt::address(state.WZ));
         ui.end_row();
         for (name, reg) in [
             ("(HL)", Reg16::Hl),
@@ -83,10 +83,9 @@ pub fn registers(
             let mut on = f & mask != 0;
             if ui.checkbox(&mut on, *name).changed() {
                 let flags = if on { f | mask } else { f & !mask };
-                run(
-                    bus,
+                bus.push_with(
                     "z80-set-register",
-                    Arg::Text(format!("AF={}", (af & 0xff00) | u16::from(flags))),
+                    Some(Arg::Text(format!("AF={}", (af & 0xff00) | u16::from(flags)))),
                 );
             }
         }
@@ -107,10 +106,9 @@ pub fn registers(
             )
         });
         if response.changed() && edited != u32::from(value) {
-            run(
-                bus,
+            bus.push_with(
                 "z80-set-register",
-                Arg::Text(format!("{name}={edited}")),
+                Some(Arg::Text(format!("{name}={edited}"))),
             );
         }
         ui.weak(format!("{value:5}"));
@@ -150,10 +148,9 @@ pub fn registers(
                 .changed()
                     && edited != u32::from(value)
                 {
-                    run(
-                        bus,
+                    bus.push_with(
                         "z80-set-register",
-                        Arg::Text(format!("{name}={edited}")),
+                        Some(Arg::Text(format!("{name}={edited}"))),
                     );
                 }
                 ui.weak(format!("{value:5}"));

@@ -29,10 +29,7 @@ pub(super) fn ga_mode(ui: &mut egui::Ui, mb: &Motherboard, bus: &mut CommandBus)
                 .clicked()
                 && active != wanted
             {
-                if let Ok(command) = Command::with_arg("ga-set-mode", Arg::Text(wanted.to_string()))
-                {
-                    bus.push(command);
-                }
+                bus.push_with("ga-set-mode", Some(Arg::Text(wanted.to_string())));
             }
         }
         if mb.ga_next_mode() != active {
@@ -62,11 +59,13 @@ fn ga_inks(ui: &mut egui::Ui, mb: &Motherboard, bus: &mut CommandBus) {
                     };
                     // the pen number lit when its ink changed lately
                     ui.label(crate::ui::heat::text(
+                        ui.visuals(),
                         egui::RichText::new(label).small(),
                         heat.heat(index),
                     ));
                     let tooltip = format!(
-                        "pen {index}: ink {} (hardware &{:02X})",
+                        "{}: ink {} (hardware &{:02X})",
+                        if index == 16 { "border".to_owned() } else { format!("pen {index}") },
                         ink.number(),
                         ink.hardware_number()
                     );
@@ -84,11 +83,7 @@ fn ga_inks(ui: &mut egui::Ui, mb: &Motherboard, bus: &mut CommandBus) {
                         } else {
                             index.to_string()
                         };
-                        if let Ok(command) =
-                            Command::with_arg("ga-set-ink", Arg::Text(format!("{pen} {new}")))
-                        {
-                            bus.push(command);
-                        }
+                        bus.push_with("ga-set-ink", Some(Arg::Text(format!("{pen} {new}"))));
                     }
                 });
                 if index == 8 {
@@ -102,27 +97,19 @@ fn ga_inks(ui: &mut egui::Ui, mb: &Motherboard, bus: &mut CommandBus) {
 pub(super) fn ga_state(ui: &mut egui::Ui, mb: &Motherboard) {
     let pen = mb.ga_selected_pen();
     let rmr = mb.ga_rmr();
-    egui::Grid::new("ga-state").striped(true).show(ui, |ui| {
-        ui.label("Selected pen");
-        ui.monospace(if pen == 16 {
-            "border".to_owned()
-        } else {
-            pen.to_string()
-        });
-        ui.end_row();
-        ui.label("RMR");
-        ui.monospace(format!(
-            "&{rmr:02X}: mode {}, lower ROM {}, upper ROM {}",
-            rmr & 3,
-            if rmr & 4 == 0 { "on" } else { "off" },
-            if rmr & 8 == 0 { "on" } else { "off" },
-        ));
-        ui.end_row();
-        ui.label("Upper ROM");
-        ui.monospace(format!("{}", mb.upper_rom_number()));
-        ui.end_row();
-        ui.label("Interrupt counter (R52)");
-        ui.monospace(format!("{} / 52", mb.ga_r52()));
-        ui.end_row();
-    });
+    crate::ui::widgets::kv_grid(
+        ui,
+        "ga-state",
+        [
+            ("Selected pen", if pen == 16 { "border".to_owned() } else { pen.to_string() }),
+            ("RMR", format!(
+                "&{rmr:02X}: mode {}, lower ROM {}, upper ROM {}",
+                rmr & 3,
+                crate::ui::widgets::fmt::on_off(rmr & 4 == 0),
+                crate::ui::widgets::fmt::on_off(rmr & 8 == 0),
+            )),
+            ("Upper ROM", format!("{}", mb.upper_rom_number())),
+            ("Interrupt counter (R52)", format!("{} / 52", mb.ga_r52())),
+        ],
+    );
 }

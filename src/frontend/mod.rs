@@ -9,6 +9,7 @@ mod minifb_frontend;
 #[cfg(feature = "gpu-window")]
 mod winit_gpu;
 
+use bemu::commands::{Press, Shortcuts};
 pub use minifb_frontend::MinifbFrontend;
 #[cfg(feature = "gpu-window")]
 pub use winit_gpu::WinitGpuFrontend;
@@ -34,6 +35,17 @@ pub trait Frontend {
     /// The host keyboard state since the previous poll.
     fn poll_input(&mut self) -> HostInput;
 
+    /// The shortcuts of the commands, and whether the next chord is asked whatever it runs (the
+    /// Keyboard shortcuts window): what the keys pressed from now on are compared with.
+    fn set_shortcuts(&mut self, shortcuts: &Shortcuts, asked: bool) {
+        let _ = (shortcuts, asked);
+    }
+
+    /// The shortcuts pressed since the last call; their keys are not in [`HostInput`].
+    fn take_presses(&mut self) -> Vec<Press> {
+        Vec::new()
+    }
+
     /// The files dropped on the window since the last call (opened as File > Open file does).
     fn take_dropped(&mut self) -> Vec<std::path::PathBuf> {
         Vec::new()
@@ -43,6 +55,12 @@ pub trait Frontend {
     /// takes the keys the host's layout names: positions only on a QWERTY host).
     fn knows_key_places(&self) -> bool {
         false
+    }
+
+    /// The host keyboard's layout (Machine > Keyboard > Host layout; `None`: not said), for a
+    /// frontend that names the keys after it and finds their places back from it.
+    fn set_host_layout(&mut self, layout: Option<bemu::input::HostLayout>) {
+        let _ = layout;
     }
 
     /// Show `pixels`: 0RGB, `width * height` of them. The size may change
@@ -67,11 +85,11 @@ pub trait Frontend {
         None
     }
 
-    /// What the user interface draws over the next picture: its menu bar `bars.0` points high,
-    /// its status bar `bars.1`, the picture between.
+    /// What the user interface draws over the next picture: `picture` is where
+    /// the CPC's picture goes, in points (`None`: hidden), `surround` the colour around it.
     #[cfg(feature = "gui")]
-    fn set_ui_output(&mut self, output: egui::FullOutput, bars: (f32, f32)) {
-        let _ = (output, bars);
+    fn set_ui_output(&mut self, output: egui::FullOutput, picture: Option<egui::Rect>, surround: [u8; 3]) {
+        let _ = (output, picture, surround);
     }
 
     /// Whether this frontend opens the debugger's windows as windows of the system.
@@ -92,6 +110,13 @@ pub trait Frontend {
     #[cfg(feature = "gui")]
     fn view_geometry(&self, key: bemu::ui::ViewId) -> Option<bemu::ui::workspace::Geometry> {
         let _ = key;
+        None
+    }
+
+    /// Where the emulator's window is (for the workspace); in fullscreen or maximised, where it
+    /// was before.
+    #[cfg(feature = "gui")]
+    fn main_geometry(&mut self) -> Option<bemu::ui::workspace::Geometry> {
         None
     }
 
@@ -166,7 +191,7 @@ pub trait Frontend {
         let _ = on;
     }
 
-    /// Whether the window is fullscreen (F11 also switches it).
+    /// Whether the window is fullscreen (the window's own control switches it too).
     fn fullscreen(&self) -> bool {
         false
     }

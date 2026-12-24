@@ -5,7 +5,8 @@
 //! fullscreen) goes back to it as requests (`Emulator::take_ui_requests`).
 
 use bemu::commands::{
-    Command, CommandBus, CommandError, CommandTarget, HostRequest, HostSettings, Recording, Speed,
+    ChordKey, Command, CommandBus, CommandError, CommandTarget, HostRequest, HostSettings, KeyPressed, Modifier,
+    Press, Recording, Speed, Taken,
 };
 use bemu::debug_server::DebugServer;
 use bemu::motherboard::Motherboard;
@@ -52,6 +53,17 @@ pub enum PageRequest {
     },
     /// Type the page's clipboard on the CPC keyboard.
     Paste,
+    /// Put `text` in the page's clipboard (a field's Copy or Cut, a window's Copy button).
+    CopyText {
+        text: String,
+    },
+    /// Read the page's clipboard for the field that has the keyboard: the page answers with
+    /// `uiPaste`.
+    ReadClipboard,
+    /// The pointer's shape over the interface, as CSS names it.
+    Cursor {
+        css: &'static str,
+    },
     /// The last frame to the clipboard.
     CopyScreenshot,
     OpenUrl {
@@ -64,7 +76,15 @@ pub enum PageRequest {
     StopCsl,
     /// The last frame, as a PNG download.
     Screenshot,
+    /// The preferences and the windows changed: the page keeps `text` for its next load
+    /// (`Emulator::ui_restore`).
+    Keep {
+        text: String,
+    },
 }
+
+const PREFERENCES: &str = "preferences";
+const WORKSPACE: &str = "workspace";
 
 /// Where a menu item opening a file chooser is.
 #[derive(Serialize, Debug, Clone, PartialEq)]
@@ -94,9 +114,16 @@ pub struct WebUi {
     pub settings: HostSettings,
     /// What the page last applied of the settings it applies (speed, volume, fullscreen).
     applied: PageSettings,
-    /// Function keys pressed, their commands chosen at the next frame (with the machine).
-    chords: Vec<(bool, &'static str)>,
+    /// Right Alt, the emulator's modifier.
+    modifier: Modifier,
+    /// The shortcuts pressed, their commands chosen at the next frame (with the machine).
+    presses: Vec<Press>,
+    /// The key of the last shortcut, while it is held (`KeyboardEvent.code`).
+    held_chord: Option<String>,
     requests: Vec<HostRequest>,
+    /// The keys held (a key pressed again is a repeat), and the pointer's shape the page has.
+    held: std::collections::HashSet<egui::Key>,
+    cursor: &'static str,
     pub page: Vec<PageRequest>,
     /// The file target the page was last told of.
     file_target: Option<FileTarget>,
@@ -113,6 +140,11 @@ pub struct WebUi {
     pub wav: Option<(Vec<f32>, u32, u16)>,
     /// The AY's registers recorded (Audio > Record YM), by the PSG itself.
     ym: bool,
+    /// The preferences and the windows as the page keeps them, and when they were last looked at.
+    kept: Option<String>,
+    /// The preferences the page's configuration sets.
+    given: Option<bemu::commands::config::Given>,
+    kept_at: f64,
 }
 
 /// The settings the page applies itself.
@@ -137,8 +169,16 @@ impl PageSettings {
     }
 }
 
-/// The function keys whose commands the page runs (F10 and F11 are the page's own).
-const FUNCTION_KEYS: [&str; 6] = ["F5", "F6", "F7", "F8", "F9", "F12"];
+/// Whose a key of the page is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KeyOf {
+    /// The interface's: a shortcut, a field, a menu.
+    Interface,
+    /// The CPC's.
+    Cpc,
+    /// Its character alone is the CPC's (typed with AltGr).
+    CpcCharacter,
+}
 
 /// The commands' receiver in the page.
 pub struct Target<'a> {
@@ -232,9 +272,13 @@ impl WebUi {
             bus: CommandBus::default(),
             debugger: bemu::commands::debugger(),
             applied: PageSettings::of(&settings),
-            chords: Vec::new(),
+            modifier: Modifier::default(),
+            presses: Vec::new(),
+            held_chord: None,
             settings,
             requests: Vec::new(),
+            held: Default::default(),
+            cursor: "default",
             page: Vec::new(),
             file_target: None,
             events: Vec::new(),
@@ -245,6 +289,33 @@ impl WebUi {
             pending_textures: egui::TexturesDelta::default(),
             wav: None,
             ym: false,
+            kept: None,
+            given: None,
+            kept_at: 0.0,
+        }
+    }
+
+    /// Back to the preferences and the windows the page kept (`text`, a `keep` request's; empty
+    /// at its first load), but the preferences of `given`, which its configuration sets. They
+    /// are kept from then on.
+    pub fn restore(&mut self, text: &str, given: &[&str], motherboard: &mut Motherboard) {
+        use bemu::commands::config;
+        let kept: serde_json::Value = serde_json::from_str(text).unwrap_or_default();
+        let mut target = Target {
+            motherboard,
+            debugger: &mut self.debugger,
+            settings: &mut self.settings,
+            requests: &mut self.requests,
+            csl_running: false,
+            csl_log: None,
+            recording: (false, false),
+        };
+        self.given = Some(config::Given::new(&mut target, given, &kept[PREFERENCES]));
+        for note in config::load_preferences(&mut target, &kept[PREFERENCES], given) {
+            self.gui.notify(note, true);
+        }
+        if let Ok(workspace) = serde_json::from_value(kept[WORKSPACE].clone()) {
+            self.gui.restore(&workspace);
         }
     }
 
@@ -292,44 +363,126 @@ impl WebUi {
         });
     }
 
-    /// A key of the page: whether the interface takes it (else it is the CPC's).
+    /// The page's clipboard, read for the field that has the keyboard (a `readClipboard`
+    /// request).
+    pub fn paste(&mut self, text: &str) {
+        if !text.is_empty() {
+            self.events.push(egui::Event::Paste(text.to_owned()));
+        }
+    }
+
+    /// The page lost the keyboard.
+    pub fn release_keys(&mut self) {
+        self.modifier.reset();
+        self.held_chord = None;
+        self.held.clear();
+    }
+
+    /// What the shortcuts make of a key pressed: a letter as the layout has it, a digit by its
+    /// place.
+    fn shortcut(&mut self, code: &str, key: &str, shift: bool) -> Taken {
+        let chord_key = match (code.strip_prefix("Digit"), code.strip_prefix("Key")) {
+            (Some(digit), _) => ChordKey::named(digit),
+            // AltGr types another character than the letter's (the @ of a QWERTZ keyboard's Q):
+            // its place then
+            (_, Some(place)) => ChordKey::named(key).or_else(|| ChordKey::named(place)),
+            _ => ChordKey::named(key),
+        };
+        let mut typed = key.chars();
+        let pressed = KeyPressed {
+            key: chord_key,
+            shift,
+            typed: typed.next().filter(|_| typed.next().is_none()),
+            on_picture: bemu::ui::keys_on_picture(self.gui.context()),
+            in_field: self.gui.context().egui_wants_keyboard_input(),
+            asked: self.gui.asks_chord(),
+        };
+        self.modifier.take(pressed, &self.settings.shortcuts)
+    }
+
+    /// A key of the page: whose it is.
     #[allow(clippy::too_many_arguments)]
-    pub fn key(&mut self, code: &str, key: &str, pressed: bool, ctrl: bool, shift: bool, alt: bool, meta: bool) -> bool {
+    pub fn key(&mut self, code: &str, key: &str, pressed: bool, ctrl: bool, shift: bool, alt: bool, meta: bool) -> KeyOf {
         self.modifiers = egui::Modifiers { alt, ctrl, shift, mac_cmd: meta, command: ctrl || meta };
-        // a command's chord (Ctrl+Shift+P): run now, so that the next keys go to the palette
-        if pressed && (ctrl || alt || meta) {
-            if let Some(id) = shortcut(key, ctrl || meta, shift, alt) {
-                if id == "palette-open" {
-                    self.gui.handle(&HostRequest::Open(bemu::commands::View::Palette));
-                } else {
-                    self.bus.push_id(id);
-                }
-                return true;
+        // right Alt, the emulator's modifier (AltGraph on some layouts)
+        if code == "AltRight" {
+            if pressed {
+                self.modifier.press();
+            } else if self.modifier.release() {
+                self.presses.push(Press::Modifier);
             }
+            return KeyOf::Interface;
+        }
+        if pressed && !matches!(key, "Shift" | "Control" | "Alt" | "Meta") {
+            match self.shortcut(code, key, shift) {
+                Taken::No => {}
+                // once a press
+                Taken::Chord(_) if self.held_chord.as_deref() == Some(code) => return KeyOf::Interface,
+                Taken::Chord(chord) => {
+                    self.held_chord = Some(code.to_owned());
+                    let on_picture = bemu::ui::keys_on_picture(self.gui.context());
+                    // the palette at once: the next keys are its own
+                    if !self.gui.asks_chord()
+                        && self.settings.shortcuts.command(chord, on_picture) == Some("palette-open")
+                    {
+                        self.gui.handle(&HostRequest::Open(bemu::commands::View::Palette));
+                    } else {
+                        self.presses.push(Press::Chord { chord, on_picture });
+                    }
+                    return KeyOf::Interface;
+                }
+                Taken::Dropped => return KeyOf::Interface,
+                Taken::Character(c) => {
+                    if self.gui.wants_keyboard() {
+                        self.events.push(egui::Event::Text(c.to_string()));
+                        return KeyOf::Interface;
+                    }
+                    return KeyOf::CpcCharacter;
+                }
+            }
+        } else if !pressed && self.held_chord.as_deref() == Some(code) {
+            self.held_chord = None;
+            return KeyOf::Interface;
         }
         let taken = self.gui.wants_keyboard();
-        // the function keys of the commands (F8 pauses...), not the CPC's
-        if !taken && !(ctrl || alt || meta) {
-            if let Some(name) = FUNCTION_KEYS.iter().find(|name| **name == key) {
+        // a field has the keyboard: Ctrl+C, X and V are its own (the page's clipboard)
+        if taken && (ctrl || meta) && !shift && !alt {
+            let clipboard = match key.to_ascii_lowercase().as_str() {
+                "c" => Some(Some(egui::Event::Copy)),
+                "x" => Some(Some(egui::Event::Cut)),
+                "v" => Some(None),
+                _ => None,
+            };
+            if let Some(event) = clipboard {
                 if pressed {
-                    self.chords.push((shift, name));
+                    match event {
+                        Some(event) => self.events.push(event),
+                        None => self.page.push(PageRequest::ReadClipboard),
+                    }
                 }
-                return true;
+                return KeyOf::Interface;
             }
         }
         if let Some(egui_key) = egui::Key::from_name(key).or_else(|| egui::Key::from_name(code.trim_start_matches("Key"))) {
+            // a key held is pressed again by the browser: a repeat (a field's arrows, Backspace)
+            let repeat = pressed && self.held.contains(&egui_key);
+            if pressed {
+                self.held.insert(egui_key);
+            } else {
+                self.held.remove(&egui_key);
+            }
             self.events.push(egui::Event::Key {
                 key: egui_key,
                 physical_key: None,
                 pressed,
-                repeat: false,
+                repeat,
                 modifiers: self.modifiers
             });
         }
         if taken && pressed && key.chars().count() == 1 && !ctrl && !meta {
             self.events.push(egui::Event::Text(key.to_owned()));
         }
-        taken
+        if taken { KeyOf::Interface } else { KeyOf::Cpc }
     }
 
     /// Lay out the interface for a canvas of `size` pixels, running its commands on `target`'s
@@ -351,25 +504,8 @@ impl WebUi {
             csl_log,
             recording: (self.wav.is_some(), self.ym),
         };
-        for (shift, key) in std::mem::take(&mut self.chords) {
-            let chord = bemu::commands::Chord {
-                ctrl: false,
-                shift,
-                alt: false,
-                key,
-            };
-            let found = bemu::commands::shortcut_command(chord, &target).or_else(|| {
-                bemu::commands::shortcut_command(
-                    bemu::commands::Chord {
-                        shift: false,
-                        ..chord
-                    },
-                    &target,
-                )
-            });
-            if let Some(id) = found {
-                self.bus.push_id(id);
-            }
+        for press in std::mem::take(&mut self.presses) {
+            self.gui.press(press, &target, &mut self.bus);
         }
         self.bus.run(&mut target);
         // egui's points: the device's pixel ratio (given as native) times the interface zoom
@@ -391,6 +527,19 @@ impl WebUi {
             ..Default::default()
         };
         let mut output = self.gui.run(raw, &target, &mut self.bus);
+        // what egui asks its host: the clipboard and the pointer's shape are the page's
+        for command in std::mem::take(&mut output.platform_output.commands) {
+            match command {
+                egui::OutputCommand::CopyText(text) => self.page.push(PageRequest::CopyText { text }),
+                egui::OutputCommand::OpenUrl(open) => self.page.push(PageRequest::OpenUrl { url: open.url }),
+                _ => {}
+            }
+        }
+        let cursor = cursor_css(output.platform_output.cursor_icon);
+        if cursor != self.cursor {
+            self.cursor = cursor;
+            self.page.push(PageRequest::Cursor { css: cursor });
+        }
         if !self.pending_textures.is_empty() {
             let mut textures = std::mem::take(&mut self.pending_textures);
             textures.append(std::mem::take(&mut output.textures_delta));
@@ -434,6 +583,18 @@ impl WebUi {
         if file_target != self.file_target {
             self.file_target = file_target.clone();
             self.page.push(PageRequest::FileTarget { target: file_target });
+        }
+        // looked at once a second, given to the page only when it changed (not as it starts)
+        if let Some(given) = self.given.as_ref().filter(|_| self.now - self.kept_at >= 1.0) {
+            self.kept_at = self.now;
+            let text = serde_json::json!({
+                PREFERENCES: given.preferences(&mut target),
+                WORKSPACE: self.gui.workspace(),
+            })
+            .to_string();
+            if self.kept.as_ref() != Some(&text) && self.kept.replace(text.clone()).is_some() {
+                self.page.push(PageRequest::Keep { text });
+            }
         }
         let reports: Vec<_> = self.bus.take_reports().collect();
         self.gui.report(reports.into_iter());
@@ -569,23 +730,6 @@ impl WebUi {
     }
 }
 
-/// The command whose chord this is (Ctrl+Shift+P: the palette): the CPC does not get the key.
-fn shortcut(key: &str, ctrl: bool, shift: bool, alt: bool) -> Option<&'static str> {
-    bemu::commands::all()
-        .iter()
-        .find(|spec| {
-            spec.shortcut
-                .and_then(bemu::commands::Chord::parse)
-                .is_some_and(|chord| {
-                    chord.ctrl == ctrl
-                        && chord.shift == shift
-                        && chord.alt == alt
-                        && chord.key.eq_ignore_ascii_case(key)
-                })
-        })
-        .map(|spec| spec.id)
-}
-
 /// `samples` (interleaved, -1 to 1) as a 16-bit PCM WAV file: the library's writer.
 fn wav(samples: &[f32], rate: u32, channels: u16) -> Vec<u8> {
     bemu::sound_export::wav_bytes(samples, rate, channels)
@@ -600,5 +744,28 @@ mod test {
         assert_eq!(file.len(), 44 + 8);
         assert_eq!(u32::from_le_bytes(file[24..28].try_into().unwrap()), 48_000);
         assert_eq!(i16::from_le_bytes([file[46], file[47]]), 32767);
+    }
+}
+
+/// The pointer's shape, as CSS names it (the ones the interface uses; the others the arrow).
+fn cursor_css(icon: egui::CursorIcon) -> &'static str {
+    use egui::CursorIcon::*;
+    match icon {
+        PointingHand => "pointer",
+        Text => "text",
+        Crosshair => "crosshair",
+        Grab => "grab",
+        Grabbing => "grabbing",
+        Move => "move",
+        NotAllowed | NoDrop => "not-allowed",
+        ResizeHorizontal | ResizeColumn | ResizeEast | ResizeWest => "ew-resize",
+        ResizeVertical | ResizeRow | ResizeNorth | ResizeSouth => "ns-resize",
+        ResizeNeSw | ResizeNorthEast | ResizeSouthWest => "nesw-resize",
+        ResizeNwSe | ResizeNorthWest | ResizeSouthEast => "nwse-resize",
+        Help => "help",
+        Wait => "wait",
+        Progress => "progress",
+        None => "none",
+        _ => "default",
     }
 }

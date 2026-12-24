@@ -6,7 +6,7 @@
 
 use bemu_commands::commands::palette::{search, search_values, Choice, Entry};
 use bemu_commands::commands::{
-    state, Arg, ArgKind, ArgPrompt, Command, CommandBus, CommandSpec, CommandState, CommandTarget,
+    state, Arg, ArgKind, ArgPrompt, CommandBus, CommandSpec, CommandState, CommandTarget,
     Kind,
 };
 
@@ -50,6 +50,12 @@ impl Default for Palette {
 const SHOWN: usize = 12;
 const WIDTH: f32 = 600.0;
 
+/// The first of the `SHOWN` rows listed, `selected` being among them: the list scrolls when the
+/// selection goes past its last row.
+fn first_shown(selected: usize) -> usize {
+    (selected + 1).saturating_sub(SHOWN)
+}
+
 /// One row: the name (and shortcut) above, the id and what it does below.
 fn row(
     ui: &mut egui::Ui,
@@ -71,7 +77,7 @@ fn row(
     let body = egui::TextStyle::Body.resolve(ui.style());
     let small = egui::FontId::proportional(body.size * 0.9);
     let mono = egui::FontId::monospace(body.size * 0.85);
-    let mark = if state.checked { "✔ " } else { "" };
+    let mark = if state.checked { "• " } else { "" };
     job.append(
         &format!("{mark}{name}"),
         0.0,
@@ -246,7 +252,7 @@ impl Palette {
         if self.frames > 2
             && self.asks_beam().is_none()
             && ctx.input(|i| i.pointer.any_click())
-            && !ctx.is_pointer_over_egui()
+            && !super::over_window(ctx)
         {
             return false;
         }
@@ -386,7 +392,7 @@ impl Palette {
                                 index == self.selected,
                                 state,
                                 &name,
-                                entry.shortcut(),
+                                entry.command().and_then(|id| super::widgets::chord(ui.ctx(), id)).as_deref(),
                                 entry.id(),
                                 entry.aim(),
                             );
@@ -445,11 +451,7 @@ impl Palette {
                     // the argument typed: run with it, no question
                     (Some(Entry::Command(spec)), Some(argument)) => {
                         // (a number, an address, a path: the command reads it from the text)
-                        let arg = Arg::Text(argument);
-                        match Command::with_arg(spec.id, arg) {
-                            Ok(command) => bus.push(command),
-                            Err(_) => bus.push_id(spec.id),
-                        }
+                        bus.push_with(spec.id, Some(Arg::Text(argument)));
                         self.step = Step::Waiting(spec.id);
                     }
                     (Some(Entry::Command(spec)), None) => {
@@ -480,7 +482,7 @@ impl Palette {
                         index == self.selected,
                         state,
                         spec.label(),
-                        spec.shortcut,
+                        super::widgets::chord(ui.ctx(), spec.id).as_deref(),
                         spec.id,
                         spec.aim,
                     );
@@ -508,8 +510,8 @@ impl Palette {
                     let values: Vec<_> = choices
                         .iter()
                         .filter(|(value, label)| {
-                            let q = self.query.to_lowercase();
-                            value.to_lowercase().contains(&q) || label.to_lowercase().contains(&q)
+                            let needle = super::widgets::needle(&self.query);
+                            super::widgets::matches(&needle, value) || super::widgets::matches(&needle, label)
                         })
                         .collect();
                     self.select(keys, values.len());
@@ -518,11 +520,7 @@ impl Palette {
                         let response =
                             ui.add(egui::Button::selectable(index == self.selected, *label));
                         if response.clicked() || (keys.enter && index == self.selected) {
-                            if let Ok(command) =
-                                Command::with_arg(prompt.id, Arg::Text((*value).to_owned()))
-                            {
-                                bus.push(command);
-                            }
+                            bus.push_with(prompt.id, Some(Arg::Text((*value).to_owned())));
                             return false;
                         }
                     }
@@ -537,7 +535,9 @@ impl Palette {
                         ui.weak("No line of the program starts so");
                     }
                     let mut taken = None;
-                    for (index, (number, text)) in choices.iter().enumerate().take(12) {
+                    // the rows shown follow the selection: the line Enter takes is in sight
+                    let first = first_shown(self.selected);
+                    for (index, (number, text)) in choices.iter().enumerate().skip(first).take(SHOWN) {
                         let label = egui::RichText::new(format!("{number:>5}  {text}")).monospace();
                         if ui
                             .add(egui::Button::selectable(index == self.selected, label))
@@ -556,11 +556,7 @@ impl Palette {
                         taken = exact.or_else(|| choices.get(self.selected).map(|(n, _)| *n));
                     }
                     if let Some(line) = taken {
-                        if let Ok(command) =
-                            Command::with_arg(prompt.id, Arg::Number(i64::from(line)))
-                        {
-                            bus.push(command);
-                        }
+                        bus.push_with(prompt.id, Some(Arg::Number(i64::from(line))));
                         return false;
                     }
                     return true;
@@ -627,9 +623,7 @@ impl Palette {
                         },
                         _ => Arg::Text(self.query.clone()),
                     };
-                    if let Ok(command) = Command::with_arg(prompt.id, arg) {
-                        bus.push(command);
-                    }
+                    bus.push_with(prompt.id, Some(arg));
                     return false;
                 }
                 true
@@ -656,6 +650,11 @@ mod argument_test {
         // words that are not an id: a search
         assert_eq!(id_and_argument("set pc"), None);
         assert_eq!(id_and_argument("debug-set-pc"), None);
+        // the rows of a long list follow the selection
+        assert_eq!(first_shown(0), 0);
+        assert_eq!(first_shown(SHOWN - 1), 0);
+        assert_eq!(first_shown(SHOWN), 1);
+        assert_eq!(first_shown(40), 41 - SHOWN);
         let crtc = bemu_commands::commands::palette::entries()
             .into_iter()
             .find_map(|entry| match entry {

@@ -410,6 +410,10 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
                 }
             ))
         }
+        "profile-reset" => {
+            debugger(target)?.0.reset_activity();
+            done()
+        }
         "memory-poke" => {
             let arg = arg!(
                 command,
@@ -579,13 +583,15 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             done()
         }
         "history-set-size" => {
+            // the size now: what a configuration keeps
+            let default = target.debugger().map_or(20, |d| d.history_size() as i64);
             let arg = arg!(
                 command,
                 "Instructions kept",
                 ArgKind::Number {
                     min: 1,
                     max: 100_000,
-                    default: 20
+                    default
                 }
             );
             let size = arg.number()?;
@@ -695,13 +701,17 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             host(target, HostRequest::DebugServer(!listening))
         }
         "debug-server-set-port" => {
+            // the port now: what a configuration keeps
+            let default = target
+                .settings()
+                .map_or(crate::commands::DEFAULT_DEBUG_PORT, |s| s.debug_port);
             let arg = arg!(
                 command,
                 "The debug server's port",
                 ArgKind::Number {
                     min: 1,
                     max: 65535,
-                    default: crate::commands::DEFAULT_DEBUG_PORT as i64
+                    default: default as i64
                 }
             );
             let port = u16::try_from(arg.number()?)
@@ -775,6 +785,7 @@ pub(super) fn state(id: &str, cx: &StateCx) -> Option<CommandState> {
         | "basic-load"
         | "autotype-text"
         | "autotype-file" => needs_debugger,
+        "profile-reset" => CommandState::enabled(debugger.is_some_and(|d| d.activity().is_some())),
         "debug-step-frame" => CommandState::enabled(debugger.is_some() && paused),
         #[cfg(feature = "rewind")]
         "debug-back-instruction" | "debug-back-line" | "debug-back-frame" | "debug-back-to" => {

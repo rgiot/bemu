@@ -38,16 +38,16 @@ pub(crate) fn memory_map(ui: &mut egui::Ui, mb: &Motherboard) {
                 let bank = bank as u16;
                 let paged = !read.is_empty() || !written.is_empty();
                 let fill = if !read.is_empty() {
-                    egui::Color32::from_rgb(60, 150, 70)
+                    theme::ram(ui.visuals())
                 } else if !written.is_empty() {
-                    egui::Color32::from_rgb(40, 90, 50)
+                    theme::ram_written(ui.visuals())
                 } else {
                     ui.visuals().extreme_bg_color
                 };
                 let at = |addresses: &[u16]| {
                     addresses
                         .iter()
-                        .map(|a| format!("&{a:04X}"))
+                        .map(|address| crate::ui::widgets::fmt::address(*address))
                         .collect::<Vec<_>>()
                         .join(" ")
                 };
@@ -67,7 +67,7 @@ pub(crate) fn memory_map(ui: &mut egui::Ui, mb: &Motherboard) {
                     crate::ui::paging::bank_name(bank),
                     egui::FontId::proportional(12.0),
                     if paged {
-                        egui::Color32::WHITE
+                        theme::on_fill()
                     } else {
                         ui.visuals().weak_text_color()
                     },
@@ -78,7 +78,7 @@ pub(crate) fn memory_map(ui: &mut egui::Ui, mb: &Motherboard) {
                         egui::Align2::CENTER_BOTTOM,
                         at(if read.is_empty() { written } else { read }),
                         egui::FontId::monospace(10.0),
-                        egui::Color32::WHITE,
+                        theme::on_fill(),
                     );
                 }
                 response
@@ -114,7 +114,7 @@ pub(crate) fn memory_map(ui: &mut egui::Ui, mb: &Motherboard) {
                     let fill = if role.is_empty() {
                         ui.visuals().extreme_bg_color
                     } else {
-                        egui::Color32::from_rgb(200, 70, 50)
+                        theme::rom(ui.visuals())
                     };
                     let (rect, response) =
                         ui.allocate_exact_size(egui::vec2(34.0, 20.0), egui::Sense::hover());
@@ -127,27 +127,33 @@ pub(crate) fn memory_map(ui: &mut egui::Ui, mb: &Motherboard) {
                         if role.is_empty() {
                             ui.visuals().weak_text_color()
                         } else {
-                            egui::Color32::WHITE
+                            theme::on_fill()
                         },
                     );
-                    let bytes: Vec<u8> = (0..0x400u16)
-                        .filter_map(|offset| mb.read_cartridge_byte(page, offset))
-                        .collect();
-                    let name = rom_name(&bytes)
-                        .unwrap_or_else(|| crate::ui::paging::cartridge_page_name(mb, page));
-                    response.on_hover_text(if role.is_empty() {
-                        format!("page {page}: {name}")
-                    } else {
-                        format!("page {page}: {name} ({role})")
+                    // (its name is read when it is asked: not 32 pages a frame)
+                    response.on_hover_ui(|ui| {
+                        let bytes: Vec<u8> = (0..0x400u16)
+                            .filter_map(|offset| mb.read_cartridge_byte(page, offset))
+                            .collect();
+                        let name = rom_name(&bytes)
+                            .unwrap_or_else(|| crate::ui::paging::cartridge_page_name(mb, page));
+                        ui.label(if role.is_empty() {
+                            format!("page {page}: {name}")
+                        } else {
+                            format!("page {page}: {name} ({role})")
+                        });
                     });
                     if page % 8 == 7 {
                         ui.end_row();
                     }
                 }
             });
+        if cartridge.page_count() > 32 {
+            ui.weak(format!("{} more pages", cartridge.page_count() - 32));
+        }
     }
     ui.strong("ROMs");
-    egui::Grid::new("memmap-roms").striped(true).show(ui, |ui| {
+    crate::ui::widgets::table("memmap-roms").show(ui, |ui| {
         let selected = mb.upper_rom_number();
         for slot in 0..=255u8 {
             let Some(rom) = mb.upper_rom(slot) else {

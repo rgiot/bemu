@@ -16,14 +16,15 @@ use bemu_core::motherboard::Motherboard;
 use super::basic_arrows::Arrows;
 use super::basic_changes::{element_name, Changes};
 use bemu_basic::basic_assign::Assignment;
-use super::views::push;
-use super::widgets::{icon_button, Icon};
+use super::widgets::{icon_button, with_chord, Icon};
 use super::window::{Cx, ViewWindow};
 
 /// The program decoded, kept while its bytes do not change.
 struct Program {
     hash: Option<u64>,
     lines: Result<Vec<ListedLine>, String>,
+    /// Its lines as LIST writes them.
+    texts: Vec<String>,
     /// Its jumps and loops, as written.
     arrows: Arrows,
 }
@@ -33,6 +34,7 @@ impl Default for Program {
         Self {
             hash: None,
             lines: Ok(Vec::new()),
+            texts: Vec::new(),
             arrows: Arrows::default(),
         }
     }
@@ -51,6 +53,15 @@ impl Program {
         if self.hash != Some(hash) {
             self.hash = Some(hash);
             self.lines = basic_program::listing(mb);
+            self.texts = self
+                .lines
+                .iter()
+                .flatten()
+                .map(|line| {
+                    let statements: Vec<&str> = line.statements.iter().map(|s| s.text.as_str()).collect();
+                    format!("{} {}", line.number, statements.join(":"))
+                })
+                .collect();
             self.arrows = Arrows::new(
                 self.lines
                     .as_ref()
@@ -103,11 +114,14 @@ pub(super) fn line_picker(
         *selected = 0;
     }
     let choices = line_choices(mb, query);
+    // the keys are the field's: typed elsewhere (another window's field), they are not read
+    // (Enter takes the focus from the field: it had it)
+    let focused = field.has_focus() || field.lost_focus();
     let (up, down, enter) = ui.input(|i| {
         (
-            i.key_pressed(egui::Key::ArrowUp),
-            i.key_pressed(egui::Key::ArrowDown),
-            i.key_pressed(egui::Key::Enter),
+            focused && i.key_pressed(egui::Key::ArrowUp),
+            focused && i.key_pressed(egui::Key::ArrowDown),
+            focused && i.key_pressed(egui::Key::Enter),
         )
     });
     if down && *selected + 1 < choices.len() {
@@ -156,16 +170,16 @@ fn basic_controls(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut Comma
     let run = |ui: &mut egui::Ui, bus: &mut CommandBus| {
         let enabled = |id: &str| commands::state(id, target).enabled;
         if icon_button(ui, Icon::Run, "Run", enabled("debug-run"))
-            .on_hover_text("Resume the emulation")
+            .on_hover_text(with_chord(ui.ctx(), "debug-run", "Resume the emulation"))
             .clicked()
         {
-            push(bus, "debug-run", None);
+            bus.push_id("debug-run");
         }
         if icon_button(ui, Icon::Pause, "Pause", enabled("basic-pause"))
-            .on_hover_text("Stop the BASIC program at its next statement")
+            .on_hover_text(with_chord(ui.ctx(), "basic-pause", "Stop the BASIC program at its next statement"))
             .clicked()
         {
-            push(bus, "basic-pause", None);
+            bus.push_id("basic-pause");
         }
         for (id, icon, label, help) in [
             ("basic-step", Some(Icon::Step), "Statement", "Run to the next statement"),
@@ -177,18 +191,18 @@ fn basic_controls(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut Comma
                 Some(icon) => icon_button(ui, icon, label, enabled(id)),
                 None => ui.add_enabled(enabled(id), egui::Button::new(label)),
             }
-            .on_hover_text(help)
+            .on_hover_text(with_chord(ui.ctx(), id, help))
             .clicked();
             if clicked {
-                push(bus, id, None);
+                bus.push_id(id);
             }
         }
         if ui
             .add_enabled(enabled("basic-run-to"), egui::Button::new("Run to line…"))
-            .on_hover_text("Run to a line of the program, once")
+            .on_hover_text(with_chord(ui.ctx(), "basic-run-to", "Run to a line of the program, once"))
             .clicked()
         {
-            push(bus, "basic-run-to", None);
+            bus.push_id("basic-run-to");
         }
     };
     // the past, as in the machine's windows, the steps back in the program's terms: beside the
@@ -210,6 +224,8 @@ fn basic_controls(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut Comma
 #[derive(Default)]
 pub(super) struct BasicWindow {
     program: Program,
+    #[cfg(all(feature = "assembler", not(target_arch = "wasm32")))]
+    pub(super) colours: super::listing::BasicColours,
     /// The statement shown as run, to scroll to it when it changes.
     shown: Option<u16>,
     /// The interpreter's areas and stack shown.
@@ -223,6 +239,8 @@ pub(super) struct BasicWindow {
     bytes_open: std::collections::HashSet<u16>,
     /// The statement under the pointer (its address), its bytes lit.
     hovered: Option<u16>,
+    /// The line to go to comes from a workspace: it is looked for in the program now in memory.
+    find_restored: bool,
     /// No arrows for the jumps and loops.
     no_arrows: bool,
     /// The loops' returns, the current statement and the recent assignments not shown.
@@ -238,6 +256,33 @@ const BYTES_FOLDED: usize = 6;
 const BYTES_SHOWN: u16 = 256;
 
 impl ViewWindow for BasicWindow {
+    #[cfg(all(feature = "assembler", not(target_arch = "wasm32")))]
+    fn closed(&mut self, _input: &mut super::window::VirtualInput) {
+        self.colours.closed();
+    }
+
+    fn save(&self) -> serde_json::Value {
+        serde_json::json!({
+            "details": self.details,
+            "find": self.find,
+            "no_bytes": self.no_bytes,
+            "no_arrows": self.no_arrows,
+            "no_returns": self.no_returns,
+        })
+    }
+    fn load(&mut self, saved: &serde_json::Value) {
+        let switch = |key: &str, now: bool| saved[key].as_bool().unwrap_or(now);
+        self.details = switch("details", self.details);
+        self.no_bytes = switch("no_bytes", self.no_bytes);
+        self.no_arrows = switch("no_arrows", self.no_arrows);
+        self.no_returns = switch("no_returns", self.no_returns);
+        if let Some(find) = saved["find"].as_str() {
+            self.find = find.to_owned();
+            // (its line is found again in the program then in memory)
+            self.find_line = None;
+            self.find_restored = true;
+        }
+    }
     fn ui(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {
         let (target, bus, _) = cx.parts();
         if !self.no_returns {
@@ -255,7 +300,7 @@ impl ViewWindow for BasicWindow {
         let lines = match self.program.refresh(mb) {
             Ok(lines) => lines.clone(),
             Err(error) => {
-                ui.colored_label(ui.visuals().error_fg_color, format!("The program cannot be read: {error}"));
+                super::widgets::error(ui, format!("The program cannot be read: {error}"));
                 return;
             }
         };
@@ -268,7 +313,7 @@ impl ViewWindow for BasicWindow {
                 "No BASIC program is running: BASIC is in direct mode (its prompt). The program in memory is listed below; \
                  a breakpoint or a step set here takes effect once it runs."
             };
-            ui.colored_label(ui.visuals().warn_fg_color, what);
+            super::widgets::warning(ui, what);
         }
 
         // the summary
@@ -349,11 +394,22 @@ impl ViewWindow for BasicWindow {
             }
             ui.separator();
             ui.label("Go to line");
-            let field = ui.add(egui::TextEdit::singleline(&mut self.find).desired_width(60.0));
-            if field.changed() {
-                self.find_line = self.find.trim().parse::<u16>().ok().and_then(|n| {
-                    lines.iter().find(|l| l.number >= n).map(|l| l.number)
-                });
+            // the line typed, or the next one of the program
+            let found = |text: &str| {
+                let number = text.trim().parse::<u16>().ok()?;
+                lines.iter().find(|l| l.number >= number).map(|l| l.number)
+            };
+            let valid = self.find.trim().is_empty() || found(&self.find).is_some();
+            let field = super::widgets::checked_field(
+                ui,
+                &mut self.find,
+                "",
+                60.0,
+                valid,
+                "Not a line number, or no line of the program from it on",
+            );
+            if field.changed() || std::mem::take(&mut self.find_restored) {
+                self.find_line = found(&self.find);
             }
             let lines_bp = debugger.basic_line_breakpoints();
             let statements_bp = debugger.basic_statement_breakpoints();
@@ -434,6 +490,15 @@ impl ViewWindow for BasicWindow {
         let line_bps = debugger.basic_line_breakpoints().clone();
         let statement_bps = debugger.basic_statement_breakpoints().clone();
         let find_line = self.find_line.take();
+        #[cfg(all(feature = "assembler", not(target_arch = "wasm32")))]
+        self.colours.update(ui.ctx(), &self.program.texts.join("\n"));
+        #[cfg(all(feature = "assembler", not(target_arch = "wasm32")))]
+        let pieces = {
+            let (colours, texts, visuals) = (&self.colours, &self.program.texts, ui.visuals().clone());
+            move |number: usize, range| colours.pieces(&visuals, number, &texts[number], range)
+        };
+        #[cfg(not(all(feature = "assembler", not(target_arch = "wasm32"))))]
+        let pieces = |_: usize, _: std::ops::Range<usize>| super::listing::Pieces::new();
         let bytes_open = &mut self.bytes_open;
         let hovered_before = self.hovered;
         let mut hovered_now = None;
@@ -465,7 +530,7 @@ impl ViewWindow for BasicWindow {
                             .on_hover_text("Breakpoint on the line (its first statement)")
                             .clicked()
                         {
-                            push(bus, "breakpoint-toggle-basic", Some(Arg::Text(line.number.to_string())));
+                            bus.push_with("breakpoint-toggle-basic", Some(Arg::Text(line.number.to_string())));
                         }
                         // a hidden line: in italics, its number as its content
                         let number = egui::RichText::new(format!("{:>5}", line.number)).monospace().strong();
@@ -522,7 +587,7 @@ impl ViewWindow for BasicWindow {
                                             ..Default::default()
                                         };
                                         if let Some(light) = light {
-                                            let (background, color) = light.colors(ui.visuals().dark_mode);
+                                            let (background, color) = light.colors(ui.visuals());
                                             format.background = background;
                                             format.color = color;
                                         }
@@ -585,6 +650,8 @@ impl ViewWindow for BasicWindow {
                         ui.spacing_mut().item_spacing.x = 0.0;
                         let mut current_rect = None;
                         let mut rects = Vec::with_capacity(line.statements.len());
+                        // where the statement starts in the line's text
+                        let mut column = line.number.to_string().len() + 1;
                         for (index, statement) in line.statements.iter().enumerate() {
                             if index > 0 {
                                 ui.label(egui::RichText::new(":").monospace().weak());
@@ -592,16 +659,26 @@ impl ViewWindow for BasicWindow {
                             let is_current = current == Some(statement.addr);
                             let has_bp = statement_bps.contains(&statement.addr);
                             let mut text = egui::RichText::new(&statement.text).monospace();
+                            let place = column..column + statement.text.len();
+                            column = place.end + 1;
+                            let pieces = pieces(line_index, place);
                             if line.hidden.is_some() {
                                 text = text.italics();
                             }
                             // run or with a breakpoint (the pointer lights the bytes only)
-                            if let Some(light) = statement_light(is_current, has_bp, false) {
-                                let (background, color) = light.colors(ui.visuals().dark_mode);
+                            let light = statement_light(is_current, has_bp, false);
+                            if let Some(light) = light {
+                                let (background, color) = light.colors(ui.visuals());
                                 text = text.background_color(background).color(color);
                             }
+                            let shown: egui::WidgetText = if light.is_none() && line.hidden.is_none() && !pieces.is_empty() {
+                                let font = egui::TextStyle::Monospace.resolve(ui.style());
+                                super::listing::job(&statement.text, font, ui.visuals().text_color(), &pieces).into()
+                            } else {
+                                text.into()
+                            };
                             let response = ui
-                                .add(egui::Label::new(text).sense(egui::Sense::click()))
+                                .add(egui::Label::new(shown).sense(egui::Sense::click()))
                                 .on_hover_text(format!(
                                     "Statement {} at &{:04X}{}. Double-click: a breakpoint on it; right click: more",
                                     index + 1,
@@ -613,11 +690,7 @@ impl ViewWindow for BasicWindow {
                                     }
                                 ));
                             let toggle = |bus: &mut CommandBus| {
-                                push(
-                                    bus,
-                                    "breakpoint-toggle-basic",
-                                    Some(Arg::Text(format!("&{:04X}", statement.addr))),
-                                )
+                                bus.push_with("breakpoint-toggle-basic", Some(Arg::Text(super::widgets::fmt::address(statement.addr))))
                             };
                             if response.double_clicked() {
                                 toggle(bus);
@@ -642,15 +715,11 @@ impl ViewWindow for BasicWindow {
                                     })
                                     .clicked()
                                 {
-                                    push(
-                                        bus,
-                                        "breakpoint-toggle-basic",
-                                        Some(Arg::Text(line.number.to_string())),
-                                    );
+                                    bus.push_with("breakpoint-toggle-basic", Some(Arg::Text(line.number.to_string())));
                                     ui.close();
                                 }
                                 if ui.button("Run to this line").clicked() {
-                                    push(bus, "basic-run-to", Some(Arg::Number(i64::from(line.number))));
+                                    bus.push_with("basic-run-to", Some(Arg::Number(i64::from(line.number))));
                                     ui.close();
                                 }
                             });
@@ -721,12 +790,12 @@ fn statement_light(current: bool, breakpoint: bool, hovered: bool) -> Option<Sta
 
 impl StatementLight {
     /// Its background and text colours.
-    fn colors(self, dark: bool) -> (egui::Color32, egui::Color32) {
+    fn colors(self, visuals: &egui::Visuals) -> (egui::Color32, egui::Color32) {
+        use super::theme;
         match self {
-            Self::Current => (egui::Color32::from_rgb(250, 220, 90), egui::Color32::BLACK),
-            Self::Breakpoint => (egui::Color32::from_rgb(220, 50, 50), egui::Color32::WHITE),
-            Self::Hovered if dark => (egui::Color32::from_gray(80), egui::Color32::WHITE),
-            Self::Hovered => (egui::Color32::from_gray(200), egui::Color32::BLACK),
+            Self::Current => (theme::current_line(visuals), visuals.strong_text_color()),
+            Self::Breakpoint => (theme::breakpoint(visuals), theme::on_fill()),
+            Self::Hovered => (visuals.widgets.hovered.weak_bg_fill, visuals.strong_text_color()),
         }
     }
 }
@@ -842,7 +911,7 @@ fn current_statement_ui(ui: &mut egui::Ui, mb: &Motherboard, lines: &[ListedLine
     let variables = bemu_basic::basic_vars::variables(mb);
     let arrays = bemu_basic::basic_vars::arrays(mb, 0);
     let defaults: Vec<char> = bemu_basic::basic_vars::defaults(mb).chars().collect();
-    egui::Grid::new("statement-vars").striped(true).show(ui, |ui| {
+    super::widgets::table("statement-vars").show(ui, |ui| {
         let mut seen = std::collections::HashSet::new();
         for name in &statement.vars {
             if !seen.insert(name.to_lowercase()) {
@@ -930,7 +999,7 @@ fn same_name(stored: &str, written: &str, defaults: &[char]) -> bool {
 
 /// The interpreter's areas and pointers, and its stack.
 fn interpreter(ui: &mut egui::Ui, info: &bemu_api::BasicProgramInfo) {
-    egui::Grid::new("basic-areas").striped(true).show(ui, |ui| {
+    super::widgets::table("basic-areas").show(ui, |ui| {
         ui.strong("Area / pointer");
         ui.strong("Address");
         ui.strong("Size");
@@ -938,9 +1007,9 @@ fn interpreter(ui: &mut egui::Ui, info: &bemu_api::BasicProgramInfo) {
         ui.end_row();
         for area in &info.areas {
             ui.label(&area.name);
-            ui.monospace(format!("&{:04X}", area.addr));
+            ui.monospace(super::widgets::fmt::address(area.addr));
             ui.monospace(area.size.map(|s| s.to_string()).unwrap_or_default());
-            ui.monospace(area.pointer.map(|p| format!("&{p:04X}")).unwrap_or_default());
+            ui.monospace(area.pointer.map(super::widgets::fmt::address).unwrap_or_default());
             ui.end_row();
         }
     });
@@ -950,7 +1019,7 @@ fn interpreter(ui: &mut egui::Ui, info: &bemu_api::BasicProgramInfo) {
         return;
     }
     ui.strong("GOSUB / FOR / WHILE stack (innermost first)");
-    egui::Grid::new("basic-stack").striped(true).show(ui, |ui| {
+    super::widgets::table("basic-stack").show(ui, |ui| {
         for entry in &info.stack {
             ui.monospace(match entry.kind {
                 BasicStackKind::Gosub => "GOSUB",
@@ -1050,6 +1119,15 @@ fn defaults_text(defaults: &str) -> String {
 }
 
 impl ViewWindow for BasicVariablesWindow {
+    fn save(&self) -> serde_json::Value {
+        serde_json::json!({ "filter": self.filter, "no_heat": self.no_heat })
+    }
+    fn load(&mut self, saved: &serde_json::Value) {
+        if let Some(filter) = saved["filter"].as_str() {
+            self.filter = filter.to_owned();
+        }
+        self.no_heat = saved["no_heat"].as_bool().unwrap_or(self.no_heat);
+    }
     fn ui(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {
         let mb = cx.target.motherboard();
         let vars = bemu_basic::basic_vars::all(mb, ELEMENTS_SHOWN);
@@ -1063,9 +1141,10 @@ impl ViewWindow for BasicVariablesWindow {
                 ui.monospace(defaults);
             }
         });
+        let mut filter = String::new();
         ui.horizontal(|ui| {
             ui.label("Filter");
-            ui.add(egui::TextEdit::singleline(&mut self.filter).desired_width(140.0));
+            filter = super::widgets::filter_field(ui, &mut self.filter, "a part of a name");
             ui.separator();
             let mut heat = !self.no_heat;
             if ui
@@ -1084,20 +1163,22 @@ impl ViewWindow for BasicVariablesWindow {
         let no_heat = self.no_heat;
         let heat = |name: &str| if no_heat { 0.0 } else { changes.heat(name) };
         // lit: in the strong colour, to be read on the fill
+        let visuals = ui.visuals().clone();
         let lit = |text: String, heat: f32| {
             let text = egui::RichText::new(text).monospace();
-            super::heat::text(if heat > 0.0 { text.strong() } else { text }, heat)
+            super::heat::text(&visuals, if heat > 0.0 { text.strong() } else { text }, heat)
         };
         super::widgets::rule(ui);
-        let filter = self.filter.trim().to_lowercase();
-        let shown = |name: &str| filter.is_empty() || name.to_lowercase().contains(&filter);
+        let shown = |name: &str| super::widgets::matches(&filter, name);
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 if vars.variables.is_empty() && vars.arrays.is_empty() {
                     ui.weak("No variable (they appear as the program runs)");
+                } else if !vars.variables.iter().any(|v| shown(&v.name)) && !vars.arrays.iter().any(|a| shown(&a.name)) {
+                    super::widgets::nothing_matches(ui);
                 }
-                egui::Grid::new("basic-vars").striped(true).show(ui, |ui| {
+                super::widgets::table("basic-vars").show(ui, |ui| {
                     for variable in vars.variables.iter().filter(|v| shown(&v.name)) {
                         let heat = heat(&variable.name);
                         ui.label(lit(variable.name.clone(), heat));
@@ -1106,7 +1187,7 @@ impl ViewWindow for BasicVariablesWindow {
                             Some(value) => ui.label(lit(value_text(value), heat)),
                             None => ui.weak(format!("defined at &{:04X}", variable.addr)),
                         };
-                        ui.weak(format!("&{:04X}", variable.addr));
+                        ui.weak(super::widgets::fmt::address(variable.addr));
                         ui.end_row();
                     }
                 });
@@ -1127,8 +1208,7 @@ impl ViewWindow for BasicVariablesWindow {
                     ))
                     .id_salt(("basic-array", &array.name))
                     .show(ui, |ui| {
-                        egui::Grid::new(("basic-array-grid", &array.name))
-                            .striped(true)
+                        super::widgets::table(("basic-array-grid", &array.name))
                             .show(ui, |ui| {
                                 for (n, value) in array.values.iter().enumerate() {
                                     let name = element_name(&array.name, &array.dims, n);
@@ -1150,6 +1230,30 @@ impl ViewWindow for BasicVariablesWindow {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The options of the BASIC windows come back from a workspace; what it does not hold
+    /// stays as it is.
+    #[test]
+    fn the_options_come_back_from_a_workspace() {
+        let window = BasicWindow {
+            details: true,
+            find: "100".to_owned(),
+            no_bytes: true,
+            no_returns: true,
+            ..Default::default()
+        };
+        let mut restored = BasicWindow::default();
+        restored.load(&window.save());
+        assert!(restored.details && restored.no_bytes && restored.no_returns && !restored.no_arrows);
+        assert_eq!(restored.find, "100");
+        restored.load(&serde_json::Value::Null);
+        assert!(restored.details && restored.no_bytes);
+
+        let variables = BasicVariablesWindow { filter: "a$".to_owned(), no_heat: true, ..Default::default() };
+        let mut restored = BasicVariablesWindow::default();
+        restored.load(&variables.save());
+        assert_eq!((restored.filter.as_str(), restored.no_heat), ("a$", true));
+    }
 
     #[test]
     fn defaults_are_written_as_ranges() {

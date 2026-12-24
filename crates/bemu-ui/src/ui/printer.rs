@@ -48,6 +48,30 @@ pub(crate) struct PrinterWindow {
     sheets: Vec<(usize, egui::TextureHandle)>,
 }
 
+impl PrinterWindow {
+    /// The text's and the sheets' pictures are drawn again (in another context).
+    pub(crate) fn forget_textures(&mut self) {
+        self.chunks.clear();
+        self.sheets.clear();
+        self.sheets_seen = usize::MAX;
+        self.sheets_at = f64::NEG_INFINITY;
+    }
+
+    /// How the printout is shown, kept with the window.
+    pub(crate) fn save(&self) -> serde_json::Value {
+        serde_json::json!({
+            "paper": self.tab == Tab::Paper, "fit_width": self.fit_width, "cpc_font": self.cpc_font,
+        })
+    }
+
+    pub(crate) fn load(&mut self, saved: &serde_json::Value) {
+        let kept = |name: &str, now: bool| saved[name].as_bool().unwrap_or(now);
+        self.tab = if kept("paper", self.tab == Tab::Paper) { Tab::Paper } else { Tab::Text };
+        self.fit_width = kept("fit_width", self.fit_width);
+        self.cpc_font = kept("cpc_font", self.cpc_font);
+    }
+}
+
 impl Default for PrinterWindow {
     fn default() -> Self {
         Self {
@@ -87,18 +111,22 @@ pub fn show(ui: &mut egui::Ui, mb: &Motherboard, state: &mut PrinterWindow, bus:
         .printer_port()
         .and_then(|port| port.device_as::<Dmp2000>())
     else {
-        ui.weak("No printer: plug the DMP2000 (Expansions > DMP2000).");
+        if super::widgets::missing(ui, "No printer", Some("Plug the DMP2000")) {
+            bus.push_id("expansion-dmp2000-toggle");
+        }
         return;
     };
     let received = printer.raw().len();
     ui.horizontal(|ui| {
-        ui.selectable_value(&mut state.tab, Tab::Text, "Text");
-        ui.selectable_value(&mut state.tab, Tab::Paper, "Paper");
+        super::widgets::tabs(ui, &mut state.tab, &[(Tab::Text, "Text", ""), (Tab::Paper, "Paper", "")]);
         ui.separator();
         ui.weak(format!("{received} bytes"));
         if ui
             .button("Save printout…")
-            .on_hover_text("The text, the bytes the CPC sent and a PNG for each sheet")
+            .on_hover_text(super::widgets::with_chord(ui.ctx(), 
+                "printer-save-printout",
+                "The text, the bytes the CPC sent and a PNG for each sheet",
+            ))
             .clicked()
         {
             bus.push_id("printer-save-printout");
@@ -133,7 +161,7 @@ pub fn show(ui: &mut egui::Ui, mb: &Motherboard, state: &mut PrinterWindow, bus:
                             ui.add(
                                 egui::Image::new(egui::load::SizedTexture::new(
                                     texture.id(),
-                                    texture.size_vec2() * FONT_SCALE,
+                                    texture.resolution_vec2() * FONT_SCALE,
                                 ))
                                 .tint(ink),
                             );
@@ -173,7 +201,7 @@ pub fn show(ui: &mut egui::Ui, mb: &Motherboard, state: &mut PrinterWindow, bus:
                     // continuous stationery: the sheets follow each other, joined by their perforation
                     ui.spacing_mut().item_spacing.y = 0.0;
                     for (_, texture) in &state.sheets {
-                        let size = texture.size_vec2();
+                        let size = texture.resolution_vec2();
                         let scale = if state.fit_width {
                             (ui.available_width() - 8.0).max(120.0) / size.x
                         } else {
@@ -321,12 +349,12 @@ mod tests {
         draw(&mb, &mut state, 1.0);
         assert!(state.text.contains("HELLO PAPER"), "{:?}", state.text);
         assert_eq!(state.chunks.len(), 1, "the text in the CPC's font");
-        assert_eq!(state.chunks[0].1.size()[1], 8, "a line, 8 pixels high");
+        assert_eq!(state.chunks[0].1.resolution()[1], 8, "a line, 8 pixels high");
         assert!(state.sheets.is_empty(), "the paper is drawn when its tab is open");
         state.tab = Tab::Paper;
         draw(&mb, &mut state, 2.0);
         assert_eq!(state.sheets.len(), 1);
-        let size = state.sheets[0].1.size();
+        let size = state.sheets[0].1.resolution();
         assert_eq!(size, [1140, 1320], "half of the 2280 x 2640 sheet");
     }
 
@@ -334,12 +362,12 @@ mod tests {
     #[test]
     fn the_text_is_drawn_with_the_cpc_font() {
         let image = text_image(&["A\u{20ac}"]);
-        assert_eq!(image.size, [16, 8]);
+        assert_eq!(image.resolution(), [16, 8]);
         let rows = |column: usize, glyph: [u8; 8]| {
             (0..8)
                 .all(|y| {
                     (0..8).fold(0u8, |bits, x| {
-                        bits << 1 | u8::from(image.pixels[y * 16 + column * 8 + x] == egui::Color32::WHITE)
+                        bits << 1 | u8::from(image.pixels()[y * 16 + column * 8 + x] == egui::Color32::WHITE)
                     }) == glyph[y]
                 })
         };

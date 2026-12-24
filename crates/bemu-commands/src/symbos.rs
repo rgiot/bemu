@@ -16,6 +16,9 @@ pub const ROMS: [(u8, &str); 4] = [
     (8, "inner://symbos-d"),
 ];
 
+/// The name of the embedded cartridge for the CPC Plus: no file has it.
+pub const CARTRIDGE: &str = "symbos-plus.cpr";
+
 /// The CPC release: its `SymbOS-CPC40-MassStorage.zip` is the system's installation on a mass
 /// storage (`SYM`, `SYMBOS.BIN`, `SYMBOS.INI`, `symbos/`).
 pub const RELEASE_URL: &str = "http://www.symbos.de/download/20250131-V40/symbos-cpc40.zip";

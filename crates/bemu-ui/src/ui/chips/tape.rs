@@ -3,7 +3,7 @@
 
 use super::*;
 use bemu_core::motherboard::CpcModel;
-use egui::{pos2, vec2, Color32, Pos2, Rect, Sense, Shape, Stroke};
+use egui::{pos2, vec2, Pos2, Rect, Sense, Shape, Stroke};
 
 /// The symbol on a key of the deck.
 #[derive(Clone, Copy)]
@@ -23,15 +23,13 @@ pub fn tape(ui: &mut egui::Ui, mb: &Motherboard, bus: &mut CommandBus) {
         Some(deck) => {
             let duration = deck.tape().duration_seconds();
             if let Some(seconds) = position_bar(ui, deck.position_seconds(), duration) {
-                if let Ok(command) =
-                    Command::with_arg("tape-seek", Arg::Text(format!("{seconds:.3}")))
-                {
-                    bus.push(command);
-                }
+                bus.push_with("tape-seek", Some(Arg::Text(format!("{seconds:.3}"))));
             }
         }
         None => {
-            ui.weak("no tape in the deck");
+            if crate::ui::widgets::missing(ui, "No tape in the deck", Some("Insert a tape…")) {
+                bus.push_id("tape-insert");
+            }
         }
     }
     let playing = deck.is_some_and(|deck| deck.playing());
@@ -55,19 +53,21 @@ pub fn tape(ui: &mut egui::Ui, mb: &Motherboard, bus: &mut CommandBus) {
                 },
             ),
         ] {
+            let hover = crate::ui::widgets::with_chord(ui.ctx(), id, hover);
             if deck_key(ui, key, enabled, down).on_hover_text(hover).clicked() {
                 bus.push_id(id);
             }
         }
     });
     // what the deck does: PLAY down and the CPC's motor relay closed, the tape runs
+    let (play_down, record) = (theme::active(ui.visuals()), theme::record(ui.visuals()));
     let (text, colour) = match deck {
-        None => (format!("motor {}", if motor { "on" } else { "off" }), None),
+        None => (format!("motor {}", crate::ui::widgets::fmt::on_off(motor)), None),
         Some(deck) if deck.at_end() => ("at the end of the tape".to_owned(), None),
-        Some(deck) if deck.running() => ("PLAY down · motor on: the tape runs".to_owned(), Some(PLAY_DOWN)),
-        Some(_) if playing && motor => ("PLAY down · motor on: getting up to speed".to_owned(), Some(PLAY_DOWN)),
-        Some(_) if playing => ("PLAY down · motor off: waiting for the CPC".to_owned(), Some(PLAY_DOWN)),
-        Some(_) => (format!("PLAY up · motor {}", if motor { "on" } else { "off" }), None),
+        Some(deck) if deck.running() => ("PLAY down · motor on: the tape runs".to_owned(), Some(play_down)),
+        Some(_) if playing && motor => ("PLAY down · motor on: getting up to speed".to_owned(), Some(play_down)),
+        Some(_) if playing => ("PLAY down · motor off: waiting for the CPC".to_owned(), Some(play_down)),
+        Some(_) => (format!("PLAY up · motor {}", crate::ui::widgets::fmt::on_off(motor)), None),
     };
     ui.horizontal(|ui| {
         match colour {
@@ -79,7 +79,7 @@ pub fn tape(ui: &mut egui::Ui, mb: &Motherboard, bus: &mut CommandBus) {
         }
     });
     if let Some(recorder) = mb.tape_recorder() {
-        ui.colored_label(RECORD, format!("Recording: {:.1} s of tape", recorder.seconds()));
+        ui.colored_label(record, format!("Recording: {:.1} s of tape", recorder.seconds()));
     }
     crate::ui::widgets::rule(ui);
     match mb.model() {
@@ -103,27 +103,24 @@ pub fn tape(ui: &mut egui::Ui, mb: &Motherboard, bus: &mut CommandBus) {
     }
 }
 
-/// PLAY down: the key lit, and the deck's state said so.
-const PLAY_DOWN: Color32 = Color32::from_rgb(0x3c, 0xc8, 0x50);
-const RECORD: Color32 = Color32::from_rgb(0xe0, 0x40, 0x40);
-
 /// A key of the deck, its symbol drawn (the fonts may not have them); `down`, it stays pressed
 /// (lit) as a latching key does.
 fn deck_key(ui: &mut egui::Ui, key: Key, enabled: bool, down: bool) -> egui::Response {
+    let (play_down, record) = (theme::active(ui.visuals()), theme::record(ui.visuals()));
     let size = vec2(44.0, 30.0);
     let mut button = egui::Button::new("").min_size(size).selected(down);
     if down {
         let lit = match key {
-            Key::Record => RECORD,
-            _ => PLAY_DOWN,
+            Key::Record => record,
+            _ => play_down,
         };
         button = button.fill(lit.gamma_multiply(0.35)).stroke(Stroke::new(2.0, lit));
     }
     // a latched key does nothing more when pressed again, but it is not greyed: it shows it is down
     let response = ui.add_enabled(enabled || down, button);
     let colour = match (key, down) {
-        (Key::Record, _) if enabled => RECORD,
-        (_, true) => PLAY_DOWN,
+        (Key::Record, _) if enabled => record,
+        (_, true) => play_down,
         _ => ui.style().interact(&response).fg_stroke.color,
     };
     let colour = if enabled || down { colour } else { colour.gamma_multiply(0.4) };
