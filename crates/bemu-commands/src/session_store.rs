@@ -53,10 +53,8 @@ pub struct Keeper {
     dir: PathBuf,
     /// The machine and the media of the file, which this run leaves as they are.
     kept: Option<Value>,
-    /// The preferences the command line set for this run: the key, its value at the start, the
-    /// one kept in the file. An option is for its run: while the run leaves it as the command
-    /// line set it, the file's stays.
-    given: Vec<(String, Value, Value)>,
+    /// The preferences the command line set for this run.
+    given: config::Given,
     /// The text last written.
     written: Option<String>,
 }
@@ -69,12 +67,7 @@ impl Keeper {
     pub fn new(target: &mut dyn CommandTarget, dir: &Path, session: bool, given: &[&str]) -> Self {
         let file = read(dir).unwrap_or(Value::Null);
         let kept = (!session).then(|| json!({ "config": file["config"], "media": file["media"] }));
-        let now = config::save_part(target, Part::Preferences);
-        let before = preferences_of(&file);
-        let given = given
-            .iter()
-            .map(|key| ((*key).to_owned(), now[*key].clone(), before[*key].clone()))
-            .collect();
+        let given = config::Given::new(target, given, preferences_of(&file));
         Self { dir: dir.to_owned(), kept, given, written: None }
     }
 
@@ -83,16 +76,7 @@ impl Keeper {
         let Some(media) = target.settings().map(|s| s.media.clone()) else {
             return Ok(None);
         };
-        let mut preferences = config::save_part(target, Part::Preferences);
-        for (key, at_start, before) in &self.given {
-            if preferences[key] != *at_start {
-                continue;
-            }
-            match (before, preferences.as_object_mut()) {
-                (Value::Null, Some(preferences)) => drop(preferences.remove(key)),
-                _ => preferences[key] = before.clone(),
-            }
-        }
+        let preferences = self.given.preferences(target);
         let (machine, discs) = match &self.kept {
             Some(kept) => (kept["config"].clone(), kept["media"].clone()),
             None => (
@@ -188,18 +172,7 @@ pub fn restore_recent(target: &mut dyn CommandTarget, dir: &Path) {
 /// the command line set, which stay as it set them.
 pub fn restore_preferences(target: &mut dyn CommandTarget, dir: &Path, given: &[&str]) -> Vec<String> {
     let Some(session) = read(dir) else { return Vec::new() };
-    let mut preferences = preferences_of(&session).clone();
-    if !preferences.is_object() {
-        return Vec::new();
-    }
-    let now = config::save_part(target, Part::Preferences);
-    for key in given {
-        preferences[*key] = now[*key].clone();
-    }
-    match config::load_part(target, &preferences, Part::Preferences) {
-        Ok(notes) => notes,
-        Err(e) => vec![e.to_string()],
-    }
+    config::load_preferences(target, preferences_of(&session), given)
 }
 
 /// Bring back the machine and the media of the session kept in `dir`, as File > Start with the

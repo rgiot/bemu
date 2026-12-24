@@ -156,7 +156,9 @@ export class Bemu {
     /**
      * An emulator in `target`: a canvas, or an element a canvas is added to (filling it).
      * `config`: { model, crtc, gateArray, ramKb, discInterface, driveA, driveB, brand, display, blackLevel, keyboard }.
-     * `options`: { webgpu (true), worker (true), wasmUrl, audioContext, fullscreenKey ('F11', or null), autoStart (false) }.
+     * `options`: { webgpu (true), worker (true), wasmUrl, audioContext, fullscreenKey ('F11', or null), autoStart (false), keep ('bemu') }.
+     * `keep`: the key of the page's localStorage where the menus' preferences and windows are kept from one load
+     * to the next (what `config` sets goes before them); false: nothing is kept.
      * `audioContext`: one the page made in a click or key handler, which the browser lets play:
      * the sound then starts with the emulator, without waiting for a gesture in it.
      * With `worker`, the emulation runs in a Web Worker when the browser can draw in one.
@@ -205,6 +207,7 @@ export class Bemu {
                     : await Bemu.#localTransport(canvas, config, attempt.webgpu, options.wasmUrl);
                 const emu = new Bemu(canvas, transport, options, size);
                 await emu.setFrameSkip(frameSkip ?? 'auto');
+                await emu.#restore(frameSkip !== undefined);
                 if (options.autoStart) emu.start();
                 return emu;
             } catch (error) {
@@ -257,7 +260,7 @@ export class Bemu {
         this.#transport = transport;
         this.#size = size;
         this.#state = transport.state;
-        this.#options = { fullscreenKey: 'F11', turboKey: 'F10', ...options };
+        this.#options = { fullscreenKey: 'F11', turboKey: 'F10', keep: 'bemu', ...options };
         this.#preparedAudioContext = options.audioContext ?? null;
         transport.onEvent = (event, detail) => this.#onEvent(event, detail);
         transport.onState = (state) => {
@@ -838,6 +841,21 @@ export class Bemu {
         if (focused) this.#canvas.focus();
     }
 
+    /** Where the preferences are kept: none when the page wants none, or the browser refuses it. */
+    #store() {
+        if (!this.#options.keep) return null;
+        try { return globalThis.localStorage ?? null; } catch { return null; }
+    }
+
+    /** The menus back to the preferences and the windows of the last load. */
+    async #restore(frameSkipGiven) {
+        const store = this.#store();
+        if (!store) return;
+        let text = '';
+        try { text = store.getItem(this.#options.keep) ?? ''; } catch { /* as if nothing was kept */ }
+        await this.#transport.call('uiRestore', [text, frameSkipGiven]);
+    }
+
     /** What the menus ask the page: a file to pick, one to save, the volume, fullscreen. */
     #uiRequest(request) {
         switch (request?.type) {
@@ -955,6 +973,9 @@ export class Bemu {
                 break;
             case 'openUrl':
                 window.open(request.url, '_blank', 'noopener');
+                break;
+            case 'keep':
+                try { this.#store()?.setItem(this.#options.keep, request.text); } catch { /* full, or refused */ }
                 break;
             case 'speed':
                 this.#speed = request.value === null ? Infinity : request.value;

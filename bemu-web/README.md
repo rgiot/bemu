@@ -102,6 +102,8 @@ slower.
     runs, without waiting for a click in it. The emulator owns and closes it after
     successful creation; if `Bemu.create` fails, the caller remains responsible for closing it.
   - `fullscreenKey` (default `'F11'`, or `null` for none).
+  - `keep` (default `'bemu'`): the `localStorage` key where the menus' preferences and the windows are
+    kept from one load to the next; `false` keeps nothing. What `config` sets goes before them.
   - `turboKey` (default `'F10'`, or `null` for none): toggles full speed, see "Speed".
   - `autoStart` (default `false`).
 

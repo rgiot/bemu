@@ -75,7 +75,15 @@ pub enum PageRequest {
     StopCsl,
     /// The last frame, as a PNG download.
     Screenshot,
+    /// The preferences and the windows changed: the page keeps `text` for its next load
+    /// (`Emulator::ui_restore`).
+    Keep {
+        text: String,
+    },
 }
+
+const PREFERENCES: &str = "preferences";
+const WORKSPACE: &str = "workspace";
 
 /// Where a menu item opening a file chooser is.
 #[derive(Serialize, Debug, Clone, PartialEq)]
@@ -127,6 +135,11 @@ pub struct WebUi {
     pub wav: Option<(Vec<f32>, u32, u16)>,
     /// The AY's registers recorded (Audio > Record YM), by the PSG itself.
     ym: bool,
+    /// The preferences and the windows as the page keeps them, and when they were last looked at.
+    kept: Option<String>,
+    /// The preferences the page's configuration sets.
+    given: Option<bemu::commands::config::Given>,
+    kept_at: f64,
 }
 
 /// The settings the page applies itself.
@@ -261,6 +274,33 @@ impl WebUi {
             pending_textures: egui::TexturesDelta::default(),
             wav: None,
             ym: false,
+            kept: None,
+            given: None,
+            kept_at: 0.0,
+        }
+    }
+
+    /// Back to the preferences and the windows the page kept (`text`, a `keep` request's; empty
+    /// at its first load), but the preferences of `given`, which its configuration sets. They
+    /// are kept from then on.
+    pub fn restore(&mut self, text: &str, given: &[&str], motherboard: &mut Motherboard) {
+        use bemu::commands::config;
+        let kept: serde_json::Value = serde_json::from_str(text).unwrap_or_default();
+        let mut target = Target {
+            motherboard,
+            debugger: &mut self.debugger,
+            settings: &mut self.settings,
+            requests: &mut self.requests,
+            csl_running: false,
+            csl_log: None,
+            recording: (false, false),
+        };
+        self.given = Some(config::Given::new(&mut target, given, &kept[PREFERENCES]));
+        for note in config::load_preferences(&mut target, &kept[PREFERENCES], given) {
+            self.gui.notify(note, true);
+        }
+        if let Ok(workspace) = serde_json::from_value(kept[WORKSPACE].clone()) {
+            self.gui.restore(&workspace);
         }
     }
 
@@ -496,6 +536,18 @@ impl WebUi {
         if file_target != self.file_target {
             self.file_target = file_target.clone();
             self.page.push(PageRequest::FileTarget { target: file_target });
+        }
+        // looked at once a second, given to the page only when it changed (not as it starts)
+        if let Some(given) = self.given.as_ref().filter(|_| self.now - self.kept_at >= 1.0) {
+            self.kept_at = self.now;
+            let text = serde_json::json!({
+                PREFERENCES: given.preferences(&mut target),
+                WORKSPACE: self.gui.workspace(),
+            })
+            .to_string();
+            if self.kept.as_ref() != Some(&text) && self.kept.replace(text.clone()).is_some() {
+                self.page.push(PageRequest::Keep { text });
+            }
         }
         let reports: Vec<_> = self.bus.take_reports().collect();
         self.gui.report(reports.into_iter());

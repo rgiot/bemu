@@ -430,6 +430,48 @@ pub fn load_part(
     Ok(notes)
 }
 
+/// The preferences the command line or the page set for this run: the key, its value at the
+/// start, the one kept before. An option is for its run: while the run leaves it as it was set,
+/// the one kept stays.
+pub struct Given(Vec<(String, Value, Value)>);
+
+impl Given {
+    /// `keys` as `target` starts, `before` being the preferences kept.
+    pub fn new(target: &mut dyn CommandTarget, keys: &[&str], before: &Value) -> Self {
+        let now = save_part(target, Part::Preferences);
+        Self(keys.iter().map(|key| ((*key).to_owned(), now[*key].clone(), before[*key].clone())).collect())
+    }
+
+    /// The preferences of `target` to keep.
+    pub fn preferences(&self, target: &mut dyn CommandTarget) -> Value {
+        let mut preferences = save_part(target, Part::Preferences);
+        for (key, at_start, before) in &self.0 {
+            if preferences[key] != *at_start {
+                continue;
+            }
+            match (before, preferences.as_object_mut()) {
+                (Value::Null, Some(preferences)) => drop(preferences.remove(key)),
+                _ => preferences[key] = before.clone(),
+            }
+        }
+        preferences
+    }
+}
+
+/// Apply the preferences kept (`saved`), but those whose key is in `given`: the command line or
+/// the page set them for this run.
+pub fn load_preferences(target: &mut dyn CommandTarget, saved: &Value, given: &[&str]) -> Vec<String> {
+    let mut preferences = saved.clone();
+    if !preferences.is_object() {
+        return Vec::new();
+    }
+    let now = save_part(target, Part::Preferences);
+    for key in given {
+        preferences[*key] = now[*key].clone();
+    }
+    load_part(target, &preferences, Part::Preferences).unwrap_or_else(|e| vec![e.to_string()])
+}
+
 /// What the input `id` asks for: run without its argument, it only describes the question, its
 /// default being the value now (nothing is changed).
 fn current_kind(target: &mut dyn CommandTarget, id: &str) -> Option<ArgKind> {

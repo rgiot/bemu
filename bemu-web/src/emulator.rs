@@ -745,6 +745,18 @@ impl Emulator {
         serde_wasm_bindgen::to_value(&requests).map_err(|e| JsError::new(&e.to_string()))
     }
 
+    /// The preferences and the windows the page kept (the text of the last `keep` request), at
+    /// its start; what its configuration sets stays as it is.
+    pub fn ui_restore(&mut self, text: &str, frame_skip_given: bool) {
+        if let Some(ui) = &mut self.ui {
+            let mut given = self.config.preferences_given();
+            if frame_skip_given {
+                given.push("frameSkip");
+            }
+            ui.restore(text, &given, &mut self.motherboard);
+        }
+    }
+
     /// The page's clipboard, for the field of the interface that has the keyboard (the answer
     /// to a `readClipboard` request).
     pub fn ui_paste(&mut self, text: &str) {
@@ -1062,6 +1074,7 @@ impl Emulator {
             (Some(frame), Some((mut ui, output))) => {
                 self.gfx.set_picture_size(PictureSize::of(ui.settings.free_zoom, ui.settings.native_zoom));
                 self.gfx.set_hardware(ui.settings.crt_gpu);
+                self.gfx.set_afterglow(ui.settings.afterglow);
                 let shown = self.gfx.show_with_ui(frame, self.display, self.curvature, Some((&ui.gui, output)));
                 let shown = shown.map(|undrawn| {
                     if let Some(output) = undrawn {
