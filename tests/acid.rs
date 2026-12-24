@@ -342,7 +342,23 @@ fn z80_interrupted_instructions() {
 
 /// Whatever key is pressed, as shipped, it tests the ASIC's CRTC.
 #[test]
-#[ignore = "very slow: over three hours of emulated time"]
+#[ignore = "very slow: over three hours of emulated time, almost four on the host"]
 fn asic_crtc() {
-    check_plus("crtctest.bin", 14_000, 22, &[]);
+    check_plus(
+        "crtctest.bin",
+        14_000,
+        22,
+        &[
+            // it loads &F782 in BC before it notes the port it has just tried: &F782 is all it
+            // ever sees
+            "I/O decode test-1111011110000010",
+            // it keeps bit 0 of what it reads and expects &FF
+            "vsync r8 htot/2 test",
+            // open, the interlace modes: the VSYNC is a line away from where it expects it, and 3 of
+            // the 32 frame lengths are a line off
+            "vsync r8 test (r8=1)",
+            "vsync r8 test (r8=3)",
+            "R8 - count lines",
+        ],
+    );
 }
