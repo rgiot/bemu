@@ -30,9 +30,15 @@ pub(crate) struct FileBrowser {
 static LAST_FOLDER: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
 
 /// The folder last browsed, if any.
-#[cfg(feature = "native-dialogs")]
-pub(super) fn last_folder() -> Option<PathBuf> {
+pub fn last_folder() -> Option<PathBuf> {
     LAST_FOLDER.lock().ok().and_then(|last| last.clone())
+}
+
+/// The folder the next browser opens in (as a workspace kept it), if it is still there.
+pub fn set_last_folder(folder: &Path) {
+    if let (true, Ok(mut last)) = (folder.is_dir(), LAST_FOLDER.lock()) {
+        *last = Some(folder.to_path_buf());
+    }
 }
 
 /// Note the folder of `file` as the one last browsed.

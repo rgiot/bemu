@@ -30,6 +30,7 @@ mod disc;
 mod dock;
 mod events;
 mod files;
+pub use files::{last_folder, set_last_folder};
 mod heat;
 mod licences;
 mod listing;
@@ -351,7 +352,7 @@ impl Gui {
                 settings,
             })
             .collect();
-        workspace::Workspace { windows, dock: self.dock.save() }
+        workspace::Workspace { windows, dock: self.dock.save(), ..Default::default() }
     }
 
     /// Back to a workspace: its windows opened again where they were, as they were.
@@ -948,11 +949,17 @@ impl Gui {
                     // the system's own dialog, where the host has files
                     #[cfg(feature = "native-dialogs")]
                     (ArgKind::OpenFile(_) | ArgKind::SaveFile(..) | ArgKind::Folder, true) => {
-                        if let Some(path) = native_dialog::ask(&question) {
-                            if let Ok(command) =
-                                commands::Command::with_arg(question.id, Arg::Path(path))
-                            {
-                                bus.push(command);
+                        match native_dialog::ask(&question) {
+                            native_dialog::Answer::Chosen(path) => {
+                                if let Ok(command) =
+                                    commands::Command::with_arg(question.id, Arg::Path(path))
+                                {
+                                    bus.push(command);
+                                }
+                            }
+                            native_dialog::Answer::Cancelled => {}
+                            native_dialog::Answer::Unavailable => {
+                                self.prompt = Some(prompt::Prompt::new(question));
                             }
                         }
                     }

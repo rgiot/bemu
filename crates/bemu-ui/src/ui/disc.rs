@@ -330,8 +330,16 @@ impl DiscWindow {
                 if files_here {
                     // the system's dialog where there is one (cancelled: nothing), else bemu's own
                     #[cfg(feature = "native-dialogs")]
-                    for path in super::native_dialog::pick_files("Put files on the disc") {
-                        self.import(bus, &path);
+                    match super::native_dialog::pick_files("Put files on the disc") {
+                        super::native_dialog::Answer::Chosen(paths) => {
+                            for path in paths {
+                                self.import(bus, &path);
+                            }
+                        }
+                        super::native_dialog::Answer::Cancelled => {}
+                        super::native_dialog::Answer::Unavailable => {
+                            self.browser = Some((Browse::Import, FileBrowser::open(&[])));
+                        }
                     }
                     #[cfg(not(feature = "native-dialogs"))]
                     {
@@ -469,8 +477,14 @@ impl DiscWindow {
             return;
         }
         #[cfg(feature = "native-dialogs")]
-        if let Some(folder) = super::native_dialog::pick_folder("The folder to write the files in") {
-            self.export(bus, files, Some(folder.display().to_string()));
+        match super::native_dialog::pick_folder("The folder to write the files in") {
+            super::native_dialog::Answer::Chosen(folder) => {
+                self.export(bus, files, Some(folder.display().to_string()));
+            }
+            super::native_dialog::Answer::Cancelled => {}
+            super::native_dialog::Answer::Unavailable => {
+                self.browser = Some((Browse::Export(files.to_vec()), FileBrowser::folder()));
+            }
         }
         #[cfg(not(feature = "native-dialogs"))]
         {

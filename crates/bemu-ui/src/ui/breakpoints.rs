@@ -301,8 +301,8 @@ impl Manager {
                 "breakpoint-add-raster",
                 Arg::Text(format!("{},{}", breakpoint.address, breakpoint.nop)),
             ),
-            // a plain execution one: the PC breakpoint
-            Tab::Exec if breakpoint.is_plain_exec() => {
+            // a plain execution one: the PC breakpoint (which holds no name)
+            Tab::Exec if breakpoint.is_plain_exec() && self.name.trim().is_empty() => {
                 Command::with_arg("breakpoint-add", Arg::Number(i64::from(breakpoint.address)))
             }
             _ => {
@@ -486,6 +486,17 @@ mod test {
             (command.id, command.arg),
             ("breakpoint-add", Some(Arg::Number(0x4000)))
         );
+
+        // named, it is one of those that hold a name
+        manager.name = "start".into();
+        let command = manager.command(&resolve).unwrap();
+        assert_eq!(command.id, "breakpoint-add-advanced");
+        let Some(Arg::Text(body)) = command.arg else {
+            panic!()
+        };
+        let body: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!((&body["kind"], &body["name"]), (&json!("exec"), &json!("start")));
+        manager.name.clear();
 
         manager.tab = Tab::Io;
         manager.apply(&IO[2]);
