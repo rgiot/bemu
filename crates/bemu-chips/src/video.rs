@@ -646,13 +646,13 @@ pub trait VideoChips:
         true
     }
 
-    /// Whether the CPC+'s ASIC leaves the PSG's pins to its PPI (see
-    /// `asic::Asic::shortcut_leaves_the_psg`). The other boards have no such thing.
+    /// Whether the DMA of the CPC+'s ASIC drives the PSG in the microsecond that comes (see
+    /// `asic::Asic::shortcut_dma_loads_next`). The other boards have no such thing.
     ///
     /// SHORTCUT: only at the precision of a NOP, never on the ticks.
     #[inline(always)]
-    fn shortcut_asic_leaves_the_psg(&self, _permit: Shortcuts) -> bool {
-        true
+    fn shortcut_asic_dma_loads_next(&self, _permit: Shortcuts) -> bool {
+        false
     }
 
     /// The CPC+'s ASIC counts the read of data the Z80 has on its pins, if any, as its Gate
@@ -1204,8 +1204,8 @@ impl VideoChips for PlusAsic {
 
     // SHORTCUT: only at the precision of a NOP, never on the ticks.
     #[inline(always)]
-    fn shortcut_asic_leaves_the_psg(&self, permit: Shortcuts) -> bool {
-        self.asic.shortcut_leaves_the_psg(permit)
+    fn shortcut_asic_dma_loads_next(&self, permit: Shortcuts) -> bool {
+        self.asic.shortcut_dma_loads_next(permit)
     }
 
     // SHORTCUT: only at the precision of a NOP, never on the ticks.

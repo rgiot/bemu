@@ -741,15 +741,14 @@ impl<V: VideoChips> Board<V> {
     /// The inputs move with an I/O cycle (the PPI is written or read), with the clock, and
     /// from the host between two instructions (a key, a state restored: each instruction
     /// starts from the pins as they are, see `shortcut_psg_bus_as_the_host_left_it`). A
-    /// device on the joystick port answers by the time, and the ASIC of a CPC+ drives the PSG
-    /// too while its DMA works: the tick's way then.
+    /// device on the joystick port answers by the time: the tick's way then. The ASIC of a
+    /// CPC+ drives the PSG too, on a LOAD of its DMA: see `shortcut_psg_bus_taken`.
     ///
     /// SHORTCUT: only at the precision of a NOP (see `shortcut_permit`), never on the ticks.
     #[inline(always)]
     pub(super) fn shortcut_sync_psg_when_due(&mut self, permit: Shortcuts, io_cycle: bool) {
         if !io_cycle
             && self.psg_bus.settled
-            && self.video.shortcut_asic_leaves_the_psg(permit)
             && self.joystick_port.is_none()
             && self.video.ga_cclk(permit) == self.psg.get_pin(PsgPin::CLOCK)
         {
@@ -760,6 +759,19 @@ impl<V: VideoChips> Board<V> {
         let inputs = self.psg_bus_inputs();
         self.psg_bus.settled = !io_cycle && inputs == self.psg_bus.inputs;
         self.psg_bus.inputs = inputs;
+    }
+
+    /// Before the board's microsecond: a LOAD of the CPC+'s DMA about to drive the PSG's pins
+    /// makes the next `sync_psg` put them back, two of them at least (these inputs are none
+    /// the bus can have, so that the first does not find it settled).
+    ///
+    /// SHORTCUT: only at the precision of a NOP (see `shortcut_permit`), never on the ticks.
+    #[inline(always)]
+    pub(super) fn shortcut_psg_bus_taken(&mut self, permit: Shortcuts) {
+        if self.video.shortcut_asic_dma_loads_next(permit) {
+            self.psg_bus.settled = false;
+            self.psg_bus.inputs.0 = !self.psg_bus_inputs().0;
+        }
     }
 
     /// As an instruction starts: whether `sync_psg` would leave the machine as it is, worked

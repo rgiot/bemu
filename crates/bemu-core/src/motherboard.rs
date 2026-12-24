@@ -1363,6 +1363,9 @@ impl<V: VideoChips> Board<V> {
                 .and_then(|permit| self.video.crtc().shortcut_display_a_write_may_move(permit));
             self.video.crtc_mut().clock_ticked();
             if self.video.crtc().is_activated() {
+                if let Some(permit) = stepping.shortcuts() {
+                    self.shortcut_psg_bus_taken(permit);
+                }
                 self.microsecond();
             } else {
                 let crtc = self.video.crtc_mut();
