@@ -2777,13 +2777,13 @@ impl<V: VideoChips> Board<V> {
                 0x78
             };
         }
-        if !model.is_plus() {
-            self.cartridge_device = None;
-            }
         self.memory.set_firmware(model, self.keyboard_layout);
         self.ram_banking = model.has_ram_banking();
         self.set_disc_interface(model.has_disc_interface());
         self.pal.reset();
+        if !model.is_plus() {
+            self.cartridge_device = None;
+        }
     }
 
     /// The CRTC the machine has as a `model`: CRTC 3 on a CPC+, the one it had before on a CPC
