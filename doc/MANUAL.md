@@ -71,10 +71,12 @@ palette's colour and the pixels a CPU access to a sprite loses on the tick `ga` 
 seven test cartridges have the picture of `ga` on every frame). Of the demos
 of `validation/demos`, 25 have the picture of `ga` on every frame; Horny Bytes Lovers, Scroll
 Factory and four of the Overflow parts do not, and the CRTC 3 demo on a 6128 Plus on all but 10
-of its 15023 frames (a few pixels of one line). A 6128 at the BASIC prompt takes 3.6 times fewer
-instructions of the host at `nop` than at `ga`, a 6128 Plus 3.4 times; inside the four games of
-`validation/games` (pictures of many colours, sound, sprites) `nop` takes 2.6 to 2.9 times less
-time.
+of its 15023 frames (a few pixels of one line). A 6128 at the BASIC prompt takes 3.8 times fewer
+instructions of the host at `nop` than at `ga`, a 6128 Plus 3.5 times; over the first 50 seconds
+of the four games of `validation/games` (their loading, then pictures of many colours, sound,
+sprites), 3.3 to 3.5 times fewer. What `nop` still does on the ticks' own code is what costs it
+most: the T-states of an I/O cycle from the fall of /IORQ, an interrupt's acknowledge, and the
+two ticks after the CRTC's character where a sync starts or ends.
 
 In the code, what only `nop` may use is named `shortcut_`, says so in its comment, and takes a
 permit (`bemu_base::shortcut::Shortcuts`) that only the stepper of `nop` is given: the code of

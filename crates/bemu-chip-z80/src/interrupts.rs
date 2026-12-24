@@ -72,18 +72,18 @@ impl Z80 {
         }
     }
 
-    /// Whether the T-state to come is one of a memory cycle or an internal one: no I/O cycle
-    /// and no interrupt acknowledge is under way or ending, so /IORQ stays high through it.
-    /// (An interrupt taken with that T-state starts its acknowledge there: /IORQ only falls
-    /// later in it.)
+    /// Whether the T-state to come is one of a memory cycle, an internal one, or the T1 of an
+    /// I/O cycle (which only puts the address, and an output's byte, on the pins: /IORQ falls
+    /// with its T2): no I/O cycle and no interrupt acknowledge is under way or ending, so
+    /// /IORQ stays high through it. (An interrupt taken with that T-state starts its
+    /// acknowledge there: /IORQ only falls later in it.)
     ///
     /// SHORTCUT: only at the precision of a NOP, never on the ticks (the chip is asked what its
     /// pins will say).
     #[inline]
     pub fn shortcut_no_io_in_next_t_state(&self, _permit: Shortcuts) -> bool {
         let state = &self.next_state;
-        !(state.is_input()
-            || state.is_output()
+        !(matches!(state, MCycle::Input(t, _) | MCycle::Output(t, _) if *t != TState::T1)
             || state.is_interruption()
             || self.output_ending
             || self.input_ending)
