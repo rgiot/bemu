@@ -2,10 +2,11 @@
 //! when they change, notes at the clock the CTC gives them, envelope, levels), and its CTC's four
 //! channels.
 
+use bemu_commands::commands::CommandBus;
 use bemu_core::motherboard::Motherboard;
 
 /// The window: what to plug when no PlayCity is.
-pub fn show(ui: &mut egui::Ui, mb: &Motherboard) {
+pub fn show(ui: &mut egui::Ui, mb: &Motherboard, bus: &mut CommandBus) {
     #[cfg(feature = "ext-playcity")]
     if let Some(card) = mb
         .expansion_port()
@@ -17,9 +18,11 @@ pub fn show(ui: &mut egui::Ui, mb: &Motherboard) {
     #[cfg(not(feature = "ext-playcity"))]
     let _ = mb;
     if cfg!(feature = "ext-playcity") {
-        ui.weak("No PlayCity: plug it (Expansions > PlayCity).");
+        if super::widgets::missing(ui, "No PlayCity", Some("Plug it")) {
+            bus.push_id("expansion-playcity-toggle");
+        }
     } else {
-        ui.weak("This build has no PlayCity.");
+        super::widgets::missing(ui, "This build has no PlayCity", None);
     }
 }
 
@@ -60,11 +63,8 @@ fn ctc_ui(ui: &mut egui::Ui, ctc: &bemu_core::sound_cards::Ctc) {
         .default_open(true)
         .show(ui, |ui| {
             ui.monospace(format!("Interrupt vector &{:02X}", ctc.vector()));
-            egui::Grid::new("playcity-ctc-channels").striped(true).show(ui, |ui| {
-                for heading in ["", "Control", "Mode", "Constant", "Counter", "Interrupt", "On the card"] {
-                    ui.strong(heading);
-                }
-                ui.end_row();
+            super::widgets::table("playcity-ctc-channels").show(ui, |ui| {
+                super::widgets::table_header(ui, &["", "Control", "Mode", "Constant", "Counter", "Interrupt", "On the card"]);
                 for (index, role) in ROLES.iter().enumerate() {
                     let channel = ctc.channel_state(index);
                     ui.strong(format!("{index}"));

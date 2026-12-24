@@ -196,7 +196,7 @@ fn build(
         vec![egui::Color32::TRANSPARENT; WIDTH * height],
     );
     for (line, pixels) in lines.iter().enumerate() {
-        image.pixels[line * WIDTH..(line + 1) * WIDTH].copy_from_slice(pixels);
+        image.pixels_mut()[line * WIDTH..(line + 1) * WIDTH].copy_from_slice(pixels);
     }
     (image, rows, groups, bytes_per_pixel, row_height)
 }
@@ -214,7 +214,7 @@ pub fn show(ui: &mut egui::Ui, mb: &Motherboard, unit: usize, view: &mut RowsVie
     let fresh = !matches!(kept, Some(p) if p.context == *ui.ctx() && p.signature == signature);
     if fresh {
         let (image, rows, groups, bytes_per_pixel, row_height) = build(disc, side);
-        let height = image.size[1];
+        let height = image.height();
         let texture = ui.ctx().load_texture(
             format!("disc-rows-{unit}-{side}"),
             image,
@@ -234,9 +234,9 @@ pub fn show(ui: &mut egui::Ui, mb: &Motherboard, unit: usize, view: &mut RowsVie
     let picture = kept.as_ref().expect("drawn");
     ui.weak(format!(
         "Side {} read: a row a sector (a row a copy of a weak one), its ID field then its data; \
-         {} byte(s) a pixel.",
+         {} a pixel.",
         ["A", "B"][usize::from(side & 1)],
-        picture.bytes_per_pixel
+        crate::ui::widgets::fmt::plural(picture.bytes_per_pixel, "byte")
     ));
     ui.weak(
         "The bytes the FDC decodes, not the raw MFM bits: a dropout or a protection that lives \
@@ -346,7 +346,9 @@ fn hover(sector: &Sector, row: Row, x: usize, bytes_per_pixel: usize) -> String 
         .copied()
         .unwrap_or(0);
     format!(
-        "{head}\nbyte {offset} (&{offset:03X}) = &{byte:02X} ({byte:#010b}){}",
+        "{head}\nbyte {offset} (&{offset:03X}) = {} ({}){}",
+        crate::ui::widgets::fmt::value(byte),
+        crate::ui::widgets::fmt::bin8(byte),
         if kind == Kind::CrcError {
             "\nthe data has a CRC error"
         } else {
@@ -385,11 +387,11 @@ mod tests {
         assert_eq!(groups.len(), 3);
         assert_eq!((bytes_per_pixel, row_height), (1, 2));
         // 3 groups of 9 rows of 2 lines, 2 gaps of 2 lines
-        assert_eq!(image.size, [WIDTH, 3 * 9 * 2 + 2 * 2]);
+        assert_eq!(image.resolution(), [WIDTH, 3 * 9 * 2 + 2 * 2]);
         assert_eq!(groups[1].1, 9 * 2 + 2);
         assert!(rows.windows(2).all(|w| w[0].y < w[1].y));
         // the ID field is coloured, the data is
-        let first = &image.pixels[..WIDTH];
+        let first = &image.pixels()[..WIDTH];
         assert_ne!(first[0], egui::Color32::TRANSPARENT);
         assert_ne!(first[ID_BYTES + GAP + 100], egui::Color32::TRANSPARENT);
     }
@@ -404,7 +406,7 @@ mod tests {
         image.set_track(0, 0, track).unwrap();
         let (image, rows, ..) = build(&image, 0);
         assert_eq!(rows.iter().filter(|r| r.sector == 0).count(), 2);
-        let pixel = image.pixels[ID_BYTES + GAP + 10];
+        let pixel = image.pixels()[ID_BYTES + GAP + 10];
         assert_eq!(pixel, Kind::Weak.colour(), "the differing bytes");
         // a long sector shrinks into the width
         let (_, _, _, per_pixel, _) = build(&disc(1, 1, 5), 0);

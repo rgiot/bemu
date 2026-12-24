@@ -190,6 +190,11 @@ fn run_csl(args: &Args, script: &str) {
 }
 
 fn main() {
+    // started by the Build window: this process is bndbuild
+    #[cfg(feature = "assembler")]
+    if let Some(code) = bemu::builder::asked() {
+        std::process::exit(code);
+    }
     let args = parse_args();
     if let Some(script) = &args.csl {
         return run_csl(&args, script);
@@ -307,7 +312,7 @@ fn main() {
             bemu::multiface::Multiface2::new(&rom).unwrap_or_else(|e| panic!("--multiface2: {file}: {e}"))
         };
         motherboard.plug_expansion(Box::new(card));
-        eprintln!("the Multiface II is plugged (Shift+F8: its stop button)");
+        eprintln!("the Multiface II is plugged (right Alt+Shift+F8: its stop button)");
     }
     #[cfg(not(feature = "ext-nova"))]
     if args.nova.is_some() {
@@ -366,6 +371,42 @@ fn main() {
         }
         motherboard.plug_expansion(Box::new(booster));
         eprintln!("the CPC Booster ({model:?}) is plugged");
+    }
+    #[cfg(not(feature = "ext-c4cpc"))]
+    if args.c4cpc.is_some() {
+        without_feature("--c4cpc", "c4cpc");
+    }
+    #[cfg(feature = "ext-c4cpc")]
+    if let Some(card) = &args.c4cpc {
+        let mut c4cpc = bemu::c4cpc::C4Cpc::open(std::path::Path::new(card))
+            .unwrap_or_else(|e| panic!("--c4cpc {e}"));
+        if let Some(slot) = args.c4cpc_switches {
+            c4cpc.set_switches(slot);
+        }
+        eprintln!("the C4CPC: {card}, slot {:X}", c4cpc.switches());
+        motherboard
+            .plug_cartridge_device(Box::new(c4cpc))
+            .unwrap_or_else(|e| panic!("--c4cpc: {e}"));
+        motherboard.restart();
+    }
+    #[cfg(not(feature = "ext-picogx"))]
+    if args.picogx.is_some() {
+        without_feature("--picogx", "picogx");
+    }
+    #[cfg(feature = "ext-picogx")]
+    if let Some(card) = &args.picogx {
+        let picogx = bemu::picogx::PicoGx::open(std::path::Path::new(card))
+            .unwrap_or_else(|e| panic!("--picogx {e}"));
+        eprintln!("the PicoGX: {card}");
+        match picogx.fetch_firmware() {
+            Ok(Some(file)) => eprintln!("the PicoGX's firmware {file} downloaded to its card"),
+            Ok(None) => {}
+            Err(e) => eprintln!("the PicoGX has no menu, its firmware was not downloaded: {e}"),
+        }
+        motherboard
+            .plug_cartridge_device(Box::new(picogx))
+            .unwrap_or_else(|e| panic!("--picogx: {e}"));
+        motherboard.restart();
     }
     #[cfg(not(feature = "ext-dandanator"))]
     if args.dandanator.is_some() {

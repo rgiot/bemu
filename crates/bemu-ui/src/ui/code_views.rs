@@ -6,7 +6,8 @@
 use bemu_commands::commands::{Arg, CommandBus, CommandTarget, View};
 use serde::Deserialize as _;
 
-use super::views::{breakpoint_dot, controls, number, push};
+use super::views::{breakpoint_dot, controls};
+use super::widgets::{address_field, fmt, resolve_address};
 
 /// A window asked to show `address` in a window of `view`: a new one (`new`), or the first.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -32,6 +33,9 @@ pub struct MemoryWindow {
     follow: bool,
     #[serde(skip)]
     poke: String,
+    /// The height of what is under the bytes, as last drawn.
+    #[serde(skip)]
+    below: f32,
 }
 
 /// A Disassembly window's own settings (a workspace keeps the ones serialised).
@@ -69,6 +73,10 @@ pub struct DisassemblyWindow {
     paging_open: bool,
     #[serde(skip)]
     restore_paging: Option<bool>,
+    /// The address a row's menu was opened on: the menu acts on it, whatever the row shows
+    /// since (following the PC, the list moves under an open menu).
+    #[serde(skip)]
+    menu_at: Option<u16>,
 }
 
 impl MemoryWindow {
@@ -134,6 +142,7 @@ impl Default for DisassemblyWindow {
             restore_registers: None,
             paging_open: true,
             restore_paging: None,
+            menu_at: None,
         }
     }
 }
@@ -169,6 +178,10 @@ pub(crate) fn start_before(anchor: u16, count: usize, read: impl Fn(u16) -> u8) 
     None
 }
 
+/// Why a Memory window with a paging of its own does not poke.
+const POKE_ELSEWHERE: &str = "A poke writes through the emulator's paging, not this window's: \
+                              tick \"Follow the emulator's paging\" to write";
+
 /// A Memory window: ACE's form (the paging looked through, where to go), the bytes (the
 /// changed ones highlighted, as their characters), the byte clicked, a poke.
 pub fn memory(
@@ -182,12 +195,18 @@ pub fn memory(
     let mb = target.motherboard();
     super::paging::show(ui, id, mb, &mut window.paging);
     super::widgets::rule(ui);
+    let symbols = target.debugger().map(|d| d.symbols());
+    // where it is (a symbol's address too): `None`, what is typed is neither
+    let resolve = |text: &str| resolve_address(text, symbols);
     ui.horizontal(|ui| {
         ui.label("Go to");
-        ui.add(
-            egui::TextEdit::singleline(&mut window.address)
-                .hint_text("&C000 or a symbol")
-                .desired_width(110.0),
+        address_field(
+            ui,
+            &mut window.address,
+            "&C000 or a symbol",
+            110.0,
+            symbols,
+            "Not an address nor a symbol: the memory is shown from &0000",
         );
         ui.checkbox(&mut window.follow, "Follow the registers")
             .on_hover_text("PC, SP, HL, DE, BC, IX and IY: the bytes around each");
@@ -196,7 +215,7 @@ pub fn memory(
             .on_hover_text("A memory window of its own (another address, another paging)")
             .clicked()
         {
-            let address = number(&window.address).unwrap_or(0);
+            let address = resolve(&window.address).unwrap_or(0);
             links.push(Link {
                 view: View::Memory,
                 address,
@@ -207,11 +226,10 @@ pub fn memory(
     ui.horizontal(|ui| {
         ui.label("Pointed by");
         if let Some(address) = super::widgets::goto_buttons(ui, mb) {
-            window.address = format!("&{address:04X}");
+            window.address = fmt::address(address);
             window.follow = false;
         }
     });
-    let symbols = target.debugger().map(|d| d.symbols());
     let paging = window.paging.clone();
     if window.follow {
         super::chips::follow_registers(
@@ -222,13 +240,16 @@ pub fn memory(
         );
         return;
     }
-    let start = number(&window.address)
-        .or_else(|| symbols.and_then(|s| s.resolve(&window.address)))
-        .unwrap_or(0)
-        & 0xfff0;
-    const ROWS: u16 = 32;
-    let bytes: Vec<u8> = (0..ROWS * 16)
-        .map(|i| paging.read(mb, start.wrapping_add(i)))
+    let start = resolve(&window.address).unwrap_or(0) & 0xfff0;
+    // docked, the bytes fill the pane; else a window of 512 bytes
+    let row_height = ui.text_style_height(&egui::TextStyle::Monospace).max(ui.spacing().interact_size.y);
+    let shown = if super::widgets::in_pane(ui) {
+        super::widgets::rows_in_pane(ui, row_height, window.below, MIN_ROWS..=256) as u16
+    } else {
+        32
+    };
+    let bytes: Vec<u8> = (0..usize::from(shown) * 16)
+        .map(|i| paging.read(mb, start.wrapping_add(i as u16)))
         .collect();
     // the bytes changed lately, lit (and their characters)
     let values: Vec<u32> = bytes.iter().map(|&b| u32::from(b)).collect();
@@ -244,19 +265,26 @@ pub fn memory(
         (0..values.len()).map(|i| heat.heat(i)).collect()
     };
     let normal = ui.visuals().text_color();
+    // who wrote each byte last, while the Access map and profile window follows the program
+    let writers = target
+        .debugger()
+        .and_then(|debugger| debugger.activity())
+        // (the addresses are the CPU's)
+        .filter(|_| paging == super::paging::Paging::default());
     egui::Grid::new((id, "bytes"))
         .spacing([6.0, 0.0])
         .min_col_width(0.0)
         .show(ui, |ui| {
-            for row in 0..ROWS {
+            for row in 0..shown {
                 let at = start.wrapping_add(row * 16);
                 ui.monospace(format!("{at:04X}"));
                 let mut ascii = egui::text::LayoutJob::default();
                 for column in 0..16u16 {
-                    let index = usize::from(row * 16 + column);
+                    let index = usize::from(row) * 16 + usize::from(column);
                     let byte = bytes[index];
                     let heat = heats[index];
                     let mut text = super::heat::text(
+                        ui.visuals(),
                         egui::RichText::new(format!("{byte:02X}")).monospace(),
                         heat,
                     );
@@ -267,8 +295,13 @@ pub fn memory(
                         text = text.underline().strong();
                     }
                     let tooltip = match label {
-                        Some(label) => format!("{label}: &{address:04X}: {byte} ({byte:#010b})"),
-                        None => format!("&{address:04X}: {byte} ({byte:#010b})"),
+                        Some(label) => format!("{label}: &{address:04X}: {} ({})", fmt::value(byte), fmt::bin8(byte)),
+                        None => format!("&{address:04X}: {} ({})", fmt::value(byte), fmt::bin8(byte)),
+                    };
+                    let writer = writers.and_then(|activity| activity.writer(address));
+                    let tooltip = match writer {
+                        Some(pc) => format!("{tooltip}\nlast written by the instruction at &{pc:04X}"),
+                        None => tooltip,
                     };
                     // a click: that address in the poke field
                     if ui
@@ -291,7 +324,7 @@ pub fn memory(
                             font_id: egui::FontId::monospace(12.0),
                             color: normal,
                             background: if heat > 0.0 {
-                                super::heat::fill(heat)
+                                super::heat::fill(ui.visuals(), heat)
                             } else {
                                 egui::Color32::TRANSPARENT
                             },
@@ -303,6 +336,7 @@ pub fn memory(
                 ui.end_row();
             }
         });
+    let under = ui.cursor().top();
     // the byte clicked: its address, and the disassembly from it
     if let Some(address) = window.selected {
         ui.horizontal(|ui| {
@@ -318,15 +352,24 @@ pub fn memory(
     }
     ui.horizontal(|ui| {
         ui.label("Poke");
-        ui.add(
+        let field = ui.add(
             egui::TextEdit::singleline(&mut window.poke)
                 .hint_text("&4000 3E 01 C9")
                 .desired_width(200.0),
         );
-        if ui.button("Write").clicked() {
-            push(bus, "memory-poke", Some(Arg::Text(window.poke.clone())));
+        // Enter in the field writes, as the button does
+        let entered = window.paging.follow && super::widgets::submitted(&field);
+        // the poke is the CPU's write: through the emulator's paging, not another the window
+        // looks through
+        let write = ui
+            .add_enabled(window.paging.follow, egui::Button::new("Write"))
+            .on_hover_text(super::widgets::command_hover(ui.ctx(), "memory-poke"))
+            .on_disabled_hover_text(POKE_ELSEWHERE);
+        if write.clicked() || entered {
+            bus.push_with("memory-poke", Some(Arg::Text(window.poke.clone())));
         }
     });
+    window.below = ui.cursor().top() - under + ui.spacing().item_spacing.y;
 }
 
 /// The list's heights, in rows.
@@ -458,53 +501,43 @@ pub fn disassembly(
     window.paging_open = paging.openness > 0.5;
     super::widgets::rule(ui);
     let pc = mb.pc();
+    // a symbol typed is an address whatever is shown: "no labels" is about the listing
+    let all_symbols = target.debugger().map(|d| d.symbols());
+    let resolve = |text: &str| resolve_address(text, all_symbols);
     ui.horizontal(|ui| {
-        ui.label("From");
-        if ui
-            .add(
-                egui::TextEdit::singleline(&mut window.address)
-                    .hint_text("PC")
-                    .desired_width(90.0),
-            )
-            .changed()
-        {
+        ui.label("Go to");
+        let (field, _) = address_field(
+            ui,
+            &mut window.address,
+            "PC",
+            90.0,
+            all_symbols,
+            "Not an address nor a symbol: the list is the PC's",
+        );
+        if field.changed() {
             window.top = None;
         }
-        ui.label("Set to");
-        for (name, value) in [
-            ("PC", pc),
-            ("HL", mb.hl()),
-            ("IX", mb.ix()),
-            ("IY", mb.iy()),
-        ] {
-            if ui
-                .small_button(name)
-                .on_hover_text(format!("&{value:04X}"))
-                .clicked()
-            {
-                window.go_to(format!("&{value:04X}"));
-            }
-        }
-        let mut follow = window.address.is_empty();
+        let mut follow = window.address.trim().is_empty();
         if ui.checkbox(&mut follow, "Follow PC").changed() {
             window.go_to(if follow {
                 String::new()
             } else {
-                format!("&{pc:04X}")
+                fmt::address(pc)
             });
         }
         ui.checkbox(&mut window.no_labels, "Numbers, no labels");
     });
-    let symbols = target
-        .debugger()
-        .map(|d| d.symbols())
-        .filter(|_| !window.no_labels);
+    ui.horizontal(|ui| {
+        ui.label("Pointed by");
+        if let Some(address) = super::widgets::goto_buttons(ui, mb) {
+            window.go_to(fmt::address(address));
+        }
+    });
+    let symbols = all_symbols.filter(|_| !window.no_labels);
     let following = window.address.trim().is_empty();
     let anchor = match window.address.trim() {
         "" => pc,
-        text => number(text)
-            .or_else(|| symbols.and_then(|s| s.resolve(text)))
-            .unwrap_or(pc),
+        text => resolve(text).unwrap_or(pc),
     };
     // the addresses remembered: a click goes there, + remembers this one
     ui.horizontal(|ui| {
@@ -513,7 +546,7 @@ pub fn disassembly(
         let mut go = None;
         for (index, address) in window.bookmarks.iter().enumerate() {
             let response = ui
-                .small_button(format!("&{address:04X}"))
+                .small_button(fmt::address(*address))
                 .on_hover_text("Go there (right click: forget it)");
             if response.clicked() {
                 go = Some(*address);
@@ -523,7 +556,7 @@ pub fn disassembly(
             }
         }
         if let Some(address) = go {
-            window.go_to(format!("&{address:04X}"));
+            window.go_to(fmt::address(address));
         }
         if let Some(index) = forget {
             window.bookmarks.remove(index);
@@ -553,10 +586,13 @@ pub fn disassembly(
     });
     let paging = window.paging.clone();
     let read = |address: u16| paging.read(mb, address);
+    let docked = super::widgets::in_pane(ui);
     ui.horizontal(|ui| {
-        ui.label("Rows");
-        ui.add(egui::DragValue::new(&mut window.rows).range(MIN_ROWS..=MAX_ROWS))
-            .on_hover_text("The height of the list (the wheel scrolls it)");
+        if !docked {
+            ui.label("Rows");
+            ui.add(egui::DragValue::new(&mut window.rows).range(MIN_ROWS..=MAX_ROWS))
+                .on_hover_text("The height of the list (the wheel scrolls it)");
+        }
         if window.top.is_some()
             && ui
                 .small_button(if following { "Back to the PC" } else { "Back to the start" })
@@ -573,7 +609,13 @@ pub fn disassembly(
         window.top = None;
     }
     window.placed_for = Some(pc);
-    let rows = window.rows;
+    // docked, the list fills the pane, the line of its address kept under it
+    let rows = if docked {
+        let below = ui.spacing().interact_size.y + 2.0 * ui.spacing().item_spacing.y;
+        super::widgets::rows_in_pane(ui, ROW, below, MIN_ROWS..=MAX_ROWS)
+    } else {
+        window.rows
+    };
     let lead = if following { rows / 3 } else { 0 };
     let placed = || moved(anchor, -(lead as i32), read);
     let top = window.top.unwrap_or_else(placed);
@@ -596,12 +638,8 @@ pub fn disassembly(
     let f = bemu_chips::z80::HasValue::value(mb.cpu().reg8(bemu_chips::z80::Reg8::F));
     let visuals = ui.visuals().clone();
     // the PC's row: plain to see (a background, a bar at the left, strong text)
-    let pc_fill = if visuals.dark_mode {
-        egui::Color32::from_rgb(92, 76, 20)
-    } else {
-        egui::Color32::from_rgb(255, 236, 150)
-    };
-    let pc_bar = egui::Color32::from_rgb(240, 180, 0);
+    let pc_fill = super::theme::current_line(&visuals);
+    let pc_bar = super::theme::current_line_bar(&visuals);
     // the list takes the window's width: the instruction column what is left
     let fixed = GUTTER + DOT + ADDRESS + LABEL + BYTES + COST + BRANCH + 7.0 * GAP;
     let width = (ui.available_width() - BAR - GAP).max(fixed + TEXT);
@@ -632,7 +670,11 @@ pub fn disassembly(
     );
     list_ui.set_clip_rect(list.intersect(ui.clip_rect()));
     let ui_list = &mut list_ui;
+    // (stopped, nothing moves: the PC's label scrolls under the pointer, as the others)
+    let paused = target.debugger().is_some_and(|d| d.paused());
+    let activity = target.debugger().and_then(|debugger| debugger.activity());
     let mut new_address = None;
+    let mut menu_at = window.menu_at;
     for (index, instruction) in instructions.iter().enumerate() {
         let at = instruction.address;
         let here = Some(index) == pc_row;
@@ -651,11 +693,23 @@ pub fn disassembly(
         } else if index % 2 == 1 {
             ui_list.painter().rect_filled(row, 0.0, visuals.faint_bg_color);
         }
-        // a column of the row, as a Ui of its own
+        // run since the program is followed (the Access map and profile window)
+        let times = activity.map_or(0, |activity| activity.executed(at));
+        if times > 0 && !here {
+            ui_list.painter().rect_filled(
+                egui::Rect::from_min_size(row.min, egui::vec2(2.0, ROW)),
+                0.0,
+                super::theme::active(&visuals),
+            );
+        }
+        // a column of the row, as a Ui of its own, named by its place in the list: a row with
+        // more in it (a branch's button) does not rename those below, whose menu may be open
         let cell = |ui: &mut egui::Ui, column: usize| {
             let (x, w) = columns[column];
+            let id = ui.scope_id().with(("cell", index, column));
             ui.new_child(
                 egui::UiBuilder::new()
+                    .scope_id(id)
                     .max_rect(egui::Rect::from_min_size(
                         row.min + egui::vec2(x, 0.0),
                         egui::vec2(w, ROW),
@@ -675,15 +729,22 @@ pub fn disassembly(
             })
             .clicked()
         {
-            push(bus, "breakpoint-toggle", Some(Arg::Number(i64::from(at))));
+            bus.push_with("breakpoint-toggle", Some(Arg::Number(i64::from(at))));
         }
-        let mut menu = |ui: &mut egui::Ui, new_address: &mut Option<u16>, links: &mut Vec<Link>| {
+        // (the address the menu was opened on, not this row's of this frame)
+        let mut menu = |ui: &mut egui::Ui,
+                        at: u16,
+                        new_address: &mut Option<u16>,
+                        links: &mut Vec<Link>| {
+            let marked = target
+                .debugger()
+                .is_some_and(|d| d.has_exec_breakpoint(at, mb));
             if ui.button("Run to here").clicked() {
-                push(bus, "debug-run-to-address", Some(Arg::Number(i64::from(at))));
+                bus.push_with("debug-run-to-address", Some(Arg::Number(i64::from(at))));
                 ui.close();
             }
             if ui.button("Set the PC here").clicked() {
-                push(bus, "debug-set-pc", Some(Arg::Number(i64::from(at))));
+                bus.push_with("debug-set-pc", Some(Arg::Number(i64::from(at))));
                 ui.close();
             }
             if ui
@@ -694,7 +755,7 @@ pub fn disassembly(
                 })
                 .clicked()
             {
-                push(bus, "breakpoint-toggle", Some(Arg::Number(i64::from(at))));
+                bus.push_with("breakpoint-toggle", Some(Arg::Number(i64::from(at))));
                 ui.close();
             }
             if ui.button("Disassemble from here").clicked() {
@@ -739,14 +800,17 @@ pub fn disassembly(
             } else {
                 "Right click: run to here, set the PC, breakpoint, memory".to_owned()
             });
-        address.context_menu(|ui| menu(ui, &mut new_address, links));
+        if address.secondary_clicked() {
+            menu_at = Some(at);
+        }
+        address.context_menu(|ui| menu(ui, menu_at.unwrap_or(at), &mut new_address, links));
         // the labels: a column of its own width, a long one scrolling under the pointer (and
-        // always on the PC's row)
+        // always on the PC's row while the machine runs)
         let labels = row_labels(at, instruction.bytes.len(), name_at);
         let label_color = if here {
             visuals.strong_text_color()
         } else {
-            egui::Color32::from_rgb(90, 160, 230)
+            super::theme::symbol(&visuals)
         };
         let label = super::marquee::Marquee::new(if labels.is_empty() {
             String::new()
@@ -756,14 +820,16 @@ pub fn disassembly(
         .monospace()
         .color(label_color)
         .width(LABEL)
-        .always(here)
+        .always(here && !paused)
         .show(&mut cell(ui_list, 3));
         if !labels.is_empty() {
-            label
-                .on_hover_text(format!(
-                    "{labels}\n(label-N: a label N bytes inside the instruction)"
-                ))
-                .context_menu(|ui| menu(ui, &mut new_address, links));
+            let label = label.on_hover_text(format!(
+                "{labels}\n(label-N: a label N bytes inside the instruction)"
+            ));
+            if label.secondary_clicked() {
+                menu_at = Some(at);
+            }
+            label.context_menu(|ui| menu(ui, menu_at.unwrap_or(at), &mut new_address, links));
         }
         let hex: Vec<String> = instruction
             .bytes
@@ -785,7 +851,10 @@ pub fn disassembly(
                 text.push_str(if taken { "  (taken)" } else { "  (not taken)" });
             }
         }
+        // (the row of the PC in one colour, on its own background)
+        let pieces = if here { Vec::new() } else { super::listing::instruction(&visuals, &text) };
         super::marquee::Marquee::new(text)
+            .pieces(pieces)
             .monospace()
             .color(if here {
                 visuals.strong_text_color()
@@ -797,12 +866,16 @@ pub fn disassembly(
         cell(ui_list, 6).add(
             egui::Label::new(
                 egui::RichText::new(match instruction.cost {
-                    Some(nops) => format!("{nops} NOP{}", if nops == 1 { "" } else { "s" }),
+                    Some(nops) => fmt::plural(nops as usize, "NOP"),
                     None => String::new(),
                 })
                 .color(visuals.weak_text_color()),
             ),
-        );
+        )
+        .on_hover_text(match times {
+            0 => "Not seen run (Debug > Code and memory > Access map and profile)".to_owned(),
+            _ => format!("Run {}", fmt::plural(times as usize, "time")),
+        });
         // ACE's "» &1F25": the disassembly from where it goes
         if let Some(destination) = branch.and_then(|(target, _)| target) {
             if cell(ui_list, 7)
@@ -814,11 +887,12 @@ pub fn disassembly(
             }
         }
     }
+    window.menu_at = menu_at;
     if !rows_y.is_empty() {
         super::chips::paint_arcs(ui.painter(), gutter, &rows_y, &arcs, pc_row);
     }
     if let Some(address) = new_address {
-        window.go_to(format!("&{address:04X}"));
+        window.go_to(fmt::address(address));
     }
     // the wheel over the list scrolls it, not the window
     let mut scroll_rows = 0;
@@ -894,6 +968,212 @@ pub fn disassembly(
 #[cfg(test)]
 mod test {
     use super::*;
+    use crate::ui::tests::Target;
+
+    fn target() -> Target {
+        Target(
+            bemu_core::motherboard::Motherboard::default(),
+            bemu_commands::commands::debugger(),
+            bemu_commands::commands::HostSettings::default(),
+        )
+    }
+
+    /// A frame of `show` in a large page, with `events`.
+    fn frame(
+        ctx: &egui::Context,
+        events: Vec<egui::Event>,
+        mut show: impl FnMut(&mut egui::Ui),
+    ) -> egui::FullOutput {
+        let raw = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1400.0, 1800.0),
+            )),
+            events,
+            focused: true,
+            ..Default::default()
+        };
+        let mut output = ctx.run_ui(raw, |root| {
+            egui::CentralPanel::default().show(root, |ui| show(ui));
+        });
+        output.textures_delta.clear();
+        output
+    }
+
+    /// The texts `text` drawn in `output`: where (their centre), and their first colour.
+    fn texts(output: &egui::FullOutput, text: &str) -> Vec<(egui::Pos2, egui::Color32)> {
+        fn find(shape: &egui::Shape, text: &str, found: &mut Vec<(egui::Pos2, egui::Color32)>) {
+            match shape {
+                egui::Shape::Text(t) if t.galley.text() == text => {
+                    let color = t.galley.job.sections.first().map(|s| s.format.color);
+                    found.push((
+                        t.pos + t.galley.rect.center().to_vec2(),
+                        color.unwrap_or(t.fallback_color),
+                    ));
+                }
+                egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| find(s, text, found)),
+                _ => {}
+            }
+        }
+        let mut found = Vec::new();
+        for clipped in &output.shapes {
+            find(&clipped.shape, text, &mut found);
+        }
+        found
+    }
+
+    /// A click of `button` at `at`: the events of its two frames.
+    fn click(at: egui::Pos2, button: egui::PointerButton) -> [Vec<egui::Event>; 2] {
+        let event = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        [
+            vec![egui::Event::PointerMoved(at), event(true)],
+            vec![event(false)],
+        ]
+    }
+
+    /// A Memory window that looks through a paging of its own does not poke (the poke is the
+    /// CPU's write, somewhere else); following the emulator's, it does.
+    #[test]
+    fn a_poke_is_written_only_through_the_emulators_paging() {
+        let mut target = target();
+        let mut bus = CommandBus::default();
+        let mut window = MemoryWindow::default();
+        window.poke = "&4000 A5".to_owned();
+        let before = target.0.read_byte(0x4000);
+        assert_ne!(before, 0xa5);
+        for (follow, written) in [(false, before), (true, 0xa5)] {
+            window.paging.follow = follow;
+            let ctx = egui::Context::default();
+            let mut links = Vec::new();
+            let mut draw = |events| {
+                frame(&ctx, events, |ui| {
+                    memory(ui, &target, &mut bus, &mut window, &mut links, "m")
+                })
+            };
+            draw(Vec::new());
+            let output = draw(Vec::new());
+            // (the paging's form has a Write of its own, above)
+            let at = texts(&output, "Write")
+                .into_iter()
+                .map(|(at, _)| at)
+                .max_by(|a, b| a.y.total_cmp(&b.y))
+                .expect("the poke's button");
+            for events in click(at, egui::PointerButton::Primary) {
+                draw(events);
+            }
+            bus.run(&mut target);
+            assert_eq!(target.0.read_byte(0x4000), written, "follow: {follow}");
+        }
+    }
+
+    /// What is typed in Go to that is no address nor symbol is in the error colour.
+    #[test]
+    fn an_address_not_understood_is_in_the_error_colour() {
+        let target = target();
+        let mut bus = CommandBus::default();
+        let mut window = MemoryWindow::default();
+        let ctx = egui::Context::default();
+        let error = ctx.global_style().visuals.error_fg_color;
+        let mut links = Vec::new();
+        for (text, wrong) in [("nowhere", true), ("&4321", false)] {
+            window.address = text.to_owned();
+            let output = frame(&ctx, Vec::new(), |ui| {
+                memory(ui, &target, &mut bus, &mut window, &mut links, "m")
+            });
+            let colours = texts(&output, text);
+            assert_eq!(colours.len(), 1, "{text}");
+            assert_eq!(colours[0].1 == error, wrong, "{text}");
+        }
+    }
+
+    /// The menu of a row acts on the address it was opened on: following the PC, the list
+    /// moves under the menu, and the row shows another address since.
+    #[test]
+    fn a_row_menu_acts_on_the_address_it_was_opened_on() {
+        let mut target = target();
+        // NOPs around the PC, in RAM: each row an instruction of one byte
+        for address in 0x7f00..0x8100 {
+            target.0.write_byte(address, 0);
+        }
+        target.0.set_pc(0x8000);
+        target.1.set_paused(true);
+        let mut bus = CommandBus::default();
+        let mut window = DisassemblyWindow::default();
+        // (the registers folded away: lit when they change, they would close the menu)
+        window.restore_registers = Some(false);
+        let ctx = egui::Context::default();
+        let mut links = Vec::new();
+        macro_rules! draw {
+            ($events:expr) => {
+                frame(&ctx, $events, |ui| {
+                    disassembly(ui, &target, &mut bus, &mut window, &mut links, "d")
+                })
+            };
+        }
+        for _ in 0..40 {
+            draw!(Vec::new());
+        }
+        let output = draw!(Vec::new());
+        let row = texts(&output, "8003")[0].0;
+        for events in click(row, egui::PointerButton::Secondary) {
+            draw!(events);
+        }
+        // the machine moves on: the row is another instruction's
+        target.0.set_pc(0x8010);
+        draw!(Vec::new());
+        let output = draw!(Vec::new());
+        assert!(texts(&output, "8003").is_empty(), "the list moved");
+        let item = texts(&output, "Set the PC here")[0].0;
+        for events in click(item, egui::PointerButton::Primary) {
+            draw!(events);
+        }
+        bus.run(&mut target);
+        assert_eq!(target.0.pc(), 0x8003);
+    }
+
+    /// A row that gets a branch's button (its bytes changed) leaves the menu open on a row
+    /// below it as it is.
+    #[test]
+    fn a_row_with_more_in_it_keeps_the_menus_below() {
+        let mut target = target();
+        for address in 0x7f00..0x8100 {
+            target.0.write_byte(address, 0);
+        }
+        target.0.set_pc(0x8000);
+        target.1.set_paused(true);
+        let mut bus = CommandBus::default();
+        let mut window = DisassemblyWindow::default();
+        window.restore_registers = Some(false);
+        let ctx = egui::Context::default();
+        let mut links = Vec::new();
+        macro_rules! draw {
+            ($events:expr) => {
+                frame(&ctx, $events, |ui| {
+                    disassembly(ui, &target, &mut bus, &mut window, &mut links, "d")
+                })
+            };
+        }
+        for _ in 0..40 {
+            draw!(Vec::new());
+        }
+        let output = draw!(Vec::new());
+        let row = texts(&output, "8006")[0].0;
+        for events in click(row, egui::PointerButton::Secondary) {
+            draw!(events);
+        }
+        assert!(!texts(&draw!(Vec::new()), "Set the PC here").is_empty());
+        // JP &8020 above it: a row with a button (three NOPs less, but the same row stays below)
+        for (address, byte) in [(0x7ffd, 0xc3), (0x7ffe, 0x20), (0x7fff, 0x80)] {
+            target.0.write_byte(address, byte);
+        }
+        draw!(Vec::new());
+        assert!(!texts(&draw!(Vec::new()), "Set the PC here").is_empty(), "the menu closed");
+    }
 
     /// Following the PC, the list starts a fixed number of instructions before it: one
     /// instruction executed, the list moves by one (the first row leaves, one comes at the end).

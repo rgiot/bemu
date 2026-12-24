@@ -156,7 +156,9 @@ export class Bemu {
     /**
      * An emulator in `target`: a canvas, or an element a canvas is added to (filling it).
      * `config`: { model, crtc, gateArray, ramKb, discInterface, driveA, driveB, brand, display, blackLevel, keyboard }.
-     * `options`: { webgpu (true), worker (true), wasmUrl, audioContext, fullscreenKey ('F11', or null), autoStart (false) }.
+     * `options`: { webgpu (true), worker (true), wasmUrl, audioContext, fullscreenKey ('F11', or null), autoStart (false), keep ('bemu') }.
+     * `keep`: the key of the page's localStorage where the menus' preferences and windows are kept from one load
+     * to the next (what `config` sets goes before them); false: nothing is kept.
      * `audioContext`: one the page made in a click or key handler, which the browser lets play:
      * the sound then starts with the emulator, without waiting for a gesture in it.
      * With `worker`, the emulation runs in a Web Worker when the browser can draw in one.
@@ -205,6 +207,7 @@ export class Bemu {
                     : await Bemu.#localTransport(canvas, config, attempt.webgpu, options.wasmUrl);
                 const emu = new Bemu(canvas, transport, options, size);
                 await emu.setFrameSkip(frameSkip ?? 'auto');
+                await emu.#restore(frameSkip !== undefined);
                 if (options.autoStart) emu.start();
                 return emu;
             } catch (error) {
@@ -239,7 +242,9 @@ export class Bemu {
     #muted = false;
     /** Times real time: 1, more, or Infinity (as fast as possible). */
     #speed = 1;
-    /** The speed F10 goes back to from full speed. */
+    /** Right Alt is held. */
+    #rightAlt = false;
+    /** The speed the turbo key goes back to from full speed. */
     #lastSpeed = 1;
     #state;
     /** The canvas's drawing buffer in physical pixels (a worker's canvas cannot be read). */
@@ -257,7 +262,7 @@ export class Bemu {
         this.#transport = transport;
         this.#size = size;
         this.#state = transport.state;
-        this.#options = { fullscreenKey: 'F11', turboKey: 'F10', ...options };
+        this.#options = { fullscreenKey: 'F11', turboKey: null, keep: 'bemu', ...options };
         this.#preparedAudioContext = options.audioContext ?? null;
         transport.onEvent = (event, detail) => this.#onEvent(event, detail);
         transport.onState = (state) => {
@@ -272,7 +277,8 @@ export class Bemu {
         this.#listen(canvas, 'keydown', (event) => this.#keyDown(event));
         this.#listen(canvas, 'keyup', (event) => {
             this.#send('keyEvent', event.code, event.key, false, event.ctrlKey, event.shiftKey, event.altKey, event.metaKey);
-            if (this.#isCpcKey(event)) event.preventDefault();
+            if (this.#isCpcKey(event) || this.#rightAlt) event.preventDefault();
+            if (event.code === 'AltRight') this.#rightAlt = false;
         });
         // the menus, the command palette and the debugger's windows (config `menu`)
         const pointer = (kind) => (event) => {
@@ -291,7 +297,10 @@ export class Bemu {
                 this.#send('uiFullscreen', document.fullscreenElement === canvas));
         }
         this.#listen(canvas, 'wheel', (event) => this.#send('uiWheel', event.deltaX, event.deltaY));
-        this.#listen(canvas, 'blur', () => this.#send('releaseKeys'));
+        this.#listen(canvas, 'blur', () => {
+            this.#rightAlt = false;
+            this.#send('releaseKeys');
+        });
         this.#listen(canvas, 'pointerdown', () => {
             canvas.focus();
             this.#startAudio();
@@ -556,7 +565,7 @@ export class Bemu {
     /**
      * How fast the emulation runs: 1 (real time, the default), another factor (2: twice as
      * fast...), or 'max' / Infinity (as fast as the computer can, the picture shown at the
-     * display's rate). The sound only plays at real time. The `turboKey` (F10) toggles full speed.
+     * display's rate). The sound only plays at real time. The `turboKey` option names a key that toggles full speed.
      */
     setSpeed(speed) {
         const value = speed === 'max' ? Infinity : Number(speed);
@@ -778,7 +787,7 @@ export class Bemu {
                     if (!event.repeat) choose();
                     this.#send('keyEvent', event.code, event.key, true, ...modifiers(event));
                 } else {
-                    // as the canvas does (the turbo and fullscreen keys, the palette's chord, the
+                    // as the canvas does (the turbo and fullscreen keys, the shortcuts, the
                     // keys of the CPC kept from the page); Space is a CPC key: it opens nothing
                     this.#keyDown(event);
                 }
@@ -848,6 +857,21 @@ export class Bemu {
         const focused = document.activeElement === input;
         input.remove();
         if (focused) this.#canvas.focus();
+    }
+
+    /** Where the preferences are kept: none when the page wants none, or the browser refuses it. */
+    #store() {
+        if (!this.#options.keep) return null;
+        try { return globalThis.localStorage ?? null; } catch { return null; }
+    }
+
+    /** The menus back to the preferences and the windows of the last load. */
+    async #restore(frameSkipGiven) {
+        const store = this.#store();
+        if (!store) return;
+        let text = '';
+        try { text = store.getItem(this.#options.keep) ?? ''; } catch { /* as if nothing was kept */ }
+        await this.#transport.call('uiRestore', [text, frameSkipGiven]);
     }
 
     /** What the menus ask the page: a file to pick, one to save, the volume, fullscreen. */
@@ -945,6 +969,19 @@ export class Bemu {
                     .then((text) => text && this.typeText(text))
                     .catch((error) => this.#emit('error', error));
                 break;
+            case 'copyText':
+                navigator.clipboard?.writeText(request.text)
+                    .catch((error) => this.#emit('error', error));
+                break;
+            case 'readClipboard':
+                // for a field of the interface (Ctrl+V while it has the keyboard)
+                navigator.clipboard?.readText()
+                    .then((text) => text && this.#transport.call('uiPaste', [text]))
+                    .catch((error) => this.#emit('error', error));
+                break;
+            case 'cursor':
+                if (this.#canvas) this.#canvas.style.cursor = request.css;
+                break;
             case 'copyImage':
                 if (typeof ClipboardItem !== 'undefined' && navigator.clipboard?.write) {
                     navigator.clipboard
@@ -954,6 +991,9 @@ export class Bemu {
                 break;
             case 'openUrl':
                 window.open(request.url, '_blank', 'noopener');
+                break;
+            case 'keep':
+                try { this.#store()?.setItem(this.#options.keep, request.text); } catch { /* full, or refused */ }
                 break;
             case 'speed':
                 this.#speed = request.value === null ? Infinity : request.value;
@@ -1027,17 +1067,17 @@ export class Bemu {
     }
 
     #isCpcKey(event) {
-        return !event.ctrlKey && !event.metaKey && !/^F\d+$/.test(event.key);
+        return !event.ctrlKey && !event.metaKey && !/^F1[12]$/.test(event.key);
     }
 
     #keyDown(event) {
         this.#startAudio();
-        if (this.#options.fullscreenKey && event.key === this.#options.fullscreenKey) {
+        if (!this.#rightAlt && this.#options.fullscreenKey && event.key === this.#options.fullscreenKey) {
             event.preventDefault();
             if (!event.repeat) this.fullscreen();
             return;
         }
-        if (this.#options.turboKey && event.key === this.#options.turboKey) {
+        if (!this.#rightAlt && this.#options.turboKey && event.key === this.#options.turboKey) {
             event.preventDefault();
             if (!event.repeat) {
                 if (this.#speed === Infinity) this.setSpeed(this.#lastSpeed);
@@ -1049,10 +1089,10 @@ export class Bemu {
             return;
         }
         this.#send('keyEvent', event.code, event.key, true, event.ctrlKey, event.shiftKey, event.altKey, event.metaKey);
-        // the page does not scroll or move the focus on the CPC's keys, nor print on the palette's
-        if (this.#isCpcKey(event) || (event.ctrlKey && event.shiftKey && event.key.toLowerCase() === 'p')) {
-            event.preventDefault();
-        }
+        // the page does not scroll or move the focus on the CPC's keys, nor does the browser take
+        // what is pressed with right Alt, the shortcuts' modifier
+        if (event.code === 'AltRight') this.#rightAlt = true;
+        if (this.#isCpcKey(event) || this.#rightAlt) event.preventDefault();
     }
 
     async #startAudio() {

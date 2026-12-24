@@ -1,0 +1,569 @@
+//! cpclib-lsp, the CPC sources' language server, as the Assembler and Build windows use it: what
+//! each piece of the source is, and basm's or bndbuild's errors while it is typed. The server is the user's own, the
+//! `cpclib-lsp` chosen or of the `PATH`: nothing is downloaded, and without it the source is plain
+//! text.
+
+use std::io::{BufRead, BufReader, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::mpsc::{channel, Receiver, Sender, TryRecvError};
+
+use serde_json::{json, Value};
+
+/// The longest message read (a server gone wrong).
+const LONGEST: usize = 64 << 20;
+
+/// What the source is written in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Language {
+    Basm,
+    Basic,
+    Bndbuild,
+}
+
+impl Language {
+    /// Its name in the protocol, and the address of a source with no file.
+    fn names(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Basm => ("basm", "untitled:source.asm"),
+            Self::Basic => ("locomotive-basic", "untitled:listing.bas"),
+            Self::Bndbuild => ("bndbuild", "untitled:bndbuild.yml"),
+        }
+    }
+}
+
+/// What a piece of the source is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Kind {
+    Instruction,
+    Directive,
+    Macro,
+    Register,
+    Number,
+    Text,
+    Comment,
+    Constant,
+    Label,
+    Other,
+}
+
+impl Kind {
+    /// The name of a token's type in the server's legend.
+    fn of(name: &str) -> Self {
+        match name {
+            "keyword" => Self::Instruction,
+            "macro" => Self::Directive,
+            "function" | "decorator" => Self::Macro,
+            "variable" => Self::Register,
+            "number" => Self::Number,
+            "string" => Self::Text,
+            "comment" => Self::Comment,
+            "enumMember" => Self::Constant,
+            "type" | "namespace" => Self::Label,
+            _ => Self::Other,
+        }
+    }
+}
+
+/// A piece of a line, in bytes of it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Token {
+    pub start: usize,
+    pub end: usize,
+    pub kind: Kind,
+}
+
+/// What is wrong in a line, in bytes of it (`start == end`: at a place).
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Problem {
+    pub start: usize,
+    pub end: usize,
+    pub error: bool,
+    pub message: String,
+}
+
+/// A line and what was said of it: shown while the line is still that one.
+#[derive(Clone, Debug, Default)]
+struct Line {
+    text: String,
+    tokens: Vec<Token>,
+}
+
+/// The server at work on one source.
+pub struct Server {
+    child: Child,
+    language: Language,
+    to: Sender<Value>,
+    from: Receiver<Value>,
+    /// The types of the tokens, once the server is ready.
+    legend: Option<Vec<Kind>>,
+    /// The source as last given: its address, its text.
+    source: Option<(String, String)>,
+    version: i64,
+    /// The text whose tokens are asked, and that request's number.
+    asked: Option<(i64, String)>,
+    /// The text changed since they were.
+    again: bool,
+    id: i64,
+    lines: Vec<Line>,
+    /// Each with the text of its line and its number, from 0.
+    problems: Vec<(usize, String, Problem)>,
+    /// Told apart from what was said before.
+    pub changes: u64,
+}
+
+/// The program `name` of the `PATH`, in its folders only, never the current one; or where `cargo
+/// install` puts it, which a program started from a desktop may not have in its `PATH`.
+pub(crate) fn in_path(name: &str) -> Option<PathBuf> {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" });
+    std::env::split_paths(&path)
+        .chain(home.map(|home| Path::new(&home).join(".cargo").join("bin")))
+        .filter(|folder| folder.is_absolute())
+        .map(|folder| folder.join(format!("{name}{}", std::env::consts::EXE_SUFFIX)))
+        .find(|program| program.is_file())
+}
+
+/// The server of the `PATH` (see [`in_path`]), else the one downloaded.
+pub fn find() -> Option<PathBuf> {
+    in_path("cpclib-lsp").or_else(|| crate::cpclib_tools::Tool::Lsp.downloaded())
+}
+
+impl Server {
+    /// Start `program`; `wake` is called when it said something.
+    pub fn start(program: &Path, language: Language, wake: impl Fn() + Send + 'static) -> std::io::Result<Self> {
+        let mut command = Command::new(program);
+        command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            // no console
+            command.creation_flags(0x0800_0000);
+        }
+        let mut child = command.spawn()?;
+        let mut input = child.stdin.take().expect("piped");
+        let output = child.stdout.take().expect("piped");
+        let (to, messages) = channel::<Value>();
+        // the pipes are waited for apart: a slow server holds nothing back here
+        std::thread::spawn(move || {
+            for message in messages {
+                let message = message.to_string();
+                let sent = write!(input, "Content-Length: {}\r\n\r\n{message}", message.len());
+                if sent.and_then(|()| input.flush()).is_err() {
+                    break;
+                }
+            }
+        });
+        let (said, from) = channel();
+        std::thread::spawn(move || {
+            let mut output = BufReader::new(output);
+            while let Some(message) = read(&mut output) {
+                if said.send(message).is_err() {
+                    return;
+                }
+                wake();
+            }
+            drop(said);
+            wake();
+        });
+        let mut server = Self {
+            child,
+            language,
+            to,
+            from,
+            legend: None,
+            source: None,
+            version: 0,
+            asked: None,
+            again: false,
+            id: 0,
+            lines: Vec::new(),
+            problems: Vec::new(),
+            changes: 0,
+        };
+        server.request(
+            "initialize",
+            json!({
+                "processId": std::process::id(),
+                "clientInfo": { "name": "bemu" },
+                "rootUri": null,
+                "capabilities": {
+                    "textDocument": {
+                        "semanticTokens": {
+                            "requests": { "full": true }, "tokenTypes": [], "tokenModifiers": [],
+                            "formats": ["relative"],
+                        },
+                        "publishDiagnostics": {},
+                    },
+                },
+            }),
+        );
+        Ok(server)
+    }
+
+    /// The source is `text`, of `file` if it has one. `false`: the server is gone.
+    pub fn update(&mut self, file: Option<&Path>, text: &str) -> bool {
+        loop {
+            match self.from.try_recv() {
+                Ok(message) => self.take(&message),
+                Err(TryRecvError::Empty) => break,
+                Err(TryRecvError::Disconnected) => return false,
+            }
+        }
+        if self.legend.is_none() {
+            return true;
+        }
+        let (id, unsaved) = self.language.names();
+        let same_file = |uri: &str| match file {
+            Some(file) => uri == file_uri(file),
+            None => uri == unsaved,
+        };
+        match &self.source {
+            Some((uri, given)) if same_file(uri) => {
+                if given == text {
+                    return true;
+                }
+                let uri = uri.clone();
+                self.version += 1;
+                self.notify(
+                    "textDocument/didChange",
+                    json!({
+                        "textDocument": { "uri": uri, "version": self.version },
+                        "contentChanges": [{ "text": text }],
+                    }),
+                );
+                self.source = Some((uri, text.to_owned()));
+            }
+            other => {
+                if let Some((uri, _)) = other {
+                    let params = json!({ "textDocument": { "uri": uri } });
+                    self.notify("textDocument/didClose", params);
+                    self.lines.clear();
+                    self.problems.clear();
+                    self.changes += 1;
+                }
+                let uri = file.map_or_else(|| unsaved.to_owned(), file_uri);
+                self.version += 1;
+                self.notify(
+                    "textDocument/didOpen",
+                    json!({ "textDocument": {
+                        "uri": uri, "languageId": id, "version": self.version, "text": text,
+                    }}),
+                );
+                self.source = Some((uri, text.to_owned()));
+            }
+        }
+        self.ask();
+        true
+    }
+
+    /// The tokens of line `number`, from 0, which reads `text` now.
+    pub fn tokens(&self, number: usize, text: &str) -> Vec<Token> {
+        let Some(line) = self.lines.get(number) else { return Vec::new() };
+        if line.text == text {
+            return line.tokens.clone();
+        }
+        // the line being typed: what it had up to where it differs
+        let same = line.text.bytes().zip(text.bytes()).take_while(|(a, b)| a == b).count();
+        line.tokens.iter().filter(|token| token.end <= same).copied().collect()
+    }
+
+    /// What is wrong in line `number`, from 0, if it still reads `text`.
+    pub fn problems<'a>(&'a self, number: usize, text: &'a str) -> impl Iterator<Item = &'a Problem> {
+        self.problems
+            .iter()
+            .filter(move |(at, was, _)| *at == number && was == text)
+            .map(|(_, _, problem)| problem)
+    }
+
+    /// The source is `now` and its tokens are yet to come: with lines added or removed, those
+    /// below keep theirs.
+    pub fn follow(&mut self, now: &str) {
+        let now: Vec<&str> = now.split('\n').collect();
+        let was = self.lines.len();
+        if was == now.len() {
+            return;
+        }
+        let top = self.lines.iter().zip(&now).take_while(|(a, b)| a.text == **b).count();
+        if now.len() > was {
+            let more = now.len() - was;
+            let at = top.min(was);
+            self.lines.splice(at..at, std::iter::repeat_n(Line::default(), more));
+        } else {
+            let end = (top + was - now.len()).min(was);
+            self.lines.drain(top.min(end)..end);
+        }
+    }
+
+    /// Ask what the pieces of the source are, one request at a time.
+    fn ask(&mut self) {
+        if self.asked.is_some() {
+            self.again = true;
+            return;
+        }
+        let Some((uri, text)) = self.source.clone() else { return };
+        self.again = false;
+        let id = self.request(
+            "textDocument/semanticTokens/full",
+            json!({ "textDocument": { "uri": uri } }),
+        );
+        self.asked = Some((id, text));
+    }
+
+    fn request(&mut self, method: &str, params: Value) -> i64 {
+        self.id += 1;
+        let message = json!({ "jsonrpc": "2.0", "id": self.id, "method": method, "params": params });
+        // the server gone is seen by `update`
+        let _ = self.to.send(message);
+        self.id
+    }
+
+    fn notify(&self, method: &str, params: Value) {
+        let _ = self.to.send(json!({ "jsonrpc": "2.0", "method": method, "params": params }));
+    }
+
+    fn take(&mut self, message: &Value) {
+        let id = message["id"].as_i64();
+        match message["method"].as_str() {
+            Some("textDocument/publishDiagnostics") => {
+                let params = &message["params"];
+                if let Some((uri, text)) = &self.source {
+                    if params["uri"].as_str() == Some(uri) {
+                        self.problems = problems(&params["diagnostics"], text);
+                        self.changes += 1;
+                    }
+                }
+            }
+            // what it asks has no answer here, but one is waited for
+            Some(_) if !message["id"].is_null() => {
+                let _ = self.to.send(json!({ "jsonrpc": "2.0", "id": message["id"], "result": null }));
+            }
+            Some(_) => {}
+            None if self.legend.is_none() => {
+                let legend = &message["result"]["capabilities"]["semanticTokensProvider"]["legend"];
+                let kinds = legend["tokenTypes"].as_array().map(Vec::as_slice).unwrap_or_default();
+                let kinds = kinds.iter().map(|name| Kind::of(name.as_str().unwrap_or_default()));
+                self.legend = Some(kinds.collect());
+                self.notify("initialized", json!({}));
+            }
+            None => {
+                if self.asked.as_ref().map(|(asked, _)| *asked) != id {
+                    return;
+                }
+                let (_, text) = self.asked.take().expect("asked");
+                let data: Vec<usize> = message["result"]["data"]
+                    .as_array()
+                    .map(|data| data.iter().filter_map(Value::as_u64).map(|n| n as usize).collect())
+                    .unwrap_or_default();
+                self.lines = lines(&data, &text, self.legend.as_deref().unwrap_or_default());
+                self.changes += 1;
+                if self.again {
+                    self.ask();
+                }
+            }
+        }
+    }
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        // it writes nothing of the source: no farewell to wait for
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+fn file_uri(file: &Path) -> String {
+    use std::fmt::Write;
+    let file = std::path::absolute(file).unwrap_or_else(|_| file.to_owned());
+    let mut uri = String::from("file://");
+    let path = file.to_string_lossy().replace('\\', "/");
+    if !path.starts_with('/') {
+        uri.push('/');
+    }
+    for byte in path.bytes() {
+        if byte.is_ascii_alphanumeric() || b"/-._~:".contains(&byte) {
+            uri.push(char::from(byte));
+        } else {
+            let _ = write!(uri, "%{byte:02X}");
+        }
+    }
+    uri
+}
+
+/// The next message (`None`: no more, or not one).
+fn read(output: &mut impl BufRead) -> Option<Value> {
+    let mut length = None;
+    loop {
+        let mut header = String::new();
+        if output.read_line(&mut header).ok()? == 0 {
+            return None;
+        }
+        let header = header.trim_end();
+        if header.is_empty() {
+            break;
+        }
+        if let Some((name, value)) = header.split_once(':') {
+            if name.eq_ignore_ascii_case("content-length") {
+                length = value.trim().parse().ok();
+            }
+        }
+    }
+    let mut body = vec![0; length.filter(|length| *length <= LONGEST)?];
+    output.read_exact(&mut body).ok()?;
+    serde_json::from_slice(&body).ok()
+}
+
+/// The byte of `line` at `units` UTF-16 units, as the protocol counts.
+fn byte_at(line: &str, units: usize) -> usize {
+    let mut seen = 0;
+    for (at, c) in line.char_indices() {
+        if seen >= units {
+            return at;
+        }
+        seen += c.len_utf16();
+    }
+    line.len()
+}
+
+/// The lines of `text` with their tokens: five numbers each, its place from the one before.
+fn lines(data: &[usize], text: &str, legend: &[Kind]) -> Vec<Line> {
+    let mut lines: Vec<Line> =
+        text.split('\n').map(|text| Line { text: text.to_owned(), tokens: Vec::new() }).collect();
+    let (mut number, mut unit) = (0usize, 0usize);
+    for token in data.chunks_exact(5) {
+        if token[0] > 0 {
+            number = number.saturating_add(token[0]);
+            unit = 0;
+        }
+        unit = unit.saturating_add(token[1]);
+        let Some(line) = lines.get_mut(number) else { break };
+        let start = byte_at(&line.text, unit);
+        let end = byte_at(&line.text, unit.saturating_add(token[2]));
+        let kind = legend.get(token[3]).copied().unwrap_or(Kind::Other);
+        // in order, one after the other
+        if start < end && line.tokens.last().is_none_or(|last| last.end <= start) {
+            line.tokens.push(Token { start, end, kind });
+        }
+    }
+    lines
+}
+
+/// The errors and warnings (not the advice), a line at a time.
+fn problems(diagnostics: &Value, text: &str) -> Vec<(usize, String, Problem)> {
+    let lines: Vec<&str> = text.split('\n').collect();
+    let mut problems = Vec::new();
+    for diagnostic in diagnostics.as_array().into_iter().flatten() {
+        let severity = diagnostic["severity"].as_u64().unwrap_or(1);
+        if severity > 2 {
+            continue;
+        }
+        let place = |end: &str| {
+            let place = &diagnostic["range"][end];
+            let number = |name: &str| place[name].as_u64().unwrap_or(0) as usize;
+            (number("line"), number("character"))
+        };
+        let ((first, from), (last, to)) = (place("start"), place("end"));
+        let Some(line) = lines.get(first) else { continue };
+        let start = byte_at(line, from);
+        let end = if last > first { line.len() } else { byte_at(line, to).max(start) };
+        problems.push((
+            first,
+            (*line).to_owned(),
+            Problem {
+                start,
+                end,
+                error: severity == 1,
+                message: message(diagnostic["message"].as_str().unwrap_or_default()),
+            },
+        ));
+    }
+    problems
+}
+
+/// What a message says, without the drawing of the source basm puts round it.
+fn message(text: &str) -> String {
+    let title = text.lines().next().unwrap_or_default().trim();
+    let title = title.strip_prefix("error: ").unwrap_or(title);
+    let drawn = text.lines().skip(1).filter_map(|line| {
+        let (_, said) = line.rsplit_once('^')?;
+        Some(said.trim())
+    });
+    match drawn.last().filter(|said| !said.is_empty()) {
+        Some(said) => format!("{title}: {said}"),
+        None if text.contains("-->") => title.to_owned(),
+        None => text.trim().to_owned(),
+    }
+}
+
+#[cfg(test)]
+mod test {
+    use super::*;
+
+    #[test]
+    fn tokens_are_placed_in_their_lines() {
+        let legend = [Kind::Instruction, Kind::Number];
+        let text = "\tld é,5\nret";
+        let lines = lines(&[0, 1, 2, 0, 0, 0, 5, 1, 1, 0, 1, 0, 3, 0, 0, 7, 0, 3, 0, 0], text, &legend);
+        let tokens = [(1, 3, Kind::Instruction), (7, 8, Kind::Number)]
+            .map(|(start, end, kind)| Token { start, end, kind });
+        assert_eq!(lines[0].tokens, tokens, "é is two bytes, one unit");
+        assert_eq!(lines[1].tokens.len(), 1);
+    }
+
+    #[test]
+    fn a_message_says_what_is_wrong() {
+        let drawn = "error: Syntax error\n  --> no file:6:7\n  |\n6 |     ld a,\n  |          ^ invalid LD: wrong source\n\n";
+        assert_eq!(message(drawn), "Syntax error: invalid LD: wrong source");
+        assert_eq!(message("&BB5A is TXT_OUTPUT"), "&BB5A is TXT_OUTPUT");
+        let given = json!([
+            { "message": "x", "severity": 1, "range": { "start": { "line": 1, "character": 2 }, "end": { "line": 2, "character": 0 } } },
+            { "message": "hint", "severity": 4, "range": {} },
+            { "message": "past the end", "range": { "start": { "line": 9, "character": 0 } } },
+        ]);
+        let found = problems(&given, "a\nbcde\nf");
+        assert_eq!(found.len(), 1);
+        assert_eq!((found[0].0, found[0].2.start, found[0].2.end), (1, 2, 4));
+    }
+
+    #[test]
+    fn messages_are_read_one_by_one() {
+        let mut two = &b"Content-Length: 2\r\n\r\n{}content-length: 7\r\nX: y\r\n\r\n{\"a\":1}"[..];
+        assert_eq!(read(&mut two), Some(json!({})));
+        assert_eq!(read(&mut two), Some(json!({ "a": 1 })));
+        assert_eq!(read(&mut two), None);
+        assert_eq!(read(&mut &b"Content-Length: 99999999999\r\n\r\n"[..]), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_file_has_its_address() {
+        assert_eq!(file_uri(Path::new("/a b/é.asm")), "file:///a%20b/%C3%A9.asm");
+    }
+
+    /// The server itself: `cpclib-lsp` on the `PATH`.
+    #[test]
+    #[ignore = "needs cpclib-lsp on the PATH"]
+    fn the_server_reads_a_source() {
+        let (woken, wake) = channel();
+        let mut server = Server::start(&find().expect("cpclib-lsp"), Language::Basm, move || {
+            let _ = woken.send(());
+        })
+        .unwrap();
+        let until = |server: &mut Server, text: &str, done: &dyn Fn(&Server) -> bool| {
+            let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+            while !(server.update(None, text) && done(server)) {
+                assert!(std::time::Instant::now() < end, "{text}");
+                let _ = wake.recv_timeout(std::time::Duration::from_millis(100));
+            }
+        };
+        until(&mut server, "\tld a,5\n", &|server| {
+            let kinds: Vec<Kind> = server.tokens(0, "\tld a,5").iter().map(|t| t.kind).collect();
+            kinds == [Kind::Instruction, Kind::Register, Kind::Other, Kind::Number]
+        });
+        until(&mut server, "\tld a,5\n\tld a,\n", &|server| {
+            server.problems(1, "\tld a,").any(|problem| problem.error)
+        });
+        until(&mut server, "\tld a,5\n", &|server| server.problems.is_empty());
+    }
+}

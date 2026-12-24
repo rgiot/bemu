@@ -1,6 +1,7 @@
 //! [`Frontend`](super::Frontend) on minifb.
 
 use super::Frontend;
+use bemu::commands::{ChordKey, KeyPressed, Modifier, Press, Shortcuts, Taken};
 use bemu::input::{HostInput, HostKey, HostLayout, HostPlaces};
 use bemu::joystick::Joysticks;
 use minifb::{InputCallback, Key, Window, WindowOptions};
@@ -30,6 +31,13 @@ pub struct MinifbFrontend {
     /// and Wayland's symbols); Windows' scancodes and macOS's key codes are places already.
     /// `None`: the layout not given.
     places: Option<HostPlaces>,
+    /// Right Alt, the emulator's modifier.
+    modifier: Modifier,
+    shortcuts: Shortcuts,
+    presses: Vec<Press>,
+    /// The keys down at the last poll, and those the shortcuts took, until they are up.
+    last: Vec<Key>,
+    taken: Vec<Key>,
 }
 
 impl MinifbFrontend {
@@ -56,14 +64,64 @@ impl MinifbFrontend {
             window,
             typed,
             places: host_layout.map(HostPlaces::new),
+            modifier: Modifier::default(),
+            shortcuts: Shortcuts::default(),
+            presses: Vec::new(),
+            last: Vec::new(),
+            taken: Vec::new(),
         })
     }
 }
 
+impl MinifbFrontend {
+    /// The keys pressed since the last poll that are the shortcuts'.
+    fn shortcuts(&mut self, keys: &[Key], typed: &mut Vec<char>) {
+        let last = std::mem::replace(&mut self.last, keys.to_vec());
+        self.taken.retain(|key| keys.contains(key));
+        if keys.contains(&Key::RightAlt) {
+            self.modifier.press();
+        } else {
+            // (no menus here for the modifier alone)
+            self.modifier.release();
+        }
+        let shift = keys.contains(&Key::LeftShift) || keys.contains(&Key::RightShift);
+        let modifies = [Key::RightAlt, Key::LeftShift, Key::RightShift, Key::LeftCtrl, Key::RightCtrl];
+        for key in keys.iter().filter(|key| !last.contains(key) && !modifies.contains(key)) {
+            let name = format!("{key:?}");
+            let pressed = KeyPressed {
+                key: ChordKey::named(name.strip_prefix("Key").unwrap_or(&name)),
+                shift,
+                typed: typed.last().copied(),
+                on_picture: true,
+                in_field: false,
+                asked: false,
+            };
+            match self.modifier.take(pressed, &self.shortcuts) {
+                Taken::No => continue,
+                Taken::Chord(chord) => {
+                    typed.pop();
+                    self.presses.push(Press::Chord { chord, on_picture: true });
+                }
+                Taken::Dropped => drop(typed.pop()),
+                Taken::Character(_) => {}
+            }
+            self.taken.push(*key);
+        }
+    }
+}
+
 impl Frontend for MinifbFrontend {
-    /// Until the window is closed, or F4 pressed.
+    fn set_shortcuts(&mut self, shortcuts: &Shortcuts, _asked: bool) {
+        self.shortcuts = shortcuts.clone();
+    }
+
+    fn take_presses(&mut self) -> Vec<Press> {
+        std::mem::take(&mut self.presses)
+    }
+
+    /// Until the window is closed.
     fn is_open(&self) -> bool {
-        self.window.is_open() && !self.window.is_key_down(Key::F4)
+        self.window.is_open()
     }
 
     fn set_target_fps(&mut self, fps: usize) {
@@ -74,17 +132,19 @@ impl Frontend for MinifbFrontend {
         !NAMES_BY_LAYOUT || self.places.is_some()
     }
 
+    fn set_host_layout(&mut self, layout: Option<HostLayout>) {
+        self.places = layout.map(HostPlaces::new);
+    }
+
     fn poll_input(&mut self) -> HostInput {
-        if self.window.is_key_pressed(Key::F11, minifb::KeyRepeat::No) {
-            eprintln!("fullscreen: this window has none, --frontend winit has (F11 or Ctrl+Cmd+F)");
-        }
-        let down: Vec<HostKey> = self
-            .window
-            .get_keys()
+        let mut typed = std::mem::take(&mut *self.typed.0.borrow_mut());
+        let keys = self.window.get_keys();
+        self.shortcuts(&keys, &mut typed);
+        let down: Vec<HostKey> = keys
             .into_iter()
+            .filter(|key| !self.taken.contains(key))
             .filter_map(host_key)
             .collect();
-        let typed = std::mem::take(&mut *self.typed.0.borrow_mut());
         let placed = match &mut self.places {
             Some(places) if NAMES_BY_LAYOUT => places.places(&down, &typed),
             _ => down.clone(),
@@ -92,6 +152,7 @@ impl Frontend for MinifbFrontend {
         HostInput {
             down,
             typed,
+            repeated: Vec::new(),
             placed,
             joysticks: Joysticks::default(),
             mouse: Default::default(),
@@ -165,7 +226,6 @@ same_names!(
     LeftCtrl,
     RightCtrl,
     LeftAlt,
-    RightAlt,
     CapsLock,
     Tab,
     Escape,
@@ -198,11 +258,11 @@ same_names!(
     NumPad9,
     NumPadDot,
     NumPadEnter,
+    F4,
+    F5,
+    F6,
     F7,
     F8,
     F9,
     F10,
-    F6,
-    F5,
-    F12
 );

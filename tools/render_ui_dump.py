@@ -9,19 +9,22 @@ from PIL import Image
 
 d, out = sys.argv[1], sys.argv[2]
 data = json.load(open(os.path.join(d, 'meshes.json')))
-W, H = int(data['size'][0]), int(data['size'][1])
+scale = data.get('scale', 1)
+W, H = (round(side * scale) for side in data['size'])
 tex = {}
 for f in glob.glob(os.path.join(d, 'tex*.rgba')):
     m = re.search(r'tex(\d+)_(\d+)x(\d+)', f)
     i, w, h = map(int, m.groups())
     tex[i] = np.frombuffer(open(f, 'rb').read(), np.uint8).reshape(h, w, 4).astype(np.float32) / 255
 img = np.zeros((H, W, 3), np.float32)
-img[:] = (0.1, 0.1, 0.1)
+# what the host clears the window to: the picture's place has nothing drawn over it
+img[:] = np.array(data['surround'], np.float32) / 255
 for mesh in data['meshes']:
     t = tex.get(mesh['texture'])
     v = np.array(mesh['vertices'], np.float32).reshape(-1, 8)
+    v[:, :2] *= scale
     idx = np.array(mesh['indices'], np.int64).reshape(-1, 3)
-    cx0, cy0, cx1, cy1 = mesh['clip']
+    cx0, cy0, cx1, cy1 = (side * scale for side in mesh['clip'])
     for a, b, c in idx:
         p = v[[a, b, c]]
         xs, ys = p[:, 0], p[:, 1]
@@ -51,4 +54,9 @@ for mesh in data['meshes']:
         alpha = col[:, 3:4]
         region = img[y0:y1, x0:x1]
         region[inside] = col[:, :3] + region[inside] * (1 - alpha)  # premultiplied
-Image.fromarray((np.clip(img, 0, 1) * 255).astype(np.uint8)).save(out)
+picture = Image.fromarray((np.clip(img, 0, 1) * 255).astype(np.uint8))
+# a window drawn inside the main one: it alone
+crop = os.path.join(d, 'crop.json')
+if os.path.exists(crop):
+    picture = picture.crop([round(side * scale) for side in json.load(open(crop))])
+picture.save(out)

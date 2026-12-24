@@ -456,6 +456,10 @@ pub struct DebugServer {
     /// Record the history even with nothing else to do after each instruction (the History
     /// window's Record): the emulation then runs through the debugger.
     recording_history: bool,
+    /// What the program does, while a window shows it (see [`Self::watch_activity`]), and whether
+    /// it is followed now.
+    activity: Option<Box<crate::activity::Activity>>,
+    follows_activity: bool,
     /// The BASIC assignments followed (see [`Self::watch_basic_assignments`]).
     assignments: Option<AssignmentWatch>,
     /// The assignments seen, the latest first.
@@ -688,6 +692,8 @@ impl DebugServer {
             back_cancelled: false,
             history_size: DEFAULT_HISTORY_SIZE,
             recording_history: false,
+            activity: None,
+            follows_activity: false,
             assignments: None,
             basic_assignments: Default::default(),
             fetched: None,
@@ -852,7 +858,61 @@ impl DebugServer {
 
     /// Whether some breakpoint needs the bus accesses.
     fn watches_bus(&self) -> bool {
-        self.assignments.is_some() || self.advanced.iter().any(|b| b.kind != BreakpointKind::Exec)
+        self.assignments.is_some()
+            || self.follows_activity
+            || self.advanced.iter().any(|b| b.kind != BreakpointKind::Exec)
+    }
+
+    /// Follow what the program does for a while: the next [`ASSIGNMENTS_LEASE`] T-states, as
+    /// [`Self::watch_basic_assignments`].
+    pub fn watch_activity(&mut self, motherboard: &mut Motherboard) {
+        let until = motherboard.t_state_counter().value().saturating_add(ASSIGNMENTS_LEASE);
+        let activity = self.activity.get_or_insert_default();
+        activity.follow_until(until);
+        if !std::mem::replace(&mut self.follows_activity, true) {
+            activity.interrupted();
+            motherboard.watch_bus(true);
+        }
+    }
+
+    /// What the program did while it was followed.
+    pub fn activity(&self) -> Option<&crate::activity::Activity> {
+        self.activity.as_deref()
+    }
+
+    /// Forget what the program did.
+    pub fn reset_activity(&mut self) {
+        self.activity = None;
+        // asked again by the window that shows it
+        self.follows_activity = false;
+    }
+
+    /// The instruction just run at `pc`.
+    fn follow_activity(
+        &mut self,
+        motherboard: &mut Motherboard,
+        accesses: &[BusAccess],
+        (pc, bytes): (u16, [u8; 4]),
+    ) {
+        let Some(activity) = &mut self.activity else { return };
+        let now = motherboard.t_state_counter().value();
+        if !activity.followed(now, ASSIGNMENTS_LEASE) {
+            self.follows_activity = false;
+            motherboard.watch_bus(self.watches_bus());
+            return;
+        }
+        let sp = motherboard.sp();
+        let ran = crate::activity::Ran {
+            pc,
+            bytes,
+            start: self.fetched_at,
+            end: now,
+            next: motherboard.pc(),
+            sp,
+            top: motherboard.read_word(sp),
+        };
+        let beam = self.beam.map(|beam| (beam.line as u16, beam.nop() as u8));
+        activity.instruction(ran, accesses, beam);
     }
 
     /// Follow the BASIC program's assignments for a while: the next [`ASSIGNMENTS_LEASE`]
@@ -937,6 +997,7 @@ impl DebugServer {
         self.count_nops(motherboard);
         // The instruction just executed: what made the accesses below.
         let executed_pc = self.fetched.as_ref().map(|(pc, _)| *pc);
+        let executed = self.fetched;
         if let Some(executed) = self.fetched.take() {
             // the future kept, run again: it is history again; something else: it is gone
             let ran = (executed.0, self.fetched_at);
@@ -958,6 +1019,9 @@ impl DebugServer {
         if self.assignments.is_some() {
             let at_statement = basic_program::at_statement(motherboard);
             self.follow_assignments(motherboard, &accesses, at_statement);
+        }
+        if let Some(executed) = executed.filter(|_| self.follows_activity) {
+            self.follow_activity(motherboard, &accesses, executed);
         }
         for access in accesses {
             for index in 0..self.advanced.len() {
@@ -1332,6 +1396,9 @@ impl DebugServer {
     /// To call once per completed video frame.
     pub fn frame_completed(&mut self, motherboard: &Motherboard) {
         self.frames += 1;
+        if let Some(activity) = self.activity.as_mut().filter(|_| self.follows_activity) {
+            activity.frame_completed();
+        }
         if std::mem::take(&mut self.step_frame) {
             self.paused = true;
             self.report_pause();
@@ -1907,6 +1974,7 @@ impl DebugServer {
             || !self.counters.is_empty()
             || self.recording_history
             || self.assignments.is_some()
+            || self.follows_activity
             // a run in the past replays: the checkpoints it reaches are restored between two
             // instructions
             || self.rewind.as_ref().is_some_and(|timeline| timeline.replays())

@@ -7,7 +7,7 @@ use super::*;
 /// interrupt, the split, the soft scroll, RMR2, the DMA channels, the hardware sprites.
 pub fn asic(ui: &mut egui::Ui, mb: &Motherboard, bus: &mut CommandBus) {
     let (Some(asic), Some(video)) = (mb.asic(), mb.ga_plus()) else {
-        ui.weak("a CPC+ has one (Machine > Platform)");
+        crate::ui::widgets::missing(ui, "No ASIC: a CPC+ has one (Machine > Platform)", None);
         return;
     };
     ga_mode(ui, mb, bus);
@@ -29,6 +29,7 @@ pub fn asic(ui: &mut egui::Ui, mb: &Motherboard, bus: &mut CommandBus) {
                     };
                     // lit when its colour changed lately
                     ui.label(crate::ui::heat::text(
+                        ui.visuals(),
                         egui::RichText::new(label).small(),
                         heat.heat(index),
                     ));
@@ -54,66 +55,54 @@ pub fn asic(ui: &mut egui::Ui, mb: &Motherboard, bus: &mut CommandBus) {
     crate::ui::widgets::rule(ui);
     let rmr2 = video.rmr2();
     let sscr = video.sscr();
-    egui::Grid::new("asic").striped(true).show(ui, |ui| {
-        ui.label("Registers");
-        ui.monospace(if asic.unlocked() {
-            "unlocked"
-        } else {
-            "locked"
-        });
-        ui.end_row();
-        ui.label("Raster interrupt (PRI)");
-        ui.monospace(match asic.pri() {
-            0 => "off (the Gate Array's interrupts)".to_owned(),
-            line => format!("line {line}"),
-        });
-        ui.end_row();
-        ui.label("Split (SPLT, SSA)");
-        ui.monospace(match asic.split() {
-            Some((line, address)) => format!("after line {line}, from &{address:04X}"),
-            None => "no".to_owned(),
-        });
-        ui.end_row();
-        ui.label("Soft scroll (SSCR)");
-        ui.monospace(format!(
-            "&{sscr:02X}: {} pixels right, {} lines down{}",
-            sscr & 15,
-            (sscr >> 4) & 7,
-            if sscr & 0x80 != 0 {
-                ", border over the first byte"
-            } else {
-                ""
-            }
-        ));
-        ui.end_row();
-        ui.label("RMR2");
-        ui.monospace(format!(
-            "&{rmr2:02X}: cartridge page {} {}",
-            rmr2 & 7,
-            match (rmr2 >> 3) & 3 {
-                0 => "at &0000",
-                1 => "at &4000",
-                2 => "at &8000",
-                _ => "at &0000, the registers at &4000",
-            }
-        ));
-        ui.end_row();
-        ui.label("Interrupt vector (IVR)");
-        ui.monospace(format!(
-            "&{:02X}{}",
-            asic.ivr() & 0xf8,
-            if asic.ivr() & 1 != 0 {
-                ", DMA interrupts cleared by the acknowledge"
-            } else {
-                ""
-            }
-        ));
-        ui.end_row();
-    });
+    crate::ui::widgets::kv_grid(
+        ui,
+        "asic",
+        [
+            ("Registers", String::from(if asic.unlocked() { "unlocked" } else { "locked" })),
+            ("Raster interrupt (PRI)", match asic.pri() {
+                0 => "off (the Gate Array's interrupts)".to_owned(),
+                line => format!("line {line}"),
+            }),
+            ("Split (SPLT, SSA)", match asic.split() {
+                Some((line, address)) => format!("after line {line}, from &{address:04X}"),
+                None => "no".to_owned(),
+            }),
+            ("Soft scroll (SSCR)", format!(
+                "&{sscr:02X}: {} pixels right, {} lines down{}",
+                sscr & 15,
+                (sscr >> 4) & 7,
+                if sscr & 0x80 != 0 {
+                    ", border over the first byte"
+                } else {
+                    ""
+                }
+            )),
+            ("RMR2", format!(
+                "&{rmr2:02X}: cartridge page {} {}",
+                rmr2 & 7,
+                match (rmr2 >> 3) & 3 {
+                    0 => "at &0000",
+                    1 => "at &4000",
+                    2 => "at &8000",
+                    _ => "at &0000, the registers at &4000",
+                }
+            )),
+            ("Interrupt vector (IVR)", format!(
+                "&{:02X}{}",
+                asic.ivr() & 0xf8,
+                if asic.ivr() & 1 != 0 {
+                    ", DMA interrupts cleared by the acknowledge"
+                } else {
+                    ""
+                }
+            )),
+        ],
+    );
     crate::ui::widgets::rule(ui);
     ui.strong("DMA (sound)");
-    egui::Grid::new("asic-dma").striped(true).show(ui, |ui| {
-        for heading in [
+    crate::ui::widgets::table("asic-dma").show(ui, |ui| {
+        crate::ui::widgets::table_header(ui, &[
             "",
             "On",
             "Address",
@@ -121,14 +110,11 @@ pub fn asic(ui: &mut egui::Ui, mb: &Motherboard, bus: &mut CommandBus) {
             "Pause",
             "Repeat",
             "Interrupt",
-        ] {
-            ui.weak(heading);
-        }
-        ui.end_row();
+        ]);
         for (n, channel) in asic.dma_channels().iter().enumerate() {
             ui.monospace(n.to_string());
             ui.monospace(yes(channel.enabled));
-            ui.monospace(format!("&{:04X}", channel.address));
+            ui.monospace(crate::ui::widgets::fmt::address(channel.address));
             ui.monospace(channel.prescaler.to_string());
             ui.monospace(channel.pause.to_string());
             ui.monospace(channel.loop_count.to_string());

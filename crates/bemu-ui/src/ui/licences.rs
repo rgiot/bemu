@@ -119,6 +119,14 @@ pub struct Licences {
 }
 
 impl ViewWindow for Licences {
+    fn save(&self) -> serde_json::Value {
+        serde_json::Value::String(self.filter.clone())
+    }
+    fn load(&mut self, saved: &serde_json::Value) {
+        if let Some(filter) = saved.as_str() {
+            self.filter = filter.to_owned();
+        }
+    }
     fn ui(&mut self, ui: &mut egui::Ui, _: &mut Cx) {
         ui.label(BUILD_LICENCE);
         ui.horizontal(|ui| {
@@ -129,12 +137,13 @@ impl ViewWindow for Licences {
         if GPL.is_some() {
             ui.label("Because of the ROMs' terms and part of HxC, this program must be given away, not sold.");
         }
+        let mut filter = String::new();
         ui.horizontal(|ui| {
-            ui.label("Filter:");
-            ui.text_edit_singleline(&mut self.filter);
+            ui.label("Filter");
+            filter = super::widgets::filter_field(ui, &mut self.filter, "a name, a licence, an owner");
         });
         ui.separator();
-        let filter = self.filter.to_lowercase();
+        let mut any = false;
         let inventory = inventory();
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             if let Some(gpl) = GPL {
@@ -146,13 +155,14 @@ impl ViewWindow for Licences {
             }
             let mut kind = "";
             for component in of_this_build() {
-                let shown = filter.is_empty()
-                    || component.name.to_lowercase().contains(&filter)
-                    || component.license.to_lowercase().contains(&filter)
-                    || component.owner.as_deref().unwrap_or("").to_lowercase().contains(&filter);
+                let shown = [&component.name, &component.license]
+                    .into_iter()
+                    .chain(&component.owner)
+                    .any(|text| super::widgets::matches(&filter, text));
                 if !shown {
                     continue;
                 }
+                any = true;
                 if component.kind != kind {
                     kind = &component.kind;
                     ui.add_space(6.0);
@@ -184,6 +194,9 @@ impl ViewWindow for Licences {
                                 });
                         }
                     });
+            }
+            if !any {
+                super::widgets::nothing_matches(ui);
             }
         });
     }

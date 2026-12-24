@@ -2,9 +2,10 @@
 //! over the raw values `DebugServer::inspect` serves the API. A file a window (and the status
 //! bar's); the helpers they share here.
 
-use bemu_commands::commands::{Arg, Command, CommandBus};
+use bemu_commands::commands::{Arg, CommandBus};
 use bemu_chips::ga::RgbLevels;
 use bemu_core::motherboard::Motherboard;
+use crate::ui::theme;
 
 /// A colour of the CPC's levels (0-100 each).
 pub(crate) fn rgb_color(levels: RgbLevels) -> egui::Color32 {
@@ -50,12 +51,6 @@ fn bits(value: u8, names: [&str; 8]) -> String {
         "-".to_owned()
     } else {
         set.join(" ")
-    }
-}
-
-fn run(bus: &mut CommandBus, id: &str, arg: Arg) {
-    if let Ok(command) = Command::with_arg(id, arg) {
-        bus.push(command);
     }
 }
 

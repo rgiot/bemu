@@ -13,10 +13,14 @@
 //! default. The head's 9 needles are 1/72 inch apart (the vertical unit is 1/216 inch), and
 //! horizontally a dot is 1/120 inch (1/240 for the graphics' densest modes).
 //!
-//! Known differences with the real printer: the characters are the CPC's own 8x8 font (the
-//! DMP2000's ROM is not available), proportional spacing and NLQ are approximated, the
-//! international sets only change the setting, the print buffer (DEL, CAN) is not kept, and
-//! the timings (BUSY) are short, not the 105 characters per second of the head.
+//! The characters are the printer's own: the near letter quality font of its EPROM (embedded,
+//! see [`Dmp2000::load_font_rom`]; another dump can be given), the country's characters
+//! included. Without an EPROM they are the CPC's 8x8 font.
+//!
+//! Known differences with the real printer: the draft characters are in the processor's
+//! internal ROM, which no dump has: the draft is the two passes of the letter quality struck
+//! together. Proportional spacing is approximated, the print buffer (DEL, CAN) is not kept,
+//! and the timings (BUSY) are short unless real-time printing is on (105 characters a second).
 
 use std::any::Any;
 

@@ -139,6 +139,13 @@ impl Gfx {
         }
     }
 
+    /// The phosphors' persistence (Video > Afterglow), times the tube's.
+    pub fn set_afterglow(&mut self, afterglow: f32) {
+        if let Self::Gpu(gpu) = self {
+            gpu.picture.set_afterglow(afterglow);
+        }
+    }
+
     /// What made the last picture, for the status bar ("GPU · name (WebGPU)", the raw picture).
     pub fn renderer(&self) -> String {
         match self {
@@ -337,17 +344,18 @@ impl Gpu {
         let view = surface_texture.texture.create_view(&wgpu::TextureViewDescriptor::default());
         let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
 
-        // below the menu bar, above the status bar
-        let bars = ui.as_ref().map_or((0.0, 0.0), |(gui, output)| {
-            (gui.menu_height() * output.pixels_per_point, gui.status_height() * output.pixels_per_point)
-        });
+        // what the interface leaves it: between its bars, beside its docked windows
+        let area = match &ui {
+            Some((gui, output)) => bemu::ui::pixels(gui.picture_rect(), output.pixels_per_point),
+            None => [0.0, 0.0, self.config.width as f32, self.config.height as f32]
+        };
+        self.picture.surround = ui.as_ref().map_or([0; 3], |(gui, _)| gui.surround());
         self.picture.draw(
             &self.device,
             &self.queue,
             &mut encoder,
             &view,
-            (self.config.width, self.config.height),
-            bars,
+            area,
             mode,
             warp,
             false

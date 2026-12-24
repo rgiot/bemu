@@ -58,6 +58,7 @@ pub enum HostKey {
     LeftCtrl,
     RightCtrl,
     LeftAlt,
+    /// The emulator's modifier (its shortcuts): not a key of the CPC.
     RightAlt,
     CapsLock,
     Tab,
@@ -93,22 +94,17 @@ pub enum HostKey {
     NumPadEnter,
     /// The ISO keyboards' key left of Z (`<>` or `\|`).
     IntlBackslash,
-    /// F1-F3 press the CPC's keypad 1-3 (f1-f3), for hosts without a keypad.
+    /// The CPC's numeric keys f1 to f9, and f0 (F10), as the keypad presses them.
     F1,
     F2,
     F3,
-    /// Not CPC keys: the emulator's own (F7 saves a snapshot, F8 pauses and resumes, F9 cycles
-    /// the display, F10 toggles full speed).
+    F4,
+    F5,
+    F6,
     F7,
     F8,
     F9,
     F10,
-    /// F6 shows or hides the timing overlay.
-    F6,
-    /// F5 turns the disc of drive A over (Shift+F5: drive B), in a 3" drive.
-    F5,
-    /// F12 switches between the symbolic and the positional keyboard mappings.
-    F12,
 }
 
 /// How the host's keys press the CPC's, as VICE's keyboard mappings.
@@ -156,13 +152,17 @@ impl std::str::FromStr for KeyboardMapping {
 }
 
 /// What a frontend reports on each poll.
-#[derive(Default, Debug)]
+#[derive(Clone, Default, Debug)]
 pub struct HostInput {
     /// Host keys currently held down.
     pub down: Vec<HostKey>,
     /// Characters typed since the previous poll, resolved by the OS under
     /// the active layout and modifiers (so independent of `down`).
     pub typed: Vec<char>,
+    /// The characters of the auto-repeat of the keys held: the CPC repeats by itself a key that
+    /// is held, they are typed only when nothing else presses it. Empty when the frontend can't
+    /// tell (minifb): they are in `typed`.
+    pub repeated: Vec<char>,
     /// The keys held named by their place on a US keyboard (the physical keys), for the
     /// positional mapping: on an AZERTY host the key labelled A is [`HostKey::Q`] here. Empty
     /// when the frontend can't tell (minifb): `down` stands in.
@@ -181,6 +181,10 @@ pub(crate) struct TypedChars(VecDeque<char>);
 impl TypedChars {
     pub fn push(&mut self, c: char) {
         self.0.push_back(c);
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
     }
 
     /// The next queued character, if any.
@@ -255,6 +259,11 @@ impl TypedCombo {
         }
     }
 
+    /// Whether nothing is typed: neither a character nor the pause after one.
+    pub(crate) fn is_idle(&self) -> bool {
+        self.frames_left == 0
+    }
+
     /// Whether a character started at the last advance (once: the next call says false).
     pub(crate) fn take_started(&mut self) -> bool {
         std::mem::take(&mut self.started)
@@ -292,6 +301,21 @@ pub struct HostKeyboard {
     /// What a printable key types here, with (true) or without Shift: its CPC key, or `None`
     /// when the typed character does it alone.
     learned: Vec<((HostKey, bool), Option<CpcKey>)>,
+    /// The keys the user gave another CPC key, whatever the mapping.
+    chosen: Vec<(HostKey, CpcKey)>,
+    /// Those of them down at the previous poll.
+    chosen_held: Vec<HostKey>,
+}
+
+/// The host keys that press something on the CPC: those another CPC key can be chosen for.
+pub fn mapped_host_keys() -> Vec<HostKey> {
+    let mut keys: Vec<HostKey> = Vec::new();
+    for (host, _) in HOST_KEY_MAP.iter().chain(POSITIONAL_MAP) {
+        if !keys.contains(host) {
+            keys.push(*host);
+        }
+    }
+    keys
 }
 
 /// What a host key down presses.
@@ -323,15 +347,24 @@ impl HostKeyboard {
     pub fn set_mapping(&mut self, mapping: KeyboardMapping) {
         *self = Self {
             switched: true,
+            chosen: std::mem::take(&mut self.chosen),
             ..Self::new(mapping)
         };
+    }
+
+    /// The CPC keys these host keys press, in place of the mapping's.
+    pub fn set_chosen(&mut self, chosen: &[(HostKey, CpcKey)]) {
+        if self.chosen != chosen {
+            self.chosen = chosen.to_vec();
+            self.switched = true;
+        }
     }
 
     /// Set every mapped [`CpcKey`]'s pressed state from `input` - polled at
     /// the CPC's own ~50Hz rather than per-event.
     ///
     /// Several host keys map to the same [`CpcKey`] (both Shift keys, both
-    /// Ctrl keys, both Alt keys), so each `CpcKey` is OR-combined across
+    /// Ctrl keys), so each `CpcKey` is OR-combined across
     /// every host key mapped to it: a naive "one `set_pressed` per table
     /// entry" lets the last entry for a key cancel an earlier one that was
     /// held (holding only the left Shift got cancelled by the unheld right
@@ -340,6 +373,29 @@ impl HostKeyboard {
         if std::mem::take(&mut self.switched) {
             motherboard.keyboard_mut().release_all();
         }
+        let mut chosen = Vec::new();
+        let mut others = None;
+        if !self.chosen.is_empty() {
+            let is_chosen = |key: &HostKey| self.chosen.iter().any(|(host, _)| host == key);
+            let mut left = input.clone();
+            let places = if left.placed.is_empty() { &left.down } else { &left.placed };
+            let held: Vec<HostKey> = places.iter().copied().filter(is_chosen).collect();
+            left.down.retain(|key| !is_chosen(key));
+            left.placed.retain(|key| !is_chosen(key));
+            // the character one of them types is not typed
+            if held.iter().any(|key| !self.chosen_held.contains(key)) {
+                left.typed.clear();
+            }
+            for (host, key) in &self.chosen {
+                motherboard.keyboard_mut().set_pressed(*key, false);
+                if held.contains(host) {
+                    chosen.push(*key);
+                }
+            }
+            self.chosen_held = held;
+            others = Some(left);
+        }
+        let input = others.as_ref().unwrap_or(input);
         match self.mapping {
             KeyboardMapping::Symbolic => self.apply_symbolic(motherboard, input),
             KeyboardMapping::Positional => apply_positional(motherboard, input),
@@ -352,6 +408,9 @@ impl HostKeyboard {
         let mut lines = matrix.lines();
         lines[6] &= keyboard_line;
         matrix.set_lines(lines);
+        for key in chosen {
+            matrix.set_pressed(key, true);
+        }
     }
 
     /// Press CPC keys from the virtual keyboard after translating physical host input.
@@ -368,9 +427,19 @@ impl HostKeyboard {
         for &c in &input.typed {
             self.typed.push(c);
         }
+        // The host repeats a key faster than the CPC reads characters: queued, they were typed
+        // long after the key was up. A key held down on the CPC needs none of them.
+        let shift = is_shift_down(&input.down);
+        let held = input.down.iter().any(|&key| {
+            is_printable(key) && !matches!(self.pressing(key, shift), Pressing::Learned(None))
+        });
+        if !held && self.typed.is_empty() && self.combo.is_idle() {
+            if let Some(&c) = input.repeated.last() {
+                self.typed.push(c);
+            }
+        }
         let mut combo = self.combo.advance_on(&mut self.typed, layout).to_vec();
         let started = self.combo.take_started();
-        let shift = is_shift_down(&input.down);
 
         // every key a host key can press starts up, then the ones held go down
         let mut pressed: Vec<(CpcKey, bool)> = Vec::new();
@@ -823,7 +892,6 @@ pub(crate) const HOST_KEY_MAP: &[(HostKey, CpcKey)] = {
         (Hk::LeftCtrl, Control),
         (Hk::RightCtrl, Control),
         (Hk::LeftAlt, Copy),
-        (Hk::RightAlt, Copy),
         (Hk::CapsLock, CapsLock),
         (Hk::Tab, Tab),
         (Hk::Escape, Esc),
@@ -859,6 +927,13 @@ pub(crate) const HOST_KEY_MAP: &[(HostKey, CpcKey)] = {
         (Hk::F1, Keypad1),
         (Hk::F2, Keypad2),
         (Hk::F3, Keypad3),
+        (Hk::F4, Keypad4),
+        (Hk::F5, Keypad5),
+        (Hk::F6, Keypad6),
+        (Hk::F7, Keypad7),
+        (Hk::F8, Keypad8),
+        (Hk::F9, Keypad9),
+        (Hk::F10, Keypad0),
     ]
 };
 
@@ -931,7 +1006,6 @@ pub(crate) const POSITIONAL_MAP: &[(HostKey, CpcKey)] = {
         (Hk::LeftCtrl, Control),
         (Hk::RightCtrl, Control),
         (Hk::LeftAlt, Copy),
-        (Hk::RightAlt, Copy),
         (Hk::Space, Space),
         (Hk::Up, CursorUp),
         (Hk::Down, CursorDown),
@@ -952,6 +1026,13 @@ pub(crate) const POSITIONAL_MAP: &[(HostKey, CpcKey)] = {
         (Hk::F1, Keypad1),
         (Hk::F2, Keypad2),
         (Hk::F3, Keypad3),
+        (Hk::F4, Keypad4),
+        (Hk::F5, Keypad5),
+        (Hk::F6, Keypad6),
+        (Hk::F7, Keypad7),
+        (Hk::F8, Keypad8),
+        (Hk::F9, Keypad9),
+        (Hk::F10, Keypad0),
     ]
 };
 
@@ -987,11 +1068,23 @@ mod test {
         );
     }
 
-    /// Both Alt keys act as the CPC's own COPY key.
+    /// Left Alt is the CPC's COPY; right Alt, the emulator's modifier, is none of its keys.
     #[test]
-    fn alt_is_mapped_to_copy() {
-        assert!(HOST_KEY_MAP.contains(&(HostKey::LeftAlt, CpcKey::Copy)));
-        assert!(HOST_KEY_MAP.contains(&(HostKey::RightAlt, CpcKey::Copy)));
+    fn left_alt_is_copy_and_right_alt_nothing() {
+        for map in [HOST_KEY_MAP, POSITIONAL_MAP] {
+            assert!(map.contains(&(HostKey::LeftAlt, CpcKey::Copy)));
+            assert!(!map.iter().any(|(host, _)| *host == HostKey::RightAlt));
+        }
+    }
+
+    /// F1 to F10 are the CPC's f1 to f0.
+    #[test]
+    fn the_function_keys_are_the_numeric_ones() {
+        for map in [HOST_KEY_MAP, POSITIONAL_MAP] {
+            assert!(map.contains(&(HostKey::F1, CpcKey::Keypad1)));
+            assert!(map.contains(&(HostKey::F9, CpcKey::Keypad9)));
+            assert!(map.contains(&(HostKey::F10, CpcKey::Keypad0)));
+        }
     }
 
     /// `"` is Shift+2 on a real CPC keyboard: the host keys that should
@@ -1097,6 +1190,39 @@ mod test {
             keyboard.apply(&mut machine, &HostInput::default());
         }
         assert!(!machine.keyboard_mut().is_pressed(CpcKey::M));
+    }
+
+    /// A key held repeats on the host faster than the CPC types: once it is up, nothing is left
+    /// to type.
+    #[test]
+    fn a_key_held_long_is_up_when_released() {
+        let mut machine = crate::motherboard::MotherboardBuilder::default().build();
+        let mut keyboard = HostKeyboard::default();
+        let input = |typed: &str, repeated: &str| HostInput {
+            down: vec![HostKey::H],
+            typed: typed.chars().collect(),
+            repeated: repeated.chars().collect(),
+            ..Default::default()
+        };
+        keyboard.apply(&mut machine, &input("h", ""));
+        for _ in 0..100 {
+            keyboard.apply(&mut machine, &input("", "h"));
+            assert!(machine.keyboard().is_pressed(CpcKey::H));
+        }
+        keyboard.apply(&mut machine, &HostInput::default());
+        assert!(!machine.keyboard().is_pressed(CpcKey::H));
+
+        // the character alone types it (an AZERTY host's digit is not where the CPC has it):
+        // it repeats, one at a time
+        let input = |typed: &str, repeated: &str| HostInput { down: vec![], ..input(typed, repeated) };
+        keyboard.apply(&mut machine, &input("1", ""));
+        for _ in 0..100 {
+            keyboard.apply(&mut machine, &input("", "1"));
+        }
+        for _ in 0..TypedCombo::HOLD_FRAMES + TypedCombo::RELEASE_FRAMES {
+            keyboard.apply(&mut machine, &HostInput::default());
+        }
+        assert!(!machine.keyboard().is_pressed(CpcKey::Digit1));
     }
 
     /// Polls a keyboard as a frontend does: the host keys down and the characters typed.
@@ -1232,8 +1358,7 @@ mod test {
             down: down.to_vec(),
             placed: placed.to_vec(),
             typed: typed.chars().collect(),
-            joysticks: Joysticks::default(),
-            mouse: Default::default(),
+            ..HostInput::default()
         };
         keyboard.apply(&mut motherboard, &input(&[HostKey::A], &[HostKey::Q], "a"));
         assert!(motherboard.keyboard().is_pressed(CpcKey::Q));
@@ -1501,7 +1626,7 @@ mod test {
             motherboard.keyboard().is_pressed(CpcKey::At)
                 && !motherboard.keyboard().is_pressed(CpcKey::Shift)
         );
-        // AltGr reported as Right Alt (COPY) or Ctrl+Alt: the character alone
+        // AltGr reported as Right Alt or Ctrl+Alt: the character alone
         let mut keyboard = HostKeyboard::new(KeyboardMapping::Symbolic);
         let altgr = vec![HostKey::LeftCtrl, HostKey::RightAlt];
         keyboard.apply(
@@ -1617,8 +1742,7 @@ mod test {
                 down,
                 typed,
                 placed,
-                joysticks: Joysticks::default(),
-                mouse: Default::default(),
+                ..HostInput::default()
             },
         );
         for (key, pressed) in [

@@ -53,9 +53,10 @@ impl Entry {
         }
     }
 
-    pub fn shortcut(&self) -> Option<&'static str> {
+    /// The command whose shortcut the row shows.
+    pub fn command(&self) -> Option<&'static str> {
         match self {
-            Entry::Command(spec) => spec.shortcut,
+            Entry::Command(spec) => Some(spec.id),
             Entry::Choice(_) => None,
         }
     }

@@ -93,6 +93,8 @@ pub struct Picture {
     resampler: Option<Resampler>,
     format: wgpu::TextureFormat,
     pub size: PictureSize,
+    /// The colour around the picture, in its area and behind the interface.
+    pub surround: [u8; 3],
     /// Hardware acceleration: the CRT is made by the GPU (default). Off, it is made on the CPU
     /// (CubeCL's CPU backend, where the build has one), slower but the same on every machine.
     pub hardware: bool,
@@ -146,6 +148,7 @@ impl Picture {
             resampler: None,
             format,
             size: PictureSize::default(),
+            surround: [0; 3],
             hardware: true,
             adapter: String::new(),
             software: None,
@@ -361,8 +364,9 @@ impl Picture {
         true
     }
 
-    /// Draw `mode`'s picture of the frame uploaded, over `view` (`target` pixels) between the bars
-    /// (`bars`: the pixels the interface keeps above and below it), through the glass `warp`.
+    /// Draw `mode`'s picture of the frame uploaded, over `view` (cleared to [`Self::surround`]) in `area` (x, y,
+    /// width, height in pixels: what the interface leaves it), through the glass `warp`; an empty
+    /// area (the picture is behind a window) only clears.
     /// `again`: the same frame shown on one more refresh, the CRT's picture of it already drawn.
     #[allow(clippy::too_many_arguments)]
     pub fn draw(
@@ -371,14 +375,14 @@ impl Picture {
         queue: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder,
         view: &wgpu::TextureView,
-        target: (u32, u32),
-        bars: (f32, f32),
+        area: [f32; 4],
         mode: DisplayMode,
         warp: Warp,
         again: bool,
     ) {
-        let (top, bottom) = bars;
-        let (window_w, window_h) = (target.0 as f32, (target.1 as f32 - top - bottom).max(1.0));
+        let [area_x, area_y, area_w, area_h] = area;
+        let hidden = area_w < 1.0 || area_h < 1.0;
+        let (window_w, window_h) = (area_w.max(1.0), area_h.max(1.0));
         let level = self.level(mode, (window_w, window_h));
         let _ = again; // what changed is tracked here (`crt_dirty`), whoever calls
         // the GPU takes over again: the frame it was not given while the CPU drew
@@ -507,8 +511,8 @@ impl Picture {
         );
         // whole pixels: the picture's pixels fall on the target's
         let (w, h) = (
-            (picture_w as f32 * scale).round(),
-            (picture_h as f32 * scale).round(),
+            (picture_w as f32 * scale).round().max(1.0),
+            (picture_h as f32 * scale).round().max(1.0),
         );
         // shrunk, or a CRT's scanlines and mask at a fractional zoom: the website's resampling
         // (the mask's period below a pixel beats into stripes otherwise)
@@ -528,6 +532,9 @@ impl Picture {
                 .get_or_insert_with(|| Resampler::new(device, format))
                 .prepare(device, queue, encoder, &source, size, (w as u32, h as u32));
         }
+        // (the targets are not sRGB ones: the values as they are)
+        let [r, g, b] = self.surround.map(|level| f64::from(level) / 255.0);
+        let surround = wgpu::Color { r, g, b, a: 1.0 };
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("picture"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -535,7 +542,7 @@ impl Picture {
                 depth_slice: None,
                 resolve_target: None,
                 ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                    load: wgpu::LoadOp::Clear(surround),
                     store: wgpu::StoreOp::Store,
                 },
             })],
@@ -544,7 +551,14 @@ impl Picture {
             occlusion_query_set: None,
             multiview_mask: None,
         });
-        let (left, top) = (((window_w - w) / 2.0).floor(), (top + (window_h - h) / 2.0).floor());
+        if hidden {
+            self.placed = None;
+            return;
+        }
+        let (left, top) = (
+            (area_x + (window_w - w) / 2.0).floor(),
+            (area_y + (window_h - h) / 2.0).floor(),
+        );
         self.placed = Some([left, top, w, h]);
         pass.set_viewport(left, top, w, h, 0.0, 1.0);
         match (&self.resampler, resampled) {

@@ -163,6 +163,22 @@ impl Program {
     }
 }
 
+/// A file: a header of type `kind_byte` for `data`, valid or not.
+pub fn file(kind_byte: u8, load: u16, exec: u16, data: &[u8]) -> Vec<u8> {
+    let mut header = vec![0u8; HEADER_SIZE];
+    header[1..9].copy_from_slice(b"BEMU    ");
+    header[9..12].copy_from_slice(b"BIN");
+    header[18] = kind_byte;
+    header[21..23].copy_from_slice(&load.to_le_bytes());
+    header[24..26].copy_from_slice(&(data.len() as u16).to_le_bytes());
+    header[26..28].copy_from_slice(&exec.to_le_bytes());
+    header[64..67].copy_from_slice(&(data.len() as u32).to_le_bytes()[..3]);
+    let sum = checksum(&header);
+    header[67..69].copy_from_slice(&sum.to_le_bytes());
+    header.extend_from_slice(data);
+    header
+}
+
 /// The firmware's `MC START PROGRAM` jumpblock entry.
 pub(crate) const MC_START_PROGRAM: u16 = 0xbd16;
 
@@ -172,22 +188,6 @@ pub(crate) const START_ROM_SELECT: u8 = 0xff;
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// A file: a header of type `kind_byte` for `data`, valid or not.
-    pub fn file(kind_byte: u8, load: u16, exec: u16, data: &[u8]) -> Vec<u8> {
-        let mut header = vec![0u8; HEADER_SIZE];
-        header[1..9].copy_from_slice(b"TEST    ");
-        header[9..12].copy_from_slice(b"BIN");
-        header[18] = kind_byte;
-        header[21..23].copy_from_slice(&load.to_le_bytes());
-        header[24..26].copy_from_slice(&(data.len() as u16).to_le_bytes());
-        header[26..28].copy_from_slice(&exec.to_le_bytes());
-        header[64..66].copy_from_slice(&(data.len() as u16).to_le_bytes());
-        let sum = checksum(&header);
-        header[67..69].copy_from_slice(&sum.to_le_bytes());
-        header.extend_from_slice(data);
-        header
-    }
 
     #[test]
     fn a_binary_says_where_it_goes_and_starts() {
