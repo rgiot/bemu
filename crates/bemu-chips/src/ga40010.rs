@@ -329,7 +329,8 @@ pub struct PlusVideo {
     #[serde(skip)]
     beams: Beams,
     /// The same pens before the soft scroll and the extended border: what
-    /// [`Self::shortcut_pens_again`] makes them from.
+    /// [`Self::shortcut_pens_again`] makes them from. Not there until something asks for them
+    /// ([`Characters::shortcut_raw_pens`]).
     #[serde(skip)]
     raw: RawPens,
     /// SSCR as the pens given were made with it, but for those it was written before.
@@ -458,7 +459,6 @@ impl PlusVideo {
         let (x, y) = at;
         let beams = std::array::from_fn(|tick| (x.wrapping_add(tick as u16) & 0x3ff, y));
         put_in_ring(&mut self.beams.0, start, beams);
-        put_in_ring(&mut self.raw.0, start, pens.map(|pen| pen & 31));
         // (the two bytes both displayed, or neither: the whole character at once)
         let displayed = |pen: u8| pen & !SAME_PIXEL != BORDER_PEN;
         if displayed(pens[0]) == displayed(pens[8]) {
@@ -750,7 +750,7 @@ impl GaKind for CostDownAsicGa {
 /// beside it ([`PlusVideo`]).
 ///
 /// FITTED, NOT FROM THE SCHEMATIC (only the 40010 was drawn):
-/// - an `IN` from its port writes the value the ASIC puts on the bus (`AsicVideo::bus_value`);
+/// - an `IN` from its port writes the byte left on the bus (see `asic::Asic::drive_data`);
 /// - with the lock open, `&A0`-`&BF` is RMR2, not the RMR;
 /// - its pixels are pens, coloured by the CPC+'s video ([`PLUS_PEN_TICKS`]);
 /// - the R52 interrupts are off while PRI is set, and the raster interrupt (asked by the
@@ -1243,6 +1243,8 @@ struct Given {
     /// The bytes under the border, where a CPC+ was told them ([`Ga::shortcut_under_border`]).
     under: (u8, u8),
     mode: u8,
+    /// Its pens are in [`PlusVideo::raw`] ([`Characters::shortcut_raw_pens`]).
+    raw: bool,
 }
 
 /// The pen of the tick `tick` of the 8 of a byte given in `mode` (`None`: the border), as the
@@ -1263,7 +1265,7 @@ fn given_pen(byte: Option<u8>, mode: usize, tick: usize) -> u8 {
 
 impl Given {
     /// No character was given: no pen starts there.
-    const NONE: Self = Given { start: u8::MAX, bytes: (None, None), under: (0, 0), mode: 0 };
+    const NONE: Self = Given { start: u8::MAX, bytes: (None, None), under: (0, 0), mode: 0, raw: false };
 
     /// Where the pen at `index` of [`Characters::pens`] is among the 16 of this character,
     /// if it is one of them.
@@ -1294,6 +1296,34 @@ impl Characters {
         let taken = if periods == 16 { u128::MAX } else { (1 << (8 * periods)) - 1 };
         put_in_ring(&mut self.pens, usize::from(self.at), (ahead | taken).to_le_bytes());
         self.at = self.at.wrapping_add(periods as u8);
+    }
+
+    /// The screen's pens of the characters given that are not in `raw` yet, put there from
+    /// their bytes (those under the border too, where they were told): a CPC+ needs them where
+    /// SSCR is written or a mode is taken while they are on their way, which is not worth a
+    /// copy of each character given.
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    fn shortcut_raw_pens(&mut self, _permit: Shortcuts, raw: &mut RawPens) {
+        // (the oldest first)
+        for back in (1..=4).rev() {
+            let given = &mut self.given[usize::from(self.next.wrapping_sub(back)) & 3];
+            if given.raw || given.start >= 64 {
+                continue;
+            }
+            given.raw = true;
+            let (mode, start) = (usize::from(given.mode & 3), usize::from(given.start));
+            let pens = std::array::from_fn(|tick| {
+                let (byte, under) = if tick < 8 {
+                    (given.bytes.0, given.under.0)
+                } else {
+                    (given.bytes.1, given.under.1)
+                };
+                let border = if byte.is_none() { BORDER_PEN } else { 0 };
+                border | given_pen(Some(byte.unwrap_or(under)), mode, tick & 7) & 15
+            });
+            put_in_ring(&mut raw.0, start + 64 - PLUS_CHARACTER_SOONER, pens);
+        }
     }
 
     /// The pen at `index`, decoded again from the byte of its character in the `mode` just
@@ -1777,21 +1807,6 @@ impl<V: GaKind> Ga<V> {
     fn clock_with<S: Stepping>(&mut self, stepping: S) {
         const { assert!(V::COLOUR_TICKS < COLOUR_RING && V::HSYNC_BLACK_TICKS < 32) };
         let cpu = self.inputs();
-        // (/244E as driven with the last period: the 74LS244 the board put on the bus by it)
-        let e244 = match stepping.shortcuts() {
-            None => !self.get_pin(GaPin::Neg_244E),
-            Some(permit) => self.shortcut_e244_of_last_period(permit),
-        };
-        if e244 {
-            if let Some(plus) = self.plus.get() {
-                // the CPC+: the ASIC answers an IN from the Gate Array's port, and takes its
-                // value as a write (see `AsicVideo::bus_value`): inside the chip
-                if !cpu.rd_n() && cpu.a14() && !cpu.a15() {
-                    let value = plus.video.bus_value;
-                    self.set_byte_on_pins(GaPin::D0, value);
-                }
-            }
-        }
         self.inputs_moved();
         self.clock_edges(stepping);
         // /CAS falls for the video (the Z80 does not own the RAM address): the RAM puts a byte
@@ -2666,6 +2681,7 @@ impl<V: GaKind> Ga<V> {
                     // on an earlier one)
                     const SCROLLED: usize = PLUS_PEN_TICKS - PLUS_SPRITE_LEAD_TICKS;
                     let from = usize::from(characters.at) + SCROLLED;
+                    characters.shortcut_raw_pens(permit, &mut plus.raw);
                     plus.shortcut_pens_again(permit, &mut characters.pens, from);
                 }
             }
@@ -3139,15 +3155,6 @@ impl<V: GaKind> Ga<V> {
         self.memory_pins()
     }
 
-    /// /244E as the period before this one would have driven it: the 74LS244 the board has
-    /// on the bus by it. (The ticks read the pin, written on every period.)
-    ///
-    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
-    #[inline(always)]
-    fn shortcut_e244_of_last_period(&self, _permit: Shortcuts) -> bool {
-        self.s(2) && self.s(3) && !Inputs(self.pins.0).iorq_n()
-    }
-
     /// The output pins written after periods that left them alone
     /// ([`Self::shortcut_half`]), the CRTC's lines being on the chip's pins: the chip
     /// is then as a period of [`Self::shortcut_tick_without_pixels`] leaves it.
@@ -3234,7 +3241,9 @@ impl<V: GaKind> Ga<V> {
         if let Some(bytes) = last {
             // (given a character before the next one)
             let start = ((next + 48) & 63) as u8;
-            self.characters.given[0] = Given { start, bytes, under: (0, 0), mode: self.shown_mode & 3 };
+            // (the CPC+: its pens are put in `PlusVideo::raw` with the others on their way)
+            let mode = self.shown_mode & 3;
+            self.characters.given[0] = Given { start, bytes, under: (0, 0), mode, raw: true };
             self.characters.next = 1;
         }
         if <V::Plus as PlusPart>::PLUS {
@@ -3381,7 +3390,8 @@ impl<V: GaKind> Ga<V> {
         // (kept for a mode taken while these pens are on their way)
         let next = usize::from(self.characters.next);
         let start = ((start + sooner) & 63) as u8;
-        self.characters.given[next & 3] = Given { start, bytes, under: (0, 0), mode: mode as u8 };
+        self.characters.given[next & 3] =
+            Given { start, bytes, under: (0, 0), mode: mode as u8, raw: false };
         self.characters.next = self.characters.next.wrapping_add(1);
     }
 
@@ -3397,8 +3407,6 @@ impl<V: GaKind> Ga<V> {
             let pens = std::array::from_fn(|tick| {
                 given_pen(Some(if tick < 8 { bytes.0 } else { bytes.1 }), mode, tick & 7) & 15
             });
-            let start = usize::from(last.start) + 64 - PLUS_CHARACTER_SOONER;
-            put_in_ring(&mut plus.raw.0, start, pens.map(|pen| BORDER_PEN | pen));
             plus.video.shortcut_scrolled_to(permit, pens, 0);
         }
     }
@@ -3466,6 +3474,9 @@ impl<V: GaKind> Ga<V> {
         let first = usize::from(self.inputs().hsync());
         if <V::Plus as PlusPart>::PLUS {
             if self.characters.detail {
+                if let Some(plus) = self.plus.get_mut() {
+                    self.characters.shortcut_raw_pens(permit, &mut plus.raw);
+                }
                 self.pens_through_a_mode_taken(old, first);
                 if let Some(plus) = self.plus.get_mut() {
                     let characters = &mut self.characters;

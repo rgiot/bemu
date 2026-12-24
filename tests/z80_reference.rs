@@ -16,12 +16,17 @@ const VECTORS: &str = include_str!("z80_reference/vectors.txt");
 
 /// The bits of F not compared for an instruction: BIT n,(HL) and
 /// BIT n,(IX+d) take their X and Y flags from MEMPTR, which the reference
-/// does not expose.
+/// does not expose. Nor for a repeating block instruction: the reference leaves the flags as the
+/// single forms do, a real Z80 goes over them when it goes round again (`z80_single_step` checks
+/// them).
 fn ignored_flag_bits(code: &[u8]) -> u8 {
     let is_bit = |op: u8| (0x40..0x80).contains(&op);
     match code {
         [0xcb, op, ..] if is_bit(*op) && op & 7 == 6 => 0x28,
         [0xdd | 0xfd, 0xcb, _, op, ..] if is_bit(*op) => 0x28,
+        // LDIR, LDDR, CPIR, CPDR: X and Y; INIR, INDR, OTIR, OTDR: H and P/V too
+        [0xed, 0xb0 | 0xb1 | 0xb8 | 0xb9, ..] => 0x28,
+        [0xed, 0xb2 | 0xb3 | 0xba | 0xbb, ..] => 0x3c,
         _ => 0,
     }
 }
