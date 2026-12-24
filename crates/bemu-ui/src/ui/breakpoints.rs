@@ -412,8 +412,9 @@ pub fn show(
                 });
                 ui.end_row();
                 field(ui, "Pass", &mut manager.step, "0: at once");
+                // (a raster breakpoint has no name: its command takes a line and a NOP)
+                field(ui, "Name", &mut manager.name, "");
             }
-            field(ui, "Name", &mut manager.name, "");
         });
     ui.horizontal(|ui| {
         if ui.button("Add").clicked() {

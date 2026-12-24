@@ -174,12 +174,11 @@ impl Prompt {
                     ArgKind::Decimal { min, max, .. } => {
                         ui.horizontal(|ui| {
                             // the slider and its field (typed in, or dragged)
-                            ui.add(
+                            let slider = ui.add(
                                 egui::Slider::new(&mut self.decimal, *min..=*max)
                                     .clamping(egui::SliderClamping::Always),
                             );
-                            if ui.button("OK").clicked()
-                                || ui.input(|i| i.key_pressed(egui::Key::Enter))
+                            if ui.button("OK").clicked() || entered(ui, &slider, &mut self.focused)
                             {
                                 answer = Answer::Given(id, Arg::Text(self.decimal.to_string()));
                             }
@@ -187,13 +186,12 @@ impl Prompt {
                     }
                     ArgKind::Number { min, max, .. } => {
                         ui.horizontal(|ui| {
-                            ui.add(
+                            let slider = ui.add(
                                 egui::Slider::new(&mut self.number, *min..=*max)
                                     .logarithmic(*max - *min > 1000)
                                     .clamping(egui::SliderClamping::Always),
                             );
-                            if ui.button("OK").clicked()
-                                || ui.input(|i| i.key_pressed(egui::Key::Enter))
+                            if ui.button("OK").clicked() || entered(ui, &slider, &mut self.focused)
                             {
                                 answer = Answer::Given(id, Arg::Number(self.number));
                             }
@@ -237,6 +235,16 @@ impl Prompt {
         }
         answer
     }
+}
+
+/// Enter typed on the `slider` of a question (or in its field): the keyboard is the slider's
+/// when the question opens (`focused`: it was given), and Enter typed elsewhere (another
+/// window's field) is not an answer.
+fn entered(ui: &egui::Ui, slider: &egui::Response, focused: &mut bool) -> bool {
+    if !std::mem::replace(focused, true) {
+        slider.request_focus();
+    }
+    (slider.has_focus() || slider.lost_focus()) && ui.input(|i| i.key_pressed(egui::Key::Enter))
 }
 
 /// What the pointer is over, a beam position being asked.

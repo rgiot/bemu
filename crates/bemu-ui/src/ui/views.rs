@@ -95,6 +95,30 @@ pub(super) fn number(text: &str) -> Option<u16> {
         .and_then(|n| u16::try_from(n).ok())
 }
 
+/// A field for an address, a number or a name: what is typed in the error colour, with `why`
+/// under the pointer, when it is not `valid` (the window then shows what it falls back to).
+pub(super) fn checked_field(
+    ui: &mut egui::Ui,
+    text: &mut String,
+    hint: &str,
+    width: f32,
+    valid: bool,
+    why: &str,
+) -> egui::Response {
+    let mut field = egui::TextEdit::singleline(text)
+        .hint_text(hint)
+        .desired_width(width);
+    if !valid {
+        field = field.text_color(ui.visuals().error_fg_color);
+    }
+    let response = ui.add(field);
+    if valid {
+        response
+    } else {
+        response.on_hover_text(why)
+    }
+}
+
 /// The breakpoint column of the disassembly: a red dot, or a ring to click (drawn: the fonts
 /// have no such glyphs).
 pub(crate) fn breakpoint_dot(ui: &mut egui::Ui, marked: bool) -> egui::Response {
@@ -733,10 +757,14 @@ fn past_values(
     let machine = target.motherboard();
     ui.horizontal(|ui| {
         ui.weak("Follow");
-        ui.add(
-            egui::TextEdit::singleline(&mut followed.text)
-                .desired_width(90.0)
-                .hint_text("&C000, B01:0010"),
+        let valid = followed.text.trim().is_empty() || ram_byte(&followed.text, machine).is_some();
+        checked_field(
+            ui,
+            &mut followed.text,
+            "&C000, B01:0010",
+            90.0,
+            valid,
+            "Not a RAM byte: nothing is followed",
         )
         .on_hover_text(
             "A RAM byte to follow over the past: an address (the RAM a write there reaches now) or \
@@ -1541,7 +1569,7 @@ impl ViewWindow for Breakpoints {
                     ui.end_row();
                 }
             });
-            let hidden = debugger.exec_breakpoint_count() - mapped.len();
+            let hidden = debugger.exec_breakpoint_count().saturating_sub(mapped.len());
             if hidden > 0 {
                 ui.weak(format!("{hidden} more in banks or ROMs not paged in now"));
             }

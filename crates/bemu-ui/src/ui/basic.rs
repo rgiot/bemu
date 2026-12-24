@@ -103,11 +103,14 @@ pub(super) fn line_picker(
         *selected = 0;
     }
     let choices = line_choices(mb, query);
+    // the keys are the field's: typed elsewhere (another window's field), they are not read
+    // (Enter takes the focus from the field: it had it)
+    let focused = field.has_focus() || field.lost_focus();
     let (up, down, enter) = ui.input(|i| {
         (
-            i.key_pressed(egui::Key::ArrowUp),
-            i.key_pressed(egui::Key::ArrowDown),
-            i.key_pressed(egui::Key::Enter),
+            focused && i.key_pressed(egui::Key::ArrowUp),
+            focused && i.key_pressed(egui::Key::ArrowDown),
+            focused && i.key_pressed(egui::Key::Enter),
         )
     });
     if down && *selected + 1 < choices.len() {
@@ -349,11 +352,22 @@ impl ViewWindow for BasicWindow {
             }
             ui.separator();
             ui.label("Go to line");
-            let field = ui.add(egui::TextEdit::singleline(&mut self.find).desired_width(60.0));
+            // the line typed, or the next one of the program
+            let found = |text: &str| {
+                let number = text.trim().parse::<u16>().ok()?;
+                lines.iter().find(|l| l.number >= number).map(|l| l.number)
+            };
+            let valid = self.find.trim().is_empty() || found(&self.find).is_some();
+            let field = super::views::checked_field(
+                ui,
+                &mut self.find,
+                "",
+                60.0,
+                valid,
+                "Not a line number, or no line of the program from it on",
+            );
             if field.changed() {
-                self.find_line = self.find.trim().parse::<u16>().ok().and_then(|n| {
-                    lines.iter().find(|l| l.number >= n).map(|l| l.number)
-                });
+                self.find_line = found(&self.find);
             }
             let lines_bp = debugger.basic_line_breakpoints();
             let statements_bp = debugger.basic_statement_breakpoints();

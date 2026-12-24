@@ -39,7 +39,7 @@ mod psg;
 mod screen;
 mod views;
 mod watch;
-mod widgets;
+pub(crate) mod widgets;
 pub mod window;
 pub mod workspace;
 
@@ -1054,7 +1054,11 @@ mod tests {
         );
     }
 
-    struct Target(Motherboard, DebugServer, HostSettings);
+    pub(super) struct Target(
+        pub(super) Motherboard,
+        pub(super) DebugServer,
+        pub(super) HostSettings,
+    );
 
     impl CommandTarget for Target {
         fn motherboard(&self) -> &Motherboard {
@@ -1421,6 +1425,102 @@ mod tests {
                 gui.views.clear();
             }
         }
+    }
+
+    /// A frame of a question (`prompt`) over a field of the interface, which has the keyboard
+    /// when `elsewhere`; Enter typed when `enter`. What the question answers.
+    fn question_frame(
+        ctx: &egui::Context,
+        prompt: &mut prompt::Prompt,
+        target: &Target,
+        elsewhere: bool,
+        enter: bool,
+    ) -> prompt::Answer {
+        let key = |pressed| egui::Event::Key {
+            key: egui::Key::Enter,
+            physical_key: Some(egui::Key::Enter),
+            pressed,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let raw = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(900.0, 700.0))),
+            events: if enter { vec![key(true), key(false)] } else { Vec::new() },
+            focused: true,
+            ..Default::default()
+        };
+        let mut answer = prompt::Answer::Waiting;
+        let mut field = String::new();
+        ctx.run_ui(raw, |root| {
+            egui::CentralPanel::default().show(root, |ui| {
+                let field = ui.text_edit_singleline(&mut field);
+                if elsewhere {
+                    field.request_focus();
+                }
+            });
+            answer = prompt.show(root.ctx(), target);
+        })
+        .textures_delta
+        .clear();
+        answer
+    }
+
+    /// Enter answers a number asked when it is typed on the question, not in a field of
+    /// another window.
+    #[test]
+    fn enter_typed_elsewhere_answers_no_question() {
+        use bemu_commands::commands::{ArgKind, ArgPrompt};
+        let target = Target(Motherboard::default(), bemu_commands::commands::debugger(), HostSettings::default());
+        let question = |kind| ArgPrompt { id: "debug-server-set-port", title: "A number", kind };
+        for kind in [
+            ArgKind::Number { min: 0, max: 100, default: 50 },
+            ArgKind::Decimal { min: 0.0, max: 1.0, default: 0.5 },
+        ] {
+            let ctx = egui::Context::default();
+            let mut prompt = prompt::Prompt::new(question(kind.clone()));
+            // (a few frames: the keyboard just lost still counts for two)
+            for _ in 0..4 {
+                question_frame(&ctx, &mut prompt, &target, true, false);
+            }
+            let answer = question_frame(&ctx, &mut prompt, &target, true, true);
+            assert!(matches!(answer, prompt::Answer::Waiting), "{kind:?}: typed elsewhere");
+            // the question has the keyboard when it opens
+            let ctx = egui::Context::default();
+            let mut prompt = prompt::Prompt::new(question(kind.clone()));
+            question_frame(&ctx, &mut prompt, &target, false, false);
+            question_frame(&ctx, &mut prompt, &target, false, false);
+            let answer = question_frame(&ctx, &mut prompt, &target, false, true);
+            assert!(matches!(answer, prompt::Answer::Given(..)), "{kind:?}: typed on the question");
+        }
+    }
+
+    /// The list of a BASIC line asked takes Enter typed in its field, not elsewhere.
+    #[test]
+    fn enter_typed_elsewhere_takes_no_basic_line() {
+        use bemu_commands::commands::{Arg, ArgKind, ArgPrompt};
+        let mut mb = Motherboard::default();
+        while mb.t_state_counter().value() < bemu_debug_server::debug_server::BASIC_BOOT_T_STATES {
+            mb.execute_next_opcode_no_video();
+        }
+        let mut target = Target(mb, bemu_commands::commands::debugger(), HostSettings::default());
+        let (server, mb) = (&mut target.1, &mut target.0);
+        server.api("POST", "/api/basic", &[], "10 PRINT 1\n20 GOTO 10\n", mb).unwrap();
+        let question = ArgPrompt { id: "basic-run-to-line", title: "A line", kind: ArgKind::BasicLine };
+        let ctx = egui::Context::default();
+        let mut prompt = prompt::Prompt::new(question.clone());
+        // (the field has the keyboard when the question opens: the other field takes it)
+        question_frame(&ctx, &mut prompt, &target, false, false);
+        for _ in 0..4 {
+            question_frame(&ctx, &mut prompt, &target, true, false);
+        }
+        let answer = question_frame(&ctx, &mut prompt, &target, true, true);
+        assert!(matches!(answer, prompt::Answer::Waiting), "typed elsewhere");
+        let ctx = egui::Context::default();
+        let mut prompt = prompt::Prompt::new(question);
+        question_frame(&ctx, &mut prompt, &target, false, false);
+        question_frame(&ctx, &mut prompt, &target, false, false);
+        let answer = question_frame(&ctx, &mut prompt, &target, false, true);
+        assert!(matches!(answer, prompt::Answer::Given(_, Arg::Number(10))), "typed in its field");
     }
 
     /// Where `text` is drawn in `output` (the centre of its first line), if anywhere.
