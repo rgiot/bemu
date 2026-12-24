@@ -1357,12 +1357,18 @@ impl<V: VideoChips> Board<V> {
             stepping.shortcuts().is_some_and(|permit| self.shortcut_lazy.shortcut_crtc_done(permit));
         if !crtc_done {
             // (the stepper gave the Gate Array the character the CRTC stands on: a write that
-            // moves its DISPEN before the chip takes its bytes is theirs)
+            // moves its DISPEN before the chip takes its bytes is theirs; not on a CPC+, whose
+            // CRTC takes a write as it counts a character, never between two: no program of
+            // `validation` moved it there, Shaker's modules included)
             let shown = stepping
                 .shortcuts()
+                .filter(|_| !V::IS_PLUS)
                 .and_then(|permit| self.video.crtc().shortcut_display_a_write_may_move(permit));
             self.video.crtc_mut().clock_ticked();
             if self.video.crtc().is_activated() {
+                if let Some(permit) = stepping.shortcuts() {
+                    self.shortcut_psg_bus_taken(permit);
+                }
                 self.microsecond();
             } else {
                 let crtc = self.video.crtc_mut();
