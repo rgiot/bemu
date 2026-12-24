@@ -111,6 +111,28 @@ photograph of the screen tell:
 The rows that do not move are the check that the photograph is of the expected machine: if LD A,(nn) reads
 1A 1A 19 19 19 19 18 18, it is the table of a CRTC 0 or 2.
 
+## What the compendium says
+
+ACCC 1.11, 27.7.2 ("Reliability of interruptions") gives the mechanism, and one rule for every instruction:
+the Gate Array raises INT on its first 1/16 MHz cycles after the HSYNC ends, and the Z80A takes the interrupt
+at the end of the current instruction only if INT is there when that instruction's last T3 starts. NOP always
+makes it; ADD HL,DE and SET n,(IX+n') can miss it by 1/16 MHz and run once more. It has no table by
+instruction and says nothing of an instruction that ends on a write: it does not tell a store from a load.
+
+What it does say is that the machines differ: "The CRTC 1 has significant differences, even between different
+types 1. In a 464, for example, it can behave like a CRTC 0", and the Gate Array's model may count too.
+Shaker's photographs show it. DI A on the Shaker site's real CRTC 1 reads SET n,(IX+n') #40 and CP (IX+n)
+#C2,#C2: the "HSYNC OFF on 0/16 MHz" column, the CRTC 0's. bemu's CRTC 1 reads #44 and #C5,#C5, the
+"1-2/16 MHz" column, because it is fitted on the CLAUDESTRAD 6128: that machine's INTPOS3 has
+3264 3265 3266 3267 for LD A,(nn), where the early column gives 3264 3265 3266 3263 (ACE's row above). Two
+real CRTC 1, two columns.
+
+So Shaker's DI A, run on the CLAUDESTRAD 6128 itself, is a second photograph worth taking with INTINST's:
+- #44 and #C5,#C5: bemu's rule as it is;
+- #40 and #C5,#C5: the indexed stores take the late interrupt too (bemu gives #40 for SET with the rule
+  widened to them; CP (IX+n) writes nothing);
+- #40 and #C2,#C2: the early column, which that machine's INTPOS3 says it is not in.
+
 ## The 21 rows on AMSpiriT Lite and ACE (24 December 2026)
 
 AMSpiriT Lite 1.18.3 (Linux AppImage) and ACE-DL (build of 9 December 2026, Ubuntu 24.04 package), the disc
