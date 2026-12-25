@@ -109,6 +109,7 @@ Every window can be docked beside the picture, and every shortcut chosen. Saved 
 |:---:|:---:|
 | <img src="doc/screenshots/ui/profile.webp" width="400"><br>*What runs, reads and writes in the 64K* | <img src="doc/screenshots/ui/profile-routines.webp" width="400"><br>*The time of each routine* |
 | <img src="doc/screenshots/ui/events.webp" width="400"><br>*Every I/O access and interrupt of a frame* | <img src="doc/screenshots/ui/beam.webp" width="400"><br>*Where the beam is* |
+| <img src="doc/screenshots/ui/performance.webp" width="400"><br>*The time of each frame on this computer* |  |
 
 </details>
 
@@ -137,6 +138,7 @@ Every window can be docked beside the picture, and every shortcut chosen. Saved 
 | <img src="doc/screenshots/ui/asic.webp" width="400"><br>*The ASIC of the CPC+* | <img src="doc/screenshots/ui/psg.webp" width="400"><br>*PSG* |
 | <img src="doc/screenshots/ui/ppi.webp" width="400"><br>*PPI and keyboard matrix* | <img src="doc/screenshots/ui/fdc.webp" width="400"><br>*The disc as the drive turns it* |
 | <img src="doc/screenshots/ui/memmap.webp" width="284"><br>*Memory map* | <img src="doc/screenshots/ui/playcity.webp" width="400"><br>*PlayCity* |
+| <img src="doc/screenshots/ui/sound.webp" width="400"><br>*The waveform of each channel, heard or not* |  |
 
 </details>
 
@@ -145,8 +147,17 @@ Every window can be docked beside the picture, and every shortcut chosen. Saved 
 | | |
 |:---:|:---:|
 | <img src="doc/screenshots/ui/disc.webp" width="400"><br>*The disc editor* | <img src="doc/screenshots/ui/media.webp" width="400"><br>*The media browser* |
-| <img src="doc/screenshots/ui/tape.webp" width="400"><br>*The tape deck* | <img src="doc/screenshots/ui/printer.webp" width="400"><br>*The printout as text* |
-| <img src="doc/screenshots/ui/printer-paper.webp" width="400"><br>*The printout on the DMP2000's paper* |  |
+| <img src="doc/screenshots/ui/tape.webp" width="400"><br>*The tape deck and its blocks* | <img src="doc/screenshots/ui/printer.webp" width="400"><br>*The printout as text* |
+| <img src="doc/screenshots/ui/printer-paper.webp" width="400"><br>*The printout on the DMP2000's paper* | <img src="doc/screenshots/ui/csl-log.webp" width="400"><br>*A CSL script played, its screenshots* |
+
+</details>
+
+<details><summary><b>Expansions</b></summary>
+
+| | |
+|:---:|:---:|
+| <img src="doc/screenshots/ui/expansions.webp" width="400"><br>*Every card, what it is doing, its settings* | <img src="doc/screenshots/ui/multiface.webp" width="300"><br>*The Multiface II's buttons* |
+| <img src="doc/screenshots/ui/c4cpc.webp" width="300"><br>*The C4CPC, its card and its switches* | <img src="doc/screenshots/ui/picogx.webp" width="300"><br>*The PicoGX and its card* |
 
 </details>
 
@@ -165,6 +176,7 @@ Every window can be docked beside the picture, and every shortcut chosen. Saved 
 |:---:|:---:|
 | <img src="doc/screenshots/ui/states.webp" width="400"><br>*Saved states* | <img src="doc/screenshots/ui/pokes.webp" width="400"><br>*Pokes, and their finder* |
 | <img src="doc/screenshots/ui/keyboard-view.webp" width="400"><br>*The CPC's keyboard* | <img src="doc/screenshots/ui/joystick-simulated-window.webp" width="400"><br>*A joystick for the mouse* |
+| <img src="doc/screenshots/ui/keys.webp" width="400"><br>*What each key of the host presses* | <img src="doc/screenshots/ui/palette.webp" width="400"><br>*Every command, by its name* |
 | <img src="doc/screenshots/ui/machine.webp" width="400"><br>*Machine settings* | <img src="doc/screenshots/ui/machine-roms.webp" width="400"><br>*The ROM of each slot* |
 | <img src="doc/screenshots/ui/preferences.webp" width="340"><br>*Preferences* | <img src="doc/screenshots/ui/help-shortcuts.webp" width="400"><br>*Every shortcut can be changed* |
 | <img src="doc/screenshots/ui/log.webp" width="400"><br>*Messages, and a line for commands* | <img src="doc/screenshots/ui/help-licences.webp" width="400"><br>*Licences* |

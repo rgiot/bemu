@@ -219,7 +219,8 @@ when the CPC starts the motor. Debug > Chips > Tape is the deck. Its keys are re
 eject and record. PLAY stays lit while it is down: a stop block or the tape's end pops it up, as on
 the real deck. The line under the keys says what the deck does (PLAY down and the motor on: the
 tape runs). A click on the tape's bar, or a drag along it, winds the tape there (File > Tape >
-Wind to… asks for the seconds); PLAY stays as it was.
+Wind to… asks for the seconds); PLAY stays as it was. Below, the tape's blocks: the one under
+the head is lit, and a click on another winds the tape to its start.
 
 The deck's motor takes 1.5 s, once the CPC closes its relay, to move the tape, which stays still
 until then. The 464's firmware starts the motor and waits some 2.6 s before it listens, so a tape
@@ -496,10 +497,25 @@ the last frame, or of the one the machine is stopped in, with the beam's line an
 them on a plan of the frame. A click on one runs the machine to that place.
 
 The Machine settings window (Machine > Settings) holds the Machine menu in pages, with the ROM of
-each slot and the CPC key each key of the host presses. A key chosen there presses that key, or
-that direction or button of a joystick, in both mappings. "Load", beside a slot, puts there a ROM file
-or one of the ROMs bemu has (BASIC, AMSDOS, M4...). Machine > Joystick > Autofire presses
-fire buttons 1 and 2 again and again while they are held.
+each slot. "Load", beside a slot, puts there a ROM file or one of the ROMs bemu has (BASIC, AMSDOS,
+M4...).
+
+The Keys and joysticks window (Machine > Keyboard) lists the keys of the host: what the mapping
+gives each on the CPC, and what it presses, chosen in its row. A key chosen presses that key, or that
+direction or button of a joystick, in both mappings. The row of a key held is lit: press one to find
+it. Autofire presses fire buttons 1 and 2 again and again while they are held.
+
+The Expansions window (Machine > Expansions) has a section a card: what it is doing when it is
+plugged (its ports, its files, what it received), its settings, and its own window if it has one.
+
+The Sound window (Audio > Sound window) draws the waveform of each channel of the PSG, of the cards
+with the tape, and of a PlayCity's six channels. A channel unchecked is not heard, "Solo" leaves one
+alone; the program plays them all the same, a WAV recorded has what is heard, and the next start
+plays all of them.
+
+The Performance window (Machine > Performance) draws the time each of the last 250 frames took to
+emulate, against the time there is for one, and says the frames a second, the speed this computer
+could reach and the pictures skipped.
 
 The Pokes window (Tools > Pokes) holds bytes of the RAM at a value, reads and writes `.pok` files
 (the text ones: `N` a name, `M` and `Z` a byte), and finds the byte to change: start, play until
