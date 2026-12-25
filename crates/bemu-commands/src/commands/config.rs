@@ -1020,6 +1020,10 @@ mod tests {
         ("debug-pause-toggle", "where the run is, not a choice"),
         ("video-fullscreen-toggle", "the window's state: a start in fullscreen is asked, not kept"),
         ("snapshot-save-on-exit-toggle", "names the file of this run's end"),
+        ("audio-channel-a-toggle", "to listen to a part of a tune: every start plays all of it"),
+        ("audio-channel-b-toggle", "as channel A"),
+        ("audio-channel-c-toggle", "as channel A"),
+        ("audio-extra-toggle", "as channel A"),
     ];
 
     /// Whether a configuration keeps the command `id` by a `Config` key.

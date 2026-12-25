@@ -114,6 +114,7 @@ File,Watch files for changes,,,files-watch-toggle,,"Load again the snapshot, dis
 File,,,,,,,,sep,,
 File,Exit,,,exit,,Close the emulator,,act,Emu+Q,
 Machine,Settings,,,view-machine,,"Open the machine settings: the platform, the chips, the memory, the ROMs of each slot, the cards, the keys and the joysticks in one window",,act,Emu+Shift+M,
+Machine,Performance,,,view-performance,,"Open the performance: how fast the machine runs on this computer, the time each frame takes, the pictures skipped",,act,,
 Machine,Reset,,,machine-reset-soft,,"Reset button: reset the CPU / chips, RAM kept",,act,Emu+Shift+F5,
 Machine,Power cycle,,,machine-reset-hard,,Switch the machine off and on (RAM cleared),,act,,
 Machine,Speed,Normal,,speed-normal,,"Real time (100 %, 50 Hz)",Radio; default,rad,,13:machine.speed*
@@ -190,10 +191,11 @@ Machine,Keyboard,Host layout: qwerty,,keyboard-host-layout-qwerty,,Host keyboard
 Machine,Keyboard,Host layout: azerty,,keyboard-host-layout-azerty,,Host keyboard layout: azerty,Radio. Needed for the positional mapping on Linux with minifb only; hidden elsewhere,rad,,12:hostLayout
 Machine,Keyboard,Host layout: qwertz,,keyboard-host-layout-qwertz,,Host keyboard layout: qwertz,Radio. Needed for the positional mapping on Linux with minifb only; hidden elsewhere,rad,,12:hostLayout
 Machine,Keyboard,,,,,,,sep,,
-Machine,Keyboard,Choose a key…,,keyboard-key-choose,,"The CPC key, or the joystick's direction or button, a key of the host presses, whatever the mapping: Q=Joy0Up; Q=default gives it back","The Machine settings window lists them",inp,,
+Machine,Keyboard,Choose a key…,,keyboard-key-choose,,"The CPC key, or the joystick's direction or button, a key of the host presses, whatever the mapping: Q=Joy0Up; Q=default gives it back","The Keys and joysticks window lists them",inp,,
 Machine,Keyboard,Forget the keys chosen,,keyboard-keys-reset,,"Every key of the host as the mapping has it",,act,,
 Machine,Keyboard,,,,,,,sep,,
 Machine,Keyboard,Open keyboard window,,keyboard-view,,Open the virtual keyboard window (CPC keys lit when pressed),,act,,
+Machine,Keyboard,Keys and joysticks window,,view-keys,,"Open the keys: what each key of the host presses on the CPC, chosen by a click, lit while it is held; the joysticks and their autofire",,act,,
 Machine,Joystick,Joystick 1,None,joystick-1-none,,Joystick 1: no joystick,Radio,rad,,17:host.joystick1
 Machine,Joystick,Joystick 1,Host,joystick-1-host,,Joystick 1: use a host-connected joystick,Radio,rad,,17:host.joystick1*
 Machine,Joystick,Joystick 1,Simulated,joystick-1-simulated,,Joystick 1: use the simulated joystick window,Radio,rad,,17:host.joystick1
@@ -210,6 +212,8 @@ Machine,Joystick,,,,,,,sep,,
 Machine,Joystick,AMX mouse,,joystick-amx-mouse-toggle,,"An AMX mouse on the joystick port, in place of joystick 1, moved by the host's mouse over the CPC's screen",Checkable,tog,,machine.amxMouse
 Machine,Joystick,Gunstick,,joystick-gunstick-toggle,,"A Gunstick (light gun) on the joystick port, in place of joystick 1: it aims where the host's mouse points on the CPC's screen, the left button its trigger",Checkable,tog,,machine.gunstick
 Machine,,,,,,,,sep,,
+Machine,Expansions,Expansions window,,view-expansions,,"Open the expansions: every card, plugged or not, what it is doing and its settings",,act,,
+Machine,Expansions,,,,,,,sep,,
 Machine,Expansions,Albireo,Plugged,expansion-albireo-toggle,,Plug / unplug the Albireo (CH376 at &FE80),Checkable; plugging asks the USB path (albireo-select-path),tog,,
 Machine,Expansions,Nova,Plugged,expansion-nova-toggle,,"Plug / unplug the Nova (32K NVRAM, a clock)",Checkable; plugging asks the NVRAM file,tog,,
 Machine,Expansions,Nova,,,,,,sep,,
@@ -380,6 +384,11 @@ Audio,Mute,,,audio-mute-toggle,,Silence the sound,Checkable,tog,,host.mute
 Audio,Volume,Up,,audio-volume-up,,Louder,,act,,
 Audio,Volume,Down,,audio-volume-down,,Quieter,,act,,
 Audio,Volume,Set…,,audio-volume-set,,Volume 0-100 %,,inp,,host.volume
+Audio,Heard,Channel A,,audio-channel-a-toggle,,"Hear channel A of the sound chip, or not: the program plays it all the same",Checkable; checked by default. Not kept,tog,,
+Audio,Heard,Channel B,,audio-channel-b-toggle,,"Hear channel B of the sound chip, or not",Checkable; checked by default. Not kept,tog,,
+Audio,Heard,Channel C,,audio-channel-c-toggle,,"Hear channel C of the sound chip, or not",Checkable; checked by default. Not kept,tog,,
+Audio,Heard,Cards and tape,,audio-extra-toggle,,"Hear the sound cards and the tape, or not",Checkable; checked by default. Not kept,tog,,
+Audio,Sound window,,,view-sound,,"Open the sound: the waveform of each channel, its note, whether it is heard; one alone with a click",,act,,
 Audio,,,,,,,,sep,,
 Audio,Save WAV,,,wav-start,wav-stop,Record the sound in a WAV file (asks the file),Checkable: selected when running; another click stops the capture. The sound of full speed is not kept,ss,,
 Audio,Save YM,,,ym-start,ym-stop,Record the AY registers (once a frame) in a YM6 file,Checkable: selected when running; another click stops the capture,ss,,

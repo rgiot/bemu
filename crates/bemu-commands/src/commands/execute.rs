@@ -968,6 +968,19 @@ mod archive_test {
     /// The flat panel is one of the renderings, between the raw picture and the tubes for F9;
     /// it has no glass to curve.
     #[test]
+    fn a_channel_is_heard_or_not() {
+        let mut host = Host(Mb::default(), HostSettings::default());
+        let ids = ["audio-channel-a-toggle", "audio-channel-b-toggle", "audio-channel-c-toggle", "audio-extra-toggle"];
+        for (part, id) in ids.into_iter().enumerate() {
+            assert!(state(id, &host).checked, "{id}");
+            Command::new(id).unwrap().execute(&mut host).unwrap();
+            assert!(!state(id, &host).checked && host.0.psg().muted()[part], "{id}");
+        }
+        Command::new(ids[2]).unwrap().execute(&mut host).unwrap();
+        assert_eq!(host.0.psg().muted(), [true, true, false, true]);
+    }
+
+    #[test]
     fn the_flat_panel_is_a_rendering() {
         let mut host = Host(Mb::default(), HostSettings::default());
         host.1.curvature = 0.0;

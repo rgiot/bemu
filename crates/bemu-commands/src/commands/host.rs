@@ -217,6 +217,37 @@ impl std::fmt::Display for Block {
     }
 }
 
+/// One frame as the host made it.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct FrameTime {
+    /// The time its emulation took.
+    pub emulation_ms: f32,
+    /// The time since the frame before: 20 ms at 50 Hz.
+    pub turn_ms: f32,
+    /// Its picture was made.
+    pub seen: bool,
+}
+
+/// The last [`Self::KEPT`] frames the host made, the oldest first.
+#[derive(Clone, Debug, Default)]
+pub struct FrameTimes(std::collections::VecDeque<FrameTime>);
+
+impl FrameTimes {
+    /// 5 seconds of a CPC.
+    pub const KEPT: usize = 250;
+
+    pub fn push(&mut self, time: FrameTime) {
+        if self.0.len() == Self::KEPT {
+            self.0.pop_front();
+        }
+        self.0.push_back(time);
+    }
+
+    pub fn iter(&self) -> impl ExactSizeIterator<Item = &FrameTime> {
+        self.0.iter()
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct HostSettings {
     /// Paused, when there is no debugger to say it.
@@ -244,6 +275,9 @@ pub struct HostSettings {
     /// time (Video > Skip frames when too slow): not a choice, counted by the frontend for the
     /// status bar.
     pub pictures_skipped: u64,
+    /// How long the last frames took: not a choice, written by the frontend for the Performance
+    /// window.
+    pub frame_times: FrameTimes,
     /// The picture as large as the window allows (Video > Maximal size): by default it is
     /// zoomed by a whole factor, every CPC pixel the same size.
     pub free_zoom: bool,
@@ -431,6 +465,7 @@ impl Default for HostSettings {
             crt_gpu: true,
             crt_renderer: String::new(),
             pictures_skipped: 0,
+            frame_times: FrameTimes::default(),
             free_zoom: false,
             native_zoom: false,
             fullscreen: false,
@@ -573,6 +608,14 @@ pub enum View {
     States,
     Log,
     Media,
+    /// The keys of the host, what each presses on the CPC, and the joysticks.
+    Keys,
+    /// The waveform of each channel, heard or not.
+    Sound,
+    /// The cards plugged, their state and their settings.
+    Expansions,
+    /// How fast the machine runs on this computer.
+    Performance,
 }
 
 /// What a [`View`] is: everything the menus, the interface and the hosts need to know of it.
@@ -623,7 +666,7 @@ impl ViewInfo {
 
 impl View {
     /// Every view, in the order of the Window menu.
-    pub const ALL: [View; 50] = [
+    pub const ALL: [View; 54] = [
         View::Z80,
         View::Stack,
         View::Crtc,
@@ -674,6 +717,10 @@ impl View {
         View::States,
         View::Log,
         View::Media,
+        View::Keys,
+        View::Sound,
+        View::Expansions,
+        View::Performance,
     ];
 
     pub const fn info(self) -> ViewInfo {
@@ -715,6 +762,10 @@ impl View {
             View::States => I::debugger("view-states", "Saved states").resizable(660.0, 480.0),
             View::Log => I::debugger("view-log", "Messages").resizable(640.0, 360.0),
             View::Media => I::debugger("view-media", "Media browser").resizable(760.0, 480.0),
+            View::Keys => I::debugger("view-keys", "Keys and joysticks").not_debugger().resizable(620.0, 560.0),
+            View::Sound => I::debugger("view-sound", "Sound").resizable(560.0, 460.0),
+            View::Expansions => I::debugger("view-expansions", "Expansions").not_debugger().resizable(620.0, 520.0),
+            View::Performance => I::debugger("view-performance", "Performance").resizable(520.0, 420.0),
             View::Find => I::debugger("view-find", "Find and blocks").resizable(760.0, 520.0),
             View::Assembler => I::debugger("view-assembler", "Assembler").resizable(760.0, 620.0),
             View::Palette => I::debugger("palette-open", "").not_debugger(),

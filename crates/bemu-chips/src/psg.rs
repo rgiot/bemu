@@ -64,6 +64,8 @@
 //! on the AY).
 
 use bemu_base::chip::{Activable, Chip, PinsBuffer};
+
+use crate::trace::Trace;
 use ym2149::{Ym2149, Ym2149Backend};
 
 /// The AY-3-8912's 16 output levels, 0.0 silent and 1.0 the loudest (volume 15, or the
@@ -182,6 +184,9 @@ pub(crate) const PSG_CLOCK_HZ: u32 = 1_000_000;
 /// The generators advance once every 8 input clocks.
 pub(crate) const CLOCKS_PER_STEP: u8 = 8;
 const STEP_RATE_HZ: u32 = PSG_CLOCK_HZ / CLOCKS_PER_STEP as u32;
+
+/// The levels a second of [`Psg::trace`].
+pub const TRACE_HZ: u32 = STEP_RATE_HZ;
 
 /// The output rate every frontend asks for (the device's, the browser's, libretro's, the
 /// recordings'): 192kHz. Below the resampler's passband edge the sound is the same at any
@@ -524,6 +529,13 @@ pub struct Psg {
     extra: [f32; 2],
     /// The AY's share of the mix: 1 alone, less when sound cards add theirs.
     gain: f32,
+    /// What the host does not play (A, B, C, the rest of the mix): its choice, kept by the PSG
+    /// restored into.
+    #[serde(skip)]
+    muted: [bool; 4],
+    /// The last levels, one a step: A, B, C, then the rest of the mix, left and right.
+    #[serde(skip)]
+    trace: Trace<5>,
 }
 
 /// The registers frame by frame, as a YM file keeps them.
@@ -553,6 +565,8 @@ impl Default for Psg {
             frame_log: None,
             extra: [0.0; 2],
             gain: 1.0,
+            muted: [false; 4],
+            trace: Trace::default(),
         };
         // The datasheet's reset clears every register; the crate's own
         // reset sets R7 to 0x3F instead. Keep the chip in line with
@@ -576,7 +590,9 @@ impl Psg {
         let audio = self.audio.take();
         let frame_log = self.frame_log.take();
         let (dac, dac_cache) = (self.dac, self.dac_cache);
+        let (muted, trace) = (self.muted, std::mem::take(&mut self.trace));
         *self = saved;
+        (self.muted, self.trace) = (muted, trace);
         self.audio = audio;
         self.frame_log = frame_log;
         (self.dac, self.dac_cache) = (dac, dac_cache);
@@ -592,7 +608,9 @@ impl Psg {
         let frame_log = self.frame_log.take();
         let gain = self.gain;
         let dac = self.dac;
+        let muted = self.muted;
         *self = Self::default();
+        self.muted = muted;
         self.audio = audio;
         self.frame_log = frame_log;
         self.gain = gain;
@@ -726,8 +744,10 @@ impl Psg {
             self.prescaler = 0;
             self.step();
         }
+        let heard = self.heard_levels();
         if let Some(audio) = &mut self.audio {
-            audio.push_microsecond(self.levels, self.extra, self.gain);
+            let extra = if self.muted[3] { [0.0; 2] } else { self.extra };
+            audio.push_microsecond(heard, extra, self.gain);
         }
     }
 
@@ -759,6 +779,8 @@ impl Psg {
             }
             self.levels[channel] = cached.2;
         }
+        let ([a, b, c], [left, right]) = (self.levels, self.extra);
+        self.trace.push([a, b, c, left, right]);
     }
 
     /// The 12-bit tone period of `channel` (0 = A).
@@ -772,6 +794,31 @@ impl Psg {
     /// loudest envelope step (YM2149 logarithmic DAC).
     pub fn channel_levels(&self) -> [f32; 3] {
         self.levels
+    }
+
+    /// The same, the muted channels at 0: what the host plays.
+    #[inline]
+    pub fn heard_levels(&self) -> [f32; 3] {
+        if self.muted == [false; 4] {
+            return self.levels;
+        }
+        std::array::from_fn(|channel| if self.muted[channel] { 0.0 } else { self.levels[channel] })
+    }
+
+    /// What the host does not play: A, B, C, the rest of the mix (the cards, the tape). The chip
+    /// itself makes them all.
+    pub fn muted(&self) -> [bool; 4] {
+        self.muted
+    }
+
+    pub fn set_muted(&mut self, muted: [bool; 4]) {
+        self.muted = muted;
+    }
+
+    /// The last levels, [`TRACE_HZ`] a second, muted or not: A, B, C, then the rest of the mix,
+    /// left and right.
+    pub fn trace(&self) -> &Trace<5> {
+        &self.trace
     }
 
     /// The sound chip emulation itself.
@@ -809,12 +856,25 @@ impl Psg {
     /// it - so the host's sound stream is not interrupted.
     pub fn take_audio_output_from(&mut self, previous: &mut Psg) {
         self.audio = previous.audio.take();
+        self.muted = previous.muted;
     }
 }
 
 #[cfg(test)]
 mod test {
     use super::*;
+
+    /// A channel muted is not heard and still played; a restored chip keeps the host's choice.
+    #[test]
+    fn a_muted_channel_is_played_unheard() {
+        let mut psg = Psg::default();
+        psg.levels = [0.5, 0.25, 1.0];
+        psg.set_muted([false, true, false, true]);
+        assert_eq!(psg.heard_levels(), [0.5, 0.0, 1.0]);
+        assert_eq!(psg.channel_levels(), [0.5, 0.25, 1.0]);
+        psg.restore(Psg::default());
+        assert_eq!(psg.muted(), [false, true, false, true]);
+    }
 
     #[test]
     fn inactive_bus_does_nothing() {

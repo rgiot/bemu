@@ -59,6 +59,19 @@ fn window_monitor(exact: bool, settings: &HostSettings) -> Box<dyn AnyMonitor> {
     }
 }
 
+/// The frame whose emulation started at `emulation_starts`, `last_turn` after the one before.
+fn frame_time(
+    emulation_starts: std::time::Instant,
+    last_turn: std::time::Duration,
+    seen: bool,
+) -> bemu::commands::FrameTime {
+    bemu::commands::FrameTime {
+        emulation_ms: emulation_starts.elapsed().as_secs_f32() * 1e3,
+        turn_ms: last_turn.as_secs_f32() * 1e3,
+        seen,
+    }
+}
+
 /// Whether the next frame is made without a picture: `wanted` (frame skip is on, nothing needs the
 /// picture, the machine is behind) and fewer than [`MAX_HIDDEN_FRAMES`] came just before.
 fn skip_picture(wanted: bool, hidden_run: usize) -> bool {
@@ -1310,6 +1323,7 @@ pub fn run_window(
         if skipped {
             auto_precision.frame(emulation_starts.elapsed().as_secs_f64() * 1e3, behind);
             core.settings.pictures_skipped += 1;
+            core.settings.frame_times.push(frame_time(emulation_starts, last_turn, false));
             let samples = core.motherboard_mut().take_audio_samples();
             export_samples(core.motherboard_mut(), &samples);
             window.play(&core.settings, &samples);
@@ -1343,6 +1357,7 @@ pub fn run_window(
         let Some(mut frame) = frame else {
             continue; // paused mid-frame, or the script's frame not over
         };
+        core.settings.frame_times.push(frame_time(emulation_starts, last_turn, true));
         if let Some(overlay) = &mut window.overlay {
             overlay.draw_and_clear(&mut frame);
         }

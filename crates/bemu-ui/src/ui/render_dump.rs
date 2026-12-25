@@ -33,15 +33,36 @@ impl CommandTarget for Target {
     fn settings_mut(&mut self) -> Option<&mut HostSettings> {
         Some(&mut self.2)
     }
+    fn can(&self, request: &HostRequest) -> bool {
+        matches!(request, HostRequest::Open(_))
+    }
 }
 
-fn dump(dir: &std::path::Path, name: &str, gui: &mut Gui, view: View, target: &Target, size: [f32; 2]) {
+/// A [`Target`] that played a script.
+struct Scripted(Target, bemu_commands::csl_runner::CslLog);
+
+impl CommandTarget for Scripted {
+    fn motherboard(&self) -> &Motherboard {
+        &self.0 .0
+    }
+    fn motherboard_mut(&mut self) -> &mut Motherboard {
+        &mut self.0 .0
+    }
+    fn settings(&self) -> Option<&HostSettings> {
+        Some(&self.0 .2)
+    }
+    fn csl_log(&self) -> Option<bemu_commands::csl_runner::CslLog> {
+        Some(self.1.clone())
+    }
+}
+
+fn dump(dir: &std::path::Path, name: &str, gui: &mut Gui, view: View, target: &dyn CommandTarget, size: [f32; 2]) {
     dump_after(dir, name, gui, view, target, size, std::time::Duration::ZERO);
 }
 
 /// As [`dump`], `wait` given to the window's work in the background (a CatArt picture) after
 /// its first frames.
-fn dump_after(dir: &std::path::Path, name: &str, gui: &mut Gui, view: View, target: &Target, size: [f32; 2], wait: std::time::Duration) {
+fn dump_after(dir: &std::path::Path, name: &str, gui: &mut Gui, view: View, target: &dyn CommandTarget, size: [f32; 2], wait: std::time::Duration) {
     gui.set_native_views(true);
     gui.handle(&HostRequest::Open(view));
     let key = ViewKey::of(view);
@@ -62,7 +83,7 @@ fn dump_window(
     name: &str,
     gui: &mut Gui,
     key: Option<ViewKey>,
-    target: &Target,
+    target: &dyn CommandTarget,
     size: [f32; 2],
     wait: std::time::Duration,
 ) {
@@ -598,7 +619,7 @@ fn online_gallery() {
 }
 
 /// Every window for the README's gallery, on a machine at work: `BEMU_UI_SCALE=2
-/// BEMU_UI_DUMP=/tmp/ui cargo test -p bemu-ui --lib --features assembler gallery -- --ignored`,
+/// BEMU_UI_DUMP=/tmp/ui cargo test -p bemu-ui --lib --all-features gallery -- --ignored`,
 /// then `tools/render_ui_dump.py` for each.
 #[test]
 #[ignore]
@@ -704,6 +725,10 @@ fn gallery_on() {
             settings.pokes.push(poke);
         }
         settings.chosen_keys.push((bemu_core::input::HostKey::Q, bemu_input::keyboard::CpcKey::Joy0Up));
+        for frame in 0..bemu_commands::commands::FrameTimes::KEPT {
+            let emulation_ms = 6.0 + (frame as f32 * 0.7).sin() + if frame % 47 == 0 { 9.0 } else { 0.0 };
+            settings.frame_times.push(bemu_commands::commands::FrameTime { emulation_ms, turn_ms: 19.97, seen: true });
+        }
         // followed for the profile, while it plays
         debugger.watch_activity(mb);
         for _ in 0..30 {
@@ -749,7 +774,7 @@ fn gallery_on() {
     gui.handle(&HostRequest::OpenAt(View::Find, "CD ?? 07".into()));
     gui.set_native_views(true);
     let wanted = std::env::var("BEMU_UI_VIEWS").ok();
-    let shoot = |gui: &mut Gui, view: View, name: &str, target: &Target| {
+    let shoot = |gui: &mut Gui, view: View, name: &str, target: &dyn CommandTarget| {
         if wanted.as_ref().is_some_and(|wanted| !wanted.split(',').any(|wanted| name.starts_with(wanted))) {
             return;
         }
@@ -784,7 +809,7 @@ fn gallery_on() {
         dump_after(&dir, name, gui, view, target, size, wait);
     };
     // the windows of another machine, and the sites' catalogues (they ask the network)
-    let apart = [View::Palette, View::Asic, View::Tape, View::Multiface, View::CslLog,
+    let apart = [View::Palette, View::Asic, View::Tape, View::Multiface, View::C4Cpc, View::PicoGx, View::CslLog,
         View::Demozoo, View::Pouet, View::CpcPower, View::CpcRulez];
     for view in View::ALL {
         if !apart.contains(&view) {
@@ -804,13 +829,14 @@ fn gallery_on() {
         dump_past(&dir, [900.0, 560.0]);
     }
 
-    // the tape deck of a 464, a tape wound
+    // the tape deck of a 464, a tape of three files, wound
     let mut mb = MotherboardBuilder::default().set_model(CpcModel::Cpc464).build();
-    let mut cdt = b"ZXTape!\x1a\x01\x14\x12".to_vec();
-    cdt.extend_from_slice(&1750u16.to_le_bytes());
-    cdt.extend_from_slice(&60000u16.to_le_bytes());
+    let mut cdt = b"ZXTape!\x1a\x01\x14".to_vec();
+    for (name, size) in [("LOADER", 700), ("SCREEN", 16384), ("GAME", 9000)] {
+        cdt.extend_from_slice(&bemu_media::tape::cdt_of_binary(name, 0x4000, 0x4000, &vec![0x3e; size], 2000)[10..]);
+    }
     mb.insert_tape(Some(bemu_media::tape::Tape::from_cdt(&cdt).unwrap()));
-    mb.tape_deck_mut().unwrap().seek_seconds(10.0);
+    mb.tape_deck_mut().unwrap().seek_seconds(40.0);
     let target = Target(mb, bemu_commands::commands::debugger(), HostSettings::default());
     shoot(&mut gui, View::Tape, "tape", &target);
 
@@ -820,6 +846,77 @@ fn gallery_on() {
     frames(&mut mb, &mut debugger, 200);
     let target = Target(mb, debugger, HostSettings::default());
     shoot(&mut gui, View::Asic, "asic", &target);
+
+    // a script played, with the picture it took
+    let log = bemu_commands::csl_runner::CslLog::default();
+    let picture = drawn.map(|picture| picture.resize_exact(384, 272, image::imageops::FilterType::Triangle).to_rgb8());
+    for (at_us, text, picture) in [
+        (0, "csl_version 1.6", None),
+        (0, "crtc_select 0", None),
+        (0, "reset", None),
+        (0, "disk_insert A 'gallery.dsk'", None),
+        (0, "wait 3000000", None),
+        (3_000_000, "key_output 'RUN\"GALLERY'", None),
+        (4_840_000, "wait_vsyncoffon", None),
+        (4_853_000, "wait 15000000", None),
+        (19_853_000, "screenshot 'gallery'", picture),
+        (19_853_000, "snapshot 'gallery'", None),
+    ] {
+        log.entries().push(bemu_commands::csl_runner::CslLogEntry {
+            at_us,
+            text: text.into(),
+            picture: picture.map(|picture| ("gallery.png".into(), std::sync::Arc::new(picture))),
+        });
+    }
+    let target = Scripted(Target(Motherboard::default(), bemu_commands::commands::debugger(), HostSettings::default()), log);
+    let window: &mut dyn std::any::Any = gui.windows.get(ViewKey::of(View::CslLog));
+    window.downcast_mut::<super::csl_log::CslLogWindow>().expect("the log").select(&target.1, 8);
+    shoot(&mut gui, View::CslLog, "csl-log", &target);
+
+    // the cards that have a window of their own
+    #[cfg(feature = "ext-multiface")]
+    {
+        let mut mb = Motherboard::default();
+        mb.plug_expansion(Box::new(bemu_ext_multiface::multiface::Multiface2::with_bundled_rom()));
+        let target = Target(mb, bemu_commands::commands::debugger(), HostSettings::default());
+        shoot(&mut gui, View::Multiface, "multiface", &target);
+    }
+    #[cfg(any(feature = "ext-c4cpc", feature = "ext-picogx"))]
+    {
+        let card = std::path::PathBuf::from("card");
+        // one page of 16K
+        let mut cartridge = b"RIFF\x0c\x40\0\0AMS!cb00\0\x40\0\0".to_vec();
+        cartridge.resize(cartridge.len() + 0x4000, 0);
+        for (file, folder) in [("Burnin' Rubber.cpr", "Games"), ("Switchblade.cpr", "Games"), ("CRTC3 demo.cpr", "Demos"),
+            ("Burnin' Rubber.cpr", "_C4CPC/0"), ("CRTC3 demo.cpr", "_C4CPC/1"), ("Menu.cpr", "_C4CPC/F")] {
+            std::fs::create_dir_all(card.join(folder)).unwrap();
+            std::fs::write(card.join(folder).join(file), &cartridge).unwrap();
+        }
+        let plus = || MotherboardBuilder::default().set_model(CpcModel::Cpc6128Plus).build();
+        #[cfg(feature = "ext-c4cpc")]
+        {
+            let mut mb = plus();
+            mb.plug_cartridge_device(Box::new(bemu_ext_c4cpc::c4cpc::C4Cpc::open(&card).unwrap())).unwrap();
+            let target = Target(mb, bemu_commands::commands::debugger(), HostSettings::default());
+            shoot(&mut gui, View::C4Cpc, "c4cpc", &target);
+        }
+        #[cfg(feature = "ext-picogx")]
+        {
+            let mut mb = plus();
+            mb.plug_cartridge_device(Box::new(bemu_ext_picogx::picogx::PicoGx::open(&card).unwrap())).unwrap();
+            let target = Target(mb, bemu_commands::commands::debugger(), HostSettings::default());
+            shoot(&mut gui, View::PicoGx, "picogx", &target);
+        }
+    }
+
+    // the palette, a word typed
+    if wanted.as_ref().is_none_or(|wanted| wanted.contains("palette")) {
+        let mut own = Gui::new();
+        own.was_paused = true;
+        own.palette = Some(super::palette::Palette::searching("tape"));
+        let target = Target(Motherboard::default(), bemu_commands::commands::debugger(), HostSettings::default());
+        dump_window(&dir, "palette", &mut own, None, &target, [700.0, 560.0], std::time::Duration::ZERO);
+    }
 }
 
 /// The C4CPC's window, with the card `BEMU_C4CPC_CARD` (a folder with `_C4CPC/0` to `F`).

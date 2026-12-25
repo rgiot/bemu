@@ -90,6 +90,8 @@ pub struct Emulator {
     gamepad_error_reported: bool,
     /// Frames completed, see [`Self::frame_count`].
     frames: u64,
+    /// When the last frame started, as [`Env::now`] says it.
+    frame_started_ms: f64,
     /// Which frames to run at each refresh and sound report (`pacer_*`).
     pacer: Pacer,
     /// The page's clock (`performance.now()`), for the pacer.
@@ -160,6 +162,7 @@ impl Emulator {
             repeated: Vec::new(),
             gamepad_error_reported: false,
             frames: 0,
+            frame_started_ms: 0.0,
             pacer: Pacer::new(),
             clock: None,
             debugger: ui.is_none().then(bemu::commands::debugger),
@@ -1469,7 +1472,21 @@ impl Env for Emulator {
     }
 
     fn run_frame(&mut self, unseen: bool) -> Result<(), String> {
+        if self.ui.is_none() {
+            let result = if unseen { self.advance_frame_unseen() } else { self.advance_frame() };
+            return result.map_err(js_message);
+        }
+        let starts = self.now();
         let result = if unseen { self.advance_frame_unseen() } else { self.advance_frame() };
+        let ends = self.now();
+        if let Some(ui) = &mut self.ui {
+            ui.settings.frame_times.push(bemu::commands::FrameTime {
+                emulation_ms: (ends - starts) as f32,
+                turn_ms: (starts - self.frame_started_ms) as f32,
+                seen: !unseen,
+            });
+        }
+        self.frame_started_ms = starts;
         result.map_err(js_message)
     }
 

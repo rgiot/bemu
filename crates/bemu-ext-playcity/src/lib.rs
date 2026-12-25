@@ -375,7 +375,7 @@ impl PlayCity {
 
     /// The two AYs' sound, right then left, 0..1 each.
     pub fn levels(&self) -> [f32; 2] {
-        let mono = |ay: &Psg| ay.channel_levels().iter().sum::<f32>() / 3.0;
+        let mono = |ay: &Psg| ay.heard_levels().iter().sum::<f32>() / 3.0;
         [mono(&self.ays[0]), mono(&self.ays[1])]
     }
 }

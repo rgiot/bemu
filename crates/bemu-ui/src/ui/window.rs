@@ -231,6 +231,10 @@ pub(crate) fn new_window(view: View, copy: u8) -> Box<dyn ViewWindow> {
         View::States => Box::<super::states::StatesWindow>::default(),
         #[cfg(not(target_arch = "wasm32"))]
         View::Media => Box::<super::media::MediaWindow>::default(),
+        View::Keys => Box::<super::keys::KeysWindow>::default(),
+        View::Sound => Box::<super::sound::SoundWindow>::default(),
+        View::Expansions => Box::<super::expansions::ExpansionsWindow>::default(),
+        View::Performance => Box::<super::performance::PerformanceWindow>::default(),
         View::Events => Box::<super::events::EventsWindow>::default(),
         #[cfg(all(feature = "assembler", not(target_arch = "wasm32")))]
         View::Assembler => Box::<super::assembler::AssemblerWindow>::default(),

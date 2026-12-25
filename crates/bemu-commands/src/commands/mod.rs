@@ -28,7 +28,7 @@ mod shortcuts;
 
 pub use execute::{state, MACHINE_RAM_SIZES};
 pub use host::{
-    Arrange, DeviceFiles, HostRequest, HostSettings, MediaPaths, Recording, RestoreMode, Speed, Theme, TypingDelays, View,
+    Arrange, DeviceFiles, FrameTime, FrameTimes, HostRequest, HostSettings, MediaPaths, Recording, RestoreMode, Speed, Theme, TypingDelays, View,
     DEFAULT_DEBUG_PORT, RECENT_DISCS,
 };
 pub use shortcuts::{parse_chords, Chord, ChordKey, KeyPressed, Modifier, Press, Shortcuts, Taken};
