@@ -349,6 +349,8 @@ struct AudioOutput {
     ring: [[f64; RING_SIZE]; 2],
     integrated: [f64; 2],
     last_frame: [f64; 2],
+    /// What `last_frame` was mixed from: see [`Self::push_microsecond`].
+    mixed: ([f32; 3], [f32; 2], f32),
     dc_filter_r: f64,
     dc_blockers: [DcBlocker; 2],
     samples: Vec<f32>,
@@ -373,6 +375,7 @@ impl AudioOutput {
             ring: [[0.0; RING_SIZE]; 2],
             integrated: [0.0; 2],
             last_frame: [0.0; 2],
+            mixed: ([0.0; 3], [0.0; 2], 1.0),
             dc_filter_r,
             dc_blockers: Default::default(),
             samples: Vec::new(),
@@ -422,7 +425,25 @@ impl AudioOutput {
 
     /// Integrate one microsecond of `levels`, the AY's, plus `extra` (left, right), the sound
     /// cards' already mixed, the AY taking `gain` of the whole.
+    #[inline]
     fn push_microsecond(&mut self, levels: [f32; 3], extra: [f32; 2], gain: f32) {
+        // (they are the last ones' again on most microseconds)
+        if self.mixed != (levels, extra, gain) {
+            self.mixed = (levels, extra, gain);
+            self.mix_moved(levels, extra, gain);
+        }
+        self.phase += self.config.sample_rate;
+        if self.phase >= PSG_CLOCK_HZ {
+            self.phase -= PSG_CLOCK_HZ;
+            self.now += 1;
+            while self.now - self.emitted > KERNEL_HALF_TAPS {
+                self.emit();
+            }
+        }
+    }
+
+    /// The mix of the microsecond to come, where its inputs moved.
+    fn mix_moved(&mut self, levels: [f32; 3], extra: [f32; 2], gain: f32) {
         let mut frame = self.mix(levels);
         if gain != 1.0 || extra != [0.0; 2] {
             let gain = f64::from(gain);
@@ -439,14 +460,6 @@ impl AudioOutput {
         for channel in 0..self.config.nb_channels() {
             if frame[channel] != self.last_frame[channel] {
                 self.step_to(channel, frame[channel]);
-            }
-        }
-        self.phase += self.config.sample_rate;
-        if self.phase >= PSG_CLOCK_HZ {
-            self.phase -= PSG_CLOCK_HZ;
-            self.now += 1;
-            while self.now - self.emitted > KERNEL_HALF_TAPS {
-                self.emit();
             }
         }
     }

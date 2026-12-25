@@ -1125,8 +1125,13 @@ impl<M: MonitorModel, F: FullFrame> MonitorOf<M, F> {
         if row.len() == 1 {
             colours = [self.colour_painted(row[0], sync.vsync, false, pulse).0; 16];
         } else {
+            // (a pixel lasts several ticks in most modes)
+            let mut last = (row[skipped], self.colour_painted(row[skipped], sync.vsync, false, pulse).0);
             for (colour, &levels) in colours[..shown].iter_mut().zip(&row[skipped..]) {
-                *colour = self.colour_painted(levels, sync.vsync, false, pulse).0;
+                if !levels.same_bits(last.0) {
+                    last = (levels, self.colour_painted(levels, sync.vsync, false, pulse).0);
+                }
+                *colour = last.1;
             }
         }
         let at = (y * M::ACTIVE_PIXELS + from as usize) * 3;

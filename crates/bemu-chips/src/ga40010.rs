@@ -1258,17 +1258,47 @@ struct Given {
 /// The pen of the tick `tick` of the 8 of a byte given in `mode` (`None`: the border), as the
 /// short cuts first make it ([`Ga::shortcut_character`]).
 #[inline(always)]
-fn given_pen(byte: Option<u8>, mode: usize, tick: usize) -> u8 {
+const fn given_pen(byte: Option<u8>, mode: usize, tick: usize) -> u8 {
     let pen = match byte {
         // (a pixel lasts 4 ticks in modes 0 and 3, 2 in mode 1, 1 in mode 2: the shift
         // register moves once per pixel)
-        Some(byte) => PENS[mode][usize::from(byte << (tick >> MODE_SHIFTS[mode]))],
+        Some(byte) => PENS[mode][(byte << (tick >> MODE_SHIFTS[mode])) as usize],
         None => BORDER_PEN,
     };
     // (the colour's flip-flops take a pen every other tick in modes 0, 1 and 3: an ink
     // written inside a pixel of mode 0 is seen on its second half)
-    let inside = usize::from(mode != 2);
+    let inside = (mode != 2) as usize;
     pen | if tick & inside != 0 { SAME_PIXEL } else { 0 }
+}
+
+/// [`given_pen`] on the 8 ticks of each byte, and last of the border, in each mode.
+static GIVEN_PENS: [[[u8; 8]; 257]; 4] = {
+    let mut table = [[[0; 8]; 257]; 4];
+    let mut mode = 0;
+    while mode < 4 {
+        let mut byte = 0;
+        while byte <= 256 {
+            let mut tick = 0;
+            while tick < 8 {
+                let given = if byte < 256 { Some(byte as u8) } else { None };
+                table[mode][byte][tick] = given_pen(given, mode, tick);
+                tick += 1;
+            }
+            byte += 1;
+        }
+        mode += 1;
+    }
+    table
+};
+
+/// The pens of a character's two bytes in `mode`, a tick each ([`given_pen`]).
+#[inline(always)]
+fn given_pens(bytes: (Option<u8>, Option<u8>), mode: usize) -> [u8; 16] {
+    let of = |byte: Option<u8>| &GIVEN_PENS[mode][byte.map_or(256, usize::from)];
+    let mut pens = [0; 16];
+    pens[..8].copy_from_slice(of(bytes.0));
+    pens[8..].copy_from_slice(of(bytes.1));
+    pens
 }
 
 impl Given {
@@ -3507,10 +3537,7 @@ impl<V: GaKind> Ga<V> {
         if pens[before] == NO_PEN && pens[last] != NO_PEN {
             pens[before] = pens[last] | SAME_PIXEL;
         }
-        let mut given = [0; 16];
-        for (tick, slot) in given.iter_mut().enumerate() {
-            *slot = given_pen(if tick < 8 { bytes.0 } else { bytes.1 }, mode, tick & 7);
-        }
+        let mut given = given_pens(bytes, mode);
         if let Some(plus) = self.plus.get_mut() {
             plus.shortcut_character(permit, &mut given, start, beam);
         }
@@ -3532,9 +3559,7 @@ impl<V: GaKind> Ga<V> {
         if let Some(plus) = self.plus.get_mut() {
             let last = &mut self.characters.given[usize::from(self.characters.next.wrapping_sub(1)) & 3];
             last.under = bytes;
-            let pens = std::array::from_fn(|tick| {
-                given_pen(Some(if tick < 8 { bytes.0 } else { bytes.1 }), mode, tick & 7) & 15
-            });
+            let pens = given_pens((Some(bytes.0), Some(bytes.1)), mode).map(|pen| pen & 15);
             plus.video.shortcut_scrolled_to(permit, pens, 0);
         }
     }
@@ -3569,10 +3594,9 @@ impl<V: GaKind> Ga<V> {
         let (bytes, mode) = (given.bytes, usize::from(given.mode & 3));
         // (mode 2 has its pens a tick sooner)
         let start = usize::from(given.start) + 64 - usize::from(mode == 2);
-        for tick in 0..16 {
-            let (byte, again) = if tick < 8 { (bytes.0, halves.0) } else { (bytes.1, halves.1) };
-            if again {
-                self.characters.pens[(start + tick) & 63] = given_pen(byte, mode, tick & 7);
+        for (tick, pen) in given_pens(bytes, mode).into_iter().enumerate() {
+            if if tick < 8 { halves.0 } else { halves.1 } {
+                self.characters.pens[(start + tick) & 63] = pen;
             }
         }
     }
