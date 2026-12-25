@@ -42,9 +42,9 @@ UNIDOS := --nova $(TMP)/nova.bin --albireo $(TMP)/usb --rom 1=inner://unidos-nov
           --rom 7=inner://unidos --rom 14=inner://unitools --rom 15=inner://amsdos \
           --rom 27=inner://unidos-albireo --type 'cat\n' --type-at 8
 
-# one picture of HBL in three renderings, a screen of Shaker at two precisions (see below)
+# one picture of HBL in three renderings, another at the three precisions (see below)
 RENDERINGS := hbl-raw.png hbl-lcd.png hbl-ctm.png
-PRECISIONS := precision-ga.png precision-nop.png
+PRECISIONS := precision-ga.png precision-nop.png precision-auto.png
 
 SHOTS := hbl.webp amazing.jpg dsc4.jpg oc4-last.jpg ghostnop.jpg batman-dots.jpg stillrising.jpg \
          fromscratch.jpg camembert4.jpg madness.jpg rhino.jpg skoh.jpg dtc.jpg wcw.jpg \
@@ -103,28 +103,20 @@ hbl-lcd.png:
 hbl-ctm.png:
 	$(call band,ctm,crop=1440:380:0:340$(comma)scale=768:-2:flags=lanczos)
 
-# Test AR of Shaker, its first screen (validation/precision), stepped at each precision, raw: the whole screen,
-# and under it two details eight times their size, where the frames drawn on it say. The mode is
-# taken where an HSYNC of 2 usec ends, while a byte is in the Gate Array's shift register.
-# $(call precision,name,picture made)
-precision = mkdir -p $(TMP)/precision-$(1) && \
-       $(BEMU) --csl $(V)/precision/ar_crtc0.csl --precision $(1) --display raw --screenshot $(TMP)/precision-$(1) \
-       > $(TMP)/precision-$(1).log 2>&1 && \
-       $(FFMPEG) -i $(TMP)/precision-$(1)/BEMU_0_00AF.png -filter_complex "$(DETAILS)" $(2)
-LEFT  := 47:47:216:168
-RIGHT := 47:47:478:168
+# The same intro at 74 s, on a CRTC 1 and a Gate Array 40007, stepped at each precision
+# (doc/MANUAL.md, Precision), raw: the whole screen, and under it the part framed on it, six times
+# its size. Its three bars are where a mode is taken while a byte is in the Gate Array's shift
+# register.
 FRAME := t=2:color=white
-DETAILS := [0]split=3[all][l][r];\
- [l]crop=$(LEFT),scale=376:376:flags=neighbor,drawbox=$(FRAME)[left];\
- [r]crop=$(RIGHT),scale=376:376:flags=neighbor,drawbox=$(FRAME)[right];\
- [all]drawbox=x=214:y=166:w=51:h=51:$(FRAME),drawbox=x=476:y=166:w=51:h=51:$(FRAME),pad=768:928[page];\
- [page][left]overlay=0:552[one];[one][right]overlay=392:552
-precision-%.png: $(V)/precision/ar_crtc0.csl
-	$(call precision,$*,$@)
+DETAIL := [0]scale=768:544:flags=neighbor,split[all][part];\
+ [part]crop=128:88:460:142,scale=768:528:flags=neighbor,drawbox=$(FRAME)[part];\
+ [all]drawbox=x=458:y=140:w=132:h=92:$(FRAME),pad=768:1080[all];[all][part]overlay=0:552
+precision-%.png:
+	$(call run,$(HBLRUN) --crtc 1 --ga 40007 --precision $*,74,75,5,raw,$(TMP)/$@)
+	$(FFMPEG) -i $(TMP)/$@/frame_0000.png -filter_complex "$(DETAIL)" $@
 # What the README says of them: auto shows the picture of ga, nop another one.
 precisions-checked: $(PRECISIONS)
-	$(call precision,auto,$(TMP)/precision-auto.png)
-	cmp precision-ga.png $(TMP)/precision-auto.png
+	cmp precision-ga.png precision-auto.png
 	! cmp -s precision-ga.png precision-nop.png
 
 amazing.jpg:

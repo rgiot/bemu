@@ -82,7 +82,9 @@ do not at `auto`. The screens of Shaker that differ, all in its tests AR and BI,
 of `validation/demos`, 35 scripts have the picture of `ga` on every frame, those of the
 Onescreen Colonies of Vanity and (re)Wired on a 6128 Plus among them; Horny Bytes Lovers has it
 on all but 992 of its 6642 frames and Scroll Factory on all but 988 of 7922 (a pixel, or a
-column of one, on a few lines). A 6128 at the BASIC prompt takes 6.4 times fewer
+column of one, on a few lines). With a Gate Array 40007 more is lost: up to 182 pixels of a frame, on
+44 lines, in 1800 frames of Horny Bytes Lovers, and 128 in 996 of Overflow Preview's (`auto` has
+the picture of `ga` on all of them). A 6128 at the BASIC prompt takes 6.4 times fewer
 instructions of the host at `nop` than at `ga`, run a frame at a time; the four games of
 `validation/games`, played, 5.9 to 6.3 times; demos that write to the CRTC or the Gate Array on
 every line, 4.3 (Borderline, The Amazing Megademo) to 5.8 times (Horny Bytes Lovers); a 6128 Plus
