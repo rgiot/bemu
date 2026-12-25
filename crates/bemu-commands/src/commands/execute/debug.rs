@@ -692,7 +692,10 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
                 "Load a BASIC listing",
                 ArgKind::OpenFile(TEXT_FILES)
             );
-            let (_, bytes) = arg.bytes()?;
+            let (name, bytes) = arg.bytes()?;
+            if !open::is_text(&bytes) {
+                return open::load_amsdos(target, &name, &bytes, true);
+            }
             let (debugger, mb) = debugger(target)?;
             debugger
                 .api(
@@ -707,7 +710,10 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
         }
         "basic-put" => {
             let arg = arg!(command, "Put a BASIC listing in memory", ArgKind::OpenFile(TEXT_FILES));
-            let (_, bytes) = arg.bytes()?;
+            let (name, bytes) = arg.bytes()?;
+            if !open::is_text(&bytes) {
+                return open::load_amsdos(target, &name, &bytes, false);
+            }
             let (debugger, mb) = debugger(target)?;
             if !bemu_basic::basic_program::direct_mode(mb) {
                 return Err(CommandError::Invalid("BASIC is not at its prompt: a program is running".into()));

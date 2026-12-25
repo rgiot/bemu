@@ -28,6 +28,8 @@ mod script;
 mod basic_editor;
 #[cfg(all(feature = "assembler", not(target_arch = "wasm32")))]
 mod source_editor;
+#[cfg(all(feature = "assembler", not(target_arch = "wasm32")))]
+mod tabs;
 mod compare;
 mod find;
 mod csl_log;
@@ -434,6 +436,8 @@ impl Gui {
     /// What the windows asked of the others (`Windows::links`): the Memory or
     /// Disassembly window (the first, or a new one) at the address, open and in front.
     fn follow_links(&mut self) {
+        #[cfg(all(feature = "assembler", not(target_arch = "wasm32")))]
+        self.tabs_leaving();
         for link in std::mem::take(&mut self.windows.links) {
             let copy = if link.new {
                 match self.free_copy(link.view) {
@@ -450,11 +454,6 @@ impl Gui {
                 self.windows.get(key)
             };
             window.go_to(widgets::fmt::address(link.address));
-            #[cfg(all(feature = "assembler", not(target_arch = "wasm32")))]
-            self.same_server(key);
-            if link.new {
-                self.windows.use_now(key);
-            }
             self.open_copy(link.view, copy);
         }
     }
@@ -468,30 +467,46 @@ impl Gui {
         })
     }
 
-    /// The window for `file`: the one that has it, else one with no source of its own, else a new
-    /// one; the one used last when there are [`COPIES`].
+    /// The window for `file`: the one that has it, else one with a source nobody typed, else the
+    /// one used last.
     #[cfg(all(feature = "assembler", not(target_arch = "wasm32")))]
     fn window_for(&mut self, view: View, file: &std::path::Path) -> ViewKey {
-        if !view.info().copies {
-            return ViewKey::of(view);
-        }
-        if let Some((key, _)) = self.windows.sources(view).find(|(_, source)| source.is_of(file)) {
+        let has = |windows: &mut Windows, is: &dyn Fn(&source_editor::SourceEditor) -> bool| {
+            windows.sources(view).find(|(_, source)| is(source)).map(|(key, _)| key)
+        };
+        let known = has(&mut self.windows, &|source| source.is_of(file));
+        if let Some(key) = known.or_else(|| has(&mut self.windows, &|source| source.is_blank())) {
             return key;
         }
-        let blank = self.windows.sources(view).find(|(_, source)| source.file.is_none() && !source.changed);
-        let blank = blank.map(|(key, _)| key);
-        let free = || self.free_copy(view).map(|copy| ViewKey::copy(view, copy));
-        blank.or_else(free).unwrap_or_else(|| self.windows.used(view))
+        let used = self.windows.used(view);
+        let open = |key: &ViewKey| self.views.contains(key);
+        if open(&used) {
+            return used;
+        }
+        (0..COPIES).map(|copy| ViewKey::copy(view, copy)).find(open).unwrap_or(used)
     }
 
-    /// The language server chosen in a window is that of the others.
+    /// The language server chosen for a source is that of the others.
     #[cfg(all(feature = "assembler", not(target_arch = "wasm32")))]
-    fn same_server(&mut self, key: ViewKey) {
-        let chosen = self.windows.sources(key.view()).find_map(|(_, source)| source.server_program().map(ToOwned::to_owned));
-        if let (Some(program), Some(source)) = (chosen, self.windows.get(key).source()) {
-            if source.server_program().is_none() {
-                source.set_server(&program);
-            }
+    fn same_server(&mut self, view: View) {
+        let chosen = self.windows.sources(view).find_map(|(_, source)| source.server_program().map(ToOwned::to_owned));
+        let Some(program) = chosen else { return };
+        for (_, source) in self.windows.sources(view).filter(|(_, source)| source.server_program().is_none()) {
+            source.set_server(&program);
+        }
+    }
+
+    /// The tabs that asked for a window of their own have one.
+    #[cfg(all(feature = "assembler", not(target_arch = "wasm32")))]
+    fn tabs_leaving(&mut self) {
+        for view in [View::Assembler, View::Build, View::Script] {
+            // (all its windows open: the tab stays where it is)
+            let Some(copy) = self.free_copy(view) else { continue };
+            let Some(window) = self.windows.leaving(view) else { continue };
+            let key = ViewKey::copy(view, copy);
+            self.windows.put(key, window);
+            self.open(key);
+            self.windows.use_now(key);
         }
     }
 
@@ -688,13 +703,10 @@ impl Gui {
             #[cfg(all(feature = "assembler", not(target_arch = "wasm32")))]
             HostRequest::OpenSource { view, file, text, line } => {
                 let key = self.window_for(*view, file);
-                self.same_server(key);
                 self.open(key);
                 self.windows.use_now(key);
-                let window = self.windows.get(key);
-                if !window.source().is_some_and(|source| source.hold(file, text, *line)) {
-                    window.set_file(file, text.clone(), *line);
-                }
+                self.windows.get(key).open_file(file, text.clone(), *line);
+                self.same_server(*view);
                 true
             }
             #[cfg(all(feature = "assembler", not(target_arch = "wasm32")))]
@@ -1842,40 +1854,37 @@ mod tests {
         }
         assert_eq!([0x8000, 0x8001, 0x8002].map(|at| target.0.read_byte(at)), [0x3e, 0x12, 0xc9]);
         assert_eq!(target.1.symbols().address_of("here"), Some(0x8000));
-        let saved = gui.windows.get(key).save();
+        let saved = &gui.windows.get(key).save()["tabs"][0];
         assert_eq!((saved["file"].as_str(), saved["text"].as_str()), (Some("a.asm"), None));
     }
 
-    /// A source has its window, and a file one only; changes not saved are never lost.
+    /// A file is in one tab only, of any window; a tab may have a window of its own.
     #[cfg(all(feature = "assembler", not(target_arch = "wasm32")))]
     #[test]
-    fn a_source_has_its_window() {
+    fn a_source_is_open_once() {
         let mut gui = Gui::new();
-        let texts = |gui: &mut Gui, file: &str, text: &str| {
-            gui.handle(&HostRequest::OpenSource { view: View::Script, file: file.into(), text: text.into(), line: None });
-            gui.windows.sources(View::Script).map(|(_, source)| source.text.clone()).collect::<Vec<_>>()
+        let open = |gui: &mut Gui, file: &str| {
+            let text = file.replace(".csl", "");
+            gui.handle(&HostRequest::OpenSource { view: View::Script, file: file.into(), text, line: None });
+            gui.windows.sources(View::Script).map(|(key, source)| (key.copy_number(), source.text.clone())).collect::<Vec<_>>()
         };
-        assert_eq!(texts(&mut gui, "a.csl", "reset"), ["reset"]);
-        assert_eq!(texts(&mut gui, "b.csl", "wait 1"), ["reset", "wait 1"]);
-        assert_eq!(texts(&mut gui, "a.csl", "wait 2"), ["wait 2", "wait 1"]);
-        let (a, b) = (ViewKey::of(View::Script), ViewKey::copy(View::Script, 1));
-        assert!(gui.views.contains(&a) && gui.views.contains(&b));
-        assert_eq!(gui.windows.title(b), "b.csl - CSL script");
-        // what is saved is the window used last
-        assert_eq!(gui.windows.used(View::Script), a);
-        gui.windows.use_now(b);
-        gui.handle(&HostRequest::SaveFrom { view: View::Script, id: "csl-save", file: "c.csl".into() });
-        assert_eq!(gui.files.last().map(|(file, data)| (file.as_str(), data.as_slice())), Some(("c.csl", &b"wait 1"[..])));
-        // changed and closed: neither taken for another file, nor written over by its own
-        gui.windows.get(a).source().unwrap().changed = true;
-        gui.close(a);
-        assert_eq!(texts(&mut gui, "d.csl", "x"), ["wait 2", "wait 1", "x"]);
-        assert_eq!(texts(&mut gui, "a.csl", "y"), ["wait 2", "wait 1", "x"]);
-        // all of them used: the last one asks, if it has changes
-        for n in 3..COPIES {
-            texts(&mut gui, &format!("{n}.csl"), "z");
-        }
-        assert_eq!(texts(&mut gui, "last.csl", "end").len(), usize::from(COPIES));
+        let is = |sources: &[(u8, String)], expected: &[(u8, &str)]| {
+            assert_eq!(sources.iter().map(|(copy, text)| (*copy, text.as_str())).collect::<Vec<_>>(), expected);
+        };
+        is(&open(&mut gui, "a.csl"), &[(0, "a")]);
+        is(&open(&mut gui, "b.csl"), &[(0, "a"), (0, "b")]);
+        let (first, second) = (ViewKey::of(View::Script), ViewKey::copy(View::Script, 1));
+        assert_eq!(gui.windows.title(first), "b.csl - CSL script");
+        let mut own = window::new_window(View::Script, 1);
+        own.open_file("c.csl".as_ref(), "c".into(), None);
+        gui.windows.put(second, own);
+        gui.open(second);
+        // opened again where it is, the others in the window used last
+        is(&open(&mut gui, "c.csl"), &[(0, "a"), (0, "b"), (1, "c")]);
+        is(&open(&mut gui, "d.csl"), &[(0, "a"), (0, "b"), (1, "c"), (1, "d")]);
+        gui.windows.use_now(first);
+        gui.handle(&HostRequest::SaveFrom { view: View::Script, id: "csl-save", file: "e.csl".into() });
+        assert_eq!(gui.files.last().map(|(file, data)| (file.as_str(), data.as_slice())), Some(("e.csl", &b"b"[..])));
     }
 
     /// The Keyboard shortcuts window takes the next chord, whatever command has it.

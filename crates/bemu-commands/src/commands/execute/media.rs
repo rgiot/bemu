@@ -212,7 +212,7 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
         }
         "basic-open" => {
             let arg = arg!(command, "A BASIC listing", ArgKind::OpenFile(open::LISTINGS));
-            open_source(target, View::BasicEditor, arg)
+            open::open_listing(target, arg)
         }
         "basic-save" => {
             let arg = arg!(command, "Save the listing", ArgKind::SaveFile(open::LISTINGS, "listing.bas"));

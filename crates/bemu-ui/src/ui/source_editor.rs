@@ -53,8 +53,12 @@ pub struct SourceEditor {
     ask: Option<usize>,
     /// Where the cursor was, in characters.
     completed_at: usize,
-    /// Another window is asked for, for a source with no file yet.
+    /// Another tab is asked for, for a source with no file yet.
     pub another: bool,
+    /// Its "Save as…" was clicked: the file being asked is for it.
+    pub saving: bool,
+    /// The other sources are to be written.
+    pub save_others: bool,
     waiting: Option<Opened>,
     answered: Option<Opened>,
 }
@@ -111,6 +115,8 @@ impl SourceEditor {
             ask: None,
             completed_at: 0,
             another: false,
+            saving: false,
+            save_others: false,
             waiting: None,
             answered: None,
         }
@@ -128,8 +134,17 @@ impl SourceEditor {
         self.file.as_ref().is_some_and(same)
     }
 
+    /// Whether another source may take its place.
+    pub fn is_blank(&self) -> bool {
+        self.file.is_none() && !self.changed
+    }
+
+    pub fn warn(&mut self, why: String) {
+        self.trouble = Some(why);
+    }
+
     pub fn new_button(&mut self, ui: &mut egui::Ui) {
-        self.another |= ui.button("New").on_hover_text("Another window, for a source of its own").clicked();
+        self.another |= ui.button("New").on_hover_text("Another tab, for a source with no file yet").clicked();
     }
 
     /// Whether the source `text` of `file` has to wait: this one has changes that no file has, what

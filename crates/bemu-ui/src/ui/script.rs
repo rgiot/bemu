@@ -5,12 +5,12 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use bemu_commands::commands::{Arg, CommandBus, CommandTarget, View};
+use bemu_commands::commands::{Arg, CommandBus, CommandTarget};
 use bemu_commands::csl_runner;
 use bemu_commands::language_server::Language;
 
-use super::code_views::Link;
 use super::source_editor::{self, SourceEditor};
+use super::tabs::Document;
 use super::widgets;
 use super::window::{Cx, ViewWindow, VirtualInput};
 
@@ -65,7 +65,7 @@ impl ScriptWindow {
             {
                 self.source.write();
             }
-            widgets::command_button(ui, target, bus, "csl-save", "Save as…");
+            self.source.saving |= widgets::command_button(ui, target, bus, "csl-save", "Save as…").clicked();
             ui.separator();
             let running = target.csl_running();
             let ready = !running && !self.source.text.trim().is_empty();
@@ -124,12 +124,11 @@ impl ScriptWindow {
     }
 }
 
+impl Document for ScriptWindow {}
+
 impl ViewWindow for ScriptWindow {
     fn ui(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {
-        let (target, bus, links) = cx.parts();
-        if std::mem::take(&mut self.source.another) {
-            links.push(Link { view: View::Script, address: 0, new: true });
-        }
+        let (target, bus, _) = cx.parts();
         if let Some((file, text, line)) = self.source.opened() {
             self.set_file(&file, text, line);
         }

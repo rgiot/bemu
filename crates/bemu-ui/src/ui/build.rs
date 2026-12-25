@@ -6,12 +6,12 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use bemu_commands::builder::{place, Bndbuild, Job, List, Target};
-use bemu_commands::commands::{Arg, CommandBus, CommandTarget, View};
+use bemu_commands::commands::{Arg, CommandBus, CommandTarget};
 use bemu_commands::cpclib_tools::Tool;
 use bemu_commands::language_server::{Language, Rule};
 
-use super::code_views::Link;
 use super::source_editor::{self, SourceEditor};
+use super::tabs::Document;
 use super::widgets;
 use super::window::{Cx, ViewWindow, VirtualInput};
 
@@ -241,7 +241,7 @@ impl BuildWindow {
             {
                 self.source.write();
             }
-            widgets::command_button(ui, target, bus, "build-project-save", "Save as…");
+            self.source.saving |= widgets::command_button(ui, target, bus, "build-project-save", "Save as…").clicked();
             ui.separator();
             ui.label("Target");
             let shown = if self.target.is_empty() { "Default" } else { &self.target };
@@ -318,12 +318,15 @@ impl BuildWindow {
     }
 }
 
+impl Document for BuildWindow {
+    fn hidden(&mut self, bus: &mut CommandBus) {
+        self.follow(bus);
+    }
+}
+
 impl ViewWindow for BuildWindow {
     fn ui(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {
-        let (target, bus, links) = cx.parts();
-        if std::mem::take(&mut self.source.another) {
-            links.push(Link { view: View::Build, address: 0, new: true });
-        }
+        let (target, bus, _) = cx.parts();
         if let Some((file, text, line)) = self.source.opened() {
             self.set_file(&file, text, line);
         }

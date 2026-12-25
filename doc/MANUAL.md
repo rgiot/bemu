@@ -250,7 +250,7 @@ The window (the default, with the winit frontend) has a menu bar with every comm
 emulator, from `doc/menu-ui.csv` (the menu specification, compiled into the binary by
 `build.rs`): media, debugger, machine, sound, video, tools. Right Alt+P opens the command
 palette: type a few letters of a command (`crtc 1`, `flip b`, `snapshot`), Enter runs it. A
-command that needs something asks it (an address, a value, a file in the system's own file dialog: a system without one, or a build without the `native-dialogs` feature, has a small file browser instead). Files dropped on the window open as File > Open file does. A source opens in its window of the Code menu: `.asm`, `.z80`, `.a80`, `.s` and `.i` in Assembler, `.yml`, `.yaml`, `.bnd` and `.build` in Build, `.csl` in CSL script (File > Load CSL plays it at once), `.bas` and `.asc` listings in BASIC program, put in memory in place of the program there. Each file has a window of its own, 8 of each kind at most (the BASIC program has one: the CPC's memory has one program). A source with changes not saved is never replaced without a question.
+command that needs something asks it (an address, a value, a file in the system's own file dialog: a system without one, or a build without the `native-dialogs` feature, has a small file browser instead). Files dropped on the window open as File > Open file does. A source opens in its window of the Code menu: `.asm`, `.z80`, `.a80`, `.s` and `.i` in Assembler, `.yml`, `.yaml`, `.bnd` and `.build` in Build, `.csl` in CSL script (File > Load CSL plays it at once), `.bas` and `.asc` listings in BASIC program, put in memory in place of the program there. Each file has a tab of its own in its window, as many as wanted (the BASIC program has none: the CPC's memory has one program). A `.txt` is typed on the CPC keyboard. A file with an AMSDOS header is a CPC's, whatever its extension: a tokenised `.bas` is loaded, and run if File > Autorun says so. A source with changes not saved is never replaced without a question.
 `--no-menu` hides the menu bar (Tools > Show menu bar, or the palette, shows it again).
 
 Each window is one of the system's own (in the page: drawn over the picture). Its Dock button puts
@@ -515,8 +515,10 @@ not played, the line in error is shown. "Stop" ends it. What it plays is told un
 instruction, and "Log" opens the CSL log, with its screenshots. The line it plays is over a background in
 the script.
 
-In these three windows "New" opens another one, for a source with no file yet; a window's title has its file's
-name, with a `*` when it has changes not saved. A file opened again is shown in the window it has.
+These three windows have a tab for each file open, with a `*` when it has changes not saved. "New" makes one
+for a source with no file yet, "Own window" puts the tab shown in a window of its own (8 of them at most), to see
+two files side by side. A file opened again is shown where it is. "Assemble" and "Run" write the other sources
+changed first: the one assembled may include them.
 
 The BASIC program window (Code > BASIC program, desktop only) has the program in the machine's memory
 as text, and the two are kept the same. What is typed there goes in memory at each letter, as long as every
