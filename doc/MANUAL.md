@@ -168,6 +168,11 @@ cargo run --release -- --cart sonic.cpr
 cargo run --release -- --model 6128plus --dsk demo.dsk   # f1 for BASIC, then RUN"
 ```
 
+A cartridge of more than 512K, which no Amstrad machine knows, works as in ACE-DL: it is in slots of
+512K, and reading one of the last bytes of page 0 (`&3FFF` for the first slot, `&3FFE` for the
+second, and so on) puts another slot there, with its own page 0. A `.cpr` holds 100 pages (1.6 MB);
+an `.xpr`, ACE-DL's extended format, more. A reset goes back to the first slot.
+
 What the ASIC adds is emulated: the lock (the sequence on `&BCxx`), RMR2 (`&7Fxx`, `&A0-&BF`:
 the cartridge page of the lower ROM, where it is, the register page at `&4000`), the cartridge
 pages at `&C000` (`&DFxx`, `&80-&9F`), the 32 colours of 4096, the 16 sprites, the soft scroll
@@ -217,7 +222,7 @@ cargo run --release -- --dsk validation/Benediction/bnd4_package.dsk --autorun
 
 ### Tapes
 
-`--cdt` (or File > Tape > Insert) puts a CDT/TZX tape in the deck, rewound, PLAY down: it runs
+`--cdt` (or File > Tape > Insert) puts a tape (CDT/TZX, or WAV/VOC) in the deck, rewound, PLAY down: it runs
 when the CPC starts the motor. Debug > Chips > Tape is the deck. Its keys are rewind, PLAY, STOP,
 eject and record. PLAY stays lit while it is down: a stop block or the tape's end pops it up, as on
 the real deck. The line under the keys says what the deck does (PLAY down and the motor on: the
@@ -228,6 +233,11 @@ the head is lit, and a click on another winds the tape to its start.
 The deck's motor takes 1.5 s, once the CPC closes its relay, to move the tape, which stays still
 until then. The 464's firmware starts the motor and waits some 2.6 s before it listens, so a tape
 with little silence before its first block (Sugarlumps) loads all the same.
+
+A real cassette can be loaded from a recording of its sound: a WAV file (PCM, any rate, mono or
+stereo) or a VOC file. Record at 44.1 kHz or more, loud but not clipped, and save it uncompressed:
+an MP3 moves the edges a loader measures. Of two channels, the one with the most sound is read. Its
+"blocks", for the Previous and Next block keys, are the sounds between two silences.
 
 On a 464 or a 464 Plus the tape is heard on the speaker while it runs, under the music: its deck's
 preamplifier is wired to it, so a loader that plays music (Breaking Baud) is heard with the tape.
@@ -915,6 +925,110 @@ files, up to 1.5 MB, a program choosing its block of 512K. What a program saves 
 Not emulated: the `.dsk` and `.cro` files, which are not listed, and the return to the menu when the
 machine is reset. Snapshots and Debug > Step back are as with the C4CPC.
 
+## X-MEM and X-MASS
+
+ACME's two cards for the expansion port. Machine > Expansions has both.
+
+The X-MEM is 512K of RAM (the machine has 576K with it) and 512K of flash memory that holds 32 ROMs of 16K.
+`--xmem FILE` plugs one: the file (512K) keeps its flash, and is made when the flash is first written; a ROM
+is not one, it goes in the flash by the window below. The CPC
+sees the ROM of each number, but 7, which stays the machine's own AMSDOS, and 0, its BASIC. Machine >
+Expansions > X-MEM > Window lists the ROMs, loads and erases them, and has the card's switches:
+
+- Boot from the X-MEM (`--xmem-switches boot`): the firmware in the place 7 and the BASIC in the place 0
+  take the place of the machine's. A file of 32K loaded in the place 7, as the card's firmware is, fills both.
+- Flash can be written (`free`): a program of the CPC can write it, as the `|FLASH,"FILE.ROM",5` of the
+  card's own firmware does.
+- Hide its ROMs (`hidden`): the CPC sees none of them, to start one that a ROM stops.
+
+Loading a snapshot puts the switches back as they were, but leaves the flash as its file has it: a ROM
+put there since is not lost. The Dandanator's romset, the Nova's memory and the Booster's files stay in the
+same way.
+
+The X-MASS is an IDE disc at the SYMBiFACE II's addresses (`&FD06`-`&FD0F`), which UniDOS, CubeMDOS and
+JarvisOS know. `--xmass FILE` plugs one: the file is the disc, 512 MB or as long as the file when it is
+longer. It is a raw image, which grows as sectors are written, and which a computer can mount. A new one
+is empty: the DOS of the CPC formats it, or a computer makes the image, with an MBR and a FAT16
+partition.
+
+```sh
+cargo run --release -- --xmem xmem.rom --xmem-switches boot,free --xmass disc.img
+```
+
+SymbOS runs from the X-MASS, on an image of a FAT disc with a partition table. bemu does not come with
+the cards' own software.
+
+## SymbOS
+
+Machine > ROMs > SymbOS starts SymbOS 4.0 with the hardware chosen: an M4, an X-MASS, an Albireo, two of them
+(a USB key, and a USB mouse), an X-MASS with that mouse, or a floppy disc. Each takes out the other cards
+SymbOS could read, plugs its own and a Nova for the time (an M4 has it), gives the CPC 576K, restarts it and
+types `|SYM`. The disc is bemu's: SymbOS's files, downloaded from symbos.de the first time (24 MB), are kept in the
+folder `symbos` beside bemu's preferences, as a folder for the M4, a 500 MB image for the X-MASS and the Albireo, a DSK
+for drive A. The files of your own cards are not touched. "Plugged" puts the ROMs in, or takes them out, and
+leaves the cards as they are.
+
+The ROMs are the preview of 4 March 2025, the first that reads a disc on an Albireo. SymbOS reads and writes
+sectors: on an Albireo whose key is a folder it reads all, but saves nothing, and bemu says so; give it the
+image of a FAT disc to save files. The cartridge for the CPC Plus is the release of 31 January 2025.
+
+## FutureOS
+
+Machine > ROMs > FutureOS starts FutureOS (system .8, by Dr. Stefan W. Stumpferl), on a CPC 6128 or a CPC Plus. It
+needs no mass storage. Its set-ups are a Nova, for the time, with its applications on a disc in drive A; the same with
+a USB mouse on an Albireo; the same with a PlayCity and a Digiblaster; or an M4, its files on the SD card. `|OS`
+starts it; SPACE, A, then D lists the disc. On the M4, H opens the shell of its card, which D lists. The ROMs are in
+English, French or Spanish as those of the CPC.
+
+FutureOS is free for non commercial use, all rights reserved: bemu does not come with it, but downloads it from
+[its author's site](https://futureos.cpcwiki.de) the first time, in the folder `futureos` beside bemu's preferences.
+Delete that folder, and its archives in `downloads`, to have a newer version.
+
+## impDOS
+
+Machine > ROMs > impDOS starts impDOS (by AsT of iMPACT), a DOS for the X-MASS with folders and long discs: alone, with
+an Albireo or with an M4 beside it, whose files its manager SYSco (`|SYS`) copies. The disc is bemu's, a file in the
+folder `impdos` beside bemu's preferences, formatted the first time. Its ROMs go in slots 3 and 4, in place of
+SymbOS's, and not with UniDOS. They too are downloaded from [its author's site](https://impdos.wikidot.com).
+
+## Gotek
+
+A Gotek is a floppy drive emulator that fits in place of a disc drive and reads disc images from a
+USB key. It is a kind of drive, for A, for B or for both: File > Drive A > Kind > Gotek, then
+File > Drive A > Gotek > USB key folder… for its key (choosing the key makes the drive a Gotek too). The
+key is a folder, or a file with USB key image…: the image of a FAT disc, such as a real key copied sector
+by sector. On the command line, `--gotek KEY` is for drive A and `--gotek-b KEY` for drive B, a folder or an
+image. A key is in one of them at a time; a drive that was a Gotek finds its key again when it is
+one again. It works as one with the HxC firmware:
+
+- Next disc and Previous disc are its two buttons, First slot is both together. File > Drive A >
+  Gotek > Window has them, the three digits, and a browser of the key: a click shows any image of it.
+- With `HXCSDFE.CFG` on the key, the images are those of its slots. The HxC manager fills them from the
+  CPC. Its ROM comes with bemu (version 5.1, by NoRecess): `--hxc`, or Machine > ROMs > HxC manager,
+  puts it in slot 9 (5 on a 464). After a reset, `|HXC` starts it (`|HXC,1` for drive B). It
+  browses the key, puts images in slots, saves them, and offers to make `HXCSDFE.CFG` on a new key. H
+  shows its keys. The slot chosen last is shown again at the next start.
+- The slot 0 is `AUTOBOOT.HFE`, if the key has one: the same manager as a disc (`RUN"HXC`), found with
+  the ROM in [its archive](https://www.norecess464.com/productions/hxc-manager-v4/index.html).
+- Without `HXCSDFE.CFG`, the images are the files `DSKA0000*` to `DSKA0999*`, or else the DSK and HFE at the
+  top of the key, by name.
+
+```sh
+cargo run --release -- --hxc --gotek FOLDER --gotek-b key.img
+```
+
+What the CPC writes on a disc goes to its image on the key, whatever "Save discs automatically" says:
+when the motor stops, and before another disc is shown. A disc inserted in that drive by File > Drive
+takes the place of the Gotek's until a button is pressed, and is not written on the key. A `--dsk` for a
+drive that has a key is left out. An image that cannot be written (a read-only file) is said in the window.
+
+A program of the CPC reads the sectors of the key itself by the firmware's "direct access" (the
+cylinder 255), as the manager does. In an image, it may write any of them. Those of a folder are made up
+from its files: what it writes in a file goes to the file, which cannot grow; a file it adds at the top of the key is added to the folder when it leaves the direct access; what else it
+writes in the FAT or a folder is lost then. Snapshots do not keep which
+disc the Gotek shows, and Debug > Step back does not work with it. Not emulated: FlashFloppy's own
+browsing of folders with the buttons, and its files `FF.CFG` and `IMG.CFG`.
+
 ## Multiface II
 
 Romantic Robot's Multiface II comes with its 1986 ROM: `--multiface2`, or Machine > Expansions >
@@ -988,10 +1102,15 @@ a direction bit low (0 up, 1 down, 2 left, 3 right) for 1/300 s, the time betwee
 interrupts, as the real one does. A faster move than 12 steps ahead is cut short. Its buttons
 are bits 4 (left), 5 (right) and 6 (middle), low when held; bit 7 stays the keyboard's DEL.
 
-With either mouse plugged, a click on the CPC's screen captures the host's pointer: it is
+An Albireo has a USB port, where a mouse goes (`--albireo-mouse`, or Machine > Expansions > Albireo >
+USB mouse; it plugs the Albireo when it is not): SymbOS uses it. One board does a mouse or a key, not both:
+the folder or the image, if there is one, is then on a second Albireo at &FE40, which UniDOS knows, and the
+mouse on the first at &FE80, where SymbOS looks for it. SymbOS reads the key there.
+
+With one of these mice plugged, a click on the CPC's screen captures the host's pointer: it is
 hidden and held in the window, and the mouse's own moves go to the CPC's, however far it goes
 (the click itself is not the CPC's). Ctrl+left Alt gives the pointer back, as does leaving the
-window or unplugging the mouse. The Gunstick aims where the pointer is: it does not capture it.
+window or unplugging the mouse. The status bar says which of the two to do. The Gunstick aims where the pointer is: it does not capture it.
 
 A Gunstick, MHT's light gun (`--gunstick`, or Machine > Joystick > Gunstick), also takes
 joystick 1's place: it aims where the host's mouse points on the CPC's screen, and the left

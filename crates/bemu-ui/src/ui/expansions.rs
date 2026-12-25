@@ -25,8 +25,14 @@ fn facts(mb: &Motherboard, name: &str) -> Option<Facts> {
     match name {
         #[cfg(feature = "ext-albireo")]
         "Albireo" => {
-            port?.device::<bemu_ext_albireo::ch376::Albireo>()?;
-            Some(vec![("Ports", "&FE80, &FE81".into())])
+            let card = port?.device::<bemu_ext_albireo::ch376::Albireo>()?;
+            let (first, second) = ("&FE80, &FE81", "&FE40, &FE41");
+            Some(match (card.has_mouse(), card.has_volume()) {
+                (true, true) => vec![("USB mouse", first.into()), ("Key or card", second.into())],
+                (true, false) => vec![("USB mouse", first.into())],
+                (false, true) => vec![("Key or card", first.into())],
+                (false, false) => vec![("Empty", first.into())],
+            })
         }
         #[cfg(feature = "ext-nova")]
         "Nova" => {
@@ -87,6 +93,24 @@ fn facts(mb: &Motherboard, name: &str) -> Option<Facts> {
             };
             Some(vec![("Model", model.into()), ("Ports", "&FF00 to &FF27".into())])
         }
+        #[cfg(feature = "ext-xmem")]
+        "X-MEM" => {
+            let card = port?.device::<bemu_ext_xmem::xmem::XMem>()?;
+            // (an erased ROM is all &FF)
+            let roms = (0..32).filter(|&place| card.rom(place).iter().any(|byte| *byte != 0xff)).count();
+            let switches = card.switches();
+            Some(vec![
+                ("ROMs", format!("{roms} of 32")),
+                ("Its firmware starts", on(switches.boot).into()),
+                ("Can be written", on(switches.writable).into()),
+                ("Seen by the CPC", on(switches.readable).into()),
+            ])
+        }
+        #[cfg(feature = "ext-xmem")]
+        "X-MASS" => {
+            let card = port?.device::<bemu_ext_xmem::xmass::XMass>()?;
+            Some(vec![("Disc", card.path().display().to_string()), ("Size", format!("{} MB", card.sectors() / 2048))])
+        }
         #[cfg(feature = "ext-c4cpc")]
         "C4CPC" => {
             let card = mb.cartridge_device::<bemu_ext_c4cpc::c4cpc::C4Cpc>()?;
@@ -135,6 +159,7 @@ fn window(name: &str) -> Option<View> {
         "Printer" => View::Printer,
         "PlayCity" => View::PlayCity,
         "C4CPC" => View::C4Cpc,
+        "X-MEM" => View::XMem,
         "PicoGX" => View::PicoGx,
         "Multiface II" => View::Multiface,
         _ => return None,
@@ -219,9 +244,9 @@ mod test {
     fn the_windows_are_the_menus() {
         let names: Vec<&str> = machine::groups("Expansions").iter().map(|(name, _)| *name).collect();
         for name in ["Printer", "PlayCity", "C4CPC", "PicoGX", "Multiface II", "Kempston mouse", "M4", "Booster",
-            "Dandanator", "Willy", "Nova", "Albireo", "Digiblaster"] {
+            "Dandanator", "Willy", "Nova", "Albireo", "Digiblaster", "X-MEM", "X-MASS"] {
             assert!(names.contains(&name), "{name}");
         }
-        assert!(names.len() == 14, "a card with no facts: {names:?}");
+        assert!(names.len() == 16, "a card with no facts: {names:?}");
     }
 }

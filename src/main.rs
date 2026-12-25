@@ -286,18 +286,23 @@ fn main() {
         eprintln!("{sd}: the M4 board's SD card");
     }
     #[cfg(not(feature = "ext-albireo"))]
-    if args.albireo.is_some() {
+    if args.albireo.is_some() || args.albireo_mouse {
         without_feature("--albireo", "albireo");
     }
     #[cfg(feature = "ext-albireo")]
-    if let Some(image) = &args.albireo {
+    if args.albireo.is_some() || args.albireo_mouse {
         if args.m4.is_some() {
             panic!("--albireo and --m4: both decode &FExx, plug one");
         }
-        let board = bemu::ch376::Albireo::open(std::path::Path::new(image))
-            .unwrap_or_else(|e| panic!("--albireo: {e}"));
+        let mut board = match &args.albireo {
+            Some(image) => {
+                eprintln!("{image}: the Albireo's USB key");
+                bemu::ch376::Albireo::open(std::path::Path::new(image)).unwrap_or_else(|e| panic!("--albireo: {e}"))
+            }
+            None => bemu::ch376::Albireo::new(None),
+        };
+        board.plug_mouse(args.albireo_mouse);
         motherboard.plug_expansion(Box::new(board));
-        eprintln!("{image}: the Albireo's USB key");
     }
     #[cfg(not(feature = "ext-multiface"))]
     if args.multiface2.is_some() {
@@ -324,6 +329,29 @@ fn main() {
             bemu::nova::Nova::new(Some(file.into())).unwrap_or_else(|e| panic!("--nova: {e}"));
         motherboard.plug_expansion(Box::new(nova));
         eprintln!("{file}: the Nova's NVRAM");
+    }
+    #[cfg(not(feature = "ext-xmem"))]
+    if args.xmem.is_some() || args.xmass.is_some() {
+        without_feature("--xmem and --xmass", "xmem");
+    }
+    #[cfg(feature = "ext-xmem")]
+    if let Some(file) = &args.xmem {
+        let switch = |name: &str| args.xmem_switches.iter().any(|switch| switch == name);
+        let switches =
+            bemu::xmem::Switches { boot: switch("boot"), writable: switch("free"), readable: !switch("hidden") };
+        let xmem = bemu::xmem::XMem::new(Some(file.into()), switches).unwrap_or_else(|e| panic!("--xmem: {e}"));
+        motherboard.plug_expansion(Box::new(xmem));
+        if motherboard.total_ram_kb() < 576 {
+            motherboard.set_total_ram_kb(Some(576)).unwrap_or_else(|e| panic!("--xmem: {e}"));
+        }
+        motherboard.restart();
+        eprintln!("{file}: the X-MEM's flash");
+    }
+    #[cfg(feature = "ext-xmem")]
+    if let Some(file) = &args.xmass {
+        let xmass = bemu::xmass::XMass::open(std::path::Path::new(file)).unwrap_or_else(|e| panic!("--xmass: {e}"));
+        eprintln!("{file}: the X-MASS's disc, {} MB", xmass.sectors() / 2048);
+        motherboard.plug_expansion(Box::new(xmass));
     }
     #[cfg(not(feature = "ext-booster"))]
     if args.booster().is_some() {
@@ -500,9 +528,23 @@ fn main() {
         motherboard.set_disc_file(FdcDrive::A, args.dsk_a.clone());
         motherboard.set_disc_file(FdcDrive::B, args.dsk_b.clone());
     }
+    for (drive, key) in [(FdcDrive::A, &args.gotek), (FdcDrive::B, &args.gotek_b)] {
+        let Some(key) = key else { continue };
+        #[cfg(not(feature = "ext-gotek"))]
+        {
+            let _ = (drive, key);
+            without_feature("--gotek", "gotek");
+        }
+        #[cfg(feature = "ext-gotek")]
+        {
+            bemu::gotek::plug(motherboard.fdc_mut(), drive, std::path::Path::new(key))
+                .unwrap_or_else(|e| panic!("--gotek {e}"));
+            eprintln!("drive {drive:?} is a Gotek: {key}");
+        }
+    }
     if let Some(path) = &args.cdt {
         let bytes = std::fs::read(path).unwrap_or_else(|e| panic!("{path}: {e}"));
-        let tape = bemu::tape::Tape::from_cdt(&bytes).unwrap_or_else(|e| panic!("{path}: {e}"));
+        let tape = bemu::tape::Tape::from_bytes(&bytes).unwrap_or_else(|e| panic!("{path}: {e}"));
         for note in &tape.notes {
             eprintln!("{path}: {note}");
         }
@@ -961,7 +1003,7 @@ impl Reloader {
                 watch::Kind::Cdt => {
                     let tape = std::fs::read(path)
                         .map_err(|e| e.to_string())
-                        .and_then(|bytes| bemu::tape::Tape::from_cdt(&bytes));
+                        .and_then(|bytes| bemu::tape::Tape::from_bytes(&bytes));
                     match tape {
                         Ok(tape) => {
                             motherboard.insert_tape(Some(tape));
@@ -1265,6 +1307,7 @@ fn run_debug_server(
     let mut deadline = std::time::Instant::now();
     while !stop_requested() && !server.quit_requested() {
         server.poll_with(motherboard, Some(&*monitor));
+        motherboard.take_notices().iter().for_each(|notice| eprintln!("{notice}"));
         // Debug > Step back, /api/step_back: the machine run again from its checkpoint
         bemu::frame::step_back(server, motherboard, &mut *monitor);
         if server.paused() {

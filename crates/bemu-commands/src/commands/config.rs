@@ -87,6 +87,12 @@ const DEVICES: &str = "devices";
 
 const PRINTER_CHARSET: &str = "printer-charset-";
 
+/// The drives as `devices.gotek` names them, and the commands of their Goteks' USB keys.
+const GOTEKS: [(&str, &str, &str); 2] = [
+    ("driveA", "drive-a-gotek-key", "drive-a-gotek-key-remove"),
+    ("driveB", "drive-b-gotek-key", "drive-b-gotek-key-remove"),
+];
+
 /// What the cards that need a file are plugged with, and the upper ROMs fitted by name: the
 /// files' paths, the jumpers. A card that is not plugged is left out.
 fn save_devices(target: &dyn CommandTarget) -> serde_json::Map<String, Value> {
@@ -174,6 +180,29 @@ fn save_devices(target: &dyn CommandTarget) -> serde_json::Map<String, Value> {
     }
     if let (true, Some(card)) = (plugged("expansion-picogx-toggle"), &files.picogx) {
         devices.insert("picogx".to_owned(), json!(path(card)));
+    }
+    if let (true, Some(flash)) = (plugged("expansion-xmem-toggle"), &files.xmem) {
+        devices.insert(
+            "xmem".to_owned(),
+            json!({
+                "flash": path(flash),
+                "boot": plugged("xmem-boot-toggle"),
+                "free": plugged("xmem-free-toggle"),
+                "hidden": plugged("xmem-hidden-toggle"),
+            }),
+        );
+    }
+    if let (true, Some(disc)) = (plugged("expansion-xmass-toggle"), &files.xmass) {
+        devices.insert("xmass".to_owned(), json!(path(disc)));
+    }
+    let keys: serde_json::Map<String, Value> = GOTEKS
+        .iter()
+        .zip(&files.gotek)
+        .filter(|((_, _, remove), _)| state(remove, target).enabled)
+        .filter_map(|((drive, ..), key)| Some(((*drive).to_owned(), json!(path(key.as_ref()?)))))
+        .collect();
+    if !keys.is_empty() {
+        devices.insert("gotek".to_owned(), Value::Object(keys));
     }
     if let (true, Some((rom, _))) = (plugged("expansion-multiface-toggle"), &files.multiface) {
         devices.insert("multifaceRom".to_owned(), json!(rom));
@@ -311,6 +340,7 @@ fn load_devices(target: &mut dyn CommandTarget, devices: &Value, notes: &mut Vec
     let printer = devices["dmp2000"]["prefix"].as_str();
     let romset = devices["dandanator"]["romset"].as_str();
     let (c4cpc, picogx) = (devices["c4cpc"]["folder"].as_str(), file("picogx"));
+    let (xmem, xmass) = (devices["xmem"]["flash"].as_str(), file("xmass"));
     let soundfont = devices["willy"]["s2pSoundfont"].as_str();
     let printer_now = target.settings().and_then(|s| s.devices.dmp2000_prefix.clone());
     // what is left out is unplugged first: the M4 and the Albireo decode the same ports
@@ -323,11 +353,24 @@ fn load_devices(target: &mut dyn CommandTarget, devices: &Value, notes: &mut Vec
         ("expansion-dandanator-toggle", "dandanator-eject", romset.is_none()),
         ("expansion-c4cpc-toggle", "c4cpc-remove", c4cpc.is_none()),
         ("expansion-picogx-toggle", "picogx-remove", picogx.is_none()),
+        ("expansion-xmem-toggle", "expansion-xmem-toggle", xmem.is_none()),
+        ("expansion-xmass-toggle", "expansion-xmass-toggle", xmass.is_none()),
         ("willy-s2p-toggle", "willy-s2p-toggle", soundfont.is_none()),
     ];
+    // (the board stays for its mouse)
+    let mouse = plugged(target, "albireo-mouse-toggle");
+    // (a card takes out with it the RAM it brought, but that is the file's by now)
+    let ram = target.motherboard().total_ram_kb();
     for (card, unplug, left_out) in unplugged {
+        let unplug = if mouse && unplug == "expansion-albireo-toggle" { "albireo-eject" } else { unplug };
         if left_out && plugged(target, card) {
             run(target, unplug, None, card, notes);
+        }
+    }
+    let mb = target.motherboard_mut();
+    if mb.total_ram_kb() != ram {
+        if let Err(error) = mb.set_total_ram_kb(Some(ram)) {
+            notes.push(error);
         }
     }
     if let Some(usb) = albireo.filter(|usb| found(usb, notes)) {
@@ -361,6 +404,28 @@ fn load_devices(target: &mut dyn CommandTarget, devices: &Value, notes: &mut Vec
     for (id, card) in [("c4cpc-select-folder", c4cpc), ("picogx-select-folder", picogx)] {
         if let Some(card) = card.filter(|card| found(card, notes)) {
             run(target, id, Some(Arg::Path(card.into())), card, notes);
+        }
+    }
+    if let Some(flash) = xmem {
+        if let Some(settings) = target.settings_mut() {
+            let on = |switch: &str| devices["xmem"][switch].as_bool().unwrap_or(false);
+            let files = &mut settings.devices;
+            (files.xmem_boot, files.xmem_free, files.xmem_hidden) = (on("boot"), on("free"), on("hidden"));
+        }
+        run(target, "xmem-select-file", Some(Arg::Path(flash.into())), flash, notes);
+    }
+    if let Some(disc) = xmass {
+        run(target, "xmass-select-file", Some(Arg::Path(disc.into())), disc, notes);
+    }
+    // (both keys out first: the two may have changed places)
+    for (drive, _, remove) in GOTEKS {
+        if state(remove, target).enabled {
+            run(target, remove, None, drive, notes);
+        }
+    }
+    for (drive, select, _) in GOTEKS {
+        if let Some(key) = devices["gotek"][drive].as_str().filter(|key| found(key, notes)) {
+            run(target, select, Some(Arg::Path(key.into())), key, notes);
         }
     }
     if let Some(soundfont) = soundfont.filter(|soundfont| found(soundfont, notes)) {
@@ -819,6 +884,8 @@ mod tests {
             "joystick-2-autofire-toggle",
             "joystick-gunstick-toggle",
             "expansion-kempston-mouse-toggle",
+            #[cfg(feature = "ext-albireo")]
+            "albireo-mouse-toggle",
             "breakpoint-bad-vsync-toggle",
             "history-record-toggle",
         ] {
@@ -856,6 +923,7 @@ mod tests {
         assert_eq!((settings.volume, settings.ui_zoom, settings.debug_port), (40, 1.5, 7001));
         assert!(fresh.motherboard.has_joystick_port::<bemu_core::mice::Gunstick>());
         assert!(fresh.motherboard.has_expansion::<bemu_core::mice::KempstonMouse>());
+        assert_eq!(state("albireo-mouse-toggle", &fresh).checked, cfg!(feature = "ext-albireo"));
         assert!(fresh.debugger.breaks_on_bad_vsync() && fresh.debugger.records_history());
         assert_eq!(fresh.debugger.history_size(), 500);
         assert_eq!(fresh.motherboard.upper_rom(9).map(|rom| rom[0]), Some(0x5a));
@@ -971,6 +1039,92 @@ mod tests {
         std::fs::remove_dir_all(&card).unwrap();
     }
 
+    /// The X-MEM comes back with its flash and its switches, the X-MASS with its disc.
+    #[cfg(feature = "ext-xmem")]
+    #[test]
+    fn the_xmem_and_the_xmass_come_back() {
+        use bemu_ext_xmem::{xmass::XMass, xmem::XMem};
+        let dir = std::env::temp_dir().join(format!("bemu-xmem-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut host = Host::new();
+        let run = |host: &mut Host, id: &str, arg: Option<Arg>| {
+            let command = arg.map_or_else(|| Command::new(id), |arg| Command::with_arg(id, arg)).unwrap();
+            command.execute(host).unwrap_or_else(|e| panic!("{id}: {e}"))
+        };
+        run(&mut host, "xmem-select-file", Some(Arg::Path(dir.join("xmem.rom"))));
+        assert_eq!(host.motherboard().total_ram_kb(), 576);
+        run(&mut host, "xmem-set-rom", Some(Arg::Text("5=inner://amsdos".into())));
+        run(&mut host, "xmem-free-toggle", None);
+        run(&mut host, "xmass-select-file", Some(Arg::Path(dir.join("disc.img"))));
+        let (notes, mut fresh) = round_trip(&mut host);
+        assert_eq!(notes, Vec::<String>::new());
+        let port = fresh.motherboard().expansion_port().unwrap();
+        assert!(port.device::<XMem>().unwrap().switches().writable && port.device::<XMass>().is_some());
+        assert!(state("xmem-free-toggle", &fresh).checked && !state("xmem-boot-toggle", &fresh).checked);
+        // its flash is in the file once it is out
+        run(&mut host, "expansion-xmem-toggle", None);
+        assert_eq!(host.motherboard().total_ram_kb(), 128, "the machine's own RAM is back");
+        assert_eq!(std::fs::read(dir.join("xmem.rom")).unwrap()[5 * 0x4000], 1);
+        load_part(&mut fresh, &json!({}), Part::Machine).unwrap();
+        for id in ["expansion-xmem-toggle", "expansion-xmass-toggle"] {
+            assert!(!state(id, &fresh).checked, "{id}");
+        }
+        assert_eq!(fresh.motherboard().total_ram_kb(), 128);
+        // a machine with as much RAM and no X-MEM
+        let mut machine = Host::new();
+        run(&mut machine, "machine-ram-576", None);
+        let machine = save_part(&mut machine, Part::Machine);
+        run(&mut fresh, "xmem-select-file", Some(Arg::Path(dir.join("xmem.rom"))));
+        load_part(&mut fresh, &machine, Part::Machine).unwrap();
+        assert!(!state("expansion-xmem-toggle", &fresh).checked);
+        assert_eq!(fresh.motherboard().total_ram_kb(), 576);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The Goteks come back in their drives, each with its key.
+    #[cfg(feature = "ext-gotek")]
+    #[test]
+    fn the_goteks_come_back() {
+        use bemu_chips::fdc::FdcDrive;
+        use bemu_ext_gotek::gotek::Gotek;
+        let dir = std::env::temp_dir().join(format!("bemu-gotek-keys-{}", std::process::id()));
+        let keys = ["one", "two"].map(|name| dir.join(name));
+        for key in &keys {
+            std::fs::create_dir_all(key).unwrap();
+            std::fs::write(key.join("a.dsk"), bemu_media::disc_image::DiscImage::formatted_data().to_bytes()).unwrap();
+        }
+        let key_of = |host: &Host, drive| host.motherboard().fdc().device::<Gotek>(drive).map(|g| g.key().to_owned());
+        let select = |host: &mut Host, id: &str, key: &std::path::Path| {
+            Command::with_arg(id, Arg::Path(key.to_owned())).unwrap().execute(host).unwrap();
+        };
+        let mut host = Host::new();
+        select(&mut host, "drive-a-gotek-key", &keys[0]);
+        select(&mut host, "drive-b-gotek-key", &keys[1]);
+        let (notes, mut fresh) = round_trip(&mut host);
+        assert_eq!(notes, Vec::<String>::new());
+        assert_eq!([FdcDrive::A, FdcDrive::B].map(|drive| key_of(&fresh, drive)), keys.clone().map(Some));
+        // the keys the other way round
+        let saved = save_part(&mut fresh, Part::Machine);
+        for id in ["drive-a-gotek-key-remove", "drive-b-gotek-key-remove"] {
+            Command::new(id).unwrap().execute(&mut fresh).unwrap();
+        }
+        select(&mut fresh, "drive-a-gotek-key", &keys[1]);
+        select(&mut fresh, "drive-b-gotek-key", &keys[0]);
+        assert_eq!(load_part(&mut fresh, &saved, Part::Machine).unwrap(), Vec::<String>::new());
+        assert_eq!([FdcDrive::A, FdcDrive::B].map(|drive| key_of(&fresh, drive)), keys.clone().map(Some));
+        // a machine whose Gotek has no key
+        let mut machine = Host::new();
+        Command::new("drive-a-gotek").unwrap().execute(&mut machine).unwrap();
+        let machine = save_part(&mut machine, Part::Machine);
+        load_part(&mut fresh, &machine, Part::Machine).unwrap();
+        assert!(state("drive-a-gotek", &fresh).checked && key_of(&fresh, FdcDrive::A).is_none());
+        // the defaults: 3" drives, empty
+        load_part(&mut fresh, &json!({}), Part::Machine).unwrap();
+        assert!(state("drive-a-original", &fresh).checked && state("drive-b-original", &fresh).checked);
+        assert!(!fresh.motherboard().fdc().has_disk(FdcDrive::B));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     /// A configuration file is the machine and the display: it leaves the host's own
     /// preferences as they are (the sound, the interface, the debug server).
     #[test]
@@ -1007,11 +1161,19 @@ mod tests {
         "dandanator-writable-toggle",
         "expansion-c4cpc-toggle",
         "expansion-picogx-toggle",
+        "expansion-xmem-toggle",
+        "xmem-boot-toggle",
+        "xmem-free-toggle",
+        "xmem-hidden-toggle",
+        "expansion-xmass-toggle",
         "willy-s2p-toggle",
         "rom-set-orgams",
         "rom-set-unidos",
         "rom-set-symbos",
         "rom-set-rulezcharge",
+        "rom-set-hxc",
+        "rom-set-futureos",
+        "rom-set-impdos",
     ];
 
     /// The radio items and switches that no session keeps, and why.

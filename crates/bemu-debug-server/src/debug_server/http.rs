@@ -220,8 +220,8 @@ fn typed_routes() -> ApiRouter<Shared> {
              picture) when known. 503 while there is no frame yet, or for crop=0 when whole frames are not kept.";
         post_with "/api/media" (DocQuery<MediaQuery>, BinaryBody) -> axum::Json<MediaLoaded>:
             "load a snapshot, a disc, a tape, a cartridge or a binary",
-            "The body: the file. A .sna (its breakpoints and symbols set), .dsk/.hfe (or an archive holding one), and .cdt \
-             (PLAY down) and .cpr (a CPC+ cartridge; the machine restarts) are recognised by their content; a .bin/.amsdos by ?name=.";
+            "The body: the file. A .sna (its breakpoints and symbols set), .dsk/.hfe (or an archive holding one), .cdt or a \
+             recording of a cassette, .wav or .voc (PLAY down) and .cpr (a CPC+ cartridge; the machine restarts) are recognised by their content; a .bin/.amsdos by ?name=.";
         get_with "/api/snapshot" (NoInput, NoInput) -> Binary:
             "the machine as a .sna",
             "The machine's state as a version 3 .sna file: CPU, RAM, CRTC with its counters, Gate Array, PSG, PPI, ROM and \

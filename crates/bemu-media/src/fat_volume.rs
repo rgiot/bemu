@@ -1,12 +1,13 @@
-//! The M4's SD card as its sectors: a FAT32 disc, made up from the files of the card's folder, for
-//! the programs that read the card's sectors themselves (`C_SDREAD`: SymbOS's M4 driver) rather
-//! than its files. Read only: the card's folder is what holds the files.
+//! A folder of the host's as the sectors of a memory card or of a USB key: a FAT32 disc made up
+//! from its files, for the programs that read the sectors themselves (SymbOS's M4 driver, the HxC
+//! manager through a Gotek) rather than the files. The folder is what holds them: the disc itself
+//! is read only, but it says which file a sector is of ([`Image::place`]).
 //!
 //! The disc: a partition table (sector 0), and from sector 2048 one FAT32 partition whose
 //! directories are built in memory and whose files' clusters are read from the files when they
 //! are asked for.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 const SECTOR: usize = 512;
 /// Where the partition starts.
@@ -22,8 +23,8 @@ const DATE: u16 = ((2025 - 1980) << 9) | (1 << 5) | 31;
 const TIME: u16 = 12 << 11;
 const END_OF_CHAIN: u32 = 0x0fff_ffff;
 
-/// A file or a directory of the card.
-pub(crate) enum Node {
+/// A file or a directory of the disc.
+pub enum Node {
     Dir {
         name: String,
         children: Vec<Node>,
@@ -46,7 +47,26 @@ impl Node {
 /// What clusters hold: a directory's entries, a file's data.
 enum Content {
     Dir(Vec<u8>),
-    File(PathBuf),
+    /// The file's index in [`Image::files`].
+    File(usize),
+}
+
+/// A file of the disc, as its directory says it.
+pub struct File {
+    pub path: PathBuf,
+    pub name: String,
+    /// Its 8.3 name, padded with spaces.
+    pub short: [u8; 11],
+    /// 0 for an empty file.
+    pub first_cluster: u32,
+    pub len: u64,
+}
+
+/// A file a program added ([`Image::added_files`]), and the sectors it is in.
+pub struct Added {
+    pub name: String,
+    pub bytes: Vec<u8>,
+    pub sectors: Vec<u64>,
 }
 
 /// Clusters `first..first + count`, and what they hold.
@@ -57,21 +77,29 @@ struct Extent {
 }
 
 /// The disc.
-pub(crate) struct Image {
+pub struct Image {
     sectors_per_cluster: u32,
     clusters: u32,
     fat_sectors: u64,
     /// The FAT: the next cluster of each.
     fat: Vec<u32>,
     extents: Vec<Extent>,
+    files: Vec<File>,
+    /// Its name, padded with spaces.
+    label: [u8; 11],
 }
 
 impl Image {
-    /// The disc of the files `root` (the root directory's).
-    pub(crate) fn new(root: Vec<Node>) -> Self {
+    /// The disc `label` (11 characters at most) of the files `root` (the root directory's).
+    pub fn new(label: &str, root: Vec<Node>) -> Self {
+        Self::with_clusters(label, root, 1)
+    }
+
+    /// The same, its clusters of `sectors_per_cluster` sectors (a power of 2) or more.
+    pub fn with_clusters(label: &str, root: Vec<Node>, sectors_per_cluster: u32) -> Self {
         // big clusters only for big cards: the FAT is in memory
         let bytes: u64 = size(&root);
-        let mut sectors_per_cluster = 1u32;
+        let mut sectors_per_cluster = sectors_per_cluster;
         while bytes / (SECTOR as u64 * u64::from(sectors_per_cluster)) > 2_000_000
             && sectors_per_cluster < 64
         {
@@ -83,7 +111,12 @@ impl Image {
             fat_sectors: 0,
             fat: vec![0x0fff_fff8, END_OF_CHAIN],
             extents: Vec::new(),
+            files: Vec::new(),
+            label: [b' '; 11],
         };
+        for (to, from) in image.label.iter_mut().zip(label.bytes()) {
+            *to = from;
+        }
         image.place_dir(&root, 0, true);
         let used = image.fat.len() as u32 - 2;
         image.clusters = (used + SPARE_CLUSTERS).max(FAT32_CLUSTERS);
@@ -121,7 +154,8 @@ impl Image {
     fn place_dir(&mut self, children: &[Node], parent: u32, root: bool) -> u32 {
         let names = short_names(children);
         let entries = usize::from(!root) * 2
-            + usize::from(root)
+            // (its label, and a place free: a program adding a file does not extend it)
+            + usize::from(root) * 2
             + names
                 .iter()
                 .map(|(_, long)| long.as_deref().map_or(0, lfn_entries) + 1)
@@ -133,7 +167,7 @@ impl Image {
         let index = self.extents.len() - 1;
         let mut dir = Vec::with_capacity(entries * 32);
         if root {
-            dir.extend(entry(*b"BEMU M4    ", 0x08, 0, 0, 0));
+            dir.extend(entry(self.label, 0x08, 0, 0, 0));
         } else {
             dir.extend(entry(*b".          ", 0x10, 0, first, 0));
             dir.extend(entry(*b"..         ", 0x10, 0, parent, 0));
@@ -145,13 +179,17 @@ impl Image {
                     self.place_dir(children, if root { 0 } else { first }, false),
                     0,
                 ),
-                Node::File { len, path, .. } => {
+                Node::File { name, len, path } => {
                     let count = len.div_ceil(self.cluster_bytes()) as u32;
-                    (
-                        0x20,
-                        self.allocate(count, Content::File(path.clone())),
-                        *len as u32,
-                    )
+                    let first_cluster = self.allocate(count, Content::File(self.files.len()));
+                    self.files.push(File {
+                        path: path.clone(),
+                        name: name.clone(),
+                        short: short.0,
+                        first_cluster,
+                        len: *len,
+                    });
+                    (0x20, first_cluster, *len as u32)
                 }
             };
             if let Some(long) = long {
@@ -164,10 +202,10 @@ impl Image {
     }
 
     /// Sector `lba`, the files' data read by `read` (a file, an offset, where it goes).
-    pub(crate) fn sector(
+    pub fn sector(
         &self,
         lba: u64,
-        read: &mut dyn FnMut(&std::path::Path, u64, &mut [u8]),
+        read: &mut dyn FnMut(&Path, u64, &mut [u8]),
     ) -> [u8; SECTOR] {
         let mut sector = [0u8; SECTOR];
         let total = self.partition_sectors();
@@ -200,27 +238,107 @@ impl Image {
                 }
             }
             _ => {
-                let relative = s - data;
-                let spc = u64::from(self.sectors_per_cluster);
-                let cluster = (relative / spc) as u32 + 2;
-                let index = self
-                    .extents
-                    .partition_point(|e| e.first + e.count <= cluster);
-                if let Some(extent) = self.extents.get(index).filter(|e| e.first <= cluster) {
-                    let offset =
-                        (u64::from(cluster - extent.first) * spc + relative % spc) * SECTOR as u64;
-                    match &extent.content {
-                        Content::Dir(bytes) => {
-                            let start = (offset as usize).min(bytes.len());
-                            let end = (start + SECTOR).min(bytes.len());
-                            sector[..end - start].copy_from_slice(&bytes[start..end]);
-                        }
-                        Content::File(path) => read(path, offset, &mut sector),
+                let Some((extent, offset)) = self.extent(s - data) else {
+                    return sector;
+                };
+                match &extent.content {
+                    Content::Dir(bytes) => {
+                        let start = (offset as usize).min(bytes.len());
+                        let end = (start + SECTOR).min(bytes.len());
+                        sector[..end - start].copy_from_slice(&bytes[start..end]);
                     }
+                    Content::File(file) => read(&self.files[*file].path, offset, &mut sector),
                 }
             }
         }
         sector
+    }
+
+    /// What holds sector `relative` of the clusters' area, and where in it.
+    fn extent(&self, relative: u64) -> Option<(&Extent, u64)> {
+        let spc = u64::from(self.sectors_per_cluster);
+        let cluster = u32::try_from(relative / spc).ok()?.checked_add(2)?;
+        let index = self.extents.partition_point(|e| e.first + e.count <= cluster);
+        let extent = self.extents.get(index).filter(|e| e.first <= cluster)?;
+        Some((extent, (u64::from(cluster - extent.first) * spc + relative % spc) * SECTOR as u64))
+    }
+
+    /// The file sector `lba` holds a part of, and where in it (past its end, maybe, in its last
+    /// cluster). `None`: a directory, the FAT, nothing.
+    pub fn place(&self, lba: u64) -> Option<(&File, u64)> {
+        let relative = lba.checked_sub(PARTITION + RESERVED + 2 * self.fat_sectors)?;
+        match self.extent(relative)? {
+            (Extent { content: Content::File(file), .. }, offset) => Some((&self.files[*file], offset)),
+            _ => None,
+        }
+    }
+
+    /// The files a program added to the root directory, as the disc now reads by `sector` (what it
+    /// wrote, over [`Self::sector`]): their names and what they hold. One without all its
+    /// clusters, or on those of another, is not one; nor is one bigger than `most` bytes.
+    pub fn added_files(&self, sector: &dyn Fn(u64) -> [u8; SECTOR], most: usize) -> Vec<Added> {
+        let Some(Extent { first, count, content: Content::Dir(before) }) = self.extents.first() else {
+            return Vec::new();
+        };
+        let data = PARTITION + RESERVED + 2 * self.fat_sectors;
+        let spc = u64::from(self.sectors_per_cluster);
+        let cluster_sectors = |cluster: u32| (0..spc).map(move |s| data + u64::from(cluster - 2) * spc + s);
+        let next = |cluster: u32| {
+            let entry = cluster as usize * 4;
+            let fat = sector(PARTITION + RESERVED + (entry / SECTOR) as u64);
+            u32::from_le_bytes(std::array::from_fn(|i| fat[entry % SECTOR + i])) & 0x0fff_ffff
+        };
+        let directory: Vec<u8> = (*first..first + count).flat_map(cluster_sectors).flat_map(sector).collect();
+        let mut added = Vec::new();
+        for entry in directory.chunks(32).skip(before.len() / 32).take_while(|entry| entry[0] != 0) {
+            // (erased, a part of a long name, a directory, the label)
+            if entry[0] == 0xe5 || entry[11] & 0x18 != 0 {
+                continue;
+            }
+            let Some(name) = name_of(entry) else {
+                continue;
+            };
+            let len = u32::from_le_bytes([entry[28], entry[29], entry[30], entry[31]]) as usize;
+            let mut cluster = u32::from(u16::from_le_bytes([entry[20], entry[21]])) << 16
+                | u32::from(u16::from_le_bytes([entry[26], entry[27]]));
+            if len > most {
+                continue;
+            }
+            let (mut bytes, mut sectors) = (Vec::new(), Vec::new());
+            while bytes.len() < len && self.fat.get(cluster as usize) == Some(&0) {
+                sectors.extend(cluster_sectors(cluster));
+                bytes.extend(cluster_sectors(cluster).flat_map(sector));
+                cluster = next(cluster);
+            }
+            if bytes.len() >= len && (len == 0 || cluster >= 0x0fff_fff8) {
+                bytes.truncate(len);
+                added.push(Added { name, bytes, sectors });
+            }
+        }
+        added
+    }
+
+    /// Sector `lba` is of the FAT or of the root directory: what changes when a file is added there.
+    pub fn lists_files(&self, lba: u64) -> bool {
+        let table = PARTITION + RESERVED;
+        let data = table + 2 * self.fat_sectors;
+        let root = self.extents.first().map_or(0, |root| u64::from(root.count) * u64::from(self.sectors_per_cluster));
+        (table..data + root).contains(&lba)
+    }
+
+    /// Sector `lba` says how many clusters are free: a hint.
+    pub fn is_hint(&self, lba: u64) -> bool {
+        lba == PARTITION + 1 || lba == PARTITION + 7
+    }
+
+    /// The files, in the order of the directories.
+    pub fn files(&self) -> &[File] {
+        &self.files
+    }
+
+    /// The sectors of the whole disc.
+    pub fn sectors(&self) -> u64 {
+        PARTITION + self.partition_sectors()
     }
 
     fn partition_sectors(&self) -> u64 {
@@ -248,7 +366,7 @@ impl Image {
         s[64] = 0x80;
         s[66] = 0x29;
         s[67..71].copy_from_slice(&0xbe4d_0004u32.to_le_bytes());
-        s[71..82].copy_from_slice(b"BEMU M4    ");
+        s[71..82].copy_from_slice(&self.label);
         s[82..90].copy_from_slice(b"FAT32   ");
         s[510..].copy_from_slice(&[0x55, 0xaa]);
     }
@@ -300,6 +418,19 @@ fn short_char(c: char) -> Option<u8> {
     }
 }
 
+/// The name of a directory entry, `None` when it has characters no 8.3 name has.
+fn name_of(entry: &[u8]) -> Option<String> {
+    let part = |bytes: &[u8]| {
+        let text = std::str::from_utf8(bytes).ok()?.trim_end_matches(' ').to_owned();
+        text.chars().all(|c| short_char(c).is_some()).then_some(text)
+    };
+    match (part(&entry[..8])?, part(&entry[8..11])?) {
+        (base, _) if base.is_empty() => None,
+        (base, ext) if ext.is_empty() => Some(base),
+        (base, ext) => Some(format!("{base}.{ext}")),
+    }
+}
+
 /// `name` as an 8.3 name if it is one (whatever its case: the case flags say which parts are in
 /// lower case).
 fn as_short(name: &str) -> Option<ShortName> {
@@ -335,6 +466,8 @@ type ShortName = ([u8; 11], u8);
 /// The 8.3 names of the files of a directory, and their long names when they are not 8.3 ones.
 fn short_names(nodes: &[Node]) -> Vec<(ShortName, Option<String>)> {
     let mut taken = std::collections::HashSet::new();
+    // the next number to try after a start of a name: those before it are taken
+    let mut next = std::collections::HashMap::new();
     nodes
         .iter()
         .map(|node| {
@@ -355,7 +488,9 @@ fn short_names(nodes: &[Node]) -> Vec<(ShortName, Option<String>)> {
             };
             let ext = clean(ext, 3);
             let base = clean(base, 8);
-            for n in 1u32.. {
+            // (six characters are left before a `~1`, fewer before a longer number)
+            let start = (base[..base.len().min(6)].to_vec(), ext.clone());
+            for n in next.get(&start).copied().unwrap_or(1u32).. {
                 let tail = format!("~{n}");
                 let keep = base.len().min(8 - tail.len());
                 let mut short = [b' '; 11];
@@ -363,6 +498,7 @@ fn short_names(nodes: &[Node]) -> Vec<(ShortName, Option<String>)> {
                 short[keep..keep + tail.len()].copy_from_slice(tail.as_bytes());
                 short[8..8 + ext.len()].copy_from_slice(&ext);
                 if taken.insert(short) {
+                    next.insert(start, n + 1);
                     return ((short, 0), Some(name.to_owned()));
                 }
             }
@@ -424,7 +560,7 @@ mod test {
     /// The partition table, the boot sector, a directory and a file's data where they say.
     #[test]
     fn the_folder_is_a_fat32_disc() {
-        let image = Image::new(vec![
+        let image = Image::new("BEMU M4", vec![
             file("SYMBOS.BIN", 1000),
             Node::Dir {
                 name: "symbos".into(),
@@ -454,6 +590,11 @@ mod test {
         // the file's second sector: its offset 512
         let second = image.sector(data + (first - 2) * spc + 1, &mut read);
         assert_eq!((second[0], second[1]), (10, 1));
+        let (place, offset) = image.place(data + (first - 2) * spc + 1).unwrap();
+        assert_eq!((place.name.as_str(), &place.short, offset), ("SYMBOS.BIN", b"SYMBOS  BIN", 512));
+        assert_eq!((u64::from(place.first_cluster), place.len), (first, 1000));
+        assert!(image.place(data).is_none() && image.place(0).is_none() && image.place(u64::MAX).is_none());
+        assert_eq!(image.files()[1].path, PathBuf::from("A long name.txt"));
         // its chain in the FAT
         let fat = image.sector(start + reserved, &mut read);
         assert_eq!(le32(&fat, first as usize * 4), first as u32 + 1);
@@ -469,5 +610,18 @@ mod test {
         assert_eq!(dir[64 + 11], 0x0f);
         assert_eq!(&dir[64 + 1..64 + 5], &[b'x', 0, b't', 0]);
         assert_eq!(&dir[128..139], b"ALONGN~1TXT");
+    }
+
+    /// A folder whose names all start alike (the scans of a magazine) is made at once, not in the
+    /// square of their number.
+    #[test]
+    fn many_names_that_start_alike() {
+        let nodes: Vec<_> = (0..20_000).map(|n| file(&format!("a long name {n}.dsk"), 1)).collect();
+        let start = std::time::Instant::now();
+        let names = short_names(&nodes);
+        assert!(start.elapsed().as_secs() < 5, "{:?}", start.elapsed());
+        assert_eq!((&names[8].0 .0, &names[9].0 .0), (b"ALONGN~9DSK", b"ALONG~10DSK"));
+        let different: std::collections::HashSet<_> = names.iter().map(|(short, _)| short.0).collect();
+        assert_eq!(different.len(), nodes.len());
     }
 }

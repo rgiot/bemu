@@ -883,6 +883,18 @@ impl bemu_chips::expansion_port::DeviceState for Booster {
         Ok(())
     }
 
+    fn restore_snapshot(&mut self, state: &[u8]) -> Result<(), String> {
+        let (eeprom, flash, dirty) = (self.eeprom, self.flash.clone(), self.flash_dirty);
+        self.restore_state(state)?;
+        if self.eeprom_file.is_some() {
+            self.eeprom = eeprom;
+        }
+        if self.flash_file.is_some() {
+            (self.flash, self.flash_dirty) = (flash, dirty);
+        }
+        Ok(())
+    }
+
     /// The bytes of a serial link are the host's: a loopback holds those in flight, a socket
     /// would send them twice.
     fn replayable(&self) -> Result<(), String> {

@@ -152,11 +152,11 @@ impl Network {
             .map(|(_, v)| v.as_str())
     }
 
-    /// The time zone set (`tz`, hours).
+    /// The time zone set (`tz`, hours), or else the computer's.
     pub(crate) fn time_zone(&self) -> i64 {
         self.setting("tz")
             .and_then(|tz| tz.trim().trim_start_matches('+').parse().ok())
-            .unwrap_or(0)
+            .unwrap_or_else(|| bemu_base::calendar::local_offset_seconds() / 3600)
     }
 
     pub fn reset(&mut self) {

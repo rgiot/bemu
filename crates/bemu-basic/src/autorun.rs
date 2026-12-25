@@ -67,21 +67,21 @@ pub fn media_kind(name: &str, bytes: &[u8]) -> Option<MediaKind> {
     if starts(b"MV - CPC") || starts(b"EXTENDED") || starts(b"HXCPICFE") || starts(b"HXCHFEV3") {
         return Some(MediaKind::Disc);
     }
-    if starts(b"ZXTape!") {
+    if bemu_media::tape::Tape::is_tape(bytes) {
         return Some(MediaKind::Tape);
     }
     if starts(b"MV - SNA") {
         return Some(MediaKind::Snapshot);
     }
-    if starts(b"RIFF") && bytes.get(8..12) == Some(b"AMS!") {
+    if starts(b"RIFF") && matches!(bytes.get(8..12), Some(b"AMS!" | b"CXME")) {
         return Some(MediaKind::Cartridge);
     }
     let lower = name.to_ascii_lowercase();
     let extension = lower.rsplit('.').next().unwrap_or("");
     match extension {
         "dsk" | "hfe" => Some(MediaKind::Disc),
-        "cdt" | "tzx" => Some(MediaKind::Tape),
-        "cpr" => Some(MediaKind::Cartridge),
+        "cdt" | "tzx" | "wav" | "voc" => Some(MediaKind::Tape),
+        "cpr" | "xpr" => Some(MediaKind::Cartridge),
         "sna" => Some(MediaKind::Snapshot),
         // an archive: its disc, else its cartridge
         "zip" | "7z" | "rar" | "gz" | "tgz" => {
@@ -268,6 +268,7 @@ mod tests {
         assert_eq!(media_kind("x.dsk", b""), Some(MediaKind::Disc));
         assert_eq!(media_kind("X.HFE", b""), Some(MediaKind::Disc));
         assert_eq!(media_kind("x", b"ZXTape!\x1a"), Some(MediaKind::Tape));
+        assert_eq!(media_kind("x", b"RIFF\0\0\0\0WAVE"), Some(MediaKind::Tape));
         assert_eq!(media_kind("game.CPR", b""), Some(MediaKind::Cartridge));
         assert_eq!(media_kind("x.sna", b""), Some(MediaKind::Snapshot));
         assert_eq!(media_kind("x.txt", b"hello"), None);

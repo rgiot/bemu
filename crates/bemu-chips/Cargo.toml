@@ -20,7 +20,6 @@ ym2149 = "0.9.1"
 serde = { version = "1", features = ["derive"] }
 postcard = { version = "1", default-features = false, features = ["use-std"] }
 # the CPC+ cartridges
-cpclib-cpr = { path = "../../../rust.cpcdemotools/cpclib-cpr" }
 cpclib-disc = { path = "../../../rust.cpcdemotools/cpclib-disc", default-features = false }
 
 # the Gate Array's inks

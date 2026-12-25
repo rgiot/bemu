@@ -15,6 +15,15 @@ pub fn civil_from_days(days: i64) -> (i64, u32, u32) {
     (yoe + era * 400 + i64::from(month <= 2), month, day)
 }
 
+/// How far the computer's local time is from UTC now, in seconds (0 in a page, which has no time
+/// zone here).
+pub fn local_offset_seconds() -> i64 {
+    #[cfg(not(target_arch = "wasm32"))]
+    return i64::from(chrono::Local::now().offset().local_minus_utc());
+    #[cfg(target_arch = "wasm32")]
+    0
+}
+
 #[cfg(test)]
 mod test {
     #[test]

@@ -80,7 +80,7 @@ export async function enter(panel) {
     if (!file) return;
     try {
       // a cartridge needs a CPC+: the model follows
-      if (/\.cpr$/i.test(file.name) && !/plus|gx4000/.test(value('model'))) {
+      if (/\.[cx]pr$/i.test(file.name) && !/plus|gx4000/.test(value('model'))) {
         form.elements.model.value = '6128plus';
         form.elements.model.onchange();
         await emu.configure(machine());

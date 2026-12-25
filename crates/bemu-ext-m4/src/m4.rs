@@ -27,6 +27,7 @@ use cpclib_disc::edsk::{ExtendedDsk, Head};
 use bemu_base::chip::Chip;
 use bemu_base::shortcut::Shortcuts;
 use bemu_chips::expansion_port::{ExpansionDevice, ExpansionPin, ExpansionPort, Rested};
+use bemu_media::fat_volume;
 
 /// The upper ROM slot of the M4's ROM, unless told another (with UniDOS, above 16: 127).
 pub const M4_ROM_SLOT: u8 = 6;
@@ -609,7 +610,7 @@ pub struct M4Board {
     pattern: String,
     /// The card as its sectors (`C_SDREAD`): made up from its files when first read, again once
     /// the files may have changed; the file last read from it.
-    disc: Option<crate::fat::Image>,
+    disc: Option<fat_volume::Image>,
     disc_file: Option<(PathBuf, Vec<u8>)>,
     /// The WiFi: the host's network.
     #[cfg(all(feature = "wifi", not(target_arch = "wasm32")))]
@@ -923,7 +924,7 @@ impl M4Board {
         let count = u64::from(byte(params, 4)).clamp(1, 4);
         if self.disc.is_none() {
             let root = self.root.clone();
-            self.disc = Some(crate::fat::Image::new(self.tree(&root, 0)));
+            self.disc = Some(fat_volume::Image::new("BEMU M4", self.tree(&root, 0)));
         }
         let (card, cache) = (&self.card, &mut self.disc_file);
         let mut read = |path: &Path, offset: u64, out: &mut [u8]| {
@@ -947,7 +948,7 @@ impl M4Board {
     }
 
     /// The files and directories of `dir`, by name.
-    fn tree(&self, dir: &Path, depth: usize) -> Vec<crate::fat::Node> {
+    fn tree(&self, dir: &Path, depth: usize) -> Vec<fat_volume::Node> {
         let mut names = self.card.names(dir);
         names.sort();
         names
@@ -967,9 +968,9 @@ impl M4Board {
                     } else {
                         Vec::new()
                     };
-                    crate::fat::Node::Dir { name, children }
+                    fat_volume::Node::Dir { name, children }
                 } else {
-                    crate::fat::Node::File {
+                    fat_volume::Node::File {
                         name,
                         len: meta.len.min(u64::from(u32::MAX)),
                         path,

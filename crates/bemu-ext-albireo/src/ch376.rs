@@ -1,27 +1,23 @@
 //! The Albireo: a CH376 USB host controller on the expansion port (&FE80 data, &FE81 command
-//! written, status read: bit 7 low while an interrupt is pending), its USB key a FAT image file.
+//! written, status read: bit 7 low while an interrupt is pending), its USB key a folder of the host's or a
+//! FAT image file ([`bemu_media::volume`]).
 //!
 //! The CH376 does the file system itself (its "file mode": open, enumerate, read and write
 //! bytes, create, erase, directory entries) or gives the raw sectors (DISK_READ/DISK_WRITE, 64
-//! bytes at a time), as its datasheet describes. Here the file mode goes through the `fatfs`
-//! crate, on the image's FAT volume (the first partition when the image has a partition table),
-//! the raw sectors straight to the image: both are coherent, the file system being mounted
-//! afresh for each operation. A host folder can stand for the key too (its files under 8.3
-//! names, no raw sectors).
+//! bytes at a time), as its datasheet describes. The sectors of a folder are read only.
 //!
 //! `BEMU_CH376_TRACE=1` prints the commands and their parameters as they come.
 
 use std::any::Any;
 use std::collections::VecDeque;
-use std::io::{self, Read, Seek, SeekFrom, Write};
-use std::path::{Path, PathBuf};
+use std::io::{self, SeekFrom};
+use std::path::Path;
 
 use bemu_base::shortcut::Shortcuts;
 use bemu_chips::expansion_port::{ExpansionDevice, ExpansionPort};
-
-/// What a USB key is: the image, read and written.
-pub trait Storage: Read + Write + Seek + Send {}
-impl<T: Read + Write + Seek + Send> Storage for T {}
+use bemu_input::joystick_port::Pointer;
+use crate::usb_mouse::UsbMouse;
+use bemu_media::volume::{self, short_bytes, Volume};
 
 const CMD_GET_IC_VER: u8 = 0x01;
 const CMD_RESET_ALL: u8 = 0x05;
@@ -29,6 +25,7 @@ const CMD_CHECK_EXIST: u8 = 0x06;
 const CMD_READ_VAR8: u8 = 0x0a;
 const CMD_SET_RETRY: u8 = 0x0b;
 const CMD_GET_FILE_SIZE: u8 = 0x0c;
+const CMD_SET_USB_ADDR: u8 = 0x13;
 const CMD_SET_USB_MODE: u8 = 0x15;
 const CMD_GET_STATUS: u8 = 0x22;
 const CMD_RD_USB_DATA0: u8 = 0x27;
@@ -54,6 +51,9 @@ const CMD_BYTE_WR_GO: u8 = 0x3d;
 const CMD_DISK_CAPACITY: u8 = 0x3e;
 const CMD_DISK_QUERY: u8 = 0x3f;
 const CMD_DIR_CREATE: u8 = 0x40;
+const CMD_SET_ADDRESS: u8 = 0x45;
+const CMD_SET_CONFIG: u8 = 0x49;
+const CMD_ISSUE_TKN_X: u8 = 0x4e;
 const CMD_DISK_READ: u8 = 0x54;
 const CMD_DISK_RD_GO: u8 = 0x55;
 const CMD_DISK_WRITE: u8 = 0x56;
@@ -68,6 +68,11 @@ pub(crate) const ERR_OPEN_DIR: u8 = 0x41;
 pub(crate) const ERR_MISS_FILE: u8 = 0x42;
 pub(crate) const ERR_FOUND_NAME: u8 = 0x43;
 pub(crate) const ERR_DISK_FULL: u8 = 0xb1;
+/// The device had nothing to say, or knows no such request.
+const USB_INT_NAK: u8 = 0x2a;
+const USB_INT_STALL: u8 = 0x2e;
+/// SET_RETRY's after a reset: a device with nothing to say is asked again.
+const RETRY: u8 = 0x8f;
 const CMD_RET_SUCCESS: u8 = 0x51;
 
 /// The chip's own version (GET_IC_VER).
@@ -96,6 +101,8 @@ enum Transfer {
         offset: u64,
         write: bool,
     },
+    /// The sectors given could not be written: said at the next step.
+    Refused,
 }
 
 /// The file or directory open.
@@ -139,6 +146,17 @@ pub struct Ch376 {
     /// would do it again (see `DeviceState::host_writes`). Not in the state.
     #[serde(skip)]
     host_writes: u64,
+    /// What was not written, for the user to know, and that it was said.
+    #[serde(skip)]
+    notice: Option<String>,
+    #[serde(skip)]
+    refused: bool,
+    /// The mouse in the USB port, in place of a key.
+    mouse: Option<UsbMouse>,
+    /// The second byte of SET_RETRY: what to do when the device has nothing to say.
+    retry: u8,
+    /// A question to the device that waits for its answer.
+    asked: bool,
 }
 
 impl Ch376 {
@@ -160,6 +178,11 @@ impl Ch376 {
             enumeration: None,
             transfer: Transfer::None,
             host_writes: 0,
+            notice: None,
+            refused: false,
+            mouse: None,
+            retry: RETRY,
+            asked: false,
         };
         chip.plug(volume);
         chip
@@ -173,6 +196,8 @@ impl Ch376 {
 
     pub fn reset(&mut self) {
         self.mode = 0;
+        self.retry = RETRY;
+        self.asked = false;
         self.command = 0;
         self.input.clear();
         self.output.clear();
@@ -243,7 +268,12 @@ impl Ch376 {
             CMD_RESET_ALL if needs(0) => self.reset(),
             CMD_READ_VAR8 if needs(1) => self.give(&[0]),
             CMD_CHECK_EXIST if needs(1) => self.give(&[!input[0]]),
-            CMD_SET_RETRY if needs(2) => {}
+            // (it writes a variable of the chip: &25 is this one, &17 the speed of the USB)
+            CMD_SET_RETRY if needs(2) => {
+                if input[0] == 0x25 {
+                    self.retry = input[1];
+                }
+            }
             CMD_GET_FILE_SIZE if needs(1) => {
                 let size = self.open_size().unwrap_or(0) as u32;
                 self.give(&size.to_le_bytes());
@@ -251,7 +281,8 @@ impl Ch376 {
             CMD_SET_USB_MODE if needs(1) => {
                 self.mode = input[0];
                 self.give(&[CMD_RET_SUCCESS]);
-                if matches!(input[0], 6 | 7) && self.volume.is_some() {
+                self.asked = false;
+                if matches!(input[0], 6 | 7) && self.device_in_port() {
                     self.raise(USB_INT_CONNECT);
                 }
             }
@@ -298,6 +329,10 @@ impl Ch376 {
                     });
                 if mounted {
                     if self.command == CMD_DISK_MOUNT {
+                        // (the host may have changed the folder)
+                        if let Some(Err(e)) = self.volume.as_mut().map(|volume| volume.refresh()) {
+                            eprintln!("the Albireo's key: {e}");
+                        }
                         // the key's INQUIRY data
                         let mut inquiry = vec![0, 0x80, 2, 2, 31, 0, 0, 0];
                         inquiry.extend_from_slice(b"bemu    USB key         1.00");
@@ -306,6 +341,21 @@ impl Ch376 {
                     self.raise(USB_INT_SUCCESS);
                 } else {
                     self.raise(USB_INT_DISK_ERR);
+                }
+            }
+            // a program sets the USB device up itself, then talks to it: SymbOS, for a mouse. A key is
+            // not one: it knows none of its requests, and has no move to say.
+            CMD_SET_USB_ADDR if needs(1) => {}
+            CMD_SET_ADDRESS | CMD_SET_CONFIG if needs(1) => {
+                self.raise(if self.device_in_port() { USB_INT_SUCCESS } else { USB_INT_DISK_ERR });
+            }
+            CMD_ISSUE_TKN_X if needs(2) => {
+                const IN: u8 = 0x09;
+                if input[1] & 0x0f == IN {
+                    self.asked = true;
+                    self.answer();
+                } else {
+                    self.raise(if self.mouse.is_some() { USB_INT_SUCCESS } else { USB_INT_STALL });
                 }
             }
             CMD_FILE_OPEN if needs(0) => self.file_open(),
@@ -397,6 +447,37 @@ impl Ch376 {
             }
             CMD_DISK_RD_GO | CMD_DISK_WR_GO if needs(0) => self.disk_step(true),
             _ => {}
+        }
+    }
+
+    /// Something is in the USB port.
+    fn device_in_port(&self) -> bool {
+        self.mouse.is_some() || self.volume.is_some()
+    }
+
+    /// The device's answer to the question asked. When it has nothing to say, the chip asks again
+    /// by itself (bit 7 of SET_RETRY's second byte; for ever here, 3 seconds at most in one of its two
+    /// ways), or says so.
+    fn answer(&mut self) {
+        if !self.asked {
+            return;
+        }
+        match self.mouse.as_mut().and_then(UsbMouse::report) {
+            Some(report) => {
+                self.buffer = report.to_vec();
+                self.raise(USB_INT_SUCCESS);
+            }
+            None if self.retry & 0x80 == 0 => self.raise(USB_INT_NAK),
+            None => return,
+        }
+        self.asked = false;
+    }
+
+    /// The host's mouse moved, or its buttons.
+    pub(crate) fn pointer(&mut self, pointer: &Pointer) {
+        if let Some(mouse) = &mut self.mouse {
+            mouse.update(pointer);
+            self.answer();
         }
     }
 
@@ -692,10 +773,17 @@ impl Ch376 {
                 write: true,
                 ..
             } => {
-                if let Some(storage) = self.volume.as_mut().and_then(|volume| volume.sectors()) {
-                    if storage.seek(SeekFrom::Start(lba * SECTOR + offset)).is_ok() {
-                        let _ = storage.write_all(&data);
+                let written = self.volume.as_mut().map_or(Ok(()), |volume| {
+                    let storage = volume.sectors();
+                    storage.seek(SeekFrom::Start(lba * SECTOR + offset))?;
+                    storage.write_all(&data)
+                });
+                if let Err(e) = written {
+                    // (the program tries again, maybe: said once)
+                    if !std::mem::replace(&mut self.refused, true) {
+                        self.notice = Some(format!("the Albireo: {e}"));
                     }
+                    self.transfer = Transfer::Refused;
                 }
                 if let Transfer::Disk { offset, .. } = &mut self.transfer {
                     *offset += data.len() as u64;
@@ -707,6 +795,10 @@ impl Ch376 {
 
     /// DISK_READ/DISK_WRITE and their GOs: the next 64 bytes, the next sector, or the end.
     fn disk_step(&mut self, go: bool) {
+        if matches!(self.transfer, Transfer::Refused) {
+            self.transfer = Transfer::None;
+            return self.raise(USB_INT_DISK_ERR);
+        }
         let Transfer::Disk {
             mut lba,
             mut left,
@@ -726,7 +818,7 @@ impl Ch376 {
         }
         if left == 0 {
             self.transfer = Transfer::None;
-            if let Some(storage) = self.volume.as_mut().and_then(|volume| volume.sectors()) {
+            if let Some(storage) = self.volume.as_mut().map(|volume| volume.sectors()) {
                 let _ = storage.flush();
             }
             return self.raise(USB_INT_SUCCESS);
@@ -744,7 +836,7 @@ impl Ch376 {
         let read = self
             .volume
             .as_mut()
-            .and_then(|volume| volume.sectors())
+            .map(|volume| volume.sectors())
             .is_some_and(|storage| {
                 storage.seek(SeekFrom::Start(lba * SECTOR + offset)).is_ok()
                     && storage.read_exact(&mut data).is_ok()
@@ -757,425 +849,6 @@ impl Ch376 {
             self.raise(USB_INT_DISK_ERR);
         }
     }
-}
-
-/// What the CH376 reads and writes: a FAT volume's files (paths from the root, names matched
-/// ignoring case, by their 8.3 or long name) and, for an image, its raw sectors.
-pub trait Volume: Send {
-    /// A directory, or a file and its size.
-    fn lookup(&mut self, path: &[String]) -> Option<(bool, u64)>;
-    /// The entries of a directory, as FAT stores them (32 bytes).
-    fn entries(&mut self, path: &[String]) -> io::Result<Vec<[u8; 32]>>;
-    fn read(&mut self, path: &[String], position: u64, count: usize) -> io::Result<Vec<u8>>;
-    fn write(&mut self, path: &[String], position: u64, data: &[u8]) -> io::Result<()>;
-    /// A new, empty file (an existing one emptied).
-    fn create(&mut self, path: &[String]) -> io::Result<()>;
-    fn create_dir(&mut self, path: &[String]) -> io::Result<()>;
-    fn remove(&mut self, path: &[String]) -> io::Result<()>;
-    fn rename(&mut self, from: &[String], to: &[String]) -> io::Result<()>;
-    /// Sectors in all, free, and the FAT type (1: FAT12, 6: FAT16, &0C: FAT32).
-    fn query(&mut self) -> io::Result<(u32, u32, u8)>;
-    /// The key's size, in sectors.
-    fn capacity(&mut self) -> u64;
-    /// The raw sectors (none for a folder).
-    fn sectors(&mut self) -> Option<&mut dyn Storage>;
-}
-
-/// A FAT image file: the file system through `fatfs`, mounted afresh for each operation (so
-/// coherent with the raw sectors).
-pub(crate) struct FatImage {
-    storage: Box<dyn Storage>,
-    /// Where the FAT volume starts in the image.
-    offset: u64,
-}
-
-impl FatImage {
-    pub fn new(mut storage: Box<dyn Storage>) -> Self {
-        let offset = volume_offset(storage.as_mut());
-        Self { storage, offset }
-    }
-
-    fn with_fs<R>(
-        &mut self,
-        f: impl FnOnce(&fatfs::FileSystem<&mut Partition>) -> io::Result<R>,
-    ) -> io::Result<R> {
-        let mut partition = Partition {
-            storage: self.storage.as_mut(),
-            offset: self.offset,
-        };
-        partition.seek(SeekFrom::Start(0))?;
-        let fs = fatfs::FileSystem::new(&mut partition, fatfs::FsOptions::new())?;
-        f(&fs)
-    }
-}
-
-impl Volume for FatImage {
-    fn lookup(&mut self, path: &[String]) -> Option<(bool, u64)> {
-        let joined = path.join("/");
-        self.with_fs(|fs| {
-            let root = fs.root_dir();
-            let (parent, name) = match joined.rsplit_once('/') {
-                Some((parent, name)) => (root.open_dir(parent)?, name.to_owned()),
-                None => (root, joined.clone()),
-            };
-            for entry in parent.iter() {
-                let entry = entry?;
-                if entry.short_file_name().eq_ignore_ascii_case(&name)
-                    || entry.file_name().eq_ignore_ascii_case(&name)
-                {
-                    return Ok(Some((entry.is_dir(), entry.len())));
-                }
-            }
-            Ok(None)
-        })
-        .ok()
-        .flatten()
-    }
-
-    fn entries(&mut self, path: &[String]) -> io::Result<Vec<[u8; 32]>> {
-        let joined = path.join("/");
-        self.with_fs(|fs| {
-            let directory = if joined.is_empty() {
-                fs.root_dir()
-            } else {
-                fs.root_dir().open_dir(&joined)?
-            };
-            let mut entries = Vec::new();
-            for entry in directory.iter() {
-                entries.push(dir_entry_bytes(&entry?));
-            }
-            Ok(entries)
-        })
-    }
-
-    fn read(&mut self, path: &[String], position: u64, count: usize) -> io::Result<Vec<u8>> {
-        let joined = path.join("/");
-        self.with_fs(|fs| {
-            let mut file = fs.root_dir().open_file(&joined)?;
-            file.seek(SeekFrom::Start(position))?;
-            let mut data = vec![0u8; count];
-            file.read_exact(&mut data)?;
-            Ok(data)
-        })
-    }
-
-    fn write(&mut self, path: &[String], position: u64, data: &[u8]) -> io::Result<()> {
-        let joined = path.join("/");
-        self.with_fs(|fs| {
-            let mut file = fs.root_dir().open_file(&joined)?;
-            file.seek(SeekFrom::Start(position))?;
-            file.write_all(data)?;
-            file.flush()
-        })
-    }
-
-    fn create(&mut self, path: &[String]) -> io::Result<()> {
-        let joined = path.join("/");
-        self.with_fs(|fs| fs.root_dir().create_file(&joined)?.truncate())
-    }
-
-    fn create_dir(&mut self, path: &[String]) -> io::Result<()> {
-        let joined = path.join("/");
-        self.with_fs(|fs| fs.root_dir().create_dir(&joined).map(drop))
-    }
-
-    fn remove(&mut self, path: &[String]) -> io::Result<()> {
-        let joined = path.join("/");
-        self.with_fs(|fs| fs.root_dir().remove(&joined))
-    }
-
-    fn rename(&mut self, from: &[String], to: &[String]) -> io::Result<()> {
-        let (from, to) = (from.join("/"), to.join("/"));
-        self.with_fs(|fs| {
-            let root = fs.root_dir();
-            root.rename(&from, &root, &to)
-        })
-    }
-
-    fn query(&mut self) -> io::Result<(u32, u32, u8)> {
-        self.with_fs(|fs| {
-            let stats = fs.stats()?;
-            let per_cluster = stats.cluster_size() / 512;
-            let kind = match fs.fat_type() {
-                fatfs::FatType::Fat12 => 0x01,
-                fatfs::FatType::Fat16 => 0x06,
-                fatfs::FatType::Fat32 => 0x0c,
-            };
-            Ok((
-                stats.total_clusters() * per_cluster,
-                stats.free_clusters() * per_cluster,
-                kind,
-            ))
-        })
-    }
-
-    fn capacity(&mut self) -> u64 {
-        self.storage.seek(SeekFrom::End(0)).unwrap_or(0) / SECTOR
-    }
-
-    fn sectors(&mut self) -> Option<&mut dyn Storage> {
-        Some(self.storage.as_mut())
-    }
-}
-
-/// A folder of the host as the key's FAT volume: its files and folders under 8.3 names (upper
-/// case, the name and extension cut to 8 and 3 characters), dot files left out. No raw sectors.
-pub(crate) struct HostFolder {
-    root: PathBuf,
-}
-
-/// What a folder reports as its size (a 2 GB key, half free).
-const FOLDER_SECTORS: u32 = 4 * 1024 * 1024;
-
-impl HostFolder {
-    pub fn new(root: impl Into<PathBuf>) -> Self {
-        Self { root: root.into() }
-    }
-
-    /// The host entries of a folder: (host name, its 8.3 name).
-    fn listing(directory: &Path) -> Vec<(std::ffi::OsString, String)> {
-        let mut names: Vec<_> = std::fs::read_dir(directory)
-            .map(|entries| {
-                entries
-                    .flatten()
-                    .filter(|entry| !entry.file_name().to_string_lossy().starts_with('.'))
-                    .map(|entry| {
-                        let name = entry.file_name();
-                        let short = short_name(&name.to_string_lossy());
-                        (name, short)
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
-        names.sort_by(|a, b| a.0.cmp(&b.0));
-        names
-    }
-
-    /// The host path of `path`, each part matched to its 8.3 or host name, ignoring case; the
-    /// last part as given when it does not exist (to create it).
-    fn host_path(&self, path: &[String]) -> io::Result<PathBuf> {
-        let mut host = self.root.clone();
-        for (index, part) in path.iter().enumerate() {
-            let found = Self::listing(&host).into_iter().find(|(name, short)| {
-                short.eq_ignore_ascii_case(part)
-                    || name.to_string_lossy().eq_ignore_ascii_case(part)
-            });
-            match found {
-                Some((name, _)) => host.push(name),
-                None if index + 1 == path.len() => host.push(part),
-                None => return Err(io::Error::new(io::ErrorKind::NotFound, part.clone())),
-            }
-        }
-        Ok(host)
-    }
-}
-
-impl Volume for HostFolder {
-    fn lookup(&mut self, path: &[String]) -> Option<(bool, u64)> {
-        let metadata = std::fs::metadata(self.host_path(path).ok()?).ok()?;
-        Some((metadata.is_dir(), metadata.len()))
-    }
-
-    fn entries(&mut self, path: &[String]) -> io::Result<Vec<[u8; 32]>> {
-        let directory = self.host_path(path)?;
-        let mut entries = Vec::new();
-        for (name, short) in Self::listing(&directory) {
-            let Ok(metadata) = std::fs::metadata(directory.join(&name)) else {
-                continue;
-            };
-            let mut entry = [0u8; 32];
-            entry[..11].copy_from_slice(&short_bytes(&short));
-            entry[11] = match (metadata.is_dir(), metadata.permissions().readonly()) {
-                (true, _) => 0x10,
-                (false, true) => 0x21,
-                (false, false) => 0x20,
-            };
-            if let Ok(modified) = metadata.modified() {
-                let (date, time) = fat_date_time(modified);
-                entry[22..24].copy_from_slice(&time.to_le_bytes());
-                entry[24..26].copy_from_slice(&date.to_le_bytes());
-            }
-            entry[28..32].copy_from_slice(&(metadata.len() as u32).to_le_bytes());
-            entries.push(entry);
-        }
-        Ok(entries)
-    }
-
-    fn read(&mut self, path: &[String], position: u64, count: usize) -> io::Result<Vec<u8>> {
-        let mut file = std::fs::File::open(self.host_path(path)?)?;
-        file.seek(SeekFrom::Start(position))?;
-        let mut data = vec![0u8; count];
-        file.read_exact(&mut data)?;
-        Ok(data)
-    }
-
-    fn write(&mut self, path: &[String], position: u64, data: &[u8]) -> io::Result<()> {
-        let mut file = std::fs::OpenOptions::new()
-            .write(true)
-            .open(self.host_path(path)?)?;
-        file.seek(SeekFrom::Start(position))?;
-        file.write_all(data)
-    }
-
-    fn create(&mut self, path: &[String]) -> io::Result<()> {
-        std::fs::File::create(self.host_path(path)?).map(drop)
-    }
-
-    fn create_dir(&mut self, path: &[String]) -> io::Result<()> {
-        std::fs::create_dir(self.host_path(path)?)
-    }
-
-    fn remove(&mut self, path: &[String]) -> io::Result<()> {
-        let host = self.host_path(path)?;
-        if host.is_dir() {
-            std::fs::remove_dir(host)
-        } else {
-            std::fs::remove_file(host)
-        }
-    }
-
-    fn rename(&mut self, from: &[String], to: &[String]) -> io::Result<()> {
-        std::fs::rename(self.host_path(from)?, self.host_path(to)?)
-    }
-
-    fn query(&mut self) -> io::Result<(u32, u32, u8)> {
-        if self.root.is_dir() {
-            Ok((FOLDER_SECTORS, FOLDER_SECTORS / 2, 0x0c))
-        } else {
-            Err(io::Error::new(io::ErrorKind::NotFound, "no folder"))
-        }
-    }
-
-    fn capacity(&mut self) -> u64 {
-        FOLDER_SECTORS.into()
-    }
-
-    fn sectors(&mut self) -> Option<&mut dyn Storage> {
-        None
-    }
-}
-
-/// A host name as an 8.3 name: upper case, the name and extension cut to 8 and 3 characters,
-/// spaces and dots left out.
-fn short_name(name: &str) -> String {
-    let (base, extension) = match name.rsplit_once('.') {
-        Some((base, extension)) if !base.is_empty() => (base, extension),
-        _ => (name, ""),
-    };
-    let clean = |text: &str, length: usize| -> String {
-        text.chars()
-            .filter(|c| c.is_ascii_graphic() && *c != '.')
-            .take(length)
-            .collect::<String>()
-            .to_ascii_uppercase()
-    };
-    let (base, extension) = (clean(base, 8), clean(extension, 3));
-    if extension.is_empty() {
-        base
-    } else {
-        format!("{base}.{extension}")
-    }
-}
-
-/// A modification time as FAT's date and time (UTC).
-fn fat_date_time(time: std::time::SystemTime) -> (u16, u16) {
-    let seconds = time
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs());
-    let (days, of_day) = (seconds / 86_400, seconds % 86_400);
-    let (year, month, day) = bemu_base::calendar::civil_from_days(days as i64);
-    let date = ((year.clamp(1980, 2107) - 1980) as u16) << 9 | (month as u16) << 5 | day as u16;
-    let time = ((of_day / 3600) as u16) << 11
-        | ((of_day / 60 % 60) as u16) << 5
-        | (of_day % 60 / 2) as u16;
-    (date, time)
-}
-
-/// The FAT volume in an image: the whole of it, or its first FAT partition.
-struct Partition<'a> {
-    storage: &'a mut dyn Storage,
-    offset: u64,
-}
-
-impl Read for Partition<'_> {
-    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        self.storage.read(buf)
-    }
-}
-
-impl Write for Partition<'_> {
-    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        self.storage.write(buf)
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        self.storage.flush()
-    }
-}
-
-impl Seek for Partition<'_> {
-    fn seek(&mut self, position: SeekFrom) -> io::Result<u64> {
-        let absolute = match position {
-            SeekFrom::Start(offset) => self.storage.seek(SeekFrom::Start(self.offset + offset))?,
-            other => self.storage.seek(other)?,
-        };
-        Ok(absolute.saturating_sub(self.offset))
-    }
-}
-
-/// Where the FAT volume starts: 0 when sector 0 is a FAT boot sector, else the first FAT
-/// partition of the MBR.
-fn volume_offset(storage: &mut dyn Storage) -> u64 {
-    let mut sector = [0u8; 512];
-    if storage.seek(SeekFrom::Start(0)).is_err() || storage.read_exact(&mut sector).is_err() {
-        return 0;
-    }
-    let fat_boot_sector = matches!(sector[0], 0xeb | 0xe9)
-        && u16::from_le_bytes([sector[11], sector[12]]) == 512
-        && (sector[54..57] == *b"FAT" || sector[82..85] == *b"FAT");
-    if fat_boot_sector || sector[510..512] != [0x55, 0xaa] {
-        return 0;
-    }
-    (0..4)
-        .map(|index| &sector[446 + index * 16..462 + index * 16])
-        .find(|entry| matches!(entry[4], 0x01 | 0x04 | 0x06 | 0x0b | 0x0c | 0x0e))
-        .map_or(0, |entry| {
-            u64::from(u32::from_le_bytes([
-                entry[8], entry[9], entry[10], entry[11],
-            ])) * SECTOR
-        })
-}
-
-/// A directory entry as FAT stores it (32 bytes), from fatfs's.
-fn dir_entry_bytes<T: fatfs::ReadWriteSeek>(entry: &fatfs::DirEntry<T>) -> [u8; 32] {
-    let mut bytes = [0u8; 32];
-    bytes[..11].copy_from_slice(&short_bytes(&entry.short_file_name()));
-    bytes[11] = entry.attributes().bits();
-    let modified = entry.modified();
-    let time = (modified.time.hour << 11) | (modified.time.min << 5) | (modified.time.sec / 2);
-    let date = ((modified.date.year.saturating_sub(1980)) << 9)
-        | (modified.date.month << 5)
-        | modified.date.day;
-    bytes[22..24].copy_from_slice(&time.to_le_bytes());
-    bytes[24..26].copy_from_slice(&date.to_le_bytes());
-    bytes[28..32].copy_from_slice(&(entry.len() as u32).to_le_bytes());
-    bytes
-}
-
-/// "NAME.EXT" as the 11 bytes of a directory entry.
-fn short_bytes(name: &str) -> [u8; 11] {
-    let mut bytes = [b' '; 11];
-    let (base, extension) = match name {
-        "." | ".." => (name, ""),
-        _ => name.rsplit_once('.').unwrap_or((name, "")),
-    };
-    for (index, byte) in base.bytes().take(8).enumerate() {
-        bytes[index] = byte.to_ascii_uppercase();
-    }
-    for (index, byte) in extension.bytes().take(3).enumerate() {
-        bytes[8 + index] = byte.to_ascii_uppercase();
-    }
-    bytes
 }
 
 /// The name of a directory entry, "NAME.EXT" ("NAME" without extension).
@@ -1207,10 +880,12 @@ fn wildcard(pattern: &str, name: &str) -> bool {
             && matches(&pattern.as_bytes()[..pattern.len() - 2], name.as_bytes()))
 }
 
-/// The Albireo board: its CH376 at &FE80 (data) and &FE81 (command, status).
+/// The Albireo: its CH376 at &FE80 (data) and &FE81 (command, status). A second board goes beside it
+/// at &FE40, by its solder jumpers: a chip has a mouse or a key, both need two.
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct Albireo {
     pub ch376: Ch376,
+    second: Option<Ch376>,
     /// The data byte read by the IN under way.
     read_latch: u8,
 }
@@ -1219,31 +894,61 @@ impl Albireo {
     pub fn new(volume: Option<Box<dyn Volume>>) -> Self {
         Self {
             ch376: Ch376::new(volume),
+            second: None,
             read_latch: 0,
         }
     }
 
+    fn chips(&self) -> impl Iterator<Item = &Ch376> {
+        std::iter::once(&self.ch376).chain(&self.second)
+    }
+
+    fn chips_mut(&mut self) -> impl Iterator<Item = &mut Ch376> {
+        std::iter::once(&mut self.ch376).chain(&mut self.second)
+    }
+
+    /// A USB mouse put in the board at &FE80, where SymbOS looks for one, or taken out. The key or
+    /// the card, if there is one, is then on a second board.
+    pub fn plug_mouse(&mut self, plugged: bool) {
+        if plugged == self.has_mouse() {
+            return;
+        }
+        let volume = self.chips_mut().find_map(|chip| chip.volume.take());
+        self.ch376.mouse = plugged.then(UsbMouse::default);
+        self.second = None;
+        if plugged {
+            self.ch376.plug(None);
+            self.second = volume.map(|volume| Ch376::new(Some(volume)));
+        } else {
+            self.ch376.plug(volume);
+        }
+    }
+
+    pub fn has_mouse(&self) -> bool {
+        self.ch376.mouse.is_some()
+    }
+
+    /// A folder or an image is in one of the boards.
+    pub fn has_volume(&self) -> bool {
+        self.chips().any(|chip| chip.volume.is_some())
+    }
+
+    /// The key taken out; the board at &FE80 stays.
+    pub fn eject(&mut self) {
+        self.second = None;
+        self.ch376.plug(None);
+    }
+
     /// The board with `path` as its USB key: a folder of the host, or a FAT image file.
     pub fn open(path: &Path) -> Result<Self, String> {
-        let volume: Box<dyn Volume> = if path.is_dir() {
-            Box::new(HostFolder::new(path))
-        } else {
-            let file = std::fs::OpenOptions::new()
-                .read(true)
-                .write(true)
-                .open(path)
-                .map_err(|e| format!("{}: {e}", path.display()))?;
-            Box::new(FatImage::new(Box::new(file)))
-        };
+        let volume = volume::open(path, volume::FolderWrites::Refused)?;
         Ok(Self::new(Some(volume)))
     }
 
     /// The board with a FAT image given as bytes as its USB key (a page's upload): what the CPC
     /// writes stays in memory.
     pub fn with_image(image: Vec<u8>) -> Self {
-        Self::new(Some(Box::new(FatImage::new(Box::new(io::Cursor::new(
-            image,
-        ))))))
+        Self::new(Some(volume::from_image(image)))
     }
 }
 
@@ -1286,8 +991,13 @@ impl bemu_chips::expansion_port::DeviceState for Albireo {
     /// The card (or the disc) stays: what was written on it since is not taken back.
     fn restore_state(&mut self, state: &[u8]) -> Result<(), String> {
         let mut saved: Albireo = bemu_chips::expansion_port::decode_state(state)?;
-        saved.ch376.volume = self.ch376.volume.take();
-        saved.ch376.host_writes = self.ch376.host_writes;
+        // (what is plugged is the host's: the boards, the mouse, the key)
+        saved.second = self.second.is_some().then(|| saved.second.unwrap_or_else(|| Ch376::new(None)));
+        for (saved, own) in saved.chips_mut().zip(self.chips_mut()) {
+            saved.volume = own.volume.take();
+            saved.host_writes = own.host_writes;
+            saved.mouse = own.mouse.take().map(|own| saved.mouse.take().unwrap_or(own));
+        }
         *self = saved;
         Ok(())
     }
@@ -1295,23 +1005,34 @@ impl bemu_chips::expansion_port::DeviceState for Albireo {
     /// The key is the host's: what a replay reads or writes in a file open on it is no more what
     /// the run did, as the run wrote on it.
     fn replayable(&self) -> Result<(), String> {
-        match &self.ch376.open {
-            Some(entry) if !entry.directory => {
-                Err("the Albireo has a file open on its key".to_owned())
-            }
-            _ => Ok(()),
+        let open = |chip: &Ch376| chip.open.as_ref().is_some_and(|entry| !entry.directory);
+        match self.chips().any(open) {
+            true => Err("the Albireo has a file open on its key".to_owned()),
+            false => Ok(()),
         }
     }
 
     fn host_writes(&self) -> u64 {
-        self.ch376.host_writes
+        self.chips().map(|chip| chip.host_writes).sum()
+    }
+}
+
+impl Albireo {
+    /// The chip `address` is of, and whether it is its command port.
+    fn at(&mut self, address: u16) -> Option<(&mut Ch376, bool)> {
+        let chip = match address & !1 {
+            0xfe80 => &mut self.ch376,
+            0xfe40 => self.second.as_mut()?,
+            _ => return None,
+        };
+        Some((chip, address & 1 != 0))
     }
 }
 
 impl ExpansionDevice for Albireo {
     bemu_chips::device_state_hooks!();
 
-    /// It only answers its two ports.
+    /// It only answers its ports.
     ///
     /// SHORTCUT: only at the precision of a NOP, never on the ticks.
     fn shortcut_rests(&self, _permit: Shortcuts, _upper_rom: bool) -> bool {
@@ -1320,30 +1041,43 @@ impl ExpansionDevice for Albireo {
 
     fn tick(&mut self, port: &mut ExpansionPort) {
         if let Some((address, value)) = port.io_write_started() {
-            match address {
-                0xfe80 => self.ch376.write_data(value),
-                0xfe81 => self.ch376.write_command(value),
-                _ => {}
+            if let Some((chip, command)) = self.at(address) {
+                match command {
+                    false => chip.write_data(value),
+                    true => chip.write_command(value),
+                }
             }
         }
         if let Some(address) = port.io_read() {
             // once per IN, when it begins, and held on the bus until the Z80 latches it
             let first = port.io_read_started();
-            match address {
-                0xfe80 => {
-                    if first {
-                        self.read_latch = self.ch376.read_data();
-                    }
-                    port.drive_data(self.read_latch);
-                }
-                0xfe81 => port.drive_data(self.ch376.read_status()),
-                _ => {}
+            let Some((chip, status)) = self.at(address) else {
+                return;
+            };
+            if status {
+                return port.drive_data(chip.read_status());
             }
+            if first {
+                self.read_latch = chip.read_data();
+            }
+            port.drive_data(self.read_latch);
         }
     }
 
+    fn pointer(&mut self, pointer: &Pointer) {
+        self.ch376.pointer(pointer);
+    }
+
+    fn relative_pointer(&self) -> bool {
+        self.has_mouse()
+    }
+
+    fn take_notice(&mut self) -> Option<String> {
+        self.chips_mut().find_map(|chip| chip.notice.take())
+    }
+
     fn reset(&mut self) {
-        self.ch376.reset();
+        self.chips_mut().for_each(Ch376::reset);
     }
 
     fn as_any(&self) -> &dyn Any {
@@ -1358,6 +1092,7 @@ impl ExpansionDevice for Albireo {
 #[cfg(test)]
 mod test {
     use super::*;
+    use std::io::Write;
 
     /// A FAT image of `size` bytes, in memory, with `files` (name, content) in its root.
     fn image(size: usize, files: &[(&str, &[u8])]) -> io::Cursor<Vec<u8>> {
@@ -1378,10 +1113,10 @@ mod test {
     }
 
     fn chip(files: &[(&str, &[u8])]) -> Ch376 {
-        Ch376::new(Some(Box::new(FatImage::new(Box::new(image(
+        Ch376::new(Some(volume::from_image(image(
             1440 * 1024,
             files,
-        ))))))
+        ).into_inner())))
     }
 
     /// A command and its parameters; the interrupt it raised, if any (cleared, as GET_STATUS
@@ -1561,7 +1296,7 @@ mod test {
     fn sectors_are_read_and_written_raw() {
         let disk = image(1440 * 1024, &[]);
         let boot = disk.get_ref()[..512].to_vec();
-        let mut chip = Ch376::new(Some(Box::new(FatImage::new(Box::new(disk)))));
+        let mut chip = Ch376::new(Some(volume::from_image(disk.into_inner())));
         mount(&mut chip);
         let mut parameters = 0u32.to_le_bytes().to_vec();
         parameters.push(1);
@@ -1607,7 +1342,7 @@ mod test {
         std::fs::create_dir_all(root.join("games")).unwrap();
         std::fs::write(root.join("A Long Name.text"), b"long").unwrap();
         std::fs::write(root.join("games/demo.bin"), vec![7u8; 100]).unwrap();
-        let mut chip = Ch376::new(Some(Box::new(HostFolder::new(&root))));
+        let mut chip = Ch376::new(Some(volume::open(&root, volume::FolderWrites::Refused).unwrap()));
         mount(&mut chip);
 
         set_name(&mut chip, "/*");
@@ -1671,13 +1406,83 @@ mod test {
         command(&mut chip, CMD_FILE_CLOSE, &[1]);
         assert_eq!(std::fs::read(root.join("SAVE.BAS")).unwrap(), b"OK");
 
-        // no raw sectors
-        let mut parameters = 0u32.to_le_bytes().to_vec();
-        parameters.push(1);
-        assert_eq!(
-            command(&mut chip, CMD_DISK_READ, &parameters),
-            Some(USB_INT_DISK_ERR)
-        );
+        // its sectors are read, those of a disc with a partition table, and not written
+        let parameters = [&0u32.to_le_bytes()[..], &[1]].concat();
+        let mut sector = Vec::new();
+        let mut interrupt = command(&mut chip, CMD_DISK_READ, &parameters);
+        while interrupt == Some(USB_INT_DISK_READ) {
+            sector.extend(read_buffer(&mut chip));
+            interrupt = command(&mut chip, CMD_DISK_RD_GO, &[]);
+        }
+        assert_eq!((interrupt, sector.len(), &sector[510..]), (Some(USB_INT_SUCCESS), 512, &[0x55, 0xaa][..]));
+        assert_eq!(command(&mut chip, CMD_DISK_WRITE, &parameters), Some(USB_INT_DISK_WRITE));
+        chip.write_command(CMD_WR_HOST_DATA);
+        chip.write_data(64);
+        (0..64).for_each(|_| chip.write_data(0));
+        assert_eq!(command(&mut chip, CMD_DISK_WR_GO, &[]), Some(USB_INT_DISK_ERR));
+        assert!(chip.notice.take().is_some_and(|notice| notice.contains("image")));
+    }
+
+    /// SymbOS looks for a USB mouse, and asks what is there to say until it moves: a key never does.
+    #[test]
+    fn a_mouse_in_the_usb_port() {
+        let set_up = |chip: &mut Ch376| {
+            command(chip, CMD_RESET_ALL, &[]);
+            assert_eq!(command(chip, CMD_SET_USB_MODE, &[6]), Some(USB_INT_CONNECT));
+            // (its speed)
+            command(chip, CMD_SET_RETRY, &[0x17, 0x18]);
+            assert_eq!(command(chip, CMD_SET_ADDRESS, &[1]), Some(USB_INT_SUCCESS));
+            assert_eq!(command(chip, CMD_SET_CONFIG, &[1]), Some(USB_INT_SUCCESS));
+        };
+        const ASK: &[u8] = &[0x80, 0x19];
+        let click = Pointer { buttons: [true, false, false], ..Default::default() };
+        let mut chip = chip(&[]);
+        set_up(&mut chip);
+        assert_eq!(command(&mut chip, CMD_ISSUE_TKN_X, &[0x80, 0x0d]), Some(USB_INT_STALL));
+        assert_eq!(command(&mut chip, CMD_ISSUE_TKN_X, ASK), None);
+        chip.pointer(&click);
+        assert_eq!(chip.read_status(), 0x80, "a key does not move");
+        let mut chip = Ch376::new(None);
+        chip.mouse = Some(UsbMouse::default());
+        set_up(&mut chip);
+        assert_eq!(command(&mut chip, CMD_ISSUE_TKN_X, &[0x80, 0x0d]), Some(USB_INT_SUCCESS));
+        assert_eq!(command(&mut chip, CMD_ISSUE_TKN_X, ASK), None);
+        chip.pointer(&click);
+        assert_eq!(chip.read_status(), 0);
+        chip.write_command(CMD_GET_STATUS);
+        assert_eq!(chip.read_data(), USB_INT_SUCCESS);
+        assert_eq!(read_buffer(&mut chip), [1, 0, 0, 0]);
+        // without the chip's own patience, it says there is nothing
+        command(&mut chip, CMD_SET_RETRY, &[0x25, 0x0f]);
+        assert_eq!(command(&mut chip, CMD_ISSUE_TKN_X, ASK), Some(USB_INT_NAK));
+    }
+
+    /// A chip has a mouse or a key: with both, the key is on a second board.
+    #[test]
+    fn a_mouse_and_a_key_need_two_boards() {
+        use bemu_chips::expansion_port::DeviceState;
+        let key = || Albireo::with_image(image(1440 * 1024, &[("A.TXT", b"a")]).into_inner());
+        let mut boards = key();
+        let mounted = |chip: &mut Ch376| {
+            command(chip, CMD_SET_USB_MODE, &[6]);
+            command(chip, CMD_GET_STATUS, &[]);
+            command(chip, CMD_DISK_MOUNT, &[]) == Some(USB_INT_SUCCESS)
+        };
+        assert!(boards.second.is_none() && mounted(&mut boards.ch376));
+        boards.plug_mouse(true);
+        assert!(!mounted(&mut boards.ch376) && mounted(boards.second.as_mut().unwrap()));
+        assert!(boards.has_mouse() && boards.has_volume());
+        // a state is of the chips: what is plugged in them stays
+        let state = boards.save_state();
+        let mut one = key();
+        one.restore_state(&state).unwrap();
+        assert!(one.second.is_none() && !one.has_mouse() && mounted(&mut one.ch376));
+        boards.restore_state(&one.save_state()).unwrap();
+        assert!(boards.has_mouse() && mounted(boards.second.as_mut().unwrap()));
+        boards.plug_mouse(false);
+        assert!(boards.second.is_none() && mounted(&mut boards.ch376));
+        boards.eject();
+        assert!(!boards.has_volume());
     }
 
     #[test]
@@ -1711,9 +1516,9 @@ mod test {
         disk[510] = 0x55;
         disk[511] = 0xaa;
         disk.extend(volume);
-        let mut chip = Ch376::new(Some(Box::new(FatImage::new(Box::new(io::Cursor::new(
+        let mut chip = Ch376::new(Some(volume::from_image(
             disk,
-        ))))));
+        )));
         mount(&mut chip);
         set_name(&mut chip, "/INSIDE.TXT");
         assert_eq!(

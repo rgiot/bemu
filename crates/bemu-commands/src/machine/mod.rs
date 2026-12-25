@@ -347,7 +347,7 @@ impl Machine {
                     motherboard.fdc_mut().insert_image(FdcDrive::A, Some(disc));
                 }
                 MediaKind::Tape => {
-                    let tape = bemu_media::tape::Tape::from_cdt(&medium.bytes).map_err(|e| format!("{name}: {e}"))?;
+                    let tape = bemu_media::tape::Tape::from_bytes(&medium.bytes).map_err(|e| format!("{name}: {e}"))?;
                     motherboard.insert_tape(Some(tape));
                     typed = Some(autorun::tape_command(motherboard.has_disc_interface()));
                 }

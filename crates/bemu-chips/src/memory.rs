@@ -689,6 +689,13 @@ impl Memory {
         self.cartridge.as_mut()
     }
 
+    /// Whether a read of the cartridge at `addr` may put another of its slots there (see
+    /// [`crate::cartridge`]).
+    #[inline(always)]
+    pub fn reads_choose_slot(&self, addr: u16) -> bool {
+        addr & 0x3fe0 == 0x3fe0 && self.cartridge.as_ref().is_some_and(|cartridge| cartridge.slot_count() > 1)
+    }
+
     /// The cartridge in the slot, not the system one.
     pub fn inserted_cartridge(&self) -> Option<&crate::asic::Cartridge> {
         self.cartridge.as_ref().filter(|_| !self.system_cartridge)
