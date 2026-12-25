@@ -382,6 +382,8 @@ type ShortName = ([u8; 11], u8);
 /// The 8.3 names of the files of a directory, and their long names when they are not 8.3 ones.
 fn short_names(nodes: &[Node]) -> Vec<(ShortName, Option<String>)> {
     let mut taken = std::collections::HashSet::new();
+    // the next number to try after a start of a name: those before it are taken
+    let mut next = std::collections::HashMap::new();
     nodes
         .iter()
         .map(|node| {
@@ -402,7 +404,9 @@ fn short_names(nodes: &[Node]) -> Vec<(ShortName, Option<String>)> {
             };
             let ext = clean(ext, 3);
             let base = clean(base, 8);
-            for n in 1u32.. {
+            // (six characters are left before a `~1`, fewer before a longer number)
+            let start = (base[..base.len().min(6)].to_vec(), ext.clone());
+            for n in next.get(&start).copied().unwrap_or(1u32).. {
                 let tail = format!("~{n}");
                 let keep = base.len().min(8 - tail.len());
                 let mut short = [b' '; 11];
@@ -410,6 +414,7 @@ fn short_names(nodes: &[Node]) -> Vec<(ShortName, Option<String>)> {
                 short[keep..keep + tail.len()].copy_from_slice(tail.as_bytes());
                 short[8..8 + ext.len()].copy_from_slice(&ext);
                 if taken.insert(short) {
+                    next.insert(start, n + 1);
                     return ((short, 0), Some(name.to_owned()));
                 }
             }
@@ -521,5 +526,18 @@ mod test {
         assert_eq!(dir[64 + 11], 0x0f);
         assert_eq!(&dir[64 + 1..64 + 5], &[b'x', 0, b't', 0]);
         assert_eq!(&dir[128..139], b"ALONGN~1TXT");
+    }
+
+    /// A folder whose names all start alike (the scans of a magazine) is made at once, not in the
+    /// square of their number.
+    #[test]
+    fn many_names_that_start_alike() {
+        let nodes: Vec<_> = (0..20_000).map(|n| file(&format!("a long name {n}.dsk"), 1)).collect();
+        let start = std::time::Instant::now();
+        let names = short_names(&nodes);
+        assert!(start.elapsed().as_secs() < 5, "{:?}", start.elapsed());
+        assert_eq!((&names[8].0 .0, &names[9].0 .0), (b"ALONGN~9DSK", b"ALONG~10DSK"));
+        let different: std::collections::HashSet<_> = names.iter().map(|(short, _)| short.0).collect();
+        assert_eq!(different.len(), nodes.len());
     }
 }
