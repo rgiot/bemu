@@ -67,8 +67,9 @@ impl XMem {
                 Err(e) => return Err(format!("{}: {e}", path.display())),
             },
         };
-        if image.len() > SIZE {
-            return Err(format!("{} bytes, more than the 512K of the X-MEM's flash", image.len()));
+        // (another file, a ROM, is not one: the flash would be written over it)
+        if !matches!(image.len(), 0 | SIZE) {
+            return Err(format!("a file of {} bytes: the X-MEM's flash is one of 512K, or a new one", image.len()));
         }
         Ok(Self { flash: Flash::new(&image), switches, chosen: 0, file })
     }
@@ -343,8 +344,13 @@ mod tests {
         drop(card);
         let card = XMem::new(Some(path.clone()), Switches::default()).unwrap();
         assert_eq!(card.rom(5)[..4], [1, 2, 3, 0xff]);
-        std::fs::write(&path, vec![0; SIZE + 1]).unwrap();
-        assert!(XMem::new(Some(path.clone()), Switches::default()).is_err());
+        // a ROM given as the flash would be written over by 512K
+        for size in [SIZE + 1, 0x4000, 0x8000] {
+            std::fs::write(&path, vec![0; size]).unwrap();
+            assert!(XMem::new(Some(path.clone()), Switches::default()).is_err(), "{size}");
+        }
+        std::fs::write(&path, []).unwrap();
+        assert!(XMem::new(Some(path.clone()), Switches::default()).is_ok(), "an empty file is a new one");
         std::fs::remove_file(&path).unwrap();
     }
 }

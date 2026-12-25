@@ -878,12 +878,13 @@ machine is reset. Snapshots and Debug > Step back are as with the C4CPC.
 ACME's two cards for the expansion port. Machine > Expansions has both.
 
 The X-MEM is 512K of RAM (the machine has 576K with it) and 512K of flash memory that holds 32 ROMs of 16K.
-`--xmem FILE` plugs one: the file keeps its flash, and is made when the flash is first written. The CPC
+`--xmem FILE` plugs one: the file (512K) keeps its flash, and is made when the flash is first written; a ROM
+is not one, it goes in the flash by the window below. The CPC
 sees the ROM of each number, but 7, which stays the machine's own AMSDOS, and 0, its BASIC. Machine >
 Expansions > X-MEM > Window lists the ROMs, loads and erases them, and has the card's switches:
 
 - Boot from the X-MEM (`--xmem-switches boot`): the firmware in the place 7 and the BASIC in the place 0
-  take the place of the machine's.
+  take the place of the machine's. A file of 32K loaded in the place 7, as the card's firmware is, fills both.
 - Flash can be written (`free`): a program of the CPC can write it, as the `|FLASH,"FILE.ROM",5` of the
   card's own firmware does.
 - Hide its ROMs (`hidden`): the CPC sees none of them, to start one that a ROM stops.
@@ -919,7 +920,8 @@ one with the HxC firmware:
 
 What the CPC writes on a disc goes to its image on the key, whatever "Save discs automatically" says:
 when the motor stops, and before another disc is shown. A disc inserted in that drive by File > Drive
-takes the place of the Gotek's until a button is pressed, and is not written on the key.
+takes the place of the Gotek's until a button is pressed, and is not written on the key. A `--dsk` for that
+drive is left out. An image that cannot be written (a read-only file) is said in the window.
 
 A program of the CPC reads the sectors of the key itself by the firmware's "direct access" (the
 cylinder 255), as the manager does. What it writes in a file goes to the file, which cannot grow; what

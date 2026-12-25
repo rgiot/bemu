@@ -263,7 +263,7 @@ Machine,Expansions,Booster,ADC input file…,booster-select-adc,,"What the ADC s
 Machine,Expansions,X-MEM,Plugged,expansion-xmem-toggle,,"Plug / unplug the X-MEM: 512K of RAM, 32 ROMs in 512K of flash memory (the file it had, or else one to choose)",Checkable; the CPC restarts,tog,,
 Machine,Expansions,X-MEM,,,,,,sep,,
 Machine,Expansions,X-MEM,Flash file…,xmem-select-file,,Choose the file that keeps the X-MEM's flash memory,Made when the flash is first written,inp,,
-Machine,Expansions,X-MEM,Load a ROM…,xmem-set-rom,,"Put a ROM in a place of the flash: PLACE=FILE. 7 is the firmware and 0 the BASIC it boots with",Enable only with an X-MEM,inp,,
+Machine,Expansions,X-MEM,Load a ROM…,xmem-set-rom,,"Put a ROM in a place of the flash: PLACE=FILE. 7 is the firmware (32K: with its BASIC) and 0 the BASIC it boots with",Enable only with an X-MEM,inp,,
 Machine,Expansions,X-MEM,Boot from the X-MEM,xmem-boot-toggle,,"Its BOOT switch on ROM: the firmware and the BASIC are those of its flash",The CPC restarts,tog,,
 Machine,Expansions,X-MEM,Flash can be written,xmem-free-toggle,,Its ROM LOCK/FREE switch: whether a program of the CPC can write its flash,,tog,,
 Machine,Expansions,X-MEM,Hide its ROMs,xmem-hidden-toggle,,"Its READ ROM switch on NO: the CPC sees none of its ROMs, to start one they stop",The CPC restarts,tog,,
