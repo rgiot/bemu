@@ -210,6 +210,14 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             let arg = arg!(command, "Save the script", ArgKind::SaveFile(&["csl"], "script.csl"));
             save_from(target, View::Script, "csl-save", &arg)
         }
+        "basic-open" => {
+            let arg = arg!(command, "A BASIC listing", ArgKind::OpenFile(open::LISTINGS));
+            open::open_listing(target, arg)
+        }
+        "basic-save" => {
+            let arg = arg!(command, "Save the listing", ArgKind::SaveFile(open::LISTINGS, "listing.bas"));
+            save_from(target, View::BasicEditor, "basic-save", &arg)
+        }
         "assembler-language-server" => {
             let arg = arg!(command, "The cpclib-lsp program", ArgKind::OpenFile(&[]));
             host(target, HostRequest::LanguageServer(arg.path()?))
@@ -550,7 +558,7 @@ pub(super) fn start_program(
 pub(crate) const PROJECTS: &[&str] = &["yml", "yaml", "bnd", "build"];
 
 /// A source or a project shown in `view`: a file, `file:12` at its line 12.
-fn open_source(target: &mut dyn CommandTarget, view: View, arg: Arg) -> CommandResult {
+pub(super) fn open_source(target: &mut dyn CommandTarget, view: View, arg: Arg) -> CommandResult {
     let (mut arg, mut line) = (arg, None);
     if let Arg::Text(text) = &arg {
         let at = text.rsplit_once(':').and_then(|(file, line)| Some((file, line.parse().ok().filter(|line| *line > 0)?)));
@@ -565,7 +573,8 @@ fn open_source(target: &mut dyn CommandTarget, view: View, arg: Arg) -> CommandR
         Arg::Text(path) => path.into(),
         _ => name.into(),
     };
-    let text = String::from_utf8_lossy(&bytes).into_owned();
+    let bytes = if view == View::BasicEditor { open::listing(&bytes) } else { &bytes };
+    let text = String::from_utf8_lossy(bytes).into_owned();
     host(target, HostRequest::OpenSource { view, file, text, line })
 }
 
@@ -661,7 +670,7 @@ pub(super) fn state(id: &str, cx: &StateCx) -> Option<CommandState> {
         ),
         "tools-disc-catalog" => CommandState::enabled(true),
         "tools-disc-convert" => CommandState::enabled(true),
-        "assembler-open" | "build-project-open" | "csl-open" => CommandState::enabled(target.can(&HostRequest::OpenSource {
+        "assembler-open" | "build-project-open" | "csl-open" | "basic-open" => CommandState::enabled(target.can(&HostRequest::OpenSource {
             view: View::Assembler,
             file: PathBuf::new(),
             text: String::new(),
@@ -674,7 +683,7 @@ pub(super) fn state(id: &str, cx: &StateCx) -> Option<CommandState> {
         "assembler-language-server" => {
             CommandState::enabled(target.can(&HostRequest::LanguageServer(PathBuf::new())))
         }
-        "assembler-save" | "build-project-save" | "csl-save" | "screen-save-picture" | "screen-save-bytes" => {
+        "assembler-save" | "build-project-save" | "csl-save" | "basic-save" | "screen-save-picture" | "screen-save-bytes" => {
             CommandState::enabled(target.can(&HostRequest::SaveFrom {
                 view: View::Screen,
                 id: "",

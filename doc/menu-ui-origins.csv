@@ -128,6 +128,8 @@ view-csl-log,new,added,
 view-csl-script,new,added,
 csl-open,new,added,
 csl-save,new,added,
+basic-open,new,added,
+basic-save,new,added,
 counter-new,POST /api/counters,added,"ACE, RVM"
 counter-toggle,POST /api/counters,added,
 counter-reset,POST /api/counters,added,

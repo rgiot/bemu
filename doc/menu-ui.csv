@@ -1,5 +1,5 @@
 Menu,Sub-Menu,Sub-Sub-Menu,Sub-Sub-Sub-Menu,Command,Command when active (stop),Aim,Note,Type,Shortcut,Config,Feature
-File,Open file,,,file-open,,"Open anything: a disc (drive A), a cartridge (the machine becomes a CPC+), a snapshot, a tape, an AMSDOS file, a song (Arkos Tracker, CHIPNSFX, YM: played), or an archive holding one of them","With File > Autorun a disc or an AMSDOS file starts by itself; an archive opens its best file, the others are in File > Archive entry; without the music feature (and on the web) only YM songs, by bemu's own player",inp,Emu+O,
+File,Open file,,,file-open,,"Open anything: a disc (drive A), a cartridge (the machine becomes a CPC+), a snapshot, a tape, an AMSDOS file, a song (Arkos Tracker, CHIPNSFX, YM: played), a source (assembly, bndbuild project, CSL script, BASIC listing: in its window of the Code menu), a text (.txt: typed on the CPC keyboard), or an archive holding one of them","With File > Autorun a disc or an AMSDOS file starts by itself; an archive opens its best file, the others are in File > Archive entry; without the music feature (and on the web) only YM songs, by bemu's own player",inp,Emu+O,
 File,Open music file,,,music-open,,"Play a song: Arkos Tracker (AKS, and the SKS, 128, VT2, WYZ it imports), CHIPNSFX (CHP) or YM, made into a player program by cpclib-bndbuild and run in memory","As cpclib-vscode plays them; the player is the one the song needs (AKG, SID, CHIPNSFX, FAP); the tools are downloaded the first time",inp,,,music
 File,Archive entry,,,open-archive-entry,,Submenu of the files of the archive opened last that can be opened,Dynamic list; enabled when the archive holds several,sub,,
 File,,,,,,,,sep,,
@@ -498,6 +498,8 @@ Tools,Disc tools,Convert disc image…,,tools-disc-convert,,Convert a DSK to HFE
 ,,,,build-target-open,,"Build a target, then open the file it makes: a disc, a snapshot, a cartridge, an AMSDOS file...",No menu item: a button of the window; asks the target,inp,,
 ,,,,csl-open,,Open a script in the CSL script window,No menu item: a button of the window; asks the file,inp,,
 ,,,,csl-save,,Save the CSL script window's script to a file,No menu item: a button of the window; asks the file,inp,,
+,,,,basic-open,,"Open a BASIC listing in the BASIC program window, or a BASIC program saved by a CPC: put in memory, not run",No menu item: a button of the window; asks the file,inp,,
+,,,,basic-save,,Save the BASIC program window's program to a file,No menu item: a button of the window; asks the file,inp,,
 ,,,,assembler-language-server,,"Choose the cpclib-lsp program that colours the Assembler window's source and says basm's errors while it is typed","No menu item: a button of the window; without a choice, the one of the PATH",inp,,
 ,,,,screen-save-picture,,"Save what the Screen memory window shows (its selection, or all of it) as a PNG",No menu item: a button of the window; asks the file,inp,,
 ,,,,screen-save-bytes,,"Save the bytes the Screen memory window shows (its selection, or all of it), line by line",No menu item: a button of the window; asks the file,inp,,

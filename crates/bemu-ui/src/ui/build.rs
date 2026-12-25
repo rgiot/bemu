@@ -11,6 +11,7 @@ use bemu_commands::cpclib_tools::Tool;
 use bemu_commands::language_server::{Language, Rule};
 
 use super::source_editor::{self, SourceEditor};
+use super::tabs::Document;
 use super::widgets;
 use super::window::{Cx, ViewWindow, VirtualInput};
 
@@ -140,16 +141,6 @@ fn rule_lines(text: &str, target: &str) -> Option<std::ops::RangeInclusive<usize
 }
 
 impl BuildWindow {
-    pub(super) fn set_file(&mut self, file: &Path, text: String, line: Option<usize>) {
-        self.source.set_file(file, text);
-        self.source.go = line;
-        self.targets.clear();
-        self.listed = None;
-        self.said.clear();
-        self.result = None;
-        self.progress = Progress::default();
-    }
-
     /// Build `target` (empty: the one chosen in the window).
     pub(super) fn build(&mut self, ctx: &egui::Context, target: &str, open: bool) {
         if self.building.is_some() {
@@ -225,6 +216,10 @@ impl BuildWindow {
         if open && matches!(self.result, Some(Ok(_))) {
             let made = self.folder().zip(target.as_deref()).map(|(folder, target)| folder.join(target));
             match made.filter(|made| made.is_file()) {
+                // played, not edited
+                Some(made) if made.extension().is_some_and(|e| e.eq_ignore_ascii_case("csl")) => {
+                    bus.push_with("csl-load", Some(Arg::Path(made)));
+                }
                 Some(made) => bus.push_with("file-open", Some(Arg::Text(made.display().to_string()))),
                 None => self.result = Some(Err(format!("{name} is built, but is not a file to open: choose one that is"))),
             }
@@ -237,6 +232,7 @@ impl BuildWindow {
 
     fn bar(&mut self, ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut CommandBus) {
         ui.horizontal_wrapped(|ui| {
+            self.source.new_button(ui);
             widgets::command_button(ui, target, bus, "build-project-open", "Open…");
             if ui
                 .add_enabled(self.source.file.is_some() && self.source.changed, egui::Button::new("Save"))
@@ -245,7 +241,7 @@ impl BuildWindow {
             {
                 self.source.write();
             }
-            widgets::command_button(ui, target, bus, "build-project-save", "Save as…");
+            self.source.saving |= widgets::command_button(ui, target, bus, "build-project-save", "Save as…").clicked();
             ui.separator();
             ui.label("Target");
             let shown = if self.target.is_empty() { "Default" } else { &self.target };
@@ -322,9 +318,18 @@ impl BuildWindow {
     }
 }
 
+impl Document for BuildWindow {
+    fn hidden(&mut self, bus: &mut CommandBus) {
+        self.follow(bus);
+    }
+}
+
 impl ViewWindow for BuildWindow {
     fn ui(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {
         let (target, bus, _) = cx.parts();
+        if let Some((file, text, line)) = self.source.opened() {
+            self.set_file(&file, text, line);
+        }
         self.follow(bus);
         self.list(ui.ctx());
         self.bar(ui, target, bus);
@@ -358,6 +363,20 @@ impl ViewWindow for BuildWindow {
         ui.allocate_ui(egui::vec2(ui.available_width(), height), |ui| self.source.show(ui, &lit));
         widgets::rule(ui);
         self.output(ui, target, bus);
+    }
+
+    fn source(&mut self) -> Option<&mut SourceEditor> {
+        Some(&mut self.source)
+    }
+
+    fn set_file(&mut self, file: &Path, text: String, line: Option<usize>) {
+        self.source.set_file(file, text);
+        self.source.go = line;
+        self.targets.clear();
+        self.listed = None;
+        self.said.clear();
+        self.result = None;
+        self.progress = Progress::default();
     }
 
     fn file(&mut self, _id: &str, file: &Path) -> Option<Vec<u8>> {

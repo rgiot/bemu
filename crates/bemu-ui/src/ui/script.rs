@@ -10,6 +10,7 @@ use bemu_commands::csl_runner;
 use bemu_commands::language_server::Language;
 
 use super::source_editor::{self, SourceEditor};
+use super::tabs::Document;
 use super::widgets;
 use super::window::{Cx, ViewWindow, VirtualInput};
 
@@ -36,12 +37,6 @@ impl Default for ScriptWindow {
 }
 
 impl ScriptWindow {
-    pub(super) fn set_file(&mut self, file: &Path, text: String, line: Option<usize>) {
-        self.source.set_file(file, text);
-        self.source.go = line;
-        self.wrong = None;
-    }
-
     /// The script to play: its file, written first, whose folder has the discs it names, or its text.
     /// `None`: it has an error, or could not be written.
     pub(super) fn ready(&mut self) -> Option<Arg> {
@@ -61,6 +56,7 @@ impl ScriptWindow {
 
     fn bar(&mut self, ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut CommandBus) {
         ui.horizontal_wrapped(|ui| {
+            self.source.new_button(ui);
             widgets::command_button(ui, target, bus, "csl-open", "Open…");
             if ui
                 .add_enabled(self.source.file.is_some() && self.source.changed, egui::Button::new("Save"))
@@ -69,7 +65,7 @@ impl ScriptWindow {
             {
                 self.source.write();
             }
-            widgets::command_button(ui, target, bus, "csl-save", "Save as…");
+            self.source.saving |= widgets::command_button(ui, target, bus, "csl-save", "Save as…").clicked();
             ui.separator();
             let running = target.csl_running();
             let ready = !running && !self.source.text.trim().is_empty();
@@ -128,9 +124,14 @@ impl ScriptWindow {
     }
 }
 
+impl Document for ScriptWindow {}
+
 impl ViewWindow for ScriptWindow {
     fn ui(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {
         let (target, bus, _) = cx.parts();
+        if let Some((file, text, line)) = self.source.opened() {
+            self.set_file(&file, text, line);
+        }
         self.follow(target);
         self.bar(ui, target, bus);
         self.source.file_row(ui, target, bus);
@@ -145,6 +146,16 @@ impl ViewWindow for ScriptWindow {
         }
         widgets::rule(ui);
         self.played(ui, target);
+    }
+
+    fn source(&mut self) -> Option<&mut SourceEditor> {
+        Some(&mut self.source)
+    }
+
+    fn set_file(&mut self, file: &Path, text: String, line: Option<usize>) {
+        self.source.set_file(file, text);
+        self.source.go = line;
+        self.wrong = None;
     }
 
     fn file(&mut self, _id: &str, file: &Path) -> Option<Vec<u8>> {
