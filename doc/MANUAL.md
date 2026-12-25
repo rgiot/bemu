@@ -465,6 +465,10 @@ With cpclib-lsp (cpclib's language server), the source is in colours, and basm's
 are underlined while it is typed, told when the line is hovered. It is the one "Choose cpclib-lsp"
 says, else the one of the `PATH` or of `~/.cargo/bin`, else bemu downloads it from cpclib's release on
 GitHub (about 35 MB, in the `tools` folder of its settings), and looks for a newer one once a day.
+What may be typed is proposed under the cursor while a word is typed, or when Ctrl+Space is pressed: the
+instructions, directives, registers and labels of an assembly source, the keys, commands, options and
+files of a bndbuild project, the instructions and values of a CSL script. The arrows choose, Tab or
+Enter types the one chosen, Escape closes the list; once a word is whole, Enter is a new line.
 The listing of the BASIC window has its colours too; the instructions of the Disassembly and History
 windows have theirs without it.
 Tools > cpclib's tools > Download when needed turns this off, for cpclib-lsp and bndbuild; "Download
@@ -481,6 +485,13 @@ names a line of a source opens it in the Assembler window when clicked. The buil
 its own: the `bndbuild` of the `PATH` or of `~/.cargo/bin`, else the one downloaded,
 else cpclib-lsp, else bemu itself. A file
 another program writes is read again, unless it was changed here too: only "Save" then writes over it.
+
+The CSL script window (File > Edit a CSL script, desktop only) has a script typed or read from a file,
+with cpclib-lsp's colours, errors and proposals as in the Assembler window (a cpclib-lsp older than
+these colours leaves it plain). "Run" writes it to its file, if it has one, and plays it in the window's
+machine as File > Load CSL does, the discs it names looked for in its folder; a script with an error is
+not played, the line in error is shown. "Stop" ends it. What it plays is told under it, instruction by
+instruction, and "Log" opens the CSL log, with its screenshots.
 
 The Find and blocks window (Debug > Code and memory > Find and blocks) looks for bytes in the 64K as a
 paging shows them: `3E ?? CD`, `??` being any byte; a word after `&`, its low byte first (`&BB5A`);

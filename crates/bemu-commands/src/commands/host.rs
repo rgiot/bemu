@@ -616,6 +616,8 @@ pub enum View {
     Expansions,
     /// How fast the machine runs on this computer.
     Performance,
+    /// A CSL script edited and played.
+    Script,
 }
 
 /// What a [`View`] is: everything the menus, the interface and the hosts need to know of it.
@@ -666,7 +668,7 @@ impl ViewInfo {
 
 impl View {
     /// Every view, in the order of the Window menu.
-    pub const ALL: [View; 54] = [
+    pub const ALL: [View; 55] = [
         View::Z80,
         View::Stack,
         View::Crtc,
@@ -721,6 +723,7 @@ impl View {
         View::Sound,
         View::Expansions,
         View::Performance,
+        View::Script,
     ];
 
     pub const fn info(self) -> ViewInfo {
@@ -767,6 +770,7 @@ impl View {
             View::Expansions => I::debugger("view-expansions", "Expansions").not_debugger().resizable(620.0, 520.0),
             View::Performance => I::debugger("view-performance", "Performance").resizable(520.0, 420.0),
             View::Find => I::debugger("view-find", "Find and blocks").resizable(760.0, 520.0),
+            View::Script => I::debugger("view-csl-script", "CSL script").resizable(640.0, 560.0),
             View::Assembler => I::debugger("view-assembler", "Assembler").resizable(760.0, 620.0),
             View::Palette => I::debugger("palette-open", "").not_debugger(),
             View::Preferences => I::debugger("preferences-open", "Preferences").not_debugger(),
@@ -889,11 +893,11 @@ pub enum HostRequest {
         name: String,
         sna: Vec<u8>,
     },
-    /// Open a source (the text of a file) in the Assembler window.
+    /// Open a source (the text of a file) in `view`: the Assembler, Build or CSL script window.
     OpenSource { view: View, file: PathBuf, text: String, line: Option<usize> },
     /// Build that target in the Build window (empty: the one chosen there), and open what it makes.
     Build { target: String, open: bool },
-    /// The language server of the Assembler window is that program.
+    /// The language server of the windows that show a source is that program.
     LanguageServer(PathBuf),
     /// Write to `file` what the command `id` saves of a window: the window gives it.
     SaveFrom {

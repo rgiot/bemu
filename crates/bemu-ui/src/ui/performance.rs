@@ -81,7 +81,7 @@ impl ViewWindow for PerformanceWindow {
         let mb = cx.target.motherboard();
         let times: Vec<FrameTime> = settings.frame_times.iter().copied().collect();
         let budget_ms = match settings.speed {
-            Speed::Factor(factor) => Some(FRAME_MS / factor as f32),
+            Speed::Factor(factor) => Some(FRAME_MS / factor),
             _ => None,
         };
         match summary(&times) {

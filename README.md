@@ -64,7 +64,7 @@ Built into the executable:
 
 ### For developers
 
-> bemu runs and debugs what your tools produce: [cpclib](https://github.com/cpcsdk/rust.cpclib)'s VS Code extension (cpclib-vscode), `bndbuild`, or any other cross-development workflow. For a quick change it also has an assembler window and runs `bndbuild` projects, both with the colours and the errors of cpclib-lsp.
+> bemu runs and debugs what your tools produce: [cpclib](https://github.com/cpcsdk/rust.cpclib)'s VS Code extension (cpclib-vscode), `bndbuild`, or any other cross-development workflow. For a quick change it also has an assembler window and runs `bndbuild` projects, both with the colours, the errors and the completion of cpclib-lsp.
 
 - **Debugger windows**: registers, disassembly with the cost of each instruction in NOPs, memory, watches, call stack, CRTC, Gate Array, PSG and FDC.
 - **A disc viewer** that draws each track and sector as the drive turns.
@@ -77,7 +77,7 @@ Built into the executable:
 - **Memory tools**: find, fill, copy, compare, and a graphics explorer.
 - **A beam overlay** showing where on screen the CPU wrote to the CRTC and Gate Array.
 - **Edit, assemble, see**: `--watch` reloads your disc or snapshot when the file changes.
-- **Automation**: headless runs, CSL scripts, screenshots, and recording to video, WAV or YM.
+- **Automation**: headless runs, CSL scripts (written and played in a window too), screenshots, and recording to video, WAV or YM.
 
 ### Comfort
 
@@ -126,7 +126,8 @@ Every window can be docked beside the picture, and every shortcut chosen. Saved 
 | | |
 |:---:|:---:|
 | <img src="doc/screenshots/ui/assembler.webp" width="400"><br>*The assembler, its colours and errors from cpclib-lsp* | <img src="doc/screenshots/ui/build.webp" width="400"><br>*A bndbuild project: its targets, built and run* |
-| <img src="doc/screenshots/ui/find.webp" width="400"><br>*Find, fill, copy, compare* | <img src="doc/screenshots/ui/screen.webp" width="400"><br>*The graphics explorer* |
+| <img src="doc/screenshots/ui/csl-script.webp" width="400"><br>*A CSL script, what may be typed proposed* | <img src="doc/screenshots/ui/find.webp" width="400"><br>*Find, fill, copy, compare* |
+| <img src="doc/screenshots/ui/screen.webp" width="400"><br>*The graphics explorer* |  |
 
 </details>
 

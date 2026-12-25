@@ -54,6 +54,9 @@ impl CommandTarget for Scripted {
     fn csl_log(&self) -> Option<bemu_commands::csl_runner::CslLog> {
         Some(self.1.clone())
     }
+    fn can(&self, request: &HostRequest) -> bool {
+        Gui::can(request)
+    }
 }
 
 fn dump(dir: &std::path::Path, name: &str, gui: &mut Gui, view: View, target: &dyn CommandTarget, size: [f32; 2]) {
@@ -90,7 +93,7 @@ fn dump_window(
     let mut bus = CommandBus::default();
     let mut textures = Textures::new();
     let mut last = None;
-    for frame in 0..4 {
+    for frame in 0..5 {
         if frame == 2 {
             std::thread::sleep(wait);
         }
@@ -778,7 +781,7 @@ fn gallery_on() {
         if wanted.as_ref().is_some_and(|wanted| !wanted.split(',').any(|wanted| name.starts_with(wanted))) {
             return;
         }
-        let slow = matches!(view, View::Assembler | View::Build | View::Basic | View::Disc | View::Printer);
+        let slow = matches!(view, View::Assembler | View::Build | View::Script | View::Basic | View::Disc | View::Printer);
         let wait = std::time::Duration::from_secs(if slow { 4 } else { 0 });
         let info = view.info();
         if !info.debugger {
@@ -809,7 +812,7 @@ fn gallery_on() {
         dump_after(&dir, name, gui, view, target, size, wait);
     };
     // the windows of another machine, and the sites' catalogues (they ask the network)
-    let apart = [View::Palette, View::Asic, View::Tape, View::Multiface, View::C4Cpc, View::PicoGx, View::CslLog,
+    let apart = [View::Script, View::Palette, View::Asic, View::Tape, View::Multiface, View::C4Cpc, View::PicoGx, View::CslLog,
         View::Demozoo, View::Pouet, View::CpcPower, View::CpcRulez];
     for view in View::ALL {
         if !apart.contains(&view) {
@@ -872,6 +875,14 @@ fn gallery_on() {
     let window: &mut dyn std::any::Any = gui.windows.get(ViewKey::of(View::CslLog));
     window.downcast_mut::<super::csl_log::CslLogWindow>().expect("the log").select(&target.1, 8);
     shoot(&mut gui, View::CslLog, "csl-log", &target);
+    // the script, a line of it being typed
+    #[cfg(feature = "assembler")]
+    {
+        let script = "; the gallery, from its disc\ncsl_version 1.6\ncrtc_select 0\nreset\ndisk_insert A 'gallery.dsk'\nwait 3000000\n\nkey_output 'RUN\"GALLERY\\(RET)'\nwait_vsyncoffon\nwait 15000000 ; the pictures are unpacked\nscreenshot vsync 440px\n";
+        gui.handle(&HostRequest::OpenSource { view: View::Script, line: None, file: folder.join("gallery.csl"), text: script.into() });
+        gui.windows.script().source.propose();
+        shoot(&mut gui, View::Script, "csl-script", &target);
+    }
 
     // the cards that have a window of their own
     #[cfg(feature = "ext-multiface")]

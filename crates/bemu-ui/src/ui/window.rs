@@ -240,6 +240,8 @@ pub(crate) fn new_window(view: View, copy: u8) -> Box<dyn ViewWindow> {
         View::Assembler => Box::<super::assembler::AssemblerWindow>::default(),
         #[cfg(all(feature = "assembler", not(target_arch = "wasm32")))]
         View::Build => Box::<super::build::BuildWindow>::default(),
+        #[cfg(all(feature = "assembler", not(target_arch = "wasm32")))]
+        View::Script => Box::<super::script::ScriptWindow>::default(),
         View::Disassembly => Box::new(Disassembly {
             id: format!("disassembly-{copy}"),
             window: DisassemblyWindow::default(),
@@ -328,6 +330,13 @@ impl Windows {
     pub(super) fn build(&mut self) -> &mut super::build::BuildWindow {
         let window: &mut dyn Any = self.get(ViewKey::of(View::Build));
         window.downcast_mut().expect("the Build window")
+    }
+
+    /// The CSL script window (made when it first opens).
+    #[cfg(all(feature = "assembler", not(target_arch = "wasm32")))]
+    pub(super) fn script(&mut self) -> &mut super::script::ScriptWindow {
+        let window: &mut dyn Any = self.get(ViewKey::of(View::Script));
+        window.downcast_mut().expect("the CSL script window")
     }
 
     /// The BASIC window (made when it first opens).

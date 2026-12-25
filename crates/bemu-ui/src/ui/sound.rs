@@ -91,6 +91,7 @@ impl SoundWindow {
     }
 
     /// The three channels of a card's AY, together.
+    #[cfg(feature = "ext-playcity")]
     fn card(&self, ui: &mut egui::Ui, name: &str, psg: &Psg) {
         ui.label(name);
         for (channel, colour) in super::psg::COLOURS.into_iter().enumerate() {

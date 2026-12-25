@@ -1,6 +1,6 @@
-//! The source editor of the Assembler and Build windows: a file's text with its lines numbered,
-//! and with cpclib-lsp ([`bemu_commands::language_server`]) in colours, its errors underlined while it
-//! is typed.
+//! The source editor of the Assembler, Build and CSL script windows: a file's text with its lines
+//! numbered, and with cpclib-lsp ([`bemu_commands::language_server`]) in colours, its errors
+//! underlined while it is typed, what may be typed proposed ([`super::completion`]).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -8,8 +8,9 @@ use std::time::{Duration, SystemTime};
 
 use bemu_commands::commands::{CommandBus, CommandTarget};
 use bemu_commands::cpclib_tools::{self, Tool};
-use bemu_commands::language_server::{self, Language, Problem, Server};
+use bemu_commands::language_server::{self, Candidate, Language, Problem, Server};
 
+use super::completion::{self, Completion};
 use super::theme;
 use super::widgets;
 
@@ -40,6 +41,11 @@ pub(super) struct SourceEditor {
     server: Colours,
     /// The source in colours, and what it was made of.
     colours: Option<(u64, egui::text::LayoutJob)>,
+    completion: Completion,
+    /// What may be typed is to be asked while the cursor is there, in characters.
+    ask: Option<usize>,
+    /// Where the cursor was, in characters.
+    completed_at: usize,
 }
 
 /// The language server, looked for when the window is first drawn.
@@ -69,6 +75,9 @@ impl SourceEditor {
             program: None,
             server: Colours::Unasked,
             colours: None,
+            completion: Completion::default(),
+            ask: None,
+            completed_at: 0,
         }
     }
 
@@ -79,6 +88,7 @@ impl SourceEditor {
         self.modified = modified(file);
         self.changed = false;
         self.trouble = None;
+        self.completion.close();
     }
 
     /// The text, to be written to `file`: its file from now on.
@@ -160,6 +170,7 @@ impl SourceEditor {
 
     pub fn closed(&mut self) {
         self.server = Colours::Unasked;
+        self.completion.close();
     }
 
     /// Its file, and why it has no colours.
@@ -283,6 +294,7 @@ impl SourceEditor {
             state.store(ui.ctx(), id);
             ui.memory_mut(|memory| memory.request_focus(id));
         }
+        self.completion_keys(ui.ctx(), id);
         if self.language == Language::Bndbuild && ui.memory(|memory| memory.has_focus(id)) {
             // YAML has no tabs
             ui.input_mut(|input| {
@@ -291,6 +303,8 @@ impl SourceEditor {
                 }
             });
         }
+        // where the cursor is: in the text, and on the screen
+        let mut cursor = None;
         egui::ScrollArea::both()
             .id_salt("source-editor")
             .auto_shrink([false, false])
@@ -304,9 +318,14 @@ impl SourceEditor {
                         .desired_width(f32::INFINITY)
                         .desired_rows(8)
                         .show(ui);
-                    if output.response.response.changed() {
+                    let changed = output.response.response.changed();
+                    if changed {
                         self.changed = true;
                     }
+                    cursor = output.cursor_range.filter(|range| range.is_empty()).map(|range| {
+                        let at = output.galley.pos_from_cursor(range.primary);
+                        (range.primary.index.0, at.translate(output.galley_pos.to_vec2()), changed)
+                    });
                     let left = output.response.response.rect.left() - 6.0;
                     let clip = ui.clip_rect();
                     let mut number = 1;
@@ -344,8 +363,122 @@ impl SourceEditor {
                     }
                 });
             });
+        let accepted = self.complete(ui, id, server.as_deref_mut(), cursor);
         self.server = server.map_or(none, Colours::Running);
         self.colours = colours;
+        if let Some((candidate, over)) = accepted {
+            self.accept(ui.ctx(), id, &candidate, over);
+        }
+    }
+
+    /// The cursor of the source, in characters, when nothing is selected.
+    fn cursor(ctx: &egui::Context, id: egui::Id) -> Option<usize> {
+        let state = egui::text_edit::TextEditState::load(ctx, id)?;
+        let range = state.cursor.char_range().filter(|range| range.is_empty())?;
+        Some(range.primary.index.0)
+    }
+
+    /// What may be typed in the last line is shown, once the server has said it.
+    #[cfg(test)]
+    pub fn propose(&mut self) {
+        self.go = Some(self.text.split('\n').count());
+        self.completion.want(true);
+        self.ask = Some(self.text.rsplit_once('\n').map_or(0, |(above, _)| above.chars().count() + 1));
+    }
+
+    /// The keys that are the list's, not the source's.
+    fn completion_keys(&mut self, ctx: &egui::Context, id: egui::Id) {
+        if !ctx.memory(|memory| memory.has_focus(id)) {
+            return;
+        }
+        let Some(cursor) = Self::cursor(ctx, id) else { return };
+        let (_, _, at) = place(&self.text, cursor);
+        match self.completion.keys(ctx, &self.text[..at]) {
+            completion::Key::Nothing => {}
+            completion::Key::Ask => {
+                self.completion.want(true);
+                self.ask = Some(cursor);
+            }
+            completion::Key::Accept(candidate, over) => self.accept(ctx, id, &candidate, over),
+        }
+    }
+
+    /// Ask what may be typed at the cursor, show it: what is clicked, and the bytes it replaces.
+    fn complete(
+        &mut self,
+        ui: &egui::Ui,
+        id: egui::Id,
+        server: Option<&mut Server>,
+        cursor: Option<(usize, egui::Rect, bool)>,
+    ) -> Option<(Candidate, usize)> {
+        // a click on the list takes the focus from the source, for a moment
+        let clicked = self.completion.under_pointer(ui.ctx());
+        let focused = ui.memory(|memory| memory.has_focus(id)) || clicked;
+        let (Some(server), Some((cursor, rect, changed)), true) = (server, cursor, focused) else {
+            if self.ask.is_none() {
+                self.completion.close();
+            }
+            return None;
+        };
+        let (number, column, at) = place(&self.text, cursor);
+        let before = &self.text[at - column..at];
+        let mut ask = self.ask.take() == Some(cursor);
+        if changed {
+            let typed = ui.input(|input| input.events.iter().any(|event| matches!(event, egui::Event::Text(_))));
+            match before.chars().next_back() {
+                Some(last) if typed && !last.is_whitespace() => {
+                    self.completion.want(false);
+                    ask = true;
+                }
+                // a letter taken back: the list goes on
+                Some(last) if !typed && !last.is_whitespace() && self.completion.open() => ask = true,
+                _ => self.completion.close(),
+            }
+        } else if self.completed_at != cursor && !ask {
+            // moved
+            self.completion.close();
+        }
+        self.completed_at = cursor;
+        if ask && server.update(self.file.as_deref(), &self.text) {
+            // asked again until the server is ready
+            self.ask = (!server.complete(number, column)).then_some(cursor);
+        }
+        if let Some(candidates) = server.candidates() {
+            self.completion.set(candidates);
+        }
+        self.completion.fit(self.language, before);
+        if self.completion.open() {
+            // Escape is the list's: the source keeps the focus
+            let keep = egui::EventFilter {
+                tab: true,
+                horizontal_arrows: true,
+                vertical_arrows: true,
+                escape: true,
+            };
+            ui.memory_mut(|memory| memory.set_focus_lock_filter(id, keep));
+        }
+        self.completion.show(ui, id, rect)
+    }
+
+    /// Type `candidate` in place of the `over` bytes before the cursor.
+    fn accept(&mut self, ctx: &egui::Context, id: egui::Id, candidate: &Candidate, over: usize) {
+        let Some(cursor) = Self::cursor(ctx, id) else { return };
+        let (_, column, at) = place(&self.text, cursor);
+        let line = &self.text[at - column..at];
+        let indent = &line[..line.len() - line.trim_start().len()];
+        let indented = |text: &str| text.replace('\n', &format!("\n{indent}"));
+        let (head, tail) = candidate.insert.split_at(candidate.cursor);
+        let (head, tail) = (indented(head), indented(tail));
+        let start = at - over;
+        let cursor = self.text[..start].chars().count() + head.chars().count();
+        self.text.replace_range(start..at, &(head + &tail));
+        self.changed = true;
+        self.completed_at = cursor;
+        let mut state = egui::text_edit::TextEditState::load(ctx, id).unwrap_or_default();
+        state.cursor.set_char_range(Some(egui::text::CCursorRange::one(egui::text::CCursor::new(cursor))));
+        state.store(ctx, id);
+        ctx.memory_mut(|memory| memory.request_focus(id));
+        ctx.request_repaint();
     }
 
     /// Its part of what a workspace keeps.
@@ -382,6 +515,15 @@ impl SourceEditor {
         self.program = saved["languageServer"].as_str().map(PathBuf::from);
         self.server = Colours::Unasked;
     }
+}
+
+/// Where the character `cursor` of `text` is: its line, from 0, its place in it and in the text,
+/// in bytes.
+fn place(text: &str, cursor: usize) -> (usize, usize, usize) {
+    let at = text.char_indices().nth(cursor).map_or(text.len(), |(at, _)| at);
+    let before = &text[..at];
+    let line = before.rfind('\n').map_or(0, |end| end + 1);
+    (before.matches('\n').count(), at - line, at)
 }
 
 const OVERTAKEN: &str = "Another program wrote the file since: Save writes over it, Open… takes what it has";
@@ -616,6 +758,170 @@ mod test {
         #[cfg(unix)]
         for program in ["/bin/true", "/bin/ls", "/bin/cat"] {
             typed(Some(Path::new(program)), 60);
+        }
+    }
+
+    /// A source with the cursor at its end, driven by what the keyboard does.
+    struct Typist {
+        ctx: egui::Context,
+        editor: SourceEditor,
+        time: f64,
+    }
+
+    impl Typist {
+        fn new(language: Language, text: &str) -> Self {
+            let mut editor = SourceEditor::new(language, text);
+            editor.go = Some(text.split('\n').count());
+            let mut typist = Self { ctx: egui::Context::default(), editor, time: 0.0 };
+            typist.frame(Vec::new());
+            typist.key(egui::Key::End, egui::Modifiers::CTRL);
+            typist
+        }
+
+        fn frame(&mut self, events: Vec<egui::Event>) {
+            self.time += 0.02;
+            let input = egui::RawInput {
+                time: Some(self.time),
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(600.0, 400.0))),
+                events,
+                ..Default::default()
+            };
+            let editor = &mut self.editor;
+            self.ctx.run_ui(input, |ui| editor.show(ui, &BTreeSet::new())).textures_delta.clear();
+        }
+
+        fn key(&mut self, key: egui::Key, modifiers: egui::Modifiers) {
+            for pressed in [true, false] {
+                self.frame(vec![egui::Event::Key { key, physical_key: None, pressed, repeat: false, modifiers }]);
+            }
+        }
+
+        fn write(&mut self, text: &str) {
+            for c in text.chars() {
+                if c == '\n' {
+                    self.key(egui::Key::Enter, egui::Modifiers::NONE);
+                    continue;
+                }
+                self.frame(vec![egui::Event::Text(c.into())]);
+            }
+        }
+
+        /// As if the server had answered.
+        fn given(&mut self, labels: &[&str]) {
+            let candidate = |label: &&str| Candidate {
+                label: (*label).into(),
+                detail: String::new(),
+                insert: (*label).into(),
+                cursor: label.len(),
+            };
+            self.editor.completion.set(labels.iter().map(candidate).collect());
+            self.frame(Vec::new());
+        }
+
+        /// The list, once the server has given `label`.
+        fn offered(&mut self, label: &str) {
+            let end = std::time::Instant::now() + Duration::from_secs(20);
+            while !self.editor.completion.labels().contains(&label) {
+                assert!(std::time::Instant::now() < end, "{label}: {:?}", self.editor.completion.labels());
+                std::thread::sleep(Duration::from_millis(10));
+                self.frame(Vec::new());
+            }
+        }
+
+        /// `label` chosen in the list, and typed.
+        fn accept(&mut self, label: &str) {
+            self.offered(label);
+            let at = self.editor.completion.labels().iter().position(|shown| *shown == label).unwrap();
+            for _ in 0..at {
+                self.key(egui::Key::ArrowDown, egui::Modifiers::NONE);
+            }
+            self.key(egui::Key::Tab, egui::Modifiers::NONE);
+        }
+    }
+
+    #[test]
+    fn a_key_of_the_list_is_not_the_sources() {
+        // a program that says nothing: the list is there, the answers are given here
+        let mut typist = Typist::new(Language::Basm, "\tnop\n\t");
+        typist.editor.server = Colours::Running(Box::new(
+            Server::start(Path::new("/bin/cat"), Language::Basm, || {}).unwrap(),
+        ));
+        typist.write("ca");
+        typist.given(&["call", "cp", "cat"]);
+        assert_eq!(typist.editor.completion.labels(), ["cat", "call"]);
+        typist.key(egui::Key::ArrowDown, egui::Modifiers::NONE);
+        typist.key(egui::Key::Enter, egui::Modifiers::NONE);
+        assert_eq!(typist.editor.text, "\tnop\n\tcall");
+        assert!(typist.editor.changed && !typist.editor.completion.open());
+        // the cursor follows, Escape closes the list and nothing else
+        typist.write(" l");
+        typist.given(&["loop"]);
+        assert!(typist.editor.completion.open());
+        typist.key(egui::Key::Escape, egui::Modifiers::NONE);
+        assert!(!typist.editor.completion.open());
+        typist.write("o");
+        typist.given(&["loop"]);
+        typist.key(egui::Key::Tab, egui::Modifiers::NONE);
+        assert_eq!(typist.editor.text, "\tnop\n\tcall loop");
+        // typed whole: Enter is a new line
+        typist.key(egui::Key::Enter, egui::Modifiers::NONE);
+        typist.write("ret");
+        typist.given(&["ret", "reti"]);
+        typist.key(egui::Key::Enter, egui::Modifiers::NONE);
+        assert_eq!(typist.editor.text, "\tnop\n\tcall loop\nret\n");
+        // asked for where nothing is typed
+        typist.key(egui::Key::Space, egui::Modifiers::CTRL);
+        typist.given(&["nop"]);
+        typist.key(egui::Key::Enter, egui::Modifiers::NONE);
+        assert_eq!(typist.editor.text, "\tnop\n\tcall loop\nret\nnop");
+        // elsewhere, the list is not
+        typist.write("x");
+        typist.given(&["nopx1"]);
+        assert!(typist.editor.completion.open());
+        typist.key(egui::Key::ArrowLeft, egui::Modifiers::NONE);
+        assert!(!typist.editor.completion.open());
+    }
+
+    /// Each language, with `cpclib-lsp` of the `PATH`.
+    #[test]
+    #[ignore = "needs cpclib-lsp on the PATH"]
+    fn the_server_completes_each_language() {
+        let mut basm = Typist::new(Language::Basm, "\torg &4000\nmessage db 1\n\t");
+        basm.write("ld h");
+        basm.accept("hl");
+        basm.write(",me");
+        basm.accept("message");
+        basm.write(" : cal");
+        basm.accept("call");
+        assert_eq!(basm.editor.text, "\torg &4000\nmessage db 1\n\tld hl,message : call");
+        let mut build = Typist::new(Language::Bndbuild, "- tgt: a.o\n  dep: a.asm\n  ");
+        build.write("ph");
+        build.accept("phony");
+        assert!(build.editor.text.ends_with("\n  phony: true"), "{}", build.editor.text);
+        build.write("\n  cmd: bas");
+        build.accept("basm");
+        build.write("$< --sn");
+        build.accept("--snapshot");
+        assert!(build.editor.text.ends_with("\n  cmd: basm $< --snapshot"), "{}", build.editor.text);
+        let mut csl = Typist::new(Language::Csl, "csl_version 1.6\n");
+        csl.write("key_o");
+        csl.accept("key_output");
+        csl.write(" 'RUN\\(R");
+        csl.accept("\\(RET)");
+        csl.write("'\njoystick 0,ri");
+        csl.accept("right");
+        assert_eq!(csl.editor.text, "csl_version 1.6\nkey_output 'RUN\\(RET)'\njoystick 0,right");
+        // its colours, its errors
+        csl.write("\nnot_one");
+        let end = std::time::Instant::now() + Duration::from_secs(20);
+        loop {
+            csl.frame(Vec::new());
+            let Colours::Running(server) = &csl.editor.server else { panic!("no server") };
+            if !server.tokens(0, "csl_version 1.6").is_empty() && server.problems(3, "not_one").next().is_some() {
+                break;
+            }
+            assert!(std::time::Instant::now() < end);
+            std::thread::sleep(Duration::from_millis(10));
         }
     }
 

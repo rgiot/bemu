@@ -82,6 +82,12 @@ pub struct CslLogEntry {
     pub picture: Option<(PathBuf, std::sync::Arc<image::RgbImage>)>,
 }
 
+/// What is wrong in the script `text`: the line, from 1, and why.
+pub fn check(text: &str) -> Result<(), (usize, String)> {
+    let parsed = parse_csl_with_rich_errors(text, None);
+    parsed.map(drop).map_err(|error| (error.line_col().0, error.message))
+}
+
 /// The pictures of the log are kept this wide at most (hundreds of them in a Shaker run).
 pub(crate) const LOG_PICTURE_WIDTH: u32 = 400;
 
