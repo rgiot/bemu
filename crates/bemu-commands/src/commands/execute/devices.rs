@@ -40,12 +40,62 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
                     ArgKind::Folder
                 );
                 let path = arg.path()?;
-                replug(target.motherboard_mut(), Albireo::open(&path))?;
+                // (the mouse stays in its port)
+                let mouse = albireo_has_mouse(target.motherboard());
+                let board = Albireo::open(&path).map(|mut board| {
+                    board.plug_mouse(mouse);
+                    board
+                });
+                replug(target.motherboard_mut(), board)?;
                 settings(target)?.devices.albireo = Some(path.clone());
                 choices::said_after_plugging(
                     target,
                     format!("{}: the Albireo's USB key", path.display()),
                 )
+            }
+            #[cfg(not(feature = "ext-albireo"))]
+            Err(CommandError::Unsupported)
+        }
+        "symbos-alone" | "symbos-m4" | "symbos-xmass" | "symbos-xmass-mouse" | "symbos-albireos" => {
+            #[cfg(all(feature = "os-symbos", feature = "ext-m4", feature = "ext-albireo", feature = "ext-xmem"))]
+            {
+                let home = crate::symbos::home().ok_or_else(|| failed("no folder for SymbOS's disc"))?;
+                let set_up = crate::symbos::SetUp::of(id).ok_or(CommandError::Unsupported)?;
+                choices::symbos_set_up(target, set_up, &home)
+            }
+            #[cfg(not(all(feature = "os-symbos", feature = "ext-m4", feature = "ext-albireo", feature = "ext-xmem")))]
+            Err(CommandError::Unsupported)
+        }
+        "albireo-mouse-toggle" => {
+            #[cfg(feature = "ext-albireo")]
+            {
+                use bemu_ext_albireo::ch376::Albireo;
+                #[cfg(feature = "ext-m4")]
+                if target.motherboard().has_expansion::<bemu_ext_m4::m4::M4Board>() {
+                    return Err(CommandError::Unavailable("the M4 decodes &FExx too: unplug it first".into()));
+                }
+                let plug = !albireo_has_mouse(target.motherboard());
+                let mb = target.motherboard_mut();
+                if !mb.has_expansion::<Albireo>() {
+                    mb.plug_expansion(Box::new(Albireo::new(None)));
+                }
+                let board = mb.expansion_port_mut().and_then(|port| port.device_mut::<Albireo>());
+                let has_volume = board.is_some_and(|board| {
+                    board.plug_mouse(plug);
+                    board.has_volume()
+                });
+                if plug {
+                    return said(format!(
+                        "the Albireo's USB mouse is plugged: a click on the CPC's screen captures the pointer, Ctrl+Alt \
+                         gives it back{}",
+                        if has_volume { "; the key is on a second Albireo, at &FE40" } else { "" }
+                    ));
+                }
+                // (a board with nothing in it was there for the mouse)
+                if !has_volume {
+                    mb.unplug_expansion::<Albireo>();
+                }
+                said("the Albireo's USB mouse is unplugged")
             }
             #[cfg(not(feature = "ext-albireo"))]
             Err(CommandError::Unsupported)
@@ -58,7 +108,10 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
                     .expansion_port_mut()
                     .and_then(|port| port.device_mut::<bemu_ext_albireo::ch376::Albireo>())
                     .ok_or_else(|| CommandError::Unavailable("no Albireo".into()))?;
-                albireo.ch376.plug(None);
+                albireo.eject();
+                if let Some(settings) = target.settings_mut() {
+                    settings.devices.albireo = None;
+                }
                 done()
             }
             #[cfg(not(feature = "ext-albireo"))]
@@ -543,6 +596,12 @@ pub(super) fn state(id: &str, cx: &StateCx) -> Option<CommandState> {
             enabled: has_settings,
             checked: mb.has_expansion::<bemu_ext_albireo::ch376::Albireo>(),
         },
+        #[cfg(all(feature = "os-symbos", feature = "ext-m4", feature = "ext-albireo", feature = "ext-xmem"))]
+        "symbos-alone" | "symbos-m4" | "symbos-xmass" | "symbos-xmass-mouse" | "symbos-albireos" => {
+            CommandState::enabled(files && has_settings)
+        }
+        #[cfg(feature = "ext-albireo")]
+        "albireo-mouse-toggle" => CommandState::checked(albireo_has_mouse(mb)),
         #[cfg(feature = "ext-albireo")]
         "albireo-eject" => CommandState::enabled(mb.has_expansion::<bemu_ext_albireo::ch376::Albireo>()),
         #[cfg(feature = "ext-m4")]
@@ -1033,6 +1092,12 @@ fn xmass(command: &Command, target: &mut dyn CommandTarget) -> CommandResult {
     replug(target.motherboard_mut(), XMass::open(&file))?;
     settings(target)?.devices.xmass = Some(file);
     said("the X-MASS is plugged")
+}
+
+#[cfg(feature = "ext-albireo")]
+fn albireo_has_mouse(mb: &Motherboard) -> bool {
+    let board = mb.expansion_port().and_then(|port| port.device::<bemu_ext_albireo::ch376::Albireo>());
+    board.is_some_and(|board| board.has_mouse())
 }
 
 /// A drive made a Gotek, its USB key put in and taken out, its buttons: what comes after

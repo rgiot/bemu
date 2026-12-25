@@ -11,6 +11,7 @@ publish = false
 serde = { version = "1", features = ["derive"] }
 bemu-base = { path = "../bemu-base" }
 bemu-chips = { path = "../bemu-chips" }
+bemu-input = { path = "../bemu-input" }
 bemu-media = { path = "../bemu-media" }
 
 [dev-dependencies]

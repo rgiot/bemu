@@ -101,6 +101,53 @@ pub fn open(path: &Path, writes: FolderWrites) -> Result<Box<dyn Volume>, String
     Ok(Box::new(FatImage::new(Box::new(file))))
 }
 
+/// The image of a disc of `sectors` sectors made in the file `path`: a partition table, a FAT32
+/// partition, and in it what `folder` holds.
+pub fn image_of_folder(path: &Path, folder: &Path, sectors: u32) -> Result<(), String> {
+    const START: u32 = 2048;
+    let make = |path: &Path| -> io::Result<()> {
+        let mut file = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(true).open(path)?;
+        file.set_len(u64::from(sectors) * SECTOR as u64)?;
+        let length = sectors.saturating_sub(START);
+        let mut table = [0u8; SECTOR];
+        let entry = &mut table[446..462];
+        entry[1..8].copy_from_slice(&[0xfe, 0xff, 0xff, 0x0c, 0xfe, 0xff, 0xff]);
+        entry[8..12].copy_from_slice(&START.to_le_bytes());
+        entry[12..16].copy_from_slice(&length.to_le_bytes());
+        table[510..].copy_from_slice(&[0x55, 0xaa]);
+        file.write_all(&table)?;
+        let mut partition = Partition { storage: &mut file, offset: u64::from(START) * SECTOR as u64 };
+        let options = fatfs::FormatVolumeOptions::new()
+            .fat_type(fatfs::FatType::Fat32)
+            .bytes_per_cluster(CLUSTER * SECTOR as u32)
+            .total_sectors(length)
+            .volume_label(*b"BEMU DISC  ");
+        partition.seek(SeekFrom::Start(0))?;
+        fatfs::format_volume(&mut partition, options)?;
+        partition.seek(SeekFrom::Start(0))?;
+        let fs = fatfs::FileSystem::new(&mut partition, fatfs::FsOptions::new())?;
+        let copied = copy_folder(folder, &fs.root_dir());
+        copied
+    };
+    // (whole, or not at all)
+    let partial = path.with_extension("part");
+    make(&partial)
+        .and_then(|()| std::fs::rename(&partial, path))
+        .map_err(|e| format!("{}: {e}", path.display()))
+}
+
+fn copy_folder<T: fatfs::ReadWriteSeek>(from: &Path, to: &fatfs::Dir<T>) -> io::Result<()> {
+    for entry in crate::card_folder::list(from) {
+        let path = from.join(&entry.name);
+        if entry.folder {
+            copy_folder(&path, &to.create_dir(&entry.name)?)?;
+        } else {
+            to.create_file(&entry.name)?.write_all(&std::fs::read(&path)?)?;
+        }
+    }
+    Ok(())
+}
+
 /// The volume of a FAT image given as bytes: what is written stays in memory.
 pub fn from_image(image: Vec<u8>) -> Box<dyn Volume> {
     Box::new(FatImage::new(Box::new(io::Cursor::new(image))))
@@ -886,6 +933,21 @@ mod test {
         }
         std::fs::remove_dir_all(&folder).unwrap();
         assert!(from_image(vec![0; 1 << 20]).items().is_err());
+    }
+
+    #[test]
+    fn an_image_made_from_a_folder() {
+        let folder = std::env::temp_dir().join(format!("bemu_volume_image_{}", std::process::id()));
+        std::fs::create_dir_all(folder.join("card/Some folder")).unwrap();
+        std::fs::write(folder.join("card/Some folder/a long name.txt"), vec![7; 10_000]).unwrap();
+        let image = folder.join("disc.img");
+        image_of_folder(&image, &folder.join("card"), 600_000).unwrap();
+        let mut volume = open(&image, FolderWrites::Refused).unwrap();
+        assert_eq!(volume.capacity(), 600_000);
+        assert_eq!(volume.read_all(&path("Some folder/a long name.txt")).unwrap(), vec![7; 10_000]);
+        assert_eq!(volume.query().unwrap().2, 0x0c);
+        drop(volume);
+        std::fs::remove_dir_all(&folder).unwrap();
     }
 
     #[test]

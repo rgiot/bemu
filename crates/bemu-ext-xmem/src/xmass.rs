@@ -22,7 +22,7 @@ const SECTOR: usize = 512;
 const HEADS: u32 = 16;
 const SECTORS_A_TRACK: u32 = 63;
 /// The card's own module: 1015 cylinders.
-const MODULE_SECTORS: u32 = 1015 * HEADS * SECTORS_A_TRACK;
+pub const MODULE_SECTORS: u32 = 1015 * HEADS * SECTORS_A_TRACK;
 /// What 28 bits number.
 const MOST_SECTORS: u64 = 0x0fff_ffff;
 /// What it says it is: JarvisOS knows the card by it.

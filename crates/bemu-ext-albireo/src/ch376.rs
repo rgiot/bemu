@@ -15,6 +15,8 @@ use std::path::Path;
 
 use bemu_base::shortcut::Shortcuts;
 use bemu_chips::expansion_port::{ExpansionDevice, ExpansionPort};
+use bemu_input::joystick_port::Pointer;
+use crate::usb_mouse::UsbMouse;
 use bemu_media::volume::{self, short_bytes, Volume};
 
 const CMD_GET_IC_VER: u8 = 0x01;
@@ -69,6 +71,8 @@ pub(crate) const ERR_DISK_FULL: u8 = 0xb1;
 /// The device had nothing to say, or knows no such request.
 const USB_INT_NAK: u8 = 0x2a;
 const USB_INT_STALL: u8 = 0x2e;
+/// SET_RETRY's after a reset: a device with nothing to say is asked again.
+const RETRY: u8 = 0x8f;
 const CMD_RET_SUCCESS: u8 = 0x51;
 
 /// The chip's own version (GET_IC_VER).
@@ -147,6 +151,12 @@ pub struct Ch376 {
     notice: Option<String>,
     #[serde(skip)]
     refused: bool,
+    /// The mouse in the USB port, in place of a key.
+    mouse: Option<UsbMouse>,
+    /// The second byte of SET_RETRY: what to do when the device has nothing to say.
+    retry: u8,
+    /// A question to the device that waits for its answer.
+    asked: bool,
 }
 
 impl Ch376 {
@@ -170,6 +180,9 @@ impl Ch376 {
             host_writes: 0,
             notice: None,
             refused: false,
+            mouse: None,
+            retry: RETRY,
+            asked: false,
         };
         chip.plug(volume);
         chip
@@ -183,6 +196,8 @@ impl Ch376 {
 
     pub fn reset(&mut self) {
         self.mode = 0;
+        self.retry = RETRY;
+        self.asked = false;
         self.command = 0;
         self.input.clear();
         self.output.clear();
@@ -253,7 +268,12 @@ impl Ch376 {
             CMD_RESET_ALL if needs(0) => self.reset(),
             CMD_READ_VAR8 if needs(1) => self.give(&[0]),
             CMD_CHECK_EXIST if needs(1) => self.give(&[!input[0]]),
-            CMD_SET_RETRY if needs(2) => {}
+            // (it writes a variable of the chip: &25 is this one, &17 the speed of the USB)
+            CMD_SET_RETRY if needs(2) => {
+                if input[0] == 0x25 {
+                    self.retry = input[1];
+                }
+            }
             CMD_GET_FILE_SIZE if needs(1) => {
                 let size = self.open_size().unwrap_or(0) as u32;
                 self.give(&size.to_le_bytes());
@@ -261,7 +281,8 @@ impl Ch376 {
             CMD_SET_USB_MODE if needs(1) => {
                 self.mode = input[0];
                 self.give(&[CMD_RET_SUCCESS]);
-                if matches!(input[0], 6 | 7) && self.volume.is_some() {
+                self.asked = false;
+                if matches!(input[0], 6 | 7) && self.device_in_port() {
                     self.raise(USB_INT_CONNECT);
                 }
             }
@@ -322,15 +343,20 @@ impl Ch376 {
                     self.raise(USB_INT_DISK_ERR);
                 }
             }
-            // a program sets the USB device up itself, then talks to it: SymbOS, which looks for a
-            // mouse there. The key is not one: it knows none of its requests, and has no move to say.
+            // a program sets the USB device up itself, then talks to it: SymbOS, for a mouse. A key is
+            // not one: it knows none of its requests, and has no move to say.
             CMD_SET_USB_ADDR if needs(1) => {}
             CMD_SET_ADDRESS | CMD_SET_CONFIG if needs(1) => {
-                self.raise(if self.volume.is_some() { USB_INT_SUCCESS } else { USB_INT_DISK_ERR });
+                self.raise(if self.device_in_port() { USB_INT_SUCCESS } else { USB_INT_DISK_ERR });
             }
             CMD_ISSUE_TKN_X if needs(2) => {
                 const IN: u8 = 0x09;
-                self.raise(if input[1] & 0x0f == IN { USB_INT_NAK } else { USB_INT_STALL });
+                if input[1] & 0x0f == IN {
+                    self.asked = true;
+                    self.answer();
+                } else {
+                    self.raise(if self.mouse.is_some() { USB_INT_SUCCESS } else { USB_INT_STALL });
+                }
             }
             CMD_FILE_OPEN if needs(0) => self.file_open(),
             CMD_FILE_ENUM_GO if needs(0) => self.next_entry(),
@@ -421,6 +447,37 @@ impl Ch376 {
             }
             CMD_DISK_RD_GO | CMD_DISK_WR_GO if needs(0) => self.disk_step(true),
             _ => {}
+        }
+    }
+
+    /// Something is in the USB port.
+    fn device_in_port(&self) -> bool {
+        self.mouse.is_some() || self.volume.is_some()
+    }
+
+    /// The device's answer to the question asked. When it has nothing to say, the chip asks again
+    /// by itself (bit 7 of SET_RETRY's second byte; for ever here, 3 seconds at most in one of its two
+    /// ways), or says so.
+    fn answer(&mut self) {
+        if !self.asked {
+            return;
+        }
+        match self.mouse.as_mut().and_then(UsbMouse::report) {
+            Some(report) => {
+                self.buffer = report.to_vec();
+                self.raise(USB_INT_SUCCESS);
+            }
+            None if self.retry & 0x80 == 0 => self.raise(USB_INT_NAK),
+            None => return,
+        }
+        self.asked = false;
+    }
+
+    /// The host's mouse moved, or its buttons.
+    pub(crate) fn pointer(&mut self, pointer: &Pointer) {
+        if let Some(mouse) = &mut self.mouse {
+            mouse.update(pointer);
+            self.answer();
         }
     }
 
@@ -823,10 +880,12 @@ fn wildcard(pattern: &str, name: &str) -> bool {
             && matches(&pattern.as_bytes()[..pattern.len() - 2], name.as_bytes()))
 }
 
-/// The Albireo board: its CH376 at &FE80 (data) and &FE81 (command, status).
+/// The Albireo: its CH376 at &FE80 (data) and &FE81 (command, status). A second board goes beside it
+/// at &FE40, by its solder jumpers: a chip has a mouse or a key, both need two.
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct Albireo {
     pub ch376: Ch376,
+    second: Option<Ch376>,
     /// The data byte read by the IN under way.
     read_latch: u8,
 }
@@ -835,8 +894,49 @@ impl Albireo {
     pub fn new(volume: Option<Box<dyn Volume>>) -> Self {
         Self {
             ch376: Ch376::new(volume),
+            second: None,
             read_latch: 0,
         }
+    }
+
+    fn chips(&self) -> impl Iterator<Item = &Ch376> {
+        std::iter::once(&self.ch376).chain(&self.second)
+    }
+
+    fn chips_mut(&mut self) -> impl Iterator<Item = &mut Ch376> {
+        std::iter::once(&mut self.ch376).chain(&mut self.second)
+    }
+
+    /// A USB mouse put in the board at &FE80, where SymbOS looks for one, or taken out. The key or
+    /// the card, if there is one, is then on a second board.
+    pub fn plug_mouse(&mut self, plugged: bool) {
+        if plugged == self.has_mouse() {
+            return;
+        }
+        let volume = self.chips_mut().find_map(|chip| chip.volume.take());
+        self.ch376.mouse = plugged.then(UsbMouse::default);
+        self.second = None;
+        if plugged {
+            self.ch376.plug(None);
+            self.second = volume.map(|volume| Ch376::new(Some(volume)));
+        } else {
+            self.ch376.plug(volume);
+        }
+    }
+
+    pub fn has_mouse(&self) -> bool {
+        self.ch376.mouse.is_some()
+    }
+
+    /// A folder or an image is in one of the boards.
+    pub fn has_volume(&self) -> bool {
+        self.chips().any(|chip| chip.volume.is_some())
+    }
+
+    /// The key taken out; the board at &FE80 stays.
+    pub fn eject(&mut self) {
+        self.second = None;
+        self.ch376.plug(None);
     }
 
     /// The board with `path` as its USB key: a folder of the host, or a FAT image file.
@@ -891,8 +991,13 @@ impl bemu_chips::expansion_port::DeviceState for Albireo {
     /// The card (or the disc) stays: what was written on it since is not taken back.
     fn restore_state(&mut self, state: &[u8]) -> Result<(), String> {
         let mut saved: Albireo = bemu_chips::expansion_port::decode_state(state)?;
-        saved.ch376.volume = self.ch376.volume.take();
-        saved.ch376.host_writes = self.ch376.host_writes;
+        // (what is plugged is the host's: the boards, the mouse, the key)
+        saved.second = self.second.is_some().then(|| saved.second.unwrap_or_else(|| Ch376::new(None)));
+        for (saved, own) in saved.chips_mut().zip(self.chips_mut()) {
+            saved.volume = own.volume.take();
+            saved.host_writes = own.host_writes;
+            saved.mouse = own.mouse.take().map(|own| saved.mouse.take().unwrap_or(own));
+        }
         *self = saved;
         Ok(())
     }
@@ -900,23 +1005,34 @@ impl bemu_chips::expansion_port::DeviceState for Albireo {
     /// The key is the host's: what a replay reads or writes in a file open on it is no more what
     /// the run did, as the run wrote on it.
     fn replayable(&self) -> Result<(), String> {
-        match &self.ch376.open {
-            Some(entry) if !entry.directory => {
-                Err("the Albireo has a file open on its key".to_owned())
-            }
-            _ => Ok(()),
+        let open = |chip: &Ch376| chip.open.as_ref().is_some_and(|entry| !entry.directory);
+        match self.chips().any(open) {
+            true => Err("the Albireo has a file open on its key".to_owned()),
+            false => Ok(()),
         }
     }
 
     fn host_writes(&self) -> u64 {
-        self.ch376.host_writes
+        self.chips().map(|chip| chip.host_writes).sum()
+    }
+}
+
+impl Albireo {
+    /// The chip `address` is of, and whether it is its command port.
+    fn at(&mut self, address: u16) -> Option<(&mut Ch376, bool)> {
+        let chip = match address & !1 {
+            0xfe80 => &mut self.ch376,
+            0xfe40 => self.second.as_mut()?,
+            _ => return None,
+        };
+        Some((chip, address & 1 != 0))
     }
 }
 
 impl ExpansionDevice for Albireo {
     bemu_chips::device_state_hooks!();
 
-    /// It only answers its two ports.
+    /// It only answers its ports.
     ///
     /// SHORTCUT: only at the precision of a NOP, never on the ticks.
     fn shortcut_rests(&self, _permit: Shortcuts, _upper_rom: bool) -> bool {
@@ -925,34 +1041,43 @@ impl ExpansionDevice for Albireo {
 
     fn tick(&mut self, port: &mut ExpansionPort) {
         if let Some((address, value)) = port.io_write_started() {
-            match address {
-                0xfe80 => self.ch376.write_data(value),
-                0xfe81 => self.ch376.write_command(value),
-                _ => {}
+            if let Some((chip, command)) = self.at(address) {
+                match command {
+                    false => chip.write_data(value),
+                    true => chip.write_command(value),
+                }
             }
         }
         if let Some(address) = port.io_read() {
             // once per IN, when it begins, and held on the bus until the Z80 latches it
             let first = port.io_read_started();
-            match address {
-                0xfe80 => {
-                    if first {
-                        self.read_latch = self.ch376.read_data();
-                    }
-                    port.drive_data(self.read_latch);
-                }
-                0xfe81 => port.drive_data(self.ch376.read_status()),
-                _ => {}
+            let Some((chip, status)) = self.at(address) else {
+                return;
+            };
+            if status {
+                return port.drive_data(chip.read_status());
             }
+            if first {
+                self.read_latch = chip.read_data();
+            }
+            port.drive_data(self.read_latch);
         }
     }
 
+    fn pointer(&mut self, pointer: &Pointer) {
+        self.ch376.pointer(pointer);
+    }
+
+    fn relative_pointer(&self) -> bool {
+        self.has_mouse()
+    }
+
     fn take_notice(&mut self) -> Option<String> {
-        self.ch376.notice.take()
+        self.chips_mut().find_map(|chip| chip.notice.take())
     }
 
     fn reset(&mut self) {
-        self.ch376.reset();
+        self.chips_mut().for_each(Ch376::reset);
     }
 
     fn as_any(&self) -> &dyn Any {
@@ -1298,16 +1423,66 @@ mod test {
         assert!(chip.notice.take().is_some_and(|notice| notice.contains("image")));
     }
 
-    /// SymbOS looks for a USB mouse: each of its commands is answered, or it waits for ever.
+    /// SymbOS looks for a USB mouse, and asks what is there to say until it moves: a key never does.
     #[test]
-    fn the_key_is_not_a_mouse() {
+    fn a_mouse_in_the_usb_port() {
+        let set_up = |chip: &mut Ch376| {
+            command(chip, CMD_RESET_ALL, &[]);
+            assert_eq!(command(chip, CMD_SET_USB_MODE, &[6]), Some(USB_INT_CONNECT));
+            // (its speed)
+            command(chip, CMD_SET_RETRY, &[0x17, 0x18]);
+            assert_eq!(command(chip, CMD_SET_ADDRESS, &[1]), Some(USB_INT_SUCCESS));
+            assert_eq!(command(chip, CMD_SET_CONFIG, &[1]), Some(USB_INT_SUCCESS));
+        };
+        const ASK: &[u8] = &[0x80, 0x19];
+        let click = Pointer { buttons: [true, false, false], ..Default::default() };
         let mut chip = chip(&[]);
-        assert_eq!(command(&mut chip, CMD_SET_USB_MODE, &[6]), Some(USB_INT_CONNECT));
-        assert_eq!(command(&mut chip, CMD_SET_ADDRESS, &[1]), Some(USB_INT_SUCCESS));
-        assert_eq!(command(&mut chip, CMD_SET_CONFIG, &[1]), Some(USB_INT_SUCCESS));
+        set_up(&mut chip);
         assert_eq!(command(&mut chip, CMD_ISSUE_TKN_X, &[0x80, 0x0d]), Some(USB_INT_STALL));
-        assert_eq!(command(&mut chip, CMD_ISSUE_TKN_X, &[0, 0x19]), Some(USB_INT_NAK));
-        assert_eq!(read_buffer(&mut chip), Vec::<u8>::new());
+        assert_eq!(command(&mut chip, CMD_ISSUE_TKN_X, ASK), None);
+        chip.pointer(&click);
+        assert_eq!(chip.read_status(), 0x80, "a key does not move");
+        let mut chip = Ch376::new(None);
+        chip.mouse = Some(UsbMouse::default());
+        set_up(&mut chip);
+        assert_eq!(command(&mut chip, CMD_ISSUE_TKN_X, &[0x80, 0x0d]), Some(USB_INT_SUCCESS));
+        assert_eq!(command(&mut chip, CMD_ISSUE_TKN_X, ASK), None);
+        chip.pointer(&click);
+        assert_eq!(chip.read_status(), 0);
+        chip.write_command(CMD_GET_STATUS);
+        assert_eq!(chip.read_data(), USB_INT_SUCCESS);
+        assert_eq!(read_buffer(&mut chip), [1, 0, 0, 0]);
+        // without the chip's own patience, it says there is nothing
+        command(&mut chip, CMD_SET_RETRY, &[0x25, 0x0f]);
+        assert_eq!(command(&mut chip, CMD_ISSUE_TKN_X, ASK), Some(USB_INT_NAK));
+    }
+
+    /// A chip has a mouse or a key: with both, the key is on a second board.
+    #[test]
+    fn a_mouse_and_a_key_need_two_boards() {
+        use bemu_chips::expansion_port::DeviceState;
+        let key = || Albireo::with_image(image(1440 * 1024, &[("A.TXT", b"a")]).into_inner());
+        let mut boards = key();
+        let mounted = |chip: &mut Ch376| {
+            command(chip, CMD_SET_USB_MODE, &[6]);
+            command(chip, CMD_GET_STATUS, &[]);
+            command(chip, CMD_DISK_MOUNT, &[]) == Some(USB_INT_SUCCESS)
+        };
+        assert!(boards.second.is_none() && mounted(&mut boards.ch376));
+        boards.plug_mouse(true);
+        assert!(!mounted(&mut boards.ch376) && mounted(boards.second.as_mut().unwrap()));
+        assert!(boards.has_mouse() && boards.has_volume());
+        // a state is of the chips: what is plugged in them stays
+        let state = boards.save_state();
+        let mut one = key();
+        one.restore_state(&state).unwrap();
+        assert!(one.second.is_none() && !one.has_mouse() && mounted(&mut one.ch376));
+        boards.restore_state(&one.save_state()).unwrap();
+        assert!(boards.has_mouse() && mounted(boards.second.as_mut().unwrap()));
+        boards.plug_mouse(false);
+        assert!(boards.second.is_none() && mounted(&mut boards.ch376));
+        boards.eject();
+        assert!(!boards.has_volume());
     }
 
     #[test]

@@ -906,7 +906,18 @@ partition.
 cargo run --release -- --xmem xmem.rom --xmem-switches boot,free --xmass disc.img
 ```
 
-bemu does not come with the cards' software.
+SymbOS runs from the X-MASS, on an image of a FAT disc with a partition table. bemu does not come with
+the cards' own software.
+
+## SymbOS
+
+Machine > ROMs > SymbOS starts SymbOS 4.0 with the hardware chosen: an M4, an X-MASS, an X-MASS with a USB
+mouse on an Albireo, two Albireos (a mouse, a key), or no disc at all. Each takes out the other cards SymbOS
+could read, plugs its own, gives the CPC 576K, restarts it and types `|SYM`. The disc is bemu's: SymbOS's files,
+downloaded from symbos.de the first time (24 MB), are kept in the folder `symbos` beside bemu's preferences, as a
+folder for the M4 and as a 500 MB image for the X-MASS. The files of your own cards are not touched.
+SymbOS 4.0 looks for no disc on an Albireo, only for a mouse: with two of them, it starts without its wallpaper
+and its applications. "Plugged" puts the ROMs in, or takes them out, and leaves the cards as they are.
 
 ## Gotek
 
@@ -1019,10 +1030,16 @@ a direction bit low (0 up, 1 down, 2 left, 3 right) for 1/300 s, the time betwee
 interrupts, as the real one does. A faster move than 12 steps ahead is cut short. Its buttons
 are bits 4 (left), 5 (right) and 6 (middle), low when held; bit 7 stays the keyboard's DEL.
 
-With either mouse plugged, a click on the CPC's screen captures the host's pointer: it is
+An Albireo has a USB port, where a mouse goes (`--albireo-mouse`, or Machine > Expansions > Albireo >
+USB mouse; it plugs the Albireo when it is not): SymbOS uses it. One board does a mouse or a key, not both:
+the folder or the image, if there is one, is then on a second Albireo at &FE40, which UniDOS knows, and the
+mouse on the first at &FE80, where SymbOS looks for it. SymbOS 4.0 reads no file from an Albireo: its discs are those
+of an M4 or an X-MASS.
+
+With one of these mice plugged, a click on the CPC's screen captures the host's pointer: it is
 hidden and held in the window, and the mouse's own moves go to the CPC's, however far it goes
 (the click itself is not the CPC's). Ctrl+left Alt gives the pointer back, as does leaving the
-window or unplugging the mouse. The Gunstick aims where the pointer is: it does not capture it.
+window or unplugging the mouse. The status bar says which of the two to do. The Gunstick aims where the pointer is: it does not capture it.
 
 A Gunstick, MHT's light gun (`--gunstick`, or Machine > Joystick > Gunstick), also takes
 joystick 1's place: it aims where the host's mouse points on the CPC's screen, and the left

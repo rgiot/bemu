@@ -26,6 +26,8 @@ mod host;
 pub mod palette;
 mod shortcuts;
 
+#[cfg(all(feature = "os-symbos", feature = "ext-m4", feature = "ext-albireo", feature = "ext-xmem"))]
+pub use execute::symbos_set_up;
 pub use execute::{forget_changed_discs, state, MACHINE_RAM_SIZES};
 pub use host::{
     Arrange, DeviceFiles, HostRequest, HostSettings, MediaPaths, Recording, RestoreMode, Speed, Theme, TypingDelays, View,

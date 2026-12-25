@@ -426,6 +426,11 @@ pub struct Args {
     #[arg(long, value_name = "DIR|IMAGE", help_heading = EXPANSIONS)]
     pub albireo: Option<String>,
 
+    /// A mouse in the USB port of an Albireo at &FE80, moved by the host's (SymbOS uses it); the key
+    /// of --albireo is then on a second one, at &FE40.
+    #[arg(long, help_heading = EXPANSIONS)]
+    pub albireo_mouse: bool,
+
     /// Romantic Robot's Multiface II: with the ROM bemu comes with, or FILE.rom (a dump of its 8K
     /// program). Its buttons: Machine > Expansions > Multiface II > Window (Stop: right Alt+Shift+F8).
     #[arg(long, value_name = "FILE.rom", num_args = 0..=1, default_missing_value = "", help_heading = EXPANSIONS)]

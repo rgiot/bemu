@@ -1,6 +1,8 @@
 //! The commands of the menus and the palette on a running machine: the machine changes and
 //! keeps its state (CRTC counters, RAM, CPU), the menu states follow.
 
+mod common;
+
 use bemu::commands::{
     self, state, Arg, Command, CommandBus, CommandError, CommandTarget, HostRequest, HostSettings,
     Outcome, Speed,
@@ -961,5 +963,54 @@ fn the_xmem_takes_its_files() {
     host.run("xmem-free-toggle").unwrap();
     assert!(host.motherboard.expansion_port().unwrap().device::<XMem>().unwrap().switches().writable);
     drop(host);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// The set-ups of SymbOS: each plugs its cards, and only them, with the disc kept for them.
+/// `BEMU_SYMBOS` is a folder with SymbOS installed in `card`, `BEMU_PICTURES` where to draw them.
+#[cfg(all(feature = "os-symbos", feature = "ext-m4", feature = "ext-albireo", feature = "ext-xmem"))]
+#[test]
+fn the_set_ups_of_symbos() {
+    use bemu_commands::commands::symbos_set_up;
+    use bemu_commands::symbos::SetUp;
+    let dir = folder("symbos");
+    let real = std::env::var_os("BEMU_SYMBOS").map(std::path::PathBuf::from);
+    let home = real.clone().unwrap_or_else(|| dir.join("home"));
+    if real.is_none() {
+        std::fs::create_dir_all(home.join("card/symbos/APPS")).unwrap();
+        std::fs::write(home.join("card/SYMBOS.BIN"), b"system").unwrap();
+    }
+    for (set_up, expected) in [
+        (SetUp::M4, [true, false, false, false]),
+        (SetUp::XMass { mouse: false }, [false, true, false, false]),
+        (SetUp::XMass { mouse: true }, [false, true, true, true]),
+        (SetUp::Albireos, [false, false, true, true]),
+        (SetUp::Alone, [false; 4]),
+    ] {
+        let mut host = Host::new();
+        host.settings.autorun = false;
+        // what was plugged before does not stay
+        for previous in [SetUp::Albireos, SetUp::M4, set_up] {
+            symbos_set_up(&mut host, previous, &home).unwrap_or_else(|e| panic!("{previous:?}: {e}"));
+        }
+        let cards = ["expansion-m4-toggle", "expansion-xmass-toggle", "expansion-albireo-toggle", "albireo-mouse-toggle"];
+        assert_eq!(cards.map(|card| state(card, &host).checked), expected, "{set_up:?}");
+        assert!(state("rom-set-symbos", &host).checked && host.motherboard.total_ram_kb() >= 576);
+        if let Ok(pictures) = std::env::var("BEMU_PICTURES") {
+            let mb = &mut host.motherboard;
+            mb.set_precision(bemu::motherboard::Precision::Nop);
+            mb.power_cycle();
+            let mut typist = bemu_basic::autorun::typist("|SYM\n", mb);
+            let end = mb.t_state_counter().value() + 30 * 4_000_000;
+            while mb.t_state_counter().value() < end {
+                let next = mb.t_state_counter().value() + 80_000;
+                while mb.t_state_counter().value() < next {
+                    mb.execute_next_opcode_no_video();
+                }
+                typist.update(mb);
+            }
+            common::render_screen(mb, &format!("{pictures}/{set_up:?}.png"));
+        }
+    }
     std::fs::remove_dir_all(&dir).unwrap();
 }

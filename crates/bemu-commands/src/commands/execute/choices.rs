@@ -474,6 +474,70 @@ fn symbos_run(target: &mut dyn CommandTarget) -> CommandResult {
     said(notes.join("; "))
 }
 
+/// SymbOS started with the hardware of `set_up`: the cards it reads a disc or a mouse from are taken
+/// out, those of the set-up plugged with SymbOS's own disc, kept in `home` (the user's cards keep
+/// their files), then `|SYM` is typed.
+#[cfg(all(feature = "os-symbos", feature = "ext-m4", feature = "ext-albireo", feature = "ext-xmem"))]
+pub fn symbos_set_up(
+    target: &mut dyn CommandTarget,
+    set_up: crate::symbos::SetUp,
+    home: &std::path::Path,
+) -> CommandResult {
+    use crate::symbos::SetUp;
+    use bemu_ext_xmem::xmass::MODULE_SECTORS;
+    if !target.has_file_system() || target.settings().is_none() {
+        return Err(CommandError::Unsupported);
+    }
+    // the discs first: what fails leaves the machine as it is
+    let disc = match set_up {
+        SetUp::Alone => None,
+        SetUp::M4 | SetUp::Albireos => Some(crate::symbos::card(home)),
+        SetUp::XMass { .. } => Some(crate::symbos::disc(home, MODULE_SECTORS)),
+    };
+    let disc = disc.transpose().map_err(failed)?;
+    for card in ["albireo-mouse-toggle", "expansion-albireo-toggle", "expansion-m4-toggle", "expansion-xmass-toggle"] {
+        if super::state(card, target).checked {
+            run_command(target, card, None)?;
+        }
+    }
+    if target.motherboard().total_ram_kb() < 576 {
+        target.motherboard_mut().set_total_ram_kb(Some(576)).map_err(failed)?;
+    }
+    if !symbos_fitted(target.motherboard()) {
+        symbos_run(target)?;
+    }
+    let cards: &[(&str, bool)] = match set_up {
+        SetUp::Alone => &[],
+        SetUp::M4 => &[("m4-select-folder", true)],
+        SetUp::XMass { mouse: false } => &[("xmass-select-file", true)],
+        SetUp::XMass { mouse: true } => &[("xmass-select-file", true), ("albireo-mouse-toggle", false)],
+        SetUp::Albireos => &[("albireo-select-path", true), ("albireo-mouse-toggle", false)],
+    };
+    for (id, takes_disc) in cards {
+        run_command(target, id, disc.clone().filter(|_| *takes_disc))?;
+    }
+    if target.motherboard().model().is_plus() {
+        target.motherboard_mut().restart();
+    } else {
+        target.autorun("|SYM\n");
+    }
+    said(match (set_up, disc) {
+        (SetUp::Albireos, _) => "SymbOS with a mouse on an Albireo, and a key it does not look for on a second one".to_owned(),
+        (_, Some(disc)) => format!("SymbOS, its disc {}", disc.display()),
+        (_, None) => "SymbOS, without a disc".to_owned(),
+    })
+}
+
+/// The command `id`, its argument a path.
+#[cfg(feature = "os-symbos")]
+fn run_command(target: &mut dyn CommandTarget, id: &str, path: Option<std::path::PathBuf>) -> Result<(), CommandError> {
+    let command = match path {
+        Some(path) => Command::with_arg(id, Arg::Path(path))?,
+        None => Command::new(id)?,
+    };
+    command.execute(target).map(drop)
+}
+
 /// Whether SymbOS is in the machine: its ROMs, or its cartridge on a CPC Plus.
 #[cfg(feature = "os-symbos")]
 pub(super) fn symbos_fitted(mb: &Mb) -> bool {

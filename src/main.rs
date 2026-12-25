@@ -286,18 +286,23 @@ fn main() {
         eprintln!("{sd}: the M4 board's SD card");
     }
     #[cfg(not(feature = "ext-albireo"))]
-    if args.albireo.is_some() {
+    if args.albireo.is_some() || args.albireo_mouse {
         without_feature("--albireo", "albireo");
     }
     #[cfg(feature = "ext-albireo")]
-    if let Some(image) = &args.albireo {
+    if args.albireo.is_some() || args.albireo_mouse {
         if args.m4.is_some() {
             panic!("--albireo and --m4: both decode &FExx, plug one");
         }
-        let board = bemu::ch376::Albireo::open(std::path::Path::new(image))
-            .unwrap_or_else(|e| panic!("--albireo: {e}"));
+        let mut board = match &args.albireo {
+            Some(image) => {
+                eprintln!("{image}: the Albireo's USB key");
+                bemu::ch376::Albireo::open(std::path::Path::new(image)).unwrap_or_else(|e| panic!("--albireo: {e}"))
+            }
+            None => bemu::ch376::Albireo::new(None),
+        };
+        board.plug_mouse(args.albireo_mouse);
         motherboard.plug_expansion(Box::new(board));
-        eprintln!("{image}: the Albireo's USB key");
     }
     #[cfg(not(feature = "ext-multiface"))]
     if args.multiface2.is_some() {

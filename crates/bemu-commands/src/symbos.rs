@@ -33,6 +33,56 @@ pub fn cache_dir() -> Option<PathBuf> {
     crate::session_store::config_dir().map(|dir| dir.join("downloads"))
 }
 
+/// The set-ups of Machine > ROMs > SymbOS: the hardware SymbOS is started with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SetUp {
+    /// Its ROMs, no disc.
+    Alone,
+    /// An M4 and its SD card.
+    M4,
+    /// An X-MASS, and an Albireo for its USB mouse if `mouse`.
+    XMass { mouse: bool },
+    /// Two Albireos: a USB mouse, and a USB key. (SymbOS 4.0 looks for no disc there.)
+    Albireos,
+}
+
+impl SetUp {
+    /// The one the command `id` is for.
+    pub fn of(id: &str) -> Option<Self> {
+        Some(match id {
+            "symbos-alone" => Self::Alone,
+            "symbos-m4" => Self::M4,
+            "symbos-xmass" => Self::XMass { mouse: false },
+            "symbos-xmass-mouse" => Self::XMass { mouse: true },
+            "symbos-albireos" => Self::Albireos,
+            _ => return None,
+        })
+    }
+}
+
+/// Where the discs of the set-ups are: `symbos` in bemu's folder.
+pub fn home() -> Option<PathBuf> {
+    crate::session_store::config_dir().map(|dir| dir.join("symbos"))
+}
+
+/// The folder of `home` SymbOS is installed in, its archives downloaded the first time.
+pub fn card(home: &Path) -> Result<PathBuf, String> {
+    let card = home.join("card");
+    if !installed(&card) {
+        install(&card, &home.with_file_name("downloads"))?;
+    }
+    Ok(card)
+}
+
+/// The image of a disc of `home`, for an X-MASS, made from [`card`] the first time.
+pub fn disc(home: &Path, sectors: u32) -> Result<PathBuf, String> {
+    let disc = home.join("xmass.img");
+    if !disc.is_file() {
+        bemu_media::volume::image_of_folder(&disc, &card(home)?, sectors)?;
+    }
+    Ok(disc)
+}
+
 /// Whether `root` already holds SymbOS: its system and its applications.
 pub fn installed(root: &Path) -> bool {
     root.join("SYMBOS.BIN").is_file() && root.join("symbos").join("APPS").is_dir()

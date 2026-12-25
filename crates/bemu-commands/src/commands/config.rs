@@ -357,9 +357,12 @@ fn load_devices(target: &mut dyn CommandTarget, devices: &Value, notes: &mut Vec
         ("expansion-xmass-toggle", "expansion-xmass-toggle", xmass.is_none()),
         ("willy-s2p-toggle", "willy-s2p-toggle", soundfont.is_none()),
     ];
+    // (the board stays for its mouse)
+    let mouse = plugged(target, "albireo-mouse-toggle");
     // (a card takes out with it the RAM it brought, but that is the file's by now)
     let ram = target.motherboard().total_ram_kb();
     for (card, unplug, left_out) in unplugged {
+        let unplug = if mouse && unplug == "expansion-albireo-toggle" { "albireo-eject" } else { unplug };
         if left_out && plugged(target, card) {
             run(target, unplug, None, card, notes);
         }
@@ -881,6 +884,8 @@ mod tests {
             "joystick-2-autofire-toggle",
             "joystick-gunstick-toggle",
             "expansion-kempston-mouse-toggle",
+            #[cfg(feature = "ext-albireo")]
+            "albireo-mouse-toggle",
             "breakpoint-bad-vsync-toggle",
             "history-record-toggle",
         ] {
@@ -918,6 +923,7 @@ mod tests {
         assert_eq!((settings.volume, settings.ui_zoom, settings.debug_port), (40, 1.5, 7001));
         assert!(fresh.motherboard.has_joystick_port::<bemu_core::mice::Gunstick>());
         assert!(fresh.motherboard.has_expansion::<bemu_core::mice::KempstonMouse>());
+        assert_eq!(state("albireo-mouse-toggle", &fresh).checked, cfg!(feature = "ext-albireo"));
         assert!(fresh.debugger.breaks_on_bad_vsync() && fresh.debugger.records_history());
         assert_eq!(fresh.debugger.history_size(), 500);
         assert_eq!(fresh.motherboard.upper_rom(9).map(|rom| rom[0]), Some(0x5a));

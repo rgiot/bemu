@@ -1068,8 +1068,14 @@ pub fn run_window(
         let mut input = window.window.poll_input();
         if window.window.pointer_captured() != pointer_captured {
             pointer_captured = !pointer_captured;
+            #[cfg(feature = "gui")]
+            if let Some(gui) = &mut window.gui {
+                gui.set_pointer_captured(pointer_captured);
+            }
             if pointer_captured {
                 window.notify("mouse: captured for the CPC's mouse, Ctrl+Alt gives it back".into(), false);
+            } else {
+                window.notify("mouse: given back; a click on the CPC's screen captures it again".into(), false);
             }
         }
         let keyboard_taken = window.interface(&core, &mut bus);
