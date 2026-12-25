@@ -17,7 +17,8 @@
 use std::any::Any;
 
 use bemu_base::chip::Chip;
-use bemu_chips::expansion_port::{ExpansionDevice, ExpansionPin, ExpansionPort};
+use bemu_base::shortcut::Shortcuts;
+use bemu_chips::expansion_port::{ExpansionDevice, ExpansionPin, ExpansionPort, Rested};
 use bemu_chips::psg::Psg;
 
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
@@ -59,6 +60,11 @@ impl CtcChannel {
         self.control & 0x10 != 0
     }
 
+    /// It counts, or its trigger may start it (a timer whose constant waits for it).
+    fn counts_or_may(&self) -> bool {
+        self.running || (!self.counter_mode() && self.control & 0x08 != 0 && self.time_constant != 0)
+    }
+
     /// The counter reached 0: reload, interrupt; true for the ZC/TO pulse.
     fn count(&mut self) -> bool {
         self.counter = self.counter.saturating_sub(1);
@@ -97,6 +103,8 @@ struct BusWatch {
     in_acknowledge: bool,
     /// The vector given during this acknowledge.
     vector: Option<u8>,
+    /// The last opcode fetched while an interrupt is in service (0 otherwise): the RETI that
+    /// ends it is made of two.
     last_opcode: u8,
 }
 
@@ -172,6 +180,18 @@ impl Ctc {
     /// its trigger).
     pub(crate) fn is_running(&self, channel: usize) -> bool {
         self.channels[channel].running
+    }
+
+    /// Whether the chip pulls no /INT, answers no interrupt and awaits none, whatever its clocks
+    /// and its triggers do: no channel counts nor may start to, but channel 0, which may count
+    /// with its interrupt off.
+    fn is_quiet(&self) -> bool {
+        !self.bus.in_acknowledge
+            && self.zc_to[1..].iter().all(|&pulse| !pulse)
+            && self.channels.iter().enumerate().all(|(channel, ch)| {
+                let still = if channel == 0 { !ch.interrupt_enabled() } else { !ch.counts_or_may() };
+                still && !ch.interrupt_pending && !ch.in_service
+            })
     }
 
     /// ZC/TO of channel `channel`: high for half a clock when the channel's count reaches 0
@@ -275,7 +295,8 @@ impl Ctc {
                 if self.bus.last_opcode == 0xed && opcode == 0x4d {
                     self.return_from_interrupt();
                 }
-                self.bus.last_opcode = opcode;
+                let serving = self.channels.iter().any(|ch| ch.in_service);
+                self.bus.last_opcode = if serving { opcode } else { 0 };
             }
         }
     }
@@ -350,6 +371,39 @@ impl PlayCity {
         }
     }
 
+    /// The levels of the card's clocks: CLK4 is the CTC's system clock and channel 0's CLK/TRG
+    /// (`edge`: it just moved), the CRTC's CURSOR channel 1's.
+    fn clocks(&mut self, clk4: bool, edge: bool, cursor: bool) {
+        if edge {
+            self.ctc.clock_edge(clk4);
+            self.ctc.trigger(0, clk4);
+        }
+        self.ctc.trigger(1, cursor);
+        self.ctc.trigger(3, self.ctc.zc_to(2));
+
+        // the AYs' clock: channel 0's ZC/TO (CLK4 while it does not count), halved
+        let source = if self.ctc.is_running(0) {
+            self.ctc.zc_to(0)
+        } else {
+            clk4
+        };
+        self.clock_ays(source);
+    }
+
+    /// The level of what clocks the AYs, before the flip-flop that halves it.
+    #[inline]
+    fn clock_ays(&mut self, source: bool) {
+        if source && !self.ay_clock_source {
+            self.ay_clock = !self.ay_clock;
+            if self.ay_clock {
+                for ay in &mut self.ays {
+                    ay.clock();
+                }
+            }
+        }
+        self.ay_clock_source = source;
+    }
+
     /// The two AYs, right then left.
     pub fn ays(&self) -> &[Psg; 2] {
         &self.ays
@@ -415,30 +469,8 @@ impl ExpansionDevice for PlayCity {
         }
         self.ctc.watch_bus(port);
 
-        // the clocks: CLK4 is the CTC's system clock and channel 0's CLK/TRG
-        let clk4 = port.get_pin(ExpansionPin::CLK4);
-        if port.is_upfront(ExpansionPin::CLK4) || port.is_downfront(ExpansionPin::CLK4) {
-            self.ctc.clock_edge(clk4);
-            self.ctc.trigger(0, clk4);
-        }
-        self.ctc.trigger(1, port.get_pin(ExpansionPin::CURSOR));
-        self.ctc.trigger(3, self.ctc.zc_to(2));
-
-        // the AYs' clock: channel 0's ZC/TO (CLK4 while it does not count), halved
-        let source = if self.ctc.is_running(0) {
-            self.ctc.zc_to(0)
-        } else {
-            clk4
-        };
-        if source && !self.ay_clock_source {
-            self.ay_clock = !self.ay_clock;
-            if self.ay_clock {
-                for ay in &mut self.ays {
-                    ay.clock();
-                }
-            }
-        }
-        self.ay_clock_source = source;
+        let edge = port.is_upfront(ExpansionPin::CLK4) || port.is_downfront(ExpansionPin::CLK4);
+        self.clocks(port.get_pin(ExpansionPin::CLK4), edge, port.get_pin(ExpansionPin::CURSOR));
 
         if self.ctc.interrupt().is_some() {
             port.assert(ExpansionPin::Neg_INT);
@@ -446,6 +478,35 @@ impl ExpansionDevice for PlayCity {
         if self.ctc.zc_to(1) {
             port.assert(ExpansionPin::Neg_NMI);
         }
+    }
+
+    /// No memory cycle does anything to it, and while its CTC is quiet it pulls no line.
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    fn shortcut_rests(&self, _permit: Shortcuts, _upper_rom: bool) -> bool {
+        self.ctc.is_quiet()
+    }
+
+    /// Its clocks, edge by edge: nothing moves between two.
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    fn shortcut_rested(&mut self, _permit: Shortcuts, time: Rested) {
+        if self.ctc.channels[0].counts_or_may() {
+            for _ in 0..time.clocks {
+                self.clocks(true, true, time.cursor);
+                self.clocks(false, true, time.cursor);
+            }
+        } else {
+            // (no channel counts: the edges only clock the AYs)
+            for _ in 0..time.clocks {
+                self.clock_ays(true);
+                self.clock_ays(false);
+            }
+            self.ctc.zc_to = [false; 4];
+            self.ctc.trigger(0, false);
+            self.ctc.trigger(3, false);
+        }
+        self.ctc.trigger(1, time.cursor);
     }
 
     fn reset(&mut self) {

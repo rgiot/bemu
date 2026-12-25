@@ -383,7 +383,7 @@ pub(crate) fn status_bar(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mu
 
 /// How finely the machine is stepped (Machine > Precision), in a place of a fixed width: `auto`,
 /// `ga` or `nop` as chosen, `auto, too slow` in the warning colour while this computer does not
-/// keep up with the detail of the picture, `ga (card)`, `ga (RAM)` and the like where
+/// keep up with the detail of the picture, `ga (device)` and the like where
 /// something forces the ticks. An
 /// auto says how much of the machine the short cuts step (`auto, 94 % nop`, the last second),
 /// with a sparkline of the rest, on the ticks ([`StepShare`]). A click for the precisions, the
@@ -403,7 +403,7 @@ fn precision_part(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut Comma
         Some(percent) if !too_slow => format!("{shown}, {percent} % nop"),
         _ => shown.to_owned(),
     };
-    let width = widest(ui, &["auto, too slow", "auto, 100 % nop", "ga (printer)", "ga (device)"]);
+    let width = widest(ui, &["auto, too slow", "auto, 100 % nop", "ga (device)"]);
     let mut marquee = crate::ui::marquee::Marquee::new(text).button().width(width).always(true);
     if too_slow {
         marquee = marquee.color(ui.visuals().warn_fg_color);

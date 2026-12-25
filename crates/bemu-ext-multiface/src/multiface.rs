@@ -19,6 +19,7 @@
 use std::any::Any;
 
 use bemu_base::chip::Chip;
+use bemu_base::shortcut::Shortcuts;
 use bemu_chips::expansion_port::{ExpansionDevice, ExpansionPin, ExpansionPort};
 
 /// The size of the ROM and of the RAM.
@@ -211,6 +212,13 @@ impl Multiface2 {
 
 impl ExpansionDevice for Multiface2 {
     bemu_chips::device_state_hooks!();
+
+    /// Paged out, with its /NMI let go, it only looks at the outputs of the Z80.
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    fn shortcut_rests(&self, _permit: Shortcuts, _upper_rom: bool) -> bool {
+        !self.paged && self.nmi == 0 && self.fetching.is_none()
+    }
 
     fn tick(&mut self, port: &mut ExpansionPort) {
         if let Some((address, value)) = port.io_write_started() {

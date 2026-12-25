@@ -974,6 +974,7 @@ dependencies = [
 name = "bemu-ext-mice"
 version = "0.1.0"
 dependencies = [
+ "bemu-base",
  "bemu-chips",
  "bemu-input",
  "serde",
