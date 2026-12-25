@@ -81,13 +81,15 @@ do not at `auto`. Of the demos
 of `validation/demos`, 31 scripts have the picture of `ga` on every frame, those of the
 Onescreen Colonies of Vanity and (re)Wired on a 6128 Plus among them; Horny Bytes Lovers has it
 on all but 992 of its 6642 frames and Scroll Factory on all but 988 of 7922 (a pixel, or a
-column of one, on a few lines). A 6128 at the BASIC prompt takes 3.7 times fewer
-instructions of the host at `nop` than at `ga`, a 6128 Plus 3.7 times (3.0 to 3.2 times in
-Sonic, the CRTC 3 demo and the test cartridges of the sprites and of the DMA); over the first 50 seconds
-of the four games of `validation/games` (their loading, then pictures of many colours, sound,
-sprites), 3.3 to 3.5 times fewer. What `nop` still does on the ticks' own code is what costs it
-most: the T-states of an I/O cycle from the fall of /IORQ, an interrupt's acknowledge, and the
-two ticks after the CRTC's character where a sync starts or ends.
+column of one, on a few lines). A 6128 at the BASIC prompt takes 6.4 times fewer
+instructions of the host at `nop` than at `ga`, run a frame at a time; the four games of
+`validation/games`, played, 5.9 to 6.3 times; demos that write to the CRTC or the Gate Array on
+every line, 4.3 (Borderline, The Amazing Megademo) to 5.8 times (Horny Bytes Lovers); a 6128 Plus
+3.7 to 4.1 times (the CRTC 3 demo, Sonic, its BASIC prompt). Where the CRTC only counts and the Gate
+Array's outputs are steady, the Z80 of a CPC with no card runs alone, a memory cycle at a time,
+and the other chips have their microseconds in a row before anything they do could be seen, or
+a byte about to be shown is written. What `nop` still does on the ticks' own code is the start
+and the end of a sync, a write to the CRTC that moves one, and an interrupt's acknowledge.
 
 In the code, what only `nop` may use is named `shortcut_`, says so in its comment, and takes a
 permit (`bemu_base::shortcut::Shortcuts`) that only the stepper of `nop` is given: the code of
@@ -105,8 +107,7 @@ picture, sound and RAM.
 `auto` is `nop` with the detail of the picture kept. It takes the same short cuts, on a CPC, a
 cost-down CPC and a CPC+, and where a mode is taken inside the display it runs the Gate Array's own
 video control and shift register, off the chip, at 16 MHz over the bytes on their way: a few
-ticks, where they are needed. It costs what `nop` costs (a 6128 at the BASIC prompt takes 3.7
-times fewer instructions of the host than at `ga`): even in Horny Bytes Lovers, which needs those
+ticks, where they are needed. It costs what `nop` costs: even in Horny Bytes Lovers, which needs those
 ticks in 992 of its 6642 frames, they add 0.1 %. It showed the picture of `ga` on every
 frame of the 160 scripts it was compared on: the demos, the games, the test programs and
 Shaker's five modules on each CRTC, 1.3 million frames, 260,000 of them a CPC+'s
@@ -118,7 +119,7 @@ The status bar says how much of an `auto` is `nop`: `auto, 94 % nop` is the shar
 T-states, over the last second, that were one step instead of four ticks of the Gate Array. The
 curve beside it is the rest, on the ticks: a column of a pixel for each of the last 100 frames,
 as high as the frame's share. Its top is 25 %, most programs of a CPC needing 1 to 15 %, or 100 %
-once a frame shown is above (the text under the pointer says which). An I/O cycle, a sync edge or an interrupt puts a T-state on the ticks,
+once a frame shown is above (the text under the pointer says which). A sync edge, a write to the CRTC that moves one or an interrupt puts a T-state on the ticks,
 and on a CPC+ a LOAD of the sound DMA. (The ticks its pixels alone are given where a mode is taken inside
 the display are not counted.)
 
