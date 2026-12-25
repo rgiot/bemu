@@ -1098,12 +1098,8 @@ fn gotek(command: &Command, target: &mut dyn CommandTarget) -> CommandResult {
         }
         ("gotek-remove" | "expansion-gotek-toggle", Some(drive)) => {
             // the drive the CPC has
-            let fdc = target.motherboard_mut().fdc_mut();
-            fdc.set_drive_kind(drive, Default::default());
-            // (a disc the host had put in stays there, with its file)
-            if !fdc.has_disk(drive) {
-                leave_drive(target, drive)?;
-            }
+            target.motherboard_mut().fdc_mut().set_drive_kind(drive, Default::default());
+            leave_drive(target, drive)?;
             said("the Gotek is taken out")
         }
         ("gotek-drive-b-toggle", _) => {
@@ -1136,9 +1132,13 @@ fn gotek(command: &Command, target: &mut dyn CommandTarget) -> CommandResult {
     }
 }
 
-/// The disc the host had put in `drive` is not there any more.
+/// The disc the host had put in `drive` is not there any more, unless it stayed.
 #[cfg(feature = "ext-gotek")]
 fn leave_drive(target: &mut dyn CommandTarget, drive: FdcDrive) -> Result<(), CommandError> {
+    let fdc = target.motherboard().fdc();
+    if fdc.has_disk(drive) && !fdc.keeps_device_disc(drive) {
+        return Ok(());
+    }
     target.motherboard_mut().set_disc_file(drive, None);
     if let Some(settings) = target.settings_mut() {
         settings.media.disc_removed(drive as usize);

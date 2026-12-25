@@ -863,6 +863,14 @@ fn the_discs_of_the_gotek_stay_on_its_key() {
     host.run("gotek-remove").unwrap();
     assert_eq!((mark(&host, FdcDrive::A), host.settings.media.discs[0].clone()), (Some(7), Some(game)));
     assert_eq!((mark_of(&one), mark_of(&two)), (9, 2));
+    // nor does it lose its file to the buttons of a Gotek whose key has no image
+    let empty = dir.join("empty");
+    std::fs::create_dir_all(&empty).unwrap();
+    host.run_with("gotek-select-folder", Arg::Path(empty)).unwrap();
+    assert_eq!((mark(&host, FdcDrive::A), host.settings.media.discs[0].clone()), (None, None));
+    host.run_with("drive-a-insert-no-autorun", Arg::Text(two.clone())).unwrap();
+    host.run("gotek-next").unwrap();
+    assert_eq!((mark(&host, FdcDrive::A), host.settings.media.discs[0].clone()), (Some(2), Some(two)));
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
