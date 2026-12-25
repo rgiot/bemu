@@ -7,6 +7,9 @@
 use std::io::{Cursor, Read};
 use std::path::{Path, PathBuf};
 
+/// The ROMs are those of the preview of 4 March 2025 ("4.0 (improved)"), the first that reads a disc
+/// on an Albireo; the release's, of 31 January, only looks for a mouse there.
+///
 /// The slots of the ROMs: A (a background ROM) where the firmware initialises it (1-15), B, C and D
 /// where it finds them by their names.
 pub const ROMS: [(u8, &str); 4] = [
@@ -36,25 +39,26 @@ pub fn cache_dir() -> Option<PathBuf> {
 /// The set-ups of Machine > ROMs > SymbOS: the hardware SymbOS is started with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SetUp {
-    /// Its ROMs, no disc.
-    Alone,
+    /// A floppy disc in drive A.
+    Disc,
     /// An M4 and its SD card.
     M4,
     /// An X-MASS, and an Albireo for its USB mouse if `mouse`.
     XMass { mouse: bool },
-    /// Two Albireos: a USB mouse, and a USB key. (SymbOS 4.0 looks for no disc there.)
-    Albireos,
+    /// An Albireo for its USB key, and one for its USB mouse if `mouse`.
+    Albireo { mouse: bool },
 }
 
 impl SetUp {
     /// The one the command `id` is for.
     pub fn of(id: &str) -> Option<Self> {
         Some(match id {
-            "symbos-alone" => Self::Alone,
+            "symbos-disc" => Self::Disc,
             "symbos-m4" => Self::M4,
             "symbos-xmass" => Self::XMass { mouse: false },
             "symbos-xmass-mouse" => Self::XMass { mouse: true },
-            "symbos-albireos" => Self::Albireos,
+            "symbos-albireo" => Self::Albireo { mouse: false },
+            "symbos-albireos" => Self::Albireo { mouse: true },
             _ => return None,
         })
     }
@@ -74,9 +78,22 @@ pub fn card(home: &Path) -> Result<PathBuf, String> {
     Ok(card)
 }
 
-/// The image of a disc of `home`, for an X-MASS, made from [`card`] the first time.
+/// The floppy disc of `home`: the release's, of 1200K, "for emulators, Gotek, HXC".
+pub fn floppy(home: &Path) -> Result<PathBuf, String> {
+    let floppy = home.join("symbos.dsk");
+    if !floppy.is_file() {
+        let release = fetch(RELEASE_URL, &home.with_file_name("downloads"))?;
+        let disc = entry(&release, "SymbOS-CPC40-BootHybrid-1200K.dsk")?;
+        std::fs::create_dir_all(home)
+            .and_then(|()| std::fs::write(&floppy, disc))
+            .map_err(|e| format!("{}: {e}", floppy.display()))?;
+    }
+    Ok(floppy)
+}
+
+/// The image of a disc of `home`, for an X-MASS or a USB key, made from [`card`] the first time.
 pub fn disc(home: &Path, sectors: u32) -> Result<PathBuf, String> {
-    let disc = home.join("xmass.img");
+    let disc = home.join("disc.img");
     if !disc.is_file() {
         bemu_media::volume::image_of_folder(&disc, &card(home)?, sectors)?;
     }

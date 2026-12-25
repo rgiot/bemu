@@ -128,7 +128,7 @@ pub(crate) static UNIDOS_ALBIREO: PackedRom = rom!("unidos-albireo.rom");
 pub(crate) static UNIDOS_M4: PackedRom = rom!("unidos-m4.rom");
 #[cfg(feature = "os-unidos")]
 pub(crate) static UNITOOLS: PackedRom = rom!("unitools.rom");
-/// SymbOS 4.0 (Prodatron / SymbiosiS): its ROM A (a background ROM, in a slot 1-15: `|SYM` boots
+/// SymbOS 4.0, its preview of 2025-03-04 (Prodatron / SymbiosiS): its ROM A (a background ROM, in a slot 1-15: `|SYM` boots
 /// it) and its extension ROMs B, C and D, which A finds by their names wherever they are.
 #[cfg(feature = "os-symbos")]
 pub(crate) static SYMBOS_A: PackedRom = rom!("symbos-a.rom");

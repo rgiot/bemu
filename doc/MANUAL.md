@@ -911,13 +911,17 @@ the cards' own software.
 
 ## SymbOS
 
-Machine > ROMs > SymbOS starts SymbOS 4.0 with the hardware chosen: an M4, an X-MASS, an X-MASS with a USB
-mouse on an Albireo, two Albireos (a mouse, a key), or no disc at all. Each takes out the other cards SymbOS
-could read, plugs its own, gives the CPC 576K, restarts it and types `|SYM`. The disc is bemu's: SymbOS's files,
-downloaded from symbos.de the first time (24 MB), are kept in the folder `symbos` beside bemu's preferences, as a
-folder for the M4 and as a 500 MB image for the X-MASS. The files of your own cards are not touched.
-SymbOS 4.0 looks for no disc on an Albireo, only for a mouse: with two of them, it starts without its wallpaper
-and its applications. "Plugged" puts the ROMs in, or takes them out, and leaves the cards as they are.
+Machine > ROMs > SymbOS starts SymbOS 4.0 with the hardware chosen: an M4, an X-MASS, an Albireo, two of them
+(a USB key, and a USB mouse), an X-MASS with that mouse, or a floppy disc. Each takes out the other cards
+SymbOS could read, plugs its own, gives the CPC 576K, restarts it and types `|SYM`. The disc is bemu's:
+SymbOS's files, downloaded from symbos.de the first time (24 MB), are kept in the folder `symbos` beside bemu's
+preferences, as a folder for the M4, a 500 MB image for the X-MASS and the Albireo, a DSK for drive A. The files of
+your own cards are not touched. "Plugged" puts the ROMs in, or takes them out, and leaves the cards as they
+are.
+
+The ROMs are the preview of 4 March 2025, the first that reads a disc on an Albireo. SymbOS reads and writes
+sectors: on an Albireo whose key is a folder it reads all, but saves nothing, and bemu says so; give it the
+image of a FAT disc to save files. The cartridge for the CPC Plus is the release of 31 January 2025.
 
 ## Gotek
 
@@ -1033,8 +1037,7 @@ are bits 4 (left), 5 (right) and 6 (middle), low when held; bit 7 stays the keyb
 An Albireo has a USB port, where a mouse goes (`--albireo-mouse`, or Machine > Expansions > Albireo >
 USB mouse; it plugs the Albireo when it is not): SymbOS uses it. One board does a mouse or a key, not both:
 the folder or the image, if there is one, is then on a second Albireo at &FE40, which UniDOS knows, and the
-mouse on the first at &FE80, where SymbOS looks for it. SymbOS 4.0 reads no file from an Albireo: its discs are those
-of an M4 or an X-MASS.
+mouse on the first at &FE80, where SymbOS looks for it. SymbOS reads the key there.
 
 With one of these mice plugged, a click on the CPC's screen captures the host's pointer: it is
 hidden and held in the window, and the mouse's own moves go to the CPC's, however far it goes

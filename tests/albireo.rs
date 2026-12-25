@@ -49,7 +49,7 @@ fn the_cpu_talks_to_the_ch376() {
     );
 }
 
-/// SymbOS 4.0 (its ROMs alone, no disc) finds the mouse in the Albireo's USB port: its pointer goes
+/// SymbOS (its ROMs alone, no disc) finds the mouse in the Albireo's USB port: its pointer goes
 /// to the Start button, whose menu a click opens.
 #[cfg(feature = "os-symbos")]
 #[test]

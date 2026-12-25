@@ -450,8 +450,14 @@ fn symbos_run(target: &mut dyn CommandTarget) -> CommandResult {
         );
     }
     let id = "rom-set-symbos";
+    if !rom_set_fitted(id, mb) {
+        symbos_roms(target)?;
+        let mut notes = vec!["SymbOS fitted: reset, then |SYM".to_owned()];
+        notes.extend(symbos_install(target));
+        return said(notes.join("; "));
+    }
     let set = rom_set(id, mb);
-    if rom_set_fitted(id, mb) {
+    {
         for (slot, name) in &set {
             if slot_holds(mb, *slot, name) {
                 mb.set_upper_rom(*slot, None).map_err(failed)?;
@@ -462,16 +468,17 @@ fn symbos_run(target: &mut dyn CommandTarget) -> CommandResult {
         }
         return said("SymbOS removed");
     }
-    for (slot, name) in &set {
+}
+
+/// SymbOS's ROMs in their slots.
+#[cfg(feature = "os-symbos")]
+fn symbos_roms(target: &mut dyn CommandTarget) -> Result<(), CommandError> {
+    for (slot, name) in crate::symbos::ROMS {
         let rom = bemu_base::roms::load_rom(name).map_err(failed)?;
-        mb.set_upper_rom(*slot, Some(&rom)).map_err(failed)?;
-    }
-    for (slot, name) in set {
+        target.motherboard_mut().set_upper_rom(slot, Some(&rom)).map_err(failed)?;
         note_rom(target, slot, Some(name.to_owned()));
     }
-    let mut notes = vec!["SymbOS fitted: reset, then |SYM".to_owned()];
-    notes.extend(symbos_install(target));
-    said(notes.join("; "))
+    Ok(())
 }
 
 /// SymbOS started with the hardware of `set_up`: the cards it reads a disc or a mouse from are taken
@@ -490,11 +497,12 @@ pub fn symbos_set_up(
     }
     // the discs first: what fails leaves the machine as it is
     let disc = match set_up {
-        SetUp::Alone => None,
-        SetUp::M4 | SetUp::Albireos => Some(crate::symbos::card(home)),
-        SetUp::XMass { .. } => Some(crate::symbos::disc(home, MODULE_SECTORS)),
+        SetUp::Disc => crate::symbos::floppy(home),
+        SetUp::M4 => crate::symbos::card(home),
+        // (an image, not the folder: SymbOS writes its sectors)
+        SetUp::XMass { .. } | SetUp::Albireo { .. } => crate::symbos::disc(home, MODULE_SECTORS),
     };
-    let disc = disc.transpose().map_err(failed)?;
+    let disc = disc.map_err(failed)?;
     for card in ["albireo-mouse-toggle", "expansion-albireo-toggle", "expansion-m4-toggle", "expansion-xmass-toggle"] {
         if super::state(card, target).checked {
             run_command(target, card, None)?;
@@ -503,29 +511,26 @@ pub fn symbos_set_up(
     if target.motherboard().total_ram_kb() < 576 {
         target.motherboard_mut().set_total_ram_kb(Some(576)).map_err(failed)?;
     }
-    if !symbos_fitted(target.motherboard()) {
+    // (its ROMs on a CPC Plus too: its cartridge there is the older release)
+    if target.motherboard().model().is_plus() && symbos_cartridge_in(target.motherboard()) {
         symbos_run(target)?;
     }
+    if !rom_set_fitted("rom-set-symbos", target.motherboard()) {
+        symbos_roms(target)?;
+    }
     let cards: &[(&str, bool)] = match set_up {
-        SetUp::Alone => &[],
+        SetUp::Disc => &[("drive-a-pc", false), ("drive-a-insert-no-autorun", true)],
         SetUp::M4 => &[("m4-select-folder", true)],
         SetUp::XMass { mouse: false } => &[("xmass-select-file", true)],
         SetUp::XMass { mouse: true } => &[("xmass-select-file", true), ("albireo-mouse-toggle", false)],
-        SetUp::Albireos => &[("albireo-select-path", true), ("albireo-mouse-toggle", false)],
+        SetUp::Albireo { mouse: false } => &[("albireo-select-path", true)],
+        SetUp::Albireo { mouse: true } => &[("albireo-select-path", true), ("albireo-mouse-toggle", false)],
     };
     for (id, takes_disc) in cards {
-        run_command(target, id, disc.clone().filter(|_| *takes_disc))?;
+        run_command(target, id, takes_disc.then(|| disc.clone()))?;
     }
-    if target.motherboard().model().is_plus() {
-        target.motherboard_mut().restart();
-    } else {
-        target.autorun("|SYM\n");
-    }
-    said(match (set_up, disc) {
-        (SetUp::Albireos, _) => "SymbOS with a mouse on an Albireo, and a key it does not look for on a second one".to_owned(),
-        (_, Some(disc)) => format!("SymbOS, its disc {}", disc.display()),
-        (_, None) => "SymbOS, without a disc".to_owned(),
-    })
+    target.autorun("|SYM\\n");
+    said(format!("SymbOS, its disc {}", disc.display()))
 }
 
 /// The command `id`, its argument a path.

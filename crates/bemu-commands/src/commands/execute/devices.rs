@@ -56,7 +56,7 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             #[cfg(not(feature = "ext-albireo"))]
             Err(CommandError::Unsupported)
         }
-        "symbos-alone" | "symbos-m4" | "symbos-xmass" | "symbos-xmass-mouse" | "symbos-albireos" => {
+        "symbos-m4" | "symbos-xmass" | "symbos-xmass-mouse" | "symbos-albireo" | "symbos-albireos" | "symbos-disc" => {
             #[cfg(all(feature = "os-symbos", feature = "ext-m4", feature = "ext-albireo", feature = "ext-xmem"))]
             {
                 let home = crate::symbos::home().ok_or_else(|| failed("no folder for SymbOS's disc"))?;
@@ -597,7 +597,7 @@ pub(super) fn state(id: &str, cx: &StateCx) -> Option<CommandState> {
             checked: mb.has_expansion::<bemu_ext_albireo::ch376::Albireo>(),
         },
         #[cfg(all(feature = "os-symbos", feature = "ext-m4", feature = "ext-albireo", feature = "ext-xmem"))]
-        "symbos-alone" | "symbos-m4" | "symbos-xmass" | "symbos-xmass-mouse" | "symbos-albireos" => {
+        "symbos-m4" | "symbos-xmass" | "symbos-xmass-mouse" | "symbos-albireo" | "symbos-albireos" | "symbos-disc" => {
             CommandState::enabled(files && has_settings)
         }
         #[cfg(feature = "ext-albireo")]

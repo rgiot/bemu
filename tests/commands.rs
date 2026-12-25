@@ -967,7 +967,8 @@ fn the_xmem_takes_its_files() {
 }
 
 /// The set-ups of SymbOS: each plugs its cards, and only them, with the disc kept for them.
-/// `BEMU_SYMBOS` is a folder with SymbOS installed in `card`, `BEMU_PICTURES` where to draw them.
+/// `BEMU_SYMBOS` is a folder with SymbOS installed in `card`, `BEMU_PICTURES` where to draw them, their
+/// desktop, then with Notepad started from its disc by a double click; `BEMU_SET_UP` says one only.
 #[cfg(all(feature = "os-symbos", feature = "ext-m4", feature = "ext-albireo", feature = "ext-xmem"))]
 #[test]
 fn the_set_ups_of_symbos() {
@@ -979,37 +980,81 @@ fn the_set_ups_of_symbos() {
     if real.is_none() {
         std::fs::create_dir_all(home.join("card/symbos/APPS")).unwrap();
         std::fs::write(home.join("card/SYMBOS.BIN"), b"system").unwrap();
+        disc(&home.join("symbos.dsk"), 5);
     }
     for (set_up, expected) in [
         (SetUp::M4, [true, false, false, false]),
         (SetUp::XMass { mouse: false }, [false, true, false, false]),
         (SetUp::XMass { mouse: true }, [false, true, true, true]),
-        (SetUp::Albireos, [false, false, true, true]),
-        (SetUp::Alone, [false; 4]),
+        (SetUp::Albireo { mouse: false }, [false, false, true, false]),
+        (SetUp::Albireo { mouse: true }, [false, false, true, true]),
+        (SetUp::Disc, [false; 4]),
     ] {
+        if std::env::var("BEMU_SET_UP").is_ok_and(|only| only != format!("{set_up:?}")) {
+            continue;
+        }
         let mut host = Host::new();
         host.settings.autorun = false;
         // what was plugged before does not stay
-        for previous in [SetUp::Albireos, SetUp::M4, set_up] {
+        for previous in [SetUp::Albireo { mouse: true }, SetUp::M4, set_up] {
             symbos_set_up(&mut host, previous, &home).unwrap_or_else(|e| panic!("{previous:?}: {e}"));
         }
         let cards = ["expansion-m4-toggle", "expansion-xmass-toggle", "expansion-albireo-toggle", "albireo-mouse-toggle"];
         assert_eq!(cards.map(|card| state(card, &host).checked), expected, "{set_up:?}");
         assert!(state("rom-set-symbos", &host).checked && host.motherboard.total_ram_kb() >= 576);
         if let Ok(pictures) = std::env::var("BEMU_PICTURES") {
+            use bemu_input::joystick_port::{Pointer, PICTURE_LINES, PICTURE_MODE1_PIXELS};
             let mb = &mut host.motherboard;
             mb.set_precision(bemu::motherboard::Precision::Nop);
             mb.power_cycle();
             let mut typist = bemu_basic::autorun::typist("|SYM\n", mb);
-            let end = mb.t_state_counter().value() + 30 * 4_000_000;
-            while mb.t_state_counter().value() < end {
-                let next = mb.t_state_counter().value() + 80_000;
-                while mb.t_state_counter().value() < next {
-                    mb.execute_next_opcode_no_video();
+            let mut frames = |mb: &mut Motherboard, count: usize, pointer: Pointer| {
+                for _ in 0..count {
+                    mb.pointer(&pointer);
+                    let next = mb.t_state_counter().value() + 80_000;
+                    while mb.t_state_counter().value() < next {
+                        mb.execute_next_opcode_no_video();
+                    }
+                    typist.update(mb);
                 }
-                typist.update(mb);
-            }
+            };
+            let to = |dx: f32, dy: f32, left| Pointer {
+                dx: dx / PICTURE_MODE1_PIXELS,
+                dy: dy / PICTURE_LINES,
+                buttons: [left, false, false],
+                ..Default::default()
+            };
+            frames(mb, 45 * 50, Pointer::default());
             common::render_screen(mb, &format!("{pictures}/{set_up:?}.png"));
+            let screen = |mb: &Motherboard| (0xc000..=0xffffu16).map(|at| mb.read_byte(at)).collect::<Vec<_>>();
+            let desktop = screen(mb);
+            // the top left corner, then Notepad's icon, with the mouse, or with the joystick
+            let mut held = |mb: &mut Motherboard, keys: &[bemu::keyboard::CpcKey], count| {
+                keys.iter().for_each(|&key| mb.keyboard_mut().set_pressed(key, true));
+                frames(mb, count, Pointer::default());
+                keys.iter().for_each(|&key| mb.keyboard_mut().set_pressed(key, false));
+                frames(mb, 5, Pointer::default());
+            };
+            if expected[3] {
+                frames(mb, 150, to(-4.0, -4.0, false));
+                frames(mb, 70, to(1.0, 0.0, false));
+                frames(mb, 10, to(0.0, 1.0, false));
+                frames(mb, 25, Pointer::default());
+                for left in [true, false, true, false] {
+                    frames(mb, 5, to(0.0, 0.0, left));
+                }
+            } else {
+                use bemu::keyboard::CpcKey::*;
+                held(mb, &[Joy0Left, Joy0Up], 200);
+                held(mb, &[Joy0Right], 28);
+                held(mb, &[Joy0Down], 4);
+                held(mb, &[Joy0Fire2], 5);
+                held(mb, &[Joy0Fire2], 5);
+            }
+            frames(mb, 15 * 50, Pointer::default());
+            let window = desktop.iter().zip(screen(mb)).filter(|(before, after)| *before != after).count();
+            common::render_screen(mb, &format!("{pictures}/{set_up:?} started.png"));
+            assert!(window > 2_000, "{set_up:?}: Notepad is open: {window} bytes changed");
         }
     }
     std::fs::remove_dir_all(&dir).unwrap();
