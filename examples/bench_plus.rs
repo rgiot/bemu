@@ -28,6 +28,14 @@ fn main() {
     let mut builder = MotherboardBuilder::default();
     builder.enable_interruptions();
     builder.set_model(model);
+    // CARD=ram (4M), digiblaster or dmp2000: with it plugged
+    match std::env::var("CARD").as_deref() {
+        Ok("ram") => drop(builder.plug_large_ram_expansion(64)),
+        Ok("digiblaster") => drop(builder.plug_digiblaster()),
+        Ok("dmp2000") => drop(builder.plug_dmp2000()),
+        Ok(other) => panic!("no card {other}"),
+        Err(_) => {}
+    }
     let mut motherboard = builder.build();
     motherboard.set_audio_output(Some(AudioConfig::stereo(48_000)));
     if let Some(file) = &file {
