@@ -20,7 +20,7 @@ use super::widgets::{icon_button, with_chord, Icon};
 use super::window::{Cx, ViewWindow};
 
 /// The program decoded, kept while its bytes do not change.
-struct Program {
+pub(super) struct Program {
     hash: Option<u64>,
     lines: Result<Vec<ListedLine>, String>,
     /// Its lines as LIST writes them.
@@ -42,7 +42,7 @@ impl Default for Program {
 
 impl Program {
     /// The program in `mb`, decoded again only when its bytes changed.
-    fn refresh(&mut self, mb: &Motherboard) -> &Result<Vec<ListedLine>, String> {
+    pub(super) fn refresh(&mut self, mb: &Motherboard) -> &Result<Vec<ListedLine>, String> {
         let state = basic_program::state(mb);
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         state.prog_start.hash(&mut hasher);
@@ -166,7 +166,7 @@ pub(super) fn line_picker(
 }
 
 /// The BASIC run controls: Run, Pause, the steps (of BASIC statements), run to a line.
-fn basic_controls(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut CommandBus) {
+pub(super) fn basic_controls(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut CommandBus) {
     let run = |ui: &mut egui::Ui, bus: &mut CommandBus| {
         let enabled = |id: &str| commands::state(id, target).enabled;
         if icon_button(ui, Icon::Run, "Run", enabled("debug-run"))

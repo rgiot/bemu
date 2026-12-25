@@ -24,6 +24,14 @@ pub(super) struct CslLogWindow {
     selected: Option<(usize, usize)>,
 }
 
+#[cfg(test)]
+impl CslLogWindow {
+    /// `line` of `log` selected.
+    pub(super) fn select(&mut self, log: &bemu_commands::csl_runner::CslLog, line: usize) {
+        self.selected = Some((log.id(), line));
+    }
+}
+
 impl ViewWindow for CslLogWindow {
     fn ui(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {
         let (target, bus, _) = cx.parts();

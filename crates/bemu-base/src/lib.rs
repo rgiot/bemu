@@ -15,6 +15,7 @@ pub mod calendar;
 pub mod history;
 pub mod roms;
 pub mod audio_mix;
+pub mod source_lines;
 pub mod symbols;
 pub mod model;
 pub mod shortcut;

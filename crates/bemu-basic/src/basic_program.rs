@@ -137,18 +137,18 @@ pub fn running(motherboard: &Motherboard) -> bool {
 
 /// Whether BASIC waits in direct mode (its `Ready` prompt, a line being typed, a command typed
 /// there running): no line of a program is the current one, the firmware is up, the BASIC ROM is
-/// the upper ROM chosen and the CPU is in a ROM's addresses (the firmware's or BASIC's own code,
-/// not a program's in RAM).
+/// the upper ROM chosen and the CPU is in a ROM's addresses or in the firmware's part of the RAM,
+/// from &B900 (the interrupts enter there, at each frame): not in a program.
 pub fn direct_mode(motherboard: &Motherboard) -> bool {
     let pc = motherboard.pc();
     state(motherboard).line.is_none()
         && firmware_up(motherboard)
         && motherboard.upper_rom_number() == 0
-        && !(0x4000..0xc000).contains(&pc)
+        && !(0x4000..0xb900).contains(&pc)
 }
 
 /// Whether the RAM's RST 7 at `&38` is the firmware's (see [`running`]).
-fn firmware_up(motherboard: &Motherboard) -> bool {
+pub fn firmware_up(motherboard: &Motherboard) -> bool {
     (0x38..0x3b).all(|a| peek(motherboard, a) == motherboard.read_lower_rom_byte(a))
 }
 
@@ -205,9 +205,36 @@ pub fn room_for(motherboard: &Motherboard, len: usize) -> Result<(), String> {
 /// typed), as `LOAD` would: no variables, no `AUTO`, no `ON ERROR`, not
 /// protected. Returns the program's size.
 pub fn load(motherboard: &mut Motherboard, source: &str) -> Result<usize, String> {
-    let program = BasicProgram::parse(source).map_err(|e| format!("{e:?}"))?;
-    load_tokenised(motherboard, &program.as_bytes())
+    load_tokenised(motherboard, &typed(source)?.as_bytes())
 }
+
+/// The program `source` makes once typed: its lines by number, the last one of a number, those
+/// with nothing after it left out.
+pub fn typed(source: &str) -> Result<BasicProgram, String> {
+    let mut lines = std::collections::BTreeMap::new();
+    for (at, text) in source.lines().enumerate().filter(|(_, text)| !text.trim().is_empty()) {
+        let wrong = |why: &str| format!("line {}: {why}", at + 1);
+        let text = text.trim_start();
+        let digits = text.find(|c: char| !c.is_ascii_digit()).unwrap_or(text.len());
+        let number: u16 = text[..digits].parse().map_err(|_| wrong("no line number (1 to 65535)"))?;
+        if text[digits..].trim().is_empty() {
+            lines.remove(&number);
+            continue;
+        }
+        let spaced = if text[digits..].starts_with(' ') { text.to_owned() } else { format!("{number} {}", &text[digits..]) };
+        let program = BasicProgram::parse(&spaced).map_err(|_| wrong("not understood"))?;
+        for line in program.lines() {
+            lines.insert(line.line_number(), line.clone());
+        }
+    }
+    Ok(BasicProgram::new(lines.into_values().collect()))
+}
+
+/// The listing of the program `source` makes once typed, as [`listing_text`] writes it.
+pub fn typed_listing(source: &str) -> Result<String, String> {
+    cpclib::basic::memory::program_lines(&typed(source)?.as_bytes(), 0x170).map(|lines| listing_text(&lines))
+}
+
 
 /// Replace the program in RAM by `bytes`, a tokenised program (the data of an AMSDOS BASIC file,
 /// as `LOAD` reads it): see [`load`]. Returns the program's size.

@@ -14,6 +14,7 @@ pub mod ga40010;
 pub mod video;
 pub mod asic;
 pub mod psg;
+pub mod trace;
 pub mod ppi;
 pub mod fdc;
 pub mod memory;

@@ -242,6 +242,7 @@ picture.
 | Command palette | `palette-open` | Emu+P | |
 | Paste as typing | `autotype-paste` | Emu+V | |
 | Debugger views | `view-disassembly`... | Emu+1 to Emu+9 | Disassembly, Memory, Z80, Breakpoints, Watch, Stack, Screen memory, Symbols, History; most are characters on an AZERTY keyboard |
+| Source windows | `view-assembler`, `view-build`, `view-basic-editor`, `view-csl-script` | Emu+E, Emu+Shift+E, Emu+L, Emu+C | The Code menu; L for listing |
 | Quit | `exit` | Emu+Q | Plus the system's own (Alt+F4, Cmd+Q) |
 
 Every one can be changed in Help > Keyboard shortcuts (kept as `shortcuts` in the preferences,

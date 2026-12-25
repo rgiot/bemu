@@ -318,6 +318,16 @@ pub fn mapped_host_keys() -> Vec<HostKey> {
     keys
 }
 
+/// The CPC key `host` presses by itself: at its place for the symbolic mapping, where a key that
+/// types a character presses that character's.
+pub fn default_key(mapping: KeyboardMapping, host: HostKey) -> Option<CpcKey> {
+    let map = match mapping {
+        KeyboardMapping::Symbolic => HOST_KEY_MAP,
+        KeyboardMapping::Positional => POSITIONAL_MAP,
+    };
+    map.iter().find(|(key, _)| *key == host).map(|(_, cpc)| *cpc)
+}
+
 /// What a host key down presses.
 enum Pressing {
     /// The key of its place (`HOST_KEY_MAP`).

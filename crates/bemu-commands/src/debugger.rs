@@ -65,6 +65,12 @@ mod stand_in {
         pub fn symbols(&self) -> &bemu_base::symbols::SymbolTable {
             match *self {}
         }
+        pub fn source_lines(&self) -> &std::sync::Arc<bemu_base::source_lines::SourceLines> {
+            match *self {}
+        }
+        pub fn set_source_lines(&mut self, _: bemu_base::source_lines::SourceLines) {
+            match *self {}
+        }
         pub fn add_symbols(&mut self, _: &bemu_base::symbols::SymbolTable) {
             match *self {}
         }
