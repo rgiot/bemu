@@ -3022,6 +3022,33 @@ impl<V: GaKind> Ga<V> {
         self.clocks = Self::CLOCKS[usize::from(self.period)];
     }
 
+    /// Whether a chip that [`Self::shortcut_is_steady`] stays so when it takes the byte `d` in
+    /// a register: a pen, an ink, the mode to come and the ROMs move none of its syncs. The
+    /// reset of the interrupt counter does.
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline(always)]
+    pub fn shortcut_takes_quietly(&self, _permit: Shortcuts, d: u8) -> bool {
+        const INTERRUPT_RESET: u8 = 0x10;
+        d >> 6 != 2 || d & INTERRUPT_RESET == 0
+    }
+
+    /// The byte `d` of the Z80's I/O request, taken in the register it is for by a chip that is
+    /// steady ([`Self::shortcut_is_steady`] or [`Self::shortcut_coasts`]) and stays so
+    /// ([`Self::shortcut_takes_quietly`]). Between the two halves of the quarter: the latches
+    /// open in the first of the two periods to come, whose pen already takes its colour from
+    /// them, the picture of the periods before being made ([`Self::shortcut_row`]). Not on the
+    /// CPC+, whose palette takes an ink some ticks later.
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline(always)]
+    pub fn shortcut_takes(&mut self, permit: Shortcuts, d: u8) {
+        const { assert!(V::REGISTER_PERIOD == 0) };
+        debug_assert!(!<V::Plus as PlusPart>::PLUS && self.period == 15);
+        debug_assert!(self.shortcut_takes_quietly(permit, d));
+        self.write(d);
+    }
+
     /// The four periods of `quarters` quarters of a chip that [`Self::shortcut_is_steady`]:
     /// [`Self::shortcut_steady_half`] twice for each. Out of an HSYNC, if its CCLK falls in them.
     ///

@@ -1094,6 +1094,62 @@ fn an_ink_written_anywhere_in_a_line_is_seen_where_the_ticks_show_it() {
     assert!(!failed, "the pictures differ (see above)");
 }
 
+/// Outputs and inputs one after the other, on every place of a microsecond and of a line, at
+/// ports that are for several chips at once: The Amazing Megademo writes its bars of colour at
+/// &77xx, where the PPI is selected with the Gate Array, and each ink sets or resets a bit of
+/// port C, which is the PSG's bus and the keyboard's line. Any byte but a bank of RAM at any of
+/// these ports, the disc controller's and its motor's too: the same program, sound and picture as
+/// the ticks, on the short cuts but for a few.
+#[test]
+fn io_at_the_ports_of_several_chips_does_not_need_the_ticks() {
+    const PORTS: [u16; 14] = [
+        0x7f00, 0x7f00, 0x7700, 0x7700, 0x7400, 0x7500, 0x7600, // the Gate Array, and the PPI
+        0xf400, 0xf500, 0xf600, 0xf700, // the PPI
+        0xfa7e, 0xfb7e, 0xfb7f, // the drives' motor, the disc controller
+    ];
+    let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
+    let mut random = |below: u64| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed >> 20) % below
+    };
+    for crtc in [CrtcType::Crtc0, CrtcType::Crtc1A, CrtcType::Crtc2, CrtcType::Crtc4, CrtcType::Crtc3] {
+        let mut program = vec![0xf3, 0x11, 0x54, 0x4c, 0x21, 0x00, 0xa0]; // di: ld de,&4c54: ld hl,&a000
+        for _ in 0..750 {
+            let port = PORTS[random(PORTS.len() as u64) as usize];
+            // (an ink for most: the screen has to show something of the rest)
+            let byte = if random(3) == 0 { random(0xc0) as u8 } else { 0x40 | random(0x20) as u8 };
+            let [low, high] = port.to_le_bytes();
+            program.extend([0x01, low, high]); // ld bc,port
+            match random(6) {
+                0 => program.extend([0xed, 0x78]), // in a,(c)
+                // ld a,ink: out (low),a (its port: &40xx to &5fxx, all of them at once)
+                1 => program.extend([0x3e, 0x40 | byte & 0x1f, 0xd3, low]),
+                2 => program.extend([0x36, byte, 0x04, 0xed, 0xa3, 0x2b]), // outi of that byte
+                // several in a row, as the demo's
+                3 => program.extend([0x3e, byte, 0xed, 0x79, 0xed, 0x49, 0xed, 0x79, 0xed, 0x51]),
+                _ => program.extend([0x3e, byte, 0xed, 0x79]), // ld a,byte: out (c),a
+            }
+            program.extend(std::iter::repeat_n(0x00, random(4) as usize));
+        }
+        program.extend([0xc3, 0x04, 0x80]); // jp back to the ld hl
+        assert!(program.len() < 0x2000);
+        let (mut reference, mut stepped) = pair(|builder| {
+            builder.set_model(model_with(crtc));
+            builder.set_crtc(crtc);
+        });
+        program_on_both([&mut reference, &mut stepped], &program);
+        let (quiet, ran) = (stepped.quiet_quarters_run(), stepped.quarters_run());
+        same_picture(&format!("{crtc:?}, I/O anywhere"), &mut reference, &mut stepped, 2_000_000);
+        // (the ASIC of a CPC+ looks at an I/O cycle tick by tick)
+        if crtc != CrtcType::Crtc3 && crtc != CrtcType::Crtc4 {
+            let share = (stepped.quiet_quarters_run() - quiet) as f64 / (stepped.quarters_run() - ran) as f64;
+            assert!(share > 0.95, "{crtc:?}: {:.1} % off the ticks", 100.0 * share);
+        }
+    }
+}
+
 /// A mode is taken where the monitor's HSYNC ends: inside the display when the program makes
 /// an HSYNC there, the byte in the shift register then decoded in another mode than the one it
 /// started in, and shifted at another rate (Horny Bytes Lovers, the Onescreen Colonies,

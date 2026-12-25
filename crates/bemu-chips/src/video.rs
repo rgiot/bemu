@@ -535,6 +535,23 @@ pub trait VideoChips:
         unreachable!("no board without characters is quiet")
     }
 
+    /// Whether a steady Gate Array that takes the byte `d` in a register stays steady (see
+    /// `Ga::shortcut_takes_quietly`).
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline]
+    fn shortcut_ga_takes_quietly(&self, _permit: Shortcuts, _d: u8) -> bool {
+        unreachable!("no board without characters is quiet")
+    }
+
+    /// The byte `d` taken by a steady Gate Array (see `Ga::shortcut_takes`).
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline]
+    fn shortcut_ga_takes(&mut self, _permit: Shortcuts, _d: u8) {
+        unreachable!("no board without characters is quiet")
+    }
+
     /// The four periods of `quarters` quarters of a steady Gate Array (see
     /// `Ga::shortcut_steady_quarters`).
     ///
@@ -913,6 +930,18 @@ macro_rules! picture_by_characters {
         #[inline(always)]
         fn shortcut_ga_steady_half(&mut self, permit: Shortcuts, first: bool, coasts: bool) {
             self.ga.shortcut_steady_half(permit, first, coasts);
+        }
+
+        // SHORTCUT: only at the precision of a NOP, never on the ticks.
+        #[inline(always)]
+        fn shortcut_ga_takes_quietly(&self, permit: Shortcuts, d: u8) -> bool {
+            self.ga.shortcut_takes_quietly(permit, d)
+        }
+
+        // SHORTCUT: only at the precision of a NOP, never on the ticks.
+        #[inline(always)]
+        fn shortcut_ga_takes(&mut self, permit: Shortcuts, d: u8) {
+            self.ga.shortcut_takes(permit, d);
         }
 
         // SHORTCUT: only at the precision of a NOP, never on the ticks.
