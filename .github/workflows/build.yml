@@ -1,7 +1,10 @@
 name: Build distributions
 
 on:
+  # not the other branches: a run is long, and their pull request has one (the tags make the releases)
   push:
+    branches: [master]
+    tags: ['v*']
   pull_request:
   workflow_dispatch:
 
