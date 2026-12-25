@@ -571,7 +571,8 @@ impl<C: CrtcChip> Crtc<C> {
 
     /// Whether a tick that is not the chip's character clock leaves it as it is but for its
     /// count of ticks and the levels behind its sync pins ([`Self::clock_ticked`] then only
-    /// counts, and [`Self::drive_pins`] moves no pin): no register access and none queued,
+    /// counts, and [`Self::drive_pins`] moves no pin): no register access (an I/O cycle of
+    /// another chip is none: the chip is not selected) and none queued,
     /// each of its two sync pins at the level the chip decided and nothing on its way to them
     /// (the level has been there for as many ticks as the pin is late, see
     /// `CrtcChip::hs_output_delay_ticks`: the older steps of the lines are read by nothing),
@@ -585,7 +586,7 @@ impl<C: CrtcChip> Crtc<C> {
         let hs_way = (2u8 << self.chip.hs_output_delay_ticks()) - 1;
         let vs_way = (2u8 << self.chip.vs_output_delay_ticks()) - 1;
         !self.writes_queued
-            && self.get_pin(CrtcPin::EN)
+            && (self.get_pin(CrtcPin::EN) || self.get_pin(CrtcPin::CS))
             && core.write_held_ticks == 0
             && !core.write_taken
             && !core.hs_glitch

@@ -2316,10 +2316,13 @@ impl<V: GaKind> Ga<V> {
     #[inline(always)]
     fn register_written(&self, p: Inputs) -> bool {
         self.period == V::REGISTER_PERIOD
-            && p.m1_n()
-            && p.a14()
-            && !p.a15()
-            && !p.iorq_n()
+            && self.is_addressed(p)
+    }
+
+    /// An I/O request that is no interrupt acknowledge, at the chip's address.
+    #[inline(always)]
+    fn is_addressed(&self, p: Inputs) -> bool {
+        p.m1_n() && p.a14() && !p.a15() && !p.iorq_n()
     }
 
     /// Sheet 7, /CAS, and sheet 9, the buffer it clocks.
@@ -2727,8 +2730,10 @@ impl<V: GaKind> Ga<V> {
     /// Whether a period leaves the chip's sync and interrupt outputs as they are, with `hsync`
     /// and `vsync` on its pins: the two are the levels it had, each has gone through the
     /// histories of [`Outputs`] (as the level of /INT and the black of the lines after a
-    /// VSYNC), there is no I/O request and no acknowledge, and the monitor's HSYNC stays as it
-    /// is: out of an HSYNC, or in one whose next CCLK does not move it. Only the sequencer,
+    /// VSYNC), there is no acknowledge, and the monitor's HSYNC stays as it is: out of an
+    /// HSYNC, or in one whose next CCLK does not move it. An I/O request moves nothing either,
+    /// but on the period a register of the chip is written on ([`GaKind::REGISTER_PERIOD`]):
+    /// that one is for [`Self::shortcut_tick_without_pixels`]. Only the sequencer,
     /// what the Z80's memory cycles move, the count of CCLKs in the HSYNC and the colours then
     /// change, which is what [`Self::shortcut_half`] then does in one step.
     ///
@@ -2749,7 +2754,7 @@ impl<V: GaKind> Ga<V> {
         let waits = self.plus.get().is_some_and(|plus| plus.interrupt_wait > 0);
         (hsync == p.hsync())
             & (vsync == p.vsync())
-            & p.iorq_n()
+            & (p.iorq_n() | p.m1_n())
             & !waits
             & !self.int_ack
             & !self.irq_reset
@@ -2767,7 +2772,7 @@ impl<V: GaKind> Ga<V> {
     /// Two periods of the chip, the ones that follow a move of the Z80's pins (which the board
     /// has put on the chip's): the `first` two of a quarter of a microsecond, after the Z80's
     /// T-state, or its last two, after the fall of the Z80's clock. The CRTC's HSYNC and VSYNC
-    /// are the ones on the chip's pins already, and no I/O request is on the Z80's. The
+    /// are the ones on the chip's pins already. The
     /// `character` the board gives is taken between the two (see [`Self::shortcut_character`]).
     ///
     /// Where the chip [`Self::shortcut_is_steady`] they are one step:
@@ -2779,8 +2784,8 @@ impl<V: GaKind> Ga<V> {
     /// - the colour of each of the two periods.
     ///
     /// The histories of the outputs are left alone then: they are made of one level. Where a
-    /// sync is on its way through them, the two periods are two
-    /// [`Self::shortcut_tick_without_pixels`].
+    /// sync is on its way through them, or a register is written on one of the two, the two
+    /// periods are two [`Self::shortcut_tick_without_pixels`].
     ///
     /// The output pins are not written (see [`Self::shortcut_drive`]). Given back: what the
     /// chip shows and the syncs it sends before each of the two periods (a tick's output), and
@@ -2806,7 +2811,9 @@ impl<V: GaKind> Ga<V> {
         debug_assert_eq!(self.period % 4, if first { 1 } else { 3 });
         debug_assert_eq!(self.clocks, Self::CLOCKS[usize::from(self.period)]);
         let p = self.inputs();
-        if !self.shortcut_is_steady(permit, p.hsync(), p.vsync()) {
+        const { assert!(V::REGISTER_PERIOD == 0) };
+        let written = self.period == 15 && self.is_addressed(p);
+        if written || !self.shortcut_is_steady(permit, p.hsync(), p.vsync()) {
             let before = (self.rgb_levels(), self.monitor_sync());
             self.shortcut_tick_without_pixels(permit, false);
             let between = (self.rgb_levels(), self.monitor_sync());

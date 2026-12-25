@@ -89,6 +89,17 @@ impl Z80 {
             || self.input_ending)
     }
 
+    /// Whether no interrupt acknowledge is under way or starts with the T-state to come (what
+    /// [`Self::shortcut_no_io_in_next_t_state`] leaves of an I/O cycle is then an input or an
+    /// output).
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline]
+    pub fn shortcut_no_acknowledge(&self, _permit: Shortcuts) -> bool {
+        !self.next_state.is_interruption()
+            && (self.get_pin(Z80Pin::Neg_M1) || self.get_pin(Z80Pin::Neg_IORQ))
+    }
+
     /// Whether the Z80 is about to start an instruction (its opcode fetch's T1 comes next).
     pub fn at_instruction_start(&self) -> bool {
         self.next_state.is_new_opcode() && self.idle_t == 0 && !self.finish_pending

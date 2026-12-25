@@ -1427,29 +1427,17 @@ impl<V: VideoChips> Board<V> {
         }
         match stepping.shortcuts() {
             // (only when one of its inputs moved)
-            Some(permit) => self.shortcut_sync_psg_when_due(permit, io_cycle),
-            None => self.sync_psg(OnTheTicks),
+            Some(permit) => {
+                let clock = self.video.ga_cclk(permit);
+                self.shortcut_sync_psg_when_due(permit, io_cycle, clock);
+            },
+            None => {
+                let clock = self.video.ga_cclk(stepping);
+                self.sync_psg(clock);
+            },
         }
-        self.printer_latch();
         self.video.watch_z80_acknowledge(stepping, &self.cpu);
-        if self.ram_banking {
-            self.pal.tick();
-        }
-        if let Some(expansion) = &mut self.large_ram_expansion {
-            expansion.tick();
-        }
-        // Never ticked before at all - only its pins were kept in sync via
-        // sync_pins, so `execute_tick()` (which latches the selected upper
-        // ROM number from the data bus) never ran and `rom_number` stayed
-        // at whatever `reset()`/`force_upper_rom_number()` last set it to,
-        // regardless of what the CPU tried to select via `OUT`. No internal
-        // counters here (no `pre_tick()` override), so - like the PPI -
-        // ticking it unconditionally and letting `must_execute_tick()`
-        // gate `execute_tick()` is correct.
-        // (in an I/O cycle only, as the PPI above)
-        if io_cycle {
-            self.rom_selector.tick();
-        }
+        self.latches_on_the_io_bus(io_cycle);
 
         // A read of the Z80. (The stepper: with /RD and /IORQ high there is no memory read, no
         // input and no acknowledge, only the read served to forget, if one was.)
@@ -1502,6 +1490,32 @@ impl<V: VideoChips> Board<V> {
         }
 
         ga_output
+    }
+
+    /// The latches of the Z80's I/O bus, which act on the levels of their pins: the printer
+    /// port's, the PAL, the large RAM card's, and in an I/O cycle (`io_cycle`) the ROM
+    /// number's.
+    #[inline(always)]
+    pub(super) fn latches_on_the_io_bus(&mut self, io_cycle: bool) {
+        self.printer_latch();
+        if self.ram_banking {
+            self.pal.tick();
+        }
+        if let Some(expansion) = &mut self.large_ram_expansion {
+            expansion.tick();
+        }
+        // Never ticked before at all - only its pins were kept in sync via
+        // sync_pins, so `execute_tick()` (which latches the selected upper
+        // ROM number from the data bus) never ran and `rom_number` stayed
+        // at whatever `reset()`/`force_upper_rom_number()` last set it to,
+        // regardless of what the CPU tried to select via `OUT`. No internal
+        // counters here (no `pre_tick()` override), so - like the PPI -
+        // ticking it unconditionally and letting `must_execute_tick()`
+        // gate `execute_tick()` is correct.
+        // (in an I/O cycle only, as the PPI)
+        if io_cycle {
+            self.rom_selector.tick();
+        }
     }
 
     /// The printer port's latch, if a device is plugged there: the 74LS273 on the Z80's data
@@ -2152,8 +2166,9 @@ impl<V: VideoChips> Board<V> {
     /// Drive the PSG's bus protocol from PPI port A/C, exactly the way real
     /// hardware wires it: port A *is* the PSG's data bus (DA0-7), and port
     /// C bits 7/6 are BDIR/BC1 (bits 0-3 select the keyboard row read back
-    /// through register 14 - see `psg.rs` and `keyboard.rs`).
-    pub(super) fn sync_psg<S: Stepping>(&mut self, stepping: S) {
+    /// through register 14 - see `psg.rs` and `keyboard.rs`). `clock`: the level of the 1 MHz
+    /// clock on its pin.
+    pub(super) fn sync_psg(&mut self, clock: bool) {
         // Deliberately unconditional (no dedup on port C's resulting byte
         // vs. last time): two genuinely separate writes/latches can use
         // the identical control byte while Port A's data differs between
@@ -2207,8 +2222,7 @@ impl<V: VideoChips> Board<V> {
         // The PSG's CLOCK pin is wired to the gate array's 1MHz output, the
         // same signal as the CRTC's CCLK: the chip advances on its rising
         // edges (once every 16 ticks).
-        let cclk = self.video.ga_cclk(stepping);
-        bemu_base::set_pins!(&mut self.psg, PsgPin; BDIR => bdir, BC1 => bc1, CLOCK => cclk);
+        bemu_base::set_pins!(&mut self.psg, PsgPin; BDIR => bdir, BC1 => bc1, CLOCK => clock);
         self.psg.set_byte_on_pins(PsgPin::DA0, data_bus);
         // (on a CPC+ the PPI driving them is inside the ASIC)
         self.video.watch_psg_pins(&self.psg);
