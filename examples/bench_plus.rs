@@ -28,7 +28,22 @@ fn main() {
     let mut builder = MotherboardBuilder::default();
     builder.enable_interruptions();
     builder.set_model(model);
+    // CARD=ram (4M), digiblaster, dmp2000, playcity, m4, or site (the last two, as the full tab
+    // of the site has them): with it plugged
+    let card = std::env::var("CARD");
+    match card.as_deref() {
+        Ok("ram") => { builder.plug_large_ram_expansion(64); }
+        Ok("digiblaster") => { builder.plug_digiblaster(); }
+        Ok("dmp2000") => { builder.plug_dmp2000(); }
+        Ok("playcity" | "site") => { builder.plug_playcity(); }
+        Ok("m4") | Err(_) => {}
+        Ok(other) => panic!("no card {other}"),
+    }
     let mut motherboard = builder.build();
+    if matches!(card.as_deref(), Ok("m4" | "site")) {
+        let card = bemu::m4::M4Board::with_bundled_rom_in_memory(bemu::m4::MemoryCard::new());
+        motherboard.plug_expansion(Box::new(card.unwrap()));
+    }
     motherboard.set_audio_output(Some(AudioConfig::stereo(48_000)));
     if let Some(file) = &file {
         let bytes = std::fs::read(file).expect("the cartridge");

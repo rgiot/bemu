@@ -256,7 +256,7 @@ impl Emulator {
     }
 
     /// The precision the machine is stepped at, as the status bar says it: "ga", "nop", "auto",
-    /// "auto, too slow", or "ga (card)" and its like where something keeps the machine on the
+    /// "auto, too slow", or "ga (device)" and its like where something keeps the machine on the
     /// Gate Array's ticks whatever was asked.
     pub fn precision_shown(&self) -> String {
         let machine = self.csl.as_ref().map_or(&self.motherboard, CslRunner::motherboard);
@@ -613,12 +613,15 @@ impl Emulator {
     /// Play the CSL script `text` live, on a machine of its own (of the configuration, the
     /// script's `crtc_select`... applied at its `reset`). The keyboard is the script's until
     /// it ends; the machine then stays as the script left it.
-    pub fn run_csl(&mut self, text: &str) -> Result<(), JsError> {
+    pub fn run_csl(&mut self, text: &str, screenshots: bool) -> Result<(), JsError> {
         let mut runner = CslRunner::with_io(
             Box::new(self.files.clone()),
             Box::new(JsScreenshots(self.on_screenshot.clone())),
             "screenshots"
         );
+        if !screenshots {
+            runner.take_no_screenshots();
+        }
         runner.set_machine(self.config.machine().map_err(|e| JsError::new(&e))?);
         bemu::frame::start_script(&mut runner, &mut self.motherboard);
         runner.start_text(text, ".").map_err(|e| JsError::new(&e))?;
@@ -862,8 +865,7 @@ impl Emulator {
         if self.ui.as_ref().is_some_and(WebUi::paused) || self.debugger.as_ref().is_some_and(|d| d.paused()) {
             return Ok(());
         }
-        let step = self.csl.as_mut().map(bemu::frame::play_frame);
-        match step {
+        match self.csl.as_mut().map(bemu::frame::play_frame) {
             Some(step) => self.csl_frame(step)?,
             None => self.free_frame()
         }
@@ -872,9 +874,9 @@ impl Emulator {
 
     /// Run the machine for a frame's time without any picture: a frame nobody will see (above real
     /// time, all but the last frame of a refresh), about a quarter faster. A CSL script keeps its
-    /// picture (its screenshots need it).
+    /// picture (its screenshots need it), unless it was started without them.
     pub fn advance_frame_unseen(&mut self) -> Result<(), JsError> {
-        if self.csl.is_some()
+        if self.csl.as_ref().is_some_and(|runner| !runner.can_run_unseen())
             || self.ui.as_ref().is_some_and(|ui| ui.debugger.is_active())
             || self.debugger.as_ref().is_some_and(|d| d.is_active())
             // a step back is made by advance_frame, a paused machine stays where it is
@@ -883,6 +885,12 @@ impl Emulator {
             || !bemu::frame::can_run_unseen(&self.motherboard)
         {
             return self.advance_frame();
+        }
+        if let Some(runner) = &mut self.csl {
+            let step = bemu::frame::play_unseen(runner);
+            // (a frame's time passed: it counts as one, though no picture came)
+            self.frames += u64::from(matches!(step, ScriptStep::Running));
+            return self.csl_frame(step);
         }
         self.apply_keyboard();
         // the past kept for a step back has a checkpoint before each run, seen or not

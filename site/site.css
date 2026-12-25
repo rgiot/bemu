@@ -162,8 +162,9 @@ kbd { font-family: inherit; font-size: 12px; border: 1px solid var(--line); bord
 }
 
 /* the drive light and the frame rate, under the picture */
-.indicators { display: flex; align-items: center; gap: 8px; margin-top: 8px; font-size: 13px; color: var(--muted); }
+.indicators { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-top: 8px; font-size: 13px; color: var(--muted); }
 .indicators .rate { margin-left: auto; font-variant-numeric: tabular-nums; }
+.indicators .cost { flex-basis: 100%; text-align: right; font-variant-numeric: tabular-nums; }
 .led { width: 10px; height: 10px; border-radius: 50%; background: #3a2a1a; box-shadow: inset 0 0 2px #000; }
 .led.on { background: #b86a10; }
 .led.busy { background: #ffb020; box-shadow: 0 0 6px #ffb020; }

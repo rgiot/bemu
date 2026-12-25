@@ -4,7 +4,7 @@
 //! here (one looped sine), so no big file is needed.
 
 use bemu::expansion_port::ExpansionDevice;
-use bemu::motherboard::{Motherboard, MotherboardBuilder};
+use bemu::motherboard::{Motherboard, MotherboardBuilder, Precision};
 use bemu::willy::{Opl3Lpt, S2p, OPL3_BASE, S2P_BASE};
 
 /// A machine running `code` from &4000, interrupts off.
@@ -241,4 +241,20 @@ fn a_z80_program_detects_the_s2p_and_plays_a_note() {
         1
     );
     assert!(loudest > 0.01, "the note: {loudest}");
+
+    // the same by the short cuts, to the instruction (the card rests between its ports' cycles)
+    let heard = |precision| {
+        let mut motherboard = machine(&code);
+        motherboard.set_precision(precision);
+        motherboard.plug_expansion(Box::new(S2p::new(S2P_BASE, &sine_soundfont()).unwrap()));
+        let mut heard = Vec::new();
+        run(&mut motherboard, 30_000, |motherboard| {
+            let card = motherboard.expansion_port().unwrap().device::<S2p>().unwrap();
+            heard.push(card.sound().map(f32::to_bits));
+        });
+        (heard, motherboard.quiet_quarters_run())
+    };
+    let ((ticks, none), (short_cuts, quiet)) = (heard(Precision::Ga), heard(Precision::Nop));
+    assert!(ticks == short_cuts && ticks.iter().any(|&sound| sound != [0, 0]), "the note");
+    assert!(none == 0 && quiet > 100_000, "{quiet} T-states off the ticks");
 }

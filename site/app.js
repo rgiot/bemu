@@ -75,7 +75,9 @@ function indicators(emu, bar) {
   drive.textContent = 'Drive';
   const rate = document.createElement('span');
   rate.className = 'rate';
-  bar.replaceChildren(led, drive, rate);
+  const cost = document.createElement('span');
+  cost.className = 'cost';
+  bar.replaceChildren(led, drive, rate, cost);
   bar.hidden = false;
   let transfers = emu.driveTransfers;
   let brightUntil = 0;
@@ -93,11 +95,15 @@ function indicators(emu, bar) {
   // The figures of the last few seconds, averaged: a second's count depends on where the frames
   // fall against the second's ends, and a second catching up on a slow one counts 51 or 52.
   const recent = [];
-  const onStats = ({ fps, speed }) => {
-    recent.push({ fps, speed });
+  const onStats = ({ fps, speed, performance }) => {
+    const { frameMs, drawMs, hidden } = performance;
+    recent.push({ fps, speed, frameMs, drawMs, hidden });
     if (recent.length > 4) recent.shift();
     const mean = (key) => recent.reduce((sum, s) => sum + s[key], 0) / recent.length;
     rate.textContent = `${mean('fps').toFixed(0)} frames/s, ${mean('speed').toFixed(2)}× real time`;
+    // what a frame costs this computer, of the 20 ms it lasts; how many had no picture made
+    const skipped = mean('hidden') >= 0.5 ? `, ${mean('hidden').toFixed(0)} skipped/s` : '';
+    cost.textContent = `emulation ${mean('frameMs').toFixed(1)} ms, drawing ${mean('drawMs').toFixed(1)} ms a frame${skipped}`;
   };
   emu.on('stats', onStats);
   return () => {

@@ -140,8 +140,8 @@ export class Engine {
     ejectCartridge() { this.#core.eject_cartridge(); }
     loadSnapshot(bytes) { this.#core.load_snapshot(bytes); }
     addFile(name, bytes) { this.#core.add_file(name, bytes); }
-    runCsl(text) {
-        this.#core.run_csl(text);
+    runCsl(text, screenshots = true) {
+        this.#core.run_csl(text, screenshots);
         this.start();
     }
     stopCsl() { this.#core.stop_csl(); }

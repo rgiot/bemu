@@ -140,12 +140,15 @@ test suites). A CSL script is played at the precision of its host, whatever mach
 `--csl` with `--precision` on the command line; in the window and on a web page, the precision
 of the machine that runs when the script starts, and the one chosen since (Machine > Precision,
 `setPrecision()`) while it plays. The script's `reset`, which builds its machine again (another
-CRTC, a CPC+), keeps it, and so does the machine left when the script ends. A card on the
-expansion port is clocked on every tick: the machine is then stepped
-as `ga` whatever is chosen, and the status bar reads `ga (card)`. So is a machine with a RAM
-card beyond 512K (`ga (RAM)`), a device on the printer
-port (`ga (printer)`) or on the joystick port (`ga (device)`), and one whose syncs a debugger
-watches (`ga (watch)`). The precision is not part of the
+CRTC, a CPC+), keeps it, and so does the machine left when the script ends. A device on the joystick port
+is looked at on every tick: the machine is then stepped as `ga` whatever is chosen, and the
+status bar reads `ga (device)`. So is a machine whose syncs a debugger watches (`ga (watch)`).
+The RAM expansions, up to the cards of 4M, and what is on the printer port (a printer, a
+Digiblaster) do not need it. Nor does a card on the expansion port while it only waits for the
+program to talk to it; the machine goes through every tick, at `nop` and at `auto`, while the
+card has more to do: a PlayCity whose timers count (but the one that clocks its sound chips), an
+M4 whose ROM is paged in, a Nova or a Multiface in the memory, a Dandanator always. The
+precision is not part of the
 machine's state: a snapshot, a saved state or the past kept for a step back made under one runs
 under another. In the library: `MotherboardBuilder::set_precision`, `Motherboard::set_precision`,
 `set_fallback` (the host's word on its speed) and `precision_shown`.
@@ -559,7 +562,7 @@ does not keep up, whose menu pauses, runs, sets the speed (up to 800 % and the m
 skips frames when too slow; the precision (`ga`, `nop`, or `auto` with how much of the machine
 the short cuts step, `auto, 94 % nop`, and a curve of the rest, see "Precision";
 `auto, too slow` in colour
-while this computer does not keep up with the detail of the picture, `ga (card)`, `ga (RAM)`
+while this computer does not keep up with the detail of the picture, `ga (device)`
 and the like where something forces the ticks), whose menu is Machine > Precision; the monitor and what draws it, whose menu changes the monitor and
 turns the GPU acceleration off (the CPU then draws the picture: `--crt-gpu=false` at start); the
 volume, or `muted`, with a volume slider and the Audio menu; the joysticks (the host's, the
