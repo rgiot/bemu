@@ -298,6 +298,8 @@ pub struct HostSettings {
     pub restore: RestoreMode,
     /// The CRTC / Gate Array writes drawn on the picture.
     pub overlay: bool,
+    /// The keys of the CPC being pressed, on its picture.
+    pub keys_shown: bool,
     pub keyboard: KeyboardMapping,
     /// The host keyboard's layout, for the positional mapping (`None`: automatic).
     pub host_layout: Option<HostLayout>,
@@ -492,6 +494,7 @@ impl Default for HostSettings {
             autorun: true,
             restore: RestoreMode::default(),
             overlay: false,
+            keys_shown: false,
             keyboard: KeyboardMapping::default(),
             host_layout: None,
             joystick_1: JoystickSource::Host,
@@ -531,6 +534,9 @@ impl HostSettings {
         let mut joysticks = Joysticks {
             joy0: from(self.joystick_1, host.joy0, simulated.joy0),
             joy1: from(self.joystick_2, host.joy1, simulated.joy1),
+            // a MultiPlay's: the host's third and fourth, and the first two when the CPC has not them
+            more: [(self.joystick_1, host.joy0, host.more[0]), (self.joystick_2, host.joy1, host.more[1])]
+                .map(|(source, own, more)| if source == JoystickSource::Host { more } else { more.or(own) }),
         };
         // with no joystick set to Simulated, the window still drives joystick 1 (the host's)
         // while it is used
@@ -949,7 +955,7 @@ mod tests {
     #[test]
     fn autofire_presses_again_what_is_held() {
         let held = JoystickState { fire: [true, true, true], ..JoystickState::default() };
-        let both = Joysticks { joy0: held, joy1: held };
+        let both = Joysticks { joy0: held, joy1: held, ..Default::default() };
         let settings = HostSettings { autofire: [true, false], autofire_frames: 2, ..Default::default() };
         let fires: Vec<bool> = (0..6).map(|frame| settings.autofire(both, frame * 79_872).joy0.fire[0]).collect();
         assert_eq!(fires, [true, true, false, false, true, true]);
@@ -960,12 +966,13 @@ mod tests {
     #[test]
     fn each_joystick_reads_its_source() {
         let pressed = |fire| JoystickState { fire: [fire, false, false], ..JoystickState::default() };
-        let host = Joysticks { joy0: pressed(true), joy1: pressed(true) };
+        let host = Joysticks { joy0: pressed(true), joy1: pressed(true), ..Default::default() };
         let idle = Joysticks::default();
         let mut settings = HostSettings::default();
         assert_eq!(settings.joysticks(host, idle), host, "the host's by default");
         settings.joystick_1 = JoystickSource::None;
-        assert_eq!(settings.joysticks(host, idle), Joysticks { joy0: pressed(false), ..host });
+        let more = [pressed(true), pressed(false)];
+        assert_eq!(settings.joysticks(host, idle), Joysticks { joy0: pressed(false), more, ..host }, "it goes to a MultiPlay");
         // not the simulated window's either
         assert_eq!(settings.joysticks(idle, host), idle);
         settings.joystick_2 = JoystickSource::Simulated;

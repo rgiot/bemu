@@ -9,7 +9,9 @@ license = "MIT OR Apache-2.0"
 publish = false
 
 [dependencies]
+bemu-base = { path = "../bemu-base" }
 bemu-core = { path = "../bemu-core" }
+bemu-input = { path = "../bemu-input" }
 bemu-crt = { path = "../bemu-crt" }
 image = "0.23.14"
 bytemuck = { version = "1", optional = true, features = ["derive"] }

@@ -540,3 +540,53 @@ mod open_tower_defense {
         assert_eq!(phases, [0x10, 0x70, 0x10, 0xd0], "{first:02x?}");
     }
 }
+
+/// A snapshot without bemu's own data (WinAPE's, ACE's, an older bemu's) taken while a program uses
+/// the disc: it goes on reading where the head was, with no seek, the motor on.
+#[test]
+fn a_foreign_snapshot_goes_on_reading_the_disc() {
+    use bemu::fdc::FdcDrive;
+    use bemu::motherboard::MotherboardBuilder;
+    let machine = || {
+        let mut mb = MotherboardBuilder::default().build();
+        mb.fdc_mut().set_realistic_timing(true);
+        let mut disc = bemu::disc_image::DiscImage::formatted_data();
+        disc.track_mut(0, 20).unwrap().sectors[0].data.fill(0x5a);
+        mb.insert_disc(FdcDrive::A, Some(disc));
+        mb
+    };
+    let run = |mb: &mut bemu::motherboard::Motherboard, us: usize| {
+        let end = mb.t_state_counter().value() + us * 4;
+        while mb.t_state_counter().value() < end {
+            mb.tick();
+        }
+    };
+    let mut before = machine();
+    before.fdc_mut().set_motor(true);
+    run(&mut before, 700_000);
+    for byte in [0x0f, 0, 20] {
+        before.fdc_mut().write_data(byte);
+        run(&mut before, 100);
+    }
+    run(&mut before, 400_000);
+    assert_eq!((before.fdc().track(0), before.fdc().motor()), (20, true));
+    // (without the chunk that holds bemu's whole state)
+    let mut snapshot = bemu::snapshot::save_sna_bytes(&before).unwrap();
+    let at = snapshot.windows(4).position(|name| name == b"BEMU").unwrap();
+    snapshot[at..at + 4].copy_from_slice(b"XXXX");
+    let mut after = machine();
+    // (which was in the middle of something else)
+    after.fdc_mut().write_data(0x46);
+    bemu::snapshot::load_sna_bytes(&mut after, &snapshot).unwrap();
+    assert_eq!((after.fdc().track(0), after.fdc().motor()), (20, true));
+    let id = [20, 0, 0xc1, 2];
+    for byte in [&[0x46, 0][..], &id, &[0xc1, 0x2a, 0xff]].concat() {
+        after.fdc_mut().write_data(byte);
+        run(&mut after, 100);
+    }
+    let end = after.t_state_counter().value() + 4 * 500_000;
+    while after.fdc_mut().read_status() & 0x80 == 0 && after.t_state_counter().value() < end {
+        run(&mut after, 1);
+    }
+    assert_eq!((after.fdc_mut().read_status() & 0xf0, after.fdc_mut().read_data()), (0xf0, 0x5a), "the sector's data");
+}

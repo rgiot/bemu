@@ -270,7 +270,7 @@ Windows. Delete the file to start from no window.
 
 What is chosen in the menus is kept in `session.json` of the same configuration folder, in two
 parts. The preferences are the host's: the display (rendering, curvature, afterglow, brightness,
-holds, picture zooms, frame skip, GPU acceleration, the overlay), the sound (stereo or mono,
+holds, picture zooms, frame skip, GPU acceleration, the overlays), the sound (stereo or mono,
 mute, volume), the interface (its zoom, its theme, the menu bar), the keyboard mapping and the host's
 layout, the typing speed, where each joystick comes from, File > Autorun, Write modified discs back, Watch files
 for changes, the snapshot version, File > Start with the last session, and the debugger's
@@ -1069,6 +1069,9 @@ cursor to it, then press COPY (left Alt) to copy its characters into the line be
 real CPC. That is also how a character the CPC has no key for is typed: the `~` of an M4's 8.3
 name (`COLUMN~1.DSK`, as `CAT` shows it) is copied from the screen, or written `CHR$(126)`.
 
+Video > Overlay > Show the keys pressed (`--show-keys`) writes the keys the CPC has down in the bottom left corner
+of its picture, by the names on its own keyboard: on the window, and on the screenshots and the videos too.
+
 ## Shortcuts
 
 The emulator's shortcuts have right Alt with them (right Option on a Mac), a key the CPC does not
@@ -1106,6 +1109,11 @@ An Albireo has a USB port, where a mouse goes (`--albireo-mouse`, or Machine > E
 USB mouse; it plugs the Albireo when it is not): SymbOS uses it. One board does a mouse or a key, not both:
 the folder or the image, if there is one, is then on a second Albireo at &FE40, which UniDOS knows, and the
 mouse on the first at &FE80, where SymbOS looks for it. SymbOS reads the key there.
+
+A MultiPlay (`--multiplay`, or Machine > Expansions > MultiPlay) has two ports of its own, each for a joystick or
+a mouse. Its joysticks are the third and the fourth of the computer, for games with four players; the first goes to
+the port A, and the second to the port B, when Machine > Joystick gives them to nothing else. `--multiplay
+joystick,mouse`, or "Mouse in the port B", puts the mouse where SymbOS looks for it.
 
 With one of these mice plugged, a click on the CPC's screen captures the host's pointer: it is
 hidden and held in the window, and the mouse's own moves go to the CPC's, however far it goes

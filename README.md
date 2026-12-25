@@ -46,6 +46,7 @@
 - Kempston mouse, AMX mouse, Gunstick (light gun)
 - M4 board, with Wi-Fi
 - Multiface II (its ROM not included)
+- MultiPlay (two more joysticks, or mice)
 - Nova, on this computer's time
 - PlayCity
 - Willy: OPL3 and General MIDI
@@ -80,6 +81,7 @@ Built into the executable:
 - **The events of a frame**: every I/O access and interrupt on a plan of the frame.
 - **Memory tools**: find, fill, copy, compare, and a graphics explorer.
 - **A beam overlay** showing where on screen the CPU wrote to the CRTC and Gate Array.
+- **The pressed keys** written in a corner of the picture, for videos and tutorials.
 - **Edit, assemble, see**: `--watch` reloads your disc or snapshot when the file changes.
 - **Automation**: headless runs, CSL scripts (written and played in a window too), screenshots, and recording to video, WAV or YM.
 

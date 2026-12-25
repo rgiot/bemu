@@ -11,8 +11,8 @@
 //!
 //! The PPI gets its control word, port A's output latch and port C.
 //!
-//! Not restored: the FDD motor/track flags (a disc given on its own command
-//! line is inserted stopped at track 0 already).
+//! From version 3, the disc drive's motor is on or off as it was and the head of drive A over its
+//! track: a program that reads on without a seek finds its sectors. (The disc is not in the file.)
 //! The extra 64K pages of a 128K+ snapshot go to the extra RAM (a RAM
 //! expansion on a 464/664), banked as the MMR says. From version 2, the
 //! header's CPC type picks the model (ROMs, RAM banking).
@@ -335,6 +335,9 @@ fn load_snapshot(motherboard: &mut Motherboard, snapshot: &Snapshot) -> Result<(
         .find(|chunk| chunk.code().as_str() == "CPC+")
     {
         motherboard.restore_asic_snapshot_chunk(chunk.data())?;
+    }
+    if snapshot.version_header() >= 3 {
+        motherboard.fdc_mut().resume(byte(SnapshotFlag::FDD_MOTOR) != 0, byte(SnapshotFlag::FDD_TRACK));
     }
     // bemu's own chunk, last: the whole state, over what the chunks above approached
     if let Some(chunk) = snapshot

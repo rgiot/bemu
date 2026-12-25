@@ -769,8 +769,10 @@ dependencies = [
 name = "bemu-display"
 version = "0.1.0"
 dependencies = [
+ "bemu-base",
  "bemu-core",
  "bemu-crt",
+ "bemu-input",
  "bytemuck",
  "image 0.23.14",
  "wgpu",

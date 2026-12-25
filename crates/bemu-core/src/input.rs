@@ -414,6 +414,9 @@ impl HostKeyboard {
         // input holding a switch must keep its active-low bit pressed.
         let keyboard_line = motherboard.keyboard().lines()[6];
         input.joysticks.apply_to_matrix(motherboard.keyboard_mut());
+        if let Some(card) = motherboard.expansion_port_mut().and_then(|port| port.device_mut::<crate::mice::MultiPlay>()) {
+            card.set_joysticks(input.joysticks.more);
+        }
         let matrix = motherboard.keyboard_mut();
         let mut lines = matrix.lines();
         lines[6] &= keyboard_line;

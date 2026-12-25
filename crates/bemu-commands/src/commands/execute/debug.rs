@@ -767,6 +767,11 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             settings.overlay = !settings.overlay;
             done()
         }
+        "keys-shown-toggle" => {
+            let settings = settings(target)?;
+            settings.keys_shown = !settings.keys_shown;
+            done()
+        }
         _ => Err(elsewhere()),
     }
 }
@@ -906,6 +911,7 @@ pub(super) fn state(id: &str, cx: &StateCx) -> Option<CommandState> {
                 && target.can(&HostRequest::OpenUrl(String::new())),
         ),
         "overlay-toggle" => toggle(settings.is_some_and(|s| s.overlay)),
+        "keys-shown-toggle" => toggle(settings.is_some_and(|s| s.keys_shown)),
         _ => return None,
     })
 }

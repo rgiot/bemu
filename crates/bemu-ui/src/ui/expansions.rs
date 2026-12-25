@@ -65,6 +65,14 @@ fn facts(mb: &Motherboard, name: &str) -> Option<Facts> {
                 ("Buttons", widgets::fmt::bin8(card.buttons())),
             ])
         }
+        "MultiPlay" => {
+            let card = port?.device::<bemu_core::mice::MultiPlay>()?;
+            let what = |port: usize| {
+                let kind = if card.mice()[port] { "mouse" } else { "joystick" };
+                format!("{kind}, {}", widgets::fmt::bin8(card.held()[port]))
+            };
+            Some(vec![("Port A", what(0)), ("Port B", what(1))])
+        }
         #[cfg(feature = "ext-willy")]
         "Willy" => {
             use bemu_ext_willy::willy::{Opl3Lpt, S2p};
@@ -244,9 +252,9 @@ mod test {
     fn the_windows_are_the_menus() {
         let names: Vec<&str> = machine::groups("Expansions").iter().map(|(name, _)| *name).collect();
         for name in ["Printer", "PlayCity", "C4CPC", "PicoGX", "Multiface II", "Kempston mouse", "M4", "Booster",
-            "Dandanator", "Willy", "Nova", "Albireo", "Digiblaster", "X-MEM", "X-MASS"] {
+            "Dandanator", "Willy", "Nova", "Albireo", "Digiblaster", "X-MEM", "X-MASS", "MultiPlay"] {
             assert!(names.contains(&name), "{name}");
         }
-        assert!(names.len() == 16, "a card with no facts: {names:?}");
+        assert!(names.len() == 17, "a card with no facts: {names:?}");
     }
 }
