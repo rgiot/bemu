@@ -299,11 +299,9 @@ impl Pacer {
         }
         let frames = ((target - self.audio_buffered(now)) * 1000.0 / FRAME_MS).ceil().clamp(0.0, 4.0) as u32;
         let start = env.now();
-        let mut i = 0;
-        while i < frames && (i == 0 || env.now() - start < REALTIME_BUDGET_MS) {
-            let unseen = self.hide_when_behind(env);
-            self.run_frame(env, unseen)?;
-            i += 1;
+        let mut completed = 0;
+        while completed < frames && (completed == 0 || env.now() - start < REALTIME_BUDGET_MS) {
+            completed += self.run_to_a_picture(env, frames - completed)?;
         }
         Ok(())
     }
@@ -356,6 +354,29 @@ impl Pacer {
                 None if self.owed >= 3.0 * FRAME_MS => 2,
                 None if self.owed >= 2.0 * FRAME_MS => 1,
                 None => 0,
+            }
+        }
+    }
+
+    /// The next frame that has its picture, after those made without one where the machine is
+    /// behind ([`Self::hide_when_behind`]): `due` in all at most, the last with its picture
+    /// whatever its turn. Returns the frames run.
+    ///
+    /// So that the next refresh of the display has one to show: a refresh that shows nothing is
+    /// one lost for the pictures, and where the system holds the browser's timers back (seen in
+    /// Chromium at macOS's background priority) the one after it comes late, the machine idle
+    /// meanwhile.
+    fn run_to_a_picture<E: Env>(&mut self, env: &mut E, due: u32) -> Result<u32, String> {
+        let mut frames = 0;
+        loop {
+            frames += 1;
+            let unseen = frames < due && self.hide_when_behind(env);
+            if !unseen {
+                self.hidden_run = 0;
+            }
+            self.run_frame(env, unseen)?;
+            if !unseen {
+                return Ok(frames);
             }
         }
     }
@@ -478,8 +499,7 @@ impl Pacer {
                     Some(audio) => self.audio_buffered(env.now()) < audio.target,
                 };
                 if behind_target {
-                    let unseen = self.hide_when_behind(env);
-                    self.run_frame(env, unseen)?;
+                    self.run_to_a_picture(env, MAX_HIDDEN_FRAMES + 1)?;
                 }
                 self.draw(env)?;
             }
@@ -497,9 +517,7 @@ impl Pacer {
         let start = env.now();
         let mut completed = 0;
         while completed < frames && (completed == 0 || env.now() - start < REALTIME_BUDGET_MS) {
-            let unseen = self.hide_when_behind(env);
-            self.run_frame(env, unseen)?;
-            completed += 1;
+            completed += self.run_to_a_picture(env, frames - completed)?;
         }
         if self.audio.is_none() {
             self.owed -= completed as f64 * FRAME_MS;
@@ -614,9 +632,40 @@ mod test {
         tick(&mut p, &mut env, 0.0);
         assert_eq!(env.frames, 1);
         tick(&mut p, &mut env, 100.0);
-        assert_eq!(env.frames, 2, "a slow refresh must not execute four frames");
+        // (two without their picture, and the one after them)
+        assert_eq!((env.frames, env.unseen), (4, 2), "a slow refresh must not execute four frames");
         tick(&mut p, &mut env, 101.0);
-        assert_eq!(env.frames, 3, "unexecuted frames remain owed");
+        assert_eq!(env.frames, 5, "unexecuted frames remain owed");
+    }
+
+    /// A refresh that runs frames shows one, however slow the machine (see
+    /// `Pacer::run_to_a_picture`).
+    #[test]
+    fn a_refresh_that_runs_frames_shows_a_picture() {
+        for cost in [1.0, 12.0, 22.0, 26.0, 45.0] {
+            for (refresh, sound) in [(16.7, false), (16.7, true), (20.0, false), (20.0, true)] {
+                let (mut p, mut env) = (Pacer::new(), Fake::new(cost));
+                if sound {
+                    env.audio = 960 * 2;
+                    p.attach_audio(&mut env, 48_000.0);
+                }
+                p.start();
+                for _ in 0..200 {
+                    let (frames, unseen, draws) = (env.frames, env.unseen, env.draws);
+                    let time = ((env.now / refresh + 1e-6).floor() + 1.0) * refresh;
+                    tick(&mut p, &mut env, time);
+                    if sound {
+                        // (its speakers have nothing left, whatever they were sent)
+                        let audio = p.audio.as_mut().unwrap();
+                        (audio.received, audio.playing) = (audio.sent, true);
+                    }
+                    let (frames, unseen) = (env.frames - frames, env.unseen - unseen);
+                    assert!(frames == 0 || env.draws > draws, "{cost} ms a frame: {frames} run, none shown");
+                    assert!(unseen <= 3 && frames <= 4, "{cost} ms a frame: {frames} in a refresh");
+                }
+                assert!(env.frames > 160, "{cost} ms a frame: {} frames", env.frames);
+            }
+        }
     }
 
     #[test]
