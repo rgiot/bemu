@@ -217,6 +217,37 @@ impl std::fmt::Display for Block {
     }
 }
 
+/// One frame as the host made it.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct FrameTime {
+    /// The time its emulation took.
+    pub emulation_ms: f32,
+    /// The time since the frame before: 20 ms at 50 Hz.
+    pub turn_ms: f32,
+    /// Its picture was made.
+    pub seen: bool,
+}
+
+/// The last [`Self::KEPT`] frames the host made, the oldest first.
+#[derive(Clone, Debug, Default)]
+pub struct FrameTimes(std::collections::VecDeque<FrameTime>);
+
+impl FrameTimes {
+    /// 5 seconds of a CPC.
+    pub const KEPT: usize = 250;
+
+    pub fn push(&mut self, time: FrameTime) {
+        if self.0.len() == Self::KEPT {
+            self.0.pop_front();
+        }
+        self.0.push_back(time);
+    }
+
+    pub fn iter(&self) -> impl ExactSizeIterator<Item = &FrameTime> {
+        self.0.iter()
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct HostSettings {
     /// Paused, when there is no debugger to say it.
@@ -244,6 +275,9 @@ pub struct HostSettings {
     /// time (Video > Skip frames when too slow): not a choice, counted by the frontend for the
     /// status bar.
     pub pictures_skipped: u64,
+    /// How long the last frames took: not a choice, written by the frontend for the Performance
+    /// window.
+    pub frame_times: FrameTimes,
     /// The picture as large as the window allows (Video > Maximal size): by default it is
     /// zoomed by a whole factor, every CPC pixel the same size.
     pub free_zoom: bool,
@@ -264,6 +298,8 @@ pub struct HostSettings {
     pub restore: RestoreMode,
     /// The CRTC / Gate Array writes drawn on the picture.
     pub overlay: bool,
+    /// The keys of the CPC being pressed, on its picture.
+    pub keys_shown: bool,
     pub keyboard: KeyboardMapping,
     /// The host keyboard's layout, for the positional mapping (`None`: automatic).
     pub host_layout: Option<HostLayout>,
@@ -355,6 +391,17 @@ pub struct DeviceFiles {
     pub c4cpc_switches: Option<u8>,
     /// The PicoGX's micro SD card, a folder, kept in the same way.
     pub picogx: Option<PathBuf>,
+    /// The USB key, a folder or an image, of the Gotek each drive is or was.
+    pub gotek: [Option<PathBuf>; 2],
+    /// The X-MEM's flash, a file, and its switches (its own firmware boots, its flash can be written,
+    /// its ROMs are not seen); the place a ROM file is being chosen for.
+    pub xmem: Option<PathBuf>,
+    pub xmem_boot: bool,
+    pub xmem_free: bool,
+    pub xmem_hidden: bool,
+    pub xmem_place: Option<u8>,
+    /// The X-MASS's disc, a file.
+    pub xmass: Option<PathBuf>,
     /// The Multiface II's ROM (Romantic Robot's program).
     pub multiface: Option<(String, Arc<[u8]>)>,
     /// The upper ROMs fitted by name (Machine > ROMs: a file, or `inner://NAME`), by slot: what
@@ -406,6 +453,13 @@ impl Default for DeviceFiles {
             c4cpc: None,
             c4cpc_switches: None,
             picogx: None,
+            gotek: [None, None],
+            xmem: None,
+            xmem_boot: false,
+            xmem_free: false,
+            xmem_hidden: false,
+            xmem_place: None,
+            xmass: None,
             multiface: None,
             roms: Default::default(),
         }
@@ -431,6 +485,7 @@ impl Default for HostSettings {
             crt_gpu: true,
             crt_renderer: String::new(),
             pictures_skipped: 0,
+            frame_times: FrameTimes::default(),
             free_zoom: false,
             native_zoom: false,
             fullscreen: false,
@@ -439,6 +494,7 @@ impl Default for HostSettings {
             autorun: true,
             restore: RestoreMode::default(),
             overlay: false,
+            keys_shown: false,
             keyboard: KeyboardMapping::default(),
             host_layout: None,
             joystick_1: JoystickSource::Host,
@@ -478,6 +534,9 @@ impl HostSettings {
         let mut joysticks = Joysticks {
             joy0: from(self.joystick_1, host.joy0, simulated.joy0),
             joy1: from(self.joystick_2, host.joy1, simulated.joy1),
+            // a MultiPlay's: the host's third and fourth, and the first two when the CPC has not them
+            more: [(self.joystick_1, host.joy0, host.more[0]), (self.joystick_2, host.joy1, host.more[1])]
+                .map(|(source, own, more)| if source == JoystickSource::Host { more } else { more.or(own) }),
         };
         // with no joystick set to Simulated, the window still drives joystick 1 (the host's)
         // while it is used
@@ -554,6 +613,11 @@ pub enum View {
     C4Cpc,
     /// The PicoGX: its card, its menu.
     PicoGx,
+    /// The X-MEM: its switches, its ROMs.
+    XMem,
+    /// The Gotek a drive is: its digits, its buttons, its key.
+    GotekA,
+    GotekB,
     Demozoo,
     Pouet,
     CpcPower,
@@ -573,6 +637,18 @@ pub enum View {
     States,
     Log,
     Media,
+    /// The keys of the host, what each presses on the CPC, and the joysticks.
+    Keys,
+    /// The waveform of each channel, heard or not.
+    Sound,
+    /// The cards plugged, their state and their settings.
+    Expansions,
+    /// How fast the machine runs on this computer.
+    Performance,
+    /// A CSL script edited and played.
+    Script,
+    /// The BASIC program in memory, edited.
+    BasicEditor,
 }
 
 /// What a [`View`] is: everything the menus, the interface and the hosts need to know of it.
@@ -623,7 +699,7 @@ impl ViewInfo {
 
 impl View {
     /// Every view, in the order of the Window menu.
-    pub const ALL: [View; 50] = [
+    pub const ALL: [View; 59] = [
         View::Z80,
         View::Stack,
         View::Crtc,
@@ -659,6 +735,9 @@ impl View {
         View::Multiface,
         View::C4Cpc,
         View::PicoGx,
+        View::GotekA,
+        View::GotekB,
+        View::XMem,
         View::Demozoo,
         View::Pouet,
         View::CpcPower,
@@ -674,6 +753,12 @@ impl View {
         View::States,
         View::Log,
         View::Media,
+        View::Keys,
+        View::Sound,
+        View::Expansions,
+        View::Performance,
+        View::Script,
+        View::BasicEditor,
     ];
 
     pub const fn info(self) -> ViewInfo {
@@ -715,7 +800,13 @@ impl View {
             View::States => I::debugger("view-states", "Saved states").resizable(660.0, 480.0),
             View::Log => I::debugger("view-log", "Messages").resizable(640.0, 360.0),
             View::Media => I::debugger("view-media", "Media browser").resizable(760.0, 480.0),
+            View::Keys => I::debugger("view-keys", "Keys and joysticks").not_debugger().resizable(620.0, 560.0),
+            View::Sound => I::debugger("view-sound", "Sound").resizable(560.0, 460.0),
+            View::Expansions => I::debugger("view-expansions", "Expansions").not_debugger().resizable(620.0, 520.0),
+            View::Performance => I::debugger("view-performance", "Performance").resizable(520.0, 420.0),
             View::Find => I::debugger("view-find", "Find and blocks").resizable(760.0, 520.0),
+            View::BasicEditor => I::debugger("view-basic-editor", "BASIC program").resizable(640.0, 560.0),
+            View::Script => I::debugger("view-csl-script", "CSL script").resizable(640.0, 560.0),
             View::Assembler => I::debugger("view-assembler", "Assembler").resizable(760.0, 620.0),
             View::Palette => I::debugger("palette-open", "").not_debugger(),
             View::Preferences => I::debugger("preferences-open", "Preferences").not_debugger(),
@@ -730,6 +821,9 @@ impl View {
             View::Keyboard => I::debugger("keyboard-view", "Keyboard").resizable(820.0, 300.0),
             View::Multiface => I::debugger("multiface-window", "Multiface II"),
             View::C4Cpc => I::debugger("c4cpc-window", "C4CPC").resizable(400.0, 460.0),
+            View::XMem => I::debugger("xmem-window", "X-MEM").resizable(400.0, 460.0),
+            View::GotekA => I::debugger("drive-a-gotek-window", "Gotek, drive A").resizable(400.0, 480.0),
+            View::GotekB => I::debugger("drive-b-gotek-window", "Gotek, drive B").resizable(400.0, 480.0),
             View::PicoGx => I::debugger("picogx-window", "PicoGX").resizable(400.0, 460.0),
             View::Demozoo => I::debugger("demozoo-open", "Demozoo")
                 .copies()
@@ -838,11 +932,11 @@ pub enum HostRequest {
         name: String,
         sna: Vec<u8>,
     },
-    /// Open a source (the text of a file) in the Assembler window.
+    /// Open a source (the text of a file) in `view`: the Assembler, Build or CSL script window.
     OpenSource { view: View, file: PathBuf, text: String, line: Option<usize> },
     /// Build that target in the Build window (empty: the one chosen there), and open what it makes.
     Build { target: String, open: bool },
-    /// The language server of the Assembler window is that program.
+    /// The language server of the windows that show a source is that program.
     LanguageServer(PathBuf),
     /// Write to `file` what the command `id` saves of a window: the window gives it.
     SaveFrom {
@@ -861,7 +955,7 @@ mod tests {
     #[test]
     fn autofire_presses_again_what_is_held() {
         let held = JoystickState { fire: [true, true, true], ..JoystickState::default() };
-        let both = Joysticks { joy0: held, joy1: held };
+        let both = Joysticks { joy0: held, joy1: held, ..Default::default() };
         let settings = HostSettings { autofire: [true, false], autofire_frames: 2, ..Default::default() };
         let fires: Vec<bool> = (0..6).map(|frame| settings.autofire(both, frame * 79_872).joy0.fire[0]).collect();
         assert_eq!(fires, [true, true, false, false, true, true]);
@@ -872,12 +966,13 @@ mod tests {
     #[test]
     fn each_joystick_reads_its_source() {
         let pressed = |fire| JoystickState { fire: [fire, false, false], ..JoystickState::default() };
-        let host = Joysticks { joy0: pressed(true), joy1: pressed(true) };
+        let host = Joysticks { joy0: pressed(true), joy1: pressed(true), ..Default::default() };
         let idle = Joysticks::default();
         let mut settings = HostSettings::default();
         assert_eq!(settings.joysticks(host, idle), host, "the host's by default");
         settings.joystick_1 = JoystickSource::None;
-        assert_eq!(settings.joysticks(host, idle), Joysticks { joy0: pressed(false), ..host });
+        let more = [pressed(true), pressed(false)];
+        assert_eq!(settings.joysticks(host, idle), Joysticks { joy0: pressed(false), more, ..host }, "it goes to a MultiPlay");
         // not the simulated window's either
         assert_eq!(settings.joysticks(idle, host), idle);
         settings.joystick_2 = JoystickSource::Simulated;

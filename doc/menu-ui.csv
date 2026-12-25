@@ -20,7 +20,15 @@ File,Drive A,Disc of the archive,,drive-a-insert-from-archive,,"Submenu of the d
 File,Drive A,,,,,,,sep,,
 File,Drive A,Kind,"3""",drive-a-original,,"Drive A is an original CPC 3"" drive",Radio. Default for 664/6128 (drive A),rad,,8:machine.driveA*
 File,Drive A,Kind,"3""5",drive-a-pc,,"Drive A is a double-sided 3.5"" PC drive (80 tracks, FDC side select)",Radio,rad,,8:machine.driveA
-File,Drive A,Kind,gotek,drive-a-gotek,,Drive A is a Gotek (USB floppy emulator),"Radio. Double sided, 84 tracks, instant seek (no head to move or settle)",rad,,8:machine.driveA
+File,Drive A,Kind,Gotek,drive-a-gotek,,Drive A is a Gotek (USB floppy emulator),"Radio. Double sided, 84 tracks, instant seek (no head to move or settle); with the USB key it had, or none (Gotek > USB key folder)",rad,,8:machine.driveA
+File,Drive A,Gotek,USB key folder…,drive-a-gotek-key,,"Make drive A a Gotek with the HxC firmware, with this USB key: a folder of disc images (DSK, HFE)","The HxC manager (Machine > ROMs, or AUTOBOOT.HFE on the key) fills its slots",inp,,
+File,Drive A,Gotek,USB key image…,drive-a-gotek-image,,"Make drive A a Gotek whose USB key is a file: the image of a FAT disc (a key copied sector by sector)","The CPC reads and writes its sectors as those of a real key",inp,,
+File,Drive A,Gotek,Next disc,drive-a-gotek-next,,The right button: the next slot that has an image,Enable only with a USB key,act,,
+File,Drive A,Gotek,Previous disc,drive-a-gotek-previous,,The left button: the previous slot that has an image,Enable only with a USB key,act,,
+File,Drive A,Gotek,First slot,drive-a-gotek-first,,"The two buttons together: the slot 0, where the HxC manager is",Enable only with a USB key,act,,
+File,Drive A,Gotek,Show an image of the key…,drive-a-gotek-show-file,,"Show any disc image of the key, until a button is pressed",Enable only with a USB key; the Window browses it,inp,,
+File,Drive A,Gotek,Window,drive-a-gotek-window,,"Open the Gotek of drive A: its digits, its buttons, its slots, and a browser of its key",,act,,
+File,Drive A,Gotek,Take the USB key out,drive-a-gotek-key-remove,,"Take the USB key out: the drive is still a Gotek, empty",Enable only with a USB key,act,,
 File,Drive B,Insert disc image,,drive-b-select-disc,,Select a disc to insert in drive B (open a file browser if no file is provided),"DSK, HFE, zip, or archive.zip#name.dsk. Opens the browser unless a path is given",inp,,
 File,Drive B,New blank disc,,drive-b-new-disc,,Create a new disc in drive B (open a file browser if no file is provided),"Ask for the file to create and the format (DSK / HFE; data 178K, system, 40/80 tracks)",inp,,
 File,Drive B,,,,,,,sep,,
@@ -37,11 +45,19 @@ File,Drive B,Disc of the archive,,drive-b-insert-from-archive,,"Submenu of the d
 File,Drive B,,,,,,,sep,,
 File,Drive B,Kind,"3""",drive-b-original,,"Drive B is an original CPC 3"" drive",Radio. Default for 664/6128 (drive A),rad,,9:machine.driveB*
 File,Drive B,Kind,"3""5",drive-b-pc,,"Drive B is a double-sided 3.5"" PC drive (80 tracks, FDC side select)",Radio,rad,,9:machine.driveB
-File,Drive B,Kind,gotek,drive-b-gotek,,Drive B is a Gotek (USB floppy emulator),"Radio. Double sided, 84 tracks, instant seek (no head to move or settle)",rad,,9:machine.driveB
+File,Drive B,Kind,Gotek,drive-b-gotek,,Drive B is a Gotek (USB floppy emulator),"Radio. Double sided, 84 tracks, instant seek (no head to move or settle); with the USB key it had, or none (Gotek > USB key folder)",rad,,9:machine.driveB
+File,Drive B,Gotek,USB key folder…,drive-b-gotek-key,,"Make drive B a Gotek with the HxC firmware, with this USB key: a folder of disc images (DSK, HFE)","The HxC manager (Machine > ROMs, or AUTOBOOT.HFE on the key) fills its slots",inp,,
+File,Drive B,Gotek,USB key image…,drive-b-gotek-image,,"Make drive B a Gotek whose USB key is a file: the image of a FAT disc (a key copied sector by sector)","The CPC reads and writes its sectors as those of a real key",inp,,
+File,Drive B,Gotek,Next disc,drive-b-gotek-next,,The right button: the next slot that has an image,Enable only with a USB key,act,,
+File,Drive B,Gotek,Previous disc,drive-b-gotek-previous,,The left button: the previous slot that has an image,Enable only with a USB key,act,,
+File,Drive B,Gotek,First slot,drive-b-gotek-first,,"The two buttons together: the slot 0, where the HxC manager is",Enable only with a USB key,act,,
+File,Drive B,Gotek,Show an image of the key…,drive-b-gotek-show-file,,"Show any disc image of the key, until a button is pressed",Enable only with a USB key; the Window browses it,inp,,
+File,Drive B,Gotek,Window,drive-b-gotek-window,,"Open the Gotek of drive B: its digits, its buttons, its slots, and a browser of its key",,act,,
+File,Drive B,Gotek,Take the USB key out,drive-b-gotek-key-remove,,"Take the USB key out: the drive is still a Gotek, empty",Enable only with a USB key,act,,
 File,Swap disc A and B,,,drives-swap,,Exchange the discs of drive A and drive B,Enabled when at least one drive holds a disc,act,,
 File,Write modified discs back automatically,,,discs-save-automatically-toggle,,"Write a disc back to its file when the drive motor stops, when it is replaced and at exit",Checkable; off by default,tog,,host.writeDiscs
 File,,,,,,,,sep,,
-File,Tape,Insert,,tape-insert,,Insert a CDT/TZX tape in the cassette deck (open a file browser if no file is provided),"Available only for a machine with a tape (CPC 464 and 464+ built in; on a 664/6128 the deck is the external one, so keep it enabled but note |TAPE)",inp,,
+File,Tape,Insert,,tape-insert,,"Insert a tape (CDT/TZX, or a cassette's sound: WAV, VOC) in the cassette deck (open a file browser if no file is provided)","Available only for a machine with a tape (CPC 464 and 464+ built in; on a 664/6128 the deck is the external one, so keep it enabled but note |TAPE)",inp,,
 File,Tape,Eject,,tape-eject,,Remove the tape from the deck,Enable only when a tape is inserted,act,,
 File,Tape,,,,,,,sep,,
 File,Tape,Record,,tape-record,tape-record-stop,Record what the CPC writes to the cassette port in a new CDT,"Toggle: starts / stops the recording; stop asks where to save the CDT (direct recording blocks, 2 µs samples; downloaded on the web)",ss,,
@@ -57,7 +73,7 @@ File,Albireo,Select USB path,,albireo-select-path,,"Choose the USB key of the Al
 File,Albireo,Eject USB key,,albireo-eject,,"Remove the USB key (the Albireo stays plugged, with no key)",Enable only when a key is selected,act,,
 File,M4,Select SD card folder,,m4-select-folder,,Choose the folder that is the M4's SD card,Plugs the M4 if it is not,inp,,
 File,M4,Eject SD card,,m4-eject,,Unplug the SD card folder,Enable only when an SD folder is set,act,,
-File,Cartridge,Insert cartridge,,cartridge-insert,,Insert a CPC+ cartridge (.cpr or zip) in place of the system cartridge,Enabled only on Amstrad Plus (the machine restarts),inp,,
+File,Cartridge,Insert cartridge,,cartridge-insert,,Insert a CPC+ cartridge (.cpr .xpr or zip) in place of the system cartridge,Enabled only on Amstrad Plus (the machine restarts),inp,,
 File,Cartridge,Remove cartridge,,cartridge-remove,,"Go back to the system cartridge (firmware, BASIC, AMSDOS)",Enabled only when there is a cartridge,act,,
 File,C4CPC,Select SD card folder,,c4cpc-select-folder,,"Put a C4CPC in the cartridge slot: the folder that is its micro SD card, its cartridges in _C4CPC/0 to _C4CPC/F",The machine becomes a CPC+ if it is not and restarts,inp,,
 File,C4CPC,Switches…,,c4cpc-set-switches,,"Set its four switches: the slot, 0 to F, it loads at power on or with its reset button",Enable only with a C4CPC,inp,,
@@ -82,6 +98,7 @@ File,,,,,,,,sep,,
 File,Amsdos file,Load Amsdos file,,load-file,,"Put an AMSDOS file (its 128-byte header says BASIC or binary, its address and its execution address) in memory, as LOAD does",Does not start it; a BASIC program replaces the one in memory,inp,,
 File,Amsdos file,Run Amsdos file,,run-file,,Put an AMSDOS file in memory and start it as RUN does: RUN for BASIC; a binary at its execution address,Starts when the firmware waits for a key (BASIC's prompt),inp,,
 File,Load symbols…,,,symbols-load,,Load a symbol file (name equ #4000 …) for the viewers and breakpoints,,inp,,
+File,Load a source map…,,,source-map-load,,"Load the source map basm --sourcemap wrote of the program in memory: the Assembler window shows the line run",A snapshot made by basm has it already,inp,,
 File,,,,,,,,sep,,
 File,Snapshot,Load snapshot,,snapshot-load,,Load an SNA snapshot (open a file browser if no file is provided),,inp,,
 File,Snapshot,,,,,,,sep,,
@@ -114,6 +131,7 @@ File,Watch files for changes,,,files-watch-toggle,,"Load again the snapshot, dis
 File,,,,,,,,sep,,
 File,Exit,,,exit,,Close the emulator,,act,Emu+Q,
 Machine,Settings,,,view-machine,,"Open the machine settings: the platform, the chips, the memory, the ROMs of each slot, the cards, the keys and the joysticks in one window",,act,Emu+Shift+M,
+Machine,Performance,,,view-performance,,"Open the performance: how fast the machine runs on this computer, the time each frame takes, the pictures skipped",,act,,
 Machine,Reset,,,machine-reset-soft,,"Reset button: reset the CPU / chips, RAM kept",,act,Emu+Shift+F5,
 Machine,Power cycle,,,machine-reset-hard,,Switch the machine off and on (RAM cleared),,act,,
 Machine,Speed,Normal,,speed-normal,,"Real time (100 %, 50 Hz)",Radio; default,rad,,13:machine.speed*
@@ -162,8 +180,24 @@ Machine,ROMs,Load upper ROM in slot…,,rom-load,,Put a 16K ROM file (or an embe
 Machine,ROMs,Remove ROM from slot…,,rom-remove,,Empty an upper ROM slot,Asks the slot,inp,,
 Machine,ROMs,,,,,,,sep,,
 Machine,ROMs,Orgams set (+576K RAM),,rom-set-orgams,,Plug the five Orgams ROMs (slots 10-14) and 576K of RAM,Checkable,tog,,
+Machine,ROMs,HxC manager,,rom-set-hxc,,"Plug the ROM of the HxC manager 5.1 (slot 9, 5 on a 464): |HXC chooses the discs of a Gotek's USB key from the CPC",Checkable,tog,,,app-hxc
 Machine,ROMs,UniDOS set,,rom-set-unidos,,"Plug UniDOS as its manual advises (slots 1, 7, 14, 15, 27)",Checkable; adds the Nova / Albireo / M4 variants as they are plugged,tog,,,os-unidos
-Machine,ROMs,SymbOS,,rom-set-symbos,,"Plug SymbOS 4.0 (its ROMs in slots 2, 3, 4 and 8; its cartridge on a CPC Plus) and install it on the M4's SD card or the Albireo's USB key","Checkable; |SYM boots it; its applications are downloaded from symbos.de the first time a mass storage asks for them",tog,,,os-symbos
+Machine,ROMs,SymbOS,Plugged,rom-set-symbos,,"Plug SymbOS 4.0 (its ROMs in slots 2, 3, 4 and 8; its cartridge on a CPC Plus) and install it on the M4's SD card or the Albireo's USB key","Checkable; |SYM boots it; its applications are downloaded from symbos.de the first time a mass storage asks for them",tog,,,os-symbos
+Machine,ROMs,SymbOS,Start on an M4,symbos-m4,,"SymbOS with its disc on the SD card of an M4: the cards plugged, 576K of RAM, then |SYM typed","Its disc is bemu's own (24 MB downloaded from symbos.de the first time): your cards' files are not touched",act,,,os-symbos
+Machine,ROMs,SymbOS,Start on an X-MASS,symbos-xmass,,"SymbOS with its disc on an X-MASS (IDE): the cards plugged, 576K of RAM, then |SYM typed","Its disc is bemu's own (24 MB downloaded from symbos.de the first time): your cards' files are not touched",act,,,os-symbos
+Machine,ROMs,SymbOS,"Start on an X-MASS, with a USB mouse",symbos-xmass-mouse,,"SymbOS with its disc on an X-MASS, and a mouse on an Albireo (a click on the screen captures the pointer, Ctrl+Alt gives it back): the cards plugged, 576K of RAM, then |SYM typed","Its disc is bemu's own (24 MB downloaded from symbos.de the first time): your cards' files are not touched",act,,,os-symbos
+Machine,ROMs,SymbOS,Start on an Albireo,symbos-albireo,,"SymbOS with its disc on the USB key of an Albireo: the cards plugged, 576K of RAM, then |SYM typed","Its disc is bemu's own (24 MB downloaded from symbos.de the first time): your cards' files are not touched",act,,,os-symbos
+Machine,ROMs,SymbOS,"Start on two Albireos, one for a USB mouse",symbos-albireos,,"SymbOS with its disc on the USB key of an Albireo, and a mouse on another (a click on the screen captures the pointer, Ctrl+Alt gives it back): the cards plugged, 576K of RAM, then |SYM typed","Its disc is bemu's own (24 MB downloaded from symbos.de the first time): your cards' files are not touched",act,,,os-symbos
+Machine,ROMs,SymbOS,Start from a floppy disc,symbos-disc,,"SymbOS with its 1200K disc in drive A, a 3.5"" drive: the cards plugged, 576K of RAM, then |SYM typed","Its disc is bemu's own (24 MB downloaded from symbos.de the first time): your cards' files are not touched",act,,,os-symbos
+Machine,ROMs,FutureOS,Plugged,rom-set-futureos,,"Plug the four ROMs of FutureOS (slots 10 to 13): |OS starts it","Downloaded from its author's site the first time, futureos.cpcwiki.de (free for non commercial use); a 6128 or a CPC Plus, in English, French or Spanish as the ROMs of the CPC",tog,,,os-futureos
+Machine,ROMs,FutureOS,"Start with a Nova",futureos-nova,,"FutureOS with a Nova for the time, and its applications on a disc in drive A: the cards plugged, 576K of RAM, then |OS typed","Downloaded from its author's site the first time, futureos.cpcwiki.de (free for non commercial use); a 6128 or a CPC Plus, in English, French or Spanish as the ROMs of the CPC",act,,,os-futureos
+Machine,ROMs,FutureOS,"Start with a Nova and a USB mouse",futureos-nova-mouse,,"FutureOS with a Nova, and a mouse on an Albireo (a click on the screen captures the pointer, Ctrl+Alt gives it back): the cards plugged, 576K of RAM, then |OS typed","Downloaded from its author's site the first time, futureos.cpcwiki.de (free for non commercial use); a 6128 or a CPC Plus, in English, French or Spanish as the ROMs of the CPC",act,,,os-futureos
+Machine,ROMs,FutureOS,"Start with a Nova, a PlayCity and a Digiblaster",futureos-nova-sound,,"FutureOS with a Nova and two sound cards: the cards plugged, 576K of RAM, then |OS typed","Downloaded from its author's site the first time, futureos.cpcwiki.de (free for non commercial use); a 6128 or a CPC Plus, in English, French or Spanish as the ROMs of the CPC",act,,,os-futureos
+Machine,ROMs,FutureOS,"Start on an M4",futureos-m4,,"FutureOS with its files on the SD card of an M4: the cards plugged, 576K of RAM, then |OS typed","Downloaded from its author's site the first time, futureos.cpcwiki.de (free for non commercial use); a 6128 or a CPC Plus, in English, French or Spanish as the ROMs of the CPC",act,,,os-futureos
+Machine,ROMs,impDOS,Plugged,rom-set-impdos,,"Plug the two ROMs of impDOS (slots 3 and 4), a DOS for the X-MASS","Downloaded from its author's site the first time, impdos.wikidot.com. In place of SymbOS's ROMs (the same slots) and of UniDOS",tog,,,os-impdos
+Machine,ROMs,impDOS,Start on an X-MASS,impdos-xmass,,"impDOS on an X-MASS: the cards plugged, a new disc formatted, its files listed","Downloaded from its author's site the first time, impdos.wikidot.com. In place of SymbOS's ROMs (the same slots) and of UniDOS",act,,,os-impdos
+Machine,ROMs,impDOS,"Start on an X-MASS, with an Albireo",impdos-albireo,,"impDOS on an X-MASS, and an Albireo whose key is a folder: SYSco copies files between them: the cards plugged, a new disc formatted, its files listed","Downloaded from its author's site the first time, impdos.wikidot.com. In place of SymbOS's ROMs (the same slots) and of UniDOS",act,,,os-impdos
+Machine,ROMs,impDOS,"Start on an X-MASS, with an M4",impdos-m4,,"impDOS on an X-MASS, and an M4 whose card is a folder: the cards plugged, a new disc formatted, its files listed","Downloaded from its author's site the first time, impdos.wikidot.com. In place of SymbOS's ROMs (the same slots) and of UniDOS",act,,,os-impdos
 Machine,ROMs,RulezCharge,,rom-set-rulezcharge,,"Plug the RulezCharge ROM (slot 5), downloads from cpcrulez.fr",Needs the M4,tog,,
 Machine,ROMs,,,,,,,sep,,
 Machine,ROMs,List embedded ROMs,,rom-list,,Show the ROMs embedded in the executable,,act,,
@@ -190,10 +224,11 @@ Machine,Keyboard,Host layout: qwerty,,keyboard-host-layout-qwerty,,Host keyboard
 Machine,Keyboard,Host layout: azerty,,keyboard-host-layout-azerty,,Host keyboard layout: azerty,Radio. Needed for the positional mapping on Linux with minifb only; hidden elsewhere,rad,,12:hostLayout
 Machine,Keyboard,Host layout: qwertz,,keyboard-host-layout-qwertz,,Host keyboard layout: qwertz,Radio. Needed for the positional mapping on Linux with minifb only; hidden elsewhere,rad,,12:hostLayout
 Machine,Keyboard,,,,,,,sep,,
-Machine,Keyboard,Choose a key…,,keyboard-key-choose,,"The CPC key, or the joystick's direction or button, a key of the host presses, whatever the mapping: Q=Joy0Up; Q=default gives it back","The Machine settings window lists them",inp,,
+Machine,Keyboard,Choose a key…,,keyboard-key-choose,,"The CPC key, or the joystick's direction or button, a key of the host presses, whatever the mapping: Q=Joy0Up; Q=default gives it back","The Keys and joysticks window lists them",inp,,
 Machine,Keyboard,Forget the keys chosen,,keyboard-keys-reset,,"Every key of the host as the mapping has it",,act,,
 Machine,Keyboard,,,,,,,sep,,
 Machine,Keyboard,Open keyboard window,,keyboard-view,,Open the virtual keyboard window (CPC keys lit when pressed),,act,,
+Machine,Keyboard,Keys and joysticks window,,view-keys,,"Open the keys: what each key of the host presses on the CPC, chosen by a click, lit while it is held; the joysticks and their autofire",,act,,
 Machine,Joystick,Joystick 1,None,joystick-1-none,,Joystick 1: no joystick,Radio,rad,,17:host.joystick1
 Machine,Joystick,Joystick 1,Host,joystick-1-host,,Joystick 1: use a host-connected joystick,Radio,rad,,17:host.joystick1*
 Machine,Joystick,Joystick 1,Simulated,joystick-1-simulated,,Joystick 1: use the simulated joystick window,Radio,rad,,17:host.joystick1
@@ -210,7 +245,10 @@ Machine,Joystick,,,,,,,sep,,
 Machine,Joystick,AMX mouse,,joystick-amx-mouse-toggle,,"An AMX mouse on the joystick port, in place of joystick 1, moved by the host's mouse over the CPC's screen",Checkable,tog,,machine.amxMouse
 Machine,Joystick,Gunstick,,joystick-gunstick-toggle,,"A Gunstick (light gun) on the joystick port, in place of joystick 1: it aims where the host's mouse points on the CPC's screen, the left button its trigger",Checkable,tog,,machine.gunstick
 Machine,,,,,,,,sep,,
+Machine,Expansions,Expansions window,,view-expansions,,"Open the expansions: every card, plugged or not, what it is doing and its settings",,act,,
+Machine,Expansions,,,,,,,sep,,
 Machine,Expansions,Albireo,Plugged,expansion-albireo-toggle,,Plug / unplug the Albireo (CH376 at &FE80),Checkable; plugging asks the USB path (albireo-select-path),tog,,
+Machine,Expansions,Albireo,USB mouse,albireo-mouse-toggle,,"A mouse in the Albireo's USB port, moved by the host's (SymbOS uses it): a click on the CPC's screen captures the pointer, Ctrl+Alt gives it back","Checkable; plugs the Albireo (&FE80) if it is not. Its key, if there is one, is then on a second Albireo (&FE40)",tog,,machine.albireoMouse,ext-albireo
 Machine,Expansions,Nova,Plugged,expansion-nova-toggle,,"Plug / unplug the Nova (32K NVRAM, a clock)",Checkable; plugging asks the NVRAM file,tog,,
 Machine,Expansions,Nova,,,,,,sep,,
 Machine,Expansions,Nova,NVRAM file…,nova-select-file,,Choose the file that keeps the NVRAM,,inp,,
@@ -230,6 +268,9 @@ Machine,Expansions,Printer,Real-time printing,printer-realtime-toggle,,"105 char
 Machine,Expansions,Printer,Alternate EPROM…,printer-select-rom,,Another 16K EPROM for the printer's characters,,inp,,
 Machine,Expansions,Printer,,,,,,sep,,
 Machine,Expansions,Printer,Save printout now,printer-save-printout,,"Write what was printed (text, bytes, sheets) without waiting for the end",Enable only when printed,act,,
+Machine,Expansions,MultiPlay,Plugged,expansion-multiplay-toggle,,"A MultiPlay on the expansion port (&F990 to &F995): two more ports, with the third and the fourth joysticks of the computer (the first or the second when Machine > Joystick does not use it)",Checkable,tog,,machine.multiplay
+Machine,Expansions,MultiPlay,Mouse in the port A,multiplay-mouse-a-toggle,,"The switch of its port A: a mouse, moved by the host's, not a joystick",Checkable; enable only with a MultiPlay,tog,,machine.multiplayMouseA
+Machine,Expansions,MultiPlay,Mouse in the port B,multiplay-mouse-b-toggle,,"The switch of its port B: a mouse, moved by the host's, not a joystick (SymbOS uses this one)",Checkable; enable only with a MultiPlay,tog,,machine.multiplayMouseB
 Machine,Expansions,Digiblaster,Plugged,expansion-digiblaster-toggle,,DAC on the printer port (&EFxx),Checkable,tog,,machine.digiblaster
 Machine,Expansions,PlayCity,Plugged,expansion-playcity-toggle,,Two more AYs and a CTC on the expansion port,Checkable,tog,,machine.playCity
 Machine,Expansions,Kempston mouse,Plugged,expansion-kempston-mouse-toggle,,"A Kempston mouse on the expansion port (&FBEE, &FBEF, &FAEF), moved by the host's mouse over the CPC's screen",Checkable,tog,,machine.kempstonMouse
@@ -252,6 +293,16 @@ Machine,Expansions,Booster,UART…,booster-set-uart,,"Loopback, or a TCP null mo
 Machine,Expansions,Booster,EEPROM file…,booster-select-eeprom,,File that keeps the 512 bytes of EEPROM,Enable only with a Booster,inp,,
 Machine,Expansions,Booster,Program memory file…,booster-select-flash,,File of the 16K program memory (a dump of the BIOS),Enable only with a Booster,inp,,
 Machine,Expansions,Booster,ADC input file…,booster-select-adc,,"What the ADC samples (WAV or raw bytes), looped",Enable only with a Booster,inp,,
+Machine,Expansions,X-MEM,Plugged,expansion-xmem-toggle,,"Plug / unplug the X-MEM: 512K of RAM, 32 ROMs in 512K of flash memory (the file it had, or else one to choose)",Checkable; the CPC restarts,tog,,
+Machine,Expansions,X-MEM,,,,,,sep,,
+Machine,Expansions,X-MEM,Flash file…,xmem-select-file,,Choose the file that keeps the X-MEM's flash memory,Made when the flash is first written,inp,,
+Machine,Expansions,X-MEM,Load a ROM…,xmem-set-rom,,"Put a ROM in a place of the flash: PLACE=FILE. 7 is the firmware (32K: with its BASIC) and 0 the BASIC it boots with",Enable only with an X-MEM,inp,,
+Machine,Expansions,X-MEM,Boot from the X-MEM,xmem-boot-toggle,,"Its BOOT switch on ROM: the firmware and the BASIC are those of its flash",The CPC restarts,tog,,
+Machine,Expansions,X-MEM,Flash can be written,xmem-free-toggle,,Its ROM LOCK/FREE switch: whether a program of the CPC can write its flash,,tog,,
+Machine,Expansions,X-MEM,Hide its ROMs,xmem-hidden-toggle,,"Its READ ROM switch on NO: the CPC sees none of its ROMs, to start one they stop",The CPC restarts,tog,,
+Machine,Expansions,X-MEM,Window,xmem-window,,"Open the X-MEM: its switches, and the ROMs in its flash",,act,,
+Machine,Expansions,X-MASS,Plugged,expansion-xmass-toggle,,"Plug / unplug the X-MASS: an IDE disc of 512 MB at &FD06-&FD0F, as the SYMBiFACE II's (the file it had, or else one to choose)",Checkable,tog,,
+Machine,Expansions,X-MASS,Disc file…,xmass-select-file,,"Choose the file that is the X-MASS's disc: a raw image, which grows as it is written",,inp,,
 Machine,Expansions,C4CPC,Plugged,expansion-c4cpc-toggle,,"Plug / unplug the C4CPC, a CPC+ cartridge filled from a micro SD card (the card it had, or else one to choose)",Same as c4cpc-select-folder / -remove,tog,,
 Machine,Expansions,PicoGX,Plugged,expansion-picogx-toggle,,"Plug / unplug the PicoGX, a CPC+ cartridge filled from a micro SD card (the card it had, or else one to choose)",Same as picogx-select-folder / -remove,tog,,
 Machine,Expansions,Dandanator,Writable,dandanator-writable-toggle,,What the CPC programs into the flash goes back to the romset file,Checkable; enable only with a romset,tog,,
@@ -267,6 +318,7 @@ BASIC,,,,,,,,sep,,
 BASIC,BASIC debugger,,,view-basic,,"Open the BASIC debugger: the program (the lines hidden from LIST too), its breakpoints, the line run, the interpreter's buffers and its GOSUB / FOR / WHILE stack",,act,,
 BASIC,BASIC variables,,,view-basic-variables,,"Open the BASIC variables, DEF FNs and arrays, decoded for the machine's BASIC (1.0 or 1.1)",,act,,
 BASIC,,,,,,,,sep,,
+BASIC,Break,,,basic-break,,"Stop the BASIC program as on a CPC: ESC typed twice",Enable only while a program runs,act,,
 BASIC,Pause,,,basic-pause,,Stop the BASIC program at its next statement,Enable only while running,act,,
 BASIC,Step statement,,,basic-step,,Run to the next BASIC statement,Enable only when paused,act,,
 BASIC,Step line,,,basic-step-line,,"Run to the next BASIC line (or the same line, run again)",Enable only when paused,act,,
@@ -279,6 +331,10 @@ BASIC,Step back,To the previous breakpoint,,basic-back-breakpoint,,"Run the BASI
 BASIC,,,,,,,,sep,,
 BASIC,Add line breakpoint…,,,breakpoint-add-basic,,Stop at a BASIC line,Asks the line: one of the program's,inp,,
 BASIC,Toggle breakpoint…,,,breakpoint-toggle-basic,,"Add or remove a BASIC breakpoint: a line (its number) or a statement (its address, &HHHH)",The BASIC debugger's gutter,inp,,
+Code,Assembler,,,view-assembler,,"Open the assembler: a source typed or read from a file, assembled by basm, rasm, sjasmplus, vasm... into the machine's memory, started or not, its symbols given to the debugger","basm is in bemu; the others are downloaded the first time they are used",act,Emu+E,
+Code,Build,,,view-build,,"Open the build window: a bndbuild project edited, its targets built, what they make opened in the machine","bndbuild, or cpclib-lsp, of the PATH if there is one; else bemu's own",act,Emu+Shift+E,
+Code,BASIC program,,,view-basic-editor,,"Open the BASIC program window: the program in memory as text, a change on either side made on the other",Desktop only,act,Emu+L,
+Code,CSL script,,,view-csl-script,,"Open the CSL script window: a script typed or read from a file, played by the machine","Desktop only",act,Emu+C,
 Debug,Run,,,debug-run,,Resume the emulation,Enable only when paused,act,,
 Debug,Pause,,,debug-pause,,Pause the emulation,Enable only when running,act,,
 ,,,,debug-pause-toggle,,"Pause the emulation, or resume it","Keyboard only (no menu item: Debug > Run and Pause are the menu's); checked while paused",tog,"Emu+F5, Emu+F8",
@@ -336,8 +392,6 @@ Debug,Code and memory,Memory,,view-memory,,Open the memory (hex) viewer / editor
 Debug,Code and memory,Another memory window,,view-memory-new,,"Open another memory window, of its own","Up to 8 of them, each with its own address, paging and options",act,,
 Debug,Code and memory,Screen memory,,view-screen,,"Open the video RAM as the CRTC and the Gate Array show it (or from an address, width, mode given)",,act,Emu+7,
 Debug,Code and memory,,,,,,,sep,,
-Debug,Code and memory,Assembler,,view-assembler,,"Open the assembler: a source typed or read from a file, assembled by basm, rasm, sjasmplus, vasm... into the machine's memory, started or not, its symbols given to the debugger","basm is in bemu; the others are downloaded the first time they are used",act,Emu+E,
-Debug,Code and memory,Build,,view-build,,"Open the build window: a bndbuild project edited, its targets built, what they make opened in the machine","bndbuild, or cpclib-lsp, of the PATH if there is one; else bemu's own",act,Emu+Shift+E,
 Debug,Code and memory,Find and blocks,,view-find,,"Open the search of the memory: bytes, words, texts, looked for through any paging; and the block of memory to fill, copy, compare, load, save",,act,Emu+F,
 Debug,Code and memory,Watch,,view-watch,,"Open the watch window: addresses, symbols and expressions (HL, peek(HL), deek(&BE00)+1) with their values, lit when they change; stop when one changes",,act,Emu+5,
 Debug,Code and memory,Access map and profile,,view-profile,,"Open the access map and the profile: the addresses run, read and written, the routines called with their time and their callers",,act,Emu+0,
@@ -380,6 +434,11 @@ Audio,Mute,,,audio-mute-toggle,,Silence the sound,Checkable,tog,,host.mute
 Audio,Volume,Up,,audio-volume-up,,Louder,,act,,
 Audio,Volume,Down,,audio-volume-down,,Quieter,,act,,
 Audio,Volume,Set…,,audio-volume-set,,Volume 0-100 %,,inp,,host.volume
+Audio,Heard,Channel A,,audio-channel-a-toggle,,"Hear channel A of the sound chip, or not: the program plays it all the same",Checkable; checked by default. Not kept,tog,,
+Audio,Heard,Channel B,,audio-channel-b-toggle,,"Hear channel B of the sound chip, or not",Checkable; checked by default. Not kept,tog,,
+Audio,Heard,Channel C,,audio-channel-c-toggle,,"Hear channel C of the sound chip, or not",Checkable; checked by default. Not kept,tog,,
+Audio,Heard,Cards and tape,,audio-extra-toggle,,"Hear the sound cards and the tape, or not",Checkable; checked by default. Not kept,tog,,
+Audio,Sound window,,,view-sound,,"Open the sound: the waveform of each channel, its note, whether it is heard; one alone with a click",,act,,
 Audio,,,,,,,,sep,,
 Audio,Save WAV,,,wav-start,wav-stop,Record the sound in a WAV file (asks the file),Checkable: selected when running; another click stops the capture. The sound of full speed is not kept,ss,,
 Audio,Save YM,,,ym-start,ym-stop,Record the AY registers (once a frame) in a YM6 file,Checkable: selected when running; another click stops the capture,ss,,
@@ -404,6 +463,7 @@ Video,Monitor,Brightness…,,video-brightness-set,,"Everything brighter or darke
 Video,Monitor,H-hold…,,video-hhold-set,,"Monitor H-hold knob, -100 to 100 (0: steady): the picture slides sideways, and tears near the ends",Slider / asks the value,inp,,hHold
 Video,Monitor,V-hold…,,video-vhold-set,,"Monitor V-hold knob, -100 to 100 (0: steady): the picture rolls below about -60 and above about 60",Slider / asks the value,inp,,vHold
 Video,Overlay,Show CRTC / Gate Array writes,,overlay-toggle,,Draw where the CPU wrote to the CRTC / GA (screen and screenshots),Checkable. Also in the Video menu? Keep it here: it is a debug aid,tog,Emu+F6,host.overlay
+Video,Overlay,Show the keys pressed,,keys-shown-toggle,,"Draw the keys of the CPC being pressed in a corner of its picture (screen, screenshots and videos)",Checkable,tog,,host.showKeys
 Video,GPU acceleration,,,video-crt-gpu-toggle,,"Make the CRT picture with the GPU (checked) or on the CPU (unchecked: slower, the same picture on every machine); the status bar says which one draws it; a web page has no CPU renderer and shows the raw picture instead",Checkable; on by default; hidden if the build lacks the feature; the CPU rendering needs a build with CubeCL's CPU backend (else the GPU keeps drawing),tog,,host.gpu*
 Video,Skip frames when too slow,,,video-frame-skip-toggle,,"A machine too slow for real time makes the picture of some frames only (at most two in a row), so that the program keeps its speed","Checkable; off by default: every picture is made, however slow (what a video recording wants). The window and a web page apply it; a video, WAV or YM recording, the debugger and a CSL script always see every frame; the sound and the program are the same either way",tog,,frameSkip
 Video,,,,,,,,sep,,
@@ -436,10 +496,13 @@ Tools,Disc tools,Convert disc image…,,tools-disc-convert,,Convert a DSK to HFE
 ,,,,build-project-save,,Save the Build window's project to a file,No menu item: a button of the window; asks the file,inp,,
 ,,,,build-target,,"Build a target of the Build window's project, the sources being edited saved first",No menu item: a button of the window; asks the target,inp,,
 ,,,,build-target-open,,"Build a target, then open the file it makes: a disc, a snapshot, a cartridge, an AMSDOS file...",No menu item: a button of the window; asks the target,inp,,
+,,,,csl-open,,Open a script in the CSL script window,No menu item: a button of the window; asks the file,inp,,
+,,,,csl-save,,Save the CSL script window's script to a file,No menu item: a button of the window; asks the file,inp,,
 ,,,,assembler-language-server,,"Choose the cpclib-lsp program that colours the Assembler window's source and says basm's errors while it is typed","No menu item: a button of the window; without a choice, the one of the PATH",inp,,
 ,,,,screen-save-picture,,"Save what the Screen memory window shows (its selection, or all of it) as a PNG",No menu item: a button of the window; asks the file,inp,,
 ,,,,screen-save-bytes,,"Save the bytes the Screen memory window shows (its selection, or all of it), line by line",No menu item: a button of the window; asks the file,inp,,
 ,,,,file-write,,Write the bytes a window gives to a file,For the interface: the bytes are its argument,inp,,
+,,,,basic-put,,"Put a BASIC listing in memory, not run; BASIC must be at its prompt",No menu item: the BASIC program window,inp,,
 ,,,,program-put,,"Put an AMSDOS binary in memory at its address, whatever the machine is doing","No menu item: the Assembler window's Assemble; File > Load file waits for the firmware",inp,,
 ,,,,program-start,,"Put an AMSDOS binary in memory and start it, once the firmware waits for a key",No menu item: the Assembler window's Run,inp,,
 ,,,,compare-file-b,,"Compare a snapshot as B in the Compare states window",No menu item: the B side of the Compare states window; asks the file,inp,,

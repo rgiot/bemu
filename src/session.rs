@@ -21,6 +21,7 @@ use bemu::frame::ScriptStep;
 use bemu::input::{HostInput, HostKey, HostKeyboard, KeyboardMapping};
 use bemu::monitor::AnyMonitor;
 use bemu::motherboard::{Motherboard, MotherboardBuilder};
+use bemu::keys_shown::KeysShown;
 use bemu::overlay::Overlay;
 
 use crate::cli::{Args, FrontendKind};
@@ -56,6 +57,19 @@ fn window_monitor(exact: bool, settings: &HostSettings) -> Box<dyn AnyMonitor> {
             viewing_monitor(settings.display, settings.black_level, (settings.hhold, settings.vhold));
         monitor.set_brightness(settings.brightness);
         monitor
+    }
+}
+
+/// The frame whose emulation started at `emulation_starts`, `last_turn` after the one before.
+fn frame_time(
+    emulation_starts: std::time::Instant,
+    last_turn: std::time::Duration,
+    seen: bool,
+) -> bemu::commands::FrameTime {
+    bemu::commands::FrameTime {
+        emulation_ms: emulation_starts.elapsed().as_secs_f32() * 1e3,
+        turn_ms: last_turn.as_secs_f32() * 1e3,
+        seen,
     }
 }
 
@@ -238,6 +252,7 @@ struct Window {
     series: Option<Series>,
     host_keyboard: HostKeyboard,
     overlay: Option<Overlay>,
+    keys_shown: Option<KeysShown>,
     monitor: Box<dyn AnyMonitor>,
     /// The settings applied, to apply what the commands changed.
     applied: HostSettings,
@@ -479,6 +494,8 @@ impl Window {
 
     /// The machine of a script that ends goes on as the window's.
     fn adopt(&mut self, mut runner: CslRunner, core: &mut Core) {
+        // (the machine it takes the place of may have stopped with its drive's motor on)
+        core.motherboard.save_modified_discs();
         *core.motherboard = bemu::frame::end_script(&mut runner);
         self.monitor = window_monitor(self.exact_monitor, &core.settings);
     }
@@ -625,6 +642,9 @@ impl Window {
         if wanted.overlay != applied.overlay {
             self.overlay = wanted.overlay.then(Overlay::default);
             core.motherboard.watch_io_writes(wanted.overlay);
+        }
+        if wanted.keys_shown != applied.keys_shown {
+            self.keys_shown = wanted.keys_shown.then(KeysShown::default);
         }
         self.host_keyboard.set_chosen(&wanted.chosen_keys);
         if wanted.keyboard != applied.keyboard {
@@ -829,6 +849,7 @@ fn settings_of(args: &Args, sound: bool) -> HostSettings {
         crt_gpu: args.gpu,
         crt_renderer: String::new(),
         overlay: args.overlay,
+        keys_shown: args.show_keys,
         keyboard: args.keyboard,
         host_layout: args.host_keyboard_layout,
         muted: !sound,
@@ -853,6 +874,11 @@ fn settings_of(args: &Args, sound: bool) -> HostSettings {
     devices.c4cpc = args.c4cpc.as_ref().map(PathBuf::from);
     devices.c4cpc_switches = args.c4cpc_switches;
     devices.picogx = args.picogx.as_ref().map(PathBuf::from);
+    devices.gotek = [&args.gotek, &args.gotek_b].map(|key| key.as_ref().map(PathBuf::from));
+    devices.xmem = args.xmem.as_ref().map(PathBuf::from);
+    let switch = |name: &str| args.xmem_switches.iter().any(|switch| switch == name);
+    (devices.xmem_boot, devices.xmem_free, devices.xmem_hidden) = (switch("boot"), switch("free"), switch("hidden"));
+    devices.xmass = args.xmass.as_ref().map(PathBuf::from);
     devices.nova = args.nova.as_ref().map(PathBuf::from);
     devices.dmp2000_prefix = args.dmp2000.clone();
     devices.booster_uart = args.booster_uart.clone();
@@ -952,6 +978,7 @@ pub fn run_window(
         series: None,
         host_keyboard: HostKeyboard::new(args.keyboard),
         overlay: args.overlay.then(Overlay::default),
+        keys_shown: args.show_keys.then(KeysShown::default),
         monitor,
         applied: core.settings.clone(),
         last_frame: None,
@@ -1061,8 +1088,14 @@ pub fn run_window(
         let mut input = window.window.poll_input();
         if window.window.pointer_captured() != pointer_captured {
             pointer_captured = !pointer_captured;
+            #[cfg(feature = "gui")]
+            if let Some(gui) = &mut window.gui {
+                gui.set_pointer_captured(pointer_captured);
+            }
             if pointer_captured {
                 window.notify("mouse: captured for the CPC's mouse, Ctrl+Alt gives it back".into(), false);
+            } else {
+                window.notify("mouse: given back; a click on the CPC's screen captures it again".into(), false);
             }
         }
         let keyboard_taken = window.interface(&core, &mut bus);
@@ -1201,6 +1234,10 @@ pub fn run_window(
 
         core.debugger
             .poll_with(core.motherboard, Some(&*window.monitor));
+        bemu::commands::forget_changed_discs(&mut core);
+        for notice in core.motherboard.take_notices() {
+            window.notify(notice, true);
+        }
         // Debug > Step back: the machine run again from its checkpoint, drawn on the monitor
         bemu::frame::step_back(&mut core.debugger, core.motherboard, &mut *window.monitor);
         // the screen as it was at the time gone to: the replay's last whole frame, not the one
@@ -1294,6 +1331,7 @@ pub fn run_window(
             && window.recorder.is_none()
             && window.series.is_none()
             && window.overlay.is_none()
+            && window.keys_shown.is_none()
             && !core.debugger.is_active()
             && bemu::frame::can_run_unseen(core.motherboard)
             && behind
@@ -1310,6 +1348,7 @@ pub fn run_window(
         if skipped {
             auto_precision.frame(emulation_starts.elapsed().as_secs_f64() * 1e3, behind);
             core.settings.pictures_skipped += 1;
+            core.settings.frame_times.push(frame_time(emulation_starts, last_turn, false));
             let samples = core.motherboard_mut().take_audio_samples();
             export_samples(core.motherboard_mut(), &samples);
             window.play(&core.settings, &samples);
@@ -1343,8 +1382,14 @@ pub fn run_window(
         let Some(mut frame) = frame else {
             continue; // paused mid-frame, or the script's frame not over
         };
+        core.settings.frame_times.push(frame_time(emulation_starts, last_turn, true));
         if let Some(overlay) = &mut window.overlay {
             overlay.draw_and_clear(&mut frame);
+        }
+        if let Some(keys) = &mut window.keys_shown {
+            let mb = CommandTarget::motherboard(&core);
+            keys.frame(mb.keyboard());
+            keys.draw(&mut frame, mb.keyboard_layout());
         }
         match &mut window.last_frame {
             Some(last) if last.dimensions() == frame.dimensions() => last.copy_from_slice(&frame),

@@ -75,6 +75,17 @@ impl JoystickState {
 pub struct Joysticks {
     pub joy0: JoystickState,
     pub joy1: JoystickState,
+    /// The third and the fourth of the host; for the CPC, those of a MultiPlay's ports A and B.
+    pub more: [JoystickState; 2],
+}
+
+impl JoystickState {
+    /// What this one or `other` holds, both on the same port.
+    pub fn or(self, other: Self) -> Self {
+        let axis = |own: i8, other: i8| if own == 0 { other } else { own };
+        let fire = [0, 1, 2].map(|button| self.fire[button] || other.fire[button]);
+        Self { x: axis(self.x, other.x), y: axis(self.y, other.y), fire }
+    }
 }
 
 impl Joysticks {

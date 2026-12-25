@@ -16,6 +16,12 @@ pub mod webp;
 pub mod sound_export;
 pub mod shakerland;
 pub mod session_store;
+#[cfg(any(feature = "os-symbos", feature = "os-futureos", feature = "os-impdos"))]
+mod downloads;
+#[cfg(feature = "os-impdos")]
+pub mod impdos;
+#[cfg(feature = "os-futureos")]
+pub mod futureos;
 #[cfg(feature = "os-symbos")]
 pub mod symbos;
 #[cfg(all(feature = "music", not(target_arch = "wasm32")))]
@@ -31,6 +37,7 @@ pub mod language_server;
 #[cfg(all(feature = "bndbuild", not(target_arch = "wasm32")))]
 mod tool_output;
 pub mod input_log;
+pub mod source_map;
 pub mod memory_search;
 pub mod pokes;
 pub mod states;

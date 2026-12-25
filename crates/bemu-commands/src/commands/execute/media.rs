@@ -11,20 +11,13 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
     let id = command.id;
     match id {
         "drives-swap" => {
-            let mb = target.motherboard_mut();
-            let a = mb.fdc().image(FdcDrive::A).cloned();
-            let b = mb.fdc().image(FdcDrive::B).cloned();
-            mb.fdc_mut().insert_image(FdcDrive::A, b);
-            mb.fdc_mut().insert_image(FdcDrive::B, a);
+            if target.motherboard().fdc().device_names().next().is_some() {
+                return Err(CommandError::Unavailable("the discs of the Gotek stay on its key".into()));
+            }
+            target.motherboard_mut().swap_discs();
             if let Some(settings) = target.settings_mut() {
                 settings.media.discs.swap(0, 1);
-                let discs = settings.media.discs.clone();
-                let write_back = settings.save_discs;
-                let mb = target.motherboard_mut();
-                if write_back {
-                    mb.set_disc_file(FdcDrive::A, discs[0].clone());
-                    mb.set_disc_file(FdcDrive::B, discs[1].clone());
-                }
+                settings.media.archive_discs.swap(0, 1);
             }
             said("discs A and B swapped")
         }
@@ -38,9 +31,9 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             done()
         }
         "tape-insert" => {
-            let arg = arg!(command, "Insert a tape", ArgKind::OpenFile(TAPE_FILES));
+            let arg = arg!(command, "Insert a tape", ArgKind::OpenFile(bemu_media::tape::EXTENSIONS));
             let (name, bytes) = arg.bytes()?;
-            let tape = bemu_media::tape::Tape::from_cdt(&bytes).map_err(failed)?;
+            let tape = bemu_media::tape::Tape::from_bytes(&bytes).map_err(failed)?;
             target.motherboard_mut().insert_tape(Some(tape));
             let autorun = target.settings().is_some_and(|s| s.autorun);
             // a file of the host: a page's files are given as bytes, named only
@@ -154,7 +147,7 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             let arg = arg!(
                 command,
                 "Insert a cartridge",
-                ArgKind::OpenFile(&["cpr", "zip"])
+                ArgKind::OpenFile(&["cpr", "xpr", "zip"])
             );
             let (name, data) = arg.bytes()?;
             insert_cartridge(target, &name, &data, false)
@@ -209,6 +202,14 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             let arg = arg!(command, "Save the source", ArgKind::SaveFile(SOURCES, "source.asm"));
             save_from(target, View::Assembler, "assembler-save", &arg)
         }
+        "csl-open" => {
+            let arg = arg!(command, "A CSL script to edit", ArgKind::OpenFile(&["csl"]));
+            open_source(target, View::Script, arg)
+        }
+        "csl-save" => {
+            let arg = arg!(command, "Save the script", ArgKind::SaveFile(&["csl"], "script.csl"));
+            save_from(target, View::Script, "csl-save", &arg)
+        }
         "assembler-language-server" => {
             let arg = arg!(command, "The cpclib-lsp program", ArgKind::OpenFile(&[]));
             host(target, HostRequest::LanguageServer(arg.path()?))
@@ -254,8 +255,19 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             let (name, bytes) = arg.bytes()?;
             let breakpoints = bemu_snapshot::snapshot::load_sna_bytes(target.motherboard_mut(), &bytes)
                 .map_err(failed)?;
+            // its sources: beside it, or where the window that shows one finds it
+            let folder = match &arg {
+                Arg::Path(path) => path.parent().map(std::path::Path::to_owned),
+                Arg::Text(path) => std::path::Path::new(path).parent().map(std::path::Path::to_owned),
+                _ => None,
+            };
+            let lines = match folder {
+                Some(folder) => breakpoints.lines.found_in(&folder),
+                None => breakpoints.lines,
+            };
             if let Some((debugger, mb)) = target.debugger_and_motherboard() {
                 debugger.add_symbols(&breakpoints.symbols);
+                debugger.set_source_lines(lines);
                 for breakpoint in &breakpoints.exec {
                     debugger.add_exec_breakpoint(breakpoint.address, mb);
                 }
@@ -270,7 +282,8 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
         }
         "snapshot-save" | "snapshot-update" | "snapshot-quick-save" => {
             let version = target.settings().map_or(3, |s| s.snapshot_version);
-            let bytes = bemu_snapshot::snapshot::save_sna_bytes_version(target.motherboard(), version)
+            let lines = target.debugger().map(|debugger| &**debugger.source_lines());
+            let bytes = bemu_snapshot::snapshot::save_sna_bytes_of(target.motherboard(), version, lines)
                 .map_err(failed)?;
             let arg = match id {
                 "snapshot-save" => arg!(
@@ -486,6 +499,7 @@ pub(super) fn insert_cartridge(
     mb.restart();
     if let Some((debugger, mb)) = target.debugger_and_motherboard() {
         debugger.add_symbols(&breakpoints.symbols);
+        debugger.set_source_lines(breakpoints.lines);
         for breakpoint in &breakpoints.exec {
             debugger.add_exec_breakpoint(breakpoint.address, mb);
         }
@@ -575,9 +589,10 @@ pub(super) fn state(id: &str, cx: &StateCx) -> Option<CommandState> {
     let toggle = |on: bool| cx.toggle(on);
     let needs_settings = CommandState::enabled(has_settings);
     Some(match id {
-        "drives-swap" => {
-            CommandState::enabled(mb.fdc().has_disk(FdcDrive::A) || mb.fdc().has_disk(FdcDrive::B))
-        }
+        "drives-swap" => CommandState::enabled(
+            (mb.fdc().has_disk(FdcDrive::A) || mb.fdc().has_disk(FdcDrive::B))
+                && mb.fdc().device_names().next().is_none(),
+        ),
         "discs-save-automatically-toggle" => CommandState {
             enabled: has_settings && files,
             checked: settings.is_some_and(|s| s.save_discs),
@@ -646,7 +661,7 @@ pub(super) fn state(id: &str, cx: &StateCx) -> Option<CommandState> {
         ),
         "tools-disc-catalog" => CommandState::enabled(true),
         "tools-disc-convert" => CommandState::enabled(true),
-        "assembler-open" | "build-project-open" => CommandState::enabled(target.can(&HostRequest::OpenSource {
+        "assembler-open" | "build-project-open" | "csl-open" => CommandState::enabled(target.can(&HostRequest::OpenSource {
             view: View::Assembler,
             file: PathBuf::new(),
             text: String::new(),
@@ -659,7 +674,7 @@ pub(super) fn state(id: &str, cx: &StateCx) -> Option<CommandState> {
         "assembler-language-server" => {
             CommandState::enabled(target.can(&HostRequest::LanguageServer(PathBuf::new())))
         }
-        "assembler-save" | "build-project-save" | "screen-save-picture" | "screen-save-bytes" => {
+        "assembler-save" | "build-project-save" | "csl-save" | "screen-save-picture" | "screen-save-bytes" => {
             CommandState::enabled(target.can(&HostRequest::SaveFrom {
                 view: View::Screen,
                 id: "",

@@ -21,6 +21,12 @@ mod assembler;
 #[cfg(all(feature = "assembler", not(target_arch = "wasm32")))]
 mod build;
 #[cfg(all(feature = "assembler", not(target_arch = "wasm32")))]
+mod completion;
+#[cfg(all(feature = "assembler", not(target_arch = "wasm32")))]
+mod script;
+#[cfg(all(feature = "assembler", not(target_arch = "wasm32")))]
+mod basic_editor;
+#[cfg(all(feature = "assembler", not(target_arch = "wasm32")))]
 mod source_editor;
 mod compare;
 mod find;
@@ -29,9 +35,11 @@ mod catart;
 mod disc;
 mod dock;
 mod events;
+mod expansions;
 mod files;
 pub use files::{last_folder, set_last_folder};
 mod heat;
+mod keys;
 mod licences;
 mod listing;
 mod log;
@@ -48,11 +56,14 @@ mod paging;
 mod paint;
 mod palette;
 mod c4cpc;
+mod gotek;
+mod xmem;
 mod picogx;
-#[cfg(any(feature = "ext-c4cpc", feature = "ext-picogx"))]
+#[cfg(any(feature = "ext-c4cpc", feature = "ext-picogx", feature = "ext-gotek"))]
 mod card_browser;
 mod multiface;
 mod playcity;
+mod performance;
 mod printer;
 mod pokes;
 mod profile;
@@ -60,6 +71,7 @@ mod prompt;
 mod psg;
 mod screen;
 mod shortcuts;
+mod sound;
 #[cfg(not(target_arch = "wasm32"))]
 mod states;
 mod theme;
@@ -639,10 +651,10 @@ impl Gui {
             #[cfg(all(feature = "assembler", not(target_arch = "wasm32")))]
             HostRequest::OpenSource { view, file, text, line } => {
                 self.open(ViewKey::of(*view));
-                if *view == View::Build {
-                    self.windows.build().set_file(file, text.clone(), *line);
-                } else {
-                    self.windows.assembler().set_file(file, text.clone(), *line);
+                match view {
+                    View::Build => self.windows.build().set_file(file, text.clone(), *line),
+                    View::Script => self.windows.script().set_file(file, text.clone(), *line),
+                    _ => self.windows.assembler().set_file(file, text.clone(), *line),
                 }
                 true
             }
@@ -663,6 +675,8 @@ impl Gui {
             HostRequest::LanguageServer(program) => {
                 self.windows.assembler().source.set_server(program);
                 self.windows.build().source.set_server(program);
+                self.windows.script().source.set_server(program);
+                self.windows.basic_editor().source.set_server(program);
                 self.windows.basic().colours.set_server(program);
                 true
             }
@@ -723,6 +737,12 @@ impl Gui {
         while self.toasts.len() > 4 {
             self.toasts.pop_front();
         }
+    }
+
+    /// Whether the host's pointer is captured for the CPC's mouse: the status bar says how to have it
+    /// back.
+    pub fn set_pointer_captured(&mut self, captured: bool) {
+        self.ctx.data_mut(|data| data.insert_temp(chips::pointer_captured_id(), captured));
     }
 
     /// Show a long task's progress over the picture (a bar), or nothing with `None`.

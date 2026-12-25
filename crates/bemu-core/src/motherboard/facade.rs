@@ -329,10 +329,19 @@ impl Motherboard {
             return;
         }
         let machine = std::mem::replace(self, Motherboard::Ga40010Crtc0(Board::default()));
-        *self = on_board!(machine, board => {
-            on_mount!(model, fit, M, W => mount::<M, W>(board.with_video::<W>(crtc_type)))
-                .expect("Fit::of gives the boards a model is made with")
-        });
+        on_board!(machine, board => self.take_board(board, model, fit, crtc_type));
+    }
+
+    /// The machine is on the board `fit` from now on, with what `board` has. A move is a function of
+    /// its own, straight to its place: unoptimised, one with all the pairs of boards took 8 MB of
+    /// stack for the copies of the machine, all there is on Linux.
+    fn take_board<V: VideoChips>(&mut self, board: Board<V>, model: CpcModel, fit: Fit, crtc_type: CrtcType) {
+        let mut board = Some(board);
+        on_mount!(model, fit, M, W => (|| {
+            let board = board.take().expect("one move").with_video::<W>(crtc_type);
+            *self = mount::<M, W>(board);
+        })())
+        .expect("Fit::of gives the boards a model is made with");
     }
 
     /// The chips of a `model` (the model it is, or becomes) with a CRTC of `crtc_type` and a
@@ -589,10 +598,18 @@ impl Motherboard {
             pub fn set_disc_file(&mut self, drive: FdcDrive, file: Option<String>);
             /// Save the discs the FDC wrote to, to their files (see [`Motherboard::set_disc_file`]).
             pub fn save_modified_discs(&mut self);
+            /// What the cards and the drives have for the user to know, once.
+            pub fn take_notices(&mut self) -> Vec<String>;
             /// The files saved since the last call (a watcher should not take them for outside changes).
             pub fn take_saved_disc_files(&mut self) -> Vec<String>;
             /// Put `image` in `drive` (None ejects), the disc there saved first if it was written to.
+            /// It has no file until [`Motherboard::set_disc_file`] gives it one.
             pub fn insert_disc(&mut self, drive: FdcDrive, image: Option<bemu_media::disc_image::DiscImage>);
+            /// The drives whose disc was changed since the last call: the names a host has for the
+            /// discs are those of others, unless it changed them itself (the debug server does too).
+            pub fn take_changed_discs(&mut self) -> [bool; 2];
+            /// The discs of the two drives change places, and the files they are saved in with them.
+            pub fn swap_discs(&mut self);
             /// Put `tape` in the cassette deck (rewound, PLAY down: it plays when the CPC starts the
             /// motor); `None` ejects it.
             pub fn insert_tape(&mut self, tape: Option<bemu_media::tape::Tape>);

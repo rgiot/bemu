@@ -26,6 +26,7 @@ use std::collections::BTreeMap;
 use bemu_base::chip::{Activable, Chip, PinsBuffer};
 use bemu_base::shortcut::Shortcuts;
 
+use crate::drive_port::{DriveDevice, LAST_CYLINDER};
 use bemu_media::disc_image::{flag, size_from_code, DiscImage, Sector, Track};
 use cpclib_disc::AnyDisc;
 
@@ -547,6 +548,10 @@ pub struct Fdc {
     /// Commands that reached their execution phase (sector transfers), wrapping: a drive light's flashes.
     executions: u32,
     drives: [Drive; NB_UNITS],
+    /// A drive with a processor of its own in place of A or B (a Gotek): the host's, not the
+    /// chips' state.
+    #[serde(skip)]
+    devices: [Option<Box<dyn DriveDevice>>; 2],
 
     /// Main status register.
     st: u8,
@@ -630,6 +635,7 @@ impl Default for Fdc {
             read_ready_at: 0,
             executions: 0,
             drives: Default::default(),
+            devices: [None, None],
             st: 0,
             st0: 0,
             st1: 0,
@@ -689,6 +695,7 @@ impl Fdc {
             drive.disc = mine.disc.take();
             drive.modified = mine.modified;
         }
+        saved.devices = std::mem::take(&mut self.devices);
         saved.config_changes = self.config_changes;
         saved.command_log = self.command_log.take();
         saved.recent = std::mem::take(&mut self.recent);
@@ -700,6 +707,14 @@ impl Fdc {
         for word in [&mut self.pins.0, &mut self.pins.1] {
             *word = (*word & !(FdcPin::MOTOR as u64)) | motor;
         }
+        // (the state is of another drive, maybe: what is in its place now is still there)
+        for (drive, device) in self.drives.iter_mut().zip(&self.devices) {
+            if device.is_some() {
+                drive.kind = DriveKind::Gotek;
+                drive.flipped = false;
+            }
+        }
+        self.tell_devices_their_cylinder();
     }
 
     pub fn reset(&mut self) {
@@ -722,6 +737,7 @@ impl Fdc {
             drive.track = 0;
             drive.cursor = 0;
         }
+        self.tell_devices_their_cylinder();
         self.go_to_command_phase();
     }
 
@@ -736,6 +752,19 @@ impl Fdc {
             drive.track = track;
             drive.cursor = cursor;
         }
+        self.tell_devices_their_cylinder();
+    }
+
+    /// The drives as a snapshot of another emulator's says them: no command under way, the motor on (at
+    /// its speed) or off, the head of drive A over `track`.
+    pub fn resume(&mut self, motor: bool, track: u8) {
+        self.reset_line();
+        self.drives[0].track = track.min(self.last_cylinder(0));
+        self.drives[0].cursor = 0;
+        self.tell_devices_their_cylinder();
+        self.set_motor(motor);
+        self.ready_at = self.now_us;
+        self.read_ready_at = self.now_us;
     }
 
     /// Start recording every command (and its result) from now on.
@@ -789,6 +818,7 @@ impl Fdc {
                 self.drives[unit].track = track;
                 self.drives[unit].cursor = 0;
                 self.pending_interrupt[unit] = Some(st0);
+                self.tell_device(unit, |device| device.head_moved(track));
                 // (D0B-D3B stay set after the seek: only SENSE INTERRUPT STATUS clears them, as on the user's real 6128, SEEKJIT2: no change of D0B in 0.7 s)
             } else {
                 i += 1;
@@ -892,6 +922,10 @@ impl Fdc {
     /// interrupt to the next Sense Interrupt Status.
     pub fn insert_image(&mut self, drive: FdcDrive, image: Option<DiscImage>) {
         let unit = drive.index();
+        self.store_device_disc(drive);
+        if let Some(device) = &mut self.devices[unit] {
+            device.disc_replaced();
+        }
         self.disc_swaps += 1;
         self.drives[unit].disc = image;
         self.drives[unit].flipped = false;
@@ -902,12 +936,149 @@ impl Fdc {
         self.pending_interrupt[unit] = Some(st0::IC_READY_CHANGED | unit as u8);
     }
 
+    /// The discs of the two drives change places, each modified as it was.
+    pub fn swap_discs(&mut self) {
+        let [a, b] = [FdcDrive::A, FdcDrive::B].map(|drive| {
+            let drive = &mut self.drives[drive.index()];
+            (drive.disc.take(), drive.modified)
+        });
+        for (drive, (disc, modified)) in [(FdcDrive::A, b), (FdcDrive::B, a)] {
+            self.insert_image(drive, disc);
+            self.drives[drive.index()].modified = modified;
+        }
+    }
+
     /// Make a drive a 3" or a 3.5" one.
+    /// (A Gotek with a key there is taken out for another kind.)
     pub fn set_drive_kind(&mut self, drive: FdcDrive, kind: DriveKind) {
+        if kind != DriveKind::Gotek {
+            self.unplug_device(drive);
+        }
         self.config_changes += 1;
         let unit = &mut self.drives[drive.index()];
         unit.kind = kind;
         unit.track = unit.track.min(kind.max_track());
+    }
+
+    /// Put `device` in place of `drive`, a Gotek from now on; what it shows takes the disc's place.
+    pub fn plug_device(&mut self, drive: FdcDrive, device: Box<dyn DriveDevice>) {
+        self.unplug_device(drive);
+        self.set_drive_kind(drive, DriveKind::Gotek);
+        // (the disc there, written maybe, is not the device's to keep)
+        self.insert_image(drive, None);
+        let unit = drive.index();
+        self.devices[unit] = Some(device);
+        let track = self.drives[unit].track;
+        self.tell_device(unit, |device| device.head_moved(track));
+    }
+
+    /// Take out the device in place of `drive`, its disc stored; an empty Gotek is left, or the
+    /// disc the host had put there.
+    pub fn unplug_device(&mut self, drive: FdcDrive) -> Option<Box<dyn DriveDevice>> {
+        if self.devices[drive.index()].as_ref()?.keeps_disc() {
+            self.insert_image(drive, None);
+        }
+        self.config_changes += 1;
+        let device = self.devices[drive.index()].take();
+        let track = &mut self.drives[drive.index()].track;
+        *track = (*track).min(DriveKind::Gotek.max_track());
+        device
+    }
+
+    /// The device in place of `drive`, if it is a `T`.
+    pub fn device<T: DriveDevice>(&self, drive: FdcDrive) -> Option<&T> {
+        self.devices[drive.index()].as_ref()?.as_any().downcast_ref()
+    }
+
+    /// Something of the host's done to the device in place of `drive`, if it is a `T` (a button
+    /// pressed). The disc it shows is stored first, and changed after if it chose another.
+    pub fn with_device<T: DriveDevice, R>(&mut self, drive: FdcDrive, act: impl FnOnce(&mut T) -> R) -> Option<R> {
+        self.device::<T>(drive)?;
+        self.config_changes += 1;
+        self.tell_device(drive.index(), |device| device.as_any_mut().downcast_mut().map(act))?
+    }
+
+    /// The names of the devices in place of drives.
+    pub fn device_names(&self) -> impl Iterator<Item = &'static str> + '_ {
+        self.devices.iter().flatten().map(|device| device.name())
+    }
+
+    /// What the devices in place of drives have for the user to know.
+    pub fn take_notices(&mut self) -> Vec<String> {
+        self.devices.iter_mut().flatten().filter_map(|device| device.take_notice()).collect()
+    }
+
+    /// The machine is switched on: the devices in place of drives too.
+    pub fn power_on_devices(&mut self) {
+        for unit in 0..self.devices.len() {
+            self.tell_device(unit, |device| device.power_on());
+        }
+    }
+
+    /// Whether the disc of `drive` is the one a device in its place gave.
+    pub fn keeps_device_disc(&self, drive: FdcDrive) -> bool {
+        self.devices[drive.index()].as_ref().is_some_and(|device| device.keeps_disc())
+    }
+
+    /// The disc of the device in place of `drive`, written by the FDC, kept where the device keeps
+    /// it. Whether the disc is such a device's.
+    pub fn store_device_disc(&mut self, drive: FdcDrive) -> bool {
+        let unit = drive.index();
+        let Some(device) = self.devices[unit].as_mut().filter(|device| device.keeps_disc()) else {
+            return false;
+        };
+        if let (true, Some(disc)) = (self.drives[unit].modified, &self.drives[unit].disc) {
+            // (one that cannot be is still modified: it is tried again)
+            self.drives[unit].modified = device.store(disc).is_err();
+        }
+        true
+    }
+
+    /// `tell` told to the device of `unit`, then what it changed taken: its disc, its cylinder.
+    fn tell_device<R>(&mut self, unit: usize, tell: impl FnOnce(&mut dyn DriveDevice) -> R) -> Option<R> {
+        self.devices.get(unit)?.as_ref()?;
+        self.store_device_disc(if unit == 0 { FdcDrive::A } else { FdcDrive::B });
+        let device = self.devices[unit].as_mut()?;
+        let told = tell(&mut **device);
+        if let Some(cylinder) = device.take_cylinder() {
+            self.drives[unit].track = cylinder;
+            device.head_moved(cylinder);
+        }
+        if let Some(disc) = device.take_change() {
+            let drive = &mut self.drives[unit];
+            drive.disc = disc;
+            drive.flipped = false;
+            drive.modified = false;
+            drive.cursor = 0;
+            drive.reads.clear();
+            self.disc_swaps += 1;
+        }
+        Some(told)
+    }
+
+    fn tell_devices_their_cylinder(&mut self) {
+        for unit in 0..self.devices.len() {
+            let track = self.drives[unit].track;
+            self.tell_device(unit, |device| device.head_moved(track));
+        }
+    }
+
+    /// The track a device makes itself under the head `head` of `unit`.
+    fn device_track(&self, unit: usize, head: u8) -> Option<&Track> {
+        self.devices.get(unit)?.as_ref()?.own_track(head)
+    }
+
+    /// The last cylinder the head of `unit` reaches.
+    fn last_cylinder(&self, unit: usize) -> u8 {
+        match self.devices.get(unit) {
+            Some(Some(_)) => LAST_CYLINDER,
+            _ => self.drives[unit].kind.max_track(),
+        }
+    }
+
+    /// Something is there for the head of `unit` to read.
+    fn has_medium(&self, unit: usize) -> bool {
+        self.drives[unit].disc.is_some() || matches!(self.devices.get(unit), Some(Some(device)) if device.ready())
     }
 
     pub fn drive_kind(&self, drive: FdcDrive) -> DriveKind {
@@ -1300,17 +1471,19 @@ impl Fdc {
         self.unit() as u8 | if self.head() != 0 { st0::HD } else { 0 }
     }
 
-    /// The drive is ready when it spins with a disc in it.
-    fn ready(&self, unit: usize) -> bool {
-        self.motor
-            && self.drives[unit].disc.is_some()
-            && (!self.timing || self.now_us >= self.read_ready_at)
+    /// The disc turns at its speed from `read_ready_at`, a little after the READY line: a command
+    /// given in between looks for an ID until then (the FDC, which only knows the line, does not
+    /// refuse it: FutureOS asks for one as soon as the drive says it is ready).
+    fn wait_for_speed(&mut self, unit: usize) {
+        if self.timing && self.ready_line(unit) {
+            self.t_cursor = self.t_cursor.max(self.read_ready_at);
+        }
     }
 
-    /// The drive's READY line (ST3's RY): up as the spindle reaches its speed.
+    /// The drive's READY line (ST3's RY, and the NR of ST0): up as the spindle reaches its speed.
     fn ready_line(&self, unit: usize) -> bool {
         self.motor
-            && self.drives[unit].disc.is_some()
+            && self.has_medium(unit)
             && (!self.timing || self.now_us >= self.ready_at)
     }
 
@@ -1323,7 +1496,7 @@ impl Fdc {
         let unit = self.unit();
         if self.timing {
             let from = self.drives[unit].track;
-            let to = target_track.min(self.drives[unit].kind.max_track());
+            let to = target_track.min(self.last_cylinder(unit));
             let steps = u64::from(from.abs_diff(to));
             // The READY line is tied high on a CPC: even without a disc the seek ends normally
             let st0 = st0::SE | unit as u8;
@@ -1339,9 +1512,10 @@ impl Fdc {
             self.go_to_command_phase();
             return;
         }
-        let drive = &mut self.drives[unit];
-        drive.track = target_track.min(drive.kind.max_track());
-        drive.cursor = 0;
+        let track = target_track.min(self.last_cylinder(unit));
+        self.drives[unit].track = track;
+        self.drives[unit].cursor = 0;
+        self.tell_device(unit, |device| device.head_moved(track));
 
         // The READY line is tied high on a CPC: even without a disc the seek ends normally
         let st0 = st0::SE | unit as u8;
@@ -1390,6 +1564,9 @@ impl Fdc {
     fn layout(&self, unit: usize, head: u8) -> Option<Layout> {
         let side = self.surface(unit, head);
         let drive = &self.drives[unit];
+        if let Some(track) = self.device_track(unit, head) {
+            return Some(Layout::of(track));
+        }
         let disc = drive.disc.as_ref()?;
         // a bitstream says where its sectors are; for a DSK they are laid out as Format Track would
         let mut layout = if let Some(timing) = disc.track_timing(side, drive.track) {
@@ -1439,6 +1616,9 @@ impl Fdc {
 
     /// The sectors of the track under `unit`'s head.
     fn sectors(&self, unit: usize, head: u8) -> &[Sector] {
+        if let Some(track) = self.device_track(unit, head) {
+            return &track.sectors;
+        }
         let side = self.surface(unit, head);
         let drive = &self.drives[unit];
         drive
@@ -1512,7 +1692,8 @@ impl Fdc {
         self.st2 = 0;
 
         let mut id = (self.drives[unit].track, head, 0u8, 0u8);
-        if !self.ready(unit) {
+        self.wait_for_speed(unit);
+        if !self.ready_line(unit) {
             self.st0 |= st0::IC_ABNORMAL | st0::NR;
         } else if !self.mfm() {
             // The discs held as DSK images are MFM: no FM address mark
@@ -1584,7 +1765,8 @@ impl Fdc {
             ..Transfer::default()
         };
 
-        if !self.ready(unit) {
+        self.wait_for_speed(unit);
+        if !self.ready_line(unit) {
             self.st0 |= st0::IC_ABNORMAL | st0::NR;
             self.finish_transfer();
             return;
@@ -1661,6 +1843,11 @@ impl Fdc {
         let key = (self.surface(unit, head), track, index);
         let copy = self.drives[unit].reads.get(&key).copied().unwrap_or(0);
         let filler = self.track_filler(unit, head);
+        if self.device_track(unit, head).is_some() {
+            if let Some(device) = &mut self.devices[unit] {
+                device.reading(index);
+            }
+        }
         let (recorded_st1, recorded_st2, data, id) = {
             let sector = &self.sectors(unit, head)[index];
             (
@@ -1849,6 +2036,12 @@ impl Fdc {
     /// Write Data / Write Deleted Data: put the received bytes in the
     /// sector (and its data mark).
     fn store_written_sector(&mut self, unit: usize, head: u8, index: usize) {
+        if self.device_track(unit, head).is_some() {
+            let data = std::mem::take(&mut self.exec_data);
+            self.tell_device(unit, |device| device.written(index, &data));
+            self.exec_data = data;
+            return;
+        }
         let deleted = self.current_cmd.wants_deleted_mark();
         let side = self.surface(unit, head);
         let drive = &mut self.drives[unit];
@@ -1884,13 +2077,7 @@ impl Fdc {
     /// Scan commands: compare the bytes the CPU sent with the sector. A byte
     /// of &FF from the CPU matches anything (datasheet).
     fn compare_scanned_sector(&mut self, unit: usize, head: u8, index: usize) {
-        let drive = &self.drives[unit];
-        let Some(sector) = drive
-            .disc
-            .as_ref()
-            .and_then(|disc| disc.track(head, drive.track))
-            .and_then(|track| track.sectors.get(index))
-        else {
+        let Some(sector) = self.sectors(unit, head).get(index) else {
             return;
         };
 
@@ -1953,7 +2140,8 @@ impl Fdc {
             ..Transfer::default()
         };
 
-        if !self.ready(unit) {
+        self.wait_for_speed(unit);
+        if !self.ready_line(unit) {
             self.st0 |= st0::IC_ABNORMAL | st0::NR;
             self.finish_transfer();
             return;
@@ -1998,9 +2186,11 @@ impl Fdc {
 
         let gap3 = self.command[FMT_GPL];
         let side = self.surface(unit, head);
+        // (a track a device makes is not formatted)
+        let own_track = self.device_track(unit, head).is_some();
         let drive = &mut self.drives[unit];
         let track_number = drive.track;
-        let formatted = drive.disc.as_mut().is_some_and(|disc| {
+        let formatted = !own_track && drive.disc.as_mut().is_some_and(|disc| {
             disc.set_track(
                 side,
                 track_number,

@@ -28,32 +28,36 @@
 ### Media
 
 - **Discs**: DSK, extended DSK and HFE (including protections and weak bits).
-- **Drives**: 3", 3.5" and Gotek.
-- **Cartridges** (CPR) and **snapshots** (SNA).
-- **Tapes** (CDT/TZX).
+- **Drives**: 3", 3.5" and Gotek (a USB key of disc images, a folder), for A and for B.
+- **Cartridges** (CPR, and XPR; over 512K too, with the slots of ACE-DL) and **snapshots** (SNA).
+- **Tapes** (CDT/TZX, or the sound of a cassette: WAV, VOC).
 - **AMSDOS files**: load or run a BASIC or binary file directly, or copy it onto a disc.
 - Open any of these straight from an archive. `--autorun` finds the program on the disc and starts it.
 
 ### Expansions
 
-- Albireo
+- Albireo, one or two (a USB key: a folder or a disc image; a USB mouse)
 - CPC Booster+
 - C4CPC and PicoGX (CPC+ flash cartridges, their SD card a folder)
+- X-MEM (512K of RAM, 32 ROMs in flash memory) and X-MASS (an IDE disc)
 - Dandanator Mini
 - Digiblaster
 - DMP2000 printer, which prints to PNG pages
 - Kempston mouse, AMX mouse, Gunstick (light gun)
 - M4 board, with Wi-Fi
 - Multiface II (its ROM not included)
-- Nova
+- MultiPlay (two more joysticks, or mice)
+- Nova, on this computer's time
 - PlayCity
 - Willy: OPL3 and General MIDI
 
 ### Operating systems
 
-Built into the executable:
+In one click each, with the cards of your choice (Machine > ROMs):
 
-- SymbOS
+- SymbOS, with its wallpaper and its applications: on an M4, an X-MASS, one or two Albireos (USB mouse), or a disc
+- FutureOS: with a Nova, a USB mouse, sound cards, or an M4 (downloaded from its author's site the first time)
+- impDOS, for the X-MASS: alone, with an Albireo, or with an M4 (downloaded in the same way)
 - UniDOS
 
 ### Applications
@@ -61,10 +65,11 @@ Built into the executable:
 Built into the executable:
 
 - Orgams, the assembler
+- The HxC manager, which chooses the discs of a Gotek
 
 ### For developers
 
-> bemu runs and debugs what your tools produce: [cpclib](https://github.com/cpcsdk/rust.cpclib)'s VS Code extension (cpclib-vscode), `bndbuild`, or any other cross-development workflow. For a quick change it also has an assembler window and runs `bndbuild` projects, both with the colours and the errors of cpclib-lsp.
+> bemu runs and debugs what your tools produce: [cpclib](https://github.com/cpcsdk/rust.cpclib)'s VS Code extension (cpclib-vscode), `bndbuild`, or any other cross-development workflow. For a quick change it also has an assembler window and runs `bndbuild` projects, both with the colours, the errors and the completion of cpclib-lsp.
 
 - **Debugger windows**: registers, disassembly with the cost of each instruction in NOPs, memory, watches, call stack, CRTC, Gate Array, PSG and FDC.
 - **A disc viewer** that draws each track and sector as the drive turns.
@@ -76,8 +81,9 @@ Built into the executable:
 - **The events of a frame**: every I/O access and interrupt on a plan of the frame.
 - **Memory tools**: find, fill, copy, compare, and a graphics explorer.
 - **A beam overlay** showing where on screen the CPU wrote to the CRTC and Gate Array.
+- **The pressed keys** written in a corner of the picture, for videos and tutorials.
 - **Edit, assemble, see**: `--watch` reloads your disc or snapshot when the file changes.
-- **Automation**: headless runs, CSL scripts, screenshots, and recording to video, WAV or YM.
+- **Automation**: headless runs, CSL scripts (written and played in a window too), screenshots, and recording to video, WAV or YM.
 
 ### Comfort
 
@@ -109,6 +115,7 @@ Every window can be docked beside the picture, and every shortcut chosen. Saved 
 |:---:|:---:|
 | <img src="doc/screenshots/ui/profile.webp" width="400"><br>*What runs, reads and writes in the 64K* | <img src="doc/screenshots/ui/profile-routines.webp" width="400"><br>*The time of each routine* |
 | <img src="doc/screenshots/ui/events.webp" width="400"><br>*Every I/O access and interrupt of a frame* | <img src="doc/screenshots/ui/beam.webp" width="400"><br>*Where the beam is* |
+| <img src="doc/screenshots/ui/performance.webp" width="400"><br>*The time of each frame on this computer* |  |
 
 </details>
 
@@ -125,7 +132,8 @@ Every window can be docked beside the picture, and every shortcut chosen. Saved 
 | | |
 |:---:|:---:|
 | <img src="doc/screenshots/ui/assembler.webp" width="400"><br>*The assembler, its colours and errors from cpclib-lsp* | <img src="doc/screenshots/ui/build.webp" width="400"><br>*A bndbuild project: its targets, built and run* |
-| <img src="doc/screenshots/ui/find.webp" width="400"><br>*Find, fill, copy, compare* | <img src="doc/screenshots/ui/screen.webp" width="400"><br>*The graphics explorer* |
+| <img src="doc/screenshots/ui/csl-script.webp" width="400"><br>*A CSL script, what may be typed proposed* | <img src="doc/screenshots/ui/find.webp" width="400"><br>*Find, fill, copy, compare* |
+| <img src="doc/screenshots/ui/screen.webp" width="400"><br>*The graphics explorer* | <img src="doc/screenshots/ui/basic-editor.webp" width="400"><br>*The BASIC program in memory, edited: a change on either side is made on the other* |
 
 </details>
 
@@ -137,6 +145,7 @@ Every window can be docked beside the picture, and every shortcut chosen. Saved 
 | <img src="doc/screenshots/ui/asic.webp" width="400"><br>*The ASIC of the CPC+* | <img src="doc/screenshots/ui/psg.webp" width="400"><br>*PSG* |
 | <img src="doc/screenshots/ui/ppi.webp" width="400"><br>*PPI and keyboard matrix* | <img src="doc/screenshots/ui/fdc.webp" width="400"><br>*The disc as the drive turns it* |
 | <img src="doc/screenshots/ui/memmap.webp" width="284"><br>*Memory map* | <img src="doc/screenshots/ui/playcity.webp" width="400"><br>*PlayCity* |
+| <img src="doc/screenshots/ui/sound.webp" width="400"><br>*The waveform of each channel, heard or not* |  |
 
 </details>
 
@@ -145,8 +154,17 @@ Every window can be docked beside the picture, and every shortcut chosen. Saved 
 | | |
 |:---:|:---:|
 | <img src="doc/screenshots/ui/disc.webp" width="400"><br>*The disc editor* | <img src="doc/screenshots/ui/media.webp" width="400"><br>*The media browser* |
-| <img src="doc/screenshots/ui/tape.webp" width="400"><br>*The tape deck* | <img src="doc/screenshots/ui/printer.webp" width="400"><br>*The printout as text* |
-| <img src="doc/screenshots/ui/printer-paper.webp" width="400"><br>*The printout on the DMP2000's paper* |  |
+| <img src="doc/screenshots/ui/tape.webp" width="400"><br>*The tape deck and its blocks* | <img src="doc/screenshots/ui/printer.webp" width="400"><br>*The printout as text* |
+| <img src="doc/screenshots/ui/printer-paper.webp" width="400"><br>*The printout on the DMP2000's paper* | <img src="doc/screenshots/ui/csl-log.webp" width="400"><br>*A CSL script played, its screenshots* |
+
+</details>
+
+<details><summary><b>Expansions</b></summary>
+
+| | |
+|:---:|:---:|
+| <img src="doc/screenshots/ui/expansions.webp" width="400"><br>*Every card, what it is doing, its settings* | <img src="doc/screenshots/ui/multiface.webp" width="300"><br>*The Multiface II's buttons* |
+| <img src="doc/screenshots/ui/c4cpc.webp" width="300"><br>*The C4CPC, its card and its switches* | <img src="doc/screenshots/ui/picogx.webp" width="300"><br>*The PicoGX and its card* |
 
 </details>
 
@@ -165,6 +183,7 @@ Every window can be docked beside the picture, and every shortcut chosen. Saved 
 |:---:|:---:|
 | <img src="doc/screenshots/ui/states.webp" width="400"><br>*Saved states* | <img src="doc/screenshots/ui/pokes.webp" width="400"><br>*Pokes, and their finder* |
 | <img src="doc/screenshots/ui/keyboard-view.webp" width="400"><br>*The CPC's keyboard* | <img src="doc/screenshots/ui/joystick-simulated-window.webp" width="400"><br>*A joystick for the mouse* |
+| <img src="doc/screenshots/ui/keys.webp" width="400"><br>*What each key of the host presses* | <img src="doc/screenshots/ui/palette.webp" width="400"><br>*Every command, by its name* |
 | <img src="doc/screenshots/ui/machine.webp" width="400"><br>*Machine settings* | <img src="doc/screenshots/ui/machine-roms.webp" width="400"><br>*The ROM of each slot* |
 | <img src="doc/screenshots/ui/preferences.webp" width="340"><br>*Preferences* | <img src="doc/screenshots/ui/help-shortcuts.webp" width="400"><br>*Every shortcut can be changed* |
 | <img src="doc/screenshots/ui/log.webp" width="400"><br>*Messages, and a line for commands* | <img src="doc/screenshots/ui/help-licences.webp" width="400"><br>*Licences* |

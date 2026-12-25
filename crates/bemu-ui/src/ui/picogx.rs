@@ -50,9 +50,11 @@ fn cartridge_ui(ui: &mut egui::Ui, picogx: &bemu_ext_picogx::picogx::PicoGx, bus
     ui.separator();
     let browser = Browser {
         card: picogx.card(),
+        list: &|folder| bemu_media::card_folder::list(&bemu_media::card_folder::path_of(picogx.card(), folder)),
         home: "/".to_owned(),
         started,
         cartridges: bemu_ext_picogx::picogx::CARTRIDGES,
+        does: "Start this cartridge",
     };
     if let Some(cartridge) = browser.show(ui) {
         if let Ok(command) = Command::with_arg("picogx-start", Arg::Text(cartridge)) {

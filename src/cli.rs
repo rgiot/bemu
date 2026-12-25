@@ -91,6 +91,11 @@ pub struct Args {
     #[arg(long, help_heading = MACHINE)]
     pub orgams: bool,
 
+    /// The HxC manager (|HXC): its ROM, in slot 9 (5 on a 464), unless --rom put one there. It
+    /// chooses the discs of a Gotek's USB key.
+    #[arg(long, help_heading = MACHINE)]
+    pub hxc: bool,
+
     /// Lists the ROMs embedded in the executable.
     #[arg(long, help_heading = MACHINE)]
     list_roms: bool,
@@ -101,7 +106,7 @@ pub struct Args {
     #[arg(long = "dsk", value_name = "PATH", help_heading = MEDIA)]
     pub dsk_a: Option<String>,
 
-    /// A CPC+ cartridge: a .cpr, a zip archive (its first .cpr) or `archive.zip#name.cpr`,
+    /// A CPC+ cartridge: a .cpr or an .xpr, a zip archive (its first .cpr) or `archive.zip#name.cpr`,
     /// instead of the system cartridge (firmware, BASIC, AMSDOS). The machine is a 6128+ unless
     /// --model names another CPC+.
     #[arg(long, value_name = "PATH", help_heading = MEDIA)]
@@ -126,7 +131,7 @@ pub struct Args {
     #[arg(long, value_name = "3|3.5", default_value = "3", help_heading = MEDIA)]
     pub drive_b: bemu::fdc::DriveKind,
 
-    /// A tape (CDT/TZX) in the cassette deck, PLAY down: it plays when the CPC starts the motor
+    /// A tape (CDT/TZX, or a recording of a cassette, WAV/VOC) in the cassette deck, PLAY down: it plays when the CPC starts the motor
     /// (RUN" on a 464, |TAPE first on a 664/6128).
     #[arg(long, value_name = "PATH", help_heading = MEDIA)]
     pub cdt: Option<String>,
@@ -340,6 +345,11 @@ pub struct Args {
     #[arg(long, help_heading = DISPLAY)]
     pub overlay: bool,
 
+    /// Shows the keys of the CPC being pressed in a corner of its picture, on the screenshots and the
+    /// videos too.
+    #[arg(long, help_heading = DISPLAY)]
+    pub show_keys: bool,
+
     /// The window without its menu bar (Tools > Show menu bar, or the command palette,
     /// right Alt+P, shows it again).
     #[arg(long, help_heading = DISPLAY)]
@@ -354,6 +364,11 @@ pub struct Args {
     /// host's mouse over the CPC's screen.
     #[arg(long, help_heading = EXPANSIONS)]
     pub kempston_mouse: bool,
+
+    /// A MultiPlay (&F990 to &F995): two more ports, for the third and the fourth joysticks of the
+    /// host, or for its mouse: --multiplay joystick,mouse (SymbOS takes one in the port B).
+    #[arg(long, value_name = "A,B", num_args = 0..=1, default_missing_value = "joystick,joystick", value_parser = parse_multiplay, help_heading = EXPANSIONS)]
+    pub multiplay: Option<[bool; 2]>,
 
     /// An AMX mouse on the joystick port, in place of joystick 1 (matrix line 9), moved by the
     /// host's mouse over the CPC's screen.
@@ -421,6 +436,11 @@ pub struct Args {
     #[arg(long, value_name = "DIR|IMAGE", help_heading = EXPANSIONS)]
     pub albireo: Option<String>,
 
+    /// A mouse in the USB port of an Albireo at &FE80, moved by the host's (SymbOS uses it); the key
+    /// of --albireo is then on a second one, at &FE40.
+    #[arg(long, help_heading = EXPANSIONS)]
+    pub albireo_mouse: bool,
+
     /// Romantic Robot's Multiface II: with the ROM bemu comes with, or FILE.rom (a dump of its 8K
     /// program). Its buttons: Machine > Expansions > Multiface II > Window (Stop: right Alt+Shift+F8).
     #[arg(long, value_name = "FILE.rom", num_args = 0..=1, default_missing_value = "", help_heading = EXPANSIONS)]
@@ -429,6 +449,21 @@ pub struct Args {
     /// A Nova (32K NVRAM, a clock), the NVRAM kept in the file.
     #[arg(long, value_name = "FILE", help_heading = EXPANSIONS)]
     pub nova: Option<String>,
+
+    /// An X-MEM (512K of RAM, 32 ROMs in 512K of flash memory), the flash kept in the file, which is
+    /// made when it is first written.
+    #[arg(long, value_name = "FILE", help_heading = EXPANSIONS)]
+    pub xmem: Option<String>,
+
+    /// The X-MEM's switches (comma separated): boot (its firmware and BASIC in place of the
+    /// machine's), free (its flash can be written), hidden (its ROMs are not seen).
+    #[arg(long, value_name = "SWITCHES", requires = "xmem", value_delimiter = ',', value_parser = ["boot", "free", "hidden"], help_heading = EXPANSIONS)]
+    pub xmem_switches: Vec<String>,
+
+    /// An X-MASS (an IDE disc of 512 MB at &FD06-&FD0F), its disc in the file, which grows as it is
+    /// written.
+    #[arg(long, value_name = "FILE", help_heading = EXPANSIONS)]
+    pub xmass: Option<String>,
 
     /// A CPC Booster+ at &FF00-&FF27: a UART, two PWM channels (stereo sound), a 2 channels ADC,
     /// 512 bytes of EEPROM, 16K of program memory, a 5 bits TTL port, a multiplier, a keyboard
@@ -492,6 +527,15 @@ pub struct Args {
     #[arg(long, value_name = "FOLDER", conflicts_with_all = ["cart", "c4cpc"], help_heading = EXPANSIONS)]
     pub picogx: Option<String>,
 
+    /// Drive A is a Gotek with the HxC firmware: KEY is its USB key, a folder with the disc images or
+    /// the image of a FAT disc (see --hxc to choose them from the CPC). A --dsk is left out.
+    #[arg(long, value_name = "KEY", help_heading = EXPANSIONS)]
+    pub gotek: Option<String>,
+
+    /// The same for drive B; --dsk-b is left out.
+    #[arg(long, value_name = "KEY", help_heading = EXPANSIONS)]
+    pub gotek_b: Option<String>,
+
     /// A CPC Dandanator Mini (512K of flash: its romset boots in place of the firmware). Its USB
     /// serial port is not emulated.
     #[arg(long, value_name = "ROMSET", help_heading = EXPANSIONS)]
@@ -516,6 +560,7 @@ const PREFERENCES: &[(&str, &str)] = &[
     ("vhold", "vHold"),
     ("gpu", "gpu"),
     ("overlay", "overlay"),
+    ("show_keys", "showKeys"),
     ("no_menu", "menuBar"),
     ("keyboard", "keyboard"),
     ("host_keyboard_layout", "hostLayout"),
@@ -612,6 +657,20 @@ impl Args {
         self.debug_server || self.debug_paused || self.debug_port.is_some()
     }
 
+    /// The discs named for the drives that are a Gotek, left out: it shows those of its key.
+    fn take_discs_of_goteks(&mut self) -> Vec<String> {
+        let drives = [(&self.gotek, &mut self.dsk_a), (&self.gotek_b, &mut self.dsk_b)];
+        drives.into_iter().filter(|(key, _)| key.is_some()).filter_map(|(_, disc)| disc.take()).collect()
+    }
+
+    /// What --hxc plugs.
+    fn fit_hxc(&mut self) {
+        let slot = bemu::roms::hxc_slot(self.model);
+        if !self.roms.iter().any(|(fitted, _)| *fitted == slot) {
+            self.roms.push((slot, bemu::roms::HXC_ROM.to_owned()));
+        }
+    }
+
     /// What --orgams plugs: its ROMs where it expects them, the RAM it uses.
     fn fit_orgams(&mut self) {
         const ORGAMS_ROMS: [(u8, &str); 5] = [
@@ -680,7 +739,26 @@ pub fn parse_args() -> Args {
         // a cartridge needs a CPC+
         args.model = CpcModel::Cpc6128Plus;
     }
+    if args.hxc {
+        args.fit_hxc();
+    }
+    for disc in args.take_discs_of_goteks() {
+        eprintln!("{disc}: left out, its drive is a Gotek");
+    }
     args
+}
+
+/// The ports of a MultiPlay that have a mouse.
+fn parse_multiplay(value: &str) -> Result<[bool; 2], String> {
+    let port = |name: &str| match name {
+        "joystick" => Some(false),
+        "mouse" => Some(true),
+        _ => None,
+    };
+    value
+        .split_once(',')
+        .and_then(|(a, b)| Some([port(a)?, port(b)?]))
+        .ok_or_else(|| "joystick or mouse for each port: joystick,mouse".to_owned())
 }
 
 fn parse_slot(value: &str) -> Result<u8, String> {
@@ -815,6 +893,27 @@ mod tests {
         assert_eq!(args.willy_opl3().as_deref(), Some("&FEBC"));
         assert!(Args::try_parse_from(["bemu", "--ddi", "--no-disc"]).is_err());
         assert!(Args::try_parse_from(["bemu", "--ram", "100"]).is_err());
+    }
+
+    /// The Gotek shows its own discs: the one named for its drive would lend its file to them.
+    #[test]
+    fn a_disc_does_not_go_in_a_drive_that_is_a_gotek() {
+        let line = ["bemu", "--dsk", "a.dsk", "--dsk-b", "b.dsk", "--gotek-b", "key", "--gotek", "other"];
+        for (words, left_out) in [(9, &["a.dsk", "b.dsk"][..]), (7, &["b.dsk"]), (5, &[])] {
+            let mut args = Args::try_parse_from(&line[..words]).unwrap();
+            assert_eq!(args.take_discs_of_goteks(), left_out);
+            assert_eq!(args.dsk_a.is_none(), left_out.contains(&"a.dsk"));
+        }
+    }
+
+    /// The manager's ROM is where the firmware of the model looks for one.
+    #[test]
+    fn the_hxc_manager_has_its_slot() {
+        for (model, slot) in [("464", 5), ("6128", 9)] {
+            let mut args = Args::try_parse_from(["bemu", "--model", model, "--hxc"]).unwrap();
+            args.fit_hxc();
+            assert_eq!(args.roms, [(slot, "inner://hxc".to_owned())]);
+        }
     }
 
     /// Only the options given replace the preferences kept: one left to its default does not.

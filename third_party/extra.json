@@ -84,6 +84,19 @@
    "note": "orgams, orgext, monogams, bricbrac, orgass"
   },
   {
+   "kind": "rom",
+   "name": "HxC manager for the CPC",
+   "version": "5.1",
+   "license": "Owner's terms (see the text)",
+   "owner": "Arnaud Storq (NoRecess), Jean-François Del Nero",
+   "builds": [
+    "desktop"
+   ],
+   "text": "Copyright Arnaud Storq (NoRecess) and Jean-François Del Nero. Distributed with bemu, unmodified, as a free download from its author, whose source is published at https://www.norecess464.com; it remains their property under their terms. Its authors can ask for its removal.",
+   "note": "hxc",
+   "url": "https://www.norecess464.com/productions/hxc-manager-v4/index.html"
+  },
+  {
    "kind": "c-library",
    "name": "HxC Floppy Emulator library (libhxcfe, libhxcadaptor)",
    "license": "GPL-3.0-only",

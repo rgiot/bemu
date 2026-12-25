@@ -168,6 +168,11 @@ cargo run --release -- --cart sonic.cpr
 cargo run --release -- --model 6128plus --dsk demo.dsk   # f1 for BASIC, then RUN"
 ```
 
+A cartridge of more than 512K, which no Amstrad machine knows, works as in ACE-DL: it is in slots of
+512K, and reading one of the last bytes of page 0 (`&3FFF` for the first slot, `&3FFE` for the
+second, and so on) puts another slot there, with its own page 0. A `.cpr` holds 100 pages (1.6 MB);
+an `.xpr`, ACE-DL's extended format, more. A reset goes back to the first slot.
+
 What the ASIC adds is emulated: the lock (the sequence on `&BCxx`), RMR2 (`&7Fxx`, `&A0-&BF`:
 the cartridge page of the lower ROM, where it is, the register page at `&4000`), the cartridge
 pages at `&C000` (`&DFxx`, `&80-&9F`), the 32 colours of 4096, the 16 sprites, the soft scroll
@@ -217,16 +222,22 @@ cargo run --release -- --dsk validation/Benediction/bnd4_package.dsk --autorun
 
 ### Tapes
 
-`--cdt` (or File > Tape > Insert) puts a CDT/TZX tape in the deck, rewound, PLAY down: it runs
+`--cdt` (or File > Tape > Insert) puts a tape (CDT/TZX, or WAV/VOC) in the deck, rewound, PLAY down: it runs
 when the CPC starts the motor. Debug > Chips > Tape is the deck. Its keys are rewind, PLAY, STOP,
 eject and record. PLAY stays lit while it is down: a stop block or the tape's end pops it up, as on
 the real deck. The line under the keys says what the deck does (PLAY down and the motor on: the
 tape runs). A click on the tape's bar, or a drag along it, winds the tape there (File > Tape >
-Wind to… asks for the seconds); PLAY stays as it was.
+Wind to… asks for the seconds); PLAY stays as it was. Below, the tape's blocks: the one under
+the head is lit, and a click on another winds the tape to its start.
 
 The deck's motor takes 1.5 s, once the CPC closes its relay, to move the tape, which stays still
 until then. The 464's firmware starts the motor and waits some 2.6 s before it listens, so a tape
 with little silence before its first block (Sugarlumps) loads all the same.
+
+A real cassette can be loaded from a recording of its sound: a WAV file (PCM, any rate, mono or
+stereo) or a VOC file. Record at 44.1 kHz or more, loud but not clipped, and save it uncompressed:
+an MP3 moves the edges a loader measures. Of two channels, the one with the most sound is read. Its
+"blocks", for the Previous and Next block keys, are the sounds between two silences.
 
 On a 464 or a 464 Plus the tape is heard on the speaker while it runs, under the music: its deck's
 preamplifier is wired to it, so a loader that plays music (Breaking Baud) is heard with the tape.
@@ -259,7 +270,7 @@ Windows. Delete the file to start from no window.
 
 What is chosen in the menus is kept in `session.json` of the same configuration folder, in two
 parts. The preferences are the host's: the display (rendering, curvature, afterglow, brightness,
-holds, picture zooms, frame skip, GPU acceleration, the overlay), the sound (stereo or mono,
+holds, picture zooms, frame skip, GPU acceleration, the overlays), the sound (stereo or mono,
 mute, volume), the interface (its zoom, its theme, the menu bar), the keyboard mapping and the host's
 layout, the typing speed, where each joystick comes from, File > Autorun, Write modified discs back, Watch files
 for changes, the snapshot version, File > Start with the last session, and the debugger's
@@ -327,7 +338,7 @@ commands (`crates/bemu-commands`). Debug > Code and memory and Debug > Chips ope
 windows (registers, disassembly, memory, CRTC, Gate Array, PSG, FDC...); Debug > Breakpoints,
 History and Change do what their names say (File > Load symbols reads a symbol file); breakpoints, stepping (in, over, out, a
 frame) and counters work without the debug server, which Debug > Debug server starts on demand.
-The BASIC menu loads and exports a listing, steps a statement, runs to a line or stops at one. A
+The Code menu opens the windows a source is written in: Assembler, Build, BASIC program, CSL script. The BASIC menu loads and exports a listing, steps a statement, runs to a line or stops at one. A
 command that cannot run now (no disc to flip, no script to stop) is greyed out, its tooltip says
 why.
 
@@ -453,24 +464,36 @@ or a word, lit when it changed lately. "Stop" on an address stops the machine wh
 changes: a write breakpoint whose condition is `VALUE <> OLDVALUE` (`OLDVALUE`, the byte a write
 replaced, is bemu's addition to ACE's language). The watches come back at the next session.
 
-The Assembler window (Debug > Code and memory > Assembler, desktop only) puts a source typed or
+The Assembler window (Code > Assembler, desktop only) puts a source typed or
 read from a file in the machine's memory. The assembler is chosen among those of bndbuild: basm is
 built in, the others (rasm, sjasmplus, vasm...) are downloaded the first time, and compiled for some.
 "Assemble" writes the program at its first `ORG`, or at the address given; "Run" starts it too, at
 its `RUN` address or its first byte, "Reset first" on a machine that has just booted. "Symbols" gives
 its labels to the debugger. A message that names a line leads to it when clicked. The text comes back
 at the next session, saved in a file or not. Orgams sources are not assembled here.
+The line of the instruction the machine is at is over a background, kept in view when the machine stops,
+found again after the text is edited; when it is in another file (an `INCLUDE`), "Go to it" opens that
+one. A program assembled by basm in the window says its lines; so does a snapshot basm made, or the
+source map of `basm --sourcemap` (File > Load a source map). In a snapshot they are in a chunk of their
+own, `SRCL`, packed with LZ4 when that makes it shorter: the files, without their folders, and the line
+of each address (its format is said in `crates/bemu-base/src/source_lines.rs`; `basm --nochunk SRCL`
+leaves it out). The version 3 snapshots bemu saves keep it. The files are looked for beside the snapshot.
+A line whose bytes are not in memory any more is not shown.
 With cpclib-lsp (cpclib's language server), the source is in colours, and basm's errors and warnings
 are underlined while it is typed, told when the line is hovered. It is the one "Choose cpclib-lsp"
 says, else the one of the `PATH` or of `~/.cargo/bin`, else bemu downloads it from cpclib's release on
 GitHub (about 35 MB, in the `tools` folder of its settings), and looks for a newer one once a day.
+What may be typed is proposed under the cursor while a word is typed, or when Ctrl+Space is pressed: the
+instructions, directives, registers and labels of an assembly source, the keys, commands, options and
+files of a bndbuild project, the instructions and values of a CSL script. The arrows choose, Tab or
+Enter types the one chosen, Escape closes the list; once a word is whole, Enter is a new line.
 The listing of the BASIC window has its colours too; the instructions of the Disassembly and History
 windows have theirs without it.
 Tools > cpclib's tools > Download when needed turns this off, for cpclib-lsp and bndbuild; "Download
 now" does it at once. The release has them for Windows, Linux and macOS (cpclib-lsp only), not for
 Linux on ARM.
 
-The Build window (Debug > Code and memory > Build, desktop only) has a bndbuild project
+The Build window (Code > Build, desktop only) has a bndbuild project
 (`bndbuild.yml`, `*.bnd`, `*.build`): its text, with cpclib-lsp's colours and errors as in the
 Assembler window, and its targets, each with the help its rule gives. "Build" makes the target chosen,
 or the project's default one, in the project's folder, once what was changed in the Build and Assembler
@@ -478,8 +501,29 @@ windows is saved; "Build and open" then opens the file it made in the machine, a
 disc, a snapshot, a cartridge, an AMSDOS file. "Stop" ends the build and what it started. A message that
 names a line of a source opens it in the Assembler window when clicked. The build runs in a program of
 its own: the `bndbuild` of the `PATH` or of `~/.cargo/bin`, else the one downloaded,
-else cpclib-lsp, else bemu itself. A file
+else cpclib-lsp, else bemu itself. The rules it is at are over a background in the project while it
+builds, those that failed have their line numbers in red. A rule made by the project's template (a loop, a
+variable, a macro) is found by cpclib-lsp, which knows the line each one comes from; the rules of a file included
+are shown at its `include`. Without it, only the rules written with their target's name are. A file
 another program writes is read again, unless it was changed here too: only "Save" then writes over it.
+
+The CSL script window (Code > CSL script, desktop only) has a script typed or read from a file,
+with cpclib-lsp's colours, errors and proposals as in the Assembler window (a cpclib-lsp older than
+these colours leaves it plain). "Run" writes it to its file, if it has one, and plays it in the window's
+machine as File > Load CSL does, the discs it names looked for in its folder; a script with an error is
+not played, the line in error is shown. "Stop" ends it. What it plays is told under it, instruction by
+instruction, and "Log" opens the CSL log, with its screenshots. The line it plays is over a background in
+the script.
+
+The BASIC program window (Code > BASIC program, desktop only) has the program in the machine's memory
+as text, and the two are kept the same. What is typed there goes in memory at each letter, as long as every
+line is understood (the first one that is not is told, and nothing is written meanwhile); lines may be
+typed in any order, a line number alone removes its line. What the CPC does to its program (a line
+typed at its prompt, `LOAD`, `NEW`, a reset) comes in the window, and has the last word. A program that
+runs is stopped by a change, by ESC typed twice as on a CPC: BASIC loses its variables when its
+program changes. A change waits while the machine is paused, or while BASIC does not come back to its
+prompt (`ON BREAK CONT`, a machine code program). "RUN" types it once the text is in memory, "Break" types
+ESC twice. The line run is over a background, and the BASIC debugger's steps are there too.
 
 The Find and blocks window (Debug > Code and memory > Find and blocks) looks for bytes in the 64K as a
 paging shows them: `3E ?? CD`, `??` being any byte; a word after `&`, its low byte first (`&BB5A`);
@@ -499,10 +543,25 @@ the last frame, or of the one the machine is stopped in, with the beam's line an
 them on a plan of the frame. A click on one runs the machine to that place.
 
 The Machine settings window (Machine > Settings) holds the Machine menu in pages, with the ROM of
-each slot and the CPC key each key of the host presses. A key chosen there presses that key, or
-that direction or button of a joystick, in both mappings. "Load", beside a slot, puts there a ROM file
-or one of the ROMs bemu has (BASIC, AMSDOS, M4...). Machine > Joystick > Autofire presses
-fire buttons 1 and 2 again and again while they are held.
+each slot. "Load", beside a slot, puts there a ROM file or one of the ROMs bemu has (BASIC, AMSDOS,
+M4...).
+
+The Keys and joysticks window (Machine > Keyboard) lists the keys of the host: what the mapping
+gives each on the CPC, and what it presses, chosen in its row. A key chosen presses that key, or that
+direction or button of a joystick, in both mappings. The row of a key held is lit: press one to find
+it. Autofire presses fire buttons 1 and 2 again and again while they are held.
+
+The Expansions window (Machine > Expansions) has a section a card: what it is doing when it is
+plugged (its ports, its files, what it received), its settings, and its own window if it has one.
+
+The Sound window (Audio > Sound window) draws the waveform of each channel of the PSG, of the cards
+with the tape, and of a PlayCity's six channels. A channel unchecked is not heard, "Solo" leaves one
+alone; the program plays them all the same, a WAV recorded has what is heard, and the next start
+plays all of them.
+
+The Performance window (Machine > Performance) draws the time each of the last 250 frames took to
+emulate, against the time there is for one, and says the frames a second, the speed this computer
+could reach and the pictures skipped.
 
 The Pokes window (Tools > Pokes) holds bytes of the RAM at a value, reads and writes `.pok` files
 (the text ones: `N` a name, `M` and `Z` a byte), and finds the byte to change: start, play until
@@ -866,6 +925,110 @@ files, up to 1.5 MB, a program choosing its block of 512K. What a program saves 
 Not emulated: the `.dsk` and `.cro` files, which are not listed, and the return to the menu when the
 machine is reset. Snapshots and Debug > Step back are as with the C4CPC.
 
+## X-MEM and X-MASS
+
+ACME's two cards for the expansion port. Machine > Expansions has both.
+
+The X-MEM is 512K of RAM (the machine has 576K with it) and 512K of flash memory that holds 32 ROMs of 16K.
+`--xmem FILE` plugs one: the file (512K) keeps its flash, and is made when the flash is first written; a ROM
+is not one, it goes in the flash by the window below. The CPC
+sees the ROM of each number, but 7, which stays the machine's own AMSDOS, and 0, its BASIC. Machine >
+Expansions > X-MEM > Window lists the ROMs, loads and erases them, and has the card's switches:
+
+- Boot from the X-MEM (`--xmem-switches boot`): the firmware in the place 7 and the BASIC in the place 0
+  take the place of the machine's. A file of 32K loaded in the place 7, as the card's firmware is, fills both.
+- Flash can be written (`free`): a program of the CPC can write it, as the `|FLASH,"FILE.ROM",5` of the
+  card's own firmware does.
+- Hide its ROMs (`hidden`): the CPC sees none of them, to start one that a ROM stops.
+
+Loading a snapshot puts the switches back as they were, but leaves the flash as its file has it: a ROM
+put there since is not lost. The Dandanator's romset, the Nova's memory and the Booster's files stay in the
+same way.
+
+The X-MASS is an IDE disc at the SYMBiFACE II's addresses (`&FD06`-`&FD0F`), which UniDOS, CubeMDOS and
+JarvisOS know. `--xmass FILE` plugs one: the file is the disc, 512 MB or as long as the file when it is
+longer. It is a raw image, which grows as sectors are written, and which a computer can mount. A new one
+is empty: the DOS of the CPC formats it, or a computer makes the image, with an MBR and a FAT16
+partition.
+
+```sh
+cargo run --release -- --xmem xmem.rom --xmem-switches boot,free --xmass disc.img
+```
+
+SymbOS runs from the X-MASS, on an image of a FAT disc with a partition table. bemu does not come with
+the cards' own software.
+
+## SymbOS
+
+Machine > ROMs > SymbOS starts SymbOS 4.0 with the hardware chosen: an M4, an X-MASS, an Albireo, two of them
+(a USB key, and a USB mouse), an X-MASS with that mouse, or a floppy disc. Each takes out the other cards
+SymbOS could read, plugs its own and a Nova for the time (an M4 has it), gives the CPC 576K, restarts it and
+types `|SYM`. The disc is bemu's: SymbOS's files, downloaded from symbos.de the first time (24 MB), are kept in the
+folder `symbos` beside bemu's preferences, as a folder for the M4, a 500 MB image for the X-MASS and the Albireo, a DSK
+for drive A. The files of your own cards are not touched. "Plugged" puts the ROMs in, or takes them out, and
+leaves the cards as they are.
+
+The ROMs are the preview of 4 March 2025, the first that reads a disc on an Albireo. SymbOS reads and writes
+sectors: on an Albireo whose key is a folder it reads all, but saves nothing, and bemu says so; give it the
+image of a FAT disc to save files. The cartridge for the CPC Plus is the release of 31 January 2025.
+
+## FutureOS
+
+Machine > ROMs > FutureOS starts FutureOS (system .8, by Dr. Stefan W. Stumpferl), on a CPC 6128 or a CPC Plus. It
+needs no mass storage. Its set-ups are a Nova, for the time, with its applications on a disc in drive A; the same with
+a USB mouse on an Albireo; the same with a PlayCity and a Digiblaster; or an M4, its files on the SD card. `|OS`
+starts it; SPACE, A, then D lists the disc. On the M4, H opens the shell of its card, which D lists. The ROMs are in
+English, French or Spanish as those of the CPC.
+
+FutureOS is free for non commercial use, all rights reserved: bemu does not come with it, but downloads it from
+[its author's site](https://futureos.cpcwiki.de) the first time, in the folder `futureos` beside bemu's preferences.
+Delete that folder, and its archives in `downloads`, to have a newer version.
+
+## impDOS
+
+Machine > ROMs > impDOS starts impDOS (by AsT of iMPACT), a DOS for the X-MASS with folders and long discs: alone, with
+an Albireo or with an M4 beside it, whose files its manager SYSco (`|SYS`) copies. The disc is bemu's, a file in the
+folder `impdos` beside bemu's preferences, formatted the first time. Its ROMs go in slots 3 and 4, in place of
+SymbOS's, and not with UniDOS. They too are downloaded from [its author's site](https://impdos.wikidot.com).
+
+## Gotek
+
+A Gotek is a floppy drive emulator that fits in place of a disc drive and reads disc images from a
+USB key. It is a kind of drive, for A, for B or for both: File > Drive A > Kind > Gotek, then
+File > Drive A > Gotek > USB key folder… for its key (choosing the key makes the drive a Gotek too). The
+key is a folder, or a file with USB key image…: the image of a FAT disc, such as a real key copied sector
+by sector. On the command line, `--gotek KEY` is for drive A and `--gotek-b KEY` for drive B, a folder or an
+image. A key is in one of them at a time; a drive that was a Gotek finds its key again when it is
+one again. It works as one with the HxC firmware:
+
+- Next disc and Previous disc are its two buttons, First slot is both together. File > Drive A >
+  Gotek > Window has them, the three digits, and a browser of the key: a click shows any image of it.
+- With `HXCSDFE.CFG` on the key, the images are those of its slots. The HxC manager fills them from the
+  CPC. Its ROM comes with bemu (version 5.1, by NoRecess): `--hxc`, or Machine > ROMs > HxC manager,
+  puts it in slot 9 (5 on a 464). After a reset, `|HXC` starts it (`|HXC,1` for drive B). It
+  browses the key, puts images in slots, saves them, and offers to make `HXCSDFE.CFG` on a new key. H
+  shows its keys. The slot chosen last is shown again at the next start.
+- The slot 0 is `AUTOBOOT.HFE`, if the key has one: the same manager as a disc (`RUN"HXC`), found with
+  the ROM in [its archive](https://www.norecess464.com/productions/hxc-manager-v4/index.html).
+- Without `HXCSDFE.CFG`, the images are the files `DSKA0000*` to `DSKA0999*`, or else the DSK and HFE at the
+  top of the key, by name.
+
+```sh
+cargo run --release -- --hxc --gotek FOLDER --gotek-b key.img
+```
+
+What the CPC writes on a disc goes to its image on the key, whatever "Save discs automatically" says:
+when the motor stops, and before another disc is shown. A disc inserted in that drive by File > Drive
+takes the place of the Gotek's until a button is pressed, and is not written on the key. A `--dsk` for a
+drive that has a key is left out. An image that cannot be written (a read-only file) is said in the window.
+
+A program of the CPC reads the sectors of the key itself by the firmware's "direct access" (the
+cylinder 255), as the manager does. In an image, it may write any of them. Those of a folder are made up
+from its files: what it writes in a file goes to the file, which cannot grow; a file it adds at the top of the key is added to the folder when it leaves the direct access; what else it
+writes in the FAT or a folder is lost then. Snapshots do not keep which
+disc the Gotek shows, and Debug > Step back does not work with it. Not emulated: FlashFloppy's own
+browsing of folders with the buttons, and its files `FF.CFG` and `IMG.CFG`.
+
 ## Multiface II
 
 Romantic Robot's Multiface II comes with its 1986 ROM: `--multiface2`, or Machine > Expansions >
@@ -906,6 +1069,9 @@ cursor to it, then press COPY (left Alt) to copy its characters into the line be
 real CPC. That is also how a character the CPC has no key for is typed: the `~` of an M4's 8.3
 name (`COLUMN~1.DSK`, as `CAT` shows it) is copied from the screen, or written `CHR$(126)`.
 
+Video > Overlay > Show the keys pressed (`--show-keys`) writes the keys the CPC has down in the bottom left corner
+of its picture, by the names on its own keyboard: on the window, and on the screenshots and the videos too.
+
 ## Shortcuts
 
 The emulator's shortcuts have right Alt with them (right Option on a Mac), a key the CPC does not
@@ -939,10 +1105,20 @@ a direction bit low (0 up, 1 down, 2 left, 3 right) for 1/300 s, the time betwee
 interrupts, as the real one does. A faster move than 12 steps ahead is cut short. Its buttons
 are bits 4 (left), 5 (right) and 6 (middle), low when held; bit 7 stays the keyboard's DEL.
 
-With either mouse plugged, a click on the CPC's screen captures the host's pointer: it is
+An Albireo has a USB port, where a mouse goes (`--albireo-mouse`, or Machine > Expansions > Albireo >
+USB mouse; it plugs the Albireo when it is not): SymbOS uses it. One board does a mouse or a key, not both:
+the folder or the image, if there is one, is then on a second Albireo at &FE40, which UniDOS knows, and the
+mouse on the first at &FE80, where SymbOS looks for it. SymbOS reads the key there.
+
+A MultiPlay (`--multiplay`, or Machine > Expansions > MultiPlay) has two ports of its own, each for a joystick or
+a mouse. Its joysticks are the third and the fourth of the computer, for games with four players; the first goes to
+the port A, and the second to the port B, when Machine > Joystick gives them to nothing else. `--multiplay
+joystick,mouse`, or "Mouse in the port B", puts the mouse where SymbOS looks for it.
+
+With one of these mice plugged, a click on the CPC's screen captures the host's pointer: it is
 hidden and held in the window, and the mouse's own moves go to the CPC's, however far it goes
 (the click itself is not the CPC's). Ctrl+left Alt gives the pointer back, as does leaving the
-window or unplugging the mouse. The Gunstick aims where the pointer is: it does not capture it.
+window or unplugging the mouse. The status bar says which of the two to do. The Gunstick aims where the pointer is: it does not capture it.
 
 A Gunstick, MHT's light gun (`--gunstick`, or Machine > Joystick > Gunstick), also takes
 joystick 1's place: it aims where the host's mouse points on the CPC's screen, and the left

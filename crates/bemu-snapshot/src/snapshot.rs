@@ -11,12 +11,13 @@
 //!
 //! The PPI gets its control word, port A's output latch and port C.
 //!
-//! Not restored: the FDD motor/track flags (a disc given on its own command
-//! line is inserted stopped at track 0 already).
+//! From version 3, the disc drive's motor is on or off as it was and the head of drive A over its
+//! track: a program that reads on without a seek finds its sectors. (The disc is not in the file.)
 //! The extra 64K pages of a 128K+ snapshot go to the extra RAM (a RAM
 //! expansion on a 464/664), banked as the MMR says. From version 2, the
 //! header's CPC type picks the model (ROMs, RAM banking).
 
+use bemu_base::source_lines::{self, SourceLines};
 use cpclib::sna::{Snapshot, SnapshotFlag, SnapshotVersion};
 
 use bemu_debug::breakpoints::AdvancedBreakpoint;
@@ -54,6 +55,15 @@ pub fn save_sna_bytes(motherboard: &Motherboard) -> Result<Vec<u8>, String> {
 /// [`save_sna_bytes`] as a snapshot of `version` 1, 2 or 3 (the older ones keep less: no CRTC
 /// counters, no CPC+ chunk...).
 pub fn save_sna_bytes_version(motherboard: &Motherboard, version: u8) -> Result<Vec<u8>, String> {
+    save_sna_bytes_of(motherboard, version, None)
+}
+
+/// [`save_sna_bytes_version`], with the source lines of its program (a version 3 has them).
+pub fn save_sna_bytes_of(
+    motherboard: &Motherboard,
+    version: u8,
+    lines: Option<&SourceLines>,
+) -> Result<Vec<u8>, String> {
     let version = match version {
         1 => SnapshotVersion::V1,
         2 => SnapshotVersion::V2,
@@ -61,7 +71,11 @@ pub fn save_sna_bytes_version(motherboard: &Motherboard, version: u8) -> Result<
         other => return Err(format!("snapshot version {other}: 1, 2 or 3")),
     };
     let mut bytes = Vec::new();
-    snapshot_of(motherboard, true)?
+    let mut snapshot = snapshot_of(motherboard, true)?;
+    if let Some(chunk) = lines.and_then(SourceLines::to_chunk) {
+        snapshot.add_chunk(cpclib::sna::UnknownChunk::new(source_lines::CHUNK, chunk));
+    }
+    snapshot
         .write_all(&mut bytes, version)
         .map_err(|e| format!("cannot write the snapshot: {e}"))?;
     Ok(bytes)
@@ -322,6 +336,9 @@ fn load_snapshot(motherboard: &mut Motherboard, snapshot: &Snapshot) -> Result<(
     {
         motherboard.restore_asic_snapshot_chunk(chunk.data())?;
     }
+    if snapshot.version_header() >= 3 {
+        motherboard.fdc_mut().resume(byte(SnapshotFlag::FDD_MOTOR) != 0, byte(SnapshotFlag::FDD_TRACK));
+    }
     // bemu's own chunk, last: the whole state, over what the chunks above approached
     if let Some(chunk) = snapshot
         .chunks()
@@ -523,6 +540,8 @@ pub struct SnapshotBreakpoints {
     pub ignored: Vec<String>,
     /// The labels of the `SYMB` chunk and of the REMU chunk's `label`/`alias` entries.
     pub symbols: bemu_base::symbols::SymbolTable,
+    /// The source lines of its program (the `SRCL` chunk).
+    pub lines: SourceLines,
 }
 
 impl SnapshotBreakpoints {
@@ -544,6 +563,9 @@ impl SnapshotBreakpoints {
         self.advanced.extend(other.advanced);
         self.ignored.extend(other.ignored);
         self.symbols.extend(&other.symbols);
+        if !other.lines.is_empty() {
+            self.lines = other.lines;
+        }
     }
 }
 
@@ -592,6 +614,7 @@ fn breakpoints_of_chunk(code: &str, data: &[u8], breakpoints: &mut SnapshotBreak
         exec,
         advanced,
         ignored,
+        lines,
         ..
     } = breakpoints;
     match code {
@@ -599,6 +622,10 @@ fn breakpoints_of_chunk(code: &str, data: &[u8], breakpoints: &mut SnapshotBreak
         "BRKC" => ace_breakpoints(data, exec, ignored),
         "BRKS" => brks_breakpoints(data, exec),
         "WABP" => winape_breakpoints(data, exec, ignored),
+        source_lines::CHUNK => match SourceLines::from_chunk(data) {
+            Some(read) => *lines = read,
+            None => ignored.push("the source lines: not understood".into()),
+        },
         _ => {}
     }
 }
@@ -741,6 +768,17 @@ mod breakpoint_test {
             breakpoints.exec.iter().map(|b| b.address).collect(),
             breakpoints.ignored.len(),
         )
+    }
+
+    #[test]
+    fn a_snapshot_keeps_its_source_lines() {
+        let row = source_lines::Row { file: 0, line: 7, address: 0x4000, len: 2, page: 0, first: 0x3E };
+        let lines = SourceLines::new(vec!["main.asm".into()], vec![row]);
+        let mut mb = Motherboard::default();
+        let sna = save_sna_bytes_of(&mb, 3, Some(&lines)).unwrap();
+        assert_eq!(load_sna_bytes(&mut mb, &sna).unwrap().lines, lines);
+        let sna = save_sna_bytes(&mb).unwrap();
+        assert!(load_sna_bytes(&mut mb, &sna).unwrap().lines.is_empty());
     }
 
     #[test]

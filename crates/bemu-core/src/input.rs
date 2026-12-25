@@ -318,6 +318,16 @@ pub fn mapped_host_keys() -> Vec<HostKey> {
     keys
 }
 
+/// The CPC key `host` presses by itself: at its place for the symbolic mapping, where a key that
+/// types a character presses that character's.
+pub fn default_key(mapping: KeyboardMapping, host: HostKey) -> Option<CpcKey> {
+    let map = match mapping {
+        KeyboardMapping::Symbolic => HOST_KEY_MAP,
+        KeyboardMapping::Positional => POSITIONAL_MAP,
+    };
+    map.iter().find(|(key, _)| *key == host).map(|(_, cpc)| *cpc)
+}
+
 /// What a host key down presses.
 enum Pressing {
     /// The key of its place (`HOST_KEY_MAP`).
@@ -404,6 +414,9 @@ impl HostKeyboard {
         // input holding a switch must keep its active-low bit pressed.
         let keyboard_line = motherboard.keyboard().lines()[6];
         input.joysticks.apply_to_matrix(motherboard.keyboard_mut());
+        if let Some(card) = motherboard.expansion_port_mut().and_then(|port| port.device_mut::<crate::mice::MultiPlay>()) {
+            card.set_joysticks(input.joysticks.more);
+        }
         let matrix = motherboard.keyboard_mut();
         let mut lines = matrix.lines();
         lines[6] &= keyboard_line;

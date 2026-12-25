@@ -40,12 +40,82 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
                     ArgKind::Folder
                 );
                 let path = arg.path()?;
-                replug(target.motherboard_mut(), Albireo::open(&path))?;
+                // (the mouse stays in its port)
+                let mouse = albireo_has_mouse(target.motherboard());
+                let board = Albireo::open(&path).map(|mut board| {
+                    board.plug_mouse(mouse);
+                    board
+                });
+                replug(target.motherboard_mut(), board)?;
                 settings(target)?.devices.albireo = Some(path.clone());
                 choices::said_after_plugging(
                     target,
                     format!("{}: the Albireo's USB key", path.display()),
                 )
+            }
+            #[cfg(not(feature = "ext-albireo"))]
+            Err(CommandError::Unsupported)
+        }
+        "symbos-m4" | "symbos-xmass" | "symbos-xmass-mouse" | "symbos-albireo" | "symbos-albireos" | "symbos-disc" => {
+            #[cfg(all(feature = "os-symbos", feature = "ext-m4", feature = "ext-albireo", feature = "ext-xmem"))]
+            {
+                let home = crate::symbos::home().ok_or_else(|| failed("no folder for SymbOS's disc"))?;
+                let set_up = crate::symbos::SetUp::of(id).ok_or(CommandError::Unsupported)?;
+                choices::symbos_set_up(target, set_up, &home)
+            }
+            #[cfg(not(all(feature = "os-symbos", feature = "ext-m4", feature = "ext-albireo", feature = "ext-xmem")))]
+            Err(CommandError::Unsupported)
+        }
+        "futureos-nova" | "futureos-nova-mouse" | "futureos-nova-sound" | "futureos-m4" => {
+            #[cfg(all(feature = "os-futureos", feature = "ext-m4", feature = "ext-albireo", feature = "ext-nova"))]
+            {
+                let home = crate::futureos::home().ok_or_else(|| failed("no folder for FutureOS"))?;
+                let set_up = crate::futureos::SetUp::of(id).ok_or(CommandError::Unsupported)?;
+                choices::futureos_set_up(target, set_up, &home)
+            }
+            #[cfg(not(all(feature = "os-futureos", feature = "ext-m4", feature = "ext-albireo", feature = "ext-nova")))]
+            Err(CommandError::Unsupported)
+        }
+        "impdos-xmass" | "impdos-albireo" | "impdos-m4" => {
+            #[cfg(all(feature = "os-impdos", feature = "ext-m4", feature = "ext-albireo", feature = "ext-xmem"))]
+            {
+                let home = crate::impdos::home().ok_or_else(|| failed("no folder for impDOS"))?;
+                let set_up = crate::impdos::SetUp::of(id).ok_or(CommandError::Unsupported)?;
+                choices::impdos_set_up(target, set_up, &home)
+            }
+            #[cfg(not(all(feature = "os-impdos", feature = "ext-m4", feature = "ext-albireo", feature = "ext-xmem")))]
+            Err(CommandError::Unsupported)
+        }
+        "albireo-mouse-toggle" => {
+            #[cfg(feature = "ext-albireo")]
+            {
+                use bemu_ext_albireo::ch376::Albireo;
+                #[cfg(feature = "ext-m4")]
+                if target.motherboard().has_expansion::<bemu_ext_m4::m4::M4Board>() {
+                    return Err(CommandError::Unavailable("the M4 decodes &FExx too: unplug it first".into()));
+                }
+                let plug = !albireo_has_mouse(target.motherboard());
+                let mb = target.motherboard_mut();
+                if !mb.has_expansion::<Albireo>() {
+                    mb.plug_expansion(Box::new(Albireo::new(None)));
+                }
+                let board = mb.expansion_port_mut().and_then(|port| port.device_mut::<Albireo>());
+                let has_volume = board.is_some_and(|board| {
+                    board.plug_mouse(plug);
+                    board.has_volume()
+                });
+                if plug {
+                    return said(format!(
+                        "the Albireo's USB mouse is plugged: a click on the CPC's screen captures the pointer, Ctrl+Alt \
+                         gives it back{}",
+                        if has_volume { "; the key is on a second Albireo, at &FE40" } else { "" }
+                    ));
+                }
+                // (a board with nothing in it was there for the mouse)
+                if !has_volume {
+                    mb.unplug_expansion::<Albireo>();
+                }
+                said("the Albireo's USB mouse is unplugged")
             }
             #[cfg(not(feature = "ext-albireo"))]
             Err(CommandError::Unsupported)
@@ -58,7 +128,10 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
                     .expansion_port_mut()
                     .and_then(|port| port.device_mut::<bemu_ext_albireo::ch376::Albireo>())
                     .ok_or_else(|| CommandError::Unavailable("no Albireo".into()))?;
-                albireo.ch376.plug(None);
+                albireo.eject();
+                if let Some(settings) = target.settings_mut() {
+                    settings.devices.albireo = None;
+                }
                 done()
             }
             #[cfg(not(feature = "ext-albireo"))]
@@ -195,6 +268,19 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
                 picogx(command, target)
             }
             #[cfg(not(feature = "ext-picogx"))]
+            Err(CommandError::Unsupported)
+        }
+        "expansion-xmem-toggle" | "xmem-select-file" | "xmem-set-rom" | "xmem-boot-toggle" | "xmem-free-toggle"
+        | "xmem-hidden-toggle" | "expansion-xmass-toggle" | "xmass-select-file" => {
+            #[cfg(feature = "ext-xmem")]
+            {
+                if id.contains("xmass") {
+                    xmass(command, target)
+                } else {
+                    xmem(command, target)
+                }
+            }
+            #[cfg(not(feature = "ext-xmem"))]
             Err(CommandError::Unsupported)
         }
         "expansion-multiface-toggle" | "multiface-select-rom" | "multiface-stop" => {
@@ -380,6 +466,28 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             }
             done()
         }
+        "expansion-multiplay-toggle" => {
+            use bemu_core::mice::MultiPlay;
+            let mb = target.motherboard_mut();
+            if mb.has_expansion::<MultiPlay>() {
+                mb.unplug_expansion::<MultiPlay>();
+                return said("the MultiPlay is unplugged");
+            }
+            mb.plug_expansion(Box::new(MultiPlay::default()));
+            said("the MultiPlay is plugged: its ports have the third and the fourth joysticks of this computer")
+        }
+        "multiplay-mouse-a-toggle" | "multiplay-mouse-b-toggle" => {
+            let port = usize::from(id == "multiplay-mouse-b-toggle");
+            let card = target.motherboard_mut().expansion_port_mut().and_then(|port| port.device_mut::<bemu_core::mice::MultiPlay>());
+            let card = card.ok_or_else(|| CommandError::Unavailable("no MultiPlay".into()))?;
+            let mouse = !card.mice()[port];
+            card.set_mouse(port, mouse);
+            said(if mouse {
+                "a mouse in the MultiPlay: a click on the CPC's screen captures the pointer, Ctrl+Alt gives it back"
+            } else {
+                "a joystick in the MultiPlay"
+            })
+        }
         "willy-opl3-toggle"
         | "willy-opl3-set-address"
         | "willy-s2p-toggle"
@@ -530,6 +638,19 @@ pub(super) fn state(id: &str, cx: &StateCx) -> Option<CommandState> {
             enabled: has_settings,
             checked: mb.has_expansion::<bemu_ext_albireo::ch376::Albireo>(),
         },
+        #[cfg(all(feature = "os-symbos", feature = "ext-m4", feature = "ext-albireo", feature = "ext-xmem"))]
+        "symbos-m4" | "symbos-xmass" | "symbos-xmass-mouse" | "symbos-albireo" | "symbos-albireos" | "symbos-disc" => {
+            CommandState::enabled(files && has_settings)
+        }
+        #[cfg(all(feature = "os-futureos", feature = "ext-m4", feature = "ext-albireo", feature = "ext-nova"))]
+        "futureos-nova" | "futureos-nova-mouse" | "futureos-nova-sound" | "futureos-m4" => {
+            let model = mb.model();
+            CommandState::enabled(files && has_settings && (model == CpcModel::Cpc6128 || model.is_plus()))
+        }
+        #[cfg(all(feature = "os-impdos", feature = "ext-m4", feature = "ext-albireo", feature = "ext-xmem"))]
+        "impdos-xmass" | "impdos-albireo" | "impdos-m4" => CommandState::enabled(files && has_settings),
+        #[cfg(feature = "ext-albireo")]
+        "albireo-mouse-toggle" => CommandState::checked(albireo_has_mouse(mb)),
         #[cfg(feature = "ext-albireo")]
         "albireo-eject" => CommandState::enabled(mb.has_expansion::<bemu_ext_albireo::ch376::Albireo>()),
         #[cfg(feature = "ext-m4")]
@@ -588,6 +709,32 @@ pub(super) fn state(id: &str, cx: &StateCx) -> Option<CommandState> {
         "picogx-remove" | "picogx-menu" | "picogx-start" => CommandState::enabled(
             mb.cartridge_device::<bemu_ext_picogx::picogx::PicoGx>().is_some(),
         ),
+        #[cfg(feature = "ext-xmem")]
+        "expansion-xmem-toggle" => CommandState {
+            enabled: files && has_settings,
+            checked: mb.has_expansion::<bemu_ext_xmem::xmem::XMem>(),
+        },
+        #[cfg(feature = "ext-xmem")]
+        "xmem-select-file" | "xmass-select-file" => CommandState::enabled(files && has_settings),
+        #[cfg(feature = "ext-xmem")]
+        "xmem-set-rom" => CommandState::enabled(mb.has_expansion::<bemu_ext_xmem::xmem::XMem>()),
+        #[cfg(feature = "ext-xmem")]
+        "xmem-boot-toggle" | "xmem-free-toggle" | "xmem-hidden-toggle" => CommandState {
+            enabled: files && has_settings,
+            checked: settings.is_some_and(|s| {
+                let switches = xmem_switches(mb, &s.devices);
+                match id {
+                    "xmem-boot-toggle" => switches.boot,
+                    "xmem-free-toggle" => switches.writable,
+                    _ => !switches.readable,
+                }
+            }),
+        },
+        #[cfg(feature = "ext-xmem")]
+        "expansion-xmass-toggle" => CommandState {
+            enabled: files && has_settings,
+            checked: mb.has_expansion::<bemu_ext_xmem::xmass::XMass>(),
+        },
         #[cfg(feature = "ext-multiface")]
         "expansion-multiface-toggle" => CommandState::checked(
             mb.has_expansion::<bemu_ext_multiface::multiface::Multiface2>(),
@@ -631,6 +778,12 @@ pub(super) fn state(id: &str, cx: &StateCx) -> Option<CommandState> {
         }
         "joystick-gunstick-toggle" => {
             CommandState::checked(mb.has_joystick_port::<bemu_core::mice::Gunstick>())
+        }
+        "expansion-multiplay-toggle" => CommandState::checked(mb.has_expansion::<bemu_core::mice::MultiPlay>()),
+        "multiplay-mouse-a-toggle" | "multiplay-mouse-b-toggle" => {
+            let port = usize::from(id == "multiplay-mouse-b-toggle");
+            let card = mb.expansion_port().and_then(|port| port.device::<bemu_core::mice::MultiPlay>());
+            CommandState { enabled: card.is_some(), checked: card.is_some_and(|card| card.mice()[port]) }
         }
         "expansion-kempston-mouse-toggle" => {
             CommandState::checked(mb.has_expansion::<bemu_core::mice::KempstonMouse>())
@@ -837,6 +990,284 @@ fn picogx(command: &Command, target: &mut dyn CommandTarget) -> CommandResult {
             settings.media.cartridge = None;
             said(holds)
         }
+    }
+}
+
+/// The X-MEM's switches: the card's (a snapshot may have moved them), those it will have while it
+/// is out.
+#[cfg(feature = "ext-xmem")]
+fn xmem_switches(mb: &Motherboard, files: &crate::commands::DeviceFiles) -> bemu_ext_xmem::xmem::Switches {
+    use bemu_ext_xmem::xmem::{Switches, XMem};
+    let card = mb.expansion_port().and_then(|port| port.device::<XMem>());
+    card.map_or(
+        Switches { boot: files.xmem_boot, writable: files.xmem_free, readable: !files.xmem_hidden },
+        XMem::switches,
+    )
+}
+
+/// The X-MEM: plugged with its flash and 512K of RAM, its switches, its ROMs.
+#[cfg(feature = "ext-xmem")]
+fn xmem(command: &Command, target: &mut dyn CommandTarget) -> CommandResult {
+    use bemu_ext_xmem::xmem::{Switches, XMem, BASIC, FIRMWARE, PLACES};
+    const RAM_KB: usize = 576;
+    let id = command.id;
+    let plugged = target.motherboard().has_expansion::<XMem>();
+    match id {
+        "xmem-set-rom" => {
+            if !plugged {
+                return Err(CommandError::Unavailable("no X-MEM: plug it (Machine > Expansions)".into()));
+            }
+            let title = "A ROM of the X-MEM: PLACE=FILE (5=game.rom, 7=firmware.rom; 5=none erases it)";
+            let text = arg!(command, title, ArgKind::Text).text();
+            // the file chosen for the place asked (`5=`, below)
+            let asked = target.settings_mut().and_then(|settings| settings.devices.xmem_place.take());
+            let named = text.split_once('=').and_then(|(place, file)| Some((place.trim().parse().ok()?, file)));
+            let (place, file): (u8, &str) = match (named, asked) {
+                (Some(named), _) => named,
+                (None, Some(place)) => (place, &text),
+                (None, None) => return Err(CommandError::Invalid("PLACE=FILE, a place from 0 to 31".into())),
+            };
+            if place >= PLACES {
+                return Err(CommandError::Invalid(format!("{place}: a place from 0 to 31")));
+            }
+            let rom = match file.trim() {
+                "" => {
+                    settings(target)?.devices.xmem_place = Some(place);
+                    return ask(id, "ROM file", ArgKind::OpenFile(&["rom", "bin"]));
+                }
+                "none" => None,
+                file => Some(bemu_base::roms::load_rom(file).map_err(failed)?),
+            };
+            let mut rom = rom.as_deref();
+            // the card's firmware is one file with its BASIC
+            let mut basic = None;
+            if let (FIRMWARE, Some(both)) = (place, rom.filter(|rom| rom.len() == 0x8000)) {
+                (rom, basic) = (Some(&both[..0x4000]), Some(&both[0x4000..]));
+            }
+            rom = match rom {
+                // an AMSDOS header, as before any ROM
+                Some(rom) if rom.len() == 0x4080 => Some(&rom[0x80..]),
+                Some(rom) if rom.len() > 0x4000 => {
+                    return Err(CommandError::Invalid(format!("a ROM is 16K at most, not {} bytes", rom.len())))
+                }
+                rom => rom,
+            };
+            let mb = target.motherboard_mut();
+            let card = mb.expansion_port_mut().and_then(|port| port.device_mut::<XMem>());
+            let card = card.ok_or_else(|| failed("no X-MEM"))?;
+            card.set_rom(place, rom);
+            if basic.is_some() {
+                card.set_rom(BASIC, basic);
+            }
+            card.save().map_err(failed)?;
+            said(match rom {
+                Some(_) if basic.is_some() => format!("the X-MEM's firmware and its BASIC: {}", file.trim()),
+                Some(_) => format!("the X-MEM's place {place}: {}. Reset the CPC to have it found", file.trim()),
+                None => format!("the X-MEM's place {place} is erased"),
+            })
+        }
+        "xmem-boot-toggle" | "xmem-free-toggle" | "xmem-hidden-toggle" => {
+            let files = devices(target)?;
+            let now = xmem_switches(target.motherboard(), &files);
+            let files = &mut settings(target)?.devices;
+            (files.xmem_boot, files.xmem_free, files.xmem_hidden) = (now.boot, now.writable, !now.readable);
+            let (switch, on, off) = match id {
+                "xmem-boot-toggle" => (&mut files.xmem_boot, "its own firmware starts", "the machine's firmware starts"),
+                "xmem-free-toggle" => (&mut files.xmem_free, "its flash can be written", "its flash is locked"),
+                _ => (&mut files.xmem_hidden, "its ROMs are hidden", "its ROMs are seen"),
+            };
+            *switch = !*switch;
+            let what = if *switch { on } else { off };
+            let switches =
+                Switches { boot: files.xmem_boot, writable: files.xmem_free, readable: !files.xmem_hidden };
+            let mb = target.motherboard_mut();
+            if let Some(card) = mb.expansion_port_mut().and_then(|port| port.device_mut::<XMem>()) {
+                card.set_switches(switches);
+                // (the firmware changes under the program)
+                if id != "xmem-free-toggle" {
+                    mb.restart();
+                }
+            }
+            said(format!("the X-MEM: {what}"))
+        }
+        "expansion-xmem-toggle" if plugged => {
+            let mb = target.motherboard_mut();
+            mb.unplug_expansion::<XMem>();
+            // its RAM goes with it
+            if mb.total_ram_kb() == RAM_KB {
+                mb.set_total_ram_kb(None).map_err(failed)?;
+            }
+            mb.restart();
+            said("the X-MEM is unplugged")
+        }
+        _ => {
+            // (plugged again: the flash it had)
+            let file = match devices(target)?.xmem {
+                Some(file) if id == "expansion-xmem-toggle" && command.arg.is_none() => file,
+                _ => {
+                    let title = "The file that keeps the X-MEM's flash (512K)";
+                    arg!(command, title, ArgKind::SaveFile(&["rom", "bin"], "xmem.rom")).path()?
+                }
+            };
+            let files = devices(target)?;
+            let switches =
+                Switches { boot: files.xmem_boot, writable: files.xmem_free, readable: !files.xmem_hidden };
+            let mb = target.motherboard_mut();
+            // (the one there keeps its flash before the new one reads it)
+            if let Some(card) = mb.expansion_port_mut().and_then(|port| port.device_mut::<XMem>()) {
+                card.save().map_err(failed)?;
+            }
+            replug(mb, XMem::new(Some(file.clone()), switches))?;
+            if mb.total_ram_kb() < RAM_KB {
+                mb.set_total_ram_kb(Some(RAM_KB)).map_err(failed)?;
+            }
+            mb.restart();
+            settings(target)?.devices.xmem = Some(file);
+            said("the X-MEM is plugged, with 512K of RAM")
+        }
+    }
+}
+
+/// The X-MASS: plugged with its disc.
+#[cfg(feature = "ext-xmem")]
+fn xmass(command: &Command, target: &mut dyn CommandTarget) -> CommandResult {
+    use bemu_ext_xmem::xmass::XMass;
+    let id = command.id;
+    if id == "expansion-xmass-toggle" && target.motherboard().has_expansion::<XMass>() {
+        target.motherboard_mut().unplug_expansion::<XMass>();
+        return said("the X-MASS is unplugged");
+    }
+    let file = match devices(target)?.xmass {
+        Some(file) if id == "expansion-xmass-toggle" && command.arg.is_none() => file,
+        _ => {
+            let title = "The file that is the X-MASS's disc";
+            arg!(command, title, ArgKind::SaveFile(&["img", "ima", "bin"], "xmass.img")).path()?
+        }
+    };
+    replug(target.motherboard_mut(), XMass::open(&file))?;
+    settings(target)?.devices.xmass = Some(file);
+    said("the X-MASS is plugged")
+}
+
+#[cfg(feature = "ext-albireo")]
+fn albireo_has_mouse(mb: &Motherboard) -> bool {
+    let board = mb.expansion_port().and_then(|port| port.device::<bemu_ext_albireo::ch376::Albireo>());
+    board.is_some_and(|board| board.has_mouse())
+}
+
+/// A drive made a Gotek, its USB key put in and taken out, its buttons: what comes after
+/// `drive-a-` in the command's name is `action`.
+#[cfg(feature = "ext-gotek")]
+pub(super) fn gotek(
+    command: &Command,
+    action: &str,
+    drive: FdcDrive,
+    target: &mut dyn CommandTarget,
+) -> CommandResult {
+    use bemu_ext_gotek::gotek::{plug, Gotek};
+    if action == "gotek-window" {
+        let view = View::opened_by(command.id).ok_or(CommandError::Unsupported)?;
+        return host(target, HostRequest::Open(view));
+    }
+    let has_key = target.motherboard().fdc().device::<Gotek>(drive).is_some();
+    let noted = |target: &dyn CommandTarget| target.settings()?.devices.gotek[drive as usize].clone();
+    // (a disc the host put in place of the Gotek's)
+    target.motherboard_mut().save_modified_discs();
+    match action {
+        "gotek" if has_key => done(),
+        "gotek" => {
+            target.motherboard_mut().fdc_mut().set_drive_kind(drive, DriveKind::Gotek);
+            // (the key it had)
+            if let Some(key) = noted(target).filter(|_| target.has_file_system()) {
+                if let Err(e) = plug(target.motherboard_mut().fdc_mut(), drive, &key) {
+                    return said(format!("drive {drive:?}: a Gotek without its USB key: {e}"));
+                }
+                leave_drive(target, drive)?;
+            }
+            said(gotek_shows(target.motherboard(), drive))
+        }
+        "gotek-key" | "gotek-image" => {
+            // (either takes both, given by name)
+            let kind = match action {
+                "gotek-image" => ArgKind::OpenFile(&["img", "ima", "bin", "fat"]),
+                _ => ArgKind::Folder,
+            };
+            let key = arg!(command, "The Gotek's USB key: a folder, or the image of a FAT disc", kind).path()?;
+            plug(target.motherboard_mut().fdc_mut(), drive, &key).map_err(failed)?;
+            leave_drive(target, drive)?;
+            settings(target)?.devices.gotek[drive as usize] = Some(key);
+            said(gotek_shows(target.motherboard(), drive))
+        }
+        _ if !has_key => Err(CommandError::Unavailable(gotek_shows(target.motherboard(), drive))),
+        "gotek-key-remove" => {
+            target.motherboard_mut().fdc_mut().unplug_device(drive);
+            leave_drive(target, drive)?;
+            if let Some(settings) = target.settings_mut() {
+                settings.devices.gotek[drive as usize] = None;
+            }
+            said(gotek_shows(target.motherboard(), drive))
+        }
+        "gotek-next" | "gotek-previous" | "gotek-first" | "gotek-show-file" => {
+            let file = match action {
+                "gotek-show-file" => {
+                    let title = "A disc image of the Gotek's key, from its root (Games/game.dsk)";
+                    Some(arg!(command, title, ArgKind::Text).text())
+                }
+                _ => None,
+            };
+            let press = |gotek: &mut Gotek| match (action, &file) {
+                (_, Some(file)) => gotek.show_file(file),
+                ("gotek-first", _) => {
+                    gotek.select(0);
+                    Ok(())
+                }
+                _ => {
+                    gotek.step(action == "gotek-next");
+                    Ok(())
+                }
+            };
+            let pressed = target.motherboard_mut().fdc_mut().with_device(drive, press);
+            pressed.unwrap_or(Ok(())).map_err(failed)?;
+            leave_drive(target, drive)?;
+            said(gotek_shows(target.motherboard(), drive))
+        }
+        _ => Err(CommandError::Unknown(command.id.to_owned())),
+    }
+}
+
+/// A build without the Gotek's key: the drive is as fast as one, its discs are the host's.
+#[cfg(not(feature = "ext-gotek"))]
+pub(super) fn gotek(_: &Command, action: &str, drive: FdcDrive, target: &mut dyn CommandTarget) -> CommandResult {
+    if action != "gotek" {
+        return Err(CommandError::Unsupported);
+    }
+    target.motherboard_mut().fdc_mut().set_drive_kind(drive, DriveKind::Gotek);
+    done()
+}
+
+/// The disc the host had put in `drive` is not there any more, unless it stayed.
+pub(super) fn leave_drive(target: &mut dyn CommandTarget, drive: FdcDrive) -> CommandResult {
+    let fdc = target.motherboard().fdc();
+    if !fdc.has_disk(drive) || fdc.keeps_device_disc(drive) {
+        target.motherboard_mut().set_disc_file(drive, None);
+        if let Some(settings) = target.settings_mut() {
+            settings.media.disc_removed(drive as usize);
+        }
+    }
+    done()
+}
+
+/// What the Gotek shows.
+#[cfg(feature = "ext-gotek")]
+fn gotek_shows(mb: &Motherboard, drive: FdcDrive) -> String {
+    let Some(gotek) = mb.fdc().device::<bemu_ext_gotek::gotek::Gotek>(drive) else {
+        return format!("drive {drive:?}: a Gotek without a USB key (File > Drive {drive:?} > Gotek)");
+    };
+    let digits = gotek.display();
+    match (gotek.shown().and_then(|file| file.file_name()), gotek.error()) {
+        (_, Some(error)) => format!("the Gotek in drive {drive:?}: {digits}, {error}"),
+        (Some(file), _) => format!("the Gotek in drive {drive:?}: {digits}, {}", file.to_string_lossy()),
+        (None, _) => format!("the Gotek in drive {drive:?}: {digits}, no disc"),
     }
 }
 

@@ -26,9 +26,15 @@ mod host;
 pub mod palette;
 mod shortcuts;
 
-pub use execute::{state, MACHINE_RAM_SIZES};
+#[cfg(all(feature = "os-symbos", feature = "ext-m4", feature = "ext-albireo", feature = "ext-xmem"))]
+pub use execute::symbos_set_up;
+#[cfg(all(feature = "os-futureos", feature = "ext-m4", feature = "ext-albireo", feature = "ext-nova"))]
+pub use execute::futureos_set_up;
+#[cfg(all(feature = "os-impdos", feature = "ext-m4", feature = "ext-albireo", feature = "ext-xmem"))]
+pub use execute::impdos_set_up;
+pub use execute::{forget_changed_discs, state, MACHINE_RAM_SIZES};
 pub use host::{
-    Arrange, DeviceFiles, HostRequest, HostSettings, MediaPaths, Recording, RestoreMode, Speed, Theme, TypingDelays, View,
+    Arrange, DeviceFiles, FrameTime, FrameTimes, HostRequest, HostSettings, MediaPaths, Recording, RestoreMode, Speed, Theme, TypingDelays, View,
     DEFAULT_DEBUG_PORT, RECENT_DISCS,
 };
 pub use shortcuts::{parse_chords, Chord, ChordKey, KeyPressed, Modifier, Press, Shortcuts, Taken};
@@ -143,23 +149,24 @@ pub fn file_picker(id: &str) -> Option<&'static [&'static str]> {
     Some(match id {
         "drive-a-select-disc" | "drive-a-insert-no-autorun" | "drive-b-select-disc" | "tools-disc-catalog" => DISCS,
         "tools-disc-convert" => &["dsk", "hfe"],
-        "tape-insert" => &["cdt", "tzx"],
-        "albireo-select-path" => &["img", "ima", "bin", "fat"],
+        "tape-insert" => bemu_media::tape::EXTENSIONS,
+        "albireo-select-path" | "drive-a-gotek-image" | "drive-b-gotek-image" => &["img", "ima", "bin", "fat"],
         "snapshot-load" | "compare-file-a" | "compare-file-b" => &["sna"],
         // any file: the header tells whether it is one
         "load-file" | "run-file" | "program-put" | "program-start" | "memory-block-load" | "assembler-language-server" | "file-open" | "drive-a-import-file" | "drive-b-import-file" => &[],
         "music-open" => execute::open::SONGS,
         "config-load" => &["json"],
-        "csl-load" => &["csl"],
+        "csl-load" | "csl-open" => &["csl"],
         "assembler-open" => SOURCES,
         "build-project-open" => PROJECTS,
         "symbols-load" => &["sym", "lst", "txt", "asm"],
+        "source-map-load" => &["json", "map"],
         "pokes-load" => execute::POKES,
         "input-replay" => execute::INPUTS,
         "printer-select-rom" | "m4-select-rom" => ROMS,
         "willy-s2p-select-soundfont" => &["sf2"],
-        "autotype-file" | "basic-load" => &["txt", "bas", "asc"],
-        "cartridge-insert" => &["cpr", "zip"],
+        "autotype-file" | "basic-load" | "basic-put" => &["txt", "bas", "asc"],
+        "cartridge-insert" => &["cpr", "xpr", "zip"],
         _ => return None,
     })
 }
@@ -169,7 +176,7 @@ pub fn file_picker(id: &str) -> Option<&'static [&'static str]> {
 pub fn absent(id: &str) -> bool {
     if matches!(id, "view-assembler" | "assembler-open" | "assembler-save" | "assembler-language-server"
         | "view-build" | "build-project-open" | "build-project-save" | "build-target" | "build-target-open"
-        | "cpclib-tools-download" | "cpclib-tools-automatically-toggle") {
+        | "view-csl-script" | "view-basic-editor" | "csl-open" | "csl-save" | "cpclib-tools-download" | "cpclib-tools-automatically-toggle") {
         return !cfg!(all(feature = "assembler", not(target_arch = "wasm32")));
     }
     if matches!(id, "view-states" | "state-keep" | "state-delete" | "view-media") {
@@ -602,9 +609,12 @@ impl CommandBus {
         while let Some(command) = self.queue.pop_front() {
             let id = command.id;
             let result = command.execute(target);
-            self.recent.retain(|recent| *recent != id);
-            self.recent.push_front(id);
-            self.recent.truncate(RECENT);
+            // (a window gives the program at each letter typed: nobody asked for it)
+            if id != "basic-put" {
+                self.recent.retain(|recent| *recent != id);
+                self.recent.push_front(id);
+                self.recent.truncate(RECENT);
+            }
             match result {
                 Ok(Outcome::NeedsArg(prompt)) => self.prompt = Some(prompt),
                 Ok(Outcome::Done(message)) => self.reports.push_back(Report {
@@ -782,7 +792,10 @@ mod tests {
         let stops: Vec<&str> = COMMANDS.iter().filter_map(|spec| spec.stop_id).collect();
         // a command of the specification this build leaves out (its feature off) keeps its arm
         let specification = include_str!("../../../../doc/menu-ui.csv");
-        let specified = |id: &str| specification.contains(&format!(",{id},"));
+        // (an action of a drive is named without its drive)
+        let specified = |id: &str| {
+            specification.contains(&format!(",{id},")) || specification.contains(&format!(",drive-a-{id},"))
+        };
         let mut orphans = Vec::new();
         for (area, source) in AREAS {
             for line in source.lines() {

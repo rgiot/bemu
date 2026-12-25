@@ -201,7 +201,7 @@ const ROUTES: &[Route] = &[
     Route { path: "/api/history", methods: &["GET"], summary: "last executed instructions (?n=), bytes as fetched and as now", extension: false },
     Route { path: "/api/screenshot", methods: &["GET"], summary: "frame as PNG: crop=1 visible 768x272 | crop=0 whole 1024x350; live=1 the frame being drawn; full=0 over the previous one", extension: false },
     Route { path: "/api/snapshot", methods: &["GET"], summary: "the machine's state as a version 3 .sna file (save it, load it back with /api/media)", extension: true },
-    Route { path: "/api/media", methods: &["POST"], summary: "load a .sna/.dsk/.cdt/.cpr (by content) or .bin/.amsdos (?name=, ?drive=)", extension: false },
+    Route { path: "/api/media", methods: &["POST"], summary: "load a .sna/.dsk/.cdt/.wav/.voc/.cpr (by content) or .bin/.amsdos (?name=, ?drive=)", extension: false },
     Route { path: "/api/memmap", methods: &["GET"], summary: "what is mapped in each 16K region (ROM, absolute RAM bank), RMR, MMR", extension: false },
     Route { path: "/api/crtc", methods: &["GET"], summary: "CRTC registers, selected register and counters", extension: false },
     Route { path: "/api/ga", methods: &["GET"], summary: "Gate Array: mode, pens, inks, RMR and banking", extension: false },
@@ -487,6 +487,8 @@ pub struct DebugServer {
     pending_basic: Option<PendingBasic>,
     /// Names of addresses, for the breakpoints and the history.
     symbols: bemu_base::symbols::SymbolTable,
+    /// The source lines of the program in memory.
+    source_lines: std::sync::Arc<bemu_base::source_lines::SourceLines>,
     /// Run until the CPU reaches this address (step over, run to), then pause.
     run_to: Option<u16>,
     /// The beam kept is from before the debugger was idle (see `forget_beam`).
@@ -710,6 +712,7 @@ impl DebugServer {
             basic_target: None,
             pending_basic: None,
             symbols: Default::default(),
+            source_lines: Default::default(),
             run_to: None,
             run_to_beam: None,
             key_press_t_states: KEY_T_STATES,
@@ -2548,7 +2551,7 @@ impl DebugServer {
         let (reset, run) = (flag(query.reset, false), flag(query.run, false));
         let source = request.text();
         // Checked now, to answer 400 rather than fail later.
-        cpclib::basic::BasicProgram::parse(&source)
+        basic_program::typed(&source)
             .map_err(|e| ApiError::new(format!("BASIC inject failed: {e:?}")))?;
         if reset {
             motherboard.restart();
@@ -3301,6 +3304,16 @@ impl DebugServer {
         motherboard.watch_bus(self.watches_bus());
     }
 
+    /// The source lines of the program in memory (none: it is not known); another `Arc`, another
+    /// program.
+    pub fn source_lines(&self) -> &std::sync::Arc<bemu_base::source_lines::SourceLines> {
+        &self.source_lines
+    }
+
+    pub fn set_source_lines(&mut self, lines: bemu_base::source_lines::SourceLines) {
+        self.source_lines = lines.into();
+    }
+
     /// Names for addresses (a snapshot's labels, symbol files), added to those known.
     pub fn add_symbols(&mut self, symbols: &bemu_base::symbols::SymbolTable) {
         self.symbols.extend(symbols);
@@ -3510,16 +3523,17 @@ impl DebugServer {
             if !breakpoints.ignored.is_empty() {
                 loaded.warnings = Some(breakpoints.ignored.iter().map(ToString::to_string).collect());
             }
-        } else if bytes.get(8..12) == Some(b"AMS!".as_slice())
-            || bemu_media::disc_image::split_disc_spec(name)
-                .0
-                .to_ascii_lowercase()
-                .ends_with(".cpr")
-            || bemu_media::disc_image::split_disc_spec(name)
-                .1
-                .is_some_and(|entry| entry.to_ascii_lowercase().ends_with(".cpr"))
+        } else if matches!(bytes.get(8..12), Some(b"AMS!" | b"CXME"))
+            || {
+                // (its name, or its entry's in an archive)
+                let (file, entry) = bemu_media::disc_image::split_disc_spec(name);
+                [Some(file), entry]
+                    .into_iter()
+                    .flatten()
+                    .any(|name| bemu_media::card_folder::has_extension(name, &["cpr", "xpr"]))
+            }
         {
-            // a CPC+ cartridge (a .cpr, recognised by its RIFF "AMS!" header, or named by ?name=; a zip
+            // a CPC+ cartridge (a .cpr or an .xpr, recognised by its RIFF header, or named by ?name=; a zip
             // holding one by `games.zip#game.cpr`): the machine restarts to boot it
             // (the same rule as the `cartridge-insert` command of the menus)
             if !motherboard.model().is_plus() {
@@ -3563,8 +3577,8 @@ impl DebugServer {
                 bemu_media::disc_image::load_disc_bytes(bytes, file, entry).map_err(ApiError::new)?;
             motherboard.insert_disc(drive, Some(image));
             loaded.media = "dsk".to_owned();
-        } else if bytes.starts_with(b"ZXTape!") {
-            let tape = bemu_media::tape::Tape::from_cdt(bytes).map_err(ApiError::new)?;
+        } else if bemu_media::tape::Tape::is_tape(bytes) {
+            let tape = bemu_media::tape::Tape::from_bytes(bytes).map_err(ApiError::new)?;
             if !tape.notes.is_empty() {
                 loaded.warnings = Some(tape.notes.iter().map(ToString::to_string).collect());
             }
@@ -3582,7 +3596,7 @@ impl DebugServer {
             loaded.entry = binary.entry;
         } else {
             return Err(ApiError::new(
-                "unsupported media: a .sna, .dsk, .cdt or .cpr (recognised by its content), or a .bin/.amsdos named by ?name="
+                "unsupported media: a .sna, .dsk, .cdt, .wav, .voc or .cpr (recognised by its content), or a .bin/.amsdos named by ?name="
             ));
         }
         loaded.cmd_seq = self.command();

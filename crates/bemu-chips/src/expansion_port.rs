@@ -230,6 +230,11 @@ pub trait ExpansionDevice: Any {
     /// the host (files written, bytes sent) is left out meanwhile.
     fn set_replaying(&mut self, _replaying: bool) {}
 
+    /// Something for the user to know (what could not be written), said once.
+    fn take_notice(&mut self) -> Option<String> {
+        None
+    }
+
     /// One tick (16 MHz): the card sees the port's pins (their levels of the previous tick too,
     /// for the edges) and pulls or drives the lines it drives.
     fn tick(&mut self, port: &mut ExpansionPort);

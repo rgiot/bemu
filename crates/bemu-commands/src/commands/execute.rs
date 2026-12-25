@@ -21,6 +21,7 @@ pub const MACHINE_RAM_SIZES: [usize; 9] = [64, 128, 192, 256, 320, 384, 448, 512
 
 const DISC_FILES: &[&str] = &["dsk", "hfe", "zip", "7z", "rar", "gz"];
 const SNAPSHOT_FILES: &[&str] = &["sna"];
+/// What a recording is saved as.
 const TAPE_FILES: &[&str] = &["cdt", "tzx"];
 const TEXT_FILES: &[&str] = &["txt", "bas", "asc"];
 
@@ -369,6 +370,13 @@ fn disc_command(command: &Command, target: &mut dyn CommandTarget) -> Option<Com
             said(format!("drive {letter}: no disc"))
         }
         "save-disc" => {
+            // (a Gotek's disc has its file, on its key)
+            if target.motherboard_mut().fdc_mut().store_device_disc(drive) {
+                return match target.motherboard().fdc().is_modified(drive) {
+                    true => Err(failed("the disc could not be written on its key")),
+                    false => said(format!("drive {letter}: the disc is written on its key")),
+                };
+            }
             let file = target
                 .settings()
                 .and_then(|s| s.media.discs[index].clone())
@@ -405,10 +413,13 @@ fn disc_command(command: &Command, target: &mut dyn CommandTarget) -> Option<Com
             if target.has_file_system() && !matches!(arg, Arg::Bytes { .. }) {
                 let file = arg.text();
                 save_disc_file_as(&file, &image).map_err(failed)?;
-                if let Some(settings) = target.settings_mut() {
-                    settings.media.disc_inserted(index, Some(file.clone()));
+                // (of a Gotek's disc it is a copy: the disc stays the one of its key)
+                if !target.motherboard_mut().fdc_mut().store_device_disc(drive) {
+                    if let Some(settings) = target.settings_mut() {
+                        settings.media.disc_inserted(index, Some(file.clone()));
+                    }
+                    target.motherboard_mut().fdc_mut().mark_saved(drive);
                 }
-                target.motherboard_mut().fdc_mut().mark_saved(drive);
                 said(format!("{file} written"))
             } else {
                 host(
@@ -420,27 +431,14 @@ fn disc_command(command: &Command, target: &mut dyn CommandTarget) -> Option<Com
                 )
             }
         }
-        "original" => {
-            target
-                .motherboard_mut()
-                .fdc_mut()
-                .set_drive_kind(drive, DriveKind::ThreeInch);
-            done()
+        "original" | "pc" => {
+            let kind = if action == "pc" { DriveKind::ThreeAndHalfInch } else { DriveKind::ThreeInch };
+            // (a Gotek is taken out with its key)
+            target.motherboard_mut().save_modified_discs();
+            target.motherboard_mut().fdc_mut().set_drive_kind(drive, kind);
+            devices::leave_drive(target, drive)
         }
-        "pc" => {
-            target
-                .motherboard_mut()
-                .fdc_mut()
-                .set_drive_kind(drive, DriveKind::ThreeAndHalfInch);
-            done()
-        }
-        "gotek" => {
-            target
-                .motherboard_mut()
-                .fdc_mut()
-                .set_drive_kind(drive, DriveKind::Gotek);
-            done()
-        }
+        action if action.starts_with("gotek") => devices::gotek(command, action, drive, target),
         _ => Err(CommandError::Unknown(command.id.to_owned())),
     })())
 }
@@ -475,9 +473,10 @@ fn disc_state(id: &str, target: &dyn CommandTarget) -> Option<CommandState> {
         "save-disc" => CommandState::enabled(
             has_disc
                 && fdc.is_modified(drive)
-                && target
-                    .settings()
-                    .is_some_and(|s| s.media.discs[index].is_some())
+                && (fdc.keeps_device_disc(drive)
+                    || target
+                        .settings()
+                        .is_some_and(|s| s.media.discs[index].is_some()))
                 && (files
                     || target.can(&HostRequest::SaveFile {
                         name: String::new(),
@@ -487,7 +486,15 @@ fn disc_state(id: &str, target: &dyn CommandTarget) -> Option<CommandState> {
         "original" => CommandState::checked(fdc.drive_kind(drive) == DriveKind::ThreeInch),
         "pc" => CommandState::checked(fdc.drive_kind(drive) == DriveKind::ThreeAndHalfInch),
         "gotek" => CommandState::checked(fdc.drive_kind(drive) == DriveKind::Gotek),
-        _ => CommandState::DISABLED, // gotek
+        #[cfg(feature = "ext-gotek")]
+        "gotek-key" | "gotek-image" => CommandState::enabled(files && target.settings().is_some()),
+        #[cfg(feature = "ext-gotek")]
+        "gotek-window" => host_can(target, HostRequest::Open(View::opened_by(id)?)),
+        #[cfg(feature = "ext-gotek")]
+        action if action.starts_with("gotek-") => {
+            CommandState::enabled(fdc.device::<bemu_ext_gotek::gotek::Gotek>(drive).is_some())
+        }
+        _ => CommandState::DISABLED,
     })
 }
 
@@ -615,6 +622,7 @@ fn rom_set(id: &str, mb: &Mb) -> Vec<(u8, &'static str)> {
             set
         }
         "rom-set-rulezcharge" => vec![(5, "inner://rulezcharge")],
+        "rom-set-hxc" => vec![(bemu_base::roms::hxc_slot(mb.model()), bemu_base::roms::HXC_ROM)],
         #[cfg(feature = "os-symbos")]
         "rom-set-symbos" => crate::symbos::ROMS.to_vec(),
         _ => Vec::new(),
@@ -634,6 +642,7 @@ fn rom_set_everything(id: &str) -> Vec<(u8, &'static str)> {
             (1, "inner://unidos-m4"),
             (27, "inner://unidos-albireo"),
         ],
+        "rom-set-hxc" => [CpcModel::Cpc464, CpcModel::Cpc6128].map(|model| (bemu_base::roms::hxc_slot(model), bemu_base::roms::HXC_ROM)).to_vec(),
         // the others have no variants
         _ => Vec::new(),
     };
@@ -755,6 +764,12 @@ fn is_elsewhere(error: &CommandError) -> bool {
 
 /// The areas of the commands, each its commands' actions and their states side by side.
 mod choices;
+#[cfg(all(feature = "os-symbos", feature = "ext-m4", feature = "ext-albireo", feature = "ext-xmem"))]
+pub use choices::symbos_set_up;
+#[cfg(all(feature = "os-futureos", feature = "ext-m4", feature = "ext-albireo", feature = "ext-nova"))]
+pub use choices::futureos_set_up;
+#[cfg(all(feature = "os-impdos", feature = "ext-m4", feature = "ext-albireo", feature = "ext-xmem"))]
+pub use choices::impdos_set_up;
 pub(crate) use choices::crtc_choice;
 #[cfg(feature = "debug")]
 mod debug;
@@ -861,6 +876,28 @@ impl CommandTarget for Probe {
 
 /// Run `command` on `target`.
 pub(super) fn execute(command: Command, target: &mut dyn CommandTarget) -> CommandResult {
+    forget_changed_discs(target);
+    let result = execute_one(command, target);
+    // (the command noted the names of the discs it put in)
+    if target.settings().is_some() {
+        target.motherboard_mut().take_changed_discs();
+    }
+    result
+}
+
+/// The discs of the drives that were changed without the menus (by the debug server) have no file
+/// here: "Save disc" would write them in the file of those they replaced.
+pub fn forget_changed_discs(target: &mut dyn CommandTarget) {
+    if target.settings().is_none() {
+        return;
+    }
+    let changed = target.motherboard_mut().take_changed_discs();
+    if let Some(settings) = target.settings_mut() {
+        (0..changed.len()).filter(|&drive| changed[drive]).for_each(|drive| settings.media.disc_removed(drive));
+    }
+}
+
+fn execute_one(command: Command, target: &mut dyn CommandTarget) -> CommandResult {
     let id = command.id;
     if let Some(result) = disc_command(&command, target) {
         return result;
@@ -967,6 +1004,19 @@ mod archive_test {
 
     /// The flat panel is one of the renderings, between the raw picture and the tubes for F9;
     /// it has no glass to curve.
+    #[test]
+    fn a_channel_is_heard_or_not() {
+        let mut host = Host(Mb::default(), HostSettings::default());
+        let ids = ["audio-channel-a-toggle", "audio-channel-b-toggle", "audio-channel-c-toggle", "audio-extra-toggle"];
+        for (part, id) in ids.into_iter().enumerate() {
+            assert!(state(id, &host).checked, "{id}");
+            Command::new(id).unwrap().execute(&mut host).unwrap();
+            assert!(!state(id, &host).checked && host.0.psg().muted()[part], "{id}");
+        }
+        Command::new(ids[2]).unwrap().execute(&mut host).unwrap();
+        assert_eq!(host.0.psg().muted(), [true, true, false, true]);
+    }
+
     #[test]
     fn the_flat_panel_is_a_rendering() {
         let mut host = Host(Mb::default(), HostSettings::default());

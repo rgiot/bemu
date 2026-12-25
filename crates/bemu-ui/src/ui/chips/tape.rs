@@ -23,7 +23,7 @@ pub fn tape(ui: &mut egui::Ui, mb: &Motherboard, bus: &mut CommandBus) {
         Some(deck) => {
             let duration = deck.tape().duration_seconds();
             if let Some(seconds) = position_bar(ui, deck.position_seconds(), duration) {
-                bus.push_with("tape-seek", Some(Arg::Text(format!("{seconds:.3}"))));
+                seek(bus, seconds);
             }
         }
         None => {
@@ -82,6 +82,10 @@ pub fn tape(ui: &mut egui::Ui, mb: &Motherboard, bus: &mut CommandBus) {
         ui.colored_label(record, format!("Recording: {:.1} s of tape", recorder.seconds()));
     }
     crate::ui::widgets::rule(ui);
+    if let Some(deck) = deck.filter(|deck| !deck.tape().blocks().is_empty()) {
+        blocks(ui, deck, bus);
+        crate::ui::widgets::rule(ui);
+    }
     match mb.model() {
         model if model.has_tape_on_speaker() => {
             let mut on = mb.tape_speaker();
@@ -101,6 +105,38 @@ pub fn tape(ui: &mut egui::Ui, mb: &Motherboard, bus: &mut CommandBus) {
         }
         _ => {}
     }
+}
+
+fn seek(bus: &mut CommandBus, seconds: f64) {
+    bus.push_with("tape-seek", Some(Arg::Text(format!("{seconds:.3}"))));
+}
+
+/// The blocks of the tape, the one under the head lit; a click on one winds the tape to its start.
+fn blocks(ui: &mut egui::Ui, deck: &bemu_media::tape::TapeDeck, bus: &mut CommandBus) {
+    use crate::ui::widgets;
+    let blocks = deck.tape().blocks();
+    let current = deck.block();
+    ui.weak(widgets::fmt::plural(blocks.len(), "block"));
+    let id = ui.scope_id().with("tape-block");
+    let shown: Option<usize> = ui.data(|data| data.get_temp(id)).flatten();
+    egui::ScrollArea::vertical().max_height(220.0).show(ui, |ui| {
+        widgets::table("tape-blocks").num_columns(3).show(ui, |ui| {
+            for (index, block) in blocks.iter().enumerate() {
+                let here = current == Some(index);
+                ui.monospace((index + 1).to_string());
+                ui.monospace(clock(block.start_seconds));
+                let row = ui.selectable_label(here, &block.label).on_hover_text("Wind the tape to this block");
+                if row.clicked() {
+                    seek(bus, block.start_seconds);
+                }
+                if here && shown != current {
+                    row.scroll_to_me(None);
+                }
+                ui.end_row();
+            }
+        });
+    });
+    ui.data_mut(|data| data.insert_temp(id, current));
 }
 
 /// A key of the deck, its symbol drawn (the fonts may not have them); `down`, it stays pressed

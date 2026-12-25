@@ -148,8 +148,13 @@ pub(crate) fn memory_map(ui: &mut egui::Ui, mb: &Motherboard) {
                     }
                 }
             });
-        if cartridge.page_count() > 32 {
-            ui.weak(format!("{} more pages", cartridge.page_count() - 32));
+        if cartridge.slot_count() > 1 {
+            ui.weak(format!(
+                "Slot {} of {}, 32 pages each: a read of the last bytes of its page 0 (&3FFF the first, &3FFE the second...) \
+                 puts another there",
+                cartridge.slot() + 1,
+                cartridge.slot_count()
+            ));
         }
     }
     ui.strong("ROMs");

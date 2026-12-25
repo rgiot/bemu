@@ -166,6 +166,9 @@ pub struct Board<V: VideoChips> {
     disc_files: [Option<String>; 2],
     #[serde(skip)]
     saved_disc_files: Vec<String>,
+    /// See [`Motherboard::take_changed_discs`].
+    #[serde(skip)]
+    changed_discs: [bool; 2],
     /// The I/O writes `(port, value)` since they were last taken, when watched.
     #[serde(skip)]
     io_writes: Option<Vec<(u16, u8)>>,
@@ -305,6 +308,7 @@ impl<V: VideoChips> Default for Board<V> {
             access_maps: None,
             disc_files: [None, None],
             saved_disc_files: Vec::new(),
+            changed_discs: [false; 2],
             io_writes: None,
             sync_watch: None,
             model: CpcModel::default(),
@@ -934,6 +938,10 @@ impl<V: VideoChips> Board<V> {
     }
 
     fn save_disc(&mut self, drive: FdcDrive) {
+        // (a Gotek's disc is a file of its key)
+        if self.fdc.store_device_disc(drive) {
+            return;
+        }
         let Some(file) = self.disc_files[drive as usize].clone() else {
             return;
         };
@@ -956,16 +964,43 @@ impl<V: VideoChips> Board<V> {
         let _ = (file, image);
     }
 
+    /// What the cards and the drives have for the user to know, once.
+    pub fn take_notices(&mut self) -> Vec<String> {
+        let mut notices = self.fdc.take_notices();
+        if let Some(port) = &mut self.expansion_port {
+            notices.extend(port.devices_mut().filter_map(|device| device.take_notice()));
+        }
+        notices
+    }
+
     /// The files saved since the last call (a watcher should not take them for outside changes).
     pub fn take_saved_disc_files(&mut self) -> Vec<String> {
         std::mem::take(&mut self.saved_disc_files)
     }
 
-    /// Put `image` in `drive` (None ejects), the disc there saved first if it was written to.
+    /// Put `image` in `drive` (None ejects), the disc there saved first if it was written to. It
+    /// has no file until [`Motherboard::set_disc_file`] gives it one: the file there was the other
+    /// disc's.
     pub fn insert_disc(&mut self, drive: FdcDrive, image: Option<bemu_media::disc_image::DiscImage>) {
         self.host_changed();
         self.save_disc(drive);
+        self.disc_files[drive as usize] = None;
+        self.changed_discs[drive as usize] = true;
         self.fdc.insert_image(drive, image);
+    }
+
+    /// The drives whose disc was changed since the last call: the names a host has for the discs
+    /// are those of others, unless it changed them itself (the debug server does too).
+    pub fn take_changed_discs(&mut self) -> [bool; 2] {
+        std::mem::take(&mut self.changed_discs)
+    }
+
+    /// The discs of the two drives change places, and the files they are saved in with them.
+    pub fn swap_discs(&mut self) {
+        self.host_changed();
+        self.fdc.swap_discs();
+        self.disc_files.swap(0, 1);
+        self.changed_discs = [true; 2];
     }
 
     /// Put `tape` in the cassette deck (rewound, PLAY down: it plays when the CPC starts the
@@ -1210,6 +1245,10 @@ impl<V: VideoChips> Board<V> {
         roms.upper_rom = Flag::Enable;
         roms.rom_number = 0;
         self.force_rom_config(roms);
+        // (a large cartridge: its program starts in its first slot)
+        if let Some(cartridge) = self.memory.cartridge_mut() {
+            cartridge.set_slot(0);
+        }
         // twice: where the Gate Array's sequencer stands when the Z80 leaves reset depends on what
         // the machine was doing (a reset of a machine that had run a while left it 2 ticks away
         // from a fresh machine's, which a demo as Logon System's Red Pill notices); a reset of a
@@ -1228,6 +1267,7 @@ impl<V: VideoChips> Board<V> {
         }
         // (a C4CPC loads its slot again; a card it can no longer read leaves its memory as it is)
         let _ = self.power_on_cartridge_device();
+        self.fdc.power_on_devices();
         self.restart();
     }
 
@@ -1971,18 +2011,35 @@ impl<V: VideoChips> Board<V> {
         if rom && self.cartridge_device.is_some() {
             self.cartridge_was_read(stepping, addr);
         }
+        if rom && self.memory.reads_choose_slot(addr) {
+            self.cartridge_slot_was_read(stepping, addr);
+        }
         byte
+    }
+
+    /// The page on the cartridge's address pins for a ROM read at `addr`.
+    fn cartridge_page_read<S: Stepping>(&self, stepping: S, addr: u16) -> u8 {
+        let config = self.cpu_memory_config(stepping, addr, true);
+        if addr >= 0xc000 {
+            config.0.upper_rom_page
+        } else {
+            config.0.lower_rom_page & 7
+        }
+    }
+
+    /// The last bytes of a page of a cartridge in slots were read: another slot, maybe.
+    #[cold]
+    fn cartridge_slot_was_read<S: Stepping>(&mut self, stepping: S, addr: u16) {
+        let page = self.cartridge_page_read(stepping, addr);
+        if let Some(cartridge) = self.memory.cartridge_mut() {
+            cartridge.was_read(page, addr & 0x3fff);
+        }
     }
 
     /// The cartridge's own processor sees the ROM read at `addr` on the cartridge's address pins.
     #[cold]
     fn cartridge_was_read<S: Stepping>(&mut self, stepping: S, addr: u16) {
-        let config = self.cpu_memory_config(stepping, addr, true);
-        let page = if addr >= 0xc000 {
-            config.0.upper_rom_page
-        } else {
-            config.0.lower_rom_page & 7
-        };
+        let page = self.cartridge_page_read(stepping, addr);
         let Some(device) = &mut self.cartridge_device else {
             return;
         };
@@ -2995,6 +3052,7 @@ impl<V: VideoChips> Board<V> {
             access_maps,
             disc_files,
             saved_disc_files,
+            changed_discs,
             io_writes,
             sync_watch,
             model,
@@ -3066,6 +3124,7 @@ impl<V: VideoChips> Board<V> {
             access_maps,
             disc_files,
             saved_disc_files,
+            changed_discs,
             io_writes,
             sync_watch,
             model,

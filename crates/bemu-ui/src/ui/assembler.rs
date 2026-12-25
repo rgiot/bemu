@@ -5,6 +5,9 @@
 //! is in colours, and basm's errors are underlined while it is typed.
 
 use std::path::Path;
+use std::sync::Arc;
+
+use bemu_base::source_lines::{is_file, SourceLines};
 
 use bemu_commands::assembler::{flavours, Job, Outcome, Program, Said, Source};
 use bemu_commands::language_server::Language;
@@ -37,6 +40,12 @@ pub(super) struct AssemblerWindow {
     said: Vec<Said>,
     /// How the last run ended.
     result: Option<Result<String, String>>,
+    /// The source given to the assembler, until its lines are the debugger's.
+    assembled: Option<String>,
+    /// The lines of the program in memory, and the source here when they were given.
+    lines: Option<(Arc<SourceLines>, String)>,
+    /// Where the machine is: a file and its line.
+    at: Option<(String, usize)>,
 }
 
 impl Default for AssemblerWindow {
@@ -50,6 +59,9 @@ impl Default for AssemblerWindow {
             job: None,
             said: Vec::new(),
             result: None,
+            assembled: None,
+            lines: None,
+            at: None,
         }
     }
 }
@@ -61,6 +73,7 @@ impl AssemblerWindow {
         self.source.go = line;
         self.said.clear();
         self.result = None;
+        self.lines = None;
     }
 
     #[cfg(test)]
@@ -77,6 +90,7 @@ impl AssemblerWindow {
         };
         self.said.clear();
         self.result = None;
+        self.assembled = Some(source.text.clone());
         let ctx = ctx.clone();
         match Job::start(source, move || ctx.request_repaint()) {
             Ok(job) => self.job = Some((job, then)),
@@ -95,7 +109,7 @@ impl AssemblerWindow {
 
     fn put(&self, program: Program, then: Then, bus: &mut CommandBus) -> String {
         let data = program.amsdos();
-        let Program { bytes, address, start, symbols, symbol_count } = program;
+        let Program { bytes, address, start, symbols, symbol_count, lines } = program;
         let end = usize::from(address) + bytes.len().saturating_sub(1);
         let mut told = format!(
             "{} at {}-{}",
@@ -107,6 +121,9 @@ impl AssemblerWindow {
             told.push_str(&format!(", {}", fmt::plural(symbol_count, "symbol")));
             let arg = Arg::Bytes { name: "assembler".into(), data: symbols };
             bus.push_with("symbols-load", Some(arg));
+        }
+        if let Some(lines) = lines.to_data() {
+            bus.push_with("source-map-load", Some(Arg::Bytes { name: "assembler".into(), data: lines }));
         }
         let id = match then {
             Then::Load => "program-put",
@@ -120,6 +137,49 @@ impl AssemblerWindow {
         }
         bus.push_with(id, Some(Arg::Bytes { name: "assembler".into(), data }));
         told
+    }
+
+    /// The line the machine is at is shown, if it is of this source.
+    fn follow(&mut self, target: &dyn CommandTarget) {
+        self.source.at.clear();
+        self.at = None;
+        let Some(debugger) = target.debugger() else { return };
+        let lines = debugger.source_lines();
+        if lines.is_empty() {
+            return;
+        }
+        if !self.lines.as_ref().is_some_and(|(known, _)| Arc::ptr_eq(known, lines)) {
+            let text = self.assembled.take().unwrap_or_else(|| self.source.text.clone());
+            self.lines = Some((lines.clone(), text));
+        }
+        let mb = target.motherboard();
+        let Some((file, line)) = lines.at(mb.pc(), |address| mb.read_byte(address)) else { return };
+        if is_file(file, self.source.file.as_deref()) {
+            let was = self.lines.as_ref().map_or(&self.source.text, |(_, text)| text);
+            self.source.at.extend(source_editor::moved(was, &self.source.text, line));
+        }
+        self.source.follow = debugger.paused();
+        self.at = Some((file.to_owned(), line));
+    }
+
+    /// Where the machine is stopped, with a way to it when it is another file.
+    fn at_row(&self, ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut CommandBus) {
+        let Some((file, line)) = self.at.as_ref().filter(|_| target.debugger().is_some_and(|d| d.paused())) else {
+            return;
+        };
+        let here = is_file(file, self.source.file.as_deref());
+        ui.horizontal(|ui| {
+            let name = Path::new(file).file_name().unwrap_or_default().to_string_lossy();
+            ui.label(if here { format!("Stopped at line {line}") } else { format!("Stopped at {name}, line {line}") })
+                .on_hover_text(file);
+            let near = self.source.file.as_deref().and_then(Path::parent).map(|folder| folder.join(file));
+            let there = [Some(Path::new(file).to_owned()), near].into_iter().flatten().find(|file| file.is_file());
+            if let Some(there) = there.filter(|_| !here) {
+                if ui.button("Go to it").on_hover_text("Open that file here").clicked() {
+                    bus.push_with("assembler-open", Some(Arg::Text(format!("{}:{line}", there.display()))));
+                }
+            }
+        });
     }
 
     fn bar(&mut self, ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut CommandBus) {
@@ -206,8 +266,10 @@ impl ViewWindow for AssemblerWindow {
             let (_, then) = self.job.take().expect("a job");
             self.finished(outcome, then, bus);
         }
+        self.follow(target);
         self.bar(ui, target, bus);
         self.source.file_row(ui, target, bus);
+        self.at_row(ui, target, bus);
         let said = ui.text_style_height(&egui::TextStyle::Monospace) * (SAID_LINES + 2.0);
         let source = (ui.available_height() - said).max(80.0);
         // the lines the assembler complained about
@@ -245,5 +307,45 @@ impl ViewWindow for AssemblerWindow {
         self.address = saved["address"].as_str().unwrap_or_default().to_owned();
         self.reset = saved["reset"].as_bool().unwrap_or(self.reset);
         self.symbols = saved["symbols"].as_bool().unwrap_or(self.symbols);
+    }
+}
+
+#[cfg(test)]
+mod test {
+    use super::*;
+    use crate::ui::tests::Target;
+    use bemu_commands::commands::HostSettings;
+    use bemu_core::motherboard::Motherboard;
+
+    /// From the source to the memory, then from the PC to the source, edited meanwhile.
+    #[test]
+    fn the_line_of_the_pc_is_shown() {
+        let mut target =
+            Target(Motherboard::default(), bemu_commands::commands::debugger(), HostSettings::default());
+        let (mut bus, mut window) = (CommandBus::default(), AssemblerWindow::default());
+        let ctx = egui::Context::default();
+        window.assemble(&ctx, None, Then::Load);
+        let outcome = loop {
+            match window.job.as_ref().unwrap().0.poll() {
+                Some(outcome) => break outcome,
+                None => std::thread::sleep(std::time::Duration::from_millis(5)),
+            }
+        };
+        window.finished(outcome, Then::Load, &mut bus);
+        bus.run(&mut target);
+        let at = |window: &mut AssemblerWindow, target: &mut Target, pc: u16| {
+            target.0.set_pc(pc);
+            window.follow(target);
+            window.source.at.iter().copied().collect::<Vec<_>>()
+        };
+        assert_eq!(at(&mut window, &mut target, 0x4000), [3]);
+        assert_eq!(at(&mut window, &mut target, 0x4002), [4]);
+        assert_eq!(at(&mut window, &mut target, 0x4005), [5]);
+        assert!(at(&mut window, &mut target, 0x4006).is_empty());
+        window.source.text.insert_str(0, "; new\n");
+        assert_eq!(at(&mut window, &mut target, 0x4002), [5]);
+        // another program there
+        target.0.write_base_ram(0x4002, 0);
+        assert!(at(&mut window, &mut target, 0x4002).is_empty());
     }
 }
