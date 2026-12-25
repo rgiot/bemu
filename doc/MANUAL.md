@@ -328,7 +328,7 @@ commands (`crates/bemu-commands`). Debug > Code and memory and Debug > Chips ope
 windows (registers, disassembly, memory, CRTC, Gate Array, PSG, FDC...); Debug > Breakpoints,
 History and Change do what their names say (File > Load symbols reads a symbol file); breakpoints, stepping (in, over, out, a
 frame) and counters work without the debug server, which Debug > Debug server starts on demand.
-The BASIC menu loads and exports a listing, steps a statement, runs to a line or stops at one. A
+The Code menu opens the windows a source is written in: Assembler, Build, BASIC program, CSL script. The BASIC menu loads and exports a listing, steps a statement, runs to a line or stops at one. A
 command that cannot run now (no disc to flip, no script to stop) is greyed out, its tooltip says
 why.
 
@@ -454,7 +454,7 @@ or a word, lit when it changed lately. "Stop" on an address stops the machine wh
 changes: a write breakpoint whose condition is `VALUE <> OLDVALUE` (`OLDVALUE`, the byte a write
 replaced, is bemu's addition to ACE's language). The watches come back at the next session.
 
-The Assembler window (Debug > Code and memory > Assembler, desktop only) puts a source typed or
+The Assembler window (Code > Assembler, desktop only) puts a source typed or
 read from a file in the machine's memory. The assembler is chosen among those of bndbuild: basm is
 built in, the others (rasm, sjasmplus, vasm...) are downloaded the first time, and compiled for some.
 "Assemble" writes the program at its first `ORG`, or at the address given; "Run" starts it too, at
@@ -483,7 +483,7 @@ Tools > cpclib's tools > Download when needed turns this off, for cpclib-lsp and
 now" does it at once. The release has them for Windows, Linux and macOS (cpclib-lsp only), not for
 Linux on ARM.
 
-The Build window (Debug > Code and memory > Build, desktop only) has a bndbuild project
+The Build window (Code > Build, desktop only) has a bndbuild project
 (`bndbuild.yml`, `*.bnd`, `*.build`): its text, with cpclib-lsp's colours and errors as in the
 Assembler window, and its targets, each with the help its rule gives. "Build" makes the target chosen,
 or the project's default one, in the project's folder, once what was changed in the Build and Assembler
@@ -497,7 +497,7 @@ variable, a macro) is found by cpclib-lsp, which knows the line each one comes f
 are shown at its `include`. Without it, only the rules written with their target's name are. A file
 another program writes is read again, unless it was changed here too: only "Save" then writes over it.
 
-The CSL script window (File > Edit a CSL script, desktop only) has a script typed or read from a file,
+The CSL script window (Code > CSL script, desktop only) has a script typed or read from a file,
 with cpclib-lsp's colours, errors and proposals as in the Assembler window (a cpclib-lsp older than
 these colours leaves it plain). "Run" writes it to its file, if it has one, and plays it in the window's
 machine as File > Load CSL does, the discs it names looked for in its folder; a script with an error is
@@ -505,7 +505,7 @@ not played, the line in error is shown. "Stop" ends it. What it plays is told un
 instruction, and "Log" opens the CSL log, with its screenshots. The line it plays is over a background in
 the script.
 
-The BASIC program window (BASIC > Edit the program, desktop only) has the program in the machine's memory
+The BASIC program window (Code > BASIC program, desktop only) has the program in the machine's memory
 as text, and the two are kept the same. What is typed there goes in memory at each letter, as long as every
 line is understood (the first one that is not is told, and nothing is written meanwhile); lines may be
 typed in any order, a line number alone removes its line. What the CPC does to its program (a line
