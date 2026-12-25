@@ -36,6 +36,9 @@ takes a screenshot every 5 seconds:
 | scrollfactory | Impact, Scroll Factory (2018, astimpact.weebly.com), the Complete version: scrolls of all kinds and the "Vanity HBL Killer" (HBL position). 128K, all CRTCs | `RUN"SCROLLF"` |
 | madness | Contrast, Madness Demo (1994, 128K). Its behaviour depends on the CRTC: on CRTC 1 a rainbow plasma, on CRTC 0 a greenish one made of R0=4/R0=58 lines (R0 written on C0=4 must not end the 59 character line; AMSpiriT Lite is the reference), on CRTC 2 noise. The band under the logo also shows the decruncher's data while it loads. The demo does not respect CPC timings: the picture may be distorted on a real screen. `madness.csl` plays it on CRTC 1 (change `crtc_select`) | `RUN"MADNESS"` |
 | midline | Arkos, The Midline Process (2004, scene.org), the zip as published (discs A and B): the first CPC demo to read the disc while its music plays, so the FDC is used all along (the catalogue is a picture, the only file is `MP`). `midline.csl` plays the whole demo on CRTC 0, 10 minutes with a screenshot every 5 s: disc A to its TURN DISC (about 235 s after the `RUN`), then disc B inserted and SPACE pressed, to the end texts | `RUN"MP"` |
+| sappy | Semilanceata, Sappy (2007), the zip as published: one screen, waving and faded | `RUN"SAPPY"` |
+| sugarlumps | CRTC (doz, music by mr_lou), Sugarlumps (2012): filled polygons and a scroller | `RUN"SUGRLMPS"` |
+| breakingbaud | Breaking Baud (Revision 2014), a tape: its pictures and its music play while it loads, 7 minutes to its end texts, then BASIC again | <code>&#124;TAPE</code>, `RUN"`, space |
 
 ## Onescreen Colonies #0-#3 against AMSpiriT Lite 1.16.0
 

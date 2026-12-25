@@ -1,0 +1,27 @@
+; Semilanceata, Sappy (2007): one screen, waving and faded. A screenshot every 5 s.
+csl_version 1.4
+crtc_select 0
+reset
+wait 3000000
+disk_insert 'sappy.zip#Sappy (Semilanceata).dsk'
+key_delay 70000 70000 400000
+key_output 'RUN"SAPPY"\(RET)'
+wait 5000000
+wait 5000000
+screenshot_name 'sappy_01'
+screenshot
+wait 5000000
+screenshot_name 'sappy_02'
+screenshot
+wait 5000000
+screenshot_name 'sappy_03'
+screenshot
+wait 5000000
+screenshot_name 'sappy_04'
+screenshot
+wait 5000000
+screenshot_name 'sappy_05'
+screenshot
+wait 5000000
+screenshot_name 'sappy_06'
+screenshot

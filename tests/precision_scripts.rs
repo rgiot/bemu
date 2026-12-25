@@ -245,6 +245,7 @@ demos_shown_alike! {
     borderline_is_shown_alike: "borderline" in "borderline" from "borderline.dsk";
     /// Lines of 24 characters whose HSYNC ends in the display, and a mode written on every
     /// line: the mode is taken in the middle of a displayed byte (`Ga::shortcut_mode_taken`).
+    breaking_baud_is_shown_alike: "breakingbaud" in "breakingbaud" from "Breaking_Baud.cdt";
     camembert_meeting_4_is_shown_alike: "camenbert4" in "camenbert4" from "camenbert4.dsk";
     checkmate_is_shown_alike: "checkmate" in "checkmate" from "checkmate.dsk";
     dream_end_is_shown_alike: "dreamend" in "dreamend" from "dreamend.dsk";
@@ -269,11 +270,13 @@ demos_shown_alike! {
     /// the same ticks at both precisions.
     overflow_preview_is_shown_alike: "ovfprev" in "ovfprev" from "ovfprev.dsk";
     rhino_is_shown_alike: "rhino" in "rhino" from "../../rhino_mdr.dsk";
+    sappy_is_shown_alike: "sappy" in "sappy" from "sappy.zip";
     skoh_is_shown_alike: "skoh" in "skoh" from "skoh.dsk";
     sp97_is_shown_alike: "sp97" in "sp97" from "sp97.dsk";
     still_one_is_shown_alike: "stillone" in "stillone" from "stillone.dsk";
     still_rising_is_shown_alike: "stillrising" in "stillrising" from "stillrising.dsk";
     still_scrolling_is_shown_alike: "stillscrolling" in "stillscrolling" from "stillscrolling.dsk";
+    sugarlumps_is_shown_alike: "sugarlumps" in "sugarlumps" from "Sugarlumps.dsk";
     wake_up_is_shown_alike: "wcw" in "wcw" from "wcw.dsk";
 }
 

@@ -1,0 +1,75 @@
+; Breaking Baud (Revision 2014): the demo is the tape loading, its music and pictures made while it
+; is read, for 7 minutes. A screenshot every 20 s.
+csl_version 1.4
+crtc_select 0
+reset
+wait 3000000
+tape_insert 'Breaking_Baud.cdt'
+tape_play
+key_delay 70000 70000 400000
+key_output '|TAPE\(RET)RUN"\(RET)'
+wait 1000000
+key_output ' '
+wait 20000000
+screenshot_name 'breakingbaud_01'
+screenshot
+wait 20000000
+screenshot_name 'breakingbaud_02'
+screenshot
+wait 20000000
+screenshot_name 'breakingbaud_03'
+screenshot
+wait 20000000
+screenshot_name 'breakingbaud_04'
+screenshot
+wait 20000000
+screenshot_name 'breakingbaud_05'
+screenshot
+wait 20000000
+screenshot_name 'breakingbaud_06'
+screenshot
+wait 20000000
+screenshot_name 'breakingbaud_07'
+screenshot
+wait 20000000
+screenshot_name 'breakingbaud_08'
+screenshot
+wait 20000000
+screenshot_name 'breakingbaud_09'
+screenshot
+wait 20000000
+screenshot_name 'breakingbaud_10'
+screenshot
+wait 20000000
+screenshot_name 'breakingbaud_11'
+screenshot
+wait 20000000
+screenshot_name 'breakingbaud_12'
+screenshot
+wait 20000000
+screenshot_name 'breakingbaud_13'
+screenshot
+wait 20000000
+screenshot_name 'breakingbaud_14'
+screenshot
+wait 20000000
+screenshot_name 'breakingbaud_15'
+screenshot
+wait 20000000
+screenshot_name 'breakingbaud_16'
+screenshot
+wait 20000000
+screenshot_name 'breakingbaud_17'
+screenshot
+wait 20000000
+screenshot_name 'breakingbaud_18'
+screenshot
+wait 20000000
+screenshot_name 'breakingbaud_19'
+screenshot
+wait 20000000
+screenshot_name 'breakingbaud_20'
+screenshot
+wait 20000000
+screenshot_name 'breakingbaud_21'
+screenshot

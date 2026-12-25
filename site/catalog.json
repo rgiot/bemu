@@ -624,6 +624,74 @@
   }
  },
  {
+  "id": "breakingbaud",
+  "title": "Breaking Baud",
+  "category": "Demos",
+  "description": "Revision 2014: a tape demo. Its pictures and its music play while the tape loads, for seven minutes.",
+  "files": [
+   "validation/demos/breakingbaud/Breaking_Baud.cdt"
+  ],
+  "config": {
+   "model": "6128",
+   "crtc": 0
+  },
+  "start": {
+   "kind": "csl",
+   "csl": "validation/demos/breakingbaud/breakingbaud.csl"
+  }
+ },
+ {
+  "id": "midline",
+  "title": "The Midline Process (Arkos)",
+  "category": "Demos",
+  "description": "2004: the first CPC demo to read the disc while its music plays. The script turns the disc when asked, after four minutes.",
+  "files": [
+   "validation/demos/midline/midline_process.zip"
+  ],
+  "config": {
+   "model": "6128",
+   "crtc": 0
+  },
+  "start": {
+   "kind": "csl",
+   "csl": "validation/demos/midline/midline.csl"
+  }
+ },
+ {
+  "id": "sappy",
+  "title": "Sappy (Semilanceata)",
+  "category": "Demos",
+  "description": "2007: one screen that waves and fades.",
+  "files": [
+   "validation/demos/sappy/sappy.zip"
+  ],
+  "config": {
+   "model": "6128",
+   "crtc": 0
+  },
+  "start": {
+   "kind": "csl",
+   "csl": "validation/demos/sappy/sappy.csl"
+  }
+ },
+ {
+  "id": "sugarlumps",
+  "title": "Sugarlumps (CRTC)",
+  "category": "Demos",
+  "description": "2012: filled polygons and a scroller, in 9K.",
+  "files": [
+   "validation/demos/sugarlumps/Sugarlumps.dsk"
+  ],
+  "config": {
+   "model": "6128",
+   "crtc": 0
+  },
+  "start": {
+   "kind": "csl",
+   "csl": "validation/demos/sugarlumps/sugarlumps.csl"
+  }
+ },
+ {
   "id": "shaker-a",
   "title": "Shaker 27, module A",
   "category": "CRTC tests",
