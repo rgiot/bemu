@@ -785,9 +785,10 @@ impl Gui {
         }
         messages.push_back(window::Message { text: text.clone(), error, at: now });
         self.toasts.push_back(Toast {
+            // (long enough to be read: some 15 characters a second)
+            until: now + (text.chars().count() as f64 / 15.0).max(if error { 6.0 } else { 3.0 }),
             text,
             error,
-            until: now + if error { 6.0 } else { 3.0 },
         });
         while self.toasts.len() > 4 {
             self.toasts.pop_front();

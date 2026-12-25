@@ -257,6 +257,9 @@ struct Window {
     keys_shown: Option<KeysShown>,
     #[cfg(feature = "drive-sounds")]
     drive_sound: Option<DriveSound>,
+    /// Whose sounds they are was said for the video being recorded.
+    #[cfg(feature = "drive-sounds")]
+    drive_credited: bool,
     monitor: Box<dyn AnyMonitor>,
     /// The settings applied, to apply what the commands changed.
     applied: HostSettings,
@@ -766,6 +769,10 @@ impl Window {
         let motherboard = core.motherboard_mut();
         if let (Some(drive), Some(config)) = (&mut self.drive_sound, motherboard.psg().audio_config()) {
             drive.mix(motherboard.fdc_mut(), samples, if config.stereo { 2 } else { 1 }, config.sample_rate);
+            let credited = std::mem::replace(&mut self.drive_credited, self.recorder.is_some());
+            if self.drive_credited && !credited {
+                self.notify(bemu::drive_sound::CREDIT.into(), false);
+            }
         }
     }
 
@@ -1013,6 +1020,8 @@ pub fn run_window(
         keys_shown: args.show_keys.then(KeysShown::default),
         #[cfg(feature = "drive-sounds")]
         drive_sound: None,
+        #[cfg(feature = "drive-sounds")]
+        drive_credited: false,
         monitor,
         applied: core.settings.clone(),
         last_frame: None,

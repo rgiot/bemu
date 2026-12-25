@@ -18,6 +18,9 @@ The file is as TuxAPE has it; bemu plays it louder, and fades one sound into the
 It may not be used for profit.
 ";
 
+/// What is said when a video is recorded with them.
+pub const CREDIT: &str = "this video has the disc drive's sounds: credit \"Thomas Bressel, TuxAPE, CC BY-NC 4.0\" with it, and do not use it for profit (Audio > Disc drive leaves them out)";
+
 /// The samples a second of the recording.
 const RATE: f64 = 44_100.0;
 /// The recording is quiet: the loudest click of the head is then a little over half of the scale.

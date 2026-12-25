@@ -1229,7 +1229,10 @@ fn run_recording(
 ) {
     #[cfg(feature = "drive-sounds")]
     let mut drive = drive_sounds.then(|| match bemu::drive_sound::Recording::kept() {
-        Ok(recording) => bemu::drive_sound::DriveSound::new(recording),
+        Ok(recording) => {
+            eprintln!("{}", bemu::drive_sound::CREDIT);
+            bemu::drive_sound::DriveSound::new(recording)
+        }
         Err(e) => {
             eprintln!("--drive-sounds: {e}");
             std::process::exit(1)
