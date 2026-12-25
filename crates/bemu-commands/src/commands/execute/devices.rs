@@ -466,6 +466,28 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             }
             done()
         }
+        "expansion-multiplay-toggle" => {
+            use bemu_core::mice::MultiPlay;
+            let mb = target.motherboard_mut();
+            if mb.has_expansion::<MultiPlay>() {
+                mb.unplug_expansion::<MultiPlay>();
+                return said("the MultiPlay is unplugged");
+            }
+            mb.plug_expansion(Box::new(MultiPlay::default()));
+            said("the MultiPlay is plugged: its ports have the third and the fourth joysticks of this computer")
+        }
+        "multiplay-mouse-a-toggle" | "multiplay-mouse-b-toggle" => {
+            let port = usize::from(id == "multiplay-mouse-b-toggle");
+            let card = target.motherboard_mut().expansion_port_mut().and_then(|port| port.device_mut::<bemu_core::mice::MultiPlay>());
+            let card = card.ok_or_else(|| CommandError::Unavailable("no MultiPlay".into()))?;
+            let mouse = !card.mice()[port];
+            card.set_mouse(port, mouse);
+            said(if mouse {
+                "a mouse in the MultiPlay: a click on the CPC's screen captures the pointer, Ctrl+Alt gives it back"
+            } else {
+                "a joystick in the MultiPlay"
+            })
+        }
         "willy-opl3-toggle"
         | "willy-opl3-set-address"
         | "willy-s2p-toggle"
@@ -756,6 +778,12 @@ pub(super) fn state(id: &str, cx: &StateCx) -> Option<CommandState> {
         }
         "joystick-gunstick-toggle" => {
             CommandState::checked(mb.has_joystick_port::<bemu_core::mice::Gunstick>())
+        }
+        "expansion-multiplay-toggle" => CommandState::checked(mb.has_expansion::<bemu_core::mice::MultiPlay>()),
+        "multiplay-mouse-a-toggle" | "multiplay-mouse-b-toggle" => {
+            let port = usize::from(id == "multiplay-mouse-b-toggle");
+            let card = mb.expansion_port().and_then(|port| port.device::<bemu_core::mice::MultiPlay>());
+            CommandState { enabled: card.is_some(), checked: card.is_some_and(|card| card.mice()[port]) }
         }
         "expansion-kempston-mouse-toggle" => {
             CommandState::checked(mb.has_expansion::<bemu_core::mice::KempstonMouse>())

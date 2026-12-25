@@ -518,6 +518,9 @@ fn main() {
     motherboard
         .fdc_mut()
         .set_drive_kind(FdcDrive::B, args.drive_b);
+    if let Some(mice) = args.multiplay {
+        motherboard.plug_expansion(Box::new(bemu::mice::MultiPlay::new(mice)));
+    }
     if let Some(path) = &args.dsk_a {
         insert_disc(path, FdcDrive::A, &mut motherboard);
     }
@@ -641,6 +644,7 @@ fn main() {
             args.black_level,
             (args.hhold, args.vhold),
             args.overlay,
+            args.show_keys,
         ),
         None if args.window() => {
             let server = start_debug_server(&args, &breakpoints, &mut motherboard);
@@ -1057,9 +1061,17 @@ fn run_headless(
     black_level: u8,
     holds: (i8, i8),
     show_overlay: bool,
+    show_keys: bool,
 ) {
     std::fs::create_dir_all(dir).unwrap_or_else(|e| panic!("{dir}: {e}"));
     let mut overlay = show_overlay.then(Overlay::default);
+    let show_keys = |motherboard: &Motherboard, frame: &mut image::RgbImage| {
+        if show_keys {
+            let mut keys = bemu::keys_shown::KeysShown::default();
+            keys.frame(motherboard.keyboard());
+            keys.draw(frame, motherboard.keyboard_layout());
+        }
+    };
 
     let target_t_states = seconds as usize * T_STATES_PER_SECOND;
     // The first screenshot is taken as soon as a frame is available from
@@ -1103,6 +1115,7 @@ fn run_headless(
                     if let Some(overlay) = &mut overlay {
                         overlay.draw_and_clear(&mut frame);
                     }
+                    show_keys(motherboard, &mut frame);
                     if seen.is_multiple_of(frames) {
                         save(&frame, shot, filter, motherboard.t_state_counter().value());
                         shot += 1;
@@ -1153,6 +1166,7 @@ fn run_headless(
         if let Some(overlay) = &mut overlay {
             overlay.draw_and_clear(&mut frame);
         }
+        show_keys(motherboard, &mut frame);
 
         save(&frame, shot, filter, motherboard.t_state_counter().value());
         shot += 1;

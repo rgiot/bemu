@@ -317,6 +317,9 @@ pub(crate) fn status_bar(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mu
         if mb.has_expansion::<bemu_core::mice::KempstonMouse>() {
             cards.push("Kempston mouse");
         }
+        if mb.has_expansion::<bemu_core::mice::MultiPlay>() {
+            cards.push("MultiPlay");
+        }
         if let Some(device) = mb.joystick_port() {
             cards.push(device.name());
         }

@@ -21,6 +21,7 @@ use bemu::frame::ScriptStep;
 use bemu::input::{HostInput, HostKey, HostKeyboard, KeyboardMapping};
 use bemu::monitor::AnyMonitor;
 use bemu::motherboard::{Motherboard, MotherboardBuilder};
+use bemu::keys_shown::KeysShown;
 use bemu::overlay::Overlay;
 
 use crate::cli::{Args, FrontendKind};
@@ -251,6 +252,7 @@ struct Window {
     series: Option<Series>,
     host_keyboard: HostKeyboard,
     overlay: Option<Overlay>,
+    keys_shown: Option<KeysShown>,
     monitor: Box<dyn AnyMonitor>,
     /// The settings applied, to apply what the commands changed.
     applied: HostSettings,
@@ -641,6 +643,9 @@ impl Window {
             self.overlay = wanted.overlay.then(Overlay::default);
             core.motherboard.watch_io_writes(wanted.overlay);
         }
+        if wanted.keys_shown != applied.keys_shown {
+            self.keys_shown = wanted.keys_shown.then(KeysShown::default);
+        }
         self.host_keyboard.set_chosen(&wanted.chosen_keys);
         if wanted.keyboard != applied.keyboard {
             self.host_keyboard.set_mapping(wanted.keyboard);
@@ -844,6 +849,7 @@ fn settings_of(args: &Args, sound: bool) -> HostSettings {
         crt_gpu: args.gpu,
         crt_renderer: String::new(),
         overlay: args.overlay,
+        keys_shown: args.show_keys,
         keyboard: args.keyboard,
         host_layout: args.host_keyboard_layout,
         muted: !sound,
@@ -972,6 +978,7 @@ pub fn run_window(
         series: None,
         host_keyboard: HostKeyboard::new(args.keyboard),
         overlay: args.overlay.then(Overlay::default),
+        keys_shown: args.show_keys.then(KeysShown::default),
         monitor,
         applied: core.settings.clone(),
         last_frame: None,
@@ -1324,6 +1331,7 @@ pub fn run_window(
             && window.recorder.is_none()
             && window.series.is_none()
             && window.overlay.is_none()
+            && window.keys_shown.is_none()
             && !core.debugger.is_active()
             && bemu::frame::can_run_unseen(core.motherboard)
             && behind
@@ -1377,6 +1385,11 @@ pub fn run_window(
         core.settings.frame_times.push(frame_time(emulation_starts, last_turn, true));
         if let Some(overlay) = &mut window.overlay {
             overlay.draw_and_clear(&mut frame);
+        }
+        if let Some(keys) = &mut window.keys_shown {
+            let mb = CommandTarget::motherboard(&core);
+            keys.frame(mb.keyboard());
+            keys.draw(&mut frame, mb.keyboard_layout());
         }
         match &mut window.last_frame {
             Some(last) if last.dimensions() == frame.dimensions() => last.copy_from_slice(&frame),

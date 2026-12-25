@@ -1835,6 +1835,7 @@ fn simulated_joystick_controls(ui: &mut egui::Ui, enabled: [bool; 2]) -> Joystic
     Joysticks {
         joy0: sticks[0],
         joy1: sticks[1],
+        more: Default::default(),
     }
 }
 

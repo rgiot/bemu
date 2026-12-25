@@ -46,6 +46,7 @@ pub use bemu_ext_nova::nova;
 #[cfg(feature = "ext-multiface")]
 pub use bemu_ext_multiface::multiface;
 pub use bemu_display::overlay;
+pub use bemu_display::keys_shown;
 pub use bemu_chips::pal;
 pub use bemu_chips::ppi;
 pub use bemu_base::audio_mix;

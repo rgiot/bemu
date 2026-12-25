@@ -894,11 +894,10 @@ struct App {
     captured: bool,
     /// gilrs polls the host's joypads; `None` when it could not start.
     gilrs: Option<Gilrs>,
-    /// Which connected gamepad is mapped to joystick 0 / 1.
-    joy0_id: Option<GamepadId>,
-    joy1_id: Option<GamepadId>,
-    /// The d-pad buttons held (up, down, left, right) of each of the two gamepads.
-    dpad: [[bool; 4]; 2],
+    /// The gamepads that are the joysticks, in the order they came.
+    pads: [Option<GamepadId>; 4],
+    /// The d-pad buttons held (up, down, left, right) of each gamepad.
+    dpad: [[bool; 4]; 4],
     closed: bool,
     error: Option<String>,
     /// Fullscreen was asked for (kept here: the window manager may refuse it).
@@ -1608,9 +1607,8 @@ impl WinitGpuFrontend {
                 capture_wanted: false,
                 captured: false,
                 gilrs: Gilrs::new().ok(),
-                joy0_id: None,
-                joy1_id: None,
-                dpad: [[false; 4]; 2],
+                pads: [None; 4],
+                dpad: [[false; 4]; 4],
                 closed: false,
                 error: None,
                 fullscreen: false,
@@ -1736,28 +1734,17 @@ impl Frontend for WinitGpuFrontend {
         if let Some(gilrs) = &mut self.app.gilrs {
             while let Some(gilrs::Event { id, event, .. }) = gilrs.next_event() {
                 match event {
-                    EventType::Connected => {
-                        if self.app.joy0_id.is_none() {
-                            self.app.joy0_id = Some(id);
-                        } else if self.app.joy1_id.is_none() {
-                            self.app.joy1_id = Some(id);
-                        }
-                    }
+                    EventType::Connected => pad_came(&mut self.app.pads, id),
                     EventType::Disconnected => {
-                        if self.app.joy0_id == Some(id) {
-                            self.app.joy0_id = None;
-                            self.app.joysticks.joy0 = Default::default();
-                        } else if self.app.joy1_id == Some(id) {
-                            self.app.joy1_id = None;
-                            self.app.joysticks.joy1 = Default::default();
+                        if let Some(slot) = pad_slot(&self.app.pads, id) {
+                            self.app.pads[slot] = None;
+                            self.app.dpad[slot] = [false; 4];
+                            *stick(&mut self.app.joysticks, slot) = Default::default();
                         }
                     }
                     EventType::ButtonPressed(button, _) => {
-                        let joy = match id {
-                            id if self.app.joy0_id == Some(id) => &mut self.app.joysticks.joy0,
-                            id if self.app.joy1_id == Some(id) => &mut self.app.joysticks.joy1,
-                            _ => continue,
-                        };
+                        let Some(slot) = pad_slot(&self.app.pads, id) else { continue };
+                        let joy = stick(&mut self.app.joysticks, slot);
                         // the main button is Fire 2 (bit 4), the one of a one-button joystick
                         // (pin 6): the fire games and Amstrad Diagnostics read
                         match button {
@@ -1766,7 +1753,6 @@ impl Frontend for WinitGpuFrontend {
                             gilrs::Button::West => joy.fire[2] = true,
                             _ => {}
                         }
-                        let slot = usize::from(self.app.joy0_id != Some(id));
                         match button {
                             gilrs::Button::DPadUp => self.app.dpad[slot][0] = true,
                             gilrs::Button::DPadDown => self.app.dpad[slot][1] = true,
@@ -1776,18 +1762,14 @@ impl Frontend for WinitGpuFrontend {
                         }
                     }
                     EventType::ButtonReleased(button, _) => {
-                        let joy = match id {
-                            id if self.app.joy0_id == Some(id) => &mut self.app.joysticks.joy0,
-                            id if self.app.joy1_id == Some(id) => &mut self.app.joysticks.joy1,
-                            _ => continue,
-                        };
+                        let Some(slot) = pad_slot(&self.app.pads, id) else { continue };
+                        let joy = stick(&mut self.app.joysticks, slot);
                         match button {
                             gilrs::Button::South => joy.fire[1] = false,
                             gilrs::Button::East => joy.fire[0] = false,
                             gilrs::Button::West => joy.fire[2] = false,
                             _ => {}
                         }
-                        let slot = usize::from(self.app.joy0_id != Some(id));
                         match button {
                             gilrs::Button::DPadUp => self.app.dpad[slot][0] = false,
                             gilrs::Button::DPadDown => self.app.dpad[slot][1] = false,
@@ -1801,23 +1783,13 @@ impl Frontend for WinitGpuFrontend {
             }
             // a gamepad that was plugged in before the window's first poll gets no Connected event
             for (id, _) in gilrs.gamepads() {
-                if self.app.joy0_id != Some(id) && self.app.joy1_id != Some(id) {
-                    if self.app.joy0_id.is_none() {
-                        self.app.joy0_id = Some(id);
-                    } else if self.app.joy1_id.is_none() {
-                        self.app.joy1_id = Some(id);
-                    }
-                }
+                pad_came(&mut self.app.pads, id);
             }
             // digital direction: one axis at a time, from current axis state
             for (id, gamepad) in gilrs.gamepads() {
-                let slot = usize::from(self.app.joy0_id != Some(id));
+                let Some(slot) = pad_slot(&self.app.pads, id) else { continue };
                 let dpad = self.app.dpad[slot];
-                let joy = match id {
-                    id if self.app.joy0_id == Some(id) => &mut self.app.joysticks.joy0,
-                    id if self.app.joy1_id == Some(id) => &mut self.app.joysticks.joy1,
-                    _ => continue,
-                };
+                let joy = stick(&mut self.app.joysticks, slot);
                 let raw_x = gamepad.value(gilrs::Axis::LeftStickX) as f64;
                 // gilrs has up positive; the joystick's Y is -1 for up
                 let raw_y = -(gamepad.value(gilrs::Axis::LeftStickY) as f64);
@@ -2080,6 +2052,28 @@ impl Frontend for WinitGpuFrontend {
 
     fn pointer_captured(&self) -> bool {
         self.app.captured
+    }
+}
+
+/// The gamepad `id` takes the first free place, if it has none.
+fn pad_came(pads: &mut [Option<GamepadId>; 4], id: GamepadId) {
+    if pad_slot(pads, id).is_none() {
+        if let Some(free) = pads.iter_mut().find(|pad| pad.is_none()) {
+            *free = Some(id);
+        }
+    }
+}
+
+fn pad_slot(pads: &[Option<GamepadId>; 4], id: GamepadId) -> Option<usize> {
+    pads.iter().position(|pad| *pad == Some(id))
+}
+
+/// The joystick of the gamepad in the place `slot`.
+fn stick(joysticks: &mut Joysticks, slot: usize) -> &mut bemu::joystick::JoystickState {
+    match slot {
+        0 => &mut joysticks.joy0,
+        1 => &mut joysticks.joy1,
+        more => &mut joysticks.more[more - 2],
     }
 }
 

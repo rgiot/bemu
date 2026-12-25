@@ -268,6 +268,9 @@ Machine,Expansions,Printer,Real-time printing,printer-realtime-toggle,,"105 char
 Machine,Expansions,Printer,Alternate EPROM…,printer-select-rom,,Another 16K EPROM for the printer's characters,,inp,,
 Machine,Expansions,Printer,,,,,,sep,,
 Machine,Expansions,Printer,Save printout now,printer-save-printout,,"Write what was printed (text, bytes, sheets) without waiting for the end",Enable only when printed,act,,
+Machine,Expansions,MultiPlay,Plugged,expansion-multiplay-toggle,,"A MultiPlay on the expansion port (&F990 to &F995): two more ports, with the third and the fourth joysticks of the computer (the first or the second when Machine > Joystick does not use it)",Checkable,tog,,machine.multiplay
+Machine,Expansions,MultiPlay,Mouse in the port A,multiplay-mouse-a-toggle,,"The switch of its port A: a mouse, moved by the host's, not a joystick",Checkable; enable only with a MultiPlay,tog,,machine.multiplayMouseA
+Machine,Expansions,MultiPlay,Mouse in the port B,multiplay-mouse-b-toggle,,"The switch of its port B: a mouse, moved by the host's, not a joystick (SymbOS uses this one)",Checkable; enable only with a MultiPlay,tog,,machine.multiplayMouseB
 Machine,Expansions,Digiblaster,Plugged,expansion-digiblaster-toggle,,DAC on the printer port (&EFxx),Checkable,tog,,machine.digiblaster
 Machine,Expansions,PlayCity,Plugged,expansion-playcity-toggle,,Two more AYs and a CTC on the expansion port,Checkable,tog,,machine.playCity
 Machine,Expansions,Kempston mouse,Plugged,expansion-kempston-mouse-toggle,,"A Kempston mouse on the expansion port (&FBEE, &FBEF, &FAEF), moved by the host's mouse over the CPC's screen",Checkable,tog,,machine.kempstonMouse
@@ -460,6 +463,7 @@ Video,Monitor,Brightness…,,video-brightness-set,,"Everything brighter or darke
 Video,Monitor,H-hold…,,video-hhold-set,,"Monitor H-hold knob, -100 to 100 (0: steady): the picture slides sideways, and tears near the ends",Slider / asks the value,inp,,hHold
 Video,Monitor,V-hold…,,video-vhold-set,,"Monitor V-hold knob, -100 to 100 (0: steady): the picture rolls below about -60 and above about 60",Slider / asks the value,inp,,vHold
 Video,Overlay,Show CRTC / Gate Array writes,,overlay-toggle,,Draw where the CPU wrote to the CRTC / GA (screen and screenshots),Checkable. Also in the Video menu? Keep it here: it is a debug aid,tog,Emu+F6,host.overlay
+Video,Overlay,Show the keys pressed,,keys-shown-toggle,,"Draw the keys of the CPC being pressed in a corner of its picture (screen, screenshots and videos)",Checkable,tog,,host.showKeys
 Video,GPU acceleration,,,video-crt-gpu-toggle,,"Make the CRT picture with the GPU (checked) or on the CPU (unchecked: slower, the same picture on every machine); the status bar says which one draws it; a web page has no CPU renderer and shows the raw picture instead",Checkable; on by default; hidden if the build lacks the feature; the CPU rendering needs a build with CubeCL's CPU backend (else the GPU keeps drawing),tog,,host.gpu*
 Video,Skip frames when too slow,,,video-frame-skip-toggle,,"A machine too slow for real time makes the picture of some frames only (at most two in a row), so that the program keeps its speed","Checkable; off by default: every picture is made, however slow (what a video recording wants). The window and a web page apply it; a video, WAV or YM recording, the debugger and a CSL script always see every frame; the sound and the program are the same either way",tog,,frameSkip
 Video,,,,,,,,sep,,

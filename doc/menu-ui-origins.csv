@@ -159,6 +159,7 @@ debug-server-toggle,--debug-server,added,
 debug-server-set-port,--debug-port,added,
 debug-server-open-doc,/api/doc,added,
 overlay-toggle,--overlay; F6,added,
+keys-shown-toggle,--show-keys,new,
 machine-reset-soft,/api/config do_soft_reset,added,all
 machine-reset-hard,/api/config do_hard_reset; web reset(),added,all
 machine-platform-cpc464,--model,draft,all
@@ -260,6 +261,9 @@ printer-save-printout,at the end of the run only,added,
 expansion-digiblaster-toggle,--digiblaster; web config,added,
 expansion-playcity-toggle,--playcity,added,
 expansion-kempston-mouse-toggle,--kempston-mouse,new,
+expansion-multiplay-toggle,--multiplay,new,
+multiplay-mouse-a-toggle,--multiplay,new,
+multiplay-mouse-b-toggle,--multiplay,new,
 willy-opl3-toggle,--willy-opl3,filled,
 willy-opl3-set-address,--willy-opl3-at,filled,
 willy-s2p-toggle,--willy-s2p,filled,

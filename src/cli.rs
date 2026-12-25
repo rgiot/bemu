@@ -345,6 +345,11 @@ pub struct Args {
     #[arg(long, help_heading = DISPLAY)]
     pub overlay: bool,
 
+    /// Shows the keys of the CPC being pressed in a corner of its picture, on the screenshots and the
+    /// videos too.
+    #[arg(long, help_heading = DISPLAY)]
+    pub show_keys: bool,
+
     /// The window without its menu bar (Tools > Show menu bar, or the command palette,
     /// right Alt+P, shows it again).
     #[arg(long, help_heading = DISPLAY)]
@@ -359,6 +364,11 @@ pub struct Args {
     /// host's mouse over the CPC's screen.
     #[arg(long, help_heading = EXPANSIONS)]
     pub kempston_mouse: bool,
+
+    /// A MultiPlay (&F990 to &F995): two more ports, for the third and the fourth joysticks of the
+    /// host, or for its mouse: --multiplay joystick,mouse (SymbOS takes one in the port B).
+    #[arg(long, value_name = "A,B", num_args = 0..=1, default_missing_value = "joystick,joystick", value_parser = parse_multiplay, help_heading = EXPANSIONS)]
+    pub multiplay: Option<[bool; 2]>,
 
     /// An AMX mouse on the joystick port, in place of joystick 1 (matrix line 9), moved by the
     /// host's mouse over the CPC's screen.
@@ -550,6 +560,7 @@ const PREFERENCES: &[(&str, &str)] = &[
     ("vhold", "vHold"),
     ("gpu", "gpu"),
     ("overlay", "overlay"),
+    ("show_keys", "showKeys"),
     ("no_menu", "menuBar"),
     ("keyboard", "keyboard"),
     ("host_keyboard_layout", "hostLayout"),
@@ -735,6 +746,19 @@ pub fn parse_args() -> Args {
         eprintln!("{disc}: left out, its drive is a Gotek");
     }
     args
+}
+
+/// The ports of a MultiPlay that have a mouse.
+fn parse_multiplay(value: &str) -> Result<[bool; 2], String> {
+    let port = |name: &str| match name {
+        "joystick" => Some(false),
+        "mouse" => Some(true),
+        _ => None,
+    };
+    value
+        .split_once(',')
+        .and_then(|(a, b)| Some([port(a)?, port(b)?]))
+        .ok_or_else(|| "joystick or mouse for each port: joystick,mouse".to_owned())
 }
 
 fn parse_slot(value: &str) -> Result<u8, String> {
