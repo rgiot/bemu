@@ -36,7 +36,7 @@
 
 ### Expansions
 
-- Albireo
+- Albireo, one or two (a USB key: a folder or a disc image; a USB mouse)
 - CPC Booster+
 - C4CPC and PicoGX (CPC+ flash cartridges, their SD card a folder)
 - X-MEM (512K of RAM, 32 ROMs in flash memory) and X-MASS (an IDE disc)
@@ -46,15 +46,17 @@
 - Kempston mouse, AMX mouse, Gunstick (light gun)
 - M4 board, with Wi-Fi
 - Multiface II (its ROM not included)
-- Nova
+- Nova, on this computer's time
 - PlayCity
 - Willy: OPL3 and General MIDI
 
 ### Operating systems
 
-Built into the executable:
+In one click each, with the cards of your choice (Machine > ROMs):
 
-- SymbOS
+- SymbOS, with its wallpaper and its applications: on an M4, an X-MASS, one or two Albireos (USB mouse), or a disc
+- FutureOS: with a Nova, a USB mouse, sound cards, or an M4 (downloaded from its author's site the first time)
+- impDOS, for the X-MASS: alone, with an Albireo, or with an M4 (downloaded in the same way)
 - UniDOS
 
 ### Applications

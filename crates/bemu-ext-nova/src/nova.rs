@@ -8,8 +8,8 @@
 //! write, the clock set when it is cleared), then the seconds, minutes, hours, day of the week,
 //! day, month and year, in BCD.
 //!
-//! The NVRAM is kept in a file of the host (when given one); the clock runs on the host's (UTC),
-//! with the offset the CPC set.
+//! The NVRAM is kept in a file of the host (when given one); the clock runs on the host's
+//! local time, with the offset the CPC set.
 
 use std::any::Any;
 use std::path::PathBuf;
@@ -74,7 +74,7 @@ impl Nova {
             ram,
             mapping: 0,
             clock: Clock {
-                started_seconds: host_seconds(),
+                started_seconds: host_seconds() + bemu_base::calendar::local_offset_seconds(),
                 ..Clock::default()
             },
             file,
@@ -267,6 +267,11 @@ impl ExpansionDevice for Nova {
             if address == 0xfe82 {
                 self.mapping = value;
             }
+        }
+        // the CPC's RAM keeps what it had under the page: SymbOS knows the card by that
+        let low = |pin| !port.get_pin(pin);
+        if low(ExpansionPin::Neg_MREQ) && low(ExpansionPin::Neg_WR) && self.mapped(port.address()).is_some() {
+            port.assert(ExpansionPin::RAMDIS);
         }
         if let Some((address, value)) = port.memory_write_started() {
             if let Some(offset) = self.mapped(address) {

@@ -17,6 +17,8 @@ struct Host {
     debugger: DebugServer,
     settings: HostSettings,
     requests: Vec<HostRequest>,
+    /// What the last command had typed on the machine switched off and on.
+    typed: Option<String>,
 }
 
 impl Host {
@@ -31,6 +33,7 @@ impl Host {
             debugger: DebugServer::offline(),
             settings: HostSettings::default(),
             requests: Vec::new(),
+            typed: None,
         }
     }
 
@@ -50,6 +53,9 @@ impl Host {
 }
 
 impl CommandTarget for Host {
+    fn autorun(&mut self, text: &str) {
+        self.typed = Some(text.to_owned());
+    }
     fn motherboard(&self) -> &Motherboard {
         &self.motherboard
     }
@@ -1002,12 +1008,16 @@ fn the_set_ups_of_symbos() {
         let cards = ["expansion-m4-toggle", "expansion-xmass-toggle", "expansion-albireo-toggle", "albireo-mouse-toggle"];
         assert_eq!(cards.map(|card| state(card, &host).checked), expected, "{set_up:?}");
         assert!(state("rom-set-symbos", &host).checked && host.motherboard.total_ram_kb() >= 576);
+        // its clock: a Nova, unless the M4 has one
+        assert_eq!(state("expansion-nova-toggle", &host).checked, set_up != SetUp::M4, "{set_up:?}");
+        let typed = host.typed.take().unwrap();
+        assert_eq!(typed, "|SYM\n");
         if let Ok(pictures) = std::env::var("BEMU_PICTURES") {
             use bemu_input::joystick_port::{Pointer, PICTURE_LINES, PICTURE_MODE1_PIXELS};
             let mb = &mut host.motherboard;
             mb.set_precision(bemu::motherboard::Precision::Nop);
             mb.power_cycle();
-            let mut typist = bemu_basic::autorun::typist("|SYM\n", mb);
+            let mut typist = bemu_basic::autorun::typist(&typed, mb);
             let mut frames = |mb: &mut Motherboard, count: usize, pointer: Pointer| {
                 for _ in 0..count {
                     mb.pointer(&pointer);
@@ -1056,6 +1066,194 @@ fn the_set_ups_of_symbos() {
             common::render_screen(mb, &format!("{pictures}/{set_up:?} started.png"));
             assert!(window > 2_000, "{set_up:?}: Notepad is open: {window} bytes changed");
         }
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// The set-ups of FutureOS: each plugs its cards, with the ROMs for the machine and its language.
+/// `BEMU_FUTUREOS` is a folder whose `downloads`, beside `futureos`, has its archives (else made up
+/// here); `BEMU_PICTURES` where to draw them, the files of their disc listed.
+#[cfg(all(feature = "os-futureos", feature = "ext-m4", feature = "ext-albireo", feature = "ext-nova"))]
+#[test]
+fn the_set_ups_of_futureos() {
+    use bemu_commands::commands::futureos_set_up;
+    use bemu_commands::futureos::SetUp;
+    use std::io::Write;
+    let dir = folder("futureos");
+    let real = std::env::var_os("BEMU_FUTUREOS").map(std::path::PathBuf::from);
+    let home = real.clone().unwrap_or_else(|| dir.clone()).join("futureos");
+    if real.is_none() {
+        let downloads = dir.join("downloads");
+        std::fs::create_dir_all(&downloads).unwrap();
+        let archive = |name: &str, files: &[(String, Vec<u8>)]| {
+            let mut zip = zip::ZipWriter::new(std::fs::File::create(downloads.join(name)).unwrap());
+            for (name, data) in files {
+                zip.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+                zip.write_all(data).unwrap();
+            }
+            zip.finish().unwrap();
+        };
+        let mut roms = Vec::new();
+        for (folder, kind) in [("FutureOS_ROMs_CPC6128", "FOSC"), ("FutureOS_ROMs_6128plus", "FOSP")] {
+            for (language, mark) in [("E", 1), ("F", 2)] {
+                for rom in ["A", "B", "C", "D"] {
+                    let mut data = vec![0; 0x4000];
+                    data[..3].copy_from_slice(&[1, 10, mark]);
+                    data[0x18..0x1d].copy_from_slice(b"FDES\xcb");
+                    // (its set-up bytes, in the ROM C)
+                    data[0x100..0x108].copy_from_slice(&[0x72, 0xdf, 0x01, 0x0a, 0xdf, 0xed, 0x49, 0xe9]);
+                    roms.push((format!("{folder}/{kind}-{language}-{rom}.ROM"), data));
+                }
+            }
+            let mut shell = vec![2; 0x4000];
+            shell[0x10..0x1c].copy_from_slice(b"Mass Storag\xe5");
+            roms.push((format!("{folder}/FOSX-M4.ROM"), shell));
+        }
+        archive("FutureOS_System_.8_ROMs.zip", &roms);
+        let disc = bemu::disc_image::DiscImage::formatted_data().to_bytes();
+        archive("FutureOS_Utilities.zip", &[("OS_Apps_ENG_2026-11-24.dsk".to_owned(), disc)]);
+        archive("M4-FutureOS.zip", &[("Apps/A.BIN".to_owned(), vec![0])]);
+    }
+    let cards = ["expansion-nova-toggle", "expansion-m4-toggle", "albireo-mouse-toggle", "expansion-playcity-toggle"];
+    for (set_up, expected) in [
+        (SetUp::Nova, [true, false, false, false]),
+        (SetUp::NovaMouse, [true, false, true, false]),
+        (SetUp::NovaSound, [true, false, false, true]),
+        (SetUp::M4, [false, true, false, false]),
+    ] {
+        let mut host = Host::new();
+        host.settings.autorun = false;
+        for previous in [SetUp::M4, set_up] {
+            futureos_set_up(&mut host, previous, &home).unwrap_or_else(|e| panic!("{previous:?}: {e}"));
+        }
+        assert_eq!(cards.map(|card| state(card, &host).checked), expected, "{set_up:?}");
+        assert!(state("rom-set-futureos", &host).checked);
+        assert_eq!(host.motherboard.upper_rom(14).is_some(), set_up == SetUp::M4, "the shell of its card");
+        assert_eq!(host.motherboard.fdc().has_disk(bemu::fdc::FdcDrive::A), set_up != SetUp::M4);
+        if real.is_none() {
+            // the M4's ROM number, and that there is one
+            let c = host.motherboard.upper_rom(12).unwrap();
+            let set = [c[0x100], c[0x100 - 19], c[0x100 - 20]];
+            assert_eq!(set, if set_up == SetUp::M4 { [6, 0x40, 0x80] } else { [0x72, 0, 0] });
+        }
+        let typed = host.typed.take().unwrap();
+        assert_eq!(typed, "|OS\n");
+        if let Ok(pictures) = std::env::var("BEMU_PICTURES") {
+            use bemu::keyboard::CpcKey;
+            let mb = &mut host.motherboard;
+            mb.set_precision(bemu::motherboard::Precision::Nop);
+            mb.fdc_mut().set_realistic_timing(true);
+            mb.power_cycle();
+            let mut typist = bemu_basic::autorun::typist(&typed, mb);
+            let mut held = |mb: &mut Motherboard, keys: &[CpcKey], frames: usize, then: usize| {
+                for n in 0..frames + then {
+                    if n == 0 || n == frames {
+                        keys.iter().for_each(|&key| mb.keyboard_mut().set_pressed(key, n == 0));
+                    }
+                    let next = mb.t_state_counter().value() + 80_000;
+                    while mb.t_state_counter().value() < next {
+                        mb.execute_next_opcode_no_video();
+                    }
+                    if keys.is_empty() {
+                        typist.update(mb);
+                    }
+                }
+            };
+            held(mb, &[], 0, 10 * 50);
+            if set_up == SetUp::NovaMouse {
+                for _ in 0..60 {
+                    mb.pointer(&bemu_input::joystick_port::Pointer { dx: 0.005, dy: 0.005, ..Default::default() });
+                    held(mb, &[], 0, 1);
+                }
+            }
+            let keys = match set_up {
+                SetUp::M4 => &[CpcKey::H, CpcKey::D][..],
+                _ => &[CpcKey::Space, CpcKey::A, CpcKey::D],
+            };
+            for &key in keys {
+                held(mb, &[key], 6, 150);
+            }
+            held(mb, &[], 0, 6 * 50);
+            common::render_screen(mb, &format!("{pictures}/FutureOS {set_up:?}.png"));
+        }
+    }
+    // its own language, its own machine; not a 464
+    let mut host = Host::new();
+    host.run("machine-language-fr").unwrap();
+    futureos_set_up(&mut host, SetUp::Nova, &home).unwrap();
+    if real.is_none() {
+        assert_eq!(host.motherboard.upper_rom(10).unwrap()[2], 2);
+    }
+    host.run("machine-platform-cpc464").unwrap();
+    assert!(futureos_set_up(&mut host, SetUp::Nova, &home).is_err());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// The set-ups of impDOS, on an X-MASS: a new disc is formatted, one there is listed.
+/// `BEMU_IMPDOS` is a folder whose `downloads` has its two ROMs (else made up here), which then format
+/// the disc and save a program on it.
+#[cfg(all(feature = "os-impdos", feature = "ext-m4", feature = "ext-albireo", feature = "ext-xmem"))]
+#[test]
+fn the_set_ups_of_impdos() {
+    use bemu_commands::commands::impdos_set_up;
+    use bemu_commands::impdos::{SetUp, ROMS};
+    let dir = folder("impdos");
+    let home = dir.join("impdos");
+    std::fs::create_dir_all(dir.join("downloads")).unwrap();
+    let real = std::env::var_os("BEMU_IMPDOS").map(std::path::PathBuf::from);
+    for (_, url, name) in ROMS {
+        let file = url.rsplit('/').next().unwrap();
+        let rom = match &real {
+            Some(real) => std::fs::read(real.join("downloads").join(file)).unwrap(),
+            None => {
+                // (after an AMSDOS header)
+                let mut rom = vec![0; 0x80 + 0x4000];
+                rom[0x80] = 2;
+                rom[0xc0..0xc0 + name.len()].copy_from_slice(name);
+                rom
+            }
+        };
+        std::fs::write(dir.join("downloads").join(file), rom).unwrap();
+    }
+    let cards = ["expansion-xmass-toggle", "expansion-albireo-toggle", "expansion-m4-toggle"];
+    for (set_up, expected) in [
+        (SetUp::XMass, [true, false, false]),
+        (SetUp::Albireo, [true, true, false]),
+        (SetUp::M4, [true, false, true]),
+    ] {
+        let _ = std::fs::remove_file(home.join("xmass.img"));
+        let mut host = Host::new();
+        host.run("rom-set-symbos").unwrap();
+        impdos_set_up(&mut host, set_up, &home).unwrap_or_else(|e| panic!("{set_up:?}: {e}"));
+        assert_eq!(cards.map(|card| state(card, &host).checked), expected, "{set_up:?}");
+        assert!(state("rom-set-impdos", &host).checked && !state("rom-set-symbos", &host).checked);
+        let format = host.typed.take().unwrap();
+        assert!(format.contains("|FORMAT"), "a new disc");
+        if real.is_some() {
+            let mb = &mut host.motherboard;
+            mb.set_precision(bemu::motherboard::Precision::Nop);
+            let play = |mb: &mut Motherboard, text: &str, seconds: usize| {
+                let mut typist = bemu_basic::autorun::typist(text, mb);
+                for _ in 0..seconds * 50 {
+                    let next = mb.t_state_counter().value() + 80_000;
+                    while mb.t_state_counter().value() < next {
+                        mb.execute_next_opcode_no_video();
+                    }
+                    typist.update(mb);
+                }
+            };
+            mb.power_cycle();
+            play(mb, &format, 25);
+            play(mb, "10 PRINT\nSAVE\"KEPT.BAS\n", 10);
+            play(mb, "CLS\nCAT\n", 6);
+            let lines = common::screen_lines(mb).join("\n");
+            assert!(lines.contains("KEPT"), "{set_up:?}: {lines}");
+        } else {
+            std::fs::write(home.join("xmass.img"), [0]).unwrap();
+        }
+        // there is a disc now
+        impdos_set_up(&mut host, set_up, &home).unwrap();
+        assert_eq!(host.typed.take().as_deref(), Some("|P1\nCAT\n"));
     }
     std::fs::remove_dir_all(&dir).unwrap();
 }

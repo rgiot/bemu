@@ -4,7 +4,7 @@
 //! first time it is asked for, kept in bemu's folder, and copied into the folder of the mass
 //! storage: an M4's SD card, an Albireo's USB key.
 
-use std::io::{Cursor, Read};
+use crate::downloads::{entry, extract, fetch};
 use std::path::{Path, PathBuf};
 
 /// The ROMs are those of the preview of 4 March 2025 ("4.0 (improved)"), the first that reads a disc
@@ -116,81 +116,10 @@ pub fn install(root: &Path, cache: &Path) -> Result<usize, String> {
     Ok(written)
 }
 
-/// The file at `url`, from `cache` (its name the URL's last part), downloaded there if it is not
-/// yet.
-fn fetch(url: &str, cache: &Path) -> Result<Vec<u8>, String> {
-    let name = url.rsplit('/').next().unwrap_or(url);
-    let path = cache.join(name);
-    if let Ok(bytes) = std::fs::read(&path) {
-        return Ok(bytes);
-    }
-    let bytes = download(url)?;
-    std::fs::create_dir_all(cache).map_err(|e| format!("{}: {e}", cache.display()))?;
-    // written whole, then renamed: an interrupted download is not taken for the file
-    let partial = cache.join(format!("{name}.part"));
-    std::fs::write(&partial, &bytes).map_err(|e| format!("{}: {e}", partial.display()))?;
-    std::fs::rename(&partial, &path).map_err(|e| format!("{}: {e}", path.display()))?;
-    Ok(bytes)
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn download(url: &str) -> Result<Vec<u8>, String> {
-    let response = ureq::get(url).call().map_err(|e| format!("{url}: {e}"))?;
-    let mut bytes = Vec::new();
-    response
-        .into_reader()
-        .read_to_end(&mut bytes)
-        .map_err(|e| format!("{url}: {e}"))?;
-    Ok(bytes)
-}
-
-#[cfg(target_arch = "wasm32")]
-fn download(url: &str) -> Result<Vec<u8>, String> {
-    Err(format!("{url}: a page cannot download SymbOS's installation"))
-}
-
-/// The file `name` of the zip `archive`.
-fn entry(archive: &[u8], name: &str) -> Result<Vec<u8>, String> {
-    let mut zip = zip::ZipArchive::new(Cursor::new(archive)).map_err(|e| e.to_string())?;
-    let mut file = zip.by_name(name).map_err(|e| format!("{name}: {e}"))?;
-    let mut bytes = Vec::new();
-    file.read_to_end(&mut bytes).map_err(|e| format!("{name}: {e}"))?;
-    Ok(bytes)
-}
-
-/// The files of the zip `archive` in `root`, those already there kept: how many were written.
-fn extract(archive: &[u8], root: &Path) -> Result<usize, String> {
-    let mut zip = zip::ZipArchive::new(Cursor::new(archive)).map_err(|e| e.to_string())?;
-    let mut written = 0;
-    for index in 0..zip.len() {
-        let mut file = zip.by_index(index).map_err(|e| e.to_string())?;
-        // a name that would leave `root` (`..`, an absolute path) is not followed
-        let Some(relative) = file.enclosed_name() else {
-            continue;
-        };
-        let path = root.join(relative);
-        if file.is_dir() {
-            std::fs::create_dir_all(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-            continue;
-        }
-        if path.exists() {
-            continue;
-        }
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
-        }
-        let mut bytes = Vec::new();
-        file.read_to_end(&mut bytes).map_err(|e| format!("{}: {e}", path.display()))?;
-        std::fs::write(&path, bytes).map_err(|e| format!("{}: {e}", path.display()))?;
-        written += 1;
-    }
-    Ok(written)
-}
-
 #[cfg(test)]
 mod test {
     use super::*;
-    use std::io::Write;
+    use std::io::{Cursor, Write};
 
     fn zip_of(files: &[(&str, &[u8])]) -> Vec<u8> {
         let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));

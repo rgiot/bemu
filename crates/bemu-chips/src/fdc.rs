@@ -1459,14 +1459,16 @@ impl Fdc {
         self.unit() as u8 | if self.head() != 0 { st0::HD } else { 0 }
     }
 
-    /// The drive is ready when it spins with a disc in it.
-    fn ready(&self, unit: usize) -> bool {
-        self.motor
-            && self.has_medium(unit)
-            && (!self.timing || self.now_us >= self.read_ready_at)
+    /// The disc turns at its speed from `read_ready_at`, a little after the READY line: a command
+    /// given in between looks for an ID until then (the FDC, which only knows the line, does not
+    /// refuse it: FutureOS asks for one as soon as the drive says it is ready).
+    fn wait_for_speed(&mut self, unit: usize) {
+        if self.timing && self.ready_line(unit) {
+            self.t_cursor = self.t_cursor.max(self.read_ready_at);
+        }
     }
 
-    /// The drive's READY line (ST3's RY): up as the spindle reaches its speed.
+    /// The drive's READY line (ST3's RY, and the NR of ST0): up as the spindle reaches its speed.
     fn ready_line(&self, unit: usize) -> bool {
         self.motor
             && self.has_medium(unit)
@@ -1678,7 +1680,8 @@ impl Fdc {
         self.st2 = 0;
 
         let mut id = (self.drives[unit].track, head, 0u8, 0u8);
-        if !self.ready(unit) {
+        self.wait_for_speed(unit);
+        if !self.ready_line(unit) {
             self.st0 |= st0::IC_ABNORMAL | st0::NR;
         } else if !self.mfm() {
             // The discs held as DSK images are MFM: no FM address mark
@@ -1750,7 +1753,8 @@ impl Fdc {
             ..Transfer::default()
         };
 
-        if !self.ready(unit) {
+        self.wait_for_speed(unit);
+        if !self.ready_line(unit) {
             self.st0 |= st0::IC_ABNORMAL | st0::NR;
             self.finish_transfer();
             return;
@@ -2124,7 +2128,8 @@ impl Fdc {
             ..Transfer::default()
         };
 
-        if !self.ready(unit) {
+        self.wait_for_speed(unit);
+        if !self.ready_line(unit) {
             self.st0 |= st0::IC_ABNORMAL | st0::NR;
             self.finish_transfer();
             return;

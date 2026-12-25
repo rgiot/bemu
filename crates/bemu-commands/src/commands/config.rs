@@ -1172,6 +1172,8 @@ mod tests {
         "rom-set-symbos",
         "rom-set-rulezcharge",
         "rom-set-hxc",
+        "rom-set-futureos",
+        "rom-set-impdos",
     ];
 
     /// The radio items and switches that no session keeps, and why.

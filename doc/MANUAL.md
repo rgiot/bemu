@@ -913,15 +913,34 @@ the cards' own software.
 
 Machine > ROMs > SymbOS starts SymbOS 4.0 with the hardware chosen: an M4, an X-MASS, an Albireo, two of them
 (a USB key, and a USB mouse), an X-MASS with that mouse, or a floppy disc. Each takes out the other cards
-SymbOS could read, plugs its own, gives the CPC 576K, restarts it and types `|SYM`. The disc is bemu's:
-SymbOS's files, downloaded from symbos.de the first time (24 MB), are kept in the folder `symbos` beside bemu's
-preferences, as a folder for the M4, a 500 MB image for the X-MASS and the Albireo, a DSK for drive A. The files of
-your own cards are not touched. "Plugged" puts the ROMs in, or takes them out, and leaves the cards as they
-are.
+SymbOS could read, plugs its own and a Nova for the time (an M4 has it), gives the CPC 576K, restarts it and
+types `|SYM`. The disc is bemu's: SymbOS's files, downloaded from symbos.de the first time (24 MB), are kept in the
+folder `symbos` beside bemu's preferences, as a folder for the M4, a 500 MB image for the X-MASS and the Albireo, a DSK
+for drive A. The files of your own cards are not touched. "Plugged" puts the ROMs in, or takes them out, and
+leaves the cards as they are.
 
 The ROMs are the preview of 4 March 2025, the first that reads a disc on an Albireo. SymbOS reads and writes
 sectors: on an Albireo whose key is a folder it reads all, but saves nothing, and bemu says so; give it the
 image of a FAT disc to save files. The cartridge for the CPC Plus is the release of 31 January 2025.
+
+## FutureOS
+
+Machine > ROMs > FutureOS starts FutureOS (system .8, by Dr. Stefan W. Stumpferl), on a CPC 6128 or a CPC Plus. It
+needs no mass storage. Its set-ups are a Nova, for the time, with its applications on a disc in drive A; the same with
+a USB mouse on an Albireo; the same with a PlayCity and a Digiblaster; or an M4, its files on the SD card. `|OS`
+starts it; SPACE, A, then D lists the disc. On the M4, H opens the shell of its card, which D lists. The ROMs are in
+English, French or Spanish as those of the CPC.
+
+FutureOS is free for non commercial use, all rights reserved: bemu does not come with it, but downloads it from
+[its author's site](https://futureos.cpcwiki.de) the first time, in the folder `futureos` beside bemu's preferences.
+Delete that folder, and its archives in `downloads`, to have a newer version.
+
+## impDOS
+
+Machine > ROMs > impDOS starts impDOS (by AsT of iMPACT), a DOS for the X-MASS with folders and long discs: alone, with
+an Albireo or with an M4 beside it, whose files its manager SYSco (`|SYS`) copies. The disc is bemu's, a file in the
+folder `impdos` beside bemu's preferences, formatted the first time. Its ROMs go in slots 3 and 4, in place of
+SymbOS's, and not with UniDOS. They too are downloaded from [its author's site](https://impdos.wikidot.com).
 
 ## Gotek
 

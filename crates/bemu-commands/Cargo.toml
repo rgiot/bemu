@@ -85,6 +85,9 @@ ext-gotek = ["dep:bemu-ext-gotek"]
 # the ROMs embedded
 os-unidos = ["bemu-base/os-unidos"]
 os-symbos = ["bemu-base/os-symbos", "dep:zip", "dep:ureq"]
+# (not embedded: downloaded from its author's site)
+os-futureos = ["dep:zip", "dep:ureq"]
+os-impdos = ["dep:ureq"]
 app-orgams = ["bemu-base/app-orgams"]
 app-hxc = ["bemu-base/app-hxc"]
 # the songs a player program is made of (cpclib-bndbuild: Arkos Tracker 3, CHIPNSFX, the YM

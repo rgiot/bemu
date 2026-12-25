@@ -66,6 +66,26 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             #[cfg(not(all(feature = "os-symbos", feature = "ext-m4", feature = "ext-albireo", feature = "ext-xmem")))]
             Err(CommandError::Unsupported)
         }
+        "futureos-nova" | "futureos-nova-mouse" | "futureos-nova-sound" | "futureos-m4" => {
+            #[cfg(all(feature = "os-futureos", feature = "ext-m4", feature = "ext-albireo", feature = "ext-nova"))]
+            {
+                let home = crate::futureos::home().ok_or_else(|| failed("no folder for FutureOS"))?;
+                let set_up = crate::futureos::SetUp::of(id).ok_or(CommandError::Unsupported)?;
+                choices::futureos_set_up(target, set_up, &home)
+            }
+            #[cfg(not(all(feature = "os-futureos", feature = "ext-m4", feature = "ext-albireo", feature = "ext-nova")))]
+            Err(CommandError::Unsupported)
+        }
+        "impdos-xmass" | "impdos-albireo" | "impdos-m4" => {
+            #[cfg(all(feature = "os-impdos", feature = "ext-m4", feature = "ext-albireo", feature = "ext-xmem"))]
+            {
+                let home = crate::impdos::home().ok_or_else(|| failed("no folder for impDOS"))?;
+                let set_up = crate::impdos::SetUp::of(id).ok_or(CommandError::Unsupported)?;
+                choices::impdos_set_up(target, set_up, &home)
+            }
+            #[cfg(not(all(feature = "os-impdos", feature = "ext-m4", feature = "ext-albireo", feature = "ext-xmem")))]
+            Err(CommandError::Unsupported)
+        }
         "albireo-mouse-toggle" => {
             #[cfg(feature = "ext-albireo")]
             {
@@ -600,6 +620,13 @@ pub(super) fn state(id: &str, cx: &StateCx) -> Option<CommandState> {
         "symbos-m4" | "symbos-xmass" | "symbos-xmass-mouse" | "symbos-albireo" | "symbos-albireos" | "symbos-disc" => {
             CommandState::enabled(files && has_settings)
         }
+        #[cfg(all(feature = "os-futureos", feature = "ext-m4", feature = "ext-albireo", feature = "ext-nova"))]
+        "futureos-nova" | "futureos-nova-mouse" | "futureos-nova-sound" | "futureos-m4" => {
+            let model = mb.model();
+            CommandState::enabled(files && has_settings && (model == CpcModel::Cpc6128 || model.is_plus()))
+        }
+        #[cfg(all(feature = "os-impdos", feature = "ext-m4", feature = "ext-albireo", feature = "ext-xmem"))]
+        "impdos-xmass" | "impdos-albireo" | "impdos-m4" => CommandState::enabled(files && has_settings),
         #[cfg(feature = "ext-albireo")]
         "albireo-mouse-toggle" => CommandState::checked(albireo_has_mouse(mb)),
         #[cfg(feature = "ext-albireo")]

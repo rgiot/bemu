@@ -160,7 +160,7 @@ debug = ["dep:bemu-debug-server", "bemu-commands/debug"]
 # Debug > Step back: the machine's past kept, gone back in. Left out of the Android app.
 rewind = ["debug", "bemu-debug-server/rewind", "bemu-commands/rewind", "bemu-ui?/rewind"]
 ext-all = ["ext-playcity", "ext-digiblaster", "ext-m4", "ext-m4-wifi", "ext-albireo", "ext-nova", "ext-booster", "ext-willy", "ext-dandanator", "ext-multiface", "ext-c4cpc", "ext-picogx", "ext-gotek", "ext-xmem"]
-os-all = ["os-unidos", "os-symbos"]
+os-all = ["os-unidos", "os-symbos", "os-futureos", "os-impdos"]
 app-all = ["app-orgams", "app-hxc"]
 # The extensions, each of which can be left out of a build:
 # the PlayCity (two more AYs and a CTC, on the expansion port)
@@ -195,6 +195,10 @@ os-unidos = ["bemu-base/os-unidos", "bemu-commands/os-unidos"]
 # SymbOS 4.0: its ROMs and its CPC Plus cartridge embedded (inner://symbos-a...), its applications
 # downloaded for a mass storage when they are asked for
 os-symbos = ["bemu-base/os-symbos", "bemu-commands/os-symbos"]
+# FutureOS, downloaded from its author's site when it is asked for
+os-futureos = ["bemu-commands/os-futureos"]
+# impDOS, a DOS for the X-MASS, downloaded in the same way
+os-impdos = ["bemu-commands/os-impdos"]
 # songs (Arkos Tracker, CHIPNSFX, YM) played: made into a player program by cpclib-bndbuild, whose
 # tools are downloaded the first time (not in a web page)
 music = ["bemu-commands/music"]

@@ -766,6 +766,10 @@ fn is_elsewhere(error: &CommandError) -> bool {
 mod choices;
 #[cfg(all(feature = "os-symbos", feature = "ext-m4", feature = "ext-albireo", feature = "ext-xmem"))]
 pub use choices::symbos_set_up;
+#[cfg(all(feature = "os-futureos", feature = "ext-m4", feature = "ext-albireo", feature = "ext-nova"))]
+pub use choices::futureos_set_up;
+#[cfg(all(feature = "os-impdos", feature = "ext-m4", feature = "ext-albireo", feature = "ext-xmem"))]
+pub use choices::impdos_set_up;
 pub(crate) use choices::crtc_choice;
 #[cfg(feature = "debug")]
 mod debug;
