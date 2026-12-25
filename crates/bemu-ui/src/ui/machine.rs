@@ -1,5 +1,5 @@
 //! The Machine settings window: what the Machine menu holds, a page a subject, each choice seen at
-//! once; the ROM of each slot; the keys and the joysticks.
+//! once; the ROM of each slot.
 
 use bemu_commands::commands::{self, Arg, CommandSpec, Kind};
 
@@ -22,11 +22,6 @@ const SLOTS: u8 = 32;
 #[serde(default)]
 pub(super) struct MachineWindow {
     page: usize,
-    /// The keys being chosen.
-    #[serde(skip)]
-    host_key: Option<bemu_core::input::HostKey>,
-    #[serde(skip)]
-    cpc_key: Option<bemu_input::keyboard::CpcKey>,
 }
 
 /// The name a ROM gives itself: the first of its commands' table.
@@ -47,7 +42,7 @@ fn rom_name(rom: &[u8]) -> Option<String> {
 }
 
 /// One command of a menu, as a window shows it.
-fn control(ui: &mut egui::Ui, cx: &mut Cx, spec: &CommandSpec) {
+pub(super) fn control(ui: &mut egui::Ui, cx: &mut Cx, spec: &CommandSpec) {
     match spec.kind {
         Kind::Radio => widgets::command_radio(ui, cx.target, cx.bus, spec.id, spec.label()),
         Kind::Toggle | Kind::StartStop => {
@@ -57,8 +52,8 @@ fn control(ui: &mut egui::Ui, cx: &mut Cx, spec: &CommandSpec) {
     };
 }
 
-/// The commands of Machine > `menu`, those of a submenu under its name.
-fn menu(ui: &mut egui::Ui, cx: &mut Cx, menu: &str) {
+/// The commands of Machine > `menu`, by submenu ("" for those of none).
+pub(super) fn groups(menu: &str) -> Vec<(&'static str, Vec<&'static CommandSpec>)> {
     let specs = commands::all()
         .iter()
         .filter(|spec| spec.path.len() > 2 && spec.path[..2] == ["Machine", menu] && !commands::absent(spec.id));
@@ -70,8 +65,13 @@ fn menu(ui: &mut egui::Ui, cx: &mut Cx, menu: &str) {
             None => groups.push((name, vec![spec])),
         }
     }
+    groups
+}
+
+/// The commands of Machine > `menu`, those of a submenu under its name.
+fn menu(ui: &mut egui::Ui, cx: &mut Cx, menu: &str) {
     ui.strong(menu);
-    for (name, specs) in groups {
+    for (name, specs) in groups(menu) {
         if name.is_empty() {
             ui.horizontal_wrapped(|ui| {
                 for spec in specs {
@@ -126,44 +126,6 @@ impl MachineWindow {
             }
         });
     }
-
-    fn keys(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {
-        let (target, bus, _) = cx.parts();
-        ui.strong("Keys chosen").on_hover_text(widgets::command_hover(ui.ctx(), "keyboard-key-choose"));
-        ui.horizontal(|ui| {
-            egui::ComboBox::from_id_salt("host-key")
-                .selected_text(self.host_key.map_or("Host key".to_owned(), |key| format!("{key:?}")))
-                .show_ui(ui, |ui| {
-                    for key in bemu_core::input::mapped_host_keys() {
-                        ui.selectable_value(&mut self.host_key, Some(key), format!("{key:?}"));
-                    }
-                });
-            ui.label("presses");
-            egui::ComboBox::from_id_salt("cpc-key")
-                .selected_text(self.cpc_key.map_or("CPC key".to_owned(), |key| format!("{key:?}")))
-                .show_ui(ui, |ui| {
-                    for key in bemu_input::keyboard::all_keys() {
-                        ui.selectable_value(&mut self.cpc_key, Some(*key), format!("{key:?}"));
-                    }
-                });
-            let both = self.host_key.zip(self.cpc_key);
-            if ui.add_enabled(both.is_some(), egui::Button::new("Choose")).clicked() {
-                if let Some(both) = both {
-                    bus.push_with("keyboard-key-choose", Some(Arg::Text(commands::key_choice(&both))));
-                }
-            }
-        });
-        let chosen = target.settings().map(|settings| &settings.chosen_keys[..]).unwrap_or_default();
-        for (host, cpc) in chosen {
-            ui.horizontal(|ui| {
-                ui.monospace(format!("{host:?} → {cpc:?}"));
-                if ui.small_button("Remove").clicked() {
-                    bus.push_with("keyboard-key-choose", Some(Arg::Text(format!("{host:?}=default"))));
-                }
-            });
-        }
-        ui.add_space(8.0);
-    }
 }
 
 impl ViewWindow for MachineWindow {
@@ -180,10 +142,8 @@ impl ViewWindow for MachineWindow {
             for name in menus {
                 menu(ui, cx, name);
             }
-            match name {
-                "ROMs" => Self::roms(ui, cx),
-                "Keyboard and joysticks" => self.keys(ui, cx),
-                _ => {}
+            if name == "ROMs" {
+                Self::roms(ui, cx);
             }
         });
     }

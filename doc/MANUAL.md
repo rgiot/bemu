@@ -227,7 +227,8 @@ when the CPC starts the motor. Debug > Chips > Tape is the deck. Its keys are re
 eject and record. PLAY stays lit while it is down: a stop block or the tape's end pops it up, as on
 the real deck. The line under the keys says what the deck does (PLAY down and the motor on: the
 tape runs). A click on the tape's bar, or a drag along it, winds the tape there (File > Tape >
-Wind to… asks for the seconds); PLAY stays as it was.
+Wind to… asks for the seconds); PLAY stays as it was. Below, the tape's blocks: the one under
+the head is lit, and a click on another winds the tape to its start.
 
 The deck's motor takes 1.5 s, once the CPC closes its relay, to move the tape, which stays still
 until then. The 464's firmware starts the motor and waits some 2.6 s before it listens, so a tape
@@ -337,7 +338,7 @@ commands (`crates/bemu-commands`). Debug > Code and memory and Debug > Chips ope
 windows (registers, disassembly, memory, CRTC, Gate Array, PSG, FDC...); Debug > Breakpoints,
 History and Change do what their names say (File > Load symbols reads a symbol file); breakpoints, stepping (in, over, out, a
 frame) and counters work without the debug server, which Debug > Debug server starts on demand.
-The BASIC menu loads and exports a listing, steps a statement, runs to a line or stops at one. A
+The Code menu opens the windows a source is written in: Assembler, Build, BASIC program, CSL script. The BASIC menu loads and exports a listing, steps a statement, runs to a line or stops at one. A
 command that cannot run now (no disc to flip, no script to stop) is greyed out, its tooltip says
 why.
 
@@ -463,24 +464,36 @@ or a word, lit when it changed lately. "Stop" on an address stops the machine wh
 changes: a write breakpoint whose condition is `VALUE <> OLDVALUE` (`OLDVALUE`, the byte a write
 replaced, is bemu's addition to ACE's language). The watches come back at the next session.
 
-The Assembler window (Debug > Code and memory > Assembler, desktop only) puts a source typed or
+The Assembler window (Code > Assembler, desktop only) puts a source typed or
 read from a file in the machine's memory. The assembler is chosen among those of bndbuild: basm is
 built in, the others (rasm, sjasmplus, vasm...) are downloaded the first time, and compiled for some.
 "Assemble" writes the program at its first `ORG`, or at the address given; "Run" starts it too, at
 its `RUN` address or its first byte, "Reset first" on a machine that has just booted. "Symbols" gives
 its labels to the debugger. A message that names a line leads to it when clicked. The text comes back
 at the next session, saved in a file or not. Orgams sources are not assembled here.
+The line of the instruction the machine is at is over a background, kept in view when the machine stops,
+found again after the text is edited; when it is in another file (an `INCLUDE`), "Go to it" opens that
+one. A program assembled by basm in the window says its lines; so does a snapshot basm made, or the
+source map of `basm --sourcemap` (File > Load a source map). In a snapshot they are in a chunk of their
+own, `SRCL`, packed with LZ4 when that makes it shorter: the files, without their folders, and the line
+of each address (its format is said in `crates/bemu-base/src/source_lines.rs`; `basm --nochunk SRCL`
+leaves it out). The version 3 snapshots bemu saves keep it. The files are looked for beside the snapshot.
+A line whose bytes are not in memory any more is not shown.
 With cpclib-lsp (cpclib's language server), the source is in colours, and basm's errors and warnings
 are underlined while it is typed, told when the line is hovered. It is the one "Choose cpclib-lsp"
 says, else the one of the `PATH` or of `~/.cargo/bin`, else bemu downloads it from cpclib's release on
 GitHub (about 35 MB, in the `tools` folder of its settings), and looks for a newer one once a day.
+What may be typed is proposed under the cursor while a word is typed, or when Ctrl+Space is pressed: the
+instructions, directives, registers and labels of an assembly source, the keys, commands, options and
+files of a bndbuild project, the instructions and values of a CSL script. The arrows choose, Tab or
+Enter types the one chosen, Escape closes the list; once a word is whole, Enter is a new line.
 The listing of the BASIC window has its colours too; the instructions of the Disassembly and History
 windows have theirs without it.
 Tools > cpclib's tools > Download when needed turns this off, for cpclib-lsp and bndbuild; "Download
 now" does it at once. The release has them for Windows, Linux and macOS (cpclib-lsp only), not for
 Linux on ARM.
 
-The Build window (Debug > Code and memory > Build, desktop only) has a bndbuild project
+The Build window (Code > Build, desktop only) has a bndbuild project
 (`bndbuild.yml`, `*.bnd`, `*.build`): its text, with cpclib-lsp's colours and errors as in the
 Assembler window, and its targets, each with the help its rule gives. "Build" makes the target chosen,
 or the project's default one, in the project's folder, once what was changed in the Build and Assembler
@@ -488,8 +501,29 @@ windows is saved; "Build and open" then opens the file it made in the machine, a
 disc, a snapshot, a cartridge, an AMSDOS file. "Stop" ends the build and what it started. A message that
 names a line of a source opens it in the Assembler window when clicked. The build runs in a program of
 its own: the `bndbuild` of the `PATH` or of `~/.cargo/bin`, else the one downloaded,
-else cpclib-lsp, else bemu itself. A file
+else cpclib-lsp, else bemu itself. The rules it is at are over a background in the project while it
+builds, those that failed have their line numbers in red. A rule made by the project's template (a loop, a
+variable, a macro) is found by cpclib-lsp, which knows the line each one comes from; the rules of a file included
+are shown at its `include`. Without it, only the rules written with their target's name are. A file
 another program writes is read again, unless it was changed here too: only "Save" then writes over it.
+
+The CSL script window (Code > CSL script, desktop only) has a script typed or read from a file,
+with cpclib-lsp's colours, errors and proposals as in the Assembler window (a cpclib-lsp older than
+these colours leaves it plain). "Run" writes it to its file, if it has one, and plays it in the window's
+machine as File > Load CSL does, the discs it names looked for in its folder; a script with an error is
+not played, the line in error is shown. "Stop" ends it. What it plays is told under it, instruction by
+instruction, and "Log" opens the CSL log, with its screenshots. The line it plays is over a background in
+the script.
+
+The BASIC program window (Code > BASIC program, desktop only) has the program in the machine's memory
+as text, and the two are kept the same. What is typed there goes in memory at each letter, as long as every
+line is understood (the first one that is not is told, and nothing is written meanwhile); lines may be
+typed in any order, a line number alone removes its line. What the CPC does to its program (a line
+typed at its prompt, `LOAD`, `NEW`, a reset) comes in the window, and has the last word. A program that
+runs is stopped by a change, by ESC typed twice as on a CPC: BASIC loses its variables when its
+program changes. A change waits while the machine is paused, or while BASIC does not come back to its
+prompt (`ON BREAK CONT`, a machine code program). "RUN" types it once the text is in memory, "Break" types
+ESC twice. The line run is over a background, and the BASIC debugger's steps are there too.
 
 The Find and blocks window (Debug > Code and memory > Find and blocks) looks for bytes in the 64K as a
 paging shows them: `3E ?? CD`, `??` being any byte; a word after `&`, its low byte first (`&BB5A`);
@@ -509,10 +543,25 @@ the last frame, or of the one the machine is stopped in, with the beam's line an
 them on a plan of the frame. A click on one runs the machine to that place.
 
 The Machine settings window (Machine > Settings) holds the Machine menu in pages, with the ROM of
-each slot and the CPC key each key of the host presses. A key chosen there presses that key, or
-that direction or button of a joystick, in both mappings. "Load", beside a slot, puts there a ROM file
-or one of the ROMs bemu has (BASIC, AMSDOS, M4...). Machine > Joystick > Autofire presses
-fire buttons 1 and 2 again and again while they are held.
+each slot. "Load", beside a slot, puts there a ROM file or one of the ROMs bemu has (BASIC, AMSDOS,
+M4...).
+
+The Keys and joysticks window (Machine > Keyboard) lists the keys of the host: what the mapping
+gives each on the CPC, and what it presses, chosen in its row. A key chosen presses that key, or that
+direction or button of a joystick, in both mappings. The row of a key held is lit: press one to find
+it. Autofire presses fire buttons 1 and 2 again and again while they are held.
+
+The Expansions window (Machine > Expansions) has a section a card: what it is doing when it is
+plugged (its ports, its files, what it received), its settings, and its own window if it has one.
+
+The Sound window (Audio > Sound window) draws the waveform of each channel of the PSG, of the cards
+with the tape, and of a PlayCity's six channels. A channel unchecked is not heard, "Solo" leaves one
+alone; the program plays them all the same, a WAV recorded has what is heard, and the next start
+plays all of them.
+
+The Performance window (Machine > Performance) draws the time each of the last 250 frames took to
+emulate, against the time there is for one, and says the frames a second, the speed this computer
+could reach and the pictures skipped.
 
 The Pokes window (Tools > Pokes) holds bytes of the RAM at a value, reads and writes `.pok` files
 (the text ones: `N` a name, `M` and `Z` a byte), and finds the byte to change: start, play until

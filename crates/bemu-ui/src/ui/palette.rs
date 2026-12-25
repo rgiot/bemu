@@ -46,6 +46,14 @@ impl Default for Palette {
     }
 }
 
+#[cfg(test)]
+impl Palette {
+    /// Open, `query` typed.
+    pub fn searching(query: &str) -> Self {
+        Self { query: query.to_owned(), ..Self::default() }
+    }
+}
+
 /// How many rows are listed.
 const SHOWN: usize = 12;
 const WIDTH: f32 = 600.0;

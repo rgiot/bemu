@@ -235,11 +235,19 @@ pub(crate) fn new_window(view: View, copy: u8) -> Box<dyn ViewWindow> {
         View::States => Box::<super::states::StatesWindow>::default(),
         #[cfg(not(target_arch = "wasm32"))]
         View::Media => Box::<super::media::MediaWindow>::default(),
+        View::Keys => Box::<super::keys::KeysWindow>::default(),
+        View::Sound => Box::<super::sound::SoundWindow>::default(),
+        View::Expansions => Box::<super::expansions::ExpansionsWindow>::default(),
+        View::Performance => Box::<super::performance::PerformanceWindow>::default(),
         View::Events => Box::<super::events::EventsWindow>::default(),
         #[cfg(all(feature = "assembler", not(target_arch = "wasm32")))]
         View::Assembler => Box::<super::assembler::AssemblerWindow>::default(),
         #[cfg(all(feature = "assembler", not(target_arch = "wasm32")))]
         View::Build => Box::<super::build::BuildWindow>::default(),
+        #[cfg(all(feature = "assembler", not(target_arch = "wasm32")))]
+        View::Script => Box::<super::script::ScriptWindow>::default(),
+        #[cfg(all(feature = "assembler", not(target_arch = "wasm32")))]
+        View::BasicEditor => Box::<super::basic_editor::BasicEditorWindow>::default(),
         View::Disassembly => Box::new(Disassembly {
             id: format!("disassembly-{copy}"),
             window: DisassemblyWindow::default(),
@@ -328,6 +336,20 @@ impl Windows {
     pub(super) fn build(&mut self) -> &mut super::build::BuildWindow {
         let window: &mut dyn Any = self.get(ViewKey::of(View::Build));
         window.downcast_mut().expect("the Build window")
+    }
+
+    /// The CSL script window (made when it first opens).
+    #[cfg(all(feature = "assembler", not(target_arch = "wasm32")))]
+    pub(super) fn script(&mut self) -> &mut super::script::ScriptWindow {
+        let window: &mut dyn Any = self.get(ViewKey::of(View::Script));
+        window.downcast_mut().expect("the CSL script window")
+    }
+
+    /// The BASIC program window (made when it first opens).
+    #[cfg(all(feature = "assembler", not(target_arch = "wasm32")))]
+    pub(super) fn basic_editor(&mut self) -> &mut super::basic_editor::BasicEditorWindow {
+        let window: &mut dyn Any = self.get(ViewKey::of(View::BasicEditor));
+        window.downcast_mut().expect("the BASIC program window")
     }
 
     /// The BASIC window (made when it first opens).

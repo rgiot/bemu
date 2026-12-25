@@ -2,6 +2,7 @@
 //! in the program; rasm, sjasmplus, vasm... downloaded the first time they are used), in a thread
 //! of its own: the bytes and the address they go at, the symbols, what the assembler said.
 
+use bemu_base::source_lines::{SourceLines, UNSAVED};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Receiver, TryRecvError};
 use std::sync::Arc;
@@ -47,6 +48,8 @@ pub struct Program {
     /// The symbol file, as the assembler wrote it (empty: it writes none).
     pub symbols: Vec<u8>,
     pub symbol_count: usize,
+    /// The source line of each address (basm says them).
+    pub lines: SourceLines,
 }
 
 impl Program {
@@ -141,7 +144,7 @@ fn file_name(source: &Source) -> String {
         .as_deref()
         .and_then(Path::file_name)
         .and_then(|name| name.to_str())
-        .unwrap_or("source.asm")
+        .unwrap_or(UNSAVED)
         .to_owned()
 }
 
@@ -193,6 +196,10 @@ fn build(source: &Source, folder: &Folder, output: &Arc<Output>) -> Result<Progr
     if let (true, Some(from)) = (takes_folder, from) {
         args.extend(["-I".to_owned(), from.to_owned()]);
     }
+    let map = folder.0.join("bemu-out.map");
+    if flavour == "basm" {
+        args.extend(["--", "--sourcemap", map.as_str()].map(str::to_owned));
+    }
     AsmFacadeRunner::<Output>::default().inner_run(&args, output)?;
     let bytes = std::fs::read(&binary)
         .map_err(|_| format!("{flavour} wrote no binary (nothing assembled, or the source saves it itself)"))?;
@@ -208,7 +215,12 @@ fn build(source: &Source, folder: &Folder, output: &Arc<Output>) -> Result<Progr
     if usize::from(address) + bytes.len() > 0x1_0000 {
         return Err(format!("{} bytes at &{address:04X}: past the end of the memory", bytes.len()));
     }
+    let mut lines = std::fs::read(&map).ok().and_then(|map| crate::source_map::read(&map)).unwrap_or_default();
+    for file in lines.files.iter_mut().filter(|file| **file == *input) {
+        *file = source.file.as_ref().map_or(UNSAVED.into(), |file| file.display().to_string());
+    }
     Ok(Program {
+        lines,
         start: operand(&source.text, "run", &table).unwrap_or(address),
         symbol_count: table.len(),
         bytes,
@@ -264,6 +276,8 @@ mod test {
         let program = made.program.unwrap_or_else(|e| panic!("{e} {:?}", made.said));
         assert_eq!((program.address, program.start), (0x8000, 0x8000));
         assert_eq!(program.bytes, [0, 0x3e, 1, 0xc9]);
+        let read = |address: u16| program.bytes[usize::from(address - 0x8000)];
+        assert_eq!(program.lines.at(0x8002, read), Some((UNSAVED, 5)));
         let (table, _) = SymbolTable::parse_file(&String::from_utf8_lossy(&program.symbols));
         assert_eq!(table.address_of("start"), Some(0x8001));
         // an address given wins, one missing is asked

@@ -410,6 +410,15 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
                 }
             ))
         }
+        "source-map-load" => {
+            let arg = arg!(command, "Load a source map", ArgKind::OpenFile(&["json", "map"]));
+            let (name, bytes) = arg.bytes()?;
+            let lines = crate::source_map::read(&bytes)
+                .ok_or_else(|| CommandError::Invalid(format!("{name}: not a source map of basm")))?;
+            let files = lines.files.len();
+            debugger(target)?.0.set_source_lines(lines);
+            said(format!("{name}: the lines of {files} source file{}", if files == 1 { "" } else { "s" }))
+        }
         "profile-reset" => {
             debugger(target)?.0.reset_activity();
             done()
@@ -696,6 +705,23 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
                 .map_err(CommandError::Invalid)?;
             done()
         }
+        "basic-put" => {
+            let arg = arg!(command, "Put a BASIC listing in memory", ArgKind::OpenFile(TEXT_FILES));
+            let (_, bytes) = arg.bytes()?;
+            let (debugger, mb) = debugger(target)?;
+            if !bemu_basic::basic_program::direct_mode(mb) {
+                return Err(CommandError::Invalid("BASIC is not at its prompt: a program is running".into()));
+            }
+            debugger
+                .api("POST", "/api/basic", &[], &String::from_utf8_lossy(&bytes), mb)
+                .map_err(CommandError::Invalid)?;
+            done()
+        }
+        "basic-break" => {
+            use bemu_input::keyboard::CpcKey;
+            debugger(target)?.0.type_keys(vec![vec![CpcKey::Esc], vec![CpcKey::Esc]]);
+            done()
+        }
         "debug-server-toggle" => {
             let listening = target.debugger().and_then(|d| d.listening_port()).is_some();
             host(target, HostRequest::DebugServer(!listening))
@@ -780,9 +806,11 @@ pub(super) fn state(id: &str, cx: &StateCx) -> Option<CommandState> {
         | "breakpoint-add-basic"
         | "counter-new"
         | "symbols-load"
+        | "source-map-load"
         | "history-set-size"
         | "breakpoint-toggle-basic"
         | "basic-load"
+        | "basic-put"
         | "autotype-text"
         | "autotype-file" => needs_debugger,
         "profile-reset" => CommandState::enabled(debugger.is_some_and(|d| d.activity().is_some())),
@@ -862,6 +890,9 @@ pub(super) fn state(id: &str, cx: &StateCx) -> Option<CommandState> {
             enabled: debugger.is_some(),
             checked: debugger.is_some_and(|d| d.records_history()),
         },
+        "basic-break" => CommandState::enabled(
+            debugger.is_some_and(|d| !d.paused()) && bemu_basic::basic_program::running(mb),
+        ),
         "basic-export" => CommandState::enabled(bemu_basic::basic_program::program(mb).is_ok()),
         "debug-server-toggle" => CommandState {
             enabled: target.can(&HostRequest::DebugServer(true)),

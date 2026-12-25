@@ -10,7 +10,7 @@ use bemu_core::state::{nearest_note, tone_hz};
 use bemu_core::state::{note_name, PSG_HZ};
 
 /// The channels' colours, on the keyboard and the levels.
-const COLOURS: [egui::Color32; 3] = [
+pub(super) const COLOURS: [egui::Color32; 3] = [
     egui::Color32::from_rgb(230, 80, 80),
     egui::Color32::from_rgb(80, 200, 100),
     egui::Color32::from_rgb(90, 140, 240),

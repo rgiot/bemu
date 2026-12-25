@@ -1245,6 +1245,7 @@ fn prime_debugger(
     motherboard: &mut Motherboard,
 ) {
     debugger.add_symbols(&breakpoints.symbols);
+    debugger.set_source_lines(breakpoints.lines.clone());
     for breakpoint in &breakpoints.exec {
         debugger.add_exec_breakpoint(breakpoint.address, motherboard);
     }

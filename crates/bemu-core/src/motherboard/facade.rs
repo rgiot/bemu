@@ -329,10 +329,19 @@ impl Motherboard {
             return;
         }
         let machine = std::mem::replace(self, Motherboard::Ga40010Crtc0(Board::default()));
-        *self = on_board!(machine, board => {
-            on_mount!(model, fit, M, W => mount::<M, W>(board.with_video::<W>(crtc_type)))
-                .expect("Fit::of gives the boards a model is made with")
-        });
+        on_board!(machine, board => self.take_board(board, model, fit, crtc_type));
+    }
+
+    /// The machine is on the board `fit` from now on, with what `board` has. A move is a function of
+    /// its own, straight to its place: unoptimised, one with all the pairs of boards took 8 MB of
+    /// stack for the copies of the machine, all there is on Linux.
+    fn take_board<V: VideoChips>(&mut self, board: Board<V>, model: CpcModel, fit: Fit, crtc_type: CrtcType) {
+        let mut board = Some(board);
+        on_mount!(model, fit, M, W => (|| {
+            let board = board.take().expect("one move").with_video::<W>(crtc_type);
+            *self = mount::<M, W>(board);
+        })())
+        .expect("Fit::of gives the boards a model is made with");
     }
 
     /// The chips of a `model` (the model it is, or becomes) with a CRTC of `crtc_type` and a

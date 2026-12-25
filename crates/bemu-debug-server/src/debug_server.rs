@@ -487,6 +487,8 @@ pub struct DebugServer {
     pending_basic: Option<PendingBasic>,
     /// Names of addresses, for the breakpoints and the history.
     symbols: bemu_base::symbols::SymbolTable,
+    /// The source lines of the program in memory.
+    source_lines: std::sync::Arc<bemu_base::source_lines::SourceLines>,
     /// Run until the CPU reaches this address (step over, run to), then pause.
     run_to: Option<u16>,
     /// The beam kept is from before the debugger was idle (see `forget_beam`).
@@ -710,6 +712,7 @@ impl DebugServer {
             basic_target: None,
             pending_basic: None,
             symbols: Default::default(),
+            source_lines: Default::default(),
             run_to: None,
             run_to_beam: None,
             key_press_t_states: KEY_T_STATES,
@@ -2548,7 +2551,7 @@ impl DebugServer {
         let (reset, run) = (flag(query.reset, false), flag(query.run, false));
         let source = request.text();
         // Checked now, to answer 400 rather than fail later.
-        cpclib::basic::BasicProgram::parse(&source)
+        basic_program::typed(&source)
             .map_err(|e| ApiError::new(format!("BASIC inject failed: {e:?}")))?;
         if reset {
             motherboard.restart();
@@ -3299,6 +3302,16 @@ impl DebugServer {
     ) {
         self.advanced.push(brk);
         motherboard.watch_bus(self.watches_bus());
+    }
+
+    /// The source lines of the program in memory (none: it is not known); another `Arc`, another
+    /// program.
+    pub fn source_lines(&self) -> &std::sync::Arc<bemu_base::source_lines::SourceLines> {
+        &self.source_lines
+    }
+
+    pub fn set_source_lines(&mut self, lines: bemu_base::source_lines::SourceLines) {
+        self.source_lines = lines.into();
     }
 
     /// Names for addresses (a snapshot's labels, symbol files), added to those known.

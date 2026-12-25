@@ -1,0 +1,252 @@
+//! The Expansions window: every card of Machine > Expansions, plugged or not, what it is doing and
+//! its settings, a section a card.
+
+use bemu_commands::commands::{CommandSpec, View};
+use bemu_core::motherboard::Motherboard;
+
+use super::window::{Cx, ViewWindow};
+use super::{machine, theme, widgets};
+
+type Facts = Vec<(&'static str, String)>;
+
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub(super) struct ExpansionsWindow {
+    /// The plugged ones alone.
+    plugged: bool,
+}
+
+/// What the card of the submenu `name` is doing; `None`: it is not plugged.
+fn facts(mb: &Motherboard, name: &str) -> Option<Facts> {
+    #[allow(unused_variables)]
+    let port = mb.expansion_port();
+    let printer = mb.printer_port();
+    let on = widgets::fmt::on_off;
+    match name {
+        #[cfg(feature = "ext-albireo")]
+        "Albireo" => {
+            let card = port?.device::<bemu_ext_albireo::ch376::Albireo>()?;
+            let (first, second) = ("&FE80, &FE81", "&FE40, &FE41");
+            Some(match (card.has_mouse(), card.has_volume()) {
+                (true, true) => vec![("USB mouse", first.into()), ("Key or card", second.into())],
+                (true, false) => vec![("USB mouse", first.into())],
+                (false, true) => vec![("Key or card", first.into())],
+                (false, false) => vec![("Empty", first.into())],
+            })
+        }
+        #[cfg(feature = "ext-nova")]
+        "Nova" => {
+            let card = port?.device::<bemu_ext_nova::nova::Nova>()?;
+            let used = card.ram().iter().filter(|byte| **byte != 0).count();
+            Some(vec![("NVRAM", format!("{}K, {} not 0", card.ram().len() / 1024, widgets::fmt::plural(used, "byte")))])
+        }
+        "Printer" => {
+            let card = printer?.device_as::<bemu_ext_dmp2000::dmp2000::Dmp2000>()?;
+            Some(vec![
+                ("Received", widgets::fmt::plural(card.raw().len(), "byte")),
+                ("Printed", widgets::fmt::plural(card.inked_pages().count(), "sheet")),
+                ("Real time", on(card.realtime()).into()),
+            ])
+        }
+        #[cfg(feature = "ext-digiblaster")]
+        "Digiblaster" => {
+            let card = printer?.device_as::<bemu_core::sound_cards::Digiblaster>()?;
+            Some(vec![("Level", format!("{:+.2}", card.sample()))])
+        }
+        #[cfg(feature = "ext-playcity")]
+        "PlayCity" => {
+            let card = port?.device::<bemu_core::sound_cards::PlayCity>()?;
+            Some(vec![("AYs' clock", format!("{:.0} Hz", card.ay_clock_hz()))])
+        }
+        "Kempston mouse" => {
+            let card = port?.device::<bemu_core::mice::KempstonMouse>()?;
+            Some(vec![
+                ("X, Y", format!("{}, {}", card.x(), card.y())),
+                ("Buttons", widgets::fmt::bin8(card.buttons())),
+            ])
+        }
+        #[cfg(feature = "ext-willy")]
+        "Willy" => {
+            use bemu_ext_willy::willy::{Opl3Lpt, S2p};
+            let (opl3, s2p) = (port?.device::<Opl3Lpt>(), port?.device::<S2p>());
+            let mut facts = Facts::new();
+            if let Some(card) = opl3 {
+                facts.push(("OPL3LPT", format!("{}, {} register writes", widgets::fmt::address(card.base()), card.register_writes())));
+            }
+            if let Some(card) = s2p {
+                facts.push(("S2P", format!("{}, {} MIDI messages", widgets::fmt::address(card.base()), card.messages())));
+            }
+            (!facts.is_empty()).then_some(facts)
+        }
+        #[cfg(feature = "ext-m4")]
+        "M4" => {
+            let card = port?.device::<bemu_ext_m4::m4::M4Board>()?;
+            Some(vec![("ROM slot", card.slot().to_string()), ("Folder", card.path())])
+        }
+        #[cfg(feature = "ext-booster")]
+        "Booster" => {
+            use bemu_ext_booster::booster::{Booster, Model};
+            let card = port?.device::<Booster>()?;
+            let model = match card.model() {
+                Model::BoosterPlus => "Booster+",
+                Model::MiniBooster => "MiniBooster",
+            };
+            Some(vec![("Model", model.into()), ("Ports", "&FF00 to &FF27".into())])
+        }
+        #[cfg(feature = "ext-xmem")]
+        "X-MEM" => {
+            let card = port?.device::<bemu_ext_xmem::xmem::XMem>()?;
+            // (an erased ROM is all &FF)
+            let roms = (0..32).filter(|&place| card.rom(place).iter().any(|byte| *byte != 0xff)).count();
+            let switches = card.switches();
+            Some(vec![
+                ("ROMs", format!("{roms} of 32")),
+                ("Its firmware starts", on(switches.boot).into()),
+                ("Can be written", on(switches.writable).into()),
+                ("Seen by the CPC", on(switches.readable).into()),
+            ])
+        }
+        #[cfg(feature = "ext-xmem")]
+        "X-MASS" => {
+            let card = port?.device::<bemu_ext_xmem::xmass::XMass>()?;
+            Some(vec![("Disc", card.path().display().to_string()), ("Size", format!("{} MB", card.sectors() / 2048))])
+        }
+        #[cfg(feature = "ext-c4cpc")]
+        "C4CPC" => {
+            let card = mb.cartridge_device::<bemu_ext_c4cpc::c4cpc::C4Cpc>()?;
+            let loaded = card.loaded().map_or("nothing".to_owned(), |file| file.display().to_string());
+            Some(vec![
+                ("Card", card.card().display().to_string()),
+                ("Switches", card.switches().to_string()),
+                ("Loaded", loaded),
+            ])
+        }
+        #[cfg(feature = "ext-picogx")]
+        "PicoGX" => {
+            let card = mb.cartridge_device::<bemu_ext_picogx::picogx::PicoGx>()?;
+            let last = card.last().map_or("nothing".to_owned(), |file| file.display().to_string());
+            Some(vec![
+                ("Card", card.card().display().to_string()),
+                ("In its menu", on(card.in_menu()).into()),
+                ("Last loaded", last),
+            ])
+        }
+        #[cfg(feature = "ext-dandanator")]
+        "Dandanator" => {
+            let card = port?.device::<bemu_ext_dandanator::dandanator::Dandanator>()?;
+            let configuration: Vec<String> = card.configuration().iter().map(|byte| format!("&{byte:02X}")).collect();
+            Some(vec![("Flash", format!("{}K", card.flash().len() / 1024)), ("Configuration", configuration.join(" "))])
+        }
+        #[cfg(feature = "ext-multiface")]
+        "Multiface II" => {
+            let card = port?.device::<bemu_ext_multiface::multiface::Multiface2>()?;
+            Some(vec![
+                ("Hidden", on(!card.is_visible()).into()),
+                ("Paged in", on(card.is_paged()).into()),
+                ("Program stopped", on(card.is_stopped()).into()),
+            ])
+        }
+        _ => {
+            let _ = (port, printer);
+            None
+        }
+    }
+}
+
+/// The window of a card that has one.
+fn window(name: &str) -> Option<View> {
+    Some(match name {
+        "Printer" => View::Printer,
+        "PlayCity" => View::PlayCity,
+        "C4CPC" => View::C4Cpc,
+        "X-MEM" => View::XMem,
+        "PicoGX" => View::PicoGx,
+        "Multiface II" => View::Multiface,
+        _ => return None,
+    })
+}
+
+fn card(ui: &mut egui::Ui, cx: &mut Cx, name: &str, specs: &[&CommandSpec], facts: Option<&Facts>) {
+    let title = egui::RichText::new(name);
+    let title = if facts.is_some() { title.strong().color(theme::active(ui.visuals())) } else { title };
+    egui::CollapsingHeader::new(title).id_salt(name).default_open(facts.is_some()).show(ui, |ui| {
+        match facts {
+            Some(facts) => widgets::kv_grid(ui, (name, "facts"), facts.iter().map(|(name, value)| (*name, value.as_str()))),
+            None => {
+                ui.weak("Not plugged");
+            }
+        }
+        let view = window(name).filter(|_| facts.is_some());
+        ui.horizontal_wrapped(|ui| {
+            for spec in specs.iter().filter(|spec| view.is_none_or(|view| spec.id != view.info().command)) {
+                machine::control(ui, cx, spec);
+            }
+            if let Some(view) = view {
+                let info = view.info();
+                widgets::command_button(ui, cx.target, cx.bus, info.command, "Its window");
+            }
+        });
+    });
+}
+
+impl ViewWindow for ExpansionsWindow {
+    fn ui(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {
+        let mb = cx.target.motherboard();
+        let cards: Vec<_> = machine::groups("Expansions")
+            .into_iter()
+            .filter(|(name, _)| !name.is_empty())
+            .map(|(name, specs)| (name, specs, facts(mb, name)))
+            .collect();
+        let count = cards.iter().filter(|(.., facts)| facts.is_some()).count();
+        ui.horizontal(|ui| {
+            ui.label(format!("{count} plugged"));
+            ui.checkbox(&mut self.plugged, "Plugged only");
+        });
+        widgets::rule(ui);
+        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+            for (name, specs, facts) in &cards {
+                if facts.is_some() || !self.plugged {
+                    card(ui, cx, name, specs, facts.as_ref());
+                }
+            }
+            if self.plugged && count == 0 {
+                ui.weak("No card plugged");
+            }
+        });
+    }
+
+    fn save(&self) -> serde_json::Value {
+        serde_json::to_value(self).unwrap_or_default()
+    }
+
+    fn load(&mut self, saved: &serde_json::Value) {
+        if let Ok(saved) = serde::Deserialize::deserialize(saved) {
+            *self = saved;
+        }
+    }
+}
+
+#[cfg(test)]
+mod test {
+    use super::*;
+
+    /// A card plugged says so, one that is not does not.
+    #[test]
+    fn a_plugged_card_says_what_it_does() {
+        let mut mb = Motherboard::default();
+        assert!(machine::groups("Expansions").iter().all(|(name, _)| facts(&mb, name).is_none()));
+        mb.plug_expansion(Box::<bemu_core::mice::KempstonMouse>::default());
+        assert_eq!(facts(&mb, "Kempston mouse").unwrap()[0].0, "X, Y");
+    }
+
+    /// Every submenu of the cards has its facts (all the features in).
+    #[test]
+    fn the_windows_are_the_menus() {
+        let names: Vec<&str> = machine::groups("Expansions").iter().map(|(name, _)| *name).collect();
+        for name in ["Printer", "PlayCity", "C4CPC", "PicoGX", "Multiface II", "Kempston mouse", "M4", "Booster",
+            "Dandanator", "Willy", "Nova", "Albireo", "Digiblaster", "X-MEM", "X-MASS"] {
+            assert!(names.contains(&name), "{name}");
+        }
+        assert!(names.len() == 16, "a card with no facts: {names:?}");
+    }
+}

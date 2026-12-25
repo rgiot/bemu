@@ -3,6 +3,16 @@
 
 use super::*;
 
+/// The part of the mix a command of Audio > Heard is about (see `Psg::muted`).
+fn mix_part(id: &str) -> usize {
+    match id {
+        "audio-channel-a-toggle" => 0,
+        "audio-channel-b-toggle" => 1,
+        "audio-channel-c-toggle" => 2,
+        _ => 3,
+    }
+}
+
 /// Run `command` if it is one of this area's ([`elsewhere`] otherwise).
 pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandResult {
     let id = command.id;
@@ -14,6 +24,13 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
         "audio-mute-toggle" => {
             let settings = settings(target)?;
             settings.muted = !settings.muted;
+            done()
+        }
+        "audio-channel-a-toggle" | "audio-channel-b-toggle" | "audio-channel-c-toggle" | "audio-extra-toggle" => {
+            let psg = target.motherboard_mut().psg_mut();
+            let mut muted = psg.muted();
+            muted[mix_part(id)] ^= true;
+            psg.set_muted(muted);
             done()
         }
         "audio-volume-up" | "audio-volume-down" => {
@@ -223,6 +240,9 @@ pub(super) fn state(id: &str, cx: &StateCx) -> Option<CommandState> {
         "audio-stereo" => toggle(settings.is_some_and(|s| s.stereo)),
         "audio-mono" => toggle(settings.is_some_and(|s| !s.stereo)),
         "audio-mute-toggle" => toggle(settings.is_some_and(|s| s.muted)),
+        "audio-channel-a-toggle" | "audio-channel-b-toggle" | "audio-channel-c-toggle" | "audio-extra-toggle" => {
+            toggle(!target.motherboard().psg().muted()[mix_part(id)])
+        }
         "audio-volume-up" | "audio-volume-down" | "audio-volume-set" => needs_settings,
         "wav-start" | "ym-start" | "video-start" | "screenshot-series-start" => {
             let recording = match id {

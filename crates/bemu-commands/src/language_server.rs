@@ -1,7 +1,7 @@
-//! cpclib-lsp, the CPC sources' language server, as the Assembler and Build windows use it: what
-//! each piece of the source is, and basm's or bndbuild's errors while it is typed. The server is the user's own, the
-//! `cpclib-lsp` chosen or of the `PATH`: nothing is downloaded, and without it the source is plain
-//! text.
+//! cpclib-lsp, the CPC sources' language server, as the windows that show a source use it: what
+//! each piece of the source is, its errors while it is typed, and what may be typed at a place of
+//! it. The server is the user's own, the `cpclib-lsp` chosen or of the `PATH`, or the one
+//! downloaded; without it the source is plain text.
 
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
@@ -19,6 +19,7 @@ pub enum Language {
     Basm,
     Basic,
     Bndbuild,
+    Csl,
 }
 
 impl Language {
@@ -28,6 +29,7 @@ impl Language {
             Self::Basm => ("basm", "untitled:source.asm"),
             Self::Basic => ("locomotive-basic", "untitled:listing.bas"),
             Self::Bndbuild => ("bndbuild", "untitled:bndbuild.yml"),
+            Self::Csl => ("csl", "untitled:script.csl"),
         }
     }
 }
@@ -82,6 +84,27 @@ pub struct Problem {
     pub message: String,
 }
 
+/// Something that may be typed at a place of the source.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Candidate {
+    pub label: String,
+    /// What it is, in a few words.
+    pub detail: String,
+    /// What is typed, its lines but the first to be indented as the line it goes in.
+    pub insert: String,
+    /// Where the cursor goes, in bytes of `insert`.
+    pub cursor: usize,
+}
+
+/// A rule of a bndbuild project: a target, as its template names it once expanded, and its lines in
+/// the project as written, from 1.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Rule {
+    pub target: String,
+    pub first: usize,
+    pub last: usize,
+}
+
 /// A line and what was said of it: shown while the line is still that one.
 #[derive(Clone, Debug, Default)]
 struct Line {
@@ -105,6 +128,12 @@ pub struct Server {
     /// The text changed since they were.
     again: bool,
     id: i64,
+    /// The request of candidates whose answer is waited for: the last one.
+    completing: Option<i64>,
+    candidates: Option<Vec<Candidate>>,
+    /// The request of the rules whose answer is waited for, and the text it is about.
+    ruling: Option<(i64, String)>,
+    rules: Option<(String, Vec<Rule>)>,
     lines: Vec<Line>,
     /// Each with the text of its line and its number, from 0.
     problems: Vec<(usize, String, Problem)>,
@@ -177,6 +206,10 @@ impl Server {
             asked: None,
             again: false,
             id: 0,
+            completing: None,
+            candidates: None,
+            ruling: None,
+            rules: None,
             lines: Vec::new(),
             problems: Vec::new(),
             changes: 0,
@@ -194,6 +227,8 @@ impl Server {
                             "formats": ["relative"],
                         },
                         "publishDiagnostics": {},
+                        "documentSymbol": { "hierarchicalDocumentSymbolSupport": true },
+                        "completion": { "completionItem": { "snippetSupport": true } },
                     },
                 },
             }),
@@ -255,6 +290,38 @@ impl Server {
         }
         self.ask();
         true
+    }
+
+    /// Ask what may be typed at `column` (in bytes) of line `number`, from 0, of the source as
+    /// last given; [`Self::candidates`] has the answer. `false`: the server is not ready yet.
+    pub fn complete(&mut self, number: usize, column: usize) -> bool {
+        let Some((uri, text)) = &self.source else { return false };
+        let line = text.split('\n').nth(number).unwrap_or_default();
+        let units = line.get(..column).unwrap_or(line).encode_utf16().count();
+        let params = json!({
+            "textDocument": { "uri": uri },
+            "position": { "line": number, "character": units },
+        });
+        self.candidates = None;
+        self.completing = Some(self.request("textDocument/completion", params));
+        true
+    }
+
+    /// What the last [`Self::complete`] found, once.
+    pub fn candidates(&mut self) -> Option<Vec<Candidate>> {
+        self.candidates.take()
+    }
+
+    /// The rules of the project `text`, asked when it is the source as last given. `None`: they are
+    /// not known (yet).
+    pub fn rules(&mut self, text: &str) -> Option<&[Rule]> {
+        let known = self.rules.as_ref().is_some_and(|(of, _)| of == text);
+        let asked = self.ruling.as_ref().is_some_and(|(_, of)| of == text);
+        if let Some((uri, _)) = self.source.clone().filter(|(_, given)| !known && !asked && given == text) {
+            let id = self.request("textDocument/documentSymbol", json!({ "textDocument": { "uri": uri } }));
+            self.ruling = Some((id, text.to_owned()));
+        }
+        self.rules.as_ref().filter(|_| known).map(|(_, rules)| rules.as_slice())
     }
 
     /// The tokens of line `number`, from 0, which reads `text` now.
@@ -345,6 +412,14 @@ impl Server {
                 let kinds = kinds.iter().map(|name| Kind::of(name.as_str().unwrap_or_default()));
                 self.legend = Some(kinds.collect());
                 self.notify("initialized", json!({}));
+            }
+            None if id.is_some() && id == self.completing => {
+                self.completing = None;
+                self.candidates = Some(candidates(&message["result"]));
+            }
+            None if id.is_some() && id == self.ruling.as_ref().map(|(asked, _)| *asked) => {
+                let (_, text) = self.ruling.take().expect("asked");
+                self.rules = Some((text, rules(&message["result"])));
             }
             None => {
                 if self.asked.as_ref().map(|(asked, _)| *asked) != id {
@@ -481,6 +556,94 @@ fn problems(diagnostics: &Value, text: &str) -> Vec<(usize, String, Problem)> {
     problems
 }
 
+/// The targets among the symbols of a project (the others: its variables).
+fn rules(result: &Value) -> Vec<Rule> {
+    const FILE: u64 = 1;
+    let rule = |symbol: &Value| {
+        let line = |end: &str| Some(symbol["range"][end]["line"].as_u64()? as usize + 1);
+        let (first, last) = (line("start")?, line("end")?);
+        Some(Rule { target: symbol["name"].as_str()?.to_owned(), first, last: last.max(first) })
+    };
+    let symbols = result.as_array().map(Vec::as_slice).unwrap_or_default();
+    symbols.iter().filter(|symbol| symbol["kind"].as_u64() == Some(FILE)).filter_map(rule).collect()
+}
+
+/// The candidates of an answer: a list, or one with more round it.
+fn candidates(result: &Value) -> Vec<Candidate> {
+    let items = result.as_array().or_else(|| result["items"].as_array());
+    items
+        .into_iter()
+        .flatten()
+        .filter_map(|item| {
+            let label = item["label"].as_str()?;
+            let insert = item["textEdit"]["newText"].as_str().or_else(|| item["insertText"].as_str());
+            let insert = insert.unwrap_or(label);
+            let (insert, cursor) = match item["insertTextFormat"].as_u64() {
+                Some(2) => snippet(insert),
+                _ => (insert.to_owned(), insert.len()),
+            };
+            Some(Candidate {
+                label: label.to_owned(),
+                detail: item["detail"].as_str().unwrap_or_default().to_owned(),
+                insert,
+                cursor,
+            })
+        })
+        .collect()
+}
+
+/// The text of a snippet, and where its first place to fill in is: `$1`, `${1}` or `${1:text}`
+/// (its text is kept), else `$0`, else its end.
+fn snippet(body: &str) -> (String, usize) {
+    let mut text = String::new();
+    let mut places: Vec<(u32, usize)> = Vec::new();
+    // the ends of the `${1:` open
+    let mut open = 0usize;
+    let mut rest = body;
+    while let Some(c) = rest.chars().next() {
+        let after = &rest[c.len_utf8()..];
+        let digits = |text: &str| text.len() - text.trim_start_matches(|c: char| c.is_ascii_digit()).len();
+        match c {
+            '\\' if after.starts_with(['$', '}', '\\']) => {
+                text.push_str(&after[..1]);
+                rest = &after[1..];
+                continue;
+            }
+            '$' => {
+                let braced = after.strip_prefix('{');
+                let number = braced.unwrap_or(after);
+                let length = digits(number);
+                if let Ok(place) = number[..length].parse::<u32>() {
+                    let end = &number[length..];
+                    let end = match (braced, end.strip_prefix(':'), end.strip_prefix('}')) {
+                        (None, ..) => Some(end),
+                        (_, Some(end), _) => {
+                            open += 1;
+                            Some(end)
+                        }
+                        (_, _, end) => end,
+                    };
+                    if let Some(end) = end {
+                        places.push((if place == 0 { u32::MAX } else { place }, text.len()));
+                        rest = end;
+                        continue;
+                    }
+                }
+            }
+            '}' if open > 0 => {
+                open -= 1;
+                rest = after;
+                continue;
+            }
+            _ => {}
+        }
+        text.push(c);
+        rest = after;
+    }
+    let cursor = places.into_iter().min_by_key(|(place, _)| *place).map_or(text.len(), |(_, at)| at);
+    (text, cursor)
+}
+
 /// What a message says, without the drawing of the source basm puts round it.
 fn message(text: &str) -> String {
     let title = text.lines().next().unwrap_or_default().trim();
@@ -527,6 +690,27 @@ mod test {
     }
 
     #[test]
+    fn candidates_are_what_is_typed() {
+        let read = |item: Value| candidates(&json!([item])).remove(0);
+        let plain = read(json!({ "label": "ld", "detail": "Load" }));
+        assert_eq!((plain.insert.as_str(), plain.cursor, plain.detail.as_str()), ("ld", 2, "Load"));
+        let edit = read(json!({ "label": "x", "textEdit": { "newText": "$1", "range": {} } }));
+        assert_eq!(edit.insert, "$1", "not a snippet");
+        assert_eq!(candidates(&json!({ "items": [{ "label": "a" }, {}] })).len(), 1);
+        assert_eq!(candidates(&Value::Null), []);
+        for (body, text, cursor) in [
+            ("{{ $0 }}", "{{  }}", 3),
+            ("{% if $1 %}\n  $0\n{% endif %}", "{% if  %}\n  \n{% endif %}", 6),
+            ("repeat ${1:count}\n\t$0\nrend", "repeat count\n\t\nrend", 7),
+            ("${2:b} ${1}", "b ", 2),
+            ("a \\$1 {x} $@", "a $1 {x} $@", 11),
+            ("${1", "${1", 3),
+        ] {
+            assert_eq!(snippet(body), (text.to_owned(), cursor), "{body}");
+        }
+    }
+
+    #[test]
     fn messages_are_read_one_by_one() {
         let mut two = &b"Content-Length: 2\r\n\r\n{}content-length: 7\r\nX: y\r\n\r\n{\"a\":1}"[..];
         assert_eq!(read(&mut two), Some(json!({})));
@@ -565,5 +749,31 @@ mod test {
             server.problems(1, "\tld a,").any(|problem| problem.error)
         });
         until(&mut server, "\tld a,5\n", &|server| server.problems.is_empty());
+    }
+
+    /// The rules a template makes are known by their names once made, at the lines that make them.
+    #[test]
+    #[ignore = "needs cpclib-lsp on the PATH"]
+    fn the_rules_of_a_template_are_found() {
+        let folder = std::env::temp_dir().join(format!("bemu-rules-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("more.yml"), "- tgt: more.bin\n  cmd: basm more.asm -o more.bin\n").unwrap();
+        let file = folder.join("bndbuild.yml");
+        let text = "{% set name = \"demo\" %}\n# the disc\n- tgt: {{name}}.dsk\n  dep: part1.bin part2.bin\n\n{% for n in [1, 2] %}\n- tgt: part{{n}}.bin\n  cmd: basm part{{n}}.asm -o part{{n}}.bin\n{% endfor %}\n\n{% include \"more.yml\" %}\n\n- tgt: clean\n  cmd: rm *.bin\n";
+        let mut server = Server::start(&find().expect("cpclib-lsp"), Language::Bndbuild, || {}).unwrap();
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        let rules = loop {
+            assert!(server.update(Some(&file), text) && std::time::Instant::now() < end);
+            match server.rules(text) {
+                Some(rules) => break rules.to_vec(),
+                None => std::thread::sleep(std::time::Duration::from_millis(20)),
+            }
+        };
+        let _ = std::fs::remove_dir_all(&folder);
+        let rules: Vec<_> = rules.iter().map(|rule| (rule.target.as_str(), rule.first, rule.last)).collect();
+        assert_eq!(
+            rules,
+            [("demo.dsk", 3, 4), ("part1.bin", 7, 8), ("part2.bin", 7, 8), ("more.bin", 11, 11), ("clean", 13, 14)]
+        );
     }
 }
