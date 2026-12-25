@@ -370,6 +370,13 @@ fn disc_command(command: &Command, target: &mut dyn CommandTarget) -> Option<Com
             said(format!("drive {letter}: no disc"))
         }
         "save-disc" => {
+            // (a Gotek's disc has its file, on its key)
+            if target.motherboard_mut().fdc_mut().store_device_disc(drive) {
+                return match target.motherboard().fdc().is_modified(drive) {
+                    true => Err(failed("the disc could not be written on its key")),
+                    false => said(format!("drive {letter}: the disc is written on its key")),
+                };
+            }
             let file = target
                 .settings()
                 .and_then(|s| s.media.discs[index].clone())
@@ -406,10 +413,13 @@ fn disc_command(command: &Command, target: &mut dyn CommandTarget) -> Option<Com
             if target.has_file_system() && !matches!(arg, Arg::Bytes { .. }) {
                 let file = arg.text();
                 save_disc_file_as(&file, &image).map_err(failed)?;
-                if let Some(settings) = target.settings_mut() {
-                    settings.media.disc_inserted(index, Some(file.clone()));
+                // (of a Gotek's disc it is a copy: the disc stays the one of its key)
+                if !target.motherboard_mut().fdc_mut().store_device_disc(drive) {
+                    if let Some(settings) = target.settings_mut() {
+                        settings.media.disc_inserted(index, Some(file.clone()));
+                    }
+                    target.motherboard_mut().fdc_mut().mark_saved(drive);
                 }
-                target.motherboard_mut().fdc_mut().mark_saved(drive);
                 said(format!("{file} written"))
             } else {
                 host(
@@ -476,9 +486,10 @@ fn disc_state(id: &str, target: &dyn CommandTarget) -> Option<CommandState> {
         "save-disc" => CommandState::enabled(
             has_disc
                 && fdc.is_modified(drive)
-                && target
-                    .settings()
-                    .is_some_and(|s| s.media.discs[index].is_some())
+                && (fdc.keeps_device_disc(drive)
+                    || target
+                        .settings()
+                        .is_some_and(|s| s.media.discs[index].is_some()))
                 && (files
                     || target.can(&HostRequest::SaveFile {
                         name: String::new(),

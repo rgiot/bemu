@@ -11,20 +11,13 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
     let id = command.id;
     match id {
         "drives-swap" => {
-            let mb = target.motherboard_mut();
-            let a = mb.fdc().image(FdcDrive::A).cloned();
-            let b = mb.fdc().image(FdcDrive::B).cloned();
-            mb.fdc_mut().insert_image(FdcDrive::A, b);
-            mb.fdc_mut().insert_image(FdcDrive::B, a);
+            if target.motherboard().fdc().device_names().next().is_some() {
+                return Err(CommandError::Unavailable("the discs of the Gotek stay on its key".into()));
+            }
+            target.motherboard_mut().swap_discs();
             if let Some(settings) = target.settings_mut() {
                 settings.media.discs.swap(0, 1);
-                let discs = settings.media.discs.clone();
-                let write_back = settings.save_discs;
-                let mb = target.motherboard_mut();
-                if write_back {
-                    mb.set_disc_file(FdcDrive::A, discs[0].clone());
-                    mb.set_disc_file(FdcDrive::B, discs[1].clone());
-                }
+                settings.media.archive_discs.swap(0, 1);
             }
             said("discs A and B swapped")
         }
@@ -575,9 +568,10 @@ pub(super) fn state(id: &str, cx: &StateCx) -> Option<CommandState> {
     let toggle = |on: bool| cx.toggle(on);
     let needs_settings = CommandState::enabled(has_settings);
     Some(match id {
-        "drives-swap" => {
-            CommandState::enabled(mb.fdc().has_disk(FdcDrive::A) || mb.fdc().has_disk(FdcDrive::B))
-        }
+        "drives-swap" => CommandState::enabled(
+            (mb.fdc().has_disk(FdcDrive::A) || mb.fdc().has_disk(FdcDrive::B))
+                && mb.fdc().device_names().next().is_none(),
+        ),
         "discs-save-automatically-toggle" => CommandState {
             enabled: has_settings && files,
             checked: settings.is_some_and(|s| s.save_discs),

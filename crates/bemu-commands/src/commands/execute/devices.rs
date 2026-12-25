@@ -622,10 +622,13 @@ pub(super) fn state(id: &str, cx: &StateCx) -> Option<CommandState> {
         #[cfg(feature = "ext-xmem")]
         "xmem-boot-toggle" | "xmem-free-toggle" | "xmem-hidden-toggle" => CommandState {
             enabled: files && has_settings,
-            checked: settings.is_some_and(|s| match id {
-                "xmem-boot-toggle" => s.devices.xmem_boot,
-                "xmem-free-toggle" => s.devices.xmem_free,
-                _ => s.devices.xmem_hidden,
+            checked: settings.is_some_and(|s| {
+                let switches = xmem_switches(mb, &s.devices);
+                match id {
+                    "xmem-boot-toggle" => switches.boot,
+                    "xmem-free-toggle" => switches.writable,
+                    _ => !switches.readable,
+                }
             }),
         },
         #[cfg(feature = "ext-xmem")]
@@ -901,10 +904,22 @@ fn picogx(command: &Command, target: &mut dyn CommandTarget) -> CommandResult {
     }
 }
 
+/// The X-MEM's switches: the card's (a snapshot may have moved them), those it will have while it
+/// is out.
+#[cfg(feature = "ext-xmem")]
+fn xmem_switches(mb: &Motherboard, files: &crate::commands::DeviceFiles) -> bemu_ext_xmem::xmem::Switches {
+    use bemu_ext_xmem::xmem::{Switches, XMem};
+    let card = mb.expansion_port().and_then(|port| port.device::<XMem>());
+    card.map_or(
+        Switches { boot: files.xmem_boot, writable: files.xmem_free, readable: !files.xmem_hidden },
+        XMem::switches,
+    )
+}
+
 /// The X-MEM: plugged with its flash and 512K of RAM, its switches, its ROMs.
 #[cfg(feature = "ext-xmem")]
 fn xmem(command: &Command, target: &mut dyn CommandTarget) -> CommandResult {
-    use bemu_ext_xmem::xmem::{Switches, XMem, PLACES};
+    use bemu_ext_xmem::xmem::{Switches, XMem, BASIC, FIRMWARE, PLACES};
     const RAM_KB: usize = 576;
     let id = command.id;
     let plugged = target.motherboard().has_expansion::<XMem>();
@@ -934,18 +949,39 @@ fn xmem(command: &Command, target: &mut dyn CommandTarget) -> CommandResult {
                 "none" => None,
                 file => Some(bemu_base::roms::load_rom(file).map_err(failed)?),
             };
+            let mut rom = rom.as_deref();
+            // the card's firmware is one file with its BASIC
+            let mut basic = None;
+            if let (FIRMWARE, Some(both)) = (place, rom.filter(|rom| rom.len() == 0x8000)) {
+                (rom, basic) = (Some(&both[..0x4000]), Some(&both[0x4000..]));
+            }
+            rom = match rom {
+                // an AMSDOS header, as before any ROM
+                Some(rom) if rom.len() == 0x4080 => Some(&rom[0x80..]),
+                Some(rom) if rom.len() > 0x4000 => {
+                    return Err(CommandError::Invalid(format!("a ROM is 16K at most, not {} bytes", rom.len())))
+                }
+                rom => rom,
+            };
             let mb = target.motherboard_mut();
             let card = mb.expansion_port_mut().and_then(|port| port.device_mut::<XMem>());
             let card = card.ok_or_else(|| failed("no X-MEM"))?;
-            card.set_rom(place, rom.as_ref().map(|rom| &rom[..]));
+            card.set_rom(place, rom);
+            if basic.is_some() {
+                card.set_rom(BASIC, basic);
+            }
             card.save().map_err(failed)?;
             said(match rom {
+                Some(_) if basic.is_some() => format!("the X-MEM's firmware and its BASIC: {}", file.trim()),
                 Some(_) => format!("the X-MEM's place {place}: {}. Reset the CPC to have it found", file.trim()),
                 None => format!("the X-MEM's place {place} is erased"),
             })
         }
         "xmem-boot-toggle" | "xmem-free-toggle" | "xmem-hidden-toggle" => {
+            let files = devices(target)?;
+            let now = xmem_switches(target.motherboard(), &files);
             let files = &mut settings(target)?.devices;
+            (files.xmem_boot, files.xmem_free, files.xmem_hidden) = (now.boot, now.writable, !now.readable);
             let (switch, on, off) = match id {
                 "xmem-boot-toggle" => (&mut files.xmem_boot, "its own firmware starts", "the machine's firmware starts"),
                 "xmem-free-toggle" => (&mut files.xmem_free, "its flash can be written", "its flash is locked"),
@@ -989,7 +1025,9 @@ fn xmem(command: &Command, target: &mut dyn CommandTarget) -> CommandResult {
                 Switches { boot: files.xmem_boot, writable: files.xmem_free, readable: !files.xmem_hidden };
             let mb = target.motherboard_mut();
             // (the one there keeps its flash before the new one reads it)
-            mb.unplug_expansion::<XMem>();
+            if let Some(card) = mb.expansion_port_mut().and_then(|port| port.device_mut::<XMem>()) {
+                card.save().map_err(failed)?;
+            }
             replug(mb, XMem::new(Some(file.clone()), switches))?;
             if mb.total_ram_kb() < RAM_KB {
                 mb.set_total_ram_kb(Some(RAM_KB)).map_err(failed)?;
@@ -1060,8 +1098,12 @@ fn gotek(command: &Command, target: &mut dyn CommandTarget) -> CommandResult {
         }
         ("gotek-remove" | "expansion-gotek-toggle", Some(drive)) => {
             // the drive the CPC has
-            target.motherboard_mut().fdc_mut().set_drive_kind(drive, Default::default());
-            leave_drive(target, drive)?;
+            let fdc = target.motherboard_mut().fdc_mut();
+            fdc.set_drive_kind(drive, Default::default());
+            // (a disc the host had put in stays there, with its file)
+            if !fdc.has_disk(drive) {
+                leave_drive(target, drive)?;
+            }
             said("the Gotek is taken out")
         }
         ("gotek-drive-b-toggle", _) => {
@@ -1099,7 +1141,7 @@ fn gotek(command: &Command, target: &mut dyn CommandTarget) -> CommandResult {
 fn leave_drive(target: &mut dyn CommandTarget, drive: FdcDrive) -> Result<(), CommandError> {
     target.motherboard_mut().set_disc_file(drive, None);
     if let Some(settings) = target.settings_mut() {
-        settings.media.discs[drive as usize] = None;
+        settings.media.disc_removed(drive as usize);
     }
     Ok(())
 }

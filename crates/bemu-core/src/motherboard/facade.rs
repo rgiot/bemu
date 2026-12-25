@@ -592,7 +592,10 @@ impl Motherboard {
             /// The files saved since the last call (a watcher should not take them for outside changes).
             pub fn take_saved_disc_files(&mut self) -> Vec<String>;
             /// Put `image` in `drive` (None ejects), the disc there saved first if it was written to.
+            /// It has no file until [`Motherboard::set_disc_file`] gives it one.
             pub fn insert_disc(&mut self, drive: FdcDrive, image: Option<bemu_media::disc_image::DiscImage>);
+            /// The discs of the two drives change places, and the files they are saved in with them.
+            pub fn swap_discs(&mut self);
             /// Put `tape` in the cassette deck (rewound, PLAY down: it plays when the CPC starts the
             /// motor); `None` ejects it.
             pub fn insert_tape(&mut self, tape: Option<bemu_media::tape::Tape>);

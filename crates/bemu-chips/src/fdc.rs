@@ -924,6 +924,18 @@ impl Fdc {
         self.pending_interrupt[unit] = Some(st0::IC_READY_CHANGED | unit as u8);
     }
 
+    /// The discs of the two drives change places, each modified as it was.
+    pub fn swap_discs(&mut self) {
+        let [a, b] = [FdcDrive::A, FdcDrive::B].map(|drive| {
+            let drive = &mut self.drives[drive.index()];
+            (drive.disc.take(), drive.modified)
+        });
+        for (drive, (disc, modified)) in [(FdcDrive::A, b), (FdcDrive::B, a)] {
+            self.insert_image(drive, disc);
+            self.drives[drive.index()].modified = modified;
+        }
+    }
+
     /// Make a drive a 3" or a 3.5" one.
     /// (A Gotek with a key there is taken out for another kind.)
     pub fn set_drive_kind(&mut self, drive: FdcDrive, kind: DriveKind) {
@@ -984,6 +996,11 @@ impl Fdc {
         for unit in 0..self.devices.len() {
             self.tell_device(unit, |device| device.power_on());
         }
+    }
+
+    /// Whether the disc of `drive` is the one a device in its place gave.
+    pub fn keeps_device_disc(&self, drive: FdcDrive) -> bool {
+        self.devices[drive.index()].as_ref().is_some_and(|device| device.keeps_disc())
     }
 
     /// The disc of the device in place of `drive`, written by the FDC, kept where the device keeps

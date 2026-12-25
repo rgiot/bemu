@@ -508,7 +508,8 @@ pub struct Args {
     pub picogx: Option<String>,
 
     /// A Gotek with the HxC firmware in place of a disc drive: the folder is its USB key, with the
-    /// disc images (and HXCSDFE.CFG and AUTOBOOT.HFE, for the HxC manager).
+    /// disc images (and HXCSDFE.CFG and AUTOBOOT.HFE, for the HxC manager). A --dsk for that drive
+    /// is left out.
     #[arg(long, value_name = "FOLDER", help_heading = EXPANSIONS)]
     pub gotek: Option<String>,
 
@@ -636,6 +637,13 @@ impl Args {
         self.debug_server || self.debug_paused || self.debug_port.is_some()
     }
 
+    /// The disc named for the drive --gotek is in place of, left out: the drive shows those of its
+    /// key.
+    fn take_disc_of_gotek(&mut self) -> Option<String> {
+        self.gotek.as_ref()?;
+        if self.gotek_b { self.dsk_b.take() } else { self.dsk_a.take() }
+    }
+
     /// What --orgams plugs: its ROMs where it expects them, the RAM it uses.
     fn fit_orgams(&mut self) {
         const ORGAMS_ROMS: [(u8, &str); 5] = [
@@ -703,6 +711,9 @@ pub fn parse_args() -> Args {
     if (args.cart.is_some() || args.c4cpc.is_some() || args.picogx.is_some()) && !args.model.is_plus() {
         // a cartridge needs a CPC+
         args.model = CpcModel::Cpc6128Plus;
+    }
+    if let Some(disc) = args.take_disc_of_gotek() {
+        eprintln!("{disc}: left out, the Gotek is in place of its drive");
     }
     args
 }
@@ -839,6 +850,19 @@ mod tests {
         assert_eq!(args.willy_opl3().as_deref(), Some("&FEBC"));
         assert!(Args::try_parse_from(["bemu", "--ddi", "--no-disc"]).is_err());
         assert!(Args::try_parse_from(["bemu", "--ram", "100"]).is_err());
+    }
+
+    /// The Gotek shows its own discs: the one named for its drive would lend its file to them.
+    #[test]
+    fn a_disc_does_not_go_in_the_drive_of_the_gotek() {
+        let line = ["bemu", "--dsk", "a.dsk", "--dsk-b", "b.dsk", "--gotek", "key", "--gotek-b"];
+        let mut args = Args::try_parse_from(line).unwrap();
+        assert_eq!(args.take_disc_of_gotek().as_deref(), Some("b.dsk"));
+        assert_eq!((args.dsk_a.as_deref(), args.dsk_b), (Some("a.dsk"), None));
+        let mut args = Args::try_parse_from(&line[..7]).unwrap();
+        assert_eq!(args.take_disc_of_gotek().as_deref(), Some("a.dsk"));
+        let mut args = Args::try_parse_from(&line[..5]).unwrap();
+        assert_eq!(args.take_disc_of_gotek(), None);
     }
 
     /// Only the options given replace the preferences kept: one left to its default does not.

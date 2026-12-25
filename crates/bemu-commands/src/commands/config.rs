@@ -1,6 +1,7 @@
 //! File > Machine > Load / Save configuration: the machine (and the display) as JSON, applied
 //! through the commands, so a configuration loaded changes the running machine as the menus do.
 
+use bemu_chips::fdc::FdcDrive;
 use serde_json::{json, Value};
 
 use super::execute::slot_holds;
@@ -180,9 +181,9 @@ fn save_devices(target: &dyn CommandTarget) -> serde_json::Map<String, Value> {
             "xmem".to_owned(),
             json!({
                 "flash": path(flash),
-                "boot": files.xmem_boot,
-                "free": files.xmem_free,
-                "hidden": files.xmem_hidden,
+                "boot": plugged("xmem-boot-toggle"),
+                "free": plugged("xmem-free-toggle"),
+                "hidden": plugged("xmem-hidden-toggle"),
             }),
         );
     }
@@ -347,9 +348,23 @@ fn load_devices(target: &mut dyn CommandTarget, devices: &Value, notes: &mut Vec
         ("expansion-gotek-toggle", "gotek-remove", gotek.is_none()),
         ("willy-s2p-toggle", "willy-s2p-toggle", soundfont.is_none()),
     ];
+    // (a card takes out with it the RAM or the drive it brought, but those are the file's by now)
+    let ram = target.motherboard().total_ram_kb();
+    let kinds = [FdcDrive::A, FdcDrive::B].map(|drive| (drive, target.motherboard().fdc().drive_kind(drive)));
     for (card, unplug, left_out) in unplugged {
         if left_out && plugged(target, card) {
             run(target, unplug, None, card, notes);
+        }
+    }
+    let mb = target.motherboard_mut();
+    if mb.total_ram_kb() != ram {
+        if let Err(error) = mb.set_total_ram_kb(Some(ram)) {
+            notes.push(error);
+        }
+    }
+    for (drive, kind) in kinds {
+        if mb.fdc().drive_kind(drive) != kind {
+            mb.fdc_mut().set_drive_kind(drive, kind);
         }
     }
     if let Some(usb) = albireo.filter(|usb| found(usb, notes)) {
@@ -1044,6 +1059,15 @@ mod tests {
         for id in ["expansion-xmem-toggle", "expansion-xmass-toggle"] {
             assert!(!state(id, &fresh).checked, "{id}");
         }
+        assert_eq!(fresh.motherboard().total_ram_kb(), 128);
+        // a machine with as much RAM and no X-MEM
+        let mut machine = Host::new();
+        run(&mut machine, "machine-ram-576", None);
+        let machine = save_part(&mut machine, Part::Machine);
+        run(&mut fresh, "xmem-select-file", Some(Arg::Path(dir.join("xmem.rom"))));
+        load_part(&mut fresh, &machine, Part::Machine).unwrap();
+        assert!(!state("expansion-xmem-toggle", &fresh).checked);
+        assert_eq!(fresh.motherboard().total_ram_kb(), 576);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -1051,7 +1075,6 @@ mod tests {
     #[cfg(feature = "ext-gotek")]
     #[test]
     fn the_gotek_comes_back() {
-        use bemu_chips::fdc::FdcDrive;
         use bemu_ext_gotek::gotek::Gotek;
         let key = std::env::temp_dir().join(format!("bemu-gotek-key-{}", std::process::id()));
         std::fs::create_dir_all(&key).unwrap();
@@ -1072,6 +1095,14 @@ mod tests {
         load_part(&mut fresh, &json!({}), Part::Machine).unwrap();
         assert!(!state("expansion-gotek-toggle", &fresh).checked);
         assert!(!fresh.motherboard().fdc().has_disk(FdcDrive::B));
+        // a machine with a Gotek and no key
+        let mut machine = Host::new();
+        Command::new("drive-a-gotek").unwrap().execute(&mut machine).unwrap();
+        let machine = save_part(&mut machine, Part::Machine);
+        fresh.settings.devices.gotek_b = false;
+        Command::with_arg("gotek-select-folder", Arg::Path(key.clone())).unwrap().execute(&mut fresh).unwrap();
+        load_part(&mut fresh, &machine, Part::Machine).unwrap();
+        assert!(!state("expansion-gotek-toggle", &fresh).checked && state("drive-a-gotek", &fresh).checked);
         std::fs::remove_dir_all(&key).unwrap();
     }
 

@@ -965,11 +965,21 @@ impl<V: VideoChips> Board<V> {
         std::mem::take(&mut self.saved_disc_files)
     }
 
-    /// Put `image` in `drive` (None ejects), the disc there saved first if it was written to.
+    /// Put `image` in `drive` (None ejects), the disc there saved first if it was written to. It
+    /// has no file until [`Motherboard::set_disc_file`] gives it one: the file there was the other
+    /// disc's.
     pub fn insert_disc(&mut self, drive: FdcDrive, image: Option<bemu_media::disc_image::DiscImage>) {
         self.host_changed();
         self.save_disc(drive);
+        self.disc_files[drive as usize] = None;
         self.fdc.insert_image(drive, image);
+    }
+
+    /// The discs of the two drives change places, and the files they are saved in with them.
+    pub fn swap_discs(&mut self) {
+        self.host_changed();
+        self.fdc.swap_discs();
+        self.disc_files.swap(0, 1);
     }
 
     /// Put `tape` in the cassette deck (rewound, PLAY down: it plays when the CPC starts the

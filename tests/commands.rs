@@ -770,3 +770,136 @@ fn songs_are_played() {
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+/// A folder for a test's files, and a data disc written there whose first byte is `mark`.
+fn folder(name: &str) -> std::path::PathBuf {
+    let folder = std::env::temp_dir().join(format!("bemu_commands_{name}_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(&folder).unwrap();
+    folder
+}
+
+fn disc(file: &std::path::Path, mark: u8) -> String {
+    let mut disc = bemu::disc_image::DiscImage::formatted_data();
+    disc.track_mut(0, 0).unwrap().sectors[0].data[0] = mark;
+    std::fs::write(file, disc.to_bytes()).unwrap();
+    file.display().to_string()
+}
+
+fn mark_of(file: &str) -> u8 {
+    bemu::disc_image::load_disc_file(file).unwrap().track(0, 0).unwrap().sectors[0].data[0]
+}
+
+/// The disc of `drive` written to, then saved where it has to be.
+fn write_disc(host: &mut Host, drive: bemu::fdc::FdcDrive, mark: u8) {
+    let edit = |disc: &mut bemu::disc_image::DiscImage| {
+        disc.track_mut(0, 0).unwrap().sectors[0].data[0] = mark;
+        Ok(())
+    };
+    host.motherboard.fdc_mut().edit_image(drive, edit).unwrap().unwrap();
+    host.motherboard.save_modified_discs();
+}
+
+/// A blank disc is saved in its file whatever "Save discs automatically" says: the disc put in
+/// after it is not, nor one the debug server puts in.
+#[test]
+fn a_disc_is_never_saved_in_the_file_of_the_one_before() {
+    use bemu::fdc::FdcDrive;
+    let dir = folder("discs");
+    let blank = dir.join("blank.dsk").display().to_string();
+    let game = disc(&dir.join("game.dsk"), 7);
+    let mut host = Host::new();
+    host.run_with("drive-a-new-disc", Arg::Text(blank.clone())).unwrap();
+    write_disc(&mut host, FdcDrive::A, 1);
+    host.run_with("drive-a-insert-no-autorun", Arg::Text(game.clone())).unwrap();
+    write_disc(&mut host, FdcDrive::A, 2);
+    assert_eq!((mark_of(&blank), mark_of(&game)), (1, 7));
+    // the discs change drives, their files with them
+    host.run_with("drive-a-new-disc", Arg::Text(blank.clone())).unwrap();
+    host.run_with("drive-b-select-disc", Arg::Text(game.clone())).unwrap();
+    let edit = |disc: &mut bemu::disc_image::DiscImage| {
+        disc.track_mut(0, 0).unwrap().sectors[0].data[0] = 3;
+        Ok(())
+    };
+    host.motherboard.fdc_mut().edit_image(FdcDrive::A, edit).unwrap().unwrap();
+    host.run("drives-swap").unwrap();
+    assert!(host.motherboard.fdc().is_modified(FdcDrive::B), "what was written before too");
+    write_disc(&mut host, FdcDrive::A, 4);
+    assert_eq!((mark_of(&blank), mark_of(&game)), (3, 7));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// The menus of the drive the Gotek is in place of.
+#[cfg(feature = "ext-gotek")]
+#[test]
+fn the_discs_of_the_gotek_stay_on_its_key() {
+    use bemu::fdc::FdcDrive;
+    let dir = folder("gotek");
+    let key = dir.join("key");
+    std::fs::create_dir_all(&key).unwrap();
+    let (one, two) = (disc(&key.join("one.dsk"), 1), disc(&key.join("two.dsk"), 2));
+    let (game, copy) = (disc(&dir.join("game.dsk"), 7), dir.join("copy.dsk").display().to_string());
+    let mark = |host: &Host, drive| host.motherboard.fdc().image(drive).map(|disc| disc.track(0, 0).unwrap().sectors[0].data[0]);
+    let mut host = Host::new();
+    host.run_with("gotek-select-folder", Arg::Path(key.clone())).unwrap();
+    // "Save disc" with a file noted for the drive (a program can take the host's disc out)
+    host.settings.media.discs[0] = Some(game.clone());
+    let edit = |disc: &mut bemu::disc_image::DiscImage| {
+        disc.track_mut(0, 0).unwrap().sectors[0].data[0] = 9;
+        Ok(())
+    };
+    host.motherboard.fdc_mut().edit_image(FdcDrive::A, edit).unwrap().unwrap();
+    host.run("drive-a-save-disc").unwrap();
+    assert_eq!((mark_of(&game), mark_of(&one)), (7, 9));
+    // "Save as" is a copy: the disc is still the key's
+    host.settings.media.discs[0] = None;
+    host.run_with("drive-a-save-disc-as", Arg::Text(copy.clone())).unwrap();
+    assert_eq!((mark_of(&copy), host.settings.media.discs[0].clone()), (9, None));
+    // the key's discs do not go to another drive
+    assert!(!state("drives-swap", &host).enabled && host.run("drives-swap").is_err());
+    assert_eq!((mark(&host, FdcDrive::A), mark(&host, FdcDrive::B)), (Some(9), None));
+    // a disc of the host's in its drive stays there, and keeps its name, once the Gotek is out
+    host.run_with("drive-a-insert-no-autorun", Arg::Text(game.clone())).unwrap();
+    host.run("gotek-remove").unwrap();
+    assert_eq!((mark(&host, FdcDrive::A), host.settings.media.discs[0].clone()), (Some(7), Some(game)));
+    assert_eq!((mark_of(&one), mark_of(&two)), (9, 2));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// The X-MEM: a file that cannot be its flash leaves the card there, its firmware's file is the
+/// firmware and the BASIC, its switches are those of the card.
+#[cfg(feature = "ext-xmem")]
+#[test]
+fn the_xmem_takes_its_files() {
+    use bemu::xmem::XMem;
+    let dir = folder("xmem");
+    let mut host = Host::new();
+    let card = |host: &Host, place: u8| host.motherboard.expansion_port().unwrap().device::<XMem>().unwrap().rom(place)[0];
+    host.run_with("xmem-select-file", Arg::Path(dir.join("flash.rom"))).unwrap();
+    let mut firmware = vec![0x11; 0x8000];
+    firmware[0x4000..].fill(0x22);
+    for (name, bytes) in [("fw.rom", &firmware[..]), ("header.rom", &[&[0; 0x80][..], &[0x33; 0x4000]].concat()), ("large.bin", &[0; 600 * 1024])] {
+        std::fs::write(dir.join(name), bytes).unwrap();
+    }
+    let load = |host: &mut Host, place: u8, name: &str| {
+        host.run_with("xmem-set-rom", Arg::Text(format!("{place}={}", dir.join(name).display())))
+    };
+    load(&mut host, 7, "fw.rom").unwrap();
+    assert_eq!((card(&host, 7), card(&host, 0)), (0x11, 0x22));
+    load(&mut host, 5, "header.rom").unwrap();
+    assert_eq!(card(&host, 5), 0x33);
+    assert!(load(&mut host, 5, "fw.rom").is_err() && card(&host, 5) == 0x33);
+    assert!(host.run_with("xmem-select-file", Arg::Path(dir.join("large.bin"))).is_err());
+    assert_eq!(card(&host, 7), 0x11, "still there");
+    // a snapshot has the switches of its time
+    let before = host.motherboard.device_states().0;
+    host.run("xmem-free-toggle").unwrap();
+    assert!(state("xmem-free-toggle", &host).checked);
+    let records: Vec<_> = before.iter().map(|(code, data)| (*code, &data[..])).collect();
+    host.motherboard.restore_device_states(&records).unwrap();
+    assert!(!state("xmem-free-toggle", &host).checked);
+    host.run("xmem-free-toggle").unwrap();
+    assert!(host.motherboard.expansion_port().unwrap().device::<XMem>().unwrap().switches().writable);
+    drop(host);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
