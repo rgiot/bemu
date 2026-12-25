@@ -1,7 +1,6 @@
 //! File > Machine > Load / Save configuration: the machine (and the display) as JSON, applied
 //! through the commands, so a configuration loaded changes the running machine as the menus do.
 
-use bemu_chips::fdc::FdcDrive;
 use serde_json::{json, Value};
 
 use super::execute::slot_holds;
@@ -87,6 +86,12 @@ const TYPING: &str = "typingDelays";
 const DEVICES: &str = "devices";
 
 const PRINTER_CHARSET: &str = "printer-charset-";
+
+/// The drives as `devices.gotek` names them, and the commands of their Goteks' USB keys.
+const GOTEKS: [(&str, &str, &str); 2] = [
+    ("driveA", "drive-a-gotek-key", "drive-a-gotek-key-remove"),
+    ("driveB", "drive-b-gotek-key", "drive-b-gotek-key-remove"),
+];
 
 /// What the cards that need a file are plugged with, and the upper ROMs fitted by name: the
 /// files' paths, the jumpers. A card that is not plugged is left out.
@@ -190,8 +195,14 @@ fn save_devices(target: &dyn CommandTarget) -> serde_json::Map<String, Value> {
     if let (true, Some(disc)) = (plugged("expansion-xmass-toggle"), &files.xmass) {
         devices.insert("xmass".to_owned(), json!(path(disc)));
     }
-    if let (true, Some(key)) = (plugged("expansion-gotek-toggle"), &files.gotek) {
-        devices.insert("gotek".to_owned(), json!({ "folder": path(key), "driveB": files.gotek_b }));
+    let keys: serde_json::Map<String, Value> = GOTEKS
+        .iter()
+        .zip(&files.gotek)
+        .filter(|((_, _, remove), _)| state(remove, target).enabled)
+        .filter_map(|((drive, ..), key)| Some(((*drive).to_owned(), json!(path(key.as_ref()?)))))
+        .collect();
+    if !keys.is_empty() {
+        devices.insert("gotek".to_owned(), Value::Object(keys));
     }
     if let (true, Some((rom, _))) = (plugged("expansion-multiface-toggle"), &files.multiface) {
         devices.insert("multifaceRom".to_owned(), json!(rom));
@@ -330,7 +341,6 @@ fn load_devices(target: &mut dyn CommandTarget, devices: &Value, notes: &mut Vec
     let romset = devices["dandanator"]["romset"].as_str();
     let (c4cpc, picogx) = (devices["c4cpc"]["folder"].as_str(), file("picogx"));
     let (xmem, xmass) = (devices["xmem"]["flash"].as_str(), file("xmass"));
-    let gotek = devices["gotek"]["folder"].as_str();
     let soundfont = devices["willy"]["s2pSoundfont"].as_str();
     let printer_now = target.settings().and_then(|s| s.devices.dmp2000_prefix.clone());
     // what is left out is unplugged first: the M4 and the Albireo decode the same ports
@@ -345,12 +355,10 @@ fn load_devices(target: &mut dyn CommandTarget, devices: &Value, notes: &mut Vec
         ("expansion-picogx-toggle", "picogx-remove", picogx.is_none()),
         ("expansion-xmem-toggle", "expansion-xmem-toggle", xmem.is_none()),
         ("expansion-xmass-toggle", "expansion-xmass-toggle", xmass.is_none()),
-        ("expansion-gotek-toggle", "gotek-remove", gotek.is_none()),
         ("willy-s2p-toggle", "willy-s2p-toggle", soundfont.is_none()),
     ];
-    // (a card takes out with it the RAM or the drive it brought, but those are the file's by now)
+    // (a card takes out with it the RAM it brought, but that is the file's by now)
     let ram = target.motherboard().total_ram_kb();
-    let kinds = [FdcDrive::A, FdcDrive::B].map(|drive| (drive, target.motherboard().fdc().drive_kind(drive)));
     for (card, unplug, left_out) in unplugged {
         if left_out && plugged(target, card) {
             run(target, unplug, None, card, notes);
@@ -360,11 +368,6 @@ fn load_devices(target: &mut dyn CommandTarget, devices: &Value, notes: &mut Vec
     if mb.total_ram_kb() != ram {
         if let Err(error) = mb.set_total_ram_kb(Some(ram)) {
             notes.push(error);
-        }
-    }
-    for (drive, kind) in kinds {
-        if mb.fdc().drive_kind(drive) != kind {
-            mb.fdc_mut().set_drive_kind(drive, kind);
         }
     }
     if let Some(usb) = albireo.filter(|usb| found(usb, notes)) {
@@ -411,15 +414,16 @@ fn load_devices(target: &mut dyn CommandTarget, devices: &Value, notes: &mut Vec
     if let Some(disc) = xmass {
         run(target, "xmass-select-file", Some(Arg::Path(disc.into())), disc, notes);
     }
-    if let Some(key) = gotek.filter(|key| found(key, notes)) {
-        let drive_b = devices["gotek"]["driveB"].as_bool().unwrap_or(false);
-        if plugged(target, "expansion-gotek-toggle") && plugged(target, "gotek-drive-b-toggle") != drive_b {
-            run(target, "gotek-remove", None, key, notes);
+    // (both keys out first: the two may have changed places)
+    for (drive, _, remove) in GOTEKS {
+        if state(remove, target).enabled {
+            run(target, remove, None, drive, notes);
         }
-        if let Some(settings) = target.settings_mut() {
-            settings.devices.gotek_b = drive_b;
+    }
+    for (drive, select, _) in GOTEKS {
+        if let Some(key) = devices["gotek"][drive].as_str().filter(|key| found(key, notes)) {
+            run(target, select, Some(Arg::Path(key.into())), key, notes);
         }
-        run(target, "gotek-select-folder", Some(Arg::Path(key.into())), key, notes);
     }
     if let Some(soundfont) = soundfont.filter(|soundfont| found(soundfont, notes)) {
         let arg = Some(Arg::Path(soundfont.into()));
@@ -1071,39 +1075,48 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// The Gotek comes back in its drive, with its key.
+    /// The Goteks come back in their drives, each with its key.
     #[cfg(feature = "ext-gotek")]
     #[test]
-    fn the_gotek_comes_back() {
+    fn the_goteks_come_back() {
+        use bemu_chips::fdc::FdcDrive;
         use bemu_ext_gotek::gotek::Gotek;
-        let key = std::env::temp_dir().join(format!("bemu-gotek-key-{}", std::process::id()));
-        std::fs::create_dir_all(&key).unwrap();
-        for name in ["one.dsk", "two.dsk"] {
-            std::fs::write(key.join(name), bemu_media::disc_image::DiscImage::formatted_data().to_bytes()).unwrap();
+        let dir = std::env::temp_dir().join(format!("bemu-gotek-keys-{}", std::process::id()));
+        let keys = ["one", "two"].map(|name| dir.join(name));
+        for key in &keys {
+            std::fs::create_dir_all(key).unwrap();
+            std::fs::write(key.join("a.dsk"), bemu_media::disc_image::DiscImage::formatted_data().to_bytes()).unwrap();
         }
+        let key_of = |host: &Host, drive| host.motherboard().fdc().device::<Gotek>(drive).map(|g| g.key().to_owned());
+        let select = |host: &mut Host, id: &str, key: &std::path::Path| {
+            Command::with_arg(id, Arg::Path(key.to_owned())).unwrap().execute(host).unwrap();
+        };
         let mut host = Host::new();
-        Command::with_arg("gotek-select-folder", Arg::Path(key.clone())).unwrap().execute(&mut host).unwrap();
-        for id in ["gotek-next", "gotek-drive-b-toggle"] {
-            Command::new(id).unwrap().execute(&mut host).unwrap_or_else(|e| panic!("{id}: {e}"));
-        }
+        select(&mut host, "drive-a-gotek-key", &keys[0]);
+        select(&mut host, "drive-b-gotek-key", &keys[1]);
         let (notes, mut fresh) = round_trip(&mut host);
         assert_eq!(notes, Vec::<String>::new());
-        let fdc = fresh.motherboard().fdc();
-        assert!(fdc.device::<Gotek>(FdcDrive::A).is_none() && fdc.has_disk(FdcDrive::B));
-        assert_eq!(fdc.device::<Gotek>(FdcDrive::B).unwrap().key(), key);
-        // the defaults: taken out
-        load_part(&mut fresh, &json!({}), Part::Machine).unwrap();
-        assert!(!state("expansion-gotek-toggle", &fresh).checked);
-        assert!(!fresh.motherboard().fdc().has_disk(FdcDrive::B));
-        // a machine with a Gotek and no key
+        assert_eq!([FdcDrive::A, FdcDrive::B].map(|drive| key_of(&fresh, drive)), keys.clone().map(Some));
+        // the keys the other way round
+        let saved = save_part(&mut fresh, Part::Machine);
+        for id in ["drive-a-gotek-key-remove", "drive-b-gotek-key-remove"] {
+            Command::new(id).unwrap().execute(&mut fresh).unwrap();
+        }
+        select(&mut fresh, "drive-a-gotek-key", &keys[1]);
+        select(&mut fresh, "drive-b-gotek-key", &keys[0]);
+        assert_eq!(load_part(&mut fresh, &saved, Part::Machine).unwrap(), Vec::<String>::new());
+        assert_eq!([FdcDrive::A, FdcDrive::B].map(|drive| key_of(&fresh, drive)), keys.clone().map(Some));
+        // a machine whose Gotek has no key
         let mut machine = Host::new();
         Command::new("drive-a-gotek").unwrap().execute(&mut machine).unwrap();
         let machine = save_part(&mut machine, Part::Machine);
-        fresh.settings.devices.gotek_b = false;
-        Command::with_arg("gotek-select-folder", Arg::Path(key.clone())).unwrap().execute(&mut fresh).unwrap();
         load_part(&mut fresh, &machine, Part::Machine).unwrap();
-        assert!(!state("expansion-gotek-toggle", &fresh).checked && state("drive-a-gotek", &fresh).checked);
-        std::fs::remove_dir_all(&key).unwrap();
+        assert!(state("drive-a-gotek", &fresh).checked && key_of(&fresh, FdcDrive::A).is_none());
+        // the defaults: 3" drives, empty
+        load_part(&mut fresh, &json!({}), Part::Machine).unwrap();
+        assert!(state("drive-a-original", &fresh).checked && state("drive-b-original", &fresh).checked);
+        assert!(!fresh.motherboard().fdc().has_disk(FdcDrive::B));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// A configuration file is the machine and the display: it leaves the host's own
@@ -1147,13 +1160,12 @@ mod tests {
         "xmem-free-toggle",
         "xmem-hidden-toggle",
         "expansion-xmass-toggle",
-        "expansion-gotek-toggle",
-        "gotek-drive-b-toggle",
         "willy-s2p-toggle",
         "rom-set-orgams",
         "rom-set-unidos",
         "rom-set-symbos",
         "rom-set-rulezcharge",
+        "rom-set-hxc",
     ];
 
     /// The radio items and switches that no session keeps, and why.

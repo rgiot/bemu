@@ -339,7 +339,7 @@ pub(crate) fn status_bar(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mu
             cards.push("X-MASS");
         }
         #[cfg(feature = "ext-gotek")]
-        if bemu_ext_gotek::gotek::drive_of(mb.fdc()).is_some() {
+        if mb.fdc().device_names().next().is_some() {
             cards.push("Gotek");
         }
         #[cfg(feature = "ext-dandanator")]

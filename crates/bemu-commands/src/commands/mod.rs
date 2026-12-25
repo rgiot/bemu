@@ -26,7 +26,7 @@ mod host;
 pub mod palette;
 mod shortcuts;
 
-pub use execute::{state, MACHINE_RAM_SIZES};
+pub use execute::{forget_changed_discs, state, MACHINE_RAM_SIZES};
 pub use host::{
     Arrange, DeviceFiles, HostRequest, HostSettings, MediaPaths, Recording, RestoreMode, Speed, Theme, TypingDelays, View,
     DEFAULT_DEBUG_PORT, RECENT_DISCS,
@@ -782,7 +782,10 @@ mod tests {
         let stops: Vec<&str> = COMMANDS.iter().filter_map(|spec| spec.stop_id).collect();
         // a command of the specification this build leaves out (its feature off) keeps its arm
         let specification = include_str!("../../../../doc/menu-ui.csv");
-        let specified = |id: &str| specification.contains(&format!(",{id},"));
+        // (an action of a drive is named without its drive)
+        let specified = |id: &str| {
+            specification.contains(&format!(",{id},")) || specification.contains(&format!(",drive-a-{id},"))
+        };
         let mut orphans = Vec::new();
         for (area, source) in AREAS {
             for line in source.lines() {

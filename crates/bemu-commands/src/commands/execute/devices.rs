@@ -210,15 +210,6 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             #[cfg(not(feature = "ext-xmem"))]
             Err(CommandError::Unsupported)
         }
-        "gotek-select-folder" | "expansion-gotek-toggle" | "gotek-remove" | "gotek-next" | "gotek-previous"
-        | "gotek-first" | "gotek-show-file" | "gotek-drive-b-toggle" => {
-            #[cfg(feature = "ext-gotek")]
-            {
-                gotek(command, target)
-            }
-            #[cfg(not(feature = "ext-gotek"))]
-            Err(CommandError::Unsupported)
-        }
         "expansion-multiface-toggle" | "multiface-select-rom" | "multiface-stop" => {
             #[cfg(feature = "ext-multiface")]
             {
@@ -636,22 +627,6 @@ pub(super) fn state(id: &str, cx: &StateCx) -> Option<CommandState> {
             enabled: files && has_settings,
             checked: mb.has_expansion::<bemu_ext_xmem::xmass::XMass>(),
         },
-        #[cfg(feature = "ext-gotek")]
-        "gotek-select-folder" => CommandState::enabled(files && has_settings),
-        #[cfg(feature = "ext-gotek")]
-        "expansion-gotek-toggle" => CommandState {
-            enabled: files && has_settings,
-            checked: bemu_ext_gotek::gotek::drive_of(mb.fdc()).is_some(),
-        },
-        #[cfg(feature = "ext-gotek")]
-        "gotek-remove" | "gotek-next" | "gotek-previous" | "gotek-first" | "gotek-show-file" => {
-            CommandState::enabled(bemu_ext_gotek::gotek::drive_of(mb.fdc()).is_some())
-        }
-        #[cfg(feature = "ext-gotek")]
-        "gotek-drive-b-toggle" => CommandState {
-            enabled: files && has_settings,
-            checked: settings.is_some_and(|s| s.devices.gotek_b),
-        },
         #[cfg(feature = "ext-multiface")]
         "expansion-multiface-toggle" => CommandState::checked(
             mb.has_expansion::<bemu_ext_multiface::multiface::Multiface2>(),
@@ -1060,34 +1035,67 @@ fn xmass(command: &Command, target: &mut dyn CommandTarget) -> CommandResult {
     said("the X-MASS is plugged")
 }
 
-/// The Gotek, in place of a disc drive: put in with its USB key, taken out, its buttons.
+/// A drive made a Gotek, its USB key put in and taken out, its buttons: what comes after
+/// `drive-a-` in the command's name is `action`.
 #[cfg(feature = "ext-gotek")]
-fn gotek(command: &Command, target: &mut dyn CommandTarget) -> CommandResult {
-    use bemu_ext_gotek::gotek::Gotek;
-    let id = command.id;
-    let drive = bemu_ext_gotek::gotek::drive_of(target.motherboard().fdc());
+pub(super) fn gotek(
+    command: &Command,
+    action: &str,
+    drive: FdcDrive,
+    target: &mut dyn CommandTarget,
+) -> CommandResult {
+    use bemu_ext_gotek::gotek::{plug, Gotek};
+    if action == "gotek-window" {
+        let view = View::opened_by(command.id).ok_or(CommandError::Unsupported)?;
+        return host(target, HostRequest::Open(view));
+    }
+    let has_key = target.motherboard().fdc().device::<Gotek>(drive).is_some();
+    let noted = |target: &dyn CommandTarget| target.settings()?.devices.gotek[drive as usize].clone();
     // (a disc the host put in place of the Gotek's)
     target.motherboard_mut().save_modified_discs();
-    match (id, drive) {
-        ("gotek-remove" | "gotek-next" | "gotek-previous" | "gotek-first" | "gotek-show-file", None) => {
-            Err(CommandError::Unavailable("no Gotek in place of a drive".into()))
+    match action {
+        "gotek" if has_key => done(),
+        "gotek" => {
+            target.motherboard_mut().fdc_mut().set_drive_kind(drive, DriveKind::Gotek);
+            // (the key it had)
+            if let Some(key) = noted(target).filter(|_| target.has_file_system()) {
+                plug(target.motherboard_mut().fdc_mut(), drive, &key).map_err(failed)?;
+                leave_drive(target, drive)?;
+            }
+            said(gotek_shows(target.motherboard(), drive))
         }
-        ("gotek-next" | "gotek-previous" | "gotek-first" | "gotek-show-file", Some(drive)) => {
-            let file = match id {
+        "gotek-key" => {
+            let key = arg!(command, "The Gotek's USB key, a folder", ArgKind::Folder).path()?;
+            plug(target.motherboard_mut().fdc_mut(), drive, &key).map_err(failed)?;
+            leave_drive(target, drive)?;
+            settings(target)?.devices.gotek[drive as usize] = Some(key);
+            said(gotek_shows(target.motherboard(), drive))
+        }
+        _ if !has_key => Err(CommandError::Unavailable(gotek_shows(target.motherboard(), drive))),
+        "gotek-key-remove" => {
+            target.motherboard_mut().fdc_mut().unplug_device(drive);
+            leave_drive(target, drive)?;
+            if let Some(settings) = target.settings_mut() {
+                settings.devices.gotek[drive as usize] = None;
+            }
+            said(gotek_shows(target.motherboard(), drive))
+        }
+        "gotek-next" | "gotek-previous" | "gotek-first" | "gotek-show-file" => {
+            let file = match action {
                 "gotek-show-file" => {
                     let title = "A disc image of the Gotek's key, from its root (Games/game.dsk)";
                     Some(arg!(command, title, ArgKind::Text).text())
                 }
                 _ => None,
             };
-            let press = |gotek: &mut Gotek| match (id, &file) {
+            let press = |gotek: &mut Gotek| match (action, &file) {
                 (_, Some(file)) => gotek.show_file(file),
                 ("gotek-first", _) => {
                     gotek.select(0);
                     Ok(())
                 }
                 _ => {
-                    gotek.step(id == "gotek-next");
+                    gotek.step(action == "gotek-next");
                     Ok(())
                 }
             };
@@ -1096,61 +1104,37 @@ fn gotek(command: &Command, target: &mut dyn CommandTarget) -> CommandResult {
             leave_drive(target, drive)?;
             said(gotek_shows(target.motherboard(), drive))
         }
-        ("gotek-remove" | "expansion-gotek-toggle", Some(drive)) => {
-            // the drive the CPC has
-            target.motherboard_mut().fdc_mut().set_drive_kind(drive, Default::default());
-            leave_drive(target, drive)?;
-            said("the Gotek is taken out")
-        }
-        ("gotek-drive-b-toggle", _) => {
-            let files = &mut settings(target)?.devices;
-            files.gotek_b = !files.gotek_b;
-            let to = if files.gotek_b { FdcDrive::B } else { FdcDrive::A };
-            let Some(from) = drive else {
-                return said(format!("the Gotek is for drive {to:?}"));
-            };
-            let key = target.motherboard().fdc().device::<Gotek>(from).map(|gotek| gotek.key().to_owned());
-            let gotek = Gotek::open(&key.unwrap_or_default(), to).map_err(failed)?;
-            target.motherboard_mut().fdc_mut().set_drive_kind(from, Default::default());
-            target.motherboard_mut().fdc_mut().plug_device(to, Box::new(gotek));
-            leave_drive(target, to)?;
-            said(gotek_shows(target.motherboard(), to))
-        }
-        _ => {
-            // (plugged back in: the key it had)
-            let key = match devices(target)?.gotek {
-                Some(key) if id == "expansion-gotek-toggle" && command.arg.is_none() => key,
-                _ => arg!(command, "The Gotek's USB key, a folder", ArgKind::Folder).path()?,
-            };
-            let to = if devices(target)?.gotek_b { FdcDrive::B } else { FdcDrive::A };
-            let gotek = Gotek::open(&key, to).map_err(failed)?;
-            target.motherboard_mut().fdc_mut().plug_device(to, Box::new(gotek));
-            leave_drive(target, to)?;
-            settings(target)?.devices.gotek = Some(key);
-            said(gotek_shows(target.motherboard(), to))
-        }
+        _ => Err(CommandError::Unknown(command.id.to_owned())),
     }
 }
 
+/// A build without the Gotek's key: the drive is as fast as one, its discs are the host's.
+#[cfg(not(feature = "ext-gotek"))]
+pub(super) fn gotek(_: &Command, action: &str, drive: FdcDrive, target: &mut dyn CommandTarget) -> CommandResult {
+    if action != "gotek" {
+        return Err(CommandError::Unsupported);
+    }
+    target.motherboard_mut().fdc_mut().set_drive_kind(drive, DriveKind::Gotek);
+    done()
+}
+
 /// The disc the host had put in `drive` is not there any more, unless it stayed.
-#[cfg(feature = "ext-gotek")]
-fn leave_drive(target: &mut dyn CommandTarget, drive: FdcDrive) -> Result<(), CommandError> {
+pub(super) fn leave_drive(target: &mut dyn CommandTarget, drive: FdcDrive) -> CommandResult {
     let fdc = target.motherboard().fdc();
-    if fdc.has_disk(drive) && !fdc.keeps_device_disc(drive) {
-        return Ok(());
+    if !fdc.has_disk(drive) || fdc.keeps_device_disc(drive) {
+        target.motherboard_mut().set_disc_file(drive, None);
+        if let Some(settings) = target.settings_mut() {
+            settings.media.disc_removed(drive as usize);
+        }
     }
-    target.motherboard_mut().set_disc_file(drive, None);
-    if let Some(settings) = target.settings_mut() {
-        settings.media.disc_removed(drive as usize);
-    }
-    Ok(())
+    done()
 }
 
 /// What the Gotek shows.
 #[cfg(feature = "ext-gotek")]
 fn gotek_shows(mb: &Motherboard, drive: FdcDrive) -> String {
     let Some(gotek) = mb.fdc().device::<bemu_ext_gotek::gotek::Gotek>(drive) else {
-        return "no Gotek".to_owned();
+        return format!("drive {drive:?}: a Gotek without a USB key (File > Drive {drive:?} > Gotek)");
     };
     let digits = gotek.display();
     match (gotek.shown().and_then(|file| file.file_name()), gotek.error()) {

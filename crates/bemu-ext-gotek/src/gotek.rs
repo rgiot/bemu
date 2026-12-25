@@ -13,8 +13,9 @@
 //!   gave. The manager reads the key's FAT32 and writes `HXCSDFE.CFG` that way.
 //!
 //! The key's sectors are made up from the folder ([`fat_volume`]): what is written in a file goes to
-//! the host's file, which does not grow; what is written elsewhere (the FAT, a directory) is kept
-//! until the head leaves, not carried to the folder.
+//! the host's file, which does not grow; a file added at the top of the key (the manager makes
+//! `HXCSDFE.CFG`) is added to the folder when the head leaves; what else is written (the FAT, a
+//! directory) is kept until then.
 //!
 //! The protocol and the file's format are FlashFloppy's (`da.c`, `hxc.h`, `main.c`: public
 //! domain), checked with the CPC's HxC manager 3.5; TuxAPE's notes gave the lead.
@@ -45,6 +46,11 @@ const DIRECT_SECTORS: u8 = 8;
 /// more is not one made to be a key.
 const MOST_ENTRIES: usize = 20_000;
 const DEEPEST: usize = 8;
+/// The sectors of a cluster: 4K, as on a key a computer formats. A program walks the clusters one by
+/// one, a turn of the disc for each.
+const CLUSTER: u32 = 8;
+/// The biggest file a program adds to the key.
+const BIGGEST_ADDED: usize = 4 << 20;
 
 /// The commands of the direct access.
 mod command {
@@ -140,9 +146,16 @@ pub struct Gotek {
     unkept: Option<String>,
 }
 
-/// The drive a Gotek is in place of.
-pub fn drive_of(fdc: &Fdc) -> Option<FdcDrive> {
-    [FdcDrive::A, FdcDrive::B].into_iter().find(|drive| fdc.device::<Gotek>(*drive).is_some())
+/// Put a Gotek in place of `drive`, with `key`, a folder, in its port. A key is in one Gotek at a
+/// time: each would write over what the other does.
+pub fn plug(fdc: &mut Fdc, drive: FdcDrive, key: &Path) -> Result<(), String> {
+    let other = if drive == FdcDrive::A { FdcDrive::B } else { FdcDrive::A };
+    let whole = |path: &Path| std::fs::canonicalize(path).ok();
+    if fdc.device::<Gotek>(other).is_some_and(|gotek| whole(gotek.key()) == whole(key)) {
+        return Err(format!("{}: this key is in the Gotek of drive {other:?}", key.display()));
+    }
+    fdc.plug_device(drive, Box::new(Gotek::open(key, drive)?));
+    Ok(())
 }
 
 impl Gotek {
@@ -152,7 +165,7 @@ impl Gotek {
         let mut gotek = Self {
             drive,
             key: key.to_owned(),
-            volume: Image::new("GOTEK", Vec::new()),
+            volume: Image::with_clusters("GOTEK", Vec::new(), CLUSTER),
             config: None,
             mode: Mode::default(),
             slots: Vec::new(),
@@ -251,7 +264,7 @@ impl Gotek {
     /// The key looked at again: its files, its configuration, its slots.
     fn read_key(&mut self) {
         let mut entries = 0;
-        self.volume = Image::new("GOTEK", tree(&self.key, 0, &mut entries));
+        self.volume = Image::with_clusters("GOTEK", tree(&self.key, 0, &mut entries), CLUSTER);
         let top = |name: &str| {
             list(&self.key)
                 .into_iter()
@@ -390,6 +403,24 @@ impl Gotek {
         write_at(&file.path, offset, &data[..left])
     }
 
+    /// The files a program added to the key, added to the folder: never over one that is there.
+    fn keep_added_files(&mut self) {
+        if self.direct.written.is_empty() {
+            return;
+        }
+        let sector = |lba: u64| u32::try_from(lba).map_or([0; SECTOR], |lba| self.read_key_sector(lba));
+        for (name, bytes) in self.volume.added_files(&sector, BIGGEST_ADDED) {
+            let path = self.key.join(name);
+            let added = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&path)
+                .and_then(|mut file| file.write_all(&bytes))
+                .map_err(|e| format!("{}: {e}", path.display()));
+            self.noted(added);
+        }
+    }
+
     /// The sector 0 of the direct access: the drive's state.
     fn status(&mut self) -> [u8; SECTOR] {
         let mut state = [0; SECTOR];
@@ -441,6 +472,12 @@ impl Gotek {
     }
 }
 
+impl Drop for Gotek {
+    fn drop(&mut self) {
+        self.keep_added_files();
+    }
+}
+
 impl DriveDevice for Gotek {
     fn name(&self) -> &'static str {
         "the Gotek"
@@ -480,6 +517,7 @@ impl DriveDevice for Gotek {
     }
 
     fn power_on(&mut self) {
+        self.keep_added_files();
         self.direct = Direct::default();
         self.read_key();
         self.slot = 0;
@@ -512,6 +550,7 @@ impl DriveDevice for Gotek {
                 self.direct = Direct { track: Some(direct_track(DIRECT_SECTORS)), ..Direct::default() };
             }
         } else if self.direct.track.is_some() {
+            self.keep_added_files();
             self.direct = Direct::default();
             // the slots may be others, and the image's file written
             self.read_key();
@@ -974,6 +1013,62 @@ mod tests {
         fdc.set_drive_kind(FdcDrive::A, Default::default());
         assert_eq!(mark(&fdc), Some(0x44));
         assert_eq!(mark(&plugged(&key)), Some(1));
+    }
+
+    /// A program adds a file at the top of the key, as the manager does `HXCSDFE.CFG`: its data, its
+    /// clusters in the FAT, its entry.
+    #[test]
+    fn a_file_added_to_the_key_is_added_to_the_folder() {
+        let key = Key::new("added");
+        key.image("game.dsk", 1);
+        let mut fdc = plugged(&key);
+        seek(&mut fdc, 255);
+        let boot = key_sector(&mut fdc, 2048);
+        let (fat, per_cluster) = (2048 + 32, u32::from(boot[13]));
+        let data = fat + 2 * le32(&boot, 36);
+        let free = le32(&key_sector(&mut fdc, 2049), 492);
+        let name = *b"NEW     BIN";
+        let mut put = |lba: u32, change: &dyn Fn(&mut [u8])| {
+            let mut sector = key_sector(&mut fdc, lba);
+            change(&mut sector);
+            write(&mut fdc, 255, 1, &sector);
+        };
+        let content: Vec<u8> = (0..4796u32).map(|i| i as u8).collect();
+        for (at, part) in content.chunks(512).enumerate() {
+            put(data + (free - 2) * per_cluster + at as u32, &|sector| sector[..part.len()].copy_from_slice(part));
+        }
+        let entry_of = |cluster: u32| (fat + cluster / 128, cluster as usize % 128 * 4);
+        for (cluster, next) in [(free, free + 1), (free + 1, 0x0fff_ffff)] {
+            let (lba, at) = entry_of(cluster);
+            put(lba, &|sector| sector[at..at + 4].copy_from_slice(&next.to_le_bytes()));
+        }
+        put(data, &|sector| {
+            let entry = sector.chunks_mut(32).find(|entry| entry[0] == 0).unwrap();
+            entry[..11].copy_from_slice(&name);
+            entry[11] = 0x20;
+            entry[20..22].copy_from_slice(&((free >> 16) as u16).to_le_bytes());
+            entry[26..28].copy_from_slice(&(free as u16).to_le_bytes());
+            entry[28..32].copy_from_slice(&4796u32.to_le_bytes());
+        });
+        assert!(!key.0.join("NEW.BIN").exists());
+        seek(&mut fdc, 0);
+        assert_eq!(gotek(&fdc).error(), None);
+        assert_eq!(std::fs::read(key.0.join("NEW.BIN")).unwrap(), content);
+        // it is a file of the key now, which the next reading of it does not add again
+        seek(&mut fdc, 255);
+        drop(fdc);
+        assert_eq!(std::fs::read_dir(&key.0).unwrap().count(), 2);
+    }
+
+    /// The key of a Gotek is not in the other drive's too.
+    #[test]
+    fn a_key_is_in_one_gotek() {
+        let (key, other) = (Key::new("one"), Key::new("other"));
+        let mut fdc = plugged(&key);
+        assert!(plug(&mut fdc, FdcDrive::B, &key.0).is_err());
+        plug(&mut fdc, FdcDrive::B, &other.0).unwrap();
+        plug(&mut fdc, FdcDrive::A, &key.0).unwrap();
+        assert_eq!(fdc.device::<Gotek>(FdcDrive::B).unwrap().key(), other.0);
     }
 
     /// The program writes the configuration, then chooses a slot before the head leaves.

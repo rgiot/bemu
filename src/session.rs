@@ -855,8 +855,7 @@ fn settings_of(args: &Args, sound: bool) -> HostSettings {
     devices.c4cpc = args.c4cpc.as_ref().map(PathBuf::from);
     devices.c4cpc_switches = args.c4cpc_switches;
     devices.picogx = args.picogx.as_ref().map(PathBuf::from);
-    devices.gotek = args.gotek.as_ref().map(PathBuf::from);
-    devices.gotek_b = args.gotek_b;
+    devices.gotek = [&args.gotek, &args.gotek_b].map(|key| key.as_ref().map(PathBuf::from));
     devices.xmem = args.xmem.as_ref().map(PathBuf::from);
     let switch = |name: &str| args.xmem_switches.iter().any(|switch| switch == name);
     (devices.xmem_boot, devices.xmem_free, devices.xmem_hidden) = (switch("boot"), switch("free"), switch("hidden"));
@@ -1209,6 +1208,7 @@ pub fn run_window(
 
         core.debugger
             .poll_with(core.motherboard, Some(&*window.monitor));
+        bemu::commands::forget_changed_discs(&mut core);
         // Debug > Step back: the machine run again from its checkpoint, drawn on the monitor
         bemu::frame::step_back(&mut core.debugger, core.motherboard, &mut *window.monitor);
         // the screen as it was at the time gone to: the replay's last whole frame, not the one

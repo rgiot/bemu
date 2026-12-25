@@ -91,6 +91,11 @@ pub struct Args {
     #[arg(long, help_heading = MACHINE)]
     pub orgams: bool,
 
+    /// The HxC manager (|HXC): its ROM, in slot 9 (5 on a 464), unless --rom put one there. It
+    /// chooses the discs of a Gotek's USB key.
+    #[arg(long, help_heading = MACHINE)]
+    pub hxc: bool,
+
     /// Lists the ROMs embedded in the executable.
     #[arg(long, help_heading = MACHINE)]
     list_roms: bool,
@@ -507,15 +512,14 @@ pub struct Args {
     #[arg(long, value_name = "FOLDER", conflicts_with_all = ["cart", "c4cpc"], help_heading = EXPANSIONS)]
     pub picogx: Option<String>,
 
-    /// A Gotek with the HxC firmware in place of a disc drive: the folder is its USB key, with the
-    /// disc images (and HXCSDFE.CFG and AUTOBOOT.HFE, for the HxC manager). A --dsk for that drive
-    /// is left out.
+    /// Drive A is a Gotek with the HxC firmware: the folder is its USB key, with the disc images
+    /// (see --hxc to choose them from the CPC). A --dsk is left out.
     #[arg(long, value_name = "FOLDER", help_heading = EXPANSIONS)]
     pub gotek: Option<String>,
 
-    /// The Gotek in place of drive B, not of drive A.
-    #[arg(long, requires = "gotek", help_heading = EXPANSIONS)]
-    pub gotek_b: bool,
+    /// The same for drive B; --dsk-b is left out.
+    #[arg(long, value_name = "FOLDER", help_heading = EXPANSIONS)]
+    pub gotek_b: Option<String>,
 
     /// A CPC Dandanator Mini (512K of flash: its romset boots in place of the firmware). Its USB
     /// serial port is not emulated.
@@ -637,11 +641,18 @@ impl Args {
         self.debug_server || self.debug_paused || self.debug_port.is_some()
     }
 
-    /// The disc named for the drive --gotek is in place of, left out: the drive shows those of its
-    /// key.
-    fn take_disc_of_gotek(&mut self) -> Option<String> {
-        self.gotek.as_ref()?;
-        if self.gotek_b { self.dsk_b.take() } else { self.dsk_a.take() }
+    /// The discs named for the drives that are a Gotek, left out: it shows those of its key.
+    fn take_discs_of_goteks(&mut self) -> Vec<String> {
+        let drives = [(&self.gotek, &mut self.dsk_a), (&self.gotek_b, &mut self.dsk_b)];
+        drives.into_iter().filter(|(key, _)| key.is_some()).filter_map(|(_, disc)| disc.take()).collect()
+    }
+
+    /// What --hxc plugs.
+    fn fit_hxc(&mut self) {
+        let slot = bemu::roms::hxc_slot(self.model);
+        if !self.roms.iter().any(|(fitted, _)| *fitted == slot) {
+            self.roms.push((slot, bemu::roms::HXC_ROM.to_owned()));
+        }
     }
 
     /// What --orgams plugs: its ROMs where it expects them, the RAM it uses.
@@ -712,8 +723,11 @@ pub fn parse_args() -> Args {
         // a cartridge needs a CPC+
         args.model = CpcModel::Cpc6128Plus;
     }
-    if let Some(disc) = args.take_disc_of_gotek() {
-        eprintln!("{disc}: left out, the Gotek is in place of its drive");
+    if args.hxc {
+        args.fit_hxc();
+    }
+    for disc in args.take_discs_of_goteks() {
+        eprintln!("{disc}: left out, its drive is a Gotek");
     }
     args
 }
@@ -854,15 +868,23 @@ mod tests {
 
     /// The Gotek shows its own discs: the one named for its drive would lend its file to them.
     #[test]
-    fn a_disc_does_not_go_in_the_drive_of_the_gotek() {
-        let line = ["bemu", "--dsk", "a.dsk", "--dsk-b", "b.dsk", "--gotek", "key", "--gotek-b"];
-        let mut args = Args::try_parse_from(line).unwrap();
-        assert_eq!(args.take_disc_of_gotek().as_deref(), Some("b.dsk"));
-        assert_eq!((args.dsk_a.as_deref(), args.dsk_b), (Some("a.dsk"), None));
-        let mut args = Args::try_parse_from(&line[..7]).unwrap();
-        assert_eq!(args.take_disc_of_gotek().as_deref(), Some("a.dsk"));
-        let mut args = Args::try_parse_from(&line[..5]).unwrap();
-        assert_eq!(args.take_disc_of_gotek(), None);
+    fn a_disc_does_not_go_in_a_drive_that_is_a_gotek() {
+        let line = ["bemu", "--dsk", "a.dsk", "--dsk-b", "b.dsk", "--gotek-b", "key", "--gotek", "other"];
+        for (words, left_out) in [(9, &["a.dsk", "b.dsk"][..]), (7, &["b.dsk"]), (5, &[])] {
+            let mut args = Args::try_parse_from(&line[..words]).unwrap();
+            assert_eq!(args.take_discs_of_goteks(), left_out);
+            assert_eq!(args.dsk_a.is_none(), left_out.contains(&"a.dsk"));
+        }
+    }
+
+    /// The manager's ROM is where the firmware of the model looks for one.
+    #[test]
+    fn the_hxc_manager_has_its_slot() {
+        for (model, slot) in [("464", 5), ("6128", 9)] {
+            let mut args = Args::try_parse_from(["bemu", "--model", model, "--hxc"]).unwrap();
+            args.fit_hxc();
+            assert_eq!(args.roms, [(slot, "inner://hxc".to_owned())]);
+        }
     }
 
     /// Only the options given replace the preferences kept: one left to its default does not.

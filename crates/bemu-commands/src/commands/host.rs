@@ -355,9 +355,8 @@ pub struct DeviceFiles {
     pub c4cpc_switches: Option<u8>,
     /// The PicoGX's micro SD card, a folder, kept in the same way.
     pub picogx: Option<PathBuf>,
-    /// The Gotek's USB key, a folder, and whether it is in place of drive B: kept while it is out.
-    pub gotek: Option<PathBuf>,
-    pub gotek_b: bool,
+    /// The USB key, a folder, of the Gotek each drive is or was.
+    pub gotek: [Option<PathBuf>; 2],
     /// The X-MEM's flash, a file, and its switches (its own firmware boots, its flash can be written,
     /// its ROMs are not seen); the place a ROM file is being chosen for.
     pub xmem: Option<PathBuf>,
@@ -418,8 +417,7 @@ impl Default for DeviceFiles {
             c4cpc: None,
             c4cpc_switches: None,
             picogx: None,
-            gotek: None,
-            gotek_b: false,
+            gotek: [None, None],
             xmem: None,
             xmem_boot: false,
             xmem_free: false,
@@ -576,8 +574,9 @@ pub enum View {
     PicoGx,
     /// The X-MEM: its switches, its ROMs.
     XMem,
-    /// The Gotek: its digits, its buttons, its key.
-    Gotek,
+    /// The Gotek a drive is: its digits, its buttons, its key.
+    GotekA,
+    GotekB,
     Demozoo,
     Pouet,
     CpcPower,
@@ -647,7 +646,7 @@ impl ViewInfo {
 
 impl View {
     /// Every view, in the order of the Window menu.
-    pub const ALL: [View; 52] = [
+    pub const ALL: [View; 53] = [
         View::Z80,
         View::Stack,
         View::Crtc,
@@ -683,7 +682,8 @@ impl View {
         View::Multiface,
         View::C4Cpc,
         View::PicoGx,
-        View::Gotek,
+        View::GotekA,
+        View::GotekB,
         View::XMem,
         View::Demozoo,
         View::Pouet,
@@ -757,7 +757,8 @@ impl View {
             View::Multiface => I::debugger("multiface-window", "Multiface II"),
             View::C4Cpc => I::debugger("c4cpc-window", "C4CPC").resizable(400.0, 460.0),
             View::XMem => I::debugger("xmem-window", "X-MEM").resizable(400.0, 460.0),
-            View::Gotek => I::debugger("gotek-window", "Gotek").resizable(400.0, 480.0),
+            View::GotekA => I::debugger("drive-a-gotek-window", "Gotek, drive A").resizable(400.0, 480.0),
+            View::GotekB => I::debugger("drive-b-gotek-window", "Gotek, drive B").resizable(400.0, 480.0),
             View::PicoGx => I::debugger("picogx-window", "PicoGX").resizable(400.0, 460.0),
             View::Demozoo => I::debugger("demozoo-open", "Demozoo")
                 .copies()

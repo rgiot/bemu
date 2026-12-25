@@ -523,17 +523,19 @@ fn main() {
         motherboard.set_disc_file(FdcDrive::A, args.dsk_a.clone());
         motherboard.set_disc_file(FdcDrive::B, args.dsk_b.clone());
     }
-    #[cfg(not(feature = "ext-gotek"))]
-    if args.gotek.is_some() {
-        without_feature("--gotek", "gotek");
-    }
-    #[cfg(feature = "ext-gotek")]
-    if let Some(key) = &args.gotek {
-        let drive = if args.gotek_b { FdcDrive::B } else { FdcDrive::A };
-        let gotek = bemu::gotek::Gotek::open(std::path::Path::new(key), drive)
-            .unwrap_or_else(|e| panic!("--gotek {e}"));
-        eprintln!("the Gotek in drive {drive:?}: {key}, {} slots", gotek.slots().len());
-        motherboard.fdc_mut().plug_device(drive, Box::new(gotek));
+    for (drive, key) in [(FdcDrive::A, &args.gotek), (FdcDrive::B, &args.gotek_b)] {
+        let Some(key) = key else { continue };
+        #[cfg(not(feature = "ext-gotek"))]
+        {
+            let _ = (drive, key);
+            without_feature("--gotek", "gotek");
+        }
+        #[cfg(feature = "ext-gotek")]
+        {
+            bemu::gotek::plug(motherboard.fdc_mut(), drive, std::path::Path::new(key))
+                .unwrap_or_else(|e| panic!("--gotek {e}"));
+            eprintln!("drive {drive:?} is a Gotek: {key}");
+        }
     }
     if let Some(path) = &args.cdt {
         let bytes = std::fs::read(path).unwrap_or_else(|e| panic!("{path}: {e}"));

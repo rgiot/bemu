@@ -154,6 +154,17 @@ pub(crate) static MONOGAMS: PackedRom = rom!("monogams.rom");
 pub(crate) static BRICBRAC: PackedRom = rom!("bricbrac.rom");
 #[cfg(feature = "app-orgams")]
 pub(crate) static ORGASS: PackedRom = rom!("orgass.rom");
+/// The HxC manager 5.1 (NoRecess, after Jean-François Del Nero's), 2026-12-01: it chooses the discs
+/// of a Gotek or of an HxC emulator from the CPC, |HXC.
+#[cfg(feature = "app-hxc")]
+pub(crate) static HXC: PackedRom = rom!("hxc.rom");
+
+/// The name of the HxC manager's ROM, and the slot it goes in: one the firmware of `model` looks in
+/// for commands: up to 7 on a 464 (RulezCharge, for the M4, wants the same), 15 on the others.
+pub const HXC_ROM: &str = "inner://hxc";
+pub fn hxc_slot(model: crate::model::CpcModel) -> u8 {
+    if model == crate::model::CpcModel::Cpc464 { 5 } else { 9 }
+}
 
 /// An embedded ROM: its name, its bytes, what it is.
 pub type Embedded = (&'static str, &'static PackedRom, &'static str);
@@ -229,6 +240,8 @@ pub(crate) fn embedded_roms() -> Vec<Embedded> {
         ),
         ("orgass", &ORGASS, "Orgams, Orgass"),
     ]);
+    #[cfg(feature = "app-hxc")]
+    roms.push(("hxc", &HXC, "HxC manager 5.1, the discs of a Gotek's USB key (|HXC)"));
     roms
 }
 

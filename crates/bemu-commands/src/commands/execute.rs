@@ -431,27 +431,14 @@ fn disc_command(command: &Command, target: &mut dyn CommandTarget) -> Option<Com
                 )
             }
         }
-        "original" => {
-            target
-                .motherboard_mut()
-                .fdc_mut()
-                .set_drive_kind(drive, DriveKind::ThreeInch);
-            done()
+        "original" | "pc" => {
+            let kind = if action == "pc" { DriveKind::ThreeAndHalfInch } else { DriveKind::ThreeInch };
+            // (a Gotek is taken out with its key)
+            target.motherboard_mut().save_modified_discs();
+            target.motherboard_mut().fdc_mut().set_drive_kind(drive, kind);
+            devices::leave_drive(target, drive)
         }
-        "pc" => {
-            target
-                .motherboard_mut()
-                .fdc_mut()
-                .set_drive_kind(drive, DriveKind::ThreeAndHalfInch);
-            done()
-        }
-        "gotek" => {
-            target
-                .motherboard_mut()
-                .fdc_mut()
-                .set_drive_kind(drive, DriveKind::Gotek);
-            done()
-        }
+        action if action.starts_with("gotek") => devices::gotek(command, action, drive, target),
         _ => Err(CommandError::Unknown(command.id.to_owned())),
     })())
 }
@@ -499,7 +486,15 @@ fn disc_state(id: &str, target: &dyn CommandTarget) -> Option<CommandState> {
         "original" => CommandState::checked(fdc.drive_kind(drive) == DriveKind::ThreeInch),
         "pc" => CommandState::checked(fdc.drive_kind(drive) == DriveKind::ThreeAndHalfInch),
         "gotek" => CommandState::checked(fdc.drive_kind(drive) == DriveKind::Gotek),
-        _ => CommandState::DISABLED, // gotek
+        #[cfg(feature = "ext-gotek")]
+        "gotek-key" => CommandState::enabled(files && target.settings().is_some()),
+        #[cfg(feature = "ext-gotek")]
+        "gotek-window" => host_can(target, HostRequest::Open(View::opened_by(id)?)),
+        #[cfg(feature = "ext-gotek")]
+        action if action.starts_with("gotek-") => {
+            CommandState::enabled(fdc.device::<bemu_ext_gotek::gotek::Gotek>(drive).is_some())
+        }
+        _ => CommandState::DISABLED,
     })
 }
 
@@ -627,6 +622,7 @@ fn rom_set(id: &str, mb: &Mb) -> Vec<(u8, &'static str)> {
             set
         }
         "rom-set-rulezcharge" => vec![(5, "inner://rulezcharge")],
+        "rom-set-hxc" => vec![(bemu_base::roms::hxc_slot(mb.model()), bemu_base::roms::HXC_ROM)],
         #[cfg(feature = "os-symbos")]
         "rom-set-symbos" => crate::symbos::ROMS.to_vec(),
         _ => Vec::new(),
@@ -646,6 +642,7 @@ fn rom_set_everything(id: &str) -> Vec<(u8, &'static str)> {
             (1, "inner://unidos-m4"),
             (27, "inner://unidos-albireo"),
         ],
+        "rom-set-hxc" => [CpcModel::Cpc464, CpcModel::Cpc6128].map(|model| (bemu_base::roms::hxc_slot(model), bemu_base::roms::HXC_ROM)).to_vec(),
         // the others have no variants
         _ => Vec::new(),
     };
@@ -873,6 +870,28 @@ impl CommandTarget for Probe {
 
 /// Run `command` on `target`.
 pub(super) fn execute(command: Command, target: &mut dyn CommandTarget) -> CommandResult {
+    forget_changed_discs(target);
+    let result = execute_one(command, target);
+    // (the command noted the names of the discs it put in)
+    if target.settings().is_some() {
+        target.motherboard_mut().take_changed_discs();
+    }
+    result
+}
+
+/// The discs of the drives that were changed without the menus (by the debug server) have no file
+/// here: "Save disc" would write them in the file of those they replaced.
+pub fn forget_changed_discs(target: &mut dyn CommandTarget) {
+    if target.settings().is_none() {
+        return;
+    }
+    let changed = target.motherboard_mut().take_changed_discs();
+    if let Some(settings) = target.settings_mut() {
+        (0..changed.len()).filter(|&drive| changed[drive]).for_each(|drive| settings.media.disc_removed(drive));
+    }
+}
+
+fn execute_one(command: Command, target: &mut dyn CommandTarget) -> CommandResult {
     let id = command.id;
     if let Some(result) = disc_command(&command, target) {
         return result;

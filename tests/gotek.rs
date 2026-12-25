@@ -1,11 +1,13 @@
-//! A Gotek in place of drive A of a whole 6128, its USB key a folder.
+//! A Gotek as a drive of a whole CPC, its USB key a folder.
 #![cfg(feature = "ext-gotek")]
 
 use bemu::disc_image::DiscImage;
 use bemu::fdc::FdcDrive;
-use bemu::gotek::Gotek;
+use bemu::gotek::{plug, Gotek};
 use bemu::keyboard::CpcKey;
-use bemu::motherboard::{Motherboard, MotherboardBuilder, Precision};
+use bemu::motherboard::{CpcModel, Motherboard, MotherboardBuilder, Precision};
+#[cfg(feature = "app-hxc")]
+use bemu::roms::{hxc_slot, load_rom, HXC_ROM};
 use std::path::{Path, PathBuf};
 
 fn run(mb: &mut Motherboard, ms: usize) {
@@ -22,19 +24,26 @@ fn press(mb: &mut Motherboard, keys: &[CpcKey]) {
     run(mb, 80);
 }
 
-/// A 6128 at the prompt of BASIC, with the Gotek and its key.
+/// A 6128 at the prompt of BASIC, its drive A a Gotek with this key.
 fn machine(key: &Path) -> Motherboard {
-    let mut mb = MotherboardBuilder::default().build();
+    machine_of(CpcModel::Cpc6128, FdcDrive::A, key)
+}
+
+/// `model` at the prompt of BASIC, its drive `drive` a Gotek with this key, and the ROM of the HxC
+/// manager.
+fn machine_of(model: CpcModel, drive: FdcDrive, key: &Path) -> Motherboard {
+    let mut mb = MotherboardBuilder::default().set_model(model).build();
+    if model == CpcModel::Cpc464 {
+        mb.set_disc_interface(true);
+    }
+    #[cfg(feature = "app-hxc")]
+    mb.set_upper_rom(hxc_slot(model), Some(&load_rom(HXC_ROM).unwrap())).unwrap();
     mb.set_precision(Precision::Nop);
     mb.fdc_mut().set_realistic_timing(true);
-    mb.fdc_mut().plug_device(FdcDrive::A, Box::new(Gotek::open(key, FdcDrive::A).unwrap()));
+    plug(mb.fdc_mut(), drive, key).unwrap();
     mb.restart();
     run(&mut mb, 1_500);
     mb
-}
-
-fn gotek(mb: &Motherboard) -> &Gotek {
-    mb.fdc().device(FdcDrive::A).unwrap()
 }
 
 /// A folder for a key, empty.
@@ -69,48 +78,59 @@ fn a_program_is_saved_on_the_key() {
     std::fs::remove_dir_all(&key).unwrap();
 }
 
-/// The HxC manager for the CPC, HxC's own program, browses the key, puts a disc in a slot and
-/// writes the configuration, which the Gotek then follows. It is not here: `HXC_MANAGER` is the
-/// folder `Amstrad_CPC` of `SDCard_HxC_Floppy_Emulator_Manager.zip`, a release of
-/// <https://github.com/jfdelnero/HXCFE_file_selector> (the manager 3.5).
-#[test]
-#[ignore = "needs HXC_MANAGER, the folder of the manager"]
-fn the_hxc_manager_fills_the_slots() {
+/// The HxC manager's ROM on `model`, started by the keys `start`: on a key without its
+/// configuration, it makes one, puts a disc in a slot and saves; the Gotek of `drive` follows.
+#[cfg(feature = "app-hxc")]
+fn the_hxc_manager_fills_the_slots(model: CpcModel, drive: FdcDrive, start: &[&[CpcKey]]) {
     use CpcKey::*;
-    let manager = PathBuf::from(std::env::var("HXC_MANAGER").expect("HXC_MANAGER"));
-    let key = folder("manager");
-    for file in ["AUTOBOOT.HFE", "HXCSDFE.CFG"] {
-        std::fs::copy(manager.join(file), key.join(file)).unwrap();
-    }
+    let key = folder(&format!("manager_{model:?}_{drive:?}"));
     let mut disc = DiscImage::formatted_data();
     disc.track_mut(0, 0).unwrap().sectors[0].data.fill(0x5a);
     std::fs::write(key.join("Games/A game with a long name.dsk"), disc.to_bytes()).unwrap();
     std::fs::write(key.join("Games/another.dsk"), DiscImage::formatted_data().to_bytes()).unwrap();
+    let gotek = |mb: &Motherboard| {
+        let gotek: &Gotek = mb.fdc().device(drive).unwrap();
+        (gotek.display(), gotek.slots().to_vec(), gotek.error().map(str::to_owned))
+    };
 
-    let mut mb = machine(&key);
-    // RUN"HXC
-    for keys in [&[R][..], &[U], &[N], &[Shift, Digit2], &[H], &[X], &[C], &[Return]] {
-        press(&mut mb, keys);
-    }
-    run(&mut mb, 12_000);
-    assert_eq!(gotek(&mb).display(), "d-A");
-    // into Games, down to its first disc (after ".."), in the slot 1; out, and yes to "Save?"
-    for keys in [&[Return][..], &[CursorDown], &[Return], &[Esc], &[Y]] {
-        press(&mut mb, keys);
-        run(&mut mb, 4_000);
+    let mut mb = machine_of(model, drive, &key);
+    start.iter().for_each(|keys| press(&mut mb, keys));
+    run(&mut mb, 6_000);
+    assert_eq!(gotek(&mb).0, "d-A", "the manager has found the drive");
+    // yes to "Create a default one now?"; into Games, its first disc (after "..") in the slot 1; out, and yes
+    // to "Save?"
+    for (keys, ms) in [(Y, 20_000), (Return, 6_000), (CursorDown, 500), (Return, 2_000), (Esc, 1_000), (Y, 6_000)] {
+        press(&mut mb, &[keys]);
+        run(&mut mb, ms);
     }
     // back in BASIC, a CAT moves the head
     for keys in [&[C][..], &[A], &[T], &[Return]] {
         press(&mut mb, keys);
     }
     run(&mut mb, 4_000);
-    assert_eq!(gotek(&mb).error(), None);
-    assert_eq!(gotek(&mb).display(), "000");
-    assert_eq!(gotek(&mb).slots()[1..], [Some(key.join("Games").join("A game with a long name.dsk"))]);
-    // the button of the next slot
-    mb.fdc_mut().with_device(FdcDrive::A, |gotek: &mut Gotek| gotek.step(true));
-    assert_eq!(gotek(&mb).display(), "001");
-    let disc = mb.fdc().image(FdcDrive::A).unwrap();
+    let game = key.join("Games").join("A game with a long name.dsk");
+    let (_, slots, error) = gotek(&mb);
+    assert_eq!((slots.last(), error), (Some(&Some(game)), None));
+    assert_eq!(std::fs::metadata(key.join("HXCSDFE.CFG")).unwrap().len(), 8192);
+    mb.fdc_mut().with_device(drive, |gotek: &mut Gotek| gotek.select(1));
+    let disc = mb.fdc().image(drive).unwrap();
     assert_eq!(disc.track(0, 0).unwrap().sectors[0].data[0], 0x5a);
     std::fs::remove_dir_all(&key).unwrap();
+}
+
+/// |HXC on a 6128.
+#[cfg(feature = "app-hxc")]
+#[test]
+fn the_hxc_manager_on_a_6128() {
+    use CpcKey::*;
+    the_hxc_manager_fills_the_slots(CpcModel::Cpc6128, FdcDrive::A, &[&[Shift, At], &[H], &[X], &[C], &[Return]]);
+}
+
+/// |HXC,1 on a 464 with a DDI-1: the drive B.
+#[cfg(feature = "app-hxc")]
+#[test]
+fn the_hxc_manager_on_a_464_for_drive_b() {
+    use CpcKey::*;
+    let start: &[&[CpcKey]] = &[&[Shift, At], &[H], &[X], &[C], &[Comma], &[Digit1], &[Return]];
+    the_hxc_manager_fills_the_slots(CpcModel::Cpc464, FdcDrive::B, start);
 }

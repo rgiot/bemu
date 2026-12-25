@@ -159,7 +159,7 @@ debug = ["dep:bemu-debug-server", "bemu-commands/debug"]
 rewind = ["debug", "bemu-debug-server/rewind", "bemu-commands/rewind", "bemu-ui?/rewind"]
 ext-all = ["ext-playcity", "ext-digiblaster", "ext-m4", "ext-m4-wifi", "ext-albireo", "ext-nova", "ext-booster", "ext-willy", "ext-dandanator", "ext-multiface", "ext-c4cpc", "ext-picogx", "ext-gotek", "ext-xmem"]
 os-all = ["os-unidos", "os-symbos"]
-app-all = ["app-orgams"]
+app-all = ["app-orgams", "app-hxc"]
 # The extensions, each of which can be left out of a build:
 # the PlayCity (two more AYs and a CTC, on the expansion port)
 ext-playcity = ["bemu-core/ext-playcity", "bemu-commands/ext-playcity", "bemu-ui?/ext-playcity"]
@@ -200,6 +200,8 @@ music = ["bemu-commands/music"]
 assembler = ["bemu-commands/assembler", "bemu-ui?/assembler"]
 # the Orgams ROMs, embedded (inner://orgams...)
 app-orgams = ["bemu-base/app-orgams", "bemu-commands/app-orgams"]
+# the ROM of the HxC manager, embedded (inner://hxc)
+app-hxc = ["bemu-base/app-hxc", "bemu-commands/app-hxc"]
 # the Demozoo.org catalogue of Amstrad CPC / Amstrad Plus productions (needs ureq for HTTPS)
 databases = ["dep:ureq", "bemu-commands/databases", "bemu-ui?/databases"]
 # Sound output in the `bemu --window` binary (on Linux cpal needs the ALSA

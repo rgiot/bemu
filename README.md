@@ -28,7 +28,7 @@
 ### Media
 
 - **Discs**: DSK, extended DSK and HFE (including protections and weak bits).
-- **Drives**: 3", 3.5" and Gotek (a USB key of disc images, a folder; the HxC manager runs).
+- **Drives**: 3", 3.5" and Gotek (a USB key of disc images, a folder), for A and for B.
 - **Cartridges** (CPR, and XPR; over 512K too, with the slots of ACE-DL) and **snapshots** (SNA).
 - **Tapes** (CDT/TZX, or the sound of a cassette: WAV, VOC).
 - **AMSDOS files**: load or run a BASIC or binary file directly, or copy it onto a disc.
@@ -62,6 +62,7 @@ Built into the executable:
 Built into the executable:
 
 - Orgams, the assembler
+- The HxC manager, which chooses the discs of a Gotek
 
 ### For developers
 

@@ -889,7 +889,9 @@ Expansions > X-MEM > Window lists the ROMs, loads and erases them, and has the c
   card's own firmware does.
 - Hide its ROMs (`hidden`): the CPC sees none of them, to start one that a ROM stops.
 
-A snapshot holds the flash and the switches: loading one puts them back as they were, in the flash's file too.
+Loading a snapshot puts the switches back as they were, but leaves the flash as its file has it: a ROM
+put there since is not lost. The Dandanator's romset, the Nova's memory and the Booster's files stay in the
+same way.
 
 The X-MASS is an IDE disc at the SYMBiFACE II's addresses (`&FD06`-`&FD0F`), which UniDOS, CubeMDOS and
 JarvisOS know. `--xmass FILE` plugs one: the file is the disc, 512 MB or as long as the file when it is
@@ -906,28 +908,37 @@ bemu does not come with the cards' software.
 ## Gotek
 
 A Gotek is a floppy drive emulator that fits in place of a disc drive and reads disc images from a
-USB key. `--gotek FOLDER`, or File > Gotek > Select USB key folder, puts one in place of drive A
-(`--gotek-b`, or File > Gotek > In place of drive B, for drive B): the folder is its key. It works as
-one with the HxC firmware:
+USB key. It is a kind of drive, for A, for B or for both: File > Drive A > Kind > Gotek, then
+File > Drive A > Gotek > USB key folder… for the folder that is its key (choosing the key makes the
+drive a Gotek too). On the command line, `--gotek FOLDER` is for drive A and `--gotek-b FOLDER` for
+drive B. A key is in one of them at a time; a drive that was a Gotek finds its key again when it is
+one again. It works as one with the HxC firmware:
 
-- Next disc and Previous disc are its two buttons, First slot is both together. File > Gotek > Window
-  has them, the three digits, and a browser of the key: a click shows any image of it.
-- With `HXCSDFE.CFG` on the key, the images are those of its slots, and the slot 0 is `AUTOBOOT.HFE`:
-  the HxC manager. `RUN"HXC` starts it on the CPC; it browses the key, puts images in slots and saves
-  them. Both files are in the folder `Amstrad_CPC` of HxC's
-  [SDCard_HxC_Floppy_Emulator_Manager.zip](https://github.com/jfdelnero/HXCFE_file_selector/releases);
-  bemu does not come with them. The slot chosen last is shown again at the next start.
-- Without it, the images are the files `DSKA0000*` to `DSKA0999*`, or else the DSK and HFE at the top of
-  the key, by name.
+- Next disc and Previous disc are its two buttons, First slot is both together. File > Drive A >
+  Gotek > Window has them, the three digits, and a browser of the key: a click shows any image of it.
+- With `HXCSDFE.CFG` on the key, the images are those of its slots. The HxC manager fills them from the
+  CPC. Its ROM comes with bemu (version 5.1, by NoRecess): `--hxc`, or Machine > ROMs > HxC manager,
+  puts it in slot 9 (5 on a 464). After a reset, `|HXC` starts it (`|HXC,1` for drive B). It
+  browses the key, puts images in slots, saves them, and offers to make `HXCSDFE.CFG` on a new key. H
+  shows its keys. The slot chosen last is shown again at the next start.
+- The slot 0 is `AUTOBOOT.HFE`, if the key has one: the same manager as a disc (`RUN"HXC`), found with
+  the ROM in [its archive](https://www.norecess464.com/productions/hxc-manager-v4/index.html).
+- Without `HXCSDFE.CFG`, the images are the files `DSKA0000*` to `DSKA0999*`, or else the DSK and HFE at the
+  top of the key, by name.
+
+```sh
+cargo run --release -- --hxc --gotek FOLDER --gotek-b OTHER_FOLDER
+```
 
 What the CPC writes on a disc goes to its image on the key, whatever "Save discs automatically" says:
 when the motor stops, and before another disc is shown. A disc inserted in that drive by File > Drive
-takes the place of the Gotek's until a button is pressed, and is not written on the key. A `--dsk` for that
-drive is left out. An image that cannot be written (a read-only file) is said in the window.
+takes the place of the Gotek's until a button is pressed, and is not written on the key. A `--dsk` for a
+drive that has a key is left out. An image that cannot be written (a read-only file) is said in the window.
 
 A program of the CPC reads the sectors of the key itself by the firmware's "direct access" (the
-cylinder 255), as the manager does. What it writes in a file goes to the file, which cannot grow; what
-it writes in the FAT or a folder lasts until it leaves the direct access. Snapshots do not keep which
+cylinder 255), as the manager does. What it writes in a file goes to the file, which cannot grow; a file
+it adds at the top of the key is added to the folder when it leaves the direct access; what else it
+writes in the FAT or a folder is lost then. Snapshots do not keep which
 disc the Gotek shows, and Debug > Step back does not work with it. Not emulated: FlashFloppy's own
 browsing of folders with the buttons, and its files `FF.CFG` and `IMG.CFG`.
 

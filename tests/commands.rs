@@ -829,7 +829,59 @@ fn a_disc_is_never_saved_in_the_file_of_the_one_before() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-/// The menus of the drive the Gotek is in place of.
+/// A disc the debug server put in a drive has no file here: "Save disc" does not write it in the
+/// file of the one it replaced.
+#[test]
+fn a_disc_of_the_debug_server_has_no_file() {
+    use bemu::fdc::FdcDrive;
+    let dir = folder("sent");
+    std::fs::create_dir_all(&dir).unwrap();
+    let (game, other) = (disc(&dir.join("game.dsk"), 7), disc(&dir.join("other.dsk"), 8));
+    let mut host = Host::new();
+    host.run_with("drive-a-insert-no-autorun", Arg::Text(game.clone())).unwrap();
+    assert_eq!(host.settings.media.discs[0].as_ref(), Some(&game));
+    let sent = bemu::disc_image::load_disc_file(&other).unwrap();
+    host.motherboard.insert_disc(FdcDrive::A, Some(sent));
+    assert!(host.run("drive-a-save-disc").is_err());
+    assert_eq!((mark_of(&game), host.settings.media.discs[0].clone()), (7, None));
+    host.run_with("drive-a-save-disc-as", Arg::Text(game.clone())).unwrap();
+    assert_eq!((mark_of(&game), host.settings.media.discs[0].as_ref()), (8, Some(&game)));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// A drive is a Gotek by its kind; its key is remembered while it is another.
+#[cfg(feature = "ext-gotek")]
+#[test]
+fn each_drive_may_be_a_gotek() {
+    use bemu::fdc::FdcDrive;
+    let dir = folder("goteks");
+    let keys = ["a", "b"].map(|name| dir.join(name));
+    for (key, mark) in keys.iter().zip(1..) {
+        std::fs::create_dir_all(key).unwrap();
+        disc(&key.join("game.dsk"), mark);
+    }
+    let mark = |host: &Host, drive| host.motherboard.fdc().image(drive).map(|disc| disc.track(0, 0).unwrap().sectors[0].data[0]);
+    let mut host = Host::new();
+    host.run("drive-b-gotek").unwrap();
+    assert!(state("drive-b-gotek", &host).checked && !state("drive-b-gotek-next", &host).enabled);
+    assert!(host.run("drive-b-gotek-next").is_err());
+    host.run_with("drive-b-gotek-key", Arg::Path(keys[1].clone())).unwrap();
+    assert!(host.run_with("drive-a-gotek-key", Arg::Path(keys[1].clone())).is_err(), "in the other drive");
+    host.run_with("drive-a-gotek-key", Arg::Path(keys[0].clone())).unwrap();
+    assert!(state("drive-a-gotek", &host).checked);
+    assert_eq!((mark(&host, FdcDrive::A), mark(&host, FdcDrive::B)), (Some(1), Some(2)));
+    host.run("drive-b-pc").unwrap();
+    assert_eq!((mark(&host, FdcDrive::A), mark(&host, FdcDrive::B)), (Some(1), None));
+    host.run("drive-b-gotek").unwrap();
+    assert_eq!(mark(&host, FdcDrive::B), Some(2));
+    host.run("drive-b-gotek-key-remove").unwrap();
+    host.run("drive-b-original").unwrap();
+    host.run("drive-b-gotek").unwrap();
+    assert_eq!(mark(&host, FdcDrive::B), None);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// The menus of a drive that is a Gotek.
 #[cfg(feature = "ext-gotek")]
 #[test]
 fn the_discs_of_the_gotek_stay_on_its_key() {
@@ -841,7 +893,7 @@ fn the_discs_of_the_gotek_stay_on_its_key() {
     let (game, copy) = (disc(&dir.join("game.dsk"), 7), dir.join("copy.dsk").display().to_string());
     let mark = |host: &Host, drive| host.motherboard.fdc().image(drive).map(|disc| disc.track(0, 0).unwrap().sectors[0].data[0]);
     let mut host = Host::new();
-    host.run_with("gotek-select-folder", Arg::Path(key.clone())).unwrap();
+    host.run_with("drive-a-gotek-key", Arg::Path(key.clone())).unwrap();
     // "Save disc" with a file noted for the drive (a program can take the host's disc out)
     host.settings.media.discs[0] = Some(game.clone());
     let edit = |disc: &mut bemu::disc_image::DiscImage| {
@@ -860,16 +912,16 @@ fn the_discs_of_the_gotek_stay_on_its_key() {
     assert_eq!((mark(&host, FdcDrive::A), mark(&host, FdcDrive::B)), (Some(9), None));
     // a disc of the host's in its drive stays there, and keeps its name, once the Gotek is out
     host.run_with("drive-a-insert-no-autorun", Arg::Text(game.clone())).unwrap();
-    host.run("gotek-remove").unwrap();
+    host.run("drive-a-original").unwrap();
     assert_eq!((mark(&host, FdcDrive::A), host.settings.media.discs[0].clone()), (Some(7), Some(game)));
     assert_eq!((mark_of(&one), mark_of(&two)), (9, 2));
     // nor does it lose its file to the buttons of a Gotek whose key has no image
     let empty = dir.join("empty");
     std::fs::create_dir_all(&empty).unwrap();
-    host.run_with("gotek-select-folder", Arg::Path(empty)).unwrap();
+    host.run_with("drive-a-gotek-key", Arg::Path(empty)).unwrap();
     assert_eq!((mark(&host, FdcDrive::A), host.settings.media.discs[0].clone()), (None, None));
     host.run_with("drive-a-insert-no-autorun", Arg::Text(two.clone())).unwrap();
-    host.run("gotek-next").unwrap();
+    host.run("drive-a-gotek-next").unwrap();
     assert_eq!((mark(&host, FdcDrive::A), host.settings.media.discs[0].clone()), (Some(2), Some(two)));
     std::fs::remove_dir_all(&dir).unwrap();
 }

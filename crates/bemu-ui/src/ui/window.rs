@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, VecDeque};
 
 use super::code_views::{DisassemblyWindow, Link, MemoryWindow};
 use super::views;
+use bemu_chips::fdc::FdcDrive;
 use bemu_commands::commands::{CommandBus, CommandTarget, View};
 use bemu_input::joystick::Joysticks;
 use bemu_input::keyboard::CpcKey;
@@ -205,7 +206,8 @@ pub(crate) fn new_window(view: View, copy: u8) -> Box<dyn ViewWindow> {
         View::Keyboard => Box::<views::Keyboard>::default(),
         View::C4Cpc => plain(|ui, cx| super::c4cpc::show(ui, cx.target.motherboard(), cx.bus)),
         View::XMem => plain(super::xmem::show),
-        View::Gotek => plain(|ui, cx| super::gotek::show(ui, cx.target.motherboard(), cx.bus)),
+        View::GotekA => plain(|ui, cx| super::gotek::show(ui, cx.target.motherboard(), FdcDrive::A, cx.bus)),
+        View::GotekB => plain(|ui, cx| super::gotek::show(ui, cx.target.motherboard(), FdcDrive::B, cx.bus)),
         View::PicoGx => plain(|ui, cx| super::picogx::show(ui, cx.target.motherboard(), cx.bus)),
         View::Multiface => plain(|ui, cx| super::multiface::show(ui, cx.target.motherboard(), cx.bus)),
         #[cfg(all(feature = "databases", not(target_arch = "wasm32")))]

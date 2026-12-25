@@ -85,9 +85,14 @@ pub struct Image {
 impl Image {
     /// The disc `label` (11 characters at most) of the files `root` (the root directory's).
     pub fn new(label: &str, root: Vec<Node>) -> Self {
+        Self::with_clusters(label, root, 1)
+    }
+
+    /// The same, its clusters of `sectors_per_cluster` sectors (a power of 2) or more.
+    pub fn with_clusters(label: &str, root: Vec<Node>, sectors_per_cluster: u32) -> Self {
         // big clusters only for big cards: the FAT is in memory
         let bytes: u64 = size(&root);
-        let mut sectors_per_cluster = 1u32;
+        let mut sectors_per_cluster = sectors_per_cluster;
         while bytes / (SECTOR as u64 * u64::from(sectors_per_cluster)) > 2_000_000
             && sectors_per_cluster < 64
         {
@@ -142,7 +147,8 @@ impl Image {
     fn place_dir(&mut self, children: &[Node], parent: u32, root: bool) -> u32 {
         let names = short_names(children);
         let entries = usize::from(!root) * 2
-            + usize::from(root)
+            // (its label, and a place free: a program adding a file does not extend it)
+            + usize::from(root) * 2
             + names
                 .iter()
                 .map(|(_, long)| long.as_deref().map_or(0, lfn_entries) + 1)
@@ -260,6 +266,50 @@ impl Image {
         }
     }
 
+    /// The files a program added to the root directory, as the disc now reads by `sector` (what it
+    /// wrote, over [`Self::sector`]): their names and what they hold. One without all its
+    /// clusters, or on those of another, is not one; nor is one bigger than `most` bytes.
+    pub fn added_files(&self, sector: &dyn Fn(u64) -> [u8; SECTOR], most: usize) -> Vec<(String, Vec<u8>)> {
+        let Some(Extent { first, count, content: Content::Dir(before) }) = self.extents.first() else {
+            return Vec::new();
+        };
+        let data = PARTITION + RESERVED + 2 * self.fat_sectors;
+        let spc = u64::from(self.sectors_per_cluster);
+        let cluster_sectors = |cluster: u32| (0..spc).map(move |s| data + u64::from(cluster - 2) * spc + s);
+        let next = |cluster: u32| {
+            let entry = cluster as usize * 4;
+            let fat = sector(PARTITION + RESERVED + (entry / SECTOR) as u64);
+            u32::from_le_bytes(std::array::from_fn(|i| fat[entry % SECTOR + i])) & 0x0fff_ffff
+        };
+        let directory: Vec<u8> = (*first..first + count).flat_map(cluster_sectors).flat_map(sector).collect();
+        let mut added = Vec::new();
+        for entry in directory.chunks(32).skip(before.len() / 32).take_while(|entry| entry[0] != 0) {
+            // (erased, a part of a long name, a directory, the label)
+            if entry[0] == 0xe5 || entry[11] & 0x18 != 0 {
+                continue;
+            }
+            let Some(name) = name_of(entry) else {
+                continue;
+            };
+            let len = u32::from_le_bytes([entry[28], entry[29], entry[30], entry[31]]) as usize;
+            let mut cluster = u32::from(u16::from_le_bytes([entry[20], entry[21]])) << 16
+                | u32::from(u16::from_le_bytes([entry[26], entry[27]]));
+            if len > most {
+                continue;
+            }
+            let mut bytes = Vec::new();
+            while bytes.len() < len && self.fat.get(cluster as usize) == Some(&0) {
+                bytes.extend(cluster_sectors(cluster).flat_map(sector));
+                cluster = next(cluster);
+            }
+            if bytes.len() >= len && (len == 0 || cluster >= 0x0fff_fff8) {
+                bytes.truncate(len);
+                added.push((name, bytes));
+            }
+        }
+        added
+    }
+
     /// The files, in the order of the directories.
     pub fn files(&self) -> &[File] {
         &self.files
@@ -344,6 +394,19 @@ fn short_char(c: char) -> Option<u8> {
         '!' | '#' | '$' | '%' | '&' | '\'' | '(' | ')' | '-' | '@' | '^' | '_' | '`' | '{'
         | '}' | '~' => Some(c as u8),
         _ => None,
+    }
+}
+
+/// The name of a directory entry, `None` when it has characters no 8.3 name has.
+fn name_of(entry: &[u8]) -> Option<String> {
+    let part = |bytes: &[u8]| {
+        let text = std::str::from_utf8(bytes).ok()?.trim_end_matches(' ').to_owned();
+        text.chars().all(|c| short_char(c).is_some()).then_some(text)
+    };
+    match (part(&entry[..8])?, part(&entry[8..11])?) {
+        (base, _) if base.is_empty() => None,
+        (base, ext) if ext.is_empty() => Some(base),
+        (base, ext) => Some(format!("{base}.{ext}")),
     }
 }
 

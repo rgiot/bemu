@@ -86,6 +86,7 @@ ext-gotek = ["dep:bemu-ext-gotek"]
 os-unidos = ["bemu-base/os-unidos"]
 os-symbos = ["bemu-base/os-symbos", "dep:zip", "dep:ureq"]
 app-orgams = ["bemu-base/app-orgams"]
+app-hxc = ["bemu-base/app-hxc"]
 # the songs a player program is made of (cpclib-bndbuild: Arkos Tracker 3, CHIPNSFX, the YM
 # players, downloaded the first time they are needed); not in a web page
 music = ["bndbuild"]
