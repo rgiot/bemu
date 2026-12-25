@@ -1431,7 +1431,7 @@ impl<V: VideoChips> Board<V> {
                     crtc.execute_tick();
                 }
                 if let (Some(permit), Some(shown)) = (stepping.shortcuts(), shown) {
-                    self.shortcut_display_moved(permit, shown);
+                    self.shortcut_display_moved(permit, shown, self.video.ga_period());
                 }
             }
         }
@@ -1467,29 +1467,17 @@ impl<V: VideoChips> Board<V> {
         }
         match stepping.shortcuts() {
             // (only when one of its inputs moved)
-            Some(permit) => self.shortcut_sync_psg_when_due(permit, io_cycle),
-            None => self.sync_psg(OnTheTicks),
+            Some(permit) => {
+                let clock = self.video.ga_cclk(permit);
+                self.shortcut_sync_psg_when_due(permit, io_cycle, clock);
+            },
+            None => {
+                let clock = self.video.ga_cclk(stepping);
+                self.sync_psg(clock);
+            },
         }
-        self.printer_latch();
         self.video.watch_z80_acknowledge(stepping, &self.cpu);
-        if self.ram_banking {
-            self.pal.tick();
-        }
-        if let Some(expansion) = &mut self.large_ram_expansion {
-            expansion.tick();
-        }
-        // Never ticked before at all - only its pins were kept in sync via
-        // sync_pins, so `execute_tick()` (which latches the selected upper
-        // ROM number from the data bus) never ran and `rom_number` stayed
-        // at whatever `reset()`/`force_upper_rom_number()` last set it to,
-        // regardless of what the CPU tried to select via `OUT`. No internal
-        // counters here (no `pre_tick()` override), so - like the PPI -
-        // ticking it unconditionally and letting `must_execute_tick()`
-        // gate `execute_tick()` is correct.
-        // (in an I/O cycle only, as the PPI above)
-        if io_cycle {
-            self.rom_selector.tick();
-        }
+        self.latches_on_the_io_bus(io_cycle);
 
         // A read of the Z80. (The stepper: with /RD and /IORQ high there is no memory read, no
         // input and no acknowledge, only the read served to forget, if one was.)
@@ -1544,6 +1532,32 @@ impl<V: VideoChips> Board<V> {
         ga_output
     }
 
+    /// The latches of the Z80's I/O bus, which act on the levels of their pins: the printer
+    /// port's, the PAL, the large RAM card's, and in an I/O cycle (`io_cycle`) the ROM
+    /// number's.
+    #[inline(always)]
+    pub(super) fn latches_on_the_io_bus(&mut self, io_cycle: bool) {
+        self.printer_latch();
+        if self.ram_banking {
+            self.pal.tick();
+        }
+        if let Some(expansion) = &mut self.large_ram_expansion {
+            expansion.tick();
+        }
+        // Never ticked before at all - only its pins were kept in sync via
+        // sync_pins, so `execute_tick()` (which latches the selected upper
+        // ROM number from the data bus) never ran and `rom_number` stayed
+        // at whatever `reset()`/`force_upper_rom_number()` last set it to,
+        // regardless of what the CPU tried to select via `OUT`. No internal
+        // counters here (no `pre_tick()` override), so - like the PPI -
+        // ticking it unconditionally and letting `must_execute_tick()`
+        // gate `execute_tick()` is correct.
+        // (in an I/O cycle only, as the PPI)
+        if io_cycle {
+            self.rom_selector.tick();
+        }
+    }
+
     /// The printer port's latch, if a device is plugged there: the 74LS273 on the Z80's data
     /// bus, clocked by /IORQ, /WR and A12 ORed.
     #[inline(always)]
@@ -1586,6 +1600,17 @@ impl<V: VideoChips> Board<V> {
         if self.t_state_counter.value() % 4 == 1 {
             self.nops_counter.inc();
         }
+    }
+
+    /// [`Self::t_state_counted`], `t_states` times.
+    #[inline(always)]
+    pub(super) fn t_states_counted(&mut self, t_states: u8) {
+        // (the microseconds started, before and after)
+        let before = self.t_state_counter.value();
+        let after = before.wrapping_add(usize::from(t_states));
+        self.t_state_counter = after.into();
+        let started = after.div_ceil(4) - before.div_ceil(4);
+        self.nops_counter = (self.nops_counter.value() + started).into();
     }
 
     /// The character the CRTC counted, given to the Gate Array for the picture: its two bytes
@@ -1632,16 +1657,16 @@ impl<V: VideoChips> Board<V> {
     /// than by counting a character (`shown`: the DISPEN of the two bytes of its character
     /// before the tick). The halves it moved for, of the character given last, that the Gate
     /// Array has not taken (`ga40010::BUFFER_TICKS`; on the tick the character is given, it
-    /// is given after this), are given again.
+    /// is given after this), are given again. `period`: the Gate Array's, on that tick.
     ///
     /// SHORTCUT: only at the precision of a NOP, never on the ticks.
     #[inline(always)]
-    pub(super) fn shortcut_display_moved(&mut self, permit: Shortcuts, shown: (bool, bool)) {
+    pub(super) fn shortcut_display_moved(&mut self, permit: Shortcuts, shown: (bool, bool), period: u8) {
         let now = self.video.crtc().shortcut_display_of_bytes(permit);
         if now == shown {
             return;
         }
-        let since = usize::from(self.video.ga_period().wrapping_sub(CHARACTER_PERIOD) & 15);
+        let since = usize::from(period.wrapping_sub(CHARACTER_PERIOD) & 15);
         let halves = (
             now.0 != shown.0 && (1..=BUFFER_TICKS.0).contains(&since),
             now.1 != shown.1 && (1..=BUFFER_TICKS.1).contains(&since),
@@ -1713,6 +1738,37 @@ impl<V: VideoChips> Board<V> {
     /// True when the CPC+'s ASIC raised its raster interrupt on its Gate Array.
     #[inline(always)]
     pub(super) fn microsecond(&mut self) -> bool {
+        self.microsecond_around_the_crtc();
+        // a register access present on the character clock edge is taken before the character
+        // is processed (an OUTI's I/O, from the start of its microsecond, counts for it) on the
+        // chips that take the wrap back (CRTC 1); the others take it with the character
+        // (see `CrtcChip::takes_edge_write_before_character`)
+        {
+            let crtc = self.video.crtc_mut();
+            if crtc.takes_edge_write_before_character() && crtc.must_execute_tick() {
+                crtc.execute_tick();
+            }
+        }
+        self.video.wire_asic_crtc();
+        self.video.crtc_mut().tick(); // Virtually uses 16 cycles
+        // the CPC+: raster interrupt, DMA, split (the DMA reads the base 64K)
+        if let Some((asic, crtc)) = self.video.plus_asic_and_crtc() {
+            let (psg, memory) = (&mut self.psg, &self.memory);
+            let raster = asic.microsecond(crtc, psg, |address| {
+                memory.read(address, &MemoryConfig::default(), None)
+            });
+            if raster {
+                self.video.raise_raster_interrupt();
+            }
+            return raster;
+        }
+        false
+    }
+
+    /// The board's microsecond, less the CRTC's character and the ASIC's: what is counted by the
+    /// microsecond on it, the printer port's device, the tape and its recorder, the sound cards.
+    #[inline(always)]
+    pub(super) fn microsecond_around_the_crtc(&mut self) {
         let cards = self.sound_cards_fitted();
         let mut extra = if cards {
             self.expansion_sound()
@@ -1761,36 +1817,20 @@ impl<V: VideoChips> Board<V> {
                 self.last_traced_pc = pc;
             }
         }
-        // a register access present on the character clock edge is taken before the character
-        // is processed (an OUTI's I/O, from the start of its microsecond, counts for it) on the
-        // chips that take the wrap back (CRTC 1); the others take it with the character
-        // (see `CrtcChip::takes_edge_write_before_character`)
-        {
-            let crtc = self.video.crtc_mut();
-            if crtc.takes_edge_write_before_character() && crtc.must_execute_tick() {
-                crtc.execute_tick();
-            }
-        }
-        self.video.wire_asic_crtc();
-        self.video.crtc_mut().tick(); // Virtually uses 16 cycles
-        // the CPC+: raster interrupt, DMA, split (the DMA reads the base 64K)
-        if let Some((asic, crtc)) = self.video.plus_asic_and_crtc() {
-            let (psg, memory) = (&mut self.psg, &self.memory);
-            let raster = asic.microsecond(crtc, psg, |address| {
-                memory.read(address, &MemoryConfig::default(), None)
-            });
-            if raster {
-                self.video.raise_raster_interrupt();
-            }
-            return raster;
-        }
-        false
     }
 
     /// Manage the operations where CPU requests a write: its memory write or its output on
     /// the bus, if any. `from_pins`: see [`Self::cpu_memory_config`].
     #[inline(always)]
     pub(super) fn serve_write<S: Stepping>(&mut self, stepping: S) {
+        let strobe = !self.video.ga_mwe_n(stepping);
+        self.serve_write_with(stepping, strobe);
+    }
+
+    /// [`Self::serve_write`], the Gate Array's write strobe of the RAM (its /MWE low) being
+    /// `strobe`.
+    #[inline(always)]
+    pub(super) fn serve_write_with<S: Stepping>(&mut self, stepping: S, strobe: bool) {
         if self.cpu_request_byte_write() {
             let addr = self.cpu.get_address_from_pins();
             let byte = self.cpu.get_data_from_pins();
@@ -1803,7 +1843,7 @@ impl<V: VideoChips> Board<V> {
             // once: the Gate Array of the schematic strobes the RAM (/MWE) in the T-state READY
             // is high on
             if self.memory_written != Some((addr, byte)) {
-                if !self.video.ga_mwe_n(stepping) {
+                if strobe {
                     self.write_memory_now(stepping, addr, byte, taken);
                     self.memory_written = Some((addr, byte));
                     self.write_pending = None;
@@ -1936,12 +1976,30 @@ impl<V: VideoChips> Board<V> {
     /// /ROMEN and /RAMRD say. `from_pins`: see [`Self::cpu_memory_config`].
     #[inline(always)]
     pub(super) fn answer_memory_read<S: Stepping>(&mut self, stepping: S) {
-        self.memory_read_served = true;
-        let addr = self.cpu.get_address_from_pins();
         // a ROM or the RAM: the Gate Array's /ROMEN and /RAMRD say which
         let (romen, ramrd) = self.video.ga_memory_pins(stepping);
         debug_assert!(romen != ramrd, "a read selects a ROM or the RAM");
-        let mut byte = self.cpu_read_byte(stepping, addr, !romen);
+        self.answer_memory_read_with(stepping, !romen);
+    }
+
+    /// [`Self::answer_memory_read`], from a ROM (the Gate Array's /ROMEN low) or not.
+    #[inline(always)]
+    pub(super) fn answer_memory_read_with<S: Stepping>(&mut self, stepping: S, rom: bool) {
+        self.memory_read_served = true;
+        let addr = self.cpu.get_address_from_pins();
+        let byte = self.byte_for_the_z80(stepping, addr, rom);
+        if self.cpu.get_pin(Z80Pin::Neg_M1) {
+            // (a data read: the CPC+'s ASIC sees it on the Z80's pins, for its sprites)
+            self.log_bus(BusAccessKind::MemoryRead, addr, byte);
+        }
+        self.cpu.set_data_on_pins(byte);
+    }
+
+    /// The byte a memory read of the Z80 gets at `addr`, from a ROM or not: the CPC's own, a
+    /// card's, a cartridge's.
+    #[inline(always)]
+    pub(super) fn byte_for_the_z80<S: Stepping>(&mut self, stepping: S, addr: u16, rom: bool) -> u8 {
+        let mut byte = self.cpu_read_byte(stepping, addr, rom);
         if self.card_takes_memory_read() {
             // ROMDIS and RAMDIS take the CPC's ROM and RAM off the bus: a card's byte instead
             byte = self
@@ -1950,17 +2008,13 @@ impl<V: VideoChips> Board<V> {
                 .and_then(|port| port.driven_byte(ExpansionPin::D0))
                 .unwrap_or(self.floating_bus);
         }
-        if !romen && self.cartridge_device.is_some() {
+        if rom && self.cartridge_device.is_some() {
             self.cartridge_was_read(stepping, addr);
         }
-        if !romen && self.memory.reads_choose_slot(addr) {
+        if rom && self.memory.reads_choose_slot(addr) {
             self.cartridge_slot_was_read(stepping, addr);
         }
-        if self.cpu.get_pin(Z80Pin::Neg_M1) {
-            // (a data read: the CPC+'s ASIC sees it on the Z80's pins, for its sprites)
-            self.log_bus(BusAccessKind::MemoryRead, addr, byte);
-        }
-        self.cpu.set_data_on_pins(byte);
+        byte
     }
 
     /// The page on the cartridge's address pins for a ROM read at `addr`.
@@ -2084,24 +2138,62 @@ impl<V: VideoChips> Board<V> {
 
     #[inline]
     fn execute_next_opcode_internal<O: VideoOut>(&mut self, out: &mut O) {
+        self.instructions_until(out, |_, _| true);
+    }
+
+    /// Instructions one after the other, until `ended`, asked after each, says that it was the
+    /// last. With the short cuts the machine is only as the ticks leave it once it has:
+    /// meanwhile the Z80 and the memory are, not the other chips (see
+    /// `shortcut_instructions_in_quarters`), and `ended` may look at them alone; a frame may
+    /// come to `out` a few instructions later than on the ticks.
+    #[inline]
+    pub(super) fn instructions_until<O: VideoOut>(
+        &mut self,
+        out: &mut O,
+        mut ended: impl FnMut(&mut Self, &mut O) -> bool,
+    ) {
         assert!(
             self.cpu.at_instruction_start(),
             "We have to start by a new opcode"
         );
-        if let Some((_, maps)) = &mut self.access_maps {
-            maps.executed.set(self.cpu.pc());
-        }
-
+        self.instruction_starts();
         if let Some(permit) = self.shortcut_permit() {
             // on the Z80's clock (see `quarter.rs`)
             if !self.short_cuts_ran {
                 self.shortcut_take_over(permit);
             }
-            self.shortcut_instruction_in_quarters(permit, out);
+            self.shortcut_instructions_in_quarters(permit, out, |board, out| {
+                board.instruction_ended();
+                let last = ended(board, out);
+                if !last {
+                    board.instruction_starts();
+                }
+                last
+            });
         } else {
             self.short_cuts_ran = false;
-            self.instruction_on_the_ticks(out);
+            loop {
+                self.instruction_on_the_ticks(out);
+                self.instruction_ended();
+                if ended(self, out) {
+                    break;
+                }
+                self.instruction_starts();
+            }
         }
+    }
+
+    /// What the debugger notes of an instruction about to run.
+    #[inline(always)]
+    fn instruction_starts(&mut self) {
+        if let Some((_, maps)) = &mut self.access_maps {
+            maps.executed.set(self.cpu.pc());
+        }
+    }
+
+    /// The watch on the PC ([`Self::watch_pc`]) sees where the instruction left it.
+    #[inline(always)]
+    fn instruction_ended(&mut self) {
         // A replay runs again what the triggers did: the edits are in the checkpoints.
         if self.replaying {
             return;
@@ -2209,8 +2301,9 @@ impl<V: VideoChips> Board<V> {
     /// Drive the PSG's bus protocol from PPI port A/C, exactly the way real
     /// hardware wires it: port A *is* the PSG's data bus (DA0-7), and port
     /// C bits 7/6 are BDIR/BC1 (bits 0-3 select the keyboard row read back
-    /// through register 14 - see `psg.rs` and `keyboard.rs`).
-    pub(super) fn sync_psg<S: Stepping>(&mut self, stepping: S) {
+    /// through register 14 - see `psg.rs` and `keyboard.rs`). `clock`: the level of the 1 MHz
+    /// clock on its pin.
+    pub(super) fn sync_psg(&mut self, clock: bool) {
         // Deliberately unconditional (no dedup on port C's resulting byte
         // vs. last time): two genuinely separate writes/latches can use
         // the identical control byte while Port A's data differs between
@@ -2264,8 +2357,7 @@ impl<V: VideoChips> Board<V> {
         // The PSG's CLOCK pin is wired to the gate array's 1MHz output, the
         // same signal as the CRTC's CCLK: the chip advances on its rising
         // edges (once every 16 ticks).
-        let cclk = self.video.ga_cclk(stepping);
-        bemu_base::set_pins!(&mut self.psg, PsgPin; BDIR => bdir, BC1 => bc1, CLOCK => cclk);
+        bemu_base::set_pins!(&mut self.psg, PsgPin; BDIR => bdir, BC1 => bc1, CLOCK => clock);
         self.psg.set_byte_on_pins(PsgPin::DA0, data_bus);
         // (on a CPC+ the PPI driving them is inside the ASIC)
         self.video.watch_psg_pins(&self.psg);

@@ -506,6 +506,15 @@ pub trait VideoChips:
         false
     }
 
+    /// What [`Self::shortcut_chips_are_quiet`] says of the CRTC's outputs, whatever the Z80
+    /// does to its registers.
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline]
+    fn shortcut_syncs_are_quiet(&self, _permit: Shortcuts) -> bool {
+        false
+    }
+
     /// Two periods of the Gate Array while [`Self::shortcut_chips_are_quiet`], the board
     /// having put the Z80's pins on it (see `ga40010::Ga::shortcut_half`): what the monitor
     /// gets before each, and the chip's /INT between the two.
@@ -522,7 +531,32 @@ pub trait VideoChips:
     ///
     /// SHORTCUT: only at the precision of a NOP, never on the ticks.
     #[inline]
-    fn shortcut_ga_steady_half(&mut self, _permit: Shortcuts, _first: bool) {
+    fn shortcut_ga_steady_half(&mut self, _permit: Shortcuts, _first: bool, _coasts: bool) {
+        unreachable!("no board without characters is quiet")
+    }
+
+    /// The four periods of `quarters` quarters of a steady Gate Array (see
+    /// `Ga::shortcut_steady_quarters`).
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline]
+    fn shortcut_ga_steady_quarters(&mut self, _permit: Shortcuts, _quarters: u16) {
+        unreachable!("no board without characters is quiet")
+    }
+
+    /// The Gate Array's READY pin on a period of its own (see `Ga::shortcut_ready_at`).
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline]
+    fn shortcut_ga_ready_at(&self, _permit: Shortcuts, _period: u8) -> bool {
+        unreachable!("no board without characters is quiet")
+    }
+
+    /// Whether a read of the memory at `address` reaches a ROM (see `Ga::shortcut_rom_at`).
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline]
+    fn shortcut_ga_rom_at(&self, _permit: Shortcuts, _address: u16) -> bool {
         unreachable!("no board without characters is quiet")
     }
 
@@ -531,6 +565,15 @@ pub trait VideoChips:
     /// SHORTCUT: only at the precision of a NOP, never on the ticks.
     #[inline]
     fn shortcut_ga_is_steady(&self, _permit: Shortcuts) -> bool {
+        false
+    }
+
+    /// Whether the Gate Array can be taken for a steady one through the quarter to come (see
+    /// `Ga::shortcut_coasts`).
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline]
+    fn shortcut_ga_coasts(&self, _permit: Shortcuts) -> bool {
         false
     }
 
@@ -837,8 +880,14 @@ macro_rules! picture_by_characters {
         // SHORTCUT: only at the precision of a NOP, never on the ticks.
         #[inline(always)]
         fn shortcut_chips_are_quiet(&self, permit: Shortcuts) -> bool {
+            self.crtc.shortcut_is_quiet(permit) && self.shortcut_syncs_are_quiet(permit)
+        }
+
+        // SHORTCUT: only at the precision of a NOP, never on the ticks.
+        #[inline(always)]
+        fn shortcut_syncs_are_quiet(&self, permit: Shortcuts) -> bool {
             let (ga, crtc) = (&self.ga, &self.crtc);
-            crtc.shortcut_is_quiet(permit)
+            crtc.shortcut_outputs_are_quiet(permit)
                 && crtc.get_pin(CrtcPin::HS) == ga.get_pin(GaPin::HSYNC)
                 && crtc.get_pin(CrtcPin::VS) == ga.get_pin(GaPin::VSYNC)
         }
@@ -862,14 +911,38 @@ macro_rules! picture_by_characters {
 
         // SHORTCUT: only at the precision of a NOP, never on the ticks.
         #[inline(always)]
-        fn shortcut_ga_steady_half(&mut self, permit: Shortcuts, first: bool) {
-            self.ga.shortcut_steady_half(permit, first);
+        fn shortcut_ga_steady_half(&mut self, permit: Shortcuts, first: bool, coasts: bool) {
+            self.ga.shortcut_steady_half(permit, first, coasts);
+        }
+
+        // SHORTCUT: only at the precision of a NOP, never on the ticks.
+        #[inline(always)]
+        fn shortcut_ga_steady_quarters(&mut self, permit: Shortcuts, quarters: u16) {
+            self.ga.shortcut_steady_quarters(permit, quarters);
+        }
+
+        // SHORTCUT: only at the precision of a NOP, never on the ticks.
+        #[inline(always)]
+        fn shortcut_ga_ready_at(&self, permit: Shortcuts, period: u8) -> bool {
+            self.ga.shortcut_ready_at(permit, period)
+        }
+
+        // SHORTCUT: only at the precision of a NOP, never on the ticks.
+        #[inline(always)]
+        fn shortcut_ga_rom_at(&self, permit: Shortcuts, address: u16) -> bool {
+            self.ga.shortcut_rom_at(permit, address)
         }
 
         // SHORTCUT: only at the precision of a NOP, never on the ticks.
         #[inline(always)]
         fn shortcut_ga_is_steady(&self, permit: Shortcuts) -> bool {
             self.ga.shortcut_is_steady_now(permit)
+        }
+
+        // SHORTCUT: only at the precision of a NOP, never on the ticks.
+        #[inline(always)]
+        fn shortcut_ga_coasts(&self, permit: Shortcuts) -> bool {
+            self.ga.shortcut_coasts(permit)
         }
 
         // SHORTCUT: only at the precision of a NOP, never on the ticks.

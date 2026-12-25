@@ -571,7 +571,8 @@ impl<C: CrtcChip> Crtc<C> {
 
     /// Whether a tick that is not the chip's character clock leaves it as it is but for its
     /// count of ticks and the levels behind its sync pins ([`Self::clock_ticked`] then only
-    /// counts, and [`Self::drive_pins`] moves no pin): no register access and none queued,
+    /// counts, and [`Self::drive_pins`] moves no pin): no register access (an I/O cycle of
+    /// another chip is none: the chip is not selected) and none queued,
     /// each of its two sync pins at the level the chip decided and nothing on its way to them
     /// (the level has been there for as many ticks as the pin is late, see
     /// `CrtcChip::hs_output_delay_ticks`: the older steps of the lines are read by nothing),
@@ -579,20 +580,67 @@ impl<C: CrtcChip> Crtc<C> {
     ///
     /// SHORTCUT: only at the precision of a NOP, never on the ticks.
     #[inline(always)]
-    pub fn shortcut_is_quiet(&self, _permit: Shortcuts) -> bool {
+    pub fn shortcut_is_quiet(&self, permit: Shortcuts) -> bool {
+        let core = &self.core;
+        !self.writes_queued
+            && (self.get_pin(CrtcPin::EN) || self.get_pin(CrtcPin::CS))
+            && core.write_held_ticks == 0
+            && !core.write_taken
+            && self.shortcut_outputs_are_quiet(permit)
+    }
+
+    /// What [`Self::shortcut_is_quiet`] says of the outputs, whatever the Z80 does to the chip's
+    /// registers: the sync pins at their levels, a DE that does not move with the half of the
+    /// character.
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline(always)]
+    pub fn shortcut_outputs_are_quiet(&self, _permit: Shortcuts) -> bool {
         let core = &self.core;
         // (the steps of each line a tick still reads: the newest, to the one on the pin)
         let hs_way = (2u8 << self.chip.hs_output_delay_ticks()) - 1;
         let vs_way = (2u8 << self.chip.vs_output_delay_ticks()) - 1;
-        !self.writes_queued
-            && self.get_pin(CrtcPin::EN)
-            && core.write_held_ticks == 0
-            && !core.write_taken
-            && !core.hs_glitch
+        !core.hs_glitch
             && core.hs_line & hs_way == if core.hsync_on { hs_way } else { 0 }
             && core.vs_line & vs_way == if core.vs_on { vs_way } else { 0 }
             && !(core.display
                 && (self.second_byte_is_border() || self.r6_conflict_first_byte_is_border()))
+    }
+
+    /// Whether the four ticks to come leave the sync outputs as they are and move the DE for a
+    /// whole character or not at all, where the Z80 writes to the chip: the chip is ticked
+    /// through them ([`Self::clock_ticked`] and its register access), but nothing else of the
+    /// machine has to be. `register`: RS, `byte`: what is written; both are looked at until
+    /// the chip has the write. `counts`: the chip counts a character in these ticks.
+    ///
+    /// Only a write to R2 or R3 moves a sync at once, and only where C0 or the HSYNC says so
+    /// (see [`Self::do_write_register`]); R0 names the character whose second byte is border, R6
+    /// the line whose first bytes are. An ASIC, which takes its writes on its character clock,
+    /// for the next one, is not asked.
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline(always)]
+    pub fn shortcut_write_moves_no_sync(&self, permit: Shortcuts, register: bool, byte: u8, counts: bool) -> bool {
+        // (a chip that takes a write anywhere in a character)
+        const INSIDE_A_CHARACTER: u8 = 1;
+        if self.writes_queued
+            || !self.chip.samples_write_at(INSIDE_A_CHARACTER)
+            || !self.shortcut_outputs_are_quiet(permit)
+        {
+            return false;
+        }
+        let core = &self.core;
+        if core.write_taken || !register {
+            return true;
+        }
+        let value = byte & self.chip.write_mask(core.ar.min(15));
+        match core.ar {
+            0 => !counts && core.hcc != value && core.hcc != core.regs[0],
+            1 | 6 | 8 => !counts && core.hcc != core.regs[0] && core.vcc != 0,
+            2 => !counts && core.hcc != value && !core.hsync(),
+            3 => !counts && !core.hsync() && !self.chip.r3_write_restarts_hsync(core),
+            _ => true,
+        }
     }
 
     /// [`Self::clock_ticked`] for a chip that [`Self::shortcut_is_quiet`], on `ticks` ticks
@@ -602,9 +650,62 @@ impl<C: CrtcChip> Crtc<C> {
     /// SHORTCUT: only at the precision of a NOP, never on the ticks.
     #[inline(always)]
     pub fn shortcut_clock_ticked_quiet(&mut self, permit: Shortcuts, ticks: u8) {
-        debug_assert!(self.shortcut_is_quiet(permit));
+        debug_assert!(ticks == 0 || self.shortcut_is_quiet(permit));
         self.core.phase_ticks = self.core.phase_ticks.saturating_add(ticks);
         self.core.shortcut_sync_lines_ticked(permit, ticks);
+    }
+
+    /// How many characters to come are plain: the chip only counts them (C0, the video address,
+    /// the characters since the HSYNC), every output but the address as it is. It has to be a
+    /// chip that [`Self::shortcut_is_quiet`], with nothing left to the next character by the
+    /// last one ([`CrtcChip::waits_for_no_character`], a BORDER on its way through the skew):
+    /// past the start of the line, where the chips decide what the line is, out of the HSYNC,
+    /// and before the next of C0=R1, C0=R2 and C0=R0. Not in the interlace modes, which have
+    /// more to do in the middle of a line.
+    ///
+    /// To be asked once a character has been counted, and again after a write of the Z80 to the
+    /// chip has had its character.
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline]
+    pub fn shortcut_plain_characters(&self, permit: Shortcuts) -> u8 {
+        /// The chips have made up their minds on the line once C0 has gone past it.
+        const LINE_STARTED: u8 = 2;
+        let core = &self.core;
+        let c0 = core.hcc;
+        let [r0, r1, r2] = [core.regs[0], core.regs[1], core.regs[2]];
+        let settled = c0 > LINE_STARTED
+            && c0 < r0
+            && !core.hsync()
+            && !core.r0_ends_line
+            && !core.interlaced()
+            && !core.ivm_lines
+            && core.border_history == [core.r1_latch; 3]
+            && self.chip.waits_for_no_character()
+            && self.shortcut_is_quiet(permit);
+        if !settled {
+            return 0;
+        }
+        let before = |event: u8| if event > c0 { event - c0 - 1 } else { u8::MAX };
+        before(r0).min(before(r1)).min(before(r2))
+    }
+
+    /// `characters` characters that are plain ([`Self::shortcut_plain_characters`]), the ticks
+    /// between them included: the chip as its last one leaves it, on its tick.
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline]
+    pub fn shortcut_count_plain(&mut self, permit: Shortcuts, characters: u8) {
+        debug_assert!((1..=self.shortcut_plain_characters(permit)).contains(&characters));
+        let core = &mut self.core;
+        core.hcc += characters;
+        core.hdc = core.hdc.wrapping_add(characters);
+        core.crtc_vma = core.crtc_vma.wrapping_add(u16::from(characters)) & 0x3fff;
+        core.phase_ticks = 0;
+        core.shortcut_sync_lines_ticked(permit, 16);
+        self.set_address_on_pins();
+        let cursor = self.cursor_shown();
+        self.core.set_pin(CrtcPin::CURSOR, cursor);
     }
 
     /// Where in the character clock this tick falls: see [`Crtc::clock_ticked`] (tests set it

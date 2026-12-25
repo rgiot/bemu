@@ -366,4 +366,8 @@ impl CrtcChip for Crtc1 {
             self.vma_latch_pending = Some(core.crtc_vma);
         }
     }
+
+    fn waits_for_no_character(&self) -> bool {
+        self.vma_latch_pending.is_none()
+    }
 }

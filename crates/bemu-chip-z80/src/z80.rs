@@ -1,8 +1,9 @@
 //! The Z80: its pins, its registers and flags, and the chip a board clocks (one call per
 //! T-state). What it does on those T-states is in the modules declared at the end of this file:
 //! the bus cycles (`bus_cycles.rs`), what each instruction does (`execute.rs`), the end of an
-//! instruction and the interrupts (`interrupts.rs`), MEMPTR (`memptr.rs`). What an instruction
-//! is made of comes from tables written at build time (`opcodes.rs`, `states.rs`, `tstates.rs`).
+//! instruction and the interrupts (`interrupts.rs`), MEMPTR (`memptr.rs`), a memory cycle in one
+//! step where a board may (`whole_cycles.rs`). What an instruction is made of
+//! comes from tables written at build time (`opcodes.rs`, `states.rs`, `tstates.rs`).
 
 use bemu_base::shortcut::Shortcuts;
 use bemu_base::chip::*;
@@ -842,6 +843,12 @@ impl Z80 {
         }
     }
 
+    /// How many codes [`Self::take_ssm_codes`] would return.
+    #[inline(always)]
+    pub fn ssm_codes_waiting(&self) -> usize {
+        self.ssm_codes.len()
+    }
+
     /// Drain and return every SSM code detected since the last call.
     pub fn take_ssm_codes(&mut self) -> Vec<u16> {
         std::mem::take(&mut self.ssm_codes)
@@ -863,6 +870,9 @@ mod execute;
 mod interrupts;
 #[path = "memptr.rs"]
 mod memptr;
+#[path = "whole_cycles.rs"]
+mod whole_cycles;
+pub use whole_cycles::MemoryCycle;
 
 #[cfg(test)]
 #[allow(non_snake_case)] // the tests are named after the states they go through (FetchOpcode...)

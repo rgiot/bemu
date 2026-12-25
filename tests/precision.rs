@@ -85,9 +85,9 @@ fn pair_at_nop(configure: impl Fn(&mut MotherboardBuilder)) -> (Motherboard, Mot
     (reference, stepped)
 }
 
-/// Run the two machines for `t_states`, an instruction at a time: the machine at the precision
-/// of a NOP must run the same program as the reference. After every instruction the two have
-/// the same state but for what only the picture reads, and gave the monitor the same syncs on
+/// Run the two machines for `t_states`, an instruction at a time then many in a row (see
+/// [`runs`]): the machine at the precision of a NOP must run the same program as the reference.
+/// After every instruction, or run of them, the two have the same state but for what only the picture reads, and gave the monitor the same syncs on
 /// every tick; the RAM is compared now and then.
 fn same_program(name: &str, reference: &mut Motherboard, stepped: &mut Motherboard, t_states: usize) {
     compared(name, reference, stepped, t_states, false);
@@ -96,6 +96,34 @@ fn same_program(name: &str, reference: &mut Motherboard, stepped: &mut Motherboa
 /// [`same_program`], and the same colour on every tick: what the auto precision owes.
 fn same_picture(name: &str, reference: &mut Motherboard, stepped: &mut Motherboard, t_states: usize) {
     compared(name, reference, stepped, t_states, true);
+}
+
+/// The T-states of the runs of a comparison, one after the other: a stretch of single
+/// instructions (0), which a difference is easiest to find in, then one of runs of any length
+/// up to a few lines, now and then a frame, whose instructions follow each other with no look
+/// at the machine between them: how a host runs it.
+fn runs() -> impl Iterator<Item = usize> {
+    let mut seed = 0x2545_f491_4f6c_dd1d_u64;
+    let mut random = move |below: u64| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed >> 20) % below
+    };
+    let (mut left, mut single) = (0, false);
+    std::iter::repeat_with(move || {
+        if left == 0 {
+            single = !single;
+            left = if single { 500 + random(2_000) } else { 20 + random(60) };
+        }
+        left -= 1;
+        match (single, random(50)) {
+            (true, _) => 0,
+            (false, 0) => 80_000,
+            (false, 1..25) => 1 + random(60) as usize,
+            (false, _) => 1 + random(1_500) as usize,
+        }
+    })
 }
 
 /// The two above, and the same sound samples. True when something was heard.
@@ -108,24 +136,32 @@ fn compared(name: &str, reference: &mut Motherboard, stepped: &mut Motherboard, 
     for machine in [&mut *reference, &mut *stepped] {
         machine.set_audio_output(Some(AudioConfig::stereo(44_100)));
     }
+    let mut runs = runs();
     while reference.t_state_counter().value() < end {
         let pc = reference.cpu().pc();
         let at = reference.t_state_counter().value();
-        let expected = reference.execute_next_opcode();
-        let got = stepped.execute_next_opcode();
+        let run = runs.next().unwrap();
+        let [expected, got] = [&mut *reference, &mut *stepped].map(|machine| {
+            if run == 0 {
+                return machine.execute_next_opcode();
+            }
+            let mut shown = Vec::with_capacity(4 * run + 100);
+            machine.run_to(&mut |tick| shown.push(tick), at + run);
+            shown
+        });
         let ticks = expected.len();
-        assert_eq!(got.len(), ticks, "{name}: the instruction at &{pc:04X} (T-state {at})");
+        assert_eq!(got.len(), ticks, "{name}: the {run} T-states from &{pc:04X} (T-state {at})");
         if let Some(tick) = (0..ticks).find(|&i| expected[i].1 != got[i].1) {
             panic!(
-                "{name}: the instruction at &{pc:04X} (T-state {at}) gives another sync on its \
-                 tick {tick} of {ticks}: {:?} for {:?}",
+                "{name}: the instruction, or the run of {run}, at &{pc:04X} (T-state {at}) gives \
+                 another sync on its tick {tick} of {ticks}: {:?} for {:?}",
                 got[tick].1, expected[tick].1,
             );
         }
         if let Some(tick) = (0..ticks).find(|&i| colours && expected[i].0 != got[i].0) {
             panic!(
-                "{name}: the instruction at &{pc:04X} (T-state {at}) gives another colour on its \
-                 tick {tick} of {ticks}: {:?} for {:?}",
+                "{name}: the instruction, or the run of {run}, at &{pc:04X} (T-state {at}) gives \
+                 another colour on its tick {tick} of {ticks}: {:?} for {:?}",
                 got[tick].0, expected[tick].0,
             );
         }
@@ -143,8 +179,8 @@ fn compared(name: &str, reference: &mut Motherboard, stepped: &mut Motherboard, 
                 .map(|(a, b)| format!("{} (for {})", b.trim(), a.trim()))
                 .collect();
             panic!(
-                "{name}: after the instruction at &{pc:04X} (T-state {at}, {ticks} ticks) the \
-                 state differs in {differing:?} {lines:#?}"
+                "{name}: after the instruction, or the run of {run}, at &{pc:04X} (T-state {at}, \
+                 {ticks} ticks) the state differs in {differing:?} {lines:#?}"
             );
         }
         instructions += 1;
@@ -393,7 +429,7 @@ fn a_device_on_the_printer_port_does_not_need_the_ticks() {
 /// What a program of [`programs_of_a_card`] does, at random, with the card.
 #[cfg(all(
     feature = "ext-albireo", feature = "ext-booster", feature = "ext-dandanator", feature = "ext-m4",
-    feature = "ext-multiface", feature = "ext-nova", feature = "ext-willy"
+    feature = "ext-multiface", feature = "ext-nova", feature = "ext-willy", feature = "ext-xmem"
 ))]
 mod cards {
     use super::*;
@@ -405,6 +441,8 @@ mod cards {
     use bemu::nova::Nova;
     use bemu::sound_cards::PlayCity;
     use bemu::willy::{Opl3Lpt, OPL3_BASE};
+    use bemu::xmass::XMass;
+    use bemu::xmem::{Switches, XMem};
 
     enum Does {
         /// OUT a byte: one of these, or any.
@@ -524,6 +562,35 @@ mod cards {
             }, 0.7, vec![In(0xfbee), In(0xfbef), In(0xfaef)]),
             ("a Nova", |machine| machine.plug_expansion(Box::new(Nova::new(None).unwrap())), 0.3, vec![
                 Out(0xfe82, &[0x48, 0x49, 0x4b, 0x40, 0x00]), Read(0x4000), Write(0x4100), Read(0x5000), Write(0x5000),
+            ]),
+            ("an X-MEM", |machine| {
+                let switches = Switches { writable: true, ..Switches::default() };
+                let mut card = XMem::new(None, switches).unwrap();
+                for place in 0..32u8 {
+                    // (from &80 on: no ROM the firmware would start)
+                    card.set_rom(place, Some(&std::array::from_fn::<u8, 0x4000, _>(|at| 0x80 | place ^ at as u8)));
+                }
+                machine.plug_expansion(Box::new(card));
+            }, 0.4, vec![
+                // (ROM 7 is the machine's, 5 and &47 the card's; &87 and &C0 nobody's)
+                Out(0xdf00, &[7, 5, 0x47, 0x87, 0xc0, 0]), Out(0x7f00, &[0x81, 0x89, 0x8c, 0x84]),
+                Read(0xc000), Read(0xe800), Write(0xc100), Read(0x0100),
+                // a byte written in the flash: &AA, &55, &A0 where the chip expects them, the byte
+                Runs(&[0x01, 0x41, 0xdf, 0xed, 0x49, 0x3e, 0xaa, 0x32, 0x55, 0xd5,
+                    0x01, 0x40, 0xdf, 0xed, 0x49, 0x3e, 0x55, 0x32, 0xaa, 0xea,
+                    0x01, 0x41, 0xdf, 0xed, 0x49, 0x3e, 0xa0, 0x32, 0x55, 0xd5,
+                    0x01, 0x05, 0xdf, 0xed, 0x49, 0x3e, 0x00, 0x32, 0x10, 0xc0,
+                    0x01, 0x87, 0xdf, 0xed, 0x49]),
+            ]),
+            ("an X-MASS", |machine| {
+                // (a disc never written has no file)
+                let path = std::env::temp_dir().join("bemu_precision_no_such_disc.img");
+                machine.plug_expansion(Box::new(XMass::open(&path).unwrap()));
+            }, 0.7, vec![
+                // what it is, or a sector, read; a check, an order it has not
+                Out(0xfd0f, &[0xec, 0x20, 0x40, 0x99]), Out(0xfd0a, &[1, 2]), Out(0xfd0b, &[1, 5]),
+                Out(0xfd0e, &[0xe0, 0xa0, 0xf0]), Out(0xfd06, &[0, 4]),
+                In(0xfd08), In(0xfd08), In(0xfd08), In(0xfd0f), In(0xfd09), In(0xfd06), Read(0xc000),
             ]),
             ("a Multiface II", |machine| {
                 machine.plug_expansion(Box::new(Multiface2::with_bundled_rom()));

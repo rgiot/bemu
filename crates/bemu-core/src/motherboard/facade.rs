@@ -442,9 +442,8 @@ impl Motherboard {
             .find(|&&fit| fit as u8 == number)
             .ok_or_else(|| format!("a bemu state of an unknown board ({number})"))?;
         if fit != self.fit() {
-            let crtc_type = on_board!(&*self, board => on_fit!(fit, W => {
-                board.decode_state::<W>(bytes).map(|(saved, _)| saved.crtc_type())
-            }))?;
+            let crtc_type =
+                on_board!(&*self, board => on_fit!(fit, W => board.crtc_type_of_state::<W>(bytes)))?;
             // (the chips the move makes are replaced by the state's; the state is of this
             // model, `decode_state` checked it)
             if on_mount!(self.model(), fit, M, W => ()).is_none() {

@@ -19,6 +19,7 @@ use std::any::Any;
 use std::path::PathBuf;
 
 use bemu_base::chip::Chip;
+use bemu_base::shortcut::Shortcuts;
 use bemu_chips::expansion_port::{decode_state, decode_with_memory, encode_state, encode_with_memory};
 use bemu_chips::expansion_port::{DeviceState, ExpansionDevice, ExpansionPin, ExpansionPort};
 use bemu_chips::flash::{Flash, Registers, SIZE};
@@ -195,6 +196,17 @@ impl XMem {
 
 impl ExpansionDevice for XMem {
     bemu_chips::device_state_hooks!();
+
+    /// With no ROM of its own where the Z80 may read or write one, it only looks for the output
+    /// that chooses one.
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    fn shortcut_rests(&self, _permit: Shortcuts, upper_rom: bool) -> bool {
+        let Switches { boot, writable, readable } = self.switches;
+        let place = self.place().is_some();
+        // (a write goes to the flash whether the ROM area is paged in or not)
+        !(readable && (boot || upper_rom && place) || writable && place)
+    }
 
     fn tick(&mut self, port: &mut ExpansionPort) {
         // (A13 low, as the CPC's own latch)

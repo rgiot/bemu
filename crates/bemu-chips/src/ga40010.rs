@@ -824,6 +824,14 @@ pub struct Outputs {
     shown: Option<u8>,
 }
 
+/// The levels that go into the histories of [`Outputs`].
+struct HistoryLevels {
+    hsync: bool,
+    monitor: bool,
+    lines: bool,
+    int: bool,
+}
+
 impl Default for Outputs {
     fn default() -> Self {
         Self {
@@ -1250,17 +1258,47 @@ struct Given {
 /// The pen of the tick `tick` of the 8 of a byte given in `mode` (`None`: the border), as the
 /// short cuts first make it ([`Ga::shortcut_character`]).
 #[inline(always)]
-fn given_pen(byte: Option<u8>, mode: usize, tick: usize) -> u8 {
+const fn given_pen(byte: Option<u8>, mode: usize, tick: usize) -> u8 {
     let pen = match byte {
         // (a pixel lasts 4 ticks in modes 0 and 3, 2 in mode 1, 1 in mode 2: the shift
         // register moves once per pixel)
-        Some(byte) => PENS[mode][usize::from(byte << (tick >> MODE_SHIFTS[mode]))],
+        Some(byte) => PENS[mode][(byte << (tick >> MODE_SHIFTS[mode])) as usize],
         None => BORDER_PEN,
     };
     // (the colour's flip-flops take a pen every other tick in modes 0, 1 and 3: an ink
     // written inside a pixel of mode 0 is seen on its second half)
-    let inside = usize::from(mode != 2);
+    let inside = (mode != 2) as usize;
     pen | if tick & inside != 0 { SAME_PIXEL } else { 0 }
+}
+
+/// [`given_pen`] on the 8 ticks of each byte, and last of the border, in each mode.
+static GIVEN_PENS: [[[u8; 8]; 257]; 4] = {
+    let mut table = [[[0; 8]; 257]; 4];
+    let mut mode = 0;
+    while mode < 4 {
+        let mut byte = 0;
+        while byte <= 256 {
+            let mut tick = 0;
+            while tick < 8 {
+                let given = if byte < 256 { Some(byte as u8) } else { None };
+                table[mode][byte][tick] = given_pen(given, mode, tick);
+                tick += 1;
+            }
+            byte += 1;
+        }
+        mode += 1;
+    }
+    table
+};
+
+/// The pens of a character's two bytes in `mode`, a tick each ([`given_pen`]).
+#[inline(always)]
+fn given_pens(bytes: (Option<u8>, Option<u8>), mode: usize) -> [u8; 16] {
+    let of = |byte: Option<u8>| &GIVEN_PENS[mode][byte.map_or(256, usize::from)];
+    let mut pens = [0; 16];
+    pens[..8].copy_from_slice(of(bytes.0));
+    pens[8..].copy_from_slice(of(bytes.1));
+    pens
 }
 
 impl Given {
@@ -1734,7 +1772,12 @@ impl<V: GaKind> Ga<V> {
     /// the CPC+ the one RMR2's bits 4-3 give, 3 meaning the first), the upper one in the last.
     #[inline(always)]
     fn rom(&self) -> bool {
-        let quarter = u8::from(self.inputs().a15()) << 1 | u8::from(self.inputs().a14());
+        self.rom_in(u8::from(self.inputs().a15()) << 1 | u8::from(self.inputs().a14()))
+    }
+
+    /// [`Self::rom`] for an address in this `quarter` of the memory.
+    #[inline(always)]
+    fn rom_in(&self, quarter: u8) -> bool {
         let lower_quarter = self.plus.get().map_or(0, |plus| match plus.video.rmr2 >> 3 & 3 {
             3 => 0,
             quarter => quarter,
@@ -2316,10 +2359,13 @@ impl<V: GaKind> Ga<V> {
     #[inline(always)]
     fn register_written(&self, p: Inputs) -> bool {
         self.period == V::REGISTER_PERIOD
-            && p.m1_n()
-            && p.a14()
-            && !p.a15()
-            && !p.iorq_n()
+            && self.is_addressed(p)
+    }
+
+    /// An I/O request that is no interrupt acknowledge, at the chip's address.
+    #[inline(always)]
+    fn is_addressed(&self, p: Inputs) -> bool {
+        p.m1_n() && p.a14() && !p.a15() && !p.iorq_n()
     }
 
     /// Sheet 7, /CAS, and sheet 9, the buffer it clocks.
@@ -2727,21 +2773,96 @@ impl<V: GaKind> Ga<V> {
     /// Whether a period leaves the chip's sync and interrupt outputs as they are, with `hsync`
     /// and `vsync` on its pins: the two are the levels it had, each has gone through the
     /// histories of [`Outputs`] (as the level of /INT and the black of the lines after a
-    /// VSYNC), there is no I/O request and no acknowledge, and the monitor's HSYNC stays as it
-    /// is: out of an HSYNC, or in one whose next CCLK does not move it. Only the sequencer,
+    /// VSYNC), there is no acknowledge, and the monitor's HSYNC stays as it is: out of an
+    /// HSYNC, or in one whose next CCLK does not move it. An I/O request moves nothing either,
+    /// but on the period a register of the chip is written on ([`GaKind::REGISTER_PERIOD`]):
+    /// that one is for [`Self::shortcut_tick_without_pixels`]. Only the sequencer,
     /// what the Z80's memory cycles move, the count of CCLKs in the HSYNC and the colours then
     /// change, which is what [`Self::shortcut_half`] then does in one step.
     ///
     /// SHORTCUT: only at the precision of a NOP, never on the ticks.
     #[inline(always)]
-    pub fn shortcut_is_steady(&self, _permit: Shortcuts, hsync: bool, vsync: bool) -> bool {
+    pub fn shortcut_is_steady(&self, permit: Shortcuts, hsync: bool, vsync: bool) -> bool {
+        let out = &self.out;
+        let levels = self.history_levels(hsync);
+        self.shortcut_keeps_its_levels(permit, hsync, vsync, true)
+            & (out.hsync == if levels.hsync { u32::MAX } else { 0 })
+            & (out.monitor == if levels.monitor { 0xff } else { 0 })
+            & (out.int == if levels.int { 0xff } else { 0 })
+            & (out.vblank == if levels.lines { u32::MAX } else { 0 })
+    }
+
+    /// Whether the four periods of the quarter to come leave the chip's outputs as they are
+    /// though a level is on its way through the histories of [`Outputs`]: what
+    /// [`Self::shortcut_is_steady`] says of the rest of the chip, and no step of a history
+    /// comes to a place an output is read at. The quarter is then a steady one whose histories
+    /// go on ([`Self::shortcut_steady_half`]).
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline(always)]
+    pub fn shortcut_coasts(&self, permit: Shortcuts) -> bool {
+        /// `history` keeps its level at `place` as four more of `level` come in.
+        #[inline(always)]
+        fn kept(history: u32, level: bool, place: usize) -> bool {
+            let coming = u64::from(history) << 4 | if level { 0xf } else { 0 };
+            matches!(coming >> place & 0x1f, 0 | 0x1f)
+        }
         let p = self.inputs();
         let out = &self.out;
-        let lines = self.vcount & 0b11100 != 0b11100;
+        let levels = self.history_levels(p.hsync());
+        self.shortcut_keeps_its_levels(permit, p.hsync(), p.vsync(), self.period == 9)
+            // (the HSYNC taken in, and gone past the steps the monitor's syncs look at)
+            && out.hsync & 3 == if levels.hsync { 3 } else { 0 }
+            && kept(out.hsync, levels.hsync, V::HSYNC_BLACK_TICKS)
+            && kept(out.monitor.into(), levels.monitor, usize::from(V::SYNC_TICKS))
+            && kept(out.vblank, levels.lines, V::VBLANK_BLACK_TICKS)
+            && kept(out.int.into(), levels.int, usize::from(V::INTERRUPT_RIPPLE_PERIODS))
+    }
+
+    /// Two periods more in the histories of [`Outputs`], of a chip whose levels stay.
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline(always)]
+    fn shortcut_histories_go_on(&mut self, _permit: Shortcuts) {
+        let levels = self.history_levels(self.inputs().hsync());
+        let two = |level: bool| if level { 3 } else { 0 };
+        let out = &mut self.out;
+        out.hsync = out.hsync << 2 | two(levels.hsync);
+        out.monitor = out.monitor << 2 | two(levels.monitor) as u8;
+        out.vblank = out.vblank << 2 | two(levels.lines);
+        out.int = out.int << 2 | two(levels.int) as u8;
+    }
+
+    /// The levels a period puts in the histories of [`Outputs`], the HSYNC on the pin being
+    /// taken in.
+    #[inline(always)]
+    fn history_levels(&self, hsync: bool) -> HistoryLevels {
+        HistoryLevels {
+            hsync,
+            monitor: self.hcount & 4 != 0,
+            lines: self.vcount & 0b11100 != 0b11100,
+            int: self.int_n,
+        }
+    }
+
+    /// [`Self::shortcut_is_steady`], but for the histories; `counts`: the count of CCLKs in the
+    /// HSYNC has to stay in its place at the next one.
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline(always)]
+    fn shortcut_keeps_its_levels(
+        &self,
+        _permit: Shortcuts,
+        hsync: bool,
+        vsync: bool,
+        counts: bool,
+    ) -> bool {
+        let p = self.inputs();
+        let out = &self.out;
         let monitor = self.hcount & 4 != 0;
         // (the monitor's HSYNC is the third bit of the count, and the fourth ends it)
         let count_keeps_it = if hsync {
-            (hcount_after_cclk(self.hcount) ^ self.hcount) & 0b1100 == 0
+            !counts || (hcount_after_cclk(self.hcount) ^ self.hcount) & 0b1100 == 0
         } else {
             self.hcount == 0
         };
@@ -2749,25 +2870,21 @@ impl<V: GaKind> Ga<V> {
         let waits = self.plus.get().is_some_and(|plus| plus.interrupt_wait > 0);
         (hsync == p.hsync())
             & (vsync == p.vsync())
-            & p.iorq_n()
+            & (p.iorq_n() | p.m1_n())
             & !waits
             & !self.int_ack
             & !self.irq_reset
             & !self.vsync_rose
             & count_keeps_it
             & (self.mode_sync != monitor)
-            & (out.hsync == if hsync { u32::MAX } else { 0 })
-            & (out.monitor == if monitor { 0xff } else { 0 })
             & (out.early == 0)
             & (out.pins == u8::from(hsync) * 0b011 | u8::from(vsync) << 2)
-            & (out.int == if self.int_n { 0xff } else { 0 })
-            & (out.vblank == if lines { u32::MAX } else { 0 })
     }
 
     /// Two periods of the chip, the ones that follow a move of the Z80's pins (which the board
     /// has put on the chip's): the `first` two of a quarter of a microsecond, after the Z80's
     /// T-state, or its last two, after the fall of the Z80's clock. The CRTC's HSYNC and VSYNC
-    /// are the ones on the chip's pins already, and no I/O request is on the Z80's. The
+    /// are the ones on the chip's pins already. The
     /// `character` the board gives is taken between the two (see [`Self::shortcut_character`]).
     ///
     /// Where the chip [`Self::shortcut_is_steady`] they are one step:
@@ -2779,8 +2896,8 @@ impl<V: GaKind> Ga<V> {
     /// - the colour of each of the two periods.
     ///
     /// The histories of the outputs are left alone then: they are made of one level. Where a
-    /// sync is on its way through them, the two periods are two
-    /// [`Self::shortcut_tick_without_pixels`].
+    /// sync is on its way through them, or a register is written on one of the two, the two
+    /// periods are two [`Self::shortcut_tick_without_pixels`].
     ///
     /// The output pins are not written (see [`Self::shortcut_drive`]). Given back: what the
     /// chip shows and the syncs it sends before each of the two periods (a tick's output), and
@@ -2806,7 +2923,9 @@ impl<V: GaKind> Ga<V> {
         debug_assert_eq!(self.period % 4, if first { 1 } else { 3 });
         debug_assert_eq!(self.clocks, Self::CLOCKS[usize::from(self.period)]);
         let p = self.inputs();
-        if !self.shortcut_is_steady(permit, p.hsync(), p.vsync()) {
+        const { assert!(V::REGISTER_PERIOD == 0) };
+        let written = self.period == 15 && self.is_addressed(p);
+        if written || !self.shortcut_is_steady(permit, p.hsync(), p.vsync()) {
             let before = (self.rgb_levels(), self.monitor_sync());
             self.shortcut_tick_without_pixels(permit, false);
             let between = (self.rgb_levels(), self.monitor_sync());
@@ -2880,23 +2999,62 @@ impl<V: GaKind> Ga<V> {
     /// ([`Self::shortcut_row`]).
     ///
     /// A chip that is steady before a fall of CCLK stays so until the next one: only that
-    /// fall moves what the steadiness is made of.
+    /// fall moves what the steadiness is made of. One that `coasts` ([`Self::shortcut_coasts`])
+    /// is asked again before each quarter.
     ///
     /// SHORTCUT: only at the precision of a NOP, never on the ticks.
     #[inline(always)]
-    pub fn shortcut_steady_half(&mut self, permit: Shortcuts, first: bool) {
+    pub fn shortcut_steady_half(&mut self, permit: Shortcuts, first: bool, coasts: bool) {
         debug_assert!(!self.settles_whole());
         debug_assert_eq!(self.period % 4, if first { 1 } else { 3 });
         if first && self.period == 9 {
             let p = self.inputs();
-            debug_assert!(self.shortcut_is_steady(permit, p.hsync(), p.vsync()));
+            debug_assert!(coasts || self.shortcut_is_steady(permit, p.hsync(), p.vsync()));
             let mode = self.shown_mode;
             self.cclk_fell(p);
             self.settle_hsync_count(p);
             debug_assert_eq!(self.shown_mode, mode, "no mode is taken while the chip is steady");
         }
+        if coasts {
+            self.shortcut_histories_go_on(permit);
+        }
         self.period = (self.period + 2) & 15;
         self.clocks = Self::CLOCKS[usize::from(self.period)];
+    }
+
+    /// The four periods of `quarters` quarters of a chip that [`Self::shortcut_is_steady`]:
+    /// [`Self::shortcut_steady_half`] twice for each. Out of an HSYNC, if its CCLK falls in them.
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline]
+    pub fn shortcut_steady_quarters(&mut self, permit: Shortcuts, quarters: u16) {
+        debug_assert!(self.shortcut_is_steady_now(permit));
+        debug_assert_eq!(self.period % 4, 1);
+        // (out of an HSYNC, the falls of CCLK after the first find what it left)
+        if u16::from((9u8.wrapping_sub(self.period) & 15) / 4) < quarters {
+            debug_assert!(!self.inputs().hsync());
+            self.cclk_fell(self.inputs());
+            self.settle_hsync_count(self.inputs());
+        }
+        self.period = ((u16::from(self.period) + 4 * quarters) & 15) as u8;
+        self.clocks = Self::CLOCKS[usize::from(self.period)];
+    }
+
+    /// The READY pin on the period `period`, whatever the one the chip is on.
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline(always)]
+    pub fn shortcut_ready_at(&self, _permit: Shortcuts, period: u8) -> bool {
+        Self::CLOCKS[usize::from(period & 15)] & clocks::READY != 0
+    }
+
+    /// Whether a read of the memory at `address` reaches a ROM, for an address that is not on
+    /// the chip's pins.
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline(always)]
+    pub fn shortcut_rom_at(&self, _permit: Shortcuts, address: u16) -> bool {
+        self.rom_in((address >> 14) as u8)
     }
 
     /// Whether the chip is steady with the CRTC's lines it has on its pins (see
@@ -3379,10 +3537,7 @@ impl<V: GaKind> Ga<V> {
         if pens[before] == NO_PEN && pens[last] != NO_PEN {
             pens[before] = pens[last] | SAME_PIXEL;
         }
-        let mut given = [0; 16];
-        for (tick, slot) in given.iter_mut().enumerate() {
-            *slot = given_pen(if tick < 8 { bytes.0 } else { bytes.1 }, mode, tick & 7);
-        }
+        let mut given = given_pens(bytes, mode);
         if let Some(plus) = self.plus.get_mut() {
             plus.shortcut_character(permit, &mut given, start, beam);
         }
@@ -3404,9 +3559,7 @@ impl<V: GaKind> Ga<V> {
         if let Some(plus) = self.plus.get_mut() {
             let last = &mut self.characters.given[usize::from(self.characters.next.wrapping_sub(1)) & 3];
             last.under = bytes;
-            let pens = std::array::from_fn(|tick| {
-                given_pen(Some(if tick < 8 { bytes.0 } else { bytes.1 }), mode, tick & 7) & 15
-            });
+            let pens = given_pens((Some(bytes.0), Some(bytes.1)), mode).map(|pen| pen & 15);
             plus.video.shortcut_scrolled_to(permit, pens, 0);
         }
     }
@@ -3441,10 +3594,9 @@ impl<V: GaKind> Ga<V> {
         let (bytes, mode) = (given.bytes, usize::from(given.mode & 3));
         // (mode 2 has its pens a tick sooner)
         let start = usize::from(given.start) + 64 - usize::from(mode == 2);
-        for tick in 0..16 {
-            let (byte, again) = if tick < 8 { (bytes.0, halves.0) } else { (bytes.1, halves.1) };
-            if again {
-                self.characters.pens[(start + tick) & 63] = given_pen(byte, mode, tick & 7);
+        for (tick, pen) in given_pens(bytes, mode).into_iter().enumerate() {
+            if if tick < 8 { halves.0 } else { halves.1 } {
+                self.characters.pens[(start + tick) & 63] = pen;
             }
         }
     }

@@ -15,6 +15,7 @@ use std::fs::File;
 use std::io::{ErrorKind, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
+use bemu_base::shortcut::Shortcuts;
 use bemu_chips::expansion_port::{decode_state, encode_state};
 use bemu_chips::expansion_port::{DeviceState, ExpansionDevice, ExpansionPort};
 
@@ -421,6 +422,13 @@ impl DeviceState for XMass {
 
 impl ExpansionDevice for XMass {
     bemu_chips::device_state_hooks!();
+
+    /// It only answers its ports (the byte of an IN let go).
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    fn shortcut_rests(&self, _permit: Shortcuts, _upper_rom: bool) -> bool {
+        self.registers.answer.is_none()
+    }
 
     fn set_replaying(&mut self, replaying: bool) {
         self.replaying = replaying;

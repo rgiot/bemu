@@ -76,6 +76,13 @@ impl RgbLevels {
         self.0 .0.to_bits() == (-0.0f32).to_bits()
     }
 
+    /// The same levels to the bit: [`Self::BLACK`] and [`Self::BLANKED`], equal, are not.
+    #[inline(always)]
+    pub fn same_bits(self, other: Self) -> bool {
+        let bits = |Self((r, g, b)): Self| [r.to_bits(), g.to_bits(), b.to_bits()];
+        bits(self) == bits(other)
+    }
+
     /// From levels out of 15 (a CPC+ palette entry's nibbles).
     pub const fn of_nibbles(red: u8, green: u8, blue: u8) -> Self {
         const fn level(nibble: u8) -> f32 {

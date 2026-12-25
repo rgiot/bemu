@@ -711,6 +711,19 @@ impl<M: MonitorModel, F: FullFrame> crate::video_out::VideoOut for MonitorOf<M, 
     fn shortcut_run(&mut self, permit: Shortcuts, levels: RgbLevels, ticks: usize, sync: Sync) {
         self.shortcut_receive_run(permit, levels, ticks, sync);
     }
+
+    // SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline(always)]
+    fn shortcut_frame_may_end(&self, _permit: Shortcuts, ticks: usize, sync: Sync) -> bool {
+        // (the frame oscillator's pulse long enough; those of a pulse just over are a row at
+        // most)
+        let pulse = sync.hsync != sync.vsync || ticks <= 16;
+        let on_a_vsync =
+            pulse && !self.vsync_seen && self.vsync_level + ticks > MONITOR_MIN_VSYNC_TICKS;
+        // (or none came: see where `receive_impl` sets the line)
+        let line_starts = self.now + ticks as u64 - self.frame_t0 + MONITOR_ROW_PHASE_TICKS;
+        on_a_vsync || line_starts >= (self.frame_lines * RASTER_LINE_LENGTH) as u64
+    }
 }
 
 impl<M: MonitorModel, F: FullFrame> MonitorOf<M, F> {
@@ -1008,6 +1021,12 @@ impl<M: MonitorModel, F: FullFrame> MonitorOf<M, F> {
         self.frame.as_ref().unwrap_or(&self.texture)
     }
 
+    /// Whether [`Self::take_frame`] has one to give.
+    #[inline(always)]
+    pub fn has_frame(&self) -> bool {
+        self.frame.is_some()
+    }
+
     /// The last whole frame seen, if any (consumed).
     pub fn take_frame(&mut self) -> Option<RgbImage> {
         self.frame.take()
@@ -1119,8 +1138,13 @@ impl<M: MonitorModel, F: FullFrame> MonitorOf<M, F> {
         if row.len() == 1 {
             colours = [self.colour_painted(row[0], sync.vsync, false, pulse).0; 16];
         } else {
+            // (a pixel lasts several ticks in most modes)
+            let mut last = (row[skipped], self.colour_painted(row[skipped], sync.vsync, false, pulse).0);
             for (colour, &levels) in colours[..shown].iter_mut().zip(&row[skipped..]) {
-                *colour = self.colour_painted(levels, sync.vsync, false, pulse).0;
+                if !levels.same_bits(last.0) {
+                    last = (levels, self.colour_painted(levels, sync.vsync, false, pulse).0);
+                }
+                *colour = last.1;
             }
         }
         let at = (y * M::ACTIVE_PIXELS + from as usize) * 3;

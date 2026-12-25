@@ -29,7 +29,7 @@ use bemu_input::keyboard::CpcKey;
 #[cfg(test)]
 use bemu_input::keyboard::KeyboardLayout;
 use bemu_core::monitor::{AnyMonitor, Monitor};
-use bemu_core::motherboard::{Motherboard, MotherboardBuilder};
+use bemu_core::motherboard::{Motherboard, MotherboardBuilder, RunEnd};
 use crate::shakerland::Manifest;
 
 /// Z80 T-states per CSL time unit (4MHz clock, microsecond unit).
@@ -899,7 +899,7 @@ impl CslRunner {
                         continue;
                     }
                     let before = self.motherboard.t_state_counter().value();
-                    let codes = self.step();
+                    let codes = self.step(t_states.saturating_sub(spent));
                     spent = spent.saturating_add(
                         self.motherboard
                             .t_state_counter()
@@ -1462,19 +1462,45 @@ impl CslRunner {
 
     // ---------------------------------------------------------------- time
 
-    /// One instruction, then whatever it made happen: due key events and SSM
-    /// requests. Returns the SSM codes it raised.
-    fn step(&mut self) -> Vec<u16> {
-        if self.unseen {
-            self.motherboard.execute_next_opcode_no_video();
-            return self.after_instruction();
-        }
-        // (the instruction runs in the monitor's own code: no call per tick through `dyn`)
-        if let Some(frame) = self.monitor.step(&mut self.motherboard) {
-            self.last_frame = Some(frame);
+    /// The instructions up to the next one that something may follow: a frame, a due key event,
+    /// an SSM request, the end of the wait or of `t_states` (one at least). Then whatever the
+    /// last one made happen. Returns the SSM codes it raised.
+    fn step(&mut self, t_states: usize) -> Vec<u16> {
+        let end = self.quiet_until(t_states);
+        // (the instructions run in the monitor's own code: no call per tick through `dyn`)
+        let frame = match (end, self.unseen) {
+            (Some(end), true) => {
+                self.motherboard.run_unseen_to(end);
+                None
+            }
+            (None, true) => {
+                self.motherboard.execute_next_opcode_no_video();
+                None
+            }
+            (Some(end), false) => match self.monitor.run_to_frame(&mut self.motherboard, None, end - 1) {
+                RunEnd::Frame(frame) => Some(frame),
+                RunEnd::Trigger | RunEnd::Ssm | RunEnd::OutOfTime => None,
+            },
+            (None, false) => self.monitor.step(&mut self.motherboard),
+        };
+        if frame.is_some() {
+            self.last_frame = frame;
             self.new_frame = true;
         }
         self.after_instruction()
+    }
+
+    /// The T-state the machine can run to with nothing to look at after each instruction, for
+    /// `t_states` at most. None when the wait is for something of the machine.
+    fn quiet_until(&self, t_states: usize) -> Option<usize> {
+        let end = match self.waiting.as_ref()? {
+            Wait::Until(target) | Wait::Typing(target) => *target,
+            Wait::Ssm { deadline, .. } => *deadline,
+            Wait::VsyncOff | Wait::VsyncOn | Wait::DriveOnOff { .. } => return None,
+        };
+        let key = self.key_events.front().map_or(end, |event| event.due_t_states);
+        let now = self.motherboard.t_state_counter().value();
+        Some(end.min(key).min(now.saturating_add(t_states)).max(now + 1))
     }
 
     fn after_instruction(&mut self) -> Vec<u16> {
