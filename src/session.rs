@@ -479,6 +479,8 @@ impl Window {
 
     /// The machine of a script that ends goes on as the window's.
     fn adopt(&mut self, mut runner: CslRunner, core: &mut Core) {
+        // (the machine it takes the place of may have stopped with its drive's motor on)
+        core.motherboard.save_modified_discs();
         *core.motherboard = bemu::frame::end_script(&mut runner);
         self.monitor = window_monitor(self.exact_monitor, &core.settings);
     }
