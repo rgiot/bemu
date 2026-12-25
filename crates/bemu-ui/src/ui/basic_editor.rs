@@ -2,6 +2,8 @@
 //! What is typed here goes in memory, what the CPC does to its program (a line typed at its
 //! prompt, `LOAD`, `NEW`...) comes here. The line run is shown.
 
+use std::path::Path;
+
 use bemu_basic::basic_program;
 use bemu_commands::commands::{Arg, CommandBus, CommandTarget};
 use bemu_commands::language_server::Language;
@@ -27,6 +29,10 @@ pub(super) struct BasicEditorWindow {
     typed: (String, Result<String, String>),
     /// `RUN` is typed once the text is in memory.
     run: bool,
+    /// The listing of its file, as [`basic_program::typed_listing`] makes it.
+    saved: Result<String, String>,
+    /// The text of a file, to be put in memory.
+    opening: Option<String>,
     /// When ESC was typed to stop the program, in T-states.
     stopped: Option<usize>,
 }
@@ -41,6 +47,8 @@ impl Default for BasicEditorWindow {
             sent: None,
             typed: (String::new(), Ok(String::new())),
             run: false,
+            saved: Ok(String::new()),
+            opening: None,
             stopped: None,
         }
     }
@@ -57,6 +65,12 @@ impl BasicEditorWindow {
             Ok(lines) => basic_program::listing_text(lines),
             Err(e) => return Err(format!("The program in memory cannot be read: {e}")),
         };
+        if let Some(text) = self.opening.take() {
+            // as if it was typed here
+            self.synced.clone_from(&memory);
+            self.memory = Some(memory.clone());
+            self.source.text = text;
+        }
         if self.typed.0 != self.source.text {
             self.typed = (self.source.text.clone(), basic_program::typed_listing(&self.source.text));
         }
@@ -70,6 +84,7 @@ impl BasicEditorWindow {
             // the CPC has the last word
             self.source.text.clone_from(&memory);
             self.synced.clone_from(&memory);
+            self.source.changed = false;
         }
         if same {
             self.synced.clone_from(&self.source.text);
@@ -81,6 +96,10 @@ impl BasicEditorWindow {
         }
         self.memory = Some(memory);
         let edited = self.source.text != self.synced;
+        if self.source.file.is_some() {
+            let read = self.source.text == self.typed.0;
+            self.source.changed = if read { self.typed.1 != self.saved } else { self.typed_now() != self.saved };
+        }
         let listing = self.typed.1.clone();
         if edited {
             listing.as_ref().map_err(String::clone)?;
@@ -112,6 +131,10 @@ impl BasicEditorWindow {
         Err("The change waits until BASIC is at its prompt".into())
     }
 
+    fn typed_now(&self) -> Result<String, String> {
+        basic_program::typed_listing(&self.source.text)
+    }
+
     /// The line of the text the program is at.
     fn follow(&mut self, target: &dyn CommandTarget) {
         self.source.at.clear();
@@ -131,8 +154,16 @@ impl BasicEditorWindow {
 
     fn bar(&mut self, ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut CommandBus) {
         ui.horizontal_wrapped(|ui| {
-            widgets::command_button(ui, target, bus, "basic-load", "Load…");
-            widgets::command_button(ui, target, bus, "basic-export", "Export…");
+            widgets::command_button(ui, target, bus, "basic-open", "Open…");
+            if ui
+                .add_enabled(self.source.file.is_some() && self.source.changed, egui::Button::new("Save"))
+                .on_hover_text("Write the program to its file")
+                .clicked()
+                && self.source.write()
+            {
+                self.saved = self.typed_now();
+            }
+            widgets::command_button(ui, target, bus, "basic-save", "Save as…");
             ui.separator();
             let ready = !self.run && !self.source.text.trim().is_empty();
             let run = ui
@@ -153,6 +184,9 @@ impl ViewWindow for BasicEditorWindow {
         if target.debugger().is_none() {
             ui.weak("The BASIC program window needs the debugger (Debug > Debugger)");
             return;
+        }
+        if let Some((file, text, line)) = self.source.opened() {
+            self.set_file(&file, text, line);
         }
         let synced = self.sync(target, bus);
         self.follow(target);
@@ -182,6 +216,22 @@ impl ViewWindow for BasicEditorWindow {
                 widgets::warning(ui, why);
             }
         }
+    }
+
+    fn source(&mut self) -> Option<&mut SourceEditor> {
+        Some(&mut self.source)
+    }
+
+    fn set_file(&mut self, file: &Path, text: String, line: Option<usize>) {
+        self.saved = basic_program::typed_listing(&text);
+        self.source.set_file(file, text.clone());
+        self.source.go = line;
+        self.opening = Some(text);
+    }
+
+    fn file(&mut self, _id: &str, file: &Path) -> Option<Vec<u8>> {
+        self.saved = self.typed_now();
+        Some(self.source.save_as(file))
     }
 
     fn closed(&mut self, _input: &mut VirtualInput) {
@@ -281,6 +331,25 @@ mod test {
         desk.typed("NEW\\(RET)");
         desk.go(100).unwrap();
         assert_eq!(desk.window.source.text, "");
+    }
+
+    /// A listing opened goes in memory; the window knows when the program is not its file's.
+    #[test]
+    fn a_listing_opened_goes_in_memory() {
+        let mut desk = Desk::new();
+        let folder = std::env::temp_dir().join(format!("bemu-listing-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let file = folder.join("a.bas");
+        desk.window.set_file(&file, "10 print 1\r\n".into(), None);
+        assert_eq!(desk.go(3), Ok(()));
+        assert_eq!((desk.memory().as_str(), desk.window.source.changed), ("10 PRINT 1\n", false));
+        desk.typed("20 CLS\\(RET)");
+        desk.go(150).unwrap();
+        assert!(desk.window.source.changed);
+        assert_eq!(desk.window.file("basic-save", &file).unwrap(), b"10 PRINT 1\n20 CLS\n");
+        desk.go(1).unwrap();
+        assert!(!desk.window.source.changed);
+        let _ = std::fs::remove_dir_all(&folder);
     }
 
     /// Typed faster than it goes in memory, nothing is lost.

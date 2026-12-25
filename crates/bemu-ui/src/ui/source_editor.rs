@@ -20,7 +20,7 @@ const KEPT: usize = 256 * 1024;
 /// Seconds between two looks at the file, which another editor may write.
 const LOOK: f64 = 1.0;
 
-pub(super) struct SourceEditor {
+pub struct SourceEditor {
     pub text: String,
     pub file: Option<PathBuf>,
     /// The text is not what the file has.
@@ -53,7 +53,18 @@ pub(super) struct SourceEditor {
     ask: Option<usize>,
     /// Where the cursor was, in characters.
     completed_at: usize,
+    /// Another tab is asked for, for a source with no file yet.
+    pub another: bool,
+    /// Its "Save as…" was clicked: the file being asked is for it.
+    pub saving: bool,
+    /// The other sources are to be written.
+    pub save_others: bool,
+    waiting: Option<Opened>,
+    answered: Option<Opened>,
 }
+
+/// A source to open: its file, its text, the line to go to.
+type Opened = (PathBuf, String, Option<usize>);
 
 /// The language server, looked for when the window is first drawn.
 #[derive(Default)]
@@ -103,6 +114,71 @@ impl SourceEditor {
             completion: Completion::default(),
             ask: None,
             completed_at: 0,
+            another: false,
+            saving: false,
+            save_others: false,
+            waiting: None,
+            answered: None,
+        }
+    }
+
+    /// Its file's name, marked when it has not the changes made here.
+    pub fn name(&self) -> Option<String> {
+        let name = self.file.as_ref()?.file_name()?.to_string_lossy();
+        Some(format!("{name}{}", if self.changed { "*" } else { "" }))
+    }
+
+    /// Whether it is `file` that it has.
+    pub fn is_of(&self, file: &Path) -> bool {
+        let same = |own: &PathBuf| own == file || own.canonicalize().is_ok_and(|own| file.canonicalize().is_ok_and(|file| own == file));
+        self.file.as_ref().is_some_and(same)
+    }
+
+    /// Whether another source may take its place.
+    pub fn is_blank(&self) -> bool {
+        self.file.is_none() && !self.changed
+    }
+
+    pub fn warn(&mut self, why: String) {
+        self.trouble = Some(why);
+    }
+
+    pub fn new_button(&mut self, ui: &mut egui::Ui) {
+        self.another |= ui.button("New").on_hover_text("Another tab, for a source with no file yet").clicked();
+    }
+
+    /// Whether the source `text` of `file` has to wait: this one has changes that no file has, what
+    /// becomes of them is asked first.
+    pub fn hold(&mut self, file: &Path, text: &str, line: Option<usize>) -> bool {
+        if self.changed {
+            self.waiting = Some((file.to_owned(), text.to_owned(), line));
+        }
+        self.changed
+    }
+
+    /// The source that waited, once the answer is to open it.
+    pub fn opened(&mut self) -> Option<Opened> {
+        self.answered.take()
+    }
+
+    fn ask_waiting(&mut self, ui: &mut egui::Ui) {
+        let Some((file, ..)) = &self.waiting else { return };
+        let name = file.file_name().unwrap_or(file.as_os_str()).to_string_lossy();
+        let question = format!("Open {name}? The changes made here are not saved");
+        let mut open = false;
+        ui.horizontal_wrapped(|ui| {
+            widgets::warning(ui, question);
+            if self.file.is_some() && ui.button("Save and open").clicked() {
+                open = self.save_now();
+            }
+            open |= ui.button("Open without saving").clicked();
+            if ui.button("Cancel").clicked() {
+                self.waiting = None;
+            }
+        });
+        if open {
+            self.answered = self.waiting.take();
+            ui.ctx().request_repaint();
         }
     }
 
@@ -175,7 +251,8 @@ impl SourceEditor {
         if modified.is_none() || modified == self.modified {
             return;
         }
-        if self.changed {
+        // (what the CPC has in memory is not taken away by another program)
+        if self.changed || self.language == Language::Basic {
             self.trouble = Some(OVERTAKEN.into());
         } else if let Ok(bytes) = std::fs::read(&file) {
             self.text = String::from_utf8_lossy(&bytes).into_owned();
@@ -196,7 +273,7 @@ impl SourceEditor {
     }
 
     /// The language server is `program` from now on.
-    pub(super) fn set_server(&mut self, program: &Path) {
+    pub fn set_server(&mut self, program: &Path) {
         self.program = Some(program.to_owned());
         self.server = Colours::Unasked;
     }
@@ -213,7 +290,10 @@ impl SourceEditor {
         let name = self.file.as_ref().map_or("No file".to_owned(), |file| file.display().to_string());
         ui.horizontal_wrapped(|ui| {
             if basic {
-                ui.weak("The program in the machine's memory");
+                let changed = if self.changed { " (changed)" } else { "" };
+                let file = self.file.as_ref().and_then(|file| file.file_name());
+                let file = file.map(|file| format!(", {}{changed}", file.to_string_lossy()));
+                ui.weak(format!("The program in the machine's memory{}", file.unwrap_or_default()));
             } else {
                 ui.weak(format!("{name}{}", if self.changed { " (changed)" } else { "" }));
             }
@@ -251,6 +331,7 @@ impl SourceEditor {
         if let Some(trouble) = &self.trouble {
             widgets::error(ui, trouble);
         }
+        self.ask_waiting(ui);
     }
 
     /// Give the source to the language server, take what it said.
@@ -559,8 +640,8 @@ impl SourceEditor {
     pub fn load(&mut self, saved: &serde_json::Value) {
         self.file = saved["file"].as_str().map(PathBuf::from);
         if let Some(text) = saved["text"].as_str() {
+            self.changed = self.file.is_some() || text != self.text;
             self.text = text.to_owned();
-            self.changed = self.file.is_some();
             // as it was when it was read: written by another program since, it is not written over
             self.modified = saved["modified"]
                 .as_u64()

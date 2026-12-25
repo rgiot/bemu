@@ -1,7 +1,8 @@
 //! `file-open`: whatever a person or a catalogue gives, put where it belongs (File > Open file,
 //! the Run button of the catalogue windows): a disc in drive A (and started by itself, see
 //! File > Autorun), a cartridge in a CPC+, an AMSDOS file in memory, a snapshot, a tape. An
-//! archive opens the best of what it holds, and its other files stay in File > Archive entry.
+//! source opens in the window it is written in (Code menu): assembly, bndbuild project, CSL script,
+//! BASIC listing, this one put in memory; a text is typed on the CPC keyboard. An archive opens the best of what it holds, and its other files stay in File > Archive entry.
 //! A song is made into a program that plays it, as `music-open` (File > Open music file) does:
 //! by cpclib-bndbuild's tools with the `music` feature, else (and when they fail: offline) a YM
 //! by bemu's own player ([`bemu_firmware::ym`]).
@@ -17,6 +18,9 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
         "file-open" => {
             let arg = arg!(command, "Open a file", ArgKind::OpenFile(&[]));
             // a script keeps its path: its files (discs, snapshots) are searched in its folder
+            if let Some(done) = open_written(target, &arg)? {
+                return Ok(done);
+            }
             if let Arg::Path(path) = &arg {
                 if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("csl")) {
                     return execute(Command::with_arg("csl-load", arg.clone())?, target);
@@ -48,6 +52,83 @@ pub(super) fn state(id: &str, cx: &StateCx) -> Option<CommandState> {
         ),
         _ => return None,
     })
+}
+
+/// The assembly sources known by their extension.
+const ASSEMBLY: &[&str] = &["asm", "z80", "a80", "s", "i"];
+pub(crate) const LISTINGS: &[&str] = &["bas", "asc"];
+
+/// Whether a file is a text: not a file of a disc with its AMSDOS header, nor a tokenised program,
+/// which may have the same extension.
+pub(super) fn is_text(data: &[u8]) -> bool {
+    // (CP/M's end of a text is a &1A, then what the sector had)
+    let end = data.iter().rposition(|byte| !matches!(byte, 0 | 0x1a)).map_or(0, |last| last + 1);
+    !bemu_firmware::amsdos_file::has_header(data) && !data[..end].contains(&0)
+}
+
+/// A listing opened in the BASIC program window, or an AMSDOS file's program put in memory, not run.
+pub(super) fn open_listing(target: &mut dyn CommandTarget, arg: Arg) -> CommandResult {
+    let (name, data) = arg.bytes()?;
+    if is_text(&data) {
+        return media::open_source(target, View::BasicEditor, arg);
+    }
+    load_amsdos(target, &name, &data, false)
+}
+
+/// The program of an AMSDOS file in memory, started if `run`.
+pub(super) fn load_amsdos(target: &mut dyn CommandTarget, name: &str, bytes: &[u8], run: bool) -> CommandResult {
+    let program = bemu_firmware::amsdos_file::parse(bytes).map_err(|e| failed(format!("{name}: {e}")))?;
+    media::start_program(target, program, run)?;
+    said(format!("{name}: {}", if run { "run" } else { "loaded" }))
+}
+
+/// The text of a listing: up to CP/M's end of a text.
+pub(super) fn listing(data: &[u8]) -> &[u8] {
+    &data[..data.iter().position(|byte| *byte == 0x1a).unwrap_or(data.len())]
+}
+
+/// Open `arg` in the window of its language, if it is a source and this host has the window (a CSL
+/// script is played otherwise).
+fn open_written(target: &mut dyn CommandTarget, arg: &Arg) -> Result<Option<Outcome>, CommandError> {
+    let path = match arg {
+        Arg::Path(path) => path.clone(),
+        Arg::Text(path) => path.into(),
+        Arg::Bytes { name, .. } => name.into(),
+        Arg::Number(_) => return Ok(None),
+    };
+    let extension = path.extension().unwrap_or_default().to_string_lossy().to_ascii_lowercase();
+    let is = |known: &[&str]| known.contains(&extension.as_str());
+    if is(&["txt"]) {
+        let (name, data) = arg.bytes()?;
+        if !is_text(&data) {
+            return Ok(None);
+        }
+        execute(Command::with_arg("autotype-file", Arg::Bytes { name: name.clone(), data: listing(&data).to_vec() })?, target)?;
+        return said(format!("{name}: typed on the CPC keyboard")).map(Some);
+    }
+    let view = match () {
+        () if is(ASSEMBLY) => View::Assembler,
+        () if is(media::PROJECTS) => View::Build,
+        () if is(&["csl"]) => View::Script,
+        () if is(LISTINGS) => View::BasicEditor,
+        () => return Ok(None),
+    };
+    let (name, data) = arg.bytes()?;
+    if !is_text(&data) {
+        return Ok(None);
+    }
+    // without its file, it could not be saved where it is from
+    let there = !matches!(arg, Arg::Bytes { .. })
+        && target.can(&HostRequest::OpenSource { view, file: PathBuf::new(), text: String::new(), line: None });
+    if !there && view == View::BasicEditor {
+        execute(Command::with_arg("basic-put", Arg::Bytes { name, data: listing(&data).to_vec() })?, target)?;
+        return said("the BASIC program is in memory").map(Some);
+    }
+    if !there {
+        return Ok(None);
+    }
+    let arg = Arg::Path(path);
+    media::open_source(target, view, arg).map(Some)
 }
 
 /// Open the file `name` (its `bytes`): see the module.
@@ -180,7 +261,7 @@ fn open_one(target: &mut dyn CommandTarget, name: &str, bytes: Vec<u8>) -> Comma
     let kind = open_media::classify(name, &bytes).map_err(|why| match why {
         Unknown::Page => failed(format!("{name} is a web page, not a file")),
         Unknown::Unrecognised => failed(format!(
-            "{name}: not a disc, a cartridge, a snapshot, a tape, an AMSDOS file or a CSL script"
+            "{name}: not a disc, a cartridge, a snapshot, a tape, an AMSDOS file or a source"
         )),
     })?;
     let with = |id: &'static str, data: Vec<u8>| {
@@ -200,10 +281,8 @@ fn open_one(target: &mut dyn CommandTarget, name: &str, bytes: Vec<u8>) -> Comma
         // by its extension, before (see `open_file`)
         Kind::Song => open_song(target, name, bytes),
         Kind::Amsdos => {
-            let program = bemu_firmware::amsdos_file::parse(&bytes).map_err(|e| failed(format!("{name}: {e}")))?;
             let run = target.settings().is_none_or(|s| s.autorun);
-            media::start_program(target, program, run)?;
-            said(format!("{name}: {}", if run { "run" } else { "loaded" }))
+            load_amsdos(target, name, &bytes, run)
         }
     }
 }
@@ -221,6 +300,105 @@ mod test {
         fn motherboard_mut(&mut self) -> &mut bemu_core::motherboard::Motherboard {
             &mut self.0
         }
+    }
+
+    /// A host with the windows of the sources: what it was asked.
+    #[cfg(all(feature = "assembler", not(target_arch = "wasm32")))]
+    struct Windows(Host, Vec<(View, PathBuf)>);
+
+    #[cfg(all(feature = "assembler", not(target_arch = "wasm32")))]
+    impl CommandTarget for Windows {
+        fn motherboard(&self) -> &bemu_core::motherboard::Motherboard {
+            &self.0 .0
+        }
+        fn motherboard_mut(&mut self) -> &mut bemu_core::motherboard::Motherboard {
+            &mut self.0 .0
+        }
+        fn can(&self, _: &HostRequest) -> bool {
+            true
+        }
+        fn type_text(&mut self, _: &str) -> Result<(), CommandError> {
+            Ok(())
+        }
+        fn request(&mut self, request: HostRequest) -> Result<(), CommandError> {
+            if let HostRequest::OpenSource { view, file, .. } = request {
+                self.1.push((view, file));
+            }
+            Ok(())
+        }
+    }
+
+    /// What it is asked to type.
+    struct Typist(Host, Vec<String>);
+
+    impl CommandTarget for Typist {
+        fn motherboard(&self) -> &bemu_core::motherboard::Motherboard {
+            &self.0 .0
+        }
+        fn motherboard_mut(&mut self) -> &mut bemu_core::motherboard::Motherboard {
+            &mut self.0 .0
+        }
+        fn type_text(&mut self, text: &str) -> Result<(), CommandError> {
+            self.1.push(text.to_owned());
+            Ok(())
+        }
+    }
+
+    /// File > Open file gives a source to its window; what only has its name is not one.
+    #[cfg(all(feature = "assembler", not(target_arch = "wasm32")))]
+    #[test]
+    fn a_source_opens_in_its_window() {
+        let folder = std::env::temp_dir().join(format!("bemu-open-source-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let mut host = Windows(Host(Default::default()), Vec::new());
+        // a program is loaded once BASIC is there
+        while host.0 .0.t_state_counter().value() < 4_000_000 {
+            host.0 .0.execute_next_opcode_no_video();
+        }
+        let mut open = |name: &str, bytes: &[u8]| {
+            let file = folder.join(name);
+            std::fs::write(&file, bytes).unwrap();
+            let result = execute(Command::with_arg("file-open", Arg::Path(file.clone())).unwrap(), &mut host);
+            (result.is_ok(), std::mem::take(&mut host.1).into_iter().map(|(view, at)| (view, at == file)).collect::<Vec<_>>())
+        };
+        assert_eq!(open("a.ASM", b" ret\n"), (true, vec![(View::Assembler, true)]));
+        assert_eq!(open("bndbuild.yml", b"- tgt: a\n"), (true, vec![(View::Build, true)]));
+        assert_eq!(open("a.csl", b"reset\n"), (true, vec![(View::Script, true)]));
+        assert_eq!(open("b.asm", b"\0\x01"), (false, vec![]));
+        // a listing has its window, a CPC's file of the same name is loaded
+        assert_eq!(open("a.bas", b"10 PRINT\r\n\x1a\0"), (true, vec![(View::BasicEditor, true)]));
+        let saved = amsdos_basic(&[0x05, 0, 0x0a, 0, 0, 0, 0]);
+        assert_eq!(open("a.bas", &saved), (true, vec![]));
+        assert_eq!(open("a.txt", &saved), (true, vec![]));
+        assert_eq!(open("a.asm", &saved), (true, vec![]));
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    /// A tokenised program with its AMSDOS header.
+    fn amsdos_basic(program: &[u8]) -> Vec<u8> {
+        let mut file = vec![0; 128];
+        file[1..12].copy_from_slice(b"A       BAS");
+        file[21..23].copy_from_slice(&0x170u16.to_le_bytes());
+        for at in [24, 64] {
+            file[at..at + 2].copy_from_slice(&(program.len() as u16).to_le_bytes());
+        }
+        let sum: u16 = file[..67].iter().map(|byte| u16::from(*byte)).sum();
+        file[67..69].copy_from_slice(&sum.to_le_bytes());
+        file.extend_from_slice(program);
+        file
+    }
+
+    /// A `.txt` is typed, up to its end.
+    #[test]
+    fn a_text_is_typed() {
+        let folder = std::env::temp_dir().join(format!("bemu-open-text-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let file = folder.join("a.txt");
+        std::fs::write(&file, b"PRINT 1\n\x1aPRINT 2\0").unwrap();
+        let mut host = Typist(Host(Default::default()), Vec::new());
+        execute(Command::with_arg("file-open", Arg::Path(file)).unwrap(), &mut host).unwrap();
+        assert_eq!(host.1, ["PRINT 1\n"]);
+        let _ = std::fs::remove_dir_all(&folder);
     }
 
     /// A song's program goes where it says and starts there, from BASIC's prompt.

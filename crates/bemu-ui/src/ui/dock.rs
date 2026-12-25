@@ -311,7 +311,7 @@ impl egui_tiles::Behavior<Pane> for Behavior<'_> {
     fn tab_title_for_pane(&mut self, pane: &Pane) -> egui::WidgetText {
         match pane {
             Pane::Picture => "CPC".into(),
-            Pane::View(key) => key.title().into(),
+            Pane::View(key) => self.windows.title(*key).into(),
             Pane::Unknown => "".into(),
         }
     }

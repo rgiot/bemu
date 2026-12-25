@@ -14,6 +14,7 @@ use bemu_commands::language_server::Language;
 use bemu_commands::commands::{Arg, CommandBus, CommandTarget};
 
 use super::source_editor::{self, SourceEditor};
+use super::tabs::Document;
 use super::widgets::{self, fmt};
 use super::window::{Cx, ViewWindow, VirtualInput};
 
@@ -36,6 +37,7 @@ pub(super) struct AssemblerWindow {
     address: String,
     reset: bool,
     symbols: bool,
+    start: Option<(Option<u16>, Then)>,
     job: Option<(Job, Then)>,
     said: Vec<Said>,
     /// How the last run ended.
@@ -56,6 +58,7 @@ impl Default for AssemblerWindow {
             address: String::new(),
             reset: false,
             symbols: true,
+            start: None,
             job: None,
             said: Vec::new(),
             result: None,
@@ -67,15 +70,6 @@ impl Default for AssemblerWindow {
 }
 
 impl AssemblerWindow {
-    /// The source `text` of `file` in place of this one, at `line`.
-    pub(super) fn set_file(&mut self, file: &Path, text: String, line: Option<usize>) {
-        self.source.set_file(file, text);
-        self.source.go = line;
-        self.said.clear();
-        self.result = None;
-        self.lines = None;
-    }
-
     #[cfg(test)]
     pub(super) fn assemble_now(&mut self, ctx: &egui::Context) {
         self.assemble(ctx, None, Then::Load);
@@ -95,6 +89,19 @@ impl AssemblerWindow {
         match Job::start(source, move || ctx.request_repaint()) {
             Ok(job) => self.job = Some((job, then)),
             Err(e) => self.result = Some(Err(e)),
+        }
+    }
+
+    /// Assemble once the other sources, which this one may include, are written.
+    fn start(&mut self, address: Option<u16>, then: Then) {
+        self.start = Some((address, then));
+        self.source.save_others = true;
+    }
+
+    fn poll(&mut self, bus: &mut CommandBus) {
+        if let Some(outcome) = self.job.as_ref().and_then(|(job, _)| job.poll()) {
+            let (_, then) = self.job.take().expect("a job");
+            self.finished(outcome, then, bus);
         }
     }
 
@@ -184,6 +191,7 @@ impl AssemblerWindow {
 
     fn bar(&mut self, ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut CommandBus) {
         ui.horizontal_wrapped(|ui| {
+            self.source.new_button(ui);
             widgets::command_button(ui, target, bus, "assembler-open", "Open…");
             if ui
                 .add_enabled(self.source.file.is_some() && self.source.changed, egui::Button::new("Save"))
@@ -192,7 +200,7 @@ impl AssemblerWindow {
             {
                 self.source.write();
             }
-            widgets::command_button(ui, target, bus, "assembler-save", "Save as…");
+            self.source.saving |= widgets::command_button(ui, target, bus, "assembler-save", "Save as…").clicked();
             ui.separator();
             egui::ComboBox::from_id_salt("assembler-flavour")
                 .selected_text(&self.flavour)
@@ -215,15 +223,15 @@ impl AssemblerWindow {
             let ready = self.job.is_none() && valid && !self.source.text.trim().is_empty();
             let load = ui
                 .add_enabled(ready, egui::Button::new("Assemble"))
-                .on_hover_text("Assemble the source and put its program in memory");
+                .on_hover_text("Assemble the source and put its program in memory; the other sources changed are written first");
             if load.clicked() {
-                self.assemble(ui.ctx(), address, Then::Load);
+                self.start(address, Then::Load);
             }
             let run = ui.add_enabled(ready, egui::Button::new("Run")).on_hover_text(
                 "Assemble the source, put its program in memory and start it, once the firmware waits for a key",
             );
             if run.clicked() {
-                self.assemble(ui.ctx(), address, Then::Run);
+                self.start(address, Then::Run);
             }
             ui.checkbox(&mut self.reset, "Reset first")
                 .on_hover_text("Reset the machine before Run: a program that never came back is over");
@@ -259,13 +267,22 @@ impl AssemblerWindow {
     }
 }
 
+impl Document for AssemblerWindow {
+    fn hidden(&mut self, bus: &mut CommandBus) {
+        self.poll(bus);
+    }
+}
+
 impl ViewWindow for AssemblerWindow {
     fn ui(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {
         let (target, bus, _) = cx.parts();
-        if let Some(outcome) = self.job.as_ref().and_then(|(job, _)| job.poll()) {
-            let (_, then) = self.job.take().expect("a job");
-            self.finished(outcome, then, bus);
+        if let Some((file, text, line)) = self.source.opened() {
+            self.set_file(&file, text, line);
         }
+        if let Some((address, then)) = self.start.take() {
+            self.assemble(ui.ctx(), address, then);
+        }
+        self.poll(bus);
         self.follow(target);
         self.bar(ui, target, bus);
         self.source.file_row(ui, target, bus);
@@ -278,6 +295,18 @@ impl ViewWindow for AssemblerWindow {
         self.source.checked = self.flavour == "basm";
         ui.allocate_ui(egui::vec2(ui.available_width(), source), |ui| self.source.show(ui, &lit));
         self.output(ui);
+    }
+
+    fn source(&mut self) -> Option<&mut SourceEditor> {
+        Some(&mut self.source)
+    }
+
+    fn set_file(&mut self, file: &Path, text: String, line: Option<usize>) {
+        self.source.set_file(file, text);
+        self.source.go = line;
+        self.said.clear();
+        self.result = None;
+        self.lines = None;
     }
 
     fn file(&mut self, _id: &str, file: &Path) -> Option<Vec<u8>> {

@@ -77,6 +77,30 @@ pub trait ViewWindow: Any {
     fn file(&mut self, _id: &str, _file: &std::path::Path) -> Option<Vec<u8>> {
         None
     }
+    /// The source it has, and gives it another: `text`, of `file`, at a line.
+    #[cfg(all(feature = "assembler", not(target_arch = "wasm32")))]
+    fn source(&mut self) -> Option<&mut super::source_editor::SourceEditor> {
+        None
+    }
+    #[cfg(all(feature = "assembler", not(target_arch = "wasm32")))]
+    fn set_file(&mut self, _file: &std::path::Path, _text: String, _line: Option<usize>) {}
+    /// All those it has.
+    #[cfg(all(feature = "assembler", not(target_arch = "wasm32")))]
+    fn sources(&mut self) -> Vec<&mut super::source_editor::SourceEditor> {
+        self.source().into_iter().collect()
+    }
+    /// Another source is opened: it asks what becomes of the changes it would replace.
+    #[cfg(all(feature = "assembler", not(target_arch = "wasm32")))]
+    fn open_file(&mut self, file: &std::path::Path, text: String, line: Option<usize>) {
+        if !self.source().is_some_and(|source| source.hold(file, &text, line)) {
+            self.set_file(file, text, line);
+        }
+    }
+    /// The part of it that asked to be a window of its own.
+    #[cfg(all(feature = "assembler", not(target_arch = "wasm32")))]
+    fn leaving(&mut self) -> Option<Box<dyn ViewWindow>> {
+        None
+    }
     /// Its settings from a workspace.
     fn load(&mut self, _saved: &serde_json::Value) {}
 }
@@ -241,11 +265,11 @@ pub(crate) fn new_window(view: View, copy: u8) -> Box<dyn ViewWindow> {
         View::Performance => Box::<super::performance::PerformanceWindow>::default(),
         View::Events => Box::<super::events::EventsWindow>::default(),
         #[cfg(all(feature = "assembler", not(target_arch = "wasm32")))]
-        View::Assembler => Box::<super::assembler::AssemblerWindow>::default(),
+        View::Assembler => Box::<super::tabs::Tabs<super::assembler::AssemblerWindow>>::default(),
         #[cfg(all(feature = "assembler", not(target_arch = "wasm32")))]
-        View::Build => Box::<super::build::BuildWindow>::default(),
+        View::Build => Box::<super::tabs::Tabs<super::build::BuildWindow>>::default(),
         #[cfg(all(feature = "assembler", not(target_arch = "wasm32")))]
-        View::Script => Box::<super::script::ScriptWindow>::default(),
+        View::Script => Box::<super::tabs::Tabs<super::script::ScriptWindow>>::default(),
         #[cfg(all(feature = "assembler", not(target_arch = "wasm32")))]
         View::BasicEditor => Box::<super::basic_editor::BasicEditorWindow>::default(),
         View::Disassembly => Box::new(Disassembly {
@@ -303,9 +327,81 @@ pub struct Windows {
     pub links: Vec<Link>,
     pub input: VirtualInput,
     pub messages: VecDeque<Message>,
+    /// The window used last of those a view has several of, by its first one: what a command
+    /// about "the" window is for.
+    used: BTreeMap<ViewKey, ViewKey>,
 }
 
 impl Windows {
+    /// The window of `view` used last (the first, if none was).
+    pub fn used(&self, view: View) -> ViewKey {
+        let first = ViewKey::of(view);
+        self.used.get(&first).copied().unwrap_or(first)
+    }
+
+    pub fn use_now(&mut self, key: ViewKey) {
+        if key.view().info().copies {
+            self.used.insert(ViewKey::of(key.view()), key);
+        }
+    }
+
+    /// The title of the window of `key`: its file's name first, if it has a source of one.
+    pub fn title(&mut self, key: ViewKey) -> String {
+        #[cfg(all(feature = "assembler", not(target_arch = "wasm32")))]
+        if let Some(name) = self.windows.get_mut(&key).and_then(|window| window.source()).and_then(|source| source.name()) {
+            return format!("{name} - {}", key.view().info().title);
+        }
+        key.title()
+    }
+
+    /// Whether the window of `key` has a source with changes that no file has.
+    pub fn unsaved(&mut self, key: ViewKey) -> bool {
+        #[cfg(all(feature = "assembler", not(target_arch = "wasm32")))]
+        if let Some(window) = self.windows.get_mut(&key) {
+            return window.sources().iter().any(|source| source.changed);
+        }
+        let _ = key;
+        false
+    }
+
+    /// The windows made so far of `view`.
+    #[cfg(all(feature = "assembler", not(target_arch = "wasm32")))]
+    pub(super) fn sources(&mut self, view: View) -> impl Iterator<Item = (ViewKey, &mut super::source_editor::SourceEditor)> {
+        self.windows
+            .iter_mut()
+            .filter(move |(key, _)| key.view() == view)
+            .flat_map(|(key, window)| window.sources().into_iter().map(|source| (*key, source)))
+    }
+
+    /// The part of a window of `view` that asked to be a window of its own.
+    #[cfg(all(feature = "assembler", not(target_arch = "wasm32")))]
+    pub(super) fn leaving(&mut self, view: View) -> Option<Box<dyn ViewWindow>> {
+        self.windows.iter_mut().filter(|(key, _)| key.view() == view).find_map(|(_, window)| window.leaving())
+    }
+
+    #[cfg(all(feature = "assembler", not(target_arch = "wasm32")))]
+    pub(super) fn put(&mut self, key: ViewKey, window: Box<dyn ViewWindow>) {
+        self.windows.insert(key, window);
+    }
+
+    /// The sources a source being assembled may include are written first, as asked.
+    #[cfg(all(feature = "assembler", not(target_arch = "wasm32")))]
+    fn save_others(&mut self, view: View) -> bool {
+        if !self.sources(view).any(|(_, source)| source.save_others) {
+            return false;
+        }
+        let kept: Vec<String> = self
+            .sources(view)
+            .filter(|(_, source)| !source.save_others)
+            .filter_map(|(_, source)| (!source.save_now()).then(|| source.name().unwrap_or_default()))
+            .collect();
+        for (_, source) in self.sources(view) {
+            if std::mem::take(&mut source.save_others) && !kept.is_empty() {
+                source.warn(format!("Assembled without the changes of {}: it could not be saved", kept.join(", ")));
+            }
+        }
+        true
+    }
     /// The window of `key`, made when it first opens.
     pub fn get(&mut self, key: ViewKey) -> &mut dyn ViewWindow {
         self.windows
@@ -326,30 +422,16 @@ impl Windows {
 
     /// The Assembler window (made when it first opens).
     #[cfg(all(feature = "assembler", not(target_arch = "wasm32")))]
-    pub(super) fn assembler(&mut self) -> &mut super::assembler::AssemblerWindow {
-        let window: &mut dyn Any = self.get(ViewKey::of(View::Assembler));
-        window.downcast_mut().expect("the Assembler window")
+    pub(super) fn assembler(&mut self, key: ViewKey) -> &mut super::assembler::AssemblerWindow {
+        let window: &mut dyn Any = self.get(key);
+        window.downcast_mut::<super::tabs::Tabs<_>>().expect("the Assembler window").shown()
     }
 
     /// The Build window (made when it first opens).
     #[cfg(all(feature = "assembler", not(target_arch = "wasm32")))]
-    pub(super) fn build(&mut self) -> &mut super::build::BuildWindow {
-        let window: &mut dyn Any = self.get(ViewKey::of(View::Build));
-        window.downcast_mut().expect("the Build window")
-    }
-
-    /// The CSL script window (made when it first opens).
-    #[cfg(all(feature = "assembler", not(target_arch = "wasm32")))]
-    pub(super) fn script(&mut self) -> &mut super::script::ScriptWindow {
-        let window: &mut dyn Any = self.get(ViewKey::of(View::Script));
-        window.downcast_mut().expect("the CSL script window")
-    }
-
-    /// The BASIC program window (made when it first opens).
-    #[cfg(all(feature = "assembler", not(target_arch = "wasm32")))]
-    pub(super) fn basic_editor(&mut self) -> &mut super::basic_editor::BasicEditorWindow {
-        let window: &mut dyn Any = self.get(ViewKey::of(View::BasicEditor));
-        window.downcast_mut().expect("the BASIC program window")
+    pub(super) fn build(&mut self, key: ViewKey) -> &mut super::build::BuildWindow {
+        let window: &mut dyn Any = self.get(key);
+        window.downcast_mut::<super::tabs::Tabs<_>>().expect("the Build window").shown()
     }
 
     /// The BASIC window (made when it first opens).
@@ -423,7 +505,18 @@ impl Windows {
             input: &mut self.input,
             messages: &self.messages,
         };
+        let queued = cx.bus.queued();
         window.ui(ui, &mut cx);
+        // a click in it, or a key that asked something of it
+        let queued = cx.bus.queued() > queued;
+        let clicked = ui.ui_contains_pointer() && ui.input(|i| i.pointer.any_released());
+        if clicked || queued && ui.input(|i| !i.events.is_empty()) {
+            self.use_now(key);
+        }
+        #[cfg(all(feature = "assembler", not(target_arch = "wasm32")))]
+        if self.save_others(key.view()) {
+            ui.ctx().request_repaint();
+        }
     }
 
     /// The window of `key` inside the main one (the web page; the preferences...): as large
@@ -440,10 +533,9 @@ impl Windows {
         if info.title.is_empty() {
             return false;
         }
-        let title = key.title();
-        let mut window = egui::Window::new(title.as_str())
+        let mut window = egui::Window::new(self.title(key))
             // (the one `Gui` brings to the front, and knows the place of)
-            .id(egui::Id::unique(title.as_str()))
+            .id(egui::Id::unique(key.title()))
             .open(open)
             .resizable(info.resizable.is_some());
         if let Some([width, height]) = info.resizable {

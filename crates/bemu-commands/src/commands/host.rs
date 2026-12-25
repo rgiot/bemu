@@ -792,7 +792,7 @@ impl View {
             View::Asic => I::debugger("view-asic", "ASIC (CPC+)"),
             View::Screen => I::debugger("view-screen", "Screen memory").resizable(700.0, 640.0),
             View::Compare => I::debugger("view-compare", "Compare states").resizable(760.0, 600.0),
-            View::Build => I::debugger("view-build", "Build").resizable(760.0, 620.0),
+            View::Build => I::debugger("view-build", "Build").copies().resizable(760.0, 620.0),
             View::Profile => I::debugger("view-profile", "Access map and profile").resizable(760.0, 660.0),
             View::Events => I::debugger("view-events", "Events").resizable(960.0, 460.0),
             View::Pokes => I::debugger("view-pokes", "Pokes").resizable(520.0, 520.0),
@@ -806,8 +806,8 @@ impl View {
             View::Performance => I::debugger("view-performance", "Performance").resizable(520.0, 420.0),
             View::Find => I::debugger("view-find", "Find and blocks").resizable(760.0, 520.0),
             View::BasicEditor => I::debugger("view-basic-editor", "BASIC program").resizable(640.0, 560.0),
-            View::Script => I::debugger("view-csl-script", "CSL script").resizable(640.0, 560.0),
-            View::Assembler => I::debugger("view-assembler", "Assembler").resizable(760.0, 620.0),
+            View::Script => I::debugger("view-csl-script", "CSL script").copies().resizable(640.0, 560.0),
+            View::Assembler => I::debugger("view-assembler", "Assembler").copies().resizable(760.0, 620.0),
             View::Palette => I::debugger("palette-open", "").not_debugger(),
             View::Preferences => I::debugger("preferences-open", "Preferences").not_debugger(),
             View::Shortcuts => I::debugger("help-shortcuts", "Keyboard shortcuts")
@@ -932,7 +932,8 @@ pub enum HostRequest {
         name: String,
         sna: Vec<u8>,
     },
-    /// Open a source (the text of a file) in `view`: the Assembler, Build or CSL script window.
+    /// Open a source (the text of a file) in `view`: the Assembler, Build, CSL script or BASIC
+    /// program window (this one puts it in memory).
     OpenSource { view: View, file: PathBuf, text: String, line: Option<usize> },
     /// Build that target in the Build window (empty: the one chosen there), and open what it makes.
     Build { target: String, open: bool },

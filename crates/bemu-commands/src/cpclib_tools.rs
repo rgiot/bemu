@@ -145,14 +145,15 @@ struct Asset {
 fn asset(release: &serde_json::Value, tool: Tool, os: &str, arch: &str) -> Result<Asset, String> {
     let name = tool.name();
     let none = || format!("cpclib's release has no {name} for {os} on {arch}");
-    // on macOS, an ARM machine runs the Intel ones
-    if arch != "x86_64" && !(os == "macos" && arch == "aarch64") {
-        return Err(none());
-    }
-    let (own, entry) = match os {
-        "windows" => (format!("{name}.exe"), format!("extension/bin/windows/{name}.exe")),
-        "macos" => (format!("{name}-macos"), format!("extension/bin/macos/{name}")),
-        "linux" => (name.to_owned(), format!("extension/bin/linux/{name}")),
+    let (own, entry) = match (os, arch) {
+        ("windows", "x86_64") => (format!("{name}.exe"), format!("extension/bin/windows/{name}.exe")),
+        ("windows", "aarch64") => {
+            (format!("{name}-windows-aarch64.exe"), format!("extension/bin/windows-arm64/{name}.exe"))
+        }
+        // one file for both processors
+        ("macos", "x86_64" | "aarch64") => (format!("{name}-macos"), format!("extension/bin/macos/{name}")),
+        ("linux", "x86_64") => (name.to_owned(), format!("extension/bin/linux/{name}")),
+        ("linux", "aarch64") => (format!("{name}-linux-aarch64"), format!("extension/bin/linux-arm64/{name}")),
         _ => return Err(none()),
     };
     let find = |file: &str, entry: Option<String>| {
@@ -290,7 +291,15 @@ mod test {
 
     #[test]
     fn each_system_has_its_file() {
-        let release = release(&["bndbuild", "bndbuild.exe", "cpclib-lsp.exe", EXTENSION]);
+        let release = release(&[
+            "bndbuild",
+            "bndbuild.exe",
+            "bndbuild-linux-aarch64",
+            "bndbuild-windows-aarch64.exe",
+            "cpclib-lsp.exe",
+            "cpclib-lsp-windows-aarch64.exe",
+            EXTENSION,
+        ]);
         let of = |tool, os, arch| {
             asset(&release, tool, os, arch).map(|asset| (asset.url.replace("https://x/", ""), asset.entry))
         };
@@ -302,7 +311,11 @@ mod test {
         assert_eq!(of(Tool::Lsp, "linux", "x86_64"), packed("extension/bin/linux/cpclib-lsp"));
         assert_eq!(of(Tool::Lsp, "macos", "aarch64"), packed("extension/bin/macos/cpclib-lsp"));
         assert!(of(Tool::Bndbuild, "macos", "aarch64").is_err());
-        assert!(of(Tool::Lsp, "linux", "aarch64").is_err());
+        assert_eq!(of(Tool::Bndbuild, "linux", "aarch64"), own("bndbuild-linux-aarch64"));
+        assert_eq!(of(Tool::Bndbuild, "windows", "aarch64"), own("bndbuild-windows-aarch64.exe"));
+        assert_eq!(of(Tool::Lsp, "windows", "aarch64"), own("cpclib-lsp-windows-aarch64.exe"));
+        assert_eq!(of(Tool::Lsp, "linux", "aarch64"), packed("extension/bin/linux-arm64/cpclib-lsp"));
+        assert!(of(Tool::Lsp, "linux", "arm").is_err());
     }
 
     #[test]
@@ -337,6 +350,16 @@ mod test {
     #[test]
     #[ignore = "downloads cpclib-lsp and bndbuild"]
     fn the_release_has_the_tools() {
+        let release = ureq::get(RELEASE).call().unwrap().into_reader();
+        let release: serde_json::Value = serde_json::from_reader(release).unwrap();
+        for os in ["linux", "macos", "windows"] {
+            for arch in ["x86_64", "aarch64"] {
+                for tool in [Tool::Lsp, Tool::Bndbuild] {
+                    let found = asset(&release, tool, os, arch).unwrap();
+                    assert_eq!(found.entry, None, "{}", found.url);
+                }
+            }
+        }
         let folder = std::env::temp_dir().join(format!("bemu-release-test-{}", std::process::id()));
         for tool in [Tool::Lsp, Tool::Bndbuild] {
             // a release this machine is too old for says so, and is not downloaded twice
