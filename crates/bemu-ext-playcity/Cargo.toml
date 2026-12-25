@@ -1,7 +1,7 @@
 # The PlayCity: two more AY chips and a Z80 CTC, on the expansion port.
 [package]
 name = "bemu-ext-playcity"
-version = "0.1.0"
+version.workspace = true
 edition = "2021"
 license = "MIT OR Apache-2.0"
 publish = false

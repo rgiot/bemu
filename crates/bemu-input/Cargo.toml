@@ -2,7 +2,7 @@
 # into the matrix) and the devices of the joystick port (a mouse, a light gun).
 [package]
 name = "bemu-input"
-version = "0.1.0"
+version.workspace = true
 edition = "2021"
 license = "MIT OR Apache-2.0"
 

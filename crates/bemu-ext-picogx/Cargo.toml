@@ -1,7 +1,7 @@
 # The PicoGX: a CPC+ cartridge filled from a micro SD card by its Raspberry Pi Pico.
 [package]
 name = "bemu-ext-picogx"
-version = "0.1.0"
+version.workspace = true
 edition = "2021"
 license = "MIT OR Apache-2.0"
 publish = false

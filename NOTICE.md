@@ -19,7 +19,7 @@ the GPL-3.0 accepts.
 Their corresponding source is:
 - this repository, at the release's tag;
 - [cpcsdk/rust.cpclib](https://github.com/cpcsdk/rust.cpclib) at the commit the release was built
-  from;
+  from: `SOURCE.txt`, in each archive, and the release's page name it;
 - the crates at the versions of `Cargo.lock`, `bemu-web/Cargo.lock`, `bemu-droid/rust/Cargo.lock` and `crates/bemu-libretro/Cargo.lock`.
 
 The web package does not contain HxC: it is MIT / Apache-2.0 plus the third-party components it
@@ -41,11 +41,13 @@ checks that it is up to date.
 ### The ROMs in `roms/`
 
 They are embedded in the executable (`inner://NAME`, `--list-roms`) so that one file runs
-everything. Each is distributed unmodified and stays its authors' property, under its own terms.
+everything. Each stays its authors' property, under its own terms, and is distributed unmodified, except the
+CPC+ system cartridges, five bytes of which start BASIC without their menu.
 
 | Files | What | Whose |
 |---|---|---|
-| `os464`, `os664`, `os6128`, `os6128_azerty`, `basic464`, `basic664`, `basic6128`, `basic6128_azerty`, `amsdos` | The CPC's firmware, BASIC and AMSDOS | Amstrad and Locomotive Software. Amstrad has allowed their distribution with emulators that are not charged for, keeping its copyright. |
+| `os464`, `os664`, `os6128`, `basic464`, `basic664`, `basic6128`, `amsdos`; French: `os464_fr`, `basic464_fr`, `os6128_azerty`, `basic6128_azerty`; Spanish: `os6128_es`, `basic6128_es`; Danish: `os6128_dk` | The CPC's firmware, BASIC and AMSDOS | Amstrad and Locomotive Software. Amstrad has allowed their distribution with emulators that are not charged for, keeping its copyright. |
+| `plus_basic_uk.cpr`, `plus_basic_fr.cpr`, `plus_basic_es.cpr` | The system cartridge of the 464+ and 6128+ (English, French, Spanish): firmware, BASIC, AMSDOS, and the game Burnin' Rubber. bemu's change starts BASIC at once. `plus_system_*.cpr` are the originals, in this repository only | Amstrad and Locomotive Software, as above; Burnin' Rubber is Ocean Software's. |
 | `m4rom` | The M4 board's ROM, v2.0.8 | Duke (M4Duke); its source is published at <https://github.com/M4Duke/m4rom>. |
 | `unidos`, `unidos-nova`, `unidos-albireo`, `unidos-m4`, `unitools` | UniDOS 1.51, its nodes, UniTools | Futurs' |
 | `orgams`, `orgext`, `monogams`, `bricbrac`, `orgass` | The Orgams assembler and its ROMs | The Orgams authors |

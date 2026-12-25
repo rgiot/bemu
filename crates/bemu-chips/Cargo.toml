@@ -3,7 +3,7 @@
 # keyboard and the joysticks are in bemu-input).
 [package]
 name = "bemu-chips"
-version = "0.1.0"
+version.workspace = true
 edition = "2021"
 license = "MIT OR Apache-2.0"
 publish = false

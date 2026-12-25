@@ -1,6 +1,6 @@
 [package]
 name = "bemu"
-version = "0.1.1"
+version.workspace = true
 authors = ["Romain Giot <giot.romain@gmail.com>"]
 edition = "2021"
 license = "MIT OR Apache-2.0"
@@ -13,6 +13,10 @@ license = "MIT OR Apache-2.0"
 members = ["crates/bemu-*"]
 # the frontends: their own lockfiles and targets
 exclude = ["bemu-web", "bemu-droid", "crates/bemu-libretro"]
+
+# every crate's version. tools/version.py changes it, here and in the frontends
+[workspace.package]
+version = "1.0.0-rc1"
 
 # The emulator's program: its terminal monitor and debug server need the debugger (a build of the
 # library alone, Android's or libretro's, goes without).
