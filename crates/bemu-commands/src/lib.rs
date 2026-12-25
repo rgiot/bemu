@@ -16,8 +16,10 @@ pub mod webp;
 pub mod sound_export;
 pub mod shakerland;
 pub mod session_store;
-#[cfg(any(feature = "os-symbos", feature = "os-futureos", feature = "os-impdos"))]
+#[cfg(any(feature = "os-symbos", feature = "os-futureos", feature = "os-impdos", feature = "drive-sounds"))]
 mod downloads;
+#[cfg(feature = "drive-sounds")]
+pub mod drive_sound;
 #[cfg(feature = "os-impdos")]
 pub mod impdos;
 #[cfg(feature = "os-futureos")]

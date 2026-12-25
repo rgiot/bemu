@@ -682,6 +682,8 @@ fn main() {
             (args.hhold, args.vhold),
             args.record_live,
             args.show_keys,
+            #[cfg(feature = "drive-sounds")]
+            args.drive_sounds,
         ),
         None => {
             let mut handle = |_motherboard: &mut bemu::motherboard::Motherboard| false;
@@ -1223,7 +1225,16 @@ fn run_recording(
     holds: (i8, i8),
     live: bool,
     show_keys: bool,
+    #[cfg(feature = "drive-sounds")] drive_sounds: bool,
 ) {
+    #[cfg(feature = "drive-sounds")]
+    let mut drive = drive_sounds.then(|| match bemu::drive_sound::Recording::kept() {
+        Ok(recording) => bemu::drive_sound::DriveSound::new(recording),
+        Err(e) => {
+            eprintln!("--drive-sounds: {e}");
+            std::process::exit(1)
+        }
+    });
     let mut keys = show_keys.then(KeysShown::default);
     motherboard.set_audio_output(Some(RECORD_AUDIO()));
     let mut recorder = start_recorder(
@@ -1243,8 +1254,13 @@ fn run_recording(
         if let Some(mut frame) = frame {
             draw_keys(&mut keys, motherboard, &mut frame);
             filter.render(&frame, &mut buffer);
-            let samples = motherboard.take_audio_samples();
+            #[cfg_attr(not(feature = "drive-sounds"), allow(unused_mut))]
+            let mut samples = motherboard.take_audio_samples();
             export_samples(motherboard, &samples);
+            #[cfg(feature = "drive-sounds")]
+            if let (Some(drive), Some(config)) = (&mut drive, motherboard.psg().audio_config()) {
+                drive.mix(motherboard.fdc_mut(), &mut samples, if config.stereo { 2 } else { 1 }, config.sample_rate);
+            }
             let recorded = recorder
                 .samples(&samples)
                 .and_then(|()| recorder.frame(&buffer));
