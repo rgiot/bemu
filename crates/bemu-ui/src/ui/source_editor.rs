@@ -932,7 +932,8 @@ mod test {
             editor.go = Some(text.split('\n').count());
             let mut typist = Self { ctx: egui::Context::default(), editor, time: 0.0 };
             typist.frame(Vec::new());
-            typist.key(egui::Key::End, egui::Modifiers::CTRL);
+            // (`go` is at the last line; Ctrl+End does nothing in egui on a Mac)
+            typist.key(egui::Key::End, egui::Modifiers::NONE);
             typist
         }
 
