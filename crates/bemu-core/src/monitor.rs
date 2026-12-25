@@ -711,6 +711,19 @@ impl<M: MonitorModel, F: FullFrame> crate::video_out::VideoOut for MonitorOf<M, 
     fn shortcut_run(&mut self, permit: Shortcuts, levels: RgbLevels, ticks: usize, sync: Sync) {
         self.shortcut_receive_run(permit, levels, ticks, sync);
     }
+
+    // SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline(always)]
+    fn shortcut_frame_may_end(&self, _permit: Shortcuts, ticks: usize, sync: Sync) -> bool {
+        // (the frame oscillator's pulse long enough; those of a pulse just over are a row at
+        // most)
+        let pulse = sync.hsync != sync.vsync || ticks <= 16;
+        let on_a_vsync =
+            pulse && !self.vsync_seen && self.vsync_level + ticks > MONITOR_MIN_VSYNC_TICKS;
+        // (or none came: see where `receive_impl` sets the line)
+        let line_starts = self.now + ticks as u64 - self.frame_t0 + MONITOR_ROW_PHASE_TICKS;
+        on_a_vsync || line_starts >= (self.frame_lines * RASTER_LINE_LENGTH) as u64
+    }
 }
 
 impl<M: MonitorModel, F: FullFrame> MonitorOf<M, F> {

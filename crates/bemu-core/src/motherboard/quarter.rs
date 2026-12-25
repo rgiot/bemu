@@ -271,6 +271,13 @@ impl<V: VideoChips> Board<V> {
                     break;
                 }
             }
+            // (a run stops on the instruction its frame ends in: none is left among the ticks
+            // whose picture waits)
+            let waiting = usize::from(self.shortcut_lazy.pixels) + 4 * usize::from(flow.quarters);
+            if out.shortcut_frame_may_end(permit, waiting, self.video.sync()) {
+                self.shortcut_chips_catch_up(permit, &mut flow, out);
+                self.shortcut_row_out(permit, out);
+            }
             if ended(self, out) {
                 break;
             }

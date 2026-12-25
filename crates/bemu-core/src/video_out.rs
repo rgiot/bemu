@@ -33,6 +33,16 @@ pub trait VideoOut: sealed::Sealed {
             self.tick((levels, sync));
         }
     }
+
+    /// Whether the next `ticks` ticks, not given yet, may end a frame, the last ones with `sync`:
+    /// they are given at the end of the instruction then, for a run to stop where it does on
+    /// the ticks.
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline(always)]
+    fn shortcut_frame_may_end(&self, _permit: Shortcuts, _ticks: usize, _sync: Sync) -> bool {
+        false
+    }
 }
 
 pub(crate) mod sealed {
