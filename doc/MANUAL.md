@@ -490,8 +490,7 @@ Enter types the one chosen, Escape closes the list; once a word is whole, Enter 
 The listing of the BASIC window has its colours too; the instructions of the Disassembly and History
 windows have theirs without it.
 Tools > cpclib's tools > Download when needed turns this off, for cpclib-lsp and bndbuild; "Download
-now" does it at once. The release has them for Windows, Linux and macOS (cpclib-lsp only), not for
-Linux on ARM.
+now" does it at once. The release has them for Windows, Linux and macOS, on x86-64 and ARM64.
 
 The Build window (Code > Build, desktop only) has a bndbuild project
 (`bndbuild.yml`, `*.bnd`, `*.build`): its text, with cpclib-lsp's colours and errors as in the
