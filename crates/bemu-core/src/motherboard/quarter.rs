@@ -449,13 +449,7 @@ impl<V: VideoChips> Board<V> {
                 if was_steady && !shown_early {
                     self.shortcut_lazy.pixels += 2;
                 }
-                self.shortcut_ga_catch_up(permit, out);
-                self.fdc.set_pin(FdcPin::CLK, false);
-                self.fdc_acts();
-                self.shortcut_wire_clocks_to_z80(permit, int_n_before);
-                self.shortcut_lazy = Lazy { wires: true, ga: true, crtc_done: true, ..Lazy::default() };
-                out.tick(self.tick_at::<Shortcuts, 2>(permit));
-                out.tick(self.tick_at::<Shortcuts, 3>(permit));
+                self.shortcut_quarter_ends_whole(permit, int_n_before, out);
                 *calm = self.shortcut_board_is_calm(permit);
                 *steady = false;
                 return inside;
@@ -512,6 +506,23 @@ impl<V: VideoChips> Board<V> {
             self.shortcut_ga_catch_up(permit, out);
         }
         inside
+    }
+
+    /// The end of a quiet quarter whose character started a sync: what was left to do, then the
+    /// two ticks left as the ticks do them, the CRTC's part of the first being done.
+    ///
+    /// A function of its own, as [`Self::shortcut_whole_quarter`].
+    ///
+    /// SHORTCUT: only at the precision of a NOP (see `shortcut_permit`), never on the ticks.
+    #[inline(never)]
+    fn shortcut_quarter_ends_whole<O: VideoOut>(&mut self, permit: Shortcuts, int_n_before: bool, out: &mut O) {
+        self.shortcut_ga_catch_up(permit, out);
+        self.fdc.set_pin(FdcPin::CLK, false);
+        self.fdc_acts();
+        self.shortcut_wire_clocks_to_z80(permit, int_n_before);
+        self.shortcut_lazy = Lazy { wires: true, ga: true, crtc_done: true, ..Lazy::default() };
+        out.tick(self.tick_at::<Shortcuts, 2>(permit));
+        out.tick(self.tick_at::<Shortcuts, 3>(permit));
     }
 
     /// The memory cycle the Z80's T-state left on its pins, served as the ticks of the quarter
@@ -622,15 +633,28 @@ impl<V: VideoChips> Board<V> {
             self.quiet_quarters_run += 1;
             return self.shortcut_quiet_quarter(permit, calm, steady, out);
         }
+        *steady = false;
+        let inside = self.shortcut_whole_quarter(permit, out);
+        *calm = self.shortcut_board_is_calm(permit);
+        inside
+    }
+
+    /// A quarter that is not quiet, its four ticks one by one. True when the T-state left the
+    /// Z80 inside an instruction.
+    ///
+    /// A function of its own: a quarter in ten or twenty, but five times the code of the quiet
+    /// ones. Beside them in one function, it cost them their registers.
+    ///
+    /// SHORTCUT: only at the precision of a NOP (see `shortcut_permit`), never on the ticks.
+    #[inline(never)]
+    fn shortcut_whole_quarter<O: VideoOut>(&mut self, permit: Shortcuts, out: &mut O) -> bool {
         // (what the quiet quarters before this one left to do, first)
         self.shortcut_catch_up(permit, out);
-        *steady = false;
         out.tick(self.tick_at::<Shortcuts, 0>(permit));
         let inside = !self.cpu.at_instruction_start();
         out.tick(self.tick_at::<Shortcuts, 1>(permit));
         out.tick(self.tick_at::<Shortcuts, 2>(permit));
         out.tick(self.tick_at::<Shortcuts, 3>(permit));
-        *calm = self.shortcut_board_is_calm(permit);
         inside
     }
 
