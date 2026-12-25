@@ -101,6 +101,16 @@ impl Progress {
     }
 }
 
+/// The lines of `rule` in the project `text`, with those of its last key's list, which cpclib-lsp
+/// leaves out.
+fn whole(text: &str, rule: &Rule) -> std::ops::RangeInclusive<usize> {
+    let indent = |line: &str| line.len() - line.trim_start().len();
+    let lines: Vec<&str> = text.lines().collect();
+    let under = lines.get(rule.first - 1).map_or(0, |line| indent(line));
+    let more = lines.iter().skip(rule.last).take_while(|line| !line.trim().is_empty() && indent(line) > under);
+    rule.first..=rule.last + more.count()
+}
+
 /// The lines, from 1, of the rule of the project `text` that makes `target`, read without the
 /// language server (none: its name is made by the template).
 fn rule_lines(text: &str, target: &str) -> Option<std::ops::RangeInclusive<usize>> {
@@ -327,7 +337,7 @@ impl ViewWindow for BuildWindow {
         }
         let rule = |target: &String| {
             let known: Vec<_> =
-                self.rules.iter().filter(|rule| rule.target == *target).map(|rule| rule.first..=rule.last).collect();
+                self.rules.iter().filter(|rule| rule.target == *target).map(|rule| whole(&self.built, rule)).collect();
             let read = if known.is_empty() { rule_lines(&self.built, target) } else { None };
             let lines = known.into_iter().chain(read).flatten();
             lines.filter_map(|line| source_editor::moved(&self.built, &self.source.text, line)).collect::<Vec<_>>()
@@ -386,6 +396,14 @@ mod test {
         assert_eq!(rule_lines(PROJECT, "a.sym"), Some(6..=7));
         assert_eq!(rule_lines(PROJECT, "b.bin"), Some(9..=12));
         assert_eq!(rule_lines(PROJECT, "a.asm"), None);
+    }
+
+    #[test]
+    fn a_rule_has_its_list_of_commands() {
+        let text = "- tgt: a{{n}}\n  cmd:\n    - one\n    - two\n{% endfor %}\n- tgt: b\n  cmd: c\n";
+        let rule = |first, last| Rule { target: String::new(), first, last };
+        assert_eq!(whole(text, &rule(1, 2)), 1..=4);
+        assert_eq!(whole(text, &rule(6, 7)), 6..=7);
     }
 
     /// Rules are built side by side.
