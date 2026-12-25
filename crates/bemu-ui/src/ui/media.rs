@@ -10,8 +10,8 @@ use super::widgets::{self, fmt};
 use super::window::{Cx, ViewWindow};
 
 const DISCS: &[&str] = &["dsk", "hfe", "zip", "7z", "rar", "gz"];
-const TAPES: &[&str] = &["cdt", "tzx"];
-const OTHERS: &[&str] = &["sna", "cpr", "csl", "bas", "bin", "ym"];
+const TAPES: &[&str] = bemu_media::tape::EXTENSIONS;
+const OTHERS: &[&str] = &["sna", "cpr", "xpr", "csl", "bas", "bin", "ym"];
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct Entry {

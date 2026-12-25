@@ -308,7 +308,7 @@ class MainActivity : ComponentActivity(), Controls {
         thread(name = "bemu-load") {
             val name = displayName(uri)
             // (a content URI's last segment is an opaque "msf:1234", not the name)
-            if (name.lowercase().endsWith(".cpr")) runOnUiThread { cartridgeLoaded = true }
+            if (isCartridge(name)) runOnUiThread { cartridgeLoaded = true }
             val answer = try {
                 val bytes = contentResolver.openInputStream(uri)?.use(::readAtMost)
                 if (bytes == null) {
@@ -362,11 +362,13 @@ class MainActivity : ComponentActivity(), Controls {
         return uri.lastPathSegment?.substringAfterLast('/') ?: "file"
     }
 
+    private fun isCartridge(name: String) = name.lowercase().let { it.endsWith(".cpr") || it.endsWith(".xpr") }
+
     /** The compatible extensions the Open dialog offers. */
     private fun isCompatible(name: String): Boolean {
         val l = name.lowercase()
-        return l.endsWith(".dsk") || l.endsWith(".zip") || l.endsWith(".sna") || l.endsWith(".cpr") ||
-            l.endsWith(".cdt") || l.endsWith(".tzx") || l.endsWith(".hfe") || l.endsWith(".7z") ||
+        return l.endsWith(".dsk") || l.endsWith(".zip") || l.endsWith(".sna") || l.endsWith(".cpr") || l.endsWith(".xpr") ||
+            l.endsWith(".cdt") || l.endsWith(".tzx") || l.endsWith(".wav") || l.endsWith(".voc") || l.endsWith(".hfe") || l.endsWith(".7z") ||
             l.endsWith(".rar") || l.endsWith(".gz") || l.endsWith(".tgz") || l.endsWith(".ym")
     }
 
@@ -500,7 +502,7 @@ class MainActivity : ComponentActivity(), Controls {
     private fun loadDownloaded(name: String, bytes: ByteArray): String {
         val answer = Native.load(handle, name, bytes)
         Log.i("bemu", "load $name: $answer")
-        if (answer.startsWith("ok:") && name.lowercase().endsWith(".cpr")) cartridgeLoaded = true
+        if (answer.startsWith("ok:") && isCartridge(name)) cartridgeLoaded = true
         return answer
     }
 

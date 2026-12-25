@@ -19,7 +19,7 @@ bemu-droid/
 
 ## What it does
 
-- **Opens discs, tapes, cartridges and snapshots**: `.dsk`, `.hfe`, `.cdt`/`.tzx`, `.cpr` and `.sna`, plus zip, 7z
+- **Opens discs, tapes, cartridges and snapshots**: `.dsk`, `.hfe`, `.cdt`/`.tzx`/`.wav`/`.voc`, `.cpr` and `.sna`, plus zip, 7z
   and tar.gz archives that hold them. You can open them with the Open button, with "Open with" from a file
   manager, or by sharing from another app. A cartridge switches the machine to a 6128+.
 - **Autorun** (on by default). Once the machine has booted, the medium starts by itself, as you would start it:

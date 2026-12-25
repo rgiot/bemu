@@ -492,6 +492,8 @@ impl Window {
 
     /// The machine of a script that ends goes on as the window's.
     fn adopt(&mut self, mut runner: CslRunner, core: &mut Core) {
+        // (the machine it takes the place of may have stopped with its drive's motor on)
+        core.motherboard.save_modified_discs();
         *core.motherboard = bemu::frame::end_script(&mut runner);
         self.monitor = window_monitor(self.exact_monitor, &core.settings);
     }
@@ -866,6 +868,11 @@ fn settings_of(args: &Args, sound: bool) -> HostSettings {
     devices.c4cpc = args.c4cpc.as_ref().map(PathBuf::from);
     devices.c4cpc_switches = args.c4cpc_switches;
     devices.picogx = args.picogx.as_ref().map(PathBuf::from);
+    devices.gotek = [&args.gotek, &args.gotek_b].map(|key| key.as_ref().map(PathBuf::from));
+    devices.xmem = args.xmem.as_ref().map(PathBuf::from);
+    let switch = |name: &str| args.xmem_switches.iter().any(|switch| switch == name);
+    (devices.xmem_boot, devices.xmem_free, devices.xmem_hidden) = (switch("boot"), switch("free"), switch("hidden"));
+    devices.xmass = args.xmass.as_ref().map(PathBuf::from);
     devices.nova = args.nova.as_ref().map(PathBuf::from);
     devices.dmp2000_prefix = args.dmp2000.clone();
     devices.booster_uart = args.booster_uart.clone();
@@ -1074,8 +1081,14 @@ pub fn run_window(
         let mut input = window.window.poll_input();
         if window.window.pointer_captured() != pointer_captured {
             pointer_captured = !pointer_captured;
+            #[cfg(feature = "gui")]
+            if let Some(gui) = &mut window.gui {
+                gui.set_pointer_captured(pointer_captured);
+            }
             if pointer_captured {
                 window.notify("mouse: captured for the CPC's mouse, Ctrl+Alt gives it back".into(), false);
+            } else {
+                window.notify("mouse: given back; a click on the CPC's screen captures it again".into(), false);
             }
         }
         let keyboard_taken = window.interface(&core, &mut bus);
@@ -1214,6 +1227,10 @@ pub fn run_window(
 
         core.debugger
             .poll_with(core.motherboard, Some(&*window.monitor));
+        bemu::commands::forget_changed_discs(&mut core);
+        for notice in core.motherboard.take_notices() {
+            window.notify(notice, true);
+        }
         // Debug > Step back: the machine run again from its checkpoint, drawn on the monitor
         bemu::frame::step_back(&mut core.debugger, core.motherboard, &mut *window.monitor);
         // the screen as it was at the time gone to: the replay's last whole frame, not the one

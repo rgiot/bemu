@@ -1,0 +1,14 @@
+# A Gotek with the HxC firmware in place of a disc drive, its USB key a folder of the host's or a FAT image.
+[package]
+name = "bemu-ext-gotek"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[dependencies]
+bemu-chips = { path = "../bemu-chips" }
+bemu-media = { path = "../bemu-media" }
+
+[dev-dependencies]
+fatfs = { version = "0.3.6", default-features = false, features = ["std", "alloc"] }

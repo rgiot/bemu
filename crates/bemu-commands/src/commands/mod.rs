@@ -26,7 +26,13 @@ mod host;
 pub mod palette;
 mod shortcuts;
 
-pub use execute::{state, MACHINE_RAM_SIZES};
+#[cfg(all(feature = "os-symbos", feature = "ext-m4", feature = "ext-albireo", feature = "ext-xmem"))]
+pub use execute::symbos_set_up;
+#[cfg(all(feature = "os-futureos", feature = "ext-m4", feature = "ext-albireo", feature = "ext-nova"))]
+pub use execute::futureos_set_up;
+#[cfg(all(feature = "os-impdos", feature = "ext-m4", feature = "ext-albireo", feature = "ext-xmem"))]
+pub use execute::impdos_set_up;
+pub use execute::{forget_changed_discs, state, MACHINE_RAM_SIZES};
 pub use host::{
     Arrange, DeviceFiles, FrameTime, FrameTimes, HostRequest, HostSettings, MediaPaths, Recording, RestoreMode, Speed, Theme, TypingDelays, View,
     DEFAULT_DEBUG_PORT, RECENT_DISCS,
@@ -143,8 +149,8 @@ pub fn file_picker(id: &str) -> Option<&'static [&'static str]> {
     Some(match id {
         "drive-a-select-disc" | "drive-a-insert-no-autorun" | "drive-b-select-disc" | "tools-disc-catalog" => DISCS,
         "tools-disc-convert" => &["dsk", "hfe"],
-        "tape-insert" => &["cdt", "tzx"],
-        "albireo-select-path" => &["img", "ima", "bin", "fat"],
+        "tape-insert" => bemu_media::tape::EXTENSIONS,
+        "albireo-select-path" | "drive-a-gotek-image" | "drive-b-gotek-image" => &["img", "ima", "bin", "fat"],
         "snapshot-load" | "compare-file-a" | "compare-file-b" => &["sna"],
         // any file: the header tells whether it is one
         "load-file" | "run-file" | "program-put" | "program-start" | "memory-block-load" | "assembler-language-server" | "file-open" | "drive-a-import-file" | "drive-b-import-file" => &[],
@@ -161,7 +167,7 @@ pub fn file_picker(id: &str) -> Option<&'static [&'static str]> {
         "printer-select-rom" | "m4-select-rom" => ROMS,
         "willy-s2p-select-soundfont" => &["sf2"],
         "autotype-file" | "basic-load" | "basic-put" => &["txt", "bas", "asc"],
-        "cartridge-insert" => &["cpr", "zip"],
+        "cartridge-insert" => &["cpr", "xpr", "zip"],
         _ => return None,
     })
 }
@@ -792,7 +798,10 @@ mod tests {
         let stops: Vec<&str> = COMMANDS.iter().filter_map(|spec| spec.stop_id).collect();
         // a command of the specification this build leaves out (its feature off) keeps its arm
         let specification = include_str!("../../../../doc/menu-ui.csv");
-        let specified = |id: &str| specification.contains(&format!(",{id},"));
+        // (an action of a drive is named without its drive)
+        let specified = |id: &str| {
+            specification.contains(&format!(",{id},")) || specification.contains(&format!(",drive-a-{id},"))
+        };
         let mut orphans = Vec::new();
         for (area, source) in AREAS {
             for line in source.lines() {

@@ -57,6 +57,8 @@ bemu-ext-multiface = { path = "crates/bemu-ext-multiface", optional = true }
 bemu-ext-booster = { path = "crates/bemu-ext-booster", optional = true }
 bemu-ext-dandanator = { path = "crates/bemu-ext-dandanator", optional = true }
 bemu-ext-c4cpc = { path = "crates/bemu-ext-c4cpc", optional = true }
+bemu-ext-gotek = { path = "crates/bemu-ext-gotek", optional = true }
+bemu-ext-xmem = { path = "crates/bemu-ext-xmem", optional = true }
 bemu-ext-picogx = { path = "crates/bemu-ext-picogx", optional = true }
 bemu-ext-willy = { path = "crates/bemu-ext-willy", optional = true }
 
@@ -147,6 +149,8 @@ cpclib-ocr = { path = "../rust.cpcdemotools/cpclib-ocr" }
 # tests/timing.rs
 itertools = "0.10.0"
 zstd = "0.13"
+# a USB key's image (tests/gotek.rs)
+fatfs = { version = "0.3.6", default-features = false, features = ["std", "alloc"] }
 
 [features]
 default = ["native-dialogs", "audio", "databases", "ext-all", "os-all", "app-all", "gpu-window", "music", "assembler", "debug", "rewind"]
@@ -155,9 +159,9 @@ default = ["native-dialogs", "audio", "databases", "ext-all", "os-all", "app-all
 debug = ["dep:bemu-debug-server", "bemu-commands/debug"]
 # Debug > Step back: the machine's past kept, gone back in. Left out of the Android app.
 rewind = ["debug", "bemu-debug-server/rewind", "bemu-commands/rewind", "bemu-ui?/rewind"]
-ext-all = ["ext-playcity", "ext-digiblaster", "ext-m4", "ext-m4-wifi", "ext-albireo", "ext-nova", "ext-booster", "ext-willy", "ext-dandanator", "ext-multiface", "ext-c4cpc", "ext-picogx"]
-os-all = ["os-unidos", "os-symbos"]
-app-all = ["app-orgams"]
+ext-all = ["ext-playcity", "ext-digiblaster", "ext-m4", "ext-m4-wifi", "ext-albireo", "ext-nova", "ext-booster", "ext-willy", "ext-dandanator", "ext-multiface", "ext-c4cpc", "ext-picogx", "ext-gotek", "ext-xmem"]
+os-all = ["os-unidos", "os-symbos", "os-futureos", "os-impdos"]
+app-all = ["app-orgams", "app-hxc"]
 # The extensions, each of which can be left out of a build:
 # the PlayCity (two more AYs and a CTC, on the expansion port)
 ext-playcity = ["bemu-core/ext-playcity", "bemu-commands/ext-playcity", "bemu-ui?/ext-playcity"]
@@ -173,6 +177,10 @@ ext-dandanator = ["dep:bemu-ext-dandanator", "bemu-commands/ext-dandanator", "be
 ext-c4cpc = ["dep:bemu-ext-c4cpc", "bemu-commands/ext-c4cpc", "bemu-ui?/ext-c4cpc"]
 # the PicoGX (a CPC+ cartridge filled from a micro SD card, here a host folder)
 ext-picogx = ["dep:bemu-ext-picogx", "bemu-commands/ext-picogx", "bemu-ui?/ext-picogx"]
+# the X-MEM (512K of flash ROMs) and the X-MASS (an IDE disc)
+ext-xmem = ["dep:bemu-ext-xmem", "bemu-commands/ext-xmem", "bemu-ui?/ext-xmem"]
+# a Gotek with the HxC firmware in place of a disc drive (its USB key a host folder)
+ext-gotek = ["dep:bemu-ext-gotek", "bemu-commands/ext-gotek", "bemu-ui?/ext-gotek"]
 # Willy (PulkoMandy's adapter for Serdaco's OPL3LPT and S2P)
 ext-willy = ["dep:bemu-ext-willy", "bemu-core/ext-willy", "bemu-commands/ext-willy", "bemu-ui?/ext-willy"]
 # the Albireo (a CH376; its USB key a host folder or a FAT image)
@@ -187,6 +195,10 @@ os-unidos = ["bemu-base/os-unidos", "bemu-commands/os-unidos"]
 # SymbOS 4.0: its ROMs and its CPC Plus cartridge embedded (inner://symbos-a...), its applications
 # downloaded for a mass storage when they are asked for
 os-symbos = ["bemu-base/os-symbos", "bemu-commands/os-symbos"]
+# FutureOS, downloaded from its author's site when it is asked for
+os-futureos = ["bemu-commands/os-futureos"]
+# impDOS, a DOS for the X-MASS, downloaded in the same way
+os-impdos = ["bemu-commands/os-impdos"]
 # songs (Arkos Tracker, CHIPNSFX, YM) played: made into a player program by cpclib-bndbuild, whose
 # tools are downloaded the first time (not in a web page)
 music = ["bemu-commands/music"]
@@ -194,6 +206,8 @@ music = ["bemu-commands/music"]
 assembler = ["bemu-commands/assembler", "bemu-ui?/assembler"]
 # the Orgams ROMs, embedded (inner://orgams...)
 app-orgams = ["bemu-base/app-orgams", "bemu-commands/app-orgams"]
+# the ROM of the HxC manager, embedded (inner://hxc)
+app-hxc = ["bemu-base/app-hxc", "bemu-commands/app-hxc"]
 # the Demozoo.org catalogue of Amstrad CPC / Amstrad Plus productions (needs ureq for HTTPS)
 databases = ["dep:ureq", "bemu-commands/databases", "bemu-ui?/databases"]
 # Sound output in the `bemu --window` binary (on Linux cpal needs the ALSA

@@ -11,20 +11,13 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
     let id = command.id;
     match id {
         "drives-swap" => {
-            let mb = target.motherboard_mut();
-            let a = mb.fdc().image(FdcDrive::A).cloned();
-            let b = mb.fdc().image(FdcDrive::B).cloned();
-            mb.fdc_mut().insert_image(FdcDrive::A, b);
-            mb.fdc_mut().insert_image(FdcDrive::B, a);
+            if target.motherboard().fdc().device_names().next().is_some() {
+                return Err(CommandError::Unavailable("the discs of the Gotek stay on its key".into()));
+            }
+            target.motherboard_mut().swap_discs();
             if let Some(settings) = target.settings_mut() {
                 settings.media.discs.swap(0, 1);
-                let discs = settings.media.discs.clone();
-                let write_back = settings.save_discs;
-                let mb = target.motherboard_mut();
-                if write_back {
-                    mb.set_disc_file(FdcDrive::A, discs[0].clone());
-                    mb.set_disc_file(FdcDrive::B, discs[1].clone());
-                }
+                settings.media.archive_discs.swap(0, 1);
             }
             said("discs A and B swapped")
         }
@@ -38,9 +31,9 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             done()
         }
         "tape-insert" => {
-            let arg = arg!(command, "Insert a tape", ArgKind::OpenFile(TAPE_FILES));
+            let arg = arg!(command, "Insert a tape", ArgKind::OpenFile(bemu_media::tape::EXTENSIONS));
             let (name, bytes) = arg.bytes()?;
-            let tape = bemu_media::tape::Tape::from_cdt(&bytes).map_err(failed)?;
+            let tape = bemu_media::tape::Tape::from_bytes(&bytes).map_err(failed)?;
             target.motherboard_mut().insert_tape(Some(tape));
             let autorun = target.settings().is_some_and(|s| s.autorun);
             // a file of the host: a page's files are given as bytes, named only
@@ -154,7 +147,7 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             let arg = arg!(
                 command,
                 "Insert a cartridge",
-                ArgKind::OpenFile(&["cpr", "zip"])
+                ArgKind::OpenFile(&["cpr", "xpr", "zip"])
             );
             let (name, data) = arg.bytes()?;
             insert_cartridge(target, &name, &data, false)
@@ -605,9 +598,10 @@ pub(super) fn state(id: &str, cx: &StateCx) -> Option<CommandState> {
     let toggle = |on: bool| cx.toggle(on);
     let needs_settings = CommandState::enabled(has_settings);
     Some(match id {
-        "drives-swap" => {
-            CommandState::enabled(mb.fdc().has_disk(FdcDrive::A) || mb.fdc().has_disk(FdcDrive::B))
-        }
+        "drives-swap" => CommandState::enabled(
+            (mb.fdc().has_disk(FdcDrive::A) || mb.fdc().has_disk(FdcDrive::B))
+                && mb.fdc().device_names().next().is_none(),
+        ),
         "discs-save-automatically-toggle" => CommandState {
             enabled: has_settings && files,
             checked: settings.is_some_and(|s| s.save_discs),

@@ -657,32 +657,16 @@ fn read_rom(bytes: &[u8], name: &str) -> Result<Rom, String> {
             false => Ok(Rom { bytes, fold: PORT_PAGES, block: 0 }),
         };
     }
-    if bytes.len() < 12 || &bytes[..4] != b"RIFF" || !matches!(&bytes[8..12], b"AMS!" | b"CXME") {
-        return Err("not a cartridge".to_owned());
-    }
+    let chunks = bemu_chips::cartridge::chunks(bytes).ok_or("not a cartridge")?;
     let mut rom = Rom { fold: PORT_PAGES, ..Default::default() };
-    let mut at = 12;
-    while let Some(header) = bytes.get(at..at + 8) {
-        let size = u32::from_le_bytes(header[4..].try_into().unwrap()) as usize;
-        let data = &bytes[at + 8..at.saturating_add(8 + size).min(bytes.len())];
-        at = at.saturating_add(8 + size + size % 2);
-        let two = u16::from_be_bytes([header[2], header[3]]);
-        let page = match &header[..2] {
-            b"cb" => std::str::from_utf8(&header[2..4]).ok().and_then(|n| n.parse().ok()),
-            b"CX" => Some(usize::from(two)),
-            b"NB" if &header[2..4] == b"BK" && data.len() >= 2 => {
-                let fold = usize::from(u16::from_be_bytes([data[0], data[1]]));
-                if (1..=PORT_PAGES).contains(&fold) {
-                    rom.fold = fold;
-                }
-                None
-            }
-            _ => None,
-        };
-        let Some(page) = page.filter(|page| *page < most(rom.fold)) else {
+    for chunk in chunks {
+        if let Some(fold) = chunk.slot_pages() {
+            rom.fold = fold;
+        }
+        let Some(page) = chunk.page().filter(|page| *page < most(rom.fold)) else {
             continue;
         };
-        let data = &data[..data.len().min(PAGE)];
+        let data = &chunk.data[..chunk.data.len().min(PAGE)];
         if rom.bytes.len() < (page + 1) * PAGE {
             rom.bytes.resize((page + 1) * PAGE, 0xff);
         }

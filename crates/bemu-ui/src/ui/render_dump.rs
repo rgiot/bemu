@@ -961,3 +961,33 @@ fn picogx_dump() {
     let target = Target(mb, bemu_commands::commands::debugger(), HostSettings::default());
     dump(dir.as_ref(), "picogx", &mut Gui::new(), View::PicoGx, &target, [400.0, 460.0]);
 }
+
+/// The Gotek's window, with the key `BEMU_GOTEK_KEY` (a folder).
+#[cfg(feature = "ext-gotek")]
+#[test]
+#[ignore = "writes files: BEMU_UI_DUMP and BEMU_GOTEK_KEY"]
+fn gotek_dump() {
+    let (Ok(dir), Ok(key)) = (std::env::var("BEMU_UI_DUMP"), std::env::var("BEMU_GOTEK_KEY")) else {
+        return;
+    };
+    let mut mb = Motherboard::default();
+    let drive = bemu_chips::fdc::FdcDrive::A;
+    bemu_ext_gotek::gotek::plug(mb.fdc_mut(), drive, std::path::Path::new(&key)).unwrap();
+    let target = Target(mb, bemu_commands::commands::debugger(), HostSettings::default());
+    dump(dir.as_ref(), "gotek", &mut Gui::new(), View::GotekA, &target, [400.0, 480.0]);
+}
+
+/// The X-MEM's window, with the flash `BEMU_XMEM` (a file).
+#[cfg(feature = "ext-xmem")]
+#[test]
+#[ignore = "writes files: BEMU_UI_DUMP and BEMU_XMEM"]
+fn xmem_dump() {
+    let (Ok(dir), Ok(flash)) = (std::env::var("BEMU_UI_DUMP"), std::env::var("BEMU_XMEM")) else {
+        return;
+    };
+    let mut mb = Motherboard::default();
+    let xmem = bemu_ext_xmem::xmem::XMem::new(Some(flash.into()), Default::default()).unwrap();
+    mb.plug_expansion(Box::new(xmem));
+    let target = Target(mb, bemu_commands::commands::debugger(), HostSettings::default());
+    dump(dir.as_ref(), "xmem", &mut Gui::new(), View::XMem, &target, [400.0, 460.0]);
+}

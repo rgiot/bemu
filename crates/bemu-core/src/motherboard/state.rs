@@ -8,15 +8,19 @@ use bemu_chips::expansion_port::DeviceState;
 
 /// The encoding of [`Motherboard::save_state`]: a state of another version is refused (the
 /// snapshot then loads from its standard chunks only).
-pub const STATE_VERSION: u32 = 25;
+pub const STATE_VERSION: u32 = 26;
 
 /// The tape deck's head, as saved: index, remaining, level, PLAY down, the motor's spin-up and
 /// coasting.
 pub(crate) type SavedHead = Option<(u64, i64, bool, bool, u32, u32)>;
 
+/// What a state keeps of the media: the tape's head, the slot of a large cartridge.
+pub(crate) type SavedMedia = (SavedHead, Option<u32>);
+
 impl<V: VideoChips> Board<V> {
     /// The state of the chips and of the board, without the RAM, the media (discs, tape: but
-    /// where the tape's head is), the cards' own state and the host's side (logs, watches, hooks).
+    /// where the tape's head and a large cartridge's slot are), the cards' own state and the host's
+    /// side (logs, watches, hooks).
     pub fn save_state(&self) -> Vec<u8> {
         let head: SavedHead = self.tape.as_ref().map(|deck| {
             let head = deck.head();
@@ -25,6 +29,7 @@ impl<V: VideoChips> Board<V> {
         postcard::to_extend(&STATE_VERSION, Vec::new())
             .and_then(|bytes| postcard::to_extend(self, bytes))
             .and_then(|bytes| postcard::to_extend(&head, bytes))
+            .and_then(|bytes| postcard::to_extend(&self.memory.cartridge().map(|c| c.slot() as u32), bytes))
             .expect("the machine's state encodes")
     }
 
@@ -45,7 +50,7 @@ impl<V: VideoChips> Board<V> {
     pub(crate) fn decode_state<W: VideoChips>(
         &self,
         bytes: &[u8],
-    ) -> Result<(Board<W>, SavedHead), String> {
+    ) -> Result<(Board<W>, SavedMedia), String> {
         let (version, rest) = postcard::take_from_bytes::<u32>(bytes)
             .map_err(|e| format!("not a bemu state: {e}"))?;
         if version != STATE_VERSION {
@@ -55,7 +60,7 @@ impl<V: VideoChips> Board<V> {
         }
         let (saved, rest): (Board<W>, _) = postcard::take_from_bytes(rest)
             .map_err(|e| format!("a damaged bemu state: {e}"))?;
-        let head: SavedHead =
+        let head: SavedMedia =
             postcard::from_bytes(rest).map_err(|e| format!("a damaged bemu state: {e}"))?;
         // what the machine cannot take is refused before anything of it changes
         if saved.model != self.model {
@@ -74,7 +79,7 @@ impl<V: VideoChips> Board<V> {
     /// Back to a state of [`Motherboard::save_state`]. The RAM, the media, the ROMs and the host's
     /// side are left as they are.
     pub fn restore_state(&mut self, bytes: &[u8]) -> Result<(), String> {
-        let (saved, head) = self.decode_state::<V>(bytes)?;
+        let (saved, (head, cartridge_slot)) = self.decode_state::<V>(bytes)?;
         // Every field named: one added to the board has to be told here what a restore does
         // with it.
         let Board {
@@ -108,6 +113,7 @@ impl<V: VideoChips> Board<V> {
             access_maps: _,
             disc_files: _,
             saved_disc_files: _,
+            changed_discs: _,
             io_writes: _,
             sync_watch: _,
             tape_speaker_off: _,
@@ -145,6 +151,9 @@ impl<V: VideoChips> Board<V> {
                 spun,
                 coasting,
             });
+        }
+        if let (Some(cartridge), Some(slot)) = (self.memory.cartridge_mut(), cartridge_slot) {
+            cartridge.set_slot(slot as usize);
         }
         self.cpu = cpu;
         self.video_read = video_read;
@@ -246,6 +255,10 @@ impl<V: VideoChips> Board<V> {
             // (its memory is another cartridge from one moment to the next)
             add(None, device.name());
         }
+        // (a Gotek: its key is the host's files)
+        for name in self.fdc.device_names() {
+            add(None, name);
+        }
         (states, missing)
     }
 
@@ -282,12 +295,13 @@ impl<V: VideoChips> Board<V> {
     }
 
     /// Back to the states of [`Motherboard::device_states`]: each device takes the record of its
-    /// code; one without its record is left as it is.
+    /// code; one without its record is left as it is. What a device keeps in a file of the host's
+    /// stays ([`DeviceState::restore_snapshot`]).
     pub fn restore_device_states(&mut self, records: &[([u8; 4], &[u8])]) -> Result<(), String> {
         let find = |code: [u8; 4]| records.iter().find(|(c, _)| *c == code).map(|(_, data)| *data);
         for state in self.device_states_mut() {
             if let Some(data) = find(state.state_code()) {
-                state.restore_state(data)?;
+                state.restore_snapshot(data)?;
             }
         }
         Ok(())

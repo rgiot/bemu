@@ -684,11 +684,13 @@ dependencies = [
  "bemu-ext-c4cpc",
  "bemu-ext-dandanator",
  "bemu-ext-dmp2000",
+ "bemu-ext-gotek",
  "bemu-ext-m4",
  "bemu-ext-multiface",
  "bemu-ext-nova",
  "bemu-ext-picogx",
  "bemu-ext-willy",
+ "bemu-ext-xmem",
  "bemu-firmware",
  "bemu-input",
  "bemu-media",
@@ -705,6 +707,7 @@ dependencies = [
  "ctrlc",
  "egui",
  "egui-winit",
+ "fatfs",
  "getrandom 0.2.17",
  "getrandom 0.3.4",
  "gilrs",
@@ -726,6 +729,7 @@ dependencies = [
 name = "bemu-base"
 version = "0.1.0"
 dependencies = [
+ "chrono",
  "lz4_flex",
  "num",
  "serde",
@@ -767,7 +771,6 @@ dependencies = [
  "bemu-input",
  "bemu-media",
  "cpclib",
- "cpclib-cpr",
  "cpclib-disc",
  "delegate",
  "flate2",
@@ -792,11 +795,13 @@ dependencies = [
  "bemu-ext-c4cpc",
  "bemu-ext-dandanator",
  "bemu-ext-dmp2000",
+ "bemu-ext-gotek",
  "bemu-ext-m4",
  "bemu-ext-multiface",
  "bemu-ext-nova",
  "bemu-ext-picogx",
  "bemu-ext-willy",
+ "bemu-ext-xmem",
  "bemu-firmware",
  "bemu-input",
  "bemu-media",
@@ -908,6 +913,8 @@ version = "0.1.0"
 dependencies = [
  "bemu-base",
  "bemu-chips",
+ "bemu-input",
+ "bemu-media",
  "fatfs",
  "serde",
 ]
@@ -958,11 +965,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "bemu-ext-gotek"
+version = "0.1.0"
+dependencies = [
+ "bemu-chips",
+ "bemu-media",
+ "fatfs",
+]
+
+[[package]]
 name = "bemu-ext-m4"
 version = "0.1.0"
 dependencies = [
  "bemu-base",
  "bemu-chips",
+ "bemu-media",
  "cpclib",
  "cpclib-disc",
  "serde",
@@ -1029,6 +1046,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "bemu-ext-xmem"
+version = "0.1.0"
+dependencies = [
+ "bemu-base",
+ "bemu-chips",
+ "serde",
+]
+
+[[package]]
 name = "bemu-firmware"
 version = "0.1.0"
 dependencies = [
@@ -1051,8 +1077,10 @@ dependencies = [
 name = "bemu-media"
 version = "0.1.0"
 dependencies = [
+ "bemu-base",
  "cpclib-common",
  "cpclib-disc",
+ "fatfs",
  "flate2",
  "hxcfe",
  "rar-reader",
@@ -1101,11 +1129,13 @@ dependencies = [
  "bemu-ext-c4cpc",
  "bemu-ext-dandanator",
  "bemu-ext-dmp2000",
+ "bemu-ext-gotek",
  "bemu-ext-m4",
  "bemu-ext-multiface",
  "bemu-ext-nova",
  "bemu-ext-picogx",
  "bemu-ext-willy",
+ "bemu-ext-xmem",
  "bemu-input",
  "bemu-media",
  "bemu-snapshot",

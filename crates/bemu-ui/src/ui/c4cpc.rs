@@ -61,9 +61,11 @@ fn cartridge_ui(ui: &mut egui::Ui, c4cpc: &C4Cpc, bus: &mut CommandBus) {
     ui.separator();
     let browser = Browser {
         card: c4cpc.card(),
+        list: &|folder| bemu_media::card_folder::list(&bemu_media::card_folder::path_of(c4cpc.card(), folder)),
         home: slot_folder(switches),
         started: c4cpc.loaded(),
         cartridges: CARTRIDGES,
+        does: "Start this cartridge",
     };
     if let Some(cartridge) = browser.show(ui) {
         run("c4cpc-start", cartridge);

@@ -28,32 +28,35 @@
 ### Media
 
 - **Discs**: DSK, extended DSK and HFE (including protections and weak bits).
-- **Drives**: 3", 3.5" and Gotek.
-- **Cartridges** (CPR) and **snapshots** (SNA).
-- **Tapes** (CDT/TZX).
+- **Drives**: 3", 3.5" and Gotek (a USB key of disc images, a folder), for A and for B.
+- **Cartridges** (CPR, and XPR; over 512K too, with the slots of ACE-DL) and **snapshots** (SNA).
+- **Tapes** (CDT/TZX, or the sound of a cassette: WAV, VOC).
 - **AMSDOS files**: load or run a BASIC or binary file directly, or copy it onto a disc.
 - Open any of these straight from an archive. `--autorun` finds the program on the disc and starts it.
 
 ### Expansions
 
-- Albireo
+- Albireo, one or two (a USB key: a folder or a disc image; a USB mouse)
 - CPC Booster+
 - C4CPC and PicoGX (CPC+ flash cartridges, their SD card a folder)
+- X-MEM (512K of RAM, 32 ROMs in flash memory) and X-MASS (an IDE disc)
 - Dandanator Mini
 - Digiblaster
 - DMP2000 printer, which prints to PNG pages
 - Kempston mouse, AMX mouse, Gunstick (light gun)
 - M4 board, with Wi-Fi
 - Multiface II (its ROM not included)
-- Nova
+- Nova, on this computer's time
 - PlayCity
 - Willy: OPL3 and General MIDI
 
 ### Operating systems
 
-Built into the executable:
+In one click each, with the cards of your choice (Machine > ROMs):
 
-- SymbOS
+- SymbOS, with its wallpaper and its applications: on an M4, an X-MASS, one or two Albireos (USB mouse), or a disc
+- FutureOS: with a Nova, a USB mouse, sound cards, or an M4 (downloaded from its author's site the first time)
+- impDOS, for the X-MASS: alone, with an Albireo, or with an M4 (downloaded in the same way)
 - UniDOS
 
 ### Applications
@@ -61,6 +64,7 @@ Built into the executable:
 Built into the executable:
 
 - Orgams, the assembler
+- The HxC manager, which chooses the discs of a Gotek
 
 ### For developers
 

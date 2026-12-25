@@ -389,6 +389,17 @@ pub struct DeviceFiles {
     pub c4cpc_switches: Option<u8>,
     /// The PicoGX's micro SD card, a folder, kept in the same way.
     pub picogx: Option<PathBuf>,
+    /// The USB key, a folder or an image, of the Gotek each drive is or was.
+    pub gotek: [Option<PathBuf>; 2],
+    /// The X-MEM's flash, a file, and its switches (its own firmware boots, its flash can be written,
+    /// its ROMs are not seen); the place a ROM file is being chosen for.
+    pub xmem: Option<PathBuf>,
+    pub xmem_boot: bool,
+    pub xmem_free: bool,
+    pub xmem_hidden: bool,
+    pub xmem_place: Option<u8>,
+    /// The X-MASS's disc, a file.
+    pub xmass: Option<PathBuf>,
     /// The Multiface II's ROM (Romantic Robot's program).
     pub multiface: Option<(String, Arc<[u8]>)>,
     /// The upper ROMs fitted by name (Machine > ROMs: a file, or `inner://NAME`), by slot: what
@@ -440,6 +451,13 @@ impl Default for DeviceFiles {
             c4cpc: None,
             c4cpc_switches: None,
             picogx: None,
+            gotek: [None, None],
+            xmem: None,
+            xmem_boot: false,
+            xmem_free: false,
+            xmem_hidden: false,
+            xmem_place: None,
+            xmass: None,
             multiface: None,
             roms: Default::default(),
         }
@@ -589,6 +607,11 @@ pub enum View {
     C4Cpc,
     /// The PicoGX: its card, its menu.
     PicoGx,
+    /// The X-MEM: its switches, its ROMs.
+    XMem,
+    /// The Gotek a drive is: its digits, its buttons, its key.
+    GotekA,
+    GotekB,
     Demozoo,
     Pouet,
     CpcPower,
@@ -670,7 +693,7 @@ impl ViewInfo {
 
 impl View {
     /// Every view, in the order of the Window menu.
-    pub const ALL: [View; 56] = [
+    pub const ALL: [View; 59] = [
         View::Z80,
         View::Stack,
         View::Crtc,
@@ -706,6 +729,9 @@ impl View {
         View::Multiface,
         View::C4Cpc,
         View::PicoGx,
+        View::GotekA,
+        View::GotekB,
+        View::XMem,
         View::Demozoo,
         View::Pouet,
         View::CpcPower,
@@ -789,6 +815,9 @@ impl View {
             View::Keyboard => I::debugger("keyboard-view", "Keyboard").resizable(820.0, 300.0),
             View::Multiface => I::debugger("multiface-window", "Multiface II"),
             View::C4Cpc => I::debugger("c4cpc-window", "C4CPC").resizable(400.0, 460.0),
+            View::XMem => I::debugger("xmem-window", "X-MEM").resizable(400.0, 460.0),
+            View::GotekA => I::debugger("drive-a-gotek-window", "Gotek, drive A").resizable(400.0, 480.0),
+            View::GotekB => I::debugger("drive-b-gotek-window", "Gotek, drive B").resizable(400.0, 480.0),
             View::PicoGx => I::debugger("picogx-window", "PicoGX").resizable(400.0, 460.0),
             View::Demozoo => I::debugger("demozoo-open", "Demozoo")
                 .copies()

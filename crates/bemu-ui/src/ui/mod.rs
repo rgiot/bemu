@@ -56,8 +56,10 @@ mod paging;
 mod paint;
 mod palette;
 mod c4cpc;
+mod gotek;
+mod xmem;
 mod picogx;
-#[cfg(any(feature = "ext-c4cpc", feature = "ext-picogx"))]
+#[cfg(any(feature = "ext-c4cpc", feature = "ext-picogx", feature = "ext-gotek"))]
 mod card_browser;
 mod multiface;
 mod playcity;
@@ -778,6 +780,12 @@ impl Gui {
         while self.toasts.len() > 4 {
             self.toasts.pop_front();
         }
+    }
+
+    /// Whether the host's pointer is captured for the CPC's mouse: the status bar says how to have it
+    /// back.
+    pub fn set_pointer_captured(&mut self, captured: bool) {
+        self.ctx.data_mut(|data| data.insert_temp(chips::pointer_captured_id(), captured));
     }
 
     /// Show a long task's progress over the picture (a bar), or nothing with `None`.

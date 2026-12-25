@@ -380,6 +380,14 @@ fn rom_set_run(id: &str, _: &str, target: &mut dyn CommandTarget) -> CommandResu
     if id == "rom-set-symbos" {
         return symbos_run(target);
     }
+    #[cfg(feature = "os-futureos")]
+    if id == "rom-set-futureos" {
+        return futureos_run(target);
+    }
+    #[cfg(feature = "os-impdos")]
+    if id == "rom-set-impdos" {
+        return impdos_run(target);
+    }
     let mb = target.motherboard_mut();
     let fitted = rom_set_fitted(id, mb);
     // the slots changed, for the session to keep them
@@ -450,8 +458,14 @@ fn symbos_run(target: &mut dyn CommandTarget) -> CommandResult {
         );
     }
     let id = "rom-set-symbos";
+    if !rom_set_fitted(id, mb) {
+        symbos_roms(target)?;
+        let mut notes = vec!["SymbOS fitted: reset, then |SYM".to_owned()];
+        notes.extend(symbos_install(target));
+        return said(notes.join("; "));
+    }
     let set = rom_set(id, mb);
-    if rom_set_fitted(id, mb) {
+    {
         for (slot, name) in &set {
             if slot_holds(mb, *slot, name) {
                 mb.set_upper_rom(*slot, None).map_err(failed)?;
@@ -462,16 +476,258 @@ fn symbos_run(target: &mut dyn CommandTarget) -> CommandResult {
         }
         return said("SymbOS removed");
     }
-    for (slot, name) in &set {
+}
+
+/// SymbOS's ROMs in their slots.
+#[cfg(feature = "os-symbos")]
+fn symbos_roms(target: &mut dyn CommandTarget) -> Result<(), CommandError> {
+    for (slot, name) in crate::symbos::ROMS {
         let rom = bemu_base::roms::load_rom(name).map_err(failed)?;
-        mb.set_upper_rom(*slot, Some(&rom)).map_err(failed)?;
-    }
-    for (slot, name) in set {
+        target.motherboard_mut().set_upper_rom(slot, Some(&rom)).map_err(failed)?;
         note_rom(target, slot, Some(name.to_owned()));
     }
-    let mut notes = vec!["SymbOS fitted: reset, then |SYM".to_owned()];
-    notes.extend(symbos_install(target));
-    said(notes.join("; "))
+    Ok(())
+}
+
+/// SymbOS started with the hardware of `set_up`: the cards it reads a disc or a mouse from are taken
+/// out, those of the set-up plugged with SymbOS's own disc, kept in `home` (the user's cards keep
+/// their files), then `|SYM` is typed.
+#[cfg(all(feature = "os-symbos", feature = "ext-m4", feature = "ext-albireo", feature = "ext-xmem"))]
+pub fn symbos_set_up(
+    target: &mut dyn CommandTarget,
+    set_up: crate::symbos::SetUp,
+    home: &std::path::Path,
+) -> CommandResult {
+    use crate::symbos::SetUp;
+    use bemu_ext_xmem::xmass::MODULE_SECTORS;
+    if !target.has_file_system() || target.settings().is_none() {
+        return Err(CommandError::Unsupported);
+    }
+    // the discs first: what fails leaves the machine as it is
+    let disc = match set_up {
+        SetUp::Disc => crate::symbos::floppy(home),
+        SetUp::M4 => crate::symbos::card(home),
+        // (an image, not the folder: SymbOS writes its sectors)
+        SetUp::XMass { .. } | SetUp::Albireo { .. } => crate::symbos::disc(home, MODULE_SECTORS),
+    };
+    let disc = disc.map_err(failed)?;
+    unplug_storage(target, set_up == SetUp::M4)?;
+    if target.motherboard().total_ram_kb() < 576 {
+        target.motherboard_mut().set_total_ram_kb(Some(576)).map_err(failed)?;
+    }
+    // (its ROMs on a CPC Plus too: its cartridge there is the older release)
+    if target.motherboard().model().is_plus() && symbos_cartridge_in(target.motherboard()) {
+        symbos_run(target)?;
+    }
+    symbos_roms(target)?;
+    let cards: &[(&str, bool)] = match set_up {
+        SetUp::Disc => &[("drive-a-pc", false), ("drive-a-insert-no-autorun", true)],
+        SetUp::M4 => &[("m4-select-folder", true)],
+        SetUp::XMass { mouse: false } => &[("xmass-select-file", true)],
+        SetUp::XMass { mouse: true } => &[("xmass-select-file", true), ("albireo-mouse-toggle", false)],
+        SetUp::Albireo { mouse: false } => &[("albireo-select-path", true)],
+        SetUp::Albireo { mouse: true } => &[("albireo-select-path", true), ("albireo-mouse-toggle", false)],
+    };
+    for (id, takes_disc) in cards {
+        run_command(target, id, takes_disc.then(|| disc.clone()))?;
+    }
+    // the time: an M4 has it
+    #[cfg(feature = "ext-nova")]
+    if set_up != SetUp::M4 {
+        plug_nova(target, home)?;
+    }
+    target.autorun("|SYM\n");
+    said(format!("SymbOS, its disc {}", disc.display()))
+}
+
+/// The cards an operating system could take its disc or its mouse from taken out, before those of a
+/// set-up are plugged; the Nova too `for_m4`, which decodes its port and has the time.
+#[cfg(any(feature = "os-symbos", feature = "os-futureos", feature = "os-impdos"))]
+fn unplug_storage(target: &mut dyn CommandTarget, for_m4: bool) -> Result<(), CommandError> {
+    let storage = ["albireo-mouse-toggle", "expansion-albireo-toggle", "expansion-m4-toggle", "expansion-xmass-toggle"];
+    for card in storage.into_iter().chain(for_m4.then_some("expansion-nova-toggle")) {
+        if super::state(card, target).checked {
+            run_command(target, card, None)?;
+        }
+    }
+    Ok(())
+}
+
+/// A Nova, for its clock: the one plugged, or one whose memory is kept in `home`.
+#[cfg(all(any(feature = "os-symbos", feature = "os-futureos"), feature = "ext-nova"))]
+fn plug_nova(target: &mut dyn CommandTarget, home: &std::path::Path) -> Result<(), CommandError> {
+    if super::state("expansion-nova-toggle", target).checked {
+        return Ok(());
+    }
+    std::fs::create_dir_all(home).map_err(failed)?;
+    run_command(target, "nova-select-file", Some(home.join("nova.nvram")))
+}
+
+/// Whether FutureOS's ROMs are in the machine.
+#[cfg(feature = "os-futureos")]
+fn futureos_fitted(mb: &Mb) -> bool {
+    mb.upper_rom(crate::futureos::SLOTS[0]).is_some_and(|rom| crate::futureos::is_rom_a(rom))
+}
+
+/// FutureOS's ROMs put in, or taken out.
+#[cfg(feature = "os-futureos")]
+fn futureos_run(target: &mut dyn CommandTarget) -> CommandResult {
+    if futureos_fitted(target.motherboard()) {
+        let shell = target.motherboard().upper_rom(crate::futureos::M4_SLOT).is_some_and(crate::futureos::is_m4_shell);
+        for slot in crate::futureos::SLOTS.into_iter().chain(shell.then_some(crate::futureos::M4_SLOT)) {
+            target.motherboard_mut().set_upper_rom(slot, None).map_err(failed)?;
+            note_rom(target, slot, None);
+        }
+        return said("FutureOS removed");
+    }
+    let home = crate::futureos::home().ok_or_else(|| failed("no folder for FutureOS"))?;
+    futureos_roms(target, &home, false)?;
+    said("FutureOS fitted: reset, then |OS")
+}
+
+/// FutureOS's ROMs, for the machine and its language, in their slots.
+#[cfg(feature = "os-futureos")]
+fn futureos_roms(target: &mut dyn CommandTarget, home: &std::path::Path, m4: bool) -> Result<(), CommandError> {
+    if !target.has_file_system() || target.settings().is_none() {
+        return Err(CommandError::Unsupported);
+    }
+    let slot = target.settings().map(|settings| settings.devices.m4_slot).filter(|_| m4);
+    let mb = target.motherboard();
+    let roms = crate::futureos::roms(home, mb.model(), mb.keyboard_layout(), slot).map_err(CommandError::Unavailable)?;
+    for (slot, path) in roms {
+        let rom = std::fs::read(&path).map_err(failed)?;
+        target.motherboard_mut().set_upper_rom(slot, Some(&rom)).map_err(failed)?;
+        note_rom(target, slot, Some(path.display().to_string()));
+    }
+    Ok(())
+}
+
+/// FutureOS started with the hardware of `set_up`, its files kept in `home`: it needs no mass storage,
+/// its applications are on a disc in drive A, or on the M4's card.
+#[cfg(all(feature = "os-futureos", feature = "ext-m4", feature = "ext-albireo", feature = "ext-nova"))]
+pub fn futureos_set_up(
+    target: &mut dyn CommandTarget,
+    set_up: crate::futureos::SetUp,
+    home: &std::path::Path,
+) -> CommandResult {
+    use crate::futureos::SetUp;
+    let m4 = set_up == SetUp::M4;
+    // (what is not there yet first: what fails leaves the cards as they are)
+    futureos_roms(target, home, m4)?;
+    let disc = if m4 { crate::futureos::card(home) } else { crate::futureos::disc(home) }.map_err(failed)?;
+    unplug_storage(target, set_up == SetUp::M4)?;
+    if target.motherboard().total_ram_kb() < 576 {
+        target.motherboard_mut().set_total_ram_kb(Some(576)).map_err(failed)?;
+    }
+    // (its shell for the M4's card, from another set-up)
+    let slot = crate::futureos::M4_SLOT;
+    if !m4 && target.motherboard().upper_rom(slot).is_some_and(crate::futureos::is_m4_shell) {
+        target.motherboard_mut().set_upper_rom(slot, None).map_err(failed)?;
+        note_rom(target, slot, None);
+    }
+    if m4 {
+        run_command(target, "m4-select-folder", Some(disc))?;
+    } else {
+        plug_nova(target, home)?;
+        run_command(target, "drive-a-insert-no-autorun", Some(disc))?;
+    }
+    let others: &[&str] = match set_up {
+        SetUp::Nova | SetUp::M4 => &[],
+        SetUp::NovaMouse => &["albireo-mouse-toggle"],
+        SetUp::NovaSound => &["expansion-playcity-toggle", "expansion-digiblaster-toggle"],
+    };
+    for card in others {
+        if !super::state(card, target).checked {
+            run_command(target, card, None)?;
+        }
+    }
+    target.autorun("|OS\n");
+    said(if m4 {
+        "FutureOS, its files on the M4's card"
+    } else {
+        "FutureOS, its applications on the disc in drive A (SPACE, A, then D reads it)"
+    })
+}
+
+/// Whether impDOS's ROMs are in the machine.
+#[cfg(feature = "os-impdos")]
+fn impdos_fitted(mb: &Mb) -> bool {
+    crate::impdos::ROMS.iter().all(|(slot, _, name)| mb.upper_rom(*slot).is_some_and(|rom| crate::impdos::is_rom(rom, name)))
+}
+
+/// impDOS's ROMs put in, or taken out.
+#[cfg(feature = "os-impdos")]
+fn impdos_run(target: &mut dyn CommandTarget) -> CommandResult {
+    if impdos_fitted(target.motherboard()) {
+        for (slot, _, _) in crate::impdos::ROMS {
+            target.motherboard_mut().set_upper_rom(slot, None).map_err(failed)?;
+            note_rom(target, slot, None);
+        }
+        return said("impDOS removed");
+    }
+    let home = crate::impdos::home().ok_or_else(|| failed("no folder for impDOS"))?;
+    impdos_roms(target, &home)?;
+    said("impDOS fitted: reset to use it")
+}
+
+/// impDOS's ROMs in their slots, in place of the sets that do not go with them: SymbOS has the same
+/// slots, UniDOS is another DOS.
+#[cfg(feature = "os-impdos")]
+fn impdos_roms(target: &mut dyn CommandTarget, home: &std::path::Path) -> Result<(), CommandError> {
+    if !target.has_file_system() || target.settings().is_none() {
+        return Err(CommandError::Unsupported);
+    }
+    let roms = crate::impdos::roms(home).map_err(failed)?;
+    for set in ["rom-set-symbos", "rom-set-unidos"] {
+        if super::state(set, target).checked {
+            run_command(target, set, None)?;
+        }
+    }
+    for (slot, path) in roms {
+        let rom = std::fs::read(&path).map_err(failed)?;
+        target.motherboard_mut().set_upper_rom(slot, Some(&rom)).map_err(failed)?;
+        note_rom(target, slot, Some(path.display().to_string()));
+    }
+    Ok(())
+}
+
+/// impDOS started on an X-MASS, with the hardware of `set_up` beside it, its disc and their files kept
+/// in `home`. A new disc is formatted first.
+#[cfg(all(feature = "os-impdos", feature = "ext-m4", feature = "ext-albireo", feature = "ext-xmem"))]
+pub fn impdos_set_up(
+    target: &mut dyn CommandTarget,
+    set_up: crate::impdos::SetUp,
+    home: &std::path::Path,
+) -> CommandResult {
+    use crate::impdos::SetUp;
+    impdos_roms(target, home)?;
+    unplug_storage(target, set_up == SetUp::M4)?;
+    let disc = home.join("xmass.img");
+    let new = !disc.is_file();
+    run_command(target, "xmass-select-file", Some(disc.clone()))?;
+    let beside = match set_up {
+        SetUp::XMass => None,
+        SetUp::Albireo => Some(("albireo-select-path", home.join("key"))),
+        SetUp::M4 => Some(("m4-select-folder", home.join("card"))),
+    };
+    if let Some((id, folder)) = &beside {
+        std::fs::create_dir_all(folder).map_err(failed)?;
+        run_command(target, id, Some(folder.clone()))?;
+    }
+    // (its first drive; it asks before it formats)
+    target.autorun(if new { "|P1\n|FORMAT\n\\(WAIT 1)Y" } else { "|P1\nCAT\n" });
+    let folder = beside.map(|(_, folder)| format!("; SYSco (|SYS) copies from {}", folder.display())).unwrap_or_default();
+    said(format!("impDOS, its disc {}{folder}", disc.display()))
+}
+
+/// The command `id`, its argument a path.
+#[cfg(any(feature = "os-symbos", feature = "os-futureos", feature = "os-impdos"))]
+fn run_command(target: &mut dyn CommandTarget, id: &str, path: Option<std::path::PathBuf>) -> Result<(), CommandError> {
+    let command = match path {
+        Some(path) => Command::with_arg(id, Arg::Path(path))?,
+        None => Command::new(id)?,
+    };
+    command.execute(target).map(drop)
 }
 
 /// Whether SymbOS is in the machine: its ROMs, or its cartridge on a CPC Plus.
@@ -548,6 +804,14 @@ fn rom_set_state(id: &str, _: &str, cx: &StateCx) -> CommandState {
             enabled: true,
             checked: symbos_fitted(mb),
         };
+    }
+    #[cfg(feature = "os-futureos")]
+    if id == "rom-set-futureos" {
+        return CommandState { enabled: cx.files && cx.has_settings, checked: futureos_fitted(mb) };
+    }
+    #[cfg(feature = "os-impdos")]
+    if id == "rom-set-impdos" {
+        return CommandState { enabled: cx.files && cx.has_settings, checked: impdos_fitted(mb) };
     }
     #[allow(unused_mut)]
     let mut available = id != "rom-set-rulezcharge";

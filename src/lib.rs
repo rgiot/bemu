@@ -21,6 +21,10 @@ pub use bemu_commands::builder;
 pub use bemu_commands::csl_runner;
 #[cfg(feature = "ext-c4cpc")]
 pub use bemu_ext_c4cpc::c4cpc;
+#[cfg(feature = "ext-xmem")]
+pub use bemu_ext_xmem::{xmass, xmem};
+#[cfg(feature = "ext-gotek")]
+pub use bemu_ext_gotek::gotek;
 #[cfg(feature = "ext-picogx")]
 pub use bemu_ext_picogx::picogx;
 #[cfg(feature = "ext-dandanator")]
@@ -58,6 +62,7 @@ pub use bemu_commands::sound_export;
 pub use bemu_core::state;
 pub use bemu_base::symbols;
 pub use bemu_media::tape;
+pub use bemu_media::volume;
 pub use bemu_basic::typist;
 #[cfg(not(target_arch = "wasm32"))]
 pub use bemu_commands::webp;

@@ -651,6 +651,7 @@ dependencies = [
 name = "bemu-base"
 version = "0.1.0"
 dependencies = [
+ "chrono",
  "lz4_flex",
  "num",
  "serde",
@@ -692,7 +693,6 @@ dependencies = [
  "bemu-input",
  "bemu-media",
  "cpclib",
- "cpclib-cpr",
  "cpclib-disc",
  "delegate",
  "postcard",
@@ -841,7 +841,8 @@ version = "0.1.0"
 dependencies = [
  "bemu-base",
  "bemu-chips",
- "fatfs",
+ "bemu-input",
+ "bemu-media",
  "serde",
 ]
 
@@ -879,6 +880,7 @@ version = "0.1.0"
 dependencies = [
  "bemu-base",
  "bemu-chips",
+ "bemu-media",
  "cpclib",
  "cpclib-disc",
  "serde",
@@ -948,8 +950,10 @@ dependencies = [
 name = "bemu-media"
 version = "0.1.0"
 dependencies = [
+ "bemu-base",
  "cpclib-common",
  "cpclib-disc",
+ "fatfs",
  "flate2",
  "hxcfe",
  "rar-reader",

@@ -1077,6 +1077,11 @@ fn media_cartridge_goes_in_a_cpc_plus() {
     assert!(plus.cartridge().is_some());
     let (status, reply) = upload(&mut server, &mut plus, "name=game.cpr", cpr);
     assert_eq!((status, reply["media"].clone()), (200, json!("cpr")));
+    // taken for a cartridge by its name, alone or in an archive
+    for name in ["name=game.CPR", "name=game.xpr", "name=games.zip%23game.xpr"] {
+        let error = upload(&mut server, &mut plus, name, b"PK").1["error"].to_string();
+        assert!(error.contains("not a cartridge"), "{name}: {error}");
+    }
 }
 
 #[test]

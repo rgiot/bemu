@@ -113,6 +113,11 @@ fn short_name(name: &str) -> String {
     }
 }
 
+/// Where the interface is told whether the host's pointer is captured for the CPC's mouse.
+pub(crate) fn pointer_captured_id() -> egui::Id {
+    egui::Id::unique("pointer captured")
+}
+
 /// The status bar of the main window: the machine's configuration, then on the right the drives with their LED,
 /// the tape, and whether it runs.
 pub(crate) fn status_bar(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut CommandBus) {
@@ -295,6 +300,15 @@ pub(crate) fn status_bar(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mu
             .on_hover_text(format!("{ram}K of RAM: a click for the memory expansions"));
         part_menu(&ram_part, |ui| items(ui, &["Machine", "Memory expansion"], target, bus));
         dot(ui);
+        if mb.wants_relative_pointer() {
+            let captured = ui.data(|data| data.get_temp(pointer_captured_id())).unwrap_or(false);
+            let text = if captured { "mouse: Ctrl+Alt frees it" } else { "mouse: click the screen" };
+            part(ui, text.to_owned(), captured, 170.0).on_hover_text(
+                "The CPC's mouse follows this computer's while its pointer is captured: a click on the CPC's screen \
+                 captures it, Ctrl+left Alt gives it back",
+            );
+            dot(ui);
+        }
         let mut cards: Vec<&str> = Vec::new();
         #[cfg(feature = "ext-playcity")]
         if mb.has_expansion::<bemu_core::sound_cards::PlayCity>() {
@@ -329,6 +343,18 @@ pub(crate) fn status_bar(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mu
         #[cfg(feature = "ext-picogx")]
         if mb.cartridge_device::<bemu_ext_picogx::picogx::PicoGx>().is_some() {
             cards.push("PicoGX");
+        }
+        #[cfg(feature = "ext-xmem")]
+        if mb.has_expansion::<bemu_ext_xmem::xmem::XMem>() {
+            cards.push("X-MEM");
+        }
+        #[cfg(feature = "ext-xmem")]
+        if mb.has_expansion::<bemu_ext_xmem::xmass::XMass>() {
+            cards.push("X-MASS");
+        }
+        #[cfg(feature = "ext-gotek")]
+        if mb.fdc().device_names().next().is_some() {
+            cards.push("Gotek");
         }
         #[cfg(feature = "ext-dandanator")]
         if mb.has_expansion::<bemu_ext_dandanator::dandanator::Dandanator>() {

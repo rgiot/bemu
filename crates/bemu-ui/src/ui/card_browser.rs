@@ -1,19 +1,23 @@
-//! A browser of the memory card of a cartridge (a C4CPC, a PicoGX): its folders to enter, its
-//! cartridges to start.
+//! A browser of the memory card of a cartridge (a C4CPC, a PicoGX) or of a Gotek's USB key: its
+//! folders to enter, its cartridges to start, its discs to show.
 
-use bemu_media::card_folder::{components, has_extension, list, path_of, Entry};
+use bemu_media::card_folder::{components, has_extension, Entry};
 use std::path::Path;
 use std::sync::Arc;
 
 pub struct Browser<'a> {
-    /// The host's folder that is the card.
+    /// The host's folder (or image) that is the card.
     pub card: &'a Path,
+    /// What one of its folders holds.
+    pub list: &'a dyn Fn(&[String]) -> Vec<Entry>,
     /// The folder shown first, from the card's root, and again when it is another one.
     pub home: String,
     /// The cartridge in the machine.
     pub started: Option<&'a Path>,
     /// The extensions of the files it can start.
     pub cartridges: &'a [&'a str],
+    /// What a click on one does.
+    pub does: &'a str,
 }
 
 impl Browser<'_> {
@@ -32,7 +36,7 @@ impl Browser<'_> {
             }
             ui.monospace(&folder);
         });
-        let entries = entries(ui, self.card, &folder);
+        let entries = entries(ui, self.card, self.list, &folder);
         let (mut enter, mut start) = (None, None);
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             if entries.is_empty() {
@@ -52,7 +56,7 @@ impl Browser<'_> {
                     });
                     let line = ui
                         .selectable_label(started, &entry.name)
-                        .on_hover_text("Start this cartridge");
+                        .on_hover_text(self.does);
                     if line.clicked() {
                         start = Some(path);
                     }
@@ -70,7 +74,7 @@ impl Browser<'_> {
 }
 
 /// What a folder of the card holds, read again from the host every two seconds only.
-fn entries(ui: &egui::Ui, card: &Path, folder: &str) -> Arc<Vec<Entry>> {
+fn entries(ui: &egui::Ui, card: &Path, list: &dyn Fn(&[String]) -> Vec<Entry>, folder: &str) -> Arc<Vec<Entry>> {
     type Read = (f64, Arc<Vec<Entry>>);
     let id = egui::Id::unique(("card read", card, folder));
     let now = ui.input(|input| input.time);
@@ -79,7 +83,7 @@ fn entries(ui: &egui::Ui, card: &Path, folder: &str) -> Arc<Vec<Entry>> {
             return entries;
         }
     }
-    let entries = Arc::new(list(&path_of(card, &components(folder))));
+    let entries = Arc::new(list(&components(folder)));
     ui.data_mut(|data| data.insert_temp(id, (now, entries.clone())));
     entries
 }
