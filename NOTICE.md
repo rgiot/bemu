@@ -58,6 +58,14 @@ everything. Each is distributed unmodified and stays its authors' property, unde
 Anyone who owns one of these and does not want it here can ask for its removal. Each sits behind
 a Cargo feature (`os-unidos`, `os-symbos`, `app-orgams`, `app-hxc`, `ext-m4`, `ext-m4-wifi`, `ext-multiface`), so a build can also leave it out.
 
+### The disc drive's sounds
+
+bemu does not contain them: Audio > Disc drive downloads them the first time, from the repository of
+[TuxAPE](https://github.com/thomas-bressel/tux-ape) (`src/app/resources/drive.raw`). They are Thomas Bressel's recording of
+the 3" drive of a CPC 6128, licensed under [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/): their author is
+to be credited, and they may not be used for profit. bemu keeps the file as it is, plays it louder and fades one sound into
+the next. The code that plays it is bemu's own. A build without the `drive-sounds` feature leaves it out.
+
 ### Libraries under copyleft or special licences
 
 - **HxC floppy library** (`hxcfe`, `hxcfe-sys`): GPL-3.0-only, see above. Besides ADFlib, the FAT File IO

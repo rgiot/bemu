@@ -26,6 +26,16 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             settings.muted = !settings.muted;
             done()
         }
+        #[cfg(feature = "drive-sounds")]
+        "audio-drive-toggle" => {
+            let on = !settings(target)?.drive_sounds;
+            if on {
+                // (downloaded now, the first time)
+                crate::drive_sound::Recording::kept().map_err(failed)?;
+            }
+            settings(target)?.drive_sounds = on;
+            done()
+        }
         "audio-channel-a-toggle" | "audio-channel-b-toggle" | "audio-channel-c-toggle" | "audio-extra-toggle" => {
             let psg = target.motherboard_mut().psg_mut();
             let mut muted = psg.muted();
@@ -240,6 +250,8 @@ pub(super) fn state(id: &str, cx: &StateCx) -> Option<CommandState> {
         "audio-stereo" => toggle(settings.is_some_and(|s| s.stereo)),
         "audio-mono" => toggle(settings.is_some_and(|s| !s.stereo)),
         "audio-mute-toggle" => toggle(settings.is_some_and(|s| s.muted)),
+        #[cfg(feature = "drive-sounds")]
+        "audio-drive-toggle" => toggle(settings.is_some_and(|s| s.drive_sounds)),
         "audio-channel-a-toggle" | "audio-channel-b-toggle" | "audio-channel-c-toggle" | "audio-extra-toggle" => {
             toggle(!target.motherboard().psg().muted()[mix_part(id)])
         }

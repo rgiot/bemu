@@ -208,6 +208,13 @@ pub struct Args {
     #[arg(long, help_heading = RUN)]
     pub mute: bool,
 
+    /// The disc drive heard too, in the window and in the videos (not in
+    /// --record-wav, the CPC's own sound): its motor and its head, recorded on a
+    /// CPC 6128 by Thomas Bressel for TuxAPE (CC BY-NC 4.0), downloaded the first time.
+    #[cfg(feature = "drive-sounds")]
+    #[arg(long, help_heading = RUN)]
+    pub drive_sounds: bool,
+
     /// The window starts at full speed (right Alt+F4 toggles it).
     #[arg(long, help_heading = RUN)]
     pub turbo: bool,
@@ -565,6 +572,8 @@ const PREFERENCES: &[(&str, &str)] = &[
     ("keyboard", "keyboard"),
     ("host_keyboard_layout", "hostLayout"),
     ("mute", "mute"),
+    #[cfg(feature = "drive-sounds")]
+    ("drive_sounds", "driveSounds"),
     ("save_discs", "writeDiscs"),
     ("watch", "watchFiles"),
     ("record_live", "recordLive"),
