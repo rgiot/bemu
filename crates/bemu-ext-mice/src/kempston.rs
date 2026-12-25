@@ -2,6 +2,7 @@
 
 use std::any::Any;
 
+use bemu_base::shortcut::Shortcuts;
 use bemu_chips::expansion_port::{ExpansionDevice, ExpansionPort};
 use bemu_input::joystick_port::Pointer;
 
@@ -67,6 +68,13 @@ impl KempstonMouse {
 
 impl ExpansionDevice for KempstonMouse {
     bemu_chips::device_state_hooks!();
+
+    /// It only answers its ports.
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    fn shortcut_rests(&self, _permit: Shortcuts, _upper_rom: bool) -> bool {
+        true
+    }
 
     fn tick(&mut self, port: &mut ExpansionPort) {
         if let Some(value) = port.io_read().and_then(|address| self.read(address)) {

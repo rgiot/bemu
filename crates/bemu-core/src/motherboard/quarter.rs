@@ -173,13 +173,12 @@ impl<V: VideoChips> Board<V> {
         }
     }
 
-    /// The precision as a host shows it: the one asked for; `ga (card)` and the like
+    /// The precision as a host shows it: the one asked for; `ga (device)` and the like
     /// where something forces the ticks on another ([`Self::ticks_forced_by`]);
     /// `auto, too slow` for an auto whose host does not keep up.
     pub fn precision_shown(&self) -> &'static str {
         match (self.precision, self.ticks_forced_by(), self.fallback) {
             (Precision::Ga, ..) => "ga",
-            (_, Some("card"), _) => "ga (card)",
             (_, Some("device"), _) => "ga (device)",
             (_, Some(_), _) => "ga (watch)",
             (Precision::Nop, ..) => "nop",
@@ -190,15 +189,14 @@ impl<V: VideoChips> Board<V> {
 
     /// Why the board is stepped on the ticks whatever its precision says, if it is:
     ///
-    /// - a card on the expansion port or a device on the joystick port: each is clocked or
-    ///   looked at on every tick (a large RAM card and the printer port's latch only act on an
-    ///   output of the Z80, which is stepped on whole ticks, and the printer port's device once
-    ///   a microsecond: they are not among them);
+    /// - a device on the joystick port: it is looked at on every tick (a large RAM card and the
+    ///   printer port's latch only act on an output of the Z80, which is stepped on whole
+    ///   ticks, and the printer port's device once a microsecond: they are not among them. A
+    ///   card on the expansion port says itself when it needs whole ticks, see
+    ///   `ExpansionDevice::shortcut_rests`);
     /// - the syncs watched by a debugger ([`Motherboard::watch_syncs`]): each tick is noted.
     pub fn ticks_forced_by(&self) -> Option<&'static str> {
-        if self.expansion_port.is_some() {
-            Some("card")
-        } else if self.joystick_port.is_some() {
+        if self.joystick_port.is_some() {
             Some("device")
         } else if self.sync_watch.is_some() {
             Some("watch")
@@ -303,8 +301,9 @@ impl<V: VideoChips> Board<V> {
     }
 
     /// Whether the board's two video chips let a quarter be quiet: no sync is on its way in the
-    /// Gate Array or the CRTC ([`VideoChips::shortcut_chips_are_quiet`]). Only a whole tick or
-    /// the CRTC's character changes the answer: it is asked again after each.
+    /// Gate Array or the CRTC ([`VideoChips::shortcut_chips_are_quiet`]), and every card on the
+    /// expansion port rests. Only a whole tick or the CRTC's character changes the answer (a
+    /// card's, a whole tick): it is asked again after each.
     ///
     /// SHORTCUT: only at the precision of a NOP (see `shortcut_permit`), never on the ticks.
     #[inline(always)]
@@ -312,6 +311,9 @@ impl<V: VideoChips> Board<V> {
         // (what a tick clocks or watches keeps the board on the ticks: `ticks_forced_by`)
         debug_assert!(self.ticks_forced_by().is_none());
         self.video.shortcut_chips_are_quiet(permit)
+            && self.expansion_port.as_ref().is_none_or(|port| {
+                port.shortcut_rests(permit, self.video.ga_roms_paged().1)
+            })
     }
 
     /// Whether the quarter that starts is quiet ([`Self::shortcut_quiet_quarter`]), on a board
@@ -408,6 +410,7 @@ impl<V: VideoChips> Board<V> {
             out.tick(shown[0]);
             out.tick(shown[1]);
         }
+        let mut int_n_wired = self.shortcut_interrupt_wire(permit, int_n_before);
         // the cycle the T-state left on the pins: the RAM written on the Gate Array's strobe,
         // a read answered on its period
         self.shortcut_memory_cycle(permit, character);
@@ -425,6 +428,10 @@ impl<V: VideoChips> Board<V> {
             // the CRTC's character clock fell with the second period: the ticks it had to
             // count, then its character
             let ticks = std::mem::take(&mut self.shortcut_lazy.crtc_ticks) + 2;
+            if self.expansion_port.is_some() {
+                // (the cards have their part of this tick before the CRTC)
+                self.shortcut_cards_rested(permit, ticks + 1);
+            }
             let crtc = self.video.crtc_mut();
             crtc.shortcut_clock_ticked_quiet(permit, ticks);
             crtc.set_pin(CrtcPin::CCLK, true);
@@ -449,7 +456,7 @@ impl<V: VideoChips> Board<V> {
                 if was_steady && !shown_early {
                     self.shortcut_lazy.pixels += 2;
                 }
-                self.shortcut_quarter_ends_whole(permit, int_n_before, out);
+                self.shortcut_quarter_ends_whole(permit, int_n_wired, out);
                 *calm = self.shortcut_board_is_calm(permit);
                 *steady = false;
                 return inside;
@@ -485,6 +492,7 @@ impl<V: VideoChips> Board<V> {
             out.tick(shown[0]);
             out.tick(shown[1]);
         }
+        int_n_wired = self.shortcut_interrupt_wire(permit, int_n_before);
         if period == 5 {
             // the 1 MHz clock rose: the FDC's microsecond, and the PSG's (which takes it from
             // its pin, as a tick gives it: the fall, then the rise)
@@ -499,7 +507,7 @@ impl<V: VideoChips> Board<V> {
         self.video.shortcut_watch_ga_interrupt(permit, int_n_before);
         let lazy = &mut self.shortcut_lazy;
         lazy.crtc_ticks += if character { 1 } else { 4 };
-        lazy.int_n_before = int_n_before;
+        lazy.int_n_before = int_n_wired;
         (lazy.wires, lazy.ga, lazy.clocks) = (true, true, true);
         if was_steady && !*steady {
             // (the quarters to come follow the Z80's pins and show their ticks themselves)
@@ -520,6 +528,11 @@ impl<V: VideoChips> Board<V> {
         self.fdc.set_pin(FdcPin::CLK, false);
         self.fdc_acts();
         self.shortcut_wire_clocks_to_z80(permit, int_n_before);
+        if self.expansion_port.is_some() {
+            // (the last tick of the cards' rest: this one's, before the CRTC's character)
+            let cursor = self.shortcut_lazy.cursor_before;
+            self.shortcut_cards_pins(permit, cursor, cursor);
+        }
         self.shortcut_lazy = Lazy { wires: true, ga: true, crtc_done: true, ..Lazy::default() };
         out.tick(self.tick_at::<Shortcuts, 2>(permit));
         out.tick(self.tick_at::<Shortcuts, 3>(permit));
@@ -551,6 +564,53 @@ impl<V: VideoChips> Board<V> {
             if read {
                 self.answer_memory_read(permit);
             }
+        }
+    }
+
+    /// The INT wire of the expansion port, for two periods of the Gate Array (its /INT after the
+    /// first: `int_n`; after the second: the one it has). What the wire gives the Z80 after the
+    /// first (see [`ExpansionPort::interrupt_wire`]): the Gate Array's own where no card loads
+    /// it.
+    ///
+    /// SHORTCUT: only at the precision of a NOP (see `shortcut_permit`), never on the ticks.
+    #[inline(always)]
+    fn shortcut_interrupt_wire(&mut self, permit: Shortcuts, int_n: bool) -> bool {
+        match &mut self.expansion_port {
+            Some(port) if port.interrupt_delay_ticks() > 0 => {
+                port.interrupt_wire(!int_n);
+                let wired = int_n || port.interrupt_is_late();
+                port.interrupt_wire(!self.video.ga_int_n(permit));
+                wired
+            },
+            _ => int_n,
+        }
+    }
+
+    /// The cards of the expansion port, which rest (see [`Self::shortcut_board_is_calm`]), are
+    /// told of the `ticks` that went since they were last told.
+    ///
+    /// SHORTCUT: only at the precision of a NOP (see `shortcut_permit`), never on the ticks.
+    #[inline(never)]
+    fn shortcut_cards_rested(&mut self, permit: Shortcuts, ticks: u8) {
+        let cursor = self.video.crtc().get_pin(CrtcPin::CURSOR);
+        self.shortcut_lazy.cursor_before = cursor;
+        if let Some(port) = self.expansion_port.as_deref_mut() {
+            // (CLK4 rises before the T-state, the first tick of a quarter; these end with the
+            // third tick of a quarter or with the last)
+            let ticks = u32::from(ticks);
+            port.shortcut_rested(permit, Rested { ticks, clocks: (ticks + 1) / 4, cursor });
+        }
+    }
+
+    /// The pins of the expansion port as its last tick in a quarter that is done left them
+    /// (CLK4 is low then), and on the tick before it, for each the CRTC's CURSOR.
+    ///
+    /// SHORTCUT: only at the precision of a NOP (see `shortcut_permit`), never on the ticks.
+    fn shortcut_cards_pins(&mut self, permit: Shortcuts, cursor_before: bool, cursor: bool) {
+        self.wires_to_expansion_port(permit, cursor);
+        if let Some(port) = self.expansion_port.as_deref_mut() {
+            port.set_pin(ExpansionPin::CLK4, false);
+            port.shortcut_pins_rested(permit, cursor_before);
         }
     }
 
@@ -592,9 +652,11 @@ impl<V: VideoChips> Board<V> {
     }
 
     /// The Gate Array's clock, READY and /INT as the Z80's pins get them: /WAIT and /INT are
-    /// wired, and the CPC+'s ASIC pulls them too (see `sync_chips_pins`).
+    /// wired, the CPC+'s ASIC pulls them too, and a card may load the wire of /INT (see
+    /// `sync_chips_pins`; a card that rests pulls neither).
     #[inline(always)]
     fn clocks_as_wired(&self, (phi, ready, int_n): (bool, bool, bool)) -> (bool, bool, bool) {
+        let int_n = int_n || self.expansion_port.as_ref().is_some_and(|port| port.interrupt_is_late());
         match self.video.plus_asic() {
             Some(asic) => (
                 phi,
@@ -693,7 +755,7 @@ impl<V: VideoChips> Board<V> {
     /// needs done, where a quarter ends:
     ///
     /// - of the Gate Array, [`Self::shortcut_ga_catch_up`];
-    /// - the ticks the CRTC had to count;
+    /// - the ticks the CRTC had to count, and those the cards rested;
     /// - the 1 MHz clock on the pins of the CRTC, the FDC and the PSG;
     /// - the Z80's clock, /WAIT and /INT.
     ///
@@ -706,6 +768,13 @@ impl<V: VideoChips> Board<V> {
         self.shortcut_ga_catch_up(permit, out);
         let cclk = self.video.ga_cclk(permit);
         let ticks = std::mem::take(&mut self.shortcut_lazy.crtc_ticks);
+        if self.expansion_port.is_some() {
+            // (one tick since the CRTC's character: the tick before saw the CURSOR before it)
+            let before = self.shortcut_lazy.cursor_before;
+            self.shortcut_cards_rested(permit, ticks);
+            let cursor = self.shortcut_lazy.cursor_before;
+            self.shortcut_cards_pins(permit, if ticks == 1 { before } else { cursor }, cursor);
+        }
         let crtc = self.video.crtc_mut();
         crtc.shortcut_clock_ticked_quiet(permit, ticks);
         crtc.set_pin(CrtcPin::CCLK, cclk);
@@ -831,17 +900,19 @@ pub(super) struct Lazy {
     wires: bool,
     /// The Gate Array's output pins were not written, nor its CRTC lines put on its pins.
     ga: bool,
-    /// The CRTC has done its part of the tick to come (its count of ticks, its character):
-    /// that tick leaves it out.
+    /// The CRTC has done its part of the tick to come (its count of ticks, its character), and
+    /// so have the cards of the expansion port, before it: that tick leaves them out.
     crtc_done: bool,
     /// The quiet quarters left the pins that carry a clock as they were: the 1 MHz clock on
     /// the CRTC, the FDC and the PSG, the Z80's clock, /WAIT and /INT.
     clocks: bool,
     /// The Z80's pins are not on the pins of the (steady) Gate Array.
     ga_inputs: bool,
-    /// The Gate Array's /INT a period before the end of the last quiet quarter: what the Z80's
-    /// pin had on the tick before.
+    /// The Gate Array's /INT a period before the end of the last quiet quarter, as the
+    /// expansion port's wire gives it: what the Z80's pin had on the tick before.
     int_n_before: bool,
+    /// The CRTC's CURSOR when the cards that rest were last told of the time.
+    cursor_before: bool,
     /// The periods of the (steady) Gate Array whose picture has not gone out.
     pixels: u8,
     /// The ticks the CRTC has not counted.
@@ -856,6 +927,15 @@ impl Lazy {
     #[inline(always)]
     pub(super) fn shortcut_crtc_done(&mut self, _permit: Shortcuts) -> bool {
         std::mem::take(&mut self.crtc_done)
+    }
+
+    /// Whether the cards of the expansion port have done their part of the tick that starts.
+    /// (Not forgotten: the CRTC's part of this tick asks after them.)
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline(always)]
+    pub(super) fn shortcut_cards_done(&self, _permit: Shortcuts) -> bool {
+        self.crtc_done
     }
 
     /// What was left to do, taken: whoever asks does it.
@@ -913,6 +993,13 @@ mod shortcut_rules {
         let mut found = Vec::new();
         for name in ["bemu-base", "bemu-chips", "bemu-chip-z80", "bemu-core"] {
             walk(&repository().join("crates").join(name).join("src"), &mut found);
+        }
+        // (and those of the cards)
+        for entry in std::fs::read_dir(repository().join("crates")).unwrap() {
+            let path = entry.unwrap().path();
+            if path.file_name().unwrap().to_string_lossy().starts_with("bemu-ext-") {
+                walk(&path.join("src"), &mut found);
+            }
         }
         assert!(found.len() > 20, "the sources were not found");
         found

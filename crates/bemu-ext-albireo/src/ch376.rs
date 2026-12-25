@@ -16,6 +16,7 @@ use std::collections::VecDeque;
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
+use bemu_base::shortcut::Shortcuts;
 use bemu_chips::expansion_port::{ExpansionDevice, ExpansionPort};
 
 /// What a USB key is: the image, read and written.
@@ -1309,6 +1310,13 @@ impl bemu_chips::expansion_port::DeviceState for Albireo {
 
 impl ExpansionDevice for Albireo {
     bemu_chips::device_state_hooks!();
+
+    /// It only answers its two ports.
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    fn shortcut_rests(&self, _permit: Shortcuts, _upper_rom: bool) -> bool {
+        true
+    }
 
     fn tick(&mut self, port: &mut ExpansionPort) {
         if let Some((address, value)) = port.io_write_started() {

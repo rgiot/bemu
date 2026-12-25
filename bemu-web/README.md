@@ -75,7 +75,7 @@ slower.
   | `model` | `'464'`, `'664'`, `'6128'`, or a CPC+: `'464plus'`, `'6128plus'`, `'gx4000'` | `'6128'` |
   | `crtc` | `0` to `4` (`1` is a 1A), `'1A'` or `'1B'` | `0` |
   | `gateArray` | `'40007'`, `'40008'`, `'40010'` | `'40010'` |
-  | `precision` | how finely the machine is stepped: `'ga'` (16 MHz: every tick of the Gate Array, the reference), `'nop'` (4 MHz: on the Z80's clock, by short cuts; the same program about three times faster, with a picture that may differ where something moves inside a character of the CRTC) or `'auto'` (as `'ga'`; as `'nop'` above real time and while the page does not keep up). Not part of the machine's state: `setPrecision()` changes it while the machine runs. Something plugged that needs every tick (a card on the expansion port, a 4 MB RAM, a printer, a mouse or a light gun) keeps the machine at 16 MHz | `'auto'` |
+  | `precision` | how finely the machine is stepped: `'ga'` (16 MHz: every tick of the Gate Array, the reference), `'nop'` (4 MHz: on the Z80's clock, by short cuts; the same program about three times faster, with a picture that may differ where something moves inside a character of the CRTC) or `'auto'` (as `'ga'`; as `'nop'` above real time and while the page does not keep up). Not part of the machine's state: `setPrecision()` changes it while the machine runs. A mouse or a light gun on the joystick port keeps the machine at 16 MHz | `'auto'` |
   | `ramKb` | `64`, `128`, … `576` (standard extra banks), or `4160` (a 4 MB expansion) | the model's |
   | `discInterface` | `true` / `false` | the model's |
   | `driveA`, `driveB` | `'3'` (a CPC's own drive: one head, a double-sided disc turned by hand), `'3.5'` (double sided, the FDC chooses the side: every disc image reads) or `'gotek'` | `'3.5'` |
@@ -183,8 +183,8 @@ have the focus, to the CPC otherwise.
 - `refreshesPerFrame`: then how many refreshes show a CPC frame (1 at 50 Hz, 2 at 100 Hz…), else `0`.
 - `speed`: `1`, another factor, or `Infinity` (full speed).
 - `precision`: how the machine is stepped now: `'ga'`, `'nop'`, `'auto'`, `'auto, too slow'` (the
-  page does not keep up: `'auto'` runs as `'nop'`), or `'ga (card)'`,
-  `'ga (device)'` where something plugged keeps the machine at 16 MHz whatever was asked.
+  page does not keep up: `'auto'` runs as `'nop'`), or `'ga (device)'` and its
+  like where something plugged keeps the machine at 16 MHz whatever was asked.
 - `muted`.
 - `tape`: `{ position, duration, playing }` (seconds), or `undefined` without a tape.
 

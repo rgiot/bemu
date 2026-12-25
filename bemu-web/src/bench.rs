@@ -15,10 +15,23 @@ pub fn bench(sna: &[u8], model: &str, seconds: usize, precision: &str) -> Result
 }
 
 /// A CPC+ running the cartridge `cpr` for `seconds` emulated seconds, with the audio and the
-/// monitor's frames, as the page has them. Returns the frames made.
+/// monitor's frames, as the page has them; with `cards`, a PlayCity and an M4 are plugged, as in
+/// the site's full tab. Returns the frames made.
 #[wasm_bindgen]
-pub fn bench_cartridge(cpr: &[u8], model: &str, seconds: usize, precision: &str) -> Result<usize, JsError> {
+pub fn bench_cartridge(
+    cpr: &[u8],
+    model: &str,
+    seconds: usize,
+    precision: &str,
+    cards: bool,
+) -> Result<usize, JsError> {
     let mut motherboard = machine(model, precision)?;
+    #[cfg(all(feature = "ext-playcity", feature = "ext-m4"))]
+    if cards {
+        let m4 = bemu::m4::M4Board::with_bundled_rom_in_memory(bemu::m4::MemoryCard::new());
+        motherboard.plug_expansion(Box::new(bemu::sound_cards::PlayCity::default()));
+        motherboard.plug_expansion(Box::new(m4.map_err(|e| JsError::new(&e))?));
+    }
     let cartridge = bemu::asic::Cartridge::from_bytes(cpr, "cartridge", None).map_err(|e| JsError::new(&e))?;
     motherboard.insert_cartridge(Some(cartridge));
     motherboard.restart();

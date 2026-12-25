@@ -256,7 +256,7 @@ impl Emulator {
     }
 
     /// The precision the machine is stepped at, as the status bar says it: "ga", "nop", "auto",
-    /// "auto, too slow", or "ga (card)" and its like where something keeps the machine on the
+    /// "auto, too slow", or "ga (device)" and its like where something keeps the machine on the
     /// Gate Array's ticks whatever was asked.
     pub fn precision_shown(&self) -> String {
         let machine = self.csl.as_ref().map_or(&self.motherboard, CslRunner::motherboard);

@@ -15,7 +15,8 @@ use std::sync::Arc;
 use nuked_opl3::{Opl3Device, OplRegisterFile};
 use rustysynth::{SoundFont, Synthesizer, SynthesizerSettings};
 
-use bemu_chips::expansion_port::{ExpansionDevice, ExpansionPort};
+use bemu_base::shortcut::Shortcuts;
+use bemu_chips::expansion_port::{ExpansionDevice, ExpansionPort, Rested};
 
 /// The bases a jumper can set.
 pub(crate) const BASES: [u16; 7] = [0xfebc, 0xfeac, 0xfea4, 0xfe9c, 0xfe94, 0xfe8c, 0xfe84];
@@ -104,6 +105,15 @@ impl Opl3Lpt {
         }
     }
 
+    /// `ticks` more (16 MHz), and the microseconds they end.
+    fn pass(&mut self, ticks: u32) {
+        self.ticks += ticks;
+        while self.ticks >= TICKS_PER_US {
+            self.ticks -= TICKS_PER_US;
+            self.run_microsecond();
+        }
+    }
+
     /// One microsecond of the chip: the samples it makes in it, the last one kept.
     fn run_microsecond(&mut self) {
         let mut frame = [0i16; 2];
@@ -165,17 +175,27 @@ impl bemu_chips::expansion_port::DeviceState for Opl3Lpt {
 impl ExpansionDevice for Opl3Lpt {
     bemu_chips::device_state_hooks!();
 
+    /// It only takes the outputs to its registers: its chip runs by itself.
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    fn shortcut_rests(&self, _permit: Shortcuts, _upper_rom: bool) -> bool {
+        true
+    }
+
+    /// The microseconds of its chip.
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    fn shortcut_rested(&mut self, _permit: Shortcuts, time: Rested) {
+        self.pass(time.ticks);
+    }
+
     fn tick(&mut self, port: &mut ExpansionPort) {
         if let Some((address, value)) = port.io_write_started() {
             if address & 0xfffc == self.base {
                 self.write(address, value);
             }
         }
-        self.ticks += 1;
-        if self.ticks == TICKS_PER_US {
-            self.ticks = 0;
-            self.run_microsecond();
-        }
+        self.pass(1);
     }
 
     fn reset(&mut self) {
@@ -342,6 +362,15 @@ impl S2p {
         }
     }
 
+    /// `ticks` more (16 MHz), and the microseconds they end.
+    fn pass(&mut self, ticks: u32) {
+        self.ticks += ticks;
+        while self.ticks >= TICKS_PER_US {
+            self.ticks -= TICKS_PER_US;
+            self.run_microsecond();
+        }
+    }
+
     fn run_microsecond(&mut self) {
         // 0.0441 samples a microsecond at 44.1 kHz
         self.fraction += S2P_RATE as u32;
@@ -406,6 +435,21 @@ impl bemu_chips::expansion_port::DeviceState for S2p {
 impl ExpansionDevice for S2p {
     bemu_chips::device_state_hooks!();
 
+    /// It only answers its registers: its synthesizer runs by itself.
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    fn shortcut_rests(&self, _permit: Shortcuts, _upper_rom: bool) -> bool {
+        true
+    }
+
+    /// The microseconds of its synthesizer.
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    fn shortcut_rested(&mut self, _permit: Shortcuts, time: Rested) {
+        self.answering = None;
+        self.pass(time.ticks);
+    }
+
     fn tick(&mut self, port: &mut ExpansionPort) {
         if let Some((address, value)) = port.io_write_started() {
             if address & 0xfffc == self.base {
@@ -422,11 +466,7 @@ impl ExpansionDevice for S2p {
             }
             _ => self.answering = None,
         }
-        self.ticks += 1;
-        if self.ticks == TICKS_PER_US {
-            self.ticks = 0;
-            self.run_microsecond();
-        }
+        self.pass(1);
     }
 
     fn reset(&mut self) {

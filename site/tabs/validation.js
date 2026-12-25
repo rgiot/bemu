@@ -107,7 +107,7 @@ export async function enter(panel) {
   function showPrecision() {
     const shown = currentEmulator()?.precision ?? '';
     const kept = /^ga \((.+)\)$/.exec(shown);
-    const what = { card: 'expansion card', device: 'joystick port device' };
+    const what = { device: 'joystick port device' };
     let note = '';
     if (precision.value !== 'ga' && kept) {
       note = `This machine stays at 16 MHz: its ${what[kept[1]] ?? kept[1]} is stepped on every tick.`;

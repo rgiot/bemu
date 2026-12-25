@@ -444,7 +444,7 @@ export class Bemu {
     setPrecision(precision) { return this.#transport.call('setPrecision', [precision]); }
     /**
      * The precision the machine is stepped at: 'ga', 'nop', 'auto', 'auto, too slow', or
-     * 'ga (card)' and its like where something plugged keeps the machine at 16 MHz whatever was asked.
+     * 'ga (device)' and its like where something plugged keeps the machine at 16 MHz whatever was asked.
      */
     get precision() { return this.#state.precision; }
 
