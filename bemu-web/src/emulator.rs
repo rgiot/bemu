@@ -1020,6 +1020,11 @@ impl Emulator {
         Ok(report.map_or(JsValue::UNDEFINED, |r| stats_object(&r)))
     }
 
+    /// Between two refreshes: a slow machine makes the frame that the next one will draw.
+    pub fn pacer_catch_up(&mut self) -> Result<(), JsError> {
+        self.with_pacer(|pacer, env| pacer.catch_up(env))
+    }
+
     /// The worklet's report of its queue: the new sound target (seconds) when an underrun made it
     /// grow, else `NaN`. The frames the speakers will miss are emulated at once.
     pub fn pacer_audio_report(&mut self, fill: f64, playing: bool, received: f64, underruns: f64) -> Result<f64, JsError> {

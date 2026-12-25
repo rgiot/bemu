@@ -311,6 +311,10 @@ page: the screen keeps the desktop's rate), so the library measures it.
   a scrolling shows as a slight judder. Before sound starts, the browser's clock paces it, at
   50 frames per second.
 
+Where a frame takes more than half of its 20 ms to emulate, a refresh only draws the picture that is
+ready, and the next frame is emulated right after it, up to one ahead: a picture that takes a little
+more than a refresh to make and draw would otherwise miss every other one.
+
 On a computer that cannot keep up, catch-up work at normal speed is limited between browser
 refreshes to keep input and audio responsive. The emulator still slows down if a single CPC frame
 takes longer than real time; the limit does not make the emulation itself faster.
