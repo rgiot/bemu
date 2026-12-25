@@ -649,6 +649,14 @@ impl Gui {
             #[cfg(all(feature = "assembler", not(target_arch = "wasm32")))]
             HostRequest::OpenSource { view, file, text, line } => {
                 self.open(ViewKey::of(*view));
+                let source = match view {
+                    View::Build => &mut self.windows.build().source,
+                    View::Script => &mut self.windows.script().source,
+                    _ => &mut self.windows.assembler().source,
+                };
+                if source.hold(file, text, *line) {
+                    return true;
+                }
                 match view {
                     View::Build => self.windows.build().set_file(file, text.clone(), *line),
                     View::Script => self.windows.script().set_file(file, text.clone(), *line),
@@ -1793,6 +1801,22 @@ mod tests {
         assert_eq!(target.1.symbols().address_of("here"), Some(0x8000));
         let saved = gui.windows.get(key).save();
         assert_eq!((saved["file"].as_str(), saved["text"].as_str()), (Some("a.asm"), None));
+    }
+
+    /// A source opened over one with changes waits for an answer; else it takes its place.
+    #[cfg(all(feature = "assembler", not(target_arch = "wasm32")))]
+    #[test]
+    fn a_source_with_changes_is_not_lost() {
+        let mut gui = Gui::new();
+        let open = |gui: &mut Gui, text: &str| {
+            gui.handle(&HostRequest::OpenSource { view: View::Script, file: "a.csl".into(), text: text.into(), line: None });
+            gui.windows.script().source.text.clone()
+        };
+        assert_eq!(open(&mut gui, "reset"), "reset");
+        assert_eq!(open(&mut gui, "wait 1"), "wait 1");
+        gui.windows.script().source.changed = true;
+        assert_eq!(open(&mut gui, "wait 2"), "wait 1");
+        assert!(gui.windows.script().source.opened().is_none());
     }
 
     /// The Keyboard shortcuts window takes the next chord, whatever command has it.

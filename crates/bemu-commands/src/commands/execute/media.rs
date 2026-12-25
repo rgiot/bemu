@@ -557,7 +557,7 @@ pub(super) fn start_program(
 pub(crate) const PROJECTS: &[&str] = &["yml", "yaml", "bnd", "build"];
 
 /// A source or a project shown in `view`: a file, `file:12` at its line 12.
-fn open_source(target: &mut dyn CommandTarget, view: View, arg: Arg) -> CommandResult {
+pub(super) fn open_source(target: &mut dyn CommandTarget, view: View, arg: Arg) -> CommandResult {
     let (mut arg, mut line) = (arg, None);
     if let Arg::Text(text) = &arg {
         let at = text.rsplit_once(':').and_then(|(file, line)| Some((file, line.parse().ok().filter(|line| *line > 0)?)));

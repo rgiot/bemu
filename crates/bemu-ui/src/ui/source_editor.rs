@@ -53,7 +53,12 @@ pub(super) struct SourceEditor {
     ask: Option<usize>,
     /// Where the cursor was, in characters.
     completed_at: usize,
+    waiting: Option<Opened>,
+    answered: Option<Opened>,
 }
+
+/// A source to open: its file, its text, the line to go to.
+type Opened = (PathBuf, String, Option<usize>);
 
 /// The language server, looked for when the window is first drawn.
 #[derive(Default)]
@@ -103,6 +108,43 @@ impl SourceEditor {
             completion: Completion::default(),
             ask: None,
             completed_at: 0,
+            waiting: None,
+            answered: None,
+        }
+    }
+
+    /// Whether the source `text` of `file` has to wait: this one has changes that no file has, what
+    /// becomes of them is asked first.
+    pub fn hold(&mut self, file: &Path, text: &str, line: Option<usize>) -> bool {
+        if self.changed {
+            self.waiting = Some((file.to_owned(), text.to_owned(), line));
+        }
+        self.changed
+    }
+
+    /// The source that waited, once the answer is to open it.
+    pub fn opened(&mut self) -> Option<Opened> {
+        self.answered.take()
+    }
+
+    fn ask_waiting(&mut self, ui: &mut egui::Ui) {
+        let Some((file, ..)) = &self.waiting else { return };
+        let name = file.file_name().unwrap_or(file.as_os_str()).to_string_lossy();
+        let question = format!("Open {name}? The changes made here are not saved");
+        let mut open = false;
+        ui.horizontal_wrapped(|ui| {
+            widgets::warning(ui, question);
+            if self.file.is_some() && ui.button("Save and open").clicked() {
+                open = self.save_now();
+            }
+            open |= ui.button("Open without saving").clicked();
+            if ui.button("Cancel").clicked() {
+                self.waiting = None;
+            }
+        });
+        if open {
+            self.answered = self.waiting.take();
+            ui.ctx().request_repaint();
         }
     }
 
@@ -251,6 +293,7 @@ impl SourceEditor {
         if let Some(trouble) = &self.trouble {
             widgets::error(ui, trouble);
         }
+        self.ask_waiting(ui);
     }
 
     /// Give the source to the language server, take what it said.

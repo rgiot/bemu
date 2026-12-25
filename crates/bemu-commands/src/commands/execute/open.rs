@@ -1,7 +1,8 @@
 //! `file-open`: whatever a person or a catalogue gives, put where it belongs (File > Open file,
 //! the Run button of the catalogue windows): a disc in drive A (and started by itself, see
 //! File > Autorun), a cartridge in a CPC+, an AMSDOS file in memory, a snapshot, a tape. An
-//! archive opens the best of what it holds, and its other files stay in File > Archive entry.
+//! source opens in the window it is written in (Code menu): assembly, bndbuild project, CSL script,
+//! BASIC listing, this one put in memory. An archive opens the best of what it holds, and its other files stay in File > Archive entry.
 //! A song is made into a program that plays it, as `music-open` (File > Open music file) does:
 //! by cpclib-bndbuild's tools with the `music` feature, else (and when they fail: offline) a YM
 //! by bemu's own player ([`bemu_firmware::ym`]).
@@ -17,6 +18,9 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
         "file-open" => {
             let arg = arg!(command, "Open a file", ArgKind::OpenFile(&[]));
             // a script keeps its path: its files (discs, snapshots) are searched in its folder
+            if let Some(done) = open_written(target, &arg)? {
+                return Ok(done);
+            }
             if let Arg::Path(path) = &arg {
                 if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("csl")) {
                     return execute(Command::with_arg("csl-load", arg.clone())?, target);
@@ -48,6 +52,55 @@ pub(super) fn state(id: &str, cx: &StateCx) -> Option<CommandState> {
         ),
         _ => return None,
     })
+}
+
+/// The assembly sources known by their extension (a `.txt` may be anything).
+const ASSEMBLY: &[&str] = &["asm", "z80", "a80", "s", "i"];
+const LISTINGS: &[&str] = &["bas", "asc"];
+
+/// Open `arg` in the window of its language, if it is a source and this host has the window (a CSL
+/// script is played otherwise).
+fn open_written(target: &mut dyn CommandTarget, arg: &Arg) -> Result<Option<Outcome>, CommandError> {
+    let path = match arg {
+        Arg::Path(path) => path.clone(),
+        Arg::Text(path) => path.into(),
+        Arg::Bytes { name, .. } => name.into(),
+        Arg::Number(_) => return Ok(None),
+    };
+    let extension = path.extension().unwrap_or_default().to_string_lossy().to_ascii_lowercase();
+    let is = |known: &[&str]| known.contains(&extension.as_str());
+    let view = match () {
+        () if is(ASSEMBLY) => View::Assembler,
+        () if is(media::PROJECTS) => View::Build,
+        () if is(&["csl"]) => View::Script,
+        () if is(LISTINGS) => View::BasicEditor,
+        () => return Ok(None),
+    };
+    let listing = view == View::BasicEditor;
+    let (name, mut data) = arg.bytes()?;
+    // a file of a disc, a tokenised program: not the text of a source
+    if bemu_firmware::amsdos_file::has_header(&data) || data.contains(&0) {
+        return Ok(None);
+    }
+    if listing {
+        // CP/M's end of a text
+        data.truncate(data.iter().position(|byte| *byte == 0x1a).unwrap_or(data.len()));
+        execute(Command::with_arg("basic-put", Arg::Bytes { name, data })?, target)?;
+        let shown = HostRequest::Open(view);
+        return if !crate::commands::absent("view-basic-editor") && target.can(&shown) {
+            host(target, shown).map(Some)
+        } else {
+            said("the BASIC program is in memory").map(Some)
+        };
+    }
+    // without its file, it could not be saved where it is from
+    let there = !matches!(arg, Arg::Bytes { .. })
+        && target.can(&HostRequest::OpenSource { view, file: PathBuf::new(), text: String::new(), line: None });
+    if !there {
+        return Ok(None);
+    }
+    let arg = Arg::Path(path);
+    media::open_source(target, view, arg).map(Some)
 }
 
 /// Open the file `name` (its `bytes`): see the module.
@@ -180,7 +233,7 @@ fn open_one(target: &mut dyn CommandTarget, name: &str, bytes: Vec<u8>) -> Comma
     let kind = open_media::classify(name, &bytes).map_err(|why| match why {
         Unknown::Page => failed(format!("{name} is a web page, not a file")),
         Unknown::Unrecognised => failed(format!(
-            "{name}: not a disc, a cartridge, a snapshot, a tape, an AMSDOS file or a CSL script"
+            "{name}: not a disc, a cartridge, a snapshot, a tape, an AMSDOS file or a source"
         )),
     })?;
     let with = |id: &'static str, data: Vec<u8>| {
@@ -221,6 +274,50 @@ mod test {
         fn motherboard_mut(&mut self) -> &mut bemu_core::motherboard::Motherboard {
             &mut self.0
         }
+    }
+
+    /// A host with the windows of the sources: what it was asked.
+    #[cfg(all(feature = "assembler", not(target_arch = "wasm32")))]
+    struct Windows(Host, Vec<(View, PathBuf)>);
+
+    #[cfg(all(feature = "assembler", not(target_arch = "wasm32")))]
+    impl CommandTarget for Windows {
+        fn motherboard(&self) -> &bemu_core::motherboard::Motherboard {
+            &self.0 .0
+        }
+        fn motherboard_mut(&mut self) -> &mut bemu_core::motherboard::Motherboard {
+            &mut self.0 .0
+        }
+        fn can(&self, _: &HostRequest) -> bool {
+            true
+        }
+        fn request(&mut self, request: HostRequest) -> Result<(), CommandError> {
+            if let HostRequest::OpenSource { view, file, .. } = request {
+                self.1.push((view, file));
+            }
+            Ok(())
+        }
+    }
+
+    /// File > Open file gives a source to its window; what only has its name is not one.
+    #[cfg(all(feature = "assembler", not(target_arch = "wasm32")))]
+    #[test]
+    fn a_source_opens_in_its_window() {
+        let folder = std::env::temp_dir().join(format!("bemu-open-source-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let mut host = Windows(Host(Default::default()), Vec::new());
+        let mut open = |name: &str, bytes: &[u8]| {
+            let file = folder.join(name);
+            std::fs::write(&file, bytes).unwrap();
+            let result = execute(Command::with_arg("file-open", Arg::Path(file.clone())).unwrap(), &mut host);
+            (result.is_ok(), std::mem::take(&mut host.1).into_iter().map(|(view, at)| (view, at == file)).collect::<Vec<_>>())
+        };
+        assert_eq!(open("a.ASM", b" ret\n"), (true, vec![(View::Assembler, true)]));
+        assert_eq!(open("bndbuild.yml", b"- tgt: a\n"), (true, vec![(View::Build, true)]));
+        assert_eq!(open("a.csl", b"reset\n"), (true, vec![(View::Script, true)]));
+        assert_eq!(open("b.asm", b"\0\x01"), (false, vec![]));
+        assert_eq!(open("a.txt", b"hello"), (false, vec![]));
+        let _ = std::fs::remove_dir_all(&folder);
     }
 
     /// A song's program goes where it says and starts there, from BASIC's prompt.

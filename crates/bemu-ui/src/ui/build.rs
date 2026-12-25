@@ -225,6 +225,10 @@ impl BuildWindow {
         if open && matches!(self.result, Some(Ok(_))) {
             let made = self.folder().zip(target.as_deref()).map(|(folder, target)| folder.join(target));
             match made.filter(|made| made.is_file()) {
+                // played, not edited
+                Some(made) if made.extension().is_some_and(|e| e.eq_ignore_ascii_case("csl")) => {
+                    bus.push_with("csl-load", Some(Arg::Path(made)));
+                }
                 Some(made) => bus.push_with("file-open", Some(Arg::Text(made.display().to_string()))),
                 None => self.result = Some(Err(format!("{name} is built, but is not a file to open: choose one that is"))),
             }
@@ -325,6 +329,9 @@ impl BuildWindow {
 impl ViewWindow for BuildWindow {
     fn ui(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {
         let (target, bus, _) = cx.parts();
+        if let Some((file, text, line)) = self.source.opened() {
+            self.set_file(&file, text, line);
+        }
         self.follow(bus);
         self.list(ui.ctx());
         self.bar(ui, target, bus);

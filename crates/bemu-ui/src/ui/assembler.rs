@@ -262,6 +262,9 @@ impl AssemblerWindow {
 impl ViewWindow for AssemblerWindow {
     fn ui(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {
         let (target, bus, _) = cx.parts();
+        if let Some((file, text, line)) = self.source.opened() {
+            self.set_file(&file, text, line);
+        }
         if let Some(outcome) = self.job.as_ref().and_then(|(job, _)| job.poll()) {
             let (_, then) = self.job.take().expect("a job");
             self.finished(outcome, then, bus);

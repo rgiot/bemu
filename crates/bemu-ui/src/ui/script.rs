@@ -131,6 +131,9 @@ impl ScriptWindow {
 impl ViewWindow for ScriptWindow {
     fn ui(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {
         let (target, bus, _) = cx.parts();
+        if let Some((file, text, line)) = self.source.opened() {
+            self.set_file(&file, text, line);
+        }
         self.follow(target);
         self.bar(ui, target, bus);
         self.source.file_row(ui, target, bus);

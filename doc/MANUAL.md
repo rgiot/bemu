@@ -240,7 +240,7 @@ The window (the default, with the winit frontend) has a menu bar with every comm
 emulator, from `doc/menu-ui.csv` (the menu specification, compiled into the binary by
 `build.rs`): media, debugger, machine, sound, video, tools. Right Alt+P opens the command
 palette: type a few letters of a command (`crtc 1`, `flip b`, `snapshot`), Enter runs it. A
-command that needs something asks it (an address, a value, a file in the system's own file dialog: a system without one, or a build without the `native-dialogs` feature, has a small file browser instead). Files dropped on the window open as File > Open file does.
+command that needs something asks it (an address, a value, a file in the system's own file dialog: a system without one, or a build without the `native-dialogs` feature, has a small file browser instead). Files dropped on the window open as File > Open file does. A source opens in its window of the Code menu: `.asm`, `.z80`, `.a80`, `.s` and `.i` in Assembler, `.yml`, `.yaml`, `.bnd` and `.build` in Build, `.csl` in CSL script (File > Load CSL plays it at once), `.bas` and `.asc` listings in BASIC program, put in memory in place of the program there. A window whose source has changes not saved asks what to do with them first.
 `--no-menu` hides the menu bar (Tools > Show menu bar, or the palette, shows it again).
 
 Each window is one of the system's own (in the page: drawn over the picture). Its Dock button puts
