@@ -21,6 +21,8 @@ pub use bemu_commands::builder;
 pub use bemu_commands::csl_runner;
 #[cfg(feature = "drive-sounds")]
 pub use bemu_commands::drive_sound;
+#[cfg(feature = "keyboard-sounds")]
+pub use bemu_commands::keyboard_sound;
 #[cfg(feature = "ext-c4cpc")]
 pub use bemu_ext_c4cpc::c4cpc;
 #[cfg(feature = "ext-xmem")]

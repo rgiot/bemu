@@ -215,6 +215,12 @@ pub struct Args {
     #[arg(long, help_heading = RUN)]
     pub drive_sounds: bool,
 
+    /// The CPC's keyboard heard too, in the window and in the videos (not in --record-wav): each key as
+    /// it goes down and comes up.
+    #[cfg(feature = "keyboard-sounds")]
+    #[arg(long, help_heading = RUN)]
+    pub keyboard_sounds: bool,
+
     /// The window starts at full speed (right Alt+F4 toggles it).
     #[arg(long, help_heading = RUN)]
     pub turbo: bool,
@@ -574,6 +580,8 @@ const PREFERENCES: &[(&str, &str)] = &[
     ("mute", "mute"),
     #[cfg(feature = "drive-sounds")]
     ("drive_sounds", "driveSounds"),
+    #[cfg(feature = "keyboard-sounds")]
+    ("keyboard_sounds", "keyboardSounds"),
     ("save_discs", "writeDiscs"),
     ("watch", "watchFiles"),
     ("record_live", "recordLive"),

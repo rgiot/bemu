@@ -260,6 +260,8 @@ struct Window {
     /// Whose sounds they are was said for the video being recorded.
     #[cfg(feature = "drive-sounds")]
     drive_credited: bool,
+    #[cfg(feature = "keyboard-sounds")]
+    keyboard_sound: Option<bemu::keyboard_sound::KeyboardSound>,
     monitor: Box<dyn AnyMonitor>,
     /// The settings applied, to apply what the commands changed.
     applied: HostSettings,
@@ -653,6 +655,10 @@ impl Window {
         if wanted.keys_shown != applied.keys_shown {
             self.keys_shown = wanted.keys_shown.then(KeysShown::default);
         }
+        #[cfg(feature = "keyboard-sounds")]
+        if wanted.keyboard_sounds != self.keyboard_sound.is_some() {
+            self.keyboard_sound = wanted.keyboard_sounds.then(Default::default);
+        }
         #[cfg(feature = "drive-sounds")]
         if wanted.drive_sounds != self.drive_sound.is_some() {
             match wanted.drive_sounds.then(DriveRecording::kept).transpose() {
@@ -779,6 +785,20 @@ impl Window {
     #[cfg(not(feature = "drive-sounds"))]
     fn hear_drive(&mut self, _core: &mut Core, _samples: &mut [f32]) {}
 
+    /// The keyboard, over the frame's sound: at the real speed only.
+    #[cfg(feature = "keyboard-sounds")]
+    fn hear_keyboard(&mut self, core: &Core, samples: &mut [f32]) {
+        let motherboard = CommandTarget::motherboard(core);
+        if let (Some(keyboard), Some(config), true) =
+            (&mut self.keyboard_sound, motherboard.psg().audio_config(), core.settings.speed == Speed::Factor(1.0))
+        {
+            keyboard.mix(motherboard.keyboard(), samples, if config.stereo { 2 } else { 1 }, config.sample_rate);
+        }
+    }
+
+    #[cfg(not(feature = "keyboard-sounds"))]
+    fn hear_keyboard(&mut self, _core: &Core, _samples: &mut [f32]) {}
+
     /// Hand the frame's sound to the device: at the real speed only, at the volume chosen.
     fn play(&self, settings: &HostSettings, samples: &[f32]) {
         if settings.muted || settings.speed != Speed::Factor(1.0) {
@@ -889,6 +909,8 @@ fn settings_of(args: &Args, sound: bool) -> HostSettings {
         keys_shown: args.show_keys,
         #[cfg(feature = "drive-sounds")]
         drive_sounds: args.drive_sounds,
+        #[cfg(feature = "keyboard-sounds")]
+        keyboard_sounds: args.keyboard_sounds,
         keyboard: args.keyboard,
         host_layout: args.host_keyboard_layout,
         muted: !sound,
@@ -1022,6 +1044,8 @@ pub fn run_window(
         drive_sound: None,
         #[cfg(feature = "drive-sounds")]
         drive_credited: false,
+        #[cfg(feature = "keyboard-sounds")]
+        keyboard_sound: None,
         monitor,
         applied: core.settings.clone(),
         last_frame: None,
@@ -1395,6 +1419,7 @@ pub fn run_window(
             let mut samples = core.motherboard_mut().take_audio_samples();
             export_samples(core.motherboard_mut(), &samples);
             window.hear_drive(&mut core, &mut samples);
+            window.hear_keyboard(&core, &mut samples);
             window.play(&core.settings, &samples);
             continue;
         }
@@ -1445,6 +1470,7 @@ pub fn run_window(
         let mut samples = core.motherboard_mut().take_audio_samples();
         export_samples(core.motherboard_mut(), &samples);
         window.hear_drive(&mut core, &mut samples);
+        window.hear_keyboard(&core, &mut samples);
         if let Some((recorder, _)) = &mut window.recorder {
             let recorded = recorder
                 .samples(&samples)

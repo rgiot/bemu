@@ -301,6 +301,7 @@ audio-stereo,default,filled,
 audio-mono,host_audio mono mode,added,
 audio-mute-toggle,--mute; web setMuted,filled,all
 audio-drive-toggle,--drive-sounds,new,
+audio-keyboard-toggle,--keyboard-sounds,new,
 audio-volume-up,web setVolume,added,
 audio-volume-down,web setVolume,added,
 audio-volume-set,web setVolume,added,

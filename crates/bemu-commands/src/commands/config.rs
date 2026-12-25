@@ -878,6 +878,8 @@ mod tests {
             "audio-mute-toggle",
             "overlay-toggle",
             "keys-shown-toggle",
+            #[cfg(feature = "keyboard-sounds")]
+            "audio-keyboard-toggle",
             "expansion-multiplay-toggle",
             "multiplay-mouse-b-toggle",
             "ui-menu-toggle",

@@ -314,6 +314,8 @@ pub struct HostSettings {
     pub volume: u8,
     /// The disc drive heard too.
     pub drive_sounds: bool,
+    /// The CPC's keyboard heard too.
+    pub keyboard_sounds: bool,
     /// The menu bar shown.
     pub menu_visible: bool,
     /// The interface's zoom (menus, windows), 0.5-3: the emulator's picture keeps its size.
@@ -505,6 +507,7 @@ impl Default for HostSettings {
             muted: false,
             volume: 100,
             drive_sounds: false,
+            keyboard_sounds: false,
             menu_visible: true,
             pokes: Vec::new(),
             inputs: Arc::default(),
