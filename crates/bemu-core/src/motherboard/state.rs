@@ -76,8 +76,18 @@ impl<V: VideoChips> Board<V> {
         Ok((saved, head))
     }
 
+    /// The CRTC of a state this machine can take (see [`Self::decode_state`]).
+    ///
+    /// Never inlined, as [`Self::restore_state`]: each has a board on its stack, and one function
+    /// with those of every pair of boards took more than 4 MB of it.
+    #[inline(never)]
+    pub(crate) fn crtc_type_of_state<W: VideoChips>(&self, bytes: &[u8]) -> Result<CrtcType, String> {
+        self.decode_state::<W>(bytes).map(|(saved, _)| saved.crtc_type())
+    }
+
     /// Back to a state of [`Motherboard::save_state`]. The RAM, the media, the ROMs and the host's
     /// side are left as they are.
+    #[inline(never)]
     pub fn restore_state(&mut self, bytes: &[u8]) -> Result<(), String> {
         let (saved, (head, cartridge_slot)) = self.decode_state::<V>(bytes)?;
         // Every field named: one added to the board has to be told here what a restore does
