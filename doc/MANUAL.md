@@ -734,7 +734,7 @@ them must credit their author, and may not be used for profit: bemu says so when
 
 Audio > Keyboard (`--keyboard-sounds`) makes the CPC's keys heard, as they go down and come up: those typed by the
 emulator (a text pasted, an autorun) too, a joystick's not. It is where the disc drive is heard: in the window at the real speed, and
-in the videos. The sounds are a real keyboard's, recorded for bemu by Romain Giot.
+in the videos. The sounds are a real keyboard's, recorded for bemu.
 
 See `src/psg.rs` for the mixing (CPC stereo wiring), the resampling and the
 known differences with the AY-3-8912.

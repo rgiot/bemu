@@ -1,9 +1,12 @@
 //! The sounds of the CPC's keyboard, beside the CPC's own: each key as it goes down and comes up.
 //!
-//! They were recorded for bemu by Romain Giot (`tools/keyboard_samples.py` cut them).
+//! They were recorded for bemu on a real keyboard (`tools/keyboard_samples.py` cut them).
 
 use crate::recorded::{at, sounds, RATE};
 use bemu_input::keyboard::{CpcKey, KeyboardMatrix, NB_LINES};
+
+/// How loud a key pressed alone is, of the recording.
+const LEVEL: f32 = 0.7;
 
 const RECORDING: &[u8] = include_bytes!("keyboard.raw");
 
@@ -18,13 +21,28 @@ struct Stroke([Vec<f32>; 2]);
 #[derive(Clone, Debug)]
 pub struct KeyboardSound {
     keys: Vec<Stroke>,
-    /// The space bar and the other wide keys, louder.
-    wide: Vec<Stroke>,
+    /// RETURN, louder, with a rattle: one after the other.
+    returns: Vec<Stroke>,
     /// The matrix as it was heard last (`None`: not yet).
     lines: Option<[u8; NB_LINES]>,
-    /// What is being played: the key's place in the matrix, up or not, where it is, and how fast it goes.
-    playing: Vec<(usize, usize, f64, f64)>,
+    playing: Vec<Playing>,
     strokes: usize,
+    /// How many times RETURN went down.
+    returned: usize,
+}
+
+/// A stroke being played.
+#[derive(Clone, Debug)]
+struct Playing {
+    /// Which of the keys', or of RETURN's.
+    take: usize,
+    of_return: bool,
+    /// Going down (0) or coming up (1).
+    up: usize,
+    /// Where it is, and how fast it goes.
+    at: f64,
+    pace: f64,
+    level: f32,
 }
 
 impl Default for KeyboardSound {
@@ -35,18 +53,15 @@ impl Default for KeyboardSound {
                 kind.push(sound);
             }
         }
-        let [down, up, wide_down, wide_up] = takes;
+        let [down, up, return_down, return_up] = takes;
         let strokes = |down: Vec<_>, up: Vec<_>| down.into_iter().zip(up).map(|(down, up)| Stroke([down, up])).collect();
-        Self { keys: strokes(down, up), wide: strokes(wide_down, wide_up), lines: None, playing: Vec::new(), strokes: 0 }
+        Self { keys: strokes(down, up), returns: strokes(return_down, return_up), lines: None, playing: Vec::new(), strokes: 0, returned: 0 }
     }
 }
 
-fn is_wide(place: usize) -> bool {
-    use CpcKey::*;
-    [Space, Return, KeypadEnter, Shift].iter().any(|key| {
-        let (line, bit) = key.matrix_position();
-        usize::from(line) * 8 + usize::from(bit) == place
-    })
+fn is_return(place: usize) -> bool {
+    let (line, bit) = CpcKey::Return.matrix_position();
+    usize::from(line) * 8 + usize::from(bit) == place
 }
 
 impl KeyboardSound {
@@ -65,7 +80,14 @@ impl KeyboardSound {
                 let up = usize::from(now & (1 << bit) != 0);
                 self.strokes += 1;
                 let pace = 0.97 + 0.01 * (self.strokes * 5 % 7) as f64;
-                self.playing.push((line * 8 + bit, up, 0.0, pace));
+                let place = line * 8 + bit;
+                let of_return = is_return(place);
+                self.returned += usize::from(of_return && up == 0);
+                // (another key has always the same sound, its neighbours another)
+                let take = if of_return { self.returned } else { place * 7 };
+                // (typed fast, the strokes overlap: each is softer, for the whole not to be louder)
+                let level = LEVEL / (1.0 + self.playing.len() as f32).sqrt();
+                self.playing.push(Playing { take, of_return, up, at: 0.0, pace, level });
             }
         }
         if self.playing.is_empty() {
@@ -74,13 +96,13 @@ impl KeyboardSound {
         let step = RATE / f64::from(rate);
         for frame in samples.chunks_exact_mut(channels) {
             let mut heard = 0.0;
-            self.playing.retain_mut(|(place, up, place_in, pace)| {
-                let takes = if is_wide(*place) { &self.wide } else { &self.keys };
-                // (a key has always the same sound, its neighbours another)
-                let Some(stroke) = takes.get(*place * 7 % takes.len().max(1)) else { return false };
-                heard += at(&stroke.0[*up], *place_in);
-                *place_in += step * *pace;
-                *place_in < stroke.0[*up].len() as f64
+            self.playing.retain_mut(|stroke| {
+                let takes = if stroke.of_return { &self.returns } else { &self.keys };
+                let Some(take) = takes.get(stroke.take % takes.len().max(1)) else { return false };
+                let sound = &take.0[stroke.up];
+                heard += stroke.level * at(sound, stroke.at);
+                stroke.at += step * stroke.pace;
+                stroke.at < sound.len() as f64
             });
             for sample in frame {
                 *sample = (*sample + heard).clamp(-1.0, 1.0);
@@ -103,19 +125,30 @@ mod test {
     #[test]
     fn a_key_is_heard_as_it_goes_down_and_comes_up() {
         let mut sound = KeyboardSound::default();
-        assert_eq!((sound.keys.len(), sound.wide.len()), (12, 5));
+        assert_eq!((sound.keys.len(), sound.returns.len()), (12, 5));
         let mut matrix = KeyboardMatrix::default();
         // (held when the sounds are turned on: it was pressed before)
         matrix.set_pressed(CpcKey::Q, true);
         assert_eq!(heard(&mut sound, &matrix), 0.0);
-        for key in [CpcKey::A, CpcKey::Space] {
+        for key in [CpcKey::A, CpcKey::Space, CpcKey::Return] {
             for pressed in [true, false] {
                 matrix.set_pressed(key, pressed);
                 let frames: Vec<f32> = (0..8).map(|_| heard(&mut sound, &matrix)).collect();
-                assert!(frames[0].max(frames[1]).max(frames[2]) > 0.05, "{key:?} {pressed}: {frames:?}");
+                assert!(frames[0].max(frames[1]).max(frames[2]) > 0.03, "{key:?} {pressed}: {frames:?}");
                 assert_eq!(frames[7], 0.0, "over in 160 ms: {frames:?}");
             }
         }
+        // RETURN: another take each time, its own as it comes up
+        let mut takes = Vec::new();
+        for pressed in [true, false, true, false] {
+            matrix.set_pressed(CpcKey::Return, pressed);
+            heard(&mut sound, &matrix);
+            let stroke = sound.playing.last().unwrap();
+            takes.push((stroke.of_return, stroke.take, stroke.up));
+        }
+        let first = takes[0].1;
+        assert_eq!(takes, [(true, first, 0), (true, first, 1), (true, first + 1, 0), (true, first + 1, 1)]);
+        (0..8).for_each(|_| drop(heard(&mut sound, &matrix)));
         // a joystick is not a key
         matrix.set_pressed(CpcKey::Joy0Up, true);
         assert_eq!(heard(&mut sound, &matrix), 0.0);
@@ -124,11 +157,5 @@ mod test {
             matrix.set_pressed(key, true);
         }
         assert!((0..8).map(|_| heard(&mut sound, &matrix)).all(|loudest| loudest <= 1.0));
-    }
-
-    #[test]
-    fn the_wide_keys() {
-        let place = |key: CpcKey| usize::from(key.matrix_position().0) * 8 + usize::from(key.matrix_position().1);
-        assert!(is_wide(place(CpcKey::Space)) && is_wide(place(CpcKey::Return)) && !is_wide(place(CpcKey::A)));
     }
 }
