@@ -136,6 +136,8 @@ pub struct Gotek {
     direct: Direct,
     /// What went wrong last.
     error: Option<String>,
+    /// The disc shown could not be written on the key: said still once another is shown.
+    unkept: Option<String>,
 }
 
 /// The drive a Gotek is in place of.
@@ -161,6 +163,7 @@ impl Gotek {
             cylinder: None,
             direct: Direct::default(),
             error: None,
+            unkept: None,
         };
         gotek.power_on();
         Ok(gotek)
@@ -225,7 +228,7 @@ impl Gotek {
     pub fn show_file(&mut self, file: &str) -> Result<(), String> {
         let path = path_of(&self.key, &bemu_media::card_folder::components(file));
         let disc = load(&path)?;
-        self.error = None;
+        self.error = self.unkept.take();
         self.shown = Some(path);
         self.from = From::File;
         self.change = Some(Some(disc));
@@ -233,7 +236,7 @@ impl Gotek {
     }
 
     fn show(&mut self, path: Option<PathBuf>) {
-        self.error = None;
+        self.error = self.unkept.take();
         let disc = path.as_deref().and_then(|path| self.noted(load(path)));
         self.shown = path.filter(|_| disc.is_some());
         self.from = From::Slot;
@@ -255,13 +258,7 @@ impl Gotek {
                 .find(|entry| !entry.folder && entry.name.eq_ignore_ascii_case(name))
                 .map(|entry| self.key.join(entry.name))
         };
-        self.config = top("HXCSDFE.CFG").and_then(|path| {
-            let bytes = std::fs::read(&path).ok()?;
-            let known = bytes.len() >= config::HEAD
-                && bytes.starts_with(config::SIGNATURE)
-                && matches!(bytes[config::VERSION], b'1' | b'2');
-            known.then_some((path, bytes))
-        });
+        self.config = top("HXCSDFE.CFG").and_then(read_config);
         let slots = self.config.as_ref().filter(|(_, bytes)| bytes[config::INDEXED] == 0).map(|(_, bytes)| {
             let mut slots = self.config_slots(bytes);
             slots[0] = top("AUTOBOOT.HFE");
@@ -321,23 +318,29 @@ impl Gotek {
     }
 
     /// The image a slot is of: it starts at `cluster`, unless the folder has changed since; then it
-    /// has the slot's size and name (which the file cuts short).
+    /// has the slot's size and name (which the file cuts short: two may have the same, and a disc
+    /// written may have another size).
     fn find(&self, cluster: u32, size: u64, name: &str) -> Option<&File> {
         let named = |file: &&File| {
             let start = file.name.get(..name.len().min(file.name.len()));
             !name.is_empty() && start.is_some_and(|start| name.to_lowercase().starts_with(&start.to_lowercase()))
         };
         let images = || self.volume.files().iter().filter(|file| has_extension(&file.name, IMAGES));
+        let there = |file: &&File| cluster != 0 && file.first_cluster == cluster;
         images()
-            .find(|file| cluster != 0 && file.first_cluster == cluster && file.len == size && (name.is_empty() || named(file)))
+            .find(|file| there(file) && if name.is_empty() { file.len == size } else { named(file) })
             .or_else(|| images().find(|file| file.len == size && named(file)))
             .or_else(|| images().find(named))
     }
 
-    /// The slot chosen written in the configuration, for the next start.
+    /// The slot chosen written in the configuration, for the next start: in the file as it is now,
+    /// a program or the host may have written it since it was read.
     fn keep_slot(&mut self) {
         let slot = self.slot as u32;
-        let Some((path, bytes)) = &mut self.config else {
+        let Some((path, _)) = &self.config else {
+            return;
+        };
+        let Some((path, mut bytes)) = read_config(path.clone()) else {
             return;
         };
         if bytes[config::VERSION] == b'2' {
@@ -347,7 +350,8 @@ impl Gotek {
         }
         let updates = u16::from_le_bytes([bytes[config::UPDATES], bytes[config::UPDATES + 1]]).wrapping_add(1);
         bytes[config::UPDATES..config::UPDATES + 2].copy_from_slice(&updates.to_le_bytes());
-        let written = write_at(path, 0, &bytes[..config::HEAD]);
+        let written = write_at(&path, 0, &bytes[..config::HEAD]);
+        self.config = Some((path, bytes));
         self.noted(written);
     }
 
@@ -459,10 +463,13 @@ impl DriveDevice for Gotek {
             return Ok(());
         };
         let stored = save_disc_file(&path.to_string_lossy(), disc);
-        if let Err(e) = &stored {
-            eprintln!("the Gotek cannot keep its disc: {e}");
+        let unkept = stored.as_ref().err().map(|e| format!("not written: {e}"));
+        // (it is tried again at each move of the head: said once)
+        if let Some(e) = unkept.as_ref().filter(|_| unkept != self.unkept) {
+            eprintln!("the Gotek's disc is {e}");
             self.error = Some(e.clone());
         }
+        self.unkept = unkept;
         stored
     }
 
@@ -490,8 +497,11 @@ impl DriveDevice for Gotek {
         if !matches!(self.slots.get(self.slot), Some(Some(_))) {
             self.slot = self.slots.iter().position(Option::is_some).unwrap_or(0);
         }
-        let image = self.slots.get(self.slot).cloned().flatten();
-        self.show(image.filter(|_| !ejected));
+        // (a disc the host put in is not the key's to change)
+        if self.from != From::Host {
+            let image = self.slots.get(self.slot).cloned().flatten();
+            self.show(image.filter(|_| !ejected));
+        }
     }
 
     fn head_moved(&mut self, cylinder: u8) {
@@ -604,6 +614,15 @@ fn index_of(name: &str) -> Option<usize> {
 
 fn le32(bytes: &[u8], at: usize) -> u32 {
     u32::from_le_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]])
+}
+
+/// The configuration in the file `path`, if it is one of a version known.
+fn read_config(path: PathBuf) -> Option<(PathBuf, Vec<u8>)> {
+    let bytes = std::fs::read(&path).ok()?;
+    let known = bytes.len() >= config::HEAD
+        && bytes.starts_with(config::SIGNATURE)
+        && matches!(bytes[config::VERSION], b'1' | b'2');
+    known.then_some((path, bytes))
 }
 
 /// `bytes` written in the file `path`, from `offset`, over what is there.
@@ -915,5 +934,130 @@ mod tests {
         sector.resize(512, 0);
         write(&mut fdc, 255, 0, &sector);
         assert_eq!((fdc.track(0), mark(&fdc), gotek(&fdc).slot()), (0, Some(0x55), 0));
+    }
+
+    /// What was written on the drive's own disc is not the key's.
+    #[test]
+    fn the_disc_it_takes_the_place_of_is_not_written_on_the_key() {
+        let key = Key::new("before");
+        key.image("a.dsk", 1);
+        let mut fdc = Fdc::default();
+        fdc.set_motor(true);
+        fdc.insert_image(FdcDrive::A, Some(DiscImage::formatted_data()));
+        write(&mut fdc, 0, 0xc1, &[0x66; 512]);
+        fdc.plug_device(FdcDrive::A, Box::new(Gotek::open(&key.0, FdcDrive::A).unwrap()));
+        assert_eq!(mark(&fdc), Some(1));
+        assert_eq!(mark(&plugged(&key)), Some(1));
+    }
+
+    /// A disc of the host's stays in the drive when the machine is switched on again (File >
+    /// Autorun does it), and when the Gotek is taken out.
+    #[test]
+    fn a_disc_of_the_hosts_stays_until_a_button_is_pressed() {
+        let key = Key::new("host");
+        key.image("a.dsk", 1);
+        let mut fdc = plugged(&key);
+        let host = || {
+            let mut disc = DiscImage::formatted_data();
+            disc.track_mut(0, 0).unwrap().sectors[0].data.fill(0x44);
+            Some(disc)
+        };
+        fdc.insert_image(FdcDrive::A, host());
+        fdc.power_on_devices();
+        assert_eq!((mark(&fdc), gotek(&fdc).shown()), (Some(0x44), None));
+        write(&mut fdc, 0, 0xc1, &[0x45; 512]);
+        fdc.power_on_devices();
+        assert_eq!((mark(&fdc), fdc.is_modified(FdcDrive::A)), (Some(0x45), true));
+        act(&mut fdc, |g| g.select(0));
+        assert_eq!(mark(&fdc), Some(1));
+        fdc.insert_image(FdcDrive::A, host());
+        fdc.set_drive_kind(FdcDrive::A, Default::default());
+        assert_eq!(mark(&fdc), Some(0x44));
+        assert_eq!(mark(&plugged(&key)), Some(1));
+    }
+
+    /// The program writes the configuration, then chooses a slot before the head leaves.
+    #[test]
+    fn a_slot_chosen_after_the_configuration_was_written_keeps_it() {
+        let key = Key::new("rewritten");
+        key.image("AUTOBOOT.HFE", 1);
+        key.image("game.dsk", 2);
+        key.write("HXCSDFE.CFG", &config_1(&[(0, 0, "game.dsk")]));
+        let mut fdc = plugged(&key);
+        let place = gotek(&fdc).volume.files().iter().find(|file| file.name == "HXCSDFE.CFG").unwrap().first_cluster;
+        seek(&mut fdc, 255);
+        let boot = key_sector(&mut fdc, 2048);
+        let at = 2048 + 32 + 2 * le32(&boot, 36) + (place - 2) * u32::from(boot[13]);
+        let mut head = key_sector(&mut fdc, at);
+        assert!(head.starts_with(config::SIGNATURE));
+        head[config::SLOTS] = 9;
+        head[0x20] = 0x77;
+        write(&mut fdc, 255, 1, &head);
+        assert!(direct(&mut fdc, command::SELECT_IMAGE, &[1, 0]));
+        seek(&mut fdc, 0);
+        assert_eq!((gotek(&fdc).slot(), mark(&fdc)), (1, Some(2)));
+        let kept = std::fs::read(key.0.join("HXCSDFE.CFG")).unwrap();
+        assert_eq!((kept[config::SLOTS], kept[0x20], kept[config::SLOT]), (9, 0x77, 1));
+    }
+
+    /// Two images whose names start alike: a slot's is known by where it starts when its size is
+    /// not the slot's any more (a disc formatted another way).
+    #[test]
+    fn a_slot_follows_its_image_when_its_size_changes() {
+        let key = Key::new("alike");
+        key.image("AUTOBOOT.HFE", 1);
+        key.image("A game with a long name, side A.dsk", 2);
+        key.image("A game with a long name, side B.dsk", 3);
+        let slots: Vec<_> = {
+            let volume = gotek(&plugged(&key)).volume.files().iter().map(|f| (f.first_cluster, f.len as u32)).collect::<Vec<_>>();
+            volume[..2].iter().map(|&(cluster, size)| (cluster, size, "A game with a long name")).collect()
+        };
+        key.write("HXCSDFE.CFG", &config_1(&slots));
+        let shown = || {
+            let mut fdc = plugged(&key);
+            [1, 2].map(|slot| {
+                act(&mut fdc, |g| g.select(slot));
+                mark(&fdc)
+            })
+        };
+        assert_eq!(shown(), [Some(2), Some(3)]);
+        let mut disc = DiscImage::from_bytes(&std::fs::read(key.0.join("A game with a long name, side A.dsk")).unwrap()).unwrap();
+        disc.track_mut(0, 39).unwrap().sectors.truncate(3);
+        std::fs::write(key.0.join("A game with a long name, side A.dsk"), disc.to_bytes()).unwrap();
+        assert_eq!(shown(), [Some(2), Some(3)]);
+    }
+
+    #[test]
+    fn what_could_not_be_written_is_said() {
+        let key = Key::new("locked");
+        key.image("a.dsk", 1);
+        key.image("b.dsk", 2);
+        let file = key.0.join("a.dsk");
+        let locked = |on| {
+            let mut permissions = std::fs::metadata(&file).unwrap().permissions();
+            permissions.set_readonly(on);
+            std::fs::set_permissions(&file, permissions).unwrap();
+        };
+        locked(true);
+        let mut fdc = plugged(&key);
+        write(&mut fdc, 0, 0xc1, &[0x77; 512]);
+        act(&mut fdc, |g| g.step(true));
+        let error = gotek(&fdc).error().map(str::to_owned);
+        locked(false);
+        assert_eq!(mark(&fdc), Some(2));
+        assert!(error.is_some_and(|error| error.contains("a.dsk")));
+        act(&mut fdc, |g| g.step(true));
+        assert_eq!(gotek(&fdc).error(), None);
+    }
+
+    /// A state (a snapshot's) of a machine with 3" drives: the Gotek is still one.
+    #[test]
+    fn a_state_of_another_drive_leaves_it_a_gotek() {
+        let key = Key::new("state");
+        key.image("a.dsk", 1);
+        let mut fdc = plugged(&key);
+        fdc.restore(Fdc::default());
+        assert_eq!(fdc.drive_kind(FdcDrive::A), bemu_chips::fdc::DriveKind::Gotek);
+        assert_eq!(mark(&fdc), Some(1));
     }
 }

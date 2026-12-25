@@ -707,6 +707,13 @@ impl Fdc {
         for word in [&mut self.pins.0, &mut self.pins.1] {
             *word = (*word & !(FdcPin::MOTOR as u64)) | motor;
         }
+        // (the state is of another drive, maybe: what is in its place now is still there)
+        for (drive, device) in self.drives.iter_mut().zip(&self.devices) {
+            if device.is_some() {
+                drive.kind = DriveKind::Gotek;
+                drive.flipped = false;
+            }
+        }
         self.tell_devices_their_cylinder();
     }
 
@@ -933,16 +940,20 @@ impl Fdc {
     pub fn plug_device(&mut self, drive: FdcDrive, device: Box<dyn DriveDevice>) {
         self.unplug_device(drive);
         self.set_drive_kind(drive, DriveKind::Gotek);
+        // (the disc there, written maybe, is not the device's to keep)
+        self.insert_image(drive, None);
         let unit = drive.index();
         self.devices[unit] = Some(device);
         let track = self.drives[unit].track;
         self.tell_device(unit, |device| device.head_moved(track));
     }
 
-    /// Take out the device in place of `drive`, its disc stored; an empty Gotek is left.
+    /// Take out the device in place of `drive`, its disc stored; an empty Gotek is left, or the
+    /// disc the host had put there.
     pub fn unplug_device(&mut self, drive: FdcDrive) -> Option<Box<dyn DriveDevice>> {
-        self.devices[drive.index()].as_ref()?;
-        self.insert_image(drive, None);
+        if self.devices[drive.index()].as_ref()?.keeps_disc() {
+            self.insert_image(drive, None);
+        }
         self.config_changes += 1;
         let device = self.devices[drive.index()].take();
         let track = &mut self.drives[drive.index()].track;

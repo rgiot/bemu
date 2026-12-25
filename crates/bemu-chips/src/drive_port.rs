@@ -28,7 +28,7 @@ pub trait DriveDevice: Any {
     /// The host put another disc in: what is written on it is not the device's.
     fn disc_replaced(&mut self);
 
-    /// The machine is switched on.
+    /// The machine is switched on. (A disc the host put in stays.)
     fn power_on(&mut self);
 
     /// The head is over cylinder `cylinder`. The disc was stored if it had to be.
