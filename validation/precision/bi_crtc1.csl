@@ -1,0 +1,27 @@
+; Shaker 27, module B, test BI alone, on CRTC 1: R3 written while an HSYNC lasts (R3JIT).
+; Some of its screens need the ticks of the Gate Array (see README.md).
+csl_version 1.5
+crtc_select 1
+reset
+wait 3000000
+disk_insert '../Shaker_CSL/shaker27.dsk'
+key_delay 70000 70000 400000
+key_output 'RUN"SHAKE27B"\(RET)'
+wait 10000000
+key_output 'I'
+wait_ssm 0x01DE
+key_output ' '
+wait_ssm 0x01DF
+key_output ' '
+wait_ssm 0x01E0
+key_output ' '
+wait_ssm 0x01E1
+key_output ' '
+wait_ssm 0x01E2
+key_output ' '
+wait_ssm 0x01E3
+key_output ' '
+wait_ssm 0x01E4
+key_output ' '
+wait_ssm 0x01E5
+key_output ' '

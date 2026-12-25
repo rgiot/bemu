@@ -77,8 +77,9 @@ seven test cartridges have the picture of `ga` on every frame). The sound DMA ru
 microsecond: only a LOAD, which takes the PSG's pins, needs the ticks' own code. Barbar, Eerie
 Forest, (re)Wired, the CRTC 3 demo, Sonic and Prehistorik II have the picture and the sound of
 `ga` throughout their scripts; 108 frames of 8541 of Shaker's module A on a CRTC 3 differ, and
-do not at `auto`. Of the demos
-of `validation/demos`, 31 scripts have the picture of `ga` on every frame, those of the
+do not at `auto`. The screens of Shaker that differ, all in its tests AR and BI, are listed in
+`validation/precision`, with a script for each CRTC. Of the demos
+of `validation/demos`, 35 scripts have the picture of `ga` on every frame, those of the
 Onescreen Colonies of Vanity and (re)Wired on a 6128 Plus among them; Horny Bytes Lovers has it
 on all but 992 of its 6642 frames and Scroll Factory on all but 988 of 7922 (a pixel, or a
 column of one, on a few lines). A 6128 at the BASIC prompt takes 6.4 times fewer
