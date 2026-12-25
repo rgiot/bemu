@@ -135,7 +135,7 @@ fn run_frame_once(
             let notes = overlay.as_deref_mut().map(|overlay| overlay as &mut dyn IoWriteNotes);
             match monitor.run_to_frame(motherboard, notes, end) {
                 RunEnd::Frame(picture) => frame = Some(picture),
-                RunEnd::Trigger => {}
+                RunEnd::Trigger | RunEnd::Ssm => {}
                 RunEnd::OutOfTime => return None,
             }
             continue;

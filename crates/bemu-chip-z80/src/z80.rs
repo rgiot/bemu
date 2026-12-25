@@ -842,6 +842,12 @@ impl Z80 {
         }
     }
 
+    /// How many codes [`Self::take_ssm_codes`] would return.
+    #[inline(always)]
+    pub fn ssm_codes_waiting(&self) -> usize {
+        self.ssm_codes.len()
+    }
+
     /// Drain and return every SSM code detected since the last call.
     pub fn take_ssm_codes(&mut self) -> Vec<u16> {
         std::mem::take(&mut self.ssm_codes)

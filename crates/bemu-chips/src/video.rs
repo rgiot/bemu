@@ -526,6 +526,31 @@ pub trait VideoChips:
         unreachable!("no board without characters is quiet")
     }
 
+    /// The four periods of `quarters` quarters of a steady Gate Array (see
+    /// `Ga::shortcut_steady_quarters`).
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline]
+    fn shortcut_ga_steady_quarters(&mut self, _permit: Shortcuts, _quarters: u16) {
+        unreachable!("no board without characters is quiet")
+    }
+
+    /// The Gate Array's READY pin on a period of its own (see `Ga::shortcut_ready_at`).
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline]
+    fn shortcut_ga_ready_at(&self, _permit: Shortcuts, _period: u8) -> bool {
+        unreachable!("no board without characters is quiet")
+    }
+
+    /// Whether a read of the memory at `address` reaches a ROM (see `Ga::shortcut_rom_at`).
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline]
+    fn shortcut_ga_rom_at(&self, _permit: Shortcuts, _address: u16) -> bool {
+        unreachable!("no board without characters is quiet")
+    }
+
     /// Whether the Gate Array is steady (see `Ga::shortcut_is_steady`).
     ///
     /// SHORTCUT: only at the precision of a NOP, never on the ticks.
@@ -864,6 +889,24 @@ macro_rules! picture_by_characters {
         #[inline(always)]
         fn shortcut_ga_steady_half(&mut self, permit: Shortcuts, first: bool) {
             self.ga.shortcut_steady_half(permit, first);
+        }
+
+        // SHORTCUT: only at the precision of a NOP, never on the ticks.
+        #[inline(always)]
+        fn shortcut_ga_steady_quarters(&mut self, permit: Shortcuts, quarters: u16) {
+            self.ga.shortcut_steady_quarters(permit, quarters);
+        }
+
+        // SHORTCUT: only at the precision of a NOP, never on the ticks.
+        #[inline(always)]
+        fn shortcut_ga_ready_at(&self, permit: Shortcuts, period: u8) -> bool {
+            self.ga.shortcut_ready_at(permit, period)
+        }
+
+        // SHORTCUT: only at the precision of a NOP, never on the ticks.
+        #[inline(always)]
+        fn shortcut_ga_rom_at(&self, permit: Shortcuts, address: u16) -> bool {
+            self.ga.shortcut_rom_at(permit, address)
         }
 
         // SHORTCUT: only at the precision of a NOP, never on the ticks.

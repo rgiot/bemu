@@ -23,6 +23,9 @@
 //! then: what the ticks would have left on them is put there when a whole tick comes, or when
 //! the instruction ends ([`Lazy`]). A quarter of an I/O cycle that is not the CRTC's is such a
 //! step too, with the wires from the Z80's bus and the chips on it where its pins move. The
+//! most of the quiet ones follow each other through a stretch of a line where the video chips
+//! only count: the Z80 then runs alone, its T-states and its memory cycles, and the other chips
+//! have their microseconds in a row when something looks at them ([`Flow`]). The
 //! other quarters (an I/O cycle of the CRTC, an interrupt acknowledge, a sync pin of the CRTC
 //! that moves) are four ticks, as before.
 
@@ -231,32 +234,168 @@ impl<V: VideoChips> Board<V> {
             .then(Shortcuts::at_the_precision_of_a_nop)
     }
 
-    /// One instruction, a quarter of a microsecond at a time: what the loop of ticks of
-    /// `execute_next_opcode_internal` does, which looks for the instruction's end after each
+    /// Instructions, a quarter of a microsecond at a time: what the loop of ticks of
+    /// `instruction_on_the_ticks` does, which looks for the instruction's end after each
     /// tick. Only a T-state and the fall of the Z80's clock move the Z80, the first and the
     /// third tick of a quarter, and an instruction ends where the next tick is a T-state: the
     /// end is looked for once per quarter.
     ///
+    /// They run one after the other until `ended`, asked after each, says that it was the
+    /// last. The machine is only as the ticks leave it once it has: meanwhile the Z80 alone is
+    /// (and the memory, and the counts of its T-states), which is all `ended` may look at. The
+    /// picture comes to `out` as late as that.
+    ///
     /// SHORTCUT: only at the precision of a NOP (see `shortcut_permit`), never on the ticks.
-    #[inline]
-    pub(super) fn shortcut_instruction_in_quarters<O: VideoOut>(&mut self, permit: Shortcuts, out: &mut O) {
+    #[inline(always)]
+    pub(super) fn shortcut_instructions_in_quarters<O: VideoOut>(
+        &mut self,
+        permit: Shortcuts,
+        out: &mut O,
+        mut ended: impl FnMut(&mut Self, &mut O) -> bool,
+    ) {
         self.shortcut_psg_bus_as_the_host_left_it(permit);
         debug_assert_eq!(self.precision_in_force(), Precision::Nop);
-        let mut started = false;
         // (the board and the two video chips: looked at again after whatever can move them)
-        let mut calm = self.shortcut_board_is_calm(permit);
+        let calm = self.shortcut_board_is_calm(permit);
         // (the Gate Array: looked at again where it was not steady, and after each fall of its
         // CCLK)
-        let mut steady = calm && self.video.shortcut_ga_is_steady(permit);
+        let steady = calm && self.video.shortcut_ga_is_steady(permit);
+        let mut flow = Flow { calm, steady, ..Flow::default() };
         loop {
-            started |= self.shortcut_quarter(permit, &mut calm, &mut steady, out);
-            if started && self.cpu.at_instruction_start() {
+            let mut started = false;
+            loop {
+                started |= self.shortcut_quarter(permit, &mut flow, out);
+                if started && self.cpu.at_instruction_start() {
+                    break;
+                }
+            }
+            if ended(self, out) {
                 break;
             }
         }
         // the machine as the ticks leave it where the instruction ends
+        self.shortcut_chips_catch_up(permit, &mut flow, out);
         self.shortcut_settle(permit, out);
         debug_assert!(self.cpu.is_activated(), "an instruction ends before a T-state");
+    }
+
+    /// After a quiet quarter: whether the Z80 can go on alone, and for how many characters of
+    /// the CRTC (see [`Flow`]). Not on a board where something else has a part in each
+    /// microsecond or looks at the Z80 in it: the CPC+'s ASIC, a card on the expansion port.
+    ///
+    /// SHORTCUT: only at the precision of a NOP (see `shortcut_permit`), never on the ticks.
+    #[inline(always)]
+    fn shortcut_look_ahead(&mut self, permit: Shortcuts, flow: &mut Flow) {
+        flow.z80_alone = !V::IS_PLUS
+            && flow.calm
+            && flow.steady
+            && self.expansion_port.is_none()
+            && self.trace_pc_from.is_none();
+        if flow.z80_alone {
+            flow.period = self.video.ga_period();
+            flow.int_n = self.video.ga_int_n(permit);
+            flow.characters = if flow.counted {
+                self.video.crtc().shortcut_plain_characters(permit)
+            } else {
+                0
+            };
+        }
+    }
+
+    /// A quiet quarter of the Z80 alone (see [`Flow`]): its T-state and its memory cycle, as
+    /// [`Self::shortcut_quiet_quarter`] does them. True when the T-state left it inside an
+    /// instruction.
+    ///
+    /// A write to a byte the picture has yet to read, for a character the CRTC is past, waits
+    /// until it has.
+    ///
+    /// SHORTCUT: only at the precision of a NOP (see `shortcut_permit`), never on the ticks.
+    #[inline(always)]
+    fn shortcut_quarter_alone<O: VideoOut>(&mut self, permit: Shortcuts, flow: &mut Flow, out: &mut O) -> bool {
+        let period = flow.period;
+        if period == CRTC_QUARTER {
+            flow.characters -= 1;
+        }
+        let ready = self.video.shortcut_ga_ready_at(permit, period);
+        self.cpu.shortcut_t_state(permit, ready, flow.int_n);
+        self.t_state_counted();
+        debug_assert!(self.cpu.get_pin(Z80Pin::Neg_IORQ), "no I/O cycle in a quiet quarter");
+        let inside = !self.cpu.at_instruction_start();
+        if !self.cpu.get_pin(Z80Pin::Neg_WR) || self.memory_written.is_some() {
+            let strobe = period == STROBE_QUARTER;
+            if strobe && self.shortcut_picture_waits_for(permit, flow, self.cpu.get_address_from_pins()) {
+                self.shortcut_chips_catch_up(permit, flow, out);
+            }
+            self.serve_write_with(permit, strobe);
+        }
+        if !self.cpu_request_byte_read() {
+            self.memory_read_served = false;
+        } else if period == CRTC_QUARTER && !self.memory_read_served {
+            let rom = self.video.shortcut_ga_rom_at(permit, self.cpu.get_address_from_pins());
+            self.answer_memory_read_with(permit, rom);
+        }
+        flow.quarters += 1;
+        flow.period = (period + 4) & 15;
+        inside
+    }
+
+    /// Whether the byte at `address` may be one of those the picture has yet to read for the
+    /// characters gone while the Z80 ran alone (whatever the bank the Z80 writes in).
+    ///
+    /// SHORTCUT: only at the precision of a NOP (see `shortcut_permit`), never on the ticks.
+    #[inline(always)]
+    fn shortcut_picture_waits_for(&self, _permit: Shortcuts, flow: &Flow, address: u16) -> bool {
+        // (the characters of a line: one after the other in the 2K of its row, and round)
+        const ROW: u16 = 0x3800;
+        const IN_ROW: u16 = 0x07ff;
+        let first = self.video.crtc().get_address_from_pins() & !1;
+        let bytes = 2 * (flow.quarters / 4 + 2);
+        (address ^ first) & ROW == 0 && address.wrapping_sub(first) & IN_ROW < bytes
+    }
+
+    /// The chips' part of the quarters the Z80 ran alone (see [`Flow`]), each in its order: what
+    /// [`Self::shortcut_quiet_quarter`] does of them where the Gate Array is steady and the
+    /// CRTC's characters are plain.
+    ///
+    /// SHORTCUT: only at the precision of a NOP (see `shortcut_permit`), never on the ticks.
+    fn shortcut_chips_catch_up<O: VideoOut>(&mut self, permit: Shortcuts, flow: &mut Flow, out: &mut O) {
+        let quarters = std::mem::take(&mut flow.quarters);
+        if quarters == 0 {
+            return;
+        }
+        self.quiet_quarters_run += u64::from(quarters);
+        let mut period = self.video.ga_period();
+        for _ in 0..quarters {
+            match period {
+                1 => {
+                    // (the character is given on the last period but one)
+                    self.shortcut_lazy.pixels += 3;
+                    self.shortcut_row_out(permit, out);
+                    self.shortcut_give_character(permit);
+                    self.shortcut_lazy.pixels = 1;
+                    self.shortcut_lazy.crtc_ticks += 4;
+                }
+                CRTC_QUARTER => {
+                    self.microsecond_around_the_crtc();
+                    self.video.crtc_mut().shortcut_count_plain(permit, 1);
+                    self.shortcut_lazy.pixels += 4;
+                    self.shortcut_lazy.crtc_ticks = 1;
+                }
+                _ => {
+                    if period == CLOCK_RISES_QUARTER {
+                        self.fdc.shortcut_microsecond(permit);
+                        self.psg.shortcut_microsecond(permit);
+                    }
+                    self.shortcut_lazy.pixels += 4;
+                    self.shortcut_lazy.crtc_ticks += 4;
+                }
+            }
+            period = (period + 4) & 15;
+        }
+        self.video.shortcut_ga_steady_quarters(permit, quarters);
+        let lazy = &mut self.shortcut_lazy;
+        lazy.int_n_before = flow.int_n;
+        (lazy.wires, lazy.ga, lazy.clocks, lazy.ga_inputs) = (true, true, true, true);
     }
 
     /// The wires between the chips after a whole tick of the stepper: those from the Z80 the
@@ -794,22 +933,32 @@ impl<V: VideoChips> Board<V> {
     fn shortcut_quarter<O: VideoOut>(
         &mut self,
         permit: Shortcuts,
-        calm: &mut bool,
-        steady: &mut bool,
+        flow: &mut Flow,
         out: &mut O,
     ) -> bool {
         self.quarters_run += 1;
-        if self.shortcut_quarter_is_quiet(permit, *calm) {
-            self.quiet_quarters_run += 1;
-            return self.shortcut_quiet_quarter::<O, false>(permit, calm, steady, out);
+        let quiet = self.shortcut_quarter_is_quiet(permit, flow.calm);
+        if quiet && flow.z80_alone && (flow.period != CRTC_QUARTER || flow.characters > 0) {
+            return self.shortcut_quarter_alone(permit, flow, out);
         }
-        if self.shortcut_quarter_is_io(permit, *calm) {
+        self.shortcut_chips_catch_up(permit, flow, out);
+        if quiet {
             self.quiet_quarters_run += 1;
-            return self.shortcut_io_quarter(permit, calm, steady, out);
+            flow.counted |= self.video.ga_period() == CRTC_QUARTER;
+            let inside =
+                self.shortcut_quiet_quarter::<O, false>(permit, &mut flow.calm, &mut flow.steady, out);
+            self.shortcut_look_ahead(permit, flow);
+            return inside;
         }
-        *steady = false;
+        flow.z80_alone = false;
+        if self.shortcut_quarter_is_io(permit, flow.calm) {
+            self.quiet_quarters_run += 1;
+            flow.counted |= self.video.ga_period() == CRTC_QUARTER;
+            return self.shortcut_io_quarter(permit, &mut flow.calm, &mut flow.steady, out);
+        }
+        (flow.steady, flow.counted) = (false, false);
         let inside = self.shortcut_whole_quarter(permit, out);
-        *calm = self.shortcut_board_is_calm(permit);
+        flow.calm = self.shortcut_board_is_calm(permit);
         inside
     }
 
@@ -1017,6 +1166,33 @@ impl<V: VideoChips> Board<V> {
     }
 }
 
+/// Where the stepper stands between two quarters.
+///
+/// Through most of a line nothing of the machine but the Z80 does something the Z80 can see
+/// before the next event of the video chips: the Gate Array is steady, the CRTC only counts
+/// characters, the PSG and the FDC have their microseconds. The Z80 then runs alone
+/// (`Board::shortcut_quarter_alone`), its /WAIT and its /INT known beforehand; an I/O cycle, a
+/// write under the beam, the CRTC's next event or the end of the run makes the others catch up
+/// (`Board::shortcut_chips_catch_up`).
+#[derive(Debug, Clone, Copy, Default)]
+struct Flow {
+    /// The board is calm (`Board::shortcut_board_is_calm`).
+    calm: bool,
+    /// The Gate Array is steady (`Ga::shortcut_is_steady`).
+    steady: bool,
+    /// The CRTC has counted a character since the Z80 last wrote to it, or since the run began:
+    /// what a register changes for the characters to come has been looked at.
+    counted: bool,
+    /// The Z80 can go on alone, for `characters` more characters of the CRTC.
+    z80_alone: bool,
+    characters: u8,
+    /// The quarters it did, which the other chips have not had.
+    quarters: u16,
+    /// The period of the Gate Array the next quarter starts on, and its /INT.
+    period: u8,
+    int_n: bool,
+}
+
 /// What the stepper's quiet quarters left to do (see `Board::shortcut_quiet_quarter`), which a
 /// whole tick or the end of the instruction does (`Board::shortcut_settle`).
 ///
@@ -1086,6 +1262,10 @@ const CLOCK_RISES_QUARTER: u8 = 5;
 /// The period of the Gate Array a quarter starts on when the Gate Array takes a write to its
 /// registers in it (`ga40010::REGISTER_PERIOD`).
 const REGISTER_QUARTER: u8 = 13;
+
+/// The period of the Gate Array a quarter starts on when it strobes the RAM for a write of the
+/// Z80 in it (/MWE low, two periods later).
+const STROBE_QUARTER: u8 = 13;
 
 /// The inputs of the PSG's bus the last time `sync_psg` ran under the stepper, and whether it
 /// left them as it found them (it then does nothing until one moves).

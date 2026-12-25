@@ -1008,6 +1008,12 @@ impl<M: MonitorModel, F: FullFrame> MonitorOf<M, F> {
         self.frame.as_ref().unwrap_or(&self.texture)
     }
 
+    /// Whether [`Self::take_frame`] has one to give.
+    #[inline(always)]
+    pub fn has_frame(&self) -> bool {
+        self.frame.is_some()
+    }
+
     /// The last whole frame seen, if any (consumed).
     pub fn take_frame(&mut self) -> Option<RgbImage> {
         self.frame.take()

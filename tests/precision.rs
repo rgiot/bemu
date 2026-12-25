@@ -85,9 +85,9 @@ fn pair_at_nop(configure: impl Fn(&mut MotherboardBuilder)) -> (Motherboard, Mot
     (reference, stepped)
 }
 
-/// Run the two machines for `t_states`, an instruction at a time: the machine at the precision
-/// of a NOP must run the same program as the reference. After every instruction the two have
-/// the same state but for what only the picture reads, and gave the monitor the same syncs on
+/// Run the two machines for `t_states`, an instruction at a time then many in a row (see
+/// [`runs`]): the machine at the precision of a NOP must run the same program as the reference.
+/// After every instruction, or run of them, the two have the same state but for what only the picture reads, and gave the monitor the same syncs on
 /// every tick; the RAM is compared now and then.
 fn same_program(name: &str, reference: &mut Motherboard, stepped: &mut Motherboard, t_states: usize) {
     compared(name, reference, stepped, t_states, false);
@@ -96,6 +96,34 @@ fn same_program(name: &str, reference: &mut Motherboard, stepped: &mut Motherboa
 /// [`same_program`], and the same colour on every tick: what the auto precision owes.
 fn same_picture(name: &str, reference: &mut Motherboard, stepped: &mut Motherboard, t_states: usize) {
     compared(name, reference, stepped, t_states, true);
+}
+
+/// The T-states of the runs of a comparison, one after the other: a stretch of single
+/// instructions (0), which a difference is easiest to find in, then one of runs of any length
+/// up to a few lines, now and then a frame, whose instructions follow each other with no look
+/// at the machine between them: how a host runs it.
+fn runs() -> impl Iterator<Item = usize> {
+    let mut seed = 0x2545_f491_4f6c_dd1d_u64;
+    let mut random = move |below: u64| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed >> 20) % below
+    };
+    let (mut left, mut single) = (0, false);
+    std::iter::repeat_with(move || {
+        if left == 0 {
+            single = !single;
+            left = if single { 500 + random(2_000) } else { 20 + random(60) };
+        }
+        left -= 1;
+        match (single, random(50)) {
+            (true, _) => 0,
+            (false, 0) => 80_000,
+            (false, 1..25) => 1 + random(60) as usize,
+            (false, _) => 1 + random(1_500) as usize,
+        }
+    })
 }
 
 /// The two above, and the same sound samples. True when something was heard.
@@ -108,24 +136,32 @@ fn compared(name: &str, reference: &mut Motherboard, stepped: &mut Motherboard, 
     for machine in [&mut *reference, &mut *stepped] {
         machine.set_audio_output(Some(AudioConfig::stereo(44_100)));
     }
+    let mut runs = runs();
     while reference.t_state_counter().value() < end {
         let pc = reference.cpu().pc();
         let at = reference.t_state_counter().value();
-        let expected = reference.execute_next_opcode();
-        let got = stepped.execute_next_opcode();
+        let run = runs.next().unwrap();
+        let [expected, got] = [&mut *reference, &mut *stepped].map(|machine| {
+            if run == 0 {
+                return machine.execute_next_opcode();
+            }
+            let mut shown = Vec::with_capacity(4 * run + 100);
+            machine.run_to(&mut |tick| shown.push(tick), at + run);
+            shown
+        });
         let ticks = expected.len();
-        assert_eq!(got.len(), ticks, "{name}: the instruction at &{pc:04X} (T-state {at})");
+        assert_eq!(got.len(), ticks, "{name}: the {run} T-states from &{pc:04X} (T-state {at})");
         if let Some(tick) = (0..ticks).find(|&i| expected[i].1 != got[i].1) {
             panic!(
-                "{name}: the instruction at &{pc:04X} (T-state {at}) gives another sync on its \
-                 tick {tick} of {ticks}: {:?} for {:?}",
+                "{name}: the instruction, or the run of {run}, at &{pc:04X} (T-state {at}) gives \
+                 another sync on its tick {tick} of {ticks}: {:?} for {:?}",
                 got[tick].1, expected[tick].1,
             );
         }
         if let Some(tick) = (0..ticks).find(|&i| colours && expected[i].0 != got[i].0) {
             panic!(
-                "{name}: the instruction at &{pc:04X} (T-state {at}) gives another colour on its \
-                 tick {tick} of {ticks}: {:?} for {:?}",
+                "{name}: the instruction, or the run of {run}, at &{pc:04X} (T-state {at}) gives \
+                 another colour on its tick {tick} of {ticks}: {:?} for {:?}",
                 got[tick].0, expected[tick].0,
             );
         }
@@ -143,8 +179,8 @@ fn compared(name: &str, reference: &mut Motherboard, stepped: &mut Motherboard, 
                 .map(|(a, b)| format!("{} (for {})", b.trim(), a.trim()))
                 .collect();
             panic!(
-                "{name}: after the instruction at &{pc:04X} (T-state {at}, {ticks} ticks) the \
-                 state differs in {differing:?} {lines:#?}"
+                "{name}: after the instruction, or the run of {run}, at &{pc:04X} (T-state {at}, \
+                 {ticks} ticks) the state differs in {differing:?} {lines:#?}"
             );
         }
         instructions += 1;

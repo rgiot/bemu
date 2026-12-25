@@ -608,6 +608,59 @@ impl<C: CrtcChip> Crtc<C> {
         self.core.shortcut_sync_lines_ticked(permit, ticks);
     }
 
+    /// How many characters to come are plain: the chip only counts them (C0, the video address,
+    /// the characters since the HSYNC), every output but the address as it is. It has to be a
+    /// chip that [`Self::shortcut_is_quiet`], with nothing left to the next character by the
+    /// last one ([`CrtcChip::waits_for_no_character`], a BORDER on its way through the skew):
+    /// past the start of the line, where the chips decide what the line is, out of the HSYNC,
+    /// and before the next of C0=R1, C0=R2 and C0=R0. Not in the interlace modes, which have
+    /// more to do in the middle of a line.
+    ///
+    /// To be asked once a character has been counted, and again after a write of the Z80 to the
+    /// chip has had its character.
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline]
+    pub fn shortcut_plain_characters(&self, permit: Shortcuts) -> u8 {
+        /// The chips have made up their minds on the line once C0 has gone past it.
+        const LINE_STARTED: u8 = 2;
+        let core = &self.core;
+        let c0 = core.hcc;
+        let [r0, r1, r2] = [core.regs[0], core.regs[1], core.regs[2]];
+        let settled = c0 > LINE_STARTED
+            && c0 < r0
+            && !core.hsync()
+            && !core.r0_ends_line
+            && !core.interlaced()
+            && !core.ivm_lines
+            && core.border_history == [core.r1_latch; 3]
+            && self.chip.waits_for_no_character()
+            && self.shortcut_is_quiet(permit);
+        if !settled {
+            return 0;
+        }
+        let before = |event: u8| if event > c0 { event - c0 - 1 } else { u8::MAX };
+        before(r0).min(before(r1)).min(before(r2))
+    }
+
+    /// `characters` characters that are plain ([`Self::shortcut_plain_characters`]), the ticks
+    /// between them included: the chip as its last one leaves it, on its tick.
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline]
+    pub fn shortcut_count_plain(&mut self, permit: Shortcuts, characters: u8) {
+        debug_assert!((1..=self.shortcut_plain_characters(permit)).contains(&characters));
+        let core = &mut self.core;
+        core.hcc += characters;
+        core.hdc = core.hdc.wrapping_add(characters);
+        core.crtc_vma = core.crtc_vma.wrapping_add(u16::from(characters)) & 0x3fff;
+        core.phase_ticks = 0;
+        core.shortcut_sync_lines_ticked(permit, 16);
+        self.set_address_on_pins();
+        let cursor = self.cursor_shown();
+        self.core.set_pin(CrtcPin::CURSOR, cursor);
+    }
+
     /// Where in the character clock this tick falls: see [`Crtc::clock_ticked`] (tests set it
     /// directly).
     fn set_phase_ticks(&mut self, phase: u8) {

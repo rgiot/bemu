@@ -64,6 +64,7 @@
 //! on the AY).
 
 use bemu_base::chip::{Activable, Chip, PinsBuffer};
+use bemu_base::shortcut::Shortcuts;
 use ym2149::{Ym2149, Ym2149Backend};
 
 /// The AY-3-8912's 16 output levels, 0.0 silent and 1.0 the loudest (volume 15, or the
@@ -717,6 +718,15 @@ impl Psg {
             }
             BusControl::Read => self.selected_register.map(|reg| self.register(reg)),
         }
+    }
+
+    /// A microsecond of the chip's clock, its pins as they were and acted on: what a tick does
+    /// on the rise of CLOCK when no other pin moved ([`Chip::execute_tick`]), without the pin.
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline]
+    pub fn shortcut_microsecond(&mut self, _permit: Shortcuts) {
+        self.clock();
     }
 
     /// One cycle of the PSG's 1MHz input clock.

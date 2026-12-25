@@ -1687,6 +1687,37 @@ impl<V: VideoChips> Board<V> {
     /// True when the CPC+'s ASIC raised its raster interrupt on its Gate Array.
     #[inline(always)]
     pub(super) fn microsecond(&mut self) -> bool {
+        self.microsecond_around_the_crtc();
+        // a register access present on the character clock edge is taken before the character
+        // is processed (an OUTI's I/O, from the start of its microsecond, counts for it) on the
+        // chips that take the wrap back (CRTC 1); the others take it with the character
+        // (see `CrtcChip::takes_edge_write_before_character`)
+        {
+            let crtc = self.video.crtc_mut();
+            if crtc.takes_edge_write_before_character() && crtc.must_execute_tick() {
+                crtc.execute_tick();
+            }
+        }
+        self.video.wire_asic_crtc();
+        self.video.crtc_mut().tick(); // Virtually uses 16 cycles
+        // the CPC+: raster interrupt, DMA, split (the DMA reads the base 64K)
+        if let Some((asic, crtc)) = self.video.plus_asic_and_crtc() {
+            let (psg, memory) = (&mut self.psg, &self.memory);
+            let raster = asic.microsecond(crtc, psg, |address| {
+                memory.read(address, &MemoryConfig::default(), None)
+            });
+            if raster {
+                self.video.raise_raster_interrupt();
+            }
+            return raster;
+        }
+        false
+    }
+
+    /// The board's microsecond, less the CRTC's character and the ASIC's: what is counted by the
+    /// microsecond on it, the printer port's device, the tape and its recorder, the sound cards.
+    #[inline(always)]
+    pub(super) fn microsecond_around_the_crtc(&mut self) {
         let cards = self.sound_cards_fitted();
         let mut extra = if cards {
             self.expansion_sound()
@@ -1735,36 +1766,20 @@ impl<V: VideoChips> Board<V> {
                 self.last_traced_pc = pc;
             }
         }
-        // a register access present on the character clock edge is taken before the character
-        // is processed (an OUTI's I/O, from the start of its microsecond, counts for it) on the
-        // chips that take the wrap back (CRTC 1); the others take it with the character
-        // (see `CrtcChip::takes_edge_write_before_character`)
-        {
-            let crtc = self.video.crtc_mut();
-            if crtc.takes_edge_write_before_character() && crtc.must_execute_tick() {
-                crtc.execute_tick();
-            }
-        }
-        self.video.wire_asic_crtc();
-        self.video.crtc_mut().tick(); // Virtually uses 16 cycles
-        // the CPC+: raster interrupt, DMA, split (the DMA reads the base 64K)
-        if let Some((asic, crtc)) = self.video.plus_asic_and_crtc() {
-            let (psg, memory) = (&mut self.psg, &self.memory);
-            let raster = asic.microsecond(crtc, psg, |address| {
-                memory.read(address, &MemoryConfig::default(), None)
-            });
-            if raster {
-                self.video.raise_raster_interrupt();
-            }
-            return raster;
-        }
-        false
     }
 
     /// Manage the operations where CPU requests a write: its memory write or its output on
     /// the bus, if any. `from_pins`: see [`Self::cpu_memory_config`].
     #[inline(always)]
     pub(super) fn serve_write<S: Stepping>(&mut self, stepping: S) {
+        let strobe = !self.video.ga_mwe_n(stepping);
+        self.serve_write_with(stepping, strobe);
+    }
+
+    /// [`Self::serve_write`], the Gate Array's write strobe of the RAM (its /MWE low) being
+    /// `strobe`.
+    #[inline(always)]
+    pub(super) fn serve_write_with<S: Stepping>(&mut self, stepping: S, strobe: bool) {
         if self.cpu_request_byte_write() {
             let addr = self.cpu.get_address_from_pins();
             let byte = self.cpu.get_data_from_pins();
@@ -1777,7 +1792,7 @@ impl<V: VideoChips> Board<V> {
             // once: the Gate Array of the schematic strobes the RAM (/MWE) in the T-state READY
             // is high on
             if self.memory_written != Some((addr, byte)) {
-                if !self.video.ga_mwe_n(stepping) {
+                if strobe {
                     self.write_memory_now(stepping, addr, byte, taken);
                     self.memory_written = Some((addr, byte));
                     self.write_pending = None;
@@ -1910,12 +1925,18 @@ impl<V: VideoChips> Board<V> {
     /// /ROMEN and /RAMRD say. `from_pins`: see [`Self::cpu_memory_config`].
     #[inline(always)]
     pub(super) fn answer_memory_read<S: Stepping>(&mut self, stepping: S) {
-        self.memory_read_served = true;
-        let addr = self.cpu.get_address_from_pins();
         // a ROM or the RAM: the Gate Array's /ROMEN and /RAMRD say which
         let (romen, ramrd) = self.video.ga_memory_pins(stepping);
         debug_assert!(romen != ramrd, "a read selects a ROM or the RAM");
-        let mut byte = self.cpu_read_byte(stepping, addr, !romen);
+        self.answer_memory_read_with(stepping, !romen);
+    }
+
+    /// [`Self::answer_memory_read`], from a ROM (the Gate Array's /ROMEN low) or not.
+    #[inline(always)]
+    pub(super) fn answer_memory_read_with<S: Stepping>(&mut self, stepping: S, rom: bool) {
+        self.memory_read_served = true;
+        let addr = self.cpu.get_address_from_pins();
+        let mut byte = self.cpu_read_byte(stepping, addr, rom);
         if self.card_takes_memory_read() {
             // ROMDIS and RAMDIS take the CPC's ROM and RAM off the bus: a card's byte instead
             byte = self
@@ -1924,7 +1945,7 @@ impl<V: VideoChips> Board<V> {
                 .and_then(|port| port.driven_byte(ExpansionPin::D0))
                 .unwrap_or(self.floating_bus);
         }
-        if !romen && self.cartridge_device.is_some() {
+        if rom && self.cartridge_device.is_some() {
             self.cartridge_was_read(stepping, addr);
         }
         if self.cpu.get_pin(Z80Pin::Neg_M1) {
@@ -2041,24 +2062,62 @@ impl<V: VideoChips> Board<V> {
 
     #[inline]
     fn execute_next_opcode_internal<O: VideoOut>(&mut self, out: &mut O) {
+        self.instructions_until(out, |_, _| true);
+    }
+
+    /// Instructions one after the other, until `ended`, asked after each, says that it was the
+    /// last. With the short cuts the machine is only as the ticks leave it once it has:
+    /// meanwhile the Z80 and the memory are, not the other chips (see
+    /// `shortcut_instructions_in_quarters`), and `ended` may look at them alone; a frame may
+    /// come to `out` a few instructions later than on the ticks.
+    #[inline]
+    pub(super) fn instructions_until<O: VideoOut>(
+        &mut self,
+        out: &mut O,
+        mut ended: impl FnMut(&mut Self, &mut O) -> bool,
+    ) {
         assert!(
             self.cpu.at_instruction_start(),
             "We have to start by a new opcode"
         );
-        if let Some((_, maps)) = &mut self.access_maps {
-            maps.executed.set(self.cpu.pc());
-        }
-
+        self.instruction_starts();
         if let Some(permit) = self.shortcut_permit() {
             // on the Z80's clock (see `quarter.rs`)
             if !self.short_cuts_ran {
                 self.shortcut_take_over(permit);
             }
-            self.shortcut_instruction_in_quarters(permit, out);
+            self.shortcut_instructions_in_quarters(permit, out, |board, out| {
+                board.instruction_ended();
+                let last = ended(board, out);
+                if !last {
+                    board.instruction_starts();
+                }
+                last
+            });
         } else {
             self.short_cuts_ran = false;
-            self.instruction_on_the_ticks(out);
+            loop {
+                self.instruction_on_the_ticks(out);
+                self.instruction_ended();
+                if ended(self, out) {
+                    break;
+                }
+                self.instruction_starts();
+            }
         }
+    }
+
+    /// What the debugger notes of an instruction about to run.
+    #[inline(always)]
+    fn instruction_starts(&mut self) {
+        if let Some((_, maps)) = &mut self.access_maps {
+            maps.executed.set(self.cpu.pc());
+        }
+    }
+
+    /// The watch on the PC ([`Self::watch_pc`]) sees where the instruction left it.
+    #[inline(always)]
+    fn instruction_ended(&mut self) {
         // A replay runs again what the triggers did: the edits are in the checkpoints.
         if self.replaying {
             return;

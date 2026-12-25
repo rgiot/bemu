@@ -1734,7 +1734,12 @@ impl<V: GaKind> Ga<V> {
     /// the CPC+ the one RMR2's bits 4-3 give, 3 meaning the first), the upper one in the last.
     #[inline(always)]
     fn rom(&self) -> bool {
-        let quarter = u8::from(self.inputs().a15()) << 1 | u8::from(self.inputs().a14());
+        self.rom_in(u8::from(self.inputs().a15()) << 1 | u8::from(self.inputs().a14()))
+    }
+
+    /// [`Self::rom`] for an address in this `quarter` of the memory.
+    #[inline(always)]
+    fn rom_in(&self, quarter: u8) -> bool {
         let lower_quarter = self.plus.get().map_or(0, |plus| match plus.video.rmr2 >> 3 & 3 {
             3 => 0,
             quarter => quarter,
@@ -2904,6 +2909,41 @@ impl<V: GaKind> Ga<V> {
         }
         self.period = (self.period + 2) & 15;
         self.clocks = Self::CLOCKS[usize::from(self.period)];
+    }
+
+    /// The four periods of `quarters` quarters of a chip that [`Self::shortcut_is_steady`]:
+    /// [`Self::shortcut_steady_half`] twice for each. Out of an HSYNC, if its CCLK falls in them.
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline]
+    pub fn shortcut_steady_quarters(&mut self, permit: Shortcuts, quarters: u16) {
+        debug_assert!(self.shortcut_is_steady_now(permit));
+        debug_assert_eq!(self.period % 4, 1);
+        // (out of an HSYNC, the falls of CCLK after the first find what it left)
+        if u16::from((9u8.wrapping_sub(self.period) & 15) / 4) < quarters {
+            debug_assert!(!self.inputs().hsync());
+            self.cclk_fell(self.inputs());
+            self.settle_hsync_count(self.inputs());
+        }
+        self.period = ((u16::from(self.period) + 4 * quarters) & 15) as u8;
+        self.clocks = Self::CLOCKS[usize::from(self.period)];
+    }
+
+    /// The READY pin on the period `period`, whatever the one the chip is on.
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline(always)]
+    pub fn shortcut_ready_at(&self, _permit: Shortcuts, period: u8) -> bool {
+        Self::CLOCKS[usize::from(period & 15)] & clocks::READY != 0
+    }
+
+    /// Whether a read of the memory at `address` reaches a ROM, for an address that is not on
+    /// the chip's pins.
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline(always)]
+    pub fn shortcut_rom_at(&self, _permit: Shortcuts, address: u16) -> bool {
+        self.rom_in((address >> 14) as u8)
     }
 
     /// Whether the chip is steady with the CRTC's lines it has on its pins (see

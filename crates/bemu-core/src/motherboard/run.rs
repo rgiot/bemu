@@ -22,13 +22,15 @@ pub trait IoWriteNotes {
     fn note_io_write(&mut self, port: u16, value: u8, beam: (usize, usize), origin: (isize, usize));
 }
 
-/// How [`Board::run_to_frame`] ended.
+/// How [`Board::run_to_frame`] or [`Board::run_to`] ended.
 #[derive(Debug)]
 pub enum RunEnd {
     /// A frame completed: its picture.
     Frame(RgbImage),
     /// A trigger on the PC is due: the [`Motherboard`] fires it.
     Trigger,
+    /// The program raised an SSM code (`Z80::take_ssm_codes`): a script may wait for it.
+    Ssm,
     /// The T-state counter passed the end given (a CRTC that makes no frame).
     OutOfTime,
 }
@@ -60,43 +62,73 @@ impl<V: VideoChips> Board<V> {
     }
 
     /// Instructions with their picture on `monitor` until a frame completes, the T-state counter
-    /// passes `end`, or a trigger on the PC is due. Each instruction's I/O writes go to `notes`.
+    /// passes `end`, the program raises an SSM code, or a trigger on the PC is due. Each instruction's I/O writes go to `notes`.
     pub fn run_to_frame<M: MonitorModel, F: FullFrame>(
         &mut self,
         monitor: &mut MonitorOf<M, F>,
         mut notes: Option<&mut dyn IoWriteNotes>,
         end: usize,
     ) -> RunEnd {
+        // (a light sensor sees the beam after each instruction, the overlay notes where the beam
+        // is at each write: the picture up to there, an instruction at a time)
+        let followed = notes.is_some() || self.joystick_port.is_some();
+        let codes = self.cpu.ssm_codes_waiting();
         loop {
-            let frame = self.step_instruction(monitor);
+            self.instructions_until(monitor, |board, monitor| {
+                followed
+                    || monitor.has_frame()
+                    || board.pc_trigger_due()
+                    || board.out_of_time(end)
+                    || board.cpu.ssm_codes_waiting() != codes
+            });
+            if let Some(device) = self.joystick_port_mut() {
+                device.beam(&*monitor);
+            }
             if let Some(notes) = notes.as_deref_mut() {
                 let (beam, origin) = (monitor.beam(), monitor.crop_origin());
                 for (port, value) in self.take_io_writes() {
                     notes.note_io_write(port, value, beam, origin);
                 }
             }
-            if let Some(frame) = frame {
+            if let Some(frame) = monitor.take_frame() {
                 return RunEnd::Frame(frame);
             }
             if self.pc_trigger_due() {
                 return RunEnd::Trigger;
             }
-            if self.t_state_counter.value() > end {
+            if self.cpu.ssm_codes_waiting() != codes {
+                return RunEnd::Ssm;
+            }
+            if self.out_of_time(end) {
                 return RunEnd::OutOfTime;
             }
         }
     }
 
-    /// Instructions without a picture until the T-state counter reaches `end` (`false`), or a
-    /// trigger on the PC is due (`true`).
-    pub fn run_unseen_to(&mut self, end: usize) -> bool {
-        while self.t_state_counter.value() < end {
-            self.execute_next_opcode_no_video();
-            if self.pc_trigger_due() {
-                return true;
-            }
+    /// The T-state counter has passed `end`.
+    #[inline(always)]
+    fn out_of_time(&self, end: usize) -> bool {
+        self.t_state_counter.value() > end
+    }
+
+    /// Instructions, their picture going to `out`, until the T-state counter reaches `end`, the
+    /// program raises an SSM code, or a trigger on the PC is due.
+    pub fn run_to<O: VideoOut>(&mut self, out: &mut O, end: usize) -> RunEnd {
+        let codes = self.cpu.ssm_codes_waiting();
+        if self.t_state_counter.value() < end {
+            self.instructions_until(out, |board, _| {
+                board.pc_trigger_due()
+                    || board.t_state_counter.value() >= end
+                    || board.cpu.ssm_codes_waiting() != codes
+            });
         }
-        false
+        if self.pc_trigger_due() {
+            RunEnd::Trigger
+        } else if self.cpu.ssm_codes_waiting() != codes {
+            RunEnd::Ssm
+        } else {
+            RunEnd::OutOfTime
+        }
     }
 
     /// The trigger on the PC is due (see `Board::due_pc_trigger`, which takes it).
@@ -148,10 +180,20 @@ impl Motherboard {
     pub fn run_unseen(&mut self, t_states: usize) {
         self.set_video(false);
         let end = self.t_state_counter().value() + t_states;
-        while on_board!(self, board => board.run_unseen_to(end)) {
-            self.fire_due_pc_trigger();
-        }
+        while !matches!(self.run_unseen_to(end), RunEnd::OutOfTime) {}
         self.take_io_writes().for_each(drop);
         self.set_video(true);
+    }
+
+    /// See [`Board::run_to`], without a picture.
+    pub fn run_unseen_to(&mut self, end: usize) -> RunEnd {
+        self.run_to(&mut |_: (RgbLevels, Sync)| {}, end)
+    }
+
+    /// See [`Board::run_to`]: a due trigger is fired before this returns.
+    pub fn run_to<O: VideoOut>(&mut self, out: &mut O, end: usize) -> RunEnd {
+        let ended = on_board!(self, board => board.run_to(out, end));
+        self.fire_due_pc_trigger();
+        ended
     }
 }

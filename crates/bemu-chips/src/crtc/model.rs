@@ -614,6 +614,13 @@ pub trait CrtcChip: Debug + Send {
     /// Each character, once VMA has been reloaded (CRTC 1's R1=0 latch).
     fn after_vma_reload(&mut self, _core: &mut Core) {}
 
+    /// Nothing the chip keeps of the character it stands on is for the next one to act on or to
+    /// forget: past C0=2 and between the events of a line (C0 on R0, R1 or R2), its character
+    /// then only counts. (What [`Crtc::shortcut_plain_characters`](super::Crtc) asks.)
+    fn waits_for_no_character(&self) -> bool {
+        true
+    }
+
     // ---- tools and snapshots ----
 
     /// The counters have been restored from a snapshot.
@@ -926,6 +933,11 @@ impl CrtcChip for Box<dyn CrtcChip> {
     #[inline]
     fn after_vma_reload(&mut self, core: &mut Core) {
         (**self).after_vma_reload(core)
+    }
+
+    #[inline]
+    fn waits_for_no_character(&self) -> bool {
+        (**self).waits_for_no_character()
     }
 
     #[inline]

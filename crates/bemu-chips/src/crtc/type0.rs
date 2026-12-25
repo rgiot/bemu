@@ -588,6 +588,10 @@ impl CrtcChip for Crtc0 {
         }
     }
 
+    fn waits_for_no_character(&self) -> bool {
+        !self.hsync_ended_on_char && !self.r0_enlarge_steps_c4
+    }
+
     // ---- tools and snapshots ----
 
     fn restored(&mut self, core: &mut Core) {
