@@ -220,7 +220,8 @@ every other frame (25 a second); far behind (under a fifth of the target queued)
 in a row, a picture at least every third frame (17 a second). With `frameSkip: 'off'` every frame's
 picture is made, however slow the machine: a video recorded from the canvas is perfect, if the
 emulation is slower than real time. The game keeps its 50 Hz where it would slow down, in exchange for a less
-fluid picture. `stats.performance.hidden` counts them; the demo shows it (its "Frame skip" menu, or
+fluid picture. On such a machine the display goes first: a picture made is shown before the sound's
+needs have another frame emulated. `stats.performance.hidden` counts the frames without a picture; the demo shows it (its "Frame skip" menu, or
 `?frameskip=off`). The native window has it too (Video > Skip frames when too slow, `frameSkip` in the saved configuration), behind the sound device's clock; a video, WAV or YM recording, a screenshot series, the debugger, a CSL script and the I/O overlay always see every frame. On a native build (CPC+ game, 12 emulated seconds per measure): every frame
 shown 1.21 times real time, one frame in two 1.48, one in three 1.60
 (`cargo run --release --example bench_frameskip -- game.cpr 12 2`).

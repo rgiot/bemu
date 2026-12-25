@@ -29,11 +29,30 @@ const defaultScheduler = {
     cancel: (id) => cancelAnimationFrame(id)
 };
 
+/**
+ * What runs a function once the messages already queued have been handled: it is given one of its
+ * own, queued behind them. (Not a timer: a page not shown has its timers held back, and its sound
+ * goes on.)
+ */
+function afterQueuedMessages() {
+    const { port1, port2 } = new MessageChannel();
+    let next = null;
+    port2.onmessage = () => next?.();
+    port2.unref?.(); // (node: a channel alone keeps nothing alive)
+    return {
+        run(callback) { next = callback; port1.postMessage(null); },
+        close() { next = null; port1.close(); }
+    };
+}
+
 export class Engine {
     #core; #canvas; #emit; #onTick; #scheduler;
     #frameRequest = 0;
     /** The sound feed: the worklet's port and its sample rate (the pacing is the core's, in Rust). */
     #audio = null;
+    /** The worklet's last report not handled yet, and what handles it. */
+    #report = null;
+    #later;
     /** Times real time: 1, more, or Infinity (as fast as possible). */
     #speed = 1;
 
@@ -42,14 +61,16 @@ export class Engine {
      * refresh and each report of the sound). `emit(event, detail)`: what the page hears
      * ('screenshot', 'csl-done', 'stats', 'error'). `onTick()`: after each refresh. `scheduler`:
      * { request(callback), cancel(id) } for the display's refreshes. `canvas`: resized when the
-     * page's size changes. `now`: the clock the pacing reads, in milliseconds.
+     * page's size changes. `now`: the clock the pacing reads, in milliseconds. `later`:
+     * { run(callback), close() }, see `afterQueuedMessages`.
      */
-    constructor(core, { canvas, emit = () => {}, onTick = () => {}, scheduler = defaultScheduler, now = () => performance.now() } = {}) {
+    constructor(core, { canvas, emit = () => {}, onTick = () => {}, scheduler = defaultScheduler, now = () => performance.now(), later = afterQueuedMessages() } = {}) {
         this.#core = core;
         this.#canvas = canvas;
         this.#emit = emit;
         this.#onTick = onTick;
         this.#scheduler = scheduler;
+        this.#later = later;
         core.set_clock(now);
         core.on_screenshot((name, png) => emit('screenshot', { name, png }));
         core.on_csl_done((report) => emit('csl-done', report));
@@ -229,6 +250,7 @@ export class Engine {
 
     destroy() {
         this.pause();
+        this.#later.close();
         if (this.#audio) {
             this.#audio.port.onmessage = null;
             this.#audio.port.close?.();
@@ -291,7 +313,12 @@ export class Engine {
         if (samples.length > 0) this.#audio.port.postMessage(samples, [samples.buffer]);
     }
 
-    /** The worklet's report of its queue; the pacing, in the core, emulates what the speakers will miss. */
+    /**
+     * The worklet's report of its queue, every 20 ms or so; the pacing, in the core, emulates what
+     * the speakers will miss. On a computer whose frames take longer than that, the reports come
+     * faster than they are answered: only the last one counts, once those queued are read. Each
+     * answered in its turn, they would leave no time to the display, nor to the page's calls.
+     */
     #audioReport(audio, report) {
         if (!report || !Number.isFinite(report.received) || !Number.isFinite(report.fill) ||
             !Number.isFinite(report.underruns)) {
@@ -299,6 +326,15 @@ export class Engine {
             this.#emit('error', new Error('Invalid audio worklet report. Reload the page to update cached emulator files.'));
             return;
         }
+        const waiting = this.#report !== null;
+        this.#report = report;
+        if (!waiting) this.#later.run(() => this.#answerReport(audio));
+    }
+
+    #answerReport(audio) {
+        const report = this.#report;
+        this.#report = null;
+        if (!report || audio !== this.#audio) return;
         this.#safely(() => {
             const target = this.#core.pacer_audio_report(report.fill, !!report.playing, report.received, report.underruns);
             if (!Number.isNaN(target)) audio.port.postMessage({ target });
