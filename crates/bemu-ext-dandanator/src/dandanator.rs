@@ -22,36 +22,17 @@ use std::any::Any;
 use std::path::PathBuf;
 
 use bemu_base::chip::Chip;
+use bemu_chips::flash::{self, Flash};
 use bemu_chips::expansion_port::{ExpansionDevice, ExpansionPin, ExpansionPort};
 
-pub const SIZE: usize = 512 * 1024;
+pub const SIZE: usize = flash::SIZE;
 const SLOT: usize = 0x4000;
 
-/// The flash's command decoder (SST39SF040).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-enum Flash {
-    #[default]
-    Read,
-    /// AA written to 5555.
-    Unlock1,
-    /// then 55 to 2AAA.
-    Unlock2,
-    /// A0: the next write programs a byte.
-    Program,
-    /// 80: an erase, unlocked again next.
-    Erase,
-    EraseUnlock1,
-    EraseUnlock2,
-    /// 90: the ID read at 0 (&BF, SST) and 1 (&B7, the 39SF040).
-    Id,
-}
-
 pub struct Dandanator {
-    flash: Vec<u8>,
+    flash: Flash,
     /// Kept in this file when written (`writable`).
     file: Option<PathBuf>,
     writable: bool,
-    dirty: bool,
     /// The configuration asked (0: function 0, 1: function 1, 2: zone 0, 3: zone 1) and the one
     /// in effect.
     pending: [u8; 4],
@@ -61,25 +42,20 @@ pub struct Dandanator {
     fetched: [u8; 2],
     fetching: Option<u8>,
     command: Option<u8>,
-    state: Flash,
 }
 
 impl Dandanator {
     /// A romset: up to 512K, the rest erased (&FF).
     pub fn new(romset: &[u8]) -> Self {
-        let mut flash = romset[..romset.len().min(SIZE)].to_vec();
-        flash.resize(SIZE, 0xff);
         let mut card = Self {
-            flash,
+            flash: Flash::new(romset),
             file: None,
             writable: false,
-            dirty: false,
             pending: [0; 4],
             current: [0; 4],
             fetched: [0; 2],
             fetching: None,
             command: None,
-            state: Flash::Read,
         };
         card.power_on();
         card
@@ -103,7 +79,7 @@ impl Dandanator {
     }
 
     pub fn flash(&self) -> &[u8] {
-        &self.flash
+        self.flash.bytes()
     }
 
     /// The configuration in effect: function 0, function 1, zone 0, zone 1.
@@ -117,7 +93,7 @@ impl Dandanator {
         self.fetched = [0; 2];
         self.fetching = None;
         self.command = None;
-        self.state = Flash::Read;
+        self.flash.power_on();
     }
 
     fn commands_off(&self) -> bool {
@@ -182,14 +158,7 @@ impl Dandanator {
         } else {
             None
         };
-        slot.map(|slot| self.flash[usize::from(slot & 0x1f) * SLOT + usize::from(address & 0x3fff)])
-            .map(|byte| {
-                if self.state == Flash::Id {
-                    [0xbf, 0xb7][usize::from(address & 1)]
-                } else {
-                    byte
-                }
-            })
+        slot.map(|slot| self.flash.read(usize::from(slot & 0x1f) * SLOT + usize::from(address & 0x3fff)))
     }
 
     /// A CPU write: to the flash's decoder when it is writable and zone 0 is at &0000.
@@ -200,44 +169,14 @@ impl Dandanator {
         if !(mapped && function0 & 0x02 != 0) {
             return;
         }
-        let offset = usize::from(zone0 & 0x1f) * SLOT + usize::from(address);
-        let command = offset & 0x7fff;
-        self.state = match (self.state, command, value) {
-            (_, _, 0xf0) => Flash::Read,
-            (Flash::Read | Flash::Id, 0x5555, 0xaa) => Flash::Unlock1,
-            (Flash::Unlock1, 0x2aaa, 0x55) => Flash::Unlock2,
-            (Flash::Unlock2, 0x5555, 0xa0) => Flash::Program,
-            (Flash::Unlock2, 0x5555, 0x80) => Flash::Erase,
-            (Flash::Unlock2, 0x5555, 0x90) => Flash::Id,
-            (Flash::Erase, 0x5555, 0xaa) => Flash::EraseUnlock1,
-            (Flash::EraseUnlock1, 0x2aaa, 0x55) => Flash::EraseUnlock2,
-            (Flash::EraseUnlock2, _, 0x30) => {
-                let sector = offset & !0xfff;
-                self.flash[sector..sector + 0x1000].fill(0xff);
-                self.dirty = true;
-                Flash::Read
-            }
-            (Flash::EraseUnlock2, 0x5555, 0x10) => {
-                self.flash.fill(0xff);
-                self.dirty = true;
-                Flash::Read
-            }
-            (Flash::Program, _, _) => {
-                // programming only clears bits
-                self.flash[offset] &= value;
-                self.dirty = true;
-                Flash::Read
-            }
-            (Flash::Id, _, _) => Flash::Id,
-            _ => Flash::Read,
-        };
+        self.flash.write(usize::from(zone0 & 0x1f) * SLOT + usize::from(address), value);
     }
 
     /// What the CPC programmed, back in the romset's file.
     pub fn save(&mut self) -> Result<(), String> {
-        if let (true, true, Some(file)) = (self.dirty, self.writable, &self.file) {
-            std::fs::write(file, &self.flash).map_err(|e| format!("{}: {e}", file.display()))?;
-            self.dirty = false;
+        if let (true, true, Some(file)) = (self.flash.changed(), self.writable, &self.file) {
+            std::fs::write(file, self.flash.bytes()).map_err(|e| format!("{}: {e}", file.display()))?;
+            self.flash.kept();
         }
         Ok(())
     }
@@ -252,7 +191,7 @@ struct DandanatorState {
     fetched: [u8; 2],
     fetching: Option<u8>,
     command: Option<u8>,
-    state: Flash,
+    flash: flash::Registers,
 }
 
 impl Dandanator {
@@ -263,7 +202,7 @@ impl Dandanator {
             fetched: self.fetched,
             fetching: self.fetching,
             command: self.command,
-            state: self.state,
+            flash: self.flash.registers(),
         }
     }
 
@@ -273,7 +212,7 @@ impl Dandanator {
         self.fetched = saved.fetched;
         self.fetching = saved.fetching;
         self.command = saved.command;
-        self.state = saved.state;
+        self.flash.set_registers(saved.flash);
     }
 }
 
@@ -283,27 +222,25 @@ impl bemu_chips::expansion_port::DeviceState for Dandanator {
     }
 
     fn save_state(&self) -> Vec<u8> {
-        bemu_chips::expansion_port::encode_with_memory(&self.registers(), &self.flash)
+        bemu_chips::expansion_port::encode_with_memory(&self.registers(), self.flash.bytes())
     }
 
     fn restore_state(&mut self, state: &[u8]) -> Result<(), String> {
         let (saved, flash) = bemu_chips::expansion_port::decode_with_memory(state, SIZE)?;
-        if flash != self.flash.as_slice() {
-            self.flash.copy_from_slice(flash);
-            self.dirty = true;
+        if flash != self.flash.bytes() {
+            self.flash.bytes_mut().copy_from_slice(flash);
         }
         self.set_registers(saved);
         Ok(())
     }
 
     fn memory(&self) -> Option<&[u8]> {
-        Some(&self.flash)
+        Some(self.flash.bytes())
     }
 
     fn memory_mut(&mut self) -> Option<&mut [u8]> {
         // written back: its file follows
-        self.dirty = true;
-        Some(&mut self.flash)
+        Some(self.flash.bytes_mut())
     }
 
     fn save_registers(&self) -> Vec<u8> {

@@ -197,6 +197,19 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             #[cfg(not(feature = "ext-picogx"))]
             Err(CommandError::Unsupported)
         }
+        "expansion-xmem-toggle" | "xmem-select-file" | "xmem-set-rom" | "xmem-boot-toggle" | "xmem-free-toggle"
+        | "xmem-hidden-toggle" | "expansion-xmass-toggle" | "xmass-select-file" => {
+            #[cfg(feature = "ext-xmem")]
+            {
+                if id.contains("xmass") {
+                    xmass(command, target)
+                } else {
+                    xmem(command, target)
+                }
+            }
+            #[cfg(not(feature = "ext-xmem"))]
+            Err(CommandError::Unsupported)
+        }
         "gotek-select-folder" | "expansion-gotek-toggle" | "gotek-remove" | "gotek-next" | "gotek-previous"
         | "gotek-first" | "gotek-show-file" | "gotek-drive-b-toggle" => {
             #[cfg(feature = "ext-gotek")]
@@ -597,6 +610,29 @@ pub(super) fn state(id: &str, cx: &StateCx) -> Option<CommandState> {
         "picogx-remove" | "picogx-menu" | "picogx-start" => CommandState::enabled(
             mb.cartridge_device::<bemu_ext_picogx::picogx::PicoGx>().is_some(),
         ),
+        #[cfg(feature = "ext-xmem")]
+        "expansion-xmem-toggle" => CommandState {
+            enabled: files && has_settings,
+            checked: mb.has_expansion::<bemu_ext_xmem::xmem::XMem>(),
+        },
+        #[cfg(feature = "ext-xmem")]
+        "xmem-select-file" | "xmass-select-file" => CommandState::enabled(files && has_settings),
+        #[cfg(feature = "ext-xmem")]
+        "xmem-set-rom" => CommandState::enabled(mb.has_expansion::<bemu_ext_xmem::xmem::XMem>()),
+        #[cfg(feature = "ext-xmem")]
+        "xmem-boot-toggle" | "xmem-free-toggle" | "xmem-hidden-toggle" => CommandState {
+            enabled: files && has_settings,
+            checked: settings.is_some_and(|s| match id {
+                "xmem-boot-toggle" => s.devices.xmem_boot,
+                "xmem-free-toggle" => s.devices.xmem_free,
+                _ => s.devices.xmem_hidden,
+            }),
+        },
+        #[cfg(feature = "ext-xmem")]
+        "expansion-xmass-toggle" => CommandState {
+            enabled: files && has_settings,
+            checked: mb.has_expansion::<bemu_ext_xmem::xmass::XMass>(),
+        },
         #[cfg(feature = "ext-gotek")]
         "gotek-select-folder" => CommandState::enabled(files && has_settings),
         #[cfg(feature = "ext-gotek")]
@@ -863,6 +899,127 @@ fn picogx(command: &Command, target: &mut dyn CommandTarget) -> CommandResult {
             said(holds)
         }
     }
+}
+
+/// The X-MEM: plugged with its flash and 512K of RAM, its switches, its ROMs.
+#[cfg(feature = "ext-xmem")]
+fn xmem(command: &Command, target: &mut dyn CommandTarget) -> CommandResult {
+    use bemu_ext_xmem::xmem::{Switches, XMem, PLACES};
+    const RAM_KB: usize = 576;
+    let id = command.id;
+    let plugged = target.motherboard().has_expansion::<XMem>();
+    match id {
+        "xmem-set-rom" => {
+            if !plugged {
+                return Err(CommandError::Unavailable("no X-MEM: plug it (Machine > Expansions)".into()));
+            }
+            let title = "A ROM of the X-MEM: PLACE=FILE (5=game.rom, 7=firmware.rom; 5=none erases it)";
+            let text = arg!(command, title, ArgKind::Text).text();
+            // the file chosen for the place asked (`5=`, below)
+            let asked = target.settings_mut().and_then(|settings| settings.devices.xmem_place.take());
+            let named = text.split_once('=').and_then(|(place, file)| Some((place.trim().parse().ok()?, file)));
+            let (place, file): (u8, &str) = match (named, asked) {
+                (Some(named), _) => named,
+                (None, Some(place)) => (place, &text),
+                (None, None) => return Err(CommandError::Invalid("PLACE=FILE, a place from 0 to 31".into())),
+            };
+            if place >= PLACES {
+                return Err(CommandError::Invalid(format!("{place}: a place from 0 to 31")));
+            }
+            let rom = match file.trim() {
+                "" => {
+                    settings(target)?.devices.xmem_place = Some(place);
+                    return ask(id, "ROM file", ArgKind::OpenFile(&["rom", "bin"]));
+                }
+                "none" => None,
+                file => Some(bemu_base::roms::load_rom(file).map_err(failed)?),
+            };
+            let mb = target.motherboard_mut();
+            let card = mb.expansion_port_mut().and_then(|port| port.device_mut::<XMem>());
+            let card = card.ok_or_else(|| failed("no X-MEM"))?;
+            card.set_rom(place, rom.as_ref().map(|rom| &rom[..]));
+            card.save().map_err(failed)?;
+            said(match rom {
+                Some(_) => format!("the X-MEM's place {place}: {}. Reset the CPC to have it found", file.trim()),
+                None => format!("the X-MEM's place {place} is erased"),
+            })
+        }
+        "xmem-boot-toggle" | "xmem-free-toggle" | "xmem-hidden-toggle" => {
+            let files = &mut settings(target)?.devices;
+            let (switch, on, off) = match id {
+                "xmem-boot-toggle" => (&mut files.xmem_boot, "its own firmware starts", "the machine's firmware starts"),
+                "xmem-free-toggle" => (&mut files.xmem_free, "its flash can be written", "its flash is locked"),
+                _ => (&mut files.xmem_hidden, "its ROMs are hidden", "its ROMs are seen"),
+            };
+            *switch = !*switch;
+            let what = if *switch { on } else { off };
+            let switches =
+                Switches { boot: files.xmem_boot, writable: files.xmem_free, readable: !files.xmem_hidden };
+            let mb = target.motherboard_mut();
+            if let Some(card) = mb.expansion_port_mut().and_then(|port| port.device_mut::<XMem>()) {
+                card.set_switches(switches);
+                // (the firmware changes under the program)
+                if id != "xmem-free-toggle" {
+                    mb.restart();
+                }
+            }
+            said(format!("the X-MEM: {what}"))
+        }
+        "expansion-xmem-toggle" if plugged => {
+            let mb = target.motherboard_mut();
+            mb.unplug_expansion::<XMem>();
+            // its RAM goes with it
+            if mb.total_ram_kb() == RAM_KB {
+                mb.set_total_ram_kb(None).map_err(failed)?;
+            }
+            mb.restart();
+            said("the X-MEM is unplugged")
+        }
+        _ => {
+            // (plugged again: the flash it had)
+            let file = match devices(target)?.xmem {
+                Some(file) if id == "expansion-xmem-toggle" && command.arg.is_none() => file,
+                _ => {
+                    let title = "The file that keeps the X-MEM's flash (512K)";
+                    arg!(command, title, ArgKind::SaveFile(&["rom", "bin"], "xmem.rom")).path()?
+                }
+            };
+            let files = devices(target)?;
+            let switches =
+                Switches { boot: files.xmem_boot, writable: files.xmem_free, readable: !files.xmem_hidden };
+            let mb = target.motherboard_mut();
+            // (the one there keeps its flash before the new one reads it)
+            mb.unplug_expansion::<XMem>();
+            replug(mb, XMem::new(Some(file.clone()), switches))?;
+            if mb.total_ram_kb() < RAM_KB {
+                mb.set_total_ram_kb(Some(RAM_KB)).map_err(failed)?;
+            }
+            mb.restart();
+            settings(target)?.devices.xmem = Some(file);
+            said("the X-MEM is plugged, with 512K of RAM")
+        }
+    }
+}
+
+/// The X-MASS: plugged with its disc.
+#[cfg(feature = "ext-xmem")]
+fn xmass(command: &Command, target: &mut dyn CommandTarget) -> CommandResult {
+    use bemu_ext_xmem::xmass::XMass;
+    let id = command.id;
+    if id == "expansion-xmass-toggle" && target.motherboard().has_expansion::<XMass>() {
+        target.motherboard_mut().unplug_expansion::<XMass>();
+        return said("the X-MASS is unplugged");
+    }
+    let file = match devices(target)?.xmass {
+        Some(file) if id == "expansion-xmass-toggle" && command.arg.is_none() => file,
+        _ => {
+            let title = "The file that is the X-MASS's disc";
+            arg!(command, title, ArgKind::SaveFile(&["img", "ima", "bin"], "xmass.img")).path()?
+        }
+    };
+    replug(target.motherboard_mut(), XMass::open(&file))?;
+    settings(target)?.devices.xmass = Some(file);
+    said("the X-MASS is plugged")
 }
 
 /// The Gotek, in place of a disc drive: put in with its USB key, taken out, its buttons.

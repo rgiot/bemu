@@ -31,6 +31,7 @@ bemu-ext-booster = { path = "../bemu-ext-booster", optional = true }
 bemu-ext-dandanator = { path = "../bemu-ext-dandanator", optional = true }
 bemu-ext-c4cpc = { path = "../bemu-ext-c4cpc", optional = true }
 bemu-ext-gotek = { path = "../bemu-ext-gotek", optional = true }
+bemu-ext-xmem = { path = "../bemu-ext-xmem", optional = true }
 bemu-ext-picogx = { path = "../bemu-ext-picogx", optional = true }
 bemu-ext-willy = { path = "../bemu-ext-willy", optional = true }
 cpclib = { path = "../../../rust.cpcdemotools/cpclib", default-features = false }
@@ -79,6 +80,7 @@ ext-booster = ["dep:bemu-ext-booster"]
 ext-dandanator = ["dep:bemu-ext-dandanator"]
 ext-c4cpc = ["dep:bemu-ext-c4cpc"]
 ext-picogx = ["dep:bemu-ext-picogx"]
+ext-xmem = ["dep:bemu-ext-xmem"]
 ext-gotek = ["dep:bemu-ext-gotek"]
 # the ROMs embedded
 os-unidos = ["bemu-base/os-unidos"]

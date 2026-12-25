@@ -204,6 +204,7 @@ pub(crate) fn new_window(view: View, copy: u8) -> Box<dyn ViewWindow> {
         View::Joystick => Box::<views::Joystick>::default(),
         View::Keyboard => Box::<views::Keyboard>::default(),
         View::C4Cpc => plain(|ui, cx| super::c4cpc::show(ui, cx.target.motherboard(), cx.bus)),
+        View::XMem => plain(super::xmem::show),
         View::Gotek => plain(|ui, cx| super::gotek::show(ui, cx.target.motherboard(), cx.bus)),
         View::PicoGx => plain(|ui, cx| super::picogx::show(ui, cx.target.motherboard(), cx.bus)),
         View::Multiface => plain(|ui, cx| super::multiface::show(ui, cx.target.motherboard(), cx.bus)),

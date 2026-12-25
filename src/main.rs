@@ -325,6 +325,29 @@ fn main() {
         motherboard.plug_expansion(Box::new(nova));
         eprintln!("{file}: the Nova's NVRAM");
     }
+    #[cfg(not(feature = "ext-xmem"))]
+    if args.xmem.is_some() || args.xmass.is_some() {
+        without_feature("--xmem and --xmass", "xmem");
+    }
+    #[cfg(feature = "ext-xmem")]
+    if let Some(file) = &args.xmem {
+        let switch = |name: &str| args.xmem_switches.iter().any(|switch| switch == name);
+        let switches =
+            bemu::xmem::Switches { boot: switch("boot"), writable: switch("free"), readable: !switch("hidden") };
+        let xmem = bemu::xmem::XMem::new(Some(file.into()), switches).unwrap_or_else(|e| panic!("--xmem: {e}"));
+        motherboard.plug_expansion(Box::new(xmem));
+        if motherboard.total_ram_kb() < 576 {
+            motherboard.set_total_ram_kb(Some(576)).unwrap_or_else(|e| panic!("--xmem: {e}"));
+        }
+        motherboard.restart();
+        eprintln!("{file}: the X-MEM's flash");
+    }
+    #[cfg(feature = "ext-xmem")]
+    if let Some(file) = &args.xmass {
+        let xmass = bemu::xmass::XMass::open(std::path::Path::new(file)).unwrap_or_else(|e| panic!("--xmass: {e}"));
+        eprintln!("{file}: the X-MASS's disc, {} MB", xmass.sectors() / 2048);
+        motherboard.plug_expansion(Box::new(xmass));
+    }
     #[cfg(not(feature = "ext-booster"))]
     if args.booster().is_some() {
         without_feature("--booster", "booster");

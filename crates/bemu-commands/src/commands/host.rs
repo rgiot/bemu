@@ -358,6 +358,15 @@ pub struct DeviceFiles {
     /// The Gotek's USB key, a folder, and whether it is in place of drive B: kept while it is out.
     pub gotek: Option<PathBuf>,
     pub gotek_b: bool,
+    /// The X-MEM's flash, a file, and its switches (its own firmware boots, its flash can be written,
+    /// its ROMs are not seen); the place a ROM file is being chosen for.
+    pub xmem: Option<PathBuf>,
+    pub xmem_boot: bool,
+    pub xmem_free: bool,
+    pub xmem_hidden: bool,
+    pub xmem_place: Option<u8>,
+    /// The X-MASS's disc, a file.
+    pub xmass: Option<PathBuf>,
     /// The Multiface II's ROM (Romantic Robot's program).
     pub multiface: Option<(String, Arc<[u8]>)>,
     /// The upper ROMs fitted by name (Machine > ROMs: a file, or `inner://NAME`), by slot: what
@@ -411,6 +420,12 @@ impl Default for DeviceFiles {
             picogx: None,
             gotek: None,
             gotek_b: false,
+            xmem: None,
+            xmem_boot: false,
+            xmem_free: false,
+            xmem_hidden: false,
+            xmem_place: None,
+            xmass: None,
             multiface: None,
             roms: Default::default(),
         }
@@ -559,6 +574,8 @@ pub enum View {
     C4Cpc,
     /// The PicoGX: its card, its menu.
     PicoGx,
+    /// The X-MEM: its switches, its ROMs.
+    XMem,
     /// The Gotek: its digits, its buttons, its key.
     Gotek,
     Demozoo,
@@ -630,7 +647,7 @@ impl ViewInfo {
 
 impl View {
     /// Every view, in the order of the Window menu.
-    pub const ALL: [View; 51] = [
+    pub const ALL: [View; 52] = [
         View::Z80,
         View::Stack,
         View::Crtc,
@@ -667,6 +684,7 @@ impl View {
         View::C4Cpc,
         View::PicoGx,
         View::Gotek,
+        View::XMem,
         View::Demozoo,
         View::Pouet,
         View::CpcPower,
@@ -738,6 +756,7 @@ impl View {
             View::Keyboard => I::debugger("keyboard-view", "Keyboard").resizable(820.0, 300.0),
             View::Multiface => I::debugger("multiface-window", "Multiface II"),
             View::C4Cpc => I::debugger("c4cpc-window", "C4CPC").resizable(400.0, 460.0),
+            View::XMem => I::debugger("xmem-window", "X-MEM").resizable(400.0, 460.0),
             View::Gotek => I::debugger("gotek-window", "Gotek").resizable(400.0, 480.0),
             View::PicoGx => I::debugger("picogx-window", "PicoGX").resizable(400.0, 460.0),
             View::Demozoo => I::debugger("demozoo-open", "Demozoo")

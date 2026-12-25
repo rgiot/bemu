@@ -855,6 +855,10 @@ fn settings_of(args: &Args, sound: bool) -> HostSettings {
     devices.picogx = args.picogx.as_ref().map(PathBuf::from);
     devices.gotek = args.gotek.as_ref().map(PathBuf::from);
     devices.gotek_b = args.gotek_b;
+    devices.xmem = args.xmem.as_ref().map(PathBuf::from);
+    let switch = |name: &str| args.xmem_switches.iter().any(|switch| switch == name);
+    (devices.xmem_boot, devices.xmem_free, devices.xmem_hidden) = (switch("boot"), switch("free"), switch("hidden"));
+    devices.xmass = args.xmass.as_ref().map(PathBuf::from);
     devices.nova = args.nova.as_ref().map(PathBuf::from);
     devices.dmp2000_prefix = args.dmp2000.clone();
     devices.booster_uart = args.booster_uart.clone();

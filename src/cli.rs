@@ -430,6 +430,21 @@ pub struct Args {
     #[arg(long, value_name = "FILE", help_heading = EXPANSIONS)]
     pub nova: Option<String>,
 
+    /// An X-MEM (512K of RAM, 32 ROMs in 512K of flash memory), the flash kept in the file, which is
+    /// made when it is first written.
+    #[arg(long, value_name = "FILE", help_heading = EXPANSIONS)]
+    pub xmem: Option<String>,
+
+    /// The X-MEM's switches (comma separated): boot (its firmware and BASIC in place of the
+    /// machine's), free (its flash can be written), hidden (its ROMs are not seen).
+    #[arg(long, value_name = "SWITCHES", requires = "xmem", value_delimiter = ',', value_parser = ["boot", "free", "hidden"], help_heading = EXPANSIONS)]
+    pub xmem_switches: Vec<String>,
+
+    /// An X-MASS (an IDE disc of 512 MB at &FD06-&FD0F), its disc in the file, which grows as it is
+    /// written.
+    #[arg(long, value_name = "FILE", help_heading = EXPANSIONS)]
+    pub xmass: Option<String>,
+
     /// A CPC Booster+ at &FF00-&FF27: a UART, two PWM channels (stereo sound), a 2 channels ADC,
     /// 512 bytes of EEPROM, 16K of program memory, a 5 bits TTL port, a multiplier, a keyboard
     /// decoder.

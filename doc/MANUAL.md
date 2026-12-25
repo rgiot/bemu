@@ -873,6 +873,33 @@ files, up to 1.5 MB, a program choosing its block of 512K. What a program saves 
 Not emulated: the `.dsk` and `.cro` files, which are not listed, and the return to the menu when the
 machine is reset. Snapshots and Debug > Step back are as with the C4CPC.
 
+## X-MEM and X-MASS
+
+ACME's two cards for the expansion port. Machine > Expansions has both.
+
+The X-MEM is 512K of RAM (the machine has 576K with it) and 512K of flash memory that holds 32 ROMs of 16K.
+`--xmem FILE` plugs one: the file keeps its flash, and is made when the flash is first written. The CPC
+sees the ROM of each number, but 7, which stays the machine's own AMSDOS, and 0, its BASIC. Machine >
+Expansions > X-MEM > Window lists the ROMs, loads and erases them, and has the card's switches:
+
+- Boot from the X-MEM (`--xmem-switches boot`): the firmware in the place 7 and the BASIC in the place 0
+  take the place of the machine's.
+- Flash can be written (`free`): a program of the CPC can write it, as the `|FLASH,"FILE.ROM",5` of the
+  card's own firmware does.
+- Hide its ROMs (`hidden`): the CPC sees none of them, to start one that a ROM stops.
+
+The X-MASS is an IDE disc at the SYMBiFACE II's addresses (`&FD06`-`&FD0F`), which UniDOS, CubeMDOS and
+JarvisOS know. `--xmass FILE` plugs one: the file is the disc, 512 MB or as long as the file when it is
+longer. It is a raw image, which grows as sectors are written, and which a computer can mount. A new one
+is empty: the DOS of the CPC formats it, or a computer makes the image, with an MBR and a FAT16
+partition.
+
+```sh
+cargo run --release -- --xmem xmem.rom --xmem-switches boot,free --xmass disc.img
+```
+
+bemu does not come with the cards' software.
+
 ## Gotek
 
 A Gotek is a floppy drive emulator that fits in place of a disc drive and reads disc images from a

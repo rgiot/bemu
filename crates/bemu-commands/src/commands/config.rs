@@ -175,6 +175,20 @@ fn save_devices(target: &dyn CommandTarget) -> serde_json::Map<String, Value> {
     if let (true, Some(card)) = (plugged("expansion-picogx-toggle"), &files.picogx) {
         devices.insert("picogx".to_owned(), json!(path(card)));
     }
+    if let (true, Some(flash)) = (plugged("expansion-xmem-toggle"), &files.xmem) {
+        devices.insert(
+            "xmem".to_owned(),
+            json!({
+                "flash": path(flash),
+                "boot": files.xmem_boot,
+                "free": files.xmem_free,
+                "hidden": files.xmem_hidden,
+            }),
+        );
+    }
+    if let (true, Some(disc)) = (plugged("expansion-xmass-toggle"), &files.xmass) {
+        devices.insert("xmass".to_owned(), json!(path(disc)));
+    }
     if let (true, Some(key)) = (plugged("expansion-gotek-toggle"), &files.gotek) {
         devices.insert("gotek".to_owned(), json!({ "folder": path(key), "driveB": files.gotek_b }));
     }
@@ -314,6 +328,7 @@ fn load_devices(target: &mut dyn CommandTarget, devices: &Value, notes: &mut Vec
     let printer = devices["dmp2000"]["prefix"].as_str();
     let romset = devices["dandanator"]["romset"].as_str();
     let (c4cpc, picogx) = (devices["c4cpc"]["folder"].as_str(), file("picogx"));
+    let (xmem, xmass) = (devices["xmem"]["flash"].as_str(), file("xmass"));
     let gotek = devices["gotek"]["folder"].as_str();
     let soundfont = devices["willy"]["s2pSoundfont"].as_str();
     let printer_now = target.settings().and_then(|s| s.devices.dmp2000_prefix.clone());
@@ -327,6 +342,8 @@ fn load_devices(target: &mut dyn CommandTarget, devices: &Value, notes: &mut Vec
         ("expansion-dandanator-toggle", "dandanator-eject", romset.is_none()),
         ("expansion-c4cpc-toggle", "c4cpc-remove", c4cpc.is_none()),
         ("expansion-picogx-toggle", "picogx-remove", picogx.is_none()),
+        ("expansion-xmem-toggle", "expansion-xmem-toggle", xmem.is_none()),
+        ("expansion-xmass-toggle", "expansion-xmass-toggle", xmass.is_none()),
         ("expansion-gotek-toggle", "gotek-remove", gotek.is_none()),
         ("willy-s2p-toggle", "willy-s2p-toggle", soundfont.is_none()),
     ];
@@ -367,6 +384,17 @@ fn load_devices(target: &mut dyn CommandTarget, devices: &Value, notes: &mut Vec
         if let Some(card) = card.filter(|card| found(card, notes)) {
             run(target, id, Some(Arg::Path(card.into())), card, notes);
         }
+    }
+    if let Some(flash) = xmem {
+        if let Some(settings) = target.settings_mut() {
+            let on = |switch: &str| devices["xmem"][switch].as_bool().unwrap_or(false);
+            let files = &mut settings.devices;
+            (files.xmem_boot, files.xmem_free, files.xmem_hidden) = (on("boot"), on("free"), on("hidden"));
+        }
+        run(target, "xmem-select-file", Some(Arg::Path(flash.into())), flash, notes);
+    }
+    if let Some(disc) = xmass {
+        run(target, "xmass-select-file", Some(Arg::Path(disc.into())), disc, notes);
     }
     if let Some(key) = gotek.filter(|key| found(key, notes)) {
         let drive_b = devices["gotek"]["driveB"].as_bool().unwrap_or(false);
@@ -986,6 +1014,39 @@ mod tests {
         std::fs::remove_dir_all(&card).unwrap();
     }
 
+    /// The X-MEM comes back with its flash and its switches, the X-MASS with its disc.
+    #[cfg(feature = "ext-xmem")]
+    #[test]
+    fn the_xmem_and_the_xmass_come_back() {
+        use bemu_ext_xmem::{xmass::XMass, xmem::XMem};
+        let dir = std::env::temp_dir().join(format!("bemu-xmem-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut host = Host::new();
+        let run = |host: &mut Host, id: &str, arg: Option<Arg>| {
+            let command = arg.map_or_else(|| Command::new(id), |arg| Command::with_arg(id, arg)).unwrap();
+            command.execute(host).unwrap_or_else(|e| panic!("{id}: {e}"))
+        };
+        run(&mut host, "xmem-select-file", Some(Arg::Path(dir.join("xmem.rom"))));
+        assert_eq!(host.motherboard().total_ram_kb(), 576);
+        run(&mut host, "xmem-set-rom", Some(Arg::Text("5=inner://amsdos".into())));
+        run(&mut host, "xmem-free-toggle", None);
+        run(&mut host, "xmass-select-file", Some(Arg::Path(dir.join("disc.img"))));
+        let (notes, mut fresh) = round_trip(&mut host);
+        assert_eq!(notes, Vec::<String>::new());
+        let port = fresh.motherboard().expansion_port().unwrap();
+        assert!(port.device::<XMem>().unwrap().switches().writable && port.device::<XMass>().is_some());
+        assert!(state("xmem-free-toggle", &fresh).checked && !state("xmem-boot-toggle", &fresh).checked);
+        // its flash is in the file once it is out
+        run(&mut host, "expansion-xmem-toggle", None);
+        assert_eq!(host.motherboard().total_ram_kb(), 128, "the machine's own RAM is back");
+        assert_eq!(std::fs::read(dir.join("xmem.rom")).unwrap()[5 * 0x4000], 1);
+        load_part(&mut fresh, &json!({}), Part::Machine).unwrap();
+        for id in ["expansion-xmem-toggle", "expansion-xmass-toggle"] {
+            assert!(!state(id, &fresh).checked, "{id}");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     /// The Gotek comes back in its drive, with its key.
     #[cfg(feature = "ext-gotek")]
     #[test]
@@ -1050,6 +1111,11 @@ mod tests {
         "dandanator-writable-toggle",
         "expansion-c4cpc-toggle",
         "expansion-picogx-toggle",
+        "expansion-xmem-toggle",
+        "xmem-boot-toggle",
+        "xmem-free-toggle",
+        "xmem-hidden-toggle",
+        "expansion-xmass-toggle",
         "expansion-gotek-toggle",
         "gotek-drive-b-toggle",
         "willy-s2p-toggle",

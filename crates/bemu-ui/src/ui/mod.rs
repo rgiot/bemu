@@ -49,6 +49,7 @@ mod paint;
 mod palette;
 mod c4cpc;
 mod gotek;
+mod xmem;
 mod picogx;
 #[cfg(any(feature = "ext-c4cpc", feature = "ext-picogx", feature = "ext-gotek"))]
 mod card_browser;

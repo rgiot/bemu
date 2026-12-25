@@ -21,6 +21,8 @@ pub use bemu_commands::builder;
 pub use bemu_commands::csl_runner;
 #[cfg(feature = "ext-c4cpc")]
 pub use bemu_ext_c4cpc::c4cpc;
+#[cfg(feature = "ext-xmem")]
+pub use bemu_ext_xmem::{xmass, xmem};
 #[cfg(feature = "ext-gotek")]
 pub use bemu_ext_gotek::gotek;
 #[cfg(feature = "ext-picogx")]

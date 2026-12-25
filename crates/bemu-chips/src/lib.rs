@@ -17,6 +17,7 @@ pub mod psg;
 pub mod ppi;
 pub mod drive_port;
 pub mod fdc;
+pub mod flash;
 pub mod memory;
 pub mod expansion_port;
 pub mod cartridge;
