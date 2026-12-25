@@ -11,8 +11,9 @@ use bemu_base::source_lines::{is_file, SourceLines};
 
 use bemu_commands::assembler::{flavours, Job, Outcome, Program, Said, Source};
 use bemu_commands::language_server::Language;
-use bemu_commands::commands::{Arg, CommandBus, CommandTarget};
+use bemu_commands::commands::{Arg, CommandBus, CommandTarget, View};
 
+use super::code_views::Link;
 use super::source_editor::{self, SourceEditor};
 use super::widgets::{self, fmt};
 use super::window::{Cx, ViewWindow, VirtualInput};
@@ -67,15 +68,6 @@ impl Default for AssemblerWindow {
 }
 
 impl AssemblerWindow {
-    /// The source `text` of `file` in place of this one, at `line`.
-    pub(super) fn set_file(&mut self, file: &Path, text: String, line: Option<usize>) {
-        self.source.set_file(file, text);
-        self.source.go = line;
-        self.said.clear();
-        self.result = None;
-        self.lines = None;
-    }
-
     #[cfg(test)]
     pub(super) fn assemble_now(&mut self, ctx: &egui::Context) {
         self.assemble(ctx, None, Then::Load);
@@ -184,6 +176,7 @@ impl AssemblerWindow {
 
     fn bar(&mut self, ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut CommandBus) {
         ui.horizontal_wrapped(|ui| {
+            self.source.new_button(ui);
             widgets::command_button(ui, target, bus, "assembler-open", "Open…");
             if ui
                 .add_enabled(self.source.file.is_some() && self.source.changed, egui::Button::new("Save"))
@@ -261,7 +254,10 @@ impl AssemblerWindow {
 
 impl ViewWindow for AssemblerWindow {
     fn ui(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {
-        let (target, bus, _) = cx.parts();
+        let (target, bus, links) = cx.parts();
+        if std::mem::take(&mut self.source.another) {
+            links.push(Link { view: View::Assembler, address: 0, new: true });
+        }
         if let Some((file, text, line)) = self.source.opened() {
             self.set_file(&file, text, line);
         }
@@ -281,6 +277,18 @@ impl ViewWindow for AssemblerWindow {
         self.source.checked = self.flavour == "basm";
         ui.allocate_ui(egui::vec2(ui.available_width(), source), |ui| self.source.show(ui, &lit));
         self.output(ui);
+    }
+
+    fn source(&mut self) -> Option<&mut SourceEditor> {
+        Some(&mut self.source)
+    }
+
+    fn set_file(&mut self, file: &Path, text: String, line: Option<usize>) {
+        self.source.set_file(file, text);
+        self.source.go = line;
+        self.said.clear();
+        self.result = None;
+        self.lines = None;
     }
 
     fn file(&mut self, _id: &str, file: &Path) -> Option<Vec<u8>> {

@@ -151,6 +151,7 @@ pub fn file_picker(id: &str) -> Option<&'static [&'static str]> {
         "music-open" => execute::open::SONGS,
         "config-load" => &["json"],
         "csl-load" | "csl-open" => &["csl"],
+        "basic-open" => execute::open::LISTINGS,
         "assembler-open" => SOURCES,
         "build-project-open" => PROJECTS,
         "symbols-load" => &["sym", "lst", "txt", "asm"],
@@ -170,7 +171,7 @@ pub fn file_picker(id: &str) -> Option<&'static [&'static str]> {
 pub fn absent(id: &str) -> bool {
     if matches!(id, "view-assembler" | "assembler-open" | "assembler-save" | "assembler-language-server"
         | "view-build" | "build-project-open" | "build-project-save" | "build-target" | "build-target-open"
-        | "view-csl-script" | "view-basic-editor" | "csl-open" | "csl-save" | "cpclib-tools-download" | "cpclib-tools-automatically-toggle") {
+        | "view-csl-script" | "view-basic-editor" | "csl-open" | "csl-save" | "basic-open" | "basic-save" | "cpclib-tools-download" | "cpclib-tools-automatically-toggle") {
         return !cfg!(all(feature = "assembler", not(target_arch = "wasm32")));
     }
     if matches!(id, "view-states" | "state-keep" | "state-delete" | "view-media") {
@@ -550,6 +551,11 @@ const RECENT: usize = 16;
 impl CommandBus {
     pub fn push(&mut self, command: Command) {
         self.queue.push_back(command);
+    }
+
+    /// How many commands wait.
+    pub fn queued(&self) -> usize {
+        self.queue.len()
     }
 
     /// Queue the command named `id` (an unknown name is reported).

@@ -328,7 +328,7 @@ fn render_dump_on() {
             file: "hello.asm".into(),
             text: "\torg &4000\nstart\n\tld a,'!'\n\tcall &BB5A\n\tret\n\n\tjp nowhere\n".into(),
         });
-        gui.windows.assembler().assemble_now(&gui.ctx.clone());
+        gui.windows.assembler(ViewKey::of(View::Assembler)).assemble_now(&gui.ctx.clone());
         dump_after(&dir, "assembler", &mut gui, View::Assembler, &target, [760.0, 620.0], std::time::Duration::from_secs(3));
         // a project, one of its targets built
         let folder = dir.join("project");
@@ -762,7 +762,7 @@ fn gallery_on() {
     #[cfg(feature = "assembler")]
     {
         gui.handle(&HostRequest::OpenSource { view: View::Assembler, line: None, file: folder.join("hello.asm"), text: source.into() });
-        gui.windows.assembler().assemble_now(&gui.ctx.clone());
+        gui.windows.assembler(ViewKey::of(View::Assembler)).assemble_now(&gui.ctx.clone());
         gui.handle(&HostRequest::OpenSource { view: View::Build, line: None, file: folder.join("bndbuild.yml"), text: project.into() });
         gui.handle(&HostRequest::Build { target: "hello.bin".into(), open: false });
     }
@@ -880,7 +880,7 @@ fn gallery_on() {
     {
         let script = "; the gallery, from its disc\ncsl_version 1.6\ncrtc_select 0\nreset\ndisk_insert A 'gallery.dsk'\nwait 3000000\n\nkey_output 'RUN\"GALLERY\\(RET)'\nwait_vsyncoffon\nwait 15000000 ; the pictures are unpacked\nscreenshot vsync 440px\n";
         gui.handle(&HostRequest::OpenSource { view: View::Script, line: None, file: folder.join("gallery.csl"), text: script.into() });
-        gui.windows.script().source.propose();
+        gui.windows.get(ViewKey::of(View::Script)).source().expect("a source").propose();
         shoot(&mut gui, View::Script, "csl-script", &target);
     }
 

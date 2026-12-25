@@ -240,7 +240,7 @@ The window (the default, with the winit frontend) has a menu bar with every comm
 emulator, from `doc/menu-ui.csv` (the menu specification, compiled into the binary by
 `build.rs`): media, debugger, machine, sound, video, tools. Right Alt+P opens the command
 palette: type a few letters of a command (`crtc 1`, `flip b`, `snapshot`), Enter runs it. A
-command that needs something asks it (an address, a value, a file in the system's own file dialog: a system without one, or a build without the `native-dialogs` feature, has a small file browser instead). Files dropped on the window open as File > Open file does. A source opens in its window of the Code menu: `.asm`, `.z80`, `.a80`, `.s` and `.i` in Assembler, `.yml`, `.yaml`, `.bnd` and `.build` in Build, `.csl` in CSL script (File > Load CSL plays it at once), `.bas` and `.asc` listings in BASIC program, put in memory in place of the program there. A window whose source has changes not saved asks what to do with them first.
+command that needs something asks it (an address, a value, a file in the system's own file dialog: a system without one, or a build without the `native-dialogs` feature, has a small file browser instead). Files dropped on the window open as File > Open file does. A source opens in its window of the Code menu: `.asm`, `.z80`, `.a80`, `.s` and `.i` in Assembler, `.yml`, `.yaml`, `.bnd` and `.build` in Build, `.csl` in CSL script (File > Load CSL plays it at once), `.bas` and `.asc` listings in BASIC program, put in memory in place of the program there. Each file has a window of its own, 8 of each kind at most (the BASIC program has one: the CPC's memory has one program). A source with changes not saved is never replaced without a question.
 `--no-menu` hides the menu bar (Tools > Show menu bar, or the palette, shows it again).
 
 Each window is one of the system's own (in the page: drawn over the picture). Its Dock button puts
@@ -505,6 +505,9 @@ not played, the line in error is shown. "Stop" ends it. What it plays is told un
 instruction, and "Log" opens the CSL log, with its screenshots. The line it plays is over a background in
 the script.
 
+In these three windows "New" opens another one, for a source with no file yet; a window's title has its file's
+name, with a `*` when it has changes not saved. A file opened again is shown in the window it has.
+
 The BASIC program window (Code > BASIC program, desktop only) has the program in the machine's memory
 as text, and the two are kept the same. What is typed there goes in memory at each letter, as long as every
 line is understood (the first one that is not is told, and nothing is written meanwhile); lines may be
@@ -513,7 +516,9 @@ typed at its prompt, `LOAD`, `NEW`, a reset) comes in the window, and has the la
 runs is stopped by a change, by ESC typed twice as on a CPC: BASIC loses its variables when its
 program changes. A change waits while the machine is paused, or while BASIC does not come back to its
 prompt (`ON BREAK CONT`, a machine code program). "RUN" types it once the text is in memory, "Break" types
-ESC twice. The line run is over a background, and the BASIC debugger's steps are there too.
+ESC twice. The line run is over a background, and the BASIC debugger's steps are there too. The program may have a
+file: "Open…" puts a listing in memory, not run, "Save as…" and "Save" write the program, and the window tells
+when what is in memory is not what the file has.
 
 The Find and blocks window (Debug > Code and memory > Find and blocks) looks for bytes in the 64K as a
 paging shows them: `3E ?? CD`, `??` being any byte; a word after `&`, its low byte first (`&BB5A`);

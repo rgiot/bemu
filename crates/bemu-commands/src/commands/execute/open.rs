@@ -56,7 +56,12 @@ pub(super) fn state(id: &str, cx: &StateCx) -> Option<CommandState> {
 
 /// The assembly sources known by their extension (a `.txt` may be anything).
 const ASSEMBLY: &[&str] = &["asm", "z80", "a80", "s", "i"];
-const LISTINGS: &[&str] = &["bas", "asc"];
+pub(crate) const LISTINGS: &[&str] = &["bas", "asc"];
+
+/// The text of a listing: up to CP/M's end of a text.
+pub(super) fn listing(data: &[u8]) -> &[u8] {
+    &data[..data.iter().position(|byte| *byte == 0x1a).unwrap_or(data.len())]
+}
 
 /// Open `arg` in the window of its language, if it is a source and this host has the window (a CSL
 /// script is played otherwise).
@@ -76,26 +81,18 @@ fn open_written(target: &mut dyn CommandTarget, arg: &Arg) -> Result<Option<Outc
         () if is(LISTINGS) => View::BasicEditor,
         () => return Ok(None),
     };
-    let listing = view == View::BasicEditor;
-    let (name, mut data) = arg.bytes()?;
+    let (name, data) = arg.bytes()?;
     // a file of a disc, a tokenised program: not the text of a source
     if bemu_firmware::amsdos_file::has_header(&data) || data.contains(&0) {
         return Ok(None);
     }
-    if listing {
-        // CP/M's end of a text
-        data.truncate(data.iter().position(|byte| *byte == 0x1a).unwrap_or(data.len()));
-        execute(Command::with_arg("basic-put", Arg::Bytes { name, data })?, target)?;
-        let shown = HostRequest::Open(view);
-        return if !crate::commands::absent("view-basic-editor") && target.can(&shown) {
-            host(target, shown).map(Some)
-        } else {
-            said("the BASIC program is in memory").map(Some)
-        };
-    }
     // without its file, it could not be saved where it is from
     let there = !matches!(arg, Arg::Bytes { .. })
         && target.can(&HostRequest::OpenSource { view, file: PathBuf::new(), text: String::new(), line: None });
+    if !there && view == View::BasicEditor {
+        execute(Command::with_arg("basic-put", Arg::Bytes { name, data: listing(&data).to_vec() })?, target)?;
+        return said("the BASIC program is in memory").map(Some);
+    }
     if !there {
         return Ok(None);
     }

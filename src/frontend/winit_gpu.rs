@@ -99,6 +99,7 @@ impl Drop for UiLayer {
 /// its own interface.
 struct ViewWindow {
     window: Arc<Window>,
+    title: String,
     surface: wgpu::Surface<'static>,
     config: wgpu::SurfaceConfiguration,
     state: egui_winit::State,
@@ -273,6 +274,7 @@ impl ViewWindow {
             Some(gfx.device.limits().max_texture_dimension_2d as usize),
         );
         Ok(Self {
+            title: title.to_owned(),
             window,
             surface,
             config,
@@ -1094,7 +1096,11 @@ impl App {
             .retain(|key, _| wanted.iter().any(|wanted| wanted.key == *key));
         let Some(gfx) = &self.gfx else { return };
         for wanted in wanted {
-            if self.views.contains_key(&wanted.key) {
+            if let Some(view) = self.views.get_mut(&wanted.key) {
+                if view.title != wanted.title {
+                    view.title.clone_from(&wanted.title);
+                    view.window.set_title(&format!("bemu: {}", wanted.title));
+                }
                 continue;
             }
             match ViewWindow::open(event_loop, gfx, wanted) {
