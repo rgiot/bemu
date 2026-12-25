@@ -3,3 +3,8 @@
 [target.wasm32-unknown-unknown]
 rustflags = ['--cfg', 'getrandom_backend="wasm_js"', '-C', 'link-arg=-zstack-size=8388608', '-C', 'target-feature=+simd128']
 # simd128: 14% faster emulation in node (V8) than without; browsers run it since 2021-2023.
+
+# The threads of the tests: the stack of a main thread. A CPC's board goes through the stack, several
+# times over in a build hardly optimised as theirs, and the 2 MB they have otherwise are used up.
+[env]
+RUST_MIN_STACK = "8388608"

@@ -1000,10 +1000,11 @@ mod test {
 
     #[test]
     fn a_key_of_the_list_is_not_the_sources() {
-        // a program that says nothing: the list is there, the answers are given here
+        // a program that says nothing while it is given something (cat would answer with what it is
+        // told): the list is there, the answers are given here
         let mut typist = Typist::new(Language::Basm, "\tnop\n\t");
         typist.editor.server = Colours::Running(Box::new(
-            Server::start(Path::new("/bin/cat"), Language::Basm, || {}).unwrap(),
+            Server::start(Path::new("/usr/bin/wc"), Language::Basm, || {}).unwrap(),
         ));
         typist.write("ca");
         typist.given(&["call", "cp", "cat"]);
