@@ -22,6 +22,7 @@ const CMD_CHECK_EXIST: u8 = 0x06;
 const CMD_READ_VAR8: u8 = 0x0a;
 const CMD_SET_RETRY: u8 = 0x0b;
 const CMD_GET_FILE_SIZE: u8 = 0x0c;
+const CMD_SET_USB_ADDR: u8 = 0x13;
 const CMD_SET_USB_MODE: u8 = 0x15;
 const CMD_GET_STATUS: u8 = 0x22;
 const CMD_RD_USB_DATA0: u8 = 0x27;
@@ -47,6 +48,9 @@ const CMD_BYTE_WR_GO: u8 = 0x3d;
 const CMD_DISK_CAPACITY: u8 = 0x3e;
 const CMD_DISK_QUERY: u8 = 0x3f;
 const CMD_DIR_CREATE: u8 = 0x40;
+const CMD_SET_ADDRESS: u8 = 0x45;
+const CMD_SET_CONFIG: u8 = 0x49;
+const CMD_ISSUE_TKN_X: u8 = 0x4e;
 const CMD_DISK_READ: u8 = 0x54;
 const CMD_DISK_RD_GO: u8 = 0x55;
 const CMD_DISK_WRITE: u8 = 0x56;
@@ -61,6 +65,9 @@ pub(crate) const ERR_OPEN_DIR: u8 = 0x41;
 pub(crate) const ERR_MISS_FILE: u8 = 0x42;
 pub(crate) const ERR_FOUND_NAME: u8 = 0x43;
 pub(crate) const ERR_DISK_FULL: u8 = 0xb1;
+/// The device had nothing to say, or knows no such request.
+const USB_INT_NAK: u8 = 0x2a;
+const USB_INT_STALL: u8 = 0x2e;
 const CMD_RET_SUCCESS: u8 = 0x51;
 
 /// The chip's own version (GET_IC_VER).
@@ -313,6 +320,16 @@ impl Ch376 {
                 } else {
                     self.raise(USB_INT_DISK_ERR);
                 }
+            }
+            // a program sets the USB device up itself, then talks to it: SymbOS, which looks for a
+            // mouse there. The key is not one: it knows none of its requests, and has no move to say.
+            CMD_SET_USB_ADDR if needs(1) => {}
+            CMD_SET_ADDRESS | CMD_SET_CONFIG if needs(1) => {
+                self.raise(if self.volume.is_some() { USB_INT_SUCCESS } else { USB_INT_DISK_ERR });
+            }
+            CMD_ISSUE_TKN_X if needs(2) => {
+                const IN: u8 = 0x09;
+                self.raise(if input[1] & 0x0f == IN { USB_INT_NAK } else { USB_INT_STALL });
             }
             CMD_FILE_OPEN if needs(0) => self.file_open(),
             CMD_FILE_ENUM_GO if needs(0) => self.next_entry(),
@@ -1271,6 +1288,18 @@ mod test {
         (0..64).for_each(|_| chip.write_data(0));
         assert_eq!(command(&mut chip, CMD_DISK_WR_GO, &[]), Some(USB_INT_DISK_ERR));
         assert!(chip.notice.take().is_some_and(|notice| notice.contains("image")));
+    }
+
+    /// SymbOS looks for a USB mouse: each of its commands is answered, or it waits for ever.
+    #[test]
+    fn the_key_is_not_a_mouse() {
+        let mut chip = chip(&[]);
+        assert_eq!(command(&mut chip, CMD_SET_USB_MODE, &[6]), Some(USB_INT_CONNECT));
+        assert_eq!(command(&mut chip, CMD_SET_ADDRESS, &[1]), Some(USB_INT_SUCCESS));
+        assert_eq!(command(&mut chip, CMD_SET_CONFIG, &[1]), Some(USB_INT_SUCCESS));
+        assert_eq!(command(&mut chip, CMD_ISSUE_TKN_X, &[0x80, 0x0d]), Some(USB_INT_STALL));
+        assert_eq!(command(&mut chip, CMD_ISSUE_TKN_X, &[0, 0x19]), Some(USB_INT_NAK));
+        assert_eq!(read_buffer(&mut chip), Vec::<u8>::new());
     }
 
     #[test]

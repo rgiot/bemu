@@ -1059,7 +1059,9 @@ pub(super) fn gotek(
             target.motherboard_mut().fdc_mut().set_drive_kind(drive, DriveKind::Gotek);
             // (the key it had)
             if let Some(key) = noted(target).filter(|_| target.has_file_system()) {
-                plug(target.motherboard_mut().fdc_mut(), drive, &key).map_err(failed)?;
+                if let Err(e) = plug(target.motherboard_mut().fdc_mut(), drive, &key) {
+                    return said(format!("drive {drive:?}: a Gotek without its USB key: {e}"));
+                }
                 leave_drive(target, drive)?;
             }
             said(gotek_shows(target.motherboard(), drive))
