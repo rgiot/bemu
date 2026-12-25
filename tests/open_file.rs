@@ -5,7 +5,7 @@
 use std::io::Write;
 
 use bemu::amsdos_file::HEADER_SIZE;
-use bemu::commands::{Arg, Command, CommandError, CommandTarget, HostRequest, HostSettings};
+use bemu::commands::{Arg, Command, CommandError, CommandTarget, HostRequest, HostSettings, View};
 use bemu::debug_server::DebugServer;
 use bemu::fdc::FdcDrive;
 use bemu::motherboard::{Motherboard, MotherboardBuilder};
@@ -61,6 +61,9 @@ struct Host {
     settings: HostSettings,
     /// The folder of the script a `RunCsl` request played.
     csl_folder: Option<Option<std::path::PathBuf>>,
+    /// Whether it has windows for the sources, and the one asked for last with its file.
+    windows: bool,
+    source: Option<(View, std::path::PathBuf)>,
 }
 
 impl Host {
@@ -71,7 +74,14 @@ impl Host {
         while motherboard.t_state_counter().value() < 4 * T_STATES_PER_SECOND {
             motherboard.execute_next_opcode_no_video();
         }
-        Self { motherboard, debugger: DebugServer::offline(), settings: HostSettings::default(), csl_folder: None }
+        Self {
+            motherboard,
+            debugger: DebugServer::offline(),
+            settings: HostSettings::default(),
+            csl_folder: None,
+            windows: true,
+            source: None,
+        }
     }
 
     fn open(&mut self, name: &str, data: Vec<u8>) -> Result<(), CommandError> {
@@ -116,13 +126,15 @@ impl CommandTarget for Host {
         Some(&mut self.settings)
     }
     fn request(&mut self, request: HostRequest) -> Result<(), CommandError> {
-        if let HostRequest::RunCsl { folder, .. } = request {
-            self.csl_folder = Some(folder);
+        match request {
+            HostRequest::RunCsl { folder, .. } => self.csl_folder = Some(folder),
+            HostRequest::OpenSource { view, file, .. } => self.source = Some((view, file)),
+            _ => {}
         }
         Ok(())
     }
-    fn can(&self, _: &HostRequest) -> bool {
-        true
+    fn can(&self, request: &HostRequest) -> bool {
+        self.windows || !matches!(request, HostRequest::OpenSource { .. })
     }
     fn autorun(&mut self, text: &str) {
         self.debugger.autorun(&mut self.motherboard, text);
@@ -139,13 +151,20 @@ fn a_disc_goes_in_drive_a_and_starts() {
 }
 
 #[test]
-fn a_csl_script_opened_from_a_file_searches_its_own_folder() {
+fn a_csl_script_opens_in_its_window_or_is_played_from_its_own_folder() {
     let folder = std::env::temp_dir().join("bemu-open-csl-test");
     std::fs::create_dir_all(&folder).unwrap();
     let script = folder.join("demo.csl");
     std::fs::write(&script, "csl_version 1.1\n").unwrap();
+    // in its window, not played
     let mut host = Host::new("6128");
-    Command::with_arg("file-open", Arg::Path(script)).unwrap().execute(&mut host).unwrap();
+    let open = || Command::with_arg("file-open", Arg::Path(script.clone())).unwrap();
+    open().execute(&mut host).unwrap();
+    assert!(host.source == Some((View::Script, script.clone())));
+    assert_eq!(host.csl_folder, None);
+    // played by a host without this window
+    host.windows = false;
+    open().execute(&mut host).unwrap();
     assert_eq!(host.csl_folder, Some(Some(folder)));
     // given as bytes (the web), there is no folder
     host.csl_folder = None;
@@ -253,11 +272,23 @@ fn an_archive_of_songs_plays_its_first_song() {
 }
 
 #[test]
+fn a_text_is_typed_unless_it_is_an_amsdos_file() {
+    let mut host = Host::new("6128");
+    host.open("poke.txt", b"poke &9000,&42\n".to_vec()).unwrap();
+    host.run(5.0);
+    assert!(host.marked(), "typed");
+    let mut host = Host::new("6128");
+    host.open("GAME.TXT", amsdos()).unwrap();
+    host.run(1.0);
+    assert!(host.marked(), "run");
+}
+
+#[test]
 fn a_web_page_and_an_unknown_file_are_refused() {
     let mut host = Host::new("6128");
     let error = host.open("index.php", b"<!DOCTYPE html><html><body>captcha".to_vec()).unwrap_err();
     assert!(error.to_string().contains("web page"), "{error}");
-    let error = host.open("notes.txt", b"hello".to_vec()).unwrap_err();
+    let error = host.open("notes.doc", b"hello".to_vec()).unwrap_err();
     assert!(error.to_string().contains("not a disc"), "{error}");
     let error = host.open("empty.zip", zip(&[("a.txt", b"x".to_vec())])).unwrap_err();
     assert!(error.to_string().contains("nothing to open"), "{error}");
