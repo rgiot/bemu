@@ -661,13 +661,12 @@
   "id": "sappy",
   "title": "Sappy (Semilanceata)",
   "category": "Demos",
-  "description": "2007: one screen that waves and fades.",
+  "description": "A CPC+ demo, 2007: a twister, then balls made of the ASIC's sprites, over 4096-colour pictures.",
   "files": [
    "validation/demos/sappy/sappy.zip"
   ],
   "config": {
-   "model": "6128",
-   "crtc": 0
+   "model": "6128plus"
   },
   "start": {
    "kind": "csl",

@@ -270,7 +270,6 @@ demos_shown_alike! {
     /// the same ticks at both precisions.
     overflow_preview_is_shown_alike: "ovfprev" in "ovfprev" from "ovfprev.dsk";
     rhino_is_shown_alike: "rhino" in "rhino" from "../../rhino_mdr.dsk";
-    sappy_is_shown_alike: "sappy" in "sappy" from "sappy.zip";
     skoh_is_shown_alike: "skoh" in "skoh" from "skoh.dsk";
     sp97_is_shown_alike: "sp97" in "sp97" from "sp97.dsk";
     still_one_is_shown_alike: "stillone" in "stillone" from "stillone.dsk";
@@ -361,6 +360,7 @@ plus_programs! {
         from "Prehistorik II (UK,F,G) (1993) [CPC CPC+] [Original].dsk";
     /// The soft scroll written inside the lines.
     rewired_is_shown_alike_by_auto: "rewired" in "demos/rewired" from "RE-WIRED.zip";
+    sappy_is_shown_alike_by_auto: "sappy" in "demos/sappy" from "sappy.zip";
     sonic_is_shown_alike_by_auto: "sonic" in "games/sonic"
         from "Sonic the Hedgehog (UK) (64K) (2025) [Original].cpr";
     /// The rings lost on the spikes: sprites used several times in a frame.

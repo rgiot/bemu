@@ -1,27 +1,60 @@
-; Semilanceata, Sappy (2007): one screen, waving and faded. A screenshot every 5 s.
+; Semilanceata, Sappy (2007), a CPC+ demo: on a 6128 Plus (a CPC only gets a screen that says
+; YOUR CPC IS EVIL!). A screenshot every 10 s.
 csl_version 1.4
-crtc_select 0
+cpc_model 4
 reset
-wait 3000000
+wait 4000000
 disk_insert 'sappy.zip#Sappy (Semilanceata).dsk'
 key_delay 70000 70000 400000
 key_output 'RUN"SAPPY"\(RET)'
-wait 5000000
-wait 5000000
+wait 10000000
 screenshot_name 'sappy_01'
 screenshot
-wait 5000000
+wait 10000000
 screenshot_name 'sappy_02'
 screenshot
-wait 5000000
+wait 10000000
 screenshot_name 'sappy_03'
 screenshot
-wait 5000000
+wait 10000000
 screenshot_name 'sappy_04'
 screenshot
-wait 5000000
+wait 10000000
 screenshot_name 'sappy_05'
 screenshot
-wait 5000000
+wait 10000000
 screenshot_name 'sappy_06'
+screenshot
+wait 10000000
+screenshot_name 'sappy_07'
+screenshot
+wait 10000000
+screenshot_name 'sappy_08'
+screenshot
+wait 10000000
+screenshot_name 'sappy_09'
+screenshot
+wait 10000000
+screenshot_name 'sappy_10'
+screenshot
+wait 10000000
+screenshot_name 'sappy_11'
+screenshot
+wait 10000000
+screenshot_name 'sappy_12'
+screenshot
+wait 10000000
+screenshot_name 'sappy_13'
+screenshot
+wait 10000000
+screenshot_name 'sappy_14'
+screenshot
+wait 10000000
+screenshot_name 'sappy_15'
+screenshot
+wait 10000000
+screenshot_name 'sappy_16'
+screenshot
+wait 10000000
+screenshot_name 'sappy_17'
 screenshot
