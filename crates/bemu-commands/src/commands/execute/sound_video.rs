@@ -36,6 +36,12 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             settings(target)?.drive_sounds = on;
             done()
         }
+        #[cfg(feature = "keyboard-sounds")]
+        "audio-keyboard-toggle" => {
+            let settings = settings(target)?;
+            settings.keyboard_sounds = !settings.keyboard_sounds;
+            done()
+        }
         "audio-channel-a-toggle" | "audio-channel-b-toggle" | "audio-channel-c-toggle" | "audio-extra-toggle" => {
             let psg = target.motherboard_mut().psg_mut();
             let mut muted = psg.muted();
@@ -252,6 +258,8 @@ pub(super) fn state(id: &str, cx: &StateCx) -> Option<CommandState> {
         "audio-mute-toggle" => toggle(settings.is_some_and(|s| s.muted)),
         #[cfg(feature = "drive-sounds")]
         "audio-drive-toggle" => toggle(settings.is_some_and(|s| s.drive_sounds)),
+        #[cfg(feature = "keyboard-sounds")]
+        "audio-keyboard-toggle" => toggle(settings.is_some_and(|s| s.keyboard_sounds)),
         "audio-channel-a-toggle" | "audio-channel-b-toggle" | "audio-channel-c-toggle" | "audio-extra-toggle" => {
             toggle(!target.motherboard().psg().muted()[mix_part(id)])
         }

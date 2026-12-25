@@ -6,6 +6,7 @@
 //! (<https://creativecommons.org/licenses/by-nc/4.0/>). bemu does not come with it, but downloads it the
 //! first time the sounds are asked for, and keeps it in its folder with a note of whose it is.
 
+use crate::recorded::{at, sounds, RATE};
 use bemu_chips::fdc::{Fdc, HeadMove};
 use std::path::Path;
 
@@ -21,8 +22,6 @@ It may not be used for profit.
 /// What is said when a video is recorded with them.
 pub const CREDIT: &str = "this video has the disc drive's sounds: credit \"Thomas Bressel, TuxAPE, CC BY-NC 4.0\" with it, and do not use it for profit (Audio > Disc drive leaves them out)";
 
-/// The samples a second of the recording.
-const RATE: f64 = 44_100.0;
 /// The recording is quiet: the loudest click of the head is then a little over half of the scale.
 const GAIN: f32 = 4.0;
 /// The loop of the motor comes in over the end of its start, and goes out as its stop comes in.
@@ -47,14 +46,10 @@ pub struct Recording {
 }
 
 impl Recording {
-    /// The file: for each sound a byte for its kind, one for its variant, two bytes 0, how many samples
-    /// it has (32 bits), then they, 16 bits, mono, little-endian.
-    pub fn parse(mut file: &[u8]) -> Option<Self> {
+    /// The file's sounds (see [`crate::recorded::sounds`]), each of a kind.
+    pub fn parse(file: &[u8]) -> Option<Self> {
         let mut recording = Self::default();
-        while let Some((&[kind, _, _, _, a, b, c, d], rest)) = file.split_first_chunk::<8>() {
-            let bytes = (u32::from_le_bytes([a, b, c, d]) as usize).checked_mul(2)?;
-            let (samples, rest) = rest.split_at_checked(bytes)?;
-            let samples = samples.chunks_exact(2).map(|s| f32::from(i16::from_le_bytes([s[0], s[1]])) / 32_768.0).collect();
+        for (kind, samples) in sounds(file)? {
             match kind {
                 0 => recording.running = samples,
                 1 => recording.starting = samples,
@@ -64,11 +59,9 @@ impl Recording {
                 5 => recording.outwards = samples,
                 _ => {}
             }
-            file = rest;
         }
         let Self { running, starting, stopping, steps, inwards, outwards } = &recording;
-        let whole = file.is_empty()
-            && !steps.is_empty()
+        let whole = !steps.is_empty()
             && [running, starting, stopping, inwards, outwards].into_iter().chain(steps).all(|sound| !sound.is_empty());
         whole.then_some(recording)
     }
@@ -215,11 +208,6 @@ impl DriveSound {
 
     /// The next sample, `step` samples of the recording after the last one.
     fn next(&mut self, step: f64) -> f32 {
-        let at = |sound: &[f32], at: f64| {
-            let index = at as usize;
-            let of = |index: usize| sound.get(index).copied().unwrap_or(0.0);
-            of(index) + (of(index + 1) - of(index)) * at.fract() as f32
-        };
         let mut heard = 0.0;
         let (place, level, wait) = &mut self.turning;
         if *wait > 0.0 {

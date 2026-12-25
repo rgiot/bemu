@@ -31,6 +31,7 @@
 - **Drives**: 3", 3.5" and Gotek (a USB key of disc images, a folder), for A and for B.
 - **Cartridges** (CPR, and XPR; over 512K too, with the slots of ACE-DL) and **snapshots** (SNA).
 - **Tapes** (CDT/TZX, or the sound of a cassette: WAV, VOC).
+- **The keyboard heard**, if you like: each key as it goes down and comes up.
 - **The disc drive heard**, if you like: its motor and its head (a recording by Thomas Bressel, from TuxAPE, downloaded the first time).
 - **AMSDOS files**: load or run a BASIC or binary file directly, or copy it onto a disc.
 - Open any of these straight from an archive. `--autorun` finds the program on the disc and starts it.

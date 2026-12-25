@@ -20,6 +20,10 @@ pub mod session_store;
 mod downloads;
 #[cfg(feature = "drive-sounds")]
 pub mod drive_sound;
+#[cfg(feature = "keyboard-sounds")]
+pub mod keyboard_sound;
+#[cfg(any(feature = "drive-sounds", feature = "keyboard-sounds"))]
+mod recorded;
 #[cfg(feature = "os-impdos")]
 pub mod impdos;
 #[cfg(feature = "os-futureos")]

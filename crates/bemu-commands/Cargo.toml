@@ -92,6 +92,8 @@ os-futureos = ["dep:zip", "dep:ureq"]
 os-impdos = ["dep:ureq"]
 # the disc drive heard (its recording downloaded, not embedded)
 drive-sounds = ["dep:ureq"]
+# the keyboard heard (its recording embedded)
+keyboard-sounds = []
 app-orgams = ["bemu-base/app-orgams"]
 app-hxc = ["bemu-base/app-hxc"]
 # the songs a player program is made of (cpclib-bndbuild: Arkos Tracker 3, CHIPNSFX, the YM

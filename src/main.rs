@@ -684,6 +684,8 @@ fn main() {
             args.show_keys,
             #[cfg(feature = "drive-sounds")]
             args.drive_sounds,
+            #[cfg(feature = "keyboard-sounds")]
+            args.keyboard_sounds,
         ),
         None => {
             let mut handle = |_motherboard: &mut bemu::motherboard::Motherboard| false;
@@ -1226,7 +1228,10 @@ fn run_recording(
     live: bool,
     show_keys: bool,
     #[cfg(feature = "drive-sounds")] drive_sounds: bool,
+    #[cfg(feature = "keyboard-sounds")] keyboard_sounds: bool,
 ) {
+    #[cfg(feature = "keyboard-sounds")]
+    let mut keyboard = keyboard_sounds.then(bemu::keyboard_sound::KeyboardSound::default);
     #[cfg(feature = "drive-sounds")]
     let mut drive = drive_sounds.then(|| match bemu::drive_sound::Recording::kept() {
         Ok(recording) => {
@@ -1257,12 +1262,16 @@ fn run_recording(
         if let Some(mut frame) = frame {
             draw_keys(&mut keys, motherboard, &mut frame);
             filter.render(&frame, &mut buffer);
-            #[cfg_attr(not(feature = "drive-sounds"), allow(unused_mut))]
+            #[allow(unused_mut)] // (without the features of the drive's and the keyboard's sounds)
             let mut samples = motherboard.take_audio_samples();
             export_samples(motherboard, &samples);
             #[cfg(feature = "drive-sounds")]
             if let (Some(drive), Some(config)) = (&mut drive, motherboard.psg().audio_config()) {
                 drive.mix(motherboard.fdc_mut(), &mut samples, if config.stereo { 2 } else { 1 }, config.sample_rate);
+            }
+            #[cfg(feature = "keyboard-sounds")]
+            if let (Some(keyboard), Some(config)) = (&mut keyboard, motherboard.psg().audio_config()) {
+                keyboard.mix(motherboard.keyboard(), &mut samples, if config.stereo { 2 } else { 1 }, config.sample_rate);
             }
             let recorded = recorder
                 .samples(&samples)
