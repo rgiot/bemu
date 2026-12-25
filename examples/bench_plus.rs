@@ -32,10 +32,10 @@ fn main() {
     // of the site has them): with it plugged
     let card = std::env::var("CARD");
     match card.as_deref() {
-        Ok("ram") => drop(builder.plug_large_ram_expansion(64)),
-        Ok("digiblaster") => drop(builder.plug_digiblaster()),
-        Ok("dmp2000") => drop(builder.plug_dmp2000()),
-        Ok("playcity" | "site") => drop(builder.plug_playcity()),
+        Ok("ram") => { builder.plug_large_ram_expansion(64); }
+        Ok("digiblaster") => { builder.plug_digiblaster(); }
+        Ok("dmp2000") => { builder.plug_dmp2000(); }
+        Ok("playcity" | "site") => { builder.plug_playcity(); }
         Ok("m4") | Err(_) => {}
         Ok(other) => panic!("no card {other}"),
     }

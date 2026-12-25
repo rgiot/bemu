@@ -362,9 +362,9 @@ fn a_device_on_the_printer_port_does_not_need_the_ticks() {
     ]);
     type Plug = fn(&mut MotherboardBuilder);
     let devices: [(&str, Plug); 3] = [
-        ("Digiblaster", |builder| drop(builder.plug_digiblaster())),
-        ("DMP2000", |builder| drop(builder.plug_dmp2000())),
-        ("DMP2000 in its real time", |builder| drop(builder.plug_dmp2000().set_dmp2000(0, true))),
+        ("Digiblaster", |builder| { builder.plug_digiblaster(); }),
+        ("DMP2000", |builder| { builder.plug_dmp2000(); }),
+        ("DMP2000 in its real time", |builder| { builder.plug_dmp2000().set_dmp2000(0, true); }),
     ];
     for (device, plug) in devices {
         for (model, precision) in [
