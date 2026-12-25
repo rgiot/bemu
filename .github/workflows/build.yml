@@ -80,6 +80,47 @@ jobs:
           path: bemu/bemu-${{ matrix.name }}.*
           if-no-files-found: error
 
+  # The program's tests (tests/) and its crates', on one system: beside the builds, which do not
+  # wait for them.
+  desktop-tests:
+    name: Desktop tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    defaults:
+      run:
+        working-directory: bemu
+    env:
+      # some hundred test programs are linked: 23 GB with their symbols, more with debug info
+      CARGO_PROFILE_TEST_DEBUG: 0
+      CARGO_PROFILE_TEST_STRIP: symbols
+      CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_PROFILE_DEV_STRIP: symbols
+      CARGO_INCREMENTAL: 0
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: bemu
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: cpcsdk/rust.cpclib
+          path: rust.cpcdemotools
+          submodules: recursive
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: bemu
+      - name: Install Linux dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y pkg-config libasound2-dev libudev-dev libx11-dev libxkbcommon-dev libwayland-dev
+      - name: Test
+        run: cargo test --workspace --features gui --no-fail-fast
+      - name: Disk left
+        if: always()
+        run: df -h . && du -sh target
+
   libretro:
     name: libretro core (${{ matrix.name }})
     runs-on: ${{ matrix.runner }}

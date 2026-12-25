@@ -339,7 +339,7 @@ mod tests {
         port.plug(Box::new(card(true, false)));
         port.tick_with(CpcSide { address: 0xdfff, data: 9, iorq: false, wr: false, ..idle() });
         port.tick_with(idle());
-        let mut read = |address, rom| {
+        let mut read = |address, rom: bool| {
             port.tick_with(CpcSide { address, mreq: false, rd: false, romen: !rom, ramrd: rom, ..idle() });
             port.get_pin(ExpansionPin::ROMDIS).then(|| port.data())
         };
