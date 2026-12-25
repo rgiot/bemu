@@ -63,6 +63,7 @@ use bemu::display::DisplayFilter;
 use bemu::fdc::FdcDrive;
 use bemu::monitor::AnyMonitor;
 use bemu::motherboard::{Motherboard, MotherboardBuilder};
+use bemu::keys_shown::KeysShown;
 use bemu::overlay::Overlay;
 use bemu::psg::AudioConfig;
 use frontend::Frontend;
@@ -680,6 +681,7 @@ fn main() {
             args.black_level,
             (args.hhold, args.vhold),
             args.record_live,
+            args.show_keys,
         ),
         None => {
             let mut handle = |_motherboard: &mut bemu::motherboard::Motherboard| false;
@@ -1065,13 +1067,6 @@ fn run_headless(
 ) {
     std::fs::create_dir_all(dir).unwrap_or_else(|e| panic!("{dir}: {e}"));
     let mut overlay = show_overlay.then(Overlay::default);
-    let show_keys = |motherboard: &Motherboard, frame: &mut image::RgbImage| {
-        if show_keys {
-            let mut keys = bemu::keys_shown::KeysShown::default();
-            keys.frame(motherboard.keyboard());
-            keys.draw(frame, motherboard.keyboard_layout());
-        }
-    };
 
     let target_t_states = seconds as usize * T_STATES_PER_SECOND;
     // The first screenshot is taken as soon as a frame is available from
@@ -1104,6 +1099,7 @@ fn run_headless(
             let mut monitor = viewing_monitor(mode, black_level, holds);
             motherboard.watch_io_writes(show_overlay);
             let mut seen = 0u64;
+            let mut keys = show_keys.then(KeysShown::default);
             while motherboard.t_state_counter().value() < target_t_states && !stop_requested() {
                 type_due_keys(typist, motherboard);
                 poll_sound_export(motherboard);
@@ -1115,7 +1111,7 @@ fn run_headless(
                     if let Some(overlay) = &mut overlay {
                         overlay.draw_and_clear(&mut frame);
                     }
-                    show_keys(motherboard, &mut frame);
+                    draw_keys(&mut keys, motherboard, &mut frame);
                     if seen.is_multiple_of(frames) {
                         save(&frame, shot, filter, motherboard.t_state_counter().value());
                         shot += 1;
@@ -1166,13 +1162,22 @@ fn run_headless(
         if let Some(overlay) = &mut overlay {
             overlay.draw_and_clear(&mut frame);
         }
-        show_keys(motherboard, &mut frame);
+        // (those down now: the frames between two screenshots are not seen)
+        draw_keys(&mut show_keys.then(KeysShown::default), motherboard, &mut frame);
 
         save(&frame, shot, filter, motherboard.t_state_counter().value());
         shot += 1;
         next_shot_at = motherboard.t_state_counter().value() + every_t_states;
     }
     eprintln!("{shot} screenshot(s) over {seconds}s emulated, saved to {dir}/");
+}
+
+/// `--show-keys`: a frame has gone, its keys drawn on it.
+fn draw_keys(keys: &mut Option<KeysShown>, motherboard: &Motherboard, frame: &mut image::RgbImage) {
+    if let Some(keys) = keys {
+        keys.frame(motherboard.keyboard());
+        keys.draw(frame, motherboard.keyboard_layout());
+    }
 }
 
 /// The format the PSG is recorded in when no audio device dictates it.
@@ -1217,7 +1222,9 @@ fn run_recording(
     black_level: u8,
     holds: (i8, i8),
     live: bool,
+    show_keys: bool,
 ) {
+    let mut keys = show_keys.then(KeysShown::default);
     motherboard.set_audio_output(Some(RECORD_AUDIO()));
     let mut recorder = start_recorder(
         path,
@@ -1233,7 +1240,8 @@ fn run_recording(
     while motherboard.t_state_counter().value() < target_t_states && !stop_requested() {
         type_due_keys(typist, motherboard);
         let frame = bemu::frame::step_video(motherboard, &mut *monitor);
-        if let Some(frame) = frame {
+        if let Some(mut frame) = frame {
+            draw_keys(&mut keys, motherboard, &mut frame);
             filter.render(&frame, &mut buffer);
             let samples = motherboard.take_audio_samples();
             export_samples(motherboard, &samples);

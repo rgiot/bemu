@@ -1,6 +1,6 @@
 //! What is played on the keyboard and the joysticks, recorded and played again: the machine as it
 //! was at the start (a snapshot), then the lines of the keyboard's matrix each time they change.
-//! The mice and the light guns are not in it, nor the discs.
+//! The mice, the light guns and the joysticks of a MultiPlay are not in it, nor the discs.
 
 use bemu_core::motherboard::Motherboard;
 use bemu_input::keyboard::NB_LINES;

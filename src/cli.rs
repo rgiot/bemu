@@ -346,7 +346,7 @@ pub struct Args {
     pub overlay: bool,
 
     /// Shows the keys of the CPC being pressed in a corner of its picture, on the screenshots and the
-    /// videos too.
+    /// videos too (not on the screenshots of a --csl script).
     #[arg(long, help_heading = DISPLAY)]
     pub show_keys: bool,
 
