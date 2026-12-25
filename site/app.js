@@ -82,7 +82,17 @@ function indicators(emu, bar) {
   let transfers = emu.driveTransfers;
   let brightUntil = 0;
   let frame = 0;
+  let lastTick = 0;
+  let lastStats = 0;
   const tick = (now) => {
+    // figures that no longer come are not left there as if they were true (the emulator paused, or
+    // this page not shown, sends none)
+    if (!emu.running || now - lastTick > 500) lastStats = now;
+    lastTick = now;
+    if (now - lastStats > 3000) {
+      rate.textContent = 'the emulator does not answer';
+      cost.textContent = '';
+    }
     if (emu.driveTransfers !== transfers) {
       transfers = emu.driveTransfers;
       brightUntil = now + 150;
@@ -95,15 +105,16 @@ function indicators(emu, bar) {
   // The figures of the last few seconds, averaged: a second's count depends on where the frames
   // fall against the second's ends, and a second catching up on a slow one counts 51 or 52.
   const recent = [];
-  const onStats = ({ fps, speed, performance }) => {
-    const { frameMs, drawMs, hidden } = performance;
-    recent.push({ fps, speed, frameMs, drawMs, hidden });
+  const onStats = ({ speed, performance }) => {
+    const { frameMs, drawMs, drawFps } = performance;
+    lastStats = lastTick;
+    recent.push({ drawFps, speed, frameMs, drawMs });
     if (recent.length > 4) recent.shift();
     const mean = (key) => recent.reduce((sum, s) => sum + s[key], 0) / recent.length;
-    rate.textContent = `${mean('fps').toFixed(0)} frames/s, ${mean('speed').toFixed(2)}× real time`;
-    // what a frame costs this computer, of the 20 ms it lasts; how many had no picture made
-    const skipped = mean('hidden') >= 0.5 ? `, ${mean('hidden').toFixed(0)} skipped/s` : '';
-    cost.textContent = `emulation ${mean('frameMs').toFixed(1)} ms, drawing ${mean('drawMs').toFixed(1)} ms a frame${skipped}`;
+    // (the pictures really drawn, not the frames emulated)
+    rate.textContent = `${mean('drawFps').toFixed(0)} pictures/s, ${mean('speed').toFixed(2)}× real time`;
+    // what a frame costs this computer, of the 20 ms it lasts
+    cost.textContent = `emulation ${mean('frameMs').toFixed(1)} ms, drawing ${mean('drawMs').toFixed(1)} ms a frame`;
   };
   emu.on('stats', onStats);
   return () => {
