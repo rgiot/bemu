@@ -3511,15 +3511,16 @@ impl DebugServer {
                 loaded.warnings = Some(breakpoints.ignored.iter().map(ToString::to_string).collect());
             }
         } else if matches!(bytes.get(8..12), Some(b"AMS!" | b"CXME"))
-            || bemu_media::disc_image::split_disc_spec(name)
-                .0
-                .to_ascii_lowercase()
-                .ends_with(".cpr")
-            || bemu_media::disc_image::split_disc_spec(name)
-                .1
-                .is_some_and(|entry| entry.to_ascii_lowercase().ends_with(".cpr"))
+            || {
+                // (its name, or its entry's in an archive)
+                let (file, entry) = bemu_media::disc_image::split_disc_spec(name);
+                [Some(file), entry]
+                    .into_iter()
+                    .flatten()
+                    .any(|name| bemu_media::card_folder::has_extension(name, &["cpr", "xpr"]))
+            }
         {
-            // a CPC+ cartridge (a .cpr, recognised by its RIFF "AMS!" header, or named by ?name=; a zip
+            // a CPC+ cartridge (a .cpr or an .xpr, recognised by its RIFF header, or named by ?name=; a zip
             // holding one by `games.zip#game.cpr`): the machine restarts to boot it
             // (the same rule as the `cartridge-insert` command of the menus)
             if !motherboard.model().is_plus() {

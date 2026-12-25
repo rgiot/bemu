@@ -81,7 +81,8 @@ pub fn chunks(bytes: &[u8]) -> Option<impl Iterator<Item = Chunk<'_>>> {
         };
         // a chunk of an odd size has a byte more, but some assemblers leave it out: a code
         // starts with a letter
-        at = end;
+        // (not past the file's end: a size may be anything)
+        at = end.min(bytes.len());
         if size % 2 == 1 && bytes.get(at) == Some(&0) {
             at += 1;
         }

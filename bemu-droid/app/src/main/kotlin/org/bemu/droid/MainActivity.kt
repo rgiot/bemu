@@ -308,7 +308,7 @@ class MainActivity : ComponentActivity(), Controls {
         thread(name = "bemu-load") {
             val name = displayName(uri)
             // (a content URI's last segment is an opaque "msf:1234", not the name)
-            if (name.lowercase().endsWith(".cpr")) runOnUiThread { cartridgeLoaded = true }
+            if (isCartridge(name)) runOnUiThread { cartridgeLoaded = true }
             val answer = try {
                 val bytes = contentResolver.openInputStream(uri)?.use(::readAtMost)
                 if (bytes == null) {
@@ -361,6 +361,8 @@ class MainActivity : ComponentActivity(), Controls {
         }
         return uri.lastPathSegment?.substringAfterLast('/') ?: "file"
     }
+
+    private fun isCartridge(name: String) = name.lowercase().let { it.endsWith(".cpr") || it.endsWith(".xpr") }
 
     /** The compatible extensions the Open dialog offers. */
     private fun isCompatible(name: String): Boolean {
@@ -500,7 +502,7 @@ class MainActivity : ComponentActivity(), Controls {
     private fun loadDownloaded(name: String, bytes: ByteArray): String {
         val answer = Native.load(handle, name, bytes)
         Log.i("bemu", "load $name: $answer")
-        if (answer.startsWith("ok:") && name.lowercase().endsWith(".cpr")) cartridgeLoaded = true
+        if (answer.startsWith("ok:") && isCartridge(name)) cartridgeLoaded = true
         return answer
     }
 
