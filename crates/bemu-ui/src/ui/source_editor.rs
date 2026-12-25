@@ -183,6 +183,14 @@ impl SourceEditor {
         }
     }
 
+    /// What the server says of the rules of the project `text` (`None`: not known, or not yet).
+    pub fn rules(&mut self, text: &str) -> Option<&[language_server::Rule]> {
+        match &mut self.server {
+            Colours::Running(server) => server.rules(text),
+            _ => None,
+        }
+    }
+
     pub fn server_program(&self) -> Option<&Path> {
         self.program.as_deref()
     }

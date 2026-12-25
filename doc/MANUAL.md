@@ -492,7 +492,9 @@ disc, a snapshot, a cartridge, an AMSDOS file. "Stop" ends the build and what it
 names a line of a source opens it in the Assembler window when clicked. The build runs in a program of
 its own: the `bndbuild` of the `PATH` or of `~/.cargo/bin`, else the one downloaded,
 else cpclib-lsp, else bemu itself. The rules it is at are over a background in the project while it
-builds, those that failed have their line numbers in red (a rule whose target's name is computed is not found). A file
+builds, those that failed have their line numbers in red. A rule made by the project's template (a loop, a
+variable, a macro) is found by cpclib-lsp, which knows the line each one comes from; the rules of a file included
+are shown at its `include`. Without it, only the rules written with their target's name are. A file
 another program writes is read again, unless it was changed here too: only "Save" then writes over it.
 
 The CSL script window (File > Edit a CSL script, desktop only) has a script typed or read from a file,

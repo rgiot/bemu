@@ -8,7 +8,7 @@ use std::time::SystemTime;
 use bemu_commands::builder::{place, Bndbuild, Job, List, Target};
 use bemu_commands::commands::{Arg, CommandBus, CommandTarget};
 use bemu_commands::cpclib_tools::Tool;
-use bemu_commands::language_server::Language;
+use bemu_commands::language_server::{Language, Rule};
 
 use super::source_editor::{self, SourceEditor};
 use super::widgets;
@@ -44,8 +44,10 @@ pub(super) struct BuildWindow {
     /// No bndbuild is on the `PATH`: one is downloaded.
     ours: bool,
     result: Option<Result<String, String>>,
-    /// The project as it is built, and what is made of it.
+    /// The project as it is built, its rules as cpclib-lsp knows them (their names made by the
+    /// template, their lines those of the project), and what is made of it.
     built: String,
+    rules: Vec<Rule>,
     progress: Progress,
 }
 
@@ -62,6 +64,7 @@ impl Default for BuildWindow {
             ours: !Bndbuild::on_path(),
             result: None,
             built: String::new(),
+            rules: Vec::new(),
             progress: Progress::default(),
         }
     }
@@ -98,8 +101,8 @@ impl Progress {
     }
 }
 
-/// The lines, from 1, of the rule of the project `text` that makes `target` (none: its name is
-/// computed).
+/// The lines, from 1, of the rule of the project `text` that makes `target`, read without the
+/// language server (none: its name is made by the template).
 fn rule_lines(text: &str, target: &str) -> Option<std::ops::RangeInclusive<usize>> {
     let lines: Vec<&str> = text.lines().collect();
     let starts: Vec<usize> = (0..lines.len()).filter(|at| lines[*at].starts_with('-')).collect();
@@ -160,6 +163,7 @@ impl BuildWindow {
             .and_then(|bndbuild| Job::start(&bndbuild, &file, target.as_deref(), move || ctx.request_repaint()));
         self.progress = Progress::default();
         self.built.clone_from(&self.source.text);
+        self.rules.clear();
         match started {
             Ok(job) => self.building = Some(Building { job, target, open }),
             Err(e) => self.result = Some(Err(e)),
@@ -316,14 +320,22 @@ impl ViewWindow for BuildWindow {
         self.bar(ui, target, bus);
         self.source.file_row(ui, target, bus);
         let height = (ui.available_height() * SOURCE).max(80.0);
-        let file = self.source.file.as_deref().and_then(Path::file_name);
+        if self.rules.is_empty() && (self.building.is_some() || !self.progress.failed.is_empty()) {
+            if let Some(rules) = self.source.rules(&self.built) {
+                self.rules = rules.to_vec();
+            }
+        }
         let rule = |target: &String| {
-            let lines = rule_lines(&self.built, target).into_iter().flatten();
+            let known: Vec<_> =
+                self.rules.iter().filter(|rule| rule.target == *target).map(|rule| rule.first..=rule.last).collect();
+            let read = if known.is_empty() { rule_lines(&self.built, target) } else { None };
+            let lines = known.into_iter().chain(read).flatten();
             lines.filter_map(|line| source_editor::moved(&self.built, &self.source.text, line)).collect::<Vec<_>>()
         };
         self.source.at = self.progress.running.iter().flat_map(rule).collect();
         self.source.follow = !self.source.focused;
         let failed: Vec<usize> = self.progress.failed.iter().flat_map(rule).collect();
+        let file = self.source.file.as_deref().and_then(Path::file_name);
         let lit = self
             .said
             .iter()

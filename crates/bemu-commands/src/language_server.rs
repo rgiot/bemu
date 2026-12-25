@@ -96,6 +96,15 @@ pub struct Candidate {
     pub cursor: usize,
 }
 
+/// A rule of a bndbuild project: a target, as its template names it once expanded, and its lines in
+/// the project as written, from 1.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Rule {
+    pub target: String,
+    pub first: usize,
+    pub last: usize,
+}
+
 /// A line and what was said of it: shown while the line is still that one.
 #[derive(Clone, Debug, Default)]
 struct Line {
@@ -122,6 +131,9 @@ pub struct Server {
     /// The request of candidates whose answer is waited for: the last one.
     completing: Option<i64>,
     candidates: Option<Vec<Candidate>>,
+    /// The request of the rules whose answer is waited for, and the text it is about.
+    ruling: Option<(i64, String)>,
+    rules: Option<(String, Vec<Rule>)>,
     lines: Vec<Line>,
     /// Each with the text of its line and its number, from 0.
     problems: Vec<(usize, String, Problem)>,
@@ -196,6 +208,8 @@ impl Server {
             id: 0,
             completing: None,
             candidates: None,
+            ruling: None,
+            rules: None,
             lines: Vec::new(),
             problems: Vec::new(),
             changes: 0,
@@ -213,6 +227,7 @@ impl Server {
                             "formats": ["relative"],
                         },
                         "publishDiagnostics": {},
+                        "documentSymbol": { "hierarchicalDocumentSymbolSupport": true },
                         "completion": { "completionItem": { "snippetSupport": true } },
                     },
                 },
@@ -295,6 +310,18 @@ impl Server {
     /// What the last [`Self::complete`] found, once.
     pub fn candidates(&mut self) -> Option<Vec<Candidate>> {
         self.candidates.take()
+    }
+
+    /// The rules of the project `text`, asked when it is the source as last given. `None`: they are
+    /// not known (yet).
+    pub fn rules(&mut self, text: &str) -> Option<&[Rule]> {
+        let known = self.rules.as_ref().is_some_and(|(of, _)| of == text);
+        let asked = self.ruling.as_ref().is_some_and(|(_, of)| of == text);
+        if let Some((uri, _)) = self.source.clone().filter(|(_, given)| !known && !asked && given == text) {
+            let id = self.request("textDocument/documentSymbol", json!({ "textDocument": { "uri": uri } }));
+            self.ruling = Some((id, text.to_owned()));
+        }
+        self.rules.as_ref().filter(|_| known).map(|(_, rules)| rules.as_slice())
     }
 
     /// The tokens of line `number`, from 0, which reads `text` now.
@@ -389,6 +416,10 @@ impl Server {
             None if id.is_some() && id == self.completing => {
                 self.completing = None;
                 self.candidates = Some(candidates(&message["result"]));
+            }
+            None if id.is_some() && id == self.ruling.as_ref().map(|(asked, _)| *asked) => {
+                let (_, text) = self.ruling.take().expect("asked");
+                self.rules = Some((text, rules(&message["result"])));
             }
             None => {
                 if self.asked.as_ref().map(|(asked, _)| *asked) != id {
@@ -523,6 +554,18 @@ fn problems(diagnostics: &Value, text: &str) -> Vec<(usize, String, Problem)> {
         ));
     }
     problems
+}
+
+/// The targets among the symbols of a project (the others: its variables).
+fn rules(result: &Value) -> Vec<Rule> {
+    const FILE: u64 = 1;
+    let rule = |symbol: &Value| {
+        let line = |end: &str| Some(symbol["range"][end]["line"].as_u64()? as usize + 1);
+        let (first, last) = (line("start")?, line("end")?);
+        Some(Rule { target: symbol["name"].as_str()?.to_owned(), first, last: last.max(first) })
+    };
+    let symbols = result.as_array().map(Vec::as_slice).unwrap_or_default();
+    symbols.iter().filter(|symbol| symbol["kind"].as_u64() == Some(FILE)).filter_map(rule).collect()
 }
 
 /// The candidates of an answer: a list, or one with more round it.
@@ -706,5 +749,31 @@ mod test {
             server.problems(1, "\tld a,").any(|problem| problem.error)
         });
         until(&mut server, "\tld a,5\n", &|server| server.problems.is_empty());
+    }
+
+    /// The rules a template makes are known by their names once made, at the lines that make them.
+    #[test]
+    #[ignore = "needs cpclib-lsp on the PATH"]
+    fn the_rules_of_a_template_are_found() {
+        let folder = std::env::temp_dir().join(format!("bemu-rules-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("more.yml"), "- tgt: more.bin\n  cmd: basm more.asm -o more.bin\n").unwrap();
+        let file = folder.join("bndbuild.yml");
+        let text = "{% set name = \"demo\" %}\n# the disc\n- tgt: {{name}}.dsk\n  dep: part1.bin part2.bin\n\n{% for n in [1, 2] %}\n- tgt: part{{n}}.bin\n  cmd: basm part{{n}}.asm -o part{{n}}.bin\n{% endfor %}\n\n{% include \"more.yml\" %}\n\n- tgt: clean\n  cmd: rm *.bin\n";
+        let mut server = Server::start(&find().expect("cpclib-lsp"), Language::Bndbuild, || {}).unwrap();
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        let rules = loop {
+            assert!(server.update(Some(&file), text) && std::time::Instant::now() < end);
+            match server.rules(text) {
+                Some(rules) => break rules.to_vec(),
+                None => std::thread::sleep(std::time::Duration::from_millis(20)),
+            }
+        };
+        let _ = std::fs::remove_dir_all(&folder);
+        let rules: Vec<_> = rules.iter().map(|rule| (rule.target.as_str(), rule.first, rule.last)).collect();
+        assert_eq!(
+            rules,
+            [("demo.dsk", 3, 4), ("part1.bin", 7, 8), ("part2.bin", 7, 8), ("more.bin", 11, 11), ("clean", 13, 14)]
+        );
     }
 }
