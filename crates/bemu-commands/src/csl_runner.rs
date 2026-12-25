@@ -82,6 +82,21 @@ pub struct CslLogEntry {
     pub picture: Option<(PathBuf, std::sync::Arc<image::RgbImage>)>,
 }
 
+/// The instructions of `script`, read from `text`, with their lines.
+fn numbered(script: &cpclib_csl::CslScript, text: &str) -> VecDeque<(usize, CslInstruction)> {
+    let spans = script.spans().unwrap_or_default();
+    let (mut line, mut at) = (1, 0);
+    let lines = script.iter().enumerate().map(|(number, instruction)| {
+        if let Some(span) = spans.get(number) {
+            let start = span.start.clamp(at, text.len());
+            line += text.as_bytes()[at..start].iter().filter(|byte| **byte == b'\n').count();
+            at = start;
+        }
+        (line, instruction.clone())
+    });
+    lines.collect()
+}
+
 /// What is wrong in the script `text`: the line, from 1, and why.
 pub fn check(text: &str) -> Result<(), (usize, String)> {
     let parsed = parse_csl_with_rich_errors(text, None);
@@ -109,7 +124,19 @@ pub(crate) fn log_picture(frame: &image::RgbImage) -> image::RgbImage {
 /// The instructions a script played, in order: shared with the window that shows them, kept by
 /// the host once the runner is gone.
 #[derive(Debug, Clone, Default)]
-pub struct CslLog(std::sync::Arc<std::sync::Mutex<Vec<CslLogEntry>>>);
+pub struct CslLog(
+    std::sync::Arc<std::sync::Mutex<Vec<CslLogEntry>>>,
+    std::sync::Arc<std::sync::Mutex<Option<Playing>>>,
+);
+
+/// Where a script is.
+#[derive(Debug, Clone)]
+pub struct Playing {
+    /// The script, as it was started.
+    pub text: std::sync::Arc<str>,
+    /// The line of its instruction playing, from 1.
+    pub line: usize,
+}
 
 impl CslLog {
     /// The entries, locked while the guard lives.
@@ -132,6 +159,16 @@ impl CslLog {
                 line
             })
             .collect()
+    }
+
+    /// The line playing (`None`: the script is over).
+    pub fn playing(&self) -> Option<Playing> {
+        self.1.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
+    }
+
+    /// The script `text` is at `line`.
+    pub fn set_playing(&self, playing: Option<Playing>) {
+        *self.1.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = playing;
     }
 
     /// Tells two logs apart (another script, another log).
@@ -479,7 +516,11 @@ pub struct CslRunner {
     /// The machine runs without its picture: see [`Self::set_unseen`].
     unseen: bool,
     /// The instructions left to play, and the one playing.
-    script: VecDeque<CslInstruction>,
+    script: VecDeque<(usize, CslInstruction)>,
+    /// The line of the instruction executed.
+    line: usize,
+    /// The text of the script, whose lines [`Self::script`] has.
+    text: std::sync::Arc<str>,
     waiting: Option<Wait>,
     key_events: VecDeque<KeyEvent>,
     /// When the last scheduled key event is over, in T-states of this machine.
@@ -567,6 +608,8 @@ impl CslRunner {
             no_screenshots: false,
             unseen: false,
             script: VecDeque::new(),
+            text: "".into(),
+            line: 0,
             waiting: None,
             key_events: VecDeque::new(),
             keys_busy_until: 0,
@@ -790,7 +833,8 @@ impl CslRunner {
     pub fn start_text(&mut self, text: &str, base_dir: impl Into<PathBuf>) -> Result<(), String> {
         self.base_dir = base_dir.into();
         let script = parse_csl_with_rich_errors(text, None).map_err(|e| e.to_string())?;
-        self.script = script.iter().cloned().collect();
+        self.script = numbered(&script, text);
+        self.text = text.into();
         self.waiting = None;
         Ok(())
     }
@@ -801,7 +845,8 @@ impl CslRunner {
         let script = parse_csl_with_rich_errors(&text, Some(path.display().to_string()))
             .map_err(|e| format!("{}: {e}", path.display()))?;
         self.base_dir = path.parent().unwrap_or(Path::new(".")).to_path_buf();
-        self.script = script.iter().cloned().collect();
+        self.script = numbered(&script, &text);
+        self.text = text.into();
         self.waiting = None;
         Ok(())
     }
@@ -823,7 +868,8 @@ impl CslRunner {
         loop {
             match &self.waiting {
                 None => match self.script.pop_front() {
-                    Some(instruction) => {
+                    Some((line, instruction)) => {
+                        self.line = line;
                         if !matches!(
                             instruction,
                             CslInstruction::Comment(_)
@@ -831,6 +877,7 @@ impl CslRunner {
                                 | CslInstruction::CslVersion(_)
                         ) {
                             self.log.push(self.elapsed_us(), instruction.to_string());
+                            self.log.set_playing(Some(Playing { text: self.text.clone(), line }));
                         }
                         let noted = self.report.ignored.len();
                         self.execute(&instruction)?;
@@ -841,6 +888,7 @@ impl CslRunner {
                         }
                     }
                     None => {
+                        self.log.set_playing(None);
                         self.report.elapsed_us = self.elapsed_us();
                         return Ok(Progress::Done(std::mem::take(&mut self.report)));
                     }
@@ -1075,7 +1123,7 @@ impl CslRunner {
                 if let Err(error) = Command::new(eject).and_then(|command| command.execute(self)) {
                     return Err(format!("{instruction}: {error}"));
                 }
-                self.script.push_front(instruction.clone());
+                self.script.push_front((self.line, instruction.clone()));
                 let target = self.motherboard.t_state_counter().value()
                     + DISC_CHANGE_US as usize * T_STATES_PER_UNIT;
                 self.waiting = Some(self::Wait::Until(target));
@@ -2190,5 +2238,18 @@ mod test {
             .unwrap();
         assert_eq!(runner.motherboard().keyboard().line(9), 0xFF);
         assert_eq!(runner.motherboard().keyboard().line(6), 0xFF & !1);
+    }
+
+    #[test]
+    fn the_line_playing_is_known() {
+        let mut runner =
+            CslRunner::with_io(Box::new(MemFiles::default()), Box::new(Collected::default()), "out");
+        let text = "; a script\ncsl_version 1.6\n\nwait 100\nwait 200000 ; long\nwait 100\n";
+        runner.start_text(text, ".").unwrap();
+        runner.advance(1000).unwrap();
+        let playing = runner.log().playing().unwrap();
+        assert_eq!((&*playing.text, playing.line), (text, 5));
+        runner.run_text(text, ".").unwrap();
+        assert!(runner.log().playing().is_none());
     }
 }

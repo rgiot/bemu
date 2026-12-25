@@ -781,7 +781,7 @@ fn gallery_on() {
         if wanted.as_ref().is_some_and(|wanted| !wanted.split(',').any(|wanted| name.starts_with(wanted))) {
             return;
         }
-        let slow = matches!(view, View::Assembler | View::Build | View::Script | View::Basic | View::Disc | View::Printer);
+        let slow = matches!(view, View::Assembler | View::Build | View::Script | View::Basic | View::BasicEditor | View::Disc | View::Printer);
         let wait = std::time::Duration::from_secs(if slow { 4 } else { 0 });
         let info = view.info();
         if !info.debugger {

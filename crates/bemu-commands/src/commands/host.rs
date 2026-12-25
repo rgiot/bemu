@@ -618,6 +618,8 @@ pub enum View {
     Performance,
     /// A CSL script edited and played.
     Script,
+    /// The BASIC program in memory, edited.
+    BasicEditor,
 }
 
 /// What a [`View`] is: everything the menus, the interface and the hosts need to know of it.
@@ -668,7 +670,7 @@ impl ViewInfo {
 
 impl View {
     /// Every view, in the order of the Window menu.
-    pub const ALL: [View; 55] = [
+    pub const ALL: [View; 56] = [
         View::Z80,
         View::Stack,
         View::Crtc,
@@ -724,6 +726,7 @@ impl View {
         View::Expansions,
         View::Performance,
         View::Script,
+        View::BasicEditor,
     ];
 
     pub const fn info(self) -> ViewInfo {
@@ -770,6 +773,7 @@ impl View {
             View::Expansions => I::debugger("view-expansions", "Expansions").not_debugger().resizable(620.0, 520.0),
             View::Performance => I::debugger("view-performance", "Performance").resizable(520.0, 420.0),
             View::Find => I::debugger("view-find", "Find and blocks").resizable(760.0, 520.0),
+            View::BasicEditor => I::debugger("view-basic-editor", "BASIC program").resizable(640.0, 560.0),
             View::Script => I::debugger("view-csl-script", "CSL script").resizable(640.0, 560.0),
             View::Assembler => I::debugger("view-assembler", "Assembler").resizable(760.0, 620.0),
             View::Palette => I::debugger("palette-open", "").not_debugger(),

@@ -25,11 +25,13 @@ pub(super) struct ScriptWindow {
     pub(super) source: SourceEditor,
     /// Why the script was not started: its line, from 1, and what is wrong there.
     wrong: Option<(usize, String)>,
+    /// The script playing, when it is this one, as it was started.
+    played: Option<std::sync::Arc<str>>,
 }
 
 impl Default for ScriptWindow {
     fn default() -> Self {
-        Self { source: SourceEditor::new(Language::Csl, EXAMPLE), wrong: None }
+        Self { source: SourceEditor::new(Language::Csl, EXAMPLE), wrong: None, played: None }
     }
 }
 
@@ -88,6 +90,23 @@ impl ScriptWindow {
         });
     }
 
+    /// The line playing is shown, if it is of this script.
+    fn follow(&mut self, target: &dyn CommandTarget) {
+        self.source.at.clear();
+        let playing = target.csl_log().filter(|_| target.csl_running()).and_then(|log| log.playing());
+        let Some(playing) = playing else {
+            self.played = None;
+            return;
+        };
+        if *playing.text == *self.source.text {
+            self.played = Some(playing.text.clone());
+        }
+        if self.played.as_ref() == Some(&playing.text) {
+            self.source.at.extend(source_editor::moved(&playing.text, &self.source.text, playing.line));
+        }
+        self.source.follow = !self.source.focused;
+    }
+
     /// What was played, under the script.
     fn played(&self, ui: &mut egui::Ui, target: &dyn CommandTarget) {
         if let Some((line, why)) = &self.wrong {
@@ -112,6 +131,7 @@ impl ScriptWindow {
 impl ViewWindow for ScriptWindow {
     fn ui(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {
         let (target, bus, _) = cx.parts();
+        self.follow(target);
         self.bar(ui, target, bus);
         self.source.file_row(ui, target, bus);
         let played = ui.text_style_height(&egui::TextStyle::Monospace) * (PLAYED_LINES + 2.0);

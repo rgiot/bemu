@@ -29,6 +29,13 @@ pub(super) struct SourceEditor {
     pub go: Option<usize>,
     /// Whether the server's errors are shown: it knows basm's syntax, not the other assemblers'.
     pub checked: bool,
+    /// The lines the machine is at, from 1: over a background, kept in view when `follow` says so.
+    pub at: BTreeSet<usize>,
+    pub follow: bool,
+    /// Whether it is typed in.
+    pub focused: bool,
+    /// The line followed last.
+    followed: Option<usize>,
     language: Language,
     /// When the file read or written was modified (`None`: as it is at the next look).
     modified: Option<SystemTime>,
@@ -60,6 +67,20 @@ enum Colours {
     None(String),
 }
 
+/// Where line `line` of the text `was`, from 1, is in `now`, edited since. `None`: it was changed.
+pub(super) fn moved(was: &str, now: &str, line: usize) -> Option<usize> {
+    if was == now {
+        return Some(line);
+    }
+    let (was, now): (Vec<&str>, Vec<&str>) = (was.lines().collect(), now.lines().collect());
+    let above = was.iter().zip(&now).take_while(|(was, now)| was == now).count();
+    if line <= above {
+        return Some(line);
+    }
+    let under = was[above..].iter().rev().zip(now[above..].iter().rev()).take_while(|(was, now)| was == now).count();
+    (line <= was.len() && line > was.len() - under).then(|| line + now.len() - was.len())
+}
+
 impl SourceEditor {
     pub fn new(language: Language, text: &str) -> Self {
         Self {
@@ -68,6 +89,10 @@ impl SourceEditor {
             changed: false,
             go: None,
             checked: true,
+            at: BTreeSet::new(),
+            follow: false,
+            focused: false,
+            followed: None,
             language,
             modified: None,
             looked: f64::NEG_INFINITY,
@@ -176,9 +201,14 @@ impl SourceEditor {
     /// Its file, and why it has no colours.
     pub fn file_row(&mut self, ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut CommandBus) {
         self.look(ui.ctx());
+        let basic = self.language == Language::Basic;
         let name = self.file.as_ref().map_or("No file".to_owned(), |file| file.display().to_string());
         ui.horizontal_wrapped(|ui| {
-            ui.weak(format!("{name}{}", if self.changed { " (changed)" } else { "" }));
+            if basic {
+                ui.weak("The program in the machine's memory");
+            } else {
+                ui.weak(format!("{name}{}", if self.changed { " (changed)" } else { "" }));
+            }
             let missing = matches!(self.server, Colours::Missing);
             // the one of the PATH, or chosen, is the user's own to replace
             let ours = self.program.is_none()
@@ -248,8 +278,14 @@ impl SourceEditor {
         let font = egui::TextStyle::Monospace.resolve(ui.style());
         let digits = self.text.lines().count().max(1).to_string().len().max(3);
         let glyph = ui.fonts_mut(|fonts| fonts.glyph_width(&font, '0'));
-        let gutter = glyph * digits as f32 + 10.0;
+        // the lines of BASIC have numbers of their own
+        let numbered = self.language != Language::Basic;
+        let gutter = if numbered { glyph * digits as f32 + 10.0 } else { 10.0 };
         let go = self.go.take();
+        let first = self.at.first().copied();
+        let follow = first.filter(|_| self.follow && go.is_none() && first != self.followed);
+        self.followed = first;
+        let visuals = ui.visuals().clone();
         self.ask_server(ui.ctx());
         // the lines in error, from 1, with what is said of them
         let wrong: BTreeMap<usize, (bool, String)> = self
@@ -311,13 +347,18 @@ impl SourceEditor {
             .show(ui, |ui| {
                 ui.horizontal_top(|ui| {
                     ui.add_space(gutter);
+                    // under the text: its background, the lines the machine is at
+                    let under = ui.painter().add(egui::Shape::Noop);
+                    let mut marks = Vec::new();
                     let output = egui::TextEdit::multiline(&mut self.text)
                         .id(id)
                         .code_editor()
+                        .background_color(egui::Color32::TRANSPARENT)
                         .layouter(&mut layouter)
                         .desired_width(f32::INFINITY)
                         .desired_rows(8)
                         .show(ui);
+                    self.focused = output.response.response.has_focus();
                     let changed = output.response.response.changed();
                     if changed {
                         self.changed = true;
@@ -332,6 +373,12 @@ impl SourceEditor {
                     let mut starts = true;
                     for row in &output.galley.rows {
                         let rect = row.rect().translate(output.galley_pos.to_vec2());
+                        if self.at.contains(&number) {
+                            let line = egui::Rect::from_x_y_ranges(left - gutter + 6.0..=clip.right(), rect.y_range());
+                            let bar = line.with_max_x(line.left() + 3.0);
+                            marks.push(egui::Shape::rect_filled(line, 0.0, theme::current_line(&visuals)));
+                            marks.push(egui::Shape::rect_filled(bar, 0.0, theme::current_line_bar(&visuals)));
+                        }
                         if starts {
                             if rect.bottom() >= clip.top() && rect.top() <= clip.bottom() {
                                 let said = wrong.get(&number);
@@ -346,21 +393,31 @@ impl SourceEditor {
                                     let line = egui::Rect::from_x_y_ranges(left - gutter..=clip.right(), rect.y_range());
                                     ui.interact(line, id.with(number), egui::Sense::hover()).on_hover_text_at_pointer(said);
                                 }
+                                let mark = if numbered {
+                                    number.to_string()
+                                } else if color == ui.visuals().weak_text_color() {
+                                    String::new()
+                                } else {
+                                    "!".to_owned()
+                                };
                                 ui.painter().text(
                                     egui::pos2(left, rect.center().y),
                                     egui::Align2::RIGHT_CENTER,
-                                    number,
+                                    mark,
                                     font.clone(),
                                     color,
                                 );
                             }
-                            if go == Some(number) {
+                            if go == Some(number) || follow == Some(number) {
                                 ui.scroll_to_rect(rect, Some(egui::Align::Center));
                             }
                         }
                         starts = row.ends_with_newline;
                         number += usize::from(starts);
                     }
+                    let paper = output.response.response.rect;
+                    marks.insert(0, egui::Shape::rect_filled(paper, 2.0, visuals.text_edit_bg_color()));
+                    ui.painter().set(under, egui::Shape::Vec(marks));
                 });
             });
         let accepted = self.complete(ui, id, server.as_deref_mut(), cursor);
@@ -666,6 +723,18 @@ fn seen(line: &str, problem: &Problem) -> (usize, usize) {
 #[cfg(test)]
 mod test {
     use super::*;
+
+    #[test]
+    fn a_line_is_found_after_an_edit() {
+        let was = "a\nb\nc\nd\n";
+        assert_eq!(moved(was, was, 3), Some(3));
+        assert_eq!(moved(was, "a\nnew\nb\nc\nd\n", 1), Some(1));
+        assert_eq!(moved(was, "a\nnew\nb\nc\nd\n", 3), Some(4));
+        assert_eq!(moved(was, "a\nb\nX\nd\n", 3), None);
+        assert_eq!(moved(was, "a\nb\nX\nd\n", 4), Some(4));
+        assert_eq!(moved(was, "c\nd\n", 4), Some(2));
+        assert_eq!(moved(was, "c\nd\n", 1), None);
+    }
 
     const EXAMPLE: &str = "\torg &4000\n\tld a,65\n\tcall &bb5a\t; an A\n\tret\n";
 

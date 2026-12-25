@@ -154,11 +154,12 @@ pub fn file_picker(id: &str) -> Option<&'static [&'static str]> {
         "assembler-open" => SOURCES,
         "build-project-open" => PROJECTS,
         "symbols-load" => &["sym", "lst", "txt", "asm"],
+        "source-map-load" => &["json", "map"],
         "pokes-load" => execute::POKES,
         "input-replay" => execute::INPUTS,
         "printer-select-rom" | "m4-select-rom" => ROMS,
         "willy-s2p-select-soundfont" => &["sf2"],
-        "autotype-file" | "basic-load" => &["txt", "bas", "asc"],
+        "autotype-file" | "basic-load" | "basic-put" => &["txt", "bas", "asc"],
         "cartridge-insert" => &["cpr", "zip"],
         _ => return None,
     })
@@ -169,7 +170,7 @@ pub fn file_picker(id: &str) -> Option<&'static [&'static str]> {
 pub fn absent(id: &str) -> bool {
     if matches!(id, "view-assembler" | "assembler-open" | "assembler-save" | "assembler-language-server"
         | "view-build" | "build-project-open" | "build-project-save" | "build-target" | "build-target-open"
-        | "view-csl-script" | "csl-open" | "csl-save" | "cpclib-tools-download" | "cpclib-tools-automatically-toggle") {
+        | "view-csl-script" | "view-basic-editor" | "csl-open" | "csl-save" | "cpclib-tools-download" | "cpclib-tools-automatically-toggle") {
         return !cfg!(all(feature = "assembler", not(target_arch = "wasm32")));
     }
     if matches!(id, "view-states" | "state-keep" | "state-delete" | "view-media") {
@@ -602,9 +603,12 @@ impl CommandBus {
         while let Some(command) = self.queue.pop_front() {
             let id = command.id;
             let result = command.execute(target);
-            self.recent.retain(|recent| *recent != id);
-            self.recent.push_front(id);
-            self.recent.truncate(RECENT);
+            // (a window gives the program at each letter typed: nobody asked for it)
+            if id != "basic-put" {
+                self.recent.retain(|recent| *recent != id);
+                self.recent.push_front(id);
+                self.recent.truncate(RECENT);
+            }
             match result {
                 Ok(Outcome::NeedsArg(prompt)) => self.prompt = Some(prompt),
                 Ok(Outcome::Done(message)) => self.reports.push_back(Report {

@@ -127,7 +127,7 @@ Every window can be docked beside the picture, and every shortcut chosen. Saved 
 |:---:|:---:|
 | <img src="doc/screenshots/ui/assembler.webp" width="400"><br>*The assembler, its colours and errors from cpclib-lsp* | <img src="doc/screenshots/ui/build.webp" width="400"><br>*A bndbuild project: its targets, built and run* |
 | <img src="doc/screenshots/ui/csl-script.webp" width="400"><br>*A CSL script, what may be typed proposed* | <img src="doc/screenshots/ui/find.webp" width="400"><br>*Find, fill, copy, compare* |
-| <img src="doc/screenshots/ui/screen.webp" width="400"><br>*The graphics explorer* |  |
+| <img src="doc/screenshots/ui/screen.webp" width="400"><br>*The graphics explorer* | <img src="doc/screenshots/ui/basic-editor.webp" width="400"><br>*The BASIC program in memory, edited: a change on either side is made on the other* |
 
 </details>
 

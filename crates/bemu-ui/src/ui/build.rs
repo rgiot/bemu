@@ -44,6 +44,9 @@ pub(super) struct BuildWindow {
     /// No bndbuild is on the `PATH`: one is downloaded.
     ours: bool,
     result: Option<Result<String, String>>,
+    /// The project as it is built, and what is made of it.
+    built: String,
+    progress: Progress,
 }
 
 impl Default for BuildWindow {
@@ -58,8 +61,69 @@ impl Default for BuildWindow {
             said: Vec::new(),
             ours: !Bndbuild::on_path(),
             result: None,
+            built: String::new(),
+            progress: Progress::default(),
         }
     }
+}
+
+/// The rules a build is at, from what bndbuild says.
+#[derive(Default)]
+struct Progress {
+    running: Vec<String>,
+    failed: Vec<String>,
+    /// The commands started, not ended.
+    commands: usize,
+    /// The rules running have ended: the next one is alone.
+    ended: bool,
+}
+
+impl Progress {
+    fn line(&mut self, line: &str) {
+        if let Some(rule) = line.strip_prefix('[').and_then(|line| Some(line.split_once("] Handle ")?.1)) {
+            if std::mem::take(&mut self.ended) {
+                self.running.clear();
+            }
+            self.running.push(rule.trim().to_owned());
+        } else if let Some(rule) = line.strip_prefix("[FAIL] ") {
+            self.failed.push(rule.trim().to_owned());
+        } else if line.starts_with("\t$ ") {
+            self.commands += 1;
+        } else if line.starts_with("\tElapsed time: ") {
+            self.commands = self.commands.saturating_sub(1);
+            self.ended = self.commands == 0;
+        } else if line.starts_with("> Done") {
+            self.running.clear();
+        }
+    }
+}
+
+/// The lines, from 1, of the rule of the project `text` that makes `target` (none: its name is
+/// computed).
+fn rule_lines(text: &str, target: &str) -> Option<std::ops::RangeInclusive<usize>> {
+    let lines: Vec<&str> = text.lines().collect();
+    let starts: Vec<usize> = (0..lines.len()).filter(|at| lines[*at].starts_with('-')).collect();
+    starts.iter().enumerate().find_map(|(number, &start)| {
+        let mut end = starts.get(number + 1).copied().unwrap_or(lines.len());
+        // what is under it may be the next one's comment
+        while end > start + 1 && (lines[end - 1].trim().is_empty() || lines[end - 1].starts_with('#')) {
+            end -= 1;
+        }
+        let mut in_targets = false;
+        let found = lines[start..end].iter().any(|line| {
+            let line = line.strip_prefix('-').unwrap_or(line).trim();
+            let values = match line.split_once(':').filter(|(key, _)| !key.contains([' ', '/', '"'])) {
+                Some((key, values)) => {
+                    in_targets = matches!(key, "tgt" | "target" | "targets" | "build");
+                    values
+                }
+                None => line,
+            };
+            let separator = |c: char| c.is_whitespace() || matches!(c, '"' | '\'' | ',' | '[' | ']');
+            in_targets && values.split(separator).any(|name| name == target)
+        });
+        found.then_some(start + 1..=end)
+    })
 }
 
 impl BuildWindow {
@@ -70,6 +134,7 @@ impl BuildWindow {
         self.listed = None;
         self.said.clear();
         self.result = None;
+        self.progress = Progress::default();
     }
 
     /// Build `target` (empty: the one chosen in the window).
@@ -93,6 +158,8 @@ impl BuildWindow {
         let ctx = ctx.clone();
         let started = Bndbuild::find(self.source.server_program())
             .and_then(|bndbuild| Job::start(&bndbuild, &file, target.as_deref(), move || ctx.request_repaint()));
+        self.progress = Progress::default();
+        self.built.clone_from(&self.source.text);
         match started {
             Ok(job) => self.building = Some(Building { job, target, open }),
             Err(e) => self.result = Some(Err(e)),
@@ -129,8 +196,12 @@ impl BuildWindow {
     fn follow(&mut self, bus: &mut CommandBus) {
         let Some(building) = &mut self.building else { return };
         let end = building.job.poll();
+        for line in &building.job.lines {
+            self.progress.line(line);
+        }
         self.said.append(&mut building.job.lines);
         let Some(end) = end else { return };
+        self.progress.running.clear();
         let Building { target, open, .. } = self.building.take().expect("building");
         let name = target.as_deref().unwrap_or("The default target");
         self.result = Some(match end {
@@ -246,6 +317,13 @@ impl ViewWindow for BuildWindow {
         self.source.file_row(ui, target, bus);
         let height = (ui.available_height() * SOURCE).max(80.0);
         let file = self.source.file.as_deref().and_then(Path::file_name);
+        let rule = |target: &String| {
+            let lines = rule_lines(&self.built, target).into_iter().flatten();
+            lines.filter_map(|line| source_editor::moved(&self.built, &self.source.text, line)).collect::<Vec<_>>()
+        };
+        self.source.at = self.progress.running.iter().flat_map(rule).collect();
+        self.source.follow = !self.source.focused;
+        let failed: Vec<usize> = self.progress.failed.iter().flat_map(rule).collect();
         let lit = self
             .said
             .iter()
@@ -253,6 +331,7 @@ impl ViewWindow for BuildWindow {
             .filter_map(|text| place(text))
             .filter(|(at, _)| file.is_some() && at.file_name() == file)
             .map(|(_, line)| line)
+            .chain(failed)
             .collect();
         ui.allocate_ui(egui::vec2(ui.available_width(), height), |ui| self.source.show(ui, &lit));
         widgets::rule(ui);
@@ -278,5 +357,38 @@ impl ViewWindow for BuildWindow {
     fn load(&mut self, saved: &serde_json::Value) {
         self.source.load(saved);
         self.target = saved["target"].as_str().unwrap_or_default().to_owned();
+    }
+}
+
+#[cfg(test)]
+mod test {
+    use super::*;
+
+    const PROJECT: &str = "# a demo\n- tgt: all\n  dep: a.bin b.bin\n\n# the parts\n- targets: [\"a.bin\", 'a.sym']\n  cmd: basm a.asm -o a.bin\n\n- build:\n    - b.bin\n  cmd:\n    - basm b.asm -o b.bin\n";
+
+    #[test]
+    fn a_rule_is_found_by_what_it_makes() {
+        assert_eq!(rule_lines(PROJECT, "all"), Some(2..=3));
+        // not where it is a dependency, nor in a command
+        assert_eq!(rule_lines(PROJECT, "a.bin"), Some(6..=7));
+        assert_eq!(rule_lines(PROJECT, "a.sym"), Some(6..=7));
+        assert_eq!(rule_lines(PROJECT, "b.bin"), Some(9..=12));
+        assert_eq!(rule_lines(PROJECT, "a.asm"), None);
+    }
+
+    /// Rules are built side by side.
+    #[test]
+    fn a_build_says_its_rules() {
+        let mut progress = Progress::default();
+        let mut say = |lines: &[&str]| {
+            lines.iter().for_each(|line| progress.line(line));
+            (progress.running.join(" "), progress.failed.join(" "))
+        };
+        let (none, one) = (String::new, |name: &str| name.to_owned());
+        assert_eq!(say(&["> Execute tasks", "[1/3] Handle a.bin", "[2/3] Handle b.bin"]), (one("a.bin b.bin"), none()));
+        assert_eq!(say(&["\t$ basm a.asm", "\t$ basm b.asm", "\tElapsed time: 5ms"]).0, "a.bin b.bin");
+        assert_eq!(say(&["\tElapsed time: 6ms", "[3/3] Handle all"]).0, "all");
+        assert_eq!(say(&["[FAIL] all"]).1, "all");
+        assert_eq!(say(&["> Done."]).0, "");
     }
 }

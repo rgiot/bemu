@@ -25,6 +25,8 @@ mod completion;
 #[cfg(all(feature = "assembler", not(target_arch = "wasm32")))]
 mod script;
 #[cfg(all(feature = "assembler", not(target_arch = "wasm32")))]
+mod basic_editor;
+#[cfg(all(feature = "assembler", not(target_arch = "wasm32")))]
 mod source_editor;
 mod compare;
 mod find;
@@ -672,6 +674,7 @@ impl Gui {
                 self.windows.assembler().source.set_server(program);
                 self.windows.build().source.set_server(program);
                 self.windows.script().source.set_server(program);
+                self.windows.basic_editor().source.set_server(program);
                 self.windows.basic().colours.set_server(program);
                 true
             }

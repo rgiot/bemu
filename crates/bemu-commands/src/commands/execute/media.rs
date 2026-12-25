@@ -262,8 +262,19 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             let (name, bytes) = arg.bytes()?;
             let breakpoints = bemu_snapshot::snapshot::load_sna_bytes(target.motherboard_mut(), &bytes)
                 .map_err(failed)?;
+            // its sources: beside it, or where the window that shows one finds it
+            let folder = match &arg {
+                Arg::Path(path) => path.parent().map(std::path::Path::to_owned),
+                Arg::Text(path) => std::path::Path::new(path).parent().map(std::path::Path::to_owned),
+                _ => None,
+            };
+            let lines = match folder {
+                Some(folder) => breakpoints.lines.found_in(&folder),
+                None => breakpoints.lines,
+            };
             if let Some((debugger, mb)) = target.debugger_and_motherboard() {
                 debugger.add_symbols(&breakpoints.symbols);
+                debugger.set_source_lines(lines);
                 for breakpoint in &breakpoints.exec {
                     debugger.add_exec_breakpoint(breakpoint.address, mb);
                 }
@@ -278,7 +289,8 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
         }
         "snapshot-save" | "snapshot-update" | "snapshot-quick-save" => {
             let version = target.settings().map_or(3, |s| s.snapshot_version);
-            let bytes = bemu_snapshot::snapshot::save_sna_bytes_version(target.motherboard(), version)
+            let lines = target.debugger().map(|debugger| &**debugger.source_lines());
+            let bytes = bemu_snapshot::snapshot::save_sna_bytes_of(target.motherboard(), version, lines)
                 .map_err(failed)?;
             let arg = match id {
                 "snapshot-save" => arg!(
@@ -494,6 +506,7 @@ pub(super) fn insert_cartridge(
     mb.restart();
     if let Some((debugger, mb)) = target.debugger_and_motherboard() {
         debugger.add_symbols(&breakpoints.symbols);
+        debugger.set_source_lines(breakpoints.lines);
         for breakpoint in &breakpoints.exec {
             debugger.add_exec_breakpoint(breakpoint.address, mb);
         }
