@@ -755,6 +755,18 @@ impl Fdc {
         self.tell_devices_their_cylinder();
     }
 
+    /// The drives as a snapshot of another emulator's says them: no command under way, the motor on (at
+    /// its speed) or off, the head of drive A over `track`.
+    pub fn resume(&mut self, motor: bool, track: u8) {
+        self.reset_line();
+        self.drives[0].track = track.min(self.last_cylinder(0));
+        self.drives[0].cursor = 0;
+        self.tell_devices_their_cylinder();
+        self.set_motor(motor);
+        self.ready_at = self.now_us;
+        self.read_ready_at = self.now_us;
+    }
+
     /// Start recording every command (and its result) from now on.
     pub fn start_command_log(&mut self) {
         self.command_log = Some(Vec::new());
