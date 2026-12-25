@@ -1077,7 +1077,8 @@ real CPC. That is also how a character the CPC has no key for is typed: the `~` 
 name (`COLUMN~1.DSK`, as `CAT` shows it) is copied from the screen, or written `CHR$(126)`.
 
 Video > Overlay > Show the keys pressed (`--show-keys`) writes the keys the CPC has down in the bottom left corner
-of its picture, by the names on its own keyboard: on the window, and on the screenshots and the videos too.
+of its picture, by the names on its own keyboard: on the window, and on the screenshots and the videos too, those made
+with no window included (but not a `--csl` script's screenshots).
 
 ## Shortcuts
 

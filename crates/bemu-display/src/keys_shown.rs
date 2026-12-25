@@ -30,7 +30,9 @@ impl KeysShown {
         }
         self.keys.retain(|(_, left)| *left > 0);
         for &key in all_keys() {
-            if matrix.is_pressed(key) && !self.keys.iter().any(|(shown, _)| *shown == key) {
+            // (joystick 2's switches are keys of the keyboard: one place in the matrix, shown once)
+            let place = key.matrix_position();
+            if matrix.is_pressed(key) && !self.keys.iter().any(|(shown, _)| shown.matrix_position() == place) {
                 self.keys.push((key, LINGERS));
             }
         }
@@ -158,6 +160,18 @@ mod test {
         keys.frame(&matrix);
         assert!(drawn(&keys) > 1000);
         keys.draw(&mut RgbImage::new(20, 10), KeyboardLayout::Uk);
+    }
+
+    /// Joystick 2's switches are keys too: each place of the matrix is shown once.
+    #[test]
+    fn a_key_is_shown_once() {
+        for &key in all_keys() {
+            let mut matrix = KeyboardMatrix::default();
+            matrix.set_pressed(key, true);
+            let mut keys = KeysShown::default();
+            keys.frame(&matrix);
+            assert_eq!(keys.keys.len(), 1, "{key:?}: {:?}", keys.keys);
+        }
     }
 
     /// Every key has a name, in the language of the ROMs.
