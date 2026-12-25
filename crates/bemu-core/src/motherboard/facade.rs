@@ -594,6 +594,9 @@ impl Motherboard {
             /// Put `image` in `drive` (None ejects), the disc there saved first if it was written to.
             /// It has no file until [`Motherboard::set_disc_file`] gives it one.
             pub fn insert_disc(&mut self, drive: FdcDrive, image: Option<bemu_media::disc_image::DiscImage>);
+            /// The drives whose disc was changed since the last call: the names a host has for the
+            /// discs are those of others, unless it changed them itself (the debug server does too).
+            pub fn take_changed_discs(&mut self) -> [bool; 2];
             /// The discs of the two drives change places, and the files they are saved in with them.
             pub fn swap_discs(&mut self);
             /// Put `tape` in the cassette deck (rewound, PLAY down: it plays when the CPC starts the

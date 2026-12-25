@@ -113,6 +113,7 @@ impl<V: VideoChips> Board<V> {
             access_maps: _,
             disc_files: _,
             saved_disc_files: _,
+            changed_discs: _,
             io_writes: _,
             sync_watch: _,
             tape_speaker_off: _,
@@ -292,12 +293,13 @@ impl<V: VideoChips> Board<V> {
     }
 
     /// Back to the states of [`Motherboard::device_states`]: each device takes the record of its
-    /// code; one without its record is left as it is.
+    /// code; one without its record is left as it is. What a device keeps in a file of the host's
+    /// stays ([`DeviceState::restore_snapshot`]).
     pub fn restore_device_states(&mut self, records: &[([u8; 4], &[u8])]) -> Result<(), String> {
         let find = |code: [u8; 4]| records.iter().find(|(c, _)| *c == code).map(|(_, data)| *data);
         for state in self.device_states_mut() {
             if let Some(data) = find(state.state_code()) {
-                state.restore_state(data)?;
+                state.restore_snapshot(data)?;
             }
         }
         Ok(())

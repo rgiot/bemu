@@ -234,6 +234,15 @@ impl bemu_chips::expansion_port::DeviceState for Dandanator {
         Ok(())
     }
 
+    fn restore_snapshot(&mut self, state: &[u8]) -> Result<(), String> {
+        if self.file.is_none() {
+            return self.restore_state(state);
+        }
+        let (saved, _) = bemu_chips::expansion_port::decode_with_memory(state, SIZE)?;
+        self.set_registers(saved);
+        Ok(())
+    }
+
     fn memory(&self) -> Option<&[u8]> {
         Some(self.flash.bytes())
     }

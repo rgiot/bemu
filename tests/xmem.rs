@@ -153,3 +153,22 @@ fn the_xmems_own_firmware_flashes_a_rom() {
     let card = mb.expansion_port().unwrap().device::<XMem>().unwrap();
     assert!(card.rom(5) == rom, "{:02x?}", &card.rom(5)[..16]);
 }
+
+/// Loading a snapshot leaves the X-MEM's flash as its file has it: a ROM put there since the
+/// snapshot was taken is not lost.
+#[test]
+fn a_snapshot_leaves_the_flash_of_the_xmem() {
+    let file = temporary("xmem_snapshot");
+    let mut mb = machine(Precision::Nop);
+    mb.plug_expansion(Box::new(XMem::new(Some(file.clone()), Switches::default()).unwrap()));
+    let snapshot = bemu::snapshot::save_sna_bytes(&mb).unwrap();
+    mb.expansion_port_mut().unwrap().device_mut::<XMem>().unwrap().set_rom(5, Some(&[1, 2, 3]));
+    run(&mut mb, 10);
+    let pc = mb.pc();
+    bemu::snapshot::load_sna_bytes(&mut mb, &snapshot).unwrap();
+    assert_ne!(mb.pc(), pc, "the snapshot is loaded");
+    drop(mb);
+    let card = XMem::new(Some(file.clone()), Switches::default()).unwrap();
+    assert_eq!(card.rom(5)[..3], [1, 2, 3]);
+    std::fs::remove_file(&file).unwrap();
+}

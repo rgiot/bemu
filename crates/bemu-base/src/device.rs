@@ -13,6 +13,13 @@ pub trait DeviceState {
     /// Back to a state of [`DeviceState::save_state`].
     fn restore_state(&mut self, state: &[u8]) -> Result<(), String>;
 
+    /// Back to a state a snapshot kept: [`DeviceState::restore_state`], but a memory kept in a file of
+    /// the host's stays as it is, as the discs do. The file has what was written since the snapshot
+    /// was taken, which would be lost.
+    fn restore_snapshot(&mut self, state: &[u8]) -> Result<(), String> {
+        self.restore_state(state)
+    }
+
     /// Whether running again from a state saved now does what the machine did: `Err` says why
     /// not (files open on the host, a network connection), and the rewind stops there.
     fn replayable(&self) -> Result<(), String> {

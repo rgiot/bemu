@@ -211,6 +211,16 @@ impl bemu_chips::expansion_port::DeviceState for Nova {
         Ok(())
     }
 
+    fn restore_snapshot(&mut self, state: &[u8]) -> Result<(), String> {
+        if self.file.is_none() {
+            return self.restore_state(state);
+        }
+        let (NovaState { mapping, clock }, _) = bemu_chips::expansion_port::decode_with_memory(state, SIZE)?;
+        self.mapping = mapping;
+        self.clock = clock;
+        Ok(())
+    }
+
     fn memory(&self) -> Option<&[u8]> {
         Some(&self.ram)
     }

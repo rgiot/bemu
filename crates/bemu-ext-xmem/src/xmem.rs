@@ -155,6 +155,14 @@ impl DeviceState for XMem {
         Ok(())
     }
 
+    fn restore_snapshot(&mut self, state: &[u8]) -> Result<(), String> {
+        if self.file.is_none() {
+            return self.restore_state(state);
+        }
+        self.set_registers(decode_with_memory(state, SIZE)?.0);
+        Ok(())
+    }
+
     fn memory(&self) -> Option<&[u8]> {
         Some(self.flash.bytes())
     }
@@ -340,6 +348,8 @@ mod tests {
         let state = card.save_state();
         card.set_rom(5, None);
         assert_eq!(card.rom(5)[..4], [0xff; 4]);
+        card.restore_snapshot(&state).unwrap();
+        assert_eq!(card.rom(5)[..4], [0xff; 4], "a snapshot leaves what its file has");
         card.restore_state(&state).unwrap();
         drop(card);
         let card = XMem::new(Some(path.clone()), Switches::default()).unwrap();

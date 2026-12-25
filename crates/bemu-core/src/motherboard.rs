@@ -166,6 +166,9 @@ pub struct Board<V: VideoChips> {
     disc_files: [Option<String>; 2],
     #[serde(skip)]
     saved_disc_files: Vec<String>,
+    /// See [`Motherboard::take_changed_discs`].
+    #[serde(skip)]
+    changed_discs: [bool; 2],
     /// The I/O writes `(port, value)` since they were last taken, when watched.
     #[serde(skip)]
     io_writes: Option<Vec<(u16, u8)>>,
@@ -305,6 +308,7 @@ impl<V: VideoChips> Default for Board<V> {
             access_maps: None,
             disc_files: [None, None],
             saved_disc_files: Vec::new(),
+            changed_discs: [false; 2],
             io_writes: None,
             sync_watch: None,
             model: CpcModel::default(),
@@ -972,7 +976,14 @@ impl<V: VideoChips> Board<V> {
         self.host_changed();
         self.save_disc(drive);
         self.disc_files[drive as usize] = None;
+        self.changed_discs[drive as usize] = true;
         self.fdc.insert_image(drive, image);
+    }
+
+    /// The drives whose disc was changed since the last call: the names a host has for the discs
+    /// are those of others, unless it changed them itself (the debug server does too).
+    pub fn take_changed_discs(&mut self) -> [bool; 2] {
+        std::mem::take(&mut self.changed_discs)
     }
 
     /// The discs of the two drives change places, and the files they are saved in with them.
@@ -980,6 +991,7 @@ impl<V: VideoChips> Board<V> {
         self.host_changed();
         self.fdc.swap_discs();
         self.disc_files.swap(0, 1);
+        self.changed_discs = [true; 2];
     }
 
     /// Put `tape` in the cassette deck (rewound, PLAY down: it plays when the CPC starts the
@@ -2930,6 +2942,7 @@ impl<V: VideoChips> Board<V> {
             access_maps,
             disc_files,
             saved_disc_files,
+            changed_discs,
             io_writes,
             sync_watch,
             model,
@@ -3001,6 +3014,7 @@ impl<V: VideoChips> Board<V> {
             access_maps,
             disc_files,
             saved_disc_files,
+            changed_discs,
             io_writes,
             sync_watch,
             model,
