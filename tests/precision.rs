@@ -429,7 +429,7 @@ fn a_device_on_the_printer_port_does_not_need_the_ticks() {
 /// What a program of [`programs_of_a_card`] does, at random, with the card.
 #[cfg(all(
     feature = "ext-albireo", feature = "ext-booster", feature = "ext-dandanator", feature = "ext-m4",
-    feature = "ext-multiface", feature = "ext-nova", feature = "ext-willy"
+    feature = "ext-multiface", feature = "ext-nova", feature = "ext-willy", feature = "ext-xmem"
 ))]
 mod cards {
     use super::*;
@@ -441,6 +441,8 @@ mod cards {
     use bemu::nova::Nova;
     use bemu::sound_cards::PlayCity;
     use bemu::willy::{Opl3Lpt, OPL3_BASE};
+    use bemu::xmass::XMass;
+    use bemu::xmem::{Switches, XMem};
 
     enum Does {
         /// OUT a byte: one of these, or any.
@@ -560,6 +562,35 @@ mod cards {
             }, 0.7, vec![In(0xfbee), In(0xfbef), In(0xfaef)]),
             ("a Nova", |machine| machine.plug_expansion(Box::new(Nova::new(None).unwrap())), 0.3, vec![
                 Out(0xfe82, &[0x48, 0x49, 0x4b, 0x40, 0x00]), Read(0x4000), Write(0x4100), Read(0x5000), Write(0x5000),
+            ]),
+            ("an X-MEM", |machine| {
+                let switches = Switches { writable: true, ..Switches::default() };
+                let mut card = XMem::new(None, switches).unwrap();
+                for place in 0..32u8 {
+                    // (from &80 on: no ROM the firmware would start)
+                    card.set_rom(place, Some(&std::array::from_fn::<u8, 0x4000, _>(|at| 0x80 | place ^ at as u8)));
+                }
+                machine.plug_expansion(Box::new(card));
+            }, 0.4, vec![
+                // (ROM 7 is the machine's, 5 and &47 the card's; &87 and &C0 nobody's)
+                Out(0xdf00, &[7, 5, 0x47, 0x87, 0xc0, 0]), Out(0x7f00, &[0x81, 0x89, 0x8c, 0x84]),
+                Read(0xc000), Read(0xe800), Write(0xc100), Read(0x0100),
+                // a byte written in the flash: &AA, &55, &A0 where the chip expects them, the byte
+                Runs(&[0x01, 0x41, 0xdf, 0xed, 0x49, 0x3e, 0xaa, 0x32, 0x55, 0xd5,
+                    0x01, 0x40, 0xdf, 0xed, 0x49, 0x3e, 0x55, 0x32, 0xaa, 0xea,
+                    0x01, 0x41, 0xdf, 0xed, 0x49, 0x3e, 0xa0, 0x32, 0x55, 0xd5,
+                    0x01, 0x05, 0xdf, 0xed, 0x49, 0x3e, 0x00, 0x32, 0x10, 0xc0,
+                    0x01, 0x87, 0xdf, 0xed, 0x49]),
+            ]),
+            ("an X-MASS", |machine| {
+                // (a disc never written has no file)
+                let path = std::env::temp_dir().join("bemu_precision_no_such_disc.img");
+                machine.plug_expansion(Box::new(XMass::open(&path).unwrap()));
+            }, 0.7, vec![
+                // what it is, or a sector, read; a check, an order it has not
+                Out(0xfd0f, &[0xec, 0x20, 0x40, 0x99]), Out(0xfd0a, &[1, 2]), Out(0xfd0b, &[1, 5]),
+                Out(0xfd0e, &[0xe0, 0xa0, 0xf0]), Out(0xfd06, &[0, 4]),
+                In(0xfd08), In(0xfd08), In(0xfd08), In(0xfd0f), In(0xfd09), In(0xfd06), Read(0xc000),
             ]),
             ("a Multiface II", |machine| {
                 machine.plug_expansion(Box::new(Multiface2::with_bundled_rom()));
