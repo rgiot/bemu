@@ -328,35 +328,8 @@ impl Z80 {
                     self.ack_t = 0;
                     self.bus_cycles = 0;
                 }
-                self.expect_additional_fake_cycle = 0;
-
-                // Every M1 cycle - an opcode or a prefix byte, or the
-                // interrupt acknowledge - is followed by a refresh cycle that
-                // counts in R; the operand bytes of an instruction, and the
-                // displacement and opcode of DD CB / FD CB, are ordinary
-                // reads and do not.
-                let is_m1 = match self.next_state {
-                    MCycle::FetchOpcode(_, nb, prefix) => {
-                        nb == 0 && !prefix.is_for_indexed_opcode()
-                    }
-                    _ => true,
-                };
-                if is_m1 {
-                    let r = self.r.get();
-                    self.r.set((r & 0x80) | (r.wrapping_add(1) & 0x7f));
-                }
-
                 self.set_address_on_pins(self.pc.get());
-                if matches!(
-                    self.next_state,
-                    MCycle::FetchOpcode(_, 0, OpcodePrefix::None)
-                ) {
-                    self.instr_start_pc = self.pc.get();
-                }
-                // pc is incremented in T2 in a real CPU
-                if !self.next_state.is_interruption() {
-                    self.pc.inc();
-                }
+                let is_m1 = self.fetch_started();
 
                 let request = self.m1_request_pin();
                 self.set_pin(request, false);
@@ -388,20 +361,7 @@ impl Z80 {
                 bemu_base::set_pins!(self, Z80Pin; Neg_RD => true, Neg_MREQ => true, Neg_M1 => true);
 
                 let byte = self.get_data_from_pins();
-                match nb {
-                    0 => {
-                        self.ir.set(byte);
-                    }
-                    1 => {
-                        self.reg8_mut(Reg8::Z).set(byte);
-                    }
-                    2 => {
-                        self.reg8_mut(Reg8::W).set(byte);
-                    }
-                    _ => {
-                        unreachable!()
-                    }
-                }
+                self.take_fetched(byte, nb);
 
                 self.set_pin(Z80Pin::Neg_RFSH, false);
                 self.set_address_on_pins(self.refresh_addr);
@@ -411,12 +371,7 @@ impl Z80 {
             MCycle::FetchOpcode(TState::T3, _, _) | MCycle::InterruptM1(TState::T3) => {
                 // we do nothing here
                 // but, IRL, the decoding appears there
-                let m1 = match self.next_state {
-                    MCycle::FetchOpcode(_, nb, prefix) => {
-                        nb == 0 && !prefix.is_for_indexed_opcode()
-                    }
-                    _ => true,
-                };
+                let m1 = self.is_m1();
                 self.next_state.inc_state();
                 self.set_pin(Z80Pin::Neg_MREQ, false); // is it normal there ?
                 if !m1 {
@@ -464,46 +419,7 @@ impl Z80 {
                 // instruction's following memory/I-O cycles.
                 bemu_base::set_pins!(self, Z80Pin; Neg_MREQ => true, Neg_M1 => true, Neg_RFSH => true);
 
-                if (nb == 0 && !prefix.is_for_indexed_opcode())
-                    || (nb == 1 && prefix.is_for_indexed_opcode())
-                {
-                    let execute = self.decode_step(); // setup next state
-                                                      // by definition there is no conditional instruction there
-                    if execute {
-                        // nothing is required for the execution
-                        // TODO check if input or memory cycle is required
-                        self.execute_step();
-                    } else {
-                        // nothing to do ; the cpu is already in the right state
-                    }
-                } else if prefix.is_for_indexed_opcode() {
-                    self.next_state = MCycle::FetchOpcode(TState::T1, nb + 1, prefix);
-                } else {
-                    let opcode_information = self.opcode_information.as_ref().unwrap();
-
-                    if nb == opcode_information.nb_additional_opcode_bytes {
-                        // We have finished to read the opcode
-                        if !self.is_condition_met() {
-                            // nothing happens there we can read the next instruction without executing anything
-                            // serve for call/jp/jr
-                            // TODO check if it must serve for loop based instruction
-                            // JP cc,nn and CALL cc,nn set MEMPTR to nn, taken or not
-                            if opcode_information.jp_or_call {
-                                self.memptr = self.wz.value();
-                            }
-                            self.instruction_finished();
-                        } else if let Some(cycle) = Self::first_bus_cycle(opcode_information) {
-                            self.next_state = cycle;
-                        } else {
-                            // go back for a new instruction
-                            self.execute_step();
-                        }
-                    } else {
-                        // we still need to read something
-                        self.next_state = MCycle::FetchOpcode(TState::T1, nb + 1, prefix);
-                    }
-                }
-                self.cycle_done();
+                self.fetch_ends(nb, prefix);
             }
 
             MCycle::Read(TState::T1, nb) | MCycle::Input(TState::T1, nb) => {
@@ -591,6 +507,96 @@ impl Z80 {
             | MCycle::IoWait(_, _)
             | MCycle::Fake(_, _) => unreachable!("passed in `cycle_done`"),
         }
+    }
+
+    /// The fetch cycle under way (or the acknowledge of an interrupt) is an M1 cycle.
+    ///
+    /// Every M1 cycle - an opcode or a prefix byte, or the interrupt acknowledge - is followed by a
+    /// refresh cycle that counts in R; the operand bytes of an instruction, and the displacement
+    /// and opcode of DD CB / FD CB, are ordinary reads and do not.
+    #[inline(always)]
+    pub(super) fn is_m1(&self) -> bool {
+        match self.next_state {
+            MCycle::FetchOpcode(_, nb, prefix) => nb == 0 && !prefix.is_for_indexed_opcode(),
+            _ => true,
+        }
+    }
+
+    /// T1 of an opcode fetch (or of an interrupt acknowledge), but for the pins: R counts, the PC
+    /// goes past the byte. True for an M1 cycle.
+    #[inline(always)]
+    pub(super) fn fetch_started(&mut self) -> bool {
+        self.expect_additional_fake_cycle = 0;
+        let is_m1 = self.is_m1();
+        if is_m1 {
+            let r = self.r.get();
+            self.r.set((r & 0x80) | (r.wrapping_add(1) & 0x7f));
+        }
+        if matches!(self.next_state, MCycle::FetchOpcode(_, 0, OpcodePrefix::None)) {
+            self.instr_start_pc = self.pc.get();
+        }
+        // pc is incremented in T2 in a real CPU
+        if !self.next_state.is_interruption() {
+            self.pc.inc();
+        }
+        is_m1
+    }
+
+    /// The byte a fetch read, where it goes: the opcode (or a prefix), then the operands.
+    #[inline(always)]
+    pub(super) fn take_fetched(&mut self, byte: u8, nb: u8) {
+        match nb {
+            0 => self.ir.set(byte),
+            1 => self.reg8_mut(Reg8::Z).set(byte),
+            2 => self.reg8_mut(Reg8::W).set(byte),
+            _ => unreachable!(),
+        }
+    }
+
+    /// The end of a fetch cycle: the opcode is decoded, or an operand is there; the next cycle
+    /// is chosen, or the instruction run.
+    #[inline(always)]
+    pub(super) fn fetch_ends(&mut self, nb: u8, prefix: OpcodePrefix) {
+        if (nb == 0 && !prefix.is_for_indexed_opcode())
+            || (nb == 1 && prefix.is_for_indexed_opcode())
+        {
+            let execute = self.decode_step(); // setup next state
+                                              // by definition there is no conditional instruction there
+            if execute {
+                // nothing is required for the execution
+                // TODO check if input or memory cycle is required
+                self.execute_step();
+            } else {
+                // nothing to do ; the cpu is already in the right state
+            }
+        } else if prefix.is_for_indexed_opcode() {
+            self.next_state = MCycle::FetchOpcode(TState::T1, nb + 1, prefix);
+        } else {
+            let opcode_information = self.opcode_information.as_ref().unwrap();
+
+            if nb == opcode_information.nb_additional_opcode_bytes {
+                // We have finished to read the opcode
+                if !self.is_condition_met() {
+                    // nothing happens there we can read the next instruction without executing anything
+                    // serve for call/jp/jr
+                    // TODO check if it must serve for loop based instruction
+                    // JP cc,nn and CALL cc,nn set MEMPTR to nn, taken or not
+                    if opcode_information.jp_or_call {
+                        self.memptr = self.wz.value();
+                    }
+                    self.instruction_finished();
+                } else if let Some(cycle) = Self::first_bus_cycle(opcode_information) {
+                    self.next_state = cycle;
+                } else {
+                    // go back for a new instruction
+                    self.execute_step();
+                }
+            } else {
+                // we still need to read something
+                self.next_state = MCycle::FetchOpcode(TState::T1, nb + 1, prefix);
+            }
+        }
+        self.cycle_done();
     }
 
     /// The end of a memory read or of an input: the byte is taken, and the next cycle chosen.

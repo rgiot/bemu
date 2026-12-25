@@ -1562,6 +1562,17 @@ impl<V: VideoChips> Board<V> {
         }
     }
 
+    /// [`Self::t_state_counted`], `t_states` times.
+    #[inline(always)]
+    pub(super) fn t_states_counted(&mut self, t_states: u8) {
+        // (the microseconds started, before and after)
+        let before = self.t_state_counter.value();
+        let after = before.wrapping_add(usize::from(t_states));
+        self.t_state_counter = after.into();
+        let started = after.div_ceil(4) - before.div_ceil(4);
+        self.nops_counter = (self.nops_counter.value() + started).into();
+    }
+
     /// The character the CRTC counted, given to the Gate Array for the picture: its two bytes
     /// as they are where the Gate Array would have fetched them (after the Z80's write of the
     /// microsecond), each with the DISPEN of its half of the character.
@@ -1936,6 +1947,18 @@ impl<V: VideoChips> Board<V> {
     pub(super) fn answer_memory_read_with<S: Stepping>(&mut self, stepping: S, rom: bool) {
         self.memory_read_served = true;
         let addr = self.cpu.get_address_from_pins();
+        let byte = self.byte_for_the_z80(stepping, addr, rom);
+        if self.cpu.get_pin(Z80Pin::Neg_M1) {
+            // (a data read: the CPC+'s ASIC sees it on the Z80's pins, for its sprites)
+            self.log_bus(BusAccessKind::MemoryRead, addr, byte);
+        }
+        self.cpu.set_data_on_pins(byte);
+    }
+
+    /// The byte a memory read of the Z80 gets at `addr`, from a ROM or not: the CPC's own, a
+    /// card's, a cartridge's.
+    #[inline(always)]
+    pub(super) fn byte_for_the_z80<S: Stepping>(&mut self, stepping: S, addr: u16, rom: bool) -> u8 {
         let mut byte = self.cpu_read_byte(stepping, addr, rom);
         if self.card_takes_memory_read() {
             // ROMDIS and RAMDIS take the CPC's ROM and RAM off the bus: a card's byte instead
@@ -1948,11 +1971,7 @@ impl<V: VideoChips> Board<V> {
         if rom && self.cartridge_device.is_some() {
             self.cartridge_was_read(stepping, addr);
         }
-        if self.cpu.get_pin(Z80Pin::Neg_M1) {
-            // (a data read: the CPC+'s ASIC sees it on the Z80's pins, for its sprites)
-            self.log_bus(BusAccessKind::MemoryRead, addr, byte);
-        }
-        self.cpu.set_data_on_pins(byte);
+        byte
     }
 
     /// The cartridge's own processor sees the ROM read at `addr` on the cartridge's address pins.

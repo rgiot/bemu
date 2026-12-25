@@ -31,6 +31,7 @@
 //! a sync pin of the CRTC that moves) are four ticks, as before.
 
 use super::*;
+use bemu_chips::z80::MemoryCycle;
 
 /// [`Board::tick_at`]'s place for a tick the stepper does not run: the reference, which leaves
 /// nothing out.
@@ -338,6 +339,91 @@ impl<V: VideoChips> Board<V> {
         flow.quarters += 1;
         flow.period = (period + 4) & 15;
         inside
+    }
+
+    /// The whole memory cycle that starts with the quarter to come, or the internal T-states,
+    /// where the Z80 runs alone (see [`Flow`]): the quarters of
+    /// [`Self::shortcut_quarter_alone`] they last, in one step. False where it is neither, or the CRTC's next event comes before it ends.
+    ///
+    /// The Gate Array only lets a cycle past its T2 on one T-state in four, the one on the
+    /// quarter of its write strobe: a cycle that starts on any quarter waits for it, reads its
+    /// byte or writes it once, and sees one character of the CRTC counted, no more.
+    ///
+    /// SHORTCUT: only at the precision of a NOP (see `shortcut_permit`), never on the ticks.
+    #[inline(always)]
+    fn shortcut_cycle_alone<O: VideoOut>(&mut self, permit: Shortcuts, flow: &mut Flow, out: &mut O) -> bool {
+        let int_n = flow.int_n;
+        let internal = self.cpu.shortcut_internal_t_states(permit);
+        if internal > 0 {
+            // (the CRTC's quarters among theirs)
+            let first = (CRTC_QUARTER.wrapping_sub(flow.period) & 15) / 4;
+            let characters = (internal + 3 - first) / 4;
+            if flow.characters < characters {
+                return false;
+            }
+            self.cpu.shortcut_idle(permit, int_n);
+            self.shortcut_quarters_alone(permit, flow, internal, characters);
+            return true;
+        }
+        if flow.characters == 0 || self.bus_log.is_some() {
+            return false;
+        }
+        let Some(cycle) = self.cpu.shortcut_cycle_to_come(permit, int_n) else {
+            return false;
+        };
+        const { assert!(CRTC_QUARTER + 4 == STROBE_QUARTER) };
+        debug_assert!((0..4).all(|quarter| {
+            let period = 1 + 4 * quarter;
+            self.video.shortcut_ga_ready_at(permit, period) == (period == STROBE_QUARTER)
+        }));
+        // (T1 and the T-states that wait, to the one T2 is let go on)
+        let before_t2 = (CRTC_QUARTER.wrapping_sub(flow.period) & 15) / 4 + 1;
+        let quarters = before_t2 + 1 + cycle.t_states_after_t2();
+        match cycle {
+            MemoryCycle::Fetch { .. } => {
+                let address = self.cpu.pc();
+                let rom = self.video.shortcut_ga_rom_at(permit, address);
+                let byte = self.byte_for_the_z80(permit, address, rom);
+                self.cpu.shortcut_fetch(permit, int_n, byte);
+            },
+            MemoryCycle::Read => {
+                self.cpu.shortcut_cycle_t1(permit, int_n);
+                let address = self.cpu.get_address_from_pins();
+                let rom = self.video.shortcut_ga_rom_at(permit, address);
+                let byte = self.byte_for_the_z80(permit, address, rom);
+                self.cpu.set_data_on_pins(byte);
+                self.cpu.shortcut_cycle_goes_on(permit);
+                self.cpu.shortcut_cycle_goes_on(permit);
+            },
+            MemoryCycle::Write => {
+                self.cpu.shortcut_cycle_t1(permit, int_n);
+                self.cpu.shortcut_cycle_goes_on(permit);
+                flow.quarters += u16::from(before_t2);
+                if self.shortcut_picture_waits_for(permit, flow, self.cpu.get_address_from_pins()) {
+                    self.shortcut_chips_catch_up(permit, flow, out);
+                }
+                flow.quarters = flow.quarters.wrapping_sub(u16::from(before_t2));
+                self.serve_write_with(permit, true);
+                self.cpu.shortcut_cycle_goes_on(permit);
+                self.memory_written = None;
+            },
+        }
+        self.memory_read_served = false;
+        self.shortcut_quarters_alone(permit, flow, quarters, 1);
+        true
+    }
+
+    /// The Z80 has had the T-states of `quarters` quarters alone, the CRTC's of `characters`
+    /// among them.
+    ///
+    /// SHORTCUT: only at the precision of a NOP (see `shortcut_permit`), never on the ticks.
+    #[inline(always)]
+    fn shortcut_quarters_alone(&mut self, _permit: Shortcuts, flow: &mut Flow, quarters: u8, characters: u8) {
+        self.t_states_counted(quarters);
+        self.quarters_run += u64::from(quarters) - 1;
+        flow.characters -= characters;
+        flow.quarters = flow.quarters.wrapping_add(u16::from(quarters));
+        flow.period = (flow.period + 4 * quarters) & 15;
     }
 
     /// Whether the byte at `address` may be one of those the picture has yet to read for the
@@ -1030,8 +1116,13 @@ impl<V: VideoChips> Board<V> {
     ) -> bool {
         self.quarters_run += 1;
         let quiet = self.shortcut_quarter_is_quiet(permit, flow.calm);
-        if quiet && flow.z80_alone && (flow.period != CRTC_QUARTER || flow.characters > 0) {
-            return self.shortcut_quarter_alone(permit, flow, out);
+        if quiet && flow.z80_alone {
+            if self.shortcut_cycle_alone(permit, flow, out) {
+                return true;
+            }
+            if flow.period != CRTC_QUARTER || flow.characters > 0 {
+                return self.shortcut_quarter_alone(permit, flow, out);
+            }
         }
         self.shortcut_chips_catch_up(permit, flow, out);
         if quiet {

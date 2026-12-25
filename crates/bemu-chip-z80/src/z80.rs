@@ -1,8 +1,9 @@
 //! The Z80: its pins, its registers and flags, and the chip a board clocks (one call per
 //! T-state). What it does on those T-states is in the modules declared at the end of this file:
 //! the bus cycles (`bus_cycles.rs`), what each instruction does (`execute.rs`), the end of an
-//! instruction and the interrupts (`interrupts.rs`), MEMPTR (`memptr.rs`). What an instruction
-//! is made of comes from tables written at build time (`opcodes.rs`, `states.rs`, `tstates.rs`).
+//! instruction and the interrupts (`interrupts.rs`), MEMPTR (`memptr.rs`), a memory cycle in one
+//! step where a board may (`whole_cycles.rs`). What an instruction is made of
+//! comes from tables written at build time (`opcodes.rs`, `states.rs`, `tstates.rs`).
 
 use bemu_base::shortcut::Shortcuts;
 use bemu_base::chip::*;
@@ -869,6 +870,9 @@ mod execute;
 mod interrupts;
 #[path = "memptr.rs"]
 mod memptr;
+#[path = "whole_cycles.rs"]
+mod whole_cycles;
+pub use whole_cycles::MemoryCycle;
 
 #[cfg(test)]
 #[allow(non_snake_case)] // the tests are named after the states they go through (FetchOpcode...)
