@@ -840,7 +840,7 @@ version = "0.1.0"
 dependencies = [
  "bemu-base",
  "bemu-chips",
- "fatfs",
+ "bemu-media",
  "serde",
 ]
 
@@ -890,6 +890,7 @@ dependencies = [
 name = "bemu-ext-mice"
 version = "0.1.0"
 dependencies = [
+ "bemu-base",
  "bemu-chips",
  "bemu-input",
  "serde",
@@ -947,8 +948,10 @@ dependencies = [
 name = "bemu-media"
 version = "0.1.0"
 dependencies = [
+ "bemu-base",
  "cpclib-common",
  "cpclib-disc",
+ "fatfs",
  "flate2",
  "hxcfe",
  "rar-reader",

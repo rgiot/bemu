@@ -247,30 +247,353 @@ fn the_precision_is_not_in_the_state() {
     side_by_side("after", &mut reference, &mut stepped, 400_000);
 }
 
-/// A card on the expansion port is clocked on every tick: the board says so, and stays on the
-/// ticks whatever precision is asked.
+/// What a debugger watches on every tick keeps the board on the ticks, whatever precision is
+/// asked, for as long as it does: the board says so. A card on the expansion port does not.
 #[test]
-fn a_card_keeps_the_board_on_the_ticks() {
+fn what_is_watched_on_every_tick_keeps_the_board_on_the_ticks() {
     let mut builder = MotherboardBuilder::default();
-    builder.set_precision(Precision::Nop);
-    let machine = builder.build();
+    builder.set_precision(Precision::Nop).plug_kempston_mouse();
+    let mut machine = builder.build();
     assert_eq!(machine.ticks_forced_by(), None);
     assert_eq!((machine.precision_in_force(), machine.precision_shown()), (Precision::Nop, "nop"));
-    // (so is what a debugger watches on every tick, for as long as it does)
-    let mut machine = machine;
     machine.watch_syncs(true);
     assert_eq!(machine.ticks_forced_by(), Some("watch"));
     assert_eq!((machine.precision_in_force(), machine.precision_shown()), (Precision::Ga, "ga (watch)"));
-    machine.watch_syncs(false);
-    assert_eq!(machine.precision_in_force(), Precision::Nop);
-    builder.plug_kempston_mouse();
-    let mut machine = builder.build();
-    assert_eq!(machine.ticks_forced_by(), Some("card"));
-    assert_eq!((machine.precision_in_force(), machine.precision_shown()), (Precision::Ga, "ga (card)"));
     for _ in 0..1000 {
         machine.execute_next_opcode();
     }
     assert_eq!(machine.quarters_run(), 0);
+    machine.watch_syncs(false);
+    assert_eq!(machine.precision_in_force(), Precision::Nop);
+}
+
+/// `program` at &8000 on the two machines once their firmware has started, on a screen of bytes
+/// of every kind.
+fn program_on_both(machines: [&mut Motherboard; 2], program: &[u8]) {
+    for machine in machines {
+        let end = machine.t_state_counter().value() + 3_200_000;
+        while machine.t_state_counter().value() < end {
+            machine.execute_next_opcode();
+        }
+        for at in 0xc000..=0xffffu16 {
+            let [low, high] = at.to_le_bytes();
+            machine.write_byte(at, low.wrapping_add(high).rotate_left(1) ^ low.wrapping_mul(37));
+        }
+        for (at, byte) in program.iter().enumerate() {
+            machine.write_byte(0x8000 + at as u16, *byte);
+        }
+        machine.set_pc(0x8000);
+        // (the character on its way as the screen changed under it is over: the two precisions
+        // read its bytes at other times)
+        for _ in 0..8 {
+            machine.execute_next_opcode();
+        }
+    }
+}
+
+/// A RAM card beyond 512K watches the Z80's outputs (the bank's high bits are on A8-A10 of the
+/// port) and gives its RAM to its reads and writes: it does not need the ticks. A program that
+/// selects any bank of the 4M, writes, reads and runs code there, beside the 512K the machine
+/// has inside: the same program, the same RAM and, by an auto, the same picture as the ticks.
+#[test]
+fn a_large_ram_card_does_not_need_the_ticks() {
+    #[rustfmt::skip]
+    let mut program = vec![
+        0xf3, 0x31, 0x00, 0xbf,       // di: ld sp,&bf00
+        0x01, 0x8d, 0x7f, 0xed, 0x49, // mode 1, no ROM
+        0x21, 0x34, 0x12,             // ld hl,&1234
+    ];
+    let [low, high] = (0x8000 + program.len() as u16).to_le_bytes();
+    #[rustfmt::skip]
+    program.extend([
+        0x54, 0x5d, 0x29, 0x29, 0x19, 0x23,             // hl = 5 hl + 1: any value after any other
+        0x7c, 0xe6, 0x07, 0xf6, 0x78, 0x47,             // b: &78 to &7f, the 512K
+        0x7d, 0xf6, 0xc4, 0xed, 0x79,                   // out (c),l or &c4: a bank at &4000
+        0x22, 0x10, 0x40, 0xed, 0x5b, 0x10, 0x40,       // ld (&4010),hl: ld de,(&4010)
+        0x3e, 0xc9, 0x32, 0x00, 0x40, 0xcd, 0x00, 0x40, // a RET there, called
+        0x7d, 0xe6, 0x07, 0xf6, 0x78, 0x47,             // another 512K
+        0x7c, 0xe6, 0x3a, 0xf6, 0xc1, 0xed, 0x79,       // its bank at &c000 (&c1 and &c3)
+        0x7d, 0x32, 0x34, 0xc0, 0x3a, 0x34, 0xc0,       // ld (&c034),a: ld a,(&c034)
+        0x01, 0xc0, 0x7f, 0xed, 0x49,                   // the base 64K
+        0x22, 0x00, 0xc1,                               // ld (&c100),hl: on the screen
+        0xc3, low, high,
+    ]);
+    for (model, banks) in [(CpcModel::Cpc6128, 64), (CpcModel::Cpc6128, 9), (CpcModel::Cpc6128Plus, 64)] {
+        for precision in [Precision::Nop, Precision::Auto] {
+            let name = format!("{model:?}, {banks} banks, {precision:?}");
+            let (mut reference, mut stepped) = pair(|builder| {
+                builder.set_model(model);
+                builder.plug_large_ram_expansion(banks);
+            });
+            stepped.set_precision(precision);
+            assert_eq!((stepped.ticks_forced_by(), stepped.precision_in_force()), (None, Precision::Nop), "{name}");
+            program_on_both([&mut reference, &mut stepped], &program);
+            compared(&name, &mut reference, &mut stepped, 1_200_000, precision == Precision::Auto);
+            assert!(shortcut_share(&stepped) > 0.99, "{name}: {}", shortcut_share(&stepped));
+            let used = reference.ram_banks().iter().filter(|bank| bank[0] == 0xc9).count();
+            assert!(used > banks.min(32), "{name}: {used} banks written");
+        }
+    }
+}
+
+/// The printer port's latch takes the bus as an output of the Z80 ends, and what is plugged there
+/// has its microseconds: neither needs the ticks. A program that writes any byte there at any
+/// time and looks at BUSY: the same program (which has read BUSY), the same sound (a
+/// Digiblaster), the same picture by an auto and the same printer as the ticks.
+#[test]
+fn a_device_on_the_printer_port_does_not_need_the_ticks() {
+    #[rustfmt::skip]
+    let mut program = vec![
+        0xf3, 0x31, 0x00, 0xbf,       // di: ld sp,&bf00
+        0x01, 0x8d, 0x7f, 0xed, 0x49, // mode 1, no ROM
+        0x21, 0x34, 0x12,             // ld hl,&1234
+    ];
+    let [low, high] = (0x8000 + program.len() as u16).to_le_bytes();
+    #[rustfmt::skip]
+    program.extend([
+        0x54, 0x5d, 0x29, 0x29, 0x19, 0x23,             // hl = 5 hl + 1: any value after any other
+        0x7c, 0x06, 0xef, 0xed, 0x79,                   // a byte
+        0x7d, 0xe6, 0x1f, 0x3c, 0x47, 0x10, 0xfe,       // djnz: 1 to 32 times
+        0x7c, 0xee, 0x80, 0x06, 0xef, 0xed, 0x79,       // /STROBE the other way
+        0x06, 0xf5, 0xed, 0x78,                         // in a,(&f5xx): BUSY
+        0x01, 0x20, 0x00, 0x09, 0x32, 0x34, 0xc0,       // ld (&c034),a
+        0xd3, 0xff,                                     // out (&ff),a: A12 as in A
+        0xc3, low, high,
+    ]);
+    type Plug = fn(&mut MotherboardBuilder);
+    let devices: [(&str, Plug); 3] = [
+        ("Digiblaster", |builder| { builder.plug_digiblaster(); }),
+        ("DMP2000", |builder| { builder.plug_dmp2000(); }),
+        ("DMP2000 in its real time", |builder| { builder.plug_dmp2000().set_dmp2000(0, true); }),
+    ];
+    for (device, plug) in devices {
+        for (model, precision) in [
+            (CpcModel::Cpc6128, Precision::Nop),
+            (CpcModel::Cpc6128, Precision::Auto),
+            (CpcModel::Cpc6128Plus, Precision::Auto),
+        ] {
+            let name = format!("{device}, {model:?}, {precision:?}");
+            let (mut reference, mut stepped) = pair(|builder| {
+                builder.set_model(model);
+                plug(builder);
+            });
+            stepped.set_precision(precision);
+            assert_eq!((stepped.ticks_forced_by(), stepped.precision_in_force()), (None, Precision::Nop), "{name}");
+            program_on_both([&mut reference, &mut stepped], &program);
+            let before = reference.device_states();
+            let heard = compared(&name, &mut reference, &mut stepped, 1_200_000, precision == Precision::Auto);
+            assert_eq!(heard, device == "Digiblaster", "{name}: something is heard");
+            assert!(shortcut_share(&stepped) > 0.99, "{name}: {}", shortcut_share(&stepped));
+            assert!(reference.device_states() != before, "{name}: the device was given something");
+            assert!(reference.device_states() == stepped.device_states(), "{name}: the device");
+        }
+    }
+}
+
+/// What a program of [`programs_of_a_card`] does, at random, with the card.
+#[cfg(all(
+    feature = "ext-albireo", feature = "ext-booster", feature = "ext-dandanator", feature = "ext-m4",
+    feature = "ext-multiface", feature = "ext-nova", feature = "ext-willy"
+))]
+mod cards {
+    use super::*;
+    use bemu::booster::{Booster, Model};
+    use bemu::ch376::Albireo;
+    use bemu::dandanator::Dandanator;
+    use bemu::m4::{M4Board, MemoryCard};
+    use bemu::multiface::Multiface2;
+    use bemu::nova::Nova;
+    use bemu::sound_cards::PlayCity;
+    use bemu::willy::{Opl3Lpt, OPL3_BASE};
+
+    enum Does {
+        /// OUT a byte: one of these, or any.
+        Out(u16, &'static [u8]),
+        /// IN, the byte kept on the screen.
+        In(u16),
+        /// LD A,(address), kept on the screen; the address with any low byte.
+        Read(u16),
+        /// Any byte to the address, with any low byte.
+        Write(u16),
+        /// These instructions, as they are.
+        Runs(&'static [u8]),
+    }
+    use Does::*;
+
+    /// A program at &8000 that does each of `does` many times, in any order, with any time
+    /// between two, the firmware's interrupts going on.
+    fn program(does: &[Does]) -> Vec<u8> {
+        let mut random = 0x2545_f491u32;
+        let mut any = |among: usize| {
+            random ^= random << 13;
+            random ^= random >> 17;
+            random ^= random << 5;
+            (random >> 8) as usize % among
+        };
+        #[rustfmt::skip]
+        let mut code = vec![
+            0x31, 0x00, 0xbf, // ld sp,&bf00
+            // the CURSOR of the CRTC on a line of the screen, a few characters wide of it
+            0x01, 0x0e, 0xbc, 0xed, 0x49, 0x01, 0x30, 0xbd, 0xed, 0x49,
+            0x01, 0x0f, 0xbc, 0xed, 0x49, 0x01, 0x80, 0xbd, 0xed, 0x49,
+            0x01, 0x0a, 0xbc, 0xed, 0x49, 0x01, 0x02, 0xbd, 0xed, 0x49,
+            0x01, 0x0b, 0xbc, 0xed, 0x49, 0x01, 0x05, 0xbd, 0xed, 0x49,
+            0xfb, // ei
+        ];
+        for at in 0..700usize {
+            let shown = 0xc000 + (at as u16 * 41 & 0x3fff);
+            let kept = [0x32, shown as u8, (shown >> 8) as u8];
+            match does[any(does.len())] {
+                Out(port, among) => {
+                    let byte = if among.is_empty() { any(256) as u8 } else { among[any(among.len())] };
+                    code.extend([0x01, port as u8, (port >> 8) as u8, 0x3e, byte, 0xed, 0x79]);
+                }
+                In(port) => {
+                    code.extend([0x01, port as u8, (port >> 8) as u8, 0xed, 0x78]);
+                    code.extend(kept);
+                }
+                Read(address) => {
+                    code.extend([0x3a, any(256) as u8, (address >> 8) as u8]);
+                    code.extend(kept);
+                }
+                Write(address) => {
+                    code.extend([0x3e, any(256) as u8, 0x32, any(256) as u8, (address >> 8) as u8]);
+                }
+                Runs(instructions) => code.extend(instructions),
+            }
+            match any(4) {
+                0 => code.extend([0x06, 1 + any(60) as u8, 0x10, 0xfe]), // djnz
+                1 => code.extend([0xb7, 0xed, 0x4a, 0xe5, 0xe1]),        // adc hl,bc: push hl: pop hl
+                2 => code.extend([0x34, 0x35, 0x23]),                    // inc (hl): dec (hl): inc hl
+                _ => {}
+            }
+        }
+        code.extend([0xc3, 0x00, 0x80]);
+        assert!(code.len() < 0x3000);
+        code
+    }
+
+    /// The cards of the expansion port say when they need the whole ticks: the rest of the time
+    /// goes by the short cuts. A program that uses the card at random runs the same, is heard
+    /// the same, leaves the card the same and, by an auto, is shown the same as on the ticks.
+    #[test]
+    fn a_card_does_not_need_the_ticks_while_it_rests() {
+        type Plug = fn(&mut Motherboard);
+        let playcity: Plug = |machine| machine.plug_expansion(Box::new(PlayCity::default()));
+        let m4: Plug = |machine| {
+            machine.plug_expansion(Box::new(M4Board::with_bundled_rom_in_memory(MemoryCard::new()).unwrap()));
+        };
+        // (the least share of the T-states that is off the ticks)
+        let cards: Vec<(&str, Plug, f64, Vec<Does>)> = vec![
+            ("a PlayCity used for its AYs", playcity, 0.7, vec![
+                Out(0xf984, &[0, 1, 2, 3, 6, 7, 8, 9, 11, 13]), Out(0xf884, &[]),
+                Out(0xf988, &[0, 1, 2, 3, 6, 7, 8, 9, 11, 13]), Out(0xf888, &[]),
+                // channel 0: a counter or a timer without interrupts, or stopped
+                Runs(&[0x01, 0x80, 0xf8, 0x3e, 0x47, 0xed, 0x79, 0x3e, 0x03, 0xed, 0x79]),
+                Runs(&[0x01, 0x80, 0xf8, 0x3e, 0x07, 0xed, 0x79, 0x3e, 0x01, 0xed, 0x79]),
+                Out(0xf880, &[0x03]), In(0xf880),
+            ]),
+            ("a PlayCity and its interrupts", playcity, 0.0, vec![
+                Out(0xf880, &[]), Out(0xf882, &[]), Out(0xf883, &[]), Out(0xf881, &[0x03]),
+                Out(0xf884, &[]), In(0xf880), In(0xf882), In(0xf883), Out(0xf8ff, &[0]),
+                Runs(&[0xcd, 0x00, 0xb0]), // (a RETI at &b000)
+            ]),
+            ("a PlayCity and its NMI", playcity, 0.0, vec![
+                // channel 1: counts the CURSOR
+                Runs(&[0x01, 0x81, 0xf8, 0x3e, 0x47, 0xed, 0x79, 0x3e, 0x02, 0xed, 0x79]),
+                Out(0xf881, &[0x03]), In(0xf881),
+            ]),
+            ("an M4", m4, 0.4, vec![
+                Out(0xdf00, &[0, 6, 7]), Out(0x7f00, &[0x81, 0x89, 0x8c, 0x84]), Read(0xc000), Read(0xe800),
+                Write(0xc100), Out(0xfe00, &[]), Runs(&[0xcd, 0x00, 0xb0]),
+            ]),
+            ("an M4 and a PlayCity", |machine| {
+                machine.plug_expansion(Box::new(PlayCity::default()));
+                machine.plug_expansion(Box::new(M4Board::with_bundled_rom_in_memory(MemoryCard::new()).unwrap()));
+            }, 0.7, vec![Out(0xf884, &[]), Out(0xf984, &[7, 8, 0, 1]), Out(0xdf00, &[0, 7]), Read(0xc000)]),
+            ("an Albireo", |machine| machine.plug_expansion(Box::new(Albireo::new(None))), 0.7, vec![
+                Out(0xfe81, &[0x01, 0x06, 0x0a, 0x0b, 0x15, 0x22, 0x27]), Out(0xfe80, &[]), In(0xfe80), In(0xfe81),
+            ]),
+            ("a Booster", |machine| machine.plug_expansion(Box::new(Booster::new(Model::BoosterPlus))), 0.7, vec![
+                Out(0xff02, &[]), Out(0xff03, &[]), Out(0xff04, &[]), Out(0xff05, &[]), Out(0xff08, &[]),
+                Out(0xff0f, &[]), Out(0xff21, &[]), Out(0xff22, &[]), In(0xff05), In(0xff06), In(0xff11),
+                In(0xff23), In(0xff24),
+            ]),
+            ("a Kempston mouse", |machine| {
+                machine.plug_expansion(Box::new(bemu::mice::KempstonMouse::default()));
+            }, 0.7, vec![In(0xfbee), In(0xfbef), In(0xfaef)]),
+            ("a Nova", |machine| machine.plug_expansion(Box::new(Nova::new(None).unwrap())), 0.3, vec![
+                Out(0xfe82, &[0x48, 0x49, 0x4b, 0x40, 0x00]), Read(0x4000), Write(0x4100), Read(0x5000), Write(0x5000),
+            ]),
+            ("a Multiface II", |machine| {
+                machine.plug_expansion(Box::new(Multiface2::with_bundled_rom()));
+            }, 0.7, vec![
+                // paged in with the interrupts off, its RAM written and read, paged out
+                Runs(&[0xf3, 0x01, 0xe8, 0xfe, 0xed, 0x49, 0x3e, 0x5a, 0x32, 0x00, 0x21, 0x3a, 0x00, 0x21,
+                    0x32, 0x20, 0xc0, 0x3a, 0x00, 0x00, 0x32, 0x21, 0xc0, 0x01, 0xea, 0xfe, 0xed, 0x49, 0xfb]),
+                Write(0x2100), Read(0x2100),
+            ]),
+            ("an OPL3LPT", |machine| machine.plug_expansion(Box::new(Opl3Lpt::new(OPL3_BASE))), 0.7, vec![
+                // a tone, its registers in any order (&febc the register, &febd its value)
+                Runs(&[0x01, 0xbc, 0xfe, 0x3e, 0x20, 0xed, 0x79, 0x0c, 0x3e, 0x01, 0xed, 0x79]),
+                Runs(&[0x01, 0xbc, 0xfe, 0x3e, 0x40, 0xed, 0x79, 0x0c, 0x3e, 0x10, 0xed, 0x79]),
+                Runs(&[0x01, 0xbc, 0xfe, 0x3e, 0x60, 0xed, 0x79, 0x0c, 0x3e, 0xf0, 0xed, 0x79]),
+                Runs(&[0x01, 0xbc, 0xfe, 0x3e, 0x80, 0xed, 0x79, 0x0c, 0x3e, 0x77, 0xed, 0x79]),
+                Runs(&[0x01, 0xbc, 0xfe, 0x3e, 0xa0, 0xed, 0x79, 0x0c, 0x3e, 0x98, 0xed, 0x79]),
+                Runs(&[0x01, 0xbc, 0xfe, 0x3e, 0x23, 0xed, 0x79, 0x0c, 0x3e, 0x01, 0xed, 0x79]),
+                Runs(&[0x01, 0xbc, 0xfe, 0x3e, 0x63, 0xed, 0x79, 0x0c, 0x3e, 0xf0, 0xed, 0x79]),
+                Runs(&[0x01, 0xbc, 0xfe, 0x3e, 0x83, 0xed, 0x79, 0x0c, 0x3e, 0x77, 0xed, 0x79]),
+                Runs(&[0x01, 0xbc, 0xfe, 0x3e, 0xb0, 0xed, 0x79, 0x0c, 0x3e, 0x31, 0xed, 0x79]),
+                Runs(&[0x01, 0xbc, 0xfe, 0x3e, 0xb0, 0xed, 0x79, 0x0c, 0x3e, 0x11, 0xed, 0x79]),
+            ]),
+            // (which looks at every opcode fetched: on whole ticks, always)
+            ("a Dandanator", |machine| machine.plug_expansion(Box::new(Dandanator::new(&[]))), 0.0, vec![
+                Runs(&[0xfd, 0xfd, 0x70, 0x00]), Runs(&[0xfd, 0xfd, 0x71, 0x00]), Read(0x4000), Write(0x4000),
+            ]),
+        ];
+        for (card, plug, quiet, does) in cards {
+            let mut code = program(&does);
+            code.resize(0x3000, 0);
+            code.extend([0xed, 0x4d]); // (the RETI)
+            for (model, precision) in [
+                (CpcModel::Cpc6128, Precision::Auto),
+                (CpcModel::Cpc6128Plus, Precision::Auto),
+            ] {
+                let name = format!("{card}, {model:?}, {precision:?}");
+                let (mut reference, mut stepped) = pair(|builder| {
+                    builder.set_model(model);
+                });
+                stepped.set_precision(precision);
+                for machine in [&mut reference, &mut stepped] {
+                    plug(machine);
+                }
+                // (a clock starts from the host's: the same for both; not the OPL3LPT's state, whose
+                // chip's crate counts below 0 on the registers it does not have, a panic here)
+                let mut states = reference.device_states().0;
+                states.retain(|(code, _)| code != b"OPL3");
+                let states: Vec<_> = states.iter().map(|(code, bytes)| (*code, &bytes[..])).collect();
+                stepped.restore_device_states(&states).unwrap();
+                assert_eq!((stepped.ticks_forced_by(), stepped.precision_in_force()), (None, Precision::Nop), "{name}");
+                program_on_both([&mut reference, &mut stepped], &code);
+                let before = reference.device_states();
+                let from = (stepped.quiet_quarters_run(), stepped.t_state_counter().value());
+                compared(&name, &mut reference, &mut stepped, 800_000, precision == Precision::Auto);
+                let share = (stepped.quiet_quarters_run() - from.0) as f64
+                    / (stepped.t_state_counter().value() - from.1) as f64;
+                eprintln!("{name}: {share:.3} of the T-states off the ticks");
+                assert!(share >= quiet, "{name}: {share}");
+                // (the program is still at it: it has not run away)
+                let pc = reference.cpu().pc();
+                assert!((0x8000..0xb002).contains(&pc) || reference.sp() < 0xbf00, "{name}: &{pc:04X}");
+                assert!(share < 0.999, "{name}: the card is used");
+                assert!(reference.device_states().0 == stepped.device_states().0, "{name}: the card");
+                assert!(
+                    reference.device_states().0 != before.0 || card == "a Kempston mouse",
+                    "{name}: the card was given something"
+                );
+            }
+        }
+    }
 }
 
 /// The 6128 a CRTC is found in: a 6128 Plus for the CRTC 3 of its ASIC.

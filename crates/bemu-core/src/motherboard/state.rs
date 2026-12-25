@@ -207,6 +207,8 @@ impl<V: VideoChips> Board<V> {
             ("ppi", postcard::to_allocvec(&self.ppi).expect("encodes")),
             ("rom_selector", postcard::to_allocvec(&self.rom_selector).expect("encodes")),
             ("large_ram_expansion", postcard::to_allocvec(&self.large_ram_expansion).expect("encodes")),
+            ("expansion_port", postcard::to_allocvec(&self.expansion_port).expect("encodes")),
+            ("printer_port", postcard::to_allocvec(&self.printer_port).expect("encodes")),
             ("fdc", postcard::to_allocvec(&self.fdc).expect("encodes")),
             ("io_write_serviced", postcard::to_allocvec(&self.io_write_serviced).expect("encodes")),
             ("us", postcard::to_allocvec(&self.us).expect("encodes")),

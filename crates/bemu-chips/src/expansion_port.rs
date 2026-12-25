@@ -32,6 +32,7 @@
 use std::any::Any;
 
 use bemu_base::chip::{Chip, PinsBuffer};
+use bemu_base::shortcut::Shortcuts;
 use crate::psg::Psg;
 
 #[allow(non_camel_case_types)]
@@ -211,6 +212,18 @@ pub fn decode_state<T: serde::de::DeserializeOwned>(state: &[u8]) -> Result<T, S
     postcard::from_bytes(state).map_err(|e| format!("a damaged device state: {e}"))
 }
 
+/// What a card that rests ([`ExpansionDevice::shortcut_rests`]) is told, in one go, of the ticks
+/// it was not clocked on.
+#[derive(Clone, Copy, Debug)]
+pub struct Rested {
+    /// Ticks (16 MHz).
+    pub ticks: u32,
+    /// The rises of CLK4 in them (and as many falls: it is low on the last of them).
+    pub clocks: u32,
+    /// The CRTC's CURSOR on the last of them.
+    pub cursor: bool,
+}
+
 /// A card plugged on the expansion port.
 pub trait ExpansionDevice: Any {
     /// The machine runs again what it ran (`true`, see bemu-rewind): what the device does to
@@ -225,6 +238,24 @@ pub trait ExpansionDevice: Any {
     /// One tick (16 MHz): the card sees the port's pins (their levels of the previous tick too,
     /// for the edges) and pulls or drives the lines it drives.
     fn tick(&mut self, port: &mut ExpansionPort);
+
+    /// Whether the card has nothing to do until the Z80's next I/O cycle or interrupt
+    /// acknowledge but let the time go: whatever memory cycles the Z80 does till then
+    /// (`upper_rom`: with the upper ROM paged in), it pulls no line, drives no data and looks at
+    /// nothing. The board then does not clock it, and tells it of the time that went
+    /// ([`Self::shortcut_rested`]). A card that never says so is clocked on every tick.
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    fn shortcut_rests(&self, _permit: Shortcuts, _upper_rom: bool) -> bool {
+        false
+    }
+
+    /// The time a card that rests was not clocked: it is then as [`Self::tick`] on each of
+    /// these ticks would have left it. (At least once a microsecond, before its
+    /// [`Self::sound`] is read.)
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    fn shortcut_rested(&mut self, _permit: Shortcuts, _time: Rested) {}
 
     /// The CPC's /RESET.
     fn reset(&mut self) {}
@@ -290,6 +321,9 @@ pub struct ExpansionPort {
     /// See [`ExpansionPort::interrupt_is_late`].
     #[serde(default)]
     int_late: bool,
+    /// See [`ExpansionPort::interrupt_delay_ticks`]: the cards plugged say it, not a state.
+    #[serde(skip)]
+    int_delay: u8,
     /// The cards keep their own state ([`DeviceState`]), not the port.
     #[serde(skip)]
     devices: Vec<Box<dyn ExpansionDevice>>,
@@ -303,6 +337,7 @@ impl Default for ExpansionPort {
             data_driven: false,
             int_pulled_ticks: 0,
             int_late: false,
+            int_delay: 0,
             devices: Vec::new(),
         }
     }
@@ -377,11 +412,13 @@ impl ExpansionPort {
     /// Takes the state of `saved`, keeping the cards (they restore their own state).
     pub fn restore(&mut self, mut saved: ExpansionPort) {
         saved.devices = std::mem::take(&mut self.devices);
+        saved.int_delay = self.int_delay;
         *self = saved;
     }
 
     pub fn plug(&mut self, device: Box<dyn ExpansionDevice>) {
         self.devices.push(device);
+        self.load_interrupt_wire();
     }
 
     pub fn is_empty(&self) -> bool {
@@ -390,12 +427,43 @@ impl ExpansionPort {
 
     /// How much later the cards plugged make the Z80 see INT (see
     /// [`ExpansionDevice::delays_interrupt`]).
+    #[inline]
     pub fn interrupt_delay_ticks(&self) -> u8 {
-        if self.devices.iter().any(|d| d.delays_interrupt()) {
-            LOADED_INTERRUPT_DELAY_TICKS
-        } else {
-            0
+        self.int_delay
+    }
+
+    /// The cards plugged changed: their load on the INT wire.
+    fn load_interrupt_wire(&mut self) {
+        let loaded = self.devices.iter().any(|d| d.delays_interrupt());
+        self.int_delay = if loaded { LOADED_INTERRUPT_DELAY_TICKS } else { 0 };
+    }
+
+    /// Whether every card rests ([`ExpansionDevice::shortcut_rests`]), with every line a card
+    /// drives let go.
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    pub fn shortcut_rests(&self, permit: Shortcuts, upper_rom: bool) -> bool {
+        self.pins.1 & !CPC_LINES == CARD_LINES_IDLE
+            && !self.data_driven
+            && self.devices.iter().all(|device| device.shortcut_rests(permit, upper_rom))
+    }
+
+    /// The time the cards rested, for each ([`ExpansionDevice::shortcut_rested`]).
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    pub fn shortcut_rested(&mut self, permit: Shortcuts, time: Rested) {
+        for device in &mut self.devices {
+            device.shortcut_rested(permit, time);
         }
+    }
+
+    /// The pins on the last tick of a rest are set: those of the tick before it, which only had
+    /// another CURSOR (`cursor_before`).
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    pub fn shortcut_pins_rested(&mut self, _permit: Shortcuts, cursor_before: bool) {
+        let cursor = ExpansionPin::CURSOR as u64;
+        self.pins.0 = (self.pins.1 & !cursor) | if cursor_before { cursor } else { 0 };
     }
 
     /// The INT wire between the Gate Array and the Z80, once a tick: `pulled` is the Gate
@@ -432,7 +500,9 @@ impl ExpansionPort {
             .devices
             .iter()
             .position(|device| device.as_any().is::<T>())?;
-        Some(self.devices.remove(index))
+        let device = self.devices.remove(index);
+        self.load_interrupt_wire();
+        Some(device)
     }
 
     /// A card follows the mouse's moves.

@@ -75,7 +75,7 @@ slower.
   | `model` | `'464'`, `'664'`, `'6128'`, or a CPC+: `'464plus'`, `'6128plus'`, `'gx4000'` | `'6128'` |
   | `crtc` | `0` to `4` (`1` is a 1A), `'1A'` or `'1B'` | `0` |
   | `gateArray` | `'40007'`, `'40008'`, `'40010'` | `'40010'` |
-  | `precision` | how finely the machine is stepped: `'ga'` (16 MHz: every tick of the Gate Array, the reference), `'nop'` (4 MHz: on the Z80's clock, by short cuts; the same program about three times faster, with a picture that may differ where something moves inside a character of the CRTC) or `'auto'` (as `'ga'`; as `'nop'` above real time and while the page does not keep up). Not part of the machine's state: `setPrecision()` changes it while the machine runs. Something plugged that needs every tick (a card on the expansion port, a 4 MB RAM, a printer, a mouse or a light gun) keeps the machine at 16 MHz | `'auto'` |
+  | `precision` | how finely the machine is stepped: `'ga'` (16 MHz: every tick of the Gate Array, the reference), `'nop'` (4 MHz: on the Z80's clock, by short cuts; the same program about three times faster, with a picture that may differ where something moves inside a character of the CRTC) or `'auto'` (as `'ga'`; as `'nop'` above real time and while the page does not keep up). Not part of the machine's state: `setPrecision()` changes it while the machine runs. A mouse or a light gun on the joystick port keeps the machine at 16 MHz | `'auto'` |
   | `ramKb` | `64`, `128`, … `576` (standard extra banks), or `4160` (a 4 MB expansion) | the model's |
   | `discInterface` | `true` / `false` | the model's |
   | `driveA`, `driveB` | `'3'` (a CPC's own drive: one head, a double-sided disc turned by hand), `'3.5'` (double sided, the FDC chooses the side: every disc image reads) or `'gotek'` | `'3.5'` |
@@ -157,7 +157,7 @@ have the focus, to the CPC otherwise.
 | `api(method, path, query, body)` | bemu's debug API, as the desktop's `--debug-server` serves it and answered by the same code (`api('GET', '/api/ping')`, `api('POST', '/api/config', '', '{"paused":true}')`): `{ status, contentType, body, headers }`, `body` a `Uint8Array`; the query as in a URL, the body a string or bytes. The routes are documented by a desktop bemu at `/api/doc`; `POST /api/media` takes a snapshot, a disc, a tape or a CPC+ cartridge (`.cpr`) by its content |
 | `debugEvents()` | the debug events since the last call, each as `/api/events` streams it (`event: NAME\ndata: JSON\n\n`); the first call subscribes, from then on the debugger watches every instruction. cpclib's debugger uses both to debug a page in a VS Code tab |
 | `addFile(name, source)` | a file a CSL script names (`disk_insert`, `tape_insert`, `snapshot_load`, `csl_load`) |
-| `runCsl(script, { files })` | play a CSL script live, see below |
+| `runCsl(script, { files, screenshots })` | play a CSL script live, see below |
 | `stopCsl()` | stop the script; its machine goes on |
 | `typeText(text)` | type `text` on the CPC's keyboard (`\n` is RETURN), a paste; not while a script plays |
 | `screenshot()` | the last frame as a PNG file (`Uint8Array`, the raw 768×272 picture), or `undefined` |
@@ -183,8 +183,8 @@ have the focus, to the CPC otherwise.
 - `refreshesPerFrame`: then how many refreshes show a CPC frame (1 at 50 Hz, 2 at 100 Hz…), else `0`.
 - `speed`: `1`, another factor, or `Infinity` (full speed).
 - `precision`: how the machine is stepped now: `'ga'`, `'nop'`, `'auto'`, `'auto, too slow'` (the
-  page does not keep up: `'auto'` runs as `'nop'`), or `'ga (card)'`, `'ga (RAM)'`, `'ga (printer)'`,
-  `'ga (device)'` where something plugged keeps the machine at 16 MHz whatever was asked.
+  page does not keep up: `'auto'` runs as `'nop'`), or `'ga (device)'` and its
+  like where something plugged keeps the machine at 16 MHz whatever was asked.
 - `muted`.
 - `tape`: `{ position, duration, playing }` (seconds), or `undefined` without a tape.
 
@@ -235,7 +235,7 @@ identifies the diagnostic protocol, not the precise build of every asset.
 
 ### CSL scripts
 
-`runCsl(script, { files })` plays a script live on a machine of its own.
+`runCsl(script, { files, screenshots })` plays a script live on a machine of its own.
 - **`script`**: the script's text (several lines), a URL, or a `File`/`Blob`/bytes.
 - **`files`**: maps the names the script uses to their sources. Files can also be given
   beforehand with `addFile`.
@@ -249,7 +249,9 @@ identifies the diagnostic protocol, not the precise build of every asset.
 - **Keyboard:** while the script plays, the keyboard is the script's. Afterwards the machine stays
   as the script left it.
 - **Screenshots** are named as the desktop's `bemu` names them (`BEMU_<crtc>_<code>.png`
-  for SSM codes).
+  for SSM codes). With `screenshots: false` none is taken, and a computer that does not keep up
+  may leave out the picture of some frames (see "A machine too slow"); by default it never does
+  while a script plays.
 
 ```js
 emu.on('screenshot', ({ name, png }) => upload(name, png));
@@ -268,7 +270,7 @@ await emu.runCsl('https://example.org/SHAKER-A-0.CSL', { files: { 'shaker27.dsk'
 Above real time, the frames nobody will see run without any picture (the Gate Array makes no
 pixels), about a third faster than shown ones; only the last frame of each refresh is made and
 shown. The machine runs exactly the same either way. A CSL script keeps all its pictures, since
-its screenshots need them.
+its screenshots need them, unless it was started with `screenshots: false`.
 
 At any speed but `1` the sound is dropped: it would play late or at the wrong pitch. The
 'stats' event tells how fast it actually runs.

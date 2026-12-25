@@ -33,7 +33,8 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 
-use bemu_chips::expansion_port::{ExpansionDevice, ExpansionPort};
+use bemu_base::shortcut::Shortcuts;
+use bemu_chips::expansion_port::{ExpansionDevice, ExpansionPort, Rested};
 
 /// The AVR's crystal.
 pub(crate) const CLOCK_HZ: u64 = 11_059_200;
@@ -907,6 +908,20 @@ impl bemu_chips::expansion_port::DeviceState for Booster {
 
 impl ExpansionDevice for Booster {
     bemu_chips::device_state_hooks!();
+
+    /// It only answers its registers, and dates what they do.
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    fn shortcut_rests(&self, _permit: Shortcuts, _upper_rom: bool) -> bool {
+        true
+    }
+
+    /// Its clock.
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    fn shortcut_rested(&mut self, _permit: Shortcuts, time: Rested) {
+        self.now += u64::from(time.ticks);
+    }
 
     fn tick(&mut self, port: &mut ExpansionPort) {
         self.now += 1;

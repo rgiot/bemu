@@ -15,7 +15,8 @@ use std::any::Any;
 use std::path::PathBuf;
 
 use bemu_base::chip::Chip;
-use bemu_chips::expansion_port::{ExpansionDevice, ExpansionPin, ExpansionPort};
+use bemu_base::shortcut::Shortcuts;
+use bemu_chips::expansion_port::{ExpansionDevice, ExpansionPin, ExpansionPort, Rested};
 
 const PAGE: usize = 0x2000;
 const SIZE: usize = 4 * PAGE;
@@ -245,6 +246,20 @@ impl bemu_chips::expansion_port::DeviceState for Nova {
 
 impl ExpansionDevice for Nova {
     bemu_chips::device_state_hooks!();
+
+    /// With none of its pages in the memory, it only looks for the output that maps one.
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    fn shortcut_rests(&self, _permit: Shortcuts, _upper_rom: bool) -> bool {
+        !(8..=0xb).contains(&(self.mapping & 0x0f))
+    }
+
+    /// Its clock.
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    fn shortcut_rested(&mut self, _permit: Shortcuts, time: Rested) {
+        self.clock.ticks += u64::from(time.ticks);
+    }
 
     fn tick(&mut self, port: &mut ExpansionPort) {
         self.clock.ticks += 1;

@@ -628,6 +628,18 @@ pub fn start_script(runner: &mut CslRunner, machine: &mut Motherboard) {
         .take_audio_output_from(machine.psg_mut());
 }
 
+/// Play `runner`'s script for a frame's time without any picture, as [`run_unseen`] does for a
+/// machine without a script; with it where the picture is needed ([`CslRunner::can_run_unseen`]).
+pub fn play_unseen(runner: &mut CslRunner) -> ScriptStep {
+    if !runner.can_run_unseen() {
+        return play_frame(runner);
+    }
+    runner.set_unseen(true);
+    let step = play_frame(runner);
+    runner.set_unseen(false);
+    step
+}
+
 /// The machine of a script that ended (or was stopped): it goes on as the frontend's, the
 /// sound with it.
 pub fn end_script(runner: &mut CslRunner) -> Motherboard {
@@ -637,6 +649,44 @@ pub fn end_script(runner: &mut CslRunner) -> Motherboard {
 #[cfg(all(test, feature = "rewind"))]
 mod test {
     use super::*;
+
+    /// A script played with the picture of one frame in three, as a host that is late does: the
+    /// same machine at its end. Only a script without its screenshots leaves pictures out.
+    #[test]
+    fn a_script_without_screenshots_runs_the_same_without_its_pictures() {
+        let text = "csl_version 1.4\nreset\nwait 1500000\nkey_output 'MODE 0\\(RET)'\nscreenshot\nwait 300000\n";
+        // (the machine at the end, the frames shown, the screenshots reported)
+        let play = |screenshots: bool, late: bool| {
+            let mut runner = CslRunner::new(std::env::temp_dir().join("bemu_unseen_script"));
+            if !screenshots {
+                runner.take_no_screenshots();
+            }
+            runner.start_text(text, ".").unwrap();
+            let mut shown = 0;
+            for frame in 0.. {
+                let step = if late && frame % 3 != 0 { play_unseen(&mut runner) } else { play_frame(&mut runner) };
+                match step {
+                    ScriptStep::Frame => shown += 1,
+                    ScriptStep::Running => {}
+                    ScriptStep::Done(report) => {
+                        let taken = report.unwrap().screenshots.len();
+                        let machine = runner.motherboard();
+                        return ((machine.t_state_counter().value(), machine.state_hash()), shown, taken);
+                    }
+                }
+            }
+            unreachable!()
+        };
+        let (seen, every, taken) = play(false, false);
+        assert_eq!(taken, 0);
+        let (late, some, _) = play(false, true);
+        assert_eq!(late, seen, "the same machine");
+        assert!(some < every / 2, "{some} pictures of {every}");
+        // (its screenshot needs the pictures: none left out)
+        let (with_shots, all, taken) = play(true, true);
+        assert_eq!((with_shots, taken), (seen, 1));
+        assert!(all + 1 >= every, "{all} pictures of {every}");
+    }
 
     /// The window's way: frames run through the debugger keep the past; a step back made on
     /// the monitor lands on the start of the instruction before, paused, its history trimmed.

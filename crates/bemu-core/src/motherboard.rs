@@ -9,7 +9,7 @@ use bemu_chips::crtc::*;
 use bemu_chips::z80::DisassembledInstruction;
 use bemu_chips::expansion::{LargeRamExpansion, LargeRamExpansionPin, RamBankExpansion};
 use bemu_chips::expansion_port::{
-    ExpansionDevice, ExpansionPin, ExpansionPort, PrinterDevice, PrinterPin, PrinterPort,
+    ExpansionDevice, ExpansionPin, ExpansionPort, PrinterDevice, PrinterPin, PrinterPort, Rested,
 };
 use bemu_chips::fdc::{Fdc, FdcDrive, FdcPin};
 use bemu_chips::ga::*;
@@ -1106,19 +1106,28 @@ impl<V: VideoChips> Board<V> {
     }
 
     /// The CPC's side of the expansion port's pins this tick, and the cards' answer.
-    fn tick_expansion_port(&mut self) {
-        if self.expansion_port.is_none() {
-            return;
-        }
-        // the Gate Array's /ROMEN and /RAMRD: a memory read, from a ROM or from the RAM
-        let (romen, ramrd) = self.video.ga_memory_pins(OnTheTicks);
+    fn tick_expansion_port<S: Stepping>(&mut self, stepping: S) {
         let cursor = self.video.crtc().get_pin(CrtcPin::CURSOR);
+        if let Some(port) = self.expansion_port.as_deref_mut() {
+            port.save_pins_state();
+        }
+        self.wires_to_expansion_port(stepping, cursor);
+        if let Some(port) = self.expansion_port.as_deref_mut() {
+            port.tick();
+            // /NMI: the CPU latches its falling edge
+            self.cpu.set_nmi_line(port.get_pin(ExpansionPin::Neg_NMI));
+        }
+    }
+
+    /// The CPC's side of the expansion port's pins, as the chips have theirs.
+    pub(super) fn wires_to_expansion_port<S: Stepping>(&mut self, stepping: S, cursor: bool) {
+        // the Gate Array's /ROMEN and /RAMRD: a memory read, from a ROM or from the RAM
+        let (romen, ramrd) = self.video.ga_memory_pins(stepping);
         let Some(port) = self.expansion_port.as_deref_mut() else {
             return;
         };
         let cpu = &self.cpu;
         let address = cpu.get_address_from_pins();
-        port.save_pins_state();
         port.set_byte_on_pins(ExpansionPin::A0, address as u8);
         port.set_byte_on_pins(ExpansionPin::A8, (address >> 8) as u8);
         port.set_byte_on_pins(ExpansionPin::D0, cpu.get_data_from_pins());
@@ -1139,9 +1148,6 @@ impl<V: VideoChips> Board<V> {
         // the Gate Array's /ROMEN and /RAMRD, the CRTC's CURSOR
         bemu_base::set_pins!(port, ExpansionPin;
             Neg_ROMEN => romen, Neg_RAMRD => ramrd, CURSOR => cursor);
-        port.tick();
-        // /NMI: the CPU latches its falling edge
-        self.cpu.set_nmi_line(port.get_pin(ExpansionPin::Neg_NMI));
     }
 
     /// The cards' sound for the coming microsecond.
@@ -1370,10 +1376,11 @@ impl<V: VideoChips> Board<V> {
         }
         let stepped = S::SHORTCUTS;
 
-        // (the stepper runs no board with a card: see `shortcut_permit`)
-        debug_assert!(!stepped || self.expansion_port.is_none());
-        if !stepped && self.expansion_port.is_some() {
-            self.tick_expansion_port();
+        // (the stepper may have given the cards this tick: see `quarter::Lazy`)
+        if self.expansion_port.is_some()
+            && !stepping.shortcuts().is_some_and(|permit| self.shortcut_lazy.shortcut_cards_done(permit))
+        {
+            self.tick_expansion_port(stepping);
         }
         // the CPC+'s ASIC does the write to its register page it took from the Z80's pins
         self.video.asic_clock();
@@ -1463,14 +1470,7 @@ impl<V: VideoChips> Board<V> {
             Some(permit) => self.shortcut_sync_psg_when_due(permit, io_cycle),
             None => self.sync_psg(OnTheTicks),
         }
-        if let Some(printer) = &mut self.printer_port {
-            // the 74LS273 on the Z80's data bus, clocked by /IORQ, /WR and A12 ORed
-            let cpu = &self.cpu;
-            printer.set_byte_on_pins(PrinterPin::BUS_D0, cpu.get_data_from_pins());
-            let clk = cpu.get_pin(Z80Pin::Neg_IORQ) || cpu.get_pin(Z80Pin::Neg_WR) || cpu.get_pin(Z80Pin::A12);
-            printer.set_pin(PrinterPin::CLK, clk);
-            printer.tick();
-        }
+        self.printer_latch();
         self.video.watch_z80_acknowledge(stepping, &self.cpu);
         if self.ram_banking {
             self.pal.tick();
@@ -1528,10 +1528,8 @@ impl<V: VideoChips> Board<V> {
         self.clock_gate_array(stepping, !stepped || AT == 0 || AT == 2, last);
 
         // the INT wire, loaded by the cards: the Z80 sees the Gate Array pull it later
-        if !stepped {
-            if let Some(port) = &mut self.expansion_port {
-                port.interrupt_wire(!self.video.ga_int_n(OnTheTicks));
-            }
+        if let Some(port) = &mut self.expansion_port {
+            port.interrupt_wire(!self.video.ga_int_n(stepping));
         }
 
         // make the synchro between the pins of the various chips
@@ -1544,6 +1542,19 @@ impl<V: VideoChips> Board<V> {
         }
 
         ga_output
+    }
+
+    /// The printer port's latch, if a device is plugged there: the 74LS273 on the Z80's data
+    /// bus, clocked by /IORQ, /WR and A12 ORed.
+    #[inline(always)]
+    pub(super) fn printer_latch(&mut self) {
+        if let Some(printer) = &mut self.printer_port {
+            let cpu = &self.cpu;
+            printer.set_byte_on_pins(PrinterPin::BUS_D0, cpu.get_data_from_pins());
+            let clk = cpu.get_pin(Z80Pin::Neg_IORQ) || cpu.get_pin(Z80Pin::Neg_WR) || cpu.get_pin(Z80Pin::A12);
+            printer.set_pin(PrinterPin::CLK, clk);
+            printer.tick();
+        }
     }
 
     /// A T-state of the Z80, counted.
@@ -2432,10 +2443,6 @@ impl<V: VideoChips> Board<V> {
     pub(super) fn wires_from_cpu(&mut self) {
         {
             // (the PAL keeps what it read of its pins itself: see `Pal::execute_tick`)
-            if let Some(expansion) = &mut self.large_ram_expansion {
-                expansion.save_pins_state();
-            }
-
             let neg_iowr = self.cpu.get_pin(Z80Pin::Neg_WR) || self.cpu.get_pin(Z80Pin::Neg_IORQ);
             let neg_iord = self.cpu.get_pin(Z80Pin::Neg_RD) || self.cpu.get_pin(Z80Pin::Neg_IORQ);
 
@@ -2563,6 +2570,8 @@ impl<V: VideoChips> Board<V> {
                     ],
                 );
                 expansion.set_pin(LargeRamExpansionPin::IOWR, !neg_iowr);
+                // (the card looks at levels only: what its pins had before is nothing to it)
+                expansion.save_pins_state();
             }
 
             // CPU to rom selection

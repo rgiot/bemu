@@ -193,7 +193,7 @@ emu.start();</code></pre>
       <label class="block">Speed
         <select name="speed"><option value="0.5">half</option><option value="1" selected>real time</option><option value="2">2×</option><option value="max">full</option></select></label>
       <label class="block">Emulation
-        <select name="precision"><option value="ga" selected>16 MHz: every Gate Array tick</option><option value="auto">auto: 4 MHz, 16 where the picture needs it</option><option value="nop">4 MHz: the Z80's clock (faster)</option></select></label>
+        <select name="precision"><option value="auto" selected>auto: 4 MHz, 16 where the picture needs it</option><option value="ga">16 MHz: every Gate Array tick (slower)</option><option value="nop">4 MHz: the Z80's clock (faster)</option></select></label>
 
       <h3>Media</h3>
       <label class="block">Disc, tape, snapshot or cartridge
@@ -220,7 +220,7 @@ emu.start();</code></pre>
     </form>
   </div>
   <h2>The code of this tab</h2>
-  <pre><code>const emu = await Bemu.create(element, { model: '6128', crtc: 1, precision: 'ga', display: 'raw', menu: false });
+  <pre><code>const emu = await Bemu.create(element, { model: '6128', crtc: 1, precision: 'auto', display: 'raw', menu: false });
 emu.start();
 
 runButton.onclick = () =&gt; emu.start();
@@ -247,7 +247,7 @@ applyButton.onclick = () =&gt; emu.configure({ model: model.value, crtc: crtc.va
       <label class="block">Content <select id="validation-item"><option value="">Choose…</option></select></label>
       <label class="block" id="validation-crtc-label" hidden>CRTC <select id="validation-crtc"></select></label>
       <label class="block">Emulation
-        <select id="validation-precision"><option value="ga" selected>16 MHz: every Gate Array tick</option><option value="auto">auto: 4 MHz, 16 where the picture needs it</option><option value="nop">4 MHz: the Z80's clock (faster)</option></select></label>
+        <select id="validation-precision"><option value="auto" selected>auto: 4 MHz, 16 where the picture needs it</option><option value="ga">16 MHz: every Gate Array tick (slower)</option><option value="nop">4 MHz: the Z80's clock (faster)</option></select></label>
       <p class="precision-note" id="validation-precision-note" hidden></p>
       <div class="item-info" id="validation-info"></div>
       <div class="row">

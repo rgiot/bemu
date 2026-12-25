@@ -25,8 +25,9 @@ use cpclib_disc::amsdos::{AmsdosCatalog, AmsdosManagerNonMut};
 use cpclib_disc::edsk::{ExtendedDsk, Head};
 
 use bemu_base::chip::Chip;
+use bemu_base::shortcut::Shortcuts;
+use bemu_chips::expansion_port::{ExpansionDevice, ExpansionPin, ExpansionPort, Rested};
 use bemu_media::fat_volume;
-use bemu_chips::expansion_port::{ExpansionDevice, ExpansionPin, ExpansionPort};
 
 /// The upper ROM slot of the M4's ROM, unless told another (with UniDOS, above 16: 127).
 pub const M4_ROM_SLOT: u8 = 6;
@@ -634,6 +635,19 @@ const SOCK_INFO: usize = 0x3e00;
 const POLL_TICKS: u32 = 16_000;
 
 impl M4Board {
+    /// `ticks` more (16 MHz) on its clock; the network is looked at now and then.
+    fn pass(&mut self, ticks: u32) {
+        self.clock_ticks += u64::from(ticks);
+        #[cfg(all(feature = "wifi", not(target_arch = "wasm32")))]
+        {
+            self.ticks += ticks;
+            if self.ticks >= POLL_TICKS {
+                self.ticks -= POLL_TICKS;
+                self.poll_network();
+            }
+        }
+    }
+
     /// The board with its ROM, `sd` its SD card.
     pub fn new(rom: &[u8], sd: impl Into<PathBuf>) -> Result<Self, String> {
         let root = sd.into();
@@ -1470,8 +1484,22 @@ impl ExpansionDevice for M4Board {
         true
     }
 
+    /// It only looks for the outputs of the Z80, but for its ROM where that is the one read.
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    fn shortcut_rests(&self, _permit: Shortcuts, upper_rom: bool) -> bool {
+        !upper_rom || self.selected_rom != self.slot
+    }
+
+    /// Its clock.
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    fn shortcut_rested(&mut self, _permit: Shortcuts, time: Rested) {
+        self.pass(time.ticks);
+    }
+
     fn tick(&mut self, port: &mut ExpansionPort) {
-        self.clock_ticks += 1;
+        self.pass(1);
         if let Some((address, value)) = port.io_write_started() {
             if address & 0x2000 == 0 {
                 // the upper ROM select, which the board decodes too
@@ -1485,14 +1513,6 @@ impl ExpansionDevice for M4Board {
                     self.execute(&packet);
                 }
                 _ => {}
-            }
-        }
-        #[cfg(all(feature = "wifi", not(target_arch = "wasm32")))]
-        {
-            self.ticks += 1;
-            if self.ticks >= POLL_TICKS {
-                self.ticks = 0;
-                self.poll_network();
             }
         }
         // its ROM, in place of the CPC's
