@@ -157,7 +157,7 @@ have the focus, to the CPC otherwise.
 | `api(method, path, query, body)` | bemu's debug API, as the desktop's `--debug-server` serves it and answered by the same code (`api('GET', '/api/ping')`, `api('POST', '/api/config', '', '{"paused":true}')`): `{ status, contentType, body, headers }`, `body` a `Uint8Array`; the query as in a URL, the body a string or bytes. The routes are documented by a desktop bemu at `/api/doc`; `POST /api/media` takes a snapshot, a disc, a tape or a CPC+ cartridge (`.cpr`) by its content |
 | `debugEvents()` | the debug events since the last call, each as `/api/events` streams it (`event: NAME\ndata: JSON\n\n`); the first call subscribes, from then on the debugger watches every instruction. cpclib's debugger uses both to debug a page in a VS Code tab |
 | `addFile(name, source)` | a file a CSL script names (`disk_insert`, `tape_insert`, `snapshot_load`, `csl_load`) |
-| `runCsl(script, { files })` | play a CSL script live, see below |
+| `runCsl(script, { files, screenshots })` | play a CSL script live, see below |
 | `stopCsl()` | stop the script; its machine goes on |
 | `typeText(text)` | type `text` on the CPC's keyboard (`\n` is RETURN), a paste; not while a script plays |
 | `screenshot()` | the last frame as a PNG file (`Uint8Array`, the raw 768×272 picture), or `undefined` |
@@ -235,7 +235,7 @@ identifies the diagnostic protocol, not the precise build of every asset.
 
 ### CSL scripts
 
-`runCsl(script, { files })` plays a script live on a machine of its own.
+`runCsl(script, { files, screenshots })` plays a script live on a machine of its own.
 - **`script`**: the script's text (several lines), a URL, or a `File`/`Blob`/bytes.
 - **`files`**: maps the names the script uses to their sources. Files can also be given
   beforehand with `addFile`.
@@ -249,7 +249,9 @@ identifies the diagnostic protocol, not the precise build of every asset.
 - **Keyboard:** while the script plays, the keyboard is the script's. Afterwards the machine stays
   as the script left it.
 - **Screenshots** are named as the desktop's `bemu` names them (`BEMU_<crtc>_<code>.png`
-  for SSM codes).
+  for SSM codes). With `screenshots: false` none is taken, and a computer that does not keep up
+  may leave out the picture of some frames (see "A machine too slow"); by default it never does
+  while a script plays.
 
 ```js
 emu.on('screenshot', ({ name, png }) => upload(name, png));
@@ -268,7 +270,7 @@ await emu.runCsl('https://example.org/SHAKER-A-0.CSL', { files: { 'shaker27.dsk'
 Above real time, the frames nobody will see run without any picture (the Gate Array makes no
 pixels), about a third faster than shown ones; only the last frame of each refresh is made and
 shown. The machine runs exactly the same either way. A CSL script keeps all its pictures, since
-its screenshots need them.
+its screenshots need them, unless it was started with `screenshots: false`.
 
 At any speed but `1` the sound is dropped: it would play late or at the wrong pitch. The
 'stats' event tells how fast it actually runs.

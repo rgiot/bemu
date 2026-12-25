@@ -34,11 +34,8 @@ async function scriptOf(item, crtc) {
     const path = start.csl.replaceAll('{crtc}', String(crtc));
     const response = await fetch(url(path));
     if (!response.ok) throw new Error(`${path}: ${response.status}`);
-    // one script alone: a script that chains to the next one (Shaker, CRTC after CRTC) stops here;
-    // its screenshots (what the regression tests compare) are not taken: the picture is there to see
-    const text = (await response.text())
-      .replace(/^\s*csl_load\b.*$/gim, '')
-      .replace(/^\s*screenshot(_name)?\b.*$/gim, '');
+    // one script alone: a script that chains to the next one (Shaker, CRTC after CRTC) stops here
+    const text = (await response.text()).replace(/^\s*csl_load\b.*$/gim, '');
     return { text, dir: path.split('/').slice(0, -1).join('/') };
   }
   // a script of our own: BASIC first (a few seconds of the firmware's start), then the media
@@ -173,7 +170,9 @@ export async function enter(panel) {
         await emu.insertCartridge(url(item.start.cartridge), item.start.entry);
         emu.start();
       } else {
-        await emu.runCsl(script.text, { files });
+        // its screenshots (what the regression tests compare) are not taken: the picture is there to
+        // see, and a slow computer may leave some of them out
+        await emu.runCsl(script.text, { files, screenshots: false });
       }
       if (currentEmulator() === emu) {
         showPrecision();

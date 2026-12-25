@@ -468,6 +468,10 @@ pub struct CslRunner {
     drive_kinds: [bemu_chips::fdc::DriveKind; 2],
     files: Box<dyn CslFiles>,
     screenshots: Box<dyn ScreenshotSink>,
+    /// See [`Self::take_no_screenshots`].
+    no_screenshots: bool,
+    /// The machine runs without its picture: see [`Self::set_unseen`].
+    unseen: bool,
     /// The instructions left to play, and the one playing.
     script: VecDeque<CslInstruction>,
     waiting: Option<Wait>,
@@ -554,6 +558,8 @@ impl CslRunner {
             drive_kinds: Default::default(),
             files,
             screenshots,
+            no_screenshots: false,
+            unseen: false,
             script: VecDeque::new(),
             waiting: None,
             key_events: VecDeque::new(),
@@ -698,6 +704,24 @@ impl CslRunner {
             }
         }
         builder.build()
+    }
+
+    /// The host only shows the machine: the screenshots the script and its programs ask for are
+    /// not taken (nor told in the report), so that a host that is late may leave out the picture
+    /// of some frames (see [`crate::frame::play_unseen`]).
+    pub fn take_no_screenshots(&mut self) {
+        self.no_screenshots = true;
+    }
+
+    /// Whether a frame may be played without its picture: nothing needs it but the host's screen.
+    pub fn can_run_unseen(&self) -> bool {
+        self.no_screenshots && crate::frame::can_run_unseen(&self.motherboard)
+    }
+
+    /// From now on, the machine runs without its picture or with it.
+    pub(crate) fn set_unseen(&mut self, unseen: bool) {
+        self.unseen = unseen;
+        self.motherboard.set_video(!unseen);
     }
 
     /// The machine being driven.
@@ -1387,6 +1411,10 @@ impl CslRunner {
     /// One instruction, then whatever it made happen: due key events and SSM
     /// requests. Returns the SSM codes it raised.
     fn step(&mut self) -> Vec<u16> {
+        if self.unseen {
+            self.motherboard.execute_next_opcode_no_video();
+            return self.after_instruction();
+        }
         // (the instruction runs in the monitor's own code: no call per tick through `dyn`)
         if let Some(frame) = self.monitor.step(&mut self.motherboard) {
             self.last_frame = Some(frame);
@@ -1512,6 +1540,9 @@ impl CslRunner {
         name: Option<&str>,
         scale: Option<cpclib_csl::ScreenshotScale>,
     ) -> Result<(), String> {
+        if self.no_screenshots {
+            return Ok(());
+        }
         let mut ticks = 0;
         while self.last_frame.is_none() {
             if ticks > MAX_FRAME_TICKS {

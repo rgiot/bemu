@@ -550,14 +550,15 @@ export class Bemu {
     /**
      * Play a CSL script live: `script` is its text (several lines), a URL, a File/Blob or bytes;
      * `files` maps the names it uses to URLs/Files/bytes. 'screenshot' events follow, then
-     * 'csl-done'. The emulator is started.
+     * 'csl-done'. The emulator is started. With `screenshots: false` none is taken: a computer that
+     * does not keep up may then leave out the picture of some frames (the `frameSkip` option).
      */
-    async runCsl(script, { files = {} } = {}) {
+    async runCsl(script, { files = {}, screenshots = true } = {}) {
         for (const [name, source] of Object.entries(files)) await this.addFile(name, source);
         const text = typeof script === 'string' && script.includes('\n')
             ? script
             : new TextDecoder().decode(await bytesOf(script));
-        await this.#transport.call('runCsl', [text]);
+        await this.#transport.call('runCsl', [text, screenshots]);
         this.#setRunning(true);
     }
     stopCsl() { return this.#transport.call('stopCsl'); }

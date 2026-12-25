@@ -5,13 +5,14 @@
 
 use bemu::monitor::Monitor;
 use bemu::motherboard::{CpcModel, Motherboard, MotherboardBuilder, Precision};
+use std::path::{Path, PathBuf};
 use wasm_bindgen::prelude::*;
 
 #[wasm_bindgen]
 pub fn bench(sna: &[u8], model: &str, seconds: usize, precision: &str) -> Result<usize, JsError> {
     let mut motherboard = machine(model, precision)?;
     bemu::snapshot::load_sna_bytes(&mut motherboard, sna).map_err(|e| JsError::new(&e))?;
-    Ok(play(motherboard, seconds))
+    Ok(play(motherboard, seconds).1)
 }
 
 /// A CPC+ running the cartridge `cpr` for `seconds` emulated seconds, with the audio and the
@@ -35,7 +36,70 @@ pub fn bench_cartridge(
     let cartridge = bemu::asic::Cartridge::from_bytes(cpr, "cartridge", None).map_err(|e| JsError::new(&e))?;
     motherboard.insert_cartridge(Some(cartridge));
     motherboard.restart();
-    Ok(play(motherboard, seconds))
+    Ok(play(motherboard, seconds).1)
+}
+
+struct NoScreenshots;
+
+impl bemu::csl_runner::ScreenshotSink for NoScreenshots {
+    fn save(&mut self, _: &Path, _: &str, _: &image::RgbImage) -> Result<PathBuf, String> {
+        Err("no screenshot in a bench".to_owned())
+    }
+}
+
+/// A CSL script that uses the one file `name`, played as the site's validation tab plays it
+/// (`bemu::frame::play_frame`); [`ScriptBench::free`] stops it, its machine goes on as the page's.
+#[wasm_bindgen]
+pub struct ScriptBench {
+    runner: bemu::csl_runner::CslRunner,
+    machine: Option<Motherboard>,
+}
+
+#[wasm_bindgen]
+impl ScriptBench {
+    #[wasm_bindgen(constructor)]
+    pub fn new(text: &str, name: &str, file: Vec<u8>, precision: &str) -> Result<Self, JsError> {
+        let mut files = bemu::csl_runner::MemFiles::default();
+        files.insert(name, file);
+        let mut runner = bemu::csl_runner::CslRunner::with_io(Box::new(files), Box::new(NoScreenshots), "screenshots");
+        runner.take_no_screenshots();
+        bemu::frame::start_script(&mut runner, &mut machine("6128", precision)?);
+        runner.start_text(text, ".").map_err(|e| JsError::new(&e))?;
+        Ok(Self { runner, machine: None })
+    }
+
+    /// The script's next `seconds`, one frame in `shown_in` with its picture. Returns the frames made.
+    pub fn play(&mut self, seconds: usize, shown_in: usize) -> usize {
+        if let Some(machine) = self.machine.take() {
+            let end = machine.t_state_counter().value() / 4_000_000 + seconds;
+            let (machine, frames) = play(machine, end);
+            self.machine = Some(machine);
+            return frames;
+        }
+        let (mut frames, mut played, end) = (0, 0usize, self.runner.elapsed_us() + seconds as u64 * 1_000_000);
+        while self.runner.elapsed_us() < end {
+            played += 1;
+            let step = if played.is_multiple_of(shown_in) {
+                bemu::frame::play_frame(&mut self.runner)
+            } else {
+                bemu::frame::play_unseen(&mut self.runner)
+            };
+            match step {
+                bemu::frame::ScriptStep::Frame => frames += 1,
+                bemu::frame::ScriptStep::Running => {}
+                bemu::frame::ScriptStep::Done(_) => break,
+            }
+            if self.runner.motherboard().psg().pending_samples() > 4096 {
+                self.runner.motherboard_mut().take_audio_samples();
+            }
+        }
+        frames
+    }
+
+    /// The script stopped: its machine goes on as the page's.
+    pub fn free(&mut self) {
+        self.machine = Some(bemu::frame::end_script(&mut self.runner));
+    }
 }
 
 fn machine(model: &str, precision: &str) -> Result<Motherboard, JsError> {
@@ -48,8 +112,8 @@ fn machine(model: &str, precision: &str) -> Result<Motherboard, JsError> {
     Ok(motherboard)
 }
 
-/// The machine for `seconds`, a frame at a time as [`crate::emulator::Emulator`] runs it.
-fn play(mut motherboard: Motherboard, seconds: usize) -> usize {
+/// The machine to its second `seconds`, a frame at a time as [`crate::emulator::Emulator`] runs it.
+fn play(mut motherboard: Motherboard, seconds: usize) -> (Motherboard, usize) {
     let mut monitor = Monitor::default();
     let mut frames = 0;
     let end = seconds * 4_000_000;
@@ -62,5 +126,5 @@ fn play(mut motherboard: Motherboard, seconds: usize) -> usize {
             motherboard.take_audio_samples();
         }
     }
-    frames
+    (motherboard, frames)
 }
