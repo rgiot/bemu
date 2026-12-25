@@ -724,6 +724,13 @@ The audio device's clock then paces the emulation; `--mute` silences it.
 When the emulator runs slower than real time, the sound has gaps (the pitch
 stays right); the number of seconds missed is printed when the window closes.
 
+Audio > Disc drive (`--drive-sounds`) makes the disc drive heard too: its motor starting, turning and stopping, and
+its head, step by step or on a longer seek. It is in the window, at the real speed, and in the videos; not in a WAV or a
+YM, which are the CPC's own sound. A Gotek is silent. The sounds are a recording of a CPC 6128's 3" drive by Thomas Bressel, from
+[TuxAPE](https://github.com/thomas-bressel/tux-ape), under [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/): bemu does not contain
+them, and downloads them (400K) the first time, in the `sounds` folder of its configuration. A video made with
+them must credit their author, and may not be used for profit.
+
 See `src/psg.rs` for the mixing (CPC stereo wiring), the resampling and the
 known differences with the AY-3-8912.
 

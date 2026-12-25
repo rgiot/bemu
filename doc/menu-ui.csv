@@ -438,6 +438,7 @@ Audio,Heard,Channel A,,audio-channel-a-toggle,,"Hear channel A of the sound chip
 Audio,Heard,Channel B,,audio-channel-b-toggle,,"Hear channel B of the sound chip, or not",Checkable; checked by default. Not kept,tog,,
 Audio,Heard,Channel C,,audio-channel-c-toggle,,"Hear channel C of the sound chip, or not",Checkable; checked by default. Not kept,tog,,
 Audio,Heard,Cards and tape,,audio-extra-toggle,,"Hear the sound cards and the tape, or not",Checkable; checked by default. Not kept,tog,,
+Audio,Disc drive,,,audio-drive-toggle,,"Hear the disc drive too: its motor, its head (a recording of a CPC 6128's by Thomas Bressel, CC BY-NC 4.0, downloaded the first time)","Checkable; off by default. In the window and its videos, not in a WAV",tog,,host.driveSounds
 Audio,Sound window,,,view-sound,,"Open the sound: the waveform of each channel, its note, whether it is heard; one alone with a click",,act,,
 Audio,,,,,,,,sep,,
 Audio,Save WAV,,,wav-start,wav-stop,Record the sound in a WAV file (asks the file),Checkable: selected when running; another click stops the capture. The sound of full speed is not kept,ss,,

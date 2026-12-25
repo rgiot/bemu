@@ -22,6 +22,8 @@ use bemu::input::{HostInput, HostKey, HostKeyboard, KeyboardMapping};
 use bemu::monitor::AnyMonitor;
 use bemu::motherboard::{Motherboard, MotherboardBuilder};
 use bemu::keys_shown::KeysShown;
+#[cfg(feature = "drive-sounds")]
+use bemu::drive_sound::{DriveSound, Recording as DriveRecording};
 use bemu::overlay::Overlay;
 
 use crate::cli::{Args, FrontendKind};
@@ -253,6 +255,8 @@ struct Window {
     host_keyboard: HostKeyboard,
     overlay: Option<Overlay>,
     keys_shown: Option<KeysShown>,
+    #[cfg(feature = "drive-sounds")]
+    drive_sound: Option<DriveSound>,
     monitor: Box<dyn AnyMonitor>,
     /// The settings applied, to apply what the commands changed.
     applied: HostSettings,
@@ -646,6 +650,17 @@ impl Window {
         if wanted.keys_shown != applied.keys_shown {
             self.keys_shown = wanted.keys_shown.then(KeysShown::default);
         }
+        #[cfg(feature = "drive-sounds")]
+        if wanted.drive_sounds != self.drive_sound.is_some() {
+            match wanted.drive_sounds.then(DriveRecording::kept).transpose() {
+                Ok(recording) => self.drive_sound = recording.map(DriveSound::new),
+                Err(e) => {
+                    core.settings.drive_sounds = false;
+                    self.notify(e, true);
+                }
+            }
+            core.motherboard.fdc_mut().watch_head_moves(self.drive_sound.is_some());
+        }
         self.host_keyboard.set_chosen(&wanted.chosen_keys);
         if wanted.keyboard != applied.keyboard {
             self.host_keyboard.set_mapping(wanted.keyboard);
@@ -741,6 +756,21 @@ impl Window {
         let _ = settings;
         last_turn > std::time::Duration::from_millis(30)
     }
+
+    /// The disc drive, over the frame's sound: at the real speed only.
+    #[cfg(feature = "drive-sounds")]
+    fn hear_drive(&mut self, core: &mut Core, samples: &mut [f32]) {
+        if core.settings.speed != Speed::Factor(1.0) {
+            return;
+        }
+        let motherboard = core.motherboard_mut();
+        if let (Some(drive), Some(config)) = (&mut self.drive_sound, motherboard.psg().audio_config()) {
+            drive.mix(motherboard.fdc_mut(), samples, if config.stereo { 2 } else { 1 }, config.sample_rate);
+        }
+    }
+
+    #[cfg(not(feature = "drive-sounds"))]
+    fn hear_drive(&mut self, _core: &mut Core, _samples: &mut [f32]) {}
 
     /// Hand the frame's sound to the device: at the real speed only, at the volume chosen.
     fn play(&self, settings: &HostSettings, samples: &[f32]) {
@@ -850,6 +880,8 @@ fn settings_of(args: &Args, sound: bool) -> HostSettings {
         crt_renderer: String::new(),
         overlay: args.overlay,
         keys_shown: args.show_keys,
+        #[cfg(feature = "drive-sounds")]
+        drive_sounds: args.drive_sounds,
         keyboard: args.keyboard,
         host_layout: args.host_keyboard_layout,
         muted: !sound,
@@ -979,6 +1011,8 @@ pub fn run_window(
         host_keyboard: HostKeyboard::new(args.keyboard),
         overlay: args.overlay.then(Overlay::default),
         keys_shown: args.show_keys.then(KeysShown::default),
+        #[cfg(feature = "drive-sounds")]
+        drive_sound: None,
         monitor,
         applied: core.settings.clone(),
         last_frame: None,
@@ -1349,8 +1383,9 @@ pub fn run_window(
             auto_precision.frame(emulation_starts.elapsed().as_secs_f64() * 1e3, behind);
             core.settings.pictures_skipped += 1;
             core.settings.frame_times.push(frame_time(emulation_starts, last_turn, false));
-            let samples = core.motherboard_mut().take_audio_samples();
+            let mut samples = core.motherboard_mut().take_audio_samples();
             export_samples(core.motherboard_mut(), &samples);
+            window.hear_drive(&mut core, &mut samples);
             window.play(&core.settings, &samples);
             continue;
         }
@@ -1398,8 +1433,9 @@ pub fn run_window(
         if !window.direct || window.recorder.is_some() {
             window.filter.render(&frame, &mut window.buffer);
         }
-        let samples = core.motherboard_mut().take_audio_samples();
+        let mut samples = core.motherboard_mut().take_audio_samples();
         export_samples(core.motherboard_mut(), &samples);
+        window.hear_drive(&mut core, &mut samples);
         if let Some((recorder, _)) = &mut window.recorder {
             let recorded = recorder
                 .samples(&samples)

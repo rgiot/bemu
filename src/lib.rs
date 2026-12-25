@@ -19,6 +19,8 @@ pub use bemu_chips::crtc;
 #[cfg(all(feature = "assembler", not(target_arch = "wasm32")))]
 pub use bemu_commands::builder;
 pub use bemu_commands::csl_runner;
+#[cfg(feature = "drive-sounds")]
+pub use bemu_commands::drive_sound;
 #[cfg(feature = "ext-c4cpc")]
 pub use bemu_ext_c4cpc::c4cpc;
 #[cfg(feature = "ext-xmem")]

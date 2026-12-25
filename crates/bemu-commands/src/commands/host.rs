@@ -312,6 +312,8 @@ pub struct HostSettings {
     pub muted: bool,
     /// 0-100 %.
     pub volume: u8,
+    /// The disc drive heard too.
+    pub drive_sounds: bool,
     /// The menu bar shown.
     pub menu_visible: bool,
     /// The interface's zoom (menus, windows), 0.5-3: the emulator's picture keeps its size.
@@ -502,6 +504,7 @@ impl Default for HostSettings {
             stereo: true,
             muted: false,
             volume: 100,
+            drive_sounds: false,
             menu_visible: true,
             pokes: Vec::new(),
             inputs: Arc::default(),

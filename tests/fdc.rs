@@ -590,3 +590,48 @@ fn a_foreign_snapshot_goes_on_reading_the_disc() {
     }
     assert_eq!((after.fdc_mut().read_status() & 0xf0, after.fdc_mut().read_data()), (0xf0, 0x5a), "the sector's data");
 }
+
+/// The heads' moves, told to who hears the drives.
+#[test]
+fn the_moves_of_the_head_are_told() {
+    use bemu::fdc::{DriveKind, HeadMove};
+    let mut fdc = Fdc::default();
+    fdc.set_realistic_timing(true);
+    fdc.insert_disk(FdcDrive::A, Some(disk_with_known_sector().0)).unwrap();
+    fdc.set_motor(true);
+    let say = |fdc: &mut Fdc, bytes: &[u8]| {
+        for &byte in bytes {
+            fdc.write_data(byte);
+            fdc.advance(100);
+        }
+    };
+    let seek = |fdc: &mut Fdc, track: u8| {
+        say(fdc, &[0x0f, 0, track]);
+        fdc.advance(500_000);
+        // (SENSE INTERRUPT until there is none: the seek is over)
+        for _ in 0..8 {
+            say(fdc, &[0x08]);
+            let last = fdc.read_data() == 0x80;
+            fdc.advance(100);
+            if last {
+                break;
+            }
+            fdc.read_data();
+            fdc.advance(100);
+        }
+        assert_eq!(fdc.track(0), track);
+        fdc.take_head_moves()
+    };
+    assert_eq!(seek(&mut fdc, 5), [], "nobody listens");
+    fdc.watch_head_moves(true);
+    let at_us = fdc.time_us() + 200;
+    assert_eq!(seek(&mut fdc, 25), [HeadMove { at_us, steps: 20, inwards: true, step_us: 12_000 }]);
+    assert_eq!(seek(&mut fdc, 25), [], "it is there");
+    let moves = seek(&mut fdc, 0);
+    assert_eq!((moves.len(), moves[0].steps, moves[0].inwards), (1, 25, false));
+    assert!(fdc.motor_heard());
+    // a Gotek is silent; so is a drive B with no disc
+    fdc.set_drive_kind(FdcDrive::A, DriveKind::Gotek);
+    assert_eq!(seek(&mut fdc, 10), []);
+    assert!(fdc.motor() && !fdc.motor_heard());
+}

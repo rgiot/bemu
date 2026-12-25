@@ -588,6 +588,9 @@ pub struct Fdc {
     /// The last commands (always kept, a few): the debugger's FDC window.
     #[serde(skip)]
     recent: std::collections::VecDeque<CommandRecord>,
+    /// The last moves of the heads, for who hears the drives (`None`: nobody does).
+    #[serde(skip)]
+    head_moves: Option<Vec<HeadMove>>,
     /// The changes to the discs so far (a sector written, a track formatted, a disc editor's
     /// change): the discs are not in the state, the past kept follows them by it (see
     /// [`Fdc::put_back_disc`]).
@@ -622,6 +625,18 @@ pub struct Fdc {
     seeking: u8,
 }
 
+/// A head going from a track to another (see [`Fdc::take_head_moves`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HeadMove {
+    /// When it starts (see [`Fdc::time_us`]).
+    pub at_us: u64,
+    pub steps: u8,
+    /// To a higher track.
+    pub inwards: bool,
+    /// The time of a step.
+    pub step_us: u64,
+}
+
 impl Default for Fdc {
     fn default() -> Self {
         let mut fdc = Self {
@@ -652,6 +667,7 @@ impl Default for Fdc {
             exec_pos: 0,
             command_log: None,
             recent: std::collections::VecDeque::new(),
+            head_moves: None,
             disc_writes: 0,
             disc_swaps: 0,
             config_changes: 0,
@@ -699,6 +715,7 @@ impl Fdc {
         saved.config_changes = self.config_changes;
         saved.command_log = self.command_log.take();
         saved.recent = std::mem::take(&mut self.recent);
+        saved.head_moves = self.head_moves.take();
         saved.disc_writes = self.disc_writes;
         saved.disc_swaps = self.disc_swaps;
         *self = saved;
@@ -1489,11 +1506,45 @@ impl Fdc {
 
     // ---- Recalibrate / Seek ----
 
+    /// Tell the moves of the heads from now on (`true`), or not.
+    pub fn watch_head_moves(&mut self, watch: bool) {
+        if watch != self.head_moves.is_some() {
+            self.head_moves = watch.then(Vec::new);
+        }
+    }
+
+    /// The moves of the heads since the last time, those of a Gotek left out: it has none.
+    pub fn take_head_moves(&mut self) -> Vec<HeadMove> {
+        self.head_moves.as_mut().map(std::mem::take).unwrap_or_default()
+    }
+
+    fn note_head_move(&mut self, unit: usize, to: u8) {
+        /// (nobody takes them while the machine runs without its sound)
+        const KEPT: usize = 32;
+        let from = self.drives[unit].track;
+        let turns = self.turns(unit);
+        let (at_us, step_us) = (self.now_us, self.step_us);
+        if let Some(moves) = self.head_moves.as_mut().filter(|moves| turns && from != to && moves.len() < KEPT) {
+            moves.push(HeadMove { at_us, steps: from.abs_diff(to), inwards: to > from, step_us });
+        }
+    }
+
+    /// `unit` is a drive with a motor and a head, not a Gotek.
+    fn turns(&self, unit: usize) -> bool {
+        self.drives[unit].kind != DriveKind::Gotek && !matches!(self.devices.get(unit), Some(Some(_)))
+    }
+
+    /// The motors turn, and one is heard: the drive A's, or the drive B's when it has a disc.
+    pub fn motor_heard(&self) -> bool {
+        self.motor && (self.turns(0) || (self.turns(1) && self.drives[1].disc.is_some()))
+    }
+
     /// Real hardware steps the head one track at a time and takes a
     /// variable number of milliseconds; we jump straight to the target and
     /// raise the "seek end" interrupt Sense Interrupt Status reports.
     fn do_seek_like(&mut self, target_track: u8) {
         let unit = self.unit();
+        self.note_head_move(unit, target_track.min(self.last_cylinder(unit)));
         if self.timing {
             let from = self.drives[unit].track;
             let to = target_track.min(self.last_cylinder(unit));
