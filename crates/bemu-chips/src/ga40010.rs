@@ -824,6 +824,14 @@ pub struct Outputs {
     shown: Option<u8>,
 }
 
+/// The levels that go into the histories of [`Outputs`].
+struct HistoryLevels {
+    hsync: bool,
+    monitor: bool,
+    lines: bool,
+    int: bool,
+}
+
 impl Default for Outputs {
     fn default() -> Self {
         Self {
@@ -2744,14 +2752,87 @@ impl<V: GaKind> Ga<V> {
     ///
     /// SHORTCUT: only at the precision of a NOP, never on the ticks.
     #[inline(always)]
-    pub fn shortcut_is_steady(&self, _permit: Shortcuts, hsync: bool, vsync: bool) -> bool {
+    pub fn shortcut_is_steady(&self, permit: Shortcuts, hsync: bool, vsync: bool) -> bool {
+        let out = &self.out;
+        let levels = self.history_levels(hsync);
+        self.shortcut_keeps_its_levels(permit, hsync, vsync, true)
+            & (out.hsync == if levels.hsync { u32::MAX } else { 0 })
+            & (out.monitor == if levels.monitor { 0xff } else { 0 })
+            & (out.int == if levels.int { 0xff } else { 0 })
+            & (out.vblank == if levels.lines { u32::MAX } else { 0 })
+    }
+
+    /// Whether the four periods of the quarter to come leave the chip's outputs as they are
+    /// though a level is on its way through the histories of [`Outputs`]: what
+    /// [`Self::shortcut_is_steady`] says of the rest of the chip, and no step of a history
+    /// comes to a place an output is read at. The quarter is then a steady one whose histories
+    /// go on ([`Self::shortcut_steady_half`]).
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline(always)]
+    pub fn shortcut_coasts(&self, permit: Shortcuts) -> bool {
+        /// `history` keeps its level at `place` as four more of `level` come in.
+        #[inline(always)]
+        fn kept(history: u32, level: bool, place: usize) -> bool {
+            let coming = u64::from(history) << 4 | if level { 0xf } else { 0 };
+            matches!(coming >> place & 0x1f, 0 | 0x1f)
+        }
         let p = self.inputs();
         let out = &self.out;
-        let lines = self.vcount & 0b11100 != 0b11100;
+        let levels = self.history_levels(p.hsync());
+        self.shortcut_keeps_its_levels(permit, p.hsync(), p.vsync(), self.period == 9)
+            // (the HSYNC taken in, and gone past the steps the monitor's syncs look at)
+            && out.hsync & 3 == if levels.hsync { 3 } else { 0 }
+            && kept(out.hsync, levels.hsync, V::HSYNC_BLACK_TICKS)
+            && kept(out.monitor.into(), levels.monitor, usize::from(V::SYNC_TICKS))
+            && kept(out.vblank, levels.lines, V::VBLANK_BLACK_TICKS)
+            && kept(out.int.into(), levels.int, usize::from(V::INTERRUPT_RIPPLE_PERIODS))
+    }
+
+    /// Two periods more in the histories of [`Outputs`], of a chip whose levels stay.
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline(always)]
+    fn shortcut_histories_go_on(&mut self, _permit: Shortcuts) {
+        let levels = self.history_levels(self.inputs().hsync());
+        let two = |level: bool| if level { 3 } else { 0 };
+        let out = &mut self.out;
+        out.hsync = out.hsync << 2 | two(levels.hsync);
+        out.monitor = out.monitor << 2 | two(levels.monitor) as u8;
+        out.vblank = out.vblank << 2 | two(levels.lines);
+        out.int = out.int << 2 | two(levels.int) as u8;
+    }
+
+    /// The levels a period puts in the histories of [`Outputs`], the HSYNC on the pin being
+    /// taken in.
+    #[inline(always)]
+    fn history_levels(&self, hsync: bool) -> HistoryLevels {
+        HistoryLevels {
+            hsync,
+            monitor: self.hcount & 4 != 0,
+            lines: self.vcount & 0b11100 != 0b11100,
+            int: self.int_n,
+        }
+    }
+
+    /// [`Self::shortcut_is_steady`], but for the histories; `counts`: the count of CCLKs in the
+    /// HSYNC has to stay in its place at the next one.
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline(always)]
+    fn shortcut_keeps_its_levels(
+        &self,
+        _permit: Shortcuts,
+        hsync: bool,
+        vsync: bool,
+        counts: bool,
+    ) -> bool {
+        let p = self.inputs();
+        let out = &self.out;
         let monitor = self.hcount & 4 != 0;
         // (the monitor's HSYNC is the third bit of the count, and the fourth ends it)
         let count_keeps_it = if hsync {
-            (hcount_after_cclk(self.hcount) ^ self.hcount) & 0b1100 == 0
+            !counts || (hcount_after_cclk(self.hcount) ^ self.hcount) & 0b1100 == 0
         } else {
             self.hcount == 0
         };
@@ -2766,12 +2847,8 @@ impl<V: GaKind> Ga<V> {
             & !self.vsync_rose
             & count_keeps_it
             & (self.mode_sync != monitor)
-            & (out.hsync == if hsync { u32::MAX } else { 0 })
-            & (out.monitor == if monitor { 0xff } else { 0 })
             & (out.early == 0)
             & (out.pins == u8::from(hsync) * 0b011 | u8::from(vsync) << 2)
-            & (out.int == if self.int_n { 0xff } else { 0 })
-            & (out.vblank == if lines { u32::MAX } else { 0 })
     }
 
     /// Two periods of the chip, the ones that follow a move of the Z80's pins (which the board
@@ -2892,20 +2969,24 @@ impl<V: GaKind> Ga<V> {
     /// ([`Self::shortcut_row`]).
     ///
     /// A chip that is steady before a fall of CCLK stays so until the next one: only that
-    /// fall moves what the steadiness is made of.
+    /// fall moves what the steadiness is made of. One that `coasts` ([`Self::shortcut_coasts`])
+    /// is asked again before each quarter.
     ///
     /// SHORTCUT: only at the precision of a NOP, never on the ticks.
     #[inline(always)]
-    pub fn shortcut_steady_half(&mut self, permit: Shortcuts, first: bool) {
+    pub fn shortcut_steady_half(&mut self, permit: Shortcuts, first: bool, coasts: bool) {
         debug_assert!(!self.settles_whole());
         debug_assert_eq!(self.period % 4, if first { 1 } else { 3 });
         if first && self.period == 9 {
             let p = self.inputs();
-            debug_assert!(self.shortcut_is_steady(permit, p.hsync(), p.vsync()));
+            debug_assert!(coasts || self.shortcut_is_steady(permit, p.hsync(), p.vsync()));
             let mode = self.shown_mode;
             self.cclk_fell(p);
             self.settle_hsync_count(p);
             debug_assert_eq!(self.shown_mode, mode, "no mode is taken while the chip is steady");
+        }
+        if coasts {
+            self.shortcut_histories_go_on(permit);
         }
         self.period = (self.period + 2) & 15;
         self.clocks = Self::CLOCKS[usize::from(self.period)];

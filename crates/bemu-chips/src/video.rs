@@ -531,7 +531,7 @@ pub trait VideoChips:
     ///
     /// SHORTCUT: only at the precision of a NOP, never on the ticks.
     #[inline]
-    fn shortcut_ga_steady_half(&mut self, _permit: Shortcuts, _first: bool) {
+    fn shortcut_ga_steady_half(&mut self, _permit: Shortcuts, _first: bool, _coasts: bool) {
         unreachable!("no board without characters is quiet")
     }
 
@@ -565,6 +565,15 @@ pub trait VideoChips:
     /// SHORTCUT: only at the precision of a NOP, never on the ticks.
     #[inline]
     fn shortcut_ga_is_steady(&self, _permit: Shortcuts) -> bool {
+        false
+    }
+
+    /// Whether the Gate Array can be taken for a steady one through the quarter to come (see
+    /// `Ga::shortcut_coasts`).
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline]
+    fn shortcut_ga_coasts(&self, _permit: Shortcuts) -> bool {
         false
     }
 
@@ -902,8 +911,8 @@ macro_rules! picture_by_characters {
 
         // SHORTCUT: only at the precision of a NOP, never on the ticks.
         #[inline(always)]
-        fn shortcut_ga_steady_half(&mut self, permit: Shortcuts, first: bool) {
-            self.ga.shortcut_steady_half(permit, first);
+        fn shortcut_ga_steady_half(&mut self, permit: Shortcuts, first: bool, coasts: bool) {
+            self.ga.shortcut_steady_half(permit, first, coasts);
         }
 
         // SHORTCUT: only at the precision of a NOP, never on the ticks.
@@ -928,6 +937,12 @@ macro_rules! picture_by_characters {
         #[inline(always)]
         fn shortcut_ga_is_steady(&self, permit: Shortcuts) -> bool {
             self.ga.shortcut_is_steady_now(permit)
+        }
+
+        // SHORTCUT: only at the precision of a NOP, never on the ticks.
+        #[inline(always)]
+        fn shortcut_ga_coasts(&self, permit: Shortcuts) -> bool {
+            self.ga.shortcut_coasts(permit)
         }
 
         // SHORTCUT: only at the precision of a NOP, never on the ticks.

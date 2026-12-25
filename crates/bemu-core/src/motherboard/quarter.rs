@@ -683,7 +683,8 @@ impl<V: VideoChips> Board<V> {
     /// - The Z80 has its T-state, with the /WAIT and the /INT the Gate Array gives it there. A
     ///   write it holds is done on the Gate Array's strobe, a read answered on its period.
     /// - The Gate Array has its four periods. `steady` (`Ga::shortcut_is_steady`, no sync on
-    ///   its way through it): the sequencer alone, in two steps; the picture waits. Otherwise
+    ///   its way through it; or one that comes to no output of it in these periods,
+    ///   `Ga::shortcut_coasts`): the sequencer alone, in two steps; the picture waits. Otherwise
     ///   two steps that each follow the Z80's pins and show two ticks (`Ga::shortcut_half`).
     /// - Once per microsecond, in the quarter its clock falls in, the CRTC does its character
     ///   (with the tape and the rest of [`Board::microsecond`]). If that starts a sync, the
@@ -731,14 +732,18 @@ impl<V: VideoChips> Board<V> {
             && !self.cpu.get_pin(Z80Pin::A15);
         let bus = self.cpu.pins_buffer().1;
         if ga_written {
-            self.shortcut_ga_catch_up(permit, out);
             *steady = false;
         } else if !*steady {
             *steady = self.video.shortcut_ga_is_steady(permit);
         }
         // (the Gate Array is stepped one way through the quarter; what its CCLK's fall makes
         // of it is for the next)
-        let was_steady = *steady;
+        let coasts = !*steady && !ga_written && self.video.shortcut_ga_coasts(permit);
+        let was_steady = *steady || coasts;
+        if !was_steady {
+            // (it follows the Z80's pins and shows its ticks itself)
+            self.shortcut_ga_catch_up(permit, out);
+        }
         if CRTC {
             let ticks = std::mem::take(&mut self.shortcut_lazy.crtc_ticks);
             let crtc = self.video.crtc_mut();
@@ -782,7 +787,7 @@ impl<V: VideoChips> Board<V> {
         // the two periods of the Gate Array that follow it
         let mut int_n_before = int_n;
         if was_steady {
-            self.video.shortcut_ga_steady_half(permit, true);
+            self.video.shortcut_ga_steady_half(permit, true, coasts);
             self.shortcut_lazy.ga_inputs = true;
         } else {
             self.shortcut_z80_pins_to_ga(permit);
@@ -891,7 +896,7 @@ impl<V: VideoChips> Board<V> {
         }
         const { assert!(CHARACTER_PERIOD == 4) };
         if was_steady {
-            self.video.shortcut_ga_steady_half(permit, false);
+            self.video.shortcut_ga_steady_half(permit, false, coasts);
             if period == 1 {
                 // (the picture up to the character goes out first: 16 ticks of it in a steady
                 // microsecond)
@@ -931,10 +936,6 @@ impl<V: VideoChips> Board<V> {
         }
         lazy.int_n_before = int_n_wired;
         (lazy.wires, lazy.ga, lazy.clocks) = (!IO, true, true);
-        if was_steady && !*steady {
-            // (the quarters to come follow the Z80's pins and show their ticks themselves)
-            self.shortcut_ga_catch_up(permit, out);
-        }
         if CRTC {
             *calm = self.shortcut_board_is_calm(permit);
         }
