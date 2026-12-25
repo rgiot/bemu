@@ -506,6 +506,15 @@ pub trait VideoChips:
         false
     }
 
+    /// What [`Self::shortcut_chips_are_quiet`] says of the CRTC's outputs, whatever the Z80
+    /// does to its registers.
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline]
+    fn shortcut_syncs_are_quiet(&self, _permit: Shortcuts) -> bool {
+        false
+    }
+
     /// Two periods of the Gate Array while [`Self::shortcut_chips_are_quiet`], the board
     /// having put the Z80's pins on it (see `ga40010::Ga::shortcut_half`): what the monitor
     /// gets before each, and the chip's /INT between the two.
@@ -862,8 +871,14 @@ macro_rules! picture_by_characters {
         // SHORTCUT: only at the precision of a NOP, never on the ticks.
         #[inline(always)]
         fn shortcut_chips_are_quiet(&self, permit: Shortcuts) -> bool {
+            self.crtc.shortcut_is_quiet(permit) && self.shortcut_syncs_are_quiet(permit)
+        }
+
+        // SHORTCUT: only at the precision of a NOP, never on the ticks.
+        #[inline(always)]
+        fn shortcut_syncs_are_quiet(&self, permit: Shortcuts) -> bool {
             let (ga, crtc) = (&self.ga, &self.crtc);
-            crtc.shortcut_is_quiet(permit)
+            crtc.shortcut_outputs_are_quiet(permit)
                 && crtc.get_pin(CrtcPin::HS) == ga.get_pin(GaPin::HSYNC)
                 && crtc.get_pin(CrtcPin::VS) == ga.get_pin(GaPin::VSYNC)
         }

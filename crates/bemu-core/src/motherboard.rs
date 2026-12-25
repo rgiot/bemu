@@ -1391,7 +1391,7 @@ impl<V: VideoChips> Board<V> {
                     crtc.execute_tick();
                 }
                 if let (Some(permit), Some(shown)) = (stepping.shortcuts(), shown) {
-                    self.shortcut_display_moved(permit, shown);
+                    self.shortcut_display_moved(permit, shown, self.video.ga_period());
                 }
             }
         }
@@ -1606,16 +1606,16 @@ impl<V: VideoChips> Board<V> {
     /// than by counting a character (`shown`: the DISPEN of the two bytes of its character
     /// before the tick). The halves it moved for, of the character given last, that the Gate
     /// Array has not taken (`ga40010::BUFFER_TICKS`; on the tick the character is given, it
-    /// is given after this), are given again.
+    /// is given after this), are given again. `period`: the Gate Array's, on that tick.
     ///
     /// SHORTCUT: only at the precision of a NOP, never on the ticks.
     #[inline(always)]
-    pub(super) fn shortcut_display_moved(&mut self, permit: Shortcuts, shown: (bool, bool)) {
+    pub(super) fn shortcut_display_moved(&mut self, permit: Shortcuts, shown: (bool, bool), period: u8) {
         let now = self.video.crtc().shortcut_display_of_bytes(permit);
         if now == shown {
             return;
         }
-        let since = usize::from(self.video.ga_period().wrapping_sub(CHARACTER_PERIOD) & 15);
+        let since = usize::from(period.wrapping_sub(CHARACTER_PERIOD) & 15);
         let halves = (
             now.0 != shown.0 && (1..=BUFFER_TICKS.0).contains(&since),
             now.1 != shown.1 && (1..=BUFFER_TICKS.1).contains(&since),

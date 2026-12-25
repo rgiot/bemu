@@ -580,20 +580,67 @@ impl<C: CrtcChip> Crtc<C> {
     ///
     /// SHORTCUT: only at the precision of a NOP, never on the ticks.
     #[inline(always)]
-    pub fn shortcut_is_quiet(&self, _permit: Shortcuts) -> bool {
+    pub fn shortcut_is_quiet(&self, permit: Shortcuts) -> bool {
         let core = &self.core;
-        // (the steps of each line a tick still reads: the newest, to the one on the pin)
-        let hs_way = (2u8 << self.chip.hs_output_delay_ticks()) - 1;
-        let vs_way = (2u8 << self.chip.vs_output_delay_ticks()) - 1;
         !self.writes_queued
             && (self.get_pin(CrtcPin::EN) || self.get_pin(CrtcPin::CS))
             && core.write_held_ticks == 0
             && !core.write_taken
-            && !core.hs_glitch
+            && self.shortcut_outputs_are_quiet(permit)
+    }
+
+    /// What [`Self::shortcut_is_quiet`] says of the outputs, whatever the Z80 does to the chip's
+    /// registers: the sync pins at their levels, a DE that does not move with the half of the
+    /// character.
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline(always)]
+    pub fn shortcut_outputs_are_quiet(&self, _permit: Shortcuts) -> bool {
+        let core = &self.core;
+        // (the steps of each line a tick still reads: the newest, to the one on the pin)
+        let hs_way = (2u8 << self.chip.hs_output_delay_ticks()) - 1;
+        let vs_way = (2u8 << self.chip.vs_output_delay_ticks()) - 1;
+        !core.hs_glitch
             && core.hs_line & hs_way == if core.hsync_on { hs_way } else { 0 }
             && core.vs_line & vs_way == if core.vs_on { vs_way } else { 0 }
             && !(core.display
                 && (self.second_byte_is_border() || self.r6_conflict_first_byte_is_border()))
+    }
+
+    /// Whether the four ticks to come leave the sync outputs as they are and move the DE for a
+    /// whole character or not at all, where the Z80 writes to the chip: the chip is ticked
+    /// through them ([`Self::clock_ticked`] and its register access), but nothing else of the
+    /// machine has to be. `register`: RS, `byte`: what is written; both are looked at until
+    /// the chip has the write. `counts`: the chip counts a character in these ticks.
+    ///
+    /// Only a write to R2 or R3 moves a sync at once, and only where C0 or the HSYNC says so
+    /// (see [`Self::do_write_register`]); R0 names the character whose second byte is border, R6
+    /// the line whose first bytes are. An ASIC, which takes its writes on its character clock,
+    /// for the next one, is not asked.
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    #[inline(always)]
+    pub fn shortcut_write_moves_no_sync(&self, permit: Shortcuts, register: bool, byte: u8, counts: bool) -> bool {
+        // (a chip that takes a write anywhere in a character)
+        const INSIDE_A_CHARACTER: u8 = 1;
+        if self.writes_queued
+            || !self.chip.samples_write_at(INSIDE_A_CHARACTER)
+            || !self.shortcut_outputs_are_quiet(permit)
+        {
+            return false;
+        }
+        let core = &self.core;
+        if core.write_taken || !register {
+            return true;
+        }
+        let value = byte & self.chip.write_mask(core.ar.min(15));
+        match core.ar {
+            0 => !counts && core.hcc != value && core.hcc != core.regs[0],
+            1 | 6 | 8 => !counts && core.hcc != core.regs[0] && core.vcc != 0,
+            2 => !counts && core.hcc != value && !core.hsync(),
+            3 => !counts && !core.hsync() && !self.chip.r3_write_restarts_hsync(core),
+            _ => true,
+        }
     }
 
     /// [`Self::clock_ticked`] for a chip that [`Self::shortcut_is_quiet`], on `ticks` ticks
@@ -603,7 +650,7 @@ impl<C: CrtcChip> Crtc<C> {
     /// SHORTCUT: only at the precision of a NOP, never on the ticks.
     #[inline(always)]
     pub fn shortcut_clock_ticked_quiet(&mut self, permit: Shortcuts, ticks: u8) {
-        debug_assert!(self.shortcut_is_quiet(permit));
+        debug_assert!(ticks == 0 || self.shortcut_is_quiet(permit));
         self.core.phase_ticks = self.core.phase_ticks.saturating_add(ticks);
         self.core.shortcut_sync_lines_ticked(permit, ticks);
     }
